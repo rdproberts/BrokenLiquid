@@ -883,9 +883,22 @@ void buildCombine(Feature& f, BuildState& state) {
                                     : tr("The bodies to combine are gone. Edit the feature and choose them again."));
         return;
     }
+    // Adding or subtracting takes all the tools in one boolean; what is common to all of them
+    // needs one per tool (one boolean would keep what the main body shares with any of them).
     kernel::NamedShape result = state.bodies[static_cast<size_t>(target)].shape;
-    for (const int i : tools) {
-        const kernel::NamedShape& tool = state.bodies[static_cast<size_t>(i)].shape;
+    std::vector<kernel::NamedShape> operands;
+    if (p.op == CombineOp::Common) {
+        for (const int i : tools) {
+            operands.push_back(state.bodies[static_cast<size_t>(i)].shape);
+        }
+    } else {
+        std::vector<kernel::NamedShape> all;
+        for (const int i : tools) {
+            all.push_back(state.bodies[static_cast<size_t>(i)].shape);
+        }
+        operands.push_back(compoundOf(all));
+    }
+    for (const kernel::NamedShape& tool : operands) {
         std::string error;
         kernel::NamedShape next = p.op == CombineOp::Add        ? kernel::fuse(result, tool, &error)
                                   : p.op == CombineOp::Subtract ? kernel::cut(result, tool, &error)
