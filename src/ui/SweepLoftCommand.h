@@ -41,6 +41,7 @@ public:
     void setPath(const QUuid& sketch);
     void setProfiles(const std::vector<QUuid>& sketches);
     void setRuled(bool ruled);
+    void setKeepNormal(bool on);
     bool previewed() const { return m_previewed; }
 
 private:

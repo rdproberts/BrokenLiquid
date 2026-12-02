@@ -22,6 +22,7 @@
 #include <BRepOffsetAPI_DraftAngle.hxx>
 #include <BRepOffsetAPI_MakeThickSolid.hxx>
 #include <BRepOffsetAPI_MakePipe.hxx>
+#include <BRepOffsetAPI_MakePipeShell.hxx>
 #include <BRepOffsetAPI_ThruSections.hxx>
 #include <NCollection_IndexedDataMap.hxx>
 #include <BRepPrimAPI_MakePrism.hxx>
@@ -1069,10 +1070,46 @@ NamedShape nameSwept(Op& op, const std::vector<std::pair<TopoDS_Edge, sketch::Id
     return part;
 }
 
+// One profile face swept along `path` without turning (a fixed trihedron, which only the pipe
+// shell offers): the solid of its outer loop less those of its islands.
+NamedShape sweepFixed(const TopoDS_Face& face, const TopoDS_Wire& path,
+                      const std::vector<std::pair<TopoDS_Edge, sketch::Id>>& edges, const std::string& feature,
+                      const std::string& sketchKey, std::string* error) {
+    const gp_Ax2 frame = BRepAdaptor_Surface(face).Plane().Position().Ax2();
+    const auto one = [&](const TopoDS_Wire& wire) {
+        BRepOffsetAPI_MakePipeShell op(path);
+        op.SetMode(frame);
+        op.Add(wire, false, false);
+        op.Build();
+        if (!op.IsDone() || !op.MakeSolid()) {
+            fail(error, kNoReason);
+            return NamedShape{};
+        }
+        NamedShape part = nameSwept(op, edges, feature, sketchKey);
+        GProp_GProps props;
+        BRepGProp::VolumeProperties(part.shape, props);
+        if (props.Mass() < 0.0) { // an island's loop runs the other way round
+            part.shape.Reverse();
+            orientAsInShape(part);
+        }
+        return part;
+    };
+    const TopoDS_Wire outer = BRepTools::OuterWire(face);
+    NamedShape result = one(outer);
+    for (TopExp_Explorer it(face, TopAbs_WIRE); it.More() && !result.isNull(); it.Next()) {
+        if (it.Current().IsSame(outer)) {
+            continue;
+        }
+        const NamedShape island = one(TopoDS::Wire(it.Current()));
+        result = island.isNull() ? NamedShape{} : cut(result, island, error);
+    }
+    return result;
+}
+
 } // namespace
 
 NamedShape sweep(const Profile& profile, const TopoDS_Wire& path, const std::string& feature,
-                 const std::string& sketchKey, std::string* error) {
+                 const std::string& sketchKey, std::string* error, bool keepNormal) {
     if (profile.empty()) {
         fail(error, "nothing to sweep");
         return {};
@@ -1084,13 +1121,21 @@ NamedShape sweep(const Profile& profile, const TopoDS_Wire& path, const std::str
     NamedShape result;
     for (const TopoDS_Face& face : profile.faces) {
         try {
-            BRepOffsetAPI_MakePipe pipe(path, face);
-            pipe.Build();
-            if (!pipe.IsDone()) {
-                fail(error, kNoReason);
-                return {};
+            NamedShape part;
+            if (keepNormal) {
+                part = sweepFixed(face, path, profile.edges, feature, sketchKey, error);
+                if (part.isNull()) {
+                    return {};
+                }
+            } else {
+                BRepOffsetAPI_MakePipe pipe(path, face);
+                pipe.Build();
+                if (!pipe.IsDone()) {
+                    fail(error, kNoReason);
+                    return {};
+                }
+                part = nameSwept(pipe, profile.edges, feature, sketchKey);
             }
-            NamedShape part = nameSwept(pipe, profile.edges, feature, sketchKey);
             if (!hasSolid(part.shape) || !BRepCheck_Analyzer(part.shape).IsValid()) {
                 fail(error, "the swept body is not valid (does the path turn tighter than the profile is wide?)");
                 return {};

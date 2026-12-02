@@ -106,11 +106,11 @@ NamedShape draft(const NamedShape& body, const std::vector<TopoDS_Face>& faces, 
 // end to end into one wire. Null, with `error`, if they do not make a single chain.
 TopoDS_Wire pathWire(const sketch::Sketch& sketch, const gp_Ax3& plane, std::string* error = nullptr);
 
-// The solid the profile sweeps along `path` (each face keeping its angle to the path). Faces are
-// named "<feature>/Side(<sketchKey>:<curve id>)", "<feature>/StartCap" (on the profile) and
-// "<feature>/EndCap".
+// The solid the profile sweeps along `path`: each face keeping its angle to the path or, with
+// `keepNormal`, facing the same way all along (only moved, never turned). Faces are named
+// "<feature>/Side(<sketchKey>:<curve id>)", "<feature>/StartCap" (on the profile) and "<feature>/EndCap".
 NamedShape sweep(const Profile& profile, const TopoDS_Wire& path, const std::string& feature,
-                 const std::string& sketchKey, std::string* error = nullptr);
+                 const std::string& sketchKey, std::string* error = nullptr, bool keepNormal = false);
 
 // One cross-section of a loft: a sketch's profile (one face, one outer loop) and the sketch's key.
 struct LoftSection {

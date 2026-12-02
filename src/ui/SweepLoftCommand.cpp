@@ -179,6 +179,12 @@ void SweepLoftCommand::buildPanel() {
                 preview();
             }
         });
+        QComboBox* orientation = group->addChoice(tr("Orientation"), {tr("Follow path"), tr("Keep normal constant")},
+                                                  m_sweep.keepNormal ? 1 : 0);
+        orientation->setToolTip(tr("Follow path: the profile turns with the path, keeping its angle to it. Keep "
+                                   "normal constant: the profile only moves along the path, facing the way it was "
+                                   "drawn."));
+        connect(orientation, &QComboBox::currentIndexChanged, this, [this](int i) { setKeepNormal(i == 1); });
     } else {
         panel.setMessage(tr("Lofts through the closed contour of each ticked sketch, in the order they come in the "
                             "history. Sketch each profile on its own plane."));
@@ -236,6 +242,11 @@ void SweepLoftCommand::setPath(const QUuid& sketch) {
 void SweepLoftCommand::setProfiles(const std::vector<QUuid>& sketches) {
     m_loft.profiles = sketches;
     buildPanel();
+    preview();
+}
+
+void SweepLoftCommand::setKeepNormal(bool on) {
+    m_sweep.keepNormal = on;
     preview();
 }
 

@@ -8,6 +8,7 @@
 #include "kernel/ShapeInfo.h"
 #include "sketch/Geometry.h"
 
+#include <BRepAdaptor_Surface.hxx>
 #include <BRepGProp.hxx>
 #include <GProp_GProps.hxx>
 
@@ -17,6 +18,7 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <cmath>
 #include <functional>
 #include <numbers>
 
@@ -134,6 +136,53 @@ TEST(Sweep, CircleAlongABentPath) {
     doc::rebuild(m);
     const double longer = kPi * 25.0 * (100.0 + 10.0 * kPi);
     EXPECT_NEAR(volumeOf(m.bodies.front()), longer, 1e-4 * longer);
+}
+
+TEST(Sweep, KeepNormalConstant) {
+    // Up 40, then an eighth of a turn to the right round (20, 40).
+    const double r = 20.0, h = r / std::sqrt(2.0);
+    doc::PartModel m;
+    const QUuid path = addSketch(m, 0, [&](sketch::Sketch& s) {
+        s.addLine(0, 0, 0, 40);
+        s.addArc(20, 40, 20 - h, 40 + h, 0, 40);
+    });
+    const QUuid profile = addSketch(m, 1, [](sketch::Sketch& s) { s.addCircle(0, 0, 5); }); // on Top, at the start
+    const QUuid id = addSweep(m, profile, path);
+    ASSERT_EQ(m.feature(id)->state, doc::FeatureState::Ok) << m.feature(id)->message.toStdString();
+    // Following the path (Pappus): the area times the length the centre travels.
+    const double area = kPi * 25.0;
+    EXPECT_NEAR(volumeOf(m.bodies.front()), area * (40.0 + r * kPi / 4.0), 1e-4 * area * 60.0);
+
+    // Facing up all the way: the circle only moves, so the volume is its area times the rise.
+    m.feature(id)->sweep.keepNormal = true;
+    doc::rebuild(m);
+    ASSERT_EQ(m.feature(id)->state, doc::FeatureState::Ok) << m.feature(id)->message.toStdString();
+    EXPECT_NEAR(volumeOf(m.bodies.front()), area * (40.0 + h), 1e-4 * area * 60.0);
+    EXPECT_TRUE(kernel::computeStats(m.bodies.front().shape).valid);
+    const std::string key = doc::namingKey(id);
+    EXPECT_EQ(namedWith(m.bodies.front().named, key + "/EndCap"), 1);
+    // The end cap still faces straight up.
+    for (const auto& [face, name] : m.bodies.front().named.faces) {
+        if (name == key + "/EndCap") {
+            BRepAdaptor_Surface surface(face);
+            ASSERT_EQ(surface.GetType(), GeomAbs_Plane);
+            EXPECT_NEAR(std::abs(surface.Plane().Axis().Direction().Y()), 1.0, 1e-9);
+        }
+    }
+
+    // A tube: the island is swept the same way and taken out.
+    m.sketch(profile)->sketch.addCircle(0, 0, 2);
+    doc::rebuild(m);
+    ASSERT_EQ(m.feature(id)->state, doc::FeatureState::Ok) << m.feature(id)->message.toStdString();
+    EXPECT_NEAR(volumeOf(m.bodies.front()), kPi * 21.0 * (40.0 + h), 1e-4 * area * 60.0);
+
+    QTemporaryDir dir;
+    const QString file = QDir(dir.path()).filePath(QStringLiteral("keep-normal.blpart"));
+    QString error;
+    ASSERT_TRUE(doc::savePart(m, file, &error)) << error.toStdString();
+    doc::LoadedPart loaded = doc::loadPart(file);
+    ASSERT_TRUE(loaded.ok) << loaded.error.toStdString();
+    EXPECT_TRUE(loaded.model.feature(id)->sweep.keepNormal);
 }
 
 TEST(Sweep, CutsAChannel) {

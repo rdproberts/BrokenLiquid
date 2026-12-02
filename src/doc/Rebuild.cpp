@@ -454,11 +454,57 @@ kernel::NamedShape extrudeTool(const SketchFeature& sk, const ExtrudeParams& p, 
             return fail(tr("The draft failed: %1.").arg(QString::fromStdString(message)));
         }
     }
+    if (p.cut && p.flipSide) {
+        // Flip side to cut: a slab between the same ends, reaching past every body, less the
+        // extrusion; what is outside the contours goes.
+        Bnd_Box box;
+        for (const BuiltBody& b : state.bodies) {
+            BRepBndLib::Add(b.shape.shape, box);
+        }
+        if (box.IsVoid()) {
+            return fail(tr("There is no body to cut yet."));
+        }
+        BRepBndLib::Add(tool.shape, box);
+        double x0, y0, z0, x1, y1, z1;
+        box.Get(x0, y0, z0, x1, y1, z1);
+        double u0 = std::numeric_limits<double>::infinity(), u1 = -u0, v0 = u0, v1 = -u0;
+        for (int i = 0; i < 8; ++i) {
+            const gp_Vec to(plane.Location(), gp_Pnt(i & 1 ? x1 : x0, i & 2 ? y1 : y0, i & 4 ? z1 : z0));
+            const double u = to.Dot(gp_Vec(plane.XDirection())), v = to.Dot(gp_Vec(plane.YDirection()));
+            u0 = std::min(u0, u);
+            u1 = std::max(u1, u);
+            v0 = std::min(v0, v);
+            v1 = std::max(v1, v);
+        }
+        const double margin = 1.0 + 0.01 * std::sqrt(box.SquareExtent());
+        kernel::Profile around;
+        around.faces.push_back(
+            BRepBuilderAPI_MakeFace(gp_Pln(plane), u0 - margin, u1 + margin, v0 - margin, v1 + margin).Face());
+        kernel::NamedShape slab = kernel::extrude(around, normal, length, featureKey, namingKey(sk.id), &message);
+        if (slab.isNull()) {
+            return fail(tr("The extrusion failed: %1.").arg(QString::fromStdString(message)));
+        }
+        for (TopExp_Explorer it(slab.shape, TopAbs_FACE); it.More(); it.Next()) {
+            if (slab.namesOf(TopoDS::Face(it.Current())).empty()) {
+                slab.add(TopoDS::Face(it.Current()), featureKey + "/Outside"); // never on a body: past them all
+            }
+        }
+        if (!upTo.IsNull()) {
+            slab = kernel::trimByFace(slab, upTo, featureKey, &message);
+            if (slab.isNull()) {
+                return fail(tr("The extrusion cannot end on the surface: %1.").arg(QString::fromStdString(message)));
+            }
+        }
+        tool = kernel::cut(slab, tool, &message);
+        if (tool.isNull()) {
+            return fail(tr("The flipped cut failed: %1.").arg(QString::fromStdString(message)));
+        }
+    }
     return tool;
 }
 
-kernel::NamedShape sweepTool(const SketchFeature& profile, const SketchFeature& path, const std::string& featureKey,
-                             QString* error) {
+kernel::NamedShape sweepTool(const SketchFeature& profile, const SketchFeature& path, bool keepNormal,
+                             const std::string& featureKey, QString* error) {
     auto fail = [error](const QString& text) {
         if (error) {
             *error = text;
@@ -479,7 +525,7 @@ kernel::NamedShape sweepTool(const SketchFeature& profile, const SketchFeature& 
     if (wire.IsNull()) {
         return fail(tr("%1 is no path: %2.").arg(path.name, QString::fromStdString(message)));
     }
-    kernel::NamedShape tool = kernel::sweep(faces, wire, featureKey, namingKey(profile.id), &message);
+    kernel::NamedShape tool = kernel::sweep(faces, wire, featureKey, namingKey(profile.id), &message, keepNormal);
     if (tool.isNull()) {
         return fail(tr("The sweep failed: %1.").arg(QString::fromStdString(message)));
     }
@@ -943,7 +989,7 @@ void buildSweep(PartModel& m, Feature& f, int index, BuildState& state) {
         return;
     }
     QString why;
-    const kernel::NamedShape tool = sweepTool(*profile, *path, namingKey(f.id), &why);
+    const kernel::NamedShape tool = sweepTool(*profile, *path, p.keepNormal, namingKey(f.id), &why);
     if (tool.isNull()) {
         setError(f, why);
         return;
@@ -1872,7 +1918,7 @@ kernel::NamedShape featureTool(const PartModel& m, const Feature& f, const Build
         if (profile && path) {
             *cut = f.sweep.cut;
             *merge = f.sweep.merge;
-            return sweepTool(*profile, *path, key, why);
+            return sweepTool(*profile, *path, f.sweep.keepNormal, key, why);
         }
         break;
     }

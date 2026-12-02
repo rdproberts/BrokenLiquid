@@ -45,6 +45,7 @@ public:
     void setEnd(doc::EndCondition end);
     void setReverse(bool on);
     void setDraft(double degrees);
+    void setFlipSide(bool on);
     void setParams(const doc::ExtrudeParams& params);
     // Picks a sub-shape (vertex, edge or face) of a body as if clicked, for Up To Vertex or Surface.
     bool pickShape(const QUuid& body, const TopoDS_Shape& shape);

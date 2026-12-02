@@ -9,6 +9,9 @@
 #include "ui/PropertyPanel.h"
 
 #include <AIS_InteractiveContext.hxx>
+#include <BRepAlgoAPI_Common.hxx>
+#include <BRep_Builder.hxx>
+#include <TopoDS_Compound.hxx>
 #include <TopoDS.hxx>
 
 #include <QCheckBox>
@@ -183,6 +186,12 @@ void ExtrudeCommand::buildPanel() {
             m_params.merge = on;
             preview();
         });
+    } else {
+        PanelGroup* options = panel.addGroup(tr("Options"));
+        QCheckBox* flip = options->addCheck(tr("Flip side to cut"), m_params.flipSide);
+        flip->setToolTip(tr("Remove the material outside the contours (as deep as the cut goes) and keep what is "
+                            "inside."));
+        connect(flip, &QCheckBox::toggled, this, [this](bool on) { setFlipSide(on); });
     }
 
     connect(m_end, &QComboBox::currentIndexChanged, this, [this](int index) {
@@ -220,6 +229,11 @@ void ExtrudeCommand::setEnd(doc::EndCondition end) {
     if (rebuildPanel) {
         buildPanel(); // the Up To choices come and go
     }
+    preview();
+}
+
+void ExtrudeCommand::setFlipSide(bool on) {
+    m_params.flipSide = on;
     preview();
 }
 
@@ -328,7 +342,21 @@ void ExtrudeCommand::preview() {
     if (tool.isNull()) {
         return;
     }
-    m_preview = new AIS_Shape(tool.shape);
+    TopoDS_Shape shown = tool.shape;
+    if (m_params.cut && m_params.flipSide) {
+        // The flipped tool reaches past every body: show just the material that goes.
+        BRep_Builder builder;
+        TopoDS_Compound bodies;
+        builder.MakeCompound(bodies);
+        for (const doc::BuiltBody& b : before().bodies) {
+            builder.Add(bodies, b.shape.shape);
+        }
+        BRepAlgoAPI_Common common(bodies, tool.shape);
+        if (common.IsDone() && !common.HasErrors()) {
+            shown = common.Shape();
+        }
+    }
+    m_preview = new AIS_Shape(shown);
     m_preview->SetColor(m_params.cut ? rgb(235, 110, 70) : rgb(245, 200, 60));
     m_preview->SetTransparency(0.45);
     m_preview->SetDisplayMode(AIS_Shaded);

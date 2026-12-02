@@ -506,6 +506,59 @@ TEST(Features, ExtrudeWithADraft) {
     EXPECT_EQ(m.feature(boss)->state, doc::FeatureState::Error);
 }
 
+TEST(Features, FlipSideToCut) {
+    // A 40 x 30 x 10 block; a 10 x 10 square cut from its bottom face up.
+    doc::PartModel m;
+    doc::SketchFeature& base = addSketch(m, kFront, QStringLiteral("Sketch1"));
+    sketch::addRectangle(base.sketch, P2{0, 0}, P2{40, 30});
+    addExtrude(m, base.id, 10.0);
+    doc::SketchFeature& square = addSketch(m, kFront, QStringLiteral("Sketch2"));
+    sketch::addRectangle(square.sketch, P2{10, 10}, P2{20, 20});
+    const QUuid cut = addExtrude(m, square.id, 4.0, true);
+    doc::rebuild(m);
+    ASSERT_EQ(m.feature(cut)->state, doc::FeatureState::Ok) << m.feature(cut)->message.toStdString();
+    EXPECT_NEAR(volumeOf(m), 12000.0 - 400.0, 1e-6);
+
+    // Flipped: everything round the square goes, 4 deep; the square stands as a post.
+    m.feature(cut)->extrude.flipSide = true;
+    doc::rebuild(m);
+    ASSERT_EQ(m.feature(cut)->state, doc::FeatureState::Ok) << m.feature(cut)->message.toStdString();
+    EXPECT_NEAR(volumeOf(m), 12000.0 - (1200.0 - 100.0) * 4.0, 1e-6);
+    ASSERT_EQ(m.bodies.size(), 1u);
+    const std::string key = doc::namingKey(cut);
+    EXPECT_EQ(m.bodies.front().named.find(key + "/EndCap").size(), 1u); // the floor round the post
+    EXPECT_EQ(m.bodies.front().named.find(key + "/Outside").size(), 0u);
+    int walls = 0;
+    for (const auto& [face, name] : m.bodies.front().named.faces) {
+        walls += name.compare(0, key.size() + 6, key + "/Side(") == 0 ? 1 : 0;
+    }
+    EXPECT_EQ(walls, 4); // the post's sides
+
+    // Through all: only the post is left.
+    m.feature(cut)->extrude.end = doc::EndCondition::ThroughAll;
+    doc::rebuild(m);
+    ASSERT_EQ(m.feature(cut)->state, doc::FeatureState::Ok) << m.feature(cut)->message.toStdString();
+    EXPECT_NEAR(volumeOf(m), 1000.0, 1e-6);
+
+    // With a draft the post tapers going up.
+    m.feature(cut)->extrude.end = doc::EndCondition::Blind;
+    m.feature(cut)->extrude.draft = 5.0;
+    doc::rebuild(m);
+    ASSERT_EQ(m.feature(cut)->state, doc::FeatureState::Ok) << m.feature(cut)->message.toStdString();
+    const double t = std::tan(5.0 * kPi / 180.0), top = 10.0 - 2.0 * 4.0 * t;
+    const double post = 4.0 / 3.0 * (100.0 + 10.0 * top + top * top);
+    EXPECT_NEAR(volumeOf(m), 12000.0 - (1200.0 * 4.0 - post), 1e-6);
+
+    // Saved and opened again.
+    QTemporaryDir dir;
+    const QString path = QDir(dir.path()).filePath(QStringLiteral("flip.blpart"));
+    QString error;
+    ASSERT_TRUE(doc::savePart(m, path, &error)) << error.toStdString();
+    doc::LoadedPart loaded = doc::loadPart(path);
+    ASSERT_TRUE(loaded.ok) << loaded.error.toStdString();
+    EXPECT_TRUE(loaded.model.feature(cut)->extrude == m.feature(cut)->extrude);
+}
+
 TEST(PartFile, ExtrudeEndConditionsAndDraftRoundTrip) {
     BlockWithSquare b(5, 5);
     const QUuid point = b.addPoint(1, 2, 30);

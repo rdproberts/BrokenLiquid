@@ -356,6 +356,9 @@ bool savePart(const PartModel& m, const QString& path, QString* error) {
                 }
             }
             j["draft"] = p.draft;
+            if (p.cut) {
+                j["flipSide"] = p.flipSide;
+            }
             break;
         }
         case FeatureType::Revolve: {
@@ -424,6 +427,7 @@ bool savePart(const PartModel& m, const QString& path, QString* error) {
             j["type"] = "sweep";
             j["profile"] = idOf(p.profile);
             j["path"] = idOf(p.path);
+            j["keepNormal"] = p.keepNormal;
             j["cut"] = p.cut;
             j["merge"] = p.merge;
             break;
@@ -747,6 +751,7 @@ LoadedPart loadPart(const QString& path) {
                     p.upToFace = faceRefFrom(j.at("upToFace"));
                 }
                 p.draft = j.value("draft", 0.0);
+                p.flipSide = p.cut && j.value("flipSide", false);
             } else if (type == "revolve") {
                 f.type = FeatureType::Revolve;
                 RevolveParams& p = f.revolve;
@@ -793,6 +798,7 @@ LoadedPart loadPart(const QString& path) {
                 f.type = FeatureType::Sweep;
                 f.sweep.profile = uuid(j, "profile");
                 f.sweep.path = uuid(j, "path");
+                f.sweep.keepNormal = j.value("keepNormal", false);
                 f.sweep.cut = j.value("cut", false);
                 f.sweep.merge = j.value("merge", true);
             } else if (type == "loft") {

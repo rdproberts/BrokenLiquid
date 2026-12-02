@@ -137,6 +137,7 @@ struct ExtrudeParams {
     PlaneRef upToPlane;                      // Up To Surface: a default or reference plane, unless ...
     std::optional<kernel::FaceRef> upToFace; // ... a model face (flat or curved) is set
     double draft = 0.0; // degrees the sides lean in going away from the sketch plane (out when negative)
+    bool flipSide = false; // cut: remove what is outside the contours (between the same ends) instead
 
     bool operator==(const ExtrudeParams&) const = default;
 };
@@ -314,6 +315,7 @@ enum class PatternType { Linear, Circular };
 struct SweepParams {
     QUuid profile;
     QUuid path;
+    bool keepNormal = false; // the profile keeps facing the way it was drawn instead of turning with the path
     bool cut = false;
     bool merge = true; // boss: merge with the bodies it touches (false: always a new body)
 
