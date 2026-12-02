@@ -1,0 +1,126 @@
+// Rebuild timings for larger models (PLAN.md section 11, performance budgets). The budgets here
+// are loose, to catch an algorithm going quadratic rather than a slow machine; the times are
+// printed so a run shows where they stand.
+
+#include "doc/Rebuild.h"
+#include "kernel/ShapeInfo.h"
+#include "sketch/Geometry.h"
+
+#include <gp_Vec.hxx>
+
+#include <gtest/gtest.h>
+
+#include <chrono>
+#include <cstdio>
+#include <functional>
+#include <numbers>
+
+using namespace bl;
+
+namespace {
+
+double secondsOf(const std::function<void()>& work) {
+    const auto start = std::chrono::steady_clock::now();
+    work();
+    return std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+}
+
+struct Plate {
+    doc::PartModel m;
+    QUuid plate, cut, pattern;
+
+    // A plate cols x rows x 5 mm (20 mm a cell) with a round hole cut at (10, 10), or a pin
+    // standing there, patterned in a grid.
+    Plate(int cols, int rows, bool pins = false) {
+        doc::SketchFeature base;
+        base.name = base.planeName = QStringLiteral("Sketch1");
+        base.plane = doc::standardPlane(0);
+        sketch::addRectangle(base.sketch, {0, 0}, {cols * 20.0, rows * 20.0});
+        const QUuid baseId = base.id;
+        add(doc::FeatureType::Sketch, baseId);
+        m.sketches.push_back(std::move(base));
+        doc::Feature extrude;
+        extrude.type = doc::FeatureType::Extrude;
+        extrude.name = QStringLiteral("Extrude1");
+        extrude.body = QUuid::createUuid();
+        extrude.extrude.sketch = baseId;
+        extrude.extrude.depth = 5.0;
+        plate = extrude.id;
+        m.features.push_back(extrude);
+
+        doc::SketchFeature hole;
+        hole.name = hole.planeName = QStringLiteral("Sketch2");
+        hole.plane = doc::standardPlane(0);
+        if (pins) {
+            hole.plane.Translate(gp_Vec(0, 0, 5)); // on the plate's top
+        }
+        hole.sketch.addCircle(10, 10, 4);
+        const QUuid holeId = hole.id;
+        add(doc::FeatureType::Sketch, holeId);
+        m.sketches.push_back(std::move(hole));
+        doc::Feature c;
+        c.type = doc::FeatureType::Extrude;
+        c.name = QStringLiteral("Cut1");
+        c.extrude.sketch = holeId;
+        c.extrude.cut = !pins;
+        c.extrude.end = pins ? doc::EndCondition::Blind : doc::EndCondition::ThroughAll;
+        c.extrude.depth = 10.0;
+        c.body = QUuid::createUuid();
+        cut = c.id;
+        m.features.push_back(c);
+
+        doc::Feature p;
+        p.type = doc::FeatureType::Pattern;
+        p.name = QStringLiteral("Pattern1");
+        p.pattern.features = {cut};
+        p.pattern.direction.standard = 0;
+        p.pattern.spacing = 20.0;
+        p.pattern.count = cols;
+        p.pattern.useDirection2 = true;
+        p.pattern.direction2.standard = 1;
+        p.pattern.spacing2 = 20.0;
+        p.pattern.count2 = rows;
+        pattern = p.id;
+        m.features.push_back(p);
+    }
+    void add(doc::FeatureType type, const QUuid& id) {
+        doc::Feature f;
+        f.id = id;
+        f.type = type;
+        m.features.push_back(f);
+    }
+};
+
+} // namespace
+
+TEST(Performance, PatternOfHoles) {
+    for (const auto& [cols, rows] : {std::pair{4, 2}, {8, 4}, {12, 6}}) {
+        Plate p(cols, rows);
+        double full = secondsOf([&] { doc::rebuild(p.m); });
+        const doc::Feature* f = p.m.feature(p.pattern);
+        ASSERT_EQ(f->state, doc::FeatureState::Ok) << f->message.toStdString();
+        const double area = cols * 20.0 * rows * 20.0 - cols * rows * std::numbers::pi * 16.0;
+        EXPECT_NEAR(kernel::computeStats(p.m.bodies.front().shape).volume, area * 5.0, 1e-6 * area * 5.0);
+        // An edit after the pattern reuses everything before it; one before redoes it all.
+        const doc::PartModel before = p.m;
+        p.m.feature(p.plate)->extrude.depth = 6.0;
+        const double edit = secondsOf([&] { doc::rebuild(p.m, &before); });
+        std::printf("[ perf ] %2d x %d holes: full rebuild %.3f s, upstream edit %.3f s\n", cols, rows, full, edit);
+        EXPECT_LT(full, 30.0);
+        EXPECT_LT(edit, 30.0);
+    }
+}
+
+TEST(Performance, PatternOfPins) {
+    for (const auto& [cols, rows] : {std::pair{4, 2}, {8, 4}, {12, 6}}) {
+        Plate p(cols, rows, true);
+        const double full = secondsOf([&] { doc::rebuild(p.m); });
+        const doc::Feature* f = p.m.feature(p.pattern);
+        ASSERT_EQ(f->state, doc::FeatureState::Ok) << f->message.toStdString();
+        ASSERT_EQ(p.m.bodies.size(), 1u); // every pin merged into the plate
+        const double volume = cols * 20.0 * rows * 20.0 * 5.0 + cols * rows * std::numbers::pi * 16.0 * 10.0;
+        EXPECT_NEAR(kernel::computeStats(p.m.bodies.front().shape).volume, volume, 1e-6 * volume);
+        std::printf("[ perf ] %2d x %d pins: full rebuild %.3f s\n", cols, rows, full);
+        EXPECT_LT(full, 30.0);
+    }
+}

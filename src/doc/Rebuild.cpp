@@ -25,7 +25,9 @@
 #include <climits>
 #include <limits>
 #include <map>
+#include <cstdlib>
 #include <numbers>
+#include <set>
 
 namespace bl::doc {
 namespace {
@@ -504,6 +506,65 @@ bool applyToolTo(BuildState& state, const kernel::NamedShape& tool, bool cut, bo
         }
         body.shape = std::move(result);
         ++i;
+    }
+    return true;
+}
+
+// Several solids as one (a compound) with all their face names.
+kernel::NamedShape compoundOf(const std::vector<kernel::NamedShape>& shapes) {
+    kernel::NamedShape all;
+    BRep_Builder builder;
+    TopoDS_Compound compound;
+    builder.MakeCompound(compound);
+    for (const kernel::NamedShape& s : shapes) {
+        builder.Add(compound, s.shape);
+        all.faces.insert(all.faces.end(), s.faces.begin(), s.faces.end());
+    }
+    all.shape = compound;
+    return all;
+}
+
+// Adds copies (each with the id it gets if it becomes a body of its own) to the bodies; with
+// `merge`, each joins the bodies it touches, as applyToolTo would one by one. Copies that touch
+// just one of the bodies there were are fused into it in one boolean per body, instead of one per
+// copy on a body that keeps growing (patterns of bosses went quadratic); the rest go one by one.
+bool addCopies(BuildState& state, std::vector<std::pair<kernel::NamedShape, QUuid>>& copies, bool merge,
+               const QUuid& creator, QString* why) {
+    const size_t original = state.bodies.size();
+    std::vector<std::vector<kernel::NamedShape>> groups(original);
+    std::vector<size_t> rest;
+    for (size_t c = 0; c < copies.size(); ++c) {
+        size_t hit = 0;
+        int hits = 0;
+        for (size_t i = 0; merge && i < original && hits < 2; ++i) {
+            if (kernel::touches(state.bodies[i].shape.shape, copies[c].first.shape)) {
+                hit = i;
+                ++hits;
+            }
+        }
+        if (hits == 1) {
+            groups[hit].push_back(std::move(copies[c].first));
+        } else {
+            rest.push_back(c);
+        }
+    }
+    for (size_t i = 0; i < original; ++i) {
+        if (groups[i].empty()) {
+            continue;
+        }
+        std::string error;
+        kernel::NamedShape merged = kernel::fuse(state.bodies[i].shape, compoundOf(groups[i]), &error);
+        if (merged.isNull()) {
+            *why = tr("The copies could not be merged: %1.").arg(QString::fromStdString(error));
+            return false;
+        }
+        state.bodies[i].shape = std::move(merged);
+    }
+    for (const size_t c : rest) {
+        bool touched = false;
+        if (!applyToolTo(state, copies[c].first, false, merge, copies[c].second, creator, &touched, why)) {
+            return false;
+        }
     }
     return true;
 }
@@ -1016,20 +1077,6 @@ void buildMirror(Feature& f, BuildState& state) {
     }
 }
 
-// Several solids as one (a compound) with all their face names.
-kernel::NamedShape compoundOf(const std::vector<kernel::NamedShape>& shapes) {
-    kernel::NamedShape all;
-    BRep_Builder builder;
-    TopoDS_Compound compound;
-    builder.MakeCompound(compound);
-    for (const kernel::NamedShape& s : shapes) {
-        builder.Add(compound, s.shape);
-        all.faces.insert(all.faces.end(), s.faces.begin(), s.faces.end());
-    }
-    all.shape = compound;
-    return all;
-}
-
 // Hole: the hole solids cut from the bodies they meet.
 void buildHole(PartModel& m, Feature& f, int index, BuildState& state) {
     const HoleParams& p = f.hole;
@@ -1121,16 +1168,50 @@ void buildPattern(PartModel& m, Feature& f, int index, BuildState& state) {
                 setError(f, tr("%1 could not be copied: %2").arg(seed->name, why));
                 return;
             }
-            for (const auto& [n, move] : *moves) {
-                std::string error;
-                const kernel::NamedShape copy = kernel::transformed(tool, move, instanceName(n), &error);
+            if (cut) {
+                // All the copies cut in one go: one boolean on the body instead of one per copy,
+                // each on a body with more faces than the last (that went quadratic).
+                std::vector<kernel::NamedShape> copies;
+                for (const auto& [n, move] : *moves) {
+                    std::string error;
+                    copies.push_back(kernel::transformed(tool, move, instanceName(n), &error));
+                    if (copies.back().isNull()) {
+                        setError(f, tr("The pattern failed: %1.").arg(QString::fromStdString(error)));
+                        return;
+                    }
+                }
                 bool touched = false;
-                const QUuid body = QUuid::createUuidV5(f.id, seed->id.toString() + QString::number(n));
-                if (copy.isNull() || !applyToolTo(state, copy, cut, merge, body, f.id, &touched, &why)) {
-                    setError(f, copy.isNull() ? tr("The pattern failed: %1.").arg(QString::fromStdString(error)) : why);
+                if (!applyToolTo(state, compoundOf(copies), true, merge, QUuid(), f.id, &touched, &why)) {
+                    setError(f, why);
                     return;
                 }
-                missed += cut && !touched ? 1 : 0;
+                // A copy that cut something left faces of its own in a body.
+                std::set<int> cutting;
+                for (const BuiltBody& b : state.bodies) {
+                    for (const auto& [face, name] : b.shape.faces) {
+                        if (name.size() > key.size() + 1 && name.compare(0, key.size() + 1, key + "/") == 0) {
+                            cutting.insert(std::atoi(name.c_str() + key.size() + 1));
+                        }
+                    }
+                }
+                for (const auto& [n, move] : *moves) {
+                    missed += cutting.count(n) ? 0 : 1;
+                }
+                continue;
+            }
+            std::vector<std::pair<kernel::NamedShape, QUuid>> copies;
+            for (const auto& [n, move] : *moves) {
+                std::string error;
+                kernel::NamedShape copy = kernel::transformed(tool, move, instanceName(n), &error);
+                if (copy.isNull()) {
+                    setError(f, tr("The pattern failed: %1.").arg(QString::fromStdString(error)));
+                    return;
+                }
+                copies.emplace_back(std::move(copy), QUuid::createUuidV5(f.id, seed->id.toString() + QString::number(n)));
+            }
+            if (!addCopies(state, copies, merge, f.id, &why)) {
+                setError(f, why);
+                return;
             }
         }
     } else {
@@ -1146,15 +1227,19 @@ void buildPattern(PartModel& m, Feature& f, int index, BuildState& state) {
             return;
         }
         for (const BuiltBody& source : sources) {
+            std::vector<std::pair<kernel::NamedShape, QUuid>> copies;
             for (const auto& [n, move] : *moves) {
                 std::string error;
-                const kernel::NamedShape copy = kernel::transformed(source.shape, move, instanceName(n), &error);
-                bool touched = false;
-                const QUuid body = QUuid::createUuidV5(f.id, source.id.toString() + QString::number(n));
-                if (copy.isNull() || !applyToolTo(state, copy, false, p.merge, body, f.id, &touched, &why)) {
-                    setError(f, copy.isNull() ? tr("The pattern failed: %1.").arg(QString::fromStdString(error)) : why);
+                kernel::NamedShape copy = kernel::transformed(source.shape, move, instanceName(n), &error);
+                if (copy.isNull()) {
+                    setError(f, tr("The pattern failed: %1.").arg(QString::fromStdString(error)));
                     return;
                 }
+                copies.emplace_back(std::move(copy), QUuid::createUuidV5(f.id, source.id.toString() + QString::number(n)));
+            }
+            if (!addCopies(state, copies, p.merge, f.id, &why)) {
+                setError(f, why);
+                return;
             }
         }
     }

@@ -26,7 +26,8 @@ add_executable(bl_tests
     test_equations.cpp
     test_reference_geometry.cpp
     test_combine_move.cpp
-    test_benchmark_parts.cpp)
+    test_benchmark_parts.cpp
+    test_performance.cpp)
 target_link_libraries(bl_tests PRIVATE bl::kernel bl::doc bl::sketch GTest::gtest GTest::gtest_main)
 set_target_properties(bl_tests PROPERTIES AUTOMOC OFF)
 
