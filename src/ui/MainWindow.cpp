@@ -892,6 +892,7 @@ void MainWindow::buildDocks() {
     // Right: Resource Pane
     m_resources = new ResourcePane(*m_registry, this);
     connect(m_resources, &ResourcePane::openFileRequested, this, &MainWindow::openFile);
+    connect(m_resources, &ResourcePane::appearanceRequested, this, &MainWindow::applyAppearance);
     auto* right = new QDockWidget(tr("Resources"), this);
     right->setObjectName(QStringLiteral("ResourceDock"));
     right->setWidget(m_resources);
@@ -2128,6 +2129,65 @@ void MainWindow::setBodiesVisible(const QList<QUuid>& ids, bool visible) {
     }
 }
 
+void MainWindow::applyAppearance(const std::optional<QColor>& color) {
+    doc::Document* d = activeDocument();
+    DocumentView* view = activeView();
+    if (!d || !view) {
+        showStatus(tr("Open a part to give it an appearance."));
+        return;
+    }
+    if (m_command) {
+        showStatus(tr("Finish or cancel %1 first.").arg(m_command->title()));
+        return;
+    }
+    // Faces picked in the graphics area; else bodies picked there or in the tree; else the part.
+    std::vector<std::pair<QUuid, kernel::FaceRef>> faces;
+    QList<QUuid> bodies = m_tree->selectedBodies();
+    for (const render::OcctViewer::Pick& pick : view->viewer()->selection()) {
+        const QUuid id = view->bodyOf(pick.object);
+        const doc::Body* b = d->model().body(id);
+        if (!b) {
+            continue;
+        }
+        if (!pick.shape.IsNull() && pick.shape.ShapeType() == TopAbs_FACE) {
+            faces.emplace_back(id, kernel::referenceTo(b->named, TopoDS::Face(pick.shape)));
+        } else if (!bodies.contains(id)) {
+            bodies << id;
+        }
+    }
+    QString done;
+    d->transact(color ? tr("Change Appearance") : tr("Remove Appearance"), [&](doc::PartModel& m) {
+        if (!faces.empty()) {
+            for (const auto& [id, ref] : faces) {
+                if (doc::Body* b = m.body(id)) {
+                    std::erase_if(b->faceColors, [&ref](const auto& fc) { return fc.first.name == ref.name; });
+                    if (color) {
+                        b->faceColors.emplace_back(ref, *color);
+                    }
+                }
+            }
+            done = color ? tr("%n face(s) coloured.", nullptr, static_cast<int>(faces.size()))
+                         : tr("The colour is off %n face(s).", nullptr, static_cast<int>(faces.size()));
+        } else if (!bodies.isEmpty()) {
+            for (const QUuid& id : bodies) {
+                if (doc::Body* b = m.body(id)) {
+                    b->color = color;
+                    if (!color) {
+                        b->faceColors.clear(); // the body as the part shows it again
+                    }
+                }
+            }
+            done = color ? tr("%n body(ies) coloured.", nullptr, static_cast<int>(bodies.size()))
+                         : tr("%n body(ies) back to the part's colour.", nullptr, static_cast<int>(bodies.size()));
+        } else {
+            m.color = color;
+            done = color ? tr("The part's colour changed.") : tr("The part is back to the default colour.");
+        }
+        return true;
+    });
+    showStatus(done);
+}
+
 void MainWindow::recolorBodies(const QList<QUuid>& ids) {
     doc::Document* d = activeDocument();
     if (!d || ids.isEmpty()) {
@@ -2879,6 +2939,24 @@ void MainWindow::runDemo(const QString& demo) {
                 if (demo == QLatin1String("part-equations-dialog")) {
                     QTimer::singleShot(0, this, [this] { editEquations(); });
                 }
+            }
+            if (demo.startsWith(QLatin1String("part-appearance")) && m_activeView) {
+                // The whole part in steel, then the top of the foot in a colour of its own.
+                m_activeView->viewer()->clearSelection();
+                applyAppearance(QColor(0x8A9199));
+                const doc::Body& body = activeDocument()->model().bodies.front();
+                int picked = 0;
+                for (TopExp_Explorer it(body.shape, TopAbs_FACE); it.More(); it.Next()) {
+                    const auto plane = planarFace(it.Current());
+                    if (plane && plane->Axis().Direction().Y() > 0.999 && std::abs(plane->Location().Y() - 10.0) < 1e-6) {
+                        picked += m_activeView->viewer()->select(m_activeView->objectOf(body.id), it.Current()) ? 1 : 0;
+                    }
+                }
+                applyAppearance(QColor(0xE67E22));
+                m_activeView->viewer()->clearSelection();
+                m_resources->setCurrentIndex(3);
+                spdlog::info("demo part-appearance: {} face(s) picked, {} coloured", picked,
+                             activeDocument()->model().bodies.front().faceColors.size());
             }
             if (demo.startsWith(QLatin1String("part-material"))) {
                 MaterialDialog dialog(activeDocument()->model().material, units(), this);

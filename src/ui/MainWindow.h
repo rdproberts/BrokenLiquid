@@ -8,10 +8,12 @@
 #include "ui/SketchEditor.h"
 #include "ui/Theme.h"
 
+#include <QColor>
 #include <QMainWindow>
 #include <QPointer>
 
 #include <memory>
+#include <optional>
 #include <vector>
 
 class QLabel;
@@ -174,6 +176,9 @@ private:
     void renameBody(const QUuid& id, const QString& name);
     void setBodiesVisible(const QList<QUuid>& ids, bool visible);
     void recolorBodies(const QList<QUuid>& ids);
+    // The Appearances pane: `color` (unset: none) on the selected faces, else the selected bodies,
+    // else the whole part.
+    void applyAppearance(const std::optional<QColor>& color);
     void deleteBodies(const QList<QUuid>& ids);
     void setDocumentUnits(const Units& units);
 

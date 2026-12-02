@@ -7,6 +7,7 @@
 #include "ui/ViewHud.h"
 
 #include <AIS_InteractiveContext.hxx>
+#include <AIS_ColoredShape.hxx>
 #include <AIS_Shape.hxx>
 #include <AIS_Trihedron.hxx>
 #include <Geom_Axis2Placement.hxx>
@@ -195,7 +196,9 @@ void DocumentView::sync() {
 
     for (const doc::Body& body : bodies) {
         auto it = m_objects.find(body.id);
-        const bool rebuild = it == m_objects.end() || !it->second.shape.IsSame(body.shape) || it->second.color != body.color;
+        const std::optional<QColor> color = body.color ? body.color : model.color;
+        const bool rebuild = it == m_objects.end() || !it->second.shape.IsSame(body.shape) ||
+                             it->second.color != color || it->second.faceColors != body.faceColors;
         if (rebuild) {
             if (it != m_objects.end()) {
                 m_viewer->remove(it->second.object);
@@ -203,15 +206,34 @@ void DocumentView::sync() {
             }
             Entry entry;
             entry.shape = body.shape;
-            entry.color = body.color;
+            entry.color = color;
+            entry.faceColors = body.faceColors;
             entry.visible = body.visible;
-            if (!body.color && !body.xcaf.IsNull() && !body.label.IsNull()) {
+            if (!color && body.faceColors.empty() && !body.xcaf.IsNull() && !body.label.IsNull()) {
                 entry.object = new XCAFPrs_AISObject(body.label); // keeps imported colours
-            } else {
+            } else if (body.faceColors.empty()) {
                 Handle(AIS_Shape) shape = new AIS_Shape(body.shape);
-                if (body.color) {
-                    shape->SetColor(toOcct(*body.color));
+                if (color) {
+                    shape->SetColor(toOcct(*color));
                 }
+                entry.object = shape;
+            } else {
+                Handle(AIS_ColoredShape) shape = new AIS_ColoredShape(body.shape);
+                if (color) {
+                    shape->SetColor(toOcct(*color));
+                }
+                for (const auto& [ref, faceColor] : body.faceColors) {
+                    const kernel::Resolved r = kernel::resolve({&body.named}, ref);
+                    if (r.status != kernel::RefStatus::Missing && !r.face.IsNull()) {
+                        shape->SetCustomColor(r.face, toOcct(faceColor));
+                    }
+                }
+                // Its face boundaries share the line aspect, so they took the body's colour: back
+                // to the viewer's edge colour.
+                const Handle(Prs3d_Drawer)& defaults = m_viewer->context()->DefaultDrawer();
+                shape->Attributes()->SetFaceBoundaryAspect(new Prs3d_LineAspect(
+                    defaults->FaceBoundaryAspect()->Aspect()->Color(), Aspect_TOL_SOLID,
+                    defaults->FaceBoundaryAspect()->Aspect()->Width()));
                 entry.object = shape;
             }
             if (body.visible) {

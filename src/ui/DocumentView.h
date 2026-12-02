@@ -1,5 +1,6 @@
 #pragma once
 
+#include "kernel/Naming.h"
 #include "render/OcctViewer.h"
 #include "render/SketchPresentation.h"
 
@@ -10,6 +11,7 @@
 #include <gp_Ax3.hxx>
 #include <gp_Pln.hxx>
 
+#include <QColor>
 #include <QList>
 #include <QUuid>
 #include <QWidget>
@@ -100,7 +102,8 @@ private:
     struct Entry {
         Handle(AIS_InteractiveObject) object;
         TopoDS_Shape shape;
-        std::optional<QColor> color;
+        std::optional<QColor> color; // the body's, or the part's
+        std::vector<std::pair<kernel::FaceRef, QColor>> faceColors;
         bool visible = true;
     };
 

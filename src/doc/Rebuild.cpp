@@ -1912,6 +1912,7 @@ void publishBodies(PartModel& m, const BuildState& state) {
             body.name = old->name;
             body.visible = old->visible;
             body.color = old->color;
+            body.faceColors = old->faceColors;
         } else if (creator) {
             body.name = creator->type == FeatureType::Import && !creator->import.bodyName.isEmpty()
                             ? creator->import.bodyName

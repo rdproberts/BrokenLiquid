@@ -652,6 +652,41 @@ TEST(Features, RevolveAboutAnAxisOutsideTheSketch) {
     EXPECT_TRUE(loaded.model.feature(id)->revolve == m.feature(id)->revolve);
 }
 
+TEST(PartFile, AppearancesSurviveRebuildsAndFiles) {
+    doc::PartModel m;
+    doc::SketchFeature& base = addSketch(m, kFront, QStringLiteral("Sketch1"));
+    sketch::addRectangle(base.sketch, P2{0, 0}, P2{40, 30});
+    const QUuid boss = addExtrude(m, base.id, 10.0);
+    doc::rebuild(m);
+    ASSERT_EQ(m.bodies.size(), 1u);
+    m.color = QColor(0x2E78C1);
+    doc::Body& body = m.bodies.front();
+    body.color = QColor(0xC0392B);
+    const TopoDS_Face top = body.named.find(doc::namingKey(boss) + "/EndCap").front();
+    body.faceColors.emplace_back(kernel::referenceTo(body.named, top), QColor(0x2E9E5B));
+
+    // A change upstream: the face keeps its colour (found again by name).
+    m.feature(boss)->extrude.depth = 25.0;
+    doc::rebuild(m);
+    ASSERT_EQ(m.bodies.size(), 1u);
+    ASSERT_EQ(m.bodies.front().faceColors.size(), 1u);
+    const kernel::Resolved r = kernel::resolve({&m.bodies.front().named}, m.bodies.front().faceColors.front().first);
+    ASSERT_NE(r.status, kernel::RefStatus::Missing);
+    EXPECT_NEAR(BRepAdaptor_Surface(r.face).Plane().Location().Z(), 25.0, 1e-9);
+
+    QTemporaryDir dir;
+    const QString path = QDir(dir.path()).filePath(QStringLiteral("appearance.blpart"));
+    QString error;
+    ASSERT_TRUE(doc::savePart(m, path, &error)) << error.toStdString();
+    doc::LoadedPart loaded = doc::loadPart(path);
+    ASSERT_TRUE(loaded.ok) << loaded.error.toStdString();
+    doc::rebuild(loaded.model);
+    EXPECT_EQ(loaded.model.color, m.color);
+    ASSERT_EQ(loaded.model.bodies.size(), 1u);
+    EXPECT_EQ(loaded.model.bodies.front().color, m.bodies.front().color);
+    EXPECT_EQ(loaded.model.bodies.front().faceColors, m.bodies.front().faceColors);
+}
+
 TEST(PartFile, ExtrudeEndConditionsAndDraftRoundTrip) {
     BlockWithSquare b(5, 5);
     const QUuid point = b.addPoint(1, 2, 30);

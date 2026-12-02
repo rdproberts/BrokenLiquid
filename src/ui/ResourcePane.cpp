@@ -3,7 +3,12 @@
 #include "ui/CommandRegistry.h"
 #include "ui/Icons.h"
 
+#include <QColorDialog>
 #include <QFileSystemModel>
+#include <QGridLayout>
+#include <QPainter>
+#include <QPixmap>
+#include <QPushButton>
 #include <QHeaderView>
 #include <QLabel>
 #include <QStandardPaths>
@@ -28,9 +33,7 @@ ResourcePane::ResourcePane(CommandRegistry& registry, QWidget* parent) : QTabWid
     addPage(makePlaceholder(tr("View Palette"),
                             tr("Drag standard views onto a drawing sheet.\n\nComing in Phase 5 (Drawings).")),
             QStringLiteral("pane-views"), tr("View Palette"));
-    addPage(makePlaceholder(tr("Appearances"), tr("Colours and materials for faces, bodies and parts.\n\n"
-                                                  "Coming in Phase 3 (Part modelling).")),
-            QStringLiteral("pane-appearance"), tr("Appearances"));
+    addPage(makeAppearances(), QStringLiteral("pane-appearance"), tr("Appearances"));
     addPage(makePlaceholder(tr("Properties"),
                             tr("Part number, description and other custom properties.\n\nComing in Phase 3.")),
             QStringLiteral("pane-properties"), tr("Properties"));
@@ -99,6 +102,75 @@ QWidget* ResourcePane::makeFileExplorer() {
             emit openFileRequested(model->filePath(index));
         }
     });
+    return page;
+}
+
+QWidget* ResourcePane::makeAppearances() {
+    auto* page = new QWidget(this);
+    auto* layout = new QVBoxLayout(page);
+    layout->setContentsMargins(10, 10, 10, 10);
+    layout->setSpacing(8);
+    auto* title = new QLabel(tr("<b>Appearances</b>"), page);
+    title->setObjectName(QStringLiteral("PaneTitle"));
+    layout->addWidget(title);
+    auto* hint = new QLabel(tr("Select faces or bodies, then click a colour. With nothing selected, the colour goes "
+                               "on the whole part (every body without a colour of its own)."),
+                            page);
+    hint->setWordWrap(true);
+    hint->setObjectName(QStringLiteral("PaneHint"));
+    layout->addWidget(hint);
+
+    struct Swatch {
+        const char* name;
+        QRgb rgb;
+    };
+    static const Swatch swatches[] = {
+        {QT_TR_NOOP("Light grey"), 0xB8C2CC}, {QT_TR_NOOP("Steel"), 0x8A9199},    {QT_TR_NOOP("Aluminium"), 0xD3D7DB},
+        {QT_TR_NOOP("Dark grey"), 0x4A4F55},  {QT_TR_NOOP("Black"), 0x232323},    {QT_TR_NOOP("White"), 0xF4F4F2},
+        {QT_TR_NOOP("Brass"), 0xC9A64B},      {QT_TR_NOOP("Copper"), 0xB87333},   {QT_TR_NOOP("Red"), 0xC0392B},
+        {QT_TR_NOOP("Orange"), 0xE67E22},     {QT_TR_NOOP("Yellow"), 0xF1C40F},   {QT_TR_NOOP("Green"), 0x2E9E5B},
+        {QT_TR_NOOP("Teal"), 0x168F80},       {QT_TR_NOOP("Blue"), 0x2E78C1},     {QT_TR_NOOP("Navy"), 0x1F3A60},
+        {QT_TR_NOOP("Purple"), 0x7D3C98},
+    };
+    auto* grid = new QGridLayout;
+    grid->setSpacing(6);
+    int i = 0;
+    for (const Swatch& s : swatches) {
+        const QColor color = QColor::fromRgb(s.rgb);
+        QPixmap chip(26, 26);
+        chip.fill(Qt::transparent);
+        {
+            QPainter painter(&chip);
+            painter.setRenderHint(QPainter::Antialiasing);
+            painter.setPen(QColor(0, 0, 0, 70));
+            painter.setBrush(color);
+            painter.drawRoundedRect(QRectF(0.5, 0.5, 25, 25), 4, 4);
+        }
+        auto* b = new QToolButton(page);
+        b->setIcon(QIcon(chip));
+        b->setIconSize(chip.size());
+        b->setAutoRaise(true);
+        b->setToolTip(tr(s.name));
+        b->setAccessibleName(tr(s.name));
+        connect(b, &QToolButton::clicked, this, [this, color] { emit appearanceRequested(color); });
+        grid->addWidget(b, i / 4, i % 4);
+        ++i;
+    }
+    layout->addLayout(grid);
+
+    auto* more = new QPushButton(tr("More Colours…"), page);
+    connect(more, &QPushButton::clicked, this, [this] {
+        const QColor color = QColorDialog::getColor(QColor(0xB8, 0xC2, 0xCC), this, tr("Appearance"));
+        if (color.isValid()) {
+            emit appearanceRequested(color);
+        }
+    });
+    auto* remove = new QPushButton(tr("Remove Appearance"), page);
+    remove->setToolTip(tr("Take the colour off the selected faces or bodies, or off the part"));
+    connect(remove, &QPushButton::clicked, this, [this] { emit appearanceRequested(std::nullopt); });
+    layout->addWidget(more);
+    layout->addWidget(remove);
+    layout->addStretch(1);
     return page;
 }
 

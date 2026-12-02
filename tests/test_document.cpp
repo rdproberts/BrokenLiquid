@@ -85,6 +85,31 @@ TEST(Document, UndoRestoresEditedBodies) {
     EXPECT_FALSE(d.isModified());
 }
 
+TEST(Document, AppearanceChangesAreTransactions) {
+    doc::Document d(doc::DocumentType::Part, QStringLiteral("Part1"));
+    d.transact(QStringLiteral("Import Body"), [](doc::PartModel& m) {
+        addBox(m, QStringLiteral("Box"));
+        return true;
+    });
+    ASSERT_EQ(d.model().bodies.size(), 1u);
+    EXPECT_TRUE(d.transact(QStringLiteral("Part colour"), [](doc::PartModel& m) {
+        m.color = QColor(0x8A9199);
+        return true;
+    }));
+    const kernel::NamedShape& named = d.model().bodies.front().named;
+    const kernel::FaceRef face = kernel::referenceTo(named, named.faces.front().first);
+    EXPECT_TRUE(d.transact(QStringLiteral("Face colour"), [&face](doc::PartModel& m) {
+        m.bodies.front().faceColors.emplace_back(face, QColor(0xE67E22));
+        return true;
+    }));
+    EXPECT_EQ(d.model().color, QColor(0x8A9199));
+    ASSERT_EQ(d.model().bodies.front().faceColors.size(), 1u);
+    d.undo();
+    EXPECT_TRUE(d.model().bodies.front().faceColors.empty());
+    d.undo();
+    EXPECT_FALSE(d.model().color);
+}
+
 TEST(Document, SavedStateTracking) {
     doc::Document d(doc::DocumentType::Part, QStringLiteral("Part1"));
     d.transact(QStringLiteral("Import Body"), [](doc::PartModel& m) {

@@ -297,6 +297,9 @@ bool savePart(const PartModel& m, const QString& path, QString* error) {
     if (m.material.isSet()) {
         model["material"] = {{"name", m.material.name.toStdString()}, {"density", m.material.density}};
     }
+    if (m.color) {
+        model["appearance"] = str(m.color->name(QColor::HexRgb));
+    }
     if (!m.equations.empty()) {
         json equations = json::array();
         for (const Equation& eq : m.equations) {
@@ -602,6 +605,13 @@ bool savePart(const PartModel& m, const QString& path, QString* error) {
         if (b.color) {
             j["color"] = str(b.color->name(QColor::HexRgb));
         }
+        if (!b.faceColors.empty()) {
+            json faces = json::array();
+            for (const auto& [face, color] : b.faceColors) {
+                faces.push_back({{"face", faceRefJson(face)}, {"color", str(color.name(QColor::HexRgb))}});
+            }
+            j["faceColors"] = faces;
+        }
         bodies.push_back(j);
     }
     model["bodies"] = bodies;
@@ -683,6 +693,12 @@ LoadedPart loadPart(const QString& path) {
             m.material.density = mat.value("density", 0.0);
             if (!m.material.isSet()) {
                 m.material = {};
+            }
+        }
+        if (model.contains("appearance")) {
+            const QColor color(QString::fromStdString(model.at("appearance").get<std::string>()));
+            if (color.isValid()) {
+                m.color = color;
             }
         }
         if (model.contains("equations")) {
@@ -983,6 +999,12 @@ LoadedPart loadPart(const QString& path) {
             b.visible = j.value("visible", true);
             if (j.contains("color")) {
                 b.color = QColor(qstr(j, "color"));
+            }
+            for (const json& f : j.value("faceColors", json::array())) {
+                const QColor color(qstr(f, "color"));
+                if (f.contains("face") && color.isValid()) {
+                    b.faceColors.emplace_back(faceRefFrom(f.at("face")), color);
+                }
             }
             m.bodies.push_back(std::move(b)); // names and colours; the rebuild adds the shapes
         }

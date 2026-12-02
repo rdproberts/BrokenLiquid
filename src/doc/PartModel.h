@@ -34,7 +34,8 @@ struct Body {
     TDF_Label label;               // root label in `xcaf`
     QString sourceFile;            // where it was imported from
     bool visible = true;
-    std::optional<QColor> color;   // user override; unset = imported or default colour
+    std::optional<QColor> color;   // user override; unset = the part's colour, else imported or default
+    std::vector<std::pair<kernel::FaceRef, QColor>> faceColors; // single faces in their own colour, found by name
 };
 
 // A 2D sketch on a plane (PLAN.md 6.6). The plane's X and Y directions are the sketch's axes and
@@ -527,6 +528,7 @@ struct PartModel {
     int rollback = -1;                   // features from this index on are rolled back (-1: none)
     Units units;
     Material material;
+    std::optional<QColor> color; // the part's appearance: the colour of bodies without one of their own
     std::vector<Equation> equations; // in the order the user wrote them
     int importCount = 0;  // numbering for "Imported1", ...
     int sketchCount = 0;  // "Sketch1", ...
