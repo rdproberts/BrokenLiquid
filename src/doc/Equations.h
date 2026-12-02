@@ -27,6 +27,16 @@ std::vector<ModelValue> modelValues(const PartModel& model);
 // dimensions changed. Fills each equation's `valueText` or `error`. Called by rebuild().
 void applyEquations(PartModel& model);
 
+// The equation (one without an error) that sets the value `name` ("Sketch1.D1", "Extrude1.Depth"),
+// or null. Whatever the user types for such a value is replaced on the next rebuild.
+const Equation* equationSetting(const PartModel& model, const QString& name);
+
+// The name equations use for driving dimension `constraint` of a sketch ("Sketch1.D3"), or empty.
+QString dimensionValueName(const PartModel& model, const QUuid& sketch, int constraint);
+
+// The equations (without errors) that set values of a feature or sketch, in the order written.
+std::vector<const Equation*> equationsSetting(const PartModel& model, const QUuid& feature);
+
 // After a sketch or feature was renamed: rewrites the equations that refer to it.
 void renameInEquations(PartModel& model, const QString& oldName, const QString& newName);
 

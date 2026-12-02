@@ -296,3 +296,35 @@ TEST(Equations, SavesLoadsAndUndoes) {
     d.undo();
     EXPECT_NEAR(kernel::computeStats(d.model().bodies.front().shape).volume, 60 * 20 * 10, 1e-6);
 }
+
+TEST(Equations, WhatIsSetByAnEquation) {
+    Block b;
+    b.set({{QStringLiteral("Width"), QStringLiteral("50mm")},
+           {QStringLiteral("Sketch1.D1"), QStringLiteral("Width")},
+           {QStringLiteral("Extrude1.Depth"), QStringLiteral("Width / 5")},
+           {QStringLiteral("Extrude1.Depth2"), QStringLiteral("nonsense +")}});
+    // The sketch's first driving dimension is D1, set by the second equation.
+    const doc::SketchFeature* s = b.m.sketch(b.sketch);
+    ASSERT_TRUE(s);
+    sketch::Id d1 = 0, d2 = 0;
+    for (const sketch::Constraint& c : s->sketch.constraints()) {
+        if (sketch::isDimension(c.type) && c.driving) {
+            (d1 == 0 ? d1 : d2) = c.id;
+        }
+    }
+    ASSERT_NE(d1, 0);
+    ASSERT_NE(d2, 0);
+    EXPECT_EQ(doc::dimensionValueName(b.m, b.sketch, d1), QStringLiteral("Sketch1.D1"));
+    EXPECT_EQ(doc::dimensionValueName(b.m, b.sketch, d2), QStringLiteral("Sketch1.D2"));
+    EXPECT_TRUE(doc::dimensionValueName(b.m, b.sketch, 9999).isEmpty());
+    const doc::Equation* width = doc::equationSetting(b.m, QStringLiteral("Sketch1.D1"));
+    ASSERT_TRUE(width);
+    EXPECT_EQ(width->expression, QStringLiteral("Width"));
+    EXPECT_FALSE(doc::equationSetting(b.m, QStringLiteral("Sketch1.D2")));
+    // One with an error sets nothing, so it is not counted.
+    EXPECT_FALSE(doc::equationSetting(b.m, QStringLiteral("Extrude1.Depth2")));
+    const std::vector<const doc::Equation*> extrude = doc::equationsSetting(b.m, b.extrude);
+    ASSERT_EQ(extrude.size(), 1u);
+    EXPECT_EQ(extrude.front()->target, QStringLiteral("Extrude1.Depth"));
+    EXPECT_EQ(doc::equationsSetting(b.m, b.sketch).size(), 1u);
+}

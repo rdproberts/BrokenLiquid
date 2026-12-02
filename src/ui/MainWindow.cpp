@@ -1604,6 +1604,18 @@ void MainWindow::editFeature(const QUuid& id) {
     if (!f) {
         return;
     }
+    if (f->type != doc::FeatureType::Sketch) {
+        // Values an equation sets are put back on every rebuild: say which before the user types.
+        QStringList driven;
+        for (const doc::Equation* eq : doc::equationsSetting(d->model(), id)) {
+            driven << QStringLiteral("%1 = %2").arg(eq->target.trimmed(), eq->expression.trimmed());
+        }
+        if (!driven.isEmpty()) {
+            QTimer::singleShot(0, this, [this, text = driven.join(QStringLiteral("; "))] {
+                showStatus(tr("Set by equations (change them in Tools > Equations): %1").arg(text), 10000);
+            });
+        }
+    }
     if (f->type == doc::FeatureType::Extrude) {
         startCommand(std::make_unique<ExtrudeCommand>(*this, f->extrude.sketch, f->extrude.cut, id));
     } else if (f->type == doc::FeatureType::Revolve) {

@@ -2,6 +2,7 @@
 
 #include "core/Units.h"
 #include "doc/Document.h"
+#include "doc/Equations.h"
 #include "doc/Rebuild.h"
 #include "ui/DocumentView.h"
 #include "ui/Icons.h"
@@ -1462,6 +1463,16 @@ void SketchEditor::openValueEditor(Id dimension) {
     render::OcctViewer* v = viewer();
     if (!c || !c->driving || !v || !m_view) {
         return;
+    }
+    if (const doc::Document* d = m_host.activeDocument()) {
+        // A value an equation sets would be put back on the next rebuild: say so instead.
+        const QString name = doc::dimensionValueName(d->model(), sketchId(), dimension);
+        if (const doc::Equation* eq = name.isEmpty() ? nullptr : doc::equationSetting(d->model(), name)) {
+            m_host.showStatus(tr("%1 is set by the equation %1 = %2. Change it in Tools > Equations.")
+                                  .arg(name, eq->expression.trimmed()),
+                              8000);
+            return;
+        }
     }
     const Units units = m_host.units();
     auto* editor = new QLineEdit(m_view);

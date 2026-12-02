@@ -222,6 +222,7 @@ void MirrorCommand::preview() {
     square->SetTransparency(0.75);
     view->viewer()->showTemporary(square);
     if (m_noBodies) {
+        showPreviewMessage(tr("Tick the bodies to mirror."));
         return;
     }
     QUuid id;

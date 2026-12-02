@@ -360,6 +360,40 @@ void applyEquations(PartModel& m) {
     }
 }
 
+const Equation* equationSetting(const PartModel& model, const QString& name) {
+    for (const Equation& eq : model.equations) {
+        if (eq.error.isEmpty() && eq.target.trimmed() == name) {
+            return &eq;
+        }
+    }
+    return nullptr;
+}
+
+QString dimensionValueName(const PartModel& model, const QUuid& sketch, int constraint) {
+    // slotsOf only takes the values' addresses; nothing is written through them here.
+    for (const Slot& s : slotsOf(const_cast<PartModel&>(model))) {
+        if (s.sketch && s.sketch->id == sketch && s.constraint == constraint) {
+            return s.name;
+        }
+    }
+    return {};
+}
+
+std::vector<const Equation*> equationsSetting(const PartModel& model, const QUuid& feature) {
+    std::vector<const Equation*> out;
+    const Feature* f = model.feature(feature);
+    if (!f) {
+        return out;
+    }
+    const QString prefix = model.featureName(*f) + QLatin1Char('.');
+    for (const Equation& eq : model.equations) {
+        if (eq.error.isEmpty() && eq.target.trimmed().startsWith(prefix)) {
+            out.push_back(&eq);
+        }
+    }
+    return out;
+}
+
 void renameInEquations(PartModel& model, const QString& oldName, const QString& newName) {
     if (oldName == newName || oldName.isEmpty()) {
         return;
