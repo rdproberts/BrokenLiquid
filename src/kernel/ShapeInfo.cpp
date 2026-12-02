@@ -9,6 +9,7 @@
 #include <GCPnts_AbscissaPoint.hxx>
 #include <NCollection_IndexedDataMap.hxx>
 #include <NCollection_List.hxx>
+#include <Standard_Failure.hxx>
 #include <TopoDS.hxx>
 #include <BRepGProp.hxx>
 #include <Bnd_Box.hxx>
@@ -38,7 +39,7 @@ int countOf(const TopoDS_Shape& shape, TopAbs_ShapeEnum type) {
 }
 } // namespace
 
-ShapeStats computeStats(const TopoDS_Shape& shape) {
+static ShapeStats statsOf(const TopoDS_Shape& shape) {
     ShapeStats s;
     if (shape.IsNull()) {
         return s;
@@ -93,7 +94,7 @@ std::string statusText(BRepCheck_Status status) {
 
 } // namespace
 
-GeometryCheck checkGeometry(const TopoDS_Shape& shape, double smallEdge) {
+static GeometryCheck checkOf(const TopoDS_Shape& shape, double smallEdge) {
     GeometryCheck out;
     if (shape.IsNull()) {
         return out;
@@ -166,7 +167,7 @@ GeometryCheck checkGeometry(const TopoDS_Shape& shape, double smallEdge) {
     return out;
 }
 
-MassProperties massProperties(const TopoDS_Shape& shape, double densityGPerCm3) {
+static MassProperties massOf(const TopoDS_Shape& shape, double densityGPerCm3) {
     MassProperties out;
     if (shape.IsNull()) {
         return out;
@@ -208,6 +209,39 @@ MassProperties massProperties(const TopoDS_Shape& shape, double densityGPerCm3) 
         out.axes[a] = moments[a].second;
     }
     return out;
+}
+
+// The modelling library can throw on a badly damaged shape (an imported one, say): the shape is
+// then reported as not valid instead of the program ending.
+ShapeStats computeStats(const TopoDS_Shape& shape) {
+    try {
+        return statsOf(shape);
+    } catch (const Standard_Failure&) {
+        ShapeStats s;
+        s.valid = false;
+        return s;
+    }
+}
+
+GeometryCheck checkGeometry(const TopoDS_Shape& shape, double smallEdge) {
+    try {
+        return checkOf(shape, smallEdge);
+    } catch (const Standard_Failure& e) {
+        GeometryCheck out;
+        out.valid = false;
+        const std::string what = e.what() ? e.what() : "";
+        out.faults.push_back("The check could not finish" + (what.empty() ? std::string(": the shape is badly damaged")
+                                                                           : ": " + what));
+        return out;
+    }
+}
+
+MassProperties massProperties(const TopoDS_Shape& shape, double densityGPerCm3) {
+    try {
+        return massOf(shape, densityGPerCm3);
+    } catch (const Standard_Failure&) {
+        return {}; // no volume to report
+    }
 }
 
 } // namespace bl::kernel
