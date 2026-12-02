@@ -75,7 +75,7 @@ In phase 3 so far you can extrude, revolve, sweep and loft sketches to add or cu
 extrude can go up to a point or a surface, and taper with a draft angle), add fillets and chamfers
 (one distance, two distances, or a distance and an angle) to edges, whole faces or whole features, shell a body out to a set wall thickness,
 tilt faces by a draft angle,
-mirror bodies, drill plain, counterbored, countersunk and tapped holes (ISO metric
+mirror features, faces or bodies, drill plain, counterbored, countersunk and tapped holes (ISO metric
 or ANSI inch sizes, with a cosmetic thread and the callout a drawing will use), copy features or bodies in
 linear and circular patterns, join, cut and intersect bodies (Combine), move, turn and copy
 whole bodies, add reference planes (at a distance or an angle, through three points, parallel

@@ -29,21 +29,51 @@ Quantity_Color rgb(int r, int g, int b) { return Quantity_Color(r / 255.0, g / 2
 
 } // namespace
 
-MirrorCommand::MirrorCommand(CommandHost& host, const QUuid& editing) : InteractiveCommand(host), m_editing(editing) {
+MirrorCommand::MirrorCommand(CommandHost& host, const QUuid& editing, const QUuid& selected)
+    : InteractiveCommand(host), m_editing(editing) {
     const doc::Document* d = host.activeDocument();
     if (!d) {
         return;
     }
     const doc::PartModel& m = d->model();
-    int index = m.rollback >= 0 ? m.rollback : static_cast<int>(m.features.size());
+    m_index = m.rollback >= 0 ? m.rollback : static_cast<int>(m.features.size());
     if (const doc::Feature* f = editing.isNull() ? nullptr : m.feature(editing)) {
         m_params = f->mirror;
-        index = m.featureIndex(editing);
+        m_index = m.featureIndex(editing);
     }
     static const auto empty = std::make_shared<const doc::BuildState>();
-    m_before = index > 0 && m.features[static_cast<size_t>(index - 1)].after
-                   ? m.features[static_cast<size_t>(index - 1)].after
+    m_before = m_index > 0 && m.features[static_cast<size_t>(m_index - 1)].after
+                   ? m.features[static_cast<size_t>(m_index - 1)].after
                    : empty;
+    m_mode = !m_params.faces.empty()      ? Mode::Faces
+             : !m_params.features.empty() ? Mode::Features
+                                          : Mode::Bodies;
+    if (editing.isNull() && !selected.isNull()) {
+        const std::vector<QUuid> eligible = eligibleFeatures();
+        if (std::find(eligible.begin(), eligible.end(), selected) != eligible.end()) {
+            m_mode = Mode::Features;
+            m_params.features = {selected};
+        }
+    }
+}
+
+std::vector<QUuid> MirrorCommand::eligibleFeatures() const {
+    std::vector<QUuid> out;
+    const doc::Document* d = m_host.activeDocument();
+    if (!d) {
+        return out;
+    }
+    const doc::PartModel& m = d->model();
+    for (int i = 0; i < m_index && i < static_cast<int>(m.features.size()); ++i) {
+        const doc::Feature& f = m.features[static_cast<size_t>(i)];
+        const bool built = f.state == doc::FeatureState::Ok || f.state == doc::FeatureState::Warning;
+        if (built && (f.type == doc::FeatureType::Extrude || f.type == doc::FeatureType::Revolve ||
+                      f.type == doc::FeatureType::Hole || f.type == doc::FeatureType::Sweep ||
+                      f.type == doc::FeatureType::Loft)) {
+            out.push_back(f.id);
+        }
+    }
+    return out;
 }
 
 void MirrorCommand::start() {
@@ -87,9 +117,21 @@ void MirrorCommand::buildPanel() {
     m_building = true;
     PropertyPanel& panel = m_host.panel();
     panel.clearContent();
-    panel.setMessage(tr("Choose the mirror plane, or click a flat face in the graphics area. Untick the bodies "
-                        "that should stay as they are."));
+    panel.setMessage(m_mode == Mode::Faces
+                         ? tr("Click the faces to mirror (each mirrors the feature that made it). To mirror about "
+                              "a face, click the Plane face box first, then the face.")
+                     : m_mode == Mode::Features
+                         ? tr("Tick the features to mirror, and choose the mirror plane or click a flat face in "
+                              "the graphics area.")
+                         : tr("Choose the mirror plane, or click a flat face in the graphics area. Untick the "
+                              "bodies that should stay as they are."));
     const doc::PartModel& m = m_host.activeDocument()->model();
+
+    PanelGroup* what = panel.addGroup(tr("Mirror Of"));
+    QComboBox* mode = what->addChoice(tr("Mirror"), {tr("Features"), tr("Faces"), tr("Bodies")},
+                                      static_cast<int>(m_mode));
+    connect(mode, &QComboBox::currentIndexChanged, this,
+            [this](int i) { setMode(static_cast<Mode>(std::clamp(i, 0, 2))); });
 
     const PlaneChoices choices = planeChoices(m, *m_before, m_params.plane);
     m_choices = choices.refs;
@@ -101,10 +143,65 @@ void MirrorCommand::buildPanel() {
             preview();
         }
     });
-
-    PanelGroup* bodies = panel.addGroup(tr("Bodies to Mirror"));
+    m_planeBox = nullptr;
+    m_facesBox = nullptr;
+    m_featureChecks.clear();
     m_bodyChecks.clear();
-    for (const doc::BuiltBody& b : m_before->bodies) {
+    if (m_mode == Mode::Faces) {
+        m_planeBox = plane->addSelectionBox(tr("Plane face"), 1);
+        m_planeBox->setEntries(m_params.plane.face ? QStringList{tr("Face<1>")} : QStringList{});
+        connect(m_planeBox, &SelectionBox::activated, this, [this] {
+            m_pickingPlane = true;
+            m_planeBox->setActive(true);
+            m_facesBox->setActive(false);
+        });
+        PanelGroup* faces = panel.addGroup(tr("Faces to Mirror"));
+        m_facesBox = faces->addSelectionBox(tr("Faces"), 4);
+        connect(m_facesBox, &SelectionBox::activated, this, [this] {
+            m_pickingPlane = false;
+            m_planeBox->setActive(false);
+            m_facesBox->setActive(true);
+        });
+        connect(m_facesBox, &SelectionBox::removeRequested, this, [this](int row) {
+            if (row >= 0 && row < static_cast<int>(m_params.faces.size())) {
+                m_params.faces.erase(m_params.faces.begin() + row);
+                showFaces();
+                preview();
+            }
+        });
+        connect(m_facesBox, &SelectionBox::clearRequested, this, [this] {
+            m_params.faces.clear();
+            showFaces();
+            preview();
+        });
+        m_planeBox->setActive(m_pickingPlane);
+        m_facesBox->setActive(!m_pickingPlane);
+        showFaces();
+    } else if (m_mode == Mode::Features) {
+        PanelGroup* features = panel.addGroup(tr("Features to Mirror"));
+        const std::vector<QUuid> eligible = eligibleFeatures();
+        for (const QUuid& id : eligible) {
+            const bool on = std::find(m_params.features.begin(), m_params.features.end(), id) != m_params.features.end();
+            QCheckBox* check = features->addCheck(m.feature(id)->name, on);
+            connect(check, &QCheckBox::toggled, this, [this] {
+                m_params.features.clear();
+                for (const auto& [id, box] : m_featureChecks) {
+                    if (box->isChecked()) {
+                        m_params.features.push_back(id);
+                    }
+                }
+                preview();
+            });
+            m_featureChecks.emplace_back(id, check);
+        }
+        if (eligible.empty()) {
+            features->addText(tr("No extrude, revolve, hole, sweep or loft to mirror yet: mirror bodies instead."));
+        }
+    }
+
+    PanelGroup* bodies = m_mode == Mode::Bodies ? panel.addGroup(tr("Bodies to Mirror")) : nullptr;
+    static const std::vector<doc::BuiltBody> none;
+    for (const doc::BuiltBody& b : bodies ? m_before->bodies : none) {
         const doc::Body* shown = m.body(b.id);
         const doc::Feature* creator = m.feature(b.creator);
         const QString name = shown ? shown->name : creator ? creator->name : tr("Body");
@@ -116,8 +213,11 @@ void MirrorCommand::buildPanel() {
     }
 
     PanelGroup* options = panel.addGroup(tr("Options"));
-    m_merge = options->addCheck(tr("Merge with the original"), m_params.merge);
-    m_merge->setToolTip(tr("Join each mirror image to its body where they touch; untick to always make new bodies"));
+    m_merge = options->addCheck(m_mode == Mode::Bodies ? tr("Merge with the original") : tr("Merge result"),
+                                m_params.merge);
+    m_merge->setToolTip(m_mode == Mode::Bodies
+                            ? tr("Join each mirror image to its body where they touch; untick to always make new bodies")
+                            : tr("Join added material to the bodies it touches; untick to make new bodies"));
     connect(m_merge, &QCheckBox::toggled, this, [this](bool on) { setMerge(on); });
     m_building = false;
 }
@@ -132,6 +232,53 @@ void MirrorCommand::bodiesChanged() {
     m_noBodies = on.empty();
     m_params.bodies = on.size() == m_bodyChecks.size() ? std::vector<QUuid>{} : on;
     preview();
+}
+
+void MirrorCommand::showFaces() {
+    if (m_facesBox) {
+        QStringList entries;
+        for (size_t i = 0; i < m_params.faces.size(); ++i) {
+            entries << tr("Face<%1>").arg(i + 1);
+        }
+        m_facesBox->setEntries(entries);
+    }
+}
+
+void MirrorCommand::setMode(Mode mode) {
+    m_mode = mode;
+    // Only what the mode uses is kept: the feature mirrors what it is given.
+    if (mode != Mode::Features) {
+        m_params.features.clear();
+    }
+    if (mode != Mode::Faces) {
+        m_params.faces.clear();
+    }
+    m_pickingPlane = false;
+    buildPanel();
+    preview();
+}
+
+void MirrorCommand::setFeatures(const std::vector<QUuid>& features) {
+    m_mode = Mode::Features;
+    m_params.faces.clear();
+    m_params.features = features;
+    buildPanel();
+    preview();
+}
+
+bool MirrorCommand::pickFace(const QUuid& body, const TopoDS_Face& face) {
+    for (const doc::BuiltBody& b : m_before->bodies) {
+        if (b.id == body) {
+            if (m_mode != Mode::Faces) {
+                setMode(Mode::Faces);
+            }
+            m_params.faces.push_back(kernel::referenceTo(b.shape, face));
+            showFaces();
+            preview();
+            return true;
+        }
+    }
+    return false;
 }
 
 void MirrorCommand::setPlane(const doc::PlaneRef& plane) {
@@ -157,6 +304,33 @@ void MirrorCommand::selectionChanged() {
     if (!view) {
         return;
     }
+    if (m_mode == Mode::Faces && !m_pickingPlane) {
+        // A face to mirror (clicked again: dropped).
+        for (const auto& pick : view->viewer()->selection()) {
+            if (pick.shape.IsNull() || pick.shape.ShapeType() != TopAbs_FACE) {
+                continue;
+            }
+            const QUuid id = view->bodyOf(pick.object);
+            for (const doc::BuiltBody& b : m_before->bodies) {
+                if (b.id != id) {
+                    continue;
+                }
+                const kernel::FaceRef ref = kernel::referenceTo(b.shape, TopoDS::Face(pick.shape));
+                const auto same = std::find(m_params.faces.begin(), m_params.faces.end(), ref);
+                if (same != m_params.faces.end()) {
+                    m_params.faces.erase(same);
+                } else {
+                    m_params.faces.push_back(ref);
+                }
+            }
+        }
+        m_selecting = true;
+        view->viewer()->clearSelection();
+        m_selecting = false;
+        showFaces();
+        preview();
+        return;
+    }
     for (const auto& pick : view->viewer()->selection()) {
         if (!kernel::planeOfFace(pick.shape)) {
             continue;
@@ -166,6 +340,7 @@ void MirrorCommand::selectionChanged() {
             if (b.id == id) {
                 doc::PlaneRef r;
                 r.face = kernel::referenceTo(b.shape, TopoDS::Face(pick.shape));
+                m_pickingPlane = false; // back to picking faces to mirror, in Faces mode
                 setPlane(r);
                 return;
             }
@@ -221,8 +396,12 @@ void MirrorCommand::preview() {
     Handle(AIS_Shape) square = planeSquare(*axes, box, rgb(120, 160, 220), rgb(60, 100, 170));
     square->SetTransparency(0.75);
     view->viewer()->showTemporary(square);
-    if (m_noBodies) {
+    if (m_mode == Mode::Bodies && m_noBodies) {
         showPreviewMessage(tr("Tick the bodies to mirror."));
+        return;
+    }
+    if (m_mode != Mode::Bodies && m_params.features.empty() && m_params.faces.empty()) {
+        showPreviewMessage(m_mode == Mode::Faces ? tr("Click the faces to mirror.") : tr("Tick the features to mirror."));
         return;
     }
     QUuid id;
@@ -240,7 +419,15 @@ void MirrorCommand::preview() {
     BRep_Builder builder;
     TopoDS_Compound shapes;
     builder.MakeCompound(shapes);
-    for (const doc::BuiltBody& b : m_before->bodies) {
+    if (m_mode != Mode::Bodies) {
+        // The faces the mirrored features left (a cut's walls, a boss's sides).
+        const std::string prefix = doc::namingKey(id) + "/";
+        for (const doc::BuiltBody& b : f->after->bodies) {
+            builder.Add(shapes, kernel::facesNamed(b.shape, prefix));
+        }
+    }
+    static const std::vector<doc::BuiltBody> none;
+    for (const doc::BuiltBody& b : m_mode == Mode::Bodies ? m_before->bodies : none) {
         if (m_params.bodies.empty() || std::find(m_params.bodies.begin(), m_params.bodies.end(), b.id) != m_params.bodies.end()) {
             const kernel::NamedShape image = kernel::mirrored(b.shape, plane, "preview");
             if (!image.isNull()) {
@@ -271,8 +458,13 @@ bool MirrorCommand::accept() {
     if (!d) {
         return true;
     }
-    if (m_noBodies) {
+    if (m_mode == Mode::Bodies && m_noBodies) {
         m_host.showStatus(tr("Tick at least one body to mirror."), 6000);
+        return false;
+    }
+    if (m_mode != Mode::Bodies && m_params.features.empty() && m_params.faces.empty()) {
+        m_host.showStatus(m_mode == Mode::Faces ? tr("Click the faces to mirror.") : tr("Tick the features to mirror."),
+                          6000);
         return false;
     }
     QUuid id;

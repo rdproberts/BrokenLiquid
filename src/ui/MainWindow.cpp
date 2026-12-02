@@ -1527,7 +1527,7 @@ void MainWindow::startPlane() {
 
 void MainWindow::startMirror() {
     if (readyForBodyFeature()) {
-        startCommand(std::make_unique<MirrorCommand>(*this));
+        startCommand(std::make_unique<MirrorCommand>(*this, QUuid(), m_tree->selectedFeature()));
     }
 }
 
@@ -2806,6 +2806,9 @@ void MainWindow::runDemo(const QString& demo) {
             if (demo.startsWith(QLatin1String("part-upto"))) {
                 runUpToDemo(demo == QLatin1String("part-upto-panel"));
             }
+            if (demo.startsWith(QLatin1String("part-featmirror"))) {
+                runFeatureMirrorDemo(demo == QLatin1String("part-featmirror-panel"));
+            }
             if (demo.startsWith(QLatin1String("part-whole-fillet"))) {
                 runWholeFilletDemo(demo == QLatin1String("part-whole-fillet-panel"));
             }
@@ -3775,6 +3778,73 @@ void MainWindow::runRefPlanesDemo(bool stopInPanel) {
     if (m_activeView) {
         m_activeView->viewer()->setStandardView(render::StandardView::Isometric);
     }
+}
+
+void MainWindow::runFeatureMirrorDemo(bool stopInPanel) {
+    // The hole cut through the bracket's upright (at y = 30), picked by its wall, mirrored about a
+    // plane at y = 25: a second hole at y = 20.
+    doc::Document* d = activeDocument();
+    if (!d || d->model().bodies.empty()) {
+        return;
+    }
+    QUuid cut;
+    for (const doc::Feature& f : d->model().features) {
+        if (f.type == doc::FeatureType::Extrude && f.extrude.cut) {
+            cut = f.id;
+        }
+    }
+    const doc::Body& body = d->model().bodies.front();
+    const QUuid bodyId = body.id;
+    TopoDS_Face wall;
+    const std::string cutKey = doc::namingKey(cut) + "/";
+    for (const auto& [face, name] : body.named.faces) {
+        if (name.rfind(cutKey, 0) == 0 && !kernel::planeOfFace(face)) {
+            wall = face;
+            break;
+        }
+    }
+    startPlane();
+    auto* planeCommand = dynamic_cast<PlaneCommand*>(m_command.get());
+    if (wall.IsNull() || !planeCommand) {
+        spdlog::error("demo part-featmirror: no hole wall or no plane command");
+        return;
+    }
+    doc::PlaneParams params;
+    params.base.standard = 1; // Top
+    params.distance = 25.0;
+    planeCommand->setParams(params);
+    finishCommand(true);
+    QUuid plane;
+    for (const doc::Feature& f : d->model().features) {
+        if (f.type == doc::FeatureType::Plane) {
+            plane = f.id;
+        }
+    }
+    const double before = kernel::computeStats(d->model().bodies.front().shape).volume;
+    startMirror();
+    auto* mirror = dynamic_cast<MirrorCommand*>(m_command.get());
+    if (plane.isNull() || !mirror) {
+        spdlog::error("demo part-featmirror: no plane or no mirror command");
+        return;
+    }
+    doc::PlaneRef ref;
+    ref.feature = plane;
+    mirror->setPlane(ref);
+    mirror->setMode(MirrorCommand::Mode::Faces);
+    if (!mirror->pickFace(bodyId, wall)) {
+        spdlog::error("demo part-featmirror: the hole wall was refused");
+    }
+    if (stopInPanel) {
+        return;
+    }
+    finishCommand(true);
+    if (m_command) {
+        spdlog::error("demo part-featmirror: mirror refused");
+        finishCommand(false, true);
+        return;
+    }
+    spdlog::info("demo part-featmirror: volume {:.3f} -> {:.3f}", before,
+                 kernel::computeStats(d->model().bodies.front().shape).volume);
 }
 
 void MainWindow::runWholeFilletDemo(bool stopInPanel) {

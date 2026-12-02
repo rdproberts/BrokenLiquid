@@ -492,6 +492,7 @@ bool savePart(const PartModel& m, const QString& path, QString* error) {
             }
             j["bodies"] = bodies;
             j["merge"] = p.merge;
+            wholeItemsJson(j, p.faces, p.features);
             break;
         }
         case FeatureType::Plane: {
@@ -854,6 +855,8 @@ LoadedPart loadPart(const QString& path) {
                     }
                 }
                 f.mirror.merge = j.value("merge", true);
+                f.mirror.features = idsFrom(j, "features");
+                f.mirror.faces = facesFrom(j);
             } else if (type == "plane") {
                 f.type = FeatureType::Plane;
                 PlaneParams& p = f.plane;

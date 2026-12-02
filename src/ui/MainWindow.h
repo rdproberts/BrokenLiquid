@@ -158,6 +158,7 @@ private:
     void runUpToDemo(bool stopInPanel);       // after the part demo: a tapered cut up to the back face
     void runChamferAngleDemo(bool stopInPanel); // after the part demo: hole rims bevelled by angle and distance
     void runWholeFilletDemo(bool stopInPanel);  // after the part demo: a whole face and a whole feature rounded
+    void runFeatureMirrorDemo(bool stopInPanel); // after the part demo: its hole mirrored, picked by its wall
     void runCsysDemo(bool stopInPanel);       // after the part demo: a coordinate system on the hole
     void runAxisDemo(bool stopInPanel);       // after the part demo: an axis through the hole, a point on a corner
     void runBodyDemo(bool combine, bool stopInPanel); // after the part demo: copy the bracket, cut it out

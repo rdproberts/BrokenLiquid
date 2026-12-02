@@ -203,12 +203,16 @@ struct DraftParams {
     bool operator==(const DraftParams&) const = default;
 };
 
-// Mirror (PLAN.md 6.7): bodies mirrored about a plane. The copy merges into its original when they
-// touch (a symmetric part, mirrored about one of its own faces), or becomes a body of its own.
+// Mirror (PLAN.md 6.7): features, faces or bodies mirrored about a plane. A mirrored feature's
+// solid is added or cut again on the other side; a face stands for the feature that made it. A
+// mirrored body merges into its original when they touch (a symmetric part, mirrored about one of
+// its own faces), or becomes a body of its own.
 struct MirrorParams {
     PlaneRef plane;
-    std::vector<QUuid> bodies; // the bodies to mirror; empty: all of them
-    bool merge = true;         // false: the copies are always new bodies
+    std::vector<QUuid> features;        // the features to mirror (extrudes, revolves, holes, sweeps, lofts) ...
+    std::vector<kernel::FaceRef> faces; // ... and the features that made these faces; with neither ...
+    std::vector<QUuid> bodies;          // ... the bodies to mirror (empty: all of them)
+    bool merge = true;                  // false: the copies are always new bodies
 
     bool operator==(const MirrorParams&) const = default;
 };

@@ -1251,7 +1251,99 @@ void buildCsys(Feature& f, BuildState& state) {
 }
 
 // Mirror: a mirror image of each body, merged into its original when they touch.
-void buildMirror(Feature& f, BuildState& state) {
+// Mirror of features (and of the features that made picked faces): each one's solid again, mirrored,
+// added or cut like the original.
+void mirrorFeatures(const PartModel& m, Feature& f, int index, BuildState& state, const gp_Ax2& plane,
+                    kernel::RefStatus status) {
+    const MirrorParams& p = f.mirror;
+    std::vector<QUuid> seeds = p.features;
+    int missing = 0;
+    if (!p.faces.empty()) {
+        // A face stands for the feature its name starts with ("<feature key>/...").
+        const std::vector<const kernel::NamedShape*> shapes = shapesOf(state);
+        const FoundFaces found = findFaces(shapes, p.faces);
+        missing = found.missing;
+        for (const auto& [shape, faces] : found.byBody) {
+            for (const TopoDS_Face& face : faces) {
+                const std::vector<std::string> names = shapes[static_cast<size_t>(shape)]->namesOf(face);
+                const std::string key = names.empty() ? std::string() : names.front().substr(0, names.front().find('/'));
+                const auto maker = std::find_if(m.features.begin(), m.features.begin() + index,
+                                                [&](const Feature& g) { return namingKey(g.id) == key; });
+                if (maker == m.features.begin() + index) {
+                    setError(f, tr("A picked face was not made by a feature that can be mirrored. Mirror its body "
+                                   "instead."));
+                    return;
+                }
+                if (std::find(seeds.begin(), seeds.end(), maker->id) == seeds.end()) {
+                    seeds.push_back(maker->id);
+                }
+            }
+        }
+        if (seeds.empty()) {
+            setError(f, tr("The picked faces are gone. Edit the feature and pick them again."));
+            return;
+        }
+    }
+    // In the order of the history, as the originals were made.
+    std::sort(seeds.begin(), seeds.end(),
+              [&m](const QUuid& a, const QUuid& b) { return m.featureIndex(a) < m.featureIndex(b); });
+    const std::string key = namingKey(f.id);
+    int missed = 0;
+    for (const QUuid& id : seeds) {
+        const int seedIndex = m.featureIndex(id);
+        const Feature* seed = m.feature(id);
+        if (!seed || seedIndex < 0 || seedIndex >= index) {
+            setError(f, tr("A feature this mirror copies is gone. Edit the mirror."));
+            return;
+        }
+        if (seed->state == FeatureState::Error || seed->state == FeatureState::Suppressed ||
+            seed->state == FeatureState::RolledBack) {
+            setError(f, tr("%1, which this mirror copies, is not built.").arg(seed->name));
+            return;
+        }
+        bool cut = false, merge = true;
+        QString why;
+        const kernel::NamedShape tool = featureTool(m, *seed, state, &cut, &merge, &why);
+        if (tool.isNull()) {
+            setError(f, tr("%1 could not be mirrored: %2").arg(seed->name, why));
+            return;
+        }
+        std::string error;
+        kernel::NamedShape image = kernel::mirrored(tool, plane, key, &error);
+        if (image.isNull()) {
+            setError(f, tr("The mirror failed: %1.").arg(QString::fromStdString(error)));
+            return;
+        }
+        if (cut) {
+            bool touched = false;
+            if (!applyToolTo(state, image, true, merge, QUuid(), f.id, &touched, &why)) {
+                setError(f, why);
+                return;
+            }
+            missed += touched ? 0 : 1;
+            continue;
+        }
+        std::vector<std::pair<kernel::NamedShape, QUuid>> copies;
+        copies.emplace_back(std::move(image), QUuid::createUuidV5(f.id, seed->id.toString()));
+        if (!addCopies(state, copies, merge, f.id, &why)) {
+            setError(f, why);
+            return;
+        }
+    }
+    if (missed > 0) {
+        f.state = FeatureState::Warning;
+        f.message = tr("%n mirrored cut(s) miss the body and cut nothing.", nullptr, missed);
+    } else if (missing > 0) {
+        f.state = FeatureState::Warning;
+        f.message = tr("%n of the picked faces are gone; the others were used. Edit the feature to pick again.",
+                       nullptr, missing);
+    } else if (status != kernel::RefStatus::Exact) {
+        f.state = FeatureState::Warning;
+        f.message = tr("The face this mirror uses changed upstream and was found by its shape. Check the result.");
+    }
+}
+
+void buildMirror(const PartModel& m, Feature& f, int index, BuildState& state) {
     const MirrorParams& p = f.mirror;
     QString why;
     kernel::RefStatus status = kernel::RefStatus::Exact;
@@ -1261,6 +1353,10 @@ void buildMirror(Feature& f, BuildState& state) {
         return;
     }
     const gp_Ax2 plane(axes->Location(), axes->Direction());
+    if (!p.features.empty() || !p.faces.empty()) {
+        mirrorFeatures(m, f, index, state, plane, status);
+        return;
+    }
     std::vector<size_t> targets;
     for (size_t i = 0; i < state.bodies.size(); ++i) {
         if (p.bodies.empty() || std::find(p.bodies.begin(), p.bodies.end(), state.bodies[i].id) != p.bodies.end()) {
@@ -2083,7 +2179,7 @@ void rebuild(PartModel& m, const PartModel* previous) {
             case FeatureType::Shell: buildShell(f, next); break;
             case FeatureType::Draft: buildDraft(f, next); break;
             case FeatureType::Plane: buildPlane(f, next); break;
-            case FeatureType::Mirror: buildMirror(f, next); break;
+            case FeatureType::Mirror: buildMirror(m, f, static_cast<int>(i), next); break;
             case FeatureType::Pattern: buildPattern(m, f, static_cast<int>(i), next); break;
             case FeatureType::Hole: buildHole(m, f, static_cast<int>(i), next); break;
             case FeatureType::Sweep: buildSweep(m, f, static_cast<int>(i), next); break;
