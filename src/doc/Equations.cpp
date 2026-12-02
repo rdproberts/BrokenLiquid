@@ -9,7 +9,6 @@
 
 #include <algorithm>
 #include <cmath>
-#include <functional>
 #include <numbers>
 
 namespace bl::doc {
@@ -235,39 +234,11 @@ void applyEquations(PartModel& m) {
 
     // Changed sketch dimensions: (slot, old value), to put back if the sketch cannot take them.
     std::vector<std::pair<int, double>> changed;
-    std::vector<size_t> stack;
 
-    std::function<void(size_t)> work = [&](size_t i) {
+    // Works out equation i once those it uses are worked out.
+    auto finish = [&](size_t i) {
         Item& item = items[i];
         Equation& eq = m.equations[i];
-        if (item.state == 2) {
-            return;
-        }
-        item.state = 1;
-        stack.push_back(i);
-        if (eq.error.isEmpty()) {
-            for (const std::string& ref : item.expression.references()) {
-                const auto it = byTarget.constFind(q(ref));
-                if (it == byTarget.cend()) {
-                    continue;
-                }
-                const size_t j = it.value();
-                if (items[j].state == 1) { // a loop: every equation on it fails
-                    QStringList names;
-                    const auto from = std::find(stack.begin(), stack.end(), j);
-                    for (auto s = from; s != stack.end(); ++s) {
-                        names << m.equations[*s].target.trimmed();
-                    }
-                    names << m.equations[j].target.trimmed();
-                    const QString loop = tr("These equations depend on each other: %1.").arg(names.join(QStringLiteral(" → ")));
-                    for (auto s = from; s != stack.end(); ++s) {
-                        m.equations[*s].error = loop;
-                    }
-                    continue;
-                }
-                work(j);
-            }
-        }
         if (eq.error.isEmpty()) {
             auto lookup = [&](const std::string& name, std::string* why) -> std::optional<expr::Quantity> {
                 const QString key = q(name);
@@ -322,11 +293,61 @@ void applyEquations(PartModel& m) {
                 }
             }
         }
-        stack.pop_back();
-        item.state = 2;
     };
-    for (size_t i = 0; i < n; ++i) {
-        work(i);
+
+    // Depth first through the references, with a stack of its own rather than recursion: a chain
+    // of equations is as long as the file makes it. Each frame is an equation being worked out and
+    // the next of its references to look at.
+    struct Frame {
+        size_t item;
+        size_t ref = 0;
+        bool explore = false;
+    };
+    std::vector<Frame> frames;
+    auto enter = [&](size_t i) {
+        items[i].state = 1;
+        frames.push_back({i, 0, m.equations[i].error.isEmpty()});
+    };
+    for (size_t first = 0; first < n; ++first) {
+        if (items[first].state != 0) {
+            continue;
+        }
+        enter(first);
+        while (!frames.empty()) {
+            Frame& f = frames.back();
+            const size_t i = f.item;
+            const std::vector<std::string>& refs = items[i].expression.references();
+            bool deeper = false;
+            while (f.explore && f.ref < refs.size()) {
+                const auto it = byTarget.constFind(q(refs[f.ref++]));
+                if (it == byTarget.cend()) {
+                    continue;
+                }
+                const size_t j = it.value();
+                if (items[j].state == 1) { // a loop: every equation on it fails
+                    QStringList names;
+                    const auto from = std::find_if(frames.begin(), frames.end(), [j](const Frame& g) { return g.item == j; });
+                    for (auto g = from; g != frames.end(); ++g) {
+                        names << m.equations[g->item].target.trimmed();
+                    }
+                    names << m.equations[j].target.trimmed();
+                    const QString loop = tr("These equations depend on each other: %1.").arg(names.join(QStringLiteral(" → ")));
+                    for (auto g = from; g != frames.end(); ++g) {
+                        m.equations[g->item].error = loop;
+                    }
+                } else if (items[j].state == 0) {
+                    enter(j); // may move f: look no further at it
+                    deeper = true;
+                    break;
+                }
+            }
+            if (deeper) {
+                continue;
+            }
+            finish(i);
+            items[i].state = 2;
+            frames.pop_back();
+        }
     }
 
     // Re-solve the sketches whose dimensions changed; one that cannot take the new values keeps

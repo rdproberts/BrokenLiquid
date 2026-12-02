@@ -183,6 +183,35 @@ TEST(Expression, Errors) {
     EXPECT_EQ(errorOf("1.2.3"), "Not a number: '1.2.3'");
 }
 
+TEST(Expression, DeepNestingFailsCleanly) {
+    // Text from a damaged or hand-edited file can nest without end; it fails with a reason instead
+    // of running out of stack in the parser, the evaluation or the tree's destruction.
+    const std::string tooComplex = "The expression is too complex";
+    const int n = 100000;
+    EXPECT_EQ(errorOf(std::string(n, '(') + "1" + std::string(n, ')')), tooComplex);
+    EXPECT_EQ(errorOf(std::string(n, '-') + "1"), tooComplex);
+    std::string sum = "1";
+    std::string power = "1";
+    std::string calls = "1";
+    for (int i = 0; i < n; ++i) {
+        sum += "+1";
+        power += "^1";
+    }
+    for (int i = 0; i < n / 10; ++i) {
+        calls = "abs(" + calls + ")";
+    }
+    EXPECT_EQ(errorOf(sum), tooComplex);
+    EXPECT_EQ(errorOf(power), tooComplex);
+    EXPECT_EQ(errorOf(calls), tooComplex);
+    // Nesting people write still works.
+    EXPECT_DOUBLE_EQ(run(std::string(50, '(') + "2" + std::string(50, ')')).value->value, 2.0);
+    std::string fifty = "0";
+    for (int i = 0; i < 50; ++i) {
+        fifty += " + 1";
+    }
+    EXPECT_DOUBLE_EQ(run(fifty).value->value, 50.0);
+}
+
 TEST(Expression, NamesAndRenaming) {
     EXPECT_TRUE(expr::isVariableName("Width"));
     EXPECT_TRUE(expr::isVariableName("wall_2"));
@@ -250,6 +279,28 @@ TEST(Equations, ErrorsChangeNothing) {
     b.set({{"A", "1 +"}, {"Extrude1.Depth", "A"}});
     EXPECT_EQ(b.eq(0).error, QStringLiteral("The expression ends too soon"));
     EXPECT_EQ(b.eq(1).error, QStringLiteral("A has an error."));
+}
+
+TEST(Equations, LongChainsWork) {
+    // Each equation uses the one after it, so working them out goes as deep as the chain is long.
+    const int n = 20000;
+    doc::PartModel m;
+    for (int i = 0; i < n; ++i) {
+        doc::Equation eq;
+        eq.target = QStringLiteral("V%1").arg(i);
+        eq.expression = i + 1 < n ? QStringLiteral("V%1 + 1").arg(i + 1) : QStringLiteral("1");
+        m.equations.push_back(eq);
+    }
+    doc::applyEquations(m);
+    EXPECT_TRUE(m.equations.front().error.isEmpty()) << m.equations.front().error.toStdString();
+    EXPECT_EQ(m.equations.front().valueText, QString::number(n));
+
+    // The same chain closed into a loop: every equation on it fails, none crashes.
+    m.equations.back().expression = QStringLiteral("V0 + 1");
+    doc::applyEquations(m);
+    for (const doc::Equation& eq : m.equations) {
+        ASSERT_TRUE(eq.error.startsWith(QStringLiteral("These equations depend on each other: V0 → V1 → V2"))) << eq.error.left(80).toStdString();
+    }
 }
 
 TEST(Equations, ValuesListAndRenaming) {

@@ -14,11 +14,18 @@ struct Node {
     Quantity q;                                 // Number
     std::string name;                           // Name, Call
     std::vector<std::shared_ptr<const Node>> args;
+    int height = 1; // levels in the tree below and including this node
 };
 
 namespace {
 
 constexpr double kDegree = std::numbers::pi / 180.0;
+
+// Parsing, evaluating and freeing a tree all recurse through it, so text that nests without end
+// (from a damaged or hand-edited file) is refused rather than allowed to run out of stack. Far
+// beyond anything typed: 200 brackets deep, or a sum of 200 terms.
+constexpr int kMaxNesting = 200;
+constexpr const char* kTooComplex = "The expression is too complex";
 
 struct Unit {
     const char* name;
@@ -242,10 +249,18 @@ private:
         return "Unexpected " + quoted(m_text.substr(t.start, t.end - t.start));
     }
 
-    static NodePtr make(Node::Kind kind, std::vector<NodePtr> args) {
+    static NodePtr make(Node::Kind kind, std::vector<NodePtr> args, std::string& error, std::string name = {}) {
         auto n = std::make_shared<Node>();
         n->kind = kind;
+        n->name = std::move(name);
+        for (const NodePtr& a : args) {
+            n->height = std::max(n->height, a->height + 1);
+        }
         n->args = std::move(args);
+        if (n->height > kMaxNesting) {
+            error = kTooComplex;
+            return nullptr;
+        }
         return n;
     }
 
@@ -257,7 +272,7 @@ private:
             if (!right) {
                 return nullptr;
             }
-            left = make(add ? Node::Kind::Add : Node::Kind::Sub, {left, right});
+            left = make(add ? Node::Kind::Add : Node::Kind::Sub, {left, right}, error);
         }
         return left;
     }
@@ -270,16 +285,28 @@ private:
             if (!right) {
                 return nullptr;
             }
-            left = make(mul ? Node::Kind::Mul : Node::Kind::Div, {left, right});
+            left = make(mul ? Node::Kind::Mul : Node::Kind::Div, {left, right}, error);
         }
         return left;
     }
 
+    // Every way the parser goes deeper (a sign, a power, a bracket, a call) passes through here.
     NodePtr unary(std::string& error) {
+        if (m_depth == kMaxNesting) {
+            error = kTooComplex;
+            return nullptr;
+        }
+        ++m_depth;
+        NodePtr v = signedValue(error);
+        --m_depth;
+        return v;
+    }
+
+    NodePtr signedValue(std::string& error) {
         if (peek().kind == Token::Kind::Plus || peek().kind == Token::Kind::Minus) {
             const bool negate = next().kind == Token::Kind::Minus;
             NodePtr v = unary(error);
-            return v && negate ? make(Node::Kind::Negate, {v}) : v;
+            return v && negate ? make(Node::Kind::Negate, {v}, error) : v;
         }
         return power(error);
     }
@@ -292,7 +319,7 @@ private:
             if (!exponent) {
                 return nullptr;
             }
-            return make(Node::Kind::Pow, {base, exponent});
+            return make(Node::Kind::Pow, {base, exponent}, error);
         }
         return base;
     }
@@ -353,11 +380,7 @@ private:
                             (f->minArgs == 1 && f->maxArgs == 1 ? " value" : " values");
                     return nullptr;
                 }
-                auto n = std::make_shared<Node>();
-                n->kind = Node::Kind::Call;
-                n->name = f->name;
-                n->args = std::move(args);
-                return n;
+                return make(Node::Kind::Call, std::move(args), error, f->name);
             }
             auto n = std::make_shared<Node>();
             if (name == "pi") {
@@ -378,6 +401,7 @@ private:
     std::vector<Token> m_t;
     std::string_view m_text;
     size_t m_i = 0;
+    int m_depth = 0;
     std::vector<std::string> m_refs;
 };
 
