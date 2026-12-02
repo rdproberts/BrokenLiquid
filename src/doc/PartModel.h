@@ -331,6 +331,16 @@ struct Feature {
     }
 };
 
+// What the part is made of. An empty name means no material: mass properties then show volume
+// and area only.
+struct Material {
+    QString name;
+    double density = 0.0; // g/cm³
+
+    bool isSet() const { return !name.isEmpty() && density > 0.0; }
+    bool operator==(const Material&) const = default;
+};
+
 // The editable state of a part document. Undo/redo snapshots this whole struct.
 struct PartModel {
     std::vector<Feature> features;       // the history, in order
@@ -339,6 +349,7 @@ struct PartModel {
     std::vector<BuiltPlane> planes;      // rebuild output: the reference planes that built
     int rollback = -1;                   // features from this index on are rolled back (-1: none)
     Units units;
+    Material material;
     int importCount = 0;  // numbering for "Imported1", ...
     int sketchCount = 0;  // "Sketch1", ...
     int extrudeCount = 0; // "Extrude1", ...

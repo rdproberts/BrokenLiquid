@@ -77,7 +77,7 @@ FeatureTreePanel::FeatureTreePanel(QWidget* parent)
     m_root = addNode(nullptr, QStringLiteral("doc"), tr("Part1"), QStringLiteral("tree-part"));
     addNode(m_root, QStringLiteral("history"), tr("History"), QStringLiteral("tree-folder"));
     m_bodies = addNode(m_root, QStringLiteral("bodies"), tr("Bodies"), QStringLiteral("tree-folder"));
-    addNode(m_root, QStringLiteral("material"), tr("Material (none)"), QStringLiteral("tree-material"));
+    m_material = addNode(m_root, QStringLiteral("material"), tr("Material (none)"), QStringLiteral("tree-material"));
     addNode(m_root, QStringLiteral("plane.front"), tr("Front Plane"), QStringLiteral("tree-plane"));
     addNode(m_root, QStringLiteral("plane.top"), tr("Top Plane"), QStringLiteral("tree-plane"));
     addNode(m_root, QStringLiteral("plane.right"), tr("Right Plane"), QStringLiteral("tree-plane"));
@@ -102,6 +102,10 @@ FeatureTreePanel::FeatureTreePanel(QWidget* parent)
         }
         if (const QUuid id = featureId(item); !id.isNull()) {
             emit featureEditRequested(id);
+            return;
+        }
+        if (item == m_material && m_document) {
+            emit materialEditRequested();
             return;
         }
         emit itemActivated(item->data(0, kIdRole).toString());
@@ -236,6 +240,17 @@ void FeatureTreePanel::rebuild() {
     m_filter->setVisible(m_document != nullptr);
     m_empty->setVisible(m_document == nullptr);
     m_root->setText(0, m_document ? m_document->title() : tr("No document"));
+    if (m_document && m_document->model().material.isSet()) {
+        const doc::Material& mat = m_document->model().material;
+        m_material->setText(0, tr("Material: %1").arg(mat.name));
+        m_material->setToolTip(0, tr("%1, %2\nDouble-click to change it.")
+                                      .arg(mat.name, QString::fromStdString(units::formatDensity(
+                                                         mat.density, m_document->model().units))));
+    } else {
+        m_material->setText(0, tr("Material (none)"));
+        m_material->setToolTip(0, tr("No material yet: mass properties show volume and area only.\n"
+                                     "Double-click to pick one."));
+    }
 
     int count = 0;
     if (m_document) {
@@ -428,6 +443,19 @@ void FeatureTreePanel::setSelectedBodies(const QList<QUuid>& ids) {
 
 void FeatureTreePanel::showContextMenu(const QPoint& pos) {
     QTreeWidgetItem* item = m_tree->itemAt(pos);
+    if (m_document && item && item == m_material) {
+        QMenu menu(this);
+        QAction* edit = menu.addAction(icon(QStringLiteral("tree-material")), tr("Edit Material…"));
+        QAction* remove = menu.addAction(tr("Remove Material"));
+        remove->setEnabled(m_document->model().material.isSet());
+        QAction* chosen = menu.exec(m_tree->viewport()->mapToGlobal(pos));
+        if (chosen == edit) {
+            emit materialEditRequested();
+        } else if (chosen == remove) {
+            emit materialRemoveRequested();
+        }
+        return;
+    }
     if (m_document && !featureId(item).isNull()) {
         showFeatureMenu(item, m_tree->viewport()->mapToGlobal(pos));
         return;

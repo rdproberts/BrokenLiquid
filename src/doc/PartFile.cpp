@@ -216,6 +216,9 @@ bool savePart(const PartModel& m, const QString& path, QString* error) {
     model["units"] = {{"system", units::systemName(m.units.system)},
                       {"decimals", m.units.decimals},
                       {"angleDecimals", m.units.angleDecimals}};
+    if (m.material.isSet()) {
+        model["material"] = {{"name", m.material.name.toStdString()}, {"density", m.material.density}};
+    }
     model["counters"] = {{"import", m.importCount},   {"sketch", m.sketchCount},
                          {"extrude", m.extrudeCount}, {"cut", m.cutCount},
                          {"revolve", m.revolveCount}, {"revolveCut", m.revolveCutCount},
@@ -496,6 +499,14 @@ LoadedPart loadPart(const QString& path) {
         m.units.system = units::systemFromName(u.value("system", std::string("mm"))).value_or(UnitSystem::Millimetre);
         m.units.decimals = u.value("decimals", 2);
         m.units.angleDecimals = u.value("angleDecimals", 2);
+        if (model.contains("material")) {
+            const json& mat = model.at("material");
+            m.material.name = QString::fromStdString(mat.value("name", std::string()));
+            m.material.density = mat.value("density", 0.0);
+            if (!m.material.isSet()) {
+                m.material = {};
+            }
+        }
         const json& c = model.at("counters");
         m.importCount = c.value("import", 0);
         m.sketchCount = c.value("sketch", 0);

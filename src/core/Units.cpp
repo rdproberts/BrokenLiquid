@@ -1,5 +1,6 @@
 #include "core/Units.h"
 
+#include <algorithm>
 #include <cctype>
 #include <cmath>
 #include <cstdio>
@@ -82,6 +83,51 @@ std::string formatVolume(double mm3, const Units& u) {
 
 std::string formatAngle(double radians, const Units& u) {
     return fixed(radians * 180.0 / std::numbers::pi, u.angleDecimals) + "\xC2\xB0"; // °
+}
+
+const char* massSymbol(UnitSystem system) {
+    switch (system) {
+    case UnitSystem::Millimetre:
+    case UnitSystem::Centimetre: return "g";
+    case UnitSystem::Metre: return "kg";
+    case UnitSystem::Inch: return "lb";
+    }
+    return "g";
+}
+
+double massFactor(UnitSystem system) {
+    switch (system) {
+    case UnitSystem::Millimetre:
+    case UnitSystem::Centimetre: return 1.0;
+    case UnitSystem::Metre: return 1000.0;
+    case UnitSystem::Inch: return 453.59237;
+    }
+    return 1.0;
+}
+
+std::string formatMass(double grams, const Units& u) {
+    return fixed(grams / massFactor(u.system), u.decimals) + ' ' + massSymbol(u.system);
+}
+
+std::string formatDensity(double gPerCm3, const Units& u) {
+    switch (u.system) {
+    case UnitSystem::Millimetre:
+    case UnitSystem::Centimetre: return fixed(gPerCm3, std::max(u.decimals, 2)) + " g/cm\xC2\xB3";
+    case UnitSystem::Metre: return fixed(gPerCm3 * 1000.0, u.decimals) + " kg/m\xC2\xB3";
+    case UnitSystem::Inch:
+        return fixed(gPerCm3 * 16.387064 / 453.59237, std::max(u.decimals, 4)) + " lb/in\xC2\xB3";
+    }
+    return fixed(gPerCm3, 2) + " g/cm\xC2\xB3";
+}
+
+std::string inertiaSymbol(UnitSystem system) {
+    return std::string(massSymbol(system)) + "\xC2\xB7" + lengthSymbol(system) + "\xC2\xB2"; // mass·length²
+}
+
+std::string formatInertia(double gMm2, const Units& u, bool withSymbol) {
+    const double f = lengthFactor(u.system);
+    std::string s = fixed(gMm2 / (massFactor(u.system) * f * f), u.decimals);
+    return withSymbol ? s + ' ' + inertiaSymbol(u.system) : s;
 }
 
 namespace {

@@ -37,6 +37,20 @@ std::string formatArea(double mm2, const Units& u);
 std::string formatVolume(double mm3, const Units& u);
 std::string formatAngle(double radians, const Units& u);
 
+// Mass follows the unit system: grams for mm and cm, kilograms for m, pounds for inches.
+const char* massSymbol(UnitSystem system);
+// Grams per display mass unit (g: 1, kg: 1000, lb: 453.59237).
+double massFactor(UnitSystem system);
+// A mass stored in grams, with the unit symbol appended.
+std::string formatMass(double grams, const Units& u);
+// A density stored in g/cm³, shown in mass per cubed length of the system (g/mm³ would be
+// unreadable, so mm and cm both show g/cm³; m shows kg/m³ and inches lb/in³).
+std::string formatDensity(double gPerCm3, const Units& u);
+// A moment of inertia stored in g·mm², shown in mass·length² of the system.
+std::string formatInertia(double gMm2, const Units& u, bool withSymbol = true);
+// "g·mm²", "kg·m²", "lb·in²" ...
+std::string inertiaSymbol(UnitSystem system);
+
 // Parses user input for a length into millimetres. Accepts plain numbers (document units),
 // numbers with a unit ("20mm", "2 in", "1.5cm", "0.1m", "3\""), and simple arithmetic with
 // + - * / and parentheses ("10+5", "=(40-2*3)/2", "1in + 5mm"). A leading '=' is allowed.

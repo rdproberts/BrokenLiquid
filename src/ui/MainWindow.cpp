@@ -25,6 +25,7 @@
 #include "ui/MirrorCommand.h"
 #include "ui/PatternCommand.h"
 #include "ui/HoleCommand.h"
+#include "ui/MaterialDialog.h"
 #include "ui/SweepLoftCommand.h"
 #include "ui/OptionsDialog.h"
 #include "ui/PlaneCommand.h"
@@ -112,7 +113,7 @@ const char* const kDocumentCommands[] = {
     "view.back", "view.left", "view.right", "view.top", "view.bottom", "view.isometric", "view.dimetric",
     "view.trimetric", "view.normalTo", "view.style.shadedEdges", "view.style.shaded", "view.style.hlr",
     "view.style.hlv", "view.style.wireframe", "evaluate.measure", "evaluate.massProps", "evaluate.check",
-    "window.next", "sketch.sketch", "file.save", "file.saveAs", "file.export", "features.extrude", "features.extrudeCut", "edit.rebuild",
+    "part.material", "window.next", "sketch.sketch", "file.save", "file.saveAs", "file.export", "features.extrude", "features.extrudeCut", "edit.rebuild",
     "features.revolve", "features.revolveCut", "features.fillet", "features.chamfer", "features.shell", "features.draft", "features.plane",
     "features.mirror", "features.linearPattern", "features.circularPattern", "features.hole", "features.sweep",
     "features.sweepCut", "features.loft", "features.loftCut"};
@@ -630,7 +631,10 @@ void MainWindow::registerCommands() {
             tr("Distances, angles, lengths and areas of picked entities"),
             [this] { startCommand(std::make_unique<MeasureCommand>(*this)); });
     command("evaluate.massProps", tr("Mass Properties"), "mass-properties", QKeySequence(),
-            tr("Volume, surface area and size of the visible bodies"), [this] { showMassProperties(); });
+            tr("Mass, volume, centre of mass and moments of inertia of the visible bodies"),
+            [this] { showMassProperties(); });
+    command("part.material", tr("Edit Material…"), "tree-material", QKeySequence(),
+            tr("Pick what the part is made of, for its mass"), [this] { editMaterial(); });
     command("evaluate.check", tr("Check Geometry"), "check", QKeySequence(),
             tr("Check the visible bodies for geometry errors"), [this] { showMassProperties(); });
     planned("evaluate.issues", tr("Rebuild Issues"), "Phase 3", "issues");
@@ -695,7 +699,8 @@ void MainWindow::buildMenus() {
     addAll(insert, {nullptr, "insert.body", nullptr, "sketch.sketch", "features.equations"});
 
     QMenu* tools = menuBar()->addMenu(tr("&Tools"));
-    addAll(tools, {"evaluate.measure", "evaluate.massProps", "evaluate.check", nullptr, "tools.options"});
+    addAll(tools, {"evaluate.measure", "evaluate.massProps", "evaluate.check", nullptr, "part.material", nullptr,
+                   "tools.options"});
 
     QMenu* help = menuBar()->addMenu(tr("&Help"));
     addAll(help, {"help.graphics", "help.logs", nullptr, "help.about"});
@@ -857,6 +862,8 @@ void MainWindow::buildDocks() {
     connect(m_tree, &FeatureTreePanel::featureSuppressRequested, this, &MainWindow::suppressFeature);
     connect(m_tree, &FeatureTreePanel::featureDeleteRequested, this, &MainWindow::deleteFeature);
     connect(m_tree, &FeatureTreePanel::rollbackRequested, this, &MainWindow::setRollback);
+    connect(m_tree, &FeatureTreePanel::materialEditRequested, this, &MainWindow::editMaterial);
+    connect(m_tree, &FeatureTreePanel::materialRemoveRequested, this, [this] { setMaterial({}); });
 
     auto* left = new QDockWidget(tr("Feature Tree"), this);
     left->setObjectName(QStringLiteral("ManagerDock"));
@@ -2194,52 +2201,141 @@ void MainWindow::showOptions(bool documentPage) {
 
 // --- Evaluate / help -------------------------------------------------------------------------------
 
-void MainWindow::showMassProperties() {
-    doc::Document* d = activeDocument();
+QString MainWindow::massPropertiesHtml(const doc::Document& d, int* bodies) {
     BRep_Builder builder;
     TopoDS_Compound all;
     builder.MakeCompound(all);
     int count = 0;
-    if (d) {
-        for (const doc::Body& body : d->model().bodies) {
-            if (body.visible) {
-                builder.Add(all, body.shape);
-                ++count;
-            }
+    for (const doc::Body& body : d.model().bodies) {
+        if (body.visible) {
+            builder.Add(all, body.shape);
+            ++count;
         }
     }
+    if (bodies) {
+        *bodies = count;
+    }
+    if (count == 0) {
+        return {};
+    }
+    const doc::Material& material = d.model().material;
+    const kernel::ShapeStats s = kernel::computeStats(all);
+    const kernel::MassProperties mp = kernel::massProperties(all, material.isSet() ? material.density : 0.0);
+
+    const Units& u = d.model().units;
+    const double sx = s.bbox[3] - s.bbox[0], sy = s.bbox[4] - s.bbox[1], sz = s.bbox[5] - s.bbox[2];
+    auto row = [](const QString& label, const QString& value, bool bold = true) {
+        return QStringLiteral("<tr><td>%1</td><td align='right'>%2</td></tr>")
+            .arg(label, bold ? QStringLiteral("<b>%1</b>").arg(value) : value);
+    };
+    auto point = [&u](const gp_Pnt& p) {
+        return QStringLiteral("%1, %2, %3")
+            .arg(q(units::formatLength(p.X(), u, false)), q(units::formatLength(p.Y(), u, false)),
+                 q(units::formatLength(p.Z(), u)));
+    };
+    auto direction = [](const gp_Dir& v) {
+        auto c = [](double x) { return std::abs(x) < 5e-4 ? 0.0 : x; }; // no "-0.000"
+        return QStringLiteral("(%1, %2, %3)")
+            .arg(c(v.X()), 0, 'f', 3)
+            .arg(c(v.Y()), 0, 'f', 3)
+            .arg(c(v.Z()), 0, 'f', 3);
+    };
+    QString html = QStringLiteral("<table cellspacing='6'>");
+    html += row(tr("Bodies"), QString::number(count), false);
+    if (material.isSet()) {
+        html += row(tr("Material"), tr("%1 (%2)").arg(material.name, q(units::formatDensity(material.density, u))), false);
+        html += row(tr("Mass"), q(units::formatMass(mp.mass, u)));
+    }
+    html += row(tr("Volume"), q(units::formatVolume(s.volume, u)));
+    html += row(tr("Surface area"), q(units::formatArea(s.area, u)));
+    html += row(tr("Bounding box"), QStringLiteral("%1 × %2 × %3")
+                                        .arg(q(units::formatLength(sx, u, false)), q(units::formatLength(sy, u, false)),
+                                             q(units::formatLength(sz, u))));
+    if (mp.hasVolume) {
+        html += row(tr("Centre of mass"), point(mp.centre));
+    }
+    html += row(tr("Solids / faces / edges"), QStringLiteral("%1 / %2 / %3").arg(s.solids).arg(s.faces).arg(s.edges),
+                false);
+    html += row(tr("Geometry check"), s.valid ? tr("<span style='color:#1b8a3a'>No errors</span>")
+                                              : tr("<span style='color:#c0392b'>Problems found</span>"),
+                false);
+    html += QStringLiteral("</table>");
+    if (mp.hasVolume && material.isSet()) {
+        // The inertia tensor about the centre of mass along the global axes, then the principal
+        // moments and their axes.
+        static const char* const kAxes[] = {"x", "y", "z"};
+        auto value = [&u](double v) {
+            // Round-off noise in the products of inertia would show as -0.00.
+            const std::string text = units::formatInertia(v, u, false);
+            return q(text.find_first_not_of("-0.") == std::string::npos ? text.substr(text[0] == '-' ? 1 : 0) : text);
+        };
+        html += tr("<p><b>Moments of inertia</b> about the centre of mass (%1)</p>")
+                    .arg(q(units::inertiaSymbol(u.system)));
+        html += QStringLiteral("<table cellspacing='10'><tr><td></td>");
+        for (const char* axis : kAxes) {
+            html += QStringLiteral("<td align='right'><i>%1</i></td>").arg(QLatin1String(axis));
+        }
+        html += QStringLiteral("</tr>");
+        for (int r = 0; r < 3; ++r) {
+            html += QStringLiteral("<tr><td><i>%1</i></td>").arg(QLatin1String(kAxes[r]));
+            for (int c = 0; c < 3; ++c) {
+                html += QStringLiteral("<td align='right'>%1</td>").arg(value(mp.inertia[r][c]));
+            }
+            html += QStringLiteral("</tr>");
+        }
+        html += QStringLiteral("</table><p><b>Principal moments</b> and their axes</p><table cellspacing='6'>");
+        for (int a = 0; a < 3; ++a) {
+            html += QStringLiteral("<tr><td>I<sub>%1</sub></td><td align='right'>%2</td><td>%3</td></tr>")
+                        .arg(a + 1)
+                        .arg(value(mp.principal[a]), direction(mp.axes[a]));
+        }
+        html += QStringLiteral("</table>");
+    } else if (!material.isSet()) {
+        html += tr("<p style='color:gray'>Pick a material (Tools &gt; Edit Material, or double-click Material "
+                   "in the Feature Tree) for the mass and moments of inertia.</p>");
+    }
+    return html;
+}
+
+void MainWindow::showMassProperties() {
+    doc::Document* d = activeDocument();
+    if (!d) {
+        return;
+    }
+    int count = 0;
+    QApplication::setOverrideCursor(Qt::BusyCursor);
+    const QString text = massPropertiesHtml(*d, &count);
+    QApplication::restoreOverrideCursor();
     if (count == 0) {
         QMessageBox::information(this, tr("Mass Properties"), tr("There are no visible bodies to evaluate."));
         return;
     }
-    QApplication::setOverrideCursor(Qt::BusyCursor);
-    const kernel::ShapeStats s = kernel::computeStats(all);
-    QApplication::restoreOverrideCursor();
-
-    const Units u = units();
-    const double sx = s.bbox[3] - s.bbox[0], sy = s.bbox[4] - s.bbox[1], sz = s.bbox[5] - s.bbox[2];
-    const QString text =
-        tr("<table cellspacing='6'>"
-           "<tr><td>Bodies</td><td align='right'>%1</td></tr>"
-           "<tr><td>Volume</td><td align='right'><b>%2</b></td></tr>"
-           "<tr><td>Surface area</td><td align='right'><b>%3</b></td></tr>"
-           "<tr><td>Bounding box</td><td align='right'><b>%4 × %5 × %6</b></td></tr>"
-           "<tr><td>Solids / faces / edges</td><td align='right'>%7 / %8 / %9</td></tr>"
-           "<tr><td>Geometry check</td><td align='right'>%10</td></tr>"
-           "</table><p style='color:gray'>Mass needs a material (Phase 3).</p>")
-            .arg(count)
-            .arg(q(units::formatVolume(s.volume, u)), q(units::formatArea(s.area, u)),
-                 q(units::formatLength(sx, u, false)), q(units::formatLength(sy, u, false)), q(units::formatLength(sz, u)))
-            .arg(s.solids)
-            .arg(s.faces)
-            .arg(s.edges)
-            .arg(s.valid ? tr("<span style='color:#1b8a3a'>No errors</span>")
-                         : tr("<span style='color:#c0392b'>Problems found</span>"));
     QMessageBox box(this);
     box.setWindowTitle(tr("Mass Properties — %1").arg(d->title()));
     box.setTextFormat(Qt::RichText);
     box.setText(text);
+    box.setTextInteractionFlags(Qt::TextSelectableByMouse);
     box.exec();
+}
+
+void MainWindow::editMaterial() {
+    doc::Document* d = activeDocument();
+    if (!d) {
+        return;
+    }
+    MaterialDialog dialog(d->model().material, d->model().units, this);
+    if (dialog.exec() == QDialog::Accepted) {
+        setMaterial(dialog.material());
+    }
+}
+
+void MainWindow::setMaterial(const doc::Material& material) {
+    if (doc::Document* d = activeDocument()) {
+        d->transact(material.isSet() ? tr("Material") : tr("Remove Material"), [&](doc::PartModel& m) {
+            m.material = material;
+            return true;
+        });
+    }
 }
 
 void MainWindow::showGlInfo() {
@@ -2498,6 +2594,26 @@ void MainWindow::runDemo(const QString& demo) {
             }
             if (demo.startsWith(QLatin1String("part-hole"))) {
                 runHoleDemo(demo == QLatin1String("part-hole-panel"));
+            }
+            if (demo.startsWith(QLatin1String("part-material"))) {
+                MaterialDialog dialog(activeDocument()->model().material, units(), this);
+                dialog.selectByName(QStringLiteral("Aluminium 6061"));
+                setMaterial(dialog.material());
+                const doc::Material& m = activeDocument()->model().material;
+                BRep_Builder builder;
+                TopoDS_Compound all;
+                builder.MakeCompound(all);
+                for (const doc::Body& body : activeDocument()->model().bodies) {
+                    builder.Add(all, body.shape);
+                }
+                const kernel::MassProperties mp = kernel::massProperties(all, m.density);
+                spdlog::info("demo part-material: {} {:.2f} g/cm3, mass {:.2f} g, centre ({:.2f}, {:.2f}, {:.2f})",
+                             m.name.toStdString(), m.density, mp.mass, mp.centre.X(), mp.centre.Y(), mp.centre.Z());
+                if (demo == QLatin1String("part-material-mass")) {
+                    QTimer::singleShot(0, this, [this] { showMassProperties(); });
+                } else if (demo == QLatin1String("part-material-dialog")) {
+                    QTimer::singleShot(0, this, [this] { editMaterial(); });
+                }
             }
             if (demo == QLatin1String("part-fillet-edit")) {
                 // Edit Fillet1 again: the model goes back to before it, its edges picked.

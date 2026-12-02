@@ -75,13 +75,14 @@ In phase 3 so far you can extrude, revolve, sweep and loft sketches to add or cu
 fillets and chamfers, shell a body out to a set wall thickness, tilt faces by a draft angle,
 mirror bodies, drill plain, counterbored and countersunk holes, copy features or bodies in
 linear and circular patterns, add reference planes, sketch on planes and on the faces of a
-model, and edit, suppress or roll back any feature. Faces and edges keep their names when you
-change something earlier in the history, so a fillet stays on the edge you picked. Parts save as
-`.blpart` files, and File > Export writes STEP, STL, OBJ and glTF (`.glb`). Unsaved changes are
-autosaved every few minutes, and after a crash BrokenLiquid offers to bring them back.
+model, and edit, suppress or roll back any feature. Pick a material from the built-in library
+(or add your own) and Mass Properties shows the mass, centre of mass and moments of inertia.
+Faces and edges keep their names when you change something earlier in the history, so a fillet
+stays on the edge you picked. Parts save as `.blpart` files, and File > Export writes STEP, STL,
+OBJ and glTF (`.glb`). Unsaved changes are autosaved every few minutes, and after a crash
+BrokenLiquid offers to bring them back.
 
-Still to do in phase 3: axes and points, equations, materials, mass properties, and modelling
-our ten test parts.
+Still to do in phase 3: axes and points, equations, and modelling our ten test parts.
 
 ### Screenshots
 

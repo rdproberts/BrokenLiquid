@@ -47,6 +47,8 @@ signals:
     void featureSuppressRequested(const QUuid& id, bool suppressed);
     void featureDeleteRequested(const QUuid& id);
     void rollbackRequested(int index); // -1: roll to the end
+    void materialEditRequested();
+    void materialRemoveRequested();
 
 protected:
     bool eventFilter(QObject* watched, QEvent* event) override;
@@ -69,6 +71,7 @@ private:
     QLabel* m_empty;
     QTreeWidgetItem* m_root = nullptr;
     QTreeWidgetItem* m_bodies = nullptr;
+    QTreeWidgetItem* m_material = nullptr;
     QTreeWidgetItem* m_rollback = nullptr;
     QList<QTreeWidgetItem*> m_historyItems; // top-level history entries (children go with them)
     bool m_updating = false;

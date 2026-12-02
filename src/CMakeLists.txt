@@ -46,6 +46,7 @@ add_library(bl_doc STATIC
     doc/Rebuild.cpp          doc/Rebuild.h
     doc/PartFile.cpp         doc/PartFile.h
     doc/Autosave.cpp         doc/Autosave.h
+    doc/Materials.cpp        doc/Materials.h
     doc/PartModel.h)
 add_library(bl::doc ALIAS bl_doc)
 target_link_libraries(bl_doc PUBLIC bl::kernel bl::sketch Qt6::Core Qt6::Gui PRIVATE Qt6::CorePrivate)
@@ -87,6 +88,7 @@ add_library(bl_ui STATIC
     ui/PatternCommand.cpp    ui/PatternCommand.h
     ui/HoleCommand.cpp       ui/HoleCommand.h
     ui/SweepLoftCommand.cpp  ui/SweepLoftCommand.h
+    ui/MaterialDialog.cpp    ui/MaterialDialog.h
     ui/HomePage.cpp          ui/HomePage.h
     ui/OptionsDialog.cpp     ui/OptionsDialog.h
     ui/MainWindow.cpp        ui/MainWindow.h)

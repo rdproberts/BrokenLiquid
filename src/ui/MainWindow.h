@@ -174,6 +174,9 @@ private:
     void showOptions(bool documentPage = false);
     void applyViewerSettings(render::OcctViewer* viewer);
     void showMassProperties();
+    QString massPropertiesHtml(const doc::Document& d, int* bodies = nullptr);
+    void editMaterial();
+    void setMaterial(const doc::Material& material);
     void showGlInfo();
     void showAbout();
     void runDemo(const QString& demo);
