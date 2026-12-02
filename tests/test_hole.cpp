@@ -167,6 +167,18 @@ TEST(Hole, SimpleThroughHoles) {
     EXPECT_NEAR(volumeOf(p.m.bodies.front()), kPlate - 2 * cylinder(6.6, 10), 1e-3);
 }
 
+TEST(Hole, OverlappingHoles) {
+    // Two holes closer together than their size make one slot-like hole.
+    doc::HoleParams params; // 6.6 through
+    Part p = makePlate({P2{20, 20}, P2{24, 20}}, params);
+    const doc::Feature* f = p.m.feature(p.hole);
+    ASSERT_EQ(f->state, doc::FeatureState::Ok) << f->message.toStdString();
+    ASSERT_EQ(p.m.bodies.size(), 1u);
+    const double r = 3.3, d = 4.0;
+    const double lens = 2 * r * r * std::acos(d / (2 * r)) - d / 2 * std::sqrt(4 * r * r - d * d);
+    EXPECT_NEAR(volumeOf(p.m.bodies.front()), kPlate - 2 * cylinder(6.6, 10) + lens * 10.0, 1e-3);
+}
+
 TEST(Hole, CounterboredAndCountersunk) {
     doc::HoleParams params;
     params.type = doc::HoleType::Counterbore; // 6.6, 11 x 6.4
