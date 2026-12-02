@@ -1151,22 +1151,46 @@ void addOperands(const TopoDS_Shape& shape, NCollection_List<TopoDS_Shape>& out)
     }
 }
 
-bool runBoolean(BRepAlgoAPI_BooleanOperation& op, const TopoDS_Shape& a, const TopoDS_Shape& b) {
+// Runs the boolean; false, with `error` ("the <what> failed" or why it was not run), if it did not
+// work.
+bool runBoolean(BRepAlgoAPI_BooleanOperation& op, const TopoDS_Shape& a, const TopoDS_Shape& b, const char* what,
+                std::string* error) {
+    if (!withinModelLimit(a) || !withinModelLimit(b)) {
+        fail(error, "the solids reach more than 1 km from the origin, beyond the largest model");
+        return false;
+    }
     NCollection_List<TopoDS_Shape> arguments, tools;
     arguments.Append(a);
     addOperands(b, tools);
     op.SetArguments(arguments);
     op.SetTools(tools);
     op.Build();
-    return op.IsDone() && !op.HasErrors();
+    if (!op.IsDone() || op.HasErrors()) {
+        fail(error, std::string("the ") + what + " failed");
+        return false;
+    }
+    return true;
 }
 
 } // namespace
 
+bool withinModelLimit(const TopoDS_Shape& shape) {
+    if (shape.IsNull()) {
+        return true;
+    }
+    Bnd_Box box;
+    BRepBndLib::Add(shape, box);
+    if (box.IsVoid()) {
+        return true;
+    }
+    double x0, y0, z0, x1, y1, z1;
+    box.Get(x0, y0, z0, x1, y1, z1);
+    return std::max({-x0, -y0, -z0, x1, y1, z1}) <= kModelLimit;
+}
+
 NamedShape fuse(const NamedShape& a, const NamedShape& b, std::string* error) {
     BRepAlgoAPI_Fuse op;
-    if (!runBoolean(op, a.shape, b.shape)) {
-        fail(error, "the union failed");
+    if (!runBoolean(op, a.shape, b.shape, "union", error)) {
         return {};
     }
     op.SimplifyResult(true, true);
@@ -1183,8 +1207,7 @@ NamedShape fuse(const NamedShape& a, const NamedShape& b, std::string* error) {
 
 NamedShape cut(const NamedShape& body, const NamedShape& tool, std::string* error) {
     BRepAlgoAPI_Cut op;
-    if (!runBoolean(op, body.shape, tool.shape)) {
-        fail(error, "the cut failed");
+    if (!runBoolean(op, body.shape, tool.shape, "cut", error)) {
         return {};
     }
     op.SimplifyResult(true, true);
@@ -1201,8 +1224,7 @@ NamedShape cut(const NamedShape& body, const NamedShape& tool, std::string* erro
 
 NamedShape common(const NamedShape& a, const NamedShape& b, std::string* error) {
     BRepAlgoAPI_Common op;
-    if (!runBoolean(op, a.shape, b.shape)) {
-        fail(error, "the intersection failed");
+    if (!runBoolean(op, a.shape, b.shape, "intersection", error)) {
         return {};
     }
     op.SimplifyResult(true, true);

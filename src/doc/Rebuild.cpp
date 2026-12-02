@@ -512,6 +512,20 @@ bool applyToolTo(BuildState& state, const kernel::NamedShape& tool, bool cut, bo
     return true;
 }
 
+// Whether a body the feature made, changed or moved reaches beyond the model limit (bodies it left
+// alone are not checked again: an import may be larger).
+bool reachesTooFar(const BuildState& before, const BuildState& after) {
+    for (const BuiltBody& b : after.bodies) {
+        const bool same = std::any_of(before.bodies.begin(), before.bodies.end(), [&](const BuiltBody& old) {
+            return old.id == b.id && old.shape.shape.IsSame(b.shape.shape);
+        });
+        if (!same && !kernel::withinModelLimit(b.shape.shape)) {
+            return true;
+        }
+    }
+    return false;
+}
+
 // Several solids as one (a compound) with all their face names.
 kernel::NamedShape compoundOf(const std::vector<kernel::NamedShape>& shapes) {
     kernel::NamedShape all;
@@ -1747,6 +1761,9 @@ void rebuild(PartModel& m, const PartModel* previous) {
             setError(f, what.isEmpty() ? tr("It could not be built.") : tr("It could not be built: %1").arg(what));
         } catch (...) {
             setError(f, tr("It could not be built."));
+        }
+        if (f.state != FeatureState::Error && f.type != FeatureType::Import && reachesTooFar(*state, next)) {
+            setError(f, tr("The result reaches more than 1 km from the origin, beyond the largest model."));
         }
         if (f.state == FeatureState::Error) {
             f.after = state; // a failed feature changes nothing

@@ -139,6 +139,13 @@ NamedShape mirrored(const NamedShape& body, const gp_Ax2& plane, const std::stri
 // The faces of `shape` whose names start with `prefix` (e.g. "<feature>/"), as one compound.
 TopoDS_Shape facesNamed(const NamedShape& shape, const std::string& prefix);
 
+// The largest model: every solid stays within this distance of the origin (1 km) along each
+// axis. Far beyond it the modelling library's fixed tolerances make booleans slow enough to hang.
+constexpr double kModelLimit = 1e6;
+// Whether `shape` stays within kModelLimit of the origin (an empty shape does).
+bool withinModelLimit(const TopoDS_Shape& shape);
+
+// The booleans refuse operands beyond the model limit.
 NamedShape fuse(const NamedShape& a, const NamedShape& b, std::string* error = nullptr);
 NamedShape cut(const NamedShape& body, const NamedShape& tool, std::string* error = nullptr);
 // What `a` and `b` share (null result shape when nothing).

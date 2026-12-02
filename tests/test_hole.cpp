@@ -13,6 +13,7 @@
 
 #include <gtest/gtest.h>
 
+#include <chrono>
 #include <cmath>
 #include <functional>
 #include <numbers>
@@ -177,6 +178,39 @@ TEST(Hole, OverlappingHoles) {
     const double r = 3.3, d = 4.0;
     const double lens = 2 * r * r * std::acos(d / (2 * r)) - d / 2 * std::sqrt(4 * r * r - d * d);
     EXPECT_NEAR(volumeOf(p.m.bodies.front()), kPlate - 2 * cylinder(6.6, 10) + lens * 10.0, 1e-3);
+}
+
+TEST(Hole, BeyondTheModelLimit) {
+    // An equation can make a hole any size. Two overlapping holes 1,000 km across took the cut
+    // hours: holes (and other solids) reaching more than 1 km from the origin are refused.
+    doc::HoleParams params;
+    Part p = makePlate({P2{20, 20}, P2{35, 20}}, params);
+    ASSERT_EQ(p.m.feature(p.hole)->state, doc::FeatureState::Ok);
+    p.m.equations.push_back({QStringLiteral("Hole1.Diameter"), QStringLiteral("1e9")});
+    const auto start = std::chrono::steady_clock::now();
+    doc::rebuild(p.m);
+    EXPECT_LT(std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count(), 5.0);
+    const doc::Feature* f = p.m.feature(p.hole);
+    EXPECT_EQ(f->state, doc::FeatureState::Error);
+    EXPECT_NE(f->message.indexOf(QStringLiteral("1 km")), -1) << f->message.toStdString();
+    ASSERT_EQ(p.m.bodies.size(), 1u);
+    EXPECT_NEAR(volumeOf(p.m.bodies.front()), kPlate, 1e-6);
+
+    // A solid made without a boolean is refused at its own feature.
+    p.m.equations = {{QStringLiteral("Extrude1.Depth"), QStringLiteral("2e6")}};
+    doc::rebuild(p.m);
+    const doc::Feature* plate = p.m.feature(p.plate);
+    EXPECT_EQ(plate->state, doc::FeatureState::Error);
+    EXPECT_NE(plate->message.indexOf(QStringLiteral("1 km")), -1) << plate->message.toStdString();
+    EXPECT_TRUE(p.m.bodies.empty());
+
+    // Within the limit, it builds (the equations wrote their values into the features).
+    p.m.equations = {{QStringLiteral("Extrude1.Depth"), QStringLiteral("10")},
+                     {QStringLiteral("Hole1.Diameter"), QStringLiteral("30")}};
+    doc::rebuild(p.m);
+    EXPECT_EQ(p.m.feature(p.hole)->state, doc::FeatureState::Ok) << p.m.feature(p.hole)->message.toStdString();
+    ASSERT_EQ(p.m.bodies.size(), 1u);
+    EXPECT_TRUE(kernel::withinModelLimit(p.m.bodies.front().shape));
 }
 
 TEST(Hole, CounterboredAndCountersunk) {
