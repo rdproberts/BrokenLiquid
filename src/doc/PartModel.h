@@ -164,14 +164,15 @@ struct FilletParams {
     bool operator==(const FilletParams&) const = default;
 };
 
-enum class ChamferType { Distance, TwoDistances };
+enum class ChamferType { Distance, TwoDistances, AngleDistance };
 
 struct ChamferParams {
     std::vector<kernel::EdgeRef> edges;
     ChamferType type = ChamferType::Distance;
     double distance = 1.0;
     double distance2 = 1.0; // TwoDistances: on the second face of each edge
-    bool flip = false;      // TwoDistances: swap which face takes which distance
+    double angle = 45.0;    // AngleDistance: degrees between the bevel and the face `distance` is on
+    bool flip = false;      // TwoDistances, AngleDistance: swap the two faces of each edge
 
     bool operator==(const ChamferParams&) const = default;
 };

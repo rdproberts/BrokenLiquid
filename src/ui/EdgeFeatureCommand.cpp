@@ -15,6 +15,7 @@
 
 #include <QCheckBox>
 #include <QComboBox>
+#include <QDoubleSpinBox>
 #include <QSignalBlocker>
 
 #include <algorithm>
@@ -146,22 +147,32 @@ void EdgeFeatureCommand::buildPanel() {
     m_chamferType = nullptr;
     m_size2 = nullptr;
     m_flip = nullptr;
+    m_angle = nullptr;
     if (isFillet()) {
         m_size = params->addLength(tr("Radius"), m_fillet.radius, u);
     } else {
-        m_chamferType = params->addChoice(tr("Chamfer type"), {tr("Equal distance"), tr("Distance distance")},
-                                          m_chamfer.type == doc::ChamferType::TwoDistances ? 1 : 0);
+        m_chamferType = params->addChoice(tr("Chamfer type"),
+                                          {tr("Equal distance"), tr("Distance distance"), tr("Angle distance")},
+                                          static_cast<int>(m_chamfer.type));
         m_size = params->addLength(tr("Distance 1"), m_chamfer.distance, u);
         m_size2 = params->addLength(tr("Distance 2"), m_chamfer.distance2, u);
         m_size2->setRange(1e-4, 1e5);
+        m_angle = new QDoubleSpinBox;
+        m_angle->setRange(0.01, 89.99);
+        m_angle->setDecimals(std::clamp(u.angleDecimals, 0, 4));
+        m_angle->setSuffix(QStringLiteral("°"));
+        m_angle->setValue(m_chamfer.angle);
+        m_angle->setToolTip(tr("The angle between the bevel and the face the distance is measured on"));
+        params->addRow(tr("Angle"), m_angle);
         m_flip = params->addCheck(tr("Flip direction"), m_chamfer.flip);
-        const bool two = m_chamfer.type == doc::ChamferType::TwoDistances;
-        m_size2->setEnabled(two);
-        m_flip->setEnabled(two);
+        showChamferType();
         connect(m_chamferType, &QComboBox::currentIndexChanged, this, [this](int index) {
-            m_chamfer.type = index == 1 ? doc::ChamferType::TwoDistances : doc::ChamferType::Distance;
-            m_size2->setEnabled(index == 1);
-            m_flip->setEnabled(index == 1);
+            m_chamfer.type = static_cast<doc::ChamferType>(index);
+            showChamferType();
+            preview();
+        });
+        connect(m_angle, &QDoubleSpinBox::valueChanged, this, [this](double degrees) {
+            m_chamfer.angle = degrees;
             preview();
         });
         connect(m_size2, &LengthField::valueChanged, this, [this](double mm) {
@@ -190,14 +201,38 @@ void EdgeFeatureCommand::setSize(double mm) {
     preview();
 }
 
+void EdgeFeatureCommand::showChamferType() {
+    if (!m_chamferType) {
+        return;
+    }
+    const doc::ChamferType type = m_chamfer.type;
+    m_size2->setEnabled(type == doc::ChamferType::TwoDistances);
+    m_angle->setEnabled(type == doc::ChamferType::AngleDistance);
+    m_flip->setEnabled(type != doc::ChamferType::Distance);
+}
+
+void EdgeFeatureCommand::setAngleDistance(double distance, double degrees) {
+    m_chamfer.type = doc::ChamferType::AngleDistance;
+    m_chamfer.angle = degrees;
+    if (m_chamferType) {
+        const QSignalBlocker block(m_chamferType);
+        m_chamferType->setCurrentIndex(static_cast<int>(doc::ChamferType::AngleDistance));
+        showChamferType();
+    }
+    if (m_angle) {
+        const QSignalBlocker block(m_angle);
+        m_angle->setValue(degrees);
+    }
+    setSize(distance);
+}
+
 void EdgeFeatureCommand::setTwoDistances(double first, double second) {
     m_chamfer.type = doc::ChamferType::TwoDistances;
     m_chamfer.distance2 = second;
     if (m_chamferType) {
         const QSignalBlocker block(m_chamferType);
         m_chamferType->setCurrentIndex(1);
-        m_size2->setEnabled(true);
-        m_flip->setEnabled(true);
+        showChamferType();
     }
     if (m_size2) {
         const QSignalBlocker block(m_size2);

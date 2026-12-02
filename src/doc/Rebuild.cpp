@@ -803,12 +803,19 @@ void buildEdgeFeature(Feature& f, BuildState& state) {
             continue;
         }
         kernel::ChamferEdge e{r.edge, {}};
-        if (!isFillet && f.chamfer.type == ChamferType::TwoDistances) {
-            // The first distance goes on the face named first in the reference (the other one when flipped).
+        if (!isFillet && f.chamfer.type != ChamferType::Distance) {
+            // The first distance goes on the flat face where only one of the two is flat (so every
+            // rim of a hole leans the same way), otherwise on the face named first in the reference;
+            // the other face when flipped. An angle is measured from that face.
             const std::vector<TopoDS_Face> faces = kernel::adjacentFaces(shapes[static_cast<size_t>(r.shape)]->shape, r.edge);
             if (faces.size() == 2) {
-                const std::vector<std::string> names = shapes[static_cast<size_t>(r.shape)]->namesOf(faces[1]);
-                const bool secondIsFirst = std::find(names.begin(), names.end(), ref.face1) != names.end();
+                const bool flat0 = kernel::planeOfFace(faces[0]).has_value();
+                const bool flat1 = kernel::planeOfFace(faces[1]).has_value();
+                bool secondIsFirst = flat1 && !flat0;
+                if (flat0 == flat1) {
+                    const std::vector<std::string> names = shapes[static_cast<size_t>(r.shape)]->namesOf(faces[1]);
+                    secondIsFirst = std::find(names.begin(), names.end(), ref.face1) != names.end();
+                }
                 e.face = (secondIsFirst != f.chamfer.flip) ? faces[1] : faces[0];
             }
         }
@@ -830,8 +837,13 @@ void buildEdgeFeature(Feature& f, BuildState& state) {
             result = kernel::fillet(body.shape, plain, f.fillet.radius, namingKey(f.id), &error);
         } else {
             const ChamferParams& c = f.chamfer;
-            result = kernel::chamfer(body.shape, edges, c.distance, c.type == ChamferType::TwoDistances ? c.distance2 : 0.0,
-                                     namingKey(f.id), &error);
+            if (c.type == ChamferType::AngleDistance) {
+                result = kernel::chamferAngle(body.shape, edges, c.distance, c.angle, namingKey(f.id), &error);
+            } else {
+                result = kernel::chamfer(body.shape, edges, c.distance,
+                                         c.type == ChamferType::TwoDistances ? c.distance2 : 0.0, namingKey(f.id),
+                                         &error);
+            }
         }
         if (result.isNull()) {
             setError(f, (isFillet ? tr("The fillet failed: %1.") : tr("The chamfer failed: %1."))

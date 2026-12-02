@@ -8,11 +8,13 @@
 #include "kernel/ShapeInfo.h"
 #include "sketch/Geometry.h"
 
+#include <BRepAdaptor_Curve.hxx>
 #include <BRepBndLib.hxx>
 #include <BRepGProp.hxx>
 #include <Bnd_Box.hxx>
 #include <GProp_GProps.hxx>
 #include <TopExp.hxx>
+#include <TopExp_Explorer.hxx>
 #include <TopTools_ShapeMapHasher.hxx>
 #include <TopoDS.hxx>
 
@@ -21,6 +23,7 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <cmath>
 #include <numbers>
 
@@ -304,6 +307,86 @@ TEST(Features, FilletAndChamferNameTheirFaces) {
     const gp_Pnt c2 = centroidOfFaces(kernel::facesNamed(b.m.bodies.front().named, key));
     EXPECT_GT(c1.Distance(c2), 0.5); // the bevel leans the other way
     EXPECT_NEAR(c1.X() + c2.X(), 3.0, 1e-6); // bevel centres at x = 1 and x = 2, one each way
+}
+
+TEST(Features, ChamferByAngleAndDistance) {
+    Block b = makeBlock();
+    const std::string left = sideName(b.boss, b.sketch, b.lines[3]);
+    const std::string top = capName(b.boss, "EndCap");
+    const QUuid chamfer = addEdgeFeature(b.m, doc::FeatureType::Chamfer, {pickEdge(b.m, left, top)}, 2.0);
+    doc::ChamferParams& c = b.m.feature(chamfer)->chamfer;
+    c.type = doc::ChamferType::AngleDistance;
+    c.angle = 30.0;
+    rebuildFrom(b.m);
+    ASSERT_STREQ(state(b.m, chamfer), "ok");
+    EXPECT_TRUE(allValid(b.m));
+    // A setback of 2 on one face and 2 tan 30 on the other, along the 30 long edge.
+    const double loss = 0.5 * 2.0 * 2.0 * std::tan(30.0 * std::numbers::pi / 180.0) * 30.0;
+    EXPECT_NEAR(volumeOf(b.m), 12000.0 - loss, 1e-6);
+    const std::string key = doc::namingKey(chamfer) + "/";
+    const gp_Pnt c1 = centroidOfFaces(kernel::facesNamed(b.m.bodies.front().named, key));
+    b.m.feature(chamfer)->chamfer.flip = true;
+    rebuildFrom(b.m);
+    EXPECT_NEAR(volumeOf(b.m), 12000.0 - loss, 1e-6);
+    const gp_Pnt c2 = centroidOfFaces(kernel::facesNamed(b.m.bodies.front().named, key));
+    EXPECT_GT(c1.Distance(c2), 0.1); // the bevel leans the other way
+
+    // Out of range: an error, not a crash, and the body is left as it was.
+    b.m.feature(chamfer)->chamfer.angle = 90.0;
+    rebuildFrom(b.m);
+    EXPECT_STREQ(state(b.m, chamfer), "error");
+    EXPECT_NEAR(volumeOf(b.m), 12000.0, 1e-6);
+
+    // Saved and loaded.
+    b.m.feature(chamfer)->chamfer.angle = 30.0;
+    const QString path = QDir::current().absoluteFilePath(QStringLiteral("test_chamfer_angle.blpart"));
+    QString error;
+    ASSERT_TRUE(doc::savePart(b.m, path, &error)) << error.toStdString();
+    const doc::LoadedPart loaded = doc::loadPart(path);
+    QFile::remove(path);
+    ASSERT_TRUE(loaded.ok) << loaded.error.toStdString();
+    const doc::Feature* f = loaded.model.feature(chamfer);
+    ASSERT_NE(f, nullptr);
+    EXPECT_EQ(f->chamfer, b.m.feature(chamfer)->chamfer);
+}
+
+TEST(Features, ChamferedHoleRimsLeanTheSameWay) {
+    // Distance on the flat face of each rim, whichever face the edge name lists first.
+    Block b = makeBlock();
+    doc::SketchFeature& h = addSketch(b.m, kFront, QStringLiteral("Hole"));
+    h.sketch.addCircle(10, 10, 3);
+    const QUuid hole = addExtrude(b.m, h.id, 10.0, true);
+    rebuildFrom(b.m);
+    ASSERT_STREQ(state(b.m, hole), "ok");
+    const kernel::NamedShape& body = b.m.bodies.front().named;
+    // One arc of each rim: the rest of the rim runs on smoothly from it and is bevelled too.
+    std::vector<kernel::EdgeRef> rims;
+    std::vector<double> levels;
+    for (TopExp_Explorer it(body.shape, TopAbs_EDGE); it.More(); it.Next()) {
+        const BRepAdaptor_Curve curve(TopoDS::Edge(it.Current()));
+        if (curve.GetType() != GeomAbs_Circle) {
+            continue;
+        }
+        const double z = curve.Circle().Location().Z();
+        if (std::none_of(levels.begin(), levels.end(), [&](double l) { return std::abs(l - z) < 1e-6; })) {
+            levels.push_back(z);
+            rims.push_back(kernel::edgeReferenceTo(body, TopoDS::Edge(it.Current())));
+        }
+    }
+    ASSERT_EQ(rims.size(), 2u);
+    const QUuid chamfer = addEdgeFeature(b.m, doc::FeatureType::Chamfer, rims, 1.0);
+    doc::ChamferParams& c = b.m.feature(chamfer)->chamfer;
+    c.type = doc::ChamferType::AngleDistance;
+    c.angle = 30.0;
+    rebuildFrom(b.m);
+    ASSERT_STREQ(state(b.m, chamfer), "ok");
+    const double hollow = 12000.0 - 9.0 * kPi * 10.0;
+    const double leg = std::tan(30.0 * kPi / 180.0);
+    // 1 across each flat face and `leg` down the bore: the ring's section centroid sits at r + 1/3.
+    EXPECT_NEAR(volumeOf(b.m), hollow - 2.0 * 0.5 * leg * 2.0 * kPi * (3.0 + 1.0 / 3.0), 1e-5);
+    b.m.feature(chamfer)->chamfer.flip = true;
+    rebuildFrom(b.m);
+    EXPECT_NEAR(volumeOf(b.m), hollow - 2.0 * 0.5 * leg * 2.0 * kPi * (3.0 + leg / 3.0), 1e-5);
 }
 
 TEST(Features, FilletTooLargeIsAnErrorNotACrash) {

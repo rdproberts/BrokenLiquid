@@ -2806,6 +2806,9 @@ void MainWindow::runDemo(const QString& demo) {
             if (demo.startsWith(QLatin1String("part-upto"))) {
                 runUpToDemo(demo == QLatin1String("part-upto-panel"));
             }
+            if (demo.startsWith(QLatin1String("part-chamfer-angle"))) {
+                runChamferAngleDemo(demo == QLatin1String("part-chamfer-angle-panel"));
+            }
             if (demo == QLatin1String("part-check")) {
                 int checked = 0;
                 spdlog::info("demo part-check: {}", checkGeometryHtml(*activeDocument(), &checked).toStdString());
@@ -3766,6 +3769,45 @@ void MainWindow::runRefPlanesDemo(bool stopInPanel) {
     if (m_activeView) {
         m_activeView->viewer()->setStandardView(render::StandardView::Isometric);
     }
+}
+
+void MainWindow::runChamferAngleDemo(bool stopInPanel) {
+    // On the bracket of the part demo: the rims of both holes bevelled 1 mm deep at 30 degrees.
+    doc::Document* d = activeDocument();
+    if (!d || d->model().bodies.empty()) {
+        return;
+    }
+    const QUuid bodyId = d->model().bodies.front().id;
+    const TopoDS_Shape shape = d->model().bodies.front().shape;
+    const double before = kernel::computeStats(shape).volume;
+    const std::vector<TopoDS_Edge> rims = edgesWhere(shape, [](const BRepAdaptor_Curve& c) {
+        if (c.GetType() != GeomAbs_Circle || std::abs(c.Circle().Location().Z() - 20.0) > 1e-6) {
+            return false;
+        }
+        const double r = c.Circle().Radius();
+        return std::abs(r - 2.5) < 1e-6 || std::abs(r - 3.0) < 1e-6; // the two holes
+    });
+    startEdgeFeature(doc::FeatureType::Chamfer);
+    auto* chamfer = dynamic_cast<EdgeFeatureCommand*>(m_command.get());
+    if (!chamfer) {
+        return;
+    }
+    for (const TopoDS_Edge& e : rims) {
+        chamfer->pickEdge(bodyId, e);
+    }
+    chamfer->setAngleDistance(1.0, 30.0);
+    spdlog::info("demo part-chamfer-angle: {} rims picked", chamfer->edgeCount());
+    if (stopInPanel) {
+        return;
+    }
+    finishCommand(true);
+    if (m_command || d->model().bodies.empty()) {
+        spdlog::error("demo part-chamfer-angle: chamfer refused");
+        finishCommand(false, true);
+        return;
+    }
+    spdlog::info("demo part-chamfer-angle: volume {:.3f} -> {:.3f}", before,
+                 kernel::computeStats(d->model().bodies.front().shape).volume);
 }
 
 void MainWindow::runUpToDemo(bool stopInPanel) {

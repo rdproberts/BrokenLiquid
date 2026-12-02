@@ -355,9 +355,12 @@ bool savePart(const PartModel& m, const QString& path, QString* error) {
         case FeatureType::Chamfer: {
             const ChamferParams& p = f.chamfer;
             j["type"] = "chamfer";
-            j["chamferType"] = p.type == ChamferType::TwoDistances ? "twoDistances" : "distance";
+            j["chamferType"] = p.type == ChamferType::TwoDistances    ? "twoDistances"
+                               : p.type == ChamferType::AngleDistance ? "angleDistance"
+                                                                      : "distance";
             j["distance"] = p.distance;
             j["distance2"] = p.distance2;
+            j["angle"] = p.angle;
             j["flip"] = p.flip;
             j["edges"] = edgesJson(p.edges);
             break;
@@ -724,10 +727,13 @@ LoadedPart loadPart(const QString& path) {
             } else if (type == "chamfer") {
                 f.type = FeatureType::Chamfer;
                 ChamferParams& p = f.chamfer;
-                p.type = j.value("chamferType", std::string("distance")) == "twoDistances" ? ChamferType::TwoDistances
-                                                                                         : ChamferType::Distance;
+                const std::string kind = j.value("chamferType", std::string("distance"));
+                p.type = kind == "twoDistances"    ? ChamferType::TwoDistances
+                         : kind == "angleDistance" ? ChamferType::AngleDistance
+                                                   : ChamferType::Distance;
                 p.distance = j.value("distance", 1.0);
                 p.distance2 = j.value("distance2", 1.0);
+                p.angle = j.value("angle", 45.0);
                 p.flip = j.value("flip", false);
                 p.edges = edgesFrom(j);
             } else if (type == "shell") {

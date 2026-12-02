@@ -610,6 +610,36 @@ NamedShape chamfer(const NamedShape& body, const std::vector<ChamferEdge>& edges
     }
 }
 
+NamedShape chamferAngle(const NamedShape& body, const std::vector<ChamferEdge>& edges, double distance,
+                        double angleDegrees, const std::string& feature, std::string* error) {
+    if (edges.empty()) {
+        fail(error, "no edges");
+        return {};
+    }
+    if (distance <= 1e-7) {
+        fail(error, "the distance must be more than zero");
+        return {};
+    }
+    if (!(angleDegrees > 1e-3 && angleDegrees < 90.0 - 1e-3)) {
+        fail(error, "the angle must be between 0 and 90 degrees");
+        return {};
+    }
+    try {
+        BRepFilletAPI_MakeChamfer op(body.shape);
+        for (const ChamferEdge& e : edges) {
+            if (e.face.IsNull()) {
+                fail(error, "an edge has no face to measure from");
+                return {};
+            }
+            op.AddDA(distance, angleDegrees * std::numbers::pi / 180.0, e.edge, e.face);
+        }
+        return finishEdgeOp(op, body, feature, "Chamfer", "chamfer", error);
+    } catch (const Standard_Failure& e) {
+        fail(error, thrown(e));
+        return {};
+    }
+}
+
 NamedShape shell(const NamedShape& body, const std::vector<TopoDS_Face>& openFaces, double thickness, bool outward,
                  const std::string& feature, std::string* error) {
     if (openFaces.empty()) {

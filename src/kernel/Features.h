@@ -71,6 +71,10 @@ struct ChamferEdge {
 // each edge's `face` and distance2 on the other face. New faces: "<feature>/Chamfer(<edge name>)".
 NamedShape chamfer(const NamedShape& body, const std::vector<ChamferEdge>& edges, double distance1,
                    double distance2, const std::string& feature, std::string* error = nullptr);
+// Bevels `edges` of `body` by a setback `distance` on each edge's `face` and an `angleDegrees`
+// (0 to 90, not inclusive) between the new face and that face. Names as for chamfer().
+NamedShape chamferAngle(const NamedShape& body, const std::vector<ChamferEdge>& edges, double distance,
+                        double angleDegrees, const std::string& feature, std::string* error = nullptr);
 
 // Hollows `body` out into walls `thickness` thick, leaving `openFaces` (faces of `body`, at least one)
 // open. The walls grow inwards, or outwards (the body gets bigger) when `outward`. The body's faces

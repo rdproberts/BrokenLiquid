@@ -11,6 +11,7 @@
 #include <vector>
 
 class QCheckBox;
+class QDoubleSpinBox;
 class QComboBox;
 
 namespace bl::ui {
@@ -43,6 +44,7 @@ public:
     bool pickEdge(const QUuid& body, const TopoDS_Edge& edge);
     void setSize(double mm); // fillet radius or chamfer distance
     void setTwoDistances(double first, double second);
+    void setAngleDistance(double distance, double degrees);
     int edgeCount() const { return static_cast<int>(m_edges.size()); }
 
 private:
@@ -65,6 +67,8 @@ private:
     LengthField* m_size2 = nullptr;
     QComboBox* m_chamferType = nullptr;
     QCheckBox* m_flip = nullptr;
+    QDoubleSpinBox* m_angle = nullptr;
+    void showChamferType();
     bool m_building = false;
     bool m_selecting = false;
 };

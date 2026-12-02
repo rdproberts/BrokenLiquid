@@ -90,6 +90,7 @@ std::vector<Slot> slotsOf(PartModel& m) {
         case FeatureType::Chamfer:
             add("Distance", Kind::Length, &f.chamfer.distance);
             add("Distance2", Kind::Length, &f.chamfer.distance2);
+            add("Angle", Kind::Angle, &f.chamfer.angle);
             break;
         case FeatureType::Shell: add("Thickness", Kind::Length, &f.shell.thickness); break;
         case FeatureType::Draft: add("Angle", Kind::Angle, &f.draft.angle); break;
