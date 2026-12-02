@@ -3,6 +3,7 @@
 #include "doc/PartModel.h"
 #include "ui/InteractiveCommand.h"
 
+#include <QStringList>
 #include <QUuid>
 
 #include <memory>
@@ -14,6 +15,16 @@ class QComboBox;
 namespace bl::ui {
 
 class LengthField;
+
+// The planes a feature can use, for a list to choose from: the default planes, the reference
+// planes in `before` (built before the feature; `skip` left out) and `current` when it is a face.
+struct PlaneChoices {
+    std::vector<doc::PlaneRef> refs;
+    QStringList names;
+    int current = 0; // the entry that is `current`
+};
+PlaneChoices planeChoices(const doc::PartModel& model, const doc::BuildState& before, const doc::PlaneRef& current,
+                          const QUuid& skip = {});
 
 // Reference Plane (PLAN.md 6.7): a plane at a distance from a default plane, another reference
 // plane or a flat face (clicked in the graphics area). The new plane is previewed in yellow; OK
@@ -54,6 +65,7 @@ private:
     QCheckBox* m_flip = nullptr;
     bool m_building = false;
     bool m_selecting = false;
+    bool m_done = false; // accepted or cancelled: the model may change under it, nothing more to show
 };
 
 } // namespace bl::ui

@@ -8,6 +8,7 @@
 #include <BRepBuilderAPI_MakeEdge.hxx>
 #include <BRepBuilderAPI_MakeFace.hxx>
 #include <BRepBuilderAPI_MakeWire.hxx>
+#include <BRepBuilderAPI_Transform.hxx>
 #include <BRepCheck_Analyzer.hxx>
 #include <BRepExtrema_DistShapeShape.hxx>
 #include <BRepFilletAPI_MakeChamfer.hxx>
@@ -620,6 +621,42 @@ NamedShape draft(const NamedShape& body, const std::vector<TopoDS_Face>& faces, 
         return r;
     } catch (const Standard_Failure& e) {
         fail(error, std::string("the draft failed: ") + e.what());
+        return {};
+    }
+}
+
+NamedShape mirrored(const NamedShape& body, const gp_Ax2& plane, const std::string& feature, std::string* error) {
+    try {
+        gp_Trsf mirror;
+        mirror.SetMirror(plane);
+        BRepBuilderAPI_Transform op(body.shape, mirror, true);
+        if (!op.IsDone()) {
+            fail(error, "the mirror image could not be made");
+            return {};
+        }
+        NamedShape r;
+        r.shape = op.Shape();
+        NCollection_IndexedMap<TopoDS_Shape, TopTools_ShapeMapHasher> inResult;
+        TopExp::MapShapes(r.shape, TopAbs_FACE, inResult);
+        for (const auto& [face, name] : body.faces) {
+            const TopoDS_Shape image = op.ModifiedShape(face);
+            if (const int i = image.IsNull() ? 0 : inResult.FindIndex(image); i > 0) {
+                r.add(TopoDS::Face(inResult(i)), feature + "/Mirror(" + name + ")");
+            }
+        }
+        int unnamed = 0;
+        for (int i = 1; i <= inResult.Extent(); ++i) {
+            if (r.namesOf(inResult(i)).empty()) {
+                r.add(TopoDS::Face(inResult(i)), feature + "/Face" + std::to_string(++unnamed));
+            }
+        }
+        if (!hasSolid(r.shape) || !BRepCheck_Analyzer(r.shape).IsValid()) {
+            fail(error, "the mirror image is not a valid body");
+            return {};
+        }
+        return r;
+    } catch (const Standard_Failure& e) {
+        fail(error, std::string("the mirror failed: ") + e.what());
         return {};
     }
 }

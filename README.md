@@ -72,15 +72,15 @@ each phase has to run and pass its tests before the next one starts.
 | 6 | Polish and release | Python console, tutorials, installer, performance, public beta, then v1.0 | Planned |
 
 In phase 3 so far you can extrude and revolve sketches to add or cut material, add fillets and
-chamfers, shell a body out to a set wall thickness, tilt faces by a draft angle, add reference
-planes, sketch on planes and on the faces of a model, and edit, suppress or roll back any
+chamfers, shell a body out to a set wall thickness, tilt faces by a draft angle, mirror bodies,
+add reference planes, sketch on planes and on the faces of a model, and edit, suppress or roll back any
 feature. Faces and
 edges keep their names when you change something earlier in the history, so a fillet stays on
 the edge you picked. Parts save as `.blpart` files, and File > Export writes STEP, STL, OBJ
 and glTF (`.glb`). Unsaved changes are autosaved every few minutes, and after a crash BrokenLiquid
 offers to bring them back.
 
-Still to do in phase 3: sweep, loft, holes, patterns, mirror, reference geometry,
+Still to do in phase 3: sweep, loft, holes, patterns, axes and points,
 equations, materials, mass properties, and modelling our ten test parts.
 
 ### Screenshots

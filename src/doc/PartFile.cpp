@@ -180,7 +180,7 @@ bool savePart(const PartModel& m, const QString& path, QString* error) {
                          {"revolve", m.revolveCount}, {"revolveCut", m.revolveCutCount},
                          {"fillet", m.filletCount},   {"chamfer", m.chamferCount},
                          {"shell", m.shellCount},     {"draft", m.draftCount},
-                         {"plane", m.planeCount}};
+                         {"plane", m.planeCount},     {"mirror", m.mirrorCount}};
     model["rollback"] = m.rollback;
 
     std::vector<std::pair<QString, QByteArray>> shapes;
@@ -266,6 +266,18 @@ bool savePart(const PartModel& m, const QString& path, QString* error) {
                 faces.push_back(faceRefJson(r));
             }
             j["faces"] = faces;
+            break;
+        }
+        case FeatureType::Mirror: {
+            const MirrorParams& p = f.mirror;
+            j["type"] = "mirror";
+            j["plane"] = planeRefJson(p.plane);
+            json bodies = json::array();
+            for (const QUuid& b : p.bodies) {
+                bodies.push_back(idOf(b));
+            }
+            j["bodies"] = bodies;
+            j["merge"] = p.merge;
             break;
         }
         case FeatureType::Plane: {
@@ -396,6 +408,7 @@ LoadedPart loadPart(const QString& path) {
         m.shellCount = c.value("shell", 0);
         m.draftCount = c.value("draft", 0);
         m.planeCount = c.value("plane", 0);
+        m.mirrorCount = c.value("mirror", 0);
         m.rollback = model.value("rollback", -1);
 
         for (const json& j : model.at("features")) {
@@ -459,6 +472,15 @@ LoadedPart loadPart(const QString& path) {
                         p.faces.push_back(faceRefFrom(r));
                     }
                 }
+            } else if (type == "mirror") {
+                f.type = FeatureType::Mirror;
+                f.mirror.plane = planeRefFrom(j.at("plane"));
+                if (j.contains("bodies")) {
+                    for (const json& b : j.at("bodies")) {
+                        f.mirror.bodies.push_back(QUuid::fromString(QString::fromStdString(b.get<std::string>())));
+                    }
+                }
+                f.mirror.merge = j.value("merge", true);
             } else if (type == "plane") {
                 f.type = FeatureType::Plane;
                 f.plane.base = planeRefFrom(j.at("base"));

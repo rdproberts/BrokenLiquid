@@ -51,7 +51,7 @@ struct SketchFeature {
     bool visible = true;
 };
 
-enum class FeatureType { Import, Sketch, Extrude, Revolve, Fillet, Chamfer, Shell, Draft, Plane };
+enum class FeatureType { Import, Sketch, Extrude, Revolve, Fillet, Chamfer, Shell, Draft, Plane, Mirror };
 
 enum class FeatureState {
     Ok,
@@ -154,6 +154,16 @@ struct PlaneParams {
     bool operator==(const PlaneParams&) const = default;
 };
 
+// Mirror (PLAN.md 6.7): bodies mirrored about a plane. The copy merges into its original when they
+// touch (a symmetric part, mirrored about one of its own faces), or becomes a body of its own.
+struct MirrorParams {
+    PlaneRef plane;
+    std::vector<QUuid> bodies; // the bodies to mirror; empty: all of them
+    bool merge = true;         // false: the copies are always new bodies
+
+    bool operator==(const MirrorParams&) const = default;
+};
+
 // A body imported from a STEP file (a dumb solid other features can build on).
 struct ImportParams {
     TopoDS_Shape shape;
@@ -199,6 +209,7 @@ struct Feature {
     ShellParams shell;
     DraftParams draft;
     PlaneParams plane;
+    MirrorParams mirror;
 
     // Results of the last rebuild (not compared when deciding whether anything changed).
     FeatureState state = FeatureState::Ok;
@@ -208,7 +219,8 @@ struct Feature {
     bool sameInput(const Feature& o) const {
         return id == o.id && type == o.type && name == o.name && suppressed == o.suppressed && body == o.body &&
                import == o.import && extrude == o.extrude && revolve == o.revolve && fillet == o.fillet &&
-               chamfer == o.chamfer && shell == o.shell && draft == o.draft && plane == o.plane;
+               chamfer == o.chamfer && shell == o.shell && draft == o.draft && plane == o.plane &&
+               mirror == o.mirror;
     }
     // The sketch a sketch-based feature (extrude, revolve) uses; null for others.
     QUuid sketchUsed() const {
@@ -239,6 +251,7 @@ struct PartModel {
     int shellCount = 0;      // "Shell1", ...
     int draftCount = 0;      // "Draft1", ...
     int planeCount = 0;      // "Plane1", ...
+    int mirrorCount = 0;     // "Mirror1", ...
 
     Body* body(const QUuid& id) {
         for (Body& b : bodies) {

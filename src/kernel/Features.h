@@ -11,6 +11,7 @@
 #include <TopoDS_Face.hxx>
 #include <gp_Ax3.hxx>
 #include <gp_Ax1.hxx>
+#include <gp_Ax2.hxx>
 #include <gp_Dir.hxx>
 #include <gp_Pln.hxx>
 
@@ -81,6 +82,11 @@ NamedShape shell(const NamedShape& body, const std::vector<TopoDS_Face>& openFac
 // faces keep their names.
 NamedShape draft(const NamedShape& body, const std::vector<TopoDS_Face>& faces, const gp_Pln& neutral,
                  const gp_Dir& pull, double angleDegrees, const std::string& feature, std::string* error = nullptr);
+
+// A mirror image of `body` about `plane` (through its location, square to its main direction).
+// Each face is named "<feature>/Mirror(<name>)" after the face it is the image of.
+NamedShape mirrored(const NamedShape& body, const gp_Ax2& plane, const std::string& feature,
+                    std::string* error = nullptr);
 
 // The faces of `shape` whose names start with `prefix` (e.g. "<feature>/"), as one compound.
 TopoDS_Shape facesNamed(const NamedShape& shape, const std::string& prefix);

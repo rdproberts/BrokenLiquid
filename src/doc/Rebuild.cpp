@@ -4,6 +4,7 @@
 #include "sketch/Operations.h"
 
 #include <BRepBndLib.hxx>
+#include <TopExp_Explorer.hxx>
 #include <Bnd_Box.hxx>
 #include <gp_Ax1.hxx>
 
@@ -592,6 +593,68 @@ void buildPlane(Feature& f, BuildState& state) {
     state.planes.push_back({f.id, axes});
 }
 
+// Mirror: a mirror image of each body, merged into its original when they touch.
+void buildMirror(Feature& f, BuildState& state) {
+    const MirrorParams& p = f.mirror;
+    QString why;
+    kernel::RefStatus status = kernel::RefStatus::Exact;
+    const std::optional<gp_Ax3> axes = resolvePlane(p.plane, state, &why, &status);
+    if (!axes) {
+        setError(f, why);
+        return;
+    }
+    const gp_Ax2 plane(axes->Location(), axes->Direction());
+    std::vector<size_t> targets;
+    for (size_t i = 0; i < state.bodies.size(); ++i) {
+        if (p.bodies.empty() || std::find(p.bodies.begin(), p.bodies.end(), state.bodies[i].id) != p.bodies.end()) {
+            targets.push_back(i);
+        }
+    }
+    if (targets.empty()) {
+        setError(f, p.bodies.empty() ? tr("There is no body to mirror yet.")
+                                     : tr("The bodies to mirror are gone. Edit the feature and pick them again."));
+        return;
+    }
+    const auto solids = [](const TopoDS_Shape& s) {
+        int n = 0;
+        for (TopExp_Explorer it(s, TopAbs_SOLID); it.More(); it.Next()) {
+            ++n;
+        }
+        return n;
+    };
+    int apart = 0;
+    for (const size_t i : targets) {
+        const QUuid source = state.bodies[i].id;
+        std::string error;
+        kernel::NamedShape copy = kernel::mirrored(state.bodies[i].shape, plane, namingKey(f.id), &error);
+        if (copy.isNull()) {
+            setError(f, tr("The mirror failed: %1.").arg(QString::fromStdString(error)));
+            return;
+        }
+        if (p.merge && kernel::touches(state.bodies[i].shape.shape, copy.shape)) {
+            kernel::NamedShape merged = kernel::fuse(state.bodies[i].shape, copy, &error);
+            if (merged.isNull()) {
+                setError(f, tr("The mirror failed: %1.").arg(QString::fromStdString(error)));
+                return;
+            }
+            if (solids(merged.shape) == 1) {
+                state.bodies[i].shape = std::move(merged);
+                continue;
+            }
+        }
+        apart += p.merge ? 1 : 0;
+        // The copy's id is the same on every rebuild, so its name and colour stay.
+        state.bodies.push_back({QUuid::createUuidV5(f.id, source.toString()), f.id, std::move(copy)});
+    }
+    if (apart > 0) {
+        f.state = FeatureState::Warning;
+        f.message = tr("%n mirror image(s) do not touch their body, so they are bodies of their own.", nullptr, apart);
+    } else if (status != kernel::RefStatus::Exact) {
+        f.state = FeatureState::Warning;
+        f.message = tr("The face this mirror uses changed upstream and was found by its shape. Check the result.");
+    }
+}
+
 // Bodies for display from the final state, keeping what the user set on them.
 void publishBodies(PartModel& m, const BuildState& state) {
     std::vector<Body> out;
@@ -727,6 +790,7 @@ void rebuild(PartModel& m, const PartModel* previous) {
         case FeatureType::Shell: buildShell(f, next); break;
         case FeatureType::Draft: buildDraft(f, next); break;
         case FeatureType::Plane: buildPlane(f, next); break;
+        case FeatureType::Mirror: buildMirror(f, next); break;
         }
         if (f.state == FeatureState::Error) {
             f.after = state; // a failed feature changes nothing

@@ -32,6 +32,7 @@ QString iconFor(const doc::Feature& f) {
     case doc::FeatureType::Shell: return QStringLiteral("shell");
     case doc::FeatureType::Draft: return QStringLiteral("draft");
     case doc::FeatureType::Plane: return QStringLiteral("plane");
+    case doc::FeatureType::Mirror: return QStringLiteral("mirror");
     }
     return QStringLiteral("tree-folder");
 }

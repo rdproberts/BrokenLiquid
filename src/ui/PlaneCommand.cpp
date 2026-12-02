@@ -16,6 +16,37 @@
 
 namespace bl::ui {
 
+PlaneChoices planeChoices(const doc::PartModel& model, const doc::BuildState& before, const doc::PlaneRef& current,
+                          const QUuid& skip) {
+    PlaneChoices c;
+    for (int i = 0; i < 3; ++i) {
+        doc::PlaneRef r;
+        r.standard = i;
+        c.refs.push_back(r);
+        c.names << referencePlaneName(i);
+    }
+    for (const doc::BuiltPlane& p : before.planes) {
+        const doc::Feature* f = model.feature(p.id);
+        if (!f || p.id == skip) {
+            continue;
+        }
+        doc::PlaneRef r;
+        r.feature = p.id;
+        c.refs.push_back(r);
+        c.names << f->name;
+    }
+    if (current.face) {
+        c.refs.push_back(current);
+        c.names << QObject::tr("Picked face");
+    }
+    for (size_t i = 0; i < c.refs.size(); ++i) {
+        if (c.refs[i] == current) {
+            c.current = static_cast<int>(i);
+        }
+    }
+    return c;
+}
+
 PlaneCommand::PlaneCommand(CommandHost& host, const QUuid& editing) : InteractiveCommand(host), m_editing(editing) {
     const doc::Document* d = host.activeDocument();
     if (!d) {
@@ -64,7 +95,7 @@ void PlaneCommand::start() {
 }
 
 void PlaneCommand::unitsChanged() {
-    if (!m_building) {
+    if (!m_building && !m_done) {
         buildPanel();
         preview();
     }
@@ -79,37 +110,10 @@ void PlaneCommand::buildPanel() {
 
     // What the plane can start from: the default planes, reference planes made before it, and
     // the face picked (if any).
-    const doc::Document* d = m_host.activeDocument();
-    QStringList names;
-    m_choices.clear();
-    for (int i = 0; i < 3; ++i) {
-        doc::PlaneRef r;
-        r.standard = i;
-        m_choices.push_back(r);
-        names << referencePlaneName(i);
-    }
-    for (const doc::BuiltPlane& p : m_before->planes) {
-        const doc::Feature* f = d ? d->model().feature(p.id) : nullptr;
-        if (!f || p.id == m_editing) {
-            continue;
-        }
-        doc::PlaneRef r;
-        r.feature = p.id;
-        m_choices.push_back(r);
-        names << f->name;
-    }
-    if (m_params.base.face) {
-        m_choices.push_back(m_params.base);
-        names << tr("Picked face");
-    }
-    int current = 0;
-    for (size_t i = 0; i < m_choices.size(); ++i) {
-        if (m_choices[i] == m_params.base) {
-            current = static_cast<int>(i);
-        }
-    }
+    const PlaneChoices choices = planeChoices(m_host.activeDocument()->model(), *m_before, m_params.base, m_editing);
+    m_choices = choices.refs;
     PanelGroup* base = panel.addGroup(tr("Reference"));
-    m_base = base->addChoice(tr("From"), names, current);
+    m_base = base->addChoice(tr("From"), choices.names, choices.current);
     connect(m_base, &QComboBox::currentIndexChanged, this, [this](int i) {
         if (i >= 0 && i < static_cast<int>(m_choices.size())) {
             m_params.base = m_choices[static_cast<size_t>(i)];
@@ -209,7 +213,7 @@ doc::PartModel PlaneCommand::applied(QUuid* featureId) const {
 
 void PlaneCommand::preview() {
     DocumentView* view = m_host.activeView();
-    if (!view || m_building) {
+    if (!view || m_building || m_done) {
         return;
     }
     view->viewer()->clearTemporary();
@@ -232,6 +236,7 @@ void PlaneCommand::preview() {
 }
 
 void PlaneCommand::finish() {
+    m_done = true;
     if (DocumentView* view = m_host.activeView()) {
         view->viewer()->clearTemporary();
         m_selecting = true;

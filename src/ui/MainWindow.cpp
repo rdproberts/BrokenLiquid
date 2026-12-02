@@ -22,6 +22,7 @@
 #include "ui/HomePage.h"
 #include "ui/Icons.h"
 #include "ui/MeasureCommand.h"
+#include "ui/MirrorCommand.h"
 #include "ui/OptionsDialog.h"
 #include "ui/PlaneCommand.h"
 #include "ui/PropertyPanel.h"
@@ -68,6 +69,7 @@
 #include <QMessageBox>
 #include <QMimeData>
 #include <QPushButton>
+#include <QScopedValueRollback>
 #include <QShortcut>
 #include <QStackedWidget>
 #include <QStatusBar>
@@ -108,7 +110,8 @@ const char* const kDocumentCommands[] = {
     "view.trimetric", "view.normalTo", "view.style.shadedEdges", "view.style.shaded", "view.style.hlr",
     "view.style.hlv", "view.style.wireframe", "evaluate.measure", "evaluate.massProps", "evaluate.check",
     "window.next", "sketch.sketch", "file.save", "file.saveAs", "file.export", "features.extrude", "features.extrudeCut", "edit.rebuild",
-    "features.revolve", "features.revolveCut", "features.fillet", "features.chamfer", "features.shell", "features.draft", "features.plane"};
+    "features.revolve", "features.revolveCut", "features.fillet", "features.chamfer", "features.shell", "features.draft", "features.plane",
+    "features.mirror"};
 
 // Sketch tools: command id -> tool (enabled while a sketch is open).
 struct SketchToolDef {
@@ -501,7 +504,6 @@ void MainWindow::registerCommands() {
         {"features.hole", tr("Hole Builder"), "hole"},
         {"features.linearPattern", tr("Linear Pattern"), "linear-pattern"},
         {"features.circularPattern", tr("Circular Pattern"), "circular-pattern"},
-        {"features.mirror", tr("Mirror"), "mirror"},
         {"features.axis", tr("Axis"), "axis"},
         {"features.point", tr("Point"), "point"},
         {"features.csys", tr("Coordinate System"), "csys"},
@@ -530,6 +532,8 @@ void MainWindow::registerCommands() {
             tr("Tilt faces by an angle so the part comes out of a mould"), [this] { startDraft(); });
     command("features.plane", tr("Plane"), "plane", QKeySequence(),
             tr("Add a reference plane at a distance from another plane or a flat face"), [this] { startPlane(); });
+    command("features.mirror", tr("Mirror"), "mirror", QKeySequence(),
+            tr("Mirror bodies about a plane or a flat face"), [this] { startMirror(); });
     for (const auto& f : features) {
         planned(f.id, f.label, "Phase 3 (Part modelling)", f.icon);
     }
@@ -1010,7 +1014,7 @@ void MainWindow::setActiveView(DocumentView* view) {
                                               &MainWindow::onViewerSelection));
         m_activeConnections.push_back(connect(d, &doc::Document::historyChanged, this, &MainWindow::updateDocumentState));
         m_activeConnections.push_back(connect(d, &doc::Document::modelChanged, this, [this] {
-            if (m_command) {
+            if (m_command && !m_finishingCommand) {
                 m_command->unitsChanged();
             }
             updateUnitsStatus();
@@ -1229,12 +1233,15 @@ void MainWindow::finishCommand(bool accept, bool force) {
     if (QWidget* focus = QApplication::focusWidget(); focus && m_panel->isAncestorOf(focus)) {
         focus->clearFocus();
     }
-    if (accept && m_command->confirms()) {
-        if (!m_command->accept()) {
-            return; // the command wants more input
+    {
+        const QScopedValueRollback finishing(m_finishingCommand, true);
+        if (accept && m_command->confirms()) {
+            if (!m_command->accept()) {
+                return; // the command wants more input
+            }
+        } else {
+            m_command->cancel();
         }
-    } else {
-        m_command->cancel();
     }
     spdlog::info("command {}: {}", accept ? "ok" : "cancelled", m_command->id().toStdString());
 
@@ -1461,6 +1468,12 @@ void MainWindow::startPlane() {
     startCommand(std::make_unique<PlaneCommand>(*this));
 }
 
+void MainWindow::startMirror() {
+    if (readyForBodyFeature()) {
+        startCommand(std::make_unique<MirrorCommand>(*this));
+    }
+}
+
 void MainWindow::startDraft() {
     if (readyForBodyFeature()) {
         startCommand(std::make_unique<DraftCommand>(*this));
@@ -1521,6 +1534,8 @@ void MainWindow::editFeature(const QUuid& id) {
         startCommand(std::make_unique<DraftCommand>(*this, id));
     } else if (f->type == doc::FeatureType::Plane) {
         startCommand(std::make_unique<PlaneCommand>(*this, id));
+    } else if (f->type == doc::FeatureType::Mirror) {
+        startCommand(std::make_unique<MirrorCommand>(*this, id));
     } else if (f->type == doc::FeatureType::Sketch) {
         editSketch(id);
     }
@@ -2424,6 +2439,9 @@ void MainWindow::runDemo(const QString& demo) {
             if (demo.startsWith(QLatin1String("part-plane"))) {
                 runPlaneDemo(demo == QLatin1String("part-plane-panel"));
             }
+            if (demo.startsWith(QLatin1String("part-mirror"))) {
+                runMirrorDemo(demo == QLatin1String("part-mirror-panel"));
+            }
             if (demo == QLatin1String("part-fillet-edit")) {
                 // Edit Fillet1 again: the model goes back to before it, its edges picked.
                 for (const doc::Feature& f : activeDocument()->model().features) {
@@ -2641,6 +2659,46 @@ void MainWindow::runShellDemo(bool stopInPanel) {
     GProp_GProps props;
     BRepGProp::VolumeProperties(d->model().bodies.front().shape, props);
     spdlog::info("demo part-shell: volume {:.2f}", props.Mass());
+}
+
+void MainWindow::runMirrorDemo(bool stopInPanel) {
+    // On the bracket of the part demo: mirror it about its outer left face, merged into a T.
+    doc::Document* d = activeDocument();
+    if (!d || d->model().bodies.empty()) {
+        return;
+    }
+    TopoDS_Face left;
+    double minX = 1e100;
+    for (TopExp_Explorer it(d->model().bodies.front().shape, TopAbs_FACE); it.More(); it.Next()) {
+        const auto plane = planarFace(it.Current());
+        if (plane && plane->Axis().Direction().X() < -0.999 && plane->Location().X() < minX) {
+            minX = plane->Location().X();
+            left = TopoDS::Face(it.Current());
+        }
+    }
+    startMirror();
+    auto* command = dynamic_cast<MirrorCommand*>(m_command.get());
+    if (!command || left.IsNull()) {
+        return;
+    }
+    doc::PlaneRef plane;
+    plane.face = kernel::referenceTo(d->model().bodies.front().named, left);
+    command->setPlane(plane);
+    if (stopInPanel) {
+        return;
+    }
+    finishCommand(true);
+    if (m_command) {
+        spdlog::error("demo part-mirror: mirror refused");
+        finishCommand(false, true);
+        return;
+    }
+    GProp_GProps props;
+    BRepGProp::VolumeProperties(d->model().bodies.front().shape, props);
+    spdlog::info("demo part-mirror: {} bodies, volume {:.2f}", d->model().bodies.size(), props.Mass());
+    if (m_activeView) {
+        m_activeView->viewer()->setStandardView(render::StandardView::Isometric);
+    }
 }
 
 void MainWindow::runPlaneDemo(bool stopInPanel) {

@@ -121,6 +121,7 @@ private:
     void startShell();
     void startDraft();
     void startPlane();
+    void startMirror();
     // Whether a feature that works on bodies (fillet, shell, ...) can start: a part with a body is
     // open. Leaves an open sketch first; says why not in the status bar.
     bool readyForBodyFeature();
@@ -149,6 +150,7 @@ private:
     void runShellDemo(bool stopInPanel);      // after the part demo: hollow the bracket out
     void runDraftDemo(bool stopInPanel);      // after the part demo: draft the outer faces
     void runPlaneDemo(bool stopInPanel);      // after the part demo: a plane, a sketch on it, a boss
+    void runMirrorDemo(bool stopInPanel);     // after the part demo: mirror the bracket about a face
     void runRevolveDemo(bool stopInPanel);    // a stepped shaft revolved from a half profile
     void updateSketchActions();
 
@@ -189,6 +191,7 @@ private:
     QPointer<DocumentView> m_activeView;
     std::vector<QMetaObject::Connection> m_activeConnections;
     std::unique_ptr<InteractiveCommand> m_command;
+    bool m_finishingCommand = false; // in the command's accept/cancel: model changes are its own doing
     QString m_stateText;
     QString m_smokeOut; // smoke test screenshot path (demos save next to it)
     int m_sketchTab = -1;
