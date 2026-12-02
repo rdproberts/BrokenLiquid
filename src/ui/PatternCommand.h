@@ -83,6 +83,7 @@ private:
     QComboBox* m_mode = nullptr;
     std::vector<std::pair<QUuid, QCheckBox*>> m_itemChecks;
     QComboBox* m_axis[2] = {nullptr, nullptr};
+    std::vector<doc::AxisRef> m_axisRefs[2]; // what each entry of m_axis stands for (the last, "Picked", aside)
     SelectionBox* m_box[2] = {nullptr, nullptr};
     QCheckBox* m_reverse[2] = {nullptr, nullptr};
     LengthField* m_spacing[2] = {nullptr, nullptr};

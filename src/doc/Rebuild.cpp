@@ -792,6 +792,26 @@ void buildPlane(Feature& f, BuildState& state) {
     state.planes.push_back({f.id, axes});
 }
 
+void buildAxis(Feature& f, BuildState& state) {
+    QString why;
+    const std::optional<gp_Ax1> axis = axisOf(f.axis, state, &why);
+    if (!axis) {
+        setError(f, why);
+        return;
+    }
+    state.axes.push_back({f.id, *axis});
+}
+
+void buildPoint(Feature& f, BuildState& state) {
+    QString why;
+    const std::optional<gp_Pnt> point = pointOf(f.point, state, &why);
+    if (!point) {
+        setError(f, why);
+        return;
+    }
+    state.points.push_back({f.id, *point});
+}
+
 // Mirror: a mirror image of each body, merged into its original when they touch.
 void buildMirror(Feature& f, BuildState& state) {
     const MirrorParams& p = f.mirror;
@@ -1107,6 +1127,14 @@ std::optional<gp_Ax1> resolveAxis(const AxisRef& ref, const BuildState& state, Q
         }
         return std::nullopt;
     };
+    if (!ref.feature.isNull()) {
+        for (const BuiltAxis& a : state.axes) {
+            if (a.id == ref.feature) {
+                return a.axis;
+            }
+        }
+        return fail(tr("The reference axis is gone or comes later in the history."));
+    }
     if (ref.edge) {
         const kernel::ResolvedEdge r = kernel::resolveEdge(shapesOf(state), *ref.edge);
         if (r.status == kernel::RefStatus::Missing) {
@@ -1142,6 +1170,113 @@ std::optional<gp_Ax1> resolveAxis(const AxisRef& ref, const BuildState& state, Q
     case 2: return gp_Ax1(gp_Pnt(0, 0, 0), gp_Dir(0, 0, 1));
     default: return gp_Ax1(gp_Pnt(0, 0, 0), gp_Dir(1, 0, 0));
     }
+}
+
+std::optional<gp_Pnt> resolvePoint(const PointRef& ref, const BuildState& state, QString* why) {
+    const auto fail = [why](const QString& text) {
+        if (why) {
+            *why = text;
+        }
+        return std::nullopt;
+    };
+    if (ref.edge) {
+        const kernel::ResolvedEdge r = kernel::resolveEdge(shapesOf(state), *ref.edge);
+        if (r.status == kernel::RefStatus::Missing) {
+            return fail(tr("The edge giving the point is gone. Edit the feature and pick it again."));
+        }
+        BRepAdaptor_Curve curve(r.edge);
+        switch (ref.at) {
+        case PointAt::Start:
+        case PointAt::End: {
+            // The end nearest where the picked one was: an edge may run the other way after a rebuild.
+            const gp_Pnt a = curve.Value(curve.FirstParameter());
+            const gp_Pnt b = curve.Value(curve.LastParameter());
+            const gp_Pnt hint(ref.hint[0], ref.hint[1], ref.hint[2]);
+            return a.Distance(hint) <= b.Distance(hint) ? a : b;
+        }
+        case PointAt::Middle: return curve.Value((curve.FirstParameter() + curve.LastParameter()) / 2);
+        case PointAt::Centre:
+            if (curve.GetType() == GeomAbs_Circle) {
+                return curve.Circle().Location();
+            }
+            if (curve.GetType() == GeomAbs_Ellipse) {
+                return curve.Ellipse().Location();
+            }
+            return fail(tr("The edge giving the centre is not round."));
+        }
+    }
+    if (ref.face) {
+        const kernel::Resolved r = kernel::resolve(shapesOf(state), *ref.face);
+        if (r.status == kernel::RefStatus::Missing) {
+            return fail(tr("The face giving the point is gone. Edit the feature and pick it again."));
+        }
+        GProp_GProps props;
+        BRepGProp::SurfaceProperties(r.face, props);
+        return props.CentreOfMass();
+    }
+    if (!ref.feature.isNull()) {
+        for (const BuiltPoint& p : state.points) {
+            if (p.id == ref.feature) {
+                return p.point;
+            }
+        }
+        return fail(tr("The reference point is gone or comes later in the history."));
+    }
+    return gp_Pnt(0, 0, 0);
+}
+
+std::optional<gp_Ax1> axisOf(const AxisParams& p, const BuildState& state, QString* why) {
+    const auto fail = [why](const QString& text) {
+        if (why) {
+            *why = text;
+        }
+        return std::nullopt;
+    };
+    switch (p.kind) {
+    case AxisKind::Reference: return resolveAxis(p.ref, state, why);
+    case AxisKind::TwoPlanes: {
+        const std::optional<gp_Ax3> a = resolvePlane(p.plane1, state, why);
+        const std::optional<gp_Ax3> b = a ? resolvePlane(p.plane2, state, why) : std::nullopt;
+        if (!a || !b) {
+            return std::nullopt;
+        }
+        // The line where n1·x = h1 and n2·x = h2 meet: x = (h1 (n2 × d) + h2 (d × n1)) / |d|².
+        const gp_XYZ n1 = a->Direction().XYZ(), n2 = b->Direction().XYZ();
+        const gp_XYZ d = n1.Crossed(n2);
+        const double d2 = d.SquareModulus();
+        if (d2 < 1e-12) {
+            return fail(tr("The two planes are parallel, so they never cross."));
+        }
+        const double h1 = n1.Dot(a->Location().XYZ()), h2 = n2.Dot(b->Location().XYZ());
+        const gp_XYZ x = (n2.Crossed(d) * h1 + d.Crossed(n1) * h2) / d2;
+        return gp_Ax1(gp_Pnt(x), gp_Dir(d));
+    }
+    case AxisKind::TwoPoints: {
+        const std::optional<gp_Pnt> a = resolvePoint(p.point1, state, why);
+        const std::optional<gp_Pnt> b = a ? resolvePoint(p.point2, state, why) : std::nullopt;
+        if (!a || !b) {
+            return std::nullopt;
+        }
+        if (a->Distance(*b) < 1e-6) {
+            return fail(tr("The two points are in the same place."));
+        }
+        return gp_Ax1(*a, gp_Dir(gp_Vec(*a, *b)));
+    }
+    }
+    return fail(tr("Unknown kind of axis."));
+}
+
+std::optional<gp_Pnt> pointOf(const PointParams& p, const BuildState& state, QString* why) {
+    if (p.kind == PointKind::Coordinates) {
+        return gp_Pnt(p.x, p.y, p.z);
+    }
+    if (!p.ref.isSet()) {
+        if (why) {
+            *why = tr("Pick a corner, an edge or a face for the point.");
+        }
+        return std::nullopt;
+    }
+    return resolvePoint(p.ref, state, why);
 }
 
 std::optional<std::vector<std::pair<int, gp_Trsf>>> patternMoves(const PatternParams& p, const BuildState& state,
@@ -1314,6 +1449,8 @@ void rebuild(PartModel& m, const PartModel* previous) {
         case FeatureType::Hole: buildHole(m, f, static_cast<int>(i), next); break;
         case FeatureType::Sweep: buildSweep(m, f, static_cast<int>(i), next); break;
         case FeatureType::Loft: buildLoft(m, f, static_cast<int>(i), next); break;
+        case FeatureType::Axis: buildAxis(f, next); break;
+        case FeatureType::Point: buildPoint(f, next); break;
         }
         if (f.state == FeatureState::Error) {
             f.after = state; // a failed feature changes nothing
@@ -1325,6 +1462,8 @@ void rebuild(PartModel& m, const PartModel* previous) {
     }
     publishBodies(m, *state);
     m.planes = state->planes;
+    m.axes = state->axes;
+    m.points = state->points;
     const double ms =
         std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();
     if (k < n) {

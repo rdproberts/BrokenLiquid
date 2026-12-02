@@ -67,6 +67,12 @@ std::vector<kernel::NamedShape> holeTools(const SketchFeature& sketch, const Hol
 // The line `ref` stands for in `state` (direction as given, before any reversing). Null, with
 // `why`, if its edge or face is gone or gives no direction (a curved edge that is not round).
 std::optional<gp_Ax1> resolveAxis(const AxisRef& ref, const BuildState& state, QString* why = nullptr);
+// The point `ref` stands for in `state` (the origin when nothing is set). Null, with `why`, if its
+// edge, face or reference point is gone, or the edge has no such point (the centre of a line).
+std::optional<gp_Pnt> resolvePoint(const PointRef& ref, const BuildState& state, QString* why = nullptr);
+// What a reference axis or point feature makes in `state`. Null, with `why`, on failure.
+std::optional<gp_Ax1> axisOf(const AxisParams& params, const BuildState& state, QString* why = nullptr);
+std::optional<gp_Pnt> pointOf(const PointParams& params, const BuildState& state, QString* why = nullptr);
 
 // Where each copy of a pattern goes: instance number and the move from the original, the
 // original (number 0) and skipped instances left out. Null, with `why`, if a direction is missing

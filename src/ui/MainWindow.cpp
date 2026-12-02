@@ -27,6 +27,7 @@
 #include "ui/PatternCommand.h"
 #include "ui/HoleCommand.h"
 #include "ui/MaterialDialog.h"
+#include "ui/AxisPointCommand.h"
 #include "ui/EquationsDialog.h"
 #include "ui/SweepLoftCommand.h"
 #include "ui/OptionsDialog.h"
@@ -115,7 +116,7 @@ const char* const kDocumentCommands[] = {
     "view.back", "view.left", "view.right", "view.top", "view.bottom", "view.isometric", "view.dimetric",
     "view.trimetric", "view.normalTo", "view.style.shadedEdges", "view.style.shaded", "view.style.hlr",
     "view.style.hlv", "view.style.wireframe", "evaluate.measure", "evaluate.massProps", "evaluate.check",
-    "part.material", "features.equations", "window.next", "sketch.sketch", "file.save", "file.saveAs", "file.export", "features.extrude", "features.extrudeCut", "edit.rebuild",
+    "part.material", "features.equations", "features.axis", "features.point", "window.next", "sketch.sketch", "file.save", "file.saveAs", "file.export", "features.extrude", "features.extrudeCut", "edit.rebuild",
     "features.revolve", "features.revolveCut", "features.fillet", "features.chamfer", "features.shell", "features.draft", "features.plane",
     "features.mirror", "features.linearPattern", "features.circularPattern", "features.hole", "features.sweep",
     "features.sweepCut", "features.loft", "features.loftCut"};
@@ -504,8 +505,6 @@ void MainWindow::registerCommands() {
         QString label;
         const char* icon;
     } features[] = {
-        {"features.axis", tr("Axis"), "axis"},
-        {"features.point", tr("Point"), "point"},
         {"features.csys", tr("Coordinate System"), "csys"},
         {"features.combine", tr("Combine"), "combine"},
         {"features.moveCopy", tr("Move/Copy Body"), "move-copy"},
@@ -531,6 +530,12 @@ void MainWindow::registerCommands() {
             tr("Tilt faces by an angle so the part comes out of a mould"), [this] { startDraft(); });
     command("features.plane", tr("Plane"), "plane", QKeySequence(),
             tr("Add a reference plane at a distance from another plane or a flat face"), [this] { startPlane(); });
+    command("features.axis", tr("Axis"), "axis", QKeySequence(),
+            tr("Add a reference axis along an edge or face, where two planes cross, or through two points"),
+            [this] { startCommand(std::make_unique<AxisPointCommand>(*this, doc::FeatureType::Axis)); });
+    command("features.point", tr("Point"), "point", QKeySequence(),
+            tr("Add a reference point on a corner, edge or face, or at typed coordinates"),
+            [this] { startCommand(std::make_unique<AxisPointCommand>(*this, doc::FeatureType::Point)); });
     command("features.mirror", tr("Mirror"), "mirror", QKeySequence(),
             tr("Mirror bodies about a plane or a flat face"), [this] { startMirror(); });
     command("features.linearPattern", tr("Linear Pattern"), "linear-pattern", QKeySequence(),
@@ -1584,6 +1589,8 @@ void MainWindow::editFeature(const QUuid& id) {
         startCommand(std::make_unique<DraftCommand>(*this, id));
     } else if (f->type == doc::FeatureType::Plane) {
         startCommand(std::make_unique<PlaneCommand>(*this, id));
+    } else if (f->type == doc::FeatureType::Axis || f->type == doc::FeatureType::Point) {
+        startCommand(std::make_unique<AxisPointCommand>(*this, f->type, id));
     } else if (f->type == doc::FeatureType::Mirror) {
         startCommand(std::make_unique<MirrorCommand>(*this, id));
     } else if (f->type == doc::FeatureType::Pattern) {

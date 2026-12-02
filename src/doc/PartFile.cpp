@@ -118,6 +118,9 @@ json axisRefJson(const AxisRef& r) {
     if (r.face) {
         return {{"face", faceRefJson(*r.face)}};
     }
+    if (!r.feature.isNull()) {
+        return {{"axis", idOf(r.feature)}};
+    }
     return {{"standard", r.standard}};
 }
 AxisRef axisRefFrom(const json& j) {
@@ -128,7 +131,51 @@ AxisRef axisRefFrom(const json& j) {
     if (j.contains("face")) {
         r.face = faceRefFrom(j.at("face"));
     }
+    r.feature = uuid(j, "axis");
     r.standard = std::clamp(j.value("standard", 0), 0, 2);
+    return r;
+}
+
+const char* pointAtName(PointAt at) {
+    switch (at) {
+    case PointAt::Start: return "start";
+    case PointAt::End: return "end";
+    case PointAt::Middle: return "middle";
+    case PointAt::Centre: return "centre";
+    }
+    return "middle";
+}
+PointAt pointAtFrom(const std::string& s) {
+    return s == "start" ? PointAt::Start : s == "end" ? PointAt::End : s == "centre" ? PointAt::Centre : PointAt::Middle;
+}
+json pointRefJson(const PointRef& r) {
+    if (r.edge) {
+        return {{"edge", edgeRefJson(*r.edge)},
+                {"at", pointAtName(r.at)},
+                {"hint", json::array({r.hint[0], r.hint[1], r.hint[2]})}};
+    }
+    if (r.face) {
+        return {{"face", faceRefJson(*r.face)}};
+    }
+    if (!r.feature.isNull()) {
+        return {{"point", idOf(r.feature)}};
+    }
+    return json::object();
+}
+PointRef pointRefFrom(const json& j) {
+    PointRef r;
+    if (j.contains("edge")) {
+        r.edge = edgeRefFrom(j.at("edge"));
+        r.at = pointAtFrom(j.value("at", std::string("middle")));
+        if (j.contains("hint")) {
+            const json& h = j.at("hint");
+            r.hint = {h.at(0).get<double>(), h.at(1).get<double>(), h.at(2).get<double>()};
+        }
+    }
+    if (j.contains("face")) {
+        r.face = faceRefFrom(j.at("face"));
+    }
+    r.feature = uuid(j, "point");
     return r;
 }
 
@@ -234,7 +281,8 @@ bool savePart(const PartModel& m, const QString& path, QString* error) {
                          {"plane", m.planeCount},     {"mirror", m.mirrorCount},
                          {"linearPattern", m.linearPatternCount}, {"circularPattern", m.circularPatternCount},
                          {"hole", m.holeCount}, {"sweep", m.sweepCount}, {"sweepCut", m.sweepCutCount},
-                         {"loft", m.loftCount}, {"loftCut", m.loftCutCount}};
+                         {"loft", m.loftCount}, {"loftCut", m.loftCutCount},
+                         {"axis", m.axisCount}, {"point", m.pointCount}};
     model["rollback"] = m.rollback;
 
     std::vector<std::pair<QString, QByteArray>> shapes;
@@ -398,6 +446,25 @@ bool savePart(const PartModel& m, const QString& path, QString* error) {
             j["flip"] = p.flip;
             break;
         }
+        case FeatureType::Axis: {
+            const AxisParams& p = f.axis;
+            j["type"] = "axis";
+            j["kind"] = p.kind == AxisKind::TwoPlanes ? "twoPlanes" : p.kind == AxisKind::TwoPoints ? "twoPoints" : "reference";
+            j["ref"] = axisRefJson(p.ref);
+            j["plane1"] = planeRefJson(p.plane1);
+            j["plane2"] = planeRefJson(p.plane2);
+            j["point1"] = pointRefJson(p.point1);
+            j["point2"] = pointRefJson(p.point2);
+            break;
+        }
+        case FeatureType::Point: {
+            const PointParams& p = f.point;
+            j["type"] = "point";
+            j["kind"] = p.kind == PointKind::Reference ? "reference" : "coordinates";
+            j["ref"] = pointRefJson(p.ref);
+            j["xyz"] = json::array({p.x, p.y, p.z});
+            break;
+        }
         }
         features.push_back(j);
     }
@@ -540,6 +607,8 @@ LoadedPart loadPart(const QString& path) {
         m.sweepCutCount = c.value("sweepCut", 0);
         m.loftCount = c.value("loft", 0);
         m.loftCutCount = c.value("loftCut", 0);
+        m.axisCount = c.value("axis", 0);
+        m.pointCount = c.value("point", 0);
         m.linearPatternCount = c.value("linearPattern", 0);
         m.circularPatternCount = c.value("circularPattern", 0);
         m.rollback = model.value("rollback", -1);
@@ -670,6 +739,26 @@ LoadedPart loadPart(const QString& path) {
                 f.plane.base = planeRefFrom(j.at("base"));
                 f.plane.distance = j.value("distance", 10.0);
                 f.plane.flip = j.value("flip", false);
+            } else if (type == "axis") {
+                f.type = FeatureType::Axis;
+                AxisParams& p = f.axis;
+                const std::string kind = j.value("kind", std::string("reference"));
+                p.kind = kind == "twoPlanes" ? AxisKind::TwoPlanes : kind == "twoPoints" ? AxisKind::TwoPoints : AxisKind::Reference;
+                p.ref = axisRefFrom(j.value("ref", json::object()));
+                p.plane1 = planeRefFrom(j.value("plane1", json::object()));
+                p.plane2 = planeRefFrom(j.value("plane2", json{{"standard", 1}}));
+                p.point1 = pointRefFrom(j.value("point1", json::object()));
+                p.point2 = pointRefFrom(j.value("point2", json::object()));
+            } else if (type == "point") {
+                f.type = FeatureType::Point;
+                PointParams& p = f.point;
+                p.kind = j.value("kind", std::string("coordinates")) == "reference" ? PointKind::Reference
+                                                                                    : PointKind::Coordinates;
+                p.ref = pointRefFrom(j.value("ref", json::object()));
+                const json xyz = j.value("xyz", json::array({0.0, 0.0, 0.0}));
+                p.x = xyz.at(0).get<double>();
+                p.y = xyz.at(1).get<double>();
+                p.z = xyz.at(2).get<double>();
             } else if (type == "draft") {
                 f.type = FeatureType::Draft;
                 DraftParams& p = f.draft;

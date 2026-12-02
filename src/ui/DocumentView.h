@@ -48,6 +48,10 @@ struct SectionSpec {
 // (the model's bounds) and a little larger than the model.
 Handle(AIS_Shape) planeSquare(const gp_Ax3& axes, const Bnd_Box& around, const Quantity_Color& fill,
                               const Quantity_Color& edge);
+// A dash-dot line standing for an axis, across `around` (the model's bounds) and a little beyond.
+Handle(AIS_Shape) axisLine(const gp_Ax1& axis, const Bnd_Box& around, const Quantity_Color& color);
+// A star marker standing for a point.
+Handle(AIS_Shape) pointMarker(const gp_Pnt& point, const Quantity_Color& color);
 
 // One document's graphics area: the 3D viewer, its View HUD and the Confirm Corner.
 // Keeps the displayed objects in step with the document model (one object per body).
@@ -102,7 +106,7 @@ private:
     ConfirmCorner* m_corner;
     std::map<QUuid, Entry> m_objects;
     std::map<QUuid, Handle(render::SketchPresentation)> m_sketches;
-    std::vector<Handle(AIS_InteractiveObject)> m_planes; // reference planes
+    std::vector<Handle(AIS_InteractiveObject)> m_planes; // reference planes, axes and points
     QUuid m_editingSketch;
     std::optional<SectionSpec> m_section;
     std::shared_ptr<const std::vector<doc::Body>> m_override;

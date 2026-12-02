@@ -9,8 +9,11 @@
 #include <AIS_InteractiveContext.hxx>
 #include <AIS_Shape.hxx>
 #include <BRepBndLib.hxx>
+#include <BRepBuilderAPI_MakeEdge.hxx>
 #include <BRepBuilderAPI_MakeFace.hxx>
 #include <BRepBuilderAPI_MakePolygon.hxx>
+#include <BRepBuilderAPI_MakeVertex.hxx>
+#include <Prs3d_PointAspect.hxx>
 #include <Prs3d_Drawer.hxx>
 #include <Prs3d_LineAspect.hxx>
 #include <XCAFPrs_AISObject.hxx>
@@ -45,6 +48,31 @@ Handle(AIS_Shape) planeSquare(const gp_Ax3& axes, const Bnd_Box& around, const Q
     prs->SetDisplayMode(AIS_Shaded);
     prs->Attributes()->SetFaceBoundaryDraw(true);
     prs->Attributes()->SetFaceBoundaryAspect(new Prs3d_LineAspect(edge, Aspect_TOL_SOLID, 1.0));
+    return prs;
+}
+
+Handle(AIS_Shape) axisLine(const gp_Ax1& axis, const Bnd_Box& around, const Quantity_Color& color) {
+    gp_Pnt centre(0, 0, 0);
+    double half = 30.0;
+    if (!around.IsVoid()) {
+        double x0, y0, z0, x1, y1, z1;
+        around.Get(x0, y0, z0, x1, y1, z1);
+        centre = gp_Pnt((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2);
+        half = std::max(20.0, 0.6 * std::sqrt(around.SquareExtent()));
+    }
+    // Centred on the point of the axis nearest the middle of the model.
+    const gp_Vec d(axis.Direction());
+    const gp_Pnt c = axis.Location().Translated(d * gp_Vec(axis.Location(), centre).Dot(d));
+    Handle(AIS_Shape) prs = new AIS_Shape(BRepBuilderAPI_MakeEdge(c.Translated(-d * half), c.Translated(d * half)).Edge());
+    prs->SetColor(color);
+    prs->Attributes()->SetWireAspect(new Prs3d_LineAspect(color, Aspect_TOL_DOTDASH, 1.5));
+    return prs;
+}
+
+Handle(AIS_Shape) pointMarker(const gp_Pnt& point, const Quantity_Color& color) {
+    Handle(AIS_Shape) prs = new AIS_Shape(BRepBuilderAPI_MakeVertex(point).Vertex());
+    prs->SetColor(color);
+    prs->Attributes()->SetPointAspect(new Prs3d_PointAspect(Aspect_TOM_STAR, color, 2.0));
     return prs;
 }
 
@@ -181,7 +209,7 @@ void DocumentView::sync() {
         m_viewer->remove(prs);
     }
     m_planes.clear();
-    if (!model.planes.empty()) {
+    if (!model.planes.empty() || !model.axes.empty() || !model.points.empty()) {
         Bnd_Box box;
         bounds(box);
         const Quantity_Color fill(0.47, 0.63, 0.86, Quantity_TOC_sRGB);
@@ -191,6 +219,16 @@ void DocumentView::sync() {
             m_viewer->showOverlay(prs, false);
             m_viewer->context()->SetDisplayMode(prs, AIS_Shaded, false);
             m_viewer->context()->SetTransparency(prs, 0.85, false);
+            m_planes.push_back(prs);
+        }
+        for (const doc::BuiltAxis& a : model.axes) {
+            Handle(AIS_Shape) prs = axisLine(a.axis, box, edge);
+            m_viewer->showOverlay(prs, false);
+            m_planes.push_back(prs);
+        }
+        for (const doc::BuiltPoint& p : model.points) {
+            Handle(AIS_Shape) prs = pointMarker(p.point, edge);
+            m_viewer->showOverlay(prs, false);
             m_planes.push_back(prs);
         }
     }

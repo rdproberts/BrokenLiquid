@@ -223,16 +223,37 @@ void PatternCommand::buildPanel() {
 void PatternCommand::addDirection(PanelGroup* group, bool second) {
     const int k = second ? 1 : 0;
     const doc::AxisRef& ref = second ? m_params.direction2 : m_params.direction;
+    // The default axes, the reference axes made before the pattern, then whatever was picked.
     QStringList names{tr("X axis"), tr("Y axis"), tr("Z axis")};
+    std::vector<doc::AxisRef>& refs = m_axisRefs[k];
+    refs.clear();
+    for (int i = 0; i < 3; ++i) {
+        doc::AxisRef r;
+        r.standard = i;
+        refs.push_back(r);
+    }
+    for (const doc::BuiltAxis& a : m_before->axes) {
+        if (const doc::Feature* f = m_host.activeDocument()->model().feature(a.id)) {
+            doc::AxisRef r;
+            r.feature = a.id;
+            refs.push_back(r);
+            names << f->name;
+        }
+    }
     const bool picked = ref.edge || ref.face;
     names << tr("Picked edge or face");
-    m_axis[k] = group->addChoice(linear() ? tr("Along") : tr("About"), names, picked ? 3 : std::clamp(ref.standard, 0, 2));
+    int current = picked ? static_cast<int>(refs.size()) : std::clamp(ref.standard, 0, 2);
+    for (size_t i = 3; i < refs.size() && !picked; ++i) {
+        if (refs[i].feature == ref.feature) {
+            current = static_cast<int>(i);
+        }
+    }
+    m_axis[k] = group->addChoice(linear() ? tr("Along") : tr("About"), names, current);
     connect(m_axis[k], &QComboBox::currentIndexChanged, this, [this, second](int i) {
         setPickingSecond(second);
-        if (i >= 0 && i < 3) {
-            doc::AxisRef r;
-            r.standard = i;
-            setDirection(r, second);
+        const std::vector<doc::AxisRef>& choices = m_axisRefs[second ? 1 : 0];
+        if (i >= 0 && i < static_cast<int>(choices.size())) {
+            setDirection(choices[static_cast<size_t>(i)], second);
         }
     });
     m_box[k] = group->addSelectionBox(linear() ? tr("Straight edge or flat face") : tr("Round edge or face"), 1);
@@ -323,7 +344,17 @@ void PatternCommand::setDirection(const doc::AxisRef& axis, bool second) {
     }
     if (QComboBox* combo = m_axis[second ? 1 : 0]) {
         const QSignalBlocker block(combo);
-        combo->setCurrentIndex(axis.edge || axis.face ? 3 : std::clamp(axis.standard, 0, 2));
+        const std::vector<doc::AxisRef>& refs = m_axisRefs[second ? 1 : 0];
+        int index = static_cast<int>(refs.size()); // "Picked edge or face"
+        if (!axis.edge && !axis.face) {
+            index = std::clamp(axis.standard, 0, 2);
+            for (size_t i = 3; i < refs.size(); ++i) {
+                if (!axis.feature.isNull() && refs[i].feature == axis.feature) {
+                    index = static_cast<int>(i);
+                }
+            }
+        }
+        combo->setCurrentIndex(index);
     }
     if (second && m_second && !m_second->isChecked()) {
         const QSignalBlocker block(m_second);

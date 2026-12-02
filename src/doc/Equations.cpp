@@ -22,7 +22,7 @@ QString q(const std::string& s) { return QString::fromStdString(s); }
 
 // A value of the model an equation can set, with where it lives.
 struct Slot {
-    enum class Range { Positive, NonNegative };
+    enum class Range { Positive, NonNegative, Any };
     QString name;
     ModelValue::Kind kind = ModelValue::Kind::Length;
     Range range = Range::Positive;
@@ -114,6 +114,14 @@ std::vector<Slot> slotsOf(PartModel& m) {
             add("CountersinkDiameter", Kind::Length, &f.hole.countersinkDiameter);
             add("CountersinkAngle", Kind::Angle, &f.hole.countersinkAngle);
             break;
+        case FeatureType::Point:
+            if (f.point.kind == PointKind::Coordinates) {
+                add("X", Kind::Length, &f.point.x, Slot::Range::Any);
+                add("Y", Kind::Length, &f.point.y, Slot::Range::Any);
+                add("Z", Kind::Length, &f.point.z, Slot::Range::Any);
+            }
+            break;
+        case FeatureType::Axis:
         case FeatureType::Import:
         case FeatureType::Mirror:
         case FeatureType::Sweep:

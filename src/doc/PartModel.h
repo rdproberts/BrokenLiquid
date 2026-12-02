@@ -14,6 +14,7 @@
 #include <QString>
 #include <QUuid>
 
+#include <array>
 #include <memory>
 #include <optional>
 #include <vector>
@@ -66,6 +67,8 @@ enum class FeatureType {
     Hole,
     Sweep,
     Loft,
+    Axis,
+    Point,
 };
 
 enum class FeatureState {
@@ -182,11 +185,53 @@ struct MirrorParams {
 // A direction or an axis: one of the default axes, a model edge (a straight edge's line, a round
 // edge's centre axis) or a model face (a flat face's normal, a cylinder's or cone's axis).
 struct AxisRef {
-    int standard = 0;                    // 0 X, 1 Y, 2 Z: used when `edge` and `face` are unset
+    int standard = 0;                    // 0 X, 1 Y, 2 Z: used when `feature`, `edge` and `face` are unset
+    QUuid feature;                       // a reference axis
     std::optional<kernel::EdgeRef> edge;
     std::optional<kernel::FaceRef> face;
 
     bool operator==(const AxisRef&) const = default;
+};
+
+// A point features can use: a reference point, a point of a model edge or the centre of a face,
+// found again by name on every rebuild. With none of them set, the origin.
+enum class PointAt { Start, End, Middle, Centre }; // of `edge`: its ends, its middle, a round edge's centre
+
+struct PointRef {
+    QUuid feature;                       // a reference point
+    std::optional<kernel::EdgeRef> edge; // with `at`
+    PointAt at = PointAt::Middle;
+    std::array<double, 3> hint = {};     // Start/End: where the end was when picked (an edge can turn round)
+    std::optional<kernel::FaceRef> face; // its centre of area
+
+    bool isSet() const { return !feature.isNull() || edge || face; }
+    bool operator==(const PointRef&) const = default;
+};
+
+// Reference Axis (PLAN.md 6.7): a line for patterns and later features, from a picked edge or
+// face (a straight or round edge, a cylinder's or cone's axis, a flat face's normal), where two
+// planes cross, or through two points.
+enum class AxisKind { Reference, TwoPlanes, TwoPoints };
+
+struct AxisParams {
+    AxisKind kind = AxisKind::Reference;
+    AxisRef ref;
+    PlaneRef plane1, plane2 = PlaneRef{1, {}, std::nullopt}; // TwoPlanes: Front and Top cross on X
+    PointRef point1, point2;
+
+    bool operator==(const AxisParams&) const = default;
+};
+
+// Reference Point (PLAN.md 6.7): a point picked on the model (a corner, the middle or centre of
+// an edge, the centre of a face) or typed coordinates.
+enum class PointKind { Reference, Coordinates };
+
+struct PointParams {
+    PointKind kind = PointKind::Coordinates;
+    PointRef ref;
+    double x = 0.0, y = 0.0, z = 0.0; // Coordinates, mm
+
+    bool operator==(const PointParams&) const = default;
 };
 
 enum class PatternType { Linear, Circular };
@@ -280,9 +325,19 @@ struct BuiltPlane {
     QUuid id;
     gp_Ax3 axes;
 };
+struct BuiltAxis {
+    QUuid id;
+    gp_Ax1 axis;
+};
+struct BuiltPoint {
+    QUuid id;
+    gp_Pnt point;
+};
 struct BuildState {
     std::vector<BuiltBody> bodies;
     std::vector<BuiltPlane> planes;
+    std::vector<BuiltAxis> axes;
+    std::vector<BuiltPoint> points;
 };
 
 // One entry of the part's history (the Feature Tree). Sketch entries keep their data in
@@ -306,6 +361,8 @@ struct Feature {
     HoleParams hole;
     SweepParams sweep;
     LoftParams loft;
+    AxisParams axis;
+    PointParams point;
 
     // Results of the last rebuild (not compared when deciding whether anything changed).
     FeatureState state = FeatureState::Ok;
@@ -316,7 +373,8 @@ struct Feature {
         return id == o.id && type == o.type && name == o.name && suppressed == o.suppressed && body == o.body &&
                import == o.import && extrude == o.extrude && revolve == o.revolve && fillet == o.fillet &&
                chamfer == o.chamfer && shell == o.shell && draft == o.draft && plane == o.plane &&
-               mirror == o.mirror && pattern == o.pattern && hole == o.hole && sweep == o.sweep && loft == o.loft;
+               mirror == o.mirror && pattern == o.pattern && hole == o.hole && sweep == o.sweep && loft == o.loft &&
+               axis == o.axis && point == o.point;
     }
     // The sketches a sketch-based feature (extrude, revolve, hole, sweep, loft) uses; none for others.
     std::vector<QUuid> sketchesUsed() const {
@@ -359,6 +417,8 @@ struct PartModel {
     std::vector<SketchFeature> sketches; // sketch data (their history entries are in `features`)
     std::vector<Body> bodies;            // rebuild output, with the user's names/colours
     std::vector<BuiltPlane> planes;      // rebuild output: the reference planes that built
+    std::vector<BuiltAxis> axes;         // ... the reference axes
+    std::vector<BuiltPoint> points;      // ... and the reference points
     int rollback = -1;                   // features from this index on are rolled back (-1: none)
     Units units;
     Material material;
@@ -382,6 +442,8 @@ struct PartModel {
     int sweepCutCount = 0;        // "SweepCut1", ...
     int loftCount = 0;            // "Loft1", ...
     int loftCutCount = 0;         // "LoftCut1", ...
+    int axisCount = 0;            // "Axis1", ...
+    int pointCount = 0;           // "Point1", ...
 
     Body* body(const QUuid& id) {
         for (Body& b : bodies) {
