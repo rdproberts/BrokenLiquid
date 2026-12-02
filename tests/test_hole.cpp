@@ -366,6 +366,10 @@ TEST(Hole, TappedWithACosmeticThread) {
     EXPECT_EQ(p.m.feature(p.hole)->state, doc::FeatureState::Error);
     EXPECT_NE(p.m.feature(p.hole)->message.indexOf(QStringLiteral("wider")), -1);
     EXPECT_TRUE(p.m.threads.empty());
+    h.threadDiameter = 1e300;
+    doc::rebuild(p.m);
+    EXPECT_EQ(p.m.feature(p.hole)->state, doc::FeatureState::Error);
+    EXPECT_TRUE(p.m.threads.empty());
     h.threadDiameter = 6.0;
     h.throughAll = false;
     h.threadThrough = false;

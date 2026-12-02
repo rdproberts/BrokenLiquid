@@ -434,6 +434,9 @@ std::vector<kernel::NamedShape> holeTools(const SketchFeature& sk, const HolePar
         if (!(p.threadDiameter > p.diameter)) {
             return refuse(tr("The thread must be wider than the tap drill."));
         }
+        if (p.threadDiameter > 2.0 * p.diameter) {
+            return refuse(tr("The thread is more than twice as wide as the tap drill. Check the sizes."));
+        }
         if (!p.threadThrough && !(p.threadDepth > 0.0)) {
             return refuse(tr("The thread depth must be more than zero."));
         }
