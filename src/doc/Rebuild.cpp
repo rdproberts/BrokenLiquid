@@ -23,6 +23,7 @@
 #include <functional>
 #include <chrono>
 #include <climits>
+#include <exception>
 #include <limits>
 #include <map>
 #include <cstdlib>
@@ -1717,26 +1718,35 @@ void rebuild(PartModel& m, const PartModel* previous) {
             continue;
         }
         BuildState next = *state;
-        switch (f.type) {
-        case FeatureType::Import: buildImport(f, next); break;
-        case FeatureType::Sketch: buildSketch(m, f, next); break;
-        case FeatureType::Extrude: buildExtrude(m, f, static_cast<int>(i), next); break;
-        case FeatureType::Revolve: buildRevolve(m, f, static_cast<int>(i), next); break;
-        case FeatureType::Fillet:
-        case FeatureType::Chamfer: buildEdgeFeature(f, next); break;
-        case FeatureType::Shell: buildShell(f, next); break;
-        case FeatureType::Draft: buildDraft(f, next); break;
-        case FeatureType::Plane: buildPlane(f, next); break;
-        case FeatureType::Mirror: buildMirror(f, next); break;
-        case FeatureType::Pattern: buildPattern(m, f, static_cast<int>(i), next); break;
-        case FeatureType::Hole: buildHole(m, f, static_cast<int>(i), next); break;
-        case FeatureType::Sweep: buildSweep(m, f, static_cast<int>(i), next); break;
-        case FeatureType::Loft: buildLoft(m, f, static_cast<int>(i), next); break;
-        case FeatureType::Axis: buildAxis(f, next); break;
-        case FeatureType::Point: buildPoint(f, next); break;
-        case FeatureType::Combine: buildCombine(f, next); break;
-        case FeatureType::Move: buildMove(f, next); break;
-        case FeatureType::Csys: buildCsys(f, next); break;
+        // The modelling library reports most failures, but can also throw one; it then fails
+        // this feature alone instead of ending the program.
+        try {
+            switch (f.type) {
+            case FeatureType::Import: buildImport(f, next); break;
+            case FeatureType::Sketch: buildSketch(m, f, next); break;
+            case FeatureType::Extrude: buildExtrude(m, f, static_cast<int>(i), next); break;
+            case FeatureType::Revolve: buildRevolve(m, f, static_cast<int>(i), next); break;
+            case FeatureType::Fillet:
+            case FeatureType::Chamfer: buildEdgeFeature(f, next); break;
+            case FeatureType::Shell: buildShell(f, next); break;
+            case FeatureType::Draft: buildDraft(f, next); break;
+            case FeatureType::Plane: buildPlane(f, next); break;
+            case FeatureType::Mirror: buildMirror(f, next); break;
+            case FeatureType::Pattern: buildPattern(m, f, static_cast<int>(i), next); break;
+            case FeatureType::Hole: buildHole(m, f, static_cast<int>(i), next); break;
+            case FeatureType::Sweep: buildSweep(m, f, static_cast<int>(i), next); break;
+            case FeatureType::Loft: buildLoft(m, f, static_cast<int>(i), next); break;
+            case FeatureType::Axis: buildAxis(f, next); break;
+            case FeatureType::Point: buildPoint(f, next); break;
+            case FeatureType::Combine: buildCombine(f, next); break;
+            case FeatureType::Move: buildMove(f, next); break;
+            case FeatureType::Csys: buildCsys(f, next); break;
+            }
+        } catch (const std::exception& e) {
+            const QString what = QString::fromUtf8(e.what()).trimmed();
+            setError(f, what.isEmpty() ? tr("It could not be built.") : tr("It could not be built: %1").arg(what));
+        } catch (...) {
+            setError(f, tr("It could not be built."));
         }
         if (f.state == FeatureState::Error) {
             f.after = state; // a failed feature changes nothing
