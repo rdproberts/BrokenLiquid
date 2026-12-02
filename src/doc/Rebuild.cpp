@@ -559,6 +559,15 @@ kernel::NamedShape revolveTool(const SketchFeature& sk, const RevolveParams& p, 
             .Translated(gp_Vec(sk.plane.YDirection()) * y);
     };
     const gp_Ax1 axis(at(a->x, a->y), gp_Dir(gp_Vec(at(a->x, a->y), at(b->x, b->y))));
+    const bool second = p.direction2 && !p.midPlane;
+    if (second) {
+        if (!(p.angle2 > 1e-6)) {
+            return fail(tr("The angle of direction 2 must be more than 0 degrees."));
+        }
+        if (p.angle + p.angle2 > 360.0 + 1e-9) {
+            return fail(tr("The two angles add up to more than 360 degrees."));
+        }
+    }
     double angle = p.angle * std::numbers::pi / 180.0;
     if (p.reverse) {
         angle = -angle;
@@ -566,6 +575,11 @@ kernel::NamedShape revolveTool(const SketchFeature& sk, const RevolveParams& p, 
     gp_Ax3 plane = sk.plane;
     if (p.midPlane && p.angle < 360.0 - 1e-9) {
         plane.Rotate(axis, -0.5 * angle);
+    } else if (second) {
+        // Start `angle2` back the other way and turn through both.
+        const double back = (p.reverse ? -1.0 : 1.0) * p.angle2 * std::numbers::pi / 180.0;
+        plane.Rotate(axis, -back);
+        angle += back;
     }
     std::string message;
     const kernel::Profile profile = kernel::buildProfile(sk.sketch, plane, contours, regions, &message);

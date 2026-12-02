@@ -367,6 +367,8 @@ bool savePart(const PartModel& m, const QString& path, QString* error) {
             j["angle"] = p.angle;
             j["reverse"] = p.reverse;
             j["midPlane"] = p.midPlane;
+            j["direction2"] = p.direction2;
+            j["angle2"] = p.angle2;
             j["merge"] = p.merge;
             break;
         }
@@ -754,6 +756,8 @@ LoadedPart loadPart(const QString& path) {
                 p.angle = j.value("angle", 360.0);
                 p.reverse = j.value("reverse", false);
                 p.midPlane = j.value("midPlane", false);
+                p.direction2 = j.value("direction2", false);
+                p.angle2 = j.value("angle2", 90.0);
                 p.merge = j.value("merge", true);
             } else if (type == "fillet") {
                 f.type = FeatureType::Fillet;

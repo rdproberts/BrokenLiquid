@@ -2698,7 +2698,8 @@ void MainWindow::runDemo(const QString& demo) {
                          sketch::statusName(e->solveResult().status));
         }
     } else if (demo.startsWith(QLatin1String("revolve"))) {
-        runRevolveDemo(demo == QLatin1String("revolve-panel"));
+        runRevolveDemo(demo == QLatin1String("revolve-panel") || demo == QLatin1String("revolve-two-panel"),
+                       demo.startsWith(QLatin1String("revolve-two")));
     } else if (demo.startsWith(QLatin1String("sweep"))) {
         runSweepDemo(demo == QLatin1String("sweep-panel"));
     } else if (demo.startsWith(QLatin1String("loft"))) {
@@ -4125,7 +4126,7 @@ void MainWindow::runFilletDemo(bool stopInPanel) {
     }
 }
 
-void MainWindow::runRevolveDemo(bool stopInPanel) {
+void MainWindow::runRevolveDemo(bool stopInPanel, bool twoWays) {
     // A flanged shaft: half profile on the Front plane about a centerline on X, revolved, then the
     // shaft end chamfered and the shoulder filleted.
     startSketchOn(referencePlane(0), referencePlaneName(0));
@@ -4152,8 +4153,14 @@ void MainWindow::runRevolveDemo(bool stopInPanel) {
     if (m_activeView) {
         m_activeView->viewer()->setStandardView(render::StandardView::Isometric);
     }
+    if (twoWays) {
+        revolve->setAngle(120.0);
+        revolve->setDirection2(true, 60.0); // 120 one way from the sketch, 60 the other
+    }
     if (stopInPanel) {
-        revolve->setAngle(270.0); // shows the swept shape opened up
+        if (!twoWays) {
+            revolve->setAngle(270.0); // shows the swept shape opened up
+        }
         return;
     }
     finishCommand(true);

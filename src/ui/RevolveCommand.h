@@ -15,6 +15,8 @@ class QDoubleSpinBox;
 
 namespace bl::ui {
 
+class PanelGroup;
+
 // Revolve and Revolve Cut (PLAN.md 6.7): turns the closed regions of a sketch about a
 // line of that sketch (its centerline by default). One direction or mid plane, angle up to 360
 // degrees, reverse, and for bosses Merge result. Previewed like the extrude; OK refuses while the
@@ -37,6 +39,7 @@ public:
     void setAngle(double degrees);
     void setMidPlane(bool on);
     void setReverse(bool on);
+    void setDirection2(bool on, double degrees);
     const doc::RevolveParams& params() const { return m_params; }
 
 private:
@@ -53,6 +56,8 @@ private:
     QComboBox* m_type = nullptr;
     QCheckBox* m_reverse = nullptr;
     QDoubleSpinBox* m_angle = nullptr;
+    PanelGroup* m_direction2 = nullptr;
+    QDoubleSpinBox* m_angle2 = nullptr;
     bool m_building = false;
 };
 

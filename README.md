@@ -72,7 +72,8 @@ each phase has to run and pass its tests before the next one starts.
 | 6 | Polish and release | Python console, tutorials, installer, performance, public beta, then v1.0 | Planned |
 
 In phase 3 so far you can extrude, revolve, sweep and loft sketches to add or cut material (an
-extrude can go up to a point or a surface, and taper with a draft angle), add fillets and chamfers
+extrude can go up to a point or a surface and taper with a draft angle, and a revolve can turn a
+different angle each way), add fillets and chamfers
 (one distance, two distances, or a distance and an angle) to edges, whole faces or whole features, shell a body out to a set wall thickness,
 tilt faces by a draft angle,
 mirror features, faces or bodies, drill plain, counterbored, countersunk and tapped holes (ISO metric

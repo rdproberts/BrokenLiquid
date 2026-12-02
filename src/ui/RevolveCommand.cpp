@@ -91,6 +91,24 @@ void RevolveCommand::buildPanel() {
     m_angle->setValue(m_params.angle);
     d1->addRow(tr("Angle"), m_angle);
 
+    // Direction 2: turning the other way from the sketch plane too (not with Mid Plane).
+    m_direction2 = panel.addGroup(tr("Direction 2"), true);
+    m_direction2->setChecked(m_params.direction2);
+    m_angle2 = new QDoubleSpinBox;
+    m_angle2->setRange(0.01, 360.0);
+    m_angle2->setDecimals(std::clamp(m_host.units().angleDecimals, 0, 4));
+    m_angle2->setSuffix(QStringLiteral("°"));
+    m_angle2->setValue(m_params.angle2);
+    m_direction2->addRow(tr("Angle"), m_angle2);
+    m_direction2->setEnabled(!m_params.midPlane);
+    m_direction2->setExpanded(m_params.direction2);
+    connect(m_direction2, &PanelGroup::toggled, this, [this](bool on) {
+        m_direction2->setExpanded(on);
+        setDirection2(on, m_params.angle2);
+    });
+    connect(m_angle2, &QDoubleSpinBox::valueChanged, this,
+            [this](double degrees) { setDirection2(m_params.direction2, degrees); });
+
     if (!m_params.cut) {
         PanelGroup* options = panel.addGroup(tr("Options"));
         QCheckBox* merge = options->addCheck(tr("Merge result"), m_params.merge);
@@ -125,8 +143,28 @@ void RevolveCommand::setAngle(double degrees) {
     preview();
 }
 
+void RevolveCommand::setDirection2(bool on, double degrees) {
+    m_params.direction2 = on;
+    if (degrees > 0.0 && degrees <= 360.0) {
+        m_params.angle2 = degrees;
+    }
+    if (m_direction2 && m_direction2->isChecked() != on) {
+        const QSignalBlocker block(m_direction2);
+        m_direction2->setChecked(on);
+        m_direction2->setExpanded(on);
+    }
+    if (m_angle2 && m_angle2->value() != m_params.angle2) {
+        const QSignalBlocker block(m_angle2);
+        m_angle2->setValue(m_params.angle2);
+    }
+    preview();
+}
+
 void RevolveCommand::setMidPlane(bool on) {
     m_params.midPlane = on;
+    if (m_direction2) {
+        m_direction2->setEnabled(!on);
+    }
     if (m_type && m_type->currentIndex() != (on ? 1 : 0)) {
         const QSignalBlocker block(m_type);
         m_type->setCurrentIndex(on ? 1 : 0);

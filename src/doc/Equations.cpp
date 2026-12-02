@@ -85,7 +85,10 @@ std::vector<Slot> slotsOf(PartModel& m) {
             add("Depth2", Kind::Length, &f.extrude.depth2);
             add("Draft", Kind::Angle, &f.extrude.draft, Slot::Range::Any);
             break;
-        case FeatureType::Revolve: add("Angle", Kind::Angle, &f.revolve.angle); break;
+        case FeatureType::Revolve:
+            add("Angle", Kind::Angle, &f.revolve.angle);
+            add("Angle2", Kind::Angle, &f.revolve.angle2);
+            break;
         case FeatureType::Fillet: add("Radius", Kind::Length, &f.fillet.radius); break;
         case FeatureType::Chamfer:
             add("Distance", Kind::Length, &f.chamfer.distance);

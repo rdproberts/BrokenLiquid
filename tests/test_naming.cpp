@@ -260,6 +260,59 @@ TEST(Features, RevolveTurnsTheProfileAboutTheCenterline) {
     EXPECT_NEAR(volumeOf(m), full - kPi * (100.0 - 64.0) * 2.0, 1e-6 * full);
 }
 
+TEST(Features, RevolveInTwoDirections) {
+    doc::PartModel m;
+    doc::SketchFeature& s = addSketch(m, kFront, QStringLiteral("Sketch1"));
+    const sketch::Id axis = s.sketch.addLine(0, 0, 50, 0);
+    s.sketch.curve(axis)->construction = true;
+    sketch::addRectangle(s.sketch, P2{0, 0}, P2{50, 10}); // a plain cylinder of radius 10
+    const QUuid shaft = addRevolve(m, s.id, 90.0);
+    m.feature(shaft)->revolve.direction2 = true;
+    m.feature(shaft)->revolve.angle2 = 45.0;
+    doc::rebuild(m);
+    ASSERT_STREQ(state(m, shaft), "ok") << m.feature(shaft)->message.toStdString();
+    const double full = kPi * 100.0 * 50.0;
+    EXPECT_NEAR(volumeOf(m), full * 135.0 / 360.0, 1e-6 * full);
+    // 90 degrees one way from the sketch plane, 45 the other.
+    const auto reach = [&m] {
+        Bnd_Box box;
+        BRepBndLib::Add(m.bodies.front().shape, box);
+        box.SetGap(0.0);
+        double x0, y0, z0, x1, y1, z1;
+        box.Get(x0, y0, z0, x1, y1, z1);
+        return std::make_pair(std::min(-z0, z1), std::max(-z0, z1));
+    };
+    EXPECT_NEAR(reach().first, 10.0 * std::sin(kPi / 4.0), 1e-3);
+    EXPECT_NEAR(reach().second, 10.0, 1e-3);
+    EXPECT_EQ(m.bodies.front().named.find(capName(shaft, "StartCap")).size(), 1u);
+
+    // Mid Plane wins over a second direction.
+    m.feature(shaft)->revolve.midPlane = true;
+    rebuildFrom(m);
+    EXPECT_NEAR(volumeOf(m), full / 4.0, 1e-6 * full);
+    m.feature(shaft)->revolve.midPlane = false;
+
+    // More than a full turn between them: refused. Exactly a full turn: the whole cylinder.
+    m.feature(shaft)->revolve.angle2 = 300.0;
+    rebuildFrom(m);
+    EXPECT_STREQ(state(m, shaft), "error");
+    EXPECT_NE(m.feature(shaft)->message.indexOf(QStringLiteral("360")), -1);
+    m.feature(shaft)->revolve.angle2 = 270.0;
+    rebuildFrom(m);
+    EXPECT_STREQ(state(m, shaft), "ok");
+    EXPECT_NEAR(volumeOf(m), full, 1e-6 * full);
+
+    // Saved and loaded.
+    const QString path = QDir::current().absoluteFilePath(QStringLiteral("test_revolve_two.blpart"));
+    QString error;
+    ASSERT_TRUE(doc::savePart(m, path, &error)) << error.toStdString();
+    const doc::LoadedPart loaded = doc::loadPart(path);
+    QFile::remove(path);
+    ASSERT_TRUE(loaded.ok) << loaded.error.toStdString();
+    ASSERT_NE(loaded.model.feature(shaft), nullptr);
+    EXPECT_EQ(loaded.model.feature(shaft)->revolve, m.feature(shaft)->revolve);
+}
+
 TEST(Features, RevolveRefusesAProfileAcrossTheAxis) {
     doc::PartModel m;
     doc::SketchFeature& s = addSketch(m, kFront, QStringLiteral("Sketch1"));

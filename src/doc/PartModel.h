@@ -150,6 +150,8 @@ struct RevolveParams {
     double angle = 360.0;  // degrees, (0, 360]
     bool reverse = false;  // turn the other way round the axis
     bool midPlane = false; // half the angle each way from the sketch plane
+    bool direction2 = false; // also `angle2` degrees the other way from the sketch plane (not with midPlane)
+    double angle2 = 90.0;
     bool merge = true;
 
     bool operator==(const RevolveParams&) const = default;
