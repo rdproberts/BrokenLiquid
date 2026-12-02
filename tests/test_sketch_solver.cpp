@@ -78,6 +78,23 @@ TEST(SketchSolver, ConflictingDimensionIsNamedAndGeometryKept) {
     }
 }
 
+TEST(SketchSolver, ClashesInTwoPlacesAreBothReported) {
+    // Two unrelated rectangles, each with a side given two lengths: each clash is found, although
+    // removing either one alone leaves the other.
+    Sketch s;
+    std::vector<Id> clashes;
+    for (const double x : {0.0, 50.0}) {
+        const auto lines = addRectangle(s, {x, 0}, {x + 10, 10});
+        s.addDimension(ConstraintType::Distance, {lines[1]}, 10.0);
+        clashes.push_back(s.addDimension(ConstraintType::Distance, {lines[3]}, 12.0));
+    }
+    const SolveResult r = solve(s);
+    ASSERT_FALSE(r.converged);
+    EXPECT_EQ(r.status, SketchStatus::OverDefined);
+    EXPECT_TRUE(contains(r.conflicting, clashes[0]));
+    EXPECT_TRUE(contains(r.conflicting, clashes[1]));
+}
+
 TEST(SketchSolver, RedundantRelationIsReported) {
     Bracket b;
     const Id parallel = b.s.addRelation(ConstraintType::Parallel, {b.l1, b.l3}); // both already horizontal
