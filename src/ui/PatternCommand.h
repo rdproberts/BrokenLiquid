@@ -21,7 +21,7 @@ class LengthField;
 class PanelGroup;
 class SelectionBox;
 
-// Linear and Circular Pattern (PLAN.md 6.7): copies extrudes and revolves (each copy added or
+// Linear and Circular Pattern (PLAN.md 6.7): copies extrudes, revolves and holes (each copy added or
 // cut again where it lands) or whole bodies, in rows along one or two directions or round an
 // axis. A direction is a model axis or an edge or face clicked in the graphics area (a straight
 // edge, a round edge's axis, a flat face's normal, a cylinder's or cone's axis); a click goes to

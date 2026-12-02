@@ -7,6 +7,7 @@
 #include <BRepBndLib.hxx>
 #include <BRepBuilderAPI_MakeEdge.hxx>
 #include <BRepBuilderAPI_MakeFace.hxx>
+#include <BRepBuilderAPI_MakePolygon.hxx>
 #include <BRepBuilderAPI_MakeWire.hxx>
 #include <BRepBuilderAPI_Transform.hxx>
 #include <BRepCheck_Analyzer.hxx>
@@ -34,6 +35,7 @@
 #include <TopoDS_Compound.hxx>
 #include <TopoDS_Vertex.hxx>
 #include <TopoDS_Wire.hxx>
+#include <BRepTools.hxx>
 #include <NCollection_IndexedMap.hxx>
 #include <NCollection_List.hxx>
 #include <TopTools_ShapeMapHasher.hxx>
@@ -621,6 +623,129 @@ NamedShape draft(const NamedShape& body, const std::vector<TopoDS_Face>& faces, 
         return r;
     } catch (const Standard_Failure& e) {
         fail(error, std::string("the draft failed: ") + e.what());
+        return {};
+    }
+}
+
+NamedShape holeSolid(const gp_Ax1& axis, const HoleShape& h, const std::string& prefix, std::string* error) {
+    using Kind = HoleShape::Kind;
+    const double r = 0.5 * h.diameter;
+    const double depth = h.depth;
+    if (!(r > 1e-6) || !(depth > 1e-6)) {
+        fail(error, "the hole needs a diameter and a depth");
+        return {};
+    }
+    if (h.tipAngle < 0.0 || h.tipAngle >= 180.0) {
+        fail(error, "the drill point angle must be less than 180 degrees");
+        return {};
+    }
+    // The profile in the half plane (radius, depth down the axis), corner by corner, each with the
+    // name of the face the edge from the previous corner sweeps.
+    std::vector<std::pair<std::pair<double, double>, std::string>> corners;
+    corners.push_back({{0.0, 0.0}, ""});
+    if (h.kind == Kind::Counterbore) {
+        const double rc = 0.5 * h.counterboreDiameter;
+        if (rc <= r + 1e-6) {
+            fail(error, "the counterbore must be wider than the hole");
+            return {};
+        }
+        if (!(h.counterboreDepth > 1e-6) || h.counterboreDepth >= depth - 1e-6) {
+            fail(error, "the counterbore must be less deep than the hole");
+            return {};
+        }
+        corners.push_back({{rc, 0.0}, "Top"});
+        corners.push_back({{rc, h.counterboreDepth}, "Counterbore"});
+        corners.push_back({{r, h.counterboreDepth}, "CounterboreFloor"});
+    } else if (h.kind == Kind::Countersink) {
+        const double rs = 0.5 * h.countersinkDiameter;
+        if (rs <= r + 1e-6) {
+            fail(error, "the countersink must be wider than the hole");
+            return {};
+        }
+        if (!(h.countersinkAngle > 1.0) || h.countersinkAngle >= 179.0) {
+            fail(error, "the countersink angle must be between 1 and 179 degrees");
+            return {};
+        }
+        const double sink = (rs - r) / std::tan(0.5 * h.countersinkAngle * std::numbers::pi / 180.0);
+        if (sink >= depth - 1e-6) {
+            fail(error, "the countersink must be less deep than the hole");
+            return {};
+        }
+        corners.push_back({{rs, 0.0}, "Top"});
+        corners.push_back({{r, sink}, "Countersink"});
+    } else {
+        corners.push_back({{r, 0.0}, "Top"});
+    }
+    corners.push_back({{r, depth}, "Wall"});
+    if (h.tipAngle > 1e-6) {
+        corners.push_back({{0.0, depth + r / std::tan(0.5 * h.tipAngle * std::numbers::pi / 180.0)}, "Tip"});
+    } else {
+        corners.push_back({{0.0, depth}, "Bottom"});
+    }
+    try {
+        const gp_Ax3 frame(axis.Location(), axis.Direction());
+        const auto at = [&frame](double radius, double down) {
+            return frame.Location()
+                .Translated(gp_Vec(frame.XDirection()) * radius)
+                .Translated(gp_Vec(frame.Direction()) * down);
+        };
+        BRepBuilderAPI_MakePolygon polygon;
+        for (const auto& [corner, name] : corners) {
+            polygon.Add(at(corner.first, corner.second));
+        }
+        polygon.Close();
+        if (!polygon.IsDone()) {
+            fail(error, "the hole profile could not be made");
+            return {};
+        }
+        const TopoDS_Wire wire = polygon.Wire();
+        BRepBuilderAPI_MakeFace face(wire, true);
+        if (!face.IsDone()) {
+            fail(error, "the hole profile could not be made");
+            return {};
+        }
+        BRepPrimAPI_MakeRevol op(face.Face(), gp_Ax1(axis.Location(), axis.Direction()), 2.0 * std::numbers::pi);
+        if (!op.IsDone()) {
+            fail(error, "the hole could not be made");
+            return {};
+        }
+        NamedShape r0;
+        r0.shape = op.Shape();
+        NCollection_IndexedMap<TopoDS_Shape, TopTools_ShapeMapHasher> inResult;
+        TopExp::MapShapes(r0.shape, TopAbs_FACE, inResult);
+        // Each face is named by what it is and how deep it sits (a sweep's history leaves out the
+        // flat faces of a full turn).
+        const double floor = h.kind == Kind::Counterbore ? h.counterboreDepth : -1.0;
+        int unnamed = 0;
+        for (int k = 1; k <= inResult.Extent(); ++k) {
+            const TopoDS_Face f = TopoDS::Face(inResult(k));
+            BRepAdaptor_Surface surface(f);
+            double u0, u1, v0, v1;
+            BRepTools::UVBounds(f, u0, u1, v0, v1);
+            const double down =
+                gp_Vec(axis.Location(), surface.Value(0.5 * (u0 + u1), 0.5 * (v0 + v1))).Dot(gp_Vec(axis.Direction()));
+            const double tol = 1e-6 * std::max(1.0, depth);
+            std::string name;
+            switch (surface.GetType()) {
+            case GeomAbs_Plane:
+                name = std::abs(down) < tol ? "Top" : std::abs(down - floor) < tol ? "CounterboreFloor" : "Bottom";
+                break;
+            case GeomAbs_Cylinder:
+                name = h.kind == Kind::Counterbore && surface.Cylinder().Radius() > r + tol ? "Counterbore" : "Wall";
+                break;
+            case GeomAbs_Cone: name = down < depth ? "Countersink" : "Tip"; break;
+            default: name = "Face" + std::to_string(++unnamed); break;
+            }
+            r0.add(f, prefix + "/" + name);
+        }
+        orientAsInShape(r0);
+        if (!hasSolid(r0.shape) || !BRepCheck_Analyzer(r0.shape).IsValid()) {
+            fail(error, "the hole is not a valid solid");
+            return {};
+        }
+        return r0;
+    } catch (const Standard_Failure& e) {
+        fail(error, std::string("the hole failed: ") + e.what());
         return {};
     }
 }

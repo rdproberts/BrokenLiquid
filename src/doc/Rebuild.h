@@ -1,6 +1,7 @@
 #pragma once
 
 #include "doc/PartModel.h"
+#include "sketch/Geometry.h"
 
 #include <gp_Ax1.hxx>
 #include <gp_Trsf.hxx>
@@ -39,6 +40,16 @@ kernel::NamedShape revolveTool(const SketchFeature& sketch, const RevolveParams&
                                QString* error = nullptr);
 // The line of `sketch` a revolve turns about: `axis` if set, else the first centerline (0: none).
 sketch::Id revolveAxis(const sketch::Sketch& sketch, sketch::Id axis);
+
+// The points of a sketch where a hole feature drills (its standalone points, or with none, its
+// circles' centres): point id and position in the sketch.
+std::vector<std::pair<sketch::Id, sketch::P2>> holeCentres(const sketch::Sketch& sketch);
+// The solids a hole feature removes, one per centre (also the command's preview), each named
+// "<featureKey>/<point id>/...". Through All holes with no body ahead are left out and counted in
+// `missing`. Empty, with `error`, if the sketch has no centres or the sizes make no hole.
+std::vector<kernel::NamedShape> holeTools(const SketchFeature& sketch, const HoleParams& params, const BuildState& before,
+                                          const std::string& featureKey, int* missing = nullptr,
+                                          QString* error = nullptr);
 
 // The line `ref` stands for in `state` (direction as given, before any reversing). Null, with
 // `why`, if its edge or face is gone or gives no direction (a curved edge that is not round).

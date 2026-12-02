@@ -6,6 +6,10 @@
 #include <BRepAdaptor_Curve.hxx>
 #include <BRepAdaptor_Surface.hxx>
 #include <BRepBndLib.hxx>
+#include <BRepGProp.hxx>
+#include <GProp_GProps.hxx>
+#include <BRep_Builder.hxx>
+#include <TopoDS_Compound.hxx>
 #include <TopExp_Explorer.hxx>
 #include <Bnd_Box.hxx>
 #include <gp_Ax1.hxx>
@@ -197,6 +201,79 @@ kernel::NamedShape extrudeTool(const SketchFeature& sk, const ExtrudeParams& p, 
         return fail(tr("The extrusion failed: %1.").arg(QString::fromStdString(message)));
     }
     return tool;
+}
+
+std::vector<std::pair<sketch::Id, sketch::P2>> holeCentres(const sketch::Sketch& s) {
+    std::vector<std::pair<sketch::Id, sketch::P2>> out;
+    for (const sketch::Point& q : s.points()) {
+        if (q.owner == 0 && q.id != s.origin() && !q.construction) {
+            out.push_back({q.id, sketch::P2{q.x, q.y}});
+        }
+    }
+    if (out.empty()) {
+        for (const sketch::Curve& c : s.curves()) {
+            if (c.type == sketch::CurveType::Circle && !c.construction) {
+                if (const sketch::Point* q = s.point(c.center)) {
+                    out.push_back({q->id, sketch::P2{q->x, q->y}});
+                }
+            }
+        }
+    }
+    return out;
+}
+
+std::vector<kernel::NamedShape> holeTools(const SketchFeature& sk, const HoleParams& p, const BuildState& state,
+                                          const std::string& featureKey, int* missing, QString* error) {
+    if (missing) {
+        *missing = 0;
+    }
+    const auto centres = holeCentres(sk.sketch);
+    if (centres.empty()) {
+        if (error) {
+            *error = tr("The sketch has no points: put a point (or a circle) where each hole goes.");
+        }
+        return {};
+    }
+    kernel::HoleShape shape;
+    shape.kind = p.type == HoleType::Counterbore   ? kernel::HoleShape::Kind::Counterbore
+                 : p.type == HoleType::Countersink ? kernel::HoleShape::Kind::Countersink
+                                                   : kernel::HoleShape::Kind::Simple;
+    shape.diameter = p.diameter;
+    shape.depth = p.depth;
+    shape.tipAngle = p.throughAll ? 0.0 : p.tipAngle;
+    shape.counterboreDiameter = p.counterboreDiameter;
+    shape.counterboreDepth = p.counterboreDepth;
+    shape.countersinkDiameter = p.countersinkDiameter;
+    shape.countersinkAngle = p.countersinkAngle;
+    const gp_Dir down = p.reverse ? sk.plane.Direction() : sk.plane.Direction().Reversed();
+    std::vector<kernel::NamedShape> tools;
+    for (const auto& [id, at] : centres) {
+        const gp_Pnt top = sk.plane.Location()
+                               .Translated(gp_Vec(sk.plane.XDirection()) * at.x)
+                               .Translated(gp_Vec(sk.plane.YDirection()) * at.y);
+        if (p.throughAll) {
+            const std::optional<double> length = throughAllLength(state, top, down);
+            if (!length) {
+                if (missing) {
+                    ++*missing;
+                }
+                continue;
+            }
+            // Deep enough for the counterbore or countersink, too, if the body is thin.
+            shape.depth = std::max(*length, 2.0 * std::max({p.counterboreDepth, p.countersinkDiameter, p.diameter}));
+        }
+        std::string message;
+        kernel::NamedShape tool =
+            kernel::holeSolid(gp_Ax1(top, down), shape, featureKey + "/" + std::to_string(id), &message);
+        if (tool.isNull()) {
+            if (error) {
+                *error = tr("The hole cannot be made: %1.").arg(QString::fromStdString(message));
+            }
+            return {};
+        }
+        tools.push_back(std::move(tool));
+    }
+    return tools;
 }
 
 sketch::Id revolveAxis(const sketch::Sketch& s, sketch::Id axis) {
@@ -669,6 +746,77 @@ void buildMirror(Feature& f, BuildState& state) {
     }
 }
 
+// Several solids as one (a compound) with all their face names.
+kernel::NamedShape compoundOf(const std::vector<kernel::NamedShape>& shapes) {
+    kernel::NamedShape all;
+    BRep_Builder builder;
+    TopoDS_Compound compound;
+    builder.MakeCompound(compound);
+    for (const kernel::NamedShape& s : shapes) {
+        builder.Add(compound, s.shape);
+        all.faces.insert(all.faces.end(), s.faces.begin(), s.faces.end());
+    }
+    all.shape = compound;
+    return all;
+}
+
+// Hole: the hole solids cut from the bodies they meet.
+void buildHole(PartModel& m, Feature& f, int index, BuildState& state) {
+    const HoleParams& p = f.hole;
+    const SketchFeature* sk = usableSketch(m, f, index, p.sketch);
+    if (!sk) {
+        return;
+    }
+    QString why;
+    int missing = 0;
+    const std::vector<kernel::NamedShape> tools = holeTools(*sk, p, state, namingKey(f.id), &missing, &why);
+    if (tools.empty()) {
+        setError(f, missing > 0 ? tr("No hole meets a body.") : why);
+        return;
+    }
+    int missed = missing;
+    std::vector<kernel::NamedShape> hits;
+    for (const kernel::NamedShape& tool : tools) {
+        const bool hit = std::any_of(state.bodies.begin(), state.bodies.end(),
+                                     [&](const BuiltBody& b) { return kernel::touches(b.shape.shape, tool.shape); });
+        if (hit) {
+            hits.push_back(tool);
+        } else {
+            ++missed;
+        }
+    }
+    if (hits.empty()) {
+        setError(f, tr("No hole meets a body."));
+        return;
+    }
+    // A hole that only grazes a face (drilled out of the material) cuts nothing.
+    const auto volume = [&state] {
+        double v = 0.0;
+        for (const BuiltBody& b : state.bodies) {
+            GProp_GProps props;
+            BRepGProp::VolumeProperties(b.shape.shape, props);
+            v += props.Mass();
+        }
+        return v;
+    };
+    const double before = volume();
+    bool touched = false;
+    if (!applyToolTo(state, compoundOf(hits), true, true, {}, f.id, &touched, &why)) {
+        setError(f, why);
+        return;
+    }
+    if (before - volume() < 1e-9 * std::max(1.0, before)) {
+        setError(f, p.reverse ? tr("The holes cut nothing: they go out of the material. Untick Reverse direction.")
+                              : tr("The holes cut nothing. Check the direction."));
+        return;
+    }
+    if (missed > 0) {
+        f.state = FeatureState::Warning;
+        f.message = missed == 1 ? tr("A hole misses the body and cuts nothing.")
+                                : tr("%1 holes miss the body and cut nothing.").arg(missed);
+    }
+}
+
 // Pattern: the features' solids (or the bodies) again at each instance.
 void buildPattern(PartModel& m, Feature& f, int index, BuildState& state) {
     const PatternParams& p = f.pattern;
@@ -708,8 +856,13 @@ void buildPattern(PartModel& m, Feature& f, int index, BuildState& state) {
                 tool = revolveTool(*sk, seed->revolve, namingKey(seed->id), &why);
                 cut = seed->revolve.cut;
                 merge = seed->revolve.merge;
+            } else if (seed->type == FeatureType::Hole && sk) {
+                const std::vector<kernel::NamedShape> holes =
+                    holeTools(*sk, seed->hole, state, namingKey(seed->id), nullptr, &why);
+                tool = holes.empty() ? kernel::NamedShape{} : compoundOf(holes);
+                cut = true;
             } else {
-                setError(f, tr("%1 cannot be patterned: only extrudes and revolves can.").arg(seed->name));
+                setError(f, tr("%1 cannot be patterned: only extrudes, revolves and holes can.").arg(seed->name));
                 return;
             }
             if (tool.isNull()) {
@@ -1006,6 +1159,7 @@ void rebuild(PartModel& m, const PartModel* previous) {
         case FeatureType::Plane: buildPlane(f, next); break;
         case FeatureType::Mirror: buildMirror(f, next); break;
         case FeatureType::Pattern: buildPattern(m, f, static_cast<int>(i), next); break;
+        case FeatureType::Hole: buildHole(m, f, static_cast<int>(i), next); break;
         }
         if (f.state == FeatureState::Error) {
             f.after = state; // a failed feature changes nothing

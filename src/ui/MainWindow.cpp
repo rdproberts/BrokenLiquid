@@ -24,6 +24,7 @@
 #include "ui/MeasureCommand.h"
 #include "ui/MirrorCommand.h"
 #include "ui/PatternCommand.h"
+#include "ui/HoleCommand.h"
 #include "ui/OptionsDialog.h"
 #include "ui/PlaneCommand.h"
 #include "ui/PropertyPanel.h"
@@ -112,7 +113,7 @@ const char* const kDocumentCommands[] = {
     "view.style.hlv", "view.style.wireframe", "evaluate.measure", "evaluate.massProps", "evaluate.check",
     "window.next", "sketch.sketch", "file.save", "file.saveAs", "file.export", "features.extrude", "features.extrudeCut", "edit.rebuild",
     "features.revolve", "features.revolveCut", "features.fillet", "features.chamfer", "features.shell", "features.draft", "features.plane",
-    "features.mirror", "features.linearPattern", "features.circularPattern"};
+    "features.mirror", "features.linearPattern", "features.circularPattern", "features.hole"};
 
 // Sketch tools: command id -> tool (enabled while a sketch is open).
 struct SketchToolDef {
@@ -502,7 +503,6 @@ void MainWindow::registerCommands() {
         {"features.loft", tr("Loft"), "loft"},
         {"features.sweepCut", tr("Sweep Cut"), "sweep-cut"},
         {"features.loftCut", tr("Loft Cut"), "loft-cut"},
-        {"features.hole", tr("Hole Builder"), "hole"},
         {"features.axis", tr("Axis"), "axis"},
         {"features.point", tr("Point"), "point"},
         {"features.csys", tr("Coordinate System"), "csys"},
@@ -538,6 +538,9 @@ void MainWindow::registerCommands() {
             [this] { startPattern(doc::PatternType::Linear); });
     command("features.circularPattern", tr("Circular Pattern"), "circular-pattern", QKeySequence(),
             tr("Copy features or bodies round an axis"), [this] { startPattern(doc::PatternType::Circular); });
+    command("features.hole", tr("Hole"), "hole", QKeySequence(),
+            tr("Drill plain, counterbored or countersunk holes at a sketch's points (sketch the points on a face first)"),
+            [this] { startHole(); });
     for (const auto& f : features) {
         planned(f.id, f.label, "Phase 3 (Part modelling)", f.icon);
     }
@@ -1478,6 +1481,13 @@ void MainWindow::startMirror() {
     }
 }
 
+void MainWindow::startHole() {
+    const QUuid sketch = sketchForFeature();
+    if (!sketch.isNull()) {
+        startCommand(std::make_unique<HoleCommand>(*this, sketch));
+    }
+}
+
 void MainWindow::startPattern(doc::PatternType type) {
     if (readyForBodyFeature()) {
         startCommand(std::make_unique<PatternCommand>(*this, type, QUuid(), m_tree->selectedFeature()));
@@ -1548,6 +1558,8 @@ void MainWindow::editFeature(const QUuid& id) {
         startCommand(std::make_unique<MirrorCommand>(*this, id));
     } else if (f->type == doc::FeatureType::Pattern) {
         startCommand(std::make_unique<PatternCommand>(*this, f->pattern.type, id));
+    } else if (f->type == doc::FeatureType::Hole) {
+        startCommand(std::make_unique<HoleCommand>(*this, f->hole.sketch, id));
     } else if (f->type == doc::FeatureType::Sketch) {
         editSketch(id);
     }
@@ -2460,6 +2472,9 @@ void MainWindow::runDemo(const QString& demo) {
             if (demo.startsWith(QLatin1String("part-circular-pattern"))) {
                 runPatternDemo(true, demo == QLatin1String("part-circular-pattern-panel"));
             }
+            if (demo.startsWith(QLatin1String("part-hole"))) {
+                runHoleDemo(demo == QLatin1String("part-hole-panel"));
+            }
             if (demo == QLatin1String("part-fillet-edit")) {
                 // Edit Fillet1 again: the model goes back to before it, its edges picked.
                 for (const doc::Feature& f : activeDocument()->model().features) {
@@ -2717,6 +2732,70 @@ void MainWindow::runMirrorDemo(bool stopInPanel) {
     if (m_activeView) {
         m_activeView->viewer()->setStandardView(render::StandardView::Isometric);
     }
+}
+
+void MainWindow::runHoleDemo(bool stopInPanel) {
+    // On the bracket of the part demo: two points sketched on the top of its foot (y = 10), then
+    // M5 counterbored holes through the foot at them.
+    doc::Document* d = activeDocument();
+    if (!d || d->model().bodies.empty()) {
+        return;
+    }
+    const doc::Body& body = d->model().bodies.front();
+    TopoDS_Face top;
+    for (TopExp_Explorer it(body.shape, TopAbs_FACE); it.More(); it.Next()) {
+        const auto plane = planarFace(it.Current());
+        if (plane && plane->Axis().Direction().Y() > 0.999 && std::abs(plane->Location().Y() - 10.0) < 1e-6) {
+            top = TopoDS::Face(it.Current());
+        }
+    }
+    const auto plane = top.IsNull() ? std::nullopt : kernel::planeOfFace(top);
+    if (!plane) {
+        spdlog::error("demo part-hole: no top face on the foot");
+        return;
+    }
+    const gp_Ax3 axes = kernel::sketchAxesOnFace(*plane);
+    startSketchOn(axes, tr("Face of %1").arg(body.name), kernel::referenceTo(body.named, top));
+    SketchEditor* e = sketchEditor();
+    if (!e) {
+        return;
+    }
+    e->setTool(SketchEditor::Tool::Point);
+    for (const gp_Pnt& at : {gp_Pnt(25, 10, 10), gp_Pnt(52, 10, 10)}) {
+        const gp_Vec v(axes.Location(), at);
+        e->clickAt(v.Dot(gp_Vec(axes.XDirection())), v.Dot(gp_Vec(axes.YDirection())));
+    }
+    finishCommand(true);
+    startHole();
+    auto* command = dynamic_cast<HoleCommand*>(m_command.get());
+    if (!command) {
+        spdlog::error("demo part-hole: no hole command");
+        return;
+    }
+    command->setType(doc::HoleType::Counterbore);
+    command->setSize(QStringLiteral("M5"));
+    spdlog::info("demo part-hole: {} holes previewed", command->holeCount());
+    if (m_activeView) {
+        m_activeView->viewer()->setStandardView(render::StandardView::Isometric);
+    }
+    if (stopInPanel) {
+        return;
+    }
+    finishCommand(true);
+    if (m_command) {
+        spdlog::error("demo part-hole: hole refused");
+        finishCommand(false, true);
+        return;
+    }
+    for (const doc::Feature& f : d->model().features) {
+        if (f.type == doc::FeatureType::Hole) {
+            spdlog::info("demo part-hole: {} state {} {}", f.name.toStdString(), static_cast<int>(f.state),
+                         f.message.toStdString());
+        }
+    }
+    GProp_GProps props;
+    BRepGProp::VolumeProperties(d->model().bodies.front().shape, props);
+    spdlog::info("demo part-hole: volume {:.2f}", props.Mass());
 }
 
 void MainWindow::runPatternDemo(bool circular, bool stopInPanel) {

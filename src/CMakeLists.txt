@@ -85,6 +85,7 @@ add_library(bl_ui STATIC
     ui/PlaneCommand.cpp      ui/PlaneCommand.h
     ui/MirrorCommand.cpp     ui/MirrorCommand.h
     ui/PatternCommand.cpp    ui/PatternCommand.h
+    ui/HoleCommand.cpp       ui/HoleCommand.h
     ui/HomePage.cpp          ui/HomePage.h
     ui/OptionsDialog.cpp     ui/OptionsDialog.h
     ui/MainWindow.cpp        ui/MainWindow.h)

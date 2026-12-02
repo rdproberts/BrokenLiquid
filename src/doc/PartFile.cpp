@@ -222,7 +222,8 @@ bool savePart(const PartModel& m, const QString& path, QString* error) {
                          {"fillet", m.filletCount},   {"chamfer", m.chamferCount},
                          {"shell", m.shellCount},     {"draft", m.draftCount},
                          {"plane", m.planeCount},     {"mirror", m.mirrorCount},
-                         {"linearPattern", m.linearPatternCount}, {"circularPattern", m.circularPatternCount}};
+                         {"linearPattern", m.linearPatternCount}, {"circularPattern", m.circularPatternCount},
+                         {"hole", m.holeCount}};
     model["rollback"] = m.rollback;
 
     std::vector<std::pair<QString, QByteArray>> shapes;
@@ -308,6 +309,24 @@ bool savePart(const PartModel& m, const QString& path, QString* error) {
                 faces.push_back(faceRefJson(r));
             }
             j["faces"] = faces;
+            break;
+        }
+        case FeatureType::Hole: {
+            const HoleParams& p = f.hole;
+            j["type"] = "hole";
+            j["sketch"] = idOf(p.sketch);
+            j["kind"] = p.type == HoleType::Counterbore   ? "counterbore"
+                        : p.type == HoleType::Countersink ? "countersink"
+                                                          : "simple";
+            j["diameter"] = p.diameter;
+            j["throughAll"] = p.throughAll;
+            j["depth"] = p.depth;
+            j["tipAngle"] = p.tipAngle;
+            j["counterboreDiameter"] = p.counterboreDiameter;
+            j["counterboreDepth"] = p.counterboreDepth;
+            j["countersinkDiameter"] = p.countersinkDiameter;
+            j["countersinkAngle"] = p.countersinkAngle;
+            j["reverse"] = p.reverse;
             break;
         }
         case FeatureType::Pattern: {
@@ -471,6 +490,7 @@ LoadedPart loadPart(const QString& path) {
         m.draftCount = c.value("draft", 0);
         m.planeCount = c.value("plane", 0);
         m.mirrorCount = c.value("mirror", 0);
+        m.holeCount = c.value("hole", 0);
         m.linearPatternCount = c.value("linearPattern", 0);
         m.circularPatternCount = c.value("circularPattern", 0);
         m.rollback = model.value("rollback", -1);
@@ -536,6 +556,23 @@ LoadedPart loadPart(const QString& path) {
                         p.faces.push_back(faceRefFrom(r));
                     }
                 }
+            } else if (type == "hole") {
+                f.type = FeatureType::Hole;
+                HoleParams& p = f.hole;
+                p.sketch = uuid(j, "sketch");
+                const std::string kind = j.value("kind", std::string("simple"));
+                p.type = kind == "counterbore"   ? HoleType::Counterbore
+                         : kind == "countersink" ? HoleType::Countersink
+                                                 : HoleType::Simple;
+                p.diameter = j.value("diameter", 6.6);
+                p.throughAll = j.value("throughAll", true);
+                p.depth = j.value("depth", 10.0);
+                p.tipAngle = j.value("tipAngle", 118.0);
+                p.counterboreDiameter = j.value("counterboreDiameter", 11.0);
+                p.counterboreDepth = j.value("counterboreDepth", 6.4);
+                p.countersinkDiameter = j.value("countersinkDiameter", 13.7);
+                p.countersinkAngle = j.value("countersinkAngle", 90.0);
+                p.reverse = j.value("reverse", false);
             } else if (type == "pattern") {
                 f.type = FeatureType::Pattern;
                 PatternParams& p = f.pattern;

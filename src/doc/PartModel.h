@@ -51,7 +51,7 @@ struct SketchFeature {
     bool visible = true;
 };
 
-enum class FeatureType { Import, Sketch, Extrude, Revolve, Fillet, Chamfer, Shell, Draft, Plane, Mirror, Pattern };
+enum class FeatureType { Import, Sketch, Extrude, Revolve, Fillet, Chamfer, Shell, Draft, Plane, Mirror, Pattern, Hole };
 
 enum class FeatureState {
     Ok,
@@ -176,12 +176,32 @@ struct AxisRef {
 
 enum class PatternType { Linear, Circular };
 
+enum class HoleType { Simple, Counterbore, Countersink };
+
+// Hole (PLAN.md 6.7): drilled holes at the points of a sketch (or, with no points, at the centres
+// of its circles), into the material against the sketch's normal unless reversed.
+struct HoleParams {
+    QUuid sketch;
+    HoleType type = HoleType::Simple;
+    double diameter = 6.6;          // mm: the bore
+    bool throughAll = true;
+    double depth = 10.0;            // blind: depth of the full bore from the sketch plane
+    double tipAngle = 118.0;        // blind: degrees across the drill point (0: flat bottom)
+    double counterboreDiameter = 11.0;
+    double counterboreDepth = 6.4;
+    double countersinkDiameter = 13.7;
+    double countersinkAngle = 90.0; // degrees across the cone
+    bool reverse = false;           // drill along the sketch normal instead
+
+    bool operator==(const HoleParams&) const = default;
+};
+
 // Linear and Circular Pattern (PLAN.md 6.7): copies of features (their extruded or revolved solid,
 // added or cut again at each place) or of whole bodies, in rows along one or two directions or
 // round an axis. Instances are numbered from 0 (the original) along direction 1 first.
 struct PatternParams {
     PatternType type = PatternType::Linear;
-    std::vector<QUuid> features; // the features to copy (extrudes, revolves) ...
+    std::vector<QUuid> features; // the features to copy (extrudes, revolves, holes) ...
     std::vector<QUuid> bodies;   // ... or, when there are none, the bodies (empty too: all bodies)
     AxisRef direction;           // Linear: direction 1; Circular: the axis
     bool reverse = false;
@@ -246,6 +266,7 @@ struct Feature {
     PlaneParams plane;
     MirrorParams mirror;
     PatternParams pattern;
+    HoleParams hole;
 
     // Results of the last rebuild (not compared when deciding whether anything changed).
     FeatureState state = FeatureState::Ok;
@@ -256,13 +277,14 @@ struct Feature {
         return id == o.id && type == o.type && name == o.name && suppressed == o.suppressed && body == o.body &&
                import == o.import && extrude == o.extrude && revolve == o.revolve && fillet == o.fillet &&
                chamfer == o.chamfer && shell == o.shell && draft == o.draft && plane == o.plane &&
-               mirror == o.mirror && pattern == o.pattern;
+               mirror == o.mirror && pattern == o.pattern && hole == o.hole;
     }
-    // The sketch a sketch-based feature (extrude, revolve) uses; null for others.
+    // The sketch a sketch-based feature (extrude, revolve, hole) uses; null for others.
     QUuid sketchUsed() const {
         switch (type) {
         case FeatureType::Extrude: return extrude.sketch;
         case FeatureType::Revolve: return revolve.sketch;
+        case FeatureType::Hole: return hole.sketch;
         default: return {};
         }
     }
@@ -290,6 +312,7 @@ struct PartModel {
     int mirrorCount = 0;     // "Mirror1", ...
     int linearPatternCount = 0;   // "LinearPattern1", ...
     int circularPatternCount = 0; // "CircularPattern1", ...
+    int holeCount = 0;            // "Hole1", ...
 
     Body* body(const QUuid& id) {
         for (Body& b : bodies) {

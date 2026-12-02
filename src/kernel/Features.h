@@ -85,6 +85,26 @@ NamedShape shell(const NamedShape& body, const std::vector<TopoDS_Face>& openFac
 NamedShape draft(const NamedShape& body, const std::vector<TopoDS_Face>& faces, const gp_Pln& neutral,
                  const gp_Dir& pull, double angleDegrees, const std::string& feature, std::string* error = nullptr);
 
+// A drilled hole's shape: a bore, optionally widened at the top by a counterbore (a flat-bottomed
+// step) or a countersink (a cone), ending in a drill point or flat.
+struct HoleShape {
+    enum class Kind { Simple, Counterbore, Countersink };
+    Kind kind = Kind::Simple;
+    double diameter = 6.6;
+    double depth = 10.0;          // of the full diameter, from the top
+    double tipAngle = 118.0;      // degrees across the drill point; 0: flat bottom
+    double counterboreDiameter = 11.0;
+    double counterboreDepth = 6.4;
+    double countersinkDiameter = 13.7;
+    double countersinkAngle = 90.0; // degrees across the cone
+};
+
+// The solid a hole removes, its top centred on `axis`'s location and going along its direction.
+// Faces are named "<prefix>/Top", "/Counterbore", "/CounterboreFloor", "/Countersink", "/Wall",
+// "/Bottom" or "/Tip". Null, with `error`, if the sizes do not make a hole.
+NamedShape holeSolid(const gp_Ax1& axis, const HoleShape& hole, const std::string& prefix,
+                     std::string* error = nullptr);
+
 // `shape` moved (or mirrored) by `trsf`, each face named by `rename` from its old name.
 NamedShape transformed(const NamedShape& shape, const gp_Trsf& trsf,
                        const std::function<std::string(const std::string&)>& rename, std::string* error = nullptr);
