@@ -219,6 +219,13 @@ bool savePart(const PartModel& m, const QString& path, QString* error) {
     if (m.material.isSet()) {
         model["material"] = {{"name", m.material.name.toStdString()}, {"density", m.material.density}};
     }
+    if (!m.equations.empty()) {
+        json equations = json::array();
+        for (const Equation& eq : m.equations) {
+            equations.push_back({{"target", eq.target.toStdString()}, {"expression", eq.expression.toStdString()}});
+        }
+        model["equations"] = equations;
+    }
     model["counters"] = {{"import", m.importCount},   {"sketch", m.sketchCount},
                          {"extrude", m.extrudeCount}, {"cut", m.cutCount},
                          {"revolve", m.revolveCount}, {"revolveCut", m.revolveCutCount},
@@ -505,6 +512,14 @@ LoadedPart loadPart(const QString& path) {
             m.material.density = mat.value("density", 0.0);
             if (!m.material.isSet()) {
                 m.material = {};
+            }
+        }
+        if (model.contains("equations")) {
+            for (const json& j : model.at("equations")) {
+                Equation eq;
+                eq.target = QString::fromStdString(j.value("target", std::string()));
+                eq.expression = QString::fromStdString(j.value("expression", std::string()));
+                m.equations.push_back(eq);
             }
         }
         const json& c = model.at("counters");

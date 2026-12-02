@@ -341,6 +341,18 @@ struct Material {
     bool operator==(const Material&) const = default;
 };
 
+// An equation (PLAN.md 6.4): `target` is a global variable ("Width") or a model value
+// ("Sketch1.D1", "Extrude1.Depth"); see doc/Equations.h.
+struct Equation {
+    QString target;
+    QString expression;
+    // Rebuild output
+    QString valueText; // the value worked out, in the part's units
+    QString error;     // why it could not be (then it changed nothing)
+
+    bool sameInput(const Equation& o) const { return target == o.target && expression == o.expression; }
+};
+
 // The editable state of a part document. Undo/redo snapshots this whole struct.
 struct PartModel {
     std::vector<Feature> features;       // the history, in order
@@ -350,6 +362,7 @@ struct PartModel {
     int rollback = -1;                   // features from this index on are rolled back (-1: none)
     Units units;
     Material material;
+    std::vector<Equation> equations; // in the order the user wrote them
     int importCount = 0;  // numbering for "Imported1", ...
     int sketchCount = 0;  // "Sketch1", ...
     int extrudeCount = 0; // "Extrude1", ...

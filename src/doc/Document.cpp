@@ -19,6 +19,14 @@ bool sameModel(const PartModel& a, const PartModel& b) {
             return false;
         }
     }
+    if (a.equations.size() != b.equations.size()) {
+        return false;
+    }
+    for (size_t i = 0; i < a.equations.size(); ++i) {
+        if (!a.equations[i].sameInput(b.equations[i])) {
+            return false;
+        }
+    }
     for (size_t i = 0; i < a.sketches.size(); ++i) {
         const SketchFeature& x = a.sketches[i];
         const SketchFeature& y = b.sketches[i];

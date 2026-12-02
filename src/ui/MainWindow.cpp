@@ -6,6 +6,7 @@
 #include "core/Settings.h"
 #include "doc/Autosave.h"
 #include "doc/Document.h"
+#include "doc/Equations.h"
 #include "doc/PartFile.h"
 #include "doc/Rebuild.h"
 #include "kernel/Measure.h"
@@ -26,6 +27,7 @@
 #include "ui/PatternCommand.h"
 #include "ui/HoleCommand.h"
 #include "ui/MaterialDialog.h"
+#include "ui/EquationsDialog.h"
 #include "ui/SweepLoftCommand.h"
 #include "ui/OptionsDialog.h"
 #include "ui/PlaneCommand.h"
@@ -113,7 +115,7 @@ const char* const kDocumentCommands[] = {
     "view.back", "view.left", "view.right", "view.top", "view.bottom", "view.isometric", "view.dimetric",
     "view.trimetric", "view.normalTo", "view.style.shadedEdges", "view.style.shaded", "view.style.hlr",
     "view.style.hlv", "view.style.wireframe", "evaluate.measure", "evaluate.massProps", "evaluate.check",
-    "part.material", "window.next", "sketch.sketch", "file.save", "file.saveAs", "file.export", "features.extrude", "features.extrudeCut", "edit.rebuild",
+    "part.material", "features.equations", "window.next", "sketch.sketch", "file.save", "file.saveAs", "file.export", "features.extrude", "features.extrudeCut", "edit.rebuild",
     "features.revolve", "features.revolveCut", "features.fillet", "features.chamfer", "features.shell", "features.draft", "features.plane",
     "features.mirror", "features.linearPattern", "features.circularPattern", "features.hole", "features.sweep",
     "features.sweepCut", "features.loft", "features.loftCut"};
@@ -507,7 +509,6 @@ void MainWindow::registerCommands() {
         {"features.csys", tr("Coordinate System"), "csys"},
         {"features.combine", tr("Combine"), "combine"},
         {"features.moveCopy", tr("Move/Copy Body"), "move-copy"},
-        {"features.equations", tr("Equations"), "equations"},
     };
     command("features.extrude", tr("Extrude"), "extrude", QKeySequence(),
             tr("Extrude a sketch's closed contours into a solid (uses the open, selected or newest sketch)"),
@@ -635,6 +636,9 @@ void MainWindow::registerCommands() {
             [this] { showMassProperties(); });
     command("part.material", tr("Edit Material…"), "tree-material", QKeySequence(),
             tr("Pick what the part is made of, for its mass"), [this] { editMaterial(); });
+    command("features.equations", tr("Equations"), "equations", QKeySequence(),
+            tr("Global variables and equations that drive dimensions and feature values"),
+            [this] { editEquations(); });
     command("evaluate.check", tr("Check Geometry"), "check", QKeySequence(),
             tr("Check the visible bodies for geometry errors"), [this] { showMassProperties(); });
     planned("evaluate.issues", tr("Rebuild Issues"), "Phase 3", "issues");
@@ -864,6 +868,7 @@ void MainWindow::buildDocks() {
     connect(m_tree, &FeatureTreePanel::rollbackRequested, this, &MainWindow::setRollback);
     connect(m_tree, &FeatureTreePanel::materialEditRequested, this, &MainWindow::editMaterial);
     connect(m_tree, &FeatureTreePanel::materialRemoveRequested, this, [this] { setMaterial({}); });
+    connect(m_tree, &FeatureTreePanel::equationsEditRequested, this, &MainWindow::editEquations);
 
     auto* left = new QDockWidget(tr("Feature Tree"), this);
     left->setObjectName(QStringLiteral("ManagerDock"));
@@ -1393,6 +1398,7 @@ void MainWindow::renameSketch(const QUuid& id, const QString& name) {
             if (!s) {
                 return false;
             }
+            doc::renameInEquations(m, s->name, name);
             s->name = name;
             return true;
         });
@@ -1599,6 +1605,7 @@ void MainWindow::renameFeature(const QUuid& id, const QString& name) {
             if (!f || f->type == doc::FeatureType::Sketch) {
                 return false;
             }
+            doc::renameInEquations(m, f->name, name);
             f->name = name;
             return true;
         });
@@ -2329,6 +2336,32 @@ void MainWindow::editMaterial() {
     }
 }
 
+void MainWindow::editEquations() {
+    doc::Document* d = activeDocument();
+    if (!d) {
+        return;
+    }
+    if (m_command) {
+        finishCommand(m_command->keepOnInterrupt()); // an open sketch is kept first
+    }
+    EquationsDialog dialog(d->model(), this);
+    if (dialog.exec() != QDialog::Accepted) {
+        return;
+    }
+    const std::vector<doc::Equation> equations = dialog.equations();
+    d->transact(tr("Equations"), [&](doc::PartModel& m) {
+        m.equations = equations;
+        return true;
+    });
+    int errors = 0;
+    for (const doc::Equation& eq : d->model().equations) {
+        errors += eq.error.isEmpty() ? 0 : 1;
+    }
+    if (errors > 0) {
+        showStatus(tr("%n equation(s) cannot be worked out (red in the Feature Tree).", nullptr, errors));
+    }
+}
+
 void MainWindow::setMaterial(const doc::Material& material) {
     if (doc::Document* d = activeDocument()) {
         d->transact(material.isSet() ? tr("Material") : tr("Remove Material"), [&](doc::PartModel& m) {
@@ -2594,6 +2627,27 @@ void MainWindow::runDemo(const QString& demo) {
             }
             if (demo.startsWith(QLatin1String("part-hole"))) {
                 runHoleDemo(demo == QLatin1String("part-hole-panel"));
+            }
+            if (demo.startsWith(QLatin1String("part-equations"))) {
+                const std::vector<doc::Equation> equations = {
+                    {QStringLiteral("Width"), QStringLiteral("80mm")},
+                    {QStringLiteral("Sketch1.D1"), QStringLiteral("Width")},
+                    {QStringLiteral("Extrude1.Depth"), QStringLiteral("Width / 4")},
+                    {QStringLiteral("Sketch1.D6"), QStringLiteral("round(Extrude1.Depth / 3)")},
+                };
+                activeDocument()->transact(tr("Equations"), [&](doc::PartModel& m) {
+                    m.equations = equations;
+                    return true;
+                });
+                for (const doc::Equation& eq : activeDocument()->model().equations) {
+                    spdlog::info("demo part-equations: {} = {} -> {}{}", eq.target.toStdString(),
+                                 eq.expression.toStdString(), eq.valueText.toStdString(), eq.error.toStdString());
+                }
+                spdlog::info("demo part-equations: volume {:.2f}",
+                             kernel::computeStats(activeDocument()->model().bodies.front().shape).volume);
+                if (demo == QLatin1String("part-equations-dialog")) {
+                    QTimer::singleShot(0, this, [this] { editEquations(); });
+                }
             }
             if (demo.startsWith(QLatin1String("part-material"))) {
                 MaterialDialog dialog(activeDocument()->model().material, units(), this);

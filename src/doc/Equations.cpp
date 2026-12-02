@@ -1,0 +1,365 @@
+#include "doc/Equations.h"
+
+#include "core/Expression.h"
+#include "core/Units.h"
+#include "sketch/Solver.h"
+
+#include <QCoreApplication>
+#include <QHash>
+
+#include <algorithm>
+#include <cmath>
+#include <functional>
+#include <numbers>
+
+namespace bl::doc {
+namespace {
+
+constexpr double kDegree = std::numbers::pi / 180.0;
+
+QString tr(const char* text) { return QCoreApplication::translate("Equations", text); }
+QString q(const std::string& s) { return QString::fromStdString(s); }
+
+// A value of the model an equation can set, with where it lives.
+struct Slot {
+    enum class Range { Positive, NonNegative };
+    QString name;
+    ModelValue::Kind kind = ModelValue::Kind::Length;
+    Range range = Range::Positive;
+    double* d = nullptr;  // the stored value ...
+    int* i = nullptr;     // ... or count
+    bool degrees = false; // *d is in degrees (feature angles); sketch angles are radians
+    SketchFeature* sketch = nullptr;
+    sketch::Id constraint = 0;
+
+    // In mm, radians or a count.
+    double get() const { return i ? *i : degrees ? *d * kDegree : *d; }
+    void set(double v) {
+        if (i) {
+            *i = static_cast<int>(std::lround(v));
+        } else {
+            *d = degrees ? v / kDegree : v;
+        }
+    }
+};
+
+std::vector<Slot> slotsOf(PartModel& m) {
+    using Kind = ModelValue::Kind;
+    std::vector<Slot> out;
+    for (Feature& f : m.features) {
+        const QString owner = m.featureName(f);
+        auto add = [&](const char* part, Kind kind, double* d, Slot::Range range = Slot::Range::Positive) {
+            Slot s;
+            s.name = owner + QLatin1Char('.') + QLatin1String(part);
+            s.kind = kind;
+            s.range = range;
+            s.d = d;
+            s.degrees = kind == Kind::Angle;
+            out.push_back(s);
+        };
+        auto count = [&](const char* part, int* i) {
+            Slot s;
+            s.name = owner + QLatin1Char('.') + QLatin1String(part);
+            s.kind = Kind::Count;
+            s.i = i;
+            out.push_back(s);
+        };
+        switch (f.type) {
+        case FeatureType::Sketch:
+            if (SketchFeature* sk = m.sketch(f.id)) {
+                for (sketch::Constraint& c : sk->sketch.constraints()) {
+                    if (!sketch::isDimension(c.type) || !c.driving) {
+                        continue;
+                    }
+                    Slot s;
+                    s.name = owner + QStringLiteral(".D%1").arg(c.number);
+                    s.kind = c.type == sketch::ConstraintType::Angle ? Kind::Angle : Kind::Length;
+                    s.d = &c.value;
+                    s.sketch = sk;
+                    s.constraint = c.id;
+                    out.push_back(s);
+                }
+            }
+            break;
+        case FeatureType::Extrude:
+            add("Depth", Kind::Length, &f.extrude.depth);
+            add("Depth2", Kind::Length, &f.extrude.depth2);
+            break;
+        case FeatureType::Revolve: add("Angle", Kind::Angle, &f.revolve.angle); break;
+        case FeatureType::Fillet: add("Radius", Kind::Length, &f.fillet.radius); break;
+        case FeatureType::Chamfer:
+            add("Distance", Kind::Length, &f.chamfer.distance);
+            add("Distance2", Kind::Length, &f.chamfer.distance2);
+            break;
+        case FeatureType::Shell: add("Thickness", Kind::Length, &f.shell.thickness); break;
+        case FeatureType::Draft: add("Angle", Kind::Angle, &f.draft.angle); break;
+        case FeatureType::Plane: add("Distance", Kind::Length, &f.plane.distance, Slot::Range::NonNegative); break;
+        case FeatureType::Pattern:
+            if (f.pattern.type == PatternType::Linear) {
+                add("Spacing", Kind::Length, &f.pattern.spacing);
+                count("Count", &f.pattern.count);
+                add("Spacing2", Kind::Length, &f.pattern.spacing2);
+                count("Count2", &f.pattern.count2);
+            } else {
+                add("Angle", Kind::Angle, &f.pattern.angle);
+                count("Count", &f.pattern.count);
+            }
+            break;
+        case FeatureType::Hole:
+            add("Diameter", Kind::Length, &f.hole.diameter);
+            add("Depth", Kind::Length, &f.hole.depth);
+            add("TipAngle", Kind::Angle, &f.hole.tipAngle, Slot::Range::NonNegative);
+            add("CounterboreDiameter", Kind::Length, &f.hole.counterboreDiameter);
+            add("CounterboreDepth", Kind::Length, &f.hole.counterboreDepth);
+            add("CountersinkDiameter", Kind::Length, &f.hole.countersinkDiameter);
+            add("CountersinkAngle", Kind::Angle, &f.hole.countersinkAngle);
+            break;
+        case FeatureType::Import:
+        case FeatureType::Mirror:
+        case FeatureType::Sweep:
+        case FeatureType::Loft: break;
+        }
+    }
+    return out;
+}
+
+expr::Quantity quantityOf(ModelValue::Kind kind, double v) {
+    switch (kind) {
+    case ModelValue::Kind::Length: return {v, 1, 0};
+    case ModelValue::Kind::Angle: return {v, 0, 1};
+    case ModelValue::Kind::Count: return {v, 0, 0};
+    }
+    return {v, 0, 0};
+}
+
+QString plainNumber(double v) {
+    QString s = QString::number(v, 'f', 6);
+    while (s.contains(QLatin1Char('.')) && (s.endsWith(QLatin1Char('0')) || s.endsWith(QLatin1Char('.')))) {
+        s.chop(1);
+    }
+    return s == QLatin1String("-0") ? QStringLiteral("0") : s;
+}
+
+QString formatQuantity(const expr::Quantity& v, const Units& u) {
+    if (v.angle == 0) {
+        switch (v.length) {
+        case 0: return plainNumber(v.value);
+        case 1: return q(units::formatLength(v.value, u));
+        case 2: return q(units::formatArea(v.value, u));
+        case 3: return q(units::formatVolume(v.value, u));
+        default: break;
+        }
+    } else if (v.length == 0 && v.angle == 1) {
+        return q(units::formatAngle(v.value, u));
+    }
+    return QStringLiteral("%1 (%2)").arg(plainNumber(v.value), q(expr::describe(v)));
+}
+
+} // namespace
+
+std::vector<ModelValue> modelValues(const PartModel& model) {
+    std::vector<ModelValue> out;
+    for (const Slot& s : slotsOf(const_cast<PartModel&>(model))) { // only reads
+        out.push_back({s.name, s.kind, s.get()});
+    }
+    return out;
+}
+
+void applyEquations(PartModel& m) {
+    for (Equation& e : m.equations) {
+        e.valueText.clear();
+        e.error.clear();
+    }
+    if (m.equations.empty()) {
+        return;
+    }
+    const double unit = units::lengthFactor(m.units.system);
+    std::vector<Slot> places = slotsOf(m);
+    QHash<QString, int> slotOf;
+    for (int i = 0; i < static_cast<int>(places.size()); ++i) {
+        slotOf.insert(places[static_cast<size_t>(i)].name, i);
+    }
+
+    const size_t n = m.equations.size();
+    struct Item {
+        expr::Expression expression;
+        int slot = -1;
+        std::optional<expr::Quantity> result;
+        int state = 0; // 0 to do, 1 working it out, 2 done
+    };
+    std::vector<Item> items(n);
+    QHash<QString, size_t> byTarget;
+    for (size_t i = 0; i < n; ++i) {
+        Equation& eq = m.equations[i];
+        const QString target = eq.target.trimmed();
+        if (target.isEmpty()) {
+            eq.error = tr("Name the variable or value this equation sets.");
+            continue;
+        }
+        if (slotOf.contains(target)) {
+            items[i].slot = slotOf.value(target);
+        } else if (target.contains(QLatin1Char('.'))) {
+            eq.error = tr("There is no %1 to set.").arg(target);
+            continue;
+        } else if (!expr::isVariableName(target.toStdString())) {
+            eq.error = tr("%1 cannot be a variable name: start with a letter and use letters, digits and _.").arg(target);
+            continue;
+        }
+        if (byTarget.contains(target)) {
+            eq.error = tr("%1 is already set by an equation above.").arg(target);
+            items[i].slot = -1;
+            continue;
+        }
+        byTarget.insert(target, i);
+        std::string why;
+        items[i].expression = expr::Expression::parse(eq.expression.toStdString(), &why);
+        if (!items[i].expression.valid()) {
+            eq.error = q(why);
+        }
+    }
+
+    // Changed sketch dimensions: (slot, old value), to put back if the sketch cannot take them.
+    std::vector<std::pair<int, double>> changed;
+    std::vector<size_t> stack;
+
+    std::function<void(size_t)> work = [&](size_t i) {
+        Item& item = items[i];
+        Equation& eq = m.equations[i];
+        if (item.state == 2) {
+            return;
+        }
+        item.state = 1;
+        stack.push_back(i);
+        if (eq.error.isEmpty()) {
+            for (const std::string& ref : item.expression.references()) {
+                const auto it = byTarget.constFind(q(ref));
+                if (it == byTarget.cend()) {
+                    continue;
+                }
+                const size_t j = it.value();
+                if (items[j].state == 1) { // a loop: every equation on it fails
+                    QStringList names;
+                    const auto from = std::find(stack.begin(), stack.end(), j);
+                    for (auto s = from; s != stack.end(); ++s) {
+                        names << m.equations[*s].target.trimmed();
+                    }
+                    names << m.equations[j].target.trimmed();
+                    const QString loop = tr("These equations depend on each other: %1.").arg(names.join(QStringLiteral(" → ")));
+                    for (auto s = from; s != stack.end(); ++s) {
+                        m.equations[*s].error = loop;
+                    }
+                    continue;
+                }
+                work(j);
+            }
+        }
+        if (eq.error.isEmpty()) {
+            auto lookup = [&](const std::string& name, std::string* why) -> std::optional<expr::Quantity> {
+                const QString key = q(name);
+                if (const auto it = byTarget.constFind(key); it != byTarget.cend()) {
+                    const Item& other = items[it.value()];
+                    if (!other.result) {
+                        *why = tr("%1 has an error.").arg(key).toStdString();
+                        return std::nullopt;
+                    }
+                    return other.result;
+                }
+                if (const auto it = slotOf.constFind(key); it != slotOf.cend()) {
+                    const Slot& s = places[static_cast<size_t>(it.value())];
+                    return quantityOf(s.kind, s.get());
+                }
+                *why = tr("There is no %1.").arg(key).toStdString();
+                return std::nullopt;
+            };
+            std::string why;
+            std::optional<expr::Quantity> v = item.expression.evaluate(lookup, unit, &why);
+            if (!v) {
+                eq.error = q(why);
+            } else if (item.slot < 0) {
+                item.result = v;
+                eq.valueText = formatQuantity(*v, m.units);
+            } else {
+                Slot& s = places[static_cast<size_t>(item.slot)];
+                std::optional<double> value = s.kind == ModelValue::Kind::Length ? expr::asLength(*v, unit, &why)
+                                              : s.kind == ModelValue::Kind::Angle ? expr::asAngle(*v, &why)
+                                                                                  : expr::asNumber(*v, &why);
+                if (!value) {
+                    eq.error = q(why);
+                } else if (s.kind == ModelValue::Kind::Count &&
+                           (std::abs(*value - std::round(*value)) > 1e-6 || std::round(*value) < 1.0)) {
+                    eq.error = tr("%1 needs a whole number, at least 1.").arg(s.name);
+                } else if (s.range == Slot::Range::Positive && !(*value > 1e-9)) {
+                    eq.error = tr("%1 needs to be above zero.").arg(s.name);
+                } else if (s.range == Slot::Range::NonNegative && *value < 0.0) {
+                    eq.error = tr("%1 cannot be negative.").arg(s.name);
+                } else {
+                    const double old = s.get();
+                    if (std::abs(old - *value) > 1e-12 * std::max(1.0, std::abs(*value))) {
+                        if (s.sketch) {
+                            changed.emplace_back(item.slot, old);
+                        }
+                        s.set(*value);
+                    }
+                    item.result = quantityOf(s.kind, s.get());
+                    eq.valueText = s.kind == ModelValue::Kind::Length  ? q(units::formatLength(*value, m.units))
+                                   : s.kind == ModelValue::Kind::Angle ? q(units::formatAngle(*value, m.units))
+                                                                       : QString::number(std::lround(*value));
+                }
+            }
+        }
+        stack.pop_back();
+        item.state = 2;
+    };
+    for (size_t i = 0; i < n; ++i) {
+        work(i);
+    }
+
+    // Re-solve the sketches whose dimensions changed; one that cannot take the new values keeps
+    // its old ones.
+    std::vector<SketchFeature*> sketches;
+    for (const auto& [slot, old] : changed) {
+        SketchFeature* sk = places[static_cast<size_t>(slot)].sketch;
+        if (std::find(sketches.begin(), sketches.end(), sk) == sketches.end()) {
+            sketches.push_back(sk);
+        }
+    }
+    for (SketchFeature* sk : sketches) {
+        const sketch::SolveResult r = sketch::solve(sk->sketch);
+        if (r.converged) {
+            sk->status = r.status;
+            continue;
+        }
+        for (const auto& [slot, old] : changed) {
+            Slot& s = places[static_cast<size_t>(slot)];
+            if (s.sketch != sk) {
+                continue;
+            }
+            s.set(old);
+            for (size_t i = 0; i < n; ++i) {
+                if (items[i].slot == slot) {
+                    m.equations[i].error = tr("%1 cannot be solved with this value.").arg(sk->name);
+                    m.equations[i].valueText.clear();
+                }
+            }
+        }
+    }
+}
+
+void renameInEquations(PartModel& model, const QString& oldName, const QString& newName) {
+    if (oldName == newName || oldName.isEmpty()) {
+        return;
+    }
+    const std::string from = oldName.toStdString();
+    const std::string to = newName.toStdString();
+    for (Equation& eq : model.equations) {
+        const QString target = eq.target.trimmed();
+        if (target == oldName) {
+            eq.target = newName;
+        } else if (target.startsWith(oldName + QLatin1Char('.'))) {
+            eq.target = newName + target.mid(oldName.size());
+        }
+        eq.expression = q(expr::renameReferences(eq.expression.toStdString(), from, to));
+    }
+}
+
+} // namespace bl::doc

@@ -49,6 +49,7 @@ signals:
     void rollbackRequested(int index); // -1: roll to the end
     void materialEditRequested();
     void materialRemoveRequested();
+    void equationsEditRequested();
 
 protected:
     bool eventFilter(QObject* watched, QEvent* event) override;
@@ -72,6 +73,7 @@ private:
     QTreeWidgetItem* m_root = nullptr;
     QTreeWidgetItem* m_bodies = nullptr;
     QTreeWidgetItem* m_material = nullptr;
+    QTreeWidgetItem* m_equations = nullptr;
     QTreeWidgetItem* m_rollback = nullptr;
     QList<QTreeWidgetItem*> m_historyItems; // top-level history entries (children go with them)
     bool m_updating = false;

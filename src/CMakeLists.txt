@@ -7,6 +7,7 @@ add_library(bl_core STATIC
     core/Settings.cpp
     core/CrashHandler.cpp
     core/Units.cpp           core/Units.h
+    core/Expression.cpp      core/Expression.h
     core/UndoHistory.h)
 add_library(bl::core ALIAS bl_core)
 target_include_directories(bl_core PUBLIC
@@ -47,6 +48,7 @@ add_library(bl_doc STATIC
     doc/PartFile.cpp         doc/PartFile.h
     doc/Autosave.cpp         doc/Autosave.h
     doc/Materials.cpp        doc/Materials.h
+    doc/Equations.cpp        doc/Equations.h
     doc/PartModel.h)
 add_library(bl::doc ALIAS bl_doc)
 target_link_libraries(bl_doc PUBLIC bl::kernel bl::sketch Qt6::Core Qt6::Gui PRIVATE Qt6::CorePrivate)
@@ -89,6 +91,7 @@ add_library(bl_ui STATIC
     ui/HoleCommand.cpp       ui/HoleCommand.h
     ui/SweepLoftCommand.cpp  ui/SweepLoftCommand.h
     ui/MaterialDialog.cpp    ui/MaterialDialog.h
+    ui/EquationsDialog.cpp   ui/EquationsDialog.h
     ui/HomePage.cpp          ui/HomePage.h
     ui/OptionsDialog.cpp     ui/OptionsDialog.h
     ui/MainWindow.cpp        ui/MainWindow.h)

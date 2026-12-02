@@ -78,6 +78,7 @@ FeatureTreePanel::FeatureTreePanel(QWidget* parent)
     addNode(m_root, QStringLiteral("history"), tr("History"), QStringLiteral("tree-folder"));
     m_bodies = addNode(m_root, QStringLiteral("bodies"), tr("Bodies"), QStringLiteral("tree-folder"));
     m_material = addNode(m_root, QStringLiteral("material"), tr("Material (none)"), QStringLiteral("tree-material"));
+    m_equations = addNode(m_root, QStringLiteral("equations"), tr("Equations"), QStringLiteral("equations"));
     addNode(m_root, QStringLiteral("plane.front"), tr("Front Plane"), QStringLiteral("tree-plane"));
     addNode(m_root, QStringLiteral("plane.top"), tr("Top Plane"), QStringLiteral("tree-plane"));
     addNode(m_root, QStringLiteral("plane.right"), tr("Right Plane"), QStringLiteral("tree-plane"));
@@ -106,6 +107,10 @@ FeatureTreePanel::FeatureTreePanel(QWidget* parent)
         }
         if (item == m_material && m_document) {
             emit materialEditRequested();
+            return;
+        }
+        if (item == m_equations && m_document) {
+            emit equationsEditRequested();
             return;
         }
         emit itemActivated(item->data(0, kIdRole).toString());
@@ -250,6 +255,21 @@ void FeatureTreePanel::rebuild() {
         m_material->setText(0, tr("Material (none)"));
         m_material->setToolTip(0, tr("No material yet: mass properties show volume and area only.\n"
                                      "Double-click to pick one."));
+    }
+    {
+        const std::vector<doc::Equation> none;
+        const std::vector<doc::Equation>& equations = m_document ? m_document->model().equations : none;
+        QStringList errors;
+        for (const doc::Equation& eq : equations) {
+            if (!eq.error.isEmpty()) {
+                errors << QStringLiteral("%1: %2").arg(eq.target, eq.error);
+            }
+        }
+        m_equations->setText(0, equations.empty() ? tr("Equations") : tr("Equations (%1)").arg(equations.size()));
+        m_equations->setForeground(0, errors.isEmpty() ? palette().color(QPalette::Text) : QColor(0xc0, 0x39, 0x2b));
+        m_equations->setToolTip(0, errors.isEmpty()
+                                       ? tr("Global variables and equations that drive dimensions.\nDouble-click to edit them.")
+                                       : errors.join(QLatin1Char('\n')));
     }
 
     int count = 0;
@@ -443,6 +463,14 @@ void FeatureTreePanel::setSelectedBodies(const QList<QUuid>& ids) {
 
 void FeatureTreePanel::showContextMenu(const QPoint& pos) {
     QTreeWidgetItem* item = m_tree->itemAt(pos);
+    if (m_document && item && item == m_equations) {
+        QMenu menu(this);
+        QAction* edit = menu.addAction(icon(QStringLiteral("equations")), tr("Edit Equations…"));
+        if (menu.exec(m_tree->viewport()->mapToGlobal(pos)) == edit) {
+            emit equationsEditRequested();
+        }
+        return;
+    }
     if (m_document && item && item == m_material) {
         QMenu menu(this);
         QAction* edit = menu.addAction(icon(QStringLiteral("tree-material")), tr("Edit Material…"));

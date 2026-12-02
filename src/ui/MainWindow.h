@@ -177,6 +177,7 @@ private:
     QString massPropertiesHtml(const doc::Document& d, int* bodies = nullptr);
     void editMaterial();
     void setMaterial(const doc::Material& material);
+    void editEquations();
     void showGlInfo();
     void showAbout();
     void runDemo(const QString& demo);
