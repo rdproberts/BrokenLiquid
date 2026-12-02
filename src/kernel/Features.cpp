@@ -2,6 +2,7 @@
 
 #include "sketch/Geometry.h"
 
+#include <BRepAlgoAPI_Common.hxx>
 #include <BRepAlgoAPI_Cut.hxx>
 #include <BRepAlgoAPI_Fuse.hxx>
 #include <BRepBndLib.hxx>
@@ -1045,6 +1046,24 @@ NamedShape cut(const NamedShape& body, const NamedShape& tool, std::string* erro
     carryNames(op, tool, r);
     if (!BRepCheck_Analyzer(r.shape).IsValid()) {
         fail(error, "the cut made an invalid body");
+        return {};
+    }
+    return r;
+}
+
+NamedShape common(const NamedShape& a, const NamedShape& b, std::string* error) {
+    BRepAlgoAPI_Common op(a.shape, b.shape);
+    if (!op.IsDone() || op.HasErrors()) {
+        fail(error, "the intersection failed");
+        return {};
+    }
+    op.SimplifyResult(true, true);
+    NamedShape r;
+    r.shape = singleSolidOrSelf(op.Shape());
+    carryNames(op, a, r);
+    carryNames(op, b, r);
+    if (!BRepCheck_Analyzer(r.shape).IsValid()) {
+        fail(error, "the intersection made an invalid body");
         return {};
     }
     return r;

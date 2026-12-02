@@ -87,6 +87,7 @@ add_library(bl_ui STATIC
     ui/DraftCommand.cpp      ui/DraftCommand.h
     ui/PlaneCommand.cpp      ui/PlaneCommand.h
     ui/AxisPointCommand.cpp  ui/AxisPointCommand.h
+    ui/BodyCommand.cpp       ui/BodyCommand.h
     ui/MirrorCommand.cpp     ui/MirrorCommand.h
     ui/PatternCommand.cpp    ui/PatternCommand.h
     ui/HoleCommand.cpp       ui/HoleCommand.h

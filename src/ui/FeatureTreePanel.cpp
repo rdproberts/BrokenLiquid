@@ -34,6 +34,8 @@ QString iconFor(const doc::Feature& f) {
     case doc::FeatureType::Plane: return QStringLiteral("plane");
     case doc::FeatureType::Axis: return QStringLiteral("axis");
     case doc::FeatureType::Point: return QStringLiteral("point");
+    case doc::FeatureType::Combine: return QStringLiteral("combine");
+    case doc::FeatureType::Move: return QStringLiteral("move-copy");
     case doc::FeatureType::Mirror: return QStringLiteral("mirror");
     case doc::FeatureType::Hole: return QStringLiteral("hole");
     case doc::FeatureType::Sweep: return f.sweep.cut ? QStringLiteral("sweep-cut") : QStringLiteral("sweep");

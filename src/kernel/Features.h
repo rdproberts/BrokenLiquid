@@ -141,6 +141,8 @@ TopoDS_Shape facesNamed(const NamedShape& shape, const std::string& prefix);
 
 NamedShape fuse(const NamedShape& a, const NamedShape& b, std::string* error = nullptr);
 NamedShape cut(const NamedShape& body, const NamedShape& tool, std::string* error = nullptr);
+// What `a` and `b` share (null result shape when nothing).
+NamedShape common(const NamedShape& a, const NamedShape& b, std::string* error = nullptr);
 
 // Do two shapes touch or overlap?
 bool touches(const TopoDS_Shape& a, const TopoDS_Shape& b);

@@ -282,7 +282,8 @@ bool savePart(const PartModel& m, const QString& path, QString* error) {
                          {"linearPattern", m.linearPatternCount}, {"circularPattern", m.circularPatternCount},
                          {"hole", m.holeCount}, {"sweep", m.sweepCount}, {"sweepCut", m.sweepCutCount},
                          {"loft", m.loftCount}, {"loftCut", m.loftCutCount},
-                         {"axis", m.axisCount}, {"point", m.pointCount}};
+                         {"axis", m.axisCount}, {"point", m.pointCount},
+                         {"combine", m.combineCount}, {"move", m.moveCount}};
     model["rollback"] = m.rollback;
 
     std::vector<std::pair<QString, QByteArray>> shapes;
@@ -457,6 +458,25 @@ bool savePart(const PartModel& m, const QString& path, QString* error) {
             j["point2"] = pointRefJson(p.point2);
             break;
         }
+        case FeatureType::Combine: {
+            const CombineParams& p = f.combine;
+            j["type"] = "combine";
+            j["op"] = p.op == CombineOp::Subtract ? "subtract" : p.op == CombineOp::Common ? "common" : "add";
+            j["target"] = idOf(p.target);
+            j["tools"] = idsJson(p.tools);
+            j["keepTools"] = p.keepTools;
+            break;
+        }
+        case FeatureType::Move: {
+            const MoveParams& p = f.move;
+            j["type"] = "move";
+            j["bodies"] = idsJson(p.bodies);
+            j["translate"] = json::array({p.dx, p.dy, p.dz});
+            j["axis"] = axisRefJson(p.axis);
+            j["angle"] = p.angle;
+            j["copy"] = p.copy;
+            break;
+        }
         case FeatureType::Point: {
             const PointParams& p = f.point;
             j["type"] = "point";
@@ -609,6 +629,8 @@ LoadedPart loadPart(const QString& path) {
         m.loftCutCount = c.value("loftCut", 0);
         m.axisCount = c.value("axis", 0);
         m.pointCount = c.value("point", 0);
+        m.combineCount = c.value("combine", 0);
+        m.moveCount = c.value("move", 0);
         m.linearPatternCount = c.value("linearPattern", 0);
         m.circularPatternCount = c.value("circularPattern", 0);
         m.rollback = model.value("rollback", -1);
@@ -749,6 +771,25 @@ LoadedPart loadPart(const QString& path) {
                 p.plane2 = planeRefFrom(j.value("plane2", json{{"standard", 1}}));
                 p.point1 = pointRefFrom(j.value("point1", json::object()));
                 p.point2 = pointRefFrom(j.value("point2", json::object()));
+            } else if (type == "combine") {
+                f.type = FeatureType::Combine;
+                CombineParams& p = f.combine;
+                const std::string op = j.value("op", std::string("add"));
+                p.op = op == "subtract" ? CombineOp::Subtract : op == "common" ? CombineOp::Common : CombineOp::Add;
+                p.target = uuid(j, "target");
+                p.tools = idsFrom(j, "tools");
+                p.keepTools = j.value("keepTools", false);
+            } else if (type == "move") {
+                f.type = FeatureType::Move;
+                MoveParams& p = f.move;
+                p.bodies = idsFrom(j, "bodies");
+                const json t = j.value("translate", json::array({0.0, 0.0, 0.0}));
+                p.dx = t.at(0).get<double>();
+                p.dy = t.at(1).get<double>();
+                p.dz = t.at(2).get<double>();
+                p.axis = axisRefFrom(j.value("axis", json{{"standard", 2}}));
+                p.angle = j.value("angle", 0.0);
+                p.copy = j.value("copy", false);
             } else if (type == "point") {
                 f.type = FeatureType::Point;
                 PointParams& p = f.point;

@@ -74,7 +74,8 @@ each phase has to run and pass its tests before the next one starts.
 In phase 3 so far you can extrude, revolve, sweep and loft sketches to add or cut material, add
 fillets and chamfers, shell a body out to a set wall thickness, tilt faces by a draft angle,
 mirror bodies, drill plain, counterbored and countersunk holes, copy features or bodies in
-linear and circular patterns, add reference planes, sketch on planes and on the faces of a
+linear and circular patterns, join, cut and intersect bodies (Combine), move, turn and copy
+whole bodies, add reference planes, axes and points, sketch on planes and on the faces of a
 model, and edit, suppress or roll back any feature. Pick a material from the built-in library
 (or add your own) and Mass Properties shows the mass, centre of mass and moments of inertia.
 Equations and global variables drive dimensions and feature values (`Sketch1.D1 = Width / 2`).
@@ -83,7 +84,7 @@ stays on the edge you picked. Parts save as `.blpart` files, and File > Export w
 OBJ and glTF (`.glb`). Unsaved changes are autosaved every few minutes, and after a crash
 BrokenLiquid offers to bring them back.
 
-Still to do in phase 3: axes and points, and modelling our ten test parts.
+Still to do in phase 3: coordinate systems, and modelling our ten test parts.
 
 ### Screenshots
 

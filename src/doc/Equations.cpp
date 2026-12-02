@@ -121,6 +121,13 @@ std::vector<Slot> slotsOf(PartModel& m) {
                 add("Z", Kind::Length, &f.point.z, Slot::Range::Any);
             }
             break;
+        case FeatureType::Move:
+            add("DX", Kind::Length, &f.move.dx, Slot::Range::Any);
+            add("DY", Kind::Length, &f.move.dy, Slot::Range::Any);
+            add("DZ", Kind::Length, &f.move.dz, Slot::Range::Any);
+            add("Angle", Kind::Angle, &f.move.angle, Slot::Range::Any);
+            break;
+        case FeatureType::Combine:
         case FeatureType::Axis:
         case FeatureType::Import:
         case FeatureType::Mirror:

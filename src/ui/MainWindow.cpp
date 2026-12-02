@@ -28,6 +28,7 @@
 #include "ui/HoleCommand.h"
 #include "ui/MaterialDialog.h"
 #include "ui/AxisPointCommand.h"
+#include "ui/BodyCommand.h"
 #include "ui/EquationsDialog.h"
 #include "ui/SweepLoftCommand.h"
 #include "ui/OptionsDialog.h"
@@ -117,7 +118,7 @@ const char* const kDocumentCommands[] = {
     "view.back", "view.left", "view.right", "view.top", "view.bottom", "view.isometric", "view.dimetric",
     "view.trimetric", "view.normalTo", "view.style.shadedEdges", "view.style.shaded", "view.style.hlr",
     "view.style.hlv", "view.style.wireframe", "evaluate.measure", "evaluate.massProps", "evaluate.check",
-    "part.material", "features.equations", "features.axis", "features.point", "window.next", "sketch.sketch", "file.save", "file.saveAs", "file.export", "features.extrude", "features.extrudeCut", "edit.rebuild",
+    "part.material", "features.equations", "features.axis", "features.point", "features.combine", "features.moveCopy", "window.next", "sketch.sketch", "file.save", "file.saveAs", "file.export", "features.extrude", "features.extrudeCut", "edit.rebuild",
     "features.revolve", "features.revolveCut", "features.fillet", "features.chamfer", "features.shell", "features.draft", "features.plane",
     "features.mirror", "features.linearPattern", "features.circularPattern", "features.hole", "features.sweep",
     "features.sweepCut", "features.loft", "features.loftCut"};
@@ -507,8 +508,6 @@ void MainWindow::registerCommands() {
         const char* icon;
     } features[] = {
         {"features.csys", tr("Coordinate System"), "csys"},
-        {"features.combine", tr("Combine"), "combine"},
-        {"features.moveCopy", tr("Move/Copy Body"), "move-copy"},
     };
     command("features.extrude", tr("Extrude"), "extrude", QKeySequence(),
             tr("Extrude a sketch's closed contours into a solid (uses the open, selected or newest sketch)"),
@@ -537,6 +536,12 @@ void MainWindow::registerCommands() {
     command("features.point", tr("Point"), "point", QKeySequence(),
             tr("Add a reference point on a corner, edge or face, or at typed coordinates"),
             [this] { startCommand(std::make_unique<AxisPointCommand>(*this, doc::FeatureType::Point)); });
+    command("features.combine", tr("Combine"), "combine", QKeySequence(),
+            tr("Join bodies, cut bodies out of another, or keep only what they share"),
+            [this] { startBodyFeature(doc::FeatureType::Combine); });
+    command("features.moveCopy", tr("Move/Copy Body"), "move-copy", QKeySequence(),
+            tr("Move or turn bodies, or put copies of them somewhere else"),
+            [this] { startBodyFeature(doc::FeatureType::Move); });
     command("features.mirror", tr("Mirror"), "mirror", QKeySequence(),
             tr("Mirror bodies about a plane or a flat face"), [this] { startMirror(); });
     command("features.linearPattern", tr("Linear Pattern"), "linear-pattern", QKeySequence(),
@@ -1510,6 +1515,12 @@ void MainWindow::startMirror() {
     }
 }
 
+void MainWindow::startBodyFeature(doc::FeatureType type) {
+    if (readyForBodyFeature()) {
+        startCommand(std::make_unique<BodyCommand>(*this, type));
+    }
+}
+
 void MainWindow::startSweepLoft(doc::FeatureType type, bool cut) {
     const QUuid sketch = sketchForFeature();
     if (!sketch.isNull()) {
@@ -1594,6 +1605,8 @@ void MainWindow::editFeature(const QUuid& id) {
         startCommand(std::make_unique<AxisPointCommand>(*this, f->type, id));
     } else if (f->type == doc::FeatureType::Mirror) {
         startCommand(std::make_unique<MirrorCommand>(*this, id));
+    } else if (f->type == doc::FeatureType::Combine || f->type == doc::FeatureType::Move) {
+        startCommand(std::make_unique<BodyCommand>(*this, f->type, id));
     } else if (f->type == doc::FeatureType::Pattern) {
         startCommand(std::make_unique<PatternCommand>(*this, f->pattern.type, id));
     } else if (f->type == doc::FeatureType::Hole) {
@@ -2627,6 +2640,9 @@ void MainWindow::runDemo(const QString& demo) {
             if (demo.startsWith(QLatin1String("part-plane"))) {
                 runPlaneDemo(demo == QLatin1String("part-plane-panel"));
             }
+            if (demo.startsWith(QLatin1String("part-move")) || demo.startsWith(QLatin1String("part-combine"))) {
+                runBodyDemo(demo.startsWith(QLatin1String("part-combine")), demo.endsWith(QLatin1String("-panel")));
+            }
             if (demo.startsWith(QLatin1String("part-mirror"))) {
                 runMirrorDemo(demo == QLatin1String("part-mirror-panel"));
             }
@@ -2897,6 +2913,77 @@ void MainWindow::runShellDemo(bool stopInPanel) {
     GProp_GProps props;
     BRepGProp::VolumeProperties(d->model().bodies.front().shape, props);
     spdlog::info("demo part-shell: volume {:.2f}", props.Mass());
+}
+
+void MainWindow::runBodyDemo(bool combine, bool stopInPanel) {
+    // On the bracket of the part demo: a copy turned a quarter turn about Z and moved 40 mm along
+    // X, standing across the original; then (combine) the copy cut out of the bracket.
+    doc::Document* d = activeDocument();
+    if (!d || d->model().bodies.empty()) {
+        return;
+    }
+    const QUuid original = d->model().bodies.front().id;
+    startBodyFeature(doc::FeatureType::Move);
+    auto* move = dynamic_cast<BodyCommand*>(m_command.get());
+    if (!move) {
+        spdlog::error("demo part-move: no move command");
+        return;
+    }
+    doc::MoveParams params;
+    params.bodies = {original};
+    params.copy = true;
+    params.dx = 40.0;
+    params.angle = 90.0;
+    move->setMove(params);
+    if (!combine && stopInPanel) {
+        return;
+    }
+    finishCommand(true);
+    if (m_command) {
+        spdlog::error("demo part-move: copy refused");
+        finishCommand(false, true);
+        return;
+    }
+    auto volumes = [d] {
+        std::string text;
+        for (const doc::Body& b : d->model().bodies) {
+            GProp_GProps props;
+            BRepGProp::VolumeProperties(b.shape, props);
+            text += fmt::format("{}{:.2f}", text.empty() ? "" : ", ", props.Mass());
+        }
+        return text;
+    };
+    spdlog::info("demo part-move: {} bodies, volumes {}", d->model().bodies.size(), volumes());
+    if (combine) {
+        startBodyFeature(doc::FeatureType::Combine);
+        auto* command = dynamic_cast<BodyCommand*>(m_command.get());
+        if (!command || d->model().bodies.size() < 2) {
+            spdlog::error("demo part-combine: no combine command");
+            return;
+        }
+        doc::CombineParams cut;
+        cut.op = doc::CombineOp::Subtract;
+        cut.target = original;
+        for (const doc::Body& b : d->model().bodies) {
+            if (b.id != original) {
+                cut.tools.push_back(b.id);
+            }
+        }
+        command->setCombine(cut);
+        if (stopInPanel) {
+            return;
+        }
+        finishCommand(true);
+        if (m_command) {
+            spdlog::error("demo part-combine: combine refused");
+            finishCommand(false, true);
+            return;
+        }
+        spdlog::info("demo part-combine: {} bodies, volumes {}", d->model().bodies.size(), volumes());
+    }
+    if (m_activeView) {
+        m_activeView->viewer()->setStandardView(render::StandardView::Isometric);
+    }
 }
 
 void MainWindow::runMirrorDemo(bool stopInPanel) {

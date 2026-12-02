@@ -20,6 +20,7 @@
 #include <spdlog/spdlog.h>
 
 #include <algorithm>
+#include <functional>
 #include <chrono>
 #include <climits>
 #include <limits>
@@ -792,6 +793,137 @@ void buildPlane(Feature& f, BuildState& state) {
     state.planes.push_back({f.id, axes});
 }
 
+// Combine: the main body joined with, cut by or cut down to the other bodies, one after another.
+void buildCombine(Feature& f, BuildState& state) {
+    const CombineParams& p = f.combine;
+    const auto find = [&state](const QUuid& id) {
+        for (size_t i = 0; i < state.bodies.size(); ++i) {
+            if (state.bodies[i].id == id) {
+                return static_cast<int>(i);
+            }
+        }
+        return -1;
+    };
+    const int target = find(p.target);
+    if (target < 0) {
+        setError(f, p.target.isNull() ? tr("Choose the main body.")
+                                      : tr("The main body is gone. Edit the feature and choose it again."));
+        return;
+    }
+    std::vector<int> tools;
+    for (const QUuid& id : p.tools) {
+        const int i = find(id);
+        if (i >= 0 && i != target) {
+            tools.push_back(i);
+        }
+    }
+    if (tools.empty()) {
+        setError(f, p.tools.empty() ? tr("Choose the bodies to combine with the main body.")
+                                    : tr("The bodies to combine are gone. Edit the feature and choose them again."));
+        return;
+    }
+    kernel::NamedShape result = state.bodies[static_cast<size_t>(target)].shape;
+    for (const int i : tools) {
+        const kernel::NamedShape& tool = state.bodies[static_cast<size_t>(i)].shape;
+        std::string error;
+        kernel::NamedShape next = p.op == CombineOp::Add        ? kernel::fuse(result, tool, &error)
+                                  : p.op == CombineOp::Subtract ? kernel::cut(result, tool, &error)
+                                                                : kernel::common(result, tool, &error);
+        if (next.isNull()) {
+            setError(f, tr("The combine failed: %1.").arg(QString::fromStdString(error)));
+            return;
+        }
+        result = std::move(next);
+    }
+    if (!kernel::hasSolid(result.shape)) {
+        setError(f, p.op == CombineOp::Common ? tr("The bodies do not overlap, so they share nothing.")
+                                              : tr("Nothing of the main body would be left."));
+        return;
+    }
+    const auto solids = [](const TopoDS_Shape& shape) {
+        int n = 0;
+        for (TopExp_Explorer it(shape, TopAbs_SOLID); it.More(); it.Next()) {
+            ++n;
+        }
+        return n;
+    };
+    if (p.tools.size() != tools.size() + (std::count(p.tools.begin(), p.tools.end(), p.target) > 0 ? 1 : 0)) {
+        f.state = FeatureState::Warning;
+        f.message = tr("Some of the bodies to combine are gone; the others were used.");
+    } else if (p.op == CombineOp::Add &&
+               solids(result.shape) > solids(state.bodies[static_cast<size_t>(target)].shape.shape)) {
+        f.state = FeatureState::Warning;
+        f.message = tr("Some of the bodies do not touch the main body, so it is now in pieces.");
+    }
+    state.bodies[static_cast<size_t>(target)].shape = std::move(result);
+    if (p.op == CombineOp::Add || !p.keepTools) {
+        std::sort(tools.begin(), tools.end(), std::greater<>());
+        for (const int i : tools) {
+            state.bodies.erase(state.bodies.begin() + i);
+        }
+    }
+}
+
+// Move/Copy Body: turned about the axis, then moved; copies keep stable ids of their own.
+void buildMove(Feature& f, BuildState& state) {
+    const MoveParams& p = f.move;
+    QString why;
+    gp_Trsf turn;
+    if (std::abs(p.angle) > 1e-12) {
+        const std::optional<gp_Ax1> axis = resolveAxis(p.axis, state, &why);
+        if (!axis) {
+            setError(f, why);
+            return;
+        }
+        turn.SetRotation(*axis, p.angle * std::numbers::pi / 180.0);
+    }
+    gp_Trsf shift;
+    shift.SetTranslation(gp_Vec(p.dx, p.dy, p.dz));
+    const gp_Trsf trsf = shift * turn; // turn first, then shift
+    std::vector<size_t> targets;
+    for (size_t i = 0; i < state.bodies.size(); ++i) {
+        if (std::find(p.bodies.begin(), p.bodies.end(), state.bodies[i].id) != p.bodies.end()) {
+            targets.push_back(i);
+        }
+    }
+    if (targets.empty()) {
+        setError(f, p.bodies.empty() ? tr("Choose the bodies to move.")
+                                     : tr("The bodies to move are gone. Edit the feature and choose them again."));
+        return;
+    }
+    const std::string key = namingKey(f.id);
+    for (const size_t i : targets) {
+        std::string error;
+        const QUuid source = state.bodies[i].id;
+        if (p.copy) {
+            kernel::NamedShape copy = kernel::transformed(
+                state.bodies[i].shape, trsf, [&key](const std::string& name) { return key + "/Copy(" + name + ")"; },
+                &error);
+            if (copy.isNull()) {
+                setError(f, tr("The copy failed: %1.").arg(QString::fromStdString(error)));
+                return;
+            }
+            state.bodies.push_back({QUuid::createUuidV5(f.id, source.toString()), f.id, std::move(copy)});
+        } else {
+            kernel::NamedShape moved = kernel::transformed(
+                state.bodies[i].shape, trsf, [](const std::string& name) { return name; }, &error);
+            if (moved.isNull()) {
+                setError(f, tr("The move failed: %1.").arg(QString::fromStdString(error)));
+                return;
+            }
+            state.bodies[i].shape = std::move(moved);
+        }
+    }
+    if (p.bodies.size() != targets.size()) {
+        f.state = FeatureState::Warning;
+        f.message = tr("Some of the bodies to move are gone; the others were moved.");
+    } else if (trsf.Form() == gp_Identity || (std::abs(p.angle) < 1e-12 && gp_Vec(p.dx, p.dy, p.dz).Magnitude() < 1e-12)) {
+        f.state = FeatureState::Warning;
+        f.message = p.copy ? tr("The copies sit on their originals: give a distance or an angle.")
+                           : tr("Nothing moves: give a distance or an angle.");
+    }
+}
+
 void buildAxis(Feature& f, BuildState& state) {
     QString why;
     const std::optional<gp_Ax1> axis = axisOf(f.axis, state, &why);
@@ -1451,6 +1583,8 @@ void rebuild(PartModel& m, const PartModel* previous) {
         case FeatureType::Loft: buildLoft(m, f, static_cast<int>(i), next); break;
         case FeatureType::Axis: buildAxis(f, next); break;
         case FeatureType::Point: buildPoint(f, next); break;
+        case FeatureType::Combine: buildCombine(f, next); break;
+        case FeatureType::Move: buildMove(f, next); break;
         }
         if (f.state == FeatureState::Error) {
             f.after = state; // a failed feature changes nothing

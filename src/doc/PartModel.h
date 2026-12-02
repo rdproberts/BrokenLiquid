@@ -69,6 +69,8 @@ enum class FeatureType {
     Loft,
     Axis,
     Point,
+    Combine,
+    Move,
 };
 
 enum class FeatureState {
@@ -222,6 +224,32 @@ struct AxisParams {
     bool operator==(const AxisParams&) const = default;
 };
 
+// Combine (PLAN.md 6.7): one body joined with other bodies, cut by them, or cut down to what it
+// shares with them. The main body keeps its id (and name and colour); the others are used up,
+// unless kept when subtracting or intersecting.
+enum class CombineOp { Add, Subtract, Common };
+
+struct CombineParams {
+    CombineOp op = CombineOp::Add;
+    QUuid target;             // the main body
+    std::vector<QUuid> tools; // the bodies combined with it
+    bool keepTools = false;   // Subtract, Common: leave the other bodies as they were
+
+    bool operator==(const CombineParams&) const = default;
+};
+
+// Move/Copy Body (PLAN.md 6.7): bodies turned about an axis, then moved along X, Y and Z; or copies
+// of them put there, the originals staying.
+struct MoveParams {
+    std::vector<QUuid> bodies;
+    double dx = 0.0, dy = 0.0, dz = 0.0; // mm
+    AxisRef axis = AxisRef{2};           // rotation axis (default Z)
+    double angle = 0.0;                  // degrees about `axis`
+    bool copy = false;
+
+    bool operator==(const MoveParams&) const = default;
+};
+
 // Reference Point (PLAN.md 6.7): a point picked on the model (a corner, the middle or centre of
 // an edge, the centre of a face) or typed coordinates.
 enum class PointKind { Reference, Coordinates };
@@ -363,6 +391,8 @@ struct Feature {
     LoftParams loft;
     AxisParams axis;
     PointParams point;
+    CombineParams combine;
+    MoveParams move;
 
     // Results of the last rebuild (not compared when deciding whether anything changed).
     FeatureState state = FeatureState::Ok;
@@ -374,7 +404,7 @@ struct Feature {
                import == o.import && extrude == o.extrude && revolve == o.revolve && fillet == o.fillet &&
                chamfer == o.chamfer && shell == o.shell && draft == o.draft && plane == o.plane &&
                mirror == o.mirror && pattern == o.pattern && hole == o.hole && sweep == o.sweep && loft == o.loft &&
-               axis == o.axis && point == o.point;
+               axis == o.axis && point == o.point && combine == o.combine && move == o.move;
     }
     // The sketches a sketch-based feature (extrude, revolve, hole, sweep, loft) uses; none for others.
     std::vector<QUuid> sketchesUsed() const {
@@ -444,6 +474,8 @@ struct PartModel {
     int loftCutCount = 0;         // "LoftCut1", ...
     int axisCount = 0;            // "Axis1", ...
     int pointCount = 0;           // "Point1", ...
+    int combineCount = 0;         // "Combine1", ...
+    int moveCount = 0;            // "Move1", "Copy2", ...
 
     Body* body(const QUuid& id) {
         for (Body& b : bodies) {
