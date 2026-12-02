@@ -77,6 +77,14 @@ void fail(std::string* error, const std::string& text) {
     }
 }
 
+// What the rebuild shows after "The <feature> failed: " when the modelling library gave no reason,
+// or threw `e`.
+constexpr const char* kNoReason = "the modelling library could not build it";
+std::string thrown(const Standard_Failure& e) {
+    const std::string what = e.what() ? e.what() : "";
+    return what.empty() ? kNoReason : std::string(kNoReason) + " (" + what + ")";
+}
+
 // Even-odd test of a point against one closed polygon.
 bool insidePolygon(const std::vector<P2>& poly, P2 p) {
     bool in = false;
@@ -445,7 +453,7 @@ NamedShape extrude(const Profile& profile, const gp_Dir& direction, double lengt
         BRepPrimAPI_MakePrism prism(face, gp_Vec(direction) * length, true);
         prism.Build();
         if (!prism.IsDone()) {
-            fail(error, "the extrusion failed");
+            fail(error, kNoReason);
             return {};
         }
         NamedShape part;
@@ -490,7 +498,7 @@ NamedShape revolve(const Profile& profile, const gp_Ax1& axis, double angle, con
             BRepPrimAPI_MakeRevol revol(face, axis, full ? kTwoPi : angle, true);
             revol.Build();
             if (!revol.IsDone()) {
-                fail(error, "the revolve failed");
+                fail(error, kNoReason);
                 return {};
             }
             NamedShape part;
@@ -521,7 +529,7 @@ NamedShape revolve(const Profile& profile, const gp_Ax1& axis, double angle, con
                 return {};
             }
         } catch (const Standard_Failure& e) {
-            fail(error, std::string("the revolve failed: ") + e.what());
+            fail(error, thrown(e));
             return {};
         }
     }
@@ -569,7 +577,7 @@ NamedShape fillet(const NamedShape& body, const std::vector<TopoDS_Edge>& edges,
         }
         return finishEdgeOp(op, body, feature, "Blend", "fillet", error);
     } catch (const Standard_Failure& e) {
-        fail(error, std::string("the fillet failed: ") + e.what());
+        fail(error, thrown(e));
         return {};
     }
 }
@@ -595,7 +603,7 @@ NamedShape chamfer(const NamedShape& body, const std::vector<ChamferEdge>& edges
         }
         return finishEdgeOp(op, body, feature, "Chamfer", "chamfer", error);
     } catch (const Standard_Failure& e) {
-        fail(error, std::string("the chamfer failed: ") + e.what());
+        fail(error, thrown(e));
         return {};
     }
 }
@@ -747,7 +755,7 @@ NamedShape draft(const NamedShape& body, const std::vector<TopoDS_Face>& faces, 
         }
         return r;
     } catch (const Standard_Failure& e) {
-        fail(error, std::string("the draft failed: ") + e.what());
+        fail(error, thrown(e));
         return {};
     }
 }
@@ -881,7 +889,7 @@ NamedShape sweep(const Profile& profile, const TopoDS_Wire& path, const std::str
             BRepOffsetAPI_MakePipe pipe(path, face);
             pipe.Build();
             if (!pipe.IsDone()) {
-                fail(error, "the sweep failed");
+                fail(error, kNoReason);
                 return {};
             }
             NamedShape part = nameSwept(pipe, profile.edges, feature, sketchKey);
@@ -898,7 +906,7 @@ NamedShape sweep(const Profile& profile, const TopoDS_Wire& path, const std::str
                 return {};
             }
         } catch (const Standard_Failure& e) {
-            fail(error, std::string("the sweep failed: ") + e.what());
+            fail(error, thrown(e));
             return {};
         }
     }
@@ -936,7 +944,7 @@ NamedShape loft(const std::vector<LoftSection>& sections, bool ruled, const std:
         }
         op.Build();
         if (!op.IsDone()) {
-            fail(error, "the loft failed");
+            fail(error, kNoReason);
             return {};
         }
         NamedShape part = nameSwept(op, sections.front().profile.edges, feature, sections.front().sketchKey);
@@ -946,7 +954,7 @@ NamedShape loft(const std::vector<LoftSection>& sections, bool ruled, const std:
         }
         return part;
     } catch (const Standard_Failure& e) {
-        fail(error, std::string("the loft failed: ") + e.what());
+        fail(error, thrown(e));
         return {};
     }
 }
@@ -1069,7 +1077,7 @@ NamedShape holeSolid(const gp_Ax1& axis, const HoleShape& h, const std::string& 
         }
         return r0;
     } catch (const Standard_Failure& e) {
-        fail(error, std::string("the hole failed: ") + e.what());
+        fail(error, thrown(e));
         return {};
     }
 }
@@ -1151,10 +1159,8 @@ void addOperands(const TopoDS_Shape& shape, NCollection_List<TopoDS_Shape>& out)
     }
 }
 
-// Runs the boolean; false, with `error` ("the <what> failed" or why it was not run), if it did not
-// work.
-bool runBoolean(BRepAlgoAPI_BooleanOperation& op, const TopoDS_Shape& a, const TopoDS_Shape& b, const char* what,
-                std::string* error) {
+// Runs the boolean; false, with why in `error`, if it did not work.
+bool runBoolean(BRepAlgoAPI_BooleanOperation& op, const TopoDS_Shape& a, const TopoDS_Shape& b, std::string* error) {
     if (!withinModelLimit(a) || !withinModelLimit(b)) {
         fail(error, "the solids reach more than 1 km from the origin, beyond the largest model");
         return false;
@@ -1166,7 +1172,7 @@ bool runBoolean(BRepAlgoAPI_BooleanOperation& op, const TopoDS_Shape& a, const T
     op.SetTools(tools);
     op.Build();
     if (!op.IsDone() || op.HasErrors()) {
-        fail(error, std::string("the ") + what + " failed");
+        fail(error, kNoReason);
         return false;
     }
     return true;
@@ -1190,7 +1196,7 @@ bool withinModelLimit(const TopoDS_Shape& shape) {
 
 NamedShape fuse(const NamedShape& a, const NamedShape& b, std::string* error) {
     BRepAlgoAPI_Fuse op;
-    if (!runBoolean(op, a.shape, b.shape, "union", error)) {
+    if (!runBoolean(op, a.shape, b.shape, error)) {
         return {};
     }
     op.SimplifyResult(true, true);
@@ -1207,7 +1213,7 @@ NamedShape fuse(const NamedShape& a, const NamedShape& b, std::string* error) {
 
 NamedShape cut(const NamedShape& body, const NamedShape& tool, std::string* error) {
     BRepAlgoAPI_Cut op;
-    if (!runBoolean(op, body.shape, tool.shape, "cut", error)) {
+    if (!runBoolean(op, body.shape, tool.shape, error)) {
         return {};
     }
     op.SimplifyResult(true, true);
@@ -1224,7 +1230,7 @@ NamedShape cut(const NamedShape& body, const NamedShape& tool, std::string* erro
 
 NamedShape common(const NamedShape& a, const NamedShape& b, std::string* error) {
     BRepAlgoAPI_Common op;
-    if (!runBoolean(op, a.shape, b.shape, "intersection", error)) {
+    if (!runBoolean(op, a.shape, b.shape, error)) {
         return {};
     }
     op.SimplifyResult(true, true);
