@@ -443,3 +443,19 @@ TEST(Pattern, OverlappingCopies) {
         EXPECT_NEAR(volumeOf(m.bodies.front()), 10.0 * 10.0 * 22.0, 1e-6);
     }
 }
+
+TEST(Pattern, EachSeedsMissesCount) {
+    // Two holes copied along X: the first one's copies all land on the plate, the second one's
+    // last copy (x = 110) is off it. The miss must not hide behind the other hole's copy 2.
+    Plate p = makePlate(P2{0, 0}, P2{100, 40}, P2{10, 20});
+    const QUuid second =
+        addExtrude(p.m, addSketch(p.m, [](sketch::Sketch& s) { s.addCircle(30, 10, 3.0); }), 10.0, true);
+    doc::PatternParams params;
+    params.features = {p.cut, second};
+    params.direction = modelAxis(0);
+    params.spacing = 40.0;
+    params.count = 3;
+    const QUuid id = addPattern(p.m, params);
+    EXPECT_EQ(p.m.feature(id)->state, doc::FeatureState::Warning) << p.m.feature(id)->message.toStdString();
+    EXPECT_NEAR(volumeOf(p.m.bodies.front()), 100.0 * 40.0 * 10.0 - 5 * holeVolume(), 1e-3);
+}

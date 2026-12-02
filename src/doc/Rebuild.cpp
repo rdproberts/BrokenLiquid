@@ -28,6 +28,7 @@
 #include <cstdlib>
 #include <numbers>
 #include <set>
+#include <string_view>
 
 namespace bl::doc {
 namespace {
@@ -1198,12 +1199,21 @@ void buildPattern(PartModel& m, Feature& f, int index, BuildState& state) {
                     setError(f, why);
                     return;
                 }
-                // A copy that cut something left faces of its own in a body.
+                // A copy that cut something left faces of its own in a body:
+                // "<pattern>/<n>/<seed>/...", this seed's (another seed's copy n may have cut).
+                const std::string prefix = key + "/";
+                const std::string seedKey = namingKey(seed->id) + "/";
                 std::set<int> cutting;
                 for (const BuiltBody& b : state.bodies) {
                     for (const auto& [face, name] : b.shape.faces) {
-                        if (name.size() > key.size() + 1 && name.compare(0, key.size() + 1, key + "/") == 0) {
-                            cutting.insert(std::atoi(name.c_str() + key.size() + 1));
+                        if (name.compare(0, prefix.size(), prefix) != 0) {
+                            continue;
+                        }
+                        const char* number = name.c_str() + prefix.size();
+                        char* end = nullptr;
+                        const long n = std::strtol(number, &end, 10);
+                        if (end != number && *end == '/' && std::string_view(end + 1).starts_with(seedKey)) {
+                            cutting.insert(static_cast<int>(n));
                         }
                     }
                 }
