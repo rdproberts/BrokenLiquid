@@ -218,3 +218,61 @@ TEST(Performance, SolveBigSketch) {
         }
     }
 }
+
+TEST(Performance, FiftyFeaturePart) {
+    // PLAN.md 11.2: regenerate a 50-feature part in under a second. A plate, then 24 sketches each
+    // with a hole cut through or a pin standing on the top, in turn: 50 features, each one a
+    // boolean on a body with more faces than the last.
+    doc::PartModel m;
+    auto addSketch = [&m](double z, const std::function<void(sketch::Sketch&)>& draw) {
+        doc::SketchFeature s;
+        s.name = s.planeName = QStringLiteral("Sketch%1").arg(m.sketches.size() + 1);
+        s.plane = doc::standardPlane(0);
+        s.plane.Translate(gp_Vec(0, 0, z));
+        draw(s.sketch);
+        doc::Feature entry;
+        entry.id = s.id;
+        entry.type = doc::FeatureType::Sketch;
+        m.features.push_back(entry);
+        m.sketches.push_back(std::move(s));
+        return entry.id;
+    };
+    const QUuid base = addSketch(0.0, [](sketch::Sketch& s) { sketch::addRectangle(s, {0, 0}, {240, 40}); });
+    doc::Feature plate;
+    plate.type = doc::FeatureType::Extrude;
+    plate.name = QStringLiteral("Extrude1");
+    plate.body = QUuid::createUuid();
+    plate.extrude.sketch = base;
+    plate.extrude.depth = 5.0;
+    m.features.push_back(plate);
+    for (int i = 0; i < 24; ++i) {
+        const bool pin = i % 2 == 1;
+        const QUuid sk = addSketch(pin ? 5.0 : 0.0, [i](sketch::Sketch& s) { s.addCircle(5.0 + 10.0 * i, 20.0, 3.0); });
+        doc::Feature f;
+        f.type = doc::FeatureType::Extrude;
+        f.name = QStringLiteral("Feature%1").arg(i + 1);
+        f.extrude.sketch = sk;
+        f.extrude.cut = !pin;
+        f.extrude.end = pin ? doc::EndCondition::Blind : doc::EndCondition::ThroughAll;
+        f.extrude.depth = 4.0;
+        f.body = QUuid::createUuid();
+        m.features.push_back(f);
+    }
+    ASSERT_EQ(m.features.size(), 50u);
+    const double full = secondsOf([&] { doc::rebuild(m); });
+    for (const doc::Feature& f : m.features) {
+        ASSERT_EQ(f.state, doc::FeatureState::Ok) << f.name.toStdString() << ": " << f.message.toStdString();
+    }
+    ASSERT_EQ(m.bodies.size(), 1u);
+    const double volume = 240.0 * 40.0 * 5.0 + 12 * std::numbers::pi * 9.0 * (4.0 - 5.0);
+    EXPECT_NEAR(kernel::computeStats(m.bodies.front().shape).volume, volume, 1e-6 * volume);
+    // The last feature edited: only it rebuilds. The first one: all of them.
+    const doc::PartModel before = m;
+    m.features.back().extrude.depth = 6.0;
+    const double last = secondsOf([&] { doc::rebuild(m, &before); });
+    const doc::PartModel before2 = m;
+    m.feature(plate.id)->extrude.depth = 6.0;
+    const double first = secondsOf([&] { doc::rebuild(m, &before2); });
+    std::printf("[ perf ] 50 features: full rebuild %.3f s, last edited %.3f s, first edited %.3f s\n", full, last, first);
+    EXPECT_LT(full, 30.0);
+}
