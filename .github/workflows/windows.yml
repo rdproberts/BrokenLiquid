@@ -15,11 +15,17 @@ jobs:
     # The first run builds Qt and OCCT from source; later runs restore them from the cache.
     timeout-minutes: 360
     env:
-      VCPKG_ROOT: ${{ github.workspace }}/../vcpkg
-      VCPKG_DEFAULT_BINARY_CACHE: ${{ github.workspace }}/../vcpkg-cache
       VCPKG_DISABLE_METRICS: "1"
     steps:
       - uses: actions/checkout@v4
+
+      # vcpkg and its binary cache live outside the checkout, under short absolute paths (the
+      # artifact upload rejects paths with "..", and Qt's build trees get long).
+      - name: Choose tool folders
+        shell: pwsh
+        run: |
+          "VCPKG_ROOT=$env:RUNNER_TEMP\vcpkg" >> $env:GITHUB_ENV
+          "VCPKG_DEFAULT_BINARY_CACHE=$env:RUNNER_TEMP\vcpkg-cache" >> $env:GITHUB_ENV
 
       - name: Read vcpkg baseline
         id: baseline
@@ -51,6 +57,17 @@ jobs:
         shell: pwsh
         run: ./scripts/build.ps1 -Preset dev -Test
 
+      # Error lines from the dependency install, as annotations on the run's summary page.
+      - name: Summarise dependency errors
+        if: failure()
+        shell: pwsh
+        run: |
+          $log = 'build/dev/vcpkg-manifest-install.log'
+          if (Test-Path $log) {
+            Select-String -Path $log -Pattern 'error|failed' | Select-Object -First 8 |
+              ForEach-Object { "::error title=vcpkg::$($_.Line.Trim())" }
+          }
+
       - name: Upload spike results
         if: always()
         uses: actions/upload-artifact@v4
@@ -59,12 +76,15 @@ jobs:
           path: build/dev/spikes/out/
           if-no-files-found: ignore
 
-      - name: Upload vcpkg logs on failure
+      - name: Upload logs on failure
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: vcpkg-logs
-          path: ${{ env.VCPKG_ROOT }}/buildtrees/**/*.log
+          name: build-logs
+          path: |
+            ${{ env.VCPKG_ROOT }}/buildtrees/**/*.log
+            build/dev/vcpkg-manifest-install.log
+            build/dev/CMakeFiles/CMakeConfigureLog.yaml
           if-no-files-found: ignore
 
       # The GUI smoke test (BrokenLiquid --smoke-test) needs desktop OpenGL 3.3+, which hosted
