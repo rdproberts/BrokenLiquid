@@ -38,6 +38,8 @@ const char* endName(EndCondition e) {
     case EndCondition::Blind: return "blind";
     case EndCondition::ThroughAll: return "throughAll";
     case EndCondition::MidPlane: return "midPlane";
+    case EndCondition::UpToVertex: return "upToVertex";
+    case EndCondition::UpToSurface: return "upToSurface";
     }
     return "blind";
 }
@@ -47,6 +49,12 @@ EndCondition endFrom(const std::string& s) {
     }
     if (s == "midPlane") {
         return EndCondition::MidPlane;
+    }
+    if (s == "upToVertex") {
+        return EndCondition::UpToVertex;
+    }
+    if (s == "upToSurface") {
+        return EndCondition::UpToSurface;
     }
     return EndCondition::Blind;
 }
@@ -315,6 +323,16 @@ bool savePart(const PartModel& m, const QString& path, QString* error) {
             j["direction2"] = p.direction2;
             j["depth2"] = p.depth2;
             j["merge"] = p.merge;
+            if (p.end == EndCondition::UpToVertex) {
+                j["upToPoint"] = pointRefJson(p.upToPoint);
+            }
+            if (p.end == EndCondition::UpToSurface) {
+                j["upToPlane"] = planeRefJson(p.upToPlane);
+                if (p.upToFace) {
+                    j["upToFace"] = faceRefJson(*p.upToFace);
+                }
+            }
+            j["draft"] = p.draft;
             break;
         }
         case FeatureType::Revolve: {
@@ -683,6 +701,12 @@ LoadedPart loadPart(const QString& path) {
                 p.direction2 = j.value("direction2", false);
                 p.depth2 = j.value("depth2", 10.0);
                 p.merge = j.value("merge", true);
+                p.upToPoint = pointRefFrom(j.value("upToPoint", json::object()));
+                p.upToPlane = planeRefFrom(j.value("upToPlane", json::object()));
+                if (j.contains("upToFace")) {
+                    p.upToFace = faceRefFrom(j.at("upToFace"));
+                }
+                p.draft = j.value("draft", 0.0);
             } else if (type == "revolve") {
                 f.type = FeatureType::Revolve;
                 RevolveParams& p = f.revolve;

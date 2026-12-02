@@ -9,16 +9,20 @@
 
 class QCheckBox;
 class QComboBox;
+class QDoubleSpinBox;
 
 namespace bl::ui {
 
 class LengthField;
 class PanelGroup;
+class SelectionBox;
 
 // Extrude and Extrude Cut (PLAN.md 6.7): sweeps the closed regions of a sketch along
-// its normal. Direction 1 (Blind, Through All, Mid Plane, reverse), an optional blind Direction 2
-// and, for bosses, Merge result. The swept solid is previewed while the values change; OK adds the
-// feature (or changes the edited one) as one undo step, and refuses while the feature would fail.
+// its normal. Direction 1 (Blind, Through All, Mid Plane, Up To Vertex, Up To Surface, reverse,
+// draft angle), an optional blind Direction 2 and, for bosses, Merge result. The point or face to
+// go up to is clicked in the graphics area. The swept solid is previewed while the values change;
+// OK adds the feature (or changes the edited one) as one undo step, and refuses while the feature
+// would fail.
 class ExtrudeCommand : public InteractiveCommand {
     Q_OBJECT
 public:
@@ -32,6 +36,7 @@ public:
 
     void start() override;
     void unitsChanged() override;
+    void selectionChanged() override;
     bool accept() override;
     void cancel() override;
 
@@ -39,12 +44,22 @@ public:
     void setDepth(double mm);
     void setEnd(doc::EndCondition end);
     void setReverse(bool on);
+    void setDraft(double degrees);
+    void setParams(const doc::ExtrudeParams& params);
+    // Picks a sub-shape (vertex, edge or face) of a body as if clicked, for Up To Vertex or Surface.
+    bool pickShape(const QUuid& body, const TopoDS_Shape& shape);
     const doc::ExtrudeParams& params() const { return m_params; }
 
 private:
     void buildPanel();
     void preview();
     void clearPreview();
+    void finish();
+    // What the feature builds on: the model before it.
+    const doc::BuildState& before() const;
+    bool upTo() const {
+        return m_params.end == doc::EndCondition::UpToVertex || m_params.end == doc::EndCondition::UpToSurface;
+    }
     // The model with this feature applied (new or edited) and rebuilt; null feature id on failure.
     doc::PartModel applied(QUuid* featureId) const;
 
@@ -55,8 +70,13 @@ private:
     LengthField* m_depth2 = nullptr;
     QComboBox* m_end = nullptr;
     QCheckBox* m_reverse = nullptr;
+    QDoubleSpinBox* m_draft = nullptr;
     PanelGroup* m_direction2 = nullptr;
+    SelectionBox* m_upToBox = nullptr;
+    std::vector<doc::PlaneRef> m_planeChoices; // Up To Surface: what each entry of the plane list stands for
     bool m_building = false;
+    bool m_selecting = false;
+    bool m_overridden = false; // the view shows the bodies as they were before the edited feature
 };
 
 } // namespace bl::ui

@@ -71,8 +71,8 @@ each phase has to run and pass its tests before the next one starts.
 | 5 | Drawings | Views, hidden lines, annotations, Auto Drawing, PDF/DXF | Planned |
 | 6 | Polish and release | Python console, tutorials, installer, performance, public beta, then v1.0 | Planned |
 
-In phase 3 so far you can extrude, revolve, sweep and loft sketches to add or cut material, add
-fillets and chamfers, shell a body out to a set wall thickness, tilt faces by a draft angle,
+In phase 3 so far you can extrude, revolve, sweep and loft sketches to add or cut material (an
+extrude can go up to a point or a surface, and taper with a draft angle), add fillets and chamfers, shell a body out to a set wall thickness, tilt faces by a draft angle,
 mirror bodies, drill plain, counterbored and countersunk holes, copy features or bodies in
 linear and circular patterns, join, cut and intersect bodies (Combine), move, turn and copy
 whole bodies, add reference planes (at a distance or an angle, through three points, parallel

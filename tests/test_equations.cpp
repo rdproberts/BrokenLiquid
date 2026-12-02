@@ -311,7 +311,8 @@ TEST(Equations, ValuesListAndRenaming) {
         names.push_back(v.name);
     }
     EXPECT_EQ(names, (std::vector<QString>{QStringLiteral("Sketch1.D1"), QStringLiteral("Sketch1.D2"),
-                                           QStringLiteral("Extrude1.Depth"), QStringLiteral("Extrude1.Depth2")}));
+                                           QStringLiteral("Extrude1.Depth"), QStringLiteral("Extrude1.Depth2"),
+                                           QStringLiteral("Extrude1.Draft")}));
     EXPECT_DOUBLE_EQ(values[0].value, 40.0);
 
     b.set({{"Sketch1.D1", "50"}, {"Extrude1.Depth", "Sketch1.D1 / 5"}});

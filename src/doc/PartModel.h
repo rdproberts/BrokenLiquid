@@ -82,7 +82,46 @@ enum class FeatureState {
     RolledBack, // below the rollback bar
 };
 
-enum class EndCondition { Blind, ThroughAll, MidPlane };
+// A plane features and sketches can work from: one of the three default planes, a reference plane
+// (Plane feature), or a flat model face (a persistent reference, ADR 0003).
+struct PlaneRef {
+    int standard = 0;                    // 0 Front, 1 Top, 2 Right: used when `feature` and `face` are unset
+    QUuid feature;                       // a reference plane
+    std::optional<kernel::FaceRef> face; // a flat face
+
+    bool operator==(const PlaneRef&) const = default;
+};
+
+// A direction or an axis: one of the default axes, a model edge (a straight edge's line, a round
+// edge's centre axis) or a model face (a flat face's normal, a cylinder's or cone's axis).
+struct AxisRef {
+    int standard = 0;                    // 0 X, 1 Y, 2 Z: used when `feature`, `edge` and `face` are unset
+    QUuid feature;                       // a reference axis
+    std::optional<kernel::EdgeRef> edge;
+    std::optional<kernel::FaceRef> face;
+
+    bool operator==(const AxisRef&) const = default;
+};
+
+// A point features can use: a reference point, a point of a model edge or the centre of a face,
+// found again by name on every rebuild. With none of them set, the origin.
+enum class PointAt { Start, End, Middle, Centre }; // of `edge`: its ends, its middle, a round edge's centre
+
+struct PointRef {
+    QUuid feature;                       // a reference point
+    std::optional<kernel::EdgeRef> edge; // with `at`
+    PointAt at = PointAt::Middle;
+    std::array<double, 3> hint = {};     // Start/End: where the end was when picked (an edge can turn round)
+    std::optional<kernel::FaceRef> face; // its centre of area
+
+    bool isSet() const { return !feature.isNull() || edge || face; }
+    bool operator==(const PointRef&) const = default;
+};
+
+// How far an extrude goes: a depth (Blind; Mid Plane: half each way), through every body, up to
+// a point (its distance from the sketch plane), or up to a surface (where the extrusion first
+// meets it; a face is extended to meet the whole profile).
+enum class EndCondition { Blind, ThroughAll, MidPlane, UpToVertex, UpToSurface };
 
 // Extrude and Extrude Cut (PLAN.md 6.7).
 struct ExtrudeParams {
@@ -94,6 +133,10 @@ struct ExtrudeParams {
     bool direction2 = false; // also extrude the other way, `depth2` (blind)
     double depth2 = 10.0;
     bool merge = true;      // boss: merge with the bodies it touches (false: always a new body)
+    PointRef upToPoint;                      // Up To Vertex: a corner, a point of an edge or a reference point
+    PlaneRef upToPlane;                      // Up To Surface: a default or reference plane, unless ...
+    std::optional<kernel::FaceRef> upToFace; // ... a model face (flat or curved) is set
+    double draft = 0.0; // degrees the sides lean in going away from the sketch plane (out when negative)
 
     bool operator==(const ExtrudeParams&) const = default;
 };
@@ -155,16 +198,6 @@ struct DraftParams {
     bool operator==(const DraftParams&) const = default;
 };
 
-// A plane features and sketches can work from: one of the three default planes, a reference plane
-// (Plane feature), or a flat model face (a persistent reference, ADR 0003).
-struct PlaneRef {
-    int standard = 0;                    // 0 Front, 1 Top, 2 Right: used when `feature` and `face` are unset
-    QUuid feature;                       // a reference plane
-    std::optional<kernel::FaceRef> face; // a flat face
-
-    bool operator==(const PlaneRef&) const = default;
-};
-
 // Mirror (PLAN.md 6.7): bodies mirrored about a plane. The copy merges into its original when they
 // touch (a symmetric part, mirrored about one of its own faces), or becomes a body of its own.
 struct MirrorParams {
@@ -173,32 +206,6 @@ struct MirrorParams {
     bool merge = true;         // false: the copies are always new bodies
 
     bool operator==(const MirrorParams&) const = default;
-};
-
-// A direction or an axis: one of the default axes, a model edge (a straight edge's line, a round
-// edge's centre axis) or a model face (a flat face's normal, a cylinder's or cone's axis).
-struct AxisRef {
-    int standard = 0;                    // 0 X, 1 Y, 2 Z: used when `feature`, `edge` and `face` are unset
-    QUuid feature;                       // a reference axis
-    std::optional<kernel::EdgeRef> edge;
-    std::optional<kernel::FaceRef> face;
-
-    bool operator==(const AxisRef&) const = default;
-};
-
-// A point features can use: a reference point, a point of a model edge or the centre of a face,
-// found again by name on every rebuild. With none of them set, the origin.
-enum class PointAt { Start, End, Middle, Centre }; // of `edge`: its ends, its middle, a round edge's centre
-
-struct PointRef {
-    QUuid feature;                       // a reference point
-    std::optional<kernel::EdgeRef> edge; // with `at`
-    PointAt at = PointAt::Middle;
-    std::array<double, 3> hint = {};     // Start/End: where the end was when picked (an edge can turn round)
-    std::optional<kernel::FaceRef> face; // its centre of area
-
-    bool isSet() const { return !feature.isNull() || edge || face; }
-    bool operator==(const PointRef&) const = default;
 };
 
 // Reference plane (PLAN.md 6.7), for sketches and features that need a plane where there is no

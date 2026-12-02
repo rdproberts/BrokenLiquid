@@ -2803,6 +2803,9 @@ void MainWindow::runDemo(const QString& demo) {
             if (demo.startsWith(QLatin1String("part-refplanes"))) {
                 runRefPlanesDemo(demo == QLatin1String("part-refplanes-panel"));
             }
+            if (demo.startsWith(QLatin1String("part-upto"))) {
+                runUpToDemo(demo == QLatin1String("part-upto-panel"));
+            }
             if (demo == QLatin1String("part-check")) {
                 int checked = 0;
                 spdlog::info("demo part-check: {}", checkGeometryHtml(*activeDocument(), &checked).toStdString());
@@ -3763,6 +3766,65 @@ void MainWindow::runRefPlanesDemo(bool stopInPanel) {
     if (m_activeView) {
         m_activeView->viewer()->setStandardView(render::StandardView::Isometric);
     }
+}
+
+void MainWindow::runUpToDemo(bool stopInPanel) {
+    // On the bracket of the part demo: a circle on its front face cut up to the back face, with a
+    // 3 degree draft, the back face clicked as a user would.
+    doc::Document* d = activeDocument();
+    if (!d || d->model().bodies.empty()) {
+        return;
+    }
+    const doc::Body& body = d->model().bodies.front();
+    TopoDS_Face front, back;
+    double maxZ = -1e100, minZ = 1e100;
+    for (TopExp_Explorer it(body.shape, TopAbs_FACE); it.More(); it.Next()) {
+        const auto plane = planarFace(it.Current());
+        if (plane && plane->Axis().Direction().Z() > 0.999 && plane->Location().Z() > maxZ) {
+            maxZ = plane->Location().Z();
+            front = TopoDS::Face(it.Current());
+        }
+        if (plane && plane->Axis().Direction().Z() < -0.999 && plane->Location().Z() < minZ) {
+            minZ = plane->Location().Z();
+            back = TopoDS::Face(it.Current());
+        }
+    }
+    if (front.IsNull() || back.IsNull()) {
+        spdlog::error("demo part-upto: no front or back face");
+        return;
+    }
+    const QUuid bodyId = body.id;
+    const double before = kernel::computeStats(body.shape).volume;
+    startSketchOn(facePlane(*planarFace(front)), tr("Face of %1").arg(body.name),
+                  kernel::referenceTo(body.named, front));
+    if (SketchEditor* e = sketchEditor()) {
+        e->setTool(SketchEditor::Tool::Circle);
+        e->clickAt(5, 17);
+        e->clickAt(8, 17);
+    }
+    finishCommand(true); // close the sketch
+    startExtrude(true);
+    auto* x = dynamic_cast<ExtrudeCommand*>(m_command.get());
+    if (!x) {
+        return;
+    }
+    x->setEnd(doc::EndCondition::UpToSurface);
+    x->setReverse(true); // into the bracket
+    x->setDraft(3.0);
+    if (!x->pickShape(bodyId, back)) {
+        spdlog::error("demo part-upto: the back face was refused");
+    }
+    if (stopInPanel) {
+        return;
+    }
+    finishCommand(true);
+    if (m_command || d->model().bodies.empty()) {
+        spdlog::error("demo part-upto: extrude refused");
+        finishCommand(false, true);
+        return;
+    }
+    spdlog::info("demo part-upto: volume {:.3f} -> {:.3f}", before,
+                 kernel::computeStats(d->model().bodies.front().shape).volume);
 }
 
 void MainWindow::runDraftDemo(bool stopInPanel) {

@@ -7,6 +7,7 @@
 #include <BRepAdaptor_Curve.hxx>
 #include <BRepAdaptor_Surface.hxx>
 #include <BRepBndLib.hxx>
+#include <BRepBuilderAPI_MakeFace.hxx>
 #include <BRepGProp.hxx>
 #include <GProp_GProps.hxx>
 #include <BRep_Builder.hxx>
@@ -173,17 +174,102 @@ kernel::NamedShape extrudeTool(const SketchFeature& sk, const ExtrudeParams& p, 
         return fail(tr("The sketch has no closed contour to extrude."));
     }
     const gp_Dir normal = p.reverse ? sk.plane.Direction().Reversed() : sk.plane.Direction();
+    const gp_Pnt origin = sk.plane.Location();
     double start = 0.0;
     double length = p.depth;
+    TopoDS_Face upTo; // Up To Surface, when the surface is not a plane parallel to the sketch
     switch (p.end) {
     case EndCondition::Blind: break;
     case EndCondition::MidPlane: start = -0.5 * p.depth; break;
     case EndCondition::ThroughAll: {
-        const std::optional<double> l = throughAllLength(state, sk.plane.Location(), normal);
+        const std::optional<double> l = throughAllLength(state, origin, normal);
         if (!l) {
             return fail(tr("Through All needs a body on that side of the sketch."));
         }
         length = *l;
+        break;
+    }
+    case EndCondition::UpToVertex: {
+        if (!p.upToPoint.isSet()) {
+            return fail(tr("Pick the corner or point to extrude up to."));
+        }
+        QString why;
+        const std::optional<gp_Pnt> at = resolvePoint(p.upToPoint, state, &why);
+        if (!at) {
+            return fail(why);
+        }
+        length = gp_Vec(origin, *at).Dot(gp_Vec(normal));
+        if (length <= 1e-7) {
+            return fail(tr("The point is level with the sketch or behind it. Tick Reverse direction, or pick "
+                           "another point."));
+        }
+        break;
+    }
+    case EndCondition::UpToSurface: {
+        std::optional<gp_Pln> flat;
+        if (p.upToFace) {
+            const kernel::Resolved r = kernel::resolve(shapesOf(state), *p.upToFace);
+            if (r.status == kernel::RefStatus::Missing) {
+                return fail(tr("The face to extrude up to is gone. Edit the feature and pick it again."));
+            }
+            upTo = r.face;
+            flat = kernel::planeOfFace(r.face);
+        } else {
+            QString why;
+            const std::optional<gp_Ax3> plane = resolvePlane(p.upToPlane, state, &why);
+            if (!plane) {
+                return fail(why);
+            }
+            flat = gp_Pln(*plane);
+            upTo = BRepBuilderAPI_MakeFace(*flat).Face();
+        }
+        const auto behind = [&] {
+            return fail(tr("The surface is behind the sketch. Tick Reverse direction, or pick another surface."));
+        };
+        if (flat && flat->Axis().Direction().IsParallel(normal, 1e-9)) {
+            // A parallel plane: just a depth.
+            length = gp_Vec(origin, flat->Location()).Dot(gp_Vec(normal));
+            if (length <= 1e-7) {
+                return behind();
+            }
+            upTo.Nullify();
+            break;
+        }
+        // Far enough to pass the surface (as beyond as it reaches) and every body; trimmed after.
+        Bnd_Box box;
+        for (const BuiltBody& b : state.bodies) {
+            BRepBndLib::Add(b.shape.shape, box);
+        }
+        if (!flat) {
+            BRepBndLib::Add(upTo, box);
+        }
+        double beyond = 1.0;
+        if (!box.IsVoid()) {
+            double x0, y0, z0, x1, y1, z1;
+            box.Get(x0, y0, z0, x1, y1, z1);
+            for (int i = 0; i < 8; ++i) {
+                const gp_Pnt corner(i & 1 ? x1 : x0, i & 2 ? y1 : y0, i & 4 ? z1 : z0);
+                beyond = std::max(beyond, gp_Vec(origin, corner).Dot(gp_Vec(normal)));
+            }
+            beyond += 1.0 + 0.01 * std::sqrt(box.SquareExtent());
+        }
+        if (flat) {
+            // Also past the tilted plane from every point of the profile (within `radius` of the
+            // sketch origin).
+            const double across = std::abs(flat->Axis().Direction().Dot(normal));
+            if (across < 1e-6) {
+                return fail(tr("The plane runs along the extrusion, so the extrusion never reaches it."));
+            }
+            double radius = 0.0;
+            for (const int index : regions) {
+                for (const sketch::P2& q : contours.regions[static_cast<size_t>(index)].outer.polygon) {
+                    radius = std::max(radius, std::hypot(q.x, q.y));
+                }
+            }
+            const double gap = std::abs(gp_Vec(origin, flat->Location()).Dot(gp_Vec(flat->Axis().Direction())));
+            beyond = std::max(beyond, (gap + radius) / across + 1.0);
+        }
+        length = beyond;
         break;
     }
     }
@@ -205,6 +291,29 @@ kernel::NamedShape extrudeTool(const SketchFeature& sk, const ExtrudeParams& p, 
     kernel::NamedShape tool = kernel::extrude(profile, normal, length, featureKey, namingKey(sk.id), &message);
     if (tool.isNull()) {
         return fail(tr("The extrusion failed: %1.").arg(QString::fromStdString(message)));
+    }
+    if (!upTo.IsNull()) {
+        tool = kernel::trimByFace(tool, upTo, featureKey, &message);
+        if (tool.isNull()) {
+            return fail(tr("The extrusion cannot end on the surface: %1.").arg(QString::fromStdString(message)));
+        }
+    }
+    if (std::abs(p.draft) > 1e-9) {
+        if (std::abs(p.draft) >= 89.0) {
+            return fail(tr("The draft angle must be less than 89 degrees."));
+        }
+        // The sides lean about where they cross the sketch plane.
+        std::vector<TopoDS_Face> sides;
+        const std::string side = featureKey + "/Side(";
+        for (const auto& [face, name] : tool.faces) {
+            if (name.compare(0, side.size(), side) == 0) {
+                sides.push_back(face);
+            }
+        }
+        tool = kernel::draft(tool, sides, gp_Pln(origin, normal), normal, p.draft, featureKey, &message);
+        if (tool.isNull()) {
+            return fail(tr("The draft failed: %1.").arg(QString::fromStdString(message)));
+        }
     }
     return tool;
 }

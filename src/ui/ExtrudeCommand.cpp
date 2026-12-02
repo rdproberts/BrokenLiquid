@@ -2,13 +2,18 @@
 
 #include "doc/Document.h"
 #include "doc/Rebuild.h"
+#include "kernel/Naming.h"
+#include "ui/AxisPointCommand.h"
 #include "ui/DocumentView.h"
+#include "ui/PlaneCommand.h"
 #include "ui/PropertyPanel.h"
 
 #include <AIS_InteractiveContext.hxx>
+#include <TopoDS.hxx>
 
 #include <QCheckBox>
 #include <QComboBox>
+#include <QDoubleSpinBox>
 #include <QSignalBlocker>
 
 #include <algorithm>
@@ -41,9 +46,53 @@ ExtrudeCommand::ExtrudeCommand(CommandHost& host, const QUuid& sketch, bool cut,
     }
 }
 
+const doc::BuildState& ExtrudeCommand::before() const {
+    const doc::PartModel& m = m_host.activeDocument()->model();
+    const int index = m_editing.isNull() ? (m.rollback >= 0 ? m.rollback : static_cast<int>(m.features.size()))
+                                         : m.featureIndex(m_editing);
+    return *stateFor(m, index);
+}
+
 void ExtrudeCommand::start() {
     buildPanel();
+    if (DocumentView* view = m_host.activeView(); view && m_host.activeDocument()) {
+        m_selecting = true;
+        view->viewer()->clearSelection();
+        view->viewer()->setSelectionFilter(true, true, true);
+        if (!m_editing.isNull()) {
+            // Show the model as the extrude found it, so what it goes up to can be picked.
+            std::vector<doc::Body> bodies;
+            const doc::PartModel& m = m_host.activeDocument()->model();
+            for (const doc::BuiltBody& b : before().bodies) {
+                doc::Body body;
+                body.id = b.id;
+                body.shape = b.shape.shape;
+                body.named = b.shape;
+                if (const doc::Body* shown = m.body(b.id)) {
+                    body.color = shown->color;
+                    body.visible = shown->visible;
+                }
+                bodies.push_back(std::move(body));
+            }
+            view->setBodiesOverride(std::move(bodies));
+            m_overridden = true;
+        }
+        m_selecting = false;
+    }
     preview();
+}
+
+void ExtrudeCommand::finish() {
+    clearPreview();
+    if (DocumentView* view = m_host.activeView()) {
+        m_selecting = true;
+        view->viewer()->clearSelection();
+        m_selecting = false;
+        if (m_overridden) {
+            view->setBodiesOverride(std::nullopt);
+            m_overridden = false;
+        }
+    }
 }
 
 void ExtrudeCommand::unitsChanged() {
@@ -66,12 +115,58 @@ void ExtrudeCommand::buildPanel() {
                                        "the preview shows the material that is added.").arg(sketchName));
 
     PanelGroup* d1 = panel.addGroup(tr("Direction 1"));
-    m_end = d1->addChoice(tr("End condition"), {tr("Blind"), tr("Through All"), tr("Mid Plane")},
+    m_end = d1->addChoice(tr("End condition"),
+                          {tr("Blind"), tr("Through All"), tr("Mid Plane"), tr("Up To Vertex"), tr("Up To Surface")},
                           static_cast<int>(m_params.end));
     m_reverse = d1->addCheck(tr("Reverse direction"), m_params.reverse);
     m_depth = d1->addLength(tr("Depth"), m_params.depth, u);
     m_depth->setRange(1e-4, 1e6);
-    m_depth->setEnabled(m_params.end != doc::EndCondition::ThroughAll);
+    m_depth->setEnabled(m_params.end == doc::EndCondition::Blind || m_params.end == doc::EndCondition::MidPlane);
+    m_upToBox = nullptr;
+    if (d && m_params.end == doc::EndCondition::UpToVertex) {
+        m_upToBox = d1->addSelectionBox(tr("Click a corner, an edge or a point"), 1);
+        const QString text = pointRefText(m_params.upToPoint, d->model());
+        m_upToBox->setEntries(text.isEmpty() ? QStringList{} : QStringList{text});
+    } else if (d && m_params.end == doc::EndCondition::UpToSurface) {
+        PlaneChoices choices = planeChoices(d->model(), before(), m_params.upToPlane);
+        if (m_params.upToFace) {
+            choices.names << tr("Picked face");
+            choices.current = static_cast<int>(choices.refs.size());
+            choices.refs.push_back(m_params.upToPlane); // stands for the face while it is set
+        }
+        m_planeChoices = choices.refs;
+        QComboBox* upToPlane = d1->addChoice(tr("Up to"), choices.names, choices.current);
+        upToPlane->setToolTip(tr("A plane, or click a face (flat or curved) in the graphics area"));
+        connect(upToPlane, &QComboBox::currentIndexChanged, this, [this](int i) {
+            if (i < 0 || i >= static_cast<int>(m_planeChoices.size())) {
+                return;
+            }
+            if (m_params.upToFace && i == static_cast<int>(m_planeChoices.size()) - 1) {
+                return; // the picked face
+            }
+            m_params.upToFace.reset();
+            m_params.upToPlane = m_planeChoices[static_cast<size_t>(i)];
+            preview();
+        });
+    }
+    if (m_upToBox) {
+        m_upToBox->setActive(true);
+        auto drop = [this] {
+            m_params.upToPoint = {};
+            buildPanel();
+            preview();
+        };
+        connect(m_upToBox, &SelectionBox::clearRequested, this, drop);
+        connect(m_upToBox, &SelectionBox::removeRequested, this, drop);
+    }
+    m_draft = new QDoubleSpinBox;
+    m_draft->setRange(-88.99, 88.99);
+    m_draft->setDecimals(std::clamp(u.angleDecimals, 0, 4));
+    m_draft->setSuffix(QStringLiteral("°"));
+    m_draft->setValue(m_params.draft);
+    m_draft->setToolTip(tr("Lean the sides in by this angle going away from the sketch (out, when negative)"));
+    d1->addRow(tr("Draft"), m_draft);
+    connect(m_draft, &QDoubleSpinBox::valueChanged, this, [this](double degrees) { setDraft(degrees); });
 
     m_direction2 = panel.addGroup(tr("Direction 2"), true);
     m_direction2->setChecked(m_params.direction2);
@@ -120,18 +215,79 @@ void ExtrudeCommand::setDepth(double mm) {
 }
 
 void ExtrudeCommand::setEnd(doc::EndCondition end) {
+    const bool rebuildPanel = m_params.end != end && !m_building;
     m_params.end = end;
-    if (m_end && m_end->currentIndex() != static_cast<int>(end)) {
-        const QSignalBlocker block(m_end);
-        m_end->setCurrentIndex(static_cast<int>(end));
-    }
-    if (m_depth) {
-        m_depth->setEnabled(end != doc::EndCondition::ThroughAll);
-    }
-    if (m_direction2) {
-        m_direction2->setEnabled(end != doc::EndCondition::MidPlane);
+    if (rebuildPanel) {
+        buildPanel(); // the Up To choices come and go
     }
     preview();
+}
+
+void ExtrudeCommand::setDraft(double degrees) {
+    m_params.draft = degrees;
+    if (m_draft && m_draft->value() != degrees) {
+        const QSignalBlocker block(m_draft);
+        m_draft->setValue(degrees);
+    }
+    preview();
+}
+
+void ExtrudeCommand::setParams(const doc::ExtrudeParams& params) {
+    m_params = params;
+    buildPanel();
+    preview();
+}
+
+bool ExtrudeCommand::pickShape(const QUuid& bodyId, const TopoDS_Shape& shape) {
+    if (!upTo() || shape.IsNull()) {
+        return false;
+    }
+    const doc::BuiltBody* body = nullptr;
+    for (const doc::BuiltBody& b : before().bodies) {
+        if (b.id == bodyId) {
+            body = &b;
+        }
+    }
+    if (!body) {
+        m_host.showStatus(tr("Pick on a body made before this extrude."), 6000);
+        return false;
+    }
+    if (m_params.end == doc::EndCondition::UpToVertex) {
+        const std::optional<doc::PointRef> r = pointRefFor(*body, shape);
+        if (!r) {
+            m_host.showStatus(tr("That gives no point: pick a corner, an edge or a face."), 6000);
+            return false;
+        }
+        m_params.upToPoint = *r;
+    } else {
+        if (shape.ShapeType() != TopAbs_FACE) {
+            m_host.showStatus(tr("Pick a face to extrude up to."), 6000);
+            return false;
+        }
+        m_params.upToFace = kernel::referenceTo(body->shape, TopoDS::Face(shape));
+    }
+    buildPanel();
+    preview();
+    return true;
+}
+
+void ExtrudeCommand::selectionChanged() {
+    if (m_selecting || !upTo()) {
+        return;
+    }
+    DocumentView* view = m_host.activeView();
+    if (!view) {
+        return;
+    }
+    const std::vector<render::OcctViewer::Pick> picks = view->viewer()->selection();
+    if (picks.empty()) {
+        return;
+    }
+    const render::OcctViewer::Pick pick = picks.back();
+    m_selecting = true;
+    view->viewer()->clearSelection();
+    m_selecting = false;
+    pickShape(view->bodyOf(pick.object), pick.shape);
 }
 
 void ExtrudeCommand::setReverse(bool on) {
@@ -165,11 +321,10 @@ void ExtrudeCommand::preview() {
         m_host.showStatus(tr("The sketch to extrude is gone."));
         return;
     }
-    const int index = m_editing.isNull() ? (m.rollback >= 0 ? m.rollback : static_cast<int>(m.features.size()))
-                                         : m.featureIndex(m_editing);
     QString error;
-    const kernel::NamedShape tool = doc::extrudeTool(*sketch, m_params, *stateFor(m, index), "preview", &error);
-    showPreviewMessage(error);
+    const kernel::NamedShape tool = doc::extrudeTool(*sketch, m_params, before(), "preview", &error);
+    const bool waiting = (m_params.end == doc::EndCondition::UpToVertex && !m_params.upToPoint.isSet());
+    showPreviewMessage(waiting ? tr("Click the corner, edge or point to extrude up to.") : error);
     if (tool.isNull()) {
         return;
     }
@@ -227,7 +382,7 @@ bool ExtrudeCommand::accept() {
         m_host.showStatus(f->message, 8000);
         return false; // stay open so the values can be fixed
     }
-    clearPreview();
+    finish();
     const QString name = f->name;
     d->transact(m_editing.isNull() ? tr("New %1").arg(name) : tr("Edit %1").arg(name), [&next](doc::PartModel& m) {
         m = next;
@@ -237,6 +392,6 @@ bool ExtrudeCommand::accept() {
     return true;
 }
 
-void ExtrudeCommand::cancel() { clearPreview(); }
+void ExtrudeCommand::cancel() { finish(); }
 
 } // namespace bl::ui

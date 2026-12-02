@@ -5,6 +5,7 @@
 #include <BRepAlgoAPI_Common.hxx>
 #include <BRepAlgoAPI_Cut.hxx>
 #include <BRepAlgoAPI_Fuse.hxx>
+#include <BRepAlgoAPI_Splitter.hxx>
 #include <BRepBndLib.hxx>
 #include <BRepBuilderAPI_MakeEdge.hxx>
 #include <BRepBuilderAPI_MakeFace.hxx>
@@ -29,6 +30,7 @@
 #include <BRep_Builder.hxx>
 #include <BRep_Tool.hxx>
 #include <Bnd_Box.hxx>
+#include <ElSLib.hxx>
 #include <ElCLib.hxx>
 #include <BRepAdaptor_Curve.hxx>
 #include <Geom_Circle.hxx>
@@ -752,6 +754,136 @@ NamedShape draft(const NamedShape& body, const std::vector<TopoDS_Face>& faces, 
             if (r.namesOf(ex.Current()).empty()) {
                 r.add(TopoDS::Face(ex.Current()), feature + "/Face" + std::to_string(++unnamed));
             }
+        }
+        return r;
+    } catch (const Standard_Failure& e) {
+        fail(error, thrown(e));
+        return {};
+    }
+}
+
+namespace {
+
+// `face`'s surface made large enough to cut right across anything within `reach` of `centre`:
+// a plane as a big square, a cylinder or cone all round and far along (a cone stops at its apex),
+// a sphere or torus whole. Other surfaces: the face itself.
+TopoDS_Face extendedFace(const TopoDS_Face& face, const gp_Pnt& centre, double reach) {
+    const BRepAdaptor_Surface s(face);
+    const double turn = 2.0 * std::numbers::pi;
+    switch (s.GetType()) {
+    case GeomAbs_Plane: {
+        const gp_Pln plane = s.Plane();
+        double u = 0.0, v = 0.0;
+        ElSLib::Parameters(plane, centre, u, v);
+        return BRepBuilderAPI_MakeFace(plane, u - reach, u + reach, v - reach, v + reach).Face();
+    }
+    case GeomAbs_Cylinder: {
+        const gp_Cylinder c = s.Cylinder();
+        double u = 0.0, v = 0.0;
+        ElSLib::Parameters(c, centre, u, v);
+        return BRepBuilderAPI_MakeFace(c, 0.0, turn, v - reach, v + reach).Face();
+    }
+    case GeomAbs_Cone: {
+        const gp_Cone c = s.Cone();
+        double u = 0.0, v = 0.0;
+        ElSLib::Parameters(c, centre, u, v);
+        // Up to the apex (where the radius is zero) on that side, not through it.
+        const double apex = -c.RefRadius() / std::sin(c.SemiAngle());
+        const double gap = 1e-6 * std::max(1.0, reach);
+        const double v0 = apex < v ? std::max(v - reach, apex + gap) : v - reach;
+        const double v1 = apex < v ? v + reach : std::min(v + reach, apex - gap);
+        return BRepBuilderAPI_MakeFace(c, 0.0, turn, v0, v1).Face();
+    }
+    case GeomAbs_Sphere: return BRepBuilderAPI_MakeFace(s.Sphere()).Face();
+    case GeomAbs_Torus: return BRepBuilderAPI_MakeFace(s.Torus()).Face();
+    default: return face;
+    }
+}
+
+} // namespace
+
+NamedShape trimByFace(const NamedShape& prism, const TopoDS_Face& surface, const std::string& feature,
+                      std::string* error) {
+    const std::vector<TopoDS_Face> starts = prism.find(feature + "/StartCap");
+    const std::vector<TopoDS_Face> ends = prism.find(feature + "/EndCap");
+    if (starts.empty() || ends.empty() || surface.IsNull()) {
+        fail(error, "nothing to trim");
+        return {};
+    }
+    try {
+        Bnd_Box box;
+        BRepBndLib::Add(prism.shape, box);
+        BRepBndLib::Add(surface, box);
+        double x0, y0, z0, x1, y1, z1;
+        box.Get(x0, y0, z0, x1, y1, z1);
+        const gp_Pnt centre(0.5 * (x0 + x1), 0.5 * (y0 + y1), 0.5 * (z0 + z1));
+        const double reach = 2.0 * std::sqrt(box.SquareExtent()) + 1.0;
+        const TopoDS_Face cutter = extendedFace(surface, centre, reach);
+
+        BRepAlgoAPI_Splitter op;
+        NCollection_List<TopoDS_Shape> arguments, tools;
+        arguments.Append(prism.shape);
+        tools.Append(cutter);
+        op.SetArguments(arguments);
+        op.SetTools(tools);
+        op.Build();
+        if (!op.IsDone() || op.HasErrors()) {
+            fail(error, kNoReason);
+            return {};
+        }
+        // The caps as they are after the split (whole, or in pieces).
+        const auto piecesOf = [&op](const std::vector<TopoDS_Face>& faces) {
+            NCollection_Map<TopoDS_Shape, TopTools_ShapeMapHasher> out;
+            for (const TopoDS_Face& f : faces) {
+                const auto& modified = op.Modified(f);
+                if (modified.IsEmpty()) {
+                    out.Add(f);
+                }
+                for (auto it = modified.cbegin(); it != modified.cend(); ++it) {
+                    out.Add(*it);
+                }
+            }
+            return out;
+        };
+        const auto startPieces = piecesOf(starts);
+        const auto endPieces = piecesOf(ends);
+        BRep_Builder builder;
+        TopoDS_Compound kept;
+        builder.MakeCompound(kept);
+        int count = 0;
+        for (TopExp_Explorer solid(op.Shape(), TopAbs_SOLID); solid.More(); solid.Next()) {
+            bool atStart = false, atEnd = false;
+            for (TopExp_Explorer f(solid.Current(), TopAbs_FACE); f.More(); f.Next()) {
+                atStart = atStart || startPieces.Contains(f.Current());
+                atEnd = atEnd || endPieces.Contains(f.Current());
+            }
+            if (atStart && atEnd) {
+                fail(error, "the surface does not reach right across the profile");
+                return {};
+            }
+            if (atStart) {
+                builder.Add(kept, solid.Current());
+                ++count;
+            }
+        }
+        if (count == 0) {
+            fail(error, "the surface does not meet it");
+            return {};
+        }
+        NamedShape r;
+        r.shape = singleSolidOrSelf(kept);
+        carryNames(op, prism, r);
+        NCollection_IndexedMap<TopoDS_Shape, TopTools_ShapeMapHasher> inResult;
+        TopExp::MapShapes(r.shape, TopAbs_FACE, inResult);
+        const auto& made = op.Modified(cutter);
+        for (auto it = made.cbegin(); it != made.cend(); ++it) {
+            if (const int i = inResult.FindIndex(*it); i > 0 && r.namesOf(inResult(i)).empty()) {
+                r.add(TopoDS::Face(inResult(i)), feature + "/EndCap");
+            }
+        }
+        if (!BRepCheck_Analyzer(r.shape).IsValid()) {
+            fail(error, "the trimmed solid is not valid");
+            return {};
         }
         return r;
     } catch (const Standard_Failure& e) {

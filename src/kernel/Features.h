@@ -79,6 +79,14 @@ NamedShape chamfer(const NamedShape& body, const std::vector<ChamferEdge>& edges
 NamedShape shell(const NamedShape& body, const std::vector<TopoDS_Face>& openFaces, double thickness, bool outward,
                  const std::string& feature, std::string* error = nullptr);
 
+// The part of `prism` (an extrusion whose caps are named "<feature>/StartCap" and "/EndCap") from
+// its start to where it first meets `surface`. The surface is extended to cut right across (a plane
+// far out, a cylinder, cone, sphere or torus all round); other surfaces are used as they are. The
+// faces keep their names and the cut faces are the new "<feature>/EndCap". Null, with `error`, if
+// the surface does not cut right across the prism.
+NamedShape trimByFace(const NamedShape& prism, const TopoDS_Face& surface, const std::string& feature,
+                      std::string* error = nullptr);
+
 // Tilts `faces` (faces of `body`: flat, cylindrical or conical) by `angleDegrees` about the lines
 // where they cross the `neutral` plane, so the body gets narrower on the side of the plane that
 // `pull` points to (wider for a negative angle). Faces tangent to a picked face tilt with it. The

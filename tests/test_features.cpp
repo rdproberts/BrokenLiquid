@@ -8,13 +8,19 @@
 #include "kernel/ShapeInfo.h"
 #include "sketch/Geometry.h"
 
+#include <BRepAdaptor_Surface.hxx>
+#include <TopExp_Explorer.hxx>
+#include <TopoDS.hxx>
 #include <BRepCheck_Analyzer.hxx>
 #include <BRepGProp.hxx>
 #include <BRepPrimAPI_MakeBox.hxx>
+#include <BRepPrimAPI_MakeCylinder.hxx>
+#include <BRepPrimAPI_MakeSphere.hxx>
 #include <GProp_GProps.hxx>
 
 #include <QDir>
 #include <QFile>
+#include <QTemporaryDir>
 
 #include <gtest/gtest.h>
 
@@ -330,4 +336,199 @@ TEST(PartFile, SaveAndOpenRoundTrip) {
     QFile::remove(path);
     QFile::remove(path + QStringLiteral(".bak"));
     EXPECT_FALSE(doc::loadPart(path).ok);
+}
+
+namespace {
+
+// A 40 x 30 x 10 block (z 0..10) and a sketch on its top face holding a 10 x 10 square at
+// (x0, y0); the square's extrude is returned in `boss` (Blind 5, merged).
+struct BlockWithSquare {
+    doc::PartModel m;
+    QUuid block, square, boss;
+
+    BlockWithSquare(double x0, double y0) {
+        doc::SketchFeature& base = addSketch(m, kFront, QStringLiteral("Sketch1"));
+        sketch::addRectangle(base.sketch, P2{0, 0}, P2{40, 30});
+        block = addExtrude(m, base.id, 10.0);
+        doc::rebuild(m);
+        doc::SketchFeature& top = sketchOnFace(m, block, "EndCap", QStringLiteral("Sketch2"));
+        sketch::addRectangle(top.sketch, P2{x0, y0}, P2{x0 + 10, y0 + 10});
+        square = top.id;
+        boss = addExtrude(m, square, 5.0);
+    }
+    doc::Feature& extrude() { return *m.feature(boss); }
+    QUuid addPoint(double x, double y, double z) {
+        doc::Feature f;
+        f.type = doc::FeatureType::Point;
+        f.name = QStringLiteral("Point%1").arg(++m.pointCount);
+        f.point.x = x;
+        f.point.y = y;
+        f.point.z = z;
+        m.features.insert(m.features.begin() + 1, f); // before the sketches, so everything can use it
+        return f.id;
+    }
+};
+
+} // namespace
+
+TEST(Features, ExtrudeUpToAPoint) {
+    BlockWithSquare b(5, 5);
+    const QUuid point = b.addPoint(0, 0, 25);
+    b.extrude().extrude.end = doc::EndCondition::UpToVertex;
+    b.extrude().extrude.upToPoint.feature = point;
+    doc::rebuild(b.m);
+    ASSERT_EQ(b.extrude().state, doc::FeatureState::Ok) << b.extrude().message.toStdString();
+    EXPECT_NEAR(volumeOf(b.m), 12000.0 + 100.0 * 15.0, 1e-6);
+
+    b.m.feature(point)->point.z = 35.0;
+    doc::rebuild(b.m);
+    EXPECT_NEAR(volumeOf(b.m), 12000.0 + 100.0 * 25.0, 1e-6);
+
+    // A point below the sketch: refused, unless reversed (then it cuts nothing new: a boss into
+    // the block it stands on adds nothing).
+    b.m.feature(point)->point.z = 4.0;
+    doc::rebuild(b.m);
+    EXPECT_EQ(b.extrude().state, doc::FeatureState::Error);
+    b.extrude().extrude.reverse = true;
+    doc::rebuild(b.m);
+    EXPECT_EQ(b.extrude().state, doc::FeatureState::Ok) << b.extrude().message.toStdString();
+    EXPECT_NEAR(volumeOf(b.m), 12000.0, 1e-6);
+}
+
+TEST(Features, ExtrudeUpToASurface) {
+    BlockWithSquare b(20, 5);
+    // A plane rising with y: z = 30 + y, through three points.
+    const QUuid p1 = b.addPoint(0, 0, 30), p2 = b.addPoint(40, 0, 30), p3 = b.addPoint(0, 30, 60);
+    doc::Feature plane;
+    plane.type = doc::FeatureType::Plane;
+    plane.name = QStringLiteral("Plane1");
+    plane.plane.kind = doc::PlaneKind::ThreePoints;
+    plane.plane.point1.feature = p1;
+    plane.plane.point2.feature = p2;
+    plane.plane.point3.feature = p3;
+    b.m.features.insert(b.m.features.begin() + 4, plane);
+    b.extrude().extrude.end = doc::EndCondition::UpToSurface;
+    b.extrude().extrude.upToPlane.feature = plane.id;
+    doc::rebuild(b.m);
+    ASSERT_EQ(b.extrude().state, doc::FeatureState::Ok) << b.extrude().message.toStdString();
+    // Over x 20..30, y 5..15 the boss rises from z = 10 to z = 30 + y.
+    EXPECT_NEAR(volumeOf(b.m), 12000.0 + 10.0 * (20.0 * 10.0 + (15.0 * 15.0 - 5.0 * 5.0) / 2.0), 1e-6);
+    ASSERT_EQ(b.m.bodies.size(), 1u);
+    EXPECT_EQ(b.m.bodies.front().named.find(doc::namingKey(b.boss) + "/EndCap").size(), 1u);
+    EXPECT_TRUE(kernel::computeStats(b.m.bodies.front().shape).valid);
+
+    // A parallel plane is a plain depth; one the extrude runs along never stops it.
+    b.m.feature(plane.id)->plane = doc::PlaneParams{};
+    b.m.feature(plane.id)->plane.distance = 22.0; // the Front plane moved up
+    doc::rebuild(b.m);
+    ASSERT_EQ(b.extrude().state, doc::FeatureState::Ok) << b.extrude().message.toStdString();
+    EXPECT_NEAR(volumeOf(b.m), 12000.0 + 100.0 * 12.0, 1e-6);
+    b.m.feature(plane.id)->plane.base.standard = 1; // the Top plane: y = 22, along the extrude
+    doc::rebuild(b.m);
+    EXPECT_EQ(b.extrude().state, doc::FeatureState::Error);
+
+    // Up to a face of the model: the block's bottom, reversed, cuts the square right through.
+    b.extrude().extrude.cut = true;
+    b.extrude().extrude.reverse = true;
+    const kernel::NamedShape& block = b.m.feature(b.block)->after->bodies.front().shape;
+    b.extrude().extrude.upToFace =
+        kernel::referenceTo(block, block.find(doc::namingKey(b.block) + "/StartCap").front());
+    doc::rebuild(b.m);
+    ASSERT_EQ(b.extrude().state, doc::FeatureState::Ok) << b.extrude().message.toStdString();
+    EXPECT_NEAR(volumeOf(b.m), 12000.0 - 100.0 * 10.0, 1e-6);
+}
+
+TEST(Features, TrimByACurvedFace) {
+    // A 10 x 10 square on the Front plane extruded up to a cylinder of radius 20 lying along X at
+    // z = 50: it stops on the near side of the cylinder.
+    sketch::Sketch s;
+    sketch::addRectangle(s, P2{-5, -5}, P2{5, 5});
+    const sketch::Contours contours = sketch::findRegions(s);
+    const kernel::Profile profile = kernel::buildProfile(s, kFront, contours, kernel::defaultRegions(contours));
+    std::string error;
+    const kernel::NamedShape prism = kernel::extrude(profile, gp::DZ(), 200.0, "E", "S", &error);
+    ASSERT_FALSE(prism.isNull()) << error;
+    const TopoDS_Shape cylinder =
+        BRepPrimAPI_MakeCylinder(gp_Ax2(gp_Pnt(-30, 0, 50), gp::DX()), 20.0, 60.0).Shape();
+    TopoDS_Face round;
+    for (TopExp_Explorer it(cylinder, TopAbs_FACE); it.More(); it.Next()) {
+        if (BRepAdaptor_Surface(TopoDS::Face(it.Current())).GetType() == GeomAbs_Cylinder) {
+            round = TopoDS::Face(it.Current());
+        }
+    }
+    const kernel::NamedShape trimmed = kernel::trimByFace(prism, round, "E", &error);
+    ASSERT_FALSE(trimmed.isNull()) << error;
+    // The volume under z = 50 - sqrt(400 - y^2) over the square.
+    const double underArc = 5.0 * std::sqrt(375.0) + 400.0 * std::asin(0.25);
+    GProp_GProps props;
+    BRepGProp::VolumeProperties(trimmed.shape, props);
+    EXPECT_NEAR(props.Mass(), 10.0 * (500.0 - underArc), 1e-6);
+    EXPECT_GE(trimmed.find("E/EndCap").size(), 1u);
+    EXPECT_EQ(trimmed.find("E/StartCap").size(), 1u);
+
+    // A small ball cannot stop the whole square.
+    const TopoDS_Shape ball = BRepPrimAPI_MakeSphere(gp_Pnt(0, 0, 50), 2.0).Shape();
+    TopExp_Explorer face(ball, TopAbs_FACE);
+    EXPECT_TRUE(kernel::trimByFace(prism, TopoDS::Face(face.Current()), "E", &error).isNull());
+    EXPECT_NE(error.find("right across"), std::string::npos) << error;
+}
+
+TEST(Features, ExtrudeWithADraft) {
+    doc::PartModel m;
+    doc::SketchFeature& base = addSketch(m, kFront, QStringLiteral("Sketch1"));
+    sketch::addRectangle(base.sketch, P2{0, 0}, P2{40, 30});
+    base.sketch.addCircle(20, 15, 5);
+    const QUuid boss = addExtrude(m, base.id, 10.0);
+    m.feature(boss)->extrude.draft = 5.0;
+    doc::rebuild(m);
+    ASSERT_EQ(m.feature(boss)->state, doc::FeatureState::Ok) << m.feature(boss)->message.toStdString();
+    // The outside narrows and the hole widens going up, both by tan 5 degrees a side.
+    const double t = std::tan(5.0 * kPi / 180.0), h = 10.0;
+    const double a2 = 40.0 - 2 * h * t, b2 = 30.0 - 2 * h * t, r2 = 5.0 + h * t;
+    const double outside = h / 6.0 * (40.0 * 30.0 + 4.0 * (40.0 + a2) / 2.0 * (30.0 + b2) / 2.0 + a2 * b2);
+    const double hole = kPi * h / 3.0 * (25.0 + 5.0 * r2 + r2 * r2);
+    EXPECT_NEAR(volumeOf(m), outside - hole, 1e-6);
+    ASSERT_EQ(m.bodies.size(), 1u);
+    EXPECT_EQ(m.bodies.front().named.find(doc::namingKey(boss) + "/EndCap").size(), 1u);
+    int sides = 0;
+    for (const auto& [face, name] : m.bodies.front().named.faces) {
+        sides += name.find("/Side(") != std::string::npos ? 1 : 0;
+    }
+    EXPECT_EQ(sides, 5);
+
+    // Driven by an equation, outwards; and too steep.
+    m.equations.push_back({QStringLiteral("Extrude1.Draft"), QStringLiteral("-3deg")});
+    doc::rebuild(m);
+    EXPECT_EQ(m.feature(boss)->state, doc::FeatureState::Ok) << m.feature(boss)->message.toStdString();
+    EXPECT_GT(volumeOf(m), 40.0 * 30.0 * 10.0 - kPi * 25.0 * 10.0);
+    m.equations.front().expression = QStringLiteral("89.5deg");
+    doc::rebuild(m);
+    EXPECT_EQ(m.feature(boss)->state, doc::FeatureState::Error);
+}
+
+TEST(PartFile, ExtrudeEndConditionsAndDraftRoundTrip) {
+    BlockWithSquare b(5, 5);
+    const QUuid point = b.addPoint(1, 2, 30);
+    doc::ExtrudeParams& p = b.extrude().extrude;
+    p.end = doc::EndCondition::UpToVertex;
+    p.upToPoint.feature = point;
+    p.draft = 2.5;
+    doc::rebuild(b.m);
+    ASSERT_EQ(b.extrude().state, doc::FeatureState::Ok) << b.extrude().message.toStdString();
+    doc::Feature surface = b.extrude();
+    surface.id = QUuid::createUuid();
+    surface.extrude.end = doc::EndCondition::UpToSurface;
+    surface.extrude.upToPlane.feature = point; // any id: only saved here
+    surface.extrude.upToFace = kernel::FaceRef{"a/EndCap", {}};
+    surface.extrude.upToPoint = {}; // only the references the end condition uses are saved
+    b.m.features.push_back(surface);
+
+    QTemporaryDir dir;
+    const QString path = QDir(dir.path()).filePath(QStringLiteral("ends.blpart"));
+    QString error;
+    ASSERT_TRUE(doc::savePart(b.m, path, &error)) << error.toStdString();
+    doc::LoadedPart loaded = doc::loadPart(path);
+    ASSERT_TRUE(loaded.ok) << loaded.error.toStdString();
+    EXPECT_TRUE(loaded.model.feature(b.boss)->extrude == b.extrude().extrude);
+    EXPECT_TRUE(loaded.model.feature(surface.id)->extrude == surface.extrude);
 }
