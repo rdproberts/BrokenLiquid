@@ -111,7 +111,8 @@ std::vector<QUuid> PatternCommand::eligibleFeatures() const {
         const doc::Feature& f = m.features[static_cast<size_t>(i)];
         const bool built = f.state == doc::FeatureState::Ok || f.state == doc::FeatureState::Warning;
         if (built && (f.type == doc::FeatureType::Extrude || f.type == doc::FeatureType::Revolve ||
-                      f.type == doc::FeatureType::Hole)) {
+                      f.type == doc::FeatureType::Hole || f.type == doc::FeatureType::Sweep ||
+                      f.type == doc::FeatureType::Loft)) {
             out.push_back(f.id);
         }
     }
@@ -194,7 +195,7 @@ void PatternCommand::buildPanel() {
             m_itemChecks.emplace_back(id, check);
         }
         if (eligible.empty()) {
-            items->addText(tr("No extrude, revolve or hole to copy yet: pattern bodies instead."));
+            items->addText(tr("No extrude, revolve, hole, sweep or loft to copy yet: pattern bodies instead."));
         }
     }
 
@@ -536,21 +537,10 @@ void PatternCommand::preview() {
     } else {
         for (const QUuid& seedId : p.features) {
             const doc::Feature* seed = m.feature(seedId);
-            const doc::SketchFeature* sk = seed ? m.sketch(seed->sketchUsed()) : nullptr;
-            if (!sk) {
-                continue;
-            }
-            if (seed->type == doc::FeatureType::Hole) {
-                for (kernel::NamedShape& hole : doc::holeTools(*sk, seed->hole, *m_before, doc::namingKey(seed->id))) {
-                    originals.push_back(std::move(hole));
-                }
-                continue;
-            }
-            const kernel::NamedShape tool =
-                seed->type == doc::FeatureType::Extrude
-                    ? doc::extrudeTool(*sk, seed->extrude, *m_before, doc::namingKey(seed->id))
-                    : doc::revolveTool(*sk, seed->revolve, doc::namingKey(seed->id));
-            if (!tool.isNull()) {
+            bool cut = false, merge = true;
+            if (const kernel::NamedShape tool = seed ? doc::featureTool(m, *seed, *m_before, &cut, &merge)
+                                                     : kernel::NamedShape{};
+                !tool.isNull()) {
                 originals.push_back(tool);
             }
         }

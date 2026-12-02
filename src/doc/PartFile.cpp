@@ -223,7 +223,8 @@ bool savePart(const PartModel& m, const QString& path, QString* error) {
                          {"shell", m.shellCount},     {"draft", m.draftCount},
                          {"plane", m.planeCount},     {"mirror", m.mirrorCount},
                          {"linearPattern", m.linearPatternCount}, {"circularPattern", m.circularPatternCount},
-                         {"hole", m.holeCount}};
+                         {"hole", m.holeCount}, {"sweep", m.sweepCount}, {"sweepCut", m.sweepCutCount},
+                         {"loft", m.loftCount}, {"loftCut", m.loftCutCount}};
     model["rollback"] = m.rollback;
 
     std::vector<std::pair<QString, QByteArray>> shapes;
@@ -309,6 +310,24 @@ bool savePart(const PartModel& m, const QString& path, QString* error) {
                 faces.push_back(faceRefJson(r));
             }
             j["faces"] = faces;
+            break;
+        }
+        case FeatureType::Sweep: {
+            const SweepParams& p = f.sweep;
+            j["type"] = "sweep";
+            j["profile"] = idOf(p.profile);
+            j["path"] = idOf(p.path);
+            j["cut"] = p.cut;
+            j["merge"] = p.merge;
+            break;
+        }
+        case FeatureType::Loft: {
+            const LoftParams& p = f.loft;
+            j["type"] = "loft";
+            j["profiles"] = idsJson(p.profiles);
+            j["ruled"] = p.ruled;
+            j["cut"] = p.cut;
+            j["merge"] = p.merge;
             break;
         }
         case FeatureType::Hole: {
@@ -491,6 +510,10 @@ LoadedPart loadPart(const QString& path) {
         m.planeCount = c.value("plane", 0);
         m.mirrorCount = c.value("mirror", 0);
         m.holeCount = c.value("hole", 0);
+        m.sweepCount = c.value("sweep", 0);
+        m.sweepCutCount = c.value("sweepCut", 0);
+        m.loftCount = c.value("loft", 0);
+        m.loftCutCount = c.value("loftCut", 0);
         m.linearPatternCount = c.value("linearPattern", 0);
         m.circularPatternCount = c.value("circularPattern", 0);
         m.rollback = model.value("rollback", -1);
@@ -556,6 +579,18 @@ LoadedPart loadPart(const QString& path) {
                         p.faces.push_back(faceRefFrom(r));
                     }
                 }
+            } else if (type == "sweep") {
+                f.type = FeatureType::Sweep;
+                f.sweep.profile = uuid(j, "profile");
+                f.sweep.path = uuid(j, "path");
+                f.sweep.cut = j.value("cut", false);
+                f.sweep.merge = j.value("merge", true);
+            } else if (type == "loft") {
+                f.type = FeatureType::Loft;
+                f.loft.profiles = idsFrom(j, "profiles");
+                f.loft.ruled = j.value("ruled", false);
+                f.loft.cut = j.value("cut", false);
+                f.loft.merge = j.value("merge", true);
             } else if (type == "hole") {
                 f.type = FeatureType::Hole;
                 HoleParams& p = f.hole;

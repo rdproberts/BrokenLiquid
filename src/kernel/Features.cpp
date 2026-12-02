@@ -19,6 +19,9 @@
 #include <BRepAdaptor_Surface.hxx>
 #include <BRepOffsetAPI_DraftAngle.hxx>
 #include <BRepOffsetAPI_MakeThickSolid.hxx>
+#include <BRepOffsetAPI_MakePipe.hxx>
+#include <BRepOffsetAPI_ThruSections.hxx>
+#include <NCollection_IndexedDataMap.hxx>
 #include <BRepPrimAPI_MakePrism.hxx>
 #include <BRepPrimAPI_MakeRevol.hxx>
 #include <Standard_Failure.hxx>
@@ -623,6 +626,205 @@ NamedShape draft(const NamedShape& body, const std::vector<TopoDS_Face>& faces, 
         return r;
     } catch (const Standard_Failure& e) {
         fail(error, std::string("the draft failed: ") + e.what());
+        return {};
+    }
+}
+
+TopoDS_Wire pathWire(const sketch::Sketch& s, const gp_Ax3& plane, std::string* error) {
+    const PlaneMap map(plane);
+    NCollection_List<TopoDS_Shape> edges;
+    int count = 0;
+    try {
+        for (const Curve& c : s.curves()) {
+            if (c.construction) {
+                continue;
+            }
+            TopoDS_Edge edge;
+            if (c.type == CurveType::Line) {
+                const sketch::Point* a = s.point(c.p1);
+                const sketch::Point* b = s.point(c.p2);
+                if (!a || !b || std::hypot(b->x - a->x, b->y - a->y) < 1e-9) {
+                    continue;
+                }
+                edge = BRepBuilderAPI_MakeEdge(map.at(P2{a->x, a->y}), map.at(P2{b->x, b->y})).Edge();
+            } else {
+                const gp_Pnt center = map.at(sketch::centerOf(s, c));
+                const double r = sketch::radiusOf(s, c);
+                if (r < 1e-9) {
+                    continue;
+                }
+                const Handle(Geom_Circle) circle = new Geom_Circle(gp_Ax2(center, map.normal(), map.xDir()), r);
+                if (c.type == CurveType::Circle) {
+                    edge = BRepBuilderAPI_MakeEdge(circle).Edge();
+                } else {
+                    const sketch::Point* a = s.point(c.p1);
+                    const sketch::Point* b = s.point(c.p2);
+                    if (!a || !b) {
+                        continue;
+                    }
+                    const gp_Circ g = circle->Circ();
+                    const double u1 = ElCLib::Parameter(g, map.at(P2{a->x, a->y}));
+                    double u2 = ElCLib::Parameter(g, map.at(P2{b->x, b->y}));
+                    while (u2 <= u1 + 1e-12) {
+                        u2 += kTwoPi;
+                    }
+                    edge = BRepBuilderAPI_MakeEdge(circle, u1, u2).Edge();
+                }
+            }
+            edges.Append(edge);
+            ++count;
+        }
+        if (count == 0) {
+            fail(error, "the path sketch has no lines or arcs");
+            return {};
+        }
+        BRepBuilderAPI_MakeWire wire;
+        wire.Add(edges);
+        if (!wire.IsDone()) {
+            fail(error, "the path's lines and arcs do not join into one chain");
+            return {};
+        }
+        int inWire = 0;
+        for (TopExp_Explorer it(wire.Wire(), TopAbs_EDGE); it.More(); it.Next()) {
+            ++inWire;
+        }
+        if (inWire != count) {
+            fail(error, "the path's lines and arcs do not join into one chain (there is a gap)");
+            return {};
+        }
+        // A chain: no point where three or more of them meet.
+        NCollection_IndexedDataMap<TopoDS_Shape, NCollection_List<TopoDS_Shape>, TopTools_ShapeMapHasher> ends;
+        TopExp::MapShapesAndAncestors(wire.Wire(), TopAbs_VERTEX, TopAbs_EDGE, ends);
+        for (int i = 1; i <= ends.Extent(); ++i) {
+            if (ends(i).Extent() > 2) {
+                fail(error, "the path branches: three or more lines and arcs meet at a point");
+                return {};
+            }
+        }
+        return wire.Wire();
+    } catch (const Standard_Failure& e) {
+        fail(error, std::string("the path could not be made: ") + e.what());
+        return {};
+    }
+}
+
+namespace {
+
+// Names a swept or lofted solid's faces from the operation's history: sides after the profile
+// edges they come from, the two ends as caps; anything left "<feature>/Face<n>".
+template <class Op>
+NamedShape nameSwept(Op& op, const std::vector<std::pair<TopoDS_Edge, sketch::Id>>& edges, const std::string& feature,
+                     const std::string& sketchKey) {
+    NamedShape part;
+    part.shape = op.Shape();
+    NCollection_IndexedMap<TopoDS_Shape, TopTools_ShapeMapHasher> inResult;
+    TopExp::MapShapes(part.shape, TopAbs_FACE, inResult);
+    const auto name = [&](const TopoDS_Shape& made, const std::string& text) {
+        if (const int k = made.IsNull() ? 0 : inResult.FindIndex(made); k > 0 && part.namesOf(inResult(k)).empty()) {
+            part.add(TopoDS::Face(inResult(k)), text);
+        }
+    };
+    for (const auto& [edge, curve] : edges) {
+        for (const TopoDS_Shape& made : op.Generated(edge)) {
+            name(made, feature + "/Side(" + sketchKey + ":" + std::to_string(curve) + ")");
+        }
+    }
+    name(op.FirstShape(), feature + "/StartCap");
+    name(op.LastShape(), feature + "/EndCap");
+    int unnamed = 0;
+    for (int k = 1; k <= inResult.Extent(); ++k) {
+        if (part.namesOf(inResult(k)).empty()) {
+            part.add(TopoDS::Face(inResult(k)), feature + "/Face" + std::to_string(++unnamed));
+        }
+    }
+    orientAsInShape(part);
+    return part;
+}
+
+} // namespace
+
+NamedShape sweep(const Profile& profile, const TopoDS_Wire& path, const std::string& feature,
+                 const std::string& sketchKey, std::string* error) {
+    if (profile.empty()) {
+        fail(error, "nothing to sweep");
+        return {};
+    }
+    if (path.IsNull()) {
+        fail(error, "there is no path");
+        return {};
+    }
+    NamedShape result;
+    for (const TopoDS_Face& face : profile.faces) {
+        try {
+            BRepOffsetAPI_MakePipe pipe(path, face);
+            pipe.Build();
+            if (!pipe.IsDone()) {
+                fail(error, "the sweep failed");
+                return {};
+            }
+            NamedShape part = nameSwept(pipe, profile.edges, feature, sketchKey);
+            if (!hasSolid(part.shape) || !BRepCheck_Analyzer(part.shape).IsValid()) {
+                fail(error, "the swept body is not valid (does the path turn tighter than the profile is wide?)");
+                return {};
+            }
+            if (result.isNull()) {
+                result = std::move(part);
+                continue;
+            }
+            result = fuse(result, part, error);
+            if (result.isNull()) {
+                return {};
+            }
+        } catch (const Standard_Failure& e) {
+            fail(error, std::string("the sweep failed: ") + e.what());
+            return {};
+        }
+    }
+    return result;
+}
+
+NamedShape loft(const std::vector<LoftSection>& sections, bool ruled, const std::string& feature, std::string* error) {
+    if (sections.size() < 2) {
+        fail(error, "a loft needs at least two profiles");
+        return {};
+    }
+    for (const LoftSection& s : sections) {
+        if (s.profile.faces.size() != 1) {
+            fail(error, "each profile must be one closed contour");
+            return {};
+        }
+        if (s.profile.faces.front().IsNull() || BRepTools::OuterWire(s.profile.faces.front()).IsNull()) {
+            fail(error, "a profile has no outline");
+            return {};
+        }
+        int wires = 0;
+        for (TopExp_Explorer it(s.profile.faces.front(), TopAbs_WIRE); it.More(); it.Next()) {
+            ++wires;
+        }
+        if (wires != 1) {
+            fail(error, "a loft profile cannot have holes in it");
+            return {};
+        }
+    }
+    try {
+        BRepOffsetAPI_ThruSections op(true, ruled, 1e-6);
+        op.CheckCompatibility(true);
+        for (const LoftSection& s : sections) {
+            op.AddWire(BRepTools::OuterWire(s.profile.faces.front()));
+        }
+        op.Build();
+        if (!op.IsDone()) {
+            fail(error, "the loft failed");
+            return {};
+        }
+        NamedShape part = nameSwept(op, sections.front().profile.edges, feature, sections.front().sketchKey);
+        if (!hasSolid(part.shape) || !BRepCheck_Analyzer(part.shape).IsValid()) {
+            fail(error, "the lofted body is not valid (do the profiles cross or twist?)");
+            return {};
+        }
+        return part;
+    } catch (const Standard_Failure& e) {
+        fail(error, std::string("the loft failed: ") + e.what());
         return {};
     }
 }

@@ -51,7 +51,22 @@ struct SketchFeature {
     bool visible = true;
 };
 
-enum class FeatureType { Import, Sketch, Extrude, Revolve, Fillet, Chamfer, Shell, Draft, Plane, Mirror, Pattern, Hole };
+enum class FeatureType {
+    Import,
+    Sketch,
+    Extrude,
+    Revolve,
+    Fillet,
+    Chamfer,
+    Shell,
+    Draft,
+    Plane,
+    Mirror,
+    Pattern,
+    Hole,
+    Sweep,
+    Loft,
+};
 
 enum class FeatureState {
     Ok,
@@ -176,6 +191,28 @@ struct AxisRef {
 
 enum class PatternType { Linear, Circular };
 
+// Sweep and Sweep Cut (PLAN.md 6.7): a sketch's closed contours swept along the lines and arcs of
+// another sketch.
+struct SweepParams {
+    QUuid profile;
+    QUuid path;
+    bool cut = false;
+    bool merge = true; // boss: merge with the bodies it touches (false: always a new body)
+
+    bool operator==(const SweepParams&) const = default;
+};
+
+// Loft and Loft Cut (PLAN.md 6.7): a solid through the closed contour of each of several sketches,
+// in order.
+struct LoftParams {
+    std::vector<QUuid> profiles;
+    bool ruled = false; // flat sides between neighbouring profiles instead of smooth ones
+    bool cut = false;
+    bool merge = true;
+
+    bool operator==(const LoftParams&) const = default;
+};
+
 enum class HoleType { Simple, Counterbore, Countersink };
 
 // Hole (PLAN.md 6.7): drilled holes at the points of a sketch (or, with no points, at the centres
@@ -267,6 +304,8 @@ struct Feature {
     MirrorParams mirror;
     PatternParams pattern;
     HoleParams hole;
+    SweepParams sweep;
+    LoftParams loft;
 
     // Results of the last rebuild (not compared when deciding whether anything changed).
     FeatureState state = FeatureState::Ok;
@@ -277,14 +316,16 @@ struct Feature {
         return id == o.id && type == o.type && name == o.name && suppressed == o.suppressed && body == o.body &&
                import == o.import && extrude == o.extrude && revolve == o.revolve && fillet == o.fillet &&
                chamfer == o.chamfer && shell == o.shell && draft == o.draft && plane == o.plane &&
-               mirror == o.mirror && pattern == o.pattern && hole == o.hole;
+               mirror == o.mirror && pattern == o.pattern && hole == o.hole && sweep == o.sweep && loft == o.loft;
     }
-    // The sketch a sketch-based feature (extrude, revolve, hole) uses; null for others.
-    QUuid sketchUsed() const {
+    // The sketches a sketch-based feature (extrude, revolve, hole, sweep, loft) uses; none for others.
+    std::vector<QUuid> sketchesUsed() const {
         switch (type) {
-        case FeatureType::Extrude: return extrude.sketch;
-        case FeatureType::Revolve: return revolve.sketch;
-        case FeatureType::Hole: return hole.sketch;
+        case FeatureType::Extrude: return {extrude.sketch};
+        case FeatureType::Revolve: return {revolve.sketch};
+        case FeatureType::Hole: return {hole.sketch};
+        case FeatureType::Sweep: return {sweep.profile, sweep.path};
+        case FeatureType::Loft: return loft.profiles;
         default: return {};
         }
     }
@@ -313,6 +354,10 @@ struct PartModel {
     int linearPatternCount = 0;   // "LinearPattern1", ...
     int circularPatternCount = 0; // "CircularPattern1", ...
     int holeCount = 0;            // "Hole1", ...
+    int sweepCount = 0;           // "Sweep1", ...
+    int sweepCutCount = 0;        // "SweepCut1", ...
+    int loftCount = 0;            // "Loft1", ...
+    int loftCutCount = 0;         // "LoftCut1", ...
 
     Body* body(const QUuid& id) {
         for (Body& b : bodies) {
@@ -354,8 +399,13 @@ struct PartModel {
     // The feature that uses a sketch (it shows the sketch as its child in the tree), if any.
     const Feature* consumerOf(const QUuid& sketch) const {
         for (const Feature& f : features) {
-            if (!sketch.isNull() && f.sketchUsed() == sketch) {
-                return &f;
+            if (sketch.isNull()) {
+                continue;
+            }
+            for (const QUuid& used : f.sketchesUsed()) {
+                if (used == sketch) {
+                    return &f;
+                }
             }
         }
         return nullptr;

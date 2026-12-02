@@ -34,6 +34,8 @@ QString iconFor(const doc::Feature& f) {
     case doc::FeatureType::Plane: return QStringLiteral("plane");
     case doc::FeatureType::Mirror: return QStringLiteral("mirror");
     case doc::FeatureType::Hole: return QStringLiteral("hole");
+    case doc::FeatureType::Sweep: return f.sweep.cut ? QStringLiteral("sweep-cut") : QStringLiteral("sweep");
+    case doc::FeatureType::Loft: return f.loft.cut ? QStringLiteral("loft-cut") : QStringLiteral("loft");
     case doc::FeatureType::Pattern:
         return f.pattern.type == doc::PatternType::Circular ? QStringLiteral("circular-pattern")
                                                              : QStringLiteral("linear-pattern");
@@ -274,8 +276,8 @@ void FeatureTreePanel::rebuild() {
                 m_root->insertChild(m_root->indexOfChild(m_rollback), item);
             }
             m_historyItems << item;
-            if (!f.sketchUsed().isNull()) {
-                if (const doc::Feature* sketch = model.feature(f.sketchUsed())) {
+            for (const QUuid& used : f.sketchesUsed()) {
+                if (const doc::Feature* sketch = model.feature(used)) {
                     historyItem(*sketch, item);
                 }
             }

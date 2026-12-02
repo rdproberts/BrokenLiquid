@@ -124,6 +124,7 @@ private:
     void startMirror();
     void startPattern(doc::PatternType type);
     void startHole();
+    void startSweepLoft(doc::FeatureType type, bool cut);
     // Whether a feature that works on bodies (fillet, shell, ...) can start: a part with a body is
     // open. Leaves an open sketch first; says why not in the status bar.
     bool readyForBodyFeature();
@@ -156,6 +157,8 @@ private:
     void runPatternDemo(bool circular, bool stopInPanel); // after the part demo: pattern the hole / the bracket
     void runHoleDemo(bool stopInPanel);       // after the part demo: counterbored holes in the foot
     void runRevolveDemo(bool stopInPanel);    // a stepped shaft revolved from a half profile
+    void runSweepDemo(bool stopInPanel);      // a bent rod: a circle swept along a line, arc, line
+    void runLoftDemo(bool stopInPanel);       // a square lofted into a circle on a plane above it
     void updateSketchActions();
 
     // Edits through the active document (undoable)

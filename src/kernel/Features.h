@@ -9,6 +9,7 @@
 
 #include <TopoDS_Edge.hxx>
 #include <TopoDS_Face.hxx>
+#include <TopoDS_Wire.hxx>
 #include <gp_Ax3.hxx>
 #include <gp_Ax1.hxx>
 #include <gp_Ax2.hxx>
@@ -84,6 +85,27 @@ NamedShape shell(const NamedShape& body, const std::vector<TopoDS_Face>& openFac
 // faces keep their names.
 NamedShape draft(const NamedShape& body, const std::vector<TopoDS_Face>& faces, const gp_Pln& neutral,
                  const gp_Dir& pull, double angleDegrees, const std::string& feature, std::string* error = nullptr);
+
+// The path of a sweep: the sketch's non-construction lines, arcs and circles on `plane`, joined
+// end to end into one wire. Null, with `error`, if they do not make a single chain.
+TopoDS_Wire pathWire(const sketch::Sketch& sketch, const gp_Ax3& plane, std::string* error = nullptr);
+
+// The solid the profile sweeps along `path` (each face keeping its angle to the path). Faces are
+// named "<feature>/Side(<sketchKey>:<curve id>)", "<feature>/StartCap" (on the profile) and
+// "<feature>/EndCap".
+NamedShape sweep(const Profile& profile, const TopoDS_Wire& path, const std::string& feature,
+                 const std::string& sketchKey, std::string* error = nullptr);
+
+// One cross-section of a loft: a sketch's profile (one face, one outer loop) and the sketch's key.
+struct LoftSection {
+    Profile profile;
+    std::string sketchKey;
+};
+// The solid through the sections in order, with smooth sides (or flat ones between neighbouring
+// sections when `ruled`). Faces are named "<feature>/Side(<first sketchKey>:<curve id>)" after
+// the first section's edges, "<feature>/StartCap" and "<feature>/EndCap".
+NamedShape loft(const std::vector<LoftSection>& sections, bool ruled, const std::string& feature,
+                std::string* error = nullptr);
 
 // A drilled hole's shape: a bore, optionally widened at the top by a counterbore (a flat-bottomed
 // step) or a countersink (a cone), ending in a drill point or flat.

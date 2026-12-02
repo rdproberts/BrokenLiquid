@@ -20,7 +20,8 @@ add_executable(bl_tests
     test_plane.cpp
     test_mirror.cpp
     test_pattern.cpp
-    test_hole.cpp)
+    test_hole.cpp
+    test_sweep_loft.cpp)
 target_link_libraries(bl_tests PRIVATE bl::kernel bl::doc bl::sketch GTest::gtest GTest::gtest_main)
 set_target_properties(bl_tests PROPERTIES AUTOMOC OFF)
 

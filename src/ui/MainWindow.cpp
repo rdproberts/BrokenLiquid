@@ -25,6 +25,7 @@
 #include "ui/MirrorCommand.h"
 #include "ui/PatternCommand.h"
 #include "ui/HoleCommand.h"
+#include "ui/SweepLoftCommand.h"
 #include "ui/OptionsDialog.h"
 #include "ui/PlaneCommand.h"
 #include "ui/PropertyPanel.h"
@@ -113,7 +114,8 @@ const char* const kDocumentCommands[] = {
     "view.style.hlv", "view.style.wireframe", "evaluate.measure", "evaluate.massProps", "evaluate.check",
     "window.next", "sketch.sketch", "file.save", "file.saveAs", "file.export", "features.extrude", "features.extrudeCut", "edit.rebuild",
     "features.revolve", "features.revolveCut", "features.fillet", "features.chamfer", "features.shell", "features.draft", "features.plane",
-    "features.mirror", "features.linearPattern", "features.circularPattern", "features.hole"};
+    "features.mirror", "features.linearPattern", "features.circularPattern", "features.hole", "features.sweep",
+    "features.sweepCut", "features.loft", "features.loftCut"};
 
 // Sketch tools: command id -> tool (enabled while a sketch is open).
 struct SketchToolDef {
@@ -499,10 +501,6 @@ void MainWindow::registerCommands() {
         QString label;
         const char* icon;
     } features[] = {
-        {"features.sweep", tr("Sweep"), "sweep"},
-        {"features.loft", tr("Loft"), "loft"},
-        {"features.sweepCut", tr("Sweep Cut"), "sweep-cut"},
-        {"features.loftCut", tr("Loft Cut"), "loft-cut"},
         {"features.axis", tr("Axis"), "axis"},
         {"features.point", tr("Point"), "point"},
         {"features.csys", tr("Coordinate System"), "csys"},
@@ -538,6 +536,18 @@ void MainWindow::registerCommands() {
             [this] { startPattern(doc::PatternType::Linear); });
     command("features.circularPattern", tr("Circular Pattern"), "circular-pattern", QKeySequence(),
             tr("Copy features or bodies round an axis"), [this] { startPattern(doc::PatternType::Circular); });
+    command("features.sweep", tr("Sweep"), "sweep", QKeySequence(),
+            tr("Sweep a sketch's closed contours along the lines and arcs of another sketch"),
+            [this] { startSweepLoft(doc::FeatureType::Sweep, false); });
+    command("features.sweepCut", tr("Sweep Cut"), "sweep-cut", QKeySequence(),
+            tr("Cut away what a sketch's closed contours sweep along another sketch"),
+            [this] { startSweepLoft(doc::FeatureType::Sweep, true); });
+    command("features.loft", tr("Loft"), "loft", QKeySequence(),
+            tr("Make a solid through the closed contours of several sketches"),
+            [this] { startSweepLoft(doc::FeatureType::Loft, false); });
+    command("features.loftCut", tr("Loft Cut"), "loft-cut", QKeySequence(),
+            tr("Cut away the solid through the closed contours of several sketches"),
+            [this] { startSweepLoft(doc::FeatureType::Loft, true); });
     command("features.hole", tr("Hole"), "hole", QKeySequence(),
             tr("Drill plain, counterbored or countersunk holes at a sketch's points (sketch the points on a face first)"),
             [this] { startHole(); });
@@ -1481,6 +1491,13 @@ void MainWindow::startMirror() {
     }
 }
 
+void MainWindow::startSweepLoft(doc::FeatureType type, bool cut) {
+    const QUuid sketch = sketchForFeature();
+    if (!sketch.isNull()) {
+        startCommand(std::make_unique<SweepLoftCommand>(*this, type, cut, sketch));
+    }
+}
+
 void MainWindow::startHole() {
     const QUuid sketch = sketchForFeature();
     if (!sketch.isNull()) {
@@ -1560,6 +1577,9 @@ void MainWindow::editFeature(const QUuid& id) {
         startCommand(std::make_unique<PatternCommand>(*this, f->pattern.type, id));
     } else if (f->type == doc::FeatureType::Hole) {
         startCommand(std::make_unique<HoleCommand>(*this, f->hole.sketch, id));
+    } else if (f->type == doc::FeatureType::Sweep || f->type == doc::FeatureType::Loft) {
+        const bool cut = f->type == doc::FeatureType::Sweep ? f->sweep.cut : f->loft.cut;
+        startCommand(std::make_unique<SweepLoftCommand>(*this, f->type, cut, QUuid(), id));
     } else if (f->type == doc::FeatureType::Sketch) {
         editSketch(id);
     }
@@ -1610,9 +1630,9 @@ void MainWindow::deleteFeature(const QUuid& id) {
         if (!x) {
             return false;
         }
-        if (!x->sketchUsed().isNull()) {
-            if (doc::SketchFeature* s = m.sketch(x->sketchUsed())) {
-                s->visible = true; // its sketch stays, shown again
+        for (const QUuid& used : x->sketchesUsed()) {
+            if (doc::SketchFeature* s = m.sketch(used)) {
+                s->visible = true; // its sketches stay, shown again
             }
         }
         std::erase_if(m.features, [&id](const doc::Feature& g) { return g.id == id; });
@@ -2372,6 +2392,10 @@ void MainWindow::runDemo(const QString& demo) {
         }
     } else if (demo.startsWith(QLatin1String("revolve"))) {
         runRevolveDemo(demo == QLatin1String("revolve-panel"));
+    } else if (demo.startsWith(QLatin1String("sweep"))) {
+        runSweepDemo(demo == QLatin1String("sweep-panel"));
+    } else if (demo.startsWith(QLatin1String("loft"))) {
+        runLoftDemo(demo == QLatin1String("loft-panel"));
     } else if (demo.startsWith(QLatin1String("sketch")) || demo.startsWith(QLatin1String("part"))) {
         // Draws an L bracket profile with the tools as a user would (clicks in sketch coordinates),
         // dimensions part of it and selects the bottom line (relations in the Property Panel).
@@ -2731,6 +2755,139 @@ void MainWindow::runMirrorDemo(bool stopInPanel) {
     spdlog::info("demo part-mirror: {} bodies, volume {:.2f}", d->model().bodies.size(), props.Mass());
     if (m_activeView) {
         m_activeView->viewer()->setStandardView(render::StandardView::Isometric);
+    }
+}
+
+void MainWindow::runSweepDemo(bool stopInPanel) {
+    // A path on the Front plane (up 40, a quarter turn of radius 20, across 40) and a circle of
+    // radius 5 on the Top plane where it starts, swept into a bent rod.
+    doc::Document* d = activeDocument();
+    if (!d) {
+        return;
+    }
+    using Tool = SketchEditor::Tool;
+    startSketchOn(referencePlane(0), referencePlaneName(0));
+    if (SketchEditor* e = sketchEditor()) {
+        e->setTool(Tool::Line);
+        e->clickAt(0, 0);
+        e->clickAt(0, 40);
+        e->setTool(Tool::TangentArc);
+        e->clickAt(0, 40);
+        e->clickAt(20, 60);
+        e->setTool(Tool::Line);
+        e->clickAt(20, 60);
+        e->clickAt(60, 60);
+    }
+    finishCommand(true);
+    startSketchOn(referencePlane(1), referencePlaneName(1));
+    if (SketchEditor* e = sketchEditor()) {
+        e->setTool(Tool::Circle);
+        e->clickAt(0, 0);
+        e->clickAt(5, 0);
+    }
+    finishCommand(true);
+    startSweepLoft(doc::FeatureType::Sweep, false);
+    auto* command = dynamic_cast<SweepLoftCommand*>(m_command.get());
+    if (!command) {
+        spdlog::error("demo sweep: no sweep command");
+        return;
+    }
+    spdlog::info("demo sweep: previewed {}", command->previewed());
+    if (m_activeView) {
+        m_activeView->viewer()->setStandardView(render::StandardView::Isometric);
+        m_activeView->viewer()->fitAll();
+    }
+    if (stopInPanel) {
+        return;
+    }
+    finishCommand(true);
+    if (m_command) {
+        spdlog::error("demo sweep: sweep refused");
+        finishCommand(false, true);
+        return;
+    }
+    for (const doc::Feature& f : d->model().features) {
+        if (f.type == doc::FeatureType::Sweep) {
+            spdlog::info("demo sweep: {} state {} {}", f.name.toStdString(), static_cast<int>(f.state),
+                         f.message.toStdString());
+        }
+    }
+    if (!d->model().bodies.empty()) {
+        GProp_GProps props;
+        BRepGProp::VolumeProperties(d->model().bodies.front().shape, props);
+        spdlog::info("demo sweep: {} bodies, volume {:.2f}", d->model().bodies.size(), props.Mass());
+    }
+    if (m_activeView) {
+        m_activeView->viewer()->fitAll();
+    }
+}
+
+void MainWindow::runLoftDemo(bool stopInPanel) {
+    // A 40 mm square on the Front plane and a circle of radius 12 on a plane 40 mm in front of it,
+    // lofted into one solid.
+    doc::Document* d = activeDocument();
+    if (!d) {
+        return;
+    }
+    using Tool = SketchEditor::Tool;
+    startSketchOn(referencePlane(0), referencePlaneName(0));
+    if (SketchEditor* e = sketchEditor()) {
+        e->setTool(Tool::Rectangle);
+        e->clickAt(-20, -20);
+        e->clickAt(20, 20);
+    }
+    finishCommand(true);
+    startPlane();
+    if (auto* plane = dynamic_cast<PlaneCommand*>(m_command.get())) {
+        plane->setDistance(40.0);
+    }
+    finishCommand(true);
+    if (m_command || d->model().planes.empty()) {
+        spdlog::error("demo loft: plane refused");
+        finishCommand(false, true);
+        return;
+    }
+    const doc::BuiltPlane plane = d->model().planes.back();
+    startSketchOn(plane.axes, d->model().feature(plane.id)->name, std::nullopt, plane.id);
+    if (SketchEditor* e = sketchEditor()) {
+        e->setTool(Tool::Circle);
+        e->clickAt(0, 0);
+        e->clickAt(12, 0);
+    }
+    finishCommand(true);
+    startSweepLoft(doc::FeatureType::Loft, false);
+    auto* command = dynamic_cast<SweepLoftCommand*>(m_command.get());
+    if (!command) {
+        spdlog::error("demo loft: no loft command");
+        return;
+    }
+    spdlog::info("demo loft: previewed {}", command->previewed());
+    if (m_activeView) {
+        m_activeView->viewer()->setStandardView(render::StandardView::Isometric);
+        m_activeView->viewer()->fitAll();
+    }
+    if (stopInPanel) {
+        return;
+    }
+    finishCommand(true);
+    if (m_command) {
+        spdlog::error("demo loft: loft refused");
+        finishCommand(false, true);
+        return;
+    }
+    for (const doc::Feature& f : d->model().features) {
+        if (f.type == doc::FeatureType::Loft) {
+            spdlog::info("demo loft: {} state {} {}", f.name.toStdString(), static_cast<int>(f.state),
+                         f.message.toStdString());
+        }
+    }
+    if (!d->model().bodies.empty()) {
+        GProp_GProps props;
+        BRepGProp::VolumeProperties(d->model().bodies.front().shape, props);
+        spdlog::info("demo loft: {} bodies, volume {:.2f}", d->model().bodies.size(), props.Mass());
+    }
+    if (m_activeView) {
+        m_activeView->viewer()->fitAll();
     }
 }
 
@@ -3155,7 +3312,8 @@ void MainWindow::runSmokeTest(const QString& pngPath, const QString& demo) {
         *finished = true;
         QTimer::singleShot(400, this, [this, pngPath, demo] {
             const bool fresh = demo.startsWith(QLatin1String("sketch")) || demo.startsWith(QLatin1String("part")) ||
-                               demo.startsWith(QLatin1String("revolve")) || demo.startsWith(QLatin1String("recover"));
+                               demo.startsWith(QLatin1String("revolve")) || demo.startsWith(QLatin1String("recover")) ||
+                               demo.startsWith(QLatin1String("sweep")) || demo.startsWith(QLatin1String("loft"));
             if (fresh && !m_activeView) {
                 newPart(); // sketch and part demos start from an empty part
             }

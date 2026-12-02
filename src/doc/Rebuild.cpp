@@ -203,6 +203,70 @@ kernel::NamedShape extrudeTool(const SketchFeature& sk, const ExtrudeParams& p, 
     return tool;
 }
 
+kernel::NamedShape sweepTool(const SketchFeature& profile, const SketchFeature& path, const std::string& featureKey,
+                             QString* error) {
+    auto fail = [error](const QString& text) {
+        if (error) {
+            *error = text;
+        }
+        return kernel::NamedShape{};
+    };
+    const sketch::Contours contours = sketch::findRegions(profile.sketch);
+    const std::vector<int> regions = kernel::defaultRegions(contours);
+    if (regions.empty()) {
+        return fail(tr("%1 has no closed contour to sweep.").arg(profile.name));
+    }
+    std::string message;
+    const kernel::Profile faces = kernel::buildProfile(profile.sketch, profile.plane, contours, regions, &message);
+    if (faces.empty()) {
+        return fail(tr("%1 cannot be swept: %2.").arg(profile.name, QString::fromStdString(message)));
+    }
+    const TopoDS_Wire wire = kernel::pathWire(path.sketch, path.plane, &message);
+    if (wire.IsNull()) {
+        return fail(tr("%1 is no path: %2.").arg(path.name, QString::fromStdString(message)));
+    }
+    kernel::NamedShape tool = kernel::sweep(faces, wire, featureKey, namingKey(profile.id), &message);
+    if (tool.isNull()) {
+        return fail(tr("The sweep failed: %1.").arg(QString::fromStdString(message)));
+    }
+    return tool;
+}
+
+kernel::NamedShape loftTool(const std::vector<const SketchFeature*>& profiles, bool ruled,
+                            const std::string& featureKey, QString* error) {
+    auto fail = [error](const QString& text) {
+        if (error) {
+            *error = text;
+        }
+        return kernel::NamedShape{};
+    };
+    if (profiles.size() < 2) {
+        return fail(tr("A loft needs at least two profile sketches."));
+    }
+    std::vector<kernel::LoftSection> sections;
+    for (const SketchFeature* sk : profiles) {
+        const sketch::Contours contours = sketch::findRegions(sk->sketch);
+        const std::vector<int> regions = kernel::defaultRegions(contours);
+        if (regions.size() != 1) {
+            return fail(regions.empty() ? tr("%1 has no closed contour.").arg(sk->name)
+                                        : tr("%1 has more than one closed contour; a loft profile needs just one.")
+                                              .arg(sk->name));
+        }
+        std::string message;
+        kernel::Profile faces = kernel::buildProfile(sk->sketch, sk->plane, contours, regions, &message);
+        if (faces.empty()) {
+            return fail(tr("%1 cannot be lofted: %2.").arg(sk->name, QString::fromStdString(message)));
+        }
+        sections.push_back({std::move(faces), namingKey(sk->id)});
+    }
+    std::string message;
+    kernel::NamedShape tool = kernel::loft(sections, ruled, featureKey, &message);
+    if (tool.isNull()) {
+        return fail(tr("The loft failed: %1.").arg(QString::fromStdString(message)));
+    }
+    return tool;
+}
+
 std::vector<std::pair<sketch::Id, sketch::P2>> holeCentres(const sketch::Sketch& s) {
     std::vector<std::pair<sketch::Id, sketch::P2>> out;
     for (const sketch::Point& q : s.points()) {
@@ -478,6 +542,49 @@ void buildRevolve(PartModel& m, Feature& f, int index, BuildState& state) {
     }
     QString why;
     const kernel::NamedShape tool = revolveTool(*sk, p, namingKey(f.id), &why);
+    if (tool.isNull()) {
+        setError(f, why);
+        return;
+    }
+    applyTool(f, tool, p.cut, p.merge, state);
+}
+
+void buildSweep(PartModel& m, Feature& f, int index, BuildState& state) {
+    const SweepParams& p = f.sweep;
+    if (p.profile == p.path) {
+        setError(f, tr("The profile and the path must be different sketches."));
+        return;
+    }
+    const SketchFeature* profile = usableSketch(m, f, index, p.profile);
+    const SketchFeature* path = profile ? usableSketch(m, f, index, p.path) : nullptr;
+    if (!path) {
+        return;
+    }
+    QString why;
+    const kernel::NamedShape tool = sweepTool(*profile, *path, namingKey(f.id), &why);
+    if (tool.isNull()) {
+        setError(f, why);
+        return;
+    }
+    applyTool(f, tool, p.cut, p.merge, state);
+}
+
+void buildLoft(PartModel& m, Feature& f, int index, BuildState& state) {
+    const LoftParams& p = f.loft;
+    std::vector<const SketchFeature*> profiles;
+    for (const QUuid& id : p.profiles) {
+        if (std::count(p.profiles.begin(), p.profiles.end(), id) > 1) {
+            setError(f, tr("A sketch is in the loft twice."));
+            return;
+        }
+        const SketchFeature* sk = usableSketch(m, f, index, id);
+        if (!sk) {
+            return;
+        }
+        profiles.push_back(sk);
+    }
+    QString why;
+    const kernel::NamedShape tool = loftTool(profiles, p.ruled, namingKey(f.id), &why);
     if (tool.isNull()) {
         setError(f, why);
         return;
@@ -845,26 +952,8 @@ void buildPattern(PartModel& m, Feature& f, int index, BuildState& state) {
                 setError(f, tr("%1, which this pattern copies, is not built.").arg(seed->name));
                 return;
             }
-            kernel::NamedShape tool;
             bool cut = false, merge = true;
-            const SketchFeature* sk = m.sketch(seed->sketchUsed());
-            if (seed->type == FeatureType::Extrude && sk) {
-                tool = extrudeTool(*sk, seed->extrude, state, namingKey(seed->id), &why);
-                cut = seed->extrude.cut;
-                merge = seed->extrude.merge;
-            } else if (seed->type == FeatureType::Revolve && sk) {
-                tool = revolveTool(*sk, seed->revolve, namingKey(seed->id), &why);
-                cut = seed->revolve.cut;
-                merge = seed->revolve.merge;
-            } else if (seed->type == FeatureType::Hole && sk) {
-                const std::vector<kernel::NamedShape> holes =
-                    holeTools(*sk, seed->hole, state, namingKey(seed->id), nullptr, &why);
-                tool = holes.empty() ? kernel::NamedShape{} : compoundOf(holes);
-                cut = true;
-            } else {
-                setError(f, tr("%1 cannot be patterned: only extrudes, revolves and holes can.").arg(seed->name));
-                return;
-            }
+            const kernel::NamedShape tool = featureTool(m, *seed, state, &cut, &merge, &why);
             if (tool.isNull()) {
                 setError(f, tr("%1 could not be copied: %2").arg(seed->name, why));
                 return;
@@ -948,6 +1037,67 @@ void publishBodies(PartModel& m, const BuildState& state) {
 } // namespace
 
 std::string namingKey(const QUuid& id) { return id.toString(QUuid::WithoutBraces).left(8).toStdString(); }
+
+kernel::NamedShape featureTool(const PartModel& m, const Feature& f, const BuildState& state, bool* cut, bool* merge,
+                               QString* why) {
+    const std::string key = namingKey(f.id);
+    const auto sketchOf = [&m](const QUuid& id) { return m.sketch(id); };
+    *cut = false;
+    *merge = true;
+    switch (f.type) {
+    case FeatureType::Extrude:
+        if (const SketchFeature* sk = sketchOf(f.extrude.sketch)) {
+            *cut = f.extrude.cut;
+            *merge = f.extrude.merge;
+            return extrudeTool(*sk, f.extrude, state, key, why);
+        }
+        break;
+    case FeatureType::Revolve:
+        if (const SketchFeature* sk = sketchOf(f.revolve.sketch)) {
+            *cut = f.revolve.cut;
+            *merge = f.revolve.merge;
+            return revolveTool(*sk, f.revolve, key, why);
+        }
+        break;
+    case FeatureType::Hole:
+        if (const SketchFeature* sk = sketchOf(f.hole.sketch)) {
+            *cut = true;
+            const std::vector<kernel::NamedShape> holes = holeTools(*sk, f.hole, state, key, nullptr, why);
+            return holes.empty() ? kernel::NamedShape{} : compoundOf(holes);
+        }
+        break;
+    case FeatureType::Sweep: {
+        const SketchFeature* profile = sketchOf(f.sweep.profile);
+        const SketchFeature* path = sketchOf(f.sweep.path);
+        if (profile && path) {
+            *cut = f.sweep.cut;
+            *merge = f.sweep.merge;
+            return sweepTool(*profile, *path, key, why);
+        }
+        break;
+    }
+    case FeatureType::Loft: {
+        std::vector<const SketchFeature*> profiles;
+        for (const QUuid& id : f.loft.profiles) {
+            if (const SketchFeature* sk = sketchOf(id)) {
+                profiles.push_back(sk);
+            }
+        }
+        *cut = f.loft.cut;
+        *merge = f.loft.merge;
+        return loftTool(profiles, f.loft.ruled, key, why);
+    }
+    default:
+        if (why) {
+            *why = tr("%1 cannot be copied: only extrudes, revolves, holes, sweeps and lofts can.").arg(f.name);
+        }
+        return {};
+    }
+    if (why) {
+        *why = tr("The sketch of %1 is gone.").arg(f.name);
+    }
+    return {};
+}
 
 std::optional<gp_Ax1> resolveAxis(const AxisRef& ref, const BuildState& state, QString* why) {
     const auto fail = [why](const QString& text) {
@@ -1160,6 +1310,8 @@ void rebuild(PartModel& m, const PartModel* previous) {
         case FeatureType::Mirror: buildMirror(f, next); break;
         case FeatureType::Pattern: buildPattern(m, f, static_cast<int>(i), next); break;
         case FeatureType::Hole: buildHole(m, f, static_cast<int>(i), next); break;
+        case FeatureType::Sweep: buildSweep(m, f, static_cast<int>(i), next); break;
+        case FeatureType::Loft: buildLoft(m, f, static_cast<int>(i), next); break;
         }
         if (f.state == FeatureState::Error) {
             f.after = state; // a failed feature changes nothing

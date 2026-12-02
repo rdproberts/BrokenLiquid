@@ -41,6 +41,19 @@ kernel::NamedShape revolveTool(const SketchFeature& sketch, const RevolveParams&
 // The line of `sketch` a revolve turns about: `axis` if set, else the first centerline (0: none).
 sketch::Id revolveAxis(const sketch::Sketch& sketch, sketch::Id axis);
 
+// The solid a sweep moves along its path, and the solid a loft makes through its profiles (also
+// the commands' previews). Null, with `error`, on failure.
+kernel::NamedShape sweepTool(const SketchFeature& profile, const SketchFeature& path, const std::string& featureKey,
+                             QString* error = nullptr);
+kernel::NamedShape loftTool(const std::vector<const SketchFeature*>& profiles, bool ruled,
+                            const std::string& featureKey, QString* error = nullptr);
+
+// The solid a sketch-based feature adds or cuts (extrude, revolve, hole, sweep, loft), made again
+// for `state` (patterns copy it); `cut` and `merge` say how it applies. Null, with `why`, for
+// other features or if it cannot be made.
+kernel::NamedShape featureTool(const PartModel& model, const Feature& feature, const BuildState& state, bool* cut,
+                               bool* merge, QString* why = nullptr);
+
 // The points of a sketch where a hole feature drills (its standalone points, or with none, its
 // circles' centres): point id and position in the sketch.
 std::vector<std::pair<sketch::Id, sketch::P2>> holeCentres(const sketch::Sketch& sketch);
