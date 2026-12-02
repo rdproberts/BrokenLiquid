@@ -22,6 +22,7 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <cmath>
 #include <functional>
 #include <numbers>
 
@@ -389,4 +390,56 @@ TEST(Pattern, SavesAndLoads) {
     EXPECT_EQ(loaded.model.linearPatternCount, 1);
     EXPECT_EQ(loaded.model.circularPatternCount, 2);
     EXPECT_NEAR(volumeOf(loaded.model.bodies.front()), volume, 1e-6);
+}
+
+TEST(Pattern, OverlappingCopies) {
+    // Copies closer than their size overlap each other, not just the body: the booleans must
+    // still give the union of them.
+    {
+        Plate p = makePlate(P2{0, 0}, P2{100, 40}, P2{10, 20});
+        doc::PatternParams params;
+        params.features = {p.cut};
+        params.direction = modelAxis(0);
+        params.spacing = 4.0; // holes of radius 3, 4 apart
+        params.count = 4;
+        const QUuid id = addPattern(p.m, params);
+        ASSERT_EQ(p.m.feature(id)->state, doc::FeatureState::Ok) << p.m.feature(id)->message.toStdString();
+        ASSERT_EQ(p.m.bodies.size(), 1u);
+        // Four circles in a row, each overlapping the next by a lens.
+        const double r = 3.0, d = 4.0;
+        const double lens = 2 * r * r * std::acos(d / (2 * r)) - d / 2 * std::sqrt(4 * r * r - d * d);
+        const double slot = 4 * kPi * r * r - 3 * lens;
+        EXPECT_TRUE(kernel::checkGeometry(p.m.bodies.front().shape).valid);
+        EXPECT_NEAR(volumeOf(p.m.bodies.front()), 100.0 * 40.0 * 10.0 - slot * 10.0, 1e-3);
+    }
+    {
+        doc::PartModel m;
+        const QUuid boss =
+            addExtrude(m, addSketch(m, [](sketch::Sketch& s) { sketch::addRectangle(s, P2{0, 0}, P2{10, 10}); }),
+                       10.0, false);
+        doc::PatternParams params;
+        params.features = {boss};
+        params.direction = modelAxis(0);
+        params.spacing = 4.0; // blocks 10 wide, 4 apart: one block 22 long
+        params.count = 4;
+        const QUuid id = addPattern(m, params);
+        ASSERT_EQ(m.feature(id)->state, doc::FeatureState::Ok) << m.feature(id)->message.toStdString();
+        ASSERT_EQ(m.bodies.size(), 1u);
+        EXPECT_TRUE(kernel::checkGeometry(m.bodies.front().shape).valid);
+        EXPECT_NEAR(volumeOf(m.bodies.front()), 22.0 * 10.0 * 10.0, 1e-6);
+    }
+    {
+        doc::PartModel m;
+        addExtrude(m, addSketch(m, [](sketch::Sketch& s) { sketch::addRectangle(s, P2{0, 0}, P2{10, 10}); }), 10.0,
+                   false);
+        doc::PatternParams params; // copies of the body
+        params.direction = modelAxis(1);
+        params.spacing = 3.0;
+        params.count = 5;
+        const QUuid id = addPattern(m, params);
+        ASSERT_EQ(m.feature(id)->state, doc::FeatureState::Ok) << m.feature(id)->message.toStdString();
+        ASSERT_EQ(m.bodies.size(), 1u);
+        EXPECT_TRUE(kernel::checkGeometry(m.bodies.front().shape).valid);
+        EXPECT_NEAR(volumeOf(m.bodies.front()), 10.0 * 10.0 * 22.0, 1e-6);
+    }
 }

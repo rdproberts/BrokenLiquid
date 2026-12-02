@@ -36,6 +36,7 @@
 #include <TopExp.hxx>
 #include <TopExp_Explorer.hxx>
 #include <TopoDS.hxx>
+#include <TopoDS_Iterator.hxx>
 #include <TopoDS_Compound.hxx>
 #include <TopoDS_Vertex.hxx>
 #include <TopoDS_Wire.hxx>
@@ -1015,9 +1016,36 @@ TopoDS_Shape facesNamed(const NamedShape& shape, const std::string& prefix) {
     return compound;
 }
 
+namespace {
+
+// Runs a boolean of `a` with `b`, a compound's shapes going in as tools of their own: copies
+// gathered in one compound may overlap each other (a pattern of holes closer than their size),
+// which a boolean allows between its operands but not inside one of them.
+void addOperands(const TopoDS_Shape& shape, NCollection_List<TopoDS_Shape>& out) {
+    if (shape.ShapeType() != TopAbs_COMPOUND) {
+        out.Append(shape);
+        return;
+    }
+    for (TopoDS_Iterator it(shape); it.More(); it.Next()) {
+        addOperands(it.Value(), out);
+    }
+}
+
+bool runBoolean(BRepAlgoAPI_BooleanOperation& op, const TopoDS_Shape& a, const TopoDS_Shape& b) {
+    NCollection_List<TopoDS_Shape> arguments, tools;
+    arguments.Append(a);
+    addOperands(b, tools);
+    op.SetArguments(arguments);
+    op.SetTools(tools);
+    op.Build();
+    return op.IsDone() && !op.HasErrors();
+}
+
+} // namespace
+
 NamedShape fuse(const NamedShape& a, const NamedShape& b, std::string* error) {
-    BRepAlgoAPI_Fuse op(a.shape, b.shape);
-    if (!op.IsDone() || op.HasErrors()) {
+    BRepAlgoAPI_Fuse op;
+    if (!runBoolean(op, a.shape, b.shape)) {
         fail(error, "the union failed");
         return {};
     }
@@ -1034,8 +1062,8 @@ NamedShape fuse(const NamedShape& a, const NamedShape& b, std::string* error) {
 }
 
 NamedShape cut(const NamedShape& body, const NamedShape& tool, std::string* error) {
-    BRepAlgoAPI_Cut op(body.shape, tool.shape);
-    if (!op.IsDone() || op.HasErrors()) {
+    BRepAlgoAPI_Cut op;
+    if (!runBoolean(op, body.shape, tool.shape)) {
         fail(error, "the cut failed");
         return {};
     }
@@ -1052,8 +1080,8 @@ NamedShape cut(const NamedShape& body, const NamedShape& tool, std::string* erro
 }
 
 NamedShape common(const NamedShape& a, const NamedShape& b, std::string* error) {
-    BRepAlgoAPI_Common op(a.shape, b.shape);
-    if (!op.IsDone() || op.HasErrors()) {
+    BRepAlgoAPI_Common op;
+    if (!runBoolean(op, a.shape, b.shape)) {
         fail(error, "the intersection failed");
         return {};
     }
