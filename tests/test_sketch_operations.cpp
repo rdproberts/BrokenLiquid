@@ -311,3 +311,23 @@ TEST(SketchFile, RejectsDamagedSketches) {
     EXPECT_TRUE(refused([](nlohmann::json& j) { j["points"][0]["x"] = std::numeric_limits<double>::quiet_NaN(); }));
     EXPECT_TRUE(refused([](nlohmann::json& j) { j["curves"][0]["type"] = "spline"; }));
 }
+
+TEST(SketchFile, ListsInAnyOrderLoad) {
+    // Lookups rely on each list being in id order; a file listing them otherwise (edited by hand,
+    // or written by something else) loads the same.
+    Sketch s;
+    const Id line = s.addLine(0, 0, 10, 0);
+    const Id circle = s.addCircle(20, 0, 5);
+    s.addRelation(ConstraintType::Horizontal, {line});
+    s.addDimension(ConstraintType::Radius, {circle});
+    nlohmann::json j = s.toJson();
+    for (const char* list : {"points", "curves", "constraints"}) {
+        std::reverse(j[list].begin(), j[list].end());
+    }
+    Sketch out;
+    std::string error;
+    ASSERT_TRUE(Sketch::fromJson(j, out, &error)) << error;
+    EXPECT_EQ(out, s);
+    ASSERT_NE(out.curve(circle), nullptr);
+    EXPECT_NE(out.point(out.curve(circle)->center), nullptr);
+}

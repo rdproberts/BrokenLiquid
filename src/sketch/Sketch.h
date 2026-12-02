@@ -119,6 +119,8 @@ public:
     Constraint* constraint(Id id);
     const Constraint* constraint(Id id) const;
 
+    // Each list is kept in id order, which lookups rely on: change the items in place, but add and
+    // remove them only through the functions above.
     const std::vector<Point>& points() const { return m_points; }
     const std::vector<Curve>& curves() const { return m_curves; }
     const std::vector<Constraint>& constraints() const { return m_constraints; }

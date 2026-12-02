@@ -202,22 +202,23 @@ bool Sketch::remove(Id id) {
     return true;
 }
 
-Point* Sketch::point(Id id) {
-    auto it = std::find_if(m_points.begin(), m_points.end(), [id](const Point& p) { return p.id == id; });
-    return it == m_points.end() ? nullptr : &*it;
+namespace {
+// Each list is in id order (ids are handed out increasing, removal keeps the order, and loading
+// sorts), so a lookup is a binary search: geometry code looks points up in its inner loops.
+template <typename T>
+T* byId(std::vector<T>& items, Id id) {
+    const auto it = std::lower_bound(items.begin(), items.end(), id, [](const T& item, Id key) { return item.id < key; });
+    return it != items.end() && it->id == id ? &*it : nullptr;
 }
+} // namespace
+
+Point* Sketch::point(Id id) { return byId(m_points, id); }
 const Point* Sketch::point(Id id) const { return const_cast<Sketch*>(this)->point(id); }
 
-Curve* Sketch::curve(Id id) {
-    auto it = std::find_if(m_curves.begin(), m_curves.end(), [id](const Curve& c) { return c.id == id; });
-    return it == m_curves.end() ? nullptr : &*it;
-}
+Curve* Sketch::curve(Id id) { return byId(m_curves, id); }
 const Curve* Sketch::curve(Id id) const { return const_cast<Sketch*>(this)->curve(id); }
 
-Constraint* Sketch::constraint(Id id) {
-    auto it = std::find_if(m_constraints.begin(), m_constraints.end(), [id](const Constraint& c) { return c.id == id; });
-    return it == m_constraints.end() ? nullptr : &*it;
-}
+Constraint* Sketch::constraint(Id id) { return byId(m_constraints, id); }
 const Constraint* Sketch::constraint(Id id) const { return const_cast<Sketch*>(this)->constraint(id); }
 
 double Sketch::arcRadius(const Curve& arc) const {

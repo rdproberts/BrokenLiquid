@@ -6,6 +6,7 @@
 #include "kernel/Naming.h"
 #include "kernel/ShapeInfo.h"
 #include "sketch/Geometry.h"
+#include "sketch/Operations.h"
 #include "sketch/Solver.h"
 
 #include <BRepAdaptor_Curve.hxx>
@@ -275,4 +276,49 @@ TEST(Performance, FiftyFeaturePart) {
     const double first = secondsOf([&] { doc::rebuild(m, &before2); });
     std::printf("[ perf ] 50 features: full rebuild %.3f s, last edited %.3f s, first edited %.3f s\n", full, last, first);
     EXPECT_LT(full, 30.0);
+}
+
+TEST(Performance, RegionsOfLargeSketches) {
+    // Finding the closed regions of a sketch runs on every sketch edit and every rebuild. Two
+    // shapes of large sketch: one outline of many short lines (a traced or imported profile), and
+    // a grid of many small squares (a perforated sheet).
+    for (const int sides : {250, 1000, 4000}) {
+        sketch::Sketch s;
+        const double r = 50.0;
+        auto at = [&](int i) {
+            const double a = 2.0 * std::numbers::pi * i / sides;
+            return std::pair{r * std::cos(a), r * std::sin(a)};
+        };
+        for (int i = 0; i < sides; ++i) {
+            const auto [x1, y1] = at(i);
+            const auto [x2, y2] = at(i + 1);
+            s.addLine(x1, y1, x2, y2);
+        }
+        sketch::Contours c;
+        const double seconds = secondsOf([&] { c = sketch::findRegions(s); });
+        std::vector<sketch::Issue> issues;
+        const double doctor = secondsOf([&] { issues = sketch::diagnose(s, 0.1); });
+        std::printf("[ perf ] %d-sided outline: regions %.3f s, sketch doctor %.3f s\n", sides, seconds, doctor);
+        EXPECT_TRUE(issues.empty());
+        ASSERT_EQ(c.regions.size(), 1u);
+        const double area = 0.5 * sides * r * r * std::sin(2.0 * std::numbers::pi / sides);
+        EXPECT_NEAR(c.regions[0].area, area, 1e-6 * area);
+        EXPECT_LT(seconds + doctor, 5.0);
+    }
+    for (const int n : {8, 16, 32}) {
+        sketch::Sketch s;
+        for (int i = 0; i < n; ++i) {
+            for (int j = 0; j < n; ++j) {
+                sketch::addRectangle(s, {10.0 * i, 10.0 * j}, {10.0 * i + 5.0, 10.0 * j + 5.0});
+            }
+        }
+        sketch::Contours c;
+        const double seconds = secondsOf([&] { c = sketch::findRegions(s); });
+        std::vector<sketch::Issue> issues;
+        const double doctor = secondsOf([&] { issues = sketch::diagnose(s, 0.1); });
+        std::printf("[ perf ] %d squares: regions %.3f s, sketch doctor %.3f s\n", n * n, seconds, doctor);
+        EXPECT_TRUE(issues.empty());
+        EXPECT_EQ(c.regions.size(), static_cast<size_t>(n * n));
+        EXPECT_LT(seconds + doctor, 5.0);
+    }
 }

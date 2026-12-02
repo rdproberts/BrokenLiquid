@@ -133,6 +133,47 @@ double normalizeArc(const Sketch& s, const Curve& k, double t) {
     return t;
 }
 
+// intersections() with the sketch's tolerance worked out already: callers that test many pairs
+// work it out once, as it looks at the whole sketch.
+std::vector<P2> meetingPoints(const Sketch& s, const Curve& a, const Curve& b, bool unboundedA, double tol) {
+    std::vector<P2> out;
+    for (const P2& p : meet(carrierOf(s, a), carrierOf(s, b), tol)) {
+        if (within(s, b, p, tol) && (unboundedA || within(s, a, p, tol))) {
+            if (std::none_of(out.begin(), out.end(), [&](const P2& q) { return length(q - p) < tol; })) {
+                out.push_back(p);
+            }
+        }
+    }
+    return out;
+}
+
+// A box around a curve (an arc's whole circle), grown by `pad`. Curves whose boxes miss each other
+// cannot meet, which spares most pairs in a large sketch the exact test.
+struct Box {
+    P2 lo, hi;
+    bool overlaps(const Box& o) const { return lo.x <= o.hi.x && o.lo.x <= hi.x && lo.y <= o.hi.y && o.lo.y <= hi.y; }
+};
+
+Box boxOf(const Sketch& s, const Curve& k, double pad) {
+    if (k.type == CurveType::Line) {
+        const P2 a = pointOf(s, k.p1), b = pointOf(s, k.p2);
+        return {{std::min(a.x, b.x) - pad, std::min(a.y, b.y) - pad}, {std::max(a.x, b.x) + pad, std::max(a.y, b.y) + pad}};
+    }
+    const P2 c = centerOf(s, k);
+    const double r = radiusOf(s, k) + pad;
+    return {{c.x - r, c.y - r}, {c.x + r, c.y + r}};
+}
+
+// Boxes of every curve of the sketch, in the order of s.curves().
+std::vector<Box> boxesOf(const Sketch& s, double tol) {
+    std::vector<Box> out;
+    out.reserve(s.curves().size());
+    for (const Curve& k : s.curves()) {
+        out.push_back(boxOf(s, k, 10.0 * tol));
+    }
+    return out;
+}
+
 struct Crossing {
     double t = 0.0;
     P2 at;
@@ -140,13 +181,18 @@ struct Crossing {
 };
 
 // Where other curves cross `k`, by parameter along `k`. `construction`: include construction curves.
-std::vector<Crossing> crossingsOn(const Sketch& s, const Curve& k, bool construction = true) {
+// `boxes`, if given, is boxesOf(s, tol).
+std::vector<Crossing> crossingsOn(const Sketch& s, const Curve& k, double tol, bool construction = true,
+                                  const std::vector<Box>* boxes = nullptr) {
     std::vector<Crossing> out;
-    for (const Curve& o : s.curves()) {
-        if (o.id == k.id || (!construction && o.construction)) {
+    const std::vector<Curve>& curves = s.curves();
+    const Box near = boxOf(s, k, 10.0 * tol);
+    for (size_t i = 0; i < curves.size(); ++i) {
+        const Curve& o = curves[i];
+        if (o.id == k.id || (!construction && o.construction) || (boxes && !near.overlaps((*boxes)[i]))) {
             continue;
         }
-        for (const P2& p : intersections(s, k, o)) {
+        for (const P2& p : meetingPoints(s, k, o, false, tol)) {
             out.push_back({normalizeArc(s, k, parameterOf(s, k, p)), p, o.id});
         }
     }
@@ -288,16 +334,7 @@ double parameterEnd(const Sketch& s, const Curve& c) {
 }
 
 std::vector<P2> intersections(const Sketch& s, const Curve& a, const Curve& b, bool unboundedA) {
-    const double tol = tolerance(s);
-    std::vector<P2> out;
-    for (const P2& p : meet(carrierOf(s, a), carrierOf(s, b), tol)) {
-        if (within(s, b, p, tol) && (unboundedA || within(s, a, p, tol))) {
-            if (std::none_of(out.begin(), out.end(), [&](const P2& q) { return length(q - p) < tol; })) {
-                out.push_back(p);
-            }
-        }
-    }
-    return out;
+    return meetingPoints(s, a, b, unboundedA, tolerance(s));
 }
 
 // --- Trim and extend -----------------------------------------------------------------------------
@@ -313,7 +350,7 @@ bool trim(Sketch& s, Id id, P2 pick) {
     const double tp = normalizeArc(s, c, parameterOf(s, c, pick));
     // Distinct crossings strictly inside the curve (circles: anywhere).
     std::vector<Crossing> cuts;
-    for (const Crossing& x : crossingsOn(s, c)) {
+    for (const Crossing& x : crossingsOn(s, c, tol)) {
         const bool inside = c.type == CurveType::Circle ||
                             (length(x.at - pointAt(s, c, 0.0)) > tol && length(x.at - pointAt(s, c, end)) > tol);
         if (inside && std::none_of(cuts.begin(), cuts.end(), [&](const Crossing& y) { return length(y.at - x.at) < tol; })) {
@@ -411,7 +448,7 @@ bool extend(Sketch& s, Id id, P2 pick) {
         if (o.id == id) {
             continue;
         }
-        for (const P2& p : intersections(s, c, o, true)) {
+        for (const P2& p : meetingPoints(s, c, o, true, tol)) {
             if (length(p - from) < tol) {
                 continue;
             }
@@ -910,6 +947,7 @@ std::vector<Id> mirror(Sketch& s, const std::vector<Id>& items, Id axisId) {
 
 Contours findRegions(const Sketch& s) {
     const double tol = tolerance(s);
+    const std::vector<Box> boxes = boxesOf(s, tol);
     Contours result;
 
     struct Edge {
@@ -935,7 +973,7 @@ Contours findRegions(const Sketch& s) {
             continue;
         }
         std::vector<double> ts;
-        for (const Crossing& x : crossingsOn(s, k, false)) {
+        for (const Crossing& x : crossingsOn(s, k, tol, false, &boxes)) {
             ts.push_back(x.t);
         }
         const double end = parameterEnd(s, k);
@@ -988,14 +1026,33 @@ Contours findRegions(const Sketch& s) {
             result.openEnds.push_back(nodes[i]);
         }
     }
-    for (bool changed = true; changed;) {
-        changed = false;
-        for (Edge& e : edges) {
-            if (e.alive && e.from != e.to && (degree[static_cast<size_t>(e.from)] == 1 || degree[static_cast<size_t>(e.to)] == 1)) {
-                e.alive = false;
-                --degree[static_cast<size_t>(e.from)];
-                --degree[static_cast<size_t>(e.to)];
-                changed = true;
+    std::vector<std::vector<size_t>> edgesAt(nodes.size());
+    for (size_t i = 0; i < edges.size(); ++i) {
+        if (edges[i].from != edges[i].to) {
+            edgesAt[static_cast<size_t>(edges[i].from)].push_back(i);
+            edgesAt[static_cast<size_t>(edges[i].to)].push_back(i);
+        }
+    }
+    std::vector<int> ends;
+    for (size_t i = 0; i < nodes.size(); ++i) {
+        if (degree[i] == 1) {
+            ends.push_back(static_cast<int>(i));
+        }
+    }
+    while (!ends.empty()) {
+        const int node = ends.back();
+        ends.pop_back();
+        for (const size_t i : edgesAt[static_cast<size_t>(node)]) {
+            Edge& e = edges[i];
+            if (!e.alive || degree[static_cast<size_t>(node)] != 1) {
+                continue;
+            }
+            e.alive = false;
+            --degree[static_cast<size_t>(e.from)];
+            --degree[static_cast<size_t>(e.to)];
+            const int other = e.from == node ? e.to : e.from;
+            if (degree[static_cast<size_t>(other)] == 1) {
+                ends.push_back(other);
             }
         }
     }
@@ -1038,7 +1095,13 @@ Contours findRegions(const Sketch& s) {
     // Components (for telling islands from the regions around them).
     std::vector<int> parent(nodes.size());
     std::iota(parent.begin(), parent.end(), 0);
-    std::function<int(int)> rootOf = [&](int i) { return parent[static_cast<size_t>(i)] == i ? i : parent[static_cast<size_t>(i)] = rootOf(parent[static_cast<size_t>(i)]); };
+    auto rootOf = [&parent](int i) {
+        while (parent[static_cast<size_t>(i)] != i) {
+            parent[static_cast<size_t>(i)] = parent[static_cast<size_t>(parent[static_cast<size_t>(i)])];
+            i = parent[static_cast<size_t>(i)];
+        }
+        return i;
+    };
     for (const Edge& e : edges) {
         if (e.alive) {
             parent[static_cast<size_t>(rootOf(e.from))] = rootOf(e.to);
@@ -1160,6 +1223,13 @@ std::vector<Issue> diagnose(const Sketch& s, double gap) {
             real.push_back(&k);
         }
     }
+    // Pairs whose boxes miss each other are neither duplicates nor overlaps, nor do they cross or
+    // touch; only the others get the exact tests.
+    std::vector<Box> boxes;
+    boxes.reserve(real.size());
+    for (const Curve* k : real) {
+        boxes.push_back(boxOf(s, *k, 10.0 * tol));
+    }
 
     // Tiny curves.
     std::vector<Id> tiny;
@@ -1180,7 +1250,7 @@ std::vector<Issue> diagnose(const Sketch& s, double gap) {
         for (size_t j = i + 1; j < real.size(); ++j) {
             const Curve& a = *real[i];
             const Curve& b = *real[j];
-            if (a.type != b.type || isTiny(a.id) || isTiny(b.id)) {
+            if (a.type != b.type || !boxes[i].overlaps(boxes[j]) || isTiny(a.id) || isTiny(b.id)) {
                 continue;
             }
             auto same = [&](Id p, Id q) { return length(pointOf(s, p) - pointOf(s, q)) < 10.0 * tol; };
@@ -1226,12 +1296,12 @@ std::vector<Issue> diagnose(const Sketch& s, double gap) {
         }
         for (Id e : {k->p1, k->p2}) {
             const P2 at = pointOf(s, e);
-            const bool joined = std::any_of(real.begin(), real.end(), [&](const Curve* o) {
-                if (o == k || skipped(o->id)) {
-                    return false;
-                }
-                return distanceToCurve(s, *o, at) < 10.0 * tol;
-            });
+            const Box spot{at, at};
+            bool joined = false;
+            for (size_t j = 0; j < real.size() && !joined; ++j) {
+                const Curve* o = real[j];
+                joined = o != k && boxes[j].overlaps(spot) && !skipped(o->id) && distanceToCurve(s, *o, at) < 10.0 * tol;
+            }
             if (!joined) {
                 open.push_back({e, at});
             }
@@ -1268,10 +1338,11 @@ std::vector<Issue> diagnose(const Sketch& s, double gap) {
     // Contours crossing each other away from their ends.
     for (size_t i = 0; i < real.size(); ++i) {
         for (size_t j = i + 1; j < real.size(); ++j) {
-            if (std::find(duplicates.begin(), duplicates.end(), real[j]->id) != duplicates.end()) {
+            if (!boxes[i].overlaps(boxes[j]) ||
+                std::find(duplicates.begin(), duplicates.end(), real[j]->id) != duplicates.end()) {
                 continue;
             }
-            for (const P2& p : intersections(s, *real[i], *real[j])) {
+            for (const P2& p : meetingPoints(s, *real[i], *real[j], false, tol)) {
                 auto atEnd = [&](const Curve* k) {
                     return k->type != CurveType::Circle &&
                            (length(pointOf(s, k->p1) - p) < 10.0 * tol || length(pointOf(s, k->p2) - p) < 10.0 * tol);

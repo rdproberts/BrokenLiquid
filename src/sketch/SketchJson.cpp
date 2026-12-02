@@ -4,6 +4,7 @@
 
 #include <nlohmann/json.hpp>
 
+#include <algorithm>
 #include <cmath>
 #include <map>
 #include <stdexcept>
@@ -193,6 +194,10 @@ bool Sketch::fromJson(const nlohmann::json& j, Sketch& out, std::string* error) 
             k.labelY = c.value("labelY", 0.0);
             s.m_constraints.push_back(k);
         }
+        auto byId = [](const auto& a, const auto& b) { return a.id < b.id; };
+        std::stable_sort(s.m_points.begin(), s.m_points.end(), byId);
+        std::stable_sort(s.m_curves.begin(), s.m_curves.end(), byId);
+        std::stable_sort(s.m_constraints.begin(), s.m_constraints.end(), byId);
         check(s, s.m_next);
         if (!s.point(s.m_origin)) {
             throw std::runtime_error("the sketch origin is missing");
