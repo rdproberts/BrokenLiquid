@@ -13,6 +13,7 @@
 #include <nlohmann/json.hpp>
 #include <spdlog/spdlog.h>
 
+#include <algorithm>
 #include <sstream>
 
 namespace bl::doc {
@@ -88,6 +89,25 @@ kernel::FaceRef faceRefFrom(const json& j) {
     return r;
 }
 
+json planeRefJson(const PlaneRef& r) {
+    if (r.face) {
+        return {{"face", faceRefJson(*r.face)}};
+    }
+    if (!r.feature.isNull()) {
+        return {{"plane", idOf(r.feature)}};
+    }
+    return {{"standard", r.standard}};
+}
+PlaneRef planeRefFrom(const json& j) {
+    PlaneRef r;
+    if (j.contains("face")) {
+        r.face = faceRefFrom(j.at("face"));
+    }
+    r.feature = uuid(j, "plane");
+    r.standard = std::clamp(j.value("standard", 0), 0, 2);
+    return r;
+}
+
 json edgeRefJson(const kernel::EdgeRef& r) {
     const kernel::EdgeSignature& s = r.signature;
     return {{"faces", json::array({r.face1, r.face2})},
@@ -159,7 +179,8 @@ bool savePart(const PartModel& m, const QString& path, QString* error) {
                          {"extrude", m.extrudeCount}, {"cut", m.cutCount},
                          {"revolve", m.revolveCount}, {"revolveCut", m.revolveCutCount},
                          {"fillet", m.filletCount},   {"chamfer", m.chamferCount},
-                         {"shell", m.shellCount},     {"draft", m.draftCount}};
+                         {"shell", m.shellCount},     {"draft", m.draftCount},
+                         {"plane", m.planeCount}};
     model["rollback"] = m.rollback;
 
     std::vector<std::pair<QString, QByteArray>> shapes;
@@ -247,6 +268,14 @@ bool savePart(const PartModel& m, const QString& path, QString* error) {
             j["faces"] = faces;
             break;
         }
+        case FeatureType::Plane: {
+            const PlaneParams& p = f.plane;
+            j["type"] = "plane";
+            j["base"] = planeRefJson(p.base);
+            j["distance"] = p.distance;
+            j["flip"] = p.flip;
+            break;
+        }
         }
         features.push_back(j);
     }
@@ -266,6 +295,9 @@ bool savePart(const PartModel& m, const QString& path, QString* error) {
                {"sketch", s.sketch.toJson()}};
         if (s.face) {
             j["face"] = faceRefJson(*s.face);
+        }
+        if (!s.onPlane.isNull()) {
+            j["onPlane"] = idOf(s.onPlane);
         }
         sketches.push_back(j);
     }
@@ -363,6 +395,7 @@ LoadedPart loadPart(const QString& path) {
         m.chamferCount = c.value("chamfer", 0);
         m.shellCount = c.value("shell", 0);
         m.draftCount = c.value("draft", 0);
+        m.planeCount = c.value("plane", 0);
         m.rollback = model.value("rollback", -1);
 
         for (const json& j : model.at("features")) {
@@ -426,6 +459,11 @@ LoadedPart loadPart(const QString& path) {
                         p.faces.push_back(faceRefFrom(r));
                     }
                 }
+            } else if (type == "plane") {
+                f.type = FeatureType::Plane;
+                f.plane.base = planeRefFrom(j.at("base"));
+                f.plane.distance = j.value("distance", 10.0);
+                f.plane.flip = j.value("flip", false);
             } else if (type == "draft") {
                 f.type = FeatureType::Draft;
                 DraftParams& p = f.draft;
@@ -454,6 +492,7 @@ LoadedPart loadPart(const QString& path) {
             if (j.contains("face")) {
                 s.face = faceRefFrom(j.at("face"));
             }
+            s.onPlane = uuid(j, "onPlane");
             s.visible = j.value("visible", true);
             s.status = statusFrom(j.value("status", std::string("under")));
             std::string error;

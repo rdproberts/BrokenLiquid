@@ -45,12 +45,13 @@ struct SketchFeature {
     QString planeName;       // "Front Plane", "Face of Body1"
     gp_Ax3 plane;
     std::optional<kernel::FaceRef> face; // set when sketched on a model face
+    QUuid onPlane;                       // set when sketched on a reference plane (a Plane feature)
     ::bl::sketch::Sketch sketch;
     ::bl::sketch::SketchStatus status = ::bl::sketch::SketchStatus::UnderDefined; // as last solved
     bool visible = true;
 };
 
-enum class FeatureType { Import, Sketch, Extrude, Revolve, Fillet, Chamfer, Shell, Draft };
+enum class FeatureType { Import, Sketch, Extrude, Revolve, Fillet, Chamfer, Shell, Draft, Plane };
 
 enum class FeatureState {
     Ok,
@@ -133,6 +134,26 @@ struct DraftParams {
     bool operator==(const DraftParams&) const = default;
 };
 
+// A plane features and sketches can work from: one of the three default planes, a reference plane
+// (Plane feature), or a flat model face (a persistent reference, ADR 0003).
+struct PlaneRef {
+    int standard = 0;                    // 0 Front, 1 Top, 2 Right: used when `feature` and `face` are unset
+    QUuid feature;                       // a reference plane
+    std::optional<kernel::FaceRef> face; // a flat face
+
+    bool operator==(const PlaneRef&) const = default;
+};
+
+// Reference plane (PLAN.md 6.7): a plane at a distance from another one, for sketches and features
+// that need a plane where there is no face (loft profiles, mirrors).
+struct PlaneParams {
+    PlaneRef base;
+    double distance = 10.0; // mm along the base plane's normal (0: on it)
+    bool flip = false;      // the other side of the base plane
+
+    bool operator==(const PlaneParams&) const = default;
+};
+
 // A body imported from a STEP file (a dumb solid other features can build on).
 struct ImportParams {
     TopoDS_Shape shape;
@@ -152,8 +173,14 @@ struct BuiltBody {
     QUuid creator;
     kernel::NamedShape shape;
 };
+// A reference plane as built: its axes (X and Y in the plane, Z its normal).
+struct BuiltPlane {
+    QUuid id;
+    gp_Ax3 axes;
+};
 struct BuildState {
     std::vector<BuiltBody> bodies;
+    std::vector<BuiltPlane> planes;
 };
 
 // One entry of the part's history (the Feature Tree). Sketch entries keep their data in
@@ -171,6 +198,7 @@ struct Feature {
     ChamferParams chamfer;
     ShellParams shell;
     DraftParams draft;
+    PlaneParams plane;
 
     // Results of the last rebuild (not compared when deciding whether anything changed).
     FeatureState state = FeatureState::Ok;
@@ -180,7 +208,7 @@ struct Feature {
     bool sameInput(const Feature& o) const {
         return id == o.id && type == o.type && name == o.name && suppressed == o.suppressed && body == o.body &&
                import == o.import && extrude == o.extrude && revolve == o.revolve && fillet == o.fillet &&
-               chamfer == o.chamfer && shell == o.shell && draft == o.draft;
+               chamfer == o.chamfer && shell == o.shell && draft == o.draft && plane == o.plane;
     }
     // The sketch a sketch-based feature (extrude, revolve) uses; null for others.
     QUuid sketchUsed() const {
@@ -197,6 +225,7 @@ struct PartModel {
     std::vector<Feature> features;       // the history, in order
     std::vector<SketchFeature> sketches; // sketch data (their history entries are in `features`)
     std::vector<Body> bodies;            // rebuild output, with the user's names/colours
+    std::vector<BuiltPlane> planes;      // rebuild output: the reference planes that built
     int rollback = -1;                   // features from this index on are rolled back (-1: none)
     Units units;
     int importCount = 0;  // numbering for "Imported1", ...
@@ -209,6 +238,7 @@ struct PartModel {
     int chamferCount = 0;    // "Chamfer1", ...
     int shellCount = 0;      // "Shell1", ...
     int draftCount = 0;      // "Draft1", ...
+    int planeCount = 0;      // "Plane1", ...
 
     Body* body(const QUuid& id) {
         for (Body& b : bodies) {

@@ -6,8 +6,13 @@
 #include "ui/Theme.h"
 #include "ui/ViewHud.h"
 
+#include <AIS_InteractiveContext.hxx>
 #include <AIS_Shape.hxx>
 #include <BRepBndLib.hxx>
+#include <BRepBuilderAPI_MakeFace.hxx>
+#include <BRepBuilderAPI_MakePolygon.hxx>
+#include <Prs3d_Drawer.hxx>
+#include <Prs3d_LineAspect.hxx>
 #include <XCAFPrs_AISObject.hxx>
 
 #include <QVBoxLayout>
@@ -20,6 +25,28 @@ namespace {
 Quantity_Color toOcct(const QColor& c) { return Quantity_Color(c.redF(), c.greenF(), c.blueF(), Quantity_TOC_sRGB); }
 
 } // namespace
+
+Handle(AIS_Shape) planeSquare(const gp_Ax3& axes, const Bnd_Box& around, const Quantity_Color& fill,
+                              const Quantity_Color& edge) {
+    gp_Pnt centre(0, 0, 0);
+    double half = 50.0;
+    if (!around.IsVoid()) {
+        double x0, y0, z0, x1, y1, z1;
+        around.Get(x0, y0, z0, x1, y1, z1);
+        centre = gp_Pnt((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2);
+        half = std::max(25.0, 0.6 * std::sqrt(around.SquareExtent()));
+    }
+    const gp_Vec n(axes.Direction()), x(axes.XDirection()), y(axes.YDirection());
+    const gp_Pnt c = centre.Translated(-n * gp_Vec(axes.Location(), centre).Dot(n));
+    BRepBuilderAPI_MakePolygon square(c.Translated(-x * half - y * half), c.Translated(x * half - y * half),
+                                      c.Translated(x * half + y * half), c.Translated(-x * half + y * half), true);
+    Handle(AIS_Shape) prs = new AIS_Shape(BRepBuilderAPI_MakeFace(square.Wire(), true).Face());
+    prs->SetColor(fill);
+    prs->SetDisplayMode(AIS_Shaded);
+    prs->Attributes()->SetFaceBoundaryDraw(true);
+    prs->Attributes()->SetFaceBoundaryAspect(new Prs3d_LineAspect(edge, Aspect_TOL_SOLID, 1.0));
+    return prs;
+}
 
 gp_Pln SectionSpec::basePlane() const {
     switch (reference) {
@@ -147,6 +174,25 @@ void DocumentView::sync() {
         prs->setDrawing(inactiveSketchDrawing(f.sketch, dark));
         m_viewer->showOverlay(prs, false);
         m_sketches.emplace(f.id, prs);
+    }
+
+    // Reference planes: see-through squares about the model, never picked (rebuilt each time).
+    for (const Handle(AIS_InteractiveObject)& prs : m_planes) {
+        m_viewer->remove(prs);
+    }
+    m_planes.clear();
+    if (!model.planes.empty()) {
+        Bnd_Box box;
+        bounds(box);
+        const Quantity_Color fill(0.47, 0.63, 0.86, Quantity_TOC_sRGB);
+        const Quantity_Color edge(0.25, 0.42, 0.70, Quantity_TOC_sRGB);
+        for (const doc::BuiltPlane& p : model.planes) {
+            Handle(AIS_Shape) prs = planeSquare(p.axes, box, fill, edge);
+            m_viewer->showOverlay(prs, false);
+            m_viewer->context()->SetDisplayMode(prs, AIS_Shaded, false);
+            m_viewer->context()->SetTransparency(prs, 0.85, false);
+            m_planes.push_back(prs);
+        }
     }
 
     if (!m_fitted && !model.bodies.empty() && m_viewer->isGlReady()) {

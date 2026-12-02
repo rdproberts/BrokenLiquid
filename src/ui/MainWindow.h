@@ -109,7 +109,7 @@ private:
     SketchEditor* sketchEditor() const;
     void startSketch();
     void startSketchOn(const gp_Ax3& plane, const QString& planeName,
-                       const std::optional<kernel::FaceRef>& face = std::nullopt);
+                       const std::optional<kernel::FaceRef>& face = std::nullopt, const QUuid& onPlane = {});
     void editSketch(const QUuid& id);
     void renameSketch(const QUuid& id, const QString& name);
     void setSketchVisible(const QUuid& id, bool visible);
@@ -120,6 +120,7 @@ private:
     void startEdgeFeature(doc::FeatureType type); // Fillet or Chamfer
     void startShell();
     void startDraft();
+    void startPlane();
     // Whether a feature that works on bodies (fillet, shell, ...) can start: a part with a body is
     // open. Leaves an open sketch first; says why not in the status bar.
     bool readyForBodyFeature();
@@ -147,6 +148,7 @@ private:
     void runFilletDemo(bool stopInPanel);     // after the part demo: fillet and chamfer edges
     void runShellDemo(bool stopInPanel);      // after the part demo: hollow the bracket out
     void runDraftDemo(bool stopInPanel);      // after the part demo: draft the outer faces
+    void runPlaneDemo(bool stopInPanel);      // after the part demo: a plane, a sketch on it, a boss
     void runRevolveDemo(bool stopInPanel);    // a stepped shaft revolved from a half profile
     void updateSketchActions();
 

@@ -29,6 +29,7 @@ public:
     void setSelectedBodies(const QList<QUuid>& ids); // from the graphics area; emits nothing
     QUuid selectedSketch() const; // the first selected sketch, if any
     QUuid selectedFeature() const; // the first selected history entry (sketches included), if any
+    int selectedDefaultPlane() const; // 0 Front, 1 Top, 2 Right if one of them is selected, else -1
 
 signals:
     void itemActivated(const QString& id);

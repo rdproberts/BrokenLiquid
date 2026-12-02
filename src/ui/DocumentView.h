@@ -4,7 +4,10 @@
 #include "render/SketchPresentation.h"
 
 #include <AIS_InteractiveObject.hxx>
+#include <AIS_Shape.hxx>
 #include <Bnd_Box.hxx>
+#include <Quantity_Color.hxx>
+#include <gp_Ax3.hxx>
 #include <gp_Pln.hxx>
 
 #include <QList>
@@ -40,6 +43,11 @@ struct SectionSpec {
     gp_Pln basePlane() const;
     gp_Pln plane() const; // the actual cut plane
 };
+
+// A see-through square standing for a plane: centred where the plane passes the middle of `around`
+// (the model's bounds) and a little larger than the model.
+Handle(AIS_Shape) planeSquare(const gp_Ax3& axes, const Bnd_Box& around, const Quantity_Color& fill,
+                              const Quantity_Color& edge);
 
 // One document's graphics area: the 3D viewer, its View HUD and the Confirm Corner.
 // Keeps the displayed objects in step with the document model (one object per body).
@@ -94,6 +102,7 @@ private:
     ConfirmCorner* m_corner;
     std::map<QUuid, Entry> m_objects;
     std::map<QUuid, Handle(render::SketchPresentation)> m_sketches;
+    std::vector<Handle(AIS_InteractiveObject)> m_planes; // reference planes
     QUuid m_editingSketch;
     std::optional<SectionSpec> m_section;
     std::shared_ptr<const std::vector<doc::Body>> m_override;

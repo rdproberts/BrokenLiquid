@@ -2,6 +2,7 @@
 
 #include "core/Units.h"
 #include "doc/Document.h"
+#include "doc/Rebuild.h"
 #include "ui/DocumentView.h"
 #include "ui/Icons.h"
 #include "ui/PropertyPanel.h"
@@ -151,13 +152,7 @@ bool isRound(const Curve* c) { return c && c->type != CurveType::Line; }
 
 // --- Planes ----------------------------------------------------------------------------------------
 
-gp_Ax3 referencePlane(int which) {
-    switch (which) {
-    case 1: return gp_Ax3(gp_Pnt(0, 0, 0), gp_Dir(0, 1, 0), gp_Dir(1, 0, 0));  // Top: sketch Y is -Z
-    case 2: return gp_Ax3(gp_Pnt(0, 0, 0), gp_Dir(1, 0, 0), gp_Dir(0, 0, -1)); // Right: sketch X is -Z
-    default: return gp_Ax3(gp_Pnt(0, 0, 0), gp_Dir(0, 0, 1), gp_Dir(1, 0, 0)); // Front
-    }
-}
+gp_Ax3 referencePlane(int which) { return doc::standardPlane(which); }
 
 QString referencePlaneName(int which) {
     switch (which) {
@@ -206,6 +201,19 @@ void SketchPlaneCommand::start() {
         connect(button, &QPushButton::clicked, this, [this, i] { choose(referencePlane(i), referencePlaneName(i)); });
         group->addRow(QString(), button);
     }
+    // Reference planes that built (those before the rollback bar).
+    if (const doc::Document* d = m_host.activeDocument()) {
+        for (const doc::BuiltPlane& p : d->model().planes) {
+            const doc::Feature* f = d->model().feature(p.id);
+            if (!f) {
+                continue;
+            }
+            auto* button = new QPushButton(icon(QStringLiteral("plane")), f->name);
+            connect(button, &QPushButton::clicked, this,
+                    [this, axes = p.axes, name = f->name, id = p.id] { choose(axes, name, std::nullopt, id); });
+            group->addRow(QString(), button);
+        }
+    }
     if (DocumentView* view = m_host.activeView()) {
         view->viewer()->setSelectionFilter(true, false, false);
     }
@@ -233,13 +241,14 @@ void SketchPlaneCommand::selectionChanged() {
     }
 }
 
-void SketchPlaneCommand::choose(const gp_Ax3& plane, const QString& name, std::optional<kernel::FaceRef> face) {
+void SketchPlaneCommand::choose(const gp_Ax3& plane, const QString& name, std::optional<kernel::FaceRef> face,
+                                const QUuid& onPlane) {
     if (m_done) {
         return;
     }
     m_done = true;
     // Starting the sketch replaces this command; do it once this call has returned.
-    QTimer::singleShot(0, [chosen = m_chosen, plane, name, face] { chosen(plane, name, face); });
+    QTimer::singleShot(0, [chosen = m_chosen, plane, name, face, onPlane] { chosen(plane, name, face, onPlane); });
 }
 
 // --- SketchEditor: life cycle -------------------------------------------------------------------------

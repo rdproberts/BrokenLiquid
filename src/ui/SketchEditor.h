@@ -38,8 +38,10 @@ render::Drawing2d inactiveSketchDrawing(const sketch::Sketch& sketch, bool dark)
 class SketchPlaneCommand : public InteractiveCommand {
     Q_OBJECT
 public:
-    // `face`: set when the plane is a model face (the sketch then follows the face).
-    using Chosen = std::function<void(const gp_Ax3& plane, const QString& name, std::optional<kernel::FaceRef> face)>;
+    // `face`: set when the plane is a model face (the sketch then follows the face); `onPlane`: set
+    // when it is a reference plane (the sketch follows that plane).
+    using Chosen = std::function<void(const gp_Ax3& plane, const QString& name, std::optional<kernel::FaceRef> face,
+                                      const QUuid& onPlane)>;
     SketchPlaneCommand(CommandHost& host, Chosen chosen);
 
     QString id() const override { return QStringLiteral("sketch.plane"); }
@@ -50,7 +52,8 @@ public:
     void selectionChanged() override;
 
 private:
-    void choose(const gp_Ax3& plane, const QString& name, std::optional<kernel::FaceRef> face = std::nullopt);
+    void choose(const gp_Ax3& plane, const QString& name, std::optional<kernel::FaceRef> face = std::nullopt,
+                const QUuid& onPlane = {});
 
     Chosen m_chosen;
     bool m_done = false;

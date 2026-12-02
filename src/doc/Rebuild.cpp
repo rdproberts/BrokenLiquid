@@ -36,10 +36,10 @@ bool sameSketchInput(const SketchFeature* a, const SketchFeature* b) {
     if (!a || !b) {
         return a == b;
     }
-    if (!(a->sketch == b->sketch) || a->face != b->face) {
+    if (!(a->sketch == b->sketch) || a->face != b->face || a->onPlane != b->onPlane) {
         return false;
     }
-    return a->face || samePlane(a->plane, b->plane);
+    return a->face || !a->onPlane.isNull() || samePlane(a->plane, b->plane);
 }
 
 // Every sketch has a history entry and every sketch entry a sketch.
@@ -89,6 +89,17 @@ void buildImport(Feature& f, BuildState& state) {
 
 void buildSketch(PartModel& m, Feature& f, const BuildState& state) {
     SketchFeature* s = m.sketch(f.id);
+    if (s && !s->onPlane.isNull()) {
+        // On a reference plane: the sketch takes the plane's axes as they are now.
+        const auto it = std::find_if(state.planes.begin(), state.planes.end(),
+                                     [&](const BuiltPlane& p) { return p.id == s->onPlane; });
+        if (it == state.planes.end()) {
+            setError(f, tr("The plane this sketch is on is gone or failed. Edit the sketch plane or delete the sketch."));
+            return;
+        }
+        s->plane = it->axes;
+        return;
+    }
     if (!s || !s->face) {
         return;
     }
@@ -567,6 +578,20 @@ void buildDraft(Feature& f, BuildState& state) {
     }
 }
 
+// Reference plane: the base plane moved along its normal.
+void buildPlane(Feature& f, BuildState& state) {
+    QString why;
+    const std::optional<gp_Ax3> base = resolvePlane(f.plane.base, state, &why);
+    if (!base) {
+        setError(f, why);
+        return;
+    }
+    const double d = f.plane.flip ? -f.plane.distance : f.plane.distance;
+    gp_Ax3 axes = *base;
+    axes.Translate(gp_Vec(base->Direction()) * d);
+    state.planes.push_back({f.id, axes});
+}
+
 // Bodies for display from the final state, keeping what the user set on them.
 void publishBodies(PartModel& m, const BuildState& state) {
     std::vector<Body> out;
@@ -602,6 +627,53 @@ void publishBodies(PartModel& m, const BuildState& state) {
 } // namespace
 
 std::string namingKey(const QUuid& id) { return id.toString(QUuid::WithoutBraces).left(8).toStdString(); }
+
+gp_Ax3 standardPlane(int which) {
+    switch (which) {
+    case 1: return gp_Ax3(gp_Pnt(0, 0, 0), gp_Dir(0, 1, 0), gp_Dir(1, 0, 0));  // Top: sketch Y is -Z
+    case 2: return gp_Ax3(gp_Pnt(0, 0, 0), gp_Dir(1, 0, 0), gp_Dir(0, 0, -1)); // Right: sketch X is -Z
+    default: return gp_Ax3(gp_Pnt(0, 0, 0), gp_Dir(0, 0, 1), gp_Dir(1, 0, 0)); // Front
+    }
+}
+
+std::optional<gp_Ax3> resolvePlane(const PlaneRef& ref, const BuildState& state, QString* why,
+                                   kernel::RefStatus* status) {
+    if (status) {
+        *status = kernel::RefStatus::Exact;
+    }
+    if (!ref.feature.isNull()) {
+        for (const BuiltPlane& p : state.planes) {
+            if (p.id == ref.feature) {
+                return p.axes;
+            }
+        }
+        if (why) {
+            *why = tr("The reference plane it uses is gone or failed.");
+        }
+        return std::nullopt;
+    }
+    if (ref.face) {
+        const kernel::Resolved r = kernel::resolve(shapesOf(state), *ref.face);
+        if (status) {
+            *status = r.status;
+        }
+        if (r.status == kernel::RefStatus::Missing) {
+            if (why) {
+                *why = tr("The face it uses is gone. Edit the feature and pick it again.");
+            }
+            return std::nullopt;
+        }
+        const std::optional<gp_Pln> plane = kernel::planeOfFace(r.face);
+        if (!plane) {
+            if (why) {
+                *why = tr("The face it uses is no longer flat.");
+            }
+            return std::nullopt;
+        }
+        return kernel::sketchAxesOnFace(*plane);
+    }
+    return standardPlane(ref.standard);
+}
 
 void rebuild(PartModel& m, const PartModel* previous) {
     const auto started = std::chrono::steady_clock::now();
@@ -654,6 +726,7 @@ void rebuild(PartModel& m, const PartModel* previous) {
         case FeatureType::Chamfer: buildEdgeFeature(f, next); break;
         case FeatureType::Shell: buildShell(f, next); break;
         case FeatureType::Draft: buildDraft(f, next); break;
+        case FeatureType::Plane: buildPlane(f, next); break;
         }
         if (f.state == FeatureState::Error) {
             f.after = state; // a failed feature changes nothing
@@ -664,6 +737,7 @@ void rebuild(PartModel& m, const PartModel* previous) {
         state = f.after;
     }
     publishBodies(m, *state);
+    m.planes = state->planes;
     const double ms =
         std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();
     if (k < n) {

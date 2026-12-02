@@ -31,6 +31,7 @@ QString iconFor(const doc::Feature& f) {
     case doc::FeatureType::Chamfer: return QStringLiteral("chamfer");
     case doc::FeatureType::Shell: return QStringLiteral("shell");
     case doc::FeatureType::Draft: return QStringLiteral("draft");
+    case doc::FeatureType::Plane: return QStringLiteral("plane");
     }
     return QStringLiteral("tree-folder");
 }
@@ -178,6 +179,18 @@ QUuid FeatureTreePanel::selectedFeature() const {
         }
     }
     return {};
+}
+
+int FeatureTreePanel::selectedDefaultPlane() const {
+    static const QString keys[] = {QStringLiteral("plane.front"), QStringLiteral("plane.top"), QStringLiteral("plane.right")};
+    for (const QTreeWidgetItem* item : m_tree->selectedItems()) {
+        for (int i = 0; i < 3; ++i) {
+            if (item->data(0, kIdRole).toString() == keys[i]) {
+                return i;
+            }
+        }
+    }
+    return -1;
 }
 
 QUuid FeatureTreePanel::selectedSketch() const {

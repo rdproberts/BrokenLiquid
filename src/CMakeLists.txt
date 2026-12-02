@@ -82,6 +82,7 @@ add_library(bl_ui STATIC
     ui/EdgeFeatureCommand.cpp ui/EdgeFeatureCommand.h
     ui/ShellCommand.cpp      ui/ShellCommand.h
     ui/DraftCommand.cpp      ui/DraftCommand.h
+    ui/PlaneCommand.cpp      ui/PlaneCommand.h
     ui/HomePage.cpp          ui/HomePage.h
     ui/OptionsDialog.cpp     ui/OptionsDialog.h
     ui/MainWindow.cpp        ui/MainWindow.h)

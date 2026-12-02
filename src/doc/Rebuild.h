@@ -14,6 +14,14 @@ void rebuild(PartModel& model, const PartModel* previous = nullptr);
 // The key a feature's faces are named with (its id, stable across renames).
 std::string namingKey(const QUuid& id);
 
+// The default planes: 0 Front (XY), 1 Top (XZ), 2 Right (YZ), with the axes sketches on them use.
+gp_Ax3 standardPlane(int which);
+// The plane `ref` stands for at a point of the history (`state`: everything built before the
+// feature asking). A face gives the axes a sketch on it would get. Null, with `why`, if the
+// reference plane or face is gone; `status` says whether a face was found exactly.
+std::optional<gp_Ax3> resolvePlane(const PlaneRef& ref, const BuildState& state, QString* why = nullptr,
+                                   kernel::RefStatus* status = nullptr);
+
 // The solid an extrude sweeps before it is merged or cut (also the command's preview). `before`:
 // the bodies before the feature (Through All goes through them). Null with `error` on failure.
 // The solid a revolve sweeps from its sketch (before it is merged or cut).

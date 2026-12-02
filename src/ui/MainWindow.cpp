@@ -23,6 +23,7 @@
 #include "ui/Icons.h"
 #include "ui/MeasureCommand.h"
 #include "ui/OptionsDialog.h"
+#include "ui/PlaneCommand.h"
 #include "ui/PropertyPanel.h"
 #include "ui/ResourcePane.h"
 #include "ui/SectionCommand.h"
@@ -107,7 +108,7 @@ const char* const kDocumentCommands[] = {
     "view.trimetric", "view.normalTo", "view.style.shadedEdges", "view.style.shaded", "view.style.hlr",
     "view.style.hlv", "view.style.wireframe", "evaluate.measure", "evaluate.massProps", "evaluate.check",
     "window.next", "sketch.sketch", "file.save", "file.saveAs", "file.export", "features.extrude", "features.extrudeCut", "edit.rebuild",
-    "features.revolve", "features.revolveCut", "features.fillet", "features.chamfer", "features.shell", "features.draft"};
+    "features.revolve", "features.revolveCut", "features.fillet", "features.chamfer", "features.shell", "features.draft", "features.plane"};
 
 // Sketch tools: command id -> tool (enabled while a sketch is open).
 struct SketchToolDef {
@@ -501,7 +502,6 @@ void MainWindow::registerCommands() {
         {"features.linearPattern", tr("Linear Pattern"), "linear-pattern"},
         {"features.circularPattern", tr("Circular Pattern"), "circular-pattern"},
         {"features.mirror", tr("Mirror"), "mirror"},
-        {"features.plane", tr("Plane"), "plane"},
         {"features.axis", tr("Axis"), "axis"},
         {"features.point", tr("Point"), "point"},
         {"features.csys", tr("Coordinate System"), "csys"},
@@ -528,6 +528,8 @@ void MainWindow::registerCommands() {
             tr("Hollow a body out, leaving the picked faces open"), [this] { startShell(); });
     command("features.draft", tr("Draft"), "draft", QKeySequence(),
             tr("Tilt faces by an angle so the part comes out of a mould"), [this] { startDraft(); });
+    command("features.plane", tr("Plane"), "plane", QKeySequence(),
+            tr("Add a reference plane at a distance from another plane or a flat face"), [this] { startPlane(); });
     for (const auto& f : features) {
         planned(f.id, f.label, "Phase 3 (Part modelling)", f.icon);
     }
@@ -1294,6 +1296,20 @@ void MainWindow::startSketch() {
             editSketch(id);
             return;
         }
+        // A plane picked in the Feature Tree: a default plane or a reference plane that built.
+        if (const int which = m_tree->selectedDefaultPlane(); which >= 0) {
+            startSketchOn(referencePlane(which), referencePlaneName(which));
+            return;
+        }
+        if (const QUuid id = m_tree->selectedFeature(); !id.isNull()) {
+            const doc::PartModel& m = activeDocument()->model();
+            for (const doc::BuiltPlane& p : m.planes) {
+                if (p.id == id) {
+                    startSketchOn(p.axes, m.feature(id)->name, std::nullopt, id);
+                    return;
+                }
+            }
+        }
         for (const auto& pick : m_activeView->viewer()->selection()) {
             if (const auto plane = planarFace(pick.shape)) {
                 const doc::Body* body = activeDocument()->model().body(m_activeView->bodyOf(pick.object));
@@ -1307,12 +1323,13 @@ void MainWindow::startSketch() {
         }
     }
     startCommand(std::make_unique<SketchPlaneCommand>(
-        *this, [this](const gp_Ax3& plane, const QString& name, std::optional<kernel::FaceRef> face) {
-            startSketchOn(plane, name, face);
+        *this, [this](const gp_Ax3& plane, const QString& name, std::optional<kernel::FaceRef> face, const QUuid& onPlane) {
+            startSketchOn(plane, name, face, onPlane);
         }));
 }
 
-void MainWindow::startSketchOn(const gp_Ax3& plane, const QString& planeName, const std::optional<kernel::FaceRef>& face) {
+void MainWindow::startSketchOn(const gp_Ax3& plane, const QString& planeName, const std::optional<kernel::FaceRef>& face,
+                               const QUuid& onPlane) {
     doc::Document* d = activeDocument();
     if (!d) {
         return;
@@ -1322,6 +1339,7 @@ void MainWindow::startSketchOn(const gp_Ax3& plane, const QString& planeName, co
     feature.planeName = planeName;
     feature.plane = plane;
     feature.face = face;
+    feature.onPlane = onPlane;
     startCommand(std::make_unique<SketchEditor>(*this, std::move(feature), true));
 }
 
@@ -1432,6 +1450,17 @@ void MainWindow::startShell() {
     }
 }
 
+void MainWindow::startPlane() {
+    if (!activeDocument() || !m_activeView) {
+        showStatus(tr("Open or create a part first."));
+        return;
+    }
+    if (sketchEditor()) {
+        finishCommand(true);
+    }
+    startCommand(std::make_unique<PlaneCommand>(*this));
+}
+
 void MainWindow::startDraft() {
     if (readyForBodyFeature()) {
         startCommand(std::make_unique<DraftCommand>(*this));
@@ -1490,6 +1519,8 @@ void MainWindow::editFeature(const QUuid& id) {
         startCommand(std::make_unique<ShellCommand>(*this, id));
     } else if (f->type == doc::FeatureType::Draft) {
         startCommand(std::make_unique<DraftCommand>(*this, id));
+    } else if (f->type == doc::FeatureType::Plane) {
+        startCommand(std::make_unique<PlaneCommand>(*this, id));
     } else if (f->type == doc::FeatureType::Sketch) {
         editSketch(id);
     }
@@ -2390,6 +2421,9 @@ void MainWindow::runDemo(const QString& demo) {
             if (demo.startsWith(QLatin1String("part-draft"))) {
                 runDraftDemo(demo == QLatin1String("part-draft-panel"));
             }
+            if (demo.startsWith(QLatin1String("part-plane"))) {
+                runPlaneDemo(demo == QLatin1String("part-plane-panel"));
+            }
             if (demo == QLatin1String("part-fillet-edit")) {
                 // Edit Fillet1 again: the model goes back to before it, its edges picked.
                 for (const doc::Feature& f : activeDocument()->model().features) {
@@ -2607,6 +2641,65 @@ void MainWindow::runShellDemo(bool stopInPanel) {
     GProp_GProps props;
     BRepGProp::VolumeProperties(d->model().bodies.front().shape, props);
     spdlog::info("demo part-shell: volume {:.2f}", props.Mass());
+}
+
+void MainWindow::runPlaneDemo(bool stopInPanel) {
+    // On the bracket of the part demo: a plane 15 mm in front of its front face, then a sketch on
+    // that plane (a circle) extruded 5 mm as a new body.
+    doc::Document* d = activeDocument();
+    if (!d || d->model().bodies.empty()) {
+        return;
+    }
+    TopoDS_Face front;
+    double maxZ = -1e100;
+    for (TopExp_Explorer it(d->model().bodies.front().shape, TopAbs_FACE); it.More(); it.Next()) {
+        const auto plane = planarFace(it.Current());
+        if (plane && plane->Axis().Direction().Z() > 0.999 && plane->Location().Z() > maxZ) {
+            maxZ = plane->Location().Z();
+            front = TopoDS::Face(it.Current());
+        }
+    }
+    startPlane();
+    auto* command = dynamic_cast<PlaneCommand*>(m_command.get());
+    if (!command || front.IsNull()) {
+        return;
+    }
+    doc::PlaneRef base;
+    base.face = kernel::referenceTo(d->model().bodies.front().named, front);
+    command->setBase(base);
+    command->setDistance(15.0);
+    if (stopInPanel) {
+        return;
+    }
+    finishCommand(true);
+    if (m_command || d->model().planes.empty()) {
+        spdlog::error("demo part-plane: plane refused");
+        finishCommand(false, true);
+        return;
+    }
+    const doc::BuiltPlane plane = d->model().planes.back();
+    spdlog::info("demo part-plane: plane at z {:.2f}", plane.axes.Location().Z());
+    startSketchOn(plane.axes, d->model().feature(plane.id)->name, std::nullopt, plane.id);
+    if (SketchEditor* e = sketchEditor()) {
+        e->setTool(SketchEditor::Tool::Circle);
+        e->clickAt(20, 20);
+        e->clickAt(28, 20);
+    }
+    finishCommand(true); // close the sketch
+    startExtrude(false);
+    if (auto* x = dynamic_cast<ExtrudeCommand*>(m_command.get())) {
+        x->setDepth(5.0);
+    }
+    finishCommand(true);
+    if (m_command) {
+        spdlog::error("demo part-plane: extrude refused");
+        finishCommand(false, true);
+        return;
+    }
+    spdlog::info("demo part-plane: {} bodies", d->model().bodies.size());
+    if (m_activeView) {
+        m_activeView->viewer()->setStandardView(render::StandardView::Isometric);
+    }
 }
 
 void MainWindow::runDraftDemo(bool stopInPanel) {
