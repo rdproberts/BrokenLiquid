@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <charconv>
 #include <cmath>
 #include <cstdio>
 #include <numbers>
@@ -239,10 +240,13 @@ private:
         if (m_i == start) {
             return std::nullopt;
         }
+        // The whole run of digits and points, whatever the C locale says a decimal point is
+        // ("1.2.3" is not a number, not 1.2).
         double value = 0.0;
-        try {
-            value = std::stod(std::string(m_s.substr(start, m_i - start)));
-        } catch (...) {
+        const char* first = m_s.data() + start;
+        const char* last = m_s.data() + m_i;
+        const auto [end, status] = std::from_chars(first, last, value);
+        if (status != std::errc() || end != last) {
             return std::nullopt;
         }
         if (!length) {

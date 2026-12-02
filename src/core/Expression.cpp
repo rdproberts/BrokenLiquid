@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <charconv>
 #include <cmath>
 #include <numbers>
 
@@ -136,13 +137,9 @@ private:
             }
         }
         const std::string text(m_s.substr(start, m_i - start));
-        size_t used = 0;
-        try {
-            t.q.value = std::stod(text, &used);
-        } catch (...) {
-            used = 0;
-        }
-        if (used != text.size()) {
+        // Locale-independent, and all of it ("1.2.3" is not a number).
+        const auto [end, status] = std::from_chars(text.data(), text.data() + text.size(), t.q.value);
+        if (status != std::errc() || end != text.data() + text.size()) {
             error = "Not a number: " + quoted(text);
             return false;
         }

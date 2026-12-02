@@ -180,6 +180,7 @@ TEST(Expression, Errors) {
     EXPECT_EQ(errorOf("2mm ^ 0.5"), "a length can only be raised to a whole power");
     EXPECT_EQ(errorOf("\"Sketch 2.D1"), "A quoted name is missing its closing \"");
     EXPECT_EQ(errorOf("asin(2)"), "asin needs a value from -1 to 1");
+    EXPECT_EQ(errorOf("1.2.3"), "Not a number: '1.2.3'");
 }
 
 TEST(Expression, NamesAndRenaming) {

@@ -62,6 +62,12 @@ TEST(Units, RejectsGarbage) {
     EXPECT_FALSE(units::parseLength("(1", mm()));
     EXPECT_FALSE(units::parseLength("1 / 0", mm()));
     EXPECT_FALSE(units::parseLength("3 apples", mm()));
+    EXPECT_FALSE(units::parseLength("1.2.3", mm())); // not 1.2
+    EXPECT_FALSE(units::parseLength("1..5", mm()));
+    EXPECT_FALSE(units::parseLength(".", mm()));
+    EXPECT_FALSE(units::parseLength("1e999", mm()));
+    EXPECT_DOUBLE_EQ(*units::parseLength(".5", mm()), 0.5);
+    EXPECT_DOUBLE_EQ(*units::parseLength("5.", mm()), 5.0);
 }
 
 TEST(Units, ParsesAngles) {
