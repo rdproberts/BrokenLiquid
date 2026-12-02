@@ -85,7 +85,7 @@ TEST(Document, UndoRestoresEditedBodies) {
     EXPECT_FALSE(d.isModified());
 }
 
-TEST(Document, AppearanceChangesAreTransactions) {
+TEST(Document, AppearanceAndPropertyChangesAreTransactions) {
     doc::Document d(doc::DocumentType::Part, QStringLiteral("Part1"));
     d.transact(QStringLiteral("Import Body"), [](doc::PartModel& m) {
         addBox(m, QStringLiteral("Box"));
@@ -104,6 +104,16 @@ TEST(Document, AppearanceChangesAreTransactions) {
     }));
     EXPECT_EQ(d.model().color, QColor(0x8A9199));
     ASSERT_EQ(d.model().bodies.front().faceColors.size(), 1u);
+    EXPECT_TRUE(d.transact(QStringLiteral("Edit Properties"), [](doc::PartModel& m) {
+        m.properties = {{QStringLiteral("Part Number"), QStringLiteral("BL-7")}};
+        return true;
+    }));
+    EXPECT_FALSE(d.transact(QStringLiteral("Edit Properties"), [](doc::PartModel& m) {
+        m.properties = {{QStringLiteral("Part Number"), QStringLiteral("BL-7")}}; // no change
+        return true;
+    }));
+    d.undo();
+    EXPECT_TRUE(d.model().properties.empty());
     d.undo();
     EXPECT_TRUE(d.model().bodies.front().faceColors.empty());
     d.undo();

@@ -9,7 +9,7 @@ namespace {
 
 // Cheap structural comparison: did the transaction change anything?
 bool sameModel(const PartModel& a, const PartModel& b) {
-    if (a.units != b.units || a.material != b.material || a.color != b.color || a.importCount != b.importCount || a.bodies.size() != b.bodies.size() ||
+    if (a.units != b.units || a.material != b.material || a.color != b.color || a.properties != b.properties || a.importCount != b.importCount || a.bodies.size() != b.bodies.size() ||
         a.sketchCount != b.sketchCount || a.sketches.size() != b.sketches.size() || a.rollback != b.rollback ||
         a.extrudeCount != b.extrudeCount || a.cutCount != b.cutCount || a.features.size() != b.features.size()) {
         return false;

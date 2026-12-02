@@ -6,15 +6,20 @@
 #include <QColorDialog>
 #include <QFileSystemModel>
 #include <QGridLayout>
+#include <QHeaderView>
+#include <QLabel>
 #include <QPainter>
 #include <QPixmap>
 #include <QPushButton>
-#include <QHeaderView>
-#include <QLabel>
+#include <QSignalBlocker>
 #include <QStandardPaths>
+#include <QTableWidget>
 #include <QToolButton>
 #include <QTreeView>
 #include <QVBoxLayout>
+
+#include <algorithm>
+#include <functional>
 
 namespace bl::ui {
 
@@ -34,9 +39,8 @@ ResourcePane::ResourcePane(CommandRegistry& registry, QWidget* parent) : QTabWid
                             tr("Drag standard views onto a drawing sheet.\n\nComing in Phase 5 (Drawings).")),
             QStringLiteral("pane-views"), tr("View Palette"));
     addPage(makeAppearances(), QStringLiteral("pane-appearance"), tr("Appearances"));
-    addPage(makePlaceholder(tr("Properties"),
-                            tr("Part number, description and other custom properties.\n\nComing in Phase 3.")),
-            QStringLiteral("pane-properties"), tr("Properties"));
+    addPage(makeProperties(), QStringLiteral("pane-properties"), tr("Properties"));
+    showProperties(std::nullopt);
 }
 
 QWidget* ResourcePane::makeHomePage(CommandRegistry& registry) {
@@ -172,6 +176,137 @@ QWidget* ResourcePane::makeAppearances() {
     layout->addWidget(remove);
     layout->addStretch(1);
     return page;
+}
+
+QWidget* ResourcePane::makeProperties() {
+    auto* page = new QWidget(this);
+    auto* layout = new QVBoxLayout(page);
+    layout->setContentsMargins(10, 10, 10, 10);
+    layout->setSpacing(8);
+    auto* title = new QLabel(tr("<b>Properties</b>"), page);
+    title->setObjectName(QStringLiteral("PaneTitle"));
+    layout->addWidget(title);
+    m_propertiesHint = new QLabel(page);
+    m_propertiesHint->setWordWrap(true);
+    m_propertiesHint->setObjectName(QStringLiteral("PaneHint"));
+    layout->addWidget(m_propertiesHint);
+
+    m_properties = new QTableWidget(0, 2, page);
+    m_properties->setHorizontalHeaderLabels({tr("Property"), tr("Value")});
+    m_properties->horizontalHeader()->setSectionResizeMode(0, QHeaderView::ResizeToContents);
+    m_properties->horizontalHeader()->setStretchLastSection(true);
+    m_properties->verticalHeader()->hide();
+    m_properties->setSelectionBehavior(QAbstractItemView::SelectRows);
+    m_properties->setEditTriggers(QAbstractItemView::DoubleClicked | QAbstractItemView::EditKeyPressed |
+                                  QAbstractItemView::AnyKeyPressed);
+    connect(m_properties, &QTableWidget::itemChanged, this, [this] {
+        if (!m_fillingProperties) {
+            emitProperties();
+        }
+    });
+    layout->addWidget(m_properties, 1);
+
+    auto* buttons = new QHBoxLayout;
+    m_addProperty = new QPushButton(tr("Add"), page);
+    m_removeProperty = new QPushButton(tr("Remove"), page);
+    connect(m_addProperty, &QPushButton::clicked, this, [this] {
+        // The usual ones first, then numbered ones.
+        QStringList names;
+        for (int r = 0; r < m_properties->rowCount(); ++r) {
+            if (const QTableWidgetItem* item = m_properties->item(r, 0)) {
+                names << item->text();
+            }
+        }
+        QString name;
+        for (const QString& usual : {tr("Part Number"), tr("Description"), tr("Revision"), tr("Author")}) {
+            if (!names.contains(usual)) {
+                name = usual;
+                break;
+            }
+        }
+        for (int n = 1; name.isEmpty(); ++n) {
+            if (!names.contains(tr("Property%1").arg(n))) {
+                name = tr("Property%1").arg(n);
+            }
+        }
+        const int row = m_properties->rowCount();
+        {
+            const QSignalBlocker block(m_properties);
+            m_properties->insertRow(row);
+            m_properties->setItem(row, 0, new QTableWidgetItem(name));
+            m_properties->setItem(row, 1, new QTableWidgetItem());
+        }
+        emitProperties();
+        m_properties->setCurrentCell(row, 1);
+        m_properties->editItem(m_properties->item(row, 1));
+    });
+    connect(m_removeProperty, &QPushButton::clicked, this, [this] {
+        QList<int> rows;
+        for (const QModelIndex& index : m_properties->selectionModel()->selectedRows()) {
+            rows << index.row();
+        }
+        if (rows.isEmpty() && m_properties->currentRow() >= 0) {
+            rows << m_properties->currentRow();
+        }
+        std::sort(rows.begin(), rows.end(), std::greater<>());
+        {
+            const QSignalBlocker block(m_properties);
+            for (const int r : rows) {
+                m_properties->removeRow(r);
+            }
+        }
+        emitProperties();
+    });
+    buttons->addWidget(m_addProperty);
+    buttons->addWidget(m_removeProperty);
+    buttons->addStretch(1);
+    layout->addLayout(buttons);
+    return page;
+}
+
+void ResourcePane::showProperties(const std::optional<QList<QPair<QString, QString>>>& properties) {
+    if (!m_properties) {
+        return;
+    }
+    m_fillingProperties = true;
+    const QSignalBlocker block(m_properties);
+    const bool part = properties.has_value();
+    m_propertiesHint->setText(part ? tr("Part number, description and other properties of the part, for title blocks "
+                                        "and bills of materials. Double-click a cell to change it.")
+                                   : tr("Open a part to see and change its properties."));
+    const QList<QPair<QString, QString>> rows = properties.value_or(QList<QPair<QString, QString>>{});
+    // Keep the table (and an edit in progress) when nothing changed.
+    bool same = m_properties->rowCount() == rows.size();
+    for (int r = 0; same && r < rows.size(); ++r) {
+        const QTableWidgetItem* name = m_properties->item(r, 0);
+        const QTableWidgetItem* value = m_properties->item(r, 1);
+        same = name && value && name->text() == rows[r].first && value->text() == rows[r].second;
+    }
+    if (!same) {
+        m_properties->setRowCount(0);
+        for (const auto& [name, value] : rows) {
+            const int r = m_properties->rowCount();
+            m_properties->insertRow(r);
+            m_properties->setItem(r, 0, new QTableWidgetItem(name));
+            m_properties->setItem(r, 1, new QTableWidgetItem(value));
+        }
+    }
+    m_properties->setEnabled(part);
+    m_addProperty->setEnabled(part);
+    m_removeProperty->setEnabled(part);
+    m_fillingProperties = false;
+}
+
+void ResourcePane::emitProperties() {
+    QList<QPair<QString, QString>> rows;
+    for (int r = 0; r < m_properties->rowCount(); ++r) {
+        const QTableWidgetItem* name = m_properties->item(r, 0);
+        const QTableWidgetItem* value = m_properties->item(r, 1);
+        if (name && !name->text().trimmed().isEmpty()) {
+            rows.append({name->text().trimmed(), value ? value->text() : QString()});
+        }
+    }
+    emit propertiesEdited(rows);
 }
 
 QWidget* ResourcePane::makePlaceholder(const QString& title, const QString& text) {

@@ -179,6 +179,7 @@ private:
     // The Appearances pane: `color` (unset: none) on the selected faces, else the selected bodies,
     // else the whole part.
     void applyAppearance(const std::optional<QColor>& color);
+    void showProperties(); // the active part's custom properties in the Resource Pane
     void deleteBodies(const QList<QUuid>& ids);
     void setDocumentUnits(const Units& units);
 

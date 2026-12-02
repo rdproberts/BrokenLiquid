@@ -300,6 +300,13 @@ bool savePart(const PartModel& m, const QString& path, QString* error) {
     if (m.color) {
         model["appearance"] = str(m.color->name(QColor::HexRgb));
     }
+    if (!m.properties.empty()) {
+        json properties = json::array();
+        for (const CustomProperty& p : m.properties) {
+            properties.push_back({{"name", str(p.name)}, {"value", str(p.value)}});
+        }
+        model["properties"] = properties;
+    }
     if (!m.equations.empty()) {
         json equations = json::array();
         for (const Equation& eq : m.equations) {
@@ -694,6 +701,9 @@ LoadedPart loadPart(const QString& path) {
             if (!m.material.isSet()) {
                 m.material = {};
             }
+        }
+        for (const json& j : model.value("properties", json::array())) {
+            m.properties.push_back({qstr(j, "name"), qstr(j, "value")});
         }
         if (model.contains("appearance")) {
             const QColor color(QString::fromStdString(model.at("appearance").get<std::string>()));

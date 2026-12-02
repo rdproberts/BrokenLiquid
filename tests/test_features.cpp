@@ -652,7 +652,7 @@ TEST(Features, RevolveAboutAnAxisOutsideTheSketch) {
     EXPECT_TRUE(loaded.model.feature(id)->revolve == m.feature(id)->revolve);
 }
 
-TEST(PartFile, AppearancesSurviveRebuildsAndFiles) {
+TEST(PartFile, AppearancesAndPropertiesSurviveRebuildsAndFiles) {
     doc::PartModel m;
     doc::SketchFeature& base = addSketch(m, kFront, QStringLiteral("Sketch1"));
     sketch::addRectangle(base.sketch, P2{0, 0}, P2{40, 30});
@@ -660,6 +660,8 @@ TEST(PartFile, AppearancesSurviveRebuildsAndFiles) {
     doc::rebuild(m);
     ASSERT_EQ(m.bodies.size(), 1u);
     m.color = QColor(0x2E78C1);
+    m.properties = {{QStringLiteral("Part Number"), QStringLiteral("BL-0042")},
+                    {QStringLiteral("Description"), QStringLiteral("Bracket, Ø 6 holes")}};
     doc::Body& body = m.bodies.front();
     body.color = QColor(0xC0392B);
     const TopoDS_Face top = body.named.find(doc::namingKey(boss) + "/EndCap").front();
@@ -682,6 +684,7 @@ TEST(PartFile, AppearancesSurviveRebuildsAndFiles) {
     ASSERT_TRUE(loaded.ok) << loaded.error.toStdString();
     doc::rebuild(loaded.model);
     EXPECT_EQ(loaded.model.color, m.color);
+    EXPECT_EQ(loaded.model.properties, m.properties);
     ASSERT_EQ(loaded.model.bodies.size(), 1u);
     EXPECT_EQ(loaded.model.bodies.front().color, m.bodies.front().color);
     EXPECT_EQ(loaded.model.bodies.front().faceColors, m.bodies.front().faceColors);

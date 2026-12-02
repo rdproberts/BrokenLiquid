@@ -893,6 +893,21 @@ void MainWindow::buildDocks() {
     m_resources = new ResourcePane(*m_registry, this);
     connect(m_resources, &ResourcePane::openFileRequested, this, &MainWindow::openFile);
     connect(m_resources, &ResourcePane::appearanceRequested, this, &MainWindow::applyAppearance);
+    connect(m_resources, &ResourcePane::propertiesEdited, this, [this](const QList<QPair<QString, QString>>& rows) {
+        doc::Document* d = activeDocument();
+        if (!d) {
+            return;
+        }
+        std::vector<doc::CustomProperty> properties;
+        for (const auto& [name, value] : rows) {
+            properties.push_back({name, value});
+        }
+        d->transact(tr("Edit Properties"), [&properties](doc::PartModel& m) {
+            m.properties = properties;
+            return true;
+        });
+        showProperties(); // rows without a name are dropped
+    });
     auto* right = new QDockWidget(tr("Resources"), this);
     right->setObjectName(QStringLiteral("ResourceDock"));
     right->setWidget(m_resources);
@@ -1069,6 +1084,7 @@ void MainWindow::setActiveView(DocumentView* view) {
             }
             updateUnitsStatus();
             updateSelectionStatus();
+            showProperties();
         }));
         m_activeConnections.push_back(connect(d, &doc::Document::titleChanged, this, &MainWindow::updateDocumentState));
         m_central->setCurrentWidget(m_documents);
@@ -1078,6 +1094,7 @@ void MainWindow::setActiveView(DocumentView* view) {
     }
     m_tree->setDocument(view ? view->document() : nullptr);
     m_managerTabs->setCurrentWidget(m_tree);
+    showProperties();
     updateDocumentState();
     updateUnitsStatus();
     updateSelectionStatus();
@@ -2129,6 +2146,22 @@ void MainWindow::setBodiesVisible(const QList<QUuid>& ids, bool visible) {
     }
 }
 
+void MainWindow::showProperties() {
+    if (!m_resources) {
+        return;
+    }
+    const doc::Document* d = activeDocument();
+    if (!d) {
+        m_resources->showProperties(std::nullopt);
+        return;
+    }
+    QList<QPair<QString, QString>> rows;
+    for (const doc::CustomProperty& p : d->model().properties) {
+        rows.append({p.name, p.value});
+    }
+    m_resources->showProperties(rows);
+}
+
 void MainWindow::applyAppearance(const std::optional<QColor>& color) {
     doc::Document* d = activeDocument();
     DocumentView* view = activeView();
@@ -2957,6 +2990,16 @@ void MainWindow::runDemo(const QString& demo) {
                 m_resources->setCurrentIndex(3);
                 spdlog::info("demo part-appearance: {} face(s) picked, {} coloured", picked,
                              activeDocument()->model().bodies.front().faceColors.size());
+            }
+            if (demo.startsWith(QLatin1String("part-properties"))) {
+                activeDocument()->transact(tr("Edit Properties"), [](doc::PartModel& m) {
+                    m.properties = {{QStringLiteral("Part Number"), QStringLiteral("BL-0042")},
+                                    {QStringLiteral("Description"), QStringLiteral("Mounting bracket")},
+                                    {QStringLiteral("Revision"), QStringLiteral("B")}};
+                    return true;
+                });
+                m_resources->setCurrentIndex(4);
+                spdlog::info("demo part-properties: {} properties", activeDocument()->model().properties.size());
             }
             if (demo.startsWith(QLatin1String("part-material"))) {
                 MaterialDialog dialog(activeDocument()->model().material, units(), this);

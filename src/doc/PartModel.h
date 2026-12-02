@@ -38,6 +38,15 @@ struct Body {
     std::vector<std::pair<kernel::FaceRef, QColor>> faceColors; // single faces in their own colour, found by name
 };
 
+// A custom property of a part (PLAN.md 3.2): part number, description, ... for title blocks and
+// bills of materials.
+struct CustomProperty {
+    QString name;
+    QString value;
+
+    bool operator==(const CustomProperty&) const = default;
+};
+
 // A 2D sketch on a plane (PLAN.md 6.6). The plane's X and Y directions are the sketch's axes and
 // its location is the sketch origin. A sketch on a model face keeps a reference to the face and
 // follows it when the model changes.
@@ -529,6 +538,7 @@ struct PartModel {
     Units units;
     Material material;
     std::optional<QColor> color; // the part's appearance: the colour of bodies without one of their own
+    std::vector<CustomProperty> properties; // in the user's order
     std::vector<Equation> equations; // in the order the user wrote them
     int importCount = 0;  // numbering for "Imported1", ...
     int sketchCount = 0;  // "Sketch1", ...
