@@ -64,10 +64,12 @@ static ShapeStats statsOf(const TopoDS_Shape& shape) {
         box.Get(s.bbox[0], s.bbox[1], s.bbox[2], s.bbox[3], s.bbox[4], s.bbox[5]);
     }
 
-    BRepCheck_Analyzer analyzer(shape);
+    BRepCheck_Analyzer analyzer(shape, true, true); // in parallel
     s.valid = analyzer.IsValid();
     return s;
 }
+
+bool isValid(const TopoDS_Shape& shape) { return BRepCheck_Analyzer(shape, true, true).IsValid(); }
 
 namespace {
 
@@ -100,7 +102,7 @@ static GeometryCheck checkOf(const TopoDS_Shape& shape, double smallEdge) {
         return out;
     }
     out.solids = countOf(shape, TopAbs_SOLID);
-    BRepCheck_Analyzer analyzer(shape);
+    BRepCheck_Analyzer analyzer(shape, true, true); // in parallel
     out.valid = analyzer.IsValid();
     if (!out.valid) {
         std::map<std::string, int> counts;

@@ -24,6 +24,10 @@ struct ShapeStats {
 // Topology counts (unique sub-shapes), volume, area, bounding box and validity.
 ShapeStats computeStats(const TopoDS_Shape& shape);
 
+// Whether the kernel's checker finds nothing wrong with the shape. The sub-shapes are checked in
+// parallel: on a body of hundreds of faces the check costs more than most features themselves.
+bool isValid(const TopoDS_Shape& shape);
+
 // Mass properties of the solids in a shape at a uniform density (PLAN.md 6.7). Lengths are in
 // mm, density in g/cm³, mass in g and moments of inertia in g·mm².
 struct MassProperties {

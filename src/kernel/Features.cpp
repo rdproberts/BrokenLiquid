@@ -1,5 +1,6 @@
 #include "kernel/Features.h"
 
+#include "kernel/ShapeInfo.h"
 #include "sketch/Geometry.h"
 
 #include <BRepAlgoAPI_Common.hxx>
@@ -12,7 +13,6 @@
 #include <BRepBuilderAPI_MakePolygon.hxx>
 #include <BRepBuilderAPI_MakeWire.hxx>
 #include <BRepBuilderAPI_Transform.hxx>
-#include <BRepCheck_Analyzer.hxx>
 #include <BRepExtrema_DistShapeShape.hxx>
 #include <BRepFilletAPI_MakeChamfer.hxx>
 #include <BRepFilletAPI_MakeFillet.hxx>
@@ -278,7 +278,7 @@ bool loopsComeClose(const sketch::Sketch& s, const Region& region) {
 // the wrong way round (a lone clockwise wire is an infinite face, which the check refuses).
 bool validFace(const TopoDS_Face& face, const TopoDS_Wire& outer, bool wireByWire) {
     if (!wireByWire) {
-        return BRepCheck_Analyzer(face).IsValid();
+        return isValid(face);
     }
     TopLoc_Location location;
     const Handle(Geom_Surface) surface = BRep_Tool::Surface(face, location);
@@ -287,7 +287,7 @@ bool validFace(const TopoDS_Face& face, const TopoDS_Wire& outer, bool wireByWir
         TopoDS_Face one;
         builder.MakeFace(one, surface, location, BRep_Tool::Tolerance(face));
         builder.Add(one, it.Value().IsSame(outer) ? it.Value() : it.Value().Reversed());
-        if (!BRepCheck_Analyzer(one).IsValid()) {
+        if (!isValid(one)) {
             return false;
         }
     }
@@ -428,7 +428,7 @@ Profile buildProfile(const sketch::Sketch& s, const gp_Ax3& plane, const sketch:
             ShapeFix_Face fix(face);
             fix.Perform();
             face = fix.Face();
-            if (!BRepCheck_Analyzer(face).IsValid()) {
+            if (!isValid(face)) {
                 fail(error, "the contour does not make a valid face (does it cross itself?)");
                 return {};
             }
@@ -520,7 +520,7 @@ NamedShape revolve(const Profile& profile, const gp_Ax1& axis, double angle, con
                 part.add(TopoDS::Face(revol.LastShape()), feature + "/EndCap");
             }
             orientAsInShape(part);
-            if (!BRepCheck_Analyzer(part.shape).IsValid()) {
+            if (!isValid(part.shape)) {
                 fail(error, "the revolved body is not valid (does the profile cross the axis?)");
                 return {};
             }
@@ -555,7 +555,7 @@ NamedShape finishEdgeOp(Maker& op, const NamedShape& body, const std::string& fe
     r.shape = singleSolidOrSelf(op.Shape());
     carryNames(op, body, r);
     nameGenerated(op, body, r, feature, role);
-    if (!BRepCheck_Analyzer(r.shape).IsValid()) {
+    if (!isValid(r.shape)) {
         fail(error, std::string("the ") + what + " made an invalid body (try a smaller size)");
         return {};
     }
@@ -706,7 +706,7 @@ NamedShape shell(const NamedShape& body, const std::vector<TopoDS_Face>& openFac
             }
             NamedShape r;
             r.shape = singleSolidOrSelf(op.Shape());
-            if (!hasSolid(r.shape) || !BRepCheck_Analyzer(r.shape).IsValid()) {
+            if (!hasSolid(r.shape) || !isValid(r.shape)) {
                 continue;
             }
             carryNames(op, body, r);
@@ -796,7 +796,7 @@ NamedShape draft(const NamedShape& body, const std::vector<TopoDS_Face>& faces, 
         }
         NamedShape r;
         r.shape = singleSolidOrSelf(op.Shape());
-        if (!hasSolid(r.shape) || !BRepCheck_Analyzer(r.shape).IsValid()) {
+        if (!hasSolid(r.shape) || !isValid(r.shape)) {
             fail(error, "the drafted body is not valid (try a smaller angle)");
             return {};
         }
@@ -948,7 +948,7 @@ NamedShape trimByFace(const NamedShape& prism, const TopoDS_Face& surface, const
                 r.add(TopoDS::Face(inResult(i)), feature + "/EndCap");
             }
         }
-        if (!BRepCheck_Analyzer(r.shape).IsValid()) {
+        if (!isValid(r.shape)) {
             fail(error, "the trimmed solid is not valid");
             return {};
         }
@@ -1136,7 +1136,7 @@ NamedShape sweep(const Profile& profile, const TopoDS_Wire& path, const std::str
                 }
                 part = nameSwept(pipe, profile.edges, feature, sketchKey);
             }
-            if (!hasSolid(part.shape) || !BRepCheck_Analyzer(part.shape).IsValid()) {
+            if (!hasSolid(part.shape) || !isValid(part.shape)) {
                 fail(error, "the swept body is not valid (does the path turn tighter than the profile is wide?)");
                 return {};
             }
@@ -1191,7 +1191,7 @@ NamedShape loft(const std::vector<LoftSection>& sections, bool ruled, const std:
             return {};
         }
         NamedShape part = nameSwept(op, sections.front().profile.edges, feature, sections.front().sketchKey);
-        if (!hasSolid(part.shape) || !BRepCheck_Analyzer(part.shape).IsValid()) {
+        if (!hasSolid(part.shape) || !isValid(part.shape)) {
             fail(error, "the lofted body is not valid (do the profiles cross or twist?)");
             return {};
         }
@@ -1314,7 +1314,7 @@ NamedShape holeSolid(const gp_Ax1& axis, const HoleShape& h, const std::string& 
             r0.add(f, prefix + "/" + name);
         }
         orientAsInShape(r0);
-        if (!hasSolid(r0.shape) || !BRepCheck_Analyzer(r0.shape).IsValid()) {
+        if (!hasSolid(r0.shape) || !isValid(r0.shape)) {
             fail(error, "the hole is not a valid solid");
             return {};
         }
@@ -1365,7 +1365,7 @@ NamedShape mirrored(const NamedShape& body, const gp_Ax2& plane, const std::stri
     if (r.isNull()) {
         return r;
     }
-    if (!hasSolid(r.shape) || !BRepCheck_Analyzer(r.shape).IsValid()) {
+    if (!hasSolid(r.shape) || !isValid(r.shape)) {
         fail(error, "the mirror image is not a valid body");
         return {};
     }
@@ -1447,7 +1447,7 @@ NamedShape fuse(const NamedShape& a, const NamedShape& b, std::string* error) {
     r.shape = singleSolidOrSelf(op.Shape());
     carryNames(op, a, r);
     carryNames(op, b, r);
-    if (!BRepCheck_Analyzer(r.shape).IsValid()) {
+    if (!isValid(r.shape)) {
         fail(error, "the union made an invalid body");
         return {};
     }
@@ -1464,7 +1464,7 @@ NamedShape cut(const NamedShape& body, const NamedShape& tool, std::string* erro
     r.shape = singleSolidOrSelf(op.Shape());
     carryNames(op, body, r);
     carryNames(op, tool, r);
-    if (!BRepCheck_Analyzer(r.shape).IsValid()) {
+    if (!isValid(r.shape)) {
         fail(error, "the cut made an invalid body");
         return {};
     }
@@ -1481,7 +1481,7 @@ NamedShape common(const NamedShape& a, const NamedShape& b, std::string* error) 
     r.shape = singleSolidOrSelf(op.Shape());
     carryNames(op, a, r);
     carryNames(op, b, r);
-    if (!BRepCheck_Analyzer(r.shape).IsValid()) {
+    if (!isValid(r.shape)) {
         fail(error, "the intersection made an invalid body");
         return {};
     }

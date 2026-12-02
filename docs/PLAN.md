@@ -993,8 +993,6 @@ Tracked here until closed.
 | Gap | Plan |
 |---|---|
 | All numbers come from the development desktop (8th-gen desktop CPU, discrete GPU); the budgets are for a mid-range laptop with integrated GPU | Before v1 (Phase 6): run `bench.ps1` on such a laptop, keep it as `bench/results/reference-laptop.json`, fix what misses |
-| Sketch analysis on large joined sketches: about 1.0 s for 144 joined rectangles (`sketch.analyse.144-joined`), while the solve itself takes under 1 ms. Every sketch edit runs it | Make the degrees-of-freedom analysis incremental or decompose it by connected block; target < 100 ms |
-| Fillet preview on a large body: about 200 ms for 12 rims on the plate of 72 holes (`app.preview.fillet-12-rims`), over the 150 ms budget. The preview rebuilds the fillet on the whole body | Profile (fillet vs naming vs display); consider previewing the fillet faces only, or building on a worker thread |
 | No AddressSanitizer build yet (§11.4) | Add the `asan` preset and run it before the Phase 4 exit |
 | Assembly open and Auto Drawing budgets have no metric | Added with Phases 4 and 5 |
 
@@ -1003,6 +1001,17 @@ The benchmark setup (§11.3) closed three earlier gaps:
 - The timing tests could only catch a hang (30 s limit), not a 2× slowdown.
 - No history of results was kept.
 - Startup, frame rate, idle memory and preview latency were not measured.
+
+Closed since:
+
+- Sketch analysis on large joined sketches took about 1.0 s for 144 joined rectangles
+  (`sketch.analyse.144-joined`), on every sketch edit. Blocks of 256 values or more are now
+  analysed with sparse QR factorisations (rank and free values from one, redundant constraints
+  from a second only when there are more equations than the rank): about 2 ms.
+- The Fillet preview on a large body took about 200 ms for 12 rims on the plate of 72 holes
+  (`app.preview.fillet-12-rims`), over the 150 ms budget. Most of it was the validity check of
+  the whole body after each feature (now checking sub-shapes in parallel) and the triangulation
+  of the fillet faces for display (now meshed in parallel): about 75 ms.
 
 ---
 

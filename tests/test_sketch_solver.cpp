@@ -1,4 +1,5 @@
 #include "SketchFixtures.h"
+#include "bench/BenchModels.h"
 #include "sketch/Geometry.h"
 #include "sketch/Sketch.h"
 #include "sketch/Solver.h"
@@ -312,4 +313,42 @@ TEST(SketchGeometry, LineHelpers) {
     ASSERT_TRUE(x);
     EXPECT_NEAR(x->x, 3.0, kTol);
     EXPECT_NEAR(x->y, 0.0, kTol);
+}
+
+TEST(SketchSolver, LargeSketchesAreAnalysedLikeSmallOnes) {
+    // Joined rectangles are one block of equations: 4 of them (32 values) get the dense analysis,
+    // 144 (1,152 values) the sparse one. Both answer alike: fully defined; a width given twice
+    // names the newer one redundant; the last rectangle's width gone leaves one degree of freedom,
+    // its far corners free.
+    for (const int side : {2, 12}) {
+        const Sketch grid = bl::bench::rectangleGrid(side, true);
+        Sketch s = grid;
+        SolveResult r = solve(s);
+        ASSERT_TRUE(r.converged) << side;
+        EXPECT_EQ(r.status, SketchStatus::FullyDefined) << side;
+        EXPECT_EQ(r.dof, 0) << side;
+        EXPECT_EQ(r.defined.size(), s.points().size() + s.curves().size()) << side;
+
+        s = grid;
+        const Id again = s.addDimension(ConstraintType::Distance, {s.curves().front().id});
+        r = solve(s);
+        ASSERT_TRUE(r.converged) << side;
+        EXPECT_EQ(r.status, SketchStatus::OverDefined) << side;
+        EXPECT_EQ(r.redundant, std::vector<Id>{again}) << side;
+
+        s = grid;
+        const Id lastBottom = s.curves()[s.curves().size() - 4].id;
+        const auto width = std::find_if(s.constraints().begin(), s.constraints().end(), [&](const Constraint& c) {
+            return c.type == ConstraintType::Distance && c.refs == std::vector<Id>{lastBottom};
+        });
+        ASSERT_NE(width, s.constraints().end());
+        ASSERT_TRUE(s.remove(width->id));
+        r = solve(s);
+        ASSERT_TRUE(r.converged) << side;
+        EXPECT_EQ(r.status, SketchStatus::UnderDefined) << side;
+        EXPECT_EQ(r.dof, 1) << side;
+        const auto freePoints = std::count_if(s.points().begin(), s.points().end(),
+                                              [&r](const Point& p) { return !r.isDefined(p.id); });
+        EXPECT_EQ(freePoints, 4) << side; // two corners, each the end of two lines
+    }
 }

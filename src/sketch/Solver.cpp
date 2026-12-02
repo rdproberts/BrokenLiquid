@@ -602,6 +602,95 @@ struct Analysis {
     std::vector<Id> redundant;
 };
 
+// Blocks with at least this many values are analysed with sparse factorisations; smaller ones
+// with the dense pivoted QR, which is the more robust and, at that size, takes microseconds.
+constexpr Eigen::Index kSparseAnalysisFrom = 256;
+
+// A large block (a big sketch joined into one system), sparse. J P = Q R with R = [R11 R12; 0 0]:
+// the rank is R11's, and a value is free if it has a component in the null space
+// P [-R11^-1 R12; I] (to first order it moves without changing any equation). A fully defined
+// block has no null space, so it costs one sparse factorisation. When there are more equations
+// than the rank, the redundant ones come from a second factorisation, of J^T (rows of J scaled to
+// length 1) in creation order without reordering: a column that adds nothing to those before it
+// is an equation the earlier ones already imply, so the newest relation gets the blame, as in the
+// dense analysis. Returns false if a factorisation fails (the caller then goes dense).
+bool analyseLargeBlock(const RowMajorJacobian& j, const std::vector<int>& columns, const std::vector<Eigen::Index>& rows,
+                       const std::vector<int>& local, Analysis& out, std::vector<Eigen::Index>& redundantRows) {
+    const auto bn = static_cast<Eigen::Index>(columns.size());
+    const auto bm = static_cast<Eigen::Index>(rows.size());
+    std::vector<Eigen::Triplet<double>> entries;
+    std::vector<double> rowLength(rows.size(), 0.0);
+    for (Eigen::Index r = 0; r < bm; ++r) {
+        for (RowMajorJacobian::InnerIterator it(j, rows[static_cast<size_t>(r)]); it; ++it) {
+            entries.emplace_back(static_cast<int>(r), local[static_cast<size_t>(it.col())], it.value());
+            rowLength[static_cast<size_t>(r)] += it.value() * it.value();
+        }
+    }
+    Eigen::SparseMatrix<double> jb(bm, bn);
+    jb.setFromTriplets(entries.begin(), entries.end());
+    jb.makeCompressed();
+    double largest = 0.0;
+    for (Eigen::Index c = 0; c < bn; ++c) {
+        largest = std::max(largest, jb.col(c).norm());
+    }
+    Eigen::SparseQR<Eigen::SparseMatrix<double>, Eigen::COLAMDOrdering<int>> qr;
+    qr.setPivotThreshold(1e-9 * largest); // as the dense QR's threshold, relative to the largest column
+    qr.compute(jb);
+    if (qr.info() != Eigen::Success) {
+        return false;
+    }
+    const Eigen::Index rank = qr.rank();
+    const Eigen::Index nullity = bn - rank;
+    std::vector<bool> free(static_cast<size_t>(bn), false);
+    if (nullity > 0) {
+        const Eigen::SparseMatrix<double, Eigen::RowMajor> sorted = qr.matrixR(); // its entries come unsorted
+        const Eigen::SparseMatrix<double> r = sorted;
+        const Eigen::SparseMatrix<double> r11 = r.topLeftCorner(rank, rank);
+        const Eigen::MatrixXd r12 = Eigen::MatrixXd(r.block(0, rank, rank, nullity));
+        Eigen::MatrixXd y(bn, nullity);
+        y.topRows(rank) = -r11.triangularView<Eigen::Upper>().solve(r12);
+        y.bottomRows(nullity).setIdentity();
+        Eigen::MatrixXd z(bn, nullity); // the null space, back in the block's own order
+        const auto& order = qr.colsPermutation().indices();
+        for (Eigen::Index k = 0; k < bn; ++k) {
+            z.row(order(k)) = y.row(k);
+        }
+        // An orthonormal basis of it: a value's squared length there is how much of it is free.
+        const Eigen::HouseholderQR<Eigen::MatrixXd> h(z);
+        const Eigen::MatrixXd basis = h.householderQ() * Eigen::MatrixXd::Identity(bn, nullity);
+        for (Eigen::Index k = 0; k < bn; ++k) {
+            free[static_cast<size_t>(k)] = basis.row(k).squaredNorm() > 1e-7;
+        }
+    }
+    std::vector<Eigen::Index> dependent;
+    if (rank < bm) {
+        std::vector<Eigen::Triplet<double>> transposed;
+        transposed.reserve(entries.size());
+        for (const Eigen::Triplet<double>& e : entries) {
+            transposed.emplace_back(e.col(), e.row(), e.value() / std::sqrt(rowLength[static_cast<size_t>(e.row())]));
+        }
+        Eigen::SparseMatrix<double> jt(bn, bm);
+        jt.setFromTriplets(transposed.begin(), transposed.end());
+        jt.makeCompressed();
+        Eigen::SparseQR<Eigen::SparseMatrix<double>, Eigen::NaturalOrdering<int>> inOrder;
+        inOrder.setPivotThreshold(1e-6); // as the dense analysis's independence test
+        inOrder.compute(jt);
+        if (inOrder.info() != Eigen::Success) {
+            return false;
+        }
+        const auto& order = inOrder.colsPermutation().indices();
+        for (Eigen::Index k = inOrder.rank(); k < bm; ++k) {
+            dependent.push_back(rows[static_cast<size_t>(order(k))]);
+        }
+    }
+    out.rank += static_cast<int>(rank);
+    for (Eigen::Index k = 0; k < bn; ++k) {
+        out.free[static_cast<size_t>(columns[static_cast<size_t>(k)])] = free[static_cast<size_t>(k)];
+    }
+    redundantRows.insert(redundantRows.end(), dependent.begin(), dependent.end());
+    return true;
+}
+
 Analysis analyse(System& sys) {
     Analysis out;
     const int n = sys.variables();
@@ -642,6 +731,15 @@ Analysis analyse(System& sys) {
         const auto bm = static_cast<Eigen::Index>(block.rows.size());
         for (Eigen::Index k = 0; k < bn; ++k) {
             local[static_cast<size_t>(block.columns[static_cast<size_t>(k)])] = static_cast<int>(k);
+        }
+        if (bn >= kSparseAnalysisFrom) {
+            std::vector<Eigen::Index> rows;
+            if (analyseLargeBlock(j, block.columns, block.rows, local, out, rows)) {
+                for (const Eigen::Index i : rows) {
+                    redundant.emplace_back(i, sys.eqs[static_cast<size_t>(i)].constraint);
+                }
+                continue;
+            }
         }
         Eigen::MatrixXd jb = Eigen::MatrixXd::Zero(bm, bn);
         for (Eigen::Index r = 0; r < bm; ++r) {
