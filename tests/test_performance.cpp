@@ -2,6 +2,7 @@
 // are loose, to catch an algorithm going quadratic rather than a slow machine; the times are
 // printed so a run shows where they stand.
 
+#include "doc/PartFile.h"
 #include "doc/Rebuild.h"
 #include "kernel/Naming.h"
 #include "kernel/ShapeInfo.h"
@@ -17,6 +18,8 @@
 #include <TopTools_ShapeMapHasher.hxx>
 #include <TopoDS.hxx>
 #include <gp_Vec.hxx>
+
+#include <QTemporaryDir>
 
 #include <gtest/gtest.h>
 
@@ -365,3 +368,44 @@ TEST(Performance, ExtrudeSketchWithManyHoles) {
     }
 }
 
+
+TEST(Performance, SaveAndOpenALargeSketch) {
+    // Saving runs on every save and autosave, opening on every open, solving on every sketch edit:
+    // a sketch of 4,096 circles, each with its radius dimension (12,000 entities and relations).
+    const int n = 64;
+    doc::PartModel m;
+    doc::SketchFeature sk;
+    sk.name = sk.planeName = QStringLiteral("Sketch1");
+    sk.plane = doc::standardPlane(0);
+    sketch::addRectangle(sk.sketch, {0, 0}, {10.0 * n, 10.0 * n});
+    for (int i = 0; i < n; ++i) {
+        for (int j = 0; j < n; ++j) {
+            const sketch::Id c = sk.sketch.addCircle(5.0 + 10.0 * i, 5.0 + 10.0 * j, 3.0);
+            sk.sketch.addDimension(sketch::ConstraintType::Radius, {c});
+        }
+    }
+    doc::Feature entry;
+    entry.id = sk.id;
+    entry.type = doc::FeatureType::Sketch;
+    m.features.push_back(entry);
+    m.sketches.push_back(std::move(sk));
+
+    QTemporaryDir dir;
+    ASSERT_TRUE(dir.isValid());
+    const QString path = dir.filePath(QStringLiteral("large.blpart"));
+    QString error;
+    bool saved = false;
+    const double save = secondsOf([&] { saved = doc::savePart(m, path, &error); });
+    ASSERT_TRUE(saved) << error.toStdString();
+    doc::LoadedPart loaded;
+    const double open = secondsOf([&] { loaded = doc::loadPart(path); });
+    ASSERT_TRUE(loaded.ok) << loaded.error.toStdString();
+    ASSERT_EQ(loaded.model.sketches.size(), 1u);
+    EXPECT_EQ(loaded.model.sketches.front().sketch, m.sketches.front().sketch);
+    sketch::Sketch solved = loaded.model.sketches.front().sketch;
+    sketch::SolveResult r;
+    const double solve = secondsOf([&] { r = sketch::solve(solved); });
+    EXPECT_TRUE(r.converged);
+    std::printf("[ perf ] sketch of %d circles: save %.3f s, open %.3f s, solve %.3f s\n", n * n, save, open, solve);
+    EXPECT_LT(save + open + solve, 5.0);
+}
