@@ -588,4 +588,6 @@ void FeatureTreePanel::applyFilter(const QString& text) {
     visit(m_root);
 }
 
+QString featureIconName(const doc::Feature& f) { return iconFor(f); }
+
 } // namespace bl::ui

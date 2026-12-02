@@ -27,6 +27,7 @@
 #include "ui/PatternCommand.h"
 #include "ui/HoleCommand.h"
 #include "ui/MaterialDialog.h"
+#include "ui/RebuildIssuesDialog.h"
 #include "ui/AxisPointCommand.h"
 #include "ui/BodyCommand.h"
 #include "ui/EquationsDialog.h"
@@ -118,7 +119,7 @@ const char* const kDocumentCommands[] = {
     "view.back", "view.left", "view.right", "view.top", "view.bottom", "view.isometric", "view.dimetric",
     "view.trimetric", "view.normalTo", "view.style.shadedEdges", "view.style.shaded", "view.style.hlr",
     "view.style.hlv", "view.style.wireframe", "evaluate.measure", "evaluate.massProps", "evaluate.check",
-    "part.material", "features.equations", "features.axis", "features.point", "features.combine", "features.moveCopy", "window.next", "sketch.sketch", "file.save", "file.saveAs", "file.export", "features.extrude", "features.extrudeCut", "edit.rebuild",
+    "part.material", "features.equations", "evaluate.issues", "features.axis", "features.point", "features.combine", "features.moveCopy", "window.next", "sketch.sketch", "file.save", "file.saveAs", "file.export", "features.extrude", "features.extrudeCut", "edit.rebuild",
     "features.revolve", "features.revolveCut", "features.fillet", "features.chamfer", "features.shell", "features.draft", "features.plane",
     "features.mirror", "features.linearPattern", "features.circularPattern", "features.hole", "features.sweep",
     "features.sweepCut", "features.loft", "features.loftCut"};
@@ -652,7 +653,8 @@ void MainWindow::registerCommands() {
             [this] { editEquations(); });
     command("evaluate.check", tr("Check Geometry"), "check", QKeySequence(),
             tr("Check the visible bodies for geometry errors"), [this] { showMassProperties(); });
-    planned("evaluate.issues", tr("Rebuild Issues"), "Phase 3", "issues");
+    command("evaluate.issues", tr("Rebuild Issues"), "issues", QKeySequence(),
+            tr("The features and equations with errors or warnings, and why"), [this] { showRebuildIssues(); });
 
     // Help
     command("help.about", tr("About BrokenLiquid"), "about", QKeySequence(), tr("Version and licences"),
@@ -908,6 +910,14 @@ void MainWindow::buildStatusBar() {
     m_statusSelection->setObjectName(QStringLiteral("StatusMeasure"));
     m_statusState = new QLabel(bar);
     m_statusState->setObjectName(QStringLiteral("StatusState"));
+    m_statusIssues = new QToolButton(bar);
+    m_statusIssues->setObjectName(QStringLiteral("StatusIssues"));
+    m_statusIssues->setAutoRaise(true);
+    m_statusIssues->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+    m_statusIssues->setIcon(icon(QStringLiteral("issues")));
+    m_statusIssues->setToolTip(tr("Rebuild Issues: features or equations with errors or warnings"));
+    m_statusIssues->hide();
+    connect(m_statusIssues, &QToolButton::clicked, this, [this] { showRebuildIssues(); });
     m_statusUnits = new QToolButton(bar);
     m_statusUnits->setObjectName(QStringLiteral("StatusUnits"));
     m_statusUnits->setPopupMode(QToolButton::InstantPopup);
@@ -930,6 +940,7 @@ void MainWindow::buildStatusBar() {
     m_statusUnits->setMenu(menu);
 
     bar->addPermanentWidget(m_statusSelection);
+    bar->addPermanentWidget(m_statusIssues);
     bar->addPermanentWidget(m_statusState);
     bar->addPermanentWidget(m_statusUnits);
     bar->showMessage(tr("Ready."));
@@ -1115,9 +1126,16 @@ void MainWindow::updateDocumentState() {
         }
         const int bodies = static_cast<int>(m_activeView->document()->model().bodies.size());
         m_statusState->setText(m_stateText.isEmpty() ? tr("%n body(s)", nullptr, bodies) : m_stateText);
+        const std::vector<RebuildIssue> issues = rebuildIssues(m_activeView->document()->model());
+        const auto errors = std::count_if(issues.begin(), issues.end(), [](const RebuildIssue& i) { return i.error; });
+        m_statusIssues->setText(errors > 0 ? tr("%n error(s)", nullptr, static_cast<int>(errors))
+                                           : tr("%n warning(s)", nullptr, static_cast<int>(issues.size())));
+        m_statusIssues->setStyleSheet(errors > 0 ? QStringLiteral("color: #d03030;") : QStringLiteral("color: #b07408;"));
+        m_statusIssues->setVisible(!issues.empty());
     } else {
         m_registry->action(QStringLiteral("view.section"))->setChecked(false);
         m_statusState->setText(tr("No document"));
+        m_statusIssues->hide();
     }
     updateSketchActions();
 }
@@ -2357,6 +2375,29 @@ void MainWindow::editMaterial() {
     }
 }
 
+void MainWindow::showRebuildIssues() {
+    doc::Document* d = activeDocument();
+    if (!d) {
+        return;
+    }
+    RebuildIssuesDialog dialog(d->model(), this);
+    if (dialog.exec() != QDialog::Accepted || !dialog.chosen()) {
+        return;
+    }
+    const RebuildIssue issue = *dialog.chosen();
+    if (issue.kind == RebuildIssue::Kind::Equation) {
+        editEquations();
+        return;
+    }
+    if (m_command) {
+        finishCommand(m_command->keepOnInterrupt());
+    }
+    if (m_command) {
+        return; // still busy: the user said no to leaving it
+    }
+    editFeature(issue.feature);
+}
+
 void MainWindow::editEquations() {
     doc::Document* d = activeDocument();
     if (!d) {
@@ -2639,6 +2680,26 @@ void MainWindow::runDemo(const QString& demo) {
             }
             if (demo.startsWith(QLatin1String("part-plane"))) {
                 runPlaneDemo(demo == QLatin1String("part-plane-panel"));
+            }
+            if (demo.startsWith(QLatin1String("part-issues"))) {
+                activeDocument()->transact(tr("Issues"), [](doc::PartModel& m) {
+                    doc::Feature move;
+                    move.type = doc::FeatureType::Move;
+                    move.name = QStringLiteral("Move%1").arg(++m.moveCount); // no bodies: an error
+                    m.features.push_back(move);
+                    doc::Equation eq;
+                    eq.target = QStringLiteral("Extrude1.Depth");
+                    eq.expression = QStringLiteral("Width * ");
+                    m.equations.push_back(eq);
+                    return true;
+                });
+                for (const RebuildIssue& issue : rebuildIssues(activeDocument()->model())) {
+                    spdlog::info("demo part-issues: {} {}: {}", issue.error ? "error" : "warning",
+                                 issue.name.toStdString(), issue.message.toStdString());
+                }
+                if (demo == QLatin1String("part-issues-dialog")) {
+                    QTimer::singleShot(0, this, [this] { showRebuildIssues(); });
+                }
             }
             if (demo.startsWith(QLatin1String("part-move")) || demo.startsWith(QLatin1String("part-combine"))) {
                 runBodyDemo(demo.startsWith(QLatin1String("part-combine")), demo.endsWith(QLatin1String("-panel")));

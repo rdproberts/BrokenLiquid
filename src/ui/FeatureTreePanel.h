@@ -14,6 +14,9 @@ class QTreeWidgetItem;
 
 namespace bl::ui {
 
+// The icon the tree shows for a feature (see Icons.h).
+QString featureIconName(const doc::Feature& f);
+
 // Feature Tree (PLAN.md 7.4) for the active document: part skeleton (history, bodies, material,
 // default planes, origin, rollback bar). Bodies can be renamed (F2), hidden, recoloured and
 // deleted; the panel only asks, the main window turns requests into undoable transactions.

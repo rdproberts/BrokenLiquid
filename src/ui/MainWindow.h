@@ -181,6 +181,7 @@ private:
     void editMaterial();
     void setMaterial(const doc::Material& material);
     void editEquations();
+    void showRebuildIssues();
     void showGlInfo();
     void showAbout();
     void runDemo(const QString& demo);
@@ -199,6 +200,7 @@ private:
     QLineEdit* m_search = nullptr;
     QLabel* m_statusSelection = nullptr;
     QLabel* m_statusState = nullptr;
+    QToolButton* m_statusIssues = nullptr; // "2 errors": opens Rebuild Issues
     QToolButton* m_statusUnits = nullptr;
     std::vector<QShortcut*> m_commandKeys; // Enter / Esc / D while a command runs
 
