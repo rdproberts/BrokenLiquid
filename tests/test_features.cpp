@@ -5,9 +5,11 @@
 #include "doc/PartFile.h"
 #include "doc/Rebuild.h"
 #include "kernel/Features.h"
+#include "kernel/Naming.h"
 #include "kernel/ShapeInfo.h"
 #include "sketch/Geometry.h"
 
+#include <BRepAdaptor_Curve.hxx>
 #include <BRepAdaptor_Surface.hxx>
 #include <TopExp_Explorer.hxx>
 #include <TopoDS.hxx>
@@ -557,6 +559,97 @@ TEST(Features, FlipSideToCut) {
     doc::LoadedPart loaded = doc::loadPart(path);
     ASSERT_TRUE(loaded.ok) << loaded.error.toStdString();
     EXPECT_TRUE(loaded.model.feature(cut)->extrude == m.feature(cut)->extrude);
+}
+
+TEST(Features, RevolveAboutAnAxisOutsideTheSketch) {
+    // A 40 x 30 x 10 block, and a 10 x 5 rectangle on the Front plane to its right.
+    doc::PartModel m;
+    doc::SketchFeature& base = addSketch(m, kFront, QStringLiteral("Sketch1"));
+    sketch::addRectangle(base.sketch, P2{0, 0}, P2{40, 30});
+    addExtrude(m, base.id, 10.0);
+    doc::SketchFeature& profile = addSketch(m, kFront, QStringLiteral("Sketch2"));
+    sketch::addRectangle(profile.sketch, P2{50, 0}, P2{60, 5});
+    const QUuid profileId = profile.id;
+    doc::Feature revolve;
+    revolve.type = doc::FeatureType::Revolve;
+    revolve.name = QStringLiteral("Revolve1");
+    revolve.body = QUuid::createUuid();
+    revolve.revolve.sketch = profileId;
+    revolve.revolve.merge = false;
+    const QUuid id = revolve.id;
+    m.features.push_back(revolve);
+    const auto ringVolume = [&] {
+        for (const doc::Body& b : m.bodies) {
+            if (b.feature == id) {
+                return kernel::computeStats(b.shape).volume;
+            }
+        }
+        return 0.0;
+    };
+
+    // No centreline and no axis: a clear error.
+    doc::rebuild(m);
+    EXPECT_EQ(m.feature(id)->state, doc::FeatureState::Error);
+
+    // The default Y axis lies in the sketch: a ring from radius 50 to 60, 5 high.
+    doc::AxisRef y;
+    y.standard = 1;
+    m.feature(id)->revolve.axisRef = y;
+    doc::rebuild(m);
+    ASSERT_EQ(m.feature(id)->state, doc::FeatureState::Ok) << m.feature(id)->message.toStdString();
+    EXPECT_NEAR(ringVolume(), kPi * (3600.0 - 2500.0) * 5.0, 1e-6);
+
+    // The Z axis is square to the sketch.
+    doc::AxisRef z;
+    z.standard = 2;
+    m.feature(id)->revolve.axisRef = z;
+    doc::rebuild(m);
+    EXPECT_EQ(m.feature(id)->state, doc::FeatureState::Error);
+
+    // The block's edges along Y at x = 40: on the sketch plane, then 10 above it.
+    const auto edgeAt = [&](double zLevel) {
+        doc::AxisRef r;
+        for (TopExp_Explorer it(m.bodies.front().shape, TopAbs_EDGE); it.More(); it.Next()) {
+            const TopoDS_Edge edge = TopoDS::Edge(it.Current());
+            BRepAdaptor_Curve c(edge);
+            const gp_Pnt a = c.Value(c.FirstParameter()), b = c.Value(c.LastParameter());
+            if (std::abs(a.X() - 40) < 1e-9 && std::abs(b.X() - 40) < 1e-9 && std::abs(a.Z() - zLevel) < 1e-9 &&
+                std::abs(b.Z() - zLevel) < 1e-9) {
+                r.edge = kernel::edgeReferenceTo(m.bodies.front().named, edge);
+            }
+        }
+        return r;
+    };
+    m.feature(id)->revolve.axisRef = edgeAt(0.0);
+    ASSERT_TRUE(m.feature(id)->revolve.axisRef->edge);
+    doc::rebuild(m);
+    ASSERT_EQ(m.feature(id)->state, doc::FeatureState::Ok) << m.feature(id)->message.toStdString();
+    EXPECT_NEAR(ringVolume(), kPi * (400.0 - 100.0) * 5.0, 1e-6);
+
+    // Off the plane, 10 above it: the profile reaches from sqrt(10^2 + 10^2) to sqrt(20^2 + 10^2)
+    // from the edge, so the ring is 5 long between those radii.
+    m.feature(id)->revolve.axisRef = edgeAt(10.0);
+    ASSERT_TRUE(m.feature(id)->revolve.axisRef->edge);
+    doc::rebuild(m);
+    ASSERT_EQ(m.feature(id)->state, doc::FeatureState::Ok) << m.feature(id)->message.toStdString();
+    EXPECT_NEAR(ringVolume(), kPi * (500.0 - 200.0) * 5.0, 1e-6);
+
+    // Through the profile: a line crossing the rectangle.
+    doc::SketchFeature* sk = m.sketch(profileId);
+    sk->sketch.curve(sk->sketch.addLine(55, -10, 55, 20))->construction = true;
+    m.feature(id)->revolve.axisRef.reset();
+    doc::rebuild(m);
+    EXPECT_EQ(m.feature(id)->state, doc::FeatureState::Error);
+
+    // Saved and opened again with the picked edge.
+    m.feature(id)->revolve.axisRef = edgeAt(10.0);
+    QTemporaryDir dir;
+    const QString path = QDir(dir.path()).filePath(QStringLiteral("revolve-axis.blpart"));
+    QString error;
+    ASSERT_TRUE(doc::savePart(m, path, &error)) << error.toStdString();
+    doc::LoadedPart loaded = doc::loadPart(path);
+    ASSERT_TRUE(loaded.ok) << loaded.error.toStdString();
+    EXPECT_TRUE(loaded.model.feature(id)->revolve == m.feature(id)->revolve);
 }
 
 TEST(PartFile, ExtrudeEndConditionsAndDraftRoundTrip) {

@@ -2,10 +2,12 @@
 
 #include "doc/Document.h"
 #include "doc/Rebuild.h"
+#include "kernel/Naming.h"
 #include "ui/DocumentView.h"
 #include "ui/PropertyPanel.h"
 
 #include <AIS_InteractiveContext.hxx>
+#include <TopoDS.hxx>
 
 #include <QCheckBox>
 #include <QComboBox>
@@ -18,6 +20,16 @@ namespace bl::ui {
 namespace {
 
 Quantity_Color rgb(int r, int g, int b) { return Quantity_Color(r / 255.0, g / 255.0, b / 255.0, Quantity_TOC_sRGB); }
+
+// The model state a new feature at the end of the history (or above the rollback bar) builds on.
+const doc::BuildState* stateFor(const doc::PartModel& m, int index) {
+    static const doc::BuildState empty;
+    if (index <= 0 || m.features.empty()) {
+        return &empty;
+    }
+    const doc::Feature& f = m.features[static_cast<size_t>(std::min<int>(index, static_cast<int>(m.features.size())) - 1)];
+    return f.after ? f.after.get() : &empty;
+}
 
 } // namespace
 
@@ -38,9 +50,116 @@ RevolveCommand::RevolveCommand(CommandHost& host, const QUuid& sketch, bool cut,
     }
 }
 
+const doc::BuildState& RevolveCommand::before() const {
+    const doc::PartModel& m = m_host.activeDocument()->model();
+    const int index = m_editing.isNull() ? (m.rollback >= 0 ? m.rollback : static_cast<int>(m.features.size()))
+                                         : m.featureIndex(m_editing);
+    return *stateFor(m, index);
+}
+
 void RevolveCommand::start() {
     buildPanel();
+    if (DocumentView* view = m_host.activeView(); view && m_host.activeDocument()) {
+        m_selecting = true;
+        view->viewer()->clearSelection();
+        view->viewer()->setSelectionFilter(true, true, false); // an edge or a face gives the axis
+        if (!m_editing.isNull()) {
+            // Show the model as the revolve found it, so its axis can be picked there.
+            std::vector<doc::Body> bodies;
+            const doc::PartModel& m = m_host.activeDocument()->model();
+            for (const doc::BuiltBody& b : before().bodies) {
+                doc::Body body;
+                body.id = b.id;
+                body.shape = b.shape.shape;
+                body.named = b.shape;
+                if (const doc::Body* shown = m.body(b.id)) {
+                    body.color = shown->color;
+                    body.visible = shown->visible;
+                }
+                bodies.push_back(std::move(body));
+            }
+            view->setBodiesOverride(std::move(bodies));
+            m_overridden = true;
+        }
+        m_selecting = false;
+    }
     preview();
+}
+
+void RevolveCommand::finish() {
+    clearPreview();
+    if (DocumentView* view = m_host.activeView()) {
+        m_selecting = true;
+        view->viewer()->clearSelection();
+        m_selecting = false;
+        if (m_overridden) {
+            view->setBodiesOverride(std::nullopt);
+            m_overridden = false;
+        }
+    }
+}
+
+void RevolveCommand::selectionChanged() {
+    if (m_selecting) {
+        return;
+    }
+    DocumentView* view = m_host.activeView();
+    if (!view) {
+        return;
+    }
+    const std::vector<render::OcctViewer::Pick> picks = view->viewer()->selection();
+    if (picks.empty()) {
+        return;
+    }
+    const render::OcctViewer::Pick pick = picks.back();
+    m_selecting = true;
+    view->viewer()->clearSelection();
+    m_selecting = false;
+    pickAxis(view->bodyOf(pick.object), pick.shape);
+}
+
+bool RevolveCommand::pickAxis(const QUuid& bodyId, const TopoDS_Shape& shape) {
+    if (shape.IsNull()) {
+        return false;
+    }
+    for (const doc::BuiltBody& b : before().bodies) {
+        if (b.id != bodyId) {
+            continue;
+        }
+        doc::AxisRef r;
+        if (shape.ShapeType() == TopAbs_EDGE) {
+            r.edge = kernel::edgeReferenceTo(b.shape, TopoDS::Edge(shape));
+        } else if (shape.ShapeType() == TopAbs_FACE) {
+            r.face = kernel::referenceTo(b.shape, TopoDS::Face(shape));
+        } else {
+            break;
+        }
+        setAxisRef(r);
+        return true;
+    }
+    m_host.showStatus(tr("Pick a straight or round edge, or a flat, cylindrical or conical face, of a body made "
+                         "before this revolve."),
+                      6000);
+    return false;
+}
+
+void RevolveCommand::setAxisRef(const std::optional<doc::AxisRef>& ref) {
+    m_params.axisRef = ref;
+    if (!m_building) {
+        buildPanel();
+    }
+    preview();
+}
+
+void RevolveCommand::showPick() {
+    if (!m_pickBox) {
+        return;
+    }
+    const std::optional<doc::AxisRef>& r = m_params.axisRef;
+    m_pickBox->setEntries(r && r->edge ? QStringList{tr("Edge<1>")}
+                          : r && r->face ? QStringList{tr("Face<1>")}
+                                         : QStringList{});
+    m_pickBox->setActive(true);
 }
 
 void RevolveCommand::unitsChanged() {
@@ -75,11 +194,46 @@ void RevolveCommand::buildPanel() {
             }
         }
     }
+    // Then the default axes, the reference axes made before the revolve, and a picked edge or face.
+    m_axisRefs.clear();
+    names << tr("X axis") << tr("Y axis") << tr("Z axis");
+    for (int i = 0; i < 3; ++i) {
+        doc::AxisRef r;
+        r.standard = i;
+        m_axisRefs.push_back(r);
+    }
+    if (d) {
+        for (const doc::BuiltAxis& a : before().axes) {
+            if (const doc::Feature* f = d->model().feature(a.id)) {
+                doc::AxisRef r;
+                r.feature = a.id;
+                m_axisRefs.push_back(r);
+                names << f->name;
+            }
+        }
+    }
+    names << tr("Picked edge or face");
+    int current = 0;
+    if (const std::optional<doc::AxisRef>& r = m_params.axisRef) {
+        current = static_cast<int>(m_axes.size() + m_axisRefs.size()); // picked
+        if (!r->edge && !r->face) {
+            const auto same = std::find(m_axisRefs.begin(), m_axisRefs.end(), *r);
+            current = same == m_axisRefs.end() ? current : static_cast<int>(m_axes.size() + (same - m_axisRefs.begin()));
+        }
+    } else if (const auto line = std::find(m_axes.begin(), m_axes.end(), m_params.axis); line != m_axes.end()) {
+        current = static_cast<int>(line - m_axes.begin());
+    }
     PanelGroup* axis = panel.addGroup(tr("Axis of Revolution"));
-    const auto current = std::find(m_axes.begin(), m_axes.end(), m_params.axis);
-    m_axis = axis->addChoice(tr("Axis"), names.isEmpty() ? QStringList{tr("(draw a centreline)")} : names,
-                             current == m_axes.end() ? 0 : static_cast<int>(current - m_axes.begin()));
-    m_axis->setEnabled(!names.isEmpty());
+    m_axis = axis->addChoice(tr("Axis"), names, current);
+    if (m_axes.empty() && !m_params.axisRef) {
+        m_axis->setCurrentIndex(-1); // no centreline: an axis has to be chosen
+    }
+    m_axis->setToolTip(tr("A line of the sketch, a default or reference axis, or click a straight or round edge, or "
+                          "a flat, cylindrical or conical face, in the graphics area"));
+    m_pickBox = axis->addSelectionBox(tr("Edge or face"), 1);
+    connect(m_pickBox, &SelectionBox::clearRequested, this, [this] { setAxisRef(std::nullopt); });
+    connect(m_pickBox, &SelectionBox::removeRequested, this, [this] { setAxisRef(std::nullopt); });
+    showPick();
 
     PanelGroup* d1 = panel.addGroup(tr("Direction 1"));
     m_type = d1->addChoice(tr("Revolve type"), {tr("Blind"), tr("Mid Plane")}, m_params.midPlane ? 1 : 0);
@@ -120,9 +274,14 @@ void RevolveCommand::buildPanel() {
     }
 
     connect(m_axis, &QComboBox::currentIndexChanged, this, [this](int index) {
-        if (index >= 0 && index < static_cast<int>(m_axes.size())) {
+        const int lines = static_cast<int>(m_axes.size());
+        if (index >= 0 && index < lines) {
             m_params.axis = m_axes[static_cast<size_t>(index)];
-            preview();
+            setAxisRef(std::nullopt);
+        } else if (index >= lines && index < lines + static_cast<int>(m_axisRefs.size())) {
+            setAxisRef(m_axisRefs[static_cast<size_t>(index - lines)]);
+        } else {
+            m_host.showStatus(tr("Click a straight or round edge, or a flat, cylindrical or conical face."), 6000);
         }
     });
     connect(m_type, &QComboBox::currentIndexChanged, this, [this](int index) { setMidPlane(index == 1); });
@@ -203,7 +362,7 @@ void RevolveCommand::preview() {
         return;
     }
     QString error;
-    const kernel::NamedShape tool = doc::revolveTool(*sketch, m_params, "preview", &error);
+    const kernel::NamedShape tool = doc::revolveTool(*sketch, m_params, &before(), "preview", &error);
     showPreviewMessage(error);
     if (tool.isNull()) {
         return;
@@ -262,7 +421,7 @@ bool RevolveCommand::accept() {
         m_host.showStatus(f->message, 8000);
         return false;
     }
-    clearPreview();
+    finish();
     const QString name = f->name;
     d->transact(m_editing.isNull() ? tr("New %1").arg(name) : tr("Edit %1").arg(name), [&next](doc::PartModel& m) {
         m = next;
@@ -272,6 +431,6 @@ bool RevolveCommand::accept() {
     return true;
 }
 
-void RevolveCommand::cancel() { clearPreview(); }
+void RevolveCommand::cancel() { finish(); }
 
 } // namespace bl::ui

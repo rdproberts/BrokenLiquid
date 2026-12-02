@@ -148,6 +148,7 @@ struct RevolveParams {
     QUuid sketch;
     bool cut = false;
     ::bl::sketch::Id axis = 0; // a line of the sketch; 0: its first centerline
+    std::optional<AxisRef> axisRef; // instead of a sketch line: a model edge or face, a reference or default axis
     double angle = 360.0;  // degrees, (0, 360]
     bool reverse = false;  // turn the other way round the axis
     bool midPlane = false; // half the angle each way from the sketch plane

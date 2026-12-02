@@ -42,9 +42,10 @@ std::optional<gp_Ax3> resolvePlane(const PlaneRef& ref, const BuildState& state,
 kernel::NamedShape extrudeTool(const SketchFeature& sketch, const ExtrudeParams& params, const BuildState& before,
                                const std::string& featureKey, QString* error = nullptr);
 
-// The solid a revolve sweeps from its sketch (before it is merged or cut).
-kernel::NamedShape revolveTool(const SketchFeature& sketch, const RevolveParams& params, const std::string& featureKey,
-                               QString* error = nullptr);
+// The solid a revolve sweeps from its sketch (before it is merged or cut). `state`: the model
+// before it, where an axis not of the sketch (a model edge or face, a reference axis) is found.
+kernel::NamedShape revolveTool(const SketchFeature& sketch, const RevolveParams& params, const BuildState* state,
+                               const std::string& featureKey, QString* error = nullptr);
 // The line of `sketch` a revolve turns about: `axis` if set, else the first centerline (0: none).
 sketch::Id revolveAxis(const sketch::Sketch& sketch, sketch::Id axis);
 

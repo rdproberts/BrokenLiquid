@@ -367,6 +367,9 @@ bool savePart(const PartModel& m, const QString& path, QString* error) {
             j["sketch"] = idOf(p.sketch);
             j["cut"] = p.cut;
             j["axis"] = p.axis;
+            if (p.axisRef) {
+                j["axisRef"] = axisRefJson(*p.axisRef);
+            }
             j["angle"] = p.angle;
             j["reverse"] = p.reverse;
             j["midPlane"] = p.midPlane;
@@ -758,6 +761,9 @@ LoadedPart loadPart(const QString& path) {
                 p.sketch = uuid(j, "sketch");
                 p.cut = j.value("cut", false);
                 p.axis = j.value("axis", sketch::Id{0});
+                if (j.contains("axisRef")) {
+                    p.axisRef = axisRefFrom(j["axisRef"]);
+                }
                 p.angle = j.value("angle", 360.0);
                 p.reverse = j.value("reverse", false);
                 p.midPlane = j.value("midPlane", false);

@@ -9,6 +9,7 @@
 #include <BRepBndLib.hxx>
 #include <BRepBuilderAPI_MakeFace.hxx>
 #include <BRepClass3d_SolidClassifier.hxx>
+#include <BRepClass_FaceClassifier.hxx>
 #include <BRepIntCurveSurface_Inter.hxx>
 #include <BRepGProp.hxx>
 #include <GProp_GProps.hxx>
@@ -682,8 +683,8 @@ sketch::Id revolveAxis(const sketch::Sketch& s, sketch::Id axis) {
     return 0;
 }
 
-kernel::NamedShape revolveTool(const SketchFeature& sk, const RevolveParams& p, const std::string& featureKey,
-                               QString* error) {
+kernel::NamedShape revolveTool(const SketchFeature& sk, const RevolveParams& p, const BuildState* state,
+                               const std::string& featureKey, QString* error) {
     auto fail = [error](const QString& text) {
         if (error) {
             *error = text;
@@ -695,41 +696,74 @@ kernel::NamedShape revolveTool(const SketchFeature& sk, const RevolveParams& p, 
     if (regions.empty()) {
         return fail(tr("The sketch has no closed contour to revolve."));
     }
-    const sketch::Id axisId = revolveAxis(sk.sketch, p.axis);
-    if (axisId == 0) {
-        return fail(p.axis != 0 ? tr("The axis line is gone from the sketch. Pick another axis.")
-                                : tr("Draw a centreline in the sketch to revolve about."));
-    }
-    const sketch::Curve* axisCurve = sk.sketch.curve(axisId);
-    const sketch::Point* a = sk.sketch.point(axisCurve->p1);
-    const sketch::Point* b = sk.sketch.point(axisCurve->p2);
-    if (!a || !b || std::hypot(b->x - a->x, b->y - a->y) < 1e-9) {
-        return fail(tr("The axis line has no length."));
-    }
-    // The profile must stay on one side of the axis (touching it is fine).
-    const double ax = b->x - a->x, ay = b->y - a->y;
-    const double axisLength = std::hypot(ax, ay);
-    double lo = 0.0, hi = 0.0, extent = 1.0;
-    for (int index : regions) {
-        for (const sketch::P2& q : contours.regions[static_cast<size_t>(index)].outer.polygon) {
-            const double side = (ax * (q.y - a->y) - ay * (q.x - a->x)) / axisLength;
-            lo = std::min(lo, side);
-            hi = std::max(hi, side);
-            extent = std::max({extent, std::abs(q.x - a->x), std::abs(q.y - a->y)});
-        }
-    }
-    if (lo < -1e-6 * extent && hi > 1e-6 * extent) {
-        return fail(tr("The profile crosses the axis. Keep it on one side of the centreline."));
-    }
-    if (!(p.angle > 1e-6) || p.angle > 360.0 + 1e-9) {
-        return fail(tr("The angle must be more than 0 and at most 360 degrees."));
-    }
     auto at = [&sk](double x, double y) {
         return sk.plane.Location()
             .Translated(gp_Vec(sk.plane.XDirection()) * x)
             .Translated(gp_Vec(sk.plane.YDirection()) * y);
     };
-    const gp_Ax1 axis(at(a->x, a->y), gp_Dir(gp_Vec(at(a->x, a->y), at(b->x, b->y))));
+    // The axis, and where it runs in the sketch (a point and a direction) when it lies in the plane.
+    gp_Ax1 axis;
+    bool inPlane = true;
+    double x0 = 0.0, y0 = 0.0, ax = 0.0, ay = 0.0;
+    if (p.axisRef) {
+        if (!state) {
+            return fail(tr("There is no model to take the axis from."));
+        }
+        QString why;
+        const std::optional<gp_Ax1> found = resolveAxis(*p.axisRef, *state, &why);
+        if (!found) {
+            return fail(why);
+        }
+        axis = *found;
+        const gp_Vec normal(sk.plane.Direction());
+        const double across = gp_Vec(axis.Direction()).Dot(normal);
+        if (std::abs(across) > 1.0 - 1e-9) {
+            return fail(tr("The axis is square to the sketch, so turning the profile about it makes no solid. Pick "
+                           "an axis that runs along the sketch plane."));
+        }
+        const gp_Vec offset(sk.plane.Location(), axis.Location());
+        inPlane = std::abs(across) < 1e-9 && std::abs(offset.Dot(normal)) < 1e-7;
+        x0 = offset.Dot(gp_Vec(sk.plane.XDirection()));
+        y0 = offset.Dot(gp_Vec(sk.plane.YDirection()));
+        ax = gp_Vec(axis.Direction()).Dot(gp_Vec(sk.plane.XDirection()));
+        ay = gp_Vec(axis.Direction()).Dot(gp_Vec(sk.plane.YDirection()));
+    } else {
+        const sketch::Id axisId = revolveAxis(sk.sketch, p.axis);
+        if (axisId == 0) {
+            return fail(p.axis != 0 ? tr("The axis line is gone from the sketch. Pick another axis.")
+                                    : tr("Draw a centreline in the sketch, or choose an axis, to revolve about."));
+        }
+        const sketch::Curve* axisCurve = sk.sketch.curve(axisId);
+        const sketch::Point* a = sk.sketch.point(axisCurve->p1);
+        const sketch::Point* b = sk.sketch.point(axisCurve->p2);
+        if (!a || !b || std::hypot(b->x - a->x, b->y - a->y) < 1e-9) {
+            return fail(tr("The axis line has no length."));
+        }
+        x0 = a->x;
+        y0 = a->y;
+        ax = b->x - a->x;
+        ay = b->y - a->y;
+        axis = gp_Ax1(at(a->x, a->y), gp_Dir(gp_Vec(at(a->x, a->y), at(b->x, b->y))));
+    }
+    if (inPlane) {
+        // The profile must stay on one side of the axis (touching it is fine).
+        const double axisLength = std::hypot(ax, ay);
+        double lo = 0.0, hi = 0.0, extent = 1.0;
+        for (int index : regions) {
+            for (const sketch::P2& q : contours.regions[static_cast<size_t>(index)].outer.polygon) {
+                const double side = (ax * (q.y - y0) - ay * (q.x - x0)) / axisLength;
+                lo = std::min(lo, side);
+                hi = std::max(hi, side);
+                extent = std::max({extent, std::abs(q.x - x0), std::abs(q.y - y0)});
+            }
+        }
+        if (lo < -1e-6 * extent && hi > 1e-6 * extent) {
+            return fail(tr("The profile crosses the axis. Keep it on one side of the axis."));
+        }
+    }
+    if (!(p.angle > 1e-6) || p.angle > 360.0 + 1e-9) {
+        return fail(tr("The angle must be more than 0 and at most 360 degrees."));
+    }
     const bool second = p.direction2 && !p.midPlane;
     if (second) {
         if (!(p.angle2 > 1e-6)) {
@@ -756,6 +790,21 @@ kernel::NamedShape revolveTool(const SketchFeature& sk, const RevolveParams& p, 
     const kernel::Profile profile = kernel::buildProfile(sk.sketch, plane, contours, regions, &message);
     if (profile.empty()) {
         return fail(tr("The sketch cannot be revolved: %1.").arg(QString::fromStdString(message)));
+    }
+    if (!inPlane) {
+        // An axis out of the sketch plane must not pass through the profile.
+        for (const TopoDS_Face& face : profile.faces) {
+            const gp_Pln pln = BRepAdaptor_Surface(face).Plane();
+            const double along = gp_Vec(axis.Direction()).Dot(gp_Vec(pln.Axis().Direction()));
+            if (std::abs(along) < 1e-12) {
+                continue; // parallel to the plane, off it
+            }
+            const double t = gp_Vec(axis.Location(), pln.Location()).Dot(gp_Vec(pln.Axis().Direction())) / along;
+            const gp_Pnt through = axis.Location().Translated(gp_Vec(axis.Direction()) * t);
+            if (BRepClass_FaceClassifier(face, through, 1e-7).State() != TopAbs_OUT) {
+                return fail(tr("The axis passes through the profile. Pick an axis to one side of it."));
+            }
+        }
     }
     kernel::NamedShape tool = kernel::revolve(profile, axis, angle, featureKey, namingKey(sk.id), &message);
     if (tool.isNull()) {
@@ -969,7 +1018,7 @@ void buildRevolve(PartModel& m, Feature& f, int index, BuildState& state) {
         return;
     }
     QString why;
-    const kernel::NamedShape tool = revolveTool(*sk, p, namingKey(f.id), &why);
+    const kernel::NamedShape tool = revolveTool(*sk, p, &state, namingKey(f.id), &why);
     if (tool.isNull()) {
         setError(f, why);
         return;
@@ -1902,7 +1951,7 @@ kernel::NamedShape featureTool(const PartModel& m, const Feature& f, const Build
         if (const SketchFeature* sk = sketchOf(f.revolve.sketch)) {
             *cut = f.revolve.cut;
             *merge = f.revolve.merge;
-            return revolveTool(*sk, f.revolve, key, why);
+            return revolveTool(*sk, f.revolve, &state, key, why);
         }
         break;
     case FeatureType::Hole:
