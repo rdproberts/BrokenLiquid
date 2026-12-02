@@ -14,7 +14,15 @@
 
 #include <spdlog/spdlog.h>
 
+#include <atomic>
 #include <chrono>
+#include <cstdio>
+#include <stdexcept>
+
+#ifdef _MSC_VER
+#include <eh.h>
+#include <windows.h>
+#endif
 
 namespace bl::kernel {
 
@@ -24,6 +32,38 @@ std::string toUtf8(const std::filesystem::path& p) {
 }
 
 namespace {
+
+// A damaged file can make the STEP reader fault (read through a reference that is not there)
+// instead of reporting an error. While one is read, such a fault on this thread becomes a C++
+// exception, so the import fails with a message instead of the program ending. Needs /EHa for
+// this file (CMakeLists.txt); the reader itself is built with it.
+//
+// The reader may be left in a bad state by the fault (a later import was seen to hang), so after
+// one, imports are refused until the program is restarted.
+struct ReaderFault : std::runtime_error {
+    using std::runtime_error::runtime_error;
+};
+std::atomic<bool> g_readerFaulted{false};
+
+class FaultsAsExceptions {
+public:
+#ifdef _MSC_VER
+    FaultsAsExceptions() : m_previous(_set_se_translator(&translate)) {}
+    ~FaultsAsExceptions() { _set_se_translator(m_previous); }
+#endif
+    FaultsAsExceptions(const FaultsAsExceptions&) = delete;
+    FaultsAsExceptions& operator=(const FaultsAsExceptions&) = delete;
+
+private:
+#ifdef _MSC_VER
+    static void translate(unsigned int code, EXCEPTION_POINTERS*) {
+        char text[64];
+        std::snprintf(text, sizeof text, "the reader failed (fault 0x%08X)", code);
+        throw ReaderFault(text);
+    }
+    _se_translator_function m_previous;
+#endif
+};
 
 std::string labelName(const TDF_Label& label) {
     Handle(TDataStd_Name) attr;
@@ -41,8 +81,14 @@ ImportResult importStep(const std::filesystem::path& file) {
     ImportResult result;
     const auto t0 = std::chrono::steady_clock::now();
     const std::string path = toUtf8(file);
+    if (g_readerFaulted) {
+        result.error = "A damaged file upset the STEP reader earlier. Save your work and restart BrokenLiquid "
+                       "to import again.";
+        return result;
+    }
 
     try {
+        const FaultsAsExceptions guard;
         Handle(XCAFApp_Application) app = XCAFApp_Application::GetApplication();
         app->NewDocument("MDTV-XCAF", result.doc);
 
@@ -76,10 +122,18 @@ ImportResult importStep(const std::filesystem::path& file) {
             return result;
         }
         result.ok = true;
+    } catch (const ReaderFault& e) {
+        g_readerFaulted = true;
+        result.error = std::string("The file is damaged, and reading it upset the STEP reader (") + e.what() +
+                       "). Save your work and restart BrokenLiquid before importing again.";
     } catch (const Standard_Failure& f) {
         result.error = std::string("Geometry kernel error: ") + f.what();
     } catch (const std::exception& e) {
         result.error = e.what();
+    }
+    if (!result.ok) {
+        result.roots.clear();
+        result.doc.Nullify();
     }
 
     result.seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();

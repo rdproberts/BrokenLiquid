@@ -38,6 +38,11 @@ add_library(bl_kernel STATIC
     kernel/Naming.cpp        kernel/Naming.h
     kernel/Features.cpp      kernel/Features.h)
 add_library(bl::kernel ALIAS bl_kernel)
+if(MSVC)
+    # Faults in the STEP reader become exceptions there (StepIO.cpp), which needs asynchronous
+    # exception handling in that file.
+    set_source_files_properties(kernel/StepIO.cpp PROPERTIES COMPILE_OPTIONS /EHa)
+endif()
 target_link_libraries(bl_kernel PUBLIC bl::core bl::occt bl::sketch)
 set_target_properties(bl_kernel PROPERTIES AUTOMOC OFF)
 
