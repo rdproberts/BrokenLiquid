@@ -66,12 +66,12 @@ each phase has to run and pass its tests before the next one starts.
 | 0 | Foundations | Build system, 3D viewer in a Qt window, four technical experiments | Done |
 | 1 | App shell | Main window, command bar, feature tree, property panels, home screen, themes, undo/redo, STEP import, measure, section view | Done |
 | 2 | Sketcher | Sketch entities, relations, dimensions, the 2D solver, editing tools, regions, Sketch Doctor | Done |
-| 3 | Part modelling | Features, rebuilds, stable face and edge names, native files | In progress |
+| 3 | Part modelling | Features, rebuilds, stable face and edge names, native files | Done |
 | 4 | Assemblies | Components, mates, interference, BOM | Planned |
 | 5 | Drawings | Views, hidden lines, annotations, Auto Drawing, PDF/DXF | Planned |
 | 6 | Polish and release | Python console, tutorials, installer, performance, public beta, then v1.0 | Planned |
 
-In phase 3 so far you can extrude, revolve, sweep and loft sketches to add or cut material (an
+With phase 3 you can extrude, revolve, sweep and loft sketches to add or cut material (an
 extrude can go up to a point or a surface, taper with a draft angle or cut away what is outside the
 sketch, a revolve can turn a different angle each way about a sketch line, an axis or a model edge,
 and a sweep can follow its path or keep facing one way), add fillets and chamfers
