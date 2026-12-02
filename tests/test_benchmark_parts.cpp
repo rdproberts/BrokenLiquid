@@ -245,7 +245,9 @@ struct Part {
                     }
                     zip.addFile(QStringLiteral("model.json"), QByteArray::fromStdString(changed.dump()));
                 }
-                const std::string what = path + " = " + std::to_string(v);
+                char value[32];
+                std::snprintf(value, sizeof value, "%g", v);
+                const std::string what = path + " = " + value;
                 std::fprintf(stderr, "extreme %s\n", what.c_str());
                 const auto start = std::chrono::steady_clock::now();
                 doc::LoadedPart loaded = doc::loadPart(damaged);
