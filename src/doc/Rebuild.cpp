@@ -1768,6 +1768,20 @@ void rebuild(PartModel& m, const PartModel* previous) {
     }
 }
 
+void dropBuildResults(PartModel& model) {
+    for (Feature& f : model.features) {
+        f.after.reset();
+    }
+    for (Body& b : model.bodies) {
+        b.shape.Nullify();
+        b.named = {};
+    }
+}
+
+bool hasBuildResults(const PartModel& model) {
+    return std::all_of(model.features.begin(), model.features.end(), [](const Feature& f) { return f.after != nullptr; });
+}
+
 void addImport(PartModel& model, const TopoDS_Shape& shape, const QString& name, const QString& sourceFile,
                Handle(TDocStd_Document) xcaf, TDF_Label label) {
     Feature f;

@@ -19,6 +19,13 @@ namespace bl::doc {
 // the tail of the history.
 void rebuild(PartModel& model, const PartModel* previous = nullptr);
 
+// Forgets what rebuild made (each feature's built state, the bodies' shapes), keeping what the part
+// is made from and what the user set on its bodies; a rebuild makes the rest again. For old undo
+// steps, which would otherwise each hold on to the shapes of their time.
+void dropBuildResults(PartModel& model);
+// Whether every feature has its built state (false after dropBuildResults, or before a rebuild).
+bool hasBuildResults(const PartModel& model);
+
 // The key a feature's faces are named with (its id, stable across renames).
 std::string namingKey(const QUuid& id);
 

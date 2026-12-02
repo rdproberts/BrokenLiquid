@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <deque>
+#include <functional>
 #include <string>
 #include <utility>
 
@@ -15,6 +16,13 @@ class UndoHistory {
 public:
     explicit UndoHistory(size_t limit = 500) : m_limit(limit) {}
 
+    // Entries more than `keep` steps back have `compact` run on their models, once: what can be
+    // made again is dropped, so a long history does not hold on to all of it.
+    void setCompaction(size_t keep, std::function<void(Model&)> compact) {
+        m_keep = keep;
+        m_compact = std::move(compact);
+    }
+
     void push(std::string label, Model before, Model after) {
         m_undo.push_back({std::move(label), std::move(before), std::move(after)});
         if (m_undo.size() > m_limit) {
@@ -22,6 +30,13 @@ public:
             if (m_clean >= 0) {
                 --m_clean; // the clean state may have fallen off the front (becomes -1 = unreachable)
             }
+        }
+        if (m_compact && m_undo.size() > m_keep) {
+            // Entries keep their places (pushes add at the back, the limit drops the front), so
+            // compacting the one that has just become old leaves every older one compacted.
+            Entry& old = m_undo[m_undo.size() - 1 - m_keep];
+            m_compact(old.before);
+            m_compact(old.after);
         }
         m_redo.clear();
         if (m_clean > static_cast<long>(m_undo.size()) - 1) {
@@ -70,6 +85,8 @@ private:
     std::deque<Entry> m_undo;
     std::deque<Entry> m_redo;
     size_t m_limit;
+    size_t m_keep = 0;
+    std::function<void(Model&)> m_compact;
     long m_clean = 0;
 };
 

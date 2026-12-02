@@ -61,6 +61,8 @@ signals:
 
 private:
     void setModel(PartModel model);
+    // Makes an undo or redo step current, rebuilding it if it is an old one without its shapes.
+    void restore(const PartModel& step);
 
     QUuid m_id = QUuid::createUuid();
     DocumentType m_type;

@@ -1,4 +1,7 @@
 #include "doc/Document.h"
+#include "doc/Rebuild.h"
+#include "kernel/ShapeInfo.h"
+#include "sketch/Geometry.h"
 
 #include <BRepPrimAPI_MakeBox.hxx>
 
@@ -94,4 +97,55 @@ TEST(Document, SavedStateTracking) {
     EXPECT_TRUE(d.isModified());
     d.redo();
     EXPECT_FALSE(d.isModified());
+}
+
+TEST(Document, OldUndoStepsAreRebuiltWhenRestored) {
+    // A 10 x 10 block whose depth is edited many times: steps further back keep no shapes, so going
+    // back to one rebuilds it, keeping the name the user gave the body.
+    doc::PartModel m;
+    doc::SketchFeature s;
+    s.name = s.planeName = QStringLiteral("Sketch1");
+    s.plane = doc::standardPlane(0);
+    sketch::addRectangle(s.sketch, {0, 0}, {10, 10});
+    doc::Feature entry;
+    entry.id = s.id;
+    entry.type = doc::FeatureType::Sketch;
+    m.features.push_back(entry);
+    doc::Feature extrude;
+    extrude.type = doc::FeatureType::Extrude;
+    extrude.name = QStringLiteral("Extrude1");
+    extrude.body = QUuid::createUuid();
+    extrude.extrude.sketch = s.id;
+    extrude.extrude.depth = 1.0;
+    m.sketches.push_back(std::move(s));
+    m.features.push_back(extrude);
+
+    doc::Document d(doc::DocumentType::Part, QStringLiteral("Block"), m);
+    ASSERT_EQ(d.model().bodies.size(), 1u);
+    ASSERT_TRUE(d.transact(QStringLiteral("Rename"), [](doc::PartModel& p) {
+        p.bodies.front().name = QStringLiteral("Mine");
+        return true;
+    }));
+    const int steps = 40;
+    for (int i = 1; i <= steps; ++i) {
+        ASSERT_TRUE(d.transact(QStringLiteral("Depth"), [&](doc::PartModel& p) {
+            p.feature(extrude.id)->extrude.depth = 1.0 + i;
+            return true;
+        }));
+    }
+    const auto volume = [&d] { return kernel::computeStats(d.model().bodies.front().shape).volume; };
+    for (int i = steps - 1; i >= 0; --i) {
+        d.undo();
+        ASSERT_EQ(d.model().bodies.size(), 1u);
+        EXPECT_NEAR(volume(), 100.0 * (1.0 + i), 1e-6) << i;
+        EXPECT_EQ(d.model().bodies.front().name, QStringLiteral("Mine"));
+        EXPECT_TRUE(doc::hasBuildResults(d.model()));
+    }
+    d.undo(); // the rename
+    EXPECT_NE(d.model().bodies.front().name, QStringLiteral("Mine"));
+    for (int i = 0; i <= steps; ++i) {
+        d.redo();
+    }
+    EXPECT_NEAR(volume(), 100.0 * (1.0 + steps), 1e-6);
+    EXPECT_EQ(d.model().bodies.front().name, QStringLiteral("Mine"));
 }

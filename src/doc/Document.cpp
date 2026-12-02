@@ -50,8 +50,13 @@ bool sameModel(const PartModel& a, const PartModel& b) {
 
 } // namespace
 
+// Undo steps further back than this keep only what the part is made from; going back to one
+// rebuilds it (reusing what it has in common with the current part).
+constexpr size_t kStepsWithShapes = 25;
+
 Document::Document(DocumentType type, QString title, PartModel initial, QObject* parent)
     : QObject(parent), m_type(type), m_title(std::move(title)), m_model(std::move(initial)) {
+    m_history.setCompaction(kStepsWithShapes, dropBuildResults);
     rebuild(m_model);
 }
 
@@ -82,7 +87,7 @@ void Document::undo() {
     if (!canUndo()) {
         return;
     }
-    setModel(m_history.undo());
+    restore(m_history.undo());
     emit historyChanged();
 }
 
@@ -90,8 +95,16 @@ void Document::redo() {
     if (!canRedo()) {
         return;
     }
-    setModel(m_history.redo());
+    restore(m_history.redo());
     emit historyChanged();
+}
+
+void Document::restore(const PartModel& step) {
+    PartModel model = step;
+    if (!hasBuildResults(model)) {
+        rebuild(model, &m_model);
+    }
+    setModel(std::move(model));
 }
 
 void Document::regenerate() {
