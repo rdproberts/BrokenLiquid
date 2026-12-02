@@ -2852,6 +2852,9 @@ void MainWindow::runDemo(const QString& demo) {
             if (demo.startsWith(QLatin1String("part-hole"))) {
                 runHoleDemo(demo == QLatin1String("part-hole-panel"));
             }
+            if (demo.startsWith(QLatin1String("part-tapped"))) {
+                runHoleDemo(demo == QLatin1String("part-tapped-panel"), true);
+            }
             if (demo.startsWith(QLatin1String("part-equations"))) {
                 const std::vector<doc::Equation> equations = {
                     {QStringLiteral("Width"), QStringLiteral("80mm")},
@@ -3356,9 +3359,9 @@ void MainWindow::runLoftDemo(bool stopInPanel) {
     }
 }
 
-void MainWindow::runHoleDemo(bool stopInPanel) {
+void MainWindow::runHoleDemo(bool stopInPanel, bool tapped) {
     // On the bracket of the part demo: two points sketched on the top of its foot (y = 10), then
-    // M5 counterbored holes through the foot at them.
+    // M5 counterbored holes through the foot at them (or M6 tapped ones).
     doc::Document* d = activeDocument();
     if (!d || d->model().bodies.empty()) {
         return;
@@ -3394,8 +3397,8 @@ void MainWindow::runHoleDemo(bool stopInPanel) {
         spdlog::error("demo part-hole: no hole command");
         return;
     }
-    command->setType(doc::HoleType::Counterbore);
-    command->setSize(QStringLiteral("M5"));
+    command->setType(tapped ? doc::HoleType::Tapped : doc::HoleType::Counterbore);
+    command->setSize(tapped ? QStringLiteral("M6x1") : QStringLiteral("M5"));
     spdlog::info("demo part-hole: {} holes previewed", command->holeCount());
     if (m_activeView) {
         m_activeView->viewer()->setStandardView(render::StandardView::Isometric);

@@ -8,6 +8,7 @@
 #include <BRepAdaptor_Surface.hxx>
 #include <BRepBndLib.hxx>
 #include <BRepBuilderAPI_MakeFace.hxx>
+#include <BRepIntCurveSurface_Inter.hxx>
 #include <BRepGProp.hxx>
 #include <GProp_GProps.hxx>
 #include <BRep_Builder.hxx>
@@ -16,6 +17,7 @@
 #include <TopExp_Explorer.hxx>
 #include <Bnd_Box.hxx>
 #include <gp_Ax1.hxx>
+#include <gp_Lin.hxx>
 
 #include <QCoreApplication>
 
@@ -138,6 +140,20 @@ void buildSketch(PartModel& m, Feature& f, const BuildState& state) {
 }
 
 // Distance from the plane origin to the far side of all bodies, along `direction`.
+// How far down `axis` (within `limit`) the bodies' material goes: where a through hole comes out.
+double materialDepth(const BuildState& state, const gp_Ax1& axis, double limit) {
+    double deepest = 0.0;
+    for (const BuiltBody& b : state.bodies) {
+        BRepIntCurveSurface_Inter hits;
+        for (hits.Init(b.shape.shape, gp_Lin(axis), 1e-7); hits.More(); hits.Next()) {
+            if (hits.W() > 0.0 && hits.W() <= limit) {
+                deepest = std::max(deepest, hits.W());
+            }
+        }
+    }
+    return deepest > 0.0 ? deepest : limit;
+}
+
 std::optional<double> throughAllLength(const BuildState& state, const gp_Pnt& origin, const gp_Dir& direction) {
     Bnd_Box box;
     for (const BuiltBody& b : state.bodies) {
@@ -403,9 +419,27 @@ std::vector<std::pair<sketch::Id, sketch::P2>> holeCentres(const sketch::Sketch&
 }
 
 std::vector<kernel::NamedShape> holeTools(const SketchFeature& sk, const HoleParams& p, const BuildState& state,
-                                          const std::string& featureKey, int* missing, QString* error) {
+                                          const std::string& featureKey, int* missing, QString* error,
+                                          std::vector<gp_Ax1>* axes, std::vector<double>* lengths) {
     if (missing) {
         *missing = 0;
+    }
+    if (p.type == HoleType::Tapped) {
+        const auto refuse = [error](const QString& why) {
+            if (error) {
+                *error = why;
+            }
+            return std::vector<kernel::NamedShape>{};
+        };
+        if (!(p.threadDiameter > p.diameter)) {
+            return refuse(tr("The thread must be wider than the tap drill."));
+        }
+        if (!p.threadThrough && !(p.threadDepth > 0.0)) {
+            return refuse(tr("The thread depth must be more than zero."));
+        }
+        if (!p.throughAll && !p.threadThrough && p.threadDepth > p.depth + 1e-9) {
+            return refuse(tr("The thread is deeper than the hole."));
+        }
     }
     const auto centres = holeCentres(sk.sketch);
     if (centres.empty()) {
@@ -431,6 +465,7 @@ std::vector<kernel::NamedShape> holeTools(const SketchFeature& sk, const HolePar
         const gp_Pnt top = sk.plane.Location()
                                .Translated(gp_Vec(sk.plane.XDirection()) * at.x)
                                .Translated(gp_Vec(sk.plane.YDirection()) * at.y);
+        double bore = p.depth;
         if (p.throughAll) {
             const std::optional<double> length = throughAllLength(state, top, down);
             if (!length) {
@@ -439,6 +474,7 @@ std::vector<kernel::NamedShape> holeTools(const SketchFeature& sk, const HolePar
                 }
                 continue;
             }
+            bore = *length;
             // Deep enough for the counterbore or countersink, too, if the body is thin.
             shape.depth = std::max(*length, 2.0 * std::max({p.counterboreDepth, p.countersinkDiameter, p.diameter}));
         }
@@ -452,6 +488,12 @@ std::vector<kernel::NamedShape> holeTools(const SketchFeature& sk, const HolePar
             return {};
         }
         tools.push_back(std::move(tool));
+        if (axes) {
+            axes->push_back(gp_Ax1(top, down));
+        }
+        if (lengths) {
+            lengths->push_back(bore);
+        }
     }
     return tools;
 }
@@ -1279,18 +1321,28 @@ void buildHole(PartModel& m, Feature& f, int index, BuildState& state) {
     }
     QString why;
     int missing = 0;
-    const std::vector<kernel::NamedShape> tools = holeTools(*sk, p, state, namingKey(f.id), &missing, &why);
+    std::vector<gp_Ax1> axes;
+    std::vector<double> lengths;
+    const std::vector<kernel::NamedShape> tools =
+        holeTools(*sk, p, state, namingKey(f.id), &missing, &why, &axes, &lengths);
     if (tools.empty()) {
-        setError(f, missing > 0 ? tr("No hole meets a body.") : why);
+        setError(f, missing > 0 && why.isEmpty() ? tr("No hole meets a body.") : why);
         return;
     }
     int missed = missing;
     std::vector<kernel::NamedShape> hits;
-    for (const kernel::NamedShape& tool : tools) {
+    std::vector<BuiltThread> threads;
+    for (size_t i = 0; i < tools.size(); ++i) {
+        const kernel::NamedShape& tool = tools[i];
         const bool hit = std::any_of(state.bodies.begin(), state.bodies.end(),
                                      [&](const BuiltBody& b) { return kernel::touches(b.shape.shape, tool.shape); });
         if (hit) {
             hits.push_back(tool);
+            if (p.type == HoleType::Tapped) {
+                const double bore = p.throughAll ? materialDepth(state, axes[i], lengths[i]) : lengths[i];
+                const double length = p.threadThrough ? bore : std::min(p.threadDepth, bore);
+                threads.push_back({f.id, axes[i], p.threadDiameter, length});
+            }
         } else {
             ++missed;
         }
@@ -1320,6 +1372,7 @@ void buildHole(PartModel& m, Feature& f, int index, BuildState& state) {
                               : tr("The holes cut nothing. Check the direction."));
         return;
     }
+    state.threads.insert(state.threads.end(), threads.begin(), threads.end());
     if (missed > 0) {
         f.state = FeatureState::Warning;
         f.message = missed == 1 ? tr("A hole misses the body and cuts nothing.")
@@ -2063,6 +2116,7 @@ void rebuild(PartModel& m, const PartModel* previous) {
     m.axes = state->axes;
     m.points = state->points;
     m.csystems = state->csystems;
+    m.threads = state->threads;
     const double ms =
         std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();
     if (k < n) {

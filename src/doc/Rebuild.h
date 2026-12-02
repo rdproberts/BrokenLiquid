@@ -67,9 +67,12 @@ std::vector<std::pair<sketch::Id, sketch::P2>> holeCentres(const sketch::Sketch&
 // The solids a hole feature removes, one per centre (also the command's preview), each named
 // "<featureKey>/<point id>/...". Through All holes with no body ahead are left out and counted in
 // `missing`. Empty, with `error`, if the sketch has no centres or the sizes make no hole.
+// `axes` (optional) gets each tool's axis (at the sketch plane, pointing down the hole) and
+// `lengths` how far each bore goes, in the same order as the tools.
 std::vector<kernel::NamedShape> holeTools(const SketchFeature& sketch, const HoleParams& params, const BuildState& before,
                                           const std::string& featureKey, int* missing = nullptr,
-                                          QString* error = nullptr);
+                                          QString* error = nullptr, std::vector<gp_Ax1>* axes = nullptr,
+                                          std::vector<double>* lengths = nullptr);
 
 // The line `ref` stands for in `state` (direction as given, before any reversing). Null, with
 // `why`, if its edge or face is gone or gives no direction (a curved edge that is not round).

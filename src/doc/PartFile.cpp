@@ -441,7 +441,9 @@ bool savePart(const PartModel& m, const QString& path, QString* error) {
             j["sketch"] = idOf(p.sketch);
             j["kind"] = p.type == HoleType::Counterbore   ? "counterbore"
                         : p.type == HoleType::Countersink ? "countersink"
+                        : p.type == HoleType::Tapped      ? "tapped"
                                                           : "simple";
+            j["standard"] = p.standard == HoleStandard::Inch ? "inch" : "metric";
             j["diameter"] = p.diameter;
             j["throughAll"] = p.throughAll;
             j["depth"] = p.depth;
@@ -451,6 +453,13 @@ bool savePart(const PartModel& m, const QString& path, QString* error) {
             j["countersinkDiameter"] = p.countersinkDiameter;
             j["countersinkAngle"] = p.countersinkAngle;
             j["reverse"] = p.reverse;
+            if (p.type == HoleType::Tapped) {
+                j["thread"] = p.thread.toStdString();
+                j["threadDiameter"] = p.threadDiameter;
+                j["threadPitch"] = p.threadPitch;
+                j["threadThrough"] = p.threadThrough;
+                j["threadDepth"] = p.threadDepth;
+            }
             break;
         }
         case FeatureType::Pattern: {
@@ -794,7 +803,10 @@ LoadedPart loadPart(const QString& path) {
                 const std::string kind = j.value("kind", std::string("simple"));
                 p.type = kind == "counterbore"   ? HoleType::Counterbore
                          : kind == "countersink" ? HoleType::Countersink
+                         : kind == "tapped"      ? HoleType::Tapped
                                                  : HoleType::Simple;
+                p.standard = j.value("standard", std::string("metric")) == "inch" ? HoleStandard::Inch
+                                                                                 : HoleStandard::Metric;
                 p.diameter = j.value("diameter", 6.6);
                 p.throughAll = j.value("throughAll", true);
                 p.depth = j.value("depth", 10.0);
@@ -804,6 +816,13 @@ LoadedPart loadPart(const QString& path) {
                 p.countersinkDiameter = j.value("countersinkDiameter", 13.7);
                 p.countersinkAngle = j.value("countersinkAngle", 90.0);
                 p.reverse = j.value("reverse", false);
+                if (p.type == HoleType::Tapped) {
+                    p.thread = QString::fromStdString(j.value("thread", std::string()));
+                    p.threadDiameter = j.value("threadDiameter", 6.0);
+                    p.threadPitch = j.value("threadPitch", 1.0);
+                    p.threadThrough = j.value("threadThrough", false);
+                    p.threadDepth = j.value("threadDepth", 12.0);
+                }
             } else if (type == "pattern") {
                 f.type = FeatureType::Pattern;
                 PatternParams& p = f.pattern;

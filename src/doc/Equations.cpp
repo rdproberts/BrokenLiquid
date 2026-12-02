@@ -120,6 +120,9 @@ std::vector<Slot> slotsOf(PartModel& m) {
             add("CounterboreDepth", Kind::Length, &f.hole.counterboreDepth);
             add("CountersinkDiameter", Kind::Length, &f.hole.countersinkDiameter);
             add("CountersinkAngle", Kind::Angle, &f.hole.countersinkAngle);
+            if (f.hole.type == HoleType::Tapped) {
+                add("ThreadDepth", Kind::Length, &f.hole.threadDepth);
+            }
             break;
         case FeatureType::Point:
             if (f.point.kind == PointKind::Coordinates) {

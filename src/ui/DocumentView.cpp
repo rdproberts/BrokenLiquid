@@ -15,6 +15,9 @@
 #include <BRepBuilderAPI_MakeFace.hxx>
 #include <BRepBuilderAPI_MakePolygon.hxx>
 #include <BRepBuilderAPI_MakeVertex.hxx>
+#include <BRep_Builder.hxx>
+#include <TopoDS_Compound.hxx>
+#include <gp_Circ.hxx>
 #include <Prs3d_PointAspect.hxx>
 #include <Prs3d_Drawer.hxx>
 #include <Prs3d_LineAspect.hxx>
@@ -68,6 +71,22 @@ Handle(AIS_Shape) axisLine(const gp_Ax1& axis, const Bnd_Box& around, const Quan
     Handle(AIS_Shape) prs = new AIS_Shape(BRepBuilderAPI_MakeEdge(c.Translated(-d * half), c.Translated(d * half)).Edge());
     prs->SetColor(color);
     prs->Attributes()->SetWireAspect(new Prs3d_LineAspect(color, Aspect_TOL_DOTDASH, 1.5));
+    return prs;
+}
+
+// A cosmetic thread: dashed circles at its major diameter where it starts and where it ends.
+Handle(AIS_Shape) threadMarker(const doc::BuiltThread& t, const Quantity_Color& color) {
+    BRep_Builder builder;
+    TopoDS_Compound circles;
+    builder.MakeCompound(circles);
+    for (const double at : {0.0, t.length}) {
+        const gp_Pnt centre = t.axis.Location().Translated(gp_Vec(t.axis.Direction()) * at);
+        builder.Add(circles,
+                    BRepBuilderAPI_MakeEdge(gp_Circ(gp_Ax2(centre, t.axis.Direction()), 0.5 * t.diameter)).Edge());
+    }
+    Handle(AIS_Shape) prs = new AIS_Shape(circles);
+    prs->SetColor(color);
+    prs->Attributes()->SetWireAspect(new Prs3d_LineAspect(color, Aspect_TOL_DASH, 1.5));
     return prs;
 }
 
@@ -263,6 +282,12 @@ void DocumentView::sync() {
             m_viewer->showOverlay(prs, true);
             m_planes.push_back(prs);
         }
+    }
+    // Cosmetic threads, at the mouth of each tapped hole (hidden by the model further down).
+    for (const doc::BuiltThread& t : model.threads) {
+        Handle(AIS_Shape) prs = threadMarker(t, Quantity_Color(0.30, 0.30, 0.34, Quantity_TOC_sRGB));
+        m_viewer->showOverlay(prs, false);
+        m_planes.push_back(prs);
     }
 
     if (!m_fitted && !model.bodies.empty() && m_viewer->isGlReady()) {

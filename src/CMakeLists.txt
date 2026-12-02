@@ -54,6 +54,7 @@ add_library(bl_doc STATIC
     doc/Autosave.cpp         doc/Autosave.h
     doc/Materials.cpp        doc/Materials.h
     doc/Equations.cpp        doc/Equations.h
+    doc/HoleTables.cpp       doc/HoleTables.h
     doc/PartModel.h)
 add_library(bl::doc ALIAS bl_doc)
 target_link_libraries(bl_doc PUBLIC bl::kernel bl::sketch Qt6::Core Qt6::Gui PRIVATE Qt6::CorePrivate)

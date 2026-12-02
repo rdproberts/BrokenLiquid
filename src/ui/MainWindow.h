@@ -163,7 +163,7 @@ private:
     void runBodyDemo(bool combine, bool stopInPanel); // after the part demo: copy the bracket, cut it out
     void runMirrorDemo(bool stopInPanel);     // after the part demo: mirror the bracket about a face
     void runPatternDemo(bool circular, bool stopInPanel); // after the part demo: pattern the hole / the bracket
-    void runHoleDemo(bool stopInPanel);       // after the part demo: counterbored holes in the foot
+    void runHoleDemo(bool stopInPanel, bool tapped = false);       // after the part demo: counterbored holes in the foot
     void runRevolveDemo(bool stopInPanel);    // a stepped shaft revolved from a half profile
     void runSweepDemo(bool stopInPanel);      // a bent rod: a circle swept along a line, arc, line
     void runLoftDemo(bool stopInPanel);       // a square lofted into a circle on a plane above it

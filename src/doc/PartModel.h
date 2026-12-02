@@ -325,7 +325,8 @@ struct LoftParams {
     bool operator==(const LoftParams&) const = default;
 };
 
-enum class HoleType { Simple, Counterbore, Countersink };
+enum class HoleType { Simple, Counterbore, Countersink, Tapped };
+enum class HoleStandard { Metric, Inch }; // ISO metric or ANSI inch sizes
 
 // Hole (PLAN.md 6.7): drilled holes at the points of a sketch (or, with no points, at the centres
 // of its circles), into the material against the sketch's normal unless reversed.
@@ -341,6 +342,14 @@ struct HoleParams {
     double countersinkDiameter = 13.7;
     double countersinkAngle = 90.0; // degrees across the cone
     bool reverse = false;           // drill along the sketch normal instead
+    HoleStandard standard = HoleStandard::Metric; // the sizes offered, and the units of the callout
+    // Tapped: `diameter` is the tap drill; the thread is cosmetic (drawn, not modelled) and kept
+    // for drawing callouts.
+    QString thread = QStringLiteral("M6x1"); // the thread's name in the size table (empty: custom)
+    double threadDiameter = 6.0;             // mm: major diameter
+    double threadPitch = 1.0;                // mm
+    bool threadThrough = false;              // threaded the whole bore ...
+    double threadDepth = 12.0;               // ... or this deep from the sketch plane
 
     bool operator==(const HoleParams&) const = default;
 };
@@ -404,12 +413,20 @@ struct BuiltCsys {
     QUuid id;
     gp_Ax3 axes;
 };
+// A cosmetic thread of a tapped hole: from `axis`'s location `length` along it.
+struct BuiltThread {
+    QUuid feature;
+    gp_Ax1 axis;
+    double diameter = 0.0;
+    double length = 0.0;
+};
 struct BuildState {
     std::vector<BuiltBody> bodies;
     std::vector<BuiltPlane> planes;
     std::vector<BuiltAxis> axes;
     std::vector<BuiltPoint> points;
     std::vector<BuiltCsys> csystems;
+    std::vector<BuiltThread> threads;
 };
 
 // One entry of the part's history (the Feature Tree). Sketch entries keep their data in
@@ -495,6 +512,7 @@ struct PartModel {
     std::vector<BuiltAxis> axes;         // ... the reference axes
     std::vector<BuiltPoint> points;      // ... the reference points
     std::vector<BuiltCsys> csystems;     // ... and the coordinate systems
+    std::vector<BuiltThread> threads;    // ... and the cosmetic threads of tapped holes
     int rollback = -1;                   // features from this index on are rolled back (-1: none)
     Units units;
     Material material;

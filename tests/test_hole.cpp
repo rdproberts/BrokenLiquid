@@ -1,6 +1,7 @@
 // Hole: the kernel's hole solids, holes drilled at a sketch's points (plain, counterbored,
 // countersunk, blind or through), following the sketch, misses, patterns of holes, and saving.
 
+#include "doc/HoleTables.h"
 #include "doc/PartFile.h"
 #include "doc/Rebuild.h"
 #include "kernel/Features.h"
@@ -309,4 +310,108 @@ TEST(Hole, SavesAndLoads) {
     EXPECT_NEAR(volumeOf(loaded.model.bodies.front()), volume, 1e-6);
     // The hole's sketch is in use: no second feature takes it.
     EXPECT_EQ(loaded.model.consumerOf(p.sketch)->id, p.hole);
+}
+
+TEST(Hole, TappedWithACosmeticThread) {
+    doc::HoleParams params;
+    params.type = doc::HoleType::Tapped;
+    const doc::ThreadSize* m6 = doc::findThread(doc::HoleStandard::Metric, QStringLiteral("M6x1"));
+    ASSERT_NE(m6, nullptr);
+    params.thread = QStringLiteral("M6x1");
+    params.diameter = m6->tapDrill;
+    params.threadDiameter = m6->major;
+    params.threadPitch = m6->pitch;
+    params.throughAll = false;
+    params.depth = 8.0;
+    params.threadDepth = 6.0;
+    Part p = makePlate({P2{20, 20}, P2{40, 20}}, params);
+    const doc::Feature* f = p.m.feature(p.hole);
+    ASSERT_EQ(f->state, doc::FeatureState::Ok) << f->message.toStdString();
+    // Drilled at the tap drill; the thread is not modelled.
+    EXPECT_NEAR(volumeOf(p.m.bodies.front()), kPlate - 2.0 * (cylinder(5.0, 8.0) + cone(5.0, 118.0)), 1e-3);
+    ASSERT_EQ(p.m.threads.size(), 2u);
+    for (const doc::BuiltThread& t : p.m.threads) {
+        EXPECT_EQ(t.feature, p.hole);
+        EXPECT_NEAR(t.diameter, 6.0, 1e-12);
+        EXPECT_NEAR(t.length, 6.0, 1e-12);
+        EXPECT_NEAR(t.axis.Location().Z(), 10.0, 1e-9);
+        EXPECT_NEAR(t.axis.Direction().Z(), -1.0, 1e-12);
+    }
+    EXPECT_EQ(doc::holeCallout(f->hole, 2), QStringLiteral("2× Ø5 ↧ 8, M6x1 ↧ 6"));
+
+    // Through, threaded the whole way: the thread runs right through the plate.
+    p.m.feature(p.hole)->hole.throughAll = true;
+    p.m.feature(p.hole)->hole.threadThrough = true;
+    doc::rebuild(p.m);
+    ASSERT_EQ(p.m.threads.size(), 2u);
+    EXPECT_NEAR(p.m.threads.front().length, 10.0, 1e-9);
+    EXPECT_EQ(doc::holeCallout(p.m.feature(p.hole)->hole, 2), QStringLiteral("2× M6x1 THRU"));
+
+    // Saved and loaded.
+    QTemporaryDir dir;
+    const QString path = QDir(dir.path()).filePath(QStringLiteral("tapped.blpart"));
+    QString error;
+    ASSERT_TRUE(doc::savePart(p.m, path, &error)) << error.toStdString();
+    doc::LoadedPart loaded = doc::loadPart(path);
+    ASSERT_TRUE(loaded.ok) << loaded.error.toStdString();
+    doc::rebuild(loaded.model);
+    ASSERT_NE(loaded.model.feature(p.hole), nullptr);
+    EXPECT_TRUE(loaded.model.feature(p.hole)->hole == p.m.feature(p.hole)->hole);
+    EXPECT_EQ(loaded.model.threads.size(), 2u);
+
+    // Refused: a thread no wider than its drill, or deeper than a blind hole.
+    doc::HoleParams& h = p.m.feature(p.hole)->hole;
+    h.threadDiameter = 5.0;
+    doc::rebuild(p.m);
+    EXPECT_EQ(p.m.feature(p.hole)->state, doc::FeatureState::Error);
+    EXPECT_NE(p.m.feature(p.hole)->message.indexOf(QStringLiteral("wider")), -1);
+    EXPECT_TRUE(p.m.threads.empty());
+    h.threadDiameter = 6.0;
+    h.throughAll = false;
+    h.threadThrough = false;
+    h.threadDepth = 9.0;
+    doc::rebuild(p.m);
+    EXPECT_EQ(p.m.feature(p.hole)->state, doc::FeatureState::Error);
+    EXPECT_NE(p.m.feature(p.hole)->message.indexOf(QStringLiteral("deeper")), -1);
+}
+
+TEST(Hole, InchSizesAndCallouts) {
+    const doc::ThreadSize* quarter = doc::findThread(doc::HoleStandard::Inch, QStringLiteral("1/4-20 UNC"));
+    ASSERT_NE(quarter, nullptr);
+    EXPECT_NEAR(quarter->major, 6.35, 1e-12);
+    EXPECT_NEAR(quarter->pitch, 25.4 / 20.0, 1e-12);
+    EXPECT_NEAR(quarter->tapDrill, 0.201 * 25.4, 1e-12);
+    const doc::ClearanceSize* clear = doc::findClearance(doc::HoleStandard::Inch, QStringLiteral("1/4"));
+    ASSERT_NE(clear, nullptr);
+    EXPECT_NEAR(clear->clearance, 0.266 * 25.4, 1e-12);
+    EXPECT_EQ(doc::findThread(doc::HoleStandard::Metric, QStringLiteral("1/4-20 UNC")), nullptr);
+    EXPECT_EQ(doc::standardCountersinkAngle(doc::HoleStandard::Inch), 82.0);
+    // Every size is a real hole: the recess wider than the bore, the thread wider than its drill.
+    for (const doc::HoleStandard s : {doc::HoleStandard::Metric, doc::HoleStandard::Inch}) {
+        for (const doc::ClearanceSize& c : doc::clearanceSizes(s)) {
+            EXPECT_GT(c.counterbore, c.clearance) << c.name;
+            EXPECT_GT(c.countersink, c.clearance) << c.name;
+        }
+        for (const doc::ThreadSize& t : doc::threadSizes(s)) {
+            EXPECT_GT(t.major, t.tapDrill) << t.name;
+            EXPECT_GT(t.tapDrill, t.major - 1.3 * t.pitch) << t.name; // about 75% thread
+        }
+    }
+
+    doc::HoleParams p;
+    p.standard = doc::HoleStandard::Inch;
+    p.type = doc::HoleType::Tapped;
+    p.thread = QStringLiteral("1/4-20 UNC");
+    p.diameter = quarter->tapDrill;
+    p.threadDiameter = quarter->major;
+    p.throughAll = false;
+    p.depth = 0.3 * 25.4;
+    p.threadDepth = 0.25 * 25.4;
+    EXPECT_EQ(doc::holeCallout(p), QStringLiteral("Ø.201 ↧ .300, 1/4-20 UNC ↧ .250"));
+
+    doc::HoleParams m; // metric, through
+    m.type = doc::HoleType::Counterbore;
+    EXPECT_EQ(doc::holeCallout(m, 4), QStringLiteral("4× Ø6.6 THRU, ⌴ Ø11 ↧ 6.4"));
+    m.type = doc::HoleType::Countersink;
+    EXPECT_EQ(doc::holeCallout(m), QStringLiteral("Ø6.6 THRU, ⌵ Ø13.7 × 90°"));
 }

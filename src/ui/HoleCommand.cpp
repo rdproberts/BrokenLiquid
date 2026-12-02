@@ -1,6 +1,7 @@
 #include "ui/HoleCommand.h"
 
 #include "doc/Document.h"
+#include "doc/HoleTables.h"
 #include "doc/Rebuild.h"
 #include "ui/DocumentView.h"
 #include "ui/PropertyPanel.h"
@@ -12,6 +13,7 @@
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDoubleSpinBox>
+#include <QLabel>
 #include <QSignalBlocker>
 
 #include <algorithm>
@@ -22,18 +24,6 @@ namespace bl::ui {
 namespace {
 
 Quantity_Color rgb(int r, int g, int b) { return Quantity_Color(r / 255.0, g / 255.0, b / 255.0, Quantity_TOC_sRGB); }
-
-// Metric clearance holes (normal fit) and the recesses for socket head and countersunk screws.
-struct HoleSize {
-    const char* name;
-    double clearance, counterbore, counterboreDepth, countersink;
-};
-constexpr HoleSize kSizes[] = {
-    {"M2", 2.4, 4.4, 2.4, 4.6},       {"M2.5", 2.9, 5.4, 2.9, 5.7},     {"M3", 3.4, 6.5, 3.4, 6.9},
-    {"M4", 4.5, 8.0, 4.4, 9.2},       {"M5", 5.5, 10.0, 5.4, 11.4},     {"M6", 6.6, 11.0, 6.4, 13.7},
-    {"M8", 9.0, 15.0, 8.6, 18.2},     {"M10", 11.0, 18.0, 10.6, 22.7},  {"M12", 13.5, 20.0, 12.6, 27.2},
-    {"M16", 17.5, 26.0, 16.6, 34.0},  {"M20", 22.0, 33.0, 20.6, 40.7},
-};
 
 bool sameSize(double a, double b) { return std::abs(a - b) < 1e-6; }
 
@@ -72,8 +62,20 @@ void HoleCommand::unitsChanged() {
 }
 
 int HoleCommand::sizeIndex() const {
-    for (size_t i = 0; i < std::size(kSizes); ++i) {
-        const HoleSize& s = kSizes[i];
+    if (m_params.type == doc::HoleType::Tapped) {
+        const auto threads = doc::threadSizes(m_params.standard);
+        for (size_t i = 0; i < threads.size(); ++i) {
+            const doc::ThreadSize& t = threads[i];
+            if (sameSize(m_params.diameter, t.tapDrill) && sameSize(m_params.threadDiameter, t.major) &&
+                sameSize(m_params.threadPitch, t.pitch)) {
+                return static_cast<int>(i) + 1;
+            }
+        }
+        return 0;
+    }
+    const auto sizes = doc::clearanceSizes(m_params.standard);
+    for (size_t i = 0; i < sizes.size(); ++i) {
+        const doc::ClearanceSize& s = sizes[i];
         const bool match = sameSize(m_params.diameter, s.clearance) &&
                            (m_params.type != doc::HoleType::Counterbore ||
                             (sameSize(m_params.counterboreDiameter, s.counterbore) &&
@@ -97,20 +99,36 @@ void HoleCommand::buildPanel() {
                         "Add points to the sketch for more holes.")
                          .arg(sketch ? sketch->name : tr("(no sketch)")));
 
+    const bool tapped = m_params.type == doc::HoleType::Tapped;
     PanelGroup* kind = panel.addGroup(tr("Hole Type"));
-    m_type = kind->addChoice(tr("Type"), {tr("Simple"), tr("Counterbore"), tr("Countersink")},
+    m_type = kind->addChoice(tr("Type"), {tr("Simple"), tr("Counterbore"), tr("Countersink"), tr("Tapped")},
                              static_cast<int>(m_params.type));
     connect(m_type, &QComboBox::currentIndexChanged, this,
-            [this](int i) { setType(static_cast<doc::HoleType>(std::clamp(i, 0, 2))); });
+            [this](int i) { setType(static_cast<doc::HoleType>(std::clamp(i, 0, 3))); });
+    QComboBox* standard = kind->addChoice(tr("Standard"), {tr("ISO metric"), tr("ANSI inch")},
+                                          m_params.standard == doc::HoleStandard::Inch ? 1 : 0);
+    connect(standard, &QComboBox::currentIndexChanged, this, [this](int i) {
+        setStandard(i == 1 ? doc::HoleStandard::Inch : doc::HoleStandard::Metric);
+    });
     QStringList sizes{tr("Custom")};
-    for (const HoleSize& s : kSizes) {
-        sizes << tr("%1 clearance").arg(QLatin1String(s.name));
+    QStringList names;
+    if (tapped) {
+        for (const doc::ThreadSize& t : doc::threadSizes(m_params.standard)) {
+            names << QLatin1String(t.name);
+            sizes << QLatin1String(t.name);
+        }
+    } else {
+        for (const doc::ClearanceSize& s : doc::clearanceSizes(m_params.standard)) {
+            names << QLatin1String(s.name);
+            sizes << tr("%1 clearance").arg(QLatin1String(s.name));
+        }
     }
     m_size = kind->addChoice(tr("Size"), sizes, sizeIndex());
-    m_size->setToolTip(tr("Fills in the hole and the recess for a metric screw; change any value for a custom size"));
-    connect(m_size, &QComboBox::currentIndexChanged, this, [this](int i) {
-        if (i > 0 && i <= static_cast<int>(std::size(kSizes))) {
-            setSize(QLatin1String(kSizes[i - 1].name));
+    m_size->setToolTip(tapped ? tr("Fills in the tap drill and the thread; change any value for a custom size")
+                              : tr("Fills in the hole and the recess for a screw; change any value for a custom size"));
+    connect(m_size, &QComboBox::currentIndexChanged, this, [this, names](int i) {
+        if (i > 0 && i <= names.size()) {
+            setSize(names[i - 1]);
         }
     });
 
@@ -121,6 +139,7 @@ void HoleCommand::buildPanel() {
         connect(field, &LengthField::valueChanged, this, [this, &value](double mm) {
             if (mm > 0.0) {
                 value = mm;
+                syncThreadName();
                 if (m_size) {
                     const QSignalBlocker block(m_size);
                     m_size->setCurrentIndex(sizeIndex());
@@ -129,7 +148,7 @@ void HoleCommand::buildPanel() {
             }
         });
     };
-    length(tr("Diameter"), m_params.diameter, 0.01);
+    length(tapped ? tr("Tap drill") : tr("Diameter"), m_params.diameter, 0.01);
     if (m_params.type == doc::HoleType::Counterbore) {
         length(tr("Counterbore diameter"), m_params.counterboreDiameter, 0.01);
         length(tr("Counterbore depth"), m_params.counterboreDepth, 0.01);
@@ -144,6 +163,48 @@ void HoleCommand::buildPanel() {
         connect(angle, &QDoubleSpinBox::valueChanged, this, [this](double degrees) {
             m_params.countersinkAngle = degrees;
             preview();
+        });
+    }
+
+    if (tapped) {
+        // The thread is drawn, not modelled: its size and how far down it goes.
+        PanelGroup* thread = panel.addGroup(tr("Thread"));
+        LengthField* major = thread->addLength(tr("Diameter"), m_params.threadDiameter, u);
+        major->setRange(0.01, 1e5);
+        connect(major, &LengthField::valueChanged, this, [this](double mm) {
+            if (mm > 0.0) {
+                m_params.threadDiameter = mm;
+                syncThreadName();
+                const QSignalBlocker block(m_size);
+                m_size->setCurrentIndex(sizeIndex());
+                preview();
+            }
+        });
+        LengthField* pitch = thread->addLength(tr("Pitch"), m_params.threadPitch, u);
+        pitch->setRange(0.001, 1e3);
+        connect(pitch, &LengthField::valueChanged, this, [this](double mm) {
+            if (mm > 0.0) {
+                m_params.threadPitch = mm;
+                syncThreadName();
+                const QSignalBlocker block(m_size);
+                m_size->setCurrentIndex(sizeIndex());
+                preview();
+            }
+        });
+        QCheckBox* whole = thread->addCheck(tr("Thread the whole bore"), m_params.threadThrough);
+        LengthField* depth = thread->addLength(tr("Thread depth"), m_params.threadDepth, u);
+        depth->setRange(0.01, 1e5);
+        depth->setEnabled(!m_params.threadThrough);
+        connect(whole, &QCheckBox::toggled, this, [this, depth](bool on) {
+            m_params.threadThrough = on;
+            depth->setEnabled(!on);
+            preview();
+        });
+        connect(depth, &LengthField::valueChanged, this, [this](double mm) {
+            if (mm > 0.0) {
+                m_params.threadDepth = mm;
+                preview();
+            }
         });
     }
 
@@ -170,27 +231,111 @@ void HoleCommand::buildPanel() {
     m_reverse = end->addCheck(tr("Reverse direction"), m_params.reverse);
     m_reverse->setToolTip(tr("Drill out of the sketch's side instead of into the material behind it"));
     connect(m_reverse, &QCheckBox::toggled, this, [this](bool on) { setReverse(on); });
+
+    PanelGroup* callout = panel.addGroup(tr("Callout"));
+    m_callout = callout->addText();
+    m_callout->setToolTip(tr("How a drawing will label these holes"));
+    m_callout->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    showCallout();
     m_building = false;
 }
 
+void HoleCommand::showCallout() {
+    if (m_callout) {
+        m_callout->setText(doc::holeCallout(m_params, std::max(m_holes, 1)));
+    }
+}
+
+void HoleCommand::syncThreadName() {
+    if (m_params.type != doc::HoleType::Tapped) {
+        return;
+    }
+    m_params.thread.clear();
+    for (const doc::ThreadSize& t : doc::threadSizes(m_params.standard)) {
+        if (sameSize(m_params.threadDiameter, t.major) && sameSize(m_params.threadPitch, t.pitch)) {
+            m_params.thread = QLatin1String(t.name);
+        }
+    }
+}
+
+void HoleCommand::setStandard(doc::HoleStandard standard) {
+    if (m_params.standard == standard) {
+        return;
+    }
+    const doc::HoleStandard old = m_params.standard;
+    m_params.standard = standard;
+    if (sameSize(m_params.countersinkAngle, doc::standardCountersinkAngle(old))) {
+        m_params.countersinkAngle = doc::standardCountersinkAngle(standard);
+    }
+    // The nearest size of the new standard.
+    QString nearest;
+    double best = 1e100;
+    if (m_params.type == doc::HoleType::Tapped) {
+        for (const doc::ThreadSize& t : doc::threadSizes(standard)) {
+            if (std::abs(t.major - m_params.threadDiameter) < best) {
+                best = std::abs(t.major - m_params.threadDiameter);
+                nearest = QLatin1String(t.name);
+            }
+        }
+    } else {
+        for (const doc::ClearanceSize& s : doc::clearanceSizes(standard)) {
+            if (std::abs(s.clearance - m_params.diameter) < best) {
+                best = std::abs(s.clearance - m_params.diameter);
+                nearest = QLatin1String(s.name);
+            }
+        }
+    }
+    setSize(nearest);
+}
+
 void HoleCommand::setType(doc::HoleType type) {
+    const bool wasTapped = m_params.type == doc::HoleType::Tapped;
     m_params.type = type;
+    if (type == doc::HoleType::Tapped && !wasTapped) {
+        // Drill for the thread already set (or the one nearest the bore's size).
+        const doc::ThreadSize* t = doc::findThread(m_params.standard, m_params.thread);
+        if (!t) {
+            double best = 1e100;
+            for (const doc::ThreadSize& s : doc::threadSizes(m_params.standard)) {
+                if (std::abs(s.major - m_params.diameter) < best) {
+                    best = std::abs(s.major - m_params.diameter);
+                    t = &s;
+                }
+            }
+        }
+        if (t) {
+            setSize(QLatin1String(t->name));
+            return;
+        }
+    }
     buildPanel();
     preview();
 }
 
 void HoleCommand::setSize(const QString& name) {
-    for (const HoleSize& s : kSizes) {
-        if (name == QLatin1String(s.name)) {
-            m_params.diameter = s.clearance;
-            m_params.counterboreDiameter = s.counterbore;
-            m_params.counterboreDepth = s.counterboreDepth;
-            m_params.countersinkDiameter = s.countersink;
-            buildPanel();
-            preview();
-            return;
+    if (m_params.type == doc::HoleType::Tapped) {
+        if (const doc::ThreadSize* t = doc::findThread(m_params.standard, name)) {
+            m_params.thread = name;
+            m_params.diameter = t->tapDrill;
+            m_params.threadDiameter = t->major;
+            m_params.threadPitch = t->pitch;
+            if (!m_params.threadThrough) {
+                m_params.threadDepth = 2.0 * t->major; // a usual engagement; the user can change it
+                if (!m_params.throughAll) {
+                    m_params.depth = std::max(m_params.depth, m_params.threadDepth + 0.5 * t->major);
+                }
+            }
         }
+    } else if (const doc::ClearanceSize* s = doc::findClearance(m_params.standard, name)) {
+        m_params.diameter = s->clearance;
+        m_params.counterboreDiameter = s->counterbore;
+        m_params.counterboreDepth = s->counterboreDepth;
+        m_params.countersinkDiameter = s->countersink;
+    } else {
+        return;
     }
+    buildPanel();
+    preview();
 }
 
 void HoleCommand::setThroughAll(bool on) {
@@ -283,6 +428,7 @@ void HoleCommand::preview() {
         builder.Add(shapes, tool.shape);
     }
     m_holes = static_cast<int>(tools.size());
+    showCallout();
     Handle(AIS_Shape) shown = new AIS_Shape(shapes);
     shown->SetColor(rgb(235, 110, 70));
     shown->SetTransparency(0.45);
