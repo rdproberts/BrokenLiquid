@@ -10,6 +10,8 @@
 #include "sketch/Solver.h"
 
 #include <BRepAdaptor_Curve.hxx>
+#include <BRepGProp.hxx>
+#include <GProp_GProps.hxx>
 #include <NCollection_IndexedMap.hxx>
 #include <TopExp.hxx>
 #include <TopTools_ShapeMapHasher.hxx>
@@ -322,3 +324,44 @@ TEST(Performance, RegionsOfLargeSketches) {
         EXPECT_LT(seconds + doctor, 5.0);
     }
 }
+
+TEST(Performance, ExtrudeSketchWithManyHoles) {
+    // A perforated sheet drawn in one sketch: an outline with n x n circles inside, extruded. The
+    // sketch's regions become one face with n * n holes.
+    for (const int n : {8, 16, 32}) {
+        doc::PartModel m;
+        doc::SketchFeature sk;
+        sk.name = sk.planeName = QStringLiteral("Sketch1");
+        sk.plane = doc::standardPlane(0);
+        sketch::addRectangle(sk.sketch, {0, 0}, {10.0 * n, 10.0 * n});
+        for (int i = 0; i < n; ++i) {
+            for (int j = 0; j < n; ++j) {
+                sk.sketch.addCircle(5.0 + 10.0 * i, 5.0 + 10.0 * j, 3.0);
+            }
+        }
+        doc::Feature entry;
+        entry.id = sk.id;
+        entry.type = doc::FeatureType::Sketch;
+        m.features.push_back(entry);
+        doc::Feature extrude;
+        extrude.type = doc::FeatureType::Extrude;
+        extrude.name = QStringLiteral("Extrude1");
+        extrude.body = QUuid::createUuid();
+        extrude.extrude.sketch = sk.id;
+        extrude.extrude.depth = 2.0;
+        m.sketches.push_back(std::move(sk));
+        m.features.push_back(extrude);
+        const double seconds = secondsOf([&] { doc::rebuild(m); });
+        for (const doc::Feature& f : m.features) {
+            ASSERT_EQ(f.state, doc::FeatureState::Ok) << f.name.toStdString() << ": " << f.message.toStdString();
+        }
+        ASSERT_EQ(m.bodies.size(), 1u);
+        const double volume = (100.0 * n * n - n * n * std::numbers::pi * 9.0) * 2.0;
+        GProp_GProps props; // not computeStats: its validity check is quadratic in the holes of a face
+        BRepGProp::VolumeProperties(m.bodies.front().shape, props);
+        EXPECT_NEAR(props.Mass(), volume, 1e-6 * volume);
+        std::printf("[ perf ] sheet with %d holes in one sketch: rebuild %.3f s\n", n * n, seconds);
+        EXPECT_LT(seconds, 5.0);
+    }
+}
+

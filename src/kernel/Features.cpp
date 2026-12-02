@@ -32,22 +32,27 @@
 #include <ElCLib.hxx>
 #include <BRepAdaptor_Curve.hxx>
 #include <Geom_Circle.hxx>
+#include <Geom_Surface.hxx>
 #include <ShapeFix_Face.hxx>
 #include <TopExp.hxx>
 #include <TopExp_Explorer.hxx>
 #include <TopoDS.hxx>
+#include <TopLoc_Location.hxx>
 #include <TopoDS_Iterator.hxx>
 #include <TopoDS_Compound.hxx>
 #include <TopoDS_Vertex.hxx>
 #include <TopoDS_Wire.hxx>
 #include <BRepTools.hxx>
+#include <NCollection_DataMap.hxx>
 #include <NCollection_IndexedMap.hxx>
 #include <NCollection_List.hxx>
+#include <NCollection_Map.hxx>
 #include <TopTools_ShapeMapHasher.hxx>
 #include <gp_Circ.hxx>
 #include <gp_Pln.hxx>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <limits>
 #include <numbers>
@@ -190,34 +195,135 @@ TopoDS_Wire wireOf(const sketch::Sketch& s, const Loop& loop, const PlaneMap& ma
     return wire.Wire();
 }
 
-double edgeMidDistance(const TopoDS_Edge& a, const TopoDS_Edge& b) {
-    BRepAdaptor_Curve ca(a), cb(b);
-    const gp_Pnt ma = ca.Value(0.5 * (ca.FirstParameter() + ca.LastParameter()));
-    const gp_Pnt mb = cb.Value(0.5 * (cb.FirstParameter() + cb.LastParameter()));
-    return ma.Distance(mb);
+// Whether any two loops of the region come near each other: holes whose boxes overlap, or a hole
+// whose box reaches a segment of the outline (boxes in sketch coordinates, swept in x). The loops
+// are polygons through points on their curves, arcs sampled at most 0.05 rad apart
+// (sketch/Operations.cpp), so a curve strays from its polygon by less than 5e-4 of its radius:
+// every box grows by that, and by the distance at which the sketch merges points.
+bool loopsComeClose(const sketch::Sketch& s, const Region& region) {
+    const std::vector<P2>& outline = region.outer.polygon;
+    if (outline.size() < 2) {
+        return true;
+    }
+    double x0 = outline.front().x, y0 = outline.front().y, x1 = x0, y1 = y0;
+    for (const P2& p : outline) {
+        x0 = std::min(x0, p.x);
+        y0 = std::min(y0, p.y);
+        x1 = std::max(x1, p.x);
+        y1 = std::max(y1, p.y);
+    }
+    double pad = 1e-5 * std::hypot(x1 - x0, y1 - y0);
+    auto padArcs = [&](const Loop& loop) {
+        for (const Piece& piece : loop.pieces) {
+            const Curve* c = s.curve(piece.curve);
+            if (c && c->type != CurveType::Line) {
+                pad = std::max(pad, 5e-4 * sketch::radiusOf(s, *c) + 1e-5 * std::hypot(x1 - x0, y1 - y0));
+            }
+        }
+    };
+    padArcs(region.outer);
+    for (const Loop& hole : region.holes) {
+        padArcs(hole);
+    }
+
+    struct Box {
+        double x0, y0, x1, y1;
+        bool hole;
+    };
+    std::vector<Box> boxes;
+    for (size_t i = 0; i < outline.size(); ++i) {
+        const P2 a = outline[i], b = outline[(i + 1) % outline.size()];
+        boxes.push_back({std::min(a.x, b.x) - pad, std::min(a.y, b.y) - pad, std::max(a.x, b.x) + pad,
+                         std::max(a.y, b.y) + pad, false});
+    }
+    for (const Loop& hole : region.holes) {
+        if (hole.polygon.empty()) {
+            return true;
+        }
+        Box b{1e300, 1e300, -1e300, -1e300, true};
+        for (const P2& p : hole.polygon) {
+            b = {std::min(b.x0, p.x), std::min(b.y0, p.y), std::max(b.x1, p.x), std::max(b.y1, p.y), true};
+        }
+        boxes.push_back({b.x0 - pad, b.y0 - pad, b.x1 + pad, b.y1 + pad, true});
+    }
+    std::sort(boxes.begin(), boxes.end(), [](const Box& a, const Box& b) { return a.x0 < b.x0; });
+    std::vector<const Box*> open; // boxes the sweep is still inside of in x
+    for (const Box& b : boxes) {
+        std::erase_if(open, [&](const Box* o) { return o->x1 < b.x0; });
+        for (const Box* o : open) {
+            if ((o->hole || b.hole) && o->y0 <= b.y1 && b.y0 <= o->y1) {
+                return true;
+            }
+        }
+        open.push_back(&b);
+    }
+    return false;
+}
+
+// Checking a face is quadratic in its wires (each is classified against every other). When the
+// loops keep apart, each wire is checked on a face of its own instead: the outline as it is, a
+// hole turned round to bound what it cuts out. That still finds a wire crossing itself or running
+// the wrong way round (a lone clockwise wire is an infinite face, which the check refuses).
+bool validFace(const TopoDS_Face& face, const TopoDS_Wire& outer, bool wireByWire) {
+    if (!wireByWire) {
+        return BRepCheck_Analyzer(face).IsValid();
+    }
+    TopLoc_Location location;
+    const Handle(Geom_Surface) surface = BRep_Tool::Surface(face, location);
+    const BRep_Builder builder;
+    for (TopoDS_Iterator it(face); it.More(); it.Next()) {
+        TopoDS_Face one;
+        builder.MakeFace(one, surface, location, BRep_Tool::Tolerance(face));
+        builder.Add(one, it.Value().IsSame(outer) ? it.Value() : it.Value().Reversed());
+        if (!BRepCheck_Analyzer(one).IsValid()) {
+            return false;
+        }
+    }
+    return true;
+}
+
+gp_Pnt edgeMiddle(const TopoDS_Edge& e) {
+    const BRepAdaptor_Curve c(e);
+    return c.Value(0.5 * (c.FirstParameter() + c.LastParameter()));
 }
 
 // The face's own edges with their sketch curves: edges kept as made match exactly, edges a fix
 // replaced are matched by position.
 void mapFaceEdges(const TopoDS_Face& face, const std::vector<std::pair<TopoDS_Edge, sketch::Id>>& made,
                   std::vector<std::pair<TopoDS_Edge, sketch::Id>>& out) {
+    NCollection_DataMap<TopoDS_Shape, sketch::Id, TopTools_ShapeMapHasher> exact;
+    for (const auto& [m, id] : made) {
+        if (!exact.IsBound(m)) {
+            exact.Bind(m, id);
+        }
+    }
+    NCollection_Map<TopoDS_Shape, TopTools_ShapeMapHasher> listed;
+    for (const auto& x : out) {
+        listed.Add(x.first);
+    }
+    std::vector<gp_Pnt> middles; // of `made`, worked out the first time an edge was replaced
     for (TopExp_Explorer it(face, TopAbs_EDGE); it.More(); it.Next()) {
         const TopoDS_Edge e = TopoDS::Edge(it.Current());
         sketch::Id curve = 0;
-        double best = std::numeric_limits<double>::infinity();
-        for (const auto& [m, id] : made) {
-            if (m.IsSame(e)) {
-                curve = id;
-                break;
+        if (const sketch::Id* id = exact.Seek(e)) {
+            curve = *id;
+        } else {
+            if (middles.empty()) {
+                for (const auto& entry : made) {
+                    middles.push_back(edgeMiddle(entry.first));
+                }
             }
-            const double d = edgeMidDistance(m, e);
-            if (d < best && d < 1e-4) {
-                best = d;
-                curve = id;
+            const gp_Pnt middle = edgeMiddle(e);
+            double best = std::numeric_limits<double>::infinity();
+            for (size_t i = 0; i < made.size(); ++i) {
+                const double d = middles[i].Distance(middle);
+                if (d < best && d < 1e-4) {
+                    best = d;
+                    curve = made[i].second;
+                }
             }
         }
-        if (curve != 0 &&
-            std::none_of(out.begin(), out.end(), [&](const auto& x) { return x.first.IsSame(e); })) {
+        if (curve != 0 && listed.Add(e)) {
             out.emplace_back(e, curve);
         }
     }
@@ -238,6 +344,17 @@ TopoDS_Shape singleSolidOrSelf(const TopoDS_Shape& shape) {
 std::vector<int> defaultRegions(const sketch::Contours& contours) {
     std::vector<int> out;
     const auto& regions = contours.regions;
+    // Each hole's box, [x0, y0, x1, y1]: a point outside it is outside the hole.
+    std::vector<std::vector<std::array<double, 4>>> boxes(regions.size());
+    for (size_t j = 0; j < regions.size(); ++j) {
+        for (const Loop& hole : regions[j].holes) {
+            std::array<double, 4> b{1e300, 1e300, -1e300, -1e300};
+            for (const P2& q : hole.polygon) {
+                b = {std::min(b[0], q.x), std::min(b[1], q.y), std::max(b[2], q.x), std::max(b[3], q.y)};
+            }
+            boxes[j].push_back(b);
+        }
+    }
     for (size_t i = 0; i < regions.size(); ++i) {
         const std::optional<P2> p = interiorPoint(regions[i]);
         if (!p) {
@@ -248,8 +365,10 @@ std::vector<int> defaultRegions(const sketch::Contours& contours) {
             if (j == i) {
                 continue;
             }
-            for (const Loop& hole : regions[j].holes) {
-                if (insidePolygon(hole.polygon, *p)) {
+            for (size_t h = 0; h < regions[j].holes.size(); ++h) {
+                const std::array<double, 4>& b = boxes[j][h];
+                if (p->x >= b[0] && p->x <= b[2] && p->y >= b[1] && p->y <= b[3] &&
+                    insidePolygon(regions[j].holes[h].polygon, *p)) {
                     ++depth;
                 }
             }
@@ -292,7 +411,8 @@ Profile buildProfile(const sketch::Sketch& s, const gp_Ax3& plane, const sketch:
             return {};
         }
         TopoDS_Face face = maker.Face();
-        if (!BRepCheck_Analyzer(face).IsValid()) {
+        constexpr size_t kManyHoles = 32; // below this, checking the whole face is quick
+        if (!validFace(face, outer, region.holes.size() >= kManyHoles && !loopsComeClose(s, region))) {
             ShapeFix_Face fix(face);
             fix.Perform();
             face = fix.Face();

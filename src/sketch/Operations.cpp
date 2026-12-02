@@ -152,7 +152,17 @@ std::vector<P2> meetingPoints(const Sketch& s, const Curve& a, const Curve& b, b
 struct Box {
     P2 lo, hi;
     bool overlaps(const Box& o) const { return lo.x <= o.hi.x && o.lo.x <= hi.x && lo.y <= o.hi.y && o.lo.y <= hi.y; }
+    bool contains(P2 p) const { return lo.x <= p.x && p.x <= hi.x && lo.y <= p.y && p.y <= hi.y; }
 };
+
+Box boxOf(const std::vector<P2>& polygon) {
+    Box b{{1e300, 1e300}, {-1e300, -1e300}};
+    for (const P2& p : polygon) {
+        b.lo = {std::min(b.lo.x, p.x), std::min(b.lo.y, p.y)};
+        b.hi = {std::max(b.hi.x, p.x), std::max(b.hi.y, p.y)};
+    }
+    return b;
+}
 
 Box boxOf(const Sketch& s, const Curve& k, double pad) {
     if (k.type == CurveType::Line) {
@@ -1156,9 +1166,11 @@ Contours findRegions(const Sketch& s) {
     // Bounded faces are counter-clockwise; each component's outline is clockwise and becomes a hole
     // of the smallest face of another component that contains it.
     std::vector<size_t> faces;
+    std::vector<Box> faceBoxes; // a point outside a face's box is outside the face
     for (size_t i = 0; i < loops.size(); ++i) {
         if (loops[i].first.area > tol * tol) {
             faces.push_back(i);
+            faceBoxes.push_back(boxOf(loops[i].first.polygon));
         }
     }
     std::vector<std::vector<size_t>> holes(loops.size());
@@ -1168,8 +1180,10 @@ Contours findRegions(const Sketch& s) {
             continue;
         }
         size_t best = loops.size();
-        for (size_t f : faces) {
-            if (loops[f].second != component && pointInPolygon(loop.polygon.front(), loops[f].first.polygon) &&
+        const P2 at = loop.polygon.front();
+        for (size_t k = 0; k < faces.size(); ++k) {
+            const size_t f = faces[k];
+            if (loops[f].second != component && faceBoxes[k].contains(at) && pointInPolygon(at, loops[f].first.polygon) &&
                 (best == loops.size() || loops[f].first.area < loops[best].first.area)) {
                 best = f;
             }

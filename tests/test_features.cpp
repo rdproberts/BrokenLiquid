@@ -8,7 +8,10 @@
 #include "kernel/ShapeInfo.h"
 #include "sketch/Geometry.h"
 
+#include <BRepCheck_Analyzer.hxx>
+#include <BRepGProp.hxx>
 #include <BRepPrimAPI_MakeBox.hxx>
+#include <GProp_GProps.hxx>
 
 #include <QDir>
 #include <QFile>
@@ -103,6 +106,46 @@ TEST(Features, ProfileLeavesIslandsOut) {
     EXPECT_EQ(solid.find("E/Side(S:" + std::to_string(hole) + ")").size(), 1u);
     EXPECT_EQ(solid.find("E/StartCap").size(), 2u); // one per profile face, kept through the union
     EXPECT_EQ(solid.find("E/EndCap").size(), 2u);
+}
+
+TEST(Features, ProfileWithManyHoles) {
+    // With many holes kept apart, the face is checked wire by wire (checking it whole is quadratic
+    // in its holes). The face is the same, and valid when checked whole.
+    auto sheet = [](int n) {
+        sketch::Sketch s;
+        sketch::addRectangle(s, P2{0, 0}, P2{10.0 * n, 10.0 * n});
+        for (int i = 0; i < n; ++i) {
+            for (int j = 0; j < n; ++j) {
+                s.addCircle(5.0 + 10.0 * i, 5.0 + 10.0 * j, 3.0);
+            }
+        }
+        return s;
+    };
+    const sketch::Sketch s = sheet(8);
+    const sketch::Contours contours = sketch::findRegions(s);
+    const std::vector<int> regions = kernel::defaultRegions(contours);
+    ASSERT_EQ(regions.size(), 1u);
+    std::string error;
+    const kernel::Profile profile = kernel::buildProfile(s, kFront, contours, regions, &error);
+    ASSERT_EQ(profile.faces.size(), 1u) << error;
+    EXPECT_TRUE(BRepCheck_Analyzer(profile.faces.front()).IsValid());
+    GProp_GProps props;
+    BRepGProp::SurfaceProperties(profile.faces.front(), props);
+    EXPECT_NEAR(props.Mass(), 6400.0 - 64 * 9.0 * kPi, 1e-6);
+    EXPECT_EQ(profile.edges.size(), 4u + 64u);
+    const kernel::NamedShape solid = kernel::extrude(profile, gp::DZ(), 2.0, "E", "S", &error);
+    ASSERT_FALSE(solid.isNull()) << error;
+    EXPECT_TRUE(kernel::computeStats(solid.shape).valid);
+
+    // Holes running the wrong way round are found wire by wire as when checked whole. A left-handed
+    // plane (which sketches never have) turns them round: refused with few holes and with many.
+    gp_Ax3 leftHanded = kFront;
+    leftHanded.YReverse();
+    for (const int n : {2, 8}) {
+        const sketch::Sketch t = sheet(n);
+        const sketch::Contours c = sketch::findRegions(t);
+        EXPECT_TRUE(kernel::buildProfile(t, leftHanded, c, kernel::defaultRegions(c)).empty()) << n * n << " holes";
+    }
 }
 
 TEST(Features, SketchOnFaceFollowsTheModel) {
