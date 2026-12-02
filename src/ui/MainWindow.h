@@ -153,6 +153,7 @@ private:
     void runShellDemo(bool stopInPanel);      // after the part demo: hollow the bracket out
     void runDraftDemo(bool stopInPanel);      // after the part demo: draft the outer faces
     void runPlaneDemo(bool stopInPanel);      // after the part demo: a plane, a sketch on it, a boss
+    void runAxisDemo(bool stopInPanel);       // after the part demo: an axis through the hole, a point on a corner
     void runMirrorDemo(bool stopInPanel);     // after the part demo: mirror the bracket about a face
     void runPatternDemo(bool circular, bool stopInPanel); // after the part demo: pattern the hole / the bracket
     void runHoleDemo(bool stopInPanel);       // after the part demo: counterbored holes in the foot

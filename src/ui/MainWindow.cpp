@@ -41,6 +41,7 @@
 
 #include <BRepAdaptor_Curve.hxx>
 #include <BRepAdaptor_Surface.hxx>
+#include <BRep_Tool.hxx>
 #include <BRepGProp.hxx>
 #include <GProp_GProps.hxx>
 #include <BRep_Builder.hxx>
@@ -2620,6 +2621,9 @@ void MainWindow::runDemo(const QString& demo) {
             if (demo.startsWith(QLatin1String("part-draft"))) {
                 runDraftDemo(demo == QLatin1String("part-draft-panel"));
             }
+            if (demo.startsWith(QLatin1String("part-axis"))) {
+                runAxisDemo(demo == QLatin1String("part-axis-panel"));
+            }
             if (demo.startsWith(QLatin1String("part-plane"))) {
                 runPlaneDemo(demo == QLatin1String("part-plane-panel"));
             }
@@ -3208,6 +3212,65 @@ void MainWindow::runPatternDemo(bool circular, bool stopInPanel) {
     if (m_activeView) {
         m_activeView->viewer()->setStandardView(render::StandardView::Isometric);
     }
+}
+
+void MainWindow::runAxisDemo(bool stopInPanel) {
+    // On the bracket of the part demo: an axis along its hole, then a point on its highest corner.
+    doc::Document* d = activeDocument();
+    if (!d || d->model().bodies.empty()) {
+        return;
+    }
+    const doc::Body& body = d->model().bodies.front();
+    TopoDS_Face bore; // the narrowest cylinder: a hole, not the fillet
+    double radius = 1e100;
+    for (TopExp_Explorer it(body.shape, TopAbs_FACE); it.More(); it.Next()) {
+        const BRepAdaptor_Surface s(TopoDS::Face(it.Current()));
+        if (s.GetType() == GeomAbs_Cylinder && s.Cylinder().Radius() < radius) {
+            radius = s.Cylinder().Radius();
+            bore = TopoDS::Face(it.Current());
+        }
+    }
+    TopoDS_Shape corner;
+    double best = -1e100;
+    for (TopExp_Explorer it(body.shape, TopAbs_VERTEX); it.More(); it.Next()) {
+        const gp_Pnt p = BRep_Tool::Pnt(TopoDS::Vertex(it.Current()));
+        if (p.Y() + p.Z() + 1e-3 * p.X() > best) {
+            best = p.Y() + p.Z() + 1e-3 * p.X();
+            corner = it.Current();
+        }
+    }
+    const QUuid bodyId = body.id;
+    startCommand(std::make_unique<AxisPointCommand>(*this, doc::FeatureType::Axis));
+    auto* axis = dynamic_cast<AxisPointCommand*>(m_command.get());
+    if (!axis || bore.IsNull() || !axis->pickShape(bodyId, bore)) {
+        spdlog::error("demo part-axis: no hole to pick");
+        return;
+    }
+    finishCommand(true);
+    startCommand(std::make_unique<AxisPointCommand>(*this, doc::FeatureType::Point));
+    auto* point = dynamic_cast<AxisPointCommand*>(m_command.get());
+    if (!point) {
+        return;
+    }
+    doc::PointParams params;
+    params.kind = doc::PointKind::Reference;
+    point->setPoint(params);
+    point->pickShape(bodyId, corner);
+    if (stopInPanel) {
+        return;
+    }
+    finishCommand(true);
+    const doc::PartModel& m = d->model();
+    if (m.axes.empty() || m.points.empty()) {
+        spdlog::error("demo part-axis: refused");
+        return;
+    }
+    const gp_Ax1& a = m.axes.back().axis;
+    const gp_Pnt& p = m.points.back().point;
+    spdlog::info("demo part-axis: axis through ({:.2f}, {:.2f}, {:.2f}) along ({:.2f}, {:.2f}, {:.2f}), point at "
+                 "({:.2f}, {:.2f}, {:.2f})",
+                 a.Location().X(), a.Location().Y(), a.Location().Z(), a.Direction().X(), a.Direction().Y(),
+                 a.Direction().Z(), p.X(), p.Y(), p.Z());
 }
 
 void MainWindow::runPlaneDemo(bool stopInPanel) {
