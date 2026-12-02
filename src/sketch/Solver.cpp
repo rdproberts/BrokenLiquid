@@ -7,6 +7,7 @@
 #include <cmath>
 #include <functional>
 #include <numbers>
+#include <numeric>
 #include <unordered_map>
 
 namespace bl::sketch {
@@ -206,8 +207,8 @@ private:
                 a = P(round(r[0])->center), b = P(round(r[1])->center);
             }
             if (a >= 0 && b >= 0) {
-                add(id, pts(a, b), [a, b](const Vec& v) { return v[a] - v[b]; });
-                add(id, pts(a, b), [a, b](const Vec& v) { return v[a + 1] - v[b + 1]; });
+                add(id, {a, b}, [a, b](const Vec& v) { return v[a] - v[b]; });
+                add(id, {a + 1, b + 1}, [a, b](const Vec& v) { return v[a + 1] - v[b + 1]; });
             }
             break;
         }
@@ -221,7 +222,7 @@ private:
             }
             if (a >= 0) {
                 const int o = c.type == ConstraintType::Horizontal ? 1 : 0;
-                add(id, pts(a, b), [a, b, o](const Vec& v) { return v[a + o] - v[b + o]; });
+                add(id, {a + o, b + o}, [a, b, o](const Vec& v) { return v[a + o] - v[b + o]; });
             }
             break;
         }
@@ -330,7 +331,7 @@ private:
             }
             const int p = P(r[0]), a = P(line(r[1])->p1), b = P(line(r[1])->p2);
             for (int o : {0, 1}) {
-                add(id, join({{p, p + 1}, pts(a, b)}), [p, a, b, o](const Vec& v) { return v[p + o] - 0.5 * (v[a + o] + v[b + o]); });
+                add(id, {p + o, a + o, b + o}, [p, a, b, o](const Vec& v) { return v[p + o] - 0.5 * (v[a + o] + v[b + o]); });
             }
             break;
         }
@@ -419,7 +420,7 @@ private:
             }
             const int a = P(r[0]), b = P(r[1]);
             const int o = c.type == ConstraintType::HorizontalDistance ? 0 : 1;
-            add(id, pts(a, b), [a, b, o, value](const Vec& v) { return std::abs(v[b + o] - v[a + o]) - value; });
+            add(id, {a + o, b + o}, [a, b, o, value](const Vec& v) { return std::abs(v[b + o] - v[a + o]) - value; });
             break;
         }
         case ConstraintType::Radius:
@@ -540,6 +541,61 @@ bool iterate(System& sys, const Eigen::VectorXd& invWeight, int maxIterations, d
     return false;
 }
 
+// The equations fall apart into blocks that share no value (two rectangles not related to each
+// other), which can be solved and analysed on their own. From the values each equation reads; or,
+// given the Jacobian, from the values each one changes with here (exact for a first-order analysis
+// at this position, but a derivative can be zero by chance at one position, so not for solving).
+using RowMajorJacobian = Eigen::SparseMatrix<double, Eigen::RowMajor>;
+struct Blocks {
+    std::vector<int> ofColumn; // per column: its block's id
+    std::vector<int> ofRow;    // per equation: its block's id, -1 if it reads only fixed values
+};
+
+Blocks blocksOf(const System& sys, const RowMajorJacobian* jacobian = nullptr) {
+    Blocks out;
+    const int n = sys.variables();
+    std::vector<int> parent(static_cast<size_t>(n));
+    std::iota(parent.begin(), parent.end(), 0);
+    const auto root = [&parent](int c) {
+        while (parent[static_cast<size_t>(c)] != c) {
+            parent[static_cast<size_t>(c)] = parent[static_cast<size_t>(parent[static_cast<size_t>(c)])];
+            c = parent[static_cast<size_t>(c)];
+        }
+        return c;
+    };
+    std::vector<int> first(sys.eqs.size(), -1);
+    const auto join = [&](size_t i, int c) {
+        if (c < 0) {
+            return;
+        }
+        if (first[i] < 0) {
+            first[i] = c;
+        } else {
+            parent[static_cast<size_t>(root(c))] = root(first[i]);
+        }
+    };
+    for (size_t i = 0; i < sys.eqs.size(); ++i) {
+        if (jacobian) {
+            for (RowMajorJacobian::InnerIterator it(*jacobian, static_cast<Eigen::Index>(i)); it; ++it) {
+                join(i, static_cast<int>(it.col()));
+            }
+        } else {
+            for (const int slot : sys.eqs[i].slots) {
+                join(i, sys.column[static_cast<size_t>(slot)]);
+            }
+        }
+    }
+    out.ofColumn.resize(static_cast<size_t>(n));
+    for (int c = 0; c < n; ++c) {
+        out.ofColumn[static_cast<size_t>(c)] = root(c);
+    }
+    out.ofRow.resize(sys.eqs.size());
+    for (size_t i = 0; i < sys.eqs.size(); ++i) {
+        out.ofRow[i] = first[i] < 0 ? -1 : out.ofColumn[static_cast<size_t>(first[i])];
+    }
+    return out;
+}
+
 struct Analysis {
     int rank = 0;
     std::vector<bool> free;      // per column
@@ -551,48 +607,92 @@ Analysis analyse(System& sys) {
     const int n = sys.variables();
     const auto m = static_cast<Eigen::Index>(sys.eqs.size());
     out.free.assign(static_cast<size_t>(n), true);
-    if (n == 0) {
+    if (n == 0 || m == 0) {
         return out;
     }
-    if (m == 0) {
-        return out;
-    }
-    const Eigen::MatrixXd j = Eigen::MatrixXd(sys.jacobian(sys.x));
+    const RowMajorJacobian j = sys.jacobian(sys.x);
 
-    // Rank and row space from a pivoted QR of J^T; a value is free if it has a component outside
-    // the row space (it can move without changing any equation, to first order).
-    Eigen::ColPivHouseholderQR<Eigen::MatrixXd> qr(j.transpose());
-    qr.setThreshold(1e-9);
-    out.rank = static_cast<int>(qr.rank());
-    const Eigen::MatrixXd q = Eigen::MatrixXd(qr.householderQ()).leftCols(out.rank);
+    // Each block on its own, so the dense work below grows with the size of a block, not the
+    // cube of the whole sketch's.
+    const Blocks blocks = blocksOf(sys, &j);
+    struct Block {
+        std::vector<int> columns;
+        std::vector<Eigen::Index> rows; // in creation order
+    };
+    std::unordered_map<int, Block> groups;
     for (int c = 0; c < n; ++c) {
-        out.free[static_cast<size_t>(c)] = 1.0 - q.row(c).squaredNorm() > 1e-7;
+        groups[blocks.ofColumn[static_cast<size_t>(c)]].columns.push_back(c);
+    }
+    std::vector<std::pair<Eigen::Index, Id>> redundant; // (row, constraint)
+    for (Eigen::Index i = 0; i < m; ++i) {
+        const int b = blocks.ofRow[static_cast<size_t>(i)];
+        if (b < 0) {
+            redundant.emplace_back(i, sys.eqs[static_cast<size_t>(i)].constraint); // reads only fixed values
+        } else {
+            groups[b].rows.push_back(i);
+        }
     }
 
-    // Redundant constraints: greedy, in creation order, so the newest relation gets the blame.
-    if (out.rank < m) {
-        std::vector<Eigen::VectorXd> basis;
-        for (Eigen::Index i = 0; i < m; ++i) {
-            Eigen::VectorXd v = j.row(i).transpose();
-            const double norm = v.norm();
-            bool independent = false;
-            if (norm > 1e-12) {
-                v /= norm;
-                for (int pass = 0; pass < 2; ++pass) {
-                    for (const Eigen::VectorXd& b : basis) {
-                        v -= v.dot(b) * b;
+    std::vector<int> local(static_cast<size_t>(n), -1);
+    for (const auto& [key, block] : groups) {
+        if (block.rows.empty()) {
+            continue; // values no equation reads: free
+        }
+        const auto bn = static_cast<Eigen::Index>(block.columns.size());
+        const auto bm = static_cast<Eigen::Index>(block.rows.size());
+        for (Eigen::Index k = 0; k < bn; ++k) {
+            local[static_cast<size_t>(block.columns[static_cast<size_t>(k)])] = static_cast<int>(k);
+        }
+        Eigen::MatrixXd jb = Eigen::MatrixXd::Zero(bm, bn);
+        for (Eigen::Index r = 0; r < bm; ++r) {
+            for (RowMajorJacobian::InnerIterator it(j, block.rows[static_cast<size_t>(r)]); it;
+                 ++it) {
+                jb(r, local[static_cast<size_t>(it.col())]) = it.value();
+            }
+        }
+
+        // Rank and row space from a pivoted QR of J^T; a value is free if it has a component
+        // outside the row space (it can move without changing any equation, to first order).
+        Eigen::ColPivHouseholderQR<Eigen::MatrixXd> qr(jb.transpose());
+        qr.setThreshold(1e-9);
+        const auto rank = static_cast<Eigen::Index>(qr.rank());
+        out.rank += static_cast<int>(rank);
+        const Eigen::MatrixXd q = Eigen::MatrixXd(qr.householderQ()).leftCols(rank);
+        for (Eigen::Index k = 0; k < bn; ++k) {
+            out.free[static_cast<size_t>(block.columns[static_cast<size_t>(k)])] = 1.0 - q.row(k).squaredNorm() > 1e-7;
+        }
+
+        // Redundant constraints: greedy, in creation order, so the newest relation gets the blame.
+        if (rank < bm) {
+            std::vector<Eigen::VectorXd> basis;
+            for (Eigen::Index r = 0; r < bm; ++r) {
+                Eigen::VectorXd v = jb.row(r).transpose();
+                const double norm = v.norm();
+                bool independent = false;
+                if (norm > 1e-12) {
+                    v /= norm;
+                    for (int pass = 0; pass < 2; ++pass) {
+                        for (const Eigen::VectorXd& b : basis) {
+                            v -= v.dot(b) * b;
+                        }
+                    }
+                    const double rest = v.norm();
+                    if (rest > 1e-6) {
+                        basis.push_back(v / rest);
+                        independent = true;
                     }
                 }
-                const double rest = v.norm();
-                if (rest > 1e-6) {
-                    basis.push_back(v / rest);
-                    independent = true;
+                if (!independent) {
+                    const Eigen::Index i = block.rows[static_cast<size_t>(r)];
+                    redundant.emplace_back(i, sys.eqs[static_cast<size_t>(i)].constraint);
                 }
             }
-            const Id cid = sys.eqs[static_cast<size_t>(i)].constraint;
-            if (!independent && cid != 0 && std::find(out.redundant.begin(), out.redundant.end(), cid) == out.redundant.end()) {
-                out.redundant.push_back(cid);
-            }
+        }
+    }
+    std::sort(redundant.begin(), redundant.end());
+    for (const auto& [row, cid] : redundant) {
+        if (cid != 0 && std::find(out.redundant.begin(), out.redundant.end(), cid) == out.redundant.end()) {
+            out.redundant.push_back(cid);
         }
     }
     return out;
@@ -628,16 +728,47 @@ SolveResult solve(Sketch& sketch, const SolveOptions& options) {
     }
 
     if (!result.converged) {
-        // Name the constraints that cannot all hold: removing any one of them makes it solvable.
+        // Name the constraints that cannot all hold: removing any one of them makes the block of
+        // equations it is in solvable. The candidates are the constraints with an equation left
+        // unmet (where the solver got stuck, what clashes carries the error; the rest of a block
+        // is met), each tried on its blocks alone: clashes in two places are both found, and a big
+        // sketch is not solved again whole for every constraint in it.
         result.status = SketchStatus::OverDefined;
-        for (const Constraint& c : sketch.constraints()) {
-            if (!c.driving && isDimension(c.type)) {
+        const Blocks blocks = blocksOf(sys);
+        const Eigen::VectorXd f = sys.residuals(sys.x);
+        std::unordered_map<Id, std::vector<int>> failedBlocksOf; // constraint -> blocks it fails in
+        for (size_t i = 0; i < sys.eqs.size(); ++i) {
+            if (std::abs(f[static_cast<Eigen::Index>(i)]) < options.tolerance) {
                 continue;
             }
-            System trial(sketch, c.id);
-            int it = 0;
-            double res = 0.0;
-            if (iterate(trial, Eigen::VectorXd::Ones(trial.variables()), 40, options.tolerance, it, res)) {
+            std::vector<int>& list = failedBlocksOf[sys.eqs[i].constraint]; // empty: fails on fixed values alone
+            if (const int b = blocks.ofRow[i]; b >= 0 && std::find(list.begin(), list.end(), b) == list.end()) {
+                list.push_back(b);
+            }
+        }
+        const auto blockOf = [&](const Equation& e) {
+            for (const int slot : e.slots) {
+                if (const int c = sys.column[static_cast<size_t>(slot)]; c >= 0) {
+                    return blocks.ofColumn[static_cast<size_t>(c)];
+                }
+            }
+            return -1;
+        };
+        for (const Constraint& c : sketch.constraints()) {
+            const auto it = failedBlocksOf.find(c.id);
+            if (it == failedBlocksOf.end() || (!c.driving && isDimension(c.type))) {
+                continue;
+            }
+            bool solvable = true;
+            for (const int b : it->second) {
+                System trial(sketch, c.id);
+                std::erase_if(trial.eqs, [&](const Equation& e) { return blockOf(e) != b; });
+                int iterations = 0;
+                double residual = 0.0;
+                solvable = solvable && iterate(trial, Eigen::VectorXd::Ones(trial.variables()), 40, options.tolerance,
+                                               iterations, residual);
+            }
+            if (solvable) {
                 result.conflicting.push_back(c.id);
             }
         }

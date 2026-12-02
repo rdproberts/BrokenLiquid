@@ -6,6 +6,7 @@
 #include "kernel/Naming.h"
 #include "kernel/ShapeInfo.h"
 #include "sketch/Geometry.h"
+#include "sketch/Solver.h"
 
 #include <BRepAdaptor_Curve.hxx>
 #include <NCollection_IndexedMap.hxx>
@@ -16,6 +17,7 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -162,5 +164,57 @@ TEST(Performance, FilletManyEdges) {
         ASSERT_EQ(f->state, doc::FeatureState::Ok) << f->message.toStdString();
         std::printf("[ perf ] %2d x %d rims: fillet rebuild %.3f s\n", cols, rows, edit);
         EXPECT_LT(edit, 30.0);
+    }
+}
+
+TEST(Performance, SolveBigSketch) {
+    // A grid of rectangles, each with its relations and two dimensions: a fully defined sketch that
+    // grows. Apart, each rectangle's corner is fixed; joined, each corner is dimensioned from the
+    // rectangle before it, so the whole sketch is one block of equations. Solving with the analysis
+    // (status, what is defined) is what every sketch edit does.
+    using sketch::ConstraintType;
+    for (const bool joined : {false, true}) {
+        for (const int side : {4, 8, 12}) {
+            sketch::Sketch s;
+            std::vector<sketch::Id> corners;
+            for (int i = 0; i < side; ++i) {
+                for (int j = 0; j < side; ++j) {
+                    const auto lines =
+                        sketch::addRectangle(s, {i * 20.0, j * 20.0}, {i * 20.0 + 10.0, j * 20.0 + 10.0});
+                    s.addDimension(ConstraintType::Distance, {lines[0]});
+                    s.addDimension(ConstraintType::Distance, {lines[1]});
+                    const sketch::Id corner = s.curve(lines[0])->p1;
+                    corners.push_back(corner);
+                    if (!joined || (i == 0 && j == 0)) {
+                        s.addRelation(ConstraintType::Fix, {corner});
+                    } else if (j > 0) {
+                        const sketch::Id below = corners[corners.size() - 2];
+                        s.addRelation(ConstraintType::Vertical, {below, corner});
+                        s.addDimension(ConstraintType::VerticalDistance, {below, corner});
+                    } else {
+                        const sketch::Id left = corners[corners.size() - 1 - static_cast<size_t>(side)];
+                        s.addRelation(ConstraintType::Horizontal, {left, corner});
+                        s.addDimension(ConstraintType::HorizontalDistance, {left, corner});
+                    }
+                }
+            }
+            sketch::SolveResult r;
+            const double analysed = secondsOf([&] { r = sketch::solve(s); });
+            ASSERT_TRUE(r.converged);
+            EXPECT_EQ(r.status, sketch::SketchStatus::FullyDefined) << side << (joined ? " joined" : "");
+            sketch::SolveOptions quick;
+            quick.analyse = false;
+            const double plain = secondsOf([&] { sketch::solve(s, quick); });
+            // A side given a second, different length: the clash is found and named.
+            const sketch::Id last = s.curves().back().id; // the last rectangle's left side
+            const sketch::Id clash = s.addDimension(ConstraintType::Distance, {last}, 12.0);
+            const double conflict = secondsOf([&] { r = sketch::solve(s); });
+            EXPECT_FALSE(r.converged);
+            EXPECT_NE(std::find(r.conflicting.begin(), r.conflicting.end(), clash), r.conflicting.end());
+            std::printf("[ perf ] %3d rectangles%s: solve %.3f s, with analysis %.3f s, a clash %.3f s\n",
+                        side * side, joined ? ", joined" : "", plain, analysed, conflict);
+            EXPECT_LT(analysed, 30.0);
+            EXPECT_LT(conflict, 30.0);
+        }
     }
 }
