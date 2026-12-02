@@ -1,0 +1,214 @@
+#include "bench/BenchModels.h"
+
+#include "doc/Rebuild.h"
+#include "kernel/Naming.h"
+#include "sketch/Operations.h"
+
+#include <BRepAdaptor_Curve.hxx>
+#include <NCollection_IndexedMap.hxx>
+#include <TopExp.hxx>
+#include <TopTools_ShapeMapHasher.hxx>
+#include <TopoDS.hxx>
+#include <gp_Vec.hxx>
+
+#include <cmath>
+#include <functional>
+#include <numbers>
+#include <vector>
+
+namespace bl::bench {
+
+namespace {
+
+QUuid addSketch(doc::PartModel& m, double z, const std::function<void(sketch::Sketch&)>& draw) {
+    doc::SketchFeature s;
+    s.name = s.planeName = QStringLiteral("Sketch%1").arg(m.sketches.size() + 1);
+    s.plane = doc::standardPlane(0);
+    s.plane.Translate(gp_Vec(0, 0, z));
+    draw(s.sketch);
+    doc::Feature entry;
+    entry.id = s.id;
+    entry.type = doc::FeatureType::Sketch;
+    m.features.push_back(entry);
+    m.sketches.push_back(std::move(s));
+    return entry.id;
+}
+
+doc::Feature extrudeOf(const QUuid& sketch, const QString& name, double depth) {
+    doc::Feature f;
+    f.type = doc::FeatureType::Extrude;
+    f.name = name;
+    f.body = QUuid::createUuid();
+    f.extrude.sketch = sketch;
+    f.extrude.depth = depth;
+    return f;
+}
+
+} // namespace
+
+Plate platePattern(int cols, int rows, bool pins) {
+    Plate p;
+    doc::PartModel& m = p.model;
+    const QUuid base = addSketch(m, 0.0, [cols, rows](sketch::Sketch& s) {
+        sketch::addRectangle(s, {0, 0}, {cols * 20.0, rows * 20.0});
+    });
+    doc::Feature plate = extrudeOf(base, QStringLiteral("Extrude1"), 5.0);
+    p.plate = plate.id;
+    m.features.push_back(plate);
+
+    // The hole's sketch is on the bottom; a pin's on the plate's top.
+    const QUuid circle = addSketch(m, pins ? 5.0 : 0.0, [](sketch::Sketch& s) { s.addCircle(10, 10, 4); });
+    doc::Feature c = extrudeOf(circle, QStringLiteral("Cut1"), 10.0);
+    c.extrude.cut = !pins;
+    c.extrude.end = pins ? doc::EndCondition::Blind : doc::EndCondition::ThroughAll;
+    p.cut = c.id;
+    m.features.push_back(c);
+
+    doc::Feature pattern;
+    pattern.type = doc::FeatureType::Pattern;
+    pattern.name = QStringLiteral("Pattern1");
+    pattern.pattern.features = {p.cut};
+    pattern.pattern.direction.standard = 0;
+    pattern.pattern.spacing = 20.0;
+    pattern.pattern.count = cols;
+    pattern.pattern.useDirection2 = true;
+    pattern.pattern.direction2.standard = 1;
+    pattern.pattern.spacing2 = 20.0;
+    pattern.pattern.count2 = rows;
+    p.pattern = pattern.id;
+    m.features.push_back(pattern);
+    return p;
+}
+
+QUuid addRimFillet(doc::PartModel& built, double radius, std::size_t* rims) {
+    std::vector<kernel::EdgeRef> edges;
+    if (!built.bodies.empty()) {
+        const kernel::NamedShape& body = built.bodies.front().named;
+        NCollection_IndexedMap<TopoDS_Shape, TopTools_ShapeMapHasher> all;
+        TopExp::MapShapes(body.shape, TopAbs_EDGE, all);
+        for (int i = 1; i <= all.Extent(); ++i) {
+            const BRepAdaptor_Curve c(TopoDS::Edge(all(i)));
+            if (c.GetType() == GeomAbs_Circle && std::abs(c.Circle().Location().Z() - 5.0) < 1e-6) {
+                edges.push_back(kernel::edgeReferenceTo(body, TopoDS::Edge(all(i))));
+            }
+        }
+    }
+    if (rims) {
+        *rims = edges.size();
+    }
+    doc::Feature fillet;
+    fillet.type = doc::FeatureType::Fillet;
+    fillet.name = QStringLiteral("Fillet1");
+    fillet.fillet.radius = radius;
+    fillet.fillet.edges = std::move(edges);
+    built.features.push_back(fillet);
+    return fillet.id;
+}
+
+sketch::Sketch rectangleGrid(int side, bool joined) {
+    using sketch::ConstraintType;
+    sketch::Sketch s;
+    std::vector<sketch::Id> corners;
+    for (int i = 0; i < side; ++i) {
+        for (int j = 0; j < side; ++j) {
+            const auto lines = sketch::addRectangle(s, {i * 20.0, j * 20.0}, {i * 20.0 + 10.0, j * 20.0 + 10.0});
+            s.addDimension(ConstraintType::Distance, {lines[0]});
+            s.addDimension(ConstraintType::Distance, {lines[1]});
+            const sketch::Id corner = s.curve(lines[0])->p1;
+            corners.push_back(corner);
+            if (!joined || (i == 0 && j == 0)) {
+                s.addRelation(ConstraintType::Fix, {corner});
+            } else if (j > 0) {
+                const sketch::Id below = corners[corners.size() - 2];
+                s.addRelation(ConstraintType::Vertical, {below, corner});
+                s.addDimension(ConstraintType::VerticalDistance, {below, corner});
+            } else {
+                const sketch::Id left = corners[corners.size() - 1 - static_cast<std::size_t>(side)];
+                s.addRelation(ConstraintType::Horizontal, {left, corner});
+                s.addDimension(ConstraintType::HorizontalDistance, {left, corner});
+            }
+        }
+    }
+    return s;
+}
+
+sketch::Sketch polygonOutline(int sides, double radius) {
+    sketch::Sketch s;
+    auto at = [&](int i) {
+        const double a = 2.0 * std::numbers::pi * i / sides;
+        return std::pair{radius * std::cos(a), radius * std::sin(a)};
+    };
+    for (int i = 0; i < sides; ++i) {
+        const auto [x1, y1] = at(i);
+        const auto [x2, y2] = at(i + 1);
+        s.addLine(x1, y1, x2, y2);
+    }
+    return s;
+}
+
+sketch::Sketch squareGrid(int n) {
+    sketch::Sketch s;
+    for (int i = 0; i < n; ++i) {
+        for (int j = 0; j < n; ++j) {
+            sketch::addRectangle(s, {10.0 * i, 10.0 * j}, {10.0 * i + 5.0, 10.0 * j + 5.0});
+        }
+    }
+    return s;
+}
+
+FiftyFeatures fiftyFeaturePart() {
+    FiftyFeatures out;
+    doc::PartModel& m = out.model;
+    const QUuid base = addSketch(m, 0.0, [](sketch::Sketch& s) { sketch::addRectangle(s, {0, 0}, {240, 40}); });
+    doc::Feature plate = extrudeOf(base, QStringLiteral("Extrude1"), 5.0);
+    out.plate = plate.id;
+    m.features.push_back(plate);
+    for (int i = 0; i < 24; ++i) {
+        const bool pin = i % 2 == 1;
+        const QUuid sk = addSketch(m, pin ? 5.0 : 0.0, [i](sketch::Sketch& s) { s.addCircle(5.0 + 10.0 * i, 20.0, 3.0); });
+        doc::Feature f = extrudeOf(sk, QStringLiteral("Feature%1").arg(i + 1), 4.0);
+        f.extrude.cut = !pin;
+        f.extrude.end = pin ? doc::EndCondition::Blind : doc::EndCondition::ThroughAll;
+        m.features.push_back(f);
+    }
+    return out;
+}
+
+doc::PartModel perforatedSheet(int n) {
+    doc::PartModel m;
+    const QUuid sk = addSketch(m, 0.0, [n](sketch::Sketch& s) {
+        sketch::addRectangle(s, {0, 0}, {10.0 * n, 10.0 * n});
+        for (int i = 0; i < n; ++i) {
+            for (int j = 0; j < n; ++j) {
+                s.addCircle(5.0 + 10.0 * i, 5.0 + 10.0 * j, 3.0);
+            }
+        }
+    });
+    m.features.push_back(extrudeOf(sk, QStringLiteral("Extrude1"), 2.0));
+    return m;
+}
+
+doc::PartModel circlesSketchPart(int n) {
+    doc::PartModel m;
+    addSketch(m, 0.0, [n](sketch::Sketch& s) {
+        sketch::addRectangle(s, {0, 0}, {10.0 * n, 10.0 * n});
+        for (int i = 0; i < n; ++i) {
+            for (int j = 0; j < n; ++j) {
+                const sketch::Id c = s.addCircle(5.0 + 10.0 * i, 5.0 + 10.0 * j, 3.0);
+                s.addDimension(sketch::ConstraintType::Radius, {c});
+            }
+        }
+    });
+    return m;
+}
+
+bool allBuilt(const doc::PartModel& built) {
+    for (const doc::Feature& f : built.features) {
+        if (f.state != doc::FeatureState::Ok) {
+            return false;
+        }
+    }
+    return true;
+}
+
+} // namespace bl::bench

@@ -20,6 +20,7 @@
 #include <TopoDS.hxx>
 
 #include <QDir>
+#include <QFile>
 #include <QTemporaryDir>
 #include <QtCore/private/qzipreader_p.h>
 #include <QtCore/private/qzipwriter_p.h>
@@ -27,6 +28,7 @@
 #include <gtest/gtest.h>
 #include <nlohmann/json.hpp>
 
+#include <cctype>
 #include <chrono>
 #include <cstdio>
 #include <functional>
@@ -193,6 +195,30 @@ struct Part {
         if (!qgetenv("BL_EXTREMES").isEmpty()) {
             expectExtremesFailCleanly(file);
         }
+        if (const QByteArray keep = qgetenv("BL_SAVE_BENCH_PARTS"); !keep.isEmpty()) {
+            // BL_SAVE_BENCH_PARTS=<dir>: keep the part, named after its test, for the benchmark
+            // runner (bench/parts, PLAN.md 11.3).
+            const QString name = QString::fromStdString(kebab(testing::UnitTest::GetInstance()->current_test_info()->name()));
+            const QString kept = QDir(QString::fromLocal8Bit(keep)).filePath(name + QStringLiteral(".blpart"));
+            QFile::remove(kept);
+            EXPECT_TRUE(QFile::copy(file, kept)) << kept.toStdString();
+        }
+    }
+
+    // LBracketWithHolesAndFillets -> l-bracket-with-holes-and-fillets
+    static std::string kebab(const std::string& camel) {
+        std::string out;
+        for (size_t i = 0; i < camel.size(); ++i) {
+            const char c = camel[i];
+            const bool upper = std::isupper(static_cast<unsigned char>(c));
+            const bool afterLower = i > 0 && !std::isupper(static_cast<unsigned char>(camel[i - 1]));
+            const bool beforeLower = i + 1 < camel.size() && std::islower(static_cast<unsigned char>(camel[i + 1]));
+            if (upper && i > 0 && (afterLower || beforeLower)) {
+                out += '-';
+            }
+            out += static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        }
+        return out;
     }
 
     // BL_EXTREMES=1: every number of every feature in the saved file set in turn to extreme values

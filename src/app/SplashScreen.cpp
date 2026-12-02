@@ -433,6 +433,10 @@ void SplashScreen::paintEvent(QPaintEvent*) {
     fill.setColorAt(0.0, kAccent);
     fill.setColorAt(1.0, QColor(0x8F, 0xE9, 0xF8));
     p.fillRect(QRectF(track.left(), track.top(), track.width() * m_progressShown, track.height()), fill);
+    if (!m_painted) {
+        m_painted = true;
+        emit firstPainted();
+    }
 }
 
 } // namespace bl::app

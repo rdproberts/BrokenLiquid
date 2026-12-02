@@ -189,7 +189,13 @@ git clone https://github.com/microsoft/vcpkg.git .toolchain\vcpkg
 $env:VCPKG_ROOT = "$PWD\.toolchain\vcpkg"
 ./scripts/build.ps1 -Test        # build and run the tests
 ./scripts/build.ps1 -Run         # build and start the app
+./scripts/check.ps1              # before a commit: tests, and benchmarks if the change needs them
+./scripts/bench.ps1              # benchmarks compared with bench/baseline.json
 ```
+
+The benchmarks time rebuilds, sketch solving, files and the benchmark parts. They also time the
+app's startup, memory, frame rate and previews, and check them against the budgets in
+[docs/PLAN.md](docs/PLAN.md) §11. How and when they run is described in §11.3.
 
 Everything the build needs stays inside the project folder and is git-ignored (`.toolchain/`,
 `vcpkg_installed/` and `build/`). If you need machine-specific paths, put them in an untracked
@@ -199,6 +205,7 @@ Everything the build needs stays inside the project folder and is git-ignored (`
 A few command-line options are handy: open a file straight away (`BrokenLiquid.exe part.step` or
 `part.blpart`), skip the splash with `--nosplash`, force a second window with `--new-instance`, or
 take a screenshot and quit with `--smoke-test out.png` (this needs a real GPU with OpenGL 3.3+).
+`--bench out.json` measures startup, memory, frame rate and previews, then quits.
 
 ## What's where
 
@@ -211,6 +218,7 @@ src/render   3D viewer and sketch display
 src/ui       main window, command bar, feature tree, property panels, commands, themes, icons
 src/app      startup, splash screen, single-instance handling
 tests/       unit tests
+bench/       benchmark runner, its models, the benchmark parts and the baseline
 spikes/      early experiments (results are in docs/adr/)
 resources/   icons, app icon, themes
 docs/        plans, decisions and images

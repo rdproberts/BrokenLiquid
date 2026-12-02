@@ -62,6 +62,11 @@ public:
     // ("measure", "section"), save a screenshot of the window to `pngPath` and quit with exit
     // code 0 (2 on failure).
     void runSmokeTest(const QString& pngPath, const QString& demo = {});
+    // The --bench mode (PLAN.md 11.3, MainWindowBench.cpp): once shown, measures startup, memory,
+    // viewport frame rate and feature previews, writes them to `jsonPath` as benchmark results and
+    // quits (exit code 0; 2 if the file cannot be written). `splashSeconds`: when the splash first
+    // painted, from launch (0: no splash).
+    void runBenchmark(const QString& jsonPath, double splashSeconds);
 
     // CommandHost
     PropertyPanel& panel() override { return *m_panel; }

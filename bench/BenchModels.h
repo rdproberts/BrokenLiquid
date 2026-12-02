@@ -1,0 +1,58 @@
+#pragma once
+
+// The models the benchmarks time (PLAN.md 11.3). One definition of each, shared by the benchmark
+// runner (bench/main.cpp), the performance tests (tests/test_performance.cpp) and the app's
+// --bench mode, so all three measure the same thing.
+
+#include "doc/PartModel.h"
+#include "sketch/Sketch.h"
+
+#include <QUuid>
+
+#include <cstddef>
+
+namespace bl::bench {
+
+// A plate cols x rows x 5 mm (20 mm a cell) with a round hole (radius 4) cut through at (10, 10),
+// or a pin (10 mm tall) standing there, patterned in a grid. Not yet built.
+struct Plate {
+    doc::PartModel model;
+    QUuid plate, cut, pattern;
+};
+Plate platePattern(int cols, int rows, bool pins = false);
+
+// Adds a fillet of `radius` on the top rim of every hole of a built plate of holes (one edge
+// reference to resolve per hole). Returns the fillet's id; `rims`: how many edges it got.
+QUuid addRimFillet(doc::PartModel& built, double radius, std::size_t* rims = nullptr);
+
+// A side x side grid of rectangles, each with its relations and two dimensions: fully defined.
+// Apart, each rectangle's corner is fixed; joined, each corner is dimensioned from the rectangle
+// before it, so the whole sketch is one block of equations.
+sketch::Sketch rectangleGrid(int side, bool joined);
+
+// One closed outline of `sides` short lines on a circle of `radius` (a traced or imported profile).
+sketch::Sketch polygonOutline(int sides, double radius = 50.0);
+
+// An n x n grid of separate 5 mm squares, 10 mm apart (a perforated sheet).
+sketch::Sketch squareGrid(int n);
+
+// PLAN.md 11.2: a plate, then 24 sketches each with a hole cut through or a pin standing on the
+// top, in turn: 50 features, each a boolean on a body with more faces than the last. Not yet built.
+struct FiftyFeatures {
+    doc::PartModel model;
+    QUuid plate;
+};
+FiftyFeatures fiftyFeaturePart();
+
+// One sketch of an outline with n x n circles (radius 3, 10 mm apart) inside, extruded 2 mm: one
+// face with n * n holes. Not yet built.
+doc::PartModel perforatedSheet(int n);
+
+// A part with one sketch: an outline and n x n circles, each with its radius dimension (for
+// saving, opening and solving large sketches).
+doc::PartModel circlesSketchPart(int n);
+
+// Whether every feature of a built model is Ok.
+bool allBuilt(const doc::PartModel& built);
+
+} // namespace bl::bench

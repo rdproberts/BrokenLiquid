@@ -907,16 +907,102 @@ Windows 10 22H2 or Windows 11, x64; GPU with OpenGL 3.3+ (software fallback avai
 
 ### 11.2 Performance budgets (mid-range laptop, integrated GPU)
 
-| Metric | Budget |
+Each budget has a benchmark metric (§11.3) that checks it on every benchmark run.
+
+| Metric | Budget | Benchmark metric |
+|---|---|---|
+| Splash first paint | < 400 ms | `app.startup.splash-first-paint` |
+| Launch → Home screen usable | < 3 s | `app.startup.home-usable` |
+| Regenerate a 50-feature part | < 1 s | `rebuild.50-features.full`, `rebuild.50-features.first-edit` |
+| Feature preview update | < 150 ms typical | `app.preview.extrude-cut`, `app.preview.fillet-12-rims` |
+| Viewport frame rate (500k triangles) | ≥ 60 fps | `app.viewport.fps-500k` |
+| Open a 200-component assembly | < 10 s | added in Phase 4 |
+| Auto Drawing for a typical part (4 views) | < 3 s | added in Phase 5 |
+| Idle memory (empty part) | < 400 MB | `app.memory.empty-part` (working set) |
+
+### 11.3 Benchmarks and regression tracking
+
+Tests say whether something works; benchmarks say whether it got slower. The two run separately
+because timing needs repeats, an optimised build and a quiet machine, and because a tight timing
+limit inside a test fails on a slow machine for no real reason.
+
+**What is measured**
+
+- **`bl_bench`** (`bench/main.cpp`): named scenarios timed in-process. These are rebuilds (plate
+  of 12 × 6 holes or pins, a fillet on 72 rims, the 50-feature part, a sheet with 1,024 holes),
+  sketch solving and analysis (144 rectangles apart and joined, a clash), regions and Sketch
+  Doctor on large sketches, saving and opening a 4,096-circle sketch, meshing for display, and
+  open, rebuild and mesh for each of the 10 benchmark parts (`bench/parts`, saved by the
+  benchmark-part tests with `BL_SAVE_BENCH_PARTS=<dir>`). Each scenario gets one warm-up run,
+  then the median of 5 runs.
+- **The app's `--bench` mode** (`src/ui/MainWindowBench.cpp`) covers what only the running app
+  shows. It measures splash first paint and launch → Home usable (from process creation), and
+  working set on the Home screen and with an empty part. It also measures the frame rate on a
+  500k-triangle scene shaded with edges (median frame, GPU finished, fixed window size), and
+  preview latency from a changed value to the frame that shows it (Extrude Cut, Fillet). It
+  runs 3 times and keeps the median.
+- **The models are shared.** `bench/BenchModels` defines the models once. The runner, the app
+  and the loose timing guards in `tests/test_performance.cpp` all use them. Those guards only
+  catch hangs and quadratic blowups.
+
+**How a run is judged** (`scripts/bench.ps1`)
+
+- The results are merged into `build/bench/latest.json` and compared with the committed
+  `bench/baseline.json`.
+- **Regression:** a metric more than 20% worse than the baseline, and worse by more than a noise
+  floor (2 ms, 15 MB or 3 fps).
+- If the baseline comes from another CPU, the comparison is for information only.
+- Every budget in §11.2 is checked on every run.
+- Every run is appended to `build/bench/history.jsonl` (local, not committed). At each phase end
+  the run is also saved as `bench/results/phase-N.json` (committed).
+- The script exits with code 1 on a regression or a newly missed budget. A miss that the
+  baseline already had is a known gap (§11.5) and is reported without failing.
+
+**When to run what**
+
+1. **While working:** build only. When chasing a failure, run just the failing test
+   (`bl_tests --gtest_filter=…`). Do not run the benchmarks.
+2. **Before every commit:** run `scripts/check.ps1`. It builds and runs the full test suite. It
+   also runs the benchmarks when a changed file is in code that decides speed or memory: kernel,
+   doc, sketch, render, app startup, the benchmarks themselves, dependencies or build settings.
+   `-Bench` forces the benchmarks and `-NoBench` skips them.
+3. **A regression** is either fixed before the commit or accepted on purpose. To accept it, run
+   `bench.ps1 -UpdateBaseline` in the same commit and give the reason in the commit message.
+   The baseline never moves silently.
+4. **Each phase end:** run `bench.ps1 -Snapshot phase-N` for the long-term record.
+5. **A new baseline** comes in its own commit when the machine or the toolchain changes (OCCT,
+   Qt or compiler upgrade), so code changes and environment changes are never mixed.
+6. **Keep it current:**
+   - Anything new that can be slow gets a scenario in `bench/main.cpp`, with its model in
+     `bench/BenchModels`, and a loose guard in `tests/test_performance.cpp`.
+   - Each new budget (assembly open, Auto Drawing) gets a metric when its phase lands.
+   - New benchmark parts and assemblies join `bench/parts`.
+
+### 11.4 Memory-safety checks
+
+The C++ code relies on RAII, OCCT handles, the fuzz tests (malformed native and STEP files) and
+review. On top of these, an **AddressSanitizer build** (MSVC `/fsanitize=address`, a separate
+`asan` preset next to `dev`) runs the full test suite, fuzz tests included. It catches
+use-after-free, buffer overruns and leaks that a normal build hides. It is run at each phase
+end, and after changes to file reading, naming or anything that manages memory by hand.
+
+### 11.5 Known gaps
+
+Tracked here until closed.
+
+| Gap | Plan |
 |---|---|
-| Splash first paint | < 400 ms |
-| Launch → Home screen usable | < 3 s |
-| Regenerate a 50-feature part | < 1 s |
-| Feature preview update | < 150 ms typical |
-| Viewport frame rate (500k triangles) | ≥ 60 fps |
-| Open a 200-component assembly | < 10 s |
-| Auto Drawing for a typical part (4 views) | < 3 s |
-| Idle memory (empty part) | < 400 MB |
+| All numbers come from the development desktop (8th-gen desktop CPU, discrete GPU); the budgets are for a mid-range laptop with integrated GPU | Before v1 (Phase 6): run `bench.ps1` on such a laptop, keep it as `bench/results/reference-laptop.json`, fix what misses |
+| Sketch analysis on large joined sketches: about 1.0 s for 144 joined rectangles (`sketch.analyse.144-joined`), while the solve itself takes under 1 ms. Every sketch edit runs it | Make the degrees-of-freedom analysis incremental or decompose it by connected block; target < 100 ms |
+| Fillet preview on a large body: about 200 ms for 12 rims on the plate of 72 holes (`app.preview.fillet-12-rims`), over the 150 ms budget. The preview rebuilds the fillet on the whole body | Profile (fillet vs naming vs display); consider previewing the fillet faces only, or building on a worker thread |
+| No AddressSanitizer build yet (§11.4) | Add the `asan` preset and run it before the Phase 4 exit |
+| Assembly open and Auto Drawing budgets have no metric | Added with Phases 4 and 5 |
+
+The benchmark setup (§11.3) closed three earlier gaps:
+
+- The timing tests could only catch a hang (30 s limit), not a 2× slowdown.
+- No history of results was kept.
+- Startup, frame rate, idle memory and preview latency were not measured.
 
 ---
 
@@ -936,6 +1022,9 @@ phases 2–5 partly in parallel once Phase 1 is done.
 | **6. Polish & ship** | 1.0 | 4–6 wks | Final splash art and icon set, Python console + docs, Learn tutorials, installer, signing, file associations, (thumbnails), update check, crash dumps, performance pass, public beta, bug-fix | Performance budgets met; zero known data-loss bugs; signed installer passes a clean-machine install test |
 
 **Total:** roughly **39–57 weeks** (9–13 months) for one developer.
+
+**Every phase** adds benchmark scenarios for what it built and ends with a benchmark snapshot
+(§11.3). Phase 6's "performance budgets met" is checked on the reference laptop (§11.5).
 
 **Benchmark set (acceptance models)**
 

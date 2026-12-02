@@ -1,0 +1,556 @@
+// bl_bench: the benchmark runner (PLAN.md 11.3).
+//
+// Times named scenarios (rebuilds, sketch solving, files, meshing, the benchmark parts): one
+// warm-up run, then the median of --repeat runs. Results are JSON: each metric's value, unit,
+// which way is better and, where PLAN.md 11.2 sets one, its budget. A report merges result files
+// (the median of each metric over them, as the app's --bench mode runs several times), compares
+// them with a baseline, prints the table and appends them to a history file.
+//
+//   bl_bench [--filter text] [--repeat n] [--parts dir] [--out results.json]
+//   bl_bench --report results.json... [--baseline baseline.json] [--threshold 0.2]
+//            [--out merged.json] [--history history.jsonl] [--label text]
+//   bl_bench --list
+//
+// Exit code: 0; 1 when the report finds a regression against a baseline from the same machine,
+// or a metric newly over its budget (one the baseline already missed is a known gap, PLAN.md
+// 11.5); 2 on bad arguments or a failed scenario.
+
+#include "bench/BenchModels.h"
+#include "doc/PartFile.h"
+#include "doc/Rebuild.h"
+#include "sketch/Operations.h"
+#include "sketch/Solver.h"
+
+#include <BRepMesh_IncrementalMesh.hxx>
+#include <BRepTools.hxx>
+#include <Prs3d_Drawer.hxx>
+#include <StdPrs_ToolTriangulatedShape.hxx>
+
+#include <QDateTime>
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
+#include <QSettings>
+#include <QSysInfo>
+#include <QTemporaryDir>
+
+#include <nlohmann/json.hpp>
+#include <spdlog/spdlog.h>
+
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <cstdio>
+#include <fstream>
+#include <functional>
+#include <map>
+#include <string>
+#include <thread>
+#include <vector>
+
+using namespace bl;
+using nlohmann::json;
+
+namespace {
+
+using Clock = std::chrono::steady_clock;
+
+// One run of a scenario: its setup is not timed, only what goes through time().
+struct Run {
+    double seconds = 0.0;
+    std::string error;
+
+    template <class Work> void time(Work&& work) {
+        const auto start = Clock::now();
+        work();
+        seconds += std::chrono::duration<double>(Clock::now() - start).count();
+    }
+    void check(bool ok, const std::string& what) {
+        if (!ok && error.empty()) {
+            error = what;
+        }
+    }
+};
+
+struct Scenario {
+    std::string name;
+    std::string what;
+    std::function<void(Run&)> run;
+    double budgetMs = 0.0; // PLAN.md 11.2; 0: none
+};
+
+// Meshes a shape as the viewer does for display (relative deflection, render/OcctViewer.cpp's
+// deviation angle).
+void meshForDisplay(const TopoDS_Shape& shape) {
+    Handle(Prs3d_Drawer) drawer = new Prs3d_Drawer();
+    drawer->SetDeviationAngle(0.2);
+    const double deflection = StdPrs_ToolTriangulatedShape::GetDeflection(shape, drawer);
+    BRepMesh_IncrementalMesh mesh(shape, deflection, false, drawer->DeviationAngle(), true);
+}
+
+void meshScenario(Run& r, const doc::PartModel& built) {
+    for (const doc::Body& b : built.bodies) {
+        BRepTools::Clean(b.shape);
+    }
+    r.time([&] {
+        for (const doc::Body& b : built.bodies) {
+            meshForDisplay(b.shape);
+        }
+    });
+}
+
+std::vector<Scenario> scenarios(const QString& partsDir) {
+    std::vector<Scenario> all;
+    auto add = [&all](std::string name, std::string what, std::function<void(Run&)> run, double budgetMs = 0.0) {
+        all.push_back({std::move(name), std::move(what), std::move(run), budgetMs});
+    };
+
+    // --- Rebuilds -------------------------------------------------------------------------------
+    add("rebuild.holes-12x6.full", "Plate with a 12 x 6 pattern of holes, rebuilt from scratch", [](Run& r) {
+        bench::Plate p = bench::platePattern(12, 6);
+        r.time([&] { doc::rebuild(p.model); });
+        r.check(bench::allBuilt(p.model), "a feature failed");
+    });
+    add("rebuild.holes-12x6.upstream-edit", "The same plate's depth changed: everything after it rebuilds", [](Run& r) {
+        bench::Plate p = bench::platePattern(12, 6);
+        doc::rebuild(p.model);
+        const doc::PartModel before = p.model;
+        p.model.feature(p.plate)->extrude.depth = 6.0;
+        r.time([&] { doc::rebuild(p.model, &before); });
+        r.check(bench::allBuilt(p.model), "a feature failed");
+    });
+    add("rebuild.pins-12x6.full", "Plate with a 12 x 6 pattern of pins, merged, rebuilt from scratch", [](Run& r) {
+        bench::Plate p = bench::platePattern(12, 6, true);
+        r.time([&] { doc::rebuild(p.model); });
+        r.check(bench::allBuilt(p.model) && p.model.bodies.size() == 1, "the pins did not merge");
+    });
+    add("rebuild.fillet-72-rims.edit", "A fillet on the 72 hole rims of the plate, its radius changed", [](Run& r) {
+        bench::Plate p = bench::platePattern(12, 6);
+        doc::rebuild(p.model);
+        std::size_t rims = 0;
+        const QUuid fillet = bench::addRimFillet(p.model, 0.5, &rims);
+        r.check(rims == 72, "the plate does not have 72 rims");
+        const doc::PartModel before = p.model;
+        p.model.feature(fillet)->fillet.radius = 0.6;
+        r.time([&] { doc::rebuild(p.model, &before); });
+        r.check(bench::allBuilt(p.model), "the fillet failed");
+    });
+    add("rebuild.50-features.full", "PLAN.md 11.2: a 50-feature part, rebuilt from scratch", [](Run& r) {
+        bench::FiftyFeatures f = bench::fiftyFeaturePart();
+        r.time([&] { doc::rebuild(f.model); });
+        r.check(bench::allBuilt(f.model), "a feature failed");
+    }, 1000.0);
+    add("rebuild.50-features.last-edit", "The 50-feature part, its last feature edited", [](Run& r) {
+        bench::FiftyFeatures f = bench::fiftyFeaturePart();
+        doc::rebuild(f.model);
+        const doc::PartModel before = f.model;
+        f.model.features.back().extrude.depth = 6.0;
+        r.time([&] { doc::rebuild(f.model, &before); });
+        r.check(bench::allBuilt(f.model), "a feature failed");
+    });
+    add("rebuild.50-features.first-edit", "The 50-feature part, its first feature edited", [](Run& r) {
+        bench::FiftyFeatures f = bench::fiftyFeaturePart();
+        doc::rebuild(f.model);
+        const doc::PartModel before = f.model;
+        f.model.feature(f.plate)->extrude.depth = 6.0;
+        r.time([&] { doc::rebuild(f.model, &before); });
+        r.check(bench::allBuilt(f.model), "a feature failed");
+    }, 1000.0);
+    add("rebuild.sheet-1024-holes", "One sketch of 32 x 32 circles in an outline, extruded", [](Run& r) {
+        doc::PartModel m = bench::perforatedSheet(32);
+        r.time([&] { doc::rebuild(m); });
+        r.check(bench::allBuilt(m) && m.bodies.size() == 1, "the sheet failed");
+    });
+
+    // --- Sketches -------------------------------------------------------------------------------
+    for (const bool joined : {false, true}) {
+        const std::string which = joined ? "joined" : "apart";
+        add("sketch.analyse.144-" + which, "144 rectangles (" + which + "), solved with the analysis every edit runs",
+            [joined](Run& r) {
+                sketch::Sketch s = bench::rectangleGrid(12, joined);
+                sketch::SolveResult result;
+                r.time([&] { result = sketch::solve(s); });
+                r.check(result.converged && result.status == sketch::SketchStatus::FullyDefined, "not fully defined");
+            });
+    }
+    add("sketch.solve.144-joined", "144 joined rectangles, solved without the analysis", [](Run& r) {
+        sketch::Sketch s = bench::rectangleGrid(12, true);
+        sketch::SolveOptions quick;
+        quick.analyse = false;
+        sketch::SolveResult result;
+        r.time([&] { result = sketch::solve(s, quick); });
+        r.check(result.converged, "did not converge");
+    });
+    add("sketch.clash.144-joined", "144 joined rectangles with one clashing dimension, found and named", [](Run& r) {
+        sketch::Sketch s = bench::rectangleGrid(12, true);
+        const sketch::Id clash = s.addDimension(sketch::ConstraintType::Distance, {s.curves().back().id}, 12.0);
+        sketch::SolveResult result;
+        r.time([&] { result = sketch::solve(s); });
+        r.check(!result.converged && std::find(result.conflicting.begin(), result.conflicting.end(), clash) !=
+                                         result.conflicting.end(),
+                "the clash was not found");
+    });
+    add("sketch.regions.4000-outline", "The closed regions of a 4000-sided outline", [](Run& r) {
+        const sketch::Sketch s = bench::polygonOutline(4000);
+        sketch::Contours c;
+        r.time([&] { c = sketch::findRegions(s); });
+        r.check(c.regions.size() == 1, "not one region");
+    });
+    add("sketch.doctor.4000-outline", "Sketch doctor on a 4000-sided outline", [](Run& r) {
+        const sketch::Sketch s = bench::polygonOutline(4000);
+        std::vector<sketch::Issue> issues;
+        r.time([&] { issues = sketch::diagnose(s, 0.1); });
+        r.check(issues.empty(), "issues found");
+    });
+    add("sketch.regions.1024-squares", "The closed regions of 32 x 32 separate squares", [](Run& r) {
+        const sketch::Sketch s = bench::squareGrid(32);
+        sketch::Contours c;
+        r.time([&] { c = sketch::findRegions(s); });
+        r.check(c.regions.size() == 1024, "not 1024 regions");
+    });
+    add("sketch.doctor.1024-squares", "Sketch doctor on 32 x 32 separate squares", [](Run& r) {
+        const sketch::Sketch s = bench::squareGrid(32);
+        std::vector<sketch::Issue> issues;
+        r.time([&] { issues = sketch::diagnose(s, 0.1); });
+        r.check(issues.empty(), "issues found");
+    });
+    add("sketch.solve.4096-circles", "A sketch of 4096 dimensioned circles, solved with the analysis", [](Run& r) {
+        sketch::Sketch s = bench::circlesSketchPart(64).sketches.front().sketch;
+        sketch::SolveResult result;
+        r.time([&] { result = sketch::solve(s); });
+        r.check(result.converged, "did not converge");
+    });
+
+    // --- Files ----------------------------------------------------------------------------------
+    add("file.save.4096-circles", "Save a part whose sketch has 4096 dimensioned circles", [](Run& r) {
+        const doc::PartModel m = bench::circlesSketchPart(64);
+        QTemporaryDir dir;
+        const QString path = dir.filePath(QStringLiteral("large.blpart"));
+        bool saved = false;
+        r.time([&] { saved = doc::savePart(m, path); });
+        r.check(saved, "the save failed");
+    });
+    add("file.open.4096-circles", "Open that part", [](Run& r) {
+        const doc::PartModel m = bench::circlesSketchPart(64);
+        QTemporaryDir dir;
+        const QString path = dir.filePath(QStringLiteral("large.blpart"));
+        r.check(doc::savePart(m, path), "the save failed");
+        doc::LoadedPart loaded;
+        r.time([&] { loaded = doc::loadPart(path); });
+        r.check(loaded.ok, "the open failed");
+    });
+
+    // --- Meshing for display ----------------------------------------------------------------------
+    add("mesh.holes-12x6", "Mesh the plate of 12 x 6 holes for display", [](Run& r) {
+        static const doc::PartModel built = [] {
+            bench::Plate p = bench::platePattern(12, 6);
+            doc::rebuild(p.model);
+            return p.model;
+        }();
+        meshScenario(r, built);
+    });
+
+    // --- The benchmark parts (PLAN.md 12, saved by tests/test_benchmark_parts.cpp) -----------------
+    QStringList files = QDir(partsDir).entryList({QStringLiteral("*.blpart")}, QDir::Files, QDir::Name);
+    for (const QString& file : files) {
+        const QString path = QDir(partsDir).filePath(file);
+        const std::string stem = QFileInfo(file).completeBaseName().toStdString();
+        add("parts." + stem + ".open", "Open the benchmark part " + stem, [path](Run& r) {
+            doc::LoadedPart loaded;
+            r.time([&] { loaded = doc::loadPart(path); });
+            r.check(loaded.ok, "the open failed");
+        });
+        add("parts." + stem + ".rebuild", "Rebuild the benchmark part " + stem + " from scratch", [path](Run& r) {
+            doc::LoadedPart loaded = doc::loadPart(path);
+            r.check(loaded.ok, "the open failed");
+            r.time([&] { doc::rebuild(loaded.model); });
+            r.check(bench::allBuilt(loaded.model), "a feature failed");
+        });
+        add("parts." + stem + ".mesh", "Mesh the benchmark part " + stem + " for display", [path](Run& r) {
+            static std::map<QString, doc::PartModel> built;
+            if (!built.contains(path)) {
+                doc::LoadedPart loaded = doc::loadPart(path);
+                doc::rebuild(loaded.model);
+                built[path] = std::move(loaded.model);
+            }
+            meshScenario(r, built[path]);
+        });
+    }
+    return all;
+}
+
+// --- Results ----------------------------------------------------------------------------------------
+
+double median(std::vector<double> v) {
+    std::sort(v.begin(), v.end());
+    const std::size_t n = v.size();
+    return n == 0 ? 0.0 : n % 2 ? v[n / 2] : 0.5 * (v[n / 2 - 1] + v[n / 2]);
+}
+
+json machine() {
+    const QSettings cpu(QStringLiteral("HKEY_LOCAL_MACHINE\\HARDWARE\\DESCRIPTION\\System\\CentralProcessor\\0"),
+                        QSettings::NativeFormat);
+    return {{"cpu", cpu.value(QStringLiteral("ProcessorNameString")).toString().trimmed().toStdString()},
+            {"threads", std::thread::hardware_concurrency()},
+            {"os", QSysInfo::prettyProductName().toStdString()}};
+}
+
+json readJson(const std::string& path) {
+    std::ifstream in(path);
+    if (!in) {
+        return json();
+    }
+    return json::parse(in, nullptr, false);
+}
+
+bool writeJson(const std::string& path, const json& j) {
+    QDir().mkpath(QFileInfo(QString::fromStdString(path)).absolutePath());
+    std::ofstream out(path);
+    out << j.dump(2) << '\n';
+    return static_cast<bool>(out);
+}
+
+int runScenarios(const std::string& filter, int repeat, const QString& partsDir, const std::string& outPath) {
+    json metrics = json::object();
+    bool failed = false;
+    for (const Scenario& s : scenarios(partsDir)) {
+        if (!filter.empty() && s.name.find(filter) == std::string::npos) {
+            continue;
+        }
+        std::vector<double> ms;
+        std::string error;
+        for (int i = 0; i <= repeat && error.empty(); ++i) { // run 0 warms up
+            Run r;
+            s.run(r);
+            error = r.error;
+            if (i > 0) {
+                ms.push_back(r.seconds * 1000.0);
+            }
+        }
+        if (!error.empty()) {
+            std::printf("%-58s FAILED: %s\n", s.name.c_str(), error.c_str());
+            failed = true;
+            continue;
+        }
+        const double value = median(ms);
+        std::printf("%-58s %10.2f ms  (min %.2f)\n", s.name.c_str(), value, *std::min_element(ms.begin(), ms.end()));
+        std::fflush(stdout);
+        json m = {{"value", value}, {"unit", "ms"}, {"better", "lower"}, {"min", *std::min_element(ms.begin(), ms.end())},
+                  {"runs", ms.size()}, {"what", s.what}};
+        if (s.budgetMs > 0.0) {
+            m["budget"] = s.budgetMs;
+        }
+        metrics[s.name] = m;
+    }
+    const json results = {{"schema", 1},
+                          {"time", QDateTime::currentDateTimeUtc().toString(Qt::ISODate).toStdString()},
+                          {"build", BL_BENCH_BUILD_TYPE},
+                          {"machine", machine()},
+                          {"metrics", metrics}};
+    if (!outPath.empty() && !writeJson(outPath, results)) {
+        std::fprintf(stderr, "cannot write %s\n", outPath.c_str());
+        return 2;
+    }
+    return failed ? 2 : 0;
+}
+
+// The smallest change worth reporting, by unit: timer and allocator noise.
+double noiseFloor(const std::string& unit) {
+    if (unit == "ms") {
+        return 2.0;
+    }
+    if (unit == "MB") {
+        return 15.0;
+    }
+    if (unit == "fps") {
+        return 3.0;
+    }
+    return 0.0;
+}
+
+std::string formatted(double value, const std::string& unit) {
+    char text[64];
+    std::snprintf(text, sizeof text, value >= 100.0 ? "%.0f %s" : "%.1f %s", value, unit.c_str());
+    return text;
+}
+
+int report(const std::vector<std::string>& inputs, const std::string& baselinePath, double threshold,
+           const std::string& outPath, const std::string& historyPath, const std::string& label) {
+    // Merge: the median of each metric over the inputs; the machine description from all of them.
+    std::map<std::string, std::vector<double>> values;
+    json merged = {{"schema", 1},
+                   {"label", label},
+                   {"time", QDateTime::currentDateTimeUtc().toString(Qt::ISODate).toStdString()},
+                   {"machine", json::object()},
+                   {"metrics", json::object()}};
+    for (const std::string& path : inputs) {
+        const json in = readJson(path);
+        if (!in.is_object() || !in.contains("metrics")) {
+            std::fprintf(stderr, "cannot read results from %s\n", path.c_str());
+            return 2;
+        }
+        for (const char* part : {"machine", "info"}) {
+            const json section = in.value(part, json::object()); // not a temporary: items() refers to it
+            for (const auto& [key, value] : section.items()) {
+                merged[part][key] = value;
+            }
+        }
+        if (in.contains("build")) {
+            merged["build"] = in["build"];
+        }
+        for (const auto& [name, m] : in["metrics"].items()) {
+            values[name].push_back(m.at("value").get<double>());
+            json& out = merged["metrics"][name];
+            const int runs = (out.is_object() ? out.value("runs", 0) : 0) + m.value("runs", 1);
+            if (!out.is_object()) {
+                out = m;
+            }
+            out["runs"] = runs;
+        }
+    }
+    for (const auto& [name, v] : values) {
+        merged["metrics"][name]["value"] = median(v);
+        if (v.size() > 1) {
+            merged["metrics"][name]["min"] = *std::min_element(v.begin(), v.end());
+            merged["metrics"][name]["max"] = *std::max_element(v.begin(), v.end());
+        }
+    }
+
+    const json baseline = baselinePath.empty() ? json() : readJson(baselinePath);
+    const bool haveBaseline = baseline.is_object() && baseline.contains("metrics");
+    const bool sameMachine = haveBaseline && baseline.value("machine", json::object()).value("cpu", "") ==
+                                                 merged["machine"].value("cpu", "-");
+    std::printf("\n%-58s %12s %12s %9s\n", "metric", "now", haveBaseline ? "baseline" : "", haveBaseline ? "change" : "");
+    int slower = 0, faster = 0, overBudget = 0;
+    std::vector<std::string> notes;
+    for (const auto& [name, m] : merged["metrics"].items()) {
+        const double now = m.at("value").get<double>();
+        const std::string unit = m.value("unit", "");
+        const bool lowerIsBetter = m.value("better", "lower") == "lower";
+        std::string change, flag;
+        if (haveBaseline && baseline["metrics"].contains(name)) {
+            const double was = baseline["metrics"][name].at("value").get<double>();
+            const double delta = now - was;
+            const double relative = was != 0.0 ? delta / was : 0.0;
+            char text[32];
+            std::snprintf(text, sizeof text, "%+.1f%%", 100.0 * relative);
+            change = text;
+            if (std::abs(relative) > threshold && std::abs(delta) > noiseFloor(unit)) {
+                const bool worse = lowerIsBetter ? delta > 0.0 : delta < 0.0;
+                flag = worse ? "  SLOWER" : "  faster";
+                (worse ? slower : faster)++;
+            }
+            std::printf("%-58s %12s %12s %9s%s\n", name.c_str(), formatted(now, unit).c_str(),
+                        formatted(was, unit).c_str(), change.c_str(), flag.c_str());
+        } else {
+            std::printf("%-58s %12s %12s %9s\n", name.c_str(), formatted(now, unit).c_str(), haveBaseline ? "(new)" : "",
+                        "");
+        }
+        if (m.contains("budget")) {
+            const double budget = m["budget"].get<double>();
+            auto meets = [&](double v) { return lowerIsBetter ? v < budget : v >= budget; };
+            const bool within = meets(now);
+            // A miss the baseline (same machine) already had is a known gap (PLAN.md 11.5), not news.
+            const bool known = !within && sameMachine && baseline["metrics"].contains(name) &&
+                               !meets(baseline["metrics"][name].at("value").get<double>());
+            if (!within && !known) {
+                ++overBudget;
+            }
+            notes.push_back(name + ": " + formatted(now, unit) + (lowerIsBetter ? " (budget < " : " (budget >= ") +
+                            formatted(budget, unit) + ")" +
+                            (within ? "" : known ? "  over budget, as in the baseline" : "  OVER BUDGET"));
+        }
+    }
+    if (!notes.empty()) {
+        std::printf("\nBudgets (PLAN.md 11.2; set for a mid-range laptop):\n");
+        for (const std::string& note : notes) {
+            std::printf("  %s\n", note.c_str());
+        }
+    }
+    if (haveBaseline) {
+        std::printf("\nAgainst the baseline (%s, %s): %d slower and %d faster by more than %.0f%%.\n",
+                    baseline.value("label", "unlabelled").c_str(), baseline.value("time", "").c_str(), slower, faster,
+                    100.0 * threshold);
+        if (!sameMachine) {
+            std::printf("The baseline is from another machine (%s): the changes are for information only.\n",
+                        baseline.value("machine", json::object()).value("cpu", "unknown").c_str());
+        }
+    } else if (!baselinePath.empty()) {
+        std::printf("\nNo baseline at %s yet.\n", baselinePath.c_str());
+    }
+
+    if (!outPath.empty() && !writeJson(outPath, merged)) {
+        std::fprintf(stderr, "cannot write %s\n", outPath.c_str());
+        return 2;
+    }
+    if (!historyPath.empty()) {
+        // One line a run: when, what, where, and each metric's value.
+        json line = {{"label", label}, {"time", merged["time"]}, {"machine", merged["machine"]}, {"values", json::object()}};
+        for (const auto& [name, m] : merged["metrics"].items()) {
+            line["values"][name] = m["value"];
+        }
+        QDir().mkpath(QFileInfo(QString::fromStdString(historyPath)).absolutePath());
+        std::ofstream(historyPath, std::ios::app) << line.dump() << '\n';
+    }
+    return (sameMachine && slower > 0) || overBudget > 0 ? 1 : 0;
+}
+
+int usage() {
+    std::fprintf(stderr,
+                 "bl_bench [--filter text] [--repeat n] [--parts dir] [--out results.json]\n"
+                 "bl_bench --report results.json... [--baseline baseline.json] [--threshold 0.2]\n"
+                 "         [--out merged.json] [--history history.jsonl] [--label text]\n"
+                 "bl_bench --list\n");
+    return 2;
+}
+
+} // namespace
+
+int main(int argc, char* argv[]) {
+    spdlog::set_level(spdlog::level::warn); // the models' own log lines (saved part ...) are noise here
+    std::string filter, outPath, baselinePath, historyPath, label;
+    QString partsDir = QStringLiteral(BL_BENCH_PARTS_DIR);
+    int repeat = 5;
+    double threshold = 0.2;
+    bool list = false, reportMode = false;
+    std::vector<std::string> inputs;
+    for (int i = 1; i < argc; ++i) {
+        const std::string arg = argv[i];
+        auto value = [&]() -> std::string { return i + 1 < argc ? argv[++i] : std::string(); };
+        if (arg == "--filter") {
+            filter = value();
+        } else if (arg == "--repeat") {
+            repeat = std::max(1, std::atoi(value().c_str()));
+        } else if (arg == "--parts") {
+            partsDir = QString::fromStdString(value());
+        } else if (arg == "--out") {
+            outPath = value();
+        } else if (arg == "--baseline") {
+            baselinePath = value();
+        } else if (arg == "--threshold") {
+            threshold = std::atof(value().c_str());
+        } else if (arg == "--history") {
+            historyPath = value();
+        } else if (arg == "--label") {
+            label = value();
+        } else if (arg == "--list") {
+            list = true;
+        } else if (arg == "--report") {
+            reportMode = true;
+        } else if (reportMode && !arg.starts_with("--")) {
+            inputs.push_back(arg);
+        } else {
+            return usage();
+        }
+    }
+    if (list) {
+        for (const Scenario& s : scenarios(partsDir)) {
+            std::printf("%-58s %s\n", s.name.c_str(), s.what.c_str());
+        }
+        return 0;
+    }
+    if (reportMode) {
+        return inputs.empty() ? usage() : report(inputs, baselinePath, threshold, outPath, historyPath, label);
+    }
+    return runScenarios(filter, repeat, partsDir, outPath);
+}

@@ -15,6 +15,7 @@ set(CMAKE_LIBRARY_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin)
 
 option(BL_BUILD_TESTS  "Build unit tests"              ON)
 option(BL_BUILD_SPIKES "Build Phase 0 spike programs"  ON)
+option(BL_BUILD_BENCH  "Build the benchmark runner"    ON)
 
 # --- Dependencies (provided by vcpkg, see vcpkg.json) ------------------------------------------
 find_package(Qt6 REQUIRED COMPONENTS Core Gui Widgets OpenGL OpenGLWidgets Network Svg Concurrent)
@@ -60,6 +61,7 @@ target_link_libraries(bl_occt INTERFACE ${OpenCASCADE_LIBRARIES})
 target_include_directories(bl_occt SYSTEM INTERFACE ${OpenCASCADE_INCLUDE_DIR})
 
 add_subdirectory(src)
+add_subdirectory(bench) # the benchmark models are always built: the app's --bench mode uses them
 
 if(BL_BUILD_TESTS)
     enable_testing()

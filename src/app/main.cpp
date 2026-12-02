@@ -6,6 +6,7 @@
 #include "core/CrashHandler.h"
 #include "core/Log.h"
 #include "core/Paths.h"
+#include "core/ProcessInfo.h"
 #include "core/Settings.h"
 #include "ui/MainWindow.h"
 #include "ui/Theme.h"
@@ -66,7 +67,11 @@ int main(int argc, char* argv[]) {
                                        QStringLiteral("With --smoke-test: run a demo (measure, section, options) "
                                                       "before the screenshot."),
                                        QStringLiteral("name"));
-    cli.addOptions({noSplash, smoke, smokeDemo, newInstance, splashShot});
+    const QCommandLineOption bench(QStringLiteral("bench"),
+                                   QStringLiteral("Measure startup, memory, frame rate and preview times, write them "
+                                                  "to <json> and exit (scripts/bench.ps1)."),
+                                   QStringLiteral("json"));
+    cli.addOptions({noSplash, smoke, smokeDemo, newInstance, splashShot, bench});
     cli.addPositionalArgument(QStringLiteral("files"), QStringLiteral("STEP files to open."), QStringLiteral("[files...]"));
     cli.process(app);
 
@@ -74,7 +79,8 @@ int main(int argc, char* argv[]) {
     for (const QString& f : cli.positionalArguments()) {
         files << QFileInfo(f).absoluteFilePath();
     }
-    const bool smokeTest = cli.isSet(smoke);
+    const bool benchmark = cli.isSet(bench);
+    const bool smokeTest = cli.isSet(smoke) || benchmark; // neither hands off, autosaves nor recovers
 
     // Splash preview (design checks and docs): render it mid-startup, save, exit.
     if (cli.isSet(splashShot)) {
@@ -101,8 +107,11 @@ int main(int argc, char* argv[]) {
     bl::Settings& settings = bl::Settings::global();
     settings.load(bl::paths::settingsFile()); // first: it decides whether the splash shows
     QPointer<bl::app::SplashScreen> splash;
-    if (!cli.isSet(noSplash) && !smokeTest && settings.get<bool>("app.showSplash", true)) {
+    double splashSeconds = 0.0;
+    if (benchmark || (!cli.isSet(noSplash) && !smokeTest && settings.get<bool>("app.showSplash", true))) {
         splash = new bl::app::SplashScreen();
+        QObject::connect(splash, &bl::app::SplashScreen::firstPainted, splash,
+                         [&splashSeconds] { splashSeconds = bl::process::secondsSinceStart(); });
         splash->showAnimated();
         splash->setStatus(QStringLiteral("Starting…"), 0.05);
     }
@@ -140,7 +149,9 @@ int main(int argc, char* argv[]) {
     });
 
     status(QStringLiteral("Starting 3D view…"), 0.85);
-    if (smokeTest) {
+    if (benchmark) {
+        window->runBenchmark(cli.value(bench), splashSeconds);
+    } else if (smokeTest) {
         window->runSmokeTest(cli.value(smoke), cli.value(smokeDemo));
     }
 

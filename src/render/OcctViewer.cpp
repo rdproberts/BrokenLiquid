@@ -19,16 +19,21 @@
 #include <SelectMgr_Selection.hxx>
 #include <SelectMgr_SensitiveEntity.hxx>
 #include <Standard_Failure.hxx>
+#include <gp_Trsf.hxx>
 #include <StdSelect_BRepOwner.hxx>
 
 #include <spdlog/spdlog.h>
 
 #include <QMouseEvent>
+#include <QOpenGLContext>
+#include <QOpenGLFunctions>
 #include <QSurfaceFormat>
 #include <QWheelEvent>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
+#include <numbers>
 
 #include "render/NativeWindow.h"
 
@@ -301,6 +306,32 @@ void OcctViewer::paintGL() {
 }
 
 void OcctViewer::updateView() { update(); }
+
+std::vector<double> OcctViewer::timeFrames(int frames, double degrees) {
+    std::vector<double> seconds;
+    if (!m_glReady || m_view->Window().IsNull()) {
+        return seconds;
+    }
+    makeCurrent();
+    QOpenGLFunctions* gl = QOpenGLContext::currentContext()->functions();
+    gl->glFinish();
+    for (int i = 0; i < frames; ++i) {
+        const auto start = std::chrono::steady_clock::now();
+        if (degrees != 0.0) {
+            const Handle(Graphic3d_Camera)& camera = m_view->Camera();
+            gp_Trsf turn;
+            turn.SetRotation(gp_Ax1(camera->Center(), camera->Up()), degrees * std::numbers::pi / 180.0);
+            camera->Transform(turn);
+        }
+        m_view->Invalidate();
+        paintGL();
+        gl->glFinish();
+        seconds.push_back(std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count());
+    }
+    doneCurrent();
+    update(); // and show the last one
+    return seconds;
+}
 
 void OcctViewer::redraw() {
     // Programmatic changes (display, highlight, clipping) need a full redraw; input handling

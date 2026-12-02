@@ -126,6 +126,10 @@ public:
     bool isGlReady() const { return m_glReady; }
     // Full redraw on the next frame (after changing objects, highlight or clipping directly).
     void redraw();
+    // Benchmarks (the app's --bench mode): renders `frames` frames now, the camera turned `degrees`
+    // about the view's vertical before each, and waits for the GPU to finish each one. Returns the
+    // seconds of each frame; empty when OpenGL is not ready.
+    std::vector<double> timeFrames(int frames, double degrees);
     QString glInfo() const { return m_glInfo; }
 
 signals:

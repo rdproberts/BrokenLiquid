@@ -6,6 +6,7 @@ add_library(bl_core STATIC
     core/Paths.cpp
     core/Settings.cpp
     core/CrashHandler.cpp
+    core/ProcessInfo.cpp     core/ProcessInfo.h
     core/Units.cpp           core/Units.h
     core/Expression.cpp      core/Expression.h
     core/UndoHistory.h)
@@ -15,7 +16,7 @@ target_include_directories(bl_core PUBLIC
     ${CMAKE_CURRENT_BINARY_DIR}/generated)
 target_link_libraries(bl_core
     PUBLIC  bl::options spdlog::spdlog nlohmann_json::nlohmann_json
-    PRIVATE $<$<PLATFORM_ID:Windows>:dbghelp>)
+    PRIVATE $<$<PLATFORM_ID:Windows>:dbghelp> $<$<PLATFORM_ID:Windows>:psapi>)
 set_target_properties(bl_core PROPERTIES AUTOMOC OFF)
 
 # --- sketch: 2D sketch model and constraint solver (Qt- and OCCT-free) --------------------------------
@@ -104,9 +105,10 @@ add_library(bl_ui STATIC
     ui/EquationsDialog.cpp   ui/EquationsDialog.h
     ui/HomePage.cpp          ui/HomePage.h
     ui/OptionsDialog.cpp     ui/OptionsDialog.h
-    ui/MainWindow.cpp        ui/MainWindow.h)
+    ui/MainWindow.cpp        ui/MainWindow.h
+    ui/MainWindowBench.cpp)
 add_library(bl::ui ALIAS bl_ui)
-target_link_libraries(bl_ui PUBLIC bl::render Qt6::Widgets Qt6::Svg Qt6::Concurrent)
+target_link_libraries(bl_ui PUBLIC bl::render Qt6::Widgets Qt6::Svg Qt6::Concurrent PRIVATE bl::bench_models)
 
 # --- app: executable --------------------------------------------------------------------------------
 file(GLOB BL_ICON_FILES CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/resources/icons/*.svg)

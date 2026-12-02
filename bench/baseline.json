@@ -1,0 +1,510 @@
+{
+  "build": "RelWithDebInfo",
+  "info": {
+    "viewport.pixels": [
+      1068,
+      692
+    ],
+    "viewport.triangles": 518412
+  },
+  "label": "7734262+changes",
+  "machine": {
+    "cpu": "Intel(R) Core(TM) i7-8086K CPU @ 4.00GHz",
+    "gpu": "NVIDIA GeForce RTX 2080 SUPER/PCIe/SSE2",
+    "os": "Windows 11 Version 25H2",
+    "threads": 12
+  },
+  "metrics": {
+    "app.memory.empty-part": {
+      "better": "lower",
+      "budget": 400.0,
+      "max": 223.01953125,
+      "min": 221.7421875,
+      "runs": 3,
+      "unit": "MB",
+      "value": 222.890625,
+      "what": "Working set with one empty part open, settled"
+    },
+    "app.memory.empty-part-private": {
+      "better": "lower",
+      "max": 252.0703125,
+      "min": 251.359375,
+      "runs": 3,
+      "unit": "MB",
+      "value": 251.9140625,
+      "what": "Private bytes with one empty part open, settled"
+    },
+    "app.memory.home": {
+      "better": "lower",
+      "max": 93.17578125,
+      "min": 91.58203125,
+      "runs": 3,
+      "unit": "MB",
+      "value": 92.55859375,
+      "what": "Working set on the Home screen"
+    },
+    "app.preview.extrude-cut": {
+      "better": "lower",
+      "budget": 150.0,
+      "max": 3.4080999999999997,
+      "min": 3.305,
+      "runs": 3,
+      "unit": "ms",
+      "value": 3.3941000000000003,
+      "what": "Extrude Cut preview on the plate of 12 x 6 holes, depth changed"
+    },
+    "app.preview.fillet-12-rims": {
+      "better": "lower",
+      "budget": 150.0,
+      "max": 200.184,
+      "min": 198.9437,
+      "runs": 3,
+      "unit": "ms",
+      "value": 199.73489999999998,
+      "what": "Fillet preview on 12 hole rims of the plate, radius changed"
+    },
+    "app.startup.home-usable": {
+      "better": "lower",
+      "budget": 3000.0,
+      "max": 1090.7498,
+      "min": 990.3527,
+      "runs": 3,
+      "unit": "ms",
+      "value": 1017.6346999999998,
+      "what": "From launch to the Home screen drawn and taking input"
+    },
+    "app.startup.splash-first-paint": {
+      "better": "lower",
+      "budget": 400.0,
+      "max": 417.464,
+      "min": 190.5547,
+      "runs": 3,
+      "unit": "ms",
+      "value": 258.676,
+      "what": "From launch to the splash screen's first frame"
+    },
+    "app.viewport.fps-500k": {
+      "better": "higher",
+      "budget": 60.0,
+      "max": 1407.4595355383533,
+      "min": 1346.8013468013467,
+      "runs": 3,
+      "unit": "fps",
+      "value": 1383.6042891732964,
+      "what": "Frames a second from that median frame"
+    },
+    "app.viewport.frame-500k": {
+      "better": "lower",
+      "max": 0.7425,
+      "min": 0.7105,
+      "runs": 3,
+      "unit": "ms",
+      "value": 0.72275,
+      "what": "Median frame, 500k triangles shaded with edges, view turning"
+    },
+    "file.open.4096-circles": {
+      "better": "lower",
+      "min": 48.5828,
+      "runs": 5,
+      "unit": "ms",
+      "value": 50.8218,
+      "what": "Open that part"
+    },
+    "file.save.4096-circles": {
+      "better": "lower",
+      "min": 125.69,
+      "runs": 5,
+      "unit": "ms",
+      "value": 127.85199999999999,
+      "what": "Save a part whose sketch has 4096 dimensioned circles"
+    },
+    "mesh.holes-12x6": {
+      "better": "lower",
+      "min": 175.7677,
+      "runs": 5,
+      "unit": "ms",
+      "value": 177.6288,
+      "what": "Mesh the plate of 12 x 6 holes for display"
+    },
+    "parts.counterbore-and-countersink-holes.mesh": {
+      "better": "lower",
+      "min": 7.414,
+      "runs": 5,
+      "unit": "ms",
+      "value": 7.577,
+      "what": "Mesh the benchmark part counterbore-and-countersink-holes for display"
+    },
+    "parts.counterbore-and-countersink-holes.open": {
+      "better": "lower",
+      "min": 0.442,
+      "runs": 5,
+      "unit": "ms",
+      "value": 0.4795,
+      "what": "Open the benchmark part counterbore-and-countersink-holes"
+    },
+    "parts.counterbore-and-countersink-holes.rebuild": {
+      "better": "lower",
+      "min": 22.3279,
+      "runs": 5,
+      "unit": "ms",
+      "value": 22.8491,
+      "what": "Rebuild the benchmark part counterbore-and-countersink-holes from scratch"
+    },
+    "parts.flange-with-circular-hole-pattern.mesh": {
+      "better": "lower",
+      "min": 13.3158,
+      "runs": 5,
+      "unit": "ms",
+      "value": 14.156600000000001,
+      "what": "Mesh the benchmark part flange-with-circular-hole-pattern for display"
+    },
+    "parts.flange-with-circular-hole-pattern.open": {
+      "better": "lower",
+      "min": 0.5045,
+      "runs": 5,
+      "unit": "ms",
+      "value": 0.5169,
+      "what": "Open the benchmark part flange-with-circular-hole-pattern"
+    },
+    "parts.flange-with-circular-hole-pattern.rebuild": {
+      "better": "lower",
+      "min": 29.5182,
+      "runs": 5,
+      "unit": "ms",
+      "value": 30.4754,
+      "what": "Rebuild the benchmark part flange-with-circular-hole-pattern from scratch"
+    },
+    "parts.flanged-shaft-revolved-with-chamfers.mesh": {
+      "better": "lower",
+      "min": 3.1098,
+      "runs": 5,
+      "unit": "ms",
+      "value": 3.4182,
+      "what": "Mesh the benchmark part flanged-shaft-revolved-with-chamfers for display"
+    },
+    "parts.flanged-shaft-revolved-with-chamfers.open": {
+      "better": "lower",
+      "min": 0.33599999999999997,
+      "runs": 5,
+      "unit": "ms",
+      "value": 0.3413,
+      "what": "Open the benchmark part flanged-shaft-revolved-with-chamfers"
+    },
+    "parts.flanged-shaft-revolved-with-chamfers.rebuild": {
+      "better": "lower",
+      "min": 2.9494000000000002,
+      "runs": 5,
+      "unit": "ms",
+      "value": 3.0115,
+      "what": "Rebuild the benchmark part flanged-shaft-revolved-with-chamfers from scratch"
+    },
+    "parts.imported-step-part-with-added-features.mesh": {
+      "better": "lower",
+      "min": 3.029,
+      "runs": 5,
+      "unit": "ms",
+      "value": 3.3557,
+      "what": "Mesh the benchmark part imported-step-part-with-added-features for display"
+    },
+    "parts.imported-step-part-with-added-features.open": {
+      "better": "lower",
+      "min": 0.3968,
+      "runs": 5,
+      "unit": "ms",
+      "value": 0.4093,
+      "what": "Open the benchmark part imported-step-part-with-added-features"
+    },
+    "parts.imported-step-part-with-added-features.rebuild": {
+      "better": "lower",
+      "min": 10.0979,
+      "runs": 5,
+      "unit": "ms",
+      "value": 10.6162,
+      "what": "Rebuild the benchmark part imported-step-part-with-added-features from scratch"
+    },
+    "parts.l-bracket-with-holes-and-fillets.mesh": {
+      "better": "lower",
+      "min": 3.378,
+      "runs": 5,
+      "unit": "ms",
+      "value": 3.6085000000000003,
+      "what": "Mesh the benchmark part l-bracket-with-holes-and-fillets for display"
+    },
+    "parts.l-bracket-with-holes-and-fillets.open": {
+      "better": "lower",
+      "min": 0.38029999999999997,
+      "runs": 5,
+      "unit": "ms",
+      "value": 0.39649999999999996,
+      "what": "Open the benchmark part l-bracket-with-holes-and-fillets"
+    },
+    "parts.l-bracket-with-holes-and-fillets.rebuild": {
+      "better": "lower",
+      "min": 21.4197,
+      "runs": 5,
+      "unit": "ms",
+      "value": 21.7759,
+      "what": "Rebuild the benchmark part l-bracket-with-holes-and-fillets from scratch"
+    },
+    "parts.lofted-handle.mesh": {
+      "better": "lower",
+      "min": 5.9982999999999995,
+      "runs": 5,
+      "unit": "ms",
+      "value": 6.6626,
+      "what": "Mesh the benchmark part lofted-handle for display"
+    },
+    "parts.lofted-handle.open": {
+      "better": "lower",
+      "min": 0.4822,
+      "runs": 5,
+      "unit": "ms",
+      "value": 0.49950000000000006,
+      "what": "Open the benchmark part lofted-handle"
+    },
+    "parts.lofted-handle.rebuild": {
+      "better": "lower",
+      "min": 6.9707,
+      "runs": 5,
+      "unit": "ms",
+      "value": 7.0409,
+      "what": "Rebuild the benchmark part lofted-handle from scratch"
+    },
+    "parts.mirrored-symmetrical-bracket.mesh": {
+      "better": "lower",
+      "min": 2.1883,
+      "runs": 5,
+      "unit": "ms",
+      "value": 2.2714,
+      "what": "Mesh the benchmark part mirrored-symmetrical-bracket for display"
+    },
+    "parts.mirrored-symmetrical-bracket.open": {
+      "better": "lower",
+      "min": 0.49660000000000004,
+      "runs": 5,
+      "unit": "ms",
+      "value": 0.4989,
+      "what": "Open the benchmark part mirrored-symmetrical-bracket"
+    },
+    "parts.mirrored-symmetrical-bracket.rebuild": {
+      "better": "lower",
+      "min": 23.4796,
+      "runs": 5,
+      "unit": "ms",
+      "value": 24.8162,
+      "what": "Rebuild the benchmark part mirrored-symmetrical-bracket from scratch"
+    },
+    "parts.mounting-plate-with-linear-pattern-of-slots.mesh": {
+      "better": "lower",
+      "min": 12.834999999999999,
+      "runs": 5,
+      "unit": "ms",
+      "value": 13.5964,
+      "what": "Mesh the benchmark part mounting-plate-with-linear-pattern-of-slots for display"
+    },
+    "parts.mounting-plate-with-linear-pattern-of-slots.open": {
+      "better": "lower",
+      "min": 0.4172,
+      "runs": 5,
+      "unit": "ms",
+      "value": 0.4275,
+      "what": "Open the benchmark part mounting-plate-with-linear-pattern-of-slots"
+    },
+    "parts.mounting-plate-with-linear-pattern-of-slots.rebuild": {
+      "better": "lower",
+      "min": 58.834900000000005,
+      "runs": 5,
+      "unit": "ms",
+      "value": 62.6757,
+      "what": "Rebuild the benchmark part mounting-plate-with-linear-pattern-of-slots from scratch"
+    },
+    "parts.shelled-enclosure-with-draft-and-bosses.mesh": {
+      "better": "lower",
+      "min": 6.7577,
+      "runs": 5,
+      "unit": "ms",
+      "value": 7.3314,
+      "what": "Mesh the benchmark part shelled-enclosure-with-draft-and-bosses for display"
+    },
+    "parts.shelled-enclosure-with-draft-and-bosses.open": {
+      "better": "lower",
+      "min": 0.4523,
+      "runs": 5,
+      "unit": "ms",
+      "value": 0.4761,
+      "what": "Open the benchmark part shelled-enclosure-with-draft-and-bosses"
+    },
+    "parts.shelled-enclosure-with-draft-and-bosses.rebuild": {
+      "better": "lower",
+      "min": 21.8879,
+      "runs": 5,
+      "unit": "ms",
+      "value": 21.9363,
+      "what": "Rebuild the benchmark part shelled-enclosure-with-draft-and-bosses from scratch"
+    },
+    "parts.swept-tube.mesh": {
+      "better": "lower",
+      "min": 16.2944,
+      "runs": 5,
+      "unit": "ms",
+      "value": 16.8299,
+      "what": "Mesh the benchmark part swept-tube for display"
+    },
+    "parts.swept-tube.open": {
+      "better": "lower",
+      "min": 0.31829999999999997,
+      "runs": 5,
+      "unit": "ms",
+      "value": 0.321,
+      "what": "Open the benchmark part swept-tube"
+    },
+    "parts.swept-tube.rebuild": {
+      "better": "lower",
+      "min": 2.2842000000000002,
+      "runs": 5,
+      "unit": "ms",
+      "value": 2.4299,
+      "what": "Rebuild the benchmark part swept-tube from scratch"
+    },
+    "rebuild.50-features.first-edit": {
+      "better": "lower",
+      "budget": 1000.0,
+      "min": 253.774,
+      "runs": 5,
+      "unit": "ms",
+      "value": 261.638,
+      "what": "The 50-feature part, its first feature edited"
+    },
+    "rebuild.50-features.full": {
+      "better": "lower",
+      "budget": 1000.0,
+      "min": 260.74580000000003,
+      "runs": 5,
+      "unit": "ms",
+      "value": 263.3995,
+      "what": "PLAN.md 11.2: a 50-feature part, rebuilt from scratch"
+    },
+    "rebuild.50-features.last-edit": {
+      "better": "lower",
+      "min": 16.0595,
+      "runs": 5,
+      "unit": "ms",
+      "value": 17.320800000000002,
+      "what": "The 50-feature part, its last feature edited"
+    },
+    "rebuild.fillet-72-rims.edit": {
+      "better": "lower",
+      "min": 156.1286,
+      "runs": 5,
+      "unit": "ms",
+      "value": 157.1884,
+      "what": "A fillet on the 72 hole rims of the plate, its radius changed"
+    },
+    "rebuild.holes-12x6.full": {
+      "better": "lower",
+      "min": 189.5925,
+      "runs": 5,
+      "unit": "ms",
+      "value": 190.1281,
+      "what": "Plate with a 12 x 6 pattern of holes, rebuilt from scratch"
+    },
+    "rebuild.holes-12x6.upstream-edit": {
+      "better": "lower",
+      "min": 184.64759999999998,
+      "runs": 5,
+      "unit": "ms",
+      "value": 186.7143,
+      "what": "The same plate's depth changed: everything after it rebuilds"
+    },
+    "rebuild.pins-12x6.full": {
+      "better": "lower",
+      "min": 147.9154,
+      "runs": 5,
+      "unit": "ms",
+      "value": 149.3906,
+      "what": "Plate with a 12 x 6 pattern of pins, merged, rebuilt from scratch"
+    },
+    "rebuild.sheet-1024-holes": {
+      "better": "lower",
+      "min": 141.5808,
+      "runs": 5,
+      "unit": "ms",
+      "value": 145.27100000000002,
+      "what": "One sketch of 32 x 32 circles in an outline, extruded"
+    },
+    "sketch.analyse.144-apart": {
+      "better": "lower",
+      "min": 1.9075,
+      "runs": 5,
+      "unit": "ms",
+      "value": 2.0411,
+      "what": "144 rectangles (apart), solved with the analysis every edit runs"
+    },
+    "sketch.analyse.144-joined": {
+      "better": "lower",
+      "min": 1025.8658,
+      "runs": 5,
+      "unit": "ms",
+      "value": 1032.6194,
+      "what": "144 rectangles (joined), solved with the analysis every edit runs"
+    },
+    "sketch.clash.144-joined": {
+      "better": "lower",
+      "min": 38.3064,
+      "runs": 5,
+      "unit": "ms",
+      "value": 38.9084,
+      "what": "144 joined rectangles with one clashing dimension, found and named"
+    },
+    "sketch.doctor.1024-squares": {
+      "better": "lower",
+      "min": 64.8417,
+      "runs": 5,
+      "unit": "ms",
+      "value": 65.12819999999999,
+      "what": "Sketch doctor on 32 x 32 separate squares"
+    },
+    "sketch.doctor.4000-outline": {
+      "better": "lower",
+      "min": 46.4791,
+      "runs": 5,
+      "unit": "ms",
+      "value": 46.9409,
+      "what": "Sketch doctor on a 4000-sided outline"
+    },
+    "sketch.regions.1024-squares": {
+      "better": "lower",
+      "min": 148.6511,
+      "runs": 5,
+      "unit": "ms",
+      "value": 152.7859,
+      "what": "The closed regions of 32 x 32 separate squares"
+    },
+    "sketch.regions.4000-outline": {
+      "better": "lower",
+      "min": 140.0679,
+      "runs": 5,
+      "unit": "ms",
+      "value": 144.469,
+      "what": "The closed regions of a 4000-sided outline"
+    },
+    "sketch.solve.144-joined": {
+      "better": "lower",
+      "min": 0.5367,
+      "runs": 5,
+      "unit": "ms",
+      "value": 0.5405,
+      "what": "144 joined rectangles, solved without the analysis"
+    },
+    "sketch.solve.4096-circles": {
+      "better": "lower",
+      "min": 6.589,
+      "runs": 5,
+      "unit": "ms",
+      "value": 6.8224,
+      "what": "A sketch of 4096 dimensioned circles, solved with the analysis"
+    }
+  },
+  "schema": 1,
+  "time": "2026-12-02T23:19:22Z"
+}

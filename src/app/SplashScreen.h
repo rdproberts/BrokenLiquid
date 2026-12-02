@@ -25,6 +25,9 @@ public:
     // Fades out, then closes and deletes itself.
     void finish();
 
+signals:
+    void firstPainted(); // the first frame is drawn (startup timing, the app's --bench mode)
+
 protected:
     void paintEvent(QPaintEvent* event) override;
 
@@ -40,6 +43,7 @@ private:
     double m_progressShown = 0.0;
     double m_shimmer = -1.0;    // <0 => not drawn
     bool m_reduceMotion = false;
+    bool m_painted = false;
     QPointer<QVariantAnimation> m_progressAnim;
     QPointer<QAbstractAnimation> m_shimmerAnim;
 };
