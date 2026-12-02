@@ -425,6 +425,8 @@ struct BuiltThread {
     gp_Ax1 axis;
     double diameter = 0.0;
     double length = 0.0;
+    bool throughAll = false; // in a through-all hole: as deep as the material (up to `depth`) wherever it is copied
+    double depth = 0.0;      // the thread depth asked for (infinite: the whole bore)
 };
 struct BuildState {
     std::vector<BuiltBody> bodies;

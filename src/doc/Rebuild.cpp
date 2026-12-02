@@ -141,29 +141,101 @@ void buildSketch(PartModel& m, Feature& f, const BuildState& state) {
     }
 }
 
-// Distance from the plane origin to the far side of all bodies, along `direction`.
-// The cosmetic threads of tapped holes in `body` (indices into state.threads): those whose thread
-// (half way down, at its major diameter) lies in its material.
-std::vector<size_t> threadsIn(const BuildState& state, const TopoDS_Shape& body) {
+// Where to look for a thread: half way down, on its axis (in the bore) and at its major diameter
+// (in the material it is cut into).
+struct ThreadProbes {
+    gp_Pnt bore, material;
+};
+ThreadProbes threadProbes(const BuiltThread& t) {
+    const gp_Dir across = std::abs(t.axis.Direction().X()) < 0.9 ? t.axis.Direction().Crossed(gp::DX())
+                                                                   : t.axis.Direction().Crossed(gp::DY());
+    const gp_Pnt mid = t.axis.Location().Translated(gp_Vec(t.axis.Direction()) * (0.5 * t.length));
+    return {mid, mid.Translated(gp_Vec(across) * (0.5 * t.diameter))};
+}
+
+// Whether points lie in the bodies' material: each body's classifier is loaded once, when first
+// needed, for all the points asked about.
+class Material {
+public:
+    explicit Material(const std::vector<BuiltBody>& bodies) : m_bodies(bodies), m_solids(bodies.size()) {}
+
+    // In body `i` (or on its surface, with `orOn`).
+    bool in(size_t i, const gp_Pnt& at, bool orOn) {
+        Solid& solid = m_solids[i];
+        if (!solid.classifier) {
+            BRepBndLib::Add(m_bodies[i].shape.shape, solid.box);
+            solid.box.Enlarge(1e-3);
+            solid.classifier = std::make_unique<BRepClass3d_SolidClassifier>();
+            solid.classifier->Load(m_bodies[i].shape.shape);
+        }
+        if (solid.box.IsOut(at)) {
+            return false;
+        }
+        solid.classifier->Perform(at, 1e-6);
+        const TopAbs_State where = solid.classifier->State();
+        return where == TopAbs_IN || (orOn && where == TopAbs_ON);
+    }
+    bool inAny(const gp_Pnt& at, bool orOn) {
+        for (size_t i = 0; i < m_bodies.size(); ++i) {
+            if (in(i, at, orOn)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+private:
+    struct Solid {
+        std::unique_ptr<BRepClass3d_SolidClassifier> classifier;
+        Bnd_Box box;
+    };
+    const std::vector<BuiltBody>& m_bodies;
+    std::vector<Solid> m_solids;
+};
+
+// The cosmetic threads of tapped holes in `bodies[body]` (indices into `threads`): those whose
+// thread (half way down, at its major diameter) lies in its material.
+std::vector<size_t> threadsIn(const std::vector<BuiltThread>& threads, const std::vector<BuiltBody>& bodies,
+                              size_t body) {
     std::vector<size_t> out;
-    for (size_t i = 0; i < state.threads.size(); ++i) {
-        const BuiltThread& t = state.threads[i];
-        const gp_Dir across = std::abs(t.axis.Direction().X()) < 0.9 ? t.axis.Direction().Crossed(gp::DX())
-                                                                       : t.axis.Direction().Crossed(gp::DY());
-        const gp_Pnt at = t.axis.Location()
-                              .Translated(gp_Vec(t.axis.Direction()) * (0.5 * t.length))
-                              .Translated(gp_Vec(across) * (0.5 * t.diameter));
-        const TopAbs_State where = BRepClass3d_SolidClassifier(body, at, 1e-6).State();
-        if (where == TopAbs_IN || where == TopAbs_ON) {
+    Material material(bodies);
+    for (size_t i = 0; i < threads.size(); ++i) {
+        if (material.in(body, threadProbes(threads[i]).material, true)) {
             out.push_back(i);
         }
     }
     return out;
 }
 
+// Drops the threads whose hole is gone: filled in, or the material around it cut or combined away.
+// With `region`, only the threads there are looked at (what a tool could have changed).
+void dropLostThreads(BuildState& state, const Bnd_Box* region) {
+    Material material(state.bodies);
+    std::erase_if(state.threads, [&](const BuiltThread& t) {
+        const ThreadProbes at = threadProbes(t);
+        if (region && region->IsOut(at.bore) && region->IsOut(at.material)) {
+            return false;
+        }
+        return material.inAny(at.bore, false) || !material.inAny(at.material, true);
+    });
+}
+
+void dropLostThreads(BuildState& state, const TopoDS_Shape& tool) {
+    if (state.threads.empty()) {
+        return;
+    }
+    Bnd_Box box;
+    BRepBndLib::Add(tool, box);
+    box.Enlarge(1e-3);
+    dropLostThreads(state, &box);
+}
+
 // `thread` moved, turned or mirrored by `trsf`, as made by `feature`.
 BuiltThread movedThread(const BuiltThread& t, const gp_Trsf& trsf, const QUuid& feature) {
-    return {feature, t.axis.Transformed(trsf), t.diameter, t.length};
+    BuiltThread moved = t;
+    moved.feature = feature;
+    moved.axis = t.axis.Transformed(trsf);
+    return moved;
 }
 
 // The threads a feature's tapped holes made.
@@ -191,6 +263,7 @@ double materialDepth(const BuildState& state, const gp_Ax1& axis, double limit) 
     return deepest > 0.0 ? deepest : limit;
 }
 
+// Distance from `origin` to the far side of all bodies, along `direction` (with some to spare).
 std::optional<double> throughAllLength(const BuildState& state, const gp_Pnt& origin, const gp_Dir& direction) {
     Bnd_Box box;
     for (const BuiltBody& b : state.bodies) {
@@ -210,6 +283,18 @@ std::optional<double> throughAllLength(const BuildState& state, const gp_Pnt& or
         return std::nullopt;
     }
     return far + 1.0 + 0.01 * std::sqrt(box.SquareExtent());
+}
+
+// A copy of a tapped hole's thread (`trsf` from the original), before the copy is cut: in a
+// through-all hole it goes as deep as the material where the copy is, not where the original was.
+BuiltThread copiedThread(const BuildState& state, const BuiltThread& t, const gp_Trsf& trsf, const QUuid& feature) {
+    BuiltThread copy = movedThread(t, trsf, feature);
+    if (copy.throughAll) {
+        const double reach =
+            throughAllLength(state, copy.axis.Location(), copy.axis.Direction()).value_or(t.length);
+        copy.length = std::min(copy.depth, materialDepth(state, copy.axis, reach));
+    }
+    return copy;
 }
 
 } // namespace
@@ -659,11 +744,8 @@ const SketchFeature* usableSketch(PartModel& m, Feature& f, int index, const QUu
     return sk;
 }
 
-// Adds a boss tool to the bodies (merging into those it touches; otherwise it becomes body
-// `newBody`, made by `creator`) or cuts it from them. False, with `why`, if a boolean failed;
-// `touched`: whether the tool met any body.
-bool applyToolTo(BuildState& state, const kernel::NamedShape& tool, bool cut, bool merge, const QUuid& newBody,
-                 const QUuid& creator, bool* touched, QString* why) {
+bool applyToolToBodies(BuildState& state, const kernel::NamedShape& tool, bool cut, bool merge, const QUuid& newBody,
+                       const QUuid& creator, bool* touched, QString* why) {
     std::string error;
     *touched = false;
     if (!cut) {
@@ -714,6 +796,20 @@ bool applyToolTo(BuildState& state, const kernel::NamedShape& tool, bool cut, bo
         }
         body.shape = std::move(result);
         ++i;
+    }
+    return true;
+}
+
+// Adds a boss tool to the bodies (merging into those it touches; otherwise it becomes body
+// `newBody`, made by `creator`) or cuts it from them. False, with `why`, if a boolean failed;
+// `touched`: whether the tool met any body. Tapped holes it fills or cuts away lose their threads.
+bool applyToolTo(BuildState& state, const kernel::NamedShape& tool, bool cut, bool merge, const QUuid& newBody,
+                 const QUuid& creator, bool* touched, QString* why) {
+    if (!applyToolToBodies(state, tool, cut, merge, newBody, creator, touched, why)) {
+        return false;
+    }
+    if (*touched) {
+        dropLostThreads(state, tool.shape);
     }
     return true;
 }
@@ -781,6 +877,7 @@ bool addCopies(BuildState& state, std::vector<std::pair<kernel::NamedShape, QUui
             return false;
         }
         state.bodies[i].shape = std::move(merged);
+        dropLostThreads(state, compoundOf(groups[i]).shape);
     }
     for (const size_t c : rest) {
         bool touched = false;
@@ -1212,6 +1309,7 @@ void buildCombine(Feature& f, BuildState& state) {
             state.bodies.erase(state.bodies.begin() + i);
         }
     }
+    dropLostThreads(state, nullptr); // tapped holes filled, cut away or gone with a body
 }
 
 // Move/Copy Body: turned about the axis, then moved; copies keep stable ids of their own.
@@ -1246,7 +1344,7 @@ void buildMove(Feature& f, BuildState& state) {
         std::string error;
         const QUuid source = state.bodies[i].id;
         // The body's tapped holes go with it (copied with a copy).
-        for (const size_t k : threadsIn(state, state.bodies[i].shape.shape)) {
+        for (const size_t k : threadsIn(state.threads, state.bodies, i)) {
             const BuiltThread& t = state.threads[k];
             if (p.copy) {
                 state.threads.push_back(movedThread(t, trsf, f.id));
@@ -1378,6 +1476,13 @@ void mirrorFeatures(const PartModel& m, Feature& f, int index, BuildState& state
             return;
         }
         if (cut) {
+            // A tapped hole's image is tapped too (as deep as the material there: measured before the cut).
+            gp_Trsf reflect;
+            reflect.SetMirror(plane);
+            std::vector<BuiltThread> threads;
+            for (const BuiltThread& t : threadsOf(state, seed->id)) {
+                threads.push_back(copiedThread(state, t, reflect, f.id));
+            }
             bool touched = false;
             if (!applyToolTo(state, image, true, merge, QUuid(), f.id, &touched, &why)) {
                 setError(f, why);
@@ -1385,12 +1490,7 @@ void mirrorFeatures(const PartModel& m, Feature& f, int index, BuildState& state
             }
             missed += touched ? 0 : 1;
             if (touched) {
-                // A tapped hole's image is tapped too.
-                gp_Trsf reflect;
-                reflect.SetMirror(plane);
-                for (const BuiltThread& t : threadsOf(state, seed->id)) {
-                    state.threads.push_back(movedThread(t, reflect, f.id));
-                }
+                state.threads.insert(state.threads.end(), threads.begin(), threads.end());
             }
             continue;
         }
@@ -1451,7 +1551,7 @@ void buildMirror(const PartModel& m, Feature& f, int index, BuildState& state) {
     reflect.SetMirror(plane);
     std::vector<BuiltThread> images; // the tapped holes of the mirrored bodies, mirrored too
     for (const size_t i : targets) {
-        for (const size_t k : threadsIn(state, state.bodies[i].shape.shape)) {
+        for (const size_t k : threadsIn(state.threads, state.bodies, i)) {
             images.push_back(movedThread(state.threads[k], reflect, f.id));
         }
     }
@@ -1516,8 +1616,8 @@ void buildHole(PartModel& m, Feature& f, int index, BuildState& state) {
             hits.push_back(tool);
             if (p.type == HoleType::Tapped) {
                 const double bore = p.throughAll ? materialDepth(state, axes[i], lengths[i]) : lengths[i];
-                const double length = p.threadThrough ? bore : std::min(p.threadDepth, bore);
-                threads.push_back({f.id, axes[i], p.threadDiameter, length});
+                const double depth = p.threadThrough ? std::numeric_limits<double>::infinity() : p.threadDepth;
+                threads.push_back({f.id, axes[i], p.threadDiameter, std::min(depth, bore), p.throughAll, depth});
             }
         } else {
             ++missed;
@@ -1602,6 +1702,14 @@ void buildPattern(PartModel& m, Feature& f, int index, BuildState& state) {
                         return;
                     }
                 }
+                // The copies of a tapped hole are tapped too (as deep as the material where each one
+                // is: measured before the cut).
+                std::map<int, std::vector<BuiltThread>> threads;
+                for (const BuiltThread& t : threadsOf(state, seed->id)) {
+                    for (const auto& [n, move] : *moves) {
+                        threads[n].push_back(copiedThread(state, t, move, f.id));
+                    }
+                }
                 bool touched = false;
                 if (!applyToolTo(state, compoundOf(copies), true, merge, QUuid(), f.id, &touched, &why)) {
                     setError(f, why);
@@ -1625,14 +1733,10 @@ void buildPattern(PartModel& m, Feature& f, int index, BuildState& state) {
                         }
                     }
                 }
-                const std::vector<BuiltThread> threads = threadsOf(state, seed->id);
                 for (const auto& [n, move] : *moves) {
                     missed += cutting.count(n) ? 0 : 1;
-                    // The copies of a tapped hole that cut are tapped too.
-                    if (cutting.count(n)) {
-                        for (const BuiltThread& t : threads) {
-                            state.threads.push_back(movedThread(t, move, f.id));
-                        }
+                    if (cutting.count(n) && threads.count(n)) {
+                        state.threads.insert(state.threads.end(), threads[n].begin(), threads[n].end());
                     }
                 }
                 continue;
@@ -1664,9 +1768,10 @@ void buildPattern(PartModel& m, Feature& f, int index, BuildState& state) {
                                          : tr("The bodies to pattern are gone. Edit the pattern and pick them again."));
             return;
         }
-        for (const BuiltBody& source : sources) {
+        for (size_t j = 0; j < sources.size(); ++j) {
+            const BuiltBody& source = sources[j];
             std::vector<BuiltThread> threads;
-            for (const size_t k : threadsIn(state, source.shape.shape)) {
+            for (const size_t k : threadsIn(state.threads, sources, j)) {
                 threads.push_back(state.threads[k]);
             }
             for (const auto& instance : *moves) {

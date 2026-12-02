@@ -509,3 +509,119 @@ TEST(Hole, ThreadsFollowPatternsMirrorsAndMoves) {
         EXPECT_TRUE(threadAt(p.m, -10.0, 10.0, 10.0));
     }
 }
+
+namespace {
+
+// A box drawn on the Front plane from `a` to `b` and extruded `depth` (down, under the plate, with
+// `down`), put in the history at `at`. Its body's id.
+QUuid addBox(Part& p, P2 a, P2 b, double depth, bool down, bool merge, int at) {
+    doc::SketchFeature sk;
+    sk.name = sk.planeName = QStringLiteral("SketchBox");
+    sk.plane = doc::standardPlane(0);
+    sketch::addRectangle(sk.sketch, a, b);
+    doc::Feature entry;
+    entry.id = sk.id;
+    entry.type = doc::FeatureType::Sketch;
+    doc::Feature box;
+    box.type = doc::FeatureType::Extrude;
+    box.name = QStringLiteral("Box");
+    box.body = QUuid::createUuid();
+    box.extrude.sketch = sk.id;
+    box.extrude.depth = depth;
+    box.extrude.reverse = down;
+    box.extrude.merge = merge;
+    p.m.sketches.push_back(std::move(sk));
+    p.m.features.insert(p.m.features.begin() + at, {entry, box});
+    return box.body;
+}
+
+// The length of the thread whose mouth is at (x, y, z), or -1 if there is none.
+double threadLength(const doc::PartModel& m, double x, double y, double z) {
+    for (const doc::BuiltThread& t : m.threads) {
+        if (t.axis.Location().Distance(gp_Pnt(x, y, z)) < 1e-6) {
+            return t.length;
+        }
+    }
+    return -1.0;
+}
+
+} // namespace
+
+TEST(Hole, CopiedThreadsAreAsDeepAsTheMaterialWhereTheyLand) {
+    // The plate is 20 thick (10 more underneath) from x = 40 to 60.
+    const auto thickened = [](const doc::HoleParams& params) {
+        Part p = makePlate({P2{10, 10}}, params);
+        addBox(p, P2{40, 0}, P2{60, 40}, 10.0, true, true, p.m.featureIndex(p.hole));
+        return p;
+    };
+    for (const bool through : {true, false}) {
+        doc::HoleParams params = tappedM6();
+        params.threadThrough = through;
+        params.threadDepth = 15.0;
+        const double deep = through ? 20.0 : 15.0;
+
+        Part p = thickened(params);
+        doc::Feature& pattern = addAfter(p, doc::FeatureType::Pattern, QStringLiteral("Pattern1"));
+        pattern.pattern.features = {p.hole};
+        pattern.pattern.direction.standard = 0;
+        pattern.pattern.spacing = 40.0;
+        pattern.pattern.count = 2;
+        doc::rebuild(p.m);
+        ASSERT_EQ(p.m.threads.size(), 2u);
+        EXPECT_NEAR(threadLength(p.m, 10, 10, 10), 10.0, 1e-6);
+        EXPECT_NEAR(threadLength(p.m, 50, 10, 10), deep, 1e-6);
+
+        Part q = thickened(params);
+        doc::Feature& plane = addAfter(q, doc::FeatureType::Plane, QStringLiteral("Plane1"));
+        plane.plane.base.standard = 2;
+        plane.plane.distance = 30.0;
+        const QUuid planeId = plane.id;
+        doc::Feature& mirror = addAfter(q, doc::FeatureType::Mirror, QStringLiteral("Mirror1"));
+        mirror.mirror.plane.feature = planeId;
+        mirror.mirror.features = {q.hole};
+        doc::rebuild(q.m);
+        ASSERT_EQ(q.m.threads.size(), 2u);
+        EXPECT_NEAR(threadLength(q.m, 50, 10, 10), deep, 1e-6);
+    }
+}
+
+TEST(Hole, AThreadGoesWhenItsHoleDoes) {
+    const auto threadsAfter = [](const std::function<void(Part&)>& change) {
+        Part p = makePlate({P2{10, 10}}, tappedM6());
+        EXPECT_EQ(p.m.threads.size(), 1u);
+        change(p);
+        doc::rebuild(p.m);
+        return p.m.threads.size();
+    };
+    const auto combine = [](Part& p, doc::CombineOp op, const QUuid& target, const QUuid& tool) {
+        doc::Feature& f = addAfter(p, doc::FeatureType::Combine, QStringLiteral("Combine1"));
+        f.combine.op = op;
+        f.combine.target = target;
+        f.combine.tools = {tool};
+    };
+    const auto plateBody = [](const Part& p) { return p.m.feature(p.plate)->body; };
+    const auto atEnd = [](const Part& p) { return static_cast<int>(p.m.features.size()); };
+
+    // A boss that fills the hole.
+    EXPECT_EQ(threadsAfter([&](Part& p) { addBox(p, P2{5, 5}, P2{15, 15}, 10.0, false, true, atEnd(p)); }), 0u);
+    // A boss elsewhere.
+    EXPECT_EQ(threadsAfter([&](Part& p) { addBox(p, P2{70, 5}, P2{90, 15}, 10.0, false, true, atEnd(p)); }), 1u);
+    // A body subtracted over the hole takes the threaded material with it.
+    EXPECT_EQ(threadsAfter([&](Part& p) {
+                  const QUuid box = addBox(p, P2{0, 0}, P2{20, 20}, 10.0, false, false, atEnd(p));
+                  combine(p, doc::CombineOp::Subtract, plateBody(p), box);
+              }),
+              0u);
+    // One added elsewhere leaves it.
+    EXPECT_EQ(threadsAfter([&](Part& p) {
+                  const QUuid box = addBox(p, P2{70, 0}, P2{90, 40}, 10.0, false, false, atEnd(p));
+                  combine(p, doc::CombineOp::Add, plateBody(p), box);
+              }),
+              1u);
+    // The tapped plate used up as the tool of a subtract.
+    EXPECT_EQ(threadsAfter([&](Part& p) {
+                  const QUuid box = addBox(p, P2{0, 0}, P2{100, 40}, 5.0, true, false, atEnd(p));
+                  combine(p, doc::CombineOp::Subtract, box, plateBody(p));
+              }),
+              0u);
+}
