@@ -4,6 +4,10 @@
 #include <BRepAlgoAPI_Cut.hxx>
 #include <BRepPrimAPI_MakeBox.hxx>
 #include <BRepPrimAPI_MakeCylinder.hxx>
+#include <BRep_Builder.hxx>
+#include <TopExp_Explorer.hxx>
+#include <TopoDS.hxx>
+#include <TopoDS_Shell.hxx>
 #include <gp_Ax2.hxx>
 
 #include <gtest/gtest.h>
@@ -43,6 +47,41 @@ TEST(ShapeInfo, BooleanResult) {
     EXPECT_EQ(s.faces, 7); // 6 planar + 1 cylindrical
     EXPECT_NEAR(s.volume, 40.0 * 20.0 * 10.0 - M_PI * 9.0 * 10.0, 1e-3);
     EXPECT_TRUE(s.valid);
+}
+
+TEST(ShapeInfo, CheckGeometry) {
+    // A clean box.
+    const TopoDS_Shape box = BRepPrimAPI_MakeBox(10.0, 20.0, 30.0).Shape();
+    const bl::kernel::GeometryCheck good = bl::kernel::checkGeometry(box);
+    EXPECT_TRUE(good.valid);
+    EXPECT_TRUE(good.ok());
+    EXPECT_TRUE(good.faults.empty());
+    EXPECT_EQ(good.solids, 1);
+    EXPECT_EQ(good.openEdges, 0);
+    EXPECT_GT(good.maxTolerance, 0.0);
+    EXPECT_LT(good.maxTolerance, 1e-3);
+    // Edges shorter than the limit are counted (all twelve, with a limit past the longest).
+    EXPECT_EQ(bl::kernel::checkGeometry(box, 100.0).smallEdges, 12);
+
+    // A solid whose shell lacks a face: four edges have a face on one side only.
+    BRep_Builder builder;
+    TopoDS_Shell shell;
+    builder.MakeShell(shell);
+    int n = 0;
+    for (TopExp_Explorer it(box, TopAbs_FACE); it.More(); it.Next()) {
+        if (n++ < 5) {
+            builder.Add(shell, it.Current());
+        }
+    }
+    TopoDS_Solid open;
+    builder.MakeSolid(open);
+    builder.Add(open, shell);
+    const bl::kernel::GeometryCheck gap = bl::kernel::checkGeometry(open);
+    EXPECT_EQ(gap.openEdges, 4);
+    EXPECT_FALSE(gap.ok());
+    if (!gap.valid) {
+        EXPECT_FALSE(gap.faults.empty());
+    }
 }
 
 TEST(StepIO, ExportImportRoundTrip) {

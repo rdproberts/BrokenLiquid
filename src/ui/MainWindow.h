@@ -177,6 +177,8 @@ private:
     void updateUnitsStatus();
     void showOptions(bool documentPage = false);
     void applyViewerSettings(render::OcctViewer* viewer);
+    void checkGeometry();
+    static QString checkGeometryHtml(const doc::Document& d, int* bodies);
     void showMassProperties();
     QString massPropertiesHtml(const doc::Document& d, int* bodies = nullptr);
     void editMaterial();

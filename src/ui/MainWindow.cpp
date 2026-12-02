@@ -649,7 +649,7 @@ void MainWindow::registerCommands() {
             tr("Global variables and equations that drive dimensions and feature values"),
             [this] { editEquations(); });
     command("evaluate.check", tr("Check Geometry"), "check", QKeySequence(),
-            tr("Check the visible bodies for geometry errors"), [this] { showMassProperties(); });
+            tr("Check the visible bodies for geometry errors"), [this] { checkGeometry(); });
     command("evaluate.issues", tr("Rebuild Issues"), "issues", QKeySequence(),
             tr("The features and equations with errors or warnings, and why"), [this] { showRebuildIssues(); });
 
@@ -2412,6 +2412,73 @@ void MainWindow::showMassProperties() {
     box.exec();
 }
 
+QString MainWindow::checkGeometryHtml(const doc::Document& d, int* bodies) {
+    int count = 0;
+    int troubled = 0;
+    QString rows;
+    for (const doc::Body& body : d.model().bodies) {
+        if (!body.visible || body.shape.IsNull()) {
+            continue;
+        }
+        ++count;
+        const kernel::GeometryCheck c = kernel::checkGeometry(body.shape);
+        QStringList notes;
+        for (const std::string& fault : c.faults) {
+            notes << q(fault).toHtmlEscaped();
+        }
+        if (c.solids == 0) {
+            notes << tr("No solid: a surface or sheet body has no volume or mass.");
+        }
+        if (c.openEdges > 0) {
+            notes << tr("%n edge(s) with a face on one side only: the body has a gap.", nullptr, c.openEdges);
+        }
+        if (c.smallEdges > 0) {
+            notes << tr("%n edge(s) shorter than 0.001 mm: fillets and shells there may fail.", nullptr, c.smallEdges);
+        }
+        if (c.maxTolerance > 0.01) {
+            notes << tr("Loose tolerance (up to %1): faces may not meet cleanly.")
+                         .arg(q(units::formatLength(c.maxTolerance, d.model().units)));
+        }
+        const bool good = c.ok() && c.solids > 0;
+        troubled += good ? 0 : 1;
+        rows += QStringLiteral("<tr><td valign='top'><b>%1</b></td><td valign='top'>%2</td><td>%3</td></tr>")
+                    .arg(body.name.toHtmlEscaped(),
+                         good ? tr("<span style='color:#1b8a3a'>No errors</span>")
+                              : c.valid ? tr("<span style='color:#b07408'>Valid, with warnings</span>")
+                                        : tr("<span style='color:#c0392b'>Errors</span>"),
+                         notes.join(QStringLiteral("<br>")));
+    }
+    if (bodies) {
+        *bodies = count;
+    }
+    const QString summary = troubled == 0
+                                ? tr("Checked %n body(s): no errors, gaps or tiny edges.", nullptr, count)
+                                : tr("%1 of %2 need a look.").arg(troubled).arg(tr("%n body(s)", nullptr, count));
+    return QStringLiteral("<p>%1</p><table cellspacing='8'>%2</table>").arg(summary, rows);
+}
+
+void MainWindow::checkGeometry() {
+    doc::Document* d = activeDocument();
+    if (!d) {
+        return;
+    }
+    int count = 0;
+    QApplication::setOverrideCursor(Qt::BusyCursor);
+    const QString text = checkGeometryHtml(*d, &count);
+    QApplication::restoreOverrideCursor();
+    if (count == 0) {
+        QMessageBox::information(this, tr("Check Geometry"), tr("There are no visible bodies to check."));
+        return;
+    }
+    QMessageBox box(this);
+    box.setWindowTitle(tr("Check Geometry — %1").arg(d->title()));
+    box.setStyleSheet(QStringLiteral("QLabel { min-width: 380px; }"));
+    box.setTextFormat(Qt::RichText);
+    box.setText(text);
+    box.setTextInteractionFlags(Qt::TextSelectableByMouse);
+    box.exec();
+}
+
 void MainWindow::editMaterial() {
     doc::Document* d = activeDocument();
     if (!d) {
@@ -2731,6 +2798,11 @@ void MainWindow::runDemo(const QString& demo) {
             }
             if (demo.startsWith(QLatin1String("part-plane"))) {
                 runPlaneDemo(demo == QLatin1String("part-plane-panel"));
+            }
+            if (demo == QLatin1String("part-check")) {
+                int checked = 0;
+                spdlog::info("demo part-check: {}", checkGeometryHtml(*activeDocument(), &checked).toStdString());
+                QTimer::singleShot(0, this, [this] { checkGeometry(); });
             }
             if (demo.startsWith(QLatin1String("part-issues"))) {
                 activeDocument()->transact(tr("Issues"), [](doc::PartModel& m) {

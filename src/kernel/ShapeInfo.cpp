@@ -1,7 +1,15 @@
 #include "kernel/ShapeInfo.h"
 
+#include <BRepAdaptor_Curve.hxx>
 #include <BRepBndLib.hxx>
+#include <BRepCheck.hxx>
 #include <BRepCheck_Analyzer.hxx>
+#include <BRepCheck_Result.hxx>
+#include <BRep_Tool.hxx>
+#include <GCPnts_AbscissaPoint.hxx>
+#include <NCollection_IndexedDataMap.hxx>
+#include <NCollection_List.hxx>
+#include <TopoDS.hxx>
 #include <BRepGProp.hxx>
 #include <Bnd_Box.hxx>
 #include <GProp_GProps.hxx>
@@ -15,7 +23,10 @@
 
 #include <algorithm>
 #include <array>
+#include <cctype>
 #include <cmath>
+#include <map>
+#include <sstream>
 
 namespace bl::kernel {
 
@@ -55,6 +66,104 @@ ShapeStats computeStats(const TopoDS_Shape& shape) {
     BRepCheck_Analyzer analyzer(shape);
     s.valid = analyzer.IsValid();
     return s;
+}
+
+namespace {
+
+// "BRepCheck_SelfIntersectingWire" -> "self intersecting wire".
+std::string statusText(BRepCheck_Status status) {
+    std::ostringstream out;
+    BRepCheck::Print(status, out);
+    std::string raw = out.str();
+    if (raw.rfind("BRepCheck_", 0) == 0) {
+        raw = raw.substr(10);
+    }
+    std::string text;
+    for (const char ch : raw) {
+        if (ch == '\n' || ch == '\r') {
+            continue;
+        }
+        if (std::isupper(static_cast<unsigned char>(ch)) && !text.empty()) {
+            text += ' ';
+        }
+        text += static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+    }
+    return text;
+}
+
+} // namespace
+
+GeometryCheck checkGeometry(const TopoDS_Shape& shape, double smallEdge) {
+    GeometryCheck out;
+    if (shape.IsNull()) {
+        return out;
+    }
+    out.solids = countOf(shape, TopAbs_SOLID);
+    BRepCheck_Analyzer analyzer(shape);
+    out.valid = analyzer.IsValid();
+    if (!out.valid) {
+        std::map<std::string, int> counts;
+        const std::pair<TopAbs_ShapeEnum, const char*> kinds[] = {
+            {TopAbs_VERTEX, "Vertex"}, {TopAbs_EDGE, "Edge"},   {TopAbs_WIRE, "Wire"},
+            {TopAbs_FACE, "Face"},     {TopAbs_SHELL, "Shell"}, {TopAbs_SOLID, "Solid"}};
+        for (const auto& [type, label] : kinds) {
+            NCollection_IndexedMap<TopoDS_Shape, TopTools_ShapeMapHasher> map;
+            TopExp::MapShapes(shape, type, map);
+            for (int i = 1; i <= map.Extent(); ++i) {
+                const occ::handle<BRepCheck_Result>& r = analyzer.Result(map(i));
+                if (r.IsNull()) {
+                    continue;
+                }
+                auto note = [&](BRepCheck_Status status) {
+                    if (status != BRepCheck_NoError) {
+                        ++counts[std::string(label) + ": " + statusText(status)];
+                    }
+                };
+                for (const BRepCheck_Status status : r->Status()) {
+                    note(status);
+                }
+                for (r->InitContextIterator(); r->MoreShapeInContext(); r->NextShapeInContext()) {
+                    for (const BRepCheck_Status status : r->StatusOnShape()) {
+                        note(status);
+                    }
+                }
+            }
+        }
+        for (const auto& [text, n] : counts) {
+            out.faults.push_back(n > 1 ? text + " (" + std::to_string(n) + ")" : text);
+        }
+        if (out.faults.empty()) {
+            out.faults.push_back("The shape is not valid");
+        }
+    }
+
+    NCollection_IndexedDataMap<TopoDS_Shape, NCollection_List<TopoDS_Shape>, TopTools_ShapeMapHasher> faces;
+    TopExp::MapShapesAndAncestors(shape, TopAbs_EDGE, TopAbs_FACE, faces);
+    for (int i = 1; i <= faces.Extent(); ++i) {
+        const TopoDS_Edge edge = TopoDS::Edge(faces.FindKey(i));
+        out.maxTolerance = std::max(out.maxTolerance, BRep_Tool::Tolerance(edge));
+        if (BRep_Tool::Degenerated(edge)) {
+            continue;
+        }
+        // A seam lists its face twice; an edge of a closed shell has two faces.
+        if (out.solids > 0 && faces(i).Extent() == 1) {
+            ++out.openEdges;
+        }
+        if (BRep_Tool::IsGeometric(edge) && GCPnts_AbscissaPoint::Length(BRepAdaptor_Curve(edge)) < smallEdge) {
+            ++out.smallEdges;
+        }
+    }
+    NCollection_IndexedMap<TopoDS_Shape, TopTools_ShapeMapHasher> others;
+    TopExp::MapShapes(shape, TopAbs_VERTEX, others);
+    for (int i = 1; i <= others.Extent(); ++i) {
+        out.maxTolerance = std::max(out.maxTolerance, BRep_Tool::Tolerance(TopoDS::Vertex(others(i))));
+    }
+    others.Clear();
+    TopExp::MapShapes(shape, TopAbs_FACE, others);
+    for (int i = 1; i <= others.Extent(); ++i) {
+        out.maxTolerance = std::max(out.maxTolerance, BRep_Tool::Tolerance(TopoDS::Face(others(i))));
+    }
+    return out;
 }
 
 MassProperties massProperties(const TopoDS_Shape& shape, double densityGPerCm3) {

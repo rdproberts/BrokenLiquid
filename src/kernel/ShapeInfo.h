@@ -4,6 +4,9 @@
 #include <gp_Dir.hxx>
 #include <gp_Pnt.hxx>
 
+#include <string>
+#include <vector>
+
 namespace bl::kernel {
 
 struct ShapeStats {
@@ -37,5 +40,19 @@ struct MassProperties {
 };
 
 MassProperties massProperties(const TopoDS_Shape& shape, double densityGPerCm3);
+
+// Check Geometry (PLAN.md 6.9): what the kernel's checker finds wrong with a shape, and the things
+// that trouble later features even in a valid shape.
+struct GeometryCheck {
+    bool valid = true;               // BRepCheck_Analyzer found nothing
+    std::vector<std::string> faults; // "Face: self intersecting wire (2)", one line per kind
+    int solids = 0;
+    int openEdges = 0;               // edges with a face on one side only: the shell has a gap
+    int smallEdges = 0;              // edges shorter than the limit given
+    double maxTolerance = 0.0;       // largest vertex, edge or face tolerance, mm
+    bool ok() const { return valid && openEdges == 0 && smallEdges == 0; }
+};
+
+GeometryCheck checkGeometry(const TopoDS_Shape& shape, double smallEdge = 1e-3);
 
 } // namespace bl::kernel
