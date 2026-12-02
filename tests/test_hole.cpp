@@ -14,6 +14,7 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <functional>
@@ -418,4 +419,93 @@ TEST(Hole, InchSizesAndCallouts) {
     EXPECT_EQ(doc::holeCallout(m, 4), QStringLiteral("4× Ø6.6 THRU, ⌴ Ø11 ↧ 6.4"));
     m.type = doc::HoleType::Countersink;
     EXPECT_EQ(doc::holeCallout(m), QStringLiteral("Ø6.6 THRU, ⌵ Ø13.7 × 90°"));
+}
+
+namespace {
+
+// An M6 tapped hole through the plate at (10, 10).
+doc::HoleParams tappedM6() {
+    doc::HoleParams h;
+    h.type = doc::HoleType::Tapped;
+    h.thread = QStringLiteral("M6x1");
+    h.diameter = 5.0;
+    h.threadDiameter = 6.0;
+    h.threadThrough = true;
+    return h;
+}
+
+doc::Feature& addAfter(Part& p, doc::FeatureType type, const QString& name) {
+    doc::Feature f;
+    f.type = type;
+    f.name = name;
+    p.m.features.push_back(f);
+    return p.m.features.back();
+}
+
+bool threadAt(const doc::PartModel& m, double x, double y, double z) {
+    return std::any_of(m.threads.begin(), m.threads.end(), [&](const doc::BuiltThread& t) {
+        return t.axis.Location().Distance(gp_Pnt(x, y, z)) < 1e-6 && std::abs(t.length - 10.0) < 1e-6;
+    });
+}
+
+} // namespace
+
+TEST(Hole, ThreadsFollowPatternsMirrorsAndMoves) {
+    // Patterned hole feature: every copy that cuts is tapped.
+    {
+        Part p = makePlate({P2{10, 10}}, tappedM6());
+        doc::Feature& pattern = addAfter(p, doc::FeatureType::Pattern, QStringLiteral("Pattern1"));
+        pattern.pattern.features = {p.hole};
+        pattern.pattern.direction.standard = 0;
+        pattern.pattern.spacing = 20.0;
+        pattern.pattern.count = 4;
+        doc::rebuild(p.m);
+        ASSERT_EQ(p.m.threads.size(), 4u);
+        for (int i = 0; i < 4; ++i) {
+            EXPECT_TRUE(threadAt(p.m, 10.0 + 20.0 * i, 10.0, 10.0)) << i;
+        }
+        // A copy off the end of the plate cuts nothing, so it has no thread.
+        p.m.features.back().pattern.spacing = 40.0;
+        doc::rebuild(p.m);
+        EXPECT_EQ(p.m.threads.size(), 3u);
+    }
+    // Mirrored hole feature, about the Right plane moved to x = 50.
+    {
+        Part p = makePlate({P2{10, 10}}, tappedM6());
+        doc::Feature& plane = addAfter(p, doc::FeatureType::Plane, QStringLiteral("Plane1"));
+        plane.plane.base.standard = 2;
+        plane.plane.distance = 50.0;
+        const QUuid planeId = plane.id;
+        doc::Feature& mirror = addAfter(p, doc::FeatureType::Mirror, QStringLiteral("Mirror1"));
+        mirror.mirror.plane.feature = planeId;
+        mirror.mirror.features = {p.hole};
+        doc::rebuild(p.m);
+        ASSERT_EQ(p.m.feature(mirror.id)->state, doc::FeatureState::Ok) << p.m.feature(mirror.id)->message.toStdString();
+        EXPECT_EQ(p.m.threads.size(), 2u);
+        EXPECT_TRUE(threadAt(p.m, 90.0, 10.0, 10.0));
+    }
+    // Moving a body takes its threads along; copying copies them; mirroring a body mirrors them.
+    {
+        Part p = makePlate({P2{10, 10}}, tappedM6());
+        const QUuid body = p.m.bodies.front().id;
+        doc::Feature& move = addAfter(p, doc::FeatureType::Move, QStringLiteral("Move1"));
+        move.move.bodies = {body};
+        move.move.dz = 5.0;
+        doc::rebuild(p.m);
+        ASSERT_EQ(p.m.threads.size(), 1u);
+        EXPECT_TRUE(threadAt(p.m, 10.0, 10.0, 15.0));
+        p.m.features.back().move.copy = true;
+        p.m.features.back().move.dz = 20.0;
+        doc::rebuild(p.m);
+        ASSERT_EQ(p.m.threads.size(), 2u);
+        EXPECT_TRUE(threadAt(p.m, 10.0, 10.0, 10.0));
+        EXPECT_TRUE(threadAt(p.m, 10.0, 10.0, 30.0));
+
+        doc::Feature& mirror = addAfter(p, doc::FeatureType::Mirror, QStringLiteral("Mirror1"));
+        mirror.mirror.plane.standard = 2; // Right: x = 0
+        mirror.mirror.bodies = {body};
+        doc::rebuild(p.m);
+        EXPECT_EQ(p.m.threads.size(), 3u);
+        EXPECT_TRUE(threadAt(p.m, -10.0, 10.0, 10.0));
+    }
 }

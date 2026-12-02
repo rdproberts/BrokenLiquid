@@ -8,6 +8,7 @@
 #include <BRepAdaptor_Surface.hxx>
 #include <BRepBndLib.hxx>
 #include <BRepBuilderAPI_MakeFace.hxx>
+#include <BRepClass3d_SolidClassifier.hxx>
 #include <BRepIntCurveSurface_Inter.hxx>
 #include <BRepGProp.hxx>
 #include <GProp_GProps.hxx>
@@ -16,6 +17,7 @@
 #include <TopoDS_Compound.hxx>
 #include <TopExp_Explorer.hxx>
 #include <Bnd_Box.hxx>
+#include <gp.hxx>
 #include <gp_Ax1.hxx>
 #include <gp_Lin.hxx>
 
@@ -140,6 +142,41 @@ void buildSketch(PartModel& m, Feature& f, const BuildState& state) {
 }
 
 // Distance from the plane origin to the far side of all bodies, along `direction`.
+// The cosmetic threads of tapped holes in `body` (indices into state.threads): those whose thread
+// (half way down, at its major diameter) lies in its material.
+std::vector<size_t> threadsIn(const BuildState& state, const TopoDS_Shape& body) {
+    std::vector<size_t> out;
+    for (size_t i = 0; i < state.threads.size(); ++i) {
+        const BuiltThread& t = state.threads[i];
+        const gp_Dir across = std::abs(t.axis.Direction().X()) < 0.9 ? t.axis.Direction().Crossed(gp::DX())
+                                                                       : t.axis.Direction().Crossed(gp::DY());
+        const gp_Pnt at = t.axis.Location()
+                              .Translated(gp_Vec(t.axis.Direction()) * (0.5 * t.length))
+                              .Translated(gp_Vec(across) * (0.5 * t.diameter));
+        const TopAbs_State where = BRepClass3d_SolidClassifier(body, at, 1e-6).State();
+        if (where == TopAbs_IN || where == TopAbs_ON) {
+            out.push_back(i);
+        }
+    }
+    return out;
+}
+
+// `thread` moved, turned or mirrored by `trsf`, as made by `feature`.
+BuiltThread movedThread(const BuiltThread& t, const gp_Trsf& trsf, const QUuid& feature) {
+    return {feature, t.axis.Transformed(trsf), t.diameter, t.length};
+}
+
+// The threads a feature's tapped holes made.
+std::vector<BuiltThread> threadsOf(const BuildState& state, const QUuid& feature) {
+    std::vector<BuiltThread> out;
+    for (const BuiltThread& t : state.threads) {
+        if (t.feature == feature) {
+            out.push_back(t);
+        }
+    }
+    return out;
+}
+
 // How far down `axis` (within `limit`) the bodies' material goes: where a through hole comes out.
 double materialDepth(const BuildState& state, const gp_Ax1& axis, double limit) {
     double deepest = 0.0;
@@ -1208,6 +1245,15 @@ void buildMove(Feature& f, BuildState& state) {
     for (const size_t i : targets) {
         std::string error;
         const QUuid source = state.bodies[i].id;
+        // The body's tapped holes go with it (copied with a copy).
+        for (const size_t k : threadsIn(state, state.bodies[i].shape.shape)) {
+            const BuiltThread& t = state.threads[k];
+            if (p.copy) {
+                state.threads.push_back(movedThread(t, trsf, f.id));
+            } else {
+                state.threads[k] = movedThread(t, trsf, t.feature);
+            }
+        }
         if (p.copy) {
             kernel::NamedShape copy = kernel::transformed(
                 state.bodies[i].shape, trsf, [&key](const std::string& name) { return key + "/Copy(" + name + ")"; },
@@ -1338,6 +1384,14 @@ void mirrorFeatures(const PartModel& m, Feature& f, int index, BuildState& state
                 return;
             }
             missed += touched ? 0 : 1;
+            if (touched) {
+                // A tapped hole's image is tapped too.
+                gp_Trsf reflect;
+                reflect.SetMirror(plane);
+                for (const BuiltThread& t : threadsOf(state, seed->id)) {
+                    state.threads.push_back(movedThread(t, reflect, f.id));
+                }
+            }
             continue;
         }
         std::vector<std::pair<kernel::NamedShape, QUuid>> copies;
@@ -1393,6 +1447,15 @@ void buildMirror(const PartModel& m, Feature& f, int index, BuildState& state) {
         return n;
     };
     int apart = 0;
+    gp_Trsf reflect;
+    reflect.SetMirror(plane);
+    std::vector<BuiltThread> images; // the tapped holes of the mirrored bodies, mirrored too
+    for (const size_t i : targets) {
+        for (const size_t k : threadsIn(state, state.bodies[i].shape.shape)) {
+            images.push_back(movedThread(state.threads[k], reflect, f.id));
+        }
+    }
+    state.threads.insert(state.threads.end(), images.begin(), images.end());
     for (const size_t i : targets) {
         const QUuid source = state.bodies[i].id;
         std::string error;
@@ -1562,8 +1625,15 @@ void buildPattern(PartModel& m, Feature& f, int index, BuildState& state) {
                         }
                     }
                 }
+                const std::vector<BuiltThread> threads = threadsOf(state, seed->id);
                 for (const auto& [n, move] : *moves) {
                     missed += cutting.count(n) ? 0 : 1;
+                    // The copies of a tapped hole that cut are tapped too.
+                    if (cutting.count(n)) {
+                        for (const BuiltThread& t : threads) {
+                            state.threads.push_back(movedThread(t, move, f.id));
+                        }
+                    }
                 }
                 continue;
             }
@@ -1595,6 +1665,15 @@ void buildPattern(PartModel& m, Feature& f, int index, BuildState& state) {
             return;
         }
         for (const BuiltBody& source : sources) {
+            std::vector<BuiltThread> threads;
+            for (const size_t k : threadsIn(state, source.shape.shape)) {
+                threads.push_back(state.threads[k]);
+            }
+            for (const auto& instance : *moves) {
+                for (const BuiltThread& t : threads) {
+                    state.threads.push_back(movedThread(t, instance.second, f.id));
+                }
+            }
             std::vector<std::pair<kernel::NamedShape, QUuid>> copies;
             for (const auto& [n, move] : *moves) {
                 std::string error;
