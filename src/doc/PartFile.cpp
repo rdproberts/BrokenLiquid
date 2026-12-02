@@ -283,7 +283,7 @@ bool savePart(const PartModel& m, const QString& path, QString* error) {
                          {"hole", m.holeCount}, {"sweep", m.sweepCount}, {"sweepCut", m.sweepCutCount},
                          {"loft", m.loftCount}, {"loftCut", m.loftCutCount},
                          {"axis", m.axisCount}, {"point", m.pointCount},
-                         {"combine", m.combineCount}, {"move", m.moveCount}};
+                         {"combine", m.combineCount}, {"move", m.moveCount}, {"csys", m.csysCount}};
     model["rollback"] = m.rollback;
 
     std::vector<std::pair<QString, QByteArray>> shapes;
@@ -477,6 +477,16 @@ bool savePart(const PartModel& m, const QString& path, QString* error) {
             j["copy"] = p.copy;
             break;
         }
+        case FeatureType::Csys: {
+            const CsysParams& p = f.csys;
+            j["type"] = "csys";
+            j["origin"] = pointRefJson(p.origin);
+            j["x"] = axisRefJson(p.xAxis);
+            j["z"] = axisRefJson(p.zAxis);
+            j["flipX"] = p.flipX;
+            j["flipZ"] = p.flipZ;
+            break;
+        }
         case FeatureType::Point: {
             const PointParams& p = f.point;
             j["type"] = "point";
@@ -631,6 +641,7 @@ LoadedPart loadPart(const QString& path) {
         m.pointCount = c.value("point", 0);
         m.combineCount = c.value("combine", 0);
         m.moveCount = c.value("move", 0);
+        m.csysCount = c.value("csys", 0);
         m.linearPatternCount = c.value("linearPattern", 0);
         m.circularPatternCount = c.value("circularPattern", 0);
         m.rollback = model.value("rollback", -1);
@@ -790,6 +801,14 @@ LoadedPart loadPart(const QString& path) {
                 p.axis = axisRefFrom(j.value("axis", json{{"standard", 2}}));
                 p.angle = j.value("angle", 0.0);
                 p.copy = j.value("copy", false);
+            } else if (type == "csys") {
+                f.type = FeatureType::Csys;
+                CsysParams& p = f.csys;
+                p.origin = pointRefFrom(j.value("origin", json::object()));
+                p.xAxis = axisRefFrom(j.value("x", json{{"standard", 0}}));
+                p.zAxis = axisRefFrom(j.value("z", json{{"standard", 2}}));
+                p.flipX = j.value("flipX", false);
+                p.flipZ = j.value("flipZ", false);
             } else if (type == "point") {
                 f.type = FeatureType::Point;
                 PointParams& p = f.point;

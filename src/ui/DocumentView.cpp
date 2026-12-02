@@ -8,6 +8,8 @@
 
 #include <AIS_InteractiveContext.hxx>
 #include <AIS_Shape.hxx>
+#include <AIS_Trihedron.hxx>
+#include <Geom_Axis2Placement.hxx>
 #include <BRepBndLib.hxx>
 #include <BRepBuilderAPI_MakeEdge.hxx>
 #include <BRepBuilderAPI_MakeFace.hxx>
@@ -72,7 +74,30 @@ Handle(AIS_Shape) axisLine(const gp_Ax1& axis, const Bnd_Box& around, const Quan
 Handle(AIS_Shape) pointMarker(const gp_Pnt& point, const Quantity_Color& color) {
     Handle(AIS_Shape) prs = new AIS_Shape(BRepBuilderAPI_MakeVertex(point).Vertex());
     prs->SetColor(color);
-    prs->Attributes()->SetPointAspect(new Prs3d_PointAspect(Aspect_TOM_STAR, color, 2.0));
+    prs->Attributes()->SetPointAspect(new Prs3d_PointAspect(Aspect_TOM_STAR, color, 3.0));
+    return prs;
+}
+
+Handle(AIS_InteractiveObject) csysMarker(const gp_Ax3& axes, const Bnd_Box& around,
+                                         const std::optional<Quantity_Color>& color) {
+    const double size = around.IsVoid() ? 20.0 : std::max(10.0, 0.15 * std::sqrt(around.SquareExtent()));
+    Handle(AIS_Trihedron) prs = new AIS_Trihedron(new Geom_Axis2Placement(axes.Ax2()));
+    prs->SetDatumDisplayMode(Prs3d_DM_WireFrame);
+    prs->SetSize(size);
+    prs->SetDrawArrows(true);
+    const Quantity_Color x = color.value_or(Quantity_Color(0.82, 0.22, 0.20, Quantity_TOC_sRGB));
+    const Quantity_Color y = color.value_or(Quantity_Color(0.18, 0.60, 0.25, Quantity_TOC_sRGB));
+    const Quantity_Color z = color.value_or(Quantity_Color(0.20, 0.38, 0.86, Quantity_TOC_sRGB));
+    prs->SetXAxisColor(x);
+    prs->SetYAxisColor(y);
+    prs->SetAxisColor(z);
+    prs->SetArrowColor(Prs3d_DatumParts_XArrow, x);
+    prs->SetArrowColor(Prs3d_DatumParts_YArrow, y);
+    prs->SetArrowColor(Prs3d_DatumParts_ZArrow, z);
+    prs->SetTextColor(Prs3d_DatumParts_XAxis, x);
+    prs->SetTextColor(Prs3d_DatumParts_YAxis, y);
+    prs->SetTextColor(Prs3d_DatumParts_ZAxis, z);
+    prs->SetOriginColor(color.value_or(Quantity_Color(0.25, 0.25, 0.25, Quantity_TOC_sRGB)));
     return prs;
 }
 
@@ -209,7 +234,7 @@ void DocumentView::sync() {
         m_viewer->remove(prs);
     }
     m_planes.clear();
-    if (!model.planes.empty() || !model.axes.empty() || !model.points.empty()) {
+    if (!model.planes.empty() || !model.axes.empty() || !model.points.empty() || !model.csystems.empty()) {
         Bnd_Box box;
         bounds(box);
         const Quantity_Color fill(0.47, 0.63, 0.86, Quantity_TOC_sRGB);
@@ -221,14 +246,21 @@ void DocumentView::sync() {
             m_viewer->context()->SetTransparency(prs, 0.85, false);
             m_planes.push_back(prs);
         }
+        // Axes, points and coordinate systems often lie inside the model (down a hole, at a
+        // centre of mass): drawn over it, so they never get lost.
         for (const doc::BuiltAxis& a : model.axes) {
             Handle(AIS_Shape) prs = axisLine(a.axis, box, edge);
-            m_viewer->showOverlay(prs, false);
+            m_viewer->showOverlay(prs, true);
             m_planes.push_back(prs);
         }
         for (const doc::BuiltPoint& p : model.points) {
             Handle(AIS_Shape) prs = pointMarker(p.point, edge);
-            m_viewer->showOverlay(prs, false);
+            m_viewer->showOverlay(prs, true);
+            m_planes.push_back(prs);
+        }
+        for (const doc::BuiltCsys& c : model.csystems) {
+            Handle(AIS_InteractiveObject) prs = csysMarker(c.axes, box);
+            m_viewer->showOverlay(prs, true);
             m_planes.push_back(prs);
         }
     }

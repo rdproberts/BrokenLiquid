@@ -154,6 +154,7 @@ private:
     void runShellDemo(bool stopInPanel);      // after the part demo: hollow the bracket out
     void runDraftDemo(bool stopInPanel);      // after the part demo: draft the outer faces
     void runPlaneDemo(bool stopInPanel);      // after the part demo: a plane, a sketch on it, a boss
+    void runCsysDemo(bool stopInPanel);       // after the part demo: a coordinate system on the hole
     void runAxisDemo(bool stopInPanel);       // after the part demo: an axis through the hole, a point on a corner
     void runBodyDemo(bool combine, bool stopInPanel); // after the part demo: copy the bracket, cut it out
     void runMirrorDemo(bool stopInPanel);     // after the part demo: mirror the bracket about a face

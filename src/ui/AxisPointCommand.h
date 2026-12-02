@@ -16,6 +16,11 @@ namespace bl::ui {
 class LengthField;
 class SelectionBox;
 
+// A point reference for a picked vertex, edge or face of `body` (nullopt if it gives none).
+std::optional<doc::PointRef> pointRefFor(const doc::BuiltBody& body, const TopoDS_Shape& shape);
+// How a selection box shows a point reference ("Corner<1>", "Point2", ...; empty when unset).
+QString pointRefText(const doc::PointRef& ref, const doc::PartModel& model);
+
 // Reference Axis and Reference Point (PLAN.md 6.7).
 //   Axis: a picked edge or face (a straight or round edge, a cylinder's or cone's axis, a flat
 //         face's normal) or a default axis; where two planes cross; or through two points.
@@ -52,8 +57,6 @@ private:
     void updateBoxes();
     void preview();
     void finish();
-    // A point reference for a picked vertex, edge or face of `body` (nullopt if it gives none).
-    std::optional<doc::PointRef> pointRefFor(const doc::BuiltBody& body, const TopoDS_Shape& shape) const;
     // The model with this feature applied (new or edited) and rebuilt.
     doc::PartModel applied(QUuid* featureId) const;
 

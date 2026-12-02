@@ -30,6 +30,7 @@
 #include "ui/RebuildIssuesDialog.h"
 #include "ui/AxisPointCommand.h"
 #include "ui/BodyCommand.h"
+#include "ui/CsysCommand.h"
 #include "ui/EquationsDialog.h"
 #include "ui/SweepLoftCommand.h"
 #include "ui/OptionsDialog.h"
@@ -43,6 +44,7 @@
 
 #include <BRepAdaptor_Curve.hxx>
 #include <BRepAdaptor_Surface.hxx>
+#include <BRepBuilderAPI_Transform.hxx>
 #include <BRep_Tool.hxx>
 #include <BRepGProp.hxx>
 #include <GProp_GProps.hxx>
@@ -56,6 +58,7 @@
 #include <TopoDS_Face.hxx>
 #include <XCAFDoc_ColorTool.hxx>
 #include <XCAFDoc_ShapeTool.hxx>
+#include <gp_Trsf.hxx>
 
 #include <spdlog/spdlog.h>
 
@@ -69,6 +72,7 @@
 #include <QDockWidget>
 #include <QDragEnterEvent>
 #include <QFileDialog>
+#include <QInputDialog>
 #include <QFileInfo>
 #include <QFutureWatcher>
 #include <QLabel>
@@ -119,7 +123,7 @@ const char* const kDocumentCommands[] = {
     "view.back", "view.left", "view.right", "view.top", "view.bottom", "view.isometric", "view.dimetric",
     "view.trimetric", "view.normalTo", "view.style.shadedEdges", "view.style.shaded", "view.style.hlr",
     "view.style.hlv", "view.style.wireframe", "evaluate.measure", "evaluate.massProps", "evaluate.check",
-    "part.material", "features.equations", "evaluate.issues", "features.axis", "features.point", "features.combine", "features.moveCopy", "window.next", "sketch.sketch", "file.save", "file.saveAs", "file.export", "features.extrude", "features.extrudeCut", "edit.rebuild",
+    "part.material", "features.equations", "evaluate.issues", "features.axis", "features.point", "features.combine", "features.moveCopy", "features.csys", "window.next", "sketch.sketch", "file.save", "file.saveAs", "file.export", "features.extrude", "features.extrudeCut", "edit.rebuild",
     "features.revolve", "features.revolveCut", "features.fillet", "features.chamfer", "features.shell", "features.draft", "features.plane",
     "features.mirror", "features.linearPattern", "features.circularPattern", "features.hole", "features.sweep",
     "features.sweepCut", "features.loft", "features.loftCut"};
@@ -503,13 +507,6 @@ void MainWindow::registerCommands() {
     }
 
     // Features (Phase 3)
-    const struct {
-        const char* id;
-        QString label;
-        const char* icon;
-    } features[] = {
-        {"features.csys", tr("Coordinate System"), "csys"},
-    };
     command("features.extrude", tr("Extrude"), "extrude", QKeySequence(),
             tr("Extrude a sketch's closed contours into a solid (uses the open, selected or newest sketch)"),
             [this] { startExtrude(false); });
@@ -543,6 +540,9 @@ void MainWindow::registerCommands() {
     command("features.moveCopy", tr("Move/Copy Body"), "move-copy", QKeySequence(),
             tr("Move or turn bodies, or put copies of them somewhere else"),
             [this] { startBodyFeature(doc::FeatureType::Move); });
+    command("features.csys", tr("Coordinate System"), "csys", QKeySequence(),
+            tr("Add a coordinate system: an origin with X and Z directions, for mass properties and exports"),
+            [this] { startCommand(std::make_unique<CsysCommand>(*this)); });
     command("features.mirror", tr("Mirror"), "mirror", QKeySequence(),
             tr("Mirror bodies about a plane or a flat face"), [this] { startMirror(); });
     command("features.linearPattern", tr("Linear Pattern"), "linear-pattern", QKeySequence(),
@@ -565,9 +565,6 @@ void MainWindow::registerCommands() {
     command("features.hole", tr("Hole"), "hole", QKeySequence(),
             tr("Drill plain, counterbored or countersunk holes at a sketch's points (sketch the points on a face first)"),
             [this] { startHole(); });
-    for (const auto& f : features) {
-        planned(f.id, f.label, "Phase 3 (Part modelling)", f.icon);
-    }
 
     // Sketch (Phase 2)
     QAction* sketchAction = command("sketch.sketch", tr("Sketch"), "sketch", QKeySequence(),
@@ -1623,6 +1620,8 @@ void MainWindow::editFeature(const QUuid& id) {
         startCommand(std::make_unique<AxisPointCommand>(*this, f->type, id));
     } else if (f->type == doc::FeatureType::Mirror) {
         startCommand(std::make_unique<MirrorCommand>(*this, id));
+    } else if (f->type == doc::FeatureType::Csys) {
+        startCommand(std::make_unique<CsysCommand>(*this, id));
     } else if (f->type == doc::FeatureType::Combine || f->type == doc::FeatureType::Move) {
         startCommand(std::make_unique<BodyCommand>(*this, f->type, id));
     } else if (f->type == doc::FeatureType::Pattern) {
@@ -1866,11 +1865,41 @@ void MainWindow::exportDocument() {
     s.set("export.lastFormat", std::string(kernel::exportExtension(*format)));
     s.set("files.exportDir", QFileInfo(path).absolutePath().toStdString());
 
+    // With coordinate systems in the part, the coordinates can be written relative to one of them.
+    std::optional<gp_Trsf> into;
+    if (!d->model().csystems.empty()) {
+        QStringList items{tr("Model origin")};
+        for (const doc::BuiltCsys& c : d->model().csystems) {
+            const doc::Feature* f = d->model().feature(c.id);
+            items << (f ? f->name : tr("Coordinate System"));
+        }
+        bool ok = false;
+        const QString item =
+            QInputDialog::getItem(this, tr("Export"), tr("Write the coordinates relative to:"), items, 0, false, &ok);
+        if (!ok) {
+            return;
+        }
+        if (const qsizetype i = items.indexOf(item); i > 0) {
+            gp_Trsf t;
+            t.SetTransformation(d->model().csystems[static_cast<size_t>(i - 1)].axes);
+            into = t;
+        }
+    }
+
     kernel::ExportOptions options;
     options.quality = meshQualitySetting();
     options.stlAscii = s.get<bool>("export.stlAscii", false);
     const bool mesh = kernel::isMeshFormat(*format);
     std::vector<kernel::ExportBody> bodies = exportBodiesOf(*d, mesh);
+    if (into) {
+        for (kernel::ExportBody& b : bodies) {
+            // Baked into the geometry, not a placement: every reader sees the same coordinates.
+            BRepBuilderAPI_Transform moved(b.shape, *into, true);
+            if (moved.IsDone()) {
+                b.shape = moved.Shape();
+            }
+        }
+    }
     const int count = static_cast<int>(bodies.size());
 
     ++m_exportsBusy;
@@ -2299,6 +2328,13 @@ QString MainWindow::massPropertiesHtml(const doc::Document& d, int* bodies) {
                                              q(units::formatLength(sz, u))));
     if (mp.hasVolume) {
         html += row(tr("Centre of mass"), point(mp.centre));
+        for (const doc::BuiltCsys& c : d.model().csystems) {
+            const doc::Feature* f = d.model().feature(c.id);
+            gp_Trsf into;
+            into.SetTransformation(c.axes); // model coordinates -> the coordinate system's
+            html += row(tr("&nbsp;&nbsp;in %1").arg((f ? f->name : tr("Coordinate System")).toHtmlEscaped()),
+                        point(mp.centre.Transformed(into)), false);
+        }
     }
     html += row(tr("Solids / faces / edges"), QStringLiteral("%1 / %2 / %3").arg(s.solids).arg(s.faces).arg(s.edges),
                 false);
@@ -2674,6 +2710,9 @@ void MainWindow::runDemo(const QString& demo) {
             }
             if (demo.startsWith(QLatin1String("part-draft"))) {
                 runDraftDemo(demo == QLatin1String("part-draft-panel"));
+            }
+            if (demo.startsWith(QLatin1String("part-csys"))) {
+                runCsysDemo(demo == QLatin1String("part-csys-panel"));
             }
             if (demo.startsWith(QLatin1String("part-axis"))) {
                 runAxisDemo(demo == QLatin1String("part-axis-panel"));
@@ -3357,6 +3396,56 @@ void MainWindow::runPatternDemo(bool circular, bool stopInPanel) {
     GProp_GProps props;
     BRepGProp::VolumeProperties(d->model().bodies.front().shape, props);
     spdlog::info("demo {}: {} bodies, volume {:.2f}", what, d->model().bodies.size(), props.Mass());
+    if (m_activeView) {
+        m_activeView->viewer()->setStandardView(render::StandardView::Isometric);
+    }
+}
+
+void MainWindow::runCsysDemo(bool stopInPanel) {
+    // On the bracket of the part demo: a coordinate system at the middle of its hole, Z along the
+    // hole, X along the model's X.
+    doc::Document* d = activeDocument();
+    if (!d || d->model().bodies.empty()) {
+        return;
+    }
+    const doc::Body& body = d->model().bodies.front();
+    TopoDS_Face bore; // the narrowest cylinder: a hole, not the fillet
+    double radius = 1e100;
+    for (TopExp_Explorer it(body.shape, TopAbs_FACE); it.More(); it.Next()) {
+        const BRepAdaptor_Surface s(TopoDS::Face(it.Current()));
+        if (s.GetType() == GeomAbs_Cylinder && s.Cylinder().Radius() < radius) {
+            radius = s.Cylinder().Radius();
+            bore = TopoDS::Face(it.Current());
+        }
+    }
+    const QUuid bodyId = body.id;
+    startCommand(std::make_unique<CsysCommand>(*this));
+    auto* command = dynamic_cast<CsysCommand*>(m_command.get());
+    if (!command || bore.IsNull()) {
+        spdlog::error("demo part-csys: no hole to pick");
+        return;
+    }
+    command->setActiveBox(0);
+    const bool origin = command->pickShape(bodyId, bore); // the centre of the bore
+    const bool z = command->pickShape(bodyId, bore);      // then its axis
+    if (!origin || !z) {
+        spdlog::error("demo part-csys: picks refused");
+        return;
+    }
+    if (stopInPanel) {
+        return;
+    }
+    finishCommand(true);
+    const doc::PartModel& m = d->model();
+    if (m.csystems.empty()) {
+        spdlog::error("demo part-csys: refused");
+        return;
+    }
+    const gp_Ax3& a = m.csystems.back().axes;
+    spdlog::info("demo part-csys: origin ({:.2f}, {:.2f}, {:.2f}), Z ({:.2f}, {:.2f}, {:.2f}), X ({:.2f}, {:.2f}, "
+                 "{:.2f})",
+                 a.Location().X(), a.Location().Y(), a.Location().Z(), a.Direction().X(), a.Direction().Y(),
+                 a.Direction().Z(), a.XDirection().X(), a.XDirection().Y(), a.XDirection().Z());
     if (m_activeView) {
         m_activeView->viewer()->setStandardView(render::StandardView::Isometric);
     }

@@ -52,6 +52,10 @@ Handle(AIS_Shape) planeSquare(const gp_Ax3& axes, const Bnd_Box& around, const Q
 Handle(AIS_Shape) axisLine(const gp_Ax1& axis, const Bnd_Box& around, const Quantity_Color& color);
 // A star marker standing for a point.
 Handle(AIS_Shape) pointMarker(const gp_Pnt& point, const Quantity_Color& color);
+// A coordinate system's X, Y and Z arrows, sized to the model; all in `color` when given (a
+// preview), else red, green and blue.
+Handle(AIS_InteractiveObject) csysMarker(const gp_Ax3& axes, const Bnd_Box& around,
+                                         const std::optional<Quantity_Color>& color = std::nullopt);
 
 // One document's graphics area: the 3D viewer, its View HUD and the Confirm Corner.
 // Keeps the displayed objects in step with the document model (one object per body).

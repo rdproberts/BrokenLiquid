@@ -350,3 +350,82 @@ TEST(ReferenceGeometry, PatternAboutAReferenceAxisEquationsAndFiles) {
     EXPECT_NEAR(offLine(loaded.model.axes.front().axis, gp_Pnt(10, 10, 0)), 0.0, 1e-9);
     EXPECT_NEAR(loaded.model.points.front().point.Y(), 10.0, 1e-9);
 }
+
+TEST(CoordinateSystem, FromPicksSquaredUpAndSaved) {
+    Block b;
+    const auto csys = [&b](const QUuid& id) -> const doc::BuiltCsys* {
+        for (const doc::BuiltCsys& c : b.m.csystems) {
+            if (c.id == id) {
+                return &c;
+            }
+        }
+        return nullptr;
+    };
+    auto add = [&b](const std::function<void(doc::CsysParams&)>& set) {
+        return b.add(doc::FeatureType::Csys, [&b, &set](doc::Feature& f) {
+            f.name = QStringLiteral("Coordinate System%1").arg(++b.m.csysCount);
+            set(f.csys);
+        });
+    };
+
+    // Nothing chosen: the model's own axes.
+    const QUuid plain = add([](doc::CsysParams&) {});
+    ASSERT_TRUE(csys(plain)) << b.feature(plain).message.toStdString();
+    EXPECT_NEAR(csys(plain)->axes.Location().Distance(gp_Pnt(0, 0, 0)), 0.0, 1e-12);
+    EXPECT_TRUE(csys(plain)->axes.Direction().IsEqual(gp_Dir(0, 0, 1), 1e-12));
+    EXPECT_TRUE(csys(plain)->axes.XDirection().IsEqual(gp_Dir(1, 0, 0), 1e-12));
+
+    // At the middle of the hole, Z along it (flipped), X along a tilted pick squared up to Z.
+    const TopoDS_Face bore = b.face([](const BRepAdaptor_Surface& s) { return s.GetType() == GeomAbs_Cylinder; });
+    const TopoDS_Edge front = b.bottomFront();
+    ASSERT_FALSE(bore.IsNull());
+    ASSERT_FALSE(front.IsNull());
+    const kernel::FaceRef boreRef = kernel::referenceTo(b.named(), bore);
+    const kernel::EdgeRef frontRef = kernel::edgeReferenceTo(b.named(), front);
+    const QUuid placed = add([&](doc::CsysParams& p) {
+        p.origin.face = boreRef;
+        p.zAxis = {};
+        p.zAxis.face = boreRef;
+        p.flipZ = true;
+        p.xAxis = {};
+        p.xAxis.edge = frontRef;
+    });
+    ASSERT_EQ(b.feature(placed).state, doc::FeatureState::Ok) << b.feature(placed).message.toStdString();
+    const gp_Ax3 axes = csys(placed)->axes;
+    EXPECT_NEAR(axes.Location().Distance(gp_Pnt(10, 10, 5)), 0.0, 1e-6);
+    const double zSign = csys(placed)->axes.Direction().Z();
+    EXPECT_NEAR(std::abs(zSign), 1.0, 1e-9);
+    EXPECT_NEAR(std::abs(axes.XDirection().X()), 1.0, 1e-9);
+    EXPECT_TRUE(axes.Direct()); // right-handed: Y = Z x X
+    EXPECT_TRUE(axes.YDirection().IsEqual(axes.Direction().Crossed(axes.XDirection()), 1e-9));
+
+    // Flipping Z turns it round.
+    b.m.feature(placed)->csys.flipZ = false;
+    doc::rebuild(b.m);
+    ASSERT_TRUE(csys(placed));
+    EXPECT_NEAR(csys(placed)->axes.Direction().Z(), -zSign, 1e-9);
+
+    // X along Z: an error.
+    const QUuid parallel = add([](doc::CsysParams& p) { p.xAxis.standard = 2; });
+    EXPECT_EQ(b.feature(parallel).state, doc::FeatureState::Error);
+    EXPECT_FALSE(csys(parallel));
+
+    // A longer block: the origin stays on the hole.
+    b.m.equations.push_back({QStringLiteral("Sketch1.D1"), QStringLiteral("60mm")});
+    doc::rebuild(b.m);
+    ASSERT_TRUE(csys(placed)) << b.feature(placed).message.toStdString();
+    EXPECT_NEAR(csys(placed)->axes.Location().Distance(gp_Pnt(10, 10, 5)), 0.0, 1e-6);
+
+    QTemporaryDir dir;
+    const QString file = QDir(dir.path()).filePath(QStringLiteral("csys.blpart"));
+    QString error;
+    ASSERT_TRUE(doc::savePart(b.m, file, &error)) << error.toStdString();
+    doc::LoadedPart loaded = doc::loadPart(file);
+    ASSERT_TRUE(loaded.ok) << loaded.error.toStdString();
+    EXPECT_EQ(loaded.model.csysCount, b.m.csysCount);
+    ASSERT_TRUE(loaded.model.feature(placed));
+    EXPECT_EQ(loaded.model.feature(placed)->type, doc::FeatureType::Csys);
+    EXPECT_TRUE(loaded.model.feature(placed)->csys == b.feature(placed).csys);
+    doc::rebuild(loaded.model);
+    EXPECT_EQ(loaded.model.csystems.size(), b.m.csystems.size());
+}

@@ -88,6 +88,7 @@ add_library(bl_ui STATIC
     ui/PlaneCommand.cpp      ui/PlaneCommand.h
     ui/AxisPointCommand.cpp  ui/AxisPointCommand.h
     ui/BodyCommand.cpp       ui/BodyCommand.h
+    ui/CsysCommand.cpp       ui/CsysCommand.h
     ui/RebuildIssuesDialog.cpp ui/RebuildIssuesDialog.h
     ui/MirrorCommand.cpp     ui/MirrorCommand.h
     ui/PatternCommand.cpp    ui/PatternCommand.h

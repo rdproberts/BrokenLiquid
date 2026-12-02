@@ -71,6 +71,7 @@ enum class FeatureType {
     Point,
     Combine,
     Move,
+    Csys,
 };
 
 enum class FeatureState {
@@ -250,6 +251,18 @@ struct MoveParams {
     bool operator==(const MoveParams&) const = default;
 };
 
+// Coordinate System (PLAN.md 6.7): an origin and X and Z directions. Z is taken as it is and X is
+// squared up to it; Y completes a right-handed system. Mass properties and exports can be given in
+// it.
+struct CsysParams {
+    PointRef origin;            // unset: the model origin
+    AxisRef xAxis = AxisRef{0}; // the X direction (default: the model's X axis)
+    AxisRef zAxis = AxisRef{2}; // the Z direction (default: the model's Z axis)
+    bool flipX = false, flipZ = false;
+
+    bool operator==(const CsysParams&) const = default;
+};
+
 // Reference Point (PLAN.md 6.7): a point picked on the model (a corner, the middle or centre of
 // an edge, the centre of a face) or typed coordinates.
 enum class PointKind { Reference, Coordinates };
@@ -361,11 +374,16 @@ struct BuiltPoint {
     QUuid id;
     gp_Pnt point;
 };
+struct BuiltCsys {
+    QUuid id;
+    gp_Ax3 axes;
+};
 struct BuildState {
     std::vector<BuiltBody> bodies;
     std::vector<BuiltPlane> planes;
     std::vector<BuiltAxis> axes;
     std::vector<BuiltPoint> points;
+    std::vector<BuiltCsys> csystems;
 };
 
 // One entry of the part's history (the Feature Tree). Sketch entries keep their data in
@@ -393,6 +411,7 @@ struct Feature {
     PointParams point;
     CombineParams combine;
     MoveParams move;
+    CsysParams csys;
 
     // Results of the last rebuild (not compared when deciding whether anything changed).
     FeatureState state = FeatureState::Ok;
@@ -404,7 +423,7 @@ struct Feature {
                import == o.import && extrude == o.extrude && revolve == o.revolve && fillet == o.fillet &&
                chamfer == o.chamfer && shell == o.shell && draft == o.draft && plane == o.plane &&
                mirror == o.mirror && pattern == o.pattern && hole == o.hole && sweep == o.sweep && loft == o.loft &&
-               axis == o.axis && point == o.point && combine == o.combine && move == o.move;
+               axis == o.axis && point == o.point && combine == o.combine && move == o.move && csys == o.csys;
     }
     // The sketches a sketch-based feature (extrude, revolve, hole, sweep, loft) uses; none for others.
     std::vector<QUuid> sketchesUsed() const {
@@ -448,7 +467,8 @@ struct PartModel {
     std::vector<Body> bodies;            // rebuild output, with the user's names/colours
     std::vector<BuiltPlane> planes;      // rebuild output: the reference planes that built
     std::vector<BuiltAxis> axes;         // ... the reference axes
-    std::vector<BuiltPoint> points;      // ... and the reference points
+    std::vector<BuiltPoint> points;      // ... the reference points
+    std::vector<BuiltCsys> csystems;     // ... and the coordinate systems
     int rollback = -1;                   // features from this index on are rolled back (-1: none)
     Units units;
     Material material;
@@ -476,6 +496,7 @@ struct PartModel {
     int pointCount = 0;           // "Point1", ...
     int combineCount = 0;         // "Combine1", ...
     int moveCount = 0;            // "Move1", "Copy2", ...
+    int csysCount = 0;            // "Coordinate System1", ...
 
     Body* body(const QUuid& id) {
         for (Body& b : bodies) {

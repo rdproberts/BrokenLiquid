@@ -944,6 +944,16 @@ void buildPoint(Feature& f, BuildState& state) {
     state.points.push_back({f.id, *point});
 }
 
+void buildCsys(Feature& f, BuildState& state) {
+    QString why;
+    const std::optional<gp_Ax3> axes = csysOf(f.csys, state, &why);
+    if (!axes) {
+        setError(f, why);
+        return;
+    }
+    state.csystems.push_back({f.id, *axes});
+}
+
 // Mirror: a mirror image of each body, merged into its original when they touch.
 void buildMirror(Feature& f, BuildState& state) {
     const MirrorParams& p = f.mirror;
@@ -1357,6 +1367,39 @@ std::optional<gp_Pnt> resolvePoint(const PointRef& ref, const BuildState& state,
     return gp_Pnt(0, 0, 0);
 }
 
+std::optional<gp_Ax3> csysOf(const CsysParams& p, const BuildState& state, QString* why) {
+    const auto fail = [why](const QString& text) {
+        if (why) {
+            *why = text;
+        }
+        return std::nullopt;
+    };
+    QString reason;
+    gp_Pnt origin(0, 0, 0);
+    if (p.origin.isSet()) {
+        const std::optional<gp_Pnt> o = resolvePoint(p.origin, state, &reason);
+        if (!o) {
+            return fail(reason);
+        }
+        origin = *o;
+    }
+    const std::optional<gp_Ax1> z = resolveAxis(p.zAxis, state, &reason);
+    if (!z) {
+        return fail(tr("Z direction: %1").arg(reason));
+    }
+    const std::optional<gp_Ax1> x = resolveAxis(p.xAxis, state, &reason);
+    if (!x) {
+        return fail(tr("X direction: %1").arg(reason));
+    }
+    const gp_Dir zd = p.flipZ ? z->Direction().Reversed() : z->Direction();
+    gp_Vec xv(p.flipX ? x->Direction().Reversed() : x->Direction());
+    xv -= gp_Vec(zd) * xv.Dot(gp_Vec(zd)); // squared up to Z
+    if (xv.Magnitude() < 1e-6) {
+        return fail(tr("The X and Z directions are parallel: choose another X direction."));
+    }
+    return gp_Ax3(origin, zd, gp_Dir(xv));
+}
+
 std::optional<gp_Ax1> axisOf(const AxisParams& p, const BuildState& state, QString* why) {
     const auto fail = [why](const QString& text) {
         if (why) {
@@ -1585,6 +1628,7 @@ void rebuild(PartModel& m, const PartModel* previous) {
         case FeatureType::Point: buildPoint(f, next); break;
         case FeatureType::Combine: buildCombine(f, next); break;
         case FeatureType::Move: buildMove(f, next); break;
+        case FeatureType::Csys: buildCsys(f, next); break;
         }
         if (f.state == FeatureState::Error) {
             f.after = state; // a failed feature changes nothing
@@ -1598,6 +1642,7 @@ void rebuild(PartModel& m, const PartModel* previous) {
     m.planes = state->planes;
     m.axes = state->axes;
     m.points = state->points;
+    m.csystems = state->csystems;
     const double ms =
         std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();
     if (k < n) {

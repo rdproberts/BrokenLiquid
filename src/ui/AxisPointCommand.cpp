@@ -25,6 +25,8 @@ namespace {
 
 const Quantity_Color kPreview(0.96, 0.78, 0.24, Quantity_TOC_sRGB);
 
+} // namespace
+
 QString pointRefText(const doc::PointRef& r, const doc::PartModel& model) {
     if (r.edge) {
         switch (r.at) {
@@ -42,8 +44,6 @@ QString pointRefText(const doc::PointRef& r, const doc::PartModel& model) {
     }
     return {};
 }
-
-} // namespace
 
 AxisPointCommand::AxisPointCommand(CommandHost& host, doc::FeatureType type, const QUuid& editing)
     : InteractiveCommand(host), m_type(type), m_editing(editing) {
@@ -303,7 +303,7 @@ void AxisPointCommand::setPoint(const doc::PointParams& params) {
     preview();
 }
 
-std::optional<doc::PointRef> AxisPointCommand::pointRefFor(const doc::BuiltBody& body, const TopoDS_Shape& shape) const {
+std::optional<doc::PointRef> pointRefFor(const doc::BuiltBody& body, const TopoDS_Shape& shape) {
     doc::PointRef r;
     switch (shape.ShapeType()) {
     case TopAbs_VERTEX: {

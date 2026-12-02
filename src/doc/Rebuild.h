@@ -73,6 +73,9 @@ std::optional<gp_Pnt> resolvePoint(const PointRef& ref, const BuildState& state,
 // What a reference axis or point feature makes in `state`. Null, with `why`, on failure.
 std::optional<gp_Ax1> axisOf(const AxisParams& params, const BuildState& state, QString* why = nullptr);
 std::optional<gp_Pnt> pointOf(const PointParams& params, const BuildState& state, QString* why = nullptr);
+// The axes of a coordinate system, or nullopt (with why) when its references are gone or its X
+// and Z directions are parallel.
+std::optional<gp_Ax3> csysOf(const CsysParams& params, const BuildState& state, QString* why = nullptr);
 
 // Where each copy of a pattern goes: instance number and the move from the original, the
 // original (number 0) and skipped instances left out. Null, with `why`, if a direction is missing
