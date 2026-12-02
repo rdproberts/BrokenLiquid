@@ -51,7 +51,7 @@ struct SketchFeature {
     bool visible = true;
 };
 
-enum class FeatureType { Import, Sketch, Extrude, Revolve, Fillet, Chamfer, Shell, Draft, Plane, Mirror };
+enum class FeatureType { Import, Sketch, Extrude, Revolve, Fillet, Chamfer, Shell, Draft, Plane, Mirror, Pattern };
 
 enum class FeatureState {
     Ok,
@@ -164,6 +164,41 @@ struct MirrorParams {
     bool operator==(const MirrorParams&) const = default;
 };
 
+// A direction or an axis: one of the default axes, a model edge (a straight edge's line, a round
+// edge's centre axis) or a model face (a flat face's normal, a cylinder's or cone's axis).
+struct AxisRef {
+    int standard = 0;                    // 0 X, 1 Y, 2 Z: used when `edge` and `face` are unset
+    std::optional<kernel::EdgeRef> edge;
+    std::optional<kernel::FaceRef> face;
+
+    bool operator==(const AxisRef&) const = default;
+};
+
+enum class PatternType { Linear, Circular };
+
+// Linear and Circular Pattern (PLAN.md 6.7): copies of features (their extruded or revolved solid,
+// added or cut again at each place) or of whole bodies, in rows along one or two directions or
+// round an axis. Instances are numbered from 0 (the original) along direction 1 first.
+struct PatternParams {
+    PatternType type = PatternType::Linear;
+    std::vector<QUuid> features; // the features to copy (extrudes, revolves) ...
+    std::vector<QUuid> bodies;   // ... or, when there are none, the bodies (empty too: all bodies)
+    AxisRef direction;           // Linear: direction 1; Circular: the axis
+    bool reverse = false;
+    double spacing = 10.0;       // Linear: mm from one instance to the next
+    double angle = 360.0;        // Circular: degrees the instances spread over (360: all round)
+    int count = 3;               // instances along direction 1 or round the axis, the original included
+    bool useDirection2 = false;  // Linear: a second row direction
+    AxisRef direction2;
+    bool reverse2 = false;
+    double spacing2 = 10.0;
+    int count2 = 2;
+    bool merge = true;           // bodies: copies merge into the bodies they touch
+    std::vector<int> skip;       // instance numbers to leave out
+
+    bool operator==(const PatternParams&) const = default;
+};
+
 // A body imported from a STEP file (a dumb solid other features can build on).
 struct ImportParams {
     TopoDS_Shape shape;
@@ -210,6 +245,7 @@ struct Feature {
     DraftParams draft;
     PlaneParams plane;
     MirrorParams mirror;
+    PatternParams pattern;
 
     // Results of the last rebuild (not compared when deciding whether anything changed).
     FeatureState state = FeatureState::Ok;
@@ -220,7 +256,7 @@ struct Feature {
         return id == o.id && type == o.type && name == o.name && suppressed == o.suppressed && body == o.body &&
                import == o.import && extrude == o.extrude && revolve == o.revolve && fillet == o.fillet &&
                chamfer == o.chamfer && shell == o.shell && draft == o.draft && plane == o.plane &&
-               mirror == o.mirror;
+               mirror == o.mirror && pattern == o.pattern;
     }
     // The sketch a sketch-based feature (extrude, revolve) uses; null for others.
     QUuid sketchUsed() const {
@@ -252,6 +288,8 @@ struct PartModel {
     int draftCount = 0;      // "Draft1", ...
     int planeCount = 0;      // "Plane1", ...
     int mirrorCount = 0;     // "Mirror1", ...
+    int linearPatternCount = 0;   // "LinearPattern1", ...
+    int circularPatternCount = 0; // "CircularPattern1", ...
 
     Body* body(const QUuid& id) {
         for (Body& b : bodies) {

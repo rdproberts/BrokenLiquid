@@ -266,12 +266,9 @@ void ShellCommand::preview() {
     if (!f) {
         return;
     }
+    showPreviewMessage(f->message);
     if (f->state == doc::FeatureState::Error) {
-        m_host.showStatus(f->message, 6000);
         return;
-    }
-    if (!f->message.isEmpty()) {
-        m_host.showStatus(f->message, 6000);
     }
     // The new walls, in yellow inside (or around) the see-through bodies.
     const std::string prefix = doc::namingKey(id) + "/";

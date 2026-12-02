@@ -68,7 +68,22 @@ signals:
     void stateChanged();    // undo availability, active tool... changed
 
 protected:
+    // A preview's warning or error in the status bar. An empty text takes away the last one
+    // shown, so a warning from an earlier preview does not outlive the problem.
+    void showPreviewMessage(const QString& text, int ms = 6000) {
+        if (!text.isEmpty()) {
+            m_host.showStatus(text, ms);
+            m_previewMessage = true;
+        } else if (m_previewMessage) {
+            m_host.showStatus(QString(), 1);
+            m_previewMessage = false;
+        }
+    }
+
     CommandHost& m_host;
+
+private:
+    bool m_previewMessage = false;
 };
 
 } // namespace bl::ui

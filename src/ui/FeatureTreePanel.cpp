@@ -33,6 +33,9 @@ QString iconFor(const doc::Feature& f) {
     case doc::FeatureType::Draft: return QStringLiteral("draft");
     case doc::FeatureType::Plane: return QStringLiteral("plane");
     case doc::FeatureType::Mirror: return QStringLiteral("mirror");
+    case doc::FeatureType::Pattern:
+        return f.pattern.type == doc::PatternType::Circular ? QStringLiteral("circular-pattern")
+                                                             : QStringLiteral("linear-pattern");
     }
     return QStringLiteral("tree-folder");
 }

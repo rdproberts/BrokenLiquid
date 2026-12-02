@@ -166,8 +166,8 @@ void RevolveCommand::preview() {
     }
     QString error;
     const kernel::NamedShape tool = doc::revolveTool(*sketch, m_params, "preview", &error);
+    showPreviewMessage(error);
     if (tool.isNull()) {
-        m_host.showStatus(error, 6000);
         return;
     }
     m_preview = new AIS_Shape(tool.shape);

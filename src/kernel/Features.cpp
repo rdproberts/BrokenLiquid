@@ -625,40 +625,51 @@ NamedShape draft(const NamedShape& body, const std::vector<TopoDS_Face>& faces, 
     }
 }
 
-NamedShape mirrored(const NamedShape& body, const gp_Ax2& plane, const std::string& feature, std::string* error) {
+NamedShape transformed(const NamedShape& shape, const gp_Trsf& trsf,
+                       const std::function<std::string(const std::string&)>& rename, std::string* error) {
     try {
-        gp_Trsf mirror;
-        mirror.SetMirror(plane);
-        BRepBuilderAPI_Transform op(body.shape, mirror, true);
+        // Rigid motions only move the shape; a mirror needs its own geometry.
+        BRepBuilderAPI_Transform op(shape.shape, trsf, trsf.IsNegative());
         if (!op.IsDone()) {
-            fail(error, "the mirror image could not be made");
+            fail(error, "the shape could not be moved");
             return {};
         }
         NamedShape r;
         r.shape = op.Shape();
         NCollection_IndexedMap<TopoDS_Shape, TopTools_ShapeMapHasher> inResult;
         TopExp::MapShapes(r.shape, TopAbs_FACE, inResult);
-        for (const auto& [face, name] : body.faces) {
+        for (const auto& [face, name] : shape.faces) {
             const TopoDS_Shape image = op.ModifiedShape(face);
             if (const int i = image.IsNull() ? 0 : inResult.FindIndex(image); i > 0) {
-                r.add(TopoDS::Face(inResult(i)), feature + "/Mirror(" + name + ")");
+                r.add(TopoDS::Face(inResult(i)), rename(name));
             }
         }
         int unnamed = 0;
         for (int i = 1; i <= inResult.Extent(); ++i) {
             if (r.namesOf(inResult(i)).empty()) {
-                r.add(TopoDS::Face(inResult(i)), feature + "/Face" + std::to_string(++unnamed));
+                r.add(TopoDS::Face(inResult(i)), rename("Face" + std::to_string(++unnamed)));
             }
-        }
-        if (!hasSolid(r.shape) || !BRepCheck_Analyzer(r.shape).IsValid()) {
-            fail(error, "the mirror image is not a valid body");
-            return {};
         }
         return r;
     } catch (const Standard_Failure& e) {
-        fail(error, std::string("the mirror failed: ") + e.what());
+        fail(error, std::string("the shape could not be moved: ") + e.what());
         return {};
     }
+}
+
+NamedShape mirrored(const NamedShape& body, const gp_Ax2& plane, const std::string& feature, std::string* error) {
+    gp_Trsf mirror;
+    mirror.SetMirror(plane);
+    NamedShape r = transformed(body, mirror, [&](const std::string& name) { return feature + "/Mirror(" + name + ")"; },
+                               error);
+    if (r.isNull()) {
+        return r;
+    }
+    if (!hasSolid(r.shape) || !BRepCheck_Analyzer(r.shape).IsValid()) {
+        fail(error, "the mirror image is not a valid body");
+        return {};
+    }
+    return r;
 }
 
 TopoDS_Shape facesNamed(const NamedShape& shape, const std::string& prefix) {

@@ -407,12 +407,9 @@ void DraftCommand::preview() {
     if (!f) {
         return;
     }
+    showPreviewMessage(f->message);
     if (f->state == doc::FeatureState::Error) {
-        m_host.showStatus(f->message, 6000);
         return;
-    }
-    if (!f->message.isEmpty()) {
-        m_host.showStatus(f->message, 6000);
     }
     // The tilted faces (they keep their names) in yellow, inside or around the see-through bodies.
     std::vector<const kernel::NamedShape*> shapes;

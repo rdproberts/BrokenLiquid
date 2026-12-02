@@ -3,6 +3,8 @@
 #include "kernel/Features.h"
 #include "sketch/Operations.h"
 
+#include <BRepAdaptor_Curve.hxx>
+#include <BRepAdaptor_Surface.hxx>
 #include <BRepBndLib.hxx>
 #include <TopExp_Explorer.hxx>
 #include <Bnd_Box.hxx>
@@ -304,13 +306,14 @@ const SketchFeature* usableSketch(PartModel& m, Feature& f, int index, const QUu
     return sk;
 }
 
-// Adds a boss tool to the bodies (merging into those it touches) or cuts it from them.
-void applyTool(Feature& f, const kernel::NamedShape& tool, bool cut, bool merge, BuildState& state) {
+// Adds a boss tool to the bodies (merging into those it touches; otherwise it becomes body
+// `newBody`, made by `creator`) or cuts it from them. False, with `why`, if a boolean failed;
+// `touched`: whether the tool met any body.
+bool applyToolTo(BuildState& state, const kernel::NamedShape& tool, bool cut, bool merge, const QUuid& newBody,
+                 const QUuid& creator, bool* touched, QString* why) {
     std::string error;
+    *touched = false;
     if (!cut) {
-        if (f.body.isNull()) {
-            f.body = QUuid::createUuid();
-        }
         std::vector<size_t> touching;
         if (merge) {
             for (size_t i = 0; i < state.bodies.size(); ++i) {
@@ -320,26 +323,26 @@ void applyTool(Feature& f, const kernel::NamedShape& tool, bool cut, bool merge,
             }
         }
         if (touching.empty()) {
-            state.bodies.push_back({f.body, f.id, tool});
-            return;
+            state.bodies.push_back({newBody, creator, tool});
+            return true;
         }
+        *touched = true;
         // Merge into the first body it touches; the others it touches join that body.
         kernel::NamedShape merged = tool;
         for (size_t i : touching) {
             merged = kernel::fuse(state.bodies[i].shape, merged, &error);
             if (merged.isNull()) {
-                setError(f, tr("The new solid could not be merged: %1.").arg(QString::fromStdString(error)));
-                return;
+                *why = tr("The new solid could not be merged: %1.").arg(QString::fromStdString(error));
+                return false;
             }
         }
         state.bodies[touching.front()].shape = std::move(merged);
         for (auto it = touching.rbegin(); it != touching.rend() && *it != touching.front(); ++it) {
             state.bodies.erase(state.bodies.begin() + static_cast<std::ptrdiff_t>(*it));
         }
-        return;
+        return true;
     }
 
-    bool any = false;
     for (size_t i = 0; i < state.bodies.size();) {
         BuiltBody& body = state.bodies[i];
         if (!kernel::touches(body.shape.shape, tool.shape)) {
@@ -348,10 +351,10 @@ void applyTool(Feature& f, const kernel::NamedShape& tool, bool cut, bool merge,
         }
         kernel::NamedShape result = kernel::cut(body.shape, tool, &error);
         if (result.isNull()) {
-            setError(f, tr("The cut failed: %1.").arg(QString::fromStdString(error)));
-            return;
+            *why = tr("The cut failed: %1.").arg(QString::fromStdString(error));
+            return false;
         }
-        any = true;
+        *touched = true;
         if (!kernel::hasSolid(result.shape)) {
             state.bodies.erase(state.bodies.begin() + static_cast<std::ptrdiff_t>(i)); // cut away completely
             continue;
@@ -359,7 +362,18 @@ void applyTool(Feature& f, const kernel::NamedShape& tool, bool cut, bool merge,
         body.shape = std::move(result);
         ++i;
     }
-    if (!any) {
+    return true;
+}
+
+void applyTool(Feature& f, const kernel::NamedShape& tool, bool cut, bool merge, BuildState& state) {
+    if (!cut && f.body.isNull()) {
+        f.body = QUuid::createUuid();
+    }
+    bool touched = false;
+    QString why;
+    if (!applyToolTo(state, tool, cut, merge, f.body, f.id, &touched, &why)) {
+        setError(f, why);
+    } else if (cut && !touched) {
         setError(f, tr("The cut does not touch any body."));
     }
 }
@@ -655,6 +669,97 @@ void buildMirror(Feature& f, BuildState& state) {
     }
 }
 
+// Pattern: the features' solids (or the bodies) again at each instance.
+void buildPattern(PartModel& m, Feature& f, int index, BuildState& state) {
+    const PatternParams& p = f.pattern;
+    QString why;
+    const auto moves = patternMoves(p, state, &why);
+    if (!moves) {
+        setError(f, why);
+        return;
+    }
+    const std::string key = namingKey(f.id);
+    // Instance n's faces: "<pattern>/<n>/<name in the original>".
+    const auto instanceName = [&key](int n) {
+        return [prefix = key + "/" + std::to_string(n) + "/"](const std::string& name) { return prefix + name; };
+    };
+    int missed = 0;
+    if (!p.features.empty()) {
+        for (const QUuid& id : p.features) {
+            const int seedIndex = m.featureIndex(id);
+            const Feature* seed = m.feature(id);
+            if (!seed || seedIndex < 0 || seedIndex >= index) {
+                setError(f, tr("A feature this pattern copies is gone. Edit the pattern."));
+                return;
+            }
+            if (seed->state == FeatureState::Error || seed->state == FeatureState::Suppressed ||
+                seed->state == FeatureState::RolledBack) {
+                setError(f, tr("%1, which this pattern copies, is not built.").arg(seed->name));
+                return;
+            }
+            kernel::NamedShape tool;
+            bool cut = false, merge = true;
+            const SketchFeature* sk = m.sketch(seed->sketchUsed());
+            if (seed->type == FeatureType::Extrude && sk) {
+                tool = extrudeTool(*sk, seed->extrude, state, namingKey(seed->id), &why);
+                cut = seed->extrude.cut;
+                merge = seed->extrude.merge;
+            } else if (seed->type == FeatureType::Revolve && sk) {
+                tool = revolveTool(*sk, seed->revolve, namingKey(seed->id), &why);
+                cut = seed->revolve.cut;
+                merge = seed->revolve.merge;
+            } else {
+                setError(f, tr("%1 cannot be patterned: only extrudes and revolves can.").arg(seed->name));
+                return;
+            }
+            if (tool.isNull()) {
+                setError(f, tr("%1 could not be copied: %2").arg(seed->name, why));
+                return;
+            }
+            for (const auto& [n, move] : *moves) {
+                std::string error;
+                const kernel::NamedShape copy = kernel::transformed(tool, move, instanceName(n), &error);
+                bool touched = false;
+                const QUuid body = QUuid::createUuidV5(f.id, seed->id.toString() + QString::number(n));
+                if (copy.isNull() || !applyToolTo(state, copy, cut, merge, body, f.id, &touched, &why)) {
+                    setError(f, copy.isNull() ? tr("The pattern failed: %1.").arg(QString::fromStdString(error)) : why);
+                    return;
+                }
+                missed += cut && !touched ? 1 : 0;
+            }
+        }
+    } else {
+        std::vector<BuiltBody> sources;
+        for (const BuiltBody& b : state.bodies) {
+            if (p.bodies.empty() || std::find(p.bodies.begin(), p.bodies.end(), b.id) != p.bodies.end()) {
+                sources.push_back(b);
+            }
+        }
+        if (sources.empty()) {
+            setError(f, p.bodies.empty() ? tr("There is no body to pattern yet.")
+                                         : tr("The bodies to pattern are gone. Edit the pattern and pick them again."));
+            return;
+        }
+        for (const BuiltBody& source : sources) {
+            for (const auto& [n, move] : *moves) {
+                std::string error;
+                const kernel::NamedShape copy = kernel::transformed(source.shape, move, instanceName(n), &error);
+                bool touched = false;
+                const QUuid body = QUuid::createUuidV5(f.id, source.id.toString() + QString::number(n));
+                if (copy.isNull() || !applyToolTo(state, copy, false, p.merge, body, f.id, &touched, &why)) {
+                    setError(f, copy.isNull() ? tr("The pattern failed: %1.").arg(QString::fromStdString(error)) : why);
+                    return;
+                }
+            }
+        }
+    }
+    if (missed > 0) {
+        f.state = FeatureState::Warning;
+        f.message = missed == 1 ? tr("A copy misses the body and cuts nothing.")
+                                : tr("%1 copies miss the body and cut nothing.").arg(missed);
+    }
+}
+
 // Bodies for display from the final state, keeping what the user set on them.
 void publishBodies(PartModel& m, const BuildState& state) {
     std::vector<Body> out;
@@ -690,6 +795,115 @@ void publishBodies(PartModel& m, const BuildState& state) {
 } // namespace
 
 std::string namingKey(const QUuid& id) { return id.toString(QUuid::WithoutBraces).left(8).toStdString(); }
+
+std::optional<gp_Ax1> resolveAxis(const AxisRef& ref, const BuildState& state, QString* why) {
+    const auto fail = [why](const QString& text) {
+        if (why) {
+            *why = text;
+        }
+        return std::nullopt;
+    };
+    if (ref.edge) {
+        const kernel::ResolvedEdge r = kernel::resolveEdge(shapesOf(state), *ref.edge);
+        if (r.status == kernel::RefStatus::Missing) {
+            return fail(tr("The edge giving the direction is gone. Edit the feature and pick it again."));
+        }
+        BRepAdaptor_Curve curve(r.edge);
+        if (curve.GetType() == GeomAbs_Line) {
+            return gp_Ax1(curve.Value(curve.FirstParameter()), curve.Line().Direction());
+        }
+        if (curve.GetType() == GeomAbs_Circle) {
+            return curve.Circle().Axis();
+        }
+        return fail(tr("The edge giving the direction is neither straight nor round."));
+    }
+    if (ref.face) {
+        const kernel::Resolved r = kernel::resolve(shapesOf(state), *ref.face);
+        if (r.status == kernel::RefStatus::Missing) {
+            return fail(tr("The face giving the direction is gone. Edit the feature and pick it again."));
+        }
+        BRepAdaptor_Surface surface(r.face);
+        switch (surface.GetType()) {
+        case GeomAbs_Plane: {
+            const std::optional<gp_Pln> plane = kernel::planeOfFace(r.face);
+            return plane ? std::optional<gp_Ax1>(plane->Axis()) : std::nullopt;
+        }
+        case GeomAbs_Cylinder: return surface.Cylinder().Axis();
+        case GeomAbs_Cone: return surface.Cone().Axis();
+        default: return fail(tr("The face giving the direction is neither flat, cylindrical nor conical."));
+        }
+    }
+    switch (ref.standard) {
+    case 1: return gp_Ax1(gp_Pnt(0, 0, 0), gp_Dir(0, 1, 0));
+    case 2: return gp_Ax1(gp_Pnt(0, 0, 0), gp_Dir(0, 0, 1));
+    default: return gp_Ax1(gp_Pnt(0, 0, 0), gp_Dir(1, 0, 0));
+    }
+}
+
+std::optional<std::vector<std::pair<int, gp_Trsf>>> patternMoves(const PatternParams& p, const BuildState& state,
+                                                                 QString* why) {
+    const auto fail = [why](const QString& text) {
+        if (why) {
+            *why = text;
+        }
+        return std::nullopt;
+    };
+    const std::optional<gp_Ax1> axis = resolveAxis(p.direction, state, why);
+    if (!axis) {
+        return std::nullopt;
+    }
+    const auto skip = [&p](int n) { return std::find(p.skip.begin(), p.skip.end(), n) != p.skip.end(); };
+    std::vector<std::pair<int, gp_Trsf>> moves;
+    if (p.type == PatternType::Circular) {
+        if (p.count < 2 || p.count > 1000) {
+            return fail(tr("A circular pattern needs 2 to 1000 instances."));
+        }
+        const double total = std::abs(p.angle);
+        if (total < 1e-6) {
+            return fail(tr("The angle must be more than zero."));
+        }
+        // All the way round: instances spread evenly with no double at 360; otherwise the last
+        // one sits at the full angle.
+        const double step = (total >= 360.0 - 1e-9 ? 360.0 / p.count : total / (p.count - 1)) * std::numbers::pi / 180.0;
+        const gp_Ax1 about = p.reverse ? axis->Reversed() : *axis;
+        for (int k = 1; k < p.count; ++k) {
+            if (!skip(k)) {
+                gp_Trsf t;
+                t.SetRotation(about, step * k);
+                moves.emplace_back(k, t);
+            }
+        }
+        return moves;
+    }
+    const int rows = p.useDirection2 ? p.count2 : 1;
+    if (p.count < 1 || rows < 1 || static_cast<long long>(p.count) * rows > 1000) {
+        return fail(tr("A linear pattern needs 1 to 1000 instances in all."));
+    }
+    if (p.count * rows < 2) {
+        return fail(tr("The pattern has only the original: add instances."));
+    }
+    const gp_Vec d1 = gp_Vec(axis->Direction()) * (p.reverse ? -p.spacing : p.spacing);
+    gp_Vec d2;
+    if (p.useDirection2) {
+        const std::optional<gp_Ax1> second = resolveAxis(p.direction2, state, why);
+        if (!second) {
+            return std::nullopt;
+        }
+        d2 = gp_Vec(second->Direction()) * (p.reverse2 ? -p.spacing2 : p.spacing2);
+    }
+    for (int j = 0; j < rows; ++j) {
+        for (int i = 0; i < p.count; ++i) {
+            const int n = i + j * p.count;
+            if (n == 0 || skip(n)) {
+                continue;
+            }
+            gp_Trsf t;
+            t.SetTranslation(d1 * i + d2 * j);
+            moves.emplace_back(n, t);
+        }
+    }
+    return moves;
+}
 
 gp_Ax3 standardPlane(int which) {
     switch (which) {
@@ -791,6 +1005,7 @@ void rebuild(PartModel& m, const PartModel* previous) {
         case FeatureType::Draft: buildDraft(f, next); break;
         case FeatureType::Plane: buildPlane(f, next); break;
         case FeatureType::Mirror: buildMirror(f, next); break;
+        case FeatureType::Pattern: buildPattern(m, f, static_cast<int>(i), next); break;
         }
         if (f.state == FeatureState::Error) {
             f.after = state; // a failed feature changes nothing

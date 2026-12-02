@@ -14,7 +14,9 @@
 #include <gp_Ax2.hxx>
 #include <gp_Dir.hxx>
 #include <gp_Pln.hxx>
+#include <gp_Trsf.hxx>
 
+#include <functional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -82,6 +84,10 @@ NamedShape shell(const NamedShape& body, const std::vector<TopoDS_Face>& openFac
 // faces keep their names.
 NamedShape draft(const NamedShape& body, const std::vector<TopoDS_Face>& faces, const gp_Pln& neutral,
                  const gp_Dir& pull, double angleDegrees, const std::string& feature, std::string* error = nullptr);
+
+// `shape` moved (or mirrored) by `trsf`, each face named by `rename` from its old name.
+NamedShape transformed(const NamedShape& shape, const gp_Trsf& trsf,
+                       const std::function<std::string(const std::string&)>& rename, std::string* error = nullptr);
 
 // A mirror image of `body` about `plane` (through its location, square to its main direction).
 // Each face is named "<feature>/Mirror(<name>)" after the face it is the image of.

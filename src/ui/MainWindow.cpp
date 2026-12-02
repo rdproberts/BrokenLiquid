@@ -23,6 +23,7 @@
 #include "ui/Icons.h"
 #include "ui/MeasureCommand.h"
 #include "ui/MirrorCommand.h"
+#include "ui/PatternCommand.h"
 #include "ui/OptionsDialog.h"
 #include "ui/PlaneCommand.h"
 #include "ui/PropertyPanel.h"
@@ -111,7 +112,7 @@ const char* const kDocumentCommands[] = {
     "view.style.hlv", "view.style.wireframe", "evaluate.measure", "evaluate.massProps", "evaluate.check",
     "window.next", "sketch.sketch", "file.save", "file.saveAs", "file.export", "features.extrude", "features.extrudeCut", "edit.rebuild",
     "features.revolve", "features.revolveCut", "features.fillet", "features.chamfer", "features.shell", "features.draft", "features.plane",
-    "features.mirror"};
+    "features.mirror", "features.linearPattern", "features.circularPattern"};
 
 // Sketch tools: command id -> tool (enabled while a sketch is open).
 struct SketchToolDef {
@@ -502,8 +503,6 @@ void MainWindow::registerCommands() {
         {"features.sweepCut", tr("Sweep Cut"), "sweep-cut"},
         {"features.loftCut", tr("Loft Cut"), "loft-cut"},
         {"features.hole", tr("Hole Builder"), "hole"},
-        {"features.linearPattern", tr("Linear Pattern"), "linear-pattern"},
-        {"features.circularPattern", tr("Circular Pattern"), "circular-pattern"},
         {"features.axis", tr("Axis"), "axis"},
         {"features.point", tr("Point"), "point"},
         {"features.csys", tr("Coordinate System"), "csys"},
@@ -534,6 +533,11 @@ void MainWindow::registerCommands() {
             tr("Add a reference plane at a distance from another plane or a flat face"), [this] { startPlane(); });
     command("features.mirror", tr("Mirror"), "mirror", QKeySequence(),
             tr("Mirror bodies about a plane or a flat face"), [this] { startMirror(); });
+    command("features.linearPattern", tr("Linear Pattern"), "linear-pattern", QKeySequence(),
+            tr("Copy features or bodies in rows along one or two directions"),
+            [this] { startPattern(doc::PatternType::Linear); });
+    command("features.circularPattern", tr("Circular Pattern"), "circular-pattern", QKeySequence(),
+            tr("Copy features or bodies round an axis"), [this] { startPattern(doc::PatternType::Circular); });
     for (const auto& f : features) {
         planned(f.id, f.label, "Phase 3 (Part modelling)", f.icon);
     }
@@ -1474,6 +1478,12 @@ void MainWindow::startMirror() {
     }
 }
 
+void MainWindow::startPattern(doc::PatternType type) {
+    if (readyForBodyFeature()) {
+        startCommand(std::make_unique<PatternCommand>(*this, type, QUuid(), m_tree->selectedFeature()));
+    }
+}
+
 void MainWindow::startDraft() {
     if (readyForBodyFeature()) {
         startCommand(std::make_unique<DraftCommand>(*this));
@@ -1536,6 +1546,8 @@ void MainWindow::editFeature(const QUuid& id) {
         startCommand(std::make_unique<PlaneCommand>(*this, id));
     } else if (f->type == doc::FeatureType::Mirror) {
         startCommand(std::make_unique<MirrorCommand>(*this, id));
+    } else if (f->type == doc::FeatureType::Pattern) {
+        startCommand(std::make_unique<PatternCommand>(*this, f->pattern.type, id));
     } else if (f->type == doc::FeatureType::Sketch) {
         editSketch(id);
     }
@@ -2442,6 +2454,12 @@ void MainWindow::runDemo(const QString& demo) {
             if (demo.startsWith(QLatin1String("part-mirror"))) {
                 runMirrorDemo(demo == QLatin1String("part-mirror-panel"));
             }
+            if (demo.startsWith(QLatin1String("part-linear-pattern"))) {
+                runPatternDemo(false, demo == QLatin1String("part-linear-pattern-panel"));
+            }
+            if (demo.startsWith(QLatin1String("part-circular-pattern"))) {
+                runPatternDemo(true, demo == QLatin1String("part-circular-pattern-panel"));
+            }
             if (demo == QLatin1String("part-fillet-edit")) {
                 // Edit Fillet1 again: the model goes back to before it, its edges picked.
                 for (const doc::Feature& f : activeDocument()->model().features) {
@@ -2696,6 +2714,84 @@ void MainWindow::runMirrorDemo(bool stopInPanel) {
     GProp_GProps props;
     BRepGProp::VolumeProperties(d->model().bodies.front().shape, props);
     spdlog::info("demo part-mirror: {} bodies, volume {:.2f}", d->model().bodies.size(), props.Mass());
+    if (m_activeView) {
+        m_activeView->viewer()->setStandardView(render::StandardView::Isometric);
+    }
+}
+
+void MainWindow::runPatternDemo(bool circular, bool stopInPanel) {
+    // On the bracket of the part demo. Linear: the hole cut through the upright, twice more down
+    // it 10 mm apart. Circular: the whole bracket four times round the upright's inner edge
+    // (vertical, at x = 10, z = 0), merged into one cross-shaped body.
+    doc::Document* d = activeDocument();
+    if (!d || d->model().bodies.empty()) {
+        return;
+    }
+    const doc::PartModel& m = d->model();
+    const doc::Feature* cut = nullptr;
+    for (const doc::Feature& f : m.features) {
+        if (f.type == doc::FeatureType::Extrude && f.extrude.cut) {
+            cut = &f;
+        }
+    }
+    const QUuid cutId = cut ? cut->id : QUuid();
+    startPattern(circular ? doc::PatternType::Circular : doc::PatternType::Linear);
+    auto* command = dynamic_cast<PatternCommand*>(m_command.get());
+    if (!command) {
+        return;
+    }
+    const char* what = circular ? "part-circular-pattern" : "part-linear-pattern";
+    if (circular) {
+        const doc::Body& body = m.bodies.front();
+        // The vertical edge where the upright's inner face meets the end face nearest the viewer.
+        const std::vector<TopoDS_Edge> edges = edgesWhere(body.shape, [](const BRepAdaptor_Curve& c) {
+            if (c.GetType() != GeomAbs_Line || std::abs(c.Line().Direction().Y()) < 0.999) {
+                return false;
+            }
+            const gp_Pnt p = middleOf(c);
+            return std::abs(p.X() - 10.0) < 1e-6 && std::abs(p.Z()) < 1e-6;
+        });
+        if (edges.empty()) {
+            spdlog::error("demo {}: no axis edge", what);
+            return;
+        }
+        command->setBodies({});
+        doc::AxisRef axis;
+        axis.edge = kernel::edgeReferenceTo(body.named, edges.front());
+        command->setDirection(axis);
+        command->setCount(4);
+    } else {
+        if (cutId.isNull()) {
+            spdlog::error("demo {}: no cut to copy", what);
+            return;
+        }
+        command->setFeatures({cutId});
+        doc::AxisRef axis;
+        axis.standard = 1; // Y, downwards
+        command->setDirection(axis);
+        command->setReverse(true);
+        command->setSpacing(10.0);
+        command->setCount(3);
+    }
+    spdlog::info("demo {}: {} copies previewed", what, command->instanceCount());
+    if (stopInPanel) {
+        return;
+    }
+    finishCommand(true);
+    if (m_command) {
+        spdlog::error("demo {}: pattern refused", what);
+        finishCommand(false, true);
+        return;
+    }
+    for (const doc::Feature& f : d->model().features) {
+        if (f.type == doc::FeatureType::Pattern) {
+            spdlog::info("demo {}: {} state {} {}", what, f.name.toStdString(), static_cast<int>(f.state),
+                         f.message.toStdString());
+        }
+    }
+    GProp_GProps props;
+    BRepGProp::VolumeProperties(d->model().bodies.front().shape, props);
+    spdlog::info("demo {}: {} bodies, volume {:.2f}", what, d->model().bodies.size(), props.Mass());
     if (m_activeView) {
         m_activeView->viewer()->setStandardView(render::StandardView::Isometric);
     }

@@ -211,7 +211,7 @@ void MirrorCommand::preview() {
     QString why;
     const std::optional<gp_Ax3> axes = doc::resolvePlane(m_params.plane, *m_before, &why);
     if (!axes) {
-        m_host.showStatus(why, 6000);
+        showPreviewMessage(why);
         return;
     }
     Bnd_Box box;
@@ -230,12 +230,9 @@ void MirrorCommand::preview() {
     if (!f) {
         return;
     }
+    showPreviewMessage(f->message);
     if (f->state == doc::FeatureState::Error) {
-        m_host.showStatus(f->message, 6000);
         return;
-    }
-    if (!f->message.isEmpty()) {
-        m_host.showStatus(f->message, 6000);
     }
     // The mirror images on their own, in yellow (merged, their faces blend into the bodies').
     const gp_Ax2 plane(axes->Location(), axes->Direction());

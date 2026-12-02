@@ -122,6 +122,7 @@ private:
     void startDraft();
     void startPlane();
     void startMirror();
+    void startPattern(doc::PatternType type);
     // Whether a feature that works on bodies (fillet, shell, ...) can start: a part with a body is
     // open. Leaves an open sketch first; says why not in the status bar.
     bool readyForBodyFeature();
@@ -151,6 +152,7 @@ private:
     void runDraftDemo(bool stopInPanel);      // after the part demo: draft the outer faces
     void runPlaneDemo(bool stopInPanel);      // after the part demo: a plane, a sketch on it, a boss
     void runMirrorDemo(bool stopInPanel);     // after the part demo: mirror the bracket about a face
+    void runPatternDemo(bool circular, bool stopInPanel); // after the part demo: pattern the hole / the bracket
     void runRevolveDemo(bool stopInPanel);    // a stepped shaft revolved from a half profile
     void updateSketchActions();
 

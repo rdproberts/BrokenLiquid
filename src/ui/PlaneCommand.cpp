@@ -219,8 +219,8 @@ void PlaneCommand::preview() {
     view->viewer()->clearTemporary();
     QString why;
     const std::optional<gp_Ax3> base = doc::resolvePlane(m_params.base, *m_before, &why);
+    showPreviewMessage(why);
     if (!base) {
-        m_host.showStatus(why, 6000);
         return;
     }
     gp_Ax3 axes = *base;

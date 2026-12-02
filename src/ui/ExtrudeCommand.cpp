@@ -169,8 +169,8 @@ void ExtrudeCommand::preview() {
                                          : m.featureIndex(m_editing);
     QString error;
     const kernel::NamedShape tool = doc::extrudeTool(*sketch, m_params, *stateFor(m, index), "preview", &error);
+    showPreviewMessage(error);
     if (tool.isNull()) {
-        m_host.showStatus(error, 6000);
         return;
     }
     m_preview = new AIS_Shape(tool.shape);

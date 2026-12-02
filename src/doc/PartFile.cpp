@@ -108,6 +108,47 @@ PlaneRef planeRefFrom(const json& j) {
     return r;
 }
 
+json edgeRefJson(const kernel::EdgeRef& r);
+kernel::EdgeRef edgeRefFrom(const json& j);
+
+json axisRefJson(const AxisRef& r) {
+    if (r.edge) {
+        return {{"edge", edgeRefJson(*r.edge)}};
+    }
+    if (r.face) {
+        return {{"face", faceRefJson(*r.face)}};
+    }
+    return {{"standard", r.standard}};
+}
+AxisRef axisRefFrom(const json& j) {
+    AxisRef r;
+    if (j.contains("edge")) {
+        r.edge = edgeRefFrom(j.at("edge"));
+    }
+    if (j.contains("face")) {
+        r.face = faceRefFrom(j.at("face"));
+    }
+    r.standard = std::clamp(j.value("standard", 0), 0, 2);
+    return r;
+}
+
+json idsJson(const std::vector<QUuid>& ids) {
+    json out = json::array();
+    for (const QUuid& id : ids) {
+        out.push_back(idOf(id));
+    }
+    return out;
+}
+std::vector<QUuid> idsFrom(const json& j, const char* key) {
+    std::vector<QUuid> out;
+    if (j.contains(key)) {
+        for (const json& id : j.at(key)) {
+            out.push_back(QUuid::fromString(QString::fromStdString(id.get<std::string>())));
+        }
+    }
+    return out;
+}
+
 json edgeRefJson(const kernel::EdgeRef& r) {
     const kernel::EdgeSignature& s = r.signature;
     return {{"faces", json::array({r.face1, r.face2})},
@@ -180,7 +221,8 @@ bool savePart(const PartModel& m, const QString& path, QString* error) {
                          {"revolve", m.revolveCount}, {"revolveCut", m.revolveCutCount},
                          {"fillet", m.filletCount},   {"chamfer", m.chamferCount},
                          {"shell", m.shellCount},     {"draft", m.draftCount},
-                         {"plane", m.planeCount},     {"mirror", m.mirrorCount}};
+                         {"plane", m.planeCount},     {"mirror", m.mirrorCount},
+                         {"linearPattern", m.linearPatternCount}, {"circularPattern", m.circularPatternCount}};
     model["rollback"] = m.rollback;
 
     std::vector<std::pair<QString, QByteArray>> shapes;
@@ -266,6 +308,26 @@ bool savePart(const PartModel& m, const QString& path, QString* error) {
                 faces.push_back(faceRefJson(r));
             }
             j["faces"] = faces;
+            break;
+        }
+        case FeatureType::Pattern: {
+            const PatternParams& p = f.pattern;
+            j["type"] = "pattern";
+            j["kind"] = p.type == PatternType::Circular ? "circular" : "linear";
+            j["features"] = idsJson(p.features);
+            j["bodies"] = idsJson(p.bodies);
+            j["direction"] = axisRefJson(p.direction);
+            j["reverse"] = p.reverse;
+            j["spacing"] = p.spacing;
+            j["angle"] = p.angle;
+            j["count"] = p.count;
+            j["useDirection2"] = p.useDirection2;
+            j["direction2"] = axisRefJson(p.direction2);
+            j["reverse2"] = p.reverse2;
+            j["spacing2"] = p.spacing2;
+            j["count2"] = p.count2;
+            j["merge"] = p.merge;
+            j["skip"] = p.skip;
             break;
         }
         case FeatureType::Mirror: {
@@ -409,6 +471,8 @@ LoadedPart loadPart(const QString& path) {
         m.draftCount = c.value("draft", 0);
         m.planeCount = c.value("plane", 0);
         m.mirrorCount = c.value("mirror", 0);
+        m.linearPatternCount = c.value("linearPattern", 0);
+        m.circularPatternCount = c.value("circularPattern", 0);
         m.rollback = model.value("rollback", -1);
 
         for (const json& j : model.at("features")) {
@@ -472,6 +536,28 @@ LoadedPart loadPart(const QString& path) {
                         p.faces.push_back(faceRefFrom(r));
                     }
                 }
+            } else if (type == "pattern") {
+                f.type = FeatureType::Pattern;
+                PatternParams& p = f.pattern;
+                p.type = j.value("kind", std::string("linear")) == "circular" ? PatternType::Circular : PatternType::Linear;
+                p.features = idsFrom(j, "features");
+                p.bodies = idsFrom(j, "bodies");
+                if (j.contains("direction")) {
+                    p.direction = axisRefFrom(j.at("direction"));
+                }
+                p.reverse = j.value("reverse", false);
+                p.spacing = j.value("spacing", 10.0);
+                p.angle = j.value("angle", 360.0);
+                p.count = j.value("count", 3);
+                p.useDirection2 = j.value("useDirection2", false);
+                if (j.contains("direction2")) {
+                    p.direction2 = axisRefFrom(j.at("direction2"));
+                }
+                p.reverse2 = j.value("reverse2", false);
+                p.spacing2 = j.value("spacing2", 10.0);
+                p.count2 = j.value("count2", 2);
+                p.merge = j.value("merge", true);
+                p.skip = j.value("skip", std::vector<int>{});
             } else if (type == "mirror") {
                 f.type = FeatureType::Mirror;
                 f.mirror.plane = planeRefFrom(j.at("plane"));
