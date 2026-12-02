@@ -118,6 +118,11 @@ private:
     void startExtrude(bool cut);
     void startRevolve(bool cut);
     void startEdgeFeature(doc::FeatureType type); // Fillet or Chamfer
+    void startShell();
+    void startDraft();
+    // Whether a feature that works on bodies (fillet, shell, ...) can start: a part with a body is
+    // open. Leaves an open sketch first; says why not in the status bar.
+    bool readyForBodyFeature();
     // The sketch a new extrude/revolve should use: the open sketch (which is closed), the one
     // selected in the Feature Tree, or the newest unused one. Null (with a status message) if none.
     QUuid sketchForFeature();
@@ -140,6 +145,8 @@ private:
     void stopAutosave();
     void runPartDemo(bool stopAtCut = false); // stopAtCut: leave the Extrude Cut panel and preview open
     void runFilletDemo(bool stopInPanel);     // after the part demo: fillet and chamfer edges
+    void runShellDemo(bool stopInPanel);      // after the part demo: hollow the bracket out
+    void runDraftDemo(bool stopInPanel);      // after the part demo: draft the outer faces
     void runRevolveDemo(bool stopInPanel);    // a stepped shaft revolved from a half profile
     void updateSketchActions();
 

@@ -29,6 +29,8 @@ QString iconFor(const doc::Feature& f) {
     case doc::FeatureType::Revolve: return f.revolve.cut ? QStringLiteral("revolve-cut") : QStringLiteral("revolve");
     case doc::FeatureType::Fillet: return QStringLiteral("fillet");
     case doc::FeatureType::Chamfer: return QStringLiteral("chamfer");
+    case doc::FeatureType::Shell: return QStringLiteral("shell");
+    case doc::FeatureType::Draft: return QStringLiteral("draft");
     }
     return QStringLiteral("tree-folder");
 }

@@ -14,7 +14,9 @@ add_executable(bl_tests
     test_features.cpp
     test_naming.cpp
     test_export.cpp
-    test_autosave.cpp)
+    test_autosave.cpp
+    test_shell.cpp
+    test_draft.cpp)
 target_link_libraries(bl_tests PRIVATE bl::kernel bl::doc bl::sketch GTest::gtest GTest::gtest_main)
 set_target_properties(bl_tests PROPERTIES AUTOMOC OFF)
 

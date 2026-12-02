@@ -80,6 +80,8 @@ add_library(bl_ui STATIC
     ui/ExtrudeCommand.cpp    ui/ExtrudeCommand.h
     ui/RevolveCommand.cpp    ui/RevolveCommand.h
     ui/EdgeFeatureCommand.cpp ui/EdgeFeatureCommand.h
+    ui/ShellCommand.cpp      ui/ShellCommand.h
+    ui/DraftCommand.cpp      ui/DraftCommand.h
     ui/HomePage.cpp          ui/HomePage.h
     ui/OptionsDialog.cpp     ui/OptionsDialog.h
     ui/MainWindow.cpp        ui/MainWindow.h)

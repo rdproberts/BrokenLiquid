@@ -1,0 +1,213 @@
+// Shell: the kernel operation, the feature in a part's history (references to the removed faces
+// survive upstream edits), and saving it in a .blpart file.
+
+#include "doc/PartFile.h"
+#include "doc/Rebuild.h"
+#include "kernel/Features.h"
+#include "kernel/Naming.h"
+#include "kernel/ShapeInfo.h"
+#include "sketch/Geometry.h"
+
+#include <BRepPrimAPI_MakeBox.hxx>
+#include <TopExp_Explorer.hxx>
+#include <TopoDS.hxx>
+
+#include <QDir>
+#include <QTemporaryDir>
+
+#include <gtest/gtest.h>
+
+#include <algorithm>
+#include <cmath>
+
+using namespace bl;
+using sketch::P2;
+
+namespace {
+
+const gp_Ax3 kFront(gp_Pnt(0, 0, 0), gp_Dir(0, 0, 1), gp_Dir(1, 0, 0));
+
+// The face of `shape` with the highest centroid Z.
+TopoDS_Face topFace(const kernel::NamedShape& shape) {
+    TopoDS_Face best;
+    double z = -1e100;
+    for (const auto& [face, name] : shape.faces) {
+        const double c = kernel::signatureOf(face).centroid.Z();
+        if (c > z) {
+            z = c;
+            best = face;
+        }
+    }
+    return best;
+}
+
+int faceCount(const TopoDS_Shape& shape) {
+    int n = 0;
+    for (TopExp_Explorer ex(shape, TopAbs_FACE); ex.More(); ex.Next()) {
+        ++n;
+    }
+    return n;
+}
+
+int namedWith(const kernel::NamedShape& shape, const std::string& prefix) {
+    int n = 0;
+    for (const auto& [face, name] : shape.faces) {
+        n += name.rfind(prefix, 0) == 0 ? 1 : 0;
+    }
+    return n;
+}
+
+// A 40 x 30 x `depth` block extruded from a rectangle on the Front plane, then shelled 2 mm with
+// its end cap open.
+struct Part {
+    doc::PartModel m;
+    QUuid sketch, boss, shell;
+};
+Part makeShelledBlock(double depth = 10.0) {
+    Part p;
+    doc::SketchFeature s;
+    s.name = s.planeName = QStringLiteral("Sketch1");
+    s.plane = kFront;
+    sketch::addRectangle(s.sketch, P2{0, 0}, P2{40, 30});
+    p.sketch = s.id;
+    doc::Feature entry;
+    entry.id = s.id;
+    entry.type = doc::FeatureType::Sketch;
+    p.m.features.push_back(entry);
+    p.m.sketches.push_back(std::move(s));
+
+    doc::Feature boss;
+    boss.type = doc::FeatureType::Extrude;
+    boss.name = QStringLiteral("Extrude1");
+    boss.body = QUuid::createUuid();
+    boss.extrude.sketch = p.sketch;
+    boss.extrude.depth = depth;
+    p.boss = boss.id;
+    p.m.features.push_back(boss);
+    doc::rebuild(p.m);
+
+    const kernel::NamedShape& body = p.m.bodies.front().named;
+    doc::Feature shell;
+    shell.type = doc::FeatureType::Shell;
+    shell.name = QStringLiteral("Shell1");
+    shell.shell.faces = {kernel::referenceTo(body, topFace(body))};
+    shell.shell.thickness = 2.0;
+    p.shell = shell.id;
+    p.m.features.push_back(shell);
+    doc::rebuild(p.m);
+    return p;
+}
+
+double volumeOf(const doc::PartModel& m) { return kernel::computeStats(m.bodies.front().shape).volume; }
+
+} // namespace
+
+TEST(Shell, HollowsABoxInwards) {
+    const kernel::NamedShape box = kernel::namedImport(BRepPrimAPI_MakeBox(40.0, 20.0, 10.0).Shape(), "Box");
+    std::string error;
+    const kernel::NamedShape r = kernel::shell(box, {topFace(box)}, 2.0, false, "S", &error);
+    ASSERT_FALSE(r.isNull()) << error;
+    const auto stats = kernel::computeStats(r.shape);
+    EXPECT_TRUE(stats.valid);
+    EXPECT_NEAR(stats.volume, 40.0 * 20.0 * 10.0 - 36.0 * 16.0 * 8.0, 1e-6);
+    EXPECT_EQ(faceCount(r.shape), 11); // 5 outside, 5 walls inside, the rim
+    EXPECT_EQ(namedWith(r, "S/Wall("), 5);
+    EXPECT_EQ(namedWith(r, "S/Face"), 0); // every face has a name from the operation's history
+    EXPECT_EQ(namedWith(r, "Box/"), 6);   // the open face's name stays on the rim
+}
+
+TEST(Shell, OutwardKeepsTheInside) {
+    const kernel::NamedShape box = kernel::namedImport(BRepPrimAPI_MakeBox(40.0, 20.0, 10.0).Shape(), "Box");
+    std::string error;
+    const kernel::NamedShape r = kernel::shell(box, {topFace(box)}, 2.0, true, "S", &error);
+    ASSERT_FALSE(r.isNull()) << error;
+    EXPECT_NEAR(kernel::computeStats(r.shape).volume, 44.0 * 24.0 * 12.0 - 40.0 * 20.0 * 10.0, 1e-6);
+}
+
+TEST(Shell, RefusesBadInput) {
+    const kernel::NamedShape box = kernel::namedImport(BRepPrimAPI_MakeBox(40.0, 20.0, 10.0).Shape(), "Box");
+    std::string error;
+    EXPECT_TRUE(kernel::shell(box, {}, 2.0, false, "S", &error).isNull());
+    EXPECT_FALSE(error.empty());
+    error.clear();
+    EXPECT_TRUE(kernel::shell(box, {topFace(box)}, 0.0, false, "S", &error).isNull());
+    EXPECT_FALSE(error.empty());
+    error.clear();
+    EXPECT_TRUE(kernel::shell(box, {topFace(box)}, 12.0, false, "S", &error).isNull()); // walls meet
+    EXPECT_FALSE(error.empty());
+}
+
+TEST(Shell, CopesWithTangentFaces) {
+    // A box with its vertical edges rounded: the walls meet the round faces tangentially, which
+    // needs the fallback joins.
+    const kernel::NamedShape box = kernel::namedImport(BRepPrimAPI_MakeBox(40.0, 20.0, 10.0).Shape(), "Box");
+    std::vector<TopoDS_Edge> vertical;
+    for (TopExp_Explorer ex(box.shape, TopAbs_EDGE); ex.More(); ex.Next()) {
+        const kernel::EdgeSignature sig = kernel::edgeSignatureOf(TopoDS::Edge(ex.Current()));
+        if (sig.straight && std::abs(sig.direction.Z()) > 0.999 &&
+            std::none_of(vertical.begin(), vertical.end(), [&](const TopoDS_Edge& e) { return e.IsSame(ex.Current()); })) {
+            vertical.push_back(TopoDS::Edge(ex.Current()));
+        }
+    }
+    ASSERT_EQ(vertical.size(), 4u);
+    std::string error;
+    const kernel::NamedShape rounded = kernel::fillet(box, vertical, 5.0, "R", &error);
+    ASSERT_FALSE(rounded.isNull()) << error;
+    const kernel::NamedShape r = kernel::shell(rounded, {topFace(rounded)}, 1.5, false, "S", &error);
+    ASSERT_FALSE(r.isNull()) << error;
+    const auto before = kernel::computeStats(rounded.shape);
+    const auto after = kernel::computeStats(r.shape);
+    EXPECT_TRUE(after.valid);
+    EXPECT_LT(after.volume, before.volume * 0.6);
+    EXPECT_GT(namedWith(r, "S/Wall("), 0);
+}
+
+TEST(Shell, FeatureFollowsUpstreamEdits) {
+    Part p = makeShelledBlock();
+    ASSERT_EQ(p.m.feature(p.shell)->state, doc::FeatureState::Ok) << p.m.feature(p.shell)->message.toStdString();
+    EXPECT_NEAR(volumeOf(p.m), 40.0 * 30.0 * 10.0 - 36.0 * 26.0 * 8.0, 1e-6);
+
+    // A deeper block: the open face is still the end cap, found by name.
+    p.m.feature(p.boss)->extrude.depth = 25.0;
+    doc::rebuild(p.m);
+    const doc::Feature* shell = p.m.feature(p.shell);
+    EXPECT_EQ(shell->state, doc::FeatureState::Ok) << shell->message.toStdString();
+    EXPECT_NEAR(volumeOf(p.m), 40.0 * 30.0 * 25.0 - 36.0 * 26.0 * 23.0, 1e-6);
+    EXPECT_TRUE(kernel::computeStats(p.m.bodies.front().shape).valid);
+
+    // Too thick for the block: an error on the feature, the block itself untouched.
+    p.m.feature(p.shell)->shell.thickness = 20.0;
+    doc::rebuild(p.m);
+    EXPECT_EQ(p.m.feature(p.shell)->state, doc::FeatureState::Error);
+    EXPECT_NEAR(volumeOf(p.m), 40.0 * 30.0 * 25.0, 1e-6);
+
+    // No faces: the user is asked to pick some.
+    p.m.feature(p.shell)->shell = {};
+    doc::rebuild(p.m);
+    EXPECT_EQ(p.m.feature(p.shell)->state, doc::FeatureState::Error);
+}
+
+TEST(Shell, SavesAndLoads) {
+    Part p = makeShelledBlock();
+    p.m.feature(p.shell)->shell.outward = true;
+    p.m.feature(p.shell)->shell.thickness = 1.5;
+    p.m.shellCount = 1;
+    doc::rebuild(p.m);
+    const double volume = volumeOf(p.m);
+    EXPECT_NEAR(volume, 43.0 * 33.0 * 11.5 - 40.0 * 30.0 * 10.0, 1e-6);
+
+    QTemporaryDir dir;
+    const QString path = QDir(dir.path()).filePath(QStringLiteral("shell.blpart"));
+    QString error;
+    ASSERT_TRUE(doc::savePart(p.m, path, &error)) << error.toStdString();
+    doc::LoadedPart loaded = doc::loadPart(path);
+    ASSERT_TRUE(loaded.ok) << loaded.error.toStdString();
+    doc::rebuild(loaded.model);
+    const doc::Feature* shell = loaded.model.feature(p.shell);
+    ASSERT_NE(shell, nullptr);
+    EXPECT_EQ(shell->type, doc::FeatureType::Shell);
+    EXPECT_TRUE(shell->shell == p.m.feature(p.shell)->shell);
+    EXPECT_EQ(shell->state, doc::FeatureState::Ok);
+    EXPECT_EQ(loaded.model.shellCount, 1);
+    EXPECT_NEAR(volumeOf(loaded.model), volume, 1e-6);
+}

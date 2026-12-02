@@ -452,6 +452,121 @@ void buildEdgeFeature(Feature& f, BuildState& state) {
     }
 }
 
+// Picked faces found again, grouped by the body (index into the shapes) they are on.
+struct FoundFaces {
+    std::map<int, std::vector<TopoDS_Face>> byBody;
+    int missing = 0; // references that found nothing
+    int guessed = 0; // references found by shape, not by name
+};
+
+FoundFaces findFaces(const std::vector<const kernel::NamedShape*>& shapes, const std::vector<kernel::FaceRef>& refs) {
+    FoundFaces found;
+    for (const kernel::FaceRef& ref : refs) {
+        const kernel::Resolved r = kernel::resolve(shapes, ref);
+        if (r.status == kernel::RefStatus::Missing) {
+            ++found.missing;
+            continue;
+        }
+        found.guessed += r.status == kernel::RefStatus::Exact ? 0 : 1;
+        for (size_t i = 0; i < shapes.size(); ++i) {
+            if (std::any_of(shapes[i]->faces.begin(), shapes[i]->faces.end(),
+                            [&](const auto& named) { return named.first.IsSame(r.face); })) {
+                std::vector<TopoDS_Face>& list = found.byBody[static_cast<int>(i)];
+                if (std::none_of(list.begin(), list.end(), [&](const TopoDS_Face& x) { return x.IsSame(r.face); })) {
+                    list.push_back(r.face);
+                }
+                break;
+            }
+        }
+    }
+    return found;
+}
+
+// A warning on a feature whose picked faces were not all found by name.
+void warnAboutFaces(Feature& f, const FoundFaces& found) {
+    if (found.missing > 0) {
+        f.state = FeatureState::Warning;
+        f.message = tr("%n of the picked faces are gone; the others were used. Edit the feature to pick again.", nullptr,
+                       found.missing);
+    } else if (found.guessed > 0) {
+        f.state = FeatureState::Warning;
+        f.message = tr("%n face(s) changed upstream and were found by their shape. Check the result.", nullptr,
+                       found.guessed);
+    }
+}
+
+// Shell: find the faces to remove again, then hollow out each body that has some.
+void buildShell(Feature& f, BuildState& state) {
+    const ShellParams& p = f.shell;
+    if (p.faces.empty()) {
+        setError(f, tr("Pick the faces to remove."));
+        return;
+    }
+    const FoundFaces found = findFaces(shapesOf(state), p.faces);
+    if (found.byBody.empty()) {
+        setError(f, tr("The picked faces are gone. Edit the feature and pick them again."));
+        return;
+    }
+    for (const auto& [index, faces] : found.byBody) {
+        BuiltBody& body = state.bodies[static_cast<size_t>(index)];
+        std::string error;
+        kernel::NamedShape result = kernel::shell(body.shape, faces, p.thickness, p.outward, namingKey(f.id), &error);
+        if (result.isNull()) {
+            setError(f, tr("The shell failed: %1.").arg(QString::fromStdString(error)));
+            return;
+        }
+        body.shape = std::move(result);
+    }
+    warnAboutFaces(f, found);
+}
+
+// Draft: find the neutral plane and the faces again, then tilt the faces of each body.
+void buildDraft(Feature& f, BuildState& state) {
+    const DraftParams& p = f.draft;
+    if (p.neutral.isNull()) {
+        setError(f, tr("Pick the neutral plane: a flat face that stays where it is."));
+        return;
+    }
+    if (p.faces.empty()) {
+        setError(f, tr("Pick the faces to draft."));
+        return;
+    }
+    const std::vector<const kernel::NamedShape*> shapes = shapesOf(state);
+    const kernel::Resolved neutral = kernel::resolve(shapes, p.neutral);
+    if (neutral.status == kernel::RefStatus::Missing) {
+        setError(f, tr("The neutral plane is gone. Edit the feature and pick it again."));
+        return;
+    }
+    const std::optional<gp_Pln> plane = kernel::planeOfFace(neutral.face);
+    if (!plane) {
+        setError(f, tr("The neutral plane must be a flat face."));
+        return;
+    }
+    const FoundFaces found = findFaces(shapes, p.faces);
+    if (found.byBody.empty()) {
+        setError(f, tr("The picked faces are gone. Edit the feature and pick them again."));
+        return;
+    }
+    // The faces lean in going away from the neutral face into the material.
+    const gp_Dir pull = plane->Axis().Direction().Reversed();
+    for (const auto& [index, faces] : found.byBody) {
+        BuiltBody& body = state.bodies[static_cast<size_t>(index)];
+        std::string error;
+        kernel::NamedShape result =
+            kernel::draft(body.shape, faces, *plane, pull, p.reverse ? -p.angle : p.angle, namingKey(f.id), &error);
+        if (result.isNull()) {
+            setError(f, tr("The draft failed: %1.").arg(QString::fromStdString(error)));
+            return;
+        }
+        body.shape = std::move(result);
+    }
+    warnAboutFaces(f, found);
+    if (f.state == FeatureState::Ok && neutral.status != kernel::RefStatus::Exact) {
+        f.state = FeatureState::Warning;
+        f.message = tr("The neutral plane changed upstream and was found by its shape. Check the result.");
+    }
+}
+
 // Bodies for display from the final state, keeping what the user set on them.
 void publishBodies(PartModel& m, const BuildState& state) {
     std::vector<Body> out;
@@ -537,6 +652,8 @@ void rebuild(PartModel& m, const PartModel* previous) {
         case FeatureType::Revolve: buildRevolve(m, f, static_cast<int>(i), next); break;
         case FeatureType::Fillet:
         case FeatureType::Chamfer: buildEdgeFeature(f, next); break;
+        case FeatureType::Shell: buildShell(f, next); break;
+        case FeatureType::Draft: buildDraft(f, next); break;
         }
         if (f.state == FeatureState::Error) {
             f.after = state; // a failed feature changes nothing

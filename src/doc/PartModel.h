@@ -50,7 +50,7 @@ struct SketchFeature {
     bool visible = true;
 };
 
-enum class FeatureType { Import, Sketch, Extrude, Revolve, Fillet, Chamfer };
+enum class FeatureType { Import, Sketch, Extrude, Revolve, Fillet, Chamfer, Shell, Draft };
 
 enum class FeatureState {
     Ok,
@@ -111,6 +111,28 @@ struct ChamferParams {
     bool operator==(const ChamferParams&) const = default;
 };
 
+// Shell (PLAN.md 6.7): hollows a body out into walls of one thickness, with the picked faces left
+// open. The faces are persistent references (ADR 0003), found again on every rebuild.
+struct ShellParams {
+    std::vector<kernel::FaceRef> faces; // faces to remove
+    double thickness = 2.0;
+    bool outward = false; // walls grow outwards: the body keeps its inside and gets bigger
+
+    bool operator==(const ShellParams&) const = default;
+};
+
+// Draft (PLAN.md 6.7): tilts faces by an angle about the lines where they cross the neutral plane
+// (a flat face that stays put), so the body narrows going away from it into the material. The
+// faces are persistent references (ADR 0003).
+struct DraftParams {
+    kernel::FaceRef neutral;             // a flat face
+    std::vector<kernel::FaceRef> faces;  // faces to tilt
+    double angle = 3.0;                  // degrees
+    bool reverse = false;                // tilt the other way: the body widens away from the neutral plane
+
+    bool operator==(const DraftParams&) const = default;
+};
+
 // A body imported from a STEP file (a dumb solid other features can build on).
 struct ImportParams {
     TopoDS_Shape shape;
@@ -147,6 +169,8 @@ struct Feature {
     RevolveParams revolve;
     FilletParams fillet;
     ChamferParams chamfer;
+    ShellParams shell;
+    DraftParams draft;
 
     // Results of the last rebuild (not compared when deciding whether anything changed).
     FeatureState state = FeatureState::Ok;
@@ -156,7 +180,7 @@ struct Feature {
     bool sameInput(const Feature& o) const {
         return id == o.id && type == o.type && name == o.name && suppressed == o.suppressed && body == o.body &&
                import == o.import && extrude == o.extrude && revolve == o.revolve && fillet == o.fillet &&
-               chamfer == o.chamfer;
+               chamfer == o.chamfer && shell == o.shell && draft == o.draft;
     }
     // The sketch a sketch-based feature (extrude, revolve) uses; null for others.
     QUuid sketchUsed() const {
@@ -183,6 +207,8 @@ struct PartModel {
     int revolveCutCount = 0; // "RevolveCut1", ...
     int filletCount = 0;     // "Fillet1", ...
     int chamferCount = 0;    // "Chamfer1", ...
+    int shellCount = 0;      // "Shell1", ...
+    int draftCount = 0;      // "Draft1", ...
 
     Body* body(const QUuid& id) {
         for (Body& b : bodies) {

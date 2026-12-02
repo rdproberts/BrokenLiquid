@@ -124,6 +124,15 @@ NamedShape namedImport(const TopoDS_Shape& shape, const std::string& prefix) {
     return named;
 }
 
+void orientAsInShape(NamedShape& named) {
+    const FaceMap inShape = facesOf(named.shape);
+    for (auto& [face, name] : named.faces) {
+        if (const int i = inShape.FindIndex(face); i > 0) {
+            face = TopoDS::Face(inShape(i));
+        }
+    }
+}
+
 void carryNames(BRepBuilderAPI_MakeShape& op, const NamedShape& input, NamedShape& result) {
     const FaceMap inResult = facesOf(result.shape);
     for (const auto& [face, name] : input.faces) {

@@ -12,6 +12,7 @@
 #include <gp_Ax3.hxx>
 #include <gp_Ax1.hxx>
 #include <gp_Dir.hxx>
+#include <gp_Pln.hxx>
 
 #include <string>
 #include <utility>
@@ -66,6 +67,20 @@ struct ChamferEdge {
 // each edge's `face` and distance2 on the other face. New faces: "<feature>/Chamfer(<edge name>)".
 NamedShape chamfer(const NamedShape& body, const std::vector<ChamferEdge>& edges, double distance1,
                    double distance2, const std::string& feature, std::string* error = nullptr);
+
+// Hollows `body` out into walls `thickness` thick, leaving `openFaces` (faces of `body`, at least one)
+// open. The walls grow inwards, or outwards (the body gets bigger) when `outward`. The body's faces
+// keep their names (an open face's name moves to the rim left around the opening), and the offset
+// of each face is "<feature>/Wall(<face name>)".
+NamedShape shell(const NamedShape& body, const std::vector<TopoDS_Face>& openFaces, double thickness, bool outward,
+                 const std::string& feature, std::string* error = nullptr);
+
+// Tilts `faces` (faces of `body`: flat, cylindrical or conical) by `angleDegrees` about the lines
+// where they cross the `neutral` plane, so the body gets narrower on the side of the plane that
+// `pull` points to (wider for a negative angle). Faces tangent to a picked face tilt with it. The
+// faces keep their names.
+NamedShape draft(const NamedShape& body, const std::vector<TopoDS_Face>& faces, const gp_Pln& neutral,
+                 const gp_Dir& pull, double angleDegrees, const std::string& feature, std::string* error = nullptr);
 
 // The faces of `shape` whose names start with `prefix` (e.g. "<feature>/"), as one compound.
 TopoDS_Shape facesNamed(const NamedShape& shape, const std::string& prefix);

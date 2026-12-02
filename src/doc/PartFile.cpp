@@ -158,7 +158,8 @@ bool savePart(const PartModel& m, const QString& path, QString* error) {
     model["counters"] = {{"import", m.importCount},   {"sketch", m.sketchCount},
                          {"extrude", m.extrudeCount}, {"cut", m.cutCount},
                          {"revolve", m.revolveCount}, {"revolveCut", m.revolveCutCount},
-                         {"fillet", m.filletCount},   {"chamfer", m.chamferCount}};
+                         {"fillet", m.filletCount},   {"chamfer", m.chamferCount},
+                         {"shell", m.shellCount},     {"draft", m.draftCount}};
     model["rollback"] = m.rollback;
 
     std::vector<std::pair<QString, QByteArray>> shapes;
@@ -217,6 +218,33 @@ bool savePart(const PartModel& m, const QString& path, QString* error) {
             j["distance2"] = p.distance2;
             j["flip"] = p.flip;
             j["edges"] = edgesJson(p.edges);
+            break;
+        }
+        case FeatureType::Shell: {
+            const ShellParams& p = f.shell;
+            j["type"] = "shell";
+            j["thickness"] = p.thickness;
+            j["outward"] = p.outward;
+            json faces = json::array();
+            for (const kernel::FaceRef& r : p.faces) {
+                faces.push_back(faceRefJson(r));
+            }
+            j["faces"] = faces;
+            break;
+        }
+        case FeatureType::Draft: {
+            const DraftParams& p = f.draft;
+            j["type"] = "draft";
+            j["angle"] = p.angle;
+            j["reverse"] = p.reverse;
+            if (!p.neutral.isNull()) {
+                j["neutral"] = faceRefJson(p.neutral);
+            }
+            json faces = json::array();
+            for (const kernel::FaceRef& r : p.faces) {
+                faces.push_back(faceRefJson(r));
+            }
+            j["faces"] = faces;
             break;
         }
         }
@@ -333,6 +361,8 @@ LoadedPart loadPart(const QString& path) {
         m.revolveCutCount = c.value("revolveCut", 0);
         m.filletCount = c.value("fillet", 0);
         m.chamferCount = c.value("chamfer", 0);
+        m.shellCount = c.value("shell", 0);
+        m.draftCount = c.value("draft", 0);
         m.rollback = model.value("rollback", -1);
 
         for (const json& j : model.at("features")) {
@@ -386,6 +416,29 @@ LoadedPart loadPart(const QString& path) {
                 p.distance2 = j.value("distance2", 1.0);
                 p.flip = j.value("flip", false);
                 p.edges = edgesFrom(j);
+            } else if (type == "shell") {
+                f.type = FeatureType::Shell;
+                ShellParams& p = f.shell;
+                p.thickness = j.value("thickness", 2.0);
+                p.outward = j.value("outward", false);
+                if (j.contains("faces")) {
+                    for (const json& r : j.at("faces")) {
+                        p.faces.push_back(faceRefFrom(r));
+                    }
+                }
+            } else if (type == "draft") {
+                f.type = FeatureType::Draft;
+                DraftParams& p = f.draft;
+                p.angle = j.value("angle", 3.0);
+                p.reverse = j.value("reverse", false);
+                if (j.contains("neutral")) {
+                    p.neutral = faceRefFrom(j.at("neutral"));
+                }
+                if (j.contains("faces")) {
+                    for (const json& r : j.at("faces")) {
+                        p.faces.push_back(faceRefFrom(r));
+                    }
+                }
             } else {
                 throw std::runtime_error("unknown feature type " + type);
             }

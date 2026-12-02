@@ -38,6 +38,11 @@ struct NamedShape {
 // shape's own face order, which never changes because the imported shape never changes.
 NamedShape namedImport(const TopoDS_Shape& shape, const std::string& prefix);
 
+// Replaces each named face by the same face as it sits in the shape (the orientation it has there),
+// for operations whose history hands out faces on their own: a face's outward normal then reads
+// right everywhere (planeOfFace, signatures).
+void orientAsInShape(NamedShape& named);
+
 // Carries the names of `input`'s faces into `result` through an operation's history: deleted faces
 // lose their names, modified faces pass them to what they became. Faces of `result` only.
 void carryNames(BRepBuilderAPI_MakeShape& op, const NamedShape& input, NamedShape& result);

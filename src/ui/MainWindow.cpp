@@ -14,6 +14,7 @@
 #include "ui/CommandRegistry.h"
 #include "ui/ConfirmCorner.h"
 #include "ui/DocumentView.h"
+#include "ui/DraftCommand.h"
 #include "ui/EdgeFeatureCommand.h"
 #include "ui/ExtrudeCommand.h"
 #include "ui/RevolveCommand.h"
@@ -25,6 +26,7 @@
 #include "ui/PropertyPanel.h"
 #include "ui/ResourcePane.h"
 #include "ui/SectionCommand.h"
+#include "ui/ShellCommand.h"
 #include "ui/SketchEditor.h"
 #include "ui/ViewHud.h"
 
@@ -105,7 +107,7 @@ const char* const kDocumentCommands[] = {
     "view.trimetric", "view.normalTo", "view.style.shadedEdges", "view.style.shaded", "view.style.hlr",
     "view.style.hlv", "view.style.wireframe", "evaluate.measure", "evaluate.massProps", "evaluate.check",
     "window.next", "sketch.sketch", "file.save", "file.saveAs", "file.export", "features.extrude", "features.extrudeCut", "edit.rebuild",
-    "features.revolve", "features.revolveCut", "features.fillet", "features.chamfer"};
+    "features.revolve", "features.revolveCut", "features.fillet", "features.chamfer", "features.shell", "features.draft"};
 
 // Sketch tools: command id -> tool (enabled while a sketch is open).
 struct SketchToolDef {
@@ -499,8 +501,6 @@ void MainWindow::registerCommands() {
         {"features.linearPattern", tr("Linear Pattern"), "linear-pattern"},
         {"features.circularPattern", tr("Circular Pattern"), "circular-pattern"},
         {"features.mirror", tr("Mirror"), "mirror"},
-        {"features.shell", tr("Shell"), "shell"},
-        {"features.draft", tr("Draft"), "draft"},
         {"features.plane", tr("Plane"), "plane"},
         {"features.axis", tr("Axis"), "axis"},
         {"features.point", tr("Point"), "point"},
@@ -524,6 +524,10 @@ void MainWindow::registerCommands() {
             [this] { startEdgeFeature(doc::FeatureType::Fillet); });
     command("features.chamfer", tr("Chamfer"), "chamfer", QKeySequence(), tr("Bevel model edges"),
             [this] { startEdgeFeature(doc::FeatureType::Chamfer); });
+    command("features.shell", tr("Shell"), "shell", QKeySequence(),
+            tr("Hollow a body out, leaving the picked faces open"), [this] { startShell(); });
+    command("features.draft", tr("Draft"), "draft", QKeySequence(),
+            tr("Tilt faces by an angle so the part comes out of a mould"), [this] { startDraft(); });
     for (const auto& f : features) {
         planned(f.id, f.label, "Phase 3 (Part modelling)", f.icon);
     }
@@ -1400,20 +1404,38 @@ void MainWindow::startRevolve(bool cut) {
     }
 }
 
-void MainWindow::startEdgeFeature(doc::FeatureType type) {
+bool MainWindow::readyForBodyFeature() {
     doc::Document* d = activeDocument();
     if (!d || !m_activeView) {
         showStatus(tr("Open or create a part first."));
-        return;
+        return false;
     }
     if (sketchEditor()) {
-        finishCommand(true); // leave the sketch; the edges are on the model
+        finishCommand(true); // leave the sketch; the picks are on the model
     }
     if (d->model().bodies.empty()) {
         showStatus(tr("There is no body to work on yet: extrude or revolve a sketch first."), 6000);
-        return;
+        return false;
     }
-    startCommand(std::make_unique<EdgeFeatureCommand>(*this, type));
+    return true;
+}
+
+void MainWindow::startEdgeFeature(doc::FeatureType type) {
+    if (readyForBodyFeature()) {
+        startCommand(std::make_unique<EdgeFeatureCommand>(*this, type));
+    }
+}
+
+void MainWindow::startShell() {
+    if (readyForBodyFeature()) {
+        startCommand(std::make_unique<ShellCommand>(*this));
+    }
+}
+
+void MainWindow::startDraft() {
+    if (readyForBodyFeature()) {
+        startCommand(std::make_unique<DraftCommand>(*this));
+    }
 }
 
 QUuid MainWindow::sketchForFeature() {
@@ -1464,6 +1486,10 @@ void MainWindow::editFeature(const QUuid& id) {
         startCommand(std::make_unique<RevolveCommand>(*this, f->revolve.sketch, f->revolve.cut, id));
     } else if (f->type == doc::FeatureType::Fillet || f->type == doc::FeatureType::Chamfer) {
         startCommand(std::make_unique<EdgeFeatureCommand>(*this, f->type, id));
+    } else if (f->type == doc::FeatureType::Shell) {
+        startCommand(std::make_unique<ShellCommand>(*this, id));
+    } else if (f->type == doc::FeatureType::Draft) {
+        startCommand(std::make_unique<DraftCommand>(*this, id));
     } else if (f->type == doc::FeatureType::Sketch) {
         editSketch(id);
     }
@@ -2358,6 +2384,12 @@ void MainWindow::runDemo(const QString& demo) {
             if (demo.startsWith(QLatin1String("part-fillet"))) {
                 runFilletDemo(demo == QLatin1String("part-fillet"));
             }
+            if (demo.startsWith(QLatin1String("part-shell"))) {
+                runShellDemo(demo == QLatin1String("part-shell-panel"));
+            }
+            if (demo.startsWith(QLatin1String("part-draft"))) {
+                runDraftDemo(demo == QLatin1String("part-draft-panel"));
+            }
             if (demo == QLatin1String("part-fillet-edit")) {
                 // Edit Fillet1 again: the model goes back to before it, its edges picked.
                 for (const doc::Feature& f : activeDocument()->model().features) {
@@ -2538,6 +2570,96 @@ std::vector<TopoDS_Edge> edgesWhere(const TopoDS_Shape& shape, Test test) {
 gp_Pnt middleOf(const BRepAdaptor_Curve& c) { return c.Value(0.5 * (c.FirstParameter() + c.LastParameter())); }
 
 } // namespace
+
+void MainWindow::runShellDemo(bool stopInPanel) {
+    // On the bracket of the part demo: hollow it out, open at the face nearest the viewer (+Z).
+    doc::Document* d = activeDocument();
+    if (!d || d->model().bodies.empty()) {
+        return;
+    }
+    const QUuid bodyId = d->model().bodies.front().id;
+    TopoDS_Face front;
+    double bestZ = -1e100;
+    for (TopExp_Explorer it(d->model().bodies.front().shape, TopAbs_FACE); it.More(); it.Next()) {
+        const auto plane = planarFace(it.Current());
+        if (plane && plane->Axis().Direction().Z() > 0.999 && plane->Location().Z() > bestZ) {
+            bestZ = plane->Location().Z();
+            front = TopoDS::Face(it.Current());
+        }
+    }
+    startShell();
+    auto* shell = dynamic_cast<ShellCommand*>(m_command.get());
+    if (!shell || front.IsNull()) {
+        return;
+    }
+    shell->pickFace(bodyId, front);
+    shell->setThickness(1.5);
+    spdlog::info("demo part-shell: {} face(s) picked", shell->faceCount());
+    if (stopInPanel) {
+        return;
+    }
+    finishCommand(true);
+    if (m_command) {
+        spdlog::error("demo part-shell: shell refused");
+        finishCommand(false, true);
+        return;
+    }
+    GProp_GProps props;
+    BRepGProp::VolumeProperties(d->model().bodies.front().shape, props);
+    spdlog::info("demo part-shell: volume {:.2f}", props.Mass());
+}
+
+void MainWindow::runDraftDemo(bool stopInPanel) {
+    // On the bracket of the part demo: the back face stays, the outer faces of the L lean in
+    // towards the front.
+    doc::Document* d = activeDocument();
+    if (!d || d->model().bodies.empty()) {
+        return;
+    }
+    const QUuid bodyId = d->model().bodies.front().id;
+    TopoDS_Face back, left, bottom;
+    double minZ = 1e100, minX = 1e100, minY = 1e100;
+    for (TopExp_Explorer it(d->model().bodies.front().shape, TopAbs_FACE); it.More(); it.Next()) {
+        const auto plane = planarFace(it.Current());
+        if (!plane) {
+            continue;
+        }
+        const gp_Dir n = plane->Axis().Direction();
+        const gp_Pnt at = plane->Location();
+        if (n.Z() < -0.999 && at.Z() < minZ) {
+            minZ = at.Z();
+            back = TopoDS::Face(it.Current());
+        } else if (n.X() < -0.999 && at.X() < minX) {
+            minX = at.X();
+            left = TopoDS::Face(it.Current());
+        } else if (n.Y() < -0.999 && at.Y() < minY) {
+            minY = at.Y();
+            bottom = TopoDS::Face(it.Current());
+        }
+    }
+    startDraft();
+    auto* draft = dynamic_cast<DraftCommand*>(m_command.get());
+    if (!draft || back.IsNull() || left.IsNull() || bottom.IsNull()) {
+        return;
+    }
+    draft->pickFace(bodyId, back);
+    draft->pickFace(bodyId, left);
+    draft->pickFace(bodyId, bottom);
+    draft->setAngle(5.0);
+    spdlog::info("demo part-draft: neutral {}, {} face(s) picked", draft->hasNeutral(), draft->faceCount());
+    if (stopInPanel) {
+        return;
+    }
+    finishCommand(true);
+    if (m_command) {
+        spdlog::error("demo part-draft: draft refused");
+        finishCommand(false, true);
+        return;
+    }
+    GProp_GProps props;
+    BRepGProp::VolumeProperties(d->model().bodies.front().shape, props);
+    spdlog::info("demo part-draft: volume {:.2f}", props.Mass());
+}
 
 void MainWindow::runFilletDemo(bool stopInPanel) {
     // On the bracket of the part demo: round the outer vertical corners, bevel the hole edges.

@@ -12,6 +12,11 @@
 #include <BRepExtrema_DistShapeShape.hxx>
 #include <BRepFilletAPI_MakeChamfer.hxx>
 #include <BRepFilletAPI_MakeFillet.hxx>
+#include <BRepGProp.hxx>
+#include <GProp_GProps.hxx>
+#include <BRepAdaptor_Surface.hxx>
+#include <BRepOffsetAPI_DraftAngle.hxx>
+#include <BRepOffsetAPI_MakeThickSolid.hxx>
 #include <BRepPrimAPI_MakePrism.hxx>
 #include <BRepPrimAPI_MakeRevol.hxx>
 #include <Standard_Failure.hxx>
@@ -28,6 +33,9 @@
 #include <TopoDS_Compound.hxx>
 #include <TopoDS_Vertex.hxx>
 #include <TopoDS_Wire.hxx>
+#include <NCollection_IndexedMap.hxx>
+#include <NCollection_List.hxx>
+#include <TopTools_ShapeMapHasher.hxx>
 #include <gp_Circ.hxx>
 #include <gp_Pln.hxx>
 
@@ -324,6 +332,7 @@ NamedShape extrude(const Profile& profile, const gp_Dir& direction, double lengt
         }
         part.add(TopoDS::Face(prism.FirstShape()), feature + "/StartCap");
         part.add(TopoDS::Face(prism.LastShape()), feature + "/EndCap");
+        orientAsInShape(part);
         if (result.isNull()) {
             result = std::move(part);
             continue;
@@ -370,6 +379,7 @@ NamedShape revolve(const Profile& profile, const gp_Ax1& axis, double angle, con
                 part.add(TopoDS::Face(revol.FirstShape()), feature + "/StartCap");
                 part.add(TopoDS::Face(revol.LastShape()), feature + "/EndCap");
             }
+            orientAsInShape(part);
             if (!BRepCheck_Analyzer(part.shape).IsValid()) {
                 fail(error, "the revolved body is not valid (does the profile cross the axis?)");
                 return {};
@@ -458,6 +468,158 @@ NamedShape chamfer(const NamedShape& body, const std::vector<ChamferEdge>& edges
         return finishEdgeOp(op, body, feature, "Chamfer", "chamfer", error);
     } catch (const Standard_Failure& e) {
         fail(error, std::string("the chamfer failed: ") + e.what());
+        return {};
+    }
+}
+
+NamedShape shell(const NamedShape& body, const std::vector<TopoDS_Face>& openFaces, double thickness, bool outward,
+                 const std::string& feature, std::string* error) {
+    if (openFaces.empty()) {
+        fail(error, "no faces to remove");
+        return {};
+    }
+    if (thickness <= 1e-7) {
+        fail(error, "the thickness must be more than zero");
+        return {};
+    }
+    NCollection_List<TopoDS_Shape> remove;
+    for (const TopoDS_Face& f : openFaces) {
+        remove.Append(f);
+    }
+    // Sharp wall corners first (as drawn); rounded joins where sharp ones cannot be built (faces
+    // that meet tangentially). OCCT's full intersection mode is slower but copes with more shapes.
+    const std::pair<GeomAbs_JoinType, bool> attempts[] = {
+        {GeomAbs_Intersection, false}, {GeomAbs_Intersection, true}, {GeomAbs_Arc, true}, {GeomAbs_Arc, false}};
+    for (const auto& [join, intersect] : attempts) {
+        try {
+            BRepOffsetAPI_MakeThickSolid op;
+            op.MakeThickSolidByJoin(body.shape, remove, outward ? thickness : -thickness, 1e-4, BRepOffset_Skin,
+                                    intersect, false, join);
+            op.Build();
+            if (!op.IsDone()) {
+                continue;
+            }
+            NamedShape r;
+            r.shape = singleSolidOrSelf(op.Shape());
+            if (!hasSolid(r.shape) || !BRepCheck_Analyzer(r.shape).IsValid()) {
+                continue;
+            }
+            carryNames(op, body, r);
+            // Walls: the offset of each face that stays.
+            NCollection_IndexedMap<TopoDS_Shape, TopTools_ShapeMapHasher> inResult;
+            TopExp::MapShapes(r.shape, TopAbs_FACE, inResult);
+            for (const auto& [face, name] : body.faces) {
+                const auto& generated = op.Generated(face);
+                for (auto it = generated.cbegin(); it != generated.cend(); ++it) {
+                    if (it->ShapeType() == TopAbs_FACE) {
+                        if (const int i = inResult.FindIndex(*it); i > 0 && r.namesOf(inResult(i)).empty()) {
+                            r.add(TopoDS::Face(inResult(i)), feature + "/Wall(" + name + ")");
+                        }
+                    }
+                }
+            }
+            nameGenerated(op, body, r, feature, "Rim");
+            // Walls that cannot fit make OCCT hand the body back unchanged: no walls, same volume.
+            const std::string wall = feature + "/Wall(";
+            const bool hasWalls = std::any_of(r.faces.begin(), r.faces.end(),
+                                              [&](const auto& named) { return named.second.rfind(wall, 0) == 0; });
+            GProp_GProps before, after;
+            BRepGProp::VolumeProperties(body.shape, before);
+            BRepGProp::VolumeProperties(r.shape, after);
+            if (!hasWalls || std::abs(after.Mass() - before.Mass()) <= 1e-9 * std::max(1.0, before.Mass())) {
+                continue;
+            }
+            // Anything still unnamed (OCCT gives no history for some joins): numbered in face order.
+            int unnamed = 0;
+            for (int i = 1; i <= inResult.Extent(); ++i) {
+                if (r.namesOf(inResult(i)).empty()) {
+                    r.add(TopoDS::Face(inResult(i)), feature + "/Face" + std::to_string(++unnamed));
+                }
+            }
+            return r;
+        } catch (const Standard_Failure&) {
+            // try the next way
+        }
+    }
+    fail(error, "the shell could not be made (are the walls too thick for the body?)");
+    return {};
+}
+
+NamedShape draft(const NamedShape& body, const std::vector<TopoDS_Face>& faces, const gp_Pln& neutral,
+                 const gp_Dir& pull, double angleDegrees, const std::string& feature, std::string* error) {
+    if (faces.empty()) {
+        fail(error, "no faces to draft");
+        return {};
+    }
+    if (std::abs(angleDegrees) < 1e-6 || std::abs(angleDegrees) >= 89.0) {
+        fail(error, "the angle must be between 0 and 89 degrees");
+        return {};
+    }
+    for (const TopoDS_Face& face : faces) {
+        const GeomAbs_SurfaceType type = BRepAdaptor_Surface(face).GetType();
+        if (type != GeomAbs_Plane && type != GeomAbs_Cylinder && type != GeomAbs_Cone) {
+            fail(error, "only flat, cylindrical and conical faces can be drafted");
+            return {};
+        }
+        if (type == GeomAbs_Plane) {
+            const gp_Dir n = BRepAdaptor_Surface(face).Plane().Axis().Direction();
+            if (std::abs(n.Dot(pull)) > 1.0 - 1e-9) {
+                fail(error, "faces parallel to the neutral plane cannot be drafted");
+                return {};
+            }
+        }
+    }
+    try {
+        BRepOffsetAPI_DraftAngle op(body.shape);
+        const double angle = angleDegrees * std::numbers::pi / 180.0;
+        for (const TopoDS_Face& face : faces) {
+            // A face tangent to one added before has been added with it.
+            const auto& added = op.ModifiedFaces();
+            if (std::any_of(added.cbegin(), added.cend(), [&](const TopoDS_Shape& s) { return s.IsSame(face); })) {
+                continue;
+            }
+            op.Add(face, pull, angle, neutral);
+            if (!op.AddDone()) {
+                fail(error, "a face could not be tilted at this angle");
+                return {};
+            }
+        }
+        op.Build();
+        if (!op.IsDone()) {
+            fail(error, "the drafted faces do not meet up (try a smaller angle)");
+            return {};
+        }
+        NamedShape r;
+        r.shape = singleSolidOrSelf(op.Shape());
+        if (!hasSolid(r.shape) || !BRepCheck_Analyzer(r.shape).IsValid()) {
+            fail(error, "the drafted body is not valid (try a smaller angle)");
+            return {};
+        }
+        // Every face keeps its name: the tilted ones and their neighbours are modified, not new.
+        // (The draft's history answers through ModifiedShape, not Modified.)
+        NCollection_IndexedMap<TopoDS_Shape, TopTools_ShapeMapHasher> inResult;
+        TopExp::MapShapes(r.shape, TopAbs_FACE, inResult);
+        for (const auto& [face, name] : body.faces) {
+            TopoDS_Shape now;
+            try {
+                now = op.ModifiedShape(face);
+            } catch (const Standard_Failure&) {
+                continue; // not part of the body any more
+            }
+            if (const int i = now.IsNull() ? 0 : inResult.FindIndex(now); i > 0) {
+                r.add(TopoDS::Face(inResult(i)), name);
+            }
+        }
+        // Anything left unnamed (faces the draft had to rebuild): numbered in face order.
+        int unnamed = 0;
+        for (TopExp_Explorer ex(r.shape, TopAbs_FACE); ex.More(); ex.Next()) {
+            if (r.namesOf(ex.Current()).empty()) {
+                r.add(TopoDS::Face(ex.Current()), feature + "/Face" + std::to_string(++unnamed));
+            }
+        }
+        return r;
+    } catch (const Standard_Failure& e) {
+        fail(error, std::string("the draft failed: ") + e.what());
         return {};
     }
 }
