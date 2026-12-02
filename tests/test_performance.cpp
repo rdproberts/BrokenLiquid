@@ -3,14 +3,21 @@
 // printed so a run shows where they stand.
 
 #include "doc/Rebuild.h"
+#include "kernel/Naming.h"
 #include "kernel/ShapeInfo.h"
 #include "sketch/Geometry.h"
 
+#include <BRepAdaptor_Curve.hxx>
+#include <NCollection_IndexedMap.hxx>
+#include <TopExp.hxx>
+#include <TopTools_ShapeMapHasher.hxx>
+#include <TopoDS.hxx>
 #include <gp_Vec.hxx>
 
 #include <gtest/gtest.h>
 
 #include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <functional>
 #include <numbers>
@@ -122,5 +129,38 @@ TEST(Performance, PatternOfPins) {
         EXPECT_NEAR(kernel::computeStats(p.m.bodies.front().shape).volume, volume, 1e-6 * volume);
         std::printf("[ perf ] %2d x %d pins: full rebuild %.3f s\n", cols, rows, full);
         EXPECT_LT(full, 30.0);
+    }
+}
+
+TEST(Performance, FilletManyEdges) {
+    // Every hole's top rim rounded: one reference per edge to resolve on a body with hundreds of
+    // edges and faces.
+    for (const auto& [cols, rows] : {std::pair{4, 2}, {8, 4}, {12, 6}}) {
+        Plate p(cols, rows);
+        doc::rebuild(p.m);
+        const kernel::NamedShape& body = p.m.bodies.front().named;
+        NCollection_IndexedMap<TopoDS_Shape, TopTools_ShapeMapHasher> edges;
+        TopExp::MapShapes(body.shape, TopAbs_EDGE, edges);
+        std::vector<kernel::EdgeRef> rims;
+        for (int i = 1; i <= edges.Extent(); ++i) {
+            const BRepAdaptor_Curve c(TopoDS::Edge(edges(i)));
+            if (c.GetType() == GeomAbs_Circle && std::abs(c.Circle().Location().Z() - 5.0) < 1e-6) {
+                rims.push_back(kernel::edgeReferenceTo(body, TopoDS::Edge(edges(i))));
+            }
+        }
+        ASSERT_EQ(rims.size(), static_cast<size_t>(cols * rows));
+        doc::Feature fillet;
+        fillet.type = doc::FeatureType::Fillet;
+        fillet.name = QStringLiteral("Fillet1");
+        fillet.fillet.radius = 0.5;
+        fillet.fillet.edges = rims;
+        p.m.features.push_back(fillet);
+        const doc::PartModel before = p.m;
+        p.m.features.back().fillet.radius = 0.6; // only the fillet rebuilds
+        const double edit = secondsOf([&] { doc::rebuild(p.m, &before); });
+        const doc::Feature* f = p.m.feature(fillet.id);
+        ASSERT_EQ(f->state, doc::FeatureState::Ok) << f->message.toStdString();
+        std::printf("[ perf ] %2d x %d rims: fillet rebuild %.3f s\n", cols, rows, edit);
+        EXPECT_LT(edit, 30.0);
     }
 }
