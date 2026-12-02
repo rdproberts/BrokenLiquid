@@ -85,7 +85,8 @@ stays on the edge you picked. Parts save as `.blpart` files, and File > Export w
 OBJ and glTF (`.glb`), relative to a coordinate system if you like. Unsaved changes are
 autosaved every few minutes, and after a crash BrokenLiquid offers to bring them back.
 
-Still to do in phase 3: modelling our ten test parts.
+The ten benchmark parts from the plan are modelled in the test suite
+(`tests/test_benchmark_parts.cpp`), which checks their volumes after every change.
 
 ### Screenshots
 
