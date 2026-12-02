@@ -73,7 +73,7 @@ each phase has to run and pass its tests before the next one starts.
 
 In phase 3 so far you can extrude, revolve, sweep and loft sketches to add or cut material (an
 extrude can go up to a point or a surface, and taper with a draft angle), add fillets and chamfers
-(one distance, two distances, or a distance and an angle), shell a body out to a set wall thickness,
+(one distance, two distances, or a distance and an angle) to edges, whole faces or whole features, shell a body out to a set wall thickness,
 tilt faces by a draft angle,
 mirror bodies, drill plain, counterbored and countersunk holes, copy features or bodies in
 linear and circular patterns, join, cut and intersect bodies (Combine), move, turn and copy

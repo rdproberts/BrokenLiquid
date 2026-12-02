@@ -33,6 +33,7 @@
 #include <ElSLib.hxx>
 #include <ElCLib.hxx>
 #include <BRepAdaptor_Curve.hxx>
+#include <BRepAdaptor_Curve2d.hxx>
 #include <Geom_Circle.hxx>
 #include <Geom_Surface.hxx>
 #include <ShapeFix_Face.hxx>
@@ -581,6 +582,41 @@ NamedShape fillet(const NamedShape& body, const std::vector<TopoDS_Edge>& edges,
     } catch (const Standard_Failure& e) {
         fail(error, thrown(e));
         return {};
+    }
+}
+
+bool sharpEdge(const TopoDS_Shape& body, const TopoDS_Edge& edge) {
+    if (BRep_Tool::Degenerated(edge)) {
+        return false;
+    }
+    const std::vector<TopoDS_Face> faces = adjacentFaces(body, edge);
+    if (faces.size() != 2) {
+        return false; // a seam, or an edge on the outside of an open shell
+    }
+    if (BRep_Tool::Continuity(edge, faces[0], faces[1]) >= GeomAbs_G1) {
+        return false;
+    }
+    // Not marked smooth: compare the outward normals of the two faces half way along the edge.
+    try {
+        const BRepAdaptor_Curve curve(edge);
+        const double t = 0.5 * (curve.FirstParameter() + curve.LastParameter());
+        std::array<gp_Vec, 2> normals;
+        for (size_t i = 0; i < 2; ++i) {
+            const gp_Pnt2d uv = BRepAdaptor_Curve2d(edge, faces[i]).Value(t);
+            gp_Pnt p;
+            gp_Vec du, dv;
+            BRepAdaptor_Surface(faces[i]).D1(uv.X(), uv.Y(), p, du, dv);
+            normals[i] = du.Crossed(dv);
+            if (normals[i].Magnitude() < 1e-12) {
+                return true; // a pole: cannot tell, so treat it as a corner
+            }
+            if (faces[i].Orientation() == TopAbs_REVERSED) {
+                normals[i].Reverse();
+            }
+        }
+        return normals[0].Angle(normals[1]) > 0.5 * std::numbers::pi / 180.0;
+    } catch (const Standard_Failure&) {
+        return true;
     }
 }
 

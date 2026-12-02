@@ -61,6 +61,10 @@ NamedShape revolve(const Profile& profile, const gp_Ax1& axis, double angle, con
 NamedShape fillet(const NamedShape& body, const std::vector<TopoDS_Edge>& edges, double radius,
                   const std::string& feature, std::string* error = nullptr);
 
+// True when `edge` (an edge of `body`) is a corner between two faces: not a seam, not degenerate,
+// and the faces do not run on smoothly across it. Fillets and chamfers of whole faces take these.
+bool sharpEdge(const TopoDS_Shape& body, const TopoDS_Edge& edge);
+
 // One edge to chamfer; `face` (one of the two faces at the edge) takes `distance1` when the two
 // distances differ.
 struct ChamferEdge {

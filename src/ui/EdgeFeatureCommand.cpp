@@ -36,7 +36,8 @@ const doc::BuiltBody* bodyIn(const doc::BuildState& state, const QUuid& id) {
 
 } // namespace
 
-EdgeFeatureCommand::EdgeFeatureCommand(CommandHost& host, doc::FeatureType type, const QUuid& editing)
+EdgeFeatureCommand::EdgeFeatureCommand(CommandHost& host, doc::FeatureType type, const QUuid& editing,
+                                       const QUuid& selected)
     : InteractiveCommand(host), m_type(type), m_editing(editing) {
     const doc::Document* d = host.activeDocument();
     if (!d) {
@@ -53,6 +54,38 @@ EdgeFeatureCommand::EdgeFeatureCommand(CommandHost& host, doc::FeatureType type,
     m_before = m_index > 0 && m.features[static_cast<size_t>(m_index - 1)].after
                    ? m.features[static_cast<size_t>(m_index - 1)].after
                    : empty;
+    m_features = isFillet() ? m_fillet.features : m_chamfer.features;
+    if (editing.isNull() && !selected.isNull()) {
+        const std::vector<QUuid> eligible = eligibleFeatures();
+        if (std::find(eligible.begin(), eligible.end(), selected) != eligible.end()) {
+            m_features.push_back(selected);
+        }
+    }
+}
+
+std::vector<QUuid> EdgeFeatureCommand::eligibleFeatures() const {
+    std::vector<QUuid> out;
+    const doc::Document* d = m_host.activeDocument();
+    if (!d) {
+        return out;
+    }
+    const doc::PartModel& m = d->model();
+    for (int i = 0; i < m_index && i < static_cast<int>(m.features.size()); ++i) {
+        const doc::Feature& f = m.features[static_cast<size_t>(i)];
+        if (f.state != doc::FeatureState::Ok && f.state != doc::FeatureState::Warning) {
+            continue;
+        }
+        const std::string prefix = doc::namingKey(f.id) + "/";
+        const bool hasFaces = std::any_of(m_before->bodies.begin(), m_before->bodies.end(), [&](const doc::BuiltBody& b) {
+            return std::any_of(b.shape.faces.begin(), b.shape.faces.end(), [&](const auto& named) {
+                return named.second.compare(0, prefix.size(), prefix) == 0;
+            });
+        });
+        if (hasFaces) {
+            out.push_back(f.id);
+        }
+    }
+    return out;
 }
 
 void EdgeFeatureCommand::start() {
@@ -62,16 +95,16 @@ void EdgeFeatureCommand::start() {
         return;
     }
     render::OcctViewer* viewer = view->viewer();
-    // Edges picked before the command started are used; anything else is dropped.
+    // Edges and faces picked before the command started are used; anything else is dropped.
     std::vector<render::OcctViewer::Pick> keep;
     for (const auto& pick : viewer->selection()) {
-        if (!pick.shape.IsNull() && pick.shape.ShapeType() == TopAbs_EDGE) {
+        if (!pick.shape.IsNull() && (pick.shape.ShapeType() == TopAbs_EDGE || pick.shape.ShapeType() == TopAbs_FACE)) {
             keep.push_back(pick);
         }
     }
     m_selecting = true;
     viewer->clearSelection();
-    viewer->setSelectionFilter(false, true, false);
+    viewer->setSelectionFilter(true, true, false);
     viewer->setAdditivePicking(true);
     int lost = 0;
     if (!m_editing.isNull()) {
@@ -101,6 +134,17 @@ void EdgeFeatureCommand::start() {
                 ++lost;
             }
         }
+        for (const kernel::FaceRef& ref : isFillet() ? m_fillet.faces : m_chamfer.faces) {
+            const kernel::Resolved r = kernel::resolve(shapes, ref);
+            bool shown = false;
+            for (size_t i = 0; r.status != kernel::RefStatus::Missing && i < shapes.size() && !shown; ++i) {
+                if (std::any_of(shapes[i]->faces.begin(), shapes[i]->faces.end(),
+                                [&](const auto& named) { return named.first.IsSame(r.face); })) {
+                    shown = viewer->select(view->objectOf(m_before->bodies[i].id), r.face);
+                }
+            }
+            lost += shown ? 0 : 1;
+        }
     } else {
         for (const auto& pick : keep) {
             viewer->select(pick.object, pick.shape);
@@ -109,7 +153,7 @@ void EdgeFeatureCommand::start() {
     m_selecting = false;
     selectionChanged();
     if (lost > 0) {
-        m_host.showStatus(tr("%n edge(s) of this feature are gone; pick them again.", nullptr, lost), 8000);
+        m_host.showStatus(tr("%n edge(s) or face(s) of this feature are gone; pick them again.", nullptr, lost), 8000);
     }
 }
 
@@ -125,12 +169,12 @@ void EdgeFeatureCommand::buildPanel() {
     PropertyPanel& panel = m_host.panel();
     panel.clearContent();
     const Units u = m_host.units();
-    panel.setMessage(isFillet() ? tr("Click the edges to round; click again to remove one. Edges that run on "
-                                     "smoothly from a picked edge are rounded too.")
-                                : tr("Click the edges to bevel; click again to remove one. Edges that run on "
-                                     "smoothly from a picked edge are bevelled too."));
+    panel.setMessage(isFillet() ? tr("Click the edges to round, or a face to round all its edges; click again to "
+                                     "remove one. Edges that run on smoothly from a picked edge are rounded too.")
+                                : tr("Click the edges to bevel, or a face to bevel all its edges; click again to "
+                                     "remove one. Edges that run on smoothly from a picked edge are bevelled too."));
     PanelGroup* items = panel.addGroup(isFillet() ? tr("Items to Fillet") : tr("Items to Chamfer"));
-    m_box = items->addSelectionBox(tr("Edges"), 4);
+    m_box = items->addSelectionBox(tr("Edges and faces"), 4);
     m_box->setActive(true);
     connect(m_box, &SelectionBox::clearRequested, this, [this] {
         if (DocumentView* view = m_host.activeView()) {
@@ -142,6 +186,32 @@ void EdgeFeatureCommand::buildPanel() {
             view->viewer()->deselect(row);
         }
     });
+
+    m_featureChecks.clear();
+    m_whole = nullptr;
+    const std::vector<QUuid> eligible = eligibleFeatures();
+    if (!eligible.empty()) {
+        // Whole features: collapsed unless one is ticked, so the list stays out of the way.
+        PanelGroup* whole = m_whole = panel.addGroup(tr("Whole Features"));
+        const doc::PartModel& m = m_host.activeDocument()->model();
+        for (const QUuid& id : eligible) {
+            QCheckBox* check = whole->addCheck(m.feature(id)->name,
+                                               std::find(m_features.begin(), m_features.end(), id) != m_features.end());
+            check->setToolTip(isFillet() ? tr("Round every corner edge of the faces this feature made")
+                                         : tr("Bevel every corner edge of the faces this feature made"));
+            connect(check, &QCheckBox::toggled, this, [this] {
+                m_features.clear();
+                for (const auto& [id, box] : m_featureChecks) {
+                    if (box->isChecked()) {
+                        m_features.push_back(id);
+                    }
+                }
+                preview();
+            });
+            m_featureChecks.emplace_back(id, check);
+        }
+        whole->setExpanded(!m_features.empty());
+    }
 
     PanelGroup* params = panel.addGroup(isFillet() ? tr("Fillet Parameters") : tr("Chamfer Parameters"));
     m_chamferType = nullptr;
@@ -246,6 +316,23 @@ bool EdgeFeatureCommand::pickEdge(const QUuid& body, const TopoDS_Edge& edge) {
     return view && view->viewer()->select(view->objectOf(body), edge);
 }
 
+bool EdgeFeatureCommand::pickFace(const QUuid& body, const TopoDS_Face& face) {
+    DocumentView* view = m_host.activeView();
+    return view && view->viewer()->select(view->objectOf(body), face);
+}
+
+void EdgeFeatureCommand::setFeatures(const std::vector<QUuid>& features) {
+    m_features = features;
+    for (const auto& [id, box] : m_featureChecks) {
+        const QSignalBlocker block(box);
+        box->setChecked(std::find(features.begin(), features.end(), id) != features.end());
+    }
+    if (m_whole && !features.empty()) {
+        m_whole->setExpanded(true);
+    }
+    preview();
+}
+
 void EdgeFeatureCommand::selectionChanged() {
     if (m_selecting) {
         return;
@@ -255,17 +342,23 @@ void EdgeFeatureCommand::selectionChanged() {
         return;
     }
     m_edges.clear();
+    m_faces.clear();
     QStringList entries;
     for (const auto& pick : view->viewer()->selection()) {
-        if (pick.shape.IsNull() || pick.shape.ShapeType() != TopAbs_EDGE) {
+        if (pick.shape.IsNull()) {
             continue;
         }
         const doc::BuiltBody* body = bodyIn(*m_before, view->bodyOf(pick.object));
         if (!body) {
             continue;
         }
-        m_edges.push_back(kernel::edgeReferenceTo(body->shape, TopoDS::Edge(pick.shape)));
-        entries << tr("Edge<%1>").arg(entries.size() + 1);
+        if (pick.shape.ShapeType() == TopAbs_EDGE) {
+            m_edges.push_back(kernel::edgeReferenceTo(body->shape, TopoDS::Edge(pick.shape)));
+            entries << tr("Edge<%1>").arg(m_edges.size());
+        } else if (pick.shape.ShapeType() == TopAbs_FACE) {
+            m_faces.push_back(kernel::referenceTo(body->shape, TopoDS::Face(pick.shape)));
+            entries << tr("Face<%1>").arg(m_faces.size());
+        }
     }
     m_box->setEntries(entries);
     preview();
@@ -278,6 +371,8 @@ doc::PartModel EdgeFeatureCommand::applied(QUuid* featureId) const {
     doc::FilletParams fillet = m_fillet;
     doc::ChamferParams chamfer = m_chamfer;
     (isFillet() ? fillet.edges : chamfer.edges) = m_edges;
+    (isFillet() ? fillet.faces : chamfer.faces) = m_faces;
+    (isFillet() ? fillet.features : chamfer.features) = m_features;
     if (!m_editing.isNull()) {
         if (doc::Feature* f = next.feature(m_editing)) {
             f->fillet = fillet;
@@ -309,7 +404,7 @@ void EdgeFeatureCommand::preview() {
         return;
     }
     view->viewer()->clearTemporary();
-    if (m_edges.empty()) {
+    if (nothingPicked()) {
         return;
     }
     QUuid id;
@@ -353,8 +448,10 @@ bool EdgeFeatureCommand::accept() {
     if (!d) {
         return true;
     }
-    if (m_edges.empty()) {
-        m_host.showStatus(isFillet() ? tr("Pick the edges to round.") : tr("Pick the edges to bevel."), 6000);
+    if (nothingPicked()) {
+        m_host.showStatus(isFillet() ? tr("Pick the edges, faces or features to round.")
+                                     : tr("Pick the edges, faces or features to bevel."),
+                          6000);
         return false;
     }
     QUuid id;

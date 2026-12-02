@@ -11,6 +11,7 @@
 #include <BRepGProp.hxx>
 #include <GProp_GProps.hxx>
 #include <BRep_Builder.hxx>
+#include <TopoDS.hxx>
 #include <TopoDS_Compound.hxx>
 #include <TopExp_Explorer.hxx>
 #include <Bnd_Box.hxx>
@@ -780,17 +781,76 @@ void buildLoft(PartModel& m, Feature& f, int index, BuildState& state) {
     applyTool(f, tool, p.cut, p.merge, state);
 }
 
-// Fillet and Chamfer: find the picked edges again, then treat each body that has some.
+// Picked faces found again, grouped by the body (index into the shapes) they are on.
+struct FoundFaces {
+    std::map<int, std::vector<TopoDS_Face>> byBody;
+    int missing = 0; // references that found nothing
+    int guessed = 0; // references found by shape, not by name
+};
+
+FoundFaces findFaces(const std::vector<const kernel::NamedShape*>& shapes, const std::vector<kernel::FaceRef>& refs) {
+    FoundFaces found;
+    for (const kernel::FaceRef& ref : refs) {
+        const kernel::Resolved r = kernel::resolve(shapes, ref);
+        if (r.status == kernel::RefStatus::Missing) {
+            ++found.missing;
+            continue;
+        }
+        found.guessed += r.status == kernel::RefStatus::Exact ? 0 : 1;
+        for (size_t i = 0; i < shapes.size(); ++i) {
+            if (std::any_of(shapes[i]->faces.begin(), shapes[i]->faces.end(),
+                            [&](const auto& named) { return named.first.IsSame(r.face); })) {
+                std::vector<TopoDS_Face>& list = found.byBody[static_cast<int>(i)];
+                if (std::none_of(list.begin(), list.end(), [&](const TopoDS_Face& x) { return x.IsSame(r.face); })) {
+                    list.push_back(r.face);
+                }
+                break;
+            }
+        }
+    }
+    return found;
+}
+
+// Fillet and Chamfer: find the picked edges again (and the corner edges of the picked faces and
+// features), then treat each body that has some.
 void buildEdgeFeature(Feature& f, BuildState& state) {
     const bool isFillet = f.type == FeatureType::Fillet;
     const std::vector<kernel::EdgeRef>& refs = isFillet ? f.fillet.edges : f.chamfer.edges;
-    if (refs.empty()) {
-        setError(f, isFillet ? tr("Pick the edges to round.") : tr("Pick the edges to bevel."));
+    const std::vector<kernel::FaceRef>& faceRefs = isFillet ? f.fillet.faces : f.chamfer.faces;
+    const std::vector<QUuid>& featureIds = isFillet ? f.fillet.features : f.chamfer.features;
+    if (refs.empty() && faceRefs.empty() && featureIds.empty()) {
+        setError(f, isFillet ? tr("Pick the edges, faces or features to round.")
+                             : tr("Pick the edges, faces or features to bevel."));
         return;
     }
     const std::vector<const kernel::NamedShape*> shapes = shapesOf(state);
     std::map<int, std::vector<kernel::ChamferEdge>> byBody; // faces only matter for chamfers
     int missing = 0, guessed = 0;
+    // `first` names the face the first chamfer distance goes on.
+    const auto add = [&](int shape, const TopoDS_Edge& edge, const std::string& first) {
+        std::vector<kernel::ChamferEdge>& list = byBody[shape];
+        if (std::any_of(list.begin(), list.end(), [&](const kernel::ChamferEdge& e) { return e.edge.IsSame(edge); })) {
+            return;
+        }
+        kernel::ChamferEdge e{edge, {}};
+        if (!isFillet && f.chamfer.type != ChamferType::Distance) {
+            // The first distance goes on the flat face where only one of the two is flat (so every
+            // rim of a hole leans the same way), otherwise on the face named first in the reference;
+            // the other face when flipped. An angle is measured from that face.
+            const std::vector<TopoDS_Face> faces = kernel::adjacentFaces(shapes[static_cast<size_t>(shape)]->shape, edge);
+            if (faces.size() == 2) {
+                const bool flat0 = kernel::planeOfFace(faces[0]).has_value();
+                const bool flat1 = kernel::planeOfFace(faces[1]).has_value();
+                bool secondIsFirst = flat1 && !flat0;
+                if (flat0 == flat1) {
+                    const std::vector<std::string> names = shapes[static_cast<size_t>(shape)]->namesOf(faces[1]);
+                    secondIsFirst = std::find(names.begin(), names.end(), first) != names.end();
+                }
+                e.face = (secondIsFirst != f.chamfer.flip) ? faces[1] : faces[0];
+            }
+        }
+        list.push_back(e);
+    };
     for (const kernel::EdgeRef& ref : refs) {
         const kernel::ResolvedEdge r = kernel::resolveEdge(shapes, ref);
         if (r.status == kernel::RefStatus::Missing) {
@@ -798,31 +858,48 @@ void buildEdgeFeature(Feature& f, BuildState& state) {
             continue;
         }
         guessed += r.status == kernel::RefStatus::Exact ? 0 : 1;
-        std::vector<kernel::ChamferEdge>& list = byBody[r.shape];
-        if (std::any_of(list.begin(), list.end(), [&](const kernel::ChamferEdge& e) { return e.edge.IsSame(r.edge); })) {
-            continue;
-        }
-        kernel::ChamferEdge e{r.edge, {}};
-        if (!isFillet && f.chamfer.type != ChamferType::Distance) {
-            // The first distance goes on the flat face where only one of the two is flat (so every
-            // rim of a hole leans the same way), otherwise on the face named first in the reference;
-            // the other face when flipped. An angle is measured from that face.
-            const std::vector<TopoDS_Face> faces = kernel::adjacentFaces(shapes[static_cast<size_t>(r.shape)]->shape, r.edge);
-            if (faces.size() == 2) {
-                const bool flat0 = kernel::planeOfFace(faces[0]).has_value();
-                const bool flat1 = kernel::planeOfFace(faces[1]).has_value();
-                bool secondIsFirst = flat1 && !flat0;
-                if (flat0 == flat1) {
-                    const std::vector<std::string> names = shapes[static_cast<size_t>(r.shape)]->namesOf(faces[1]);
-                    secondIsFirst = std::find(names.begin(), names.end(), ref.face1) != names.end();
-                }
-                e.face = (secondIsFirst != f.chamfer.flip) ? faces[1] : faces[0];
+        add(r.shape, r.edge, ref.face1);
+    }
+    // Whole faces: each of their corner edges (seams and smooth joins are left alone).
+    const auto addFace = [&](int shape, const TopoDS_Face& face) {
+        const std::vector<std::string> names = shapes[static_cast<size_t>(shape)]->namesOf(face);
+        const std::string first = names.empty() ? std::string() : names.front();
+        for (TopExp_Explorer it(face, TopAbs_EDGE); it.More(); it.Next()) {
+            const TopoDS_Edge& edge = TopoDS::Edge(it.Current());
+            if (kernel::sharpEdge(shapes[static_cast<size_t>(shape)]->shape, edge)) {
+                add(shape, edge, first);
             }
         }
-        list.push_back(e);
+    };
+    if (!faceRefs.empty()) {
+        const FoundFaces found = findFaces(shapes, faceRefs);
+        missing += found.missing;
+        guessed += found.guessed;
+        for (const auto& [shape, faces] : found.byBody) {
+            for (const TopoDS_Face& face : faces) {
+                addFace(shape, face);
+            }
+        }
     }
+    // Whole features: every face they made that is still there.
+    for (const QUuid& id : featureIds) {
+        const std::string prefix = namingKey(id) + "/";
+        bool any = false;
+        for (size_t i = 0; i < shapes.size(); ++i) {
+            for (const auto& [face, name] : shapes[i]->faces) {
+                if (name.compare(0, prefix.size(), prefix) == 0) {
+                    addFace(static_cast<int>(i), face);
+                    any = true;
+                }
+            }
+        }
+        missing += any ? 0 : 1;
+    }
+    std::erase_if(byBody, [](const auto& entry) { return entry.second.empty(); });
     if (byBody.empty()) {
-        setError(f, tr("The picked edges are gone. Edit the feature and pick them again."));
+        setError(f, missing > 0 ? tr("The picked items are gone. Edit the feature and pick them again.")
+                                : tr("The picked faces and features have no corner edges to %1.")
+                                      .arg(isFillet ? tr("round") : tr("bevel")));
         return;
     }
     for (auto& [index, edges] : byBody) {
@@ -854,42 +931,12 @@ void buildEdgeFeature(Feature& f, BuildState& state) {
     }
     if (missing > 0) {
         f.state = FeatureState::Warning;
-        f.message = tr("%n of the picked edges are gone; the others were done. Edit the feature to pick again.", nullptr,
+        f.message = tr("%n of the picked items are gone; the others were done. Edit the feature to pick again.", nullptr,
                        missing);
     } else if (guessed > 0) {
         f.state = FeatureState::Warning;
         f.message = tr("%n edge(s) changed upstream and were found by their shape. Check the result.", nullptr, guessed);
     }
-}
-
-// Picked faces found again, grouped by the body (index into the shapes) they are on.
-struct FoundFaces {
-    std::map<int, std::vector<TopoDS_Face>> byBody;
-    int missing = 0; // references that found nothing
-    int guessed = 0; // references found by shape, not by name
-};
-
-FoundFaces findFaces(const std::vector<const kernel::NamedShape*>& shapes, const std::vector<kernel::FaceRef>& refs) {
-    FoundFaces found;
-    for (const kernel::FaceRef& ref : refs) {
-        const kernel::Resolved r = kernel::resolve(shapes, ref);
-        if (r.status == kernel::RefStatus::Missing) {
-            ++found.missing;
-            continue;
-        }
-        found.guessed += r.status == kernel::RefStatus::Exact ? 0 : 1;
-        for (size_t i = 0; i < shapes.size(); ++i) {
-            if (std::any_of(shapes[i]->faces.begin(), shapes[i]->faces.end(),
-                            [&](const auto& named) { return named.first.IsSame(r.face); })) {
-                std::vector<TopoDS_Face>& list = found.byBody[static_cast<int>(i)];
-                if (std::none_of(list.begin(), list.end(), [&](const TopoDS_Face& x) { return x.IsSame(r.face); })) {
-                    list.push_back(r.face);
-                }
-                break;
-            }
-        }
-    }
-    return found;
 }
 
 // A warning on a feature whose picked faces were not all found by name.

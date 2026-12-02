@@ -389,6 +389,59 @@ TEST(Features, ChamferedHoleRimsLeanTheSameWay) {
     EXPECT_NEAR(volumeOf(b.m), hollow - 2.0 * 0.5 * leg * 2.0 * kPi * (3.0 + leg / 3.0), 1e-5);
 }
 
+TEST(Features, FilletWholeFacesAndFeatures) {
+    // A whole face rounds the same edges as picking its four edges one by one.
+    Block b = makeBlock();
+    const std::string top = capName(b.boss, "EndCap");
+    std::vector<kernel::EdgeRef> rim;
+    for (const sketch::Id line : b.lines) {
+        rim.push_back(pickEdge(b.m, sideName(b.boss, b.sketch, line), top));
+    }
+    const QUuid byEdges = addEdgeFeature(b.m, doc::FeatureType::Fillet, rim, 2.0);
+    rebuildFrom(b.m);
+    ASSERT_STREQ(state(b.m, byEdges), "ok");
+    const double edgesVolume = volumeOf(b.m);
+    b.m.feature(byEdges)->fillet.edges.clear();
+    const kernel::NamedShape& body = b.m.features[b.m.featureIndex(byEdges) - 1].after->bodies.front().shape;
+    b.m.feature(byEdges)->fillet.faces = {kernel::referenceTo(body, body.find(top).front())};
+    rebuildFrom(b.m);
+    ASSERT_STREQ(state(b.m, byEdges), "ok") << b.m.feature(byEdges)->message.toStdString();
+    EXPECT_NEAR(volumeOf(b.m), edgesVolume, 1e-9);
+    EXPECT_LT(volumeOf(b.m), 12000.0);
+
+    // A whole feature: a hole cut through the block rounds both rims, and not the smooth seams
+    // between the halves of its wall.
+    b.m.features.erase(b.m.features.begin() + b.m.featureIndex(byEdges));
+    doc::SketchFeature& h = addSketch(b.m, kFront, QStringLiteral("Hole"));
+    h.sketch.addCircle(10, 10, 3);
+    const QUuid hole = addExtrude(b.m, h.id, 10.0, true);
+    const QUuid round = addEdgeFeature(b.m, doc::FeatureType::Fillet, {}, 1.0);
+    b.m.feature(round)->fillet.features = {hole};
+    rebuildFrom(b.m);
+    ASSERT_STREQ(state(b.m, round), "ok") << b.m.feature(round)->message.toStdString();
+    EXPECT_TRUE(allValid(b.m));
+    // Pappus: the corner left by a radius-1 round, swept round the hole at its centroid.
+    const double spandrel = 1.0 - kPi / 4.0;
+    const double centroid = (10.0 - 3.0 * kPi) / (3.0 * (4.0 - kPi));
+    EXPECT_NEAR(volumeOf(b.m), 12000.0 - 90.0 * kPi - 2.0 * spandrel * 2.0 * kPi * (3.0 + centroid), 1e-5);
+
+    // Saved and loaded with its features.
+    const QString path = QDir::current().absoluteFilePath(QStringLiteral("test_fillet_whole.blpart"));
+    QString error;
+    ASSERT_TRUE(doc::savePart(b.m, path, &error)) << error.toStdString();
+    const doc::LoadedPart loaded = doc::loadPart(path);
+    QFile::remove(path);
+    ASSERT_TRUE(loaded.ok) << loaded.error.toStdString();
+    ASSERT_NE(loaded.model.feature(round), nullptr);
+    EXPECT_EQ(loaded.model.feature(round)->fillet, b.m.feature(round)->fillet);
+
+    // A feature that is gone: an error that says so, not a crash.
+    b.m.feature(round)->fillet.features = {QUuid::createUuid()};
+    rebuildFrom(b.m);
+    EXPECT_STREQ(state(b.m, round), "error");
+    EXPECT_NE(b.m.feature(round)->message.indexOf(QStringLiteral("gone")), -1);
+}
+
 TEST(Features, FilletTooLargeIsAnErrorNotACrash) {
     Block b = makeBlock();
     const QUuid fillet = addEdgeFeature(

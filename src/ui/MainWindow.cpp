@@ -1504,7 +1504,7 @@ bool MainWindow::readyForBodyFeature() {
 
 void MainWindow::startEdgeFeature(doc::FeatureType type) {
     if (readyForBodyFeature()) {
-        startCommand(std::make_unique<EdgeFeatureCommand>(*this, type));
+        startCommand(std::make_unique<EdgeFeatureCommand>(*this, type, QUuid(), m_tree->selectedFeature()));
     }
 }
 
@@ -2806,6 +2806,9 @@ void MainWindow::runDemo(const QString& demo) {
             if (demo.startsWith(QLatin1String("part-upto"))) {
                 runUpToDemo(demo == QLatin1String("part-upto-panel"));
             }
+            if (demo.startsWith(QLatin1String("part-whole-fillet"))) {
+                runWholeFilletDemo(demo == QLatin1String("part-whole-fillet-panel"));
+            }
             if (demo.startsWith(QLatin1String("part-chamfer-angle"))) {
                 runChamferAngleDemo(demo == QLatin1String("part-chamfer-angle-panel"));
             }
@@ -3769,6 +3772,57 @@ void MainWindow::runRefPlanesDemo(bool stopInPanel) {
     if (m_activeView) {
         m_activeView->viewer()->setStandardView(render::StandardView::Isometric);
     }
+}
+
+void MainWindow::runWholeFilletDemo(bool stopInPanel) {
+    // On the bracket of the part demo: its front face rounded whole, and the hole cut from its end
+    // face taken as a whole feature.
+    doc::Document* d = activeDocument();
+    if (!d || d->model().bodies.empty()) {
+        return;
+    }
+    const doc::Body& body = d->model().bodies.front();
+    const QUuid bodyId = body.id;
+    const double before = kernel::computeStats(body.shape).volume;
+    TopoDS_Face front;
+    double maxZ = -1e100;
+    for (TopExp_Explorer it(body.shape, TopAbs_FACE); it.More(); it.Next()) {
+        const auto plane = planarFace(it.Current());
+        if (plane && plane->Axis().Direction().Z() > 0.999 && plane->Location().Z() > maxZ) {
+            maxZ = plane->Location().Z();
+            front = TopoDS::Face(it.Current());
+        }
+    }
+    QUuid cut;
+    for (const doc::Feature& f : d->model().features) {
+        if (f.type == doc::FeatureType::Extrude && f.extrude.cut) {
+            cut = f.id; // the last one: the hole in the end face
+        }
+    }
+    if (front.IsNull() || cut.isNull()) {
+        spdlog::error("demo part-whole-fillet: no front face or cut");
+        return;
+    }
+    startEdgeFeature(doc::FeatureType::Fillet);
+    auto* fillet = dynamic_cast<EdgeFeatureCommand*>(m_command.get());
+    if (!fillet) {
+        return;
+    }
+    fillet->pickFace(bodyId, front);
+    fillet->setFeatures({cut});
+    fillet->setSize(0.8);
+    spdlog::info("demo part-whole-fillet: {} face(s) picked", fillet->faceCount());
+    if (stopInPanel) {
+        return;
+    }
+    finishCommand(true);
+    if (m_command || d->model().bodies.empty()) {
+        spdlog::error("demo part-whole-fillet: fillet refused");
+        finishCommand(false, true);
+        return;
+    }
+    spdlog::info("demo part-whole-fillet: volume {:.3f} -> {:.3f}", before,
+                 kernel::computeStats(d->model().bodies.front().shape).volume);
 }
 
 void MainWindow::runChamferAngleDemo(bool stopInPanel) {

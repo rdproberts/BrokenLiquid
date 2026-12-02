@@ -159,6 +159,8 @@ struct RevolveParams {
 // persistent references (ADR 0003) and found again on every rebuild.
 struct FilletParams {
     std::vector<kernel::EdgeRef> edges;
+    std::vector<kernel::FaceRef> faces; // every corner edge of these faces is rounded too ...
+    std::vector<QUuid> features;        // ... and of every face these features made
     double radius = 2.0;
 
     bool operator==(const FilletParams&) const = default;
@@ -168,6 +170,8 @@ enum class ChamferType { Distance, TwoDistances, AngleDistance };
 
 struct ChamferParams {
     std::vector<kernel::EdgeRef> edges;
+    std::vector<kernel::FaceRef> faces; // as for FilletParams; the first distance goes on these faces
+    std::vector<QUuid> features;
     ChamferType type = ChamferType::Distance;
     double distance = 1.0;
     double distance2 = 1.0; // TwoDistances: on the second face of each edge

@@ -232,6 +232,29 @@ json edgesJson(const std::vector<kernel::EdgeRef>& edges) {
     }
     return out;
 }
+// The faces and features a fillet or chamfer takes whole (only written when there are some).
+void wholeItemsJson(json& j, const std::vector<kernel::FaceRef>& faces, const std::vector<QUuid>& features) {
+    if (!faces.empty()) {
+        json out = json::array();
+        for (const kernel::FaceRef& r : faces) {
+            out.push_back(faceRefJson(r));
+        }
+        j["faces"] = out;
+    }
+    if (!features.empty()) {
+        j["features"] = idsJson(features);
+    }
+}
+std::vector<kernel::FaceRef> facesFrom(const json& j) {
+    std::vector<kernel::FaceRef> out;
+    if (j.contains("faces")) {
+        for (const json& r : j.at("faces")) {
+            out.push_back(faceRefFrom(r));
+        }
+    }
+    return out;
+}
+
 std::vector<kernel::EdgeRef> edgesFrom(const json& j) {
     std::vector<kernel::EdgeRef> out;
     if (j.contains("edges")) {
@@ -351,6 +374,7 @@ bool savePart(const PartModel& m, const QString& path, QString* error) {
             j["type"] = "fillet";
             j["radius"] = f.fillet.radius;
             j["edges"] = edgesJson(f.fillet.edges);
+            wholeItemsJson(j, f.fillet.faces, f.fillet.features);
             break;
         case FeatureType::Chamfer: {
             const ChamferParams& p = f.chamfer;
@@ -363,6 +387,7 @@ bool savePart(const PartModel& m, const QString& path, QString* error) {
             j["angle"] = p.angle;
             j["flip"] = p.flip;
             j["edges"] = edgesJson(p.edges);
+            wholeItemsJson(j, p.faces, p.features);
             break;
         }
         case FeatureType::Shell: {
@@ -724,6 +749,8 @@ LoadedPart loadPart(const QString& path) {
                 f.type = FeatureType::Fillet;
                 f.fillet.radius = j.value("radius", 2.0);
                 f.fillet.edges = edgesFrom(j);
+                f.fillet.faces = facesFrom(j);
+                f.fillet.features = idsFrom(j, "features");
             } else if (type == "chamfer") {
                 f.type = FeatureType::Chamfer;
                 ChamferParams& p = f.chamfer;
@@ -736,6 +763,8 @@ LoadedPart loadPart(const QString& path) {
                 p.angle = j.value("angle", 45.0);
                 p.flip = j.value("flip", false);
                 p.edges = edgesFrom(j);
+                p.faces = facesFrom(j);
+                p.features = idsFrom(j, "features");
             } else if (type == "shell") {
                 f.type = FeatureType::Shell;
                 ShellParams& p = f.shell;

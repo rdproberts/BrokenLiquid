@@ -4,10 +4,12 @@
 #include "ui/InteractiveCommand.h"
 
 #include <TopoDS_Edge.hxx>
+#include <TopoDS_Face.hxx>
 
 #include <QUuid>
 
 #include <memory>
+#include <utility>
 #include <vector>
 
 class QCheckBox;
@@ -17,18 +19,22 @@ class QComboBox;
 namespace bl::ui {
 
 class LengthField;
+class PanelGroup;
 class SelectionBox;
 
-// Fillet (constant radius) and Chamfer (distance or two distances) on model edges (PLAN.md 6.7).
-// Clicking edges in the graphics area adds or removes them; edges tangent to a picked one are
-// included. The new faces are previewed in yellow; OK adds the feature (or changes the edited one)
-// as one undo step. While editing, the model is shown as it was before the feature so its edges can
-// be picked again.
+// Fillet (constant radius) and Chamfer (one or two distances, or a distance and an angle) on model
+// edges (PLAN.md 6.7). Clicking edges in the graphics area adds or removes them; edges tangent to a
+// picked one are included. A clicked face, or a feature ticked in the panel, takes all its corner
+// edges. The new faces are previewed in yellow; OK adds the feature (or changes the edited one) as
+// one undo step. While editing, the model is shown as it was before the feature so its edges can be
+// picked again.
 class EdgeFeatureCommand : public InteractiveCommand {
     Q_OBJECT
 public:
-    // `type`: Fillet or Chamfer. `editing`: an existing feature of that type.
-    EdgeFeatureCommand(CommandHost& host, doc::FeatureType type, const QUuid& editing = {});
+    // `type`: Fillet or Chamfer. `editing`: an existing feature of that type. `selected`: a feature
+    // selected in the tree, taken whole when it made faces.
+    EdgeFeatureCommand(CommandHost& host, doc::FeatureType type, const QUuid& editing = {},
+                       const QUuid& selected = {});
 
     QString id() const override { return isFillet() ? QStringLiteral("features.fillet") : QStringLiteral("features.chamfer"); }
     QString title() const override { return isFillet() ? tr("Fillet") : tr("Chamfer"); }
@@ -42,10 +48,13 @@ public:
 
     // For the smoke test / scripting: pick an edge of a body as if clicked, and set values.
     bool pickEdge(const QUuid& body, const TopoDS_Edge& edge);
+    bool pickFace(const QUuid& body, const TopoDS_Face& face);
+    void setFeatures(const std::vector<QUuid>& features);
     void setSize(double mm); // fillet radius or chamfer distance
     void setTwoDistances(double first, double second);
     void setAngleDistance(double distance, double degrees);
     int edgeCount() const { return static_cast<int>(m_edges.size()); }
+    int faceCount() const { return static_cast<int>(m_faces.size()); }
 
 private:
     bool isFillet() const { return m_type == doc::FeatureType::Fillet; }
@@ -54,12 +63,19 @@ private:
     void finish();
     // The model with this feature applied (new or edited) and rebuilt.
     doc::PartModel applied(QUuid* featureId) const;
+    // Earlier features that made faces still on the bodies (they can be taken whole).
+    std::vector<QUuid> eligibleFeatures() const;
+    bool nothingPicked() const { return m_edges.empty() && m_faces.empty() && m_features.empty(); }
 
     doc::FeatureType m_type;
     QUuid m_editing;
     doc::FilletParams m_fillet;
     doc::ChamferParams m_chamfer;
     std::vector<kernel::EdgeRef> m_edges;
+    std::vector<kernel::FaceRef> m_faces;
+    std::vector<QUuid> m_features;
+    std::vector<std::pair<QUuid, QCheckBox*>> m_featureChecks;
+    PanelGroup* m_whole = nullptr; // the Whole Features group, when there are any
     std::shared_ptr<const doc::BuildState> m_before; // the bodies the feature works on
     int m_index = 0;                                 // where the feature sits in the history
     SelectionBox* m_box = nullptr;
