@@ -72,8 +72,9 @@ each phase has to run and pass its tests before the next one starts.
 | 6 | Polish and release | Python console, tutorials, installer, performance, public beta, then v1.0 | Planned |
 
 In phase 3 so far you can extrude, revolve, sweep and loft sketches to add or cut material (an
-extrude can go up to a point or a surface and taper with a draft angle, and a revolve can turn a
-different angle each way), add fillets and chamfers
+extrude can go up to a point or a surface, taper with a draft angle or cut away what is outside the
+sketch, a revolve can turn a different angle each way about a sketch line, an axis or a model edge,
+and a sweep can follow its path or keep facing one way), add fillets and chamfers
 (one distance, two distances, or a distance and an angle) to edges, whole faces or whole features, shell a body out to a set wall thickness,
 tilt faces by a draft angle,
 mirror features, faces or bodies, drill plain, counterbored, countersunk and tapped holes (ISO metric
@@ -83,7 +84,9 @@ whole bodies, add reference planes (at a distance or an angle, through three poi
 through a point, square to an edge, or midway between two planes), axes, points and coordinate
 systems, sketch on planes and on the faces of a model, and edit, suppress or roll back any feature. Rebuild Issues lists every
 feature or equation that has a problem, and why. Pick a material from the built-in library (or
-add your own) and Mass Properties shows the mass, centre of mass and moments of inertia.
+add your own) and Mass Properties shows the mass, centre of mass and moments of inertia. The
+Appearances pane colours single faces, bodies or the whole part, and the Properties pane keeps a
+part number, description and any other properties you add.
 Equations and global variables drive dimensions and feature values (`Sketch1.D1 = Width / 2`).
 Faces and edges keep their names when you change something earlier in the history, so a fillet
 stays on the edge you picked. Parts save as `.blpart` files, and File > Export writes STEP, STL,
