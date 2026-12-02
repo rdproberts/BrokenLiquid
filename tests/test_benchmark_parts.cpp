@@ -21,11 +21,18 @@
 
 #include <QDir>
 #include <QTemporaryDir>
+#include <QtCore/private/qzipreader_p.h>
+#include <QtCore/private/qzipwriter_p.h>
 
 #include <gtest/gtest.h>
+#include <nlohmann/json.hpp>
 
+#include <chrono>
+#include <cstdio>
 #include <functional>
 #include <numbers>
+#include <string>
+#include <vector>
 
 using namespace bl;
 
@@ -183,6 +190,81 @@ struct Part {
         for (const doc::Feature& f : loaded.model.features) {
             EXPECT_EQ(f.state, doc::FeatureState::Ok) << f.name.toStdString() << ": " << f.message.toStdString();
         }
+        if (!qgetenv("BL_EXTREMES").isEmpty()) {
+            expectExtremesFailCleanly(file);
+        }
+    }
+
+    // BL_EXTREMES=1: every number of every feature in the saved file set in turn to extreme values
+    // (zero, negative, tiny, huge); each part opens and rebuilds, with errors where the value does
+    // not work, in reasonable time. Slow (hundreds of rebuilds a part), so not part of the suite.
+    void expectExtremesFailCleanly(const QString& file) const {
+        using nlohmann::json;
+        std::vector<std::pair<QString, QByteArray>> others;
+        json model;
+        {
+            QZipReader zip(file);
+            for (const QZipReader::FileInfo& info : zip.fileInfoList()) {
+                if (!info.isFile) {
+                    continue;
+                }
+                if (info.filePath == QLatin1String("model.json")) {
+                    model = json::parse(zip.fileData(info.filePath).toStdString());
+                } else {
+                    others.emplace_back(info.filePath, zip.fileData(info.filePath));
+                }
+            }
+        }
+        std::vector<std::string> paths; // JSON pointers to the numbers of the features
+        std::function<void(const json&, const std::string&)> collect = [&](const json& j, const std::string& at) {
+            if (j.is_number()) {
+                paths.push_back(at);
+            } else if (j.is_object()) {
+                for (const auto& item : j.items()) {
+                    collect(item.value(), at + "/" + item.key());
+                }
+            } else if (j.is_array()) {
+                for (size_t i = 0; i < j.size(); ++i) {
+                    collect(j[i], at + "/" + std::to_string(i));
+                }
+            }
+        };
+        collect(model.at("features"), "/features");
+        const double values[] = {0.0, -1.0, 1e-300, 1e-9, 1e9, 1e300, -1e300, 2147483647.0};
+        const QString damaged = file + QStringLiteral(".extreme.blpart");
+        double slowest = 0.0;
+        std::string slowestCase;
+        for (const std::string& path : paths) {
+            for (const double v : values) {
+                json changed = model;
+                changed[json::json_pointer(path)] = v;
+                {
+                    QZipWriter zip(damaged);
+                    for (const auto& [name, bytes] : others) {
+                        zip.addFile(name, bytes);
+                    }
+                    zip.addFile(QStringLiteral("model.json"), QByteArray::fromStdString(changed.dump()));
+                }
+                const std::string what = path + " = " + std::to_string(v);
+                std::fprintf(stderr, "extreme %s\n", what.c_str());
+                const auto start = std::chrono::steady_clock::now();
+                doc::LoadedPart loaded = doc::loadPart(damaged);
+                if (loaded.ok) {
+                    doc::rebuild(loaded.model);
+                    for (const doc::Body& b : loaded.model.bodies) {
+                        kernel::computeStats(b.shape);
+                    }
+                }
+                const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+                EXPECT_LT(seconds, 10.0) << what;
+                if (seconds > slowest) {
+                    slowest = seconds;
+                    slowestCase = what;
+                }
+            }
+        }
+        std::printf("[ extremes ] %zu numbers x %zu values, slowest %.3f s (%s)\n", paths.size(), std::size(values),
+                    slowest, slowestCase.c_str());
     }
 };
 
