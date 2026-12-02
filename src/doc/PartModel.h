@@ -165,16 +165,6 @@ struct PlaneRef {
     bool operator==(const PlaneRef&) const = default;
 };
 
-// Reference plane (PLAN.md 6.7): a plane at a distance from another one, for sketches and features
-// that need a plane where there is no face (loft profiles, mirrors).
-struct PlaneParams {
-    PlaneRef base;
-    double distance = 10.0; // mm along the base plane's normal (0: on it)
-    bool flip = false;      // the other side of the base plane
-
-    bool operator==(const PlaneParams&) const = default;
-};
-
 // Mirror (PLAN.md 6.7): bodies mirrored about a plane. The copy merges into its original when they
 // touch (a symmetric part, mirrored about one of its own faces), or becomes a body of its own.
 struct MirrorParams {
@@ -209,6 +199,30 @@ struct PointRef {
 
     bool isSet() const { return !feature.isNull() || edge || face; }
     bool operator==(const PointRef&) const = default;
+};
+
+// Reference plane (PLAN.md 6.7), for sketches and features that need a plane where there is no
+// face (loft profiles, mirrors):
+//   Offset: at a distance from a plane (a default plane, a reference plane or a flat face);
+//   Angle: through a line running along a plane, turned from it by an angle;
+//   ThreePoints: through three points;
+//   ParallelAtPoint: parallel to a plane, through a point;
+//   NormalToCurve: square to an edge, at its start, middle or end;
+//   MidPlane: midway between two parallel planes.
+enum class PlaneKind { Offset, Angle, ThreePoints, ParallelAtPoint, NormalToCurve, MidPlane };
+
+struct PlaneParams {
+    PlaneKind kind = PlaneKind::Offset;
+    PlaneRef base;          // Offset, Angle, ParallelAtPoint; MidPlane: the first plane
+    double distance = 10.0; // Offset: mm along the base plane's normal (0: on it)
+    bool flip = false;      // Offset: the other side of the base plane; the others: the normal turned round
+    AxisRef axis = AxisRef{0};     // Angle: the line it turns about (running along the base plane)
+    double angle = 45.0;           // Angle: degrees, right-handed about the line
+    PointRef point1, point2, point3; // ThreePoints; ParallelAtPoint: point1; NormalToCurve: point1, an edge's
+                                     // start, middle or end
+    PlaneRef plane2 = PlaneRef{0, {}, std::nullopt}; // MidPlane: the second plane
+
+    bool operator==(const PlaneParams&) const = default;
 };
 
 // Reference Axis (PLAN.md 6.7): a line for patterns and later features, from a picked edge or

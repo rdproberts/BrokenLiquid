@@ -441,10 +441,19 @@ bool savePart(const PartModel& m, const QString& path, QString* error) {
         }
         case FeatureType::Plane: {
             const PlaneParams& p = f.plane;
+            static const char* const kinds[] = {"offset", "angle", "threePoints", "parallelAtPoint", "normalToCurve",
+                                                "midPlane"};
             j["type"] = "plane";
+            j["kind"] = kinds[static_cast<int>(p.kind)];
             j["base"] = planeRefJson(p.base);
             j["distance"] = p.distance;
             j["flip"] = p.flip;
+            j["axis"] = axisRefJson(p.axis);
+            j["angle"] = p.angle;
+            j["point1"] = pointRefJson(p.point1);
+            j["point2"] = pointRefJson(p.point2);
+            j["point3"] = pointRefJson(p.point3);
+            j["plane2"] = planeRefJson(p.plane2);
             break;
         }
         case FeatureType::Axis: {
@@ -769,9 +778,23 @@ LoadedPart loadPart(const QString& path) {
                 f.mirror.merge = j.value("merge", true);
             } else if (type == "plane") {
                 f.type = FeatureType::Plane;
-                f.plane.base = planeRefFrom(j.at("base"));
-                f.plane.distance = j.value("distance", 10.0);
-                f.plane.flip = j.value("flip", false);
+                PlaneParams& p = f.plane;
+                const std::string kind = j.value("kind", std::string("offset"));
+                p.kind = kind == "angle"             ? PlaneKind::Angle
+                         : kind == "threePoints"     ? PlaneKind::ThreePoints
+                         : kind == "parallelAtPoint" ? PlaneKind::ParallelAtPoint
+                         : kind == "normalToCurve"   ? PlaneKind::NormalToCurve
+                         : kind == "midPlane"        ? PlaneKind::MidPlane
+                                                     : PlaneKind::Offset;
+                p.base = planeRefFrom(j.at("base"));
+                p.distance = j.value("distance", 10.0);
+                p.flip = j.value("flip", false);
+                p.axis = axisRefFrom(j.value("axis", json::object()));
+                p.angle = j.value("angle", 45.0);
+                p.point1 = pointRefFrom(j.value("point1", json::object()));
+                p.point2 = pointRefFrom(j.value("point2", json::object()));
+                p.point3 = pointRefFrom(j.value("point3", json::object()));
+                p.plane2 = planeRefFrom(j.value("plane2", json::object()));
             } else if (type == "axis") {
                 f.type = FeatureType::Axis;
                 AxisParams& p = f.axis;

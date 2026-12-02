@@ -92,7 +92,13 @@ std::vector<Slot> slotsOf(PartModel& m) {
             break;
         case FeatureType::Shell: add("Thickness", Kind::Length, &f.shell.thickness); break;
         case FeatureType::Draft: add("Angle", Kind::Angle, &f.draft.angle); break;
-        case FeatureType::Plane: add("Distance", Kind::Length, &f.plane.distance, Slot::Range::NonNegative); break;
+        case FeatureType::Plane:
+            if (f.plane.kind == PlaneKind::Offset) {
+                add("Distance", Kind::Length, &f.plane.distance, Slot::Range::NonNegative);
+            } else if (f.plane.kind == PlaneKind::Angle) {
+                add("Angle", Kind::Angle, &f.plane.angle, Slot::Range::Any);
+            }
+            break;
         case FeatureType::Pattern:
             if (f.pattern.type == PatternType::Linear) {
                 add("Spacing", Kind::Length, &f.pattern.spacing);

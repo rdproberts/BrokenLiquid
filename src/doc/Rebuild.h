@@ -77,6 +77,12 @@ std::optional<gp_Ax1> resolveAxis(const AxisRef& ref, const BuildState& state, Q
 // The point `ref` stands for in `state` (the origin when nothing is set). Null, with `why`, if its
 // edge, face or reference point is gone, or the edge has no such point (the centre of a line).
 std::optional<gp_Pnt> resolvePoint(const PointRef& ref, const BuildState& state, QString* why = nullptr);
+// The point an edge reference stands for (its start, middle or end) and the edge's direction
+// there. Null, with `why`, if the edge is gone, `ref` is not on an edge, or it has no direction.
+std::optional<gp_Ax1> curveAt(const PointRef& ref, const BuildState& state, QString* why = nullptr);
+// What a reference plane feature makes in `state` (also the command's preview). Null, with `why`,
+// if a reference is gone or they make no plane (three points in a line, planes not parallel).
+std::optional<gp_Ax3> planeOf(const PlaneParams& params, const BuildState& state, QString* why = nullptr);
 // What a reference axis or point feature makes in `state`. Null, with `why`, on failure.
 std::optional<gp_Ax1> axisOf(const AxisParams& params, const BuildState& state, QString* why = nullptr);
 std::optional<gp_Pnt> pointOf(const PointParams& params, const BuildState& state, QString* why = nullptr);

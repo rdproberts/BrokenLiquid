@@ -75,8 +75,9 @@ In phase 3 so far you can extrude, revolve, sweep and loft sketches to add or cu
 fillets and chamfers, shell a body out to a set wall thickness, tilt faces by a draft angle,
 mirror bodies, drill plain, counterbored and countersunk holes, copy features or bodies in
 linear and circular patterns, join, cut and intersect bodies (Combine), move, turn and copy
-whole bodies, add reference planes, axes, points and coordinate systems, sketch on planes and on
-the faces of a model, and edit, suppress or roll back any feature. Rebuild Issues lists every
+whole bodies, add reference planes (at a distance or an angle, through three points, parallel
+through a point, square to an edge, or midway between two planes), axes, points and coordinate
+systems, sketch on planes and on the faces of a model, and edit, suppress or roll back any feature. Rebuild Issues lists every
 feature or equation that has a problem, and why. Pick a material from the built-in library (or
 add your own) and Mass Properties shows the mass, centre of mass and moments of inertia.
 Equations and global variables drive dimensions and feature values (`Sketch1.D1 = Width / 2`).

@@ -17,9 +17,13 @@
 
 #include <gtest/gtest.h>
 
+#include <cmath>
 #include <functional>
+#include <numbers>
 
 using namespace bl;
+
+constexpr double kPi = std::numbers::pi;
 
 namespace {
 
@@ -349,6 +353,196 @@ TEST(ReferenceGeometry, PatternAboutAReferenceAxisEquationsAndFiles) {
     ASSERT_EQ(loaded.model.points.size(), 1u);
     EXPECT_NEAR(offLine(loaded.model.axes.front().axis, gp_Pnt(10, 10, 0)), 0.0, 1e-9);
     EXPECT_NEAR(loaded.model.points.front().point.Y(), 10.0, 1e-9);
+}
+
+namespace {
+
+const doc::BuiltPlane* builtPlane(const doc::PartModel& m, const QUuid& id) {
+    for (const doc::BuiltPlane& p : m.planes) {
+        if (p.id == id) {
+            return &p;
+        }
+    }
+    return nullptr;
+}
+
+// Distance from `p` to the plane `axes`.
+double offPlane(const gp_Ax3& axes, const gp_Pnt& p) {
+    return std::abs(gp_Vec(axes.Location(), p).Dot(gp_Vec(axes.Direction())));
+}
+
+doc::PlaneRef standardRef(int which) {
+    doc::PlaneRef r;
+    r.standard = which;
+    return r;
+}
+
+} // namespace
+
+TEST(ReferencePlane, AtAnAngleThroughALine) {
+    Block b;
+    // The Top plane (y = 0) turned 30 degrees about the bottom front edge, which runs along it.
+    doc::AxisRef edge;
+    edge.edge = kernel::edgeReferenceTo(b.named(), b.bottomFront());
+    const QUuid tilted = b.add(doc::FeatureType::Plane, [&](doc::Feature& f) {
+        f.name = QStringLiteral("Plane1");
+        f.plane.kind = doc::PlaneKind::Angle;
+        f.plane.base = standardRef(1);
+        f.plane.axis = edge;
+        f.plane.angle = 30.0;
+    });
+    const doc::BuiltPlane* p = builtPlane(b.m, tilted);
+    ASSERT_NE(p, nullptr) << b.feature(tilted).message.toStdString();
+    EXPECT_NEAR(std::abs(p->axes.Direction().Y()), std::cos(kPi / 6), 1e-9);
+    EXPECT_NEAR(std::abs(p->axes.Direction().Z()), std::sin(kPi / 6), 1e-9);
+    EXPECT_LT(offPlane(p->axes, gp_Pnt(0, 0, 0)), 1e-9);
+    EXPECT_LT(offPlane(p->axes, gp_Pnt(40, 0, 0)), 1e-9);
+
+    // Driven by an equation; a default axis works too: the Front plane turned 90 degrees about Y.
+    b.m.equations.push_back({QStringLiteral("Plane1.Angle"), QStringLiteral("60deg")});
+    doc::rebuild(b.m);
+    EXPECT_NEAR(std::abs(builtPlane(b.m, tilted)->axes.Direction().Z()), std::sin(kPi / 3), 1e-9);
+    const QUuid upright = b.add(doc::FeatureType::Plane, [&](doc::Feature& f) {
+        f.plane.kind = doc::PlaneKind::Angle;
+        f.plane.base = standardRef(0);
+        f.plane.axis.standard = 1;
+        f.plane.angle = 90.0;
+    });
+    ASSERT_NE(builtPlane(b.m, upright), nullptr);
+    EXPECT_TRUE(builtPlane(b.m, upright)->axes.Direction().IsEqual(gp_Dir(1, 0, 0), 1e-9));
+
+    // A line square to the plane does not tilt it.
+    const QUuid square = b.add(doc::FeatureType::Plane, [&](doc::Feature& f) {
+        f.plane.kind = doc::PlaneKind::Angle;
+        f.plane.base = standardRef(0);
+        f.plane.axis.standard = 2;
+    });
+    EXPECT_EQ(b.feature(square).state, doc::FeatureState::Error);
+}
+
+TEST(ReferencePlane, ThroughPointsParallelAndSquareToAnEdge) {
+    Block b;
+    std::vector<QUuid> corners;
+    for (const gp_Pnt& at : {gp_Pnt(0, 0, 10), gp_Pnt(40, 0, 10), gp_Pnt(0, 20, 10), gp_Pnt(20, 0, 10)}) {
+        corners.push_back(b.add(doc::FeatureType::Point, [&](doc::Feature& f) {
+            f.point.x = at.X();
+            f.point.y = at.Y();
+            f.point.z = at.Z();
+        }));
+    }
+    const auto pointAt = [&](size_t i) {
+        doc::PointRef r;
+        r.feature = corners[i];
+        return r;
+    };
+
+    // Three points.
+    const QUuid three = b.add(doc::FeatureType::Plane, [&](doc::Feature& f) {
+        f.plane.kind = doc::PlaneKind::ThreePoints;
+        f.plane.point1 = pointAt(0);
+        f.plane.point2 = pointAt(1);
+        f.plane.point3 = pointAt(2);
+    });
+    ASSERT_NE(builtPlane(b.m, three), nullptr) << b.feature(three).message.toStdString();
+    EXPECT_TRUE(builtPlane(b.m, three)->axes.Location().IsEqual(gp_Pnt(0, 0, 10), 1e-9));
+    EXPECT_TRUE(builtPlane(b.m, three)->axes.Direction().IsEqual(gp_Dir(0, 0, 1), 1e-9));
+    b.m.feature(three)->plane.flip = true;
+    doc::rebuild(b.m);
+    EXPECT_TRUE(builtPlane(b.m, three)->axes.Direction().IsEqual(gp_Dir(0, 0, -1), 1e-9));
+    b.m.feature(three)->plane.point3 = pointAt(3); // in line with the first two
+    doc::rebuild(b.m);
+    EXPECT_EQ(b.feature(three).state, doc::FeatureState::Error);
+    EXPECT_EQ(builtPlane(b.m, three), nullptr);
+
+    // Parallel to the Front plane, through the centre of the hole's top edge: it follows the top.
+    doc::PointRef centre;
+    centre.edge = kernel::edgeReferenceTo(b.named(), b.holeEdge(10.0));
+    centre.at = doc::PointAt::Centre;
+    const QUuid parallel = b.add(doc::FeatureType::Plane, [&](doc::Feature& f) {
+        f.plane.kind = doc::PlaneKind::ParallelAtPoint;
+        f.plane.base = standardRef(0);
+        f.plane.point1 = centre;
+    });
+    ASSERT_NE(builtPlane(b.m, parallel), nullptr) << b.feature(parallel).message.toStdString();
+    EXPECT_TRUE(builtPlane(b.m, parallel)->axes.Location().IsEqual(gp_Pnt(0, 0, 10), 1e-9));
+    EXPECT_TRUE(builtPlane(b.m, parallel)->axes.Direction().IsEqual(gp_Dir(0, 0, 1), 1e-9));
+    b.m.features[1].extrude.depth = 25.0;
+    doc::rebuild(b.m);
+    ASSERT_NE(builtPlane(b.m, parallel), nullptr) << b.feature(parallel).message.toStdString();
+    EXPECT_NEAR(builtPlane(b.m, parallel)->axes.Location().Z(), 25.0, 1e-9);
+
+    // Square to the bottom front edge, at its middle and at its start.
+    doc::PointRef middle;
+    middle.edge = kernel::edgeReferenceTo(b.named(), b.bottomFront());
+    middle.at = doc::PointAt::Middle;
+    const QUuid normal = b.add(doc::FeatureType::Plane, [&](doc::Feature& f) {
+        f.plane.kind = doc::PlaneKind::NormalToCurve;
+        f.plane.point1 = middle;
+    });
+    const doc::BuiltPlane* n = builtPlane(b.m, normal);
+    ASSERT_NE(n, nullptr) << b.feature(normal).message.toStdString();
+    EXPECT_TRUE(n->axes.Location().IsEqual(gp_Pnt(20, 0, 0), 1e-9));
+    EXPECT_NEAR(std::abs(n->axes.Direction().X()), 1.0, 1e-9);
+    doc::PointRef start = middle;
+    start.at = doc::PointAt::Start;
+    start.hint = {40.0, 0.0, 0.0};
+    b.m.feature(normal)->plane.point1 = start;
+    doc::rebuild(b.m);
+    EXPECT_TRUE(builtPlane(b.m, normal)->axes.Location().IsEqual(gp_Pnt(40, 0, 0), 1e-9));
+    middle.at = doc::PointAt::Centre; // a straight edge has no centre
+    b.m.feature(normal)->plane.point1 = middle;
+    doc::rebuild(b.m);
+    EXPECT_EQ(b.feature(normal).state, doc::FeatureState::Error);
+}
+
+TEST(ReferencePlane, MidwayBetweenTwoPlanesAndSaved) {
+    Block b;
+    doc::PlaneRef top;
+    top.face = kernel::referenceTo(b.named(), b.face([](const BRepAdaptor_Surface& s) {
+        return s.GetType() == GeomAbs_Plane && std::abs(s.Plane().Location().Z() - 10.0) < 1e-6 &&
+               std::abs(s.Plane().Axis().Direction().Z()) > 0.5;
+    }));
+    const QUuid mid = b.add(doc::FeatureType::Plane, [&](doc::Feature& f) {
+        f.plane.kind = doc::PlaneKind::MidPlane;
+        f.plane.base = standardRef(0);
+        f.plane.plane2 = top;
+    });
+    ASSERT_NE(builtPlane(b.m, mid), nullptr) << b.feature(mid).message.toStdString();
+    EXPECT_NEAR(builtPlane(b.m, mid)->axes.Location().Z(), 5.0, 1e-9);
+    EXPECT_TRUE(builtPlane(b.m, mid)->axes.Direction().IsEqual(gp_Dir(0, 0, 1), 1e-9));
+    b.m.features[1].extrude.depth = 30.0;
+    doc::rebuild(b.m);
+    EXPECT_NEAR(builtPlane(b.m, mid)->axes.Location().Z(), 15.0, 1e-9);
+
+    const QUuid crossing = b.add(doc::FeatureType::Plane, [&](doc::Feature& f) {
+        f.plane.kind = doc::PlaneKind::MidPlane;
+        f.plane.base = standardRef(0);
+        f.plane.plane2 = standardRef(2);
+    });
+    EXPECT_EQ(b.feature(crossing).state, doc::FeatureState::Error);
+
+    // Every kind saves and loads as it was.
+    const QUuid angled = b.add(doc::FeatureType::Plane, [&](doc::Feature& f) {
+        f.plane.kind = doc::PlaneKind::Angle;
+        f.plane.base = standardRef(1);
+        f.plane.axis.edge = kernel::edgeReferenceTo(b.named(), b.bottomFront());
+        f.plane.angle = -20.0;
+        f.plane.flip = true;
+    });
+    ASSERT_NE(builtPlane(b.m, angled), nullptr) << b.feature(angled).message.toStdString();
+    QTemporaryDir dir;
+    const QString path = QDir(dir.path()).filePath(QStringLiteral("planes.blpart"));
+    QString error;
+    ASSERT_TRUE(doc::savePart(b.m, path, &error)) << error.toStdString();
+    doc::LoadedPart loaded = doc::loadPart(path);
+    ASSERT_TRUE(loaded.ok) << loaded.error.toStdString();
+    doc::rebuild(loaded.model);
+    for (const QUuid& id : {mid, crossing, angled}) {
+        EXPECT_TRUE(loaded.model.feature(id)->plane == b.feature(id).plane);
+    }
+    ASSERT_NE(builtPlane(loaded.model, angled), nullptr);
+    EXPECT_TRUE(builtPlane(loaded.model, angled)->axes.IsCoplanar(builtPlane(b.m, angled)->axes, 1e-9, 1e-9));
+    EXPECT_TRUE(builtPlane(loaded.model, angled)->axes.Direction().IsEqual(builtPlane(b.m, angled)->axes.Direction(), 1e-9));
 }
 
 TEST(CoordinateSystem, FromPicksSquaredUpAndSaved) {

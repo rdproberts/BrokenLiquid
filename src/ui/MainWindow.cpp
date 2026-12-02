@@ -46,6 +46,7 @@
 #include <BRepAdaptor_Surface.hxx>
 #include <BRepBuilderAPI_Transform.hxx>
 #include <BRep_Tool.hxx>
+#include <gp_Lin.hxx>
 #include <BRepGProp.hxx>
 #include <GProp_GProps.hxx>
 #include <BRep_Builder.hxx>
@@ -2799,6 +2800,9 @@ void MainWindow::runDemo(const QString& demo) {
             if (demo.startsWith(QLatin1String("part-plane"))) {
                 runPlaneDemo(demo == QLatin1String("part-plane-panel"));
             }
+            if (demo.startsWith(QLatin1String("part-refplanes"))) {
+                runRefPlanesDemo(demo == QLatin1String("part-refplanes-panel"));
+            }
             if (demo == QLatin1String("part-check")) {
                 int checked = 0;
                 spdlog::info("demo part-check: {}", checkGeometryHtml(*activeDocument(), &checked).toStdString());
@@ -3648,6 +3652,114 @@ void MainWindow::runPlaneDemo(bool stopInPanel) {
         return;
     }
     spdlog::info("demo part-plane: {} bodies", d->model().bodies.size());
+    if (m_activeView) {
+        m_activeView->viewer()->setStandardView(render::StandardView::Isometric);
+    }
+}
+
+void MainWindow::runRefPlanesDemo(bool stopInPanel) {
+    // On the bracket of the part demo: a plane of each kind made from picks, as a user would.
+    doc::Document* d = activeDocument();
+    if (!d || d->model().bodies.empty()) {
+        return;
+    }
+    const doc::Body& body = d->model().bodies.front();
+    const QUuid bodyId = body.id;
+    TopoDS_Shape front, back, bottomBack, upright;
+    std::vector<gp_Pnt> frontCorners;
+    std::vector<TopoDS_Shape> frontVertices;
+    double maxZ = -1e100, minZ = 1e100, lowest = 1e100;
+    for (TopExp_Explorer it(body.shape, TopAbs_FACE); it.More(); it.Next()) {
+        const auto plane = planarFace(it.Current());
+        if (plane && plane->Axis().Direction().Z() > 0.999 && plane->Location().Z() > maxZ) {
+            maxZ = plane->Location().Z();
+            front = it.Current();
+        }
+        if (plane && plane->Axis().Direction().Z() < -0.999 && plane->Location().Z() < minZ) {
+            minZ = plane->Location().Z();
+            back = it.Current();
+        }
+    }
+    for (TopExp_Explorer it(body.shape, TopAbs_EDGE); it.More(); it.Next()) {
+        const BRepAdaptor_Curve c(TopoDS::Edge(it.Current()));
+        if (c.GetType() != GeomAbs_Line) {
+            continue;
+        }
+        const gp_Pnt mid = c.Value((c.FirstParameter() + c.LastParameter()) / 2);
+        if (std::abs(c.Line().Direction().X()) > 0.999 && std::abs(mid.Z() - minZ) < 1e-6 && mid.Y() < lowest) {
+            lowest = mid.Y();
+            bottomBack = it.Current();
+        }
+        if (std::abs(c.Line().Direction().Z()) > 0.999) {
+            upright = it.Current();
+        }
+    }
+    for (TopExp_Explorer it(front, TopAbs_VERTEX); it.More(); it.Next()) {
+        frontVertices.push_back(it.Current());
+        frontCorners.push_back(BRep_Tool::Pnt(TopoDS::Vertex(it.Current())));
+    }
+    if (front.IsNull() || back.IsNull() || bottomBack.IsNull() || upright.IsNull() || frontCorners.size() < 3) {
+        spdlog::error("demo part-refplanes: the bracket is not as expected");
+        return;
+    }
+    // Three front corners not in a line: the first, the one farthest from it, the one farthest
+    // from the line through those two.
+    size_t farthest = 1, wide = 1;
+    for (size_t i = 1; i < frontCorners.size(); ++i) {
+        if (frontCorners[i].Distance(frontCorners[0]) > frontCorners[farthest].Distance(frontCorners[0])) {
+            farthest = i;
+        }
+    }
+    const gp_Lin line(frontCorners[0], gp_Dir(gp_Vec(frontCorners[0], frontCorners[farthest])));
+    for (size_t i = 1; i < frontCorners.size(); ++i) {
+        if (line.Distance(frontCorners[i]) > line.Distance(frontCorners[wide])) {
+            wide = i;
+        }
+    }
+
+    struct Step {
+        doc::PlaneKind kind;
+        std::vector<TopoDS_Shape> picks;
+        const char* what;
+    };
+    const std::vector<Step> steps = {
+        {doc::PlaneKind::MidPlane, {back, front}, "midway between the back and front faces"},
+        {doc::PlaneKind::ThreePoints, {frontVertices[0], frontVertices[farthest], frontVertices[wide]}, "through three front corners"},
+        {doc::PlaneKind::NormalToCurve, {upright}, "square to an upright edge"},
+        {doc::PlaneKind::ParallelAtPoint, {back, frontVertices[0]}, "parallel to the back, through a front corner"},
+        {doc::PlaneKind::Angle, {back, bottomBack}, "turned 30 degrees about the bottom back edge"},
+    };
+    for (size_t k = 0; k < steps.size(); ++k) {
+        const Step& step = steps[k];
+        startPlane();
+        auto* command = dynamic_cast<PlaneCommand*>(m_command.get());
+        if (!command) {
+            return;
+        }
+        doc::PlaneParams params;
+        params.kind = step.kind;
+        params.angle = 30.0;
+        command->setParams(params);
+        for (const TopoDS_Shape& pick : step.picks) {
+            if (!command->pickShape(bodyId, pick)) {
+                spdlog::error("demo part-refplanes: a pick was refused ({})", step.what);
+            }
+        }
+        if (stopInPanel && k + 1 == steps.size()) {
+            return;
+        }
+        const size_t before = d->model().planes.size();
+        finishCommand(true);
+        if (m_command || d->model().planes.size() != before + 1) {
+            spdlog::error("demo part-refplanes: plane refused ({})", step.what);
+            finishCommand(false, true);
+            return;
+        }
+        const gp_Ax3& axes = d->model().planes.back().axes;
+        spdlog::info("demo part-refplanes: plane {} at ({:.2f}, {:.2f}, {:.2f}), normal ({:.3f}, {:.3f}, {:.3f})",
+                     step.what, axes.Location().X(), axes.Location().Y(), axes.Location().Z(),
+                     axes.Direction().X(), axes.Direction().Y(), axes.Direction().Z());
+    }
     if (m_activeView) {
         m_activeView->viewer()->setStandardView(render::StandardView::Isometric);
     }

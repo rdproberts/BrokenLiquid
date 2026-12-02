@@ -856,18 +856,14 @@ void buildDraft(Feature& f, BuildState& state) {
     }
 }
 
-// Reference plane: the base plane moved along its normal.
 void buildPlane(Feature& f, BuildState& state) {
     QString why;
-    const std::optional<gp_Ax3> base = resolvePlane(f.plane.base, state, &why);
-    if (!base) {
+    const std::optional<gp_Ax3> axes = planeOf(f.plane, state, &why);
+    if (!axes) {
         setError(f, why);
         return;
     }
-    const double d = f.plane.flip ? -f.plane.distance : f.plane.distance;
-    gp_Ax3 axes = *base;
-    axes.Translate(gp_Vec(base->Direction()) * d);
-    state.planes.push_back({f.id, axes});
+    state.planes.push_back({f.id, *axes});
 }
 
 // Combine: the main body joined with, cut by or cut down to the other bodies, one after another.
@@ -1562,6 +1558,127 @@ std::optional<gp_Ax1> axisOf(const AxisParams& p, const BuildState& state, QStri
     }
     }
     return fail(tr("Unknown kind of axis."));
+}
+
+std::optional<gp_Ax1> curveAt(const PointRef& ref, const BuildState& state, QString* why) {
+    const auto fail = [why](const QString& text) {
+        if (why) {
+            *why = text;
+        }
+        return std::nullopt;
+    };
+    if (!ref.edge || ref.at == PointAt::Centre) {
+        return fail(tr("Pick an edge, and where on it: its start, middle or end."));
+    }
+    const kernel::ResolvedEdge r = kernel::resolveEdge(shapesOf(state), *ref.edge);
+    if (r.status == kernel::RefStatus::Missing) {
+        return fail(tr("The edge is gone. Edit the feature and pick it again."));
+    }
+    BRepAdaptor_Curve curve(r.edge);
+    const double u0 = curve.FirstParameter(), u1 = curve.LastParameter();
+    double u = 0.5 * (u0 + u1);
+    if (ref.at != PointAt::Middle) {
+        // The end nearest where the picked one was: an edge may run the other way after a rebuild.
+        const gp_Pnt hint(ref.hint[0], ref.hint[1], ref.hint[2]);
+        u = curve.Value(u0).Distance(hint) <= curve.Value(u1).Distance(hint) ? u0 : u1;
+    }
+    gp_Pnt at;
+    gp_Vec along;
+    curve.D1(u, at, along);
+    if (along.Magnitude() < 1e-9) {
+        return fail(tr("The edge has no direction there."));
+    }
+    return gp_Ax1(at, gp_Dir(along));
+}
+
+std::optional<gp_Ax3> planeOf(const PlaneParams& p, const BuildState& state, QString* why) {
+    const auto fail = [why](const QString& text) {
+        if (why) {
+            *why = text;
+        }
+        return std::nullopt;
+    };
+    // `axes` moved along its normal to pass through `at`.
+    const auto through = [](gp_Ax3 axes, const gp_Pnt& at) {
+        axes.Translate(gp_Vec(axes.Direction()) * gp_Vec(axes.Location(), at).Dot(gp_Vec(axes.Direction())));
+        return axes;
+    };
+    std::optional<gp_Ax3> axes;
+    switch (p.kind) {
+    case PlaneKind::Offset: {
+        axes = resolvePlane(p.base, state, why);
+        if (axes) {
+            axes->Translate(gp_Vec(axes->Direction()) * (p.flip ? -p.distance : p.distance));
+        }
+        return axes; // Flip moves it to the other side instead of turning it round
+    }
+    case PlaneKind::Angle: {
+        const std::optional<gp_Ax3> base = resolvePlane(p.base, state, why);
+        const std::optional<gp_Ax1> line = base ? resolveAxis(p.axis, state, why) : std::nullopt;
+        if (!line) {
+            return std::nullopt;
+        }
+        if (std::abs(line->Direction().Dot(base->Direction())) > 1e-6) {
+            return fail(tr("The line it turns about must run along the plane (parallel to it)."));
+        }
+        axes = through(*base, line->Location());
+        axes->Rotate(*line, p.angle * std::numbers::pi / 180.0);
+        break;
+    }
+    case PlaneKind::ThreePoints: {
+        const std::optional<gp_Pnt> a = resolvePoint(p.point1, state, why);
+        const std::optional<gp_Pnt> b = a ? resolvePoint(p.point2, state, why) : std::nullopt;
+        const std::optional<gp_Pnt> c = b ? resolvePoint(p.point3, state, why) : std::nullopt;
+        if (!c) {
+            return std::nullopt;
+        }
+        const gp_Vec ab(*a, *b), ac(*a, *c);
+        const gp_Vec normal = ab.Crossed(ac);
+        if (ab.Magnitude() < 1e-6 || normal.Magnitude() < 1e-6 * std::max(1.0, ab.Magnitude() * ac.Magnitude())) {
+            return fail(tr("The three points are in a line, so they make no plane: pick another point."));
+        }
+        axes = gp_Ax3(*a, gp_Dir(normal), gp_Dir(ab));
+        break;
+    }
+    case PlaneKind::ParallelAtPoint: {
+        const std::optional<gp_Ax3> base = resolvePlane(p.base, state, why);
+        const std::optional<gp_Pnt> at = base ? resolvePoint(p.point1, state, why) : std::nullopt;
+        if (!at) {
+            return std::nullopt;
+        }
+        axes = through(*base, *at);
+        break;
+    }
+    case PlaneKind::NormalToCurve: {
+        const std::optional<gp_Ax1> at = curveAt(p.point1, state, why);
+        if (!at) {
+            return std::nullopt;
+        }
+        axes = gp_Ax3(at->Location(), at->Direction());
+        break;
+    }
+    case PlaneKind::MidPlane: {
+        const std::optional<gp_Ax3> a = resolvePlane(p.base, state, why);
+        const std::optional<gp_Ax3> b = a ? resolvePlane(p.plane2, state, why) : std::nullopt;
+        if (!b) {
+            return std::nullopt;
+        }
+        if (a->Direction().XYZ().Crossed(b->Direction().XYZ()).Modulus() > 1e-6) {
+            return fail(tr("The two planes are not parallel, so there is no plane midway between them."));
+        }
+        const double gap = gp_Vec(a->Location(), b->Location()).Dot(gp_Vec(a->Direction()));
+        axes = *a;
+        axes->Translate(gp_Vec(a->Direction()) * (0.5 * gap));
+        break;
+    }
+    }
+    if (!axes) {
+        return fail(tr("Unknown kind of plane."));
+    }
+    if (p.flip) {
+        axes = gp_Ax3(axes->Location(), axes->Direction().Reversed(), axes->XDirection());
+    }
+    return axes;
 }
 
 std::optional<gp_Pnt> pointOf(const PointParams& p, const BuildState& state, QString* why) {
