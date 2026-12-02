@@ -3,8 +3,11 @@
 #include "sketch/Solver.h"
 
 #include <gtest/gtest.h>
+#include <nlohmann/json.hpp>
 
 #include <cmath>
+#include <functional>
+#include <limits>
 #include <numbers>
 
 using namespace bl::sketch;
@@ -272,4 +275,39 @@ TEST(SketchOperations, SketchDoctorFindsAndRepairs) {
     expectNear(pointOf(s, s.curve(a)->p2), pointOf(s, s.curve(b)->p1).x, pointOf(s, s.curve(b)->p1).y);
     issues = diagnose(s, 0.2);
     EXPECT_EQ(count(IssueKind::Gap) + count(IssueKind::Duplicate) + count(IssueKind::ZeroLength), 0);
+}
+
+TEST(SketchFile, RejectsDamagedSketches) {
+    Sketch s;
+    const Id line = s.addLine(0, 0, 10, 0);
+    const Id circle = s.addCircle(20, 0, 5);
+    s.addRelation(ConstraintType::Horizontal, {line});
+    s.addDimension(ConstraintType::Radius, {circle});
+    const nlohmann::json good = s.toJson();
+    Sketch out;
+    std::string error;
+    ASSERT_TRUE(Sketch::fromJson(good, out, &error)) << error;
+    EXPECT_EQ(out.curves().size(), 2u);
+    EXPECT_EQ(out.constraints().size(), 2u);
+
+    // Each damage on its own: the file is refused with a reason, and `out` keeps what it had.
+    auto refused = [&](const std::function<void(nlohmann::json&)>& damage) {
+        nlohmann::json j = good;
+        damage(j);
+        Sketch keep;
+        keep.addLine(1, 2, 3, 4);
+        std::string why;
+        const bool loaded = Sketch::fromJson(j, keep, &why);
+        EXPECT_EQ(keep.curves().size(), 1u);
+        return !loaded && !why.empty();
+    };
+    EXPECT_TRUE(refused([](nlohmann::json& j) { j["curves"][0]["p2"] = 999; }));         // no such point
+    EXPECT_TRUE(refused([](nlohmann::json& j) { j["curves"][1]["center"] = 0; }));       // circle without centre
+    EXPECT_TRUE(refused([](nlohmann::json& j) { j["curves"][1]["radius"] = -1.0; }));    // no radius
+    EXPECT_TRUE(refused([](nlohmann::json& j) { j["constraints"][0]["refs"] = nlohmann::json::array({999}); })); // dangling relation
+    EXPECT_TRUE(refused([&](nlohmann::json& j) { j["constraints"][0]["refs"] = nlohmann::json::array({j["constraints"][1]["id"].get<int>()}); }));
+    EXPECT_TRUE(refused([](nlohmann::json& j) { j["points"][1]["id"] = j["points"][0]["id"]; })); // repeated id
+    EXPECT_TRUE(refused([](nlohmann::json& j) { j["next"] = 2; }));                     // ids at or past next
+    EXPECT_TRUE(refused([](nlohmann::json& j) { j["points"][0]["x"] = std::numeric_limits<double>::quiet_NaN(); }));
+    EXPECT_TRUE(refused([](nlohmann::json& j) { j["curves"][0]["type"] = "spline"; }));
 }

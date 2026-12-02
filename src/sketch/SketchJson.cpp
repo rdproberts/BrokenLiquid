@@ -4,6 +4,11 @@
 
 #include <nlohmann/json.hpp>
 
+#include <cmath>
+#include <map>
+#include <stdexcept>
+#include <string>
+
 namespace bl::sketch {
 namespace {
 
@@ -14,6 +19,52 @@ const char* curveTypeName(CurveType t) {
     case CurveType::Arc: return "arc";
     }
     return "line";
+}
+
+// A damaged or hand-edited file must not reach the solver, which reads a curve's points without
+// looking: every id once (and below `next`, so new items never reuse one), every curve's points
+// there, every relation's references there, coordinates finite.
+void check(const Sketch& s, Id next) {
+    enum class Kind { Point, Curve, Constraint };
+    std::map<Id, Kind> ids;
+    auto fresh = [&](Id id, Kind kind, const char* what) {
+        if (id <= 0 || id >= next || !ids.emplace(id, kind).second) {
+            throw std::runtime_error(std::string("a ") + what + " has a bad or repeated id (" + std::to_string(id) + ")");
+        }
+    };
+    auto isPoint = [&](Id id) {
+        const auto it = ids.find(id);
+        return it != ids.end() && it->second == Kind::Point;
+    };
+    for (const Point& p : s.points()) {
+        fresh(p.id, Kind::Point, "point");
+        if (!std::isfinite(p.x) || !std::isfinite(p.y)) {
+            throw std::runtime_error("point " + std::to_string(p.id) + " has no valid position");
+        }
+    }
+    for (const Curve& c : s.curves()) {
+        fresh(c.id, Kind::Curve, "curve");
+        const bool ends = c.type != CurveType::Circle;
+        const bool centre = c.type != CurveType::Line;
+        if ((ends && (!isPoint(c.p1) || !isPoint(c.p2))) || (centre && !isPoint(c.center))) {
+            throw std::runtime_error("curve " + std::to_string(c.id) + " is missing one of its points");
+        }
+        if (c.type == CurveType::Circle && !(std::isfinite(c.radius) && c.radius > 0.0)) {
+            throw std::runtime_error("circle " + std::to_string(c.id) + " has no valid radius");
+        }
+    }
+    for (const Constraint& k : s.constraints()) {
+        fresh(k.id, Kind::Constraint, "relation");
+        if (!std::isfinite(k.value)) {
+            throw std::runtime_error("relation " + std::to_string(k.id) + " has no valid value");
+        }
+        for (const Id r : k.refs) {
+            const auto it = ids.find(r);
+            if (it == ids.end() || it->second == Kind::Constraint) {
+                throw std::runtime_error("relation " + std::to_string(k.id) + " refers to a missing item");
+            }
+        }
+    }
 }
 
 std::optional<CurveType> curveTypeFrom(const std::string& s) {
@@ -142,6 +193,7 @@ bool Sketch::fromJson(const nlohmann::json& j, Sketch& out, std::string* error) 
             k.labelY = c.value("labelY", 0.0);
             s.m_constraints.push_back(k);
         }
+        check(s, s.m_next);
         if (!s.point(s.m_origin)) {
             throw std::runtime_error("the sketch origin is missing");
         }
