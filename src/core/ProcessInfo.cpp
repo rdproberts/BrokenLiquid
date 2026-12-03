@@ -38,6 +38,34 @@ MemoryUse memoryUse() {
     return use;
 }
 
+SessionMessage sessionMessage(const void* message) {
+#ifdef _WIN32
+    const auto* msg = static_cast<const MSG*>(message);
+    if (msg->message == WM_QUERYENDSESSION) {
+        return (msg->lParam & ENDSESSION_CRITICAL) != 0 ? SessionMessage::Insists : SessionMessage::Asks;
+    }
+    if (msg->message == WM_ENDSESSION) {
+        return msg->wParam ? SessionMessage::Ends : SessionMessage::GoesOn;
+    }
+#else
+    (void)message;
+#endif
+    return SessionMessage::None;
+}
+
+void setShutdownReason(std::uintptr_t window, const wchar_t* reason) {
+#ifdef _WIN32
+    if (reason && *reason) {
+        ShutdownBlockReasonCreate(reinterpret_cast<HWND>(window), reason);
+    } else {
+        ShutdownBlockReasonDestroy(reinterpret_cast<HWND>(window));
+    }
+#else
+    (void)window;
+    (void)reason;
+#endif
+}
+
 bool escapeHeld() {
 #ifdef _WIN32
     if ((GetAsyncKeyState(VK_ESCAPE) & 0x8000) == 0) {

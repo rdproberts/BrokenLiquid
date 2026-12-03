@@ -35,15 +35,17 @@ private:
     QRectF cardRect() const;
     void buildArt();
     void paintArt(QPainter& p, const QRectF& card);
+    void paintText(QPainter& p, const QRectF& card);
     void paintShimmer(QPainter& p);
 
     QPixmap m_art;              // static artwork cache (device-pixel sized)
+    bool m_lettered = false;    // it has the name and version too
     QPainterPath m_dropletPath; // union of both droplet halves, for the shimmer clip
     QString m_status;
     double m_progressShown = 0.0;
     double m_shimmer = -1.0;    // <0 => not drawn
     bool m_reduceMotion = false;
-    bool m_painted = false;
+    bool m_painted = false;     // without text: the first use of a font takes longer than all the rest
     QPointer<QVariantAnimation> m_progressAnim;
     QPointer<QAbstractAnimation> m_shimmerAnim;
 };

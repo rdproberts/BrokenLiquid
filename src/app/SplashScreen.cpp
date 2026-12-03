@@ -102,18 +102,11 @@ void SplashScreen::showAnimated() {
         move(g.center() - rect().center());
     }
 
+    // No fading in: the window is there at once, and starting up would make it stutter.
+    show();
     if (m_reduceMotion) {
-        show();
         return;
     }
-    setWindowOpacity(0.0);
-    show();
-    auto* fade = new QPropertyAnimation(this, "windowOpacity", this);
-    fade->setDuration(250);
-    fade->setStartValue(0.0);
-    fade->setEndValue(1.0);
-    fade->setEasingCurve(QEasingCurve::OutCubic);
-    fade->start(QAbstractAnimation::DeleteWhenStopped);
 
     // Highlight sweep across the droplet every ~2.5 s.
     auto* sweep = new QVariantAnimation(this);
@@ -345,7 +338,15 @@ void SplashScreen::paintArt(QPainter& p, const QRectF& card) {
         p.drawEllipse(c + QPointF(d.x, d.y), d.r, d.r);
     }
 
-    // --- Text.
+    p.restore(); // card clip
+
+    // Hairline border.
+    p.setPen(QPen(QColor(255, 255, 255, 22), 1.0));
+    p.setBrush(Qt::NoBrush);
+    p.drawPath(cardPath);
+}
+
+void SplashScreen::paintText(QPainter& p, const QRectF& card) {
     const double tx = card.left() + 46.0;
     QFont word(QStringLiteral("Segoe UI"));
     word.setPixelSize(44);
@@ -368,13 +369,15 @@ void SplashScreen::paintArt(QPainter& p, const QRectF& card) {
     p.setPen(kMuted);
     p.drawText(QPointF(tx + 2.0, card.top() + 358.0), QStringLiteral("Parametric CAD  ·  Free  ·  Local"));
 
-    QFont badge(QStringLiteral("Segoe UI"));
-    badge.setPixelSize(10);
-    badge.setWeight(QFont::DemiBold);
-    badge.setLetterSpacing(QFont::AbsoluteSpacing, 2.0);
-    p.setFont(badge);
-    p.setPen(QColor(0x22, 0xC3, 0xE6, 200));
-    p.drawText(QPointF(tx + 2.0, card.top() + 44.0), QStringLiteral("PHASE 0 PREVIEW"));
+    if (kVersion[0] == '0') { // until 1.0
+        QFont badge(QStringLiteral("Segoe UI"));
+        badge.setPixelSize(10);
+        badge.setWeight(QFont::DemiBold);
+        badge.setLetterSpacing(QFont::AbsoluteSpacing, 2.0);
+        p.setFont(badge);
+        p.setPen(QColor(0x22, 0xC3, 0xE6, 200));
+        p.drawText(QPointF(tx + 2.0, card.top() + 44.0), QStringLiteral("BETA"));
+    }
 
     QFont smallFont(QStringLiteral("Segoe UI"));
     smallFont.setPixelSize(11);
@@ -383,13 +386,6 @@ void SplashScreen::paintArt(QPainter& p, const QRectF& card) {
     const QString version = QStringLiteral("v%1  ·  build %2").arg(QString::fromLatin1(kVersion), QString::fromLatin1(kBuildId));
     const double vw = QFontMetricsF(smallFont).horizontalAdvance(version);
     p.drawText(QPointF(card.right() - 22.0 - vw, card.bottom() - 18.0), version);
-
-    p.restore(); // card clip
-
-    // Hairline border.
-    p.setPen(QPen(QColor(255, 255, 255, 22), 1.0));
-    p.setBrush(Qt::NoBrush);
-    p.drawPath(cardPath);
 }
 
 void SplashScreen::paintShimmer(QPainter& p) {
@@ -409,9 +405,21 @@ void SplashScreen::paintShimmer(QPainter& p) {
 }
 
 void SplashScreen::paintEvent(QPaintEvent*) {
+    if (m_painted && !m_lettered) {
+        m_lettered = true;
+        QPainter art(&m_art);
+        art.setRenderHint(QPainter::Antialiasing);
+        paintText(art, cardRect());
+    }
     QPainter p(this);
     p.setRenderHint(QPainter::Antialiasing);
     p.drawPixmap(0, 0, m_art);
+    if (!m_painted) {
+        m_painted = true;
+        update(); // now with the text
+        emit firstPainted();
+        return;
+    }
     paintShimmer(p);
 
     const QRectF card = cardRect();
@@ -433,10 +441,6 @@ void SplashScreen::paintEvent(QPaintEvent*) {
     fill.setColorAt(0.0, kAccent);
     fill.setColorAt(1.0, QColor(0x8F, 0xE9, 0xF8));
     p.fillRect(QRectF(track.left(), track.top(), track.width() * m_progressShown, track.height()), fill);
-    if (!m_painted) {
-        m_painted = true;
-        emit firstPainted();
-    }
 }
 
 } // namespace bl::app

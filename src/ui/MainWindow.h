@@ -133,6 +133,7 @@ signals:
 
 protected:
     void closeEvent(QCloseEvent* event) override;
+    bool nativeEvent(const QByteArray& type, void* message, qintptr* result) override;
     void dragEnterEvent(QDragEnterEvent* event) override;
     void dropEvent(QDropEvent* event) override;
 
@@ -213,6 +214,11 @@ private:
     // Native files
     bool saveDocument(DocumentView* view, bool saveAs);
     bool confirmClose(DocumentView* view); // asks to save changes; false: cancelled
+    bool hasUnsavedWork(const DocumentView* view) const; // an open sketch's included
+    // Whether the document may be saved there: not over one that is open in another tab, and over a
+    // file that changed since it was opened only if the user says so.
+    bool mayWrite(const DocumentView* view, const QString& path);
+    void closePristine(); // the empty part from the start, when something else is opened
     void openPart(const QString& path);
     static Units newDocumentUnits(); // from the Options
     // Assemblies (MainWindowAssembly.cpp)
@@ -310,6 +316,7 @@ private:
     void applyAutosaveInterval();
     void recoverDocuments(bool ask);
     void stopAutosave();
+    bool sessionEnding(); // autosaves; whether the session can end without anything being lost
     void runPartDemo(bool stopAtCut = false); // stopAtCut: leave the Extrude Cut panel and preview open
     void runFilletDemo(bool stopInPanel);     // after the part demo: fillet and chamfer edges
     void runShellDemo(bool stopInPanel);      // after the part demo: hollow the bracket out

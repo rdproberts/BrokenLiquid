@@ -774,7 +774,7 @@ TEST(Assembly, CrashedSessionsGiveAssembliesBack) {
     const auto save = [&a](const QString& path, QString* error) { return assembly::saveAssembly(a.model, path, error); };
     ASSERT_TRUE(crashed.write(QUuid::createUuid(), QLatin1String(assembly::kAssemblyExtension), save,
                               QStringLiteral("Assembly1"), {}, 1));
-    crashed.simulateCrash();
+    crashed.leaveForRecovery();
 
     doc::AutosaveSession next(root.path());
     const std::vector<doc::RecoverableDocument> found = next.findRecoverable();

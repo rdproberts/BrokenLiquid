@@ -639,9 +639,7 @@ DrawingDocument* MainWindow::createDrawing(const NewDrawingChoice& choice) {
             return drawing::autoDrawing(m, m.sheets.front(), file, d->cache(), options, &error);
         });
     }
-    if (doc::Document* p = activeDocument(); p && p->isPristine() && p->filePath().isEmpty()) {
-        closeDocument(m_documents->indexOf(m_activeView));
-    }
+    closePristine();
     addDocument(std::move(document));
     if (!error.isEmpty()) {
         QMessageBox::warning(this, tr("New Drawing"), error);
@@ -672,9 +670,7 @@ void MainWindow::openDrawing(const QString& path) {
             QApplication::setOverrideCursor(Qt::BusyCursor);
             return;
         }
-        if (doc::Document* p = activeDocument(); p && p->isPristine() && p->filePath().isEmpty()) {
-            closeDocument(m_documents->indexOf(m_activeView));
-        }
+        closePristine();
         auto document = std::make_unique<DrawingDocument>(QFileInfo(path).completeBaseName(), std::move(loaded.model),
                                                           *m_partCache, absolute);
         d = document.get();
@@ -748,6 +744,9 @@ bool MainWindow::saveDrawing(DocumentView* view, bool saveAs) {
         if (!drawing::isDrawingFile(path)) {
             path += QStringLiteral(".bldraw");
         }
+    }
+    if (!mayWrite(view, path)) {
+        return false;
     }
     QString error;
     if (!drawing::saveDrawing(d->committed(), path, &error, drawing::thumbnailOf(d->committed()))) {

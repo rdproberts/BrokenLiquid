@@ -8,6 +8,7 @@ add_library(bl_core STATIC
     core/CrashHandler.cpp    core/CrashHandler.h
     core/Release.cpp         core/Release.h
     core/ProcessInfo.cpp     core/ProcessInfo.h
+    core/SafeFile.cpp        core/SafeFile.h
     core/Units.cpp           core/Units.h
     core/Expression.cpp      core/Expression.h
     core/UndoHistory.h)
@@ -219,6 +220,7 @@ qt_add_executable(BrokenLiquid WIN32
     app/main.cpp
     app/SplashScreen.cpp     app/SplashScreen.h
     app/SingleInstance.cpp   app/SingleInstance.h
+    app/BrokenLiquid.manifest
     ${CMAKE_CURRENT_BINARY_DIR}/generated/BrokenLiquid.rc)
 qt_add_resources(BrokenLiquid "bl_resources"
     PREFIX "/"
@@ -238,7 +240,7 @@ target_link_libraries(BrokenLiquid PRIVATE bl::ui bl::python Qt6::Network)
 set_target_properties(BrokenLiquid PROPERTIES OUTPUT_NAME "BrokenLiquid")
 
 # --- blcli: the command line program -------------------------------------------------------------------
-add_executable(blcli cli/main.cpp ${CMAKE_CURRENT_BINARY_DIR}/generated/blcli.rc)
+add_executable(blcli cli/main.cpp app/BrokenLiquid.manifest ${CMAKE_CURRENT_BINARY_DIR}/generated/blcli.rc)
 target_link_libraries(blcli PRIVATE bl::python)
 set_target_properties(blcli PROPERTIES AUTOMOC OFF)
 

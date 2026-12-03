@@ -1,7 +1,3 @@
-<!--
-  Logo: replace docs/images/logo.png with the final artwork (square PNG, 256 px or larger
-  looks best). It is currently a copy of the app icon in resources/app/.
--->
 <p align="center">
   <img src="docs/images/logo.png" alt="BrokenLiquid logo" width="160">
 </p>
@@ -14,7 +10,7 @@
 </p>
 
 <p align="center">
-  <img alt="Status: pre-alpha" src="https://img.shields.io/badge/status-pre--alpha-orange">
+  <img alt="Status: beta" src="https://img.shields.io/badge/status-beta-orange">
   <img alt="Platform: Windows 10/11" src="https://img.shields.io/badge/platform-Windows%2010%20%7C%2011-0078D6">
   <img alt="C++20, Qt 6, Open CASCADE 8" src="https://img.shields.io/badge/C%2B%2B20-Qt%206%20%C2%B7%20Open%20CASCADE%208-555">
   <img alt="Licence: MIT" src="https://img.shields.io/badge/licence-MIT-blue">
@@ -80,8 +76,9 @@ They're on the list for later (see [After v1](#after-v1)). The full plan is in
 
 ## Where it's at
 
-It's early days, and BrokenLiquid isn't ready for real work yet. We're building it in phases, and
-each phase has to run and pass its tests before the next one starts.
+The tools planned for version 1 are in, and the public beta is next. Until 1.0 is out, keep copies of
+what matters to you. We're building it in phases, and each phase has to run and pass its tests before
+the next one starts.
 
 | # | Phase | What's in it | Status |
 |---|---|---|---|
@@ -140,7 +137,14 @@ be kept as a template. Change the part and save it: the drawing follows, and a d
 gone turns red instead of lying. Drawings save as `.bldraw` files that point to the models, and come
 out as PDF, DXF, SVG, PNG or on paper, always at the scale the title block says.
 
-Phase 6 has brought Python so far. The app carries its own (3.14, nothing to install): type
+Phase 6 is about using it every day. Help > Tutorials takes you through a first part, an assembly and
+a drawing, and checks each step as you do it. The Home screen shows your recent files with pictures.
+Every command can have a key of your choice, and the ones you use most sit in the Quick Bar. IGES and
+BREP files come in and go out beside STEP. A save replaces the old file in one step and keeps it as a
+backup, so a full disk or a power cut can't leave half a file, and an autosave holds even the sketch
+you are in the middle of.
+
+Python is in too. The app carries its own (3.14, nothing to install): type
 statements in the Python Console, run script files, or put a plugin with its own menu commands into
 the plugins folder. Scripts make the same features, sketches, mates and drawings as you would by hand,
 and everything a script changes is one undo step. `blcli` does the same without a window: it converts
@@ -197,7 +201,7 @@ change. Each of them also has to come out of Auto Drawing complete and readable,
     <td align="center"><sub>Auto Drawing of an assembly</sub></td>
   </tr>
   <tr>
-    <td><img width="380" src="docs/images/home.png" alt="Home screen with first-run setup"></td>
+    <td><img width="380" src="docs/images/home.png" alt="Home screen with recent files and the tutorials"></td>
     <td><img width="380" src="docs/images/splash.png" alt="Splash screen"></td>
   </tr>
   <tr>

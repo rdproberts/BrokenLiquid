@@ -82,9 +82,7 @@ void MainWindow::openAssembly(const QString& path) {
         QMessageBox::warning(this, tr("Open"), loaded.error);
         return;
     }
-    if (doc::Document* d = activeDocument(); d && d->isPristine() && d->filePath().isEmpty()) {
-        closeDocument(m_documents->indexOf(m_activeView));
-    }
+    closePristine();
     auto document = std::make_unique<assembly::AssemblyDocument>(QFileInfo(path).completeBaseName(),
                                                                  std::move(loaded.model), *m_partCache, absolute);
     assembly::AssemblyDocument* a = document.get();
@@ -149,6 +147,9 @@ bool MainWindow::saveAssembly(DocumentView* view, bool saveAs) {
         if (!assembly::isAssemblyFile(path)) {
             path += QStringLiteral(".blasm");
         }
+    }
+    if (!mayWrite(view, path)) {
+        return false;
     }
     QString error;
     if (!assembly::saveAssembly(a->committed(), path, &error, assembly::thumbnailOf(a->committed()))) {

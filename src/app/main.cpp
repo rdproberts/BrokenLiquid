@@ -31,6 +31,7 @@
 #include <cstring>
 #include <exception>
 #include <filesystem>
+#include <memory>
 #include <new>
 #include <vector>
 
@@ -90,6 +91,7 @@ int main(int argc, char* argv[]) {
         return bl::python::runHeadless(arguments[2], arguments.mid(3));
     }
 
+    const double loaded = bl::process::secondsSinceStart(); // the programs and libraries
     QCoreApplication::setAttribute(Qt::AA_UseDesktopOpenGL);
     bl::Settings& settings = bl::Settings::global();
     settings.load(bl::paths::settingsFile()); // first: it decides how large everything is and whether the splash shows
@@ -159,12 +161,13 @@ int main(int argc, char* argv[]) {
     // 2. Splash as early as possible.
     QElapsedTimer startup;
     startup.start();
+    const double begun = bl::process::secondsSinceStart();
     QPointer<bl::app::SplashScreen> splash;
-    double splashSeconds = 0.0;
+    auto splashSeconds = std::make_shared<double>(0.0);
     if (benchmark || (!cli.isSet(noSplash) && !smokeTest && settings.get<bool>("app.showSplash", true))) {
         splash = new bl::app::SplashScreen();
         QObject::connect(splash, &bl::app::SplashScreen::firstPainted, splash,
-                         [&splashSeconds] { splashSeconds = bl::process::secondsSinceStart(); });
+                         [splashSeconds] { *splashSeconds = bl::process::secondsSinceStart(); });
         splash->showAnimated();
         splash->setStatus(QStringLiteral("Starting…"), 0.05);
     }
@@ -203,7 +206,7 @@ int main(int argc, char* argv[]) {
 
     status(QStringLiteral("Starting 3D view…"), 0.85);
     if (benchmark) {
-        window->runBenchmark(cli.value(bench), splashSeconds);
+        window->runBenchmark(cli.value(bench), *splashSeconds);
     } else if (smokeTest) {
         window->runSmokeTest(cli.value(smoke), cli.value(smokeDemo));
     }
@@ -211,7 +214,7 @@ int main(int argc, char* argv[]) {
     // 6. Show the window; keep the splash up at least ~700 ms so it never just flashes.
     const qint64 minimumMs = 700;
     const qint64 wait = splash ? std::max<qint64>(0, minimumMs - startup.elapsed()) : 0;
-    QTimer::singleShot(wait, window, [window, splash, files, status, smokeTest, crashes, &instance] {
+    QTimer::singleShot(wait, window, [window, splash, files, status, smokeTest, crashes, loaded, begun, splashSeconds, &instance] {
         status(QStringLiteral("Ready"), 1.0);
         window->show();
         if (splash) {
@@ -225,7 +228,8 @@ int main(int argc, char* argv[]) {
             window->checkForUpdatesDaily();
         }
         window->openFiles(files);
-        spdlog::info("main window shown");
+        spdlog::info("main window shown {:.2f} s after the start (libraries {:.2f} s, Qt {:.2f} s, splash screen {:.2f} s)",
+                     bl::process::secondsSinceStart(), loaded, begun, *splashSeconds);
     });
 
     const int rc = app.exec();

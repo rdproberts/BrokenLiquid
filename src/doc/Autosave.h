@@ -62,8 +62,8 @@ public:
     // Leaves the remaining documents for the next start ("ask me later").
     void releaseRecoverable();
 
-    // Tests: leaves the folder behind as a crash would (the lock is released, the files stay).
-    void simulateCrash();
+    // Ends the session as a crash would: the files stay for the next start.
+    void leaveForRecovery();
 
 private:
     QString pathFor(const QUuid& id, const QString& suffix) const;

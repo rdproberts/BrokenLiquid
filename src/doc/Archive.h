@@ -16,8 +16,10 @@ inline constexpr const char* kThumbnailEntry = "thumb.png"; // a picture of what
 
 using ArchiveEntries = std::vector<std::pair<QString, QByteArray>>;
 
-// Writes the archive safely: to <path>.saving first, then the old file becomes <path>.bak and the
-// new one is moved into place (the old one is put back if that fails). False with `error` set.
+// Writes the archive safely: the whole of it to <path>.saving, checked and flushed to the disk, which then
+// takes the old file's place in one step; the old one becomes <path>.bak. Whatever goes wrong (a full
+// disk, a locked file, a power cut), <path> has the old version or the new one, complete. False with
+// `error` set when it is the old one.
 bool writeArchive(const QString& path, const ArchiveEntries& entries, QString* error = nullptr);
 
 // Every file entry of the archive by name; nullopt if the file is not a readable ZIP archive.

@@ -214,36 +214,12 @@ ICONS = {
     "logs": f'<path d="M5 3h10l4 4v14H5z"/><path d="M8 10h8M8 13h8M8 16h6" stroke="{A}"/>',
 }
 
-DROP = "M128 33 C150 80 196 108 196 154 A68 68 0 0 1 60 154 C60 108 106 80 128 33 Z"
-CRACK = "128,0 124,60 133,110 123,160 135,210 126,256"
-
-APP_SVG = f"""<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
-  <defs>
-    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#132A45"/><stop offset="1" stop-color="#0A1424"/></linearGradient>
-    <radialGradient id="chrome" cx=".35" cy=".55" r=".7"><stop offset="0" stop-color="#F4FAFF"/><stop offset=".4" stop-color="#9FB6CC"/><stop offset="1" stop-color="#14283F"/></radialGradient>
-    <linearGradient id="shard" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#D4E2EE"/><stop offset="1" stop-color="#1E3857"/></linearGradient>
-    <clipPath id="left"><polygon points="0,0 {CRACK} 0,256"/></clipPath>
-    <clipPath id="right"><polygon points="256,0 {CRACK} 256,256"/></clipPath>
-  </defs>
-  <rect width="256" height="256" rx="52" fill="url(#bg)"/>
-  <path d="{DROP}" fill="url(#chrome)" clip-path="url(#left)"/>
-  <g transform="translate(9 -5)">
-    <g clip-path="url(#right)">
-      <path d="{DROP}" fill="url(#shard)" stroke="{A}" stroke-width="3"/>
-      <path d="M128 60 L180 120 M126 110 L196 150 M124 160 L170 210 M150 90 L140 220 M170 140 L130 200" stroke="{A}" stroke-width="2" stroke-opacity=".8"/>
-    </g>
-  </g>
-  <polyline points="128,33 124,60 133,110 123,160 135,210 126,222" fill="none" stroke="#8FE9F8" stroke-width="4" stroke-linejoin="round"/>
-</svg>
-"""
-
 
 def main():
     OUT.mkdir(parents=True, exist_ok=True)
     for name, body in ICONS.items():
         (OUT / f"{name}.svg").write_text(HEAD + body + "</svg>\n", encoding="utf-8")
-    (OUT / "app.svg").write_text(APP_SVG, encoding="utf-8")
-    print(f"wrote {len(ICONS) + 1} icons to {OUT}")
+    print(f"wrote {len(ICONS)} icons to {OUT}")
 
 
 if __name__ == "__main__":

@@ -76,7 +76,7 @@ TEST(Autosave, CrashedSessionIsRecoveredOnce) {
         ASSERT_TRUE(crashed.write(QUuid::createUuid(), boxModel(QStringLiteral("Box")), QStringLiteral("bracket"),
                                   original, 7));
         ASSERT_TRUE(crashed.write(QUuid::createUuid(), boxModel(QStringLiteral("Other")), QStringLiteral("Part2"), {}, 2));
-        crashed.simulateCrash();
+        crashed.leaveForRecovery();
     }
 
     doc::AutosaveSession next(root.path());
@@ -123,7 +123,7 @@ TEST(Autosave, EmptyCrashedSessionIsCleanedUp) {
     {
         doc::AutosaveSession crashed(root.path());
         dir = crashed.dir();
-        crashed.simulateCrash();
+        crashed.leaveForRecovery();
     }
     ASSERT_TRUE(QFileInfo::exists(dir));
     doc::AutosaveSession next(root.path());

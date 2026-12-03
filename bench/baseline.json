@@ -95,11 +95,11 @@
     "app.startup.splash-first-paint": {
       "better": "lower",
       "budget": 400.0,
-      "max": 346.592,
-      "min": 201.3644,
+      "max": 134.5318,
+      "min": 108.3186,
       "runs": 3,
       "unit": "ms",
-      "value": 267.2127,
+      "value": 113.69999999999999,
       "what": "From launch to the splash screen's first frame"
     },
     "app.viewport.fps-500k": {

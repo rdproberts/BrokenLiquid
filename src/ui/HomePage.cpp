@@ -204,6 +204,7 @@ QWidget* HomePage::makeRecent() {
     m_noRecent->setObjectName(QStringLiteral("PaneHint"));
     m_noRecent->setAlignment(Qt::AlignTop | Qt::AlignLeft);
     frame->layout()->addWidget(m_noRecent);
+    static_cast<QVBoxLayout*>(frame->layout())->addStretch(1); // the cards beside it may be taller
     return frame;
 }
 

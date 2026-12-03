@@ -352,30 +352,34 @@ bool SketchEditor::accept() {
     doc::Document* document = m_view ? m_view->document() : m_host.activeDocument();
     teardown();
     if (document) {
-        const doc::SketchFeature feature = m_feature;
-        const bool isNew = m_isNew;
-        document->transact(isNew ? tr("New %1").arg(feature.name) : tr("Edit %1").arg(feature.name),
-                           [&feature, isNew](doc::PartModel& m) {
-                               if (isNew) {
-                                   m.sketches.push_back(feature);
-                                   ++m.sketchCount;
-                                   return true;
-                               }
-                               if (doc::SketchFeature* f = m.sketch(feature.id)) {
-                                   *f = feature;
-                                   return true;
-                               }
-                               return false;
-                           });
+        document->transact(m_isNew ? tr("New %1").arg(m_feature.name) : tr("Edit %1").arg(m_feature.name),
+                           [this](doc::PartModel& m) { return putInto(m); });
     }
     return true;
 }
 
+bool SketchEditor::putInto(doc::PartModel& model) const {
+    if (m_isNew) {
+        model.sketches.push_back(m_feature);
+        ++model.sketchCount;
+        return true;
+    }
+    if (doc::SketchFeature* f = model.sketch(m_feature.id)) {
+        *f = m_feature;
+        return true;
+    }
+    return false;
+}
+
 void SketchEditor::cancel() { teardown(); }
 
-bool SketchEditor::confirmCancel() {
+bool SketchEditor::hasChanges() const {
     const bool untouched = m_isNew ? sketch().curves().empty() && sketch().points().size() <= 1 : sketch() == m_original;
-    if (untouched || m_tornDown) {
+    return !untouched && !m_tornDown;
+}
+
+bool SketchEditor::confirmCancel() {
+    if (!hasChanges()) {
         return true;
     }
     return QMessageBox::question(m_view, tr("Exit Sketch"), tr("Discard the changes to %1?").arg(m_feature.name)) ==
@@ -601,6 +605,7 @@ void SketchEditor::commitEdit() {
 }
 
 void SketchEditor::solveAll() {
+    ++m_edits;
     m_solve = solve(sk());
     refreshAnalysis();
     updateStatus();

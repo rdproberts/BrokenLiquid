@@ -964,7 +964,7 @@ TEST(Drawing, CrashedSessionsGiveDrawingsBack) {
     doc::AutosaveSession crashed(root.path());
     const auto save = [&m](const QString& path, QString* error) { return saveDrawing(m, path, error); };
     ASSERT_TRUE(crashed.write(QUuid::createUuid(), QLatin1String(kDrawingExtension), save, QStringLiteral("Drawing1"), {}, 1));
-    crashed.simulateCrash();
+    crashed.leaveForRecovery();
 
     doc::AutosaveSession next(root.path());
     const std::vector<doc::RecoverableDocument> found = next.findRecoverable();

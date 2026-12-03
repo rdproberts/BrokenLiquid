@@ -1,173 +1,149 @@
-"""Generate resources/app/BrokenLiquid.ico (16-256 px) with no third-party packages.
-
-The logo: a liquid droplet on a navy tile, split by a crack - smooth chrome on the left,
-faceted cyan-edged shards on the right ("broken liquid"). Re-run after changing the design:
+"""Draws the logo as SVG: a drop split by a crack, smooth chrome on the left and facets on the right,
+the same as on the splash screen. Run after changing the design, then render it:
 
     python scripts/make_app_icon.py
+    scripts/build.ps1 -Target make_icons
+    make_icons resources/app/app.svg resources/app/BrokenLiquid.ico resources/app/BrokenLiquid-256.png 256
+
+app-small.svg is for 32 pixels and less: no facets, a wider crack. No clip paths, which not every
+SVG reader has: the shapes are cut here.
 """
 import math
-import struct
-import zlib
+import random
 from pathlib import Path
 
-OUT = Path(__file__).resolve().parent.parent / "resources" / "app"
-SIZES = [16, 24, 32, 48, 64, 128, 256]
-
-NAVY_TOP = (0x13, 0x2A, 0x45)
-NAVY_BOT = (0x0A, 0x14, 0x24)
-CYAN = (0x22, 0xC3, 0xE6)
-CYAN_LIGHT = (0x8F, 0xE9, 0xF8)
-
-TIP = (0.5, 0.13)
-BODY = (0.5, 0.60)
-R = 0.265
-SHIFT = (0.035, -0.02)  # right half is displaced like a broken piece
-CRACK = [(0.13, 0.502), (0.30, 0.484), (0.44, 0.518), (0.58, 0.488), (0.72, 0.520), (0.88, 0.495)]
+ROOT = Path(__file__).resolve().parent.parent / "resources"
+CENTRE = (128.0, 128.0)
+SCALE = 0.70  # of the splash screen's drop
+CRACK = [(1, -152), (-7, -104), (9, -62), (-5, -18), (11, 26), (-8, 74), (6, 116), (-2, 140)]
+TIP, BODY, R = (0.0, -150.0), (0.0, 28.0), 104.0
 
 
-def lerp(a, b, t):
-    t = max(0.0, min(1.0, t))
-    return tuple(a[i] + (b[i] - a[i]) * t for i in range(len(a)))
+def cubic(a, b, c, d, n=24):
+    out = []
+    for i in range(1, n + 1):
+        t = i / n
+        u = 1 - t
+        out.append(tuple(u**3 * a[k] + 3 * u * u * t * b[k] + 3 * u * t * t * c[k] + t**3 * d[k] for k in (0, 1)))
+    return out
 
 
-def in_droplet(x, y):
-    dx, dy = x - BODY[0], y - BODY[1]
-    if dx * dx + dy * dy <= R * R:
-        return True
-    ax, ay = BODY[0] - TIP[0], BODY[1] - TIP[1]
-    d = math.hypot(ax, ay)
-    px, py = x - TIP[0], y - TIP[1]
-    along = (px * ax + py * ay) / d
-    if along < 0:
-        return False
-    half = math.asin(R / d)
-    tangent_len = math.sqrt(d * d - R * R)
-    if along > tangent_len * math.cos(half):
-        return False
-    perp = abs(px * ay - py * ax) / d
-    return perp <= along * math.tan(half)
+def drop():
+    right, left = (BODY[0] + R, BODY[1]), (BODY[0] - R, BODY[1])
+    points = [TIP] + cubic(TIP, (22, -102), (right[0], right[1] - 78), right)
+    points += [(BODY[0] + R * math.cos(a), BODY[1] + R * math.sin(a)) for a in (math.pi * i / 48 for i in range(1, 49))]
+    points += cubic(left, (left[0], left[1] - 78), (-22, -102), TIP)[:-1]
+    return points
 
 
-def crack_x(y):
-    pts = CRACK
-    if y <= pts[0][0]:
-        return pts[0][1]
-    for (y0, x0), (y1, x1) in zip(pts, pts[1:]):
+def crack_at(y):
+    for (x0, y0), (x1, y1) in zip(CRACK, CRACK[1:]):
         if y0 <= y <= y1:
             return x0 + (x1 - x0) * (y - y0) / (y1 - y0)
-    return pts[-1][1]
+    return CRACK[0][0] if y < CRACK[0][1] else CRACK[-1][0]
 
 
-def in_tile(x, y):
-    r = 0.2
-    cx = min(max(x, r), 1 - r)
-    cy = min(max(y, r), 1 - r)
-    return (x - cx) ** 2 + (y - cy) ** 2 <= r * r
+def half(sign):
+    """The outline on one side of the crack, closed along the crack itself."""
+    side = [p for p in drop() if sign * (p[0] - crack_at(p[1])) > 0]
+    side.sort(key=lambda p: p[1] if sign > 0 else -p[1])  # down on the right, up on the left
+    crack = [p for p in CRACK if TIP[1] < p[1] < BODY[1] + R]
+    top, bottom = (crack_at(TIP[1]), TIP[1] + 1), (crack_at(BODY[1] + R), BODY[1] + R)
+    line = [top, *crack, bottom]
+    return side + (line[::-1] if sign > 0 else line)
 
 
-def facet_shade(x, y, size):
-    # Triangular lattice facets with a deterministic per-facet brightness.
-    s = 0.085
-    u, v = x / s, y / s
-    i, j = math.floor(u), math.floor(v)
-    fu, fv = u - i, v - j
-    upper = fu + fv < 1.0
-    h = (i * 73856093) ^ (j * 19349663) ^ (1 if upper else 0) * 83492791
-    rnd = ((h & 0xFFFF) / 0xFFFF) - 0.5
-    light = 0.80 - 0.9 * (x - 0.5) - 0.6 * (y - 0.35) + rnd * 0.35
-    edge = min(fu, fv, abs(1.0 - fu - fv)) < (0.06 if size >= 64 else 0.0)
-    return light, edge
+def clipped(subject, triangle):
+    """What of a polygon is inside a triangle (turning clockwise on the screen)."""
+    out = subject
+    for i in range(3):
+        a, b = triangle[i], triangle[(i + 1) % 3]
+        inside = lambda p: (b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0])
+        points, out = out, []
+        for p, q in zip(points, points[1:] + points[:1]):
+            dp, dq = inside(p), inside(q)
+            if dp >= 0:
+                out.append(p)
+            if (dp >= 0) != (dq >= 0):
+                t = dp / (dp - dq)
+                out.append((p[0] + t * (q[0] - p[0]), p[1] + t * (q[1] - p[1])))
+        if not out:
+            return []
+    return out
 
 
-def sample(x, y, size):
-    if not in_tile(x, y):
-        return None
-    col = lerp(NAVY_TOP, NAVY_BOT, y)
-    # glow behind droplet
-    g = math.hypot(x - 0.5, y - 0.52)
-    col = lerp(col, CYAN, max(0.0, 0.22 - g * 0.45))
-
-    cx = crack_x(y)
-    line_w = 0.012 if size >= 48 else 0.022
-    # left half (fluid chrome)
-    if in_droplet(x, y) and x <= cx:
-        hx, hy = x - 0.40, y - 0.50
-        t = math.hypot(hx, hy) / 0.33
-        col = lerp((0xF4, 0xFA, 0xFF), (0x8D, 0xA8, 0xC2), t * 1.4)
-        col = lerp(col, (0x14, 0x28, 0x42), (t - 0.55) * 1.6)
-        if abs(x - cx) < line_w:
-            col = lerp(col, CYAN_LIGHT, 0.9)
-        return col
-    # right half (faceted shards), shifted
-    rx, ry = x - SHIFT[0], y - SHIFT[1]
-    if in_droplet(rx, ry) and rx > crack_x(ry):
-        light, edge = facet_shade(rx, ry, size)
-        col = lerp((0x1E, 0x38, 0x57), (0xD4, 0xE2, 0xEE), light)
-        if edge:
-            col = lerp(col, CYAN, 0.75)
-        if abs(rx - crack_x(ry)) < line_w:
-            col = lerp(col, CYAN_LIGHT, 0.9)
-        return col
-    return col
+def mix(a, b, t):
+    t = max(0.0, min(1.0, t))
+    return "#" + "".join(f"{round(x + (y - x) * t):02X}" for x, y in zip(a, b))
 
 
-def render(size):
-    ss = 4 if size <= 64 else 3
-    rows = []
-    for py in range(size):
-        row = bytearray()
-        for px in range(size):
-            acc = [0.0, 0.0, 0.0, 0.0]
-            for sy in range(ss):
-                for sx in range(ss):
-                    x = (px + (sx + 0.5) / ss) / size
-                    y = (py + (sy + 0.5) / ss) / size
-                    c = sample(x, y, size)
-                    if c is not None:
-                        acc[0] += c[0]
-                        acc[1] += c[1]
-                        acc[2] += c[2]
-                        acc[3] += 255
-            n = ss * ss
-            a = acc[3] / n
-            if a > 0:
-                cov = acc[3] / 255
-                row += bytes((int(acc[0] / cov), int(acc[1] / cov), int(acc[2] / cov), int(a)))
-            else:
-                row += b"\x00\x00\x00\x00"
-        rows.append(bytes(row))
-    return rows
+def path(points, shift=(0.0, 0.0), scale=SCALE):
+    at = [f"{CENTRE[0] + scale * (x + shift[0]):.1f} {CENTRE[1] + scale * (y + shift[1]):.1f}" for x, y in points]
+    return "M" + "L".join(at)
 
 
-def png_bytes(size, rows):
-    raw = b"".join(b"\x00" + r for r in rows)
+def facets(shift, step=44.0):
+    """Triangles over the right half, lit from the upper left with some variation."""
+    rng = random.Random(7)
+    outline = half(1)
+    x0, y0, rows, cols = -30.0, -175.0, 9, 5
+    grid = {}
+    for j in range(rows):
+        for i in range(cols):
+            grid[i, j] = (x0 + i * step + (j % 2) * step / 2 + rng.uniform(-9, 9), y0 + j * step * 0.95 + rng.uniform(-9, 9))
+    out = []
+    for j in range(rows - 1):
+        for i in range(cols - 1):
+            a, b, d, e = grid[i, j], grid[i + 1, j], grid[i, j + 1], grid[i + 1, j + 1]
+            # The diagonal that fits the way this row is shifted.
+            for tri in ([a, b, d], [b, e, d]) if j % 2 == 0 else ([a, e, d], [a, b, e]):
+                piece = clipped(outline, tri)
+                if len(piece) < 3:
+                    continue
+                cx, cy = sum(p[0] for p in tri) / 3, sum(p[1] for p in tri) / 3
+                shade = 0.95 - 0.5 * cx / R - 0.4 * (cy + 150) / 280 + rng.uniform(-0.17, 0.17)
+                colour = mix((0x1E, 0x38, 0x57), (0xD4, 0xE2, 0xEE), shade)
+                out.append(f'<path d="{path(piece, shift)}Z" fill="{colour}" stroke="#22C3E6" stroke-width="1" stroke-opacity=".7"/>')
+    return out
 
-    def chunk(tag, data):
-        c = struct.pack(">I", len(data)) + tag + data
-        return c + struct.pack(">I", zlib.crc32(tag + data) & 0xFFFFFFFF)
 
-    ihdr = struct.pack(">IIBBBBB", size, size, 8, 6, 0, 0, 0)
-    return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr) + chunk(b"IDAT", zlib.compress(raw, 9)) + chunk(b"IEND", b"")
+HEAD = """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+<defs>
+<linearGradient id="tile" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#0A1424"/><stop offset="1" stop-color="#17375A"/></linearGradient>
+<radialGradient id="halo" gradientUnits="userSpaceOnUse" cx="136" cy="134" r="122"><stop offset="0" stop-color="#22C3E6" stop-opacity=".38"/><stop offset="1" stop-color="#22C3E6" stop-opacity="0"/></radialGradient>
+<radialGradient id="chrome" gradientUnits="userSpaceOnUse" cx="98" cy="124" r="126" fx="88" fy="106"><stop offset="0" stop-color="#F4FAFF"/><stop offset=".3" stop-color="#B7CBDD"/><stop offset=".68" stop-color="#4A6A8C"/><stop offset="1" stop-color="#10223A"/></radialGradient>
+</defs>
+<rect width="256" height="256" rx="52" fill="url(#tile)"/>
+"""
+
+
+def large():
+    shift = (18.0, -8.0)
+    line = [p for p in CRACK if p[1] < 125]
+    lines = [HEAD, '<rect width="256" height="256" rx="52" fill="url(#halo)"/>']
+    lines.append(f'<path d="{path(half(-1), (-4.0, 2.0))}Z" fill="url(#chrome)"/>')
+    lines += facets(shift)
+    lines.append(f'<path d="{path(half(1), shift)}Z" fill="none" stroke="#22C3E6" stroke-width="2"/>')
+    for at in ((-4.0, 2.0), shift):
+        lines.append(f'<path d="{path(line, at)}" fill="none" stroke="#5FE0F6" stroke-width="9" stroke-opacity=".22" stroke-linejoin="round" stroke-linecap="round"/>')
+        lines.append(f'<path d="{path(line, at)}" fill="none" stroke="#8FE9F8" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"/>')
+    return "\n".join(lines) + "\n</svg>\n"
+
+
+def small():
+    scale = 0.80
+    left, right = (-9.0, 2.0), (17.0, -4.0)
+    return "\n".join([
+        HEAD,
+        f'<path d="{path(half(-1), left, scale)}Z" fill="#E4EDF5"/>',
+        f'<path d="{path(half(1), right, scale)}Z" fill="#22C3E6"/>',
+    ]) + "\n</svg>\n"
 
 
 def main():
-    OUT.mkdir(parents=True, exist_ok=True)
-    images = []
-    for s in SIZES:
-        data = png_bytes(s, render(s))
-        images.append((s, data))
-        if s == 256:
-            (OUT / "BrokenLiquid-256.png").write_bytes(data)
-    header = struct.pack("<HHH", 0, 1, len(images))
-    offset = 6 + 16 * len(images)
-    entries, blobs = b"", b""
-    for s, data in images:
-        dim = 0 if s >= 256 else s
-        entries += struct.pack("<BBBBHHII", dim, dim, 0, 0, 1, 32, len(data), offset)
-        offset += len(data)
-        blobs += data
-    (OUT / "BrokenLiquid.ico").write_bytes(header + entries + blobs)
-    print("wrote", OUT / "BrokenLiquid.ico")
+    (ROOT / "app" / "app.svg").write_text(large(), encoding="utf-8", newline="\n")
+    (ROOT / "app" / "app-small.svg").write_text(small(), encoding="utf-8", newline="\n")
+    (ROOT / "icons" / "app.svg").write_text(large(), encoding="utf-8", newline="\n")
 
 
 if __name__ == "__main__":

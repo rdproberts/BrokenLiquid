@@ -222,6 +222,9 @@ std::vector<kernel::EdgeRef> edgesFrom(const json& j) {
 QByteArray shapeBytes(const TopoDS_Shape& shape) {
     std::ostringstream out(std::ios::binary);
     BinTools::Write(shape, out);
+    if (!out) {
+        return {};
+    }
     const std::string s = out.str();
     return QByteArray(s.data(), static_cast<qsizetype>(s.size()));
 }
@@ -289,6 +292,12 @@ bool savePart(const PartModel& m, const QString& path, QString* error, const QBy
         case FeatureType::Import: {
             const QString file = QStringLiteral("shapes/%1.brep").arg(f.id.toString(QUuid::WithoutBraces));
             shapes.emplace_back(file, shapeBytes(f.import.shape));
+            if (shapes.back().second.isEmpty()) {
+                if (error) {
+                    *error = QObject::tr("The imported body %1 could not be written.").arg(m.featureName(f));
+                }
+                return false;
+            }
             j["type"] = "import";
             j["shape"] = str(file);
             j["sourceFile"] = str(f.import.sourceFile);

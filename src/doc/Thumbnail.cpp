@@ -3,7 +3,11 @@
 #include "doc/Archive.h"
 #include "doc/PartExchange.h"
 
+#include <spdlog/spdlog.h>
+
 #include <QBuffer>
+
+#include <exception>
 
 namespace bl::doc {
 
@@ -20,7 +24,12 @@ QByteArray thumbnailOf(const QImage& picture) {
 }
 
 QByteArray thumbnailOf(const std::vector<kernel::ThumbnailItem>& items) {
-    const std::vector<std::uint8_t> pixels = kernel::drawThumbnail(items, kThumbnailSize);
+    std::vector<std::uint8_t> pixels;
+    try {
+        pixels = kernel::drawThumbnail(items, kThumbnailSize);
+    } catch (const std::exception& e) { // the file is saved without one
+        spdlog::warn("no thumbnail: {}", e.what());
+    }
     return pixels.empty() ? QByteArray()
                           : thumbnailOf(QImage(pixels.data(), kThumbnailSize, kThumbnailSize, kThumbnailSize * 4, QImage::Format_RGBA8888));
 }

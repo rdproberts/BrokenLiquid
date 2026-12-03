@@ -9,6 +9,7 @@
 #include "core/CrashHandler.h"
 #include "core/Log.h"
 #include "core/Paths.h"
+#include "core/ProcessInfo.h"
 #include "core/Settings.h"
 #include "doc/Autosave.h"
 #include "doc/Document.h"
@@ -1539,10 +1540,7 @@ void MainWindow::finishImport(const kernel::ImportResult& result, const QString&
         m_activeView->viewer()->fitAll();
     } else {
         // An untouched new part (e.g. Part1 at start-up) is replaced rather than kept beside it.
-        if (doc::Document* d = activeDocument(); d && d->isPristine() && d->filePath().isEmpty()) {
-            const int index = m_documents->indexOf(m_activeView);
-            closeDocument(index);
-        }
+        closePristine();
         doc::PartModel model;
         model.units = defaultUnits();
         doc::addImported(model, result, path);
@@ -2080,6 +2078,9 @@ bool MainWindow::saveDocument(DocumentView* view, bool saveAs) {
             path += QStringLiteral(".blpart");
         }
     }
+    if (!mayWrite(view, path)) {
+        return false;
+    }
     QString error;
     if (!doc::savePart(d->model(), path, &error, doc::thumbnailOf(d->model()))) {
         QMessageBox::warning(this, tr("Save"), error);
@@ -2099,11 +2100,46 @@ bool MainWindow::saveDocument(DocumentView* view, bool saveAs) {
     return true;
 }
 
+bool MainWindow::hasUnsavedWork(const DocumentView* view) const {
+    return view->base()->isModified() || (view == m_activeView && m_command && m_command->hasChanges());
+}
+
+// A new, empty part makes room for the document that is opened. What an open sketch has in it counts.
+void MainWindow::closePristine() {
+    const doc::Document* d = activeDocument();
+    if (d && d->isPristine() && d->filePath().isEmpty() && !hasUnsavedWork(m_activeView)) {
+        closeDocument(m_documents->indexOf(m_activeView));
+    }
+}
+
+bool MainWindow::mayWrite(const DocumentView* view, const QString& path) {
+    const QFileInfo info(path);
+    const QString absolute = info.absoluteFilePath();
+    const auto same = [&absolute](const QString& other) {
+        return !other.isEmpty() && QFileInfo(other).absoluteFilePath().compare(absolute, Qt::CaseInsensitive) == 0;
+    };
+    for (const DocumentView* other : views()) {
+        if (other != view && same(other->base()->filePath())) {
+            QMessageBox::warning(this, tr("Save"),
+                                 tr("%1 is open in another tab. Choose another name, or close that tab first.").arg(info.fileName()));
+            return false;
+        }
+    }
+    const doc::DocumentBase* d = view->base();
+    return !same(d->filePath()) || !info.exists() || !d->fileTime().isValid() || info.lastModified() == d->fileTime() ||
+           QMessageBox::question(this, tr("Save"),
+                                 tr("%1 was changed outside this window since it was opened here. Replace it with what you have here?\n\n"
+                                    "The version on the disk would be kept as %1.bak.")
+                                     .arg(info.fileName()),
+                                 QMessageBox::Yes | QMessageBox::No, QMessageBox::No) == QMessageBox::Yes;
+}
+
 bool MainWindow::confirmClose(DocumentView* view) {
     doc::DocumentBase* d = view->base();
-    if (!d->isModified()) {
+    if (!hasUnsavedWork(view)) {
         return true;
     }
+    m_documents->setCurrentWidget(view); // what is being asked about
     const auto answer =
         QMessageBox::question(this, tr("Close"), tr("Save changes to %1?").arg(d->title()),
                               QMessageBox::Save | QMessageBox::Discard | QMessageBox::Cancel, QMessageBox::Save);
@@ -2128,9 +2164,7 @@ void MainWindow::openPart(const QString& path) {
         QMessageBox::warning(this, tr("Open"), loaded.error);
         return;
     }
-    if (doc::Document* d = activeDocument(); d && d->isPristine() && d->filePath().isEmpty()) {
-        closeDocument(m_documents->indexOf(m_activeView));
-    }
+    closePristine();
     auto document = std::make_unique<doc::Document>(doc::DocumentType::Part, QFileInfo(path).completeBaseName(),
                                                     std::move(loaded.model));
     document->setFilePath(absolute);
@@ -2307,6 +2341,34 @@ void MainWindow::startAutosave(bool ask) {
     recoverDocuments(ask);
 }
 
+bool MainWindow::sessionEnding() {
+    Settings::global().save();
+    autosaveNow(); // whatever happens now, the next start offers these
+    const auto open = views();
+    return std::none_of(open.begin(), open.end(), [this](const DocumentView* view) { return hasUnsavedWork(view); });
+}
+
+// Windows shuts down or the user signs out. Nothing else tells the app: there is no closeEvent.
+bool MainWindow::nativeEvent(const QByteArray& type, void* message, qintptr* result) {
+    const process::SessionMessage session = process::sessionMessage(message);
+    if (session == process::SessionMessage::None) {
+        return QMainWindow::nativeEvent(type, message, result);
+    }
+    if (session == process::SessionMessage::Asks || session == process::SessionMessage::Insists) {
+        const bool saved = sessionEnding();
+        // Windows then shows this, and lets the user go back or shut down anyway.
+        if (!saved && session == process::SessionMessage::Asks) {
+            process::setShutdownReason(winId(), reinterpret_cast<const wchar_t*>(tr("There are unsaved changes.").utf16()));
+        }
+        *result = saved || session == process::SessionMessage::Insists ? 1 : 0;
+        spdlog::info("Windows asks to end the session; unsaved work: {}", !saved);
+    } else if (session == process::SessionMessage::GoesOn) {
+        process::setShutdownReason(winId(), nullptr);
+    }
+    spdlog::default_logger()->flush();
+    return true;
+}
+
 void MainWindow::stopAutosave() {
     if (m_autosaveTimer) {
         m_autosaveTimer->stop();
@@ -2334,7 +2396,7 @@ void MainWindow::autosaveNow() {
     for (DocumentView* view : views()) {
         const doc::DocumentBase* d = view->base();
         open.push_back(d->id());
-        if (!d->isModified()) {
+        if (!hasUnsavedWork(view)) {
             m_autosave->remove(d->id());
             continue;
         }
@@ -2355,10 +2417,24 @@ void MainWindow::autosaveNow() {
                 [s](const QString& path, QString* why) { return drawing::saveDrawing(s->committed(), path, why); },
                 s->title(), s->filePath(), content, &error);
         } else if (const doc::Document* part = view->document()) {
-            written = m_autosave->write(part->id(), part->model(), part->title(), part->filePath(), part->revision(), &error);
+            // With the open sketch as it is so far.
+            const SketchEditor* editor = view == m_activeView ? sketchEditor() : nullptr;
+            const bool sketching = editor && editor->hasChanges();
+            const auto content = (part->revision() << 32) + (sketching ? editor->edits() + 1 : 0);
+            const auto save = [part, editor, sketching](const QString& path, QString* why) {
+                if (!sketching) {
+                    return doc::savePart(part->model(), path, why);
+                }
+                doc::PartModel with = part->model();
+                editor->putInto(with);
+                return doc::savePart(with, path, why);
+            };
+            written = m_autosave->write(part->id(), QLatin1String(doc::kPartExtension), save, part->title(), part->filePath(),
+                                        content, &error);
         }
         if (!written) {
             spdlog::warn("autosave of {} failed: {}", d->title().toStdString(), error.toStdString());
+            showStatus(tr("%1 could not be autosaved. Save it now. (%2)").arg(d->title(), error.simplified()), 15000);
         }
     }
     for (const QUuid& id : m_autosave->written()) {
@@ -2415,7 +2491,7 @@ void MainWindow::recoverDocuments(bool ask) {
         }
     }
 
-    int recovered = 0;
+    std::vector<std::pair<QUuid, doc::RecoverableDocument>> recovered;
     for (const doc::RecoverableDocument& r : found) {
         std::unique_ptr<doc::DocumentBase> document;
         QString error;
@@ -2448,19 +2524,24 @@ void MainWindow::recoverDocuments(bool ask) {
             }
             continue;
         }
-        if (doc::Document* d = activeDocument(); d && d->isPristine() && d->filePath().isEmpty()) {
-            closeDocument(m_documents->indexOf(m_activeView));
-        }
+        closePristine();
         document->markRecovered();
+        const QUuid id = document->id();
         addDocument(std::move(document));
-        m_autosave->discard(r);
-        ++recovered;
+        recovered.emplace_back(id, r);
+    }
+    // Straight into this session, so a second crash loses nothing; the old copies go after that.
+    autosaveNow();
+    const std::vector<QUuid> safe = m_autosave->written();
+    for (const auto& [id, r] : recovered) {
+        if (std::find(safe.begin(), safe.end(), id) != safe.end()) {
+            m_autosave->discard(r);
+        }
     }
     m_autosave->releaseRecoverable();
-    autosaveNow(); // straight into this session, so a second crash loses nothing
-    if (recovered > 0) {
-        showStatus(recovered == 1 ? tr("Recovered %1. Save it to keep the changes.").arg(m_activeView->base()->title())
-                                  : tr("Recovered %n documents. Save them to keep the changes.", nullptr, recovered),
+    if (!recovered.empty()) {
+        showStatus(recovered.size() == 1 ? tr("Recovered %1. Save it to keep the changes.").arg(m_activeView->base()->title())
+                                  : tr("Recovered %n documents. Save them to keep the changes.", nullptr, static_cast<int>(recovered.size())),
                    8000);
     }
 }
@@ -3066,10 +3147,12 @@ void MainWindow::showAbout() {
     QMessageBox::about(
         this, tr("About BrokenLiquid"),
         tr("<h3>BrokenLiquid %1</h3>"
-           "<p>Free, local, parametric 3D CAD.<br>Build %2 · preview</p>"
-           "<p>Built with Qt %3 (LGPL-3.0) and Open CASCADE Technology (LGPL-2.1 with exception).<br>"
-           "Licence texts ship in the <i>licenses</i> folder.</p>")
-            .arg(QString::fromLatin1(kVersion), QString::fromLatin1(kBuildId), QString::fromLatin1(qVersion())));
+           "<p>Free, local, parametric 3D CAD under the MIT licence.<br>Build %2%3</p>"
+           "<p>Built with Qt %4 (LGPL-3.0), Open CASCADE Technology (LGPL-2.1 with exception), Python, pybind11, "
+           "nlohmann/json and spdlog. Their licences are in the <i>licenses</i> folder beside the program.</p>"
+           "<p><a href='https://github.com/rdproberts/BrokenLiquid'>github.com/rdproberts/BrokenLiquid</a></p>")
+            .arg(QString::fromLatin1(kVersion), QString::fromLatin1(kBuildId), kVersion[0] == '0' ? tr(" · beta") : QString(),
+                 QString::fromLatin1(qVersion())));
 }
 
 // --- Window events / persistence ---------------------------------------------------------------------
@@ -3203,6 +3286,17 @@ void MainWindow::runDemo(const QString& demo) {
     } else if (demo == QLatin1String("recover") || demo == QLatin1String("recover-ask")) {
         // Recovers what a crashed session left in the autosave folder (portable mode in tests).
         QTimer::singleShot(0, this, [this, demo] { startAutosave(demo == QLatin1String("recover-ask")); });
+    } else if (demo == QLatin1String("recover-signout")) {
+        // Windows signs out with a sketch open: the "recover" demo after this one finds it.
+        startAutosave(false);
+        startSketchOn(referencePlane(0), referencePlaneName(0));
+        if (SketchEditor* e = sketchEditor()) {
+            e->setTool(SketchEditor::Tool::Circle);
+            e->clickAt(0, 0);
+            e->clickAt(10, 0);
+        }
+        spdlog::info("demo {}: nothing is unsaved: {}", demo.toStdString(), sessionEnding());
+        m_autosave->leaveForRecovery(); // the process would be stopped now
     } else if (demo == QLatin1String("sketch-convert")) {
         // Sketch on the largest flat face of the first body and convert that face's edges.
         const doc::Document* d = activeDocument();

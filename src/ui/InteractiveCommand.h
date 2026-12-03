@@ -48,6 +48,8 @@ public:
     virtual void cancel() {}
     // Asked before cancel() when the user cancels; return false to stay open.
     virtual bool confirmCancel() { return true; }
+    // Work in it that is not in the document yet and would be missed (an open sketch's lines).
+    virtual bool hasChanges() const { return false; }
     // Starting another command or switching documents: accept (true) or cancel (false) this one?
     virtual bool keepOnInterrupt() const { return false; }
 

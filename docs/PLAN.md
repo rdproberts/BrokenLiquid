@@ -767,8 +767,8 @@ Options are split into application settings and document settings:
 
 - **Window:** 760 × 440 logical px (DPI-scaled), frameless, rounded 12 px corners, soft drop
   shadow, centred on the screen where the app was launched.
-- **Artwork:** full-bleed render of a chrome/liquid-metal droplet frozen mid-splash. The left half
-  is smooth fluid; the right half breaks into crisp faceted shards with thin cyan edge lines:
+- **Artwork:** a chrome/liquid-metal droplet frozen mid-splash, drawn with `QPainter`, so it is
+  sharp at every scale and adds nothing to the download. The left half is smooth fluid; the right half breaks into crisp faceted shards with thin cyan edge lines:
   *broken liquid*, fluid ideas turning into engineered solids.
   Deep navy background with subtle vignette.
 - **Text:** bottom-left wordmark **BrokenLiquid** with tagline *Parametric CAD · Free · Local*.
@@ -776,21 +776,20 @@ Options are split into application settings and document settings:
   ("Loading geometry kernel…", "Loading plugins…", "Restoring workspace…").
 - **Community models:** each release's splash can show a model made in BrokenLiquid, with a
   "Model by …" credit.
-- **Motion:** 250 ms fade-and-scale-in (0.98 → 1.0); a soft highlight sweeps across the droplet
-  every ~2.5 s; progress bar eases between steps; 200 ms cross-fade into the main window. All
-  motion disabled when Windows "reduce motion"/animations are off.
+- **Motion:** there at once, without fading in (starting up would make that stutter); a soft
+  highlight sweeps across the droplet every ~2.5 s; progress bar eases between steps; 200 ms
+  cross-fade into the main window. All motion disabled when Windows "reduce motion"/animations are off.
 - **Rules:** never artificially delay startup; minimum on-screen time ~700 ms only to avoid a
   flash; `--nosplash` flag and an Options toggle; never shown in headless mode.
 
 ### 8.2 Implementation notes
 
 - Frameless `QWidget` with `Qt::SplashScreen | Qt::FramelessWindowHint` and translucent
-  background (for rounded corners and shadow); artwork as 1× and 2× WebP/PNG; overlay painted
-  with `QPainter`; animations with `QPropertyAnimation`.
-- **First paint under 400 ms:** link the large OCCT DLLs with MSVC `/DELAYLOAD` so they load
-  *after* the splash is visible; initialise Python lazily (first script or plugin use, or after
-  the main window shows).
-- Startup tasks run on a worker thread and report progress to the splash through signals.
+  background (for rounded corners and shadow); artwork and overlay painted with `QPainter`.
+- **First paint under 400 ms:** the first frame has no text, because the first use of a font takes
+  longer than all the rest (100 ms of 230). Loading every DLL takes 40 ms, so none is delay-loaded.
+  Python is initialised lazily (first script or plugin use, or after the main window shows).
+- The log says how long each part of a start took ("main window shown ...").
 
 ### 8.3 Startup sequence
 
@@ -833,11 +832,14 @@ thumb.png            256 × 256 preview (Home screen; Explorer thumbnails later)
 - **Assemblies** store component references as relative path + absolute fallback + file UUID; a
   UUID match finds moved files.
 - **Drawings** reference models the same way, and cache projected views for fast opening.
-- **Safe save:** write to a temp file, flush, then atomic replace; keep one `.bak`.
+- **Safe save:** write to a temp file, check, flush, then atomic replace; keep one `.bak`. Saving asks
+  before it replaces a file that changed on the disk since it was opened, and refuses one that is
+  open in another tab.
 - **Autosave** of parts, assemblies and drawings every N minutes (default 5) to
   `%LOCALAPPDATA%\BrokenLiquid\autosave\`. Each running window owns a locked session folder there. A
   folder left behind with no live owner means a crash, and the next start offers to recover (or
-  discard) its documents.
+  discard) its documents. An open sketch is in them as it is so far. When Windows shuts down or the
+  user signs out, everything is autosaved at once and Windows is told that there is unsaved work.
 
 ### 9.2 Exchange formats (v1)
 

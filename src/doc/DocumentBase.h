@@ -2,6 +2,8 @@
 
 #include "core/Units.h"
 
+#include <QDateTime>
+#include <QFileInfo>
 #include <QObject>
 #include <QString>
 #include <QUuid>
@@ -27,7 +29,12 @@ public:
     void setTitle(const QString& title);
     // File the document was opened from or last saved to.
     QString filePath() const { return m_filePath; }
-    void setFilePath(const QString& path) { m_filePath = path; }
+    void setFilePath(const QString& path) {
+        m_filePath = path;
+        m_fileTime = path.isEmpty() ? QDateTime() : QFileInfo(path).lastModified();
+    }
+    // When that file was last written, as of then: another time means that someone else changed it.
+    QDateTime fileTime() const { return m_fileTime; }
 
     virtual Units units() const = 0;
 
@@ -66,6 +73,7 @@ private:
     DocumentType m_type;
     QString m_title;
     QString m_filePath;
+    QDateTime m_fileTime;
     quint64 m_revision = 0;
 };
 

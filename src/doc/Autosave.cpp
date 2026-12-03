@@ -201,7 +201,7 @@ void AutosaveSession::discard(const RecoverableDocument& document) {
 
 void AutosaveSession::releaseRecoverable() { m_dead.clear(); }
 
-void AutosaveSession::simulateCrash() {
+void AutosaveSession::leaveForRecovery() {
     m_dead.clear();
     m_lock.reset();
     m_written.clear();

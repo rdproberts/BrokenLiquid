@@ -99,6 +99,10 @@ public:
     void cancel() override;
     bool confirmCancel() override;
     bool keepOnInterrupt() const override { return true; }
+    bool hasChanges() const override;
+    // Puts the sketch as it is now into the model: when it is accepted, and into autosaves before that.
+    bool putInto(doc::PartModel& model) const;
+    quint64 edits() const { return m_edits; } // goes up with every change
     void unitsChanged() override;
     bool enterPressed() override;
     bool escapePressed() override;
@@ -223,6 +227,7 @@ private:
     doc::SketchFeature m_feature;
     bool m_isNew;
     sketch::Sketch m_original;
+    quint64 m_edits = 0;
     gp_Pln m_plane;
     QPointer<DocumentView> m_view;
     Handle(render::SketchPresentation) m_prs;

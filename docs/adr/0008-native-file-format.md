@@ -45,9 +45,11 @@ Options looked at:
 3. Zip reading and writing use Qt's private `QZipReader`/`QZipWriter` (`Qt6::CorePrivate`): no new
    dependency, deflate support, and the code using them is confined to `src/doc/Archive.cpp`
    (two functions, `writeArchive` and `readArchive`, which parts and assemblies both use).
-4. Saving never overwrites in place: the archive is written to `<file>.saving`, the previous file
-   becomes `<file>.bak`, then the new file is renamed into place. If that last rename fails the
-   previous version is put back.
+4. Saving never overwrites in place: the archive is packed in memory (the zip writer does not notice a
+   full disk), written to `<file>.saving`, checked and flushed to the disk. It then takes the old
+   file's place in one step (`ReplaceFileW`, `core/SafeFile`), and the old one becomes `<file>.bak`.
+   Where a file system cannot do that, the two are renamed one after the other, and the old one is
+   put back if the second fails. Files that are read-only or in use are left alone with a message.
 5. `schema` starts at 1. A file with a newer schema is refused with a message naming the app
    version that wrote it; older files pass through `migrate()` one schema step at a time before
    loading. Unknown JSON keys are ignored, so additive changes need no new schema.

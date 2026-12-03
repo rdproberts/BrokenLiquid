@@ -1,5 +1,9 @@
 #include "doc/Archive.h"
 
+#include "core/SafeFile.h"
+
+#include <QBuffer>
+#include <QDir>
 #include <QFile>
 #include <QFileInfo>
 #include <QObject>
@@ -8,6 +12,12 @@
 
 namespace bl::doc {
 
+namespace {
+
+QString reason(const QFileDevice& file) { return file.errorString().trimmed(); }
+
+} // namespace
+
 bool writeArchive(const QString& path, const ArchiveEntries& entries, QString* error) {
     auto fail = [error](const QString& text) {
         if (error) {
@@ -15,36 +25,48 @@ bool writeArchive(const QString& path, const ArchiveEntries& entries, QString* e
         }
         return false;
     };
-    const QString temp = path + QStringLiteral(".saving");
+    const QString shown = QDir::toNativeSeparators(path);
+    if (const QFileInfo info(path); info.exists() && !info.isWritable()) {
+        return fail(QObject::tr("%1 is read-only.").arg(shown));
+    }
+    // In memory first: QZipWriter does not notice when its device refuses to take more.
+    qint64 size = 0;
+    for (const auto& [name, bytes] : entries) {
+        size += bytes.size();
+    }
+    if (size > 4'000'000'000) {
+        return fail(QObject::tr("%1 would be larger than a ZIP archive can be (4 GB).").arg(shown));
+    }
+    QByteArray archive;
     {
-        QZipWriter zip(temp);
-        if (zip.status() != QZipWriter::NoError) {
-            return fail(QObject::tr("Cannot write %1.").arg(temp));
-        }
+        QBuffer buffer(&archive);
+        buffer.open(QIODevice::WriteOnly);
+        QZipWriter zip(&buffer);
         zip.setCompressionPolicy(QZipWriter::AutoCompress);
         for (const auto& [name, bytes] : entries) {
             zip.addFile(name, bytes);
         }
         zip.close();
         if (zip.status() != QZipWriter::NoError) {
-            QFile::remove(temp);
-            return fail(QObject::tr("Writing %1 failed.").arg(temp));
+            return fail(QObject::tr("Packing %1 failed.").arg(shown));
         }
     }
-    const QString backup = path + QStringLiteral(".bak");
-    const bool replacing = QFileInfo::exists(path);
-    if (replacing) {
-        QFile::remove(backup);
-        if (!QFile::rename(path, backup)) {
-            QFile::remove(temp);
-            return fail(QObject::tr("Cannot replace %1 (is it open elsewhere?).").arg(path));
-        }
+    const QString temp = path + QStringLiteral(".saving");
+    QFile file(temp);
+    if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+        return fail(QObject::tr("Cannot write %1.\n%2").arg(QDir::toNativeSeparators(temp), reason(file)));
     }
-    if (!QFile::rename(temp, path)) {
-        if (replacing) {
-            QFile::rename(backup, path); // put the previous version back
-        }
-        return fail(QObject::tr("Cannot move the saved file to %1; it is kept as %2.").arg(path, temp));
+    const bool written = file.write(archive) == archive.size() && file.flush() && safefile::syncToDisk(file.handle());
+    const QString why = reason(file);
+    file.close();
+    if (!written || file.error() != QFileDevice::NoError || QFileInfo(temp).size() != archive.size()) {
+        file.remove();
+        return fail(QObject::tr("%1 could not be saved; its last version is unchanged. Is the disk full?\n%2").arg(shown, why));
+    }
+    std::string system;
+    if (!safefile::replaceFile(temp.toStdWString(), path.toStdWString(), (path + QStringLiteral(".bak")).toStdWString(), system)) {
+        file.remove();
+        return fail(QObject::tr("Cannot replace %1 (is it open elsewhere?).\n%2").arg(shown, QString::fromStdString(system)));
     }
     return true;
 }
