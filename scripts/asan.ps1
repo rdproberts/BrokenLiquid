@@ -29,7 +29,7 @@ param(
                          'sketch-convert', 'assembly-mate', 'assembly-move', 'assembly-interference',
                          'assembly-step', 'assembly-measure', 'assembly-nested', 'assembly-mass', 'assembly-isolate',
                          'drawing', 'drawing-assembly-balloon', 'drawing-dimension-edit', 'drawing-section',
-                         'drawing-detail', 'drawing-palette', 'drawing-drag', 'drawing-issues', 'drawing-export')
+                         'drawing-detail', 'drawing-palette', 'drawing-drag', 'drawing-issues', 'drawing-export', 'drawing-sheets')
 )
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent

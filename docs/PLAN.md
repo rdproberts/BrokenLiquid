@@ -505,15 +505,15 @@ checks after each feature, and a clear error when OCCT fails. Never a half-built
 | Item | v1 contents |
 |---|---|
 | Sheets | ISO A4–A0 and ANSI A–E; landscape/portrait; multiple sheets per drawing |
-| Templates | Sheet format (border, title block) as an editable file. Title-block fields bind to properties (`{PartNumber}`, `{Material}`, `{Scale}`, `{Sheet}`, `{Date}`, `{DrawnBy}`) |
+| Templates | Sheet sizes, borders, title blocks, standard and notes kept as a `.bldraw-t` file (Save As Template). Title-block fields bind to properties (`{PartNumber}`, `{Material}`, `{Scale}`, `{Sheet}`, `{Date}`, `{DrawnBy}`); a drawing's own property goes before the model's |
 | Standards | **ISO** (first-angle projection) and **ANSI** (third-angle). Line weights and types per standard: thick visible, thin dashed hidden, chain centrelines; text heights; arrow styles; decimal places |
-| Views | Three-view layout, Model View (eight orientations, like the View Palette), Projected, Section (full; hatched cut faces), Detail (circle + scaled view), Isometric (HLR lines, optional shaded) |
-| Engine | OCCT hidden-line removal: **`HLRBRep_PolyAlgo`** (fast, polygonal) for interactive preview, **`HLRBRep_Algo`** (exact) for final output. Extract visible sharp edges, optional tangent edges, hidden edges, silhouettes. Run per view on worker threads; cache by model revision |
+| Views | Three-view layout, Model View (eight orientations, like the View Palette), Projected, Section (full; hatched cut faces), Detail (circle + scaled view), Isometric (HLR lines; shaded views come after v1) |
+| Engine | OCCT hidden-line removal: **`HLRBRep_Algo`** (exact) up to 1,500 faces, **`HLRBRep_PolyAlgo`** (polygonal) above. Extract visible sharp edges, optional tangent edges, hidden edges, silhouettes. Run per view on worker threads; a view is projected again only when its model or direction changed (ADR 0004) |
 | 2D↔3D link | Each projected 2D edge keeps the persistent name of its 3D source edge, so dimensions stay attached after model changes. **Phase 0 spike:** prove this mapping with HLR output |
 | Annotations | Dimension (linear, aligned, angular, radius, diameter, ordinate), centre marks, centrelines, notes with property links, hole callouts (from Hole Builder data), cosmetic thread display, balloons |
-| Tables | Bill of Materials (top-level, parts-only, indented), general tables |
+| Tables | Bill of Materials (top-level or parts-only), general tables |
 | Associativity | Model change → views re-project → annotations re-attach via persistent names → anything that cannot re-attach is shown as *dangling* (distinct colour) and listed |
-| Export | PDF (vector, via `QPdfWriter`), SVG (`QSvgGenerator`), DXF (own minimal R2000 ASCII writer; avoids GPL libraries), PNG; print via `QPrinter` |
+| Export | PDF (vector, via `QPdfWriter`), SVG (own writer: millimetres, layers, real text), DXF (own minimal R2000 ASCII writer; avoids GPL libraries), PNG; print via `QPrinter`, at true size whatever the paper |
 
 **Auto Drawing pipeline (one click: "Make Drawing")**
 
@@ -544,6 +544,19 @@ checks after each feature, and a clear error when OCCT fails. Never a half-built
 **Success target:** for the benchmark parts (§12), at least 80% of auto drawings need no manual
 change to be readable and fully dimensioned for manufacture of simple parts. Dimension placement
 quality is an R&D item; expect iteration.
+
+**As built (Phase 5):** all ten benchmark parts and all three assemblies meet the target, in ISO and in
+ANSI. `tests/test_drawing.cpp` checks for each that nothing is undimensioned (`checkDimensions`), that
+no texts, views or tables overlap or leave the sheet, and compares the ten part drawings with golden
+SVG files.
+
+- **Auto Dimension** works on the model, not on the drawn lines: along each model axis, flat faces and
+  the axes of holes and arcs are places, dimensions connect places, and the part is located when
+  everything is connected. Dimensions its sketches and features were made with come first; what they
+  leave open counts from an edge. It only adds what is missing, so it also completes a drawing made by
+  hand or one whose part has changed.
+- **Known gaps:** a section line drawn by hand does not follow a hole that moves; an assembly gets no
+  overall dimension across a side where a round part is the outermost.
 
 ### 6.10 Rendering and viewport
 
@@ -815,9 +828,10 @@ thumb.png            256 × 256 preview (Home screen, Explorer thumbnails; plann
   UUID match finds moved files.
 - **Drawings** reference models the same way, and cache projected views for fast opening.
 - **Safe save:** write to a temp file, flush, then atomic replace; keep one `.bak`.
-- **Autosave** of parts and assemblies every N minutes (default 10) to `%LOCALAPPDATA%\BrokenLiquid\autosave\`. Each running
-  window owns a locked session folder there. A folder left behind with no live owner means a
-  crash, and the next start offers to recover (or discard) its documents.
+- **Autosave** of parts, assemblies and drawings every N minutes (default 10) to
+  `%LOCALAPPDATA%\BrokenLiquid\autosave\`. Each running window owns a locked session folder there. A
+  folder left behind with no live owner means a crash, and the next start offers to recover (or
+  discard) its documents.
 
 ### 9.2 Exchange formats (v1)
 

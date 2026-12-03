@@ -68,7 +68,7 @@ each phase has to run and pass its tests before the next one starts.
 | 2 | Sketcher | Sketch entities, relations, dimensions, the 2D solver, editing tools, regions, Sketch Doctor | Done |
 | 3 | Part modelling | Features, rebuilds, stable face and edge names, native files | Done |
 | 4 | Assemblies | Components, mates, interference, BOM | Done |
-| 5 | Drawings | Views, hidden lines, annotations, Auto Drawing, PDF/DXF | Planned |
+| 5 | Drawings | Views, hidden lines, annotations, Auto Drawing, PDF/DXF | Done |
 | 6 | Polish and release | Python console, tutorials, installer, performance, public beta, then v1.0 | Planned |
 
 With phase 3 you can extrude, revolve, sweep and loft sketches to add or cut material (an
@@ -104,10 +104,22 @@ work across the whole assembly. Assemblies save as `.blasm` files that point to 
 STEP assembly can be opened as an assembly of part files, and an assembly can be exported to STEP
 with its structure. Change a part, save it, and every assembly that uses it follows.
 
+With phase 5 you can draw them. Make Drawing turns a part or an assembly into a finished sheet with
+one click: it picks the front view, the paper and the scale, adds the other views (and a section when
+the inside needs one), dimensions everything the part needs to be made, marks centres and calls out
+holes; assemblies get a bill of materials and balloons. Everything on the sheet stays editable: drag
+views (projected ones keep in line) and dimensions, double-click them to change them, or place views,
+sections, details, dimensions with tolerances, notes, balloons and tables yourself. Sheets follow ISO
+(A4 to A0, first angle) or ANSI (A to E, third angle), and your own sheet, with its title block, can
+be kept as a template. Change the part and save it: the drawing follows, and a dimension whose edge is
+gone turns red instead of lying. Drawings save as `.bldraw` files that point to the models, and come
+out as PDF, DXF, SVG, PNG or on paper, always at the scale the title block says.
+
 The ten benchmark parts and three benchmark assemblies (a bench vice, a shaft in bearings with
 pulleys, a hinge) from the plan are modelled in the test suite (`tests/test_benchmark_parts.cpp`,
 `tests/test_benchmark_assemblies.cpp`), which checks their volumes, and how they move, after every
-change.
+change. Each of them also has to come out of Auto Drawing complete and readable, in ISO and in ANSI
+(`tests/test_drawing.cpp`).
 
 ### Screenshots
 
@@ -143,6 +155,14 @@ change.
   <tr>
     <td align="center"><sub>Mating two faces</sub></td>
     <td align="center"><sub>Interference Detection</sub></td>
+  </tr>
+  <tr>
+    <td><img width="380" src="docs/images/drawing.png" alt="Auto Drawing of a bracket with drilled and counterbored holes"></td>
+    <td><img width="380" src="docs/images/drawing-assembly.png" alt="Auto Drawing of a bench vice with its bill of materials and balloons"></td>
+  </tr>
+  <tr>
+    <td align="center"><sub>Auto Drawing of a part</sub></td>
+    <td align="center"><sub>Auto Drawing of an assembly</sub></td>
   </tr>
   <tr>
     <td><img width="380" src="docs/images/home.png" alt="Home screen with first-run setup"></td>

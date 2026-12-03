@@ -1,6 +1,6 @@
 # 0004. Drawings: OCCT hidden-line removal + geometric 2D↔3D edge mapping
 
-- **Status:** Accepted (Phase 0 spike passed; scale testing in Phase 5)
+- **Status:** Accepted (Phase 0 spike passed; built and tested at scale in Phase 5)
 - **Date:** 2026-11-25
 - **Spike:** [`spikes/hlr_svg`](../../spikes/hlr_svg/main.cpp), run as CTest `spike_hlr_svg`
 
@@ -53,3 +53,23 @@ separate "smooth" lines (drawn thin and grey).
   2,000-face STEP import before fixing the preview/final split. Budget from PLAN.md §11.2.
 - Matching is O(lines × edges) with a bounding-box filter. Fine at this size; add a spatial
   grid if large assemblies make it show up in profiles.
+
+## As built (Phase 5)
+
+- **The link is the edge, the name comes when needed.** Each `ViewLine` keeps the model edge (or, for
+  silhouettes of cylinders, cones and spheres, the face) it came from. An annotation names it with a
+  reference (ADR 0003) when it is attached, and finds it again by that name after every rebuild. Values
+  are measured on the model, never on the drawn lines.
+- **Exact is the rule,** also for previews: a view of a benchmark part takes a few milliseconds. Its time
+  grows with about the square of the faces, so above 1,500 faces the polygonal algorithm takes over
+  (`ProjectionOptions::Engine::Auto`).
+- **All bodies go into the algorithm as one compound.** As separate shapes, every face is tested against
+  itself again for each other shape; parts whose edges nearly cover each other then take seconds.
+- **Overlaps are taken out in 2D:** lines are accepted in the order visible, silhouette, tangent, hidden,
+  and each only where no accepted line lies. The pieces that remain are joined.
+- **HLR's line classes are checked** against the model: some smooth edges come back as sharp ones and some
+  silhouettes as smooth edges, so each line is sorted again by what its source is.
+- **Section views** cut a copy of the bodies (booleans may touch up the shape they work on, and other
+  views are being projected from it) and hatch the faces that lie in the plane.
+- Views are projected side by side (`OSD_Parallel`) and only when the model, the direction, the cut or
+  the wish for hidden lines changed; moving a view or changing its scale costs nothing.

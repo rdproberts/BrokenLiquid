@@ -789,7 +789,7 @@ void MainWindow::saveDrawingTemplate() {
         QMessageBox::warning(this, tr("Save As Template"), error);
         return;
     }
-    showStatus(tr("Saved the template. New Drawing offers it under Standard."), 8000);
+    showStatus(tr("Saved the template. New Drawing offers it under Template."), 8000);
 }
 
 // --- Export and print -----------------------------------------------------------------------------------
@@ -879,6 +879,7 @@ void MainWindow::printDrawing() {
     if (dialog.exec() != QDialog::Accepted) {
         return;
     }
+    printer.setFullPage(true); // whatever the dialog made of it: sheets bring their own margins
     std::vector<size_t> pages;
     for (size_t i = 0; i < sheets.size(); ++i) {
         const int number = static_cast<int>(i) + 1;
@@ -1105,10 +1106,16 @@ void MainWindow::deleteSheet(int sheet) {
     if (d->sheetIndex() == sheet) {
         d->setSheetIndex(sheet > 0 ? sheet - 1 : 1);
     }
+    const QUuid shown = d->sheet().id; // stays the one shown
     d->transact(tr("Delete Sheet"), [sheet](DrawingModel& m) {
         m.sheets.erase(m.sheets.begin() + sheet);
         return true;
     });
+    const std::vector<Sheet>& left = d->model().sheets;
+    const auto it = std::find_if(left.begin(), left.end(), [&shown](const Sheet& s) { return s.id == shown; });
+    if (it != left.end()) {
+        d->setSheetIndex(static_cast<int>(it - left.begin()));
+    }
     showStatus(tr("Deleted %1. Undo brings it back.").arg(name));
 }
 
@@ -1488,6 +1495,16 @@ void MainWindow::runSheetDemo(const QString& demo, DrawingDocument& d) {
         m_registry->trigger(QStringLiteral("sheet.circle"));
         click({free.x + 20.0, free.y + 10.0});
         move({free.x + 28.0, free.y + 10.0});
+    } else if (demo == QLatin1String("drawing-sheets")) { // three, then the first goes: the last stays shown
+        addSheet();
+        m_registry->trigger(QStringLiteral("drawing.threeViews"));
+        addSheet();
+        m_registry->trigger(QStringLiteral("drawing.auto"));
+        const QUuid shown = d.sheet().id;
+        deleteSheet(0);
+        if (d.model().sheets.size() != 2 || d.sheet().id != shown) {
+            spdlog::error("demo drawing-sheets: another sheet is shown");
+        }
     } else if (demo == QLatin1String("drawing-centres")) {
         d.transact(QStringLiteral("Delete"), [](DrawingModel& m) {
             m.sheets.front().annotations.clear();

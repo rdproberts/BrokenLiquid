@@ -52,6 +52,18 @@ Options looked at:
    a newer version) is kept and written back unchanged instead of refusing the file, and so are
    `model.json`'s `"addons"` object and the archive's `addons/` files.
 
+## Assemblies and drawings
+
+They use the same container, writing and recovery. Both point to other files: the path relative to
+their own folder, and the `fileId` of the file meant, which finds it after a move.
+
+- **`.blasm`** (Phase 4): `model.json` has the components (file, placement, fixed, suppressed) and mates.
+- **`.bldraw`** (Phase 5): `model.json` has the sheets with their views and annotations, and the title
+  block's properties. `views.json` keeps the lines of every view and what the annotations were attached to as
+  last drawn, so a drawing whose model is missing still opens and prints; it is rebuilt from the model
+  whenever that is there. Templates (`.bldraw-t`) are the same without views, dimensions and the
+  drawing's own properties.
+
 ## Consequences
 
 - Opening a part costs one full rebuild (milliseconds for typical parts, dominated by booleans).
