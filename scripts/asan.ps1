@@ -26,7 +26,8 @@ param(
     [string]$Preset = '',
     [switch]$NoApp,
     [string[]]$Demos = @('', 'sketch-edit', 'part-fillet', 'part-shell', 'part-draft', 'revolve', 'sweep', 'loft',
-                         'sketch-convert', 'assembly-mate', 'assembly-move')
+                         'sketch-convert', 'assembly-mate', 'assembly-move', 'assembly-interference',
+                         'assembly-step', 'assembly-measure')
 )
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent

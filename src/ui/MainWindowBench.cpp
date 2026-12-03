@@ -5,6 +5,9 @@
 
 #include "ui/MainWindow.h"
 
+#include "assembly/AssemblyDocument.h"
+#include "assembly/AssemblyFile.h"
+#include "bench/BenchAssemblies.h"
 #include "bench/BenchModels.h"
 #include "core/ProcessInfo.h"
 #include "doc/Document.h"
@@ -41,6 +44,7 @@
 #include <QScreen>
 #include <QSettings>
 #include <QSysInfo>
+#include <QTemporaryDir>
 #include <QTimer>
 #include <QWindow>
 
@@ -184,13 +188,54 @@ void MainWindow::runBenchmark(const QString& jsonPath, double splashSeconds) {
         QApplication::exit(ok ? 0 : 2);
     };
 
+    // 6. Assemblies: 200 components opened until the first frame shows them, then one of them dragged.
+    auto assemblies = [this, state, write] {
+        QTemporaryDir folder;
+        const QString path = folder.filePath(QStringLiteral("large.blasm"));
+        const bench::BenchAssembly large = bench::largeAssembly(folder.path(), 200);
+        if (!large.problems.empty() || !assembly::saveAssembly(large.model, path)) {
+            spdlog::error("benchmark: the assembly was not made");
+            write();
+            return;
+        }
+        const auto start = std::chrono::steady_clock::now();
+        openAssembly(path);
+        assembly::AssemblyDocument* a = activeAssembly();
+        if (!a || !m_activeView || a->model().components.size() < 200) {
+            spdlog::error("benchmark: the assembly did not open");
+            write();
+            return;
+        }
+        m_activeView->viewer()->timeFrames(1, 0.0);
+        const double openMs = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count() * 1000.0;
+        state->metrics["app.assembly.open-200"] =
+            measured(openMs, "ms", "lower", "Open an assembly of 200 components, until its first frame", 10000.0);
+
+        const assembly::Component pin = a->model().components.at(101);
+        const gp_Pnt grabbed(4, 15, 0);
+        const gp_Pnt from = grabbed.Transformed(pin.placement.trsf());
+        std::vector<double> ms;
+        for (int i = 0; i < 40; ++i) {
+            const auto frame = std::chrono::steady_clock::now();
+            a->drag({pin.id, grabbed, from.Translated(gp_Vec(0, 0, 0.2 * i)), std::nullopt});
+            m_activeView->viewer()->timeFrames(1, 0.0);
+            if (i >= 5) { // the first ones warm up
+                ms.push_back(std::chrono::duration<double>(std::chrono::steady_clock::now() - frame).count() * 1000.0);
+            }
+        }
+        a->cancelDrag();
+        state->metrics["app.assembly.drag-200"] =
+            measured(median(ms), "ms", "lower", "A frame while a component of that assembly is dragged");
+        write();
+    };
+
     // 5. Feature previews: from a changed value to the frame that shows the new preview.
-    auto previews = [this, state, write] {
+    auto previews = [this, state, assemblies] {
         doc::Document* d = activeDocument();
         DocumentView* view = m_activeView;
         if (!d || !view) {
             spdlog::error("benchmark: no part to preview on");
-            write();
+            assemblies();
             return;
         }
         bench::Plate plate = bench::platePattern(12, 6);
@@ -249,7 +294,7 @@ void MainWindow::runBenchmark(const QString& jsonPath, double splashSeconds) {
         } else {
             spdlog::error("benchmark: the fillet did not start");
         }
-        write();
+        assemblies();
     };
 
     // 4. Viewport: frames of a scene of 500k triangles, the view turning 3 degrees a frame.

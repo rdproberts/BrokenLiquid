@@ -15,6 +15,10 @@
 // or a metric newly over its budget (one the baseline already missed is a known gap, PLAN.md
 // 11.5); 2 on bad arguments or a failed scenario.
 
+#include "assembly/AssemblyFile.h"
+#include "assembly/AssemblyRebuild.h"
+#include "assembly/Interference.h"
+#include "bench/BenchAssemblies.h"
 #include "bench/BenchModels.h"
 #include "doc/PartFile.h"
 #include "doc/Rebuild.h"
@@ -97,6 +101,13 @@ void meshScenario(Run& r, const doc::PartModel& built) {
             meshForDisplay(b.shape);
         }
     });
+}
+
+bool allMated(const assembly::AssemblyModel& m) {
+    return std::all_of(m.components.begin(), m.components.end(),
+                       [](const assembly::Component& c) { return c.state == assembly::ComponentState::Ok; }) &&
+           std::all_of(m.mates.begin(), m.mates.end(),
+                       [](const assembly::Mate& mate) { return mate.state == assembly::MateState::Ok; });
 }
 
 std::vector<Scenario> scenarios(const QString& partsDir) {
@@ -248,6 +259,54 @@ std::vector<Scenario> scenarios(const QString& partsDir) {
             return p.model;
         }();
         meshScenario(r, built);
+    });
+
+    // --- Assemblies -----------------------------------------------------------------------------
+    add("assembly.open.200", "PLAN.md 11.2: open an assembly of 200 components (497 mates): its parts built, its mates solved",
+        [](Run& r) {
+            QTemporaryDir dir;
+            const QString path = dir.filePath(QStringLiteral("large.blasm"));
+            const bench::BenchAssembly made = bench::largeAssembly(dir.path(), 200);
+            r.check(made.problems.empty() && assembly::saveAssembly(made.model, path), "the assembly was not made");
+            assembly::LoadedAssembly loaded;
+            r.time([&] {
+                loaded = assembly::loadAssembly(path);
+                assembly::PartCache cache;
+                assembly::rebuild(loaded.model, cache, dir.path());
+            });
+            r.check(loaded.ok && allMated(loaded.model), "a mate failed");
+        },
+        10000.0);
+    add("assembly.drag.200", "One step of dragging a pin of that assembly (a frame while the mouse moves)", [](Run& r) {
+        QTemporaryDir dir;
+        assembly::AssemblyModel m = bench::largeAssembly(dir.path(), 200).model;
+        assembly::PartCache cache;
+        assembly::rebuild(m, cache, dir.path());
+        const assembly::Component pin = m.components.at(101);
+        const gp_Pnt grabbed(4, 15, 0);
+        const gp_Pnt to = grabbed.Transformed(pin.placement.trsf()).Translated(gp_Vec(1, 1, 1));
+        r.time([&] { assembly::solve(m, assembly::Drag{pin.id, grabbed, to}); });
+        r.check(allMated(m), "a mate failed");
+    });
+    add("assembly.drag.vice-handle", "One step of swinging the bench vice's handle, the screw turning with it", [](Run& r) {
+        QTemporaryDir dir;
+        assembly::AssemblyModel m = bench::viceAssembly(dir.path()).model;
+        assembly::PartCache cache;
+        assembly::rebuild(m, cache, dir.path());
+        const assembly::Component handle = m.components.at(3);
+        const gp_Pnt grabbed(0, 0, 50);
+        const gp_Pnt to = grabbed.Transformed(handle.placement.trsf()).Translated(gp_Vec(0, 5, 0));
+        r.time([&] { assembly::solve(m, assembly::Drag{handle.id, grabbed, to}); });
+        r.check(allMated(m), "a mate failed");
+    });
+    add("assembly.interference.vice", "Interference detection over the ten components of the bench vice", [](Run& r) {
+        QTemporaryDir dir;
+        assembly::AssemblyModel m = bench::viceAssembly(dir.path()).model;
+        assembly::PartCache cache;
+        assembly::rebuild(m, cache, dir.path());
+        assembly::InterferenceResult result;
+        r.time([&] { result = assembly::findInterferences(m); });
+        r.check(result.failed == 0 && result.found.empty(), "the vice's parts run into each other");
     });
 
     // --- The benchmark parts (PLAN.md 12, saved by tests/test_benchmark_parts.cpp) -----------------

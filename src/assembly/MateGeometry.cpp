@@ -199,6 +199,15 @@ MateGeometry mateGeometry(const MateRef& ref, const doc::PartModel* part) {
     return out;
 }
 
+const MateGeometry& resolvedGeometry(Mate& mate, size_t side, const std::shared_ptr<const doc::PartModel>& part) {
+    std::shared_ptr<const ResolvedRef>& kept = mate.resolved.at(side);
+    const MateRef& ref = mate.refs.at(side);
+    if (!kept || kept->part != part || !(kept->ref == ref)) {
+        kept = std::make_shared<const ResolvedRef>(ResolvedRef{ref, part, mateGeometry(ref, part.get())});
+    }
+    return kept->geometry;
+}
+
 std::optional<MateRef> referenceTo(const Component& component, const TopoDS_Shape& sub) {
     if (!component.part || sub.IsNull()) {
         return std::nullopt;

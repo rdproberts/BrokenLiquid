@@ -3,6 +3,7 @@
 
 #include "assembly/AssemblyFile.h"
 #include "assembly/AssemblyRebuild.h"
+#include "assembly/Interference.h"
 #include "bench/BenchAssemblies.h"
 #include "tests/TimeLimits.h"
 
@@ -54,6 +55,17 @@ void expectFullyMated(const AssemblyModel& m) {
     }
 }
 
+// The parts fit: they touch, but none runs into another.
+void expectNoInterference(const AssemblyModel& m, const char* when) {
+    const assembly::InterferenceResult result = assembly::findInterferences(m);
+    EXPECT_GT(result.pairs, 0);
+    EXPECT_EQ(result.failed, 0);
+    for (const assembly::Interference& i : result.found) {
+        ADD_FAILURE() << m.component(i.first)->name.toStdString() << " and " << m.component(i.second)->name.toStdString()
+                      << " share " << i.volume << " mm3 " << when;
+    }
+}
+
 // Saved and opened again (with nothing cached), it comes back where it was.
 void expectRoundTrip(Opened& a) {
     const QString path = a.dir.filePath(QStringLiteral("benchmark.blasm"));
@@ -82,6 +94,7 @@ double distanceToLine(const gp_Pnt& p, const gp_Pnt& on, const gp_Dir& d) {
 TEST(BenchmarkAssemblies, HingeTurnsOnItsPin) {
     Opened a(bench::hingeAssembly);
     expectFullyMated(a.model);
+    expectNoInterference(a.model, "as mated");
     ASSERT_EQ(a.model.components.size(), 3u);
     const Component& other = a.component(1);
     const Component& pin = a.component(2);
@@ -110,6 +123,7 @@ TEST(BenchmarkAssemblies, HingeTurnsOnItsPin) {
 TEST(BenchmarkAssemblies, ShaftTurnsInItsBearings) {
     Opened a(bench::shaftAssembly);
     expectFullyMated(a.model);
+    expectNoInterference(a.model, "as mated");
     ASSERT_EQ(a.model.components.size(), 6u);
     expectAt(at(a.component(1), 0, 0, 0), 0, 45, 0, "left bearing");
     expectAt(at(a.component(2), 10, 0, 0), 120, 45, 0, "right bearing");
@@ -138,6 +152,7 @@ TEST(BenchmarkAssemblies, ShaftTurnsInItsBearings) {
 TEST(BenchmarkAssemblies, ViceJawSlidesAndHandleTurnsTheScrew) {
     Opened a(bench::viceAssembly);
     expectFullyMated(a.model);
+    expectNoInterference(a.model, "as mated");
     ASSERT_EQ(a.model.components.size(), 10u);
     const Component& jaw = a.component(1);
     const double x = at(jaw, 0, 0, 0).X();

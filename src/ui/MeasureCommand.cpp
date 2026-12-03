@@ -60,7 +60,7 @@ QString point(const gp_Pnt& p, const Units& u) {
 void MeasureCommand::start() {
     PropertyPanel& panel = m_host.panel();
     panel.setMessage(tr("Select vertices, edges, faces or bodies. Two picks give the distance and angle "
-                        "between them."));
+                        "between them. Click one again to take it out."));
     PanelGroup* picks = panel.addGroup(tr("Selections"));
     m_box = picks->addSelectionBox(tr("Pick entities in the graphics area"), 4);
     m_box->setActive(true);
@@ -83,6 +83,7 @@ void MeasureCommand::start() {
 
     if (DocumentView* view = m_host.activeView()) {
         view->viewer()->setSelectionFilter(true, true, true);
+        view->viewer()->setAdditivePicking(true); // the second click measures from the first
     }
     selectionChanged();
 }
@@ -211,6 +212,7 @@ void MeasureCommand::selectionChanged() {
 void MeasureCommand::cancel() {
     if (DocumentView* view = m_host.activeView()) {
         view->viewer()->clearTemporary();
+        view->viewer()->setAdditivePicking(false);
     }
 }
 

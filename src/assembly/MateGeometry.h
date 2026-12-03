@@ -10,6 +10,7 @@
 
 #include <QString>
 
+#include <memory>
 #include <optional>
 #include <vector>
 
@@ -23,6 +24,15 @@ struct MateGeometry {
 
 // `part` is the component's built part; null for the assembly's own planes and origin.
 MateGeometry mateGeometry(const MateRef& ref, const doc::PartModel* part);
+
+// A side of a mate as it was found in a part.
+struct ResolvedRef {
+    MateRef ref;
+    std::shared_ptr<const doc::PartModel> part;
+    MateGeometry geometry;
+};
+// mateGeometry() of side `side` of the mate, kept in the mate until that side or `part` is another.
+const MateGeometry& resolvedGeometry(Mate& mate, size_t side, const std::shared_ptr<const doc::PartModel>& part);
 
 // A reference to a face or edge of the component's part (`sub` in part coordinates, as the part's
 // bodies have it); nullopt for anything else.

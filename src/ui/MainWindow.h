@@ -30,6 +30,10 @@ class AutosaveSession;
 class Document;
 class DocumentBase;
 }
+namespace bl::kernel {
+struct StepAssembly;
+}
+
 namespace bl::assembly {
 class AssemblyDocument;
 class PartCache;
@@ -166,6 +170,14 @@ private:
     bool saveAssembly(DocumentView* view, bool saveAs);
     void startMate(const QUuid& editing = {});
     void startMoveComponent(bool rotate);
+    void startInterference();
+    void showBom();
+    void showAssemblyMass();
+    // A STEP file that is an assembly: asks whether to open it as one, and does. Returns true when
+    // the import is dealt with (opened as an assembly, or cancelled).
+    bool offerStepAssembly(const kernel::ImportResult& result, const QString& path);
+    // Saves the STEP assembly's parts in the new folder `folder`, with an assembly of them, and opens that.
+    bool openStepAssembly(const kernel::StepAssembly& step, const QString& path, const QString& folder, QString* error);
     void insertComponent(const QString& path = {});
     void openComponentPart(const QUuid& component);
     // Runs `change` on each of `ids` in the active assembly as one undoable step.

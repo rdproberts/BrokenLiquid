@@ -35,8 +35,15 @@ namespace {
 
 Quantity_Color toOcct(const QColor& c) { return Quantity_Color(c.redF(), c.greenF(), c.blueF(), Quantity_TOC_sRGB); }
 
+// Colouring a shape colours its face boundaries too (they share the line aspect): back to the
+// viewer's edge colour.
+void keepEdgeColor(const Handle(Prs3d_Drawer)& drawer, const Handle(AIS_InteractiveContext)& context) {
+    const Handle(Graphic3d_AspectLine3d)& edges = context->DefaultDrawer()->FaceBoundaryAspect()->Aspect();
+    drawer->SetFaceBoundaryAspect(new Prs3d_LineAspect(edges->Color(), Aspect_TOL_SOLID, edges->Width()));
+}
+
 // How a part looks as a component: its visible bodies in their colours (and faces in theirs).
-Handle(AIS_ColoredShape) partPresentation(const doc::PartModel& part) {
+Handle(AIS_ColoredShape) partPresentation(const doc::PartModel& part, const Handle(AIS_InteractiveContext)& context) {
     TopoDS_Compound compound;
     BRep_Builder builder;
     builder.MakeCompound(compound);
@@ -46,20 +53,25 @@ Handle(AIS_ColoredShape) partPresentation(const doc::PartModel& part) {
         }
     }
     Handle(AIS_ColoredShape) prs = new AIS_ColoredShape(compound);
+    const auto paint = [&prs, &context](const TopoDS_Shape& sub, const QColor& color) {
+        prs->SetCustomColor(sub, toOcct(color));
+        keepEdgeColor(prs->CustomAspects(sub), context);
+    };
     if (part.color) {
         prs->SetColor(toOcct(*part.color));
+        keepEdgeColor(prs->Attributes(), context);
     }
     for (const doc::Body& body : part.bodies) {
         if (!body.visible || body.shape.IsNull()) {
             continue;
         }
         if (body.color) {
-            prs->SetCustomColor(body.shape, toOcct(*body.color));
+            paint(body.shape, *body.color);
         }
         for (const auto& [ref, faceColor] : body.faceColors) {
             const kernel::Resolved r = kernel::resolve({&body.named}, ref);
             if (r.status != kernel::RefStatus::Missing && !r.face.IsNull()) {
-                prs->SetCustomColor(r.face, toOcct(faceColor));
+                paint(r.face, faceColor);
             }
         }
     }
@@ -258,7 +270,7 @@ void DocumentView::syncAssembly() {
             entry.placement = placement;
             entry.visible = visible;
             entry.transparent = c.transparent;
-            Handle(AIS_ColoredShape) prs = partPresentation(*c.part);
+            Handle(AIS_ColoredShape) prs = partPresentation(*c.part, ctx);
             entry.shape = prs->Shape();
             prs->SetLocalTransformation(placement);
             entry.object = prs;
@@ -361,12 +373,7 @@ void DocumentView::sync() {
                         shape->SetCustomColor(r.face, toOcct(faceColor));
                     }
                 }
-                // Its face boundaries share the line aspect, so they took the body's colour: back
-                // to the viewer's edge colour.
-                const Handle(Prs3d_Drawer)& defaults = m_viewer->context()->DefaultDrawer();
-                shape->Attributes()->SetFaceBoundaryAspect(new Prs3d_LineAspect(
-                    defaults->FaceBoundaryAspect()->Aspect()->Color(), Aspect_TOL_SOLID,
-                    defaults->FaceBoundaryAspect()->Aspect()->Width()));
+                keepEdgeColor(shape->Attributes(), ctx);
                 entry.object = shape;
             }
             if (body.visible) {

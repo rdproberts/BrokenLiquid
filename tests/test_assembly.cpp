@@ -2,9 +2,12 @@
 // .blasm file, files that moved or went missing, and dragging.
 
 #include "assembly/AssemblyDocument.h"
+#include "assembly/AssemblyExchange.h"
 #include "assembly/AssemblyFile.h"
 #include "assembly/AssemblyModel.h"
 #include "assembly/AssemblyRebuild.h"
+#include "assembly/Bom.h"
+#include "assembly/Interference.h"
 #include "assembly/MateGeometry.h"
 #include "doc/PartFile.h"
 #include "doc/Rebuild.h"
@@ -478,4 +481,146 @@ TEST(Assembly, EdgesAndStandardPlanesGiveSolverGeometry) {
     const assembly::Extent e = assembly::extentOf(part);
     EXPECT_NEAR(e.middle.z(), 15.0, 1e-6);
     EXPECT_NEAR(e.size, 0.5 * std::sqrt(10.0 * 10.0 * 2 + 30.0 * 30.0), 0.1);
+}
+
+TEST(Assembly, InterferencesAreOverlapsNotContacts) {
+    PinInPlate a;
+    assembly::rebuild(a.model, a.cache, a.dir.path());
+    // Standing on the plate above the hole: touching only.
+    assembly::InterferenceResult r = assembly::findInterferences(a.model);
+    EXPECT_EQ(r.pairs, 1);
+    EXPECT_EQ(r.failed, 0);
+    EXPECT_TRUE(r.found.empty());
+
+    // In the hole, an exact fit: its side on the hole's side all round.
+    Component& pinC = a.model.components[1];
+    pinC.placement = {};
+    pinC.placement.position = gp_XYZ(20, 15, -5);
+    r = assembly::findInterferences(a.model);
+    EXPECT_TRUE(r.found.empty()) << r.found.front().volume;
+
+    // Beside the hole: the pin goes through solid plate.
+    pinC.placement.position = gp_XYZ(6, 6, -5);
+    r = assembly::findInterferences(a.model);
+    ASSERT_EQ(r.found.size(), 1u);
+    EXPECT_NEAR(r.found[0].volume, std::numbers::pi * 25.0 * 10.0, 1e-3);
+    EXPECT_FALSE(r.found[0].shape.IsNull());
+    EXPECT_EQ(r.found[0].first, a.model.components[0].id);
+    EXPECT_EQ(r.found[0].second, pinC.id);
+
+    // Slightly too thick for the hole off its middle: a thin crescent is an overlap.
+    pinC.placement.position = gp_XYZ(20.01, 15, -5);
+    r = assembly::findInterferences(a.model);
+    ASSERT_EQ(r.found.size(), 1u);
+    EXPECT_NEAR(r.found[0].volume, 10.0 * 10.0 * 0.01, 0.01); // diameter x offset x depth
+
+    // Far off, hidden or not asked for: nothing to compare.
+    pinC.placement.position = gp_XYZ(6, 6, -5);
+    EXPECT_TRUE(assembly::findInterferences(a.model, {pinC.id}).found.empty());
+    pinC.hidden = true;
+    EXPECT_TRUE(assembly::findInterferences(a.model).found.empty());
+    pinC.hidden = false;
+    pinC.placement.position = gp_XYZ(500, 0, 0);
+    EXPECT_EQ(assembly::findInterferences(a.model).pairs, 0);
+
+    // The caller can stop it.
+    pinC.placement.position = gp_XYZ(6, 6, -5);
+    r = assembly::findInterferences(a.model, {}, [](int, int) { return false; });
+    EXPECT_TRUE(r.cancelled);
+    EXPECT_TRUE(r.found.empty());
+}
+
+TEST(Assembly, BillOfMaterialsCountsPartsByFile) {
+    QTemporaryDir dir;
+    doc::PartModel plateModel = plate();
+    plateModel.properties = {{QStringLiteral("Part Number"), QStringLiteral("BL-0042")},
+                             {QStringLiteral("Description"), QStringLiteral("Plate, \"drilled\"")},
+                             {QStringLiteral("Finish"), QStringLiteral("Painted")}};
+    plateModel.material = {QStringLiteral("Steel"), 8.0};
+    const QString plateFile = savedPart(plateModel, dir.filePath(QStringLiteral("plate.blpart")));
+    const QString pinFile = savedPart(pin(), dir.filePath(QStringLiteral("pin.blpart")));
+    AssemblyModel model;
+    for (const QString& file : {pinFile, plateFile, pinFile, pinFile}) {
+        model.components.push_back(componentOf(model, file));
+    }
+    model.components[3].suppressed = true;
+    assembly::PartCache cache;
+    assembly::rebuild(model, cache, dir.path());
+
+    const std::vector<assembly::BomItem> items = assembly::billOfMaterials(model);
+    ASSERT_EQ(items.size(), 2u);
+    EXPECT_EQ(items[0].number, 1);
+    EXPECT_EQ(items[0].partNumber, QStringLiteral("pin")); // no property: the file's name
+    EXPECT_EQ(items[0].quantity, 2);                       // the suppressed one is not counted
+    EXPECT_EQ(items[0].mass, 0.0);                         // no material
+    EXPECT_EQ(items[1].partNumber, QStringLiteral("BL-0042"));
+    EXPECT_EQ(items[1].material, QStringLiteral("Steel"));
+    EXPECT_NEAR(items[1].mass, (40.0 * 30.0 - std::numbers::pi * 25.0) * 10.0 * 0.008, 0.01);
+
+    const QStringList lines = assembly::bomCsv(items, Units{}).split(QStringLiteral("\r\n"));
+    ASSERT_EQ(lines.size(), 4); // header, two items, the end of the last line
+    EXPECT_TRUE(lines[0].endsWith(QStringLiteral("Mass (g),Finish"))) << lines[0].toStdString();
+    EXPECT_EQ(lines[1], QStringLiteral("1,pin,,,2,,"));
+    EXPECT_TRUE(lines[2].startsWith(QStringLiteral("2,BL-0042,\"Plate, \"\"drilled\"\"\",Steel,1,"))) << lines[2].toStdString();
+    EXPECT_TRUE(lines[2].endsWith(QStringLiteral(",Painted")));
+}
+
+TEST(Assembly, StepRoundTripKeepsPartsAndPlaces) {
+    PinInPlate a;
+    Component second = componentOf(a.model, a.pinFile); // the same part twice
+    second.placement.position = gp_XYZ(60, 5, 0);
+    second.placement.rotation = gp_Quaternion(gp_Vec(0, 1, 0), 0.7);
+    a.model.components.push_back(second);
+    assembly::rebuild(a.model, a.cache, a.dir.path());
+
+    const assembly::AssemblyExport whole = assembly::exportOf(a.model, {0.5, 0.5, 0.5}, false);
+    ASSERT_EQ(whole.parts.size(), 2u); // each part once
+    ASSERT_EQ(whole.instances.size(), 3u);
+    const std::filesystem::path step = a.dir.filePath(QStringLiteral("pin in plate.step")).toStdWString();
+    const kernel::ExportResult written =
+        kernel::exportAssembly("pin in plate", whole.parts, whole.instances, step, kernel::ExportFormat::Step);
+    ASSERT_TRUE(written.ok) << written.error;
+
+    const kernel::ImportResult imported = kernel::importStep(step);
+    ASSERT_TRUE(imported.ok) << imported.error;
+    const kernel::StepAssembly tree = kernel::assemblyOf(imported);
+    EXPECT_TRUE(tree.structured);
+    EXPECT_EQ(tree.parts.size(), 2u);
+    ASSERT_EQ(tree.instances.size(), 3u);
+
+    const QString folder = a.dir.filePath(QStringLiteral("opened/here"));
+    const assembly::ImportedAssembly made =
+        assembly::importStepAssembly(tree, QString::fromStdWString(step.wstring()), folder, Units{});
+    ASSERT_TRUE(made.ok) << made.error.toStdString();
+    EXPECT_EQ(made.files.size(), 2);
+    AssemblyModel opened = made.model;
+    assembly::PartCache cache;
+    assembly::rebuild(opened, cache, folder);
+    ASSERT_EQ(opened.components.size(), 3u);
+    for (size_t i = 0; i < 3; ++i) {
+        const Component& was = a.model.components[i];
+        const Component& is = opened.components[i];
+        EXPECT_EQ(is.state, assembly::ComponentState::Ok) << is.message.toStdString();
+        EXPECT_TRUE(is.fixed);
+        for (const gp_Pnt& p : {gp_Pnt(0, 0, 0), gp_Pnt(10, 0, 0), gp_Pnt(0, 10, 5)}) {
+            EXPECT_NEAR(placed(was, p).Distance(placed(is, p)), 0.0, 1e-6) << i;
+        }
+    }
+    EXPECT_EQ(opened.components[1].file, opened.components[2].file);
+    EXPECT_NE(opened.components[0].file, opened.components[1].file);
+
+    // Again into the same folder: nothing is overwritten.
+    const assembly::ImportedAssembly again =
+        assembly::importStepAssembly(tree, QString::fromStdWString(step.wstring()), folder, Units{});
+    ASSERT_TRUE(again.ok);
+    for (const QString& file : again.files) {
+        EXPECT_FALSE(made.files.contains(file));
+    }
+
+    // A mesh has every component in place.
+    const kernel::ExportResult mesh = kernel::exportAssembly("pin in plate", whole.parts, whole.instances,
+                                                             a.dir.filePath(QStringLiteral("a.stl")).toStdWString(),
+                                                             kernel::ExportFormat::Stl);
+    EXPECT_TRUE(mesh.ok) << mesh.error;
+    EXPECT_GT(mesh.triangles, 50u);
 }

@@ -201,9 +201,11 @@ private:
 BenchAssembly hingeAssembly(const QString& folder) {
     AssemblyBuilder a(folder);
 
-    // A leaf: a 40 x 30 x 3 plate with a knuckle (a tube along X, 20 long) at one edge.
+    // A leaf: a 40 x 28 x 3 plate with a knuckle (a tube along X, 20 long) on half of one edge, the
+    // other half clear of the other leaf's knuckle.
     PartBuilder leaf;
-    leaf.extrude(leaf.sketch(kFront, [](sketch::Sketch& s) { sketch::addRectangle(s, P2{0, 3}, P2{40, 33}); }), 3.0);
+    leaf.extrude(leaf.sketch(kFront, [](sketch::Sketch& s) { sketch::addRectangle(s, P2{0, 5.5}, P2{40, 33}); }), 3.0);
+    leaf.extrude(leaf.sketch(kFront, [](sketch::Sketch& s) { sketch::addRectangle(s, P2{0, 3}, P2{20, 6}); }), 3.0);
     leaf.extrude(leaf.sketch(kRight,
                              [](sketch::Sketch& s) {
                                  s.addCircle(-1.5, 0, 5.0); // axis at y 0, z 1.5
@@ -323,13 +325,14 @@ BenchAssembly viceAssembly(const QString& folder) {
     knob.extrude(knob.sketch(kFront, [](sketch::Sketch& s) { s.addCircle(0, 0, 5.0); }), 8.0);
     const QString knobFile = a.part(QStringLiteral("vice-knob"), knob);
 
-    // Jaw plate: 4 x 30 x 60 with two 6 mm holes.
+    // Jaw plate: 4 x 30 x 60 with two 6 mm holes, and one the screw passes through.
     PartBuilder plate;
     plate.extrude(plate.sketch(kRight,
                                [](sketch::Sketch& s) {
                                    sketch::addRectangle(s, P2{-30, 0}, P2{30, 30});
                                    s.addCircle(-18, 15, 3.0);
                                    s.addCircle(18, 15, 3.0);
+                                   s.addCircle(0, 10, 6.5);
                                }),
                   4.0);
     const QString plateFile = a.part(QStringLiteral("vice-jaw-plate"), plate);

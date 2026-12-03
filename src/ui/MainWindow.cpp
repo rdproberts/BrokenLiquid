@@ -1,6 +1,7 @@
 #include "ui/MainWindow.h"
 
 #include "assembly/AssemblyDocument.h"
+#include "assembly/AssemblyExchange.h"
 #include "assembly/AssemblyFile.h"
 #include "ui/AssemblyTreePanel.h"
 
@@ -140,13 +141,15 @@ const char* const kDocumentCommands[] = {
 
 // Of those, the ones that work on any document (assemblies too).
 const char* const kAnyDocumentCommands[] = {
-    "file.close", "view.fit", "view.zoomArea", "view.previous", "view.section", "view.front", "view.back",
+    "file.close", "file.export", "evaluate.measure", "evaluate.massProps", "view.fit", "view.zoomArea",
+    "view.previous", "view.section", "view.front", "view.back",
     "view.left", "view.right", "view.top", "view.bottom", "view.isometric", "view.dimetric", "view.trimetric",
     "view.normalTo", "view.style.shadedEdges", "view.style.shaded", "view.style.hlr", "view.style.hlv",
     "view.style.wireframe", "window.next", "file.save", "file.saveAs", "edit.rebuild", "evaluate.issues"};
 
 // Commands of assembly documents.
-const char* const kAssemblyCommands[] = {"assembly.insert", "assembly.mate", "assembly.move", "assembly.rotate"};
+const char* const kAssemblyCommands[] = {"assembly.insert", "assembly.mate", "assembly.move", "assembly.rotate",
+                                         "assembly.interference", "assembly.bom"};
 
 // Sketch tools: command id -> tool (enabled while a sketch is open).
 struct SketchToolDef {
@@ -397,6 +400,10 @@ void MainWindow::registerCommands() {
             tr("Drag components as far as their mates allow"), [this] { startMoveComponent(false); });
     command("assembly.rotate", tr("Rotate Component"), "rotate-component", QKeySequence(),
             tr("Turn components as far as their mates allow"), [this] { startMoveComponent(true); });
+    command("assembly.interference", tr("Interference Detection"), "interference", QKeySequence(),
+            tr("Find where components run into each other"), [this] { startInterference(); });
+    command("assembly.bom", tr("Bill of Materials"), "bom", QKeySequence(),
+            tr("The parts the assembly is made of, how many of each, and their mass"), [this] { showBom(); });
     command("insert.body", tr("Imported Body (STEP)…"), "open", QKeySequence(),
             tr("Add the solids of a STEP file to the active part"), [this] {
                 const QString startDir = q(Settings::global().get<std::string>("files.lastDir", ""));
@@ -755,7 +762,8 @@ void MainWindow::buildMenus() {
 
     QMenu* tools = menuBar()->addMenu(tr("&Tools"));
     addAll(tools, {"evaluate.measure", "evaluate.massProps", "evaluate.check", nullptr, "part.material", nullptr,
-                   "assembly.move", "assembly.rotate", nullptr, "tools.options"});
+                   "assembly.move", "assembly.rotate", "assembly.interference", "assembly.bom", nullptr,
+                   "tools.options"});
 
     QMenu* help = menuBar()->addMenu(tr("&Help"));
     addAll(help, {"help.graphics", "help.logs", nullptr, "help.about"});
@@ -1324,6 +1332,9 @@ void MainWindow::finishImport(const kernel::ImportResult& result, const QString&
                              tr("%1\n\n%2").arg(QFileInfo(path).fileName(),
                                                 result.ok ? tr("The file has no shapes.") : q(result.error)));
         emit importFinished(false);
+        return;
+    }
+    if (!insert && offerStepAssembly(result, path)) {
         return;
     }
     std::vector<doc::Body> bodies = bodiesFrom(result, path);
@@ -1961,17 +1972,21 @@ std::vector<kernel::ExportBody> MainWindow::exportBodiesOf(const doc::Document& 
 
 void MainWindow::exportDocument() {
     doc::Document* d = activeDocument();
-    if (!d) {
+    assembly::AssemblyDocument* a = activeAssembly();
+    if (!d && !a) {
         return;
     }
     if (m_importsBusy > 0 || m_exportsBusy > 0) {
         showStatus(tr("Still busy with the previous file…"), 3000);
         return;
     }
-    const auto visible = std::count_if(d->model().bodies.begin(), d->model().bodies.end(),
-                                       [](const doc::Body& b) { return b.visible && !b.shape.IsNull(); });
-    if (visible == 0) {
-        QMessageBox::information(this, tr("Export"), tr("%1 has no visible bodies to export.").arg(d->title()));
+    const QString title = m_activeView->base()->title();
+    const auto isVisible = [](const doc::Body& b) { return b.visible && !b.shape.IsNull(); };
+    const bool any = d ? std::any_of(d->model().bodies.begin(), d->model().bodies.end(), isVisible)
+                       : std::any_of(a->model().components.begin(), a->model().components.end(),
+                                     [](const assembly::Component& c) { return c.part && !c.suppressed && !c.hidden; });
+    if (!any) {
+        QMessageBox::information(this, tr("Export"), tr("%1 has nothing visible to export.").arg(title));
         return;
     }
 
@@ -1994,7 +2009,7 @@ void MainWindow::exportDocument() {
         }
     }
     const QString dir = q(s.get<std::string>("files.exportDir", s.get<std::string>("files.lastDir", "")));
-    const QString suggestion = QDir(dir).filePath(d->title() + QLatin1Char('.') + lastExtension);
+    const QString suggestion = QDir(dir).filePath(title + QLatin1Char('.') + lastExtension);
     QString path =
         QFileDialog::getSaveFileName(this, tr("Export"), suggestion, texts.join(QStringLiteral(";;")), &selected);
     if (path.isEmpty()) {
@@ -2015,7 +2030,7 @@ void MainWindow::exportDocument() {
 
     // With coordinate systems in the part, the coordinates can be written relative to one of them.
     std::optional<gp_Trsf> into;
-    if (!d->model().csystems.empty()) {
+    if (d && !d->model().csystems.empty()) {
         QStringList items{tr("Model origin")};
         for (const doc::BuiltCsys& c : d->model().csystems) {
             const doc::Feature* f = d->model().feature(c.id);
@@ -2038,7 +2053,13 @@ void MainWindow::exportDocument() {
     options.quality = meshQualitySetting();
     options.stlAscii = s.get<bool>("export.stlAscii", false);
     const bool mesh = kernel::isMeshFormat(*format);
-    std::vector<kernel::ExportBody> bodies = exportBodiesOf(*d, mesh);
+    std::vector<kernel::ExportBody> bodies;
+    assembly::AssemblyExport whole;
+    if (d) {
+        bodies = exportBodiesOf(*d, mesh);
+    } else {
+        whole = assembly::exportOf(a->model(), exportColor(doc::Body{}), mesh);
+    }
     if (into) {
         for (kernel::ExportBody& b : bodies) {
             // Baked into the geometry, not a placement: every reader sees the same coordinates.
@@ -2048,7 +2069,7 @@ void MainWindow::exportDocument() {
             }
         }
     }
-    const int count = static_cast<int>(bodies.size());
+    const int count = static_cast<int>(d ? bodies.size() : whole.instances.size());
 
     ++m_exportsBusy;
     const QString name = QFileInfo(path).fileName();
@@ -2066,16 +2087,19 @@ void MainWindow::exportDocument() {
             return;
         }
         const QString where = QDir::toNativeSeparators(path);
-        showStatus(mesh ? tr("Exported %n body(s) to %1 (%2 triangles).", nullptr, count)
+        showStatus(mesh ? tr("Exported %n item(s) to %1 (%2 triangles).", nullptr, count)
                               .arg(where, QLocale().toString(static_cast<qulonglong>(result.triangles)))
-                        : tr("Exported %n body(s) to %1.", nullptr, count).arg(where),
+                        : tr("Exported %n item(s) to %1.", nullptr, count).arg(where),
                    8000);
     });
     const std::filesystem::path file = path.toStdWString();
     const kernel::ExportFormat f = *format;
-    watcher->setFuture(QtConcurrent::run([bodies = std::move(bodies), file, f, options] {
-        return kernel::exportBodies(bodies, file, f, options);
-    }));
+    const std::string assemblyName = title.toStdString();
+    watcher->setFuture(QtConcurrent::run(
+        [bodies = std::move(bodies), whole = std::move(whole), isPart = d != nullptr, assemblyName, file, f, options] {
+            return isPart ? kernel::exportBodies(bodies, file, f, options)
+                          : kernel::exportAssembly(assemblyName, whole.parts, whole.instances, file, f, options);
+        }));
 }
 
 // --- Autosave and recovery --------------------------------------------------------------------------
@@ -2613,6 +2637,10 @@ QString MainWindow::massPropertiesHtml(const doc::Document& d, int* bodies) {
 }
 
 void MainWindow::showMassProperties() {
+    if (activeAssembly()) {
+        showAssemblyMass();
+        return;
+    }
     doc::Document* d = activeDocument();
     if (!d) {
         return;

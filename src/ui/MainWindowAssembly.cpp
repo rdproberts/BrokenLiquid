@@ -4,18 +4,28 @@
 #include "ui/MainWindow.h"
 
 #include "assembly/AssemblyDocument.h"
+#include "assembly/AssemblyExchange.h"
 #include "assembly/AssemblyFile.h"
+#include "assembly/Bom.h"
 #include "assembly/MateGeometry.h"
 #include "bench/BenchAssemblies.h"
 #include "core/Settings.h"
 #include "doc/Document.h"
 #include "doc/PartFile.h"
+#include "kernel/ShapeInfo.h"
+#include "kernel/StepAssembly.h"
+#include "kernel/StepIO.h"
 #include "ui/AssemblyTreePanel.h"
+#include "ui/BomDialog.h"
 #include "ui/DocumentView.h"
+#include "ui/InterferenceCommand.h"
 #include "ui/MateCommand.h"
+#include "ui/MeasureCommand.h"
 #include "ui/MoveComponentCommand.h"
 
+#include <BRep_Builder.hxx>
 #include <Bnd_Box.hxx>
+#include <TopoDS_Compound.hxx>
 
 #include <spdlog/spdlog.h>
 
@@ -25,9 +35,11 @@
 #include <QFileInfo>
 #include <QMessageBox>
 #include <QMouseEvent>
+#include <QPushButton>
 #include <QStatusBar>
 #include <QTabWidget>
 #include <QTemporaryDir>
+#include <QTimer>
 
 #include <map>
 #include <set>
@@ -232,6 +244,154 @@ void MainWindow::startMoveComponent(bool rotate) {
     }
 }
 
+void MainWindow::startInterference() {
+    if (activeAssembly()) {
+        startCommand(std::make_unique<InterferenceCommand>(*this));
+    }
+}
+
+void MainWindow::showBom() {
+    const assembly::AssemblyDocument* a = activeAssembly();
+    if (!a) {
+        return;
+    }
+    BomDialog dialog(a->title(), assembly::billOfMaterials(a->model()), a->model().units, startFolder(a), this);
+    dialog.exec();
+}
+
+void MainWindow::showAssemblyMass() {
+    const assembly::AssemblyDocument* a = activeAssembly();
+    if (!a) {
+        return;
+    }
+    // Each part worked out once; its components move its centre to where they put it.
+    std::map<const doc::PartModel*, kernel::MassProperties> parts;
+    int count = 0;
+    QStringList weightless;
+    double mass = 0.0, volume = 0.0, area = 0.0;
+    gp_XYZ massMoment, volumeMoment;
+    for (const assembly::Component& c : a->model().components) {
+        if (!c.part || c.suppressed || c.hidden) {
+            continue;
+        }
+        const auto [known, fresh] = parts.try_emplace(c.part.get());
+        kernel::MassProperties& p = known->second;
+        if (fresh) {
+            BRep_Builder builder;
+            TopoDS_Compound all;
+            builder.MakeCompound(all);
+            for (const doc::Body& b : c.part->bodies) {
+                if (b.visible && !b.shape.IsNull()) {
+                    builder.Add(all, b.shape);
+                }
+            }
+            p = kernel::massProperties(all, c.part->material.isSet() ? c.part->material.density : 0.0);
+        }
+        ++count;
+        if (!c.part->material.isSet()) {
+            weightless << c.name;
+        }
+        const gp_XYZ centre = p.centre.Transformed(c.placement.trsf()).XYZ();
+        mass += p.mass;
+        volume += p.volume;
+        area += p.area;
+        massMoment += centre * p.mass;
+        volumeMoment += centre * p.volume;
+    }
+    if (count == 0) {
+        QMessageBox::information(this, tr("Mass Properties"), tr("There are no visible components to evaluate."));
+        return;
+    }
+    const Units u = a->model().units;
+    const auto text = [](const std::string& s) { return QString::fromStdString(s); };
+    const auto row = [](const QString& label, const QString& value) {
+        return QStringLiteral("<tr><td>%1</td><td align='right'><b>%2</b></td></tr>").arg(label, value);
+    };
+    QString html = QStringLiteral("<table cellspacing='6'>");
+    html += row(tr("Components"), QString::number(count));
+    if (mass > 0.0) {
+        html += row(tr("Mass"), text(units::formatMass(mass, u)));
+    }
+    html += row(tr("Volume"), text(units::formatVolume(volume, u)));
+    html += row(tr("Surface area"), text(units::formatArea(area, u)));
+    if (volume > 0.0) {
+        // Without every material the centre of mass is not known: the volume's stands in for it.
+        const bool weighed = weightless.isEmpty() && mass > 0.0;
+        const gp_XYZ at = weighed ? massMoment / mass : volumeMoment / volume;
+        html += row(weighed ? tr("Centre of mass") : tr("Centre of volume"),
+                    QStringLiteral("%1, %2, %3").arg(text(units::formatLength(at.X(), u, false)),
+                                                     text(units::formatLength(at.Y(), u, false)),
+                                                     text(units::formatLength(at.Z(), u))));
+    }
+    html += QStringLiteral("</table>");
+    if (!weightless.isEmpty()) {
+        const QString names = weightless.mid(0, 5).join(QStringLiteral(", ")) + (weightless.size() > 5 ? tr(", …") : QString());
+        html += tr("<p>%n component(s) have no material and weigh nothing here: %1.</p>", nullptr,
+                   static_cast<int>(weightless.size()))
+                    .arg(names.toHtmlEscaped());
+    }
+    QMessageBox box(this);
+    box.setWindowTitle(tr("Mass Properties — %1").arg(a->title()));
+    box.setTextFormat(Qt::RichText);
+    box.setText(html);
+    box.setTextInteractionFlags(Qt::TextSelectableByMouse);
+    box.exec();
+}
+
+bool MainWindow::offerStepAssembly(const kernel::ImportResult& result, const QString& path) {
+    const kernel::StepAssembly step = kernel::assemblyOf(result);
+    if (!step.structured || step.instances.size() < 2 || !m_smokeOut.isEmpty()) {
+        return false;
+    }
+    // A new folder beside the STEP file, so nothing there is mixed up or overwritten.
+    const QFileInfo file(path);
+    const QString stem = file.completeBaseName();
+    QString folder = file.absoluteDir().filePath(stem);
+    for (int n = 2; QFileInfo::exists(folder); ++n) {
+        folder = file.absoluteDir().filePath(QStringLiteral("%1 (%2)").arg(stem).arg(n));
+    }
+    QMessageBox ask(QMessageBox::Question, tr("Open"),
+                    tr("%1 is an assembly of %2 components (%3 different parts).")
+                        .arg(file.fileName())
+                        .arg(step.instances.size())
+                        .arg(step.parts.size()),
+                    QMessageBox::Cancel, this);
+    ask.setInformativeText(tr("As an assembly, its parts are saved as part files in the new folder %1.")
+                               .arg(QDir::toNativeSeparators(folder)));
+    QPushButton* asAssembly = ask.addButton(tr("Open as Assembly"), QMessageBox::AcceptRole);
+    QPushButton* asPart = ask.addButton(tr("Open as One Part"), QMessageBox::AcceptRole);
+    ask.setDefaultButton(asAssembly);
+    ask.exec();
+    if (ask.clickedButton() == asPart) {
+        return false;
+    }
+    if (ask.clickedButton() == asAssembly) {
+        QString error;
+        if (openStepAssembly(step, path, folder, &error)) {
+            emit importFinished(true);
+            return true;
+        }
+        QMessageBox::warning(this, tr("Open"), error);
+    }
+    statusBar()->clearMessage();
+    emit importFinished(false);
+    return true;
+}
+
+bool MainWindow::openStepAssembly(const kernel::StepAssembly& step, const QString& path, const QString& folder,
+                                  QString* error) {
+    QApplication::setOverrideCursor(Qt::BusyCursor);
+    const assembly::ImportedAssembly made = assembly::importStepAssembly(step, path, folder, newDocumentUnits());
+    *error = made.error;
+    const QString target = QDir(folder).filePath(QFileInfo(path).completeBaseName() + QStringLiteral(".blasm"));
+    const bool saved = made.ok && assembly::saveAssembly(made.model, target, error);
+    QApplication::restoreOverrideCursor();
+    if (saved) {
+        openAssembly(target);
+    }
+    return saved;
+}
+
 void MainWindow::openComponentPart(const QUuid& component) {
     const assembly::AssemblyDocument* a = activeAssembly();
     const assembly::Component* c = a ? a->model().component(component) : nullptr;
@@ -381,6 +541,53 @@ void MainWindow::runAssemblyDemo(const QString& demo) {
         mate->pick(last.refs[1]);
         const assembly::Mate& shown = a->model().mates.back();
         spdlog::info("demo assembly: {} {} previewed", shown.name.toStdString(), assembly::mateStateName(shown.state));
+    } else if (demo == QLatin1String("assembly-interference")) {
+        // The sliding jaw's plate pushed into the fixed one.
+        a->transact(tr("Move Component"), [](assembly::AssemblyModel& m) {
+            m.mates.clear();
+            for (assembly::Component& c : m.components) {
+                if (c.name.startsWith(QLatin1String("vice-jaw<")) || c.name == QLatin1String("vice-jaw-plate<2>")) {
+                    c.placement.position += gp_XYZ(-30.0, 0.0, 0.0);
+                }
+            }
+            return true;
+        });
+        startInterference();
+        const auto* check = dynamic_cast<InterferenceCommand*>(m_command.get());
+        spdlog::info("demo assembly: {} interference(s)", check ? check->result().found.size() : 0);
+    } else if (demo == QLatin1String("assembly-step")) {
+        // Exported to STEP, imported again, and opened as an assembly of its own parts.
+        static const QTemporaryDir folder;
+        const QString file = folder.filePath(QStringLiteral("vice from step.step"));
+        const assembly::AssemblyExport whole = assembly::exportOf(a->model(), {0.6, 0.6, 0.6}, false);
+        const kernel::ExportResult written =
+            kernel::exportAssembly("vice", whole.parts, whole.instances, file.toStdWString(), kernel::ExportFormat::Step);
+        const kernel::ImportResult read = kernel::importStep(file.toStdWString());
+        const kernel::StepAssembly step = kernel::assemblyOf(read);
+        QString error;
+        const bool opened =
+            openStepAssembly(step, file, folder.filePath(QStringLiteral("vice from step")), &error);
+        spdlog::info("demo assembly: STEP written {}, {} instances of {} parts read, opened {} {}", written.ok,
+                     step.instances.size(), step.parts.size(), opened, error.toStdString());
+    } else if (demo == QLatin1String("assembly-measure")) {
+        // From the fixed jaw plate's front to the sliding one's, across two components.
+        startCommand(std::make_unique<MeasureCommand>(*this));
+        render::OcctViewer* viewer = m_activeView->viewer();
+        viewer->timeFrames(2, 0.0);
+        const gp_Pnt jaw = gp_Pnt(15, 40, 20).Transformed(a->model().components[1].placement.trsf());
+        for (const gp_Pnt& at : {gp_Pnt(12, 55, 20), jaw}) {
+            const QPointF p = viewer->toWidget(at);
+            for (const QEvent::Type type : {QEvent::MouseMove, QEvent::MouseButtonPress, QEvent::MouseButtonRelease}) {
+                const bool move = type == QEvent::MouseMove;
+                QMouseEvent event(type, p, viewer->mapToGlobal(p), move ? Qt::NoButton : Qt::LeftButton,
+                                  type == QEvent::MouseButtonPress ? Qt::LeftButton : Qt::NoButton, Qt::NoModifier);
+                QApplication::sendEvent(viewer, &event);
+                viewer->timeFrames(1, 0.0);
+            }
+        }
+        spdlog::info("demo assembly: {} shape(s) picked to measure", viewer->selection().size());
+    } else if (demo == QLatin1String("assembly-bom")) {
+        QTimer::singleShot(0, this, [this] { showBom(); });
     } else if (demo == QLatin1String("assembly-move")) {
         // The sliding jaw pulled open with the mouse, then clicked, with the command's panel showing.
         startMoveComponent(false);

@@ -73,6 +73,8 @@ struct MateRef {
     bool operator==(const MateRef&) const = default;
 };
 
+struct ResolvedRef; // MateGeometry.h
+
 enum class MateState {
     Ok,
     Redundant,   // holds, but adds nothing: the other mates already fix what it would
@@ -99,6 +101,9 @@ struct Mate {
     MateState state = MateState::Ok;
     QString message; // what is wrong, or a warning (a reference that had to be repaired)
     bool warning = false;
+    // What each side was last found to be: looked up again only when the side or its part changed
+    // (dragging solves the mates again for every frame).
+    std::array<std::shared_ptr<const ResolvedRef>, 2> resolved;
 };
 
 struct AssemblyModel {

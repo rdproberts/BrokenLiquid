@@ -34,6 +34,7 @@ set_target_properties(bl_sketch PROPERTIES AUTOMOC OFF)
 add_library(bl_kernel STATIC
     kernel/StepIO.cpp
     kernel/Export.cpp        kernel/Export.h
+    kernel/StepAssembly.cpp  kernel/StepAssembly.h
     kernel/ShapeInfo.cpp
     kernel/Measure.cpp       kernel/Measure.h
     kernel/Naming.cpp        kernel/Naming.h
@@ -66,9 +67,12 @@ target_link_libraries(bl_doc PUBLIC bl::kernel bl::sketch Qt6::Core Qt6::Gui PRI
 # --- assembly: assembly documents, mates and the mate solver ----------------------------------------
 add_library(bl_assembly STATIC
     assembly/AssemblyDocument.cpp assembly/AssemblyDocument.h
+    assembly/AssemblyExchange.cpp assembly/AssemblyExchange.h
     assembly/AssemblyFile.cpp     assembly/AssemblyFile.h
     assembly/AssemblyModel.cpp    assembly/AssemblyModel.h
     assembly/AssemblyRebuild.cpp  assembly/AssemblyRebuild.h
+    assembly/Bom.cpp              assembly/Bom.h
+    assembly/Interference.cpp     assembly/Interference.h
     assembly/MateGeometry.cpp     assembly/MateGeometry.h
     assembly/MateSolver.cpp       assembly/MateSolver.h)
 add_library(bl::assembly ALIAS bl_assembly)
@@ -113,7 +117,9 @@ add_library(bl_ui STATIC
     ui/BodyCommand.cpp       ui/BodyCommand.h
     ui/CsysCommand.cpp       ui/CsysCommand.h
     ui/RebuildIssuesDialog.cpp ui/RebuildIssuesDialog.h
+    ui/BomDialog.cpp         ui/BomDialog.h
     ui/ComponentDragger.cpp  ui/ComponentDragger.h
+    ui/InterferenceCommand.cpp ui/InterferenceCommand.h
     ui/MateCommand.cpp       ui/MateCommand.h
     ui/MirrorCommand.cpp     ui/MirrorCommand.h
     ui/MoveComponentCommand.cpp ui/MoveComponentCommand.h
