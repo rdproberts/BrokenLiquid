@@ -14,6 +14,7 @@
 #include <array>
 #include <cstddef>
 #include <filesystem>
+#include <functional>
 #include <optional>
 #include <string>
 #include <utility>
@@ -55,6 +56,11 @@ struct ExportResult {
 // detachedCopy() when the originals are on screen and this runs on a worker thread.
 ExportResult exportBodies(const std::vector<ExportBody>& bodies, const std::filesystem::path& file,
                           ExportFormat format, const ExportOptions& options = {});
+
+// Calls `write`, which sets `result`, with a path beside `file`, and puts what it wrote in the place of
+// `file` only if that went well (core/SafeFile.h).
+void writeExport(const std::filesystem::path& file, ExportResult& result,
+                 const std::function<void(const std::filesystem::path&)>& write);
 
 // A copy of `shape` that shares no topology or mesh with it.
 TopoDS_Shape detachedCopy(const TopoDS_Shape& shape);

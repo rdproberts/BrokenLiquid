@@ -212,6 +212,7 @@ private:
     void deleteFeature(const QUuid& id);
     void setRollback(int index);
     // Native files
+    DocumentView* viewOfFile(const QString& path, const DocumentView* except = nullptr) const; // the tab it is open in
     bool saveDocument(DocumentView* view, bool saveAs);
     bool confirmClose(DocumentView* view); // asks to save changes; false: cancelled
     bool hasUnsavedWork(const DocumentView* view) const; // an open sketch's included
@@ -408,6 +409,7 @@ private:
     QDockWidget* m_tutorialDock = nullptr; // from the first tutorial on
     TutorialPanel* m_tutorial = nullptr;
     QSet<QString> m_tutorialCommands; // used since the tutorial began
+    void startTesting(); // deaf to the mouse and the keyboard from here on
     bool m_testing = false; // smoke test or benchmark: leaves the user's recent files and folders alone
     PythonConsole* m_console = nullptr;
     HelpWindow* m_help = nullptr;

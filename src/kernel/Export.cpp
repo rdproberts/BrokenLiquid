@@ -1,5 +1,6 @@
 #include "kernel/Export.h"
 
+#include "core/SafeFile.h"
 #include "kernel/Import.h"
 
 #include <BRepBndLib.hxx>
@@ -403,6 +404,21 @@ MeshTolerance meshTolerance(const TopoDS_Shape& shape, MeshQuality quality) {
     return {std::max(size * 0.001, 5e-4), 15.0 * deg};
 }
 
+void writeExport(const std::filesystem::path& file, ExportResult& result,
+                 const std::function<void(const std::filesystem::path&)>& write) {
+    std::string error;
+    const auto writes = [&](const std::filesystem::path& to) {
+        write(to);
+        return result.ok;
+    };
+    if (!safefile::writeBeside(file, writes, error)) {
+        result.ok = false;
+        if (!error.empty()) {
+            result.error = toUtf8(file.filename()) + " could not be written: " + error;
+        }
+    }
+}
+
 ExportResult exportBodies(const std::vector<ExportBody>& bodies, const std::filesystem::path& file,
                           ExportFormat format, const ExportOptions& options) {
     ExportResult result;
@@ -421,14 +437,16 @@ ExportResult exportBodies(const std::vector<ExportBody>& bodies, const std::file
         if (isMeshFormat(format)) {
             result.triangles = meshBodies(valid, options.quality);
         }
-        switch (format) {
-        case ExportFormat::Step: writeStep(valid, file, result); break;
-        case ExportFormat::Iges: writeIges(valid, file, result); break;
-        case ExportFormat::Brep: writeBrep(valid, file, result); break;
-        case ExportFormat::Stl: writeStl(valid, file, options.stlAscii, result); break;
-        case ExportFormat::Obj: writeObj(valid, file, result); break;
-        case ExportFormat::Glb: writeGlb(valid, file, result); break;
-        }
+        writeExport(file, result, [&](const std::filesystem::path& to) {
+            switch (format) {
+            case ExportFormat::Step: writeStep(valid, to, result); break;
+            case ExportFormat::Iges: writeIges(valid, to, result); break;
+            case ExportFormat::Brep: writeBrep(valid, to, result); break;
+            case ExportFormat::Stl: writeStl(valid, to, options.stlAscii, result); break;
+            case ExportFormat::Obj: writeObj(valid, to, result); break;
+            case ExportFormat::Glb: writeGlb(valid, to, result); break;
+            }
+        });
     } catch (const Standard_Failure& f) {
         result.ok = false;
         result.error = std::string("Geometry kernel error: ") + f.what();

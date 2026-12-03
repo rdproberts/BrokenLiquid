@@ -216,7 +216,7 @@ ExportResult exportAssembly(const std::string& name, const std::vector<ExportPar
         return result;
     }
     try {
-        writeStep(name, parts, instances, file, result);
+        writeExport(file, result, [&](const std::filesystem::path& to) { writeStep(name, parts, instances, to, result); });
     } catch (const Standard_Failure& f) {
         result.ok = false;
         result.error = std::string("Geometry kernel error: ") + f.what();

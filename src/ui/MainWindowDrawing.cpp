@@ -654,11 +654,9 @@ DrawingDocument* MainWindow::createDrawing(const NewDrawingChoice& choice) {
 
 void MainWindow::openDrawing(const QString& path) {
     const QString absolute = QFileInfo(path).absoluteFilePath();
-    for (DocumentView* view : views()) {
-        if (QFileInfo(view->base()->filePath()).absoluteFilePath() == absolute) {
-            m_documents->setCurrentWidget(view); // already open
-            return;
-        }
+    if (DocumentView* view = viewOfFile(absolute)) {
+        m_documents->setCurrentWidget(view); // already open
+        return;
     }
     DrawingDocument* d = nullptr;
     {
@@ -1371,6 +1369,10 @@ void MainWindow::runDrawingIssuesDemo(DrawingDocument& d) {
 
 // The commands on a sheet, clicked as a user would. The picture shows them before the last click.
 void MainWindow::runSheetDemo(const QString& demo, DrawingDocument& d) {
+    if (d.sheet().views.empty()) {
+        spdlog::error("demo {}: there is no view to work on", demo.toStdString());
+        return;
+    }
     SheetView* sheets = m_activeView->sheets();
     const auto hitAt = [sheets](P2 p) { return sheets->hitAt(sheets->toPixel(p)); };
     const auto move = [&](P2 p) {

@@ -80,9 +80,11 @@
 #include <QColorDialog>
 #include <QComboBox>
 #include <QCompleter>
+#include <QDateTime>
 #include <QDesktopServices>
 #include <QDockWidget>
 #include <QDragEnterEvent>
+#include <QFile>
 #include <QFileDialog>
 #include <QInputDialog>
 #include <QFileInfo>
@@ -102,6 +104,7 @@
 #include <QStringListModel>
 #include <QTabBar>
 #include <QTabWidget>
+#include <QTemporaryDir>
 #include <QTimer>
 #include <QTreeWidget>
 #include <QToolBar>
@@ -118,6 +121,12 @@
 
 namespace bl::ui {
 namespace {
+
+// Windows does not tell B.blpart from b.blpart.
+bool isSameFile(const QString& a, const QString& b) {
+    return !a.isEmpty() && !b.isEmpty() &&
+           QFileInfo(a).absoluteFilePath().compare(QFileInfo(b).absoluteFilePath(), Qt::CaseInsensitive) == 0;
+}
 
 bool isPartFile(const QString& path) {
     return QFileInfo(path).suffix().compare(QLatin1String(doc::kPartExtension), Qt::CaseInsensitive) == 0;
@@ -2112,21 +2121,24 @@ void MainWindow::closePristine() {
     }
 }
 
-bool MainWindow::mayWrite(const DocumentView* view, const QString& path) {
-    const QFileInfo info(path);
-    const QString absolute = info.absoluteFilePath();
-    const auto same = [&absolute](const QString& other) {
-        return !other.isEmpty() && QFileInfo(other).absoluteFilePath().compare(absolute, Qt::CaseInsensitive) == 0;
-    };
-    for (const DocumentView* other : views()) {
-        if (other != view && same(other->base()->filePath())) {
-            QMessageBox::warning(this, tr("Save"),
-                                 tr("%1 is open in another tab. Choose another name, or close that tab first.").arg(info.fileName()));
-            return false;
+DocumentView* MainWindow::viewOfFile(const QString& path, const DocumentView* except) const {
+    for (DocumentView* view : views()) {
+        if (view != except && isSameFile(view->base()->filePath(), path)) {
+            return view;
         }
     }
+    return nullptr;
+}
+
+bool MainWindow::mayWrite(const DocumentView* view, const QString& path) {
+    const QFileInfo info(path);
+    if (viewOfFile(path, view)) {
+        QMessageBox::warning(this, tr("Save"),
+                             tr("%1 is open in another tab. Choose another name, or close that tab first.").arg(info.fileName()));
+        return false;
+    }
     const doc::DocumentBase* d = view->base();
-    return !same(d->filePath()) || !info.exists() || !d->fileTime().isValid() || info.lastModified() == d->fileTime() ||
+    return !isSameFile(d->filePath(), path) || !info.exists() || !d->fileTime().isValid() || info.lastModified() == d->fileTime() ||
            QMessageBox::question(this, tr("Save"),
                                  tr("%1 was changed outside this window since it was opened here. Replace it with what you have here?\n\n"
                                     "The version on the disk would be kept as %1.bak.")
@@ -2151,11 +2163,9 @@ bool MainWindow::confirmClose(DocumentView* view) {
 
 void MainWindow::openPart(const QString& path) {
     const QString absolute = QFileInfo(path).absoluteFilePath();
-    for (DocumentView* view : views()) {
-        if (QFileInfo(view->base()->filePath()).absoluteFilePath() == absolute) {
-            m_documents->setCurrentWidget(view); // already open
-            return;
-        }
+    if (DocumentView* view = viewOfFile(absolute)) {
+        m_documents->setCurrentWidget(view); // already open
+        return;
     }
     QApplication::setOverrideCursor(Qt::BusyCursor);
     doc::LoadedPart loaded = doc::loadPart(path);
@@ -3297,6 +3307,27 @@ void MainWindow::runDemo(const QString& demo) {
         }
         spdlog::info("demo {}: nothing is unsaved: {}", demo.toStdString(), sessionEnding());
         m_autosave->leaveForRecovery(); // the process would be stopped now
+    } else if (demo == QLatin1String("save-changed") || demo == QLatin1String("save-elsewhere")) {
+        // Another program wrote the file that is saved again; or Save As names the file of another tab.
+        static QTemporaryDir dir; // the question is still open when this returns
+        const QString path = dir.filePath(QStringLiteral("bracket.blpart"));
+        DocumentView* first = m_activeView;
+        QString error;
+        if (!doc::savePart(first->document()->model(), path, &error, {})) {
+            spdlog::error("demo {}: {}", demo.toStdString(), error.toStdString());
+            return;
+        }
+        first->document()->setFilePath(path);
+        if (demo == QLatin1String("save-changed")) {
+            QFile file(path);
+            (void)file.open(QIODevice::ReadWrite);
+            file.setFileTime(QDateTime::currentDateTime().addSecs(60), QFileDevice::FileModificationTime);
+            file.close();
+            QTimer::singleShot(0, this, [this, first] { saveDocument(first, false); });
+        } else {
+            newPart();
+            QTimer::singleShot(0, this, [this, path] { mayWrite(m_activeView, path.toUpper()); });
+        }
     } else if (demo == QLatin1String("sketch-convert")) {
         // Sketch on the largest flat face of the first body and convert that face's edges.
         const doc::Document* d = activeDocument();
@@ -4876,7 +4907,7 @@ void MainWindow::runRevolveDemo(bool stopInPanel, bool twoWays) {
 
 void MainWindow::runSmokeTest(const QString& pngPath, const QString& demo) {
     m_smokeOut = pngPath;
-    m_testing = true;
+    startTesting();
     auto finished = std::make_shared<bool>(false);
     auto finish = [this, pngPath, demo, finished] {
         if (*finished) {
@@ -4888,7 +4919,7 @@ void MainWindow::runSmokeTest(const QString& pngPath, const QString& demo) {
                                demo.startsWith(QLatin1String("revolve")) || demo.startsWith(QLatin1String("recover")) ||
                                demo.startsWith(QLatin1String("sweep")) || demo.startsWith(QLatin1String("loft")) ||
                                demo.startsWith(QLatin1String("assembly")) || demo.startsWith(QLatin1String("drawing")) ||
-                               demo.startsWith(QLatin1String("python"));
+                               demo.startsWith(QLatin1String("python")) || demo.startsWith(QLatin1String("save"));
             const bool assembly = demo.startsWith(QLatin1String("assembly")) || demo.startsWith(QLatin1String("drawing-assembly"));
             if (assembly && !m_activeView) {
                 openDemoAssembly();

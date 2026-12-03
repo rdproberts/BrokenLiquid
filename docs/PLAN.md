@@ -834,7 +834,8 @@ thumb.png            256 × 256 preview (Home screen; Explorer thumbnails later)
 - **Drawings** reference models the same way, and cache projected views for fast opening.
 - **Safe save:** write to a temp file, check, flush, then atomic replace; keep one `.bak`. Saving asks
   before it replaces a file that changed on the disk since it was opened, and refuses one that is
-  open in another tab.
+  open in another tab. Exports are written into a folder beside the target and moved over it only
+  when they are complete.
 - **Autosave** of parts, assemblies and drawings every N minutes (default 5) to
   `%LOCALAPPDATA%\BrokenLiquid\autosave\`. Each running window owns a locked session folder there. A
   folder left behind with no live owner means a crash, and the next start offers to recover (or

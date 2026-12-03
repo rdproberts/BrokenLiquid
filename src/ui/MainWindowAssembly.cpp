@@ -69,11 +69,9 @@ assembly::AssemblyDocument* MainWindow::newAssembly() {
 
 void MainWindow::openAssembly(const QString& path) {
     const QString absolute = QFileInfo(path).absoluteFilePath();
-    for (DocumentView* view : views()) {
-        if (QFileInfo(view->base()->filePath()).absoluteFilePath() == absolute) {
-            m_documents->setCurrentWidget(view); // already open
-            return;
-        }
+    if (DocumentView* view = viewOfFile(absolute)) {
+        m_documents->setCurrentWidget(view); // already open
+        return;
     }
     QApplication::setOverrideCursor(Qt::BusyCursor);
     assembly::LoadedAssembly loaded = assembly::loadAssembly(absolute);
@@ -195,12 +193,8 @@ void MainWindow::insertComponent(const QString& chosen) {
         return;
     }
     // A part or assembly open in a tab with unsaved changes: the component shows the file as saved.
-    for (DocumentView* view : views()) {
-        if (view->base()->isModified() &&
-            QFileInfo(view->base()->filePath()).absoluteFilePath().compare(path, Qt::CaseInsensitive) == 0) {
-            showStatus(tr("%1 has unsaved changes: the assembly shows it as last saved.").arg(QFileInfo(path).fileName()),
-                       8000);
-        }
+    if (const DocumentView* view = viewOfFile(path); view && view->base()->isModified()) {
+        showStatus(tr("%1 has unsaved changes: the assembly shows it as last saved.").arg(QFileInfo(path).fileName()), 8000);
     }
 
     const bool first = a->model().components.empty();

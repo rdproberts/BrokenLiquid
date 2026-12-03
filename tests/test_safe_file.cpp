@@ -11,6 +11,8 @@
 #include <gtest/gtest.h>
 
 #include <fstream>
+#include <stdexcept>
+#include <string>
 
 using namespace bl;
 
@@ -71,6 +73,52 @@ TEST(SafeFile, AFolderThatIsNotThereIsAnError) {
     QString error;
     EXPECT_FALSE(doc::writeArchive(dir.filePath(QStringLiteral("none/a.blpart")), {{QStringLiteral("a"), "new"}}, &error));
     EXPECT_FALSE(error.isEmpty());
+}
+
+TEST(SafeFile, WritesBesideAndReplacesOnlyWhenItWorked) {
+    QTemporaryDir dir;
+    const std::filesystem::path folder = dir.path().toStdWString();
+    const std::filesystem::path file = folder / L"W\u00f3z \u8ef8.obj";
+    const auto textOf = [](const std::filesystem::path& path) {
+        std::ifstream in(path);
+        std::string text;
+        std::getline(in, text);
+        return text;
+    };
+    const auto names = [&dir] { return QDir(dir.path()).entryList(QDir::AllEntries | QDir::NoDotAndDotDot | QDir::Hidden); };
+    const auto writes = [&file](const std::string& text, bool works) {
+        return [&file, text, works](const std::filesystem::path& to) {
+            EXPECT_EQ(to.filename(), file.filename());
+            std::ofstream(to) << text;
+            std::ofstream(std::filesystem::path(to).replace_extension(".mtl")) << text + " too";
+            return works;
+        };
+    };
+    std::string error;
+    EXPECT_TRUE(safefile::writeBeside(file, writes("first", true), error)) << error;
+    EXPECT_EQ(textOf(file), "first");
+    EXPECT_EQ(textOf(std::filesystem::path(file).replace_extension(".mtl")), "first too");
+    EXPECT_EQ(names().size(), 2);
+
+    EXPECT_FALSE(safefile::writeBeside(file, writes("broken", false), error));
+    EXPECT_TRUE(error.empty());
+    EXPECT_EQ(textOf(file), "first");
+    EXPECT_THROW(safefile::writeBeside(file, [](const std::filesystem::path&) -> bool { throw std::runtime_error("no"); }, error),
+                 std::runtime_error);
+    EXPECT_EQ(names().size(), 2);
+
+    // A folder of that name is there already: it is not ours.
+    std::filesystem::path other = file;
+    other += ".saving";
+    std::filesystem::create_directory(other);
+    std::ofstream(other / "kept") << "kept";
+    EXPECT_TRUE(safefile::writeBeside(file, writes("second", true), error)) << error;
+    EXPECT_EQ(textOf(file), "second");
+    EXPECT_EQ(textOf(other / "kept"), "kept");
+    EXPECT_EQ(names().size(), 3);
+
+    EXPECT_FALSE(safefile::writeBeside(folder / "none" / "file", writes("x", true), error));
+    EXPECT_FALSE(error.empty());
 }
 
 TEST(SafeFile, ReplaceNeedsTheNewFile) {

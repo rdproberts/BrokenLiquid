@@ -135,6 +135,36 @@ TopoDS_Compound triangleScene(std::size_t target, std::size_t* triangles) {
     return scene;
 }
 
+// Nothing the mouse and keyboard do: someone may be using the PC while the tests run. What a demo
+// sends itself gets through, it is not spontaneous.
+class NoInput : public QObject {
+public:
+    using QObject::QObject;
+    bool eventFilter(QObject*, QEvent* event) override {
+        if (!event->spontaneous()) {
+            return false;
+        }
+        switch (event->type()) {
+        case QEvent::ShortcutOverride: event->accept(); return true; // or the shortcut would still run
+        case QEvent::MouseButtonPress:
+        case QEvent::MouseButtonRelease:
+        case QEvent::MouseButtonDblClick:
+        case QEvent::MouseMove:
+        case QEvent::Wheel:
+        case QEvent::KeyPress:
+        case QEvent::KeyRelease:
+        case QEvent::ContextMenu:
+        case QEvent::Enter:
+        case QEvent::TouchBegin:
+        case QEvent::TouchUpdate:
+        case QEvent::TouchEnd:
+        case QEvent::DragEnter:
+        case QEvent::Drop: return true;
+        default: return false;
+        }
+    }
+};
+
 json measured(double value, const char* unit, const char* better, const std::string& what, double budget = 0.0) {
     json m = {{"value", value}, {"unit", unit}, {"better", better}, {"runs", 1}, {"what", what}};
     if (budget > 0.0) {
@@ -145,8 +175,13 @@ json measured(double value, const char* unit, const char* better, const std::str
 
 } // namespace
 
-void MainWindow::runBenchmark(const QString& jsonPath, double splashSeconds) {
+void MainWindow::startTesting() {
     m_testing = true;
+    qApp->installEventFilter(new NoInput(this));
+}
+
+void MainWindow::runBenchmark(const QString& jsonPath, double splashSeconds) {
+    startTesting();
     struct State {
         json metrics = json::object();
         json info = json::object();
