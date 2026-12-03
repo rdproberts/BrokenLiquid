@@ -1,9 +1,9 @@
 cmake_minimum_required(VERSION 3.27)
 
 project(BrokenLiquid
-    VERSION 0.0.1
+    VERSION 0.9.0
     DESCRIPTION "Free, local, parametric 3D CAD"
-    HOMEPAGE_URL "https://github.com/"
+    HOMEPAGE_URL "https://github.com/rdproberts/BrokenLiquid"
     LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
@@ -58,6 +58,13 @@ else()
     target_compile_options(bl_options INTERFACE -Wall -Wextra -Wpedantic)
 endif()
 
+# Release: optimised across files, with symbols kept beside the programs to read crash dumps with.
+if(MSVC AND CMAKE_BUILD_TYPE STREQUAL "Release")
+    set(CMAKE_INTERPROCEDURAL_OPTIMIZATION ON)
+    add_compile_options(/Zi)
+    add_link_options(/DEBUG:FULL /OPT:REF /OPT:ICF)
+endif()
+
 # AddressSanitizer: every target of this project is instrumented; the dependencies (DLLs) are not,
 # which is supported, and their allocations still go through the sanitizer's checked heap.
 if(BL_ASAN)
@@ -95,3 +102,7 @@ endif()
 if(BL_BUILD_SPIKES)
     add_subdirectory(spikes)
 endif()
+
+# Run by hand, see tools/make_icons.cpp.
+add_executable(make_icons EXCLUDE_FROM_ALL tools/make_icons.cpp)
+target_link_libraries(make_icons PRIVATE bl::options Qt6::Gui Qt6::Svg)

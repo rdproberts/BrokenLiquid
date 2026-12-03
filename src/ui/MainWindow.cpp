@@ -362,14 +362,12 @@ void MainWindow::registerCommands() {
     command("file.open", tr("Open…"), "open", QKeySequence::Open,
             tr("Open a part, an assembly or a drawing, or a STEP file as a new part"), [this] {
         const QString startDir = q(Settings::global().get<std::string>("files.lastDir", ""));
-        const QString path = QFileDialog::getOpenFileName(
+        const QStringList paths = QFileDialog::getOpenFileNames(
             this, tr("Open"), startDir,
             tr("All supported (*.blpart *.blasm *.bldraw *.step *.stp);;BrokenLiquid parts (*.blpart);;"
                "BrokenLiquid assemblies (*.blasm);;BrokenLiquid drawings (*.bldraw);;STEP files (*.step *.stp);;"
                "All files (*)"));
-        if (!path.isEmpty()) {
-            openFile(path);
-        }
+        openFiles(paths);
     });
     command("file.close", tr("Close"), "exit", QKeySequence(Qt::CTRL | Qt::Key_W), tr("Close the active document"),
             [this] { closeDocument(m_documents->currentIndex()); });
@@ -1411,6 +1409,12 @@ void MainWindow::updateDocumentState() {
         m_statusIssues->hide();
     }
     updateSketchActions();
+}
+
+void MainWindow::openFiles(const QStringList& paths) {
+    for (const QString& path : paths) {
+        openFile(path);
+    }
 }
 
 void MainWindow::openFile(const QString& path) {
@@ -3035,12 +3039,15 @@ void MainWindow::dragEnterEvent(QDragEnterEvent* event) {
 }
 
 void MainWindow::dropEvent(QDropEvent* event) {
+    QStringList files;
     for (const QUrl& url : event->mimeData()->urls()) {
         if (isOpenable(url.toLocalFile())) {
-            openFile(url.toLocalFile());
-            return;
+            files << url.toLocalFile();
         }
     }
+    event->acceptProposedAction();
+    // Not from within the drop: the program the files come from waits for its end.
+    QTimer::singleShot(0, this, [this, files] { openFiles(files); });
 }
 
 void MainWindow::restoreLayout() {

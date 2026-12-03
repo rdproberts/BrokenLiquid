@@ -39,7 +39,7 @@ drawing.export("plate.pdf")
 - **What cannot be done raises `bl.Error`** with the reason, and changes nothing. A feature that does
   not build is not added.
 - **Files** are relative to the script's folder (in the console, to the folder of the file opened
-  last; `os.chdir()` changes it).
+  last; with `blcli`, to the folder it was started in). `os.chdir()` changes it.
 - `part`, `feature`, `face` and the others stand for things in the document. They go on working while
   the document changes, until the thing itself is deleted. A **face or edge** is the one there was when
   it was asked for: after a feature changed the part, ask again before reading its size.

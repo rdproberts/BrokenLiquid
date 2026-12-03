@@ -14,8 +14,9 @@ class SingleInstance : public QObject {
 public:
     explicit SingleInstance(QObject* parent = nullptr);
 
-    // Returns true if another instance received `files` (caller should exit).
-    bool forwardToRunningInstance(const QStringList& files);
+    // Returns true if another instance received `files` (caller should exit). `waitMs`: how long to
+    // try for, when there is another one that may still be starting.
+    bool forwardToRunningInstance(const QStringList& files, int waitMs = 0);
     // Starts listening for later launches.
     void listen();
 

@@ -198,9 +198,14 @@ target_link_libraries(bl_ui PUBLIC bl::render bl::drawing bl::python Qt6::Widget
 
 # --- app: executable --------------------------------------------------------------------------------
 file(GLOB BL_ICON_FILES CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/resources/icons/*.svg)
-set(BL_APP_ICON "${CMAKE_SOURCE_DIR}/resources/app/BrokenLiquid.ico")
-string(REPLACE "/" "\\\\" BL_APP_ICON "${BL_APP_ICON}")
+set(BL_APP_RESOURCES "${CMAKE_SOURCE_DIR}/resources/app")
+string(REPLACE "/" "\\\\" BL_APP_RESOURCES "${BL_APP_RESOURCES}")
+set(BL_RC_NAME "BrokenLiquid")
+set(BL_RC_DESCRIPTION "BrokenLiquid") # what Windows calls the program in "Open with"
 configure_file(app/BrokenLiquid.rc.in ${CMAKE_CURRENT_BINARY_DIR}/generated/BrokenLiquid.rc @ONLY)
+set(BL_RC_NAME "blcli")
+set(BL_RC_DESCRIPTION "BrokenLiquid command line")
+configure_file(app/BrokenLiquid.rc.in ${CMAKE_CURRENT_BINARY_DIR}/generated/blcli.rc @ONLY)
 
 qt_add_executable(BrokenLiquid WIN32
     app/main.cpp
@@ -225,7 +230,7 @@ target_link_libraries(BrokenLiquid PRIVATE bl::ui bl::python Qt6::Network)
 set_target_properties(BrokenLiquid PROPERTIES OUTPUT_NAME "BrokenLiquid")
 
 # --- blcli: the command line program -------------------------------------------------------------------
-add_executable(blcli cli/main.cpp)
+add_executable(blcli cli/main.cpp ${CMAKE_CURRENT_BINARY_DIR}/generated/blcli.rc)
 target_link_libraries(blcli PRIVATE bl::python)
 set_target_properties(blcli PROPERTIES AUTOMOC OFF)
 
@@ -234,7 +239,8 @@ set_target_properties(blcli PROPERTIES AUTOMOC OFF)
 if(WIN32 AND TARGET Qt6::windeployqt)
     add_custom_command(TARGET BrokenLiquid POST_BUILD
         COMMAND Qt6::windeployqt
-            --no-translations --no-compiler-runtime --no-opengl-sw --no-system-d3d-compiler --verbose 0
+            --no-translations --no-compiler-runtime --no-opengl-sw --no-system-d3d-compiler --no-system-dxc-compiler
+            --skip-plugin-types generic,networkinformation --verbose 0
             $<TARGET_FILE:BrokenLiquid>
         COMMENT "Deploying Qt runtime")
 endif()

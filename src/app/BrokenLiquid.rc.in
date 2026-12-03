@@ -1,7 +1,11 @@
 // Windows resources: application icon + version information. Generated from BrokenLiquid.rc.in.
 #include <winver.h>
 
-IDI_ICON1 ICON "@BL_APP_ICON@"
+// The file types use these by their place in the list (installer/BrokenLiquid.iss).
+1 ICON "@BL_APP_RESOURCES@\\BrokenLiquid.ico"
+2 ICON "@BL_APP_RESOURCES@\\document-part.ico"
+3 ICON "@BL_APP_RESOURCES@\\document-assembly.ico"
+4 ICON "@BL_APP_RESOURCES@\\document-drawing.ico"
 
 VS_VERSION_INFO VERSIONINFO
  FILEVERSION     @PROJECT_VERSION_MAJOR@,@PROJECT_VERSION_MINOR@,@PROJECT_VERSION_PATCH@,0
@@ -17,10 +21,11 @@ BEGIN
         BLOCK "040904B0"
         BEGIN
             VALUE "CompanyName",      "BrokenLiquid"
-            VALUE "FileDescription",  "BrokenLiquid - parametric 3D CAD"
+            VALUE "FileDescription",  "@BL_RC_DESCRIPTION@"
             VALUE "FileVersion",      "@PROJECT_VERSION@"
-            VALUE "InternalName",     "BrokenLiquid"
-            VALUE "OriginalFilename", "BrokenLiquid.exe"
+            VALUE "InternalName",     "@BL_RC_NAME@"
+            VALUE "OriginalFilename", "@BL_RC_NAME@.exe"
+            VALUE "LegalCopyright",   "MIT licence"
             VALUE "ProductName",      "BrokenLiquid"
             VALUE "ProductVersion",   "@PROJECT_VERSION@ (@BL_BUILD_ID@)"
         END

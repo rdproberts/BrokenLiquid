@@ -79,6 +79,7 @@ public:
 
     // Opens a part, an assembly, a drawing, or a STEP file as a new part document (imported on a worker thread).
     void openFile(const QString& path);
+    void openFiles(const QStringList& paths);
     // Adds the bodies of a STEP file to the active part (undoable).
     void insertFile(const QString& path);
     doc::Document* newPart();

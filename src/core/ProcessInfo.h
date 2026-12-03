@@ -18,4 +18,8 @@ MemoryUse memoryUse();
 // while the window's is busy: a script is stopped with it.
 bool escapeHeld();
 
+// Marks the app as running: the installer looks for it before it replaces the programs. False if
+// another instance of the same user has done so already.
+bool markRunning();
+
 } // namespace bl::process

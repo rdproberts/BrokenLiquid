@@ -88,7 +88,7 @@ int main(int argc, char* argv[]) {
                                                   "to <json> and exit (scripts/bench.ps1)."),
                                    QStringLiteral("json"));
     cli.addOptions({noSplash, smoke, smokeDemo, newInstance, splashShot, bench});
-    cli.addPositionalArgument(QStringLiteral("files"), QStringLiteral("STEP files to open."), QStringLiteral("[files...]"));
+    cli.addPositionalArgument(QStringLiteral("files"), QStringLiteral("Parts, assemblies, drawings or STEP files to open."), QStringLiteral("[files...]"));
     cli.process(app);
 
     QStringList files;
@@ -113,8 +113,12 @@ int main(int argc, char* argv[]) {
 
     // 1. Single instance: hand files to a running window and exit.
     bl::app::SingleInstance instance;
-    if (!smokeTest && !cli.isSet(newInstance) && instance.forwardToRunningInstance(files)) {
-        return 0;
+    if (!smokeTest) {
+        const bool first = bl::process::markRunning();
+        // Several files opened at once in Explorer start several of us: the others wait for the first.
+        if (!cli.isSet(newInstance) && instance.forwardToRunningInstance(files, first ? 0 : 8000)) {
+            return 0;
+        }
     }
 
     // 2. Splash as early as possible.
@@ -154,14 +158,11 @@ int main(int argc, char* argv[]) {
     auto* window = new bl::ui::MainWindow();
     window->setAttribute(Qt::WA_DeleteOnClose);
 
-    instance.listen();
     QObject::connect(&instance, &bl::app::SingleInstance::filesReceived, window, [window](const QStringList& received) {
         window->showNormal();
         window->raise();
         window->activateWindow();
-        if (!received.isEmpty()) {
-            window->openFile(received.front());
-        }
+        window->openFiles(received);
     });
 
     status(QStringLiteral("Starting 3D view…"), 0.85);
@@ -174,19 +175,18 @@ int main(int argc, char* argv[]) {
     // 6. Show the window; keep the splash up at least ~700 ms so it never just flashes.
     const qint64 minimumMs = 700;
     const qint64 wait = splash ? std::max<qint64>(0, minimumMs - startup.elapsed()) : 0;
-    QTimer::singleShot(wait, window, [window, splash, files, status, smokeTest] {
+    QTimer::singleShot(wait, window, [window, splash, files, status, smokeTest, &instance] {
         status(QStringLiteral("Ready"), 1.0);
         window->show();
         if (splash) {
             splash->finish();
         }
         if (!smokeTest) {
+            instance.listen();
             window->startAutosave(); // may first offer to recover documents from a crash
             window->loadPlugins();
         }
-        if (!files.isEmpty()) {
-            window->openFile(files.front());
-        }
+        window->openFiles(files);
         spdlog::info("main window shown");
     });
 

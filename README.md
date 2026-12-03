@@ -38,6 +38,28 @@ way to continue 3D modelling without breaking the bank.
   scratch
 - Modular, robust and fast - use what you need
 
+## Download
+
+> The first public beta is being prepared. The link below works from the first release on.
+
+**1. [Download BrokenLiquid-Setup.exe](https://github.com/rdproberts/BrokenLiquid/releases/latest/download/BrokenLiquid-Setup.exe)**
+(one file, about 35 MB; nothing else to find or fetch).
+
+**2. Open it** from your Downloads folder and click through. No administrator password is needed.
+
+**3. Start BrokenLiquid** from the last page of the installer, or from the Start menu.
+
+If Windows shows a blue box saying *Windows protected your PC*: it does that for programs few people
+have downloaded yet. Click **More info**, then **Run anyway**.
+
+It needs Windows 10 (version 1809 or newer) or Windows 11, 64-bit, and a graphics card from the last ten years
+or so (OpenGL 3.3). To remove it again: Windows Settings > Apps > BrokenLiquid > Uninstall. Your parts,
+assemblies and drawings stay.
+
+Prefer not to install anything? The *portable* ZIP on the
+[releases page](https://github.com/rdproberts/BrokenLiquid/releases) can be unpacked anywhere, a USB
+stick included, and keeps its settings beside it.
+
 ## Plans for V1
 
 **Parts - Assemblies - Drawings - DONE WELL**
@@ -215,6 +237,7 @@ Whatever gets added has to work offline and fit into the same parts, assemblies 
 ## Docs
 
 - [docs/PLAN.md](docs/PLAN.md): the v1 plan (scope, architecture, UI, testing and roadmap)
+- [docs/RELEASING.md](docs/RELEASING.md): how a release is made
 - [docs/PYTHON.md](docs/PYTHON.md): scripts, plugins and the command line
 - [docs/FUTURE_FEATURES.md](docs/FUTURE_FEATURES.md): features saved for after v1
 - [docs/LONG_TERM.md](docs/LONG_TERM.md): longer-term ideas and the open-source tools that could
@@ -241,6 +264,7 @@ $env:VCPKG_ROOT = "$PWD\.toolchain\vcpkg"
 ./scripts/check.ps1              # before a commit: tests, and benchmarks if the change needs them
 ./scripts/bench.ps1              # benchmarks compared with bench/baseline.json
 ./scripts/asan.ps1               # AddressSanitizer build: every test, then the app's demos
+./scripts/package.ps1            # the installer and the portable ZIP (needs Inno Setup 6.6+)
 ```
 
 The benchmarks time rebuilds, sketch solving, files and the benchmark parts. They also time the
@@ -268,13 +292,17 @@ src/kernel   geometry: features, face and edge naming, measuring, STEP import, e
 src/doc      part document, rebuilds, .blpart files, autosave
 src/assembly assembly document, mate solver, .blasm files, interference, bill of materials
 src/render   3D viewer and sketch display
+src/python   the brokenliquid Python module, the interpreter and runs without a window
+src/cli      blcli, the command line program
 src/ui       main window, command bar, feature tree, property panels, commands, themes, icons
 src/app      startup, splash screen, single-instance handling
 tests/       unit tests
 bench/       benchmark runner, its models, the benchmark parts and the baseline
 spikes/      early experiments (results are in docs/adr/)
 resources/   icons, app icon, themes
-docs/        plans, decisions and images
+docs/        plans, decisions, the Python guide and images
+installer/   the Windows installer (scripts/package.ps1 builds it)
+tools/       small programs run by hand, such as the icon maker
 ```
 
 ## Contributing

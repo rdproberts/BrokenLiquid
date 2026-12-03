@@ -36,10 +36,12 @@
     {
       "name": "release",
       "inherits": "base",
-      "displayName": "Release",
+      "displayName": "Release (optimised, programs only; scripts/package.ps1)",
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Release",
-        "BL_BUILD_SPIKES": "OFF"
+        "BL_BUILD_SPIKES": "OFF",
+        "BL_BUILD_TESTS": "OFF",
+        "BL_BUILD_BENCH": "OFF"
       }
     }
   ],

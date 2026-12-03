@@ -889,7 +889,7 @@ Documents\BrokenLiquid\        default save location, user templates
   - Start-menu and optional desktop shortcut;
   - **file associations** for `.blpart`, `.blasm`, `.bldraw` with their own icons and ProgIDs;
   - optional "Open with BrokenLiquid" for `.step/.stp/.iges`;
-  - optional software-OpenGL fallback component;
+  - optional software-OpenGL fallback component (after v1: it needs a separately built Mesa);
   - clean uninstall that leaves user files alone.
 - **Portable ZIP** build (settings stored next to the exe when a `portable.flag` file exists).
 - **One download for everyone** (ADR 0009): the release's installer is always named
