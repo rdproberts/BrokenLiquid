@@ -1,0 +1,371 @@
+// blcli: BrokenLiquid from the command line (PLAN.md 6.11), without a window.
+
+#include "assembly/AssemblyDocument.h"
+#include "assembly/AssemblyExchange.h"
+#include "assembly/Mass.h"
+#include "bl/Version.h"
+#include "doc/Document.h"
+#include "doc/Materials.h"
+#include "doc/PartExchange.h"
+#include "drawing/AutoDrawing.h"
+#include "drawing/DrawingDocument.h"
+#include "drawing/Output.h"
+#include "kernel/Export.h"
+#include "kernel/ShapeInfo.h"
+#include "kernel/StepAssembly.h"
+#include "python/Headless.h"
+#include "python/Host.h"
+
+#include <QCommandLineParser>
+#include <QDate>
+#include <QDir>
+#include <QFileInfo>
+#include <QGuiApplication>
+
+#include <algorithm>
+
+namespace {
+
+using bl::python::print;
+
+const char* const kHelp = R"(BrokenLiquid from the command line
+
+  blcli convert <in> <out>      Parts, assemblies and STEP files to .step, .stl, .obj, .glb or .blpart;
+                                drawings to .pdf, .dxf, .svg or .png
+      --quality <q>             of meshes: coarse, normal (default), fine
+  blcli drawing <model> <out>   Makes a drawing of a part or assembly: .pdf, .dxf, .svg, .png or .bldraw
+      --standard <s>            ISO (default) or ANSI
+      --sheet <paper>           A4 to A0, "ANSI A" to "ANSI E"; without it, the one that fits
+  blcli massprops <file>        Volume, area, mass and centre of mass
+      --material <name>         for a part that has none
+  blcli info <file>             What is in a file, and whether everything in it builds
+  blcli run <script.py> [...]   Runs a Python script; the rest of the line is its arguments
+
+  blcli --version
+)";
+
+// Says what went wrong and gives the exit code for it.
+int failed(const QString& why) {
+    print(QStringLiteral("blcli: %1\n").arg(why), true);
+    return 1;
+}
+
+int wrongUse(const QString& why) {
+    print(QStringLiteral("blcli: %1\nblcli --help lists what it can do.\n").arg(why), true);
+    return 2;
+}
+
+void line(const QString& name, const QString& value) { print(QStringLiteral("%1 %2\n").arg(name + QLatin1Char(':'), -14).arg(value)); }
+
+QString number(double v) { return QString::number(v, 'g', 10); }
+
+QString point(const gp_Pnt& p) { return QStringLiteral("%1, %2, %3").arg(number(p.X()), number(p.Y()), number(p.Z())); }
+
+std::optional<bl::kernel::MeshQuality> qualityNamed(const QString& name) {
+    if (name.isEmpty() || name == QLatin1String("normal")) {
+        return bl::kernel::MeshQuality::Normal;
+    }
+    if (name == QLatin1String("coarse")) {
+        return bl::kernel::MeshQuality::Coarse;
+    }
+    if (name == QLatin1String("fine")) {
+        return bl::kernel::MeshQuality::Fine;
+    }
+    return std::nullopt;
+}
+
+int writeSheets(const bl::drawing::DrawingModel& model, const QString& title, const QString& out) {
+    QString error;
+    const QStringList files = bl::drawing::exportSheets(model, title, out, &error);
+    for (const QString& f : files) {
+        print(QDir::toNativeSeparators(f) + QLatin1Char('\n'));
+    }
+    return error.isEmpty() ? 0 : failed(error);
+}
+
+int convert(const QString& in, const QString& out, const QString& quality) {
+    bl::python::HeadlessHost host;
+    QString error;
+    bl::doc::DocumentBase* d = host.open(in, &error);
+    if (!d) {
+        return failed(error);
+    }
+    if (const auto* drawing = qobject_cast<bl::drawing::DrawingDocument*>(d)) {
+        return writeSheets(drawing->model(), drawing->title(), out);
+    }
+    auto* part = qobject_cast<bl::doc::Document*>(d);
+    if (part && QFileInfo(out).suffix().compare(QLatin1String("blpart"), Qt::CaseInsensitive) == 0) {
+        if (!host.save(*part, out, &error)) {
+            return failed(error);
+        }
+        print(QDir::toNativeSeparators(out) + QLatin1Char('\n'));
+        return 0;
+    }
+    const std::optional<bl::kernel::ExportFormat> format = bl::kernel::exportFormatFor(out.toStdWString());
+    if (!format) {
+        return wrongUse(QStringLiteral("%1 cannot be written from %2.").arg(QFileInfo(out).fileName(), QFileInfo(in).fileName()));
+    }
+    const std::optional<bl::kernel::MeshQuality> q = qualityNamed(quality);
+    if (!q) {
+        return wrongUse(QStringLiteral("the quality is coarse, normal or fine."));
+    }
+    bl::kernel::ExportOptions options;
+    options.quality = *q;
+    const bool mesh = bl::kernel::isMeshFormat(*format);
+    bl::kernel::ExportResult result;
+    if (part) {
+        const std::vector<bl::kernel::ExportBody> bodies = bl::doc::exportBodiesOf(part->model(), mesh);
+        if (bodies.empty()) {
+            return failed(QStringLiteral("%1 has no visible bodies.").arg(QFileInfo(in).fileName()));
+        }
+        result = bl::kernel::exportBodies(bodies, out.toStdWString(), *format, options);
+    } else {
+        const auto* a = qobject_cast<bl::assembly::AssemblyDocument*>(d);
+        const bl::assembly::AssemblyExport whole =
+            bl::assembly::exportOf(a->model(), bl::doc::exportColor(bl::doc::Body{}), mesh);
+        if (whole.instances.empty()) {
+            return failed(QStringLiteral("%1 has no visible components.").arg(QFileInfo(in).fileName()));
+        }
+        result = bl::kernel::exportAssembly(a->title().toStdString(), whole.parts, whole.instances, out.toStdWString(), *format, options);
+    }
+    if (!result.ok) {
+        return failed(QString::fromStdString(result.error));
+    }
+    print(QDir::toNativeSeparators(out) + QLatin1Char('\n'));
+    return 0;
+}
+
+int makeDrawing(const QString& in, const QString& out, const QString& standard, const QString& sheet) {
+    bl::drawing::DrawingModel model;
+    if (standard.compare(QLatin1String("ansi"), Qt::CaseInsensitive) == 0) {
+        model.standard = bl::drawing::DraftingStandard::Ansi;
+        model.firstAngle = false;
+    } else if (!standard.isEmpty() && standard.compare(QLatin1String("iso"), Qt::CaseInsensitive) != 0) {
+        return wrongUse(QStringLiteral("the standard is ISO or ANSI."));
+    }
+    bl::drawing::AutoDrawingOptions options;
+    if (!sheet.isEmpty()) {
+        for (const bl::drawing::PaperSize& p : bl::drawing::paperSizes()) {
+            if (sheet.compare(QLatin1String(p.name), Qt::CaseInsensitive) == 0) {
+                options.paper = p.paper;
+            }
+        }
+        if (!options.paper) {
+            return wrongUse(QStringLiteral("there is no paper %1.").arg(sheet));
+        }
+    }
+    const QString extension = QFileInfo(out).suffix().toLower();
+    if (!QStringList{QStringLiteral("pdf"), QStringLiteral("dxf"), QStringLiteral("svg"), QStringLiteral("png"), QStringLiteral("bldraw")}
+             .contains(extension)) {
+        return wrongUse(QStringLiteral("a drawing is written as .pdf, .dxf, .svg, .png or .bldraw."));
+    }
+    bl::python::HeadlessHost host;
+    QString error;
+    const std::shared_ptr<const bl::doc::PartModel> part = host.cache().get(in).part;
+    if (!part) {
+        return failed(host.cache().get(in).error);
+    }
+    model.units = part->units;
+    model.sheets.front().name = QStringLiteral("Sheet1");
+    model.properties.push_back({QStringLiteral("Date"), QDate::currentDate().toString(Qt::ISODate)});
+    bl::drawing::DrawingDocument d(QFileInfo(in).completeBaseName(), std::move(model), host.cache());
+    const bool done = d.transact(QStringLiteral("Auto Drawing"), [&](bl::drawing::DrawingModel& m) {
+        return bl::drawing::autoDrawing(m, m.sheets.front(), in, host.cache(), options, &error);
+    });
+    if (!done) {
+        return failed(error.isEmpty() ? QStringLiteral("the drawing could not be made.") : error);
+    }
+    if (extension == QLatin1String("bldraw")) {
+        if (!host.save(d, out, &error)) {
+            return failed(error);
+        }
+        print(QDir::toNativeSeparators(out) + QLatin1Char('\n'));
+        return 0;
+    }
+    return writeSheets(d.model(), d.title(), out);
+}
+
+int massProperties(const QString& in, const QString& materialName) {
+    bl::python::HeadlessHost host;
+    QString error;
+    bl::doc::DocumentBase* d = host.open(in, &error);
+    if (!d) {
+        return failed(error);
+    }
+    if (const auto* a = qobject_cast<bl::assembly::AssemblyDocument*>(d)) {
+        const bl::assembly::MassSummary s = bl::assembly::massOf(a->model());
+        line(QStringLiteral("Components"), QString::number(s.components));
+        line(QStringLiteral("Volume"), number(s.volume) + QStringLiteral(" mm³"));
+        line(QStringLiteral("Area"), number(s.area) + QStringLiteral(" mm²"));
+        line(QStringLiteral("Mass"), number(s.mass) + QStringLiteral(" g"));
+        line(QStringLiteral("Centre"), point(s.weighed() ? s.centreOfMass : s.centreOfVolume) + QStringLiteral(" mm"));
+        if (!s.weightless.isEmpty()) {
+            line(QStringLiteral("No material"), s.weightless.join(QStringLiteral(", ")));
+        }
+        return 0;
+    }
+    const auto* part = qobject_cast<bl::doc::Document*>(d);
+    if (!part) {
+        return failed(QStringLiteral("a drawing has no mass."));
+    }
+    bl::doc::Material material = part->model().material;
+    if (!materialName.isEmpty()) {
+        const std::optional<bl::doc::Material> found = bl::doc::materialNamed(materialName, &error);
+        if (!found) {
+            return failed(error);
+        }
+        material = *found;
+    }
+    double volume = 0.0, area = 0.0, mass = 0.0;
+    gp_XYZ moment;
+    for (const bl::doc::Body& b : part->model().bodies) {
+        const bl::kernel::MassProperties p = bl::kernel::massProperties(b.shape, material.isSet() ? material.density : 1.0);
+        volume += p.volume;
+        area += p.area;
+        mass += p.mass;
+        moment += p.centre.XYZ() * p.mass;
+    }
+    line(QStringLiteral("Bodies"), QString::number(part->model().bodies.size()));
+    line(QStringLiteral("Volume"), number(volume) + QStringLiteral(" mm³"));
+    line(QStringLiteral("Area"), number(area) + QStringLiteral(" mm²"));
+    if (material.isSet()) {
+        line(QStringLiteral("Material"), QStringLiteral("%1, %2 g/cm³").arg(material.name, number(material.density)));
+        line(QStringLiteral("Mass"), number(mass) + QStringLiteral(" g"));
+    }
+    if (mass > 0.0) {
+        line(QStringLiteral("Centre"), point(gp_Pnt(moment / mass)) + QStringLiteral(" mm"));
+    }
+    return 0;
+}
+
+int info(const QString& in) {
+    bl::python::HeadlessHost host;
+    QString error;
+    bl::doc::DocumentBase* d = host.open(in, &error);
+    if (!d) {
+        return failed(error);
+    }
+    QStringList problems;
+    line(QStringLiteral("Units"), QString::fromLatin1(bl::units::systemName(d->units().system)));
+    if (const auto* part = qobject_cast<bl::doc::Document*>(d)) {
+        const bl::doc::PartModel& m = part->model();
+        line(QStringLiteral("Type"), QStringLiteral("part"));
+        line(QStringLiteral("Bodies"), QString::number(m.bodies.size()));
+        line(QStringLiteral("Features"), QString::number(m.features.size()));
+        if (m.material.isSet()) {
+            line(QStringLiteral("Material"), m.material.name);
+        }
+        for (const bl::doc::Feature& f : m.features) {
+            if (f.state == bl::doc::FeatureState::Error) {
+                problems << m.featureName(f) + QStringLiteral(": ") + f.message;
+            }
+        }
+    } else if (const auto* a = qobject_cast<bl::assembly::AssemblyDocument*>(d)) {
+        line(QStringLiteral("Type"), QStringLiteral("assembly"));
+        line(QStringLiteral("Components"), QString::number(a->model().components.size()));
+        line(QStringLiteral("Mates"), QString::number(a->model().mates.size()));
+        for (const bl::assembly::Component& c : a->model().components) {
+            if (c.state != bl::assembly::ComponentState::Ok) {
+                problems << c.name + QStringLiteral(": ") + c.message;
+            }
+        }
+        for (const bl::assembly::Mate& mate : a->model().mates) {
+            if (mate.state == bl::assembly::MateState::Conflicting || mate.state == bl::assembly::MateState::Broken ||
+                mate.state == bl::assembly::MateState::Unsupported) {
+                problems << mate.name + QStringLiteral(": ") + mate.message;
+            }
+        }
+    } else if (const auto* drawing = qobject_cast<bl::drawing::DrawingDocument*>(d)) {
+        line(QStringLiteral("Type"), QStringLiteral("drawing"));
+        line(QStringLiteral("Sheets"), QString::number(drawing->model().sheets.size()));
+        for (const bl::drawing::Sheet& s : drawing->model().sheets) {
+            line(s.name, QStringLiteral("%1, %2, %3 view(s)")
+                             .arg(QLatin1String(bl::drawing::sizeOf(s.paper).name), bl::drawing::scaleText(s.scale))
+                             .arg(s.views.size()));
+            for (const bl::drawing::View& v : s.views) {
+                if (v.state != bl::drawing::ViewState::Ok) {
+                    problems << v.name + QStringLiteral(": ") + v.message;
+                }
+            }
+            const auto dangling = std::count_if(s.annotations.begin(), s.annotations.end(), [](const bl::drawing::Annotation& x) {
+                return x.state == bl::drawing::AnnotationState::Dangling;
+            });
+            if (dangling > 0) {
+                problems << QStringLiteral("%1: %2 annotation(s) lost what they were attached to").arg(s.name).arg(dangling);
+            }
+        }
+    }
+    for (const QString& p : std::as_const(problems)) {
+        line(QStringLiteral("Problem"), p);
+    }
+    return problems.isEmpty() ? 0 : 3;
+}
+
+} // namespace
+
+int main(int argc, char* argv[]) {
+    QGuiApplication app(argc, argv); // not only Core: drawings are painted
+    QCoreApplication::setApplicationName(QString::fromLatin1(bl::kAppName));
+    QCoreApplication::setOrganizationName(QString::fromLatin1(bl::kOrgName));
+    QCoreApplication::setApplicationVersion(QString::fromLatin1(bl::kVersion));
+    bl::python::prepareHeadless();
+
+    QStringList arguments = QCoreApplication::arguments().mid(1);
+    if (arguments.isEmpty() || arguments.front() == QLatin1String("--help") || arguments.front() == QLatin1String("-h") ||
+        arguments.front() == QLatin1String("/?") || arguments.front() == QLatin1String("help")) {
+        print(QString::fromUtf8(kHelp));
+        return arguments.isEmpty() ? 2 : 0;
+    }
+    if (arguments.front() == QLatin1String("--version") || arguments.front() == QLatin1String("-v")) {
+        print(QStringLiteral("BrokenLiquid %1\n").arg(QLatin1String(bl::kVersion)));
+        return 0;
+    }
+    const QString verb = arguments.takeFirst();
+    if (verb == QLatin1String("run")) {
+        if (arguments.isEmpty()) {
+            return wrongUse(QStringLiteral("run needs a script."));
+        }
+        const QString script = arguments.takeFirst();
+        return bl::python::runHeadless(script, arguments);
+    }
+
+    QCommandLineParser cli;
+    const QCommandLineOption quality(QStringLiteral("quality"), {}, QStringLiteral("q"));
+    const QCommandLineOption standard(QStringLiteral("standard"), {}, QStringLiteral("s"));
+    const QCommandLineOption sheet(QStringLiteral("sheet"), {}, QStringLiteral("paper"));
+    const QCommandLineOption material(QStringLiteral("material"), {}, QStringLiteral("name"));
+    if (verb == QLatin1String("convert")) {
+        cli.addOption(quality);
+    } else if (verb == QLatin1String("drawing")) {
+        cli.addOptions({standard, sheet});
+    } else if (verb == QLatin1String("massprops")) {
+        cli.addOption(material);
+    } else if (verb != QLatin1String("info")) {
+        return wrongUse(QStringLiteral("it has no command %1.").arg(verb));
+    }
+    if (!cli.parse(QStringList{QStringLiteral("blcli")} + arguments)) {
+        return wrongUse(cli.errorText());
+    }
+    QStringList files = cli.positionalArguments();
+    const bool two = verb == QLatin1String("convert") || verb == QLatin1String("drawing");
+    if (files.size() != (two ? 2 : 1)) {
+        return wrongUse(two ? QStringLiteral("%1 needs two files: what to read and what to write.").arg(verb)
+                            : QStringLiteral("%1 needs one file.").arg(verb));
+    }
+    for (QString& f : files) {
+        f = QDir::cleanPath(QFileInfo(f).absoluteFilePath());
+    }
+    if (!QFileInfo::exists(files.front())) {
+        return failed(QStringLiteral("%1 does not exist.").arg(QDir::toNativeSeparators(files.front())));
+    }
+    if (verb == QLatin1String("convert")) {
+        return convert(files[0], files[1], cli.value(quality));
+    }
+    if (verb == QLatin1String("drawing")) {
+        return makeDrawing(files[0], files[1], cli.value(standard), cli.value(sheet));
+    }
+    if (verb == QLatin1String("massprops")) {
+        return massProperties(files[0], cli.value(material));
+    }
+    return info(files[0]);
+}

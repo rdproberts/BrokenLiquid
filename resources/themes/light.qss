@@ -126,3 +126,9 @@ QCheckBox::indicator:hover { border-color: #22A9C9; }
 QCheckBox::indicator:checked { border-color: #178CA8; background: #178CA8; image: url(:/themes/check.svg); }
 QCheckBox::indicator:disabled { border-color: #D0D8E0; background: #F1F4F7; }
 QCheckBox::indicator:checked:disabled { border-color: #B3C2CB; background: #B3C2CB; }
+
+QListWidget#HelpList { border: none; border-right: 1px solid #D5DDE6; background: #F7F9FB; padding: 6px 0; outline: none; }
+QListWidget#HelpList::item { padding: 7px 14px; }
+QListWidget#HelpList::item:hover { background: #E3F6FB; }
+QListWidget#HelpList::item:selected { background: #CFE3FA; color: #0E1A2B; }
+QTextBrowser#HelpText { background: #FFFFFF; }

@@ -89,3 +89,77 @@ TEST(UndoHistory, CompactsOldEntriesOnce) {
     EXPECT_EQ(h.redo(), 1007);
     EXPECT_EQ(h.redo(), 8);
 }
+
+TEST(UndoHistory, JoinsWhatAScriptDid) {
+    UndoHistory<int> h;
+    h.push("before", 0, 1);
+    const size_t mark = h.mark();
+    h.push("a", 1, 2);
+    h.push("b", 2, 3);
+    h.push("c", 3, 4);
+    h.undo();
+    h.join(mark, "script");
+    EXPECT_EQ(h.undoCount(), 2u);
+    EXPECT_EQ(h.undoLabel(), "script");
+    EXPECT_EQ(h.undo(), 1);
+    EXPECT_EQ(h.redo(), 3);
+
+    // Nothing done: nothing to join.
+    h.join(h.mark(), "nothing");
+    EXPECT_EQ(h.undoLabel(), "script");
+    // Undone past where it began: the steps before stay as they are.
+    const size_t later = h.mark();
+    h.undo();
+    h.join(later, "undone");
+    EXPECT_EQ(h.undoLabel(), "before");
+}
+
+TEST(UndoHistory, JoinKeepsTrackOfTheSavedState) {
+    UndoHistory<int> h;
+    size_t mark = h.mark();
+    h.push("a", 0, 1);
+    h.push("b", 1, 2);
+    h.setClean(); // the script saved at its end
+    h.join(mark, "script");
+    EXPECT_TRUE(h.isClean());
+    h.undo();
+    EXPECT_FALSE(h.isClean());
+    h.redo();
+
+    mark = h.mark();
+    h.push("c", 2, 3);
+    h.setClean(); // and half-way through
+    h.push("d", 3, 4);
+    h.join(mark, "script");
+    EXPECT_FALSE(h.isClean());
+    h.undo();
+    EXPECT_FALSE(h.isClean());
+}
+
+TEST(UndoHistory, AScriptDoesNotPushTheStateBeforeItOverTheLimit) {
+    UndoHistory<int> h(5);
+    h.push("first", 0, 1);
+    const size_t mark = h.mark();
+    for (int i = 1; i <= 20; ++i) {
+        h.push("step", i, i + 1);
+    }
+    h.join(mark, "script");
+    EXPECT_EQ(h.undoCount(), 2u);
+    EXPECT_EQ(h.undo(), 1);
+    EXPECT_EQ(h.undo(), 0);
+
+    // One script in another: the limit waits for the outer one.
+    const size_t outer = h.mark();
+    for (int i = 0; i < 4; ++i) {
+        h.push("step", i, i + 1);
+    }
+    const size_t inner = h.mark();
+    for (int i = 4; i < 10; ++i) {
+        h.push("step", i, i + 1);
+    }
+    h.join(inner, "inner");
+    EXPECT_EQ(h.undoCount(), 5u);
+    h.join(outer, "outer");
+    EXPECT_EQ(h.undoCount(), 1u);
+    EXPECT_EQ(h.undo(), 0);
+}

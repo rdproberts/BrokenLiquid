@@ -64,4 +64,19 @@ std::vector<MaterialInfo> materialLibrary() {
     return out;
 }
 
+std::optional<Material> materialNamed(const QString& name, QString* error) {
+    QStringList alike;
+    for (const MaterialInfo& info : materialLibrary()) {
+        if (info.name.compare(name, Qt::CaseInsensitive) == 0) {
+            return Material{info.name, info.density};
+        }
+        if (!name.isEmpty() && info.name.contains(name, Qt::CaseInsensitive)) {
+            alike << info.name;
+        }
+    }
+    *error = alike.isEmpty() ? tr("There is no material \"%1\".").arg(name)
+                             : tr("There is no material \"%1\", but: %2.").arg(name, alike.join(QStringLiteral(", ")));
+    return std::nullopt;
+}
+
 } // namespace bl::doc

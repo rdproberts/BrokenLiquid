@@ -1,7 +1,10 @@
 #pragma once
 
+#include "doc/PartModel.h"
+
 #include <QString>
 
+#include <optional>
 #include <vector>
 
 namespace bl::doc {
@@ -17,5 +20,8 @@ struct MaterialInfo {
 // user's own materials from materials.json in the settings folder, if there is one:
 // [{"name": "...", "density": 1.23, "group": "..."}, ...] with density in g/cm³.
 std::vector<MaterialInfo> materialLibrary();
+
+// The one called `name` (whatever its case). Without one, `error` says so, and which sound alike.
+std::optional<Material> materialNamed(const QString& name, QString* error);
 
 } // namespace bl::doc

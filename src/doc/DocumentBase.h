@@ -37,6 +37,9 @@ public:
     virtual QString redoLabel() const = 0;
     virtual void undo() = 0;
     virtual void redo() = 0;
+    // Everything done since undoMark() as one undo step (a script's changes).
+    virtual size_t undoMark() = 0;
+    virtual void joinUndo(size_t mark, const QString& label) = 0;
 
     virtual bool isModified() const = 0;
     // Builds everything again from what the document is made of (Edit > Rebuild); no undo step.

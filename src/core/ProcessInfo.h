@@ -1,7 +1,7 @@
 #pragma once
 
 // What the running process has used: time since it started and memory (the app's --bench mode,
-// PLAN.md 11.3).
+// PLAN.md 11.3), and whether the user wants it to stop.
 
 namespace bl::process {
 
@@ -13,5 +13,9 @@ struct MemoryUse {
     double privateMB = 0.0;    // committed to this process alone
 };
 MemoryUse memoryUse();
+
+// Whether Escape is held down while one of this process's windows is in front. From any thread, also
+// while the window's is busy: a script is stopped with it.
+bool escapeHeld();
 
 } // namespace bl::process

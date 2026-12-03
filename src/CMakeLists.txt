@@ -16,7 +16,7 @@ target_include_directories(bl_core PUBLIC
     ${CMAKE_CURRENT_BINARY_DIR}/generated)
 target_link_libraries(bl_core
     PUBLIC  bl::options spdlog::spdlog nlohmann_json::nlohmann_json
-    PRIVATE $<$<PLATFORM_ID:Windows>:dbghelp> $<$<PLATFORM_ID:Windows>:psapi>)
+    PRIVATE $<$<PLATFORM_ID:Windows>:dbghelp> $<$<PLATFORM_ID:Windows>:psapi> $<$<PLATFORM_ID:Windows>:user32>)
 set_target_properties(bl_core PROPERTIES AUTOMOC OFF)
 
 # --- sketch: 2D sketch model and constraint solver (Qt- and OCCT-free) --------------------------------
@@ -55,6 +55,7 @@ add_library(bl_doc STATIC
     doc/DocumentBase.cpp     doc/DocumentBase.h
     doc/JsonRefs.cpp         doc/JsonRefs.h
     doc/Rebuild.cpp          doc/Rebuild.h
+    doc/PartExchange.cpp     doc/PartExchange.h
     doc/PartFile.cpp         doc/PartFile.h
     doc/Autosave.cpp         doc/Autosave.h
     doc/Materials.cpp        doc/Materials.h
@@ -98,6 +99,34 @@ add_library(bl_drawing STATIC
     drawing/Projection.cpp      drawing/Projection.h)
 add_library(bl::drawing ALIAS bl_drawing)
 target_link_libraries(bl_drawing PUBLIC bl::assembly)
+
+# --- python: scripts, headless runs --------------------------------------------------------------------
+add_library(bl_python STATIC
+    python/Api.cpp           python/Api.h
+    python/ApiAssembly.cpp
+    python/ApiDrawing.cpp
+    python/ApiPart.cpp
+    python/ApiSketch.cpp
+    python/Headless.cpp      python/Headless.h
+    python/Host.cpp          python/Host.h
+    python/Interpreter.cpp   python/Interpreter.h)
+add_library(bl::python ALIAS bl_python)
+target_link_libraries(bl_python PUBLIC bl::drawing PRIVATE pybind11::embed)
+set_target_properties(bl_python PROPERTIES AUTOMOC OFF)
+if(MSVC)
+    target_compile_options(bl_python PRIVATE /bigobj)
+endif()
+# The Python library next to the programs.
+get_filename_component(_bl_python_home "${Python_EXECUTABLE}" DIRECTORY)
+set(BL_PYTHON_LIBRARY "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/python/python${Python_VERSION_MAJOR}${Python_VERSION_MINOR}.zip")
+add_custom_command(OUTPUT "${BL_PYTHON_LIBRARY}"
+    COMMAND "${Python_EXECUTABLE}" -I "${CMAKE_SOURCE_DIR}/scripts/pack_python.py" "${_bl_python_home}"
+            "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/python"
+    DEPENDS "${CMAKE_SOURCE_DIR}/scripts/pack_python.py" "${Python_EXECUTABLE}"
+    COMMENT "Packing the Python library"
+    VERBATIM)
+add_custom_target(bl_python_library DEPENDS "${BL_PYTHON_LIBRARY}")
+add_dependencies(bl_python bl_python_library)
 
 # --- render: OCCT viewer inside Qt ------------------------------------------------------------------
 add_library(bl_render STATIC
@@ -158,9 +187,13 @@ add_library(bl_ui STATIC
     ui/HomePage.cpp          ui/HomePage.h
     ui/OptionsDialog.cpp     ui/OptionsDialog.h
     ui/MainWindow.cpp        ui/MainWindow.h
-    ui/MainWindowBench.cpp)
+    ui/HelpWindow.cpp        ui/HelpWindow.h
+    ui/MainWindowBench.cpp
+    ui/MainWindowHelp.cpp
+    ui/MainWindowScripts.cpp
+    ui/PythonConsole.cpp     ui/PythonConsole.h)
 add_library(bl::ui ALIAS bl_ui)
-target_link_libraries(bl_ui PUBLIC bl::render bl::drawing Qt6::Widgets Qt6::Svg Qt6::Concurrent
+target_link_libraries(bl_ui PUBLIC bl::render bl::drawing bl::python Qt6::Widgets Qt6::Svg Qt6::Concurrent
     PRIVATE Qt6::PrintSupport bl::bench_models)
 
 # --- app: executable --------------------------------------------------------------------------------
@@ -181,9 +214,20 @@ qt_add_resources(BrokenLiquid "bl_resources"
         ${CMAKE_SOURCE_DIR}/resources/themes/light.qss
         ${CMAKE_SOURCE_DIR}/resources/themes/dark.qss
         ${CMAKE_SOURCE_DIR}/resources/themes/check.svg
+        ${CMAKE_SOURCE_DIR}/resources/help/basics.md
         ${BL_ICON_FILES})
-target_link_libraries(BrokenLiquid PRIVATE bl::ui Qt6::Network)
+# The guides of docs/ are the help pages of the app as well.
+qt_add_resources(BrokenLiquid "bl_guides"
+    PREFIX "/help"
+    BASE ${CMAKE_SOURCE_DIR}/docs
+    FILES ${CMAKE_SOURCE_DIR}/docs/PYTHON.md)
+target_link_libraries(BrokenLiquid PRIVATE bl::ui bl::python Qt6::Network)
 set_target_properties(BrokenLiquid PROPERTIES OUTPUT_NAME "BrokenLiquid")
+
+# --- blcli: the command line program -------------------------------------------------------------------
+add_executable(blcli cli/main.cpp)
+target_link_libraries(blcli PRIVATE bl::python)
+set_target_properties(blcli PROPERTIES AUTOMOC OFF)
 
 # Deploy Qt runtime (DLLs + platform/style/imageformat plugins) next to the exe after each build.
 # vcpkg's app-local step already copies OCCT and other non-Qt DLLs.

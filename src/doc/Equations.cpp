@@ -395,6 +395,23 @@ void applyEquations(PartModel& m) {
     }
 }
 
+bool setModelValue(PartModel& model, const QString& name, const QString& expression, QString* error) {
+    if (equationSetting(model, name)) {
+        *error = tr("An equation sets %1.").arg(name);
+        return false;
+    }
+    if (!name.contains(QLatin1Char('.'))) {
+        *error = tr("There is no %1 to set.").arg(name);
+        return false;
+    }
+    // An equation for as long as it takes.
+    model.equations.push_back({name, expression, {}, {}});
+    applyEquations(model);
+    *error = model.equations.back().error;
+    model.equations.pop_back();
+    return error->isEmpty();
+}
+
 const Equation* equationSetting(const PartModel& model, const QString& name) {
     for (const Equation& eq : model.equations) {
         if (eq.error.isEmpty() && eq.target.trimmed() == name) {

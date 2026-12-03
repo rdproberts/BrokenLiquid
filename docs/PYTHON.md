@@ -1,0 +1,475 @@
+# BrokenLiquid from Python
+
+BrokenLiquid has its own Python (3.14) with the standard library: there is nothing to install, and
+a Python on the PC is neither used nor changed. Scripts can make and change parts, assemblies and
+drawings, read them, and write every format the app can.
+
+There are four ways to use it:
+
+- **Tools > Python Console** (Ctrl+`): type statements that work on the open documents. Up and Down
+  go through what was typed before, Tab completes names.
+- **Tools > Run Script**: runs a `.py` file. Everything it changes in a document is one undo step.
+  Hold Esc to stop it.
+- **Plugins**: scripts with their own entries in the Tools menu ([below](#plugins)).
+- **Without the window**: `blcli run script.py` ([below](#without-the-window)).
+
+## A first script
+
+```python
+import brokenliquid as bl
+
+part = bl.new_part(units="mm")
+sk = part.sketch(on="Front")
+rect = sk.rectangle_center((0, 0), width=100, height=60)
+base = part.extrude(sk, depth=20)
+part.fillet(base.edges(parallel_to="Z"), radius=5)
+part.hole(face=base.end_cap, kind="counterbore", size="M6",
+          positions=[(-35, -20), (35, -20), (-35, 20), (35, 20)])
+part.material = "Aluminium 6061"
+part.save("plate.blpart")
+
+drawing = bl.auto_drawing(part, standard="ISO", sheet="A3")
+drawing.export("plate.pdf")
+```
+
+## What to know
+
+- **Numbers are millimetres and degrees**, whatever units the document shows. Text can have its own
+  unit: `depth="0.5in"`, `angle="90deg"`.
+- **What cannot be done raises `bl.Error`** with the reason, and changes nothing. A feature that does
+  not build is not added.
+- **Files** are relative to the script's folder (in the console, to the folder of the file opened
+  last; `os.chdir()` changes it).
+- `part`, `feature`, `face` and the others stand for things in the document. They go on working while
+  the document changes, until the thing itself is deleted. A **face or edge** is the one there was when
+  it was asked for: after a feature changed the part, ask again before reading its size.
+
+### Picking faces and edges
+
+`faces()` and `edges()` of a part, body, feature or component take filters, which can be combined:
+
+| Filter | Keeps |
+| --- | --- |
+| `type="plane"` | faces by kind: `plane`, `cylinder`, `cone`, `sphere`, `torus` ...; edges: `line`, `circle`, `arc` ... |
+| `normal="+Z"` | flat faces that look this way (`"X"`, `"-Y"` or three numbers) |
+| `parallel_to="Z"` | straight edges along it; round faces with their axis along it |
+| `radius=5`, `diameter=10` | round ones of this size |
+
+```python
+top = part.faces(normal="+Z")[0]
+part.fillet(part.edges(type="circle", radius=3.3), radius=0.5)
+part.chamfer(base.edges(parallel_to="Z"), 1)
+nearest = part.face_at((0, 0, 100))
+```
+
+`feature.end_cap` and `feature.start_cap` are the two ends of an extrude. Of a component, filters and
+points are in the part's own directions, however the mates turned it.
+
+### Sketches
+
+```python
+sk = part.sketch(on="Top")              # or "Front", "Right", a flat face, a plane feature
+a = sk.line((0, 0), (40, 0))
+b = sk.line(a.end, (40, 25))            # starting from a point joins them
+sk.horizontal(a)
+sk.vertical(b)
+sk.dimension(a, 40)
+width = sk.dimension(b, "1in")
+width.value = 30                        # dimensions can be changed later
+```
+
+On a flat face, (0, 0) is the part's origin dropped straight onto the face, and y is up as far as the
+face allows. The positions of `part.hole()` count from there too.
+
+### Values and equations
+
+```python
+part.values                             # {'Sketch1.D1': 40.0, 'Extrude1.Depth': 20.0, ...}
+part.set_value("Extrude1.Depth", 25)
+part.equations = {"Width": "60mm", "Sketch1.D1": "Width", "Sketch1.D2": "Width / 2"}
+```
+
+So a family of parts is a loop:
+
+```python
+import brokenliquid as bl
+
+part = bl.open("bracket.blpart")
+for width in (40, 60, 80):
+    part.set_value("Sketch1.D1", width)
+    part.export(f"bracket-{width}.step")
+part.close()
+```
+
+### Assemblies
+
+```python
+assembly = bl.new_assembly()
+base = assembly.insert("base.blpart")               # the first one is fixed
+pin = assembly.insert("pin.blpart", at=(0, 0, 80))
+assembly.mate("concentric", base.faces(radius=5)[0], pin.faces(type="cylinder")[0])
+assembly.mate("coincident", base.faces(normal="+Z")[0], pin.faces(normal="-Z")[0])
+print(pin.freedom, assembly.interferences())
+for row in assembly.bom():
+    print(row["quantity"], row["part_number"], row["mass"])
+```
+
+An assembly uses files: save a part before inserting it.
+
+## Without the window
+
+`blcli.exe` is next to `BrokenLiquid.exe`. It never shows a window, so it also runs on a schedule or a
+build server.
+
+```
+blcli run script.py [arguments]
+blcli convert in.step out.stl --quality fine
+blcli drawing part.blpart part.pdf --standard ISO --sheet A3
+blcli massprops part.blpart
+blcli info part.blpart
+```
+
+The exit code is 0 when it worked, 1 when it did not, 2 for a command line it does not understand, and
+for `info` 3 when something in the file does not build. `BrokenLiquid.exe --headless script.py` runs a
+script the same way.
+
+## Plugins
+
+A plugin is a folder in `%APPDATA%\BrokenLiquid\plugins` (**Tools > Plugins > Open Plugins Folder**;
+with the portable version in `userdata\config\plugins`). It has a `plugin.toml` that says what it adds:
+
+```toml
+name = "Gears"
+version = "1.0"
+description = "Spur gears from module and tooth count"
+brokenliquid = "1.0"          # the oldest version it works with (optional)
+
+[[commands]]
+id = "spur"
+text = "Spur Gear"
+tip = "Make a spur gear as a new part"
+call = "main:spur_gear"       # the file main.py beside it, and the function in it
+shortcut = "Ctrl+Alt+G"       # optional; ignored if something else has it
+```
+
+and the Python files, `main.py` here:
+
+```python
+import brokenliquid as bl
+
+def spur_gear():
+    part = bl.new_part()
+    ...
+```
+
+Its commands are under **Tools > Plugins** and in the command search (Ctrl+K). Files are read when a
+command first runs, and again when they changed; after changing `plugin.toml`, use **Look for Plugins
+Again**. A plugin with a mistake says so in the menu and the console, and does not disturb the rest.
+
+Modules for all scripts go into `%APPDATA%\BrokenLiquid\python`. Pure Python packages can be put there
+with any Python: `pip install --target "%APPDATA%\BrokenLiquid\python" <package>`.
+
+**A script or plugin can do anything you can do on this PC.** Only run ones you trust.
+
+## Reference
+
+<!-- Written by scripts/python_reference.py: do not edit from here on. -->
+
+### Functions of the module
+
+- `active()`: The document in front; None if there is none.
+- `auto_drawing(source, standard='ISO', sheet=None) -> Drawing`: A finished drawing of a saved part or assembly.
+- `commands() -> list`: The ids run_command() takes.
+- `documents() -> list`: Every open document.
+- `has_window() -> bool`: False in a headless run.
+- `materials() -> dict`: The material library: {name: density in g/cm³}.
+- `new_assembly(units=None)`: A new assembly.
+- `new_drawing(standard='ISO', sheet=None) -> Drawing`: A new drawing with an empty sheet. `standard`: "ISO" or "ANSI"; `sheet`: "A3", "ANSI B" ...
+- `new_part(units=None)`: A new part. `units`: "mm", "cm", "m" or "in" (what it shows; scripts always use mm).
+- `open(path)`: Opens a .blpart, .blasm, .bldraw or STEP file.
+- `run_command(id)`: Runs a command of the window, such as "view.fit"; commands() lists them.
+- `selection() -> list`: The faces and edges picked in the active document.
+- `status(text)`: Shows a text in the status bar.
+
+### Document
+
+An open part, assembly or drawing.
+
+- `modified`
+- `open`
+- `path`: Its file; None before the first save.
+- `title`
+- `units`: The length unit it shows: "mm", "cm", "m" or "in".
+- `close()`: Closes it. What was not saved is lost.
+- `rebuild()`: Builds everything again from scratch.
+- `redo()`
+- `save(path=None)`: Saves it, to `path` from now on if that is given.
+- `undo()`
+
+### Part (also everything of Document)
+
+A part document.
+
+- `bodies`
+- `bounds`: ((xmin, ymin, zmin), (xmax, ymax, zmax)) of every body.
+- `color` (can be set)
+- `equations` (can be set): Variables and equations: {"Width": "40mm", "Sketch1.D1": "Width / 2"}. Set a whole new one to change them.
+- `errors`: What did not build, as texts.
+- `features`: The history, in order.
+- `material` (can be set): A name from materials(), or (name, density in g/cm³).
+- `properties` (can be set): The part's properties as a dictionary. Set a whole new one to change them.
+- `sketches`
+- `values`: Every value that can be set: {"Extrude1.Depth": 20.0, "Sketch1.D1": 40.0 ...}
+- `volume`: Of every body, mm³.
+- `axis(ref, plane2=None, name="") -> Feature`: An axis from an edge or face, or where two planes cross.
+- `chamfer(edges, distance, distance2=None, angle=None, *, flip=False, name="") -> Feature`
+- `circular_pattern(what, axis, count, angle=360.0, *, name="") -> Feature`: Copies round an axis.
+- `combine(target: Body, tools, op='add', *, keep_tools=False, name="") -> Feature`
+- `cut(sketch: Sketch, depth=None, *, reverse=False, mid_plane=False, up_to=None, name="") -> Feature`: Cuts a sketch out of the part; through everything without a depth.
+- `draft(faces, neutral: Face, angle, *, reverse=False, name="") -> Feature`: Tilts faces about where they meet the neutral face.
+- `edge_at(point) -> Edge`: The edge nearest to a point.
+- `edges(**filters) -> list[Edge]`: Edges of every body. Filters: type="line", parallel_to="Z", radius=, diameter=.
+- `export(path, quality='normal')`: Writes the visible bodies as .step, .stl, .obj or .glb. `quality` of the mesh: "coarse", "normal", "fine".
+- `extrude(sketch: Sketch, depth=None, *, cut=False, mid_plane=False, reverse=False, depth2=None, draft=None, merge=True, up_to=None, name="") -> Feature`: Extrudes a sketch. `depth2`: also the other way; `up_to`: a face or plane instead of a depth.
+- `face_at(point) -> Face`: The face nearest to a point.
+- `faces(**filters) -> list[Face]`: Faces of every body. Filters: type="plane", normal="+Z", parallel_to="X" (their axis), radius=, diameter=.
+- `feature(name) -> Feature`
+- `fillet(edges, radius, name="") -> Feature`: Rounds edges, all edges of faces, or of what features made.
+- `hole(face=None, positions=None, *, sketch=None, kind='simple', size=None, diameter=None, depth=None, inch=False, name="") -> Feature`: Holes at positions (x, y) on a face, or at the points of a sketch. `kind`: "simple", "counterbore", "countersink" or "tapped"; `size`: "M6", "1/4" ...; through everything without a depth.
+- `insert(path)`: Adds the bodies of a STEP file.
+- `linear_pattern(what, direction, spacing, count, *, direction2=None, spacing2=None, count2=2, reverse=False, reverse2=False, name="") -> Feature`: Copies features or bodies (None: every body) in rows.
+- `loft(profiles: list[Sketch], *, cut=False, ruled=False, merge=True, name="") -> Feature`
+- `mass_properties() -> dict`: {"volume": mm³, "area": mm², "mass": g (None without a material), "center": (x, y, z)}
+- `mirror(plane, features=None, *, bodies=None, merge=True, name="") -> Feature`: Mirrors features, or bodies (every body without either).
+- `move(bodies, by=(0, 0, 0), *, axis='Z', angle=0.0, copy=False, name="") -> Feature`: Turns bodies about an axis, then moves them; copy=True leaves the originals.
+- `plane(base, distance=0.0, *, axis=None, angle=45.0, flip=False, name="") -> Feature`: A plane at a distance from another, or turned from it about an axis.
+- `revolve(sketch: Sketch, axis=None, angle=360.0, *, cut=False, mid_plane=False, reverse=False, merge=True, name="") -> Feature`: Turns a sketch about a line of it (its first construction line without `axis`), "X", an edge ...
+- `set_value(name, value)`: Changes one of `values`: set_value("Extrude1.Depth", 25).
+- `shell(open_faces, thickness, *, outward=False, name="") -> Feature`: Hollows the body, open at the faces given.
+- `sketch(on='Front', name="") -> Sketch`: A new sketch on "Front", "Top", "Right", a plane feature or a flat face.
+- `sweep(profile: Sketch, path: Sketch, *, cut=False, keep_normal=False, merge=True, name="") -> Feature`
+
+### Sketch
+
+A sketch of a part. Coordinates are in the sketch, from its origin.
+
+- `curves`
+- `dimensions`
+- `name` (can be set)
+- `origin`: The sketch's origin, a fixed point.
+- `points`: The points drawn on their own.
+- `status`: "fully defined", "under defined" or "over defined".
+- `visible` (can be set)
+- `arc(center, start, end, construction=False) -> Entity`: Counter-clockwise from start to end.
+- `circle(center, radius=None, diameter=None, construction=False) -> Entity`
+- `coincident(point: Entity, other: Entity)`: Holds a point on another point or on a curve.
+- `collinear(*args)`
+- `concentric(*args)`
+- `dimension(a: Entity, b=None, value=None, direction="") -> Dimension`: dimension(line, 40), dimension(circle, 10) (its diameter), dimension(a, b, 25): a distance, or the angle between two lines. Without a value it takes what is there.
+- `equal(*args)`
+- `fillet(corner: Entity, radius) -> Entity`: Rounds the corner at a line's end point.
+- `fix(*args)`: Holds points or curves where they are.
+- `horizontal(*args)`: Lines, or two points.
+- `line(start, end, construction=False) -> Entity`: From place to place: (x, y), or a point of the sketch, such as the end of another line, to be joined to.
+- `midpoint(*args)`
+- `mirror(items: list[Entity], axis: Entity) -> list[Entity]`
+- `offset(curves: list[Entity], distance) -> list[Entity]`
+- `parallel(*args)`
+- `perpendicular(*args)`
+- `point(at, construction=False) -> Entity`
+- `polygon(center, vertex, sides) -> list[Entity]`: A regular polygon. Returns its sides, then its construction circle.
+- `polyline(points: list, closed=False, construction=False) -> list[Entity]`: Lines from point to point, joined at their ends.
+- `rectangle(corner, opposite, construction=False) -> Rectangle`
+- `rectangle_center(center, width, height, construction=False) -> Rectangle`
+- `slot(center1, center2, width) -> list[Entity]`: A straight slot. Returns its two arcs, its two lines and its centreline.
+- `symmetric(*args)`
+- `tangent(*args)`
+- `vertical(*args)`: Lines, or two points.
+
+### Entity
+
+A point, line, circle or arc of a sketch.
+
+- `center`
+- `construction` (can be set): Construction geometry helps to place things; features leave it out.
+- `end`
+- `length`
+- `name`
+- `radius`
+- `start`
+- `type`
+- `xy`: Where a point is in the sketch.
+- `delete()`
+
+### Dimension
+
+A dimension of a sketch.
+
+- `name`: What equations call it: "Sketch1.D1".
+- `value` (can be set): mm or degrees. Changing it changes the part.
+
+### Rectangle
+
+The four lines of a rectangle.
+
+- `bottom`
+- `height`: The line to dimension for the height.
+- `left`
+- `lines`
+- `right`
+- `top`
+- `width`: The line to dimension for the width.
+
+### Feature
+
+An entry of a part's history.
+
+- `end_cap`: The face at the far end of an extrude.
+- `message`: What is wrong, if something is.
+- `name` (can be set)
+- `start_cap`: The face an extrude starts with.
+- `state`: "ok", "warning", "error", "suppressed" or "rolled back".
+- `suppressed` (can be set)
+- `type`
+- `delete()`: Deletes it (a feature's sketches stay).
+- `edges(**filters) -> list[Edge]`: The edges of the faces it made; filters as for Part.edges().
+- `faces(**filters) -> list[Face]`: The faces it made; filters as for Part.faces().
+
+### Body
+
+A solid body of a part.
+
+- `area`: mm²
+- `bounds`: ((xmin, ymin, zmin), (xmax, ymax, zmax))
+- `color` (can be set): "#RRGGBB", (r, g, b) from 0 to 1, or None for the part's own.
+- `name` (can be set)
+- `visible` (can be set)
+- `volume`: mm³
+- `edges(**filters) -> list[Edge]`: Filters as for Part.edges().
+- `faces(**filters) -> list[Face]`: Filters as for Part.faces().
+
+### Face
+
+A face of a body. Give it to sketch(), shell(), hole() ...
+
+- `area`: mm²
+- `axis`: (point, direction) of round and flat faces.
+- `center`
+- `name`: The name that finds it again after a rebuild.
+- `normal`: The way a flat face looks (out of the body); None for curved faces.
+- `radius`: Of cylinders and spheres, mm; None for others.
+- `type`: "plane", "cylinder", "cone", "sphere", "torus", "freeform" ...
+- `edges(**filters) -> list[bl::python::PyEdge]`: The edges round it; the same filters as Part.edges().
+
+### Edge
+
+An edge of a body. Give it to fillet(), chamfer(), a pattern ...
+
+- `center`: Of circles and arcs; None for others.
+- `end`
+- `length`: mm
+- `middle`
+- `name`: The name that finds it again after a rebuild.
+- `radius`: Of circles and arcs, mm; None for others.
+- `start`
+- `type`: "line", "circle", "arc", "ellipse", "spline" ...
+
+### Assembly (also everything of Document)
+
+An assembly document.
+
+- `components`
+- `mates`
+- `origin`
+- `properties` (can be set)
+- `bom(parts_only=False) -> list`: The bill of materials: a list of dictionaries (the mass of one in g, None without a material).
+- `component(name) -> Component`
+- `export(path, quality='normal')`: Writes what is visible as .step, .stl, .obj or .glb.
+- `insert(source, at=None, fixed=None) -> Component`: Adds a saved part or assembly (a document or a file name). The first one is fixed.
+- `interferences() -> list`: Where components run into each other: (component, component, mm³), the largest first.
+- `mass_properties() -> dict`: {"volume": mm³, "area": mm², "mass": g (None if a part has no material), "center": (x, y, z)}
+- `mate(type, first, second, value=None, *, flip=None, aligned=None, name="") -> Mate`: Joins two faces, edges or planes: "coincident", "parallel", "perpendicular", "tangent", "concentric", "distance", "angle" or "lock". The components move the least they can.
+- `plane(name) -> Reference`: The assembly's "Front", "Top" or "Right" plane, to mate.
+
+### Component
+
+A part or sub-assembly in an assembly.
+
+- `fixed` (can be set)
+- `freedom`: How many ways it can still move: 0 is fully placed, 6 is free.
+- `hidden` (can be set)
+- `matrix`: Where it sits: three rows of four numbers.
+- `message`: What is wrong, if something is.
+- `name` (can be set)
+- `origin`
+- `path`
+- `position` (can be set): Where its part's origin is. Mates put a floating component back where it fits, as near as they allow.
+- `suppressed` (can be set)
+- `delete()`: Deletes it with its mates.
+- `edge_at(point) -> Edge`: The edge nearest to a point, in the part's own coordinates.
+- `edges(**filters) -> list[Edge]`: Its edges. Filters as for Part.edges(), in the part's own directions.
+- `face_at(point) -> Face`: The face nearest to a point, in the part's own coordinates.
+- `faces(**filters) -> list[Face]`: Its faces. Filters as for Part.faces(), in the part's own directions.
+- `plane(name) -> Reference`: Its "Front", "Top" or "Right" plane, to mate.
+- `rotate(axis, angle, about=None)`: Turns it about a direction through its origin (or the point `about`).
+
+### Mate
+
+- `flip` (can be set)
+- `message`
+- `name`
+- `state`
+- `suppressed` (can be set)
+- `type`
+- `value` (can be set): mm of a distance mate, degrees of an angle mate.
+- `delete()`
+
+### Reference
+
+A standard plane or the origin, to mate to.
+
+
+### Drawing (also everything of Document)
+
+A drawing document. Places are mm from the sheet's lower left corner.
+
+- `missing_dimensions`: What the sheet does not say about its part yet.
+- `properties` (can be set): The title block's: {"Title": ..., "DrawnBy": ...}. Set a whole new one to change them.
+- `scale` (can be set): Of the sheet shown: 0.5 or "1:2".
+- `sheet` (can be set): The sheet shown, which everything else works on.
+- `sheets`: The names of the sheets.
+- `views`: The views on the sheet shown.
+- `add_sheet(name="", paper=None)`: Adds an empty sheet and shows it.
+- `auto(source, *, sheet=None, front=None, section=True, isometric=True, dimensions=True, notes=True) -> Drawing`: Fills the empty sheet with a finished drawing of a saved part or assembly.
+- `balloons(view: View) -> int`: Adds a balloon for each item the view shows that has none. Returns how many.
+- `bom(view: View, parts_only=False)`: Adds the bill of materials of the assembly a view shows.
+- `dimension() -> int`: Adds the dimensions, centre marks and notes that are missing. Returns how many.
+- `export(path) -> list[str]`: Writes every sheet: one .pdf, or a .dxf, .svg or .png for each. Returns the files written.
+- `note(text, at: tuple[float, float], height=0.0)`: Writes a text on the sheet; height 0: the standard's.
+- `three_views(source)`: Front, top and side view at a scale that fits.
+- `view(source, orientation='Front', at=None, *, scale=None, turns=0, hidden_lines=True) -> View`: A view of a saved part or assembly. `scale`: 0.5 or "1:2"; the sheet's without.
+
+### View
+
+A view on a sheet.
+
+- `message`: What is wrong, if something is.
+- `name`
+- `position` (can be set): Where the model's origin is: mm from the sheet's lower left corner.
+- `scale`: 0.5 is 1:2.
+- `delete()`
+
+### __loader__
+
+Meta path import for built-in modules.
+
+All methods are either class or static methods to avoid the need to
+instantiate the class.
+
+- `Create a built-in module`
+- `Exec a built-in module`
+- ``
+- `Return None as built-in modules do not have code objects.`
+- `Return None as built-in modules do not have source code.`
+- `Return False as built-in modules are never packages.`
+- `Load the specified module into sys.modules and return it.`: This method is deprecated. Use loader.exec_module() instead.

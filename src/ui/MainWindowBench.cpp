@@ -40,6 +40,7 @@
 #include <QApplication>
 #include <QDateTime>
 #include <QDir>
+#include <QElapsedTimer>
 #include <QFileInfo>
 #include <QScreen>
 #include <QSettings>
@@ -313,7 +314,13 @@ void MainWindow::runBenchmark(const QString& jsonPath, double splashSeconds) {
         view->viewer()->setStandardView(render::StandardView::Isometric);
         view->viewer()->fitAll();
         view->viewer()->timeFrames(10, 3.0); // warm up: buffers uploaded, shaders compiled
-        const std::vector<double> frames = view->viewer()->timeFrames(120, 3.0);
+        // An idle graphics card runs at a fraction of its speed: give it time to notice the work.
+        QElapsedTimer warming;
+        warming.start();
+        while (warming.elapsed() < 1500) {
+            view->viewer()->timeFrames(120, 3.0);
+        }
+        const std::vector<double> frames = view->viewer()->timeFrames(240, 3.0);
         const double frameMs = median(frames) * 1000.0;
         state->info["viewport.triangles"] = trianglesOf(scene.shape);
         state->info["viewport.pixels"] = {std::lround(view->viewer()->width() * view->viewer()->devicePixelRatioF()),

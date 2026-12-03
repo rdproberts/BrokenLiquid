@@ -1,0 +1,44 @@
+# Getting started
+
+BrokenLiquid makes **parts**, puts them together in **assemblies** and draws them on **drawings**. All
+three are files on your PC: nothing is sent anywhere.
+
+## A part in five steps
+
+1. [New Part](command:file.new.part), then the **Sketch** tab and [Sketch](command:sketch.sketch): pick
+   *Front*, *Top* or *Right* in the tree, or a flat face of the part.
+2. Draw the outline with [Line](command:sketch.line), [Rectangle](command:sketch.rectangle) or
+   [Circle](command:sketch.circle). Blue lines can still be dragged; black ones are fixed by their
+   dimensions and relations.
+3. [Dimension](command:sketch.dimension): click a line and type its length. Click two things for the
+   distance between them.
+4. [Extrude](command:features.extrude): the sketch gets a depth. **Enter** is OK, **Esc** is Cancel.
+5. Add more: [Hole](command:features.hole), [Fillet](command:features.fillet),
+   [Shell](command:features.shell) and the others on the **Features** tab.
+
+Double-click a feature in the tree to change it later. Everything after it follows.
+
+## An assembly
+
+Save the parts first. Then [New Assembly](command:file.new.assembly) and
+[Insert Component](command:assembly.insert): the first part stays where it is, the others can be
+dragged. [Mate](command:assembly.mate) joins them: pick a face of each, and the parts move together.
+
+## A drawing
+
+With a saved part or assembly in front, [Make Drawing](command:file.makeDrawing) makes a sheet with
+views and dimensions on its own. Move what you want elsewhere, add what is missing, then
+export it as PDF, DXF or SVG, or print it.
+
+## Finding things
+
+- **Ctrl+K** searches every command. Type what you want to do.
+- The [keyboard and mouse](help:keys) page lists what each key does.
+- [Python](help:python) scripts can do all of this too.
+
+## When something goes wrong
+
+- A red mark in the tree is a feature that did not build. Point at it to read why, or use
+  [Rebuild Issues](command:evaluate.issues).
+- **Ctrl+Z** takes back the last change, hundreds of steps far.
+- Unsaved changes are kept every few minutes. After a crash, BrokenLiquid offers to bring them back.

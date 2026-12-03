@@ -241,7 +241,7 @@ produces a usable first-draft drawing (§6.9).
 | **Geometry kernel** | **Open CASCADE Technology 8.0.x** | The only mature, free B-rep kernel. Booleans, fillets, offsets, sweeps, lofts, STEP/IGES, mass properties and hidden-line removal for drawings. 8.0.0 shipped May 2026 with 500+ changes since 7.9; 8.0.1 maintenance release July 2026 |
 | **UI toolkit** | **Qt 6 Widgets** (6.8 LTS or newest 6.x at project start) | Industry standard for desktop CAD; dockable panels, trees, property forms, HiDPI, accessibility support, cross-platform. Widgets suit dense tool UIs better than QML |
 | **3D viewport** | **OCCT visualisation (AIS/V3d, OpenGL)** inside a Qt `QOpenGLWidget` | Built-in shaded/HLR display, sub-shape selection, highlighting, clipping planes, view cube, instancing. OCCT ships a Qt viewer sample to start from |
-| **Scripting & plugins** | **Embedded CPython 3.13+** via **pybind11** (or nanobind) | Python is the common language of engineering, data and AI. Gives users macros, automation and plugins without a C++ toolchain |
+| **Scripting & plugins** | **Embedded CPython 3.14** via **pybind11** (ADR 0010) | Python is the common language of engineering, data and AI. Gives users macros, automation and plugins without a C++ toolchain |
 | **Build** | **CMake + Ninja + vcpkg** (manifest mode), **CMakePresets** | Reproducible dependency builds; CI-friendly |
 | **Installer** | **Inno Setup 6** for v1 (WiX MSI later if needed) | Simple, free, per-user installs, file associations, signing hooks |
 
@@ -261,8 +261,8 @@ produces a usable first-draft drawing (§6.9).
 | Open CASCADE Technology 8 | B-rep kernel, visualisation, STEP/IGES, HLR | LGPL-2.1 with OCCT exception |
 | Qt 6 (Base, Gui, Widgets, OpenGLWidgets, Svg, PrintSupport) | UI, PDF/SVG output, printing | LGPL-3 (dynamic linking) |
 | Eigen 3 | Linear algebra for the sketch and mate solvers (own code, ADR 0005/0007) | MPL-2.0 |
-| pybind11 / nanobind | Python bindings | BSD-style |
-| CPython 3.13+ (embeddable) | Scripting runtime | PSF |
+| pybind11 | Python bindings | BSD-style |
+| CPython 3.14 | Scripting runtime | PSF |
 | nlohmann/json | Document model serialisation | MIT |
 | minizip-ng or libzip | Native file container | zlib / BSD-3 |
 | spdlog + fmt | Logging | MIT |
@@ -589,7 +589,7 @@ part.hole(face=base.end_cap, kind="counterbore", size="M6",
           positions=[(-35, -20), (35, -20), (-35, 20), (35, 20)])
 part.save("plate.blpart")
 
-dwg = bl.drawing.auto(part, standard="ISO", sheet="A3")
+dwg = bl.auto_drawing(part, standard="ISO", sheet="A3")
 dwg.export("plate.pdf")
 ```
 
@@ -598,8 +598,10 @@ dwg.export("plate.pdf")
   manifest (name, version, min BL version, commands, panels). Loaded after startup; failures are
   isolated and reported, never fatal.
 - **Headless CLI:** `BrokenLiquid.exe --headless script.py`, plus `blcli` verbs:
-  `blcli convert in.step out.stl`, `blcli drawing part.blpart --pdf out.pdf`,
-  `blcli massprops part.blpart`. Same core libraries, no window.
+  `blcli run script.py`, `blcli convert in.step out.stl`, `blcli drawing part.blpart out.pdf`,
+  `blcli massprops part.blpart`, `blcli info part.blpart`. Same core libraries, no window.
+- **Guide:** [PYTHON.md](PYTHON.md), also under Help > Python Guide. Decisions:
+  [ADR 0010](adr/0010-embedded-python.md).
 
 ### 6.12 Add-ons
 
@@ -870,7 +872,7 @@ exchange models with other tools through STEP (see FUTURE_FEATURES.md for option
 ├─ BrokenLiquid.exe · blcli.exe
 ├─ Qt6*.dll + platforms/, styles/, imageformats/   (via windeployqt)
 ├─ TK*.dll (OCCT) · tbb*.dll · freetype.dll
-├─ python313.dll + python313.zip (embeddable stdlib) + site-packages/brokenliquid
+├─ python314.dll · python/ (packed standard library; the brokenliquid module is in the programs)
 ├─ resources/ · templates/ · materials/
 ├─ addons/    (every add-on, packed: <id>-<version>.blpkg; ADR 0009)
 └─ licenses/  (all third-party licence texts)

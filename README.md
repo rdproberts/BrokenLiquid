@@ -69,7 +69,7 @@ each phase has to run and pass its tests before the next one starts.
 | 3 | Part modelling | Features, rebuilds, stable face and edge names, native files | Done |
 | 4 | Assemblies | Components, mates, interference, BOM | Done |
 | 5 | Drawings | Views, hidden lines, annotations, Auto Drawing, PDF/DXF | Done |
-| 6 | Polish and release | Python console, tutorials, installer, performance, public beta, then v1.0 | Planned |
+| 6 | Polish and release | Python console, tutorials, installer, performance, public beta, then v1.0 | In progress |
 
 With phase 3 you can extrude, revolve, sweep and loft sketches to add or cut material (an
 extrude can go up to a point or a surface, taper with a draft angle or cut away what is outside the
@@ -114,6 +114,13 @@ sections, details, dimensions with tolerances, notes, balloons and tables yourse
 be kept as a template. Change the part and save it: the drawing follows, and a dimension whose edge is
 gone turns red instead of lying. Drawings save as `.bldraw` files that point to the models, and come
 out as PDF, DXF, SVG, PNG or on paper, always at the scale the title block says.
+
+Phase 6 has brought Python so far. The app carries its own (3.14, nothing to install): type
+statements in the Python Console, run script files, or put a plugin with its own menu commands into
+the plugins folder. Scripts make the same features, sketches, mates and drawings as you would by hand,
+and everything a script changes is one undo step. `blcli` does the same without a window: it converts
+files, makes drawings, reports mass properties and runs scripts. The guide is
+[docs/PYTHON.md](docs/PYTHON.md), and Help > Python Guide in the app.
 
 The ten benchmark parts and three benchmark assemblies (a bench vice, a shaft in bearings with
 pulleys, a hinge) from the plan are modelled in the test suite (`tests/test_benchmark_parts.cpp`,
@@ -208,6 +215,7 @@ Whatever gets added has to work offline and fit into the same parts, assemblies 
 ## Docs
 
 - [docs/PLAN.md](docs/PLAN.md): the v1 plan (scope, architecture, UI, testing and roadmap)
+- [docs/PYTHON.md](docs/PYTHON.md): scripts, plugins and the command line
 - [docs/FUTURE_FEATURES.md](docs/FUTURE_FEATURES.md): features saved for after v1
 - [docs/LONG_TERM.md](docs/LONG_TERM.md): longer-term ideas and the open-source tools that could
   help
@@ -216,7 +224,7 @@ Whatever gets added has to work offline and fit into the same parts, assemblies 
 ## Built with
 
 C++20, Qt 6, [Open CASCADE](https://dev.opencascade.org/) 8, Eigen, spdlog, nlohmann/json and
-GoogleTest, built with CMake, Ninja and vcpkg. Python scripting and an installer come later.
+GoogleTest, built with CMake, Ninja and vcpkg. Python 3.14 is built in through pybind11.
 
 ## Building on Windows
 

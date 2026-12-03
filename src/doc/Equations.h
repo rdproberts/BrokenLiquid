@@ -27,6 +27,11 @@ std::vector<ModelValue> modelValues(const PartModel& model);
 // dimensions changed. Fills each equation's `valueText` or `error`. Called by rebuild().
 void applyEquations(PartModel& model);
 
+// Sets a value of the model ("Extrude1.Depth", "Sketch1.D1") once, to what `expression` says ("25",
+// "2 * Width"). False, with `error`, if there is no such value, an equation sets it or the
+// expression cannot be worked out.
+bool setModelValue(PartModel& model, const QString& name, const QString& expression, QString* error);
+
 // The equation (one without an error) that sets the value `name` ("Sketch1.D1", "Extrude1.Depth"),
 // or null. Whatever the user types for such a value is replaced on the next rebuild.
 const Equation* equationSetting(const PartModel& model, const QString& name);

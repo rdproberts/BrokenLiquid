@@ -31,6 +31,9 @@ public:
     // Registers a command. Commands with `plannedFor` set are created disabled.
     QAction* add(const CommandSpec& spec, std::function<void()> handler = {});
 
+    // Takes a command away again (a plugin's).
+    void remove(const QString& id);
+
     QAction* action(const QString& id) const;
     const CommandSpec* spec(const QString& id) const;
     QList<QAction*> actions() const;

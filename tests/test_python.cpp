@@ -1,0 +1,335 @@
+// Scripts (PLAN.md 6.11): run through the interpreter the way the app and blcli run them.
+
+#include "assembly/AssemblyFile.h"
+#include "doc/PartFile.h"
+#include "drawing/DrawingFile.h"
+#include "python/Host.h"
+#include "python/Interpreter.h"
+
+#include <gtest/gtest.h>
+
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
+#include <QGuiApplication>
+#include <QTemporaryDir>
+
+#include <atomic>
+
+using namespace bl;
+using python::Interpreter;
+
+namespace {
+
+// One interpreter for all of them, as in the app.
+class Python : public testing::Test {
+protected:
+    static void SetUpTestSuite() {
+        if (!QCoreApplication::instance()) { // drawings are painted
+            static int argc = 1;
+            static char name[] = "bl_tests";
+            static char* argv[] = {name, nullptr};
+            new QGuiApplication(argc, argv);
+        }
+        Interpreter& python = Interpreter::instance();
+        python.setOutput([](const QString& text, bool error) { (error ? s_errors : s_output) += text; });
+        QString error;
+        ASSERT_TRUE(python.start(&error)) << error.toStdString();
+    }
+    void SetUp() override {
+        Interpreter::instance().setHost(&host);
+        s_output.clear();
+        s_errors.clear();
+        ASSERT_TRUE(folder.isValid());
+    }
+    void TearDown() override { Interpreter::instance().setHost(nullptr); }
+
+    // Runs a script with FOLDER set; its output.
+    QString run(const QString& script, int expected = 0) {
+        s_output.clear();
+        s_errors.clear();
+        const QString text = QStringLiteral("import brokenliquid as bl\nFOLDER = r'%1/'\n").arg(folder.path()) + script;
+        EXPECT_EQ(Interpreter::instance().runText(text), expected) << s_errors.toStdString();
+        return s_output;
+    }
+    QString write(const QString& name, const QByteArray& text) {
+        const QString path = folder.filePath(name);
+        QDir().mkpath(QFileInfo(path).absolutePath());
+        QFile file(path);
+        EXPECT_TRUE(file.open(QIODevice::WriteOnly));
+        file.write(text);
+        return path;
+    }
+
+    QTemporaryDir folder;
+    python::HeadlessHost host;
+    static inline QString s_output, s_errors;
+};
+
+// The example of PLAN.md 6.11 and docs/PYTHON.md.
+const char* const kPlate = R"(
+part = bl.new_part(units="mm")
+sk = part.sketch(on="Front")
+rect = sk.rectangle_center((0, 0), width=100, height=60)
+base = part.extrude(sk, depth=20)
+part.fillet(base.edges(parallel_to="Z"), radius=5)
+part.hole(face=base.end_cap, kind="counterbore", size="M6",
+          positions=[(-35, -20), (35, -20), (-35, 20), (35, 20)])
+)";
+
+} // namespace
+
+TEST_F(Python, MakesAPartSavesAndDrawsIt) {
+    const QString out = run(QString::fromLatin1(kPlate) + QStringLiteral(R"(
+print([f.name for f in part.features])
+print(len(part.faces(type="cylinder", radius=3.3)), round(part.volume, 3))
+try:
+    part.material = "steel"
+except bl.Error as e:
+    assert "Plain carbon steel" in str(e)
+part.material = "plain carbon steel"
+part.properties = {"Description": "Grundplatte ö"}
+part.save(FOLDER + "plate.blpart")
+drawing = bl.auto_drawing(part, standard="ISO", sheet="A3")
+print(drawing.missing_dimensions, len(drawing.export(FOLDER + "plate.pdf")))
+drawing.save(FOLDER + "plate")
+part.export(FOLDER + "plate.step")
+part.export(FOLDER + "plate.stl", quality="coarse")
+)"));
+    EXPECT_EQ(out.split(QLatin1Char('\n')).value(0), QStringLiteral("['Sketch1', 'Extrude1', 'Fillet1', 'Sketch2', 'Hole1']"));
+    const double volume = 100 * 60 * 20 - (4 - M_PI) * 25 * 20 - 4 * M_PI * (3.3 * 3.3 * 13.6 + 5.5 * 5.5 * 6.4);
+    EXPECT_EQ(out.split(QLatin1Char('\n')).value(1), QStringLiteral("4 %1").arg(QString::number(volume, 'f', 3)));
+    EXPECT_EQ(out.split(QLatin1Char('\n')).value(2), QStringLiteral("[] 1"));
+    const doc::LoadedPart part = doc::loadPart(folder.filePath(QStringLiteral("plate.blpart")));
+    ASSERT_TRUE(part.ok) << part.error.toStdString();
+    EXPECT_EQ(part.model.properties.front().value, QStringLiteral("Grundplatte ö"));
+    EXPECT_TRUE(part.model.material.isSet());
+    EXPECT_TRUE(drawing::loadDrawing(folder.filePath(QStringLiteral("plate.bldraw"))).ok);
+    for (const char* name : {"plate.pdf", "plate.step", "plate.stl"}) {
+        EXPECT_GT(QFileInfo(folder.filePath(QLatin1String(name))).size(), 1000) << name;
+    }
+}
+
+TEST_F(Python, AFeatureThatFailsChangesNothing) {
+    const QString out = run(QString::fromLatin1(kPlate) + QStringLiteral(R"(
+before = part.volume, len(part.features), len(part.sketches)
+for attempt in (lambda: part.fillet(part.edges(parallel_to="Z"), radius=500),
+                lambda: part.hole(face=part.faces(normal="-Z")[0], positions=[(900, 0)], diameter=5),
+                lambda: part.extrude(part.sketches[0], depth=0),
+                lambda: part.sketch(on="Nowhere"),
+                lambda: part.set_value("Nothing.Depth", 3)):
+    try:
+        attempt()
+    except bl.Error as e:
+        print("refused:", e)
+print((part.volume, len(part.features), len(part.sketches)) == before)
+part.undo()
+print(len(part.features))
+)"));
+    EXPECT_EQ(out.count(QStringLiteral("refused:")), 5) << out.toStdString();
+    EXPECT_TRUE(out.contains(QStringLiteral("True\n"))) << out.toStdString();
+}
+
+TEST_F(Python, ValuesEquationsAndUnits) {
+    const QString out = run(QStringLiteral(R"(
+part = bl.new_part(units="in")
+sk = part.sketch()
+rect = sk.rectangle_center((0, 0), width=2, height="1in")
+width = sk.dimension(rect.width, 40)
+part.extrude(sk, depth="0.5in", name="Block")
+print(part.units, part.bounds[1])
+part.set_value("Block.Depth", 10)
+print(part.bounds[1], part.values["Block.Depth"])
+part.equations = {"Height": "30mm", "Block.Depth": "Height / 2"}
+print(part.bounds[1][2])
+width.value = 60
+print(part.bounds[1][0])
+try:
+    part.equations = {"Block.Depth": "Nothing * 2"}
+except bl.Error as e:
+    print("refused:", e)
+)"));
+    const QStringList lines = out.split(QLatin1Char('\n'));
+    EXPECT_EQ(lines.value(0), QStringLiteral("in (20.0, 12.7, 12.7)")) << out.toStdString();
+    EXPECT_EQ(lines.value(1), QStringLiteral("(20.0, 12.7, 10.0) 10.0"));
+    EXPECT_EQ(lines.value(2), QStringLiteral("15.0"));
+    EXPECT_EQ(lines.value(3), QStringLiteral("30.0"));
+    EXPECT_TRUE(lines.value(4).startsWith(QStringLiteral("refused:")));
+}
+
+TEST_F(Python, SketchesFromPointToPoint) {
+    const QString out = run(QStringLiteral(R"(
+part = bl.new_part()
+sk = part.sketch("Top")
+a = sk.line(sk.origin, (40, 0))
+b = sk.line(a.end, (40, 25))
+c = sk.line(b.end, a.start)
+sk.horizontal(a)
+sk.vertical(b)
+sk.dimension(a, 40)
+height = sk.dimension(b, "1in")
+height.value = 30
+print(sk.status, part.extrude(sk, 10) and round(part.volume, 6))
+for wrong in (a, (1, 2, 3), "40", 7):
+    try:
+        sk.line((0, 0), wrong)
+    except bl.Error as e:
+        print("refused:", e)
+other = part.sketch("Front")
+try:
+    other.circle(a.end, 4)
+except bl.Error as e:
+    print("refused:", e)
+hole = sk.circle(center=c.start, radius=2)
+height.value = 20
+print(tuple(round(v, 6) for v in hole.center.xy))
+)"));
+    EXPECT_TRUE(out.startsWith(QStringLiteral("fully defined 6000.0\n"))) << out.toStdString();
+    EXPECT_EQ(out.count(QStringLiteral("refused:")), 5) << out.toStdString();
+    EXPECT_TRUE(out.endsWith(QStringLiteral("(40.0, 20.0)\n"))) << out.toStdString();
+}
+
+TEST_F(Python, AssemblyWithMatesAndBom) {
+    const QString out = run(QString::fromLatin1(kPlate) + QStringLiteral(R"(
+try:
+    bl.new_assembly().insert(part)
+except bl.Error as e:
+    print("refused:", e)
+part.save(FOLDER + "plate.blpart")
+assembly = bl.new_assembly()
+a = assembly.insert(part)
+b = assembly.insert(FOLDER + "plate.blpart", at=(200, 30, 90))
+assembly.mate("coincident", a.faces(normal="+Z")[0], b.faces(normal="-Z")[0])
+assembly.mate("coincident", a.faces(normal="+X")[0], b.faces(normal="+X")[0])
+assembly.mate("distance", a.faces(normal="+Y")[0], b.faces(normal="+Y")[0], 5)
+print(a.fixed, b.freedom, [round(v, 6) + 0.0 for v in b.position][::2], abs(round(b.position[1], 6)))
+try:
+    assembly.mate("concentric", a.faces(normal="+X")[0], b.faces(normal="+X")[0])
+except bl.Error as e:
+    print("refused:", e)
+print(len(assembly.mates), assembly.bom()[0]["quantity"], assembly.interferences())
+assembly.save(FOLDER + "two.blasm")
+assembly.export(FOLDER + "two.step")
+)"));
+    const QStringList lines = out.split(QLatin1Char('\n'));
+    EXPECT_TRUE(lines.value(0).startsWith(QStringLiteral("refused: Save"))) << out.toStdString();
+    EXPECT_EQ(lines.value(1), QStringLiteral("True 0 [0.0, 20.0] 5.0"));
+    EXPECT_TRUE(lines.value(2).startsWith(QStringLiteral("refused:")));
+    EXPECT_EQ(lines.value(3), QStringLiteral("3 2 []"));
+    EXPECT_TRUE(assembly::loadAssembly(folder.filePath(QStringLiteral("two.blasm"))).ok);
+}
+
+TEST_F(Python, ErrorsAreReportedWithTheirLine) {
+    const QString script = write(QStringLiteral("broken.py"), "import helper\nprint(helper.NAME)\nraise ValueError('nope')\n");
+    write(QStringLiteral("helper.py"), "NAME = 'first'\n");
+    Interpreter& python = Interpreter::instance();
+    EXPECT_EQ(python.runFile(script), 1);
+    EXPECT_EQ(s_output, QStringLiteral("first\n"));
+    EXPECT_TRUE(s_errors.contains(QStringLiteral("broken.py\", line 3"))) << s_errors.toStdString();
+    EXPECT_TRUE(s_errors.contains(QStringLiteral("ValueError: nope")));
+    EXPECT_FALSE(s_errors.contains(QStringLiteral("<brokenliquid>"))) << s_errors.toStdString();
+    // Changed modules beside the script are read again.
+    write(QStringLiteral("helper.py"), "NAME = 'second, longer'\n");
+    s_output.clear();
+    python.runFile(script);
+    EXPECT_EQ(s_output, QStringLiteral("second, longer\n"));
+    EXPECT_FALSE(QDir(folder.filePath(QStringLiteral("__pycache__"))).exists());
+
+    EXPECT_EQ(python.runFile(folder.filePath(QStringLiteral("missing.py"))), 1);
+    EXPECT_EQ(python.runFile(write(QStringLiteral("exit.py"), "import sys\nsys.exit(int(sys.argv[1]))\n"), {QStringLiteral("7")}), 7);
+    EXPECT_EQ(python.runFile(write(QStringLiteral("syntax.py"), "if True print(1)\n")), 1);
+    EXPECT_TRUE(s_errors.contains(QStringLiteral("SyntaxError"))) << s_errors.toStdString();
+}
+
+TEST_F(Python, ClosedDocumentsAndDeletedThingsSaySo) {
+    const QString out = run(QString::fromLatin1(kPlate) + QStringLiteral(R"(
+hole = part.feature("Hole1")
+hole.delete()
+for use in (lambda: hole.name, lambda: part.feature("Hole1")):
+    try:
+        use()
+    except (bl.Error, KeyError) as e:
+        print(type(e).__name__)
+part.close()
+print(part.open)
+try:
+    part.volume
+except bl.Error as e:
+    print(e)
+)"));
+    EXPECT_EQ(out, QStringLiteral("Error\nKeyError\nFalse\nThe document has been closed.\n"));
+}
+
+TEST_F(Python, ConsoleTakesStatementsLineByLine) {
+    Interpreter& python = Interpreter::instance();
+    const auto push = [&](const char* text) { return python.push(QString::fromLatin1(text)); };
+    EXPECT_EQ(push("1 + 1"), Interpreter::Push::Done);
+    EXPECT_EQ(s_output, QStringLiteral("2\n"));
+    EXPECT_EQ(push("for i in range(2):"), Interpreter::Push::More);
+    EXPECT_EQ(push("    print(i)"), Interpreter::Push::More);
+    EXPECT_EQ(push(""), Interpreter::Push::Done);
+    EXPECT_EQ(s_output, QStringLiteral("2\n0\n1\n"));
+    EXPECT_EQ(push("def f():"), Interpreter::Push::More);
+    python.clearPushed();
+    EXPECT_EQ(push("bl.new_part().title"), Interpreter::Push::Done);
+    EXPECT_TRUE(s_output.endsWith(QStringLiteral("'Part1'\n"))) << s_output.toStdString();
+    EXPECT_EQ(push("1 +"), Interpreter::Push::Done);
+    EXPECT_TRUE(s_errors.contains(QStringLiteral("SyntaxError")));
+    EXPECT_EQ(push("undefined_name"), Interpreter::Push::Done);
+    EXPECT_TRUE(s_errors.contains(QStringLiteral("NameError")));
+    EXPECT_EQ(push("help(bl.Part.fillet)"), Interpreter::Push::Done);
+    EXPECT_TRUE(s_output.contains(QStringLiteral("radius"))) << s_errors.toStdString();
+    EXPECT_EQ(python.complete(QStringLiteral("x = bl.new_par")), QStringList{QStringLiteral("bl.new_part")});
+    EXPECT_TRUE(python.complete(QStringLiteral("bl.")).contains(QStringLiteral("bl.active")));
+    EXPECT_TRUE(python.complete(QStringLiteral("nothing.like_it")).isEmpty());
+    EXPECT_EQ(push("exit(3)"), Interpreter::Push::Exit);
+    EXPECT_EQ(python.exitCode(), 3);
+}
+
+TEST_F(Python, EndlessScriptsCanBeStopped) {
+    static std::atomic<int> asked;
+    asked = 0;
+    Interpreter& python = Interpreter::instance();
+    python.setInterrupt([] { return ++asked > 5; }); // not at the start
+    EXPECT_EQ(python.runText(QStringLiteral("while True: pass")), 1);
+    python.setInterrupt({});
+    EXPECT_EQ(s_errors, QStringLiteral("Stopped.\n"));
+    EXPECT_EQ(python.runText(QStringLiteral("print('still there')")), 0);
+    EXPECT_EQ(s_output, QStringLiteral("still there\n"));
+}
+
+TEST_F(Python, UsesTheBundledLibraryOnly) {
+    EXPECT_EQ(run(QStringLiteral(R"(
+import ctypes, csv, datetime, decimal, hashlib, json, math, os, sqlite3, ssl, sys, tomllib, urllib.request, zipfile
+home = os.path.normcase(os.path.join(os.path.dirname(sys.executable or ""), "python"))
+print(all("python" in os.path.basename(p) or "DLLs" in p for p in sys.path), sys.flags.utf8_mode)
+)")),
+              QStringLiteral("True 1\n"));
+}
+
+TEST_F(Python, PluginsAreFoundRunAndReadAgain) {
+    write(QStringLiteral("plugins/gears/plugin.toml"),
+          "name = 'Gears'\nversion = '1.2'\n[[commands]]\nid = 'spur'\ntext = 'Spur Gear'\ncall = 'main:spur'\n");
+    write(QStringLiteral("plugins/gears/main.py"), "from . import sizes\ndef spur():\n    print('teeth', sizes.TEETH)\n");
+    write(QStringLiteral("plugins/gears/sizes.py"), "TEETH = 12\n");
+    write(QStringLiteral("plugins/future/plugin.toml"), "name = 'Future'\nbrokenliquid = '99.0'\n");
+    write(QStringLiteral("plugins/torn/plugin.toml"), "name = \n");
+    write(QStringLiteral("plugins/notes.txt"), "no plugin");
+    Interpreter& python = Interpreter::instance();
+    const std::vector<Interpreter::Plugin> found = python.findPlugins(folder.filePath(QStringLiteral("plugins")));
+    ASSERT_EQ(found.size(), 3u);
+    EXPECT_TRUE(found[0].error.contains(QStringLiteral("99.0"))) << found[0].error.toStdString();
+    EXPECT_EQ(found[1].name, QStringLiteral("Gears"));
+    ASSERT_EQ(found[1].commands.size(), 1u) << found[1].error.toStdString();
+    EXPECT_EQ(found[1].commands[0].id, QStringLiteral("gears.spur"));
+    EXPECT_FALSE(found[2].error.isEmpty());
+    EXPECT_TRUE(python.runPlugin(found[1], found[1].commands[0])) << s_errors.toStdString();
+    EXPECT_EQ(s_output, QStringLiteral("teeth 12\n"));
+    write(QStringLiteral("plugins/gears/sizes.py"), "TEETH = 24\n");
+    EXPECT_TRUE(python.runPlugin(found[1], found[1].commands[0])) << s_errors.toStdString();
+    EXPECT_EQ(s_output, QStringLiteral("teeth 12\nteeth 24\n"));
+    write(QStringLiteral("plugins/gears/main.py"), "def other(): pass\n");
+    EXPECT_FALSE(python.runPlugin(found[1], found[1].commands[0]));
+    EXPECT_TRUE(s_errors.contains(QStringLiteral("AttributeError"))) << s_errors.toStdString();
+    EXPECT_TRUE(python.findPlugins(folder.filePath(QStringLiteral("nowhere"))).empty());
+}

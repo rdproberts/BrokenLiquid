@@ -1,0 +1,1192 @@
+#include "python/Api.h"
+
+#include "doc/Equations.h"
+#include "doc/HoleTables.h"
+#include "doc/Materials.h"
+#include "doc/PartExchange.h"
+#include "doc/Rebuild.h"
+#include "kernel/ShapeInfo.h"
+#include "sketch/Solver.h"
+
+#include <QColor>
+#include <QFileInfo>
+
+#include <algorithm>
+#include <cmath>
+
+namespace bl::python {
+
+using doc::FeatureType;
+
+const doc::Feature& PyFeature::get() const {
+    const doc::Feature* f = part.part().model().feature(id);
+    if (!f) {
+        throw Error("The feature has been deleted.");
+    }
+    return *f;
+}
+
+const doc::Body& PyBody::get() const {
+    const doc::Body* b = part.part().model().body(id);
+    if (!b) {
+        throw Error("The body is gone.");
+    }
+    return *b;
+}
+
+namespace {
+
+// --- Adding features ------------------------------------------------------------------------------------
+
+// The name the Feature Tree gives a new feature of this kind.
+QString nextName(doc::PartModel& m, const doc::Feature& f) {
+    const auto numbered = [](const char* name, int& count) { return QString::fromLatin1(name) + QString::number(++count); };
+    switch (f.type) {
+    case FeatureType::Extrude: return f.extrude.cut ? numbered("ExtrudeCut", m.cutCount) : numbered("Extrude", m.extrudeCount);
+    case FeatureType::Revolve: return f.revolve.cut ? numbered("RevolveCut", m.revolveCutCount) : numbered("Revolve", m.revolveCount);
+    case FeatureType::Fillet: return numbered("Fillet", m.filletCount);
+    case FeatureType::Chamfer: return numbered("Chamfer", m.chamferCount);
+    case FeatureType::Shell: return numbered("Shell", m.shellCount);
+    case FeatureType::Draft: return numbered("Draft", m.draftCount);
+    case FeatureType::Plane: return numbered("Plane", m.planeCount);
+    case FeatureType::Mirror: return numbered("Mirror", m.mirrorCount);
+    case FeatureType::Pattern:
+        return f.pattern.type == doc::PatternType::Linear ? numbered("LinearPattern", m.linearPatternCount)
+                                                          : numbered("CircularPattern", m.circularPatternCount);
+    case FeatureType::Hole: return numbered("Hole", m.holeCount);
+    case FeatureType::Sweep: return f.sweep.cut ? numbered("SweepCut", m.sweepCutCount) : numbered("Sweep", m.sweepCount);
+    case FeatureType::Loft: return f.loft.cut ? numbered("LoftCut", m.loftCutCount) : numbered("Loft", m.loftCount);
+    case FeatureType::Axis: return numbered("Axis", m.axisCount);
+    case FeatureType::Point: return numbered("Point", m.pointCount);
+    case FeatureType::Combine: return numbered("Combine", m.combineCount);
+    case FeatureType::Move: return numbered(f.move.copy ? "Copy" : "Move", m.moveCount);
+    case FeatureType::Csys: return numbered("Coordinate System", m.csysCount);
+    default: return QStringLiteral("Feature");
+    }
+}
+
+// Where a new feature goes: the end of the history, or the rollback bar.
+void insertFeature(doc::PartModel& m, const doc::Feature& f) {
+    if (m.rollback >= 0 && m.rollback <= static_cast<int>(m.features.size())) {
+        m.features.insert(m.features.begin() + m.rollback, f);
+        ++m.rollback;
+    } else {
+        m.features.push_back(f);
+    }
+}
+
+PyFeature add(const PyPart& part, doc::Feature f, const std::string& name) {
+    doc::Document& d = part.part();
+    if (f.type == FeatureType::Extrude || f.type == FeatureType::Revolve || f.type == FeatureType::Sweep ||
+        f.type == FeatureType::Loft) {
+        f.body = QUuid::createUuid();
+    }
+    const QString own = [&] {
+        doc::PartModel counters = d.model();
+        return nextName(counters, f);
+    }();
+    f.name = name.empty() ? own : q(name);
+    d.transact(
+        QStringLiteral("New %1").arg(f.name),
+        [&f](doc::PartModel& m) {
+            nextName(m, f); // counts it
+            insertFeature(m, f);
+            for (const QUuid& sketch : f.sketchesUsed()) {
+                if (doc::SketchFeature* s = m.sketch(sketch)) {
+                    s->visible = false; // the feature shows the result
+                }
+            }
+            return true;
+        },
+        [&f](const doc::PartModel& m) {
+            const doc::Feature* built = m.feature(f.id);
+            if (!built || built->state == doc::FeatureState::Error) {
+                fail(QStringLiteral("%1: %2").arg(f.name, built ? built->message : QStringLiteral("it could not be built.")));
+            }
+            if (built->state == doc::FeatureState::Warning &&
+                PyErr_WarnEx(PyExc_UserWarning, u8(f.name + QStringLiteral(": ") + built->message).c_str(), 2) < 0) {
+                throw py::error_already_set(); // warnings are errors in this run
+            }
+            return true;
+        });
+    return {part, f.id};
+}
+
+// Changes the model as one undo step; `what` for the undo list.
+void change(const PyPart& part, const QString& what, const std::function<void(doc::PartModel&)>& edit) {
+    part.part().transact(what, [&edit](doc::PartModel& m) {
+        edit(m);
+        return true;
+    });
+}
+
+// --- References -----------------------------------------------------------------------------------------
+
+template <class T>
+void sameDocument(const PyPart& part, const T& thing) {
+    if (thing.document.base != part.base) {
+        throw Error("That belongs to another document.");
+    }
+}
+
+int standardPlaneNamed(const std::string& name) {
+    const QString text = q(name).trimmed().toLower();
+    for (const auto& [plane, index] : {std::pair{"front", 0}, std::pair{"top", 1}, std::pair{"right", 2}}) {
+        if (text == QLatin1String(plane) || text == QLatin1String(plane) + QLatin1String(" plane")) {
+            return index;
+        }
+    }
+    return -1;
+}
+
+const doc::Feature* featureNamed(const doc::PartModel& m, const QString& name) {
+    for (const doc::Feature& f : m.features) {
+        if (m.featureName(f) == name) {
+            return &f;
+        }
+    }
+    return nullptr;
+}
+
+doc::PlaneRef planeRef(const PyPart& part, const py::handle& value) {
+    doc::PlaneRef ref;
+    if (py::isinstance<py::str>(value)) {
+        const std::string name = value.cast<std::string>();
+        ref.standard = standardPlaneNamed(name);
+        if (ref.standard >= 0) {
+            return ref;
+        }
+        const doc::Feature* f = featureNamed(part.part().model(), q(name));
+        if (!f || f->type != FeatureType::Plane) {
+            throw Error("There is no plane called '" + name + "'.");
+        }
+        ref.standard = 0;
+        ref.feature = f->id;
+        return ref;
+    }
+    if (py::isinstance<PyFeature>(value)) {
+        const auto f = value.cast<PyFeature>();
+        if (!(f.part == part) || f.get().type != FeatureType::Plane) {
+            throw Error("That feature is not a plane of this part.");
+        }
+        ref.feature = f.id;
+        return ref;
+    }
+    if (py::isinstance<PyFace>(value)) {
+        const auto f = value.cast<PyFace>();
+        sameDocument(part, f);
+        if (!kernel::planeOfFace(f.shape)) {
+            throw Error("The face is not flat.");
+        }
+        ref.face = f.ref;
+        return ref;
+    }
+    throw py::type_error("a plane is \"Front\", \"Top\", \"Right\", a plane feature or a flat face");
+}
+
+doc::AxisRef axisRef(const PyPart& part, const py::handle& value) {
+    doc::AxisRef ref;
+    if (py::isinstance<py::str>(value)) {
+        const std::string name = value.cast<std::string>();
+        const QString text = q(name).trimmed().toUpper();
+        ref.standard = text == QLatin1String("X") ? 0 : text == QLatin1String("Y") ? 1 : text == QLatin1String("Z") ? 2 : -1;
+        if (ref.standard >= 0) {
+            return ref;
+        }
+        ref.standard = 0;
+        const doc::Feature* f = featureNamed(part.part().model(), q(name));
+        if (!f || f->type != FeatureType::Axis) {
+            throw Error("There is no axis called '" + name + "'.");
+        }
+        ref.feature = f->id;
+        return ref;
+    }
+    if (py::isinstance<PyFeature>(value)) {
+        const auto f = value.cast<PyFeature>();
+        if (!(f.part == part) || f.get().type != FeatureType::Axis) {
+            throw Error("That feature is not an axis of this part.");
+        }
+        ref.feature = f.id;
+        return ref;
+    }
+    if (py::isinstance<PyEdge>(value)) {
+        const auto e = value.cast<PyEdge>();
+        sameDocument(part, e);
+        ref.edge = e.ref();
+        return ref;
+    }
+    if (py::isinstance<PyFace>(value)) {
+        const auto f = value.cast<PyFace>();
+        sameDocument(part, f);
+        ref.face = f.ref;
+        return ref;
+    }
+    throw py::type_error("an axis is \"X\", \"Y\", \"Z\", an axis feature, an edge or a face");
+}
+
+template <class T>
+std::vector<T> listOf(const py::handle& value) {
+    return py::isinstance<T>(value) ? std::vector<T>{value.cast<T>()} : value.cast<std::vector<T>>();
+}
+
+// Edges, faces and features to round or bevel, in any mix.
+template <class Params>
+void corners(const PyPart& part, const py::handle& value, Params& params) {
+    const auto take = [&](const py::handle& item) {
+        if (py::isinstance<PyEdge>(item)) {
+            const auto e = item.cast<PyEdge>();
+            sameDocument(part, e);
+            params.edges.push_back(e.ref());
+        } else if (py::isinstance<PyFace>(item)) {
+            const auto f = item.cast<PyFace>();
+            sameDocument(part, f);
+            params.faces.push_back(f.ref);
+        } else if (py::isinstance<PyFeature>(item)) {
+            params.features.push_back(item.cast<PyFeature>().get().id);
+        } else {
+            throw py::type_error("edges, faces or features are needed");
+        }
+    };
+    if (py::isinstance<PyEdge>(value) || py::isinstance<PyFace>(value) || py::isinstance<PyFeature>(value)) {
+        take(value);
+    } else {
+        for (const py::handle item : value.cast<py::iterable>()) {
+            take(item);
+        }
+    }
+    if (params.edges.empty() && params.faces.empty() && params.features.empty()) {
+        throw Error("There are no edges to work on.");
+    }
+}
+
+std::vector<kernel::FaceRef> faceRefs(const PyPart& part, const py::handle& value) {
+    std::vector<kernel::FaceRef> refs;
+    for (const PyFace& f : listOf<PyFace>(value)) {
+        sameDocument(part, f);
+        refs.push_back(f.ref);
+    }
+    return refs;
+}
+
+std::vector<QUuid> featureIds(const py::handle& value) {
+    std::vector<QUuid> ids;
+    if (!value.is_none()) {
+        for (const PyFeature& f : listOf<PyFeature>(value)) {
+            ids.push_back(f.get().id);
+        }
+    }
+    return ids;
+}
+
+std::vector<QUuid> bodyIds(const py::handle& value) {
+    std::vector<QUuid> ids;
+    if (!value.is_none()) {
+        for (const PyBody& b : listOf<PyBody>(value)) {
+            ids.push_back(b.get().id);
+        }
+    }
+    return ids;
+}
+
+QUuid sketchId(const PyPart& part, const PySketch& s) {
+    if (!(s.part == part)) {
+        throw Error("The sketch belongs to another part.");
+    }
+    return s.get().id;
+}
+
+PySketch newSketch(const PyPart& part, const py::object& on, const std::string& name) {
+    doc::Document& d = part.part();
+    const doc::PlaneRef ref = planeRef(part, on);
+    doc::SketchFeature s;
+    QString why;
+    doc::BuildState state;
+    const doc::PartModel& model = d.model();
+    for (const doc::Body& b : model.bodies) {
+        state.bodies.push_back({b.id, b.feature, b.named});
+    }
+    state.planes = model.planes;
+    const std::optional<gp_Ax3> plane = doc::resolvePlane(ref, state, &why);
+    if (!plane) {
+        fail(why);
+    }
+    s.plane = *plane;
+    s.face = ref.face;
+    s.onPlane = ref.feature;
+    if (ref.face) {
+        s.planeName = QStringLiteral("Face");
+        const auto face = on.cast<PyFace>();
+        if (const doc::Body* b = model.body(face.owner)) {
+            s.planeName = QStringLiteral("Face of %1").arg(b->name);
+        }
+    } else if (const doc::Feature* f = model.feature(ref.feature)) {
+        s.planeName = f->name;
+    } else {
+        s.planeName = QLatin1String(ref.standard == 0 ? "Front Plane" : ref.standard == 1 ? "Top Plane" : "Right Plane");
+    }
+    change(part, QStringLiteral("New Sketch"), [&](doc::PartModel& m) {
+        ++m.sketchCount;
+        s.name = name.empty() ? QStringLiteral("Sketch%1").arg(m.sketchCount) : q(name);
+        doc::Feature entry;
+        entry.id = s.id;
+        entry.type = FeatureType::Sketch;
+        insertFeature(m, entry);
+        m.sketches.push_back(s);
+    });
+    return {part, s.id};
+}
+
+// --- Features -------------------------------------------------------------------------------------------
+
+PyFeature extrude(const PyPart& part, const PySketch& sketch, const py::object& depth, bool cut, bool midPlane, bool reverse,
+                  const py::object& depth2, const py::object& draft, bool merge, const py::object& upTo, const std::string& name) {
+    const Units u = part.get().units();
+    doc::Feature f;
+    f.type = FeatureType::Extrude;
+    doc::ExtrudeParams& p = f.extrude;
+    p.sketch = sketchId(part, sketch);
+    p.cut = cut;
+    p.reverse = reverse;
+    p.merge = merge;
+    if (!upTo.is_none()) {
+        p.end = doc::EndCondition::UpToSurface;
+        if (py::isinstance<PyFace>(upTo)) {
+            const auto face = upTo.cast<PyFace>();
+            sameDocument(part, face);
+            p.upToFace = face.ref;
+        } else {
+            p.upToPlane = planeRef(part, upTo);
+        }
+    } else if (depth.is_none()) {
+        if (!cut) {
+            throw py::type_error("extrude() needs a depth or up_to");
+        }
+        p.end = doc::EndCondition::ThroughAll;
+    } else {
+        p.end = midPlane ? doc::EndCondition::MidPlane : doc::EndCondition::Blind;
+        p.depth = lengthOf(depth, u);
+    }
+    if (!depth2.is_none()) {
+        p.direction2 = true;
+        p.depth2 = lengthOf(depth2, u);
+    }
+    if (!draft.is_none()) {
+        p.draft = degreesOf(draft);
+    }
+    return add(part, std::move(f), name);
+}
+
+PyFeature revolve(const PyPart& part, const PySketch& sketch, const py::object& axis, const py::object& angle, bool cut,
+                  bool midPlane, bool reverse, bool merge, const std::string& name) {
+    doc::Feature f;
+    f.type = FeatureType::Revolve;
+    f.revolve.sketch = sketchId(part, sketch);
+    if (py::isinstance<PyEntity>(axis)) {
+        f.revolve.axis = axis.cast<PyEntity>().id;
+    } else if (!axis.is_none()) {
+        f.revolve.axisRef = axisRef(part, axis);
+    }
+    f.revolve.angle = degreesOf(angle);
+    f.revolve.cut = cut;
+    f.revolve.midPlane = midPlane;
+    f.revolve.reverse = reverse;
+    f.revolve.merge = merge;
+    return add(part, std::move(f), name);
+}
+
+PyFeature hole(const PyPart& part, const py::object& face, const py::object& positions, const py::object& sketch,
+               const std::string& kind, const py::object& size, const py::object& diameter, const py::object& depth, bool inch,
+               const std::string& name) {
+    const Units u = part.get().units();
+    doc::Feature f;
+    f.type = FeatureType::Hole;
+    doc::HoleParams& p = f.hole;
+    p.standard = inch ? doc::HoleStandard::Inch : doc::HoleStandard::Metric;
+    if (kind == "simple") {
+        p.type = doc::HoleType::Simple;
+    } else if (kind == "counterbore") {
+        p.type = doc::HoleType::Counterbore;
+    } else if (kind == "countersink") {
+        p.type = doc::HoleType::Countersink;
+        p.countersinkAngle = doc::standardCountersinkAngle(p.standard);
+    } else if (kind == "tapped") {
+        p.type = doc::HoleType::Tapped;
+    } else {
+        throw Error("A hole is \"simple\", \"counterbore\", \"countersink\" or \"tapped\", not '" + kind + "'.");
+    }
+    if (size.is_none() && diameter.is_none()) {
+        throw py::type_error("hole() needs a size (\"M6\") or a diameter");
+    }
+    if (!size.is_none()) {
+        const std::string wanted = size.cast<std::string>();
+        if (p.type == doc::HoleType::Tapped) {
+            const doc::ThreadSize* found = doc::findThread(p.standard, q(wanted));
+            if (!found) { // "M6" for "M6x1"
+                for (const doc::ThreadSize& t : doc::threadSizes(p.standard)) {
+                    const QString known = QString::fromUtf8(t.name);
+                    if (known.startsWith(q(wanted) + QLatin1Char('x')) || known.startsWith(q(wanted) + QLatin1Char('-'))) {
+                        found = &t;
+                        break;
+                    }
+                }
+            }
+            if (!found) {
+                throw Error("There is no thread '" + wanted + "' in the table.");
+            }
+            p.thread = QString::fromUtf8(found->name);
+            p.threadDiameter = found->major;
+            p.threadPitch = found->pitch;
+            p.diameter = found->tapDrill;
+            p.threadThrough = depth.is_none();
+        } else {
+            const doc::ClearanceSize* found = doc::findClearance(p.standard, q(wanted));
+            if (!found) {
+                throw Error("There is no size '" + wanted + "' in the table.");
+            }
+            p.diameter = found->clearance;
+            p.counterboreDiameter = found->counterbore;
+            p.counterboreDepth = found->counterboreDepth;
+            p.countersinkDiameter = found->countersink;
+        }
+    }
+    if (!diameter.is_none()) {
+        p.diameter = lengthOf(diameter, u);
+    }
+    p.throughAll = depth.is_none();
+    if (!depth.is_none()) {
+        p.depth = lengthOf(depth, u);
+        p.threadDepth = std::max(0.8 * p.depth, std::min(p.depth, p.threadDiameter));
+    }
+    if (!sketch.is_none()) {
+        p.sketch = sketchId(part, sketch.cast<PySketch>());
+        return add(part, std::move(f), name);
+    }
+    if (face.is_none() || positions.is_none()) {
+        throw py::type_error("hole() needs a face and positions, or a sketch");
+    }
+    const PySketch drawn = newSketch(part, face, {});
+    try {
+        std::vector<std::pair<double, double>> points;
+        for (const py::handle at : positions.cast<py::iterable>()) {
+            const auto v = at.cast<py::sequence>();
+            if (v.size() != 2) {
+                throw Error("A position needs two numbers: (x, y) on the face.");
+            }
+            points.emplace_back(lengthOf(v[0], u), lengthOf(v[1], u));
+        }
+        drawn.edit(QStringLiteral("Points"), [&points](::bl::sketch::Sketch& s) {
+            for (const auto& [x, y] : points) {
+                s.addPoint(x, y);
+            }
+        });
+        p.sketch = drawn.id;
+        return add(part, std::move(f), name);
+    } catch (...) {
+        // No hole: no sketch of it either.
+        change(part, QStringLiteral("Delete"), [&drawn](doc::PartModel& m) {
+            std::erase_if(m.features, [&drawn](const doc::Feature& x) { return x.id == drawn.id; });
+            std::erase_if(m.sketches, [&drawn](const doc::SketchFeature& x) { return x.id == drawn.id; });
+        });
+        throw;
+    }
+}
+
+void patternSource(const PyPart& /*part*/, const py::object& what, doc::PatternParams& p) {
+    if (what.is_none()) {
+        return; // every body
+    }
+    if (py::isinstance<PyBody>(what) ||
+        (py::isinstance<py::sequence>(what) && py::len(what) > 0 && py::isinstance<PyBody>(what.cast<py::sequence>()[0]))) {
+        p.bodies = bodyIds(what);
+    } else {
+        p.features = featureIds(what);
+    }
+}
+
+// --- Reading ----------------------------------------------------------------------------------------------
+
+const char* typeName(FeatureType type) {
+    switch (type) {
+    case FeatureType::Import: return "import";
+    case FeatureType::Sketch: return "sketch";
+    case FeatureType::Extrude: return "extrude";
+    case FeatureType::Revolve: return "revolve";
+    case FeatureType::Fillet: return "fillet";
+    case FeatureType::Chamfer: return "chamfer";
+    case FeatureType::Shell: return "shell";
+    case FeatureType::Draft: return "draft";
+    case FeatureType::Plane: return "plane";
+    case FeatureType::Mirror: return "mirror";
+    case FeatureType::Pattern: return "pattern";
+    case FeatureType::Hole: return "hole";
+    case FeatureType::Sweep: return "sweep";
+    case FeatureType::Loft: return "loft";
+    case FeatureType::Axis: return "axis";
+    case FeatureType::Point: return "point";
+    case FeatureType::Combine: return "combine";
+    case FeatureType::Move: return "move";
+    case FeatureType::Csys: return "coordinate system";
+    case FeatureType::Unknown: return "unknown";
+    }
+    return "unknown";
+}
+
+const char* stateName(doc::FeatureState state) {
+    switch (state) {
+    case doc::FeatureState::Ok: return "ok";
+    case doc::FeatureState::Warning: return "warning";
+    case doc::FeatureState::Error: return "error";
+    case doc::FeatureState::Suppressed: return "suppressed";
+    case doc::FeatureState::RolledBack: return "rolled back";
+    }
+    return "ok";
+}
+
+template <class T, class Get>
+std::vector<T> ofBodies(const PyPart& part, Get&& get) {
+    std::vector<T> all;
+    for (const doc::Body& b : part.part().model().bodies) {
+        std::vector<T> some = get(b);
+        all.insert(all.end(), std::make_move_iterator(some.begin()), std::make_move_iterator(some.end()));
+    }
+    return all;
+}
+
+std::vector<PyFace> partFaces(const PyPart& part, const ShapeFilter& filter) {
+    return ofBodies<PyFace>(part, [&](const doc::Body& b) { return facesOf(part, b.id, b.named, {}, filter); });
+}
+std::vector<PyEdge> partEdges(const PyPart& part, const ShapeFilter& filter) {
+    return ofBodies<PyEdge>(part, [&](const doc::Body& b) { return edgesOf(part, b.id, b.named, {}, filter); });
+}
+
+py::dict massProperties(const doc::PartModel& m, const std::vector<TopoDS_Shape>& shapes) {
+    double volume = 0.0, area = 0.0, mass = 0.0;
+    gp_XYZ moment, volumeMoment;
+    for (const TopoDS_Shape& shape : shapes) {
+        const kernel::MassProperties p = kernel::massProperties(shape, m.material.density);
+        volume += p.volume;
+        area += p.area;
+        mass += p.mass;
+        moment += p.centre.XYZ() * p.mass;
+        volumeMoment += p.centre.XYZ() * p.volume;
+    }
+    py::dict d;
+    d["volume"] = volume;
+    d["area"] = area;
+    d["mass"] = m.material.isSet() ? py::object(py::float_(mass)) : py::object(py::none());
+    const gp_XYZ centre = mass > 0.0 ? moment / mass : volume > 0.0 ? volumeMoment / volume : gp_XYZ();
+    d["center"] = tupleOf(centre);
+    return d;
+}
+
+py::tuple boundsOf(const std::vector<TopoDS_Shape>& shapes) {
+    double box[6] = {1e300, 1e300, 1e300, -1e300, -1e300, -1e300};
+    for (const TopoDS_Shape& s : shapes) {
+        const kernel::ShapeStats stats = kernel::computeStats(s);
+        for (int i = 0; i < 3; ++i) {
+            box[i] = std::min(box[i], stats.bbox[i]);
+            box[i + 3] = std::max(box[i + 3], stats.bbox[i + 3]);
+        }
+    }
+    if (shapes.empty()) {
+        throw Error("The part has no bodies.");
+    }
+    return py::make_tuple(py::make_tuple(box[0], box[1], box[2]), py::make_tuple(box[3], box[4], box[5]));
+}
+
+std::vector<TopoDS_Shape> shapesOf(const PyPart& part) {
+    std::vector<TopoDS_Shape> shapes;
+    for (const doc::Body& b : part.part().model().bodies) {
+        shapes.push_back(b.shape);
+    }
+    return shapes;
+}
+
+std::optional<QColor> colorFrom(const py::object& value) {
+    if (value.is_none()) {
+        return std::nullopt;
+    }
+    if (py::isinstance<py::str>(value)) {
+        const QColor c(q(value.cast<std::string>()));
+        if (c.isValid()) {
+            return c;
+        }
+        throw Error("'" + value.cast<std::string>() + "' is not a colour: use \"#RRGGBB\" or a name.");
+    }
+    const auto v = value.cast<std::vector<double>>();
+    if (v.size() != 3) {
+        throw Error("A colour needs three numbers from 0 to 1.");
+    }
+    return QColor::fromRgbF(static_cast<float>(std::clamp(v[0], 0.0, 1.0)), static_cast<float>(std::clamp(v[1], 0.0, 1.0)),
+                            static_cast<float>(std::clamp(v[2], 0.0, 1.0)));
+}
+
+py::object colorTo(const std::optional<QColor>& c) { return c ? py::object(py::str(u8(c->name()))) : py::object(py::none()); }
+
+void exportPart(const PyPart& part, const py::object& path, const std::string& quality) {
+    const QString file = pathOf(path);
+    const std::optional<kernel::ExportFormat> format = kernel::exportFormatFor(file.toStdWString());
+    if (!format) {
+        throw Error("The file name has to end in .step, .stl, .obj or .glb.");
+    }
+    kernel::ExportOptions options;
+    options.quality = qualityFrom(quality);
+    const std::vector<kernel::ExportBody> bodies = doc::exportBodiesOf(part.part().model(), kernel::isMeshFormat(*format));
+    if (bodies.empty()) {
+        throw Error("The part has no visible bodies to export.");
+    }
+    const kernel::ExportResult r = kernel::exportBodies(bodies, file.toStdWString(), *format, options);
+    if (!r.ok) {
+        throw Error(r.error);
+    }
+}
+
+} // namespace
+
+void definePart(py::module_& m) {
+    py::class_<PyBody>(m, "Body", "A solid body of a part.")
+        .def_property(
+            "name", [](const PyBody& b) { return u8(b.get().name); },
+            [](const PyBody& b, const std::string& name) {
+                b.get();
+                change(b.part, QStringLiteral("Rename Body"), [&](doc::PartModel& model) { model.body(b.id)->name = q(name); });
+            })
+        .def_property(
+            "visible", [](const PyBody& b) { return b.get().visible; },
+            [](const PyBody& b, bool on) {
+                b.get();
+                change(b.part, on ? QStringLiteral("Show Body") : QStringLiteral("Hide Body"),
+                       [&](doc::PartModel& model) { model.body(b.id)->visible = on; });
+            })
+        .def_property(
+            "color", [](const PyBody& b) { return colorTo(b.get().color); },
+            [](const PyBody& b, const py::object& value) {
+                b.get();
+                const std::optional<QColor> c = colorFrom(value);
+                change(b.part, QStringLiteral("Body Colour"), [&](doc::PartModel& model) { model.body(b.id)->color = c; });
+            },
+            "\"#RRGGBB\", (r, g, b) from 0 to 1, or None for the part's own.")
+        .def_property_readonly("volume", [](const PyBody& b) { return kernel::computeStats(b.get().shape).volume; }, "mm³")
+        .def_property_readonly("area", [](const PyBody& b) { return kernel::computeStats(b.get().shape).area; }, "mm²")
+        .def_property_readonly("bounds", [](const PyBody& b) { return boundsOf({b.get().shape}); }, "((xmin, ymin, zmin), (xmax, ymax, zmax))")
+        .def(
+            "faces",
+            [](const PyBody& b, const py::kwargs& kwargs) {
+                return facesOf(b.part, b.id, b.get().named, {}, filterOf(kwargs, b.part.get().units()));
+            },
+            "Filters as for Part.faces().")
+        .def(
+            "edges",
+            [](const PyBody& b, const py::kwargs& kwargs) {
+                return edgesOf(b.part, b.id, b.get().named, {}, filterOf(kwargs, b.part.get().units()));
+            },
+            "Filters as for Part.edges().")
+        .def("__eq__", [](const PyBody& a, const PyBody& b) { return a.id == b.id; })
+        .def("__hash__", [](const PyBody& b) { return qHash(b.id); })
+        .def("__repr__", [](const PyBody& b) { return "<Body " + u8(b.get().name) + ">"; });
+
+    const auto capOf = [](const char* cap) {
+        return [cap](const PyFeature& f) {
+            const std::string name = doc::namingKey(f.get().id) + "/" + cap;
+            for (const PyFace& face : partFaces(f.part, {})) {
+                const std::vector<std::string> names = face.body->namesOf(face.own);
+                if (std::find(names.begin(), names.end(), name) != names.end()) {
+                    return face;
+                }
+            }
+            fail(QStringLiteral("%1 has no such face (any more).").arg(f.get().name));
+        };
+    };
+    py::class_<PyFeature>(m, "Feature", "An entry of a part's history.")
+        .def_property(
+            "name", [](const PyFeature& f) { return u8(f.part.part().model().featureName(f.get())); },
+            [](const PyFeature& f, const std::string& name) {
+                f.get();
+                const QString wanted = q(name).trimmed();
+                if (wanted.isEmpty()) {
+                    throw Error("A feature needs a name.");
+                }
+                change(f.part, QStringLiteral("Rename"), [&](doc::PartModel& model) {
+                    doc::Feature& x = *model.feature(f.id);
+                    doc::renameInEquations(model, model.featureName(x), wanted);
+                    if (doc::SketchFeature* s = model.sketch(f.id)) {
+                        s->name = wanted;
+                    } else {
+                        x.name = wanted;
+                    }
+                });
+            })
+        .def_property_readonly("type", [](const PyFeature& f) { return std::string(typeName(f.get().type)); })
+        .def_property_readonly("state", [](const PyFeature& f) { return std::string(stateName(f.get().state)); },
+                               "\"ok\", \"warning\", \"error\", \"suppressed\" or \"rolled back\".")
+        .def_property_readonly("message", [](const PyFeature& f) { return u8(f.get().message); }, "What is wrong, if something is.")
+        .def_property(
+            "suppressed", [](const PyFeature& f) { return f.get().suppressed; },
+            [](const PyFeature& f, bool on) {
+                f.get();
+                change(f.part, on ? QStringLiteral("Suppress") : QStringLiteral("Unsuppress"),
+                       [&](doc::PartModel& model) { model.feature(f.id)->suppressed = on; });
+            })
+        .def(
+            "faces",
+            [](const PyFeature& f, const py::kwargs& kwargs) {
+                ShapeFilter filter = filterOf(kwargs, f.part.get().units());
+                filter.madeBy = doc::namingKey(f.get().id);
+                return partFaces(f.part, filter);
+            },
+            "The faces it made; filters as for Part.faces().")
+        .def(
+            "edges",
+            [](const PyFeature& f, const py::kwargs& kwargs) {
+                ShapeFilter filter = filterOf(kwargs, f.part.get().units());
+                filter.madeBy = doc::namingKey(f.get().id);
+                return partEdges(f.part, filter);
+            },
+            "The edges of the faces it made; filters as for Part.edges().")
+        .def_property_readonly("end_cap", capOf("EndCap"), "The face at the far end of an extrude.")
+        .def_property_readonly("start_cap", capOf("StartCap"), "The face an extrude starts with.")
+        .def(
+            "delete",
+            [](const PyFeature& f) {
+                f.get();
+                change(f.part, QStringLiteral("Delete"), [&](doc::PartModel& model) {
+                    const int index = model.featureIndex(f.id);
+                    model.features.erase(model.features.begin() + index);
+                    if (model.rollback > index) {
+                        --model.rollback;
+                    }
+                    std::erase_if(model.sketches, [&](const doc::SketchFeature& s) { return s.id == f.id; });
+                });
+            },
+            "Deletes it (a feature's sketches stay).")
+        .def("__eq__", [](const PyFeature& a, const PyFeature& b) { return a.id == b.id; })
+        .def("__hash__", [](const PyFeature& f) { return qHash(f.id); })
+        .def("__repr__", [](const PyFeature& f) { return "<Feature " + u8(f.part.part().model().featureName(f.get())) + ">"; });
+
+    using namespace py::literals;
+    py::class_<PyPart, PyDocument>(m, "Part", "A part document.")
+        .def("sketch", &newSketch, "on"_a = "Front", "name"_a = "",
+             "A new sketch on \"Front\", \"Top\", \"Right\", a plane feature or a flat face.")
+        .def("extrude", &extrude, "sketch"_a, "depth"_a = py::none(), py::kw_only(), "cut"_a = false, "mid_plane"_a = false,
+             "reverse"_a = false, "depth2"_a = py::none(), "draft"_a = py::none(), "merge"_a = true, "up_to"_a = py::none(),
+             "name"_a = "", "Extrudes a sketch. `depth2`: also the other way; `up_to`: a face or plane instead of a depth.")
+        .def(
+            "cut",
+            [](const PyPart& p, const PySketch& s, const py::object& depth, bool reverse, bool midPlane, const py::object& upTo,
+               const std::string& name) {
+                return extrude(p, s, depth, true, midPlane, reverse, py::none(), py::none(), true, upTo, name);
+            },
+            "sketch"_a, "depth"_a = py::none(), py::kw_only(), "reverse"_a = false, "mid_plane"_a = false, "up_to"_a = py::none(),
+            "name"_a = "", "Cuts a sketch out of the part; through everything without a depth.")
+        .def("revolve", &revolve, "sketch"_a, "axis"_a = py::none(), "angle"_a = 360.0, py::kw_only(), "cut"_a = false,
+             "mid_plane"_a = false, "reverse"_a = false, "merge"_a = true, "name"_a = "",
+             "Turns a sketch about a line of it (its first construction line without `axis`), \"X\", an edge ...")
+        .def(
+            "sweep",
+            [](const PyPart& p, const PySketch& profile, const PySketch& path, bool cut, bool keepNormal, bool merge,
+               const std::string& name) {
+                doc::Feature f;
+                f.type = FeatureType::Sweep;
+                f.sweep = {sketchId(p, profile), sketchId(p, path), keepNormal, cut, merge};
+                return add(p, std::move(f), name);
+            },
+            "profile"_a, "path"_a, py::kw_only(), "cut"_a = false, "keep_normal"_a = false, "merge"_a = true, "name"_a = "")
+        .def(
+            "loft",
+            [](const PyPart& p, const std::vector<PySketch>& profiles, bool cut, bool ruled, bool merge, const std::string& name) {
+                doc::Feature f;
+                f.type = FeatureType::Loft;
+                for (const PySketch& s : profiles) {
+                    f.loft.profiles.push_back(sketchId(p, s));
+                }
+                f.loft.cut = cut;
+                f.loft.ruled = ruled;
+                f.loft.merge = merge;
+                return add(p, std::move(f), name);
+            },
+            "profiles"_a, py::kw_only(), "cut"_a = false, "ruled"_a = false, "merge"_a = true, "name"_a = "")
+        .def(
+            "fillet",
+            [](const PyPart& p, const py::object& what, const py::object& radius, const std::string& name) {
+                doc::Feature f;
+                f.type = FeatureType::Fillet;
+                corners(p, what, f.fillet);
+                f.fillet.radius = lengthOf(radius, p.get().units());
+                return add(p, std::move(f), name);
+            },
+            "edges"_a, "radius"_a, "name"_a = "", "Rounds edges, all edges of faces, or of what features made.")
+        .def(
+            "chamfer",
+            [](const PyPart& p, const py::object& what, const py::object& distance, const py::object& distance2,
+               const py::object& angle, bool flip, const std::string& name) {
+                const Units u = p.get().units();
+                doc::Feature f;
+                f.type = FeatureType::Chamfer;
+                corners(p, what, f.chamfer);
+                f.chamfer.distance = lengthOf(distance, u);
+                f.chamfer.flip = flip;
+                if (!distance2.is_none()) {
+                    f.chamfer.type = doc::ChamferType::TwoDistances;
+                    f.chamfer.distance2 = lengthOf(distance2, u);
+                } else if (!angle.is_none()) {
+                    f.chamfer.type = doc::ChamferType::AngleDistance;
+                    f.chamfer.angle = degreesOf(angle);
+                }
+                return add(p, std::move(f), name);
+            },
+            "edges"_a, "distance"_a, "distance2"_a = py::none(), "angle"_a = py::none(), py::kw_only(), "flip"_a = false,
+            "name"_a = "")
+        .def(
+            "shell",
+            [](const PyPart& p, const py::object& faces, const py::object& thickness, bool outward, const std::string& name) {
+                doc::Feature f;
+                f.type = FeatureType::Shell;
+                f.shell.faces = faceRefs(p, faces);
+                f.shell.thickness = lengthOf(thickness, p.get().units());
+                f.shell.outward = outward;
+                return add(p, std::move(f), name);
+            },
+            "open_faces"_a, "thickness"_a, py::kw_only(), "outward"_a = false, "name"_a = "", "Hollows the body, open at the faces given.")
+        .def(
+            "draft",
+            [](const PyPart& p, const py::object& faces, const PyFace& neutral, const py::object& angle, bool reverse,
+               const std::string& name) {
+                doc::Feature f;
+                f.type = FeatureType::Draft;
+                f.draft.faces = faceRefs(p, faces);
+                f.draft.neutral = neutral.ref;
+                f.draft.angle = degreesOf(angle);
+                f.draft.reverse = reverse;
+                return add(p, std::move(f), name);
+            },
+            "faces"_a, "neutral"_a, "angle"_a, py::kw_only(), "reverse"_a = false, "name"_a = "",
+            "Tilts faces about where they meet the neutral face.")
+        .def("hole", &hole, "face"_a = py::none(), "positions"_a = py::none(), py::kw_only(), "sketch"_a = py::none(),
+             "kind"_a = "simple", "size"_a = py::none(), "diameter"_a = py::none(), "depth"_a = py::none(), "inch"_a = false,
+             "name"_a = "",
+             "Holes at positions (x, y) on a face, or at the points of a sketch. `kind`: \"simple\", \"counterbore\", "
+             "\"countersink\" or \"tapped\"; `size`: \"M6\", \"1/4\" ...; through everything without a depth.")
+        .def(
+            "linear_pattern",
+            [](const PyPart& p, const py::object& what, const py::object& direction, const py::object& spacing, int count,
+               const py::object& direction2, const py::object& spacing2, int count2, bool reverse, bool reverse2,
+               const std::string& name) {
+                doc::Feature f;
+                f.type = FeatureType::Pattern;
+                patternSource(p, what, f.pattern);
+                f.pattern.direction = axisRef(p, direction);
+                f.pattern.spacing = lengthOf(spacing, p.get().units());
+                f.pattern.count = count;
+                f.pattern.reverse = reverse;
+                if (!direction2.is_none()) {
+                    f.pattern.useDirection2 = true;
+                    f.pattern.direction2 = axisRef(p, direction2);
+                    f.pattern.spacing2 = spacing2.is_none() ? f.pattern.spacing : lengthOf(spacing2, p.get().units());
+                    f.pattern.count2 = count2;
+                    f.pattern.reverse2 = reverse2;
+                }
+                return add(p, std::move(f), name);
+            },
+            "what"_a, "direction"_a, "spacing"_a, "count"_a, py::kw_only(), "direction2"_a = py::none(),
+            "spacing2"_a = py::none(), "count2"_a = 2, "reverse"_a = false, "reverse2"_a = false, "name"_a = "",
+            "Copies features or bodies (None: every body) in rows.")
+        .def(
+            "circular_pattern",
+            [](const PyPart& p, const py::object& what, const py::object& axis, int count, const py::object& angle,
+               const std::string& name) {
+                doc::Feature f;
+                f.type = FeatureType::Pattern;
+                f.pattern.type = doc::PatternType::Circular;
+                patternSource(p, what, f.pattern);
+                f.pattern.direction = axisRef(p, axis);
+                f.pattern.count = count;
+                f.pattern.angle = degreesOf(angle);
+                return add(p, std::move(f), name);
+            },
+            "what"_a, "axis"_a, "count"_a, "angle"_a = 360.0, py::kw_only(), "name"_a = "", "Copies round an axis.")
+        .def(
+            "mirror",
+            [](const PyPart& p, const py::object& plane, const py::object& features, const py::object& bodies, bool merge,
+               const std::string& name) {
+                doc::Feature f;
+                f.type = FeatureType::Mirror;
+                f.mirror.plane = planeRef(p, plane);
+                f.mirror.features = featureIds(features);
+                f.mirror.bodies = bodyIds(bodies);
+                f.mirror.merge = merge;
+                return add(p, std::move(f), name);
+            },
+            "plane"_a, "features"_a = py::none(), py::kw_only(), "bodies"_a = py::none(), "merge"_a = true, "name"_a = "",
+            "Mirrors features, or bodies (every body without either).")
+        .def(
+            "plane",
+            [](const PyPart& p, const py::object& base, const py::object& distance, const py::object& axis, const py::object& angle,
+               bool flip, const std::string& name) {
+                doc::Feature f;
+                f.type = FeatureType::Plane;
+                f.plane.base = planeRef(p, base);
+                f.plane.flip = flip;
+                if (!axis.is_none()) {
+                    f.plane.kind = doc::PlaneKind::Angle;
+                    f.plane.axis = axisRef(p, axis);
+                    f.plane.angle = degreesOf(angle);
+                } else {
+                    f.plane.distance = lengthOf(distance, p.get().units());
+                    if (f.plane.distance < 0.0) {
+                        f.plane.distance = -f.plane.distance;
+                        f.plane.flip = !flip;
+                    }
+                }
+                return add(p, std::move(f), name);
+            },
+            "base"_a, "distance"_a = 0.0, py::kw_only(), "axis"_a = py::none(), "angle"_a = 45.0, "flip"_a = false, "name"_a = "",
+            "A plane at a distance from another, or turned from it about an axis.")
+        .def(
+            "axis",
+            [](const PyPart& p, const py::object& from, const py::object& other, const std::string& name) {
+                doc::Feature f;
+                f.type = FeatureType::Axis;
+                if (other.is_none()) {
+                    f.axis.ref = axisRef(p, from);
+                } else {
+                    f.axis.kind = doc::AxisKind::TwoPlanes;
+                    f.axis.plane1 = planeRef(p, from);
+                    f.axis.plane2 = planeRef(p, other);
+                }
+                return add(p, std::move(f), name);
+            },
+            "ref"_a, "plane2"_a = py::none(), "name"_a = "", "An axis from an edge or face, or where two planes cross.")
+        .def(
+            "combine",
+            [](const PyPart& p, const PyBody& target, const py::object& tools, const std::string& op, bool keep, const std::string& name) {
+                doc::Feature f;
+                f.type = FeatureType::Combine;
+                f.combine.target = target.get().id;
+                f.combine.tools = bodyIds(tools);
+                f.combine.keepTools = keep;
+                if (op == "add") {
+                    f.combine.op = doc::CombineOp::Add;
+                } else if (op == "subtract") {
+                    f.combine.op = doc::CombineOp::Subtract;
+                } else if (op == "common") {
+                    f.combine.op = doc::CombineOp::Common;
+                } else {
+                    throw Error("combine() can \"add\", \"subtract\" or \"common\", not '" + op + "'.");
+                }
+                return add(p, std::move(f), name);
+            },
+            "target"_a, "tools"_a, "op"_a = "add", py::kw_only(), "keep_tools"_a = false, "name"_a = "")
+        .def(
+            "move",
+            [](const PyPart& p, const py::object& bodies, const py::object& by, const py::object& axis, const py::object& angle,
+               bool copy, const std::string& name) {
+                doc::Feature f;
+                f.type = FeatureType::Move;
+                f.move.bodies = bodyIds(bodies);
+                const auto v = by.cast<py::sequence>();
+                if (v.size() != 3) {
+                    throw Error("`by` needs three numbers: (x, y, z).");
+                }
+                f.move.dx = lengthOf(v[0], p.get().units());
+                f.move.dy = lengthOf(v[1], p.get().units());
+                f.move.dz = lengthOf(v[2], p.get().units());
+                f.move.axis = axisRef(p, axis);
+                f.move.angle = degreesOf(angle);
+                f.move.copy = copy;
+                return add(p, std::move(f), name);
+            },
+            "bodies"_a, "by"_a = py::make_tuple(0, 0, 0), py::kw_only(), "axis"_a = "Z", "angle"_a = 0.0, "copy"_a = false,
+            "name"_a = "", "Turns bodies about an axis, then moves them; copy=True leaves the originals.")
+        .def(
+            "insert",
+            [](const PyPart& p, const py::object& path) {
+                QString error;
+                const std::optional<doc::PartModel> model = partFromStep(pathOf(path), p.get().units(), &error);
+                if (!model) {
+                    fail(error);
+                }
+                change(p, QStringLiteral("Import Body"), [&](doc::PartModel& m) {
+                    for (const doc::Feature& f : model->features) {
+                        doc::addImport(m, f.import.shape, f.import.bodyName, f.import.sourceFile, f.import.xcaf, f.import.label);
+                    }
+                });
+            },
+            "path"_a, "Adds the bodies of a STEP file.")
+        // Reading
+        .def(
+            "faces", [](const PyPart& p, const py::kwargs& kwargs) { return partFaces(p, filterOf(kwargs, p.get().units())); },
+            "Faces of every body. Filters: type=\"plane\", normal=\"+Z\", parallel_to=\"X\" (their axis), radius=, diameter=.")
+        .def(
+            "edges", [](const PyPart& p, const py::kwargs& kwargs) { return partEdges(p, filterOf(kwargs, p.get().units())); },
+            "Edges of every body. Filters: type=\"line\", parallel_to=\"Z\", radius=, diameter=.")
+        .def("face_at", [](const PyPart& p, const py::object& at) { return nearest(partFaces(p, {}), pointOf(at)); }, "point"_a,
+             "The face nearest to a point.")
+        .def("edge_at", [](const PyPart& p, const py::object& at) { return nearest(partEdges(p, {}), pointOf(at)); }, "point"_a,
+             "The edge nearest to a point.")
+        .def_property_readonly("bodies",
+                               [](const PyPart& p) {
+                                   std::vector<PyBody> all;
+                                   for (const doc::Body& b : p.part().model().bodies) {
+                                       all.push_back({p, b.id});
+                                   }
+                                   return all;
+                               })
+        .def_property_readonly("features",
+                               [](const PyPart& p) {
+                                   std::vector<PyFeature> all;
+                                   for (const doc::Feature& f : p.part().model().features) {
+                                       all.push_back({p, f.id});
+                                   }
+                                   return all;
+                               },
+                               "The history, in order.")
+        .def_property_readonly("sketches",
+                               [](const PyPart& p) {
+                                   std::vector<PySketch> all;
+                                   for (const doc::SketchFeature& s : p.part().model().sketches) {
+                                       all.push_back({p, s.id});
+                                   }
+                                   return all;
+                               })
+        .def(
+            "feature",
+            [](const PyPart& p, const std::string& name) {
+                const doc::Feature* f = featureNamed(p.part().model(), q(name));
+                if (!f) {
+                    throw py::key_error("there is no feature '" + name + "'");
+                }
+                return PyFeature{p, f->id};
+            },
+            "name"_a)
+        .def_property_readonly("errors",
+                               [](const PyPart& p) {
+                                   std::vector<std::string> all;
+                                   const doc::PartModel& model = p.part().model();
+                                   for (const doc::Feature& f : model.features) {
+                                       if (f.state == doc::FeatureState::Error) {
+                                           all.push_back(u8(model.featureName(f) + QStringLiteral(": ") + f.message));
+                                       }
+                                   }
+                                   return all;
+                               },
+                               "What did not build, as texts.")
+        .def_property(
+            "material", [](const PyPart& p) { return u8(p.part().model().material.name); },
+            [](const PyPart& p, const py::object& value) {
+                doc::Material material;
+                if (py::isinstance<py::tuple>(value)) {
+                    const auto [name, density] = value.cast<std::pair<std::string, double>>();
+                    material = {q(name), density};
+                } else if (!value.is_none() && !value.cast<std::string>().empty()) {
+                    QString error;
+                    const std::optional<doc::Material> found = doc::materialNamed(q(value.cast<std::string>()), &error);
+                    if (!found) {
+                        fail(error + QStringLiteral(" materials() lists them; (name, density in g/cm³) is any other."));
+                    }
+                    material = *found;
+                }
+                change(p, QStringLiteral("Material"), [&](doc::PartModel& model) { model.material = material; });
+            },
+            "A name from materials(), or (name, density in g/cm³).")
+        .def_property(
+            "color", [](const PyPart& p) { return colorTo(p.part().model().color); },
+            [](const PyPart& p, const py::object& value) {
+                const std::optional<QColor> c = colorFrom(value);
+                change(p, QStringLiteral("Part Colour"), [&](doc::PartModel& model) { model.color = c; });
+            })
+        .def_property(
+            "properties", [](const PyPart& p) { return propertiesOf(p.part().model().properties); },
+            [](const PyPart& p, const py::dict& values) {
+                const std::vector<doc::CustomProperty> all = propertiesFrom(values);
+                change(p, QStringLiteral("Properties"), [&](doc::PartModel& model) { model.properties = all; });
+            },
+            "The part's properties as a dictionary. Set a whole new one to change them.")
+        .def_property_readonly("values",
+                               [](const PyPart& p) {
+                                   py::dict d;
+                                   for (const doc::ModelValue& v : doc::modelValues(p.part().model())) {
+                                       // Without the noise of radians turned into degrees.
+                                       const double shown = v.kind == doc::ModelValue::Kind::Angle
+                                                                ? std::round(v.value * 180.0 / M_PI * 1e9) / 1e9
+                                                                : v.value;
+                                       d[py::str(u8(v.name))] = v.kind == doc::ModelValue::Kind::Count
+                                                                    ? py::object(py::int_(static_cast<int>(std::lround(v.value))))
+                                                                    : py::object(py::float_(shown));
+                                   }
+                                   return d;
+                               },
+                               "Every value that can be set: {\"Extrude1.Depth\": 20.0, \"Sketch1.D1\": 40.0 ...}")
+        .def(
+            "set_value",
+            [](const PyPart& p, const std::string& name, const py::object& value) {
+                std::string text;
+                if (py::isinstance<py::str>(value)) {
+                    text = value.cast<std::string>();
+                } else {
+                    text = py::repr(value).cast<std::string>();
+                    for (const doc::ModelValue& v : doc::modelValues(p.part().model())) {
+                        if (u8(v.name) == name && v.kind == doc::ModelValue::Kind::Length) {
+                            text += "mm"; // numbers are mm here, whatever the part shows
+                        }
+                    }
+                }
+                QString error;
+                change(p, QStringLiteral("Set %1").arg(q(name)), [&](doc::PartModel& model) {
+                    if (!doc::setModelValue(model, q(name), q(text), &error)) {
+                        fail(error);
+                    }
+                });
+            },
+            "name"_a, "value"_a, "Changes one of `values`: set_value(\"Extrude1.Depth\", 25).")
+        .def_property(
+            "equations",
+            [](const PyPart& p) {
+                py::dict d;
+                for (const doc::Equation& e : p.part().model().equations) {
+                    d[py::str(u8(e.target))] = u8(e.expression);
+                }
+                return d;
+            },
+            [](const PyPart& p, const py::dict& values) {
+                std::vector<doc::Equation> all;
+                for (const auto& [target, expression] : values) {
+                    all.push_back({q(py::str(target).cast<std::string>()), q(py::str(expression).cast<std::string>()), {}, {}});
+                }
+                doc::PartModel trial = p.part().model();
+                trial.equations = all;
+                doc::applyEquations(trial);
+                for (const doc::Equation& e : trial.equations) {
+                    if (!e.error.isEmpty()) {
+                        fail(QStringLiteral("%1: %2").arg(e.target, e.error));
+                    }
+                }
+                change(p, QStringLiteral("Equations"), [&](doc::PartModel& model) { model.equations = all; });
+            },
+            "Variables and equations: {\"Width\": \"40mm\", \"Sketch1.D1\": \"Width / 2\"}. Set a whole new one to change them.")
+        .def_property_readonly("volume", [](const PyPart& p) {
+            double v = 0.0;
+            for (const TopoDS_Shape& s : shapesOf(p)) {
+                v += kernel::computeStats(s).volume;
+            }
+            return v;
+        }, "Of every body, mm³.")
+        .def_property_readonly("bounds", [](const PyPart& p) { return boundsOf(shapesOf(p)); },
+                               "((xmin, ymin, zmin), (xmax, ymax, zmax)) of every body.")
+        .def("mass_properties", [](const PyPart& p) { return massProperties(p.part().model(), shapesOf(p)); },
+             "{\"volume\": mm³, \"area\": mm², \"mass\": g (None without a material), \"center\": (x, y, z)}")
+        .def("export", &exportPart, "path"_a, "quality"_a = "normal",
+             "Writes the visible bodies as .step, .stl, .obj or .glb. `quality` of the mesh: \"coarse\", \"normal\", \"fine\".");
+
+    m.def(
+        "materials",
+        [] {
+            py::dict d;
+            for (const doc::MaterialInfo& info : doc::materialLibrary()) {
+                d[py::str(u8(info.name))] = info.density;
+            }
+            return d;
+        },
+        "The material library: {name: density in g/cm³}.");
+}
+
+} // namespace bl::python

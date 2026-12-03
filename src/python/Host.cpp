@@ -1,0 +1,165 @@
+#include "python/Host.h"
+
+#include "assembly/AssemblyDocument.h"
+#include "assembly/AssemblyFile.h"
+#include "doc/Document.h"
+#include "doc/PartExchange.h"
+#include "doc/PartFile.h"
+#include "drawing/DrawingDocument.h"
+#include "drawing/DrawingFile.h"
+#include "kernel/StepIO.h"
+
+#include <QCoreApplication>
+#include <QFileInfo>
+
+#include <algorithm>
+
+namespace bl::python {
+namespace {
+
+QString tr(const char* text) { return QCoreApplication::translate("Scripts", text); }
+
+} // namespace
+
+std::optional<doc::PartModel> partFromStep(const QString& path, const Units& units, QString* error) {
+    const kernel::ImportResult result = kernel::importStep(path.toStdWString());
+    if (!result.ok || result.roots.empty()) {
+        *error = result.ok ? tr("The file has no shapes.") : QString::fromStdString(result.error);
+        return std::nullopt;
+    }
+    doc::PartModel model;
+    model.units = units;
+    for (const doc::Body& b : doc::bodiesFrom(result, path)) {
+        doc::addImport(model, b.shape, b.name, b.sourceFile, b.xcaf, b.label);
+    }
+    return model;
+}
+
+std::unique_ptr<doc::DocumentBase> newDocument(doc::DocumentType type, const QString& title, const Units& units,
+                                               assembly::PartCache& cache) {
+    switch (type) {
+    case doc::DocumentType::Part: {
+        doc::PartModel model;
+        model.units = units;
+        return std::make_unique<doc::Document>(type, title, std::move(model));
+    }
+    case doc::DocumentType::Assembly: {
+        assembly::AssemblyModel model;
+        model.units = units;
+        return std::make_unique<assembly::AssemblyDocument>(title, std::move(model), cache);
+    }
+    case doc::DocumentType::Drawing: {
+        drawing::DrawingModel model;
+        model.units = units;
+        model.sheets.front().name = tr("Sheet1");
+        return std::make_unique<drawing::DrawingDocument>(title, std::move(model), cache);
+    }
+    }
+    return nullptr;
+}
+
+std::unique_ptr<doc::DocumentBase> loadDocument(const QString& path, const Units& stepUnits, assembly::PartCache& cache,
+                                                QString* error) {
+    const QFileInfo info(path);
+    const QString extension = info.suffix().toLower();
+    const QString title = info.completeBaseName();
+    if (extension == QLatin1String("blpart")) {
+        doc::LoadedPart loaded = doc::loadPart(path);
+        if (!loaded.ok) {
+            *error = loaded.error;
+            return nullptr;
+        }
+        auto d = std::make_unique<doc::Document>(doc::DocumentType::Part, title, std::move(loaded.model));
+        d->setFilePath(path);
+        return d;
+    }
+    if (extension == QLatin1String("blasm")) {
+        assembly::LoadedAssembly loaded = assembly::loadAssembly(path);
+        if (!loaded.ok) {
+            *error = loaded.error;
+            return nullptr;
+        }
+        return std::make_unique<assembly::AssemblyDocument>(title, std::move(loaded.model), cache, path);
+    }
+    if (extension == QLatin1String("bldraw")) {
+        drawing::LoadedDrawing loaded = drawing::loadDrawing(path);
+        if (!loaded.ok) {
+            *error = loaded.error;
+            return nullptr;
+        }
+        return std::make_unique<drawing::DrawingDocument>(title, std::move(loaded.model), cache, path);
+    }
+    if (extension == QLatin1String("step") || extension == QLatin1String("stp")) {
+        std::optional<doc::PartModel> model = partFromStep(path, stepUnits, error);
+        if (!model) {
+            return nullptr;
+        }
+        auto d = std::make_unique<doc::Document>(doc::DocumentType::Part, title, std::move(*model));
+        d->setFilePath(path);
+        return d;
+    }
+    *error = tr("BrokenLiquid cannot open %1.").arg(info.fileName());
+    return nullptr;
+}
+
+bool writeDocument(doc::DocumentBase& document, const QString& path, QString* error) {
+    bool ok = false;
+    if (auto* part = qobject_cast<doc::Document*>(&document)) {
+        ok = doc::savePart(part->model(), path, error);
+    } else if (auto* assembly = qobject_cast<assembly::AssemblyDocument*>(&document)) {
+        ok = assembly::saveAssembly(assembly->committed(), path, error);
+    } else if (auto* drawing = qobject_cast<drawing::DrawingDocument*>(&document)) {
+        ok = drawing::saveDrawing(drawing->committed(), path, error);
+    }
+    if (ok) {
+        document.setFilePath(path);
+        document.setTitle(QFileInfo(path).completeBaseName());
+        document.markSaved();
+    }
+    return ok;
+}
+
+HeadlessHost::HeadlessHost() : m_cache(std::make_unique<assembly::PartCache>()) {}
+HeadlessHost::~HeadlessHost() { m_documents.clear(); }
+
+doc::DocumentBase* HeadlessHost::active() { return m_documents.empty() ? nullptr : m_documents.back().get(); }
+
+std::vector<doc::DocumentBase*> HeadlessHost::documents() {
+    std::vector<doc::DocumentBase*> all;
+    for (const auto& d : m_documents) {
+        all.push_back(d.get());
+    }
+    return all;
+}
+
+doc::DocumentBase* HeadlessHost::create(doc::DocumentType type, const std::optional<Units>& units, QString* /*error*/) {
+    const char* const name = type == doc::DocumentType::Part       ? "Part%1"
+                             : type == doc::DocumentType::Assembly ? "Assembly%1"
+                                                                   : "Drawing%1";
+    m_documents.push_back(newDocument(type, tr(name).arg(++m_count), units.value_or(Units{}), *m_cache));
+    return m_documents.back().get();
+}
+
+doc::DocumentBase* HeadlessHost::open(const QString& path, QString* error) {
+    for (const auto& d : m_documents) {
+        if (!d->filePath().isEmpty() && QFileInfo(d->filePath()) == QFileInfo(path)) {
+            return d.get();
+        }
+    }
+    std::unique_ptr<doc::DocumentBase> d = loadDocument(path, Units{}, *m_cache, error);
+    if (!d) {
+        return nullptr;
+    }
+    m_documents.push_back(std::move(d));
+    return m_documents.back().get();
+}
+
+bool HeadlessHost::save(doc::DocumentBase& document, const QString& path, QString* error) {
+    return writeDocument(document, path, error);
+}
+
+void HeadlessHost::close(doc::DocumentBase& document) {
+    std::erase_if(m_documents, [&document](const auto& d) { return d.get() == &document; });
+}
+
+} // namespace bl::python

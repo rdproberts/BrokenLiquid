@@ -22,7 +22,9 @@ public:
 
     // Runs `change` on a copy of the model. If it returns true and the model differs, the copy
     // becomes current and an undo entry named `label` is recorded. Returns whether it applied.
-    bool transact(const QString& label, const std::function<bool(PartModel&)>& change);
+    // `accept` may refuse the model once it is built (or throw).
+    bool transact(const QString& label, const std::function<bool(PartModel&)>& change,
+                  const std::function<bool(const PartModel&)>& accept = {});
 
     bool canUndo() const override { return m_history.canUndo(); }
     bool canRedo() const override { return m_history.canRedo(); }
@@ -30,6 +32,11 @@ public:
     QString redoLabel() const override { return QString::fromStdString(m_history.redoLabel()); }
     void undo() override;
     void redo() override;
+    size_t undoMark() override { return m_history.mark(); }
+    void joinUndo(size_t mark, const QString& label) override {
+        m_history.join(mark, label.toStdString());
+        emit historyChanged();
+    }
 
     bool isModified() const override { return !m_history.isClean(); }
     // Rebuilds every feature from scratch (Edit > Rebuild); no undo step.

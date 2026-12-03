@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <cstddef>
 #include <deque>
 #include <functional>
@@ -25,12 +26,7 @@ public:
 
     void push(std::string label, Model before, Model after) {
         m_undo.push_back({std::move(label), std::move(before), std::move(after)});
-        if (m_undo.size() > m_limit) {
-            m_undo.pop_front();
-            if (m_clean >= 0) {
-                --m_clean; // the clean state may have fallen off the front (becomes -1 = unreachable)
-            }
-        }
+        trim();
         if (m_compact && m_undo.size() > m_keep) {
             // Entries keep their places (pushes add at the back, the limit drops the front), so
             // compacting the one that has just become old leaves every older one compacted.
@@ -67,6 +63,34 @@ public:
     // No reachable state matches the saved file (e.g. a document recovered from an autosave).
     void setDirty() { m_clean = kUnreachable; }
 
+    // One step out of many (a script's changes): mark() before, join() after, always both. In between
+    // the history may grow over its limit: the state before the script is not lost.
+    size_t mark() {
+        ++m_marks;
+        return m_undo.size();
+    }
+    void join(size_t first, std::string label) {
+        if (m_marks > 0) {
+            --m_marks;
+        }
+        if (first >= m_undo.size()) {
+            trim();
+            return; // nothing new (or more undone than done)
+        }
+        const long end = static_cast<long>(m_undo.size());
+        m_undo[first].label = std::move(label);
+        if (first + 1 < m_undo.size()) {
+            m_undo[first].after = std::move(m_undo.back().after);
+        }
+        m_undo.erase(m_undo.begin() + static_cast<std::ptrdiff_t>(first) + 1, m_undo.end());
+        if (m_clean == end) {
+            m_clean = static_cast<long>(m_undo.size());
+        } else if (m_clean > static_cast<long>(first)) {
+            m_clean = kUnreachable; // saved half-way through
+        }
+        trim();
+    }
+
     void clear() {
         m_undo.clear();
         m_redo.clear();
@@ -77,6 +101,16 @@ public:
 
 private:
     static constexpr long kUnreachable = -1000000;
+
+    void trim() {
+        while (m_undo.size() > m_limit && m_marks == 0) {
+            m_undo.pop_front();
+            if (m_clean >= 0) {
+                --m_clean; // the clean state may have fallen off the front (becomes -1 = unreachable)
+            }
+        }
+    }
+
     struct Entry {
         std::string label;
         Model before;
@@ -85,6 +119,7 @@ private:
     std::deque<Entry> m_undo;
     std::deque<Entry> m_redo;
     size_t m_limit;
+    size_t m_marks = 0; // waiting for their join()
     size_t m_keep = 0;
     std::function<void(Model&)> m_compact;
     long m_clean = 0;

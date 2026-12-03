@@ -60,13 +60,14 @@ Document::Document(DocumentType type, QString title, PartModel initial, QObject*
     rebuild(m_model);
 }
 
-bool Document::transact(const QString& label, const std::function<bool(PartModel&)>& change) {
+bool Document::transact(const QString& label, const std::function<bool(PartModel&)>& change,
+                        const std::function<bool(const PartModel&)>& accept) {
     PartModel next = m_model;
     if (!change(next)) {
         return false;
     }
     rebuild(next, &m_model);
-    if (sameModel(next, m_model)) {
+    if (sameModel(next, m_model) || (accept && !accept(next))) {
         return false;
     }
     spdlog::debug("transaction '{}' on {}", label.toStdString(), title().toStdString());

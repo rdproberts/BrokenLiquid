@@ -38,4 +38,17 @@ MemoryUse memoryUse() {
     return use;
 }
 
+bool escapeHeld() {
+#ifdef _WIN32
+    if ((GetAsyncKeyState(VK_ESCAPE) & 0x8000) == 0) {
+        return false;
+    }
+    DWORD process = 0;
+    GetWindowThreadProcessId(GetForegroundWindow(), &process);
+    return process == GetCurrentProcessId();
+#else
+    return false;
+#endif
+}
+
 } // namespace bl::process

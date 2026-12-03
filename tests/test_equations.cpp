@@ -303,6 +303,24 @@ TEST(Equations, LongChainsWork) {
     }
 }
 
+TEST(Equations, SetsAValueOnce) {
+    Block b;
+    QString error;
+    b.set({{"Width", "30"}, {"Sketch1.D1", "Width"}});
+    EXPECT_TRUE(doc::setModelValue(b.m, QStringLiteral("Extrude1.Depth"), QStringLiteral("Width / 2"), &error)) << error.toStdString();
+    EXPECT_EQ(b.m.equations.size(), 2u);
+    doc::rebuild(b.m);
+    EXPECT_NEAR(b.volume(), 30 * 20 * 15, 1e-6);
+    for (const auto& [name, value] : {std::pair{"Sketch1.D1", "20"}, {"Extrude1.Depth", "0"}, {"Extrude1.Depth", "2 +"},
+                                      {"Extrude1.Nothing", "5"}, {"Width", "5"}, {"New", "5"}}) {
+        EXPECT_FALSE(doc::setModelValue(b.m, QLatin1String(name), QLatin1String(value), &error)) << name;
+        EXPECT_FALSE(error.isEmpty()) << name;
+    }
+    EXPECT_EQ(b.m.equations.size(), 2u);
+    doc::rebuild(b.m);
+    EXPECT_NEAR(b.volume(), 30 * 20 * 15, 1e-6);
+}
+
 TEST(Equations, ValuesListAndRenaming) {
     Block b;
     const std::vector<doc::ModelValue> values = doc::modelValues(b.m);

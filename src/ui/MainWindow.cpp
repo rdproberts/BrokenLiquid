@@ -12,6 +12,7 @@
 #include "doc/Autosave.h"
 #include "doc/Document.h"
 #include "doc/Equations.h"
+#include "doc/PartExchange.h"
 #include "doc/PartFile.h"
 #include "doc/Rebuild.h"
 #include "drawing/DrawingDocument.h"
@@ -66,8 +67,6 @@
 #include <TopoDS.hxx>
 #include <TopoDS_Compound.hxx>
 #include <TopoDS_Face.hxx>
-#include <XCAFDoc_ColorTool.hxx>
-#include <XCAFDoc_ShapeTool.hxx>
 #include <gp_Trsf.hxx>
 
 #include <spdlog/spdlog.h>
@@ -97,6 +96,7 @@
 #include <QShortcut>
 #include <QStackedWidget>
 #include <QStatusBar>
+#include <QStringListModel>
 #include <QTabBar>
 #include <QTabWidget>
 #include <QTimer>
@@ -195,52 +195,6 @@ Units defaultUnits() {
     return u;
 }
 
-// Bodies for the roots of an imported STEP file.
-std::vector<doc::Body> bodiesFrom(const kernel::ImportResult& result, const QString& path) {
-    std::vector<doc::Body> bodies;
-    const QString stem = QFileInfo(path).completeBaseName();
-    int index = 0;
-    for (const kernel::ImportedRoot& root : result.roots) {
-        ++index;
-        doc::Body body;
-        // Exporters often write their own name as the product name; the file name is more useful then.
-        body.name = q(root.name).trimmed();
-        if (body.name.isEmpty() || body.name.startsWith(QLatin1String("Open CASCADE STEP translator"))) {
-            body.name = result.roots.size() == 1 ? stem : QStringLiteral("%1-%2").arg(stem).arg(index);
-        }
-        body.shape = root.shape;
-        body.xcaf = result.doc;
-        body.label = root.label;
-        body.sourceFile = path;
-        bodies.push_back(std::move(body));
-    }
-    return bodies;
-}
-
-// The colour a body is drawn in: the user's, else the imported one, else the viewer's default.
-std::array<double, 3> exportColor(const doc::Body& body) {
-    if (body.color) {
-        return {body.color->redF(), body.color->greenF(), body.color->blueF()};
-    }
-    if (!body.xcaf.IsNull() && !body.label.IsNull()) {
-        TDF_Label label = body.label;
-        Quantity_Color color;
-        bool found = XCAFDoc_ColorTool::GetColor(label, XCAFDoc_ColorSurf, color) ||
-                     XCAFDoc_ColorTool::GetColor(label, XCAFDoc_ColorGen, color);
-        if (!found && XCAFDoc_ShapeTool::GetReferredShape(body.label, label)) {
-            found = XCAFDoc_ColorTool::GetColor(label, XCAFDoc_ColorSurf, color) ||
-                    XCAFDoc_ColorTool::GetColor(label, XCAFDoc_ColorGen, color);
-        }
-        if (found) {
-            std::array<double, 3> rgb{};
-            color.Values(rgb[0], rgb[1], rgb[2], Quantity_TOC_sRGB);
-            return rgb;
-        }
-    }
-    const QColor fallback(0xB8, 0xC2, 0xCE); // OcctViewer's default shading colour
-    return {fallback.redF(), fallback.greenF(), fallback.blueF()};
-}
-
 kernel::MeshQuality meshQualitySetting() {
     const std::string q = Settings::global().get<std::string>("export.meshQuality", "normal");
     return q == "coarse" ? kernel::MeshQuality::Coarse
@@ -324,6 +278,8 @@ MainWindow::MainWindow(QWidget* parent)
 }
 
 MainWindow::~MainWindow() {
+    python::Interpreter::instance().shutdown(); // while what scripts held is still there
+    python::Interpreter::instance().setHost(nullptr);
     m_command.reset();
     m_activeConnections.clear();
 }
@@ -753,10 +709,10 @@ void MainWindow::registerCommands() {
             tr("The features and equations with errors or warnings, and why"), [this] { showRebuildIssues(); });
 
     registerDrawingCommands();
+    registerScriptCommands();
 
     // Help
-    command("help.about", tr("About BrokenLiquid"), "about", QKeySequence(), tr("Version and licences"),
-            [this] { showAbout(); });
+    registerHelpCommands();
     command("help.graphics", tr("Graphics Information"), "graphics", QKeySequence(),
             tr("OpenGL driver details"), [this] { showGlInfo(); });
     command("help.logs", tr("Open Log Folder"), "logs", QKeySequence(), tr("Show BrokenLiquid's log files"), [] {
@@ -826,10 +782,13 @@ void MainWindow::buildMenus() {
     QMenu* tools = menuBar()->addMenu(tr("&Tools"));
     addAll(tools, {"evaluate.measure", "evaluate.massProps", "evaluate.check", nullptr, "part.material", nullptr,
                    "assembly.move", "assembly.rotate", "assembly.interference", "assembly.bom", nullptr,
-                   "tools.options"});
+                   "tools.console", "tools.runScript", "tools.runAgain"});
+    m_pluginMenu = tools->addMenu(icon(QStringLiteral("addon"), tr("Plugins")), tr("Plugins"));
+    addAll(m_pluginMenu, {"tools.pluginFolder", "tools.pluginsAgain"});
+    addAll(tools, {nullptr, "tools.options"});
 
     QMenu* help = menuBar()->addMenu(tr("&Help"));
-    addAll(help, {"help.graphics", "help.logs", nullptr, "help.about"});
+    addAll(help, {"help.basics", "help.keys", "help.python", nullptr, "help.graphics", "help.logs", nullptr, "help.about"});
 }
 
 void MainWindow::buildQuickAccess() {
@@ -855,15 +814,11 @@ void MainWindow::buildQuickAccess() {
     m_search->setPlaceholderText(tr("Search commands  (Ctrl+K)"));
     m_search->setClearButtonEnabled(true);
     m_search->setFixedWidth(260);
-    QStringList labels;
-    for (QAction* a : m_registry->actions()) {
-        labels << a->text();
-    }
-    labels.removeDuplicates();
-    auto* completer = new QCompleter(labels, m_search);
+    auto* completer = new QCompleter(QStringList(), m_search);
     completer->setCaseSensitivity(Qt::CaseInsensitive);
     completer->setFilterMode(Qt::MatchContains);
     m_search->setCompleter(completer);
+    refreshCommandSearch();
     connect(completer, qOverload<const QString&>(&QCompleter::activated), this, [this](const QString& text) {
         // Sketches and drawings have commands of the same name: the one that can run now is meant.
         QAction* found = nullptr;
@@ -890,6 +845,15 @@ void MainWindow::buildQuickAccess() {
 
     addToolBar(Qt::TopToolBarArea, bar);
     addToolBarBreak(Qt::TopToolBarArea);
+}
+
+void MainWindow::refreshCommandSearch() {
+    QStringList labels;
+    for (const QAction* a : m_registry->actions()) {
+        labels << a->text();
+    }
+    labels.removeDuplicates();
+    static_cast<QStringListModel*>(m_search->completer()->model())->setStringList(labels);
 }
 
 void MainWindow::buildCommandBar() {
@@ -1087,6 +1051,7 @@ void MainWindow::buildDocks() {
     right->setTitleBarWidget(new QWidget(right));
     addDockWidget(Qt::RightDockWidgetArea, right);
     resizeDocks({right}, {250}, Qt::Horizontal);
+    buildConsoleDock();
 }
 
 void MainWindow::buildStatusBar() {
@@ -1239,18 +1204,22 @@ bool MainWindow::closeDocument(int index) {
     if (!confirmClose(view)) {
         return false;
     }
+    removeDocument(view);
+    return true;
+}
+
+void MainWindow::removeDocument(DocumentView* view) {
     if (view == m_activeView) {
         finishCommand(false, true);
     }
     if (m_autosave) {
         m_autosave->remove(view->base()->id());
     }
-    m_documents->removeTab(index);
+    m_documents->removeTab(m_documents->indexOf(view));
     view->deleteLater();
     if (m_documents->count() == 0) {
         setActiveView(nullptr);
     }
-    return true;
 }
 
 void MainWindow::setActiveView(DocumentView* view) {
@@ -1517,7 +1486,7 @@ void MainWindow::finishImport(const kernel::ImportResult& result, const QString&
     if (!insert && offerStepAssembly(result, path)) {
         return;
     }
-    std::vector<doc::Body> bodies = bodiesFrom(result, path);
+    std::vector<doc::Body> bodies = doc::bodiesFrom(result, path);
     const int count = static_cast<int>(bodies.size());
 
     if (insert) {
@@ -2141,22 +2110,6 @@ void MainWindow::openPart(const QString& path) {
 
 // --- Export ------------------------------------------------------------------------------------------
 
-std::vector<kernel::ExportBody> MainWindow::exportBodiesOf(const doc::Document& document, bool mesh) const {
-    std::vector<kernel::ExportBody> bodies;
-    for (const doc::Body& body : document.model().bodies) {
-        if (!body.visible || body.shape.IsNull()) {
-            continue;
-        }
-        kernel::ExportBody out;
-        out.name = body.name.toStdString();
-        // Meshing writes triangles into the shape; a copy keeps the one on screen untouched.
-        out.shape = mesh ? kernel::detachedCopy(body.shape) : body.shape;
-        out.color = exportColor(body);
-        bodies.push_back(std::move(out));
-    }
-    return bodies;
-}
-
 void MainWindow::exportDocument() {
     if (activeDrawing()) {
         exportDrawing();
@@ -2247,9 +2200,9 @@ void MainWindow::exportDocument() {
     std::vector<kernel::ExportBody> bodies;
     assembly::AssemblyExport whole;
     if (d) {
-        bodies = exportBodiesOf(*d, mesh);
+        bodies = doc::exportBodiesOf(d->model(), mesh);
     } else {
-        whole = assembly::exportOf(a->model(), exportColor(doc::Body{}), mesh);
+        whole = assembly::exportOf(a->model(), doc::exportColor(doc::Body{}), mesh);
     }
     if (into) {
         for (kernel::ExportBody& b : bodies) {
@@ -3123,11 +3076,19 @@ void MainWindow::closeEvent(QCloseEvent* event) {
 // --- Smoke test ------------------------------------------------------------------------------------
 
 void MainWindow::runDemo(const QString& demo) {
+    if (demo.startsWith(QLatin1String("help"))) {
+        runHelpDemo(demo);
+        return;
+    }
     if (demo.isEmpty() || !m_activeView) {
         return;
     }
     if (demo.startsWith(QLatin1String("drawing"))) {
         runDrawingDemo(demo);
+        return;
+    }
+    if (demo.startsWith(QLatin1String("python"))) {
+        runScriptDemo(demo);
         return;
     }
     if (m_activeView->assembly()) {
@@ -3454,7 +3415,7 @@ void MainWindow::runDemo(const QString& demo) {
                 const QString base = QFileInfo(m_smokeOut).absolutePath() + QStringLiteral("/demo-export.");
                 for (const auto format : {kernel::ExportFormat::Step, kernel::ExportFormat::Stl, kernel::ExportFormat::Obj,
                                           kernel::ExportFormat::Glb}) {
-                    const auto bodies = exportBodiesOf(*activeDocument(), kernel::isMeshFormat(format));
+                    const auto bodies = doc::exportBodiesOf(activeDocument()->model(), kernel::isMeshFormat(format));
                     const QString file = base + QLatin1String(kernel::exportExtension(format));
                     const kernel::ExportResult r = kernel::exportBodies(bodies, file.toStdWString(), format);
                     spdlog::info("demo part-export: {} {} ({} triangles)", kernel::exportExtension(format),
@@ -4762,7 +4723,8 @@ void MainWindow::runSmokeTest(const QString& pngPath, const QString& demo) {
             const bool fresh = demo.startsWith(QLatin1String("sketch")) || demo.startsWith(QLatin1String("part")) ||
                                demo.startsWith(QLatin1String("revolve")) || demo.startsWith(QLatin1String("recover")) ||
                                demo.startsWith(QLatin1String("sweep")) || demo.startsWith(QLatin1String("loft")) ||
-                               demo.startsWith(QLatin1String("assembly")) || demo.startsWith(QLatin1String("drawing"));
+                               demo.startsWith(QLatin1String("assembly")) || demo.startsWith(QLatin1String("drawing")) ||
+                               demo.startsWith(QLatin1String("python"));
             const bool assembly = demo.startsWith(QLatin1String("assembly")) || demo.startsWith(QLatin1String("drawing-assembly"));
             if (assembly && !m_activeView) {
                 openDemoAssembly();

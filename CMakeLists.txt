@@ -26,6 +26,9 @@ find_package(OpenCASCADE CONFIG REQUIRED)
 find_package(Eigen3 CONFIG REQUIRED)
 find_package(spdlog CONFIG REQUIRED)
 find_package(nlohmann_json CONFIG REQUIRED)
+# Scripts (PLAN.md 6.11). Not debug: there is only the release Python.
+find_package(Python 3.12 COMPONENTS Interpreter Development.Embed REQUIRED)
+find_package(pybind11 CONFIG REQUIRED)
 
 qt_standard_project_setup()
 

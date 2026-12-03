@@ -30,6 +30,8 @@
     "eigen3",
     "spdlog",
     "nlohmann-json",
+    "pybind11",
+    "python3",
     "gtest"
   ]
 }

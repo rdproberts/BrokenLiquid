@@ -8,6 +8,7 @@
 #include "core/Paths.h"
 #include "core/ProcessInfo.h"
 #include "core/Settings.h"
+#include "python/Headless.h"
 #include "ui/MainWindow.h"
 #include "ui/Theme.h"
 
@@ -24,6 +25,8 @@
 #include <QFileInfo>
 #include <QIcon>
 #include <QTimer>
+
+#include <cstring>
 
 namespace {
 
@@ -44,6 +47,19 @@ protected:
 } // namespace
 
 int main(int argc, char* argv[]) {
+    if (argc > 1 && std::strcmp(argv[1], "--headless") == 0) { // the rest of the line is the script's
+        QGuiApplication app(argc, argv);
+        QCoreApplication::setApplicationName(QString::fromLatin1(bl::kAppName));
+        QCoreApplication::setOrganizationName(QString::fromLatin1(bl::kOrgName));
+        bl::python::prepareHeadless();
+        const QStringList arguments = QCoreApplication::arguments();
+        if (arguments.size() < 3) {
+            bl::python::print(QStringLiteral("BrokenLiquid.exe --headless <script.py> [arguments]\n"), true);
+            return 2;
+        }
+        return bl::python::runHeadless(arguments[2], arguments.mid(3));
+    }
+
     QCoreApplication::setAttribute(Qt::AA_UseDesktopOpenGL);
     QApplication app(argc, argv);
     QApplication::setApplicationName(QString::fromLatin1(bl::kAppName));
@@ -166,6 +182,7 @@ int main(int argc, char* argv[]) {
         }
         if (!smokeTest) {
             window->startAutosave(); // may first offer to recover documents from a crash
+            window->loadPlugins();
         }
         if (!files.isEmpty()) {
             window->openFile(files.front());

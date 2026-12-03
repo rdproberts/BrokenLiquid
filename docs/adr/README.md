@@ -14,3 +14,4 @@ Status. New ADRs copy [`0000-template.md`](0000-template.md) and take the next n
 | [0007](0007-sketch-solver-own.md) | Sketch solver: own minimum-norm Gauss–Newton on Eigen | Accepted (spike passed) |
 | [0008](0008-native-file-format.md) | Native files: ZIP of JSON + BRep via Qt private zip | Accepted (amended by 0009) |
 | [0009](0009-addons.md) | Add-ons: packed in the one installer, installed from within the app; files keep their data | Accepted |
+| [0010](0010-embedded-python.md) | Python ships with the app; scripts work on the open documents | Accepted |

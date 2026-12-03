@@ -1,0 +1,579 @@
+#include "python/Api.h"
+
+#include "bl/Version.h"
+#include "kernel/Measure.h"
+#include "python/Interpreter.h"
+
+#include <BRepAdaptor_Curve.hxx>
+#include <BRepAdaptor_Surface.hxx>
+#include <BRepBuilderAPI_MakeVertex.hxx>
+#include <BRepExtrema_DistShapeShape.hxx>
+#include <BRepGProp.hxx>
+#include <BRep_Tool.hxx>
+#include <GProp_GProps.hxx>
+#include <NCollection_IndexedDataMap.hxx>
+#include <NCollection_IndexedMap.hxx>
+#include <NCollection_List.hxx>
+#include <TopExp.hxx>
+#include <TopTools_ShapeMapHasher.hxx>
+#include <TopoDS.hxx>
+
+#include <QDir>
+#include <QFileInfo>
+
+#include <algorithm>
+#include <cmath>
+#include <limits>
+#include <numbers>
+
+namespace bl::python {
+
+void useModule() {} // makes the linker take this file, and the module with it
+
+void fail(const QString& why) { throw Error(why.toStdString()); }
+
+Host& host() {
+    Host* h = Interpreter::instance().host();
+    if (!h) {
+        throw Error("BrokenLiquid is not ready for scripts yet.");
+    }
+    return *h;
+}
+
+// --- Values -------------------------------------------------------------------------------------------
+
+double lengthOf(const py::handle& value, const Units& units) {
+    if (py::isinstance<py::str>(value)) {
+        const std::string text = value.cast<std::string>();
+        if (const std::optional<double> mm = units::parseLength(text, units)) {
+            return *mm;
+        }
+        throw Error("'" + text + "' is not a length.");
+    }
+    const double mm = value.cast<double>();
+    if (!std::isfinite(mm)) {
+        throw Error("A length has to be a finite number.");
+    }
+    return mm;
+}
+
+double radiansOf(const py::handle& value) {
+    if (py::isinstance<py::str>(value)) {
+        const std::string text = value.cast<std::string>();
+        if (const std::optional<double> radians = units::parseAngle(text)) {
+            return *radians;
+        }
+        throw Error("'" + text + "' is not an angle.");
+    }
+    const double degrees = value.cast<double>();
+    if (!std::isfinite(degrees)) {
+        throw Error("An angle has to be a finite number.");
+    }
+    return degrees * std::numbers::pi / 180.0;
+}
+
+double degreesOf(const py::handle& value) {
+    // Straight through for numbers: 90 stays 90.
+    return py::isinstance<py::str>(value) ? radiansOf(value) * 180.0 / std::numbers::pi : value.cast<double>();
+}
+
+gp_Dir directionOf(const py::handle& value) {
+    if (py::isinstance<py::str>(value)) {
+        const QString text = q(value.cast<std::string>()).trimmed().toUpper();
+        const bool minus = text.startsWith(QLatin1Char('-'));
+        const QString axis = minus || text.startsWith(QLatin1Char('+')) ? text.mid(1) : text;
+        const double s = minus ? -1.0 : 1.0;
+        if (axis == QLatin1String("X")) {
+            return gp_Dir(s, 0, 0);
+        }
+        if (axis == QLatin1String("Y")) {
+            return gp_Dir(0, s, 0);
+        }
+        if (axis == QLatin1String("Z")) {
+            return gp_Dir(0, 0, s);
+        }
+        fail(QStringLiteral("'%1' is not a direction: use \"X\", \"-Z\" or three numbers.").arg(text));
+    }
+    const gp_XYZ v = pointOf(value).XYZ();
+    if (v.Modulus() < 1e-12) {
+        throw Error("A direction cannot be (0, 0, 0).");
+    }
+    return gp_Dir(v);
+}
+
+gp_Pnt pointOf(const py::handle& value) {
+    const auto v = value.cast<std::vector<double>>();
+    if (v.size() != 3) {
+        throw Error("A point needs three numbers: (x, y, z).");
+    }
+    return gp_Pnt(v[0], v[1], v[2]);
+}
+
+py::tuple tupleOf(const gp_XYZ& v) { return py::make_tuple(v.X(), v.Y(), v.Z()); }
+
+QString pathOf(const py::handle& value) {
+    const std::string text = py::isinstance<py::str>(value) ? value.cast<std::string>() : py::str(value).cast<std::string>();
+    if (text.empty()) {
+        throw Error("The file name is empty.");
+    }
+    return QDir::cleanPath(QFileInfo(q(text)).absoluteFilePath());
+}
+
+// --- Handles ------------------------------------------------------------------------------------------
+
+doc::DocumentBase& PyDocument::get() const {
+    if (!base) {
+        throw Error("The document has been closed.");
+    }
+    return *base;
+}
+doc::Document& PyPart::part() const { return static_cast<doc::Document&>(get()); }
+assembly::AssemblyDocument& PyAssembly::assembly() const { return static_cast<assembly::AssemblyDocument&>(get()); }
+drawing::DrawingDocument& PyDrawing::drawing() const { return static_cast<drawing::DrawingDocument&>(get()); }
+
+py::object wrap(doc::DocumentBase* document) {
+    if (!document) {
+        return py::none();
+    }
+    switch (document->type()) {
+    case doc::DocumentType::Part: return py::cast(PyPart{{document}});
+    case doc::DocumentType::Assembly: return py::cast(PyAssembly{{document}});
+    case doc::DocumentType::Drawing: return py::cast(PyDrawing{{document}});
+    }
+    return py::none();
+}
+
+py::dict propertiesOf(const std::vector<doc::CustomProperty>& properties) {
+    py::dict d;
+    for (const doc::CustomProperty& p : properties) {
+        d[py::str(u8(p.name))] = u8(p.value);
+    }
+    return d;
+}
+
+std::vector<doc::CustomProperty> propertiesFrom(const py::dict& values) {
+    std::vector<doc::CustomProperty> out;
+    for (const auto& [name, value] : values) {
+        out.push_back({q(py::str(name).cast<std::string>()).trimmed(), q(py::str(value).cast<std::string>())});
+        if (out.back().name.isEmpty()) {
+            throw Error("A property needs a name.");
+        }
+    }
+    return out;
+}
+
+kernel::MeshQuality qualityFrom(const std::string& name) {
+    if (name == "coarse") {
+        return kernel::MeshQuality::Coarse;
+    }
+    if (name == "normal") {
+        return kernel::MeshQuality::Normal;
+    }
+    if (name == "fine") {
+        return kernel::MeshQuality::Fine;
+    }
+    throw Error("The quality is \"coarse\", \"normal\" or \"fine\", not '" + name + "'.");
+}
+
+void saveDocument(const PyDocument& document, const py::object& path) {
+    doc::DocumentBase& d = document.get();
+    const char* const extension = d.type() == doc::DocumentType::Part       ? ".blpart"
+                                  : d.type() == doc::DocumentType::Assembly ? ".blasm"
+                                                                            : ".bldraw";
+    QString to = path.is_none() ? d.filePath() : pathOf(path);
+    if (to.isEmpty()) {
+        throw Error("It has no file yet: give save() a file name.");
+    }
+    if (!to.endsWith(QLatin1String(extension), Qt::CaseInsensitive)) {
+        if (path.is_none()) { // opened from a STEP file: that is not overwritten
+            throw Error(std::string("Give save() a file name that ends in ") + extension + ".");
+        }
+        to += QLatin1String(extension);
+    }
+    QString error;
+    if (!host().save(d, to, &error)) {
+        fail(error);
+    }
+}
+
+// --- Faces and edges ------------------------------------------------------------------------------------
+
+namespace {
+
+bool alike(double a, double b) { return std::abs(a - b) <= 1e-6 * std::max({1.0, std::abs(a), std::abs(b)}); }
+
+gp_Pnt centreOf(const TopoDS_Face& face) {
+    GProp_GProps props;
+    BRepGProp::SurfaceProperties(face, props);
+    return props.CentreOfMass();
+}
+
+QString typeOf(const TopoDS_Shape& shape) { return QString::fromStdString(kernel::describe(shape).geometry).toLower(); }
+
+bool fits(const TopoDS_Shape& shape, const ShapeFilter& filter) {
+    if (filter.type.isEmpty() && !filter.normal && !filter.parallel && !filter.radius) {
+        return true;
+    }
+    if (filter.normal) {
+        const std::optional<gp_Pln> plane =
+            shape.ShapeType() == TopAbs_FACE ? kernel::planeOfFace(shape) : std::optional<gp_Pln>();
+        if (!plane || !plane->Axis().Direction().IsEqual(*filter.normal, 1e-6)) {
+            return false;
+        }
+    }
+    const kernel::EntityInfo info = kernel::describe(shape);
+    if (!filter.type.isEmpty() && QString::fromStdString(info.geometry).toLower() != filter.type) {
+        return false;
+    }
+    if (filter.radius && (!info.radius || !alike(*info.radius, *filter.radius))) {
+        return false;
+    }
+    return !filter.parallel || (info.axis && info.axis->Direction().IsParallel(*filter.parallel, 1e-6) &&
+                                (shape.ShapeType() == TopAbs_FACE || info.geometry == "Line"));
+}
+
+// Whether the feature with this naming key made the face.
+bool faceMadeBy(const kernel::NamedShape& body, const TopoDS_Face& face, const std::string& key) {
+    const std::vector<std::string> names = body.namesOf(face);
+    return std::any_of(names.begin(), names.end(),
+                       [&key](const std::string& n) { return n.compare(0, key.size() + 1, key + "/") == 0; });
+}
+
+} // namespace
+
+ShapeFilter filterOf(const py::kwargs& kwargs, const Units& units) {
+    ShapeFilter f;
+    for (const auto& [key, value] : kwargs) {
+        const std::string name = py::str(key).cast<std::string>();
+        if (value.is_none()) {
+            continue;
+        }
+        if (name == "type") {
+            f.type = q(value.cast<std::string>()).toLower();
+        } else if (name == "normal") {
+            f.normal = directionOf(value);
+        } else if (name == "parallel_to") {
+            f.parallel = directionOf(value);
+        } else if (name == "radius") {
+            f.radius = lengthOf(value, units);
+        } else if (name == "diameter") {
+            f.radius = 0.5 * lengthOf(value, units);
+        } else {
+            throw py::type_error("unknown filter '" + name + "' (type, normal, parallel_to, radius, diameter)");
+        }
+    }
+    return f;
+}
+
+std::vector<PyFace> facesOf(const PyDocument& document, const QUuid& owner, const kernel::NamedShape& body,
+                            const TopLoc_Location& placed, const ShapeFilter& filter) {
+    std::vector<PyFace> out;
+    const auto shared = std::make_shared<const kernel::NamedShape>(body);
+    NCollection_IndexedMap<TopoDS_Shape, TopTools_ShapeMapHasher> all;
+    TopExp::MapShapes(body.shape, TopAbs_FACE, all);
+    for (int i = 1; i <= all.Extent(); ++i) {
+        const TopoDS_Face face = TopoDS::Face(all(i));
+        if (!fits(face, filter)) {
+            continue;
+        }
+        if (!filter.madeBy.empty() && !faceMadeBy(body, face, filter.madeBy)) {
+            continue;
+        }
+        out.push_back({document, owner, kernel::referenceTo(body, face), TopoDS::Face(face.Moved(placed)), face, placed, shared});
+    }
+    return out;
+}
+
+std::vector<PyEdge> edgesOf(const PyDocument& document, const QUuid& owner, const kernel::NamedShape& body,
+                            const TopLoc_Location& placed, const ShapeFilter& filter) {
+    std::vector<PyEdge> out;
+    const auto shared = std::make_shared<const kernel::NamedShape>(body);
+    NCollection_IndexedDataMap<TopoDS_Shape, NCollection_List<TopoDS_Shape>, TopTools_ShapeMapHasher> all;
+    TopExp::MapShapesAndUniqueAncestors(body.shape, TopAbs_EDGE, TopAbs_FACE, all);
+    for (int i = 1; i <= all.Extent(); ++i) {
+        const TopoDS_Edge edge = TopoDS::Edge(all.FindKey(i));
+        if (BRep_Tool::Degenerated(edge) || all(i).Extent() < 2 || !fits(edge, filter)) {
+            continue; // a sphere's pole, a cylinder's seam: nothing anyone can pick
+        }
+        if (!filter.madeBy.empty() && std::none_of(all(i).begin(), all(i).end(), [&](const TopoDS_Shape& face) {
+                return faceMadeBy(body, TopoDS::Face(face), filter.madeBy);
+            })) {
+            continue;
+        }
+        out.push_back({document, owner, TopoDS::Edge(edge.Moved(placed)), edge, shared});
+    }
+    return out;
+}
+
+template <class T>
+T nearest(const std::vector<T>& all, const gp_Pnt& at) {
+    const TopoDS_Shape point = BRepBuilderAPI_MakeVertex(at).Shape();
+    const T* best = nullptr;
+    double distance = std::numeric_limits<double>::infinity();
+    for (const T& candidate : all) {
+        BRepExtrema_DistShapeShape extrema(point, candidate.own);
+        if (extrema.IsDone() && extrema.Value() < distance - 1e-9) {
+            distance = extrema.Value();
+            best = &candidate;
+        }
+    }
+    if (!best) {
+        throw Error("There is nothing to pick.");
+    }
+    return *best;
+}
+template PyFace nearest<PyFace>(const std::vector<PyFace>&, const gp_Pnt&);
+template PyEdge nearest<PyEdge>(const std::vector<PyEdge>&, const gp_Pnt&);
+
+namespace {
+
+void defineShapes(py::module_& m) {
+    py::class_<PyFace>(m, "Face", "A face of a body. Give it to sketch(), shell(), hole() ...")
+        .def_property_readonly("type", [](const PyFace& f) { return u8(typeOf(f.shape)); },
+                               "\"plane\", \"cylinder\", \"cone\", \"sphere\", \"torus\", \"freeform\" ...")
+        .def_property_readonly("area", [](const PyFace& f) { return kernel::describe(f.shape).area; }, "mm²")
+        .def_property_readonly("center", [](const PyFace& f) { return tupleOf(centreOf(f.shape).XYZ()); })
+        .def_property_readonly(
+            "normal",
+            [](const PyFace& f) -> py::object {
+                const std::optional<gp_Pln> plane = kernel::planeOfFace(f.shape);
+                return plane ? py::object(tupleOf(plane->Axis().Direction().XYZ())) : py::object(py::none());
+            },
+            "The way a flat face looks (out of the body); None for curved faces.")
+        .def_property_readonly(
+            "radius",
+            [](const PyFace& f) -> py::object {
+                const std::optional<double> r = kernel::describe(f.shape).radius;
+                return r ? py::object(py::float_(*r)) : py::object(py::none());
+            },
+            "Of cylinders and spheres, mm; None for others.")
+        .def_property_readonly(
+            "axis",
+            [](const PyFace& f) -> py::object {
+                const std::optional<gp_Ax1> a = kernel::describe(f.shape).axis;
+                return a ? py::object(py::make_tuple(tupleOf(a->Location().XYZ()), tupleOf(a->Direction().XYZ())))
+                         : py::object(py::none());
+            },
+            "(point, direction) of round and flat faces.")
+        .def_property_readonly("name", [](const PyFace& f) { return f.ref.name; },
+                               "The name that finds it again after a rebuild.")
+        .def(
+            "edges",
+            [](const PyFace& f, const py::kwargs& kwargs) {
+                std::vector<PyEdge> out;
+                for (PyEdge& e :
+                     edgesOf(f.document, f.owner, *f.body, f.placed, filterOf(kwargs, f.document.get().units()))) {
+                    for (const TopoDS_Face& face : kernel::adjacentFaces(f.body->shape, e.own)) {
+                        if (face.IsSame(f.own)) {
+                            out.push_back(std::move(e));
+                            break;
+                        }
+                    }
+                }
+                return out;
+            },
+            "The edges round it; the same filters as Part.edges().")
+        .def("__eq__", [](const PyFace& a, const PyFace& b) { return a.owner == b.owner && a.own.IsSame(b.own); })
+        .def("__hash__", [](const PyFace& f) { return TopTools_ShapeMapHasher{}(f.own); })
+        .def("__repr__", [](const PyFace& f) { return "<Face " + u8(typeOf(f.shape)) + " " + f.ref.name + ">"; });
+
+    const auto endOf = [](bool last) {
+        return [last](const PyEdge& e) {
+            const BRepAdaptor_Curve c(e.shape);
+            return tupleOf(c.Value(last ? c.LastParameter() : c.FirstParameter()).XYZ());
+        };
+    };
+    py::class_<PyEdge>(m, "Edge", "An edge of a body. Give it to fillet(), chamfer(), a pattern ...")
+        .def_property_readonly("type", [](const PyEdge& e) { return u8(typeOf(e.shape)); },
+                               "\"line\", \"circle\", \"arc\", \"ellipse\", \"spline\" ...")
+        .def_property_readonly("length", [](const PyEdge& e) { return kernel::describe(e.shape).length; }, "mm")
+        .def_property_readonly("start", endOf(false))
+        .def_property_readonly("end", endOf(true))
+        .def_property_readonly("middle",
+                               [](const PyEdge& e) {
+                                   const BRepAdaptor_Curve c(e.shape);
+                                   return tupleOf(c.Value(0.5 * (c.FirstParameter() + c.LastParameter())).XYZ());
+                               })
+        .def_property_readonly(
+            "radius",
+            [](const PyEdge& e) -> py::object {
+                const std::optional<double> r = kernel::describe(e.shape).radius;
+                return r ? py::object(py::float_(*r)) : py::object(py::none());
+            },
+            "Of circles and arcs, mm; None for others.")
+        .def_property_readonly(
+            "center",
+            [](const PyEdge& e) -> py::object {
+                const std::optional<gp_Pnt> c = kernel::describe(e.shape).center;
+                return c ? py::object(tupleOf(c->XYZ())) : py::object(py::none());
+            },
+            "Of circles and arcs; None for others.")
+        .def_property_readonly("name", [](const PyEdge& e) { return e.ref().name(); },
+                               "The name that finds it again after a rebuild.")
+        .def("__eq__", [](const PyEdge& a, const PyEdge& b) { return a.owner == b.owner && a.own.IsSame(b.own); })
+        .def("__hash__", [](const PyEdge& e) { return TopTools_ShapeMapHasher{}(e.own); })
+        .def("__repr__", [](const PyEdge& e) { return "<Edge " + u8(typeOf(e.shape)) + " " + e.ref().name() + ">"; });
+}
+
+std::optional<Units> unitsFrom(const py::object& name) {
+    if (name.is_none()) {
+        return std::nullopt;
+    }
+    const std::string text = name.cast<std::string>();
+    Units u;
+    if (const std::optional<UnitSystem> system = units::systemFromName(text)) {
+        u.system = *system;
+        u.decimals = *system == UnitSystem::Inch || *system == UnitSystem::Metre ? 3 : 2;
+        return u;
+    }
+    throw Error("Units are \"mm\", \"cm\", \"m\" or \"in\", not '" + text + "'.");
+}
+
+py::object created(doc::DocumentType type, const std::optional<Units>& units) {
+    QString error;
+    doc::DocumentBase* d = host().create(type, units, &error);
+    if (!d) {
+        fail(error);
+    }
+    return wrap(d);
+}
+
+} // namespace
+} // namespace bl::python
+
+PYBIND11_EMBEDDED_MODULE(brokenliquid, m) {
+    using namespace bl::python;
+    m.doc() = "BrokenLiquid from Python: parts, assemblies and drawings. Numbers are millimetres and degrees; "
+              "text can have units, like \"0.5in\".";
+    m.attr("__version__") = bl::kVersion;
+    m.attr("version") = bl::kVersion;
+
+    py::register_exception<Error>(m, "Error").doc() = "Something BrokenLiquid could not do; the text says why.";
+
+    py::class_<PyDocument>(m, "Document", "An open part, assembly or drawing.")
+        .def_property_readonly("title", [](const PyDocument& d) { return u8(d.get().title()); })
+        .def_property_readonly(
+            "path",
+            [](const PyDocument& d) -> py::object {
+                const QString path = d.get().filePath();
+                return path.isEmpty() ? py::object(py::none()) : py::object(py::str(u8(QDir::toNativeSeparators(path))));
+            },
+            "Its file; None before the first save.")
+        .def_property_readonly("units", [](const PyDocument& d) { return std::string(bl::units::systemName(d.get().units().system)); },
+                               "The length unit it shows: \"mm\", \"cm\", \"m\" or \"in\".")
+        .def_property_readonly("modified", [](const PyDocument& d) { return d.get().isModified(); })
+        .def_property_readonly("open", [](const PyDocument& d) { return !d.base.isNull(); })
+        .def("save", &saveDocument, py::arg("path") = py::none(), "Saves it, to `path` from now on if that is given.")
+        .def("close", [](const PyDocument& d) { host().close(d.get()); }, "Closes it. What was not saved is lost.")
+        .def("rebuild", [](const PyDocument& d) { d.get().regenerate(); }, "Builds everything again from scratch.")
+        .def("undo", [](const PyDocument& d) { d.get().undo(); })
+        .def("redo", [](const PyDocument& d) { d.get().redo(); })
+        .def("__eq__", [](const PyDocument& a, const PyDocument& b) { return a == b; })
+        .def("__hash__", [](const PyDocument& d) { return std::hash<const void*>{}(d.base.data()); })
+        .def("__repr__", [](const PyDocument& d) {
+            if (!d.base) {
+                return std::string("<closed document>");
+            }
+            const char* const type = d.base->type() == bl::doc::DocumentType::Part       ? "Part"
+                                     : d.base->type() == bl::doc::DocumentType::Assembly ? "Assembly"
+                                                                                         : "Drawing";
+            return "<" + std::string(type) + " " + u8(d.base->title()) + ">";
+        });
+
+    defineShapes(m);
+    defineSketch(m);
+    definePart(m);
+    defineAssembly(m);
+    defineDrawing(m);
+
+    m.def("new_part", [](const py::object& units) { return created(bl::doc::DocumentType::Part, unitsFrom(units)); },
+          py::arg("units") = py::none(), "A new part. `units`: \"mm\", \"cm\", \"m\" or \"in\" (what it shows; scripts always use mm).");
+    m.def("new_assembly", [](const py::object& units) { return created(bl::doc::DocumentType::Assembly, unitsFrom(units)); },
+          py::arg("units") = py::none(), "A new assembly.");
+    m.def(
+        "open",
+        [](const py::object& path) {
+            QString error;
+            const QString file = pathOf(path);
+            if (!QFileInfo::exists(file)) {
+                PyErr_SetString(PyExc_FileNotFoundError, u8(file).c_str());
+                throw py::error_already_set();
+            }
+            bl::doc::DocumentBase* d = host().open(file, &error);
+            if (!d) {
+                fail(error);
+            }
+            return wrap(d);
+        },
+        py::arg("path"), "Opens a .blpart, .blasm, .bldraw or STEP file.");
+    m.def("active", [] { return wrap(host().active()); }, "The document in front; None if there is none.");
+    m.def(
+        "documents",
+        [] {
+            py::list all;
+            for (bl::doc::DocumentBase* d : host().documents()) {
+                all.append(wrap(d));
+            }
+            return all;
+        },
+        "Every open document.");
+
+    m.def("has_window", [] { return host().hasWindow(); }, "False in a headless run.");
+    m.def(
+        "selection",
+        [] {
+            py::list out;
+            bl::doc::DocumentBase* const d = host().active();
+            for (const Host::Picked& p : host().selection()) {
+                const PyDocument document{d};
+                TopLoc_Location placed;
+                std::vector<const bl::kernel::NamedShape*> bodies;
+                if (auto* part = qobject_cast<bl::doc::Document*>(d)) {
+                    if (const bl::doc::Body* b = part->model().body(p.owner)) {
+                        bodies.push_back(&b->named);
+                    }
+                } else if (auto* a = qobject_cast<bl::assembly::AssemblyDocument*>(d)) {
+                    if (const bl::assembly::Component* c = a->model().component(p.owner); c && c->part) {
+                        placed = TopLoc_Location(c->placement.trsf());
+                        for (const bl::doc::Body& b : c->part->bodies) {
+                            bodies.push_back(&b.named);
+                        }
+                    }
+                }
+                for (const bl::kernel::NamedShape* body : bodies) {
+                    for (const PyFace& f : facesOf(document, p.owner, *body, placed, {})) {
+                        if (f.own.IsSame(p.shape)) {
+                            out.append(py::cast(f));
+                        }
+                    }
+                    for (const PyEdge& e : edgesOf(document, p.owner, *body, placed, {})) {
+                        if (e.own.IsSame(p.shape)) {
+                            out.append(py::cast(e));
+                        }
+                    }
+                }
+            }
+            return out;
+        },
+        "The faces and edges picked in the active document.");
+    m.def(
+        "run_command",
+        [](const std::string& id) {
+            if (!host().runCommand(q(id))) {
+                throw Error("The command '" + id + "' does not exist or cannot run now.");
+            }
+        },
+        py::arg("id"), "Runs a command of the window, such as \"view.fit\"; commands() lists them.");
+    m.def(
+        "commands",
+        [] {
+            py::list out;
+            for (const QString& id : host().commands()) {
+                out.append(u8(id));
+            }
+            return out;
+        },
+        "The ids run_command() takes.");
+    m.def("status", [](const std::string& text) { host().showStatus(q(text)); }, py::arg("text"),
+          "Shows a text in the status bar.");
+}

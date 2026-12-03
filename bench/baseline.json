@@ -105,20 +105,20 @@
     "app.viewport.fps-500k": {
       "better": "higher",
       "budget": 60.0,
-      "max": 1445.4000144540003,
-      "min": 1403.5087719298244,
+      "max": 1735.65911654951,
+      "min": 1624.9593760155997,
       "runs": 3,
       "unit": "fps",
-      "value": 1437.0913271538404,
+      "value": 1697.3606042603753,
       "what": "Frames a second from that median frame"
     },
     "app.viewport.frame-500k": {
       "better": "lower",
-      "max": 0.7125,
-      "min": 0.69185,
+      "max": 0.6154,
+      "min": 0.5761499999999999,
       "runs": 3,
       "unit": "ms",
-      "value": 0.6958500000000001,
+      "value": 0.58915,
       "what": "Median frame, 500k triangles shaded with edges, view turning"
     },
     "assembly.drag.200": {

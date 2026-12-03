@@ -2,6 +2,7 @@
 
 #include "kernel/Export.h"
 #include "kernel/StepIO.h"
+#include "python/Interpreter.h"
 #include "render/OcctViewer.h"
 #include "ui/DocumentView.h"
 #include "ui/InteractiveCommand.h"
@@ -9,6 +10,7 @@
 #include "ui/Theme.h"
 
 #include <QColor>
+#include <QElapsedTimer>
 #include <QMainWindow>
 #include <QPointer>
 
@@ -17,8 +19,10 @@
 #include <optional>
 #include <vector>
 
+class QDockWidget;
 class QLabel;
 class QLineEdit;
+class QMenu;
 class QShortcut;
 class QStackedWidget;
 class QTabWidget;
@@ -55,8 +59,10 @@ class CommandBar;
 class DocumentView;
 class DrawingTreePanel;
 class FeatureTreePanel;
+class HelpWindow;
 class HomePage;
 class PropertyPanel;
+class PythonConsole;
 class ResourcePane;
 struct NewDrawingChoice;
 struct SheetHit;
@@ -84,6 +90,8 @@ public:
     // Starts autosaving modified documents and, if an earlier session crashed, offers to recover
     // its documents (`ask` false: recovers them without asking, for the smoke test).
     void startAutosave(bool ask = true);
+    // Looks for plugins (again) and puts their commands into Tools > Plugins.
+    void loadPlugins();
 
     // Test hook: once the first frame and any pending import are done, optionally run a demo
     // ("measure", "section"), save a screenshot of the window to `pngPath` and quit with exit
@@ -125,6 +133,8 @@ private:
     // Documents
     DocumentView* addDocument(std::unique_ptr<doc::DocumentBase> document);
     bool closeDocument(int index);
+    void removeDocument(DocumentView* view); // without asking
+    void refreshCommandSearch();
     void setActiveView(DocumentView* view);
     void updateDocumentState();
     void updateTabText(DocumentView* view);
@@ -229,11 +239,32 @@ private:
     void showDrawingIssues();
     void openViewModel(const QUuid& view);
     void runDrawingDemo(const QString& demo);
+    void runScriptDemo(const QString& demo);
     void runSheetDemo(const QString& demo, drawing::DrawingDocument& document);
     void runDrawingIssuesDemo(drawing::DrawingDocument& document);
+    // Help (MainWindowHelp.cpp)
+    void registerHelpCommands();
+    void showHelp(const QString& page);
+    QStringList brokenHelpLinks() const;
+    void runHelpDemo(const QString& demo);
+    // Scripts (MainWindowScripts.cpp)
+    class ScriptHost;
+    struct ScriptHostDeleter {
+        void operator()(ScriptHost* host) const;
+    };
+    void registerScriptCommands();
+    void buildConsoleDock();
+    PythonConsole& console();
+    void showConsole(bool visible);
+    bool preparePython(); // starts it; false after saying why not
+    // Runs something in Python, in `folder`: all it changes in a document becomes one undo step.
+    void runPython(const QString& label, const QString& folder, const std::function<void()>& run);
+    bool runScript(const QString& path = {}); // asks which without a path; whether it ran to its end
+    void holdForScript(DocumentView* view);
+    void showScriptChanges();
+    void keepAlive();
     // Export (File > Export): visible bodies to STEP, STL, OBJ or glTF, on a worker thread.
     void exportDocument();
-    std::vector<kernel::ExportBody> exportBodiesOf(const doc::Document& document, bool mesh) const;
     // Autosave
     void autosaveNow();
     void applyAutosaveInterval();
@@ -326,6 +357,21 @@ private:
     int m_assemblyCounter = 0;
     int m_drawingCounter = 0;
     std::unique_ptr<assembly::PartCache> m_partCache; // built parts for all open assemblies and drawings
+    QDockWidget* m_consoleDock = nullptr;
+    PythonConsole* m_console = nullptr;
+    HelpWindow* m_help = nullptr;
+    std::unique_ptr<ScriptHost, ScriptHostDeleter> m_scriptHost;
+    struct ScriptDocument {
+        QPointer<DocumentView> view;
+        size_t mark = 0;
+    };
+    std::vector<ScriptDocument> m_scriptDocuments; // while a script runs
+    int m_scriptDepth = 0;
+    QString m_scriptFolder; // the console's current folder
+    QElapsedTimer m_alive;
+    QMenu* m_pluginMenu = nullptr;
+    std::vector<python::Interpreter::Plugin> m_plugins;
+    QStringList m_pluginCommands;
     int m_importsBusy = 0;
     int m_exportsBusy = 0;
     std::unique_ptr<doc::AutosaveSession> m_autosave;

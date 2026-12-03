@@ -50,6 +50,15 @@ QAction* CommandRegistry::add(const CommandSpec& spec, std::function<void()> han
     return action;
 }
 
+void CommandRegistry::remove(const QString& id) {
+    if (QAction* a = m_actions.take(id)) {
+        m_specs.remove(id);
+        m_order.removeAll(id);
+        m_recent.removeAll(id);
+        a->deleteLater(); // it may be the one that runs
+    }
+}
+
 QAction* CommandRegistry::action(const QString& id) const { return m_actions.value(id, nullptr); }
 
 const CommandSpec* CommandRegistry::spec(const QString& id) const {
