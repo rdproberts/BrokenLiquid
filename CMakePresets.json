@@ -24,6 +24,16 @@
       "cacheVariables": { "CMAKE_BUILD_TYPE": "RelWithDebInfo" }
     },
     {
+      "name": "asan",
+      "inherits": "dev",
+      "displayName": "AddressSanitizer (RelWithDebInfo, tests; scripts/asan.ps1)",
+      "cacheVariables": {
+        "BL_ASAN": "ON",
+        "BL_BUILD_SPIKES": "OFF",
+        "BL_BUILD_BENCH": "OFF"
+      }
+    },
+    {
       "name": "release",
       "inherits": "base",
       "displayName": "Release",
@@ -35,12 +45,18 @@
   ],
   "buildPresets": [
     { "name": "dev", "configurePreset": "dev" },
+    { "name": "asan", "configurePreset": "asan" },
     { "name": "release", "configurePreset": "release" }
   ],
   "testPresets": [
     {
       "name": "dev",
       "configurePreset": "dev",
+      "output": { "outputOnFailure": true }
+    },
+    {
+      "name": "asan",
+      "configurePreset": "asan",
       "output": { "outputOnFailure": true }
     }
   ]

@@ -10,6 +10,7 @@
 #include "sketch/Geometry.h"
 #include "sketch/Operations.h"
 #include "sketch/Solver.h"
+#include "tests/TimeLimits.h"
 
 #include <BRepGProp.hxx>
 #include <GProp_GProps.hxx>
@@ -56,8 +57,8 @@ TEST(Performance, PatternOfHoles) {
         p.model.feature(p.plate)->extrude.depth = 6.0;
         const double edit = secondsOf([&] { doc::rebuild(p.model, &before); });
         std::printf("[ perf ] %2d x %d holes: full rebuild %.3f s, upstream edit %.3f s\n", cols, rows, full, edit);
-        EXPECT_LT(full, 30.0);
-        EXPECT_LT(edit, 30.0);
+        EXPECT_LT(full, test::timeLimit(30.0));
+        EXPECT_LT(edit, test::timeLimit(30.0));
     }
 }
 
@@ -71,7 +72,7 @@ TEST(Performance, PatternOfPins) {
         const double volume = cols * 20.0 * rows * 20.0 * 5.0 + cols * rows * std::numbers::pi * 16.0 * 10.0;
         EXPECT_NEAR(kernel::computeStats(p.model.bodies.front().shape).volume, volume, 1e-6 * volume);
         std::printf("[ perf ] %2d x %d pins: full rebuild %.3f s\n", cols, rows, full);
-        EXPECT_LT(full, 30.0);
+        EXPECT_LT(full, test::timeLimit(30.0));
     }
 }
 
@@ -90,7 +91,7 @@ TEST(Performance, FilletManyEdges) {
         const doc::Feature* f = p.model.feature(fillet);
         ASSERT_EQ(f->state, doc::FeatureState::Ok) << f->message.toStdString();
         std::printf("[ perf ] %2d x %d rims: fillet rebuild %.3f s\n", cols, rows, edit);
-        EXPECT_LT(edit, 30.0);
+        EXPECT_LT(edit, test::timeLimit(30.0));
     }
 }
 
@@ -115,8 +116,8 @@ TEST(Performance, SolveBigSketch) {
             EXPECT_NE(std::find(r.conflicting.begin(), r.conflicting.end(), clash), r.conflicting.end());
             std::printf("[ perf ] %3d rectangles%s: solve %.3f s, with analysis %.3f s, a clash %.3f s\n",
                         side * side, joined ? ", joined" : "", plain, analysed, conflict);
-            EXPECT_LT(analysed, 30.0);
-            EXPECT_LT(conflict, 30.0);
+            EXPECT_LT(analysed, test::timeLimit(30.0));
+            EXPECT_LT(conflict, test::timeLimit(30.0));
         }
     }
 }
@@ -141,7 +142,7 @@ TEST(Performance, FiftyFeaturePart) {
     m.feature(part.plate)->extrude.depth = 6.0;
     const double first = secondsOf([&] { doc::rebuild(m, &before2); });
     std::printf("[ perf ] 50 features: full rebuild %.3f s, last edited %.3f s, first edited %.3f s\n", full, last, first);
-    EXPECT_LT(full, 30.0);
+    EXPECT_LT(full, test::timeLimit(30.0));
 }
 
 TEST(Performance, RegionsOfLargeSketches) {
@@ -160,7 +161,7 @@ TEST(Performance, RegionsOfLargeSketches) {
         const double r = 50.0;
         const double area = 0.5 * sides * r * r * std::sin(2.0 * std::numbers::pi / sides);
         EXPECT_NEAR(c.regions[0].area, area, 1e-6 * area);
-        EXPECT_LT(seconds + doctor, 5.0);
+        EXPECT_LT(seconds + doctor, test::timeLimit(5.0));
     }
     for (const int n : {8, 16, 32}) {
         const sketch::Sketch s = bench::squareGrid(n);
@@ -171,7 +172,7 @@ TEST(Performance, RegionsOfLargeSketches) {
         std::printf("[ perf ] %d squares: regions %.3f s, sketch doctor %.3f s\n", n * n, seconds, doctor);
         EXPECT_TRUE(issues.empty());
         EXPECT_EQ(c.regions.size(), static_cast<size_t>(n * n));
-        EXPECT_LT(seconds + doctor, 5.0);
+        EXPECT_LT(seconds + doctor, test::timeLimit(5.0));
     }
 }
 
@@ -188,7 +189,7 @@ TEST(Performance, ExtrudeSketchWithManyHoles) {
         BRepGProp::VolumeProperties(m.bodies.front().shape, props);
         EXPECT_NEAR(props.Mass(), volume, 1e-6 * volume);
         std::printf("[ perf ] sheet with %d holes in one sketch: rebuild %.3f s\n", n * n, seconds);
-        EXPECT_LT(seconds, 5.0);
+        EXPECT_LT(seconds, test::timeLimit(5.0));
     }
 }
 
@@ -214,5 +215,5 @@ TEST(Performance, SaveAndOpenALargeSketch) {
     const double solve = secondsOf([&] { r = sketch::solve(solved); });
     EXPECT_TRUE(r.converged);
     std::printf("[ perf ] sketch of %d circles: save %.3f s, open %.3f s, solve %.3f s\n", n * n, save, open, solve);
-    EXPECT_LT(save + open + solve, 5.0);
+    EXPECT_LT(save + open + solve, test::timeLimit(5.0));
 }

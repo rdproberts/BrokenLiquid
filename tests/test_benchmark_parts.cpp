@@ -10,6 +10,7 @@
 #include "kernel/Naming.h"
 #include "kernel/ShapeInfo.h"
 #include "kernel/StepIO.h"
+#include "tests/TimeLimits.h"
 
 #include <BRepAdaptor_Curve.hxx>
 #include <BRepAdaptor_Surface.hxx>
@@ -284,7 +285,7 @@ struct Part {
                     }
                 }
                 const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
-                EXPECT_LT(seconds, 10.0) << what;
+                EXPECT_LT(seconds, test::timeLimit(10.0)) << what;
                 if (seconds > slowest) {
                     slowest = seconds;
                     slowestCase = what;

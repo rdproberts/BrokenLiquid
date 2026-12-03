@@ -191,11 +191,13 @@ $env:VCPKG_ROOT = "$PWD\.toolchain\vcpkg"
 ./scripts/build.ps1 -Run         # build and start the app
 ./scripts/check.ps1              # before a commit: tests, and benchmarks if the change needs them
 ./scripts/bench.ps1              # benchmarks compared with bench/baseline.json
+./scripts/asan.ps1               # AddressSanitizer build: every test, then the app's demos
 ```
 
 The benchmarks time rebuilds, sketch solving, files and the benchmark parts. They also time the
 app's startup, memory, frame rate and previews, and check them against the budgets in
-[docs/PLAN.md](docs/PLAN.md) §11. How and when they run is described in §11.3.
+[docs/PLAN.md](docs/PLAN.md) §11. How and when they run is described in §11.3. The
+AddressSanitizer build (§11.4) needs the *C++ AddressSanitizer* component of Visual Studio.
 
 Everything the build needs stays inside the project folder and is git-ignored (`.toolchain/`,
 `vcpkg_installed/` and `build/`). If you need machine-specific paths, put them in an untracked

@@ -981,10 +981,14 @@ limit inside a test fails on a slow machine for no real reason.
 ### 11.4 Memory-safety checks
 
 The C++ code relies on RAII, OCCT handles, the fuzz tests (malformed native and STEP files) and
-review. On top of these, an **AddressSanitizer build** (MSVC `/fsanitize=address`, a separate
-`asan` preset next to `dev`) runs the full test suite, fuzz tests included. It catches
-use-after-free, buffer overruns and leaks that a normal build hides. It is run at each phase
-end, and after changes to file reading, naming or anything that manages memory by hand.
+review. On top of these, an **AddressSanitizer build** (MSVC `/fsanitize=address`, the `asan`
+preset next to `dev`, option `BL_ASAN`) instruments every target of the project; the dependencies
+stay as they are. `scripts/asan.ps1` builds it, runs the full test suite, fuzz tests included,
+then starts the app for a set of demos and once in `--bench` mode (portable mode, in
+`build/<preset>/asan-runs`). It catches use-after-free, heap, stack and global buffer overruns and
+double frees that a normal build hides; MSVC's sanitizer has no leak checker. It is run at each
+phase end, and after changes to file reading, naming or anything that manages memory by hand. It
+needs the *C++ AddressSanitizer* component of the Visual Studio build tools.
 
 ### 11.5 Known gaps
 
@@ -993,7 +997,6 @@ Tracked here until closed.
 | Gap | Plan |
 |---|---|
 | All numbers come from the development desktop (8th-gen desktop CPU, discrete GPU); the budgets are for a mid-range laptop with integrated GPU | Before v1 (Phase 6): run `bench.ps1` on such a laptop, keep it as `bench/results/reference-laptop.json`, fix what misses |
-| No AddressSanitizer build yet (§11.4) | Add the `asan` preset and run it before the Phase 4 exit |
 | Assembly open and Auto Drawing budgets have no metric | Added with Phases 4 and 5 |
 
 The benchmark setup (§11.3) closed three earlier gaps:
@@ -1012,6 +1015,9 @@ Closed since:
   (`app.preview.fillet-12-rims`), over the 150 ms budget. Most of it was the validity check of
   the whole body after each feature (now checking sub-shapes in parallel) and the triangulation
   of the fillet faces for display (now meshed in parallel): about 75 ms.
+- There was no AddressSanitizer build. The `asan` preset and `scripts/asan.ps1` (§11.4) now
+  exist; the first run was clean: every test (230) and ten app runs (nine demos and `--bench`),
+  no reports. The timing guards in the tests allow 4× the time in that build.
 
 ---
 

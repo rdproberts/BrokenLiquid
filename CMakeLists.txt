@@ -16,6 +16,7 @@ set(CMAKE_LIBRARY_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin)
 option(BL_BUILD_TESTS  "Build unit tests"              ON)
 option(BL_BUILD_SPIKES "Build Phase 0 spike programs"  ON)
 option(BL_BUILD_BENCH  "Build the benchmark runner"    ON)
+option(BL_ASAN         "Build with AddressSanitizer (PLAN.md 11.4, preset asan)" OFF)
 
 # --- Dependencies (provided by vcpkg, see vcpkg.json) ------------------------------------------
 find_package(Qt6 REQUIRED COMPONENTS Core Gui Widgets OpenGL OpenGLWidgets Network Svg Concurrent)
@@ -52,6 +53,26 @@ if(MSVC)
     target_compile_definitions(bl_options INTERFACE NOMINMAX _USE_MATH_DEFINES UNICODE _UNICODE)
 else()
     target_compile_options(bl_options INTERFACE -Wall -Wextra -Wpedantic)
+endif()
+
+# AddressSanitizer: every target of this project is instrumented; the dependencies (DLLs) are not,
+# which is supported, and their allocations still go through the sanitizer's checked heap.
+if(BL_ASAN)
+    if(MSVC)
+        get_filename_component(_bl_cl_dir "${CMAKE_CXX_COMPILER}" DIRECTORY)
+        set(_bl_asan_runtime "${_bl_cl_dir}/clang_rt.asan_dynamic-x86_64.dll")
+        if(NOT EXISTS "${_bl_asan_runtime}")
+            message(FATAL_ERROR "BL_ASAN needs the \"C++ AddressSanitizer\" component of Visual Studio "
+                "(Visual Studio Installer > Modify > Individual components); ${_bl_asan_runtime} is missing.")
+        endif()
+        add_compile_options(/fsanitize=address)
+        add_link_options(/INCREMENTAL:NO) # incremental linking and the sanitizer do not mix
+        # The runtime next to the programs, so they also run outside a developer shell.
+        file(COPY "${_bl_asan_runtime}" DESTINATION "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}")
+    else()
+        add_compile_options(-fsanitize=address -fno-omit-frame-pointer)
+        add_link_options(-fsanitize=address)
+    endif()
 endif()
 
 # OCCT: imported targets carry their include dirs in recent versions; add the variable as a fallback.
