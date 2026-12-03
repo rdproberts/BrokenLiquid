@@ -15,6 +15,25 @@
     "threads": 12
   },
   "metrics": {
+    "app.assembly.drag-200": {
+      "better": "lower",
+      "max": 6.2941,
+      "min": 5.875,
+      "runs": 3,
+      "unit": "ms",
+      "value": 5.9716,
+      "what": "A frame while a component of that assembly is dragged"
+    },
+    "app.assembly.open-200": {
+      "better": "lower",
+      "budget": 10000.0,
+      "max": 276.4174,
+      "min": 266.6442,
+      "runs": 3,
+      "unit": "ms",
+      "value": 273.618,
+      "what": "Open an assembly of 200 components, until its first frame"
+    },
     "app.memory.empty-part": {
       "better": "lower",
       "budget": 400.0,
@@ -101,6 +120,39 @@
       "unit": "ms",
       "value": 0.6958500000000001,
       "what": "Median frame, 500k triangles shaded with edges, view turning"
+    },
+    "assembly.drag.200": {
+      "better": "lower",
+      "min": 2.5649,
+      "runs": 5,
+      "unit": "ms",
+      "value": 2.6670000000000003,
+      "what": "One step of dragging a pin of that assembly (a frame while the mouse moves)"
+    },
+    "assembly.drag.vice-handle": {
+      "better": "lower",
+      "min": 0.8762000000000001,
+      "runs": 5,
+      "unit": "ms",
+      "value": 0.8854000000000001,
+      "what": "One step of swinging the bench vice's handle, the screw turning with it"
+    },
+    "assembly.interference.vice": {
+      "better": "lower",
+      "min": 85.8285,
+      "runs": 5,
+      "unit": "ms",
+      "value": 86.3843,
+      "what": "Interference detection over the ten components of the bench vice"
+    },
+    "assembly.open.200": {
+      "better": "lower",
+      "budget": 10000.0,
+      "min": 105.9085,
+      "runs": 5,
+      "unit": "ms",
+      "value": 110.3116,
+      "what": "PLAN.md 11.2: open an assembly of 200 components (497 mates): its parts built, its mates solved"
     },
     "file.open.4096-circles": {
       "better": "lower",

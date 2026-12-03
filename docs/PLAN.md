@@ -993,7 +993,7 @@ limit inside a test fails on a slow machine for no real reason.
    (`bl_tests --gtest_filter=…`). Do not run the benchmarks.
 2. **Before every commit:** run `scripts/check.ps1`. It builds and runs the full test suite. It
    also runs the benchmarks when a changed file is in code that decides speed or memory: kernel,
-   doc, sketch, render, app startup, the benchmarks themselves, dependencies or build settings.
+   doc, sketch, assembly, render, app startup, the benchmarks themselves, dependencies or build settings.
    `-Bench` forces the benchmarks and `-NoBench` skips them.
 3. **A regression** is either fixed before the commit or accepted on purpose. To accept it, run
    `bench.ps1 -UpdateBaseline` in the same commit and give the reason in the commit message.
