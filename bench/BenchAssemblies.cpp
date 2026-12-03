@@ -1,0 +1,419 @@
+#include "bench/BenchAssemblies.h"
+
+#include "assembly/AssemblyRebuild.h"
+#include "doc/PartFile.h"
+#include "doc/Rebuild.h"
+#include "kernel/Naming.h"
+#include "sketch/Geometry.h"
+
+#include <BRepAdaptor_Surface.hxx>
+#include <BRepGProp.hxx>
+#include <GProp_GProps.hxx>
+#include <TopExp_Explorer.hxx>
+#include <TopoDS.hxx>
+#include <gp_Cylinder.hxx>
+#include <gp_Quaternion.hxx>
+
+#include <QDir>
+
+#include <cmath>
+#include <functional>
+#include <map>
+#include <numbers>
+
+namespace bl::bench {
+namespace {
+
+using assembly::MateRef;
+using assembly::MateType;
+using sketch::P2;
+
+constexpr int kFront = 0, kTop = 1, kRight = 2;
+constexpr double kPi = std::numbers::pi;
+
+// A part made feature by feature from sketches on the standard planes.
+//   Front: normal +Z, sketch (u, v) is (u, v, 0).
+//   Top:   normal +Y, sketch (u, v) is (u, 0, -v).
+//   Right: normal +X, sketch (u, v) is (0, v, -u).
+struct PartBuilder {
+    doc::PartModel m;
+
+    QUuid sketch(int plane, const std::function<void(sketch::Sketch&)>& draw) {
+        doc::SketchFeature s;
+        s.name = s.planeName = QStringLiteral("Sketch%1").arg(m.sketches.size() + 1);
+        s.plane = doc::standardPlane(plane);
+        draw(s.sketch);
+        doc::Feature entry;
+        entry.id = s.id;
+        entry.type = doc::FeatureType::Sketch;
+        m.features.push_back(entry);
+        m.sketches.push_back(std::move(s));
+        return entry.id;
+    }
+    void extrude(const QUuid& sketch, double depth, const std::function<void(doc::ExtrudeParams&)>& more = {}) {
+        doc::Feature f;
+        f.type = doc::FeatureType::Extrude;
+        f.name = QStringLiteral("Extrude%1").arg(m.features.size() + 1);
+        f.body = QUuid::createUuid();
+        f.extrude.sketch = sketch;
+        f.extrude.depth = depth;
+        if (more) {
+            more(f.extrude);
+        }
+        m.features.push_back(f);
+    }
+    void cut(const QUuid& sketch, double depth, doc::EndCondition end) {
+        extrude(sketch, depth, [end](doc::ExtrudeParams& e) {
+            e.cut = true;
+            e.end = end;
+        });
+    }
+};
+
+void midPlane(doc::ExtrudeParams& e) { e.end = doc::EndCondition::MidPlane; }
+void reversed(doc::ExtrudeParams& e) { e.reverse = true; }
+
+gp_Pnt centreOf(const TopoDS_Face& face) {
+    GProp_GProps props;
+    BRepGProp::SurfaceProperties(face, props);
+    return props.CentreOfMass();
+}
+
+using Where = std::function<bool(const gp_Pnt&)>;
+using Pick = std::function<bool(const TopoDS_Face&)>;
+
+// A flat face whose outward normal is `normal` and that lies at `offset` along it.
+Pick flat(const gp_Dir& normal, double offset, Where where = {}) {
+    return [normal, offset, where](const TopoDS_Face& f) {
+        const std::optional<gp_Pln> p = kernel::planeOfFace(f);
+        return p && p->Axis().Direction().IsEqual(normal, 1e-9) &&
+               std::abs(p->Location().XYZ().Dot(normal.XYZ()) - offset) < 1e-6 && (!where || where(centreOf(f)));
+    };
+}
+// A cylindrical face of this radius.
+Pick round(double radius, Where where = {}) {
+    return [radius, where](const TopoDS_Face& f) {
+        BRepAdaptor_Surface s(f);
+        return s.GetType() == GeomAbs_Cylinder && std::abs(s.Cylinder().Radius() - radius) < 1e-6 &&
+               (!where || where(centreOf(f)));
+    };
+}
+
+const gp_Dir kX(1, 0, 0), kY(0, 1, 0), kZ(0, 0, 1), kMinusX(-1, 0, 0), kMinusY(0, -1, 0), kMinusZ(0, 0, -1);
+
+assembly::Placement place(double x, double y, double z, const gp_Dir& axis = kZ, double degrees = 0.0) {
+    assembly::Placement p;
+    p.position = gp_XYZ(x, y, z);
+    p.rotation = gp_Quaternion(gp_Vec(axis), degrees * kPi / 180.0);
+    return p;
+}
+
+// Builds an assembly the way a user would: part files saved, components inserted near where they
+// go, mates picked on their faces, each mate oriented to move its components least.
+class AssemblyBuilder {
+public:
+    explicit AssemblyBuilder(QString folder) : m_folder(std::move(folder)) { QDir().mkpath(m_folder); }
+
+    QString part(const QString& name, PartBuilder& builder) {
+        doc::rebuild(builder.m);
+        for (const doc::Feature& f : builder.m.features) {
+            if (f.state != doc::FeatureState::Ok) {
+                problem(name.toStdString() + ": " + f.name.toStdString() + " did not build (" + f.message.toStdString() + ")");
+            }
+        }
+        const QString path = QDir(m_folder).filePath(name + QStringLiteral(".blpart"));
+        QString error;
+        if (!doc::savePart(builder.m, path, &error)) {
+            problem(error.toStdString());
+        }
+        return path;
+    }
+
+    QUuid component(const QString& file, const assembly::Placement& placement, bool fixed = false) {
+        assembly::Component c;
+        c.file = file;
+        c.name = assembly::componentName(m_out.model, file);
+        c.placement = placement;
+        c.fixed = fixed;
+        m_out.model.components.push_back(c);
+        m_loaded = false;
+        return c.id;
+    }
+
+    MateRef face(const QUuid& component, const Pick& pick, const char* what) {
+        load();
+        MateRef ref;
+        ref.kind = MateRef::Kind::Face;
+        ref.component = component;
+        const assembly::Component* c = m_out.model.component(component);
+        if (!c || !c->part) {
+            problem(std::string("no part for ") + what);
+            return ref;
+        }
+        for (const doc::Body& b : c->part->bodies) {
+            for (TopExp_Explorer it(b.named.shape, TopAbs_FACE); it.More(); it.Next()) {
+                const TopoDS_Face f = TopoDS::Face(it.Current());
+                if (pick(f)) {
+                    ref.face = kernel::referenceTo(b.named, f);
+                    return ref;
+                }
+            }
+        }
+        problem(c->name.toStdString() + ": no face for " + what);
+        return ref;
+    }
+
+    void mate(MateType type, const MateRef& first, const MateRef& second, double value = 0.0) {
+        load();
+        assembly::Mate m;
+        m.type = type;
+        m.name = assembly::mateName(m_out.model, type);
+        m.refs = {first, second};
+        m.value = value;
+        assembly::orient(m_out.model, m);
+        m_out.model.mates.push_back(m);
+    }
+
+    BenchAssembly finish() {
+        for (assembly::Component& c : m_out.model.components) {
+            c.part.reset(); // the caller rebuilds with its own cache
+        }
+        return std::move(m_out);
+    }
+
+private:
+    void load() {
+        if (!m_loaded) {
+            assembly::rebuild(m_out.model, m_cache, m_folder);
+            m_loaded = true;
+        }
+    }
+    void problem(std::string text) { m_out.problems.push_back(std::move(text)); }
+
+    QString m_folder;
+    BenchAssembly m_out;
+    assembly::PartCache m_cache;
+    bool m_loaded = false;
+};
+
+} // namespace
+
+BenchAssembly hingeAssembly(const QString& folder) {
+    AssemblyBuilder a(folder);
+
+    // A leaf: a 40 x 30 x 3 plate with a knuckle (a tube along X, 20 long) at one edge.
+    PartBuilder leaf;
+    leaf.extrude(leaf.sketch(kFront, [](sketch::Sketch& s) { sketch::addRectangle(s, P2{0, 3}, P2{40, 33}); }), 3.0);
+    leaf.extrude(leaf.sketch(kRight,
+                             [](sketch::Sketch& s) {
+                                 s.addCircle(-1.5, 0, 5.0); // axis at y 0, z 1.5
+                                 s.addCircle(-1.5, 0, 2.1);
+                             }),
+                 20.0);
+    const QString leafFile = a.part(QStringLiteral("hinge-leaf"), leaf);
+
+    PartBuilder pin;
+    pin.extrude(pin.sketch(kRight, [](sketch::Sketch& s) { s.addCircle(0, 0, 2.0); }), 40.0);
+    const QString pinFile = a.part(QStringLiteral("hinge-pin"), pin);
+
+    const QUuid first = a.component(leafFile, place(0, 0, 0), true);
+    // The other leaf turned round so its knuckle fills the gap (x 20..40), opened a little and off.
+    assembly::Placement second = place(40, -6, 4, kZ, 180.0);
+    second.rotation = gp_Quaternion(gp_Vec(kX), 0.2) * second.rotation;
+    const QUuid other = a.component(leafFile, second);
+    const QUuid rod = a.component(pinFile, place(-12, 7, 6, kY, 8.0));
+
+    a.mate(MateType::Concentric, a.face(other, round(2.1), "leaf hole"), a.face(first, round(2.1), "leaf hole"));
+    a.mate(MateType::Coincident, a.face(other, flat(kX, 20.0), "knuckle end"), a.face(first, flat(kX, 20.0), "knuckle end"));
+    a.mate(MateType::Concentric, a.face(rod, round(2.0), "pin"), a.face(first, round(2.1), "leaf hole"));
+    a.mate(MateType::Coincident, a.face(rod, flat(kMinusX, 0.0), "pin end"), a.face(first, flat(kMinusX, 0.0), "leaf end"));
+    return a.finish();
+}
+
+BenchAssembly shaftAssembly(const QString& folder) {
+    AssemblyBuilder a(folder);
+
+    // Frame: a 120 x 40 base with an upright at each end, each with a 20 mm bore at height 45.
+    PartBuilder frame;
+    frame.extrude(frame.sketch(kTop, [](sketch::Sketch& s) { sketch::addRectangle(s, P2{0, -20}, P2{120, 20}); }), 10.0);
+    frame.extrude(frame.sketch(kFront,
+                               [](sketch::Sketch& s) {
+                                   sketch::addRectangle(s, P2{0, 5}, P2{10, 60});
+                                   sketch::addRectangle(s, P2{110, 5}, P2{120, 60});
+                               }),
+                  40.0, midPlane);
+    frame.cut(frame.sketch(kRight, [](sketch::Sketch& s) { s.addCircle(0, 45, 10.0); }), 10.0,
+              doc::EndCondition::ThroughAll);
+    const QString frameFile = a.part(QStringLiteral("shaft-frame"), frame);
+
+    PartBuilder bearing; // 20 / 12 mm, 10 wide
+    bearing.extrude(bearing.sketch(kRight,
+                                   [](sketch::Sketch& s) {
+                                       s.addCircle(0, 0, 10.0);
+                                       s.addCircle(0, 0, 6.0);
+                                   }),
+                    10.0);
+    const QString bearingFile = a.part(QStringLiteral("bearing"), bearing);
+
+    PartBuilder shaft; // 12 mm, 160 long
+    shaft.extrude(shaft.sketch(kRight, [](sketch::Sketch& s) { s.addCircle(0, 0, 6.0); }), 160.0);
+    const QString shaftFile = a.part(QStringLiteral("shaft"), shaft);
+
+    PartBuilder pulley; // 50 mm, 12 wide, 12 mm bore
+    pulley.extrude(pulley.sketch(kRight,
+                                 [](sketch::Sketch& s) {
+                                     s.addCircle(0, 0, 25.0);
+                                     s.addCircle(0, 0, 6.0);
+                                 }),
+                   12.0);
+    const QString pulleyFile = a.part(QStringLiteral("pulley"), pulley);
+
+    const QUuid base = a.component(frameFile, place(0, 0, 0), true);
+    const QUuid b1 = a.component(bearingFile, place(-15, 52, 8, kY, 10.0));
+    const QUuid b2 = a.component(bearingFile, place(125, 40, -6, kZ, -8.0));
+    const QUuid rod = a.component(shaftFile, place(-28, 60, 12, kY, 5.0));
+    const QUuid p1 = a.component(pulleyFile, place(-45, 45, 20));
+    const QUuid p2 = a.component(pulleyFile, place(150, 30, -10, kZ, 12.0));
+
+    const Where left = [](const gp_Pnt& p) { return p.X() < 60.0; };
+    const Where right = [](const gp_Pnt& p) { return p.X() > 60.0; };
+    a.mate(MateType::Concentric, a.face(b1, round(10.0), "bearing"), a.face(base, round(10.0, left), "left bore"));
+    a.mate(MateType::Coincident, a.face(b1, flat(kMinusX, 0.0), "bearing side"), a.face(base, flat(kMinusX, 0.0), "frame side"));
+    a.mate(MateType::Concentric, a.face(b2, round(10.0), "bearing"), a.face(base, round(10.0, right), "right bore"));
+    a.mate(MateType::Coincident, a.face(b2, flat(kX, 10.0), "bearing side"), a.face(base, flat(kX, 120.0), "frame side"));
+    a.mate(MateType::Concentric, a.face(rod, round(6.0), "shaft"), a.face(b1, round(6.0), "bearing bore"));
+    a.mate(MateType::Distance, a.face(rod, flat(kMinusX, 0.0), "shaft end"), a.face(base, flat(kMinusX, 0.0), "frame side"),
+           20.0);
+    a.mate(MateType::Concentric, a.face(p1, round(6.0), "pulley bore"), a.face(rod, round(6.0), "shaft"));
+    a.mate(MateType::Coincident, a.face(p1, flat(kMinusX, 0.0), "pulley side"), a.face(rod, flat(kMinusX, 0.0), "shaft end"));
+    a.mate(MateType::Concentric, a.face(p2, round(6.0), "pulley bore"), a.face(rod, round(6.0), "shaft"));
+    a.mate(MateType::Coincident, a.face(p2, flat(kX, 12.0), "pulley side"), a.face(rod, flat(kX, 160.0), "shaft end"));
+    return a.finish();
+}
+
+BenchAssembly viceAssembly(const QString& folder) {
+    AssemblyBuilder a(folder);
+
+    // Base: 160 x 60 x 15 with the fixed jaw (x 0..25, up to 55) and the screw's bore at height 35.
+    PartBuilder base;
+    base.extrude(base.sketch(kTop, [](sketch::Sketch& s) { sketch::addRectangle(s, P2{0, -30}, P2{160, 30}); }), 15.0);
+    base.extrude(base.sketch(kFront, [](sketch::Sketch& s) { sketch::addRectangle(s, P2{0, 10}, P2{25, 55}); }), 60.0,
+                 midPlane);
+    base.cut(base.sketch(kRight, [](sketch::Sketch& s) { s.addCircle(0, 35, 6.0); }), 10.0, doc::EndCondition::ThroughAll);
+    const QString baseFile = a.part(QStringLiteral("vice-base"), base);
+
+    // Sliding jaw: 30 x 40 x 60 with a threaded bore for the screw.
+    PartBuilder jaw;
+    jaw.extrude(jaw.sketch(kFront, [](sketch::Sketch& s) { sketch::addRectangle(s, P2{0, 0}, P2{30, 40}); }), 60.0, midPlane);
+    jaw.cut(jaw.sketch(kRight, [](sketch::Sketch& s) { s.addCircle(0, 20, 6.0); }), 10.0, doc::EndCondition::ThroughAll);
+    const QString jawFile = a.part(QStringLiteral("vice-jaw"), jaw);
+
+    // Screw: 12 mm, 120 long, with a 20 mm head and a cross hole for the handle.
+    PartBuilder screw;
+    screw.extrude(screw.sketch(kRight, [](sketch::Sketch& s) { s.addCircle(0, 0, 6.0); }), 120.0);
+    screw.extrude(screw.sketch(kRight, [](sketch::Sketch& s) { s.addCircle(0, 0, 10.0); }), 10.0, reversed);
+    screw.cut(screw.sketch(kFront, [](sketch::Sketch& s) { s.addCircle(-5, 0, 3.0); }), 40.0, doc::EndCondition::MidPlane);
+    const QString screwFile = a.part(QStringLiteral("vice-screw"), screw);
+
+    PartBuilder handle; // 6 mm, 100 long, along Z
+    handle.extrude(handle.sketch(kFront, [](sketch::Sketch& s) { s.addCircle(0, 0, 3.0); }), 100.0, midPlane);
+    const QString handleFile = a.part(QStringLiteral("vice-handle"), handle);
+
+    PartBuilder knob; // 10 mm, 8 long
+    knob.extrude(knob.sketch(kFront, [](sketch::Sketch& s) { s.addCircle(0, 0, 5.0); }), 8.0);
+    const QString knobFile = a.part(QStringLiteral("vice-knob"), knob);
+
+    // Jaw plate: 4 x 30 x 60 with two 6 mm holes.
+    PartBuilder plate;
+    plate.extrude(plate.sketch(kRight,
+                               [](sketch::Sketch& s) {
+                                   sketch::addRectangle(s, P2{-30, 0}, P2{30, 30});
+                                   s.addCircle(-18, 15, 3.0);
+                                   s.addCircle(18, 15, 3.0);
+                               }),
+                  4.0);
+    const QString plateFile = a.part(QStringLiteral("vice-jaw-plate"), plate);
+
+    PartBuilder cap; // cap screw: 6 mm shank 4 long under a 10 mm head
+    cap.extrude(cap.sketch(kRight, [](sketch::Sketch& s) { s.addCircle(0, 0, 3.0); }), 4.0);
+    cap.extrude(cap.sketch(kRight, [](sketch::Sketch& s) { s.addCircle(0, 0, 5.0); }), 3.0, reversed);
+    const QString capFile = a.part(QStringLiteral("vice-cap-screw"), cap);
+
+    const QUuid baseC = a.component(baseFile, place(0, 0, 0), true);
+    const QUuid jawC = a.component(jawFile, place(62, 20, 5, kY, 6.0));
+    const QUuid screwC = a.component(screwFile, place(-8, 38, 4, kZ, 5.0));
+    const QUuid handleC = a.component(handleFile, place(-12, 40, 6, kX, 6.0));
+    const QUuid knob1 = a.component(knobFile, place(-6, 36, 60));
+    const QUuid knob2 = a.component(knobFile, place(-6, 33, -62, kX, 180.0));
+    const QUuid plate1 = a.component(plateFile, place(32, 22, 4, kZ, 4.0));
+    const QUuid plate2 = a.component(plateFile, place(52, 28, -4, kY, 176.0));
+    const QUuid cap1 = a.component(capFile, place(36, 42, 22, kY, 180.0));
+    const QUuid cap2 = a.component(capFile, place(36, 38, -20, kY, 180.0));
+
+    a.mate(MateType::Coincident, a.face(jawC, flat(kMinusY, 0.0), "jaw bottom"), a.face(baseC, flat(kY, 15.0), "base top"));
+    a.mate(MateType::Coincident, a.face(jawC, flat(kZ, 30.0), "jaw side"), a.face(baseC, flat(kZ, 30.0), "base side"));
+    a.mate(MateType::Concentric, a.face(screwC, round(6.0), "screw"), a.face(baseC, round(6.0), "screw bore"));
+    a.mate(MateType::Coincident, a.face(screwC, flat(kX, 0.0), "screw head"), a.face(baseC, flat(kMinusX, 0.0), "base end"));
+    a.mate(MateType::Concentric, a.face(handleC, round(3.0), "handle"), a.face(screwC, round(3.0), "cross hole"));
+    a.mate(MateType::Concentric, a.face(knob1, round(5.0), "knob"), a.face(handleC, round(3.0), "handle"));
+    a.mate(MateType::Coincident, a.face(knob1, flat(kMinusZ, 0.0), "knob base"), a.face(handleC, flat(kZ, 50.0), "handle end"));
+    a.mate(MateType::Concentric, a.face(knob2, round(5.0), "knob"), a.face(handleC, round(3.0), "handle"));
+    a.mate(MateType::Coincident, a.face(knob2, flat(kMinusZ, 0.0), "knob base"),
+           a.face(handleC, flat(kMinusZ, 50.0), "handle end"));
+    a.mate(MateType::Coincident, a.face(plate1, flat(kMinusX, 0.0), "plate back"), a.face(baseC, flat(kX, 25.0), "fixed jaw"));
+    a.mate(MateType::Coincident, a.face(plate1, flat(kY, 30.0), "plate top"), a.face(baseC, flat(kY, 55.0), "fixed jaw top"));
+    a.mate(MateType::Coincident, a.face(plate1, flat(kZ, 30.0), "plate side"), a.face(baseC, flat(kZ, 30.0), "base side"));
+    a.mate(MateType::Coincident, a.face(plate2, flat(kMinusX, 0.0), "plate back"), a.face(jawC, flat(kMinusX, 0.0), "jaw face"));
+    a.mate(MateType::Coincident, a.face(plate2, flat(kY, 30.0), "plate top"), a.face(jawC, flat(kY, 40.0), "jaw top"));
+    a.mate(MateType::Coincident, a.face(plate2, flat(kMinusZ, 30.0), "plate side"), a.face(jawC, flat(kZ, 30.0), "jaw side"));
+    const Where plusZ = [](const gp_Pnt& p) { return p.Z() > 0.0; };
+    const Where minusZ = [](const gp_Pnt& p) { return p.Z() < 0.0; };
+    a.mate(MateType::Concentric, a.face(cap1, round(3.0), "cap screw"), a.face(plate1, round(3.0, plusZ), "plate hole"));
+    a.mate(MateType::Coincident, a.face(cap1, flat(kX, 0.0), "cap head"), a.face(plate1, flat(kX, 4.0), "plate front"));
+    a.mate(MateType::Concentric, a.face(cap2, round(3.0), "cap screw"), a.face(plate1, round(3.0, minusZ), "plate hole"));
+    a.mate(MateType::Coincident, a.face(cap2, flat(kX, 0.0), "cap head"), a.face(plate1, flat(kX, 4.0), "plate front"));
+    return a.finish();
+}
+
+BenchAssembly largeAssembly(const QString& folder, int count) {
+    AssemblyBuilder a(folder);
+
+    PartBuilder plate; // 20 x 20 x 5 with an 8 mm hole in the middle
+    plate.extrude(plate.sketch(kTop,
+                               [](sketch::Sketch& s) {
+                                   sketch::addRectangle(s, P2{0, -20}, P2{20, 0});
+                                   s.addCircle(10, -10, 4.0);
+                               }),
+                  5.0);
+    const QString plateFile = a.part(QStringLiteral("grid-plate"), plate);
+
+    PartBuilder pin; // 8 mm, 15 long, along Y
+    pin.extrude(pin.sketch(kTop, [](sketch::Sketch& s) { s.addCircle(0, 0, 4.0); }), 15.0);
+    const QString pinFile = a.part(QStringLiteral("grid-pin"), pin);
+
+    // Plates in a row along X (each placed by mates on the assembly's planes), a pin in each.
+    MateRef front{.kind = MateRef::Kind::Plane, .plane = kFront};
+    MateRef top{.kind = MateRef::Kind::Plane, .plane = kTop};
+    MateRef right{.kind = MateRef::Kind::Plane, .plane = kRight};
+    const int pairs = std::max(1, count / 2);
+    std::vector<std::pair<QUuid, QUuid>> made;
+    for (int i = 0; i < pairs; ++i) {
+        const double x = 25.0 * i;
+        const QUuid p = a.component(plateFile, i == 0 ? place(0, 0, 0) : place(x + 1.0, 0.5, -0.5, kY, 2.0), i == 0);
+        const QUuid q = a.component(pinFile, place(x + 12.0, 3.0, 9.0, kX, 3.0));
+        made.emplace_back(p, q);
+    }
+    for (int i = 0; i < pairs; ++i) {
+        const auto [p, q] = made[static_cast<size_t>(i)];
+        if (i > 0) {
+            a.mate(MateType::Coincident, a.face(p, flat(kMinusY, 0.0), "plate bottom"), top);
+            a.mate(MateType::Coincident, a.face(p, flat(kMinusZ, 0.0), "plate front"), front);
+            a.mate(MateType::Distance, a.face(p, flat(kMinusX, 0.0), "plate side"), right, 25.0 * i);
+        }
+        a.mate(MateType::Concentric, a.face(q, round(4.0), "pin"), a.face(p, round(4.0), "plate hole"));
+        a.mate(MateType::Coincident, a.face(q, flat(kMinusY, 0.0), "pin end"), a.face(p, flat(kMinusY, 0.0), "plate bottom"));
+    }
+    return a.finish();
+}
+
+} // namespace bl::bench

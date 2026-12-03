@@ -402,7 +402,7 @@ public:
 
     // Residuals and Jacobian (by each member's move: 3 translations, then 3 turns about its pivot).
     Equations equations(const std::vector<Pose>& poses, const std::vector<std::pair<int, const Term*>>& terms,
-                        const std::optional<Target>& drag, double dragWeight) const {
+                        const std::optional<Target>& drag) const {
         int rows = 0;
         for (const auto& [mate, term] : terms) {
             rows += term->rows();
@@ -447,13 +447,16 @@ public:
         if (drag) {
             const Pose& p = poses[static_cast<size_t>(drag->part)];
             const Vec3 at = p.point(drag->local);
-            eq.r.segment(row, 3) = dragWeight * (at - drag->world);
+            const Mat3 across = Mat3::Identity() - drag->along * drag->along.transpose();
+            eq.r.segment(row, 3) = across * (at - drag->world);
             const int col = m_column[static_cast<size_t>(drag->part)];
             const Vec3 c = p.point(m_parts[static_cast<size_t>(drag->part)].pivot);
-            const Mat3 turn = -dragWeight * crossMatrix(at - c);
+            const Mat3 turn = -across * crossMatrix(at - c);
             for (int i = 0; i < 3; ++i) {
-                eq.j.emplace_back(row + i, col + i, dragWeight);
                 for (int k = 0; k < 3; ++k) {
+                    if (across(i, k) != 0.0) {
+                        eq.j.emplace_back(row + i, col + k, across(i, k));
+                    }
                     if (turn(i, k) != 0.0) {
                         eq.j.emplace_back(row + i, col + 3 + k, turn(i, k));
                     }
@@ -482,22 +485,27 @@ public:
         return out;
     }
 
-    // Levenberg-Marquardt from `poses`. Returns whether every equation holds.
-    bool solve(std::vector<Pose>& poses, const std::vector<std::pair<int, const Term*>>& terms,
-               const std::optional<Target>& drag, double dragWeight, int* iterations) const {
-        constexpr double kTolerance = 1e-10;
-        const int n = columns();
-        Equations eq = equations(poses, terms, drag, dragWeight);
-        double cost = eq.r.squaredNorm();
-        // Damping in balanced units: a move of 1 mm weighs as much as a turn that carries the
-        // part's far side 1 mm. (Scaling by the Jacobian's own diagonal instead lets a column that is
-        // momentarily flat take huge steps.)
-        Eigen::VectorXd scale(n);
+    // Damping in balanced units: a move of 1 mm weighs as much as a turn that carries the part's far
+    // side 1 mm. (Scaling by the Jacobian's own diagonal instead lets a column that is momentarily
+    // flat take huge steps.)
+    Eigen::VectorXd damping() const {
+        Eigen::VectorXd scale(columns());
         for (size_t k = 0; k < m_members.size(); ++k) {
             const double size = std::max(m_parts[static_cast<size_t>(m_members[k])].size, 1e-3);
             scale.segment<3>(static_cast<Eigen::Index>(6 * k)).setConstant(1.0);
             scale.segment<3>(static_cast<Eigen::Index>(6 * k + 3)).setConstant(size * size);
         }
+        return scale;
+    }
+
+    // Levenberg-Marquardt from `poses`. Returns whether every equation holds.
+    bool solve(std::vector<Pose>& poses, const std::vector<std::pair<int, const Term*>>& terms,
+               int* iterations) const {
+        constexpr double kTolerance = 1e-10;
+        const int n = columns();
+        Equations eq = equations(poses, terms, std::nullopt);
+        double cost = eq.r.squaredNorm();
+        const Eigen::VectorXd scale = damping();
         double lambda = -1.0; // set from the first Jacobian
         int it = 0;
         for (; it < 200; ++it) {
@@ -529,7 +537,7 @@ public:
                 }
                 step = ldlt.solve(-g);
                 const std::vector<Pose> trial = moved(poses, step);
-                Equations next = equations(trial, terms, drag, dragWeight);
+                Equations next = equations(trial, terms, std::nullopt);
                 const double nextCost = next.r.squaredNorm();
                 if (nextCost < cost) {
                     poses = trial;
@@ -560,12 +568,101 @@ public:
         return worst < 1e-7;
     }
 
+    // Brings the dragged point as close to its target as the mates allow. `poses` must satisfy the
+    // mates, and still does afterwards: each step goes along the motions the mates leave free, then
+    // back onto the mates. (Pulling with a weak equation next to the mates instead bends them a
+    // little, which ends beside the closest point, and creeps along curved paths.)
+    void follow(std::vector<Pose>& poses, const std::vector<std::pair<int, const Term*>>& terms, const Target& drag,
+                int* iterations) const {
+        constexpr double kPull = 1e-6;   // the pull's weight against the mates' equations
+        constexpr double kMaxTurn = 0.5; // radians a step may turn a part
+        const int n = columns();
+        const Eigen::VectorXd scale = damping();
+        const auto away = [&drag](const std::vector<Pose>& at) {
+            const Vec3 apart = at[static_cast<size_t>(drag.part)].point(drag.local) - drag.world;
+            return (apart - drag.along * drag.along.dot(apart)).squaredNorm();
+        };
+        double cost = away(poses);
+        double lambda = 1e-3;
+        for (int it = 0; it < 60 && cost > 1e-20; ++it) {
+            const Equations eq = equations(poses, terms, drag);
+            const Eigen::Index mateRows = eq.r.size() - 3; // the pull's rows come last
+            std::vector<Eigen::Triplet<double>> mateEntries;
+            std::vector<Eigen::Triplet<double>> pullEntries;
+            for (const Eigen::Triplet<double>& t : eq.j) {
+                if (t.row() < mateRows) {
+                    mateEntries.push_back(t);
+                } else {
+                    pullEntries.emplace_back(static_cast<int>(t.row() - mateRows), t.col(), t.value());
+                }
+            }
+            Eigen::SparseMatrix<double> M(mateRows, n);
+            M.setFromTriplets(mateEntries.begin(), mateEntries.end());
+            Eigen::SparseMatrix<double> P(3, n);
+            P.setFromTriplets(pullEntries.begin(), pullEntries.end());
+            const Eigen::SparseMatrix<double> Mt = M.transpose();
+            const Eigen::SparseMatrix<double> Pt = P.transpose();
+            const Eigen::SparseMatrix<double> A = Mt * M + Eigen::SparseMatrix<double>(kPull * (Pt * P));
+            const Eigen::VectorXd g = kPull * (Pt * eq.r.tail(3));
+            bool improved = false;
+            double moves = 0.0;
+            for (int attempt = 0; attempt < 12; ++attempt, lambda *= 8.0) {
+                Eigen::SparseMatrix<double> damped = A;
+                for (Eigen::Index k = 0; k < n; ++k) {
+                    damped.coeffRef(k, k) += kPull * lambda * scale(k);
+                }
+                const Eigen::SimplicialLDLT<Eigen::SparseMatrix<double>> ldlt(damped);
+                if (ldlt.info() != Eigen::Success) {
+                    continue;
+                }
+                // The step with M * step = 0 exactly: multipliers for the mates, a few rounds.
+                Eigen::VectorXd multipliers = Eigen::VectorXd::Zero(mateRows);
+                Eigen::VectorXd step;
+                for (int round = 0; round < 4; ++round) {
+                    step = ldlt.solve(-g - Mt * multipliers);
+                    multipliers += M * step;
+                }
+                double turn = 0.0;
+                for (size_t k = 0; k < m_members.size(); ++k) {
+                    turn = std::max(turn, step.segment<3>(static_cast<Eigen::Index>(6 * k + 3)).norm());
+                }
+                if (turn > kMaxTurn) {
+                    step *= kMaxTurn / turn;
+                }
+                std::vector<Pose> trial = moved(poses, step);
+                if (!solve(trial, terms, iterations)) {
+                    continue;
+                }
+                const double next = away(trial);
+                if (next < cost) {
+                    // Along a curve whose far side the target lies beyond, undamped steps overshoot
+                    // from side to side: the damping settles where the gain matches the straight
+                    // prediction (Nielsen's rule).
+                    const double predicted = cost - (eq.r.tail(3) + P * step).squaredNorm();
+                    const double gain = predicted > 0.0 ? std::min((cost - next) / predicted, 1.5) : 0.0;
+                    lambda = std::max(lambda * std::max(1.0 / 8.0, 1.0 - std::pow(2.0 * gain - 1.0, 3)), 1e-9);
+                    moves = std::sqrt(step.cwiseAbs2().dot(scale));
+                    poses = std::move(trial);
+                    cost = next;
+                    improved = true;
+                    break;
+                }
+            }
+            if (iterations) {
+                ++*iterations;
+            }
+            if (!improved || moves < 1e-9) {
+                break;
+            }
+        }
+    }
+
     // After a solve: which mates add no equation the earlier ones lack (in mate order, so the newest
     // gets the blame), and each member's remaining freedom.
     void analyse(const std::vector<Pose>& poses, const std::vector<std::pair<int, const Term*>>& terms,
                  std::vector<bool>& addsNothing, std::vector<int>& freedom) const {
         const int n = columns();
-        const Equations eq = equations(poses, terms, std::nullopt, 0.0);
+        const Equations eq = equations(poses, terms, std::nullopt);
         Eigen::SparseMatrix<double, Eigen::RowMajor> J(eq.r.size(), n);
         J.setFromTriplets(eq.j.begin(), eq.j.end());
         std::vector<Eigen::VectorXd> basis; // orthonormal rows found so far
@@ -753,11 +850,13 @@ Result solve(const std::vector<Part>& parts, const std::vector<Mate>& mates, con
         auto attempt = [&](const std::vector<int>& use, std::vector<Pose>& poses) {
             poses = start;
             const auto list = termList(use);
-            if (pull) {
-                // First come as close to the target as the mates allow, then make the mates exact.
-                solverCluster.solve(poses, list, pull, 1e-3, &result.iterations);
+            if (!solverCluster.solve(poses, list, &result.iterations)) {
+                return false;
             }
-            return solverCluster.solve(poses, list, std::nullopt, 0.0, &result.iterations);
+            if (pull) {
+                solverCluster.follow(poses, list, *pull, &result.iterations);
+            }
+            return true;
         };
 
         std::vector<Pose> poses;

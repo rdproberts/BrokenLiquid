@@ -1,0 +1,69 @@
+#pragma once
+
+#include "core/Units.h"
+
+#include <QObject>
+#include <QString>
+#include <QUuid>
+
+namespace bl::doc {
+
+enum class DocumentType { Part, Assembly, Drawing };
+
+// What every open document has, whatever its type (parts: Document; assemblies:
+// assembly::AssemblyDocument): a title and file, named undoable changes, a saved state. The window
+// works through this for tabs, saving, undo and autosave; type-specific commands cast down.
+class DocumentBase : public QObject {
+    Q_OBJECT
+public:
+    DocumentBase(DocumentType type, QString title, QObject* parent = nullptr);
+
+    DocumentType type() const { return m_type; }
+    // Identifies the open document for this session (autosave file names); not saved.
+    const QUuid& id() const { return m_id; }
+    // Goes up with every change to the model (edits, undo, redo, rebuild).
+    quint64 revision() const { return m_revision; }
+    QString title() const { return m_title; }
+    void setTitle(const QString& title);
+    // File the document was opened from or last saved to.
+    QString filePath() const { return m_filePath; }
+    void setFilePath(const QString& path) { m_filePath = path; }
+
+    virtual Units units() const = 0;
+
+    virtual bool canUndo() const = 0;
+    virtual bool canRedo() const = 0;
+    virtual QString undoLabel() const = 0;
+    virtual QString redoLabel() const = 0;
+    virtual void undo() = 0;
+    virtual void redo() = 0;
+
+    virtual bool isModified() const = 0;
+    // Builds everything again from what the document is made of (Edit > Rebuild); no undo step.
+    virtual void regenerate() = 0;
+    virtual void markSaved() = 0;
+    // The model did not come from its file as is (recovered from an autosave): it counts as modified.
+    virtual void markRecovered() = 0;
+    // A fresh, unchanged document: opening a file may reuse it.
+    virtual bool isPristine() const = 0;
+
+signals:
+    void modelChanged();
+    void historyChanged();
+    void titleChanged(const QString& title);
+
+protected:
+    void modelReplaced() {
+        ++m_revision;
+        emit modelChanged();
+    }
+
+private:
+    QUuid m_id = QUuid::createUuid();
+    DocumentType m_type;
+    QString m_title;
+    QString m_filePath;
+    quint64 m_revision = 0;
+};
+
+} // namespace bl::doc

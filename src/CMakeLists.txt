@@ -51,6 +51,7 @@ set_target_properties(bl_kernel PROPERTIES AUTOMOC OFF)
 add_library(bl_doc STATIC
     doc/Archive.cpp          doc/Archive.h
     doc/Document.cpp         doc/Document.h
+    doc/DocumentBase.cpp     doc/DocumentBase.h
     doc/JsonRefs.cpp         doc/JsonRefs.h
     doc/Rebuild.cpp          doc/Rebuild.h
     doc/PartFile.cpp         doc/PartFile.h
@@ -64,6 +65,7 @@ target_link_libraries(bl_doc PUBLIC bl::kernel bl::sketch Qt6::Core Qt6::Gui PRI
 
 # --- assembly: assembly documents, mates and the mate solver ----------------------------------------
 add_library(bl_assembly STATIC
+    assembly/AssemblyDocument.cpp assembly/AssemblyDocument.h
     assembly/AssemblyFile.cpp     assembly/AssemblyFile.h
     assembly/AssemblyModel.cpp    assembly/AssemblyModel.h
     assembly/AssemblyRebuild.cpp  assembly/AssemblyRebuild.h
@@ -71,7 +73,6 @@ add_library(bl_assembly STATIC
     assembly/MateSolver.cpp       assembly/MateSolver.h)
 add_library(bl::assembly ALIAS bl_assembly)
 target_link_libraries(bl_assembly PUBLIC bl::doc Eigen3::Eigen)
-set_target_properties(bl_assembly PROPERTIES AUTOMOC OFF)
 
 # --- render: OCCT viewer inside Qt ------------------------------------------------------------------
 add_library(bl_render STATIC
@@ -86,6 +87,8 @@ target_link_libraries(bl_render
 
 # --- ui: main window and panels ---------------------------------------------------------------------
 add_library(bl_ui STATIC
+    ui/AssemblyTreePanel.cpp      ui/AssemblyTreePanel.h
+    ui/MainWindowAssembly.cpp
     ui/CommandRegistry.cpp   ui/CommandRegistry.h
     ui/Icons.cpp             ui/Icons.h
     ui/Theme.cpp             ui/Theme.h
@@ -110,7 +113,10 @@ add_library(bl_ui STATIC
     ui/BodyCommand.cpp       ui/BodyCommand.h
     ui/CsysCommand.cpp       ui/CsysCommand.h
     ui/RebuildIssuesDialog.cpp ui/RebuildIssuesDialog.h
+    ui/ComponentDragger.cpp  ui/ComponentDragger.h
+    ui/MateCommand.cpp       ui/MateCommand.h
     ui/MirrorCommand.cpp     ui/MirrorCommand.h
+    ui/MoveComponentCommand.cpp ui/MoveComponentCommand.h
     ui/PatternCommand.cpp    ui/PatternCommand.h
     ui/HoleCommand.cpp       ui/HoleCommand.h
     ui/SweepLoftCommand.cpp  ui/SweepLoftCommand.h
@@ -121,7 +127,7 @@ add_library(bl_ui STATIC
     ui/MainWindow.cpp        ui/MainWindow.h
     ui/MainWindowBench.cpp)
 add_library(bl::ui ALIAS bl_ui)
-target_link_libraries(bl_ui PUBLIC bl::render Qt6::Widgets Qt6::Svg Qt6::Concurrent PRIVATE bl::bench_models)
+target_link_libraries(bl_ui PUBLIC bl::render bl::assembly Qt6::Widgets Qt6::Svg Qt6::Concurrent PRIVATE bl::bench_models)
 
 # --- app: executable --------------------------------------------------------------------------------
 file(GLOB BL_ICON_FILES CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/resources/icons/*.svg)

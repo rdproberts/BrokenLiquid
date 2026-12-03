@@ -6,9 +6,12 @@
 #include "assembly/AssemblyModel.h"
 #include "assembly/MateSolver.h"
 
+#include <TopoDS_Shape.hxx>
+
 #include <QString>
 
 #include <optional>
+#include <vector>
 
 namespace bl::assembly {
 
@@ -20,6 +23,18 @@ struct MateGeometry {
 
 // `part` is the component's built part; null for the assembly's own planes and origin.
 MateGeometry mateGeometry(const MateRef& ref, const doc::PartModel* part);
+
+// A reference to a face or edge of the component's part (`sub` in part coordinates, as the part's
+// bodies have it); nullopt for anything else.
+std::optional<MateRef> referenceTo(const Component& component, const TopoDS_Shape& sub);
+// The face or edge `ref` stands for, in part coordinates; null for planes, origins and lost references.
+TopoDS_Shape referencedShape(const MateRef& ref, const doc::PartModel* part);
+
+// The mate types that join these two kinds of geometry, the one most likely meant first.
+std::vector<MateType> matesFor(solver::Primitive::Kind first, solver::Primitive::Kind second);
+// The distance (mm) or angle (degrees) between the two sides of a Distance or Angle mate where the
+// components sit now; nullopt when there is none to measure.
+std::optional<double> measured(const AssemblyModel& model, const Mate& mate);
 
 // Where turns of a part happen and how far it reaches: the middle of its bounding box and half the
 // box's diagonal (for the solver's balance of moves against turns).

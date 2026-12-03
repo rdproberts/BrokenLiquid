@@ -358,10 +358,9 @@ void OcctViewer::OnSelectionChanged(const Handle(AIS_InteractiveContext)& ctx, c
 
 // --- Input ---------------------------------------------------------------------------------------
 
-// While an input handler is set, the left and right buttons belong to it; OCCT only sees the middle
-// button (navigation).
-static Qt::MouseButtons navigationButtons(Qt::MouseButtons buttons, bool handled) {
-    return handled ? (buttons & Qt::MiddleButton) : buttons;
+// While an input handler owns the left and right buttons, OCCT only sees the middle one (navigation).
+static Qt::MouseButtons navigationButtons(Qt::MouseButtons buttons, const ViewerInput* input) {
+    return input && input->ownsButtons() ? (buttons & Qt::MiddleButton) : buttons;
 }
 
 void OcctViewer::mousePressEvent(QMouseEvent* event) {
@@ -644,7 +643,18 @@ std::optional<OcctViewer::Pick> OcctViewer::detectAt(const QPointF& pos) {
     Pick pick;
     pick.object = Handle(AIS_InteractiveObject)::DownCast(owner->Selectable());
     pick.shape = owner->Shape();
+    pick.local = owner->Shape();
+    if (m_context->MainSelector()->NbPicked() > 0) {
+        pick.point = m_context->MainSelector()->PickedPoint(1);
+    }
     return pick;
+}
+
+void OcctViewer::click(const QPointF& pos, Qt::KeyboardModifiers modifiers) {
+    const NCollection_Vec2<int> px = toPixels(pos);
+    UpdateMouseButtons(px, Aspect_VKeyMouse_LeftButton, toVFlags(modifiers), false);
+    UpdateMouseButtons(px, Aspect_VKeyMouse_NONE, toVFlags(modifiers), false);
+    updateView();
 }
 
 void OcctViewer::setModelPickable(bool pickable) {
@@ -716,6 +726,9 @@ std::vector<OcctViewer::Pick> OcctViewer::selection() const {
         p.object = m_context->SelectedInteractive();
         if (m_context->HasSelectedShape()) {
             p.shape = m_context->SelectedShape();
+            if (Handle(StdSelect_BRepOwner) owner = Handle(StdSelect_BRepOwner)::DownCast(m_context->SelectedOwner())) {
+                p.local = owner->Shape();
+            }
         }
         picks.push_back(p);
     }

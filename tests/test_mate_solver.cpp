@@ -237,5 +237,18 @@ TEST(MateSolver, DraggingMovesOnlyWithinTheFreedomLeft) {
     ASSERT_TRUE(r.solved);
     EXPECT_NEAR((r.poses[0].point({0, 0, 0}) - Vec3(20, 10, 10)).norm(), 0.0, 1e-6);
     const Vec3 arm = r.poses[0].point({10, 0, 0}) - Vec3(20, 10, 10);
-    EXPECT_NEAR(arm.normalized().y(), 1.0, 1e-3); // turned to face the target
+    EXPECT_NEAR(arm.normalized().y(), 1.0, 1e-9); // turned to face the target
+    EXPECT_LT(r.iterations, 100);
+
+    // Seen along a slanted line, a sliding part goes to where it crosses that line, however far off
+    // the target is along it: the point grabbed stays under the pointer.
+    std::vector<Part> slider{floatingAt({0, 0, 0})};
+    std::vector<Mate> rails{
+        mate(MateType::Coincident, 0, plane({0, 0, 0}, {0, 0, 1}), -1, plane({0, 0, 0}, {0, 0, 1})),
+        mate(MateType::Coincident, 0, plane({0, 0, 0}, {0, 1, 0}), -1, plane({0, 0, 0}, {0, 1, 0})),
+    };
+    const Vec3 sight = Vec3(1, 1, 1).normalized();
+    const Result slid = solve(slider, rails, Target{0, Vec3(0, 0, 0), Vec3(25, 0, 0) - 40.0 * sight, sight});
+    ASSERT_TRUE(slid.solved);
+    EXPECT_NEAR((slid.poses[0].point({0, 0, 0}) - Vec3(25, 0, 0)).norm(), 0.0, 1e-6);
 }

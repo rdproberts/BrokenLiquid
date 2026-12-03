@@ -12,9 +12,14 @@
 #include <gp_Lin.hxx>
 #include <gp_Sphere.hxx>
 
+#include <TopExp_Explorer.hxx>
+#include <TopoDS.hxx>
+
 #include <QObject>
 
+#include <algorithm>
 #include <cmath>
+#include <numbers>
 
 namespace bl::assembly {
 namespace {
@@ -114,6 +119,10 @@ void edgeGeometry(const TopoDS_Edge& edge, MateGeometry& out) {
     out.why = QObject::tr("Only straight and circular edges can be mated.");
 }
 
+// A name shared by several faces (one cut through two walls) or lost altogether still points at the
+// right one when that face looks exactly as it did when it was picked: nothing to warn about.
+constexpr double kSame = 1e-6;
+
 QString lost(kernel::RefStatus status, const QString& what) {
     switch (status) {
     case kernel::RefStatus::Ambiguous:
@@ -162,9 +171,13 @@ MateGeometry mateGeometry(const MateRef& ref, const doc::PartModel* part) {
             out.why = QObject::tr("The face it is mated to is gone from the part.");
             return out;
         }
+        if (r.status != kernel::RefStatus::Exact &&
+            kernel::mismatch(ref.face.signature, kernel::signatureOf(r.face), 1.0) < kSame) {
+            out.status = kernel::RefStatus::Exact;
+        }
         faceGeometry(r.face, out);
         if (out.primitive && out.why.isEmpty()) {
-            out.why = lost(r.status, QObject::tr("face"));
+            out.why = lost(out.status, QObject::tr("face"));
         }
         return out;
     }
@@ -175,11 +188,117 @@ MateGeometry mateGeometry(const MateRef& ref, const doc::PartModel* part) {
         out.why = QObject::tr("The edge it is mated to is gone from the part.");
         return out;
     }
+    if (r.status != kernel::RefStatus::Exact &&
+        kernel::mismatch(ref.edge.signature, kernel::edgeSignatureOf(r.edge), 1.0) < kSame) {
+        out.status = kernel::RefStatus::Exact;
+    }
     edgeGeometry(r.edge, out);
     if (out.primitive && out.why.isEmpty()) {
-        out.why = lost(r.status, QObject::tr("edge"));
+        out.why = lost(out.status, QObject::tr("edge"));
     }
     return out;
+}
+
+std::optional<MateRef> referenceTo(const Component& component, const TopoDS_Shape& sub) {
+    if (!component.part || sub.IsNull()) {
+        return std::nullopt;
+    }
+    const TopAbs_ShapeEnum type = sub.ShapeType();
+    if (type != TopAbs_FACE && type != TopAbs_EDGE) {
+        return std::nullopt;
+    }
+    for (const kernel::NamedShape* shape : shapesOf(*component.part)) {
+        for (TopExp_Explorer it(shape->shape, type); it.More(); it.Next()) {
+            if (!it.Current().IsSame(sub)) {
+                continue;
+            }
+            MateRef ref;
+            ref.component = component.id;
+            if (type == TopAbs_FACE) {
+                ref.kind = MateRef::Kind::Face;
+                ref.face = kernel::referenceTo(*shape, TopoDS::Face(it.Current()));
+            } else {
+                ref.kind = MateRef::Kind::Edge;
+                ref.edge = kernel::edgeReferenceTo(*shape, TopoDS::Edge(it.Current()));
+            }
+            return ref;
+        }
+    }
+    return std::nullopt;
+}
+
+TopoDS_Shape referencedShape(const MateRef& ref, const doc::PartModel* part) {
+    if (!part) {
+        return {};
+    }
+    if (ref.kind == MateRef::Kind::Face) {
+        return kernel::resolve(shapesOf(*part), ref.face).face;
+    }
+    if (ref.kind == MateRef::Kind::Edge) {
+        return kernel::resolveEdge(shapesOf(*part), ref.edge).edge;
+    }
+    return {};
+}
+
+std::vector<MateType> matesFor(Primitive::Kind first, Primitive::Kind second) {
+    using Kind = Primitive::Kind;
+    const auto round = [](Kind k) { return k == Kind::Cylinder || k == Kind::Cone || k == Kind::Circle || k == Kind::Sphere; };
+    MateType likely = MateType::Coincident;
+    if (round(first) && round(second)) {
+        likely = MateType::Concentric;
+    } else if ((first == Kind::Plane && (second == Kind::Cylinder || second == Kind::Sphere)) ||
+               (second == Kind::Plane && (first == Kind::Cylinder || first == Kind::Sphere))) {
+        likely = MateType::Tangent;
+    }
+    std::vector<MateType> types;
+    for (const MateType t : {MateType::Coincident, MateType::Parallel, MateType::Perpendicular, MateType::Tangent,
+                             MateType::Concentric, MateType::Distance, MateType::Angle, MateType::Lock}) {
+        if (solver::supports(t, first, second)) {
+            types.insert(t == likely ? types.begin() : types.end(), t);
+        }
+    }
+    return types;
+}
+
+std::optional<double> measured(const AssemblyModel& model, const Mate& mate) {
+    using Kind = Primitive::Kind;
+    std::array<Primitive, 2> g;
+    for (size_t k = 0; k < 2; ++k) {
+        const Component* c = model.component(mate.refs[k].component);
+        const MateGeometry found = mateGeometry(mate.refs[k], c ? c->part.get() : nullptr);
+        if (!found.primitive) {
+            return std::nullopt;
+        }
+        g[k] = *found.primitive;
+        if (c) {
+            const gp_Trsf t = c->placement.trsf();
+            g[k].point = vec(gp_Pnt(g[k].point.x(), g[k].point.y(), g[k].point.z()).Transformed(t).XYZ());
+            g[k].direction = vec(gp_Vec(g[k].direction.x(), g[k].direction.y(), g[k].direction.z()).Transformed(t).XYZ());
+        }
+    }
+    const auto directed = [](Kind k) { return k != Kind::Point && k != Kind::Sphere; };
+    if (mate.type == MateType::Angle) {
+        if (!directed(g[0].kind) || !directed(g[1].kind)) {
+            return std::nullopt;
+        }
+        const double cosine = std::clamp(g[0].direction.dot(g[1].direction), -1.0, 1.0);
+        return std::acos(cosine) * 180.0 / std::numbers::pi;
+    }
+    if (mate.type != MateType::Distance) {
+        return std::nullopt;
+    }
+    const Vec3 apart = g[1].point - g[0].point;
+    for (const Primitive& p : g) {
+        if (p.kind == Kind::Plane) {
+            return std::abs(apart.dot(p.direction));
+        }
+    }
+    for (const Primitive& p : g) {
+        if (directed(p.kind)) {
+            return apart.cross(p.direction).norm();
+        }
+    }
+    return apart.norm();
 }
 
 Extent extentOf(const doc::PartModel& part) {

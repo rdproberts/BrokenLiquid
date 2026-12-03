@@ -280,7 +280,8 @@ solver::Result solve(AssemblyModel& model, const std::optional<Drag>& drag) {
     std::optional<solver::Target> target;
     if (drag) {
         if (const auto it = in.index.find(drag->component); it != in.index.end()) {
-            target = solver::Target{it->second, vec(drag->local.XYZ()), vec(drag->world.XYZ())};
+            target = solver::Target{it->second, vec(drag->local.XYZ()), vec(drag->world.XYZ()),
+                                    drag->sight ? vec(drag->sight->XYZ()) : solver::Vec3(solver::Vec3::Zero())};
         }
     }
     solver::Result result = solver::solve(in.parts, mates, target);

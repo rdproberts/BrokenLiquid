@@ -1,6 +1,8 @@
 #include "ui/DocumentView.h"
 
+#include "assembly/AssemblyDocument.h"
 #include "doc/Document.h"
+#include "ui/ComponentDragger.h"
 #include "ui/ConfirmCorner.h"
 #include "ui/SketchEditor.h"
 #include "ui/Theme.h"
@@ -32,6 +34,48 @@ namespace bl::ui {
 namespace {
 
 Quantity_Color toOcct(const QColor& c) { return Quantity_Color(c.redF(), c.greenF(), c.blueF(), Quantity_TOC_sRGB); }
+
+// How a part looks as a component: its visible bodies in their colours (and faces in theirs).
+Handle(AIS_ColoredShape) partPresentation(const doc::PartModel& part) {
+    TopoDS_Compound compound;
+    BRep_Builder builder;
+    builder.MakeCompound(compound);
+    for (const doc::Body& body : part.bodies) {
+        if (body.visible && !body.shape.IsNull()) {
+            builder.Add(compound, body.shape);
+        }
+    }
+    Handle(AIS_ColoredShape) prs = new AIS_ColoredShape(compound);
+    if (part.color) {
+        prs->SetColor(toOcct(*part.color));
+    }
+    for (const doc::Body& body : part.bodies) {
+        if (!body.visible || body.shape.IsNull()) {
+            continue;
+        }
+        if (body.color) {
+            prs->SetCustomColor(body.shape, toOcct(*body.color));
+        }
+        for (const auto& [ref, faceColor] : body.faceColors) {
+            const kernel::Resolved r = kernel::resolve({&body.named}, ref);
+            if (r.status != kernel::RefStatus::Missing && !r.face.IsNull()) {
+                prs->SetCustomColor(r.face, toOcct(faceColor));
+            }
+        }
+    }
+    return prs;
+}
+
+bool sameTrsf(const gp_Trsf& a, const gp_Trsf& b) {
+    for (int row = 1; row <= 3; ++row) {
+        for (int col = 1; col <= 4; ++col) {
+            if (a.Value(row, col) != b.Value(row, col)) {
+                return false;
+            }
+        }
+    }
+    return true;
+}
 
 } // namespace
 
@@ -138,8 +182,9 @@ gp_Pln SectionSpec::plane() const {
     return gp_Pln(origin, flip ? n.Reversed() : n);
 }
 
-DocumentView::DocumentView(doc::Document* document, CommandRegistry& registry, QWidget* parent)
-    : QWidget(parent), m_document(document), m_viewer(new render::OcctViewer(this)) {
+DocumentView::DocumentView(doc::DocumentBase* document, CommandRegistry& registry, QWidget* parent)
+    : QWidget(parent), m_base(document), m_document(qobject_cast<doc::Document*>(document)),
+      m_assembly(qobject_cast<assembly::AssemblyDocument*>(document)), m_viewer(new render::OcctViewer(this)) {
     setObjectName(QStringLiteral("GraphicsArea"));
     auto* layout = new QVBoxLayout(this);
     layout->setContentsMargins(0, 0, 0, 0);
@@ -165,10 +210,94 @@ DocumentView::DocumentView(doc::Document* document, CommandRegistry& registry, Q
 
     connect(m_viewer, &render::OcctViewer::glReady, this, [this] {
         m_viewer->setStandardView(render::StandardView::Isometric);
-        m_fitted = !m_document->model().bodies.empty();
+        m_fitted = hasGeometry();
     });
-    connect(m_document, &doc::Document::modelChanged, this, &DocumentView::sync);
+    if (m_assembly) {
+        m_dragger = std::make_unique<ComponentDragger>(*this);
+        m_viewer->setInput(m_dragger.get());
+    }
+    connect(m_base, &doc::DocumentBase::modelChanged, this, &DocumentView::sync);
     sync();
+}
+
+DocumentView::~DocumentView() { m_viewer->setInput(nullptr); }
+
+bool DocumentView::hasGeometry() const {
+    if (m_assembly) {
+        const auto& components = m_assembly->model().components;
+        return std::any_of(components.begin(), components.end(), [](const assembly::Component& c) { return c.part; });
+    }
+    return m_document && !m_document->model().bodies.empty();
+}
+
+void DocumentView::syncAssembly() {
+    const assembly::AssemblyModel& model = m_assembly->model();
+    const Handle(AIS_InteractiveContext)& ctx = m_viewer->context();
+    auto shown = [&model](const QUuid& id) {
+        const assembly::Component* c = model.component(id);
+        return c && !c->suppressed && c->part;
+    };
+    for (auto it = m_objects.begin(); it != m_objects.end();) {
+        if (!shown(it->first) || it->second.part != model.component(it->first)->part) {
+            m_viewer->remove(it->second.object);
+            it = m_objects.erase(it);
+        } else {
+            ++it;
+        }
+    }
+    for (const assembly::Component& c : model.components) {
+        if (c.suppressed || !c.part) {
+            continue;
+        }
+        const gp_Trsf placement = c.placement.trsf();
+        const bool visible = !c.hidden;
+        auto it = m_objects.find(c.id);
+        if (it == m_objects.end()) {
+            Entry entry;
+            entry.part = c.part;
+            entry.placement = placement;
+            entry.visible = visible;
+            entry.transparent = c.transparent;
+            Handle(AIS_ColoredShape) prs = partPresentation(*c.part);
+            entry.shape = prs->Shape();
+            prs->SetLocalTransformation(placement);
+            entry.object = prs;
+            if (visible) {
+                m_viewer->display(entry.object, false);
+                if (c.transparent) {
+                    ctx->SetTransparency(entry.object, 0.7, false);
+                }
+            }
+            m_objects.emplace(c.id, entry);
+            continue;
+        }
+        Entry& entry = it->second;
+        if (!sameTrsf(entry.placement, placement)) {
+            entry.placement = placement;
+            ctx->SetLocation(entry.object, TopLoc_Location(placement));
+        }
+        if (entry.visible != visible) {
+            entry.visible = visible;
+            if (visible) {
+                m_viewer->display(entry.object, false);
+            } else {
+                ctx->Erase(entry.object, false);
+            }
+        }
+        if (entry.transparent != c.transparent) {
+            entry.transparent = c.transparent;
+            if (c.transparent) {
+                ctx->SetTransparency(entry.object, 0.7, false);
+            } else {
+                ctx->UnsetTransparency(entry.object, false);
+            }
+        }
+    }
+    if (!m_fitted && hasGeometry() && m_viewer->isGlReady()) {
+        m_fitted = true;
+        m_viewer->setStandardView(render::StandardView::Isometric);
+    }
+    m_viewer->redraw();
 }
 
 void DocumentView::setBodiesOverride(std::optional<std::vector<doc::Body>> bodies) {
@@ -177,6 +306,10 @@ void DocumentView::setBodiesOverride(std::optional<std::vector<doc::Body>> bodie
 }
 
 void DocumentView::sync() {
+    if (m_assembly) {
+        syncAssembly();
+        return;
+    }
     const doc::PartModel& model = m_document->model();
     const Handle(AIS_InteractiveContext)& ctx = m_viewer->context();
     const std::vector<doc::Body>& bodies = m_override ? *m_override : model.bodies;
@@ -342,6 +475,16 @@ Handle(AIS_InteractiveObject) DocumentView::objectOf(const QUuid& body) const {
 
 bool DocumentView::bounds(Bnd_Box& box) const {
     box.SetVoid();
+    if (m_assembly) {
+        for (const auto& [id, entry] : m_objects) {
+            if (entry.visible && !entry.shape.IsNull()) {
+                Bnd_Box part;
+                BRepBndLib::Add(entry.shape, part);
+                box.Add(part.Transformed(entry.placement));
+            }
+        }
+        return !box.IsVoid();
+    }
     for (const doc::Body& body : m_document->model().bodies) {
         if (body.visible && !body.shape.IsNull()) {
             BRepBndLib::Add(body.shape, box);

@@ -1,5 +1,9 @@
 #include "ui/MainWindow.h"
 
+#include "assembly/AssemblyDocument.h"
+#include "assembly/AssemblyFile.h"
+#include "ui/AssemblyTreePanel.h"
+
 #include "bl/Version.h"
 #include "core/Log.h"
 #include "core/Paths.h"
@@ -99,6 +103,7 @@
 #include <QtConcurrent/QtConcurrentRun>
 
 #include <algorithm>
+#include <cstring>
 #include <cmath>
 #include <string>
 
@@ -114,7 +119,11 @@ bool isPartFile(const QString& path) {
     return QFileInfo(path).suffix().compare(QLatin1String(doc::kPartExtension), Qt::CaseInsensitive) == 0;
 }
 
-bool isOpenable(const QString& path) { return isStepFile(path) || isPartFile(path); }
+bool isAssemblyFile(const QString& path) {
+    return QFileInfo(path).suffix().compare(QLatin1String(assembly::kAssemblyExtension), Qt::CaseInsensitive) == 0;
+}
+
+bool isOpenable(const QString& path) { return isStepFile(path) || isPartFile(path) || isAssemblyFile(path); }
 
 QString q(const std::string& s) { return QString::fromStdString(s); }
 
@@ -128,6 +137,16 @@ const char* const kDocumentCommands[] = {
     "features.revolve", "features.revolveCut", "features.fillet", "features.chamfer", "features.shell", "features.draft", "features.plane",
     "features.mirror", "features.linearPattern", "features.circularPattern", "features.hole", "features.sweep",
     "features.sweepCut", "features.loft", "features.loftCut"};
+
+// Of those, the ones that work on any document (assemblies too).
+const char* const kAnyDocumentCommands[] = {
+    "file.close", "view.fit", "view.zoomArea", "view.previous", "view.section", "view.front", "view.back",
+    "view.left", "view.right", "view.top", "view.bottom", "view.isometric", "view.dimetric", "view.trimetric",
+    "view.normalTo", "view.style.shadedEdges", "view.style.shaded", "view.style.hlr", "view.style.hlv",
+    "view.style.wireframe", "window.next", "file.save", "file.saveAs", "edit.rebuild", "evaluate.issues"};
+
+// Commands of assembly documents.
+const char* const kAssemblyCommands[] = {"assembly.insert", "assembly.mate", "assembly.move", "assembly.rotate"};
 
 // Sketch tools: command id -> tool (enabled while a sketch is open).
 struct SketchToolDef {
@@ -226,7 +245,9 @@ std::optional<gp_Pln> planarFace(const TopoDS_Shape& shape) {
 
 } // namespace
 
-MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent), m_registry(std::make_unique<CommandRegistry>(this)) {
+MainWindow::MainWindow(QWidget* parent)
+    : QMainWindow(parent), m_registry(std::make_unique<CommandRegistry>(this)),
+      m_partCache(std::make_unique<assembly::PartCache>()) {
     setObjectName(QStringLiteral("MainWindow"));
     setWindowTitle(QStringLiteral("BrokenLiquid"));
     setAcceptDrops(true);
@@ -287,9 +308,11 @@ MainWindow::~MainWindow() {
 
 doc::Document* MainWindow::activeDocument() { return m_activeView ? m_activeView->document() : nullptr; }
 
-Units MainWindow::units() const {
-    return m_activeView ? m_activeView->document()->model().units : defaultUnits();
-}
+Units MainWindow::newDocumentUnits() { return defaultUnits(); }
+
+assembly::AssemblyDocument* MainWindow::activeAssembly() { return m_activeView ? m_activeView->assembly() : nullptr; }
+
+Units MainWindow::units() const { return m_activeView ? m_activeView->base()->units() : defaultUnits(); }
 
 void MainWindow::showStatus(const QString& text, int ms) { statusBar()->showMessage(text, ms); }
 
@@ -342,27 +365,38 @@ void MainWindow::registerCommands() {
     // File
     command("file.new.part", tr("New Part"), "new-part", QKeySequence::New, tr("Start a new, empty part"),
             [this] { newPart(); });
-    planned("file.new.assembly", tr("New Assembly"), "Phase 4", "new-assembly");
+    command("file.new.assembly", tr("New Assembly"), "new-assembly", QKeySequence(),
+            tr("Start a new assembly of parts"), [this] { newAssembly(); });
     planned("file.new.drawing", tr("New Drawing"), "Phase 5", "new-drawing");
-    command("file.open", tr("Open…"), "open", QKeySequence::Open, tr("Open a part, or a STEP file as a new part"), [this] {
+    command("file.open", tr("Open…"), "open", QKeySequence::Open,
+            tr("Open a part or an assembly, or a STEP file as a new part"), [this] {
         const QString startDir = q(Settings::global().get<std::string>("files.lastDir", ""));
         const QString path = QFileDialog::getOpenFileName(
             this, tr("Open"), startDir,
-            tr("All supported (*.blpart *.step *.stp);;BrokenLiquid parts (*.blpart);;STEP files (*.step *.stp);;All files (*)"));
+            tr("All supported (*.blpart *.blasm *.step *.stp);;BrokenLiquid parts (*.blpart);;"
+               "BrokenLiquid assemblies (*.blasm);;STEP files (*.step *.stp);;All files (*)"));
         if (!path.isEmpty()) {
             openFile(path);
         }
     });
     command("file.close", tr("Close"), "exit", QKeySequence(Qt::CTRL | Qt::Key_W), tr("Close the active document"),
             [this] { closeDocument(m_documents->currentIndex()); });
-    command("file.save", tr("Save"), "save", QKeySequence::Save, tr("Save the active part (.blpart)"),
+    command("file.save", tr("Save"), "save", QKeySequence::Save, tr("Save the active document"),
             [this] { saveDocument(m_activeView, false); });
-    command("file.saveAs", tr("Save As…"), "save", QKeySequence::SaveAs, tr("Save the active part under a new name"),
+    command("file.saveAs", tr("Save As…"), "save", QKeySequence::SaveAs, tr("Save the active document under a new name"),
             [this] { saveDocument(m_activeView, true); });
     command("file.export", tr("Export…"), "export", QKeySequence(),
             tr("Save the visible bodies as STEP, STL, OBJ or glTF"), [this] { exportDocument(); });
     planned("file.print", tr("Print…"), "Phase 5", "print", QKeySequence::Print);
     command("file.exit", tr("Exit"), "exit", QKeySequence(), tr("Close BrokenLiquid"), [this] { close(); });
+    command("assembly.insert", tr("Insert Component"), "insert-component", QKeySequence(),
+            tr("Add a part to the assembly"), [this] { insertComponent(); });
+    command("assembly.mate", tr("Mate"), "mate", QKeySequence(),
+            tr("Put two components together by a face, edge or plane of each"), [this] { startMate(); });
+    command("assembly.move", tr("Move Component"), "move-component", QKeySequence(),
+            tr("Drag components as far as their mates allow"), [this] { startMoveComponent(false); });
+    command("assembly.rotate", tr("Rotate Component"), "rotate-component", QKeySequence(),
+            tr("Turn components as far as their mates allow"), [this] { startMoveComponent(true); });
     command("insert.body", tr("Imported Body (STEP)…"), "open", QKeySequence(),
             tr("Add the solids of a STEP file to the active part"), [this] {
                 const QString startDir = q(Settings::global().get<std::string>("files.lastDir", ""));
@@ -380,7 +414,7 @@ void MainWindow::registerCommands() {
             return;
         }
         finishCommand(false);
-        if (doc::Document* d = activeDocument(); d && d->canUndo()) {
+        if (doc::DocumentBase* d = m_activeView ? m_activeView->base() : nullptr; d && d->canUndo()) {
             const QString label = d->undoLabel();
             d->undo();
             showStatus(tr("Undo: %1").arg(label));
@@ -393,14 +427,19 @@ void MainWindow::registerCommands() {
                     return;
                 }
                 finishCommand(false);
-                if (doc::Document* d = activeDocument(); d && d->canRedo()) {
+                if (doc::DocumentBase* d = m_activeView ? m_activeView->base() : nullptr; d && d->canRedo()) {
                     const QString label = d->redoLabel();
                     d->redo();
                     showStatus(tr("Redo: %1").arg(label));
                 }
             });
     command("edit.rebuild", tr("Rebuild"), "rebuild", QKeySequence(Qt::CTRL | Qt::Key_B),
-            tr("Rebuild every feature of the part (Ctrl+B)"), [this] {
+            tr("Rebuild every feature of the part, or every part of the assembly (Ctrl+B)"), [this] {
+                if (assembly::AssemblyDocument* a = activeAssembly()) {
+                    a->regenerate();
+                    showStatus(tr("Rebuilt: every part read again and the mates solved."));
+                    return;
+                }
                 if (doc::Document* d = activeDocument()) {
                     d->regenerate();
                     int errors = 0;
@@ -711,11 +750,12 @@ void MainWindow::buildMenus() {
     addAll(pattern, {"features.linearPattern", "features.circularPattern", "features.mirror"});
     QMenu* ref = insert->addMenu(tr("Reference Geometry"));
     addAll(ref, {"features.plane", "features.axis", "features.point", "features.csys"});
-    addAll(insert, {nullptr, "insert.body", nullptr, "sketch.sketch", "features.equations"});
+    addAll(insert, {nullptr, "insert.body", nullptr, "assembly.insert", "assembly.mate", nullptr, "sketch.sketch",
+                    "features.equations"});
 
     QMenu* tools = menuBar()->addMenu(tr("&Tools"));
     addAll(tools, {"evaluate.measure", "evaluate.massProps", "evaluate.check", nullptr, "part.material", nullptr,
-                   "tools.options"});
+                   "assembly.move", "assembly.rotate", nullptr, "tools.options"});
 
     QMenu* help = menuBar()->addMenu(tr("&Help"));
     addAll(help, {"help.graphics", "help.logs", nullptr, "help.about"});
@@ -782,6 +822,7 @@ void MainWindow::buildQuickAccess() {
 void MainWindow::buildCommandBar() {
     m_commandBar = new CommandBar(*m_registry, this);
     const int features = m_commandBar->addTab(tr("Features"));
+    m_featuresTab = features;
     m_commandBar->addGroup(features, {"features.extrude", "features.revolve", "features.sweep", "features.loft"});
     m_commandBar->addGroup(features, {"features.extrudeCut", "features.revolveCut", "features.hole"});
     m_commandBar->addFlyout(features, tr("Fillet"), {"features.fillet", "features.chamfer"});
@@ -803,6 +844,13 @@ void MainWindow::buildCommandBar() {
     m_commandBar->addGroup(sketch, {"sketch.fillet", "sketch.offset", "sketch.convert", "sketch.mirror"});
     m_commandBar->addFlyout(sketch, tr("Trim"), {"sketch.trim", "sketch.extend"});
     m_commandBar->addGroup(sketch, {"sketch.relation", "sketch.construction", "sketch.doctor"});
+
+    const int assemblyTab = m_commandBar->addTab(tr("Assembly"));
+    m_assemblyTab = assemblyTab;
+    m_commandBar->addGroup(assemblyTab, {"assembly.insert", "assembly.mate"});
+    m_commandBar->addGroup(assemblyTab, {"assembly.move", "assembly.rotate"});
+    m_commandBar->addGroup(assemblyTab, {"assembly.interference", "assembly.bom"});
+    m_commandBar->setTabVisible(assemblyTab, false);
 
     const int evaluate = m_commandBar->addTab(tr("Evaluate"));
     m_commandBar->addGroup(evaluate, {"evaluate.measure", "evaluate.massProps", "view.section"});
@@ -845,12 +893,16 @@ void MainWindow::buildCentral() {
 void MainWindow::buildDocks() {
     // Left: Feature Tree / Property Panel (tabs, like the familiar manager pane)
     m_tree = new FeatureTreePanel(this);
+    m_assemblyTree = new AssemblyTreePanel(this);
+    m_treeStack = new QStackedWidget(this);
+    m_treeStack->addWidget(m_tree);
+    m_treeStack->addWidget(m_assemblyTree);
     m_panel = new PropertyPanel(this);
     m_managerTabs = new QTabWidget(this);
     m_managerTabs->setObjectName(QStringLiteral("ManagerTabs"));
     m_managerTabs->setDocumentMode(true);
     m_managerTabs->setIconSize(QSize(18, 18));
-    m_managerTabs->addTab(m_tree, icon(QStringLiteral("tab-tree"), tr("Feature Tree")), QString());
+    m_managerTabs->addTab(m_treeStack, icon(QStringLiteral("tab-tree"), tr("Feature Tree")), QString());
     m_managerTabs->setTabToolTip(0, tr("Feature Tree"));
     m_managerTabs->addTab(m_panel, icon(QStringLiteral("tab-property"), tr("Property Panel")), QString());
     m_managerTabs->setTabToolTip(1, tr("Property Panel"));
@@ -880,6 +932,7 @@ void MainWindow::buildDocks() {
     connect(m_tree, &FeatureTreePanel::materialEditRequested, this, &MainWindow::editMaterial);
     connect(m_tree, &FeatureTreePanel::materialRemoveRequested, this, [this] { setMaterial({}); });
     connect(m_tree, &FeatureTreePanel::equationsEditRequested, this, &MainWindow::editEquations);
+    connectAssemblyTree();
 
     auto* left = new QDockWidget(tr("Feature Tree"), this);
     left->setObjectName(QStringLiteral("ManagerDock"));
@@ -894,13 +947,21 @@ void MainWindow::buildDocks() {
     connect(m_resources, &ResourcePane::openFileRequested, this, &MainWindow::openFile);
     connect(m_resources, &ResourcePane::appearanceRequested, this, &MainWindow::applyAppearance);
     connect(m_resources, &ResourcePane::propertiesEdited, this, [this](const QList<QPair<QString, QString>>& rows) {
-        doc::Document* d = activeDocument();
-        if (!d) {
-            return;
-        }
         std::vector<doc::CustomProperty> properties;
         for (const auto& [name, value] : rows) {
             properties.push_back({name, value});
+        }
+        if (assembly::AssemblyDocument* a = activeAssembly()) {
+            a->transact(tr("Edit Properties"), [&properties](assembly::AssemblyModel& m) {
+                m.properties = properties;
+                return true;
+            });
+            showProperties();
+            return;
+        }
+        doc::Document* d = activeDocument();
+        if (!d) {
+            return;
         }
         d->transact(tr("Edit Properties"), [&properties](doc::PartModel& m) {
             m.properties = properties;
@@ -996,8 +1057,8 @@ doc::Document* MainWindow::newPart() {
     return view->document();
 }
 
-DocumentView* MainWindow::addDocument(std::unique_ptr<doc::Document> document) {
-    doc::Document* d = document.release();
+DocumentView* MainWindow::addDocument(std::unique_ptr<doc::DocumentBase> document) {
+    doc::DocumentBase* d = document.release();
     auto* view = new DocumentView(d, *m_registry, m_documents);
     d->setParent(view); // the document lives as long as its tab
     applyViewerSettings(view->viewer());
@@ -1017,10 +1078,11 @@ DocumentView* MainWindow::addDocument(std::unique_ptr<doc::Document> document) {
     });
     connect(view->corner(), &ConfirmCorner::accepted, this, [this] { finishCommand(true); });
     connect(view->corner(), &ConfirmCorner::cancelled, this, [this] { finishCommand(false); });
-    connect(d, &doc::Document::historyChanged, this, [this, view] { updateTabText(view); });
-    connect(d, &doc::Document::titleChanged, this, [this, view] { updateTabText(view); });
+    connect(d, &doc::DocumentBase::historyChanged, this, [this, view] { updateTabText(view); });
+    connect(d, &doc::DocumentBase::titleChanged, this, [this, view] { updateTabText(view); });
 
-    const int index = m_documents->addTab(view, icon(QStringLiteral("tree-part"), d->title()), d->title());
+    const QString iconName = view->assembly() ? QStringLiteral("tree-assembly") : QStringLiteral("tree-part");
+    const int index = m_documents->addTab(view, icon(iconName, d->title()), d->title());
     updateTabText(view);
     m_central->setCurrentWidget(m_documents);
     m_documents->setCurrentIndex(index);
@@ -1033,7 +1095,7 @@ void MainWindow::updateTabText(DocumentView* view) {
     if (index < 0) {
         return;
     }
-    doc::Document* d = view->document();
+    doc::DocumentBase* d = view->base();
     m_documents->setTabText(index, d->isModified() ? d->title() + QStringLiteral(" *") : d->title());
     m_documents->setTabToolTip(index, d->filePath().isEmpty() ? d->title() : d->filePath());
     if (view == m_activeView) {
@@ -1053,7 +1115,7 @@ bool MainWindow::closeDocument(int index) {
         finishCommand(false, true);
     }
     if (m_autosave) {
-        m_autosave->remove(view->document()->id());
+        m_autosave->remove(view->base()->id());
     }
     m_documents->removeTab(index);
     view->deleteLater();
@@ -1074,26 +1136,39 @@ void MainWindow::setActiveView(DocumentView* view) {
     m_activeView = view;
 
     if (view) {
-        doc::Document* d = view->document();
+        doc::DocumentBase* d = view->base();
         m_activeConnections.push_back(connect(view->viewer(), &render::OcctViewer::selectionChanged, this,
                                               &MainWindow::onViewerSelection));
-        m_activeConnections.push_back(connect(d, &doc::Document::historyChanged, this, &MainWindow::updateDocumentState));
-        m_activeConnections.push_back(connect(d, &doc::Document::modelChanged, this, [this] {
+        m_activeConnections.push_back(connect(d, &doc::DocumentBase::historyChanged, this, &MainWindow::updateDocumentState));
+        m_activeConnections.push_back(connect(d, &doc::DocumentBase::modelChanged, this, [this] {
             if (m_command && !m_finishingCommand) {
                 m_command->unitsChanged();
+            }
+            if (const assembly::AssemblyDocument* a = activeAssembly(); a && a->dragging()) {
+                return; // only where the components are changed
             }
             updateUnitsStatus();
             updateSelectionStatus();
             showProperties();
         }));
-        m_activeConnections.push_back(connect(d, &doc::Document::titleChanged, this, &MainWindow::updateDocumentState));
+        m_activeConnections.push_back(connect(d, &doc::DocumentBase::titleChanged, this, &MainWindow::updateDocumentState));
         m_central->setCurrentWidget(m_documents);
     } else {
         m_central->setCurrentWidget(m_home);
         m_home->refresh();
     }
     m_tree->setDocument(view ? view->document() : nullptr);
-    m_managerTabs->setCurrentWidget(m_tree);
+    m_assemblyTree->setDocument(view ? view->assembly() : nullptr);
+    const bool assemblyActive = view && view->assembly();
+    m_treeStack->setCurrentWidget(assemblyActive ? static_cast<QWidget*>(m_assemblyTree) : m_tree);
+    m_managerTabs->setTabToolTip(0, assemblyActive ? tr("Assembly Tree") : tr("Feature Tree"));
+    m_commandBar->setTabVisible(m_assemblyTab, assemblyActive);
+    m_commandBar->setTabVisible(m_featuresTab, !assemblyActive);
+    m_commandBar->setTabVisible(m_sketchTab, !assemblyActive);
+    if (assemblyActive) {
+        m_commandBar->setCurrentTab(m_assemblyTab);
+    }
+    m_managerTabs->setCurrentWidget(m_treeStack);
     showProperties();
     updateDocumentState();
     updateUnitsStatus();
@@ -1101,13 +1176,21 @@ void MainWindow::setActiveView(DocumentView* view) {
 }
 
 void MainWindow::updateDocumentState() {
-    doc::Document* d = activeDocument();
+    doc::DocumentBase* d = m_activeView ? m_activeView->base() : nullptr;
+    const bool part = activeDocument() != nullptr;
     setWindowTitle(d ? QStringLiteral("%1%2 - BrokenLiquid").arg(d->title(), d->isModified() ? QStringLiteral(" *") : QString())
                      : QStringLiteral("BrokenLiquid"));
 
     for (const char* id : kDocumentCommands) {
         if (QAction* a = m_registry->action(QString::fromLatin1(id))) {
-            a->setEnabled(d != nullptr);
+            const bool any = std::any_of(std::begin(kAnyDocumentCommands), std::end(kAnyDocumentCommands),
+                                         [id](const char* other) { return std::strcmp(id, other) == 0; });
+            a->setEnabled(part || (d != nullptr && any));
+        }
+    }
+    for (const char* id : kAssemblyCommands) {
+        if (QAction* a = m_registry->action(QString::fromLatin1(id))) {
+            a->setEnabled(activeAssembly() != nullptr);
         }
     }
     QAction* undo = m_registry->action(QStringLiteral("edit.undo"));
@@ -1140,14 +1223,37 @@ void MainWindow::updateDocumentState() {
                 m_registry->action(QString::fromLatin1(id))->setChecked(true);
             }
         }
-        const int bodies = static_cast<int>(m_activeView->document()->model().bodies.size());
-        m_statusState->setText(m_stateText.isEmpty() ? tr("%n body(s)", nullptr, bodies) : m_stateText);
-        const std::vector<RebuildIssue> issues = rebuildIssues(m_activeView->document()->model());
-        const auto errors = std::count_if(issues.begin(), issues.end(), [](const RebuildIssue& i) { return i.error; });
+        long errors = 0;
+        long warnings = 0;
+        if (const assembly::AssemblyDocument* a = m_activeView->assembly()) {
+            const assembly::AssemblyModel& m = a->model();
+            const int components = static_cast<int>(m.components.size());
+            const int free = static_cast<int>(std::count_if(m.components.begin(), m.components.end(), [](const assembly::Component& c) {
+                return c.part && !c.suppressed && c.freedom > 0;
+            }));
+            m_statusState->setText(!m_stateText.isEmpty() ? m_stateText
+                                   : free > 0 ? tr("%n component(s), %1 not fully defined", nullptr, components).arg(free)
+                                              : tr("%n component(s)", nullptr, components));
+            for (const assembly::Component& c : m.components) {
+                errors += c.state != assembly::ComponentState::Ok ? 1 : 0;
+            }
+            for (const assembly::Mate& mate : m.mates) {
+                const bool bad = mate.state == assembly::MateState::Broken || mate.state == assembly::MateState::Conflicting ||
+                                 mate.state == assembly::MateState::Unsupported;
+                errors += bad ? 1 : 0;
+                warnings += !bad && (mate.state == assembly::MateState::Redundant || mate.warning) ? 1 : 0;
+            }
+        } else {
+            const int bodies = static_cast<int>(m_activeView->document()->model().bodies.size());
+            m_statusState->setText(m_stateText.isEmpty() ? tr("%n body(s)", nullptr, bodies) : m_stateText);
+            const std::vector<RebuildIssue> issues = rebuildIssues(m_activeView->document()->model());
+            errors = std::count_if(issues.begin(), issues.end(), [](const RebuildIssue& i) { return i.error; });
+            warnings = static_cast<long>(issues.size()) - errors;
+        }
         m_statusIssues->setText(errors > 0 ? tr("%n error(s)", nullptr, static_cast<int>(errors))
-                                           : tr("%n warning(s)", nullptr, static_cast<int>(issues.size())));
+                                           : tr("%n warning(s)", nullptr, static_cast<int>(warnings)));
         m_statusIssues->setStyleSheet(errors > 0 ? QStringLiteral("color: #d03030;") : QStringLiteral("color: #b07408;"));
-        m_statusIssues->setVisible(!issues.empty());
+        m_statusIssues->setVisible(errors + warnings > 0);
     } else {
         m_registry->action(QStringLiteral("view.section"))->setChecked(false);
         m_statusState->setText(tr("No document"));
@@ -1164,9 +1270,14 @@ void MainWindow::openFile(const QString& path) {
         openPart(path);
         return;
     }
+    if (isAssemblyFile(path)) {
+        openAssembly(path);
+        return;
+    }
     if (!isStepFile(path)) {
-        QMessageBox::information(this, tr("Open"),
-                                 tr("BrokenLiquid opens parts (.blpart) and STEP files (.step, .stp).\n\n%1").arg(path));
+        QMessageBox::information(
+            this, tr("Open"),
+            tr("BrokenLiquid opens parts (.blpart), assemblies (.blasm) and STEP files (.step, .stp).\n\n%1").arg(path));
         return;
     }
     importAsync(path, false);
@@ -1322,7 +1433,7 @@ void MainWindow::finishCommand(bool accept, bool force) {
     InteractiveCommand* done = m_command.release();
     done->deleteLater(); // may be in one of its own signals
     m_panel->clear();
-    m_managerTabs->setCurrentWidget(m_tree);
+    m_managerTabs->setCurrentWidget(m_treeStack);
     for (QShortcut* key : m_commandKeys) {
         key->setEnabled(false);
     }
@@ -1744,6 +1855,9 @@ bool MainWindow::saveDocument(DocumentView* view, bool saveAs) {
     if (m_command && view == m_activeView) {
         finishCommand(m_command->keepOnInterrupt()); // an open sketch is kept and saved
     }
+    if (view->assembly()) {
+        return saveAssembly(view, saveAs);
+    }
     doc::Document* d = view->document();
     QString path = d->filePath();
     if (saveAs || !isPartFile(path)) {
@@ -1773,11 +1887,12 @@ bool MainWindow::saveDocument(DocumentView* view, bool saveAs) {
     Settings::global().set("files.lastDir", QFileInfo(path).absolutePath().toStdString());
     showStatus(tr("Saved %1.").arg(QDir::toNativeSeparators(path)));
     updateTabText(view);
+    reloadAssembliesUsing(path);
     return true;
 }
 
 bool MainWindow::confirmClose(DocumentView* view) {
-    doc::Document* d = view->document();
+    doc::DocumentBase* d = view->base();
     if (!d->isModified()) {
         return true;
     }
@@ -1793,7 +1908,7 @@ bool MainWindow::confirmClose(DocumentView* view) {
 void MainWindow::openPart(const QString& path) {
     const QString absolute = QFileInfo(path).absoluteFilePath();
     for (DocumentView* view : views()) {
-        if (QFileInfo(view->document()->filePath()).absoluteFilePath() == absolute) {
+        if (QFileInfo(view->base()->filePath()).absoluteFilePath() == absolute) {
             m_documents->setCurrentWidget(view); // already open
             return;
         }
@@ -2007,6 +2122,9 @@ void MainWindow::autosaveNow() {
     std::vector<QUuid> open;
     for (DocumentView* view : views()) {
         const doc::Document* d = view->document();
+        if (!d) {
+            continue; // assemblies are not autosaved yet
+        }
         open.push_back(d->id());
         if (!d->isModified()) {
             m_autosave->remove(d->id());
@@ -2152,13 +2270,18 @@ void MainWindow::showProperties() {
     if (!m_resources) {
         return;
     }
-    const doc::Document* d = activeDocument();
-    if (!d) {
+    const std::vector<doc::CustomProperty>* properties = nullptr;
+    if (const doc::Document* d = activeDocument()) {
+        properties = &d->model().properties;
+    } else if (const assembly::AssemblyDocument* a = activeAssembly()) {
+        properties = &a->model().properties;
+    }
+    if (!properties) {
         m_resources->showProperties(std::nullopt);
         return;
     }
     QList<QPair<QString, QString>> rows;
-    for (const doc::CustomProperty& p : d->model().properties) {
+    for (const doc::CustomProperty& p : *properties) {
         rows.append({p.name, p.value});
     }
     m_resources->showProperties(rows);
@@ -2290,6 +2413,8 @@ void MainWindow::setDocumentUnits(const Units& u) {
 void MainWindow::onViewerSelection() {
     if (m_command) {
         m_command->selectionChanged();
+    } else if (m_activeView && m_activeView->assembly()) {
+        m_assemblyTree->setSelectedComponents(m_activeView->selectedBodies());
     } else if (m_activeView) {
         m_tree->setSelectedBodies(m_activeView->selectedBodies());
     }
@@ -2587,6 +2712,10 @@ void MainWindow::editMaterial() {
 }
 
 void MainWindow::showRebuildIssues() {
+    if (activeAssembly()) {
+        showAssemblyIssues();
+        return;
+    }
     doc::Document* d = activeDocument();
     if (!d) {
         return;
@@ -2718,6 +2847,10 @@ void MainWindow::closeEvent(QCloseEvent* event) {
 
 void MainWindow::runDemo(const QString& demo) {
     if (demo.isEmpty() || !m_activeView) {
+        return;
+    }
+    if (m_activeView->assembly()) {
+        runAssemblyDemo(demo);
         return;
     }
     if (demo == QLatin1String("measure")) {
@@ -4347,7 +4480,11 @@ void MainWindow::runSmokeTest(const QString& pngPath, const QString& demo) {
         QTimer::singleShot(400, this, [this, pngPath, demo] {
             const bool fresh = demo.startsWith(QLatin1String("sketch")) || demo.startsWith(QLatin1String("part")) ||
                                demo.startsWith(QLatin1String("revolve")) || demo.startsWith(QLatin1String("recover")) ||
-                               demo.startsWith(QLatin1String("sweep")) || demo.startsWith(QLatin1String("loft"));
+                               demo.startsWith(QLatin1String("sweep")) || demo.startsWith(QLatin1String("loft")) ||
+                               demo.startsWith(QLatin1String("assembly"));
+            if (demo.startsWith(QLatin1String("assembly")) && !m_activeView) {
+                openDemoAssembly();
+            }
             if (fresh && !m_activeView) {
                 newPart(); // sketch and part demos start from an empty part
             }

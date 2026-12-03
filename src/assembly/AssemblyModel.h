@@ -117,6 +117,9 @@ struct AssemblyModel {
     Mate* mate(const QUuid& id);
 };
 
+// Whether two models are made of the same (what the rebuild fills in is not compared).
+bool sameInput(const AssemblyModel& a, const AssemblyModel& b);
+
 // "Bracket<3>": the file's name with the first number no component of the model uses yet.
 QString componentName(const AssemblyModel& model, const QString& file);
 // "Concentric2": the type's name with the first number no mate uses yet.

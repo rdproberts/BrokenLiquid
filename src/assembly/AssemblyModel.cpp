@@ -60,6 +60,31 @@ const Mate* AssemblyModel::mate(const QUuid& id) const {
 }
 Mate* AssemblyModel::mate(const QUuid& id) { return const_cast<Mate*>(std::as_const(*this).mate(id)); }
 
+bool sameInput(const AssemblyModel& a, const AssemblyModel& b) {
+    if (a.fileId != b.fileId || a.units != b.units || a.properties != b.properties || a.addonData != b.addonData ||
+        a.components.size() != b.components.size() || a.mates.size() != b.mates.size()) {
+        return false;
+    }
+    for (size_t i = 0; i < a.components.size(); ++i) {
+        const Component& x = a.components[i];
+        const Component& y = b.components[i];
+        if (x.id != y.id || x.name != y.name || x.file != y.file || x.fileId != y.fileId ||
+            !(x.placement == y.placement) || x.fixed != y.fixed || x.hidden != y.hidden || x.suppressed != y.suppressed ||
+            x.transparent != y.transparent) {
+            return false;
+        }
+    }
+    for (size_t i = 0; i < a.mates.size(); ++i) {
+        const Mate& x = a.mates[i];
+        const Mate& y = b.mates[i];
+        if (x.id != y.id || x.name != y.name || x.type != y.type || x.refs != y.refs || x.alignment != y.alignment ||
+            x.flip != y.flip || x.value != y.value || !(x.lock == y.lock) || x.suppressed != y.suppressed) {
+            return false;
+        }
+    }
+    return true;
+}
+
 QString componentName(const AssemblyModel& model, const QString& file) {
     const QString base = QFileInfo(file).completeBaseName();
     std::set<QString> used;

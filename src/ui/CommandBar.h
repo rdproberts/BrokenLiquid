@@ -25,6 +25,8 @@ public:
     void addFlyout(int tab, const QString& title, const QStringList& commandIds);
 
     void setCurrentTab(int index);
+    // Shows or hides a tab (tabs for another document type); a hidden current tab gives way to the first shown one.
+    void setTabVisible(int index, bool visible);
     void clearTabs();
 
 private:

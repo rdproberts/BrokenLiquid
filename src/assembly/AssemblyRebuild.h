@@ -48,6 +48,7 @@ struct Drag {
     QUuid component;
     gp_Pnt local; // the point, in the component's part coordinates
     gp_Pnt world; // where it should go
+    std::optional<gp_Dir> sight; // the view's direction: anywhere under the pointer will do
 };
 
 // Sets a new mate's alignment and flip to the ones that move its components the least from where

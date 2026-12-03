@@ -55,16 +55,9 @@ bool sameModel(const PartModel& a, const PartModel& b) {
 constexpr size_t kStepsWithShapes = 25;
 
 Document::Document(DocumentType type, QString title, PartModel initial, QObject* parent)
-    : QObject(parent), m_type(type), m_title(std::move(title)), m_model(std::move(initial)) {
+    : DocumentBase(type, std::move(title), parent), m_model(std::move(initial)) {
     m_history.setCompaction(kStepsWithShapes, dropBuildResults);
     rebuild(m_model);
-}
-
-void Document::setTitle(const QString& title) {
-    if (title != m_title) {
-        m_title = title;
-        emit titleChanged(title);
-    }
 }
 
 bool Document::transact(const QString& label, const std::function<bool(PartModel&)>& change) {
@@ -76,7 +69,7 @@ bool Document::transact(const QString& label, const std::function<bool(PartModel
     if (sameModel(next, m_model)) {
         return false;
     }
-    spdlog::debug("transaction '{}' on {}", label.toStdString(), m_title.toStdString());
+    spdlog::debug("transaction '{}' on {}", label.toStdString(), title().toStdString());
     m_history.push(label.toStdString(), m_model, next);
     setModel(std::move(next));
     emit historyChanged();
@@ -109,8 +102,7 @@ void Document::restore(const PartModel& step) {
 
 void Document::regenerate() {
     rebuild(m_model);
-    ++m_revision;
-    emit modelChanged();
+    modelReplaced();
 }
 
 void Document::markSaved() {
@@ -125,8 +117,7 @@ void Document::markRecovered() {
 
 void Document::setModel(PartModel model) {
     m_model = std::move(model);
-    ++m_revision;
-    emit modelChanged();
+    modelReplaced();
 }
 
 } // namespace bl::doc

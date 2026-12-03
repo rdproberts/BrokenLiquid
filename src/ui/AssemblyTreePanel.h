@@ -1,0 +1,65 @@
+#pragma once
+
+#include "assembly/AssemblyDocument.h"
+
+#include <QList>
+#include <QPointer>
+#include <QUuid>
+#include <QWidget>
+
+#include <optional>
+
+class QLabel;
+class QTreeWidget;
+class QTreeWidgetItem;
+
+namespace bl::ui {
+
+// The assembly's tree (PLAN.md 6.8, 7.4): its planes and origin, the components with how free they
+// still are, and the Mates folder with each mate's state. Under each component, the mates that hold
+// it. Like the Feature Tree, the panel only asks; the main window turns requests into undoable
+// transactions.
+class AssemblyTreePanel : public QWidget {
+    Q_OBJECT
+public:
+    explicit AssemblyTreePanel(QWidget* parent = nullptr);
+
+    void setDocument(assembly::AssemblyDocument* document); // null: empty panel
+    assembly::AssemblyDocument* document() const { return m_document; }
+
+    QList<QUuid> selectedComponents() const;
+    void setSelectedComponents(const QList<QUuid>& ids); // from the graphics area; emits nothing
+    QList<QUuid> selectedMates() const;
+    // The plane or origin selected (the assembly's or a component's), as a mate refers to it.
+    std::optional<assembly::MateRef> selectedReference() const;
+
+signals:
+    void componentSelectionChanged(const QList<QUuid>& ids);
+    void mateSelectionChanged(const QList<QUuid>& ids);
+    void referenceSelected(const assembly::MateRef& ref); // a plane or an origin
+    void openPartRequested(const QUuid& component);
+    void fixRequested(const QList<QUuid>& components, bool fixed);
+    void visibilityRequested(const QList<QUuid>& components, bool visible);
+    void suppressRequested(const QList<QUuid>& components, bool suppressed);
+    void transparencyRequested(const QList<QUuid>& components, bool transparent);
+    void componentRenameRequested(const QUuid& component, const QString& name);
+    void componentDeleteRequested(const QList<QUuid>& components);
+    void mateEditRequested(const QUuid& mate);
+    void mateSuppressRequested(const QList<QUuid>& mates, bool suppressed);
+    void mateFlipRequested(const QUuid& mate);
+    void mateRenameRequested(const QUuid& mate, const QString& name);
+    void mateDeleteRequested(const QList<QUuid>& mates);
+
+private:
+    void rebuild();
+    void showContextMenu(const QPoint& pos);
+    QTreeWidgetItem* addNode(QTreeWidgetItem* parent, int kind, const QString& id, const QString& text,
+                             const QString& iconName);
+
+    QPointer<assembly::AssemblyDocument> m_document;
+    QTreeWidget* m_tree;
+    QLabel* m_empty;
+    bool m_syncing = false; // selection set from outside: no signals
+};
+
+} // namespace bl::ui

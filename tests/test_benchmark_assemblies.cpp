@@ -1,0 +1,213 @@
+// The benchmark assemblies of PLAN.md section 12 (Phase 4 exit criterion: fully mated and moving
+// correctly) and the open-time metric for a 200-component assembly (PLAN.md 11.2).
+
+#include "assembly/AssemblyFile.h"
+#include "assembly/AssemblyRebuild.h"
+#include "bench/BenchAssemblies.h"
+#include "tests/TimeLimits.h"
+
+#include <QDir>
+#include <QTemporaryDir>
+
+#include <gtest/gtest.h>
+
+#include <chrono>
+#include <cmath>
+#include <cstdio>
+
+using namespace bl;
+using assembly::AssemblyModel;
+using assembly::Component;
+
+namespace {
+
+struct Opened {
+    QTemporaryDir dir;
+    AssemblyModel model;
+    assembly::PartCache cache;
+
+    explicit Opened(bench::BenchAssembly (*make)(const QString&)) {
+        bench::BenchAssembly made = make(dir.path());
+        for (const std::string& p : made.problems) {
+            ADD_FAILURE() << p;
+        }
+        model = std::move(made.model);
+        assembly::rebuild(model, cache, dir.path());
+    }
+    const Component& component(size_t i) const { return model.components.at(i); }
+};
+
+gp_Pnt at(const Component& c, double x, double y, double z) { return gp_Pnt(x, y, z).Transformed(c.placement.trsf()); }
+
+void expectAt(const gp_Pnt& p, double x, double y, double z, const char* what) {
+    EXPECT_LT(p.Distance(gp_Pnt(x, y, z)), 1e-6) << what << " at " << p.X() << ", " << p.Y() << ", " << p.Z();
+}
+
+// Every component found and every mate holding, none adding nothing.
+void expectFullyMated(const AssemblyModel& m) {
+    for (const Component& c : m.components) {
+        EXPECT_EQ(c.state, assembly::ComponentState::Ok) << c.name.toStdString() << ": " << c.message.toStdString();
+    }
+    for (const assembly::Mate& mate : m.mates) {
+        EXPECT_EQ(mate.state, assembly::MateState::Ok) << mate.name.toStdString() << ": " << mate.message.toStdString();
+        EXPECT_FALSE(mate.warning) << mate.name.toStdString() << ": " << mate.message.toStdString();
+    }
+}
+
+// Saved and opened again (with nothing cached), it comes back where it was.
+void expectRoundTrip(Opened& a) {
+    const QString path = a.dir.filePath(QStringLiteral("benchmark.blasm"));
+    QString error;
+    ASSERT_TRUE(assembly::saveAssembly(a.model, path, &error)) << error.toStdString();
+    assembly::LoadedAssembly loaded = assembly::loadAssembly(path);
+    ASSERT_TRUE(loaded.ok) << loaded.error.toStdString();
+    assembly::PartCache cache;
+    assembly::rebuild(loaded.model, cache, a.dir.path());
+    expectFullyMated(loaded.model);
+    ASSERT_EQ(loaded.model.components.size(), a.model.components.size());
+    for (size_t i = 0; i < a.model.components.size(); ++i) {
+        const gp_Pnt was = at(a.model.components[i], 1, 2, 3);
+        const gp_Pnt is = at(loaded.model.components[i], 1, 2, 3);
+        EXPECT_LT(was.Distance(is), 1e-6) << a.model.components[i].name.toStdString();
+    }
+}
+
+double distanceToLine(const gp_Pnt& p, const gp_Pnt& on, const gp_Dir& d) {
+    const gp_Vec v(on, p);
+    return v.Crossed(gp_Vec(d)).Magnitude();
+}
+
+} // namespace
+
+TEST(BenchmarkAssemblies, HingeTurnsOnItsPin) {
+    Opened a(bench::hingeAssembly);
+    expectFullyMated(a.model);
+    ASSERT_EQ(a.model.components.size(), 3u);
+    const Component& other = a.component(1);
+    const Component& pin = a.component(2);
+    expectAt(at(other, 10, 0, 1.5), 30, 0, 1.5, "second leaf's knuckle axis");
+    expectAt(at(other, 20, 0, 1.5), 20, 0, 1.5, "second leaf's knuckle end");
+    expectAt(at(pin, 0, 0, 0), 0, 0, 1.5, "pin end");
+    expectAt(at(pin, 40, 0, 0), 40, 0, 1.5, "pin end");
+    EXPECT_EQ(a.component(0).freedom, 0);
+    EXPECT_EQ(other.freedom, 1);
+    EXPECT_EQ(pin.freedom, 1);
+
+    // Dragging the second leaf's far corner up swings it about the hinge's axis, nothing else.
+    const gp_Pnt corner(0, 33, 3);
+    const gp_Pnt before = at(other, corner.X(), corner.Y(), corner.Z());
+    const gp_Pnt axis(0, 0, 1.5);
+    assembly::solve(a.model, assembly::Drag{other.id, corner, gp_Pnt(40, -10, 40)});
+    const gp_Pnt after = at(a.component(1), corner.X(), corner.Y(), corner.Z());
+    EXPECT_NEAR(after.X(), before.X(), 1e-6);
+    EXPECT_NEAR(distanceToLine(after, axis, gp::DX()), distanceToLine(before, axis, gp::DX()), 1e-6);
+    EXPECT_GT(after.Z(), before.Z() + 10.0); // it did swing up
+    expectAt(at(a.component(1), 10, 0, 1.5), 30, 0, 1.5, "knuckle axis after the swing");
+    expectFullyMated(a.model);
+    expectRoundTrip(a);
+}
+
+TEST(BenchmarkAssemblies, ShaftTurnsInItsBearings) {
+    Opened a(bench::shaftAssembly);
+    expectFullyMated(a.model);
+    ASSERT_EQ(a.model.components.size(), 6u);
+    expectAt(at(a.component(1), 0, 0, 0), 0, 45, 0, "left bearing");
+    expectAt(at(a.component(2), 10, 0, 0), 120, 45, 0, "right bearing");
+    expectAt(at(a.component(3), 0, 0, 0), -20, 45, 0, "shaft's left end");
+    expectAt(at(a.component(3), 160, 0, 0), 140, 45, 0, "shaft's right end");
+    expectAt(at(a.component(4), 0, 0, 0), -20, 45, 0, "left pulley");
+    expectAt(at(a.component(5), 12, 0, 0), 140, 45, 0, "right pulley");
+    for (size_t i = 1; i < a.model.components.size(); ++i) {
+        EXPECT_EQ(a.component(i).freedom, 1) << a.component(i).name.toStdString(); // each turns about the shaft's axis
+    }
+
+    // A pulley pulled by its rim only turns; pulled along the shaft, it stays.
+    const Component& pulley = a.component(4);
+    const gp_Pnt rim(0, 25, 0);
+    assembly::solve(a.model, assembly::Drag{pulley.id, rim, gp_Pnt(-20, 45, 40)});
+    const gp_Pnt after = at(a.component(4), rim.X(), rim.Y(), rim.Z());
+    EXPECT_NEAR(after.X(), -20.0, 1e-6);
+    EXPECT_NEAR(distanceToLine(after, gp_Pnt(0, 45, 0), gp::DX()), 25.0, 1e-6);
+    EXPECT_GT(after.Z(), 20.0);
+    assembly::solve(a.model, assembly::Drag{pulley.id, rim, gp_Pnt(-80, 45, 40)});
+    expectAt(at(a.component(4), 0, 0, 0), -20, 45, 0, "left pulley after a pull along the shaft");
+    expectFullyMated(a.model);
+    expectRoundTrip(a);
+}
+
+TEST(BenchmarkAssemblies, ViceJawSlidesAndHandleTurnsTheScrew) {
+    Opened a(bench::viceAssembly);
+    expectFullyMated(a.model);
+    ASSERT_EQ(a.model.components.size(), 10u);
+    const Component& jaw = a.component(1);
+    const double x = at(jaw, 0, 0, 0).X();
+    expectAt(at(jaw, 0, 0, 0), x, 15, 0, "jaw corner");
+    expectAt(at(jaw, 30, 40, 30), x + 30, 55, 30, "jaw corner");
+    expectAt(at(a.component(2), 0, 0, 0), 0, 35, 0, "screw head");
+    expectAt(at(a.component(2), 120, 0, 0), 120, 35, 0, "screw tip");
+    // The handle may stand anywhere along its cross hole, but crosses the screw's axis at right angles.
+    const gp_Pnt handleMiddle = at(a.component(3), 0, 0, 0);
+    EXPECT_NEAR(handleMiddle.X(), -5.0, 1e-6);
+    const gp_Vec handleAxis(handleMiddle, at(a.component(3), 0, 0, 10));
+    EXPECT_NEAR(handleAxis.X(), 0.0, 1e-6);
+    EXPECT_NEAR(distanceToLine(gp_Pnt(-5, 35, 0), handleMiddle, gp_Dir(handleAxis)), 0.0, 1e-6);
+    expectAt(at(a.component(6), 0, 0, 0), 25, 25, 0, "fixed jaw plate");
+    expectAt(at(a.component(7), 0, 0, 0), x, 25, 0, "sliding jaw plate");
+    expectAt(at(a.component(8), 0, 0, 0), 29, 40, 18, "cap screw");
+    expectAt(at(a.component(9), 0, 0, 0), 29, 40, -18, "cap screw");
+    EXPECT_EQ(a.component(0).freedom, 0);
+    EXPECT_EQ(jaw.freedom, 1);           // slides along the base
+    EXPECT_EQ(a.component(2).freedom, 1); // the screw turns
+    EXPECT_EQ(a.component(6).freedom, 0); // the fixed jaw's plate is held
+    EXPECT_EQ(a.component(7).freedom, 1); // the sliding jaw's plate goes with it
+    EXPECT_EQ(a.component(8).freedom, 1); // cap screws turn in their holes
+    EXPECT_GE(a.component(3).freedom, 2); // the handle slides and turns in the screw, and goes round with it
+
+    // Pull the jaw open: it slides along X, its plate with it, nothing else moves.
+    const gp_Pnt grip(30, 40, 0);
+    const gp_Pnt start = at(jaw, grip.X(), grip.Y(), grip.Z());
+    assembly::solve(a.model, assembly::Drag{jaw.id, grip, start.Translated(gp_Vec(25, 30, 20))});
+    const double moved = at(a.component(1), 0, 0, 0).X() - x;
+    EXPECT_NEAR(moved, 25.0, 1e-6);
+    expectAt(at(a.component(1), 30, 40, 30), x + 25 + 30, 55, 30, "jaw corner after the pull");
+    expectAt(at(a.component(7), 0, 0, 0), x + 25, 25, 0, "sliding jaw plate after the pull");
+    expectAt(at(a.component(6), 0, 0, 0), 25, 25, 0, "fixed jaw plate after the pull");
+
+    // Swing the handle's end up: the screw turns with it and stays on its axis.
+    const Component& handle = a.component(3);
+    const gp_Pnt end(0, 0, 50);
+    const gp_Pnt endBefore = at(handle, end.X(), end.Y(), end.Z());
+    assembly::solve(a.model, assembly::Drag{handle.id, end, gp_Pnt(-5, 85, 0)});
+    const gp_Pnt endAfter = at(a.component(3), end.X(), end.Y(), end.Z());
+    EXPECT_GT(endAfter.Y(), endBefore.Y() + 20.0);
+    expectAt(at(a.component(2), 0, 0, 0), 0, 35, 0, "screw head after the swing");
+    expectAt(at(a.component(2), 120, 0, 0), 120, 35, 0, "screw tip after the swing");
+    expectFullyMated(a.model);
+    expectRoundTrip(a);
+}
+
+TEST(BenchmarkAssemblies, TwoHundredComponentsOpenQuickly) {
+    QTemporaryDir dir;
+    bench::BenchAssembly made = bench::largeAssembly(dir.path(), 200);
+    for (const std::string& p : made.problems) {
+        ADD_FAILURE() << p;
+    }
+    ASSERT_EQ(made.model.components.size(), 200u);
+    const QString path = dir.filePath(QStringLiteral("large.blasm"));
+    ASSERT_TRUE(assembly::saveAssembly(made.model, path));
+
+    const auto started = std::chrono::steady_clock::now();
+    assembly::LoadedAssembly loaded = assembly::loadAssembly(path);
+    ASSERT_TRUE(loaded.ok);
+    assembly::PartCache cache;
+    assembly::rebuild(loaded.model, cache, dir.path());
+    const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();
+    std::printf("200-component assembly (%zu mates) opened in %.3f s\n", loaded.model.mates.size(), seconds);
+    EXPECT_LT(seconds, test::timeLimit(10.0)); // PLAN.md 11.2
+    expectFullyMated(loaded.model);
+    for (size_t i = 0; i < loaded.model.components.size(); i += 2) {
+        const double x = 25.0 * static_cast<double>(i / 2);
+        expectAt(at(loaded.model.components[i], 0, 0, 0), x, 0, 0, "plate");
+        expectAt(at(loaded.model.components[i + 1], 0, 0, 0), x + 10, 0, 10, "pin");
+    }
+}

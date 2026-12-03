@@ -3,10 +3,11 @@
 # bl_bench_models: the models the benchmarks time, shared by the runner, the performance tests and
 # the app's --bench mode. bl_bench: the runner (scripts/bench.ps1 drives it).
 add_library(bl_bench_models STATIC
+    BenchAssemblies.cpp      BenchAssemblies.h
     BenchModels.cpp          BenchModels.h)
 add_library(bl::bench_models ALIAS bl_bench_models)
 target_include_directories(bl_bench_models PUBLIC ${CMAKE_SOURCE_DIR})
-target_link_libraries(bl_bench_models PUBLIC bl::doc bl::kernel bl::sketch)
+target_link_libraries(bl_bench_models PUBLIC bl::doc bl::assembly bl::kernel bl::sketch)
 set_target_properties(bl_bench_models PROPERTIES AUTOMOC OFF)
 
 if(BL_BUILD_BENCH)

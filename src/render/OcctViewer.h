@@ -30,6 +30,8 @@ public:
     virtual void mouseMove(QMouseEvent* event) = 0;
     virtual bool mouseRelease(QMouseEvent* event) = 0;
     virtual bool mouseDoubleClick(QMouseEvent* event) = 0;
+    // false: left clicks and drags it does not swallow select as usual.
+    virtual bool ownsButtons() const { return true; }
     virtual void viewChanged() {} // zoom or orientation changed (pixel-sized graphics need a rebuild)
 };
 
@@ -88,16 +90,21 @@ public:
     bool previousView();
     // Next left-drag zooms to the dragged rectangle (View HUD "Zoom to Area").
     void armZoomArea();
+    bool zoomAreaArmed() const { return m_zoomAreaArmed; }
 
     // --- Selection ------------------------------------------------------------------------------
     struct Pick {
         Handle(AIS_InteractiveObject) object;
         TopoDS_Shape shape; // picked sub-shape (face/edge/vertex) or the whole object shape
+        TopoDS_Shape local; // the sub-shape in the object's own coordinates (same, unless it was moved)
+        gp_Pnt point;       // detectAt only: where the pointer hit it
     };
     std::vector<Pick> selection() const;
     // The pickable model sub-shape (per the selection filter) under a widget position, without
     // selecting it (for commands that take model picks while they own the mouse).
     std::optional<Pick> detectAt(const QPointF& pos);
+    // A left click at a widget position, for input handlers that swallowed its press.
+    void click(const QPointF& pos, Qt::KeyboardModifiers modifiers);
     void clearSelection();         // emits selectionChanged
     void deselect(int index);      // drops one pick (index into selection()); emits selectionChanged
     // Adds a sub-shape (face/edge/vertex) of a displayed object to the selection as if it had been

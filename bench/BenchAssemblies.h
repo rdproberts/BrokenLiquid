@@ -1,0 +1,32 @@
+#pragma once
+
+// The benchmark assemblies of PLAN.md section 12 (a hinge, a shaft in bearings with pulleys, a bench
+// vice) and a large assembly for the open-time metric (PLAN.md 11.2). Each writes its part files to
+// a folder and returns the assembly made of them, with its mates set as a user would set them: the
+// components roughly where they go, each mate taking the alignment that moves them least.
+
+#include "assembly/AssemblyModel.h"
+
+#include <QString>
+
+#include <string>
+#include <vector>
+
+namespace bl::bench {
+
+struct BenchAssembly {
+    assembly::AssemblyModel model; // its components' files are in the folder; not rebuilt
+    std::vector<std::string> problems; // a part that did not build, a face that was not found
+};
+
+// Two leaves (one part file, used twice) turning on a pin: each moving part keeps one freedom.
+BenchAssembly hingeAssembly(const QString& folder);
+// A frame holding a shaft in two bearings, with a pulley at each end: everything turns in place.
+BenchAssembly shaftAssembly(const QString& folder);
+// A bench vice: base with a fixed jaw, a sliding jaw, the screw and its handle with knobs, jaw
+// plates and cap screws; ten components.
+BenchAssembly viceAssembly(const QString& folder);
+// `count` components of a few part files, in rows of pins standing in plates, all mated.
+BenchAssembly largeAssembly(const QString& folder, int count);
+
+} // namespace bl::bench

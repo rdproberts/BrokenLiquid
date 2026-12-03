@@ -1,0 +1,458 @@
+// The main window's assembly documents (PLAN.md 6.8): new, open, save, inserting components and the
+// edits the Assembly Tree asks for. Mate and move commands live in their own files.
+
+#include "ui/MainWindow.h"
+
+#include "assembly/AssemblyDocument.h"
+#include "assembly/AssemblyFile.h"
+#include "assembly/MateGeometry.h"
+#include "bench/BenchAssemblies.h"
+#include "core/Settings.h"
+#include "doc/Document.h"
+#include "doc/PartFile.h"
+#include "ui/AssemblyTreePanel.h"
+#include "ui/DocumentView.h"
+#include "ui/MateCommand.h"
+#include "ui/MoveComponentCommand.h"
+
+#include <Bnd_Box.hxx>
+
+#include <spdlog/spdlog.h>
+
+#include <QApplication>
+#include <QDir>
+#include <QFileDialog>
+#include <QFileInfo>
+#include <QMessageBox>
+#include <QMouseEvent>
+#include <QStatusBar>
+#include <QTabWidget>
+#include <QTemporaryDir>
+
+#include <map>
+#include <set>
+
+namespace bl::ui {
+namespace {
+
+QString startFolder(const assembly::AssemblyDocument* a) {
+    if (a && !a->filePath().isEmpty()) {
+        return QFileInfo(a->filePath()).absolutePath();
+    }
+    return QString::fromStdString(Settings::global().get<std::string>("files.lastDir", ""));
+}
+
+} // namespace
+
+assembly::AssemblyDocument* MainWindow::newAssembly() {
+    assembly::AssemblyModel model;
+    model.units = newDocumentUnits();
+    auto document = std::make_unique<assembly::AssemblyDocument>(tr("Assembly%1").arg(++m_assemblyCounter),
+                                                                 std::move(model), *m_partCache);
+    DocumentView* view = addDocument(std::move(document));
+    showStatus(tr("New assembly. Insert Component adds parts to it; the first one is fixed in place."), 8000);
+    return view->assembly();
+}
+
+void MainWindow::openAssembly(const QString& path) {
+    const QString absolute = QFileInfo(path).absoluteFilePath();
+    for (DocumentView* view : views()) {
+        if (QFileInfo(view->base()->filePath()).absoluteFilePath() == absolute) {
+            m_documents->setCurrentWidget(view); // already open
+            return;
+        }
+    }
+    QApplication::setOverrideCursor(Qt::BusyCursor);
+    assembly::LoadedAssembly loaded = assembly::loadAssembly(absolute);
+    if (!loaded.ok) {
+        QApplication::restoreOverrideCursor();
+        QMessageBox::warning(this, tr("Open"), loaded.error);
+        return;
+    }
+    if (doc::Document* d = activeDocument(); d && d->isPristine() && d->filePath().isEmpty()) {
+        closeDocument(m_documents->indexOf(m_activeView));
+    }
+    auto document = std::make_unique<assembly::AssemblyDocument>(QFileInfo(path).completeBaseName(),
+                                                                 std::move(loaded.model), *m_partCache, absolute);
+    assembly::AssemblyDocument* a = document.get();
+    addDocument(std::move(document));
+    QApplication::restoreOverrideCursor();
+    addRecentFile(absolute);
+    Settings::global().set("files.lastDir", QFileInfo(path).absolutePath().toStdString());
+
+    // Part files that are not there: offer to point at them (each file once, for all its components).
+    std::map<QString, QString> missing; // file -> component name, for the dialog title
+    for (const assembly::Component& c : a->model().components) {
+        if (c.state == assembly::ComponentState::Missing) {
+            missing.try_emplace(c.file, c.name);
+        }
+    }
+    if (!missing.empty() &&
+        QMessageBox::question(this, tr("Open"),
+                              tr("%n part file(s) of %1 could not be found. Locate them now?", nullptr,
+                                 static_cast<int>(missing.size()))
+                                  .arg(QFileInfo(path).fileName())) == QMessageBox::Yes) {
+        std::map<QString, QString> found;
+        for (const auto& [file, name] : missing) {
+            const QString chosen = QFileDialog::getOpenFileName(
+                this, tr("Locate %1").arg(QFileInfo(file).fileName()), QFileInfo(absolute).absolutePath(),
+                tr("BrokenLiquid parts (*.blpart)"));
+            if (!chosen.isEmpty()) {
+                found.emplace(file, QFileInfo(chosen).absoluteFilePath());
+            }
+        }
+        if (!found.empty()) {
+            a->transact(tr("Locate Part Files"), [&found](assembly::AssemblyModel& m) {
+                for (assembly::Component& c : m.components) {
+                    if (const auto it = found.find(c.file); it != found.end()) {
+                        c.file = it->second;
+                        c.fileId = {}; // taken from the file found
+                    }
+                }
+                return true;
+            });
+        }
+    }
+    int broken = 0;
+    for (const assembly::Mate& m : a->model().mates) {
+        broken += m.state == assembly::MateState::Broken || m.state == assembly::MateState::Conflicting ? 1 : 0;
+    }
+    showStatus(broken ? tr("Opened %1: %n mate(s) cannot hold (red in the tree).", nullptr, broken)
+                            .arg(QFileInfo(path).fileName())
+                      : tr("Opened %1.").arg(QFileInfo(path).fileName()),
+               6000);
+}
+
+bool MainWindow::saveAssembly(DocumentView* view, bool saveAs) {
+    assembly::AssemblyDocument* a = view->assembly();
+    QString path = a->filePath();
+    const auto isAssembly = [](const QString& p) {
+        return QFileInfo(p).suffix().compare(QLatin1String(assembly::kAssemblyExtension), Qt::CaseInsensitive) == 0;
+    };
+    if (saveAs || !isAssembly(path)) {
+        const QString dir = startFolder(a);
+        const QString suggestion = QDir(dir).filePath(a->title() + QStringLiteral(".blasm"));
+        path = QFileDialog::getSaveFileName(this, tr("Save As"), suggestion, tr("BrokenLiquid assemblies (*.blasm)"));
+        if (path.isEmpty()) {
+            return false;
+        }
+        if (!isAssembly(path)) {
+            path += QStringLiteral(".blasm");
+        }
+    }
+    QString error;
+    if (!assembly::saveAssembly(a->model(), path, &error)) {
+        QMessageBox::warning(this, tr("Save"), error);
+        return false;
+    }
+    a->setFilePath(QFileInfo(path).absoluteFilePath());
+    a->setTitle(QFileInfo(path).completeBaseName());
+    a->markSaved();
+    addRecentFile(path);
+    Settings::global().set("files.lastDir", QFileInfo(path).absolutePath().toStdString());
+    showStatus(tr("Saved %1. Its parts are in their own files.").arg(QDir::toNativeSeparators(path)));
+    updateTabText(view);
+    return true;
+}
+
+void MainWindow::insertComponent(const QString& chosen) {
+    assembly::AssemblyDocument* a = activeAssembly();
+    if (!a) {
+        return;
+    }
+    finishCommand(false);
+    QString path = chosen;
+    if (path.isEmpty()) {
+        path = QFileDialog::getOpenFileName(this, tr("Insert Component"), startFolder(a), tr("BrokenLiquid parts (*.blpart)"));
+        if (path.isEmpty()) {
+            return;
+        }
+    }
+    path = QFileInfo(path).absoluteFilePath();
+    QApplication::setOverrideCursor(Qt::BusyCursor);
+    const assembly::PartCache::Entry& entry = m_partCache->get(path);
+    QApplication::restoreOverrideCursor();
+    if (!entry.part) {
+        QMessageBox::warning(this, tr("Insert Component"), entry.error);
+        return;
+    }
+    // An unsaved part open in a tab: the component shows the file as saved.
+    for (DocumentView* view : views()) {
+        if (view->document() && view->document()->isModified() &&
+            QFileInfo(view->document()->filePath()).absoluteFilePath().compare(path, Qt::CaseInsensitive) == 0) {
+            showStatus(tr("%1 has unsaved changes: the assembly shows it as last saved.").arg(QFileInfo(path).fileName()),
+                       8000);
+        }
+    }
+
+    const bool first = a->model().components.empty();
+    assembly::Placement placement;
+    if (!first) {
+        // Beside what is there already, so it can be seen and picked; mates then put it in place.
+        Bnd_Box box;
+        if (m_activeView->bounds(box)) {
+            double x0 = 0, y0 = 0, z0 = 0, x1 = 0, y1 = 0, z1 = 0;
+            box.Get(x0, y0, z0, x1, y1, z1);
+            const assembly::Extent e = assembly::extentOf(*entry.part);
+            const double gap = 0.25 * std::max(e.size, 10.0);
+            placement.position = gp_XYZ(x1 + gap + e.size - e.middle.x(), 0.5 * (y0 + y1) - e.middle.y(),
+                                        0.5 * (z0 + z1) - e.middle.z());
+        }
+    }
+    QUuid id;
+    const QUuid fileId = entry.part->fileId;
+    a->transact(tr("Insert Component"), [&](assembly::AssemblyModel& m) {
+        assembly::Component c;
+        c.file = path;
+        c.fileId = fileId;
+        c.name = assembly::componentName(m, path);
+        c.fixed = first;
+        c.placement = placement;
+        id = c.id;
+        m.components.push_back(std::move(c));
+        return true;
+    });
+    m_activeView->selectBodies({id});
+    m_assemblyTree->setSelectedComponents({id});
+    const assembly::Component* c = a->model().component(id);
+    showStatus(first ? tr("%1 is fixed where it is: the other components are mated to it.").arg(c ? c->name : QString())
+                     : tr("Inserted %1. Mate it to put it in place.").arg(c ? c->name : QString()),
+               8000);
+}
+
+void MainWindow::startMate(const QUuid& editing) {
+    if (activeAssembly()) {
+        startCommand(std::make_unique<MateCommand>(*this, editing));
+    }
+}
+
+void MainWindow::startMoveComponent(bool rotate) {
+    if (activeAssembly()) {
+        startCommand(std::make_unique<MoveComponentCommand>(*this, rotate));
+    }
+}
+
+void MainWindow::openComponentPart(const QUuid& component) {
+    const assembly::AssemblyDocument* a = activeAssembly();
+    const assembly::Component* c = a ? a->model().component(component) : nullptr;
+    if (!c) {
+        return;
+    }
+    if (c->state != assembly::ComponentState::Ok) {
+        showStatus(c->message, 8000);
+        return;
+    }
+    openPart(c->file);
+}
+
+void MainWindow::editComponents(const QString& label, const QList<QUuid>& ids,
+                                const std::function<void(assembly::Component&)>& change) {
+    assembly::AssemblyDocument* a = activeAssembly();
+    if (!a || ids.isEmpty()) {
+        return;
+    }
+    finishCommand(false);
+    a->transact(label, [&](assembly::AssemblyModel& m) {
+        for (assembly::Component& c : m.components) {
+            if (ids.contains(c.id)) {
+                change(c);
+            }
+        }
+        return true;
+    });
+}
+
+void MainWindow::deleteComponents(const QList<QUuid>& ids) {
+    assembly::AssemblyDocument* a = activeAssembly();
+    if (!a || ids.isEmpty()) {
+        return;
+    }
+    finishCommand(false);
+    int mates = 0;
+    a->transact(tr("Delete Components"), [&](assembly::AssemblyModel& m) {
+        std::erase_if(m.components, [&ids](const assembly::Component& c) { return ids.contains(c.id); });
+        mates = static_cast<int>(std::erase_if(m.mates, [&ids](const assembly::Mate& mate) {
+            return ids.contains(mate.refs[0].component) || ids.contains(mate.refs[1].component);
+        }));
+        return true;
+    });
+    showStatus(mates ? tr("Deleted %n component(s) and the %1 mate(s) that held them.", nullptr, static_cast<int>(ids.size()))
+                           .arg(mates)
+                     : tr("Deleted %n component(s).", nullptr, static_cast<int>(ids.size())));
+}
+
+void MainWindow::editMates(const QString& label, const QList<QUuid>& ids, const std::function<void(assembly::Mate&)>& change) {
+    assembly::AssemblyDocument* a = activeAssembly();
+    if (!a || ids.isEmpty()) {
+        return;
+    }
+    finishCommand(false);
+    a->transact(label, [&](assembly::AssemblyModel& m) {
+        for (assembly::Mate& mate : m.mates) {
+            if (ids.contains(mate.id)) {
+                change(mate);
+            }
+        }
+        return true;
+    });
+}
+
+void MainWindow::deleteMates(const QList<QUuid>& ids) {
+    assembly::AssemblyDocument* a = activeAssembly();
+    if (!a || ids.isEmpty()) {
+        return;
+    }
+    finishCommand(false);
+    a->transact(tr("Delete Mates"), [&ids](assembly::AssemblyModel& m) {
+        std::erase_if(m.mates, [&ids](const assembly::Mate& mate) { return ids.contains(mate.id); });
+        return true;
+    });
+}
+
+void MainWindow::reloadAssembliesUsing(const QString& partPath) {
+    for (DocumentView* view : views()) {
+        if (assembly::AssemblyDocument* a = view->assembly(); a && a->usesFile(partPath)) {
+            a->reloadParts();
+        }
+    }
+}
+
+void MainWindow::showAssemblyIssues() {
+    const assembly::AssemblyDocument* a = activeAssembly();
+    if (!a) {
+        return;
+    }
+    QStringList lines;
+    for (const assembly::Component& c : a->model().components) {
+        if (c.state != assembly::ComponentState::Ok) {
+            lines << QStringLiteral("<p><b>%1</b>: %2</p>").arg(c.name.toHtmlEscaped(), c.message.toHtmlEscaped());
+        }
+    }
+    for (const assembly::Mate& m : a->model().mates) {
+        if (m.state == assembly::MateState::Ok && !m.warning) {
+            continue;
+        }
+        if (m.state == assembly::MateState::Suppressed) {
+            continue;
+        }
+        lines << QStringLiteral("<p><b>%1</b> (%2): %3</p>")
+                     .arg(m.name.toHtmlEscaped(), QString::fromLatin1(assembly::mateStateName(m.state)),
+                          m.message.toHtmlEscaped());
+    }
+    QMessageBox box(QMessageBox::Information, tr("Assembly Issues"),
+                    lines.isEmpty() ? tr("Every component is found and every mate holds.") : lines.join(QString()),
+                    QMessageBox::Ok, this);
+    box.setTextFormat(Qt::RichText);
+    box.exec();
+}
+
+void MainWindow::openDemoAssembly() {
+    static const QTemporaryDir folder; // removed when the app closes
+    const bench::BenchAssembly vice = bench::viceAssembly(folder.path());
+    const QString path = folder.filePath(QStringLiteral("bench vice.blasm"));
+    if (!vice.problems.empty() || !assembly::saveAssembly(vice.model, path)) {
+        spdlog::error("demo assembly: {}", vice.problems.empty() ? "cannot be saved" : vice.problems.front());
+        return;
+    }
+    openAssembly(path);
+}
+
+void MainWindow::runAssemblyDemo(const QString& demo) {
+    assembly::AssemblyDocument* a = activeAssembly();
+    if (!a || a->model().components.size() < 4 || a->model().mates.empty()) {
+        return;
+    }
+    if (demo == QLatin1String("assembly-mate")) {
+        // The last mate taken out and the component it held moved away: mating the same two faces
+        // again, stopped in the panel.
+        const assembly::Mate last = a->model().mates.back();
+        a->transact(tr("Delete Mates"), [&last](assembly::AssemblyModel& m) {
+            m.mates.pop_back();
+            for (assembly::Component& c : m.components) {
+                if (c.id == last.refs[0].component) {
+                    c.placement.position += gp_XYZ(5.0, 30.0, 0.0);
+                }
+            }
+            return true;
+        });
+        startMate();
+        auto* mate = dynamic_cast<MateCommand*>(m_command.get());
+        mate->pick(last.refs[0]);
+        mate->pick(last.refs[1]);
+        const assembly::Mate& shown = a->model().mates.back();
+        spdlog::info("demo assembly: {} {} previewed", shown.name.toStdString(), assembly::mateStateName(shown.state));
+    } else if (demo == QLatin1String("assembly-move")) {
+        // The sliding jaw pulled open with the mouse, then clicked, with the command's panel showing.
+        startMoveComponent(false);
+        render::OcctViewer* viewer = m_activeView->viewer();
+        const assembly::Component jaw = a->model().components[1];
+        const gp_Pnt grip = gp_Pnt(20, 40, 0).Transformed(jaw.placement.trsf());
+        const QPointF from = viewer->toWidget(grip);
+        const QPointF to = viewer->toWidget(grip.Translated(gp_Vec(25, 0, 0)));
+        const auto mouse = [viewer](QEvent::Type type, const QPointF& at, Qt::MouseButton button, Qt::MouseButtons buttons) {
+            QMouseEvent event(type, at, viewer->mapToGlobal(at), button, buttons, Qt::NoModifier);
+            QApplication::sendEvent(viewer, &event);
+        };
+        mouse(QEvent::MouseButtonPress, from, Qt::LeftButton, Qt::LeftButton);
+        for (int i = 1; i <= 10; ++i) {
+            mouse(QEvent::MouseMove, from + (to - from) * (i / 10.0), Qt::NoButton, Qt::LeftButton);
+        }
+        mouse(QEvent::MouseButtonRelease, to, Qt::LeftButton, Qt::NoButton);
+        mouse(QEvent::MouseButtonPress, to, Qt::LeftButton, Qt::LeftButton); // and a click selects it
+        mouse(QEvent::MouseButtonRelease, to, Qt::LeftButton, Qt::NoButton);
+        spdlog::info("demo assembly: the jaw moved {:.2f} mm, undo: {}",
+                     a->model().components[1].placement.position.X() - jaw.placement.position.X(),
+                     a->undoLabel().toStdString());
+    }
+}
+
+void MainWindow::connectAssemblyTree() {
+    AssemblyTreePanel* t = m_assemblyTree;
+    connect(t, &AssemblyTreePanel::componentSelectionChanged, this, [this](const QList<QUuid>& ids) {
+        if (m_activeView && m_activeView->assembly() && !m_command) {
+            m_activeView->selectBodies(ids);
+            updateSelectionStatus();
+        }
+    });
+    connect(t, &AssemblyTreePanel::openPartRequested, this, &MainWindow::openComponentPart);
+    connect(t, &AssemblyTreePanel::fixRequested, this, [this](const QList<QUuid>& ids, bool fixed) {
+        editComponents(fixed ? tr("Fix") : tr("Float"), ids, [fixed](assembly::Component& c) { c.fixed = fixed; });
+    });
+    connect(t, &AssemblyTreePanel::visibilityRequested, this, [this](const QList<QUuid>& ids, bool visible) {
+        editComponents(visible ? tr("Show Components") : tr("Hide Components"), ids,
+                       [visible](assembly::Component& c) { c.hidden = !visible; });
+    });
+    connect(t, &AssemblyTreePanel::suppressRequested, this, [this](const QList<QUuid>& ids, bool suppressed) {
+        editComponents(suppressed ? tr("Suppress Components") : tr("Unsuppress Components"), ids,
+                       [suppressed](assembly::Component& c) { c.suppressed = suppressed; });
+    });
+    connect(t, &AssemblyTreePanel::transparencyRequested, this, [this](const QList<QUuid>& ids, bool transparent) {
+        editComponents(tr("Transparency"), ids, [transparent](assembly::Component& c) { c.transparent = transparent; });
+    });
+    connect(t, &AssemblyTreePanel::componentRenameRequested, this, [this](const QUuid& id, const QString& name) {
+        editComponents(tr("Rename Component"), {id}, [&name](assembly::Component& c) { c.name = name; });
+    });
+    connect(t, &AssemblyTreePanel::componentDeleteRequested, this, &MainWindow::deleteComponents);
+    connect(t, &AssemblyTreePanel::mateSuppressRequested, this, [this](const QList<QUuid>& ids, bool suppressed) {
+        editMates(suppressed ? tr("Suppress Mates") : tr("Unsuppress Mates"), ids,
+                  [suppressed](assembly::Mate& m) { m.suppressed = suppressed; });
+    });
+    connect(t, &AssemblyTreePanel::mateFlipRequested, this, [this](const QUuid& id) {
+        editMates(tr("Flip Mate Alignment"), {id}, [](assembly::Mate& m) {
+            m.alignment = m.alignment == assembly::Alignment::Aligned ? assembly::Alignment::AntiAligned
+                                                                      : assembly::Alignment::Aligned;
+        });
+    });
+    connect(t, &AssemblyTreePanel::mateRenameRequested, this, [this](const QUuid& id, const QString& name) {
+        editMates(tr("Rename Mate"), {id}, [&name](assembly::Mate& m) { m.name = name; });
+    });
+    connect(t, &AssemblyTreePanel::mateDeleteRequested, this, &MainWindow::deleteMates);
+    connect(t, &AssemblyTreePanel::mateEditRequested, this, [this](const QUuid& id) { startMate(id); });
+    connect(t, &AssemblyTreePanel::referenceSelected, this, [this](const assembly::MateRef& ref) {
+        if (auto* mate = dynamic_cast<MateCommand*>(m_command.get())) {
+            mate->pick(ref);
+        }
+    });
+}
+
+} // namespace bl::ui

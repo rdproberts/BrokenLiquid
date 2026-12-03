@@ -93,6 +93,9 @@ struct Target {
     int part = -1;
     Vec3 local = Vec3::Zero(); // the point, in the part's coordinates
     Vec3 world = Vec3::Zero(); // where it should go
+    // Unit direction: anywhere on the line through `world` along it will do (what the eye sees under
+    // the pointer). Zero: `world` itself.
+    Vec3 along = Vec3::Zero();
 };
 
 enum class MateStatus {

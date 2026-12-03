@@ -1,0 +1,391 @@
+#include "ui/AssemblyTreePanel.h"
+
+#include "assembly/AssemblyDocument.h"
+#include "ui/Icons.h"
+
+#include <QAction>
+#include <QInputDialog>
+#include <QKeyEvent>
+#include <QLabel>
+#include <QMenu>
+#include <QTreeWidget>
+#include <QTreeWidgetItemIterator>
+#include <QVBoxLayout>
+
+#include <set>
+
+namespace bl::ui {
+namespace {
+
+constexpr int kKindRole = Qt::UserRole + 1;
+constexpr int kIdRole = Qt::UserRole + 2;
+
+enum Kind { Other = 0, ComponentItem, MateItem, PlaneItem, OriginItem };
+
+QUuid idOf(const QTreeWidgetItem* item) { return QUuid::fromString(item->data(0, kIdRole).toString()); }
+int kindOf(const QTreeWidgetItem* item) { return item->data(0, kKindRole).toInt(); }
+
+QColor errorColor() { return QColor(0xd0, 0x30, 0x30); }
+QColor warningColor() { return QColor(0xb0, 0x74, 0x08); }
+QColor quietColor() { return QColor(0x88, 0x88, 0x88); }
+
+// "(f)" fixed, "(-)" still free to move, nothing when the mates hold it fully.
+QString componentText(const assembly::Component& c) {
+    QString prefix;
+    if (c.fixed) {
+        prefix = QStringLiteral("(f) ");
+    } else if (c.part && !c.suppressed && c.freedom > 0) {
+        prefix = QStringLiteral("(-) ");
+    }
+    QString text = prefix + c.name;
+    if (c.state == assembly::ComponentState::Missing) {
+        text += QObject::tr(" (missing)");
+    } else if (c.state == assembly::ComponentState::Failed) {
+        text += QObject::tr(" (cannot open)");
+    }
+    return text;
+}
+
+QString componentTip(const assembly::Component& c) {
+    QStringList lines{c.file};
+    if (!c.message.isEmpty()) {
+        lines << c.message;
+    } else if (c.fixed) {
+        lines << QObject::tr("Fixed: never moved by mates or dragging.");
+    } else if (c.part && !c.suppressed) {
+        lines << (c.freedom > 0 ? QObject::tr("%n degree(s) of freedom left.", nullptr, c.freedom)
+                                : QObject::tr("Fully defined by its mates."));
+    }
+    return lines.join(QLatin1Char('\n'));
+}
+
+QString partnerNames(const assembly::AssemblyModel& model, const assembly::Mate& m) {
+    QStringList names;
+    for (const assembly::MateRef& ref : m.refs) {
+        if (ref.component.isNull()) {
+            names << QObject::tr("Assembly");
+        } else if (const assembly::Component* c = model.component(ref.component)) {
+            names << c->name;
+        } else {
+            names << QObject::tr("(deleted)");
+        }
+    }
+    return names.join(QStringLiteral(", "));
+}
+
+} // namespace
+
+AssemblyTreePanel::AssemblyTreePanel(QWidget* parent)
+    : QWidget(parent), m_tree(new QTreeWidget(this)), m_empty(new QLabel(this)) {
+    setObjectName(QStringLiteral("AssemblyTreePanel"));
+    auto* layout = new QVBoxLayout(this);
+    layout->setContentsMargins(4, 4, 4, 4);
+    layout->setSpacing(4);
+
+    m_tree->setHeaderHidden(true);
+    m_tree->setIconSize(QSize(18, 18));
+    m_tree->setIndentation(16);
+    m_tree->setUniformRowHeights(true);
+    m_tree->setAnimated(true);
+    m_tree->setSelectionMode(QAbstractItemView::ExtendedSelection);
+    m_tree->setContextMenuPolicy(Qt::CustomContextMenu);
+    m_tree->setObjectName(QStringLiteral("AssemblyTree"));
+    layout->addWidget(m_tree, 1);
+
+    m_empty->setObjectName(QStringLiteral("PaneHint"));
+    m_empty->setWordWrap(true);
+    m_empty->setAlignment(Qt::AlignTop | Qt::AlignLeft);
+    m_empty->setMargin(8);
+    m_empty->setText(tr("No assembly is open."));
+    layout->addWidget(m_empty, 1);
+    m_tree->hide();
+
+    connect(m_tree, &QTreeWidget::itemSelectionChanged, this, [this] {
+        if (m_syncing) {
+            return;
+        }
+        emit componentSelectionChanged(selectedComponents());
+        emit mateSelectionChanged(selectedMates());
+        if (const auto ref = selectedReference()) {
+            emit referenceSelected(*ref);
+        }
+    });
+    connect(m_tree, &QTreeWidget::itemActivated, this, [this](QTreeWidgetItem* item) {
+        if (kindOf(item) == MateItem) {
+            emit mateEditRequested(idOf(item));
+        } else if (kindOf(item) == ComponentItem) {
+            emit openPartRequested(idOf(item));
+        }
+    });
+    connect(m_tree, &QWidget::customContextMenuRequested, this, &AssemblyTreePanel::showContextMenu);
+}
+
+void AssemblyTreePanel::setDocument(assembly::AssemblyDocument* document) {
+    if (m_document) {
+        disconnect(m_document, nullptr, this, nullptr);
+    }
+    m_document = document;
+    if (m_document) {
+        // Not at every step of a drag: what the tree shows changes when it ends.
+        connect(m_document, &doc::DocumentBase::modelChanged, this, [this] {
+            if (!m_document->dragging()) {
+                rebuild();
+            }
+        });
+        connect(m_document, &doc::DocumentBase::historyChanged, this, &AssemblyTreePanel::rebuild);
+        connect(m_document, &doc::DocumentBase::titleChanged, this, &AssemblyTreePanel::rebuild);
+    }
+    m_tree->setVisible(m_document != nullptr);
+    m_empty->setVisible(m_document == nullptr);
+    rebuild();
+}
+
+QTreeWidgetItem* AssemblyTreePanel::addNode(QTreeWidgetItem* parent, int kind, const QString& id, const QString& text,
+                                            const QString& iconName) {
+    auto* item = parent ? new QTreeWidgetItem(parent) : new QTreeWidgetItem(m_tree);
+    item->setText(0, text);
+    item->setIcon(0, icon(iconName));
+    item->setData(0, kKindRole, kind);
+    item->setData(0, kIdRole, id);
+    return item;
+}
+
+void AssemblyTreePanel::rebuild() {
+    // Keep what was selected and which components were open across the rebuild.
+    std::set<QString> selected, expanded;
+    for (QTreeWidgetItemIterator it(m_tree); *it; ++it) {
+        const QString key = (*it)->data(0, kIdRole).toString() + QLatin1Char('/') +
+                            ((*it)->parent() ? (*it)->parent()->data(0, kIdRole).toString() : QString());
+        if ((*it)->isSelected()) {
+            selected.insert(key);
+        }
+        if ((*it)->isExpanded()) {
+            expanded.insert(key);
+        }
+    }
+    const bool fresh = m_tree->topLevelItemCount() == 0;
+    m_syncing = true;
+    m_tree->clear();
+    if (!m_document) {
+        m_syncing = false;
+        return;
+    }
+    const assembly::AssemblyModel& model = m_document->model();
+    QTreeWidgetItem* root = addNode(nullptr, Other, QStringLiteral("assembly"), m_document->title(),
+                                    QStringLiteral("tree-assembly"));
+    const auto addReferences = [this](QTreeWidgetItem* parent) {
+        addNode(parent, PlaneItem, QStringLiteral("0"), tr("Front Plane"), QStringLiteral("tree-plane"));
+        addNode(parent, PlaneItem, QStringLiteral("1"), tr("Top Plane"), QStringLiteral("tree-plane"));
+        addNode(parent, PlaneItem, QStringLiteral("2"), tr("Right Plane"), QStringLiteral("tree-plane"));
+        addNode(parent, OriginItem, QStringLiteral("origin"), tr("Origin"), QStringLiteral("tree-origin"));
+    };
+    addReferences(root);
+
+    auto styleMate = [](QTreeWidgetItem* item, const assembly::Mate& m) {
+        using assembly::MateState;
+        switch (m.state) {
+        case MateState::Conflicting:
+        case MateState::Broken:
+        case MateState::Unsupported: item->setForeground(0, errorColor()); break;
+        case MateState::Redundant: item->setForeground(0, warningColor()); break;
+        case MateState::Suppressed: item->setForeground(0, quietColor()); break;
+        case MateState::Ok:
+            if (m.warning) {
+                item->setForeground(0, warningColor());
+            }
+            break;
+        }
+        item->setToolTip(0, m.message);
+    };
+
+    for (const assembly::Component& c : model.components) {
+        QTreeWidgetItem* item = addNode(root, ComponentItem, c.id.toString(QUuid::WithoutBraces), componentText(c),
+                                        QStringLiteral("tree-part"));
+        item->setToolTip(0, componentTip(c));
+        if (c.state != assembly::ComponentState::Ok) {
+            item->setForeground(0, errorColor());
+        } else if (c.hidden || c.suppressed) {
+            item->setForeground(0, quietColor());
+        }
+        if (c.suppressed) {
+            QFont font = item->font(0);
+            font.setItalic(true);
+            item->setFont(0, font);
+        }
+        for (const assembly::Mate& m : model.mates) {
+            if (m.refs[0].component == c.id || m.refs[1].component == c.id) {
+                QTreeWidgetItem* child = addNode(item, MateItem, m.id.toString(QUuid::WithoutBraces), m.name,
+                                                 QStringLiteral("tree-mate"));
+                styleMate(child, m);
+            }
+        }
+        if (c.part) {
+            addReferences(item);
+        }
+    }
+    QTreeWidgetItem* mates = addNode(root, Other, QStringLiteral("mates"), tr("Mates"), QStringLiteral("tree-folder"));
+    for (const assembly::Mate& m : model.mates) {
+        QTreeWidgetItem* item = addNode(mates, MateItem, m.id.toString(QUuid::WithoutBraces),
+                                        QStringLiteral("%1 (%2)").arg(m.name, partnerNames(model, m)),
+                                        QStringLiteral("tree-mate"));
+        styleMate(item, m);
+    }
+
+    root->setExpanded(true);
+    mates->setExpanded(true);
+    for (QTreeWidgetItemIterator it(m_tree); *it; ++it) {
+        const QString key = (*it)->data(0, kIdRole).toString() + QLatin1Char('/') +
+                            ((*it)->parent() ? (*it)->parent()->data(0, kIdRole).toString() : QString());
+        if (selected.contains(key)) {
+            (*it)->setSelected(true);
+        }
+        if (!fresh && expanded.contains(key)) {
+            (*it)->setExpanded(true);
+        }
+    }
+    m_syncing = false;
+}
+
+QList<QUuid> AssemblyTreePanel::selectedComponents() const {
+    QList<QUuid> ids;
+    for (const QTreeWidgetItem* item : m_tree->selectedItems()) {
+        if (kindOf(item) == ComponentItem && !ids.contains(idOf(item))) {
+            ids << idOf(item);
+        }
+    }
+    return ids;
+}
+
+QList<QUuid> AssemblyTreePanel::selectedMates() const {
+    QList<QUuid> ids;
+    for (const QTreeWidgetItem* item : m_tree->selectedItems()) {
+        if (kindOf(item) == MateItem && !ids.contains(idOf(item))) {
+            ids << idOf(item);
+        }
+    }
+    return ids;
+}
+
+std::optional<assembly::MateRef> AssemblyTreePanel::selectedReference() const {
+    for (const QTreeWidgetItem* item : m_tree->selectedItems()) {
+        if (kindOf(item) != PlaneItem && kindOf(item) != OriginItem) {
+            continue;
+        }
+        assembly::MateRef ref;
+        ref.kind = kindOf(item) == PlaneItem ? assembly::MateRef::Kind::Plane : assembly::MateRef::Kind::Origin;
+        if (ref.kind == assembly::MateRef::Kind::Plane) {
+            ref.plane = item->data(0, kIdRole).toString().toInt();
+        }
+        if (item->parent() && kindOf(item->parent()) == ComponentItem) {
+            ref.component = idOf(item->parent());
+        }
+        return ref;
+    }
+    return std::nullopt;
+}
+
+void AssemblyTreePanel::setSelectedComponents(const QList<QUuid>& ids) {
+    m_syncing = true;
+    m_tree->clearSelection();
+    for (QTreeWidgetItemIterator it(m_tree); *it; ++it) {
+        if (kindOf(*it) == ComponentItem && ids.contains(idOf(*it))) {
+            (*it)->setSelected(true);
+        }
+    }
+    m_syncing = false;
+}
+
+void AssemblyTreePanel::showContextMenu(const QPoint& pos) {
+    QTreeWidgetItem* item = m_tree->itemAt(pos);
+    if (!m_document || !item) {
+        return;
+    }
+    const assembly::AssemblyModel& model = m_document->model();
+    QMenu menu(this);
+    const QPoint where = m_tree->viewport()->mapToGlobal(pos);
+
+    if (kindOf(item) == ComponentItem) {
+        if (!item->isSelected()) {
+            m_tree->clearSelection();
+            item->setSelected(true);
+        }
+        const QList<QUuid> ids = selectedComponents();
+        const assembly::Component* c = model.component(idOf(item));
+        if (!c) {
+            return;
+        }
+        QAction* open = menu.addAction(icon(QStringLiteral("open")), tr("Open Part"));
+        open->setEnabled(c->state == assembly::ComponentState::Ok);
+        menu.addSeparator();
+        QAction* fix = menu.addAction(c->fixed ? tr("Float") : tr("Fix"));
+        QAction* hide = menu.addAction(c->hidden ? tr("Show") : tr("Hide"));
+        QAction* suppress = menu.addAction(c->suppressed ? tr("Unsuppress") : tr("Suppress"));
+        QAction* transparent = menu.addAction(tr("Transparent"));
+        transparent->setCheckable(true);
+        transparent->setChecked(c->transparent);
+        menu.addSeparator();
+        QAction* rename = menu.addAction(tr("Rename…"));
+        rename->setEnabled(ids.size() == 1);
+        QAction* remove = menu.addAction(icon(QStringLiteral("delete")), tr("Delete"));
+        QAction* chosen = menu.exec(where);
+        if (chosen == open) {
+            emit openPartRequested(c->id);
+        } else if (chosen == fix) {
+            emit fixRequested(ids, !c->fixed);
+        } else if (chosen == hide) {
+            emit visibilityRequested(ids, c->hidden);
+        } else if (chosen == suppress) {
+            emit suppressRequested(ids, !c->suppressed);
+        } else if (chosen == transparent) {
+            emit transparencyRequested(ids, !c->transparent);
+        } else if (chosen == rename) {
+            bool ok = false;
+            const QString name =
+                QInputDialog::getText(this, tr("Rename Component"), tr("Name:"), QLineEdit::Normal, c->name, &ok);
+            if (ok && !name.trimmed().isEmpty()) {
+                emit componentRenameRequested(c->id, name.trimmed());
+            }
+        } else if (chosen == remove) {
+            emit componentDeleteRequested(ids);
+        }
+        return;
+    }
+    if (kindOf(item) == MateItem) {
+        if (!item->isSelected()) {
+            m_tree->clearSelection();
+            item->setSelected(true);
+        }
+        const QList<QUuid> ids = selectedMates();
+        const assembly::Mate* m = model.mate(idOf(item));
+        if (!m) {
+            return;
+        }
+        QAction* edit = menu.addAction(icon(QStringLiteral("mate")), tr("Edit Mate"));
+        QAction* flip = menu.addAction(tr("Flip Alignment"));
+        flip->setEnabled(ids.size() == 1 && m->type != assembly::MateType::Lock);
+        QAction* suppress = menu.addAction(m->suppressed ? tr("Unsuppress") : tr("Suppress"));
+        menu.addSeparator();
+        QAction* rename = menu.addAction(tr("Rename…"));
+        rename->setEnabled(ids.size() == 1);
+        QAction* remove = menu.addAction(icon(QStringLiteral("delete")), tr("Delete"));
+        QAction* chosen = menu.exec(where);
+        if (chosen == edit) {
+            emit mateEditRequested(m->id);
+        } else if (chosen == flip) {
+            emit mateFlipRequested(m->id);
+        } else if (chosen == suppress) {
+            emit mateSuppressRequested(ids, !m->suppressed);
+        } else if (chosen == rename) {
+            bool ok = false;
+            const QString name =
+                QInputDialog::getText(this, tr("Rename Mate"), tr("Name:"), QLineEdit::Normal, m->name, &ok);
+            if (ok && !name.trimmed().isEmpty()) {
+                emit mateRenameRequested(m->id, name.trimmed());
+            }
+        } else if (chosen == remove) {
+            emit mateDeleteRequested(ids);
+        }
+    }
+}
+
+} // namespace bl::ui

@@ -1,0 +1,164 @@
+#include "assembly/AssemblyDocument.h"
+
+#include <QDir>
+#include <QFileInfo>
+
+#include <spdlog/spdlog.h>
+
+namespace bl::assembly {
+
+AssemblyDocument::AssemblyDocument(QString title, AssemblyModel initial, PartCache& cache, const QString& filePath,
+                                   QObject* parent)
+    : DocumentBase(doc::DocumentType::Assembly, std::move(title), parent), m_model(std::move(initial)), m_cache(cache) {
+    setFilePath(filePath);
+    rebuild(m_model, m_cache, folder());
+}
+
+QString AssemblyDocument::folder() const {
+    return filePath().isEmpty() ? QString() : QFileInfo(filePath()).absolutePath();
+}
+
+void AssemblyDocument::setModel(AssemblyModel model) {
+    m_model = std::move(model);
+    modelReplaced();
+}
+
+bool AssemblyDocument::transact(const QString& label, const std::function<bool(AssemblyModel&)>& change) {
+    if (m_dragStart) {
+        endDrag(QObject::tr("Move Component"));
+    }
+    AssemblyModel next = m_model;
+    if (!change(next) || sameInput(next, m_model)) {
+        return false;
+    }
+    rebuild(next, m_cache, folder());
+    spdlog::debug("transaction '{}' on {}", label.toStdString(), title().toStdString());
+    m_history.push(label.toStdString(), m_model, next);
+    setModel(std::move(next));
+    emit historyChanged();
+    return true;
+}
+
+void AssemblyDocument::drag(const Drag& d) {
+    const Component* c = m_model.component(d.component);
+    if (!c || c->fixed || !c->part) {
+        return;
+    }
+    if (!m_dragStart) {
+        m_dragStart = m_model;
+    }
+    AssemblyModel next = m_model;
+    if (c->freedom >= 6) {
+        // Nothing holds it: it follows the pointer without turning.
+        Component* moved = next.component(d.component);
+        const gp_Pnt now = d.local.Transformed(moved->placement.trsf());
+        moved->placement.position += d.world.XYZ() - now.XYZ();
+        solve(next);
+    } else {
+        solve(next, d);
+    }
+    setModel(std::move(next));
+}
+
+void AssemblyDocument::turn(const QUuid& component, const gp_Trsf& turn) {
+    const Component* c = m_model.component(component);
+    if (!c || c->fixed || !c->part) {
+        return;
+    }
+    if (!m_dragStart) {
+        m_dragStart = m_model;
+    }
+    AssemblyModel next = m_model;
+    Component* moved = next.component(component);
+    moved->placement = Placement::of(turn * moved->placement.trsf());
+    solve(next);
+    setModel(std::move(next));
+}
+
+void AssemblyDocument::preview(const std::function<void(AssemblyModel&)>& change) {
+    if (!m_dragStart) {
+        m_dragStart = m_model;
+    }
+    AssemblyModel next = *m_dragStart;
+    change(next);
+    solve(next);
+    setModel(std::move(next));
+}
+
+void AssemblyDocument::endDrag(const QString& label) {
+    if (!m_dragStart) {
+        return;
+    }
+    AssemblyModel before = std::move(*m_dragStart);
+    m_dragStart.reset();
+    if (sameInput(before, m_model)) {
+        return;
+    }
+    m_history.push(label.toStdString(), std::move(before), m_model);
+    emit historyChanged();
+}
+
+void AssemblyDocument::cancelDrag() {
+    if (!m_dragStart) {
+        return;
+    }
+    AssemblyModel before = std::move(*m_dragStart);
+    m_dragStart.reset();
+    setModel(std::move(before));
+}
+
+void AssemblyDocument::reloadParts() {
+    AssemblyModel next = m_model;
+    rebuild(next, m_cache, folder());
+    setModel(std::move(next));
+}
+
+bool AssemblyDocument::usesFile(const QString& path) const {
+    const QString wanted = QDir::cleanPath(QFileInfo(path).absoluteFilePath());
+    for (const Component& c : m_model.components) {
+        if (QDir::cleanPath(QFileInfo(c.file).absoluteFilePath()).compare(wanted, Qt::CaseInsensitive) == 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
+void AssemblyDocument::undo() {
+    cancelDrag();
+    if (!canUndo()) {
+        return;
+    }
+    AssemblyModel step = m_history.undo();
+    rebuild(step, m_cache, folder()); // the parts may have changed on disk since
+    setModel(std::move(step));
+    emit historyChanged();
+}
+
+void AssemblyDocument::redo() {
+    if (!canRedo()) {
+        return;
+    }
+    AssemblyModel step = m_history.redo();
+    rebuild(step, m_cache, folder());
+    setModel(std::move(step));
+    emit historyChanged();
+}
+
+void AssemblyDocument::regenerate() {
+    for (const Component& c : m_model.components) {
+        m_cache.forget(c.file);
+    }
+    reloadParts();
+}
+
+void AssemblyDocument::markSaved() {
+    m_history.setClean();
+    emit historyChanged();
+}
+
+void AssemblyDocument::markRecovered() {
+    m_history.setDirty();
+    emit historyChanged();
+}
+
+} // namespace bl::assembly

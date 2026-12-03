@@ -1,6 +1,7 @@
 // Assemblies (Phase 4): components placing real part files, mates on their faces and edges, the
 // .blasm file, files that moved or went missing, and dragging.
 
+#include "assembly/AssemblyDocument.h"
 #include "assembly/AssemblyFile.h"
 #include "assembly/AssemblyModel.h"
 #include "assembly/AssemblyRebuild.h"
@@ -332,6 +333,99 @@ TEST(Assembly, DraggingTurnsThePinAboutItsAxisOnly) {
     const gp_Vec towards(gp_Pnt(20, 15, after.Z()), gp_Pnt(pull.X(), pull.Y(), after.Z()));
     const gp_Vec rim(gp_Pnt(20, 15, after.Z()), after);
     EXPECT_GT(rim.Normalized().Dot(towards.Normalized()), 0.999);
+}
+
+TEST(Assembly, PickedShapesBecomeMatesThatFitThem) {
+    using Kind = assembly::solver::Primitive::Kind;
+    PinInPlate a;
+    Component& plateC = a.model.components[0];
+    Component& pinC = a.model.components[1];
+    // Every face and edge of the pin can be referred to, and leads back to itself.
+    for (const TopAbs_ShapeEnum type : {TopAbs_FACE, TopAbs_EDGE}) {
+        for (TopExp_Explorer it(pinC.part->bodies.front().shape, type); it.More(); it.Next()) {
+            const std::optional<MateRef> ref = assembly::referenceTo(pinC, it.Current());
+            ASSERT_TRUE(ref);
+            EXPECT_EQ(ref->component, pinC.id);
+            EXPECT_TRUE(assembly::referencedShape(*ref, pinC.part.get()).IsSame(it.Current()));
+        }
+    }
+    EXPECT_FALSE(assembly::referenceTo(pinC, plateC.part->bodies.front().shape)); // a solid
+    for (TopExp_Explorer it(plateC.part->bodies.front().shape, TopAbs_FACE); it.More(); it.Next()) {
+        EXPECT_FALSE(assembly::referenceTo(pinC, it.Current())); // another part's face
+    }
+
+    EXPECT_EQ(assembly::matesFor(Kind::Plane, Kind::Plane).front(), MateType::Coincident);
+    EXPECT_EQ(assembly::matesFor(Kind::Cylinder, Kind::Circle).front(), MateType::Concentric);
+    EXPECT_EQ(assembly::matesFor(Kind::Cylinder, Kind::Plane).front(), MateType::Tangent);
+    for (const MateType t : assembly::matesFor(Kind::Point, Kind::Point)) {
+        EXPECT_NE(t, MateType::Parallel); // a point has no direction
+    }
+
+    // The gap and the angle between the plate's top and the pin's end as they sit now.
+    pinC.placement = {};
+    pinC.placement.position = gp_XYZ(0, 0, 17);
+    Mate m = a.model.mates[1];
+    m.type = MateType::Distance;
+    EXPECT_NEAR(assembly::measured(a.model, m).value_or(-1), 7.0, 1e-9);
+    m.type = MateType::Angle;
+    EXPECT_NEAR(assembly::measured(a.model, m).value_or(-1), 180.0, 1e-6);
+    m.type = MateType::Parallel;
+    EXPECT_FALSE(assembly::measured(a.model, m));
+}
+
+TEST(Assembly, DocumentPreviewsDragsAndUndoes) {
+    PinInPlate a;
+    const Mate seat = a.model.mates.back();
+    a.model.mates.pop_back(); // the pin slides and turns in the hole
+    assembly::AssemblyDocument d(QStringLiteral("a"), a.model, a.cache);
+    int changes = 0, steps = 0;
+    QObject::connect(&d, &doc::DocumentBase::modelChanged, &d, [&changes] { ++changes; });
+    QObject::connect(&d, &doc::DocumentBase::historyChanged, &d, [&steps] { ++steps; });
+    const QUuid pinId = d.model().components[1].id;
+    const assembly::Placement start = d.model().components[1].placement;
+    EXPECT_EQ(d.model().components[1].freedom, 2);
+
+    // A preview shows the mate without a step; cancelled, everything is back.
+    d.preview([&seat](AssemblyModel& m) { m.mates.push_back(seat); });
+    EXPECT_EQ(d.model().mates.size(), 2u);
+    EXPECT_EQ(d.committed().mates.size(), 1u);
+    expectPinSeated(d.model().components[1]);
+    d.preview([&seat](AssemblyModel& m) { m.mates.push_back(seat); }); // again: not a second one
+    EXPECT_EQ(d.model().mates.size(), 2u);
+    d.cancelDrag();
+    EXPECT_EQ(d.model().mates.size(), 1u);
+    EXPECT_TRUE(d.model().components[1].placement == start);
+    EXPECT_FALSE(d.canUndo());
+    EXPECT_EQ(steps, 0);
+
+    // Turned about a skew axis: only the turn about the hole's axis is left of it.
+    gp_Trsf skew;
+    skew.SetRotation(gp_Ax1(gp_Pnt(20, 15, 20), gp_Dir(0.3, 0.2, 1.0)), 0.5);
+    d.turn(pinId, skew);
+    d.turn(pinId, skew);
+    EXPECT_TRUE(d.dragging());
+    d.endDrag(QStringLiteral("Rotate Component"));
+    EXPECT_FALSE(d.dragging());
+    const Component turned = d.model().components[1];
+    EXPECT_NEAR(std::abs(placed(turned, gp_Dir(0, 0, 1)).Z()), 1.0, 1e-9);
+    EXPECT_NEAR(placed(turned, gp_Pnt(0, 0, 0)).X(), 20.0, 1e-6);
+    EXPECT_GT(placed(turned, gp_Dir(1, 0, 0)).Angle(gp_Dir(1, 0, 0).Transformed(start.trsf())), 0.8);
+    EXPECT_EQ(d.undoLabel(), QStringLiteral("Rotate Component"));
+    EXPECT_EQ(steps, 1);
+
+    // A mate as a transaction, then back through both steps.
+    EXPECT_TRUE(d.transact(QStringLiteral("Mate"), [&seat](AssemblyModel& m) {
+        m.mates.push_back(seat);
+        return true;
+    }));
+    EXPECT_EQ(d.model().components[1].freedom, 1);
+    d.undo();
+    EXPECT_EQ(d.model().mates.size(), 1u);
+    EXPECT_TRUE(d.model().components[1].placement == turned.placement);
+    d.undo();
+    EXPECT_TRUE(d.model().components[1].placement == start);
+    EXPECT_FALSE(d.isModified());
+    EXPECT_GT(changes, 5);
 }
 
 TEST(Assembly, EdgesAndStandardPlanesGiveSolverGeometry) {

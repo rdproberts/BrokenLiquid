@@ -113,6 +113,21 @@ void CommandBar::addFlyout(int tab, const QString& title, const QStringList& com
 
 void CommandBar::setCurrentTab(int index) { m_tabs->setCurrentIndex(index); }
 
+void CommandBar::setTabVisible(int index, bool visible) {
+    if (index < 0 || index >= m_tabs->count() || m_tabs->isTabVisible(index) == visible) {
+        return;
+    }
+    m_tabs->setTabVisible(index, visible);
+    if (!m_tabs->isTabVisible(m_tabs->currentIndex())) {
+        for (int i = 0; i < m_tabs->count(); ++i) {
+            if (m_tabs->isTabVisible(i)) {
+                m_tabs->setCurrentIndex(i);
+                break;
+            }
+        }
+    }
+}
+
 void CommandBar::clearTabs() {
     while (m_tabs->count() > 0) {
         m_tabs->removeTab(0);

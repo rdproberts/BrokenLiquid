@@ -12,6 +12,7 @@
 #include <QMainWindow>
 #include <QPointer>
 
+#include <functional>
 #include <memory>
 #include <optional>
 #include <vector>
@@ -27,10 +28,18 @@ class QToolButton;
 namespace bl::doc {
 class AutosaveSession;
 class Document;
+class DocumentBase;
+}
+namespace bl::assembly {
+class AssemblyDocument;
+class PartCache;
+struct Component;
+struct Mate;
 }
 
 namespace bl::ui {
 
+class AssemblyTreePanel;
 class CommandRegistry;
 class CommandBar;
 class DocumentView;
@@ -49,11 +58,14 @@ public:
 
     CommandRegistry& commands() { return *m_registry; }
 
-    // Opens a STEP file as a new part document (imported on a worker thread).
+    // Opens a part, an assembly, or a STEP file as a new part document (imported on a worker thread).
     void openFile(const QString& path);
     // Adds the bodies of a STEP file to the active part (undoable).
     void insertFile(const QString& path);
     doc::Document* newPart();
+    assembly::AssemblyDocument* newAssembly();
+    // The active assembly; null when a part (or nothing) is active.
+    assembly::AssemblyDocument* activeAssembly();
     // Starts autosaving modified documents and, if an earlier session crashed, offers to recover
     // its documents (`ask` false: recovers them without asking, for the smoke test).
     void startAutosave(bool ask = true);
@@ -96,7 +108,7 @@ private:
     void setTheme(ThemeKind kind);
 
     // Documents
-    DocumentView* addDocument(std::unique_ptr<doc::Document> document);
+    DocumentView* addDocument(std::unique_ptr<doc::DocumentBase> document);
     bool closeDocument(int index);
     void setActiveView(DocumentView* view);
     void updateDocumentState();
@@ -148,6 +160,24 @@ private:
     bool saveDocument(DocumentView* view, bool saveAs);
     bool confirmClose(DocumentView* view); // asks to save changes; false: cancelled
     void openPart(const QString& path);
+    static Units newDocumentUnits(); // from the Options
+    // Assemblies (MainWindowAssembly.cpp)
+    void openAssembly(const QString& path);
+    bool saveAssembly(DocumentView* view, bool saveAs);
+    void startMate(const QUuid& editing = {});
+    void startMoveComponent(bool rotate);
+    void insertComponent(const QString& path = {});
+    void openComponentPart(const QUuid& component);
+    // Runs `change` on each of `ids` in the active assembly as one undoable step.
+    void editComponents(const QString& label, const QList<QUuid>& ids,
+                        const std::function<void(assembly::Component&)>& change);
+    void deleteComponents(const QList<QUuid>& ids);
+    void editMates(const QString& label, const QList<QUuid>& ids, const std::function<void(assembly::Mate&)>& change);
+    void deleteMates(const QList<QUuid>& ids);
+    // A part file was saved: open assemblies that use it show the new version.
+    void reloadAssembliesUsing(const QString& partPath);
+    void showAssemblyIssues();
+    void connectAssemblyTree();
     // Export (File > Export): visible bodies to STEP, STL, OBJ or glTF, on a worker thread.
     void exportDocument();
     std::vector<kernel::ExportBody> exportBodiesOf(const doc::Document& document, bool mesh) const;
@@ -204,12 +234,16 @@ private:
     void showGlInfo();
     void showAbout();
     void runDemo(const QString& demo);
+    void openDemoAssembly();                     // the bench vice, its files in a temporary folder
+    void runAssemblyDemo(const QString& demo);   // on the open assembly: "assembly-mate", "assembly-move"
     void restoreLayout();
     void saveLayout();
 
     std::unique_ptr<CommandRegistry> m_registry;
     CommandBar* m_commandBar = nullptr;
     FeatureTreePanel* m_tree = nullptr;
+    AssemblyTreePanel* m_assemblyTree = nullptr;
+    QStackedWidget* m_treeStack = nullptr; // the Feature Tree or the assembly's tree
     PropertyPanel* m_panel = nullptr;
     ResourcePane* m_resources = nullptr;
     HomePage* m_home = nullptr;
@@ -229,8 +263,12 @@ private:
     bool m_finishingCommand = false; // in the command's accept/cancel: model changes are its own doing
     QString m_stateText;
     QString m_smokeOut; // smoke test screenshot path (demos save next to it)
+    int m_featuresTab = -1;
     int m_sketchTab = -1;
+    int m_assemblyTab = -1;
     int m_partCounter = 0;
+    int m_assemblyCounter = 0;
+    std::unique_ptr<assembly::PartCache> m_partCache; // built parts for all open assemblies
     int m_importsBusy = 0;
     int m_exportsBusy = 0;
     std::unique_ptr<doc::AutosaveSession> m_autosave;

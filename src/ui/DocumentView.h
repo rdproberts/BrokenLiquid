@@ -23,12 +23,18 @@
 
 namespace bl::doc {
 class Document;
+class DocumentBase;
 struct Body;
+struct PartModel;
+}
+namespace bl::assembly {
+class AssemblyDocument;
 }
 
 namespace bl::ui {
 
 class CommandRegistry;
+class ComponentDragger;
 class ConfirmCorner;
 class ViewHud;
 
@@ -60,22 +66,28 @@ Handle(AIS_InteractiveObject) csysMarker(const gp_Ax3& axes, const Bnd_Box& arou
                                          const std::optional<Quantity_Color>& color = std::nullopt);
 
 // One document's graphics area: the 3D viewer, its View HUD and the Confirm Corner.
-// Keeps the displayed objects in step with the document model (one object per body).
+// Keeps the displayed objects in step with the document model: one object per body of a part, one
+// per component of an assembly (the "bodies" of an assembly view are its components).
 class DocumentView : public QWidget {
     Q_OBJECT
 public:
-    DocumentView(doc::Document* document, CommandRegistry& registry, QWidget* parent = nullptr);
+    DocumentView(doc::DocumentBase* document, CommandRegistry& registry, QWidget* parent = nullptr);
+    ~DocumentView() override;
 
-    doc::Document* document() const { return m_document; }
+    doc::DocumentBase* base() const { return m_base; }
+    doc::Document* document() const { return m_document; }             // null for assemblies
+    assembly::AssemblyDocument* assembly() const { return m_assembly; } // null for parts
     render::OcctViewer* viewer() const { return m_viewer; }
     ConfirmCorner* corner() const { return m_corner; }
     ViewHud* hud() const { return m_hud; }
+    ComponentDragger* dragger() const { return m_dragger.get(); } // null for parts
 
-    // Body that owns a displayed object (null if it is not a body, e.g. a measure line).
+    // Body (assemblies: component) that owns a displayed object (null if it is not one, e.g. a
+    // measure line).
     QUuid bodyOf(const Handle(AIS_InteractiveObject)& object) const;
     Handle(AIS_InteractiveObject) objectOf(const QUuid& body) const;
 
-    // Bounding box of the visible bodies in mm; false when nothing is shown.
+    // Bounding box of the visible bodies (components) in mm; false when nothing is shown.
     bool bounds(Bnd_Box& box) const;
 
     QList<QUuid> selectedBodies() const;
@@ -98,6 +110,8 @@ public:
 
 private:
     void sync();
+    void syncAssembly();
+    bool hasGeometry() const;
 
     struct Entry {
         Handle(AIS_InteractiveObject) object;
@@ -105,9 +119,16 @@ private:
         std::optional<QColor> color; // the body's, or the part's
         std::vector<std::pair<kernel::FaceRef, QColor>> faceColors;
         bool visible = true;
+        // Assemblies: the component's built part, where it sits and whether it is see-through.
+        std::shared_ptr<const doc::PartModel> part;
+        gp_Trsf placement;
+        bool transparent = false;
     };
 
-    doc::Document* m_document;
+    doc::DocumentBase* m_base;
+    doc::Document* m_document = nullptr;
+    assembly::AssemblyDocument* m_assembly = nullptr;
+    std::unique_ptr<ComponentDragger> m_dragger;
     render::OcctViewer* m_viewer;
     ViewHud* m_hud;
     ConfirmCorner* m_corner;
