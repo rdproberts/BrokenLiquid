@@ -49,7 +49,9 @@ set_target_properties(bl_kernel PROPERTIES AUTOMOC OFF)
 
 # --- doc: documents, their models and undo history ---------------------------------------------------
 add_library(bl_doc STATIC
+    doc/Archive.cpp          doc/Archive.h
     doc/Document.cpp         doc/Document.h
+    doc/JsonRefs.cpp         doc/JsonRefs.h
     doc/Rebuild.cpp          doc/Rebuild.h
     doc/PartFile.cpp         doc/PartFile.h
     doc/Autosave.cpp         doc/Autosave.h
@@ -59,6 +61,17 @@ add_library(bl_doc STATIC
     doc/PartModel.h)
 add_library(bl::doc ALIAS bl_doc)
 target_link_libraries(bl_doc PUBLIC bl::kernel bl::sketch Qt6::Core Qt6::Gui PRIVATE Qt6::CorePrivate)
+
+# --- assembly: assembly documents, mates and the mate solver ----------------------------------------
+add_library(bl_assembly STATIC
+    assembly/AssemblyFile.cpp     assembly/AssemblyFile.h
+    assembly/AssemblyModel.cpp    assembly/AssemblyModel.h
+    assembly/AssemblyRebuild.cpp  assembly/AssemblyRebuild.h
+    assembly/MateGeometry.cpp     assembly/MateGeometry.h
+    assembly/MateSolver.cpp       assembly/MateSolver.h)
+add_library(bl::assembly ALIAS bl_assembly)
+target_link_libraries(bl_assembly PUBLIC bl::doc Eigen3::Eigen)
+set_target_properties(bl_assembly PROPERTIES AUTOMOC OFF)
 
 # --- render: OCCT viewer inside Qt ------------------------------------------------------------------
 add_library(bl_render STATIC

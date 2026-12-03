@@ -1,14 +1,13 @@
 #include "doc/PartFile.h"
 
 #include "bl/Version.h"
+#include "doc/Archive.h"
+#include "doc/JsonRefs.h"
 
 #include <BinTools.hxx>
 
 #include <QDateTime>
-#include <QFile>
 #include <QFileInfo>
-#include <QtCore/private/qzipreader_p.h>
-#include <QtCore/private/qzipwriter_p.h>
 
 #include <nlohmann/json.hpp>
 #include <spdlog/spdlog.h>
@@ -30,8 +29,6 @@ QUuid uuid(const json& j, const char* key) {
     return j.contains(key) ? QUuid::fromString(QString::fromStdString(j.at(key).get<std::string>())) : QUuid();
 }
 
-json xyz(const gp_XYZ& v) { return json::array({v.X(), v.Y(), v.Z()}); }
-gp_XYZ toXyz(const json& j) { return gp_XYZ(j.at(0).get<double>(), j.at(1).get<double>(), j.at(2).get<double>()); }
 
 const char* endName(EndCondition e) {
     switch (e) {
@@ -77,26 +74,6 @@ sketch::SketchStatus statusFrom(const std::string& s) {
     return sketch::SketchStatus::UnderDefined;
 }
 
-json faceRefJson(const kernel::FaceRef& r) {
-    const kernel::FaceSignature& s = r.signature;
-    return {{"name", r.name},
-            {"surface", s.surface},
-            {"centroid", xyz(s.centroid.XYZ())},
-            {"normal", xyz(s.normal.XYZ())},
-            {"planar", s.planar},
-            {"area", s.area}};
-}
-kernel::FaceRef faceRefFrom(const json& j) {
-    kernel::FaceRef r;
-    r.name = j.value("name", std::string());
-    r.signature.surface = j.value("surface", -1);
-    r.signature.centroid = gp_Pnt(toXyz(j.at("centroid")));
-    r.signature.normal = gp_Dir(toXyz(j.at("normal")));
-    r.signature.planar = j.value("planar", false);
-    r.signature.area = j.value("area", 0.0);
-    return r;
-}
-
 json planeRefJson(const PlaneRef& r) {
     if (r.face) {
         return {{"face", faceRefJson(*r.face)}};
@@ -116,8 +93,6 @@ PlaneRef planeRefFrom(const json& j) {
     return r;
 }
 
-json edgeRefJson(const kernel::EdgeRef& r);
-kernel::EdgeRef edgeRefFrom(const json& j);
 
 json axisRefJson(const AxisRef& r) {
     if (r.edge) {
@@ -204,27 +179,6 @@ std::vector<QUuid> idsFrom(const json& j, const char* key) {
     return out;
 }
 
-json edgeRefJson(const kernel::EdgeRef& r) {
-    const kernel::EdgeSignature& s = r.signature;
-    return {{"faces", json::array({r.face1, r.face2})},
-            {"curve", s.curve},
-            {"middle", xyz(s.middle.XYZ())},
-            {"direction", xyz(s.direction.XYZ())},
-            {"straight", s.straight},
-            {"length", s.length}};
-}
-kernel::EdgeRef edgeRefFrom(const json& j) {
-    kernel::EdgeRef r;
-    const json& faces = j.at("faces");
-    r.face1 = faces.at(0).get<std::string>();
-    r.face2 = faces.at(1).get<std::string>();
-    r.signature.curve = j.value("curve", -1);
-    r.signature.middle = gp_Pnt(toXyz(j.at("middle")));
-    r.signature.direction = gp_Dir(toXyz(j.at("direction")));
-    r.signature.straight = j.value("straight", false);
-    r.signature.length = j.value("length", 0.0);
-    return r;
-}
 json edgesJson(const std::vector<kernel::EdgeRef>& edges) {
     json out = json::array();
     for (const kernel::EdgeRef& e : edges) {
@@ -284,13 +238,10 @@ void migrate(json& /*model*/, int /*fromSchema*/) {}
 } // namespace
 
 bool savePart(const PartModel& m, const QString& path, QString* error) {
-    auto fail = [error](const QString& text) {
-        if (error) {
-            *error = text;
-        }
-        return false;
-    };
     json model;
+    if (!m.fileId.isNull()) {
+        model["fileId"] = idOf(m.fileId);
+    }
     model["units"] = {{"system", units::systemName(m.units.system)},
                       {"decimals", m.units.decimals},
                       {"angleDecimals", m.units.angleDecimals}};
@@ -645,41 +596,12 @@ bool savePart(const PartModel& m, const QString& path, QString* error) {
                         {"build", kBuildId},
                         {"saved", str(QDateTime::currentDateTimeUtc().toString(Qt::ISODate))}};
 
-    const QString temp = path + QStringLiteral(".saving");
-    {
-        QZipWriter zip(temp);
-        if (zip.status() != QZipWriter::NoError) {
-            return fail(QObject::tr("Cannot write %1.").arg(temp));
-        }
-        zip.setCompressionPolicy(QZipWriter::AutoCompress);
-        zip.addFile(QStringLiteral("manifest.json"), QByteArray::fromStdString(manifest.dump(2)));
-        zip.addFile(QStringLiteral("model.json"), QByteArray::fromStdString(model.dump(1)));
-        for (const auto& [name, bytes] : shapes) {
-            zip.addFile(name, bytes);
-        }
-        for (const auto& [name, bytes] : m.addonFiles) {
-            zip.addFile(name, bytes);
-        }
-        zip.close();
-        if (zip.status() != QZipWriter::NoError) {
-            QFile::remove(temp);
-            return fail(QObject::tr("Writing %1 failed.").arg(temp));
-        }
-    }
-    const QString backup = path + QStringLiteral(".bak");
-    const bool replacing = QFileInfo::exists(path);
-    if (replacing) {
-        QFile::remove(backup);
-        if (!QFile::rename(path, backup)) {
-            QFile::remove(temp);
-            return fail(QObject::tr("Cannot replace %1 (is it open elsewhere?).").arg(path));
-        }
-    }
-    if (!QFile::rename(temp, path)) {
-        if (replacing) {
-            QFile::rename(backup, path); // put the previous version back
-        }
-        return fail(QObject::tr("Cannot move the saved file to %1; it is kept as %2.").arg(path, temp));
+    ArchiveEntries entries{{QStringLiteral("manifest.json"), QByteArray::fromStdString(manifest.dump(2))},
+                           {QStringLiteral("model.json"), QByteArray::fromStdString(model.dump(1))}};
+    entries.insert(entries.end(), shapes.begin(), shapes.end());
+    entries.insert(entries.end(), m.addonFiles.begin(), m.addonFiles.end());
+    if (!writeArchive(path, entries, error)) {
+        return false;
     }
     spdlog::info("saved part {} ({} features)", path.toStdString(), m.features.size());
     return true;
@@ -687,13 +609,17 @@ bool savePart(const PartModel& m, const QString& path, QString* error) {
 
 LoadedPart loadPart(const QString& path) {
     LoadedPart out;
-    QZipReader zip(path);
-    if (!zip.isReadable() || zip.status() != QZipReader::NoError) {
+    const std::optional<std::map<QString, QByteArray>> archive = readArchive(path);
+    if (!archive) {
         out.error = QObject::tr("%1 is not a BrokenLiquid part file.").arg(QFileInfo(path).fileName());
         return out;
     }
+    const auto entry = [&archive](const QString& name) {
+        const auto it = archive->find(name);
+        return it == archive->end() ? QByteArray() : it->second;
+    };
     try {
-        const json manifest = json::parse(zip.fileData(QStringLiteral("manifest.json")).toStdString());
+        const json manifest = json::parse(entry(QStringLiteral("manifest.json")).toStdString());
         if (manifest.value("format", std::string()) != "BrokenLiquid" || manifest.value("type", std::string()) != "part") {
             out.error = QObject::tr("%1 is not a BrokenLiquid part file.").arg(QFileInfo(path).fileName());
             return out;
@@ -704,10 +630,13 @@ LoadedPart loadPart(const QString& path) {
                             .arg(QFileInfo(path).fileName(), QString::fromStdString(manifest.value("app", std::string("?"))));
             return out;
         }
-        json model = json::parse(zip.fileData(QStringLiteral("model.json")).toStdString());
+        json model = json::parse(entry(QStringLiteral("model.json")).toStdString());
         migrate(model, schema);
 
         PartModel& m = out.model;
+        if (const QUuid id = uuid(model, "fileId"); !id.isNull()) {
+            m.fileId = id; // files from before file ids keep the one the model was given
+        }
         const json& u = model.at("units");
         m.units.system = units::systemFromName(u.value("system", std::string("mm"))).value_or(UnitSystem::Millimetre);
         m.units.decimals = u.value("decimals", 2);
@@ -773,7 +702,7 @@ LoadedPart loadPart(const QString& path) {
             const std::string type = j.at("type").get<std::string>();
             if (type == "import") {
                 f.type = FeatureType::Import;
-                f.import.shape = shapeFrom(zip.fileData(qstr(j, "shape")));
+                f.import.shape = shapeFrom(entry(qstr(j, "shape")));
                 f.import.sourceFile = qstr(j, "sourceFile");
                 f.import.bodyName = qstr(j, "bodyName");
                 if (f.import.shape.IsNull()) {
@@ -1043,9 +972,9 @@ LoadedPart loadPart(const QString& path) {
         if (model.contains("addons")) {
             m.addonData = model.at("addons").dump();
         }
-        for (const QZipReader::FileInfo& entry : zip.fileInfoList()) {
-            if (entry.isFile && entry.filePath.startsWith(QLatin1String("addons/"))) {
-                m.addonFiles.emplace_back(entry.filePath, zip.fileData(entry.filePath));
+        for (const auto& [name, bytes] : *archive) {
+            if (name.startsWith(QLatin1String("addons/"))) {
+                m.addonFiles.emplace_back(name, bytes);
             }
         }
         out.ok = true;

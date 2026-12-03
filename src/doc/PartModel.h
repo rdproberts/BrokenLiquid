@@ -540,6 +540,9 @@ struct Equation {
 
 // The editable state of a part document. Undo/redo snapshots this whole struct.
 struct PartModel {
+    // Identifies the part file, so assemblies can find it after it moved (PLAN.md 9.1). Files from
+    // before file ids get one when they are next saved.
+    QUuid fileId = QUuid::createUuid();
     std::vector<Feature> features;       // the history, in order
     std::vector<SketchFeature> sketches; // sketch data (their history entries are in `features`)
     std::vector<Body> bodies;            // rebuild output, with the user's names/colours

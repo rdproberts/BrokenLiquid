@@ -40,7 +40,8 @@ Options looked at:
      (`BinTools`). Geometry built by features is **not stored**: opening a part rebuilds it from
      the history, which keeps files small and guarantees the file and the model never disagree.
 3. Zip reading and writing use Qt's private `QZipReader`/`QZipWriter` (`Qt6::CorePrivate`): no new
-   dependency, deflate support, and the code using them is confined to `src/doc/PartFile.cpp`.
+   dependency, deflate support, and the code using them is confined to `src/doc/Archive.cpp`
+   (two functions, `writeArchive` and `readArchive`, which parts and assemblies both use).
 4. Saving never overwrites in place: the archive is written to `<file>.saving`, the previous file
    becomes `<file>.bak`, then the new file is renamed into place. If that last rename fails the
    previous version is put back.
@@ -56,7 +57,7 @@ Options looked at:
 - Opening a part costs one full rebuild (milliseconds for typical parts, dominated by booleans).
   A cached result shape may be added later as an optional entry; the history stays the truth.
 - Qt's private zip API has no compatibility promise between minor Qt versions. If it breaks, the
-  fallback is minizip-ng from vcpkg behind the same two functions; nothing outside `PartFile.cpp`
+  fallback is minizip-ng from vcpkg behind the same two functions; nothing outside `Archive.cpp`
   changes. The vcpkg Qt version is pinned, so this cannot happen unnoticed.
 - Users and support can unzip a part and read `model.json`. Hand edits are possible but not
   supported; a broken file reports the JSON error instead of guessing.
