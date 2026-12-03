@@ -237,7 +237,7 @@ void migrate(json& /*model*/, int /*fromSchema*/) {}
 
 } // namespace
 
-bool savePart(const PartModel& m, const QString& path, QString* error) {
+bool savePart(const PartModel& m, const QString& path, QString* error, const QByteArray& thumbnail) {
     json model;
     if (!m.fileId.isNull()) {
         model["fileId"] = idOf(m.fileId);
@@ -567,8 +567,7 @@ bool savePart(const PartModel& m, const QString& path, QString* error) {
     }
     model["sketches"] = sketches;
 
-    json bodies = json::array();
-    for (const Body& b : m.bodies) {
+    const auto bodyJson = [](const Body& b) {
         json j{{"id", idOf(b.id)}, {"name", str(b.name)}, {"visible", b.visible}};
         if (b.color) {
             j["color"] = str(b.color->name(QColor::HexRgb));
@@ -580,9 +579,22 @@ bool savePart(const PartModel& m, const QString& path, QString* error) {
             }
             j["faceColors"] = faces;
         }
-        bodies.push_back(j);
+        return j;
+    };
+    json bodies = json::array();
+    for (const Body& b : m.bodies) {
+        bodies.push_back(bodyJson(b));
     }
     model["bodies"] = bodies;
+    if (!m.awayBodies.empty()) {
+        json away = json::array();
+        for (const Body& b : m.awayBodies) {
+            json j = bodyJson(b);
+            j["feature"] = idOf(b.feature);
+            away.push_back(std::move(j));
+        }
+        model["awayBodies"] = away;
+    }
     if (!m.addonData.empty()) {
         if (json addons = json::parse(m.addonData, nullptr, false); !addons.is_discarded()) {
             model["addons"] = std::move(addons);
@@ -600,6 +612,9 @@ bool savePart(const PartModel& m, const QString& path, QString* error) {
                            {QStringLiteral("model.json"), QByteArray::fromStdString(model.dump(1))}};
     entries.insert(entries.end(), shapes.begin(), shapes.end());
     entries.insert(entries.end(), m.addonFiles.begin(), m.addonFiles.end());
+    if (!thumbnail.isEmpty()) {
+        entries.emplace_back(QString::fromLatin1(kThumbnailEntry), thumbnail);
+    }
     if (!writeArchive(path, entries, error)) {
         return false;
     }
@@ -953,7 +968,7 @@ LoadedPart loadPart(const QString& path) {
             }
             m.sketches.push_back(std::move(s));
         }
-        for (const json& j : model.at("bodies")) {
+        const auto bodyFrom = [](const json& j) {
             Body b;
             b.id = uuid(j, "id");
             b.name = qstr(j, "name");
@@ -967,7 +982,14 @@ LoadedPart loadPart(const QString& path) {
                     b.faceColors.emplace_back(faceRefFrom(f.at("face")), color);
                 }
             }
-            m.bodies.push_back(std::move(b)); // names and colours; the rebuild adds the shapes
+            return b;
+        };
+        for (const json& j : model.at("bodies")) {
+            m.bodies.push_back(bodyFrom(j)); // names and colours; the rebuild adds the shapes
+        }
+        for (const json& j : model.value("awayBodies", json::array())) {
+            m.awayBodies.push_back(bodyFrom(j));
+            m.awayBodies.back().feature = uuid(j, "feature");
         }
         if (model.contains("addons")) {
             m.addonData = model.at("addons").dump();

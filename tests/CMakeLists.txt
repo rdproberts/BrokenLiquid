@@ -6,6 +6,7 @@ add_executable(bl_tests
     test_paths.cpp
     test_kernel.cpp
     test_units.cpp
+    test_thumbnail.cpp
     test_undo.cpp
     test_measure.cpp
     test_document.cpp

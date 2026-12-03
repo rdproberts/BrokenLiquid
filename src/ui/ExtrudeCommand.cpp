@@ -10,7 +10,9 @@
 
 #include <AIS_InteractiveContext.hxx>
 #include <BRepAlgoAPI_Common.hxx>
+#include <BRepBndLib.hxx>
 #include <BRep_Builder.hxx>
+#include <Bnd_Box.hxx>
 #include <TopoDS_Compound.hxx>
 #include <TopoDS.hxx>
 
@@ -36,6 +38,22 @@ const doc::BuildState* stateFor(const doc::PartModel& m, int index) {
     return f.after ? f.after.get() : &empty;
 }
 
+// Whether a new cut starts out against the sketch's normal: that is where there is something to cut.
+bool cutsBackwards(const doc::SketchFeature& sketch, const doc::BuildState& before) {
+    if (sketch.face) {
+        return true; // the face looks out of the material
+    }
+    Bnd_Box box;
+    for (const doc::BuiltBody& b : before.bodies) {
+        BRepBndLib::Add(b.shape.shape, box);
+    }
+    if (box.IsVoid()) {
+        return false;
+    }
+    const gp_Pnt middle((box.CornerMin().XYZ() + box.CornerMax().XYZ()) / 2.0);
+    return gp_Vec(sketch.plane.Location(), middle).Dot(gp_Vec(sketch.plane.Direction())) < -1e-6;
+}
+
 } // namespace
 
 ExtrudeCommand::ExtrudeCommand(CommandHost& host, const QUuid& sketch, bool cut, const QUuid& editing)
@@ -46,6 +64,8 @@ ExtrudeCommand::ExtrudeCommand(CommandHost& host, const QUuid& sketch, bool cut,
         if (const doc::Feature* f = d->model().feature(editing)) {
             m_params = f->extrude;
         }
+    } else if (const doc::SketchFeature* s = d && cut ? d->model().sketch(sketch) : nullptr) {
+        m_params.reverse = cutsBackwards(*s, before());
     }
 }
 

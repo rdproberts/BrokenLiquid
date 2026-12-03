@@ -21,4 +21,7 @@ void applyTheme(ThemeKind kind);
 ThemeKind currentTheme();
 ThemeColors themeColors(ThemeKind kind);
 
+// The user asked for colours that people who see red and green alike can tell apart (Options > View).
+bool colorBlindSafe();
+
 } // namespace bl::ui

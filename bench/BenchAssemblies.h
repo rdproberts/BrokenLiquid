@@ -8,6 +8,7 @@
 #include "assembly/AssemblyModel.h"
 
 #include <QString>
+#include <QStringList>
 
 #include <string>
 #include <vector>
@@ -26,6 +27,10 @@ BenchAssembly shaftAssembly(const QString& folder);
 // A bench vice: base with a fixed jaw, a sliding jaw, the screw and its handle with knobs, jaw
 // plates and cap screws; ten components.
 BenchAssembly viceAssembly(const QString& folder);
+// Not a benchmark: two parts for the app's tutorials, a plate (80 x 50 x 10 mm, with a 12 mm hole) and a
+// pin with a head that fits it. Files that are there already stay. Returns their paths; empty if one
+// cannot be written.
+QStringList tutorialParts(const QString& folder);
 // `count` components of a few part files, in rows of pins standing in plates, all mated.
 BenchAssembly largeAssembly(const QString& folder, int count);
 

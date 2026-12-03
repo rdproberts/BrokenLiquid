@@ -1,5 +1,7 @@
 #include "assembly/AssemblyExchange.h"
 
+#include "doc/PartExchange.h"
+#include "doc/Thumbnail.h"
 #include "doc/PartFile.h"
 #include "doc/Rebuild.h"
 
@@ -51,12 +53,8 @@ ImportedAssembly importStepAssembly(const kernel::StepAssembly& step, const QStr
         const kernel::StepPart& part = step.parts[i];
         doc::PartModel model;
         model.units = units;
-        if (part.color) {
-            model.color = QColor::fromRgbF(static_cast<float>((*part.color)[0]), static_cast<float>((*part.color)[1]),
-                                           static_cast<float>((*part.color)[2]));
-        }
         const QString name = fileNameFor(QString::fromStdString(part.name), QStringLiteral("%1-%2").arg(stem).arg(i + 1));
-        doc::addImport(model, part.shape, name, sourceFile);
+        doc::addImport(model, part.shape, name, sourceFile, part.colors);
         doc::rebuild(model);
         QString path = QDir(folder).filePath(name + QStringLiteral(".blpart"));
         for (int n = 2; QFileInfo::exists(path); ++n) {
@@ -87,15 +85,14 @@ ImportedAssembly importStepAssembly(const kernel::StepAssembly& step, const QStr
 
 namespace {
 
-void addExport(const AssemblyModel& model, const gp_Trsf& at, const std::array<double, 3>& defaultColor, bool detached,
-               std::map<const doc::PartModel*, size_t>& parts, AssemblyExport& out) {
+void addExport(const AssemblyModel& model, const gp_Trsf& at, bool detached, std::map<const doc::PartModel*, size_t>& parts, AssemblyExport& out) {
     for (const Component& c : model.components) {
         if (!c.part || c.suppressed || c.hidden) {
             continue;
         }
         const gp_Trsf here = at * c.placement.trsf();
         if (c.assembly) {
-            addExport(*c.assembly, here, defaultColor, detached, parts, out);
+            addExport(*c.assembly, here, detached, parts, out);
             continue;
         }
         const auto [known, fresh] = parts.try_emplace(c.part.get(), out.parts.size());
@@ -103,15 +100,9 @@ void addExport(const AssemblyModel& model, const gp_Trsf& at, const std::array<d
             kernel::ExportPart part;
             part.name = QFileInfo(c.file).completeBaseName().toStdString();
             for (const doc::Body& b : c.part->bodies) {
-                if (!b.visible || b.shape.IsNull()) {
-                    continue;
+                if (b.visible && !b.shape.IsNull()) {
+                    part.bodies.push_back(doc::exportBodyOf(b, c.part->color, detached));
                 }
-                kernel::ExportBody body;
-                body.name = b.name.toStdString();
-                body.shape = detached ? kernel::detachedCopy(b.shape) : b.shape;
-                const std::optional<QColor> color = b.color ? b.color : c.part->color;
-                body.color = color ? std::array<double, 3>{color->redF(), color->greenF(), color->blueF()} : defaultColor;
-                part.bodies.push_back(std::move(body));
             }
             out.parts.push_back(std::move(part));
         }
@@ -125,11 +116,22 @@ void addExport(const AssemblyModel& model, const gp_Trsf& at, const std::array<d
 
 } // namespace
 
-AssemblyExport exportOf(const AssemblyModel& model, const std::array<double, 3>& defaultColor, bool detached) {
+AssemblyExport exportOf(const AssemblyModel& model, bool detached) {
     AssemblyExport out;
     std::map<const doc::PartModel*, size_t> parts;
-    addExport(model, gp_Trsf(), defaultColor, detached, parts, out);
+    addExport(model, gp_Trsf(), detached, parts, out);
     return out;
+}
+
+QByteArray thumbnailOf(const AssemblyModel& model) {
+    const AssemblyExport whole = exportOf(model, false);
+    std::vector<kernel::ThumbnailItem> items;
+    for (const kernel::StepInstance& instance : whole.instances) {
+        for (const kernel::ExportBody& body : whole.parts[instance.part].bodies) {
+            items.push_back({body.shape, body.color, body.faces, instance.at});
+        }
+    }
+    return doc::thumbnailOf(items);
 }
 
 } // namespace bl::assembly

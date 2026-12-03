@@ -1,11 +1,14 @@
 #pragma once
 
 // Exporting bodies to exchange formats (PLAN.md 9.2):
-//   STEP  exact B-rep, with body names and colours (AP214)
+//   STEP  exact B-rep, with the names of bodies and the colours of bodies and faces (AP214)
+//   IGES  exact surfaces (trimmed, entity 144: what every reader knows), with names and colours
+//   BREP  the geometry kernel's own text format: shapes only
 //   STL   triangle mesh, binary or ASCII, millimetres
 //   OBJ   triangle mesh with a .mtl file for colours, millimetres
 //   GLB   binary glTF 2.0: one mesh and material per body, metres, Y up (as the format requires)
 
+#include <TopoDS_Face.hxx>
 #include <TopoDS_Shape.hxx>
 
 #include <array>
@@ -13,15 +16,17 @@
 #include <filesystem>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace bl::kernel {
 
-enum class ExportFormat { Step, Stl, Obj, Glb };
+enum class ExportFormat { Step, Iges, Brep, Stl, Obj, Glb };
 
-// The format for a file name's extension (case-insensitive): .step/.stp, .stl, .obj, .glb.
+// The format for a file name's extension (case-insensitive): .step/.stp, .iges/.igs, .brep/.brp, .stl,
+// .obj, .glb.
 std::optional<ExportFormat> exportFormatFor(const std::filesystem::path& file);
-// The usual extension without the dot ("step", "stl", "obj", "glb").
+// The usual extension without the dot ("step", "iges", "stl", ...).
 const char* exportExtension(ExportFormat format);
 bool isMeshFormat(ExportFormat format);
 
@@ -31,6 +36,7 @@ struct ExportBody {
     std::string name;                                // UTF-8
     TopoDS_Shape shape;
     std::array<double, 3> color{0.72, 0.76, 0.81};   // sRGB, 0..1
+    std::vector<std::pair<TopoDS_Face, std::array<double, 3>>> faces{}; // of another colour (STEP and IGES)
 };
 
 struct ExportOptions {

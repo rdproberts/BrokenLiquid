@@ -521,7 +521,7 @@ bool isDrawingFile(const QString& path) {
     return QFileInfo(path).suffix().compare(QLatin1String(kDrawingExtension), Qt::CaseInsensitive) == 0;
 }
 
-bool saveDrawing(const DrawingModel& m, const QString& path, QString* error) {
+bool saveDrawing(const DrawingModel& m, const QString& path, QString* error, const QByteArray& thumbnail) {
     const QDir folder = QFileInfo(path).absoluteDir();
     json model;
     model["fileId"] = idOf(m.fileId);
@@ -585,6 +585,9 @@ bool saveDrawing(const DrawingModel& m, const QString& path, QString* error) {
                                 {QStringLiteral("model.json"), QByteArray::fromStdString(model.dump(1))},
                                 {QStringLiteral("views.json"), QByteArray::fromStdString(cached.dump())}};
     entries.insert(entries.end(), m.addonFiles.begin(), m.addonFiles.end());
+    if (!thumbnail.isEmpty()) {
+        entries.emplace_back(QString::fromLatin1(doc::kThumbnailEntry), thumbnail);
+    }
     if (!doc::writeArchive(path, entries, error)) {
         return false;
     }

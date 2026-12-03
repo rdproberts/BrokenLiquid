@@ -1,5 +1,6 @@
 #include "ui/ResourcePane.h"
 
+#include "doc/PartExchange.h"
 #include "ui/CommandRegistry.h"
 #include "ui/Icons.h"
 #include "ui/SheetView.h"
@@ -85,8 +86,9 @@ QWidget* ResourcePane::makeHomePage(CommandRegistry& registry) {
             layout->addWidget(b);
         }
     }
-    auto* hint = new QLabel(tr("Tip: drop a part (.blpart) or STEP file anywhere on the window to open it.\n\n"
-                               "Middle-drag rotates, Ctrl+middle-drag pans, the wheel zooms, F fits."),
+    auto* hint = new QLabel(tr("Tip: drop a part, STEP, IGES or BREP file anywhere on the window to open it.\n\n"
+                               "Middle-drag rotates, Ctrl+middle-drag pans, the wheel zooms, F fits. S has the commands you "
+                               "need most, Space the view directions."),
                             page);
     hint->setWordWrap(true);
     hint->setObjectName(QStringLiteral("PaneHint"));
@@ -108,8 +110,8 @@ QWidget* ResourcePane::makeFileExplorer() {
     const QString documents = QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation);
     auto* model = new QFileSystemModel(page);
     model->setRootPath(documents);
-    model->setNameFilters({QStringLiteral("*.step"), QStringLiteral("*.stp"), QStringLiteral("*.blpart"),
-                           QStringLiteral("*.blasm"), QStringLiteral("*.bldraw")});
+    model->setNameFilters(QStringList{QStringLiteral("*.blpart"), QStringLiteral("*.blasm"), QStringLiteral("*.bldraw")} +
+                          doc::importPatterns().split(QLatin1Char(' ')));
     model->setNameFilterDisables(false);
 
     auto* view = new QTreeView(page);

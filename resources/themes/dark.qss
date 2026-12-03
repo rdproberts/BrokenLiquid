@@ -43,6 +43,7 @@ QFrame#HudSeparator { color: rgba(255, 255, 255, 50); }
 
 QMenu { background: #262C34; border: 1px solid #3E4753; padding: 4px 0; color: #E6EEF5; }
 QMenu::item { padding: 5px 28px 5px 26px; }
+QMenu::icon { margin-left: 7px; }
 QMenu::item:selected { background: rgba(34, 195, 230, 50); }
 QMenu::item:disabled { color: #6F7E8F; }
 QMenu::separator { height: 1px; background: #3E4753; margin: 4px 8px; }
@@ -92,8 +93,15 @@ QToolButton#HomeAction {
 }
 QToolButton#HomeAction:hover { background: rgba(34, 195, 230, 40); border-color: #22C3E6; }
 QToolButton#HomeAction:disabled { color: #6F7E8F; background: #1E232A; }
-QToolButton#HomeRecent { text-align: left; padding: 4px 6px; border-radius: 4px; color: #E6EEF5; }
-QToolButton#HomeRecent:hover { background: rgba(34, 195, 230, 35); }
+QListWidget#HomeRecent { background: transparent; border: none; color: #E6EEF5; outline: none; }
+QListWidget#HomeRecent::item { padding: 4px; border-radius: 6px; }
+QListWidget#HomeRecent::item:hover { background: rgba(34, 195, 230, 35); }
+QListWidget#HomeRecent::item:selected { background: rgba(34, 195, 230, 35); color: #E6EEF5; }
+QListWidget#HomeRecent::item:disabled { color: #6B7886; }
+QToolButton#HomeLearn { text-align: left; padding: 4px 6px; border-radius: 4px; color: #E6EEF5; }
+QToolButton#HomeLearn:hover { background: rgba(34, 195, 230, 35); }
+QLabel#TutorialTick { color: #5FD39B; font-weight: 600; }
+QWidget#TutorialPanel { background: #1C2129; }
 QPushButton#HomePrimary {
     background: #22C3E6; color: #0E1A2B; border: none; border-radius: 4px; padding: 6px 18px; font-weight: 600;
 }

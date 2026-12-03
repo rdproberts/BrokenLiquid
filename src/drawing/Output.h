@@ -36,6 +36,8 @@ bool writePdf(const std::vector<Display>& sheets, const QString& path, const QSt
 
 // On white paper.
 QImage imageOf(const Display& sheet, double dotsPerInch);
+// A small picture of the first sheet (PNG), for the drawing's file.
+QByteArray thumbnailOf(const DrawingModel& model);
 
 QByteArray svgOf(const Display& sheet, const QString& title = {});
 

@@ -206,6 +206,7 @@ private:
     void startDrag();
     void dragTo(P2 at);
     void endDrag(bool additive);
+    bool boxCrosses() const;
 
     void openValueEditor(Id dimension);
     void closeValueEditor(bool apply);

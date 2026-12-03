@@ -66,4 +66,9 @@ std::optional<std::map<QString, QByteArray>> readArchive(const QString& path) {
     return out;
 }
 
+QByteArray readArchiveEntry(const QString& path, const QString& name) {
+    QZipReader zip(path);
+    return zip.isReadable() ? zip.fileData(name) : QByteArray();
+}
+
 } // namespace bl::doc

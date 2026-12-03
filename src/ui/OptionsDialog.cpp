@@ -1,6 +1,7 @@
 #include "ui/OptionsDialog.h"
 
 #include "core/Settings.h"
+#include "ui/KeyboardPage.h"
 
 #include <QCheckBox>
 #include <QComboBox>
@@ -9,6 +10,7 @@
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QListWidget>
+#include <QMenu>
 #include <QMessageBox>
 #include <QPushButton>
 #include <QSpinBox>
@@ -16,6 +18,7 @@
 #include <QTabWidget>
 #include <QVBoxLayout>
 
+#include <algorithm>
 #include <string>
 #include <vector>
 
@@ -70,12 +73,22 @@ struct PagedWidget {
         list->addItem(name);
         return form;
     }
+
+    void addPage(const QString& name, const QString& intro, QWidget* content) { // that fills the page
+        QFormLayout* form = addPage(name, intro);
+        form->deleteLater();
+        auto* column = static_cast<QVBoxLayout*>(stack->widget(stack->count() - 1)->layout());
+        while (column->count() > (intro.isEmpty() ? 1 : 2)) {
+            column->takeAt(column->count() - 1);
+        }
+        column->addWidget(content, 1);
+    }
 };
 
 } // namespace
 
-OptionsDialog::OptionsDialog(const Units* document, const QString& documentTitle, QWidget* parent)
-    : QDialog(parent), m_tabs(new QTabWidget(this)) {
+OptionsDialog::OptionsDialog(CommandRegistry& registry, const Units* document, const QString& documentTitle, QWidget* parent)
+    : QDialog(parent), m_registry(registry), m_tabs(new QTabWidget(this)) {
     setWindowTitle(tr("Options"));
     setObjectName(QStringLiteral("OptionsDialog"));
     resize(720, 460);
@@ -87,16 +100,20 @@ OptionsDialog::OptionsDialog(const Units* document, const QString& documentTitle
     }
 
     auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, this);
-    QPushButton* reset = buttons->addButton(tr("Reset…"), QDialogButtonBox::ResetRole);
-    reset->setToolTip(tr("Put every application setting back to its default"));
+    QPushButton* reset = buttons->addButton(tr("Reset"), QDialogButtonBox::ResetRole);
+    auto* resets = new QMenu(reset);
+    connect(resets->addAction(tr("This page")), &QAction::triggered, this, &OptionsDialog::resetPage);
+    connect(resets->addAction(tr("All application settings…")), &QAction::triggered, this, &OptionsDialog::resetAll);
+    reset->setMenu(resets);
+    reset->setToolTip(tr("Put application settings back to their defaults"));
     connect(buttons, &QDialogButtonBox::accepted, this, &OptionsDialog::accept);
     connect(buttons, &QDialogButtonBox::rejected, this, &OptionsDialog::reject);
-    connect(reset, &QPushButton::clicked, this, &OptionsDialog::resetAll);
+    connect(m_tabs, &QTabWidget::currentChanged, reset, [reset](int tab) { reset->setEnabled(tab == 0); });
 
     auto* layout = new QVBoxLayout(this);
     layout->addWidget(m_tabs, 1);
     layout->addWidget(buttons);
-    load();
+    loadAll(Settings::global());
 }
 
 QWidget* OptionsDialog::makeAppSettings() {
@@ -107,6 +124,12 @@ QWidget* OptionsDialog::makeAppSettings() {
     m_theme->addItem(tr("Light"), QStringLiteral("light"));
     m_theme->addItem(tr("Dark"), QStringLiteral("dark"));
     general->addRow(tr("Theme"), m_theme);
+    m_scale = new QComboBox(paged.widget);
+    for (const int percent : {100, 110, 125, 150, 175, 200}) {
+        m_scale->addItem(percent == 100 ? tr("100% (as Windows has it)") : tr("%1%").arg(percent), percent);
+    }
+    m_scale->setToolTip(tr("Larger text and buttons, from the next start of BrokenLiquid"));
+    general->addRow(tr("Size of text and buttons"), m_scale);
     m_splash = new QCheckBox(tr("Show the splash screen at start-up"), paged.widget);
     general->addRow(QString(), m_splash);
     m_updates = new QCheckBox(tr("Look for a new version once a day"), paged.widget);
@@ -116,6 +139,13 @@ QWidget* OptionsDialog::makeAppSettings() {
     QFormLayout* view = paged.addPage(tr("View"));
     m_reverseZoom = new QCheckBox(tr("Reverse mouse wheel zoom direction"), paged.widget);
     view->addRow(QString(), m_reverseZoom);
+    m_contextToolbar = new QCheckBox(tr("Show commands beside the pointer when something is selected"), paged.widget);
+    view->addRow(QString(), m_contextToolbar);
+    m_colorBlind = new QCheckBox(tr("Colours for colour-blind people in sketches and interference"), paged.widget);
+    view->addRow(QString(), m_colorBlind);
+
+    m_keyboard = new KeyboardPage(m_registry, paged.widget);
+    paged.addPage(tr("Keyboard"), tr("Pick a command, then press the keys it should have."), m_keyboard);
 
     QFormLayout* units = paged.addPage(tr("Default Units"), tr("Used for new documents. Each document keeps its own "
                                                                 "units on the Document tab."));
@@ -143,7 +173,7 @@ QWidget* OptionsDialog::makeAppSettings() {
     files->addRow(tr("Autosave every"), m_autosaveMinutes);
 
     QFormLayout* exporting = paged.addPage(tr("Export"), tr("Used by File > Export for STL, OBJ and glTF files. "
-                                                              "STEP files keep the exact geometry."));
+                                                              "STEP, IGES and BREP files keep the exact geometry."));
     m_meshQuality = new QComboBox(paged.widget);
     m_meshQuality->addItem(tr("Coarse (small files)"), QStringLiteral("coarse"));
     m_meshQuality->addItem(tr("Normal"), QStringLiteral("normal"));
@@ -154,6 +184,7 @@ QWidget* OptionsDialog::makeAppSettings() {
     m_stlFormat->addItem(tr("Text (ASCII)"), true);
     exporting->addRow(tr("STL files"), m_stlFormat);
 
+    m_pages = paged.list;
     paged.list->setCurrentRow(0);
     return paged.widget;
 }
@@ -183,39 +214,82 @@ void OptionsDialog::showDocumentSettings() {
     }
 }
 
-void OptionsDialog::load() {
-    const Settings& s = Settings::global();
-    m_theme->setCurrentIndex(m_theme->findData(QString::fromStdString(s.get<std::string>("ui.theme", "light"))));
-    m_splash->setChecked(s.get<bool>("app.showSplash", true));
-    m_updates->setChecked(s.get<bool>("updates.check", false));
-    m_reverseZoom->setChecked(s.get<bool>("view.mouse.reverseZoom", false));
-    const auto system = units::systemFromName(s.get<std::string>("units.default", "mm"));
-    selectUnit(m_defaultUnits, system.value_or(UnitSystem::Millimetre));
-    m_defaultDecimals->setValue(s.get<int>("units.decimals", 2));
-    m_recentMax->setValue(s.get<int>("files.recentMax", 10));
-    m_autosaveMinutes->setValue(s.get<int>("files.autosaveMinutes", 5));
-    const int quality = m_meshQuality->findData(QString::fromStdString(s.get<std::string>("export.meshQuality", "normal")));
-    m_meshQuality->setCurrentIndex(quality < 0 ? 1 : quality);
-    m_stlFormat->setCurrentIndex(s.get<bool>("export.stlAscii", false) ? 1 : 0);
+void OptionsDialog::showKeyboard() {
+    m_tabs->setCurrentIndex(0);
+    m_pages->setCurrentRow(Keyboard);
+}
+
+void OptionsDialog::loadAll(const Settings& settings) {
+    for (const Page page : {General, View, DefaultUnits, Files, Export}) {
+        load(settings, page);
+    }
+}
+
+void OptionsDialog::load(const Settings& s, Page page) {
+    switch (page) {
+    case General:
+        m_theme->setCurrentIndex(m_theme->findData(QString::fromStdString(s.get<std::string>("ui.theme", "light"))));
+        m_scale->setCurrentIndex(std::max(0, m_scale->findData(s.get<int>("ui.scale", 100))));
+        m_splash->setChecked(s.get<bool>("app.showSplash", true));
+        m_updates->setChecked(s.get<bool>("updates.check", false));
+        break;
+    case View:
+        m_reverseZoom->setChecked(s.get<bool>("view.mouse.reverseZoom", false));
+        m_contextToolbar->setChecked(s.get<bool>("ui.contextToolbar", true));
+        m_colorBlind->setChecked(s.get<bool>("ui.colorBlind", false));
+        break;
+    case Keyboard: break; // it shows what the commands have
+    case DefaultUnits: {
+        const auto system = units::systemFromName(s.get<std::string>("units.default", "mm"));
+        selectUnit(m_defaultUnits, system.value_or(UnitSystem::Millimetre));
+        m_defaultDecimals->setValue(s.get<int>("units.decimals", 2));
+        break;
+    }
+    case Files:
+        m_recentMax->setValue(s.get<int>("files.recentMax", 10));
+        m_autosaveMinutes->setValue(s.get<int>("files.autosaveMinutes", 5));
+        break;
+    case Export: {
+        const int quality = m_meshQuality->findData(QString::fromStdString(s.get<std::string>("export.meshQuality", "normal")));
+        m_meshQuality->setCurrentIndex(quality < 0 ? 1 : quality);
+        m_stlFormat->setCurrentIndex(s.get<bool>("export.stlAscii", false) ? 1 : 0);
+        break;
+    }
+    }
+}
+
+void OptionsDialog::resetPage() {
+    const auto page = static_cast<Page>(m_pages->currentRow());
+    if (page == Keyboard) {
+        m_keyboard->resetAll();
+    } else {
+        load(Settings(), page);
+    }
 }
 
 void OptionsDialog::resetAll() {
     if (QMessageBox::question(this, tr("Reset options"),
-                              tr("Put all application settings back to their defaults? Recent files and window "
+                              tr("Put all application settings and keys back to their defaults? Recent files and window "
                                  "layout are cleared too.")) != QMessageBox::Yes) {
         return;
     }
     Settings::global().reset();
     Settings::global().set("app.firstRunDone", true);
-    load();
+    loadAll(Settings::global());
+    m_keyboard->resetAll();
+    m_keyboard->apply();
 }
 
 void OptionsDialog::accept() {
     Settings& s = Settings::global();
     s.set("ui.theme", m_theme->currentData().toString().toStdString());
+    s.set("ui.scale", m_scale->currentData().toInt());
     s.set("app.showSplash", m_splash->isChecked());
     s.set("updates.check", m_updates->isChecked());
     s.set("view.mouse.reverseZoom", m_reverseZoom->isChecked());
+    s.set("ui.contextToolbar", m_contextToolbar->isChecked());
+    s.set("ui.colorBlind", m_colorBlind->isChecked());
+    m_keyboard->apply();
     s.set("units.default",
           std::string(units::systemName(static_cast<UnitSystem>(m_defaultUnits->currentData().toInt()))));
     s.set("units.decimals", m_defaultDecimals->value());

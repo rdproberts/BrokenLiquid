@@ -3,6 +3,10 @@
 BrokenLiquid makes **parts**, puts them together in **assemblies** and draws them on **drawings**. All
 three are files on your PC: nothing is sent anywhere.
 
+Would you rather do it than read about it? The tutorials stay beside the model and tick off what you
+have done: [First Part](command:learn.part), [First Assembly](command:learn.assembly),
+[First Drawing](command:learn.drawing).
+
 ## A part in five steps
 
 1. [New Part](command:file.new.part), then the **Sketch** tab and [Sketch](command:sketch.sketch): pick

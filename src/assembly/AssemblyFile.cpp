@@ -111,7 +111,7 @@ void migrate(json& /*model*/, int /*schema*/) {}
 
 } // namespace
 
-bool saveAssembly(const AssemblyModel& m, const QString& path, QString* error) {
+bool saveAssembly(const AssemblyModel& m, const QString& path, QString* error, const QByteArray& thumbnail) {
     const QDir folder = QFileInfo(path).absoluteDir();
     json model;
     model["fileId"] = idOf(m.fileId);
@@ -188,6 +188,9 @@ bool saveAssembly(const AssemblyModel& m, const QString& path, QString* error) {
     doc::ArchiveEntries entries{{QStringLiteral("manifest.json"), QByteArray::fromStdString(manifest.dump(2))},
                                 {QStringLiteral("model.json"), QByteArray::fromStdString(model.dump(1))}};
     entries.insert(entries.end(), m.addonFiles.begin(), m.addonFiles.end());
+    if (!thumbnail.isEmpty()) {
+        entries.emplace_back(QString::fromLatin1(doc::kThumbnailEntry), thumbnail);
+    }
     if (!doc::writeArchive(path, entries, error)) {
         return false;
     }

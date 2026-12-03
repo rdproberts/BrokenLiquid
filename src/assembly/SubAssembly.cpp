@@ -20,6 +20,10 @@ doc::Body placed(const doc::Body& body, const TopLoc_Location& at, const std::st
         out.named.add(TopoDS::Face(face.Moved(at)), prefix + name);
     }
     for (const auto& [ref, color] : body.faceColors) {
+        if (ref.signature.surface < 0) { // found by name alone (an imported face)
+            out.faceColors.emplace_back(kernel::FaceRef{prefix + ref.name, {}}, color);
+            continue;
+        }
         const kernel::Resolved r = kernel::resolve({&body.named}, ref);
         if (r.status != kernel::RefStatus::Missing && !r.face.IsNull()) {
             out.faceColors.emplace_back(kernel::referenceTo(out.named, TopoDS::Face(r.face.Moved(at))), color);

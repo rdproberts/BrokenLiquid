@@ -1,5 +1,6 @@
 #include "render/OcctViewer.h"
 
+#include <AIS_RubberBand.hxx>
 #include <AIS_Shape.hxx>
 #include <BRepMesh_IncrementalMesh.hxx>
 #include <Graphic3d_MaterialAspect.hxx>
@@ -25,16 +26,19 @@
 
 #include <spdlog/spdlog.h>
 
+#include <QApplication>
 #include <QMouseEvent>
 #include <QOpenGLContext>
 #include <QOpenGLFunctions>
 #include <QSurfaceFormat>
+#include <QTimer>
 #include <QWheelEvent>
 
 #include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <numbers>
+#include <utility>
 
 #include "render/NativeWindow.h"
 
@@ -356,6 +360,27 @@ void OcctViewer::OnSelectionChanged(const Handle(AIS_InteractiveContext)& ctx, c
     emit selectionChanged(ctx->NbSelected());
 }
 
+gp_Pnt OcctViewer::GravityPoint(const Handle(AIS_InteractiveContext)& ctx, const Handle(V3d_View)& view) {
+    return m_turnAbout ? *m_turnAbout : AIS_ViewController::GravityPoint(ctx, view);
+}
+
+void OcctViewer::handleSelectionPoly(const Handle(AIS_InteractiveContext)& ctx, const Handle(V3d_View)& view) {
+    auto& points = myGL.Selection.Points;
+    if (myGL.Selection.Tool == AIS_ViewSelectionTool_RubberBand && points.Length() >= 2) {
+        // The base class takes what the rectangle crosses when it was drawn upwards. Here the direction
+        // that counts is left or right, so the rectangle is handed over with its corners swapped.
+        const bool crossing = points.Last().x() < points.First().x();
+        if (crossing != (points.First().y() > points.Last().y())) {
+            std::swap(points.ChangeFirst().y(), points.ChangeLast().y());
+        }
+        const Quantity_Color color = crossing ? Quantity_Color(0.15, 0.62, 0.35, Quantity_TOC_sRGB) : Quantity_Color(0.13, 0.45, 0.85, Quantity_TOC_sRGB);
+        myRubberBand->SetLineColor(color);
+        myRubberBand->SetFilling(color, 0.85);
+        myRubberBand->SetLineType(crossing ? Aspect_TOL_DASH : Aspect_TOL_SOLID);
+    }
+    AIS_ViewController::handleSelectionPoly(ctx, view);
+}
+
 // --- Input ---------------------------------------------------------------------------------------
 
 // While an input handler owns the left and right buttons, OCCT only sees the middle one (navigation).
@@ -371,8 +396,13 @@ void OcctViewer::mousePressEvent(QMouseEvent* event) {
             return;
         }
     }
+    m_menuPress.reset();
+    if (event->button() == Qt::RightButton && event->buttons() == Qt::RightButton) {
+        m_menuPress = event->position();
+    }
     if (event->button() == Qt::MiddleButton && !m_navigating) {
         m_navigating = true;
+        m_navigationPress = event->position();
         pushViewState(); // rotate/pan/zoom drag starts: remember where we were
     }
     if (UpdateMouseButtons(toPixels(event->position()), toVKeys(navigationButtons(event->buttons(), m_input)),
@@ -390,6 +420,15 @@ void OcctViewer::mouseDoubleClickEvent(QMouseEvent* event) {
 
 void OcctViewer::mouseReleaseEvent(QMouseEvent* event) {
     QOpenGLWidget::mouseReleaseEvent(event);
+    if (event->button() == Qt::RightButton && m_menuPress) {
+        const QPointF moved = event->position() - *std::exchange(m_menuPress, std::nullopt);
+        if (moved.manhattanLength() < QApplication::startDragDistance()) {
+            // Later: the menu stays open for as long as the user likes.
+            QTimer::singleShot(0, this, [this, global = event->globalPosition().toPoint(), pos = event->position()] {
+                emit contextMenuRequested(global, pos);
+            });
+        }
+    }
     if (m_input && event->button() != Qt::MiddleButton && m_input->mouseRelease(event)) {
         return;
     }
@@ -404,6 +443,15 @@ void OcctViewer::mouseReleaseEvent(QMouseEvent* event) {
     }
     if (event->button() == Qt::MiddleButton && m_navigating) {
         m_navigating = false;
+        if ((event->position() - m_navigationPress).manhattanLength() < QApplication::startDragDistance() &&
+            event->modifiers() == Qt::NoModifier) {
+            const std::optional<Pick> under = detectAt(event->position());
+            const bool had = m_turnAbout.has_value();
+            m_turnAbout = under ? std::optional(under->point) : std::nullopt;
+            if (under || had) {
+                emit turnsAbout(under.has_value());
+            }
+        }
         emit navigationFinished();
     }
 }
@@ -545,6 +593,26 @@ void OcctViewer::fitAll() {
     pushViewState();
     m_view->FitAll(0.08, false);
     m_view->Invalidate();
+    redraw();
+}
+
+void OcctViewer::zoomBy(double factor) {
+    pushViewState();
+    m_view->SetZoom(factor);
+    redraw();
+}
+
+void OcctViewer::turn(double rightDeg, double upDeg) {
+    pushViewState();
+    // About the middle of what is shown, so that it stays where it is on the screen.
+    const gp_Pnt middle = GravityPoint(m_context, m_view);
+    const Handle(Graphic3d_Camera)& camera = m_view->Camera();
+    const gp_Dir up = camera->OrthogonalizedUp();
+    const gp_Dir right = camera->Direction().Crossed(up);
+    gp_Trsf aside, over;
+    aside.SetRotation(gp_Ax1(middle, up), -rightDeg * std::numbers::pi / 180.0);
+    over.SetRotation(gp_Ax1(middle, right), upDeg * std::numbers::pi / 180.0);
+    camera->Transform(aside * over);
     redraw();
 }
 

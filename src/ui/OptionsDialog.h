@@ -13,7 +13,14 @@ class QSpinBox;
 class QStackedWidget;
 class QTabWidget;
 
+namespace bl {
+class Settings;
+}
+
 namespace bl::ui {
+
+class CommandRegistry;
+class KeyboardPage;
 
 // Tools > Options (PLAN.md 7.7): application settings are per user (Settings), document settings
 // belong to the active document and change through an undoable transaction.
@@ -21,9 +28,10 @@ class OptionsDialog : public QDialog {
     Q_OBJECT
 public:
     // `document` is the active document's units, or null when no document is open.
-    OptionsDialog(const Units* document, const QString& documentTitle, QWidget* parent = nullptr);
+    OptionsDialog(CommandRegistry& registry, const Units* document, const QString& documentTitle, QWidget* parent = nullptr);
 
     void showDocumentSettings();
+    void showKeyboard();
 
     // After exec(): the document units if the user changed them.
     std::optional<Units> changedDocumentUnits() const { return m_changedUnits; }
@@ -33,15 +41,24 @@ public:
 private:
     QWidget* makeAppSettings();
     QWidget* makeDocumentSettings(const Units& units);
-    void load();
+    enum Page { General, View, Keyboard, DefaultUnits, Files, Export };
+    void load(const Settings& settings, Page page); // one page's fields
+    void loadAll(const Settings& settings);
+    void resetPage(); // the one shown; takes effect with OK
     void resetAll();
 
+    CommandRegistry& m_registry;
     QTabWidget* m_tabs;
+    QListWidget* m_pages = nullptr; // of the application settings
     // Application settings
     QComboBox* m_theme = nullptr;
     QCheckBox* m_splash = nullptr;
     QCheckBox* m_updates = nullptr;
+    QComboBox* m_scale = nullptr;
     QCheckBox* m_reverseZoom = nullptr;
+    QCheckBox* m_contextToolbar = nullptr;
+    QCheckBox* m_colorBlind = nullptr;
+    KeyboardPage* m_keyboard = nullptr;
     QComboBox* m_defaultUnits = nullptr;
     QSpinBox* m_defaultDecimals = nullptr;
     QSpinBox* m_recentMax = nullptr;

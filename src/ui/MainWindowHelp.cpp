@@ -43,15 +43,17 @@ QString keyboardPage(const CommandRegistry& registry) {
     QString text = QStringLiteral("# %1\n\n## %2\n\n").arg(QObject::tr("Keyboard and mouse"), QObject::tr("Mouse"));
     text += head;
     text += keyRow(QObject::tr("Middle drag"), QObject::tr("Turn the view"));
+    text += keyRow(QObject::tr("Middle click"), QObject::tr("Turn the view about the point clicked from now on"));
     text += keyRow(QObject::tr("Ctrl + middle drag"), QObject::tr("Move the view sideways"));
     text += keyRow(QObject::tr("Shift + middle drag"), QObject::tr("Zoom"));
     text += keyRow(QObject::tr("Wheel"), QObject::tr("Zoom at the pointer (Options can turn it round)"));
     text += keyRow(QObject::tr("Click"), QObject::tr("Select; with Ctrl, add to or take from the selection"));
+    text += keyRow(QObject::tr("Drag"), QObject::tr("Select with a rectangle: to the right what is inside it, to the left also what it crosses"));
     text += keyRow(QObject::tr("Right click"), QObject::tr("What can be done with the thing under the pointer"));
     text += keyRow(QObject::tr("Double click"), QObject::tr("Change a feature, sketch, dimension or note"));
 
     text += QStringLiteral("\n## %1\n\n").arg(QObject::tr("While a command is open")) + head;
-    text += keyRow(QObject::tr("Enter"), QObject::tr("OK; with no command open, the last command again"));
+    text += keyRow(QObject::tr("Enter"), QObject::tr("OK"));
     text += keyRow(QObject::tr("Esc"), QObject::tr("Cancel; in a sketch, put the tool away"));
     text += keyRow(QObject::tr("D"), QObject::tr("Bring OK and Cancel to the pointer"));
     text += keyRow(QObject::tr("Delete"), QObject::tr("Delete what is selected"));
@@ -108,6 +110,13 @@ void MainWindow::registerHelpCommands() {
     command("help.about", tr("About BrokenLiquid"), "about", QKeySequence(), tr("Version and licences"), [this] { showAbout(); });
 }
 
+void MainWindow::followCommandLink(const QString& id) {
+    if (!m_registry->trigger(id)) {
+        const CommandSpec* spec = m_registry->spec(id);
+        showStatus(spec ? tr("%1 cannot be used here.").arg(spec->label) : tr("There is no command %1.").arg(id));
+    }
+}
+
 void MainWindow::showHelp(const QString& page) {
     if (!m_help) {
         std::vector<HelpWindow::Page> pages;
@@ -117,10 +126,7 @@ void MainWindow::showHelp(const QString& page) {
         m_help = new HelpWindow(std::move(pages), this);
         connect(m_help, &HelpWindow::commandRequested, this, [this](const QString& id) {
             activateWindow();
-            if (!m_registry->trigger(id)) {
-                const CommandSpec* spec = m_registry->spec(id);
-                showStatus(spec ? tr("%1 cannot be used here.").arg(spec->label) : tr("There is no command %1.").arg(id));
-            }
+            followCommandLink(id);
         });
     }
     m_help->showPage(page);

@@ -3,6 +3,8 @@
 #include <QWidget>
 
 class QFrame;
+class QLabel;
+class QListWidget;
 class QVBoxLayout;
 
 namespace bl::ui {
@@ -10,7 +12,8 @@ namespace bl::ui {
 class CommandRegistry;
 
 // Home screen (PLAN.md 7.2): shown in the graphics area when no document is open.
-// New / Open, recent files, a short "getting around" card and, on first run, a setup card.
+// New / Open, recent files with their pictures, the tutorials, a short "getting around" card and, on
+// first run, a setup card.
 class HomePage : public QWidget {
     Q_OBJECT
 public:
@@ -25,10 +28,17 @@ signals:
 private:
     QWidget* makeActions();
     QWidget* makeFirstRun();
+    QWidget* makeLearn();
     QWidget* makeTips();
+    QWidget* makeRecent();
+    void showRecentMenu(const QPoint& pos);
+    void loadPictures();
 
     CommandRegistry& m_registry;
-    QVBoxLayout* m_recentList = nullptr;
+    QListWidget* m_recent = nullptr;
+    QLabel* m_noRecent = nullptr;
+    QVBoxLayout* m_learn = nullptr; // the tutorials
+    int m_pictureRun = 0;           // pictures of an earlier list are not wanted any more
     QWidget* m_firstRun = nullptr;
 };
 

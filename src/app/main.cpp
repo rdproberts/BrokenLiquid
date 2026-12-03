@@ -27,6 +27,7 @@
 #include <QIcon>
 #include <QTimer>
 
+#include <algorithm>
 #include <cstring>
 #include <exception>
 #include <filesystem>
@@ -90,6 +91,11 @@ int main(int argc, char* argv[]) {
     }
 
     QCoreApplication::setAttribute(Qt::AA_UseDesktopOpenGL);
+    bl::Settings& settings = bl::Settings::global();
+    settings.load(bl::paths::settingsFile()); // first: it decides how large everything is and whether the splash shows
+    if (const int percent = std::clamp(settings.get<int>("ui.scale", 100), 100, 200); percent != 100 && !qEnvironmentVariableIsSet("QT_SCALE_FACTOR")) {
+        qputenv("QT_SCALE_FACTOR", QByteArray::number(percent / 100.0));
+    }
     Application app(argc, argv);
     QApplication::setApplicationName(QString::fromLatin1(bl::kAppName));
     QApplication::setOrganizationName(QString::fromLatin1(bl::kOrgName));
@@ -153,8 +159,6 @@ int main(int argc, char* argv[]) {
     // 2. Splash as early as possible.
     QElapsedTimer startup;
     startup.start();
-    bl::Settings& settings = bl::Settings::global();
-    settings.load(bl::paths::settingsFile()); // first: it decides whether the splash shows
     QPointer<bl::app::SplashScreen> splash;
     double splashSeconds = 0.0;
     if (benchmark || (!cli.isSet(noSplash) && !smokeTest && settings.get<bool>("app.showSplash", true))) {

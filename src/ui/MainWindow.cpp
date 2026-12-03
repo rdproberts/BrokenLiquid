@@ -15,6 +15,7 @@
 #include "doc/Equations.h"
 #include "doc/PartExchange.h"
 #include "doc/PartFile.h"
+#include "doc/Thumbnail.h"
 #include "doc/Rebuild.h"
 #include "drawing/DrawingDocument.h"
 #include "drawing/DrawingFile.h"
@@ -111,15 +112,11 @@
 #include <algorithm>
 #include <cstring>
 #include <cmath>
+#include <cstdlib>
 #include <string>
 
 namespace bl::ui {
 namespace {
-
-bool isStepFile(const QString& path) {
-    const QString suffix = QFileInfo(path).suffix().toLower();
-    return suffix == QLatin1String("step") || suffix == QLatin1String("stp");
-}
 
 bool isPartFile(const QString& path) {
     return QFileInfo(path).suffix().compare(QLatin1String(doc::kPartExtension), Qt::CaseInsensitive) == 0;
@@ -130,7 +127,7 @@ bool isAssemblyFile(const QString& path) {
 }
 
 bool isOpenable(const QString& path) {
-    return isStepFile(path) || isPartFile(path) || isAssemblyFile(path) || drawing::isDrawingFile(path);
+    return doc::isImportFile(path) || isPartFile(path) || isAssemblyFile(path) || drawing::isDrawingFile(path);
 }
 
 QString q(const std::string& s) { return QString::fromStdString(s); }
@@ -138,6 +135,9 @@ QString q(const std::string& s) { return QString::fromStdString(s); }
 // Commands that act on an open document; disabled on the Home screen.
 const char* const kDocumentCommands[] = {
     "file.close", "insert.body", "view.fit", "view.zoomArea", "view.previous", "view.section", "view.front",
+    "view.turnLeft", "view.turnRight", "view.turnUp", "view.turnDown", "view.turnLeftQuarter", "view.turnRightQuarter",
+    "view.turnUpQuarter", "view.turnDownQuarter", "view.zoomIn", "view.zoomOut", "view.orientation", "view.quickBar",
+    "edit.feature", "edit.featureSketch", "edit.hide", "edit.showAll", "edit.appearance",
     "view.back", "view.left", "view.right", "view.top", "view.bottom", "view.isometric", "view.dimetric",
     "view.trimetric", "view.normalTo", "view.style.shadedEdges", "view.style.shaded", "view.style.hlr",
     "view.style.hlv", "view.style.wireframe", "evaluate.measure", "evaluate.massProps", "evaluate.check",
@@ -149,6 +149,9 @@ const char* const kDocumentCommands[] = {
 // Of those, the ones that work on any document (assemblies too).
 const char* const kAnyDocumentCommands[] = {
     "file.close", "file.export", "evaluate.measure", "evaluate.massProps", "view.fit", "view.zoomArea",
+    "view.turnLeft", "view.turnRight", "view.turnUp", "view.turnDown", "view.turnLeftQuarter", "view.turnRightQuarter",
+    "view.turnUpQuarter", "view.turnDownQuarter", "view.zoomIn", "view.zoomOut", "view.orientation", "view.quickBar",
+    "edit.hide", "edit.showAll",
     "view.previous", "view.section", "view.front", "view.back",
     "view.left", "view.right", "view.top", "view.bottom", "view.isometric", "view.dimetric", "view.trimetric",
     "view.normalTo", "view.style.shadedEdges", "view.style.shaded", "view.style.hlr", "view.style.hlv",
@@ -169,7 +172,7 @@ const char* const kDrawingCommands[] = {
 // ... and those of any document that make sense on a sheet.
 const char* const kSheetDocumentCommands[] = {"file.close", "file.save", "file.saveAs", "file.export", "view.fit",
                                               "view.zoomArea", "view.previous", "window.next", "edit.rebuild",
-                                              "evaluate.issues"};
+                                              "evaluate.issues", "view.zoomIn", "view.zoomOut", "view.quickBar"};
 
 // Sketch tools: command id -> tool (enabled while a sketch is open).
 struct SketchToolDef {
@@ -232,6 +235,11 @@ MainWindow::MainWindow(QWidget* parent)
     resize(1500, 920);
 
     registerCommands();
+    loadShortcuts();
+    m_contextTimer = new QTimer(this);
+    m_contextTimer->setSingleShot(true);
+    m_contextTimer->setInterval(0); // once the click is over
+    connect(m_contextTimer, &QTimer::timeout, this, &MainWindow::updateContextToolbar);
     buildDocks();
     buildCentral();
     buildMenus();
@@ -361,13 +369,14 @@ void MainWindow::registerCommands() {
     command("file.makeDrawing", tr("Make Drawing"), "make-drawing", QKeySequence(),
             tr("Make a drawing of this part or assembly"), [this] { makeDrawing(); });
     command("file.open", tr("Open…"), "open", QKeySequence::Open,
-            tr("Open a part, an assembly or a drawing, or a STEP file as a new part"), [this] {
+            tr("Open a part, an assembly or a drawing, or a STEP, IGES or BREP file as a new part"), [this] {
         const QString startDir = q(Settings::global().get<std::string>("files.lastDir", ""));
         const QStringList paths = QFileDialog::getOpenFileNames(
             this, tr("Open"), startDir,
-            tr("All supported (*.blpart *.blasm *.bldraw *.step *.stp);;BrokenLiquid parts (*.blpart);;"
-               "BrokenLiquid assemblies (*.blasm);;BrokenLiquid drawings (*.bldraw);;STEP files (*.step *.stp);;"
-               "All files (*)"));
+            tr("All supported (*.blpart *.blasm *.bldraw %1);;BrokenLiquid parts (*.blpart);;"
+               "BrokenLiquid assemblies (*.blasm);;BrokenLiquid drawings (*.bldraw);;STEP, IGES and BREP files (%1);;"
+               "All files (*)")
+                .arg(doc::importPatterns()));
         openFiles(paths);
     });
     command("file.close", tr("Close"), "exit", QKeySequence(Qt::CTRL | Qt::Key_W), tr("Close the active document"),
@@ -377,7 +386,7 @@ void MainWindow::registerCommands() {
     command("file.saveAs", tr("Save As…"), "save", QKeySequence::SaveAs, tr("Save the active document under a new name"),
             [this] { saveDocument(m_activeView, true); });
     command("file.export", tr("Export…"), "export", QKeySequence(),
-            tr("Save the visible bodies as STEP, STL, OBJ or glTF, or a drawing as PDF, DXF, SVG or PNG"),
+            tr("Save the visible bodies as STEP, IGES, BREP, STL, OBJ or glTF, or a drawing as PDF, DXF, SVG or PNG"),
             [this] { exportDocument(); });
     command("file.print", tr("Print…"), "print", QKeySequence::Print, tr("Print the drawing at its true scale"),
             [this] { printDrawing(); });
@@ -394,11 +403,11 @@ void MainWindow::registerCommands() {
             tr("Find where components run into each other"), [this] { startInterference(); });
     command("assembly.bom", tr("Bill of Materials"), "bom", QKeySequence(),
             tr("The parts the assembly is made of, how many of each, and their mass"), [this] { showBom(); });
-    command("insert.body", tr("Imported Body (STEP)…"), "open", QKeySequence(),
-            tr("Add the solids of a STEP file to the active part"), [this] {
+    command("insert.body", tr("Imported Body…"), "open", QKeySequence(),
+            tr("Add the solids of a STEP, IGES or BREP file to the active part"), [this] {
                 const QString startDir = q(Settings::global().get<std::string>("files.lastDir", ""));
                 const QString path = QFileDialog::getOpenFileName(this, tr("Insert Imported Body"), startDir,
-                                                                  tr("STEP files (*.step *.stp)"));
+                                                                  tr("STEP, IGES and BREP files (%1)").arg(doc::importPatterns()));
                 if (!path.isEmpty()) {
                     insertFile(path);
                 }
@@ -431,7 +440,7 @@ void MainWindow::registerCommands() {
                 }
             });
     command("edit.rebuild", tr("Rebuild"), "rebuild", QKeySequence(Qt::CTRL | Qt::Key_B),
-            tr("Rebuild every feature of the part, or every part of the assembly (Ctrl+B)"), [this] {
+            tr("Rebuild every feature of the part, or every part of the assembly"), [this] {
                 if (assembly::AssemblyDocument* a = activeAssembly()) {
                     a->regenerate();
                     showStatus(tr("Rebuilt: every part read again and the mates solved."));
@@ -634,27 +643,27 @@ void MainWindow::registerCommands() {
     } tools[] = {
         {"sketch.dimension", tr("Dimension"), "dimension", QKeySequence(),
          tr("Dimension one or two entities; the type follows what you pick (D)")},
-        {"sketch.line", tr("Line"), "line", QKeySequence(Qt::Key_L), tr("Draw lines, click by click (L)")},
+        {"sketch.line", tr("Line"), "line", QKeySequence(Qt::Key_L), tr("Draw lines, click by click")},
         {"sketch.centerline", tr("Centreline"), "centerline", QKeySequence(), tr("Draw construction lines")},
         {"sketch.rectangle", tr("Corner Rectangle"), "rectangle", QKeySequence(Qt::Key_R),
-         tr("Rectangle from two opposite corners (R)")},
+         tr("Rectangle from two opposite corners")},
         {"sketch.centerRectangle", tr("Centre Rectangle"), "center-rectangle", QKeySequence(),
          tr("Rectangle from its centre and a corner")},
-        {"sketch.circle", tr("Circle"), "circle", QKeySequence(Qt::Key_C), tr("Circle from its centre and radius (C)")},
-        {"sketch.arc", tr("Centre-Point Arc"), "arc", QKeySequence(Qt::Key_A), tr("Arc from centre, start and end (A)")},
+        {"sketch.circle", tr("Circle"), "circle", QKeySequence(Qt::Key_C), tr("Circle from its centre and radius")},
+        {"sketch.arc", tr("Centre-Point Arc"), "arc", QKeySequence(Qt::Key_A), tr("Arc from centre, start and end")},
         {"sketch.tangentArc", tr("Tangent Arc"), "tangent-arc", QKeySequence(),
          tr("Arc tangent to the end of a line or arc")},
-        {"sketch.point", tr("Point"), "sketch-point", QKeySequence(Qt::Key_P), tr("Sketch point (P)")},
+        {"sketch.point", tr("Point"), "sketch-point", QKeySequence(Qt::Key_P), tr("Sketch point")},
         {"sketch.slot", tr("Straight Slot"), "slot", QKeySequence(),
          tr("Slot from the centres of its two ends and its width")},
         {"sketch.polygon", tr("Polygon"), "polygon", QKeySequence(), tr("Regular polygon from its centre and a corner")},
         {"sketch.fillet", tr("Sketch Fillet"), "sketch-fillet", QKeySequence(),
          tr("Round the corner between two lines; the corner's dimensions are kept")},
         {"sketch.trim", tr("Trim"), "trim", QKeySequence(Qt::Key_T),
-         tr("Remove the piece of a curve up to where other curves cross it (T)")},
+         tr("Remove the piece of a curve up to where other curves cross it")},
         {"sketch.extend", tr("Extend"), "extend", QKeySequence(), tr("Extend a line or arc to the next curve")},
         {"sketch.offset", tr("Offset"), "offset", QKeySequence(Qt::Key_O),
-         tr("Copy curves or a whole contour at a distance, dimensioned (O)")},
+         tr("Copy curves or a whole contour at a distance, dimensioned")},
         {"sketch.mirror", tr("Sketch Mirror"), "sketch-mirror", QKeySequence(),
          tr("Mirror entities about a line; the copies stay symmetric")},
         {"sketch.convert", tr("Project Edges"), "convert", QKeySequence(),
@@ -684,7 +693,7 @@ void MainWindow::registerCommands() {
                 }
             });
     command("sketch.construction", tr("Construction Geometry"), "construction", QKeySequence(Qt::Key_X),
-            tr("Turn the selected sketch curves into construction geometry, or back (X)"), [this] {
+            tr("Turn the selected sketch curves into construction geometry, or back"), [this] {
                 if (SketchEditor* editor = sketchEditor()) {
                     editor->toggleConstruction();
                 }
@@ -709,6 +718,8 @@ void MainWindow::registerCommands() {
 
     registerDrawingCommands();
     registerScriptCommands();
+    registerContextCommands();
+    registerLearnCommands();
 
     // Help
     registerHelpCommands();
@@ -740,20 +751,24 @@ void MainWindow::buildMenus() {
                   "file.print", nullptr, "file.exit"});
 
     QMenu* edit = menuBar()->addMenu(tr("&Edit"));
-    addAll(edit, {"edit.undo", "edit.redo", nullptr, "edit.rebuild"});
+    addAll(edit, {"edit.undo", "edit.redo", "edit.repeat", nullptr, "edit.feature", "edit.featureSketch", nullptr, "edit.hide",
+                  "edit.showAll", "edit.appearance", nullptr, "edit.rebuild"});
 
     QMenu* view = menuBar()->addMenu(tr("&View"));
-    addAll(view, {"view.fit", "view.zoomArea", "view.previous", nullptr});
+    addAll(view, {"view.fit", "view.zoomArea", "view.zoomIn", "view.zoomOut", "view.previous", nullptr});
     QMenu* orient = view->addMenu(icon(QStringLiteral("view-orientation"), tr("Orientation")), tr("Orientation"));
     addAll(orient, {"view.front", "view.back", "view.left", "view.right", "view.top", "view.bottom", nullptr,
                     "view.isometric", "view.dimetric", "view.trimetric", nullptr, "view.normalTo"});
+    QMenu* turn = view->addMenu(icon(QStringLiteral("turn-right"), tr("Turn")), tr("Turn"));
+    addAll(turn, {"view.turnLeft", "view.turnRight", "view.turnUp", "view.turnDown", nullptr, "view.turnLeftQuarter",
+                  "view.turnRightQuarter", "view.turnUpQuarter", "view.turnDownQuarter"});
     QMenu* style = view->addMenu(icon(QStringLiteral("view-style"), tr("Display Style")), tr("Display Style"));
     addAll(style, {"view.style.shadedEdges", "view.style.shaded", "view.style.hlr", "view.style.hlv",
                    "view.style.wireframe"});
     addAll(view, {"view.section", nullptr});
     QMenu* theme = view->addMenu(tr("Theme"));
     addAll(theme, {"view.theme.light", "view.theme.dark"});
-    addAll(view, {nullptr, "window.next"});
+    addAll(view, {nullptr, "view.quickBar", nullptr, "window.next"});
 
     QMenu* insert = menuBar()->addMenu(tr("&Insert"));
     QMenu* add = insert->addMenu(tr("Add Material"));
@@ -787,7 +802,12 @@ void MainWindow::buildMenus() {
     addAll(tools, {nullptr, "tools.options"});
 
     QMenu* help = menuBar()->addMenu(tr("&Help"));
-    addAll(help, {"help.basics", "help.keys", "help.python", nullptr, "help.graphics", "help.logs", nullptr, "help.updates", "help.about"});
+    QMenu* tutorials = new QMenu(tr("Tutorials"), help);
+    tutorials->setIcon(icon(QStringLiteral("learn")));
+    addAll(tutorials, {"learn.part", "learn.assembly", "learn.drawing"});
+    addAll(help, {"help.basics"});
+    help->addMenu(tutorials);
+    addAll(help, {"help.keys", "help.python", nullptr, "help.graphics", "help.logs", nullptr, "help.updates", "help.about"});
 }
 
 void MainWindow::buildQuickAccess() {
@@ -837,8 +857,13 @@ void MainWindow::buildQuickAccess() {
     auto* focusSearch = new QAction(this);
     focusSearch->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_K));
     connect(focusSearch, &QAction::triggered, this, [this] {
+        refreshCommandSearch();
         m_search->setFocus();
         m_search->selectAll();
+        if (m_search->text().isEmpty()) {
+            m_search->completer()->setCompletionPrefix(QString());
+            m_search->completer()->complete(); // everything, the last used first
+        }
     });
     addAction(focusSearch);
 
@@ -848,6 +873,9 @@ void MainWindow::buildQuickAccess() {
 
 void MainWindow::refreshCommandSearch() {
     QStringList labels;
+    for (const QString& id : m_registry->recent()) {
+        labels << m_registry->action(id)->text();
+    }
     for (const QAction* a : m_registry->actions()) {
         labels << a->text();
     }
@@ -1138,7 +1166,7 @@ doc::Document* MainWindow::newPart() {
     auto document = std::make_unique<doc::Document>(doc::DocumentType::Part, tr("Part%1").arg(++m_partCounter),
                                                     std::move(model));
     DocumentView* view = addDocument(std::move(document));
-    showStatus(tr("New part. Insert > Imported Body adds STEP solids to it."));
+    showStatus(tr("New part. Sketch on a plane to begin, or Insert > Imported Body for a STEP, IGES or BREP file."));
     return view->document();
 }
 
@@ -1165,6 +1193,12 @@ DocumentView* MainWindow::addDocument(std::unique_ptr<doc::DocumentBase> documen
                                      "Updating the graphics driver usually fixes this.")
                                       .arg(error));
         });
+        connect(view->viewer(), &render::OcctViewer::contextMenuRequested, this, &MainWindow::showViewMenu);
+        connect(view->viewer(), &render::OcctViewer::turnsAbout, this, [this](bool picked) {
+            showStatus(picked ? tr("The view turns about the point you clicked. Middle-click beside the model to undo that.")
+                              : tr("The view turns about the middle of the model."));
+        });
+        m_registry->attachGraphics(view->viewer());
     }
     connect(view->corner(), &ConfirmCorner::accepted, this, [this] { finishCommand(true); });
     connect(view->corner(), &ConfirmCorner::cancelled, this, [this] { finishCommand(false); });
@@ -1338,8 +1372,11 @@ void MainWindow::updateDocumentState() {
         undo->setText(d && d->canUndo() ? tr("Undo %1").arg(d->undoLabel()) : tr("Undo"));
         redo->setText(d && d->canRedo() ? tr("Redo %1").arg(d->redoLabel()) : tr("Redo"));
     }
-    undo->setToolTip(undo->text() + QStringLiteral(" (Ctrl+Z)"));
-    redo->setToolTip(redo->text() + QStringLiteral(" (Ctrl+Y)"));
+    for (QAction* a : {undo, redo}) {
+        const QString keys = a->shortcut().toString(QKeySequence::NativeText);
+        a->setToolTip(keys.isEmpty() ? a->text() : QStringLiteral("%1 (%2)").arg(a->text(), keys));
+    }
+    m_registry->action(QStringLiteral("edit.repeat"))->setEnabled(d && !m_command); // Enter is the command's while one runs
 
     if (m_activeView) {
         m_registry->action(QStringLiteral("view.section"))->setChecked(m_activeView->section().has_value());
@@ -1434,11 +1471,11 @@ void MainWindow::openFile(const QString& path) {
         openDrawing(path);
         return;
     }
-    if (!isStepFile(path)) {
+    if (!doc::isImportFile(path)) {
         QMessageBox::information(
             this, tr("Open"),
-            tr("BrokenLiquid opens parts (.blpart), assemblies (.blasm), drawings (.bldraw) and STEP files (.step, "
-               ".stp).\n\n%1")
+            tr("BrokenLiquid opens parts (.blpart), assemblies (.blasm), drawings (.bldraw) and STEP, IGES and BREP "
+               "files (.step, .stp, .iges, .igs, .brep, .brp).\n\n%1")
                 .arg(path));
         return;
     }
@@ -1458,6 +1495,9 @@ void MainWindow::importAsync(const QString& path, bool insert) {
         showStatus(tr("Still importing the previous file…"), 3000);
         return;
     }
+    if (m_autosave) {
+        autosaveNow(); // files from elsewhere can be damaged in ways no reader expects
+    }
     ++m_importsBusy;
     Settings::global().set("files.lastDir", QFileInfo(path).absolutePath().toStdString());
     statusBar()->showMessage(tr("Importing %1…").arg(QFileInfo(path).fileName()));
@@ -1476,7 +1516,7 @@ void MainWindow::importAsync(const QString& path, bool insert) {
         watcher->deleteLater();
     });
     const std::filesystem::path file = path.toStdWString();
-    watcher->setFuture(QtConcurrent::run([file] { return kernel::importStep(file); }));
+    watcher->setFuture(QtConcurrent::run([file] { return kernel::importFile(file); }));
 }
 
 void MainWindow::finishImport(const kernel::ImportResult& result, const QString& path, bool insert) {
@@ -1491,17 +1531,11 @@ void MainWindow::finishImport(const kernel::ImportResult& result, const QString&
     if (!insert && offerStepAssembly(result, path)) {
         return;
     }
-    std::vector<doc::Body> bodies = doc::bodiesFrom(result, path);
-    const int count = static_cast<int>(bodies.size());
+    const int count = static_cast<int>(result.roots.size());
 
     if (insert) {
         doc::Document* d = activeDocument();
-        d->transact(tr("Import Body"), [&bodies](doc::PartModel& m) {
-            for (const doc::Body& b : bodies) {
-                doc::addImport(m, b.shape, b.name, b.sourceFile, b.xcaf, b.label);
-            }
-            return true;
-        });
+        d->transact(tr("Import Body"), [&](doc::PartModel& m) { return doc::addImported(m, result, path) > 0; });
         m_activeView->viewer()->fitAll();
     } else {
         // An untouched new part (e.g. Part1 at start-up) is replaced rather than kept beside it.
@@ -1511,9 +1545,7 @@ void MainWindow::finishImport(const kernel::ImportResult& result, const QString&
         }
         doc::PartModel model;
         model.units = defaultUnits();
-        for (const doc::Body& b : bodies) {
-            doc::addImport(model, b.shape, b.name, b.sourceFile, b.xcaf, b.label);
-        }
+        doc::addImported(model, result, path);
         auto document = std::make_unique<doc::Document>(doc::DocumentType::Part, QFileInfo(path).completeBaseName(),
                                                         std::move(model));
         document->setFilePath(path);
@@ -1529,6 +1561,9 @@ void MainWindow::finishImport(const kernel::ImportResult& result, const QString&
 }
 
 void MainWindow::addRecentFile(const QString& path) {
+    if (m_testing) {
+        return;
+    }
     Settings& s = Settings::global();
     auto recent = s.get<std::vector<std::string>>("files.recent", {});
     const std::string entry = QFileInfo(path).absoluteFilePath().toStdString();
@@ -1568,6 +1603,7 @@ void MainWindow::startCommand(std::unique_ptr<InteractiveCommand> command) {
     for (QShortcut* key : m_commandKeys) {
         key->setEnabled(true);
     }
+    m_registry->action(QStringLiteral("edit.repeat"))->setEnabled(false); // Enter is the command's now
     cmd->start();
     spdlog::info("command started: {}", cmd->id().toStdString());
 }
@@ -2045,7 +2081,7 @@ bool MainWindow::saveDocument(DocumentView* view, bool saveAs) {
         }
     }
     QString error;
-    if (!doc::savePart(d->model(), path, &error)) {
+    if (!doc::savePart(d->model(), path, &error, doc::thumbnailOf(d->model()))) {
         QMessageBox::warning(this, tr("Save"), error);
         return false;
     }
@@ -2145,6 +2181,8 @@ void MainWindow::exportDocument() {
         QString text;
     };
     const std::vector<Filter> filters{{kernel::ExportFormat::Step, tr("STEP (*.step *.stp)")},
+                                      {kernel::ExportFormat::Iges, tr("IGES (*.iges *.igs)")},
+                                      {kernel::ExportFormat::Brep, tr("BREP (*.brep *.brp)")},
                                       {kernel::ExportFormat::Stl, tr("STL mesh (*.stl)")},
                                       {kernel::ExportFormat::Obj, tr("OBJ mesh (*.obj)")},
                                       {kernel::ExportFormat::Glb, tr("glTF binary (*.glb)")}};
@@ -2207,7 +2245,7 @@ void MainWindow::exportDocument() {
     if (d) {
         bodies = doc::exportBodiesOf(d->model(), mesh);
     } else {
-        whole = assembly::exportOf(a->model(), doc::exportColor(doc::Body{}), mesh);
+        whole = assembly::exportOf(a->model(), mesh);
     }
     if (into) {
         for (kernel::ExportBody& b : bodies) {
@@ -2551,6 +2589,9 @@ void MainWindow::applyAppearance(const std::optional<QColor>& color) {
         } else {
             m.color = color;
             done = color ? tr("The part's colour changed.") : tr("The part is back to the default colour.");
+            if (const auto own = std::count_if(m.bodies.begin(), m.bodies.end(), [](const doc::Body& b) { return b.color.has_value(); })) {
+                done += QLatin1Char(' ') + tr("%n body(ies) keep their own; select them to change it.", nullptr, static_cast<int>(own));
+            }
         }
         return true;
     });
@@ -2641,6 +2682,9 @@ void MainWindow::onViewerSelection() {
     } else if (m_activeView) {
         m_tree->setSelectedBodies(m_activeView->selectedBodies());
     }
+    if (!m_command) {
+        m_contextTimer->start();
+    }
     updateSelectionStatus();
 }
 
@@ -2715,13 +2759,15 @@ void MainWindow::updateUnitsStatus() {
 void MainWindow::showOptions(bool documentPage) {
     const doc::DocumentBase* d = m_activeView ? m_activeView->base() : nullptr;
     const Units current = units();
-    OptionsDialog dialog(d ? &current : nullptr, d ? d->title() : QString(), this);
+    OptionsDialog dialog(*m_registry, d ? &current : nullptr, d ? d->title() : QString(), this);
     if (documentPage) {
         dialog.showDocumentSettings();
     }
     if (dialog.exec() != QDialog::Accepted) {
         return;
     }
+    saveShortcuts();
+    Settings::global().save();
     const QString theme = q(Settings::global().get<std::string>("ui.theme", "light"));
     setTheme(theme == QLatin1String("dark") ? ThemeKind::Dark : ThemeKind::Light);
     for (DocumentView* view : views()) {
@@ -3087,6 +3133,10 @@ void MainWindow::runDemo(const QString& demo) {
     if (demo.startsWith(QLatin1String("crash-"))) { // crash-access, crash-throw, crash-abort, crash-stack, crash-virtual
         crash::crashOnPurpose(demo.sliced(6).toLatin1().constData());
     }
+    if (demo.startsWith(QLatin1String("learn"))) {
+        runLearnDemo(demo);
+        return;
+    }
     if (demo.startsWith(QLatin1String("help"))) {
         runHelpDemo(demo);
         return;
@@ -3100,6 +3150,10 @@ void MainWindow::runDemo(const QString& demo) {
     }
     if (demo.startsWith(QLatin1String("python"))) {
         runScriptDemo(demo);
+        return;
+    }
+    if (demo.startsWith(QLatin1String("assembly-ui-"))) {
+        runContextDemo(demo);
         return;
     }
     if (m_activeView->assembly()) {
@@ -3264,6 +3318,10 @@ void MainWindow::runDemo(const QString& demo) {
         }
         if (demo.startsWith(QLatin1String("part"))) {
             runPartDemo(demo == QLatin1String("part-preview"));
+            if (demo.startsWith(QLatin1String("part-ui-"))) {
+                m_activeView->viewer()->setStandardView(render::StandardView::Isometric);
+                QTimer::singleShot(150, this, [this, demo] { runContextDemo(demo); }); // once that is drawn
+            }
             if (demo.startsWith(QLatin1String("part-fillet"))) {
                 runFilletDemo(demo == QLatin1String("part-fillet"));
             }
@@ -4724,6 +4782,7 @@ void MainWindow::runRevolveDemo(bool stopInPanel, bool twoWays) {
 
 void MainWindow::runSmokeTest(const QString& pngPath, const QString& demo) {
     m_smokeOut = pngPath;
+    m_testing = true;
     auto finished = std::make_shared<bool>(false);
     auto finish = [this, pngPath, demo, finished] {
         if (*finished) {
@@ -4748,7 +4807,8 @@ void MainWindow::runSmokeTest(const QString& pngPath, const QString& demo) {
             // Drawing demos click on the sheet once it is shown.
             const int work = demo.startsWith(QLatin1String("drawing")) ? 2000 : 900;
             QTimer::singleShot(settle + work, this, [this, pngPath] {
-                QWidget* target = QApplication::activeModalWidget() ? QApplication::activeModalWidget() : this;
+                QWidget* popup = QApplication::activePopupWidget();
+                QWidget* target = popup ? popup : QApplication::activeModalWidget() ? QApplication::activeModalWidget() : this;
                 const QImage image = grab().toImage();
                 bool ok = !image.isNull() && image.save(pngPath);
                 if (target != this) {
@@ -4771,7 +4831,8 @@ void MainWindow::runSmokeTest(const QString& pngPath, const QString& demo) {
     QTimer::singleShot(2000, this, check); // Home screen: nothing to wait for
     QTimer::singleShot(60000, this, [] {
         spdlog::error("smoke test timed out");
-        QApplication::exit(3);
+        spdlog::default_logger()->flush();
+        std::_Exit(3); // a dialog of Windows may be open, which would not let the event loop end
     });
 }
 

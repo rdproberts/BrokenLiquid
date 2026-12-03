@@ -1,15 +1,19 @@
 #include "kernel/Export.h"
 
-#include "kernel/StepIO.h"
+#include "kernel/Import.h"
 
 #include <BRepBndLib.hxx>
 #include <BRepBuilderAPI_Copy.hxx>
 #include <BRepLib_ToolTriangulatedShape.hxx>
 #include <BRepMesh_IncrementalMesh.hxx>
+#include <BRepTools.hxx>
 #include <BRep_Builder.hxx>
 #include <BRep_Tool.hxx>
 #include <Bnd_Box.hxx>
 #include <IFSelect_ReturnStatus.hxx>
+#include <IGESCAFControl_Writer.hxx>
+#include <IGESData_GlobalSection.hxx>
+#include <IGESData_IGESModel.hxx>
 #include <Message_ProgressRange.hxx>
 #include <Poly_Triangulation.hxx>
 #include <Quantity_Color.hxx>
@@ -17,6 +21,7 @@
 #include <STEPCAFControl_Writer.hxx>
 #include <Standard_Failure.hxx>
 #include <StlAPI_Writer.hxx>
+#include <TCollection_HAsciiString.hxx>
 #include <TDataStd_Name.hxx>
 #include <TDocStd_Document.hxx>
 #include <TopExp_Explorer.hxx>
@@ -65,6 +70,11 @@ Handle(TDocStd_Document) makeDocument(const std::vector<ExportBody>& bodies) {
         const TDF_Label label = shapes->AddShape(body.shape, false);
         TDataStd_Name::Set(label, TCollection_ExtendedString(body.name.c_str(), true));
         colors->SetColor(label, toOcct(body.color), XCAFDoc_ColorSurf);
+        for (const auto& [face, color] : body.faces) {
+            if (const TDF_Label sub = shapes->AddSubShape(label, face); !sub.IsNull()) {
+                colors->SetColor(sub, toOcct(color), XCAFDoc_ColorSurf);
+            }
+        }
     }
     return doc;
 }
@@ -115,6 +125,45 @@ void writeStep(const std::vector<ExportBody>& bodies, const std::filesystem::pat
         result.ok = true;
     }
     closeDocument(doc);
+}
+
+void writeIges(const std::vector<ExportBody>& bodies, const std::filesystem::path& file, ExportResult& result) {
+    Handle(TDocStd_Document) doc = makeDocument(bodies);
+    IGESCAFControl_Writer writer;
+    // The header would name the Windows user.
+    IGESData_GlobalSection header = writer.Model()->GlobalSection();
+    const auto text = [](const std::string& s) { return Handle(TCollection_HAsciiString)(new TCollection_HAsciiString(s.c_str())); };
+    const std::string name = toUtf8(file.filename());
+    const bool plain = std::all_of(name.begin(), name.end(), [](unsigned char c) { return c >= 32 && c < 127; });
+    header.SetFileName(text(plain ? name : "model.iges"));
+    header.SetSendName(text("BrokenLiquid"));
+    header.SetSystemId(text("BrokenLiquid"));
+    header.SetAuthorName(text("BrokenLiquid"));
+    writer.Model()->SetGlobalSection(header);
+    writer.SetColorMode(true);
+    writer.SetNameMode(true);
+    std::ofstream out(file, std::ios::binary | std::ios::trunc);
+    if (!writer.Transfer(doc)) {
+        result.error = "The bodies could not be converted to IGES.";
+    } else if (!out || !writer.Write(out) || !out.flush()) {
+        result.error = "The IGES file could not be written.";
+    } else {
+        result.ok = true;
+    }
+    closeDocument(doc);
+}
+
+void writeBrep(const std::vector<ExportBody>& bodies, const std::filesystem::path& file, ExportResult& result) {
+    std::ofstream out(file, std::ios::binary | std::ios::trunc);
+    const TopoDS_Shape shape = bodies.size() == 1 ? bodies.front().shape : TopoDS_Shape(compoundOf(bodies));
+    if (out) {
+        BRepTools::Write(shape, out, false, false, TopTools_FormatVersion_CURRENT);
+    }
+    if (!out || !out.flush()) {
+        result.error = "The BREP file could not be written.";
+    } else {
+        result.ok = true;
+    }
 }
 
 void writeStl(const std::vector<ExportBody>& bodies, const std::filesystem::path& file, bool ascii,
@@ -295,9 +344,15 @@ void writeGlb(const std::vector<ExportBody>& bodies, const std::filesystem::path
 } // namespace
 
 std::optional<ExportFormat> exportFormatFor(const std::filesystem::path& file) {
-    const std::string ext = lower(file.extension().string());
+    const std::string ext = lower(toUtf8(file.extension()));
     if (ext == ".step" || ext == ".stp") {
         return ExportFormat::Step;
+    }
+    if (ext == ".iges" || ext == ".igs") {
+        return ExportFormat::Iges;
+    }
+    if (ext == ".brep" || ext == ".brp") {
+        return ExportFormat::Brep;
     }
     if (ext == ".stl") {
         return ExportFormat::Stl;
@@ -314,6 +369,8 @@ std::optional<ExportFormat> exportFormatFor(const std::filesystem::path& file) {
 const char* exportExtension(ExportFormat format) {
     switch (format) {
     case ExportFormat::Step: return "step";
+    case ExportFormat::Iges: return "iges";
+    case ExportFormat::Brep: return "brep";
     case ExportFormat::Stl: return "stl";
     case ExportFormat::Obj: return "obj";
     case ExportFormat::Glb: return "glb";
@@ -321,7 +378,9 @@ const char* exportExtension(ExportFormat format) {
     return "";
 }
 
-bool isMeshFormat(ExportFormat format) { return format != ExportFormat::Step; }
+bool isMeshFormat(ExportFormat format) {
+    return format == ExportFormat::Stl || format == ExportFormat::Obj || format == ExportFormat::Glb;
+}
 
 TopoDS_Shape detachedCopy(const TopoDS_Shape& shape) {
     if (shape.IsNull()) {
@@ -364,6 +423,8 @@ ExportResult exportBodies(const std::vector<ExportBody>& bodies, const std::file
         }
         switch (format) {
         case ExportFormat::Step: writeStep(valid, file, result); break;
+        case ExportFormat::Iges: writeIges(valid, file, result); break;
+        case ExportFormat::Brep: writeBrep(valid, file, result); break;
         case ExportFormat::Stl: writeStl(valid, file, options.stlAscii, result); break;
         case ExportFormat::Obj: writeObj(valid, file, result); break;
         case ExportFormat::Glb: writeGlb(valid, file, result); break;

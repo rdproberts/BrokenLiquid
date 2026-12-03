@@ -1,14 +1,15 @@
-// Malformed STEP files must fail cleanly, never crash (PLAN.md 11.1, fuzz): a block with a hole is
+// Malformed STEP, IGES and BREP files must fail cleanly, never crash (PLAN.md 11.1, fuzz): a block with a hole is
 // exported, the text damaged in seeded ways (bytes flipped, cut off, lines dropped or repeated,
 // digits changed), and each damaged file imported. It imports, or fails with a reason.
 //
-// Some damage makes the STEP reader fault; the import then fails, and later imports in the same
+// Some damage makes a reader fault; the import then fails, and later imports in the same
 // run are refused (the reader may be left in a bad state). scripts/step-fuzz.ps1 runs a longer
 // search with every file in a process of its own: BL_FUZZ_WRITE_DIR writes the damaged files
 // instead of importing them, and BL_STEP_FILE imports one file (StepFuzz.OneFile).
 
+#include "kernel/Export.h"
+#include "kernel/Import.h"
 #include "kernel/ShapeInfo.h"
-#include "kernel/StepIO.h"
 
 #include <BRepAlgoAPI_Cut.hxx>
 #include <BRepPrimAPI_MakeBox.hxx>
@@ -86,19 +87,23 @@ std::string damaged(const std::string& text, std::mt19937& rng, int& kind) {
     return out;
 }
 
-bool isReaderFault(const std::string& error) { return error.find("upset the STEP reader") != std::string::npos; }
+bool isReaderFault(const std::string& error) { return error.find("upset the ") != std::string::npos; }
 
 } // namespace
 
-TEST(StepFuzz, DamagedFilesFailCleanly) {
+class StepFuzz : public testing::TestWithParam<const char*> {};
+
+TEST_P(StepFuzz, DamagedFilesFailCleanly) {
+    const std::string extension = GetParam();
     QTemporaryDir dir;
     ASSERT_TRUE(dir.isValid());
-    const fs::path original = fs::path(dir.path().toStdWString()) / "block.step";
+    const fs::path original = fs::path(dir.path().toStdWString()) / ("block." + extension);
     const TopoDS_Shape box = BRepPrimAPI_MakeBox(40.0, 20.0, 10.0).Shape();
     const TopoDS_Shape pin = BRepPrimAPI_MakeCylinder(gp_Ax2(gp_Pnt(20, 10, -1), gp::DZ()), 3.0, 12.0).Shape();
     BRepAlgoAPI_Cut cut(box, pin);
-    std::string error;
-    ASSERT_TRUE(bl::kernel::exportStep(cut.Shape(), original, &error)) << error;
+    const bl::kernel::ExportResult made =
+        bl::kernel::exportBodies({{"Block", cut.Shape()}}, original, *bl::kernel::exportFormatFor(original));
+    ASSERT_TRUE(made.ok) << made.error;
     std::ifstream in(original, std::ios::binary);
     const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
     ASSERT_FALSE(text.empty());
@@ -108,13 +113,14 @@ TEST(StepFuzz, DamagedFilesFailCleanly) {
     const QByteArray writeDir = qgetenv("BL_FUZZ_WRITE_DIR");
     const int rounds = roundsEnv.isEmpty() ? 60 : roundsEnv.toInt();
     std::mt19937 rng(seedEnv.isEmpty() ? 20261202u : seedEnv.toUInt());
-    const fs::path file = fs::path(dir.path().toStdWString()) / "damaged.step";
+    const fs::path file = fs::path(dir.path().toStdWString()) / ("damaged." + extension);
     bool faulted = false;
     for (int round = 0; round < rounds; ++round) {
         int kind = 0;
         const std::string bytes = damaged(text, rng, kind);
         if (!writeDir.isEmpty()) {
-            std::ofstream out(fs::path(writeDir.toStdString()) / ("r" + std::to_string(round) + "_k" + std::to_string(kind) + ".step"),
+            std::ofstream out(fs::path(writeDir.toStdString()) /
+                                  ("r" + std::to_string(round) + "_k" + std::to_string(kind) + "." + extension),
                               std::ios::binary | std::ios::trunc);
             out << bytes;
             continue;
@@ -124,7 +130,7 @@ TEST(StepFuzz, DamagedFilesFailCleanly) {
             out << bytes;
         }
         SCOPED_TRACE("round " + std::to_string(round));
-        const bl::kernel::ImportResult r = bl::kernel::importStep(file);
+        const bl::kernel::ImportResult r = bl::kernel::importFile(file);
         if (faulted) {
             // After a fault, imports are refused until a restart.
             EXPECT_FALSE(r.ok);
@@ -142,12 +148,15 @@ TEST(StepFuzz, DamagedFilesFailCleanly) {
     }
 }
 
-TEST(StepFuzz, OneFile) {
+INSTANTIATE_TEST_SUITE_P(Formats, StepFuzz, testing::Values("step", "iges", "brep"),
+                         [](const testing::TestParamInfo<const char*>& info) { return std::string(info.param); });
+
+TEST(StepFuzzFile, OneFile) {
     const QByteArray path = qgetenv("BL_STEP_FILE");
     if (path.isEmpty()) {
         GTEST_SKIP() << "BL_STEP_FILE names the file to import";
     }
-    const bl::kernel::ImportResult r = bl::kernel::importStep(fs::path(path.toStdString()));
+    const bl::kernel::ImportResult r = bl::kernel::importFile(fs::path(path.toStdString()));
     std::fprintf(stderr, "IMPORT done ok=%d error=%s\n", r.ok ? 1 : 0, r.error.c_str());
     for (const bl::kernel::ImportedRoot& root : r.roots) {
         bl::kernel::computeStats(root.shape);

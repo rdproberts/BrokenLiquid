@@ -33,8 +33,9 @@ set_target_properties(bl_sketch PROPERTIES AUTOMOC OFF)
 
 # --- kernel: OCCT services (import/export, later naming + shape cache) ----------------------------
 add_library(bl_kernel STATIC
-    kernel/StepIO.cpp
+    kernel/Import.cpp        kernel/Import.h
     kernel/Export.cpp        kernel/Export.h
+    kernel/Thumbnail.cpp     kernel/Thumbnail.h
     kernel/StepAssembly.cpp  kernel/StepAssembly.h
     kernel/ShapeInfo.cpp
     kernel/Measure.cpp       kernel/Measure.h
@@ -42,9 +43,9 @@ add_library(bl_kernel STATIC
     kernel/Features.cpp      kernel/Features.h)
 add_library(bl::kernel ALIAS bl_kernel)
 if(MSVC)
-    # Faults in the STEP reader become exceptions there (StepIO.cpp), which needs asynchronous
+    # Faults in the readers become exceptions there (Import.cpp), which needs asynchronous
     # exception handling in that file.
-    set_source_files_properties(kernel/StepIO.cpp PROPERTIES COMPILE_OPTIONS /EHa)
+    set_source_files_properties(kernel/Import.cpp PROPERTIES COMPILE_OPTIONS /EHa)
 endif()
 target_link_libraries(bl_kernel PUBLIC bl::core bl::occt bl::sketch)
 set_target_properties(bl_kernel PROPERTIES AUTOMOC OFF)
@@ -58,6 +59,7 @@ add_library(bl_doc STATIC
     doc/Rebuild.cpp          doc/Rebuild.h
     doc/PartExchange.cpp     doc/PartExchange.h
     doc/PartFile.cpp         doc/PartFile.h
+    doc/Thumbnail.cpp        doc/Thumbnail.h
     doc/Autosave.cpp         doc/Autosave.h
     doc/Materials.cpp        doc/Materials.h
     doc/Equations.cpp        doc/Equations.h
@@ -154,6 +156,9 @@ add_library(bl_ui STATIC
     ui/Icons.cpp             ui/Icons.h
     ui/Theme.cpp             ui/Theme.h
     ui/CommandBar.cpp        ui/CommandBar.h
+    ui/CommandPopup.cpp      ui/CommandPopup.h
+    ui/KeyboardPage.cpp      ui/KeyboardPage.h
+    ui/MainWindowContext.cpp
     ui/FeatureTreePanel.cpp  ui/FeatureTreePanel.h
     ui/ResourcePane.cpp      ui/ResourcePane.h
     ui/ViewHud.cpp           ui/ViewHud.h
@@ -191,6 +196,8 @@ add_library(bl_ui STATIC
     ui/HelpWindow.cpp        ui/HelpWindow.h
     ui/MainWindowBench.cpp
     ui/MainWindowHelp.cpp
+    ui/MainWindowLearn.cpp
+    ui/TutorialPanel.cpp     ui/TutorialPanel.h
     ui/MainWindowScripts.cpp
     ui/PythonConsole.cpp     ui/PythonConsole.h)
 add_library(bl::ui ALIAS bl_ui)

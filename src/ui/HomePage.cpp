@@ -3,28 +3,97 @@
 #include "bl/Version.h"
 #include "core/Settings.h"
 #include "core/Units.h"
+#include "doc/Thumbnail.h"
 #include "ui/CommandRegistry.h"
 #include "ui/Icons.h"
+#include "ui/Theme.h"
 
 #include <QAction>
+#include <QApplication>
 #include <QCheckBox>
 #include <QComboBox>
+#include <QDesktopServices>
+#include <QDir>
 #include <QFileInfo>
 #include <QFormLayout>
 #include <QFrame>
 #include <QGridLayout>
 #include <QHBoxLayout>
 #include <QLabel>
+#include <QListWidget>
+#include <QMenu>
+#include <QPainter>
+#include <QPointer>
 #include <QPushButton>
 #include <QScrollArea>
+#include <QShortcut>
+#include <QThreadPool>
 #include <QToolButton>
+#include <QUrl>
 #include <QVBoxLayout>
 
+#include <algorithm>
 #include <string>
 #include <vector>
 
 namespace bl::ui {
 namespace {
+
+const QSize kPicture(128, 96);
+enum Role { kPath = Qt::UserRole, kPinned };
+
+bool isNative(const QString& path) {
+    const QString suffix = QFileInfo(path).suffix().toLower();
+    return suffix == QLatin1String("blpart") || suffix == QLatin1String("blasm") || suffix == QLatin1String("bldraw");
+}
+
+// As high as its rows: the page scrolls, not the list in it.
+class RecentList : public QListWidget {
+public:
+    using QListWidget::QListWidget;
+    void fit() {
+        const int across = std::max(1, viewport()->width() / gridSize().width());
+        setFixedHeight(std::max(1, (count() + across - 1) / across) * gridSize().height() + 2);
+    }
+
+protected:
+    void resizeEvent(QResizeEvent* event) override {
+        QListWidget::resizeEvent(event);
+        fit();
+    }
+};
+
+// What the list shows of a file: its picture, or the icon of its kind, and whether it is pinned.
+QPixmap tile(const QImage& picture, const QFileInfo& info, bool pinned, double ratio) {
+    QPixmap out(kPicture * ratio);
+    out.setDevicePixelRatio(ratio);
+    out.fill(Qt::transparent);
+    QPainter p(&out);
+    p.setRenderHint(QPainter::Antialiasing);
+    p.setRenderHint(QPainter::SmoothPixmapTransform);
+    const bool dark = currentTheme() == ThemeKind::Dark;
+    const QString suffix = info.suffix().toLower();
+    const QRectF all(QPointF(0, 0), QSizeF(kPicture));
+    p.setPen(QPen(dark ? QColor(255, 255, 255, 40) : QColor(31, 58, 90, 40), 1));
+    p.setBrush(dark ? QColor(0x2A, 0x32, 0x3C) : QColor(0xEE, 0xF3, 0xF8));
+    p.drawRoundedRect(all.adjusted(0.5, 0.5, -0.5, -0.5), 6, 6);
+    const QString kind = suffix == QLatin1String("blasm")    ? QStringLiteral("tree-assembly")
+                         : suffix == QLatin1String("bldraw") ? QStringLiteral("tree-drawing")
+                                                             : QStringLiteral("tree-part");
+    if (picture.isNull()) {
+        icon(kind).paint(&p, QRect(44, 28, 40, 40));
+    } else {
+        const QSizeF size = QSizeF(picture.size()).scaled(all.size() - QSizeF(12, 8), Qt::KeepAspectRatio);
+        p.drawImage(QRectF(QPointF((all.width() - size.width()) / 2, (all.height() - size.height()) / 2), size), picture);
+        p.setPen(Qt::NoPen); // the picture may be as light as the icon
+        p.drawRoundedRect(QRectF(2.5, kPicture.height() - 23.5, 21, 21), 5, 5);
+        icon(kind).paint(&p, QRect(5, kPicture.height() - 21, 16, 16));
+    }
+    if (pinned) {
+        icon(QStringLiteral("pin")).paint(&p, QRect(kPicture.width() - 22, 5, 17, 17));
+    }
+    return out;
+}
 
 QFrame* card(const QString& title, QWidget* parent) {
     auto* frame = new QFrame(parent);
@@ -70,17 +139,14 @@ HomePage::HomePage(CommandRegistry& registry, QWidget* parent) : QWidget(parent)
 
     auto* row = new QHBoxLayout();
     row->setSpacing(18);
-    QFrame* recent = card(tr("Recent"), page);
-    auto* recentBody = new QWidget(recent);
-    m_recentList = new QVBoxLayout(recentBody);
-    m_recentList->setContentsMargins(0, 0, 0, 0);
-    m_recentList->setSpacing(2);
-    recent->layout()->addWidget(recentBody);
-    static_cast<QVBoxLayout*>(recent->layout())->addStretch(1);
-    row->addWidget(recent, 3);
-    row->addWidget(makeTips(), 2);
-    column->addLayout(row);
-    column->addStretch(1);
+    row->addWidget(makeRecent(), 3);
+    auto* side = new QVBoxLayout();
+    side->setSpacing(18);
+    side->addWidget(makeLearn());
+    side->addWidget(makeTips());
+    side->addStretch(1);
+    row->addLayout(side, 2);
+    column->addLayout(row, 1);
 
     refresh();
 }
@@ -107,6 +173,80 @@ QWidget* HomePage::makeActions() {
     return box;
 }
 
+QWidget* HomePage::makeRecent() {
+    QFrame* frame = card(tr("Recent"), this);
+    m_recent = new RecentList(frame);
+    m_recent->setObjectName(QStringLiteral("HomeRecent"));
+    m_recent->setViewMode(QListView::IconMode);
+    m_recent->setMovement(QListView::Static);
+    m_recent->setResizeMode(QListView::Adjust);
+    m_recent->setUniformItemSizes(true);
+    m_recent->setWordWrap(true);
+    m_recent->setTextElideMode(Qt::ElideMiddle);
+    m_recent->setIconSize(kPicture);
+    m_recent->setGridSize(QSize(kPicture.width() + 22, kPicture.height() + 46));
+    m_recent->setFrameShape(QFrame::NoFrame);
+    m_recent->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    m_recent->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    m_recent->setContextMenuPolicy(Qt::CustomContextMenu);
+    m_recent->setAccessibleName(tr("Recent files"));
+    // One click, or Enter; not itemActivated, which a double click would send after its first click.
+    connect(m_recent, &QListWidget::itemClicked, this, [this](const QListWidgetItem* item) { emit openRecentRequested(item->data(kPath).toString()); });
+    connect(new QShortcut(QKeySequence(Qt::Key_Return), m_recent, nullptr, nullptr, Qt::WidgetShortcut), &QShortcut::activated, this, [this] {
+        if (const QListWidgetItem* item = m_recent->currentItem()) {
+            emit openRecentRequested(item->data(kPath).toString());
+        }
+    });
+    connect(m_recent, &QListWidget::customContextMenuRequested, this, &HomePage::showRecentMenu);
+    frame->layout()->addWidget(m_recent);
+    m_noRecent = new QLabel(tr("Files you open appear here. Drop a part, a drawing or a STEP file anywhere on the window to open it."), frame);
+    m_noRecent->setWordWrap(true);
+    m_noRecent->setObjectName(QStringLiteral("PaneHint"));
+    m_noRecent->setAlignment(Qt::AlignTop | Qt::AlignLeft);
+    frame->layout()->addWidget(m_noRecent);
+    return frame;
+}
+
+void HomePage::showRecentMenu(const QPoint& pos) {
+    const QListWidgetItem* item = m_recent->itemAt(pos);
+    if (!item) {
+        return;
+    }
+    const QString path = item->data(kPath).toString();
+    const bool pinned = item->data(kPinned).toBool();
+    QMenu menu(this);
+    connect(menu.addAction(icon(QStringLiteral("open")), tr("Open")), &QAction::triggered, this, [this, path] { emit openRecentRequested(path); });
+    connect(menu.addAction(icon(QStringLiteral("pin")), pinned ? tr("Unpin") : tr("Pin to the list")), &QAction::triggered, this, [this, path, pinned] {
+        auto files = Settings::global().get<std::vector<std::string>>("files.pinned", {});
+        std::erase(files, path.toStdString());
+        if (!pinned) {
+            files.push_back(path.toStdString());
+        }
+        Settings::global().set("files.pinned", files);
+        refresh();
+    });
+    connect(menu.addAction(icon(QStringLiteral("tree-folder")), tr("Open Folder")), &QAction::triggered, this,
+            [path] { QDesktopServices::openUrl(QUrl::fromLocalFile(QFileInfo(path).absolutePath())); });
+    menu.addSeparator();
+    connect(menu.addAction(tr("Remove from the list")), &QAction::triggered, this, [this, path] {
+        for (const char* list : {"files.recent", "files.pinned"}) {
+            auto files = Settings::global().get<std::vector<std::string>>(list, {});
+            std::erase(files, path.toStdString());
+            Settings::global().set(list, files);
+        }
+        refresh();
+    });
+    menu.exec(m_recent->viewport()->mapToGlobal(pos));
+}
+
+QWidget* HomePage::makeLearn() {
+    QFrame* frame = card(tr("Learn"), this);
+    m_learn = new QVBoxLayout();
+    m_learn->setSpacing(2);
+    static_cast<QVBoxLayout*>(frame->layout())->addLayout(m_learn);
+    return frame;
+}
+
 QWidget* HomePage::makeTips() {
     QFrame* tips = card(tr("Getting around"), this);
     auto* text = new QLabel(tips);
@@ -114,13 +254,14 @@ QWidget* HomePage::makeTips() {
     text->setWordWrap(true);
     text->setTextFormat(Qt::RichText);
     text->setText(tr("<table cellspacing='3'>"
-                     "<tr><td><b>Middle drag</b></td><td>rotate</td></tr>"
-                     "<tr><td><b>Ctrl + middle drag</b></td><td>pan</td></tr>"
-                     "<tr><td><b>Wheel</b></td><td>zoom at the pointer</td></tr>"
-                     "<tr><td><b>F</b></td><td>zoom to fit</td></tr>"
-                     "<tr><td><b>Ctrl+1…7</b></td><td>standard views</td></tr>"
-                     "<tr><td><b>Ctrl+K</b></td><td>search commands</td></tr>"
-                     "<tr><td><b>Enter / Esc</b></td><td>OK / Cancel a command</td></tr>"
+                     "<tr><td><b>Middle drag</b></td><td>&nbsp; turn</td></tr>"
+                     "<tr><td><b>Ctrl + middle drag</b></td><td>&nbsp; move</td></tr>"
+                     "<tr><td><b>Wheel</b></td><td>&nbsp; zoom at the pointer</td></tr>"
+                     "<tr><td><b>F</b></td><td>&nbsp; zoom to fit</td></tr>"
+                     "<tr><td><b>S</b></td><td>&nbsp; the commands you need most</td></tr>"
+                     "<tr><td><b>Space</b></td><td>&nbsp; view directions</td></tr>"
+                     "<tr><td><b>Ctrl+K</b></td><td>&nbsp; search commands</td></tr>"
+                     "<tr><td><b>Enter / Esc</b></td><td>&nbsp; OK / Cancel a command</td></tr>"
                      "</table>"));
     tips->layout()->addWidget(text);
     static_cast<QVBoxLayout*>(tips->layout())->addStretch(1);
@@ -177,36 +318,75 @@ QWidget* HomePage::makeFirstRun() {
 void HomePage::refresh() {
     m_firstRun->setVisible(!Settings::global().get<bool>("app.firstRunDone", false));
 
-    while (QLayoutItem* item = m_recentList->takeAt(0)) {
+    // Pinned files first, then the others.
+    const auto pinned = Settings::global().get<std::vector<std::string>>("files.pinned", {});
+    std::vector<std::string> files = pinned;
+    for (const std::string& file : Settings::global().get<std::vector<std::string>>("files.recent", {})) {
+        if (std::find(files.begin(), files.end(), file) == files.end()) {
+            files.push_back(file);
+        }
+    }
+    m_recent->clear();
+    for (size_t i = 0; i < files.size(); ++i) {
+        const QString path = QString::fromStdString(files[i]);
+        const QFileInfo info(path);
+        auto* item = new QListWidgetItem(info.completeBaseName(), m_recent);
+        item->setData(kPath, path);
+        item->setData(kPinned, i < pinned.size());
+        item->setToolTip(QDir::toNativeSeparators(path));
+        item->setTextAlignment(Qt::AlignHCenter | Qt::AlignTop);
+        item->setIcon(QIcon(tile(QImage(), info, i < pinned.size(), devicePixelRatioF())));
+    }
+    static_cast<RecentList*>(m_recent)->fit();
+    m_recent->setVisible(!files.empty());
+    m_noRecent->setVisible(files.empty());
+    loadPictures();
+
+    while (QLayoutItem* item = m_learn->takeAt(0)) {
         delete item->widget();
         delete item;
     }
-    const auto recent = Settings::global().get<std::vector<std::string>>("files.recent", {});
-    int shown = 0;
-    for (const std::string& entry : recent) {
-        const QString path = QString::fromStdString(entry);
-        const QFileInfo info(path);
+    const auto learnt = Settings::global().get<std::vector<std::string>>("learn.done", {});
+    for (const char* id : {"learn.part", "learn.assembly", "learn.drawing", "help.basics", "help.keys"}) {
+        QAction* action = m_registry.action(QString::fromLatin1(id));
+        if (!action) {
+            continue;
+        }
         auto* button = new QToolButton(this);
-        button->setObjectName(QStringLiteral("HomeRecent"));
+        button->setObjectName(QStringLiteral("HomeLearn"));
         button->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
-        button->setIcon(icon(QStringLiteral("tree-part"), info.fileName()));
         button->setIconSize(QSize(20, 20));
-        button->setText(QStringLiteral("%1   —   %2").arg(info.fileName(), info.absolutePath()));
-        button->setToolTip(path);
         button->setAutoRaise(true);
         button->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
-        button->setEnabled(info.exists());
-        connect(button, &QToolButton::clicked, this, [this, path] { emit openRecentRequested(path); });
-        m_recentList->addWidget(button);
-        if (++shown == 10) {
-            break;
+        button->setDefaultAction(action);
+        if (std::find(learnt.begin(), learnt.end(), id) != learnt.end()) {
+            button->setIcon(icon(QStringLiteral("done")));
         }
+        m_learn->addWidget(button);
     }
-    if (shown == 0) {
-        auto* none = new QLabel(tr("Files you open appear here. Drop a STEP file anywhere on the window to open it."), this);
-        none->setWordWrap(true);
-        none->setObjectName(QStringLiteral("PaneHint"));
-        m_recentList->addWidget(none);
+}
+
+// Reads the pictures in the files without holding up the window: a drive may be slow or gone.
+void HomePage::loadPictures() {
+    const int run = ++m_pictureRun;
+    for (int i = 0; i < m_recent->count(); ++i) {
+        const QString path = m_recent->item(i)->data(kPath).toString();
+        QThreadPool::globalInstance()->start([home = QPointer<HomePage>(this), run, i, path] {
+            const bool there = QFileInfo::exists(path);
+            const QImage picture = there && isNative(path) ? doc::thumbnailIn(path) : QImage();
+            QMetaObject::invokeMethod(qApp, [home, run, i, path, there, picture] {
+                if (!home || home->m_pictureRun != run) {
+                    return;
+                }
+                QListWidgetItem* item = home->m_recent->item(i);
+                if (!there) {
+                    item->setFlags(item->flags() & ~Qt::ItemIsEnabled);
+                    item->setToolTip(tr("%1 is not there any more.").arg(QDir::toNativeSeparators(path)));
+                } else if (!picture.isNull()) {
+                    item->setIcon(QIcon(tile(picture, QFileInfo(path), item->data(kPinned).toBool(), home->devicePixelRatioF())));
+                }
+            });
+        });
     }
 }
 

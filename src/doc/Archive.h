@@ -12,6 +12,8 @@
 
 namespace bl::doc {
 
+inline constexpr const char* kThumbnailEntry = "thumb.png"; // a picture of what is in the file, for file lists
+
 using ArchiveEntries = std::vector<std::pair<QString, QByteArray>>;
 
 // Writes the archive safely: to <path>.saving first, then the old file becomes <path>.bak and the
@@ -20,5 +22,7 @@ bool writeArchive(const QString& path, const ArchiveEntries& entries, QString* e
 
 // Every file entry of the archive by name; nullopt if the file is not a readable ZIP archive.
 std::optional<std::map<QString, QByteArray>> readArchive(const QString& path);
+// One entry; empty if there is none. Quick also in a large archive.
+QByteArray readArchiveEntry(const QString& path, const QString& name);
 
 } // namespace bl::doc

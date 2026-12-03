@@ -39,6 +39,9 @@ Options looked at:
    - `shapes/<featureId>.brep`: the shape of each **Import** feature in OCCT's binary format
      (`BinTools`). Geometry built by features is **not stored**: opening a part rebuilds it from
      the history, which keeps files small and guarantees the file and the model never disagree.
+   - `thumb.png` (optional): what is in the file from the isometric direction, or a drawing's first
+     sheet, at most 256 x 256 pixels, transparent around it. Drawn on the processor, so files that
+     scripts write have one too. Autosaves have none.
 3. Zip reading and writing use Qt's private `QZipReader`/`QZipWriter` (`Qt6::CorePrivate`): no new
    dependency, deflate support, and the code using them is confined to `src/doc/Archive.cpp`
    (two functions, `writeArchive` and `readArchive`, which parts and assemblies both use).

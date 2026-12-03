@@ -26,7 +26,7 @@ param(
     [string]$Preset = '',
     [switch]$NoApp,
     [string[]]$Demos = @('', 'sketch-edit', 'part-fillet', 'part-shell', 'part-draft', 'revolve', 'sweep', 'loft',
-                         'sketch-convert', 'assembly-mate', 'assembly-move', 'assembly-interference',
+                         'sketch-convert', 'learn-part', 'learn-assembly', 'learn-drawing', 'part-ui-mouse', 'part-ui-menu', 'assembly-ui-menu', 'assembly-mate', 'assembly-move', 'assembly-interference',
                          'assembly-step', 'assembly-measure', 'assembly-nested', 'assembly-mass', 'assembly-isolate',
                          'drawing', 'drawing-assembly-balloon', 'drawing-dimension-edit', 'drawing-section',
                          'drawing-detail', 'drawing-palette', 'drawing-drag', 'drawing-issues', 'drawing-export', 'drawing-sheets')

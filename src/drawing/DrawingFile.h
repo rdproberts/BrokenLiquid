@@ -10,6 +10,7 @@
 
 #include "drawing/DrawingModel.h"
 
+#include <QByteArray>
 #include <QString>
 
 namespace bl::drawing {
@@ -21,7 +22,8 @@ inline constexpr const char* kDrawingTemplateExtension = "bldraw-t";
 bool isDrawingFile(const QString& path);
 
 // Writes safely (see doc::writeArchive).
-bool saveDrawing(const DrawingModel& model, const QString& path, QString* error = nullptr);
+// `thumbnail`: a small picture for file lists (PNG), if there is one.
+bool saveDrawing(const DrawingModel& model, const QString& path, QString* error = nullptr, const QByteArray& thumbnail = {});
 
 struct LoadedDrawing {
     bool ok = false;

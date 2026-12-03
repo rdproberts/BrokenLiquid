@@ -78,6 +78,15 @@ Palette palette() {
     p.origin = rgb(210, 40, 40);
     p.region = dark ? rgb(110, 150, 215) : rgb(120, 160, 225);
     p.problem = rgb(230, 40, 40);
+    if (colorBlindSafe()) { // the palette of Okabe and Ito
+        p.under = dark ? rgb(86, 180, 233) : rgb(0, 114, 178);
+        p.over = rgb(213, 94, 0);
+        p.selected = rgb(204, 121, 167);
+        p.hover = rgb(230, 159, 0);
+        p.preview = dark ? rgb(86, 180, 233) : rgb(0, 114, 178);
+        p.snap = rgb(230, 159, 0);
+        p.problem = rgb(213, 94, 0);
+    }
     return p;
 }
 
@@ -97,6 +106,27 @@ QString glyphText(ConstraintType type) {
     case ConstraintType::Fix: return QStringLiteral("Fix");
     default: return QString();
     }
+}
+
+// Whether a polyline touches a box.
+bool crossesBox(const std::vector<P2>& pts, P2 lo, P2 hi) {
+    for (size_t i = 0; i < pts.size(); ++i) {
+        const P2 a = pts[i], b = pts[std::min(i + 1, pts.size() - 1)];
+        double from = 0.0, to = 1.0; // the part of the segment between the box's sides
+        const auto clip = [&](double start, double step, double low, double high) {
+            if (std::abs(step) < 1e-12) {
+                return start >= low && start <= high;
+            }
+            const double s = (low - start) / step, e = (high - start) / step;
+            from = std::max(from, std::min(s, e));
+            to = std::min(to, std::max(s, e));
+            return from <= to;
+        };
+        if (clip(a.x, b.x - a.x, lo.x, hi.x) && clip(a.y, b.y - a.y, lo.y, hi.y)) {
+            return true;
+        }
+    }
+    return false;
 }
 
 double wrapPi(double a) { // into (-pi, pi]
@@ -1755,6 +1785,11 @@ void SketchEditor::dragTo(P2 at) {
     redraw();
 }
 
+// Drawn to the left on the screen, a box also takes what it only crosses.
+bool SketchEditor::boxCrosses() const {
+    return viewer()->toWidget(to3d(m_boxEnd)).x() < viewer()->toWidget(to3d(m_pressAt)).x();
+}
+
 void SketchEditor::endDrag(bool additive) {
     if (m_drag == Drag::Box) {
         const P2 lo{std::min(m_pressAt.x, m_boxEnd.x), std::min(m_pressAt.y, m_boxEnd.y)};
@@ -1766,7 +1801,7 @@ void SketchEditor::endDrag(bool additive) {
         const Sketch& s = sketch();
         for (const Curve& c : s.curves()) {
             const std::vector<P2> pts = tessellate(s, c, 0.2);
-            if (std::all_of(pts.begin(), pts.end(), inside)) {
+            if (boxCrosses() ? crossesBox(pts, lo, hi) : std::all_of(pts.begin(), pts.end(), inside)) {
                 m_selected.insert(c.id);
             }
         }
@@ -2460,7 +2495,8 @@ void SketchEditor::drawPreview(render::Drawing2d& d) const {
     if (m_tool == Tool::Select) {
         if (m_drag == Drag::Box) {
             const P2 a = m_pressAt, b = m_boxEnd;
-            d.strokes.push_back({{g2(a), g2({b.x, a.y}), g2(b), g2({a.x, b.y}), g2(a)}, pal.selected, 1.0f, Aspect_TOL_DASH});
+            d.strokes.push_back({{g2(a), g2({b.x, a.y}), g2(b), g2({a.x, b.y}), g2(a)}, pal.selected, 1.0f,
+                                 boxCrosses() ? Aspect_TOL_DASH : Aspect_TOL_SOLID});
         }
         return;
     }

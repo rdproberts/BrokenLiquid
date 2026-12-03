@@ -3,6 +3,7 @@
 #include "assembly/AssemblyDocument.h"
 #include "ui/DocumentView.h"
 #include "ui/PropertyPanel.h"
+#include "ui/Theme.h"
 
 #include <AIS_Shape.hxx>
 
@@ -115,7 +116,7 @@ void InterferenceCommand::show() {
             continue;
         }
         Handle(AIS_Shape) red = new AIS_Shape(m_result.found[k].shape);
-        red->SetColor(Quantity_Color(0.85, 0.10, 0.10, Quantity_TOC_sRGB));
+        red->SetColor(colorBlindSafe() ? Quantity_Color(0.835, 0.369, 0.0, Quantity_TOC_sRGB) : Quantity_Color(0.85, 0.10, 0.10, Quantity_TOC_sRGB));
         viewer->showTemporary(red);
         viewer->context()->SetDisplayMode(red, AIS_Shaded, false);
     }

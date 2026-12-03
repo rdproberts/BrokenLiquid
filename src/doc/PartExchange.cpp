@@ -1,69 +1,98 @@
 #include "doc/PartExchange.h"
 
-#include <Quantity_Color.hxx>
-#include <XCAFDoc_ColorTool.hxx>
-#include <XCAFDoc_ShapeTool.hxx>
-
 #include <QFileInfo>
+
+#include <algorithm>
+#include <cmath>
+#include <iterator>
+#include <string_view>
+#include <unordered_map>
 
 namespace bl::doc {
 
-std::vector<Body> bodiesFrom(const kernel::ImportResult& result, const QString& path) {
-    std::vector<Body> bodies;
+QString importPatterns() { return QStringLiteral("*.step *.stp *.iges *.igs *.brep *.brp"); }
+
+bool isImportFile(const QString& path) { return kernel::importFormatFor(path.toStdWString()).has_value(); }
+
+int addImported(PartModel& model, const kernel::ImportResult& result, const QString& path) {
     const QString stem = QFileInfo(path).completeBaseName();
     int index = 0;
     for (const kernel::ImportedRoot& root : result.roots) {
         ++index;
-        Body body;
         // Exporters often write their own name as the product name; the file name is more useful then.
-        body.name = QString::fromStdString(root.name).trimmed();
-        if (body.name.isEmpty() || body.name.startsWith(QLatin1String("Open CASCADE STEP translator"))) {
-            body.name = result.roots.size() == 1 ? stem : QStringLiteral("%1-%2").arg(stem).arg(index);
+        QString name = QString::fromStdString(root.name).trimmed();
+        if (name.isEmpty() || name.startsWith(QLatin1String("Open CASCADE STEP translator"))) {
+            name = result.roots.size() == 1 ? stem : QStringLiteral("%1-%2").arg(stem).arg(index);
         }
-        body.shape = root.shape;
-        body.xcaf = result.doc;
-        body.label = root.label;
-        body.sourceFile = path;
-        bodies.push_back(std::move(body));
+        addImport(model, root.shape, name, path, root.colors);
     }
-    return bodies;
+    return index;
 }
 
-std::array<double, 3> exportColor(const Body& body) {
-    if (body.color) {
-        return {body.color->redF(), body.color->greenF(), body.color->blueF()};
-    }
-    if (!body.xcaf.IsNull() && !body.label.IsNull()) {
-        TDF_Label label = body.label;
-        Quantity_Color color;
-        bool found = XCAFDoc_ColorTool::GetColor(label, XCAFDoc_ColorSurf, color) ||
-                     XCAFDoc_ColorTool::GetColor(label, XCAFDoc_ColorGen, color);
-        if (!found && XCAFDoc_ShapeTool::GetReferredShape(body.label, label)) {
-            found = XCAFDoc_ColorTool::GetColor(label, XCAFDoc_ColorSurf, color) ||
-                    XCAFDoc_ColorTool::GetColor(label, XCAFDoc_ColorGen, color);
-        }
-        if (found) {
-            std::array<double, 3> rgb{};
-            color.Values(rgb[0], rgb[1], rgb[2], Quantity_TOC_sRGB);
-            return rgb;
-        }
-    }
+std::array<double, 3> exportColor(const Body& body, const std::optional<QColor>& partColor) {
     const QColor fallback(0xB8, 0xC2, 0xCE); // OcctViewer's default shading colour
-    return {fallback.redF(), fallback.greenF(), fallback.blueF()};
+    const QColor color = body.color ? *body.color : partColor.value_or(fallback);
+    return {color.redF(), color.greenF(), color.blueF()};
+}
+
+std::vector<std::pair<TopoDS_Face, QColor>> coloredFaces(const Body& body) {
+    std::vector<std::pair<TopoDS_Face, QColor>> out;
+    if (body.faceColors.empty()) {
+        return out;
+    }
+    // A name that sits on several faces means all of them: what the face was split into.
+    std::unordered_multimap<std::string_view, const TopoDS_Face*> byName;
+    for (const auto& [face, name] : body.named.faces) {
+        byName.emplace(name, &face);
+    }
+    for (const auto& [ref, color] : body.faceColors) {
+        const auto [first, last] = byName.equal_range(ref.name);
+        if (!ref.name.empty() && first != last) {
+            // Unless it was one of them that was coloured.
+            const auto isThat = [&ref](const auto& named) {
+                const kernel::FaceSignature s = kernel::signatureOf(*named.second);
+                return s.centroid.Distance(ref.signature.centroid) < 1e-6 && std::abs(s.area - ref.signature.area) < 1e-6 * s.area;
+            };
+            const auto that = std::next(first) != last && ref.signature.surface >= 0 ? std::find_if(first, last, isThat) : last;
+            if (that != last) {
+                out.emplace_back(*that->second, color);
+                continue;
+            }
+            for (auto it = first; it != last; ++it) {
+                out.emplace_back(*it->second, color);
+            }
+            continue;
+        }
+        const kernel::Resolved r = kernel::resolve({&body.named}, ref);
+        if (r.status != kernel::RefStatus::Missing && !r.face.IsNull()) {
+            out.emplace_back(r.face, color);
+        }
+    }
+    return out;
+}
+
+kernel::ExportBody exportBodyOf(const Body& body, const std::optional<QColor>& partColor, bool mesh) {
+    kernel::ExportBody out;
+    out.name = body.name.toStdString();
+    out.color = exportColor(body, partColor);
+    if (mesh) {
+        // Meshing writes triangles into the shape; a copy keeps the one on screen untouched.
+        out.shape = kernel::detachedCopy(body.shape);
+    } else {
+        out.shape = body.shape;
+        for (const auto& [face, color] : coloredFaces(body)) {
+            out.faces.emplace_back(face, std::array<double, 3>{color.redF(), color.greenF(), color.blueF()});
+        }
+    }
+    return out;
 }
 
 std::vector<kernel::ExportBody> exportBodiesOf(const PartModel& model, bool mesh) {
     std::vector<kernel::ExportBody> bodies;
     for (const Body& body : model.bodies) {
-        if (!body.visible || body.shape.IsNull()) {
-            continue;
+        if (body.visible && !body.shape.IsNull()) {
+            bodies.push_back(exportBodyOf(body, model.color, mesh));
         }
-        kernel::ExportBody out;
-        out.name = body.name.toStdString();
-        // Meshing writes triangles into the shape; a copy keeps the one on screen untouched.
-        out.shape = mesh ? kernel::detachedCopy(body.shape) : body.shape;
-        out.color = exportColor(body);
-        bodies.push_back(std::move(out));
     }
     return bodies;
 }

@@ -11,6 +11,7 @@
 #include <TDF_Tool.hxx>
 #include <TDataStd_Name.hxx>
 #include <TopLoc_Location.hxx>
+#include <TopoDS.hxx>
 #include <TopoDS_Compound.hxx>
 #include <XCAFApp_Application.hxx>
 #include <XCAFDoc_ColorTool.hxx>
@@ -33,17 +34,6 @@ std::string nameOf(const TDF_Label& label) {
     }
     const TCollection_AsciiString utf8(attr->Get(), 0); // 0: converts to UTF-8
     return utf8.ToCString();
-}
-
-std::optional<std::array<double, 3>> colorOf(const TDF_Label& label) {
-    Quantity_Color color;
-    if (!XCAFDoc_ColorTool::GetColor(label, XCAFDoc_ColorSurf, color) &&
-        !XCAFDoc_ColorTool::GetColor(label, XCAFDoc_ColorGen, color)) {
-        return std::nullopt;
-    }
-    std::array<double, 3> rgb{};
-    color.Values(rgb[0], rgb[1], rgb[2], Quantity_TOC_sRGB);
-    return rgb;
 }
 
 bool isRigid(const gp_Trsf& t) { return !t.IsNegative() && std::abs(t.ScaleFactor() - 1.0) < 1e-9; }
@@ -82,7 +72,7 @@ public:
             TDF_Tool::Entry(part, entry);
             const auto [known, fresh] = m_parts.try_emplace(entry.ToCString(), m_out.parts.size());
             if (fresh) {
-                m_out.parts.push_back({nameOf(part), shape, colorOf(part)});
+                m_out.parts.push_back({nameOf(part), shape, colorsAt(part)});
             }
             instance.part = known->second;
             instance.at = placed;
@@ -93,7 +83,11 @@ public:
                 return;
             }
             instance.part = m_out.parts.size();
-            m_out.parts.push_back({nameOf(part), moved.Shape(), colorOf(part)});
+            ShapeColors colors = colorsAt(part);
+            for (auto& [face, color] : colors.faces) {
+                face = TopoDS::Face(moved.ModifiedShape(face));
+            }
+            m_out.parts.push_back({nameOf(part), moved.Shape(), std::move(colors)});
         }
         m_out.instances.push_back(std::move(instance));
     }
@@ -112,8 +106,16 @@ void writeStep(const std::string& name, const std::vector<ExportPart>& parts, co
     const auto setName = [](const TDF_Label& label, const std::string& text) {
         TDataStd_Name::Set(label, TCollection_ExtendedString(text.c_str(), true));
     };
-    const auto setColor = [&colors](const TDF_Label& label, const ExportBody& b) {
-        colors->SetColor(label, Quantity_Color(b.color[0], b.color[1], b.color[2], Quantity_TOC_sRGB), XCAFDoc_ColorSurf);
+    const auto setColor = [&colors, &shapes](const TDF_Label& label, const ExportBody& b, const TDF_Label& part) {
+        const auto set = [&colors](const TDF_Label& at, const Rgb& c) {
+            colors->SetColor(at, Quantity_Color(c[0], c[1], c[2], Quantity_TOC_sRGB), XCAFDoc_ColorSurf);
+        };
+        set(label, b.color);
+        for (const auto& [face, color] : b.faces) {
+            if (const TDF_Label sub = shapes->AddSubShape(part, face); !sub.IsNull()) {
+                set(sub, color);
+            }
+        }
     };
 
     std::vector<TDF_Label> labels;
@@ -121,7 +123,7 @@ void writeStep(const std::string& name, const std::vector<ExportPart>& parts, co
         TDF_Label label;
         if (part.bodies.size() == 1) {
             label = shapes->AddShape(part.bodies.front().shape, false);
-            setColor(label, part.bodies.front());
+            setColor(label, part.bodies.front(), label);
         } else if (!part.bodies.empty()) {
             // A part of several bodies: one compound, each body named and coloured inside it.
             BRep_Builder builder;
@@ -135,7 +137,7 @@ void writeStep(const std::string& name, const std::vector<ExportPart>& parts, co
                 const TDF_Label sub = shapes->AddSubShape(label, b.shape);
                 if (!sub.IsNull()) {
                     setName(sub, b.name);
-                    setColor(sub, b);
+                    setColor(sub, b, label);
                 }
             }
         }
@@ -188,13 +190,16 @@ StepAssembly assemblyOf(const ImportResult& imported) {
 ExportResult exportAssembly(const std::string& name, const std::vector<ExportPart>& parts,
                             const std::vector<StepInstance>& instances, const std::filesystem::path& file,
                             ExportFormat format, const ExportOptions& options) {
-    if (isMeshFormat(format)) {
+    if (format != ExportFormat::Step) {
         std::vector<ExportBody> bodies;
         for (const StepInstance& i : instances) {
             for (const ExportBody& b : parts[i.part].bodies) {
                 ExportBody placed = b;
                 placed.name = parts[i.part].bodies.size() == 1 ? i.name : i.name + " " + b.name;
                 placed.shape = b.shape.Moved(TopLoc_Location(i.at));
+                for (auto& [face, color] : placed.faces) {
+                    face.Move(TopLoc_Location(i.at));
+                }
                 bodies.push_back(std::move(placed));
             }
         }

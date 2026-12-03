@@ -186,7 +186,7 @@ with any Python: `pip install --target "%APPDATA%\BrokenLiquid\python" <package>
 - `new_assembly(units=None)`: A new assembly.
 - `new_drawing(standard='ISO', sheet=None) -> Drawing`: A new drawing with an empty sheet. `standard`: "ISO" or "ANSI"; `sheet`: "A3", "ANSI B" ...
 - `new_part(units=None)`: A new part. `units`: "mm", "cm", "m" or "in" (what it shows; scripts always use mm).
-- `open(path)`: Opens a .blpart, .blasm, .bldraw or STEP file.
+- `open(path)`: Opens a .blpart, .blasm, .bldraw, STEP, IGES or BREP file.
 - `run_command(id)`: Runs a command of the window, such as "view.fit"; commands() lists them.
 - `selection() -> list`: The faces and edges picked in the active document.
 - `status(text)`: Shows a text in the status bar.
@@ -229,14 +229,14 @@ A part document.
 - `draft(faces, neutral: Face, angle, *, reverse=False, name="") -> Feature`: Tilts faces about where they meet the neutral face.
 - `edge_at(point) -> Edge`: The edge nearest to a point.
 - `edges(**filters) -> list[Edge]`: Edges of every body. Filters: type="line", parallel_to="Z", radius=, diameter=.
-- `export(path, quality='normal')`: Writes the visible bodies as .step, .stl, .obj or .glb. `quality` of the mesh: "coarse", "normal", "fine".
+- `export(path, quality='normal')`: Writes the visible bodies as .step, .iges, .brep, .stl, .obj or .glb. `quality` of the mesh: "coarse", "normal", "fine".
 - `extrude(sketch: Sketch, depth=None, *, cut=False, mid_plane=False, reverse=False, depth2=None, draft=None, merge=True, up_to=None, name="") -> Feature`: Extrudes a sketch. `depth2`: also the other way; `up_to`: a face or plane instead of a depth.
 - `face_at(point) -> Face`: The face nearest to a point.
 - `faces(**filters) -> list[Face]`: Faces of every body. Filters: type="plane", normal="+Z", parallel_to="X" (their axis), radius=, diameter=.
 - `feature(name) -> Feature`
 - `fillet(edges, radius, name="") -> Feature`: Rounds edges, all edges of faces, or of what features made.
 - `hole(face=None, positions=None, *, sketch=None, kind='simple', size=None, diameter=None, depth=None, inch=False, name="") -> Feature`: Holes at positions (x, y) on a face, or at the points of a sketch. `kind`: "simple", "counterbore", "countersink" or "tapped"; `size`: "M6", "1/4" ...; through everything without a depth.
-- `insert(path)`: Adds the bodies of a STEP file.
+- `insert(path)`: Adds the bodies of a STEP, IGES or BREP file.
 - `linear_pattern(what, direction, spacing, count, *, direction2=None, spacing2=None, count2=2, reverse=False, reverse2=False, name="") -> Feature`: Copies features or bodies (None: every body) in rows.
 - `loft(profiles: list[Sketch], *, cut=False, ruled=False, merge=True, name="") -> Feature`
 - `mass_properties() -> dict`: {"volume": mm³, "area": mm², "mass": g (None without a material), "center": (x, y, z)}
@@ -384,7 +384,7 @@ An assembly document.
 - `properties` (can be set)
 - `bom(parts_only=False) -> list`: The bill of materials: a list of dictionaries (the mass of one in g, None without a material).
 - `component(name) -> Component`
-- `export(path, quality='normal')`: Writes what is visible as .step, .stl, .obj or .glb.
+- `export(path, quality='normal')`: Writes what is visible as .step, .iges, .brep, .stl, .obj or .glb.
 - `insert(source, at=None, fixed=None) -> Component`: Adds a saved part or assembly (a document or a file name). The first one is fixed.
 - `interferences() -> list`: Where components run into each other: (component, component, mm³), the largest first.
 - `mass_properties() -> dict`: {"volume": mm³, "area": mm², "mass": g (None if a part has no material), "center": (x, y, z)}

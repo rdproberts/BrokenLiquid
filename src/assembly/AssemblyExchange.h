@@ -6,6 +6,7 @@
 #include "assembly/AssemblyModel.h"
 #include "kernel/StepAssembly.h"
 
+#include <QByteArray>
 #include <QString>
 #include <QStringList>
 
@@ -23,13 +24,15 @@ struct ImportedAssembly {
 ImportedAssembly importStepAssembly(const kernel::StepAssembly& step, const QString& sourceFile, const QString& folder,
                                     const Units& units);
 
-// What to export of an assembly: the parts and where its visible components put them. `defaultColor`
-// for bodies without a colour (sRGB). `detached`: copies that share nothing with what is on screen
+// What to export of an assembly: the parts and where its visible components put them. `detached`: copies that share nothing with what is on screen
 // (the mesh formats triangulate them).
 struct AssemblyExport {
     std::vector<kernel::ExportPart> parts;
     std::vector<kernel::StepInstance> instances;
 };
-AssemblyExport exportOf(const AssemblyModel& model, const std::array<double, 3>& defaultColor, bool detached);
+AssemblyExport exportOf(const AssemblyModel& model, bool detached);
+
+// A small picture of the visible components (PNG), for the assembly's file.
+QByteArray thumbnailOf(const AssemblyModel& model);
 
 } // namespace bl::assembly

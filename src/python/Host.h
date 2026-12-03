@@ -77,6 +77,6 @@ std::unique_ptr<doc::DocumentBase> newDocument(doc::DocumentType type, const QSt
 bool writeDocument(doc::DocumentBase& document, const QString& path, QString* error);
 
 // A part model from a STEP file (its bodies as imported features). Null model with `error` on failure.
-std::optional<doc::PartModel> partFromStep(const QString& path, const Units& units, QString* error);
+std::optional<doc::PartModel> partFromFile(const QString& path, const Units& units, QString* error);
 
 } // namespace bl::python

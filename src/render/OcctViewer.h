@@ -46,8 +46,10 @@ enum class StandardView { Front, Back, Left, Right, Top, Bottom, Isometric, Dime
 //
 // Mouse (classic CAD conventions, see PLAN.md 7.6):
 //   middle drag            rotate          ctrl + middle drag   pan
+//   middle click           rotate about what is there from now on (nothing there: about the middle)
 //   shift + middle drag    zoom            wheel                zoom at cursor
-//   left click / drag      select / box select (ctrl toggles)
+//   left click / drag      select / box select (ctrl toggles): to the right what is inside, to the left
+//                          also what it crosses
 class OcctViewer : public QOpenGLWidget, public AIS_ViewController {
     Q_OBJECT
 public:
@@ -63,6 +65,8 @@ public:
     void removeAll();
 
     void fitAll();
+    void zoomBy(double factor);                 // about the middle
+    void turn(double rightDeg, double upDeg);   // the view about the model, as by the arrow keys
     void setStandardView(StandardView v);
     // Looks straight at a plane with the given outward normal.
     void normalTo(const gp_Dir& normal);
@@ -145,6 +149,8 @@ signals:
     void glFailed(const QString& error);
     void firstFrame();
     void selectionChanged(int count);
+    void turnsAbout(bool picked); // a middle click picked the point the view turns about, or none
+    void contextMenuRequested(const QPoint& global, const QPointF& pos); // a right click, not a drag
 
 protected:
     void initializeGL() override;
@@ -158,8 +164,10 @@ protected:
     void leaveEvent(QEvent* event) override;
 
     // AIS_ViewController
+    gp_Pnt GravityPoint(const Handle(AIS_InteractiveContext)& ctx, const Handle(V3d_View)& view) override;
     void handleViewRedraw(const Handle(AIS_InteractiveContext)& ctx, const Handle(V3d_View)& view) override;
     void OnSelectionChanged(const Handle(AIS_InteractiveContext)& ctx, const Handle(V3d_View)& view) override;
+    void handleSelectionPoly(const Handle(AIS_InteractiveContext)& ctx, const Handle(V3d_View)& view) override;
 
 private:
     void updateView();
@@ -187,6 +195,9 @@ private:
     bool m_pickFaces = true, m_pickEdges = true, m_pickVertices = true;
     bool m_zoomAreaArmed = false;
     bool m_navigating = false;
+    std::optional<QPointF> m_menuPress; // where the right button went down
+    QPointF m_navigationPress;          // and the middle one
+    std::optional<gp_Pnt> m_turnAbout;  // picked by a middle click
     QElapsedTimer m_wheelTimer;
     QString m_glInfo;
     bool m_glReady = false;

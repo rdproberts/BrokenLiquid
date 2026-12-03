@@ -1,5 +1,5 @@
 #include "kernel/ShapeInfo.h"
-#include "kernel/StepIO.h"
+#include "kernel/Import.h"
 
 #include <BRepAlgoAPI_Cut.hxx>
 #include <BRepPrimAPI_MakeBox.hxx>

@@ -2,6 +2,7 @@
 
 #include "assembly/AssemblyDocument.h"
 #include "doc/Document.h"
+#include "doc/PartExchange.h"
 #include "drawing/DrawingDocument.h"
 #include "ui/ComponentDragger.h"
 #include "ui/ConfirmCorner.h"
@@ -26,7 +27,6 @@
 #include <Prs3d_PointAspect.hxx>
 #include <Prs3d_Drawer.hxx>
 #include <Prs3d_LineAspect.hxx>
-#include <XCAFPrs_AISObject.hxx>
 
 #include <QVBoxLayout>
 
@@ -70,11 +70,8 @@ Handle(AIS_ColoredShape) partPresentation(const doc::PartModel& part, const Hand
         if (body.color) {
             paint(body.shape, *body.color);
         }
-        for (const auto& [ref, faceColor] : body.faceColors) {
-            const kernel::Resolved r = kernel::resolve({&body.named}, ref);
-            if (r.status != kernel::RefStatus::Missing && !r.face.IsNull()) {
-                paint(r.face, faceColor);
-            }
+        for (const auto& [face, faceColor] : doc::coloredFaces(body)) {
+            paint(face, faceColor);
         }
     }
     return prs;
@@ -372,9 +369,7 @@ void DocumentView::sync() {
             entry.color = color;
             entry.faceColors = body.faceColors;
             entry.visible = body.visible;
-            if (!color && body.faceColors.empty() && !body.xcaf.IsNull() && !body.label.IsNull()) {
-                entry.object = new XCAFPrs_AISObject(body.label); // keeps imported colours
-            } else if (body.faceColors.empty()) {
+            if (body.faceColors.empty()) {
                 Handle(AIS_Shape) shape = new AIS_Shape(body.shape);
                 if (color) {
                     shape->SetColor(toOcct(*color));
@@ -385,11 +380,8 @@ void DocumentView::sync() {
                 if (color) {
                     shape->SetColor(toOcct(*color));
                 }
-                for (const auto& [ref, faceColor] : body.faceColors) {
-                    const kernel::Resolved r = kernel::resolve({&body.named}, ref);
-                    if (r.status != kernel::RefStatus::Missing && !r.face.IsNull()) {
-                        shape->SetCustomColor(r.face, toOcct(faceColor));
-                    }
+                for (const auto& [face, faceColor] : doc::coloredFaces(body)) {
+                    shape->SetCustomColor(face, toOcct(faceColor));
                 }
                 keepEdgeColor(shape->Attributes(), ctx);
                 entry.object = shape;

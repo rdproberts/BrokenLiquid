@@ -104,8 +104,8 @@ void CommandBar::addFlyout(int tab, const QString& title, const QStringList& com
         }
     }
     b->setMenu(menu);
+    primary->setIconText(title); // what a button shows; menus have the whole name
     b->setDefaultAction(primary);
-    b->setText(title);
     // Keep the flyout usable (menu opens) even when the primary command is not implemented yet.
     b->setEnabled(true);
     row->insertWidget(row->count() - 1, b);

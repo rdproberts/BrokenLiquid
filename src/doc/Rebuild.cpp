@@ -16,7 +16,9 @@
 #include <BRep_Builder.hxx>
 #include <TopoDS.hxx>
 #include <TopoDS_Compound.hxx>
+#include <NCollection_DataMap.hxx>
 #include <TopExp_Explorer.hxx>
+#include <TopTools_ShapeMapHasher.hxx>
 #include <Bnd_Box.hxx>
 #include <gp.hxx>
 #include <gp_Ax1.hxx>
@@ -1897,6 +1899,29 @@ void buildPattern(PartModel& m, Feature& f, int index, BuildState& state) {
     }
 }
 
+// The colours a file gave an imported body. Its faces are named by their place in the imported shape
+// (kernel::namedImport).
+void takeColors(Body& body, const ImportParams& import, const std::string& key) {
+    const auto qcolor = [](const kernel::Rgb& c) { return QColor::fromRgbF(float(c[0]), float(c[1]), float(c[2])); };
+    if (import.colors.all) {
+        body.color = qcolor(*import.colors.all);
+    }
+    if (import.colors.faces.empty()) {
+        return;
+    }
+    const kernel::NamedShape named = kernel::namedImport(import.shape, key);
+    NCollection_DataMap<TopoDS_Shape, std::string, TopTools_ShapeMapHasher> names;
+    for (const auto& [face, name] : named.faces) {
+        names.Bind(face, name);
+    }
+    for (const auto& [face, color] : import.colors.faces) {
+        if (const std::string* name = names.Seek(face)) {
+            // By name alone: these names do not change, and a file can colour thousands of faces.
+            body.faceColors.emplace_back(kernel::FaceRef{*name, {}}, qcolor(color));
+        }
+    }
+}
+
 // Bodies for display from the final state, keeping what the user set on them.
 void publishBodies(PartModel& m, const BuildState& state) {
     std::vector<Body> out;
@@ -1908,7 +1933,12 @@ void publishBodies(PartModel& m, const BuildState& state) {
         body.named = b.shape;
         body.shape = b.shape.shape;
         const Feature* creator = m.feature(b.creator);
-        if (const Body* old = m.body(b.id)) {
+        const Body* old = m.body(b.id);
+        if (!old) {
+            const auto away = std::find_if(m.awayBodies.begin(), m.awayBodies.end(), [&b](const Body& a) { return a.id == b.id; });
+            old = away != m.awayBodies.end() ? &*away : nullptr;
+        }
+        if (old) {
             body.name = old->name;
             body.visible = old->visible;
             body.color = old->color;
@@ -1917,16 +1947,32 @@ void publishBodies(PartModel& m, const BuildState& state) {
             body.name = creator->type == FeatureType::Import && !creator->import.bodyName.isEmpty()
                             ? creator->import.bodyName
                             : creator->name;
+            if (creator->type == FeatureType::Import) {
+                takeColors(body, creator->import, namingKey(creator->id));
+            }
         }
         if (creator && creator->type == FeatureType::Import) {
             body.sourceFile = creator->import.sourceFile;
-            if (body.shape.IsSame(creator->import.shape)) { // imported colours fit the unchanged shape only
-                body.xcaf = creator->import.xcaf;
-                body.label = creator->import.label;
-            }
         }
         out.push_back(std::move(body));
     }
+    // A body that is not there at this point of the history comes back as the user left it, for as
+    // long as the feature that makes it exists.
+    std::vector<Body> away;
+    const auto keep = [&](std::vector<Body>& bodies) {
+        for (Body& b : bodies) {
+            const auto isIt = [&b](const Body& other) { return other.id == b.id; };
+            if (!b.feature.isNull() && m.feature(b.feature) && std::none_of(out.begin(), out.end(), isIt) &&
+                std::none_of(away.begin(), away.end(), isIt)) {
+                b.shape.Nullify();
+                b.named = {};
+                away.push_back(std::move(b));
+            }
+        }
+    };
+    keep(m.bodies);
+    keep(m.awayBodies);
+    m.awayBodies = std::move(away);
     m.bodies = std::move(out);
 }
 
@@ -2541,14 +2587,13 @@ bool hasBuildResults(const PartModel& model) {
 }
 
 void addImport(PartModel& model, const TopoDS_Shape& shape, const QString& name, const QString& sourceFile,
-               Handle(TDocStd_Document) xcaf, TDF_Label label) {
+               kernel::ShapeColors colors) {
     Feature f;
     f.type = FeatureType::Import;
     f.name = QStringLiteral("Imported%1").arg(++model.importCount);
     f.body = QUuid::createUuid();
     f.import.shape = shape;
-    f.import.xcaf = std::move(xcaf);
-    f.import.label = label;
+    f.import.colors = std::move(colors);
     f.import.sourceFile = sourceFile;
     f.import.bodyName = name.isEmpty() ? f.name : name;
     model.features.push_back(std::move(f));

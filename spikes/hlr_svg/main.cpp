@@ -7,7 +7,7 @@
 // Exit code 0 when >= 95% of visible sharp lines map to a model edge in every view.
 
 #include "kernel/ShapeInfo.h"
-#include "kernel/StepIO.h"
+#include "kernel/Import.h"
 
 #include <BRepAdaptor_Curve.hxx>
 #include <BRepAlgoAPI_Cut.hxx>

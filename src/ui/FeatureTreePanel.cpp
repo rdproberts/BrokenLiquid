@@ -77,7 +77,7 @@ FeatureTreePanel::FeatureTreePanel(QWidget* parent)
     m_empty->setWordWrap(true);
     m_empty->setAlignment(Qt::AlignTop | Qt::AlignLeft);
     m_empty->setMargin(8);
-    m_empty->setText(tr("No document is open.\n\nCreate a new part or open a STEP file to see its Feature Tree here."));
+    m_empty->setText(tr("No document is open.\n\nCreate a new part or open a STEP, IGES or BREP file to see its Feature Tree here."));
     layout->addWidget(m_empty, 1);
 
     m_root = addNode(nullptr, QStringLiteral("doc"), tr("Part1"), QStringLiteral("tree-part"));

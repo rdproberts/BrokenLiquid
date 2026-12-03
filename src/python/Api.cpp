@@ -505,7 +505,7 @@ PYBIND11_EMBEDDED_MODULE(brokenliquid, m) {
             }
             return wrap(d);
         },
-        py::arg("path"), "Opens a .blpart, .blasm, .bldraw or STEP file.");
+        py::arg("path"), "Opens a .blpart, .blasm, .bldraw, STEP, IGES or BREP file.");
     m.def("active", [] { return wrap(host().active()); }, "The document in front; None if there is none.");
     m.def(
         "documents",

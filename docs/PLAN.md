@@ -704,17 +704,19 @@ Panels can float and dock. Multiple documents open as tabs (or tiled windows).
 Shown after the splash unless a file was opened from Explorer.
 
 - **Home:** large buttons for New Part, New Assembly, New Drawing, Open; a grid of recent files with
-  thumbnails (read from the file's embedded `thumb.png`).
-- **Recent:** recent files and folders, pin, remove from list, open containing folder.
+  thumbnails (read from the file's embedded `thumb.png`, in the background).
+- **Recent:** one click opens; right-click to pin, remove from the list or open the folder. Files that
+  are gone are greyed.
 - **Learn:** built-in interactive tutorials (first part, first assembly, first drawing), keyboard
-  map, link to local documentation.
+  map, link to local documentation. A tutorial sits beside the model, one step at a time; a step ticks
+  itself off once the document shows that it was done, whichever way. The ones done have a tick.
 - First run only: choose **units** (mm / inch) and **drafting standard** (ISO / ANSI), theme.
 
 ### 7.6 Mouse and keyboard defaults (all rebindable)
 
 | Action | Default |
 |---|---|
-| Rotate view | Middle-mouse drag (middle-click an edge/vertex first to rotate about it) |
+| Rotate view | Middle-mouse drag (middle-click the model first to rotate about that point) |
 | Pan | Ctrl + middle-mouse drag |
 | Zoom | Mouse wheel (direction configurable), Shift + middle-mouse drag, Z / Shift+Z |
 | Zoom to fit | F |
@@ -724,20 +726,22 @@ Shown after the splash unless a file was opened from Explorer.
 | Quick Bar | S |
 | Move Confirm Corner to pointer | D |
 | Repeat last command | Enter |
-| Rebuild / force rebuild | Ctrl+B / Ctrl+Q |
+| Rebuild everything | Ctrl+B |
 | Command search | Ctrl+K |
 | Rename in tree | F2 |
+| Select with a rectangle | Left-drag: to the right what is inside, to the left also what it crosses |
+| Context menu | Right-click |
 | New / Open / Save / Undo / Redo | Ctrl+N / Ctrl+O / Ctrl+S / Ctrl+Z / Ctrl+Y |
 | Next document | Ctrl+Tab |
-| Sketch-mode single keys | L line, C circle, R rectangle, A arc, P point, D Dimension, X construction; T trim and O offset when those tools land. Enter/Esc end the current chain or value box, never the sketch |
+| Sketch-mode single keys | L line, C circle, R rectangle, A arc, P point, D Dimension, X construction, T trim, O offset. Enter/Esc end the current chain or value box, never the sketch |
 
 ### 7.7 Options
 
 Options are split into application settings and document settings:
 
 - **Application settings** (per user, `%APPDATA%\BrokenLiquid\settings.json`): general, colours
-  (incl. colour-blind palette), display, performance, file locations, autosave/backup, mouse and
-  keyboard, theme, update check (off by default), "Reset to defaults" per page and for all.
+  (incl. colour-blind palette), size of text and buttons, recent files, autosave, mouse and
+  keyboard, theme, export quality, update check (off by default), "Reset" per page and for all.
 - **Document settings** (stored inside each file): drafting standard, units and precision,
   dimension/annotation fonts and arrows, image quality (tessellation), material.
 
@@ -821,7 +825,7 @@ is in [ADR 0008](adr/0008-native-file-format.md):
 manifest.json        format id, document type, schema version, app version, build, save time
 model.json           feature tree, sketches, parameters, equations, properties, appearances
 shapes/<id>.brep     OCCT binary B-rep of imported bodies (built geometry is rebuilt on open)
-thumb.png            256 × 256 preview (Home screen, Explorer thumbnails; planned)
+thumb.png            256 × 256 preview (Home screen; Explorer thumbnails later)
 ```
 
 - **Schema versioning** from day one: each release has migration functions `vN → vN+1`. Old files
@@ -830,7 +834,7 @@ thumb.png            256 × 256 preview (Home screen, Explorer thumbnails; plann
   UUID match finds moved files.
 - **Drawings** reference models the same way, and cache projected views for fast opening.
 - **Safe save:** write to a temp file, flush, then atomic replace; keep one `.bak`.
-- **Autosave** of parts, assemblies and drawings every N minutes (default 10) to
+- **Autosave** of parts, assemblies and drawings every N minutes (default 5) to
   `%LOCALAPPDATA%\BrokenLiquid\autosave\`. Each running window owns a locked session folder there. A
   folder left behind with no live owner means a crash, and the next start offers to recover (or
   discard) its documents.
@@ -839,9 +843,9 @@ thumb.png            256 × 256 preview (Home screen, Explorer thumbnails; plann
 
 | Format | Import | Export | Via |
 |---|---|---|---|
-| STEP AP214 / AP242 | ✓ (names, colours, assembly structure) | ✓ | OCCT `STEPCAFControl` (XDE) |
-| IGES | ✓ | ✓ | OCCT `IGESCAFControl` |
-| OCCT BREP | ✓ | ✓ | OCCT `BRepTools` |
+| STEP AP214 / AP242 | ✓ (names, colours of bodies and faces, assembly structure) | ✓ (the same) | OCCT `STEPCAFControl` (XDE) |
+| IGES | ✓ (surfaces sewn into solids; names, colours) | ✓ (trimmed surfaces, names, colours) | OCCT `IGESCAFControl`; the file's frame is checked first, as the reader writes out of bounds on damaged ones |
+| OCCT BREP | ✓ (text and binary) | ✓ (text) | OCCT `BRepTools`, `BinTools` |
 | STL | — | ✓ (quality settings) | OCCT `StlAPI` |
 | OBJ | — | ✓ | OCCT `RWObj` |
 | glTF 2.0 / GLB | — | ✓ | own GLB writer (OCCT's `RWGltf` needs RapidJSON) |

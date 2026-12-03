@@ -2,6 +2,7 @@
 
 #include "assembly/AssemblyRebuild.h"
 #include "doc/PartFile.h"
+#include "doc/Thumbnail.h"
 #include "doc/Rebuild.h"
 #include "kernel/Naming.h"
 #include "sketch/Geometry.h"
@@ -376,6 +377,30 @@ BenchAssembly viceAssembly(const QString& folder) {
     a.mate(MateType::Concentric, a.face(cap2, round(3.0), "cap screw"), a.face(plate1, round(3.0, minusZ), "plate hole"));
     a.mate(MateType::Coincident, a.face(cap2, flat(kX, 0.0), "cap head"), a.face(plate1, flat(kX, 4.0), "plate front"));
     return a.finish();
+}
+
+QStringList tutorialParts(const QString& folder) {
+    PartBuilder plate; // standing up, its hole along Z
+    plate.extrude(plate.sketch(kFront, [](sketch::Sketch& s) { sketch::addRectangle(s, P2{-40, -25}, P2{40, 25}); }), 10.0);
+    plate.cut(plate.sketch(kFront, [](sketch::Sketch& s) { s.addCircle(0, 0, 6.0); }), 10.0, doc::EndCondition::ThroughAll);
+    PartBuilder pin; // its head in front: it goes into the plate without being turned round
+    pin.extrude(pin.sketch(kFront, [](sketch::Sketch& s) { s.addCircle(0, 0, 10.0); }), 5.0);
+    pin.extrude(pin.sketch(kFront, [](sketch::Sketch& s) { s.addCircle(0, 0, 6.0); }), 30.0, reversed);
+    QStringList files;
+    if (!QDir().mkpath(folder)) {
+        return files;
+    }
+    for (auto& [name, builder] : {std::pair(QStringLiteral("plate"), &plate), std::pair(QStringLiteral("pin"), &pin)}) {
+        const QString path = QDir(folder).filePath(name + QStringLiteral(".blpart"));
+        if (!QFileInfo::exists(path)) {
+            doc::rebuild(builder->m);
+            if (!doc::savePart(builder->m, path, nullptr, doc::thumbnailOf(builder->m))) {
+                return {};
+            }
+        }
+        files << path;
+    }
+    return files;
 }
 
 BenchAssembly largeAssembly(const QString& folder, int count) {

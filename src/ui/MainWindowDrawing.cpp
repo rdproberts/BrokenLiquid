@@ -750,7 +750,7 @@ bool MainWindow::saveDrawing(DocumentView* view, bool saveAs) {
         }
     }
     QString error;
-    if (!drawing::saveDrawing(d->committed(), path, &error)) {
+    if (!drawing::saveDrawing(d->committed(), path, &error, drawing::thumbnailOf(d->committed()))) {
         QMessageBox::warning(this, tr("Save"), error);
         return false;
     }

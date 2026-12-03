@@ -1,13 +1,16 @@
 #include "python/Host.h"
 
 #include "assembly/AssemblyDocument.h"
+#include "assembly/AssemblyExchange.h"
 #include "assembly/AssemblyFile.h"
 #include "doc/Document.h"
 #include "doc/PartExchange.h"
 #include "doc/PartFile.h"
+#include "doc/Thumbnail.h"
 #include "drawing/DrawingDocument.h"
 #include "drawing/DrawingFile.h"
-#include "kernel/StepIO.h"
+#include "drawing/Output.h"
+#include "kernel/Import.h"
 
 #include <QCoreApplication>
 #include <QFileInfo>
@@ -21,17 +24,15 @@ QString tr(const char* text) { return QCoreApplication::translate("Scripts", tex
 
 } // namespace
 
-std::optional<doc::PartModel> partFromStep(const QString& path, const Units& units, QString* error) {
-    const kernel::ImportResult result = kernel::importStep(path.toStdWString());
+std::optional<doc::PartModel> partFromFile(const QString& path, const Units& units, QString* error) {
+    const kernel::ImportResult result = kernel::importFile(path.toStdWString());
     if (!result.ok || result.roots.empty()) {
         *error = result.ok ? tr("The file has no shapes.") : QString::fromStdString(result.error);
         return std::nullopt;
     }
     doc::PartModel model;
     model.units = units;
-    for (const doc::Body& b : doc::bodiesFrom(result, path)) {
-        doc::addImport(model, b.shape, b.name, b.sourceFile, b.xcaf, b.label);
-    }
+    doc::addImported(model, result, path);
     return model;
 }
 
@@ -90,7 +91,7 @@ std::unique_ptr<doc::DocumentBase> loadDocument(const QString& path, const Units
         return std::make_unique<drawing::DrawingDocument>(title, std::move(loaded.model), cache, path);
     }
     if (extension == QLatin1String("step") || extension == QLatin1String("stp")) {
-        std::optional<doc::PartModel> model = partFromStep(path, stepUnits, error);
+        std::optional<doc::PartModel> model = partFromFile(path, stepUnits, error);
         if (!model) {
             return nullptr;
         }
@@ -105,11 +106,11 @@ std::unique_ptr<doc::DocumentBase> loadDocument(const QString& path, const Units
 bool writeDocument(doc::DocumentBase& document, const QString& path, QString* error) {
     bool ok = false;
     if (auto* part = qobject_cast<doc::Document*>(&document)) {
-        ok = doc::savePart(part->model(), path, error);
+        ok = doc::savePart(part->model(), path, error, doc::thumbnailOf(part->model()));
     } else if (auto* assembly = qobject_cast<assembly::AssemblyDocument*>(&document)) {
-        ok = assembly::saveAssembly(assembly->committed(), path, error);
+        ok = assembly::saveAssembly(assembly->committed(), path, error, assembly::thumbnailOf(assembly->committed()));
     } else if (auto* drawing = qobject_cast<drawing::DrawingDocument*>(&document)) {
-        ok = drawing::saveDrawing(drawing->committed(), path, error);
+        ok = drawing::saveDrawing(drawing->committed(), path, error, drawing::thumbnailOf(drawing->committed()));
     }
     if (ok) {
         document.setFilePath(path);

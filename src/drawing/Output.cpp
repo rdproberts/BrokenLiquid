@@ -1,5 +1,7 @@
 #include "drawing/Output.h"
 
+#include "doc/Thumbnail.h"
+
 #include <QBuffer>
 #include <QDir>
 #include <QFileInfo>
@@ -211,6 +213,15 @@ QImage imageOf(const Display& sheet, double dotsPerInch) {
     options.minWidth = 1.0 / k;
     paint(painter, sheet, options);
     return image;
+}
+
+QByteArray thumbnailOf(const DrawingModel& model) {
+    if (model.sheets.empty()) {
+        return {};
+    }
+    const Sheet& first = model.sheets.front();
+    const double large = std::max({first.width(), first.height(), 1.0});
+    return doc::thumbnailOf(imageOf(displayOf(model, first, {}), 2.0 * doc::kThumbnailSize * 25.4 / large)); // twice as large, for smooth lines
 }
 
 void paintPage(QPainter& painter, const Display& sheet, double dotsPerInch, QSizeF paper, bool shrink) {

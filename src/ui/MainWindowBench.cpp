@@ -146,6 +146,7 @@ json measured(double value, const char* unit, const char* better, const std::str
 } // namespace
 
 void MainWindow::runBenchmark(const QString& jsonPath, double splashSeconds) {
+    m_testing = true;
     struct State {
         json metrics = json::object();
         json info = json::object();

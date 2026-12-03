@@ -1,5 +1,6 @@
 #include "ui/Theme.h"
 
+#include "core/Settings.h"
 #include "ui/Icons.h"
 
 #include <QApplication>
@@ -60,7 +61,7 @@ void applyTheme(ThemeKind kind) {
     p.setColor(QPalette::PlaceholderText, c.textMuted);
     p.setColor(QPalette::Highlight, c.selection);
     p.setColor(QPalette::HighlightedText, Qt::white);
-    p.setColor(QPalette::Link, c.selection);
+    p.setColor(QPalette::Link, kind == ThemeKind::Light ? c.selection : c.accent);
     p.setColor(QPalette::Disabled, QPalette::Text, c.textMuted);
     p.setColor(QPalette::Disabled, QPalette::ButtonText, c.textMuted);
     p.setColor(QPalette::Disabled, QPalette::WindowText, c.textMuted);
@@ -73,5 +74,7 @@ void applyTheme(ThemeKind kind) {
 }
 
 ThemeKind currentTheme() { return g_current; }
+
+bool colorBlindSafe() { return Settings::global().get<bool>("ui.colorBlind", false); }
 
 } // namespace bl::ui

@@ -10,6 +10,7 @@
 #include <optional>
 
 class QLabel;
+class QMenu;
 class QTreeWidget;
 class QTreeWidgetItem;
 
@@ -32,6 +33,8 @@ public:
     QList<QUuid> selectedMates() const;
     // The plane or origin selected (the assembly's or a component's), as a mate refers to it.
     std::optional<assembly::MateRef> selectedReference() const;
+    // What can be done with components, for a context menu; `main` is the one clicked.
+    void addComponentActions(QMenu& menu, const QList<QUuid>& ids, const QUuid& main);
 
 signals:
     void componentSelectionChanged(const QList<QUuid>& ids);

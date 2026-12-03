@@ -9,7 +9,7 @@
 #include "doc/Rebuild.h"
 #include "kernel/Naming.h"
 #include "kernel/ShapeInfo.h"
-#include "kernel/StepIO.h"
+#include "kernel/Import.h"
 #include "tests/TimeLimits.h"
 
 #include <BRepAdaptor_Curve.hxx>

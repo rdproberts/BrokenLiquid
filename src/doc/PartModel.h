@@ -1,12 +1,11 @@
 #pragma once
 
 #include "core/Units.h"
+#include "kernel/Import.h"
 #include "kernel/Naming.h"
 #include "sketch/Sketch.h"
 #include "sketch/Solver.h"
 
-#include <TDF_Label.hxx>
-#include <TDocStd_Document.hxx>
 #include <TopoDS_Shape.hxx>
 #include <gp_Ax3.hxx>
 
@@ -23,18 +22,16 @@ namespace bl::doc {
 
 // One solid body of a part, as the last rebuild left it (PLAN.md 6.4). Bodies are made by
 // features; their name, visibility and colour are the user's and survive rebuilds. Copying a Body
-// is cheap: shapes and XCAF documents are reference counted.
+// is cheap: shapes are reference counted.
 struct Body {
     QUuid id = QUuid::createUuid();
     QString name;
     TopoDS_Shape shape;
     kernel::NamedShape named;      // `shape` with persistent face names (ADR 0003)
     QUuid feature;                 // the feature that created the body
-    Handle(TDocStd_Document) xcaf; // imported colours/names; only while the shape is the imported one
-    TDF_Label label;               // root label in `xcaf`
     QString sourceFile;            // where it was imported from
     bool visible = true;
-    std::optional<QColor> color;   // user override; unset = the part's colour, else imported or default
+    std::optional<QColor> color;   // user override; unset = the part's colour, else the default
     std::vector<std::pair<kernel::FaceRef, QColor>> faceColors; // single faces in their own colour, found by name
 };
 
@@ -408,13 +405,12 @@ struct PatternParams {
     bool operator==(const PatternParams&) const = default;
 };
 
-// A body imported from a STEP file (a dumb solid other features can build on).
+// A body imported from a STEP, IGES or BREP file (a dumb solid other features can build on).
 struct ImportParams {
     TopoDS_Shape shape;
-    Handle(TDocStd_Document) xcaf;
-    TDF_Label label;
     QString sourceFile;
     QString bodyName;
+    kernel::ShapeColors colors; // what the new body starts with; from then on they are the body's
 
     bool operator==(const ImportParams& o) const {
         return shape.IsSame(o.shape) && sourceFile == o.sourceFile && bodyName == o.bodyName;
@@ -546,6 +542,7 @@ struct PartModel {
     std::vector<Feature> features;       // the history, in order
     std::vector<SketchFeature> sketches; // sketch data (their history entries are in `features`)
     std::vector<Body> bodies;            // rebuild output, with the user's names/colours
+    std::vector<Body> awayBodies;        // names/colours of those a rolled back or suppressed feature makes
     std::vector<BuiltPlane> planes;      // rebuild output: the reference planes that built
     std::vector<BuiltAxis> axes;         // ... the reference axes
     std::vector<BuiltPoint> points;      // ... the reference points
@@ -650,6 +647,6 @@ struct PartModel {
 
 // Adds an imported body (feature + body) to the end of the history.
 void addImport(PartModel& model, const TopoDS_Shape& shape, const QString& name, const QString& sourceFile,
-               Handle(TDocStd_Document) xcaf = {}, TDF_Label label = {});
+               kernel::ShapeColors colors = {});
 
 } // namespace bl::doc

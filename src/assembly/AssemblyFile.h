@@ -8,6 +8,7 @@
 
 #include "assembly/AssemblyModel.h"
 
+#include <QByteArray>
 #include <QString>
 
 namespace bl::assembly {
@@ -16,7 +17,8 @@ inline constexpr int kAssemblySchema = 1; // bump with a migration in AssemblyFi
 inline constexpr const char* kAssemblyExtension = "blasm";
 
 // Writes safely (see doc::writeArchive).
-bool saveAssembly(const AssemblyModel& model, const QString& path, QString* error = nullptr);
+// `thumbnail`: a small picture for file lists (PNG), if there is one.
+bool saveAssembly(const AssemblyModel& model, const QString& path, QString* error = nullptr, const QByteArray& thumbnail = {});
 
 struct LoadedAssembly {
     bool ok = false;

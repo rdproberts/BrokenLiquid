@@ -306,6 +306,9 @@ Resolved resolve(const std::vector<const NamedShape*>& shapes, const FaceRef& re
             return r;
         }
     }
+    if (ref.signature.surface < 0) {
+        return r; // nothing is known of its looks
+    }
     // The name is gone: accept only a face that looks the same.
     std::vector<TopoDS_Face> all;
     for (const NamedShape* s : shapes) {

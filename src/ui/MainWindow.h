@@ -1,7 +1,7 @@
 #pragma once
 
 #include "kernel/Export.h"
-#include "kernel/StepIO.h"
+#include "kernel/Import.h"
 #include "python/Interpreter.h"
 #include "render/OcctViewer.h"
 #include "ui/DocumentView.h"
@@ -13,6 +13,7 @@
 #include <QElapsedTimer>
 #include <QMainWindow>
 #include <QPointer>
+#include <QSet>
 
 #include <filesystem>
 #include <functional>
@@ -38,6 +39,7 @@ namespace bl::doc {
 class AutosaveSession;
 class Document;
 class DocumentBase;
+struct Feature;
 }
 namespace bl::kernel {
 struct StepAssembly;
@@ -69,8 +71,10 @@ class HomePage;
 class PropertyPanel;
 class PythonConsole;
 class ResourcePane;
+class TutorialPanel;
 struct NewDrawingChoice;
 struct SheetHit;
+struct Tutorial;
 
 // Main application window with the familiar CAD layout (PLAN.md 7.1): one tab per open document,
 // the Home screen when none is open, Feature Tree / Property Panel on the left.
@@ -134,6 +138,19 @@ protected:
 
 private:
     void registerCommands();
+    // At the pointer (MainWindowContext.cpp)
+    void registerContextCommands();
+    void loadShortcuts();
+    void saveShortcuts();
+    QString repeatable() const; // the last command worth starting again; empty: none
+    const doc::Feature* pickedFeature(); // what made the first selected face
+    QStringList contextCommands();       // for the selection, the likeliest first
+    void updateContextToolbar();
+    void showContextToolbar(const QPoint& pos); // in the graphics area
+    void showQuickBar(const QPoint& global);
+    void showOrientations(const QPoint& global);
+    void showViewMenu(const QPoint& global, const QPointF& pos);
+    void runContextDemo(const QString& demo);
     void buildMenus();
     void buildQuickAccess();
     void buildCommandBar();
@@ -259,6 +276,15 @@ private:
     void showHelp(const QString& page);
     QStringList brokenHelpLinks() const;
     void runHelpDemo(const QString& demo);
+    void followCommandLink(const QString& id); // [Extrude](command:features.extrude) in a help text
+    // Tutorials (MainWindowLearn.cpp)
+    void registerLearnCommands();
+    void startTutorial(Tutorial tutorial);
+    void startPartTutorial();
+    void startAssemblyTutorial();
+    void startDrawingTutorial();
+    QString tutorialFolder() const;   // the parts the tutorials work on
+    void runLearnDemo(const QString& demo); // "learn-part": the whole tutorial, done as it says
     void checkForUpdates(bool asked);
     void showRelease(const Release& release, bool asked);
     // Scripts (MainWindowScripts.cpp)
@@ -372,6 +398,10 @@ private:
     int m_drawingCounter = 0;
     std::unique_ptr<assembly::PartCache> m_partCache; // built parts for all open assemblies and drawings
     QDockWidget* m_consoleDock = nullptr;
+    QDockWidget* m_tutorialDock = nullptr; // from the first tutorial on
+    TutorialPanel* m_tutorial = nullptr;
+    QSet<QString> m_tutorialCommands; // used since the tutorial began
+    bool m_testing = false; // smoke test or benchmark: leaves the user's recent files and folders alone
     PythonConsole* m_console = nullptr;
     HelpWindow* m_help = nullptr;
     QNetworkAccessManager* m_network = nullptr; // made for the first update check
@@ -392,6 +422,7 @@ private:
     int m_exportsBusy = 0;
     std::unique_ptr<doc::AutosaveSession> m_autosave;
     QTimer* m_autosaveTimer = nullptr;
+    QTimer* m_contextTimer = nullptr; // the context toolbar follows a selection
     bool m_firstFrame = false;
 };
 

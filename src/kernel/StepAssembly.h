@@ -4,7 +4,7 @@
 // them sits. Sub-assemblies are flattened: every part of them is placed on its own.
 
 #include "kernel/Export.h"
-#include "kernel/StepIO.h"
+#include "kernel/Import.h"
 
 #include <TopoDS_Shape.hxx>
 #include <gp_Trsf.hxx>
@@ -20,7 +20,7 @@ namespace bl::kernel {
 struct StepPart {
     std::string name; // UTF-8; may be empty
     TopoDS_Shape shape;
-    std::optional<std::array<double, 3>> color; // sRGB, when the whole part has one
+    ShapeColors colors;
 };
 
 struct StepInstance {
@@ -44,8 +44,8 @@ struct ExportPart {
     std::vector<ExportBody> bodies;
 };
 
-// Writes an assembly: STEP keeps its structure (each part once, placed by its components); mesh
-// formats get every component's bodies in place.
+// Writes an assembly: STEP keeps its structure (each part once, placed by its components); the
+// other formats get every component's bodies in place.
 ExportResult exportAssembly(const std::string& name, const std::vector<ExportPart>& parts,
                             const std::vector<StepInstance>& instances, const std::filesystem::path& file,
                             ExportFormat format, const ExportOptions& options = {});

@@ -4,8 +4,6 @@
 
 #include <spdlog/spdlog.h>
 
-#include <QWidget>
-
 namespace bl::ui {
 
 CommandRegistry::CommandRegistry(QWidget* owner) : QObject(owner), m_owner(owner) {}
@@ -18,20 +16,10 @@ QAction* CommandRegistry::add(const CommandSpec& spec, std::function<void()> han
     auto* action = new QAction(icon(spec.icon.isEmpty() ? spec.id : spec.icon, spec.label), spec.label, m_owner);
     action->setObjectName(spec.id);
     action->setCheckable(spec.checkable);
-    if (!spec.shortcut.isEmpty()) {
-        action->setShortcut(spec.shortcut);
-        action->setShortcutContext(Qt::WindowShortcut);
-    }
-
-    QString tip = spec.tooltip.isEmpty() ? spec.label : spec.tooltip;
-    if (!spec.shortcut.isEmpty()) {
-        tip += QStringLiteral("  (%1)").arg(spec.shortcut.toString(QKeySequence::NativeText));
-    }
+    action->setShortcutContext(spec.scope == KeyScope::Graphics ? Qt::WidgetShortcut : Qt::WindowShortcut);
     if (!spec.plannedFor.isEmpty()) {
-        tip += QStringLiteral("\nComing in %1.").arg(spec.plannedFor);
         action->setEnabled(false);
     }
-    action->setToolTip(tip);
     action->setStatusTip(spec.tooltip.isEmpty() ? spec.label : spec.tooltip);
 
     const QString id = spec.id;
@@ -43,11 +31,53 @@ QAction* CommandRegistry::add(const CommandSpec& spec, std::function<void()> han
         emit commandTriggered(id);
     });
 
-    m_owner->addAction(action); // makes the shortcut work anywhere in the window
     m_actions.insert(spec.id, action);
     m_specs.insert(spec.id, spec);
     m_order << spec.id;
+    applyShortcut(spec.id);
+    if (spec.scope == KeyScope::Window) {
+        m_owner->addAction(action); // makes the shortcut work anywhere in the window
+    } else {
+        for (const QPointer<QWidget>& graphics : m_graphics) {
+            if (graphics) {
+                graphics->addAction(action);
+            }
+        }
+    }
     return action;
+}
+
+void CommandRegistry::applyShortcut(const QString& id) {
+    QAction* action = m_actions.value(id);
+    const CommandSpec& spec = m_specs[id];
+    const auto custom = m_custom.constFind(id);
+    const QKeySequence keys = custom != m_custom.constEnd() ? custom.value() : spec.shortcut;
+    action->setShortcut(keys);
+    QString tip = spec.tooltip.isEmpty() ? spec.label : spec.tooltip;
+    if (!keys.isEmpty()) {
+        tip += QStringLiteral("  (%1)").arg(keys.toString(QKeySequence::NativeText));
+    }
+    if (!spec.plannedFor.isEmpty()) {
+        tip += QStringLiteral("\nComing in %1.").arg(spec.plannedFor);
+    }
+    action->setToolTip(tip);
+}
+
+void CommandRegistry::setCustomShortcuts(const QHash<QString, QKeySequence>& shortcuts) {
+    m_custom = shortcuts;
+    for (const QString& id : m_order) {
+        applyShortcut(id);
+    }
+}
+
+void CommandRegistry::attachGraphics(QWidget* graphics) {
+    m_graphics.removeAll(nullptr);
+    m_graphics << graphics;
+    for (const QString& id : m_order) {
+        if (m_specs[id].scope == KeyScope::Graphics) {
+            graphics->addAction(m_actions.value(id));
+        }
+    }
 }
 
 void CommandRegistry::remove(const QString& id) {

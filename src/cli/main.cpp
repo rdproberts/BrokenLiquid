@@ -30,8 +30,8 @@ using bl::python::print;
 
 const char* const kHelp = R"(BrokenLiquid from the command line
 
-  blcli convert <in> <out>      Parts, assemblies and STEP files to .step, .stl, .obj, .glb or .blpart;
-                                drawings to .pdf, .dxf, .svg or .png
+  blcli convert <in> <out>      Parts, assemblies, STEP, IGES and BREP files to .step, .iges, .brep,
+                                .stl, .obj, .glb or .blpart; drawings to .pdf, .dxf, .svg or .png
       --quality <q>             of meshes: coarse, normal (default), fine
   blcli drawing <model> <out>   Makes a drawing of a part or assembly: .pdf, .dxf, .svg, .png or .bldraw
       --standard <s>            ISO (default) or ANSI
@@ -122,7 +122,7 @@ int convert(const QString& in, const QString& out, const QString& quality) {
     } else {
         const auto* a = qobject_cast<bl::assembly::AssemblyDocument*>(d);
         const bl::assembly::AssemblyExport whole =
-            bl::assembly::exportOf(a->model(), bl::doc::exportColor(bl::doc::Body{}), mesh);
+            bl::assembly::exportOf(a->model(), mesh);
         if (whole.instances.empty()) {
             return failed(QStringLiteral("%1 has no visible components.").arg(QFileInfo(in).fileName()));
         }

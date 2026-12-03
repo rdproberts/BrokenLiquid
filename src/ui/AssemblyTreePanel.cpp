@@ -326,6 +326,44 @@ void AssemblyTreePanel::setSelectedComponents(const QList<QUuid>& ids) {
     m_syncing = false;
 }
 
+void AssemblyTreePanel::addComponentActions(QMenu& menu, const QList<QUuid>& ids, const QUuid& main) {
+    const assembly::AssemblyModel& model = m_document->model();
+    const assembly::Component* c = model.component(main);
+    if (!c) {
+        return;
+    }
+    const auto add = [this, &menu](const QIcon& image, const QString& text, std::function<void()> chosen) {
+        QAction* action = menu.addAction(image, text);
+        connect(action, &QAction::triggered, this, std::move(chosen));
+        return action;
+    };
+    add(icon(QStringLiteral("open")), assembly::isAssemblyFile(c->file) ? tr("Open Assembly") : tr("Open Part"),
+        [this, main] { emit openPartRequested(main); })
+        ->setEnabled(c->state == assembly::ComponentState::Ok);
+    menu.addSeparator();
+    add({}, c->fixed ? tr("Float") : tr("Fix"), [this, ids, fix = !c->fixed] { emit fixRequested(ids, fix); });
+    add(icon(c->hidden ? QStringLiteral("show") : QStringLiteral("hide")), c->hidden ? tr("Show") : tr("Hide"),
+        [this, ids, show = c->hidden] { emit visibilityRequested(ids, show); });
+    add({}, tr("Isolate"), [this, ids] { emit isolateRequested(ids); })->setToolTip(tr("Hide the other components"));
+    add({}, tr("Show All"), [this] { emit isolateRequested({}); })
+        ->setEnabled(std::any_of(model.components.begin(), model.components.end(),
+                                 [](const assembly::Component& other) { return other.hidden; }));
+    add({}, c->suppressed ? tr("Unsuppress") : tr("Suppress"),
+        [this, ids, suppress = !c->suppressed] { emit suppressRequested(ids, suppress); });
+    QAction* transparent = add({}, tr("Transparent"), [this, ids, on = !c->transparent] { emit transparencyRequested(ids, on); });
+    transparent->setCheckable(true);
+    transparent->setChecked(c->transparent);
+    menu.addSeparator();
+    add({}, tr("Rename…"), [this, main, old = c->name] {
+        bool ok = false;
+        const QString name = QInputDialog::getText(this, tr("Rename Component"), tr("Name:"), QLineEdit::Normal, old, &ok);
+        if (ok && !name.trimmed().isEmpty()) {
+            emit componentRenameRequested(main, name.trimmed());
+        }
+    })->setEnabled(ids.size() == 1);
+    add(icon(QStringLiteral("delete")), tr("Delete"), [this, ids] { emit componentDeleteRequested(ids); });
+}
+
 void AssemblyTreePanel::showContextMenu(const QPoint& pos) {
     QTreeWidgetItem* item = m_tree->itemAt(pos);
     if (!m_document || !item) {
@@ -345,50 +383,8 @@ void AssemblyTreePanel::showContextMenu(const QPoint& pos) {
         if (!c) {
             return;
         }
-        QAction* open = menu.addAction(icon(QStringLiteral("open")),
-                                       assembly::isAssemblyFile(c->file) ? tr("Open Assembly") : tr("Open Part"));
-        open->setEnabled(c->state == assembly::ComponentState::Ok);
-        menu.addSeparator();
-        QAction* fix = menu.addAction(c->fixed ? tr("Float") : tr("Fix"));
-        QAction* hide = menu.addAction(c->hidden ? tr("Show") : tr("Hide"));
-        QAction* isolate = menu.addAction(tr("Isolate"));
-        isolate->setToolTip(tr("Hide the other components"));
-        QAction* showAll = menu.addAction(tr("Show All"));
-        showAll->setEnabled(std::any_of(model.components.begin(), model.components.end(),
-                                        [](const assembly::Component& other) { return other.hidden; }));
-        QAction* suppress = menu.addAction(c->suppressed ? tr("Unsuppress") : tr("Suppress"));
-        QAction* transparent = menu.addAction(tr("Transparent"));
-        transparent->setCheckable(true);
-        transparent->setChecked(c->transparent);
-        menu.addSeparator();
-        QAction* rename = menu.addAction(tr("Rename…"));
-        rename->setEnabled(ids.size() == 1);
-        QAction* remove = menu.addAction(icon(QStringLiteral("delete")), tr("Delete"));
-        QAction* chosen = menu.exec(where);
-        if (chosen == open) {
-            emit openPartRequested(c->id);
-        } else if (chosen == fix) {
-            emit fixRequested(ids, !c->fixed);
-        } else if (chosen == hide) {
-            emit visibilityRequested(ids, c->hidden);
-        } else if (chosen == isolate) {
-            emit isolateRequested(ids);
-        } else if (chosen == showAll) {
-            emit isolateRequested({});
-        } else if (chosen == suppress) {
-            emit suppressRequested(ids, !c->suppressed);
-        } else if (chosen == transparent) {
-            emit transparencyRequested(ids, !c->transparent);
-        } else if (chosen == rename) {
-            bool ok = false;
-            const QString name =
-                QInputDialog::getText(this, tr("Rename Component"), tr("Name:"), QLineEdit::Normal, c->name, &ok);
-            if (ok && !name.trimmed().isEmpty()) {
-                emit componentRenameRequested(c->id, name.trimmed());
-            }
-        } else if (chosen == remove) {
-            emit componentDeleteRequested(ids);
-        }
+        addComponentActions(menu, ids, c->id);
+        menu.exec(where);
         return;
     }
     if (kindOf(item) == MateItem) {

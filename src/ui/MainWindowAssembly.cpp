@@ -12,11 +12,12 @@
 #include "assembly/SubAssembly.h"
 #include "bench/BenchAssemblies.h"
 #include "core/Settings.h"
+#include "doc/Autosave.h"
 #include "doc/Document.h"
 #include "doc/PartFile.h"
 #include "drawing/DrawingDocument.h"
 #include "kernel/StepAssembly.h"
-#include "kernel/StepIO.h"
+#include "kernel/Import.h"
 #include "ui/AssemblyTreePanel.h"
 #include "ui/BomDialog.h"
 #include "ui/DocumentView.h"
@@ -150,13 +151,16 @@ bool MainWindow::saveAssembly(DocumentView* view, bool saveAs) {
         }
     }
     QString error;
-    if (!assembly::saveAssembly(a->model(), path, &error)) {
+    if (!assembly::saveAssembly(a->committed(), path, &error, assembly::thumbnailOf(a->committed()))) {
         QMessageBox::warning(this, tr("Save"), error);
         return false;
     }
     a->setFilePath(QFileInfo(path).absoluteFilePath());
     a->setTitle(QFileInfo(path).completeBaseName());
     a->markSaved();
+    if (m_autosave) {
+        m_autosave->remove(a->id());
+    }
     addRecentFile(path);
     Settings::global().set("files.lastDir", QFileInfo(path).absolutePath().toStdString());
     showStatus(tr("Saved %1. Its parts are in their own files.").arg(QDir::toNativeSeparators(path)));
@@ -544,7 +548,7 @@ void MainWindow::runAssemblyDemo(const QString& demo) {
         // Exported to STEP, imported again, and opened as an assembly of its own parts.
         static const QTemporaryDir folder;
         const QString file = folder.filePath(QStringLiteral("vice from step.step"));
-        const assembly::AssemblyExport whole = assembly::exportOf(a->model(), {0.6, 0.6, 0.6}, false);
+        const assembly::AssemblyExport whole = assembly::exportOf(a->model(), false);
         const kernel::ExportResult written =
             kernel::exportAssembly("vice", whole.parts, whole.instances, file.toStdWString(), kernel::ExportFormat::Step);
         const kernel::ImportResult read = kernel::importStep(file.toStdWString());
@@ -563,7 +567,7 @@ void MainWindow::runAssemblyDemo(const QString& demo) {
         const auto& made = outer->model().components;
         spdlog::info("demo assembly: {} sub-assemblies, {} bodies each, {} parts in all", made.size(),
                      made.empty() || !made[0].part ? 0 : made[0].part->bodies.size(),
-                     assembly::exportOf(outer->model(), {0.6, 0.6, 0.6}, false).instances.size());
+                     assembly::exportOf(outer->model(), false).instances.size());
         QTimer::singleShot(0, this, [this] { showBom(); });
     } else if (demo == QLatin1String("assembly-measure")) {
         // From the fixed jaw plate's front to the sliding one's, across two components.

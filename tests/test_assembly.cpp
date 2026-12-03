@@ -575,7 +575,7 @@ TEST(Assembly, StepRoundTripKeepsPartsAndPlaces) {
     a.model.components.push_back(second);
     assembly::rebuild(a.model, a.cache, a.dir.path());
 
-    const assembly::AssemblyExport whole = assembly::exportOf(a.model, {0.5, 0.5, 0.5}, false);
+    const assembly::AssemblyExport whole = assembly::exportOf(a.model, false);
     ASSERT_EQ(whole.parts.size(), 2u); // each part once
     ASSERT_EQ(whole.instances.size(), 3u);
     const std::filesystem::path step = a.dir.filePath(QStringLiteral("pin in plate.step")).toStdWString();
@@ -702,7 +702,7 @@ TEST(Assembly, SubAssembliesAreRigidPartsOfTheirOwn) {
     EXPECT_EQ(parts[1].quantity, 2);
     EXPECT_EQ(parts[0].components, (std::vector<QUuid>{a.model.components[0].id, a.model.components[1].id}));
 
-    const assembly::AssemblyExport whole = assembly::exportOf(a.model, {0.5, 0.5, 0.5}, false);
+    const assembly::AssemblyExport whole = assembly::exportOf(a.model, false);
     ASSERT_EQ(whole.parts.size(), 2u);
     ASSERT_EQ(whole.instances.size(), 4u);
     const gp_Pnt second = gp_Pnt(0, 0, 0).Transformed(whole.instances[3].at);

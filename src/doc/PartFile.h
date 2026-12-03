@@ -8,6 +8,7 @@
 
 #include "doc/PartModel.h"
 
+#include <QByteArray>
 #include <QString>
 
 namespace bl::doc {
@@ -16,7 +17,8 @@ inline constexpr int kPartSchema = 1; // bump with a migration in PartFile.cpp w
 inline constexpr const char* kPartExtension = "blpart";
 
 // Writes safely: a temporary file first, then the old file becomes <name>.bak.
-bool savePart(const PartModel& model, const QString& path, QString* error = nullptr);
+// `thumbnail`: a small picture for file lists (PNG), if there is one.
+bool savePart(const PartModel& model, const QString& path, QString* error = nullptr, const QByteArray& thumbnail = {});
 
 struct LoadedPart {
     bool ok = false;
