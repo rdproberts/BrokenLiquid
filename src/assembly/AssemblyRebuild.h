@@ -60,6 +60,9 @@ private:
 // The id of the part or assembly file at `path` (read from the file without building it); null if it is neither.
 QUuid partFileId(const QString& path);
 
+// The part and assembly files in `folder` and below by their file id, for finding moved files.
+std::map<QUuid, QString> partFilesIn(const QString& folder);
+
 // Opens every component's part (through `cache`) and solves the mates. A component whose file is not
 // where the model says is searched for by its file id in `folder` (the assembly's folder) and below.
 // `file`: the assembly's own file, if it has one (a component that uses it fails).

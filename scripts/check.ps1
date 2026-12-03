@@ -26,7 +26,7 @@ $root = Split-Path $PSScriptRoot -Parent
 # Changed against the last commit, staged or not, plus new files.
 $changed = @(git -C $root diff --name-only HEAD) + @(git -C $root ls-files --others --exclude-standard)
 $sensitive = $changed | Where-Object {
-    $_ -match '^(src/(kernel|doc|sketch|assembly|render|app)/|src/ui/(DocumentView|MainWindowBench)\.|bench/|vcpkg\.json|cmake/|CMakeLists\.txt|src/CMakeLists\.txt|CMakePresets\.json)'
+    $_ -match '^(src/(kernel|doc|sketch|assembly|drawing|render|app)/|src/ui/(DocumentView|MainWindowBench)\.|bench/|vcpkg\.json|cmake/|CMakeLists\.txt|src/CMakeLists\.txt|CMakePresets\.json)'
 }
 if ($NoBench -or (-not $Bench -and -not $sensitive)) {
     $why = if ($NoBench) { '-NoBench' } else { 'nothing performance-sensitive changed' }

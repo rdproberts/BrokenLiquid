@@ -154,6 +154,104 @@
       "value": 110.3116,
       "what": "PLAN.md 11.2: open an assembly of 200 components (497 mates): its parts built, its mates solved"
     },
+    "drawing.auto.counterbore-and-countersink-holes": {
+      "better": "lower",
+      "budget": 3000.0,
+      "min": 36.1843,
+      "runs": 5,
+      "unit": "ms",
+      "value": 37.2739,
+      "what": "PLAN.md 11.2: Auto Drawing of the benchmark part counterbore-and-countersink-holes"
+    },
+    "drawing.auto.flange-with-circular-hole-pattern": {
+      "better": "lower",
+      "budget": 3000.0,
+      "min": 64.4864,
+      "runs": 5,
+      "unit": "ms",
+      "value": 64.64240000000001,
+      "what": "PLAN.md 11.2: Auto Drawing of the benchmark part flange-with-circular-hole-pattern"
+    },
+    "drawing.auto.flanged-shaft-revolved-with-chamfers": {
+      "better": "lower",
+      "budget": 3000.0,
+      "min": 23.938000000000002,
+      "runs": 5,
+      "unit": "ms",
+      "value": 24.1019,
+      "what": "PLAN.md 11.2: Auto Drawing of the benchmark part flanged-shaft-revolved-with-chamfers"
+    },
+    "drawing.auto.imported-step-part-with-added-features": {
+      "better": "lower",
+      "budget": 3000.0,
+      "min": 18.987199999999998,
+      "runs": 5,
+      "unit": "ms",
+      "value": 19.1403,
+      "what": "PLAN.md 11.2: Auto Drawing of the benchmark part imported-step-part-with-added-features"
+    },
+    "drawing.auto.l-bracket-with-holes-and-fillets": {
+      "better": "lower",
+      "budget": 3000.0,
+      "min": 33.321400000000004,
+      "runs": 5,
+      "unit": "ms",
+      "value": 34.2221,
+      "what": "PLAN.md 11.2: Auto Drawing of the benchmark part l-bracket-with-holes-and-fillets"
+    },
+    "drawing.auto.lofted-handle": {
+      "better": "lower",
+      "budget": 3000.0,
+      "min": 191.39999999999998,
+      "runs": 5,
+      "unit": "ms",
+      "value": 192.80059999999997,
+      "what": "PLAN.md 11.2: Auto Drawing of the benchmark part lofted-handle"
+    },
+    "drawing.auto.mirrored-symmetrical-bracket": {
+      "better": "lower",
+      "budget": 3000.0,
+      "min": 28.4268,
+      "runs": 5,
+      "unit": "ms",
+      "value": 28.6529,
+      "what": "PLAN.md 11.2: Auto Drawing of the benchmark part mirrored-symmetrical-bracket"
+    },
+    "drawing.auto.mounting-plate-with-linear-pattern-of-slots": {
+      "better": "lower",
+      "budget": 3000.0,
+      "min": 90.50999999999999,
+      "runs": 5,
+      "unit": "ms",
+      "value": 92.0331,
+      "what": "PLAN.md 11.2: Auto Drawing of the benchmark part mounting-plate-with-linear-pattern-of-slots"
+    },
+    "drawing.auto.shelled-enclosure-with-draft-and-bosses": {
+      "better": "lower",
+      "budget": 3000.0,
+      "min": 43.903600000000004,
+      "runs": 5,
+      "unit": "ms",
+      "value": 44.6497,
+      "what": "PLAN.md 11.2: Auto Drawing of the benchmark part shelled-enclosure-with-draft-and-bosses"
+    },
+    "drawing.auto.swept-tube": {
+      "better": "lower",
+      "budget": 3000.0,
+      "min": 137.01489999999998,
+      "runs": 5,
+      "unit": "ms",
+      "value": 137.2592,
+      "what": "PLAN.md 11.2: Auto Drawing of the benchmark part swept-tube"
+    },
+    "drawing.auto.vice": {
+      "better": "lower",
+      "min": 872.0006999999999,
+      "runs": 5,
+      "unit": "ms",
+      "value": 877.2361,
+      "what": "Auto Drawing of the bench vice: ten components, bill of materials, balloons"
+    },
     "file.open.4096-circles": {
       "better": "lower",
       "min": 48.666000000000004,

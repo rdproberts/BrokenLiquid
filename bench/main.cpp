@@ -21,6 +21,7 @@
 #include "bench/BenchAssemblies.h"
 #include "bench/BenchModels.h"
 #include "doc/PartFile.h"
+#include "drawing/AutoDrawing.h"
 #include "doc/Rebuild.h"
 #include "sketch/Operations.h"
 #include "sketch/Solver.h"
@@ -108,6 +109,15 @@ bool allMated(const assembly::AssemblyModel& m) {
                        [](const assembly::Component& c) { return c.state == assembly::ComponentState::Ok; }) &&
            std::all_of(m.mates.begin(), m.mates.end(),
                        [](const assembly::Mate& mate) { return mate.state == assembly::MateState::Ok; });
+}
+
+// Auto Drawing of a saved part or assembly, opening it included.
+void drawingScenario(Run& r, const QString& file, std::size_t views) {
+    drawing::DrawingModel m;
+    assembly::PartCache cache;
+    bool ok = false;
+    r.time([&] { ok = drawing::autoDrawing(m, m.sheets.front(), file, cache); });
+    r.check(ok && m.sheets.front().views.size() >= views, "views are missing");
 }
 
 std::vector<Scenario> scenarios(const QString& partsDir) {
@@ -334,7 +344,18 @@ std::vector<Scenario> scenarios(const QString& partsDir) {
             }
             meshScenario(r, built[path]);
         });
+        add("drawing.auto." + stem, "PLAN.md 11.2: Auto Drawing of the benchmark part " + stem,
+            [path](Run& r) { drawingScenario(r, path, 3); }, 3000.0);
     }
+    add("drawing.auto.vice", "Auto Drawing of the bench vice: ten components, bill of materials, balloons", [](Run& r) {
+        QTemporaryDir dir;
+        const QString path = dir.filePath(QStringLiteral("vice.blasm"));
+        assembly::AssemblyModel m = bench::viceAssembly(dir.path()).model;
+        assembly::PartCache cache;
+        assembly::rebuild(m, cache, dir.path());
+        r.check(assembly::saveAssembly(m, path), "the assembly was not saved");
+        drawingScenario(r, path, 4);
+    });
     return all;
 }
 

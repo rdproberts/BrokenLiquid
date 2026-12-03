@@ -946,7 +946,7 @@ Each budget has a benchmark metric (§11.3) that checks it on every benchmark ru
 | Feature preview update | < 150 ms typical | `app.preview.extrude-cut`, `app.preview.fillet-12-rims` |
 | Viewport frame rate (500k triangles) | ≥ 60 fps | `app.viewport.fps-500k` |
 | Open a 200-component assembly | < 10 s | `assembly.open.200`, `app.assembly.open-200` (until its first frame) |
-| Auto Drawing for a typical part (4 views) | < 3 s | added in Phase 5 |
+| Auto Drawing for a typical part (4 views) | < 3 s | `drawing.auto.*`, one for each benchmark part (opening it included) |
 | Idle memory (empty part) | < 400 MB | `app.memory.empty-part` (working set) |
 
 ### 11.3 Benchmarks and regression tracking
@@ -961,7 +961,7 @@ limit inside a test fails on a slow machine for no real reason.
   of 12 × 6 holes or pins, a fillet on 72 rims, the 50-feature part, a sheet with 1,024 holes),
   sketch solving and analysis (144 rectangles apart and joined, a clash), regions and Sketch
   Doctor on large sketches, saving and opening a 4,096-circle sketch, meshing for display, and
-  open, rebuild and mesh for each of the 10 benchmark parts (`bench/parts`, saved by the
+  open, rebuild, mesh and Auto Drawing for each of the 10 benchmark parts (`bench/parts`, saved by the
   benchmark-part tests with `BL_SAVE_BENCH_PARTS=<dir>`). Each scenario gets one warm-up run,
   then the median of 5 runs.
 - **The app's `--bench` mode** (`src/ui/MainWindowBench.cpp`) covers what only the running app
@@ -993,7 +993,7 @@ limit inside a test fails on a slow machine for no real reason.
    (`bl_tests --gtest_filter=…`). Do not run the benchmarks.
 2. **Before every commit:** run `scripts/check.ps1`. It builds and runs the full test suite. It
    also runs the benchmarks when a changed file is in code that decides speed or memory: kernel,
-   doc, sketch, assembly, render, app startup, the benchmarks themselves, dependencies or build settings.
+   doc, sketch, assembly, drawing, render, app startup, the benchmarks themselves, dependencies or build settings.
    `-Bench` forces the benchmarks and `-NoBench` skips them.
 3. **A regression** is either fixed before the commit or accepted on purpose. To accept it, run
    `bench.ps1 -UpdateBaseline` in the same commit and give the reason in the commit message.
@@ -1004,7 +1004,7 @@ limit inside a test fails on a slow machine for no real reason.
 6. **Keep it current:**
    - Anything new that can be slow gets a scenario in `bench/main.cpp`, with its model in
      `bench/BenchModels`, and a loose guard in `tests/test_performance.cpp`.
-   - Each new budget (assembly open, Auto Drawing) gets a metric when its phase lands.
+   - Each new budget gets a metric when its phase lands.
    - New benchmark parts and assemblies join `bench/parts`.
 
 ### 11.4 Memory-safety checks
@@ -1026,7 +1026,6 @@ Tracked here until closed.
 | Gap | Plan |
 |---|---|
 | All numbers come from the development desktop (8th-gen desktop CPU, discrete GPU); the budgets are for a mid-range laptop with integrated GPU | Before v1 (Phase 6): run `bench.ps1` on such a laptop, keep it as `bench/results/reference-laptop.json`, fix what misses |
-| The Auto Drawing budget has no metric | Added with Phase 5 |
 | Components of one part share its geometry and triangulation, but each uploads its own copy to the graphics card | Instanced display when large assemblies of detailed parts need it: a benchmark of 200 components of a detailed part first, to see what it saves |
 | A STEP assembly's sub-assemblies are flattened on import and on export | With assemblies edited in place (after v1), or earlier if it is asked for |
 

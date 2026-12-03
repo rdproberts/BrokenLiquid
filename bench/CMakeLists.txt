@@ -12,7 +12,7 @@ set_target_properties(bl_bench_models PROPERTIES AUTOMOC OFF)
 
 if(BL_BUILD_BENCH)
     add_executable(bl_bench main.cpp)
-    target_link_libraries(bl_bench PRIVATE bl::bench_models)
+    target_link_libraries(bl_bench PRIVATE bl::bench_models bl::drawing)
     target_compile_definitions(bl_bench PRIVATE
         BL_BENCH_PARTS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/parts"
         BL_BENCH_BUILD_TYPE="$<CONFIG>")

@@ -56,6 +56,12 @@ doc::PartModel asPart(const AssemblyModel& model) {
             body.color = b.color ? b.color : c.part->color;
             out.bodies.push_back(std::move(body));
         }
+        if (!c.hidden) {
+            for (doc::BuiltThread thread : c.part->threads) { // drawings show them
+                thread.axis.Transform(at.Transformation());
+                out.threads.push_back(std::move(thread));
+            }
+        }
     }
     return out;
 }

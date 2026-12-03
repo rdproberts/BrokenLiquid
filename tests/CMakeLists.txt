@@ -9,6 +9,8 @@ add_executable(bl_tests
     test_undo.cpp
     test_measure.cpp
     test_document.cpp
+    test_drawing.cpp
+    test_drawing_views.cpp
     test_sketch_solver.cpp
     test_sketch_operations.cpp
     test_features.cpp
@@ -35,7 +37,9 @@ add_executable(bl_tests
     test_step_fuzz.cpp
     test_performance.cpp)
 # Qt6::CorePrivate: the fuzz test reads and writes .blpart containers (QZipReader/QZipWriter).
-target_link_libraries(bl_tests PRIVATE bl::kernel bl::doc bl::assembly bl::sketch bl::bench_models Qt6::CorePrivate GTest::gtest GTest::gtest_main)
+target_link_libraries(bl_tests PRIVATE bl::kernel bl::doc bl::assembly bl::drawing bl::sketch bl::bench_models Qt6::CorePrivate GTest::gtest GTest::gtest_main)
+target_compile_definitions(bl_tests PRIVATE BL_BENCH_PARTS="${CMAKE_SOURCE_DIR}/bench/parts"
+                                            BL_GOLDEN="${CMAKE_SOURCE_DIR}/tests/golden")
 set_target_properties(bl_tests PROPERTIES AUTOMOC OFF)
 
 # DISCOVERY_MODE PRE_TEST: the exe needs OCCT DLLs next to it, which vcpkg copies post-build.

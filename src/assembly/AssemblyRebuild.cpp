@@ -52,24 +52,6 @@ Placement placementOf(const solver::Pose& pose) {
     return p;
 }
 
-// Part and assembly files below `folder` by their file id, for finding moved files.
-std::map<QUuid, QString> partFilesIn(const QString& folder) {
-    std::map<QUuid, QString> out;
-    constexpr int kMostFiles = 5000; // a whole drive is not searched
-    int seen = 0;
-    QDirIterator it(folder,
-                    QStringList{QStringLiteral("*.%1").arg(QLatin1String(doc::kPartExtension)),
-                                QStringLiteral("*.%1").arg(QLatin1String(kAssemblyExtension))},
-                    QDir::Files, QDirIterator::Subdirectories);
-    while (it.hasNext() && seen++ < kMostFiles) {
-        const QString path = it.next();
-        if (const QUuid id = partFileId(path); !id.isNull()) {
-            out.try_emplace(id, path);
-        }
-    }
-    return out;
-}
-
 void setState(Mate& mate, MateState state, const QString& message) {
     mate.state = state;
     mate.message = message;
@@ -172,6 +154,23 @@ QUuid partFileId(const QString& path) {
         return {};
     }
     return QUuid::fromString(QString::fromStdString(model.at("fileId").get<std::string>()));
+}
+
+std::map<QUuid, QString> partFilesIn(const QString& folder) {
+    std::map<QUuid, QString> out;
+    constexpr int kMostFiles = 5000; // a whole drive is not searched
+    int seen = 0;
+    QDirIterator it(folder,
+                    QStringList{QStringLiteral("*.%1").arg(QLatin1String(doc::kPartExtension)),
+                                QStringLiteral("*.%1").arg(QLatin1String(kAssemblyExtension))},
+                    QDir::Files, QDirIterator::Subdirectories);
+    while (it.hasNext() && seen++ < kMostFiles) {
+        const QString path = it.next();
+        if (const QUuid id = partFileId(path); !id.isNull()) {
+            out.try_emplace(id, path);
+        }
+    }
+    return out;
 }
 
 void rebuild(AssemblyModel& model, PartCache& cache, const QString& folder, const QString& file) {

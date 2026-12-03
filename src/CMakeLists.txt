@@ -80,6 +80,25 @@ add_library(bl_assembly STATIC
 add_library(bl::assembly ALIAS bl_assembly)
 target_link_libraries(bl_assembly PUBLIC bl::doc Eigen3::Eigen)
 
+# --- drawing: views, annotations, sheets and their files -------------------------------------------
+add_library(bl_drawing STATIC
+    drawing/Annotations.cpp     drawing/Annotations.h
+    drawing/Arrange.cpp         drawing/Arrange.h
+    drawing/AutoDimension.cpp   drawing/AutoDimension.h
+    drawing/AutoDrawing.cpp     drawing/AutoDrawing.h
+    drawing/Curves.cpp          drawing/Curves.h
+    drawing/Display.cpp         drawing/Display.h
+    drawing/DrawingDocument.cpp drawing/DrawingDocument.h
+    drawing/DrawingFile.cpp     drawing/DrawingFile.h
+    drawing/DrawingModel.cpp    drawing/DrawingModel.h
+    drawing/DrawingRebuild.cpp  drawing/DrawingRebuild.h
+    drawing/LineWork.cpp        drawing/LineWork.h
+    drawing/Output.cpp          drawing/Output.h
+    drawing/PartStudy.cpp       drawing/PartStudy.h
+    drawing/Projection.cpp      drawing/Projection.h)
+add_library(bl::drawing ALIAS bl_drawing)
+target_link_libraries(bl_drawing PUBLIC bl::assembly)
+
 # --- render: OCCT viewer inside Qt ------------------------------------------------------------------
 add_library(bl_render STATIC
     render/OcctViewer.cpp

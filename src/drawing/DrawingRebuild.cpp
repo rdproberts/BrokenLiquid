@@ -1,0 +1,298 @@
+#include "drawing/DrawingRebuild.h"
+
+#include "assembly/Mass.h"
+#include "drawing/Annotations.h"
+#include "kernel/ShapeInfo.h"
+
+#include <OSD_Parallel.hxx>
+
+#include <QDir>
+#include <QFileInfo>
+#include <QObject>
+
+#include <spdlog/spdlog.h>
+
+#include <chrono>
+#include <cmath>
+#include <map>
+
+namespace bl::drawing {
+namespace {
+
+bool samePlane(const std::optional<gp_Pln>& a, const std::optional<gp_Pln>& b) {
+    if (a.has_value() != b.has_value()) {
+        return false;
+    }
+    return !a || (a->Axis().Direction().Dot(b->Axis().Direction()) > 1.0 - 1e-12 && a->Distance(b->Location()) < 1e-9);
+}
+
+std::vector<kernel::NamedShape> visibleBodies(const doc::PartModel& part) {
+    std::vector<kernel::NamedShape> out;
+    for (const doc::Body& b : part.bodies) {
+        if (b.visible && !b.shape.IsNull()) {
+            out.push_back(b.named.isNull() ? kernel::NamedShape{b.shape, {}} : b.named);
+        }
+    }
+    return out;
+}
+
+double massOf(const View& view) {
+    if (view.assembly) {
+        return assembly::massOf(*view.assembly).mass;
+    }
+    double mass = 0.0;
+    if (view.part && view.part->material.isSet()) {
+        for (const kernel::NamedShape& b : visibleBodies(*view.part)) {
+            mass += kernel::massProperties(b.shape, view.part->material.density).mass;
+        }
+    }
+    return mass;
+}
+
+// The direction, alignment, scale and model of every view, parents first.
+void placeViews(DrawingModel& model, Sheet& sheet) {
+    for (View& v : sheet.views) {
+        const View* parent = v.kind == ViewKind::Model ? nullptr : sheet.view(v.parent);
+        if (v.kind == ViewKind::Model) {
+            v.axes = axesOf(v.orientation);
+            for (int i = 0; i < v.turns; ++i) { // the model turns left when the sheet's X turns right in it
+                v.axes.right = v.axes.up().Reversed();
+            }
+            v.drawnScale = v.scale.value_or(sheet.scale);
+            continue;
+        }
+        if (!parent) {
+            v.state = ViewState::Failed;
+            v.message = QObject::tr("The view it was made from is gone.");
+            continue;
+        }
+        v.part = parent->part;
+        v.assembly = parent->assembly;
+        v.file = parent->file;
+        v.fileId = parent->fileId;
+        v.state = parent->state;
+        v.message = parent->message;
+        v.drawnScale = v.scale.value_or(v.kind == ViewKind::Detail ? 2.0 * parent->drawnScale : parent->drawnScale);
+        const bool sameScale = std::abs(v.drawnScale - parent->drawnScale) < 1e-12;
+        Side side = v.side;
+        if (v.kind == ViewKind::Detail) {
+            v.axes = parent->axes;
+            continue;
+        }
+        if (v.kind == ViewKind::Projected) {
+            v.axes = projectedAxes(parent->axes, v.side, model.firstAngle);
+        } else {
+            v.axes = sectionAxes(parent->axes, v.from, v.to);
+            const P2 d = v.to - v.from;
+            if (std::min(std::abs(d.x), std::abs(d.y)) > 1e-6 * sketch::length(d)) {
+                continue; // cut at an angle: nothing to line up with
+            }
+            side = sectionSide(v.from, v.to, model.firstAngle);
+        }
+        if (v.aligned && sameScale) {
+            if (side == Side::Left || side == Side::Right) {
+                v.at.y = parent->at.y;
+            } else {
+                v.at.x = parent->at.x;
+            }
+        }
+    }
+}
+
+} // namespace
+
+ViewAxes projectedAxes(const ViewAxes& parent, Side side, bool firstAngle) {
+    // Third angle shows the side the view is placed on; first angle the one across.
+    const double sign = firstAngle ? -1.0 : 1.0;
+    const gp_Dir up = parent.up();
+    switch (side) {
+    case Side::Right: return {gp_Dir(parent.right.XYZ() * sign), gp_Dir(parent.normal.XYZ() * -sign)};
+    case Side::Left: return {gp_Dir(parent.right.XYZ() * -sign), gp_Dir(parent.normal.XYZ() * sign)};
+    case Side::Above: return {gp_Dir(up.XYZ() * sign), parent.right};
+    case Side::Below: return {gp_Dir(up.XYZ() * -sign), parent.right};
+    }
+    return parent;
+}
+
+gp_Pln sectionPlane(const ViewAxes& parent, P2 from, P2 to) {
+    const P2 left = sketch::perpendicular(sketch::normalized(to - from));
+    const gp_Dir normal(parent.right.XYZ() * left.x + parent.up().XYZ() * left.y);
+    return gp_Pln(gp_Ax3(parent.lift(from), normal, parent.normal));
+}
+
+ViewAxes sectionAxes(const ViewAxes& parent, P2 from, P2 to) {
+    const P2 d = sketch::normalized(to - from);
+    const gp_Dir normal = sectionPlane(parent, from, to).Axis().Direction();
+    if (std::abs(d.x) >= std::abs(d.y)) { // cut across: seen from above or below, X stays X
+        const double sign = d.x >= 0.0 ? 1.0 : -1.0;
+        return {normal, gp_Dir((parent.right.XYZ() * d.x + parent.up().XYZ() * d.y) * sign)};
+    }
+    const double sign = d.y >= 0.0 ? 1.0 : -1.0; // cut up and down: up stays up
+    const gp_Dir up((parent.right.XYZ() * d.x + parent.up().XYZ() * d.y) * sign);
+    return {normal, up.Crossed(normal)};
+}
+
+Side sectionSide(P2 from, P2 to, bool firstAngle) {
+    const P2 d = to - from;
+    // The side taken away is the one the view looks from.
+    if (std::abs(d.x) >= std::abs(d.y)) {
+        const bool above = d.x >= 0.0;
+        return above != firstAngle ? Side::Above : Side::Below;
+    }
+    const bool right = d.y < 0.0;
+    return right != firstAngle ? Side::Right : Side::Left;
+}
+
+void refresh(DrawingModel& model) {
+    struct Task {
+        View* view;
+        View::Made key;
+        std::vector<kernel::NamedShape> bodies;
+        Projection result;
+    };
+    std::vector<Task> tasks;
+    for (Sheet& sheet : model.sheets) {
+        placeViews(model, sheet);
+        for (View& v : sheet.views) {
+            if (v.kind == ViewKind::Detail || !v.part) {
+                continue;
+            }
+            View::Made key{v.part, v.axes, std::nullopt, v.hiddenLines};
+            if (v.kind == ViewKind::Section) {
+                const View* parent = sheet.view(v.parent);
+                if (!parent || sketch::length(v.to - v.from) < 1e-6) {
+                    continue;
+                }
+                key.section = sectionPlane(parent->axes, v.from, v.to);
+            }
+            if (v.projection && v.made.part == key.part && v.made.axes.sameAs(key.axes) && v.made.hidden == key.hidden &&
+                samePlane(v.made.section, key.section)) {
+                continue;
+            }
+            tasks.push_back({&v, std::move(key), visibleBodies(*v.part), {}});
+        }
+    }
+    if (!tasks.empty()) {
+        const auto started = std::chrono::steady_clock::now();
+        OSD_Parallel::For(0, static_cast<int>(tasks.size()), [&tasks](int i) {
+            Task& t = tasks[i];
+            ProjectionOptions options;
+            options.hidden = t.key.hidden;
+            options.section = t.key.section;
+            t.result = project(t.bodies, t.key.axes, options);
+        });
+        for (Task& t : tasks) {
+            t.view->projection = std::make_shared<Projection>(std::move(t.result));
+            t.view->made = std::move(t.key);
+        }
+        spdlog::info("drawing: projected {} view(s) in {} ms", tasks.size(),
+                     std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - started).count());
+    }
+    for (Sheet& sheet : model.sheets) {
+        for (View& v : sheet.views) {
+            if (v.kind == ViewKind::Detail) {
+                const View* parent = sheet.view(v.parent);
+                v.projection = parent ? parent->projection : nullptr;
+            }
+            if (v.part && v.projection && v.state != ViewState::Missing) {
+                if (!v.projection->error.empty()) {
+                    v.state = v.projection->lines.empty() ? ViewState::Failed : ViewState::Warning;
+                    v.message = QObject::tr("The view could not be projected completely: %1")
+                                    .arg(QString::fromStdString(v.projection->error));
+                } else if (v.projection->lines.empty()) {
+                    v.state = ViewState::Warning;
+                    v.message = v.kind == ViewKind::Section ? QObject::tr("The cutting line leaves nothing to show.")
+                                                            : QObject::tr("The model has no visible bodies.");
+                } else if (v.kind != ViewKind::Model && v.state != ViewState::Failed) {
+                    v.state = ViewState::Ok;
+                    v.message.clear();
+                }
+            }
+        }
+        resolveAnnotations(model, sheet);
+    }
+}
+
+void rebuild(DrawingModel& model, assembly::PartCache& cache, const QString& folder) {
+    std::optional<std::map<QUuid, QString>> byId; // searched once, when a file is missing
+    for (Sheet& sheet : model.sheets) {
+        const SheetFormat format = formatOf(model, sheet);
+        bool wantsMass = false;
+        for (const FormatText& t : format.texts) {
+            wantsMass = wantsMass || t.text.contains(QLatin1String("{Mass}"));
+        }
+        for (View& v : sheet.views) {
+            v.state = ViewState::Ok;
+            v.message.clear();
+            if (v.kind != ViewKind::Model) {
+                continue;
+            }
+            if (!QFileInfo::exists(v.file) && !v.fileId.isNull() && !folder.isEmpty()) {
+                if (!byId) {
+                    byId = assembly::partFilesIn(folder);
+                }
+                if (const auto it = byId->find(v.fileId); it != byId->end()) {
+                    spdlog::info("drawing: {} moved to {}", v.file.toStdString(), it->second.toStdString());
+                    v.file = it->second;
+                }
+            }
+            if (!QFileInfo::exists(v.file)) {
+                v.part.reset();
+                v.assembly.reset();
+                v.state = ViewState::Missing;
+                v.message = QObject::tr("%1 is not there any more.").arg(QDir::toNativeSeparators(v.file));
+                continue;
+            }
+            const assembly::PartCache::Entry& entry = cache.get(v.file);
+            if (!entry.part) {
+                v.part.reset();
+                v.assembly.reset();
+                v.state = ViewState::Failed;
+                v.message = entry.error;
+                continue;
+            }
+            const bool changed = v.part != entry.part;
+            v.part = entry.part;
+            v.assembly = entry.assembly;
+            if (!entry.part->fileId.isNull()) {
+                v.fileId = entry.part->fileId;
+            }
+            if (wantsMass && (changed || v.mass == 0.0)) {
+                v.mass = massOf(v);
+            }
+            for (const doc::Feature& f : entry.part->features) {
+                if (f.state == doc::FeatureState::Error) {
+                    v.state = ViewState::Warning;
+                    v.message = QObject::tr("%1 has features that did not build.").arg(QFileInfo(v.file).fileName());
+                    break;
+                }
+            }
+        }
+    }
+    refresh(model);
+}
+
+bool usesFile(const DrawingModel& model, const QString& path) {
+    const QString wanted = QDir::cleanPath(QFileInfo(path).absoluteFilePath());
+    const auto same = [&wanted](const QString& file) {
+        return QDir::cleanPath(QFileInfo(file).absoluteFilePath()).compare(wanted, Qt::CaseInsensitive) == 0;
+    };
+    const auto inAssembly = [&same](const auto& self, const assembly::AssemblyModel& a) -> bool {
+        for (const assembly::Component& c : a.components) {
+            if (same(c.file) || (c.assembly && self(self, *c.assembly))) {
+                return true;
+            }
+        }
+        return false;
+    };
+    for (const Sheet& s : model.sheets) {
+        for (const View& v : s.views) {
+            if (same(v.file) || (v.assembly && inAssembly(inAssembly, *v.assembly))) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+} // namespace bl::drawing
