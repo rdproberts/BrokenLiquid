@@ -40,6 +40,7 @@
 #include <QTemporaryDir>
 #include <QTimer>
 
+#include <algorithm>
 #include <map>
 
 namespace bl::ui {
@@ -299,8 +300,9 @@ void MainWindow::showAssemblyMass() {
     }
     html += QStringLiteral("</table>");
     if (!m.weightless.isEmpty()) {
+        const int more = static_cast<int>(m.weightless.size()) - 5;
         const QString names =
-            m.weightless.mid(0, 5).join(QStringLiteral(", ")) + (m.weightless.size() > 5 ? tr(", …") : QString());
+            m.weightless.mid(0, 5).join(QStringLiteral(", ")) + (more > 0 ? tr(" and %n more", nullptr, more) : QString());
         html += tr("<p>%n component(s) have no material and weigh nothing here: %1.</p>", nullptr,
                    static_cast<int>(m.weightless.size()))
                     .arg(names.toHtmlEscaped());
@@ -578,6 +580,15 @@ void MainWindow::runAssemblyDemo(const QString& demo) {
         spdlog::info("demo assembly: {} shape(s) picked to measure", viewer->selection().size());
     } else if (demo == QLatin1String("assembly-bom")) {
         QTimer::singleShot(0, this, [this] { showBom(); });
+    } else if (demo == QLatin1String("assembly-mass")) {
+        QTimer::singleShot(0, this, [this] { showAssemblyMass(); });
+    } else if (demo == QLatin1String("assembly-isolate")) {
+        // Only the second component left to see, as the Assembly Tree's menu asks for it.
+        emit m_assemblyTree->isolateRequested({a->model().components[1].id});
+        const auto& all = a->model().components;
+        spdlog::info("demo assembly: {} of {} components hidden, undo: {}",
+                     std::count_if(all.begin(), all.end(), [](const assembly::Component& c) { return c.hidden; }),
+                     all.size(), a->undoLabel().toStdString());
     } else if (demo == QLatin1String("assembly-move")) {
         // The sliding jaw pulled open with the mouse, then clicked, with the command's panel showing.
         startMoveComponent(false);
