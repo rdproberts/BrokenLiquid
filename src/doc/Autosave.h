@@ -4,7 +4,7 @@
 //
 // Each running BrokenLiquid owns a session folder in the autosave directory:
 //   <root>/<session>.lock       held while the session runs (QLockFile: pid, app name, host)
-//   <root>/<session>/<doc>.blpart  last autosaved copy of a modified document (.blasm: an assembly)
+//   <root>/<session>/<doc>.blpart  last autosaved copy of a modified document (.blasm: an assembly, .bldraw: a drawing)
 //   <root>/<session>/<doc>.json    its title, original file and time (written after the copy)
 // A normal exit removes both. After a crash or power cut they stay behind; the next start finds
 // folders whose lock it can take (the owner is gone) and offers to recover their documents.
@@ -26,7 +26,7 @@ namespace bl::doc {
 
 struct RecoverableDocument {
     QString sessionDir;   // folder it was found in
-    QString file;         // the autosaved .blpart or .blasm (or its .bak)
+    QString file;         // the autosaved .blpart, .blasm or .bldraw (or its .bak)
     QString title;
     QString originalPath; // file it was opened from or saved to; empty if never saved
     QDateTime saved;      // when it was autosaved (UTC)
@@ -43,7 +43,7 @@ public:
     QString dir() const { return m_dir; }
 
     // Writes the document's file with `save`, unless revision `revision` of document `id` is already
-    // written. `extension`: "blpart" or "blasm".
+    // written. `extension`: "blpart", "blasm" or "bldraw".
     using Save = std::function<bool(const QString& path, QString* error)>;
     bool write(const QUuid& id, const QString& extension, const Save& save, const QString& title,
                const QString& originalPath, quint64 revision, QString* error = nullptr);

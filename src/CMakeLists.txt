@@ -114,6 +114,12 @@ target_link_libraries(bl_render
 add_library(bl_ui STATIC
     ui/AssemblyTreePanel.cpp      ui/AssemblyTreePanel.h
     ui/MainWindowAssembly.cpp
+    ui/SheetView.cpp         ui/SheetView.h
+    ui/DrawingTreePanel.cpp  ui/DrawingTreePanel.h
+    ui/DrawingDialogs.cpp    ui/DrawingDialogs.h
+    ui/DrawingCommands.cpp   ui/DrawingCommands.h
+    ui/AnnotationCommands.cpp ui/AnnotationCommands.h
+    ui/MainWindowDrawing.cpp
     ui/CommandRegistry.cpp   ui/CommandRegistry.h
     ui/Icons.cpp             ui/Icons.h
     ui/Theme.cpp             ui/Theme.h
@@ -154,7 +160,8 @@ add_library(bl_ui STATIC
     ui/MainWindow.cpp        ui/MainWindow.h
     ui/MainWindowBench.cpp)
 add_library(bl::ui ALIAS bl_ui)
-target_link_libraries(bl_ui PUBLIC bl::render bl::assembly Qt6::Widgets Qt6::Svg Qt6::Concurrent PRIVATE bl::bench_models)
+target_link_libraries(bl_ui PUBLIC bl::render bl::drawing Qt6::Widgets Qt6::Svg Qt6::Concurrent
+    PRIVATE Qt6::PrintSupport bl::bench_models)
 
 # --- app: executable --------------------------------------------------------------------------------
 file(GLOB BL_ICON_FILES CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/resources/icons/*.svg)
@@ -173,6 +180,7 @@ qt_add_resources(BrokenLiquid "bl_resources"
     FILES
         ${CMAKE_SOURCE_DIR}/resources/themes/light.qss
         ${CMAKE_SOURCE_DIR}/resources/themes/dark.qss
+        ${CMAKE_SOURCE_DIR}/resources/themes/check.svg
         ${BL_ICON_FILES})
 target_link_libraries(BrokenLiquid PRIVATE bl::ui Qt6::Network)
 set_target_properties(BrokenLiquid PROPERTIES OUTPUT_NAME "BrokenLiquid")

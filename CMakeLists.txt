@@ -19,7 +19,7 @@ option(BL_BUILD_BENCH  "Build the benchmark runner"    ON)
 option(BL_ASAN         "Build with AddressSanitizer (PLAN.md 11.4, preset asan)" OFF)
 
 # --- Dependencies (provided by vcpkg, see vcpkg.json) ------------------------------------------
-find_package(Qt6 REQUIRED COMPONENTS Core Gui Widgets OpenGL OpenGLWidgets Network Svg Concurrent)
+find_package(Qt6 REQUIRED COMPONENTS Core Gui Widgets OpenGL OpenGLWidgets Network Svg Concurrent PrintSupport)
 # QZipReader/QZipWriter (QtCore private API) for the .blpart container (ADR 0008).
 find_package(Qt6 REQUIRED COMPONENTS CorePrivate)
 find_package(OpenCASCADE CONFIG REQUIRED)

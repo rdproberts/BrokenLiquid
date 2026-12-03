@@ -2,8 +2,10 @@
 
 #include "assembly/AssemblyDocument.h"
 #include "doc/Document.h"
+#include "drawing/DrawingDocument.h"
 #include "ui/ComponentDragger.h"
 #include "ui/ConfirmCorner.h"
+#include "ui/SheetView.h"
 #include "ui/SketchEditor.h"
 #include "ui/Theme.h"
 #include "ui/ViewHud.h"
@@ -196,10 +198,22 @@ gp_Pln SectionSpec::plane() const {
 
 DocumentView::DocumentView(doc::DocumentBase* document, CommandRegistry& registry, QWidget* parent)
     : QWidget(parent), m_base(document), m_document(qobject_cast<doc::Document*>(document)),
-      m_assembly(qobject_cast<assembly::AssemblyDocument*>(document)), m_viewer(new render::OcctViewer(this)) {
+      m_assembly(qobject_cast<assembly::AssemblyDocument*>(document)),
+      m_drawing(qobject_cast<drawing::DrawingDocument*>(document)) {
     setObjectName(QStringLiteral("GraphicsArea"));
     auto* layout = new QVBoxLayout(this);
     layout->setContentsMargins(0, 0, 0, 0);
+    if (m_drawing) {
+        m_sheets = new SheetView(m_drawing, this);
+        layout->addWidget(m_sheets);
+        m_hud = new ViewHud(registry, this);
+        m_hud->addCommand(QStringLiteral("view.fit"));
+        m_hud->addCommand(QStringLiteral("view.zoomArea"));
+        m_hud->addCommand(QStringLiteral("view.previous"));
+        m_corner = new ConfirmCorner(this);
+        return;
+    }
+    m_viewer = new render::OcctViewer(this);
     layout->addWidget(m_viewer);
 
     m_hud = new ViewHud(registry, this);
@@ -232,7 +246,11 @@ DocumentView::DocumentView(doc::DocumentBase* document, CommandRegistry& registr
     sync();
 }
 
-DocumentView::~DocumentView() { m_viewer->setInput(nullptr); }
+DocumentView::~DocumentView() {
+    if (m_viewer) {
+        m_viewer->setInput(nullptr);
+    }
+}
 
 bool DocumentView::hasGeometry() const {
     if (m_assembly) {
@@ -502,6 +520,9 @@ bool DocumentView::bounds(Bnd_Box& box) const {
 
 QList<QUuid> DocumentView::selectedBodies() const {
     QList<QUuid> ids;
+    if (!m_viewer) {
+        return ids;
+    }
     for (const render::OcctViewer::Pick& pick : m_viewer->selection()) {
         const QUuid id = bodyOf(pick.object);
         if (!id.isNull() && !ids.contains(id)) {

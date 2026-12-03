@@ -451,8 +451,7 @@ P2 originOf(const Sheet& sheet, const Annotation& n) {
 void resolveAnnotations(const DrawingModel& model, Sheet& sheet) {
     for (Annotation& n : sheet.annotations) {
         n.state = AnnotationState::Ok;
-        n.message.clear();
-        n.value = 0.0;
+        n.message.clear(); // `value` stays as last measured when nothing can be measured any more
         const View* view = sheet.view(n.view);
         const bool anchored = n.anchors[0].kind != Anchor::Kind::None;
         if (n.type == AnnotationType::Note && n.text.contains(QLatin1Char('{'))) {
@@ -504,8 +503,10 @@ void resolveAnnotations(const DrawingModel& model, Sheet& sheet) {
         switch (n.dimension) {
         case DimensionType::Radius:
         case DimensionType::Diameter:
-            n.value = roundRadius(*f.a, f.b) * (n.dimension == DimensionType::Radius ? 1.0 : 2.0);
-            fits = n.value > 1e-9;
+            if (const double radius = roundRadius(*f.a, f.b); radius > 1e-9) {
+                n.value = radius * (n.dimension == DimensionType::Radius ? 1.0 : 2.0);
+                fits = true;
+            }
             break;
         case DimensionType::Chamfer:
             if (const auto chamfer = chamferOf(*f.a)) {
@@ -627,7 +628,7 @@ Words wordsOf(const DrawingModel& model, const Annotation& n) {
     if (n.count > 1) {
         symbol = QStringLiteral("%1× ").arg(n.count) + symbol;
     }
-    QString value = text(n.value);
+    QString value = n.state == AnnotationState::Dangling && n.value <= 0.0 ? QStringLiteral("?") : text(n.value);
     if (n.dimension == DimensionType::Chamfer && n.geometry[0]) {
         if (const auto chamfer = chamferOf(*n.geometry[0])) {
             value += QStringLiteral(" × ") + angleText(chamfer->second, model);
@@ -1282,7 +1283,19 @@ std::vector<Item> itemsOf(const DrawingModel& model, const Sheet& sheet, const A
     const double height = n.textHeight > 0.0 ? n.textHeight : style.text;
     const P2 text = originOf(sheet, n) + n.place;
     const bool mark = n.type == AnnotationType::CentreMark || n.type == AnnotationType::Centreline;
-    Pen pen(n, mark ? Layer::Centre : n.type == AnnotationType::Table ? Layer::Table : Layer::Dimension);
+    const auto sketchLayer = [&n] {
+        switch (n.style) {
+        case SketchStyle::Thick: return Layer::Visible;
+        case SketchStyle::Thin: return Layer::Dimension;
+        case SketchStyle::Dashed: return Layer::Hidden;
+        case SketchStyle::Centre: return Layer::Centre;
+        }
+        return Layer::Visible;
+    };
+    Pen pen(n, mark                                ? Layer::Centre
+               : n.type == AnnotationType::Table  ? Layer::Table
+               : n.type == AnnotationType::Sketch ? sketchLayer()
+                                                  : Layer::Dimension);
     switch (n.type) {
     case AnnotationType::Dimension:
         if (f.view && f.a && n.state != AnnotationState::Dangling && (f.b || n.anchors[1].kind == Anchor::Kind::None)) {
@@ -1305,6 +1318,11 @@ std::vector<Item> itemsOf(const DrawingModel& model, const Sheet& sheet, const A
     case AnnotationType::HoleCallout: drawNote(pen, style, f.view, f.a, text, textOf(model, sheet, n), height); break;
     case AnnotationType::Balloon: drawBalloon(pen, style, f.view, f.a, text, textOf(model, sheet, n), height); break;
     case AnnotationType::Table: drawTable(pen, model, sheet, n, n.textHeight > 0.0 ? n.textHeight : 2.5); break;
+    case AnnotationType::Sketch:
+        for (const Curve2& c : n.curves) {
+            pen.curve(f.view ? c.placed(f.view->drawnScale, f.view->toSheet({}) + n.place) : c.placed(1.0, n.place));
+        }
+        break;
     }
     return pen.take();
 }

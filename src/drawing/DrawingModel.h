@@ -140,7 +140,10 @@ enum class AnnotationType {
     HoleCallout, // a note that says what hole it points at
     Balloon,     // an assembly item's number
     Table,       // the bill of materials, or a table of texts
+    Sketch,      // lines and circles drawn by hand on the sheet or a view
 };
+
+enum class SketchStyle { Thick, Thin, Dashed, Centre };
 
 enum class DimensionType {
     Horizontal,
@@ -176,7 +179,7 @@ struct Annotation {
     std::array<Anchor, 2> anchors;
     // Where its text is: paper mm from what it holds on to (the middle of its anchors), or with
     // nothing to hold on to, from the view's `at`; on the sheet, sheet coordinates. Tables: the top
-    // left corner.
+    // left corner. Sketches: how far they were moved.
     P2 place;
 
     DimensionType dimension = DimensionType::Horizontal;
@@ -193,11 +196,13 @@ struct Annotation {
     assembly::BomKind bomKind = assembly::BomKind::TopLevel;
     std::vector<QStringList> cells;                   // Table: the rows of any other table
     std::vector<double> columns;                      // Table: widths in mm; empty: fitted
+    std::vector<Curve2> curves; // Sketch: in the view's coordinates (model mm), or the sheet's without a view
+    SketchStyle style = SketchStyle::Thick;
 
     // Filled by the rebuild.
     AnnotationState state = AnnotationState::Ok;
     QString message;
-    double value = 0.0; // Dimension: measured, mm or radians
+    double value = 0.0; // Dimension: measured, mm or radians (dangling: when it last was)
     // What the anchors were found to be, and where: looked up again only when that changed.
     std::array<std::shared_ptr<const AnchorGeometry>, 2> geometry;
     std::array<Anchor, 2> found;

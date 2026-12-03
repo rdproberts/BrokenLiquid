@@ -40,6 +40,12 @@ class PartCache;
 struct Component;
 struct Mate;
 }
+namespace bl::drawing {
+class DrawingDocument;
+enum class Orientation;
+struct DrawingModel;
+struct Sheet;
+}
 
 namespace bl::ui {
 
@@ -47,10 +53,13 @@ class AssemblyTreePanel;
 class CommandRegistry;
 class CommandBar;
 class DocumentView;
+class DrawingTreePanel;
 class FeatureTreePanel;
 class HomePage;
 class PropertyPanel;
 class ResourcePane;
+struct NewDrawingChoice;
+struct SheetHit;
 
 // Main application window with the familiar CAD layout (PLAN.md 7.1): one tab per open document,
 // the Home screen when none is open, Feature Tree / Property Panel on the left.
@@ -62,7 +71,7 @@ public:
 
     CommandRegistry& commands() { return *m_registry; }
 
-    // Opens a part, an assembly, or a STEP file as a new part document (imported on a worker thread).
+    // Opens a part, an assembly, a drawing, or a STEP file as a new part document (imported on a worker thread).
     void openFile(const QString& path);
     // Adds the bodies of a STEP file to the active part (undoable).
     void insertFile(const QString& path);
@@ -70,6 +79,8 @@ public:
     assembly::AssemblyDocument* newAssembly();
     // The active assembly; null when a part (or nothing) is active.
     assembly::AssemblyDocument* activeAssembly();
+    // The active drawing; null when something else is active.
+    drawing::DrawingDocument* activeDrawing();
     // Starts autosaving modified documents and, if an earlier session crashed, offers to recover
     // its documents (`ask` false: recovers them without asking, for the smoke test).
     void startAutosave(bool ask = true);
@@ -190,6 +201,36 @@ private:
     void reloadAssembliesUsing(const QString& partPath);
     void showAssemblyIssues();
     void connectAssemblyTree();
+    // Drawings (MainWindowDrawing.cpp)
+    void registerDrawingCommands();
+    void connectDrawingTree();
+    void placeModelView(drawing::Orientation orientation, bool dragged = false);
+    void connectSheets(DocumentView* view);
+    // Asks what the drawing is of and how it starts; `file`: the model to suggest.
+    void newDrawing(const QString& file = {});
+    drawing::DrawingDocument* createDrawing(const NewDrawingChoice& choice);
+    void makeDrawing(); // of the active part or assembly, which is saved first
+    void openDrawing(const QString& path);
+    bool saveDrawing(DocumentView* view, bool saveAs);
+    void saveDrawingTemplate();
+    void exportDrawing(const QString& format = {}); // "pdf", "svg", "dxf", "png"; empty: as chosen last
+    void printDrawing();
+    // Runs `change` on the sheet shown as one undoable step.
+    bool editSheet(const QString& label, const std::function<bool(drawing::DrawingModel&, drawing::Sheet&)>& change);
+    void editSheetItem(const QUuid& id); // a view or annotation
+    void deleteSheetItems(const QList<QUuid>& ids);
+    void showSheetMenu(const QPoint& global, const SheetHit& hit);
+    void showSheetTabMenu(const QPoint& global, int sheet);
+    void editSheetProperties(int sheet = -1); // -1: the one shown
+    void addSheet();
+    void deleteSheet(int sheet);
+    void editTitleBlock();
+    void updateViews();
+    void showDrawingIssues();
+    void openViewModel(const QUuid& view);
+    void runDrawingDemo(const QString& demo);
+    void runSheetDemo(const QString& demo, drawing::DrawingDocument& document);
+    void runDrawingIssuesDemo(drawing::DrawingDocument& document);
     // Export (File > Export): visible bodies to STEP, STL, OBJ or glTF, on a worker thread.
     void exportDocument();
     std::vector<kernel::ExportBody> exportBodiesOf(const doc::Document& document, bool mesh) const;
@@ -234,7 +275,7 @@ private:
     void updateSelectionStatus();
     void updateUnitsStatus();
     void showOptions(bool documentPage = false);
-    void applyViewerSettings(render::OcctViewer* viewer);
+    void applyViewerSettings(DocumentView* view);
     void checkGeometry();
     static QString checkGeometryHtml(const doc::Document& d, int* bodies);
     void showMassProperties();
@@ -255,7 +296,8 @@ private:
     CommandBar* m_commandBar = nullptr;
     FeatureTreePanel* m_tree = nullptr;
     AssemblyTreePanel* m_assemblyTree = nullptr;
-    QStackedWidget* m_treeStack = nullptr; // the Feature Tree or the assembly's tree
+    DrawingTreePanel* m_drawingTree = nullptr;
+    QStackedWidget* m_treeStack = nullptr; // the tree for the active document
     PropertyPanel* m_panel = nullptr;
     ResourcePane* m_resources = nullptr;
     HomePage* m_home = nullptr;
@@ -278,9 +320,12 @@ private:
     int m_featuresTab = -1;
     int m_sketchTab = -1;
     int m_assemblyTab = -1;
+    int m_evaluateTab = -1;
+    std::vector<int> m_drawingTabs;
     int m_partCounter = 0;
     int m_assemblyCounter = 0;
-    std::unique_ptr<assembly::PartCache> m_partCache; // built parts for all open assemblies
+    int m_drawingCounter = 0;
+    std::unique_ptr<assembly::PartCache> m_partCache; // built parts for all open assemblies and drawings
     int m_importsBusy = 0;
     int m_exportsBusy = 0;
     std::unique_ptr<doc::AutosaveSession> m_autosave;

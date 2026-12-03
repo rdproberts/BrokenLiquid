@@ -24,7 +24,7 @@ std::unique_ptr<QLockFile> makeLock(const QString& path) {
 }
 
 // The documents' file types.
-constexpr const char* kTypes[] = {".blpart", ".blasm"};
+constexpr const char* kTypes[] = {".blpart", ".blasm", ".bldraw"};
 
 // Everything that belongs to one autosaved document, given the path without the extension.
 void removeEntry(const QString& base) {

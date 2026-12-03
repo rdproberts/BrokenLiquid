@@ -8,7 +8,9 @@
 #include <QByteArray>
 #include <QColor>
 #include <QImage>
+#include <QSizeF>
 #include <QString>
+#include <QStringList>
 
 #include <functional>
 
@@ -36,6 +38,15 @@ bool writePdf(const std::vector<Display>& sheets, const QString& path, const QSt
 QImage imageOf(const Display& sheet, double dotsPerInch);
 
 QByteArray svgOf(const Display& sheet, const QString& title = {});
+
+// Writes every sheet to `path` in the format its extension says: one PDF, or a picture ("dxf", "svg",
+// "png") for each sheet, named after the sheets when there are several. Returns the files written;
+// `error` says why not all of them were.
+QStringList exportSheets(const DrawingModel& model, const QString& title, const QString& path, QString* error);
+
+// Paints a sheet in the middle of a printer's page, at its true size whatever the paper (`shrink`:
+// smaller if it is larger than that). The painter's origin is the paper's corner, its unit a dot.
+void paintPage(QPainter& painter, const Display& sheet, double dotsPerInch, QSizeF paper, bool shrink);
 
 // ASCII DXF (R2000), millimetres, one layer per line type with its line width.
 QByteArray dxfOf(const Display& sheet);

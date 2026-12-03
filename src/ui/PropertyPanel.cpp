@@ -300,8 +300,7 @@ PropertyPanel::PropertyPanel(QWidget* parent)
     m_idle->setObjectName(QStringLiteral("PaneHint"));
     m_idle->setWordWrap(true);
     m_idle->setAlignment(Qt::AlignTop | Qt::AlignLeft);
-    m_idle->setText(tr("Commands that need input (Measure, Section View, and later every feature) "
-                       "show their options here."));
+    m_idle->setText(tr("Commands that need input show their options here."));
     layout->addWidget(m_idle);
 
     connect(m_ok, &QToolButton::clicked, this, &PropertyPanel::okClicked);

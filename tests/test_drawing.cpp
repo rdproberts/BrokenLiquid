@@ -4,6 +4,7 @@
 #include "assembly/AssemblyFile.h"
 #include "assembly/AssemblyRebuild.h"
 #include "bench/BenchAssemblies.h"
+#include "doc/Autosave.h"
 #include "doc/PartFile.h"
 #include "doc/Rebuild.h"
 #include "drawing/Annotations.h"
@@ -21,6 +22,7 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QGuiApplication>
+#include <QPainter>
 #include <QRegularExpression>
 #include <QTemporaryDir>
 
@@ -253,6 +255,11 @@ TEST(Drawing, FileKeepsEverything) {
     table.cells = {{QStringLiteral("Rev"), QStringLiteral("Date")}, {QStringLiteral("A"), QStringLiteral("2026-01-01")}};
     table.place = {20, 200};
     second.annotations.push_back(table);
+    Annotation frame;
+    frame.type = AnnotationType::Sketch;
+    frame.curves = {Curve2::line({10, 10}, {40, 10}), Curve2::circle({25, 25}, 5), Curve2::polyline({{0, 0}, {5, 5}, {9, 2}})};
+    frame.style = SketchStyle::Dashed;
+    second.annotations.push_back(frame);
     m.sheets.push_back(second);
     m.sheetCount = 2;
     QString error;
@@ -268,6 +275,36 @@ TEST(Drawing, FileKeepsEverything) {
     for (const Annotation& n : loaded.model.sheets[0].annotations) {
         EXPECT_EQ(n.state, AnnotationState::Ok) << n.message.toStdString();
     }
+}
+
+TEST(Drawing, SketchesOnAViewMoveAndScaleWithIt) {
+    QTemporaryDir dir;
+    const QString part = dir.filePath(QStringLiteral("plate.blpart"));
+    save(plate(), part);
+    assembly::PartCache cache;
+    DrawingModel m = newDrawing();
+    Sheet& s = m.sheets.front();
+    View v;
+    v.file = part;
+    v.at = {100, 100};
+    v.scale = 2.0;
+    const QUuid view = addView(m, s, v);
+    Annotation n;
+    n.type = AnnotationType::Sketch;
+    n.view = view;
+    n.curves = {Curve2::line({0, 0}, {10, 0})};
+    n.place = {0, 5}; // moved by hand
+    s.annotations.push_back(n);
+    rebuild(m, cache);
+    const std::vector<Item> items = itemsOf(m, s, s.annotations.front());
+    ASSERT_EQ(items.size(), 1u);
+    EXPECT_EQ(items[0].layer, Layer::Visible);
+    const Curve2& line = std::get<Curve2>(items[0].shape);
+    EXPECT_NEAR(line.a.x, 100.0, 1e-9);
+    EXPECT_NEAR(line.a.y, 105.0, 1e-9);
+    EXPECT_NEAR(line.b.x, 120.0, 1e-9);
+    removeItems(m, {view});
+    EXPECT_TRUE(s.annotations.empty());
 }
 
 TEST(Drawing, ShowsTheLastLinesWhenTheModelIsGoneAndFindsMovedOnes) {
@@ -853,6 +890,94 @@ TEST(Drawing, PicturesAreAtScale) {
     EXPECT_NEAR(dark.x0, 20.0, 0.4);
     EXPECT_NEAR(dark.x1, 80.0, 0.4);
     EXPECT_NEAR(dark.middle().y, 10.0, 0.2);
+}
+
+TEST(Drawing, PrintsAtTrueSizeOnAnyPaper) {
+    needFonts();
+    Display d;
+    d.width = 100.0;
+    d.height = 50.0;
+    Item line;
+    line.layer = Layer::Visible;
+    line.shape = Curve2::line({10, 25}, {90, 25}); // 80 mm, half way up
+    d.items.push_back(line);
+    const auto printed = [&d](QSizeF paper, bool shrink) {
+        QImage page((paper * 10.0).toSize(), QImage::Format_RGB32); // ten dots to the millimetre
+        page.fill(Qt::white);
+        QPainter painter(&page);
+        paintPage(painter, d, 254.0, paper, shrink);
+        painter.end();
+        Box2 dark;
+        for (int y = 0; y < page.height(); ++y) {
+            for (int x = 0; x < page.width(); ++x) {
+                if (qGray(page.pixel(x, y)) < 128) {
+                    dark.add(P2{x / 10.0, y / 10.0});
+                }
+            }
+        }
+        return dark;
+    };
+    const Box2 larger = printed({210, 148}, true); // in the middle of larger paper, not blown up
+    EXPECT_NEAR(larger.width(), 80.0, 0.4);
+    EXPECT_NEAR(larger.middle().x, 105.0, 0.2);
+    EXPECT_NEAR(larger.middle().y, 74.0, 0.2);
+    EXPECT_NEAR(printed({95, 50}, false).width(), 80.0, 0.4);
+    EXPECT_NEAR(printed({50, 50}, true).width(), 40.0, 0.4);
+}
+
+TEST(Drawing, ExportsEverySheet) {
+    needFonts();
+    QTemporaryDir dir;
+    DrawingModel m = newDrawing();
+    Sheet second;
+    second.name = QStringLiteral("Parts/Detail");
+    m.sheets.push_back(second);
+    second.name = QStringLiteral("Parts:Detail"); // the same once it is a file name
+    m.sheets.push_back(second);
+    QString error;
+    const auto names = [&](const char* file) {
+        QStringList out;
+        for (const QString& f : exportSheets(m, QStringLiteral("Vice"), dir.filePath(QLatin1String(file)), &error)) {
+            EXPECT_GT(QFileInfo(f).size(), 500) << f.toStdString();
+            out << QFileInfo(f).fileName();
+        }
+        return out.join(QLatin1Char('|')).toStdString();
+    };
+    EXPECT_EQ(names("vice.pdf"), "vice.pdf");
+    EXPECT_EQ(names("vice.dxf"), "vice-Sheet1.dxf|vice-Parts_Detail.dxf|vice-Parts_Detail (2).dxf");
+    EXPECT_EQ(names("vice.SVG"), "vice-Sheet1.svg|vice-Parts_Detail.svg|vice-Parts_Detail (2).svg");
+    m.sheets.resize(1);
+    EXPECT_EQ(names("one.dxf"), "one.dxf");
+    EXPECT_TRUE(error.isEmpty()) << error.toStdString();
+    EXPECT_EQ(names("vice.doc"), "");
+    EXPECT_FALSE(error.isEmpty());
+    error.clear();
+    EXPECT_EQ(names("no/such/folder/vice.svg"), "");
+    EXPECT_FALSE(error.isEmpty());
+}
+
+TEST(Drawing, CrashedSessionsGiveDrawingsBack) {
+    assembly::PartCache cache;
+    DrawingModel m = newDrawing();
+    ASSERT_TRUE(autoDrawing(m, m.sheets.front(), benchPart("l-bracket-with-holes-and-fillets"), cache));
+    QTemporaryDir root;
+    doc::AutosaveSession crashed(root.path());
+    const auto save = [&m](const QString& path, QString* error) { return saveDrawing(m, path, error); };
+    ASSERT_TRUE(crashed.write(QUuid::createUuid(), QLatin1String(kDrawingExtension), save, QStringLiteral("Drawing1"), {}, 1));
+    crashed.simulateCrash();
+
+    doc::AutosaveSession next(root.path());
+    const std::vector<doc::RecoverableDocument> found = next.findRecoverable();
+    ASSERT_EQ(found.size(), 1u);
+    EXPECT_TRUE(found[0].file.endsWith(QStringLiteral(".bldraw")));
+    LoadedDrawing loaded = loadDrawing(found[0].file);
+    ASSERT_TRUE(loaded.ok);
+    rebuild(loaded.model, cache, QFileInfo(found[0].file).absolutePath()); // the part is found from the autosave folder too
+    EXPECT_TRUE(sameInput(loaded.model, m));
+    for (const View& v : loaded.model.sheets.front().views) {
+        EXPECT_EQ(v.state, ViewState::Ok) << v.message.toStdString();
+    }
+    next.discard(found[0]);
 }
 
 TEST(Drawing, DxfHasEveryLineOnItsLayer) {

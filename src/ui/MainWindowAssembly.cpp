@@ -14,6 +14,7 @@
 #include "core/Settings.h"
 #include "doc/Document.h"
 #include "doc/PartFile.h"
+#include "drawing/DrawingDocument.h"
 #include "kernel/StepAssembly.h"
 #include "kernel/StepIO.h"
 #include "ui/AssemblyTreePanel.h"
@@ -454,6 +455,9 @@ void MainWindow::reloadAssembliesUsing(const QString& partPath) {
     for (DocumentView* view : views()) {
         if (assembly::AssemblyDocument* a = view->assembly(); a && a->usesFile(partPath)) {
             a->reloadParts();
+        }
+        if (drawing::DrawingDocument* s = view->drawing(); s && s->usesFile(partPath)) {
+            s->reloadModels();
         }
     }
 }

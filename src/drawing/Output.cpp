@@ -1,11 +1,15 @@
 #include "drawing/Output.h"
 
+#include <QBuffer>
+#include <QDir>
+#include <QFileInfo>
 #include <QFontMetricsF>
 #include <QObject>
 #include <QPageSize>
 #include <QPainter>
 #include <QPainterPath>
 #include <QPdfWriter>
+#include <QRegularExpression>
 #include <QSaveFile>
 
 #include <algorithm>
@@ -207,6 +211,18 @@ QImage imageOf(const Display& sheet, double dotsPerInch) {
     options.minWidth = 1.0 / k;
     paint(painter, sheet, options);
     return image;
+}
+
+void paintPage(QPainter& painter, const Display& sheet, double dotsPerInch, QSizeF paper, bool shrink) {
+    const double fit = std::min(paper.width() / sheet.width, paper.height() / sheet.height);
+    const double size = shrink ? std::min(1.0, fit) : 1.0;
+    const double k = dotsPerInch / 25.4;
+    painter.save();
+    painter.scale(k, k);
+    painter.translate(0.5 * (paper.width() - size * sheet.width), 0.5 * (paper.height() + size * sheet.height));
+    painter.scale(size, -size);
+    paint(painter, sheet);
+    painter.restore();
 }
 
 // --- SVG ---------------------------------------------------------------------------------------------------
@@ -739,6 +755,66 @@ QByteArray dxfOf(const Display& sheet) {
     head.group(5, QByteArray::number(body.handles() + 1, 16).toUpper());
     head.end();
     return head.take() + body.take();
+}
+
+// --- Files -------------------------------------------------------------------------------------------------
+
+QStringList exportSheets(const DrawingModel& model, const QString& title, const QString& path, QString* error) {
+    const QFileInfo info(path);
+    const QString format = info.suffix().toLower();
+    QStringList written;
+    const auto fail = [error](const QString& why) {
+        if (error) {
+            *error = why;
+        }
+    };
+    if (format == QLatin1String("pdf")) {
+        std::vector<Display> sheets;
+        for (const Sheet& s : model.sheets) {
+            sheets.push_back(displayOf(model, s, title));
+        }
+        if (writePdf(sheets, path, title, error)) {
+            written << path;
+        }
+        return written;
+    }
+    if (format != QLatin1String("dxf") && format != QLatin1String("svg") && format != QLatin1String("png")) {
+        fail(QObject::tr("Drawings are exported as PDF, DXF, SVG or PNG."));
+        return written;
+    }
+    for (const Sheet& s : model.sheets) {
+        QString to = path;
+        if (model.sheets.size() > 1) {
+            QString name = s.name;
+            static const QRegularExpression notInNames(QStringLiteral(R"([<>:"/\\|?*\x00-\x1f])"));
+            name.replace(notInNames, QStringLiteral("_"));
+            to = info.absoluteDir().filePath(info.completeBaseName() + QLatin1Char('-') + name);
+            for (int i = 2; written.contains(to + QLatin1Char('.') + format, Qt::CaseInsensitive); ++i) { // two of one name
+                to = info.absoluteDir().filePath(QStringLiteral("%1-%2 (%3)").arg(info.completeBaseName(), name).arg(i));
+            }
+            to += QLatin1Char('.') + format;
+        }
+        const Display sheet = displayOf(model, s, title);
+        QByteArray data;
+        if (format == QLatin1String("dxf")) {
+            data = dxfOf(sheet);
+        } else if (format == QLatin1String("svg")) {
+            data = svgOf(sheet, title);
+        } else {
+            // 300 dpi; large sheets a little less, to stay below 80 million pixels.
+            const double dpi = std::min(300.0, 25.4 * std::sqrt(8e7 / (sheet.width * sheet.height)));
+            QBuffer buffer(&data);
+            buffer.open(QIODevice::WriteOnly);
+            imageOf(sheet, dpi).save(&buffer, "PNG");
+        }
+        QSaveFile file(to);
+        if (data.isEmpty() || !file.open(QIODevice::WriteOnly) || file.write(data) != data.size() || !file.commit()) {
+            fail(QObject::tr("Cannot write %1: %2").arg(to, file.errorString()));
+            return written;
+        }
+        written << to;
+    }
+    return written;
 }
 
 } // namespace bl::drawing

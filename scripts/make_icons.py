@@ -172,6 +172,42 @@ ICONS = {
     '<rect x="3" y="13" width="8" height="8"/><rect x="13" y="13" width="8" height="8"/>',
     "pane-appearance": f'<circle cx="12" cy="12" r="8.5" fill="{A}" fill-opacity=".2"/><circle cx="9" cy="9" r="1.6" fill="#FF7A3D" stroke="none"/>'
     f'<circle cx="15" cy="9" r="1.6" fill="{A}" stroke="none"/><circle cx="8.5" cy="14.5" r="1.6" fill="{S}" stroke="none"/><circle cx="15" cy="15" r="2"/>',
+    # --- Drawings ----------------------------------------------------------------------------
+    "make-drawing": f'<path d="M3 3h9l3 3v10H3z"/><path d="M6 8h6M6 11h4" stroke="{A}"/>'
+    + '<g transform="translate(9.5 9.5) scale(.6)">' + cube(fills=TOPTINT) + "</g>",
+    "auto-drawing": f'<rect x="2.5" y="4" width="19" height="16" rx="1"/><rect x="5" y="12" width="6" height="5"/>'
+    f'<path d="M14 17h5M5 9h6" stroke="{A}"/><path d="m16 5.5 1 2.5 2.5 1-2.5 1-1 2.5-1-2.5L12.500 9l2.500-1z" fill="{A}" stroke="{A}" stroke-width=".8"/>',
+    "three-views": f'<rect x="4" y="12" width="8" height="8"/><rect x="4" y="4" width="8" height="5" fill="{A}" fill-opacity=".35"/>'
+    f'<rect x="15" y="12" width="5" height="8" fill="{A}" fill-opacity=".35"/>',
+    "model-view": '<rect x="2.5" y="4" width="19" height="16" rx="1"/><g transform="translate(5.400 5.400) scale(.55)">' + cube(fills=TOPTINT) + "</g>",
+    "projected-view": f'<rect x="3" y="8" width="8" height="8"/><path d="M11.500 8h3M11.500 16h3" stroke-dasharray="1.500 2"/>'
+    f'<rect x="16" y="8" width="5" height="8" fill="{A}" fill-opacity=".45"/>',
+    "drawing-section": f'<rect x="3" y="6" width="18" height="12"/><path d="M3 12l6-6M3 18 15 6M9 18 21 6M15 18l6-6" stroke="{A}"/>',
+    "detail-view": f'<circle cx="8" cy="15" r="4"/><circle cx="16" cy="8" r="6" fill="{A}" fill-opacity=".25"/><path d="M13.500 10.500 19 5.500M8 13v4" />',
+    "model-dimensions": '<g transform="translate(6.500 6.500) scale(.7)">' + cube() + f'</g><path d="M3 9v12M3 21h14" stroke="{A}"/><path d="m1.500 11 1.500-2 1.500 2M15 19.500l2 1.500-2 1.500" stroke="{A}"/>',
+    "auto-dimension": f'<path d="M4 8v11M20 8v11"/><path d="M4 14h16" stroke="{A}"/><path d="m7 12-3 2 3 2M17 12l3 2-3 2" stroke="{A}"/>'
+    f'<path d="m12 2 .9 2.600L15.500 5.500l-2.600.9L12 9l-.9-2.600L8.500 5.500l2.600-.9z" fill="{A}" stroke="{A}" stroke-width=".8"/>',
+    "note": f'<path d="M6 6h12M12 6v12M9.500 18h5"/><path d="M6 6v2M18 6v2"/><path d="M3 21h18" stroke="{A}"/>',
+    "hole-callout": f'<circle cx="7" cy="16" r="4" fill="{A}" fill-opacity=".35"/><path d="M10 13l5-6h6"/><path d="M15.500 4h5" stroke="{A}"/>',
+    "balloon": f'<circle cx="15.500" cy="8" r="5.500" fill="{A}" fill-opacity=".3"/><path d="M11.500 12 4 20"/><path d="M15 6l1-.7V11"/>',
+    "auto-balloon": f'<circle cx="17" cy="6" r="3.500" fill="{A}" fill-opacity=".3"/><circle cx="17" cy="17" r="3.500" fill="{A}" fill-opacity=".3"/>'
+    '<path d="M14 7.500 4 11M14 15.500 4 12.500"/>',
+    "arrange": f'<rect x="7" y="4" width="14" height="10"/><path d="M7 18h14M7 16.500v3M21 16.500v3" stroke="{A}"/>'
+    f'<path d="M3 4v10M1.500 4h3M1.500 14h3" stroke="{A}"/>',
+    "centre-mark": f'<circle cx="12" cy="12" r="6.500"/><path d="M12 2.500v5M12 10.500v3M12 16.500v5M2.500 12h5M10.500 12h3M16.500 12h5" stroke="{A}"/>',
+    "centre-line": f'<path d="M4 6h16M4 18h16"/><path d="M2 12h7M11 12h2M15 12h7" stroke="{A}"/>',
+    "table": f'<rect x="3" y="5" width="18" height="14"/><path d="M3 9.500h18M3 14.300h18M9 5v14"/><path d="M3 5h18v4.500H3z" fill="{A}" fill-opacity=".35"/>',
+    "update-views": f'<rect x="2.500" y="4" width="19" height="16" rx="1"/><path d="M16 11a4.300 4.300 0 0 0-8-1.200M8 13a4.300 4.300 0 0 0 8 1.200" stroke="{A}"/><path d="M8 7.500v2.500h2.500M16 16.500V14h-2.500" stroke="{A}"/>',
+    "sheet-properties": f'<rect x="3" y="3.500" width="18" height="13" rx="1"/><path d="M6 20.500h12" /><path d="M6 7h6M6 10h4" stroke="{A}"/><path d="M14 12.500h7v4h-7z" fill="{A}" fill-opacity=".4"/>',
+    "title-block": f'<rect x="2.500" y="4" width="19" height="16" rx="1"/><path d="M10 14h11.500M15 14v6M10 14v6" /><path d="M10 14h11.500v6H10z" fill="{A}" fill-opacity=".35"/>',
+    "add-sheet": f'<path d="M4 3h9l4 4v6M4 3v18h9"/><path d="M13 3v4h4"/><path d="M7 11h6M7 14h4" stroke="{A}"/>' + PLUS,
+    "save-template": f'<path d="M5 3h10l4 4v14H5z" stroke-dasharray="3 2"/><path d="M9 14l3 3 3-3M12 17V9" stroke="{A}"/>',
+    "export-pdf": f'<path d="M5 3h10l4 4v14H5z"/><path d="M15 3v4h4"/><path d="M8 17c3-2 4-6 4-8 0 3 2 6 4.500 6.500-3 0-6 .5-8.500 1.500z" stroke="{A}"/>',
+    "export-dxf": f'<path d="M5 3h10l4 4v14H5z"/><path d="M15 3v4h4"/><path d="M8 17V11l7 6z" stroke="{A}" fill="{A}" fill-opacity=".25"/>',
+    "export-svg": f'<path d="M5 3h10l4 4v14H5z"/><path d="M15 3v4h4"/><path d="M8 16c1-6 6 2 8-5" stroke="{A}"/><circle cx="8" cy="16" r="1" stroke="{A}"/><circle cx="16" cy="11" r="1" stroke="{A}"/>',
+    "tree-drawing": f'<rect x="2.500" y="4.500" width="19" height="15" rx="1" fill="{A}" fill-opacity=".15"/><path d="M6 8h6v5H6zM13 16h8.500" />',
+    "tree-sheet": f'<path d="M5 3h10l4 4v14H5z" fill="{A}" fill-opacity=".15"/><path d="M15 3v4h4"/>',
+    "tree-view": f'<rect x="4" y="6" width="16" height="12" stroke-dasharray="3 2"/><path d="M8 15v-5h5l3 3v2z" fill="{A}" fill-opacity=".4"/>',
     "pane-properties": f'<rect x="4" y="3" width="16" height="18" rx="1.5"/><path d="M8 8h3M13 8h3M8 12h3M13 12h3M8 16h3M13 16h3" stroke="{A}"/>',
     "about": f'<circle cx="12" cy="12" r="9" fill="{A}" fill-opacity=".2"/><path d="M12 11v6M12 7.5v.5"/>',
     "graphics": f'<rect x="3" y="4" width="18" height="12" rx="1.5" fill="{A}" fill-opacity=".2"/><path d="M8 20h8M12 16v4"/>',

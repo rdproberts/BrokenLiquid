@@ -138,7 +138,7 @@ QWidget* HomePage::makeFirstRun() {
     }
     auto* standard = new QComboBox(frame);
     standard->addItems({QStringLiteral("ISO"), QStringLiteral("ANSI")});
-    standard->setToolTip(tr("Drafting standard for drawings (used from Phase 5)"));
+    standard->setToolTip(tr("How new drawings are laid out: A sizes and first angle, or letter sizes and third angle"));
     auto* theme = new QComboBox(frame);
     theme->addItem(tr("Light"), QStringLiteral("light"));
     theme->addItem(tr("Dark"), QStringLiteral("dark"));

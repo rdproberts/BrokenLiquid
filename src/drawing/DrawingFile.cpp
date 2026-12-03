@@ -54,7 +54,11 @@ constexpr Names<AnnotationType> kAnnotationTypes[] = {
     {AnnotationType::Dimension, "dimension"},     {AnnotationType::CentreMark, "centreMark"},
     {AnnotationType::Centreline, "centreline"},   {AnnotationType::Note, "note"},
     {AnnotationType::HoleCallout, "holeCallout"}, {AnnotationType::Balloon, "balloon"},
-    {AnnotationType::Table, "table"}};
+    {AnnotationType::Table, "table"},             {AnnotationType::Sketch, "sketch"}};
+constexpr Names<SketchStyle> kSketchStyles[] = {{SketchStyle::Thick, "thick"},
+                                                                 {SketchStyle::Thin, "thin"},
+                                                                 {SketchStyle::Dashed, "dashed"},
+                                                                 {SketchStyle::Centre, "centre"}};
 constexpr Names<DimensionType> kDimensionTypes[] = {
     {DimensionType::Horizontal, "horizontal"}, {DimensionType::Vertical, "vertical"}, {DimensionType::Aligned, "aligned"},
     {DimensionType::Angle, "angle"},           {DimensionType::Radius, "radius"},     {DimensionType::Diameter, "diameter"},
@@ -298,6 +302,9 @@ json annotationJson(const Annotation& a) {
     if (a.decimals >= 0) {
         j["decimals"] = a.decimals;
     }
+    if (a.type == AnnotationType::Dimension && a.value > 0.0) { // shown when there is nothing to measure any more
+        j["lastValue"] = a.value;
+    }
     const auto text = [&j](const char* key, const QString& value) {
         if (!value.isEmpty()) {
             j[key] = str(value);
@@ -329,6 +336,14 @@ json annotationJson(const Annotation& a) {
         j["cells"] = std::move(rows);
         j["columns"] = a.columns;
     }
+    if (a.type == AnnotationType::Sketch) {
+        json curves = json::array();
+        for (const Curve2& c : a.curves) {
+            curves.push_back(curveJson(c));
+        }
+        j["curves"] = std::move(curves);
+        j["style"] = nameIn(kSketchStyles, a.style);
+    }
     return j;
 }
 
@@ -350,6 +365,7 @@ Annotation annotationFrom(const json& j) {
         a.tolerance = {valueOf(t, "kind", kTolerances, Tolerance::Kind::None), t.value("upper", 0.0), t.value("lower", 0.0)};
     }
     a.decimals = std::clamp(j.value("decimals", -1), -1, 8);
+    a.value = std::max(0.0, j.value("lastValue", 0.0));
     a.prefix = qstr(j, "prefix");
     a.suffix = qstr(j, "suffix");
     a.text = qstr(j, "text");
@@ -368,6 +384,12 @@ Annotation annotationFrom(const json& j) {
         }
     }
     a.columns = j.value("columns", std::vector<double>{});
+    if (j.contains("curves")) {
+        for (const json& c : j.at("curves")) {
+            a.curves.push_back(curveFrom(c));
+        }
+    }
+    a.style = valueOf(j, "style", kSketchStyles, SketchStyle::Thick);
     return a;
 }
 

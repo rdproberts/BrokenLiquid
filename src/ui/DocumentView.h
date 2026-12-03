@@ -30,12 +30,16 @@ struct PartModel;
 namespace bl::assembly {
 class AssemblyDocument;
 }
+namespace bl::drawing {
+class DrawingDocument;
+}
 
 namespace bl::ui {
 
 class CommandRegistry;
 class ComponentDragger;
 class ConfirmCorner;
+class SheetView;
 class ViewHud;
 
 // A section view as the user set it up (PLAN.md 6.10). The cut plane is a reference plane or a
@@ -65,9 +69,9 @@ Handle(AIS_Shape) pointMarker(const gp_Pnt& point, const Quantity_Color& color);
 Handle(AIS_InteractiveObject) csysMarker(const gp_Ax3& axes, const Bnd_Box& around,
                                          const std::optional<Quantity_Color>& color = std::nullopt);
 
-// One document's graphics area: the 3D viewer, its View HUD and the Confirm Corner.
-// Keeps the displayed objects in step with the document model: one object per body of a part, one
-// per component of an assembly (the "bodies" of an assembly view are its components).
+// One document's graphics area: the 3D viewer (of a drawing, its sheets), its View HUD and the
+// Confirm Corner. Keeps the displayed objects in step with the document model: one object per body of
+// a part, one per component of an assembly (the "bodies" of an assembly view are its components).
 class DocumentView : public QWidget {
     Q_OBJECT
 public:
@@ -75,12 +79,14 @@ public:
     ~DocumentView() override;
 
     doc::DocumentBase* base() const { return m_base; }
-    doc::Document* document() const { return m_document; }             // null for assemblies
-    assembly::AssemblyDocument* assembly() const { return m_assembly; } // null for parts
-    render::OcctViewer* viewer() const { return m_viewer; }
+    doc::Document* document() const { return m_document; }              // null unless it is a part
+    assembly::AssemblyDocument* assembly() const { return m_assembly; } // null unless it is an assembly
+    drawing::DrawingDocument* drawing() const { return m_drawing; }     // null unless it is a drawing
+    render::OcctViewer* viewer() const { return m_viewer; }             // null for drawings
+    SheetView* sheets() const { return m_sheets; }                      // null unless it is a drawing
     ConfirmCorner* corner() const { return m_corner; }
     ViewHud* hud() const { return m_hud; }
-    ComponentDragger* dragger() const { return m_dragger.get(); } // null for parts
+    ComponentDragger* dragger() const { return m_dragger.get(); } // null unless it is an assembly
 
     // Body (assemblies: component) that owns a displayed object (null if it is not one, e.g. a
     // measure line).
@@ -128,8 +134,10 @@ private:
     doc::DocumentBase* m_base;
     doc::Document* m_document = nullptr;
     assembly::AssemblyDocument* m_assembly = nullptr;
+    drawing::DrawingDocument* m_drawing = nullptr;
     std::unique_ptr<ComponentDragger> m_dragger;
-    render::OcctViewer* m_viewer;
+    render::OcctViewer* m_viewer = nullptr;
+    SheetView* m_sheets = nullptr;
     ViewHud* m_hud;
     ConfirmCorner* m_corner;
     std::map<QUuid, Entry> m_objects;

@@ -18,20 +18,30 @@ namespace {
 bool same(P2 a, P2 b) { return a.x == b.x && a.y == b.y; }
 bool same(const Box2& a, const Box2& b) { return a.x0 == b.x0 && a.y0 == b.y0 && a.x1 == b.x1 && a.y1 == b.y1; }
 
+bool same(const Curve2& a, const Curve2& b) {
+    return a.type == b.type && same(a.a, b.a) && same(a.b, b.b) && same(a.center, b.center) && a.radius == b.radius &&
+           a.start == b.start && a.sweep == b.sweep &&
+           std::equal(a.points.begin(), a.points.end(), b.points.begin(), b.points.end(), [](P2 x, P2 y) { return same(x, y); });
+}
+
 bool same(const View& a, const View& b) {
     const bool file = a.kind != ViewKind::Model || (a.file == b.file && a.fileId == b.fileId); // others have their parent's
-    return a.id == b.id && a.name == b.name && a.kind == b.kind && a.parent == b.parent && file && a.orientation == b.orientation && a.turns == b.turns && a.side == b.side && same(a.at, b.at) &&
+    return a.id == b.id && a.name == b.name && a.kind == b.kind && a.parent == b.parent && file &&
+           a.orientation == b.orientation && a.turns == b.turns && a.side == b.side && same(a.at, b.at) &&
            a.scale == b.scale && a.aligned == b.aligned && a.hiddenLines == b.hiddenLines &&
            a.tangentLines == b.tangentLines && same(a.from, b.from) && same(a.to, b.to) && same(a.center, b.center) &&
            a.radius == b.radius && a.label == b.label;
 }
 
 bool same(const Annotation& a, const Annotation& b) {
+    const bool measures = a.type != AnnotationType::Dimension || a.dimension == b.dimension;
     return a.id == b.id && a.type == b.type && a.view == b.view && a.anchors == b.anchors && same(a.place, b.place) &&
-           a.dimension == b.dimension && a.tolerance == b.tolerance && a.decimals == b.decimals && a.prefix == b.prefix &&
+           measures && a.tolerance == b.tolerance && a.decimals == b.decimals && a.prefix == b.prefix &&
            a.suffix == b.suffix && a.text == b.text && a.textHeight == b.textHeight && a.count == b.count &&
            a.component == b.component && a.bom == b.bom && a.bomKind == b.bomKind && a.cells == b.cells &&
-           a.columns == b.columns;
+           a.columns == b.columns && a.style == b.style && a.curves.size() == b.curves.size() &&
+           std::equal(a.curves.begin(), a.curves.end(), b.curves.begin(),
+                      [](const Curve2& x, const Curve2& y) { return same(x, y); });
 }
 
 bool same(const Sheet& a, const Sheet& b);

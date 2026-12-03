@@ -17,8 +17,8 @@ namespace bl::ui {
 class CommandRegistry;
 
 // Resource Pane (PLAN.md 3.2): right-hand tabbed pane: Home, File Explorer, Appearances (colours
-// for faces, bodies and parts) and Properties (the part's custom properties); View Palette is a
-// placeholder.
+// for faces, bodies and parts), the View Palette (standard views for drawings) and Properties (the
+// part's custom properties).
 class ResourcePane : public QTabWidget {
     Q_OBJECT
 public:
@@ -28,6 +28,8 @@ public:
     void showProperties(const std::optional<QList<QPair<QString, QString>>>& properties);
 
 signals:
+    // A standard view was clicked (drawing::Orientation).
+    void viewRequested(int orientation);
     void openFileRequested(const QString& path);
     // A colour for the selected faces or bodies, or the whole part with nothing selected; unset:
     // take theirs away.
@@ -38,6 +40,7 @@ signals:
 private:
     QWidget* makeHomePage(CommandRegistry& registry);
     QWidget* makeFileExplorer();
+    QWidget* makeViewPalette();
     QWidget* makeAppearances();
     QWidget* makeProperties();
     void emitProperties();
@@ -47,7 +50,6 @@ private:
     QPushButton* m_removeProperty = nullptr;
     QLabel* m_propertiesHint = nullptr;
     bool m_fillingProperties = false;
-    QWidget* makePlaceholder(const QString& title, const QString& text);
 };
 
 } // namespace bl::ui

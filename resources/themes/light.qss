@@ -120,3 +120,9 @@ QPushButton#HomePrimary {
 QPushButton#HomePrimary:hover { background: #4FD2EE; }
 QToolButton#StatusUnits { padding: 0 8px; border: none; color: #3A4A5C; }
 QToolButton#StatusUnits:hover { background: #E3F6FB; }
+
+QCheckBox::indicator { width: 13px; height: 13px; border: 1px solid #9AA8B7; border-radius: 3px; background: #FFFFFF; }
+QCheckBox::indicator:hover { border-color: #22A9C9; }
+QCheckBox::indicator:checked { border-color: #178CA8; background: #178CA8; image: url(:/themes/check.svg); }
+QCheckBox::indicator:disabled { border-color: #D0D8E0; background: #F1F4F7; }
+QCheckBox::indicator:checked:disabled { border-color: #B3C2CB; background: #B3C2CB; }

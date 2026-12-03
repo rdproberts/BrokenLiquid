@@ -2,12 +2,15 @@
 
 #include "ui/CommandRegistry.h"
 #include "ui/Icons.h"
+#include "ui/SheetView.h"
 
 #include <QColorDialog>
 #include <QFileSystemModel>
 #include <QGridLayout>
 #include <QHeaderView>
 #include <QLabel>
+#include <QListWidget>
+#include <QMimeData>
 #include <QPainter>
 #include <QPixmap>
 #include <QPushButton>
@@ -23,6 +26,26 @@
 
 namespace bl::ui {
 
+namespace {
+
+// The standard views, dragged onto a sheet.
+class ViewList : public QListWidget {
+public:
+    using QListWidget::QListWidget;
+
+protected:
+    QStringList mimeTypes() const override { return {QString::fromLatin1(SheetView::kViewMime)}; }
+    QMimeData* mimeData(const QList<QListWidgetItem*>& items) const override {
+        auto* dragged = new QMimeData;
+        if (!items.isEmpty()) {
+            dragged->setData(QString::fromLatin1(SheetView::kViewMime), QByteArray::number(row(items.front())));
+        }
+        return dragged;
+    }
+};
+
+} // namespace
+
 ResourcePane::ResourcePane(CommandRegistry& registry, QWidget* parent) : QTabWidget(parent) {
     setObjectName(QStringLiteral("ResourcePane"));
     setTabPosition(QTabWidget::East);
@@ -35,9 +58,7 @@ ResourcePane::ResourcePane(CommandRegistry& registry, QWidget* parent) : QTabWid
     };
     addPage(makeHomePage(registry), QStringLiteral("pane-home"), tr("Home"));
     addPage(makeFileExplorer(), QStringLiteral("pane-files"), tr("File Explorer"));
-    addPage(makePlaceholder(tr("View Palette"),
-                            tr("Drag standard views onto a drawing sheet.\n\nComing in Phase 5 (Drawings).")),
-            QStringLiteral("pane-views"), tr("View Palette"));
+    addPage(makeViewPalette(), QStringLiteral("pane-views"), tr("View Palette"));
     addPage(makeAppearances(), QStringLiteral("pane-appearance"), tr("Appearances"));
     addPage(makeProperties(), QStringLiteral("pane-properties"), tr("Properties"));
     showProperties(std::nullopt);
@@ -106,6 +127,35 @@ QWidget* ResourcePane::makeFileExplorer() {
             emit openFileRequested(model->filePath(index));
         }
     });
+    return page;
+}
+
+QWidget* ResourcePane::makeViewPalette() {
+    auto* page = new QWidget(this);
+    auto* layout = new QVBoxLayout(page);
+    layout->setContentsMargins(10, 10, 10, 10);
+    layout->setSpacing(8);
+    auto* title = new QLabel(tr("<b>View Palette</b>"), page);
+    title->setObjectName(QStringLiteral("PaneTitle"));
+    layout->addWidget(title);
+    auto* hint = new QLabel(tr("Drag a view of the drawing's model onto the sheet, or click one and then its place."), page);
+    hint->setWordWrap(true);
+    hint->setObjectName(QStringLiteral("PaneHint"));
+    layout->addWidget(hint);
+
+    auto* list = new ViewList(page);
+    list->setDragEnabled(true);
+    list->setDragDropMode(QAbstractItemView::DragOnly);
+    list->setIconSize(QSize(24, 24));
+    list->setSpacing(2);
+    const std::pair<QString, const char*> views[] = { // in the order of drawing::Orientation
+        {tr("Front"), "view-front"}, {tr("Back"), "view-back"},     {tr("Left"), "view-left"},      {tr("Right"), "view-right"},
+        {tr("Top"), "view-top"},     {tr("Bottom"), "view-bottom"}, {tr("Isometric"), "view-iso"}};
+    for (const auto& [name, iconName] : views) {
+        list->addItem(new QListWidgetItem(icon(QString::fromLatin1(iconName), name), name));
+    }
+    connect(list, &QListWidget::itemClicked, this, [this, list](QListWidgetItem* item) { emit viewRequested(list->row(item)); });
+    layout->addWidget(list, 1);
     return page;
 }
 
@@ -307,21 +357,6 @@ void ResourcePane::emitProperties() {
         }
     }
     emit propertiesEdited(rows);
-}
-
-QWidget* ResourcePane::makePlaceholder(const QString& title, const QString& text) {
-    auto* page = new QWidget(this);
-    auto* layout = new QVBoxLayout(page);
-    layout->setContentsMargins(10, 10, 10, 10);
-    auto* t = new QLabel(QStringLiteral("<b>%1</b>").arg(title.toHtmlEscaped()), page);
-    t->setObjectName(QStringLiteral("PaneTitle"));
-    auto* body = new QLabel(text, page);
-    body->setWordWrap(true);
-    body->setObjectName(QStringLiteral("PaneHint"));
-    layout->addWidget(t);
-    layout->addWidget(body);
-    layout->addStretch(1);
-    return page;
 }
 
 } // namespace bl::ui
