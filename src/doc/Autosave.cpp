@@ -23,11 +23,30 @@ std::unique_ptr<QLockFile> makeLock(const QString& path) {
     return lock;
 }
 
+// The documents' file types.
+constexpr const char* kTypes[] = {".blpart", ".blasm"};
+
 // Everything that belongs to one autosaved document, given the path without the extension.
 void removeEntry(const QString& base) {
-    for (const char* suffix : {".blpart", ".blpart.bak", ".blpart.saving", ".json"}) {
-        QFile::remove(base + QLatin1String(suffix));
+    for (const char* type : kTypes) {
+        for (const char* suffix : {"", ".bak", ".saving"}) {
+            QFile::remove(base + QLatin1String(type) + QLatin1String(suffix));
+        }
     }
+    QFile::remove(base + QStringLiteral(".json"));
+}
+
+// The autosaved copy of a document, given the path without the extension. A crash in the middle of
+// an autosave leaves the previous copy as .bak. Empty when there is none.
+QString copyOf(const QString& base) {
+    for (const char* suffix : {"", ".bak"}) {
+        for (const char* type : kTypes) {
+            if (const QString path = base + QLatin1String(type) + QLatin1String(suffix); QFileInfo::exists(path)) {
+                return path;
+            }
+        }
+    }
+    return {};
 }
 
 bool hasEntries(const QString& dir) {
@@ -60,11 +79,17 @@ AutosaveSession::~AutosaveSession() {
     }
 }
 
-QString AutosaveSession::pathFor(const QUuid& id, const char* suffix) const {
-    return QDir(m_dir).filePath(id.toString(QUuid::WithoutBraces) + QLatin1String(suffix));
+QString AutosaveSession::pathFor(const QUuid& id, const QString& suffix) const {
+    return QDir(m_dir).filePath(id.toString(QUuid::WithoutBraces) + suffix);
 }
 
 bool AutosaveSession::write(const QUuid& id, const PartModel& model, const QString& title,
+                            const QString& originalPath, quint64 revision, QString* error) {
+    const auto save = [&model](const QString& path, QString* why) { return savePart(model, path, why); };
+    return write(id, QLatin1String(kPartExtension), save, title, originalPath, revision, error);
+}
+
+bool AutosaveSession::write(const QUuid& id, const QString& extension, const Save& save, const QString& title,
                             const QString& originalPath, quint64 revision, QString* error) {
     if (!m_lock) {
         return false;
@@ -72,14 +97,14 @@ bool AutosaveSession::write(const QUuid& id, const PartModel& model, const QStri
     if (auto it = m_written.find(id); it != m_written.end() && it->second == revision) {
         return true;
     }
-    if (!savePart(model, pathFor(id, ".blpart"), error)) {
+    if (!save(pathFor(id, QLatin1Char('.') + extension), error)) {
         return false;
     }
     // The sidecar is written last: when it exists, the copy beside it is complete.
     const QJsonObject info{{QStringLiteral("title"), title},
                            {QStringLiteral("originalPath"), originalPath},
                            {QStringLiteral("saved"), QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs)}};
-    QSaveFile file(pathFor(id, ".json"));
+    QSaveFile file(pathFor(id, QStringLiteral(".json")));
     if (!file.open(QIODevice::WriteOnly) || file.write(QJsonDocument(info).toJson()) < 0 || !file.commit()) {
         if (error) {
             *error = QObject::tr("Cannot write %1.").arg(file.fileName());
@@ -92,8 +117,8 @@ bool AutosaveSession::write(const QUuid& id, const PartModel& model, const QStri
 }
 
 void AutosaveSession::remove(const QUuid& id) {
-    if (m_written.erase(id) > 0 || QFileInfo::exists(pathFor(id, ".json"))) {
-        removeEntry(pathFor(id, ""));
+    if (m_written.erase(id) > 0 || QFileInfo::exists(pathFor(id, QStringLiteral(".json")))) {
+        removeEntry(pathFor(id, {}));
     }
 }
 
@@ -133,10 +158,8 @@ std::vector<RecoverableDocument> AutosaveSession::findRecoverable() {
             const QString base = QDir(dir).filePath(entry.completeBaseName());
             RecoverableDocument doc;
             doc.sessionDir = dir;
-            // A crash in the middle of an autosave leaves the previous copy as .bak.
-            doc.file = QFileInfo::exists(base + QStringLiteral(".blpart")) ? base + QStringLiteral(".blpart")
-                                                                           : base + QStringLiteral(".blpart.bak");
-            if (!QFileInfo::exists(doc.file)) {
+            doc.file = copyOf(base);
+            if (doc.file.isEmpty()) {
                 continue;
             }
             doc.title = json.value(QStringLiteral("title")).toString(entry.completeBaseName());
@@ -162,10 +185,11 @@ std::vector<RecoverableDocument> AutosaveSession::findRecoverable() {
 
 void AutosaveSession::discard(const RecoverableDocument& document) {
     QString base = document.file;
-    for (const char* suffix : {".blpart.bak", ".blpart"}) {
-        if (base.endsWith(QLatin1String(suffix))) {
-            base.chop(static_cast<int>(qstrlen(suffix)));
-            break;
+    for (const char* type : kTypes) {
+        for (const char* suffix : {".bak", ""}) {
+            if (const QString end = QLatin1String(type) + QString(QLatin1String(suffix)); base.endsWith(end)) {
+                base.chop(end.size());
+            }
         }
     }
     removeEntry(base);

@@ -5,13 +5,15 @@
 
 #include <spdlog/spdlog.h>
 
+#include <algorithm>
+
 namespace bl::assembly {
 
 AssemblyDocument::AssemblyDocument(QString title, AssemblyModel initial, PartCache& cache, const QString& filePath,
                                    QObject* parent)
     : DocumentBase(doc::DocumentType::Assembly, std::move(title), parent), m_model(std::move(initial)), m_cache(cache) {
     setFilePath(filePath);
-    rebuild(m_model, m_cache, folder());
+    rebuild(m_model, m_cache, folder(), this->filePath());
 }
 
 QString AssemblyDocument::folder() const {
@@ -31,7 +33,7 @@ bool AssemblyDocument::transact(const QString& label, const std::function<bool(A
     if (!change(next) || sameInput(next, m_model)) {
         return false;
     }
-    rebuild(next, m_cache, folder());
+    rebuild(next, m_cache, folder(), filePath());
     spdlog::debug("transaction '{}' on {}", label.toStdString(), title().toStdString());
     m_history.push(label.toStdString(), m_model, next);
     setModel(std::move(next));
@@ -109,18 +111,32 @@ void AssemblyDocument::cancelDrag() {
 
 void AssemblyDocument::reloadParts() {
     AssemblyModel next = m_model;
-    rebuild(next, m_cache, folder());
+    rebuild(next, m_cache, folder(), filePath());
     setModel(std::move(next));
 }
 
-bool AssemblyDocument::usesFile(const QString& path) const {
-    const QString wanted = QDir::cleanPath(QFileInfo(path).absoluteFilePath());
-    for (const Component& c : m_model.components) {
-        if (QDir::cleanPath(QFileInfo(c.file).absoluteFilePath()).compare(wanted, Qt::CaseInsensitive) == 0) {
-            return true;
+namespace {
+
+bool uses(const AssemblyModel& model, const QString& wanted) {
+    return std::any_of(model.components.begin(), model.components.end(), [&wanted](const Component& c) {
+        return QDir::cleanPath(QFileInfo(c.file).absoluteFilePath()).compare(wanted, Qt::CaseInsensitive) == 0 ||
+               (c.assembly && uses(*c.assembly, wanted));
+    });
+}
+
+void forgetParts(const AssemblyModel& model, PartCache& cache) {
+    for (const Component& c : model.components) {
+        cache.forget(c.file);
+        if (c.assembly) {
+            forgetParts(*c.assembly, cache);
         }
     }
-    return false;
+}
+
+} // namespace
+
+bool AssemblyDocument::usesFile(const QString& path) const {
+    return uses(m_model, QDir::cleanPath(QFileInfo(path).absoluteFilePath()));
 }
 
 void AssemblyDocument::undo() {
@@ -129,7 +145,7 @@ void AssemblyDocument::undo() {
         return;
     }
     AssemblyModel step = m_history.undo();
-    rebuild(step, m_cache, folder()); // the parts may have changed on disk since
+    rebuild(step, m_cache, folder(), filePath()); // the parts may have changed on disk since
     setModel(std::move(step));
     emit historyChanged();
 }
@@ -139,15 +155,13 @@ void AssemblyDocument::redo() {
         return;
     }
     AssemblyModel step = m_history.redo();
-    rebuild(step, m_cache, folder());
+    rebuild(step, m_cache, folder(), filePath());
     setModel(std::move(step));
     emit historyChanged();
 }
 
 void AssemblyDocument::regenerate() {
-    for (const Component& c : m_model.components) {
-        m_cache.forget(c.file);
-    }
+    forgetParts(m_model, m_cache);
     reloadParts();
 }
 

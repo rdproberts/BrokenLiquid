@@ -1,6 +1,7 @@
 #include "ui/AssemblyTreePanel.h"
 
 #include "assembly/AssemblyDocument.h"
+#include "assembly/SubAssembly.h"
 #include "ui/Icons.h"
 
 #include <QAction>
@@ -12,6 +13,7 @@
 #include <QTreeWidgetItemIterator>
 #include <QVBoxLayout>
 
+#include <algorithm>
 #include <set>
 
 namespace bl::ui {
@@ -50,7 +52,11 @@ QString componentTip(const assembly::Component& c) {
     QStringList lines{c.file};
     if (!c.message.isEmpty()) {
         lines << c.message;
-    } else if (c.fixed) {
+    }
+    if (c.state != assembly::ComponentState::Ok) {
+        return lines.join(QLatin1Char('\n'));
+    }
+    if (c.fixed) {
         lines << QObject::tr("Fixed: never moved by mates or dragging.");
     } else if (c.part && !c.suppressed) {
         lines << (c.freedom > 0 ? QObject::tr("%n degree(s) of freedom left.", nullptr, c.freedom)
@@ -71,6 +77,14 @@ QString partnerNames(const assembly::AssemblyModel& model, const assembly::Mate&
         }
     }
     return names.join(QStringLiteral(", "));
+}
+
+} // namespace
+
+namespace {
+
+QString componentIcon(const assembly::Component& c) {
+    return assembly::isAssemblyFile(c.file) ? QStringLiteral("tree-assembly") : QStringLiteral("tree-part");
 }
 
 } // namespace
@@ -198,12 +212,26 @@ void AssemblyTreePanel::rebuild() {
         item->setToolTip(0, m.message);
     };
 
+    // What a sub-assembly is made of, to look at: it is changed in its own document.
+    const auto addInside = [this](QTreeWidgetItem* parent, const assembly::AssemblyModel& inside, const auto& again) -> void {
+        for (const assembly::Component& c : inside.components) {
+            QTreeWidgetItem* item = addNode(parent, Other, c.id.toString(QUuid::WithoutBraces), c.name, componentIcon(c));
+            item->setToolTip(0, c.message.isEmpty() ? c.file : c.file + QLatin1Char('\n') + c.message);
+            item->setForeground(0, c.state == assembly::ComponentState::Ok ? quietColor() : errorColor());
+            if (c.assembly) {
+                again(item, *c.assembly, again);
+            }
+        }
+    };
+
     for (const assembly::Component& c : model.components) {
-        QTreeWidgetItem* item = addNode(root, ComponentItem, c.id.toString(QUuid::WithoutBraces), componentText(c),
-                                        QStringLiteral("tree-part"));
+        QTreeWidgetItem* item =
+            addNode(root, ComponentItem, c.id.toString(QUuid::WithoutBraces), componentText(c), componentIcon(c));
         item->setToolTip(0, componentTip(c));
         if (c.state != assembly::ComponentState::Ok) {
             item->setForeground(0, errorColor());
+        } else if (!c.message.isEmpty()) {
+            item->setForeground(0, warningColor()); // something in a sub-assembly is missing
         } else if (c.hidden || c.suppressed) {
             item->setForeground(0, quietColor());
         }
@@ -221,6 +249,9 @@ void AssemblyTreePanel::rebuild() {
         }
         if (c.part) {
             addReferences(item);
+        }
+        if (c.assembly) {
+            addInside(item, *c.assembly, addInside);
         }
     }
     QTreeWidgetItem* mates = addNode(root, Other, QStringLiteral("mates"), tr("Mates"), QStringLiteral("tree-folder"));
@@ -314,11 +345,17 @@ void AssemblyTreePanel::showContextMenu(const QPoint& pos) {
         if (!c) {
             return;
         }
-        QAction* open = menu.addAction(icon(QStringLiteral("open")), tr("Open Part"));
+        QAction* open = menu.addAction(icon(QStringLiteral("open")),
+                                       assembly::isAssemblyFile(c->file) ? tr("Open Assembly") : tr("Open Part"));
         open->setEnabled(c->state == assembly::ComponentState::Ok);
         menu.addSeparator();
         QAction* fix = menu.addAction(c->fixed ? tr("Float") : tr("Fix"));
         QAction* hide = menu.addAction(c->hidden ? tr("Show") : tr("Hide"));
+        QAction* isolate = menu.addAction(tr("Isolate"));
+        isolate->setToolTip(tr("Hide the other components"));
+        QAction* showAll = menu.addAction(tr("Show All"));
+        showAll->setEnabled(std::any_of(model.components.begin(), model.components.end(),
+                                        [](const assembly::Component& other) { return other.hidden; }));
         QAction* suppress = menu.addAction(c->suppressed ? tr("Unsuppress") : tr("Suppress"));
         QAction* transparent = menu.addAction(tr("Transparent"));
         transparent->setCheckable(true);
@@ -334,6 +371,10 @@ void AssemblyTreePanel::showContextMenu(const QPoint& pos) {
             emit fixRequested(ids, !c->fixed);
         } else if (chosen == hide) {
             emit visibilityRequested(ids, c->hidden);
+        } else if (chosen == isolate) {
+            emit isolateRequested(ids);
+        } else if (chosen == showAll) {
+            emit isolateRequested({});
         } else if (chosen == suppress) {
             emit suppressRequested(ids, !c->suppressed);
         } else if (chosen == transparent) {

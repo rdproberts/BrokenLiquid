@@ -468,8 +468,11 @@ checks after each feature, and a clear error when OCCT fails. Never a half-built
 ### 6.8 Assembly subsystem
 
 - **Components:** references to `.blpart` / `.blasm` files (relative path + file UUID) plus a
-  transform. Same part used many times = **shared geometry, instanced display**
-  (`AIS_ConnectedInteractive`), so memory grows with unique parts, not instances.
+  transform. Same part used many times = **shared geometry**: the part is opened, built and
+  triangulated once, however many components use it. Each component has its own display object
+  (§11.5 has what is left to do there).
+- **Sub-assemblies** are rigid: the assembly above sees everything in a `.blasm` as one part, with
+  face names made unique by component. An assembly cannot be used inside itself.
 - **States:** fixed / floating; hidden; suppressed; transparent; isolate.
 - **Mates (v1):** Coincident, Parallel, Perpendicular, Tangent, Concentric, Distance, Angle, Lock,
   each with aligned/anti-aligned and flip. Mates live in a *Mates* folder in the tree and under
@@ -483,11 +486,15 @@ checks after each feature, and a clear error when OCCT fails. Never a half-built
   - The Jacobian rank gives remaining degrees of freedom: drive drag behaviour and
     *under/fully/over-defined* status per component.
   - Redundant or conflicting mates are detected and named in the error message.
-- **Drag to move:** solve with the dragged point as a soft target so motion respects mates.
+- **Drag to move:** the mates always hold exactly; the dragged point follows the pointer along the
+  motions they leave free, anywhere on the line of sight.
 - **Interference detection:** pairwise bounding-box filter, then `BRepAlgoAPI_Common` volume;
   results listed and highlighted in red.
-- **BOM data:** per component: part number, description, material, quantity, custom properties.
-  Feeds drawing BOM tables.
+- **BOM data:** per component: part number, description, material, quantity, custom properties;
+  a sub-assembly as one item or as its parts. Feeds drawing BOM tables.
+- **STEP:** a STEP assembly opens as an assembly of part files in a new folder beside it
+  (sub-assemblies flattened, every component fixed where the file has it) or as one part.
+  Export keeps each part once, placed by its components.
 - **Saving:** assembly saves only its own file; part edits save to their own files. Missing
   references open a "locate file" dialog.
 
@@ -808,7 +815,7 @@ thumb.png            256 × 256 preview (Home screen, Explorer thumbnails; plann
   UUID match finds moved files.
 - **Drawings** reference models the same way, and cache projected views for fast opening.
 - **Safe save:** write to a temp file, flush, then atomic replace; keep one `.bak`.
-- **Autosave** every N minutes (default 10) to `%LOCALAPPDATA%\BrokenLiquid\autosave\`. Each running
+- **Autosave** of parts and assemblies every N minutes (default 10) to `%LOCALAPPDATA%\BrokenLiquid\autosave\`. Each running
   window owns a locked session folder there. A folder left behind with no live owner means a
   crash, and the next start offers to recover (or discard) its documents.
 
@@ -938,7 +945,7 @@ Each budget has a benchmark metric (§11.3) that checks it on every benchmark ru
 | Regenerate a 50-feature part | < 1 s | `rebuild.50-features.full`, `rebuild.50-features.first-edit` |
 | Feature preview update | < 150 ms typical | `app.preview.extrude-cut`, `app.preview.fillet-12-rims` |
 | Viewport frame rate (500k triangles) | ≥ 60 fps | `app.viewport.fps-500k` |
-| Open a 200-component assembly | < 10 s | added in Phase 4 |
+| Open a 200-component assembly | < 10 s | `assembly.open.200`, `app.assembly.open-200` (until its first frame) |
 | Auto Drawing for a typical part (4 views) | < 3 s | added in Phase 5 |
 | Idle memory (empty part) | < 400 MB | `app.memory.empty-part` (working set) |
 
@@ -1019,7 +1026,9 @@ Tracked here until closed.
 | Gap | Plan |
 |---|---|
 | All numbers come from the development desktop (8th-gen desktop CPU, discrete GPU); the budgets are for a mid-range laptop with integrated GPU | Before v1 (Phase 6): run `bench.ps1` on such a laptop, keep it as `bench/results/reference-laptop.json`, fix what misses |
-| Assembly open and Auto Drawing budgets have no metric | Added with Phases 4 and 5 |
+| The Auto Drawing budget has no metric | Added with Phase 5 |
+| Components of one part share its geometry and triangulation, but each uploads its own copy to the graphics card | Instanced display when large assemblies of detailed parts need it: a benchmark of 200 components of a detailed part first, to see what it saves |
+| A STEP assembly's sub-assemblies are flattened on import and on export | With assemblies edited in place (after v1), or earlier if it is asked for |
 
 The benchmark setup (§11.3) closed three earlier gaps:
 
@@ -1037,6 +1046,9 @@ Closed since:
   (`app.preview.fillet-12-rims`), over the 150 ms budget. Most of it was the validity check of
   the whole body after each feature (now checking sub-shapes in parallel) and the triangulation
   of the fillet faces for display (now meshed in parallel): about 75 ms.
+- Dragging in a 200-component assembly took 57 ms a step, nearly all of it looking up again the
+  faces its 497 mates refer to. They are kept now until the reference or its part changes: 3 ms
+  (`assembly.drag.200`), 6 ms for a whole frame on screen (`app.assembly.drag-200`).
 - There was no AddressSanitizer build. The `asan` preset and `scripts/asan.ps1` (§11.4) now
   exist; the first run was clean: every test (230) and ten app runs (nine demos and `--bench`),
   no reports. The timing guards in the tests allow 4× the time in that build.

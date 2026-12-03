@@ -73,8 +73,10 @@ add_library(bl_assembly STATIC
     assembly/AssemblyRebuild.cpp  assembly/AssemblyRebuild.h
     assembly/Bom.cpp              assembly/Bom.h
     assembly/Interference.cpp     assembly/Interference.h
+    assembly/Mass.cpp             assembly/Mass.h
     assembly/MateGeometry.cpp     assembly/MateGeometry.h
-    assembly/MateSolver.cpp       assembly/MateSolver.h)
+    assembly/MateSolver.cpp       assembly/MateSolver.h
+    assembly/SubAssembly.cpp      assembly/SubAssembly.h)
 add_library(bl::assembly ALIAS bl_assembly)
 target_link_libraries(bl_assembly PUBLIC bl::doc Eigen3::Eigen)
 

@@ -52,3 +52,17 @@ dependency. Details for Phase 4:
 - We own correctness: Phase 4 adds tests per mate type, flip options, gimbal-like singular poses,
   and the three benchmark assemblies.
 - Speed is not a concern at this scale (0.06 ms per solve); large assemblies rely on clustering.
+
+## As built (Phase 4)
+
+- **Conflicts** are found by dropping one mate at a time, the newest first, until the others hold;
+  the message names the mates that share a part with it. **Redundancy** is found by orthogonalising
+  the Jacobian's rows in mate order, so a later mate that adds nothing gets the flag.
+- **Damping is in balanced units:** 1 mm of movement weighs as much as a turn that carries the
+  part's far side 1 mm. Scaling by the Jacobian's own diagonal lets a momentarily flat column take
+  huge steps.
+- **Dragging is not a weak extra equation.** That bent the mates a little (the vice's jaw stopped
+  0.008 mm off) and crept along curves. Instead each step runs along the motions the mates leave
+  free, then back onto the mates, so they hold exactly at every step.
+- **What a mate refers to is kept** between solves until the reference or its part changes: finding
+  the faces again was 55 of the 57 ms a drag step took in a 200-component assembly.

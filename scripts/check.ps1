@@ -6,7 +6,7 @@
 .DESCRIPTION
     While working, build only (./scripts/build.ps1) and run single tests when chasing a failure;
     run this once before committing. The benchmarks run when a changed file is in code that
-    decides speed or memory (kernel, doc, sketch, render, the app's startup, the benchmarks
+    decides speed or memory (kernel, doc, sketch, assembly, render, the app's startup, the benchmarks
     themselves, dependencies and build settings), or with -Bench; -NoBench skips them.
 
 .EXAMPLE
@@ -26,7 +26,7 @@ $root = Split-Path $PSScriptRoot -Parent
 # Changed against the last commit, staged or not, plus new files.
 $changed = @(git -C $root diff --name-only HEAD) + @(git -C $root ls-files --others --exclude-standard)
 $sensitive = $changed | Where-Object {
-    $_ -match '^(src/(kernel|doc|sketch|render|app)/|src/ui/(DocumentView|MainWindowBench)\.|bench/|vcpkg\.json|cmake/|CMakeLists\.txt|src/CMakeLists\.txt|CMakePresets\.json)'
+    $_ -match '^(src/(kernel|doc|sketch|assembly|render|app)/|src/ui/(DocumentView|MainWindowBench)\.|bench/|vcpkg\.json|cmake/|CMakeLists\.txt|src/CMakeLists\.txt|CMakePresets\.json)'
 }
 if ($NoBench -or (-not $Bench -and -not $sensitive)) {
     $why = if ($NoBench) { '-NoBench' } else { 'nothing performance-sensitive changed' }

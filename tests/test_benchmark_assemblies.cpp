@@ -15,6 +15,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <numbers>
 
 using namespace bl;
 using assembly::AssemblyModel;
@@ -118,6 +119,42 @@ TEST(BenchmarkAssemblies, HingeTurnsOnItsPin) {
     expectAt(at(a.component(1), 10, 0, 1.5), 30, 0, 1.5, "knuckle axis after the swing");
     expectFullyMated(a.model);
     expectRoundTrip(a);
+
+    // An angle mate between the leaves' flat sides holds the hinge open, and turns it as it changes.
+    const auto flatSide = [&a](size_t i) {
+        const doc::Body& body = a.component(i).part->bodies.front();
+        for (const auto& [face, name] : body.named.faces) {
+            const std::optional<gp_Pln> p = kernel::planeOfFace(face);
+            if (p && p->Axis().Direction().IsEqual(gp::DZ(), 1e-9) && std::abs(p->Location().Z() - 3.0) < 1e-6) {
+                assembly::MateRef ref;
+                ref.component = a.component(i).id;
+                ref.face = kernel::referenceTo(body.named, face);
+                return ref;
+            }
+        }
+        ADD_FAILURE() << "the leaf has no flat side";
+        return assembly::MateRef{};
+    };
+    assembly::Mate open;
+    open.type = assembly::MateType::Angle;
+    open.name = assembly::mateName(a.model, open.type);
+    open.refs = {flatSide(1), flatSide(0)};
+    open.value = 60.0;
+    assembly::orient(a.model, open);
+    a.model.mates.push_back(open);
+    double tip = 0.0;
+    for (const double degrees : {60.0, 75.0, 90.0, 110.0}) {
+        a.model.mates.back().value = degrees;
+        assembly::solve(a.model);
+        expectFullyMated(a.model);
+        EXPECT_EQ(a.component(1).freedom, 0); // the angle takes the hinge's last freedom
+        expectAt(at(a.component(1), 10, 0, 1.5), 30, 0, 1.5, "knuckle axis at an angle");
+        const double between = gp_Dir(0, 0, 1).Transformed(a.component(1).placement.trsf()).Angle(gp::DZ());
+        EXPECT_NEAR(between * 180.0 / std::numbers::pi, degrees, 1e-6);
+        const double height = at(a.component(1), corner.X(), corner.Y(), corner.Z()).Z();
+        EXPECT_NE(height, tip);
+        tip = height;
+    }
 }
 
 TEST(BenchmarkAssemblies, ShaftTurnsInItsBearings) {

@@ -17,16 +17,22 @@ struct BomItem {
     QString partNumber;  // the part's "Part Number" property; without one, the file's name
     QString description; // the "Description" property
     QString material;
-    double mass = 0.0; // of one, in grams; 0 without a material
+    double mass = 0.0; // of one, in grams; 0 without a material (of every part, for a sub-assembly)
     int quantity = 0;
     QString file;
+    bool assembly = false; // a sub-assembly
     std::vector<doc::CustomProperty> properties; // the part's other properties
-    std::vector<QUuid> components;
+    std::vector<QUuid> components; // the assembly's own components it is, or is in
 };
 
-// One item per part file, in the order the assembly first uses them. Suppressed components are not
+enum class BomKind {
+    TopLevel,  // a sub-assembly is one item
+    PartsOnly, // the parts in it are listed instead
+};
+
+// One item per file, in the order the assembly first uses them. Suppressed components are not
 // counted; hidden ones are.
-std::vector<BomItem> billOfMaterials(const AssemblyModel& model);
+std::vector<BomItem> billOfMaterials(const AssemblyModel& model, BomKind kind = BomKind::TopLevel);
 
 // As a CSV table (comma, quotes where needed), with a column for every other property a part has.
 QString bomCsv(const std::vector<BomItem>& items, const Units& units);

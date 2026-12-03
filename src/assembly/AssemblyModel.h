@@ -42,11 +42,13 @@ enum class ComponentState {
     Failed,  // the file is there but could not be opened
 };
 
+struct AssemblyModel;
+
 struct Component {
     QUuid id = QUuid::createUuid();
     QString name; // "Bracket<1>"
-    QString file; // absolute path of the part file
-    QUuid fileId; // the part file's id (finds the file after it moved); null until first loaded
+    QString file; // absolute path of the part file, or of an assembly file (a sub-assembly)
+    QUuid fileId; // that file's id (finds the file after it moved); null until first loaded
     Placement placement;
     bool fixed = false;       // never moved by mates or dragging
     bool hidden = false;
@@ -55,8 +57,10 @@ struct Component {
 
     // Filled by the rebuild.
     std::shared_ptr<const doc::PartModel> part; // built; shared by every component of the same file
+    // A sub-assembly's own components and mates; `part` is then all of it as one (SubAssembly.h).
+    std::shared_ptr<const AssemblyModel> assembly;
     ComponentState state = ComponentState::Ok;
-    QString message; // why it is missing or failed
+    QString message; // why it is missing or failed, or what is missing in a sub-assembly
     int freedom = 6; // degrees of freedom the mates leave (0 for fixed components)
 };
 

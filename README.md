@@ -67,7 +67,7 @@ each phase has to run and pass its tests before the next one starts.
 | 1 | App shell | Main window, command bar, feature tree, property panels, home screen, themes, undo/redo, STEP import, measure, section view | Done |
 | 2 | Sketcher | Sketch entities, relations, dimensions, the 2D solver, editing tools, regions, Sketch Doctor | Done |
 | 3 | Part modelling | Features, rebuilds, stable face and edge names, native files | Done |
-| 4 | Assemblies | Components, mates, interference, BOM | Planned |
+| 4 | Assemblies | Components, mates, interference, BOM | Done |
 | 5 | Drawings | Views, hidden lines, annotations, Auto Drawing, PDF/DXF | Planned |
 | 6 | Polish and release | Python console, tutorials, installer, performance, public beta, then v1.0 | Planned |
 
@@ -93,8 +93,21 @@ stays on the edge you picked. Parts save as `.blpart` files, and File > Export w
 OBJ and glTF (`.glb`), relative to a coordinate system if you like. Unsaved changes are
 autosaved every few minutes, and after a crash BrokenLiquid offers to bring them back.
 
-The ten benchmark parts from the plan are modelled in the test suite
-(`tests/test_benchmark_parts.cpp`), which checks their volumes after every change.
+With phase 4 you can put parts together. Insert part files (or other assemblies, which stay rigid),
+then mate their faces, edges, planes and origins: coincident, parallel, perpendicular, tangent,
+concentric, distance, angle and lock. Pick two faces and BrokenLiquid suggests the mate and shows
+it before you accept it. Drag a component with the mouse and it moves as far as its mates allow,
+taking along what is mated to it. The Assembly Tree shows what is fixed, what can still move and
+which mates cannot hold, and why. Interference Detection shows in red where parts run into each
+other, Bill of Materials lists the parts (and saves them as CSV), and Mass Properties and Measure
+work across the whole assembly. Assemblies save as `.blasm` files that point to the part files. A
+STEP assembly can be opened as an assembly of part files, and an assembly can be exported to STEP
+with its structure. Change a part, save it, and every assembly that uses it follows.
+
+The ten benchmark parts and three benchmark assemblies (a bench vice, a shaft in bearings with
+pulleys, a hinge) from the plan are modelled in the test suite (`tests/test_benchmark_parts.cpp`,
+`tests/test_benchmark_assemblies.cpp`), which checks their volumes, and how they move, after every
+change.
 
 ### Screenshots
 
@@ -122,6 +135,14 @@ The ten benchmark parts from the plan are modelled in the test suite
   <tr>
     <td align="center"><sub>Section view</sub></td>
     <td align="center"><sub>Measuring</sub></td>
+  </tr>
+  <tr>
+    <td><img width="380" src="docs/images/assembly.png" alt="A bench vice, two faces picked and the mate between them shown"></td>
+    <td><img width="380" src="docs/images/interference.png" alt="The vice's jaw pushed into the fixed one: shared volumes in red and in a list"></td>
+  </tr>
+  <tr>
+    <td align="center"><sub>Mating two faces</sub></td>
+    <td align="center"><sub>Interference Detection</sub></td>
   </tr>
   <tr>
     <td><img width="380" src="docs/images/home.png" alt="Home screen with first-run setup"></td>
@@ -204,9 +225,10 @@ Everything the build needs stays inside the project folder and is git-ignored (`
 `CMakeUserPresets.json` (with a preset that inherits `dev`) or in `scripts/env.local.ps1`, and
 `build.ps1` will pick them up.
 
-A few command-line options are handy: open a file straight away (`BrokenLiquid.exe part.step` or
-`part.blpart`), skip the splash with `--nosplash`, force a second window with `--new-instance`, or
-take a screenshot and quit with `--smoke-test out.png` (this needs a real GPU with OpenGL 3.3+).
+A few command-line options are handy: open a file straight away (`BrokenLiquid.exe part.step`,
+`part.blpart` or `vice.blasm`), skip the splash with `--nosplash`, force a second window with
+`--new-instance`, or take a screenshot and quit with `--smoke-test out.png` (this needs a real GPU
+with OpenGL 3.3+).
 `--bench out.json` measures startup, memory, frame rate and previews, then quits.
 
 ## What's where
@@ -216,6 +238,7 @@ src/core     logging, settings, paths, units, crash dumps (no Qt)
 src/sketch   2D sketch model and constraint solver
 src/kernel   geometry: features, face and edge naming, measuring, STEP import, exports
 src/doc      part document, rebuilds, .blpart files, autosave
+src/assembly assembly document, mate solver, .blasm files, interference, bill of materials
 src/render   3D viewer and sketch display
 src/ui       main window, command bar, feature tree, property panels, commands, themes, icons
 src/app      startup, splash screen, single-instance handling

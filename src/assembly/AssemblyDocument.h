@@ -50,7 +50,7 @@ public:
 
     // Opens part files that changed on disk again (a part was saved) and solves; no undo step.
     void reloadParts();
-    // Whether a component uses the part file at `path`.
+    // Whether a component uses the part or assembly file at `path`, itself or inside a sub-assembly.
     bool usesFile(const QString& path) const;
 
     bool canUndo() const override { return m_history.canUndo(); }

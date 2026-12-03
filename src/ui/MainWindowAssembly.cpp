@@ -7,12 +7,13 @@
 #include "assembly/AssemblyExchange.h"
 #include "assembly/AssemblyFile.h"
 #include "assembly/Bom.h"
+#include "assembly/Mass.h"
 #include "assembly/MateGeometry.h"
+#include "assembly/SubAssembly.h"
 #include "bench/BenchAssemblies.h"
 #include "core/Settings.h"
 #include "doc/Document.h"
 #include "doc/PartFile.h"
-#include "kernel/ShapeInfo.h"
 #include "kernel/StepAssembly.h"
 #include "kernel/StepIO.h"
 #include "ui/AssemblyTreePanel.h"
@@ -23,9 +24,7 @@
 #include "ui/MeasureCommand.h"
 #include "ui/MoveComponentCommand.h"
 
-#include <BRep_Builder.hxx>
 #include <Bnd_Box.hxx>
-#include <TopoDS_Compound.hxx>
 
 #include <spdlog/spdlog.h>
 
@@ -42,7 +41,6 @@
 #include <QTimer>
 
 #include <map>
-#include <set>
 
 namespace bl::ui {
 namespace {
@@ -108,7 +106,7 @@ void MainWindow::openAssembly(const QString& path) {
         for (const auto& [file, name] : missing) {
             const QString chosen = QFileDialog::getOpenFileName(
                 this, tr("Locate %1").arg(QFileInfo(file).fileName()), QFileInfo(absolute).absolutePath(),
-                tr("BrokenLiquid parts (*.blpart)"));
+                assembly::isAssemblyFile(file) ? tr("BrokenLiquid assemblies (*.blasm)") : tr("BrokenLiquid parts (*.blpart)"));
             if (!chosen.isEmpty()) {
                 found.emplace(file, QFileInfo(chosen).absoluteFilePath());
             }
@@ -138,17 +136,14 @@ void MainWindow::openAssembly(const QString& path) {
 bool MainWindow::saveAssembly(DocumentView* view, bool saveAs) {
     assembly::AssemblyDocument* a = view->assembly();
     QString path = a->filePath();
-    const auto isAssembly = [](const QString& p) {
-        return QFileInfo(p).suffix().compare(QLatin1String(assembly::kAssemblyExtension), Qt::CaseInsensitive) == 0;
-    };
-    if (saveAs || !isAssembly(path)) {
+    if (saveAs || !assembly::isAssemblyFile(path)) {
         const QString dir = startFolder(a);
         const QString suggestion = QDir(dir).filePath(a->title() + QStringLiteral(".blasm"));
         path = QFileDialog::getSaveFileName(this, tr("Save As"), suggestion, tr("BrokenLiquid assemblies (*.blasm)"));
         if (path.isEmpty()) {
             return false;
         }
-        if (!isAssembly(path)) {
+        if (!assembly::isAssemblyFile(path)) {
             path += QStringLiteral(".blasm");
         }
     }
@@ -164,6 +159,7 @@ bool MainWindow::saveAssembly(DocumentView* view, bool saveAs) {
     Settings::global().set("files.lastDir", QFileInfo(path).absolutePath().toStdString());
     showStatus(tr("Saved %1. Its parts are in their own files.").arg(QDir::toNativeSeparators(path)));
     updateTabText(view);
+    reloadAssembliesUsing(path); // where it is a sub-assembly
     return true;
 }
 
@@ -175,23 +171,26 @@ void MainWindow::insertComponent(const QString& chosen) {
     finishCommand(false);
     QString path = chosen;
     if (path.isEmpty()) {
-        path = QFileDialog::getOpenFileName(this, tr("Insert Component"), startFolder(a), tr("BrokenLiquid parts (*.blpart)"));
+        path = QFileDialog::getOpenFileName(this, tr("Insert Component"), startFolder(a),
+                                            tr("Parts and assemblies (*.blpart *.blasm);;BrokenLiquid parts (*.blpart);;"
+                                               "BrokenLiquid assemblies (*.blasm)"));
         if (path.isEmpty()) {
             return;
         }
     }
     path = QFileInfo(path).absoluteFilePath();
     QApplication::setOverrideCursor(Qt::BusyCursor);
+    const assembly::PartCache::Opening own(*m_partCache, a->filePath()); // an assembly does not go into itself
     const assembly::PartCache::Entry& entry = m_partCache->get(path);
     QApplication::restoreOverrideCursor();
     if (!entry.part) {
         QMessageBox::warning(this, tr("Insert Component"), entry.error);
         return;
     }
-    // An unsaved part open in a tab: the component shows the file as saved.
+    // A part or assembly open in a tab with unsaved changes: the component shows the file as saved.
     for (DocumentView* view : views()) {
-        if (view->document() && view->document()->isModified() &&
-            QFileInfo(view->document()->filePath()).absoluteFilePath().compare(path, Qt::CaseInsensitive) == 0) {
+        if (view->base()->isModified() &&
+            QFileInfo(view->base()->filePath()).absoluteFilePath().compare(path, Qt::CaseInsensitive) == 0) {
             showStatus(tr("%1 has unsaved changes: the assembly shows it as last saved.").arg(QFileInfo(path).fileName()),
                        8000);
         }
@@ -227,6 +226,15 @@ void MainWindow::insertComponent(const QString& chosen) {
     m_activeView->selectBodies({id});
     m_assemblyTree->setSelectedComponents({id});
     const assembly::Component* c = a->model().component(id);
+    if (c && c->part) {
+        // Out of sight, it would look as if nothing had happened.
+        const assembly::Extent e = assembly::extentOf(*c->part);
+        const gp_Pnt middle = gp_Pnt(e.middle.x(), e.middle.y(), e.middle.z()).Transformed(c->placement.trsf());
+        render::OcctViewer* viewer = m_activeView->viewer();
+        if (viewer->isGlReady() && !viewer->rect().contains(viewer->toWidget(middle).toPoint())) {
+            viewer->fitAll();
+        }
+    }
     showStatus(first ? tr("%1 is fixed where it is: the other components are mated to it.").arg(c ? c->name : QString())
                      : tr("Inserted %1. Mate it to put it in place.").arg(c ? c->name : QString()),
                8000);
@@ -255,7 +263,7 @@ void MainWindow::showBom() {
     if (!a) {
         return;
     }
-    BomDialog dialog(a->title(), assembly::billOfMaterials(a->model()), a->model().units, startFolder(a), this);
+    BomDialog dialog(a->title(), a->model(), startFolder(a), this);
     dialog.exec();
 }
 
@@ -264,41 +272,8 @@ void MainWindow::showAssemblyMass() {
     if (!a) {
         return;
     }
-    // Each part worked out once; its components move its centre to where they put it.
-    std::map<const doc::PartModel*, kernel::MassProperties> parts;
-    int count = 0;
-    QStringList weightless;
-    double mass = 0.0, volume = 0.0, area = 0.0;
-    gp_XYZ massMoment, volumeMoment;
-    for (const assembly::Component& c : a->model().components) {
-        if (!c.part || c.suppressed || c.hidden) {
-            continue;
-        }
-        const auto [known, fresh] = parts.try_emplace(c.part.get());
-        kernel::MassProperties& p = known->second;
-        if (fresh) {
-            BRep_Builder builder;
-            TopoDS_Compound all;
-            builder.MakeCompound(all);
-            for (const doc::Body& b : c.part->bodies) {
-                if (b.visible && !b.shape.IsNull()) {
-                    builder.Add(all, b.shape);
-                }
-            }
-            p = kernel::massProperties(all, c.part->material.isSet() ? c.part->material.density : 0.0);
-        }
-        ++count;
-        if (!c.part->material.isSet()) {
-            weightless << c.name;
-        }
-        const gp_XYZ centre = p.centre.Transformed(c.placement.trsf()).XYZ();
-        mass += p.mass;
-        volume += p.volume;
-        area += p.area;
-        massMoment += centre * p.mass;
-        volumeMoment += centre * p.volume;
-    }
-    if (count == 0) {
+    const assembly::MassSummary m = assembly::massOf(a->model());
+    if (m.components == 0) {
         QMessageBox::information(this, tr("Mass Properties"), tr("There are no visible components to evaluate."));
         return;
     }
@@ -308,26 +283,26 @@ void MainWindow::showAssemblyMass() {
         return QStringLiteral("<tr><td>%1</td><td align='right'><b>%2</b></td></tr>").arg(label, value);
     };
     QString html = QStringLiteral("<table cellspacing='6'>");
-    html += row(tr("Components"), QString::number(count));
-    if (mass > 0.0) {
-        html += row(tr("Mass"), text(units::formatMass(mass, u)));
+    html += row(tr("Components"), QString::number(m.components));
+    if (m.mass > 0.0) {
+        html += row(tr("Mass"), text(units::formatMass(m.mass, u)));
     }
-    html += row(tr("Volume"), text(units::formatVolume(volume, u)));
-    html += row(tr("Surface area"), text(units::formatArea(area, u)));
-    if (volume > 0.0) {
+    html += row(tr("Volume"), text(units::formatVolume(m.volume, u)));
+    html += row(tr("Surface area"), text(units::formatArea(m.area, u)));
+    if (m.volume > 0.0) {
         // Without every material the centre of mass is not known: the volume's stands in for it.
-        const bool weighed = weightless.isEmpty() && mass > 0.0;
-        const gp_XYZ at = weighed ? massMoment / mass : volumeMoment / volume;
-        html += row(weighed ? tr("Centre of mass") : tr("Centre of volume"),
+        const gp_Pnt at = m.weighed() ? m.centreOfMass : m.centreOfVolume;
+        html += row(m.weighed() ? tr("Centre of mass") : tr("Centre of volume"),
                     QStringLiteral("%1, %2, %3").arg(text(units::formatLength(at.X(), u, false)),
                                                      text(units::formatLength(at.Y(), u, false)),
                                                      text(units::formatLength(at.Z(), u))));
     }
     html += QStringLiteral("</table>");
-    if (!weightless.isEmpty()) {
-        const QString names = weightless.mid(0, 5).join(QStringLiteral(", ")) + (weightless.size() > 5 ? tr(", …") : QString());
+    if (!m.weightless.isEmpty()) {
+        const QString names =
+            m.weightless.mid(0, 5).join(QStringLiteral(", ")) + (m.weightless.size() > 5 ? tr(", …") : QString());
         html += tr("<p>%n component(s) have no material and weigh nothing here: %1.</p>", nullptr,
-                   static_cast<int>(weightless.size()))
+                   static_cast<int>(m.weightless.size()))
                     .arg(names.toHtmlEscaped());
     }
     QMessageBox box(this);
@@ -402,7 +377,11 @@ void MainWindow::openComponentPart(const QUuid& component) {
         showStatus(c->message, 8000);
         return;
     }
-    openPart(c->file);
+    if (assembly::isAssemblyFile(c->file)) {
+        openAssembly(c->file);
+    } else {
+        openPart(c->file);
+    }
 }
 
 void MainWindow::editComponents(const QString& label, const QList<QUuid>& ids,
@@ -569,6 +548,17 @@ void MainWindow::runAssemblyDemo(const QString& demo) {
             openStepAssembly(step, file, folder.filePath(QStringLiteral("vice from step")), &error);
         spdlog::info("demo assembly: STEP written {}, {} instances of {} parts read, opened {} {}", written.ok,
                      step.instances.size(), step.parts.size(), opened, error.toStdString());
+    } else if (demo == QLatin1String("assembly-nested")) {
+        // A new assembly of two of this one, each a rigid sub-assembly.
+        const QString file = a->filePath();
+        assembly::AssemblyDocument* outer = newAssembly();
+        insertComponent(file);
+        insertComponent(file);
+        const auto& made = outer->model().components;
+        spdlog::info("demo assembly: {} sub-assemblies, {} bodies each, {} parts in all", made.size(),
+                     made.empty() || !made[0].part ? 0 : made[0].part->bodies.size(),
+                     assembly::exportOf(outer->model(), {0.6, 0.6, 0.6}, false).instances.size());
+        QTimer::singleShot(0, this, [this] { showBom(); });
     } else if (demo == QLatin1String("assembly-measure")) {
         // From the fixed jaw plate's front to the sliding one's, across two components.
         startCommand(std::make_unique<MeasureCommand>(*this));
@@ -628,6 +618,16 @@ void MainWindow::connectAssemblyTree() {
     connect(t, &AssemblyTreePanel::visibilityRequested, this, [this](const QList<QUuid>& ids, bool visible) {
         editComponents(visible ? tr("Show Components") : tr("Hide Components"), ids,
                        [visible](assembly::Component& c) { c.hidden = !visible; });
+    });
+    connect(t, &AssemblyTreePanel::isolateRequested, this, [this](const QList<QUuid>& ids) {
+        QList<QUuid> all;
+        if (const assembly::AssemblyDocument* a = activeAssembly()) {
+            for (const assembly::Component& c : a->model().components) {
+                all << c.id;
+            }
+        }
+        editComponents(ids.isEmpty() ? tr("Show All") : tr("Isolate"), all,
+                       [&ids](assembly::Component& c) { c.hidden = !ids.isEmpty() && !ids.contains(c.id); });
     });
     connect(t, &AssemblyTreePanel::suppressRequested, this, [this](const QList<QUuid>& ids, bool suppressed) {
         editComponents(suppressed ? tr("Suppress Components") : tr("Unsuppress Components"), ids,

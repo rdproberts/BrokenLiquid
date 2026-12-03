@@ -1,9 +1,6 @@
 #include "assembly/Bom.h"
 
-#include "kernel/ShapeInfo.h"
-
-#include <BRep_Builder.hxx>
-#include <TopoDS_Compound.hxx>
+#include "assembly/Mass.h"
 
 #include <QDir>
 #include <QFileInfo>
@@ -21,21 +18,6 @@ QString plain(const QString& name) {
     return s;
 }
 
-double massOf(const doc::PartModel& part) {
-    if (!part.material.isSet()) {
-        return 0.0;
-    }
-    BRep_Builder builder;
-    TopoDS_Compound all;
-    builder.MakeCompound(all);
-    for (const doc::Body& b : part.bodies) {
-        if (b.visible && !b.shape.IsNull()) {
-            builder.Add(all, b.shape);
-        }
-    }
-    return kernel::massProperties(all, part.material.density).mass;
-}
-
 QString quoted(const QString& text) {
     if (!text.contains(QLatin1Char(',')) && !text.contains(QLatin1Char('"')) && !text.contains(QLatin1Char('\n'))) {
         return text;
@@ -45,28 +27,34 @@ QString quoted(const QString& text) {
     return QLatin1Char('"') + s + QLatin1Char('"');
 }
 
-} // namespace
-
-std::vector<BomItem> billOfMaterials(const AssemblyModel& model) {
-    std::vector<BomItem> items;
-    QMap<QString, size_t> byFile;
+// Adds the model's components to `items`; `top` is the top-level component they are in.
+void addItems(const AssemblyModel& model, BomKind kind, const QUuid& top, std::vector<BomItem>& items,
+              QMap<QString, size_t>& byFile) {
     for (const Component& c : model.components) {
         if (c.suppressed) {
             continue;
         }
+        const QUuid component = top.isNull() ? c.id : top;
+        if (kind == BomKind::PartsOnly && c.assembly) {
+            addItems(*c.assembly, kind, component, items, byFile);
+            continue;
+        }
         const QString key = QDir::cleanPath(c.file).toLower();
-        const auto known = byFile.constFind(key);
-        if (known != byFile.constEnd()) {
-            ++items[*known].quantity;
-            items[*known].components.push_back(c.id);
+        if (const auto known = byFile.constFind(key); known != byFile.constEnd()) {
+            BomItem& item = items[*known];
+            ++item.quantity;
+            if (item.components.back() != component) {
+                item.components.push_back(component);
+            }
             continue;
         }
         BomItem item;
         item.number = static_cast<int>(items.size()) + 1;
         item.quantity = 1;
         item.file = c.file;
+        item.assembly = c.assembly != nullptr;
         item.partNumber = QFileInfo(c.file).completeBaseName();
-        item.components.push_back(c.id);
+        item.components.push_back(component);
         if (c.part) {
             for (const doc::CustomProperty& p : c.part->properties) {
                 if (plain(p.name) == QLatin1String("partnumber")) {
@@ -80,11 +68,20 @@ std::vector<BomItem> billOfMaterials(const AssemblyModel& model) {
                 }
             }
             item.material = c.part->material.name;
-            item.mass = massOf(*c.part);
+            const MassSummary mass = massOf(c);
+            item.mass = mass.weighed() ? mass.mass : 0.0;
         }
         byFile.insert(key, items.size());
         items.push_back(std::move(item));
     }
+}
+
+} // namespace
+
+std::vector<BomItem> billOfMaterials(const AssemblyModel& model, BomKind kind) {
+    std::vector<BomItem> items;
+    QMap<QString, size_t> byFile;
+    addItems(model, kind, {}, items, byFile);
     return items;
 }
 

@@ -1,6 +1,8 @@
 #include "assembly/AssemblyRebuild.h"
 
+#include "assembly/AssemblyFile.h"
 #include "assembly/MateGeometry.h"
+#include "assembly/SubAssembly.h"
 #include "doc/Archive.h"
 #include "doc/PartFile.h"
 #include "doc/Rebuild.h"
@@ -14,6 +16,7 @@
 #include <nlohmann/json.hpp>
 #include <spdlog/spdlog.h>
 
+#include <algorithm>
 #include <chrono>
 
 namespace bl::assembly {
@@ -49,13 +52,15 @@ Placement placementOf(const solver::Pose& pose) {
     return p;
 }
 
-// Part files below `folder` by their file id, for finding moved files.
+// Part and assembly files below `folder` by their file id, for finding moved files.
 std::map<QUuid, QString> partFilesIn(const QString& folder) {
     std::map<QUuid, QString> out;
     constexpr int kMostFiles = 5000; // a whole drive is not searched
     int seen = 0;
-    QDirIterator it(folder, QStringList{QStringLiteral("*.%1").arg(QLatin1String(doc::kPartExtension))}, QDir::Files,
-                    QDirIterator::Subdirectories);
+    QDirIterator it(folder,
+                    QStringList{QStringLiteral("*.%1").arg(QLatin1String(doc::kPartExtension)),
+                                QStringLiteral("*.%1").arg(QLatin1String(kAssemblyExtension))},
+                    QDir::Files, QDirIterator::Subdirectories);
     while (it.hasNext() && seen++ < kMostFiles) {
         const QString path = it.next();
         if (const QUuid id = partFileId(path); !id.isNull()) {
@@ -73,22 +78,69 @@ void setState(Mate& mate, MateState state, const QString& message) {
 
 } // namespace
 
+PartCache::Opening::Opening(PartCache& cache, const QString& file) : m_cache(cache), m_open(!file.isEmpty()) {
+    if (m_open) {
+        m_cache.m_opening.push_back(keyOf(file));
+    }
+}
+PartCache::Opening::~Opening() {
+    if (m_open) {
+        m_cache.m_opening.pop_back();
+    }
+}
+
+// Whether the entry still stands for its file (last changed `modified`) and, for an assembly, for the
+// files it uses.
+bool PartCache::current(const Entry& entry, const QDateTime& modified) {
+    if (entry.live) {
+        return true;
+    }
+    if (entry.modified != modified) {
+        return false;
+    }
+    if (!entry.assembly) {
+        return true;
+    }
+    const auto& used = entry.assembly->components;
+    return std::all_of(used.begin(), used.end(), [this](const Component& c) {
+        return c.suppressed || (QFileInfo::exists(c.file) ? get(c.file).part : nullptr) == c.part;
+    });
+}
+
 const PartCache::Entry& PartCache::get(const QString& file) {
     const QString key = keyOf(file);
+    if (std::find(m_opening.begin(), m_opening.end(), key) != m_opening.end()) {
+        m_circular.error = QObject::tr("%1 cannot be used inside itself.").arg(QFileInfo(file).fileName());
+        return m_circular;
+    }
+    const Opening opening(*this, file);
     const QDateTime modified = QFileInfo(file).lastModified();
-    if (const auto it = m_entries.find(key); it != m_entries.end() && (it->second.modified == modified || it->second.live)) {
+    if (const auto it = m_entries.find(key); it != m_entries.end() && current(it->second, modified)) {
         return it->second;
     }
     const auto started = std::chrono::steady_clock::now();
     Entry entry;
     entry.modified = modified;
-    doc::LoadedPart loaded = doc::loadPart(file);
-    if (!loaded.ok) {
-        entry.error = loaded.error;
+    if (isAssemblyFile(file)) {
+        LoadedAssembly loaded = loadAssembly(file);
+        if (!loaded.ok) {
+            entry.error = loaded.error;
+        } else {
+            rebuild(loaded.model, *this, QFileInfo(file).absolutePath());
+            entry.part = std::make_shared<doc::PartModel>(asPart(loaded.model));
+            entry.assembly = std::make_shared<AssemblyModel>(std::move(loaded.model));
+        }
     } else {
-        auto part = std::make_shared<doc::PartModel>(std::move(loaded.model));
-        doc::rebuild(*part);
-        entry.part = std::move(part);
+        doc::LoadedPart loaded = doc::loadPart(file);
+        if (!loaded.ok) {
+            entry.error = loaded.error;
+        } else {
+            auto part = std::make_shared<doc::PartModel>(std::move(loaded.model));
+            doc::rebuild(*part);
+            entry.part = std::move(part);
+        }
+    }
+    if (entry.part) {
         spdlog::info("assembly: built {} in {} ms", file.toStdString(),
                      std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - started).count());
     }
@@ -98,6 +150,7 @@ const PartCache::Entry& PartCache::get(const QString& file) {
 void PartCache::put(const QString& file, std::shared_ptr<const doc::PartModel> part) {
     Entry& entry = m_entries[keyOf(file)];
     entry.part = std::move(part);
+    entry.assembly.reset();
     entry.error.clear();
     entry.modified = QFileInfo(file).lastModified();
     entry.live = true;
@@ -121,11 +174,13 @@ QUuid partFileId(const QString& path) {
     return QUuid::fromString(QString::fromStdString(model.at("fileId").get<std::string>()));
 }
 
-void rebuild(AssemblyModel& model, PartCache& cache, const QString& folder) {
+void rebuild(AssemblyModel& model, PartCache& cache, const QString& folder, const QString& file) {
     const auto started = std::chrono::steady_clock::now();
+    const PartCache::Opening opening(cache, file);
     std::optional<std::map<QUuid, QString>> byId; // searched once, when a file is missing
     for (Component& c : model.components) {
         c.part.reset();
+        c.assembly.reset();
         c.state = ComponentState::Ok;
         c.message.clear();
         if (c.suppressed) {
@@ -152,6 +207,16 @@ void rebuild(AssemblyModel& model, PartCache& cache, const QString& folder) {
             continue;
         }
         c.part = entry.part;
+        c.assembly = entry.assembly;
+        if (c.assembly) {
+            const auto& inside = c.assembly->components;
+            const auto lost = std::count_if(inside.begin(), inside.end(), [](const Component& i) {
+                return i.state != ComponentState::Ok || (!i.suppressed && !i.message.isEmpty());
+            });
+            if (lost > 0) {
+                c.message = QObject::tr("%n component(s) in it could not be opened.", nullptr, static_cast<int>(lost));
+            }
+        }
         if (c.fileId.isNull()) {
             c.fileId = entry.part->fileId;
         }

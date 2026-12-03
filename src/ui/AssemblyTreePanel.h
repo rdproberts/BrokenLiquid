@@ -40,6 +40,7 @@ signals:
     void openPartRequested(const QUuid& component);
     void fixRequested(const QList<QUuid>& components, bool fixed);
     void visibilityRequested(const QList<QUuid>& components, bool visible);
+    void isolateRequested(const QList<QUuid>& components); // hide the others; none: show everything
     void suppressRequested(const QList<QUuid>& components, bool suppressed);
     void transparencyRequested(const QList<QUuid>& components, bool transparent);
     void componentRenameRequested(const QUuid& component, const QString& name);

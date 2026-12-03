@@ -2145,17 +2145,26 @@ void MainWindow::autosaveNow() {
     }
     std::vector<QUuid> open;
     for (DocumentView* view : views()) {
-        const doc::Document* d = view->document();
-        if (!d) {
-            continue; // assemblies are not autosaved yet
-        }
+        const doc::DocumentBase* d = view->base();
         open.push_back(d->id());
         if (!d->isModified()) {
             m_autosave->remove(d->id());
             continue;
         }
         QString error;
-        if (!m_autosave->write(d->id(), d->model(), d->title(), d->filePath(), d->revision(), &error)) {
+        bool written = false;
+        if (const assembly::AssemblyDocument* a = view->assembly()) {
+            // During a drag this writes the state before it, and ending the drag does not change the
+            // revision: the two must not count as the same content.
+            const auto content = a->revision() * 2 + (a->dragging() ? 1 : 0);
+            written = m_autosave->write(
+                a->id(), QLatin1String(assembly::kAssemblyExtension),
+                [a](const QString& path, QString* why) { return assembly::saveAssembly(a->committed(), path, why); },
+                a->title(), a->filePath(), content, &error);
+        } else if (const doc::Document* part = view->document()) {
+            written = m_autosave->write(part->id(), part->model(), part->title(), part->filePath(), part->revision(), &error);
+        }
+        if (!written) {
             spdlog::warn("autosave of {} failed: {}", d->title().toStdString(), error.toStdString());
         }
     }
@@ -2215,9 +2224,25 @@ void MainWindow::recoverDocuments(bool ask) {
 
     int recovered = 0;
     for (const doc::RecoverableDocument& r : found) {
-        doc::LoadedPart loaded = doc::loadPart(r.file);
-        if (!loaded.ok) {
-            QMessageBox::warning(this, tr("Recover"), tr("%1 could not be recovered.\n\n%2").arg(r.title, loaded.error));
+        std::unique_ptr<doc::DocumentBase> document;
+        QString error;
+        if (QFileInfo(r.file).fileName().contains(QStringLiteral(".blasm"))) { // or .blasm.bak
+            assembly::LoadedAssembly loaded = assembly::loadAssembly(r.file);
+            error = loaded.error;
+            if (loaded.ok) {
+                document = std::make_unique<assembly::AssemblyDocument>(r.title, std::move(loaded.model), *m_partCache,
+                                                                        r.originalPath);
+            }
+        } else {
+            doc::LoadedPart loaded = doc::loadPart(r.file);
+            error = loaded.error;
+            if (loaded.ok) {
+                document = std::make_unique<doc::Document>(doc::DocumentType::Part, r.title, std::move(loaded.model));
+                document->setFilePath(r.originalPath);
+            }
+        }
+        if (!document) {
+            QMessageBox::warning(this, tr("Recover"), tr("%1 could not be recovered.\n\n%2").arg(r.title, error));
             if (!m_autosave) {
                 return;
             }
@@ -2226,8 +2251,6 @@ void MainWindow::recoverDocuments(bool ask) {
         if (doc::Document* d = activeDocument(); d && d->isPristine() && d->filePath().isEmpty()) {
             closeDocument(m_documents->indexOf(m_activeView));
         }
-        auto document = std::make_unique<doc::Document>(doc::DocumentType::Part, r.title, std::move(loaded.model));
-        document->setFilePath(r.originalPath);
         document->markRecovered();
         addDocument(std::move(document));
         m_autosave->discard(r);
@@ -2236,7 +2259,7 @@ void MainWindow::recoverDocuments(bool ask) {
     m_autosave->releaseRecoverable();
     autosaveNow(); // straight into this session, so a second crash loses nothing
     if (recovered > 0) {
-        showStatus(recovered == 1 ? tr("Recovered %1. Save it to keep the changes.").arg(activeDocument()->title())
+        showStatus(recovered == 1 ? tr("Recovered %1. Save it to keep the changes.").arg(m_activeView->base()->title())
                                   : tr("Recovered %n documents. Save them to keep the changes.", nullptr, recovered),
                    8000);
     }

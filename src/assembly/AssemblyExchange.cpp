@@ -85,11 +85,17 @@ ImportedAssembly importStepAssembly(const kernel::StepAssembly& step, const QStr
     return out;
 }
 
-AssemblyExport exportOf(const AssemblyModel& model, const std::array<double, 3>& defaultColor, bool detached) {
-    AssemblyExport out;
-    std::map<const doc::PartModel*, size_t> parts;
+namespace {
+
+void addExport(const AssemblyModel& model, const gp_Trsf& at, const std::array<double, 3>& defaultColor, bool detached,
+               std::map<const doc::PartModel*, size_t>& parts, AssemblyExport& out) {
     for (const Component& c : model.components) {
         if (!c.part || c.suppressed || c.hidden) {
+            continue;
+        }
+        const gp_Trsf here = at * c.placement.trsf();
+        if (c.assembly) {
+            addExport(*c.assembly, here, defaultColor, detached, parts, out);
             continue;
         }
         const auto [known, fresh] = parts.try_emplace(c.part.get(), out.parts.size());
@@ -112,9 +118,17 @@ AssemblyExport exportOf(const AssemblyModel& model, const std::array<double, 3>&
         kernel::StepInstance i;
         i.part = known->second;
         i.name = c.name.toStdString();
-        i.at = c.placement.trsf();
+        i.at = here;
         out.instances.push_back(std::move(i));
     }
+}
+
+} // namespace
+
+AssemblyExport exportOf(const AssemblyModel& model, const std::array<double, 3>& defaultColor, bool detached) {
+    AssemblyExport out;
+    std::map<const doc::PartModel*, size_t> parts;
+    addExport(model, gp_Trsf(), defaultColor, detached, parts, out);
     return out;
 }
 

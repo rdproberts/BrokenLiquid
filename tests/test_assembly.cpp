@@ -8,7 +8,9 @@
 #include "assembly/AssemblyRebuild.h"
 #include "assembly/Bom.h"
 #include "assembly/Interference.h"
+#include "assembly/Mass.h"
 #include "assembly/MateGeometry.h"
+#include "doc/Autosave.h"
 #include "doc/PartFile.h"
 #include "doc/Rebuild.h"
 #include "kernel/Naming.h"
@@ -623,4 +625,168 @@ TEST(Assembly, StepRoundTripKeepsPartsAndPlaces) {
                                                              kernel::ExportFormat::Stl);
     EXPECT_TRUE(mesh.ok) << mesh.error;
     EXPECT_GT(mesh.triangles, 50u);
+}
+
+// The pin in its plate, saved as an assembly file and used twice in another assembly.
+struct NestedAssembly {
+    PinInPlate inner;
+    QString innerFile;
+    AssemblyModel model;
+    assembly::PartCache cache;
+
+    NestedAssembly() {
+        assembly::rebuild(inner.model, inner.cache, inner.dir.path()); // the pin goes into the plate
+        innerFile = inner.dir.filePath(QStringLiteral("pin in plate.blasm"));
+        EXPECT_TRUE(assembly::saveAssembly(inner.model, innerFile));
+        model.components.push_back(componentOf(model, innerFile));
+        model.components[0].fixed = true;
+        model.components.push_back(componentOf(model, innerFile));
+        model.components[1].placement.position = gp_XYZ(3, -4, 50);
+        rebuild();
+    }
+    void rebuild() { assembly::rebuild(model, cache, inner.dir.path()); }
+};
+
+TEST(Assembly, SubAssembliesAreRigidPartsOfTheirOwn) {
+    NestedAssembly a;
+    for (const Component& c : a.model.components) {
+        ASSERT_EQ(c.state, assembly::ComponentState::Ok) << c.message.toStdString();
+        ASSERT_TRUE(c.assembly && c.part);
+        EXPECT_TRUE(c.message.isEmpty()) << c.message.toStdString();
+        EXPECT_EQ(c.part->bodies.size(), 2u);
+    }
+    EXPECT_EQ(a.model.components[0].part, a.model.components[1].part); // built once
+    EXPECT_EQ(a.model.components[0].name, QStringLiteral("pin in plate<1>"));
+    EXPECT_EQ(a.model.components[0].fileId, a.inner.model.fileId);
+
+    // The second one stands on the first: its plate's bottom on the end of the first one's pin, the
+    // pins in line.
+    const doc::PartModel& part = *a.model.components[0].part;
+    const gp_Pnt pinAt = gp_Pnt(0, 0, 0).Transformed(a.inner.model.components[1].placement.trsf());
+    const MateRef pinEnd = faceRef(a.model.components[0], faceOf(part, flatAt(pinAt.Z() + 30.0, 1.0)));
+    const MateRef bottom = faceRef(a.model.components[1], faceOf(part, flatAt(0.0, -1.0)));
+    const MateRef hole = faceRef(a.model.components[0], faceOf(part, cylinder(5.0)));
+    const MateRef hole2 = faceRef(a.model.components[1], faceOf(part, cylinder(5.0)));
+    a.model.mates.push_back(mateOf(a.model, MateType::Coincident, pinEnd, bottom));
+    assembly::orient(a.model, a.model.mates.back());
+    a.model.mates.push_back(mateOf(a.model, MateType::Concentric, hole, hole2));
+    assembly::orient(a.model, a.model.mates.back());
+    a.rebuild();
+    const auto expectMated = [](const AssemblyModel& m) {
+        for (const Mate& mate : m.mates) {
+            EXPECT_EQ(mate.state, MateState::Ok) << mate.message.toStdString();
+            EXPECT_FALSE(mate.warning) << mate.message.toStdString();
+        }
+        EXPECT_EQ(m.components[1].freedom, 1); // it turns on the pins
+    };
+    expectMated(a.model);
+    EXPECT_NEAR(a.model.components[1].placement.position.Z(), pinAt.Z() + 30.0, 1e-7);
+
+    // Saved and opened again with nothing cached.
+    const QString file = a.inner.dir.filePath(QStringLiteral("stack.blasm"));
+    ASSERT_TRUE(assembly::saveAssembly(a.model, file));
+    assembly::LoadedAssembly loaded = assembly::loadAssembly(file);
+    ASSERT_TRUE(loaded.ok);
+    assembly::PartCache fresh;
+    assembly::rebuild(loaded.model, fresh, a.inner.dir.path(), file);
+    expectMated(loaded.model);
+
+    // Data taken from it goes through to the parts.
+    const std::vector<assembly::BomItem> top = assembly::billOfMaterials(a.model);
+    ASSERT_EQ(top.size(), 1u);
+    EXPECT_TRUE(top[0].assembly);
+    EXPECT_EQ(top[0].quantity, 2);
+    const std::vector<assembly::BomItem> parts = assembly::billOfMaterials(a.model, assembly::BomKind::PartsOnly);
+    ASSERT_EQ(parts.size(), 2u);
+    EXPECT_EQ(parts[0].quantity, 2);
+    EXPECT_EQ(parts[1].quantity, 2);
+    EXPECT_EQ(parts[0].components, (std::vector<QUuid>{a.model.components[0].id, a.model.components[1].id}));
+
+    const assembly::AssemblyExport whole = assembly::exportOf(a.model, {0.5, 0.5, 0.5}, false);
+    ASSERT_EQ(whole.parts.size(), 2u);
+    ASSERT_EQ(whole.instances.size(), 4u);
+    const gp_Pnt second = gp_Pnt(0, 0, 0).Transformed(whole.instances[3].at);
+    const gp_Pnt expected = pinAt.Transformed(a.model.components[1].placement.trsf());
+    EXPECT_LT(second.Distance(expected), 1e-9);
+}
+
+TEST(Assembly, SubAssembliesFollowTheirFiles) {
+    NestedAssembly a;
+    const std::shared_ptr<const doc::PartModel> before = a.model.components[0].part;
+    a.rebuild();
+    EXPECT_EQ(a.model.components[0].part, before); // nothing changed: nothing built again
+
+    // A part inside it changed on disk: it is built again.
+    const QDateTime later = QDateTime::currentDateTime().addSecs(5);
+    savedPart(extrudedPart([](sketch::Sketch& s) { s.addCircle(0, 0, 5); }, 45.0), a.inner.pinFile);
+    {
+        QFile file(a.inner.pinFile);
+        ASSERT_TRUE(file.open(QIODevice::ReadWrite));
+        ASSERT_TRUE(file.setFileTime(later, QFileDevice::FileModificationTime));
+    }
+    a.rebuild();
+    EXPECT_NE(a.model.components[0].part, before);
+    const assembly::MassSummary m = assembly::massOf(a.model);
+    EXPECT_EQ(m.components, 2);
+    EXPECT_NEAR(m.volume, 2.0 * ((40.0 * 30.0 - std::numbers::pi * 25.0) * 10.0 + std::numbers::pi * 25.0 * 45.0), 1e-3);
+    EXPECT_FALSE(m.weighed());
+    EXPECT_EQ(m.weightless.size(), 2);
+
+    // A part inside it gone: the rest still shows, and the component says so.
+    ASSERT_TRUE(QFile::remove(a.inner.pinFile));
+    a.rebuild();
+    EXPECT_EQ(a.model.components[0].state, assembly::ComponentState::Ok);
+    EXPECT_EQ(a.model.components[0].part->bodies.size(), 1u);
+    EXPECT_FALSE(a.model.components[0].message.isEmpty());
+}
+
+TEST(Assembly, AssembliesDoNotGoIntoThemselves) {
+    NestedAssembly a;
+    // The outer assembly's file used in itself.
+    const QString file = a.inner.dir.filePath(QStringLiteral("outer.blasm"));
+    AssemblyModel outer = a.model;
+    outer.components.push_back(componentOf(outer, file));
+    ASSERT_TRUE(assembly::saveAssembly(outer, file));
+    assembly::rebuild(outer, a.cache, a.inner.dir.path(), file);
+    EXPECT_EQ(outer.components[0].state, assembly::ComponentState::Ok);
+    EXPECT_EQ(outer.components[2].state, assembly::ComponentState::Failed);
+    EXPECT_FALSE(outer.components[2].message.isEmpty());
+
+    // And round a corner: the inner one uses the outer one, which uses the inner one.
+    AssemblyModel inner = a.inner.model;
+    inner.components.push_back(componentOf(inner, file));
+    ASSERT_TRUE(assembly::saveAssembly(inner, a.innerFile));
+    assembly::PartCache cache;
+    assembly::LoadedAssembly loaded = assembly::loadAssembly(file);
+    ASSERT_TRUE(loaded.ok);
+    assembly::rebuild(loaded.model, cache, a.inner.dir.path(), file);
+    EXPECT_EQ(loaded.model.components[0].state, assembly::ComponentState::Ok);
+    EXPECT_FALSE(loaded.model.components[0].message.isEmpty()); // without the part that would go round
+    EXPECT_EQ(loaded.model.components[2].state, assembly::ComponentState::Failed);
+    assembly::rebuild(loaded.model, cache, a.inner.dir.path(), file); // and again, with what is cached
+    EXPECT_EQ(loaded.model.components[0].part->bodies.size(), 2u);
+}
+
+TEST(Assembly, CrashedSessionsGiveAssembliesBack) {
+    PinInPlate a;
+    QTemporaryDir root;
+    doc::AutosaveSession crashed(root.path());
+    const auto save = [&a](const QString& path, QString* error) { return assembly::saveAssembly(a.model, path, error); };
+    ASSERT_TRUE(crashed.write(QUuid::createUuid(), QLatin1String(assembly::kAssemblyExtension), save,
+                              QStringLiteral("Assembly1"), {}, 1));
+    crashed.simulateCrash();
+
+    doc::AutosaveSession next(root.path());
+    const std::vector<doc::RecoverableDocument> found = next.findRecoverable();
+    ASSERT_EQ(found.size(), 1u);
+    EXPECT_EQ(found[0].title, QStringLiteral("Assembly1"));
+    EXPECT_TRUE(found[0].file.endsWith(QStringLiteral(".blasm")));
+    assembly::LoadedAssembly loaded = assembly::loadAssembly(found[0].file);
+    ASSERT_TRUE(loaded.ok);
+    assembly::PartCache cache;
+    assembly::rebuild(loaded.model, cache); // the parts are found from the autosave folder too
+    ASSERT_EQ(loaded.model.components.size(), 2u);
+    expectPinSeated(loaded.model.components[1]);
+    next.discard(found[0]);
+    EXPECT_FALSE(QFileInfo::exists(found[0].file));
 }
