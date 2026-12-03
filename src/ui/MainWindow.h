@@ -14,6 +14,7 @@
 #include <QMainWindow>
 #include <QPointer>
 
+#include <filesystem>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -23,12 +24,16 @@ class QDockWidget;
 class QLabel;
 class QLineEdit;
 class QMenu;
+class QNetworkAccessManager;
 class QShortcut;
 class QStackedWidget;
 class QTabWidget;
 class QTimer;
 class QToolButton;
 
+namespace bl {
+struct Release;
+}
 namespace bl::doc {
 class AutosaveSession;
 class Document;
@@ -91,6 +96,12 @@ public:
     // Starts autosaving modified documents and, if an earlier session crashed, offers to recover
     // its documents (`ask` false: recovers them without asking, for the smoke test).
     void startAutosave(bool ask = true);
+    // Looks for a new version if the user wants that and it is time again.
+    void checkForUpdatesDaily();
+    // Says that BrokenLiquid crashed last time and where the reports are.
+    void offerCrashReports(const std::vector<std::filesystem::path>& reports);
+    // An exception that reached the event loop: the app goes on, the user is told.
+    void reportException(const QString& what);
     // Looks for plugins (again) and puts their commands into Tools > Plugins.
     void loadPlugins();
 
@@ -248,6 +259,8 @@ private:
     void showHelp(const QString& page);
     QStringList brokenHelpLinks() const;
     void runHelpDemo(const QString& demo);
+    void checkForUpdates(bool asked);
+    void showRelease(const Release& release, bool asked);
     // Scripts (MainWindowScripts.cpp)
     class ScriptHost;
     struct ScriptHostDeleter {
@@ -361,6 +374,8 @@ private:
     QDockWidget* m_consoleDock = nullptr;
     PythonConsole* m_console = nullptr;
     HelpWindow* m_help = nullptr;
+    QNetworkAccessManager* m_network = nullptr; // made for the first update check
+    bool m_reportingException = false;
     std::unique_ptr<ScriptHost, ScriptHostDeleter> m_scriptHost;
     struct ScriptDocument {
         QPointer<DocumentView> view;

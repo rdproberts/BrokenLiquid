@@ -40,6 +40,7 @@ private:
     // Application settings
     QComboBox* m_theme = nullptr;
     QCheckBox* m_splash = nullptr;
+    QCheckBox* m_updates = nullptr;
     QCheckBox* m_reverseZoom = nullptr;
     QComboBox* m_defaultUnits = nullptr;
     QSpinBox* m_defaultDecimals = nullptr;

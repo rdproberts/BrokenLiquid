@@ -7,6 +7,7 @@
 #include "ui/Icons.h"
 
 #include <QAction>
+#include <QCheckBox>
 #include <QComboBox>
 #include <QFileInfo>
 #include <QFormLayout>
@@ -147,6 +148,10 @@ QWidget* HomePage::makeFirstRun() {
     form->addRow(tr("Theme"), theme);
     static_cast<QVBoxLayout*>(frame->layout())->addLayout(form);
 
+    auto* updates = new QCheckBox(tr("Look for a new version once a day"), frame);
+    updates->setToolTip(tr("Asks GitHub for the number of the latest version. Nothing about you or your work is sent."));
+    form->addRow(QString(), updates);
+
     auto* done = new QPushButton(tr("Get started"), frame);
     done->setObjectName(QStringLiteral("HomePrimary"));
     done->setDefault(true);
@@ -155,11 +160,12 @@ QWidget* HomePage::makeFirstRun() {
     buttons->addWidget(done);
     static_cast<QVBoxLayout*>(frame->layout())->addLayout(buttons);
 
-    connect(done, &QPushButton::clicked, this, [this, units, standard, theme] {
+    connect(done, &QPushButton::clicked, this, [this, units, standard, theme, updates] {
         Settings& s = Settings::global();
         s.set("units.default", units->currentData().toString().toStdString());
         s.set("drawing.standard", standard->currentText().toStdString());
         s.set("ui.theme", theme->currentData().toString().toStdString());
+        s.set("updates.check", updates->isChecked());
         s.set("app.firstRunDone", true);
         s.save();
         m_firstRun->hide();

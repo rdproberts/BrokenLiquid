@@ -6,6 +6,7 @@
 #include "ui/AssemblyTreePanel.h"
 
 #include "bl/Version.h"
+#include "core/CrashHandler.h"
 #include "core/Log.h"
 #include "core/Paths.h"
 #include "core/Settings.h"
@@ -786,7 +787,7 @@ void MainWindow::buildMenus() {
     addAll(tools, {nullptr, "tools.options"});
 
     QMenu* help = menuBar()->addMenu(tr("&Help"));
-    addAll(help, {"help.basics", "help.keys", "help.python", nullptr, "help.graphics", "help.logs", nullptr, "help.about"});
+    addAll(help, {"help.basics", "help.keys", "help.python", nullptr, "help.graphics", "help.logs", nullptr, "help.updates", "help.about"});
 }
 
 void MainWindow::buildQuickAccess() {
@@ -2279,7 +2280,7 @@ void MainWindow::applyAutosaveInterval() {
     if (!m_autosaveTimer) {
         return;
     }
-    const int minutes = std::clamp(Settings::global().get<int>("files.autosaveMinutes", 10), 0, 120);
+    const int minutes = std::clamp(Settings::global().get<int>("files.autosaveMinutes", 5), 0, 120);
     if (minutes == 0) {
         m_autosaveTimer->stop();
     } else {
@@ -3083,6 +3084,9 @@ void MainWindow::closeEvent(QCloseEvent* event) {
 // --- Smoke test ------------------------------------------------------------------------------------
 
 void MainWindow::runDemo(const QString& demo) {
+    if (demo.startsWith(QLatin1String("crash-"))) { // crash-access, crash-throw, crash-abort, crash-stack, crash-virtual
+        crash::crashOnPurpose(demo.sliced(6).toLatin1().constData());
+    }
     if (demo.startsWith(QLatin1String("help"))) {
         runHelpDemo(demo);
         return;

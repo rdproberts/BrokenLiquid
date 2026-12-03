@@ -5,7 +5,8 @@ add_library(bl_core STATIC
     core/Log.cpp
     core/Paths.cpp
     core/Settings.cpp
-    core/CrashHandler.cpp
+    core/CrashHandler.cpp    core/CrashHandler.h
+    core/Release.cpp         core/Release.h
     core/ProcessInfo.cpp     core/ProcessInfo.h
     core/Units.cpp           core/Units.h
     core/Expression.cpp      core/Expression.h
@@ -194,7 +195,7 @@ add_library(bl_ui STATIC
     ui/PythonConsole.cpp     ui/PythonConsole.h)
 add_library(bl::ui ALIAS bl_ui)
 target_link_libraries(bl_ui PUBLIC bl::render bl::drawing bl::python Qt6::Widgets Qt6::Svg Qt6::Concurrent
-    PRIVATE Qt6::PrintSupport bl::bench_models)
+    PRIVATE Qt6::PrintSupport Qt6::Network bl::bench_models)
 
 # --- app: executable --------------------------------------------------------------------------------
 file(GLOB BL_ICON_FILES CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/resources/icons/*.svg)

@@ -914,12 +914,15 @@ timestamp. SmartScreen reputation builds up over downloads.
 
 ### 10.5 Updates, crashes, privacy
 
-- **Update check:** off by default, opt-in on first run. One HTTPS GET of a public JSON release
-  feed; no identifiers sent. Shows release notes and a download link. WinSparkle (MIT) later for
-  in-app install.
-- **Crash handling:** unhandled-exception filter writes a minidump + last log lines to
-  `%LOCALAPPDATA%\BrokenLiquid\crashdumps\`; next launch offers to open the folder. No automatic
-  upload.
+- **Update check:** off by default, opt-in on first run or in Options; Help > Check for Updates asks
+  once. One HTTPS GET of a public JSON release feed a day; no identifiers sent. Shows release notes
+  and a download link. WinSparkle (MIT) later for in-app install. `BL_RELEASE_FEED` points the check
+  at another feed for tests.
+- **Crash handling:** a crash of any kind (access violation, exception nobody caught, `abort()`, stack
+  overflow, pure virtual call) writes a minidump to `%LOCALAPPDATA%\BrokenLiquid\crashdumps\`; the
+  next launch puts the last log lines beside it and offers to open the folder. The latest ten are
+  kept. No automatic upload. An exception that reaches the event loop is shown as a message and the
+  program goes on.
 - **Versioning:** SemVer (`1.2.3`); stable and beta channels.
 
 ### 10.6 CI/CD (GitHub Actions or similar)

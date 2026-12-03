@@ -36,6 +36,7 @@ add_executable(bl_tests
     test_mate_solver.cpp
     test_step_fuzz.cpp
     test_python.cpp
+    test_release.cpp
     test_performance.cpp)
 # Qt6::CorePrivate: the fuzz test reads and writes .blpart containers (QZipReader/QZipWriter).
 target_link_libraries(bl_tests PRIVATE bl::kernel bl::doc bl::assembly bl::drawing bl::python bl::sketch bl::bench_models Qt6::CorePrivate GTest::gtest GTest::gtest_main)

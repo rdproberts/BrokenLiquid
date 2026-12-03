@@ -15,6 +15,7 @@
 #include <Message.hxx>
 #include <Message_Messenger.hxx>
 #include <Message_Printer.hxx>
+#include <Standard_Failure.hxx>
 #include <Standard_Version.hxx>
 
 #include <spdlog/spdlog.h>
@@ -27,6 +28,10 @@
 #include <QTimer>
 
 #include <cstring>
+#include <exception>
+#include <filesystem>
+#include <new>
+#include <vector>
 
 namespace {
 
@@ -46,6 +51,30 @@ protected:
 
 } // namespace
 
+// An exception must not end the app with the user's work in it. Qt itself lets none through.
+class Application : public QApplication {
+public:
+    using QApplication::QApplication;
+    bool notify(QObject* receiver, QEvent* event) override {
+        QString what;
+        try {
+            return QApplication::notify(receiver, event);
+        } catch (const Standard_Failure& e) {
+            what = QStringLiteral("%1: %2").arg(QString::fromLatin1(e.ExceptionType()), QString::fromUtf8(e.what()));
+        } catch (const std::bad_alloc&) {
+            what = QStringLiteral("There is not enough memory.");
+        } catch (const std::exception& e) {
+            what = QString::fromUtf8(e.what());
+        }
+        if (window) {
+            window->reportException(what);
+        }
+        return false;
+    }
+
+    QPointer<bl::ui::MainWindow> window;
+};
+
 int main(int argc, char* argv[]) {
     if (argc > 1 && std::strcmp(argv[1], "--headless") == 0) { // the rest of the line is the script's
         QGuiApplication app(argc, argv);
@@ -61,7 +90,7 @@ int main(int argc, char* argv[]) {
     }
 
     QCoreApplication::setAttribute(Qt::AA_UseDesktopOpenGL);
-    QApplication app(argc, argv);
+    Application app(argc, argv);
     QApplication::setApplicationName(QString::fromLatin1(bl::kAppName));
     QApplication::setOrganizationName(QString::fromLatin1(bl::kOrgName));
     QApplication::setApplicationVersion(QString::fromLatin1(bl::kVersion));
@@ -143,6 +172,8 @@ int main(int argc, char* argv[]) {
 
     // 3. Settings, logging, crash handler.
     status(QStringLiteral("Loading settings…"), 0.15);
+    const std::vector<std::filesystem::path> crashes =
+        smokeTest ? std::vector<std::filesystem::path>() : bl::crash::newReports(bl::paths::crashDumpDir(), bl::paths::logDir() / "bl.log");
     bl::log::init(bl::paths::logDir());
     bl::crash::install(bl::paths::crashDumpDir());
 
@@ -157,6 +188,7 @@ int main(int argc, char* argv[]) {
     app.setWindowIcon(QIcon(QStringLiteral(":/icons/app.svg")));
     auto* window = new bl::ui::MainWindow();
     window->setAttribute(Qt::WA_DeleteOnClose);
+    app.window = window;
 
     QObject::connect(&instance, &bl::app::SingleInstance::filesReceived, window, [window](const QStringList& received) {
         window->showNormal();
@@ -175,7 +207,7 @@ int main(int argc, char* argv[]) {
     // 6. Show the window; keep the splash up at least ~700 ms so it never just flashes.
     const qint64 minimumMs = 700;
     const qint64 wait = splash ? std::max<qint64>(0, minimumMs - startup.elapsed()) : 0;
-    QTimer::singleShot(wait, window, [window, splash, files, status, smokeTest, &instance] {
+    QTimer::singleShot(wait, window, [window, splash, files, status, smokeTest, crashes, &instance] {
         status(QStringLiteral("Ready"), 1.0);
         window->show();
         if (splash) {
@@ -185,6 +217,8 @@ int main(int argc, char* argv[]) {
             instance.listen();
             window->startAutosave(); // may first offer to recover documents from a crash
             window->loadPlugins();
+            window->offerCrashReports(crashes);
+            window->checkForUpdatesDaily();
         }
         window->openFiles(files);
         spdlog::info("main window shown");

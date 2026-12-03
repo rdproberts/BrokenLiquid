@@ -109,6 +109,9 @@ QWidget* OptionsDialog::makeAppSettings() {
     general->addRow(tr("Theme"), m_theme);
     m_splash = new QCheckBox(tr("Show the splash screen at start-up"), paged.widget);
     general->addRow(QString(), m_splash);
+    m_updates = new QCheckBox(tr("Look for a new version once a day"), paged.widget);
+    m_updates->setToolTip(tr("Asks GitHub for the number of the latest version. Nothing about you or your work is sent."));
+    general->addRow(QString(), m_updates);
 
     QFormLayout* view = paged.addPage(tr("View"));
     m_reverseZoom = new QCheckBox(tr("Reverse mouse wheel zoom direction"), paged.widget);
@@ -184,12 +187,13 @@ void OptionsDialog::load() {
     const Settings& s = Settings::global();
     m_theme->setCurrentIndex(m_theme->findData(QString::fromStdString(s.get<std::string>("ui.theme", "light"))));
     m_splash->setChecked(s.get<bool>("app.showSplash", true));
+    m_updates->setChecked(s.get<bool>("updates.check", false));
     m_reverseZoom->setChecked(s.get<bool>("view.mouse.reverseZoom", false));
     const auto system = units::systemFromName(s.get<std::string>("units.default", "mm"));
     selectUnit(m_defaultUnits, system.value_or(UnitSystem::Millimetre));
     m_defaultDecimals->setValue(s.get<int>("units.decimals", 2));
     m_recentMax->setValue(s.get<int>("files.recentMax", 10));
-    m_autosaveMinutes->setValue(s.get<int>("files.autosaveMinutes", 10));
+    m_autosaveMinutes->setValue(s.get<int>("files.autosaveMinutes", 5));
     const int quality = m_meshQuality->findData(QString::fromStdString(s.get<std::string>("export.meshQuality", "normal")));
     m_meshQuality->setCurrentIndex(quality < 0 ? 1 : quality);
     m_stlFormat->setCurrentIndex(s.get<bool>("export.stlAscii", false) ? 1 : 0);
@@ -210,6 +214,7 @@ void OptionsDialog::accept() {
     Settings& s = Settings::global();
     s.set("ui.theme", m_theme->currentData().toString().toStdString());
     s.set("app.showSplash", m_splash->isChecked());
+    s.set("updates.check", m_updates->isChecked());
     s.set("view.mouse.reverseZoom", m_reverseZoom->isChecked());
     s.set("units.default",
           std::string(units::systemName(static_cast<UnitSystem>(m_defaultUnits->currentData().toInt()))));

@@ -113,7 +113,9 @@ Equations and global variables drive dimensions and feature values (`Sketch1.D1 
 Faces and edges keep their names when you change something earlier in the history, so a fillet
 stays on the edge you picked. Parts save as `.blpart` files, and File > Export writes STEP, STL,
 OBJ and glTF (`.glb`), relative to a coordinate system if you like. Unsaved changes are
-autosaved every few minutes, and after a crash BrokenLiquid offers to bring them back.
+autosaved every few minutes, and after a crash BrokenLiquid offers to bring them back. Crash reports
+stay on your PC: you decide whether to attach one to a bug report. The check for new versions is off
+until you turn it on, and all it does is read the public list of releases.
 
 With phase 4 you can put parts together. Insert part files (or other assemblies, which stay rigid),
 then mate their faces, edges, planes and origins: coincident, parallel, perpendicular, tangent,
