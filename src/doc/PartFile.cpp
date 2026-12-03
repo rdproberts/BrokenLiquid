@@ -579,6 +579,16 @@ bool savePart(const PartModel& m, const QString& path, QString* error) {
             j["xyz"] = json::array({p.x, p.y, p.z});
             break;
         }
+        case FeatureType::Unknown: {
+            // Written back as read; only what any feature has (name, suppression) can have changed.
+            json stored = json::parse(f.unknown.data, nullptr, false);
+            if (!stored.is_object()) {
+                stored = json{{"type", f.unknown.type}};
+            }
+            stored.update(j);
+            j = std::move(stored);
+            break;
+        }
         }
         features.push_back(j);
     }
@@ -622,6 +632,11 @@ bool savePart(const PartModel& m, const QString& path, QString* error) {
         bodies.push_back(j);
     }
     model["bodies"] = bodies;
+    if (!m.addonData.empty()) {
+        if (json addons = json::parse(m.addonData, nullptr, false); !addons.is_discarded()) {
+            model["addons"] = std::move(addons);
+        }
+    }
 
     const json manifest{{"format", "BrokenLiquid"},
                         {"type", "part"},
@@ -640,6 +655,9 @@ bool savePart(const PartModel& m, const QString& path, QString* error) {
         zip.addFile(QStringLiteral("manifest.json"), QByteArray::fromStdString(manifest.dump(2)));
         zip.addFile(QStringLiteral("model.json"), QByteArray::fromStdString(model.dump(1)));
         for (const auto& [name, bytes] : shapes) {
+            zip.addFile(name, bytes);
+        }
+        for (const auto& [name, bytes] : m.addonFiles) {
             zip.addFile(name, bytes);
         }
         zip.close();
@@ -979,7 +997,11 @@ LoadedPart loadPart(const QString& path) {
                     }
                 }
             } else {
-                throw std::runtime_error("unknown feature type " + type);
+                // From an add-on that is not installed, or a newer version: kept, not built.
+                f.type = FeatureType::Unknown;
+                f.unknown.type = type;
+                f.unknown.addon = qstr(j, "addon");
+                f.unknown.data = j.dump();
             }
             m.features.push_back(std::move(f));
         }
@@ -1017,6 +1039,14 @@ LoadedPart loadPart(const QString& path) {
                 }
             }
             m.bodies.push_back(std::move(b)); // names and colours; the rebuild adds the shapes
+        }
+        if (model.contains("addons")) {
+            m.addonData = model.at("addons").dump();
+        }
+        for (const QZipReader::FileInfo& entry : zip.fileInfoList()) {
+            if (entry.isFile && entry.filePath.startsWith(QLatin1String("addons/"))) {
+                m.addonFiles.emplace_back(entry.filePath, zip.fileData(entry.filePath));
+            }
         }
         out.ok = true;
     } catch (const std::exception& e) {

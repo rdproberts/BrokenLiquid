@@ -1664,6 +1664,8 @@ void MainWindow::editFeature(const QUuid& id) {
         startCommand(std::make_unique<SweepLoftCommand>(*this, f->type, cut, QUuid(), id));
     } else if (f->type == doc::FeatureType::Sketch) {
         editSketch(id);
+    } else if (f->type == doc::FeatureType::Unknown) {
+        showStatus(f->message, 10000); // why it cannot be edited here
     }
 }
 

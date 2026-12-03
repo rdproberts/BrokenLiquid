@@ -140,6 +140,9 @@ API) was chosen so each of these can be added later without rewriting what's the
 
 ## 9. Analysis and simulation
 
+Simulation ships as an **add-on** (ADR 0009): packed in the same installer, installed from
+Tools > Add-ons when wanted, and costing nothing to people who never use it.
+
 | Feature | Tier | Size | Notes |
 |---|---|---|---|
 | Linear static stress (guided, single part) | B | L | Mesh with **Netgen** (LGPL) or **Gmsh** (GPL, external process); solve with **CalculiX** (GPL, external process) or **Elmer** (ElmerSolver LGPL); results plotted on the model |

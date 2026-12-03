@@ -47,6 +47,9 @@ Options looked at:
 5. `schema` starts at 1. A file with a newer schema is refused with a message naming the app
    version that wrote it; older files pass through `migrate()` one schema step at a time before
    loading. Unknown JSON keys are ignored, so additive changes need no new schema.
+   *Amended by ADR 0009:* a feature of an unknown type (from an add-on that is not installed, or
+   a newer version) is kept and written back unchanged instead of refusing the file, and so are
+   `model.json`'s `"addons"` object and the archive's `addons/` files.
 
 ## Consequences
 

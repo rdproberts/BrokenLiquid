@@ -57,7 +57,7 @@ mouse and keyboard habits, with its own terminology, icons, look and file format
 | **Assemblies** | Insert components, fixed/floating, move/rotate with remaining freedom, standard mates, mate error reporting, interference check, BOM data, hide/suppress/transparency | Advanced and mechanical mates, exploded views, in-context editing, component patterns, motion |
 | **Drawings** | Sheets and templates (ISO and ANSI), three-view layout, model/projected/section/detail/isometric views, hidden-line projection, model-dimension import, auto-dimension, centre marks, hole callouts, notes, BOM table and auto balloons, **one-click Auto Drawing**, PDF/DXF/SVG export | GD&T, surface-finish and weld symbols, broken/broken-out/auxiliary views, revision tables, DWG |
 | **Data exchange** | Native `.blpart` / `.blasm` / `.bldraw`, STEP AP214/AP242 and IGES import/export, STL/OBJ/glTF export | 3MF, DWG, JT, proprietary kernel and native CAD formats |
-| **Extensibility** | Embedded Python API, headless command line, Python plugins | C++ plugin ABI, plugin marketplace |
+| **Extensibility** | Embedded Python API, headless command line, Python plugins; parts keep the data of add-ons that are not installed (ADR 0009) | Add-ons (optional modules bundled in the installer, installed from Tools > Add-ons, ADR 0009) with the first one; C++ plugin ABI for others, plugin marketplace |
 | **Shipping** | Windows 10/11 x64 installer and portable zip, file associations, signed binaries, update check, local crash dumps | Linux, macOS, Microsoft Store, delta updates |
 
 ---
@@ -581,6 +581,23 @@ dwg.export("plate.pdf")
   `blcli convert in.step out.stl`, `blcli drawing part.blpart --pdf out.pdf`,
   `blcli massprops part.blpart`. Same core libraries, no window.
 
+### 6.12 Add-ons
+
+Big modules that only some users need (simulation first) are **add-ons** (ADR 0009):
+
+- **One installer carries them all**, packed. Nothing is downloaded separately: Tools > Add-ons
+  unpacks one when the user wants it, and a part that needs one asks to install it ("included,
+  nothing to download").
+- **The core never depends on an add-on.** An add-on is a DLL released with the app that
+  registers its commands, feature types, document types, file formats and panels with the core's
+  registries. It costs nothing at start-up beyond reading its manifest; its DLL loads on first use.
+- **Files keep add-on data** (features with `"addon"`, `model.json`'s `"addons"` object, archive
+  files under `addons/`) even when the add-on is missing: the part opens, the rest builds, and
+  saving writes the add-on's data back unchanged. Unknown feature types from newer versions are
+  kept the same way.
+- Assemblies and drawings stay in the core but register through the same registries, so the
+  add-on path is in use before the first add-on.
+
 ---
 
 ## 7. UI specification
@@ -834,10 +851,11 @@ exchange models with other tools through STEP (see FUTURE_FEATURES.md for option
 ├─ TK*.dll (OCCT) · tbb*.dll · freetype.dll
 ├─ python313.dll + python313.zip (embeddable stdlib) + site-packages/brokenliquid
 ├─ resources/ · templates/ · materials/
+├─ addons/    (every add-on, packed: <id>-<version>.blpkg; ADR 0009)
 └─ licenses/  (all third-party licence texts)
 
 %APPDATA%\BrokenLiquid\        settings.json, keymap.json, plugins\, user materials
-%LOCALAPPDATA%\BrokenLiquid\   cache\, autosave\, logs\, crashdumps\
+%LOCALAPPDATA%\BrokenLiquid\   cache\, autosave\, logs\, crashdumps\, addons\ (installed add-ons)
 Documents\BrokenLiquid\        default save location, user templates
 ```
 
@@ -851,6 +869,10 @@ Documents\BrokenLiquid\        default save location, user templates
   - optional software-OpenGL fallback component;
   - clean uninstall that leaves user files alone.
 - **Portable ZIP** build (settings stored next to the exe when a `portable.flag` file exists).
+- **One download for everyone** (ADR 0009): the release's installer is always named
+  `BrokenLiquid-Setup.exe`, so the README links to `releases/latest/download/BrokenLiquid-Setup.exe`
+  and the link never changes. It carries every add-on packed under `addons/`; the README's
+  download section is written for someone who has never used GitHub.
 - **Explorer thumbnails:** a small `IThumbnailProvider` COM DLL that reads `thumb.png` from the
   ZIP (Phase 6 stretch; otherwise v1.1).
 - **Later:** WiX MSI for enterprise deployment; MSIX/Store after checking LGPL compatibility.
@@ -1032,7 +1054,7 @@ phases 2–5 partly in parallel once Phase 1 is done.
 | **1. App shell** | 0.1 "Viewer" | 4–6 wks | Command registry, Command Bar, Feature Tree pane, Property Panel framework, Resource Pane, View HUD, status bar, Home screen, themes, command search, undo/redo framework, Options dialogs, document tabs, STEP import as dumb solid, measure | A user can import, view, measure and section a STEP model with the full BL layout |
 | **2. Sketcher** | 0.2 "Sketch" | 6–8 wks | Entities, inference/snaps, relations, dimensions, solver + status colours, trim/extend/offset/mirror/project edges, region finder, sketch on planes/faces, Sketch Doctor basics | A typical bracket profile can be drawn and fully defined quickly with keyboard + mouse |
 | **3. Part modelling** | 0.3 "Part" | 8–12 wks | Part document, regeneration, all v1 features, reference geometry, persistent naming, rollback, edit/suppress/reorder, equations, materials, mass properties, appearances, native save/load with migrations, STEP/STL/OBJ/glTF export, autosave | All 10 benchmark parts modelled; upstream edits pass naming torture tests |
-| **4. Assemblies** | 0.4 "Assembly" | 6–8 wks | Assembly document, components, instancing, mate solver, drag within DOF, mate errors, interference detection, BOM data, STEP assembly import/export | All 3 benchmark assemblies fully mated and moving correctly |
+| **4. Assemblies** | 0.4 "Assembly" | 6–8 wks | Assembly document (through a document-type registry, ADR 0009), components, instancing, mate solver, drag within DOF, mate errors, interference detection, BOM data, STEP assembly import/export | All 3 benchmark assemblies fully mated and moving correctly |
 | **5. Drawings** | 0.5 "Drawing" | 8–12 wks | Sheets, templates, title blocks, all v1 views, HLR engine, annotations, model dimensions, Auto Dimension, hole callouts, BOM + auto balloons, **Auto Drawing**, PDF/DXF/SVG export, associative updates | Auto Drawing meets the 80% target on benchmarks; exported PDFs print correctly at scale |
 | **6. Polish & ship** | 1.0 | 4–6 wks | Final splash art and icon set, Python console + docs, Learn tutorials, installer, signing, file associations, (thumbnails), update check, crash dumps, performance pass, public beta, bug-fix | Performance budgets met; zero known data-loss bugs; signed installer passes a clean-machine install test |
 

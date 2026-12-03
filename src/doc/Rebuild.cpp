@@ -2486,6 +2486,15 @@ void rebuild(PartModel& m, const PartModel* previous) {
             case FeatureType::Combine: buildCombine(f, next); break;
             case FeatureType::Move: buildMove(f, next); break;
             case FeatureType::Csys: buildCsys(f, next); break;
+            case FeatureType::Unknown:
+                setError(f, f.unknown.addon.isEmpty()
+                                ? tr("This version of BrokenLiquid does not know this feature (\"%1\"): it was made "
+                                     "by a newer version or an add-on. It is kept in the file unchanged.")
+                                      .arg(QString::fromStdString(f.unknown.type))
+                                : tr("Made with the %1 add-on, which is not installed. It is kept in the file "
+                                     "unchanged.")
+                                      .arg(f.unknown.addon));
+                break;
             }
         } catch (const std::exception& e) {
             const QString what = QString::fromUtf8(e.what()).trimmed();

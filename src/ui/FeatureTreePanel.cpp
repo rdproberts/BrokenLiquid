@@ -44,6 +44,7 @@ QString iconFor(const doc::Feature& f) {
     case doc::FeatureType::Pattern:
         return f.pattern.type == doc::PatternType::Circular ? QStringLiteral("circular-pattern")
                                                              : QStringLiteral("linear-pattern");
+    case doc::FeatureType::Unknown: return QStringLiteral("addon");
     }
     return QStringLiteral("tree-folder");
 }

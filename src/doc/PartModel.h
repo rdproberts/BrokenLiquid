@@ -82,6 +82,7 @@ enum class FeatureType {
     Combine,
     Move,
     Csys,
+    Unknown, // a feature this version cannot build (UnknownParams)
 };
 
 enum class FeatureState {
@@ -307,6 +308,17 @@ struct CsysParams {
     bool operator==(const CsysParams&) const = default;
 };
 
+// A feature this version does not know: made by an add-on that is not installed, or by a newer
+// version of BrokenLiquid (ADR 0009). It cannot be built or edited, but the part opens, the
+// feature stays in the history where it was, and saving writes its data back unchanged.
+struct UnknownParams {
+    std::string type; // the feature type the file names
+    QString addon;    // the add-on that made it, when the file says so
+    std::string data; // the feature's JSON as read
+
+    bool operator==(const UnknownParams&) const = default;
+};
+
 // Reference Point (PLAN.md 6.7): a point picked on the model (a corner, the middle or centre of
 // an edge, the centre of a face) or typed coordinates.
 enum class PointKind { Reference, Coordinates };
@@ -476,6 +488,7 @@ struct Feature {
     CombineParams combine;
     MoveParams move;
     CsysParams csys;
+    UnknownParams unknown;
 
     // Results of the last rebuild (not compared when deciding whether anything changed).
     FeatureState state = FeatureState::Ok;
@@ -487,7 +500,8 @@ struct Feature {
                import == o.import && extrude == o.extrude && revolve == o.revolve && fillet == o.fillet &&
                chamfer == o.chamfer && shell == o.shell && draft == o.draft && plane == o.plane &&
                mirror == o.mirror && pattern == o.pattern && hole == o.hole && sweep == o.sweep && loft == o.loft &&
-               axis == o.axis && point == o.point && combine == o.combine && move == o.move && csys == o.csys;
+               axis == o.axis && point == o.point && combine == o.combine && move == o.move && csys == o.csys &&
+               unknown == o.unknown;
     }
     // The sketches a sketch-based feature (extrude, revolve, hole, sweep, loft) uses; none for others.
     std::vector<QUuid> sketchesUsed() const {
@@ -564,6 +578,11 @@ struct PartModel {
     int combineCount = 0;         // "Combine1", ...
     int moveCount = 0;            // "Move1", "Copy2", ...
     int csysCount = 0;            // "Coordinate System1", ...
+    // Data of add-ons (ADR 0009), kept as read and written back unchanged when the add-on that
+    // owns it is not installed: the "addons" object of model.json (as JSON text) and the files
+    // under addons/ in the part file.
+    std::string addonData;
+    std::vector<std::pair<QString, QByteArray>> addonFiles;
 
     Body* body(const QUuid& id) {
         for (Body& b : bodies) {
