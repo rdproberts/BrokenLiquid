@@ -171,6 +171,7 @@ private:
     void importAsync(const QString& path, bool insert);
     void finishImport(const kernel::ImportResult& result, const QString& path, bool insert);
     void addRecentFile(const QString& path);
+    void rememberFolder(const QString& file); // where file dialogs start next time
     std::vector<DocumentView*> views() const;
 
     // Interactive commands (Property Panel + Confirm Corner)

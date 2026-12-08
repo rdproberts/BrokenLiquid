@@ -25,6 +25,7 @@ Everything up to step 6 happens on one PC; nothing is published before step 7.
    (a fresh virtual machine, or Windows Sandbox):
    - install, start, make and save a part, make its drawing, export a PDF;
    - close, double-click the part in Explorer: it opens, and its icon is BrokenLiquid's;
+   - in Explorer's large icons, parts, assemblies and drawings show their own pictures;
    - run `blcli.exe info <part>` and a script from the Python Console;
    - install the version before, then this one over it: settings and files are still there;
    - uninstall: the program folder, the Start menu entry and the file types are gone, the parts stay;

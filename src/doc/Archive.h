@@ -6,7 +6,9 @@
 #include <QByteArray>
 #include <QString>
 
+#include <exception>
 #include <map>
+#include <string>
 #include <optional>
 #include <vector>
 
@@ -26,5 +28,10 @@ bool writeArchive(const QString& path, const ArchiveEntries& entries, QString* e
 std::optional<std::map<QString, QByteArray>> readArchive(const QString& path);
 // One entry; empty if there is none. Quick also in a large archive.
 QByteArray readArchiveEntry(const QString& path, const QString& name);
+
+// Why a native file could not be read, for its user: damage the JSON library found in words (the
+// library's own text goes to the log), the readers' own checks as they say it.
+QString readProblem(const std::exception& e);
+QString readProblem(const std::string& what); // e.what() of the exception, or a reader's own words
 
 } // namespace bl::doc

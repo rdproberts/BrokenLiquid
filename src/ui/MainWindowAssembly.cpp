@@ -87,7 +87,7 @@ void MainWindow::openAssembly(const QString& path) {
     addDocument(std::move(document));
     QApplication::restoreOverrideCursor();
     addRecentFile(absolute);
-    Settings::global().set("files.lastDir", QFileInfo(path).absolutePath().toStdString());
+    rememberFolder(path);
 
     // Part files that are not there: offer to point at them (each file once, for all its components).
     std::map<QString, QString> missing; // file -> component name, for the dialog title
@@ -161,7 +161,7 @@ bool MainWindow::saveAssembly(DocumentView* view, bool saveAs) {
         m_autosave->remove(a->id());
     }
     addRecentFile(path);
-    Settings::global().set("files.lastDir", QFileInfo(path).absolutePath().toStdString());
+    rememberFolder(path);
     showStatus(tr("Saved %1. Its parts are in their own files.").arg(QDir::toNativeSeparators(path)));
     updateTabText(view);
     reloadAssembliesUsing(path); // where it is a sub-assembly

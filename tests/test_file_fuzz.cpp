@@ -1,10 +1,21 @@
-// Malformed native files must fail cleanly, never crash (PLAN.md 11.1, fuzz). A part with a bit of
-// everything is saved, its model.json damaged in many seeded ways (values of the wrong kind,
-// extreme numbers, missing keys, ids swapped for other ids, bytes flipped or cut off), and each
-// damaged file opened: it either fails with a reason, or opens, rebuilds and saves again.
+// Malformed native files must fail cleanly, never crash (PLAN.md 11.1, fuzz). A part, an assembly
+// and a drawing with a bit of everything are saved, their model.json damaged in many seeded ways
+// (values of the wrong kind, extreme numbers, missing keys, ids swapped for other ids, bytes
+// flipped or cut off), and each damaged file opened: it either fails with a reason, or opens,
+// rebuilds and saves again (a drawing is also exported).
 
+#include "assembly/AssemblyDocument.h"
+#include "assembly/AssemblyFile.h"
+#include "assembly/AssemblyRebuild.h"
+#include "assembly/Bom.h"
+#include "bench/BenchAssemblies.h"
 #include "doc/PartFile.h"
 #include "doc/Rebuild.h"
+#include "drawing/AutoDrawing.h"
+#include "drawing/Display.h"
+#include "drawing/DrawingFile.h"
+#include "drawing/DrawingRebuild.h"
+#include "drawing/Output.h"
 #include "kernel/Naming.h"
 #include "sketch/Geometry.h"
 
@@ -12,6 +23,8 @@
 #include <TopoDS.hxx>
 
 #include <QDir>
+#include <QFileInfo>
+#include <QGuiApplication>
 #include <QTemporaryDir>
 #include <QtCore/private/qzipreader_p.h>
 #include <QtCore/private/qzipwriter_p.h>
@@ -186,10 +199,11 @@ void damage(json& root, std::mt19937& rng) {
 }
 
 // Opens the file; what opens must rebuild and save again.
-void openAndUse(const QString& path, const QString& again) {
+void openPart(const QString& path, const QString& again) {
     doc::LoadedPart loaded = doc::loadPart(path);
     if (!loaded.ok) {
         EXPECT_FALSE(loaded.error.isEmpty());
+        EXPECT_FALSE(loaded.error.contains(QLatin1String("json.exception"))) << loaded.error.toStdString(); // words, not the library's
         return;
     }
     doc::rebuild(loaded.model);
@@ -198,26 +212,68 @@ void openAndUse(const QString& path, const QString& again) {
     doc::savePart(loaded.model, again, &error);
 }
 
-} // namespace
-
-TEST(FileFuzz, DamagedModelsFailCleanly) {
-    QTemporaryDir dir;
-    ASSERT_TRUE(dir.isValid());
-    const QString original = dir.filePath(QStringLiteral("part.blpart"));
-    const doc::PartModel part = samplePart();
-    for (const doc::Feature& f : part.features) {
-        ASSERT_EQ(f.state, doc::FeatureState::Ok) << f.name.toStdString() << ": " << f.message.toStdString();
+// Opened as the app opens it: its parts read, its mates solved; then its bill of materials, saved again.
+void openAssembly(const QString& path, const QString& again) {
+    assembly::LoadedAssembly loaded = assembly::loadAssembly(path);
+    if (!loaded.ok) {
+        EXPECT_FALSE(loaded.error.isEmpty());
+        EXPECT_FALSE(loaded.error.contains(QLatin1String("json.exception"))) << loaded.error.toStdString(); // words, not the library's
+        return;
     }
-    ASSERT_TRUE(doc::savePart(part, original));
+    assembly::PartCache cache;
+    const assembly::AssemblyDocument opened(QStringLiteral("damaged"), std::move(loaded.model), cache, path);
+    assembly::AssemblyModel model = opened.model();
+    assembly::solve(model);
+    assembly::billOfMaterials(model, assembly::BomKind::TopLevel);
+    assembly::billOfMaterials(model, assembly::BomKind::PartsOnly);
+    QString error;
+    assembly::saveAssembly(model, again, &error);
+}
+
+// Texts in drawings need the platform's fonts.
+void needFonts() {
+    if (!QCoreApplication::instance()) {
+        static int argc = 1;
+        static char name[] = "bl_tests";
+        static char* argv[] = {name, nullptr};
+        static auto* app = new QGuiApplication(argc, argv);
+        (void)app;
+    }
+}
+
+// Rebuilt twice, each sheet drawn for SVG and DXF, saved again.
+void openDrawing(const QString& path, const QString& again) {
+    drawing::LoadedDrawing loaded = drawing::loadDrawing(path);
+    if (!loaded.ok) {
+        EXPECT_FALSE(loaded.error.isEmpty());
+        EXPECT_FALSE(loaded.error.contains(QLatin1String("json.exception"))) << loaded.error.toStdString(); // words, not the library's
+        return;
+    }
+    assembly::PartCache cache;
+    const QString folder = QFileInfo(path).absolutePath();
+    drawing::rebuild(loaded.model, cache, folder);
+    drawing::rebuild(loaded.model, cache, folder);
+    for (const drawing::Sheet& sheet : loaded.model.sheets) {
+        const drawing::Display display = drawing::displayOf(loaded.model, sheet, QStringLiteral("damaged"));
+        drawing::svgOf(display);
+        drawing::dxfOf(display);
+    }
+    QString error;
+    drawing::saveDrawing(loaded.model, again, &error);
+}
+
+// Damages the model.json of `original` in many seeded ways and has `use` open each damaged copy
+// (beside the original, so files it names by relative path are found). BL_FUZZ_ROUNDS and
+// BL_FUZZ_SEED run a longer or different search locally.
+void fuzz(const QString& original, int defaultRounds, const std::function<void(const QString&, const QString&)>& use) {
     const Container c = read(original);
     ASSERT_TRUE(c.model.is_object());
-
-    const QString damaged = dir.filePath(QStringLiteral("damaged.blpart"));
-    const QString again = dir.filePath(QStringLiteral("again.blpart"));
-    // BL_FUZZ_ROUNDS and BL_FUZZ_SEED run a longer or different search locally.
+    const QFileInfo info(original);
+    const QString damaged = info.dir().filePath(QStringLiteral("damaged.") + info.suffix());
+    const QString again = info.dir().filePath(QStringLiteral("again.") + info.suffix());
     const QByteArray roundsEnv = qgetenv("BL_FUZZ_ROUNDS");
     const QByteArray seedEnv = qgetenv("BL_FUZZ_SEED");
-    const int rounds = roundsEnv.isEmpty() ? 150 : roundsEnv.toInt();
+    const int rounds = roundsEnv.isEmpty() ? defaultRounds : roundsEnv.toInt();
     std::mt19937 rng(seedEnv.isEmpty() ? 20261202u : seedEnv.toUInt());
     for (int round = 0; round < rounds; ++round) {
         json model = c.model;
@@ -227,7 +283,7 @@ TEST(FileFuzz, DamagedModelsFailCleanly) {
         }
         write(damaged, c, QByteArray::fromStdString(model.dump()));
         SCOPED_TRACE("structural round " + std::to_string(round));
-        openAndUse(damaged, again);
+        use(damaged, again);
     }
     const std::string text = c.model.dump();
     for (int round = 0; round < rounds / 4; ++round) {
@@ -241,6 +297,57 @@ TEST(FileFuzz, DamagedModelsFailCleanly) {
         }
         write(damaged, c, QByteArray::fromStdString(bytes));
         SCOPED_TRACE("byte round " + std::to_string(round));
-        openAndUse(damaged, again);
+        use(damaged, again);
     }
+}
+
+} // namespace
+
+TEST(FileFuzz, DamagedModelsFailCleanly) {
+    QTemporaryDir dir;
+    ASSERT_TRUE(dir.isValid());
+    const QString original = dir.filePath(QStringLiteral("part.blpart"));
+    const doc::PartModel part = samplePart();
+    for (const doc::Feature& f : part.features) {
+        ASSERT_EQ(f.state, doc::FeatureState::Ok) << f.name.toStdString() << ": " << f.message.toStdString();
+    }
+    ASSERT_TRUE(doc::savePart(part, original));
+    fuzz(original, 150, openPart);
+}
+
+// The hinge: three components of two part files, mated.
+TEST(FileFuzz, DamagedAssembliesFailCleanly) {
+    QTemporaryDir dir;
+    ASSERT_TRUE(dir.isValid());
+    const bench::BenchAssembly hinge = bench::hingeAssembly(dir.path());
+    ASSERT_TRUE(hinge.problems.empty());
+    const QString original = dir.filePath(QStringLiteral("hinge.blasm"));
+    ASSERT_TRUE(assembly::saveAssembly(hinge.model, original));
+    fuzz(original, 100, openAssembly);
+}
+
+// Two sheets: an Auto Drawing of a part (views, a section, dimensions, notes), and one of the hinge
+// (its bill of materials and balloons).
+TEST(FileFuzz, DamagedDrawingsFailCleanly) {
+    needFonts();
+    QTemporaryDir dir;
+    ASSERT_TRUE(dir.isValid());
+    const bench::BenchAssembly hinge = bench::hingeAssembly(dir.path());
+    ASSERT_TRUE(hinge.problems.empty());
+    const QString assemblyFile = dir.filePath(QStringLiteral("hinge.blasm"));
+    ASSERT_TRUE(assembly::saveAssembly(hinge.model, assemblyFile));
+    assembly::PartCache cache;
+    drawing::DrawingModel m;
+    m.sheets.front().name = QStringLiteral("Sheet1");
+    QString error;
+    ASSERT_TRUE(drawing::autoDrawing(m, m.sheets.front(), QStringLiteral(BL_BENCH_PARTS "/l-bracket-with-holes-and-fillets.blpart"),
+                                     cache, {}, &error))
+        << error.toStdString();
+    m.sheets.emplace_back().name = QStringLiteral("Sheet2");
+    ASSERT_TRUE(drawing::autoDrawing(m, m.sheets.back(), assemblyFile, cache, {}, &error)) << error.toStdString();
+    ASSERT_GE(m.sheets.front().views.size(), 3u);
+    ASSERT_FALSE(m.sheets.back().annotations.empty()); // the bill of materials and balloons
+    const QString original = dir.filePath(QStringLiteral("drawing.bldraw"));
+    ASSERT_TRUE(drawing::saveDrawing(m, original));
+    fuzz(original, 60, openDrawing);
 }

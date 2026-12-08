@@ -1,0 +1,5 @@
+; The COM entry points of the thumbnail DLL (ThumbnailProvider.cpp).
+LIBRARY BrokenLiquidThumbnails
+EXPORTS
+    DllGetClassObject PRIVATE
+    DllCanUnloadNow   PRIVATE

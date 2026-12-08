@@ -675,7 +675,7 @@ void MainWindow::openDrawing(const QString& path) {
         addDocument(std::move(document));
     }
     addRecentFile(absolute);
-    Settings::global().set("files.lastDir", QFileInfo(path).absolutePath().toStdString());
+    rememberFolder(path);
 
     // Models that are not there: the views show their last lines. Offer to point at them.
     QStringList missing;
@@ -758,7 +758,7 @@ bool MainWindow::saveDrawing(DocumentView* view, bool saveAs) {
         m_autosave->remove(d->id());
     }
     addRecentFile(path);
-    Settings::global().set("files.lastDir", QFileInfo(path).absolutePath().toStdString());
+    rememberFolder(path);
     showStatus(tr("Saved %1. The models it shows are in their own files.").arg(QDir::toNativeSeparators(path)));
     updateTabText(view);
     return true;

@@ -973,7 +973,8 @@ LoadedPart loadPart(const QString& path) {
             s.status = statusFrom(j.value("status", std::string("under")));
             std::string error;
             if (!sketch::Sketch::fromJson(j.at("sketch"), s.sketch, &error)) {
-                throw std::runtime_error(str(s.name) + ": " + error);
+                spdlog::warn("sketch {}: {}", str(s.name), error);
+                throw std::runtime_error(str(s.name) + ": " + readProblem(error).toStdString());
             }
             m.sketches.push_back(std::move(s));
         }
@@ -1010,7 +1011,8 @@ LoadedPart loadPart(const QString& path) {
         }
         out.ok = true;
     } catch (const std::exception& e) {
-        out.error = QObject::tr("%1 could not be read: %2").arg(QFileInfo(path).fileName(), QString::fromUtf8(e.what()));
+        spdlog::warn("cannot read part {}: {}", path.toStdString(), e.what());
+        out.error = QObject::tr("%1 could not be read: %2").arg(QFileInfo(path).fileName(), readProblem(e));
         out.model = {};
     }
     return out;

@@ -39,12 +39,18 @@ add_executable(bl_tests
     test_step_fuzz.cpp
     test_python.cpp
     test_release.cpp
-    test_performance.cpp)
+    test_performance.cpp
+    test_shell_thumbnails.cpp
+    ${CMAKE_SOURCE_DIR}/src/shell/ZipEntry.cpp)
 # Qt6::CorePrivate: the fuzz test reads and writes .blpart containers (QZipReader/QZipWriter).
 target_link_libraries(bl_tests PRIVATE bl::kernel bl::doc bl::assembly bl::drawing bl::python bl::sketch bl::bench_models Qt6::CorePrivate GTest::gtest GTest::gtest_main)
 target_compile_definitions(bl_tests PRIVATE BL_BENCH_PARTS="${CMAKE_SOURCE_DIR}/bench/parts"
                                             BL_GOLDEN="${CMAKE_SOURCE_DIR}/tests/golden")
 set_target_properties(bl_tests PROPERTIES AUTOMOC OFF)
+if(WIN32) # test_shell_thumbnails.cpp loads it as Explorer does
+    add_dependencies(bl_tests BrokenLiquidThumbnails)
+    target_link_libraries(bl_tests PRIVATE shlwapi ole32)
+endif()
 
 # DISCOVERY_MODE PRE_TEST: the exe needs OCCT DLLs next to it, which vcpkg copies post-build.
 gtest_discover_tests(bl_tests DISCOVERY_MODE PRE_TEST)

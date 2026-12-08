@@ -1509,7 +1509,7 @@ void MainWindow::importAsync(const QString& path, bool insert) {
         autosaveNow(); // files from elsewhere can be damaged in ways no reader expects
     }
     ++m_importsBusy;
-    Settings::global().set("files.lastDir", QFileInfo(path).absolutePath().toStdString());
+    rememberFolder(path);
     statusBar()->showMessage(tr("Importing %1…").arg(QFileInfo(path).fileName()));
     QApplication::setOverrideCursor(Qt::BusyCursor);
 
@@ -1565,6 +1565,12 @@ void MainWindow::finishImport(const kernel::ImportResult& result, const QString&
                                       QString::number(result.seconds, 'f', 2)),
                              8000);
     emit importFinished(true);
+}
+
+void MainWindow::rememberFolder(const QString& file) {
+    if (!m_testing) { // test runs leave the user's settings as they were
+        Settings::global().set("files.lastDir", QFileInfo(file).absolutePath().toStdString());
+    }
 }
 
 void MainWindow::addRecentFile(const QString& path) {
@@ -2102,7 +2108,7 @@ bool MainWindow::saveDocument(DocumentView* view, bool saveAs) {
         m_autosave->remove(d->id());
     }
     addRecentFile(path);
-    Settings::global().set("files.lastDir", QFileInfo(path).absolutePath().toStdString());
+    rememberFolder(path);
     showStatus(tr("Saved %1.").arg(QDir::toNativeSeparators(path)));
     updateTabText(view);
     reloadAssembliesUsing(path);
@@ -2185,7 +2191,7 @@ void MainWindow::openPart(const QString& path) {
     addDocument(std::move(document));
     QApplication::restoreOverrideCursor();
     addRecentFile(absolute);
-    Settings::global().set("files.lastDir", QFileInfo(path).absolutePath().toStdString());
+    rememberFolder(path);
     showStatus(errors ? tr("Opened %1: %n feature(s) did not rebuild (red in the Feature Tree).", nullptr, errors)
                             .arg(QFileInfo(path).fileName())
                       : tr("Opened %1.").arg(QFileInfo(path).fileName()),

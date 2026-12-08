@@ -58,12 +58,16 @@ SelectTasksLabel2=Choose what you would like, then click Install.
 Name: "desktop"; Description: "Put a BrokenLiquid icon on the desktop"
 Name: "step"; Description: "Offer BrokenLiquid in ""Open with"" for STEP and IGES files"
 
+[UninstallDelete]
+Type: files; Name: "{app}\BrokenLiquidThumbnails.dll.*.old"
+
 [InstallDelete]
 ; An update may bring another Python: nothing of the old one stays.
 Type: filesandordirs; Name: "{app}\python"
 
 [Files]
-Source: "{#Source}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "{#Source}\*"; DestDir: "{app}"; Excludes: "BrokenLiquidThumbnails.dll"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "{#Source}\BrokenLiquidThumbnails.dll"; DestDir: "{app}"; Flags: ignoreversion uninsrestartdelete
 
 [Icons]
 Name: "{autoprograms}\BrokenLiquid"; Filename: "{app}\BrokenLiquid.exe"; Comment: "Free parametric 3D CAD"
@@ -91,6 +95,17 @@ Root: HKA; Subkey: "Software\Classes\BrokenLiquid.Drawing\DefaultIcon"; ValueTyp
 Root: HKA; Subkey: "Software\Classes\BrokenLiquid.Drawing\shell\open\command"; ValueType: string; ValueData: """{app}\BrokenLiquid.exe"" ""%1"""
 Root: HKA; Subkey: "Software\BrokenLiquid\Capabilities\FileAssociations"; ValueType: string; ValueName: ".bldraw"; ValueData: "BrokenLiquid.Drawing"
 
+; Explorer's thumbnails: the picture each file keeps of itself, read by BrokenLiquidThumbnails.dll.
+Root: HKA; Subkey: "Software\Classes\CLSID\{{2B3D2684-8275-4D90-BB6D-3B479934CE60}"; ValueType: string; ValueData: "BrokenLiquid thumbnails"; Flags: uninsdeletekey
+Root: HKA; Subkey: "Software\Classes\CLSID\{{2B3D2684-8275-4D90-BB6D-3B479934CE60}\InprocServer32"; ValueType: string; ValueData: "{app}\BrokenLiquidThumbnails.dll"
+Root: HKA; Subkey: "Software\Classes\CLSID\{{2B3D2684-8275-4D90-BB6D-3B479934CE60}\InprocServer32"; ValueType: string; ValueName: "ThreadingModel"; ValueData: "Apartment"
+Root: HKA; Subkey: "Software\Classes\.blpart\ShellEx"; Flags: uninsdeletekeyifempty
+Root: HKA; Subkey: "Software\Classes\.blpart\ShellEx\{{E357FCCD-A995-4576-B01F-234630154E96}"; ValueType: string; ValueData: "{{2B3D2684-8275-4D90-BB6D-3B479934CE60}"; Flags: uninsdeletekey
+Root: HKA; Subkey: "Software\Classes\.blasm\ShellEx"; Flags: uninsdeletekeyifempty
+Root: HKA; Subkey: "Software\Classes\.blasm\ShellEx\{{E357FCCD-A995-4576-B01F-234630154E96}"; ValueType: string; ValueData: "{{2B3D2684-8275-4D90-BB6D-3B479934CE60}"; Flags: uninsdeletekey
+Root: HKA; Subkey: "Software\Classes\.bldraw\ShellEx"; Flags: uninsdeletekeyifempty
+Root: HKA; Subkey: "Software\Classes\.bldraw\ShellEx\{{E357FCCD-A995-4576-B01F-234630154E96}"; ValueType: string; ValueData: "{{2B3D2684-8275-4D90-BB6D-3B479934CE60}"; Flags: uninsdeletekey
+
 Root: HKA; Subkey: "Software\BrokenLiquid"; Flags: uninsdeletekey
 Root: HKA; Subkey: "Software\BrokenLiquid\Capabilities"; ValueType: string; ValueName: "ApplicationName"; ValueData: "BrokenLiquid"
 Root: HKA; Subkey: "Software\BrokenLiquid\Capabilities"; ValueType: string; ValueName: "ApplicationDescription"; ValueData: "Free parametric 3D CAD"
@@ -113,6 +128,27 @@ Root: HKA; Subkey: "Software\Classes\.igs\OpenWithProgids"; ValueType: string; V
 Filename: "{app}\BrokenLiquid.exe"; Description: "Start BrokenLiquid"; Flags: nowait postinstall skipifsilent
 
 [Code]
+// Explorer may have the thumbnail DLL loaded. A file in use cannot be replaced, but it can be renamed:
+// the update then puts the new one in its place, and the old one goes at the next update or uninstall.
+procedure CurStepChanged(CurStep: TSetupStep);
+var
+  Dll: String;
+  N: Integer;
+begin
+  if CurStep = ssInstall then
+  begin
+    Dll := ExpandConstant('{app}\BrokenLiquidThumbnails.dll');
+    DelTree(Dll + '.*.old', False, True, False);
+    if FileExists(Dll) and not DeleteFile(Dll) then
+    begin
+      N := 1;
+      while FileExists(Dll + '.' + IntToStr(N) + '.old') do
+        N := N + 1;
+      RenameFile(Dll, Dll + '.' + IntToStr(N) + '.old');
+    end;
+  end;
+end;
+
 // Parts, assemblies and drawings are never touched. Settings stay unless the user says otherwise.
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 begin

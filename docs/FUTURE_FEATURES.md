@@ -242,7 +242,7 @@ Tools > Add-ons when wanted, and costing nothing to people who never use it.
 ## Rough order after v1.0
 
 1. **v1.1:** exploded views, splines, Live Handles, Gesture Wheel, breadcrumbs, more mates,
-   Pack & Bundle, Explorer thumbnails (if they miss 1.0), macro recorder.
+   Pack & Bundle, macro recorder.
 2. **v1.2:** Variants (configurations) and design tables, the full Hole Builder, the Standard Parts
    Library, GD&T and revision tables, multi-sheet PDF export.
 3. **v1.3:** sheet metal with flat-pattern DXF, 3MF export, send to slicer, local version history.

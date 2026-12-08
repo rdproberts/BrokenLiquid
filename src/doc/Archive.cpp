@@ -10,6 +10,8 @@
 #include <QtCore/private/qzipreader_p.h>
 #include <QtCore/private/qzipwriter_p.h>
 
+#include <new>
+
 namespace bl::doc {
 
 namespace {
@@ -91,6 +93,24 @@ std::optional<std::map<QString, QByteArray>> readArchive(const QString& path) {
 QByteArray readArchiveEntry(const QString& path, const QString& name) {
     QZipReader zip(path);
     return zip.isReadable() ? zip.fileData(name) : QByteArray();
+}
+
+QString readProblem(const std::exception& e) {
+    if (dynamic_cast<const std::bad_alloc*>(&e)) {
+        return QObject::tr("there is not enough memory");
+    }
+    return readProblem(std::string(e.what()));
+}
+
+QString readProblem(const std::string& what) {
+    // The JSON library's texts all start so, e.g. "[json.exception.type_error.302] type must be ...".
+    if (what.starts_with("[json.exception.parse_error")) {
+        return QObject::tr("it is damaged (its text is cut off or changed)");
+    }
+    if (what.starts_with("[json.exception.")) {
+        return QObject::tr("it is damaged (a value is missing or of the wrong kind)");
+    }
+    return QString::fromStdString(what);
 }
 
 } // namespace bl::doc

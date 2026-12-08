@@ -138,7 +138,8 @@ gone turns red instead of lying. Drawings save as `.bldraw` files that point to 
 out as PDF, DXF, SVG, PNG or on paper, always at the scale the title block says.
 
 Phase 6 is about using it every day. Help > Tutorials takes you through a first part, an assembly and
-a drawing, and checks each step as you do it. The Home screen shows your recent files with pictures.
+a drawing, and checks each step as you do it. The Home screen shows your recent files with pictures,
+and so does Explorer.
 Every command can have a key of your choice, and the ones you use most sit in the Quick Bar. IGES and
 BREP files come in and go out beside STEP. A save replaces the old file in one step and keeps it as a
 backup, so a full disk or a power cut can't leave half a file, and an autosave holds even the sketch

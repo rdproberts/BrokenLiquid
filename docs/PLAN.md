@@ -824,7 +824,7 @@ is in [ADR 0008](adr/0008-native-file-format.md):
 manifest.json        format id, document type, schema version, app version, build, save time
 model.json           feature tree, sketches, parameters, equations, properties, appearances
 shapes/<id>.brep     OCCT binary B-rep of imported bodies (built geometry is rebuilt on open)
-thumb.png            256 × 256 preview (Home screen; Explorer thumbnails later)
+thumb.png            256 × 256 preview (Home screen, Explorer thumbnails)
 ```
 
 - **Schema versioning** from day one: each release has migration functions `vN → vN+1`. Old files
@@ -903,8 +903,12 @@ Documents\BrokenLiquid\        default save location, user templates
   `BrokenLiquid-Setup.exe`, so the README links to `releases/latest/download/BrokenLiquid-Setup.exe`
   and the link never changes. It carries every add-on packed under `addons/`; the README's
   download section is written for someone who has never used GitHub.
-- **Explorer thumbnails:** a small `IThumbnailProvider` COM DLL that reads `thumb.png` from the
-  ZIP (Phase 6 stretch; otherwise v1.1).
+- **Explorer thumbnails:** `BrokenLiquidThumbnails.dll`, a small `IThumbnailProvider` COM DLL
+  (`src/shell`) that reads `thumb.png` from the ZIP. It has nothing in it but Windows and the
+  statically linked C++ runtime (no Qt, no zlib: it has its own ZIP reader and inflater), because
+  Explorer runs it in a process of its own that does not look beside it for DLLs. The installer
+  registers it for the three native types; an update renames a copy Explorer still has loaded
+  instead of failing on it. The portable ZIP carries it but registers nothing.
 - **Later:** WiX MSI for enterprise deployment; MSIX/Store after checking LGPL compatibility.
 
 ### 10.4 Code signing
@@ -957,7 +961,7 @@ Windows 10 22H2 or Windows 11, x64; GPU with OpenGL 3.3+ (software fallback avai
 | **Naming torture tests** | Build a model, change upstream dimensions/sketches, assert downstream fillets, mates and drawing dimensions still hit the right geometry |
 | Drawing golden files | Auto Drawing output exported to SVG and diffed against approved baselines (with tolerance) |
 | File round-trip | Save → load → save produces identical `model.json`; STEP export → import keeps volume |
-| Fuzz | Malformed native files and STEP files must fail cleanly, never crash |
+| Fuzz | Malformed native files (parts, assemblies, drawings) and STEP files must fail cleanly, never crash; what opens must rebuild, export and save again |
 | UI smoke | Qt Test: launch, create part, extrude, save, close; command registry consistency |
 
 ### 11.2 Performance budgets (mid-range laptop, integrated GPU)
@@ -974,6 +978,7 @@ Each budget has a benchmark metric (§11.3) that checks it on every benchmark ru
 | Open a 200-component assembly | < 10 s | `assembly.open.200`, `app.assembly.open-200` (until its first frame) |
 | Auto Drawing for a typical part (4 views) | < 3 s | `drawing.auto.*`, one for each benchmark part (opening it included) |
 | Idle memory (empty part) | < 400 MB | `app.memory.empty-part` (working set) |
+| Memory left behind by a closed part | < 2 MB | `app.memory.per-closed-part` (private bytes) |
 
 ### 11.3 Benchmarks and regression tracking
 
@@ -994,8 +999,10 @@ limit inside a test fails on a slow machine for no real reason.
   shows. It measures splash first paint and launch → Home usable (from process creation), and
   working set on the Home screen and with an empty part. It also measures the frame rate on a
   500k-triangle scene shaded with edges (median frame, GPU finished, fixed window size), and
-  preview latency from a changed value to the frame that shows it (Extrude Cut, Fillet). It
-  runs 3 times and keeps the median.
+  preview latency from a changed value to the frame that shows it (Extrude Cut, Fillet), and
+  the memory each part leaves behind when it is opened, built, shown, saved, drawn and closed
+  30 times (a leak shows there; the medians of the first and last rounds are compared, because
+  private bytes wander by tens of MB from round to round). It runs 3 times and keeps the median.
 - **The models are shared.** `bench/BenchModels` defines the models once. The runner, the app
   and the loose timing guards in `tests/test_performance.cpp` all use them. Those guards only
   catch hangs and quadratic blowups.

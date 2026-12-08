@@ -167,7 +167,7 @@ function Invoke-Sign([string]$File) {
     Invoke-Expression "& $($env:BL_SIGN_COMMAND -f $File)"
     if ($LASTEXITCODE) { throw "Signing $File failed." }
 }
-foreach ($program in 'BrokenLiquid.exe', 'blcli.exe') { Invoke-Sign (Join-Path $stage $program) }
+foreach ($program in 'BrokenLiquid.exe', 'blcli.exe', 'BrokenLiquidThumbnails.dll') { Invoke-Sign (Join-Path $stage $program) }
 if (-not $env:BL_SIGN_COMMAND) { Write-Warning 'Nothing is signed (BL_SIGN_COMMAND is not set): Windows will warn about the installer.' }
 
 # --- What is downloaded ---------------------------------------------------------------------------
@@ -176,7 +176,7 @@ $flag = New-Item -ItemType File (Join-Path $stage 'portable.flag')
 [IO.Compression.ZipFile]::CreateFromDirectory($stage, (Join-Path $out "BrokenLiquid-$version-portable.zip"), 'SmallestSize', $true)
 Remove-Item $flag
 $symbols = New-Item -ItemType Directory (Join-Path $out 'symbols')
-Copy-Item (Join-Path $bin 'BrokenLiquid.pdb'), (Join-Path $bin 'blcli.pdb') $symbols
+Copy-Item (Join-Path $bin 'BrokenLiquid.pdb'), (Join-Path $bin 'blcli.pdb'), (Join-Path $bin 'BrokenLiquidThumbnails.pdb') $symbols
 [IO.Compression.ZipFile]::CreateFromDirectory($symbols, (Join-Path $out "BrokenLiquid-$version-symbols.zip"), 'SmallestSize', $false)
 Remove-Item -Recurse -Force $symbols
 

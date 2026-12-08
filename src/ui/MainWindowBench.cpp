@@ -11,9 +11,12 @@
 #include "bench/BenchModels.h"
 #include "core/ProcessInfo.h"
 #include "doc/Document.h"
+#include "doc/PartFile.h"
 #include "doc/Rebuild.h"
+#include "drawing/DrawingDocument.h"
 #include "sketch/Operations.h"
 #include "ui/DocumentView.h"
+#include "ui/DrawingDialogs.h"
 #include "ui/EdgeFeatureCommand.h"
 #include "ui/ExtrudeCommand.h"
 
@@ -185,16 +188,25 @@ void MainWindow::runBenchmark(const QString& jsonPath, double splashSeconds) {
     struct State {
         json metrics = json::object();
         json info = json::object();
+        std::string gpu; // read while a view is open
     };
     auto state = std::make_shared<State>();
     if (splashSeconds > 0.0) {
         state->metrics["app.startup.splash-first-paint"] =
             measured(splashSeconds * 1000.0, "ms", "lower", "From launch to the splash screen's first frame", 400.0);
     }
-    // A fixed window size, so the frame rate is measured on the same number of pixels each run.
+    // A fixed window size, so the frame rate is measured on the same number of pixels each run; also
+    // when the window was maximized when it was last closed (restoreLayout).
+    setWindowState(Qt::WindowNoState);
     resize(1600, 900);
 
-    QTimer::singleShot(120000, this, [] {
+    // A hang guard. The AddressSanitizer build (scripts/asan.ps1) runs up to ten times slower.
+#if defined(__SANITIZE_ADDRESS__)
+    constexpr int kTimeLimitMs = 900000;
+#else
+    constexpr int kTimeLimitMs = 120000;
+#endif
+    QTimer::singleShot(kTimeLimitMs, this, [] {
         spdlog::error("benchmark timed out");
         QApplication::exit(3);
     });
@@ -205,12 +217,8 @@ void MainWindow::runBenchmark(const QString& jsonPath, double splashSeconds) {
         json machine = {{"cpu", cpu.value(QStringLiteral("ProcessorNameString")).toString().trimmed().toStdString()},
                         {"threads", std::thread::hardware_concurrency()},
                         {"os", QSysInfo::prettyProductName().toStdString()}};
-        if (m_activeView) {
-            for (const QString& line : m_activeView->viewer()->glInfo().split(QLatin1Char('\n'))) {
-                if (line.startsWith(QLatin1String("GLdevice:"))) {
-                    machine["gpu"] = line.mid(9).trimmed().toStdString();
-                }
-            }
+        if (!state->gpu.empty()) {
+            machine["gpu"] = state->gpu;
         }
         const json results = {{"schema", 1},
                               {"time", QDateTime::currentDateTimeUtc().toString(Qt::ISODate).toStdString()},
@@ -225,8 +233,72 @@ void MainWindow::runBenchmark(const QString& jsonPath, double splashSeconds) {
         QApplication::exit(ok ? 0 : 2);
     };
 
+    // 7. Parts opened, built, shown, saved, drawn and closed, again and again: what each leaves
+    // behind (a leak shows here). The first few warm up caches, fonts and shaders. The part is saved
+    // to the same file each time, so the cache of parts that drawings use keeps one.
+    auto churn = [this, state, write] {
+        for (DocumentView* view : views()) {
+            removeDocument(view);
+        }
+        // Private bytes wander by tens of MB from round to round (the heap, the graphics driver), so
+        // the median of the first rounds counted is compared with the median of the last ones.
+        constexpr int kWarm = 3;
+        constexpr int kRounds = 30;
+        constexpr int kSamples = 5;
+        auto done = std::make_shared<int>(0);
+        auto samples = std::make_shared<std::vector<double>>();
+        auto folder = std::make_shared<QTemporaryDir>();
+        auto* timer = new QTimer(this);
+        timer->setInterval(100); // closed views go between the rounds
+        connect(timer, &QTimer::timeout, this, [this, state, write, done, samples, timer, folder] {
+            if (*done >= kWarm) {
+                samples->push_back(process::memoryUse().privateMB);
+            }
+            if (*done == kWarm + kRounds) {
+                timer->stop();
+                timer->deleteLater();
+                const double first = median(std::vector<double>(samples->begin(), samples->begin() + kSamples));
+                const double last = median(std::vector<double>(samples->end() - kSamples, samples->end()));
+                const auto between = static_cast<double>(samples->size() - kSamples); // rounds from middle to middle
+                state->metrics["app.memory.per-closed-part"] =
+                    measured((last - first) / between, "MB", "lower",
+                             "Private bytes left behind by each part opened, built, shown, saved, drawn and closed", 2.0);
+                write();
+                return;
+            }
+            newPart();
+            doc::Document* d = activeDocument();
+            if (!d || !m_activeView) {
+                spdlog::error("benchmark: no part to open and close");
+                timer->stop();
+                timer->deleteLater();
+                write();
+                return;
+            }
+            const bench::Plate plate = bench::platePattern(6, 4);
+            d->transact(QStringLiteral("Benchmark model"), [&plate](doc::PartModel& m) {
+                m = plate.model;
+                return true;
+            });
+            m_activeView->viewer()->timeFrames(2, 3.0);
+            NewDrawingChoice choice;
+            choice.model = folder->filePath(QStringLiteral("churn.blpart"));
+            if (!doc::savePart(d->model(), choice.model) || !createDrawing(choice) || activeDrawing()->sheet().views.empty()) {
+                spdlog::error("benchmark: the part was not saved and drawn");
+            }
+            if (m_activeView) {
+                m_activeView->repaint();
+            }
+            for (DocumentView* view : views()) {
+                removeDocument(view);
+            }
+            ++*done;
+        });
+        timer->start();
+    };
+
     // 6. Assemblies: 200 components opened until the first frame shows them, then one of them dragged.
-    auto assemblies = [this, state, write] {
+    auto assemblies = [this, state, write, churn] {
         QTemporaryDir folder;
         const QString path = folder.filePath(QStringLiteral("large.blasm"));
         const bench::BenchAssembly large = bench::largeAssembly(folder.path(), 200);
@@ -263,7 +335,7 @@ void MainWindow::runBenchmark(const QString& jsonPath, double splashSeconds) {
         a->cancelDrag();
         state->metrics["app.assembly.drag-200"] =
             measured(median(ms), "ms", "lower", "A frame while a component of that assembly is dragged");
-        write();
+        churn();
     };
 
     // 5. Feature previews: from a changed value to the frame that shows the new preview.
@@ -350,6 +422,11 @@ void MainWindow::runBenchmark(const QString& jsonPath, double splashSeconds) {
         view->viewer()->setStandardView(render::StandardView::Isometric);
         view->viewer()->fitAll();
         view->viewer()->timeFrames(10, 3.0); // warm up: buffers uploaded, shaders compiled
+        for (const QString& line : view->viewer()->glInfo().split(QLatin1Char('\n'))) {
+            if (line.startsWith(QLatin1String("GLdevice:"))) {
+                state->gpu = line.mid(9).trimmed().toStdString();
+            }
+        }
         // An idle graphics card runs at a fraction of its speed: give it time to notice the work.
         QElapsedTimer warming;
         warming.start();

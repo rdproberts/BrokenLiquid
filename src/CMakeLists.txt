@@ -239,6 +239,24 @@ qt_add_resources(BrokenLiquid "bl_guides"
 target_link_libraries(BrokenLiquid PRIVATE bl::ui bl::python Qt6::Network)
 set_target_properties(BrokenLiquid PROPERTIES OUTPUT_NAME "BrokenLiquid")
 
+# --- Explorer's thumbnails: a COM DLL with nothing but Windows in it (shell/ThumbnailProvider.cpp) -------
+if(WIN32)
+    configure_file(shell/BrokenLiquidThumbnails.rc.in ${CMAKE_CURRENT_BINARY_DIR}/generated/BrokenLiquidThumbnails.rc @ONLY)
+    add_library(BrokenLiquidThumbnails SHARED
+        shell/ThumbnailProvider.cpp
+        shell/ZipEntry.cpp       shell/ZipEntry.h
+        shell/BrokenLiquidThumbnails.def
+        ${CMAKE_CURRENT_BINARY_DIR}/generated/BrokenLiquidThumbnails.rc)
+    target_include_directories(BrokenLiquidThumbnails PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+    target_link_libraries(BrokenLiquidThumbnails PRIVATE bl::options shlwapi windowscodecs ole32)
+    set_target_properties(BrokenLiquidThumbnails PROPERTIES AUTOMOC OFF)
+    # Explorer's processes do not look beside the DLL for the C++ runtime, so it is linked in. Not
+    # in the AddressSanitizer build, whose tests load the DLL into a program with the shared one.
+    if(NOT BL_ASAN)
+        set_target_properties(BrokenLiquidThumbnails PROPERTIES MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+    endif()
+endif()
+
 # --- blcli: the command line program -------------------------------------------------------------------
 add_executable(blcli cli/main.cpp app/BrokenLiquid.manifest ${CMAKE_CURRENT_BINARY_DIR}/generated/blcli.rc)
 target_link_libraries(blcli PRIVATE bl::python)

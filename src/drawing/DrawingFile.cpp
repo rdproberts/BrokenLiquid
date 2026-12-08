@@ -675,7 +675,7 @@ LoadedDrawing loadDrawing(const QString& path) {
         }
     } catch (const std::exception& e) {
         spdlog::warn("cannot read drawing {}: {}", path.toStdString(), e.what());
-        out.error = QObject::tr("%1 could not be read: %2").arg(fileName, QString::fromUtf8(e.what()));
+        out.error = QObject::tr("%1 could not be read: %2").arg(fileName, doc::readProblem(e));
         out.model = {};
         return out;
     }
