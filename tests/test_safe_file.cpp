@@ -10,7 +10,10 @@
 
 #include <gtest/gtest.h>
 
+#include <chrono>
 #include <fstream>
+#include <memory>
+#include <thread>
 #include <stdexcept>
 #include <string>
 
@@ -53,6 +56,23 @@ TEST(SafeFile, AFileInUseStaysAsItWas) {
         EXPECT_EQ(filesIn(dir), QStringList{QStringLiteral("a.blpart")});
     }
     EXPECT_TRUE(doc::writeArchive(path, {{QStringLiteral("a"), "new"}}));
+    EXPECT_EQ(contentOf(path), "new");
+}
+
+// A virus scanner or Explorer making a thumbnail opens the file for a moment: saving waits for it.
+TEST(SafeFile, AFileInUseForAMomentIsReplaced) {
+    QTemporaryDir dir;
+    const QString path = dir.filePath(QStringLiteral("a.blpart"));
+    ASSERT_TRUE(doc::writeArchive(path, {{QStringLiteral("a"), "old"}}));
+    auto reader = std::make_unique<std::ifstream>(path.toStdWString(), std::ios::binary);
+    ASSERT_TRUE(reader->good());
+    std::thread closer([&reader] {
+        std::this_thread::sleep_for(std::chrono::milliseconds(300));
+        reader.reset();
+    });
+    QString error;
+    EXPECT_TRUE(doc::writeArchive(path, {{QStringLiteral("a"), "new"}}, &error)) << error.toStdString();
+    closer.join();
     EXPECT_EQ(contentOf(path), "new");
 }
 

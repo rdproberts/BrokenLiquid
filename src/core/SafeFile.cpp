@@ -15,6 +15,11 @@
 namespace bl::safefile {
 namespace stdfs = std::filesystem;
 
+namespace {
+constexpr int kBusyRetries = 10;
+constexpr unsigned kBusyRetryMs = 100;
+} // namespace
+
 bool syncToDisk(int descriptor) {
 #ifdef _WIN32
     return descriptor >= 0 && _commit(descriptor) == 0;
@@ -58,11 +63,20 @@ bool replaceFile(const stdfs::path& with, const stdfs::path& file, const stdfs::
         return !ec;
     }
 #ifdef _WIN32
-    if (ReplaceFileW(file.c_str(), with.c_str(), backup.empty() ? nullptr : backup.c_str(), REPLACEFILE_IGNORE_MERGE_ERRORS | REPLACEFILE_IGNORE_ACL_ERRORS,
-                     nullptr, nullptr)) {
-        return true;
+    // What opens the file for a moment (a virus scanner, the search indexer, Explorer making a
+    // thumbnail) holds it only briefly: try again for a second before giving up.
+    DWORD code = 0;
+    for (int attempt = 0;; ++attempt) {
+        if (ReplaceFileW(file.c_str(), with.c_str(), backup.empty() ? nullptr : backup.c_str(),
+                         REPLACEFILE_IGNORE_MERGE_ERRORS | REPLACEFILE_IGNORE_ACL_ERRORS, nullptr, nullptr)) {
+            return true;
+        }
+        code = GetLastError();
+        if ((code != ERROR_SHARING_VIOLATION && code != ERROR_LOCK_VIOLATION) || attempt == kBusyRetries) {
+            break;
+        }
+        Sleep(kBusyRetryMs);
     }
-    const DWORD code = GetLastError();
     if (code == ERROR_UNABLE_TO_MOVE_REPLACEMENT_2 && !backup.empty() && !stdfs::exists(file, ec)) { // the old one is the backup now
         stdfs::rename(with, file, ec);
         if (!ec) {
