@@ -320,7 +320,9 @@ void defineSketch(py::module_& m) {
         .def("delete", [](const PyEntity& e) { e.sketch.edit(QStringLiteral("Delete"), [&](Sketch& s) { s.remove(e.id); }); })
         .def("__eq__", [](const PyEntity& a, const PyEntity& b) { return a.sketch.id == b.sketch.id && a.id == b.id; })
         .def("__hash__", [](const PyEntity& e) { return qHash(e.sketch.id) ^ static_cast<size_t>(e.id); })
-        .def("__repr__", [](const PyEntity& e) { return "<" + of(e.sketch).name(e.id) + " of " + u8(e.sketch.get().name) + ">"; });
+        .def("__repr__", [](const PyEntity& e) {
+            return reprOf("Entity", [&] { return "<" + of(e.sketch).name(e.id) + " of " + u8(e.sketch.get().name) + ">"; });
+        });
 
     py::class_<PyDimension>(m, "Dimension", "A dimension of a sketch.")
         .def_property(
@@ -337,7 +339,9 @@ void defineSketch(py::module_& m) {
                                },
                                "What equations call it: \"Sketch1.D1\".")
         .def("__repr__", [](const PyDimension& d) {
-            return "<Dimension " + of(d.sketch).name(d.id) + " = " + std::to_string(shownValue(constraintOf(d))) + ">";
+            return reprOf("Dimension", [&] {
+                return "<Dimension " + of(d.sketch).name(d.id) + " = " + std::to_string(shownValue(constraintOf(d))) + ">";
+            });
         });
 
     py::class_<PyRectangle>(m, "Rectangle", "The four lines of a rectangle.")
@@ -348,7 +352,9 @@ void defineSketch(py::module_& m) {
         .def_readonly("width", &PyRectangle::bottom, "The line to dimension for the width.")
         .def_readonly("height", &PyRectangle::right, "The line to dimension for the height.")
         .def_property_readonly("lines", [](const PyRectangle& r) { return std::vector<PyEntity>{r.bottom, r.right, r.top, r.left}; })
-        .def("__repr__", [](const PyRectangle& r) { return "<Rectangle of " + u8(r.bottom.sketch.get().name) + ">"; });
+        .def("__repr__", [](const PyRectangle& r) {
+            return reprOf("Rectangle", [&] { return "<Rectangle of " + u8(r.bottom.sketch.get().name) + ">"; });
+        });
 
     py::class_<PySketch> sketch(m, "Sketch", "A sketch of a part. Coordinates are in the sketch, from its origin.");
     sketch
@@ -599,7 +605,9 @@ void defineSketch(py::module_& m) {
              "between two lines. Without a value it takes what is there.")
         .def("__eq__", [](const PySketch& a, const PySketch& b) { return a.id == b.id; })
         .def("__hash__", [](const PySketch& s) { return qHash(s.id); })
-        .def("__repr__", [](const PySketch& s) { return "<Sketch " + u8(s.get().name) + ">"; });
+        .def("__repr__", [](const PySketch& s) {
+            return reprOf("Sketch", [&] { return "<Sketch " + u8(s.get().name) + ">"; });
+        });
 
     // Relations: horizontal(line), parallel(a, b) ... each of `horizontal` and `vertical` for any number of lines.
     const std::pair<const char*, ConstraintType> relations[] = {

@@ -37,7 +37,7 @@ drawing.export("plate.pdf")
 - **Numbers are millimetres and degrees**, whatever units the document shows. Text can have its own
   unit: `depth="0.5in"`, `angle="90deg"`.
 - **What cannot be done raises `bl.Error`** with the reason, and changes nothing. A feature that does
-  not build is not added.
+  not build is not added. A value of the wrong kind (text where a face is needed) raises `TypeError`.
 - **Files** are relative to the script's folder (in the console, to the folder of the file opened
   last; with `blcli`, to the folder it was started in). `os.chdir()` changes it.
 - `part`, `feature`, `face` and the others stand for things in the document. They go on working while

@@ -18,6 +18,7 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <functional>
 #include <numbers>
@@ -219,6 +220,29 @@ TEST(Sweep, Errors) {
     EXPECT_FALSE(m.feature(id)->message.isEmpty());
 }
 
+// A profile drawn in the plane the path runs in would be pushed along itself: no solid. It is
+// refused at once (the modelling library took half a minute to come back with nothing).
+TEST(Sweep, ProfileAlongThePathIsRefusedAtOnce) {
+    for (const bool keepNormal : {false, true}) {
+        doc::PartModel m;
+        const QUuid path = addSketch(m, 0, bentPath);
+        const QUuid profile = addSketch(m, 0, [](sketch::Sketch& s) { s.addCircle(30, 20, 5); });
+        doc::Feature f;
+        f.type = doc::FeatureType::Sweep;
+        f.name = QStringLiteral("Sweep1");
+        f.sweep.profile = profile;
+        f.sweep.path = path;
+        f.sweep.keepNormal = keepNormal;
+        m.features.push_back(f);
+        const auto start = std::chrono::steady_clock::now();
+        doc::rebuild(m);
+        EXPECT_LT(std::chrono::steady_clock::now() - start, std::chrono::seconds(3));
+        const doc::Feature* sweep = m.feature(f.id);
+        EXPECT_EQ(sweep->state, doc::FeatureState::Error);
+        EXPECT_TRUE(sweep->message.contains(QStringLiteral("along the path"))) << sweep->message.toStdString();
+    }
+}
+
 TEST(Loft, SquareToSmallerSquare) {
     doc::PartModel m;
     const QUuid bottom = addSketch(m, 0, [](sketch::Sketch& s) { sketch::addRectangle(s, P2{-20, -20}, P2{20, 20}); });
@@ -288,6 +312,16 @@ TEST(Loft, Errors) {
     m.feature(id)->loft.profiles = {a, two};
     doc::rebuild(m);
     EXPECT_EQ(m.feature(id)->state, doc::FeatureState::Error);
+    EXPECT_TRUE(m.bodies.empty());
+
+    // Two profiles in one plane: nothing between them (once a body of no volume).
+    const QUuid circle = addSketch(m, 0, [](sketch::Sketch& s) { s.addCircle(0, 0, 5); });
+    std::rotate(m.features.end() - 2, m.features.end() - 1, m.features.end());
+    ASSERT_EQ(m.features.back().id, id);
+    m.feature(id)->loft.profiles = {a, circle};
+    doc::rebuild(m);
+    EXPECT_EQ(m.feature(id)->state, doc::FeatureState::Error);
+    EXPECT_TRUE(m.feature(id)->message.contains(QStringLiteral("one plane"))) << m.feature(id)->message.toStdString();
     EXPECT_TRUE(m.bodies.empty());
 }
 

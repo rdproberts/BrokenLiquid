@@ -38,6 +38,17 @@ struct Error : std::runtime_error {
 [[noreturn]] void fail(const QString& why);
 
 inline QString q(const std::string& s) { return QString::fromStdString(s); }
+
+// What __repr__ gives, which must not fail: of something deleted, or in a closed document, it says so
+// ("<Component: The component has been deleted.>").
+template <class Describe>
+std::string reprOf(const char* kind, const Describe& describe) {
+    try {
+        return describe();
+    } catch (const std::exception& e) {
+        return std::string("<") + kind + ": " + e.what() + ">";
+    }
+}
 inline std::string u8(const QString& s) { return s.toStdString(); }
 
 // What scripts work in: the app's window or a headless run. Set while the module is usable.

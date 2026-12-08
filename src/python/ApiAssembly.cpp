@@ -370,7 +370,9 @@ void defineAssembly(py::module_& m) {
             "Deletes it with its mates.")
         .def("__eq__", [](const PyComponent& a, const PyComponent& b) { return a.id == b.id; })
         .def("__hash__", [](const PyComponent& c) { return qHash(c.id); })
-        .def("__repr__", [](const PyComponent& c) { return "<Component " + u8(c.get().name) + ">"; });
+        .def("__repr__", [](const PyComponent& c) {
+            return reprOf("Component", [&] { return "<Component " + u8(c.get().name) + ">"; });
+        });
 
     py::class_<PyMate>(m, "Mate")
         .def_property_readonly("name", [](const PyMate& m) { return u8(m.get().name); })
@@ -413,7 +415,9 @@ void defineAssembly(py::module_& m) {
              })
         .def("__eq__", [](const PyMate& a, const PyMate& b) { return a.id == b.id; })
         .def("__hash__", [](const PyMate& m) { return qHash(m.id); })
-        .def("__repr__", [](const PyMate& m) { return "<Mate " + u8(m.get().name) + ">"; });
+        .def("__repr__", [](const PyMate& m) {
+            return reprOf("Mate", [&] { return "<Mate " + u8(m.get().name) + ">"; });
+        });
 
     py::class_<PyAssembly, PyDocument>(m, "Assembly", "An assembly document.")
         .def("insert", &insert, "source"_a, "at"_a = py::none(), "fixed"_a = py::none(),

@@ -251,14 +251,32 @@ for use in (lambda: hole.name, lambda: part.feature("Hole1")):
         use()
     except (bl.Error, KeyError) as e:
         print(type(e).__name__)
+print(repr(hole).startswith("<Feature: "))
 part.close()
 print(part.open)
 try:
     part.volume
 except bl.Error as e:
     print(e)
+print(repr(sk), repr(base), repr(rect))
 )"));
-    EXPECT_EQ(out, QStringLiteral("Error\nKeyError\nFalse\nThe document has been closed.\n"));
+    EXPECT_EQ(out, QStringLiteral("Error\nKeyError\nTrue\nFalse\nThe document has been closed.\n"
+                                  "<Sketch: The document has been closed.> <Feature: The document has been closed.> "
+                                  "<Rectangle: The document has been closed.>\n"));
+}
+
+// A value of the wrong kind is a TypeError in words, not pybind11's C++ type names.
+TEST_F(Python, WrongKindsOfValuesSaySo) {
+    const QString out = run(QString::fromLatin1(kPlate) + QStringLiteral(R"(
+for call in (lambda: part.face_at(None), lambda: part.shell("top", 1), lambda: sk.dimension(rect.width, base)):
+    try:
+        call()
+    except TypeError as e:
+        print(e)
+)"));
+    EXPECT_EQ(out, QStringLiteral("A list of numbers is needed here, not None.\n"
+                                  "A face is needed here, not text.\n"
+                                  "A number is needed here, not a Feature.\n"));
 }
 
 TEST_F(Python, ConsoleTakesStatementsLineByLine) {
@@ -365,6 +383,20 @@ pin.save("pin.blpart")
     for (const char* made : {"plate.blpart", "plate.pdf", "bracket-40.step", "bracket-80.step"}) {
         EXPECT_TRUE(QFileInfo::exists(folder.filePath(QLatin1String(made)))) << made;
     }
+}
+
+// The reference part of docs/PYTHON.md is what scripts/python_reference.py writes from the module.
+TEST_F(Python, TheGuidesReferenceIsCurrent) {
+    QFile guide(QStringLiteral(BL_DOCS "/PYTHON.md"));
+    ASSERT_TRUE(guide.open(QIODevice::ReadOnly));
+    const QByteArray before = guide.readAll().replace("\r\n", "\n");
+    const QString copy = write(QStringLiteral("PYTHON.md"), before);
+    ASSERT_EQ(Interpreter::instance().runFile(QStringLiteral(BL_DOCS "/../scripts/python_reference.py"), {copy}), 0)
+        << s_errors.toStdString();
+    QFile written(copy);
+    ASSERT_TRUE(written.open(QIODevice::ReadOnly));
+    EXPECT_TRUE(written.readAll() == before)
+        << "the API changed: blcli run scripts/python_reference.py docs/PYTHON.md";
 }
 
 TEST_F(Python, PluginsAreFoundRunAndReadAgain) {

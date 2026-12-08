@@ -25,6 +25,7 @@
 #include <cmath>
 #include <limits>
 #include <numbers>
+#include <regex>
 
 namespace bl::python {
 
@@ -375,7 +376,9 @@ void defineShapes(py::module_& m) {
             "The edges round it; the same filters as Part.edges().")
         .def("__eq__", [](const PyFace& a, const PyFace& b) { return a.owner == b.owner && a.own.IsSame(b.own); })
         .def("__hash__", [](const PyFace& f) { return TopTools_ShapeMapHasher{}(f.own); })
-        .def("__repr__", [](const PyFace& f) { return "<Face " + u8(typeOf(f.shape)) + " " + f.ref.name + ">"; });
+        .def("__repr__", [](const PyFace& f) {
+            return reprOf("Face", [&] { return "<Face " + u8(typeOf(f.shape)) + " " + f.ref.name + ">"; });
+        });
 
     const auto endOf = [](bool last) {
         return [last](const PyEdge& e) {
@@ -412,7 +415,9 @@ void defineShapes(py::module_& m) {
                                "The name that finds it again after a rebuild.")
         .def("__eq__", [](const PyEdge& a, const PyEdge& b) { return a.owner == b.owner && a.own.IsSame(b.own); })
         .def("__hash__", [](const PyEdge& e) { return TopTools_ShapeMapHasher{}(e.own); })
-        .def("__repr__", [](const PyEdge& e) { return "<Edge " + u8(typeOf(e.shape)) + " " + e.ref().name() + ">"; });
+        .def("__repr__", [](const PyEdge& e) {
+            return reprOf("Edge", [&] { return "<Edge " + u8(typeOf(e.shape)) + " " + e.ref().name() + ">"; });
+        });
 }
 
 std::optional<Units> unitsFrom(const py::object& name) {
@@ -438,6 +443,59 @@ py::object created(doc::DocumentType type, const std::optional<Units>& units) {
     return wrap(d);
 }
 
+// pybind11's "Unable to cast Python instance of type <class 'NoneType'> to C++ type 'class
+// bl::python::PyFace'" as a script writer would say it: "A face is needed here, not None."
+std::string castProblem(const std::string& what) {
+    static const std::regex pattern(R"(of type <class '([\w.]+)'> to C\+\+ type '([^']*)')");
+    std::smatch m;
+    if (!std::regex_search(what, m, pattern)) {
+        return what;
+    }
+    const std::string given = m[1].str();
+    const std::string wanted = m[2].str();
+    static const std::pair<const char*, const char*> kinds[] = {
+        {"PyFace", "a face"},
+        {"PyEdge", "an edge"},
+        {"PyEntity", "a sketch point, line, circle or arc"},
+        {"PyDimension", "a dimension"},
+        {"PySketch", "a sketch"},
+        {"PyFeature", "a feature"},
+        {"PyBody", "a body"},
+        {"PyComponent", "a component"},
+        {"PyMate", "a mate"},
+        {"PyView", "a drawing view"},
+        {"PySheet", "a sheet"},
+        {"PyDocument", "a document"},
+        {"array<double,2>", "two numbers"},
+        {"array<double,3>", "three numbers"},
+        {"vector<double", "a list of numbers"},
+        {"vector", "a list"},
+        {"basic_string", "text"},
+        {"QString", "text"},
+        {"bool", "True or False"},
+        {"double", "a number"},
+        {"float", "a number"},
+        {"int", "a whole number"},
+        {"long", "a whole number"},
+    };
+    std::string expected = "something else";
+    for (const auto& [type, kind] : kinds) {
+        if (wanted.find(type) != std::string::npos) {
+            expected = kind;
+            break;
+        }
+    }
+    std::string got = given == "NoneType" ? "None"
+                      : given == "str"    ? "text"
+                      : given == "float" || given == "int" ? "a number"
+                                                           : given.substr(given.rfind('.') + 1);
+    if (got != "None" && got != "text" && got != "a number") {
+        got = (std::string("AEIOU").find(got[0]) == std::string::npos ? "a " : "an ") + got;
+    }
+    expected[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(expected[0])));
+    return expected + " is needed here, not " + got + ".";
+}
+
 } // namespace
 } // namespace bl::python
 
@@ -449,6 +507,16 @@ PYBIND11_EMBEDDED_MODULE(brokenliquid, m) {
     m.attr("version") = bl::kVersion;
 
     py::register_exception<Error>(m, "Error").doc() = "Something BrokenLiquid could not do; the text says why.";
+    // A value of the wrong kind is a TypeError that says what was needed.
+    py::register_exception_translator([](std::exception_ptr thrown) {
+        try {
+            if (thrown) {
+                std::rethrow_exception(thrown);
+            }
+        } catch (const py::cast_error& e) {
+            PyErr_SetString(PyExc_TypeError, castProblem(e.what()).c_str());
+        }
+    });
 
     py::class_<PyDocument>(m, "Document", "An open part, assembly or drawing.")
         .def_property_readonly("title", [](const PyDocument& d) { return u8(d.get().title()); })

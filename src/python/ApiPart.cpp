@@ -683,7 +683,9 @@ void definePart(py::module_& m) {
             "Filters as for Part.edges().")
         .def("__eq__", [](const PyBody& a, const PyBody& b) { return a.id == b.id; })
         .def("__hash__", [](const PyBody& b) { return qHash(b.id); })
-        .def("__repr__", [](const PyBody& b) { return "<Body " + u8(b.get().name) + ">"; });
+        .def("__repr__", [](const PyBody& b) {
+            return reprOf("Body", [&] { return "<Body " + u8(b.get().name) + ">"; });
+        });
 
     const auto capOf = [](const char* cap) {
         return [cap](const PyFeature& f) {
@@ -761,7 +763,9 @@ void definePart(py::module_& m) {
             "Deletes it (a feature's sketches stay).")
         .def("__eq__", [](const PyFeature& a, const PyFeature& b) { return a.id == b.id; })
         .def("__hash__", [](const PyFeature& f) { return qHash(f.id); })
-        .def("__repr__", [](const PyFeature& f) { return "<Feature " + u8(f.part.part().model().featureName(f.get())) + ">"; });
+        .def("__repr__", [](const PyFeature& f) {
+            return reprOf("Feature", [&] { return "<Feature " + u8(f.part.part().model().featureName(f.get())) + ">"; });
+        });
 
     using namespace py::literals;
     py::class_<PyPart, PyDocument>(m, "Part", "A part document.")

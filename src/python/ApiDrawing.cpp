@@ -229,7 +229,9 @@ void defineDrawing(py::module_& m) {
              })
         .def("__eq__", [](const PyView& a, const PyView& b) { return a.id == b.id; })
         .def("__hash__", [](const PyView& v) { return qHash(v.id); })
-        .def("__repr__", [](const PyView& v) { return "<View " + u8(v.get().name) + ">"; });
+        .def("__repr__", [](const PyView& v) {
+            return reprOf("View", [&] { return "<View " + u8(v.get().name) + ">"; });
+        });
 
     py::class_<PyDrawing, PyDocument>(m, "Drawing", "A drawing document. Places are mm from the sheet's lower left corner.")
         .def("auto", &autoDrawing, "source"_a, py::kw_only(), "sheet"_a = py::none(), "front"_a = py::none(), "section"_a = true,

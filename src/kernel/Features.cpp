@@ -47,6 +47,7 @@
 #include <TopoDS_Vertex.hxx>
 #include <TopoDS_Wire.hxx>
 #include <BRepTools.hxx>
+#include <BRepTools_WireExplorer.hxx>
 #include <NCollection_DataMap.hxx>
 #include <NCollection_IndexedMap.hxx>
 #include <NCollection_List.hxx>
@@ -1106,6 +1107,23 @@ NamedShape sweepFixed(const TopoDS_Face& face, const TopoDS_Wire& path,
     return result;
 }
 
+// The direction the path sets off in; nothing for a path without edges.
+std::optional<gp_Dir> startDirection(const TopoDS_Wire& path) {
+    BRepTools_WireExplorer it(path);
+    if (!it.More()) {
+        return std::nullopt;
+    }
+    const BRepAdaptor_Curve curve(it.Current());
+    const bool reversed = it.Current().Orientation() == TopAbs_REVERSED;
+    gp_Pnt at;
+    gp_Vec along;
+    curve.D1(reversed ? curve.LastParameter() : curve.FirstParameter(), at, along);
+    if (along.Magnitude() < gp::Resolution()) {
+        return std::nullopt;
+    }
+    return gp_Dir(reversed ? -along : along);
+}
+
 } // namespace
 
 NamedShape sweep(const Profile& profile, const TopoDS_Wire& path, const std::string& feature,
@@ -1121,6 +1139,15 @@ NamedShape sweep(const Profile& profile, const TopoDS_Wire& path, const std::str
     NamedShape result;
     for (const TopoDS_Face& face : profile.faces) {
         try {
+            // A profile in a plane the path runs along would be pushed along itself: no solid, and
+            // the modelling library can take very long to find that out.
+            const BRepAdaptor_Surface surface(face);
+            const std::optional<gp_Dir> along = startDirection(path);
+            if (surface.GetType() == GeomAbs_Plane && along &&
+                std::abs(surface.Plane().Axis().Direction().Dot(*along)) < 0.01) {
+                fail(error, "the profile lies along the path: sketch it on a plane the path goes through");
+                return {};
+            }
             NamedShape part;
             if (keepNormal) {
                 part = sweepFixed(face, path, profile.edges, feature, sketchKey, error);
@@ -1176,6 +1203,16 @@ NamedShape loft(const std::vector<LoftSection>& sections, bool ruled, const std:
         }
         if (wires != 1) {
             fail(error, "a loft profile cannot have holes in it");
+            return {};
+        }
+    }
+    // Profiles next to each other in one plane enclose nothing between them.
+    for (std::size_t i = 1; i < sections.size(); ++i) {
+        const BRepAdaptor_Surface a(sections[i - 1].profile.faces.front());
+        const BRepAdaptor_Surface b(sections[i].profile.faces.front());
+        if (a.GetType() == GeomAbs_Plane && b.GetType() == GeomAbs_Plane &&
+            a.Plane().Axis().IsParallel(b.Plane().Axis(), 1e-9) && a.Plane().Distance(b.Plane().Location()) < 1e-6) {
+            fail(error, "two profiles lie in one plane: a loft goes between profiles apart from each other");
             return {};
         }
     }
