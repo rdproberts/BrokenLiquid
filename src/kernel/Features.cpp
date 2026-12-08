@@ -490,6 +490,10 @@ NamedShape extrude(const Profile& profile, const gp_Dir& direction, double lengt
         fail(error, "the depth is zero");
         return {};
     }
+    if (!(std::abs(length) <= kModelLimit)) {
+        fail(error, "the depth is longer than the largest model (1 km)");
+        return {};
+    }
     NamedShape result;
     for (const TopoDS_Face& face : profile.faces) {
         BRepPrimAPI_MakePrism prism(face, gp_Vec(direction) * length, true);
@@ -603,6 +607,20 @@ NamedShape finishEdgeOp(Maker& op, const NamedShape& body, const std::string& fe
     return r;
 }
 
+// A radius or distance of an edge operation: more than zero, and no larger than the largest model
+// (far larger ones made the modelling library recurse until the stack ran out).
+bool usableSize(double size, const char* what, std::string* error) {
+    if (!(size > 1e-7)) {
+        fail(error, std::string("the ") + what + " must be more than zero");
+        return false;
+    }
+    if (size > kModelLimit) {
+        fail(error, std::string("the ") + what + " is larger than the largest model (1 km)");
+        return false;
+    }
+    return true;
+}
+
 } // namespace
 
 NamedShape fillet(const NamedShape& body, const std::vector<TopoDS_Edge>& edges, double radius,
@@ -611,8 +629,7 @@ NamedShape fillet(const NamedShape& body, const std::vector<TopoDS_Edge>& edges,
         fail(error, "no edges");
         return {};
     }
-    if (radius <= 1e-7) {
-        fail(error, "the radius must be more than zero");
+    if (!usableSize(radius, "radius", error)) {
         return {};
     }
     try {
@@ -668,8 +685,8 @@ NamedShape chamfer(const NamedShape& body, const std::vector<ChamferEdge>& edges
         fail(error, "no edges");
         return {};
     }
-    if (distance1 <= 1e-7) {
-        fail(error, "the distance must be more than zero");
+    if (!usableSize(distance1, "distance", error) ||
+        (distance2 > 1e-7 && !usableSize(distance2, "second distance", error))) {
         return {};
     }
     try {
@@ -694,8 +711,7 @@ NamedShape chamferAngle(const NamedShape& body, const std::vector<ChamferEdge>& 
         fail(error, "no edges");
         return {};
     }
-    if (distance <= 1e-7) {
-        fail(error, "the distance must be more than zero");
+    if (!usableSize(distance, "distance", error)) {
         return {};
     }
     if (!(angleDegrees > 1e-3 && angleDegrees < 90.0 - 1e-3)) {
@@ -830,7 +846,7 @@ NamedShape draft(const NamedShape& body, const std::vector<TopoDS_Face>& faces, 
         fail(error, "no faces to draft");
         return {};
     }
-    if (std::abs(angleDegrees) < 1e-6 || std::abs(angleDegrees) >= 89.0) {
+    if (!(std::abs(angleDegrees) >= 1e-6 && std::abs(angleDegrees) < 89.0)) {
         fail(error, "the angle must be between 0 and 89 degrees");
         return {};
     }

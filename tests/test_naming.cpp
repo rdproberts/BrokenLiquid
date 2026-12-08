@@ -9,6 +9,7 @@
 #include "sketch/Geometry.h"
 
 #include <BRepAdaptor_Curve.hxx>
+#include <BRepBuilderAPI_MakeFace.hxx>
 #include <BRepBndLib.hxx>
 #include <BRepGProp.hxx>
 #include <Bnd_Box.hxx>
@@ -401,6 +402,42 @@ TEST(Features, ChamferByAngleAndDistance) {
     const doc::Feature* f = loaded.model.feature(chamfer);
     ASSERT_NE(f, nullptr);
     EXPECT_EQ(f->chamfer, b.m.feature(chamfer)->chamfer);
+}
+
+TEST(Features, SizesLargerThanTheLargestModelAreRefused) {
+    Block b = makeBlock();
+    const std::string left = sideName(b.boss, b.sketch, b.lines[3]);
+    const std::string top = capName(b.boss, "EndCap");
+    // A chamfer of 0.25 on one face and 1e300 on the other made the modelling library recurse until
+    // the stack ran out.
+    const QUuid chamfer = addEdgeFeature(b.m, doc::FeatureType::Chamfer, {pickEdge(b.m, left, top)}, 0.25);
+    b.m.feature(chamfer)->chamfer.type = doc::ChamferType::TwoDistances;
+    b.m.feature(chamfer)->chamfer.distance2 = 1e300;
+    rebuildFrom(b.m);
+    EXPECT_STREQ(state(b.m, chamfer), "error");
+    EXPECT_NE(b.m.feature(chamfer)->message.indexOf(QStringLiteral("larger than the largest model")), -1)
+        << b.m.feature(chamfer)->message.toStdString();
+    EXPECT_NEAR(volumeOf(b.m), 12000.0, 1e-6);
+    for (const double size : {1e300, 1.1 * kernel::kModelLimit}) {
+        b.m.feature(chamfer)->chamfer.distance = size;
+        b.m.feature(chamfer)->chamfer.distance2 = 0.25;
+        rebuildFrom(b.m);
+        EXPECT_STREQ(state(b.m, chamfer), "error");
+        b.m.feature(chamfer)->chamfer.type = doc::ChamferType::Distance;
+        rebuildFrom(b.m);
+        EXPECT_STREQ(state(b.m, chamfer), "error");
+        b.m.feature(chamfer)->chamfer.type = doc::ChamferType::TwoDistances;
+    }
+    const QUuid fillet = addEdgeFeature(b.m, doc::FeatureType::Fillet, {pickEdge(b.m, left, top)}, 1e300);
+    rebuildFrom(b.m);
+    EXPECT_STREQ(state(b.m, fillet), "error");
+    EXPECT_NE(b.m.feature(fillet)->message.indexOf(QStringLiteral("larger than the largest model")), -1);
+
+    std::string error;
+    kernel::Profile square;
+    square.faces.push_back(BRepBuilderAPI_MakeFace(gp_Pln(), 0.0, 10.0, 0.0, 10.0).Face());
+    EXPECT_TRUE(kernel::extrude(square, gp::DZ(), 1e300, "E", "S", &error).isNull());
+    EXPECT_NE(error.find("longer than the largest model"), std::string::npos) << error;
 }
 
 TEST(Features, ChamferedHoleRimsLeanTheSameWay) {
