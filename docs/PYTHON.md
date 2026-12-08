@@ -58,7 +58,7 @@ drawing.export("plate.pdf")
 ```python
 top = part.faces(normal="+Z")[0]
 part.fillet(part.edges(type="circle", radius=3.3), radius=0.5)
-part.chamfer(base.edges(parallel_to="Z"), 1)
+part.chamfer(base.edges(parallel_to="X"), 1)
 nearest = part.face_at((0, 0, 100))
 ```
 
@@ -84,10 +84,13 @@ face allows. The positions of `part.hole()` count from there too.
 ### Values and equations
 
 ```python
-part.values                             # {'Sketch1.D1': 40.0, 'Extrude1.Depth': 20.0, ...}
+part.values                             # {'Extrude1.Depth': 20.0, 'Sketch3.D1': 40.0, ...}
 part.set_value("Extrude1.Depth", 25)
-part.equations = {"Width": "60mm", "Sketch1.D1": "Width", "Sketch1.D2": "Width / 2"}
+part.equations = {"Width": "60mm", "Extrude1.Depth": "Width / 3", width.name: "Width / 2"}
 ```
+
+The names are those `part.values` lists; a dimension tells its own as `name` (a hole makes a sketch
+of its own, so the numbers are not always the ones you might count).
 
 So a family of parts is a loop:
 

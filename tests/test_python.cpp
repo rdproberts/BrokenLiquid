@@ -13,6 +13,7 @@
 #include <QFileInfo>
 #include <QGuiApplication>
 #include <QTemporaryDir>
+#include <QTextStream>
 
 #include <atomic>
 
@@ -305,6 +306,65 @@ home = os.path.normcase(os.path.join(os.path.dirname(sys.executable or ""), "pyt
 print(all("python" in os.path.basename(p) or "DLLs" in p for p in sys.path), sys.flags.utf8_mode)
 )")),
               QStringLiteral("True 1\n"));
+}
+
+// Every example of docs/PYTHON.md runs, in order and as one script, since some go on from the ones
+// before them; the files they open are made first.
+TEST_F(Python, TheGuidesExamplesRun) {
+    QFile guide(QStringLiteral(BL_DOCS "/PYTHON.md"));
+    ASSERT_TRUE(guide.open(QIODevice::ReadOnly | QIODevice::Text));
+    QStringList examples;
+    bool inside = false;
+    QTextStream lines(&guide);
+    while (!lines.atEnd()) {
+        const QString line = lines.readLine();
+        if (inside && line.startsWith(QStringLiteral("```"))) {
+            inside = false;
+        } else if (inside) {
+            examples.last() += line + QLatin1Char('\n');
+        } else if (line.trimmed() == QStringLiteral("```python")) {
+            inside = true;
+            examples.append(QString());
+        }
+    }
+    ASSERT_GE(examples.size(), 6);
+    run(QStringLiteral(R"(
+import os
+os.chdir(FOLDER)
+bracket = bl.new_part()
+sk = bracket.sketch()
+sk.dimension(sk.circle((0, 0), radius=10), 20)
+bracket.extrude(sk, 5)
+bracket.save("bracket.blpart")
+base = bl.new_part()
+sk = base.sketch()
+sk.rectangle_center((0, 0), 60, 60)
+plate = base.extrude(sk, 20)
+base.hole(face=plate.end_cap, positions=[(0, 0)], diameter=10)
+base.save("base.blpart")
+pin = bl.new_part()
+sk = pin.sketch()
+sk.circle((0, 0), radius=5)
+pin.extrude(sk, 40)
+pin.save("pin.blpart")
+)"));
+    // The first n of them, as one script; 0 when it ran.
+    const auto runFirst = [&](qsizetype n) {
+        s_errors.clear();
+        return Interpreter::instance().runText(QStringLiteral("import brokenliquid as bl\nimport os\nos.chdir(r'%1')\n").arg(folder.path()) +
+                                               examples.mid(0, n).join(QLatin1Char('\n')));
+    };
+    if (runFirst(examples.size()) != 0) {
+        for (qsizetype n = 1; n <= examples.size(); ++n) { // which one
+            if (runFirst(n) != 0) {
+                ADD_FAILURE() << "example " << n << " of docs/PYTHON.md:\n" << examples[n - 1].toStdString() << s_errors.toStdString();
+                break;
+            }
+        }
+    }
+    for (const char* made : {"plate.blpart", "plate.pdf", "bracket-40.step", "bracket-80.step"}) {
+        EXPECT_TRUE(QFileInfo::exists(folder.filePath(QLatin1String(made)))) << made;
+    }
 }
 
 TEST_F(Python, PluginsAreFoundRunAndReadAgain) {

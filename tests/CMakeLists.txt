@@ -45,7 +45,8 @@ add_executable(bl_tests
 # Qt6::CorePrivate: the fuzz test reads and writes .blpart containers (QZipReader/QZipWriter).
 target_link_libraries(bl_tests PRIVATE bl::kernel bl::doc bl::assembly bl::drawing bl::python bl::sketch bl::bench_models Qt6::CorePrivate GTest::gtest GTest::gtest_main)
 target_compile_definitions(bl_tests PRIVATE BL_BENCH_PARTS="${CMAKE_SOURCE_DIR}/bench/parts"
-                                            BL_GOLDEN="${CMAKE_SOURCE_DIR}/tests/golden")
+                                            BL_GOLDEN="${CMAKE_SOURCE_DIR}/tests/golden"
+                                            BL_DOCS="${CMAKE_SOURCE_DIR}/docs")
 set_target_properties(bl_tests PROPERTIES AUTOMOC OFF)
 if(WIN32) # test_shell_thumbnails.cpp loads it as Explorer does
     add_dependencies(bl_tests BrokenLiquidThumbnails)

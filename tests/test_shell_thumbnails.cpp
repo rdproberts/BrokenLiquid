@@ -145,14 +145,18 @@ TEST(ShellThumbnails, FindsTheEntryStoredOrDeflated) {
     EXPECT_FALSE(entryOf(QByteArray(100000, '\0'), "thumb.png"));
 }
 
-// Every damage of an archive ends in nothing found or the true picture, never a crash.
+// Every damage of an archive ends in nothing found or the true picture, never a crash: this code
+// runs inside Explorer. BL_FUZZ_ROUNDS and BL_FUZZ_SEED run a longer or different search locally.
 TEST(ShellThumbnails, DamagedArchivesFindNothingWrong) {
     const doc::ArchiveEntries entries = nativeEntries();
     const std::vector<std::uint8_t> truth = bytesOf(entries[2].second);
-    std::mt19937 random(11);
+    const QByteArray roundsEnv = qgetenv("BL_FUZZ_ROUNDS");
+    const QByteArray seedEnv = qgetenv("BL_FUZZ_SEED");
+    const int rounds = roundsEnv.isEmpty() ? 1500 : roundsEnv.toInt();
+    std::mt19937 random(seedEnv.isEmpty() ? 11u : seedEnv.toUInt());
     for (const auto policy : {QZipWriter::AlwaysCompress, QZipWriter::NeverCompress}) {
         const QByteArray zip = zipOf(entries, policy);
-        for (int round = 0; round < 1500; ++round) {
+        for (int round = 0; round < rounds; ++round) {
             QByteArray damaged = zip;
             if (round % 10 == 0) {
                 damaged.truncate(static_cast<qsizetype>(random() % static_cast<unsigned>(zip.size())));
@@ -167,7 +171,7 @@ TEST(ShellThumbnails, DamagedArchivesFindNothingWrong) {
         }
     }
     // And deflate data of nothing but noise.
-    for (int round = 0; round < 3000; ++round) {
+    for (int round = 0; round < 2 * rounds; ++round) {
         std::vector<std::uint8_t> noise(1 + random() % 2000);
         for (auto& byte : noise) {
             byte = static_cast<std::uint8_t>(random());
