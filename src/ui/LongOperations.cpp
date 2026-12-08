@@ -3,12 +3,7 @@
 
 #include "ui/LongOperations.h"
 
-// Before OCCT's headers, which leave out the window functions of windows.h.
-#ifndef WIN32_LEAN_AND_MEAN
-#define WIN32_LEAN_AND_MEAN
-#endif
-#include <windows.h>
-
+#include "core/ProcessInfo.h"
 #include "kernel/Features.h"
 
 #include <QApplication>
@@ -30,16 +25,6 @@ bool g_shown = false; // the window's thread only
 
 QString stillWorking() { return QCoreApplication::translate("LongOperations", "Still working… hold Esc to stop."); }
 
-// Esc down now, with the program in front.
-bool escapeHeld() {
-    if ((GetAsyncKeyState(VK_ESCAPE) & 0x8000) == 0) {
-        return false;
-    }
-    DWORD process = 0;
-    GetWindowThreadProcessId(GetForegroundWindow(), &process);
-    return process == GetCurrentProcessId();
-}
-
 bool stopCheck(double seconds) {
     if (seconds < kMoment) {
         return false;
@@ -60,7 +45,7 @@ bool stopCheck(double seconds) {
             g_shown = false;
         });
     }
-    return escapeHeld();
+    return process::escapeHeld();
 }
 
 } // namespace

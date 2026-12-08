@@ -5,6 +5,7 @@
 // a hang names it. Exits with 0 when every step has run.
 
 #include "core/Paths.h"
+#include "core/ProcessInfo.h"
 #include "ui/CommandRegistry.h"
 #include "ui/DocumentView.h"
 #include "ui/DrawingDialogs.h"
@@ -176,11 +177,30 @@ void MainWindow::runMonkey(unsigned seed, int steps) {
         }
         if (++state->step > steps) {
             timer->stop();
-            state->done = true;
-            spdlog::info("monkey: {} steps, no crash", steps);
-            spdlog::default_logger()->flush();
-            QApplication::exit(0);
+            // Every document closed: what memory they leave behind shows how much of the growth over
+            // the run was theirs (their history included) and how much is lost.
+            const double before = process::memoryUse().privateMB;
+            const int open = m_documents->count();
+            finishCommand(false, true);
+            for (int i = open - 1; i >= 0; --i) {
+                if (auto* view = qobject_cast<DocumentView*>(m_documents->widget(i))) {
+                    removeDocument(view);
+                }
+            }
+            QTimer::singleShot(3000, this, [state, steps, before, open] {
+                spdlog::info("monkey: {} documents closed: {:.0f} MB private before, {:.0f} MB after", open, before,
+                             process::memoryUse().privateMB);
+                spdlog::info("monkey: {} steps, no crash", steps);
+                state->done = true;
+                spdlog::default_logger()->flush();
+                QApplication::exit(0);
+            });
             return;
+        }
+        if (state->step % 100 == 0) { // a long run shows here whether memory keeps growing
+            const process::MemoryUse use = process::memoryUse();
+            spdlog::info("monkey: memory at step {} with {} documents: {:.0f} MB working set, {:.0f} MB private",
+                         state->step, m_documents->count(), use.workingSetMB, use.privateMB);
         }
         std::mt19937& random = state->random;
         const auto pick = [&random](int n) { return n <= 0 ? 0 : static_cast<int>(random() % static_cast<unsigned>(n)); };

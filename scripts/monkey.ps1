@@ -10,10 +10,12 @@
 
         ./scripts/monkey.ps1                 # seeds 1 to 5
         ./scripts/monkey.ps1 -Seeds (1..50) -Build build/asan-local   # after ./scripts/asan.ps1
+        ./scripts/monkey.ps1 -Seeds 7 -Steps 5000            # a long session: memory is logged every 100 steps
 #>
 param(
     [int[]]$Seeds = 1..5,
-    [string]$Build = 'build/dev-local'
+    [string]$Build = 'build/dev-local',
+    [int]$Steps = 600
 )
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot
@@ -30,7 +32,7 @@ foreach ($seed in $Seeds) {
     $parts = Get-ChildItem "$run/parts" -Filter *.blpart | Get-Random -Count 3 -SetSeed $seed | ForEach-Object { $_.FullName }
     $before = if (Test-Path $log) { @(Get-Content $log).Count } else { 0 }
     $started = Get-Date
-    $p = Start-Process (Join-Path $bin 'BrokenLiquid.exe') -ArgumentList (@('--monkey', $seed, '--nosplash') + ($parts | ForEach-Object { "`"$_`"" })) -PassThru -Wait -WorkingDirectory $run `
+    $p = Start-Process (Join-Path $bin 'BrokenLiquid.exe') -ArgumentList (@('--monkey', "${seed}:$Steps", '--nosplash') + ($parts | ForEach-Object { "`"$_`"" })) -PassThru -Wait -WorkingDirectory $run `
         -RedirectStandardError "$run/stderr.log" -RedirectStandardOutput "$run/stdout.log"
     $seconds = [int]((Get-Date) - $started).TotalSeconds
     $lines = @(Get-Content $log | Select-Object -Skip $before)

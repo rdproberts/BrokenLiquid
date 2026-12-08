@@ -126,7 +126,8 @@ int main(int argc, char* argv[]) {
                                    QStringLiteral("json"));
     const QCommandLineOption monkey(QStringLiteral("monkey"),
                                     QStringLiteral("Run random commands, clicks and keys on the files given, then "
-                                                   "exit (scripts/monkey.ps1). <seed> picks the run."),
+                                                   "exit (scripts/monkey.ps1). <seed> picks the run, <seed>:<steps> "
+                                                   "also its length (600 steps)."),
                                     QStringLiteral("seed"));
     cli.addOptions({noSplash, smoke, smokeDemo, newInstance, splashShot, bench, monkey});
     cli.addPositionalArgument(QStringLiteral("files"), QStringLiteral("Parts, assemblies, drawings or STEP files to open."), QStringLiteral("[files...]"));
@@ -212,7 +213,8 @@ int main(int argc, char* argv[]) {
     if (benchmark) {
         window->runBenchmark(cli.value(bench), *splashSeconds);
     } else if (cli.isSet(monkey)) {
-        window->runMonkey(cli.value(monkey).toUInt());
+        const QStringList run = cli.value(monkey).split(QLatin1Char(':'));
+        window->runMonkey(run.value(0).toUInt(), run.size() > 1 ? std::max(1, run[1].toInt()) : 600);
     } else if (smokeTest) {
         window->runSmokeTest(cli.value(smoke), cli.value(smokeDemo));
     }
