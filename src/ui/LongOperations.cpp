@@ -29,7 +29,7 @@ bool stopCheck(double seconds) {
     if (seconds < kMoment) {
         return false;
     }
-    if (!g_shown && QThread::currentThread() == qApp->thread()) {
+    if (QThread::currentThread() == qApp->thread() && !g_shown) {
         // Shown until the event loop runs again: the operation, and whatever it was part of, is over.
         g_shown = true;
         QApplication::setOverrideCursor(Qt::WaitCursor);
