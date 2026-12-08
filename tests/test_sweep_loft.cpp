@@ -210,6 +210,16 @@ TEST(Sweep, Errors) {
     const QUuid path = addSketch(m, 0, bentPath);
     const QUuid id = addSweep(m, path, path);
     EXPECT_EQ(m.feature(id)->state, doc::FeatureState::Error);
+    EXPECT_EQ(m.feature(id)->message.toStdString(), "The profile and the path must be different sketches.");
+    // A sweep being made says which sketch to choose, rather than that it was deleted.
+    m.feature(id)->sweep.profile = {};
+    m.feature(id)->sweep.path = {};
+    doc::rebuild(m);
+    EXPECT_EQ(m.feature(id)->message.toStdString(), "Choose the profile sketch.");
+    m.feature(id)->sweep.profile = path;
+    doc::rebuild(m);
+    EXPECT_EQ(m.feature(id)->message.toStdString(), "Choose the path sketch.");
+    m.feature(id)->sweep.path = path;
     // The path has no closed contour to be a profile; a profile sketch as path has gaps.
     m.feature(id)->sweep.profile = addSketch(m, 1, [](sketch::Sketch& s) { s.addCircle(0, 0, 5); });
     std::rotate(m.features.end() - 2, m.features.end() - 1, m.features.end()); // the sketch before the sweep

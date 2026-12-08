@@ -817,8 +817,13 @@ kernel::NamedShape revolveTool(const SketchFeature& sk, const RevolveParams& p, 
 
 namespace {
 
-// The sketch a sketch-based feature uses, if it can be used at this point of the history.
-const SketchFeature* usableSketch(PartModel& m, Feature& f, int index, const QUuid& id) {
+// The sketch a sketch-based feature uses, if it can be used at this point of the history. `unchosen` is the
+// message while no sketch has been chosen yet (a feature being made).
+const SketchFeature* usableSketch(PartModel& m, Feature& f, int index, const QUuid& id, const QString& unchosen = {}) {
+    if (id.isNull()) {
+        setError(f, unchosen.isEmpty() ? tr("Choose its sketch.") : unchosen);
+        return nullptr;
+    }
     const SketchFeature* sk = m.sketch(id);
     const int sketchIndex = m.featureIndex(id);
     if (!sk || sketchIndex < 0) {
@@ -1030,13 +1035,13 @@ void buildRevolve(PartModel& m, Feature& f, int index, BuildState& state) {
 
 void buildSweep(PartModel& m, Feature& f, int index, BuildState& state) {
     const SweepParams& p = f.sweep;
-    if (p.profile == p.path) {
-        setError(f, tr("The profile and the path must be different sketches."));
+    const SketchFeature* profile = usableSketch(m, f, index, p.profile, tr("Choose the profile sketch."));
+    const SketchFeature* path = profile ? usableSketch(m, f, index, p.path, tr("Choose the path sketch.")) : nullptr;
+    if (!path) {
         return;
     }
-    const SketchFeature* profile = usableSketch(m, f, index, p.profile);
-    const SketchFeature* path = profile ? usableSketch(m, f, index, p.path) : nullptr;
-    if (!path) {
+    if (p.profile == p.path) {
+        setError(f, tr("The profile and the path must be different sketches."));
         return;
     }
     QString why;

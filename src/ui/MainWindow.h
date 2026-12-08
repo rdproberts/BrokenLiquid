@@ -118,6 +118,8 @@ public:
     // quits (exit code 0; 2 if the file cannot be written). `splashSeconds`: when the splash first
     // painted, from launch (0: no splash).
     void runBenchmark(const QString& jsonPath, double splashSeconds);
+    // Random commands, clicks and keys for `steps` steps, then exit (scripts/monkey.ps1).
+    void runMonkey(unsigned seed, int steps = 600);
 
     // CommandHost
     PropertyPanel& panel() override { return *m_panel; }

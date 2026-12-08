@@ -1,0 +1,48 @@
+<#
+.SYNOPSIS
+    Robustness runs: the app's commands, clicks and keys in random order (BrokenLiquid.exe --monkey).
+
+.DESCRIPTION
+    Each run opens copies of the benchmark parts, the bench vice and a drawing, and takes random steps
+    (MainWindowMonkey.cpp). A run that crashes, hangs or ends with an error is reported with the last
+    steps of its log, which name what it was doing. The build has to be portable (portable.flag beside
+    the program, as in the developer builds), so your own settings are not touched.
+
+        ./scripts/monkey.ps1                 # seeds 1 to 5
+        ./scripts/monkey.ps1 -Seeds (1..50) -Build build/asan-local   # after ./scripts/asan.ps1
+#>
+param(
+    [int[]]$Seeds = 1..5,
+    [string]$Build = 'build/dev-local'
+)
+$ErrorActionPreference = 'Stop'
+$root = Split-Path $PSScriptRoot
+$bin = Join-Path $root "$Build/bin"
+$work = Join-Path $root "build/monkey/$(Split-Path $Build -Leaf)"
+if (-not (Test-Path (Join-Path $bin 'portable.flag'))) { throw "$bin is not portable: it would use your own settings" }
+$log = Join-Path $bin 'userdata/local/logs/bl.log'
+$failed = 0
+foreach ($seed in $Seeds) {
+    $run = Join-Path $work "seed-$seed"
+    if (Test-Path $run) { Remove-Item -Recurse -Force $run }
+    New-Item -ItemType Directory -Force "$run/parts" | Out-Null
+    Copy-Item (Join-Path $root 'bench/parts/*.blpart') "$run/parts"
+    $parts = Get-ChildItem "$run/parts" -Filter *.blpart | Get-Random -Count 3 -SetSeed $seed | ForEach-Object { $_.FullName }
+    $before = if (Test-Path $log) { @(Get-Content $log).Count } else { 0 }
+    $started = Get-Date
+    $p = Start-Process (Join-Path $bin 'BrokenLiquid.exe') -ArgumentList (@('--monkey', $seed, '--nosplash') + ($parts | ForEach-Object { "`"$_`"" })) -PassThru -Wait `
+        -RedirectStandardError "$run/stderr.log" -RedirectStandardOutput "$run/stdout.log"
+    $seconds = [int]((Get-Date) - $started).TotalSeconds
+    $lines = @(Get-Content $log | Select-Object -Skip $before)
+    if (-not $lines) { $lines = @(Get-Content $log) } # the log was started again (it had grown too long)
+    $lines | Set-Content "$run/bl.log" -Encoding utf8
+    $sanitizer = Select-String -Path "$run/stderr.log" -Pattern 'ERROR: AddressSanitizer' -Quiet
+    if ($p.ExitCode -eq 0 -and -not $sanitizer) {
+        "seed ${seed}: passed in $seconds s"
+    } else {
+        $failed++
+        "seed ${seed}: FAILED with exit code $($p.ExitCode) after $seconds s" + $(if ($sanitizer) { ' (AddressSanitizer report in stderr.log)' })
+        $lines | Select-Object -Last 12 | ForEach-Object { "    $_" }
+    }
+}
+if ($failed) { throw "$failed of $($Seeds.Count) runs failed" }

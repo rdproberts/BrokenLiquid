@@ -124,7 +124,11 @@ int main(int argc, char* argv[]) {
                                    QStringLiteral("Measure startup, memory, frame rate and preview times, write them "
                                                   "to <json> and exit (scripts/bench.ps1)."),
                                    QStringLiteral("json"));
-    cli.addOptions({noSplash, smoke, smokeDemo, newInstance, splashShot, bench});
+    const QCommandLineOption monkey(QStringLiteral("monkey"),
+                                    QStringLiteral("Run random commands, clicks and keys on the files given, then "
+                                                   "exit (scripts/monkey.ps1). <seed> picks the run."),
+                                    QStringLiteral("seed"));
+    cli.addOptions({noSplash, smoke, smokeDemo, newInstance, splashShot, bench, monkey});
     cli.addPositionalArgument(QStringLiteral("files"), QStringLiteral("Parts, assemblies, drawings or STEP files to open."), QStringLiteral("[files...]"));
     cli.process(app);
 
@@ -133,7 +137,7 @@ int main(int argc, char* argv[]) {
         files << QFileInfo(f).absoluteFilePath();
     }
     const bool benchmark = cli.isSet(bench);
-    const bool smokeTest = cli.isSet(smoke) || benchmark; // neither hands off, autosaves nor recovers
+    const bool smokeTest = cli.isSet(smoke) || benchmark || cli.isSet(monkey); // neither hands off, autosaves nor recovers
 
     // Splash preview (design checks and docs): render it mid-startup, save, exit.
     if (cli.isSet(splashShot)) {
@@ -207,6 +211,8 @@ int main(int argc, char* argv[]) {
     status(QStringLiteral("Starting 3D view…"), 0.85);
     if (benchmark) {
         window->runBenchmark(cli.value(bench), *splashSeconds);
+    } else if (cli.isSet(monkey)) {
+        window->runMonkey(cli.value(monkey).toUInt());
     } else if (smokeTest) {
         window->runSmokeTest(cli.value(smoke), cli.value(smokeDemo));
     }

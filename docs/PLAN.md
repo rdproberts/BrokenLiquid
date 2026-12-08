@@ -968,6 +968,7 @@ Windows 10 22H2 or Windows 11, x64; GPU with OpenGL 3.3+ (software fallback avai
 | File round-trip | Save → load → save produces identical `model.json`; STEP export → import keeps volume |
 | Fuzz | Malformed native files (parts, assemblies, drawings) and STEP files must fail cleanly, never crash; what opens must rebuild, export and save again |
 | UI smoke | Qt Test: launch, create part, extrude, save, close; command registry consistency |
+| UI robustness | `scripts/monkey.ps1` starts the app with `--monkey <seed>` (`src/ui/MainWindowMonkey.cpp`): copies of three benchmark parts, the bench vice and a drawing are open, then 600 random steps — enabled commands, clicks, drags, keys, OK and Cancel, tab switches, undo and redo — with dialogs answered at random. A crash, a hang (2 minutes without a step) or an error exit fails the seed, and the log names the last steps. Run before each phase end, on the AddressSanitizer build too (§11.4) |
 
 ### 11.2 Performance budgets (mid-range laptop, integrated GPU)
 
@@ -1052,7 +1053,8 @@ review. On top of these, an **AddressSanitizer build** (MSVC `/fsanitize=address
 preset next to `dev`, option `BL_ASAN`) instruments every target of the project; the dependencies
 stay as they are. `scripts/asan.ps1` builds it, runs the full test suite, fuzz tests included,
 then starts the app for a set of demos and once in `--bench` mode (portable mode, in
-`build/<preset>/asan-runs`). It catches use-after-free, heap, stack and global buffer overruns and
+`build/<preset>/asan-runs`). `scripts/monkey.ps1 -Build build/asan-local` then runs the UI
+robustness seeds (§11.1) on it and fails a seed whose output has a sanitizer report. It catches use-after-free, heap, stack and global buffer overruns and
 double frees that a normal build hides; MSVC's sanitizer has no leak checker. It is run at each
 phase end, and after changes to file reading, naming or anything that manages memory by hand. It
 needs the *C++ AddressSanitizer* component of the Visual Studio build tools.
