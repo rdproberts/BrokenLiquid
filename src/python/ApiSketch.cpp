@@ -125,7 +125,8 @@ void relate(const PySketch& sketch, ConstraintType type, const std::vector<PyEnt
         ids.push_back(idOf(sketch, e));
     }
     sketch.edit(QStringLiteral("Add Relation"), [&](Sketch& s) {
-        if (!s.addRelation(type, ids)) {
+        const Id added = s.addRelation(type, ids);
+        if (!added || !::bl::sketch::holdsAnything(s, *s.constraint(added))) {
             fail(QStringLiteral("%1 does not fit what it was given.").arg(QLatin1String(::bl::sketch::typeName(type))));
         }
     });

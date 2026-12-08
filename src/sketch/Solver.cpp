@@ -83,6 +83,13 @@ public:
 
     int variables() const { return static_cast<int>(slotOf.size()); }
 
+    // Whether `c` adds an equation: a relation over the wrong number or kinds of entities adds none.
+    bool adds(const Constraint& c) {
+        const size_t before = eqs.size();
+        build(c);
+        return eqs.size() > before;
+    }
+
     Eigen::VectorXd residuals(const Vec& v) const {
         Eigen::VectorXd f(static_cast<Eigen::Index>(eqs.size()));
         for (size_t i = 0; i < eqs.size(); ++i) {
@@ -797,6 +804,11 @@ Analysis analyse(System& sys) {
 }
 
 } // namespace
+
+bool holdsAnything(const Sketch& sketch, const Constraint& c) {
+    System sys(sketch, c.id);
+    return sys.adds(c);
+}
 
 SolveResult solve(Sketch& sketch, const SolveOptions& options) {
     SolveResult result;

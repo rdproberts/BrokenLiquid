@@ -181,12 +181,18 @@ try:
     other.circle(a.end, 4)
 except bl.Error as e:
     print("refused:", e)
+# Relations over the wrong entities would hold nothing.
+for relation in (lambda: sk.equal(), lambda: sk.parallel(a.start, b.end), lambda: sk.concentric(a, b)):
+    try:
+        relation()
+    except bl.Error as e:
+        print("refused:", e)
 hole = sk.circle(center=c.start, radius=2)
 height.value = 20
 print(tuple(round(v, 6) for v in hole.center.xy))
 )"));
     EXPECT_TRUE(out.startsWith(QStringLiteral("fully defined 6000.0\n"))) << out.toStdString();
-    EXPECT_EQ(out.count(QStringLiteral("refused:")), 5) << out.toStdString();
+    EXPECT_EQ(out.count(QStringLiteral("refused:")), 8) << out.toStdString();
     EXPECT_TRUE(out.endsWith(QStringLiteral("(40.0, 20.0)\n"))) << out.toStdString();
 }
 

@@ -53,4 +53,8 @@ struct SolveResult {
 // Solves the sketch in place. If the constraints cannot be met, the geometry is left as it was.
 SolveResult solve(Sketch& sketch, const SolveOptions& options = {});
 
+// Whether `c` (in `sketch` or about to be) holds anything when solved. One over the wrong number or
+// kinds of entities (equal() of nothing, parallel() of two points) is left out of the solve.
+bool holdsAnything(const Sketch& sketch, const Constraint& c);
+
 } // namespace bl::sketch
