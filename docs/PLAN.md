@@ -1018,7 +1018,8 @@ limit inside a test fails on a slow machine for no real reason.
 - The results are merged into `build/bench/latest.json` and compared with the committed
   `bench/baseline.json`.
 - **Regression:** a metric more than 20% worse than the baseline, and worse by more than a noise
-  floor (2 ms, 15 MB or 3 fps).
+  floor (2 ms, 15 MB or 3 fps, or the metric's own when it wanders more: 150 ms for the splash's
+  first paint, a cold start that the disk cache and the virus scanner move between 100 and 400 ms).
 - If the baseline comes from another CPU, the comparison is for information only.
 - Every budget in §11.2 is checked on every run.
 - Every run is appended to `build/bench/history.jsonl` (local, not committed). At each phase end

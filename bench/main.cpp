@@ -515,7 +515,9 @@ int report(const std::vector<std::string>& inputs, const std::string& baselinePa
             char text[32];
             std::snprintf(text, sizeof text, "%+.1f%%", 100.0 * relative);
             change = text;
-            if (std::abs(relative) > threshold && std::abs(delta) > noiseFloor(unit)) {
+            // A metric can say how much it wanders by itself ("noise", in its unit).
+            const double noise = std::max(noiseFloor(unit), m.value("noise", 0.0));
+            if (std::abs(relative) > threshold && std::abs(delta) > noise) {
                 const bool worse = lowerIsBetter ? delta > 0.0 : delta < 0.0;
                 flag = worse ? "  SLOWER" : "  faster";
                 (worse ? slower : faster)++;

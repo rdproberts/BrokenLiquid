@@ -194,6 +194,8 @@ void MainWindow::runBenchmark(const QString& jsonPath, double splashSeconds) {
     if (splashSeconds > 0.0) {
         state->metrics["app.startup.splash-first-paint"] =
             measured(splashSeconds * 1000.0, "ms", "lower", "From launch to the splash screen's first frame", 400.0);
+        // A cold start: the disk cache and the virus scanner move it between 100 and 400 ms from run to run.
+        state->metrics["app.startup.splash-first-paint"]["noise"] = 150.0;
     }
     // A fixed window size, so the frame rate is measured on the same number of pixels each run; also
     // when the window was maximized when it was last closed (restoreLayout).
