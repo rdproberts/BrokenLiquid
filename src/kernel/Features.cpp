@@ -20,6 +20,8 @@
 #include <GProp_GProps.hxx>
 #include <BRepAdaptor_Surface.hxx>
 #include <BRepOffsetAPI_DraftAngle.hxx>
+#include <BRepOffsetAPI_MakeOffsetShape.hxx>
+#include <Message_ProgressIndicator.hxx>
 #include <BRepOffsetAPI_MakeThickSolid.hxx>
 #include <BRepOffsetAPI_MakePipe.hxx>
 #include <BRepOffsetAPI_MakePipeShell.hxx>
@@ -54,9 +56,11 @@
 #include <NCollection_Map.hxx>
 #include <TopTools_ShapeMapHasher.hxx>
 #include <gp_Circ.hxx>
+#include <gp_Lin.hxx>
 #include <gp_Pln.hxx>
 
 #include <algorithm>
+#include <chrono>
 #include <array>
 #include <cmath>
 #include <limits>
@@ -678,6 +682,30 @@ NamedShape chamferAngle(const NamedShape& body, const std::vector<ChamferEdge>& 
     }
 }
 
+namespace {
+
+// Asks OCCT to stop once a time is up. Offsets of free-form bodies can take minutes before they fail
+// (a lofted handle shelled inwards: nine minutes, the program frozen meanwhile). Each try gets
+// kOffsetSeconds; a try that would have needed longer fails as if it could not be made.
+class TimeLimit : public Message_ProgressIndicator {
+public:
+    explicit TimeLimit(double seconds)
+        : m_end(std::chrono::steady_clock::now() +
+                std::chrono::duration_cast<std::chrono::steady_clock::duration>(std::chrono::duration<double>(seconds))) {}
+    bool UserBreak() override { return ranOut(); }
+    void Show(const Message_ProgressScope&, const bool) override {}
+    bool ranOut() const { return std::chrono::steady_clock::now() > m_end; }
+
+private:
+    std::chrono::steady_clock::time_point m_end;
+};
+constexpr double kOffsetSeconds = 8.0;
+
+bool offsetCollapsesARound(const TopoDS_Shape& body, double distance);
+NamedShape shellByBooleans(const NamedShape& body, const std::vector<TopoDS_Face>& openFaces, double thickness,
+                           bool outward, const std::string& feature, bool& outOfTime);
+} // namespace
+
 NamedShape shell(const NamedShape& body, const std::vector<TopoDS_Face>& openFaces, double thickness, bool outward,
                  const std::string& feature, std::string* error) {
     if (openFaces.empty()) {
@@ -696,13 +724,16 @@ NamedShape shell(const NamedShape& body, const std::vector<TopoDS_Face>& openFac
     // that meet tangentially). OCCT's full intersection mode is slower but copes with more shapes.
     const std::pair<GeomAbs_JoinType, bool> attempts[] = {
         {GeomAbs_Intersection, false}, {GeomAbs_Intersection, true}, {GeomAbs_Arc, true}, {GeomAbs_Arc, false}};
+    bool outOfTime = false;
     for (const auto& [join, intersect] : attempts) {
         try {
             BRepOffsetAPI_MakeThickSolid op;
+            Handle(TimeLimit) limit = new TimeLimit(kOffsetSeconds);
             op.MakeThickSolidByJoin(body.shape, remove, outward ? thickness : -thickness, 1e-4, BRepOffset_Skin,
-                                    intersect, false, join);
+                                    intersect, false, join, false, limit->Start());
             op.Build();
             if (!op.IsDone()) {
+                outOfTime = outOfTime || limit->ranOut();
                 continue;
             }
             NamedShape r;
@@ -747,7 +778,17 @@ NamedShape shell(const NamedShape& body, const std::vector<TopoDS_Face>& openFac
             // try the next way
         }
     }
-    fail(error, "the shell could not be made (are the walls too thick for the body?)");
+    if (NamedShape r = shellByBooleans(body, openFaces, thickness, outward, feature, outOfTime); !r.isNull()) {
+        return r;
+    }
+    if (offsetCollapsesARound(body.shape, outward ? thickness : -thickness)) {
+        fail(error, "the walls are thicker than the radius of a curved face they go round (a round, a hole or a "
+                    "pin): make them thinner than that");
+        return {};
+    }
+    fail(error, outOfTime ? "the modelling library was stopped after trying for too long (are the walls too thick "
+                            "for the body?)"
+                          : "the shell could not be made (are the walls too thick for the body?)");
     return {};
 }
 
@@ -1540,5 +1581,231 @@ bool touches(const TopoDS_Shape& a, const TopoDS_Shape& b) {
 bool hasSolid(const TopoDS_Shape& shape) {
     return !shape.IsNull() && TopExp_Explorer(shape, TopAbs_SOLID).More();
 }
+
+namespace {
+
+// The edge two faces of a shape share, if they share exactly one.
+std::optional<TopoDS_Edge> sharedEdge(const TopoDS_Face& a, const TopoDS_Face& b) {
+    NCollection_Map<TopoDS_Shape, TopTools_ShapeMapHasher> edgesOfA;
+    for (TopExp_Explorer e(a, TopAbs_EDGE); e.More(); e.Next()) {
+        edgesOfA.Add(e.Current());
+    }
+    std::optional<TopoDS_Edge> found;
+    for (TopExp_Explorer e(b, TopAbs_EDGE); e.More(); e.Next()) {
+        if (edgesOfA.Contains(e.Current())) {
+            if (found && !found->IsSame(e.Current())) {
+                return std::nullopt;
+            }
+            found = TopoDS::Edge(e.Current());
+        }
+    }
+    return found;
+}
+
+// Whether offsetting the body by `distance` (negative: inwards) shrinks a curved face of it to nothing:
+// a convex cylinder, sphere or torus tube (a round, a pin) no larger than the distance inwards, a
+// concave one (a hole, a round inside a corner) outwards.
+// OCCT's offset of the whole body can take minutes over such a face before it gives up.
+bool offsetCollapsesARound(const TopoDS_Shape& body, double distance) {
+    for (TopExp_Explorer e(body, TopAbs_FACE); e.More(); e.Next()) {
+        const TopoDS_Face& face = TopoDS::Face(e.Current());
+        const BRepAdaptor_Surface surface(face);
+        double radius = 0.0;
+        gp_Pnt centre; // of the round at the point looked at
+        double u0, u1, v0, v1;
+        BRepTools::UVBounds(face, u0, u1, v0, v1);
+        gp_Pnt p;
+        gp_Vec du, dv;
+        surface.D1((u0 + u1) / 2.0, (v0 + v1) / 2.0, p, du, dv);
+        switch (surface.GetType()) {
+        case GeomAbs_Cylinder: {
+            const gp_Cylinder c = surface.Cylinder();
+            radius = c.Radius();
+            centre = ElCLib::Value(ElCLib::Parameter(gp_Lin(c.Axis()), p), gp_Lin(c.Axis()));
+            break;
+        }
+        case GeomAbs_Sphere:
+            radius = surface.Sphere().Radius();
+            centre = surface.Sphere().Location();
+            break;
+        case GeomAbs_Torus: {
+            const gp_Torus t = surface.Torus();
+            radius = t.MinorRadius();
+            // The centre of the tube: on the torus' middle circle, towards the point.
+            const gp_Vec axis(t.Axis().Direction());
+            gp_Vec out(t.Location(), p);
+            out -= axis * out.Dot(axis);
+            if (out.Magnitude() < 1e-12) {
+                continue;
+            }
+            centre = t.Location().Translated(out.Normalized() * t.MajorRadius());
+            break;
+        }
+        default:
+            continue;
+        }
+        if (radius > std::abs(distance) * (1.0 + 1e-6) + 1e-7) {
+            continue;
+        }
+        gp_Vec normal = du.Crossed(dv);
+        if (normal.Magnitude() < 1e-12) {
+            continue;
+        }
+        if (face.Orientation() == TopAbs_REVERSED) {
+            normal.Reverse();
+        }
+        const bool convex = normal.Dot(gp_Vec(centre, p)) > 0.0;
+        if (convex == (distance < 0.0)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// The shell by booleans, for openings OCCT's thick solid cannot make: an open face that meets its
+// neighbours tangentially, as the top of a box rounded all round. The body less its offset inwards
+// (or its offset outwards less the body), less a slab where each open face was: the open face's
+// offset pushed out through the wall. Flat open faces only; null when it does not work either.
+NamedShape shellByBooleans(const NamedShape& body, const std::vector<TopoDS_Face>& openFaces, double thickness,
+                           bool outward, const std::string& feature, bool& outOfTime) {
+    std::vector<gp_Dir> normals; // out of the material: each face as it sits in the body
+    NCollection_IndexedMap<TopoDS_Shape, TopTools_ShapeMapHasher> bodyFaces;
+    TopExp::MapShapes(body.shape, TopAbs_FACE, bodyFaces);
+    for (const TopoDS_Face& f : openFaces) {
+        const int i = bodyFaces.FindIndex(f);
+        const auto plane = i > 0 ? planeOfFace(bodyFaces(i)) : std::nullopt;
+        if (!plane) {
+            return {};
+        }
+        normals.push_back(plane->Axis().Direction());
+    }
+    if (offsetCollapsesARound(body.shape, outward ? thickness : -thickness)) {
+        return {};
+    }
+    GProp_GProps before;
+    BRepGProp::VolumeProperties(body.shape, before);
+    for (const GeomAbs_JoinType join : {GeomAbs_Intersection, GeomAbs_Arc}) {
+        try {
+            BRepOffsetAPI_MakeOffsetShape offset;
+            Handle(TimeLimit) limit = new TimeLimit(kOffsetSeconds);
+            offset.PerformByJoin(body.shape, outward ? thickness : -thickness, 1e-4, BRepOffset_Skin, false, false, join,
+                                 false, limit->Start());
+            if (!offset.IsDone()) {
+                outOfTime = outOfTime || limit->ranOut();
+                continue;
+            }
+            const TopoDS_Shape other = singleSolidOrSelf(offset.Shape());
+            if (!hasSolid(other)) {
+                continue;
+            }
+            NCollection_IndexedMap<TopoDS_Shape, TopTools_ShapeMapHasher> otherFaces;
+            TopExp::MapShapes(other, TopAbs_FACE, otherFaces);
+            // Walls: the offset of each face; `source` says which face of the body each came from.
+            NamedShape walls;
+            walls.shape = other;
+            NCollection_DataMap<TopoDS_Shape, TopoDS_Face, TopTools_ShapeMapHasher> source;
+            for (const auto& [face, name] : body.faces) {
+                for (const TopoDS_Shape& g : offset.Generated(face)) {
+                    if (const int i = g.ShapeType() == TopAbs_FACE ? otherFaces.FindIndex(g) : 0; i > 0) {
+                        walls.add(TopoDS::Face(otherFaces(i)), feature + "/Wall(" + name + ")");
+                        source.Bind(otherFaces(i), face);
+                    }
+                }
+            }
+            // Slabs: each open face's offset, pushed through the wall (inwards a little beyond the
+            // body, into the open air); their sides are the rims, named as the thick solid names them.
+            NamedShape slabs;
+            BRep_Builder builder;
+            TopoDS_Compound slabShapes;
+            builder.MakeCompound(slabShapes);
+            bool everyFaceOpens = true;
+            for (size_t k = 0; k < openFaces.size(); ++k) {
+                bool opens = false;
+                for (const TopoDS_Shape& g : offset.Generated(openFaces[k])) {
+                    const int i = g.ShapeType() == TopAbs_FACE ? otherFaces.FindIndex(g) : 0;
+                    if (i <= 0) {
+                        continue;
+                    }
+                    const TopoDS_Face moved = TopoDS::Face(otherFaces(i));
+                    BRepPrimAPI_MakePrism prism(moved, gp_Vec(normals[k]) * (outward ? -thickness : 1.01 * thickness));
+                    if (!prism.IsDone()) {
+                        continue;
+                    }
+                    for (TopExp_Explorer e(moved, TopAbs_EDGE); e.More(); e.Next()) {
+                        std::string rim;
+                        for (const TopoDS_Face& next : adjacentFaces(other, TopoDS::Edge(e.Current()))) {
+                            if (next.IsSame(moved) || !source.IsBound(next)) {
+                                continue;
+                            }
+                            if (const auto edge = sharedEdge(openFaces[k], source.Find(next))) {
+                                if (const std::string name = edgeName(body, *edge); !name.empty()) {
+                                    rim = feature + "/Rim(" + name + ")";
+                                }
+                            }
+                        }
+                        if (rim.empty()) {
+                            continue;
+                        }
+                        for (const TopoDS_Shape& side : prism.Generated(e.Current())) {
+                            if (side.ShapeType() == TopAbs_FACE) {
+                                slabs.add(TopoDS::Face(side), rim);
+                            }
+                        }
+                    }
+                    builder.Add(slabShapes, prism.Shape());
+                    opens = true;
+                }
+                everyFaceOpens = everyFaceOpens && opens;
+            }
+            if (!everyFaceOpens) {
+                continue;
+            }
+            slabs.shape = slabShapes;
+            BRepAlgoAPI_Cut cut;
+            NCollection_List<TopoDS_Shape> arguments, tools;
+            arguments.Append(outward ? other : body.shape);
+            tools.Append(outward ? body.shape : other);
+            addOperands(slabShapes, tools);
+            cut.SetArguments(arguments);
+            cut.SetTools(tools);
+            Handle(TimeLimit) cutLimit = new TimeLimit(kOffsetSeconds);
+            cut.Build(cutLimit->Start());
+            if (!cut.IsDone() || cut.HasErrors()) {
+                outOfTime = outOfTime || cutLimit->ranOut();
+                continue;
+            }
+            cut.SimplifyResult(true, true);
+            NamedShape r;
+            r.shape = singleSolidOrSelf(cut.Shape());
+            if (!hasSolid(r.shape) || !isValid(r.shape)) {
+                continue;
+            }
+            // A shell: one solid, lighter than the body inwards (or than the offset outwards).
+            GProp_GProps after;
+            BRepGProp::VolumeProperties(r.shape, after);
+            if (r.shape.ShapeType() != TopAbs_SOLID || after.Mass() <= 1e-9 * std::max(1.0, before.Mass()) ||
+                (!outward && after.Mass() >= before.Mass() * (1.0 - 1e-9))) {
+                continue;
+            }
+            carryNames(cut, body, r);
+            carryNames(cut, walls, r);
+            carryNames(cut, slabs, r);
+            NCollection_IndexedMap<TopoDS_Shape, TopTools_ShapeMapHasher> inResult;
+            TopExp::MapShapes(r.shape, TopAbs_FACE, inResult);
+            int unnamed = 0;
+            for (int i = 1; i <= inResult.Extent(); ++i) {
+                if (r.namesOf(inResult(i)).empty()) {
+                    r.add(TopoDS::Face(inResult(i)), feature + "/Face" + std::to_string(++unnamed));
+                }
+            }
+            return r;
+        } catch (const Standard_Failure&) {
+            // try the next way
+        }
+    }
+    return {};
+}
+
+} // namespace
 
 } // namespace bl::kernel

@@ -1068,6 +1068,7 @@ Tracked here until closed.
 | All numbers come from the development desktop (8th-gen desktop CPU, discrete GPU); the budgets are for a mid-range laptop with integrated GPU | Before v1 (Phase 6): run `bench.ps1` on such a laptop, keep it as `bench/results/reference-laptop.json`, fix what misses |
 | Components of one part share its geometry and triangulation, but each uploads its own copy to the graphics card | Instanced display when large assemblies of detailed parts need it: a benchmark of 200 components of a detailed part first, to see what it saves |
 | A STEP assembly's sub-assemblies are flattened on import and on export | With assemblies edited in place (after v1), or earlier if it is asked for |
+| Rebuilds and previews run on the window's own thread (§6.3 plans worker threads with cancel): a slow modelling operation freezes the window until it ends. Shell, whose offsets of free-form bodies took up to nine minutes to fail (a lofted handle), stops each try after 8 s | Rebuild on a worker thread with progress and Cancel; until then, time limits on operations found to run away |
 
 The benchmark setup (§11.3) closed three earlier gaps:
 

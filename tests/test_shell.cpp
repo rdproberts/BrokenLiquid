@@ -18,7 +18,9 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
+#include <numbers>
 
 using namespace bl;
 using sketch::P2;
@@ -160,6 +162,66 @@ TEST(Shell, CopesWithTangentFaces) {
     EXPECT_TRUE(after.valid);
     EXPECT_LT(after.volume, before.volume * 0.6);
     EXPECT_GT(namedWith(r, "S/Wall("), 0);
+}
+
+namespace {
+
+// A 60 x 40 x 20 box with every edge rounded.
+kernel::NamedShape roundedBox(double radius) {
+    const kernel::NamedShape box = kernel::namedImport(BRepPrimAPI_MakeBox(60.0, 40.0, 20.0).Shape(), "Box");
+    std::vector<TopoDS_Edge> edges;
+    for (TopExp_Explorer ex(box.shape, TopAbs_EDGE); ex.More(); ex.Next()) {
+        if (std::none_of(edges.begin(), edges.end(), [&](const TopoDS_Edge& e) { return e.IsSame(ex.Current()); })) {
+            edges.push_back(TopoDS::Edge(ex.Current()));
+        }
+    }
+    std::string error;
+    kernel::NamedShape r = kernel::fillet(box, edges, radius, "R", &error);
+    EXPECT_FALSE(r.isNull()) << error;
+    return r;
+}
+
+// The volume of an a x b x c box with every edge rounded to r.
+double roundedBoxVolume(double a, double b, double c, double r) {
+    const double x = a - 2 * r, y = b - 2 * r, z = c - 2 * r;
+    return x * y * z + 2 * r * (x * y + y * z + x * z) + std::numbers::pi * r * r * (x + y + z) +
+           4.0 / 3.0 * std::numbers::pi * r * r * r;
+}
+
+} // namespace
+
+// The top of a box rounded all round meets the rounds tangentially: OCCT's thick solid cannot open
+// it, the shell by booleans can. The opening ends where the flat top did.
+TEST(Shell, OpensAFaceBetweenRounds) {
+    const kernel::NamedShape rounded = roundedBox(3.0);
+    std::string error;
+    const kernel::NamedShape in = kernel::shell(rounded, {topFace(rounded)}, 2.0, false, "S", &error);
+    ASSERT_FALSE(in.isNull()) << error;
+    EXPECT_TRUE(kernel::computeStats(in.shape).valid);
+    EXPECT_NEAR(kernel::computeStats(in.shape).volume,
+                roundedBoxVolume(60, 40, 20, 3) - roundedBoxVolume(56, 36, 16, 1) - 54.0 * 34.0 * 2.0, 1e-3);
+    EXPECT_GT(namedWith(in, "S/Wall("), 0);
+    EXPECT_EQ(namedWith(in, "S/Rim("), 4);
+    EXPECT_EQ(namedWith(in, "S/Face"), 0);
+
+    const kernel::NamedShape out = kernel::shell(rounded, {topFace(rounded)}, 2.0, true, "S", &error);
+    ASSERT_FALSE(out.isNull()) << error;
+    EXPECT_TRUE(kernel::computeStats(out.shape).valid);
+    EXPECT_NEAR(kernel::computeStats(out.shape).volume,
+                roundedBoxVolume(64, 44, 24, 5) - roundedBoxVolume(60, 40, 20, 3) - 54.0 * 34.0 * 2.0, 1e-3);
+}
+
+// Walls as thick as the rounds or thicker cannot go round them inwards. Said at once: OCCT's offset
+// of the whole body took minutes over a round it shrinks to nothing.
+TEST(Shell, WallsThickerThanARoundSaySo) {
+    for (const double radius : {1.0, 2.0}) {
+        const kernel::NamedShape rounded = roundedBox(radius);
+        std::string error;
+        const auto start = std::chrono::steady_clock::now();
+        EXPECT_TRUE(kernel::shell(rounded, {topFace(rounded)}, 2.0, false, "S", &error).isNull());
+        EXPECT_LT(std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count(), 10.0);
+        EXPECT_NE(error.find("thicker than the radius of a curved face"), std::string::npos) << error;
+    }
 }
 
 TEST(Shell, FeatureFollowsUpstreamEdits) {

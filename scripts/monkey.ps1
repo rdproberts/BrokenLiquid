@@ -30,7 +30,7 @@ foreach ($seed in $Seeds) {
     $parts = Get-ChildItem "$run/parts" -Filter *.blpart | Get-Random -Count 3 -SetSeed $seed | ForEach-Object { $_.FullName }
     $before = if (Test-Path $log) { @(Get-Content $log).Count } else { 0 }
     $started = Get-Date
-    $p = Start-Process (Join-Path $bin 'BrokenLiquid.exe') -ArgumentList (@('--monkey', $seed, '--nosplash') + ($parts | ForEach-Object { "`"$_`"" })) -PassThru -Wait `
+    $p = Start-Process (Join-Path $bin 'BrokenLiquid.exe') -ArgumentList (@('--monkey', $seed, '--nosplash') + ($parts | ForEach-Object { "`"$_`"" })) -PassThru -Wait -WorkingDirectory $run `
         -RedirectStandardError "$run/stderr.log" -RedirectStandardOutput "$run/stdout.log"
     $seconds = [int]((Get-Date) - $started).TotalSeconds
     $lines = @(Get-Content $log | Select-Object -Skip $before)

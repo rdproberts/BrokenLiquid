@@ -185,11 +185,12 @@ void MainWindow::startPartTutorial() {
     startTutorial(std::move(t));
 }
 
-// Where the parts for the tutorials are: a folder the user can find again; the tutorial names it.
+// Where the parts for the tutorials are: a folder the user can find again; the tutorial names it. A smoke test
+// keeps them next to its picture; a test without one (--monkey) in the portable folder, never where it started.
 QString MainWindow::tutorialFolder() const {
-    const QString base = m_testing           ? QFileInfo(m_smokeOut).absolutePath()
-                         : paths::isPortable() ? QString::fromStdWString(paths::localDataDir().wstring())
-                                             : QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation);
+    const QString base = m_testing && !m_smokeOut.isEmpty() ? QFileInfo(m_smokeOut).absolutePath()
+                         : paths::isPortable()               ? QString::fromStdWString(paths::localDataDir().wstring())
+                                                             : QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation);
     return QDir(base).filePath(QStringLiteral("BrokenLiquid Tutorial"));
 }
 
