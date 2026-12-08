@@ -897,7 +897,9 @@ Documents\BrokenLiquid\        default save location, user templates
   - **file associations** for `.blpart`, `.blasm`, `.bldraw` with their own icons and ProgIDs;
   - optional "Open with BrokenLiquid" for `.step/.stp/.iges`;
   - optional software-OpenGL fallback component (after v1: it needs a separately built Mesa);
-  - clean uninstall that leaves user files alone.
+  - clean uninstall that leaves user files alone;
+  - follows the Windows light/dark setting; its picture (`installer/wizard-*.png`) is drawn from
+    the app icon by `scripts/wizard-images.ps1`.
 - **Portable ZIP** build (settings stored next to the exe when a `portable.flag` file exists).
 - **One download for everyone** (ADR 0009): the release's installer is always named
   `BrokenLiquid-Setup.exe`, so the README links to `releases/latest/download/BrokenLiquid-Setup.exe`
@@ -906,9 +908,12 @@ Documents\BrokenLiquid\        default save location, user templates
 - **Explorer thumbnails:** `BrokenLiquidThumbnails.dll`, a small `IThumbnailProvider` COM DLL
   (`src/shell`) that reads `thumb.png` from the ZIP. It has nothing in it but Windows and the
   statically linked C++ runtime (no Qt, no zlib: it has its own ZIP reader and inflater), because
-  Explorer runs it in a process of its own that does not look beside it for DLLs. The installer
-  registers it for the three native types; an update renames a copy Explorer still has loaded
-  instead of failing on it. The portable ZIP carries it but registers nothing.
+  it is loaded into Explorer and other programs' file dialogs, which do not look beside it for
+  DLLs. Windows' isolated thumbnail process does not see classes registered for one user, so the
+  installer marks it `DisableProcessIsolation` and registers it for the three native types. An
+  update renames a copy Explorer still has loaded instead of failing on it; an uninstall moves it
+  to the temporary folder, so the program folder goes. The portable ZIP carries it but registers
+  nothing.
 - **Later:** WiX MSI for enterprise deployment; MSIX/Store after checking LGPL compatibility.
 
 ### 10.4 Code signing

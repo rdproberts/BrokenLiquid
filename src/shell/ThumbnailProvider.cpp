@@ -1,8 +1,9 @@
 // Explorer's thumbnails of parts, assemblies and drawings: the picture each file keeps of itself
 // (thumb.png, ADR 0008). The installer registers it for .blpart, .blasm and .bldraw
-// (installer/BrokenLiquid.iss); Explorer runs it in a process of its own and hands it the file as a
-// stream. It has nothing in it but Windows and the C++ library, which is linked in: that process
-// does not look for DLLs beside this one.
+// (installer/BrokenLiquid.iss) and Windows hands it the file as a stream. It is loaded into Explorer
+// itself (isolation is off: Windows' isolated thumbnail process does not see classes registered for
+// one user) and into other programs' file dialogs, none of which look for DLLs beside this one, so
+// it has nothing in it but Windows and the C++ library, which is linked in.
 
 #include "shell/ZipEntry.h"
 
@@ -222,7 +223,8 @@ Factory g_factory;
 
 } // namespace
 
-STDAPI DllGetClassObject(REFCLSID id, REFIID iid, void** out) {
+// As declared by Windows (combaseapi.h).
+_Use_decl_annotations_ STDAPI DllGetClassObject(REFCLSID id, REFIID iid, void** out) {
     if (!out) {
         return E_POINTER;
     }
@@ -233,4 +235,4 @@ STDAPI DllGetClassObject(REFCLSID id, REFIID iid, void** out) {
     return g_factory.QueryInterface(iid, out);
 }
 
-STDAPI DllCanUnloadNow() { return g_objects == 0 && g_locks == 0 ? S_OK : S_FALSE; }
+_Use_decl_annotations_ STDAPI DllCanUnloadNow() { return g_objects == 0 && g_locks == 0 ? S_OK : S_FALSE; }

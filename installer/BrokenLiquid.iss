@@ -43,6 +43,9 @@ UninstallDisplayName=BrokenLiquid
 WizardStyle=modern dynamic
 WizardSmallImageFile=..\resources\app\BrokenLiquid-256.png
 WizardSmallImageFileDynamicDark=..\resources\app\BrokenLiquid-256.png
+; The picture of the last page, for 100 %, 150 % and 250 % display scaling (scripts/wizard-images.ps1)
+WizardImageFile=wizard-164x314.png,wizard-246x459.png,wizard-410x797.png
+WizardImageFileDynamicDark=wizard-164x314.png,wizard-246x459.png,wizard-410x797.png
 #ifdef Signed
 SignTool=signer
 SignedUninstaller=yes
@@ -99,6 +102,9 @@ Root: HKA; Subkey: "Software\BrokenLiquid\Capabilities\FileAssociations"; ValueT
 Root: HKA; Subkey: "Software\Classes\CLSID\{{2B3D2684-8275-4D90-BB6D-3B479934CE60}"; ValueType: string; ValueData: "BrokenLiquid thumbnails"; Flags: uninsdeletekey
 Root: HKA; Subkey: "Software\Classes\CLSID\{{2B3D2684-8275-4D90-BB6D-3B479934CE60}\InprocServer32"; ValueType: string; ValueData: "{app}\BrokenLiquidThumbnails.dll"
 Root: HKA; Subkey: "Software\Classes\CLSID\{{2B3D2684-8275-4D90-BB6D-3B479934CE60}\InprocServer32"; ValueType: string; ValueName: "ThreadingModel"; ValueData: "Apartment"
+; Windows' isolated thumbnail process does not see classes registered for one user, as BrokenLiquid
+; is by default: Explorer loads it itself.
+Root: HKA; Subkey: "Software\Classes\CLSID\{{2B3D2684-8275-4D90-BB6D-3B479934CE60}"; ValueType: dword; ValueName: "DisableProcessIsolation"; ValueData: 1
 Root: HKA; Subkey: "Software\Classes\.blpart\ShellEx"; Flags: uninsdeletekeyifempty
 Root: HKA; Subkey: "Software\Classes\.blpart\ShellEx\{{E357FCCD-A995-4576-B01F-234630154E96}"; ValueType: string; ValueData: "{{2B3D2684-8275-4D90-BB6D-3B479934CE60}"; Flags: uninsdeletekey
 Root: HKA; Subkey: "Software\Classes\.blasm\ShellEx"; Flags: uninsdeletekeyifempty
@@ -128,30 +134,64 @@ Root: HKA; Subkey: "Software\Classes\.igs\OpenWithProgids"; ValueType: string; V
 Filename: "{app}\BrokenLiquid.exe"; Description: "Start BrokenLiquid"; Flags: nowait postinstall skipifsilent
 
 [Code]
-// Explorer may have the thumbnail DLL loaded. A file in use cannot be replaced, but it can be renamed:
-// the update then puts the new one in its place, and the old one goes at the next update or uninstall.
+// Explorer loads the thumbnail DLL and may hold it for a long time. A file in use cannot be deleted or
+// replaced, but it can be renamed, or moved within its drive. Deletes the file, or else moves it to
+// <Folder>\<Prefix><n>.old; false if neither works.
+function PutAside(const FileName, Folder, Prefix: String): Boolean;
+var
+  N: Integer;
+begin
+  Result := (not FileExists(FileName)) or DeleteFile(FileName);
+  N := 1;
+  while (not Result) and (N < 100) do
+  begin
+    if not FileExists(Folder + '\' + Prefix + IntToStr(N) + '.old') then
+      Result := RenameFile(FileName, Folder + '\' + Prefix + IntToStr(N) + '.old');
+    N := N + 1;
+  end;
+end;
+
+// An update puts the new DLL in place of one that is in use; the old one goes at the next update or
+// at the uninstall.
 procedure CurStepChanged(CurStep: TSetupStep);
 var
   Dll: String;
-  N: Integer;
 begin
   if CurStep = ssInstall then
   begin
     Dll := ExpandConstant('{app}\BrokenLiquidThumbnails.dll');
-    DelTree(Dll + '.*.old', False, True, False);
-    if FileExists(Dll) and not DeleteFile(Dll) then
-    begin
-      N := 1;
-      while FileExists(Dll + '.' + IntToStr(N) + '.old') do
-        N := N + 1;
-      RenameFile(Dll, Dll + '.' + IntToStr(N) + '.old');
-    end;
+    DelTree(Dll + '.*.old', False, True, False); // those Explorer has let go of
+    PutAside(Dll, ExpandConstant('{app}'), 'BrokenLiquidThumbnails.dll.');
   end;
+end;
+
+// There is no Ready page: the page of choices starts the installation, and its button says so.
+procedure CurPageChanged(CurPageID: Integer);
+begin
+  if CurPageID = wpSelectTasks then
+    WizardForm.NextButton.Caption := SetupMessage(msgButtonInstall);
 end;
 
 // Parts, assemblies and drawings are never touched. Settings stay unless the user says otherwise.
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+var
+  Found: TFindRec;
+  Stamp: String;
 begin
+  // The thumbnail DLL and its old copies leave the program folder, so that the folder goes: into the
+  // temporary folder, where Windows' disk cleanup finds them, when Explorer still holds them.
+  if CurUninstallStep = usUninstall then
+  begin
+    Stamp := 'BrokenLiquidThumbnails-' + GetDateTimeString('yyyymmddhhnnss', #0, #0) + '-';
+    if FindFirst(ExpandConstant('{app}\BrokenLiquidThumbnails.dll*'), Found) then
+      try
+        repeat
+          PutAside(ExpandConstant('{app}\') + Found.Name, RemoveBackslash(GetTempDir), Stamp);
+        until not FindNext(Found);
+      finally
+        FindClose(Found);
+      end;
+  end;
   if (CurUninstallStep = usPostUninstall) and not UninstallSilent then
     if MsgBox('Also remove your BrokenLiquid settings, plugins, logs and recovery files?' + #13#10 + #13#10 +
               'Your parts, assemblies and drawings stay where they are.', mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDYES then
