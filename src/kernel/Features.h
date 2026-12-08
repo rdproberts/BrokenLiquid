@@ -24,6 +24,12 @@
 
 namespace bl::kernel {
 
+// Long modelling operations (booleans, fillets, chamfers, shells, drafts, sweeps, lofts) ask `check`
+// now and then whether to stop, with the seconds they have run; stopped, they fail saying so. It is
+// called on the thread doing the work, OCCT's helper threads included. Null (the default): never.
+using StopCheck = bool (*)(double seconds);
+void setStopCheck(StopCheck check);
+
 // A sketch's regions as faces on its plane. Every boundary edge remembers the sketch curve it came
 // from, which names the faces a feature sweeps from it.
 struct Profile {

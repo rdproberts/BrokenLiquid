@@ -33,6 +33,7 @@
 #include "ui/RevolveCommand.h"
 #include "ui/FeatureTreePanel.h"
 #include "ui/HomePage.h"
+#include "ui/LongOperations.h"
 #include "ui/Icons.h"
 #include "ui/MeasureCommand.h"
 #include "ui/MirrorCommand.h"
@@ -246,6 +247,7 @@ MainWindow::MainWindow(QWidget* parent)
 
     registerCommands();
     loadShortcuts();
+    watchLongOperations(this);
     m_contextTimer = new QTimer(this);
     m_contextTimer->setSingleShot(true);
     m_contextTimer->setInterval(0); // once the click is over

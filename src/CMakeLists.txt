@@ -199,6 +199,7 @@ add_library(bl_ui STATIC
     ui/HelpWindow.cpp        ui/HelpWindow.h
     ui/MainWindowBench.cpp
     ui/MainWindowMonkey.cpp
+    ui/LongOperations.cpp    ui/LongOperations.h
     ui/MainWindowHelp.cpp
     ui/MainWindowLearn.cpp
     ui/TutorialPanel.cpp     ui/TutorialPanel.h

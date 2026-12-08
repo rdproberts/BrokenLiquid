@@ -62,6 +62,7 @@
 #include <algorithm>
 #include <chrono>
 #include <array>
+#include <atomic>
 #include <cmath>
 #include <limits>
 #include <numbers>
@@ -93,6 +94,38 @@ std::string thrown(const Standard_Failure& e) {
     const std::string what = e.what() ? e.what() : "";
     return what.empty() ? kNoReason : std::string(kNoReason) + " (" + what + ")";
 }
+
+std::atomic<StopCheck> g_stopCheck{nullptr};
+constexpr const char* kStopped = "it was stopped (Esc)";
+
+// Watches a long modelling operation, which asks it now and then whether to stop (OCCT's helper
+// threads too): when the check set by setStopCheck says so, or after `limit` seconds when one is
+// given (0: none).
+class Watch : public Message_ProgressIndicator {
+public:
+    explicit Watch(double limit = 0.0) : m_start(std::chrono::steady_clock::now()), m_limit(limit) {}
+    bool UserBreak() override {
+        const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - m_start).count();
+        if (m_limit > 0.0 && seconds > m_limit) {
+            m_ranOut = true;
+            return true;
+        }
+        if (const StopCheck check = g_stopCheck.load(); check && check(seconds)) {
+            m_stopped = true;
+            return true;
+        }
+        return false;
+    }
+    void Show(const Message_ProgressScope&, const bool) override {}
+    bool stopped() const { return m_stopped; }
+    bool ranOut() const { return m_ranOut; }
+
+private:
+    std::chrono::steady_clock::time_point m_start;
+    double m_limit;
+    std::atomic<bool> m_stopped{false};
+    std::atomic<bool> m_ranOut{false};
+};
 
 // Even-odd test of a point against one closed polygon.
 bool insidePolygon(const std::vector<P2>& poly, P2 p) {
@@ -551,9 +584,12 @@ namespace {
 template <class Maker>
 NamedShape finishEdgeOp(Maker& op, const NamedShape& body, const std::string& feature, const std::string& role,
                         const char* what, std::string* error) {
-    op.Build();
+    Handle(Watch) watch = new Watch();
+    op.Build(watch->Start());
     if (!op.IsDone()) {
-        fail(error, std::string("the ") + what + " could not be made (is it too large for the faces next to the edge?)");
+        fail(error, watch->stopped() ? std::string(kStopped)
+                                     : std::string("the ") + what +
+                                           " could not be made (is it too large for the faces next to the edge?)");
         return {};
     }
     NamedShape r;
@@ -684,26 +720,14 @@ NamedShape chamferAngle(const NamedShape& body, const std::vector<ChamferEdge>& 
 
 namespace {
 
-// Asks OCCT to stop once a time is up. Offsets of free-form bodies can take minutes before they fail
-// (a lofted handle shelled inwards: nine minutes, the program frozen meanwhile). Each try gets
-// kOffsetSeconds; a try that would have needed longer fails as if it could not be made.
-class TimeLimit : public Message_ProgressIndicator {
-public:
-    explicit TimeLimit(double seconds)
-        : m_end(std::chrono::steady_clock::now() +
-                std::chrono::duration_cast<std::chrono::steady_clock::duration>(std::chrono::duration<double>(seconds))) {}
-    bool UserBreak() override { return ranOut(); }
-    void Show(const Message_ProgressScope&, const bool) override {}
-    bool ranOut() const { return std::chrono::steady_clock::now() > m_end; }
-
-private:
-    std::chrono::steady_clock::time_point m_end;
-};
+// Offsets of free-form bodies can take minutes before they fail (a lofted handle shelled inwards: nine
+// minutes, the program frozen meanwhile). Each try gets kOffsetSeconds; a try that would have needed
+// longer fails as if it could not be made.
 constexpr double kOffsetSeconds = 8.0;
 
 bool offsetCollapsesARound(const TopoDS_Shape& body, double distance);
 NamedShape shellByBooleans(const NamedShape& body, const std::vector<TopoDS_Face>& openFaces, double thickness,
-                           bool outward, const std::string& feature, bool& outOfTime);
+                           bool outward, const std::string& feature, bool& outOfTime, bool& stopped);
 } // namespace
 
 NamedShape shell(const NamedShape& body, const std::vector<TopoDS_Face>& openFaces, double thickness, bool outward,
@@ -728,12 +752,15 @@ NamedShape shell(const NamedShape& body, const std::vector<TopoDS_Face>& openFac
     for (const auto& [join, intersect] : attempts) {
         try {
             BRepOffsetAPI_MakeThickSolid op;
-            Handle(TimeLimit) limit = new TimeLimit(kOffsetSeconds);
+            Handle(Watch) watch = new Watch(kOffsetSeconds);
             op.MakeThickSolidByJoin(body.shape, remove, outward ? thickness : -thickness, 1e-4, BRepOffset_Skin,
-                                    intersect, false, join, false, limit->Start());
-            op.Build();
+                                    intersect, false, join, false, watch->Start());
+            if (watch->stopped()) {
+                fail(error, kStopped);
+                return {};
+            }
             if (!op.IsDone()) {
-                outOfTime = outOfTime || limit->ranOut();
+                outOfTime = outOfTime || watch->ranOut();
                 continue;
             }
             NamedShape r;
@@ -778,8 +805,13 @@ NamedShape shell(const NamedShape& body, const std::vector<TopoDS_Face>& openFac
             // try the next way
         }
     }
-    if (NamedShape r = shellByBooleans(body, openFaces, thickness, outward, feature, outOfTime); !r.isNull()) {
+    bool stopped = false;
+    if (NamedShape r = shellByBooleans(body, openFaces, thickness, outward, feature, outOfTime, stopped); !r.isNull()) {
         return r;
+    }
+    if (stopped) {
+        fail(error, kStopped);
+        return {};
     }
     if (offsetCollapsesARound(body.shape, outward ? thickness : -thickness)) {
         fail(error, "the walls are thicker than the radius of a curved face they go round (a round, a hole or a "
@@ -831,9 +863,10 @@ NamedShape draft(const NamedShape& body, const std::vector<TopoDS_Face>& faces, 
                 return {};
             }
         }
-        op.Build();
+        Handle(Watch) watch = new Watch();
+        op.Build(watch->Start());
         if (!op.IsDone()) {
-            fail(error, "the drafted faces do not meet up (try a smaller angle)");
+            fail(error, watch->stopped() ? kStopped : "the drafted faces do not meet up (try a smaller angle)");
             return {};
         }
         NamedShape r;
@@ -935,9 +968,10 @@ NamedShape trimByFace(const NamedShape& prism, const TopoDS_Face& surface, const
         tools.Append(cutter);
         op.SetArguments(arguments);
         op.SetTools(tools);
-        op.Build();
+        Handle(Watch) watch = new Watch();
+        op.Build(watch->Start());
         if (!op.IsDone() || op.HasErrors()) {
-            fail(error, kNoReason);
+            fail(error, watch->stopped() ? kStopped : kNoReason);
             return {};
         }
         // The caps as they are after the split (whole, or in pieces).
@@ -1122,9 +1156,10 @@ NamedShape sweepFixed(const TopoDS_Face& face, const TopoDS_Wire& path,
         BRepOffsetAPI_MakePipeShell op(path);
         op.SetMode(frame);
         op.Add(wire, false, false);
-        op.Build();
+        Handle(Watch) watch = new Watch();
+        op.Build(watch->Start());
         if (!op.IsDone() || !op.MakeSolid()) {
-            fail(error, kNoReason);
+            fail(error, watch->stopped() ? kStopped : kNoReason);
             return NamedShape{};
         }
         NamedShape part = nameSwept(op, edges, feature, sketchKey);
@@ -1197,9 +1232,10 @@ NamedShape sweep(const Profile& profile, const TopoDS_Wire& path, const std::str
                 }
             } else {
                 BRepOffsetAPI_MakePipe pipe(path, face);
-                pipe.Build();
+                Handle(Watch) watch = new Watch();
+                pipe.Build(watch->Start());
                 if (!pipe.IsDone()) {
-                    fail(error, kNoReason);
+                    fail(error, watch->stopped() ? kStopped : kNoReason);
                     return {};
                 }
                 part = nameSwept(pipe, profile.edges, feature, sketchKey);
@@ -1263,9 +1299,10 @@ NamedShape loft(const std::vector<LoftSection>& sections, bool ruled, const std:
         for (const LoftSection& s : sections) {
             op.AddWire(BRepTools::OuterWire(s.profile.faces.front()));
         }
-        op.Build();
+        Handle(Watch) watch = new Watch();
+        op.Build(watch->Start());
         if (!op.IsDone()) {
-            fail(error, kNoReason);
+            fail(error, watch->stopped() ? kStopped : kNoReason);
             return {};
         }
         NamedShape part = nameSwept(op, sections.front().profile.edges, feature, sections.front().sketchKey);
@@ -1491,9 +1528,10 @@ bool runBoolean(BRepAlgoAPI_BooleanOperation& op, const TopoDS_Shape& a, const T
     addOperands(b, tools);
     op.SetArguments(arguments);
     op.SetTools(tools);
-    op.Build();
+    Handle(Watch) watch = new Watch();
+    op.Build(watch->Start());
     if (!op.IsDone() || op.HasErrors()) {
-        fail(error, kNoReason);
+        fail(error, watch->stopped() ? kStopped : kNoReason);
         return false;
     }
     return true;
@@ -1582,6 +1620,8 @@ bool hasSolid(const TopoDS_Shape& shape) {
     return !shape.IsNull() && TopExp_Explorer(shape, TopAbs_SOLID).More();
 }
 
+void setStopCheck(StopCheck check) { g_stopCheck = check; }
+
 namespace {
 
 // The edge two faces of a shape share, if they share exactly one.
@@ -1667,7 +1707,7 @@ bool offsetCollapsesARound(const TopoDS_Shape& body, double distance) {
 // (or its offset outwards less the body), less a slab where each open face was: the open face's
 // offset pushed out through the wall. Flat open faces only; null when it does not work either.
 NamedShape shellByBooleans(const NamedShape& body, const std::vector<TopoDS_Face>& openFaces, double thickness,
-                           bool outward, const std::string& feature, bool& outOfTime) {
+                           bool outward, const std::string& feature, bool& outOfTime, bool& stopped) {
     std::vector<gp_Dir> normals; // out of the material: each face as it sits in the body
     NCollection_IndexedMap<TopoDS_Shape, TopTools_ShapeMapHasher> bodyFaces;
     TopExp::MapShapes(body.shape, TopAbs_FACE, bodyFaces);
@@ -1687,11 +1727,15 @@ NamedShape shellByBooleans(const NamedShape& body, const std::vector<TopoDS_Face
     for (const GeomAbs_JoinType join : {GeomAbs_Intersection, GeomAbs_Arc}) {
         try {
             BRepOffsetAPI_MakeOffsetShape offset;
-            Handle(TimeLimit) limit = new TimeLimit(kOffsetSeconds);
+            Handle(Watch) watch = new Watch(kOffsetSeconds);
             offset.PerformByJoin(body.shape, outward ? thickness : -thickness, 1e-4, BRepOffset_Skin, false, false, join,
-                                 false, limit->Start());
+                                 false, watch->Start());
+            if (watch->stopped()) {
+                stopped = true;
+                return {};
+            }
             if (!offset.IsDone()) {
-                outOfTime = outOfTime || limit->ranOut();
+                outOfTime = outOfTime || watch->ranOut();
                 continue;
             }
             const TopoDS_Shape other = singleSolidOrSelf(offset.Shape());
@@ -1768,10 +1812,14 @@ NamedShape shellByBooleans(const NamedShape& body, const std::vector<TopoDS_Face
             addOperands(slabShapes, tools);
             cut.SetArguments(arguments);
             cut.SetTools(tools);
-            Handle(TimeLimit) cutLimit = new TimeLimit(kOffsetSeconds);
-            cut.Build(cutLimit->Start());
+            Handle(Watch) cutWatch = new Watch(kOffsetSeconds);
+            cut.Build(cutWatch->Start());
+            if (cutWatch->stopped()) {
+                stopped = true;
+                return {};
+            }
             if (!cut.IsDone() || cut.HasErrors()) {
-                outOfTime = outOfTime || cutLimit->ranOut();
+                outOfTime = outOfTime || cutWatch->ranOut();
                 continue;
             }
             cut.SimplifyResult(true, true);

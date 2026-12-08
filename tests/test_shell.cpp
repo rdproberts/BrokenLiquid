@@ -224,6 +224,26 @@ TEST(Shell, WallsThickerThanARoundSaySo) {
     }
 }
 
+// Long operations ask the stop check (the app: Esc held down) and fail saying they were stopped.
+TEST(Shell, StopsWhenAsked) {
+    struct Reset {
+        ~Reset() { kernel::setStopCheck(nullptr); }
+    } reset;
+    kernel::setStopCheck([](double) { return true; });
+    const kernel::NamedShape rounded = roundedBox(3.0);
+    std::string error;
+    EXPECT_TRUE(kernel::shell(rounded, {topFace(rounded)}, 2.0, false, "S", &error).isNull());
+    EXPECT_EQ(error, "it was stopped (Esc)");
+    error.clear();
+    const kernel::NamedShape box = kernel::namedImport(BRepPrimAPI_MakeBox(40.0, 20.0, 10.0).Shape(), "Box");
+    const kernel::NamedShape tool = kernel::namedImport(BRepPrimAPI_MakeBox(gp_Pnt(10, 10, 5), 5.0, 5.0, 10.0).Shape(), "Tool");
+    EXPECT_TRUE(kernel::cut(box, tool, &error).isNull());
+    EXPECT_EQ(error, "it was stopped (Esc)");
+
+    kernel::setStopCheck(nullptr);
+    EXPECT_FALSE(kernel::cut(box, tool, &error).isNull()) << error;
+}
+
 TEST(Shell, FeatureFollowsUpstreamEdits) {
     Part p = makeShelledBlock();
     ASSERT_EQ(p.m.feature(p.shell)->state, doc::FeatureState::Ok) << p.m.feature(p.shell)->message.toStdString();
