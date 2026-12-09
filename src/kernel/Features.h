@@ -27,6 +27,7 @@ namespace bl::kernel {
 // Long modelling operations (booleans, fillets, chamfers, shells, drafts, sweeps, lofts) ask `check`
 // now and then whether to stop, with the seconds they have run; stopped, they fail saying so. It is
 // called on the thread doing the work, OCCT's helper threads included. Null (the default): never.
+// An operation made of many, as fuseInPairs, counts its seconds from its own start.
 using StopCheck = bool (*)(double seconds);
 void setStopCheck(StopCheck check);
 

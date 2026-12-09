@@ -98,18 +98,43 @@ std::string thrown(const Standard_Failure& e) {
 std::atomic<StopCheck> g_stopCheck{nullptr};
 constexpr const char* kStopped = "it was stopped (Esc)";
 
+// The start of the operation running on this thread when it is made of many steps (OneOperation):
+// the stop check counts from there. Each step on its own may be too short to be stopped.
+thread_local std::optional<std::chrono::steady_clock::time_point> t_operationStart;
+
+class OneOperation {
+public:
+    OneOperation() : m_outer(!t_operationStart) {
+        if (m_outer) {
+            t_operationStart = std::chrono::steady_clock::now();
+        }
+    }
+    ~OneOperation() {
+        if (m_outer) {
+            t_operationStart.reset();
+        }
+    }
+    OneOperation(const OneOperation&) = delete;
+    OneOperation& operator=(const OneOperation&) = delete;
+
+private:
+    bool m_outer;
+};
+
 // Watches a long modelling operation, which asks it now and then whether to stop (OCCT's helper
 // threads too): when the check set by setStopCheck says so, or after `limit` seconds when one is
 // given (0: none).
 class Watch : public Message_ProgressIndicator {
 public:
-    explicit Watch(double limit = 0.0) : m_start(std::chrono::steady_clock::now()), m_limit(limit) {}
+    explicit Watch(double limit = 0.0)
+        : m_start(std::chrono::steady_clock::now()), m_operationStart(t_operationStart.value_or(m_start)), m_limit(limit) {}
     bool UserBreak() override {
-        const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - m_start).count();
-        if (m_limit > 0.0 && seconds > m_limit) {
+        const auto now = std::chrono::steady_clock::now();
+        if (m_limit > 0.0 && std::chrono::duration<double>(now - m_start).count() > m_limit) {
             m_ranOut = true;
             return true;
         }
+        const double seconds = std::chrono::duration<double>(now - m_operationStart).count();
         if (const StopCheck check = g_stopCheck.load(); check && check(seconds)) {
             m_stopped = true;
             return true;
@@ -122,6 +147,7 @@ public:
 
 private:
     std::chrono::steady_clock::time_point m_start;
+    std::chrono::steady_clock::time_point m_operationStart;
     double m_limit;
     std::atomic<bool> m_stopped{false};
     std::atomic<bool> m_ranOut{false};
@@ -1618,6 +1644,7 @@ NamedShape fuseInPairs(std::vector<NamedShape> shapes, std::string* error) {
         fail(error, "nothing to join");
         return {};
     }
+    const OneOperation operation; // 90 copies take 2 s, each step well under the second it takes to stop
     while (shapes.size() > 1) {
         std::vector<NamedShape> next;
         for (size_t i = 0; i + 1 < shapes.size(); i += 2) {

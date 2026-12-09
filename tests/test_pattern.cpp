@@ -28,6 +28,7 @@
 #include <chrono>
 #include <cmath>
 #include <functional>
+#include <mutex>
 #include <numbers>
 
 using namespace bl;
@@ -492,6 +493,49 @@ TEST(Pattern, KernelFuseInPairs) {
         }
     }
     EXPECT_FALSE(kernel::crowded(grid));
+}
+
+TEST(Pattern, FuseInPairsIsOneOperationToStop) {
+    // Its steps are short, but the stop check is asked the seconds since the whole began, so that Esc
+    // stops it once it has run a second (LongOperations.cpp): near the end, nearly all of its time.
+    // Counted from the start of each step they stayed under the longest step: 0.06 s of 0.46 s.
+    static std::mutex lock;
+    static std::vector<double> asked;
+    asked.clear();
+    struct Reset {
+        ~Reset() { kernel::setStopCheck(nullptr); }
+    } reset;
+    kernel::setStopCheck([](double seconds) {
+        const std::lock_guard<std::mutex> hold(lock);
+        asked.push_back(seconds);
+        return false;
+    });
+    const TopoDS_Shape box = BRepPrimAPI_MakeBox(gp_Pnt(-20, -5, 0), gp_Pnt(20, 5, 10)).Shape();
+    std::vector<kernel::NamedShape> copies;
+    for (int k = 0; k < 24; ++k) {
+        gp_Trsf turn;
+        turn.SetRotation(gp::OX(), 2.0 * kPi * k / 24);
+        copies.push_back(kernel::namedImport(BRepBuilderAPI_Transform(box, turn, true).Shape(), "C"));
+    }
+    std::string error;
+    const auto start = std::chrono::steady_clock::now();
+    ASSERT_FALSE(kernel::fuseInPairs(copies, &error).isNull()) << error;
+    const double took = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+    kernel::setStopCheck(nullptr);
+    ASSERT_FALSE(asked.empty());
+    const double latest = *std::max_element(asked.begin(), asked.end());
+    EXPECT_GT(latest, 0.6 * took) << took;
+
+    // After it, a join on its own counts from its own start again.
+    asked.clear();
+    kernel::setStopCheck([](double seconds) {
+        const std::lock_guard<std::mutex> hold(lock);
+        asked.push_back(seconds);
+        return false;
+    });
+    ASSERT_FALSE(kernel::fuse(copies[0], copies[1], &error).isNull());
+    const double first = asked.empty() ? 1.0 : *std::min_element(asked.begin(), asked.end());
+    EXPECT_LT(first, latest);
 }
 
 TEST(Pattern, CrowdedCopiesOfABody) {
