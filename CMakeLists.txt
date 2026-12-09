@@ -55,7 +55,15 @@ if(MSVC)
         /wd4251)  # DLL-interface warnings from third-party headers
     target_compile_definitions(bl_options INTERFACE NOMINMAX _USE_MATH_DEFINES UNICODE _UNICODE)
 else()
-    target_compile_options(bl_options INTERFACE -Wall -Wextra -Wpedantic)
+    # Aggregates are made with some of their members named: the rest keep their defaults.
+    target_compile_options(bl_options INTERFACE -Wall -Wextra -Wpedantic -Wno-missing-field-initializers)
+    # The headers of the libraries vcpkg built are theirs: no warnings from them (/external:anglebrackets
+    # on Windows). A folder given with -isystem as well as -I is searched as a system one.
+    if(DEFINED VCPKG_INSTALLED_DIR AND DEFINED VCPKG_TARGET_TRIPLET)
+        target_compile_options(bl_options INTERFACE
+            "SHELL:-isystem ${VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}/include"
+            "SHELL:-isystem ${VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}/include/opencascade")
+    endif()
 endif()
 
 # Release: optimised across files, with symbols kept beside the programs to read crash dumps with.

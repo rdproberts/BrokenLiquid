@@ -482,11 +482,11 @@ TEST(BenchmarkParts, MountingPlateWithLinearPatternOfSlots) {
     const QUuid pattern = p.add(doc::FeatureType::Pattern, [&](doc::Feature& f) {
         f.pattern.type = doc::PatternType::Linear;
         f.pattern.features = {cut};
-        f.pattern.direction = doc::AxisRef{.standard = 0};
+        f.pattern.direction = doc::standardAxis(0);
         f.pattern.spacing = 20.0;
         f.pattern.count = 4;
         f.pattern.useDirection2 = true;
-        f.pattern.direction2 = doc::AxisRef{.standard = 1};
+        f.pattern.direction2 = doc::standardAxis(1);
         f.pattern.spacing2 = 30.0;
         f.pattern.count2 = 2;
     });
@@ -524,7 +524,7 @@ TEST(BenchmarkParts, FlangeWithCircularHolePattern) {
     const QUuid pattern = p.add(doc::FeatureType::Pattern, [&](doc::Feature& f) {
         f.pattern.type = doc::PatternType::Circular;
         f.pattern.features = {drill};
-        f.pattern.direction = doc::AxisRef{.standard = 2};
+        f.pattern.direction = doc::standardAxis(2);
         f.pattern.count = 6;
     });
     ASSERT_EQ(p.m.bodies.size(), 1u);

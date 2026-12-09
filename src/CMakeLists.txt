@@ -118,6 +118,9 @@ add_library(bl_python STATIC
     python/Interpreter.cpp   python/Interpreter.h)
 add_library(bl::python ALIAS bl_python)
 target_link_libraries(bl_python PUBLIC bl::drawing PRIVATE pybind11::embed)
+if(NOT MSVC)
+    set_target_properties(bl_python PROPERTIES CXX_VISIBILITY_PRESET hidden) # as pybind11's own types are
+endif()
 # Casting errors name the C++ type, which the API turns into words (castProblem in Api.cpp).
 target_compile_definitions(bl_python PRIVATE PYBIND11_DETAILED_ERROR_MESSAGES)
 set_target_properties(bl_python PROPERTIES AUTOMOC OFF)

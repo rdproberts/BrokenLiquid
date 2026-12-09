@@ -83,7 +83,7 @@ QString modelFile(const py::object& source) {
         }
         return path;
     }
-    const doc::DocumentBase& d = source.cast<PyDocument>().get();
+    const doc::DocumentBase& d = source.cast<PyDocument&>().get();
     if (d.type() == doc::DocumentType::Drawing) {
         throw Error("A drawing shows parts and assemblies, not drawings.");
     }

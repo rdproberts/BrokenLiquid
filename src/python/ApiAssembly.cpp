@@ -206,7 +206,7 @@ PyComponent insert(const PyAssembly& a, const py::object& source, const py::obje
     assembly::AssemblyDocument& d = a.assembly();
     QString path;
     if (py::isinstance<PyDocument>(source)) {
-        const doc::DocumentBase& other = source.cast<PyDocument>().get();
+        const doc::DocumentBase& other = source.cast<PyDocument&>().get();
         path = other.filePath();
         if (path.isEmpty() || other.isModified()) {
             fail(QStringLiteral("Save %1 first: an assembly uses files.").arg(other.title()));

@@ -85,7 +85,7 @@ int main(int argc, char* argv[]) {
         bl::python::prepareHeadless();
         const QStringList arguments = QCoreApplication::arguments();
         if (arguments.size() < 3) {
-            bl::python::print(QStringLiteral("BrokenLiquid.exe --headless <script.py> [arguments]\n"), true);
+            bl::python::print(QStringLiteral("BrokenLiquid --headless <script.py> [arguments]\n"), true);
             return 2;
         }
         return bl::python::runHeadless(arguments[2], arguments.mid(3));
@@ -101,6 +101,7 @@ int main(int argc, char* argv[]) {
     Application app(argc, argv);
     QApplication::setApplicationName(QString::fromLatin1(bl::kAppName));
     QApplication::setOrganizationName(QString::fromLatin1(bl::kOrgName));
+    QGuiApplication::setDesktopFileName(QStringLiteral("brokenliquid")); // Linux: its menu entry (scripts/linux/install.sh)
     QApplication::setApplicationVersion(QString::fromLatin1(bl::kVersion));
 
     QCommandLineParser cli;

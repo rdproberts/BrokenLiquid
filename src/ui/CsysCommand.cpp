@@ -125,7 +125,7 @@ void CsysCommand::buildPanel() {
             if (k == 0) {
                 m_params.origin = {};
             } else {
-                (k == 1 ? m_params.zAxis : m_params.xAxis) = doc::AxisRef{.standard = k == 1 ? 2 : 0};
+                (k == 1 ? m_params.zAxis : m_params.xAxis) = doc::standardAxis(k == 1 ? 2 : 0);
             }
             m_activeBox = k;
             buildPanel();
@@ -145,7 +145,7 @@ void CsysCommand::addDirection(int box, const QString& title, doc::AxisRef& ref,
     choices.clear();
     QStringList names{tr("X axis"), tr("Y axis"), tr("Z axis")};
     for (int i = 0; i < 3; ++i) {
-        choices.push_back(doc::AxisRef{.standard = i});
+        choices.push_back(doc::standardAxis(i));
     }
     for (const doc::BuiltAxis& a : m_before->axes) {
         if (const doc::Feature* f = model.feature(a.id)) {

@@ -36,7 +36,7 @@ way to continue 3D modelling without breaking the bank.
 
 ## Download
 
-> The first public beta is being prepared. The link below works from the first release on.
+> The first release is being prepared. The link below works from then on.
 
 **1. [Download BrokenLiquid-Setup.exe](https://github.com/rdproberts/BrokenLiquid/releases/latest/download/BrokenLiquid-Setup.exe)**
 (one file, about 35 MB; nothing else to find or fetch).
@@ -55,6 +55,11 @@ assemblies and drawings stay.
 Prefer not to install anything? The *portable* ZIP on the
 [releases page](https://github.com/rdproberts/BrokenLiquid/releases) can be unpacked anywhere, a USB
 stick included, and keeps its settings beside it.
+
+**Linux** (64-bit; Ubuntu 24.04, Debian 13, Fedora 40 or newer): download
+`BrokenLiquid-x86_64.AppImage` from the releases page, make it executable (`chmod +x`) and start it;
+it updates itself like the Windows version. Or unpack the `.tar.gz` anywhere and run `./install.sh`
+in it to add BrokenLiquid to your menu. macOS comes later.
 
 ## Plans for V1
 
@@ -76,8 +81,8 @@ They're on the list for later (see [After v1](#after-v1)). The full plan is in
 
 ## Where it's at
 
-The tools planned for version 1 are in, and the public beta is next. Until 1.0 is out, keep copies of
-what matters to you. We're building it in phases, and each phase has to run and pass its tests before
+The tools planned for version 1 are in; the last of the initial scope (phase 7) is being finished
+before the first release. Until 1.0 is out, keep copies of what matters to you. We're building it in phases, and each phase has to run and pass its tests before
 the next one starts.
 
 | # | Phase | What's in it | Status |
@@ -88,7 +93,8 @@ the next one starts.
 | 3 | Part modelling | Features, rebuilds, stable face and edge names, native files | Done |
 | 4 | Assemblies | Components, mates, interference, BOM | Done |
 | 5 | Drawings | Views, hidden lines, annotations, Auto Drawing, PDF/DXF | Done |
-| 6 | Polish and release | Python console, tutorials, installer, performance, public beta, then v1.0 | In progress |
+| 6 | Polish and release | Python console, tutorials, installer, update check, crash reports, performance | Done, but for signing |
+| 7 | Reach | AI assistants through MCP, updates that install themselves, 3D printing files (3MF, STL, OBJ), DXF into sketches, Linux | In progress |
 
 With phase 3 you can extrude, revolve, sweep and loft sketches to add or cut material (an
 extrude can go up to a point or a surface, taper with a draft angle or cut away what is outside the
@@ -277,6 +283,11 @@ $env:VCPKG_ROOT = "$PWD\.toolchain\vcpkg"
 ./scripts/package.ps1            # the installer and the portable ZIP (needs Inno Setup 6.6+)
 ```
 
+On Linux (Ubuntu 24.04 or Debian 13), `sudo scripts/linux/setup.sh` installs the compilers and
+libraries the build needs, `scripts/linux/build.sh` builds and runs the tests, and
+`scripts/linux/package.sh` makes the `.tar.gz` (and the AppImage, when `appimagetool` is on the
+PATH).
+
 The benchmarks time rebuilds, sketch solving, files and the benchmark parts. They also time the
 app's startup, memory, frame rate and previews, and check them against the budgets in
 [docs/PLAN.md](docs/PLAN.md) §11. How and when they run is described in §11.3. The
@@ -312,6 +323,7 @@ spikes/      early experiments (results are in docs/adr/)
 resources/   icons, app icon, themes
 docs/        plans, decisions, the Python guide and images
 installer/   the Windows installer (scripts/package.ps1 builds it)
+scripts/linux  building and packaging on Linux, the AppImage's AppRun and menu entry
 tools/       small programs run by hand, such as the icon maker
 ```
 

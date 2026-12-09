@@ -1,0 +1,9 @@
+#!/bin/sh
+# Starts BrokenLiquid from its folder or its AppImage. `--cli ...` runs blcli instead: the MCP server
+# for assistants is `AppRun --cli mcp` (BrokenLiquid.AppImage --cli mcp).
+here="$(dirname "$(readlink -f "$0")")"
+if [ "${1:-}" = "--cli" ]; then
+    shift
+    exec "$here/blcli" "$@"
+fi
+exec "$here/BrokenLiquid" "$@"

@@ -7,7 +7,8 @@ namespace bl::crash {
 
 // From now on a crash of any kind (an access violation, an exception nobody caught, abort(), a stack
 // overflow, a pure virtual call) writes a minidump (BrokenLiquid-<timestamp>.dmp) into `dumpDir` and
-// flushes the log. Dumps stay on this machine; nothing is uploaded.
+// flushes the log; on Linux, the signal and the stack as text (BrokenLiquid-<timestamp>.crash). They
+// stay on this machine; nothing is uploaded.
 void install(const std::filesystem::path& dumpDir);
 
 // Reports of crashes that have not been shown to the user yet, oldest first. For each dump the last

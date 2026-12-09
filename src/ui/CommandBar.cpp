@@ -7,16 +7,36 @@
 #include <QHBoxLayout>
 #include <QMenu>
 #include <QStackedWidget>
+#include <QStyle>
 #include <QTabBar>
 #include <QToolButton>
 #include <QVBoxLayout>
+
+#include <algorithm>
 
 namespace bl::ui {
 namespace {
 constexpr int kIconSize = 30;
 
+// A command with a menu of others beside it: the style sheet's padding leaves its label no room next to
+// the menu arrow (a long one is cut off), so the arrow's width is added to the label's.
+class FlyoutButton : public QToolButton {
+public:
+    using QToolButton::QToolButton;
+    QSize sizeHint() const override {
+        QSize size = QToolButton::sizeHint();
+        // A style sheet's style says 0 for the arrow it draws.
+        const int arrow = std::max(style()->pixelMetric(QStyle::PM_MenuButtonIndicator, nullptr, this), 16);
+        const int needed = fontMetrics().horizontalAdvance(text()) + arrow + 16; // and the padding and border
+        size.setWidth(std::max(size.width(), needed));
+        return size;
+    }
+    QSize minimumSizeHint() const override { return sizeHint(); }
+};
+
+template <class Button = QToolButton>
 QToolButton* makeButton(QWidget* parent) {
-    auto* b = new QToolButton(parent);
+    auto* b = new Button(parent);
     b->setToolButtonStyle(Qt::ToolButtonTextUnderIcon);
     b->setIconSize(QSize(kIconSize, kIconSize));
     b->setAutoRaise(true);
@@ -95,7 +115,7 @@ void CommandBar::addFlyout(int tab, const QString& title, const QStringList& com
     if (!primary) {
         return;
     }
-    QToolButton* b = makeButton(row->parentWidget());
+    QToolButton* b = makeButton<FlyoutButton>(row->parentWidget());
     b->setPopupMode(QToolButton::MenuButtonPopup);
     auto* menu = new QMenu(b);
     for (const QString& id : commandIds) {

@@ -1,0 +1,168 @@
+#!/usr/bin/env bash
+# Builds what Linux users download (PLAN.md Phase 7), in build/package-linux:
+#   BrokenLiquid/                                  the program folder (an AppDir: AppRun starts it)
+#   BrokenLiquid-<version>-linux-x86_64.tar.gz     that folder; install.sh in it adds it to the menu
+#   BrokenLiquid-x86_64.AppImage                   the same in one file, when appimagetool is on the PATH
+#   BrokenLiquid-<version>-linux-symbols.tar.gz   the programs before stripping: kept, to read crash reports with
+#   SHA256SUMS.txt
+#
+# Every library the programs need is in the folder, but for those every Linux desktop has (the C and
+# C++ runtimes, OpenGL, X11, fontconfig): this is checked, and the packaged programs are then run.
+#
+#   scripts/linux/package.sh [--no-build]
+set -euo pipefail
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+preset=linux-release
+bin="$here/build/$preset/bin"
+installed="$here/build/$preset/vcpkg_installed/x64-linux-rel"
+out="$here/build/package-linux"
+stage="$out/BrokenLiquid"
+
+if [[ "${1:-}" != --no-build ]]; then
+    "$here/scripts/linux/build.sh" "$preset"
+fi
+version="$(sed -nE 's/^\s+VERSION ([0-9][^ ]*).*/\1/p' "$here/CMakeLists.txt" | head -1)"
+echo "=== BrokenLiquid $version ==="
+
+# --- The program folder ---------------------------------------------------------------------------
+rm -rf "$out"
+mkdir -p "$stage/lib"
+cp "$bin/BrokenLiquid" "$bin/blcli" "$stage/"
+cp -r "$bin/python" "$stage/python"
+for folder in iconengines imageformats platforminputcontexts platforms tls xcbglintegrations; do
+    cp -r "$installed/Qt6/plugins/$folder" "$stage/$folder"
+done
+rm -f "$stage"/platforms/libq{linuxfb,vnc}.so # no screens of those kinds
+cp "$here/LICENSE" "$stage/LICENSE.txt"
+cp "$here/scripts/linux/AppRun" "$here/scripts/linux/install.sh" "$stage/"
+chmod +x "$stage/AppRun" "$stage/install.sh"
+cp "$here/resources/app/BrokenLiquid-256.png" "$stage/brokenliquid.png"
+ln -s brokenliquid.png "$stage/.DirIcon"
+sed -e 's|@EXEC@|BrokenLiquid|' -e 's|@ICON@|brokenliquid|' "$here/scripts/linux/brokenliquid.desktop" > "$stage/brokenliquid.desktop"
+cp "$here/scripts/linux/brokenliquid-mime.xml" "$stage/"
+
+# --- Licences -------------------------------------------------------------------------------------
+licences="$stage/licenses"
+mkdir -p "$licences"
+rows=""
+for copyright in "$installed"/share/*/copyright; do
+    name="$(basename "$(dirname "$copyright")")"
+    [[ "$name" =~ ^(vcpkg-|gtest$|pkgconf$|egl-registry$|opengl) ]] && continue
+    cp "$copyright" "$licences/$name.txt"
+    of="$(awk -v p="Package: $name" '$0 == p {found = 1; next} found && /^Version:/ {print $2; exit} /^$/ {found = 0}' \
+        "$here/build/$preset/vcpkg_installed/vcpkg/status")"
+    rows+="$(printf '  %-18s %s' "$name" "$of")"$'\n'
+done
+status="$here/build/$preset/vcpkg_installed/vcpkg/status"
+qt="$(awk '$0 == "Package: qtbase" {f = 1; next} f && /^Version:/ {print $2; exit}' "$status")"
+occt="$(awk '$0 == "Package: opencascade" {f = 1; next} f && /^Version:/ {print $2; exit}' "$status")"
+cat > "$licences/README.txt" <<EOF
+BrokenLiquid $version is free software under the MIT licence (LICENSE.txt in the folder above).
+
+It is built with the libraries below. The licence of each is in the file of its name in this folder.
+
+$rows
+Qt $qt (qtbase, qtsvg) is used under the GNU Lesser General Public License, version 3, and Open CASCADE
+Technology $occt (opencascade) under the GNU Lesser General Public License, version 2.1, with the Open
+CASCADE exception. Both are separate shared libraries (lib/libQt6*.so*, lib/libTK*.so*, and the plugin
+folders): you may replace them with your own builds of the same version.
+
+Their sources, unchanged but for the patches of the vcpkg ports named here:
+  Qt                 https://download.qt.io/archive/qt/
+  Open CASCADE       https://github.com/Open-Cascade-SAS/OCCT
+  Ports and patches  https://github.com/microsoft/vcpkg (the commit is "builtin-baseline" in vcpkg.json)
+BrokenLiquid's own source, with everything needed to build all of it:
+  https://github.com/rdproberts/BrokenLiquid
+EOF
+
+# --- The libraries --------------------------------------------------------------------------------
+# What every desktop has, and must come from the system: the C and C++ runtimes, the OpenGL drivers
+# and the X11 libraries they go with, fonts.
+system='^(ld-linux.*|libc|libm|libdl|libpthread|librt|libresolv|libutil|libanl|libmvec|libstdc\+\+|libgcc_s|libGL|libGLX|libEGL|libOpenGL|libGLdispatch|libGLESv2|libdrm|libgbm|libX11|libX11-xcb|libxcb|libxcb-glx|libXau|libXdmcp|libXext|libXrender|libfontconfig|libfreetype|libz|libexpat|libuuid|libbsd|libmd)\.so'
+elves() { find "$stage" -path "$stage/python" -prune -o -type f \( -name '*.so*' -o -perm -u+x \) -print | while read -r f; do
+    [[ "$(head -c 4 "$f")" == $'\x7fELF' ]] && echo "$f"; done; }
+known="$(ldconfig -p)" # once: a reader that stops early would end ldconfig with SIGPIPE
+from_system=()
+missing=()
+fetched=1
+while ((fetched)); do # libraries need libraries of their own
+    fetched=0
+    while read -r file; do
+        for name in $(patchelf --print-needed "$file"); do
+            [[ -e "$stage/lib/$name" || -e "$(dirname "$file")/$name" ]] && continue
+            [[ "$name" =~ $system ]] && continue
+            if [[ -e "$installed/lib/$name" ]]; then
+                cp -L "$installed/lib/$name" "$stage/lib/$name"
+            elif found="$(awk -v n="$name" '$1 == n && /x86-64/ {print $NF; exit}' <<< "$known")" && [[ -n "$found" ]]; then
+                cp -L "$found" "$stage/lib/$name"
+                from_system+=("$name")
+            else
+                missing+=("$(basename "$file") needs $name")
+                continue
+            fi
+            fetched=1
+        done
+    done < <(elves)
+done
+if ((${#missing[@]})); then
+    printf 'Not in the package and not on every desktop:\n'; printf '  %s\n' "${missing[@]}"; exit 1
+fi
+((${#from_system[@]})) && echo "from this system: ${from_system[*]}"
+
+# Kept, not published: the places a crash report (.crash) names are found in these.
+mkdir -p "$out/symbols"
+cp "$stage/BrokenLiquid" "$stage/blcli" "$out/symbols/"
+
+# Each looks for the others in lib/, wherever the folder is.
+while read -r file; do
+    case "$file" in
+        "$stage"/lib/*) rpath='$ORIGIN' ;;
+        "$stage"/*/*) rpath='$ORIGIN/../lib' ;;
+        *) rpath='$ORIGIN/lib' ;;
+    esac
+    strip --strip-unneeded "$file"
+    patchelf --set-rpath "$rpath" "$file"
+done < <(elves)
+echo "$(elves | wc -l) programs and libraries, all they need is there"
+
+# --- Do they run with nothing else? ---------------------------------------------------------------
+test="$here/build/package-linux-test"
+rm -rf "$test"
+mkdir -p "$test"
+cat > "$test/test.py" <<'EOF'
+import sys, ssl, sqlite3, ctypes
+import os
+import brokenliquid as bl
+os.chdir(os.path.dirname(__file__))
+part = bl.new_part()
+sk = part.sketch()
+sk.rectangle_center((0, 0), 80, 50)
+base = part.extrude(sk, 10)
+part.hole(base.end_cap, [(0, 0)], size="M6")
+part.save("test.blpart")
+part.export("test.step")
+bl.auto_drawing(part).export("test.pdf")
+print("made with", sys.version.split()[0])
+EOF
+clean=(env -i HOME="$test/home" PATH=/usr/bin:/bin LANG=C.UTF-8)
+"${clean[@]}" QT_QPA_PLATFORM=offscreen "$stage/AppRun" --cli run "$test/test.py"
+if command -v xvfb-run >/dev/null; then
+    "${clean[@]}" xvfb-run -a -s '-screen 0 1600x1000x24' \
+        "$stage/AppRun" --new-instance --nosplash --smoke-test "$test/window.png" "$test/test.blpart"
+    echo "Both programs run on their own (window: $test/window.png)"
+else
+    echo "blcli runs on its own (xvfb-run is needed to try the window)"
+fi
+rm -rf "$stage/userdata" "$test/home"
+
+# --- What is downloaded ---------------------------------------------------------------------------
+tar -C "$out" -czf "$out/BrokenLiquid-$version-linux-x86_64.tar.gz" BrokenLiquid
+tar -C "$out" -czf "$out/BrokenLiquid-$version-linux-symbols.tar.gz" symbols
+rm -rf "$out/symbols"
+if command -v appimagetool >/dev/null; then
+    ARCH=x86_64 appimagetool --no-appstream "$stage" "$out/BrokenLiquid-x86_64.AppImage"
+fi
+(cd "$out" && sha256sum -- *.tar.gz *.AppImage 2>/dev/null > SHA256SUMS.txt || true)
+echo
+du -sh "$stage" | awk '{print "Installed: " $1}'
+ls -lh "$out" | awk 'NR > 1 && $NF != "BrokenLiquid" {print $NF, $5}'

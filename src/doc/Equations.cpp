@@ -145,7 +145,9 @@ std::vector<Slot> slotsOf(PartModel& m) {
         case FeatureType::Import:
         case FeatureType::Mirror:
         case FeatureType::Sweep:
-        case FeatureType::Loft: break;
+        case FeatureType::Loft:
+        case FeatureType::Csys:
+        case FeatureType::Unknown: break;
         }
     }
     return out;

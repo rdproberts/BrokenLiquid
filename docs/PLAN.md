@@ -964,13 +964,18 @@ timestamp. SmartScreen reputation builds up over downloads.
   `BrokenLiquid-Setup.exe` from the release's own downloads, checks its size and the SHA-256 GitHub
   gives for it, closes the window the usual way (asking to save), and starts the installer silently
   with `/WAITPID` (it waits for the app to end) and `/RELAUNCH=1` (it starts the app again). A
-  portable copy only gets the link. `BL_RELEASE_FEED` points the check at another feed for tests;
-  its installers are then the ones beside it.
+  portable copy only gets the link. On Linux an AppImage updates itself the same way: the release's
+  `BrokenLiquid-x86_64.AppImage` is downloaded beside it, checked, moved into its place, and started
+  once the running one has ended; a folder unpacked from the `.tar.gz` only gets the link.
+  `BL_RELEASE_FEED` points the check at another feed for tests; its installers are then the ones
+  beside it.
 - **Crash handling:** a crash of any kind (access violation, exception nobody caught, `abort()`, stack
   overflow, pure virtual call) writes a minidump to `%LOCALAPPDATA%\BrokenLiquid\crashdumps\`; the
   next launch puts the last log lines beside it and offers to open the folder. The latest ten are
   kept. No automatic upload. An exception that reaches the event loop is shown as a message and the
-  program goes on.
+  program goes on. On Linux the report is text (`~/.local/share/BrokenLiquid/crashdumps/*.crash`: the
+  signal and the stack, read with the symbols kept from packaging), and the crash still ends as one,
+  with a core dump where the system keeps them.
 - **Versioning:** SemVer (`1.2.3`); stable and beta channels.
 
 ### 10.6 CI/CD (GitHub Actions or similar)
@@ -983,7 +988,18 @@ timestamp. SmartScreen reputation builds up over downloads.
 ### 10.7 System requirements (target)
 
 Windows 10 22H2 or Windows 11, x64; GPU with OpenGL 3.3+ (software fallback available);
-8 GB RAM (16 GB recommended for large assemblies); 1.5 GB disk.
+8 GB RAM (16 GB recommended for large assemblies); 1.5 GB disk. Linux: x86-64 with glibc 2.39 or
+newer (Ubuntu 24.04, Debian 13, Fedora 40), X11 or Wayland (through XWayland), OpenGL 3.3+.
+
+### 10.8 Linux
+
+Built and tested on Ubuntu 24.04 (under WSL on the development PC; `scripts/linux/`). The package is
+one folder, as on Windows: the programs, their libraries in `lib/` (found through `$ORIGIN`), Qt's
+plugins, Python. The libraries every desktop has come from the system: the C and C++ runtimes,
+OpenGL, X11 and libxcb, fontconfig, freetype, zlib. `package.sh` checks that nothing else is missing
+and runs the packaged programs with an empty environment. It is published as an AppImage (made from
+that folder with `appimagetool`; the AppRun also runs `blcli` with `--cli`) and as a `.tar.gz`
+whose `install.sh` adds the menu entry, the icon and the file types for the user.
 
 ---
 

@@ -24,6 +24,7 @@
         "testlib",
         { "name": "windeployqt", "platform": "windows" },
         { "name": "fontconfig", "platform": "linux" },
+        { "name": "openssl", "platform": "linux" },
         { "name": "xcb", "platform": "linux" },
         { "name": "xcb-xlib", "platform": "linux" }
       ]

@@ -338,16 +338,6 @@ void MainWindow::registerCommands() {
     using render::DisplayStyle;
     using render::StandardView;
 
-    auto planned = [&r](const char* id, const QString& label, const char* phase, const char* iconName = nullptr,
-                        const QKeySequence& key = {}) {
-        CommandSpec s;
-        s.id = QString::fromLatin1(id);
-        s.label = label;
-        s.icon = iconName ? QString::fromLatin1(iconName) : QString();
-        s.shortcut = key;
-        s.plannedFor = QString::fromLatin1(phase);
-        r.add(s);
-    };
     auto command = [&r](const char* id, const QString& label, const char* iconName, const QKeySequence& key,
                         const QString& tip, std::function<void()> fn) {
         CommandSpec s;

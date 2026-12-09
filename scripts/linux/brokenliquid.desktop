@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=BrokenLiquid
+GenericName=3D CAD
+Comment=Design parts, assemblies and drawings
+Exec=@EXEC@ %F
+Icon=@ICON@
+Terminal=false
+Categories=Graphics;Engineering;3DGraphics;
+MimeType=application/x-brokenliquid-part;application/x-brokenliquid-assembly;application/x-brokenliquid-drawing;model/step;model/iges;model/stl;model/obj;model/3mf;image/vnd.dxf;
+StartupWMClass=BrokenLiquid

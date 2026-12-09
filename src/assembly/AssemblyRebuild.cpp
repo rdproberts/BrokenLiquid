@@ -288,7 +288,8 @@ std::optional<solver::Mate> solverMate(const AssemblyModel& model, const SolverP
             }
             s.parts[k] = in.index.at(c->id);
         }
-        const MateGeometry& g = resolvedGeometry(m, k, c ? c->part : nullptr);
+        const std::shared_ptr<const doc::PartModel> part = c ? c->part : nullptr;
+        const MateGeometry& g = resolvedGeometry(m, k, part);
         if (!g.primitive) {
             setState(m, MateState::Broken, g.why);
             return std::nullopt;

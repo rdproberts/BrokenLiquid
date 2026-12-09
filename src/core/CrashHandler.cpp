@@ -18,6 +18,13 @@
 #include <windows.h>
 // dbghelp.h must follow windows.h
 #include <dbghelp.h>
+#else
+#include <cstdio>
+#include <cstring>
+#include <ctime>
+#include <execinfo.h>
+#include <fcntl.h>
+#include <unistd.h>
 #endif
 
 namespace bl::crash {
@@ -33,7 +40,7 @@ std::vector<fs::path> dumpsIn(const fs::path& dir) {
     std::vector<fs::path> dumps;
     std::error_code ec;
     for (fs::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec)) {
-        if (it->path().extension() == L".dmp") {
+        if (it->path().extension() == ".dmp" || it->path().extension() == ".crash") {
             dumps.push_back(it->path());
         }
     }
@@ -141,6 +148,84 @@ void onPureCall() { reportHere("a pure virtual function was called"); }
 } // namespace
 #endif
 
+#ifndef _WIN32
+namespace {
+
+// Linux: a crash writes BrokenLiquid-<timestamp>.crash, the signal and where it happened (the stack),
+// and then ends as it would have (with a core dump, where those are kept). Only what may be done in a
+// signal handler is done there: what it needs is ready before.
+char g_dumpDir[4096] = {};
+char g_what[512] = {};          // why terminate() was called
+volatile std::sig_atomic_t g_crashing = 0;
+constexpr int kFaults[] = {SIGSEGV, SIGBUS, SIGILL, SIGFPE, SIGABRT};
+
+void put(int fd, const char* text) {
+    for (std::size_t left = std::strlen(text); left > 0;) {
+        const ssize_t written = ::write(fd, text, left);
+        if (written <= 0) {
+            return;
+        }
+        text += written;
+        left -= static_cast<std::size_t>(written);
+    }
+}
+
+void onFault(int signal, siginfo_t* info, void*) {
+    if (g_crashing) { // a second thread: the first one writes, then the process ends
+        for (;;) {
+            pause();
+        }
+    }
+    g_crashing = 1;
+    const std::time_t now = std::time(nullptr);
+    std::tm t{};
+    localtime_r(&now, &t);
+    char file[sizeof g_dumpDir + 64];
+    std::snprintf(file, sizeof file, "%s/BrokenLiquid-%04d%02d%02d-%02d%02d%02d.crash", g_dumpDir, t.tm_year + 1900, t.tm_mon + 1,
+                  t.tm_mday, t.tm_hour, t.tm_min, t.tm_sec);
+    if (const int fd = ::open(file, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644); fd >= 0) {
+        char line[256];
+        std::snprintf(line, sizeof line, "BrokenLiquid crashed: signal %d (%s), address %p\n", signal, sigabbrev_np(signal),
+                      info ? info->si_addr : nullptr);
+        put(fd, line);
+        if (g_what[0]) {
+            put(fd, g_what);
+            put(fd, "\n");
+        }
+        put(fd, "\nWhere (each line: program or library, place in it):\n");
+        void* frames[128];
+        backtrace_symbols_fd(frames, backtrace(frames, 128), fd);
+        ::close(fd);
+    }
+    // SA_RESETHAND has put back what the signal does by default: return to the fault, or send it again.
+    if (signal == SIGABRT || (info && info->si_code <= 0)) {
+        raise(signal);
+    }
+}
+
+[[noreturn]] void onTerminate() {
+    std::string what = "terminate() was called";
+    if (const std::exception_ptr e = std::current_exception()) {
+        try {
+            std::rethrow_exception(e);
+        } catch (const std::exception& known) {
+            what = std::string("nobody caught an exception: ") + known.what();
+        } catch (...) {
+            what = "nobody caught an exception of an unknown kind";
+        }
+    }
+    std::snprintf(g_what, sizeof g_what, "%s", what.c_str());
+    try {
+        spdlog::critical("{}", what);
+        spdlog::default_logger()->flush();
+    } catch (...) {
+    }
+    std::abort();
+}
+
+} // namespace
+#endif
+
 void install(const fs::path& dumpDir) {
 #ifdef _WIN32
     std::error_code ec;
@@ -155,7 +240,24 @@ void install(const fs::path& dumpDir) {
     ULONG room = 64 * 1024; // what is kept free for the filter after a stack overflow
     SetThreadStackGuarantee(&room);
 #else
-    (void)dumpDir;
+    std::error_code ec;
+    fs::create_directories(dumpDir, ec);
+    std::snprintf(g_dumpDir, sizeof g_dumpDir, "%s", dumpDir.c_str());
+    void* warm[1];
+    backtrace(warm, 1); // loads what backtrace needs now, not in the handler
+    static std::vector<char> altStack(256 * 1024); // after a stack overflow there is no room left on the stack
+    stack_t alt{};
+    alt.ss_sp = altStack.data();
+    alt.ss_size = altStack.size();
+    sigaltstack(&alt, nullptr);
+    struct sigaction action{};
+    action.sa_sigaction = onFault;
+    action.sa_flags = SA_SIGINFO | SA_ONSTACK | SA_RESETHAND;
+    sigemptyset(&action.sa_mask);
+    for (const int signal : kFaults) {
+        sigaction(signal, &action, nullptr);
+    }
+    std::set_terminate(onTerminate);
 #endif
 }
 

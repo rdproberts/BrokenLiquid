@@ -73,6 +73,9 @@
 #ifdef _MSC_VER
 #include <eh.h>
 #include <windows.h>
+#else
+#include <csignal>
+#include <mutex>
 #endif
 
 namespace bl::kernel {
@@ -104,12 +107,28 @@ public:
     FaultsAsExceptions() : m_previous(_set_se_translator(&translate)) {}
     ~FaultsAsExceptions() { _set_se_translator(m_previous); }
 #else
+    // Signal handlers belong to the whole process: the kernel's are there while any import runs, and
+    // what was there before comes back after the last one (a crash elsewhere stays a crash, with its
+    // core dump). Ctrl+C and hang-ups are left as they were.
     FaultsAsExceptions() {
-        static const bool installed = [] {
+        const std::lock_guard lock(s_mutex);
+        if (s_imports++ == 0) {
+            for (std::size_t i = 0; i < kSignals.size(); ++i) {
+                sigaction(kSignals[i], nullptr, &s_before[i]);
+            }
             OSD::SetSignal(OSD_SignalMode_Set, false); // no floating point traps
-            return true;
-        }();
-        (void)installed;
+            for (std::size_t i = kFaults; i < kSignals.size(); ++i) {
+                sigaction(kSignals[i], &s_before[i], nullptr);
+            }
+        }
+    }
+    ~FaultsAsExceptions() {
+        const std::lock_guard lock(s_mutex);
+        if (--s_imports == 0) {
+            for (std::size_t i = 0; i < kFaults; ++i) {
+                sigaction(kSignals[i], &s_before[i], nullptr);
+            }
+        }
     }
 #endif
     FaultsAsExceptions(const FaultsAsExceptions&) = delete;
@@ -123,6 +142,13 @@ private:
         throw ReaderFault(text);
     }
     _se_translator_function m_previous;
+#else
+    // The faults first; the others are what OSD::SetSignal sets too.
+    static constexpr std::array<int, 8> kSignals{SIGSEGV, SIGBUS, SIGILL, SIGFPE, SIGHUP, SIGINT, SIGQUIT, SIGSYS};
+    static constexpr std::size_t kFaults = 4;
+    static inline std::mutex s_mutex;
+    static inline int s_imports = 0;
+    static inline std::array<struct sigaction, kSignals.size()> s_before{};
 #endif
 };
 

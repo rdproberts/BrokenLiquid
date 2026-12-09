@@ -18,6 +18,7 @@
 #include <QCryptographicHash>
 #include <QDate>
 #include <QDir>
+#include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -41,6 +42,7 @@
 
 #include <algorithm>
 #include <climits>
+#include <filesystem>
 #include <memory>
 #include <stdexcept>
 #include <utility>
@@ -214,6 +216,24 @@ void MainWindow::checkForUpdates(bool asked) {
     });
 }
 
+namespace {
+
+// Linux: the AppImage this runs from, when the new one can take its place (its folder can be written
+// to). Empty otherwise: a folder unpacked from the .tar.gz is updated by hand.
+QString replaceableAppImage() {
+#ifdef _WIN32
+    return {};
+#else
+    const QString image = qEnvironmentVariable("APPIMAGE");
+    if (image.isEmpty() || !QFileInfo(image).isFile() || !QFileInfo(QFileInfo(image).absolutePath()).isWritable()) {
+        return {};
+    }
+    return image;
+#endif
+}
+
+} // namespace
+
 void MainWindow::showRelease(const Release& release, bool asked) {
     auto* dialog = new QDialog(this);
     dialog->setAttribute(Qt::WA_DeleteOnClose);
@@ -228,7 +248,7 @@ void MainWindow::showRelease(const Release& release, bool asked) {
     // The installer installs over this copy; a portable one is replaced by hand.
     const bool installs = !release.installer.empty() && !paths::isPortable();
 #else
-    const bool installs = false;
+    const bool installs = !release.installer.empty() && !replaceableAppImage().isEmpty();
 #endif
     if (installs) {
         QPushButton* install = buttons->addButton(tr("Install and Restart"), QDialogButtonBox::AcceptRole);
@@ -265,8 +285,14 @@ void MainWindow::installUpdate(const Release& release) {
     if (!m_network) {
         m_network = new QNetworkAccessManager(this);
     }
+#ifdef _WIN32
     const QString folder = QString::fromStdWString(paths::ensure(paths::localDataDir() / "updates").wstring());
     auto file = std::make_shared<QFile>(folder + QLatin1Char('/') + QLatin1String(kInstallerName));
+#else
+    const QString image = replaceableAppImage();
+    const QString folder = QFileInfo(image).absolutePath();
+    auto file = std::make_shared<QFile>(image + QStringLiteral(".download")); // beside it: moved into its place in one step
+#endif
     if (!file->open(QIODevice::WriteOnly | QIODevice::Truncate)) {
         QMessageBox::warning(this, tr("Update"), tr("The update cannot be saved in %1:\n%2").arg(folder, file->errorString()));
         return;
@@ -322,6 +348,9 @@ void MainWindow::installUpdate(const Release& release) {
             }
             return;
         }
+#ifndef _WIN32
+        file->setPermissions(file->permissions() | QFileDevice::ExeOwner | QFileDevice::ExeUser | QFileDevice::ExeGroup | QFileDevice::ExeOther);
+#endif
         m_updateInstaller = file->fileName();
         if (!close()) { // asks to save what is not
             m_updateInstaller.clear();
@@ -335,6 +364,26 @@ void MainWindow::startInstaller() {
         return;
     }
     const QString installer = std::exchange(m_updateInstaller, QString());
+#ifndef _WIN32
+    // The new AppImage takes the place of this one (which goes on running from the one it opened), and
+    // starts once this process has ended.
+    const QString image = replaceableAppImage();
+    std::error_code ec;
+    std::filesystem::rename(QFile::encodeName(installer).toStdString(), QFile::encodeName(image).toStdString(), ec);
+    if (image.isEmpty() || ec) {
+        spdlog::error("update: the new AppImage could not be put in place: {}", ec.message());
+        QMessageBox::warning(nullptr, tr("Update"), tr("The update could not be put in place of %1. It is here:\n%2").arg(image, installer));
+        return;
+    }
+    const QString waitThenStart = QStringLiteral("while kill -0 \"$1\" 2>/dev/null; do sleep 0.2; done; exec \"$2\"");
+    if (QProcess::startDetached(QStringLiteral("/bin/sh"), {QStringLiteral("-c"), waitThenStart, QStringLiteral("sh"),
+                                                            QString::number(QCoreApplication::applicationPid()), image})) {
+        spdlog::info("update: in place, starts again when this ends");
+    } else {
+        spdlog::error("update: in place, but it could not be started again");
+    }
+    return;
+#endif
     // It waits for this process to end, installs over it, and starts it again (installer/BrokenLiquid.iss).
     process::unmarkRunning();
     const QStringList arguments{QStringLiteral("/SILENT"), QStringLiteral("/SUPPRESSMSGBOXES"), QStringLiteral("/NORESTART"),
@@ -359,8 +408,9 @@ void MainWindow::offerCrashReports(const std::vector<std::filesystem::path>& rep
     auto* box = new QMessageBox(QMessageBox::Information, tr("BrokenLiquid crashed"),
                                 tr("BrokenLiquid crashed the last time it ran. Sorry about that."), QMessageBox::NoButton, this);
     box->setAttribute(Qt::WA_DeleteOnClose);
-    box->setInformativeText(tr("A report is on this PC; nothing has been sent. You can attach it to a bug report: the .dmp file says where "
-                               "it happened, the .txt file holds the last lines of the log, which may name your files."));
+    box->setInformativeText(tr("A report is on this PC; nothing has been sent. You can attach it to a bug report: the %1 file says where "
+                               "it happened, the .txt file holds the last lines of the log, which may name your files.")
+                                .arg(QString::fromStdString(reports.back().extension().string())));
     QPushButton* open = box->addButton(tr("Open Report Folder"), QMessageBox::ActionRole);
     box->addButton(QMessageBox::Close);
     connect(open, &QPushButton::clicked, this, [folder = reports.back().parent_path()] {
@@ -433,12 +483,30 @@ void MainWindow::runHelpDemo(const QString& demo) {
     m_help->grab().save(QString(m_smokeOut).replace(QLatin1String(".png"), QLatin1String("-window.png")));
 }
 
+namespace {
+
+// The command that runs blcli with `arguments`: the program beside this one, or, in an AppImage, the
+// AppImage itself (its AppRun passes what follows --cli on to blcli; scripts/linux/AppRun).
+std::pair<QString, QStringList> cliCommand(const QStringList& arguments) {
+    if (const QString image = qEnvironmentVariable("APPIMAGE"); !image.isEmpty()) {
+        return {image, QStringList{QStringLiteral("--cli")} + arguments};
+    }
+#ifdef _WIN32
+    const QString name = QStringLiteral("/blcli.exe");
+#else
+    const QString name = QStringLiteral("/blcli");
+#endif
+    return {QDir::toNativeSeparators(QCoreApplication::applicationDirPath() + name), arguments};
+}
+
+} // namespace
+
 // The MCP server for assistants (PLAN.md 6.13): what to put into an assistant's settings.
 void MainWindow::showAssistantSetup() {
-    const QString program = QDir::toNativeSeparators(QCoreApplication::applicationDirPath() + QStringLiteral("/blcli.exe"));
-    const QJsonObject server{{"command", program}, {"args", QJsonArray{"mcp"}}};
+    const auto [program, arguments] = cliCommand({QStringLiteral("mcp")});
+    const QJsonObject server{{"command", program}, {"args", QJsonArray::fromStringList(arguments)}};
     const QString config = QString::fromUtf8(QJsonDocument(QJsonObject{{"mcpServers", QJsonObject{{"brokenliquid", server}}}}).toJson());
-    const QString line = QStringLiteral("\"%1\" mcp").arg(program);
+    const QString line = QStringLiteral("\"%1\" %2").arg(program, arguments.join(QLatin1Char(' ')));
 
     auto* dialog = new QDialog(this);
     dialog->setAttribute(Qt::WA_DeleteOnClose);
