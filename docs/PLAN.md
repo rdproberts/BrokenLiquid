@@ -1102,9 +1102,9 @@ Closed since:
 - A pattern whose copies all overlap one another (a body turned about an axis through it) got
   slow fast in the one union of the copies: 30 copies took about 1.5 s, 60 about 13 s, 90 over
   a minute. Copies that overlap one another far more than rows of neighbours do are now joined
-  in pairs, then the pairs in pairs (`kernel::fuseInPairs`): 1.3 s for 60 copies, 2 s for 90. The modelling
-  library's parallel mode was tried first: it halved those times but made ordinary parts 5–15%
-  slower, so it stays off.
+  in pairs, then the pairs in pairs (`kernel::fuseInPairs`): 1.3 s for 60 copies, 2 s for 90.
+  The modelling library's parallel mode was tried first: it halved those times but made
+  ordinary parts 5–15% slower, so it stays off.
 
 ---
 

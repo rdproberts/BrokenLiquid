@@ -1595,6 +1595,9 @@ NamedShape fuse(const NamedShape& a, const NamedShape& b, std::string* error) {
 }
 
 bool crowded(const std::vector<NamedShape>& shapes) {
+    if (shapes.size() < 18) {
+        return false; // n (n - 1) / 2 pairs: no more than 8 n overlaps
+    }
     std::vector<Bnd_Box> boxes(shapes.size());
     for (size_t i = 0; i < shapes.size(); ++i) {
         BRepBndLib::Add(shapes[i].shape, boxes[i]);
