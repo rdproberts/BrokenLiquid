@@ -45,6 +45,6 @@ export it as PDF, DXF or SVG, or print it.
 - A red mark in the tree is a feature that did not build. Point at it to read why, or use
   [Rebuild Issues](command:evaluate.issues).
 - **Ctrl+Z** takes back the last change, hundreds of steps far.
-- A feature that takes long to build shows the busy pointer. Hold **Esc** to stop it: it shows as
-  not built, and [Rebuild](command:edit.rebuild) tries again.
+- A feature that takes long to build shows the busy pointer, and the title bar says so. Hold
+  **Esc** to stop it: it shows as not built, and [Rebuild](command:edit.rebuild) tries again.
 - Unsaved changes are kept every few minutes. After a crash, BrokenLiquid offers to bring them back.
