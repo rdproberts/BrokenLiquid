@@ -11,11 +11,16 @@
 #include <gtest/gtest.h>
 
 #include <chrono>
+#include <filesystem>
 #include <fstream>
 #include <memory>
 #include <thread>
 #include <stdexcept>
 #include <string>
+
+#ifndef _WIN32
+#include <unistd.h>
+#endif
 
 using namespace bl;
 
@@ -43,11 +48,14 @@ TEST(SafeFile, KeepsTheLastVersion) {
 }
 
 TEST(SafeFile, AFileInUseStaysAsItWas) {
+#ifndef _WIN32
+    GTEST_SKIP() << "Windows only: elsewhere a file that is open can be replaced, and its reader keeps the old one";
+#endif
     QTemporaryDir dir;
     const QString path = dir.filePath(QStringLiteral("a.blpart"));
     ASSERT_TRUE(doc::writeArchive(path, {{QStringLiteral("a"), "old"}}));
     {
-        std::ifstream reader(path.toStdWString(), std::ios::binary); // does not let it be moved or deleted
+        std::ifstream reader(std::filesystem::path(path.toStdWString()), std::ios::binary); // does not let it be moved or deleted
         ASSERT_TRUE(reader.good());
         QString error;
         EXPECT_FALSE(doc::writeArchive(path, {{QStringLiteral("a"), "new"}}, &error));
@@ -64,7 +72,7 @@ TEST(SafeFile, AFileInUseForAMomentIsReplaced) {
     QTemporaryDir dir;
     const QString path = dir.filePath(QStringLiteral("a.blpart"));
     ASSERT_TRUE(doc::writeArchive(path, {{QStringLiteral("a"), "old"}}));
-    auto reader = std::make_unique<std::ifstream>(path.toStdWString(), std::ios::binary);
+    auto reader = std::make_unique<std::ifstream>(std::filesystem::path(path.toStdWString()), std::ios::binary);
     ASSERT_TRUE(reader->good());
     std::thread closer([&reader] {
         std::this_thread::sleep_for(std::chrono::milliseconds(300));
@@ -77,6 +85,11 @@ TEST(SafeFile, AFileInUseForAMomentIsReplaced) {
 }
 
 TEST(SafeFile, AReadOnlyFileIsNotReplaced) {
+#ifndef _WIN32
+    if (geteuid() == 0) {
+        GTEST_SKIP() << "root may write any file";
+    }
+#endif
     QTemporaryDir dir;
     const QString path = dir.filePath(QStringLiteral("a.blpart"));
     ASSERT_TRUE(doc::writeArchive(path, {{QStringLiteral("a"), "old"}}));

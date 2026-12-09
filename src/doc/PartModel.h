@@ -244,7 +244,7 @@ struct PlaneParams {
     PlaneRef base;          // Offset, Angle, ParallelAtPoint; MidPlane: the first plane
     double distance = 10.0; // Offset: mm along the base plane's normal (0: on it)
     bool flip = false;      // Offset: the other side of the base plane; the others: the normal turned round
-    AxisRef axis = AxisRef{0};     // Angle: the line it turns about (running along the base plane)
+    AxisRef axis = AxisRef{.standard = 0};     // Angle: the line it turns about (running along the base plane)
     double angle = 45.0;           // Angle: degrees, right-handed about the line
     PointRef point1, point2, point3; // ThreePoints; ParallelAtPoint: point1; NormalToCurve: point1, an edge's
                                      // start, middle or end
@@ -286,7 +286,7 @@ struct CombineParams {
 struct MoveParams {
     std::vector<QUuid> bodies;
     double dx = 0.0, dy = 0.0, dz = 0.0; // mm
-    AxisRef axis = AxisRef{2};           // rotation axis (default Z)
+    AxisRef axis = AxisRef{.standard = 2};           // rotation axis (default Z)
     double angle = 0.0;                  // degrees about `axis`
     bool copy = false;
 
@@ -298,8 +298,8 @@ struct MoveParams {
 // it.
 struct CsysParams {
     PointRef origin;            // unset: the model origin
-    AxisRef xAxis = AxisRef{0}; // the X direction (default: the model's X axis)
-    AxisRef zAxis = AxisRef{2}; // the Z direction (default: the model's Z axis)
+    AxisRef xAxis = AxisRef{.standard = 0}; // the X direction (default: the model's X axis)
+    AxisRef zAxis = AxisRef{.standard = 2}; // the Z direction (default: the model's Z axis)
     bool flipX = false, flipZ = false;
 
     bool operator==(const CsysParams&) const = default;

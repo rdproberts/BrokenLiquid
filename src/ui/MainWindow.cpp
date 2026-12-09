@@ -4,6 +4,7 @@
 #include "assembly/AssemblyExchange.h"
 #include "assembly/AssemblyFile.h"
 #include "ui/AssemblyTreePanel.h"
+#include "ui/AssistantLink.h"
 
 #include "bl/Version.h"
 #include "core/CrashHandler.h"

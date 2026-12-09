@@ -194,7 +194,7 @@ TEST(Export, IgesComesBackAsSolidsWithColours) {
     const ExportResult r = exportBodies(colouredBodies(), file, ExportFormat::Iges);
     ASSERT_TRUE(r.ok) << r.error;
     ASSERT_TRUE(fs::exists(file));
-    if (const char* user = std::getenv("USERNAME")) {
+    if (const std::string user = qEnvironmentVariable("USERNAME").toStdString(); !user.empty()) {
         const std::vector<char> bytes = readAll(file);
         const std::string head(bytes.begin(), bytes.begin() + static_cast<std::ptrdiff_t>(std::min<size_t>(bytes.size(), 640)));
         EXPECT_EQ(head.find(std::string("H") + user + ","), std::string::npos); // nobody's name goes out with a model

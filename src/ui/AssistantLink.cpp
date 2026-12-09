@@ -34,6 +34,9 @@ bool AssistantLink::listen() {
             }
             connect(socket, &QLocalSocket::readyRead, this, [this, socket] { read(socket); });
             connect(socket, &QLocalSocket::disconnected, socket, &QObject::deleteLater);
+            if (socket->canReadLine()) { // arrived before it was connected
+                read(socket);
+            }
         }
     });
     return true;

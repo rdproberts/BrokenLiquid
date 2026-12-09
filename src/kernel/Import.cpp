@@ -1,3 +1,7 @@
+#if !defined(_WIN32) && !defined(OCC_CONVERT_SIGNALS)
+#define OCC_CONVERT_SIGNALS // as the geometry kernel is built there: faults jump back to OCC_CATCH_SIGNALS
+#endif
+
 #include "kernel/Import.h"
 
 #include "kernel/MeshImport.h"
@@ -23,9 +27,12 @@
 #include <NCollection_IndexedDataMap.hxx>
 #include <NCollection_IndexedMap.hxx>
 #include <NCollection_Sequence.hxx>
+#include <OSD.hxx>
+#include <OSD_Signal.hxx>
 #include <Quantity_Color.hxx>
 #include <STEPCAFControl_Reader.hxx>
 #include <STEPControl_Writer.hxx>
+#include <Standard_ErrorHandler.hxx>
 #include <Standard_Failure.hxx>
 #include <TCollection_AsciiString.hxx>
 #include <TDF_Label.hxx>
@@ -79,8 +86,10 @@ namespace {
 
 // A damaged file can make a reader fault (read through a reference that is not there)
 // instead of reporting an error. While one is read, such a fault on this thread becomes a C++
-// exception, so the import fails with a message instead of the program ending. Needs /EHa for
-// this file (CMakeLists.txt); the reader itself is built with it.
+// exception, so the import fails with a message instead of the program ending. Windows: needs /EHa
+// for this file (CMakeLists.txt); the reader itself is built with it. Elsewhere the geometry
+// kernel's signal handlers jump back to the OCC_CATCH_SIGNALS of guarded(), which throws an
+// OSD_Signal.
 //
 // The reader may be left in a bad state by the fault (a later import was seen to hang), so after
 // one, imports are refused until the program is restarted.
@@ -94,6 +103,14 @@ public:
 #ifdef _MSC_VER
     FaultsAsExceptions() : m_previous(_set_se_translator(&translate)) {}
     ~FaultsAsExceptions() { _set_se_translator(m_previous); }
+#else
+    FaultsAsExceptions() {
+        static const bool installed = [] {
+            OSD::SetSignal(OSD_SignalMode_Set, false); // no floating point traps
+            return true;
+        }();
+        (void)installed;
+    }
 #endif
     FaultsAsExceptions(const FaultsAsExceptions&) = delete;
     FaultsAsExceptions& operator=(const FaultsAsExceptions&) = delete;
@@ -155,21 +172,29 @@ ImportResult guarded(const std::filesystem::path& file, const char* format, Read
         result.error = "The file could not be found.";
         return result;
     }
+    const auto faulted = [&](const char* what) {
+        g_readerFaulted = true;
+        result.error = std::string("The file is damaged, and reading it upset the ") + format + " reader (" + what +
+                       "). Save your work and restart BrokenLiquid before importing again.";
+    };
     try {
         const FaultsAsExceptions guard;
-        XCAFApp_Application::GetApplication()->NewDocument("MDTV-XCAF", result.doc);
-        read(path, result);
-        if (result.error.empty()) {
-            collectRoots(result);
-            if (result.roots.empty()) {
-                result.error = std::string("The ") + format + " file contains no shapes.";
+        [&] {
+            OCC_CATCH_SIGNALS // (not on Windows: nothing)
+            XCAFApp_Application::GetApplication()->NewDocument("MDTV-XCAF", result.doc);
+            read(path, result);
+            if (result.error.empty()) {
+                collectRoots(result);
+                if (result.roots.empty()) {
+                    result.error = std::string("The ") + format + " file contains no shapes.";
+                }
             }
-        }
+        }();
         result.ok = result.error.empty();
     } catch (const ReaderFault& e) {
-        g_readerFaulted = true;
-        result.error = std::string("The file is damaged, and reading it upset the ") + format + " reader (" + e.what() +
-                       "). Save your work and restart BrokenLiquid before importing again.";
+        faulted(e.what());
+    } catch (const OSD_Signal& s) {
+        faulted(s.what());
     } catch (const Standard_Failure& f) {
         result.error = std::string("Geometry kernel error: ") + f.what();
     } catch (const std::exception& e) {

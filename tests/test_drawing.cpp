@@ -869,7 +869,7 @@ TEST(Drawing, PdfPagesHaveTheirPapersSize) {
 
 TEST(Drawing, PicturesAreAtScale) {
     needFonts();
-    Display d;
+    drawing::Display d; // X11 has a Display too
     d.width = 100.0;
     d.height = 50.0;
     Item line;
@@ -894,7 +894,7 @@ TEST(Drawing, PicturesAreAtScale) {
 
 TEST(Drawing, PrintsAtTrueSizeOnAnyPaper) {
     needFonts();
-    Display d;
+    drawing::Display d; // X11 has a Display too
     d.width = 100.0;
     d.height = 50.0;
     Item line;

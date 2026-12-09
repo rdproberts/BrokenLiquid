@@ -59,7 +59,7 @@ Reply WindowBackend::request(const QJsonObject& message) {
     }
     m_socket->write(QJsonDocument(message).toJson(QJsonDocument::Compact) + '\n');
     m_socket->waitForBytesWritten(5000);
-    QByteArray data;
+    QByteArray data = m_socket->readAll(); // what arrived while writing: waitForReadyRead waits for more
     while (!data.contains('\n')) {
         if (!m_socket->waitForReadyRead(kLongest)) {
             m_socket.reset();

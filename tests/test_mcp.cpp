@@ -220,7 +220,8 @@ protected:
             return;
         }
         std::unique_ptr<QLocalSocket> socket(server.nextPendingConnection());
-        while (socket->waitForReadyRead(10000)) {
+        // What came before the socket was taken is there already: waitForReadyRead waits for more.
+        while (socket->canReadLine() || socket->waitForReadyRead(10000)) {
             while (socket->canReadLine()) {
                 const QJsonObject request = QJsonDocument::fromJson(socket->readLine()).object();
                 const QString code = request.value("code").toString();

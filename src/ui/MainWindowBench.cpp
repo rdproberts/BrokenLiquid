@@ -55,6 +55,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <filesystem>
 #include <fstream>
 #include <functional>
 #include <memory>
@@ -228,7 +229,7 @@ void MainWindow::runBenchmark(const QString& jsonPath, double splashSeconds) {
                               {"info", state->info},
                               {"metrics", state->metrics}};
         QDir().mkpath(QFileInfo(jsonPath).absolutePath());
-        std::ofstream out(jsonPath.toStdWString());
+        std::ofstream out(std::filesystem::path(jsonPath.toStdWString()));
         out << results.dump(2) << '\n';
         const bool ok = static_cast<bool>(out);
         spdlog::info("benchmark results -> {} ({})", jsonPath.toStdString(), ok ? "saved" : "FAILED");
