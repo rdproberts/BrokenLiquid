@@ -151,6 +151,25 @@ TEST(Hole, KernelSolids) {
     h.kind = kernel::HoleShape::Kind::Counterbore;
     h.counterboreDepth = 12.0;
     EXPECT_TRUE(kernel::holeSolid(down, h, "H").isNull());
+    h.counterboreDepth = 4.0;
+    h.counterboreDiameter = 1e300;
+    EXPECT_TRUE(kernel::holeSolid(down, h, "H", &error).isNull());
+    EXPECT_NE(error.find("larger than the largest model"), std::string::npos) << error;
+}
+
+// A blind hole 1e300 deep came out as a solid that cut the whole plate away, and said it was built.
+TEST(Hole, SizesBeyondTheLargestModelAreRefused) {
+    for (const bool deep : {true, false}) {
+        doc::HoleParams params;
+        params.throughAll = false;
+        (deep ? params.depth : params.diameter) = 1e300;
+        Part p = makePlate({P2{20, 20}}, params);
+        const doc::Feature* f = p.m.feature(p.hole);
+        EXPECT_EQ(f->state, doc::FeatureState::Error);
+        EXPECT_NE(f->message.indexOf(QStringLiteral("larger than the largest model")), -1) << f->message.toStdString();
+        ASSERT_EQ(p.m.bodies.size(), 1u);
+        EXPECT_NEAR(volumeOf(p.m.bodies.front()), kPlate, 1e-3);
+    }
 }
 
 TEST(Hole, SimpleThroughHoles) {

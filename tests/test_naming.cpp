@@ -10,6 +10,7 @@
 
 #include <BRepAdaptor_Curve.hxx>
 #include <BRepBuilderAPI_MakeFace.hxx>
+#include <BRepPrimAPI_MakeCylinder.hxx>
 #include <BRepBndLib.hxx>
 #include <BRepGProp.hxx>
 #include <Bnd_Box.hxx>
@@ -438,6 +439,9 @@ TEST(Features, SizesLargerThanTheLargestModelAreRefused) {
     square.faces.push_back(BRepBuilderAPI_MakeFace(gp_Pln(), 0.0, 10.0, 0.0, 10.0).Face());
     EXPECT_TRUE(kernel::extrude(square, gp::DZ(), 1e300, "E", "S", &error).isNull());
     EXPECT_NE(error.find("longer than the largest model"), std::string::npos) << error;
+    for (const double length : {2e6, 1e20, 1e100, 1e300}) {
+        EXPECT_FALSE(kernel::withinModelLimit(BRepPrimAPI_MakeCylinder(1.5, length).Shape())) << length;
+    }
 }
 
 TEST(Features, ChamferedHoleRimsLeanTheSameWay) {

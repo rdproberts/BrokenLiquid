@@ -1341,6 +1341,14 @@ NamedShape holeSolid(const gp_Ax1& axis, const HoleShape& h, const std::string& 
         fail(error, "the hole needs a diameter and a depth");
         return {};
     }
+    // A hole 1e300 deep lost its depth to rounding: a flat disc, which cut the whole body away.
+    const double widest = h.kind == Kind::Counterbore   ? std::max(h.counterboreDiameter, h.counterboreDepth)
+                          : h.kind == Kind::Countersink ? h.countersinkDiameter
+                                                        : 0.0;
+    if (!(std::max({h.diameter, depth, widest}) <= kModelLimit)) {
+        fail(error, "the hole is larger than the largest model (1 km)");
+        return {};
+    }
     if (h.tipAngle < 0.0 || h.tipAngle >= 180.0) {
         fail(error, "the drill point angle must be less than 180 degrees");
         return {};
