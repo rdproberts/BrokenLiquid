@@ -7,9 +7,12 @@
 #include "kernel/Naming.h"
 #include "kernel/ShapeInfo.h"
 #include "sketch/Geometry.h"
+#include "tests/TimeLimits.h"
 
 #include <BRepAdaptor_Curve.hxx>
 #include <BRepAdaptor_Surface.hxx>
+#include <BRepAlgoAPI_Fuse.hxx>
+#include <BRepBuilderAPI_Transform.hxx>
 #include <BRepBndLib.hxx>
 #include <BRepPrimAPI_MakeBox.hxx>
 #include <Bnd_Box.hxx>
@@ -22,6 +25,7 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <functional>
 #include <numbers>
@@ -442,6 +446,75 @@ TEST(Pattern, OverlappingCopies) {
         EXPECT_TRUE(kernel::checkGeometry(m.bodies.front().shape).valid);
         EXPECT_NEAR(volumeOf(m.bodies.front()), 10.0 * 10.0 * 22.0, 1e-6);
     }
+}
+
+TEST(Pattern, KernelFuseInPairs) {
+    // Twelve copies of a box turned about an axis through it, all overlapping one another: joined in
+    // pairs they make the same solid as one union of them all, with the names of every copy.
+    const TopoDS_Shape box = BRepPrimAPI_MakeBox(gp_Pnt(-20, -5, 0), gp_Pnt(20, 5, 10)).Shape();
+    std::vector<kernel::NamedShape> copies;
+    BRepAlgoAPI_Fuse once;
+    NCollection_List<TopoDS_Shape> arguments, tools;
+    for (int k = 0; k < 12; ++k) {
+        gp_Trsf turn;
+        turn.SetRotation(gp::OX(), 2.0 * kPi * k / 12);
+        const TopoDS_Shape copy = BRepBuilderAPI_Transform(box, turn, true).Shape();
+        copies.push_back(kernel::namedImport(copy, "C" + std::to_string(k)));
+        (k == 0 ? arguments : tools).Append(copy);
+    }
+    once.SetArguments(arguments);
+    once.SetTools(tools);
+    once.Build();
+    ASSERT_TRUE(once.IsDone());
+    std::string error;
+    const kernel::NamedShape joined = kernel::fuseInPairs(copies, &error);
+    ASSERT_FALSE(joined.isNull()) << error;
+    EXPECT_TRUE(kernel::checkGeometry(joined.shape).valid);
+    const double expected = kernel::computeStats(once.Shape()).volume;
+    EXPECT_NEAR(kernel::computeStats(joined.shape).volume, expected, 1e-6 * expected);
+    for (int k = 0; k < 12; ++k) {
+        EXPECT_GT(namedWith(joined, "C" + std::to_string(k) + "/"), 0) << k;
+    }
+
+    // Twice as many are crowded (276 overlaps). Rows and grids of neighbours are not: 4 x 3 boxes,
+    // each overlapping those round it.
+    std::vector<kernel::NamedShape> star;
+    for (int k = 0; k < 24; ++k) {
+        gp_Trsf turn;
+        turn.SetRotation(gp::OX(), 2.0 * kPi * k / 24);
+        star.push_back(kernel::namedImport(BRepBuilderAPI_Transform(box, turn, true).Shape(), "S"));
+    }
+    EXPECT_TRUE(kernel::crowded(star));
+    std::vector<kernel::NamedShape> grid;
+    for (int i = 0; i < 4; ++i) {
+        for (int j = 0; j < 3; ++j) {
+            grid.push_back(kernel::namedImport(BRepPrimAPI_MakeBox(gp_Pnt(8.0 * i, 8.0 * j, 0), 10.0, 10.0, 10.0).Shape(), "G"));
+        }
+    }
+    EXPECT_FALSE(kernel::crowded(grid));
+}
+
+TEST(Pattern, CrowdedCopiesOfABody) {
+    // 60 copies of a body turned about an axis along its bottom face all overlap one another. One
+    // union of them all took 13 s; joined in pairs about 1 s. Together they nearly fill the solid
+    // the body sweeps turning round, a cylinder as long as the body and as wide as its far corners:
+    // all of it but gaps between the far corners, outside the body's far face (radius 10).
+    doc::PartModel m;
+    addExtrude(m, addSketch(m, [](sketch::Sketch& s) { sketch::addRectangle(s, P2{-20, -5}, P2{20, 5}); }), 10.0, false);
+    doc::PatternParams params; // copies of the body, about the X axis
+    params.type = doc::PatternType::Circular;
+    params.direction = modelAxis(0);
+    params.count = 60;
+    const auto start = std::chrono::steady_clock::now();
+    const QUuid id = addPattern(m, params);
+    const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+    ASSERT_EQ(m.feature(id)->state, doc::FeatureState::Ok) << m.feature(id)->message.toStdString();
+    ASSERT_EQ(m.bodies.size(), 1u);
+    EXPECT_TRUE(kernel::checkGeometry(m.bodies.front().shape).valid);
+    EXPECT_LT(seconds, test::timeLimit(8.0));
+    const double swept = 40.0 * kPi * (5.0 * 5.0 + 10.0 * 10.0);
+    EXPECT_LT(volumeOf(m.bodies.front()), swept);
+    EXPECT_GT(volumeOf(m.bodies.front()), 0.975 * swept);
 }
 
 TEST(Pattern, EachSeedsMissesCount) {

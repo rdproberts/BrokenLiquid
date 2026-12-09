@@ -973,7 +973,11 @@ bool addCopies(BuildState& state, std::vector<std::pair<kernel::NamedShape, QUui
             continue;
         }
         std::string error;
-        kernel::NamedShape merged = kernel::fuse(state.bodies[i].shape, compoundOf(groups[i]), &error);
+        // Copies crowded round the body (turned about an axis through it) are joined to one another
+        // first, in pairs: one union of them all slowed down with the square of their overlaps.
+        const kernel::NamedShape joined =
+            kernel::crowded(groups[i]) ? kernel::fuseInPairs(groups[i], &error) : compoundOf(groups[i]);
+        kernel::NamedShape merged = joined.isNull() ? joined : kernel::fuse(state.bodies[i].shape, joined, &error);
         if (merged.isNull()) {
             *why = tr("The copies could not be merged: %1.").arg(QString::fromStdString(error));
             return false;
@@ -1812,8 +1816,16 @@ void buildPattern(PartModel& m, Feature& f, int index, BuildState& state) {
                         threads[n].push_back(copiedThread(state, t, move, f.id));
                     }
                 }
+                // Copies crowded together are joined first, in pairs (as in addCopies).
+                std::string error;
+                const kernel::NamedShape cutter =
+                    kernel::crowded(copies) ? kernel::fuseInPairs(copies, &error) : compoundOf(copies);
+                if (cutter.isNull()) {
+                    setError(f, tr("The pattern failed: %1.").arg(QString::fromStdString(error)));
+                    return;
+                }
                 bool touched = false;
-                if (!applyToolTo(state, compoundOf(copies), true, merge, QUuid(), f.id, &touched, &why)) {
+                if (!applyToolTo(state, cutter, true, merge, QUuid(), f.id, &touched, &why)) {
                     setError(f, why);
                     return;
                 }

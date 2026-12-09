@@ -1076,7 +1076,6 @@ Tracked here until closed.
 | Components of one part share its geometry and triangulation, but each uploads its own copy to the graphics card | Instanced display when large assemblies of detailed parts need it: a benchmark of 200 components of a detailed part first, to see what it saves |
 | A STEP assembly's sub-assemblies are flattened on import and on export | With assemblies edited in place (after v1), or earlier if it is asked for |
 | Rebuilds and previews run on the window's own thread (§6.3 plans worker threads with cancel): a slow modelling operation freezes the window until it ends. Meanwhile a modelling operation running longer than a second shows the busy pointer and a note in the title bar (nothing of the window may be painted in the middle of it: repainting the status bar painted the 3D view too, which crashed) and stops when Esc is held (`src/ui/LongOperations.cpp`); Shell, whose offsets of free-form bodies took up to nine minutes to fail (a lofted handle), stops each try after 8 s | Rebuild on a worker thread with progress and Cancel |
-| A pattern whose copies all overlap one another (a body turned about an axis through it) gets slow fast: 30 copies take about 1 s, 60 about 13 s, 90 over a minute, nearly all in the one union of the copies. Copies that only touch the body, as teeth on a hub, stay quick (the 1024-hole and 72-hole benchmarks). Esc stops it in the window; a script waits | Union overlapping copies in a tree of smaller unions if it is asked for; the modelling library's parallel mode was tried and made ordinary parts 5–15% slower |
 
 The benchmark setup (§11.3) closed three earlier gaps:
 
@@ -1100,6 +1099,12 @@ Closed since:
 - There was no AddressSanitizer build. The `asan` preset and `scripts/asan.ps1` (§11.4) now
   exist; the first run was clean: every test (230) and ten app runs (nine demos and `--bench`),
   no reports. The timing guards in the tests allow 4× the time in that build.
+- A pattern whose copies all overlap one another (a body turned about an axis through it) got
+  slow fast in the one union of the copies: 30 copies took about 1.5 s, 60 about 13 s, 90 over
+  a minute. Copies that overlap one another far more than rows of neighbours do are now joined
+  in pairs, then the pairs in pairs (`kernel::fuseInPairs`): 1.3 s for 60 copies, 2 s for 90. The modelling
+  library's parallel mode was tried first: it halved those times but made ordinary parts 5–15%
+  slower, so it stays off.
 
 ---
 

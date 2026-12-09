@@ -1594,6 +1594,43 @@ NamedShape fuse(const NamedShape& a, const NamedShape& b, std::string* error) {
     return r;
 }
 
+bool crowded(const std::vector<NamedShape>& shapes) {
+    std::vector<Bnd_Box> boxes(shapes.size());
+    for (size_t i = 0; i < shapes.size(); ++i) {
+        BRepBndLib::Add(shapes[i].shape, boxes[i]);
+    }
+    size_t overlaps = 0;
+    for (size_t i = 0; i < boxes.size(); ++i) {
+        for (size_t j = i + 1; j < boxes.size(); ++j) {
+            if (!boxes[i].IsOut(boxes[j]) && ++overlaps > 8 * shapes.size()) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+NamedShape fuseInPairs(std::vector<NamedShape> shapes, std::string* error) {
+    if (shapes.empty()) {
+        fail(error, "nothing to join");
+        return {};
+    }
+    while (shapes.size() > 1) {
+        std::vector<NamedShape> next;
+        for (size_t i = 0; i + 1 < shapes.size(); i += 2) {
+            next.push_back(fuse(shapes[i], shapes[i + 1], error));
+            if (next.back().isNull()) {
+                return {};
+            }
+        }
+        if (shapes.size() % 2 == 1) {
+            next.push_back(std::move(shapes.back()));
+        }
+        shapes = std::move(next);
+    }
+    return std::move(shapes.front());
+}
+
 NamedShape cut(const NamedShape& body, const NamedShape& tool, std::string* error) {
     BRepAlgoAPI_Cut op;
     if (!runBoolean(op, body.shape, tool.shape, error)) {
