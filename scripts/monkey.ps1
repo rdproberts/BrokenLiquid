@@ -5,7 +5,8 @@
 .DESCRIPTION
     Each run opens copies of the benchmark parts, the bench vice and a drawing, and takes random steps
     (MainWindowMonkey.cpp). A run that crashes, hangs or ends with an error is reported with the last
-    steps of its log, which name what it was doing. The build has to be portable (portable.flag beside
+    steps of its log, which name what it was doing. A run still going after -Timeout seconds has hung:
+    it is stopped and reported. The build has to be portable (portable.flag beside
     the program, as in the developer builds), so your own settings are not touched.
 
         ./scripts/monkey.ps1                 # seeds 1 to 5
@@ -15,7 +16,8 @@
 param(
     [int[]]$Seeds = 1..5,
     [string]$Build = 'build/dev-local',
-    [int]$Steps = 600
+    [int]$Steps = 600,
+    [int]$Timeout = 900 # a 600-step run takes 1-2 min, in the AddressSanitizer build too
 )
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot
@@ -32,18 +34,33 @@ foreach ($seed in $Seeds) {
     $parts = Get-ChildItem "$run/parts" -Filter *.blpart | Get-Random -Count 3 -SetSeed $seed | ForEach-Object { $_.FullName }
     $before = if (Test-Path $log) { @(Get-Content $log).Count } else { 0 }
     $started = Get-Date
-    $p = Start-Process (Join-Path $bin 'BrokenLiquid.exe') -ArgumentList (@('--monkey', "${seed}:$Steps", '--nosplash') + ($parts | ForEach-Object { "`"$_`"" })) -PassThru -Wait -WorkingDirectory $run `
+    $p = Start-Process (Join-Path $bin 'BrokenLiquid.exe') -ArgumentList (@('--monkey', "${seed}:$Steps", '--nosplash') + ($parts | ForEach-Object { "`"$_`"" })) -PassThru -WorkingDirectory $run `
         -RedirectStandardError "$run/stderr.log" -RedirectStandardOutput "$run/stdout.log"
+    $null = $p.Handle # without it the exit code is lost
+    $hung = $false
+    try {
+        if (-not $p.WaitForExit($Timeout * 1000)) {
+            $hung = $true
+            $p.Kill($true)
+            $p.WaitForExit()
+        }
+    } finally {
+        if (-not $p.HasExited) { $p.Kill($true) } # this script was stopped: so is the run
+    }
     $seconds = [int]((Get-Date) - $started).TotalSeconds
     $lines = @(Get-Content $log | Select-Object -Skip $before)
     if (-not $lines) { $lines = @(Get-Content $log) } # the log was started again (it had grown too long)
     $lines | Set-Content "$run/bl.log" -Encoding utf8
     $sanitizer = Select-String -Path "$run/stderr.log" -Pattern 'ERROR: AddressSanitizer' -Quiet
-    if ($p.ExitCode -eq 0 -and -not $sanitizer) {
+    if ($p.ExitCode -eq 0 -and -not $sanitizer -and -not $hung) {
         "seed ${seed}: passed in $seconds s"
     } else {
         $failed++
-        "seed ${seed}: FAILED with exit code $($p.ExitCode) after $seconds s" + $(if ($sanitizer) { ' (AddressSanitizer report in stderr.log)' })
+        if ($hung) {
+            "seed ${seed}: HUNG, stopped after $seconds s"
+        } else {
+            "seed ${seed}: FAILED with exit code $($p.ExitCode) after $seconds s" + $(if ($sanitizer) { ' (AddressSanitizer report in stderr.log)' })
+        }
         $lines | Select-Object -Last 12 | ForEach-Object { "    $_" }
     }
 }
