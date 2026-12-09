@@ -1060,6 +1060,12 @@ double frees that a normal build hides; MSVC's sanitizer has no leak checker. It
 phase end, and after changes to file reading, naming or anything that manages memory by hand. It
 needs the *C++ AddressSanitizer* component of the Visual Studio build tools.
 
+The compiler's **code analysis** (`/analyze`) runs over the app's own sources with
+`scripts/analyze.ps1`, from the compile database of the developer build; it reports null
+dereferences, uninitialised reads, overruns of fixed buffers and misuse of library calls that a
+normal build does not warn about. Its first run (Phase 6) found six warnings, none a bug; the
+script lists them, so a new one stands out. Run it at each phase end.
+
 ### 11.5 Known gaps
 
 Tracked here until closed.
