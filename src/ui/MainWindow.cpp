@@ -18,8 +18,6 @@
 #include "doc/PartFile.h"
 #include "doc/Thumbnail.h"
 #include "doc/Rebuild.h"
-#include "sketch/Dxf.h"
-#include "sketch/Solver.h"
 #include "drawing/DrawingDocument.h"
 #include "drawing/DrawingFile.h"
 #include "kernel/Measure.h"
@@ -139,10 +137,8 @@ bool isAssemblyFile(const QString& path) {
     return QFileInfo(path).suffix().compare(QLatin1String(assembly::kAssemblyExtension), Qt::CaseInsensitive) == 0;
 }
 
-bool isDxfFile(const QString& path) { return QFileInfo(path).suffix().compare(QLatin1String("dxf"), Qt::CaseInsensitive) == 0; }
-
 bool isOpenable(const QString& path) {
-    return doc::isImportFile(path) || isPartFile(path) || isAssemblyFile(path) || drawing::isDrawingFile(path) || isDxfFile(path);
+    return doc::isImportFile(path) || isPartFile(path) || isAssemblyFile(path) || drawing::isDrawingFile(path) || doc::isDxfFile(path);
 }
 
 QString q(const std::string& s) { return QString::fromStdString(s); }
@@ -1505,7 +1501,7 @@ void MainWindow::openFile(const QString& path) {
         openDrawing(path);
         return;
     }
-    if (isDxfFile(path)) {
+    if (doc::isDxfFile(path)) {
         openDxf(path);
         return;
     }
@@ -1521,38 +1517,21 @@ void MainWindow::openFile(const QString& path) {
 }
 
 void MainWindow::openDxf(const QString& path) {
-    QFile file(path);
-    if (!file.open(QIODevice::ReadOnly)) {
-        QMessageBox::warning(this, tr("Open"), tr("%1 cannot be opened: %2").arg(path, file.errorString()));
+    QString error;
+    int curves = 0;
+    std::optional<doc::PartModel> model = doc::partOfDxf(path, defaultUnits(), &error, &curves);
+    if (!model) {
+        QMessageBox::warning(this, tr("Open"), error + QStringLiteral("\n\n") + path);
         return;
     }
-    const QByteArray text = file.readAll();
-    doc::SketchFeature s;
-    const sketch::DxfImport r = sketch::addDxf(s.sketch, std::string_view(text.constData(), static_cast<std::size_t>(text.size())));
-    if (!r.error.empty()) {
-        QMessageBox::warning(this, tr("Open"), QString::fromStdString(r.error) + QStringLiteral("\n\n") + path);
-        return;
-    }
-    s.plane = *doc::resolvePlane(doc::PlaneRef{}, doc::BuildState{}); // the Front plane
-    s.planeName = QStringLiteral("Front Plane");
-    s.name = QStringLiteral("Sketch1");
-    s.status = sketch::solve(s.sketch).status;
-    doc::PartModel model;
-    model.units = defaultUnits();
-    model.sketchCount = 1;
-    doc::Feature entry;
-    entry.id = s.id;
-    entry.type = doc::FeatureType::Sketch;
-    model.features.push_back(entry);
-    model.sketches.push_back(std::move(s));
-    addDocument(std::make_unique<doc::Document>(doc::DocumentType::Part, QFileInfo(path).completeBaseName(), std::move(model)));
+    addDocument(std::make_unique<doc::Document>(doc::DocumentType::Part, QFileInfo(path).completeBaseName(), std::move(*model)));
     if (m_activeView) { // the drawing as it was drawn
         m_activeView->viewer()->setStandardView(render::StandardView::Front);
         m_activeView->viewer()->fitAll();
     }
     addRecentFile(path);
     showStatus(tr("%n line(s) and arc(s) of the DXF file are in Sketch1 on the Front plane: extrude it to make a body.", nullptr,
-                  r.curves()),
+                  curves),
                10000);
 }
 

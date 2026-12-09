@@ -573,7 +573,8 @@ PYBIND11_EMBEDDED_MODULE(brokenliquid, m) {
             }
             return wrap(d);
         },
-        py::arg("path"), "Opens a .blpart, .blasm, .bldraw, STEP, IGES, BREP, STL, OBJ or 3MF file.");
+        py::arg("path"), "Opens a .blpart, .blasm, .bldraw, STEP, IGES, BREP, STL, OBJ or 3MF file; a DXF file as a part with "
+        "the drawing in Sketch1 on the Front plane.");
     m.def("active", [] { return wrap(host().active()); }, "The document in front; None if there is none.");
     m.def(
         "documents",

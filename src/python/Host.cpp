@@ -90,8 +90,9 @@ std::unique_ptr<doc::DocumentBase> loadDocument(const QString& path, const Units
         }
         return std::make_unique<drawing::DrawingDocument>(title, std::move(loaded.model), cache, path);
     }
-    if (extension == QLatin1String("step") || extension == QLatin1String("stp")) {
-        std::optional<doc::PartModel> model = partFromFile(path, stepUnits, error);
+    if (doc::isImportFile(path) || doc::isDxfFile(path)) { // STEP, IGES, BREP, meshes; a DXF file as a sketch
+        std::optional<doc::PartModel> model =
+            doc::isDxfFile(path) ? doc::partOfDxf(path, stepUnits, error) : partFromFile(path, stepUnits, error);
         if (!model) {
             return nullptr;
         }

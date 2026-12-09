@@ -111,6 +111,31 @@ part.export(FOLDER + "plate.stl", quality="coarse")
     }
 }
 
+// Meshes come back as bodies; a DXF file is a part with the drawing in Sketch1, ready to extrude.
+TEST_F(Python, OpensMeshesAndDxfFiles) {
+    write(QStringLiteral("plate.dxf"), "0\nSECTION\n2\nENTITIES\n0\nLWPOLYLINE\n90\n4\n70\n1\n10\n0\n20\n0\n10\n40\n20\n0\n"
+                                       "10\n40\n20\n20\n10\n0\n20\n20\n0\nENDSEC\n0\nEOF\n");
+    const QString out = run(QStringLiteral(R"(
+p = bl.new_part()
+sk = p.sketch()
+sk.rectangle_center((0, 0), 40, 20)
+p.extrude(sk, 10)
+for name in ("block.3mf", "block.stl", "block.obj"):
+    p.export(FOLDER + name)
+    m = bl.open(FOLDER + name)
+    print(name, len(m.bodies), round(m.bodies[0].volume))
+d = bl.open(FOLDER + "plate.dxf")
+d.extrude(d.sketches[0], 5)
+print([f.name for f in d.features], round(d.volume))
+try:
+    d.save()
+except bl.Error as e:
+    print("not over the DXF file")
+)"));
+    EXPECT_EQ(out, QStringLiteral("block.3mf 1 8000\nblock.stl 1 8000\nblock.obj 1 8000\n['Sketch1', 'Extrude1'] 4000\n"
+                                  "not over the DXF file\n"));
+}
+
 TEST_F(Python, AFeatureThatFailsChangesNothing) {
     const QString out = run(QString::fromLatin1(kPlate) + QStringLiteral(R"(
 before = part.volume, len(part.features), len(part.sketches)

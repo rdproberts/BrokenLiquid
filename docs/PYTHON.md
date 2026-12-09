@@ -193,7 +193,7 @@ with any Python: `pip install --target "%APPDATA%\BrokenLiquid\python" <package>
 - `new_assembly(units=None)`: A new assembly.
 - `new_drawing(standard='ISO', sheet=None) -> Drawing`: A new drawing with an empty sheet. `standard`: "ISO" or "ANSI"; `sheet`: "A3", "ANSI B" ...
 - `new_part(units=None)`: A new part. `units`: "mm", "cm", "m" or "in" (what it shows; scripts always use mm).
-- `open(path)`: Opens a .blpart, .blasm, .bldraw, STEP, IGES, BREP, STL, OBJ or 3MF file.
+- `open(path)`: Opens a .blpart, .blasm, .bldraw, STEP, IGES, BREP, STL, OBJ or 3MF file; a DXF file as a part with the drawing in Sketch1 on the Front plane.
 - `run_command(id)`: Runs a command of the window, such as "view.fit"; commands() lists them.
 - `selection() -> list`: The faces and edges picked in the active document.
 - `status(text)`: Shows a text in the status bar.

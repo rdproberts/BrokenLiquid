@@ -1,5 +1,11 @@
 #include "doc/PartExchange.h"
 
+#include "doc/Rebuild.h"
+#include "sketch/Dxf.h"
+#include "sketch/Solver.h"
+
+#include <QCoreApplication>
+#include <QFile>
 #include <QFileInfo>
 
 #include <algorithm>
@@ -13,6 +19,39 @@ namespace bl::doc {
 QString importPatterns() { return QStringLiteral("*.step *.stp *.iges *.igs *.brep *.brp *.stl *.obj *.3mf"); }
 
 bool isImportFile(const QString& path) { return kernel::importFormatFor(path.toStdWString()).has_value(); }
+
+bool isDxfFile(const QString& path) { return QFileInfo(path).suffix().compare(QLatin1String("dxf"), Qt::CaseInsensitive) == 0; }
+
+std::optional<PartModel> partOfDxf(const QString& path, const Units& units, QString* error, int* curves) {
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly)) {
+        *error = QCoreApplication::translate("bl::doc", "%1 cannot be opened: %2").arg(path, file.errorString());
+        return std::nullopt;
+    }
+    const QByteArray text = file.readAll();
+    SketchFeature s;
+    const sketch::DxfImport r = sketch::addDxf(s.sketch, std::string_view(text.constData(), static_cast<std::size_t>(text.size())));
+    if (!r.error.empty()) {
+        *error = QString::fromStdString(r.error);
+        return std::nullopt;
+    }
+    s.plane = *resolvePlane(PlaneRef{}, BuildState{}); // the Front plane
+    s.planeName = QStringLiteral("Front Plane");
+    s.name = QStringLiteral("Sketch1");
+    s.status = sketch::solve(s.sketch).status;
+    PartModel model;
+    model.units = units;
+    model.sketchCount = 1;
+    Feature entry;
+    entry.id = s.id;
+    entry.type = FeatureType::Sketch;
+    model.features.push_back(entry);
+    model.sketches.push_back(std::move(s));
+    if (curves) {
+        *curves = r.curves();
+    }
+    return model;
+}
 
 int addImported(PartModel& model, const kernel::ImportResult& result, const QString& path) {
     const QString stem = QFileInfo(path).completeBaseName();
