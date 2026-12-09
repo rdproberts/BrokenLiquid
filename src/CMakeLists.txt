@@ -27,6 +27,7 @@ add_library(bl_sketch STATIC
     sketch/SketchJson.cpp
     sketch/Solver.cpp        sketch/Solver.h
     sketch/Operations.cpp sketch/Operations.h
+    sketch/Dxf.cpp           sketch/Dxf.h
     sketch/Geometry.cpp      sketch/Geometry.h)
 add_library(bl::sketch ALIAS bl_sketch)
 target_link_libraries(bl_sketch PUBLIC bl::core Eigen3::Eigen)
@@ -35,6 +36,7 @@ set_target_properties(bl_sketch PROPERTIES AUTOMOC OFF)
 # --- kernel: OCCT services (import/export, later naming + shape cache) ----------------------------
 add_library(bl_kernel STATIC
     kernel/Import.cpp        kernel/Import.h
+    kernel/MeshImport.cpp    kernel/MeshImport.h
     kernel/Export.cpp        kernel/Export.h
     kernel/Thumbnail.cpp     kernel/Thumbnail.h
     kernel/StepAssembly.cpp  kernel/StepAssembly.h
@@ -48,7 +50,7 @@ if(MSVC)
     # exception handling in that file.
     set_source_files_properties(kernel/Import.cpp PROPERTIES COMPILE_OPTIONS /EHa)
 endif()
-target_link_libraries(bl_kernel PUBLIC bl::core bl::occt bl::sketch)
+target_link_libraries(bl_kernel PUBLIC bl::core bl::occt bl::sketch PRIVATE Qt6::CorePrivate) # zip for 3MF
 set_target_properties(bl_kernel PROPERTIES AUTOMOC OFF)
 
 # --- doc: documents, their models and undo history ---------------------------------------------------
@@ -122,6 +124,16 @@ set_target_properties(bl_python PROPERTIES AUTOMOC OFF)
 if(MSVC)
     target_compile_options(bl_python PRIVATE /bigobj)
 endif()
+# --- mcp: the server assistants model through (PLAN.md 6.13) -----------------------------------------------
+add_library(bl_mcp STATIC
+    mcp/Headless.cpp         mcp/Headless.h
+    mcp/Picture.cpp          mcp/Picture.h
+    mcp/Server.cpp           mcp/Server.h
+    mcp/Window.cpp           mcp/Window.h)
+add_library(bl::mcp ALIAS bl_mcp)
+target_link_libraries(bl_mcp PUBLIC bl::python Qt6::Network)
+set_target_properties(bl_mcp PROPERTIES AUTOMOC OFF)
+
 # The Python library next to the programs.
 get_filename_component(_bl_python_home "${Python_EXECUTABLE}" DIRECTORY)
 set(BL_PYTHON_LIBRARY "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/python/python${Python_VERSION_MAJOR}${Python_VERSION_MINOR}.zip")
@@ -204,9 +216,10 @@ add_library(bl_ui STATIC
     ui/MainWindowLearn.cpp
     ui/TutorialPanel.cpp     ui/TutorialPanel.h
     ui/MainWindowScripts.cpp
+    ui/AssistantLink.cpp     ui/AssistantLink.h
     ui/PythonConsole.cpp     ui/PythonConsole.h)
 add_library(bl::ui ALIAS bl_ui)
-target_link_libraries(bl_ui PUBLIC bl::render bl::drawing bl::python Qt6::Widgets Qt6::Svg Qt6::Concurrent
+target_link_libraries(bl_ui PUBLIC bl::render bl::drawing bl::python bl::mcp Qt6::Widgets Qt6::Svg Qt6::Concurrent
     PRIVATE Qt6::PrintSupport Qt6::Network bl::bench_models)
 
 # --- app: executable --------------------------------------------------------------------------------
@@ -263,8 +276,13 @@ endif()
 
 # --- blcli: the command line program -------------------------------------------------------------------
 add_executable(blcli cli/main.cpp app/BrokenLiquid.manifest ${CMAKE_CURRENT_BINARY_DIR}/generated/blcli.rc)
-target_link_libraries(blcli PRIVATE bl::python)
+target_link_libraries(blcli PRIVATE bl::python bl::mcp)
 set_target_properties(blcli PROPERTIES AUTOMOC OFF)
+# The Python reference, which the MCP server gives out.
+qt_add_resources(blcli "bl_cli_guides"
+    PREFIX "/help"
+    BASE ${CMAKE_SOURCE_DIR}/docs
+    FILES ${CMAKE_SOURCE_DIR}/docs/PYTHON.md)
 
 # Deploy Qt runtime (DLLs + platform/style/imageformat plugins) next to the exe after each build.
 # vcpkg's app-local step already copies OCCT and other non-Qt DLLs.

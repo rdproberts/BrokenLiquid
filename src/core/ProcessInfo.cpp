@@ -79,15 +79,29 @@ bool escapeHeld() {
 #endif
 }
 
+#ifdef _WIN32
+namespace {
+HANDLE g_running = nullptr; // Windows lets go of it when the process ends, however it ends
+}
+#endif
+
 bool markRunning() {
 #ifdef _WIN32
-    static HANDLE mutex = nullptr; // Windows lets go of it when the process ends, however it ends
-    if (!mutex) {
-        mutex = CreateMutexW(nullptr, FALSE, L"BrokenLiquid.Running"); // AppMutex in installer/BrokenLiquid.iss
-        return mutex && GetLastError() != ERROR_ALREADY_EXISTS;
+    if (!g_running) {
+        g_running = CreateMutexW(nullptr, FALSE, L"BrokenLiquid.Running"); // AppMutex in installer/BrokenLiquid.iss
+        return g_running && GetLastError() != ERROR_ALREADY_EXISTS;
     }
 #endif
     return true;
+}
+
+void unmarkRunning() {
+#ifdef _WIN32
+    if (g_running) {
+        CloseHandle(g_running);
+        g_running = nullptr;
+    }
+#endif
 }
 
 } // namespace bl::process

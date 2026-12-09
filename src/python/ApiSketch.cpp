@@ -1,11 +1,15 @@
 #include "python/Api.h"
 
 #include "doc/Equations.h"
+#include "sketch/Dxf.h"
 #include "sketch/Geometry.h"
 #include "sketch/Operations.h"
 #include "sketch/Solver.h"
 
 #include <cmath>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <numbers>
 
 namespace bl::python {
@@ -487,6 +491,32 @@ void defineSketch(py::module_& m) {
                 }).front();
             },
             py::arg("center"), py::arg("radius") = py::none(), py::arg("diameter") = py::none(), py::arg("construction") = false)
+        .def(
+            "import_dxf",
+            [](const PySketch& s, const py::object& path) {
+                std::ifstream in(std::filesystem::path(pathOf(path).toStdU16String()), std::ios::binary);
+                if (!in) {
+                    throw Error("The DXF file cannot be opened.");
+                }
+                const std::string text{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+                return draw(s, "Import DXF", false, [&](Sketch& k) {
+                    const Id before = k.curves().empty() ? 0 : k.curves().back().id;
+                    const ::bl::sketch::DxfImport r = ::bl::sketch::addDxf(k, text);
+                    if (!r.error.empty()) {
+                        throw Error(r.error);
+                    }
+                    std::vector<Id> ids;
+                    for (const auto& c : k.curves()) {
+                        if (c.id > before) {
+                            ids.push_back(c.id);
+                        }
+                    }
+                    return ids;
+                });
+            },
+            py::arg("path"),
+            "Adds the lines, arcs and circles of a DXF file, in millimetres, at the sketch's origin; ellipses and splines "
+            "as short lines. Ends that meet are joined. Returns the new entities.")
         .def(
             "arc",
             [](const PySketch& s, const py::object& center, const py::object& from, const py::object& to, bool construction) {

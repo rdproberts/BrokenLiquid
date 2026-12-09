@@ -13,6 +13,8 @@
 #include "kernel/Export.h"
 #include "kernel/ShapeInfo.h"
 #include "kernel/StepAssembly.h"
+#include "mcp/Headless.h"
+#include "mcp/Window.h"
 #include "python/Headless.h"
 #include "python/Host.h"
 
@@ -30,8 +32,9 @@ using bl::python::print;
 
 const char* const kHelp = R"(BrokenLiquid from the command line
 
-  blcli convert <in> <out>      Parts, assemblies, STEP, IGES and BREP files to .step, .iges, .brep,
-                                .stl, .obj, .glb or .blpart; drawings to .pdf, .dxf, .svg or .png
+  blcli convert <in> <out>      Parts, assemblies, STEP, IGES, BREP, STL, OBJ and 3MF files to
+                                .step, .iges, .brep, .stl, .obj, .glb, .3mf or .blpart; drawings
+                                to .pdf, .dxf, .svg or .png
       --quality <q>             of meshes: coarse, normal (default), fine
   blcli drawing <model> <out>   Makes a drawing of a part or assembly: .pdf, .dxf, .svg, .png or .bldraw
       --standard <s>            ISO (default) or ANSI
@@ -40,6 +43,8 @@ const char* const kHelp = R"(BrokenLiquid from the command line
       --material <name>         for a part that has none
   blcli info <file>             What is in a file, and whether everything in it builds
   blcli run <script.py> [...]   Runs a Python script; the rest of the line is its arguments
+  blcli mcp                     An MCP server on standard input and output, for AI assistants:
+                                they model, measure and look at parts through it
 
   blcli --version
 )";
@@ -327,6 +332,16 @@ int main(int argc, char* argv[]) {
         }
         const QString script = arguments.takeFirst();
         return bl::python::runHeadless(script, arguments);
+    }
+    if (verb == QLatin1String("mcp")) {
+        if (!arguments.isEmpty()) {
+            return wrongUse(QStringLiteral("mcp takes nothing more."));
+        }
+        bl::mcp::AutoBackend backend; // the window when BrokenLiquid is open
+        bl::mcp::Server server(backend, bl::mcp::pythonReference());
+        const int code = bl::mcp::serveStdio(server);
+        backend.end();
+        return code;
     }
 
     QCommandLineParser cli;

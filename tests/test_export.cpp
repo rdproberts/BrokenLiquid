@@ -18,11 +18,17 @@
 #include <gp.hxx>
 #include <gp_Ax2.hxx>
 
+#include <QXmlStreamReader>
+#include <QtCore/private/qzipreader_p.h>
+#include <QtCore/private/qzipwriter_p.h>
+
 #include <nlohmann/json.hpp>
 
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <array>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
@@ -30,7 +36,9 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <map>
 #include <numbers>
+#include <random>
 #include <string>
 #include <vector>
 
@@ -81,12 +89,18 @@ TEST(Export, FormatFromExtension) {
     EXPECT_EQ(importFormatFor("part.iges"), ImportFormat::Iges);
     EXPECT_EQ(importFormatFor("part.BRP"), ImportFormat::Brep);
     EXPECT_EQ(importFormatFor("part.stp"), ImportFormat::Step);
-    EXPECT_FALSE(importFormatFor("part.stl").has_value());
+    EXPECT_EQ(importFormatFor("part.stl"), ImportFormat::Stl);
+    EXPECT_EQ(importFormatFor("part.OBJ"), ImportFormat::Obj);
+    EXPECT_EQ(importFormatFor("part.3mf"), ImportFormat::ThreeMf);
+    EXPECT_FALSE(importFormatFor("part.glb").has_value());
     EXPECT_FALSE(isMeshFormat(ExportFormat::Iges));
     EXPECT_FALSE(isMeshFormat(ExportFormat::Brep));
     EXPECT_FALSE(exportFormatFor("part.gltf").has_value());
     EXPECT_FALSE(exportFormatFor("part").has_value());
     EXPECT_STREQ(exportExtension(ExportFormat::Glb), "glb");
+    EXPECT_EQ(exportFormatFor("part.3MF"), ExportFormat::ThreeMf);
+    EXPECT_STREQ(exportExtension(ExportFormat::ThreeMf), "3mf");
+    EXPECT_TRUE(isMeshFormat(ExportFormat::ThreeMf));
     EXPECT_FALSE(isMeshFormat(ExportFormat::Step));
     EXPECT_TRUE(isMeshFormat(ExportFormat::Stl));
 }
@@ -300,6 +314,148 @@ TEST(Export, ObjWritesMaterials) {
     EXPECT_TRUE(fs::exists(testDir() / "bodies.mtl"));
 }
 
+// A 3MF file is a zip of a model in XML; each body is one closed mesh that a slicer takes as it is:
+// every edge is shared by exactly two triangles, which run round it in opposite directions, and the
+// triangles face outwards (the volume enclosed is positive).
+TEST(Export, ThreeMfHasClosedMeshes) {
+    const fs::path file = testDir() / "bodies.3mf";
+    const ExportResult r = exportBodies(sampleBodies(true), file, ExportFormat::ThreeMf);
+    ASSERT_TRUE(r.ok) << r.error;
+
+    QZipReader zip(QString::fromStdU16String(file.u16string()));
+    ASSERT_TRUE(zip.isReadable());
+    EXPECT_FALSE(zip.fileData(QStringLiteral("[Content_Types].xml")).isEmpty());
+    EXPECT_TRUE(zip.fileData(QStringLiteral("_rels/.rels")).contains("/3D/3dmodel.model"));
+    const QByteArray model = zip.fileData(QStringLiteral("3D/3dmodel.model"));
+    ASSERT_FALSE(model.isEmpty());
+
+    struct Object {
+        std::string name;
+        int pindex = -1;
+        std::vector<std::array<double, 3>> vertices;
+        std::vector<std::array<int, 3>> triangles;
+    };
+    std::vector<Object> objects;
+    std::vector<std::string> colours;
+    QXmlStreamReader xml(model);
+    std::string unit;
+    while (!xml.atEnd()) {
+        if (xml.readNext() != QXmlStreamReader::StartElement) {
+            continue;
+        }
+        const auto a = xml.attributes();
+        const auto name = xml.name();
+        if (name == QLatin1String("model")) {
+            unit = a.value("unit").toString().toStdString();
+        } else if (name == QLatin1String("base")) {
+            colours.push_back(a.value("displaycolor").toString().toStdString());
+        } else if (name == QLatin1String("object")) {
+            objects.push_back({a.value("name").toString().toStdString(), a.value("pindex").toInt(), {}, {}});
+        } else if (name == QLatin1String("vertex")) {
+            objects.back().vertices.push_back({a.value("x").toDouble(), a.value("y").toDouble(), a.value("z").toDouble()});
+        } else if (name == QLatin1String("triangle")) {
+            objects.back().triangles.push_back({a.value("v1").toInt(), a.value("v2").toInt(), a.value("v3").toInt()});
+        }
+    }
+    ASSERT_FALSE(xml.hasError()) << xml.errorString().toStdString();
+    EXPECT_EQ(unit, "millimeter");
+    ASSERT_EQ(objects.size(), 2u);
+    EXPECT_EQ(objects[0].name, "Block");
+    EXPECT_EQ(objects[1].name, "Pin");
+    ASSERT_EQ(colours.size(), 2u);
+    EXPECT_EQ(colours[objects[0].pindex], "#CC1A1A");
+
+    const double expected[] = {40.0 * 20.0 * 10.0, std::numbers::pi * 9.0 * 12.0};
+    for (std::size_t o = 0; o < objects.size(); ++o) {
+        const Object& object = objects[o];
+        std::map<std::pair<int, int>, int> directed;
+        double volume = 0.0;
+        for (const auto& t : object.triangles) {
+            for (int i = 0; i < 3; ++i) {
+                ++directed[{t[i], t[(i + 1) % 3]}];
+            }
+            const auto& p = object.vertices[t[0]];
+            const auto& q = object.vertices[t[1]];
+            const auto& s = object.vertices[t[2]];
+            volume += (p[0] * (q[1] * s[2] - q[2] * s[1]) - p[1] * (q[0] * s[2] - q[2] * s[0]) + p[2] * (q[0] * s[1] - q[1] * s[0])) / 6.0;
+        }
+        int open = 0;
+        for (const auto& [edge, count] : directed) {
+            const auto back = directed.find({edge.second, edge.first});
+            if (count != 1 || back == directed.end() || back->second != 1) {
+                ++open;
+            }
+        }
+        EXPECT_EQ(open, 0) << object.name;
+        EXPECT_NEAR(volume, expected[o], expected[o] * 0.02) << object.name;
+    }
+}
+
+// Meshes come back as solids: the block's triangles in one plane make one face again, so the block has
+// six; the pin is round, its many faces enclose about the same volume.
+TEST(Export, MeshesComeBackAsSolids) {
+    for (const ExportFormat format : {ExportFormat::Stl, ExportFormat::Obj, ExportFormat::ThreeMf}) {
+        SCOPED_TRACE(exportExtension(format));
+        const fs::path file = testDir() / (std::string("round-trip.") + exportExtension(format));
+        ASSERT_TRUE(exportBodies(sampleBodies(true), file, format).ok);
+        const ImportResult in = importFile(file);
+        ASSERT_TRUE(in.ok) << in.error;
+        std::vector<TopoDS_Shape> solids;
+        for (const ImportedRoot& root : in.roots) {
+            for (TopExp_Explorer ex(root.shape, TopAbs_SOLID); ex.More(); ex.Next()) {
+                solids.push_back(ex.Current());
+            }
+        }
+        // STL has the two bodies in one mesh, which falls apart into its two solids.
+        ASSERT_EQ(solids.size(), 2u);
+        std::sort(solids.begin(), solids.end(), [](const TopoDS_Shape& a, const TopoDS_Shape& b) {
+            return massProperties(a, 0).volume > massProperties(b, 0).volume;
+        });
+        EXPECT_NEAR(massProperties(solids[0], 0).volume, 8000.0, 1.0);
+        int faces = 0;
+        for (TopExp_Explorer ex(solids[0], TopAbs_FACE); ex.More(); ex.Next()) {
+            ++faces;
+        }
+        EXPECT_EQ(faces, 6);
+        EXPECT_NEAR(massProperties(solids[1], 0).volume, std::numbers::pi * 9.0 * 12.0, 339.3 * 0.02);
+        if (format != ExportFormat::Stl) {
+            EXPECT_EQ(in.roots.front().name, "Block");
+        }
+        if (format == ExportFormat::ThreeMf) {
+            ASSERT_TRUE(in.roots.front().colors.all.has_value());
+            EXPECT_NEAR((*in.roots.front().colors.all)[0], 0.8, 0.01);
+        }
+    }
+}
+
+// A mesh that is not closed is still a body: a shell, not a solid.
+TEST(Export, AnOpenMeshIsAShell) {
+    const fs::path file = testDir() / "open.obj";
+    std::ofstream(file) << "o Sheet\nv 0 0 0\nv 10 0 0\nv 10 10 0\nv 0 10 0\nf 1 2 3 4\n";
+    const ImportResult in = importFile(file);
+    ASSERT_TRUE(in.ok) << in.error;
+    ASSERT_EQ(in.roots.size(), 1u);
+    EXPECT_EQ(TopExp_Explorer(in.roots[0].shape, TopAbs_SOLID).More(), false);
+    int faces = 0;
+    for (TopExp_Explorer ex(in.roots[0].shape, TopAbs_FACE); ex.More(); ex.Next()) {
+        ++faces;
+    }
+    EXPECT_EQ(faces, 1); // the two triangles of the square, as one face
+}
+
+TEST(Export, ADamagedMeshFailsWithAMessage) {
+    const fs::path obj = testDir() / "damaged.obj";
+    std::ofstream(obj) << "v 0 0 0\nv 1 0 0\nf 1 2 7\n";
+    const ImportResult a = importFile(obj);
+    EXPECT_FALSE(a.ok);
+    EXPECT_NE(a.error.find("not a vertex"), std::string::npos) << a.error;
+    const fs::path threeMf = testDir() / "damaged.3mf";
+    std::ofstream(threeMf, std::ios::binary) << "PK this is not a zip";
+    const ImportResult b = importFile(threeMf);
+    EXPECT_FALSE(b.ok);
+    EXPECT_FALSE(b.error.empty());
+}
+
 TEST(Export, GlbIsValidGltf) {
     const fs::path file = testDir() / "bodies.glb";
     const ExportResult r = exportBodies(sampleBodies(true), file, ExportFormat::Glb);
@@ -349,4 +505,123 @@ TEST(Export, GlbIsValidGltf) {
         }
     }
     EXPECT_EQ(triangles, r.triangles);
+}
+
+namespace {
+
+// A 3MF file of `model` (the XML), with the parts a 3MF file has besides.
+void writeThreeMf(const fs::path& file, const QByteArray& model) {
+    QZipWriter zip(QString::fromStdU16String(file.u16string()));
+    zip.addFile(QStringLiteral("[Content_Types].xml"),
+                "<?xml version=\"1.0\"?><Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\">"
+                "<Default Extension=\"model\" ContentType=\"application/vnd.ms-package.3dmanufacturing-3dmodel+xml\"/></Types>");
+    zip.addFile(QStringLiteral("3D/3dmodel.model"), model);
+    zip.close();
+}
+
+QByteArray unzippedModel(const fs::path& file) {
+    QZipReader zip(QString::fromStdU16String(file.u16string()));
+    return zip.fileData(QStringLiteral("3D/3dmodel.model"));
+}
+
+} // namespace
+
+// Objects made of copies of objects made of copies: the triangles they come to are counted, and
+// too many fail at once.
+TEST(Export, ThreeMfCopiesOfCopiesAreCounted) {
+    QByteArray model = "<?xml version=\"1.0\"?><model unit=\"millimeter\" "
+                       "xmlns=\"http://schemas.microsoft.com/3dmanufacturing/core/2015/02\"><resources>"
+                       "<object id=\"1\" type=\"model\"><mesh><vertices><vertex x=\"0\" y=\"0\" z=\"0\"/>"
+                       "<vertex x=\"1\" y=\"0\" z=\"0\"/><vertex x=\"0\" y=\"1\" z=\"0\"/></vertices><triangles>"
+                       "<triangle v1=\"0\" v2=\"1\" v3=\"2\"/></triangles></mesh></object>";
+    for (int level = 2; level <= 9; ++level) { // 10 copies of the one before, eight times over
+        model += "<object id=\"" + QByteArray::number(level) + "\" type=\"model\"><components>";
+        for (int i = 0; i < 10; ++i) {
+            model += "<component objectid=\"" + QByteArray::number(level - 1) + "\" transform=\"1 0 0 0 1 0 0 0 1 " +
+                     QByteArray::number(i * 2) + " 0 0\"/>";
+        }
+        model += "</components></object>";
+    }
+    model += "</resources><build><item objectid=\"9\"/></build></model>";
+    const fs::path file = testDir() / "copies.3mf";
+    writeThreeMf(file, model);
+    const auto start = std::chrono::steady_clock::now();
+    const ImportResult in = importFile(file);
+    EXPECT_FALSE(in.ok);
+    EXPECT_NE(in.error.find("triangles"), std::string::npos) << in.error;
+    EXPECT_LT(std::chrono::steady_clock::now() - start, std::chrono::seconds(5));
+}
+
+// Meshes damaged in many seeded ways: each is read, or refused with a message.
+TEST(Export, DamagedMeshesFailCleanly) {
+    std::vector<ExportBody> block = sampleBodies(true);
+    block.resize(1); // a few triangles: each copy is quick to read
+    const char* const values[] = {"nan", "inf", "-inf", "1e308", "-1e308", "1e13", "-1", "0", "",
+                                  "x",   "7",   "-7",   "99999", "2147483648", "1e-300"};
+    std::mt19937 rng(20261209u);
+    const auto pick = [&rng](std::size_t n) { return std::uniform_int_distribution<std::size_t>(0, n - 1)(rng); };
+    const auto start = std::chrono::steady_clock::now();
+    int read = 0, refused = 0;
+    for (const ExportFormat format : {ExportFormat::Obj, ExportFormat::Stl, ExportFormat::ThreeMf}) {
+        SCOPED_TRACE(exportExtension(format));
+        const fs::path original = testDir() / (std::string("whole.") + exportExtension(format));
+        ASSERT_TRUE(exportBodies(block, original, format).ok);
+        const std::vector<char> bytes = readAll(original);
+        const QByteArray model = format == ExportFormat::ThreeMf ? unzippedModel(original) : QByteArray();
+        for (int round = 0; round < 25; ++round) {
+            SCOPED_TRACE(round);
+            const fs::path file = testDir() / (std::string("damaged.") + exportExtension(format));
+            if (format == ExportFormat::Stl) { // binary: bytes changed, or cut off
+                std::vector<char> damaged = bytes;
+                if (round % 5 == 0) {
+                    damaged.resize(pick(damaged.size()));
+                }
+                for (std::size_t c = 1 + pick(8); c > 0 && !damaged.empty(); --c) {
+                    damaged[pick(damaged.size())] = static_cast<char>(pick(256));
+                }
+                std::ofstream(file, std::ios::binary).write(damaged.data(), static_cast<std::streamsize>(damaged.size()));
+            } else {
+                // Text: a number or a word swapped for another, or a line dropped or doubled.
+                std::string text = format == ExportFormat::Obj ? std::string(bytes.begin(), bytes.end()) : model.toStdString();
+                for (std::size_t c = 1 + pick(3); c > 0; --c) {
+                    std::vector<std::size_t> starts; // of numbers
+                    for (std::size_t i = 0; i < text.size(); ++i) {
+                        const bool digit = (text[i] >= '0' && text[i] <= '9') || text[i] == '-';
+                        if (digit && (i == 0 || text[i - 1] == ' ' || text[i - 1] == '"' || text[i - 1] == '\n')) {
+                            starts.push_back(i);
+                        }
+                    }
+                    if (starts.empty()) {
+                        break;
+                    }
+                    const std::size_t at = starts[pick(starts.size())];
+                    const std::size_t end = text.find_first_of(" \"\n/", at);
+                    if (pick(4) == 0) { // a whole line
+                        const std::size_t from = text.rfind('\n', at) + 1;
+                        const std::size_t to = text.find('\n', at);
+                        const std::string line = text.substr(from, to == std::string::npos ? std::string::npos : to - from + 1);
+                        text.replace(from, line.size(), pick(2) ? line + line : std::string());
+                    } else {
+                        text.replace(at, (end == std::string::npos ? text.size() : end) - at, values[pick(std::size(values))]);
+                    }
+                }
+                if (format == ExportFormat::Obj) {
+                    std::ofstream(file, std::ios::binary) << text;
+                } else {
+                    writeThreeMf(file, QByteArray::fromStdString(text));
+                }
+            }
+            const ImportResult in = importFile(file);
+            if (in.ok) {
+                ++read;
+                EXPECT_FALSE(in.roots.empty());
+            } else {
+                ++refused;
+                EXPECT_FALSE(in.error.empty());
+            }
+        }
+    }
+    EXPECT_GT(read, 5);
+    EXPECT_GT(refused, 5);
+    EXPECT_LT(std::chrono::steady_clock::now() - start, std::chrono::seconds(60));
 }

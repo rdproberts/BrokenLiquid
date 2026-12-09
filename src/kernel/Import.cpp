@@ -1,5 +1,7 @@
 #include "kernel/Import.h"
 
+#include "kernel/MeshImport.h"
+
 #include <BRepBndLib.hxx>
 #include <BRepBuilderAPI_MakeSolid.hxx>
 #include <BRepBuilderAPI_Sewing.hxx>
@@ -570,6 +572,15 @@ std::optional<ImportFormat> importFormatFor(const std::filesystem::path& file) {
     if (ext == u8".brep" || ext == u8".brp") {
         return ImportFormat::Brep;
     }
+    if (ext == u8".stl") {
+        return ImportFormat::Stl;
+    }
+    if (ext == u8".obj") {
+        return ImportFormat::Obj;
+    }
+    if (ext == u8".3mf") {
+        return ImportFormat::ThreeMf;
+    }
     return std::nullopt;
 }
 
@@ -577,9 +588,44 @@ ImportResult importFile(const std::filesystem::path& file) {
     switch (importFormatFor(file).value_or(ImportFormat::Step)) {
     case ImportFormat::Iges: return importIges(file);
     case ImportFormat::Brep: return importBrep(file);
+    case ImportFormat::Stl:
+    case ImportFormat::Obj:
+    case ImportFormat::ThreeMf: return importMesh(file, *importFormatFor(file));
     case ImportFormat::Step: break;
     }
     return importStep(file);
+}
+
+ImportResult importMesh(const std::filesystem::path& file, ImportFormat format) {
+    const char* name = format == ImportFormat::Stl ? "STL" : format == ImportFormat::Obj ? "OBJ" : "3MF";
+    return guarded(file, name, [&](const std::string&, ImportResult& result) {
+        const std::vector<MeshBody> meshes = readMeshes(file, format, result.error);
+        if (!result.error.empty()) {
+            return;
+        }
+        Handle(XCAFDoc_ShapeTool) shapes = XCAFDoc_DocumentTool::ShapeTool(result.doc->Main());
+        Handle(XCAFDoc_ColorTool) colors = XCAFDoc_DocumentTool::ColorTool(result.doc->Main());
+        for (const MeshBody& mesh : meshes) {
+            const TopoDS_Shape shape = shapeOfMesh(mesh);
+            if (shape.IsNull()) {
+                continue;
+            }
+            const std::vector<TopoDS_Shape> bodies = solidsOf(shape);
+            for (std::size_t i = 0; i < bodies.size(); ++i) {
+                const TDF_Label label = shapes->AddShape(bodies[i], false);
+                std::string bodyName = mesh.name;
+                if (bodies.size() > 1 && !bodyName.empty()) {
+                    bodyName += " " + std::to_string(i + 1);
+                }
+                if (!bodyName.empty()) {
+                    TDataStd_Name::Set(label, TCollection_ExtendedString(bodyName.c_str(), true));
+                }
+                if (mesh.color) {
+                    colors->SetColor(label, toOcct(*mesh.color), XCAFDoc_ColorSurf);
+                }
+            }
+        }
+    });
 }
 
 ImportResult importStep(const std::filesystem::path& file) {

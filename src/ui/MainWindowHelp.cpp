@@ -5,6 +5,7 @@
 #include "bl/Version.h"
 #include "core/CrashHandler.h"
 #include "core/Paths.h"
+#include "core/ProcessInfo.h"
 #include "core/Release.h"
 #include "core/Settings.h"
 #include "ui/CommandRegistry.h"
@@ -12,7 +13,17 @@
 
 #include <spdlog/spdlog.h>
 
+#include <QApplication>
+#include <QClipboard>
+#include <QCryptographicHash>
 #include <QDate>
+#include <QDir>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QPlainTextEdit>
+#include <QProcess>
+#include <QProgressDialog>
 #include <QDesktopServices>
 #include <QDialog>
 #include <QDialogButtonBox>
@@ -28,7 +39,11 @@
 #include <QUrl>
 #include <QVBoxLayout>
 
+#include <algorithm>
+#include <climits>
+#include <memory>
 #include <stdexcept>
+#include <utility>
 
 namespace bl::ui {
 namespace {
@@ -105,6 +120,8 @@ void MainWindow::registerHelpCommands() {
             [this] { showHelp(QStringLiteral("keys")); });
     command("help.python", tr("Python Guide"), "console", QKeySequence(), tr("Scripts, plugins and everything the brokenliquid module has"),
             [this] { showHelp(QStringLiteral("python")); });
+    command("help.assistant", tr("Connect an AI Assistant…"), "console", QKeySequence(),
+            tr("Let an assistant that speaks MCP model, measure and look at parts here"), [this] { showAssistantSetup(); });
     command("help.updates", tr("Check for Updates…"), "open", QKeySequence(), tr("Ask GitHub for the number of the latest version"),
             [this] { checkForUpdates(true); });
     command("help.about", tr("About BrokenLiquid"), "about", QKeySequence(), tr("Version and licences"), [this] { showAbout(); });
@@ -173,8 +190,12 @@ void MainWindow::checkForUpdates(bool asked) {
         reply->deleteLater();
         const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
         const QByteArray data = reply->readAll();
+        // A test feed (BL_RELEASE_FEED) has its installers beside it.
+        const QString feed = qEnvironmentVariable("BL_RELEASE_FEED");
+        const std::string downloads = feed.isEmpty() ? std::string(kReleaseDownloads) : feed.left(feed.lastIndexOf(QLatin1Char('/')) + 1).toStdString();
         const std::optional<Release> release =
-            reply->error() == QNetworkReply::NoError ? parseRelease(std::string_view(data.constData(), static_cast<size_t>(data.size()))) : std::nullopt;
+            reply->error() == QNetworkReply::NoError ? parseRelease(std::string_view(data.constData(), static_cast<size_t>(data.size())), downloads)
+                                                     : std::nullopt;
         spdlog::info("update check: {} {}", status, release ? release->version : reply->errorString().toStdString());
         if (release && isNewer(release->version, kVersion)) {
             if (asked || Settings::global().get<std::string>("updates.skip", "") != release->version) {
@@ -203,10 +224,24 @@ void MainWindow::showRelease(const Release& release, bool asked) {
     notes->setOpenLinks(false); // what they say is shown, where they lead is not followed
     notes->document()->setMarkdown(QString::fromStdString(release.notes).left(20000), QTextDocument::MarkdownNoHTML);
     auto* buttons = new QDialogButtonBox(dialog);
-    QPushButton* get = buttons->addButton(tr("Open Download Page"), QDialogButtonBox::AcceptRole);
+#ifdef _WIN32
+    // The installer installs over this copy; a portable one is replaced by hand.
+    const bool installs = !release.installer.empty() && !paths::isPortable();
+#else
+    const bool installs = false;
+#endif
+    if (installs) {
+        QPushButton* install = buttons->addButton(tr("Install and Restart"), QDialogButtonBox::AcceptRole);
+        install->setDefault(true);
+        connect(install, &QPushButton::clicked, dialog, [this, dialog, release] {
+            dialog->accept();
+            installUpdate(release);
+        });
+    }
+    QPushButton* get = buttons->addButton(tr("Open Download Page"), installs ? QDialogButtonBox::ActionRole : QDialogButtonBox::AcceptRole);
     QPushButton* skip = asked ? nullptr : buttons->addButton(tr("Skip This Version"), QDialogButtonBox::DestructiveRole);
     buttons->addButton(tr("Later"), QDialogButtonBox::RejectRole);
-    get->setDefault(true);
+    get->setDefault(!installs);
     connect(get, &QPushButton::clicked, dialog, [dialog, page = QString::fromStdString(release.page)] {
         QDesktopServices::openUrl(QUrl(page));
         dialog->accept();
@@ -224,6 +259,94 @@ void MainWindow::showRelease(const Release& release, bool asked) {
     layout->addWidget(buttons);
     dialog->resize(560, 420);
     dialog->open();
+}
+
+void MainWindow::installUpdate(const Release& release) {
+    if (!m_network) {
+        m_network = new QNetworkAccessManager(this);
+    }
+    const QString folder = QString::fromStdWString(paths::ensure(paths::localDataDir() / "updates").wstring());
+    auto file = std::make_shared<QFile>(folder + QLatin1Char('/') + QLatin1String(kInstallerName));
+    if (!file->open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+        QMessageBox::warning(this, tr("Update"), tr("The update cannot be saved in %1:\n%2").arg(folder, file->errorString()));
+        return;
+    }
+    QNetworkRequest request{QUrl(QString::fromStdString(release.installer))};
+    request.setHeader(QNetworkRequest::UserAgentHeader, QStringLiteral("BrokenLiquid"));
+    request.setAttribute(QNetworkRequest::CookieLoadControlAttribute, QNetworkRequest::Manual);
+    request.setAttribute(QNetworkRequest::CookieSaveControlAttribute, QNetworkRequest::Manual);
+    request.setMaximumRedirectsAllowed(5); // GitHub sends downloads on to its storage
+    request.setTransferTimeout(60000);
+    QNetworkReply* reply = m_network->get(request);
+
+    auto* progress = new QProgressDialog(tr("Downloading BrokenLiquid %1…").arg(QString::fromStdString(release.version)), tr("Cancel"), 0,
+                                         static_cast<int>(std::min<std::uint64_t>(release.installerSize / 1024, INT_MAX)), this);
+    progress->setWindowTitle(tr("Update"));
+    progress->setAttribute(Qt::WA_DeleteOnClose);
+    progress->setMinimumDuration(0);
+    progress->setAutoClose(false);
+    progress->setAutoReset(false);
+    connect(progress, &QProgressDialog::canceled, reply, &QNetworkReply::abort);
+    auto hash = std::make_shared<QCryptographicHash>(QCryptographicHash::Sha256);
+    const std::uint64_t size = release.installerSize;
+    connect(reply, &QNetworkReply::readyRead, this, [reply, file, hash, size] {
+        const QByteArray data = reply->readAll();
+        hash->addData(data);
+        if (file->write(data) != data.size() || static_cast<std::uint64_t>(file->size()) > size) {
+            reply->abort(); // more than the release says: not the installer
+        }
+    });
+    connect(reply, &QNetworkReply::downloadProgress, progress, [progress](qint64 received, qint64) {
+        progress->setValue(static_cast<int>(std::min<qint64>(received / 1024, INT_MAX)));
+    });
+    connect(reply, &QNetworkReply::finished, this, [this, reply, file, hash, size, progress, release] {
+        reply->deleteLater();
+        const QByteArray rest = reply->readAll();
+        hash->addData(rest);
+        file->write(rest);
+        file->close();
+        const bool canceled = progress->wasCanceled();
+        progress->close();
+        const QString sha = QString::fromLatin1(hash->result().toHex());
+        QString problem;
+        if (reply->error() != QNetworkReply::NoError) {
+            problem = reply->errorString();
+        } else if (static_cast<std::uint64_t>(file->size()) != size || sha != QString::fromStdString(release.installerSha256)) {
+            problem = tr("What arrived is not the installer that was published.");
+        }
+        spdlog::info("update download: {} bytes, {}", file->size(), problem.isEmpty() ? "checked" : problem.toStdString());
+        if (!problem.isEmpty()) {
+            file->remove();
+            if (!canceled) {
+                QMessageBox::warning(this, tr("Update"), tr("The update could not be downloaded.\n\n%1").arg(problem));
+            }
+            return;
+        }
+        m_updateInstaller = file->fileName();
+        if (!close()) { // asks to save what is not
+            m_updateInstaller.clear();
+            showStatus(tr("The update waits: Install and Restart again when you are ready."), 8000);
+        }
+    });
+}
+
+void MainWindow::startInstaller() {
+    if (m_updateInstaller.isEmpty()) {
+        return;
+    }
+    const QString installer = std::exchange(m_updateInstaller, QString());
+    // It waits for this process to end, installs over it, and starts it again (installer/BrokenLiquid.iss).
+    process::unmarkRunning();
+    const QStringList arguments{QStringLiteral("/SILENT"), QStringLiteral("/SUPPRESSMSGBOXES"), QStringLiteral("/NORESTART"),
+                                QStringLiteral("/RELAUNCH=1"), QStringLiteral("/WAITPID=%1").arg(QCoreApplication::applicationPid())};
+    if (QProcess::startDetached(installer, arguments)) {
+        spdlog::info("update: installer started");
+    } else {
+        spdlog::error("update: the installer could not be started");
+        process::markRunning();
+        QMessageBox::warning(nullptr, tr("Update"), tr("The installer could not be started. It is here:\n%1")
+                                                        .arg(QDir::toNativeSeparators(installer)));
+    }
 }
 
 // --- When something went wrong ----------------------------------------------------------------------
@@ -308,6 +431,53 @@ void MainWindow::runHelpDemo(const QString& demo) {
     }
     showHelp(demo.section(QLatin1Char('-'), 1, 1).isEmpty() ? QStringLiteral("basics") : demo.section(QLatin1Char('-'), 1, 1));
     m_help->grab().save(QString(m_smokeOut).replace(QLatin1String(".png"), QLatin1String("-window.png")));
+}
+
+// The MCP server for assistants (PLAN.md 6.13): what to put into an assistant's settings.
+void MainWindow::showAssistantSetup() {
+    const QString program = QDir::toNativeSeparators(QCoreApplication::applicationDirPath() + QStringLiteral("/blcli.exe"));
+    const QJsonObject server{{"command", program}, {"args", QJsonArray{"mcp"}}};
+    const QString config = QString::fromUtf8(QJsonDocument(QJsonObject{{"mcpServers", QJsonObject{{"brokenliquid", server}}}}).toJson());
+    const QString line = QStringLiteral("\"%1\" mcp").arg(program);
+
+    auto* dialog = new QDialog(this);
+    dialog->setAttribute(Qt::WA_DeleteOnClose);
+    dialog->setWindowTitle(tr("Connect an AI Assistant"));
+    auto* layout = new QVBoxLayout(dialog);
+    auto* intro = new QLabel(tr("<p>AI assistants that speak the Model Context Protocol (MCP) can make, change, measure and look "
+                                "at parts, assemblies and drawings in BrokenLiquid.</p>"
+                                "<p>Add this server to the MCP servers of your assistant's app:</p>"),
+                             dialog);
+    intro->setWordWrap(true);
+    layout->addWidget(intro);
+    auto* text = new QPlainTextEdit(config, dialog);
+    text->setReadOnly(true);
+    text->setMinimumWidth(520);
+    text->setFixedHeight(text->fontMetrics().lineSpacing() * 11);
+    layout->addWidget(text);
+    auto* other = new QLabel(tr("<p>Or, where an assistant takes a command line:<br><code>%1</code></p>"
+                                "<p>While BrokenLiquid is open, the assistant works in this window and you see each step; "
+                                "BrokenLiquid asks you first. Each step is one undo step, and Esc stops it. Otherwise it "
+                                "works on its own, without a window.</p>")
+                                 .arg(line.toHtmlEscaped()),
+                             dialog);
+    other->setWordWrap(true);
+    other->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    layout->addWidget(other);
+    auto* buttons = new QDialogButtonBox(QDialogButtonBox::Close, dialog);
+    QPushButton* copy = buttons->addButton(tr("Copy Settings"), QDialogButtonBox::ActionRole);
+    QPushButton* copyLine = buttons->addButton(tr("Copy Command Line"), QDialogButtonBox::ActionRole);
+    connect(copy, &QPushButton::clicked, dialog, [this, config] {
+        QApplication::clipboard()->setText(config);
+        showStatus(tr("The settings are on the clipboard."));
+    });
+    connect(copyLine, &QPushButton::clicked, dialog, [this, line] {
+        QApplication::clipboard()->setText(line);
+        showStatus(tr("The command line is on the clipboard."));
+    });
+    connect(buttons, &QDialogButtonBox::rejected, dialog, &QDialog::reject);
+    layout->addWidget(buttons);
+    dialog->show();
 }
 
 } // namespace bl::ui

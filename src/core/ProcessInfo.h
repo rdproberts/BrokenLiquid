@@ -36,5 +36,7 @@ void setShutdownReason(std::uintptr_t window, const wchar_t* reason);
 // Marks the app as running: the installer looks for it before it replaces the programs. False if
 // another instance of the same user has done so already.
 bool markRunning();
+// Takes the mark away again: for an update, whose installer waits for this process to end.
+void unmarkRunning();
 
 } // namespace bl::process

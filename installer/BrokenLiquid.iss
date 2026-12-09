@@ -132,8 +132,45 @@ Root: HKA; Subkey: "Software\Classes\.igs\OpenWithProgids"; ValueType: string; V
 
 [Run]
 Filename: "{app}\BrokenLiquid.exe"; Description: "Start BrokenLiquid"; Flags: nowait postinstall skipifsilent
+; An update the app started (Help > Check for Updates) starts it again.
+Filename: "{app}\BrokenLiquid.exe"; Flags: nowait; Check: Relaunch
 
 [Code]
+const
+  SYNCHRONIZE = $00100000;
+
+function OpenProcess(Access: Cardinal; Inherit: Cardinal; ProcessId: Cardinal): THandle;
+  external 'OpenProcess@kernel32.dll stdcall';
+function WaitForSingleObject(Handle: THandle; Milliseconds: Cardinal): Cardinal;
+  external 'WaitForSingleObject@kernel32.dll stdcall';
+function CloseHandle(Handle: THandle): Cardinal;
+  external 'CloseHandle@kernel32.dll stdcall';
+
+// The app starts its update as it closes, with /WAITPID=<its process>: the files are replaced once it
+// has ended (a minute at most).
+function InitializeSetup(): Boolean;
+var
+  Pid: Cardinal;
+  Process: THandle;
+begin
+  Pid := StrToIntDef(ExpandConstant('{param:WAITPID|0}'), 0);
+  if Pid <> 0 then
+  begin
+    Process := OpenProcess(SYNCHRONIZE, 0, Pid);
+    if Process <> 0 then
+    begin
+      WaitForSingleObject(Process, 60000);
+      CloseHandle(Process);
+    end;
+  end;
+  Result := True;
+end;
+
+function Relaunch(): Boolean;
+begin
+  Result := WizardSilent and (ExpandConstant('{param:RELAUNCH|0}') = '1');
+end;
+
 // Explorer loads the thumbnail DLL and may hold it for a long time. A file in use cannot be deleted or
 // replaced, but it can be renamed, or moved within its drive. Deletes the file, or else moves it to
 // <Folder>\<Prefix><n>.old; false if neither works.

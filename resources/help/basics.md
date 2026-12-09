@@ -39,6 +39,16 @@ export it as PDF, DXF or SVG, or print it.
 - **Ctrl+K** searches every command. Type what you want to do.
 - The [keyboard and mouse](help:keys) page lists what each key does.
 - [Python](help:python) scripts can do all of this too.
+- An AI assistant that speaks MCP can model here too: [Connect an AI Assistant](command:help.assistant)
+  shows the settings to give it. While BrokenLiquid is open you see each step, and can undo it.
+
+## Files from elsewhere
+
+- STEP, IGES and BREP files open as parts: drop them on the window, or [Open](command:file.open) them.
+- So do the STL, OBJ and 3MF files of 3D printing. Their triangles become bodies, solids where they
+  close, and flat areas become single faces to sketch on.
+- A DXF file opens as a sketch on the Front plane, ready to extrude. In a sketch,
+  [Insert DXF](command:sketch.importDxf) adds one to what is there.
 
 ## When something goes wrong
 

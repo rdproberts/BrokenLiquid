@@ -86,7 +86,8 @@ QWidget* ResourcePane::makeHomePage(CommandRegistry& registry) {
             layout->addWidget(b);
         }
     }
-    auto* hint = new QLabel(tr("Tip: drop a part, STEP, IGES or BREP file anywhere on the window to open it.\n\n"
+    auto* hint = new QLabel(tr("Tip: drop a part, STEP, IGES, BREP, STL, OBJ, 3MF or DXF file anywhere on the window "
+                               "to open it.\n\n"
                                "Middle-drag rotates, Ctrl+middle-drag pans, the wheel zooms, F fits. S has the commands you "
                                "need most, Space the view directions."),
                             page);

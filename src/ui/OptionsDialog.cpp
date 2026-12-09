@@ -172,7 +172,7 @@ QWidget* OptionsDialog::makeAppSettings() {
     m_autosaveMinutes->setToolTip(tr("Unsaved changes are kept this often, so they can be recovered after a crash."));
     files->addRow(tr("Autosave every"), m_autosaveMinutes);
 
-    QFormLayout* exporting = paged.addPage(tr("Export"), tr("Used by File > Export for STL, OBJ and glTF files. "
+    QFormLayout* exporting = paged.addPage(tr("Export"), tr("Used by File > Export for STL, OBJ, glTF and 3MF files. "
                                                               "STEP, IGES and BREP files keep the exact geometry."));
     m_meshQuality = new QComboBox(paged.widget);
     m_meshQuality->addItem(tr("Coarse (small files)"), QStringLiteral("coarse"));

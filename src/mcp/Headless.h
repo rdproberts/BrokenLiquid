@@ -1,0 +1,44 @@
+#pragma once
+
+// The MCP server without a window (PLAN.md 6.13): `blcli mcp` when BrokenLiquid is not open.
+
+#include "mcp/Server.h"
+
+#include <memory>
+
+namespace bl::python {
+class HeadlessHost;
+}
+
+namespace bl::mcp {
+
+// Documents that live as long as the server, and in the files they are saved to.
+class HeadlessBackend : public Backend {
+public:
+    HeadlessBackend();
+    ~HeadlessBackend() override;
+
+    Reply python(const QString& code) override;
+    Reply picture(const QString& view, int size) override;
+    QString where() const override;
+
+    // Ends Python: files scripts left open are written. Nothing can run after it. Before the
+    // backend goes, which takes the documents with it.
+    void end();
+
+private:
+    std::unique_ptr<python::HeadlessHost> m_host;
+};
+
+// What an assistant is told about working without a window.
+QString withoutWindow();
+
+// Answers messages from standard input on standard output until the input ends. Whatever else
+// writes to standard output (Python's print included) goes to standard error, which keeps the
+// messages apart. Returns the exit code.
+int serveStdio(Server& server);
+
+// The Python reference the api_reference tool gives out (docs/PYTHON.md, in the program).
+QString pythonReference();
+
+} // namespace bl::mcp

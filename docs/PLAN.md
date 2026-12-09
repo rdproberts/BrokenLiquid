@@ -620,6 +620,34 @@ Big modules that only some users need (simulation first) are **add-ons** (ADR 00
 - Assemblies and drawings stay in the core but register through the same registries, so the
   add-on path is in use before the first add-on.
 
+### 6.13 MCP server
+
+AI assistants that speak the Model Context Protocol (MCP) model with BrokenLiquid through
+`blcli mcp`: a server on standard input and output (JSON-RPC, one message a line), which the
+assistant's app starts. Help > Connect an AI Assistant shows the settings to give it.
+
+- **Where it works.** While BrokenLiquid is open, `blcli mcp` hands each request to the window
+  over a local socket that only the same user can reach (`AssistantLink`): the user sees each step,
+  every call is one undo step, and Esc stops it. The window asks once per session whether to let
+  an assistant in. Otherwise the server works headless, on documents that last as long as the
+  session and in the files it saves. Work stays where it began: once something was done headless,
+  a window opened later is not used.
+- **Tools.**
+  - `python`: Python with `import brokenliquid as bl` done (§6.11). What it defines stays for the
+    next call, and the value of a last expression is printed, as in the console. `input()` reads
+    nothing.
+  - `inspect`: the open documents; of a part its features with their state and messages, its bodies
+    with volume and size, its values and equations; of an assembly its components and mates; of a
+    drawing its sheets and views.
+  - `api_reference`: the Python reference (`docs/PYTHON.md`), whole or the sections with a word.
+  - `picture`: a PNG of the active document from a standard direction, drawn in software from
+    the bodies' triangles (the thumbnail renderer), so that it is the same with and without a
+    window; a drawing as its sheet.
+- The server's instructions tell the assistant the units, the planes and how to check its work
+  (inspect after each step, compare volumes and sizes with what it expected).
+- Scripts run with the user's rights, as scripts from the Tools menu do. The server only answers
+  on standard output; anything else printed there goes to standard error.
+
 ---
 
 ## 7. UI specification
@@ -932,8 +960,12 @@ timestamp. SmartScreen reputation builds up over downloads.
 
 - **Update check:** off by default, opt-in on first run or in Options; Help > Check for Updates asks
   once. One HTTPS GET of a public JSON release feed a day; no identifiers sent. Shows release notes
-  and a download link. WinSparkle (MIT) later for in-app install. `BL_RELEASE_FEED` points the check
-  at another feed for tests.
+  and a download link, and for an installed copy Install and Restart: it downloads the release's
+  `BrokenLiquid-Setup.exe` from the release's own downloads, checks its size and the SHA-256 GitHub
+  gives for it, closes the window the usual way (asking to save), and starts the installer silently
+  with `/WAITPID` (it waits for the app to end) and `/RELAUNCH=1` (it starts the app again). A
+  portable copy only gets the link. `BL_RELEASE_FEED` points the check at another feed for tests;
+  its installers are then the ones beside it.
 - **Crash handling:** a crash of any kind (access violation, exception nobody caught, `abort()`, stack
   overflow, pure virtual call) writes a minidump to `%LOCALAPPDATA%\BrokenLiquid\crashdumps\`; the
   next launch puts the last log lines beside it and offers to open the folder. The latest ten are
@@ -1122,9 +1154,11 @@ phases 2–5 partly in parallel once Phase 1 is done.
 | **3. Part modelling** | 0.3 "Part" | 8–12 wks | Part document, regeneration, all v1 features, reference geometry, persistent naming, rollback, edit/suppress/reorder, equations, materials, mass properties, appearances, native save/load with migrations, STEP/STL/OBJ/glTF export, autosave | All 10 benchmark parts modelled; upstream edits pass naming torture tests |
 | **4. Assemblies** | 0.4 "Assembly" | 6–8 wks | Assembly document (through a document-type registry, ADR 0009), components, instancing, mate solver, drag within DOF, mate errors, interference detection, BOM data, STEP assembly import/export | All 3 benchmark assemblies fully mated and moving correctly |
 | **5. Drawings** | 0.5 "Drawing" | 8–12 wks | Sheets, templates, title blocks, all v1 views, HLR engine, annotations, model dimensions, Auto Dimension, hole callouts, BOM + auto balloons, **Auto Drawing**, PDF/DXF/SVG export, associative updates | Auto Drawing meets the 80% target on benchmarks; exported PDFs print correctly at scale |
-| **6. Polish & ship** | 1.0 | 4–6 wks | Final splash art and icon set, Python console + docs, Learn tutorials, installer, signing, file associations, (thumbnails), update check, crash dumps, performance pass, public beta, bug-fix | Performance budgets met; zero known data-loss bugs; signed installer passes a clean-machine install test |
+| **6. Polish & ship** | 1.0 | 4–6 wks | Final splash art and icon set, Python console + docs, Learn tutorials, installer, signing, file associations, (thumbnails), update check, crash dumps, performance pass, bug-fix | Performance budgets met; zero known data-loss bugs; installer passes a clean-machine install test (signed once a certificate is chosen, §10.4) |
+| **7. Reach** | 1.0 | 6–9 wks | MCP server (`blcli mcp`, §6.13): AI assistants that speak the Model Context Protocol inspect, model, measure, render and export, live in the open window or headless; Help > Connect an AI Assistant gives the settings. In-app update: the installer from the latest release is downloaded, checked against its SHA-256 and installed, and the app starts again. 3D printing: 3MF export; STL, OBJ and 3MF import as bodies. DXF import into sketches and drawings. Linux build (AppImage), built and tested under WSL; macOS later, on a Mac | An assistant models a benchmark part through the MCP server; an update installs itself from a test release feed; exported 3MF files read back the same; the Linux build passes the tests |
 
-**Total:** roughly **39–57 weeks** (9–13 months) for one developer.
+**Total:** roughly **45–66 weeks** for one developer. There is no public beta: the initial scope
+is finished first.
 
 **Every phase** adds benchmark scenarios for what it built and ends with a benchmark snapshot
 (§11.3). Phase 6's "performance budgets met" is checked on the reference laptop (§11.5).

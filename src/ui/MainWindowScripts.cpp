@@ -8,8 +8,11 @@
 #include "doc/Autosave.h"
 #include "doc/Document.h"
 #include "drawing/DrawingDocument.h"
+#include "mcp/Picture.h"
+#include "mcp/Window.h"
 #include "python/Host.h"
 #include "python/Interpreter.h"
+#include "ui/AssistantLink.h"
 #include "ui/CommandRegistry.h"
 #include "ui/Icons.h"
 #include "ui/PythonConsole.h"
@@ -26,6 +29,7 @@
 #include <QMenu>
 #include <QMessageBox>
 #include <QStandardPaths>
+#include <QStringList>
 #include <QTabWidget>
 #include <QUrl>
 
@@ -172,6 +176,64 @@ void MainWindow::registerScriptCommands() {
                 loadPlugins();
                 showStatus(m_plugins.empty() ? tr("There are no plugins.") : tr("%n plugin(s) found.", nullptr, static_cast<int>(m_plugins.size())));
             });
+
+    m_assistants = new AssistantLink(*this);
+    m_assistants->listen();
+}
+
+mcp::Reply MainWindow::runForAssistant(const QString& code) {
+    if (m_scriptDepth > 0) {
+        return {tr("A script is running in BrokenLiquid. Try again when it is done."), true, {}};
+    }
+    if (!preparePython()) {
+        return {tr("Python could not be started in BrokenLiquid."), true, {}};
+    }
+    mcp::Reply reply;
+    bool ran = false;
+    python::Interpreter& python = python::Interpreter::instance();
+    showStatus(tr("An assistant is working. Hold Esc to stop it."), 0);
+    runPython(tr("Assistant"), m_scriptFolder, [&] {
+        ran = true;
+        QString shown; // what the assistant runs is in the console, as if typed there
+        const QStringList lines = code.trimmed().split(QLatin1Char('\n'));
+        for (qsizetype i = 0; i < lines.size(); ++i) {
+            shown += (i == 0 ? QStringLiteral(">>> ") : QStringLiteral("... ")) + lines[i] + QLatin1Char('\n');
+        }
+        writeConsole(shown, false);
+        python.setOutput([this, &reply](const QString& text, bool error) {
+            reply.text += text;
+            writeConsole(text, error);
+        });
+        reply.error = python.runKept(code) != 0;
+        python.setOutput([this](const QString& text, bool error) { writeConsole(text, error); });
+    }); // in m_scriptFolder, which follows os.chdir()
+    if (!ran) {
+        return {tr("BrokenLiquid is in the middle of a command: the user has to finish it first."), true, {}};
+    }
+    showStatus(reply.error ? tr("The assistant's step failed: the Python Console says why.") : tr("The assistant's step is done."));
+    return reply;
+}
+
+mcp::Reply MainWindow::pictureForAssistant(const QString& view, int size) {
+    if (!m_activeView) {
+        return {tr("No document is open."), true, {}};
+    }
+    mcp::Reply reply;
+    const doc::DocumentBase& document = *m_activeView->base();
+    reply.png = mcp::pictureOf(document, view, size, &reply.text);
+    reply.error = reply.png.isEmpty();
+    if (!reply.error) {
+        reply.text = tr("%1, seen from %2.").arg(document.title(), view);
+    }
+    return reply;
+}
+
+void MainWindow::writeConsole(const QString& text, bool error) {
+    if (!m_consoleDock->isVisible()) {
+        showConsole(true); // a script has something to say
+    }
+    console().write(text, error);
+    keepAlive();
 }
 
 // The dock is there from the start (the window's layout names it), what is in it from its first use.
@@ -232,13 +294,7 @@ bool MainWindow::preparePython() {
     }
     m_scriptHost.reset(new ScriptHost(*this));
     python.setHost(m_scriptHost.get());
-    python.setOutput([this](const QString& text, bool error) {
-        if (!m_consoleDock->isVisible()) {
-            showConsole(true); // a script has something to say
-        }
-        console().write(text, error);
-        keepAlive();
-    });
+    python.setOutput([this](const QString& text, bool error) { writeConsole(text, error); });
     const QString last = QString::fromStdString(Settings::global().get<std::string>("files.lastDir", ""));
     m_scriptFolder = !last.isEmpty() && QDir(last).exists() ? last
                                                             : QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation);
@@ -423,6 +479,33 @@ void MainWindow::loadPlugins() {
 }
 
 // "python": a part made in the console; "python-error": a script that stops half-way.
+// What `blcli mcp` does while the window is open, from a thread of this process: a part made in two
+// calls (the second uses what the first defined), and a picture of it.
+void MainWindow::runAssistantDemo() {
+    m_assistants->allowForTest();
+    m_assistantDemo = std::thread([this] {
+        mcp::WindowBackend client;
+        if (!client.reach(5000)) {
+            spdlog::error("demo assistant: the window could not be reached");
+            return;
+        }
+        const mcp::Reply made = client.python(QStringLiteral("part = bl.new_part()\nsk = part.sketch()\n"
+                                                             "sk.rectangle((0, 0), (40, 20))\nbase = part.extrude(sk, 10)"));
+        const mcp::Reply kept = client.python(QStringLiteral("part.fillet(base.edges(parallel_to='Z'), 2)\nround(part.volume, 1)"));
+        const mcp::Reply picture = client.picture(QStringLiteral("iso"), 300);
+        QMetaObject::invokeMethod(this, [this, made, kept, picture] {
+            const doc::Document* d = activeDocument();
+            spdlog::info("demo assistant: made '{}' {}, kept '{}' {}, picture {} bytes {}, undo '{}', features {}",
+                         made.text.trimmed().toStdString(), made.error ? "error" : "ok", kept.text.trimmed().toStdString(),
+                         kept.error ? "error" : "ok", picture.png.size(), picture.error ? picture.text.toStdString() : "ok",
+                         d ? d->undoLabel().toStdString() : "", d ? d->model().features.size() : 0);
+            if (m_activeView) {
+                m_activeView->viewer()->fitAll();
+            }
+        });
+    });
+}
+
 void MainWindow::runScriptDemo(const QString& demo) {
     showConsole(true);
     const auto type = [this](const char* line) { emit console().lineEntered(QString::fromLatin1(line)); };

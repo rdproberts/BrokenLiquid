@@ -18,6 +18,36 @@
       "condition": { "type": "equals", "lhs": "${hostSystemName}", "rhs": "Windows" }
     },
     {
+      "name": "linux-base",
+      "hidden": true,
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/${presetName}",
+      "toolchainFile": "$env{VCPKG_ROOT}/scripts/buildsystems/vcpkg.cmake",
+      "cacheVariables": {
+        "VCPKG_TARGET_TRIPLET": "x64-linux-rel",
+        "VCPKG_HOST_TRIPLET": "x64-linux-rel",
+        "VCPKG_OVERLAY_TRIPLETS": "${sourceDir}/cmake/triplets"
+      },
+      "condition": { "type": "equals", "lhs": "${hostSystemName}", "rhs": "Linux" }
+    },
+    {
+      "name": "linux-dev",
+      "inherits": "linux-base",
+      "displayName": "Linux dev (RelWithDebInfo, tests; scripts/linux/build.sh)",
+      "cacheVariables": { "CMAKE_BUILD_TYPE": "RelWithDebInfo", "BL_BUILD_SPIKES": "OFF" }
+    },
+    {
+      "name": "linux-release",
+      "inherits": "linux-base",
+      "displayName": "Linux release (optimised, programs only)",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "BL_BUILD_SPIKES": "OFF",
+        "BL_BUILD_TESTS": "OFF",
+        "BL_BUILD_BENCH": "OFF"
+      }
+    },
+    {
       "name": "dev",
       "inherits": "base",
       "displayName": "Dev (RelWithDebInfo, tests + spikes)",
@@ -48,7 +78,9 @@
   "buildPresets": [
     { "name": "dev", "configurePreset": "dev" },
     { "name": "asan", "configurePreset": "asan" },
-    { "name": "release", "configurePreset": "release" }
+    { "name": "release", "configurePreset": "release" },
+    { "name": "linux-dev", "configurePreset": "linux-dev" },
+    { "name": "linux-release", "configurePreset": "linux-release" }
   ],
   "testPresets": [
     {
@@ -59,6 +91,11 @@
     {
       "name": "asan",
       "configurePreset": "asan",
+      "output": { "outputOnFailure": true }
+    },
+    {
+      "name": "linux-dev",
+      "configurePreset": "linux-dev",
       "output": { "outputOnFailure": true }
     }
   ]

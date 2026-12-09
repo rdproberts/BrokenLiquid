@@ -105,6 +105,42 @@ def run(source, name, folder, arguments):
             _forget(folder, before)
 
 
+_kept = None
+
+
+def run_kept(source, name):
+    """Runs source where what it defines is kept for the next call; the value of a last expression
+    is printed, as in the console. input() reads nothing."""
+    global _kept
+    import ast, io
+    if _kept is None:
+        _kept = {"__name__": "__main__", "__doc__": None, "__builtins__": builtins}
+        exec("import brokenliquid as bl", _kept)
+    kept_stdin = sys.stdin
+    sys.stdin = io.StringIO()
+    try:
+        tree = ast.parse(source, name, "exec")
+        last = tree.body.pop() if tree.body and isinstance(tree.body[-1], ast.Expr) else None
+        exec(compile(tree, name, "exec"), _kept)
+        if last is not None:
+            value = eval(compile(ast.Expression(last.value), name, "eval"), _kept)
+            if value is not None:
+                print(repr(value))
+        return 0
+    except SystemExit as e:
+        return exit_code(e)
+    except BaseException as e:
+        report(e)
+        return 1
+    finally:
+        sys.stdin = kept_stdin
+
+
+def forget_kept():
+    global _kept
+    _kept = None
+
+
 class Console:
     def __init__(self):
         import codeop
@@ -413,6 +449,25 @@ int Interpreter::runText(const QString& text, const QString& name) {
     const Watcher watcher(m->interrupt);
     m_exitCode = m->call("run")(u8(text), u8(name), "", py::list()).cast<int>();
     return m_exitCode;
+}
+
+int Interpreter::runKept(const QString& text, const QString& name) {
+    QString error;
+    if (!start(&error)) {
+        if (g_output) {
+            g_output(error + QLatin1Char('\n'), true);
+        }
+        return m_exitCode = 1;
+    }
+    const Watcher watcher(m->interrupt);
+    m_exitCode = m->call("run_kept")(u8(text), u8(name)).cast<int>();
+    return m_exitCode;
+}
+
+void Interpreter::forgetKept() {
+    if (isStarted()) {
+        m->call("forget_kept")();
+    }
 }
 
 int Interpreter::runFile(const QString& path, const QStringList& arguments) {

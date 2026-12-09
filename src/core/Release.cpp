@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cctype>
 #include <charconv>
 
 namespace bl {
@@ -81,7 +82,7 @@ bool isNewer(std::string_view version, std::string_view than) {
     return compareLabels(a->label, b->label) > 0;
 }
 
-std::optional<Release> parseRelease(std::string_view json) {
+std::optional<Release> parseRelease(std::string_view json, std::string_view downloads) {
     const nlohmann::json j = nlohmann::json::parse(json, nullptr, false);
     if (!j.is_object()) {
         return std::nullopt;
@@ -100,6 +101,32 @@ std::optional<Release> parseRelease(std::string_view json) {
     }
     if (r.version.front() == 'v' || r.version.front() == 'V') {
         r.version.erase(0, 1);
+    }
+    if (const auto assets = j.find("assets"); assets != j.end() && assets->is_array() && !downloads.empty()) {
+        for (const nlohmann::json& asset : *assets) {
+            if (!asset.is_object() || asset.value("name", nlohmann::json()) != kInstallerName) {
+                continue;
+            }
+            const nlohmann::json url = asset.value("browser_download_url", nlohmann::json());
+            const nlohmann::json digest = asset.value("digest", nlohmann::json());
+            const nlohmann::json size = asset.value("size", nlohmann::json());
+            if (!url.is_string() || !digest.is_string() || !size.is_number_unsigned()) {
+                continue;
+            }
+            const std::string address = url.get<std::string>();
+            std::string sha = digest.get<std::string>();
+            if (!address.starts_with(downloads) || !sha.starts_with("sha256:") || size.get<std::uint64_t>() == 0) {
+                continue;
+            }
+            sha.erase(0, 7);
+            std::transform(sha.begin(), sha.end(), sha.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+            if (sha.size() != 64 || sha.find_first_not_of("0123456789abcdef") != std::string::npos) {
+                continue;
+            }
+            r.installer = address;
+            r.installerSha256 = sha;
+            r.installerSize = size.get<std::uint64_t>();
+        }
     }
     return r;
 }

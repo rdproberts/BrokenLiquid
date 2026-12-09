@@ -1,7 +1,8 @@
 #pragma once
 
 // Reading exchange formats (PLAN.md 9.2): STEP (AP203/AP214/AP242), IGES and the geometry kernel's
-// own BREP, with names and colours where the format has them.
+// own BREP, with names and colours where the format has them; and the meshes of 3D printing (STL, OBJ,
+// 3MF) as bodies (MeshImport.h).
 
 #include <TDF_Label.hxx>
 #include <TDocStd_Document.hxx>
@@ -45,9 +46,10 @@ struct ImportResult {
     double seconds = 0.0;
 };
 
-enum class ImportFormat { Step, Iges, Brep };
+enum class ImportFormat { Step, Iges, Brep, Stl, Obj, ThreeMf };
 
-// The format for a file name's extension (case-insensitive): .step/.stp, .iges/.igs, .brep/.brp.
+// The format for a file name's extension (case-insensitive): .step/.stp, .iges/.igs, .brep/.brp, .stl,
+// .obj, .3mf.
 std::optional<ImportFormat> importFormatFor(const std::filesystem::path& file);
 
 // Reads a file of any of these formats into an XCAF document.
@@ -57,6 +59,8 @@ ImportResult importStep(const std::filesystem::path& file);
 // Loose surfaces (most IGES files have nothing else) are sewn together, into solids where they close.
 ImportResult importIges(const std::filesystem::path& file);
 ImportResult importBrep(const std::filesystem::path& file); // text or binary
+// A mesh format's triangles as bodies: solids where they close.
+ImportResult importMesh(const std::filesystem::path& file, ImportFormat format);
 
 // Writes a single shape as STEP (AP214). Returns false and fills `error` on failure.
 bool exportStep(const TopoDS_Shape& shape, const std::filesystem::path& file, std::string* error = nullptr);

@@ -627,7 +627,7 @@ void exportPart(const PyPart& part, const py::object& path, const std::string& q
     const QString file = pathOf(path);
     const std::optional<kernel::ExportFormat> format = kernel::exportFormatFor(file.toStdWString());
     if (!format) {
-        throw Error("The file name has to end in .step, .iges, .brep, .stl, .obj or .glb.");
+        throw Error("The file name has to end in .step, .iges, .brep, .stl, .obj, .glb or .3mf.");
     }
     kernel::ExportOptions options;
     options.quality = qualityFrom(quality);
@@ -1015,7 +1015,7 @@ void definePart(py::module_& m) {
                     }
                 });
             },
-            "path"_a, "Adds the bodies of a STEP, IGES or BREP file.")
+            "path"_a, "Adds the bodies of a STEP, IGES, BREP, STL, OBJ or 3MF file.")
         // Reading
         .def(
             "faces", [](const PyPart& p, const py::kwargs& kwargs) { return partFaces(p, filterOf(kwargs, p.get().units())); },
@@ -1179,7 +1179,7 @@ void definePart(py::module_& m) {
         .def("mass_properties", [](const PyPart& p) { return massProperties(p.part().model(), shapesOf(p)); },
              "{\"volume\": mm³, \"area\": mm², \"mass\": g (None without a material), \"center\": (x, y, z)}")
         .def("export", &exportPart, "path"_a, "quality"_a = "normal",
-             "Writes the visible bodies as .step, .iges, .brep, .stl, .obj or .glb. `quality` of the mesh: \"coarse\", \"normal\", \"fine\".");
+             "Writes the visible bodies as .step, .iges, .brep, .stl, .obj, .glb or .3mf. `quality` of the mesh: \"coarse\", \"normal\", \"fine\".");
 
     m.def(
         "materials",

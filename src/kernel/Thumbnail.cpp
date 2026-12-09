@@ -39,12 +39,21 @@ struct Line {
     gp_XYZ a, b;
 };
 
-// Looking down at a corner, Y up, as the isometric view does.
-const gp_XYZ kEye = gp_XYZ(1, 1, 1).Normalized();
-const gp_XYZ kRight = gp_XYZ(0, 1, 0).Crossed(kEye).Normalized();
-const gp_XYZ kUp = kEye.Crossed(kRight);
+// The picture's axes in model coordinates.
+struct Axes {
+    gp_XYZ right, up, eye;
 
-gp_XYZ seen(const gp_XYZ& p) { return {p.Dot(kRight), p.Dot(kUp), p.Dot(kEye)}; }
+    explicit Axes(const ViewDirection& view) {
+        eye = view.eye.Modulus() > 0.0 ? view.eye.Normalized() : gp_XYZ(1, 1, 1).Normalized();
+        right = view.up.Crossed(eye);
+        if (right.Modulus() < 1e-9) { // up along the eye: any up will do
+            right = (std::abs(eye.Y()) < 0.9 ? gp_XYZ(0, 1, 0) : gp_XYZ(0, 0, -1)).Crossed(eye);
+        }
+        right.Normalize();
+        up = eye.Crossed(right);
+    }
+    gp_XYZ seen(const gp_XYZ& p) const { return {p.Dot(right), p.Dot(up), p.Dot(eye)}; }
+};
 
 bool hasTriangles(const TopoDS_Shape& shape) {
     for (TopExp_Explorer it(shape, TopAbs_FACE); it.More(); it.Next()) {
@@ -56,7 +65,7 @@ bool hasTriangles(const TopoDS_Shape& shape) {
     return true;
 }
 
-void collect(const ThumbnailItem& item, std::vector<Triangle>& triangles, std::vector<Line>& lines) {
+void collect(const ThumbnailItem& item, const Axes& axes, std::vector<Triangle>& triangles, std::vector<Line>& lines) {
     if (item.shape.IsNull()) {
         return;
     }
@@ -89,7 +98,7 @@ void collect(const ThumbnailItem& item, std::vector<Triangle>& triangles, std::v
         const gp_Trsf place = item.placement * location.Transformation();
         std::vector<gp_XYZ> nodes(static_cast<size_t>(mesh->NbNodes()) + 1);
         for (int i = 1; i <= mesh->NbNodes(); ++i) {
-            nodes[static_cast<size_t>(i)] = seen(mesh->Node(i).Transformed(place).XYZ());
+            nodes[static_cast<size_t>(i)] = axes.seen(mesh->Node(i).Transformed(place).XYZ());
         }
         std::vector<gp_XYZ> normals(nodes.size(), gp_XYZ(0, 0, 0)); // of the triangles round each node
         const int chosen = index < colors.size() ? colors[index] : -1;
@@ -128,11 +137,12 @@ void collect(const ThumbnailItem& item, std::vector<Triangle>& triangles, std::v
 
 } // namespace
 
-std::vector<std::uint8_t> drawThumbnail(const std::vector<ThumbnailItem>& items, int size) {
+std::vector<std::uint8_t> drawThumbnail(const std::vector<ThumbnailItem>& items, int size, const ViewDirection& view) {
+    const Axes axes(view);
     std::vector<Triangle> triangles;
     std::vector<Line> lines;
     for (const ThumbnailItem& item : items) {
-        collect(item, triangles, lines);
+        collect(item, axes, triangles, lines);
     }
     double minX = std::numeric_limits<double>::max(), minY = minX, minZ = minX;
     double maxX = -minX, maxY = -minX, maxZ = -minX;

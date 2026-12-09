@@ -6,6 +6,7 @@
 #include <TopoDS_Face.hxx>
 #include <TopoDS_Shape.hxx>
 #include <gp_Trsf.hxx>
+#include <gp_XYZ.hxx>
 
 #include <array>
 #include <cstdint>
@@ -21,9 +22,16 @@ struct ThumbnailItem {
     gp_Trsf placement;
 };
 
-// The shapes from the isometric direction, filling a square of `size` pixels: RGBA, 4 bytes a pixel,
-// transparent where there is nothing. Empty when there is nothing to draw. Uses the triangles the
-// shapes have; faces without any are meshed in a copy.
-std::vector<std::uint8_t> drawThumbnail(const std::vector<ThumbnailItem>& items, int size);
+// Where a picture is seen from: `eye` points from the model to the eye, `up` is up in the picture
+// (it must not be along `eye`). The isometric direction by default, Y up.
+struct ViewDirection {
+    gp_XYZ eye{1, 1, 1};
+    gp_XYZ up{0, 1, 0};
+};
+
+// The shapes seen from `view`, filling a square of `size` pixels: RGBA, 4 bytes a pixel, transparent
+// where there is nothing. Empty when there is nothing to draw. Uses the triangles the shapes have;
+// faces without any are meshed in a copy.
+std::vector<std::uint8_t> drawThumbnail(const std::vector<ThumbnailItem>& items, int size, const ViewDirection& view = {});
 
 } // namespace bl::kernel

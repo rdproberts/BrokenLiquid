@@ -46,6 +46,40 @@ TEST(Release, ReadsTheFeed) {
     // Nobody is sent anywhere else.
     EXPECT_FALSE(parseRelease(R"({"tag_name": "v1.2.0", "html_url": "https://example.com/setup.exe"})"));
     EXPECT_FALSE(parseRelease(R"({"tag_name": "v1.2.0", "html_url": "file:///c:/windows/system32/cmd.exe"})"));
+    EXPECT_TRUE(r->installer.empty());
+}
+
+// The installer comes with its SHA-256 from GitHub, from the release's own downloads, or not at all.
+TEST(Release, FindsTheInstaller) {
+    const std::string page = std::string(kReleasePages) + "releases/tag/v1.2.0";
+    const std::string url = std::string(kReleaseDownloads) + "v1.2.0/BrokenLiquid-Setup.exe";
+    const std::string sha = "0123456789ABCDEF0123456789abcdef0123456789abcdef0123456789abcdef";
+    const auto withAsset = [&](const std::string& asset) {
+        return parseRelease(R"({"tag_name": "v1.2.0", "html_url": ")" + page + R"(", "assets": [)" + asset + "]}");
+    };
+    const auto asset = [&](const std::string& name, const std::string& address, const std::string& digest, const std::string& size) {
+        return R"({"name": ")" + name + R"(", "browser_download_url": ")" + address + R"(", "digest": ")" + digest +
+               R"(", "size": )" + size + "}";
+    };
+    const auto r = withAsset(asset("BrokenLiquid-1.2.0-portable.zip", url, "sha256:" + sha, "5") + "," +
+                             asset(kInstallerName, url, "sha256:" + sha, "123456"));
+    ASSERT_TRUE(r);
+    EXPECT_EQ(r->installer, url);
+    EXPECT_EQ(r->installerSha256, "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef");
+    EXPECT_EQ(r->installerSize, 123456u);
+
+    EXPECT_TRUE(withAsset(asset(kInstallerName, "https://example.com/BrokenLiquid-Setup.exe", "sha256:" + sha, "1"))->installer.empty());
+    EXPECT_TRUE(withAsset(asset(kInstallerName, url, "md5:" + sha.substr(0, 32), "1"))->installer.empty());
+    EXPECT_TRUE(withAsset(asset(kInstallerName, url, "sha256:" + sha.substr(1), "1"))->installer.empty());
+    EXPECT_TRUE(withAsset(asset(kInstallerName, url, "sha256:" + sha, "0"))->installer.empty());
+    EXPECT_TRUE(withAsset(asset(kInstallerName, url, "sha256:" + sha, "-1"))->installer.empty());
+    EXPECT_TRUE(withAsset(R"({"name": "BrokenLiquid-Setup.exe"})")->installer.empty());
+    // A test feed names where its installers are.
+    const auto local = parseRelease(R"({"tag_name": "v1.2.0", "html_url": ")" + page + R"(", "assets": [)" +
+                                        asset(kInstallerName, "file:///E:/feed/BrokenLiquid-Setup.exe", "sha256:" + sha, "9") + "]}",
+                                    "file:///E:/feed/");
+    ASSERT_TRUE(local);
+    EXPECT_EQ(local->installer, "file:///E:/feed/BrokenLiquid-Setup.exe");
 }
 
 TEST(Crash, ReportsAreShownOnceWithTheLog) {

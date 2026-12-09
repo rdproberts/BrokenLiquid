@@ -12,21 +12,37 @@ namespace fs = std::filesystem;
 namespace bl::paths {
 namespace {
 
-constexpr const wchar_t* kFolderName = L"BrokenLiquid";
+constexpr const char* kFolderName = "BrokenLiquid";
 
-fs::path envPath(const wchar_t* name) {
+fs::path envPath(const char* name) {
 #ifdef _WIN32
+    const std::wstring wide(name, name + std::char_traits<char>::length(name)); // names are ASCII
     wchar_t* value = nullptr;
     size_t len = 0;
-    if (_wdupenv_s(&value, &len, name) == 0 && value) {
+    if (_wdupenv_s(&value, &len, wide.c_str()) == 0 && value) {
         fs::path result(value);
         free(value);
         return result;
     }
     return {};
 #else
-    (void)name;
-    return {};
+    const char* value = std::getenv(name);
+    return value && *value ? fs::path(value) : fs::path();
+#endif
+}
+
+// A folder of the user's: an AppData folder on Windows, an XDG base folder elsewhere ($XDG_..., or its
+// default under the home folder). Empty if there is none.
+fs::path userFolder([[maybe_unused]] const char* windowsName, [[maybe_unused]] const char* xdgName,
+                    [[maybe_unused]] const char* xdgDefault) {
+#ifdef _WIN32
+    return envPath(windowsName);
+#else
+    if (fs::path base = envPath(xdgName); base.is_absolute()) {
+        return base; // a relative one is to be ignored (XDG Base Directory specification)
+    }
+    const fs::path home = envPath("HOME");
+    return home.empty() ? fs::path() : home / xdgDefault;
 #endif
 }
 
@@ -50,7 +66,9 @@ fs::path executableDir() {
     }
     return fs::path(buffer).parent_path();
 #else
-    return fs::current_path();
+    std::error_code ec;
+    const fs::path program = fs::read_symlink("/proc/self/exe", ec);
+    return ec ? fs::current_path() : program.parent_path();
 #endif
 }
 
@@ -63,7 +81,7 @@ fs::path configDir() {
     if (isPortable()) {
         return portableRoot() / "config";
     }
-    fs::path base = envPath(L"APPDATA");
+    fs::path base = userFolder("APPDATA", "XDG_CONFIG_HOME", ".config");
     if (base.empty()) {
         base = fs::temp_directory_path();
     }
@@ -74,7 +92,7 @@ fs::path localDataDir() {
     if (isPortable()) {
         return portableRoot() / "local";
     }
-    fs::path base = envPath(L"LOCALAPPDATA");
+    fs::path base = userFolder("LOCALAPPDATA", "XDG_DATA_HOME", ".local/share");
     if (base.empty()) {
         base = fs::temp_directory_path();
     }

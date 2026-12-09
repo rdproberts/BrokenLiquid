@@ -1,0 +1,277 @@
+// The MCP server assistants model through (PLAN.md 6.13): its messages, its tools, and a real
+// headless session behind them.
+
+#include "mcp/Headless.h"
+#include "mcp/Server.h"
+#include "mcp/Window.h"
+
+#include <QImage>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QLocalServer>
+#include <QGuiApplication>
+#include <QLocalSocket>
+#include <QThread>
+#include <QUuid>
+
+#include <gtest/gtest.h>
+
+#include <atomic>
+#include <memory>
+#include <vector>
+
+using namespace bl;
+
+namespace {
+
+// Pictures have letters on them, and letters need the platform's fonts, as in blcli.
+void needFonts() {
+    if (!QCoreApplication::instance()) {
+        static int argc = 1;
+        static char name[] = "bl_tests";
+        static char* argv[] = {name, nullptr};
+        static auto* app = new QGuiApplication(argc, argv);
+        (void)app;
+    }
+}
+
+// Remembers what the tools asked it for.
+class FakeBackend : public mcp::Backend {
+public:
+    mcp::Reply python(const QString& code) override {
+        ran.push_back(code);
+        return {QStringLiteral("printed"), code.contains(QLatin1String("fail")), {}};
+    }
+    mcp::Reply picture(const QString& view, int size) override {
+        views.push_back(view);
+        sizes.push_back(size);
+        return {QStringLiteral("seen"), false, QByteArray("PNG")};
+    }
+    QString where() const override { return QStringLiteral("in a test"); }
+
+    std::vector<QString> ran, views;
+    std::vector<int> sizes;
+};
+
+QJsonObject send(mcp::Server& server, const QJsonObject& message) {
+    const QByteArray answer = server.handle(QJsonDocument(message).toJson(QJsonDocument::Compact));
+    return QJsonDocument::fromJson(answer).object();
+}
+
+QJsonObject call(mcp::Server& server, const QString& tool, const QJsonObject& arguments = {}) {
+    return send(server, {{"jsonrpc", "2.0"}, {"id", 7}, {"method", "tools/call"}, {"params", QJsonObject{{"name", tool}, {"arguments", arguments}}}})
+        .value("result")
+        .toObject();
+}
+
+QString textOf(const QJsonObject& result) {
+    QString text;
+    for (const QJsonValue& c : result.value("content").toArray()) {
+        if (c.toObject().value("type").toString() == QLatin1String("text")) {
+            text += c.toObject().value("text").toString();
+        }
+    }
+    return text;
+}
+
+} // namespace
+
+TEST(Mcp, Initializes) {
+    FakeBackend backend;
+    mcp::Server server(backend, {});
+    const QJsonObject asked = send(server, {{"jsonrpc", "2.0"}, {"id", 1}, {"method", "initialize"},
+                                            {"params", QJsonObject{{"protocolVersion", "2025-06-18"}, {"capabilities", QJsonObject{}}}}});
+    EXPECT_EQ(asked.value("id").toInt(), 1);
+    const QJsonObject result = asked.value("result").toObject();
+    EXPECT_EQ(result.value("protocolVersion").toString(), QStringLiteral("2025-06-18")); // as asked
+    EXPECT_EQ(result.value("serverInfo").toObject().value("name").toString(), QStringLiteral("brokenliquid"));
+    EXPECT_TRUE(result.value("capabilities").toObject().contains("tools"));
+    EXPECT_TRUE(result.value("instructions").toString().contains(QLatin1String("in a test")));
+
+    // A version it does not know is answered with the newest it does.
+    const QJsonObject newer = send(server, {{"jsonrpc", "2.0"}, {"id", "two"}, {"method", "initialize"},
+                                            {"params", QJsonObject{{"protocolVersion", "2099-01-01"}}}});
+    EXPECT_EQ(newer.value("id").toString(), QStringLiteral("two"));
+    EXPECT_EQ(newer.value("result").toObject().value("protocolVersion").toString(), QStringLiteral("2025-11-25"));
+}
+
+TEST(Mcp, AnswersWhatNeedsAnAnswer) {
+    FakeBackend backend;
+    mcp::Server server(backend, {});
+    EXPECT_TRUE(server.handle(R"({"jsonrpc":"2.0","method":"notifications/initialized"})").isEmpty());
+    EXPECT_TRUE(server.handle(R"({"jsonrpc":"2.0","id":3,"result":{}})").isEmpty()); // an answer to nothing it asked
+    EXPECT_EQ(send(server, {{"jsonrpc", "2.0"}, {"id", 4}, {"method", "ping"}}).value("result").toObject(), QJsonObject());
+
+    const auto code = [&](const QByteArray& message) {
+        return QJsonDocument::fromJson(server.handle(message)).object().value("error").toObject().value("code").toInt();
+    };
+    EXPECT_EQ(code("{not json"), -32700);
+    EXPECT_EQ(code("[1, 2]"), -32600);
+    EXPECT_EQ(code(R"({"jsonrpc":"2.0","id":5,"method":"resources/list"})"), -32601);
+    EXPECT_EQ(code(R"({"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"format_disk"}})"), -32602);
+}
+
+TEST(Mcp, ListsItsTools) {
+    const QJsonArray tools = mcp::Server::toolList().value("tools").toArray();
+    QStringList names;
+    for (const QJsonValue& t : tools) {
+        const QJsonObject tool = t.toObject();
+        names << tool.value("name").toString();
+        EXPECT_FALSE(tool.value("description").toString().isEmpty());
+        EXPECT_EQ(tool.value("inputSchema").toObject().value("type").toString(), QStringLiteral("object"));
+    }
+    EXPECT_EQ(names, (QStringList{"python", "inspect", "api_reference", "picture"}));
+}
+
+TEST(Mcp, ToolsGoToTheBackend) {
+    FakeBackend backend;
+    mcp::Server server(backend, QStringLiteral("# Ref\n\n## A\n\nfillet rounds edges.\n\n### B\n\nchamfer cuts them.\n"));
+    QJsonObject r = call(server, "python", {{"code", "print(1)"}});
+    EXPECT_EQ(textOf(r), QStringLiteral("printed"));
+    EXPECT_FALSE(r.value("isError").toBool());
+    ASSERT_EQ(backend.ran.size(), 1u);
+    EXPECT_EQ(backend.ran[0], QStringLiteral("print(1)"));
+    EXPECT_TRUE(call(server, "python", {{"code", "fail"}}).value("isError").toBool());
+    EXPECT_TRUE(call(server, "python").value("isError").toBool()); // no code
+    EXPECT_EQ(backend.ran.size(), 2u);
+
+    call(server, "inspect");
+    ASSERT_EQ(backend.ran.size(), 3u);
+    EXPECT_TRUE(backend.ran[2].contains(QLatin1String("_bl_inspect")));
+
+    EXPECT_TRUE(textOf(call(server, "api_reference")).contains(QLatin1String("chamfer cuts")));
+    const QString found = textOf(call(server, "api_reference", {{"search", "FILLET"}}));
+    EXPECT_TRUE(found.startsWith(QLatin1String("## A")));
+    EXPECT_FALSE(found.contains(QLatin1String("chamfer")));
+    EXPECT_TRUE(textOf(call(server, "api_reference", {{"search", "loft"}})).contains(QLatin1String("Nothing")));
+
+    r = call(server, "picture", {{"view", "top"}, {"size", 5000}});
+    const QJsonArray content = r.value("content").toArray();
+    ASSERT_EQ(content.size(), 2);
+    EXPECT_EQ(content[0].toObject().value("type").toString(), QStringLiteral("image"));
+    EXPECT_EQ(QByteArray::fromBase64(content[0].toObject().value("data").toString().toLatin1()), QByteArray("PNG"));
+    EXPECT_EQ(backend.views.back(), QStringLiteral("top"));
+    EXPECT_EQ(backend.sizes.back(), 1200);
+    EXPECT_TRUE(call(server, "picture", {{"view", "sideways"}}).value("isError").toBool());
+    EXPECT_EQ(backend.views.size(), 1u);
+}
+
+TEST(Mcp, AHeadlessSession) {
+    needFonts();
+    mcp::HeadlessBackend backend;
+    mcp::Server server(backend, {});
+
+    // Names stay from one call to the next; a last expression is printed; input() reads nothing.
+    EXPECT_FALSE(backend.python(QStringLiteral("x = 6")).error);
+    EXPECT_EQ(backend.python(QStringLiteral("x * 7")).text.trimmed(), QStringLiteral("42"));
+    const mcp::Reply waiting = backend.python(QStringLiteral("input()"));
+    EXPECT_TRUE(waiting.error);
+    EXPECT_TRUE(waiting.text.contains(QLatin1String("EOFError"))) << waiting.text.toStdString();
+    const mcp::Reply wrong = backend.python(QStringLiteral("bl.new_part().extrude(None, 5)"));
+    EXPECT_TRUE(wrong.error);
+    EXPECT_TRUE(wrong.text.contains(QLatin1String("Error"))) << wrong.text.toStdString();
+
+    const mcp::Reply built = backend.python(QStringLiteral(
+        "part = bl.new_part()\n"
+        "sk = part.sketch('Front')\n"
+        "sk.rectangle_center((0, 0), width=40, height=20)\n"
+        "base = part.extrude(sk, depth=10, name='Base')\n"));
+    ASSERT_FALSE(built.error) << built.text.toStdString();
+    const QString seen = textOf(call(server, "inspect"));
+    EXPECT_TRUE(seen.contains(QLatin1String("(active)"))) << seen.toStdString();
+    EXPECT_TRUE(seen.contains(QLatin1String("Base (extrude): ok"))) << seen.toStdString();
+    EXPECT_TRUE(seen.contains(QLatin1String("8000 mm3"))) << seen.toStdString();
+    EXPECT_TRUE(seen.contains(QLatin1String("40 x 20 x 10 mm"))) << seen.toStdString();
+    EXPECT_FALSE(backend.python(QStringLiteral("'_bl_inspect' in dir()")).text.contains(QLatin1String("True"))); // nothing left behind
+
+    const mcp::Reply front = backend.picture(QStringLiteral("front"), 300);
+    ASSERT_FALSE(front.error) << front.text.toStdString();
+    const QImage image = QImage::fromData(front.png, "PNG");
+    ASSERT_EQ(image.size(), QSize(300, 300));
+    const QColor background = image.pixelColor(299, 0);
+    EXPECT_NE(image.pixelColor(150, 150), background); // the part is in the middle
+    // Seen from the front, 40 wide and 20 high: the middle row is covered further than the middle column.
+    int across = 0, down = 0;
+    for (int i = 0; i < 300; ++i) {
+        across += image.pixelColor(i, 150) != background;
+        down += image.pixelColor(150, i) != background;
+    }
+    EXPECT_NEAR(static_cast<double>(across) / down, 2.0, 0.3);
+
+    EXPECT_FALSE(backend.python(QStringLiteral("part.close()")).error);
+    EXPECT_TRUE(backend.picture(QStringLiteral("iso"), 300).error); // nothing open
+}
+
+namespace {
+
+// Stands in for the BrokenLiquid window on a thread of its own: answers "window ran <code>", and
+// goes away when asked to run "close".
+class FakeWindow : public QThread {
+public:
+    explicit FakeWindow(QString name) : m_name(std::move(name)) {}
+    std::atomic<bool> listening{false};
+
+protected:
+    void run() override {
+        QLocalServer server;
+        listening = server.listen(m_name);
+        if (!listening || !server.waitForNewConnection(10000)) {
+            return;
+        }
+        std::unique_ptr<QLocalSocket> socket(server.nextPendingConnection());
+        while (socket->waitForReadyRead(10000)) {
+            while (socket->canReadLine()) {
+                const QJsonObject request = QJsonDocument::fromJson(socket->readLine()).object();
+                const QString code = request.value("code").toString();
+                if (code == QLatin1String("close")) {
+                    socket->disconnectFromServer();
+                    return;
+                }
+                const mcp::Reply reply{QStringLiteral("window ran ") + code, false, {}};
+                socket->write(QJsonDocument(mcp::toJson(reply)).toJson(QJsonDocument::Compact) + '\n');
+                socket->waitForBytesWritten(5000);
+            }
+        }
+    }
+
+private:
+    QString m_name;
+};
+
+} // namespace
+
+TEST(Mcp, WorksInTheWindowWhileItIsOpen) {
+    const QString name = QStringLiteral("bl-test-") + QUuid::createUuid().toString(QUuid::Id128);
+    qputenv("BL_MCP_WINDOW", name.toUtf8());
+    struct Unset {
+        ~Unset() { qunsetenv("BL_MCP_WINDOW"); }
+    } unset;
+    EXPECT_EQ(mcp::windowServerName(), name);
+    {
+        mcp::AutoBackend alone;
+        EXPECT_TRUE(alone.where().contains(QLatin1String("without a window")));
+    }
+
+    FakeWindow window(name);
+    window.start();
+    for (int i = 0; i < 200 && !window.listening; ++i) {
+        QThread::msleep(10);
+    }
+    ASSERT_TRUE(window.listening);
+    mcp::AutoBackend backend;
+    EXPECT_TRUE(backend.where().contains(QLatin1String("window the user has open")));
+    const mcp::Reply first = backend.python(QStringLiteral("1 + 1"));
+    EXPECT_FALSE(first.error);
+    EXPECT_EQ(first.text, QStringLiteral("window ran 1 + 1"));
+
+    // The window closes while it works: the assistant is told, and the rest is done headless.
+    const mcp::Reply lost = backend.python(QStringLiteral("close"));
+    EXPECT_TRUE(lost.error);
+    EXPECT_TRUE(lost.text.contains(QLatin1String("closed"))) << lost.text.toStdString();
+    window.wait(5000);
+    const mcp::Reply after = backend.python(QStringLiteral("6 * 7"));
+    EXPECT_FALSE(after.error) << after.text.toStdString();
+    EXPECT_EQ(after.text.trimmed(), QStringLiteral("42"));
+    EXPECT_TRUE(backend.where().contains(QLatin1String("without a window")));
+}

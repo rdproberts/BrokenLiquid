@@ -18,6 +18,8 @@
 #include "doc/PartFile.h"
 #include "doc/Thumbnail.h"
 #include "doc/Rebuild.h"
+#include "sketch/Dxf.h"
+#include "sketch/Solver.h"
 #include "drawing/DrawingDocument.h"
 #include "drawing/DrawingFile.h"
 #include "kernel/Measure.h"
@@ -137,8 +139,10 @@ bool isAssemblyFile(const QString& path) {
     return QFileInfo(path).suffix().compare(QLatin1String(assembly::kAssemblyExtension), Qt::CaseInsensitive) == 0;
 }
 
+bool isDxfFile(const QString& path) { return QFileInfo(path).suffix().compare(QLatin1String("dxf"), Qt::CaseInsensitive) == 0; }
+
 bool isOpenable(const QString& path) {
-    return doc::isImportFile(path) || isPartFile(path) || isAssemblyFile(path) || drawing::isDrawingFile(path);
+    return doc::isImportFile(path) || isPartFile(path) || isAssemblyFile(path) || drawing::isDrawingFile(path) || isDxfFile(path);
 }
 
 QString q(const std::string& s) { return QString::fromStdString(s); }
@@ -299,6 +303,11 @@ MainWindow::MainWindow(QWidget* parent)
 }
 
 MainWindow::~MainWindow() {
+    if (m_assistantDemo.joinable()) {
+        delete m_assistants; // its connections close, and the client stops waiting
+        m_assistants = nullptr;
+        m_assistantDemo.join();
+    }
     python::Interpreter::instance().shutdown(); // while what scripts held is still there
     python::Interpreter::instance().setHost(nullptr);
     m_command.reset();
@@ -381,12 +390,13 @@ void MainWindow::registerCommands() {
     command("file.makeDrawing", tr("Make Drawing"), "make-drawing", QKeySequence(),
             tr("Make a drawing of this part or assembly"), [this] { makeDrawing(); });
     command("file.open", tr("Open…"), "open", QKeySequence::Open,
-            tr("Open a part, an assembly or a drawing, or a STEP, IGES or BREP file as a new part"), [this] {
+            tr("Open a part, an assembly or a drawing, or a STEP, IGES, BREP, STL, OBJ or 3MF file as a new part"), [this] {
         const QString startDir = q(Settings::global().get<std::string>("files.lastDir", ""));
         const QStringList paths = QFileDialog::getOpenFileNames(
             this, tr("Open"), startDir,
-            tr("All supported (*.blpart *.blasm *.bldraw %1);;BrokenLiquid parts (*.blpart);;"
-               "BrokenLiquid assemblies (*.blasm);;BrokenLiquid drawings (*.bldraw);;STEP, IGES and BREP files (%1);;"
+            tr("All supported (*.blpart *.blasm *.bldraw %1 *.dxf);;BrokenLiquid parts (*.blpart);;"
+               "BrokenLiquid assemblies (*.blasm);;BrokenLiquid drawings (*.bldraw);;STEP, IGES, BREP and mesh files (%1);;"
+               "DXF files (*.dxf);;"
                "All files (*)")
                 .arg(doc::importPatterns()));
         openFiles(paths);
@@ -398,7 +408,7 @@ void MainWindow::registerCommands() {
     command("file.saveAs", tr("Save As…"), "save", QKeySequence::SaveAs, tr("Save the active document under a new name"),
             [this] { saveDocument(m_activeView, true); });
     command("file.export", tr("Export…"), "export", QKeySequence(),
-            tr("Save the visible bodies as STEP, IGES, BREP, STL, OBJ or glTF, or a drawing as PDF, DXF, SVG or PNG"),
+            tr("Save the visible bodies as STEP, IGES, BREP, STL, OBJ, glTF or 3MF, or a drawing as PDF, DXF, SVG or PNG"),
             [this] { exportDocument(); });
     command("file.print", tr("Print…"), "print", QKeySequence::Print, tr("Print the drawing at its true scale"),
             [this] { printDrawing(); });
@@ -416,10 +426,10 @@ void MainWindow::registerCommands() {
     command("assembly.bom", tr("Bill of Materials"), "bom", QKeySequence(),
             tr("The parts the assembly is made of, how many of each, and their mass"), [this] { showBom(); });
     command("insert.body", tr("Imported Body…"), "open", QKeySequence(),
-            tr("Add the solids of a STEP, IGES or BREP file to the active part"), [this] {
+            tr("Add the solids of a STEP, IGES, BREP, STL, OBJ or 3MF file to the active part"), [this] {
                 const QString startDir = q(Settings::global().get<std::string>("files.lastDir", ""));
                 const QString path = QFileDialog::getOpenFileName(this, tr("Insert Imported Body"), startDir,
-                                                                  tr("STEP, IGES and BREP files (%1)").arg(doc::importPatterns()));
+                                                                  tr("STEP, IGES, BREP and mesh files (%1)").arg(doc::importPatterns()));
                 if (!path.isEmpty()) {
                     insertFile(path);
                 }
@@ -704,6 +714,18 @@ void MainWindow::registerCommands() {
                     showStatus(tr("Select the entities to relate; the Property Panel lists the relations that fit."));
                 }
             });
+    command("sketch.importDxf", tr("Insert DXF…"), "open", QKeySequence(),
+            tr("Add the lines, arcs and circles of a DXF file to the sketch"), [this] {
+                SketchEditor* editor = sketchEditor();
+                if (!editor) {
+                    return;
+                }
+                const QString startDir = q(Settings::global().get<std::string>("files.lastDir", ""));
+                const QString path = QFileDialog::getOpenFileName(this, tr("Insert DXF"), startDir, tr("DXF files (*.dxf)"));
+                if (!path.isEmpty()) {
+                    editor->insertDxf(path);
+                }
+            });
     command("sketch.construction", tr("Construction Geometry"), "construction", QKeySequence(Qt::Key_X),
             tr("Turn the selected sketch curves into construction geometry, or back"), [this] {
                 if (SketchEditor* editor = sketchEditor()) {
@@ -819,7 +841,7 @@ void MainWindow::buildMenus() {
     addAll(tutorials, {"learn.part", "learn.assembly", "learn.drawing"});
     addAll(help, {"help.basics"});
     help->addMenu(tutorials);
-    addAll(help, {"help.keys", "help.python", nullptr, "help.graphics", "help.logs", nullptr, "help.updates", "help.about"});
+    addAll(help, {"help.keys", "help.python", "help.assistant", nullptr, "help.graphics", "help.logs", nullptr, "help.updates", "help.about"});
 }
 
 void MainWindow::buildQuickAccess() {
@@ -919,7 +941,7 @@ void MainWindow::buildCommandBar() {
     m_commandBar->addGroup(sketch, {"sketch.polygon", "sketch.point"});
     m_commandBar->addGroup(sketch, {"sketch.fillet", "sketch.offset", "sketch.convert", "sketch.mirror"});
     m_commandBar->addFlyout(sketch, tr("Trim"), {"sketch.trim", "sketch.extend"});
-    m_commandBar->addGroup(sketch, {"sketch.relation", "sketch.construction", "sketch.doctor"});
+    m_commandBar->addGroup(sketch, {"sketch.relation", "sketch.construction", "sketch.doctor", "sketch.importDxf"});
 
     const int assemblyTab = m_commandBar->addTab(tr("Assembly"));
     m_assemblyTab = assemblyTab;
@@ -1178,7 +1200,7 @@ doc::Document* MainWindow::newPart() {
     auto document = std::make_unique<doc::Document>(doc::DocumentType::Part, tr("Part%1").arg(++m_partCounter),
                                                     std::move(model));
     DocumentView* view = addDocument(std::move(document));
-    showStatus(tr("New part. Sketch on a plane to begin, or Insert > Imported Body for a STEP, IGES or BREP file."));
+    showStatus(tr("New part. Sketch on a plane to begin, or Insert > Imported Body for a STEP, IGES, BREP or mesh file."));
     return view->document();
 }
 
@@ -1483,15 +1505,55 @@ void MainWindow::openFile(const QString& path) {
         openDrawing(path);
         return;
     }
+    if (isDxfFile(path)) {
+        openDxf(path);
+        return;
+    }
     if (!doc::isImportFile(path)) {
         QMessageBox::information(
             this, tr("Open"),
-            tr("BrokenLiquid opens parts (.blpart), assemblies (.blasm), drawings (.bldraw) and STEP, IGES and BREP "
-               "files (.step, .stp, .iges, .igs, .brep, .brp).\n\n%1")
+            tr("BrokenLiquid opens parts (.blpart), assemblies (.blasm), drawings (.bldraw), STEP, IGES and BREP "
+               "files (.step, .stp, .iges, .igs, .brep, .brp), meshes (.stl, .obj, .3mf) and DXF files.\n\n%1")
                 .arg(path));
         return;
     }
     importAsync(path, false);
+}
+
+void MainWindow::openDxf(const QString& path) {
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly)) {
+        QMessageBox::warning(this, tr("Open"), tr("%1 cannot be opened: %2").arg(path, file.errorString()));
+        return;
+    }
+    const QByteArray text = file.readAll();
+    doc::SketchFeature s;
+    const sketch::DxfImport r = sketch::addDxf(s.sketch, std::string_view(text.constData(), static_cast<std::size_t>(text.size())));
+    if (!r.error.empty()) {
+        QMessageBox::warning(this, tr("Open"), QString::fromStdString(r.error) + QStringLiteral("\n\n") + path);
+        return;
+    }
+    s.plane = *doc::resolvePlane(doc::PlaneRef{}, doc::BuildState{}); // the Front plane
+    s.planeName = QStringLiteral("Front Plane");
+    s.name = QStringLiteral("Sketch1");
+    s.status = sketch::solve(s.sketch).status;
+    doc::PartModel model;
+    model.units = defaultUnits();
+    model.sketchCount = 1;
+    doc::Feature entry;
+    entry.id = s.id;
+    entry.type = doc::FeatureType::Sketch;
+    model.features.push_back(entry);
+    model.sketches.push_back(std::move(s));
+    addDocument(std::make_unique<doc::Document>(doc::DocumentType::Part, QFileInfo(path).completeBaseName(), std::move(model)));
+    if (m_activeView) { // the drawing as it was drawn
+        m_activeView->viewer()->setStandardView(render::StandardView::Front);
+        m_activeView->viewer()->fitAll();
+    }
+    addRecentFile(path);
+    showStatus(tr("%n line(s) and arc(s) of the DXF file are in Sketch1 on the Front plane: extrude it to make a body.", nullptr,
+                  r.curves()),
+               10000);
 }
 
 void MainWindow::insertFile(const QString& path) {
@@ -1683,7 +1745,7 @@ void MainWindow::updateSketchActions() {
             a->setChecked(editor && editor->tool() == def.tool);
         }
     }
-    for (const char* id : {"sketch.relation", "sketch.construction"}) {
+    for (const char* id : {"sketch.relation", "sketch.construction", "sketch.importDxf"}) {
         if (QAction* a = m_registry->action(QString::fromLatin1(id))) {
             a->setEnabled(editor != nullptr);
         }
@@ -2237,7 +2299,8 @@ void MainWindow::exportDocument() {
                                       {kernel::ExportFormat::Brep, tr("BREP (*.brep *.brp)")},
                                       {kernel::ExportFormat::Stl, tr("STL mesh (*.stl)")},
                                       {kernel::ExportFormat::Obj, tr("OBJ mesh (*.obj)")},
-                                      {kernel::ExportFormat::Glb, tr("glTF binary (*.glb)")}};
+                                      {kernel::ExportFormat::Glb, tr("glTF binary (*.glb)")},
+                                      {kernel::ExportFormat::ThreeMf, tr("3MF for 3D printing (*.3mf)")}};
     const QString lastExtension = q(s.get<std::string>("export.lastFormat", "step"));
     QStringList texts;
     QString selected = filters.front().text;
@@ -3226,6 +3289,7 @@ void MainWindow::closeEvent(QCloseEvent* event) {
     saveLayout();
     Settings::global().save();
     event->accept();
+    startInstaller();
 }
 
 // --- Smoke test ------------------------------------------------------------------------------------
@@ -3247,6 +3311,10 @@ void MainWindow::runDemo(const QString& demo) {
     }
     if (demo.startsWith(QLatin1String("drawing"))) {
         runDrawingDemo(demo);
+        return;
+    }
+    if (demo == QLatin1String("assistant")) {
+        runAssistantDemo();
         return;
     }
     if (demo.startsWith(QLatin1String("python"))) {
@@ -3616,7 +3684,7 @@ void MainWindow::runDemo(const QString& demo) {
                 // The finished part in every export format, next to the screenshot.
                 const QString base = QFileInfo(m_smokeOut).absolutePath() + QStringLiteral("/demo-export.");
                 for (const auto format : {kernel::ExportFormat::Step, kernel::ExportFormat::Stl, kernel::ExportFormat::Obj,
-                                          kernel::ExportFormat::Glb}) {
+                                          kernel::ExportFormat::Glb, kernel::ExportFormat::ThreeMf}) {
                     const auto bodies = doc::exportBodiesOf(activeDocument()->model(), kernel::isMeshFormat(format));
                     const QString file = base + QLatin1String(kernel::exportExtension(format));
                     const kernel::ExportResult r = kernel::exportBodies(bodies, file.toStdWString(), format);
@@ -4927,7 +4995,8 @@ void MainWindow::runSmokeTest(const QString& pngPath, const QString& demo) {
                                demo.startsWith(QLatin1String("revolve")) || demo.startsWith(QLatin1String("recover")) ||
                                demo.startsWith(QLatin1String("sweep")) || demo.startsWith(QLatin1String("loft")) ||
                                demo.startsWith(QLatin1String("assembly")) || demo.startsWith(QLatin1String("drawing")) ||
-                               demo.startsWith(QLatin1String("python")) || demo.startsWith(QLatin1String("save"));
+                               demo.startsWith(QLatin1String("python")) || demo.startsWith(QLatin1String("save")) ||
+                               demo == QLatin1String("assistant");
             const bool assembly = demo.startsWith(QLatin1String("assembly")) || demo.startsWith(QLatin1String("drawing-assembly"));
             if (assembly && !m_activeView) {
                 openDemoAssembly();
@@ -4938,7 +5007,7 @@ void MainWindow::runSmokeTest(const QString& pngPath, const QString& demo) {
             const int settle = fresh ? 700 : 0;
             QTimer::singleShot(settle, this, [this, demo] { runDemo(demo); });
             // Drawing demos click on the sheet once it is shown.
-            const int work = demo.startsWith(QLatin1String("drawing")) ? 2000 : 900;
+            const int work = demo.startsWith(QLatin1String("drawing")) || demo == QLatin1String("assistant") ? 3000 : 900;
             QTimer::singleShot(settle + work, this, [this, pngPath] {
                 QWidget* popup = QApplication::activePopupWidget();
                 QWidget* target = popup ? popup : QApplication::activeModalWidget() ? QApplication::activeModalWidget() : this;

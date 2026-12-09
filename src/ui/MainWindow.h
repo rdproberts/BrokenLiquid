@@ -2,6 +2,7 @@
 
 #include "kernel/Export.h"
 #include "kernel/Import.h"
+#include "mcp/Server.h"
 #include "python/Interpreter.h"
 #include "render/OcctViewer.h"
 #include "ui/DocumentView.h"
@@ -19,6 +20,7 @@
 #include <functional>
 #include <memory>
 #include <optional>
+#include <thread>
 #include <vector>
 
 class QDockWidget;
@@ -61,6 +63,7 @@ struct Sheet;
 namespace bl::ui {
 
 class AssemblyTreePanel;
+class AssistantLink;
 class CommandRegistry;
 class CommandBar;
 class DocumentView;
@@ -120,6 +123,12 @@ public:
     void runBenchmark(const QString& jsonPath, double splashSeconds);
     // Random commands, clicks and keys for `steps` steps, then exit (scripts/monkey.ps1).
     void runMonkey(unsigned seed, int steps = 600);
+
+    // What an assistant asks for through the MCP server (AssistantLink, PLAN.md 6.13): Python, run as
+    // a script is (one undo step for each document it changes; Esc stops it), and a picture of the
+    // active document.
+    mcp::Reply runForAssistant(const QString& code);
+    mcp::Reply pictureForAssistant(const QString& view, int size);
 
     // CommandHost
     PropertyPanel& panel() override { return *m_panel; }
@@ -224,6 +233,7 @@ private:
     bool mayWrite(const DocumentView* view, const QString& path);
     void closePristine(); // the empty part from the start, when something else is opened
     void openPart(const QString& path);
+    void openDxf(const QString& path); // a new part with the DXF file as a sketch on the Front plane
     static Units newDocumentUnits(); // from the Options
     // Assemblies (MainWindowAssembly.cpp)
     void openAssembly(const QString& path);
@@ -279,6 +289,7 @@ private:
     void openViewModel(const QUuid& view);
     void runDrawingDemo(const QString& demo);
     void runScriptDemo(const QString& demo);
+    void runAssistantDemo(); // an assistant's client on a thread, through AssistantLink
     void runSheetDemo(const QString& demo, drawing::DrawingDocument& document);
     void runDrawingIssuesDemo(drawing::DrawingDocument& document);
     // Help (MainWindowHelp.cpp)
@@ -297,6 +308,9 @@ private:
     void runLearnDemo(const QString& demo); // "learn-part": the whole tutorial, done as it says
     void checkForUpdates(bool asked);
     void showRelease(const Release& release, bool asked);
+    // Downloads the release's installer, checks it, and closes the window to let it install (PLAN.md 10.5).
+    void installUpdate(const Release& release);
+    void startInstaller(); // as the window closes
     // Scripts (MainWindowScripts.cpp)
     class ScriptHost;
     struct ScriptHostDeleter {
@@ -313,6 +327,7 @@ private:
     void holdForScript(DocumentView* view);
     void showScriptChanges();
     void keepAlive();
+    void writeConsole(const QString& text, bool error); // what scripts print
     // Export (File > Export): visible bodies to STEP, STL, OBJ or glTF, on a worker thread.
     void exportDocument();
     // Autosave
@@ -368,6 +383,7 @@ private:
     void showRebuildIssues();
     void showGlInfo();
     void showAbout();
+    void showAssistantSetup(); // Help > Connect an AI Assistant
     void runDemo(const QString& demo);
     void openDemoAssembly();                     // the bench vice, its files in a temporary folder
     void runAssemblyDemo(const QString& demo);   // on the open assembly: "assembly-mate", "assembly-move"
@@ -417,6 +433,7 @@ private:
     PythonConsole* m_console = nullptr;
     HelpWindow* m_help = nullptr;
     QNetworkAccessManager* m_network = nullptr; // made for the first update check
+    QString m_updateInstaller;                  // downloaded and checked: runs when the window closes
     bool m_reportingException = false;
     std::unique_ptr<ScriptHost, ScriptHostDeleter> m_scriptHost;
     struct ScriptDocument {
@@ -426,6 +443,8 @@ private:
     std::vector<ScriptDocument> m_scriptDocuments; // while a script runs
     int m_scriptDepth = 0;
     QString m_scriptFolder; // the console's current folder
+    AssistantLink* m_assistants = nullptr;
+    std::thread m_assistantDemo;
     QElapsedTimer m_alive;
     QMenu* m_pluginMenu = nullptr;
     std::vector<python::Interpreter::Plugin> m_plugins;

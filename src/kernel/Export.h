@@ -7,6 +7,8 @@
 //   STL   triangle mesh, binary or ASCII, millimetres
 //   OBJ   triangle mesh with a .mtl file for colours, millimetres
 //   GLB   binary glTF 2.0: one mesh and material per body, metres, Y up (as the format requires)
+//   3MF   for 3D printing: one closed mesh per body (vertices shared, as slicers want), with its
+//         name and colour, millimetres
 
 #include <TopoDS_Face.hxx>
 #include <TopoDS_Shape.hxx>
@@ -22,10 +24,10 @@
 
 namespace bl::kernel {
 
-enum class ExportFormat { Step, Iges, Brep, Stl, Obj, Glb };
+enum class ExportFormat { Step, Iges, Brep, Stl, Obj, Glb, ThreeMf };
 
 // The format for a file name's extension (case-insensitive): .step/.stp, .iges/.igs, .brep/.brp, .stl,
-// .obj, .glb.
+// .obj, .glb, .3mf.
 std::optional<ExportFormat> exportFormatFor(const std::filesystem::path& file);
 // The usual extension without the dot ("step", "iges", "stl", ...).
 const char* exportExtension(ExportFormat format);

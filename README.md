@@ -66,9 +66,9 @@ stick included, and keeps its settings beside it.
 | **Parts** | Extrude, revolve, sweep and loft (adding or cutting material), fillet, chamfer, shell, draft, holes, linear and circular patterns, mirror, reference geometry, combine, move/copy body, equations, materials, mass properties, appearances |
 | **Assemblies** | Insert components, standard mates with clear error messages, drag parts within their remaining freedom, interference check, bill of materials |
 | **Drawings** | ISO and ANSI sheets, standard, projected, section and detail views, model dimensions, auto-dimensioning, hole callouts, BOM with balloons, one-click Auto Drawing, PDF, DXF and SVG export |
-| **Files** | Our own `.blpart`, `.blasm` and `.bldraw` files, STEP, IGES and BREP in and out, STL, OBJ and glTF export |
-| **Automation** | A Python API (anything you can click, a script can do) and a command line for batch jobs |
-| **Install** | Windows 10/11 installer and a portable zip |
+| **Files** | Our own `.blpart`, `.blasm` and `.bldraw` files, STEP, IGES and BREP in and out, STL, OBJ and 3MF in and out (meshes become bodies), glTF export |
+| **Automation** | A Python API (anything you can click, a script can do), a command line for batch jobs, and an MCP server through which AI assistants model, measure and look at parts |
+| **Install** | Windows 10/11 installer and a portable zip that update themselves from GitHub releases; Linux (AppImage), macOS later |
 
 Not in v1: sheet metal, weldments, surfacing, configurations, simulation, CAM and rendering.
 They're on the list for later (see [After v1](#after-v1)). The full plan is in
@@ -109,11 +109,13 @@ part number, description and any other properties you add.
 Equations and global variables drive dimensions and feature values (`Sketch1.D1 = Width / 2`).
 Faces and edges keep their names when you change something earlier in the history, so a fillet
 stays on the edge you picked. Parts save as `.blpart` files, and File > Export writes STEP, IGES, BREP,
-STL, OBJ and glTF (`.glb`), relative to a coordinate system if you like. STEP, IGES and BREP files open
-too, with the colours of their faces. Unsaved changes are
+STL, OBJ, glTF (`.glb`) and 3MF, relative to a coordinate system if you like. STEP, IGES and BREP files open
+too, with the colours of their faces, and so do the STL, OBJ and 3MF files of 3D printing: their
+triangles become bodies, solids where they close, with flat areas as single faces. Unsaved changes are
 autosaved every few minutes, and after a crash BrokenLiquid offers to bring them back. Crash reports
 stay on your PC: you decide whether to attach one to a bug report. The check for new versions is off
-until you turn it on, and all it does is read the public list of releases.
+until you turn it on, and all it does is read the public list of releases; a new version installs
+itself when you say so, after its download has been checked against what was published.
 
 With phase 4 you can put parts together. Insert part files (or other assemblies, which stay rigid),
 then mate their faces, edges, planes and origins: coincident, parallel, perpendicular, tangent,

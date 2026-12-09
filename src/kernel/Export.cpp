@@ -34,11 +34,15 @@
 #include <XCAFDoc_DocumentTool.hxx>
 #include <XCAFDoc_ShapeTool.hxx>
 
+#include <QByteArray>
+#include <QtCore/private/qzipwriter_p.h>
+
 #include <nlohmann/json.hpp>
 #include <spdlog/spdlog.h>
 
 #include <algorithm>
 #include <cctype>
+#include <charconv>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
@@ -46,6 +50,7 @@
 #include <fstream>
 #include <limits>
 #include <numbers>
+#include <unordered_map>
 
 namespace bl::kernel {
 namespace {
@@ -342,6 +347,179 @@ void writeGlb(const std::vector<ExportBody>& bodies, const std::filesystem::path
     result.ok = true;
 }
 
+// --- 3MF -------------------------------------------------------------------------------------------
+// A zip of XML (3MF core specification 1.3): one object per body. Slicers want closed meshes whose
+// triangles share vertices, so the faces' own vertices along their common edges are welded.
+
+struct WeldedMesh {
+    std::vector<std::array<float, 3>> vertices;
+    std::vector<std::array<std::uint32_t, 3>> triangles;
+};
+
+WeldedMesh weld(const Mesh& mesh, double tolerance) {
+    WeldedMesh welded;
+    const double cell = tolerance * 2.0;
+    struct Key {
+        std::int64_t x, y, z;
+        bool operator==(const Key&) const = default;
+    };
+    struct Hash {
+        std::size_t operator()(const Key& k) const {
+            return std::hash<std::int64_t>()(k.x * 73856093 ^ k.y * 19349663 ^ k.z * 83492791);
+        }
+    };
+    std::unordered_map<Key, std::vector<std::uint32_t>, Hash> cells;
+    const auto keyOf = [cell](double x, double y, double z) {
+        return Key{std::int64_t(std::floor(x / cell)), std::int64_t(std::floor(y / cell)), std::int64_t(std::floor(z / cell))};
+    };
+    std::vector<std::uint32_t> map(mesh.positions.size() / 3);
+    for (std::size_t i = 0; i < map.size(); ++i) {
+        const float* p = &mesh.positions[i * 3];
+        const Key key = keyOf(p[0], p[1], p[2]);
+        std::uint32_t found = std::numeric_limits<std::uint32_t>::max();
+        for (std::int64_t dx = -1; dx <= 1 && found == std::numeric_limits<std::uint32_t>::max(); ++dx) {
+            for (std::int64_t dy = -1; dy <= 1 && found == std::numeric_limits<std::uint32_t>::max(); ++dy) {
+                for (std::int64_t dz = -1; dz <= 1; ++dz) {
+                    const auto it = cells.find(Key{key.x + dx, key.y + dy, key.z + dz});
+                    if (it == cells.end()) {
+                        continue;
+                    }
+                    for (std::uint32_t v : it->second) {
+                        const auto& q = welded.vertices[v];
+                        const double d2 = (q[0] - p[0]) * (q[0] - p[0]) + (q[1] - p[1]) * (q[1] - p[1]) + (q[2] - p[2]) * (q[2] - p[2]);
+                        if (d2 <= tolerance * tolerance) {
+                            found = v;
+                            break;
+                        }
+                    }
+                    if (found != std::numeric_limits<std::uint32_t>::max()) {
+                        break;
+                    }
+                }
+            }
+        }
+        if (found == std::numeric_limits<std::uint32_t>::max()) {
+            found = static_cast<std::uint32_t>(welded.vertices.size());
+            welded.vertices.push_back({p[0], p[1], p[2]});
+            cells[key].push_back(found);
+        }
+        map[i] = found;
+    }
+    for (std::size_t t = 0; t + 2 < mesh.indices.size(); t += 3) {
+        const std::uint32_t a = map[mesh.indices[t]], b = map[mesh.indices[t + 1]], c = map[mesh.indices[t + 2]];
+        if (a != b && b != c && a != c) { // welding can close up a sliver
+            welded.triangles.push_back({a, b, c});
+        }
+    }
+    return welded;
+}
+
+void appendNumber(std::string& out, double value) {
+    char buffer[32];
+    const auto [end, ec] = std::to_chars(buffer, buffer + sizeof buffer, static_cast<float>(value)); // shortest, no locale
+    out.append(buffer, ec == std::errc() ? end : buffer);
+}
+
+std::string xmlEscaped(const std::string& text) {
+    std::string out;
+    for (const char c : text) {
+        switch (c) {
+        case '&': out += "&amp;"; break;
+        case '<': out += "&lt;"; break;
+        case '>': out += "&gt;"; break;
+        case '"': out += "&quot;"; break;
+        default: out += c;
+        }
+    }
+    return out;
+}
+
+std::string hexColor(const std::array<double, 3>& srgb) {
+    static const char* const digits = "0123456789ABCDEF";
+    std::string out = "#";
+    for (const double c : srgb) {
+        const int v = std::clamp(static_cast<int>(std::lround(c * 255.0)), 0, 255);
+        out += digits[v / 16];
+        out += digits[v % 16];
+    }
+    return out;
+}
+
+void writeThreeMf(const std::vector<ExportBody>& bodies, const std::filesystem::path& file, ExportResult& result) {
+    std::string model;
+    model.reserve(1 << 20);
+    model += R"(<?xml version="1.0" encoding="UTF-8"?>)" "\n"
+             R"(<model unit="millimeter" xml:lang="en-US" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02">)" "\n"
+             R"( <metadata name="Application">BrokenLiquid</metadata>)" "\n"
+             " <resources>\n  <basematerials id=\"1\">\n";
+    for (const ExportBody& body : bodies) {
+        model += "   <base name=\"" + xmlEscaped(body.name) + "\" displaycolor=\"" + hexColor(body.color) + "\"/>\n";
+    }
+    model += "  </basematerials>\n";
+    std::string build = " <build>\n";
+    int id = 2;
+    for (std::size_t b = 0; b < bodies.size(); ++b) {
+        const ExportBody& body = bodies[b];
+        const WeldedMesh mesh = weld(collectMesh(body.shape), meshTolerance(body.shape, MeshQuality::Fine).linear * 0.05);
+        if (mesh.triangles.empty()) {
+            continue;
+        }
+        model += "  <object id=\"" + std::to_string(id) + "\" type=\"model\" name=\"" + xmlEscaped(body.name) +
+                 "\" pid=\"1\" pindex=\"" + std::to_string(b) + "\">\n   <mesh>\n    <vertices>\n";
+        for (const auto& v : mesh.vertices) {
+            model += "     <vertex x=\"";
+            appendNumber(model, v[0]);
+            model += "\" y=\"";
+            appendNumber(model, v[1]);
+            model += "\" z=\"";
+            appendNumber(model, v[2]);
+            model += "\"/>\n";
+        }
+        model += "    </vertices>\n    <triangles>\n";
+        for (const auto& t : mesh.triangles) {
+            model += "     <triangle v1=\"" + std::to_string(t[0]) + "\" v2=\"" + std::to_string(t[1]) + "\" v3=\"" +
+                     std::to_string(t[2]) + "\"/>\n";
+        }
+        model += "    </triangles>\n   </mesh>\n  </object>\n";
+        build += "  <item objectid=\"" + std::to_string(id) + "\"/>\n";
+        ++id;
+    }
+    if (id == 2) {
+        result.error = "The bodies have no triangles to export.";
+        return;
+    }
+    model += " </resources>\n" + build + " </build>\n</model>\n";
+
+    const QByteArray types = R"(<?xml version="1.0" encoding="UTF-8"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+ <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+ <Default Extension="model" ContentType="application/vnd.ms-package.3dmanufacturing-3dmodel+xml"/>
+</Types>
+)";
+    const QByteArray relations = R"(<?xml version="1.0" encoding="UTF-8"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+ <Relationship Target="/3D/3dmodel.model" Id="rel0" Type="http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel"/>
+</Relationships>
+)";
+    {
+        QZipWriter zip(QString::fromStdU16String(file.u16string()));
+        if (zip.status() != QZipWriter::NoError) {
+            result.error = "The file could not be created.";
+            return;
+        }
+        zip.setCompressionPolicy(QZipWriter::AlwaysCompress);
+        zip.addFile(QStringLiteral("[Content_Types].xml"), types);
+        zip.addFile(QStringLiteral("_rels/.rels"), relations);
+        zip.addFile(QStringLiteral("3D/3dmodel.model"), QByteArray::fromStdString(model));
+        zip.close();
+        if (zip.status() != QZipWriter::NoError) {
+            result.error = "The 3MF file could not be written.";
+            return;
+        }
+    }
+    result.ok = true;
+}
+
 } // namespace
 
 std::optional<ExportFormat> exportFormatFor(const std::filesystem::path& file) {
@@ -364,6 +542,9 @@ std::optional<ExportFormat> exportFormatFor(const std::filesystem::path& file) {
     if (ext == ".glb") {
         return ExportFormat::Glb;
     }
+    if (ext == ".3mf") {
+        return ExportFormat::ThreeMf;
+    }
     return std::nullopt;
 }
 
@@ -375,12 +556,14 @@ const char* exportExtension(ExportFormat format) {
     case ExportFormat::Stl: return "stl";
     case ExportFormat::Obj: return "obj";
     case ExportFormat::Glb: return "glb";
+    case ExportFormat::ThreeMf: return "3mf";
     }
     return "";
 }
 
 bool isMeshFormat(ExportFormat format) {
-    return format == ExportFormat::Stl || format == ExportFormat::Obj || format == ExportFormat::Glb;
+    return format == ExportFormat::Stl || format == ExportFormat::Obj || format == ExportFormat::Glb ||
+           format == ExportFormat::ThreeMf;
 }
 
 TopoDS_Shape detachedCopy(const TopoDS_Shape& shape) {
@@ -445,6 +628,7 @@ ExportResult exportBodies(const std::vector<ExportBody>& bodies, const std::file
             case ExportFormat::Stl: writeStl(valid, to, options.stlAscii, result); break;
             case ExportFormat::Obj: writeObj(valid, to, result); break;
             case ExportFormat::Glb: writeGlb(valid, to, result); break;
+            case ExportFormat::ThreeMf: writeThreeMf(valid, to, result); break;
             }
         });
     } catch (const Standard_Failure& f) {

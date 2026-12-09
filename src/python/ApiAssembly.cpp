@@ -260,7 +260,7 @@ void exportTo(const PyAssembly& a, const py::object& path, const std::string& qu
     const QString file = pathOf(path);
     const std::optional<kernel::ExportFormat> format = kernel::exportFormatFor(file.toStdWString());
     if (!format) {
-        throw Error("The file name has to end in .step, .iges, .brep, .stl, .obj or .glb.");
+        throw Error("The file name has to end in .step, .iges, .brep, .stl, .obj, .glb or .3mf.");
     }
     kernel::ExportOptions options;
     options.quality = qualityFrom(quality);
@@ -508,7 +508,7 @@ void defineAssembly(py::module_& m) {
                 return d;
             },
             "{\"volume\": mm³, \"area\": mm², \"mass\": g (None if a part has no material), \"center\": (x, y, z)}")
-        .def("export", &exportTo, "path"_a, "quality"_a = "normal", "Writes what is visible as .step, .iges, .brep, .stl, .obj or .glb.");
+        .def("export", &exportTo, "path"_a, "quality"_a = "normal", "Writes what is visible as .step, .iges, .brep, .stl, .obj, .glb or .3mf.");
 }
 
 } // namespace bl::python

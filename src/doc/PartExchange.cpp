@@ -10,7 +10,7 @@
 
 namespace bl::doc {
 
-QString importPatterns() { return QStringLiteral("*.step *.stp *.iges *.igs *.brep *.brp"); }
+QString importPatterns() { return QStringLiteral("*.step *.stp *.iges *.igs *.brep *.brp *.stl *.obj *.3mf"); }
 
 bool isImportFile(const QString& path) { return kernel::importFormatFor(path.toStdWString()).has_value(); }
 

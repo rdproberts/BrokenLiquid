@@ -119,6 +119,8 @@ public:
     const sketch::Sketch& sketch() const { return m_feature.sketch; }
     const sketch::SolveResult& solveResult() const { return m_solve; }
     void toggleConstruction(); // selected curves
+    // Adds the lines, arcs and circles of a DXF file (one undo step); false after saying why not.
+    bool insertDxf(const QString& path);
     void showRelations(bool on);
     void shadeRegions(bool on);
 

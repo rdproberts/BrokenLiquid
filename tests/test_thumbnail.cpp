@@ -58,6 +58,31 @@ TEST(Thumbnail, ABoxFillsThePicture) {
     EXPECT_NE(left, right);
 }
 
+TEST(Thumbnail, SeenFromEachSide) {
+    // 40 long in X, 10 in Y, 20 in Z: each view shows the two sizes across it, the longer filling it.
+    const TopoDS_Shape box = BRepPrimAPI_MakeBox(gp_Pnt(-20, -5, -10), gp_Pnt(20, 5, 10)).Shape();
+    const auto extent = [&](const kernel::ViewDirection& view) {
+        const std::vector<std::uint8_t> picture = kernel::drawThumbnail({{.shape = box}}, kSize, view);
+        int left = kSize, right = -1, top = kSize, bottom = -1;
+        for (int y = 0; y < kSize; ++y) {
+            for (int x = 0; x < kSize; ++x) {
+                if (at(picture, x, y)[3] > 128) {
+                    left = std::min(left, x), right = std::max(right, x);
+                    top = std::min(top, y), bottom = std::max(bottom, y);
+                }
+            }
+        }
+        return std::pair(right - left + 1, bottom - top + 1);
+    };
+    const auto [frontWide, frontHigh] = extent({{0, 0, 1}, {0, 1, 0}}); // X across, Y up
+    EXPECT_NEAR(static_cast<double>(frontWide) / frontHigh, 4.0, 0.6);
+    const auto [topWide, topHigh] = extent({{0, 1, 0}, {0, 0, -1}}); // X across, Z up the page
+    EXPECT_NEAR(static_cast<double>(topWide) / topHigh, 2.0, 0.3);
+    const auto [sideWide, sideHigh] = extent({{1, 0, 0}, {0, 1, 0}}); // Z across, Y up
+    EXPECT_NEAR(static_cast<double>(sideWide) / sideHigh, 2.0, 0.3);
+    EXPECT_GT(frontWide, kSize * 8 / 10); // the longer side fills it
+}
+
 TEST(Thumbnail, LeavesTheShapeAsItWas) {
     const TopoDS_Shape box = BRepPrimAPI_MakeBox(10.0, 10.0, 10.0).Shape();
     EXPECT_FALSE(kernel::drawThumbnail({{.shape = box}}, kSize).empty());

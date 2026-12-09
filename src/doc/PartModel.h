@@ -405,7 +405,7 @@ struct PatternParams {
     bool operator==(const PatternParams&) const = default;
 };
 
-// A body imported from a STEP, IGES or BREP file (a dumb solid other features can build on).
+// A body imported from a STEP, IGES, BREP, STL, OBJ or 3MF file (a dumb solid other features can build on).
 struct ImportParams {
     TopoDS_Shape shape;
     QString sourceFile;

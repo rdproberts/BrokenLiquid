@@ -22,7 +22,10 @@
         "pcre2",
         "thread",
         "testlib",
-        "windeployqt"
+        { "name": "windeployqt", "platform": "windows" },
+        { "name": "fontconfig", "platform": "linux" },
+        { "name": "xcb", "platform": "linux" },
+        { "name": "xcb-xlib", "platform": "linux" }
       ]
     },
     "qtsvg",

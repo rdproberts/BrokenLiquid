@@ -38,6 +38,11 @@ public:
     // 0 when the script ran to its end, else its exit code (1 after an error, which was printed).
     int runFile(const QString& path, const QStringList& arguments = {});
     int runText(const QString& text, const QString& name = QStringLiteral("<script>"));
+    // As runText, but what the text defines is kept for the next call (`bl` is imported), and the
+    // value of a last expression is printed, as in the console. input() reads nothing. For
+    // assistants working through the MCP server (PLAN.md 6.13).
+    int runKept(const QString& text, const QString& name = QStringLiteral("<assistant>"));
+    void forgetKept(); // starts the kept names afresh
 
     // The console: one line at a time.
     enum class Push {
