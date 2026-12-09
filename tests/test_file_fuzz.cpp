@@ -23,6 +23,7 @@
 #include <TopoDS.hxx>
 
 #include <QDir>
+#include <QFile>
 #include <QFileInfo>
 #include <QGuiApplication>
 #include <QTemporaryDir>
@@ -313,6 +314,22 @@ TEST(FileFuzz, DamagedModelsFailCleanly) {
     }
     ASSERT_TRUE(doc::savePart(part, original));
     fuzz(original, 150, openPart);
+}
+
+// The ten benchmark parts: every kind of feature (chamfers of two distances, shells, drafts, lofts,
+// sweeps, holes, mirrors, patterns, an imported body), each damaged a few times. A chamfer of 0.25
+// and 1e300 crashed the modelling library before sizes were limited to the largest model.
+TEST(FileFuzz, DamagedBenchmarkPartsFailCleanly) {
+    QTemporaryDir dir;
+    ASSERT_TRUE(dir.isValid());
+    const QFileInfoList parts = QDir(QStringLiteral(BL_BENCH_PARTS)).entryInfoList({QStringLiteral("*.blpart")});
+    ASSERT_EQ(parts.size(), 10);
+    for (const QFileInfo& part : parts) {
+        SCOPED_TRACE(part.fileName().toStdString());
+        const QString original = dir.filePath(part.fileName());
+        ASSERT_TRUE(QFile::copy(part.filePath(), original));
+        fuzz(original, 12, openPart);
+    }
 }
 
 // The hinge: three components of two part files, mated.
