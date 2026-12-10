@@ -38,8 +38,10 @@ mouse and keyboard habits, with its own terminology, icons, look and file format
    layout and workflow, so nothing has to be learned from scratch. Names, icons, artwork and
    file formats are designed for BrokenLiquid (terminology in §3.4).
 2. **Local first.** No account, no login and no telemetry by default. Works fully offline.
-3. **Small v1, room to grow.** v1 covers parts, assemblies and drawings only. Architecture
-   choices leave room for the items in FUTURE_FEATURES.md without a rewrite.
+3. **Finished before it ships, room to grow.** There is no public beta. v1 covers parts,
+   assemblies and drawings, with the breadth Phase 8 adds (§12.1): splines and text, threads,
+   sheet metal, surfaces, configurations, motion, rendering and more. Architecture choices leave
+   room for the items in FUTURE_FEATURES.md without a rewrite.
 4. **Reliable before clever.** A smaller feature set that never corrupts a model or silently
    breaks a reference is better than a large, fragile one.
 5. **Scriptable.** Every UI command is a registered command with a Python entry point. Anything
@@ -51,14 +53,14 @@ mouse and keyboard habits, with its own terminology, icons, look and file format
 
 | Area | In v1 | Deferred (see FUTURE_FEATURES.md) |
 |---|---|---|
-| **App shell** | Splash screen, Home screen, classic CAD layout, command search, Light and Dark themes, undo/redo, autosave and crash recovery | Mouse gestures, selection breadcrumbs, multiple viewports, toolbar customisation UI |
-| **Sketching** | 2D sketches on planes and planar faces, core entities, geometric relations, dimensions, constraint solver, status colours, trim/extend/offset/mirror, projecting model edges | 3D sketch, sketch text, blocks, sketch pictures (splines are a v1.1 candidate) |
-| **Part features** | Extrude, Revolve, Sweep, Loft (add and cut), Fillet, Chamfer, Shell, Draft, Hole (simple + "Hole Builder Lite"), Linear/Circular Pattern, Mirror, reference planes/axes/points/coordinate systems, Combine, Move/Copy Body, equations and global variables, materials, mass properties, measure, section view, appearances | Sheet metal, weldments, surfaces, variable fillet, rib, dome, wrap, configurations, modelled threads |
-| **Assemblies** | Insert components, fixed/floating, move/rotate with remaining freedom, standard mates, mate error reporting, interference check, BOM data, hide/suppress/transparency | Advanced and mechanical mates, exploded views, in-context editing, component patterns, motion |
+| **App shell** | Splash screen, Home screen, classic CAD layout, command search, Light and Dark themes, undo/redo, autosave and crash recovery. *Phase 8:* 3D mouse support, navigation presets, an assistant panel, Report a Problem | Mouse gestures, selection breadcrumbs, multiple viewports, toolbar customisation UI |
+| **Sketching** | 2D sketches on planes and planar faces, core entities, geometric relations, dimensions, constraint solver, status colours, trim/extend/offset/mirror, projecting model edges. *Phase 8:* splines, ellipses and conics, sketch text, sketch patterns, helix and spiral, curves projected onto faces, SVG in and out | 3D sketch, blocks, sketch pictures |
+| **Part features** | Extrude, Revolve, Sweep, Loft (add and cut), Fillet, Chamfer, Shell, Draft, Hole (simple + "Hole Builder Lite"), Linear/Circular Pattern, Mirror, reference planes/axes/points/coordinate systems, Combine, Move/Copy Body, equations and global variables, materials, mass properties, measure, section view, appearances. *Phase 8:* modelled threads, primitives, rib, web, dome, emboss and wrap, thin features, variable and face fillets, curve-driven patterns, split and scale, direct face editing, configurations, mesh to solid, sheet metal, surfaces, plastic-part features, weldments, analysis displays, rendering | Mold tools, library features, defeature |
+| **Assemblies** | Insert components, fixed/floating, move/rotate with remaining freedom, standard mates, mate error reporting, interference check, BOM data, hide/suppress/transparency. *Phase 8:* exploded views, mechanical and limit mates, motion studies, component patterns, in-context editing, standard parts, robot-simulator export | Large-assembly mode, simplified representations, assembly features |
 | **Drawings** | Sheets and templates (ISO and ANSI), three-view layout, model/projected/section/detail/isometric views, hidden-line projection, model-dimension import, auto-dimension, centre marks, hole callouts, notes, BOM table and auto balloons, **one-click Auto Drawing**, PDF/DXF/SVG export | GD&T, surface-finish and weld symbols, broken/broken-out/auxiliary views, revision tables, DWG |
-| **Data exchange** | Native `.blpart` / `.blasm` / `.bldraw`, STEP AP214/AP242 and IGES import/export, STL/OBJ/glTF export | 3MF, DWG, JT, proprietary kernel and native CAD formats |
+| **Data exchange** | Native `.blpart` / `.blasm` / `.bldraw`, STEP AP214/AP242 and IGES import/export, STL/OBJ/glTF export. *Phase 7:* 3MF export; STL, OBJ and 3MF import; DXF into sketches and drawings. *Phase 8:* send to a slicer, closed meshes to solids, point clouds, board outlines from PCB (Gerber) files | DWG, JT, proprietary kernel and native CAD formats |
 | **Extensibility** | Embedded Python API, headless command line, Python plugins; parts keep the data of add-ons that are not installed (ADR 0009) | Add-ons (optional modules bundled in the installer, installed from Tools > Add-ons, ADR 0009) with the first one; C++ plugin ABI for others, plugin marketplace |
-| **Shipping** | Windows 10/11 x64 installer and portable zip, file associations, signed binaries, update check, local crash dumps | Linux, macOS, Microsoft Store, delta updates |
+| **Shipping** | Windows 10/11 x64 installer and portable zip, file associations, signed binaries, update check, local crash dumps. *Phase 7:* updates that install themselves, Linux (AppImage), macOS. *Phase 8:* ARM64 Windows and Linux, .deb, .rpm and Flatpak packages, winget, a browser viewer | Microsoft Store, delta updates |
 
 ---
 
@@ -229,6 +231,7 @@ produces a usable first-draft drawing (§6.9).
 | **C++ + Qt 6 + Open CASCADE (OCCT) + embedded Python** | OCCT, native | **Chosen.** Native speed, the kernel's own language, proven CAD UI stack, Python for reach |
 | C# / .NET + WPF or WinUI + OCCT via C++/CLI wrapper | OCCT through interop | Good Windows UI, but every kernel call crosses a hand-maintained interop layer; Windows-only UI; two-language complexity in the hottest code |
 | Rust + egui/Slint + truck or Fornjot | Pure-Rust kernels | Excellent language, but the Rust B-rep kernels are early-stage and OCCT bindings are partial. Revisit for isolated modules later |
+| C++ + SMLib (open source since October 2026, in NVIDIA's USD BRep) | SMLib, native | Not available when the stack was chosen. Looked at again in ADR 0011: Open CASCADE stays; SMLib is a reference for single operations |
 | Electron/Tauri + opencascade.js (WebAssembly) | OCCT compiled to WASM | Slower kernel, memory limits, heavy runtime. Good fit for a future **web viewer**, not the main app |
 | Python + PySide6 + pythonOCC | OCCT via Python | Fastest to prototype, but slow at scale and harder to package. Python is used as the *scripting layer* instead |
 | Fork an existing open-source CAD application (LGPL) | OCCT | Large head start, but brings a different UI paradigm, a different scene graph and a large legacy codebase. Making it feel like the classic layout means fighting it. Use open-source CAD code as a **reference** and reuse individual LGPL components |
@@ -1155,6 +1158,39 @@ Closed since:
   The modelling library's parallel mode was tried first: it halved those times but made
   ordinary parts 5–15% slower, so it stays off.
 
+### 11.6 Release rules
+
+What users of young CAD tools complain about most is rarely a missing feature: it is a file that no
+longer rebuilds after an update, a reference that is silently lost, a crash at startup on their
+graphics card, an update that goes wrong, and modelling that gets slower from one version to the
+next. These rules hold for every release from Phase 8 on, and `scripts/check.ps1` checks the ones a
+script can check.
+
+1. **Old files keep working.** Every release opens every part, assembly and drawing saved by any
+   earlier release and rebuilds it to the same result. A corpus of files saved by each release
+   (the benchmark parts and assemblies at least) is rebuilt by the check and compared: volume, face
+   and edge counts, mate results, drawing views. A file saved by a newer release is refused with
+   the version it needs, and is never changed.
+2. **No silent loss of a reference.** A rebuild that cannot find a face, edge or sketch entity
+   again marks the feature, says which reference is gone and keeps the feature's last good result
+   until the user repairs or accepts it (§6.5).
+3. **Releases are few and stable.** A release comes with notes on what changed, and the file
+   format changes only when it must (noted in the release notes). Builds between releases are a
+   separate, opt-in channel.
+4. **Startup survives the graphics driver.** If the app crashed while setting up graphics, the next
+   start uses software OpenGL once, says so, and tries the graphics card again the time after. A
+   lost graphics device is recovered without closing the window; if that fails, unsaved work goes
+   to crash recovery first.
+5. **Updates are safe.** The updater never restarts the computer, keeps the previous version until
+   the new one has started, and explains a failed install in plain words with what to do.
+6. **No slowdowns.** No release is more than 20% slower than the one before on any benchmark
+   (§11.3) without a reason written in its notes. Large sketches (a thousand circles) and patterns
+   of fillets are in the benchmark set.
+7. **Crash reports are useful and private.** A report carries the stack, the last command and the
+   version, stays on the computer, and is sent only by the user (Report a Problem, §12.1).
+8. **Nothing blocks a file.** No size limit on parts beyond the computer's memory; a lock left by a
+   crashed session never stops the file from opening.
+
 ---
 
 ## 12. Roadmap
@@ -1172,9 +1208,10 @@ phases 2–5 partly in parallel once Phase 1 is done.
 | **5. Drawings** | 0.5 "Drawing" | 8–12 wks | Sheets, templates, title blocks, all v1 views, HLR engine, annotations, model dimensions, Auto Dimension, hole callouts, BOM + auto balloons, **Auto Drawing**, PDF/DXF/SVG export, associative updates | Auto Drawing meets the 80% target on benchmarks; exported PDFs print correctly at scale |
 | **6. Polish & ship** | 1.0 | 4–6 wks | Final splash art and icon set, Python console + docs, Learn tutorials, installer, signing, file associations, (thumbnails), update check, crash dumps, performance pass, bug-fix | Performance budgets met; zero known data-loss bugs; installer passes a clean-machine install test (signed once a certificate is chosen, §10.4) |
 | **7. Reach** | 1.0 | 6–9 wks | MCP server (`blcli mcp`, §6.13): AI assistants that speak the Model Context Protocol inspect, model, measure, render and export, live in the open window or headless; Help > Connect an AI Assistant gives the settings. In-app update: the installer from the latest release is downloaded, checked against its SHA-256 and installed, and the app starts again. 3D printing: 3MF export; STL, OBJ and 3MF import as bodies. DXF import into sketches and drawings. Linux build (AppImage), built and tested under WSL; macOS later, on a Mac | An assistant models a benchmark part through the MCP server; an update installs itself from a test release feed; exported 3MF files read back the same; the Linux build passes the tests |
+| **8. Breadth** | 1.0 | 40–60 wks | What §12.1 lists: sketch splines, text and patterns; threads, primitives and the other part features; configurations; direct face editing; mesh to solid; sheet metal; surfaces; plastic parts and weldments; analysis displays; rendering; exploded views, mechanical mates and motion; standard parts; 3D mouse, assistant panel, more packages and a browser viewer. The release rules of §11.6 apply from here on | Every item has its tests and benchmark scenarios; the acceptance set gains the Phase 8 parts below, each built through the window, Python and MCP; no benchmark is more than 20% slower than at the end of Phase 7 |
 
-**Total:** roughly **45–66 weeks** for one developer. There is no public beta: the initial scope
-is finished first.
+**Total:** roughly **85–125 weeks** for one developer (Phases 0–7: 45–66, Phase 8: 40–60). There
+is no public beta: the initial scope, Phase 8 included, is finished first.
 
 **Every phase** adds benchmark scenarios for what it built and ends with a benchmark snapshot
 (§11.3). Phase 6's "performance budgets met" is checked on the reference laptop (§11.5).
@@ -1187,6 +1224,97 @@ is finished first.
   with counterbore/countersink holes · imported STEP part with added features.
 - *Assemblies:* bench vice (~10 parts) · shaft + bearings + pulleys (concentric/distance) ·
   hinge (angle mate, moving).
+- *Phase 8 parts:* threaded bolt and nut (external and internal, with a 3D-printing clearance) ·
+  sheet-metal bracket with flanges, hem and a flat pattern DXF · surfaced bottle (lofted surface,
+  thickened) · enclosure with lip, snap fits and bosses · weldment frame with a cut list · part
+  in three configurations from a table · mesh (STL) turned into a solid and then filleted ·
+  plate of 1,024 holes drawn in one sketch, changed and rebuilt (in under a second).
+- *Phase 8 assemblies:* gear train (gear mates, driven by a motion study) · bench vice exploded,
+  with explode lines in its drawing · bolted joint from the standard parts library.
+
+### 12.1 Phase 8: Breadth
+
+Phase 8 widens v1 to the range of tools people now expect of a free CAD application, so that
+the first release can replace one for most hobby and small-shop work. Sizes are for one developer:
+S is days to 2 weeks, M 2 to 6 weeks, L 1 to 3 months. Items marked *(moved)* came from
+FUTURE_FEATURES.md. The order inside each group is the order of work.
+
+**Sketching**
+
+| Item | Size | Notes |
+|---|---|---|
+| Splines: through points and by control points, with tangent handles *(moved)* | M | Fit and control-point forms, degree 3 and 5; curvature combs while editing; the solver treats control points as points |
+| Ellipse, partial ellipse, conic *(moved)* | S | |
+| Sketch text from installed fonts, as profiles *(moved)* | M | Font, size, bold/italic, along a line or an arc; extrudes, cuts and embosses |
+| Linear and circular patterns of sketch entities | S | With their relations, so a dimension changes every copy |
+| Add Relations to a whole sketch at once, curvature-continuous (G2) relation | S | |
+| Helix and spiral, curves projected onto faces, intersection curves *(moved)* | M | Paths for sweeps, threads and springs |
+| SVG into sketches; a sketch out as DXF or SVG | S | DXF in is Phase 7 |
+
+**Part modelling**
+
+| Item | Size | Notes |
+|---|---|---|
+| Modelled threads *(moved)* | M | ISO metric, UN and pipe threads, internal and external, on a hole or a shaft; a clearance for 3D printing; the cosmetic thread stays for drawings |
+| Primitives: box, cylinder, sphere, cone, torus, coil spring, pipe along a path | S | Each a feature with its own Property Panel; quickest way to block out a part, for people and for scripts |
+| Rib, web, dome *(moved)* | S | |
+| Emboss, engrave and wrap a sketch or text onto a face *(moved)* | M | |
+| Thin extrude and revolve *(moved)* | S | |
+| Variable-radius fillets, face fillets, setback corners *(moved)* | M | |
+| Pattern along a curve, fill pattern | S | |
+| Split body, split face, scale body *(moved)* | S | |
+| Direct face editing: push/pull, offset, move, replace and delete faces, also on imported bodies *(moved)* | L | Recorded as features, so they rebuild |
+| Configurations: sets of values and suppression states per part, from a table *(moved)* | L | Each configuration can be inserted in an assembly and shown in a drawing |
+| Closed meshes (STL, OBJ, 3MF) to solids | M | Flat, cylindrical and other analytic faces recognised; other areas kept as flat facets |
+| Plate joints for laser cutting (finger joints, tab and slot) and dogbone reliefs for CNC | S | |
+
+**Sheet metal** *(moved)*: base, edge and mitre flanges with corner options (butt, overlap),
+tabs, hems, jogs and sketched bends; converting a solid; fold and unfold; flat pattern with DXF
+export and a bend table; rules per material (thickness, bend radius, K-factor); flat-pattern views
+in drawings. **L**
+
+**Surfaces** *(moved)*: extruded, revolved, swept and lofted surfaces; boundary and N-sided patch
+surfaces; offset and ruled surfaces; knit, trim, untrim, extend and thicken; replace face. **L**
+
+**Plastic parts and weldments** *(moved)*: lip and groove, snap-fit hooks, mounting bosses with
+ribs; structural members along sketch lines from a profile library, trims and end caps, gussets,
+and a cut list for drawings. **L**
+
+**Analysis displays** *(moved)*: zebra stripes, curvature map and combs, draft analysis, minimum
+distance between bodies, deviation between two bodies, saved section views. **M**
+
+**Rendering** *(moved)*: physically based appearances (metal, roughness, glass) and environment
+lighting in the viewport; a render mode with path tracing, lights and cameras, and image export.
+**L**
+
+**Assemblies**
+
+| Item | Size | Notes |
+|---|---|---|
+| Exploded views with explode lines *(moved)* | M | Also in drawings, with the BOM |
+| Mechanical mates (gear, rack and pinion, screw, cam, hinge, slot) and limit mates *(moved)* | M | |
+| Motion studies: drive a mate over time, parts stop at contacts, record and play back *(moved)* | L | |
+| Component patterns and mirrored components *(moved)* | S | |
+| Editing a part in the context of its assembly *(moved)* | L | References to other parts are listed and can be broken or frozen |
+| Standard parts: ISO and ANSI screws, nuts, washers, pins and bearings, sized on insert *(moved)* | M | Generated parts, not files to download |
+| Export for robot simulators (URDF) | S | Links from components, joints from mates |
+
+**3D printing and manufacturing**: Send to Slicer (finds installed slicers and opens the 3MF in
+one) *(moved)*; point clouds inserted, aligned and compared with a part; board outlines and holes
+from PCB (Gerber) files as sketches. **M**
+
+**Platform and reach**
+
+| Item | Size | Notes |
+|---|---|---|
+| 3D mouse (6-DOF device) support | M | |
+| Navigation presets: the mouse and key schemes people bring from other CAD tools | S | The §7.6 defaults stay the default |
+| Assistant panel in the window | M | Uses the MCP tools of §6.13 with a model the user chooses, local models included; asks before running anything that writes files |
+| Report a Problem | S | A prefilled issue draft (version, log, the last command, an optional screenshot) that the user reads and sends; nothing is sent by itself |
+| Plugins run only after the user approves their exact contents, and again after they change | S | A hash of the plugin's files, shown with what it asks to do |
+| `blcli run --param name=value`; a plain-text form of part files for version-control diffs | S | |
+| ARM64 builds for Windows and Linux; .deb, .rpm and Flatpak packages; winget *(moved)* | M | |
+| Browser viewer: open, look at, measure and section a shared part or assembly *(moved)* | L | WebAssembly; read-only in v1 |
 
 ---
 

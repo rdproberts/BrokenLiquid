@@ -75,14 +75,13 @@ in it to add BrokenLiquid to your menu. macOS comes later.
 | **Automation** | A Python API (anything you can click, a script can do), a command line for batch jobs, and an MCP server through which AI assistants model, measure and look at parts |
 | **Install** | Windows 10/11 installer and a portable zip that update themselves from GitHub releases; Linux (AppImage), macOS later |
 
-Not in v1: sheet metal, weldments, surfacing, configurations, simulation, CAM and rendering.
-They're on the list for later (see [After v1](#after-v1)). The full plan is in
+Phase 8 adds sheet metal, weldments, surfaces, configurations, threads, motion studies and
+rendering to the first release. Simulation and CAM come later (see [After v1](#after-v1)). The full plan is in
 [docs/PLAN.md](docs/PLAN.md).
 
 ## Where it's at
 
-The tools planned for version 1 are in; the last of the initial scope (phase 7) is being finished
-before the first release. Until 1.0 is out, keep copies of what matters to you. We're building it in phases, and each phase has to run and pass its tests before
+Phases 0 to 7 are done. Phase 8 widens version 1 before the first release. Until 1.0 is out, keep copies of what matters to you. We're building it in phases, and each phase has to run and pass its tests before
 the next one starts.
 
 | # | Phase | What's in it | Status |
@@ -94,7 +93,8 @@ the next one starts.
 | 4 | Assemblies | Components, mates, interference, BOM | Done |
 | 5 | Drawings | Views, hidden lines, annotations, Auto Drawing, PDF/DXF | Done |
 | 6 | Polish and release | Python console, tutorials, installer, update check, crash reports, performance | Done, but for signing |
-| 7 | Reach | AI assistants through MCP, updates that install themselves, 3D printing files (3MF, STL, OBJ), DXF into sketches, Linux | In progress |
+| 7 | Reach | AI assistants through MCP, updates that install themselves, 3D printing files (3MF, STL, OBJ), DXF into sketches, Linux | Done, but for macOS |
+| 8 | Breadth | Splines and sketch text, threads, sheet metal, surfaces, configurations, direct editing, exploded views and motion, standard parts, rendering, 3D mouse, more packages | Planned |
 
 With phase 3 you can extrude, revolve, sweep and loft sketches to add or cut material (an
 extrude can go up to a point or a surface, taper with a draft angle or cut away what is outside the
@@ -221,16 +221,14 @@ change. Each of them also has to come out of Auto Drawing complete and readable,
 
 ## After v1
 
-We'd rather ship a solid v1 than a half-finished everything, so the bigger ideas wait their turn.
-The near-term list lives in [docs/FUTURE_FEATURES.md](docs/FUTURE_FEATURES.md):
+Much of what used to be listed here (splines, exploded views, configurations, standard parts,
+sheet metal, surfaces, weldments, direct editing, motion studies, send-to-slicer) moved into
+version 1 with phase 8. What still comes after it is in
+[docs/FUTURE_FEATURES.md](docs/FUTURE_FEATURES.md), roughly:
 
-- **v1.1:** exploded views, splines, drag handles on features, a radial gesture menu, more mate
-  types, a macro recorder
-- **v1.2:** configurations and design tables, a full hole tool, a standard parts library
-  (fasteners, bearings), GD&T and revision tables
-- **v1.3:** sheet metal with flat-pattern DXF for laser cutting, 3MF export and send-to-slicer,
-  local version history
-- **v2:** surfacing, weldments, editing imported geometry directly, motion studies, a Linux build
+- **v1.x:** drag handles on features, a radial gesture menu, a macro recorder, a full hole tool,
+  GD&T and revision tables, local version history
+- **v2:** sketch blocks and 3D sketches, library features, large-assembly mode, simulation basics
 
 Further out, we'd like BrokenLiquid to handle more of the work that happens around a 3D model.
 [docs/LONG_TERM.md](docs/LONG_TERM.md) goes into detail, but roughly:
