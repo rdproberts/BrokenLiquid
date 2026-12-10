@@ -5,9 +5,10 @@
 //
 // Geometry is point-based: a line owns two points, a circle owns its centre (plus a radius), an
 // arc owns centre, start and end points (counter-clockwise from start to end; the radius is the
-// start-centre distance and the solver keeps the end on the same circle). Relations between
-// curves therefore mostly become relations between points, and "coincident" is just two points
-// held together.
+// start-centre distance and the solver keeps the end on the same circle), a spline owns the points
+// that define it (its control points, or the points it passes through). Relations between curves
+// therefore mostly become relations between points, and "coincident" is just two points held
+// together.
 
 #include <nlohmann/json_fwd.hpp>
 
@@ -20,7 +21,15 @@ namespace bl::sketch {
 
 using Id = int; // unique within a sketch, never reused
 
-enum class CurveType { Line, Circle, Arc };
+struct P2 {
+    double x = 0.0, y = 0.0;
+};
+
+inline P2 operator+(P2 a, P2 b) { return {a.x + b.x, a.y + b.y}; }
+inline P2 operator-(P2 a, P2 b) { return {a.x - b.x, a.y - b.y}; }
+inline P2 operator*(P2 a, double k) { return {a.x * k, a.y * k}; }
+
+enum class CurveType { Line, Circle, Arc, Spline };
 
 struct Point {
     Id id = 0;
@@ -37,13 +46,34 @@ struct Curve {
     Id id = 0;
     CurveType type = CurveType::Line;
     int number = 0;      // per-kind creation count ("Line3", "Arc1")
-    Id p1 = 0, p2 = 0;   // line endpoints / arc start and end
+    Id p1 = 0, p2 = 0;   // line endpoints / arc start and end / an open spline's first and last point
     Id center = 0;       // circle and arc
     double radius = 0.0; // circle only; an arc's radius follows its points
     bool construction = false;
 
+    // Splines. `points` are the control points in order or, with `fit`, the points the curve passes
+    // through. An open spline runs from points.front() (p1) to points.back() (p2); a closed one is
+    // periodic and has no ends (p1 = p2 = 0). A fit spline's end may have a tangent handle: a point
+    // that sets the direction and pull of the curve where it leaves that end (0: none, the end
+    // tangent follows the points). `knots`: a control spline's knot vector (clamped, points.size()
+    // + degree + 1 values); empty means evenly spaced.
+    std::vector<Id> points;
+    int degree = 0;
+    bool fit = false;
+    bool closed = false;
+    Id startHandle = 0, endHandle = 0;
+    std::vector<double> knots;
+
     bool operator==(const Curve&) const = default;
 };
+
+// Every point a curve owns, each once: centre, ends, then a spline's points and handles. The order
+// is the order of a Fix relation's anchors.
+std::vector<Id> pointsOf(const Curve& c);
+// Does the curve have two ends (lines, arcs, open splines)? Circles and closed splines do not.
+inline bool hasEnds(const Curve& c) { return c.p1 != 0 && c.p2 != 0; }
+// Circles and arcs.
+inline bool isRound(const Curve& c) { return c.type == CurveType::Circle || c.type == CurveType::Arc; }
 
 enum class ConstraintType {
     // Relations
@@ -101,6 +131,13 @@ public:
     // Counter-clockwise arc from start to end around the centre. The end point is moved onto the
     // circle through the start point if needed.
     Id addArc(double cx, double cy, double sx, double sy, double ex, double ey);
+    // Spline through the points (`fit`) or with them as control points; `degree` 1 to 5 (fit splines
+    // use 3 or 5). A closed spline needs at least three points, an open one two. Returns 0 if the
+    // points do not make a spline.
+    Id addSpline(const std::vector<P2>& points, bool fit, int degree = 3, bool closed = false);
+    // Gives a fit spline's start or end a tangent handle, placed where the curve already leaves that
+    // end. Returns the handle (the existing one if there is one), or 0 if the curve has no such end.
+    Id addHandle(Id spline, bool atEnd);
     Id addConstraint(Constraint c); // assigns the id
     // Convenience: a relation with its details filled in from the current geometry (Fix anchors,
     // tangent side). Returns 0 if the references do not suit the relation.

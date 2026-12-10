@@ -242,6 +242,25 @@ std::vector<Scenario> scenarios(const QString& partsDir) {
         r.check(result.converged, "did not converge");
     });
 
+    add("sketch.analyse.32-spline-profiles", "32 profiles closed by curves through points, tangent at one end, "
+        "solved with the analysis", [](Run& r) {
+        sketch::Sketch s = bench::splineProfiles(32);
+        sketch::SolveResult result;
+        r.time([&] { result = sketch::solve(s); });
+        r.check(result.converged, "did not converge");
+    });
+    add("sketch.regions.12x12-spline-weave", "The closed regions between 12 wavy splines across and 12 down", [](Run& r) {
+        const sketch::Sketch s = bench::splineWeave(12);
+        sketch::Contours c;
+        r.time([&] { c = sketch::findRegions(s); });
+        r.check(c.regions.size() == 121, "not 121 regions");
+    });
+    add("rebuild.sheet-256-spline-holes", "One sketch of 16 x 16 closed splines in an outline, extruded", [](Run& r) {
+        doc::PartModel m = bench::splineSheet(16);
+        r.time([&] { doc::rebuild(m); });
+        r.check(bench::allBuilt(m) && m.bodies.size() == 1, "the sheet failed");
+    });
+
     // --- Files ----------------------------------------------------------------------------------
     add("file.save.4096-circles", "Save a part whose sketch has 4096 dimensioned circles", [](Run& r) {
         const doc::PartModel m = bench::circlesSketchPart(64);

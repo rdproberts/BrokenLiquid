@@ -5,6 +5,7 @@
 #include "doc/Equations.h"
 #include "doc/Rebuild.h"
 #include "sketch/Dxf.h"
+#include "sketch/Spline.h"
 #include "ui/DocumentView.h"
 #include "ui/Icons.h"
 #include "ui/PropertyPanel.h"
@@ -22,6 +23,7 @@
 #include <gp_Circ.hxx>
 
 #include <QCheckBox>
+#include <QComboBox>
 #include <QFile>
 #include <QLabel>
 #include <QLineEdit>
@@ -179,7 +181,7 @@ std::optional<gp_Pln> planarFaceOf(const TopoDS_Shape& shape) {
 }
 
 bool isLine(const Curve* c) { return c && c->type == CurveType::Line; }
-bool isRound(const Curve* c) { return c && c->type != CurveType::Line; }
+bool isRound(const Curve* c) { return c && sketch::isRound(*c); }
 
 } // namespace
 
@@ -459,6 +461,10 @@ void SketchEditor::cancelGesture() {
 }
 
 void SketchEditor::endChain() {
+    if (m_tool == Tool::Spline && m_clicks.size() >= 2) {
+        finishSpline(false);
+        return;
+    }
     m_clicks.clear();
     m_chainStart = 0;
     m_chainStartTarget = 0;
@@ -546,9 +552,9 @@ bool SketchEditor::insertDxf(const QString& path) {
     beginEdit();
     sk() = std::move(added);
     commitEdit();
-    QString said = tr("%n line(s) and arc(s) from the DXF file.", nullptr, r.curves());
+    QString said = tr("%n curve(s) from the DXF file.", nullptr, r.curves());
     if (r.skipped > 0) {
-        said += QLatin1Char(' ') + tr("%n item(s) that are not lines or arcs (text, hatches, dimensions…) were left out.", nullptr, r.skipped);
+        said += QLatin1Char(' ') + tr("%n item(s) that are not curves (text, hatches, dimensions…) were left out.", nullptr, r.skipped);
     }
     m_host.showStatus(said, 8000);
     return true;
@@ -567,6 +573,89 @@ void SketchEditor::shadeRegions(bool on) {
 void SketchEditor::setPolygonSides(int sides) {
     m_polygonSides = std::clamp(sides, 3, 64);
     redraw();
+}
+
+void SketchEditor::setSplineForm(bool through, int degree) {
+    m_splineThrough = through;
+    m_splineDegree = degree >= 4 ? 5 : 3;
+    redraw();
+}
+
+void SketchEditor::finishSpline(bool closed) {
+    std::vector<Snap> clicks = std::move(m_clicks);
+    m_clicks.clear();
+    if (clicks.size() < (closed ? 3u : 2u)) {
+        redraw();
+        return;
+    }
+    std::vector<P2> pts;
+    for (const Snap& c : clicks) {
+        pts.push_back(c.at);
+    }
+    beginEdit();
+    Sketch& s = sk();
+    if (const Id id = s.addSpline(pts, m_splineThrough, m_splineDegree, closed)) {
+        const std::vector<Id> own = s.curve(id)->points;
+        for (size_t i = 0; i < own.size(); ++i) {
+            applySnap(own[i], clicks[i]);
+        }
+    }
+    commitEdit();
+}
+
+// What a spline shows besides itself: the control polygon of a control spline, the tangent
+// handles of a fit spline, and while it is selected or being dragged its curvature comb.
+void SketchEditor::drawSplineExtras(render::Drawing2d& d, const Curve& c, const Quantity_Color& color) const {
+    const Sketch& s = sketch();
+    if (!c.fit) {
+        std::vector<gp_Pnt2d> polygon;
+        for (Id p : c.points) {
+            polygon.push_back(g2(pointOf(s, p)));
+        }
+        if (c.closed && !c.points.empty()) {
+            polygon.push_back(g2(pointOf(s, c.points.front())));
+        }
+        d.strokes.push_back({std::move(polygon), color, 1.0f, Aspect_TOL_DOT});
+    }
+    for (const auto& [end, handle] : {std::pair{c.p1, c.startHandle}, std::pair{c.p2, c.endHandle}}) {
+        if (handle && end) {
+            d.line(g2(pointOf(s, end)), g2(pointOf(s, handle)), color, 1.2f);
+        }
+    }
+    const bool dragged = m_drag == Drag::Points && std::any_of(m_dragPoints.begin(), m_dragPoints.end(), [&](const auto& p) {
+        const Point* q = s.point(p.first);
+        return q && q->owner == c.id;
+    });
+    if (!m_selected.count(c.id) && !dragged) {
+        return;
+    }
+    // Curvature comb: teeth on the outside of each bend, as long as the curvature, the longest
+    // about 40 pixels.
+    const auto b = splineOf(s, c);
+    std::vector<double> ts;
+    std::vector<P2> pts;
+    b->sample(16, pts, &ts, 96);
+    std::vector<double> k(ts.size());
+    double most = 0.0;
+    for (size_t i = 0; i < ts.size(); ++i) {
+        const P2 d1 = b->derivative(ts[i]), d2 = b->derivative(ts[i], 2);
+        const double speed = length(d1);
+        k[i] = speed > 1e-12 ? cross(d1, d2) / (speed * speed * speed) : 0.0;
+        most = std::max(most, std::abs(k[i]));
+    }
+    if (most < 1e-12) {
+        return;
+    }
+    const double scale = 40.0 * m_px / most;
+    const Quantity_Color comb = palette().inference;
+    std::vector<gp_Pnt2d> envelope;
+    for (size_t i = 0; i < ts.size(); ++i) {
+        const P2 n = perpendicular(normalized(b->derivative(ts[i])));
+        const P2 tip = pts[i] - n * (k[i] * scale);
+        d.line(g2(pts[i]), g2(tip), comb, 0.8f);
+        envelope.push_back(g2(tip));
+    }
+    d.strokes.push_back({std::move(envelope), comb, 1.0f});
 }
 
 void SketchEditor::setFilletRadius(double mm) {
@@ -948,6 +1037,26 @@ void SketchEditor::toolClick(const Snap& snap) {
         }
         return;
     }
+    case Tool::Spline: {
+        // Click by click. The first point again closes the spline; the last point again, a
+        // double-click or Enter ends it.
+        const double reach = 8.0 * m_px;
+        if (!m_clicks.empty()) {
+            const Snap& first = m_clicks.front();
+            const Snap& last = m_clicks.back();
+            if (length(snap.at - last.at) < std::max(tiny, reach)) {
+                finishSpline(false);
+                return;
+            }
+            if (m_clicks.size() >= 3 && length(snap.at - first.at) < reach) {
+                finishSpline(true);
+                return;
+            }
+        }
+        m_clicks.push_back(snap);
+        redraw();
+        return;
+    }
     case Tool::Rectangle:
     case Tool::CenterRectangle: {
         if (m_clicks.empty()) {
@@ -1136,13 +1245,13 @@ std::vector<Id> SketchEditor::chainOf(Id curve) const {
     std::vector<Id> chain{curve};
     for (size_t i = 0; i < chain.size(); ++i) {
         const Curve* c = s.curve(chain[i]);
-        if (!c || c->type == CurveType::Circle) {
+        if (!c || !hasEnds(*c)) {
             continue;
         }
         for (Id end : {c->p1, c->p2}) {
             const P2 at = pointOf(s, end);
             for (const Curve& o : s.curves()) {
-                if (o.type == CurveType::Circle || o.construction != c->construction ||
+                if (!hasEnds(o) || o.construction != c->construction ||
                     std::find(chain.begin(), chain.end(), o.id) != chain.end()) {
                     continue;
                 }
@@ -1417,8 +1526,8 @@ std::optional<Constraint> SketchEditor::pendingDimension(P2 label) const {
     if (m_dimPicks.size() == 1) {
         const Hit& h = m_dimPicks[0];
         const Curve* k = h.kind == Hit::Curve ? s.curve(h.id) : nullptr;
-        if (!k) {
-            return std::nullopt;
+        if (!k || k->type == CurveType::Spline) {
+            return std::nullopt; // a spline has no size of its own: its points take the dimensions
         }
         c.refs = {k->id};
         c.type = k->type == CurveType::Line ? ConstraintType::Distance
@@ -1586,19 +1695,26 @@ void SketchEditor::closeValueEditor(bool apply) {
 
 std::vector<ConstraintType> SketchEditor::applicableRelations() const {
     const Sketch& s = sketch();
-    int points = 0, lines = 0, rounds = 0;
+    int points = 0, lines = 0, rounds = 0, splines = 0;
     for (Id id : m_selected) {
         if (s.point(id)) {
             ++points;
         } else if (const Curve* c = s.curve(id)) {
-            ++(c->type == CurveType::Line ? lines : rounds);
+            ++(c->type == CurveType::Line ? lines : c->type == CurveType::Spline ? splines : rounds);
         } else {
             return {}; // a relation or dimension is selected
         }
     }
     using T = ConstraintType;
     std::vector<T> out;
-    if (points == 0 && rounds == 0 && lines >= 1) {
+    if (splines > 0) {
+        // Tangent where a spline's end meets a line, an arc or another spline; a point on it.
+        if (points == 0 && splines + lines + rounds == 2) {
+            out = {T::Tangent};
+        } else if (points == 1 && splines == 1 && lines + rounds == 0) {
+            out = {T::PointOnCurve};
+        }
+    } else if (points == 0 && rounds == 0 && lines >= 1) {
         out = {T::Horizontal, T::Vertical};
         if (lines == 2) {
             out.insert(out.end(), {T::Parallel, T::Perpendicular, T::Collinear, T::Equal});
@@ -1621,7 +1737,7 @@ std::vector<ConstraintType> SketchEditor::applicableRelations() const {
     } else if (points == 2 && lines == 1 && rounds == 0) {
         out = {T::Symmetric};
     }
-    if (points + lines + rounds >= 1) {
+    if (points + lines + rounds + splines >= 1) {
         out.push_back(T::Fix);
     }
     // Leave out relations the selection already has (same type over exactly these entities).
@@ -1750,10 +1866,8 @@ void SketchEditor::startDrag() {
                 m_dragCurve = c->id;
                 return;
             }
-            for (Id p : {c->p1, c->p2, c->center}) {
-                if (p) {
-                    addPoint(p);
-                }
+            for (Id p : pointsOf(*c)) {
+                addPoint(p);
             }
         }
         break;
@@ -2004,7 +2118,7 @@ bool SketchEditor::mouseDoubleClick(QMouseEvent* event) {
         if (h.kind == Hit::Dimension) {
             openValueEditor(h.id);
         }
-    } else if (m_tool == Tool::Line || m_tool == Tool::Centerline) {
+    } else if (m_tool == Tool::Line || m_tool == Tool::Centerline || m_tool == Tool::Spline) {
         endChain();
     }
     return true;
@@ -2163,6 +2277,28 @@ void SketchEditor::rebuildPanel() {
             });
             QCheckBox* construction = options->addCheck(tr("For construction"), allConstruction);
             connect(construction, &QCheckBox::toggled, this, [this] { toggleConstruction(); });
+            // One spline through points: its tangent handles, on and off.
+            const Curve* spline = m_selected.size() == 1 ? s.curve(*m_selected.begin()) : nullptr;
+            if (spline && spline->type == CurveType::Spline && spline->fit && hasEnds(*spline)) {
+                const Id id = spline->id;
+                for (const bool atEnd : {false, true}) {
+                    QCheckBox* handle = options->addCheck(atEnd ? tr("Tangent handle at the end") : tr("Tangent handle at the start"),
+                                                          (atEnd ? spline->endHandle : spline->startHandle) != 0);
+                    connect(handle, &QCheckBox::toggled, this, [this, id, atEnd](bool on) {
+                        const Curve* k = sketch().curve(id);
+                        if (!k) {
+                            return;
+                        }
+                        beginEdit();
+                        if (on) {
+                            sk().addHandle(id, atEnd);
+                        } else if (const Id h = atEnd ? k->endHandle : k->startHandle) {
+                            sk().remove(h);
+                        }
+                        commitEdit();
+                    });
+                }
+            }
         }
         break;
     }
@@ -2197,6 +2333,16 @@ void SketchEditor::rebuildPanel() {
         panel.setMessage(tr("Click the centre of one end, then the other end, then how wide the slot is. Lines "
                             "and end arcs stay tangent; the centerline gets horizontal or vertical when snapped."));
         break;
+    case Tool::Spline: {
+        panel.setMessage(tr("Click the points of the curve. Click the first point again to close it; click the last "
+                            "point again, double-click or press Enter to finish."));
+        PanelGroup* g = panel.addGroup(tr("Parameters"));
+        QComboBox* form = g->addChoice(tr("Points"), {tr("Through points"), tr("Control points")}, m_splineThrough ? 0 : 1);
+        connect(form, &QComboBox::currentIndexChanged, this, [this](int i) { setSplineForm(i == 0, m_splineDegree); });
+        QComboBox* degree = g->addChoice(tr("Degree"), {tr("3 (cubic)"), tr("5 (quintic)")}, m_splineDegree == 5 ? 1 : 0);
+        connect(degree, &QComboBox::currentIndexChanged, this, [this](int i) { setSplineForm(m_splineThrough, i == 1 ? 5 : 3); });
+        break;
+    }
     case Tool::Polygon: {
         panel.setMessage(tr("Click the centre, then a corner. The polygon is inscribed in a construction circle "
                             "with equal sides."));
@@ -2652,6 +2798,47 @@ void SketchEditor::drawPreview(render::Drawing2d& d) const {
             }
         }
         break;
+    case Tool::Spline:
+        if (!m_clicks.empty()) {
+            std::vector<P2> pts;
+            for (const Snap& c : m_clicks) {
+                pts.push_back(c.at);
+                d.markers.push_back({g2(c.at), col, Aspect_TOM_BALL, 1.6f});
+            }
+            const bool closing = m_clicks.size() >= 3 && length(cur - m_clicks.front().at) < 8.0 * m_px;
+            if (!closing && length(cur - m_clicks.back().at) > 1e-9) {
+                pts.push_back(cur);
+            }
+            if (closing) {
+                d.markers.push_back({g2(m_clicks.front().at), pal.snap, Aspect_TOM_RING1, 2.5f});
+            }
+            if (pts.size() >= 2) {
+                Curve shape;
+                shape.type = CurveType::Spline;
+                shape.fit = m_splineThrough;
+                shape.degree = m_splineDegree;
+                shape.closed = closing;
+                shape.points.assign(pts.size(), 0);
+                std::vector<P2> curve;
+                makeSpline(shape, pts).sample(24, curve, nullptr, 64);
+                std::vector<gp_Pnt2d> line;
+                for (const P2& p : curve) {
+                    line.push_back(g2(p));
+                }
+                d.strokes.push_back({std::move(line), col, 1.8f});
+                if (!m_splineThrough) {
+                    std::vector<gp_Pnt2d> polygon;
+                    for (const P2& p : pts) {
+                        polygon.push_back(g2(p));
+                    }
+                    if (closing) {
+                        polygon.push_back(g2(pts.front()));
+                    }
+                    d.strokes.push_back({std::move(polygon), col, 1.0f, Aspect_TOL_DOT});
+                }
+            }
+        }
+        break;
     case Tool::Polygon:
         if (!m_clicks.empty() && length(cur - m_clicks[0].at) > 1e-9) {
             const P2 c = m_clicks[0].at, v = cur - c;
@@ -2778,10 +2965,14 @@ void SketchEditor::redraw() {
     arrow(d, {0, axis}, {0, 1}, 7.0 * m_px, originColor);
 
     for (const Curve& c : s.curves()) {
-        const bool troubled = bad.count(c.id) || (c.p1 && bad.count(c.p1)) || (c.p2 && bad.count(c.p2)) || (c.center && bad.count(c.center));
+        const std::vector<Id> own = pointsOf(c);
+        const bool troubled = bad.count(c.id) || std::any_of(own.begin(), own.end(), [&bad](Id p) { return bad.count(p) > 0; });
         const Quantity_Color color = colorFor(c.id, troubled, m_solve.isDefined(c.id));
         const double r = std::max(radiusOf(s, c), 1e-9);
-        const double step = std::clamp(std::sqrt(4.0 * m_px / r), 0.005, 0.15);
+        const double step = c.type == CurveType::Spline ? 0.02 : std::clamp(std::sqrt(4.0 * m_px / r), 0.005, 0.15);
+        if (c.type == CurveType::Spline) {
+            drawSplineExtras(d, c, color);
+        }
         std::vector<gp_Pnt2d> pts;
         for (P2 p : tessellate(s, c, step)) {
             pts.push_back(g2(p));

@@ -198,6 +198,7 @@ const SketchToolDef kSketchTools[] = {
     {"sketch.arc", SketchEditor::Tool::Arc},               {"sketch.tangentArc", SketchEditor::Tool::TangentArc},
     {"sketch.point", SketchEditor::Tool::Point},           {"sketch.slot", SketchEditor::Tool::Slot},
     {"sketch.polygon", SketchEditor::Tool::Polygon},       {"sketch.fillet", SketchEditor::Tool::Fillet},
+    {"sketch.spline", SketchEditor::Tool::Spline},
     {"sketch.trim", SketchEditor::Tool::Trim},             {"sketch.extend", SketchEditor::Tool::Extend},
     {"sketch.offset", SketchEditor::Tool::Offset},         {"sketch.mirror", SketchEditor::Tool::Mirror},
     {"sketch.convert", SketchEditor::Tool::Convert},       {"sketch.doctor", SketchEditor::Tool::Doctor},
@@ -666,6 +667,8 @@ void MainWindow::registerCommands() {
         {"sketch.slot", tr("Straight Slot"), "slot", QKeySequence(),
          tr("Slot from the centres of its two ends and its width")},
         {"sketch.polygon", tr("Polygon"), "polygon", QKeySequence(), tr("Regular polygon from its centre and a corner")},
+        {"sketch.spline", tr("Spline"), "spline", QKeySequence(),
+         tr("Smooth curve through points, or drawn by control points")},
         {"sketch.fillet", tr("Sketch Fillet"), "sketch-fillet", QKeySequence(),
          tr("Round the corner between two lines; the corner's dimensions are kept")},
         {"sketch.trim", tr("Trim"), "trim", QKeySequence(Qt::Key_T),
@@ -925,7 +928,7 @@ void MainWindow::buildCommandBar() {
     m_commandBar->addFlyout(sketch, tr("Rectangle"), {"sketch.rectangle", "sketch.centerRectangle"});
     m_commandBar->addGroup(sketch, {"sketch.slot", "sketch.circle"});
     m_commandBar->addFlyout(sketch, tr("Arc"), {"sketch.arc", "sketch.tangentArc"});
-    m_commandBar->addGroup(sketch, {"sketch.polygon", "sketch.point"});
+    m_commandBar->addGroup(sketch, {"sketch.spline", "sketch.polygon", "sketch.point"});
     m_commandBar->addGroup(sketch, {"sketch.fillet", "sketch.offset", "sketch.convert", "sketch.mirror"});
     m_commandBar->addFlyout(sketch, tr("Trim"), {"sketch.trim", "sketch.extend"});
     m_commandBar->addGroup(sketch, {"sketch.relation", "sketch.construction", "sketch.doctor", "sketch.importDxf"});
@@ -3425,6 +3428,37 @@ void MainWindow::runDemo(const QString& demo) {
                 e->clickAt(u, v);
             }
         };
+        if (demo == QLatin1String("sketch-splines")) {
+            // A closed curve through points, a wave by control points (selected, so its curvature
+            // comb shows) and a profile of two lines closed by a curve through points.
+            e->setTool(Tool::Spline);
+            e->setSplineForm(true, 3);
+            clicks({{-60, 10}, {-40, 30}, {-20, 15}, {-30, -10}, {-55, -12}, {-60, 10}});
+            e->setSplineForm(false, 3);
+            clicks({{0, 40}, {15, 60}, {30, 20}, {45, 55}, {60, 35}});
+            e->endChain();
+            e->setTool(Tool::Line);
+            clicks({{0, 0}, {60, 0}, {60, 15}});
+            e->endChain();
+            e->setTool(Tool::Spline);
+            e->setSplineForm(true, 3);
+            clicks({{60, 15}, {35, 25}, {15, 10}, {0, 0}});
+            e->endChain();
+            e->setTool(Tool::Select);
+            const sketch::Sketch& s = e->sketch();
+            for (const sketch::Curve& c : s.curves()) {
+                if (c.type == sketch::CurveType::Spline && !c.fit) {
+                    e->select({c.id});
+                }
+            }
+            int splines = 0;
+            for (const sketch::Curve& c : s.curves()) {
+                splines += c.type == sketch::CurveType::Spline ? 1 : 0;
+            }
+            spdlog::info("demo sketch-splines: {} curves, {} splines, {}, DOF {}, {} regions", s.curves().size(), splines,
+                         sketch::statusName(e->solveResult().status), e->solveResult().dof, e->contours().regions.size());
+            return;
+        }
         if (demo == QLatin1String("sketch-edit")) {
             // Trim, extend, mirror and the Sketch Doctor on a few loose lines.
             auto curveCount = [e] { return e->sketch().curves().size(); };

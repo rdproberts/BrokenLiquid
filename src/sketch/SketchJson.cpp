@@ -18,6 +18,7 @@ const char* curveTypeName(CurveType t) {
     case CurveType::Line: return "line";
     case CurveType::Circle: return "circle";
     case CurveType::Arc: return "arc";
+    case CurveType::Spline: return "spline";
     }
     return "line";
 }
@@ -45,6 +46,24 @@ void check(const Sketch& s, Id next) {
     }
     for (const Curve& c : s.curves()) {
         fresh(c.id, Kind::Curve, "curve");
+        if (c.type == CurveType::Spline) {
+            const std::string name = "spline " + std::to_string(c.id);
+            if (c.points.size() < (c.closed ? 3u : 2u) || c.degree < 1 || c.degree > 5) {
+                throw std::runtime_error(name + " has too few points or no valid degree");
+            }
+            if (!std::all_of(c.points.begin(), c.points.end(), isPoint) ||
+                (c.startHandle && !isPoint(c.startHandle)) || (c.endHandle && !isPoint(c.endHandle))) {
+                throw std::runtime_error(name + " is missing one of its points");
+            }
+            const bool endsRight = c.closed ? c.p1 == 0 && c.p2 == 0 : c.p1 == c.points.front() && c.p2 == c.points.back();
+            if (!endsRight || ((c.startHandle || c.endHandle) && (!c.fit || c.closed)) || c.center != 0) {
+                throw std::runtime_error(name + " does not hold together");
+            }
+            if (!std::all_of(c.knots.begin(), c.knots.end(), [](double k) { return std::isfinite(k); })) {
+                throw std::runtime_error(name + " has no valid knots");
+            }
+            continue;
+        }
         const bool ends = c.type != CurveType::Circle;
         const bool centre = c.type != CurveType::Line;
         if ((ends && (!isPoint(c.p1) || !isPoint(c.p2))) || (centre && !isPoint(c.center))) {
@@ -69,7 +88,7 @@ void check(const Sketch& s, Id next) {
 }
 
 std::optional<CurveType> curveTypeFrom(const std::string& s) {
-    for (CurveType t : {CurveType::Line, CurveType::Circle, CurveType::Arc}) {
+    for (CurveType t : {CurveType::Line, CurveType::Circle, CurveType::Arc, CurveType::Spline}) {
         if (s == curveTypeName(t)) {
             return t;
         }
@@ -112,14 +131,26 @@ nlohmann::json Sketch::toJson() const {
     j["points"] = points;
     json curves = json::array();
     for (const Curve& c : m_curves) {
-        curves.push_back({{"id", c.id},
-                          {"type", curveTypeName(c.type)},
-                          {"number", c.number},
-                          {"p1", c.p1},
-                          {"p2", c.p2},
-                          {"center", c.center},
-                          {"radius", c.radius},
-                          {"construction", c.construction}});
+        json k{{"id", c.id},
+               {"type", curveTypeName(c.type)},
+               {"number", c.number},
+               {"p1", c.p1},
+               {"p2", c.p2},
+               {"center", c.center},
+               {"radius", c.radius},
+               {"construction", c.construction}};
+        if (c.type == CurveType::Spline) {
+            k["points"] = c.points;
+            k["degree"] = c.degree;
+            k["fit"] = c.fit;
+            k["closed"] = c.closed;
+            k["startHandle"] = c.startHandle;
+            k["endHandle"] = c.endHandle;
+            if (!c.knots.empty()) {
+                k["knots"] = c.knots;
+            }
+        }
+        curves.push_back(std::move(k));
     }
     j["curves"] = curves;
     json constraints = json::array();
@@ -174,6 +205,15 @@ bool Sketch::fromJson(const nlohmann::json& j, Sketch& out, std::string* error) 
             cv.center = c.value("center", 0);
             cv.radius = c.value("radius", 0.0);
             cv.construction = c.value("construction", false);
+            if (cv.type == CurveType::Spline) {
+                cv.points = c.at("points").get<std::vector<Id>>();
+                cv.degree = c.value("degree", 3);
+                cv.fit = c.value("fit", false);
+                cv.closed = c.value("closed", false);
+                cv.startHandle = c.value("startHandle", 0);
+                cv.endHandle = c.value("endHandle", 0);
+                cv.knots = c.value("knots", std::vector<double>{});
+            }
             s.m_curves.push_back(cv);
         }
         for (const auto& c : j.at("constraints")) {

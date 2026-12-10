@@ -1,5 +1,8 @@
 #include "sketch/Sketch.h"
 
+#include "sketch/Geometry.h"
+#include "sketch/Spline.h"
+
 #include <algorithm>
 #include <cmath>
 #include <numbers>
@@ -49,6 +52,24 @@ constexpr int kPointKind = 100;
 constexpr int kDimensionKind = 101;
 int curveKind(CurveType type) { return 200 + static_cast<int>(type); }
 } // namespace
+
+std::vector<Id> pointsOf(const Curve& c) {
+    std::vector<Id> out;
+    auto add = [&out](Id id) {
+        if (id && std::find(out.begin(), out.end(), id) == out.end()) {
+            out.push_back(id);
+        }
+    };
+    add(c.center);
+    add(c.p1);
+    add(c.p2);
+    for (Id p : c.points) {
+        add(p);
+    }
+    add(c.startHandle);
+    add(c.endHandle);
+    return out;
+}
 
 Sketch::Sketch() {
     m_origin = addPoint(0.0, 0.0);
@@ -109,6 +130,55 @@ Id Sketch::addArc(double cx, double cy, double sx, double sy, double ex, double 
     return c.id;
 }
 
+Id Sketch::addSpline(const std::vector<P2>& points, bool fit, int degree, bool closed) {
+    if (points.size() < (closed ? 3u : 2u)) {
+        return 0;
+    }
+    for (const P2& p : points) {
+        if (!std::isfinite(p.x) || !std::isfinite(p.y)) {
+            return 0;
+        }
+    }
+    Curve c;
+    c.id = m_next++;
+    c.type = CurveType::Spline;
+    c.number = nextNumber(curveKind(c.type));
+    c.fit = fit;
+    c.closed = closed;
+    c.degree = std::clamp(degree, 1, 5);
+    for (const P2& p : points) {
+        c.points.push_back(addPoint(p.x, p.y));
+        point(c.points.back())->owner = c.id;
+    }
+    if (!closed) {
+        c.p1 = c.points.front();
+        c.p2 = c.points.back();
+    }
+    m_curves.push_back(c);
+    return c.id;
+}
+
+Id Sketch::addHandle(Id spline, bool atEnd) {
+    const Curve* c = curve(spline);
+    if (!c || c->type != CurveType::Spline || !c->fit || !hasEnds(*c)) {
+        return 0;
+    }
+    if (const Id h = atEnd ? c->endHandle : c->startHandle) {
+        return h;
+    }
+    // Along the way the curve leaves the end now, a third of the way to the next point.
+    const std::shared_ptr<const BSpline> b = splineOf(*this, *c);
+    const double t = atEnd ? b->last() : b->first();
+    const P2 end = pointOf(*this, atEnd ? c->p2 : c->p1);
+    const P2 next = pointOf(*this, c->points[atEnd ? c->points.size() - 2 : 1]);
+    const P2 out = normalized(b->derivative(t)) * (atEnd ? -1.0 : 1.0);
+    const P2 at = end + out * (std::max(length(next - end), 1e-6) / 3.0);
+    const Id h = addPoint(at.x, at.y);
+    point(h)->owner = spline;
+    (atEnd ? curve(spline)->endHandle : curve(spline)->startHandle) = h;
+    return h;
+}
+
 Id Sketch::addConstraint(Constraint c) {
     c.id = m_next++;
     c.number = nextNumber(isDimension(c.type) ? kDimensionKind : static_cast<int>(c.type));
@@ -127,7 +197,7 @@ Id Sketch::addRelation(ConstraintType type, std::vector<Id> refs) {
         if (const Point* p = point(c.refs[0])) {
             c.anchor = {p->x, p->y};
         } else if (const Curve* k = curve(c.refs[0])) {
-            for (Id pid : {k->center, k->p1, k->p2}) {
+            for (Id pid : pointsOf(*k)) {
                 if (const Point* q = point(pid)) {
                     c.anchor.push_back(q->x);
                     c.anchor.push_back(q->y);
@@ -145,7 +215,27 @@ Id Sketch::addRelation(ConstraintType type, std::vector<Id> refs) {
         if (!a || !b || (a->type == CurveType::Line && b->type == CurveType::Line)) {
             return 0;
         }
-        if (a->type != CurveType::Line && b->type != CurveType::Line) {
+        if (a->type == CurveType::Spline || b->type == CurveType::Spline) {
+            // Tangent where an end of the spline meets the other curve. A fit spline's end takes
+            // its direction from a handle, which it gets now if it has none.
+            for (const Curve* k : {a, b}) {
+                const Curve* other = k == a ? b : a;
+                if (k->type != CurveType::Spline) {
+                    continue;
+                }
+                if (!hasEnds(*k)) {
+                    return 0;
+                }
+                if (k->fit) {
+                    const bool atEnd = distanceToCurve(*this, *other, pointOf(*this, k->p2)) <
+                                       distanceToCurve(*this, *other, pointOf(*this, k->p1));
+                    addHandle(k->id, atEnd);
+                }
+            }
+            if (b->type == CurveType::Line) {
+                std::swap(c.refs[0], c.refs[1]); // keep a line first
+            }
+        } else if (a->type != CurveType::Line && b->type != CurveType::Line) {
             const Point* ca = point(a->center);
             const Point* cb = point(b->center);
             const double ra = a->type == CurveType::Circle ? a->radius : arcRadius(*a);
@@ -183,13 +273,36 @@ bool Sketch::remove(Id id) {
     }
     std::vector<Id> gone{id};
     if (const Curve* c = curve(id)) {
-        for (Id p : {c->p1, c->p2, c->center}) {
-            if (p) {
-                gone.push_back(p);
-            }
+        for (Id p : pointsOf(*c)) {
+            gone.push_back(p);
         }
     } else if (const Point* p = point(id); p && p->owner) {
-        return remove(p->owner); // a curve's own point goes with its curve
+        Curve* k = curve(p->owner);
+        if (k && k->type == CurveType::Spline) {
+            // A spline loses a handle, or one of its points while it keeps enough of them.
+            if (id == k->startHandle || id == k->endHandle) {
+                (id == k->startHandle ? k->startHandle : k->endHandle) = 0;
+            } else if (k->points.size() > (k->closed ? 3u : 2u)) {
+                std::erase(k->points, id);
+                if (!k->closed) {
+                    k->p1 = k->points.front();
+                    k->p2 = k->points.back();
+                }
+                if (k->points.size() < 3) {
+                    // Too few points to bend: handles would be all the curve had left to go on.
+                    for (Id h : {k->startHandle, k->endHandle}) {
+                        if (h) {
+                            gone.push_back(h);
+                        }
+                    }
+                    k->startHandle = k->endHandle = 0;
+                }
+            } else {
+                return remove(p->owner);
+            }
+        } else {
+            return remove(p->owner); // a curve's own point goes with its curve
+        }
     } else if (!p && !constraint(id)) {
         return false;
     }
@@ -268,7 +381,8 @@ std::optional<double> Sketch::measure(const Constraint& c) const {
         }
         return std::nullopt;
     case ConstraintType::Angle:
-        if (r.size() == 2 && curve(r[0]) && curve(r[1])) {
+        if (r.size() == 2 && curve(r[0]) && curve(r[1]) && curve(r[0])->type == CurveType::Line &&
+            curve(r[1])->type == CurveType::Line) {
             const Curve* a = curve(r[0]);
             const Curve* b = curve(r[1]);
             const double ax = pt(a->p2)->x - pt(a->p1)->x, ay = pt(a->p2)->y - pt(a->p1)->y;
@@ -281,6 +395,9 @@ std::optional<double> Sketch::measure(const Constraint& c) const {
     case ConstraintType::Diameter:
         if (r.size() == 1 && curve(r[0])) {
             const Curve* k = curve(r[0]);
+            if (!isRound(*k)) {
+                return std::nullopt;
+            }
             const double radius = k->type == CurveType::Circle ? k->radius : arcRadius(*k);
             return c.type == ConstraintType::Radius ? radius : 2.0 * radius;
         }
@@ -295,6 +412,7 @@ std::string Sketch::name(Id id) const {
         case CurveType::Line: return "Line" + std::to_string(c->number);
         case CurveType::Circle: return "Circle" + std::to_string(c->number);
         case CurveType::Arc: return "Arc" + std::to_string(c->number);
+        case CurveType::Spline: return "Spline" + std::to_string(c->number);
         }
     }
     if (id == m_origin) {

@@ -202,6 +202,70 @@ doc::PartModel circlesSketchPart(int n) {
     return m;
 }
 
+sketch::Sketch splineProfiles(int n) {
+    sketch::Sketch s;
+    for (int i = 0; i < n; ++i) {
+        const double x = 30.0 * i;
+        const sketch::Id base = s.addLine(x, 0, x + 20, 0);
+        const sketch::Id right = s.addLine(x + 20, 0, x + 20, 10);
+        const sketch::Id left = s.addLine(x, 10, x, 0);
+        const sketch::Id top = s.addSpline({{x + 20, 10}, {x + 15, 16}, {x + 10, 12}, {x + 5, 15}, {x, 10}}, true);
+        const sketch::Curve* b = s.curve(base);
+        const sketch::Curve* r = s.curve(right);
+        const sketch::Curve* l = s.curve(left);
+        const sketch::Curve* t = s.curve(top);
+        s.addRelation(sketch::ConstraintType::Coincident, {b->p2, r->p1});
+        s.addRelation(sketch::ConstraintType::Coincident, {r->p2, t->p1});
+        s.addRelation(sketch::ConstraintType::Coincident, {t->p2, l->p1});
+        s.addRelation(sketch::ConstraintType::Coincident, {l->p2, b->p1});
+        s.addRelation(sketch::ConstraintType::Horizontal, {base});
+        s.addRelation(sketch::ConstraintType::Vertical, {right});
+        s.addRelation(sketch::ConstraintType::Vertical, {left});
+        s.addRelation(sketch::ConstraintType::Tangent, {right, top});
+        s.addRelation(sketch::ConstraintType::Fix, {base});
+        s.addDimension(sketch::ConstraintType::Distance, {right}, 10.0);
+        s.addDimension(sketch::ConstraintType::Distance, {left}, 10.0);
+    }
+    return s;
+}
+
+sketch::Sketch splineWeave(int n) {
+    sketch::Sketch s;
+    const double size = 10.0 * (n - 1);
+    for (const bool across : {true, false}) {
+        for (int i = 0; i < n; ++i) {
+            std::vector<sketch::P2> pts;
+            for (int k = 0; k <= 8; ++k) {
+                const double along = -5.0 + (size + 10.0) * k / 8.0;
+                const double off = 10.0 * i + (k % 2 == 0 ? 1.5 : -1.5);
+                pts.push_back(across ? sketch::P2{along, off} : sketch::P2{off, along});
+            }
+            s.addSpline(pts, true);
+        }
+    }
+    return s;
+}
+
+doc::PartModel splineSheet(int n) {
+    doc::PartModel m;
+    const QUuid sk = addSketch(m, 0.0, [n](sketch::Sketch& s) {
+        sketch::addRectangle(s, {0, 0}, {10.0 * n, 10.0 * n});
+        for (int i = 0; i < n; ++i) {
+            for (int j = 0; j < n; ++j) {
+                const double cx = 5.0 + 10.0 * i, cy = 5.0 + 10.0 * j;
+                std::vector<sketch::P2> blob;
+                for (int k = 0; k < 6; ++k) {
+                    const double a = 2.0 * std::numbers::pi * k / 6.0, r = k % 2 == 0 ? 3.0 : 2.2;
+                    blob.push_back({cx + r * std::cos(a), cy + r * std::sin(a)});
+                }
+                s.addSpline(blob, true, 3, true);
+            }
+        }
+    });
+    m.features.push_back(extrudeOf(sk, QStringLiteral("Extrude1"), 2.0));
+    return m;
+}
+
 bool allBuilt(const doc::PartModel& built) {
     for (const doc::Feature& f : built.features) {
         if (f.state != doc::FeatureState::Ok) {

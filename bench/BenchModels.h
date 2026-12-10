@@ -52,6 +52,18 @@ doc::PartModel perforatedSheet(int n);
 // saving, opening and solving large sketches).
 doc::PartModel circlesSketchPart(int n);
 
+// n profiles side by side, each a base line and two sides closed by a curve through five points,
+// tangent to its right side and held by its ends: a sketch of splines and their relations to solve.
+sketch::Sketch splineProfiles(int n);
+
+// n wavy curves through points across and n down, each crossing all the others: (n - 1)^2 closed
+// regions between them, all of spline pieces.
+sketch::Sketch splineWeave(int n);
+
+// One sketch of an outline with n x n closed curves through six points (blobs, 10 mm apart)
+// inside, extruded 2 mm: one face with n * n spline holes. Not yet built.
+doc::PartModel splineSheet(int n);
+
 // Whether every feature of a built model is Ok.
 bool allBuilt(const doc::PartModel& built);
 

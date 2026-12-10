@@ -1,4 +1,6 @@
 #include "sketch/Dxf.h"
+#include "sketch/Operations.h"
+#include "sketch/Spline.h"
 
 #include <gtest/gtest.h>
 
@@ -128,7 +130,9 @@ TEST(Dxf, ArcsFacingDown) {
     EXPECT_NEAR(s.point(arc.p2)->x, -5.0, 1e-9);
 }
 
-// Splines and ellipses come in as lines along them; a circle of an ellipse as a circle.
+// Splines come in as splines: of degree 1 as lines, clamped or not as the same curve, periodic ones
+// closed, weighted ones (here a quarter circle) through points along them. Ellipses as short lines;
+// a circle of an ellipse as a circle.
 TEST(Dxf, SplinesAndEllipses) {
     Sketch s;
     const DxfImport r = addDxf(s, dxfOf("0\nSPLINE\n71\n1\n72\n5\n73\n3\n40\n0\n40\n0\n40\n1\n40\n2\n40\n2\n"
@@ -136,18 +140,73 @@ TEST(Dxf, SplinesAndEllipses) {
                                         "0\nELLIPSE\n10\n50\n20\n0\n11\n10\n21\n0\n40\n0.5\n"
                                         "0\nELLIPSE\n10\n-50\n20\n0\n11\n0\n21\n7\n40\n1\n"));
     ASSERT_TRUE(r.error.empty()) << r.error;
-    EXPECT_EQ(r.approximated, 2);
+    EXPECT_EQ(r.approximated, 1);
     EXPECT_EQ(count(s, CurveType::Circle), 1);
-    // The degree-1 spline is its control polygon: it starts at 0,0 and ends at 10,10.
+    // The degree-1 spline is its control polygon: two lines from 0,0 to 10,0 to 10,10.
     const Curve& first = s.curves()[0];
+    ASSERT_EQ(first.type, CurveType::Line);
     EXPECT_NEAR(s.point(first.p1)->x, 0.0, 1e-9);
-    double furthest = 0.0;
-    for (const Curve& c : s.curves()) {
-        if (c.type == CurveType::Line && s.point(c.p1)->x < 20.0) {
-            furthest = std::max(furthest, s.point(c.p2)->y);
-        }
+    EXPECT_NEAR(length(s, first), 10.0, 1e-9);
+    EXPECT_NEAR(length(s, s.curves()[1]), 10.0, 1e-9);
+
+    // A cubic Bezier curve, clamped with its own knots 2..4, then unclamped (uniform knots): each
+    // is the curve the file describes.
+    Sketch c;
+    const DxfImport clamped = addDxf(c, dxfOf("0\nSPLINE\n71\n3\n40\n2\n40\n2\n40\n2\n40\n2\n40\n4\n40\n4\n40\n4\n40\n4\n"
+                                              "10\n0\n20\n0\n10\n0\n20\n10\n10\n10\n20\n10\n10\n10\n20\n0\n"
+                                              "0\nSPLINE\n71\n3\n40\n0\n40\n1\n40\n2\n40\n3\n40\n4\n40\n5\n40\n6\n40\n7\n40\n8\n"
+                                              "10\n20\n20\n0\n10\n25\n20\n10\n10\n30\n20\n0\n10\n35\n20\n10\n10\n40\n20\n0\n"));
+    ASSERT_TRUE(clamped.error.empty()) << clamped.error;
+    EXPECT_EQ(clamped.splines, 2);
+    EXPECT_EQ(clamped.approximated, 0);
+    ASSERT_EQ(count(c, CurveType::Spline), 2);
+    const auto bezier = splineOf(c, c.curves()[0]);
+    const P2 mid = bezier->at((bezier->first() + bezier->last()) / 2);
+    EXPECT_NEAR(mid.x, 5.0, 1e-9);
+    EXPECT_NEAR(mid.y, 7.5, 1e-9);
+    // Uniform cubic over poles 20,0 25,10 30,0 35,10 40,0: it starts at (P0 + 4 P1 + P2) / 6.
+    const Curve& uniform = c.curves()[1];
+    EXPECT_FALSE(uniform.knots.empty());
+    const auto u = splineOf(c, uniform);
+    EXPECT_NEAR(u->at(u->first()).x, 25.0, 1e-9);
+    EXPECT_NEAR(u->at(u->first()).y, 40.0 / 6.0, 1e-9);
+    EXPECT_NEAR(u->at(u->last()).x, 35.0, 1e-9);
+
+    // Periodic: uniform knots, the first three poles repeated at the end. A closed spline, and a
+    // region of its own.
+    Sketch periodic;
+    std::string poles;
+    const double square[][2] = {{0, 0}, {20, 0}, {20, 20}, {0, 20}, {0, 0}, {20, 0}, {20, 20}};
+    for (const auto& p : square) {
+        poles += "10\n" + std::to_string(p[0]) + "\n20\n" + std::to_string(p[1]) + "\n";
     }
-    EXPECT_NEAR(furthest, 10.0, 1e-9);
+    std::string knots;
+    for (int i = 0; i < 11; ++i) {
+        knots += "40\n" + std::to_string(i) + "\n";
+    }
+    const DxfImport loop = addDxf(periodic, dxfOf("0\nSPLINE\n70\n3\n71\n3\n" + knots + poles));
+    ASSERT_TRUE(loop.error.empty()) << loop.error;
+    ASSERT_EQ(periodic.curves().size(), 1u);
+    EXPECT_TRUE(periodic.curves()[0].closed);
+    EXPECT_EQ(periodic.curves()[0].points.size(), 4u);
+    EXPECT_EQ(findRegions(periodic).regions.size(), 1u);
+
+    // A weighted quarter circle of radius 10: a spline through points on it.
+    Sketch arc;
+    char weight[32];
+    std::snprintf(weight, sizeof weight, "%.17g", std::sqrt(0.5));
+    const DxfImport quarter = addDxf(arc, dxfOf("0\nSPLINE\n71\n2\n40\n0\n40\n0\n40\n0\n40\n1\n40\n1\n40\n1\n"
+                                                "10\n10\n20\n0\n41\n1\n10\n10\n20\n10\n41\n" + std::string(weight) +
+                                                "\n10\n0\n20\n10\n41\n1\n"));
+    ASSERT_TRUE(quarter.error.empty()) << quarter.error;
+    EXPECT_EQ(quarter.approximated, 1);
+    ASSERT_EQ(count(arc, CurveType::Spline), 1);
+    const auto q = splineOf(arc, arc.curves()[0]);
+    std::vector<P2> along;
+    q->sample(16, along, nullptr, 200);
+    for (const P2& p : along) {
+        EXPECT_NEAR(std::hypot(p.x, p.y), 10.0, 1e-4);
+    }
 }
 
 TEST(Dxf, WhatCannotBeReadChangesNothing) {

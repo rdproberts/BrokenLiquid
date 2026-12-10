@@ -5,6 +5,7 @@
 #include "sketch/Geometry.h"
 #include "sketch/Operations.h"
 #include "sketch/Solver.h"
+#include "sketch/Spline.h"
 
 #include <cmath>
 #include <filesystem>
@@ -154,6 +155,9 @@ PyDimension dimension(const PySketch& sketch, const PyEntity& a, py::object b, p
     }
     const Curve* const first = s.curve(refs[0]);
     const Curve* const other = second ? s.curve(refs[1]) : nullptr;
+    if ((first && first->type == CurveType::Spline) || (other && other->type == CurveType::Spline)) {
+        throw Error("A spline has no size of its own to dimension: dimension its points.");
+    }
     ConstraintType type = ConstraintType::Distance;
     if (!second) {
         if (!first) {
@@ -251,13 +255,14 @@ double positive(double v, const char* what) {
 } // namespace
 
 void defineSketch(py::module_& m) {
-    py::class_<PyEntity>(m, "Entity", "A point, line, circle or arc of a sketch.")
+    py::class_<PyEntity>(m, "Entity", "A point, line, circle, arc or spline of a sketch.")
         .def_property_readonly("type",
                                [](const PyEntity& e) {
                                    const Curve* c = of(e.sketch).curve(e.id);
                                    return !c                              ? "point"
                                           : c->type == CurveType::Line   ? "line"
                                           : c->type == CurveType::Circle ? "circle"
+                                          : c->type == CurveType::Spline ? "spline"
                                                                          : "arc";
                                })
         .def_property_readonly("name", [](const PyEntity& e) { return of(e.sketch).name(e.id); })
@@ -274,7 +279,7 @@ void defineSketch(py::module_& m) {
                                [](const PyEntity& e) {
                                    const Curve& c = curveOf(e);
                                    if (!c.p1) {
-                                       throw Error("A circle has no start.");
+                                       throw Error("A closed curve has no start.");
                                    }
                                    return PyEntity{e.sketch, c.p1};
                                })
@@ -282,7 +287,7 @@ void defineSketch(py::module_& m) {
                                [](const PyEntity& e) {
                                    const Curve& c = curveOf(e);
                                    if (!c.p2) {
-                                       throw Error("A circle has no end.");
+                                       throw Error("A closed curve has no end.");
                                    }
                                    return PyEntity{e.sketch, c.p2};
                                })
@@ -290,15 +295,15 @@ void defineSketch(py::module_& m) {
                                [](const PyEntity& e) {
                                    const Curve& c = curveOf(e);
                                    if (!c.center) {
-                                       throw Error("A line has no centre.");
+                                       throw Error(c.type == CurveType::Spline ? "A spline has no centre." : "A line has no centre.");
                                    }
                                    return PyEntity{e.sketch, c.center};
                                })
         .def_property_readonly("radius",
                                [](const PyEntity& e) {
                                    const Curve& c = curveOf(e);
-                                   if (c.type == CurveType::Line) {
-                                       throw Error("A line has no radius.");
+                                   if (!::bl::sketch::isRound(c)) {
+                                       throw Error(c.type == CurveType::Spline ? "A spline has no radius." : "A line has no radius.");
                                    }
                                    return ::bl::sketch::radiusOf(of(e.sketch), c);
                                })
@@ -309,8 +314,48 @@ void defineSketch(py::module_& m) {
                                    if (c.type == CurveType::Line) {
                                        return ::bl::sketch::length(::bl::sketch::pointOf(s, c.p2) - ::bl::sketch::pointOf(s, c.p1));
                                    }
+                                   if (c.type == CurveType::Spline) {
+                                       std::vector<P2> pts;
+                                       ::bl::sketch::splineOf(s, c)->sample(256, pts, nullptr, 4096);
+                                       double total = 0.0;
+                                       for (size_t i = 1; i < pts.size(); ++i) {
+                                           total += ::bl::sketch::length(pts[i] - pts[i - 1]);
+                                       }
+                                       return total;
+                                   }
                                    return ::bl::sketch::radiusOf(s, c) * ::bl::sketch::parameterEnd(s, c);
                                })
+        .def_property_readonly(
+            "points",
+            [](const PyEntity& e) {
+                const Curve& c = curveOf(e);
+                std::vector<PyEntity> out;
+                for (Id p : c.type == CurveType::Spline ? c.points : ::bl::sketch::pointsOf(c)) {
+                    out.push_back(PyEntity{e.sketch, p});
+                }
+                return out;
+            },
+            "A curve's own points: a spline's control points or the points it passes through, in order; a line's "
+            "ends; a circle's centre; an arc's centre, start and end.")
+        .def(
+            "handle",
+            [](const PyEntity& e, const std::string& at) {
+                if (at != "start" && at != "end") {
+                    throw Error("at is \"start\" or \"end\", not '" + at + "'.");
+                }
+                const Curve& c = curveOf(e);
+                if (c.type != CurveType::Spline || !c.fit || c.closed) {
+                    throw Error("Only an open spline through points has tangent handles.");
+                }
+                Id h = at == "end" ? c.endHandle : c.startHandle;
+                if (!h) {
+                    e.sketch.edit(QStringLiteral("Spline Handle"), [&](Sketch& s) { h = s.addHandle(e.id, at == "end"); });
+                }
+                return PyEntity{e.sketch, h};
+            },
+            py::arg("at") = "start",
+            "The tangent handle at the start or end of a spline through points, made if it has none: a point that "
+            "sets the direction the curve leaves (or reaches) that end in, and how far it carries on that way.")
         .def_property(
             "construction",
             [](const PyEntity& e) {
@@ -492,6 +537,69 @@ void defineSketch(py::module_& m) {
             },
             py::arg("center"), py::arg("radius") = py::none(), py::arg("diameter") = py::none(), py::arg("construction") = false)
         .def(
+            "spline",
+            [](const PySketch& s, const py::sequence& points, bool through, int degree, bool closed,
+               const py::object& startTangent, const py::object& endTangent, bool construction) {
+                std::vector<Spot> at;
+                for (const py::handle& p : points) {
+                    at.push_back(spotOf(s, p));
+                }
+                if (at.size() < (closed ? 3u : 2u)) {
+                    throw Error(closed ? "A closed spline needs three points or more." : "A spline needs two points or more.");
+                }
+                if (degree < 2 || degree > 5 || (through && degree != 3 && degree != 5)) {
+                    throw Error(through ? "A spline through points has degree 3 or 5." : "A spline's degree is 2 to 5.");
+                }
+                auto direction = [](const py::object& v) -> std::optional<P2> {
+                    if (v.is_none()) {
+                        return std::nullopt;
+                    }
+                    if (!py::isinstance<py::sequence>(v) || py::len(v) != 2) {
+                        throw Error("A tangent is a direction: two numbers (dx, dy).");
+                    }
+                    const auto q = v.cast<py::sequence>();
+                    const P2 d{q[0].cast<double>(), q[1].cast<double>()};
+                    if (!(::bl::sketch::length(d) > 0.0)) {
+                        throw Error("A tangent direction cannot be (0, 0).");
+                    }
+                    return ::bl::sketch::normalized(d);
+                };
+                const std::optional<P2> t1 = direction(startTangent), t2 = direction(endTangent);
+                if ((t1 || t2) && (!through || closed)) {
+                    throw Error("Only an open spline through points takes tangents.");
+                }
+                std::vector<P2> pts;
+                for (const Spot& p : at) {
+                    pts.push_back(p.at);
+                }
+                return draw(s, "Spline", construction, [&](Sketch& k) {
+                    const Id id = k.addSpline(pts, through, degree, closed);
+                    if (!id) {
+                        throw Error("These points do not make a spline.");
+                    }
+                    const std::vector<Id> own = k.curve(id)->points;
+                    for (size_t i = 0; i < own.size(); ++i) {
+                        join(k, own[i], at[i]);
+                    }
+                    for (const bool atEnd : {false, true}) {
+                        if (const std::optional<P2> d = atEnd ? t2 : t1) {
+                            const P2 end = pts[atEnd ? pts.size() - 1 : 0], next = pts[atEnd ? pts.size() - 2 : 1];
+                            const Id h = k.addHandle(id, atEnd);
+                            const P2 to = end + *d * ((atEnd ? -1.0 : 1.0) * ::bl::sketch::length(next - end) / 3.0);
+                            k.point(h)->x = to.x;
+                            k.point(h)->y = to.y;
+                        }
+                    }
+                    return std::vector<Id>{id};
+                }).front();
+            },
+            py::arg("points"), py::arg("through") = true, py::arg("degree") = 3, py::arg("closed") = false,
+            py::arg("start_tangent") = py::none(), py::arg("end_tangent") = py::none(), py::arg("construction") = false,
+            "A smooth curve through the points, or with through=False one drawn towards them as control points "
+            "(it starts and ends at the first and last). Degree 3 or 5 through points, 2 to 5 by control points. "
+            "start_tangent and end_tangent, directions (dx, dy), set the way it leaves its start and reaches its end, "
+            "with tangent handles there. Points that are sketch points are joined to them.")
+        .def(
             "import_dxf",
             [](const PySketch& s, const py::object& path) {
                 std::ifstream in(std::filesystem::path(pathOf(path).toStdU16String()), std::ios::binary);
@@ -515,7 +623,7 @@ void defineSketch(py::module_& m) {
                 });
             },
             py::arg("path"),
-            "Adds the lines, arcs and circles of a DXF file, in millimetres, at the sketch's origin; ellipses and splines "
+            "Adds the lines, arcs, circles and splines of a DXF file, in millimetres, at the sketch's origin; ellipses "
             "as short lines. Ends that meet are joined. Returns the new entities.")
         .def(
             "arc",

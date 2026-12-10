@@ -277,7 +277,7 @@ A sketch of a part. Coordinates are in the sketch, from its origin.
 - `fillet(corner: Entity, radius) -> Entity`: Rounds the corner at a line's end point.
 - `fix(*args)`: Holds points or curves where they are.
 - `horizontal(*args)`: Lines, or two points.
-- `import_dxf(path) -> list[Entity]`: Adds the lines, arcs and circles of a DXF file, in millimetres, at the sketch's origin; ellipses and splines as short lines. Ends that meet are joined. Returns the new entities.
+- `import_dxf(path) -> list[Entity]`: Adds the lines, arcs, circles and splines of a DXF file, in millimetres, at the sketch's origin; ellipses as short lines. Ends that meet are joined. Returns the new entities.
 - `line(start, end, construction=False) -> Entity`: From place to place: (x, y), or a point of the sketch, such as the end of another line, to be joined to.
 - `midpoint(*args)`
 - `mirror(items: list[Entity], axis: Entity) -> list[Entity]`
@@ -290,24 +290,27 @@ A sketch of a part. Coordinates are in the sketch, from its origin.
 - `rectangle(corner, opposite, construction=False) -> Rectangle`
 - `rectangle_center(center, width, height, construction=False) -> Rectangle`
 - `slot(center1, center2, width) -> list[Entity]`: A straight slot. Returns its two arcs, its two lines and its centreline.
+- `spline(points: list, through=True, degree=3, closed=False, start_tangent=None, end_tangent=None, construction=False) -> Entity`: A smooth curve through the points, or with through=False one drawn towards them as control points (it starts and ends at the first and last). Degree 3 or 5 through points, 2 to 5 by control points. start_tangent and end_tangent, directions (dx, dy), set the way it leaves its start and reaches its end, with tangent handles there. Points that are sketch points are joined to them.
 - `symmetric(*args)`
 - `tangent(*args)`
 - `vertical(*args)`: Lines, or two points.
 
 ### Entity
 
-A point, line, circle or arc of a sketch.
+A point, line, circle, arc or spline of a sketch.
 
 - `center`
 - `construction` (can be set): Construction geometry helps to place things; features leave it out.
 - `end`
 - `length`
 - `name`
+- `points`: A curve's own points: a spline's control points or the points it passes through, in order; a line's ends; a circle's centre; an arc's centre, start and end.
 - `radius`
 - `start`
 - `type`
 - `xy`: Where a point is in the sketch.
 - `delete()`
+- `handle(at='start') -> Entity`: The tangent handle at the start or end of a spline through points, made if it has none: a point that sets the direction the curve leaves (or reaches) that end in, and how far it carries on that way.
 
 ### Dimension
 

@@ -11,13 +11,6 @@
 
 namespace bl::sketch {
 
-struct P2 {
-    double x = 0.0, y = 0.0;
-};
-
-inline P2 operator+(P2 a, P2 b) { return {a.x + b.x, a.y + b.y}; }
-inline P2 operator-(P2 a, P2 b) { return {a.x - b.x, a.y - b.y}; }
-inline P2 operator*(P2 a, double k) { return {a.x * k, a.y * k}; }
 double dot(P2 a, P2 b);
 double cross(P2 a, P2 b);
 double length(P2 a);

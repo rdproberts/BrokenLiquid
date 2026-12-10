@@ -77,6 +77,7 @@ public:
         Arc,
         TangentArc,
         Polygon,
+        Spline,
         Point,
         Dimension,
         Fillet,
@@ -126,6 +127,8 @@ public:
 
     // Tool options (also in the Property Panel while the tool is active).
     void setPolygonSides(int sides);
+    // Spline: through the clicked points, or with them as control points; degree 3 or 5.
+    void setSplineForm(bool through, int degree);
     void setFilletRadius(double mm);
     void setOffsetDistance(double mm, bool reverse);
     // Offset / Mirror: apply to the picked entities (Enter does the same).
@@ -193,6 +196,8 @@ private:
     void cancelGesture();
 
     void toolClick(const Snap& snap);
+    void finishSpline(bool closed);
+    void drawSplineExtras(render::Drawing2d& d, const sketch::Curve& c, const Quantity_Color& color) const;
     void pickClick(P2 at);          // Fillet, Trim, Extend, Offset, Mirror
     bool isPickTool() const;
     // Runs an editing operation as one undo step; restores the sketch if it reports failure.
@@ -270,6 +275,8 @@ private:
 
     // Tool options and picks
     int m_polygonSides = 6;
+    bool m_splineThrough = true;
+    int m_splineDegree = 3;
     double m_filletRadius = 2.0;
     double m_offsetDistance = 2.0;
     bool m_offsetReverse = false;

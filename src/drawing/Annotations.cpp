@@ -166,6 +166,10 @@ void describeSketch(AnchorGeometry& g, const View& view, const Anchor& anchor) {
         }
         return;
     }
+    if (c->type == sketch::CurveType::Spline) { // no size of its own to show: its middle, as a point
+        setPoint(g, view, lift(sketch::midpointOf(s->sketch, *c)));
+        return;
+    }
     const gp_Pnt center = lift(sketch::centerOf(s->sketch, *c));
     g.round = true;
     g.radius = sketch::radiusOf(s->sketch, *c);

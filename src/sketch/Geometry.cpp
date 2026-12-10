@@ -1,5 +1,7 @@
 #include "sketch/Geometry.h"
 
+#include "sketch/Spline.h"
+
 #include <algorithm>
 #include <cmath>
 #include <numbers>
@@ -72,6 +74,10 @@ P2 closestOnCurve(const Sketch& s, const Curve& c, P2 p) {
         const P2 a = pointOf(s, c.p1), b = pointOf(s, c.p2);
         return length(p - a) <= length(p - b) ? a : b;
     }
+    case CurveType::Spline: {
+        const auto b = splineOf(s, c);
+        return b->at(b->closest(p));
+    }
     }
     return p;
 }
@@ -86,6 +92,10 @@ P2 midpointOf(const Sketch& s, const Curve& c) {
         const double a = arcStart(s, c) + 0.5 * arcSweep(s, c);
         return centerOf(s, c) + P2{std::cos(a), std::sin(a)} * radiusOf(s, c);
     }
+    case CurveType::Spline: {
+        const auto b = splineOf(s, c);
+        return b->at(0.5 * (b->first() + b->last()));
+    }
     }
     return {};
 }
@@ -94,6 +104,10 @@ std::vector<P2> tessellate(const Sketch& s, const Curve& c, double step) {
     std::vector<P2> pts;
     if (c.type == CurveType::Line) {
         return {pointOf(s, c.p1), pointOf(s, c.p2)};
+    }
+    if (c.type == CurveType::Spline) {
+        splineOf(s, c)->sample(std::clamp(static_cast<int>(std::ceil(1.0 / std::max(step, 1e-3))), 8, 64), pts, nullptr, 48);
+        return pts;
     }
     const P2 ce = centerOf(s, c);
     const double r = radiusOf(s, c);
@@ -124,6 +138,9 @@ std::optional<P2> exitDirection(const Sketch& s, const Curve& curve, Id point) {
         if (point == curve.p1) {
             return perpendicular(radial) * -1.0; // back against the arc's direction
         }
+    } else if (curve.type == CurveType::Spline && hasEnds(curve) && (point == curve.p1 || point == curve.p2)) {
+        const auto b = splineOf(s, curve);
+        return point == curve.p2 ? normalized(b->derivative(b->last())) : normalized(b->derivative(b->first())) * -1.0;
     }
     return std::nullopt;
 }

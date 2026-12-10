@@ -2,6 +2,7 @@
 
 #include "kernel/ShapeInfo.h"
 #include "sketch/Geometry.h"
+#include "sketch/Spline.h"
 
 #include <BRepAlgoAPI_Common.hxx>
 #include <BRepAlgoAPI_Cut.hxx>
@@ -37,9 +38,11 @@
 #include <ElCLib.hxx>
 #include <BRepAdaptor_Curve.hxx>
 #include <BRepAdaptor_Curve2d.hxx>
+#include <Geom_BSplineCurve.hxx>
 #include <Geom_Circle.hxx>
 #include <Geom_Surface.hxx>
 #include <ShapeFix_Face.hxx>
+#include <NCollection_Array1.hxx>
 #include <TopExp.hxx>
 #include <TopExp_Explorer.hxx>
 #include <TopoDS.hxx>
@@ -206,6 +209,32 @@ private:
     gp_Ax3 m_plane;
 };
 
+// A sketch spline (or a part of one, from sketch::segment) as a curve in the sketch plane, with the
+// same knots and poles so it runs exactly where the sketch draws it.
+Handle(Geom_BSplineCurve) curveOf(const sketch::BSpline& b, const PlaneMap& map) {
+    NCollection_Array1<gp_Pnt> poles(1, static_cast<int>(b.poles.size()));
+    for (size_t i = 0; i < b.poles.size(); ++i) {
+        poles.SetValue(static_cast<int>(i) + 1, map.at(b.poles[i]));
+    }
+    std::vector<double> knots;
+    std::vector<int> mults;
+    for (double k : b.knots) {
+        if (!knots.empty() && k == knots.back()) {
+            ++mults.back();
+        } else {
+            knots.push_back(k);
+            mults.push_back(1);
+        }
+    }
+    NCollection_Array1<double> k(1, static_cast<int>(knots.size()));
+    NCollection_Array1<int> m(1, static_cast<int>(knots.size()));
+    for (size_t i = 0; i < knots.size(); ++i) {
+        k.SetValue(static_cast<int>(i) + 1, knots[i]);
+        m.SetValue(static_cast<int>(i) + 1, mults[i]);
+    }
+    return new Geom_BSplineCurve(poles, k, m, b.degree, false);
+}
+
 // One closed wire for a loop; consecutive edges share their vertices so the wire keeps them as made.
 TopoDS_Wire wireOf(const sketch::Sketch& s, const Loop& loop, const PlaneMap& map,
                    std::vector<std::pair<TopoDS_Edge, sketch::Id>>& edges, std::string* error) {
@@ -237,6 +266,23 @@ TopoDS_Wire wireOf(const sketch::Sketch& s, const Loop& loop, const PlaneMap& ma
                 return {};
             }
             edge = make.Edge();
+        } else if (c->type == CurveType::Spline) {
+            // The piece as a curve of its own from its lower parameter to its higher one, its end
+            // poles put exactly on the contour's vertices; walked the other way, the edge is reversed.
+            const bool reversed = piece.t1 < piece.t0;
+            sketch::BSpline part = sketch::segment(*sketch::splineOf(s, *c), std::min(piece.t0, piece.t1), std::max(piece.t0, piece.t1));
+            const P2 next = loop.pieces[(i + 1) % n].start;
+            part.poles.front() = reversed ? next : piece.start;
+            part.poles.back() = reversed ? piece.start : next;
+            BRepBuilderAPI_MakeEdge make(curveOf(part, map), reversed ? b : a, reversed ? a : b, part.first(), part.last());
+            if (!make.IsDone()) {
+                fail(error, "could not make an edge for " + s.name(c->id));
+                return {};
+            }
+            edge = make.Edge();
+            if (reversed) {
+                edge.Reverse();
+            }
         } else {
             const bool ccw = piece.t1 > piece.t0;
             const gp_Pnt center = map.at(sketch::centerOf(s, *c));
@@ -292,8 +338,21 @@ bool loopsComeClose(const sketch::Sketch& s, const Region& region) {
     auto padArcs = [&](const Loop& loop) {
         for (const Piece& piece : loop.pieces) {
             const Curve* c = s.curve(piece.curve);
-            if (c && c->type != CurveType::Line) {
+            if (c && sketch::isRound(*c)) {
                 pad = std::max(pad, 5e-4 * sketch::radiusOf(s, *c) + 1e-5 * std::hypot(x1 - x0, y1 - y0));
+            } else if (c && c->type == CurveType::Spline) {
+                // Splines are sampled at even steps of their parameter: measure how far the curve
+                // strays from the polygon between samples, and allow twice that.
+                const auto b = sketch::splineOf(s, *c);
+                const int steps = std::max(2, static_cast<int>(std::ceil(std::abs(piece.t1 - piece.t0) / b->polygonStep())));
+                double stray = 0.0;
+                for (int k = 0; k < steps; ++k) {
+                    const double ta = piece.t0 + (piece.t1 - piece.t0) * k / steps;
+                    const double tb = piece.t0 + (piece.t1 - piece.t0) * (k + 1) / steps;
+                    const P2 mid = (b->at(ta) + b->at(tb)) * 0.5;
+                    stray = std::max(stray, sketch::length(b->at(0.5 * (ta + tb)) - mid));
+                }
+                pad = std::max(pad, 2.0 * stray + 1e-5 * std::hypot(x1 - x0, y1 - y0));
             }
         }
     };
@@ -1094,6 +1153,10 @@ TopoDS_Wire pathWire(const sketch::Sketch& s, const gp_Ax3& plane, std::string* 
                     continue;
                 }
                 edge = BRepBuilderAPI_MakeEdge(map.at(P2{a->x, a->y}), map.at(P2{b->x, b->y})).Edge();
+            } else if (c.type == CurveType::Spline) {
+                const auto b = sketch::splineOf(s, c);
+                const sketch::BSpline whole = sketch::segment(*b, b->first(), b->last()); // clamped
+                edge = BRepBuilderAPI_MakeEdge(curveOf(whole, map), whole.first(), whole.last()).Edge();
             } else {
                 const gp_Pnt center = map.at(sketch::centerOf(s, c));
                 const double r = sketch::radiusOf(s, c);

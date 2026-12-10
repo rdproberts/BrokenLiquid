@@ -1,5 +1,7 @@
 #include "sketch/Dxf.h"
 
+#include "sketch/Spline.h"
+
 #include <algorithm>
 #include <array>
 #include <charconv>
@@ -381,8 +383,43 @@ private:
         through(points, t);
     }
 
+    // A spline of the sketch: through `points` (fit) or with them as control points, clamped by
+    // `knots` (empty: even). Repeated points of a fit spline are left out.
+    void addSpline(const std::vector<P>& points, bool fit, int degree, bool closed, std::vector<double> knots, const Transform& t) {
+        if (full()) {
+            return;
+        }
+        std::vector<P2> pts;
+        for (P p : points) {
+            p = t(p);
+            if (!usable(p)) {
+                return;
+            }
+            if (fit && !pts.empty() && std::hypot(p.x - pts.back().x, p.y - pts.back().y) < 1e-9) {
+                continue;
+            }
+            pts.push_back({p.x, p.y});
+        }
+        if (fit && closed && pts.size() > 1 && std::hypot(pts.front().x - pts.back().x, pts.front().y - pts.back().y) < 1e-9) {
+            pts.pop_back();
+        }
+        const Id id = m_sketch.addSpline(pts, fit, degree, closed);
+        if (!id) {
+            ++m_result.skipped;
+            return;
+        }
+        Curve* c = m_sketch.curve(id);
+        c->knots = std::move(knots);
+        if (hasEnds(*c)) {
+            m_ends.push_back(c->p1);
+            m_ends.push_back(c->p2);
+        }
+        ++m_result.splines;
+    }
+
     void spline(const Record& r, const Transform& t) {
         const int degree = r.integer(71, 3);
+        const bool closed = (r.integer(70) & 1) != 0;
         std::vector<double> knots, weights;
         std::vector<P> control, fit;
         for (const Group& g : r.groups) {
@@ -398,12 +435,14 @@ private:
             }
         }
         const std::size_t n = control.size();
-        if (degree < 1 || degree > kMaxDegree || n < static_cast<std::size_t>(degree) + 1 ||
-            knots.size() != n + degree + 1) {
+        const bool valid = degree >= 1 && degree <= kMaxDegree && n >= static_cast<std::size_t>(degree) + 1 &&
+                           knots.size() == n + degree + 1 && std::is_sorted(knots.begin(), knots.end()) &&
+                           knots[static_cast<std::size_t>(degree)] < knots[n];
+        if (!valid) {
             if (fit.size() >= 2) {
-                through(fit, t);
+                addSpline(fit, true, 3, closed && fit.size() >= 4, {}, t); // through its fit points
             } else if (control.size() >= 2) {
-                through(control, t);
+                addSpline(control, false, std::clamp(degree, 1, 5), false, {}, t);
             } else {
                 ++m_result.skipped;
             }
@@ -412,8 +451,49 @@ private:
         if (weights.size() != n) {
             weights.assign(n, 1.0);
         }
-        const double u0 = knots[degree], u1 = knots[n];
-        const int samples = std::clamp(static_cast<int>(8 * (n - degree)), 16, 512);
+        const bool rational = std::any_of(weights.begin(), weights.end(), [&](double w) {
+            return !(std::abs(w - weights.front()) <= 1e-12 * std::abs(weights.front())) || w <= 0.0;
+        });
+        if (degree == 1 && !rational) { // a polyline
+            for (std::size_t i = 1; i < n; ++i) {
+                line(control[i - 1], control[i], t);
+            }
+            return;
+        }
+        if (!rational && degree <= 5) {
+            // Uniform and periodic, its last poles the first ones again: a closed spline as it is.
+            const double step = knots[1] - knots[0];
+            const double range = knots.back() - knots.front();
+            bool periodic = n >= static_cast<std::size_t>(2 * degree) + 1 && step > 0.0;
+            for (std::size_t i = 1; periodic && i < knots.size(); ++i) {
+                periodic = std::abs(knots[i] - knots[i - 1] - step) <= 1e-9 * range;
+            }
+            const std::size_t m = n - static_cast<std::size_t>(degree);
+            for (std::size_t i = 0; periodic && i < static_cast<std::size_t>(degree); ++i) {
+                periodic = std::hypot(control[m + i].x - control[i].x, control[m + i].y - control[i].y) <= 1e-9 * std::max(1.0, range);
+            }
+            if (periodic) {
+                addSpline(std::vector<P>(control.begin(), control.begin() + static_cast<std::ptrdiff_t>(m)), false, degree, true, {}, t);
+                return;
+            }
+            // Otherwise clamped at the ends of its range: the same curve, with knots of its own.
+            BSpline b;
+            b.degree = degree;
+            for (const P& p : control) {
+                b.poles.push_back({p.x, p.y});
+            }
+            b.knots = knots;
+            const BSpline clamped = sketch::segment(b, b.first(), b.last());
+            std::vector<P> poles;
+            for (const P2& p : clamped.poles) {
+                poles.push_back({p.x, p.y});
+            }
+            addSpline(poles, false, clamped.degree, false, clamped.knots, t);
+            return;
+        }
+        // Weighted or of a high degree: a cubic spline through points along it.
+        const double u0 = knots[static_cast<std::size_t>(degree)], u1 = knots[n];
+        const int samples = std::clamp(static_cast<int>(8 * (n - degree)), 24, 160);
         std::vector<P> points;
         std::vector<std::array<double, 3>> d(static_cast<std::size_t>(degree) + 1);
         for (int s = 0; s <= samples; ++s) {
@@ -441,7 +521,10 @@ private:
                 points.push_back({h[0] / h[2], h[1] / h[2]});
             }
         }
-        through(points, t);
+        const bool loop = points.size() >= 4 && std::hypot(points.front().x - points.back().x, points.front().y - points.back().y) <=
+                                                     1e-9 * std::max(1.0, std::hypot(points.front().x, points.front().y));
+        addSpline(points, true, 3, loop, {}, t);
+        ++m_result.approximated;
     }
 
     void entity(const Record& r, const Transform& outer, int depth) {
@@ -604,14 +687,14 @@ DxfImport addDxf(Sketch& sketch, std::string_view dxf) {
     }
     if (result.curves() > kMaxCurves) {
         result = {};
-        result.error = "The DXF file has more than " + std::to_string(kMaxCurves) + " lines and arcs: too many for a sketch.";
+        result.error = "The DXF file has more than " + std::to_string(kMaxCurves) + " curves: too many for a sketch.";
         return result;
     }
     if (result.curves() == 0) {
         const int skipped = result.skipped;
         result = {};
         result.skipped = skipped;
-        result.error = "The DXF file has no lines, arcs or circles in its model.";
+        result.error = "The DXF file has no lines, arcs, circles or splines in its model.";
         return result;
     }
     builder.join(1e-3 * scale); // a thousandth of the drawing's unit

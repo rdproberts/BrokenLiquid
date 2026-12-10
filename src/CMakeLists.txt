@@ -26,6 +26,7 @@ add_library(bl_sketch STATIC
     sketch/Sketch.cpp        sketch/Sketch.h
     sketch/SketchJson.cpp
     sketch/Solver.cpp        sketch/Solver.h
+    sketch/Spline.cpp        sketch/Spline.h
     sketch/Operations.cpp sketch/Operations.h
     sketch/Dxf.cpp           sketch/Dxf.h
     sketch/Geometry.cpp      sketch/Geometry.h)

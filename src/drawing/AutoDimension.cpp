@@ -1290,7 +1290,7 @@ private:
                 }
             }
             for (const sketch::Curve& c : s->sketch.curves()) {
-                if (c.type == sketch::CurveType::Line || c.construction || sized.contains(c.id)) {
+                if (!sketch::isRound(c) || c.construction || sized.contains(c.id)) {
                     continue;
                 }
                 Annotation n;

@@ -1,5 +1,7 @@
 #include "sketch/Solver.h"
 
+#include "sketch/Spline.h"
+
 #include <Eigen/Dense>
 #include <Eigen/Sparse>
 
@@ -180,6 +182,77 @@ private:
         return true;
     }
 
+    // A spline as a function of the values: the slots of its points and handles, and how to make
+    // the curve from them.
+    struct SplineSlots {
+        Curve shape;
+        std::vector<int> points;
+        int h1 = -1, h2 = -1;
+
+        std::vector<int> slots() const {
+            std::vector<int> out;
+            for (int p : points) {
+                out.push_back(p);
+                out.push_back(p + 1);
+            }
+            for (int h : {h1, h2}) {
+                if (h >= 0) {
+                    out.push_back(h);
+                    out.push_back(h + 1);
+                }
+            }
+            return out;
+        }
+        BSpline make(const Vec& v) const {
+            std::vector<P2> pts;
+            pts.reserve(points.size());
+            for (int p : points) {
+                pts.push_back({v[p], v[p + 1]});
+            }
+            const P2 a = h1 >= 0 ? P2{v[h1], v[h1 + 1]} : P2{}, b = h2 >= 0 ? P2{v[h2], v[h2 + 1]} : P2{};
+            return makeSpline(shape, pts, h1 >= 0 ? &a : nullptr, h2 >= 0 ? &b : nullptr);
+        }
+    };
+
+    SplineSlots splineSlots(const Curve& k) const {
+        SplineSlots out;
+        out.shape = k;
+        for (Id p : k.points) {
+            out.points.push_back(P(p));
+        }
+        out.h1 = k.startHandle ? P(k.startHandle) : -1;
+        out.h2 = k.endHandle ? P(k.endHandle) : -1;
+        return out;
+    }
+
+    // The direction a spline leaves its start (or arrives at its end) in, as an expression, plus the
+    // values it reads. A control spline heads for its second control point, a fit spline for its
+    // handle; a fit spline without a handle there takes it from the whole curve.
+    void splineDirection(const Curve& k, bool atEnd, std::function<P2(const Vec&)>& f, std::vector<int>& slots) const {
+        const size_t n = k.points.size();
+        const int end = P(atEnd ? k.points[n - 1] : k.points[0]);
+        int toward = -1;
+        if (!k.fit && n >= 2) { // the knots are clamped: the curve heads for the next pole
+            toward = P(atEnd ? k.points[n - 2] : k.points[1]);
+        } else if (k.fit && (atEnd ? k.endHandle : k.startHandle)) {
+            toward = P(atEnd ? k.endHandle : k.startHandle);
+        }
+        if (toward >= 0) {
+            slots = {end, end + 1, toward, toward + 1};
+            f = [end, toward, atEnd](const Vec& v) {
+                const P2 d{v[toward] - v[end], v[toward + 1] - v[end + 1]};
+                return atEnd ? d * -1.0 : d;
+            };
+            return;
+        }
+        const SplineSlots spline = splineSlots(k);
+        slots = spline.slots();
+        f = [spline, atEnd](const Vec& v) {
+            const BSpline b = spline.make(v);
+            return b.derivative(atEnd ? b.last() : b.first());
+        };
+    }
+
     static std::vector<int> join(std::initializer_list<std::vector<int>> parts) {
         std::vector<int> all;
         for (const auto& p : parts) {
@@ -199,7 +272,11 @@ private:
         };
         auto round = [&s](Id i) {
             const Curve* k = s.curve(i);
-            return k && k->type != CurveType::Line ? k : nullptr;
+            return k && isRound(*k) ? k : nullptr;
+        };
+        auto spline = [&s](Id i) {
+            const Curve* k = s.curve(i);
+            return k && k->type == CurveType::Spline ? k : nullptr;
         };
         auto isPoint = [&s](Id i) { return s.point(i) != nullptr; };
         auto pts = [](int a, int b) { return std::vector<int>{a, a + 1, b, b + 1}; };
@@ -293,6 +370,56 @@ private:
             }
             const Curve* k0 = s.curve(r[0]);
             const Curve* k1 = s.curve(r[1]);
+            if (k0 && k1 && (spline(r[0]) || spline(r[1]))) {
+                // Only where an end of the spline meets the other curve.
+                const Id touch = touchPoint(*k0, *k1);
+                if (!touch) {
+                    break;
+                }
+                const P2 at{s.point(touch)->x, s.point(touch)->y};
+                auto direction = [&](const Curve& k, std::function<P2(const Vec&)>& f, std::vector<int>& slots) {
+                    const Point* a = s.point(k.p1);
+                    const Point* b = s.point(k.p2);
+                    const bool atEnd = touch == k.p2 ||
+                                       (touch != k.p1 && std::hypot(b->x - at.x, b->y - at.y) < std::hypot(a->x - at.x, a->y - at.y));
+                    splineDirection(k, atEnd, f, slots);
+                };
+                const Curve& sp = spline(r[0]) ? *k0 : *k1;
+                const Curve& other = spline(r[0]) ? *k1 : *k0;
+                if (!hasEnds(sp)) {
+                    break;
+                }
+                std::function<P2(const Vec&)> d1;
+                std::vector<int> s1;
+                direction(sp, d1, s1);
+                if (other.type == CurveType::Spline) {
+                    if (!hasEnds(other)) {
+                        break;
+                    }
+                    std::function<P2(const Vec&)> d2;
+                    std::vector<int> s2;
+                    direction(other, d2, s2);
+                    add(id, join({s1, s2}), [d1, d2](const Vec& v) {
+                        const P2 a = d1(v), b = d2(v);
+                        return (a.x * b.y - a.y * b.x) / std::max(1e-300, std::hypot(a.x, a.y) * std::hypot(b.x, b.y));
+                    });
+                } else if (other.type == CurveType::Line) {
+                    const int a = P(other.p1), b = P(other.p2);
+                    add(id, join({s1, pts(a, b)}), [d1, a, b](const Vec& v) {
+                        const P2 d = d1(v);
+                        const double ux = v[b] - v[a], uy = v[b + 1] - v[a + 1];
+                        return (d.x * uy - d.y * ux) / std::max(1e-300, std::hypot(d.x, d.y) * std::hypot(ux, uy));
+                    });
+                } else {
+                    const int t = P(touch), ce = P(other.center);
+                    add(id, join({s1, pts(t, ce)}), [d1, t, ce](const Vec& v) {
+                        const P2 d = d1(v);
+                        const double rx = v[t] - v[ce], ry = v[t + 1] - v[ce + 1];
+                        return (d.x * rx + d.y * ry) / std::max(1e-300, std::hypot(d.x, d.y) * std::hypot(rx, ry));
+                    });
+                }
+                break;
+            }
             if (const Id touch = k0 && k1 ? touchPoint(*k0, *k1) : 0) {
                 const int t = P(touch);
                 if (line(r[0]) && round(r[1])) {
@@ -350,6 +477,21 @@ private:
             if (line(r[1])) {
                 const int a = P(line(r[1])->p1), b = P(line(r[1])->p2);
                 add(id, join({pts(a, b), {p, p + 1}}), [a, b, p](const Vec& v) { return lineDistance(v, a, b, p); });
+            } else if (const Curve* k = spline(r[1])) {
+                if (std::find(k->points.begin(), k->points.end(), r[0]) != k->points.end()) {
+                    break; // a spline's own point: a fit point is on it already, a control point need not be
+                }
+                // Signed distance from the curve (smooth through zero, unlike the plain distance).
+                const SplineSlots sp = splineSlots(*k);
+                add(id, join({sp.slots(), {p, p + 1}}), [sp, p](const Vec& v) {
+                    const BSpline b = sp.make(v);
+                    const P2 q{v[p], v[p + 1]};
+                    const double t = b.closest(q);
+                    const P2 c = b.at(t), d = b.derivative(t);
+                    const double n = std::hypot(d.x, d.y);
+                    const P2 off = q - c;
+                    return n > 1e-300 ? (d.x * off.y - d.y * off.x) / n : std::hypot(off.x, off.y);
+                });
             } else {
                 Fn rr;
                 std::vector<int> sr;
@@ -388,11 +530,9 @@ private:
             if (isPoint(r[0])) {
                 slots = {P(r[0]), P(r[0]) + 1};
             } else if (const Curve* k = s.curve(r[0])) {
-                for (Id pid : {k->center, k->p1, k->p2}) {
-                    if (pid) {
-                        slots.push_back(P(pid));
-                        slots.push_back(P(pid) + 1);
-                    }
+                for (Id pid : pointsOf(*k)) {
+                    slots.push_back(P(pid));
+                    slots.push_back(P(pid) + 1);
                 }
                 if (k->type == CurveType::Circle) {
                     slots.push_back(m_radiusSlot.at(k->id));
@@ -448,9 +588,7 @@ private:
     // point are collinear"): distance-minus-radius has a zero gradient at such a point, which would
     // look like a missing equation to the solver and to the DOF count.
     Id touchPoint(const Curve& a, const Curve& b) const {
-        auto ends = [](const Curve& c) {
-            return c.type == CurveType::Circle ? std::vector<Id>{} : std::vector<Id>{c.p1, c.p2};
-        };
+        auto ends = [](const Curve& c) { return hasEnds(c) ? std::vector<Id>{c.p1, c.p2} : std::vector<Id>{}; };
         auto related = [this](ConstraintType type, Id x, Id y) {
             for (const Constraint& k : m_sketch.constraints()) {
                 if (k.id != m_skip && k.type == type && k.refs.size() == 2 &&
@@ -901,8 +1039,8 @@ SolveResult solve(Sketch& sketch, const SolveOptions& options) {
     }
     for (const Curve& c : sketch.curves()) {
         bool ok = true;
-        for (Id pid : {c.center, c.p1, c.p2}) {
-            ok = ok && (pid == 0 || pointDefined(pid));
+        for (Id pid : pointsOf(c)) {
+            ok = ok && pointDefined(pid);
         }
         if (c.type == CurveType::Circle) {
             const int col = sys.column[sys.radiusSlot(c.id)];

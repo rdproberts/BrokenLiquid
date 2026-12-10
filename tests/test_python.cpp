@@ -221,6 +221,30 @@ print(tuple(round(v, 6) for v in hole.center.xy))
     EXPECT_TRUE(out.endsWith(QStringLiteral("(40.0, 20.0)\n"))) << out.toStdString();
 }
 
+TEST_F(Python, SketchesSplines) {
+    const QString out = run(QStringLiteral(R"(
+part = bl.new_part()
+sk = part.sketch("Front")
+base = sk.line((10, 0), (0, 0))
+arch = sk.spline([base.end, (0, 10), (10, 10), base.start], through=False)
+print(arch.type, len(arch.points), round(part.extrude(sk, 2) and part.volume, 6))
+wave = sk.spline([(20, 0), (25, 3), (30, 0)], end_tangent=(1, 0))
+h = wave.handle("end")
+print(round(h.xy[1], 6), wave.handle("end") == h)
+loop = sk.spline([(40, 0), (50, 0), (50, 10), (40, 10)], closed=True)
+print(loop.type, round(loop.length, 1) > 30)
+for wrong in (lambda: sk.spline([(0, 0)]), lambda: sk.spline([(0, 0), (1, 1)], degree=4),
+              lambda: sk.spline([(0, 0), (1, 1)], through=False, end_tangent=(1, 0)),
+              lambda: loop.start, lambda: arch.radius, lambda: sk.dimension(arch, 5), lambda: arch.handle()):
+    try:
+        wrong()
+    except bl.Error as e:
+        print("refused:", e)
+)"));
+    EXPECT_TRUE(out.startsWith(QStringLiteral("spline 4 120.0\n0.0 True\nspline True\n"))) << out.toStdString();
+    EXPECT_EQ(out.count(QStringLiteral("refused:")), 7) << out.toStdString();
+}
+
 TEST_F(Python, AssemblyWithMatesAndBom) {
     const QString out = run(QString::fromLatin1(kPlate) + QStringLiteral(R"(
 try:
