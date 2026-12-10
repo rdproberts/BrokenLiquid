@@ -265,9 +265,9 @@ Whatever gets added has to work offline and fit into the same parts, assemblies 
 C++20, Qt 6, [Open CASCADE](https://dev.opencascade.org/) 8, Eigen, spdlog, nlohmann/json and
 GoogleTest, built with CMake, Ninja and vcpkg. Python 3.14 is built in through pybind11.
 
-## Building on Windows
+## Building
 
-You'll need Visual Studio 2022 or newer (with the *Desktop development with C++* workload), CMake
+On Windows you'll need Visual Studio 2022 or newer (with the *Desktop development with C++* workload), CMake
 3.27+ and Git. The first build compiles Qt and Open CASCADE from source through vcpkg, so expect
 it to take an hour or two. After that it's quick.
 
@@ -285,8 +285,10 @@ $env:VCPKG_ROOT = "$PWD\.toolchain\vcpkg"
 
 On Linux (Ubuntu 24.04 or Debian 13), `sudo scripts/linux/setup.sh` installs the compilers and
 libraries the build needs, `scripts/linux/build.sh` builds and runs the tests, and
-`scripts/linux/package.sh` makes the `.tar.gz` (and the AppImage, when `appimagetool` is on the
-PATH).
+`scripts/linux/package.sh` makes the `.tar.gz` and the AppImage. For the AppImage, put
+`appimagetool-x86_64.AppImage` from [AppImage/appimagetool](https://github.com/AppImage/appimagetool/releases)
+and `runtime-x86_64` from [AppImage/type2-runtime](https://github.com/AppImage/type2-runtime/releases)
+into `.toolchain/appimage/` (or name the tool in `BL_APPIMAGETOOL`).
 
 The benchmarks time rebuilds, sketch solving, files and the benchmark parts. They also time the
 app's startup, memory, frame rate and previews, and check them against the budgets in

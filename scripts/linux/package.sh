@@ -2,7 +2,7 @@
 # Builds what Linux users download (PLAN.md Phase 7), in build/package-linux:
 #   BrokenLiquid/                                  the program folder (an AppDir: AppRun starts it)
 #   BrokenLiquid-<version>-linux-x86_64.tar.gz     that folder; install.sh in it adds it to the menu
-#   BrokenLiquid-x86_64.AppImage                   the same in one file, when appimagetool is on the PATH
+#   BrokenLiquid-x86_64.AppImage                   the same in one file (appimagetool: see the end)
 #   BrokenLiquid-<version>-linux-symbols.tar.gz   the programs before stripping: kept, to read crash reports with
 #   SHA256SUMS.txt
 #
@@ -159,8 +159,27 @@ rm -rf "$stage/userdata" "$test/home"
 tar -C "$out" -czf "$out/BrokenLiquid-$version-linux-x86_64.tar.gz" BrokenLiquid
 tar -C "$out" -czf "$out/BrokenLiquid-$version-linux-symbols.tar.gz" symbols
 rm -rf "$out/symbols"
-if command -v appimagetool >/dev/null; then
-    ARCH=x86_64 appimagetool --no-appstream "$stage" "$out/BrokenLiquid-x86_64.AppImage"
+# The AppImage: appimagetool from $BL_APPIMAGETOOL, the PATH or .toolchain/appimage, with the runtime it
+# puts in front of the folder (runtime-x86_64) from beside it; without one there, it downloads one.
+tool="${BL_APPIMAGETOOL:-$(command -v appimagetool || true)}"
+if [[ -z "$tool" && -x "$here/.toolchain/appimage/appimagetool-x86_64.AppImage" ]]; then
+    tool="$here/.toolchain/appimage/appimagetool-x86_64.AppImage"
+fi
+if [[ -n "$tool" ]]; then
+    runtime=()
+    if [[ -e "$(dirname "$tool")/runtime-x86_64" ]]; then
+        runtime=(--runtime-file "$(dirname "$tool")/runtime-x86_64")
+    fi
+    image="$out/BrokenLiquid-x86_64.AppImage"
+    # Where there is no FUSE (a container, WSL), an AppImage unpacks itself and runs from there.
+    APPIMAGE_EXTRACT_AND_RUN=1 ARCH=x86_64 "$tool" --no-appstream "${runtime[@]}" "$stage" "$image"
+    unpacked=()
+    [[ -e /dev/fuse ]] || unpacked=(APPIMAGE_EXTRACT_AND_RUN=1)
+    "${clean[@]}" "${unpacked[@]}" QT_QPA_PLATFORM=offscreen "$image" --cli run "$test/test.py"
+    rm -rf "$test/home"
+    echo "The AppImage runs"
+else
+    echo "No AppImage: appimagetool was not found (BL_APPIMAGETOOL, the PATH or .toolchain/appimage)"
 fi
 (cd "$out" && sha256sum -- *.tar.gz *.AppImage 2>/dev/null > SHA256SUMS.txt || true)
 echo

@@ -29,7 +29,7 @@ Everything up to step 6 happens on one PC; nothing is published before step 7.
 
    | File | What for |
    | --- | --- |
-   | `BrokenLiquid-x86_64.AppImage` | published, always under this name: the update of a running AppImage (needs `appimagetool` on the PATH) |
+   | `BrokenLiquid-x86_64.AppImage` | published, always under this name: the update of a running AppImage (needs appimagetool: see Building in the README) |
    | `BrokenLiquid-<version>-linux-x86_64.tar.gz` | published |
    | `SHA256SUMS.txt` | added to the release notes |
 5. **A clean machine.** On a Windows installation that has never had a compiler or BrokenLiquid on it
