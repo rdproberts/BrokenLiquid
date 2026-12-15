@@ -797,6 +797,8 @@ void SketchEditor::addTextControls(PanelGroup* g, const Text& t,
         names << QString::fromStdString(t.font);
     }
     QComboBox* font = g->addChoice(tr("Font"), names, std::max(0, current));
+    font->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon); // not as wide as the longest name
+    font->setMinimumContentsLength(12);
     connect(font, &QComboBox::activated, this, [font, apply](int) {
         const std::string name = font->currentText().toStdString();
         apply([name](Text& x) { x.font = name; }, false);

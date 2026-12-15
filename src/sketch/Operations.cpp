@@ -302,27 +302,78 @@ bool pointInPolygon(P2 p, const std::vector<P2>& poly) {
     return inside;
 }
 
+// Drops the points of a sampled curve that lie within a 10000th of its size of the chord between
+// the points kept either side (Douglas-Peucker), keeping both ends. Straight runs of a spline, such
+// as the sides of letters, come down to their ends.
+std::vector<P2> withoutStraightRuns(const std::vector<P2>& pts) {
+    if (pts.size() < 3) {
+        return pts;
+    }
+    P2 lo = pts.front(), hi = pts.front();
+    for (const P2& p : pts) {
+        lo = {std::min(lo.x, p.x), std::min(lo.y, p.y)};
+        hi = {std::max(hi.x, p.x), std::max(hi.y, p.y)};
+    }
+    const double tol = 1e-4 * std::max(hi.x - lo.x, hi.y - lo.y);
+    std::vector<bool> keep(pts.size(), false);
+    keep.front() = keep.back() = true;
+    std::vector<std::pair<size_t, size_t>> todo{{0, pts.size() - 1}};
+    while (!todo.empty()) {
+        const auto [a, b] = todo.back();
+        todo.pop_back();
+        const P2 d = pts[b] - pts[a];
+        const double len = length(d);
+        double worst = 0.0;
+        size_t pick = 0;
+        for (size_t i = a + 1; i < b; ++i) {
+            const double off = len > 0.0 ? std::abs(cross(d, pts[i] - pts[a])) / len : length(pts[i] - pts[a]);
+            if (off > worst) {
+                worst = off;
+                pick = i;
+            }
+        }
+        if (worst > tol) {
+            keep[pick] = true;
+            todo.push_back({a, pick});
+            todo.push_back({pick, b});
+        }
+    }
+    std::vector<P2> out;
+    for (size_t i = 0; i < pts.size(); ++i) {
+        if (keep[i]) {
+            out.push_back(pts[i]);
+        }
+    }
+    return out;
+}
+
 // Points along a piece of a curve from t0 to t1 (either direction), ending at t1. Arcs are sampled
-// at most 0.05 rad apart, splines at most 1/20 of a knot span apart.
+// at most 0.05 rad apart, splines at most 1/40 of a knot span apart less their straight runs. A
+// piece is sampled from its lower parameter up whichever way it is walked, so the two walks of a
+// curve between two loops (or both sides of a bridge in one loop) give the same points.
 std::vector<P2> piecePoints(const Sketch& s, const Curve& k, double t0, double t1) {
     if (k.type == CurveType::Line) {
         return {pointAt(s, k, t0), pointAt(s, k, t1)};
     }
+    const double lo = std::min(t0, t1), hi = std::max(t0, t1);
+    std::vector<P2> out;
     if (isFreeform(k)) {
         const auto b = splineOf(s, k);
-        const int n = std::max(2, static_cast<int>(std::ceil(std::abs(t1 - t0) / b->polygonStep())));
-        std::vector<P2> out;
+        const int n = std::max(2, static_cast<int>(std::ceil((hi - lo) / b->polygonStep())));
         out.reserve(static_cast<size_t>(n) + 1);
         for (int i = 0; i <= n; ++i) {
-            out.push_back(b->at(t0 + (t1 - t0) * i / n));
+            out.push_back(b->at(i == n ? hi : lo + (hi - lo) * i / n));
         }
-        return out;
+        out = withoutStraightRuns(out);
+    } else {
+        const int n = std::max(2, static_cast<int>(std::ceil((hi - lo) / 0.05)));
+        out.reserve(static_cast<size_t>(n) + 1);
+        for (int i = 0; i <= n; ++i) {
+            out.push_back(pointAt(s, k, i == n ? hi : lo + (hi - lo) * i / n));
+        }
     }
-    const int n = std::max(2, static_cast<int>(std::ceil(std::abs(t1 - t0) / 0.05)));
-    std::vector<P2> out;
-    out.reserve(static_cast<size_t>(n) + 1);
-    for (int i = 0; i <= n; ++i) {
-        out.push_back(pointAt(s, k, t0 + (t1 - t0) * i / n));
+    if (t0 > t1) {
+        std::reverse(out.begin(), out.end());
     }
     return out;
 }
