@@ -29,7 +29,7 @@ const char* curveTypeName(CurveType t) {
 // looking: every id once (and below `next`, so new items never reuse one), every curve's points
 // there, every relation's references there, coordinates finite.
 void check(const Sketch& s, Id next) {
-    enum class Kind { Point, Curve, Constraint };
+    enum class Kind { Point, Curve, Constraint, Text };
     std::map<Id, Kind> ids;
     auto fresh = [&](Id id, Kind kind, const char* what) {
         if (id <= 0 || id >= next || !ids.emplace(id, kind).second) {
@@ -89,6 +89,45 @@ void check(const Sketch& s, Id next) {
             throw std::runtime_error("circle " + std::to_string(c.id) + " has no valid radius");
         }
     }
+    for (const Text& t : s.texts()) {
+        fresh(t.id, Kind::Text, "text");
+        const std::string name = "text " + std::to_string(t.id);
+        if (!(t.height > 0.0) || !std::isfinite(t.height) || !std::isfinite(t.angle)) {
+            throw std::runtime_error(name + " has no valid size or angle");
+        }
+        const Point* anchor = s.point(t.anchor);
+        const Curve* along = s.curve(t.along);
+        const bool placed = t.along ? along && (along->type == CurveType::Line || along->type == CurveType::Arc) && !t.anchor
+                                    : anchor && anchor->owner == t.id;
+        size_t contours = 0;
+        for (const Glyph& g : t.glyphs) {
+            for (const TextContour& c : g.contours) {
+                const bool fits = c.degree >= 1 && c.degree <= 3 && c.poles.size() >= static_cast<size_t>(c.degree) + 1 &&
+                                  (c.poles.size() - 1) % static_cast<size_t>(c.degree) == 0;
+                contours += fits ? 1 : 0;
+                for (const P2& q : c.poles) {
+                    if (!std::isfinite(q.x) || !std::isfinite(q.y)) {
+                        throw std::runtime_error(name + " has a letter with no valid outline");
+                    }
+                }
+            }
+        }
+        const bool own = std::all_of(t.curves.begin(), t.curves.end(), [&](Id c) {
+            const Curve* k = s.curve(c);
+            return k && k->text == t.id && k->type == CurveType::Spline;
+        });
+        if (!placed || !own || contours != t.curves.size()) {
+            throw std::runtime_error(name + " does not hold together");
+        }
+    }
+    for (const Curve& c : s.curves()) {
+        if (c.text) {
+            const Text* t = s.text(c.text);
+            if (!t || std::find(t->curves.begin(), t->curves.end(), c.id) == t->curves.end()) {
+                throw std::runtime_error("curve " + std::to_string(c.id) + " belongs to no text");
+            }
+        }
+    }
     for (const Constraint& k : s.constraints()) {
         fresh(k.id, Kind::Constraint, "relation");
         if (!std::isfinite(k.value)) {
@@ -96,7 +135,7 @@ void check(const Sketch& s, Id next) {
         }
         for (const Id r : k.refs) {
             const auto it = ids.find(r);
-            if (it == ids.end() || it->second == Kind::Constraint) {
+            if (it == ids.end() || it->second == Kind::Constraint || it->second == Kind::Text) {
                 throw std::runtime_error("relation " + std::to_string(k.id) + " refers to a missing item");
             }
         }
@@ -171,6 +210,9 @@ nlohmann::json Sketch::toJson() const {
                 k["rho"] = c.rho;
             }
         }
+        if (c.text) {
+            k["text"] = c.text;
+        }
         curves.push_back(std::move(k));
     }
     j["curves"] = curves;
@@ -188,10 +230,45 @@ nlohmann::json Sketch::toJson() const {
                                {"labelY", c.labelY}});
     }
     j["constraints"] = constraints;
+    if (!m_texts.empty()) {
+        json texts = json::array();
+        for (const Text& t : m_texts) {
+            json glyphs = json::array();
+            for (const Glyph& g : t.glyphs) {
+                json contours = json::array();
+                for (const TextContour& c : g.contours) {
+                    std::vector<double> poles;
+                    for (const P2& q : c.poles) {
+                        poles.push_back(q.x);
+                        poles.push_back(q.y);
+                    }
+                    contours.push_back({{"degree", c.degree}, {"poles", poles}});
+                }
+                glyphs.push_back({{"x", g.x}, {"y", g.y}, {"advance", g.advance}, {"contours", contours}});
+            }
+            texts.push_back({{"id", t.id},
+                             {"number", t.number},
+                             {"text", t.text},
+                             {"font", t.font},
+                             {"bold", t.bold},
+                             {"italic", t.italic},
+                             {"height", t.height},
+                             {"anchor", t.anchor},
+                             {"angle", t.angle},
+                             {"along", t.along},
+                             {"flip", t.flip},
+                             {"align", static_cast<int>(t.align)},
+                             {"construction", t.construction},
+                             {"curves", t.curves},
+                             {"glyphs", glyphs}});
+        }
+        j["texts"] = texts;
+    }
     return j;
 }
 
 bool Sketch::fromJson(const nlohmann::json& j, Sketch& out, std::string* error) {
+    using nlohmann::json;
     try {
         Sketch s;
         s.m_origin = j.at("origin").get<Id>();
@@ -238,6 +315,7 @@ bool Sketch::fromJson(const nlohmann::json& j, Sketch& out, std::string* error) 
                 cv.points = c.at("points").get<std::vector<Id>>();
                 cv.rho = c.value("rho", 0.5);
             }
+            cv.text = c.value("text", 0);
             s.m_curves.push_back(cv);
         }
         for (const auto& c : j.at("constraints")) {
@@ -258,7 +336,42 @@ bool Sketch::fromJson(const nlohmann::json& j, Sketch& out, std::string* error) 
             k.labelY = c.value("labelY", 0.0);
             s.m_constraints.push_back(k);
         }
+        for (const auto& t : j.value("texts", json::array())) {
+            Text x;
+            x.id = t.at("id").get<Id>();
+            x.number = t.value("number", 0);
+            x.text = t.value("text", std::string());
+            x.font = t.value("font", std::string());
+            x.bold = t.value("bold", false);
+            x.italic = t.value("italic", false);
+            x.height = t.value("height", 5.0);
+            x.anchor = t.value("anchor", 0);
+            x.angle = t.value("angle", 0.0);
+            x.along = t.value("along", 0);
+            x.flip = t.value("flip", false);
+            x.align = static_cast<TextAlign>(std::clamp(t.value("align", 0), 0, 2));
+            x.construction = t.value("construction", false);
+            x.curves = t.value("curves", std::vector<Id>{});
+            for (const auto& g : t.value("glyphs", json::array())) {
+                Glyph glyph;
+                glyph.x = g.value("x", 0.0);
+                glyph.y = g.value("y", 0.0);
+                glyph.advance = g.value("advance", 0.0);
+                for (const auto& c : g.value("contours", json::array())) {
+                    TextContour contour;
+                    contour.degree = c.value("degree", 1);
+                    const auto poles = c.value("poles", std::vector<double>{});
+                    for (size_t i = 0; i + 1 < poles.size(); i += 2) {
+                        contour.poles.push_back({poles[i], poles[i + 1]});
+                    }
+                    glyph.contours.push_back(std::move(contour));
+                }
+                x.glyphs.push_back(std::move(glyph));
+            }
+            s.m_texts.push_back(std::move(x));
+        }
         auto byId = [](const auto& a, const auto& b) { return a.id < b.id; };
+        std::stable_sort(s.m_texts.begin(), s.m_texts.end(), byId);
         std::stable_sort(s.m_points.begin(), s.m_points.end(), byId);
         std::stable_sort(s.m_curves.begin(), s.m_curves.end(), byId);
         std::stable_sort(s.m_constraints.begin(), s.m_constraints.end(), byId);

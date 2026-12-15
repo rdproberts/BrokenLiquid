@@ -23,6 +23,7 @@
 #include "doc/PartFile.h"
 #include "drawing/AutoDrawing.h"
 #include "doc/Rebuild.h"
+#include "kernel/Fonts.h"
 #include "sketch/Operations.h"
 #include "sketch/Solver.h"
 
@@ -256,6 +257,27 @@ std::vector<Scenario> scenarios(const QString& partsDir) {
         r.time([&] { result = sketch::solve(s); });
         r.check(result.converged, "did not converge");
         r.check(sketch::findRegions(s).regions.size() == 64, "not 64 regions");
+    });
+    add("sketch.text.80-letters-in-a-plate", "Two lines of 40 letters laid out from a font, put in a plate, and "
+        "the plate's regions found (the font opened beforehand)", [](Run& r) {
+        sketch::Text spec;
+        spec.text = "THE QUICK BROWN FOX JUMPS OVER 12345678\nthe lazy dog, quietly: 0987654321 & more?";
+        spec.height = 5.0;
+        kernel::layoutText(spec); // opens the font
+        sketch::Contours c;
+        r.time([&] {
+            sketch::Sketch s;
+            sketch::Text t = spec;
+            kernel::layoutText(t);
+            s.addText(t, {0, 0});
+            const sketch::Id a = s.addLine(-5, -15, 140, -15), b = s.addLine(140, -15, 140, 10);
+            const sketch::Id cc = s.addLine(140, 10, -5, 10), d = s.addLine(-5, 10, -5, -15);
+            for (auto [p, q] : {std::pair{a, b}, {b, cc}, {cc, d}, {d, a}}) {
+                s.addRelation(sketch::ConstraintType::Coincident, {s.curve(p)->p2, s.curve(q)->p1});
+            }
+            c = sketch::findRegions(s);
+        });
+        r.check(c.regions.size() > 80, "too few regions");
     });
     add("sketch.regions.12x12-spline-weave", "The closed regions between 12 wavy splines across and 12 down", [](Run& r) {
         const sketch::Sketch s = bench::splineWeave(12);

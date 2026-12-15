@@ -9,6 +9,7 @@
 #include <Graphic3d_AspectFillArea3d.hxx>
 #include <Poly_Triangulation.hxx>
 #include <ShapeFix_Face.hxx>
+#include <Standard_Failure.hxx>
 #include <TopoDS.hxx>
 #include <TopoDS_Face.hxx>
 #include <TopoDS_Wire.hxx>
@@ -21,6 +22,8 @@
 #include <Prs3d_Presentation.hxx>
 #include <Prs3d_Text.hxx>
 #include <Prs3d_TextAspect.hxx>
+
+#include <spdlog/spdlog.h>
 
 #include <map>
 #include <tuple>
@@ -73,25 +76,32 @@ Handle(Graphic3d_ArrayOfTriangles) SketchPresentation::meshFill(const Drawing2d:
     if (fill.loops.empty() || fill.loops.front().size() < 3) {
         return result;
     }
-    const TopoDS_Wire outer = wireOf(fill.loops.front());
-    if (outer.IsNull()) {
-        return result;
-    }
-    BRepBuilderAPI_MakeFace maker(gp_Pln(m_plane), outer, true);
-    for (size_t i = 1; i < fill.loops.size() && maker.IsDone(); ++i) {
-        const TopoDS_Wire hole = wireOf(fill.loops[i]);
-        if (!hole.IsNull()) {
-            maker.Add(hole);
+    TopoDS_Face face;
+    try {
+        const TopoDS_Wire outer = wireOf(fill.loops.front());
+        if (outer.IsNull()) {
+            return result;
         }
-    }
-    if (!maker.IsDone()) {
+        BRepBuilderAPI_MakeFace maker(gp_Pln(m_plane), outer, true);
+        for (size_t i = 1; i < fill.loops.size() && maker.IsDone(); ++i) {
+            const TopoDS_Wire hole = wireOf(fill.loops[i]);
+            if (!hole.IsNull()) {
+                maker.Add(hole);
+            }
+        }
+        if (!maker.IsDone()) {
+            return result;
+        }
+        // Only the holes turned the right way: the full repair can fail badly on a region whose
+        // outline touches itself (letters crossing the curve they stand on).
+        ShapeFix_Face fix(maker.Face());
+        fix.FixOrientation();
+        face = fix.Face();
+        BRepMesh_IncrementalMesh mesher(face, 1.0, false, 0.5);
+    } catch (const Standard_Failure& e) { // a sliver of a region: left unshaded
+        spdlog::warn("region shading skipped: {}", e.GetMessageString());
         return result;
     }
-    ShapeFix_Face fix(maker.Face());
-    fix.FixOrientation();
-    fix.Perform();
-    const TopoDS_Face face = fix.Face();
-    BRepMesh_IncrementalMesh mesher(face, 1.0, false, 0.5);
     TopLoc_Location location;
     const Handle(Poly_Triangulation) mesh = BRep_Tool::Triangulation(face, location);
     if (mesh.IsNull() || mesh->NbTriangles() == 0) {

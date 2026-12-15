@@ -44,14 +44,17 @@ add_library(bl_kernel STATIC
     kernel/ShapeInfo.cpp
     kernel/Measure.cpp       kernel/Measure.h
     kernel/Naming.cpp        kernel/Naming.h
-    kernel/Features.cpp      kernel/Features.h)
+    kernel/Features.cpp      kernel/Features.h
+    kernel/Fonts.cpp         kernel/Fonts.h)
 add_library(bl::kernel ALIAS bl_kernel)
 if(MSVC)
     # Faults in the readers become exceptions there (Import.cpp), which needs asynchronous
     # exception handling in that file.
     set_source_files_properties(kernel/Import.cpp PROPERTIES COMPILE_OPTIONS /EHa)
 endif()
-target_link_libraries(bl_kernel PUBLIC bl::core bl::occt bl::sketch PRIVATE Qt6::CorePrivate) # zip for 3MF
+target_link_libraries(bl_kernel PUBLIC bl::core bl::occt bl::sketch
+    PRIVATE Qt6::CorePrivate  # zip for 3MF
+            Freetype::Freetype) # letter outlines (Fonts.cpp)
 set_target_properties(bl_kernel PROPERTIES AUTOMOC OFF)
 
 # --- doc: documents, their models and undo history ---------------------------------------------------

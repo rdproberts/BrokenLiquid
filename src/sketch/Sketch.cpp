@@ -50,6 +50,7 @@ namespace {
 // Name counters: one per curve type, one for points, one for all dimensions, one per relation type.
 constexpr int kPointKind = 100;
 constexpr int kDimensionKind = 101;
+constexpr int kTextKind = 102;
 int curveKind(CurveType type) { return 200 + static_cast<int>(type); }
 } // namespace
 
@@ -234,6 +235,190 @@ Id Sketch::addConic(P2 start, P2 apex, P2 end, double rho) {
     return c.id;
 }
 
+namespace {
+
+bool usable(const TextContour& c) {
+    return c.degree >= 1 && c.degree <= 3 && c.poles.size() >= static_cast<size_t>(c.degree) + 1 &&
+           (c.poles.size() - 1) % static_cast<size_t>(c.degree) == 0;
+}
+
+// Where a glyph of the text stands and which way its baseline runs (unit length), or nothing if the
+// text follows a curve that is not there.
+std::optional<std::pair<P2, P2>> glyphFrame(const Sketch& s, const Text& t, const Glyph& g) {
+    if (!t.along) {
+        const Point* a = s.point(t.anchor);
+        if (!a) {
+            return std::nullopt;
+        }
+        double width = 0.0; // of the glyph's line
+        for (const Glyph& other : t.glyphs) {
+            if (std::abs(other.y - g.y) < 1e-9) {
+                width = std::max(width, other.x + other.advance);
+            }
+        }
+        const double shift = t.align == TextAlign::Middle ? -0.5 * width : t.align == TextAlign::End ? -width : 0.0;
+        const P2 dir{std::cos(t.angle), std::sin(t.angle)};
+        return std::pair{P2{a->x, a->y} + dir * (g.x + shift) - perpendicular(dir) * g.y, dir};
+    }
+    const Curve* k = s.curve(t.along);
+    if (!k || (k->type != CurveType::Line && k->type != CurveType::Arc)) {
+        return std::nullopt;
+    }
+    double width = 0.0;
+    for (const Glyph& other : t.glyphs) {
+        width = std::max(width, other.x + other.advance);
+    }
+    double length = 0.0;
+    if (k->type == CurveType::Line) {
+        length = sketch::length(pointOf(s, k->p2) - pointOf(s, k->p1));
+    } else {
+        length = radiusOf(s, *k) * arcSweep(s, *k);
+    }
+    const double start = t.align == TextAlign::Middle ? 0.5 * (length - width) : t.align == TextAlign::End ? length - width : 0.0;
+    const double at = start + g.x + 0.5 * g.advance; // the glyph's middle stands on the curve
+    P2 middle, dir;
+    if (k->type == CurveType::Line) {
+        const P2 a = pointOf(s, t.flip ? k->p2 : k->p1), b = pointOf(s, t.flip ? k->p1 : k->p2);
+        dir = normalized(b - a);
+        middle = a + dir * at;
+    } else {
+        const P2 c = centerOf(s, *k);
+        const double r = radiusOf(s, *k);
+        if (!(r > 1e-12)) {
+            return std::nullopt;
+        }
+        // Round the arc clockwise from its end, the letters outside it (across the top of a
+        // circle); flipped, counter-clockwise from its start, inside it (across the bottom).
+        const double a0 = arcStart(s, *k), turn = at / r;
+        const double angle = t.flip ? a0 + turn : a0 + arcSweep(s, *k) - turn;
+        middle = c + P2{std::cos(angle), std::sin(angle)} * r;
+        dir = t.flip ? P2{-std::sin(angle), std::cos(angle)} : P2{std::sin(angle), -std::cos(angle)};
+    }
+    return std::pair{middle - dir * (0.5 * g.advance) - perpendicular(dir) * g.y, dir};
+}
+
+} // namespace
+
+Id Sketch::addText(Text spec, P2 at) {
+    if (spec.along) {
+        const Curve* k = curve(spec.along);
+        if (!k || (k->type != CurveType::Line && k->type != CurveType::Arc)) {
+            return 0;
+        }
+    }
+    if (!std::isfinite(at.x) || !std::isfinite(at.y) || !std::isfinite(spec.angle) || !(spec.height > 0.0)) {
+        return 0;
+    }
+    spec.id = m_next++;
+    spec.number = nextNumber(kTextKind);
+    spec.curves.clear();
+    spec.anchor = 0;
+    if (!spec.along) {
+        spec.anchor = addPoint(at.x, at.y);
+        point(spec.anchor)->owner = spec.id;
+    }
+    m_texts.push_back(std::move(spec));
+    Text& t = m_texts.back();
+    makeTextCurves(t);
+    const Id id = t.id;
+    placeText(id);
+    return id;
+}
+
+void Sketch::makeTextCurves(Text& t) {
+    for (const Glyph& g : t.glyphs) {
+        for (const TextContour& contour : g.contours) {
+            if (!usable(contour)) {
+                continue;
+            }
+            Curve c;
+            c.id = m_next++;
+            c.type = CurveType::Spline;
+            c.degree = contour.degree;
+            c.text = t.id;
+            c.closed = true; // a clamped loop (Spline.h): its last point is on its first
+            c.construction = t.construction;
+            for (size_t i = 0; i < contour.poles.size(); ++i) {
+                Point p;
+                p.id = m_next++;
+                p.owner = c.id;
+                p.fixed = true;
+                m_points.push_back(p);
+                c.points.push_back(p.id);
+            }
+            // Clamped, its Bezier pieces meeting at knots as many as the degree.
+            const int pieces = static_cast<int>(contour.poles.size() - 1) / contour.degree;
+            c.knots.assign(static_cast<size_t>(contour.degree) + 1, 0.0);
+            for (int i = 1; i < pieces; ++i) {
+                c.knots.insert(c.knots.end(), static_cast<size_t>(contour.degree), static_cast<double>(i));
+            }
+            c.knots.insert(c.knots.end(), static_cast<size_t>(contour.degree) + 1, static_cast<double>(pieces));
+            m_curves.push_back(c);
+            t.curves.push_back(c.id);
+        }
+    }
+}
+
+void Sketch::setGlyphs(Id id, std::vector<Glyph> glyphs) {
+    Text* t = text(id);
+    if (!t) {
+        return;
+    }
+    std::vector<Id> gone;
+    for (Id c : t->curves) {
+        gone.push_back(c);
+        if (const Curve* k = curve(c)) {
+            for (Id p : pointsOf(*k)) {
+                gone.push_back(p);
+            }
+        }
+    }
+    auto isGone = [&gone](Id x) { return std::find(gone.begin(), gone.end(), x) != gone.end(); };
+    std::erase_if(m_points, [&](const Point& p) { return isGone(p.id); });
+    std::erase_if(m_curves, [&](const Curve& c) { return isGone(c.id); });
+    std::erase_if(m_constraints, [&](const Constraint& c) { return std::any_of(c.refs.begin(), c.refs.end(), isGone); });
+    t = text(id);
+    t->curves.clear();
+    t->glyphs = std::move(glyphs);
+    makeTextCurves(*t);
+    placeText(id);
+}
+
+void Sketch::placeText(Id id) {
+    const Text* t = text(id);
+    if (!t) {
+        return;
+    }
+    size_t next = 0;
+    for (const Glyph& g : t->glyphs) {
+        const std::optional<std::pair<P2, P2>> frame = glyphFrame(*this, *t, g);
+        for (const TextContour& contour : g.contours) {
+            if (!usable(contour)) {
+                continue;
+            }
+            const Curve* c = next < t->curves.size() ? curve(t->curves[next]) : nullptr;
+            ++next;
+            if (!c || !frame || c->points.size() != contour.poles.size()) {
+                continue;
+            }
+            const auto [origin, dir] = *frame;
+            const P2 up = perpendicular(dir);
+            for (size_t i = 0; i < contour.poles.size(); ++i) {
+                const P2 q = origin + dir * contour.poles[i].x + up * contour.poles[i].y;
+                Point* p = point(c->points[i]);
+                p->x = q.x;
+                p->y = q.y;
+            }
+        }
+    }
+}
+
+void Sketch::placeTexts() {
+    for (const Text& t : m_texts) {
+        placeText(t.id);
+    }
+}
+
 Id Sketch::addConstraint(Constraint c) {
     c.id = m_next++;
     c.number = nextNumber(isDimension(c.type) ? kDimensionKind : static_cast<int>(c.type));
@@ -327,8 +512,32 @@ bool Sketch::remove(Id id) {
     if (id == m_origin) {
         return false;
     }
+    // A text goes whole: its curves, their points and its anchor.
+    if (const Curve* c = curve(id); c && c->text) {
+        return remove(c->text);
+    }
+    if (const Point* p = point(id); p && p->owner) {
+        if (text(p->owner)) {
+            return remove(p->owner);
+        }
+        if (const Curve* c = curve(p->owner); c && c->text) {
+            return remove(c->text);
+        }
+    }
     std::vector<Id> gone{id};
-    if (const Curve* c = curve(id)) {
+    if (const Text* t = text(id)) {
+        for (Id c : t->curves) {
+            gone.push_back(c);
+            if (const Curve* k = curve(c)) {
+                for (Id p : pointsOf(*k)) {
+                    gone.push_back(p);
+                }
+            }
+        }
+        if (t->anchor) {
+            gone.push_back(t->anchor);
+        }
+    } else if (const Curve* c = curve(id)) {
         for (Id p : pointsOf(*c)) {
             gone.push_back(p);
         }
@@ -363,11 +572,37 @@ bool Sketch::remove(Id id) {
         return false;
     }
     auto isGone = [&gone](Id x) { return std::find(gone.begin(), gone.end(), x) != gone.end(); };
+    // A text that followed a curve that goes stays where it began, straight on from there.
+    std::vector<std::pair<Id, std::pair<P2, P2>>> unfollowed;
+    for (const Text& t : m_texts) {
+        if (t.along && isGone(t.along) && !isGone(t.id)) {
+            Glyph first;
+            first.advance = t.glyphs.empty() ? 0.0 : t.glyphs.front().advance;
+            first.x = t.glyphs.empty() ? 0.0 : t.glyphs.front().x;
+            if (const auto frame = glyphFrame(*this, t, first)) {
+                unfollowed.push_back({t.id, {frame->first - frame->second * first.x, frame->second}});
+            } else {
+                unfollowed.push_back({t.id, {P2{}, P2{1.0, 0.0}}});
+            }
+        }
+    }
     std::erase_if(m_points, [&](const Point& p) { return isGone(p.id); });
     std::erase_if(m_curves, [&](const Curve& c) { return isGone(c.id); });
+    std::erase_if(m_texts, [&](const Text& t) { return isGone(t.id); });
     std::erase_if(m_constraints, [&](const Constraint& c) {
         return isGone(c.id) || std::any_of(c.refs.begin(), c.refs.end(), isGone);
     });
+    for (const auto& [tid, frame] : unfollowed) {
+        const Id anchor = addPoint(frame.first.x, frame.first.y);
+        Text* t = text(tid);
+        point(anchor)->owner = tid;
+        t->anchor = anchor;
+        t->along = 0;
+        t->flip = false;
+        t->angle = std::atan2(frame.second.y, frame.second.x);
+        t->align = TextAlign::Start;
+        placeText(tid);
+    }
     return true;
 }
 
@@ -382,6 +617,8 @@ T* byId(std::vector<T>& items, Id id) {
 } // namespace
 
 Point* Sketch::point(Id id) { return byId(m_points, id); }
+Text* Sketch::text(Id id) { return byId(m_texts, id); }
+const Text* Sketch::text(Id id) const { return const_cast<Sketch*>(this)->text(id); }
 const Point* Sketch::point(Id id) const { return const_cast<Sketch*>(this)->point(id); }
 
 Curve* Sketch::curve(Id id) { return byId(m_curves, id); }
@@ -463,6 +700,15 @@ std::optional<double> Sketch::measure(const Constraint& c) const {
 }
 
 std::string Sketch::name(Id id) const {
+    if (const Text* t = text(id)) {
+        return "Text" + std::to_string(t->number);
+    }
+    if (const Curve* c = curve(id); c && c->text) { // "Text2.3": its third outline
+        if (const Text* t = text(c->text)) {
+            const auto at = std::find(t->curves.begin(), t->curves.end(), id);
+            return "Text" + std::to_string(t->number) + "." + std::to_string(at - t->curves.begin() + 1);
+        }
+    }
     if (const Curve* c = curve(id)) {
         switch (c->type) {
         case CurveType::Line: return "Line" + std::to_string(c->number);

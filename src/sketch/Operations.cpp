@@ -715,7 +715,7 @@ bool trimSpline(Sketch& s, const Curve& c, const std::vector<Crossing>& cuts, do
 
 bool trim(Sketch& s, Id id, P2 pick) {
     const Curve* found = s.curve(id);
-    if (!found) {
+    if (!found || found->text) { // a letter is the font's, whole
         return false;
     }
     const Curve c = *found;

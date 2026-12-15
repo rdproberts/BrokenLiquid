@@ -15,7 +15,9 @@ namespace bl::sketch {
 // A B-spline: poles.size() + degree + 1 non-decreasing knots, and a weight to each pole when it is
 // rational (ellipses and conics; none: every weight 1). The curve runs over [first(), last()]. A
 // closed (periodic) curve is kept unrolled, its first `degree` poles repeated at the end and its
-// knots continued round, so one evaluation serves both kinds.
+// knots continued round, so one evaluation serves both kinds. A closed curve may instead be
+// clamped, its last pole on its first (a loop of Bezier pieces, as a letter's outline): its
+// parameter still runs round.
 struct BSpline {
     int degree = 1;
     std::vector<P2> poles;
@@ -25,8 +27,10 @@ struct BSpline {
 
     double first() const { return knots[static_cast<size_t>(degree)]; }
     double last() const { return knots[poles.size()]; }
+    // A closed curve that is clamped, rather than periodic.
+    bool clampedLoop() const { return closed && knots.front() == first(); }
     // Distinct poles of a closed curve (the unrolled copies left out).
-    int distinctPoles() const { return static_cast<int>(poles.size()) - (closed ? degree : 0); }
+    int distinctPoles() const { return static_cast<int>(poles.size()) - (closed ? (clampedLoop() ? 1 : degree) : 0); }
     // A parameter moved into [first, last] (round the curve when it is closed).
     double wrap(double t) const;
     P2 at(double t) const;
@@ -51,7 +55,8 @@ std::vector<double> evenKnots(int poles, int degree);
 int effectiveDegree(const Curve& c, int handles = 0);
 
 // The curve of a sketch spline from the positions of its points (in the order of Curve::points)
-// and of its tangent handles (null where it has none). Its parameter starts at 0.
+// and of its tangent handles (null where it has none). Its parameter starts at 0. A closed control
+// spline with knots is a clamped loop, if its last point is on its first.
 BSpline makeSpline(const Curve& c, const std::vector<P2>& points, const P2* startHandle = nullptr,
                    const P2* endHandle = nullptr);
 

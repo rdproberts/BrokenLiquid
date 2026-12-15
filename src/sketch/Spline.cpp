@@ -521,7 +521,15 @@ BSpline makeSpline(const Curve& c, const std::vector<P2>& pts, const P2* h1, con
     BSpline b;
     b.degree = p;
     b.poles = pts;
-    if (c.closed) {
+    if (c.closed && usableKnots(c.knots, n, p)) {
+        const double start = c.knots[static_cast<size_t>(p)];
+        b.knots = c.knots;
+        for (double& k : b.knots) {
+            k -= start;
+        }
+        const P2 gap = pts.back() - pts.front();
+        b.closed = std::hypot(gap.x, gap.y) <= 1e-9 * (1.0 + std::hypot(pts.front().x, pts.front().y));
+    } else if (c.closed) {
         b.closed = true;
         for (int i = 0; i < p; ++i) {
             b.poles.push_back(pts[static_cast<size_t>(i % n)]);
@@ -679,7 +687,20 @@ std::shared_ptr<const BSpline> splineOf(const Sketch& s, const Curve& c) {
 BSpline segment(const BSpline& c, double a, double b) {
     BSpline x = c;
     const int p = c.degree;
-    if (c.closed && b > c.last()) {
+    if (c.clampedLoop() && b > c.last()) {
+        // The loop once more after itself, the two meeting at a knot as many as the degree.
+        const double period = c.last() - c.first();
+        const size_t m = c.poles.size() - 1;
+        x.poles.insert(x.poles.end(), c.poles.begin() + 1, c.poles.end());
+        if (!c.weights.empty()) {
+            x.weights.insert(x.weights.end(), c.weights.begin() + 1, c.weights.end());
+        }
+        x.knots.assign(c.knots.begin(), c.knots.begin() + static_cast<std::ptrdiff_t>(m) + 1);
+        x.knots.insert(x.knots.end(), static_cast<size_t>(p), c.last());
+        for (size_t i = static_cast<size_t>(p) + 1; i < c.knots.size(); ++i) {
+            x.knots.push_back(c.knots[i] + period);
+        }
+    } else if (c.closed && b > c.last()) {
         // Unroll one more period, so the part can run on past the end.
         const int n = c.distinctPoles();
         const double period = c.last() - c.first();

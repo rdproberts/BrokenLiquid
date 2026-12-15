@@ -1,6 +1,7 @@
 #include "python/Api.h"
 
 #include "doc/Equations.h"
+#include "kernel/Fonts.h"
 #include "sketch/Dxf.h"
 #include "sketch/Geometry.h"
 #include "sketch/Operations.h"
@@ -136,7 +137,12 @@ void join(Sketch& s, Id point, const Spot& to) {
 py::tuple tuple2(P2 p) { return py::make_tuple(p.x, p.y); }
 
 void construct(Sketch& s, Id id, bool on) {
-    if (Curve* c = s.curve(id)) {
+    if (::bl::sketch::Text* t = s.text(id)) {
+        t->construction = on;
+        for (const Id c : t->curves) {
+            s.curve(c)->construction = on;
+        }
+    } else if (Curve* c = s.curve(id)) {
         c->construction = on;
     } else if (::bl::sketch::Point* p = s.point(id)) {
         p->construction = on;
@@ -265,6 +271,72 @@ std::vector<PyEntity> draw(const PySketch& sketch, const char* what, bool constr
 }
 
 PyRectangle rectangleOf(const std::vector<PyEntity>& lines) { return {lines[0], lines[1], lines[2], lines[3]}; }
+
+// A text of a sketch: its letters are curves the font gives.
+struct PyText {
+    PySketch sketch;
+    Id id = 0;
+};
+
+const ::bl::sketch::Text& textOf(const PyText& t) {
+    const ::bl::sketch::Text* x = of(t.sketch).text(t.id);
+    if (!x) {
+        throw Error("The text has been deleted.");
+    }
+    return *x;
+}
+
+::bl::sketch::TextAlign alignOf(const std::string& a) {
+    if (a == "left") {
+        return ::bl::sketch::TextAlign::Start;
+    }
+    if (a == "centre" || a == "center") {
+        return ::bl::sketch::TextAlign::Middle;
+    }
+    if (a == "right") {
+        return ::bl::sketch::TextAlign::End;
+    }
+    throw Error("align is \"left\", \"centre\" or \"right\", not '" + a + "'.");
+}
+
+std::string alignName(::bl::sketch::TextAlign a) {
+    return a == ::bl::sketch::TextAlign::Middle ? "centre" : a == ::bl::sketch::TextAlign::End ? "right" : "left";
+}
+
+void layOut(::bl::sketch::Text& spec) {
+    std::string error;
+    if (!kernel::layoutText(spec, &error)) {
+        throw Error("No text: " + error + ".");
+    }
+}
+
+// Changes a text as `change` says; its letters are laid out again if its words, font or size changed.
+void changeText(const PyText& t, const char* label, const std::function<void(::bl::sketch::Text&)>& change) {
+    const ::bl::sketch::Text& now = textOf(t);
+    ::bl::sketch::Text spec = now;
+    change(spec);
+    const bool relayout = spec.text != now.text || spec.font != now.font || spec.bold != now.bold ||
+                          spec.italic != now.italic || spec.height != now.height;
+    if (relayout) {
+        layOut(spec);
+    }
+    t.sketch.edit(QString::fromLatin1(label), [&](Sketch& s) {
+        ::bl::sketch::Text& x = *s.text(t.id);
+        x.text = spec.text;
+        x.font = spec.font;
+        x.bold = spec.bold;
+        x.italic = spec.italic;
+        x.height = spec.height;
+        x.angle = spec.angle;
+        x.align = spec.align;
+        x.flip = spec.flip;
+        if (relayout) {
+            s.setGlyphs(t.id, spec.glyphs);
+        } else {
+            s.placeText(t.id);
+        }
+    });
+}
 
 double positive(double v, const char* what) {
     if (!(v > 0.0)) {
@@ -423,6 +495,83 @@ void defineSketch(py::module_& m) {
             return reprOf("Entity", [&] { return "<" + of(e.sketch).name(e.id) + " of " + u8(e.sketch.get().name) + ">"; });
         });
 
+    py::class_<PyText>(m, "Text", "Words in a sketch, their letters closed curves from an installed font.")
+        .def_property_readonly("name", [](const PyText& t) { return of(t.sketch).name(textOf(t).id); })
+        .def_property(
+            "words", [](const PyText& t) { return textOf(t).text; },
+            [](const PyText& t, const std::string& words) {
+                changeText(t, "Text", [&](::bl::sketch::Text& x) { x.text = words; });
+            },
+            "What it says; lines are split at \"\\n\".")
+        .def_property(
+            "font", [](const PyText& t) { return textOf(t).font; },
+            [](const PyText& t, const std::string& font) {
+                changeText(t, "Text Font", [&](::bl::sketch::Text& x) { x.font = font; });
+            },
+            "The font family. One that is not installed gives the nearest that is; reading it back says which.")
+        .def_property(
+            "height", [](const PyText& t) { return textOf(t).height; },
+            [](const PyText& t, const py::object& height) {
+                const double h = positive(lengthOf(height, t.sketch.part.get().units()), "The height");
+                changeText(t, "Text Height", [&](::bl::sketch::Text& x) { x.height = h; });
+            },
+            "How tall its capital letters stand, mm.")
+        .def_property(
+            "bold", [](const PyText& t) { return textOf(t).bold; },
+            [](const PyText& t, bool on) { changeText(t, "Text Style", [&](::bl::sketch::Text& x) { x.bold = on; }); })
+        .def_property(
+            "italic", [](const PyText& t) { return textOf(t).italic; },
+            [](const PyText& t, bool on) { changeText(t, "Text Style", [&](::bl::sketch::Text& x) { x.italic = on; }); })
+        .def_property(
+            "angle", [](const PyText& t) { return textOf(t).angle * 180.0 / std::numbers::pi; },
+            [](const PyText& t, const py::object& angle) {
+                const double a = radiansOf(angle);
+                changeText(t, "Text Angle", [&](::bl::sketch::Text& x) { x.angle = a; });
+            },
+            "Which way its lines run, degrees from the sketch's x axis (not for a text that follows a curve).")
+        .def_property(
+            "align", [](const PyText& t) { return alignName(textOf(t).align); },
+            [](const PyText& t, const std::string& align) {
+                const ::bl::sketch::TextAlign a = alignOf(align);
+                changeText(t, "Text Alignment", [&](::bl::sketch::Text& x) { x.align = a; });
+            },
+            "\"left\", \"centre\" or \"right\": its lines about where it starts, or along the curve it follows.")
+        .def_property(
+            "flip", [](const PyText& t) { return textOf(t).flip; },
+            [](const PyText& t, bool on) { changeText(t, "Text Side", [&](::bl::sketch::Text& x) { x.flip = on; }); },
+            "Along a line from its end, or round an arc counter-clockwise and inside it.")
+        .def_property_readonly(
+            "anchor",
+            [](const PyText& t) -> py::object {
+                const Id a = textOf(t).anchor;
+                return a ? py::cast(PyEntity{t.sketch, a}) : py::none();
+            },
+            "The point where it starts (dimension or relate it to place the text), or None if it follows a curve.")
+        .def_property_readonly(
+            "along",
+            [](const PyText& t) -> py::object {
+                const Id a = textOf(t).along;
+                return a ? py::cast(PyEntity{t.sketch, a}) : py::none();
+            },
+            "The line or arc it follows, or None.")
+        .def_property_readonly(
+            "curves",
+            [](const PyText& t) {
+                std::vector<PyEntity> out;
+                for (const Id c : textOf(t).curves) {
+                    out.push_back({t.sketch, c});
+                }
+                return out;
+            },
+            "Its letters' outlines, closed curves.")
+        .def("delete", [](const PyText& t) {
+            textOf(t);
+            t.sketch.edit(QStringLiteral("Delete"), [&](Sketch& s) { s.remove(t.id); });
+        })
+        .def("__repr__", [](const PyText& t) {
+            return reprOf("Text", [&] { return "<Text " + of(t.sketch).name(t.id) + " '" + textOf(t).text + "'>"; });
+        });
+
     py::class_<PyDimension>(m, "Dimension", "A dimension of a sketch.")
         .def_property(
             "value", [](const PyDimension& d) { return shownValue(constraintOf(d)); },
@@ -508,6 +657,14 @@ void defineSketch(py::module_& m) {
                                    return out;
                                },
                                "The points drawn on their own.")
+        .def_property_readonly("texts",
+                               [](const PySketch& s) {
+                                   std::vector<PyText> out;
+                                   for (const ::bl::sketch::Text& t : of(s).texts()) {
+                                       out.push_back({s, t.id});
+                                   }
+                                   return out;
+                               })
         .def_property_readonly("dimensions",
                                [](const PySketch& s) {
                                    std::vector<PyDimension> out;
@@ -646,6 +803,62 @@ void defineSketch(py::module_& m) {
             "A conic from start to end, tangent there to the lines to apex. rho, between 0 and 1, is how far it "
             "swells towards the apex: below 0.5 a piece of an ellipse, 0.5 a parabola, above a piece of a "
             "hyperbola. Points that are sketch points are joined to them.")
+        .def(
+            "text",
+            [](const PySketch& s, const std::string& words, const py::object& at, const py::object& along,
+               const py::object& height, const std::string& font, bool bold, bool italic, const py::object& angle,
+               const std::string& align, bool flip, bool construction) {
+                if (at.is_none() == along.is_none()) {
+                    throw py::type_error("text() needs at or along");
+                }
+                if (words.find_first_not_of(" \t\r\n") == std::string::npos) {
+                    throw Error("A text needs something to say.");
+                }
+                ::bl::sketch::Text spec;
+                spec.text = words;
+                spec.font = font;
+                spec.bold = bold;
+                spec.italic = italic;
+                spec.height = height.is_none() ? 5.0 : positive(lengthOf(height, s.part.get().units()), "The height");
+                spec.angle = angle.is_none() ? 0.0 : radiansOf(angle);
+                spec.align = alignOf(align);
+                spec.flip = flip;
+                spec.construction = construction;
+                std::optional<Spot> from;
+                if (!at.is_none()) {
+                    from = spotOf(s, at);
+                } else {
+                    if (!py::isinstance<PyEntity>(along)) {
+                        throw Error("along is a line or an arc of the sketch.");
+                    }
+                    spec.along = idOf(s, along.cast<PyEntity>());
+                    const Curve* k = of(s).curve(spec.along);
+                    if (!k || (k->type != CurveType::Line && k->type != CurveType::Arc) || k->text) {
+                        throw Error("A text follows a line or an arc.");
+                    }
+                }
+                layOut(spec);
+                Id made = 0;
+                s.edit(QStringLiteral("Text"), [&](Sketch& k) {
+                    made = from ? k.addText(spec, from->at) : k.addText(spec);
+                    if (!made) {
+                        throw Error("These do not make a text.");
+                    }
+                    if (from) {
+                        join(k, k.text(made)->anchor, *from);
+                    }
+                });
+                return PyText{s, made};
+            },
+            py::arg("words"), py::arg("at") = py::none(), py::arg("along") = py::none(), py::arg("height") = py::none(),
+            py::arg("font") = "", py::arg("bold") = false, py::arg("italic") = false, py::arg("angle") = py::none(),
+            py::arg("align") = "left", py::arg("flip") = false, py::arg("construction") = false,
+            "Words whose letters are closed curves from an installed font, ready to extrude or cut. Give at, where "
+            "the first line starts ((x, y) or a point, joined to it), or along, a line or an arc to follow: a line "
+            "from its start with the letters on its left, an arc clockwise from its end with the letters outside "
+            "(flip: the other way, inside). height (default 5 mm) is how tall capitals stand; angle, degrees, which "
+            "way the lines run; align \"left\", \"centre\" or \"right\". An empty font, or one not installed, "
+            "gives the nearest the computer has.")
         .def(
             "spline",
             [](const PySketch& s, const py::sequence& points, bool through, int degree, bool closed,

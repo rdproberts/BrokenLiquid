@@ -704,7 +704,10 @@ private:
             }
             const int a = P(r[0]), b = P(r[1]);
             const int o = c.type == ConstraintType::HorizontalDistance ? 0 : 1;
-            add(id, {a + o, b + o}, [a, b, o, value](const Vec& v) { return std::abs(v[b + o] - v[a + o]) - value; });
+            // On the side the second point is now (to the right or above when level): |d| has no slope
+            // where the points are level, and the solver would not move them apart.
+            const double side = x[b + o] - x[a + o] < 0.0 ? -1.0 : 1.0;
+            add(id, {a + o, b + o}, [a, b, o, side, value](const Vec& v) { return side * (v[b + o] - v[a + o]) - value; });
             break;
         }
         case ConstraintType::Radius:
@@ -1107,6 +1110,7 @@ SolveResult solve(Sketch& sketch, const SolveOptions& options) {
     result.converged = iterate(sys, invWeight, options.maxIterations, options.tolerance, result.iterations, result.residual);
     if (result.converged) {
         sys.writeBack(sketch);
+        sketch.placeTexts(); // their letters follow where they start, or the curve they follow
     }
     if (!options.analyse) {
         return result;

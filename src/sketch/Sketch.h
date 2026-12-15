@@ -23,6 +23,7 @@ using Id = int; // unique within a sketch, never reused
 
 struct P2 {
     double x = 0.0, y = 0.0;
+    bool operator==(const P2&) const = default;
 };
 
 inline P2 operator+(P2 a, P2 b) { return {a.x + b.x, a.y + b.y}; }
@@ -57,7 +58,8 @@ struct Curve {
     // periodic and has no ends (p1 = p2 = 0). A fit spline's end may have a tangent handle: a point
     // that sets the direction and pull of the curve where it leaves that end (0: none, the end
     // tangent follows the points). `knots`: a control spline's knot vector (clamped, points.size()
-    // + degree + 1 values); empty means evenly spaced.
+    // + degree + 1 values); empty means evenly spaced. A closed control spline with knots is not
+    // periodic but a clamped loop, its last point on its first (a letter's outline).
     //
     // Ellipses: `points` are the ends of the major and the minor half axis, at right angles; a
     // partial ellipse runs counter-clockwise from p1 to p2, a whole one has none (p1 = p2 = 0).
@@ -70,6 +72,8 @@ struct Curve {
     Id startHandle = 0, endHandle = 0;
     std::vector<double> knots;
     double rho = 0.5;
+    // A letter's outline of this text (see Text): its points are fixed, the text places them.
+    Id text = 0;
 
     bool operator==(const Curve&) const = default;
 };
@@ -85,6 +89,42 @@ inline bool isRound(const Curve& c) { return c.type == CurveType::Circle || c.ty
 inline bool isFreeform(const Curve& c) {
     return c.type == CurveType::Spline || c.type == CurveType::Ellipse || c.type == CurveType::Conic;
 }
+
+// Sketch text (PLAN.md 12.1). The outlines of its letters, worked out from a font when the text is
+// made or changed (kernel/Fonts.h), are kept with it, so a sketch reads the same where the font is
+// not installed. In the sketch they are curves of their own (Curve::text): control splines that
+// close on themselves, their points fixed, put in place by the text from where it starts and at
+// its angle, or along a line or an arc.
+struct TextContour {
+    int degree = 1;        // 1 to 3
+    std::vector<P2> poles; // Bezier pieces end to end, round to the start: pieces * degree + 1
+    bool operator==(const TextContour&) const = default;
+};
+struct Glyph {
+    double x = 0.0, y = 0.0; // where it stands: along its line, and how far that line is below the first
+    double advance = 0.0;    // how far on the next letter stands
+    std::vector<TextContour> contours; // mm, from where it stands
+    bool operator==(const Glyph&) const = default;
+};
+enum class TextAlign { Start, Middle, End };
+struct Text {
+    Id id = 0;
+    int number = 0;
+    std::string text, font;
+    bool bold = false, italic = false;
+    double height = 5.0;  // capital letters' height, mm
+    Id anchor = 0;        // a point of its own where it starts, or 0 if it follows `along`
+    double angle = 0.0;   // of its lines, radians
+    Id along = 0;         // a line it follows from its start, letters on its left; or an arc it
+                          // follows clockwise from its end, letters outside
+    bool flip = false;    // along the line from its end; round the arc the other way, inside
+    TextAlign align = TextAlign::Start; // its lines, about the anchor or along the curve
+    bool construction = false;
+    std::vector<Glyph> glyphs;
+    std::vector<Id> curves; // made from the glyphs' contours, in order
+
+    bool operator==(const Text&) const = default;
+};
 
 enum class ConstraintType {
     // Relations
@@ -156,6 +196,21 @@ public:
     // Conic from `start` to `end`, tangent there to the lines to `apex`; rho between 0 and 1.
     // Returns 0 if the three points are in a line.
     Id addConic(P2 start, P2 apex, P2 end, double rho = 0.5);
+    // A text as `spec` says (its words, font, height, glyphs, angle, alignment, `along`), starting
+    // at `at` unless it follows a line or an arc. Returns 0 if `along` is neither.
+    Id addText(Text spec, P2 at = {});
+    // New outlines for a text whose words, font or height changed: its curves are made again (with
+    // new ids; relations to the old ones go).
+    void setGlyphs(Id text, std::vector<Glyph> glyphs);
+    // Puts a text's curves where its anchor, or the curve it follows, now says. The solver does
+    // this for every text after a solve.
+    void placeText(Id text);
+    void placeTexts();
+    // A point of a letter's outline: not one to show, pick or snap to (the text's anchor is).
+    bool isLetterPoint(const Point& p) const {
+        const Curve* c = p.owner ? curve(p.owner) : nullptr;
+        return c && c->text;
+    }
     Id addConstraint(Constraint c); // assigns the id
     // Convenience: a relation with its details filled in from the current geometry (Fix anchors,
     // tangent side). Returns 0 if the references do not suit the relation.
@@ -163,8 +218,10 @@ public:
     // A dimension; without a value it takes the current measured value.
     Id addDimension(ConstraintType type, std::vector<Id> refs, std::optional<double> value = std::nullopt);
 
-    // Removes a point, curve (and its own points) or constraint, plus every constraint that refers
-    // to something removed. Returns false if the id is unknown or the origin.
+    // Removes a point, curve (and its own points), text (and its curves) or constraint, plus every
+    // constraint that refers to something removed. A text's curve or anchor takes the text with it;
+    // a text that followed a removed curve stays where it was, straight. Returns false if the id is
+    // unknown or the origin.
     bool remove(Id id);
 
     Point* point(Id id);
@@ -173,15 +230,19 @@ public:
     const Curve* curve(Id id) const;
     Constraint* constraint(Id id);
     const Constraint* constraint(Id id) const;
+    Text* text(Id id);
+    const Text* text(Id id) const;
 
     // Each list is kept in id order, which lookups rely on: change the items in place, but add and
     // remove them only through the functions above.
     const std::vector<Point>& points() const { return m_points; }
     const std::vector<Curve>& curves() const { return m_curves; }
     const std::vector<Constraint>& constraints() const { return m_constraints; }
+    const std::vector<Text>& texts() const { return m_texts; }
     std::vector<Point>& points() { return m_points; }
     std::vector<Curve>& curves() { return m_curves; }
     std::vector<Constraint>& constraints() { return m_constraints; }
+    std::vector<Text>& texts() { return m_texts; }
 
     double arcRadius(const Curve& arc) const;
     // Current value of a dimension measured from the geometry (what a driven dimension shows).
@@ -209,6 +270,9 @@ private:
     std::vector<Point> m_points;
     std::vector<Curve> m_curves;
     std::vector<Constraint> m_constraints;
+    std::vector<Text> m_texts;
+
+    void makeTextCurves(Text& t);
 };
 
 } // namespace bl::sketch

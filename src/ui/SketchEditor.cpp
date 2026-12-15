@@ -4,6 +4,7 @@
 #include "doc/Document.h"
 #include "doc/Equations.h"
 #include "doc/Rebuild.h"
+#include "kernel/Fonts.h"
 #include "sketch/Dxf.h"
 #include "sketch/Spline.h"
 #include "ui/DocumentView.h"
@@ -32,6 +33,7 @@
 #include <QListWidget>
 #include <QMessageBox>
 #include <QMouseEvent>
+#include <QPlainTextEdit>
 #include <QPushButton>
 #include <QSpinBox>
 #include <QTimer>
@@ -404,6 +406,12 @@ void SketchEditor::setTool(Tool tool) {
     const Tool previous = m_tool;
     m_tool = tool;
     m_toolPicks.clear();
+    if (tool == Tool::Text && m_textSpec.glyphs.empty()) {
+        if (m_textSpec.text.empty()) {
+            m_textSpec.text = tr("Text").toStdString();
+        }
+        layoutTextSpec();
+    }
     m_mirrorAxis = 0;
     m_pickAxis = false;
     m_issueFocus = -1;
@@ -532,6 +540,9 @@ void SketchEditor::toggleConstruction() {
     for (Id id : m_selected) {
         if (Curve* c = sk().curve(id)) {
             c->construction = on;
+            if (Text* t = c->text ? sk().text(c->text) : nullptr) {
+                t->construction = on; // and the letters it is given later
+            }
         }
     }
     commitEdit();
@@ -601,6 +612,222 @@ void SketchEditor::setConicRho(double rho) {
         m_conicRho = rho;
         redraw();
     }
+}
+
+// --- Text ------------------------------------------------------------------------------------------------
+
+void SketchEditor::setTextOptions(const QString& words, const QString& font, double height, bool bold, bool italic) {
+    m_textSpec.text = words.toStdString();
+    m_textSpec.font = font.toStdString();
+    m_textSpec.height = height > 0.0 ? height : m_textSpec.height;
+    m_textSpec.bold = bold;
+    m_textSpec.italic = italic;
+    layoutTextSpec();
+    redraw();
+}
+
+void SketchEditor::layoutTextSpec() {
+    std::string error;
+    if (!kernel::layoutText(m_textSpec, &error)) {
+        m_textSpec.glyphs.clear();
+        m_host.showStatus(tr("No text: %1.").arg(QString::fromStdString(error)), 6000);
+    }
+}
+
+Id SketchEditor::selectedText() const {
+    const Sketch& s = sketch();
+    Id found = 0;
+    for (Id id : m_selected) {
+        Id t = 0;
+        if (const Curve* c = s.curve(id)) {
+            t = c->text;
+        } else if (s.text(id)) {
+            t = id;
+        } else if (const Point* p = s.point(id); p && s.text(p->owner)) {
+            t = p->owner;
+        }
+        if (!t || (found && found != t)) {
+            return 0;
+        }
+        found = t;
+    }
+    return found;
+}
+
+std::vector<Id> SketchEditor::selectionOf(Id hit) const {
+    const Curve* c = sketch().curve(hit);
+    const Text* t = c && c->text ? sketch().text(c->text) : nullptr;
+    return t ? t->curves : std::vector<Id>{hit};
+}
+
+namespace {
+// The line or arc a text at this snap follows, if any.
+const Curve* followed(const Sketch& s, const SketchEditor::Tool tool, Id target, bool onCurve) {
+    const Curve* k = onCurve && tool == SketchEditor::Tool::Text ? s.curve(target) : nullptr;
+    return k && !k->text && (k->type == CurveType::Line || k->type == CurveType::Arc) ? k : nullptr;
+}
+} // namespace
+
+std::vector<std::vector<P2>> SketchEditor::textPreview(const Snap& at) const {
+    std::vector<std::vector<P2>> out;
+    if (m_textSpec.glyphs.empty()) {
+        return out;
+    }
+    const Sketch& s = sketch();
+    Sketch trial;
+    Text spec = m_textSpec;
+    Id made = 0;
+    if (const Curve* k = followed(s, m_tool, at.target, at.kind == Snap::OnCurve)) {
+        const P2 a = pointOf(s, k->p1), b = pointOf(s, k->p2);
+        if (k->type == CurveType::Line) {
+            spec.along = trial.addLine(a.x, a.y, b.x, b.y);
+        } else {
+            const P2 c = centerOf(s, *k);
+            spec.along = trial.addArc(c.x, c.y, a.x, a.y, b.x, b.y);
+        }
+        made = trial.addText(spec);
+    } else {
+        made = trial.addText(spec, at.at);
+    }
+    if (const Text* t = trial.text(made)) {
+        for (Id c : t->curves) {
+            out.push_back(tessellate(trial, *trial.curve(c), 0.02));
+        }
+    }
+    return out;
+}
+
+Id SketchEditor::placeText(const Snap& at) {
+    if (m_textSpec.glyphs.empty()) {
+        layoutTextSpec();
+    }
+    if (m_textSpec.glyphs.empty()) {
+        return 0;
+    }
+    Sketch& s = sk();
+    beginEdit();
+    Text spec = m_textSpec;
+    Id id = 0;
+    if (const Curve* k = followed(s, m_tool, at.target, at.kind == Snap::OnCurve)) {
+        spec.along = k->id;
+        id = s.addText(spec);
+    } else {
+        spec.along = 0;
+        id = s.addText(spec, at.at);
+        if (const Text* t = s.text(id)) {
+            if (at.kind == Snap::Point) {
+                s.addRelation(ConstraintType::Coincident, {at.target, t->anchor});
+            } else {
+                applySnap(t->anchor, at);
+            }
+        }
+    }
+    if (!id) {
+        sk() = std::move(m_undo.back());
+        m_undo.pop_back();
+        return 0;
+    }
+    commitEdit();
+    return id;
+}
+
+void SketchEditor::editText(Id id, const std::function<void(Text&)>& change, bool typing) {
+    const Text* t = sketch().text(id);
+    if (!t) {
+        return;
+    }
+    Text spec = *t;
+    change(spec);
+    const bool relayout = spec.text != t->text || spec.font != t->font || spec.bold != t->bold ||
+                          spec.italic != t->italic || spec.height != t->height;
+    if (relayout && !kernel::layoutText(spec)) {
+        return;
+    }
+    if (!typing || m_typingText != id) {
+        beginEdit();
+    }
+    m_typingText = typing ? id : 0;
+    Text& x = *sk().text(id);
+    x.text = spec.text;
+    x.font = spec.font;
+    x.bold = spec.bold;
+    x.italic = spec.italic;
+    x.height = spec.height;
+    x.angle = spec.angle;
+    x.align = spec.align;
+    x.flip = spec.flip;
+    if (relayout) {
+        sk().setGlyphs(id, spec.glyphs);
+    } else {
+        sk().placeText(id);
+    }
+    const std::vector<Id> curves = sketch().text(id)->curves;
+    m_selected = std::set<Id>(curves.begin(), curves.end());
+    if (typing) { // the panel stays, with the words being typed in it
+        solveAll();
+        redraw();
+        emit stateChanged();
+    } else {
+        commitEdit();
+    }
+}
+
+void SketchEditor::addTextControls(PanelGroup* g, const Text& t,
+                                   const std::function<void(std::function<void(Text&)>, bool)>& apply) {
+    auto* words = new QPlainTextEdit(QString::fromStdString(t.text));
+    words->setMaximumHeight(64);
+    words->setTabChangesFocus(true);
+    connect(words, &QPlainTextEdit::textChanged, this, [words, apply] {
+        const std::string text = words->toPlainText().toStdString();
+        apply([text](Text& x) { x.text = text; }, true);
+    });
+    g->addRow(tr("Text"), words);
+
+    static const std::vector<std::string> families = kernel::fontFamilies();
+    QStringList names;
+    int current = -1;
+    for (const std::string& f : families) {
+        if (f == t.font) {
+            current = names.size();
+        }
+        names << QString::fromStdString(f);
+    }
+    if (current < 0 && !t.font.empty()) { // not installed here: kept as it is
+        current = names.size();
+        names << QString::fromStdString(t.font);
+    }
+    QComboBox* font = g->addChoice(tr("Font"), names, std::max(0, current));
+    connect(font, &QComboBox::activated, this, [font, apply](int) {
+        const std::string name = font->currentText().toStdString();
+        apply([name](Text& x) { x.font = name; }, false);
+    });
+    LengthField* height = g->addLength(tr("Height"), t.height, m_host.units());
+    height->setRange(1e-3, 1e5);
+    height->setToolTip(tr("How tall capital letters stand."));
+    connect(height, &LengthField::valueChanged, this, [apply](double mm) { apply([mm](Text& x) { x.height = mm; }, false); });
+    QCheckBox* bold = g->addCheck(tr("Bold"), t.bold);
+    connect(bold, &QCheckBox::toggled, this, [apply](bool on) { apply([on](Text& x) { x.bold = on; }, false); });
+    QCheckBox* italic = g->addCheck(tr("Italic"), t.italic);
+    connect(italic, &QCheckBox::toggled, this, [apply](bool on) { apply([on](Text& x) { x.italic = on; }, false); });
+    QComboBox* align = g->addChoice(tr("Align"), {tr("Left"), tr("Centre"), tr("Right")}, static_cast<int>(t.align));
+    connect(align, &QComboBox::activated, this, [apply](int i) {
+        apply([i](Text& x) { x.align = static_cast<TextAlign>(std::clamp(i, 0, 2)); }, false);
+    });
+    if (!t.along) {
+        auto* angle = new QDoubleSpinBox;
+        angle->setRange(-360.0, 360.0);
+        angle->setDecimals(2);
+        angle->setSuffix(QStringLiteral("°"));
+        angle->setValue(t.angle * 180.0 / kPi);
+        angle->setKeyboardTracking(false);
+        connect(angle, &QDoubleSpinBox::valueChanged, this, [apply](double deg) {
+            apply([deg](Text& x) { x.angle = deg * kPi / 180.0; }, false);
+        });
+        g->addRow(tr("Angle"), angle);
+    }
+    QCheckBox* flip = g->addCheck(tr("Other way along the curve"), t.flip);
+    flip->setToolTip(tr("Along a line: from its end. Round an arc: counter-clockwise, inside it."));
+    connect(flip, &QCheckBox::toggled, this, [apply](bool on) { apply([on](Text& x) { x.flip = on; }, false); });
 }
 
 void SketchEditor::finishSpline(bool closed) {
@@ -822,7 +1049,7 @@ SketchEditor::Hit SketchEditor::hitAt(P2 at, bool annotations) const {
     double bestDistance = tol;
     for (const Point& p : s.points()) {
         const double d = length(P2{p.x, p.y} - at);
-        if (d < bestDistance) {
+        if (d < bestDistance && !s.isLetterPoint(p)) {
             bestDistance = d;
             best = {Hit::Point, p.id};
         }
@@ -867,7 +1094,7 @@ SketchEditor::Snap SketchEditor::snapAt(P2 at, const std::optional<P2>& anchor) 
     double best = tol;
     for (const Point& p : s.points()) {
         const double d = length(P2{p.x, p.y} - at);
-        if (d < best) {
+        if (d < best && !s.isLetterPoint(p)) {
             best = d;
             snap = {};
             snap.at = {p.x, p.y};
@@ -937,6 +1164,9 @@ SketchEditor::Snap SketchEditor::snapAt(P2 at, const std::optional<P2>& anchor) 
     }
     double bestX = tol, bestY = tol;
     for (const Point& p : s.points()) {
+        if (s.isLetterPoint(p)) {
+            continue;
+        }
         if (!snap.vertical && std::abs(at.x - p.x) < bestX) {
             bestX = std::abs(at.x - p.x);
             snap.alignX = P2{p.x, p.y};
@@ -979,7 +1209,9 @@ void SketchEditor::clickAt(double u, double v) {
         const Hit h = hitAt(at, true);
         m_selected.clear();
         if (h.kind != Hit::None) {
-            m_selected.insert(h.id);
+            for (Id id : selectionOf(h.id)) {
+                m_selected.insert(id);
+            }
         }
         rebuildPanel();
         redraw();
@@ -1333,6 +1565,11 @@ void SketchEditor::toolClick(const Snap& snap) {
         commitEdit();
         return;
     }
+    case Tool::Text:
+        if (!placeText(snap)) {
+            m_host.showStatus(tr("Type some text first."), 4000);
+        }
+        return;
     case Tool::Point: {
         beginEdit();
         const Id point = s.addPoint(snap.at.x, snap.at.y);
@@ -1441,8 +1678,8 @@ void SketchEditor::pickClick(P2 at) {
                 return;
             }
         }
-        std::vector<Id> ids{h.id};
-        if (m_tool == Tool::Offset && m_offsetChain) {
+        std::vector<Id> ids = selectionOf(h.id); // a letter: its whole text
+        if (m_tool == Tool::Offset && m_offsetChain && ids.size() == 1) {
             ids = chainOf(h.id);
         }
         const bool remove = m_toolPicks.count(h.id) > 0;
@@ -2000,6 +2237,12 @@ void SketchEditor::startDrag() {
                 m_dragCurve = c->id;
                 return;
             }
+            if (c->text) { // a letter moves its text, by where the text starts
+                if (const Text* t = s.text(c->text)) {
+                    addPoint(t->anchor);
+                }
+                break;
+            }
             for (Id p : pointsOf(*c)) {
                 addPoint(p);
             }
@@ -2229,11 +2472,17 @@ bool SketchEditor::mouseRelease(QMouseEvent* event) {
                 m_selected.clear();
             }
         } else if (additive) {
-            if (!m_selected.erase(h.id)) {
-                m_selected.insert(h.id);
+            const std::vector<Id> ids = selectionOf(h.id);
+            if (m_selected.count(h.id)) {
+                for (Id id : ids) {
+                    m_selected.erase(id);
+                }
+            } else {
+                m_selected.insert(ids.begin(), ids.end());
             }
         } else {
-            m_selected = {h.id};
+            const std::vector<Id> ids = selectionOf(h.id);
+            m_selected = std::set<Id>(ids.begin(), ids.end());
         }
         rebuildPanel();
         redraw();
@@ -2277,6 +2526,7 @@ void SketchEditor::rebuildPanel() {
     }
     PropertyPanel& panel = m_host.panel();
     panel.clearContent();
+    m_typingText = 0;
     const Sketch& s = sketch();
     const Units units = m_host.units();
 
@@ -2413,6 +2663,40 @@ void SketchEditor::rebuildPanel() {
                 add->addRow(QString(), button);
             }
         }
+        if (const Id text = selectedText()) {
+            PanelGroup* g = panel.addGroup(tr("Text %1").arg(QString::fromStdString(s.name(text))));
+            addTextControls(g, *s.text(text), [this, text](std::function<void(Text&)> change, bool typing) {
+                editText(text, change, typing);
+            });
+            if (const Text* t = s.text(text); t && t->along) {
+                QPushButton* free = new QPushButton(tr("Stop Following %1").arg(QString::fromStdString(s.name(t->along))));
+                free->setToolTip(tr("The text keeps its place, straight, from a point of its own."));
+                connect(free, &QPushButton::clicked, this, [this, text] {
+                    const Text* x = sketch().text(text);
+                    if (!x || !x->along) {
+                        return;
+                    }
+                    // Done as the curve going would do it, on a copy that keeps the curve.
+                    beginEdit();
+                    Sketch copy = sketch();
+                    const Id along = x->along;
+                    copy.remove(along);
+                    const Text& moved = *copy.text(text);
+                    const Point anchor = *copy.point(moved.anchor);
+                    const Id a = sk().addPoint(anchor.x, anchor.y);
+                    Text& t = *sk().text(text);
+                    sk().point(a)->owner = text;
+                    t.anchor = a;
+                    t.along = 0;
+                    t.flip = false;
+                    t.angle = moved.angle;
+                    t.align = TextAlign::Start;
+                    sk().placeText(text);
+                    commitEdit();
+                });
+                g->addRow(QString(), free);
+            }
+        }
         const bool curves = std::any_of(m_selected.begin(), m_selected.end(), [&s](Id id) { return s.curve(id) != nullptr; });
         if (curves) {
             PanelGroup* options = panel.addGroup(tr("Options"));
@@ -2517,6 +2801,22 @@ void SketchEditor::rebuildPanel() {
                             "minor axis), then the end point. Move the pointer the way the curve should go "
                             "before the last click."));
         break;
+    case Tool::Text: {
+        panel.setMessage(tr("Type the text, then click where its first line starts, or click a line or an arc for "
+                            "it to follow. The letters are the font's own curves; they move with the point where "
+                            "the text starts."));
+        PanelGroup* g = panel.addGroup(tr("Text"));
+        addTextControls(g, m_textSpec, [this](std::function<void(Text&)> change, bool) {
+            const Text before = m_textSpec;
+            change(m_textSpec);
+            if (m_textSpec.text != before.text || m_textSpec.font != before.font || m_textSpec.height != before.height ||
+                m_textSpec.bold != before.bold || m_textSpec.italic != before.italic) {
+                layoutTextSpec();
+            }
+            redraw();
+        });
+        break;
+    }
     case Tool::Conic: {
         panel.setMessage(tr("Click the start, then the end, then the apex where the tangents at the ends meet."));
         PanelGroup* g = panel.addGroup(tr("Parameters"));
@@ -3063,6 +3363,15 @@ void SketchEditor::drawPreview(render::Drawing2d& d) const {
         }
         break;
     }
+    case Tool::Text:
+        for (const std::vector<P2>& outline : textPreview(m_cursor)) {
+            std::vector<gp_Pnt2d> line;
+            for (const P2& p : outline) {
+                line.push_back(g2(p));
+            }
+            d.strokes.push_back({std::move(line), col, 1.4f});
+        }
+        break;
     case Tool::Conic:
         if (m_clicks.size() == 1) {
             d.line(g2(m_clicks[0].at), g2(cur), col, 1.0f, Aspect_TOL_DASH);
@@ -3206,24 +3515,43 @@ void SketchEditor::redraw() {
     arrow(d, {axis, 0}, {1, 0}, 7.0 * m_px, originColor);
     arrow(d, {0, axis}, {0, 1}, 7.0 * m_px, originColor);
 
+    // A text shows selected, or under the pointer, as a whole.
+    std::set<Id> wholeTexts;
+    for (Id id : m_selected) {
+        if (const Curve* c = s.curve(id); c && c->text) {
+            wholeTexts.insert(c->text);
+        }
+    }
+    const Curve* hovered = m_hover.kind == Hit::Curve ? s.curve(m_hover.id) : nullptr;
+    const Id hoveredText = hovered ? hovered->text : 0;
     for (const Curve& c : s.curves()) {
         const std::vector<Id> own = pointsOf(c);
         const bool troubled = bad.count(c.id) || std::any_of(own.begin(), own.end(), [&bad](Id p) { return bad.count(p) > 0; });
-        const Quantity_Color color = colorFor(c.id, troubled, m_solve.isDefined(c.id));
+        // A letter is as defined as where its text starts, or the curve it follows.
+        const Text* text = c.text ? s.text(c.text) : nullptr;
+        const bool defined = text ? m_solve.isDefined(text->along ? text->along : text->anchor) : m_solve.isDefined(c.id);
+        const Id shownAs = text && (wholeTexts.count(c.text) || hoveredText == c.text) ? text->curves.front() : c.id;
+        const Quantity_Color color = text && wholeTexts.count(c.text) ? colorFor(text->curves.front(), troubled, defined)
+                                     : text && hoveredText == c.text ? pal.hover
+                                                                     : colorFor(c.id, troubled, defined);
         const double r = std::max(radiusOf(s, c), 1e-9);
         const double step = isFreeform(c) ? 0.02 : std::clamp(std::sqrt(4.0 * m_px / r), 0.005, 0.15);
-        if (isFreeform(c)) {
+        if (isFreeform(c) && !c.text) {
             drawSplineExtras(d, c, color);
         }
         std::vector<gp_Pnt2d> pts;
         for (P2 p : tessellate(s, c, step)) {
             pts.push_back(g2(p));
         }
-        const bool highlighted = m_selected.count(c.id) || (m_hover.kind != Hit::None && m_hover.id == c.id);
+        const bool highlighted = m_selected.count(shownAs) || (m_hover.kind != Hit::None && m_hover.id == c.id) ||
+                                 (text && hoveredText == c.text);
         d.strokes.push_back({std::move(pts), color, highlighted ? 2.6f : 2.0f,
                              c.construction ? (c.type == CurveType::Line ? Aspect_TOL_DOTDASH : Aspect_TOL_DASH) : Aspect_TOL_SOLID});
     }
     for (const Point& p : s.points()) {
+        if (s.isLetterPoint(p)) {
+            continue;
+        }
         const bool standalone = p.owner == 0;
         if (p.id == s.origin() && !m_selected.count(p.id) && !(m_hover.kind == Hit::Point && m_hover.id == p.id)) {
             continue;

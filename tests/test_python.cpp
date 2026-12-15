@@ -272,6 +272,35 @@ for wrong in (lambda: s2.conic((0, 0), (5, 0), (10, 0)), lambda: setattr(k, "rho
     EXPECT_TRUE(out.contains(QStringLiteral("An ellipse has no radius."))) << out.toStdString();
 }
 
+TEST_F(Python, SketchesText) {
+    const QString out = run(QStringLiteral(R"(
+part = bl.new_part()
+sk = part.sketch("Top")
+t = sk.text("HI", at=(0, 0), height=10, align="centre")
+print(t.name, t.words, len(t.curves), t.align, t.anchor is not None, t.along)
+part.extrude(sk, 2)
+v = part.volume
+t.words = "HIH"
+print(len(t.curves), part.volume > v, t.font != "")
+sk.dimension(sk.origin, t.anchor, 20, direction="horizontal")
+print(round(t.anchor.xy[0], 6), round(sum(p.xy[0] for c in t.curves for p in c.points) / sum(len(c.points) for c in t.curves)))
+line = sk.line((0, -50), (100, -50), construction=True)
+on = sk.text("H", along=line, align="centre")
+print(on.anchor, on.along.name, len(sk.texts))
+on.curves[0].delete()
+print(len(sk.texts))
+for wrong in (lambda: sk.text("x"), lambda: sk.text("  ", at=(0, 0)), lambda: sk.text("x", along=sk.origin),
+              lambda: setattr(t, "align", "middle"), lambda: setattr(t, "height", 0)):
+    try:
+        wrong()
+    except (bl.Error, TypeError) as x:
+        print("refused:", x)
+)"));
+    EXPECT_TRUE(out.startsWith(QStringLiteral("Text1 HI 2 centre True None\n3 True True\n20.0 20\nNone Line1 2\n1\n")))
+        << out.toStdString();
+    EXPECT_EQ(out.count(QStringLiteral("refused:")), 5) << out.toStdString();
+}
+
 TEST_F(Python, AssemblyWithMatesAndBom) {
     const QString out = run(QString::fromLatin1(kPlate) + QStringLiteral(R"(
 try:

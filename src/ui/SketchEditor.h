@@ -25,6 +25,7 @@ class TopoDS_Shape;
 namespace bl::ui {
 
 class DocumentView;
+class PanelGroup;
 
 // Sketch coordinate systems for the default planes (0 Front, 1 Top, 2 Right) and for a planar face.
 gp_Ax3 referencePlane(int which);
@@ -81,6 +82,7 @@ public:
         Ellipse,
         PartialEllipse,
         Conic,
+        Text,
         Point,
         Dimension,
         Fillet,
@@ -134,6 +136,8 @@ public:
     void setSplineForm(bool through, int degree);
     // Conic: how far it swells towards its apex, 0.01 to 0.99 (0.5 a parabola).
     void setConicRho(double rho);
+    // Text: the words, font and size the next text gets.
+    void setTextOptions(const QString& words, const QString& font, double height, bool bold = false, bool italic = false);
     void setFilletRadius(double mm);
     void setOffsetDistance(double mm, bool reverse);
     // Offset / Mirror: apply to the picked entities (Enter does the same).
@@ -191,6 +195,18 @@ private:
     double px() const { return m_px; }
 
     Hit hitAt(P2 p, bool annotations) const;
+    // Text: the one text the selection is part of (0: none, or more than one); what a click on an
+    // entity selects (a letter: its whole text); the outlines a text would have where the pointer is.
+    Id selectedText() const;
+    std::vector<Id> selectionOf(Id hit) const;
+    std::vector<std::vector<P2>> textPreview(const Snap& at) const;
+    Id placeText(const Snap& at);
+    void layoutTextSpec();
+    // Changes a text as `change` says, laid out again if its words, font or size changed. `typing`:
+    // one undo step for a run of them, and the panel (with the words being typed) is kept.
+    void editText(Id text, const std::function<void(sketch::Text&)>& change, bool typing = false);
+    void addTextControls(PanelGroup* g, const sketch::Text& t,
+                         const std::function<void(std::function<void(sketch::Text&)>, bool)>& apply);
     Snap snapAt(P2 p, const std::optional<P2>& anchor) const;
     void applySnap(Id point, const Snap& snap);
 
@@ -287,6 +303,8 @@ private:
     bool m_splineThrough = true;
     int m_splineDegree = 3;
     double m_conicRho = 0.5;
+    sketch::Text m_textSpec; // the next text
+    Id m_typingText = 0;     // the text whose words are being typed in the panel
     double m_filletRadius = 2.0;
     double m_offsetDistance = 2.0;
     bool m_offsetReverse = false;

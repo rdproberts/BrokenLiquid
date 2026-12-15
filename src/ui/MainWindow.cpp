@@ -200,6 +200,7 @@ const SketchToolDef kSketchTools[] = {
     {"sketch.polygon", SketchEditor::Tool::Polygon},       {"sketch.fillet", SketchEditor::Tool::Fillet},
     {"sketch.spline", SketchEditor::Tool::Spline},         {"sketch.ellipse", SketchEditor::Tool::Ellipse},
     {"sketch.partialEllipse", SketchEditor::Tool::PartialEllipse}, {"sketch.conic", SketchEditor::Tool::Conic},
+    {"sketch.text", SketchEditor::Tool::Text},
     {"sketch.trim", SketchEditor::Tool::Trim},             {"sketch.extend", SketchEditor::Tool::Extend},
     {"sketch.offset", SketchEditor::Tool::Offset},         {"sketch.mirror", SketchEditor::Tool::Mirror},
     {"sketch.convert", SketchEditor::Tool::Convert},       {"sketch.doctor", SketchEditor::Tool::Doctor},
@@ -675,6 +676,8 @@ void MainWindow::registerCommands() {
          tr("Part of an ellipse, from its centre, major axis, start and end")},
         {"sketch.conic", tr("Conic"), "conic", QKeySequence(),
          tr("Curve from a start to an end, tangent to the lines through an apex, swelling by rho")},
+        {"sketch.text", tr("Text"), "sketch-text", QKeySequence(),
+         tr("Words in an installed font, as closed curves to extrude or cut: straight, or along a line or an arc")},
         {"sketch.fillet", tr("Sketch Fillet"), "sketch-fillet", QKeySequence(),
          tr("Round the corner between two lines; the corner's dimensions are kept")},
         {"sketch.trim", tr("Trim"), "trim", QKeySequence(Qt::Key_T),
@@ -936,7 +939,7 @@ void MainWindow::buildCommandBar() {
     m_commandBar->addFlyout(sketch, tr("Arc"), {"sketch.arc", "sketch.tangentArc"});
     m_commandBar->addFlyout(sketch, tr("Spline"), {"sketch.spline", "sketch.conic"});
     m_commandBar->addFlyout(sketch, tr("Ellipse"), {"sketch.ellipse", "sketch.partialEllipse"});
-    m_commandBar->addGroup(sketch, {"sketch.polygon", "sketch.point"});
+    m_commandBar->addGroup(sketch, {"sketch.polygon", "sketch.text", "sketch.point"});
     m_commandBar->addGroup(sketch, {"sketch.fillet", "sketch.offset", "sketch.convert", "sketch.mirror"});
     m_commandBar->addFlyout(sketch, tr("Trim"), {"sketch.trim", "sketch.extend"});
     m_commandBar->addGroup(sketch, {"sketch.relation", "sketch.construction", "sketch.doctor", "sketch.importDxf"});
@@ -3498,6 +3501,31 @@ void MainWindow::runDemo(const QString& demo) {
             spdlog::info("demo sketch-ellipses: {} curves, {} ellipses, {} partial, {} conics, {}, DOF {}, {} regions",
                          s.curves().size(), kinds[0], kinds[1], kinds[2], sketch::statusName(e->solveResult().status),
                          e->solveResult().dof, e->contours().regions.size());
+            return;
+        }
+        if (demo == QLatin1String("sketch-text")) {
+            // A line of text placed by a click, a second one following an arc over it, and a plate
+            // round both: letters become holes, the insides of their loops islands.
+            e->setTextOptions(QStringLiteral("Cut 42"), QString(), 10.0, true);
+            e->setTool(Tool::Text);
+            clicks({{-30, 0}});
+            e->setTool(Tool::Arc);
+            clicks({{0, 0}, {35, 5}, {-35, 5}});
+            e->setTextOptions(QStringLiteral("along an arc"), QString(), 5.0);
+            e->setTool(Tool::Text);
+            const sketch::Sketch& s = e->sketch();
+            const double r = std::hypot(35.0, 5.0);
+            clicks({{r * std::cos(1.0), r * std::sin(1.0)}}); // on the arc, away from its middle
+            e->setTool(Tool::Rectangle);
+            clicks({{-45, -10}, {45, 50}});
+            e->setTool(Tool::Select);
+            if (!s.texts().empty()) {
+                e->select({s.texts().front().curves.front()});
+            }
+            spdlog::info("demo sketch-text: {} texts, {} letter curves, {} curves, {}, DOF {}, {} regions", s.texts().size(),
+                         std::count_if(s.curves().begin(), s.curves().end(), [](const sketch::Curve& c) { return c.text != 0; }),
+                         s.curves().size(), sketch::statusName(e->solveResult().status), e->solveResult().dof,
+                         e->contours().regions.size());
             return;
         }
         if (demo == QLatin1String("sketch-edit")) {

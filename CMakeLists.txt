@@ -23,6 +23,7 @@ find_package(Qt6 REQUIRED COMPONENTS Core Gui Widgets OpenGL OpenGLWidgets Netwo
 # QZipReader/QZipWriter (QtCore private API) for the .blpart container (ADR 0008).
 find_package(Qt6 REQUIRED COMPONENTS CorePrivate)
 find_package(OpenCASCADE CONFIG REQUIRED)
+find_package(Freetype REQUIRED) # OCCT's own; the sketch text reads letter outlines with it
 find_package(Eigen3 CONFIG REQUIRED)
 find_package(spdlog CONFIG REQUIRED)
 find_package(nlohmann_json CONFIG REQUIRED)

@@ -266,6 +266,7 @@ A sketch of a part. Coordinates are in the sketch, from its origin.
 - `origin`: The sketch's origin, a fixed point.
 - `points`: The points drawn on their own.
 - `status`: "fully defined", "under defined" or "over defined".
+- `texts`
 - `visible` (can be set)
 - `arc(center, start, end, construction=False) -> Entity`: Counter-clockwise from start to end.
 - `circle(center, radius=None, diameter=None, construction=False) -> Entity`
@@ -295,6 +296,7 @@ A sketch of a part. Coordinates are in the sketch, from its origin.
 - `spline(points: list, through=True, degree=3, closed=False, start_tangent=None, end_tangent=None, construction=False) -> Entity`: A smooth curve through the points, or with through=False one drawn towards them as control points (it starts and ends at the first and last). Degree 3 or 5 through points, 2 to 5 by control points. start_tangent and end_tangent, directions (dx, dy), set the way it leaves its start and reaches its end, with tangent handles there. Points that are sketch points are joined to them.
 - `symmetric(*args)`
 - `tangent(*args)`
+- `text(words, at=None, along=None, height=None, font="", bold=False, italic=False, angle=None, align='left', flip=False, construction=False) -> Text`: Words whose letters are closed curves from an installed font, ready to extrude or cut. Give at, where the first line starts ((x, y) or a point, joined to it), or along, a line or an arc to follow: a line from its start with the letters on its left, an arc clockwise from its end with the letters outside (flip: the other way, inside). height (default 5 mm) is how tall capitals stand; angle, degrees, which way the lines run; align "left", "centre" or "right". An empty font, or one not installed, gives the nearest the computer has.
 - `vertical(*args)`: Lines, or two points.
 
 ### Entity
@@ -471,6 +473,24 @@ A view on a sheet.
 - `name`
 - `position` (can be set): Where the model's origin is: mm from the sheet's lower left corner.
 - `scale`: 0.5 is 1:2.
+- `delete()`
+
+### Text
+
+Words in a sketch, their letters closed curves from an installed font.
+
+- `align` (can be set): "left", "centre" or "right": its lines about where it starts, or along the curve it follows.
+- `along`: The line or arc it follows, or None.
+- `anchor`: The point where it starts (dimension or relate it to place the text), or None if it follows a curve.
+- `angle` (can be set): Which way its lines run, degrees from the sketch's x axis (not for a text that follows a curve).
+- `bold` (can be set)
+- `curves`: Its letters' outlines, closed curves.
+- `flip` (can be set): Along a line from its end, or round an arc counter-clockwise and inside it.
+- `font` (can be set): The font family. One that is not installed gives the nearest that is; reading it back says which.
+- `height` (can be set): How tall its capital letters stand, mm.
+- `italic` (can be set)
+- `name`
+- `words` (can be set): What it says; lines are split at "\n".
 - `delete()`
 
 ### __loader__
