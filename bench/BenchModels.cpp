@@ -229,6 +229,34 @@ sketch::Sketch splineProfiles(int n) {
     return s;
 }
 
+sketch::Sketch ellipseProfiles(int n) {
+    using sketch::ConstraintType;
+    sketch::Sketch s;
+    for (int i = 0; i < n; ++i) {
+        const double x = 30.0 * i;
+        const sketch::Id base = s.addLine(x, 0, x + 20, 0);
+        const sketch::Id top = s.addConic({x + 20, 0}, {x + 10, 15}, {x, 0}, 0.4);
+        const sketch::Curve* b = s.curve(base);
+        const sketch::Curve* t = s.curve(top);
+        s.addRelation(ConstraintType::Coincident, {b->p2, t->p1});
+        s.addRelation(ConstraintType::Coincident, {t->p2, b->p1});
+        s.addRelation(ConstraintType::Fix, {base});
+        s.addRelation(ConstraintType::Fix, {t->points[0]});
+        // An oval hole resting on a line across the profile, its major axis level and sized.
+        const sketch::Id hole = s.addEllipse({x + 10, 4}, {x + 14, 4}, 2);
+        const sketch::Id floor = s.addLine(x + 3, 1.5, x + 17, 1.5);
+        const sketch::Curve* e = s.curve(hole);
+        s.curve(floor)->construction = true;
+        s.addRelation(ConstraintType::Horizontal, {floor});
+        s.addRelation(ConstraintType::Fix, {s.curve(floor)->p1});
+        s.addRelation(ConstraintType::Tangent, {floor, hole});
+        s.addRelation(ConstraintType::Horizontal, {e->center, e->points[0]});
+        s.addDimension(ConstraintType::Distance, {e->center, e->points[0]}, 4.0);
+        s.addDimension(ConstraintType::Distance, {e->center, e->points[1]}, 2.0);
+    }
+    return s;
+}
+
 sketch::Sketch splineWeave(int n) {
     sketch::Sketch s;
     const double size = 10.0 * (n - 1);

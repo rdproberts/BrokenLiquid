@@ -130,9 +130,51 @@ TEST(Dxf, ArcsFacingDown) {
     EXPECT_NEAR(s.point(arc.p2)->x, -5.0, 1e-9);
 }
 
+// Partial ellipses, also on a plane facing down, and circles and arcs of a block stretched (and
+// mirrored) on insertion: exact ellipses, whole or partial, running the way they are seen.
+TEST(Dxf, EllipsesStayExact) {
+    char quarter[32];
+    std::snprintf(quarter, sizeof quarter, "%.17g", std::numbers::pi / 2);
+    const std::string q(quarter);
+    const std::string block = "0\nBLOCK\n2\nRound\n10\n0\n20\n0\n0\nCIRCLE\n10\n0\n20\n0\n40\n3\n"
+                              "0\nARC\n10\n0\n20\n0\n40\n3\n50\n0\n51\n90\n0\nENDBLK\n";
+    Sketch s;
+    const DxfImport r = addDxf(s, dxfOf("0\nELLIPSE\n10\n0\n20\n0\n11\n10\n21\n0\n40\n0.5\n41\n0\n42\n" + q + "\n"
+                                        "0\nELLIPSE\n10\n0\n20\n0\n11\n10\n21\n0\n40\n0.5\n41\n0\n42\n" + q + "\n230\n-1\n"
+                                        "0\nINSERT\n2\nRound\n10\n100\n20\n0\n41\n2\n42\n1\n"
+                                        "0\nINSERT\n2\nRound\n10\n-100\n20\n0\n41\n-2\n42\n1\n",
+                                        {}, block));
+    ASSERT_TRUE(r.error.empty()) << r.error;
+    EXPECT_EQ(r.ellipses, 6);
+    EXPECT_EQ(r.approximated, 0);
+    ASSERT_EQ(s.curves().size(), 6u);
+    auto at = [&](Id p) { return P2{s.point(p)->x, s.point(p)->y}; };
+    auto expectAt = [&](Id p, P2 want) {
+        EXPECT_NEAR(at(p).x, want.x, 1e-9);
+        EXPECT_NEAR(at(p).y, want.y, 1e-9);
+    };
+    const std::vector<Curve> c(s.curves().begin(), s.curves().end());
+    expectAt(c[0].p1, {10, 0}); // a quarter, counter-clockwise
+    expectAt(c[0].p2, {0, 5});
+    expectAt(c[1].p1, {0, -5}); // seen from above it runs clockwise from 10, 0
+    expectAt(c[1].p2, {10, 0});
+    // The stretched circle: half axes 6 and 3.
+    EXPECT_FALSE(hasEnds(c[2]));
+    EXPECT_NEAR(length(at(c[2].points[0]) - at(c[2].center)), 6.0, 1e-9);
+    EXPECT_NEAR(length(at(c[2].points[1]) - at(c[2].center)), 3.0, 1e-9);
+    expectAt(c[3].p1, {106, 0});
+    expectAt(c[3].p2, {100, 3});
+    // Mirrored, the arc runs from -100, 3 round to -106, 0.
+    expectAt(c[5].p1, {-100, 3});
+    expectAt(c[5].p2, {-106, 0});
+    for (const Curve& k : c) {
+        EXPECT_EQ(k.type, CurveType::Ellipse);
+    }
+}
+
 // Splines come in as splines: of degree 1 as lines, clamped or not as the same curve, periodic ones
-// closed, weighted ones (here a quarter circle) through points along them. Ellipses as short lines;
-// a circle of an ellipse as a circle.
+// closed, weighted ones (here a quarter circle) through points along them. Ellipses as ellipses; a
+// circle of an ellipse as a circle.
 TEST(Dxf, SplinesAndEllipses) {
     Sketch s;
     const DxfImport r = addDxf(s, dxfOf("0\nSPLINE\n71\n1\n72\n5\n73\n3\n40\n0\n40\n0\n40\n1\n40\n2\n40\n2\n"
@@ -140,8 +182,18 @@ TEST(Dxf, SplinesAndEllipses) {
                                         "0\nELLIPSE\n10\n50\n20\n0\n11\n10\n21\n0\n40\n0.5\n"
                                         "0\nELLIPSE\n10\n-50\n20\n0\n11\n0\n21\n7\n40\n1\n"));
     ASSERT_TRUE(r.error.empty()) << r.error;
-    EXPECT_EQ(r.approximated, 1);
+    EXPECT_EQ(r.approximated, 0);
+    EXPECT_EQ(r.ellipses, 1);
     EXPECT_EQ(count(s, CurveType::Circle), 1);
+    ASSERT_EQ(count(s, CurveType::Ellipse), 1);
+    for (const Curve& c : s.curves()) {
+        if (c.type == CurveType::Ellipse) {
+            EXPECT_FALSE(hasEnds(c));
+            EXPECT_NEAR(s.point(c.center)->x, 50.0, 1e-9);
+            EXPECT_NEAR(std::abs(s.point(c.points[0])->x - 50.0), 10.0, 1e-9);
+            EXPECT_NEAR(std::abs(s.point(c.points[1])->y), 5.0, 1e-9);
+        }
+    }
     // The degree-1 spline is its control polygon: two lines from 0,0 to 10,0 to 10,10.
     const Curve& first = s.curves()[0];
     ASSERT_EQ(first.type, CurveType::Line);

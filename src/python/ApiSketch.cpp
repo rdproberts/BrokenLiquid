@@ -53,6 +53,25 @@ void PySketch::edit(const QString& label, const std::function<void(Sketch&)>& ch
 
 namespace {
 
+// What a curve is called in messages and by Entity.type.
+std::string kindOf(const Curve& c) {
+    switch (c.type) {
+    case CurveType::Line: return "line";
+    case CurveType::Circle: return "circle";
+    case CurveType::Arc: return "arc";
+    case CurveType::Spline: return "spline";
+    case CurveType::Ellipse: return "ellipse";
+    case CurveType::Conic: return "conic";
+    }
+    return "curve";
+}
+
+// "A spline", "An ellipse": a sentence's start for a curve of this kind.
+std::string aKindOf(const Curve& c) {
+    const std::string kind = kindOf(c);
+    return (kind.front() == 'a' || kind.front() == 'e' ? "An " : "A ") + kind;
+}
+
 // A dimension: its value can be changed.
 struct PyDimension {
     PySketch sketch;
@@ -155,8 +174,10 @@ PyDimension dimension(const PySketch& sketch, const PyEntity& a, py::object b, p
     }
     const Curve* const first = s.curve(refs[0]);
     const Curve* const other = second ? s.curve(refs[1]) : nullptr;
-    if ((first && first->type == CurveType::Spline) || (other && other->type == CurveType::Spline)) {
-        throw Error("A spline has no size of its own to dimension: dimension its points.");
+    for (const Curve* k : {first, other}) {
+        if (k && ::bl::sketch::isFreeform(*k)) {
+            throw Error(aKindOf(*k) + " has no size of its own to dimension: dimension its points.");
+        }
     }
     ConstraintType type = ConstraintType::Distance;
     if (!second) {
@@ -255,15 +276,11 @@ double positive(double v, const char* what) {
 } // namespace
 
 void defineSketch(py::module_& m) {
-    py::class_<PyEntity>(m, "Entity", "A point, line, circle, arc or spline of a sketch.")
+    py::class_<PyEntity>(m, "Entity", "A point, line, circle, arc, spline, ellipse or conic of a sketch.")
         .def_property_readonly("type",
                                [](const PyEntity& e) {
                                    const Curve* c = of(e.sketch).curve(e.id);
-                                   return !c                              ? "point"
-                                          : c->type == CurveType::Line   ? "line"
-                                          : c->type == CurveType::Circle ? "circle"
-                                          : c->type == CurveType::Spline ? "spline"
-                                                                         : "arc";
+                                   return c ? kindOf(*c) : std::string("point");
                                })
         .def_property_readonly("name", [](const PyEntity& e) { return of(e.sketch).name(e.id); })
         .def_property_readonly(
@@ -295,7 +312,7 @@ void defineSketch(py::module_& m) {
                                [](const PyEntity& e) {
                                    const Curve& c = curveOf(e);
                                    if (!c.center) {
-                                       throw Error(c.type == CurveType::Spline ? "A spline has no centre." : "A line has no centre.");
+                                       throw Error(aKindOf(c) + " has no centre.");
                                    }
                                    return PyEntity{e.sketch, c.center};
                                })
@@ -303,7 +320,7 @@ void defineSketch(py::module_& m) {
                                [](const PyEntity& e) {
                                    const Curve& c = curveOf(e);
                                    if (!::bl::sketch::isRound(c)) {
-                                       throw Error(c.type == CurveType::Spline ? "A spline has no radius." : "A line has no radius.");
+                                       throw Error(aKindOf(c) + " has no radius.");
                                    }
                                    return ::bl::sketch::radiusOf(of(e.sketch), c);
                                })
@@ -314,7 +331,7 @@ void defineSketch(py::module_& m) {
                                    if (c.type == CurveType::Line) {
                                        return ::bl::sketch::length(::bl::sketch::pointOf(s, c.p2) - ::bl::sketch::pointOf(s, c.p1));
                                    }
-                                   if (c.type == CurveType::Spline) {
+                                   if (::bl::sketch::isFreeform(c)) {
                                        std::vector<P2> pts;
                                        ::bl::sketch::splineOf(s, c)->sample(256, pts, nullptr, 4096);
                                        double total = 0.0;
@@ -330,13 +347,45 @@ void defineSketch(py::module_& m) {
             [](const PyEntity& e) {
                 const Curve& c = curveOf(e);
                 std::vector<PyEntity> out;
-                for (Id p : c.type == CurveType::Spline ? c.points : ::bl::sketch::pointsOf(c)) {
+                std::vector<Id> own = ::bl::sketch::pointsOf(c);
+                if (c.type == CurveType::Spline) {
+                    own = c.points;
+                } else if (c.type == CurveType::Ellipse) {
+                    own = {c.center, c.points.at(0), c.points.at(1)};
+                    if (c.p1) {
+                        own.insert(own.end(), {c.p1, c.p2});
+                    }
+                } else if (c.type == CurveType::Conic) {
+                    own = {c.p1, c.points.at(0), c.p2};
+                }
+                for (Id p : own) {
                     out.push_back(PyEntity{e.sketch, p});
                 }
                 return out;
             },
             "A curve's own points: a spline's control points or the points it passes through, in order; a line's "
-            "ends; a circle's centre; an arc's centre, start and end.")
+            "ends; a circle's centre; an arc's centre, start and end; an ellipse's centre, the ends of its major and "
+            "minor half axes, then its start and end if it is partial; a conic's start, apex and end.")
+        .def_property(
+            "rho",
+            [](const PyEntity& e) {
+                const Curve& c = curveOf(e);
+                if (c.type != CurveType::Conic) {
+                    throw Error("Only a conic has a rho.");
+                }
+                return c.rho;
+            },
+            [](const PyEntity& e, double rho) {
+                if (curveOf(e).type != CurveType::Conic) {
+                    throw Error("Only a conic has a rho.");
+                }
+                if (!(rho >= 0.01 && rho <= 0.99)) {
+                    throw Error("rho is between 0.01 and 0.99 (0.5: a parabola).");
+                }
+                e.sketch.edit(QStringLiteral("Conic Rho"), [&](Sketch& s) { s.curve(e.id)->rho = rho; });
+            },
+            "How far a conic swells towards its apex, between 0 and 1: below 0.5 a piece of an ellipse, 0.5 a "
+            "parabola, above a piece of a hyperbola.")
         .def(
             "handle",
             [](const PyEntity& e, const std::string& at) {
@@ -537,6 +586,67 @@ void defineSketch(py::module_& m) {
             },
             py::arg("center"), py::arg("radius") = py::none(), py::arg("diameter") = py::none(), py::arg("construction") = false)
         .def(
+            "ellipse",
+            [](const PySketch& s, const py::object& center, const py::object& major, const py::object& minor,
+               const py::object& start, const py::object& end, bool construction) {
+                const Units u = s.part.get().units();
+                const Spot c = spotOf(s, center), a = spotOf(s, major);
+                const double b = positive(lengthOf(minor, u), "The minor half axis");
+                positive(::bl::sketch::length(a.at - c.at), "The major half axis");
+                if (start.is_none() != end.is_none()) {
+                    throw Error("A partial ellipse needs both its start and its end.");
+                }
+                std::optional<Spot> from, to;
+                if (!start.is_none()) {
+                    from = spotOf(s, start);
+                    to = spotOf(s, end);
+                }
+                return draw(s, "Ellipse", construction, [&](Sketch& k) {
+                    const Id id = k.addEllipse(c.at, a.at, b, from ? &from->at : nullptr, to ? &to->at : nullptr);
+                    if (!id) {
+                        throw Error("These do not make an ellipse.");
+                    }
+                    const Curve made = *k.curve(id);
+                    join(k, made.center, c);
+                    join(k, made.points[0], a);
+                    if (from) {
+                        join(k, made.p1, *from);
+                        join(k, made.p2, *to);
+                    }
+                    return std::vector<Id>{id};
+                }).front();
+            },
+            py::arg("center"), py::arg("major"), py::arg("minor"), py::arg("start") = py::none(), py::arg("end") = py::none(),
+            py::arg("construction") = false,
+            "An ellipse round center. major is where one half axis ends, (x, y) or a point; minor is the length of "
+            "the other, at right angles to it. With start and end, only the part counter-clockwise from start to end, "
+            "each put where the ray from the centre through it meets the ellipse. Points that are sketch points are "
+            "joined to them.")
+        .def(
+            "conic",
+            [](const PySketch& s, const py::object& start, const py::object& apex, const py::object& end, double rho,
+               bool construction) {
+                if (!(rho >= 0.01 && rho <= 0.99)) {
+                    throw Error("rho is between 0.01 and 0.99 (0.5: a parabola).");
+                }
+                const Spot a = spotOf(s, start), m = spotOf(s, apex), b = spotOf(s, end);
+                return draw(s, "Conic", construction, [&](Sketch& k) {
+                    const Id id = k.addConic(a.at, m.at, b.at, rho);
+                    if (!id) {
+                        throw Error("A conic's apex must not lie on the line from its start to its end.");
+                    }
+                    const Curve made = *k.curve(id);
+                    join(k, made.p1, a);
+                    join(k, made.points[0], m);
+                    join(k, made.p2, b);
+                    return std::vector<Id>{id};
+                }).front();
+            },
+            py::arg("start"), py::arg("apex"), py::arg("end"), py::arg("rho") = 0.5, py::arg("construction") = false,
+            "A conic from start to end, tangent there to the lines to apex. rho, between 0 and 1, is how far it "
+            "swells towards the apex: below 0.5 a piece of an ellipse, 0.5 a parabola, above a piece of a "
+            "hyperbola. Points that are sketch points are joined to them.")
+        .def(
             "spline",
             [](const PySketch& s, const py::sequence& points, bool through, int degree, bool closed,
                const py::object& startTangent, const py::object& endTangent, bool construction) {
@@ -623,8 +733,8 @@ void defineSketch(py::module_& m) {
                 });
             },
             py::arg("path"),
-            "Adds the lines, arcs, circles and splines of a DXF file, in millimetres, at the sketch's origin; ellipses "
-            "as short lines. Ends that meet are joined. Returns the new entities.")
+            "Adds the lines, arcs, circles, ellipses and splines of a DXF file, in millimetres, at the sketch's "
+            "origin. Ends that meet are joined. Returns the new entities.")
         .def(
             "arc",
             [](const PySketch& s, const py::object& center, const py::object& from, const py::object& to, bool construction) {

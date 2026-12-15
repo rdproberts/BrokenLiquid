@@ -272,12 +272,14 @@ A sketch of a part. Coordinates are in the sketch, from its origin.
 - `coincident(point: Entity, other: Entity)`: Holds a point on another point or on a curve.
 - `collinear(*args)`
 - `concentric(*args)`
+- `conic(start, apex, end, rho=0.5, construction=False) -> Entity`: A conic from start to end, tangent there to the lines to apex. rho, between 0 and 1, is how far it swells towards the apex: below 0.5 a piece of an ellipse, 0.5 a parabola, above a piece of a hyperbola. Points that are sketch points are joined to them.
 - `dimension(a: Entity, b=None, value=None, direction="") -> Dimension`: dimension(line, 40), dimension(circle, 10) (its diameter), dimension(a, b, 25): a distance, or the angle between two lines. Without a value it takes what is there.
+- `ellipse(center, major, minor, start=None, end=None, construction=False) -> Entity`: An ellipse round center. major is where one half axis ends, (x, y) or a point; minor is the length of the other, at right angles to it. With start and end, only the part counter-clockwise from start to end, each put where the ray from the centre through it meets the ellipse. Points that are sketch points are joined to them.
 - `equal(*args)`
 - `fillet(corner: Entity, radius) -> Entity`: Rounds the corner at a line's end point.
 - `fix(*args)`: Holds points or curves where they are.
 - `horizontal(*args)`: Lines, or two points.
-- `import_dxf(path) -> list[Entity]`: Adds the lines, arcs, circles and splines of a DXF file, in millimetres, at the sketch's origin; ellipses as short lines. Ends that meet are joined. Returns the new entities.
+- `import_dxf(path) -> list[Entity]`: Adds the lines, arcs, circles, ellipses and splines of a DXF file, in millimetres, at the sketch's origin. Ends that meet are joined. Returns the new entities.
 - `line(start, end, construction=False) -> Entity`: From place to place: (x, y), or a point of the sketch, such as the end of another line, to be joined to.
 - `midpoint(*args)`
 - `mirror(items: list[Entity], axis: Entity) -> list[Entity]`
@@ -297,15 +299,16 @@ A sketch of a part. Coordinates are in the sketch, from its origin.
 
 ### Entity
 
-A point, line, circle, arc or spline of a sketch.
+A point, line, circle, arc, spline, ellipse or conic of a sketch.
 
 - `center`
 - `construction` (can be set): Construction geometry helps to place things; features leave it out.
 - `end`
 - `length`
 - `name`
-- `points`: A curve's own points: a spline's control points or the points it passes through, in order; a line's ends; a circle's centre; an arc's centre, start and end.
+- `points`: A curve's own points: a spline's control points or the points it passes through, in order; a line's ends; a circle's centre; an arc's centre, start and end; an ellipse's centre, the ends of its major and minor half axes, then its start and end if it is partial; a conic's start, apex and end.
 - `radius`
+- `rho` (can be set): How far a conic swells towards its apex, between 0 and 1: below 0.5 a piece of an ellipse, 0.5 a parabola, above a piece of a hyperbola.
 - `start`
 - `type`
 - `xy`: Where a point is in the sketch.

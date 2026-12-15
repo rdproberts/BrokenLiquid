@@ -249,6 +249,14 @@ std::vector<Scenario> scenarios(const QString& partsDir) {
         r.time([&] { result = sketch::solve(s); });
         r.check(result.converged, "did not converge");
     });
+    add("sketch.analyse.32-ellipse-profiles", "32 profiles closed by conics with oval holes resting on lines, solved "
+        "with the analysis", [](Run& r) {
+        sketch::Sketch s = bench::ellipseProfiles(32);
+        sketch::SolveResult result;
+        r.time([&] { result = sketch::solve(s); });
+        r.check(result.converged, "did not converge");
+        r.check(sketch::findRegions(s).regions.size() == 64, "not 64 regions");
+    });
     add("sketch.regions.12x12-spline-weave", "The closed regions between 12 wavy splines across and 12 down", [](Run& r) {
         const sketch::Sketch s = bench::splineWeave(12);
         sketch::Contours c;

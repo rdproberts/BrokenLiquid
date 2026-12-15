@@ -1,5 +1,6 @@
 #include "sketch/Solver.h"
 
+#include "sketch/Geometry.h"
 #include "sketch/Spline.h"
 
 #include <Eigen/Dense>
@@ -10,6 +11,7 @@
 #include <functional>
 #include <numbers>
 #include <numeric>
+#include <optional>
 #include <unordered_map>
 
 namespace bl::sketch {
@@ -43,6 +45,30 @@ double lineDistance(const Vec& x, int a, int b, int p) {
     return n > 1e-300 ? (dx * (x[p + 1] - x[a + 1]) - dy * (x[p] - x[a])) / n : std::hypot(x[p] - x[a], x[p + 1] - x[a + 1]);
 }
 
+// How far point p lies off the ellipse round ce whose half axes end at ma (major) and mi (minor),
+// measured along the ray from the centre and scaled to about millimetres near the curve: zero on
+// it, negative inside.
+double ellipseOffset(const Vec& x, int ce, int ma, int mi, int p) {
+    const double ux = x[ma] - x[ce], uy = x[ma + 1] - x[ce + 1];
+    const double a = std::hypot(ux, uy), b = std::hypot(x[mi] - x[ce], x[mi + 1] - x[ce + 1]);
+    const double dx = x[p] - x[ce], dy = x[p + 1] - x[ce + 1];
+    if (a < 1e-300 || b < 1e-300) {
+        return std::hypot(dx, dy);
+    }
+    const double along = (dx * ux + dy * uy) / (a * a), across = (dy * ux - dx * uy) / (a * b);
+    return (std::hypot(along, across) - 1.0) * std::sqrt(a * b);
+}
+
+// The counter-clockwise tangent of that ellipse at its point p (not normalised).
+P2 ellipseTangent(const Vec& x, int ce, int ma, int mi, int p) {
+    const double ux = x[ma] - x[ce], uy = x[ma + 1] - x[ce + 1];
+    const double a = std::max(1e-300, std::hypot(ux, uy)), b = std::hypot(x[mi] - x[ce], x[mi + 1] - x[ce + 1]);
+    const P2 u{ux / a, uy / a}, w{-u.y, u.x};
+    const double dx = x[p] - x[ce], dy = x[p + 1] - x[ce + 1];
+    const double cs = (dx * u.x + dy * u.y) / a, sn = (dx * w.x + dy * w.y) / std::max(1e-300, b);
+    return u * (-a * sn) + w * (b * cs);
+}
+
 // The equations of one sketch, over a flat value vector x (point x, y pairs and circle radii).
 class System {
 public:
@@ -67,13 +93,27 @@ public:
                 slotOf.push_back(static_cast<int>(&c - column.data()));
             }
         }
-        // Arcs keep both end points on one circle.
+        // Arcs keep both end points on one circle. Ellipses keep their half axes at right angles, and
+        // a partial one its ends on it.
         for (const Curve& c : sketch.curves()) {
             if (c.type == CurveType::Arc) {
                 const int ce = P(c.center), s = P(c.p1), e = P(c.p2);
                 add(0, {ce, ce + 1, s, s + 1, e, e + 1}, [ce, s, e](const Vec& v) {
                     return std::hypot(v[e] - v[ce], v[e + 1] - v[ce + 1]) - std::hypot(v[s] - v[ce], v[s + 1] - v[ce + 1]);
                 });
+            } else if (c.type == CurveType::Ellipse && c.points.size() == 2) {
+                const int ce = P(c.center), ma = P(c.points[0]), mi = P(c.points[1]);
+                add(0, {ce, ce + 1, ma, ma + 1, mi, mi + 1}, [ce, ma, mi](const Vec& v) {
+                    const double ux = v[ma] - v[ce], uy = v[ma + 1] - v[ce + 1];
+                    return (ux * (v[mi] - v[ce]) + uy * (v[mi + 1] - v[ce + 1])) / std::max(1e-300, std::hypot(ux, uy));
+                });
+                for (Id end : {c.p1, c.p2}) {
+                    if (end) {
+                        const int q = P(end);
+                        add(0, {ce, ce + 1, ma, ma + 1, mi, mi + 1, q, q + 1},
+                            [ce, ma, mi, q](const Vec& v) { return ellipseOffset(v, ce, ma, mi, q); });
+                    }
+                }
             }
         }
         for (const Constraint& c : sketch.constraints()) {
@@ -209,15 +249,33 @@ private:
             for (int p : points) {
                 pts.push_back({v[p], v[p + 1]});
             }
+            if (shape.type == CurveType::Conic && pts.size() == 3) {
+                return makeConic(pts[0], pts[1], pts[2], shape.rho);
+            }
+            if (shape.type == CurveType::Ellipse && pts.size() >= 3) {
+                const double minor = std::hypot(pts[2].x - pts[0].x, pts[2].y - pts[0].y);
+                return pts.size() == 5 ? makeEllipse(pts[0], pts[1], minor, &pts[3], &pts[4]) : makeEllipse(pts[0], pts[1], minor);
+            }
             const P2 a = h1 >= 0 ? P2{v[h1], v[h1 + 1]} : P2{}, b = h2 >= 0 ? P2{v[h2], v[h2 + 1]} : P2{};
             return makeSpline(shape, pts, h1 >= 0 ? &a : nullptr, h2 >= 0 ? &b : nullptr);
         }
     };
 
+    // The slots a spline, an ellipse (centre, half axes, ends) or a conic (start, apex, end) is made
+    // from, in the order SplineSlots::make reads them.
     SplineSlots splineSlots(const Curve& k) const {
         SplineSlots out;
         out.shape = k;
-        for (Id p : k.points) {
+        std::vector<Id> from = k.points;
+        if (k.type == CurveType::Ellipse) {
+            from = {k.center, k.points.at(0), k.points.at(1)};
+            if (hasEnds(k)) {
+                from.insert(from.end(), {k.p1, k.p2});
+            }
+        } else if (k.type == CurveType::Conic) {
+            from = {k.p1, k.points.at(0), k.p2};
+        }
+        for (Id p : from) {
             out.points.push_back(P(p));
         }
         out.h1 = k.startHandle ? P(k.startHandle) : -1;
@@ -230,9 +288,11 @@ private:
     // handle; a fit spline without a handle there takes it from the whole curve.
     void splineDirection(const Curve& k, bool atEnd, std::function<P2(const Vec&)>& f, std::vector<int>& slots) const {
         const size_t n = k.points.size();
-        const int end = P(atEnd ? k.points[n - 1] : k.points[0]);
+        const int end = P(atEnd ? k.p2 : k.p1);
         int toward = -1;
-        if (!k.fit && n >= 2) { // the knots are clamped: the curve heads for the next pole
+        if (k.type == CurveType::Conic) { // its end tangents run through the apex
+            toward = P(k.points.at(0));
+        } else if (!k.fit && n >= 2) { // the knots are clamped: the curve heads for the next pole
             toward = P(atEnd ? k.points[n - 2] : k.points[1]);
         } else if (k.fit && (atEnd ? k.endHandle : k.startHandle)) {
             toward = P(atEnd ? k.endHandle : k.startHandle);
@@ -274,9 +334,17 @@ private:
             const Curve* k = s.curve(i);
             return k && isRound(*k) ? k : nullptr;
         };
-        auto spline = [&s](Id i) {
+        auto spline = [&s](Id i) { // splines, ellipses and conics
             const Curve* k = s.curve(i);
-            return k && k->type == CurveType::Spline ? k : nullptr;
+            return k && isFreeform(*k) ? k : nullptr;
+        };
+        auto ellipse = [&s](Id i) {
+            const Curve* k = s.curve(i);
+            return k && k->type == CurveType::Ellipse && k->points.size() == 2 ? k : nullptr;
+        };
+        auto centred = [&s](Id i) { // circles, arcs and ellipses
+            const Curve* k = s.curve(i);
+            return k && (isRound(*k) || (k->type == CurveType::Ellipse && k->center)) ? k : nullptr;
         };
         auto isPoint = [&s](Id i) { return s.point(i) != nullptr; };
         auto pts = [](int a, int b) { return std::vector<int>{a, a + 1, b, b + 1}; };
@@ -287,8 +355,8 @@ private:
             int a = -1, b = -1;
             if (c.type == ConstraintType::Coincident && r.size() == 2 && isPoint(r[0]) && isPoint(r[1])) {
                 a = P(r[0]), b = P(r[1]);
-            } else if (c.type == ConstraintType::Concentric && r.size() == 2 && round(r[0]) && round(r[1])) {
-                a = P(round(r[0])->center), b = P(round(r[1])->center);
+            } else if (c.type == ConstraintType::Concentric && r.size() == 2 && centred(r[0]) && centred(r[1])) {
+                a = P(centred(r[0])->center), b = P(centred(r[1])->center);
             }
             if (a >= 0 && b >= 0) {
                 add(id, {a, b}, [a, b](const Vec& v) { return v[a] - v[b]; });
@@ -371,9 +439,26 @@ private:
             const Curve* k0 = s.curve(r[0]);
             const Curve* k1 = s.curve(r[1]);
             if (k0 && k1 && (spline(r[0]) || spline(r[1]))) {
-                // Only where an end of the spline meets the other curve.
                 const Id touch = touchPoint(*k0, *k1);
                 if (!touch) {
+                    // A line touches an ellipse anywhere: the centre is as far from the line as the
+                    // ellipse reaches across it, sqrt(a^2 (n.u)^2 + b^2 (n.v)^2).
+                    const Curve* e = ellipse(r[0]) ? k0 : ellipse(r[1]) ? k1 : nullptr;
+                    const Curve* l = line(r[0]) ? k0 : line(r[1]) ? k1 : nullptr;
+                    if (e && l) {
+                        const int a = P(l->p1), b = P(l->p2), ce = P(e->center), ma = P(e->points[0]), mi = P(e->points[1]);
+                        add(id, join({pts(a, b), pts(ce, ma), {mi, mi + 1}}), [a, b, ce, ma, mi](const Vec& v) {
+                            const double lx = v[b] - v[a], ly = v[b + 1] - v[a + 1];
+                            const double ln = std::max(1e-300, std::hypot(lx, ly));
+                            const double nx = -ly / ln, ny = lx / ln;
+                            const double d = nx * (v[ce] - v[a]) + ny * (v[ce + 1] - v[a + 1]);
+                            const double ux = v[ma] - v[ce], uy = v[ma + 1] - v[ce + 1];
+                            const double au = std::max(1e-300, std::hypot(ux, uy));
+                            const double bm = std::hypot(v[mi] - v[ce], v[mi + 1] - v[ce + 1]);
+                            const double reachU = nx * ux + ny * uy, reachV = (ny * ux - nx * uy) / au * bm;
+                            return std::abs(d) - std::hypot(reachU, reachV);
+                        });
+                    }
                     break;
                 }
                 const P2 at{s.point(touch)->x, s.point(touch)->y};
@@ -384,21 +469,34 @@ private:
                                        (touch != k.p1 && std::hypot(b->x - at.x, b->y - at.y) < std::hypot(a->x - at.x, a->y - at.y));
                     splineDirection(k, atEnd, f, slots);
                 };
+                // An ellipse's direction where it touches; a spline's or conic's at the end that does.
+                const int tp = P(touch);
+                auto heading = [&](const Curve& k, std::function<P2(const Vec&)>& f, std::vector<int>& slots) {
+                    if (k.type == CurveType::Ellipse) {
+                        const int ce = P(k.center), ma = P(k.points.at(0)), mi = P(k.points.at(1));
+                        slots = {ce, ce + 1, ma, ma + 1, mi, mi + 1, tp, tp + 1};
+                        f = [ce, ma, mi, tp](const Vec& v) { return ellipseTangent(v, ce, ma, mi, tp); };
+                        return true;
+                    }
+                    if (!hasEnds(k)) {
+                        return false;
+                    }
+                    direction(k, f, slots);
+                    return true;
+                };
                 const Curve& sp = spline(r[0]) ? *k0 : *k1;
                 const Curve& other = spline(r[0]) ? *k1 : *k0;
-                if (!hasEnds(sp)) {
-                    break;
-                }
                 std::function<P2(const Vec&)> d1;
                 std::vector<int> s1;
-                direction(sp, d1, s1);
-                if (other.type == CurveType::Spline) {
-                    if (!hasEnds(other)) {
-                        break;
-                    }
+                if (!heading(sp, d1, s1)) {
+                    break;
+                }
+                if (isFreeform(other)) {
                     std::function<P2(const Vec&)> d2;
                     std::vector<int> s2;
-                    direction(other, d2, s2);
+                    if (!heading(other, d2, s2)) {
+                        break;
+                    }
                     add(id, join({s1, s2}), [d1, d2](const Vec& v) {
                         const P2 a = d1(v), b = d2(v);
                         return (a.x * b.y - a.y * b.x) / std::max(1e-300, std::hypot(a.x, a.y) * std::hypot(b.x, b.y));
@@ -477,8 +575,15 @@ private:
             if (line(r[1])) {
                 const int a = P(line(r[1])->p1), b = P(line(r[1])->p2);
                 add(id, join({pts(a, b), {p, p + 1}}), [a, b, p](const Vec& v) { return lineDistance(v, a, b, p); });
+            } else if (const Curve* e = ellipse(r[1])) {
+                if (r[0] == e->p1 || r[0] == e->p2 || r[0] == e->points[0] || r[0] == e->points[1]) {
+                    break; // on it already
+                }
+                const int ce = P(e->center), ma = P(e->points[0]), mi = P(e->points[1]);
+                add(id, join({pts(ce, ma), pts(mi, p)}), [ce, ma, mi, p](const Vec& v) { return ellipseOffset(v, ce, ma, mi, p); });
             } else if (const Curve* k = spline(r[1])) {
-                if (std::find(k->points.begin(), k->points.end(), r[0]) != k->points.end()) {
+                if (r[0] == k->p1 || r[0] == k->p2 ||
+                    (k->type == CurveType::Spline && std::find(k->points.begin(), k->points.end(), r[0]) != k->points.end())) {
                     break; // a spline's own point: a fit point is on it already, a control point need not be
                 }
                 // Signed distance from the curve (smooth through zero, unlike the plain distance).
@@ -530,13 +635,45 @@ private:
             if (isPoint(r[0])) {
                 slots = {P(r[0]), P(r[0]) + 1};
             } else if (const Curve* k = s.curve(r[0])) {
-                for (Id pid : pointsOf(*k)) {
-                    slots.push_back(P(pid));
-                    slots.push_back(P(pid) + 1);
+                // A point the curve already keeps on itself (an arc's end on its circle, the end
+                // of an ellipse's minor half axis at right angles to the major one, a partial
+                // ellipse's ends on it) is held only along the curve: across it would say again
+                // what the curve says, and the sketch would read as over defined.
+                const std::vector<Id> own = pointsOf(*k);
+                auto anchorOf = [&](Id pid) {
+                    const size_t i = static_cast<size_t>(std::find(own.begin(), own.end(), pid) - own.begin());
+                    return 2 * i + 1 < c.anchor.size() ? P2{c.anchor[2 * i], c.anchor[2 * i + 1]} : P2{};
+                };
+                for (size_t i = 0; i < own.size() && 2 * i + 1 < c.anchor.size(); ++i) {
+                    const Id pid = own[i];
+                    const P2 at{c.anchor[2 * i], c.anchor[2 * i + 1]};
+                    std::optional<P2> along;
+                    if (k->type == CurveType::Arc && pid == k->p2) {
+                        along = perpendicular(at - anchorOf(k->center));
+                    } else if (k->type == CurveType::Ellipse && k->points.size() == 2) {
+                        const P2 ce = anchorOf(k->center), ma = anchorOf(k->points[0]);
+                        if (pid == k->points[1]) {
+                            along = perpendicular(ma - ce);
+                        } else if (pid == k->p1 || pid == k->p2) {
+                            const P2 mi = anchorOf(k->points[1]);
+                            const Vec fixed{ce.x, ce.y, ma.x, ma.y, mi.x, mi.y, at.x, at.y};
+                            along = ellipseTangent(fixed, 0, 2, 4, 6);
+                        }
+                    }
+                    const int q = P(pid);
+                    if (along && length(*along) > 1e-300) {
+                        const P2 d = normalized(*along);
+                        add(id, {q, q + 1}, [q, at, d](const Vec& v) { return (v[q] - at.x) * d.x + (v[q + 1] - at.y) * d.y; });
+                    } else {
+                        add(id, {q}, [q, x = at.x](const Vec& v) { return v[q] - x; });
+                        add(id, {q + 1}, [q, y = at.y](const Vec& v) { return v[q + 1] - y; });
+                    }
                 }
-                if (k->type == CurveType::Circle) {
-                    slots.push_back(m_radiusSlot.at(k->id));
+                if (k->type == CurveType::Circle && 2 * own.size() < c.anchor.size()) {
+                    const int slot = m_radiusSlot.at(k->id);
+                    add(id, {slot}, [slot, target = c.anchor[2 * own.size()]](const Vec& v) { return v[slot] - target; });
                 }
+                break;
             }
             for (size_t i = 0; i < slots.size() && i < c.anchor.size(); ++i) {
                 const int slot = slots[i];

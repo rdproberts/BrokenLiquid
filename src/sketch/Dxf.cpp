@@ -1,5 +1,7 @@
 #include "sketch/Dxf.h"
 
+#include "sketch/Geometry.h"
+
 #include "sketch/Spline.h"
 
 #include <algorithm>
@@ -233,14 +235,6 @@ private:
         ++m_result.lines;
     }
 
-    // Short lines through `points`, for curves a sketch has no kind of.
-    void through(const std::vector<P>& points, const Transform& t) {
-        for (std::size_t i = 1; i < points.size(); ++i) {
-            line(points[i - 1], points[i], t);
-        }
-        ++m_result.approximated;
-    }
-
     // The arc around `center` counter-clockwise from `start` to `end`.
     void arc(P center, P start, P end, const Transform& t) {
         const double r = std::hypot(start.x - center.x, start.y - center.y);
@@ -253,13 +247,7 @@ private:
             if (a1 <= a0) {
                 a1 += 2 * kPi;
             }
-            const int n = std::max(4, static_cast<int>(std::ceil(64 * (a1 - a0) / (2 * kPi))));
-            std::vector<P> points;
-            for (int i = 0; i <= n; ++i) {
-                const double a = a0 + (a1 - a0) * i / n;
-                points.push_back({center.x + r * std::cos(a), center.y + r * std::sin(a)});
-            }
-            through(points, t);
+            elliptic(center, {r, 0.0}, {0.0, r}, a0, a1, t);
             return;
         }
         P c = t(center), s = t(start), e = t(end);
@@ -281,12 +269,7 @@ private:
             return;
         }
         if (!t.similar()) {
-            std::vector<P> points;
-            for (int i = 0; i <= 64; ++i) {
-                const double a = 2 * kPi * i / 64;
-                points.push_back({center.x + r * std::cos(a), center.y + r * std::sin(a)});
-            }
-            through(points, t);
+            elliptic(center, {r, 0.0}, {0.0, r}, 0.0, 2 * kPi, t);
             return;
         }
         const P c = t(center);
@@ -375,12 +358,28 @@ private:
             }
             return;
         }
-        const int n = std::max(8, static_cast<int>(std::ceil(64 * (t1 - t0) / (2 * kPi))));
-        std::vector<P> points;
-        for (int i = 0; i <= n; ++i) {
-            points.push_back(at(t0 + (t1 - t0) * i / n));
+        elliptic(c, major, minor, t0, t1, t);
+    }
+
+    // The ellipse c + cos(s) u + sin(s) v (u and v conjugate half diameters) for s from s0 up to
+    // s1 (all of it if that is once round), placed by t: an ellipse again, or a circle or an arc if
+    // its axes came out equal.
+    void elliptic(P c, P u, P v, double s0, double s1, const Transform& t) {
+        const P o = t(c), tu = t({c.x + u.x, c.y + u.y}), tv = t({c.x + v.x, c.y + v.y});
+        if (full() || !usable(o) || !usable(tu) || !usable(tv)) {
+            return;
         }
-        through(points, t);
+        const Id id = addEllipseThrough(m_sketch, {o.x, o.y}, {tu.x - o.x, tu.y - o.y}, {tv.x - o.x, tv.y - o.y}, s0, s1);
+        const Curve* k = m_sketch.curve(id);
+        if (!k) {
+            ++m_result.skipped; // flattened into a line
+            return;
+        }
+        if (hasEnds(*k)) {
+            m_ends.push_back(k->p1);
+            m_ends.push_back(k->p2);
+        }
+        ++(k->type == CurveType::Ellipse ? m_result.ellipses : m_result.arcs);
     }
 
     // A spline of the sketch: through `points` (fit) or with them as control points, clamped by

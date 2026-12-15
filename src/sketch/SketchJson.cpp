@@ -19,6 +19,8 @@ const char* curveTypeName(CurveType t) {
     case CurveType::Circle: return "circle";
     case CurveType::Arc: return "arc";
     case CurveType::Spline: return "spline";
+    case CurveType::Ellipse: return "ellipse";
+    case CurveType::Conic: return "conic";
     }
     return "line";
 }
@@ -64,6 +66,20 @@ void check(const Sketch& s, Id next) {
             }
             continue;
         }
+        if (c.type == CurveType::Ellipse || c.type == CurveType::Conic) {
+            const bool ellipse = c.type == CurveType::Ellipse;
+            const std::string name = (ellipse ? "ellipse " : "conic ") + std::to_string(c.id);
+            const bool partial = c.p1 != 0 || c.p2 != 0;
+            const bool whole = ellipse ? c.points.size() == 2 && isPoint(c.center) && (!partial || (isPoint(c.p1) && isPoint(c.p2)))
+                                       : c.points.size() == 1 && isPoint(c.p1) && isPoint(c.p2) && c.center == 0;
+            if (!whole || !std::all_of(c.points.begin(), c.points.end(), isPoint)) {
+                throw std::runtime_error(name + " is missing one of its points");
+            }
+            if (!ellipse && !(c.rho > 0.0 && c.rho < 1.0)) {
+                throw std::runtime_error(name + " has no valid rho");
+            }
+            continue;
+        }
         const bool ends = c.type != CurveType::Circle;
         const bool centre = c.type != CurveType::Line;
         if ((ends && (!isPoint(c.p1) || !isPoint(c.p2))) || (centre && !isPoint(c.center))) {
@@ -88,7 +104,7 @@ void check(const Sketch& s, Id next) {
 }
 
 std::optional<CurveType> curveTypeFrom(const std::string& s) {
-    for (CurveType t : {CurveType::Line, CurveType::Circle, CurveType::Arc, CurveType::Spline}) {
+    for (CurveType t : {CurveType::Line, CurveType::Circle, CurveType::Arc, CurveType::Spline, CurveType::Ellipse, CurveType::Conic}) {
         if (s == curveTypeName(t)) {
             return t;
         }
@@ -148,6 +164,11 @@ nlohmann::json Sketch::toJson() const {
             k["endHandle"] = c.endHandle;
             if (!c.knots.empty()) {
                 k["knots"] = c.knots;
+            }
+        } else if (c.type == CurveType::Ellipse || c.type == CurveType::Conic) {
+            k["points"] = c.points;
+            if (c.type == CurveType::Conic) {
+                k["rho"] = c.rho;
             }
         }
         curves.push_back(std::move(k));
@@ -213,6 +234,9 @@ bool Sketch::fromJson(const nlohmann::json& j, Sketch& out, std::string* error) 
                 cv.startHandle = c.value("startHandle", 0);
                 cv.endHandle = c.value("endHandle", 0);
                 cv.knots = c.value("knots", std::vector<double>{});
+            } else if (cv.type == CurveType::Ellipse || cv.type == CurveType::Conic) {
+                cv.points = c.at("points").get<std::vector<Id>>();
+                cv.rho = c.value("rho", 0.5);
             }
             s.m_curves.push_back(cv);
         }

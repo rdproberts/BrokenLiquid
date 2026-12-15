@@ -78,6 +78,9 @@ public:
         TangentArc,
         Polygon,
         Spline,
+        Ellipse,
+        PartialEllipse,
+        Conic,
         Point,
         Dimension,
         Fillet,
@@ -129,6 +132,8 @@ public:
     void setPolygonSides(int sides);
     // Spline: through the clicked points, or with them as control points; degree 3 or 5.
     void setSplineForm(bool through, int degree);
+    // Conic: how far it swells towards its apex, 0.01 to 0.99 (0.5 a parabola).
+    void setConicRho(double rho);
     void setFilletRadius(double mm);
     void setOffsetDistance(double mm, bool reverse);
     // Offset / Mirror: apply to the picked entities (Enter does the same).
@@ -198,6 +203,9 @@ private:
     void toolClick(const Snap& snap);
     void finishSpline(bool closed);
     void drawSplineExtras(render::Drawing2d& d, const sketch::Curve& c, const Quantity_Color& color) const;
+    // The angle round the centre (round the ellipse for a partial one) that a centre-point arc's
+    // end is followed by.
+    double sweepAngle(sketch::P2 at) const;
     void pickClick(P2 at);          // Fillet, Trim, Extend, Offset, Mirror
     bool isPickTool() const;
     // Runs an editing operation as one undo step; restores the sketch if it reports failure.
@@ -256,6 +264,7 @@ private:
     Id m_chainStartTarget = 0; // ...or the existing point that first click snapped to
     double m_arcSweep = 0.0;  // signed sweep followed while placing a centre-point arc's end
     double m_arcLast = 0.0;
+    double m_ellipseMinor = 0.0; // a partial ellipse's minor half axis, set by its start point
     std::vector<Hit> m_dimPicks;
 
     // Select tool: press, drag
@@ -277,6 +286,7 @@ private:
     int m_polygonSides = 6;
     bool m_splineThrough = true;
     int m_splineDegree = 3;
+    double m_conicRho = 0.5;
     double m_filletRadius = 2.0;
     double m_offsetDistance = 2.0;
     bool m_offsetReverse = false;

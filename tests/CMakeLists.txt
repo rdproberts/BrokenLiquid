@@ -16,6 +16,7 @@ add_executable(bl_tests
     test_sketch_solver.cpp
     test_sketch_operations.cpp
     test_sketch_splines.cpp
+    test_sketch_ellipses.cpp
     test_dxf.cpp
     test_features.cpp
     test_naming.cpp

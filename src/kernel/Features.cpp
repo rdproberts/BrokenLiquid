@@ -232,6 +232,13 @@ Handle(Geom_BSplineCurve) curveOf(const sketch::BSpline& b, const PlaneMap& map)
         k.SetValue(static_cast<int>(i) + 1, knots[i]);
         m.SetValue(static_cast<int>(i) + 1, mults[i]);
     }
+    if (b.weights.size() == b.poles.size()) {
+        NCollection_Array1<double> w(1, static_cast<int>(b.weights.size()));
+        for (size_t i = 0; i < b.weights.size(); ++i) {
+            w.SetValue(static_cast<int>(i) + 1, b.weights[i]);
+        }
+        return new Geom_BSplineCurve(poles, w, k, m, b.degree, false);
+    }
     return new Geom_BSplineCurve(poles, k, m, b.degree, false);
 }
 
@@ -266,7 +273,7 @@ TopoDS_Wire wireOf(const sketch::Sketch& s, const Loop& loop, const PlaneMap& ma
                 return {};
             }
             edge = make.Edge();
-        } else if (c->type == CurveType::Spline) {
+        } else if (isFreeform(*c)) {
             // The piece as a curve of its own from its lower parameter to its higher one, its end
             // poles put exactly on the contour's vertices; walked the other way, the edge is reversed.
             const bool reversed = piece.t1 < piece.t0;
@@ -340,7 +347,7 @@ bool loopsComeClose(const sketch::Sketch& s, const Region& region) {
             const Curve* c = s.curve(piece.curve);
             if (c && sketch::isRound(*c)) {
                 pad = std::max(pad, 5e-4 * sketch::radiusOf(s, *c) + 1e-5 * std::hypot(x1 - x0, y1 - y0));
-            } else if (c && c->type == CurveType::Spline) {
+            } else if (c && isFreeform(*c)) {
                 // Splines are sampled at even steps of their parameter: measure how far the curve
                 // strays from the polygon between samples, and allow twice that.
                 const auto b = sketch::splineOf(s, *c);
@@ -1153,7 +1160,7 @@ TopoDS_Wire pathWire(const sketch::Sketch& s, const gp_Ax3& plane, std::string* 
                     continue;
                 }
                 edge = BRepBuilderAPI_MakeEdge(map.at(P2{a->x, a->y}), map.at(P2{b->x, b->y})).Edge();
-            } else if (c.type == CurveType::Spline) {
+            } else if (isFreeform(c)) {
                 const auto b = sketch::splineOf(s, c);
                 const sketch::BSpline whole = sketch::segment(*b, b->first(), b->last()); // clamped
                 edge = BRepBuilderAPI_MakeEdge(curveOf(whole, map), whole.first(), whole.last()).Edge();

@@ -7,6 +7,9 @@
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <functional>
+#include <numbers>
+#include <optional>
 #include <unordered_map>
 
 namespace bl::sketch {
@@ -57,9 +60,18 @@ void basis(const double* U, int k, int p, double t, double* N) {
     }
 }
 
+// A pole of a rational curve in homogeneous form: (w x, w y, w).
+struct H {
+    double x = 0.0, y = 0.0, w = 0.0;
+};
+H operator+(H a, H b) { return {a.x + b.x, a.y + b.y, a.w + b.w}; }
+H operator-(H a, H b) { return {a.x - b.x, a.y - b.y, a.w - b.w}; }
+H operator*(H a, double s) { return {a.x * s, a.y * s, a.w * s}; }
+
 // de Boor's algorithm on span k of a degree p curve over knots U, from the span's poles
 // (the curve's poles k - p to k, in order).
-P2 deBoor(int p, const double* U, P2* d, int k, double t) {
+template <class T>
+T deBoor(int p, const double* U, T* d, int k, double t) {
     for (int r = 1; r <= p; ++r) {
         for (int j = p; j >= r; --j) {
             const double lo = U[j + k - p];
@@ -261,17 +273,15 @@ bool usableKnots(const std::vector<double>& K, int n, int p) {
     return true;
 }
 
-// Inserts knot u once (The NURBS Book, A5.1).
-void insertKnot(BSpline& c, double u) {
-    const int p = c.degree;
-    std::vector<double>& U = c.knots;
-    std::vector<P2>& P = c.poles;
+// Inserts knot u once into the knots U and poles P of a degree p curve (The NURBS Book, A5.1).
+template <class T>
+void insertKnot(int p, std::vector<double>& U, std::vector<T>& P, double u) {
     const int k = static_cast<int>(std::upper_bound(U.begin(), U.end(), u) - U.begin()) - 1;
     int s = 0;
     for (int i = k; i >= 0 && U[static_cast<size_t>(i)] == u; --i) {
         ++s;
     }
-    std::vector<P2> Q(P.size() + 1);
+    std::vector<T> Q(P.size() + 1);
     for (int i = 0; i <= k - p; ++i) {
         Q[static_cast<size_t>(i)] = P[static_cast<size_t>(i)];
     }
@@ -285,6 +295,25 @@ void insertKnot(BSpline& c, double u) {
     }
     U.insert(U.begin() + k + 1, u);
     P = std::move(Q);
+}
+
+// Inserts knot u once into a curve, rational or not.
+void insertKnot(BSpline& c, double u) {
+    if (c.weights.empty()) {
+        insertKnot(c.degree, c.knots, c.poles, u);
+        return;
+    }
+    std::vector<H> h(c.poles.size());
+    for (size_t i = 0; i < h.size(); ++i) {
+        h[i] = {c.poles[i].x * c.weights[i], c.poles[i].y * c.weights[i], c.weights[i]};
+    }
+    insertKnot(c.degree, c.knots, h, u);
+    c.poles.resize(h.size());
+    c.weights.resize(h.size());
+    for (size_t i = 0; i < h.size(); ++i) {
+        c.weights[i] = h[i].w;
+        c.poles[i] = {h[i].x / h[i].w, h[i].y / h[i].w};
+    }
 }
 
 int multiplicity(const std::vector<double>& U, double u) {
@@ -324,40 +353,71 @@ double BSpline::wrap(double t) const {
     return a + r;
 }
 
-P2 BSpline::at(double t) const {
-    t = wrap(t);
-    const int k = spanOf(knots, degree, static_cast<int>(poles.size()), t);
-    P2 d[kMaxDegree + 1];
-    for (int j = 0; j <= degree; ++j) {
-        d[j] = poles[static_cast<size_t>(k - degree + j)];
-    }
-    return deBoor(degree, knots.data(), d, k, t);
-}
+namespace {
 
-P2 BSpline::derivative(double t, int order) const {
-    t = wrap(t);
+// The order-th derivative (0: the point) at t of the curve with these knots and n poles, pole(i)
+// giving pole i (as P2, or as H for a rational curve).
+template <class T, class Pole>
+T evaluate(int degree, const std::vector<double>& knots, int n, double t, int order, const Pole& pole) {
     int p = degree;
-    int k = spanOf(knots, degree, static_cast<int>(poles.size()), t);
-    P2 d[kMaxDegree + 1];
+    int k = spanOf(knots, degree, n, t);
+    T d[kMaxDegree + 1];
     for (int j = 0; j <= p; ++j) {
-        d[j] = poles[static_cast<size_t>(k - p + j)];
+        d[j] = pole(k - p + j);
     }
     const double* U = knots.data();
     for (int o = 0; o < order; ++o) {
         if (p == 0) {
-            return {};
+            return T{};
         }
         // Poles of the derivative curve, whose knots are these without the first and the last.
         for (int j = 0; j < p; ++j) {
             const int g = k - p + j;
             const double den = U[g + p + 1] - U[g + 1];
-            d[j] = den > 0.0 ? (d[j + 1] - d[j]) * (p / den) : P2{};
+            d[j] = den > 0.0 ? (d[j + 1] - d[j]) * (p / den) : T{};
         }
         ++U;
         --k;
         --p;
     }
     return deBoor(p, U, d, k, t);
+}
+
+} // namespace
+
+P2 BSpline::at(double t) const {
+    t = wrap(t);
+    const int n = static_cast<int>(poles.size());
+    if (weights.empty()) {
+        return evaluate<P2>(degree, knots, n, t, 0, [this](int i) { return poles[static_cast<size_t>(i)]; });
+    }
+    const H h = evaluate<H>(degree, knots, n, t, 0, [this](int i) {
+        const double w = weights[static_cast<size_t>(i)];
+        return H{poles[static_cast<size_t>(i)].x * w, poles[static_cast<size_t>(i)].y * w, w};
+    });
+    return {h.x / h.w, h.y / h.w};
+}
+
+P2 BSpline::derivative(double t, int order) const {
+    t = wrap(t);
+    const int n = static_cast<int>(poles.size());
+    if (weights.empty()) {
+        return evaluate<P2>(degree, knots, n, t, order, [this](int i) { return poles[static_cast<size_t>(i)]; });
+    }
+    // C = A / w: C' = (A' - w' C) / w, C'' = (A'' - 2 w' C' - w'' C) / w.
+    const auto pole = [this](int i) {
+        const double w = weights[static_cast<size_t>(i)];
+        return H{poles[static_cast<size_t>(i)].x * w, poles[static_cast<size_t>(i)].y * w, w};
+    };
+    const H h0 = evaluate<H>(degree, knots, n, t, 0, pole);
+    const H h1 = evaluate<H>(degree, knots, n, t, 1, pole);
+    const P2 c{h0.x / h0.w, h0.y / h0.w};
+    const P2 d1 = (P2{h1.x, h1.y} - c * h1.w) * (1.0 / h0.w);
+    if (order <= 1) {
+        return order == 1 ? d1 : c;
+    }
+    const H h2 = evaluate<H>(degree, knots, n, t, 2, pole);
+    return (P2{h2.x, h2.y} - d1 * (2.0 * h1.w) - c * h2.w) * (1.0 / h0.w);
 }
 
 int BSpline::spans() const {
@@ -482,40 +542,65 @@ BSpline makeSpline(const Curve& c, const std::vector<P2>& pts, const P2* h1, con
     return b;
 }
 
-std::shared_ptr<const BSpline> splineOf(const Sketch& s, const Curve& c) {
-    std::vector<P2> pts;
-    pts.reserve(c.points.size());
-    for (Id id : c.points) {
-        const Point* p = s.point(id);
-        pts.push_back(p ? P2{p->x, p->y} : P2{});
+BSpline makeEllipse(P2 center, P2 major, double minor, const P2* start, const P2* end) {
+    const P2 d = major - center;
+    const double a = lengthP(d);
+    if (!(a > 1e-12) || !(minor > 1e-12) || !std::isfinite(a) || !std::isfinite(minor)) {
+        return polyline({center, major}, false);
     }
-    std::optional<P2> h1, h2;
-    if (const Point* p = c.startHandle ? s.point(c.startHandle) : nullptr) {
-        h1 = P2{p->x, p->y};
+    // The unit circle's eight poles (axis ends and corners of its square, the corners weighted
+    // cos 45°), stretched onto the axes: an exact ellipse, a quarter per knot span.
+    const P2 u = d * (1.0 / a), v{-u.y * minor, u.x * minor};
+    const P2 ring[8] = {center + d, center + d + v, center + v, center - d + v,
+                        center - d, center - d - v, center - v, center + d - v};
+    BSpline b;
+    b.degree = 2;
+    b.closed = true;
+    for (int i = 0; i < 10; ++i) {
+        b.poles.push_back(ring[i % 8]);
+        b.weights.push_back(i % 2 == 0 ? 1.0 : std::sqrt(0.5));
     }
-    if (const Point* p = c.endHandle ? s.point(c.endHandle) : nullptr) {
-        h2 = P2{p->x, p->y};
+    b.knots = {-1, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5};
+    if (!start || !end) {
+        return b;
     }
-    if (!c.fit && c.points.size() < 64) {
-        return std::make_shared<const BSpline>(makeSpline(c, pts, nullptr, nullptr)); // cheap to make
-    }
-
-    std::vector<double> key{c.fit ? 1.0 : 0.0, c.closed ? 1.0 : 0.0, static_cast<double>(c.degree),
-                            h1 ? 1.0 : 0.0, h2 ? 1.0 : 0.0};
-    key.reserve(key.size() + 2 * pts.size() + 4 + c.knots.size());
-    for (const P2& p : pts) {
-        key.push_back(p.x);
-        key.push_back(p.y);
-    }
-    for (const auto& h : {h1, h2}) {
-        if (h) {
-            key.push_back(h->x);
-            key.push_back(h->y);
+    // Where the ray from the centre through p meets the ellipse, as a parameter: the angle round the
+    // stretched circle, a quarter per span, within one the inverse of the arc's rational map
+    // (tan of half the angle from the span's middle runs evenly with the parameter).
+    auto parameter = [&](P2 p) {
+        const P2 q = p - center;
+        double angle = std::atan2(dotP(q, v) / (minor * minor), dotP(q, u) / a);
+        if (angle < 0.0) {
+            angle += 2.0 * std::numbers::pi;
         }
+        const double quarter = 0.5 * std::numbers::pi;
+        const double span = std::min(3.0, std::floor(angle / quarter));
+        const double within = angle - span * quarter;
+        return span + 0.5 * (std::tan(0.5 * (within - 0.5 * quarter)) / std::tan(0.25 * quarter) + 1.0);
+    };
+    const double t0 = parameter(*start);
+    double t1 = parameter(*end);
+    if (t1 <= t0 + 1e-12) {
+        t1 += 4.0;
     }
-    if (!c.fit) {
-        key.insert(key.end(), c.knots.begin(), c.knots.end());
-    }
+    return segment(b, t0, t1);
+}
+
+BSpline makeConic(P2 start, P2 apex, P2 end, double rho) {
+    rho = std::clamp(std::isfinite(rho) ? rho : 0.5, 0.01, 0.99);
+    BSpline b;
+    b.degree = 2;
+    b.poles = {start, apex, end};
+    b.weights = {1.0, rho / (1.0 - rho), 1.0};
+    b.knots = {0, 0, 0, 1, 1, 1};
+    return b;
+}
+
+namespace {
+
+// Curves made before, by what they were made from: the operations ask for the same one again and
+// again while they cut and join it.
+std::shared_ptr<const BSpline> cached(std::vector<double> key, const std::function<BSpline()>& make) {
     struct Entry {
         std::vector<double> key;
         std::shared_ptr<const BSpline> spline;
@@ -531,9 +616,64 @@ std::shared_ptr<const BSpline> splineOf(const Sketch& s, const Curve& c) {
     if (cache.size() > 2048) {
         cache.clear();
     }
-    auto made = std::make_shared<const BSpline>(makeSpline(c, pts, h1 ? &*h1 : nullptr, h2 ? &*h2 : nullptr));
+    auto made = std::make_shared<const BSpline>(make());
     cache.emplace(h, Entry{std::move(key), made});
     return made;
+}
+
+} // namespace
+
+std::shared_ptr<const BSpline> splineOf(const Sketch& s, const Curve& c) {
+    const auto at = [&s](Id id) {
+        const Point* p = id ? s.point(id) : nullptr;
+        return p ? P2{p->x, p->y} : P2{};
+    };
+    if (c.type == CurveType::Conic) {
+        return std::make_shared<const BSpline>(makeConic(at(c.p1), c.points.empty() ? P2{} : at(c.points[0]), at(c.p2), c.rho));
+    }
+    if (c.type == CurveType::Ellipse) {
+        const P2 center = at(c.center);
+        const P2 major = c.points.empty() ? center : at(c.points[0]);
+        const double minor = c.points.size() < 2 ? 0.0 : lengthP(at(c.points[1]) - center);
+        if (!hasEnds(c)) {
+            return std::make_shared<const BSpline>(makeEllipse(center, major, minor)); // cheap to make
+        }
+        const P2 a = at(c.p1), b = at(c.p2);
+        return cached({static_cast<double>(c.type), center.x, center.y, major.x, major.y, minor, a.x, a.y, b.x, b.y},
+                      [&] { return makeEllipse(center, major, minor, &a, &b); });
+    }
+    std::vector<P2> pts;
+    pts.reserve(c.points.size());
+    for (Id id : c.points) {
+        pts.push_back(at(id));
+    }
+    std::optional<P2> h1, h2;
+    if (c.startHandle && s.point(c.startHandle)) {
+        h1 = at(c.startHandle);
+    }
+    if (c.endHandle && s.point(c.endHandle)) {
+        h2 = at(c.endHandle);
+    }
+    if (!c.fit && c.points.size() < 64) {
+        return std::make_shared<const BSpline>(makeSpline(c, pts, nullptr, nullptr)); // cheap to make
+    }
+    std::vector<double> key{static_cast<double>(c.type), c.fit ? 1.0 : 0.0, c.closed ? 1.0 : 0.0,
+                            static_cast<double>(c.degree), h1 ? 1.0 : 0.0, h2 ? 1.0 : 0.0};
+    key.reserve(key.size() + 2 * pts.size() + 4 + c.knots.size());
+    for (const P2& p : pts) {
+        key.push_back(p.x);
+        key.push_back(p.y);
+    }
+    for (const auto& h : {h1, h2}) {
+        if (h) {
+            key.push_back(h->x);
+            key.push_back(h->y);
+        }
+    }
+    if (!c.fit) {
+        key.insert(key.end(), c.knots.begin(), c.knots.end());
+    }
+    return cached(std::move(key), [&] { return makeSpline(c, pts, h1 ? &*h1 : nullptr, h2 ? &*h2 : nullptr); });
 }
 
 BSpline segment(const BSpline& c, double a, double b) {
@@ -546,6 +686,9 @@ BSpline segment(const BSpline& c, double a, double b) {
         const size_t poles = c.poles.size(), knots = c.knots.size();
         for (int i = 0; i < n; ++i) {
             x.poles.push_back(c.poles[(poles + static_cast<size_t>(i)) % static_cast<size_t>(n)]);
+            if (!c.weights.empty()) {
+                x.weights.push_back(c.weights[(poles + static_cast<size_t>(i)) % static_cast<size_t>(n)]);
+            }
         }
         for (int i = 0; i < n; ++i) {
             x.knots.push_back(x.knots[knots + static_cast<size_t>(i) - static_cast<size_t>(n)] + period);
@@ -584,6 +727,9 @@ BSpline segment(const BSpline& c, double a, double b) {
         return polyline({c.at(a), c.at(b)}, false);
     }
     out.poles.assign(x.poles.begin() + i0, x.poles.begin() + i1 + 1);
+    if (!x.weights.empty()) {
+        out.weights.assign(x.weights.begin() + i0, x.weights.begin() + i1 + 1);
+    }
     out.knots.assign(static_cast<size_t>(p + 1), 0.0);
     for (int j = lastA + 1; j < firstB; ++j) {
         out.knots.push_back(U[static_cast<size_t>(j)] - a);

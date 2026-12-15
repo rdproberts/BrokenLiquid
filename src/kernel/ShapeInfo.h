@@ -1,5 +1,6 @@
 #pragma once
 
+#include <GProp_GProps.hxx>
 #include <TopoDS_Shape.hxx>
 #include <gp_Dir.hxx>
 #include <gp_Pnt.hxx>
@@ -23,6 +24,12 @@ struct ShapeStats {
 
 // Topology counts (unique sub-shapes), volume, area, bounding box and validity.
 ShapeStats computeStats(const TopoDS_Shape& shape);
+
+// Volume and surface properties of a shape. Fixed-order integration is exact for planes, quadrics
+// and polynomial splines but strays by up to a few tenths of a percent on rational curves and
+// surfaces (ellipses, conics, imported NURBS): shapes with any are integrated adaptively instead.
+void volumeProperties(const TopoDS_Shape& shape, GProp_GProps& props);
+void surfaceProperties(const TopoDS_Shape& shape, GProp_GProps& props);
 
 // Whether the kernel's checker finds nothing wrong with the shape. The sub-shapes are checked in
 // parallel: on a body of hundreds of faces the check costs more than most features themselves.

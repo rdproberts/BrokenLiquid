@@ -1,4 +1,5 @@
 #include "kernel/Measure.h"
+#include "kernel/ShapeInfo.h"
 
 #include <BRepAdaptor_Curve.hxx>
 #include <BRepAdaptor_Surface.hxx>
@@ -75,7 +76,7 @@ EntityInfo describe(const TopoDS_Shape& shape) {
         case TopAbs_FACE: {
             info.kind = EntityKind::Face;
             GProp_GProps props;
-            BRepGProp::SurfaceProperties(shape, props);
+            surfaceProperties(shape, props);
             info.area = props.Mass();
             for (TopExp_Explorer ex(shape, TopAbs_EDGE); ex.More(); ex.Next()) {
                 if (!BRep_Tool::Degenerated(TopoDS::Edge(ex.Current()))) {
@@ -123,8 +124,8 @@ EntityInfo describe(const TopoDS_Shape& shape) {
             info.kind = EntityKind::Solid;
             info.geometry = "Body";
             GProp_GProps vol, surf;
-            BRepGProp::VolumeProperties(shape, vol);
-            BRepGProp::SurfaceProperties(shape, surf);
+            volumeProperties(shape, vol);
+            surfaceProperties(shape, surf);
             info.volume = vol.Mass();
             info.area = surf.Mass();
             break;

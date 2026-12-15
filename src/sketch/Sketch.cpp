@@ -179,6 +179,61 @@ Id Sketch::addHandle(Id spline, bool atEnd) {
     return h;
 }
 
+Id Sketch::addEllipse(P2 center, P2 major, double minor, const P2* start, const P2* end) {
+    const double a = length(major - center);
+    if (!(a > 1e-9) || !(minor > 1e-9) || !std::isfinite(a) || !std::isfinite(minor) || !std::isfinite(center.x) ||
+        !std::isfinite(center.y) || (start != nullptr) != (end != nullptr)) {
+        return 0;
+    }
+    const P2 u = (major - center) * (1.0 / a);
+    const P2 v{-u.y, u.x};
+    // Where the ray from the centre through p meets the ellipse.
+    auto onIt = [&](P2 p) {
+        const P2 d = p - center;
+        const double x = dot(d, u) / a, y = dot(d, v) / minor;
+        const double r = std::hypot(x, y);
+        const double cs = r > 1e-12 ? x / r : 1.0, sn = r > 1e-12 ? y / r : 0.0;
+        return center + u * (a * cs) + v * (minor * sn);
+    };
+    Curve c;
+    c.id = m_next++;
+    c.type = CurveType::Ellipse;
+    c.number = nextNumber(curveKind(c.type));
+    c.center = addPoint(center.x, center.y);
+    const P2 b = center + v * minor;
+    c.points = {addPoint(major.x, major.y), addPoint(b.x, b.y)};
+    if (start) {
+        const P2 s = onIt(*start), e = onIt(*end);
+        c.p1 = addPoint(s.x, s.y);
+        c.p2 = addPoint(e.x, e.y);
+    }
+    for (Id p : pointsOf(c)) {
+        point(p)->owner = c.id;
+    }
+    m_curves.push_back(c);
+    return c.id;
+}
+
+Id Sketch::addConic(P2 start, P2 apex, P2 end, double rho) {
+    const double span = std::max({length(apex - start), length(end - apex), 1e-300});
+    if (!(std::abs(cross(apex - start, end - apex)) > 1e-9 * span * span) || !std::isfinite(rho)) {
+        return 0;
+    }
+    Curve c;
+    c.id = m_next++;
+    c.type = CurveType::Conic;
+    c.number = nextNumber(curveKind(c.type));
+    c.p1 = addPoint(start.x, start.y);
+    c.points = {addPoint(apex.x, apex.y)};
+    c.p2 = addPoint(end.x, end.y);
+    c.rho = std::clamp(rho, 0.01, 0.99);
+    for (Id p : pointsOf(c)) {
+        point(p)->owner = c.id;
+    }
+    m_curves.push_back(c);
+    return c.id;
+}
+
 Id Sketch::addConstraint(Constraint c) {
     c.id = m_next++;
     c.number = nextNumber(isDimension(c.type) ? kDimensionKind : static_cast<int>(c.type));
@@ -215,9 +270,10 @@ Id Sketch::addRelation(ConstraintType type, std::vector<Id> refs) {
         if (!a || !b || (a->type == CurveType::Line && b->type == CurveType::Line)) {
             return 0;
         }
-        if (a->type == CurveType::Spline || b->type == CurveType::Spline) {
-            // Tangent where an end of the spline meets the other curve. A fit spline's end takes
-            // its direction from a handle, which it gets now if it has none.
+        if (isFreeform(*a) || isFreeform(*b)) {
+            // Tangent where an end of the spline (or conic) meets the other curve, or where an
+            // ellipse touches it. A fit spline's end takes its direction from a handle, which it
+            // gets now if it has none.
             for (const Curve* k : {a, b}) {
                 const Curve* other = k == a ? b : a;
                 if (k->type != CurveType::Spline) {
@@ -413,6 +469,8 @@ std::string Sketch::name(Id id) const {
         case CurveType::Circle: return "Circle" + std::to_string(c->number);
         case CurveType::Arc: return "Arc" + std::to_string(c->number);
         case CurveType::Spline: return "Spline" + std::to_string(c->number);
+        case CurveType::Ellipse: return "Ellipse" + std::to_string(c->number);
+        case CurveType::Conic: return "Conic" + std::to_string(c->number);
         }
     }
     if (id == m_origin) {

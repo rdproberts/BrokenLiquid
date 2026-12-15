@@ -56,6 +56,10 @@ doc::PartModel circlesSketchPart(int n);
 // tangent to its right side and held by its ends: a sketch of splines and their relations to solve.
 sketch::Sketch splineProfiles(int n);
 
+// n profiles side by side, each a base line closed by a conic, with an oval hole (an ellipse) resting on
+// a line across it: a sketch of rational curves and their relations to solve.
+sketch::Sketch ellipseProfiles(int n);
+
 // n wavy curves through points across and n down, each crossing all the others: (n - 1)^2 closed
 // regions between them, all of spline pieces.
 sketch::Sketch splineWeave(int n);

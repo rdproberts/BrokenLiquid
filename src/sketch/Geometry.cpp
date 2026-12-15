@@ -74,7 +74,9 @@ P2 closestOnCurve(const Sketch& s, const Curve& c, P2 p) {
         const P2 a = pointOf(s, c.p1), b = pointOf(s, c.p2);
         return length(p - a) <= length(p - b) ? a : b;
     }
-    case CurveType::Spline: {
+    case CurveType::Spline:
+    case CurveType::Ellipse:
+    case CurveType::Conic: {
         const auto b = splineOf(s, c);
         return b->at(b->closest(p));
     }
@@ -92,7 +94,9 @@ P2 midpointOf(const Sketch& s, const Curve& c) {
         const double a = arcStart(s, c) + 0.5 * arcSweep(s, c);
         return centerOf(s, c) + P2{std::cos(a), std::sin(a)} * radiusOf(s, c);
     }
-    case CurveType::Spline: {
+    case CurveType::Spline:
+    case CurveType::Ellipse:
+    case CurveType::Conic: {
         const auto b = splineOf(s, c);
         return b->at(0.5 * (b->first() + b->last()));
     }
@@ -105,7 +109,7 @@ std::vector<P2> tessellate(const Sketch& s, const Curve& c, double step) {
     if (c.type == CurveType::Line) {
         return {pointOf(s, c.p1), pointOf(s, c.p2)};
     }
-    if (c.type == CurveType::Spline) {
+    if (isFreeform(c)) {
         splineOf(s, c)->sample(std::clamp(static_cast<int>(std::ceil(1.0 / std::max(step, 1e-3))), 8, 64), pts, nullptr, 48);
         return pts;
     }
@@ -138,7 +142,7 @@ std::optional<P2> exitDirection(const Sketch& s, const Curve& curve, Id point) {
         if (point == curve.p1) {
             return perpendicular(radial) * -1.0; // back against the arc's direction
         }
-    } else if (curve.type == CurveType::Spline && hasEnds(curve) && (point == curve.p1 || point == curve.p2)) {
+    } else if (isFreeform(curve) && hasEnds(curve) && (point == curve.p1 || point == curve.p2)) {
         const auto b = splineOf(s, curve);
         return point == curve.p2 ? normalized(b->derivative(b->last())) : normalized(b->derivative(b->first())) * -1.0;
     }
@@ -212,6 +216,30 @@ std::optional<P2> lineIntersection(const Sketch& s, const Curve& a, const Curve&
         return std::nullopt;
     }
     return p + r * (cross(q - p, w) / den);
+}
+
+Id addEllipseThrough(Sketch& s, P2 center, P2 u, P2 v, double t0, double t1) {
+    if (!std::isfinite(center.x) || !std::isfinite(center.y) || !std::isfinite(u.x) || !std::isfinite(u.y) ||
+        !std::isfinite(v.x) || !std::isfinite(v.y) || !std::isfinite(t0) || !std::isfinite(t1) || !(t1 > t0)) {
+        return 0;
+    }
+    // The axes: the eigenvectors of M M^T, M the half diameters as columns.
+    const double p = u.x * u.x + v.x * v.x, q = u.x * u.y + v.x * v.y, r = u.y * u.y + v.y * v.y;
+    const double mid = 0.5 * (p + r), half = std::hypot(0.5 * (p - r), q);
+    const double a = std::sqrt(std::max(0.0, mid + half)), b = std::sqrt(std::max(0.0, mid - half));
+    if (!(b > 1e-9)) {
+        return 0;
+    }
+    const bool whole = t1 - t0 >= 2.0 * std::numbers::pi - 1e-9;
+    const bool ccw = cross(u, v) > 0.0; // else mirrored: it turns the other way
+    auto at = [&](double t) { return center + u * std::cos(t) + v * std::sin(t); };
+    const P2 from = at(ccw ? t0 : t1), to = at(ccw ? t1 : t0);
+    if (a - b <= 1e-9 * a) {
+        return whole ? s.addCircle(center.x, center.y, a) : s.addArc(center.x, center.y, from.x, from.y, to.x, to.y);
+    }
+    const double angle = 0.5 * std::atan2(2.0 * q, p - r);
+    const P2 major = center + P2{std::cos(angle), std::sin(angle)} * a;
+    return whole ? s.addEllipse(center, major, b) : s.addEllipse(center, major, b, &from, &to);
 }
 
 } // namespace bl::sketch

@@ -245,6 +245,33 @@ for wrong in (lambda: sk.spline([(0, 0)]), lambda: sk.spline([(0, 0), (1, 1)], d
     EXPECT_EQ(out.count(QStringLiteral("refused:")), 7) << out.toStdString();
 }
 
+TEST_F(Python, SketchesEllipsesAndConics) {
+    const QString out = run(QStringLiteral(R"(
+part = bl.new_part()
+sk = part.sketch("Front")
+e = sk.ellipse((0, 0), (6, 0), 4)
+print(e.type, len(e.points), round(part.extrude(sk, 2) and part.volume, 4))
+other = bl.new_part()
+s2 = other.sketch("Front")
+base = s2.line((10, 0), (0, 0))
+k = s2.conic(base.end, (5, 10), base.start)
+print(k.type, k.rho, round(other.extrude(s2, 3) and other.volume, 4))
+k.rho = 0.3
+half = s2.ellipse((30, 0), (35, 0), 3, start=(35, 0), end=(25, 0))
+print(k.rho, len(half.points), round(half.length, 1))
+for wrong in (lambda: s2.conic((0, 0), (5, 0), (10, 0)), lambda: setattr(k, "rho", 1.2), lambda: e.radius,
+              lambda: sk.dimension(e, 5), lambda: sk.ellipse((0, 0), (6, 0), 4, start=(1, 1)),
+              lambda: sk.ellipse((0, 0), (6, 0), 0)):
+    try:
+        wrong()
+    except bl.Error as x:
+        print("refused:", x)
+)"));
+    EXPECT_TRUE(out.startsWith(QStringLiteral("ellipse 3 150.7964\nconic 0.5 100.0\n0.3 5 12.8\n"))) << out.toStdString();
+    EXPECT_EQ(out.count(QStringLiteral("refused:")), 6) << out.toStdString();
+    EXPECT_TRUE(out.contains(QStringLiteral("An ellipse has no radius."))) << out.toStdString();
+}
+
 TEST_F(Python, AssemblyWithMatesAndBom) {
     const QString out = run(QString::fromLatin1(kPlate) + QStringLiteral(R"(
 try:

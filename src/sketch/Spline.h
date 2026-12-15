@@ -1,8 +1,8 @@
 #pragma once
 
-// B-spline curves behind sketch splines (PLAN.md 12.1): evaluation, interpolation through points,
-// and cutting out a part. Plain math on P2 values shared by the sketch operations, the solver and
-// the kernel, so all of them see exactly the same curve.
+// B-spline curves behind sketch splines, ellipses and conics (PLAN.md 12.1): evaluation,
+// interpolation through points, and cutting out a part. Plain math on P2 values shared by the
+// sketch operations, the solver and the kernel, so all of them see exactly the same curve.
 
 #include "sketch/Sketch.h"
 
@@ -12,12 +12,14 @@
 
 namespace bl::sketch {
 
-// A non-rational B-spline: poles.size() + degree + 1 non-decreasing knots. The curve runs over
-// [first(), last()]. A closed (periodic) spline is kept unrolled, its first `degree` poles repeated
-// at the end and its knots continued with the same spacing, so one evaluation serves both kinds.
+// A B-spline: poles.size() + degree + 1 non-decreasing knots, and a weight to each pole when it is
+// rational (ellipses and conics; none: every weight 1). The curve runs over [first(), last()]. A
+// closed (periodic) curve is kept unrolled, its first `degree` poles repeated at the end and its
+// knots continued round, so one evaluation serves both kinds.
 struct BSpline {
     int degree = 1;
     std::vector<P2> poles;
+    std::vector<double> weights; // empty, or one (> 0) a pole
     std::vector<double> knots;
     bool closed = false;
 
@@ -53,7 +55,19 @@ int effectiveDegree(const Curve& c, int handles = 0);
 BSpline makeSpline(const Curve& c, const std::vector<P2>& points, const P2* startHandle = nullptr,
                    const P2* endHandle = nullptr);
 
-// The same from the sketch, cached: the sketch operations ask for the same curve many times.
+// An ellipse round `center`, `major` the end of one half axis and `minor` the length of the other
+// (the one a quarter turn counter-clockwise), exactly: a rational quadratic curve through the four
+// ends of its axes, closed, its parameter running from 0 at `major` to 4. With `start` and `end`
+// (points on it) only the part counter-clockwise from the one to the other, its parameter from 0.
+BSpline makeEllipse(P2 center, P2 major, double minor, const P2* start = nullptr, const P2* end = nullptr);
+
+// The conic from `start` to `end` whose tangents there meet at `apex`: a rational quadratic curve
+// with weight rho / (1 - rho) on the apex. Below 0.5 an ellipse's arc, 0.5 a parabola, above a
+// hyperbola's. Its parameter runs from 0 to 1.
+BSpline makeConic(P2 start, P2 apex, P2 end, double rho);
+
+// The curve of a sketch spline, ellipse or conic, cached: the sketch operations ask for the same
+// curve many times.
 std::shared_ptr<const BSpline> splineOf(const Sketch& s, const Curve& c);
 
 // The part of `c` between parameters a < b, as an open clamped spline whose parameter runs from 0

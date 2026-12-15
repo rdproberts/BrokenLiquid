@@ -60,4 +60,11 @@ bool parallel(const Sketch& s, const Curve& a, const Curve& b, double tolerance 
 // Intersection of the infinite lines through two line curves.
 std::optional<P2> lineIntersection(const Sketch& s, const Curve& a, const Curve& b);
 
+// Adds the ellipse center + cos(t) u + sin(t) v for t from t0 up to t1 (all of it if that is once
+// round). u and v are conjugate half diameters, such as a circle's or an ellipse's axes after a
+// stretch or a slanted projection: its own axes are worked out from them. An ellipse, whole or
+// partial, or a circle or an arc when the axes come out equal; it runs the way t does. 0 if it is
+// flat (a line) or not finite.
+Id addEllipseThrough(Sketch& s, P2 center, P2 u, P2 v, double t0, double t1);
+
 } // namespace bl::sketch

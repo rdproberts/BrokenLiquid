@@ -198,7 +198,8 @@ const SketchToolDef kSketchTools[] = {
     {"sketch.arc", SketchEditor::Tool::Arc},               {"sketch.tangentArc", SketchEditor::Tool::TangentArc},
     {"sketch.point", SketchEditor::Tool::Point},           {"sketch.slot", SketchEditor::Tool::Slot},
     {"sketch.polygon", SketchEditor::Tool::Polygon},       {"sketch.fillet", SketchEditor::Tool::Fillet},
-    {"sketch.spline", SketchEditor::Tool::Spline},
+    {"sketch.spline", SketchEditor::Tool::Spline},         {"sketch.ellipse", SketchEditor::Tool::Ellipse},
+    {"sketch.partialEllipse", SketchEditor::Tool::PartialEllipse}, {"sketch.conic", SketchEditor::Tool::Conic},
     {"sketch.trim", SketchEditor::Tool::Trim},             {"sketch.extend", SketchEditor::Tool::Extend},
     {"sketch.offset", SketchEditor::Tool::Offset},         {"sketch.mirror", SketchEditor::Tool::Mirror},
     {"sketch.convert", SketchEditor::Tool::Convert},       {"sketch.doctor", SketchEditor::Tool::Doctor},
@@ -669,6 +670,11 @@ void MainWindow::registerCommands() {
         {"sketch.polygon", tr("Polygon"), "polygon", QKeySequence(), tr("Regular polygon from its centre and a corner")},
         {"sketch.spline", tr("Spline"), "spline", QKeySequence(),
          tr("Smooth curve through points, or drawn by control points")},
+        {"sketch.ellipse", tr("Ellipse"), "ellipse", QKeySequence(), tr("Ellipse from its centre and its two axes")},
+        {"sketch.partialEllipse", tr("Partial Ellipse"), "partial-ellipse", QKeySequence(),
+         tr("Part of an ellipse, from its centre, major axis, start and end")},
+        {"sketch.conic", tr("Conic"), "conic", QKeySequence(),
+         tr("Curve from a start to an end, tangent to the lines through an apex, swelling by rho")},
         {"sketch.fillet", tr("Sketch Fillet"), "sketch-fillet", QKeySequence(),
          tr("Round the corner between two lines; the corner's dimensions are kept")},
         {"sketch.trim", tr("Trim"), "trim", QKeySequence(Qt::Key_T),
@@ -928,7 +934,9 @@ void MainWindow::buildCommandBar() {
     m_commandBar->addFlyout(sketch, tr("Rectangle"), {"sketch.rectangle", "sketch.centerRectangle"});
     m_commandBar->addGroup(sketch, {"sketch.slot", "sketch.circle"});
     m_commandBar->addFlyout(sketch, tr("Arc"), {"sketch.arc", "sketch.tangentArc"});
-    m_commandBar->addGroup(sketch, {"sketch.spline", "sketch.polygon", "sketch.point"});
+    m_commandBar->addFlyout(sketch, tr("Spline"), {"sketch.spline", "sketch.conic"});
+    m_commandBar->addFlyout(sketch, tr("Ellipse"), {"sketch.ellipse", "sketch.partialEllipse"});
+    m_commandBar->addGroup(sketch, {"sketch.polygon", "sketch.point"});
     m_commandBar->addGroup(sketch, {"sketch.fillet", "sketch.offset", "sketch.convert", "sketch.mirror"});
     m_commandBar->addFlyout(sketch, tr("Trim"), {"sketch.trim", "sketch.extend"});
     m_commandBar->addGroup(sketch, {"sketch.relation", "sketch.construction", "sketch.doctor", "sketch.importDxf"});
@@ -3457,6 +3465,39 @@ void MainWindow::runDemo(const QString& demo) {
             }
             spdlog::info("demo sketch-splines: {} curves, {} splines, {}, DOF {}, {} regions", s.curves().size(), splines,
                          sketch::statusName(e->solveResult().status), e->solveResult().dof, e->contours().regions.size());
+            return;
+        }
+        if (demo == QLatin1String("sketch-ellipses")) {
+            // A whole ellipse (selected, so its curvature comb shows), a partial one closed by a
+            // line, and a conic standing on a base line.
+            e->setTool(Tool::Ellipse);
+            clicks({{-40, 20}, {-10, 30}, {-35, 35}});
+            e->setTool(Tool::PartialEllipse);
+            clicks({{20, 0}, {45, 0}, {40, 9}, {0, 9}});
+            e->setTool(Tool::Line);
+            clicks({{0, 9}, {40, 9}});
+            e->endChain();
+            e->setTool(Tool::Line);
+            clicks({{70, 0}, {0, -30}});
+            e->endChain();
+            e->setConicRho(0.4);
+            e->setTool(Tool::Conic);
+            clicks({{0, -30}, {70, 0}, {20, 10}});
+            e->setTool(Tool::Select);
+            const sketch::Sketch& s = e->sketch();
+            int kinds[3] = {0, 0, 0};
+            for (const sketch::Curve& c : s.curves()) {
+                if (c.type == sketch::CurveType::Ellipse) {
+                    ++kinds[hasEnds(c) ? 1 : 0];
+                    if (!hasEnds(c)) {
+                        e->select({c.id});
+                    }
+                }
+                kinds[2] += c.type == sketch::CurveType::Conic ? 1 : 0;
+            }
+            spdlog::info("demo sketch-ellipses: {} curves, {} ellipses, {} partial, {} conics, {}, DOF {}, {} regions",
+                         s.curves().size(), kinds[0], kinds[1], kinds[2], sketch::statusName(e->solveResult().status),
+                         e->solveResult().dof, e->contours().regions.size());
             return;
         }
         if (demo == QLatin1String("sketch-edit")) {

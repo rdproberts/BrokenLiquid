@@ -29,7 +29,7 @@ inline P2 operator+(P2 a, P2 b) { return {a.x + b.x, a.y + b.y}; }
 inline P2 operator-(P2 a, P2 b) { return {a.x - b.x, a.y - b.y}; }
 inline P2 operator*(P2 a, double k) { return {a.x * k, a.y * k}; }
 
-enum class CurveType { Line, Circle, Arc, Spline };
+enum class CurveType { Line, Circle, Arc, Spline, Ellipse, Conic };
 
 struct Point {
     Id id = 0;
@@ -47,7 +47,8 @@ struct Curve {
     CurveType type = CurveType::Line;
     int number = 0;      // per-kind creation count ("Line3", "Arc1")
     Id p1 = 0, p2 = 0;   // line endpoints / arc start and end / an open spline's first and last point
-    Id center = 0;       // circle and arc
+                         // / a partial ellipse's start and end / a conic's ends
+    Id center = 0;       // circle, arc and ellipse
     double radius = 0.0; // circle only; an arc's radius follows its points
     bool construction = false;
 
@@ -57,12 +58,18 @@ struct Curve {
     // that sets the direction and pull of the curve where it leaves that end (0: none, the end
     // tangent follows the points). `knots`: a control spline's knot vector (clamped, points.size()
     // + degree + 1 values); empty means evenly spaced.
+    //
+    // Ellipses: `points` are the ends of the major and the minor half axis, at right angles; a
+    // partial ellipse runs counter-clockwise from p1 to p2, a whole one has none (p1 = p2 = 0).
+    // Conics: `points` is the apex, where the tangents at p1 and p2 meet; `rho` (0 to 1) how far the
+    // curve swells towards it: below 0.5 an ellipse's arc, 0.5 a parabola, above a hyperbola's.
     std::vector<Id> points;
     int degree = 0;
     bool fit = false;
     bool closed = false;
     Id startHandle = 0, endHandle = 0;
     std::vector<double> knots;
+    double rho = 0.5;
 
     bool operator==(const Curve&) const = default;
 };
@@ -74,6 +81,10 @@ std::vector<Id> pointsOf(const Curve& c);
 inline bool hasEnds(const Curve& c) { return c.p1 != 0 && c.p2 != 0; }
 // Circles and arcs.
 inline bool isRound(const Curve& c) { return c.type == CurveType::Circle || c.type == CurveType::Arc; }
+// Curves drawn by a B-spline (sketch/Spline.h): splines, ellipses and conics.
+inline bool isFreeform(const Curve& c) {
+    return c.type == CurveType::Spline || c.type == CurveType::Ellipse || c.type == CurveType::Conic;
+}
 
 enum class ConstraintType {
     // Relations
@@ -138,6 +149,13 @@ public:
     // Gives a fit spline's start or end a tangent handle, placed where the curve already leaves that
     // end. Returns the handle (the existing one if there is one), or 0 if the curve has no such end.
     Id addHandle(Id spline, bool atEnd);
+    // Ellipse round `center`: `major` the end of one half axis, `minor` the length of the other.
+    // With `start` and `end`, only the part counter-clockwise from the one to the other (each put on
+    // the ellipse where the ray from the centre through it meets it). Returns 0 if it has no size.
+    Id addEllipse(P2 center, P2 major, double minor, const P2* start = nullptr, const P2* end = nullptr);
+    // Conic from `start` to `end`, tangent there to the lines to `apex`; rho between 0 and 1.
+    // Returns 0 if the three points are in a line.
+    Id addConic(P2 start, P2 apex, P2 end, double rho = 0.5);
     Id addConstraint(Constraint c); // assigns the id
     // Convenience: a relation with its details filled in from the current geometry (Fix anchors,
     // tangent side). Returns 0 if the references do not suit the relation.

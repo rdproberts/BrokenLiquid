@@ -7,6 +7,16 @@
 #include <BRepCheck_Result.hxx>
 #include <BRep_Tool.hxx>
 #include <GCPnts_AbscissaPoint.hxx>
+#include <Geom_BSplineCurve.hxx>
+#include <Geom_BSplineSurface.hxx>
+#include <Geom_BezierCurve.hxx>
+#include <Geom_BezierSurface.hxx>
+#include <Geom_OffsetCurve.hxx>
+#include <Geom_OffsetSurface.hxx>
+#include <Geom_RectangularTrimmedSurface.hxx>
+#include <Geom_SweptSurface.hxx>
+#include <Geom_TrimmedCurve.hxx>
+#include <TopExp_Explorer.hxx>
 #include <NCollection_IndexedDataMap.hxx>
 #include <NCollection_List.hxx>
 #include <Standard_Failure.hxx>
@@ -37,7 +47,81 @@ int countOf(const TopoDS_Shape& shape, TopAbs_ShapeEnum type) {
     TopExp::MapShapes(shape, type, map);
     return map.Extent();
 }
+
+bool isRational(const Handle(Geom_Curve)& c) {
+    if (const auto b = Handle(Geom_BSplineCurve)::DownCast(c)) {
+        return b->IsRational();
+    }
+    if (const auto b = Handle(Geom_BezierCurve)::DownCast(c)) {
+        return b->IsRational();
+    }
+    if (const auto t = Handle(Geom_TrimmedCurve)::DownCast(c)) {
+        return isRational(t->BasisCurve());
+    }
+    if (const auto o = Handle(Geom_OffsetCurve)::DownCast(c)) {
+        return isRational(o->BasisCurve());
+    }
+    return false;
+}
+
+bool isRational(const Handle(Geom_Surface)& s) {
+    if (const auto b = Handle(Geom_BSplineSurface)::DownCast(s)) {
+        return b->IsURational() || b->IsVRational();
+    }
+    if (const auto b = Handle(Geom_BezierSurface)::DownCast(s)) {
+        return b->IsURational() || b->IsVRational();
+    }
+    if (const auto t = Handle(Geom_RectangularTrimmedSurface)::DownCast(s)) {
+        return isRational(t->BasisSurface());
+    }
+    if (const auto o = Handle(Geom_OffsetSurface)::DownCast(s)) {
+        return isRational(o->BasisSurface());
+    }
+    if (const auto e = Handle(Geom_SweptSurface)::DownCast(s)) {
+        return isRational(e->BasisCurve());
+    }
+    return false;
+}
+
+// Does any face lie on, or any edge run along, a rational curve or surface?
+bool hasRational(const TopoDS_Shape& shape) {
+    for (TopExp_Explorer ex(shape, TopAbs_FACE); ex.More(); ex.Next()) {
+        TopLoc_Location loc;
+        const Handle(Geom_Surface) s = BRep_Tool::Surface(TopoDS::Face(ex.Current()), loc);
+        if (!s.IsNull() && isRational(s)) {
+            return true;
+        }
+    }
+    for (TopExp_Explorer ex(shape, TopAbs_EDGE); ex.More(); ex.Next()) {
+        double f = 0.0, l = 0.0;
+        const Handle(Geom_Curve) c = BRep_Tool::Curve(TopoDS::Edge(ex.Current()), f, l);
+        if (!c.IsNull() && isRational(c)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+constexpr double kAdaptive = 1e-9; // relative error of the adaptive integration
 } // namespace
+
+void volumeProperties(const TopoDS_Shape& shape, GProp_GProps& props) {
+    if (hasRational(shape)) {
+        // Gauss-Kronrod by knot spans: the plain adaptive integration of volume can stray further
+        // than the fixed one on these.
+        BRepGProp::VolumePropertiesGK(shape, props, kAdaptive, false, true, true, true);
+    } else {
+        BRepGProp::VolumeProperties(shape, props);
+    }
+}
+
+void surfaceProperties(const TopoDS_Shape& shape, GProp_GProps& props) {
+    if (hasRational(shape)) {
+        BRepGProp::SurfaceProperties(shape, props, kAdaptive);
+    } else {
+        BRepGProp::SurfaceProperties(shape, props);
+    }
+}
 
 static ShapeStats statsOf(const TopoDS_Shape& shape) {
     ShapeStats s;
@@ -51,11 +135,11 @@ static ShapeStats statsOf(const TopoDS_Shape& shape) {
     s.vertices = countOf(shape, TopAbs_VERTEX);
 
     GProp_GProps vprops;
-    BRepGProp::VolumeProperties(shape, vprops);
+    volumeProperties(shape, vprops);
     s.volume = vprops.Mass();
 
     GProp_GProps sprops;
-    BRepGProp::SurfaceProperties(shape, sprops);
+    surfaceProperties(shape, sprops);
     s.area = sprops.Mass();
 
     Bnd_Box box;
@@ -175,9 +259,9 @@ static MassProperties massOf(const TopoDS_Shape& shape, double densityGPerCm3) {
         return out;
     }
     GProp_GProps vprops;
-    BRepGProp::VolumeProperties(shape, vprops);
+    volumeProperties(shape, vprops);
     GProp_GProps sprops;
-    BRepGProp::SurfaceProperties(shape, sprops);
+    surfaceProperties(shape, sprops);
     out.area = sprops.Mass();
     out.volume = vprops.Mass();
     out.hasVolume = out.volume > 1e-9;

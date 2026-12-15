@@ -24,6 +24,7 @@
 
 #include <QCheckBox>
 #include <QComboBox>
+#include <QDoubleSpinBox>
 #include <QFile>
 #include <QLabel>
 #include <QLineEdit>
@@ -581,6 +582,27 @@ void SketchEditor::setSplineForm(bool through, int degree) {
     redraw();
 }
 
+namespace {
+// The minor half axis of the ellipse round c, its major half axis ending at a, through p (0 if
+// none is: p as far along the axis as a, or further).
+double minorThrough(P2 c, P2 a, P2 p) {
+    const double ra = length(a - c);
+    if (ra < 1e-12) {
+        return 0.0;
+    }
+    const P2 u = (a - c) * (1.0 / ra);
+    const double x = dot(p - c, u) / ra, y = std::abs(cross(u, p - c));
+    return std::abs(x) < 0.999 ? y / std::sqrt(1.0 - x * x) : 0.0;
+}
+} // namespace
+
+void SketchEditor::setConicRho(double rho) {
+    if (rho >= 0.01 && rho <= 0.99) {
+        m_conicRho = rho;
+        redraw();
+    }
+}
+
 void SketchEditor::finishSpline(bool closed) {
     std::vector<Snap> clicks = std::move(m_clicks);
     m_clicks.clear();
@@ -607,7 +629,13 @@ void SketchEditor::finishSpline(bool closed) {
 // handles of a fit spline, and while it is selected or being dragged its curvature comb.
 void SketchEditor::drawSplineExtras(render::Drawing2d& d, const Curve& c, const Quantity_Color& color) const {
     const Sketch& s = sketch();
-    if (!c.fit) {
+    if (c.type == CurveType::Ellipse) { // its half axes
+        for (Id p : c.points) {
+            d.line(g2(centerOf(s, c)), g2(pointOf(s, p)), color, 1.0f, Aspect_TOL_DOT);
+        }
+    } else if (c.type == CurveType::Conic) { // the tangents at its ends, through the apex
+        d.strokes.push_back({{g2(pointOf(s, c.p1)), g2(pointOf(s, c.points.at(0))), g2(pointOf(s, c.p2))}, color, 1.0f, Aspect_TOL_DOT});
+    } else if (!c.fit) {
         std::vector<gp_Pnt2d> polygon;
         for (Id p : c.points) {
             polygon.push_back(g2(pointOf(s, p)));
@@ -973,6 +1001,11 @@ void SketchEditor::clickAt(double u, double v) {
     const std::optional<P2> anchor = anchored ? std::optional<P2>(m_clicks.back().at) : std::nullopt;
     m_cursor = snapAt(at, anchor);
     m_haveCursor = true;
+    if ((m_tool == Tool::Arc && m_clicks.size() == 2) || (m_tool == Tool::PartialEllipse && m_clicks.size() == 3)) {
+        const double a = sweepAngle(m_cursor.at); // as if the pointer went there the short way
+        m_arcSweep += wrapPi(a - m_arcLast);
+        m_arcLast = a;
+    }
     toolClick(m_cursor);
 }
 
@@ -1055,6 +1088,90 @@ void SketchEditor::toolClick(const Snap& snap) {
         }
         m_clicks.push_back(snap);
         redraw();
+        return;
+    }
+    case Tool::Ellipse:
+    case Tool::PartialEllipse: {
+        // The centre, the end of the major half axis, then for a whole ellipse how far the minor
+        // half axis reaches (across the major one), for a partial one its start (on it, which
+        // sets the minor half axis) and its end, the way the pointer went round.
+        const bool partial = m_tool == Tool::PartialEllipse;
+        if (m_clicks.size() == 1 && length(snap.at - m_clicks[0].at) < tiny) {
+            return;
+        }
+        if (m_clicks.size() < 2) {
+            m_clicks.push_back(snap);
+            redraw();
+            return;
+        }
+        const Snap center = m_clicks[0], major = m_clicks[1];
+        if (partial && m_clicks.size() == 2) {
+            const double b = minorThrough(center.at, major.at, snap.at);
+            if (b < tiny) {
+                m_host.showStatus(tr("Click the start of the partial ellipse within the length of its major axis."));
+                return;
+            }
+            m_ellipseMinor = b;
+            m_clicks.push_back(snap);
+            m_arcSweep = 0.0;
+            m_arcLast = sweepAngle(snap.at);
+            redraw();
+            return;
+        }
+        const double b = partial ? m_ellipseMinor : std::abs(cross(normalized(major.at - center.at), snap.at - center.at));
+        if (b < tiny || (partial && std::abs(m_arcSweep) < 1e-3)) {
+            return;
+        }
+        beginEdit();
+        Id id = 0;
+        if (partial) {
+            const bool ccw = m_arcSweep > 0.0;
+            const Snap start = m_clicks[2];
+            id = s.addEllipse(center.at, major.at, b, ccw ? &start.at : &snap.at, ccw ? &snap.at : &start.at);
+            if (id) {
+                const Curve* k = s.curve(id);
+                const Id from = ccw ? k->p1 : k->p2, to = ccw ? k->p2 : k->p1;
+                applySnap(from, start);
+                applySnap(to, snap);
+            }
+        } else {
+            id = s.addEllipse(center.at, major.at, b);
+        }
+        if (id) {
+            const Curve* k = s.curve(id);
+            const Id majorPoint = k->points[0];
+            applySnap(k->center, center);
+            applySnap(majorPoint, major);
+        }
+        m_clicks.clear();
+        commitEdit();
+        return;
+    }
+    case Tool::Conic: {
+        // Its start, its end, then its apex, where the tangents at its ends meet.
+        if (!m_clicks.empty() && length(snap.at - m_clicks.back().at) < tiny) {
+            return;
+        }
+        if (m_clicks.size() < 2) {
+            m_clicks.push_back(snap);
+            redraw();
+            return;
+        }
+        const Snap start = m_clicks[0], end = m_clicks[1];
+        Sketch trial;
+        if (!trial.addConic(start.at, snap.at, end.at, m_conicRho)) {
+            m_host.showStatus(tr("The apex of a conic must not lie on the line from its start to its end."));
+            return;
+        }
+        beginEdit();
+        const Id id = s.addConic(start.at, snap.at, end.at, m_conicRho);
+        const Curve* k = s.curve(id);
+        const Id from = k->p1, to = k->p2, apex = k->points[0];
+        applySnap(from, start);
+        applySnap(to, end);
+        applySnap(apex, snap);
+        m_clicks.clear();
+        commitEdit();
         return;
     }
     case Tool::Rectangle:
@@ -1410,7 +1527,23 @@ int SketchEditor::convertEdge(const TopoDS_Edge& edge) {
         fix(ccw ? s.addArc(center.x, center.y, p.x, p.y, q.x, q.y) : s.addArc(center.x, center.y, q.x, q.y, p.x, p.y));
         return 1;
     }
-    // Anything else (splines, ellipses, circles seen at an angle): a polyline close to it.
+    // Circles seen at an angle and ellipses: ellipses (a slanted view of one is one), unless seen
+    // edge on.
+    if (c.GetType() == GeomAbs_Circle || c.GetType() == GeomAbs_Ellipse) {
+        const bool round = c.GetType() == GeomAbs_Circle;
+        const gp_Ax2 axes = round ? c.Circle().Position() : c.Ellipse().Position();
+        const double ru = round ? c.Circle().Radius() : c.Ellipse().MajorRadius();
+        const double rv = round ? c.Circle().Radius() : c.Ellipse().MinorRadius();
+        const P2 center = flat(axes.Location());
+        const P2 u = flat(axes.Location().Translated(gp_Vec(axes.XDirection()) * ru)) - center;
+        const P2 v = flat(axes.Location().Translated(gp_Vec(axes.YDirection()) * rv)) - center;
+        const bool closed = std::abs(l - f - 2.0 * kPi) < 1e-9 || BRep_Tool::IsClosed(edge);
+        if (const Id id = addEllipseThrough(s, center, u, v, closed ? 0.0 : f, closed ? 2.0 * kPi : l)) {
+            fix(id);
+            return 1;
+        }
+    }
+    // Anything else (splines, circles and ellipses seen edge on): a polyline close to it.
     GCPnts_QuasiUniformDeflection points(c, 0.02 * std::max(1.0, m_px * 20.0));
     if (!points.IsDone() || points.NbPoints() < 2) {
         return 0;
@@ -1526,7 +1659,7 @@ std::optional<Constraint> SketchEditor::pendingDimension(P2 label) const {
     if (m_dimPicks.size() == 1) {
         const Hit& h = m_dimPicks[0];
         const Curve* k = h.kind == Hit::Curve ? s.curve(h.id) : nullptr;
-        if (!k || k->type == CurveType::Spline) {
+        if (!k || isFreeform(*k)) {
             return std::nullopt; // a spline has no size of its own: its points take the dimensions
         }
         c.refs = {k->id};
@@ -1700,7 +1833,7 @@ std::vector<ConstraintType> SketchEditor::applicableRelations() const {
         if (s.point(id)) {
             ++points;
         } else if (const Curve* c = s.curve(id)) {
-            ++(c->type == CurveType::Line ? lines : c->type == CurveType::Spline ? splines : rounds);
+            ++(c->type == CurveType::Line ? lines : isFreeform(*c) ? splines : rounds);
         } else {
             return {}; // a relation or dimension is selected
         }
@@ -1708,7 +1841,8 @@ std::vector<ConstraintType> SketchEditor::applicableRelations() const {
     using T = ConstraintType;
     std::vector<T> out;
     if (splines > 0) {
-        // Tangent where a spline's end meets a line, an arc or another spline; a point on it.
+        // Tangent where a spline's (or a conic's) end meets a line, an arc or another curve, or a
+        // line touches an ellipse; a point on it.
         if (points == 0 && splines + lines + rounds == 2) {
             out = {T::Tangent};
         } else if (points == 1 && splines == 1 && lines + rounds == 0) {
@@ -2053,13 +2187,24 @@ void SketchEditor::mouseMove(QMouseEvent* event) {
     const std::optional<P2> anchor = anchored ? std::optional<P2>(m_clicks.back().at) : std::nullopt;
     m_cursor = snapAt(*at, anchor);
     m_haveCursor = true;
-    if (m_tool == Tool::Arc && m_clicks.size() == 2) {
-        const P2 d = m_cursor.at - m_clicks[0].at;
-        const double a = std::atan2(d.y, d.x);
+    if ((m_tool == Tool::Arc && m_clicks.size() == 2) || (m_tool == Tool::PartialEllipse && m_clicks.size() == 3)) {
+        const double a = sweepAngle(m_cursor.at);
         m_arcSweep += wrapPi(a - m_arcLast);
         m_arcLast = a;
     }
     redraw();
+}
+
+double SketchEditor::sweepAngle(P2 at) const {
+    const P2 d = at - m_clicks[0].at;
+    if (m_tool != Tool::PartialEllipse || m_clicks.size() < 2) {
+        return std::atan2(d.y, d.x);
+    }
+    // Round the ellipse: the angle on the circle it is stretched from.
+    const P2 major = m_clicks[1].at - m_clicks[0].at;
+    const double a = std::max(length(major), 1e-300);
+    const P2 u = major * (1.0 / a);
+    return std::atan2(dot(d, perpendicular(u)) / std::max(m_ellipseMinor, 1e-300), dot(d, u) / a);
 }
 
 bool SketchEditor::mouseRelease(QMouseEvent* event) {
@@ -2277,8 +2422,28 @@ void SketchEditor::rebuildPanel() {
             });
             QCheckBox* construction = options->addCheck(tr("For construction"), allConstruction);
             connect(construction, &QCheckBox::toggled, this, [this] { toggleConstruction(); });
+            // One conic: its rho.
+            const Curve* one = m_selected.size() == 1 ? s.curve(*m_selected.begin()) : nullptr;
+            if (one && one->type == CurveType::Conic) {
+                const Id id = one->id;
+                auto* rho = new QDoubleSpinBox;
+                rho->setRange(0.01, 0.99);
+                rho->setSingleStep(0.05);
+                rho->setDecimals(3);
+                rho->setValue(one->rho);
+                rho->setKeyboardTracking(false);
+                connect(rho, &QDoubleSpinBox::valueChanged, this, [this, id](double v) {
+                    if (!sketch().curve(id)) {
+                        return;
+                    }
+                    beginEdit();
+                    sk().curve(id)->rho = v;
+                    commitEdit();
+                });
+                options->addRow(tr("Rho"), rho);
+            }
             // One spline through points: its tangent handles, on and off.
-            const Curve* spline = m_selected.size() == 1 ? s.curve(*m_selected.begin()) : nullptr;
+            const Curve* spline = one;
             if (spline && spline->type == CurveType::Spline && spline->fit && hasEnds(*spline)) {
                 const Id id = spline->id;
                 for (const bool atEnd : {false, true}) {
@@ -2341,6 +2506,29 @@ void SketchEditor::rebuildPanel() {
         connect(form, &QComboBox::currentIndexChanged, this, [this](int i) { setSplineForm(i == 0, m_splineDegree); });
         QComboBox* degree = g->addChoice(tr("Degree"), {tr("3 (cubic)"), tr("5 (quintic)")}, m_splineDegree == 5 ? 1 : 0);
         connect(degree, &QComboBox::currentIndexChanged, this, [this](int i) { setSplineForm(m_splineThrough, i == 1 ? 5 : 3); });
+        break;
+    }
+    case Tool::Ellipse:
+        panel.setMessage(tr("Click the centre, then the end of the major axis, then how far the minor axis "
+                            "reaches."));
+        break;
+    case Tool::PartialEllipse:
+        panel.setMessage(tr("Click the centre, then the end of the major axis, then the start point (it sets the "
+                            "minor axis), then the end point. Move the pointer the way the curve should go "
+                            "before the last click."));
+        break;
+    case Tool::Conic: {
+        panel.setMessage(tr("Click the start, then the end, then the apex where the tangents at the ends meet."));
+        PanelGroup* g = panel.addGroup(tr("Parameters"));
+        auto* rho = new QDoubleSpinBox;
+        rho->setRange(0.01, 0.99);
+        rho->setSingleStep(0.05);
+        rho->setDecimals(2);
+        rho->setValue(m_conicRho);
+        rho->setToolTip(tr("How far the curve swells towards the apex: below 0.5 a piece of an ellipse, 0.5 a "
+                           "parabola, above a piece of a hyperbola."));
+        connect(rho, &QDoubleSpinBox::valueChanged, this, [this](double v) { setConicRho(v); });
+        g->addRow(tr("Rho"), rho);
         break;
     }
     case Tool::Polygon: {
@@ -2839,6 +3027,60 @@ void SketchEditor::drawPreview(render::Drawing2d& d) const {
             }
         }
         break;
+    case Tool::Ellipse:
+    case Tool::PartialEllipse: {
+        auto stroke = [&](const BSpline& b, bool guide = false) {
+            std::vector<P2> curve;
+            b.sample(24, curve, nullptr, 96);
+            std::vector<gp_Pnt2d> line;
+            for (const P2& p : curve) {
+                line.push_back(g2(p));
+            }
+            d.strokes.push_back({std::move(line), col, guide ? 1.0f : 1.8f, guide ? Aspect_TOL_DASH : Aspect_TOL_SOLID});
+        };
+        if (m_clicks.size() == 1) {
+            d.line(g2(m_clicks[0].at), g2(cur), col, 1.0f, Aspect_TOL_DASH);
+            lengthLabel(length(cur - m_clicks[0].at));
+        } else if (m_clicks.size() >= 2) {
+            const P2 c = m_clicks[0].at, a = m_clicks[1].at;
+            d.line(g2(c), g2(a), col, 1.0f, Aspect_TOL_DOT);
+            if (m_tool == Tool::Ellipse) {
+                const double b = std::abs(cross(normalized(a - c), cur - c));
+                if (b > 1e-9) {
+                    stroke(makeEllipse(c, a, b));
+                    lengthLabel(b);
+                }
+            } else if (m_clicks.size() == 2) {
+                if (const double b = minorThrough(c, a, cur); b > 1e-9) {
+                    stroke(makeEllipse(c, a, b), true); // the ellipse the start would put it on
+                }
+            } else if (std::abs(m_arcSweep) > 1e-3) {
+                const P2 start = m_clicks[2].at;
+                const bool ccw = m_arcSweep > 0.0;
+                stroke(makeEllipse(c, a, m_ellipseMinor, ccw ? &start : &cur, ccw ? &cur : &start));
+                d.line(g2(c), g2(cur), col, 1.0f, Aspect_TOL_DASH);
+            }
+        }
+        break;
+    }
+    case Tool::Conic:
+        if (m_clicks.size() == 1) {
+            d.line(g2(m_clicks[0].at), g2(cur), col, 1.0f, Aspect_TOL_DASH);
+            lengthLabel(length(cur - m_clicks[0].at));
+        } else if (m_clicks.size() == 2) {
+            const P2 a = m_clicks[0].at, b = m_clicks[1].at;
+            d.strokes.push_back({{g2(a), g2(cur), g2(b)}, col, 1.0f, Aspect_TOL_DOT});
+            if (std::abs(cross(cur - a, b - cur)) > 1e-12) {
+                std::vector<P2> curve;
+                makeConic(a, cur, b, m_conicRho).sample(48, curve);
+                std::vector<gp_Pnt2d> line;
+                for (const P2& p : curve) {
+                    line.push_back(g2(p));
+                }
+                d.strokes.push_back({std::move(line), col, 1.8f});
+            }
+        }
+        break;
     case Tool::Polygon:
         if (!m_clicks.empty() && length(cur - m_clicks[0].at) > 1e-9) {
             const P2 c = m_clicks[0].at, v = cur - c;
@@ -2969,8 +3211,8 @@ void SketchEditor::redraw() {
         const bool troubled = bad.count(c.id) || std::any_of(own.begin(), own.end(), [&bad](Id p) { return bad.count(p) > 0; });
         const Quantity_Color color = colorFor(c.id, troubled, m_solve.isDefined(c.id));
         const double r = std::max(radiusOf(s, c), 1e-9);
-        const double step = c.type == CurveType::Spline ? 0.02 : std::clamp(std::sqrt(4.0 * m_px / r), 0.005, 0.15);
-        if (c.type == CurveType::Spline) {
+        const double step = isFreeform(c) ? 0.02 : std::clamp(std::sqrt(4.0 * m_px / r), 0.005, 0.15);
+        if (isFreeform(c)) {
             drawSplineExtras(d, c, color);
         }
         std::vector<gp_Pnt2d> pts;
