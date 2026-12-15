@@ -279,6 +279,59 @@ std::vector<Scenario> scenarios(const QString& partsDir) {
         });
         r.check(c.regions.size() > 80, "too few regions");
     });
+    add("sketch.pattern.12x12-rectangles", "A dimensioned rectangle patterned 12 by 12 (572 lines), solved after "
+        "its width changes", [](Run& r) {
+        sketch::Sketch base;
+        std::vector<sketch::Id> lines;
+        const sketch::P2 c[4] = {{0, 0}, {6, 0}, {6, 3}, {0, 3}};
+        for (int i = 0; i < 4; ++i) {
+            lines.push_back(base.addLine(c[i].x, c[i].y, c[(i + 1) % 4].x, c[(i + 1) % 4].y));
+        }
+        for (int i = 0; i < 4; ++i) {
+            base.addRelation(sketch::ConstraintType::Coincident, {base.curve(lines[i])->p2, base.curve(lines[(i + 1) % 4])->p1});
+        }
+        base.addRelation(sketch::ConstraintType::Horizontal, {lines[0]});
+        base.addRelation(sketch::ConstraintType::Horizontal, {lines[2]});
+        base.addRelation(sketch::ConstraintType::Vertical, {lines[1]});
+        base.addRelation(sketch::ConstraintType::Vertical, {lines[3]});
+        base.addRelation(sketch::ConstraintType::Coincident, {base.origin(), base.curve(lines[0])->p1});
+        const sketch::Id width = base.addDimension(sketch::ConstraintType::Distance, {lines[0]});
+        base.addDimension(sketch::ConstraintType::Distance, {lines[1]});
+        sketch::Pattern grid;
+        grid.seeds = lines;
+        grid.count = grid.count2 = 12;
+        grid.spacing = grid.spacing2 = 10.0;
+        base.addPattern(grid);
+        sketch::solve(base);
+        sketch::SolveResult result;
+        r.time([&] {
+            sketch::Sketch s = base;
+            s.constraint(width)->value = 8.0;
+            result = sketch::solve(s);
+        });
+        r.check(result.converged && result.status == sketch::SketchStatus::FullyDefined, "not solved fully defined");
+    });
+    add("sketch.pattern.12x12-rectangles.drag", "The same grid's seed corner dragged (one drag step: no analysis)", [](Run& r) {
+        sketch::Sketch base;
+        const sketch::Id seed = base.addCircle(0, 0, 2);
+        sketch::Pattern grid;
+        grid.seeds = {seed};
+        grid.count = grid.count2 = 24;
+        grid.spacing = grid.spacing2 = 10.0;
+        base.addPattern(grid);
+        sketch::solve(base);
+        sketch::SolveOptions drag;
+        drag.dragPoint = base.curve(seed)->center;
+        drag.dragX = 1.0;
+        drag.dragY = 2.0;
+        drag.analyse = false;
+        sketch::SolveResult result;
+        r.time([&] {
+            sketch::Sketch s = base;
+            result = sketch::solve(s, drag);
+        });
+        r.check(result.converged, "did not converge");
+    });
     add("sketch.regions.12x12-spline-weave", "The closed regions between 12 wavy splines across and 12 down", [](Run& r) {
         const sketch::Sketch s = bench::splineWeave(12);
         sketch::Contours c;

@@ -21,6 +21,8 @@ using ::bl::sketch::Curve;
 using ::bl::sketch::CurveType;
 using ::bl::sketch::Id;
 using ::bl::sketch::P2;
+using ::bl::sketch::PatternCopy;
+using ::bl::sketch::PatternKind;
 using ::bl::sketch::Sketch;
 
 const doc::SketchFeature& PySketch::get() const {
@@ -338,6 +340,72 @@ void changeText(const PyText& t, const char* label, const std::function<void(::b
     });
 }
 
+// A sketch pattern: copies of curves and points, each following its seed.
+struct PyPattern {
+    PySketch sketch;
+    Id id = 0;
+};
+
+const ::bl::sketch::Pattern& patternOf(const PyPattern& p) {
+    const ::bl::sketch::Pattern* x = of(p.sketch).pattern(p.id);
+    if (!x) {
+        throw Error("The pattern has been deleted.");
+    }
+    return *x;
+}
+
+void changePattern(const PyPattern& p, const std::function<void(::bl::sketch::Pattern&)>& change) {
+    patternOf(p);
+    p.sketch.edit(QStringLiteral("Sketch Pattern"), [&](Sketch& s) { change(*s.pattern(p.id)); });
+}
+
+// What a pattern copies: curves other than letters, and sketch points.
+std::vector<Id> seedsOf(const PySketch& s, const py::handle& items) {
+    std::vector<Id> out;
+    const py::sequence list = py::isinstance<PyEntity>(items) ? py::sequence(py::make_tuple(items)) : items.cast<py::sequence>();
+    for (const py::handle& item : list) {
+        if (py::isinstance<PyText>(item)) {
+            throw Error("A text cannot be patterned; make another text.");
+        }
+        const Id id = idOf(s, item.cast<PyEntity>());
+        const Curve* k = of(s).curve(id);
+        const ::bl::sketch::Point* q = of(s).point(id);
+        if ((k && k->text) || (q && (q->owner || id == of(s).origin()))) {
+            throw Error("A pattern copies curves and sketch points, not " + of(s).name(id) + ".");
+        }
+        out.push_back(id);
+    }
+    if (out.empty()) {
+        throw Error("A pattern needs something to copy.");
+    }
+    return out;
+}
+
+// A linear pattern's direction: a line of the sketch to follow, or an angle in degrees.
+void directionOf(const PySketch& s, const py::object& value, Id& along, double& angle) {
+    if (py::isinstance<PyEntity>(value)) {
+        along = idOf(s, value.cast<PyEntity>());
+        const Curve* k = of(s).curve(along);
+        if (!k || k->type != CurveType::Line || k->text) {
+            throw Error("A pattern's direction is a line, or an angle.");
+        }
+        return;
+    }
+    along = 0;
+    angle = radiansOf(value);
+}
+
+py::object directionValue(const PySketch& s, Id along, double angle) {
+    return along ? py::cast(PyEntity{s, along}) : py::cast(angle * 180.0 / std::numbers::pi);
+}
+
+int countOf(int n, int least) {
+    if (n < least || n > 1000) {
+        throw Error("The count is " + std::to_string(least) + " to 1000, not " + std::to_string(n) + ".");
+    }
+    return n;
+}
+
 double positive(double v, const char* what) {
     if (!(v > 0.0)) {
         throw Error(std::string(what) + " has to be more than 0.");
@@ -572,6 +640,119 @@ void defineSketch(py::module_& m) {
             return reprOf("Text", [&] { return "<Text " + of(t.sketch).name(t.id) + " '" + textOf(t).text + "'>"; });
         });
 
+    py::class_<PyPattern>(m, "Pattern",
+                          "Copies of curves and points in rows or round a centre. Each copy follows its seed: change "
+                          "the seed (or dimension it) and every copy changes.")
+        .def_property_readonly("name", [](const PyPattern& p) { return of(p.sketch).name(patternOf(p).id); })
+        .def_property_readonly(
+            "kind", [](const PyPattern& p) { return patternOf(p).kind == PatternKind::Linear ? "linear" : "circular"; })
+        .def_property_readonly(
+            "seeds",
+            [](const PyPattern& p) {
+                std::vector<PyEntity> out;
+                for (const Id id : patternOf(p).seeds) {
+                    out.push_back({p.sketch, id});
+                }
+                return out;
+            },
+            "What it copies.")
+        .def_property_readonly(
+            "copies",
+            [](const PyPattern& p) {
+                std::vector<std::vector<PyEntity>> out;
+                for (const PatternCopy& c : patternOf(p).copies) {
+                    std::vector<PyEntity> items;
+                    for (const Id id : c.items) {
+                        items.push_back({p.sketch, id});
+                    }
+                    out.push_back(std::move(items));
+                }
+                return out;
+            },
+            "One list per place, the seeds' copies in their order.")
+        .def_property(
+            "count", [](const PyPattern& p) { return patternOf(p).count; },
+            [](const PyPattern& p, int n) {
+                const int least = patternOf(p).kind == PatternKind::Circular ? 2 : 1;
+                changePattern(p, [n = countOf(n, least)](::bl::sketch::Pattern& x) { x.count = n; });
+            },
+            "How many places in a row, or round the centre, the seed's counted.")
+        .def_property(
+            "spacing", [](const PyPattern& p) { return std::abs(patternOf(p).spacing); },
+            [](const PyPattern& p, const py::object& v) {
+                const double mm = positive(lengthOf(v, p.sketch.part.get().units()), "The spacing");
+                changePattern(p, [mm](::bl::sketch::Pattern& x) { x.spacing = std::copysign(mm, x.spacing); });
+            },
+            "How far apart the places in a row are.")
+        .def_property(
+            "direction", [](const PyPattern& p) { return directionValue(p.sketch, patternOf(p).along, patternOf(p).angle); },
+            [](const PyPattern& p, const py::object& v) {
+                Id along = 0;
+                double angle = patternOf(p).angle;
+                directionOf(p.sketch, v, along, angle);
+                changePattern(p, [&](::bl::sketch::Pattern& x) {
+                    x.along = along;
+                    x.angle = angle;
+                });
+            },
+            "The line the rows follow, or their angle in degrees.")
+        .def_property(
+            "count2", [](const PyPattern& p) { return patternOf(p).count2; },
+            [](const PyPattern& p, int n) { changePattern(p, [n = countOf(n, 1)](::bl::sketch::Pattern& x) { x.count2 = n; }); },
+            "How many rows.")
+        .def_property(
+            "spacing2", [](const PyPattern& p) { return std::abs(patternOf(p).spacing2); },
+            [](const PyPattern& p, const py::object& v) {
+                const double mm = positive(lengthOf(v, p.sketch.part.get().units()), "The spacing");
+                changePattern(p, [mm](::bl::sketch::Pattern& x) { x.spacing2 = std::copysign(mm, x.spacing2); });
+            },
+            "How far apart the rows are.")
+        .def_property(
+            "direction2", [](const PyPattern& p) { return directionValue(p.sketch, patternOf(p).along2, patternOf(p).angle2); },
+            [](const PyPattern& p, const py::object& v) {
+                Id along = 0;
+                double angle = patternOf(p).angle2;
+                directionOf(p.sketch, v, along, angle);
+                changePattern(p, [&](::bl::sketch::Pattern& x) {
+                    x.along2 = along;
+                    x.angle2 = angle;
+                });
+            },
+            "The line the rows are stacked along, or its angle in degrees.")
+        .def_property_readonly(
+            "center",
+            [](const PyPattern& p) -> py::object {
+                const Id c = patternOf(p).center;
+                return c ? py::cast(PyEntity{p.sketch, c}) : py::none();
+            },
+            "The point a circular pattern goes round, or None.")
+        .def_property(
+            "angle", [](const PyPattern& p) { return patternOf(p).sweep * 180.0 / std::numbers::pi; },
+            [](const PyPattern& p, const py::object& v) {
+                const double a = radiansOf(v);
+                if (a == 0.0 || std::abs(a) > 2.0 * std::numbers::pi + 1e-9) {
+                    throw Error("A circular pattern's angle is up to 360 degrees either way, and not 0.");
+                }
+                changePattern(p, [a](::bl::sketch::Pattern& x) { x.sweep = a; });
+            },
+            "How far round a circular pattern goes, degrees, counter-clockwise (negative: clockwise); 360 spaces "
+            "the copies evenly.")
+        .def_property_readonly(
+            "skipped", [](const PyPattern& p) { return patternOf(p).skip; },
+            "The places whose copies were deleted, as (i, j): they stay empty until restore().")
+        .def("restore", [](const PyPattern& p) { changePattern(p, [](::bl::sketch::Pattern& x) { x.skip.clear(); }); },
+             "Brings back the copies that were deleted.")
+        .def("delete", [](const PyPattern& p) {
+            patternOf(p);
+            p.sketch.edit(QStringLiteral("Delete"), [&](Sketch& s) { s.remove(p.id); });
+        }, "Removes the copies; the seeds stay.")
+        .def("__repr__", [](const PyPattern& p) {
+            return reprOf("Pattern", [&] {
+                const ::bl::sketch::Pattern& x = patternOf(p);
+                return "<Pattern " + of(p.sketch).name(p.id) + ", " + std::to_string(x.copies.size()) + " copies>";
+            });
+        });
+
     py::class_<PyDimension>(m, "Dimension", "A dimension of a sketch.")
         .def_property(
             "value", [](const PyDimension& d) { return shownValue(constraintOf(d)); },
@@ -657,6 +838,14 @@ void defineSketch(py::module_& m) {
                                    return out;
                                },
                                "The points drawn on their own.")
+        .def_property_readonly("patterns",
+                               [](const PySketch& s) {
+                                   std::vector<PyPattern> out;
+                                   for (const ::bl::sketch::Pattern& p : of(s).patterns()) {
+                                       out.push_back({s, p.id});
+                                   }
+                                   return out;
+                               })
         .def_property_readonly("texts",
                                [](const PySketch& s) {
                                    std::vector<PyText> out;
@@ -1044,6 +1233,76 @@ void defineSketch(py::module_& m) {
                 });
             },
             py::arg("curves"), py::arg("distance"))
+        .def(
+            "linear_pattern",
+            [](const PySketch& s, const py::object& items, const py::object& spacing, int count, const py::object& direction,
+               const py::object& spacing2, int count2, const py::object& direction2) {
+                ::bl::sketch::Pattern spec;
+                spec.seeds = seedsOf(s, items);
+                const Units units = s.part.get().units();
+                spec.spacing = positive(lengthOf(spacing, units), "The spacing");
+                spec.count = countOf(count, 1);
+                spec.count2 = countOf(count2, 1);
+                spec.spacing2 = spacing2.is_none() ? spec.spacing : positive(lengthOf(spacing2, units), "The spacing");
+                directionOf(s, direction, spec.along, spec.angle);
+                directionOf(s, direction2, spec.along2, spec.angle2);
+                if (spec.count * spec.count2 < 2) {
+                    throw Error("A pattern needs a count or count2 of 2 or more.");
+                }
+                Id made = 0;
+                s.edit(QStringLiteral("Sketch Pattern"), [&](Sketch& k) {
+                    made = k.addPattern(spec);
+                    if (!made) {
+                        throw Error("These do not make a pattern.");
+                    }
+                });
+                return PyPattern{s, made};
+            },
+            py::arg("items"), py::arg("spacing"), py::arg("count") = 3, py::arg("direction") = 0.0,
+            py::arg("spacing2") = py::none(), py::arg("count2") = 1, py::arg("direction2") = 90.0,
+            "Copies of items (curves and sketch points) in a row: count places (the seed's counted) spacing apart "
+            "along direction, a line to follow or an angle in degrees. count2 rows of them stack spacing2 apart "
+            "along direction2. Each copy follows its seed, so dimensions of the seed change them all.")
+        .def(
+            "circular_pattern",
+            [](const PySketch& s, const py::object& items, int count, const py::object& center, const py::object& angle) {
+                ::bl::sketch::Pattern spec;
+                spec.kind = PatternKind::Circular;
+                spec.seeds = seedsOf(s, items);
+                spec.count = countOf(count, 2);
+                spec.sweep = radiansOf(angle);
+                if (spec.sweep == 0.0 || std::abs(spec.sweep) > 2.0 * std::numbers::pi + 1e-9) {
+                    throw Error("A circular pattern's angle is up to 360 degrees either way, and not 0.");
+                }
+                std::optional<Spot> at;
+                if (center.is_none()) {
+                    spec.center = of(s).origin();
+                } else if (py::isinstance<PyEntity>(center) && of(s).curve(idOf(s, center.cast<PyEntity>()))) {
+                    spec.center = of(s).curve(idOf(s, center.cast<PyEntity>()))->center;
+                    if (!spec.center) {
+                        throw Error("A circular pattern goes round a point, or the centre of a circle, arc or ellipse.");
+                    }
+                } else {
+                    at = spotOf(s, center);
+                    spec.center = at->point;
+                }
+                Id made = 0;
+                s.edit(QStringLiteral("Sketch Pattern"), [&](Sketch& k) {
+                    if (!spec.center) {
+                        spec.center = k.addPoint(at->at.x, at->at.y);
+                    }
+                    made = k.addPattern(spec);
+                    if (!made) {
+                        throw Error("These do not make a pattern.");
+                    }
+                });
+                return PyPattern{s, made};
+            },
+            py::arg("items"), py::arg("count") = 6, py::arg("center") = py::none(), py::arg("angle") = 360.0,
+            "Copies of items (curves and sketch points) round center (the origin by default; a point, (x, y) or a "
+            "circle, arc or ellipse, its centre): count places, the seed's counted, over angle degrees counter-"
+            "clockwise (negative: clockwise). 360 spaces them evenly round; less puts the last one at the end. "
+            "Each copy follows its seed.")
         .def(
             "mirror",
             [](const PySketch& s, const std::vector<PyEntity>& items, const PyEntity& axis) {

@@ -766,7 +766,7 @@ bool trimSpline(Sketch& s, const Curve& c, const std::vector<Crossing>& cuts, do
 
 bool trim(Sketch& s, Id id, P2 pick) {
     const Curve* found = s.curve(id);
-    if (!found || found->text) { // a letter is the font's, whole
+    if (!found || found->text || s.copyOf(id)) { // a letter is the font's, a copy its seed's: whole
         return false;
     }
     const Curve c = *found;
@@ -879,7 +879,7 @@ bool trim(Sketch& s, Id id, P2 pick) {
 
 bool extend(Sketch& s, Id id, P2 pick) {
     const Curve* found = s.curve(id);
-    if (!found || (found->type != CurveType::Line && found->type != CurveType::Arc)) {
+    if (!found || (found->type != CurveType::Line && found->type != CurveType::Arc) || s.copyOf(id)) {
         return false;
     }
     const Curve c = *found;
@@ -941,6 +941,9 @@ std::optional<Id> filletCorner(Sketch& s, Id corner, double radius, bool addDime
         }
         for (Id e : {k.p1, k.p2}) {
             if (length(pointOf(s, e) - v) < tol) {
+                if (s.copyOf(k.id)) {
+                    return std::nullopt; // a pattern's copy takes its corners from its seed
+                }
                 ends.emplace_back(k.id, e);
             }
         }

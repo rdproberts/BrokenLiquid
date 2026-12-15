@@ -51,8 +51,54 @@ namespace {
 constexpr int kPointKind = 100;
 constexpr int kDimensionKind = 101;
 constexpr int kTextKind = 102;
+constexpr int kLinearPatternKind = 103;
+constexpr int kCircularPatternKind = 104;
 int curveKind(CurveType type) { return 200 + static_cast<int>(type); }
+
+// What a pattern can copy: curves other than letters, and sketch points other than the origin.
+bool copyable(const Sketch& s, Id id) {
+    if (const Curve* c = s.curve(id)) {
+        return !c->text;
+    }
+    const Point* p = s.point(id);
+    return p && p->owner == 0 && id != s.origin();
+}
+
+// A linear pattern's direction: along its line, from the first point to the second, or at its angle.
+P2 patternDirection(const Sketch& s, Id along, double angle) {
+    if (const Curve* k = along ? s.curve(along) : nullptr; k && k->type == CurveType::Line) {
+        const Point* a = s.point(k->p1);
+        const Point* b = s.point(k->p2);
+        if (a && b && (a->x != b->x || a->y != b->y)) {
+            return normalized(P2{b->x - a->x, b->y - a->y});
+        }
+    }
+    return {std::cos(angle), std::sin(angle)};
+}
+
+// Whether a copy is still the same kind of thing as its seed, so the solver can hold one to the other
+// point for point.
+bool sameShape(const Sketch& s, Id seed, Id copy) {
+    const Curve* a = s.curve(seed);
+    const Curve* b = s.curve(copy);
+    if (!a || !b) {
+        const Point* p = s.point(seed);
+        const Point* q = s.point(copy);
+        return !a && !b && p && q && q->owner == 0;
+    }
+    return a->type == b->type && a->fit == b->fit && a->closed == b->closed && a->degree == b->degree &&
+           a->knots == b->knots && a->points.size() == b->points.size() && (a->p1 != 0) == (b->p1 != 0) &&
+           (a->startHandle != 0) == (b->startHandle != 0) && (a->endHandle != 0) == (b->endHandle != 0) && !b->text;
+}
 } // namespace
+
+double patternStep(const Pattern& p) {
+    if (p.kind != PatternKind::Circular || p.count < 2) {
+        return 0.0;
+    }
+    const bool whole = std::abs(p.sweep) >= 2.0 * std::numbers::pi - 1e-9;
+    return p.sweep / (whole ? p.count : p.count - 1);
+}
 
 std::vector<Id> pointsOf(const Curve& c) {
     std::vector<Id> out;
@@ -325,6 +371,238 @@ Id Sketch::addText(Text spec, P2 at) {
     return id;
 }
 
+Id Sketch::addPattern(Pattern spec) {
+    std::vector<Id> seeds;
+    for (Id id : spec.seeds) {
+        if (copyable(*this, id) && std::find(seeds.begin(), seeds.end(), id) == seeds.end()) {
+            seeds.push_back(id);
+        }
+    }
+    spec.seeds = std::move(seeds);
+    if (spec.seeds.empty()) {
+        return 0;
+    }
+    if (spec.kind == PatternKind::Linear) {
+        for (Id along : {spec.along, spec.along2}) {
+            const Curve* k = along ? curve(along) : nullptr;
+            if (along && (!k || k->type != CurveType::Line || k->text)) {
+                return 0;
+            }
+        }
+        if (!std::isfinite(spec.angle) || !std::isfinite(spec.angle2) || !std::isfinite(spec.spacing) ||
+            !std::isfinite(spec.spacing2) || spec.count < 1 || spec.count2 < 1 || spec.count * spec.count2 < 2 ||
+            spec.count * spec.count2 > 10000) {
+            return 0;
+        }
+        spec.center = 0;
+    } else {
+        const Point* c = point(spec.center);
+        if (!c || isLetterPoint(*c) || !std::isfinite(spec.sweep) || spec.sweep == 0.0 || spec.count < 2 ||
+            spec.count > 10000) {
+            return 0;
+        }
+        spec.along = spec.along2 = 0;
+        spec.count2 = 1;
+    }
+    spec.id = m_next++;
+    spec.number = nextNumber(spec.kind == PatternKind::Linear ? kLinearPatternKind : kCircularPatternKind);
+    spec.copies.clear();
+    const Id id = spec.id;
+    m_patterns.push_back(std::move(spec));
+    updatePattern(id);
+    return id;
+}
+
+void Sketch::updatePatterns() {
+    std::vector<Id> ids;
+    for (const Pattern& p : m_patterns) {
+        ids.push_back(p.id);
+    }
+    for (Id id : ids) {
+        updatePattern(id);
+    }
+}
+
+void Sketch::updatePattern(Id id) {
+    Pattern* p = pattern(id);
+    if (!p) {
+        return;
+    }
+    std::vector<Id> unwanted;
+    // Seeds that went, or can no longer be copied, leave with their copies.
+    for (size_t n = p->seeds.size(); n-- > 0;) {
+        if (!copyable(*this, p->seeds[n])) {
+            p->seeds.erase(p->seeds.begin() + static_cast<std::ptrdiff_t>(n));
+            for (PatternCopy& c : p->copies) {
+                if (n < c.items.size()) {
+                    unwanted.push_back(c.items[n]);
+                    c.items.erase(c.items.begin() + static_cast<std::ptrdiff_t>(n));
+                }
+            }
+        }
+    }
+    // Instances outside the counts, or skipped, go; so do copies that no longer match their seed.
+    const int rows = patternRows(*p);
+    auto wanted = [&](int i, int j) {
+        return i >= 0 && j >= 0 && i < p->count && j < rows && (i || j) &&
+               std::find(p->skip.begin(), p->skip.end(), std::pair{i, j}) == p->skip.end();
+    };
+    std::erase_if(p->copies, [&](const PatternCopy& c) {
+        if (wanted(c.i, c.j)) {
+            return false;
+        }
+        unwanted.insert(unwanted.end(), c.items.begin(), c.items.end());
+        return true;
+    });
+    for (PatternCopy& c : p->copies) {
+        c.items.resize(p->seeds.size(), 0);
+        for (size_t n = 0; n < c.items.size(); ++n) {
+            Id& item = c.items[n];
+            if (item && !sameShape(*this, p->seeds[n], item)) {
+                unwanted.push_back(item);
+                item = 0;
+            } else if (Curve* k = item ? curve(item) : nullptr) {
+                const Curve* seed = curve(p->seeds[n]);
+                k->rho = seed->rho;
+                k->construction = seed->construction;
+            } else if (Point* q = item ? point(item) : nullptr) {
+                q->construction = point(p->seeds[n])->construction;
+            }
+        }
+    }
+    for (Id gone : unwanted) {
+        if (gone && (curve(gone) || point(gone))) {
+            remove(gone); // no longer a copy in any pattern: removed as itself
+        }
+    }
+    // Removing may have changed the lists.
+    p = pattern(id);
+    if (!p) {
+        return;
+    }
+    for (int j = 0; j < patternRows(*p); ++j) {
+        for (int i = 0; i < p->count; ++i) {
+            if (!wanted(i, j)) {
+                continue;
+            }
+            auto at = std::find_if(p->copies.begin(), p->copies.end(), [&](const PatternCopy& c) { return c.i == i && c.j == j; });
+            if (at == p->copies.end()) {
+                p->copies.push_back({i, j, std::vector<Id>(p->seeds.size(), 0)});
+                at = p->copies.end() - 1;
+            }
+            for (size_t n = 0; n < p->seeds.size(); ++n) {
+                if (!at->items[n]) {
+                    at->items[n] = copyItem(p->seeds[n], *p, i, j);
+                }
+            }
+        }
+    }
+    std::sort(p->copies.begin(), p->copies.end(),
+              [](const PatternCopy& a, const PatternCopy& b) { return std::pair{a.j, a.i} < std::pair{b.j, b.i}; });
+    // Every copy where the pattern puts it now, so a solve starts from copies that agree with their
+    // seeds and moves the seeds only for what is asked of them (a new spacing moves copies alone).
+    for (const PatternCopy& c : p->copies) {
+        for (size_t n = 0; n < c.items.size(); ++n) {
+            const Curve* seed = curve(p->seeds[n]);
+            Curve* copy = curve(c.items[n]);
+            std::vector<std::pair<Id, Id>> pairs;
+            if (seed && copy) {
+                const std::vector<Id> from = pointsOf(*seed), to = pointsOf(*copy);
+                for (size_t k = 0; k < from.size() && k < to.size(); ++k) {
+                    pairs.push_back({from[k], to[k]});
+                }
+                copy->radius = seed->radius;
+            } else if (!seed && !copy) {
+                pairs.push_back({p->seeds[n], c.items[n]});
+            }
+            for (const auto& [from, to] : pairs) {
+                const Point* a = point(from);
+                if (Point* b = point(to); a && b) {
+                    const P2 q = patternPlace(*p, c.i, c.j, {a->x, a->y});
+                    b->x = q.x;
+                    b->y = q.y;
+                }
+            }
+        }
+    }
+}
+
+P2 Sketch::patternPlace(const Pattern& p, int i, int j, P2 at) const {
+    if (p.kind == PatternKind::Linear) {
+        return at + patternDirection(*this, p.along, p.angle) * (i * p.spacing) +
+               patternDirection(*this, p.along2, p.angle2) * (j * p.spacing2);
+    }
+    const Point* c = point(p.center);
+    const P2 o = c ? P2{c->x, c->y} : P2{};
+    const double t = i * patternStep(p), ct = std::cos(t), st = std::sin(t);
+    const P2 r = at - o;
+    return o + P2{ct * r.x - st * r.y, st * r.x + ct * r.y};
+}
+
+const Pattern* Sketch::copyOf(Id id, int* i, int* j) const {
+    Id item = id;
+    if (const Point* q = point(id); q && q->owner && curve(q->owner)) {
+        item = q->owner;
+    }
+    for (const Pattern& p : m_patterns) {
+        for (const PatternCopy& c : p.copies) {
+            if (std::find(c.items.begin(), c.items.end(), item) != c.items.end()) {
+                if (i) {
+                    *i = c.i;
+                }
+                if (j) {
+                    *j = c.j;
+                }
+                return &p;
+            }
+        }
+    }
+    return nullptr;
+}
+
+Id Sketch::copyItem(Id seed, const Pattern& p, int i, int j) {
+    auto place = [&](Id id) {
+        const Point* q = point(id);
+        return patternPlace(p, i, j, {q->x, q->y});
+    };
+    if (const Point* q = point(seed); q && !q->owner) {
+        const P2 at = place(seed);
+        const bool construction = q->construction;
+        const Id n = addPoint(at.x, at.y);
+        point(n)->construction = construction;
+        return n;
+    }
+    const Curve* found = curve(seed);
+    if (!found) {
+        return 0;
+    }
+    Curve c = *found;
+    std::vector<std::pair<Id, P2>> moved;
+    for (Id q : pointsOf(c)) {
+        moved.push_back({q, place(q)});
+    }
+    c.id = m_next++;
+    c.number = nextNumber(curveKind(c.type));
+    std::map<Id, Id> map{{0, 0}};
+    for (const auto& [old, at] : moved) {
+        const bool construction = point(old)->construction;
+        const Id n = addPoint(at.x, at.y);
+        point(n)->owner = c.id;
+        point(n)->construction = construction;
+        map[old] = n;
+    }
+    c.center = map[c.center];
+    c.p1 = map[c.p1];
+    c.p2 = map[c.p2];
+    for (Id& q : c.points) {
+        q = map[q];
+    }
+    c.startHandle = map[c.startHandle];
+    c.endHandle = map[c.endHandle];
+    m_curves.push_back(c);
+    return c.id;
+}
+
 void Sketch::makeTextCurves(Text& t) {
     for (const Glyph& g : t.glyphs) {
         for (const TextContour& contour : g.contours) {
@@ -524,8 +802,20 @@ bool Sketch::remove(Id id) {
             return remove(c->text);
         }
     }
+    // A pattern's copy takes its whole instance, which the pattern skips from then on.
+    {
+        int i = 0, j = 0;
+        if (const Pattern* p = copyOf(id, &i, &j)) {
+            const Id pid = p->id;
+            pattern(pid)->skip.push_back({i, j});
+            updatePattern(pid);
+            return true;
+        }
+    }
     std::vector<Id> gone{id};
-    if (const Text* t = text(id)) {
+    if (pattern(id)) {
+        // Its copies go below.
+    } else if (const Text* t = text(id)) {
         for (Id c : t->curves) {
             gone.push_back(c);
             if (const Curve* k = curve(c)) {
@@ -572,6 +862,50 @@ bool Sketch::remove(Id id) {
         return false;
     }
     auto isGone = [&gone](Id x) { return std::find(gone.begin(), gone.end(), x) != gone.end(); };
+    // Patterns: one that goes takes its copies, a seed that goes its copies, the last seed the pattern
+    // (and a copy may be another pattern's seed).
+    for (bool more = true; more;) {
+        more = false;
+        for (const Pattern& p : m_patterns) {
+            const bool whole = isGone(p.id) || std::all_of(p.seeds.begin(), p.seeds.end(), isGone);
+            if (whole && !isGone(p.id)) {
+                gone.push_back(p.id);
+                more = true;
+            }
+            for (const PatternCopy& c : p.copies) {
+                for (size_t n = 0; n < c.items.size() && n < p.seeds.size(); ++n) {
+                    const Id item = c.items[n];
+                    if ((whole || isGone(p.seeds[n])) && item && !isGone(item)) {
+                        gone.push_back(item);
+                        if (const Curve* k = curve(item)) {
+                            for (Id q : pointsOf(*k)) {
+                                gone.push_back(q);
+                            }
+                        }
+                        more = true;
+                    }
+                }
+            }
+        }
+    }
+    // A pattern whose line goes keeps its direction; one whose centre goes gets a point there.
+    std::vector<std::pair<Id, P2>> lostCentres;
+    for (Pattern& p : m_patterns) {
+        if (isGone(p.id)) {
+            continue;
+        }
+        for (auto [along, angle] : {std::pair{&p.along, &p.angle}, std::pair{&p.along2, &p.angle2}}) {
+            if (*along && isGone(*along)) {
+                const P2 d = patternDirection(*this, *along, *angle);
+                *angle = std::atan2(d.y, d.x);
+                *along = 0;
+            }
+        }
+        if (p.center && isGone(p.center)) {
+            const Point* c = point(p.center);
+            lostCentres.push_back({p.id, c ? P2{c->x, c->y} : P2{}});
+        }
+    }
     // A text that followed a curve that goes stays where it began, straight on from there.
     std::vector<std::pair<Id, std::pair<P2, P2>>> unfollowed;
     for (const Text& t : m_texts) {
@@ -589,6 +923,30 @@ bool Sketch::remove(Id id) {
     std::erase_if(m_points, [&](const Point& p) { return isGone(p.id); });
     std::erase_if(m_curves, [&](const Curve& c) { return isGone(c.id); });
     std::erase_if(m_texts, [&](const Text& t) { return isGone(t.id); });
+    std::erase_if(m_patterns, [&](const Pattern& p) { return isGone(p.id); });
+    for (Pattern& p : m_patterns) {
+        for (size_t n = p.seeds.size(); n-- > 0;) {
+            if (isGone(p.seeds[n])) {
+                p.seeds.erase(p.seeds.begin() + static_cast<std::ptrdiff_t>(n));
+                for (PatternCopy& c : p.copies) {
+                    if (n < c.items.size()) {
+                        c.items.erase(c.items.begin() + static_cast<std::ptrdiff_t>(n));
+                    }
+                }
+            }
+        }
+        for (PatternCopy& c : p.copies) {
+            for (Id& item : c.items) {
+                if (isGone(item)) {
+                    item = 0; // made again before the next solve
+                }
+            }
+        }
+    }
+    for (const auto& [pid, at] : lostCentres) {
+        const Id c = addPoint(at.x, at.y);
+        pattern(pid)->center = c;
+    }
     std::erase_if(m_constraints, [&](const Constraint& c) {
         return isGone(c.id) || std::any_of(c.refs.begin(), c.refs.end(), isGone);
     });
@@ -617,6 +975,8 @@ T* byId(std::vector<T>& items, Id id) {
 } // namespace
 
 Point* Sketch::point(Id id) { return byId(m_points, id); }
+Pattern* Sketch::pattern(Id id) { return byId(m_patterns, id); }
+const Pattern* Sketch::pattern(Id id) const { return const_cast<Sketch*>(this)->pattern(id); }
 Text* Sketch::text(Id id) { return byId(m_texts, id); }
 const Text* Sketch::text(Id id) const { return const_cast<Sketch*>(this)->text(id); }
 const Point* Sketch::point(Id id) const { return const_cast<Sketch*>(this)->point(id); }
@@ -700,6 +1060,9 @@ std::optional<double> Sketch::measure(const Constraint& c) const {
 }
 
 std::string Sketch::name(Id id) const {
+    if (const Pattern* p = pattern(id)) {
+        return (p->kind == PatternKind::Linear ? "LinearPattern" : "CircularPattern") + std::to_string(p->number);
+    }
     if (const Text* t = text(id)) {
         return "Text" + std::to_string(t->number);
     }

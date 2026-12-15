@@ -301,6 +301,47 @@ for wrong in (lambda: sk.text("x"), lambda: sk.text("  ", at=(0, 0)), lambda: sk
     EXPECT_EQ(out.count(QStringLiteral("refused:")), 5) << out.toStdString();
 }
 
+TEST_F(Python, SketchPatterns) {
+    const QString out = run(QStringLiteral(R"(
+part = bl.new_part()
+sk = part.sketch("Top")
+c = sk.circle((10, 0), radius=2)
+d = sk.dimension(c, 4)
+row = sk.linear_pattern(c, 10, count=4, count2=2, spacing2=6)
+print(row.name, row.kind, len(row.copies), round(row.copies[-1][0].center.xy[0], 6), round(row.copies[-1][0].center.xy[1], 6))
+d.value = 3
+print(round(row.copies[0][0].radius, 6), row.direction, row.direction2)
+row.count = 2
+row.spacing = 5
+print(len(row.copies), round(row.copies[0][0].center.xy[0], 6))
+row.copies[0][0].delete()
+print(row.skipped, len(row.copies))
+row.restore()
+print(len(row.copies))
+spoke = sk.line((20, 0), (25, 0))
+wheel = sk.circular_pattern([spoke], count=4)
+print(wheel.name, wheel.center.name, round(wheel.copies[0][0].end.xy[1], 6), round(wheel.angle))
+wheel.angle = -180
+wheel.count = 3
+print(round(wheel.copies[-1][0].end.xy[0], 6), len(sk.patterns))
+part.extrude(sk, 1)
+print(part.volume > 0)
+wheel.delete()
+print(len(sk.patterns), spoke.type)
+for wrong in (lambda: sk.linear_pattern([], 5), lambda: sk.linear_pattern(c, 0), lambda: sk.linear_pattern(c, 5, count=1),
+              lambda: sk.circular_pattern(c, count=1), lambda: sk.circular_pattern(c, angle=0),
+              lambda: sk.linear_pattern(sk.origin, 5), lambda: sk.linear_pattern(c, 5, direction=sk.origin)):
+    try:
+        wrong()
+    except (bl.Error, TypeError) as x:
+        print("refused:", x)
+)"));
+    EXPECT_TRUE(out.startsWith(QStringLiteral("LinearPattern1 linear 7 40.0 6.0\n1.5 0.0 90.0\n3 15.0\n[(1, 0)] 2\n3\n"
+                                              "CircularPattern1 Origin 25.0 360\n-25.0 2\nTrue\n1 line\n")))
+        << out.toStdString();
+    EXPECT_EQ(out.count(QStringLiteral("refused:")), 7) << out.toStdString();
+}
+
 TEST_F(Python, AssemblyWithMatesAndBom) {
     const QString out = run(QString::fromLatin1(kPlate) + QStringLiteral(R"(
 try:

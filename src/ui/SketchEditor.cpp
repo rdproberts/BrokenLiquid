@@ -414,7 +414,54 @@ void SketchEditor::setTool(Tool tool) {
     }
     m_mirrorAxis = 0;
     m_pickAxis = false;
+    m_patternPick = 0;
     m_issueFocus = -1;
+    if (tool == Tool::LinearPattern || tool == Tool::CircularPattern) {
+        // Entities selected beforehand are what is copied; for a linear pattern a lone centreline
+        // among them is the direction.
+        const Sketch& s = sketch();
+        for (Id id : m_selected) {
+            const Curve* c = s.curve(id);
+            const Point* p = s.point(id);
+            if ((c && !c->text) || (p && p->owner == 0 && id != s.origin())) {
+                m_toolPicks.insert(id);
+            }
+        }
+        m_patternSpec = Pattern{};
+        if (tool == Tool::CircularPattern) {
+            m_patternSpec.kind = PatternKind::Circular;
+            m_patternSpec.center = s.origin();
+            m_patternSpec.count = 6;
+        } else {
+            std::vector<Id> centerlines;
+            for (Id id : m_toolPicks) {
+                if (const Curve* c = s.curve(id); c && c->type == CurveType::Line && c->construction) {
+                    centerlines.push_back(id);
+                }
+            }
+            if (centerlines.size() == 1 && m_toolPicks.size() > 1) {
+                m_patternSpec.along = centerlines.front();
+                m_toolPicks.erase(centerlines.front());
+            }
+            // Far enough apart that the copies stand clear of the seed: half as much again as its width.
+            double lo = 1e300, hi = -1e300;
+            for (Id id : m_toolPicks) {
+                std::vector<P2> pts;
+                if (const Curve* c = s.curve(id)) {
+                    pts = tessellate(s, *c);
+                } else if (const Point* p = s.point(id)) {
+                    pts = {{p->x, p->y}};
+                }
+                for (const P2& q : pts) {
+                    lo = std::min(lo, q.x);
+                    hi = std::max(hi, q.x);
+                }
+            }
+            const double width = hi > lo ? hi - lo : 0.0;
+            m_patternSpec.spacing = width > 0.0 ? std::ceil(1.5 * width) : 10.0;
+            m_patternSpec.spacing2 = m_patternSpec.spacing;
+        }
+    }
     if (tool == Tool::Offset || tool == Tool::Mirror) {
         // Entities selected beforehand are what the tool works on; for Mirror a lone centerline
         // among them is the line to mirror about.
@@ -489,6 +536,8 @@ bool SketchEditor::enterPressed() {
         applyOffset();
     } else if (m_tool == Tool::Mirror) {
         applyMirror();
+    } else if (m_tool == Tool::LinearPattern || m_tool == Tool::CircularPattern) {
+        applyPattern();
     }
     return true; // Enter never leaves the sketch; use the corner or the Sketch button
 }
@@ -1591,7 +1640,7 @@ void SketchEditor::toolClick(const Snap& snap) {
 
 bool SketchEditor::isPickTool() const {
     return m_tool == Tool::Fillet || m_tool == Tool::Trim || m_tool == Tool::Extend || m_tool == Tool::Offset ||
-           m_tool == Tool::Mirror;
+           m_tool == Tool::Mirror || m_tool == Tool::LinearPattern || m_tool == Tool::CircularPattern;
 }
 
 std::vector<Id> SketchEditor::chainOf(Id curve) const {
@@ -1652,6 +1701,39 @@ void SketchEditor::pickClick(P2 at) {
             applyEdit([id, at](Sketch& k) { return extend(k, id, at); }, tr("Nothing to extend to in that direction."));
         }
         m_hover = {};
+        redraw();
+        return;
+    }
+    case Tool::LinearPattern:
+    case Tool::CircularPattern: {
+        const Curve* c = h.kind == Hit::Curve ? s.curve(h.id) : nullptr;
+        const Point* pt = h.kind == Hit::Point ? s.point(h.id) : nullptr;
+        if (m_patternPick == 1 || m_patternPick == 2) {
+            if (c && c->type == CurveType::Line && !c->text) {
+                (m_patternPick == 1 ? m_patternSpec.along : m_patternSpec.along2) = h.id;
+                m_patternPick = 0;
+                rebuildPanel();
+                redraw();
+            }
+            return;
+        }
+        if (m_patternPick == 3) {
+            const Id centre = pt ? h.id : c && (isRound(*c) || c->type == CurveType::Ellipse) ? c->center : 0;
+            if (centre) {
+                m_patternSpec.center = centre;
+                m_patternPick = 0;
+                rebuildPanel();
+                redraw();
+            }
+            return;
+        }
+        if (!(c && !c->text) && !(pt && pt->owner == 0 && h.id != s.origin())) {
+            return;
+        }
+        if (!m_toolPicks.erase(h.id)) {
+            m_toolPicks.insert(h.id);
+        }
+        rebuildPanel();
         redraw();
         return;
     }
@@ -1732,6 +1814,145 @@ bool SketchEditor::applyMirror() {
         redraw();
     }
     return ok;
+}
+
+bool SketchEditor::applyPattern() {
+    if (m_toolPicks.empty()) {
+        m_host.showStatus(tr("Pick the entities to copy."));
+        return false;
+    }
+    Pattern spec = m_patternSpec;
+    spec.seeds.assign(m_toolPicks.begin(), m_toolPicks.end());
+    const bool ok = applyEdit([&](Sketch& k) { return k.addPattern(spec) != 0; },
+                              tr("No pattern: it needs at least two places, and its line or centre."));
+    if (ok) {
+        m_toolPicks.clear();
+        rebuildPanel();
+        redraw();
+    }
+    return ok;
+}
+
+Id SketchEditor::selectedPattern() const {
+    const Sketch& s = sketch();
+    for (Id id : m_selected) {
+        if (const Pattern* p = s.copyOf(id)) {
+            return p->id;
+        }
+        for (const Pattern& p : s.patterns()) {
+            if (std::find(p.seeds.begin(), p.seeds.end(), id) != p.seeds.end()) {
+                return p.id;
+            }
+        }
+    }
+    return 0;
+}
+
+void SketchEditor::editPattern(Id id, const std::function<void(Pattern&)>& change) {
+    if (!sketch().pattern(id)) {
+        return;
+    }
+    beginEdit();
+    change(*sk().pattern(id));
+    solveAll(); // makes and places the copies first
+    // Copies that went (fewer places) leave the selection. The panel stays, so the field being
+    // edited keeps its focus.
+    const Sketch& s = sketch();
+    std::erase_if(m_selected, [&s](Id x) { return !s.point(x) && !s.curve(x) && !s.constraint(x) && !s.text(x) && !s.pattern(x); });
+    redraw();
+    emit stateChanged();
+}
+
+void SketchEditor::addPatternControls(PanelGroup* g, const Pattern& p, bool picking,
+                                      const std::function<void(std::function<void(Pattern&)>)>& apply) {
+    const Sketch& s = sketch();
+    auto counter = [this](int value, int least, const std::function<void(int)>& set) {
+        auto* box = new QSpinBox;
+        box->setRange(least, 1000);
+        box->setValue(value);
+        box->setKeyboardTracking(false);
+        connect(box, &QSpinBox::valueChanged, this, set);
+        return box;
+    };
+    auto degrees = [this](double radians, const std::function<void(double)>& set) {
+        auto* box = new QDoubleSpinBox;
+        box->setRange(-360.0, 360.0);
+        box->setDecimals(2);
+        box->setSuffix(QStringLiteral("°"));
+        box->setValue(radians * 180.0 / kPi);
+        box->setKeyboardTracking(false);
+        connect(box, &QDoubleSpinBox::valueChanged, this, [set](double deg) { set(deg * kPi / 180.0); });
+        return box;
+    };
+    auto pickButton = [this, g](const QString& text, int what) {
+        auto* pick = new QPushButton(text);
+        pick->setCheckable(true);
+        pick->setChecked(m_patternPick == what);
+        connect(pick, &QPushButton::toggled, this, [this, what](bool on) { m_patternPick = on ? what : 0; });
+        g->addRow(QString(), pick);
+    };
+    if (p.kind == PatternKind::Circular) {
+        g->addText(tr("Centre: %1").arg(p.center ? QString::fromStdString(s.name(p.center)) : tr("(pick a point)")));
+        if (picking) {
+            pickButton(tr("Pick Centre"), 3);
+        }
+        g->addRow(tr("Count"), counter(p.count, 2, [apply](int n) { apply([n](Pattern& x) { x.count = n; }); }));
+        QDoubleSpinBox* sweep = degrees(p.sweep, [apply](double a) {
+            apply([a](Pattern& x) { x.sweep = a == 0.0 ? x.sweep : a; });
+        });
+        sweep->setToolTip(tr("How far round the copies go, counter-clockwise (negative: clockwise). A whole turn "
+                             "spaces them evenly round the centre; less puts the last one at the end."));
+        g->addRow(tr("Angle"), sweep);
+        return;
+    }
+    for (const bool second : {false, true}) {
+        const Id along = second ? p.along2 : p.along;
+        const double spacing = second ? p.spacing2 : p.spacing;
+        g->addRow(second ? tr("Rows") : tr("Count"), counter(second ? p.count2 : p.count, 1, [apply, second](int n) {
+                      apply([n, second](Pattern& x) { (second ? x.count2 : x.count) = n; });
+                  }));
+        LengthField* gap = g->addLength(second ? tr("Row spacing") : tr("Spacing"), std::abs(spacing), m_host.units());
+        gap->setRange(1e-6, 1e6);
+        connect(gap, &LengthField::valueChanged, this, [apply, second](double mm) {
+            apply([mm, second](Pattern& x) {
+                double& d = second ? x.spacing2 : x.spacing;
+                d = std::copysign(mm, d);
+            });
+        });
+        QCheckBox* reverse = g->addCheck(second ? tr("Reverse the rows") : tr("Reverse"), spacing < 0.0);
+        connect(reverse, &QCheckBox::toggled, this, [apply, second](bool on) {
+            apply([on, second](Pattern& x) {
+                double& d = second ? x.spacing2 : x.spacing;
+                d = on ? -std::abs(d) : std::abs(d);
+            });
+        });
+        if (along && s.curve(along)) {
+            auto* free = new QPushButton(tr("Along %1: Use an Angle").arg(QString::fromStdString(s.name(along))));
+            free->setToolTip(tr("Keep the direction the line has now, as an angle, without following the line."));
+            connect(free, &QPushButton::clicked, this, [this, apply, second, along] {
+                const Curve* k = sketch().curve(along);
+                if (!k) {
+                    return;
+                }
+                const P2 d = pointOf(sketch(), k->p2) - pointOf(sketch(), k->p1);
+                const double angle = std::atan2(d.y, d.x);
+                apply([second, angle](Pattern& x) {
+                    (second ? x.along2 : x.along) = 0;
+                    (second ? x.angle2 : x.angle) = angle;
+                });
+                rebuildPanel();
+            });
+            g->addRow(QString(), free);
+        } else {
+            const double angle = second ? p.angle2 : p.angle;
+            g->addRow(second ? tr("Row angle") : tr("Angle"), degrees(angle, [apply, second](double a) {
+                          apply([a, second](Pattern& x) { (second ? x.angle2 : x.angle) = a; });
+                      }));
+            if (picking) {
+                pickButton(second ? tr("Pick a Line for the Rows") : tr("Pick a Line to Follow"), second ? 2 : 1);
+            }
+        }
+    }
 }
 
 int SketchEditor::convertEdge(const TopoDS_Edge& edge) {
@@ -2416,7 +2637,9 @@ void SketchEditor::mouseMove(QMouseEvent* event) {
         const Hit h = hitAt(*at, false);
         const bool usable = m_tool == Tool::Dimension || m_tool == Tool::Doctor ||
                             (m_tool == Tool::Fillet ? h.kind != Hit::None
-                                                    : h.kind == Hit::Curve || (m_tool == Tool::Mirror && h.kind == Hit::Point));
+                                                    : h.kind == Hit::Curve || (h.kind == Hit::Point && (m_tool == Tool::Mirror ||
+                                                                                                         m_tool == Tool::LinearPattern ||
+                                                                                                         m_tool == Tool::CircularPattern)));
         m_hover = usable ? h : Hit{};
         m_cursor = {};
         m_cursor.at = *at;
@@ -2665,6 +2888,26 @@ void SketchEditor::rebuildPanel() {
                 add->addRow(QString(), button);
             }
         }
+        if (const Id pid = selectedPattern()) {
+            const Pattern& pattern = *s.pattern(pid);
+            PanelGroup* g = panel.addGroup(QString::fromStdString(s.name(pid)));
+            g->addText(tr("%n seed(s); each copy follows its seed.", nullptr, static_cast<int>(pattern.seeds.size())));
+            addPatternControls(g, pattern, false, [this, pid](std::function<void(Pattern&)> change) { editPattern(pid, change); });
+            if (!pattern.skip.empty()) {
+                auto* back = new QPushButton(tr("Bring Back %n Deleted Copy(s)", nullptr, static_cast<int>(pattern.skip.size())));
+                connect(back, &QPushButton::clicked, this, [this, pid] {
+                    editPattern(pid, [](Pattern& x) { x.skip.clear(); });
+                    rebuildPanel();
+                });
+                g->addRow(QString(), back);
+            }
+            auto* drop = new QPushButton(tr("Delete Pattern"));
+            drop->setToolTip(tr("Removes the copies and keeps the seeds."));
+            connect(drop, &QPushButton::clicked, this, [this, pid] {
+                applyEdit([pid](Sketch& k) { return k.remove(pid); }, QString());
+            });
+            g->addRow(QString(), drop);
+        }
         if (const Id text = selectedText()) {
             PanelGroup* g = panel.addGroup(tr("Text %1").arg(QString::fromStdString(s.name(text))));
             addTextControls(g, *s.text(text), [this, text](std::function<void(Text&)> change, bool typing) {
@@ -2895,6 +3138,27 @@ void SketchEditor::rebuildPanel() {
         auto* apply = new QPushButton(tr("Apply"));
         apply->setEnabled(m_mirrorAxis && !m_toolPicks.empty());
         connect(apply, &QPushButton::clicked, this, [this] { applyMirror(); });
+        g->addRow(QString(), apply);
+        break;
+    }
+    case Tool::LinearPattern:
+    case Tool::CircularPattern: {
+        panel.setMessage(m_tool == Tool::LinearPattern
+                             ? tr("Click the entities to copy, set the direction (a line to follow, or an angle), the "
+                                  "spacing and how many, then press Apply or Enter. Each copy follows its seed: change "
+                                  "the seed and they all change.")
+                             : tr("Click the entities to copy, set the centre (the origin unless you pick a point), how "
+                                  "many and over what angle, then press Apply or Enter. Each copy follows its seed: "
+                                  "change the seed and they all change."));
+        PanelGroup* g = panel.addGroup(tr("Pattern"));
+        g->addText(tr("%n entity(s) to copy", nullptr, static_cast<int>(m_toolPicks.size())));
+        addPatternControls(g, m_patternSpec, true, [this](std::function<void(Pattern&)> change) {
+            change(m_patternSpec);
+            redraw();
+        });
+        auto* apply = new QPushButton(tr("Apply"));
+        apply->setEnabled(!m_toolPicks.empty());
+        connect(apply, &QPushButton::clicked, this, [this] { applyPattern(); });
         g->addRow(QString(), apply);
         break;
     }
@@ -3406,6 +3670,40 @@ void SketchEditor::drawPreview(render::Drawing2d& d) const {
             lengthLabel(r);
         }
         break;
+    case Tool::LinearPattern:
+    case Tool::CircularPattern: {
+        // What Apply would add, drawn from a scratch copy, and the line or centre it goes by.
+        const Pattern& spec = m_patternSpec;
+        for (Id along : {spec.along, spec.along2}) {
+            if (const Curve* k = along ? s.curve(along) : nullptr) {
+                d.line(g2(pointOf(s, k->p1)), g2(pointOf(s, k->p2)), col, 2.4f);
+            }
+        }
+        if (const Point* c = spec.kind == PatternKind::Circular ? s.point(spec.center) : nullptr) {
+            d.markers.push_back({gp_Pnt2d(c->x, c->y), col, Aspect_TOM_RING1, 3.0f});
+        }
+        if (m_toolPicks.empty()) {
+            break;
+        }
+        Sketch scratch = s;
+        Pattern made = spec;
+        made.seeds.assign(m_toolPicks.begin(), m_toolPicks.end());
+        const Pattern* p = scratch.pattern(scratch.addPattern(made));
+        for (const PatternCopy& c : p ? p->copies : std::vector<PatternCopy>{}) {
+            for (Id id : c.items) {
+                if (const Curve* k = scratch.curve(id)) {
+                    std::vector<gp_Pnt2d> pts;
+                    for (P2 q : tessellate(scratch, *k)) {
+                        pts.push_back(g2(q));
+                    }
+                    d.strokes.push_back({std::move(pts), col, 1.6f, Aspect_TOL_DASH});
+                } else if (const Point* q = scratch.point(id)) {
+                    d.markers.push_back({gp_Pnt2d(q->x, q->y), col, Aspect_TOM_BALL, 2.0f});
+                }
+            }
+        }
+        break;
+    }
     case Tool::Offset:
     case Tool::Mirror: {
         // What Apply would add, drawn from a scratch copy.

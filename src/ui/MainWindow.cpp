@@ -203,6 +203,7 @@ const SketchToolDef kSketchTools[] = {
     {"sketch.text", SketchEditor::Tool::Text},
     {"sketch.trim", SketchEditor::Tool::Trim},             {"sketch.extend", SketchEditor::Tool::Extend},
     {"sketch.offset", SketchEditor::Tool::Offset},         {"sketch.mirror", SketchEditor::Tool::Mirror},
+    {"sketch.linearPattern", SketchEditor::Tool::LinearPattern}, {"sketch.circularPattern", SketchEditor::Tool::CircularPattern},
     {"sketch.convert", SketchEditor::Tool::Convert},       {"sketch.doctor", SketchEditor::Tool::Doctor},
 };
 
@@ -687,6 +688,10 @@ void MainWindow::registerCommands() {
          tr("Copy curves or a whole contour at a distance, dimensioned")},
         {"sketch.mirror", tr("Sketch Mirror"), "sketch-mirror", QKeySequence(),
          tr("Mirror entities about a line; the copies stay symmetric")},
+        {"sketch.linearPattern", tr("Linear Sketch Pattern"), "sketch-linear-pattern", QKeySequence(),
+         tr("Copies in a row, or rows and columns, along lines or at angles; each copy follows its seed")},
+        {"sketch.circularPattern", tr("Circular Sketch Pattern"), "sketch-circular-pattern", QKeySequence(),
+         tr("Copies round a centre, a whole turn or part of one; each copy follows its seed")},
         {"sketch.convert", tr("Project Edges"), "convert", QKeySequence(),
          tr("Copy model edges, or all edges of a face, into the sketch")},
         {"sketch.doctor", tr("Sketch Doctor"), "issues", QKeySequence(),
@@ -941,6 +946,7 @@ void MainWindow::buildCommandBar() {
     m_commandBar->addFlyout(sketch, tr("Ellipse"), {"sketch.ellipse", "sketch.partialEllipse"});
     m_commandBar->addGroup(sketch, {"sketch.polygon", "sketch.text", "sketch.point"});
     m_commandBar->addGroup(sketch, {"sketch.fillet", "sketch.offset", "sketch.convert", "sketch.mirror"});
+    m_commandBar->addFlyout(sketch, tr("Sketch Pattern"), {"sketch.linearPattern", "sketch.circularPattern"});
     m_commandBar->addFlyout(sketch, tr("Trim"), {"sketch.trim", "sketch.extend"});
     m_commandBar->addGroup(sketch, {"sketch.relation", "sketch.construction", "sketch.doctor", "sketch.importDxf"});
 
@@ -3500,6 +3506,29 @@ void MainWindow::runDemo(const QString& demo) {
             }
             spdlog::info("demo sketch-ellipses: {} curves, {} ellipses, {} partial, {} conics, {}, DOF {}, {} regions",
                          s.curves().size(), kinds[0], kinds[1], kinds[2], sketch::statusName(e->solveResult().status),
+                         e->solveResult().dof, e->contours().regions.size());
+            return;
+        }
+        if (demo == QLatin1String("sketch-patterns")) {
+            // A rectangle copied along a row, and a circle copied round the origin; then a copy
+            // selected, so the panel shows its pattern.
+            e->setTool(Tool::Rectangle);
+            clicks({{0, 0}, {8, 4}});
+            e->setTool(Tool::Circle);
+            clicks({{4, -10}, {5.5, -10}});
+            e->setTool(Tool::LinearPattern);
+            clicks({{4, 0}, {8, 2}, {4, 4}, {0, 2}});
+            const bool row = e->applyPattern();
+            e->setTool(Tool::CircularPattern);
+            clicks({{5.5, -10}});
+            const bool round = e->applyPattern();
+            e->setTool(Tool::Select);
+            const sketch::Sketch& s = e->sketch();
+            if (!s.patterns().empty() && !s.patterns().front().copies.empty()) {
+                e->select({s.patterns().front().copies.back().items.front()});
+            }
+            spdlog::info("demo sketch-patterns: row {} round {}; {} patterns, {} curves, {}, DOF {}, {} regions", row, round,
+                         s.patterns().size(), s.curves().size(), sketch::statusName(e->solveResult().status),
                          e->solveResult().dof, e->contours().regions.size());
             return;
         }

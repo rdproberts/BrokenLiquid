@@ -116,6 +116,9 @@ public:
                 }
             }
         }
+        for (const Pattern& p : sketch.patterns()) {
+            holdCopies(p);
+        }
         for (const Constraint& c : sketch.constraints()) {
             if (c.id != skip && (c.driving || !isDimension(c.type))) {
                 build(c);
@@ -203,6 +206,151 @@ private:
         std::sort(slots.begin(), slots.end());
         slots.erase(std::unique(slots.begin(), slots.end()), slots.end());
         eqs.push_back({constraint, std::move(slots), std::move(f)});
+    }
+
+    // A pattern's copies, each held to its seed: moved along the pattern's directions, or turned about
+    // its centre. A point its curve already holds in part (an arc's end on its circle, an ellipse's
+    // minor half axis at right angles, its ends on it) is held only in what is left, so the copies
+    // bring exactly as many equations as values.
+    using Place = std::function<P2(const Vec&, P2)>;
+    using Turn = std::function<P2(P2)>;
+    void holdCopies(const Pattern& p) {
+        std::vector<int> moveSlots;
+        auto lineSlots = [&](Id along, int& a, int& b) {
+            if (const Curve* k = along ? m_sketch.curve(along) : nullptr; k && k->type == CurveType::Line) {
+                a = P(k->p1);
+                b = P(k->p2);
+                moveSlots.insert(moveSlots.end(), {a, a + 1, b, b + 1});
+            }
+        };
+        int a1 = -1, b1 = -1, a2 = -1, b2 = -1, ce = -1;
+        if (p.kind == PatternKind::Linear) {
+            lineSlots(p.along, a1, b1);
+            lineSlots(p.along2, a2, b2);
+        } else if (m_sketch.point(p.center)) {
+            ce = P(p.center);
+            moveSlots.insert(moveSlots.end(), {ce, ce + 1});
+        }
+        const P2 fixed1{std::cos(p.angle), std::sin(p.angle)}, fixed2{std::cos(p.angle2), std::sin(p.angle2)};
+        auto unit = [](const Vec& v, int a, int b, P2 fallback) {
+            if (a < 0) {
+                return fallback;
+            }
+            const double dx = v[b] - v[a], dy = v[b + 1] - v[a + 1], n = std::hypot(dx, dy);
+            return n > 0.0 ? P2{dx / n, dy / n} : fallback;
+        };
+        const double step = patternStep(p);
+        for (const PatternCopy& c : p.copies) {
+            Place place;
+            Turn turn;
+            if (p.kind == PatternKind::Linear) {
+                const double d1 = c.i * p.spacing, d2 = c.j * p.spacing2;
+                place = [=](const Vec& v, P2 q) {
+                    const P2 u = unit(v, a1, b1, fixed1), w = unit(v, a2, b2, fixed2);
+                    return P2{q.x + u.x * d1 + w.x * d2, q.y + u.y * d1 + w.y * d2};
+                };
+                turn = [](P2 d) { return d; };
+            } else {
+                const double t = c.i * step, ct = std::cos(t), st = std::sin(t);
+                place = [=](const Vec& v, P2 q) {
+                    const double ox = ce >= 0 ? v[ce] : 0.0, oy = ce >= 0 ? v[ce + 1] : 0.0;
+                    const double rx = q.x - ox, ry = q.y - oy;
+                    return P2{ox + ct * rx - st * ry, oy + st * rx + ct * ry};
+                };
+                turn = [=](P2 d) { return P2{ct * d.x - st * d.y, st * d.x + ct * d.y}; };
+            }
+            for (size_t n = 0; n < p.seeds.size() && n < c.items.size(); ++n) {
+                holdCopy(p.seeds[n], c.items[n], place, turn, moveSlots);
+            }
+        }
+    }
+
+    void holdCopy(Id seed, Id copy, const Place& place, const Turn& turn, const std::vector<int>& moveSlots) {
+        // The copy's point where the instance puts the seed's.
+        auto whole = [&](Id from, Id to) {
+            const int f = P(from), t = P(to);
+            if (f < 0 || t < 0) {
+                return;
+            }
+            std::vector<int> slots = moveSlots;
+            slots.insert(slots.end(), {f, f + 1, t, t + 1});
+            add(0, slots, [place, f, t](const Vec& v) { return v[t] - place(v, {v[f], v[f + 1]}).x; });
+            add(0, slots, [place, f, t](const Vec& v) { return v[t + 1] - place(v, {v[f], v[f + 1]}).y; });
+        };
+        // The copy's point on the ray from its centre the instance turns the seed's ray to.
+        auto bearing = [&](Id fromCentre, Id from, Id toCentre, Id to) {
+            const int fc = P(fromCentre), f = P(from), tc = P(toCentre), t = P(to);
+            if (fc < 0 || f < 0 || tc < 0 || t < 0) {
+                return;
+            }
+            std::vector<int> slots = moveSlots;
+            slots.insert(slots.end(), {fc, fc + 1, f, f + 1, tc, tc + 1, t, t + 1});
+            add(0, slots, [turn, fc, f, tc, t](const Vec& v) {
+                const P2 want = turn({v[f] - v[fc], v[f + 1] - v[fc + 1]});
+                const double x = v[t] - v[tc], y = v[t + 1] - v[tc + 1];
+                return std::atan2(x * want.y - y * want.x, x * want.x + y * want.y) * std::hypot(want.x, want.y);
+            });
+        };
+        const Curve* a = m_sketch.curve(seed);
+        const Curve* b = m_sketch.curve(copy);
+        if (!a || !b) {
+            if (!a && !b && m_sketch.point(seed) && m_sketch.point(copy)) {
+                whole(seed, copy);
+            }
+            return;
+        }
+        if (a->type != b->type || a->points.size() != b->points.size()) {
+            return;
+        }
+        switch (a->type) {
+        case CurveType::Line:
+            whole(a->p1, b->p1);
+            whole(a->p2, b->p2);
+            break;
+        case CurveType::Circle: {
+            whole(a->center, b->center);
+            const int ra = m_radiusSlot.at(a->id), rb = m_radiusSlot.at(b->id);
+            add(0, {ra, rb}, [ra, rb](const Vec& v) { return v[rb] - v[ra]; });
+            break;
+        }
+        case CurveType::Arc:
+            whole(a->center, b->center);
+            whole(a->p1, b->p1);
+            bearing(a->center, a->p2, b->center, b->p2);
+            break;
+        case CurveType::Ellipse: {
+            if (a->points.size() != 2) {
+                break;
+            }
+            whole(a->center, b->center);
+            whole(a->points[0], b->points[0]);
+            const int fc = P(a->center), fm = P(a->points[1]), tc = P(b->center), tm = P(b->points[1]);
+            add(0, {fc, fc + 1, fm, fm + 1, tc, tc + 1, tm, tm + 1}, [fc, fm, tc, tm](const Vec& v) {
+                return std::hypot(v[tm] - v[tc], v[tm + 1] - v[tc + 1]) - std::hypot(v[fm] - v[fc], v[fm + 1] - v[fc + 1]);
+            });
+            if (hasEnds(*a) && hasEnds(*b)) {
+                bearing(a->center, a->p1, b->center, b->p1);
+                bearing(a->center, a->p2, b->center, b->p2);
+            }
+            break;
+        }
+        case CurveType::Conic:
+            whole(a->p1, b->p1);
+            whole(a->p2, b->p2);
+            whole(a->points.at(0), b->points.at(0));
+            break;
+        case CurveType::Spline:
+            for (size_t n = 0; n < a->points.size(); ++n) {
+                whole(a->points[n], b->points[n]);
+            }
+            if (a->startHandle && b->startHandle) {
+                whole(a->startHandle, b->startHandle);
+            }
+            if (a->endHandle && b->endHandle) {
+                whole(a->endHandle, b->endHandle);
+            }
+            break;
+        }
     }
 
     // Radius of a circle or arc as an expression, plus the values it reads.
@@ -782,25 +930,69 @@ bool iterate(System& sys, const Eigen::VectorXd& invWeight, int maxIterations, d
     Eigen::SimplicialLDLT<Eigen::SparseMatrix<double>> ldlt;
     Eigen::SparseMatrix<double> identity(m, m);
     identity.setIdentity();
+    const Eigen::Index n = sys.variables();
     for (iterations = 1; iterations <= maxIterations; ++iterations) {
         const Eigen::SparseMatrix<double> j = sys.jacobian(sys.x);
         const Eigen::SparseMatrix<double> jw = j * invWeight.asDiagonal();
-        const Eigen::SparseMatrix<double> a = jw * j.transpose();
+        // The step that meets the equations (to first order) changing the values least, weighted:
+        // dx = W J^T y with (J W J^T + damping) y = -f. A value read by very many equations (a
+        // pattern's seed, centre or line, which every copy reads) makes J W J^T dense; then the same
+        // step comes from the larger but sparse system [-W^-1 J^T; J damping] [dx; y] = [0; -f].
+        Eigen::VectorXd rowWeight = Eigen::VectorXd::Zero(m);
+        Eigen::Index densest = 0;
+        for (Eigen::Index c = 0; c < j.outerSize(); ++c) {
+            densest = std::max<Eigen::Index>(densest, j.outerIndexPtr()[c + 1] - j.outerIndexPtr()[c]);
+            for (Eigen::SparseMatrix<double>::InnerIterator it(j, c); it; ++it) {
+                rowWeight[it.row()] += it.value() * it.value() * invWeight[c];
+            }
+        }
+        const bool saddle = densest > 64;
         double scale = 1.0;
         for (Eigen::Index i = 0; i < m; ++i) {
-            scale = std::max(scale, a.coeff(i, i));
+            scale = std::max(scale, rowWeight[i]);
+        }
+        Eigen::SparseMatrix<double> a;
+        std::vector<Eigen::Triplet<double>> kkt;
+        if (saddle) {
+            kkt.reserve(static_cast<size_t>(n + m + j.nonZeros()));
+            for (Eigen::Index c = 0; c < n; ++c) {
+                kkt.emplace_back(c, c, -1.0 / invWeight[c]);
+                for (Eigen::SparseMatrix<double>::InnerIterator it(j, c); it; ++it) {
+                    kkt.emplace_back(n + it.row(), c, it.value()); // the lower half is all LDLT reads
+                }
+            }
+        } else {
+            a = jw * j.transpose();
         }
         const double before = f.squaredNorm();
         bool accepted = false;
         for (int attempt = 0; attempt < 12 && !accepted; ++attempt) {
-            const Eigen::SparseMatrix<double> damped = a + (lambda * scale) * identity;
-            ldlt.compute(damped);
-            if (ldlt.info() != Eigen::Success) {
-                lambda *= 10.0;
-                continue;
+            Eigen::VectorXd dx;
+            if (saddle) {
+                std::vector<Eigen::Triplet<double>> t = kkt;
+                for (Eigen::Index i = 0; i < m; ++i) {
+                    t.emplace_back(n + i, n + i, lambda * scale);
+                }
+                Eigen::SparseMatrix<double> k(n + m, n + m);
+                k.setFromTriplets(t.begin(), t.end());
+                ldlt.compute(k);
+                if (ldlt.info() != Eigen::Success) {
+                    lambda *= 10.0;
+                    continue;
+                }
+                Eigen::VectorXd rhs = Eigen::VectorXd::Zero(n + m);
+                rhs.tail(m) = -f;
+                dx = ldlt.solve(rhs).head(n);
+            } else {
+                const Eigen::SparseMatrix<double> damped = a + (lambda * scale) * identity;
+                ldlt.compute(damped);
+                if (ldlt.info() != Eigen::Success) {
+                    lambda *= 10.0;
+                    continue;
+                }
+                const Eigen::VectorXd y = ldlt.solve(-f);
+                dx = jw.transpose() * y;
             }
-            const Eigen::VectorXd y = ldlt.solve(-f);
-            const Eigen::VectorXd dx = jw.transpose() * y;
             Vec trial = sys.x;
             for (Eigen::Index c = 0; c < dx.size(); ++c) {
                 trial[sys.slotOf[c]] += dx[c];
@@ -1090,13 +1282,26 @@ bool holdsAnything(const Sketch& sketch, const Constraint& c) {
 
 SolveResult solve(Sketch& sketch, const SolveOptions& options) {
     SolveResult result;
-    System sys(sketch, 0);
-
-    Eigen::VectorXd invWeight = Eigen::VectorXd::Ones(sys.variables());
     std::vector<DragTarget> drags = options.moreDrags;
     if (options.dragPoint) {
         drags.push_back({options.dragPoint, options.dragX, options.dragY});
     }
+    // A dragged seed starts under the pointer, its copies with it: otherwise every copy would pull
+    // it back a little, a big pattern noticeably. Put back if the solve fails.
+    std::vector<std::pair<Id, P2>> was;
+    if (!sketch.patterns().empty()) {
+        for (const DragTarget& d : drags) {
+            if (Point* p = sketch.point(d.point); p && !p->fixed && !sketch.copyOf(d.point)) {
+                was.push_back({d.point, {p->x, p->y}});
+                p->x = d.x;
+                p->y = d.y;
+            }
+        }
+    }
+    sketch.updatePatterns(); // copies in line with their seeds before they are held to them
+    System sys(sketch, 0);
+
+    Eigen::VectorXd invWeight = Eigen::VectorXd::Ones(sys.variables());
     for (const DragTarget& d : drags) {
         if (const Point* p = sketch.point(d.point); p && !p->fixed) {
             const int s = sys.pointSlot(d.point);
@@ -1111,6 +1316,12 @@ SolveResult solve(Sketch& sketch, const SolveOptions& options) {
     if (result.converged) {
         sys.writeBack(sketch);
         sketch.placeTexts(); // their letters follow where they start, or the curve they follow
+    } else if (!was.empty()) {
+        for (const auto& [id, at] : was) {
+            sketch.point(id)->x = at.x;
+            sketch.point(id)->y = at.y;
+        }
+        sketch.updatePatterns();
     }
     if (!options.analyse) {
         return result;

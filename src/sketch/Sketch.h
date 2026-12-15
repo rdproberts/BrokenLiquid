@@ -126,6 +126,42 @@ struct Text {
     bool operator==(const Text&) const = default;
 };
 
+// Sketch patterns (PLAN.md 12.1): copies of some curves and points in rows along one or two
+// directions, or round a centre. The solver holds each copy to its seed, moved along or turned about
+// the centre, so the seed's relations and dimensions shape every copy and the copies add no freedom
+// of their own. Otherwise copies are ordinary curves that relations and features can use.
+enum class PatternKind { Linear, Circular };
+struct PatternCopy {
+    int i = 0, j = 0;      // which instance: along the first and the second direction, or round
+    std::vector<Id> items; // the copy of each seed, in the order of the seeds
+    bool operator==(const PatternCopy&) const = default;
+};
+struct Pattern {
+    Id id = 0;
+    int number = 0;
+    PatternKind kind = PatternKind::Linear;
+    std::vector<Id> seeds; // curves and sketch points
+    // Linear: `count` in a row `spacing` apart along the first direction (the seed's place counted),
+    // and `count2` such rows `spacing2` apart along the second. A direction follows a line, from its
+    // first point to its second, or with none is at its angle. Negative spacing runs the other way.
+    Id along = 0, along2 = 0;
+    double angle = 0.0, angle2 = 1.5707963267948966;
+    double spacing = 10.0, spacing2 = 10.0;
+    int count = 3, count2 = 1;
+    // Circular: `count` places round `center` (the seed's counted) over `sweep` radians, counter-
+    // clockwise (negative: clockwise); a whole turn spaces them evenly round it.
+    Id center = 0;
+    double sweep = 6.283185307179586;
+    std::vector<std::pair<int, int>> skip; // instances left out
+    std::vector<PatternCopy> copies;       // every other instance
+
+    bool operator==(const Pattern&) const = default;
+};
+// How many instances along each direction (a circular pattern has one row), the seed's included.
+inline int patternRows(const Pattern& p) { return p.kind == PatternKind::Linear ? p.count2 : 1; }
+// The angle between neighbouring places of a circular pattern (0 for a linear one).
+double patternStep(const Pattern& p);
+
 enum class ConstraintType {
     // Relations
     Coincident,    // point, point
@@ -206,6 +242,22 @@ public:
     // this for every text after a solve.
     void placeText(Id text);
     void placeTexts();
+    // A pattern of `spec.seeds` as `spec` says, with its copies made. Seeds that cannot be copied (a
+    // text's curves, the origin, points of curves) are dropped. Returns 0 if none is left, the
+    // pattern has no other instance, `along` is not a line or `center` not a point.
+    Id addPattern(Pattern spec);
+    // Brings a pattern's copies in line with its seeds, counts and skipped instances: missing ones
+    // are made where the pattern puts them, those no longer wanted go, and a copy whose seed changed
+    // shape (a circle trimmed to an arc, a spline given a point) is made again. The solver does this
+    // for every pattern before a solve.
+    void updatePattern(Id pattern);
+    void updatePatterns();
+    // Where the instance (i, j) of a pattern puts a point of its seeds, with the pattern's line and
+    // centre where they are now.
+    P2 patternPlace(const Pattern& p, int i, int j, P2 at) const;
+    // The pattern a curve or point is a copy in (one of a copy curve's own points counts), and which
+    // instance: nullptr if it is none.
+    const Pattern* copyOf(Id id, int* i = nullptr, int* j = nullptr) const;
     // A point of a letter's outline: not one to show, pick or snap to (the text's anchor is).
     bool isLetterPoint(const Point& p) const {
         const Curve* c = p.owner ? curve(p.owner) : nullptr;
@@ -218,10 +270,12 @@ public:
     // A dimension; without a value it takes the current measured value.
     Id addDimension(ConstraintType type, std::vector<Id> refs, std::optional<double> value = std::nullopt);
 
-    // Removes a point, curve (and its own points), text (and its curves) or constraint, plus every
-    // constraint that refers to something removed. A text's curve or anchor takes the text with it;
-    // a text that followed a removed curve stays where it was, straight. Returns false if the id is
-    // unknown or the origin.
+    // Removes a point, curve (and its own points), text (and its curves), pattern (and its copies) or
+    // constraint, plus every constraint that refers to something removed. A text's curve or anchor
+    // takes the text with it; a text that followed a removed curve stays where it was, straight. A
+    // pattern's copy takes its instance (it is skipped from then on), a seed its copies, the last
+    // seed the pattern; a pattern whose line goes keeps its direction, and one whose centre goes gets
+    // a point of its own there. Returns false if the id is unknown or the origin.
     bool remove(Id id);
 
     Point* point(Id id);
@@ -232,6 +286,8 @@ public:
     const Constraint* constraint(Id id) const;
     Text* text(Id id);
     const Text* text(Id id) const;
+    Pattern* pattern(Id id);
+    const Pattern* pattern(Id id) const;
 
     // Each list is kept in id order, which lookups rely on: change the items in place, but add and
     // remove them only through the functions above.
@@ -239,10 +295,12 @@ public:
     const std::vector<Curve>& curves() const { return m_curves; }
     const std::vector<Constraint>& constraints() const { return m_constraints; }
     const std::vector<Text>& texts() const { return m_texts; }
+    const std::vector<Pattern>& patterns() const { return m_patterns; }
     std::vector<Point>& points() { return m_points; }
     std::vector<Curve>& curves() { return m_curves; }
     std::vector<Constraint>& constraints() { return m_constraints; }
     std::vector<Text>& texts() { return m_texts; }
+    std::vector<Pattern>& patterns() { return m_patterns; }
 
     double arcRadius(const Curve& arc) const;
     // Current value of a dimension measured from the geometry (what a driven dimension shows).
@@ -271,8 +329,10 @@ private:
     std::vector<Curve> m_curves;
     std::vector<Constraint> m_constraints;
     std::vector<Text> m_texts;
+    std::vector<Pattern> m_patterns;
 
     void makeTextCurves(Text& t);
+    Id copyItem(Id seed, const Pattern& p, int i, int j); // a copy of a seed, put in place
 };
 
 } // namespace bl::sketch

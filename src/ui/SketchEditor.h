@@ -90,6 +90,8 @@ public:
         Extend,
         Offset,
         Mirror,
+        LinearPattern,
+        CircularPattern,
         Convert,
         Doctor,
     };
@@ -143,6 +145,13 @@ public:
     // Offset / Mirror: apply to the picked entities (Enter does the same).
     bool applyOffset();
     bool applyMirror();
+    bool applyPattern();
+    sketch::Id selectedPattern() const; // a pattern a selected item is a seed or a copy in
+    void editPattern(sketch::Id pattern, const std::function<void(sketch::Pattern&)>& change);
+    // A pattern's counts, spacing and directions (or centre and angle). `picking`: the tool's own
+    // spec, whose line or centre can be picked in the sketch.
+    void addPatternControls(PanelGroup* g, const sketch::Pattern& p, bool picking,
+                            const std::function<void(std::function<void(sketch::Pattern&)>)>& apply);
     // Project Edges: copies a model edge, or every edge of a face, into the sketch (held fixed).
     void convertShape(const TopoDS_Shape& shape);
     // Sketch Doctor: repairs every problem it can.
@@ -312,6 +321,8 @@ private:
     bool m_offsetDimensions = true;
     std::set<Id> m_toolPicks; // Offset / Mirror entities
     Id m_mirrorAxis = 0;
+    sketch::Pattern m_patternSpec; // what the pattern tools make
+    int m_patternPick = 0;         // what a click picks: 1 the first direction's line, 2 the second's, 3 the centre
     bool m_pickAxis = false;
     bool m_shadeRegions = true;
     bool m_modelWasPickable = false;

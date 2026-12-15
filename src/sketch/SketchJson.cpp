@@ -7,6 +7,8 @@
 #include <algorithm>
 #include <cmath>
 #include <map>
+#include <numbers>
+#include <set>
 #include <stdexcept>
 #include <string>
 
@@ -29,7 +31,7 @@ const char* curveTypeName(CurveType t) {
 // looking: every id once (and below `next`, so new items never reuse one), every curve's points
 // there, every relation's references there, coordinates finite.
 void check(const Sketch& s, Id next) {
-    enum class Kind { Point, Curve, Constraint, Text };
+    enum class Kind { Point, Curve, Constraint, Text, Pattern };
     std::map<Id, Kind> ids;
     auto fresh = [&](Id id, Kind kind, const char* what) {
         if (id <= 0 || id >= next || !ids.emplace(id, kind).second) {
@@ -128,6 +130,43 @@ void check(const Sketch& s, Id next) {
             }
         }
     }
+    std::set<Id> copies;
+    for (const Pattern& p : s.patterns()) {
+        fresh(p.id, Kind::Pattern, "pattern");
+        const std::string name = "pattern " + std::to_string(p.id);
+        auto line = [&](Id id) {
+            const Curve* k = s.curve(id);
+            return id == 0 || (k && k->type == CurveType::Line && !k->text);
+        };
+        const bool linear = p.kind == PatternKind::Linear;
+        const bool placed = linear ? line(p.along) && line(p.along2) && p.center == 0 && p.count2 >= 1
+                                   : s.point(p.center) && p.along == 0 && p.along2 == 0 && p.count2 == 1;
+        const bool sizes = std::isfinite(p.angle) && std::isfinite(p.angle2) && std::isfinite(p.spacing) &&
+                           std::isfinite(p.spacing2) && std::isfinite(p.sweep) && p.count >= 1 &&
+                           p.count <= 10000 && p.count2 <= 10000;
+        const bool seeds = std::all_of(p.seeds.begin(), p.seeds.end(), [&](Id id) {
+            const Curve* k = s.curve(id);
+            const Point* q = s.point(id);
+            return (k && !k->text) || (q && q->owner == 0 && id != s.origin());
+        });
+        if (!placed || !sizes || !seeds) {
+            throw std::runtime_error(name + " does not hold together");
+        }
+        for (const PatternCopy& c : p.copies) {
+            if (c.items.size() != p.seeds.size() || c.i < 0 || c.j < 0 || (c.i == 0 && c.j == 0)) {
+                throw std::runtime_error(name + " has a copy that does not fit it");
+            }
+            for (Id item : c.items) {
+                const Curve* k = s.curve(item);
+                const Point* q = s.point(item);
+                const bool there = item == 0 || (k && !k->text) || (q && q->owner == 0 && item != s.origin());
+                if (!there || (item && (!copies.insert(item).second ||
+                                        std::find(p.seeds.begin(), p.seeds.end(), item) != p.seeds.end()))) {
+                    throw std::runtime_error(name + " has a copy that is missing or not its own");
+                }
+            }
+        }
+    }
     for (const Constraint& k : s.constraints()) {
         fresh(k.id, Kind::Constraint, "relation");
         if (!std::isfinite(k.value)) {
@@ -135,7 +174,7 @@ void check(const Sketch& s, Id next) {
         }
         for (const Id r : k.refs) {
             const auto it = ids.find(r);
-            if (it == ids.end() || it->second == Kind::Constraint || it->second == Kind::Text) {
+            if (it == ids.end() || it->second == Kind::Constraint || it->second == Kind::Text || it->second == Kind::Pattern) {
                 throw std::runtime_error("relation " + std::to_string(k.id) + " refers to a missing item");
             }
         }
@@ -264,6 +303,36 @@ nlohmann::json Sketch::toJson() const {
         }
         j["texts"] = texts;
     }
+    if (!m_patterns.empty()) {
+        json patterns = json::array();
+        for (const Pattern& p : m_patterns) {
+            json copies = json::array();
+            for (const PatternCopy& c : p.copies) {
+                copies.push_back({{"i", c.i}, {"j", c.j}, {"items", c.items}});
+            }
+            json skip = json::array();
+            for (const auto& [i, k] : p.skip) {
+                skip.push_back({i, k});
+            }
+            patterns.push_back({{"id", p.id},
+                                {"number", p.number},
+                                {"kind", p.kind == PatternKind::Linear ? "linear" : "circular"},
+                                {"seeds", p.seeds},
+                                {"along", p.along},
+                                {"along2", p.along2},
+                                {"angle", p.angle},
+                                {"angle2", p.angle2},
+                                {"spacing", p.spacing},
+                                {"spacing2", p.spacing2},
+                                {"count", p.count},
+                                {"count2", p.count2},
+                                {"center", p.center},
+                                {"sweep", p.sweep},
+                                {"skip", skip},
+                                {"copies", copies}});
+        }
+        j["patterns"] = patterns;
+    }
     return j;
 }
 
@@ -370,7 +439,35 @@ bool Sketch::fromJson(const nlohmann::json& j, Sketch& out, std::string* error) 
             }
             s.m_texts.push_back(std::move(x));
         }
+        for (const auto& p : j.value("patterns", json::array())) {
+            Pattern x;
+            x.id = p.at("id").get<Id>();
+            x.number = p.value("number", 0);
+            x.kind = p.value("kind", std::string("linear")) == "circular" ? PatternKind::Circular : PatternKind::Linear;
+            x.seeds = p.value("seeds", std::vector<Id>{});
+            x.along = p.value("along", 0);
+            x.along2 = p.value("along2", 0);
+            x.angle = p.value("angle", 0.0);
+            x.angle2 = p.value("angle2", std::numbers::pi / 2.0);
+            x.spacing = p.value("spacing", 10.0);
+            x.spacing2 = p.value("spacing2", 10.0);
+            x.count = p.value("count", 1);
+            x.count2 = p.value("count2", 1);
+            x.center = p.value("center", 0);
+            x.sweep = p.value("sweep", 2.0 * std::numbers::pi);
+            for (const auto& k : p.value("skip", json::array())) {
+                const auto ij = k.get<std::vector<int>>();
+                if (ij.size() == 2) {
+                    x.skip.push_back({ij[0], ij[1]});
+                }
+            }
+            for (const auto& c : p.value("copies", json::array())) {
+                x.copies.push_back({c.value("i", 0), c.value("j", 0), c.value("items", std::vector<Id>{})});
+            }
+            s.m_patterns.push_back(std::move(x));
+        }
         auto byId = [](const auto& a, const auto& b) { return a.id < b.id; };
+        std::stable_sort(s.m_patterns.begin(), s.m_patterns.end(), byId);
         std::stable_sort(s.m_texts.begin(), s.m_texts.end(), byId);
         std::stable_sort(s.m_points.begin(), s.m_points.end(), byId);
         std::stable_sort(s.m_curves.begin(), s.m_curves.end(), byId);

@@ -264,12 +264,14 @@ A sketch of a part. Coordinates are in the sketch, from its origin.
 - `dimensions`
 - `name` (can be set)
 - `origin`: The sketch's origin, a fixed point.
+- `patterns`
 - `points`: The points drawn on their own.
 - `status`: "fully defined", "under defined" or "over defined".
 - `texts`
 - `visible` (can be set)
 - `arc(center, start, end, construction=False) -> Entity`: Counter-clockwise from start to end.
 - `circle(center, radius=None, diameter=None, construction=False) -> Entity`
+- `circular_pattern(items, count=6, center=None, angle=360.0) -> Pattern`: Copies of items (curves and sketch points) round center (the origin by default; a point, (x, y) or a circle, arc or ellipse, its centre): count places, the seed's counted, over angle degrees counter-clockwise (negative: clockwise). 360 spaces them evenly round; less puts the last one at the end. Each copy follows its seed.
 - `coincident(point: Entity, other: Entity)`: Holds a point on another point or on a curve.
 - `collinear(*args)`
 - `concentric(*args)`
@@ -282,6 +284,7 @@ A sketch of a part. Coordinates are in the sketch, from its origin.
 - `horizontal(*args)`: Lines, or two points.
 - `import_dxf(path) -> list[Entity]`: Adds the lines, arcs, circles, ellipses and splines of a DXF file, in millimetres, at the sketch's origin. Ends that meet are joined. Returns the new entities.
 - `line(start, end, construction=False) -> Entity`: From place to place: (x, y), or a point of the sketch, such as the end of another line, to be joined to.
+- `linear_pattern(items, spacing, count=3, direction=0.0, spacing2=None, count2=1, direction2=90.0) -> Pattern`: Copies of items (curves and sketch points) in a row: count places (the seed's counted) spacing apart along direction, a line to follow or an angle in degrees. count2 rows of them stack spacing2 apart along direction2. Each copy follows its seed, so dimensions of the seed change them all.
 - `midpoint(*args)`
 - `mirror(items: list[Entity], axis: Entity) -> list[Entity]`
 - `offset(curves: list[Entity], distance) -> list[Entity]`
@@ -474,6 +477,26 @@ A view on a sheet.
 - `position` (can be set): Where the model's origin is: mm from the sheet's lower left corner.
 - `scale`: 0.5 is 1:2.
 - `delete()`
+
+### Pattern
+
+Copies of curves and points in rows or round a centre. Each copy follows its seed: change the seed (or dimension it) and every copy changes.
+
+- `angle` (can be set): How far round a circular pattern goes, degrees, counter-clockwise (negative: clockwise); 360 spaces the copies evenly.
+- `center`: The point a circular pattern goes round, or None.
+- `copies`: One list per place, the seeds' copies in their order.
+- `count` (can be set): How many places in a row, or round the centre, the seed's counted.
+- `count2` (can be set): How many rows.
+- `direction` (can be set): The line the rows follow, or their angle in degrees.
+- `direction2` (can be set): The line the rows are stacked along, or its angle in degrees.
+- `kind`
+- `name`
+- `seeds`: What it copies.
+- `skipped`: The places whose copies were deleted, as (i, j): they stay empty until restore().
+- `spacing` (can be set): How far apart the places in a row are.
+- `spacing2` (can be set): How far apart the rows are.
+- `delete()`: Removes the copies; the seeds stay.
+- `restore()`: Brings back the copies that were deleted.
 
 ### Text
 
