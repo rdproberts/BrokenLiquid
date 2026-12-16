@@ -80,6 +80,11 @@ std::vector<Slot> slotsOf(PartModel& m) {
                 }
             }
             break;
+        case FeatureType::Rib:
+            add("Thickness", Kind::Length, &f.rib.thickness);
+            add("Draft", Kind::Angle, &f.rib.draft, Slot::Range::Any);
+            break;
+        case FeatureType::Dome: add("Height", Kind::Length, &f.dome.height, Slot::Range::Any); break;
         case FeatureType::Primitive: {
             PrimitiveParams& p = f.primitive;
             if (p.kind != PrimitiveKind::Pipe || !p.followPath) {

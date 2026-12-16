@@ -31,6 +31,8 @@ QString iconFor(const doc::Feature& f) {
     case doc::FeatureType::Fillet: return QStringLiteral("fillet");
     case doc::FeatureType::Chamfer: return QStringLiteral("chamfer");
     case doc::FeatureType::Primitive: return PrimitiveCommand::icon(f.primitive.kind);
+    case doc::FeatureType::Rib: return f.rib.web ? QStringLiteral("web") : QStringLiteral("rib");
+    case doc::FeatureType::Dome: return QStringLiteral("dome");
     case doc::FeatureType::Shell: return QStringLiteral("shell");
     case doc::FeatureType::Draft: return QStringLiteral("draft");
     case doc::FeatureType::Plane: return QStringLiteral("plane");

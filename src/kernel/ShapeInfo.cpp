@@ -102,16 +102,33 @@ bool hasRational(const TopoDS_Shape& shape) {
     return false;
 }
 
+// Gauss-Kronrod can stall on rational spline patches, including the pole of
+// a dome and the curved wall of a sweep with its section held parallel.
+bool hasRationalPatch(const TopoDS_Shape& shape) {
+    for (TopExp_Explorer it(shape, TopAbs_FACE); it.More(); it.Next()) {
+        TopLoc_Location location;
+        const auto surface = BRep_Tool::Surface(TopoDS::Face(it.Current()), location);
+        if (const auto patch = Handle(Geom_BSplineSurface)::DownCast(surface)) {
+            if (patch->IsURational() || patch->IsVRational()) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
 constexpr double kAdaptive = 1e-9; // relative error of the adaptive integration
 } // namespace
 
 void volumeProperties(const TopoDS_Shape& shape, GProp_GProps& props) {
-    if (hasRational(shape)) {
+    if (!hasRational(shape)) {
+        BRepGProp::VolumeProperties(shape, props);
+    } else if (hasRationalPatch(shape)) {
+        BRepGProp::VolumeProperties(shape, props, kAdaptive);
+    } else {
         // Gauss-Kronrod by knot spans: the plain adaptive integration of volume can stray further
         // than the fixed one on these.
         BRepGProp::VolumePropertiesGK(shape, props, kAdaptive, false, true, true, true);
-    } else {
-        BRepGProp::VolumeProperties(shape, props);
     }
 }
 

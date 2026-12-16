@@ -4,6 +4,7 @@
 #include "kernel/Import.h"
 #include "kernel/Naming.h"
 #include "kernel/Primitives.h"
+#include "kernel/RibDome.h"
 #include "sketch/Sketch.h"
 #include "sketch/Solver.h"
 
@@ -81,6 +82,8 @@ enum class FeatureType {
     Move,
     Csys,
     Primitive,
+    Rib,
+    Dome,
     Unknown, // a feature this version cannot build (UnknownParams)
 };
 
@@ -138,6 +141,18 @@ struct PointRef {
 // a point (its distance from the sketch plane), or up to a surface (where the extrusion first
 // meets it; a face is extended to meet the whole profile).
 enum class EndCondition { Blind, ThroughAll, MidPlane, UpToVertex, UpToSurface };
+
+struct RibParams : kernel::RibSizes {
+    QUuid sketch;
+    bool operator==(const RibParams&) const = default;
+};
+
+struct DomeParams {
+    std::vector<kernel::FaceRef> faces;
+    double height = 3.0;
+    bool continuous = false;
+    bool operator==(const DomeParams&) const = default;
+};
 
 using kernel::PrimitiveKind;
 inline constexpr std::array primitiveNames{"Box", "Cylinder", "Sphere", "Cone", "Torus", "Spring", "Pipe"};
@@ -493,6 +508,8 @@ struct Feature {
     QUuid body; // the body this feature creates (imports; bosses that start a new body)
     ImportParams import;
     PrimitiveParams primitive;
+    RibParams rib;
+    DomeParams dome;
     ExtrudeParams extrude;
     RevolveParams revolve;
     FilletParams fillet;
@@ -523,11 +540,12 @@ struct Feature {
                chamfer == o.chamfer && shell == o.shell && draft == o.draft && plane == o.plane &&
                mirror == o.mirror && pattern == o.pattern && hole == o.hole && sweep == o.sweep && loft == o.loft &&
                axis == o.axis && point == o.point && combine == o.combine && move == o.move && csys == o.csys &&
-               primitive == o.primitive && unknown == o.unknown;
+               primitive == o.primitive && rib == o.rib && dome == o.dome && unknown == o.unknown;
     }
     // The sketches a sketch-based feature (extrude, revolve, hole, sweep, loft) uses; none for others.
     std::vector<QUuid> sketchesUsed() const {
         switch (type) {
+        case FeatureType::Rib: return {rib.sketch};
         case FeatureType::Extrude: return {extrude.sketch};
         case FeatureType::Revolve: return {revolve.sketch};
         case FeatureType::Hole: return {hole.sketch};
@@ -610,6 +628,7 @@ struct PartModel {
     int moveCount = 0;            // "Move1", "Copy2", ...
     int csysCount = 0;            // "Coordinate System1", ...
     std::array<int, primitiveNames.size()> primitiveCounts{};
+    int ribCount = 0, webCount = 0, domeCount = 0;
     // Data of add-ons (ADR 0009), kept as read and written back unchanged when the add-on that
     // owns it is not installed: the "addons" object of model.json (as JSON text) and the files
     // under addons/ in the part file.

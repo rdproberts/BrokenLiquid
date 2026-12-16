@@ -80,6 +80,54 @@ part.hole(face=base.end_cap, kind="counterbore", size="M6",
 
 } // namespace
 
+TEST_F(Python, RibWebAndDome) {
+    run(QStringLiteral(R"(
+p = bl.new_part()
+p.box(40,30,5)
+s = p.sketch(on="Top")
+s.line((-10,-15),(10,-15))
+rib = p.rib(s, "2mm", reverse=True, side="first")
+assert rib.type == "rib" and abs(p.volume - 6400) < 1e-5
+p.set_value("Rib1.Thickness", 3)
+p.equations = {"Rib1.Draft": "5deg"}
+assert p.volume > 6600
+before = p.values, p.volume, len(p.features)
+for bad in (lambda: p.set_value("Rib1.Draft", 90), lambda: p.rib(s,0), lambda: p.rib(s,1),
+            lambda: p.rib(s,1,side="wrong"), lambda: p.web(s,2,reverse=True)):
+    try:
+        bad()
+        assert False
+    except bl.Error as e:
+        assert str(e)
+    assert before == (p.values, p.volume, len(p.features))
+
+p = bl.new_part()
+p.box(40,30,5)
+p.box(4,30,15,at=(-12,0))
+p.box(4,30,15,at=(12,0))
+s = p.sketch(on="Top")
+s.line((-10,-15),(10,-15))
+web = p.web(s,2,reverse=True)
+assert web.type == "web" and abs(p.volume - 8800) < 1e-5
+p.set_value("Web1.Thickness", 4)
+a = p.cylinder(10,10,at=(40,0))
+b = p.cylinder(10,10,at=(60,0))
+d = p.dome([a.end_cap,b.end_cap],3)
+assert d.type == "dome"
+p.set_value("Dome1.Height", -2)
+p.save(FOLDER + "caps.blpart")
+q = bl.open(FOLDER + "caps.blpart")
+assert q.values == p.values and abs(q.volume - p.volume) < 1e-4
+for h in [0,-20]:
+    try:
+        p.set_value("Dome1.Height",h)
+        assert False
+    except bl.Error as e:
+        assert str(e)
+    assert p.values["Dome1.Height"] == -2
+)"));
+}
+
 TEST_F(Python, Primitives) {
     const auto out = run(QStringLiteral(R"(
 p = bl.new_part()

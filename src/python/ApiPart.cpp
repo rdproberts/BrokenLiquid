@@ -50,6 +50,8 @@ QString nextName(doc::PartModel& m, const doc::Feature& f) {
         const size_t i = static_cast<size_t>(f.primitive.kind);
         return numbered(doc::primitiveNames.at(i), m.primitiveCounts.at(i));
     }
+    case FeatureType::Rib: return f.rib.web ? numbered("Web", m.webCount) : numbered("Rib", m.ribCount);
+    case FeatureType::Dome: return numbered("Dome", m.domeCount);
     case FeatureType::Shell: return numbered("Shell", m.shellCount);
     case FeatureType::Draft: return numbered("Draft", m.draftCount);
     case FeatureType::Plane: return numbered("Plane", m.planeCount);
@@ -135,15 +137,21 @@ void changeDimensions(const PyPart& part, const QString& what, const std::functi
         // validate changed sizes even when suppression skips the build.
         for (size_t i = 0; i < m.features.size(); ++i) {
             const auto& f = m.features[i];
-            if (f.type != FeatureType::Primitive) {
+            if (f.type != FeatureType::Primitive && f.type != FeatureType::Rib && f.type != FeatureType::Dome) {
                 continue;
             }
             const auto& old = d.model().features[i];
-            const bool changed = f.primitive != old.primitive;
+            const bool changed = f.primitive != old.primitive || f.rib != old.rib || f.dome != old.dome;
             if (f.state == doc::FeatureState::Error && (changed || old.state != doc::FeatureState::Error)) {
                 fail(QStringLiteral("%1: %2").arg(f.name, f.message));
             }
             if (changed && (f.state == doc::FeatureState::Suppressed || f.state == doc::FeatureState::RolledBack)) {
+                if (f.type == FeatureType::Dome && std::abs(f.dome.height) <= 1e-6) {
+                    throw Error("Give the dome a non-zero height.");
+                }
+                if (f.type == FeatureType::Rib && (f.rib.draft < 0 || f.rib.draft >= 89)) {
+                    throw Error("Use a draft from 0 to less than 89 degrees.");
+                }
                 if (const auto why = kernel::primitiveSizeError(f.primitive); !why.empty()) {
                     fail(QStringLiteral("%1: %2").arg(f.name, QString::fromStdString(why)));
                 }
@@ -371,6 +379,29 @@ PySketch newSketch(const PyPart& part, const py::object& on, const std::string& 
 
 // --- Features -------------------------------------------------------------------------------------------
 
+auto wall(bool web) {
+    return [web](const PyPart& part, const PySketch& sketch, const py::object& thickness, const std::string& side,
+                 bool normal, bool reverse, const py::object& draft, const std::string& name) {
+        doc::Feature f;
+        f.type = FeatureType::Rib;
+        auto& p = f.rib;
+        p.web = web;
+        p.sketch = sketchId(part, sketch);
+        p.thickness = lengthOf(thickness, part.get().units());
+        p.normal = normal;
+        p.reverse = reverse;
+        p.draft = degreesOf(draft);
+        if (side == "first") {
+            p.side = kernel::RibSide::First;
+        } else if (side == "second") {
+            p.side = kernel::RibSide::Second;
+        } else if (side != "both") {
+            throw Error("Choose 'first', 'second' or 'both' for the thickness side.");
+        }
+        return add(part, std::move(f), name);
+    };
+}
+
 PyFeature addPrimitive(const PyPart& part, doc::PrimitiveParams p, const py::object& on, const py::object& at,
                        const py::object& angle, bool reverse, bool cut, bool merge, const std::string& name) {
     if (!on.is_none()) {
@@ -573,6 +604,8 @@ const char* typeName(FeatureType type) {
     case FeatureType::Fillet: return "fillet";
     case FeatureType::Chamfer: return "chamfer";
     case FeatureType::Primitive: return "primitive";
+    case FeatureType::Rib: return "rib";
+    case FeatureType::Dome: return "dome";
     case FeatureType::Shell: return "shell";
     case FeatureType::Draft: return "draft";
     case FeatureType::Plane: return "plane";
@@ -780,6 +813,9 @@ void definePart(py::module_& m) {
             })
         .def_property_readonly("type", [](const PyFeature& f) {
             const auto& feature = f.get();
+            if (feature.type == FeatureType::Rib && feature.rib.web) {
+                return std::string("web");
+            }
             if (feature.type == FeatureType::Primitive) {
                 return u8(QString::fromLatin1(doc::primitiveNames.at(static_cast<size_t>(feature.primitive.kind))).toLower());
             }
@@ -955,6 +991,26 @@ void definePart(py::module_& m) {
             "path"_a, "outer_diameter"_a, "wall"_a = 0.0, py::kw_only(), "on"_a = py::none(),
             "at"_a = py::none(), "angle"_a = 0.0, "cut"_a = false, "merge"_a = true, "name"_a = "",
             "A pipe along a sketch, edge or chain of edges. Zero wall makes a rod. Give on or at to relocate its start.")
+        .def("rib", wall(false), "sketch"_a, "thickness"_a, py::kw_only(), "side"_a = "both",
+             "normal"_a = false, "reverse"_a = false, "draft"_a = 0.0, "name"_a = "",
+             "Grow an open chain of lines or arcs to the body. Growth is to the right of the chord from "
+             "start to end, or along the sketch normal with normal=True. Reverse flips growth. "
+             "Use side='first', 'second' or 'both' (centred). Draft widens both sides towards the body in degrees.")
+        .def("web", wall(true), "sketch"_a, "thickness"_a, py::kw_only(), "side"_a = "both",
+             "normal"_a = false, "reverse"_a = false, "draft"_a = 0.0, "name"_a = "",
+             "Bridge two walls with a rib. Put the open sketch ends on the walls. Growth stops at the floor "
+             "or at the end of the shorter wall. The options are the same as for rib.")
+        .def("dome", [](const PyPart& part, const py::object& faces, const py::object& height,
+                        bool continuous, const std::string& name) {
+            doc::Feature f;
+            f.type = FeatureType::Dome;
+            f.dome.faces = faceRefs(part, faces);
+            f.dome.height = lengthOf(height, part.get().units());
+            f.dome.continuous = continuous;
+            return add(part, std::move(f), name);
+        }, "faces"_a, "height"_a, py::kw_only(), "continuous"_a = false, "name"_a = "",
+           "Raise an elliptical cap on one flat face or a list of faces. A negative height makes a dent. "
+           "Use continuous=True for a smooth join to upright flat or cylindrical sides.")
         .def("extrude", &extrude, "sketch"_a, "depth"_a = py::none(), py::kw_only(), "cut"_a = false, "mid_plane"_a = false,
              "reverse"_a = false, "depth2"_a = py::none(), "draft"_a = py::none(), "merge"_a = true, "up_to"_a = py::none(),
              "name"_a = "", "Extrudes a sketch. `depth2`: also the other way; `up_to`: a face or plane instead of a depth.")

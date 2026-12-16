@@ -45,6 +45,8 @@ add_library(bl_kernel STATIC
     kernel/Measure.cpp       kernel/Measure.h
     kernel/Naming.cpp        kernel/Naming.h
     kernel/Primitives.cpp    kernel/Primitives.h
+    kernel/Rib.cpp           kernel/RibDome.h
+    kernel/Dome.cpp
     kernel/Features.cpp      kernel/Features.h
     kernel/Fonts.cpp         kernel/Fonts.h)
 add_library(bl::kernel ALIAS bl_kernel)
@@ -196,6 +198,7 @@ add_library(bl_ui STATIC
     ui/RevolveCommand.cpp    ui/RevolveCommand.h
     ui/EdgeFeatureCommand.cpp ui/EdgeFeatureCommand.h
     ui/PrimitiveCommand.cpp  ui/PrimitiveCommand.h
+    ui/RibDomeCommand.cpp    ui/RibDomeCommand.h
     ui/ShellCommand.cpp      ui/ShellCommand.h
     ui/DraftCommand.cpp      ui/DraftCommand.h
     ui/PlaneCommand.cpp      ui/PlaneCommand.h

@@ -289,6 +289,9 @@ bool savePart(const PartModel& m, const QString& path, QString* error, const QBy
     for (size_t i = 0; i < primitiveNames.size(); ++i) {
         model["counters"][primitiveKey(i)] = m.primitiveCounts[i];
     }
+    model["counters"]["rib"] = m.ribCount;
+    model["counters"]["web"] = m.webCount;
+    model["counters"]["dome"] = m.domeCount;
     model["rollback"] = m.rollback;
 
     std::vector<std::pair<QString, QByteArray>> shapes;
@@ -405,6 +408,28 @@ bool savePart(const PartModel& m, const QString& path, QString* error, const QBy
             j["faces"] = faces;
             break;
         }
+        case FeatureType::Rib: {
+            const auto& p = f.rib;
+            j["type"] = "rib";
+            j["web"] = p.web;
+            j["sketch"] = idOf(p.sketch);
+            j["thickness"] = p.thickness;
+            j["draft"] = p.draft;
+            j["normal"] = p.normal;
+            j["reverse"] = p.reverse;
+            j["side"] = p.side == kernel::RibSide::First ? "first"
+                        : p.side == kernel::RibSide::Second ? "second" : "both";
+            break;
+        }
+        case FeatureType::Dome:
+            j["type"] = "dome";
+            j["height"] = f.dome.height;
+            j["continuous"] = f.dome.continuous;
+            j["faces"] = json::array();
+            for (const auto& ref : f.dome.faces) {
+                j["faces"].push_back(faceRefJson(ref));
+            }
+            break;
         case FeatureType::Primitive: {
             const PrimitiveParams& p = f.primitive;
             j["type"] = "primitive";
@@ -734,6 +759,9 @@ LoadedPart loadPart(const QString& path) {
         m.chamferCount = c.value("chamfer", 0);
         m.shellCount = c.value("shell", 0);
         m.draftCount = c.value("draft", 0);
+        m.ribCount = c.value("rib", 0);
+        m.webCount = c.value("web", 0);
+        m.domeCount = c.value("dome", 0);
         m.planeCount = c.value("plane", 0);
         m.mirrorCount = c.value("mirror", 0);
         m.holeCount = c.value("hole", 0);
@@ -832,6 +860,25 @@ LoadedPart loadPart(const QString& path) {
                     for (const json& r : j.at("faces")) {
                         p.faces.push_back(faceRefFrom(r));
                     }
+                }
+            } else if (type == "rib") {
+                f.type = FeatureType::Rib;
+                auto& p = f.rib;
+                p.web = j.value("web", false);
+                p.sketch = uuid(j, "sketch");
+                p.thickness = j.at("thickness").get<double>();
+                p.draft = j.value("draft", 0.0);
+                p.normal = j.value("normal", false);
+                p.reverse = j.value("reverse", false);
+                const auto side = j.value("side", "both");
+                p.side = side == "first" ? kernel::RibSide::First
+                         : side == "second" ? kernel::RibSide::Second : kernel::RibSide::Both;
+            } else if (type == "dome") {
+                f.type = FeatureType::Dome;
+                f.dome.height = j.at("height").get<double>();
+                f.dome.continuous = j.value("continuous", false);
+                for (const auto& ref : j.at("faces")) {
+                    f.dome.faces.push_back(faceRefFrom(ref));
                 }
             } else if (type == "primitive") {
                 const std::string kind = j.at("kind").get<std::string>();
