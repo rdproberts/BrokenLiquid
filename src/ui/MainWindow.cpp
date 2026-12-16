@@ -205,6 +205,7 @@ const SketchToolDef kSketchTools[] = {
     {"sketch.offset", SketchEditor::Tool::Offset},         {"sketch.mirror", SketchEditor::Tool::Mirror},
     {"sketch.linearPattern", SketchEditor::Tool::LinearPattern}, {"sketch.circularPattern", SketchEditor::Tool::CircularPattern},
     {"sketch.convert", SketchEditor::Tool::Convert},       {"sketch.doctor", SketchEditor::Tool::Doctor},
+    {"sketch.findRelations", SketchEditor::Tool::FindRelations},
 };
 
 Units defaultUnits() {
@@ -694,6 +695,8 @@ void MainWindow::registerCommands() {
          tr("Copies round a centre, a whole turn or part of one; each copy follows its seed")},
         {"sketch.convert", tr("Project Edges"), "convert", QKeySequence(),
          tr("Copy model edges, or all edges of a face, into the sketch")},
+        {"sketch.findRelations", tr("Add Relations to Sketch"), "relation-all", QKeySequence(),
+         tr("Add the relations the whole sketch's geometry already has, as for a drawing brought in without any")},
         {"sketch.doctor", tr("Sketch Doctor"), "issues", QKeySequence(),
          tr("Find gaps, open ends, overlaps and duplicates that stop a sketch making a clean profile")},
     };
@@ -948,7 +951,8 @@ void MainWindow::buildCommandBar() {
     m_commandBar->addGroup(sketch, {"sketch.fillet", "sketch.offset", "sketch.convert", "sketch.mirror"});
     m_commandBar->addFlyout(sketch, tr("Sketch Pattern"), {"sketch.linearPattern", "sketch.circularPattern"});
     m_commandBar->addFlyout(sketch, tr("Trim"), {"sketch.trim", "sketch.extend"});
-    m_commandBar->addGroup(sketch, {"sketch.relation", "sketch.construction", "sketch.doctor", "sketch.importDxf"});
+    m_commandBar->addFlyout(sketch, tr("Relations"), {"sketch.relation", "sketch.findRelations"});
+    m_commandBar->addGroup(sketch, {"sketch.construction", "sketch.doctor", "sketch.importDxf"});
 
     const int assemblyTab = m_commandBar->addTab(tr("Assembly"));
     m_assemblyTab = assemblyTab;

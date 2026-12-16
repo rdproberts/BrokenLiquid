@@ -32,6 +32,7 @@ const char* typeName(ConstraintType type) {
     case ConstraintType::Equal: return "Equal";
     case ConstraintType::Tangent: return "Tangent";
     case ConstraintType::Concentric: return "Concentric";
+    case ConstraintType::Curvature: return "Curvature";
     case ConstraintType::Midpoint: return "Midpoint";
     case ConstraintType::PointOnCurve: return "On Curve";
     case ConstraintType::Symmetric: return "Symmetric";
@@ -726,6 +727,42 @@ Id Sketch::addRelation(ConstraintType type, std::vector<Id> refs) {
             }
         } else {
             return 0;
+        }
+    } else if (type == ConstraintType::Curvature && c.refs.size() == 2) {
+        // Where the nearest ends of the two meet, joined if they are not yet; a fit spline's end
+        // there gets a handle, as for Tangent.
+        const Curve* a = curve(c.refs[0]);
+        const Curve* b = curve(c.refs[1]);
+        if (!a || !b || a == b || !hasEnds(*a) || !hasEnds(*b) || !(isFreeform(*a) || isFreeform(*b))) {
+            return 0;
+        }
+        Id ea = 0, eb = 0;
+        double best = 1e300;
+        for (Id x : {a->p1, a->p2}) {
+            for (Id y : {b->p1, b->p2}) {
+                const double d = std::hypot(point(x)->x - point(y)->x, point(x)->y - point(y)->y);
+                if (d < best) {
+                    best = d;
+                    ea = x;
+                    eb = y;
+                }
+            }
+        }
+        const bool joined = std::any_of(m_constraints.begin(), m_constraints.end(), [&](const Constraint& k) {
+            return k.type == ConstraintType::Coincident && k.refs.size() == 2 &&
+                   ((k.refs[0] == ea && k.refs[1] == eb) || (k.refs[0] == eb && k.refs[1] == ea));
+        });
+        const Id aid = a->id, bid = b->id;
+        const bool aFit = a->type == CurveType::Spline && a->fit, bFit = b->type == CurveType::Spline && b->fit;
+        const bool aEnd = ea == a->p2, bEnd = eb == b->p2;
+        if (!joined && !addRelation(ConstraintType::Coincident, {ea, eb})) {
+            return 0;
+        }
+        if (aFit) {
+            addHandle(aid, aEnd);
+        }
+        if (bFit) {
+            addHandle(bid, bEnd);
         }
     } else if (type == ConstraintType::Tangent && c.refs.size() == 2) {
         const Curve* a = curve(c.refs[0]);

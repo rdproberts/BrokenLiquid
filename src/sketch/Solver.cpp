@@ -580,6 +580,57 @@ private:
             }
             break;
         }
+        case ConstraintType::Curvature: {
+            // Tangent where the two meet, as Tangent has it, and bending alike there: the curvature
+            // of each, taken leaving the joint, adds up to nothing (the one comes into the joint
+            // bending as the other leaves it).
+            const Curve* k0 = r.size() == 2 ? s.curve(r[0]) : nullptr;
+            const Curve* k1 = r.size() == 2 ? s.curve(r[1]) : nullptr;
+            if (!k0 || !k1 || !hasEnds(*k0) || !hasEnds(*k1) || !(isFreeform(*k0) || isFreeform(*k1))) {
+                break;
+            }
+            const Id touch = touchPoint(*k0, *k1);
+            if (!touch) {
+                break;
+            }
+            Constraint tangent = c;
+            tangent.type = ConstraintType::Tangent;
+            build(tangent);
+            const P2 at{s.point(touch)->x, s.point(touch)->y};
+            auto bend = [&](const Curve& k, std::function<double(const Vec&)>& f, std::vector<int>& slots) {
+                const Point* a = s.point(k.p1);
+                const Point* b = s.point(k.p2);
+                const bool atEnd = touch == k.p2 ||
+                                   (touch != k.p1 && std::hypot(b->x - at.x, b->y - at.y) < std::hypot(a->x - at.x, a->y - at.y));
+                const double sign = atEnd ? -1.0 : 1.0;
+                if (k.type == CurveType::Line) {
+                    f = [](const Vec&) { return 0.0; };
+                    slots = {};
+                } else if (k.type == CurveType::Arc) {
+                    const int ce = P(k.center), p = P(k.p1);
+                    slots = {ce, ce + 1, p, p + 1};
+                    f = [ce, p, sign](const Vec& v) {
+                        return sign / std::max(1e-300, std::hypot(v[p] - v[ce], v[p + 1] - v[ce + 1]));
+                    };
+                } else {
+                    const SplineSlots spline = splineSlots(k);
+                    slots = spline.slots();
+                    f = [spline, atEnd, sign](const Vec& v) {
+                        const BSpline bs = spline.make(v);
+                        const double t = atEnd ? bs.last() : bs.first();
+                        const P2 d1 = bs.derivative(t), d2 = bs.derivative(t, 2);
+                        const double n = std::hypot(d1.x, d1.y);
+                        return sign * (d1.x * d2.y - d1.y * d2.x) / std::max(1e-300, n * n * n);
+                    };
+                }
+            };
+            std::function<double(const Vec&)> f0, f1;
+            std::vector<int> s0, s1;
+            bend(*k0, f0, s0);
+            bend(*k1, f1, s1);
+            add(id, join({s0, s1}), [f0, f1](const Vec& v) { return f0(v) + f1(v); });
+            break;
+        }
         case ConstraintType::Tangent: {
             if (r.size() != 2) {
                 break;

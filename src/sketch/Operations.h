@@ -110,4 +110,18 @@ const char* issueName(IssueKind kind);
 std::vector<Issue> diagnose(const Sketch& s, double gap);
 bool repair(Sketch& s, const Issue& issue);
 
+// --- Relations found in the geometry -----------------------------------------------------------
+
+// Which relations to look for, and how near the geometry has to be to them already.
+struct RelationSearch {
+    double within = 0.0; // how far a point may have to move for one to hold (0: only what holds now)
+    bool coincident = true, horizontal = true, vertical = true, tangent = true, concentric = true;
+};
+// Adds, over the whole sketch at once, the relations its geometry (nearly) has: curve ends and
+// points that meet, lines that run level or upright, a line and an arc or two arcs that meet
+// smoothly, circles and arcs round one centre. Relations the sketch has, or that the others imply,
+// are left out, as are a text's letters and a pattern's copies (their seeds' relations shape them).
+// Returns the relations added; the sketch is solved with them.
+std::vector<Id> addFoundRelations(Sketch& s, const RelationSearch& search = {});
+
 } // namespace bl::sketch

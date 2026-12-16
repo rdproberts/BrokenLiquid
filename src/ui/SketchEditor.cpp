@@ -106,6 +106,7 @@ QString glyphText(ConstraintType type) {
     case ConstraintType::Collinear: return QStringLiteral("Col");
     case ConstraintType::Equal: return QStringLiteral("=");
     case ConstraintType::Tangent: return QStringLiteral("T");
+    case ConstraintType::Curvature: return QStringLiteral("G2");
     case ConstraintType::Concentric: return QStringLiteral("Con");
     case ConstraintType::Midpoint: return QStringLiteral("Mid");
     case ConstraintType::PointOnCurve: return QStringLiteral("On");
@@ -1276,7 +1277,7 @@ void SketchEditor::clickAt(double u, double v) {
         pickClick(at);
         return;
     }
-    if (m_tool == Tool::Convert || m_tool == Tool::Doctor) {
+    if (m_tool == Tool::Convert || m_tool == Tool::Doctor || m_tool == Tool::FindRelations) {
         return;
     }
     const bool anchored = ((m_tool == Tool::Line || m_tool == Tool::Centerline) && !m_clicks.empty()) ||
@@ -2304,7 +2305,7 @@ std::vector<ConstraintType> SketchEditor::applicableRelations() const {
         // Tangent where a spline's (or a conic's) end meets a line, an arc or another curve, or a
         // line touches an ellipse; a point on it.
         if (points == 0 && splines + lines + rounds == 2) {
-            out = {T::Tangent};
+            out = {T::Tangent, T::Curvature};
         } else if (points == 1 && splines == 1 && lines + rounds == 0) {
             out = {T::PointOnCurve};
         }
@@ -2395,6 +2396,11 @@ void SketchEditor::addRelation(ConstraintType type) {
     case T::Perpendicular:
     case T::Collinear: sets.push_back(lines); break;
     case T::Concentric: sets.push_back(rounds); break;
+    case T::Curvature:
+        if (lines.size() + rounds.size() == 2) {
+            sets.push_back(lines.empty() ? rounds : std::vector<Id>{lines[0], rounds[0]});
+        }
+        break;
     case T::Tangent:
         if (!lines.empty() && !rounds.empty()) {
             sets.push_back({lines[0], rounds[0]});
@@ -3211,6 +3217,55 @@ void SketchEditor::rebuildPanel() {
         g->addRow(QString(), repairEvery);
         PanelGroup* summary = panel.addGroup(tr("Contours"));
         summary->addText(tr("Closed regions: %1\nOpen ends: %2").arg(closed).arg(m_contours.openEnds.size()));
+        break;
+    }
+    case Tool::FindRelations: {
+        panel.setMessage(tr("Adds, over the whole sketch, the relations its geometry already has: ends that meet, "
+                            "level and upright lines, smooth joins, shared centres. Relations it has, or that follow "
+                            "from the others, are left out; so are pattern copies and text."));
+        PanelGroup* g = panel.addGroup(tr("Look For"));
+        const std::pair<bool RelationSearch::*, QString> kinds[] = {
+            {&RelationSearch::coincident, tr("Coincident ends and points")},
+            {&RelationSearch::horizontal, tr("Horizontal lines")},
+            {&RelationSearch::vertical, tr("Vertical lines")},
+            {&RelationSearch::tangent, tr("Tangent joins")},
+            {&RelationSearch::concentric, tr("Concentric circles and arcs")},
+        };
+        for (const auto& [member, text] : kinds) {
+            QCheckBox* box = g->addCheck(text, m_relationSearch.*member);
+            connect(box, &QCheckBox::toggled, this, [this, member](bool on) {
+                m_relationSearch.*member = on;
+                rebuildPanel();
+            });
+        }
+        LengthField* within = g->addLength(tr("Within"), m_relationSearch.within, m_host.units());
+        within->setRange(0.0, 1e3);
+        within->setToolTip(tr("How far apart ends may be, or how far off level, and still be related; "
+                              "the geometry moves that little to match. 0: only what holds exactly."));
+        connect(within, &LengthField::valueChanged, this, [this](double mm) {
+            m_relationSearch.within = mm;
+            rebuildPanel();
+        });
+        // What Apply would add, from a copy.
+        Sketch trial = sketch();
+        const std::vector<Id> found = addFoundRelations(trial, m_relationSearch);
+        std::map<ConstraintType, int> byType;
+        for (Id c : found) {
+            ++byType[trial.constraint(c)->type];
+        }
+        QStringList lines;
+        for (const auto& [type, n] : byType) {
+            lines << QStringLiteral("%1 %2").arg(n).arg(tr(typeName(type)));
+        }
+        g->addText(found.empty() ? tr("Nothing to add.") : tr("To add:\n%1").arg(lines.join(QLatin1Char('\n'))));
+        auto* apply = new QPushButton(tr("Apply"));
+        apply->setEnabled(!found.empty());
+        connect(apply, &QPushButton::clicked, this, [this] {
+            applyEdit([this](Sketch& k) { return !addFoundRelations(k, m_relationSearch).empty(); },
+                      tr("No relations to add."));
+            rebuildPanel();
+        });
+        g->addRow(QString(), apply);
         break;
     }
     case Tool::Dimension:

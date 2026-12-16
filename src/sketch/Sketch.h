@@ -184,6 +184,9 @@ enum class ConstraintType {
     Angle,              // line, line
     Radius,             // circle/arc
     Diameter,           // circle/arc
+    // Relations added later (after the dimensions, so the numbering of the others stays)
+    Curvature, // curve, curve meeting end to end, one of them a spline, conic or partial ellipse:
+               // tangent there, and bending alike (G2)
 };
 
 bool isDimension(ConstraintType type);

@@ -191,7 +191,7 @@ std::optional<CurveType> curveTypeFrom(const std::string& s) {
 }
 
 std::optional<ConstraintType> constraintTypeFrom(const std::string& s) {
-    for (int i = 0; i <= static_cast<int>(ConstraintType::Diameter); ++i) {
+    for (int i = 0; i <= static_cast<int>(ConstraintType::Curvature); ++i) {
         const auto t = static_cast<ConstraintType>(i);
         if (s == typeName(t)) {
             return t;

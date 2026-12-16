@@ -1335,6 +1335,7 @@ void defineSketch(py::module_& m) {
         {"parallel", ConstraintType::Parallel},     {"perpendicular", ConstraintType::Perpendicular},
         {"collinear", ConstraintType::Collinear},   {"equal", ConstraintType::Equal},
         {"tangent", ConstraintType::Tangent},       {"concentric", ConstraintType::Concentric},
+        {"curvature", ConstraintType::Curvature},
         {"midpoint", ConstraintType::Midpoint},     {"symmetric", ConstraintType::Symmetric}};
     for (const auto& [name, type] : relations) {
         sketch.def(name, [type](const PySketch& s, const py::args& items) { relate(s, type, items.cast<std::vector<PyEntity>>()); });
@@ -1365,6 +1366,31 @@ void defineSketch(py::module_& m) {
                    first ? std::vector<PyEntity>{b, a} : std::vector<PyEntity>{a, b});
         },
         py::arg("point"), py::arg("other"), "Holds a point on another point or on a curve.");
+    sketch.def(
+        "add_found_relations",
+        [](const PySketch& s, double within, bool coincident, bool horizontal, bool vertical, bool tangent, bool concentric) {
+            if (!std::isfinite(within) || within < 0.0) {
+                throw Error("within must be 0 or more.");
+            }
+            ::bl::sketch::RelationSearch search;
+            search.within = within;
+            search.coincident = coincident;
+            search.horizontal = horizontal;
+            search.vertical = vertical;
+            search.tangent = tangent;
+            search.concentric = concentric;
+            int added = 0;
+            s.edit(QStringLiteral("Add Relations to Sketch"), [&](Sketch& k) {
+                added = static_cast<int>(::bl::sketch::addFoundRelations(k, search).size());
+            });
+            return added;
+        },
+        py::arg("within") = 0.0, py::arg("coincident") = true, py::arg("horizontal") = true, py::arg("vertical") = true,
+        py::arg("tangent") = true, py::arg("concentric") = true,
+        "Adds the relations the whole sketch's geometry already has: ends and points that meet, level and upright "
+        "lines, lines and arcs that join smoothly, circles and arcs round one centre. within: how far off (mm) "
+        "they may be and still be related. Relations the sketch has or that follow from the others are left out. "
+        "Returns how many were added.");
     sketch.def(
         "fix",
         [](const PySketch& s, const py::args& items) {

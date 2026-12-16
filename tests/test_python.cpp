@@ -342,6 +342,29 @@ for wrong in (lambda: sk.linear_pattern([], 5), lambda: sk.linear_pattern(c, 0),
     EXPECT_EQ(out.count(QStringLiteral("refused:")), 7) << out.toStdString();
 }
 
+TEST_F(Python, SketchFoundRelationsAndCurvature) {
+    const QString out = run(QStringLiteral(R"(
+part = bl.new_part()
+sk = part.sketch("Top")
+for a, b in (((0, 0), (20, 0)), ((20, 0), (20, 10)), ((20, 10), (0, 10)), ((0, 10.004), (0, 0))):
+    sk.line(a, b)
+print(sk.add_found_relations(), sk.add_found_relations(within=0.01), sk.add_found_relations())
+arc = sk.arc((50, 0), (60, 0), (50, 10))
+sp = sk.spline([(50.5, 10.5), (45, 12), (40, 18), (38, 25)], through=False)
+sk.curvature(arc, sp)
+print(sk.status)
+for wrong in (lambda: sk.curvature(sk.curves[0], sk.curves[1]), lambda: sk.add_found_relations(within=-1)):
+    try:
+        wrong()
+    except bl.Error as x:
+        print("refused:", x)
+)"));
+    // Exactly: three corners, the origin, two level and two upright lines; within 0.01 mm the last
+    // corner too.
+    EXPECT_TRUE(out.startsWith(QStringLiteral("8 1 0\nunder defined\n"))) << out.toStdString();
+    EXPECT_EQ(out.count(QStringLiteral("refused:")), 2) << out.toStdString();
+}
+
 TEST_F(Python, AssemblyWithMatesAndBom) {
     const QString out = run(QString::fromLatin1(kPlate) + QStringLiteral(R"(
 try:

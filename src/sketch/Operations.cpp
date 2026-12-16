@@ -2150,4 +2150,183 @@ bool repair(Sketch& s, const Issue& issue) {
     return false;
 }
 
+std::vector<Id> addFoundRelations(Sketch& s, const RelationSearch& search) {
+    const double tol = std::max(search.within, tolerance(s));
+    auto usable = [&s](const Curve& k) { return !k.text && !s.copyOf(k.id); };
+    auto has = [&s](ConstraintType type, std::vector<Id> refs) {
+        std::sort(refs.begin(), refs.end());
+        return std::any_of(s.constraints().begin(), s.constraints().end(), [&](const Constraint& c) {
+            std::vector<Id> r = c.refs;
+            std::sort(r.begin(), r.end());
+            return c.type == type && r == refs;
+        });
+    };
+    std::vector<Id> added;
+    auto relate = [&](ConstraintType type, std::vector<Id> refs) {
+        if (!has(type, refs)) {
+            if (const Id c = s.addRelation(type, std::move(refs))) {
+                added.push_back(c);
+            }
+        }
+    };
+
+    // Points held together already, by Coincident relations, count as one.
+    std::map<Id, Id> parent;
+    std::function<Id(Id)> root = [&](Id p) {
+        auto it = parent.find(p);
+        if (it == parent.end() || it->second == p) {
+            return p;
+        }
+        return it->second = root(it->second);
+    };
+    auto unite = [&](Id a, Id b) { parent[root(a)] = root(b); };
+    for (const Constraint& c : s.constraints()) {
+        if (c.type == ConstraintType::Coincident && c.refs.size() == 2 && s.point(c.refs[0]) && s.point(c.refs[1])) {
+            unite(c.refs[0], c.refs[1]);
+        }
+    }
+
+    if (search.coincident) {
+        // Curve ends, centres and sketch points that meet, nearest first; two centres are left to
+        // Concentric.
+        struct End {
+            Id point;
+            P2 at;
+            bool centre;
+        };
+        std::vector<End> ends;
+        for (const Point& p : s.points()) {
+            if (p.owner == 0 && !s.copyOf(p.id)) {
+                ends.push_back({p.id, {p.x, p.y}, false});
+            }
+        }
+        for (const Curve& k : s.curves()) {
+            if (!usable(k)) {
+                continue;
+            }
+            for (Id e : {k.p1, k.p2}) {
+                if (e) {
+                    ends.push_back({e, pointOf(s, e), false});
+                }
+            }
+            if (k.center) {
+                ends.push_back({k.center, pointOf(s, k.center), true});
+            }
+        }
+        std::sort(ends.begin(), ends.end(), [](const End& a, const End& b) { return a.at.x < b.at.x; });
+        std::vector<std::tuple<double, Id, Id>> pairs;
+        for (size_t i = 0; i < ends.size(); ++i) {
+            for (size_t j = i + 1; j < ends.size() && ends[j].at.x - ends[i].at.x <= tol; ++j) {
+                const double d = length(ends[j].at - ends[i].at);
+                if (d <= tol && !(ends[i].centre && ends[j].centre)) {
+                    pairs.emplace_back(d, ends[i].point, ends[j].point);
+                }
+            }
+        }
+        std::sort(pairs.begin(), pairs.end());
+        for (const auto& [d, a, b] : pairs) {
+            const bool fixedA = a == s.origin(), fixedB = b == s.origin();
+            if (root(a) != root(b) && !(fixedA && fixedB)) {
+                relate(ConstraintType::Coincident, {a, b});
+                unite(a, b);
+            }
+        }
+    }
+
+    for (const Curve& k : s.curves()) {
+        if (!usable(k) || k.type != CurveType::Line) {
+            continue;
+        }
+        const P2 d = pointOf(s, k.p2) - pointOf(s, k.p1);
+        const bool level = search.horizontal && std::abs(d.y) <= tol && std::abs(d.x) > tol;
+        const bool upright = search.vertical && std::abs(d.x) <= tol && std::abs(d.y) > tol;
+        if (level && !has(ConstraintType::Horizontal, {k.p1, k.p2})) {
+            relate(ConstraintType::Horizontal, {k.id});
+        } else if (upright && !has(ConstraintType::Vertical, {k.p1, k.p2})) {
+            relate(ConstraintType::Vertical, {k.id});
+        }
+    }
+
+    // Lines and arcs that meet: smoothly if their directions there differ by less than `tol` over
+    // the shorter one's length.
+    if (search.tangent) {
+        struct Tip {
+            Id curve, point;
+            P2 heading;
+            double size;
+        };
+        std::vector<Tip> tips;
+        for (const Curve& k : s.curves()) {
+            if (!usable(k) || (k.type != CurveType::Line && k.type != CurveType::Arc)) {
+                continue;
+            }
+            const double end = parameterEnd(s, k);
+            const double size = k.type == CurveType::Line ? length(pointOf(s, k.p2) - pointOf(s, k.p1)) : radiusOf(s, k) * end;
+            tips.push_back({k.id, k.p1, normalized(tangentAt(s, k, 0.0)), size});
+            tips.push_back({k.id, k.p2, normalized(tangentAt(s, k, end)), size});
+        }
+        std::map<Id, std::vector<size_t>> at;
+        for (size_t i = 0; i < tips.size(); ++i) {
+            at[root(tips[i].point)].push_back(i);
+        }
+        for (const auto& [where, list] : at) {
+            for (size_t x = 0; x < list.size(); ++x) {
+                for (size_t y = x + 1; y < list.size(); ++y) {
+                    const Tip& a = tips[list[x]];
+                    const Tip& b = tips[list[y]];
+                    const Curve& ka = *s.curve(a.curve);
+                    const Curve& kb = *s.curve(b.curve);
+                    if (a.curve == b.curve || (ka.type == CurveType::Line && kb.type == CurveType::Line)) {
+                        continue;
+                    }
+                    const double off = std::abs(cross(a.heading, b.heading)) * std::min(a.size, b.size);
+                    if (off <= tol && !has(ConstraintType::Tangent, {a.curve, b.curve})) {
+                        relate(ConstraintType::Tangent, {a.curve, b.curve});
+                    }
+                }
+            }
+        }
+    }
+
+    if (search.concentric) {
+        std::vector<const Curve*> round;
+        for (const Curve& k : s.curves()) {
+            if (usable(k) && isRound(k)) {
+                round.push_back(&k);
+            }
+        }
+        for (size_t i = 0; i < round.size(); ++i) {
+            for (size_t j = i + 1; j < round.size(); ++j) {
+                const Id a = round[i]->center, b = round[j]->center;
+                if (root(a) != root(b) && length(pointOf(s, a) - pointOf(s, b)) <= tol) {
+                    relate(ConstraintType::Concentric, {round[i]->id, round[j]->id});
+                    unite(a, b);
+                }
+            }
+        }
+    }
+
+    // What the others already imply goes again; so does what cannot hold with the rest.
+    for (int pass = 0; pass < 4 && !added.empty(); ++pass) {
+        const SolveResult r = solve(s);
+        std::vector<Id> drop;
+        for (Id c : r.converged ? r.redundant : r.conflicting) {
+            if (std::find(added.begin(), added.end(), c) != added.end()) {
+                drop.push_back(c);
+            }
+        }
+        if (drop.empty()) {
+            break;
+        }
+        if (!r.converged) {
+            drop.resize(1); // one at a time: the rest may hold without it
+        }
+        for (Id c : drop) {
+            s.remove(c);
+            std::erase(added, c);
+        }
+    }
+    return added;
+}
+
 } // namespace bl::sketch

@@ -94,6 +94,7 @@ public:
         CircularPattern,
         Convert,
         Doctor,
+        FindRelations,
     };
 
     SketchEditor(CommandHost& host, doc::SketchFeature feature, bool isNew);
@@ -322,6 +323,7 @@ private:
     std::set<Id> m_toolPicks; // Offset / Mirror entities
     Id m_mirrorAxis = 0;
     sketch::Pattern m_patternSpec; // what the pattern tools make
+    sketch::RelationSearch m_relationSearch; // what Add Relations to Sketch looks for
     int m_patternPick = 0;         // what a click picks: 1 the first direction's line, 2 the second's, 3 the centre
     bool m_pickAxis = false;
     bool m_shadeRegions = true;

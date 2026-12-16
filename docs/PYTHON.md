@@ -269,6 +269,7 @@ A sketch of a part. Coordinates are in the sketch, from its origin.
 - `status`: "fully defined", "under defined" or "over defined".
 - `texts`
 - `visible` (can be set)
+- `add_found_relations(within=0.0, coincident=True, horizontal=True, vertical=True, tangent=True, concentric=True) -> int`: Adds the relations the whole sketch's geometry already has: ends and points that meet, level and upright lines, lines and arcs that join smoothly, circles and arcs round one centre. within: how far off (mm) they may be and still be related. Relations the sketch has or that follow from the others are left out. Returns how many were added.
 - `arc(center, start, end, construction=False) -> Entity`: Counter-clockwise from start to end.
 - `circle(center, radius=None, diameter=None, construction=False) -> Entity`
 - `circular_pattern(items, count=6, center=None, angle=360.0) -> Pattern`: Copies of items (curves and sketch points) round center (the origin by default; a point, (x, y) or a circle, arc or ellipse, its centre): count places, the seed's counted, over angle degrees counter-clockwise (negative: clockwise). 360 spaces them evenly round; less puts the last one at the end. Each copy follows its seed.
@@ -276,6 +277,7 @@ A sketch of a part. Coordinates are in the sketch, from its origin.
 - `collinear(*args)`
 - `concentric(*args)`
 - `conic(start, apex, end, rho=0.5, construction=False) -> Entity`: A conic from start to end, tangent there to the lines to apex. rho, between 0 and 1, is how far it swells towards the apex: below 0.5 a piece of an ellipse, 0.5 a parabola, above a piece of a hyperbola. Points that are sketch points are joined to them.
+- `curvature(*args)`
 - `dimension(a: Entity, b=None, value=None, direction="") -> Dimension`: dimension(line, 40), dimension(circle, 10) (its diameter), dimension(a, b, 25): a distance, or the angle between two lines. Without a value it takes what is there.
 - `ellipse(center, major, minor, start=None, end=None, construction=False) -> Entity`: An ellipse round center. major is where one half axis ends, (x, y) or a point; minor is the length of the other, at right angles to it. With start and end, only the part counter-clockwise from start to end, each put where the ray from the centre through it meets the ellipse. Points that are sketch points are joined to them.
 - `equal(*args)`
