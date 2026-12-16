@@ -171,6 +171,17 @@ struct PrimitiveParams : kernel::PrimitiveSizes {
     bool operator==(const PrimitiveParams&) const = default;
 };
 
+enum class ThinSide { Both, First, Second };
+
+struct ThinParams {
+    bool enabled = false;
+    double thickness = 1.0; // total wall thickness, including when centred
+    ThinSide side = ThinSide::Both;
+    bool capEnds = false;
+
+    bool operator==(const ThinParams&) const = default;
+};
+
 // Extrude and Extrude Cut (PLAN.md 6.7).
 struct ExtrudeParams {
     QUuid sketch;
@@ -187,6 +198,7 @@ struct ExtrudeParams {
     double draft = 0.0; // degrees the sides lean in going away from the sketch plane (out when negative)
     bool flipSide = false; // cut: remove what is outside the contours (between the same ends) instead
 
+    ThinParams thin;
     bool operator==(const ExtrudeParams&) const = default;
 };
 
@@ -204,6 +216,7 @@ struct RevolveParams {
     double angle2 = 90.0;
     bool merge = true;
 
+    ThinParams thin;
     bool operator==(const RevolveParams&) const = default;
 };
 

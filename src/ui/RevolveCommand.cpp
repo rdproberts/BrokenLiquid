@@ -175,10 +175,8 @@ void RevolveCommand::buildPanel() {
     const doc::Document* d = m_host.activeDocument();
     const doc::SketchFeature* sketch = d ? d->model().sketch(m_params.sketch) : nullptr;
     const QString sketchName = sketch ? sketch->name : tr("(no sketch)");
-    panel.setMessage(m_params.cut ? tr("Turns the closed contours of %1 about the axis and removes the material they "
-                                       "sweep through.").arg(sketchName)
-                                  : tr("Turns the closed contours of %1 about the axis. Keep the profile on one side "
-                                       "of the axis.").arg(sketchName));
+    m_hint = tr("Keep %1 on one side of the axis. Use Thin for open curves or hollow walls.").arg(sketchName);
+    panel.setMessage(m_hint);
 
     // Centerlines first, then the other lines of the sketch.
     m_axes.clear();
@@ -263,6 +261,7 @@ void RevolveCommand::buildPanel() {
     connect(m_angle2, &QDoubleSpinBox::valueChanged, this,
             [this](double degrees) { setDirection2(m_params.direction2, degrees); });
 
+    m_thin.build(m_host, this, m_params.thin, [this] { preview(); });
     if (!m_params.cut) {
         PanelGroup* options = panel.addGroup(tr("Options"));
         QCheckBox* merge = options->addCheck(tr("Merge result"), m_params.merge);
@@ -364,7 +363,8 @@ void RevolveCommand::preview() {
     QString error;
     const kernel::NamedShape tool = doc::revolveTool(*sketch, m_params, &before(), "preview", &error);
     showPreviewMessage(error);
-    if (tool.isNull()) {
+    m_host.panel().setMessage(error.isEmpty() ? m_hint : error);
+    if (tool.isNull() || view->viewer()->context().IsNull()) {
         return;
     }
     m_preview = new AIS_Shape(tool.shape);
@@ -407,6 +407,9 @@ doc::PartModel RevolveCommand::applied(QUuid* featureId) const {
 }
 
 bool RevolveCommand::accept() {
+    if (m_params.thin.enabled && !m_thin.valid(m_host)) {
+        return false;
+    }
     doc::Document* d = m_host.activeDocument();
     if (!d) {
         return true;
@@ -418,6 +421,7 @@ bool RevolveCommand::accept() {
         return true;
     }
     if (f->state == doc::FeatureState::Error) {
+        m_host.panel().setMessage(f->message);
         m_host.showStatus(f->message, 8000);
         return false;
     }

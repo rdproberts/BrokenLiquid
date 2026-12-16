@@ -132,10 +132,9 @@ void ExtrudeCommand::buildPanel() {
     const doc::Document* d = m_host.activeDocument();
     const doc::SketchFeature* sketch = d ? d->model().sketch(m_params.sketch) : nullptr;
     const QString sketchName = sketch ? sketch->name : tr("(no sketch)");
-    panel.setMessage(m_params.cut ? tr("Cuts %1 out of the bodies it meets. The preview shows the material that "
-                                       "is removed.").arg(sketchName)
-                                  : tr("Extrudes the closed contours of %1. Contours inside contours become holes; "
-                                       "the preview shows the material that is added.").arg(sketchName));
+    m_hint = m_params.cut ? tr("Cut %1 out of the bodies it meets. Use Thin for open curves.").arg(sketchName)
+                          : tr("Extrude %1. Use Thin for open curves or hollow walls.").arg(sketchName);
+    panel.setMessage(m_hint);
 
     PanelGroup* d1 = panel.addGroup(tr("Direction 1"));
     m_end = d1->addChoice(tr("End condition"),
@@ -198,6 +197,7 @@ void ExtrudeCommand::buildPanel() {
     m_direction2->setEnabled(m_params.end != doc::EndCondition::MidPlane);
     m_direction2->setExpanded(m_params.direction2); // unchecked: just the header, as in the familiar panels
 
+    m_thin.build(m_host, this, m_params.thin, [this] { preview(); });
     if (!m_params.cut) {
         PanelGroup* options = panel.addGroup(tr("Options"));
         QCheckBox* merge = options->addCheck(tr("Merge result"), m_params.merge);
@@ -359,7 +359,8 @@ void ExtrudeCommand::preview() {
     const kernel::NamedShape tool = doc::extrudeTool(*sketch, m_params, before(), "preview", &error);
     const bool waiting = (m_params.end == doc::EndCondition::UpToVertex && !m_params.upToPoint.isSet());
     showPreviewMessage(waiting ? tr("Click the corner, edge or point to extrude up to.") : error);
-    if (tool.isNull()) {
+    m_host.panel().setMessage(error.isEmpty() ? m_hint : error);
+    if (tool.isNull() || view->viewer()->context().IsNull()) {
         return;
     }
     TopoDS_Shape shown = tool.shape;
@@ -416,6 +417,9 @@ doc::PartModel ExtrudeCommand::applied(QUuid* featureId) const {
 }
 
 bool ExtrudeCommand::accept() {
+    if (m_params.thin.enabled && !m_thin.valid(m_host)) {
+        return false;
+    }
     doc::Document* d = m_host.activeDocument();
     if (!d) {
         return true;
@@ -427,6 +431,7 @@ bool ExtrudeCommand::accept() {
         return true; // the edited feature is gone
     }
     if (f->state == doc::FeatureState::Error) {
+        m_host.panel().setMessage(f->message);
         m_host.showStatus(f->message, 8000);
         return false; // stay open so the values can be fixed
     }

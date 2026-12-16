@@ -5,6 +5,7 @@
 #include "doc/Materials.h"
 #include "doc/PartExchange.h"
 #include "doc/Rebuild.h"
+#include "doc/ThinProfile.h"
 #include "kernel/ShapeInfo.h"
 #include "sketch/Solver.h"
 
@@ -137,15 +138,28 @@ void changeDimensions(const PyPart& part, const QString& what, const std::functi
         // validate changed sizes even when suppression skips the build.
         for (size_t i = 0; i < m.features.size(); ++i) {
             const auto& f = m.features[i];
-            if (f.type != FeatureType::Primitive && f.type != FeatureType::Rib && f.type != FeatureType::Dome) {
+            const bool extrude = f.type == FeatureType::Extrude && f.extrude.thin.enabled;
+            const bool revolve = f.type == FeatureType::Revolve && f.revolve.thin.enabled;
+            if (!extrude && !revolve && f.type != FeatureType::Primitive && f.type != FeatureType::Rib &&
+                f.type != FeatureType::Dome) {
                 continue;
             }
             const auto& old = d.model().features[i];
-            const bool changed = f.primitive != old.primitive || f.rib != old.rib || f.dome != old.dome;
+            const bool changed = !f.sameInput(old);
             if (f.state == doc::FeatureState::Error && (changed || old.state != doc::FeatureState::Error)) {
                 fail(QStringLiteral("%1: %2").arg(f.name, f.message));
             }
             if (changed && (f.state == doc::FeatureState::Suppressed || f.state == doc::FeatureState::RolledBack)) {
+                if (extrude || revolve) {
+                    const auto* sk = m.sketch(extrude ? f.extrude.sketch : f.revolve.sketch);
+                    const auto& thin = extrude ? f.extrude.thin : f.revolve.thin;
+                    const auto axis = revolve && !f.revolve.axisRef ? f.revolve.axis : 0;
+                    QString why;
+                    if (sk && !doc::ThinProfile{}.prepare(sk->sketch, thin, axis, &why)) {
+                        fail(QStringLiteral("%1: %2").arg(f.name, why));
+                    }
+                    continue;
+                }
                 if (f.type == FeatureType::Dome && std::abs(f.dome.height) <= 1e-6) {
                     throw Error("Give the dome a non-zero height.");
                 }
@@ -428,12 +442,35 @@ PyFeature addPrimitive(const PyPart& part, doc::PrimitiveParams p, const py::obj
     return add(part, std::move(f), name);
 }
 
-PyFeature extrude(const PyPart& part, const PySketch& sketch, const py::object& depth, bool cut, bool midPlane, bool reverse,
-                  const py::object& depth2, const py::object& draft, bool merge, const py::object& upTo, const std::string& name) {
+doc::ThinParams thinOptions(const py::object& thickness, const std::string& side, bool cap, const Units& units) {
+    doc::ThinParams p;
+    if (thickness.is_none()) {
+        if (cap || side != "both") {
+            throw Error("Give a wall thickness with thin= before choosing sides or caps.");
+        }
+        return p;
+    }
+    p.enabled = true;
+    p.thickness = lengthOf(thickness, units);
+    p.capEnds = cap;
+    if (side == "first") {
+        p.side = doc::ThinSide::First;
+    } else if (side == "second") {
+        p.side = doc::ThinSide::Second;
+    } else if (side != "both") {
+        throw Error("Choose 'first', 'second' or 'both' for thin_side.");
+    }
+    return p;
+}
+
+PyFeature extrude(const PyPart& part, const PySketch& sketch, const py::object& depth, bool cut, bool midPlane,
+                  bool reverse, const py::object& depth2, const py::object& draft, bool merge, const py::object& upTo,
+                  const py::object& thin, const std::string& thinSide, bool capEnds, const std::string& name) {
     const Units u = part.get().units();
     doc::Feature f;
     f.type = FeatureType::Extrude;
     doc::ExtrudeParams& p = f.extrude;
+    p.thin = thinOptions(thin, thinSide, capEnds, u);
     p.sketch = sketchId(part, sketch);
     p.cut = cut;
     p.reverse = reverse;
@@ -467,10 +504,12 @@ PyFeature extrude(const PyPart& part, const PySketch& sketch, const py::object& 
 }
 
 PyFeature revolve(const PyPart& part, const PySketch& sketch, const py::object& axis, const py::object& angle, bool cut,
-                  bool midPlane, bool reverse, bool merge, const std::string& name) {
+                  bool midPlane, bool reverse, bool merge, const py::object& thin, const std::string& thinSide,
+                  bool capEnds, const std::string& name) {
     doc::Feature f;
     f.type = FeatureType::Revolve;
     f.revolve.sketch = sketchId(part, sketch);
+    f.revolve.thin = thinOptions(thin, thinSide, capEnds, part.get().units());
     if (py::isinstance<PyEntity>(axis)) {
         f.revolve.axis = axis.cast<PyEntity>().id;
     } else if (!axis.is_none()) {
@@ -1013,18 +1052,26 @@ void definePart(py::module_& m) {
            "Use continuous=True for a smooth join to upright flat or cylindrical sides.")
         .def("extrude", &extrude, "sketch"_a, "depth"_a = py::none(), py::kw_only(), "cut"_a = false, "mid_plane"_a = false,
              "reverse"_a = false, "depth2"_a = py::none(), "draft"_a = py::none(), "merge"_a = true, "up_to"_a = py::none(),
-             "name"_a = "", "Extrudes a sketch. `depth2`: also the other way; `up_to`: a face or plane instead of a depth.")
+             "thin"_a = py::none(), "thin_side"_a = "both", "cap_ends"_a = false, "name"_a = "",
+             "Extrudes a sketch. Use depth2 for the other direction or up_to for a face or plane. "
+             "Set thin to the total wall thickness. thin_side='both' centres it, 'first' grows right along "
+             "an open chain or outside a loop, 'second' grows left or inside. cap_ends closes both ends "
+             "of a closed profile with the same thickness.")
         .def(
             "cut",
             [](const PyPart& p, const PySketch& s, const py::object& depth, bool reverse, bool midPlane, const py::object& upTo,
-               const std::string& name) {
-                return extrude(p, s, depth, true, midPlane, reverse, py::none(), py::none(), true, upTo, name);
+               const py::object& thin, const std::string& thinSide, bool capEnds, const std::string& name) {
+                return extrude(p, s, depth, true, midPlane, reverse, py::none(), py::none(), true, upTo,
+                               thin, thinSide, capEnds, name);
             },
             "sketch"_a, "depth"_a = py::none(), py::kw_only(), "reverse"_a = false, "mid_plane"_a = false, "up_to"_a = py::none(),
-            "name"_a = "", "Cuts a sketch out of the part; through everything without a depth.")
+            "thin"_a = py::none(), "thin_side"_a = "both", "cap_ends"_a = false, "name"_a = "",
+            "Cuts through everything unless given a depth or limit. Use thin, thin_side and cap_ends as in extrude.")
         .def("revolve", &revolve, "sketch"_a, "axis"_a = py::none(), "angle"_a = 360.0, py::kw_only(), "cut"_a = false,
-             "mid_plane"_a = false, "reverse"_a = false, "merge"_a = true, "name"_a = "",
-             "Turns a sketch about a line of it (its first construction line without `axis`), \"X\", an edge ...")
+             "mid_plane"_a = false, "reverse"_a = false, "merge"_a = true, "thin"_a = py::none(),
+             "thin_side"_a = "both", "cap_ends"_a = false, "name"_a = "",
+             "Turns a sketch about a line, axis or edge. Defaults to the first construction line. "
+             "Use thin and thin_side as in extrude. cap_ends closes both ends of a partial turn of a closed loop.")
         .def(
             "sweep",
             [](const PyPart& p, const PySketch& profile, const PySketch& path, bool cut, bool keepNormal, bool merge,

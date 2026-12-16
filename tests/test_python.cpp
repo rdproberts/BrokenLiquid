@@ -80,6 +80,53 @@ part.hole(face=base.end_cap, kind="counterbore", size="M6",
 
 } // namespace
 
+TEST_F(Python, ThinExtrudeRevolveAndCuts) {
+    run(QStringLiteral(R"(
+from math import pi
+p = bl.new_part()
+s = p.sketch()
+s.line((0,0),(20,0))
+p.extrude(s,10,thin="2mm",thin_side="first")
+assert abs(p.volume - 400) < 1e-5 and abs(p.bounds[0][1] + 2) < 1e-5
+p.set_value("Extrude1.Thickness",3)
+assert abs(p.volume - 600) < 1e-5
+p.equations = {"Extrude1.Thickness": "Extrude1.Depth / 5"}
+assert abs(p.volume - 400) < 1e-5
+
+p = bl.new_part()
+s = p.sketch()
+s.rectangle((10,0),(20,10))
+p.revolve(s,"Y",90,thin=2,thin_side="second",cap_ends=True)
+p.set_value("Revolve1.Thickness",1)
+p.save(FOLDER + "turn.blpart")
+q = bl.open(FOLDER + "turn.blpart")
+assert abs(q.volume - p.volume) < 1e-5 and q.values["Revolve1.Thickness"] == 1
+before = p.volume, p.values, len(p.features)
+for bad in (lambda: p.set_value("Revolve1.Thickness",6), lambda: p.extrude(s,10,thin=0),
+            lambda: p.revolve(s,"Y",thin=2,thin_side="bad"),
+            lambda: setattr(p, "equations", {"Revolve1.Thickness":"7mm"})):
+    try:
+        bad()
+        assert False
+    except bl.Error as e:
+        assert str(e)
+    assert before == (p.volume, p.values, len(p.features)) and not p.equations
+
+p = bl.new_part()
+p.box(40,40,10)
+s = p.sketch()
+s.line((-8,0),(8,0))
+p.cut(s,thin=2)
+assert abs(p.volume - (16000 - 320)) < 1e-5
+p = bl.new_part()
+p.box(40,40,20)
+s = p.sketch()
+s.line((10,0),(10,8))
+p.revolve(s,"Y",cut=True,thin=2)
+assert abs(p.volume - (32000 - 160*pi)) < 1e-4
+)"));
+}
+
 TEST_F(Python, RibWebAndDome) {
     run(QStringLiteral(R"(
 p = bl.new_part()

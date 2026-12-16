@@ -67,6 +67,7 @@ add_library(bl_doc STATIC
     doc/DocumentBase.cpp     doc/DocumentBase.h
     doc/JsonRefs.cpp         doc/JsonRefs.h
     doc/Rebuild.cpp          doc/Rebuild.h
+    doc/ThinProfile.cpp      doc/ThinProfile.h
     doc/PartExchange.cpp     doc/PartExchange.h
     doc/PartFile.cpp         doc/PartFile.h
     doc/Thumbnail.cpp        doc/Thumbnail.h
@@ -195,6 +196,7 @@ add_library(bl_ui STATIC
     ui/SectionCommand.cpp    ui/SectionCommand.h
     ui/SketchEditor.cpp      ui/SketchEditor.h
     ui/ExtrudeCommand.cpp    ui/ExtrudeCommand.h
+    ui/ThinGroup.cpp         ui/ThinGroup.h
     ui/RevolveCommand.cpp    ui/RevolveCommand.h
     ui/EdgeFeatureCommand.cpp ui/EdgeFeatureCommand.h
     ui/PrimitiveCommand.cpp  ui/PrimitiveCommand.h

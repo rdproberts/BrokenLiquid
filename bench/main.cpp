@@ -24,6 +24,7 @@
 #include "drawing/AutoDrawing.h"
 #include "doc/Rebuild.h"
 #include "kernel/Fonts.h"
+#include "sketch/Geometry.h"
 #include "sketch/Operations.h"
 #include "sketch/Solver.h"
 
@@ -128,6 +129,37 @@ std::vector<Scenario> scenarios(const QString& partsDir) {
     };
 
     // --- Rebuilds -------------------------------------------------------------------------------
+    add("rebuild.thin.full", "Four open channels and four revolved hollow sections", [](Run& r) {
+        doc::PartModel m;
+        for (int i = 0; i < 8; ++i) {
+            auto& s = m.sketches.emplace_back();
+            const double x = 50.0 * i;
+            auto& sk = m.features.emplace_back();
+            sk.type = doc::FeatureType::Sketch;
+            sk.id = s.id;
+            auto& f = m.features.emplace_back();
+            if (i % 2 == 0) {
+                s.sketch.addLine(x, 10, x, 0);
+                s.sketch.addLine(x, 0, x + 15, 0);
+                s.sketch.addLine(x + 15, 0, x + 15, 10);
+                f.type = doc::FeatureType::Extrude;
+                f.extrude.sketch = s.id;
+                f.extrude.merge = false;
+                f.extrude.thin = {true, 2, doc::ThinSide::Both, false};
+            } else {
+                const auto axis = s.sketch.addLine(x, 0, x, 10);
+                s.sketch.curve(axis)->construction = true;
+                sketch::addRectangle(s.sketch, {x + 10, 0}, {x + 20, 12});
+                f.type = doc::FeatureType::Revolve;
+                f.revolve.sketch = s.id;
+                f.revolve.merge = false;
+                f.revolve.angle = 180;
+                f.revolve.thin = {true, 2, doc::ThinSide::Second, true};
+            }
+        }
+        r.time([&] { doc::rebuild(m); });
+        r.check(bench::allBuilt(m) && m.bodies.size() == 8, "a thin feature failed");
+    });
     add("rebuild.rib-web-dome.full", "Ribbed bracket with a web and a domed post", [](Run& r) {
         doc::PartModel m;
         const auto block = [&](double x, double width, double height) -> doc::Feature& {
