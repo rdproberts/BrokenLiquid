@@ -1265,14 +1265,41 @@ void definePart(py::module_& m) {
             "profiles"_a, py::kw_only(), "cut"_a = false, "ruled"_a = false, "merge"_a = true, "name"_a = "")
         .def(
             "fillet",
-            [](const PyPart& p, const py::object& what, const py::object& radius, const std::string& name) {
+            [](const PyPart& p, const py::object& what, const py::object& radius, const py::object& endRadius,
+               const std::string& name) {
                 doc::Feature f;
                 f.type = FeatureType::Fillet;
                 corners(p, what, f.fillet);
                 f.fillet.radius = lengthOf(radius, p.get().units());
+                if (!endRadius.is_none()) {
+                    f.fillet.variable = true;
+                    f.fillet.endRadius = lengthOf(endRadius, p.get().units());
+                }
                 return add(p, std::move(f), name);
             },
-            "edges"_a, "radius"_a, "name"_a = "", "Rounds edges, all edges of faces, or of what features made.")
+            "edges"_a, "radius"_a, py::kw_only(), "end_radius"_a = py::none(), "name"_a = "",
+            "Rounds edges, all edges of faces, or of what features made. With end_radius the radius runs evenly "
+            "from radius at the start of each chain of edges to end_radius at its end.")
+        .def(
+            "face_fillet",
+            [](const PyPart& p, const py::object& faces1, const py::object& faces2, const py::object& radius,
+               const py::object& endRadius, const std::string& name) {
+                doc::Feature f;
+                f.type = FeatureType::Fillet;
+                f.fillet.faceSet1 = faceRefs(p, faces1);
+                f.fillet.faceSet2 = faceRefs(p, faces2);
+                if (f.fillet.faceSet1.empty() || f.fillet.faceSet2.empty()) {
+                    throw Error("Give faces on both sides.");
+                }
+                f.fillet.radius = lengthOf(radius, p.get().units());
+                if (!endRadius.is_none()) {
+                    f.fillet.variable = true;
+                    f.fillet.endRadius = lengthOf(endRadius, p.get().units());
+                }
+                return add(p, std::move(f), name);
+            },
+            "faces1"_a, "faces2"_a, "radius"_a, py::kw_only(), "end_radius"_a = py::none(), "name"_a = "",
+            "Rounds where faces of the first set meet faces of the second (a face or a list on each side).")
         .def(
             "chamfer",
             [](const PyPart& p, const py::object& what, const py::object& distance, const py::object& distance2,

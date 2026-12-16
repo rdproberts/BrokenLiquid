@@ -663,6 +663,50 @@ assert back.values == p.values and abs(back.volume - p.volume) < 1e-6
 )"));
 }
 
+TEST_F(Python, VariableAndFaceFillets) {
+    run(QStringLiteral(R"(
+import math
+spandrel = 1 - math.pi / 4  # the corner a radius-1 round takes off, per mm along it
+p = bl.new_part()
+b = p.box(20, 20, 10)
+plain = p.volume
+top_edge = [e for e in b.edges(type="line", parallel_to="X") if e.middle[2] > 9 and e.middle[1] > 9][0]
+v = p.fillet(top_edge, 1, end_radius=3)
+assert v.state == "ok", v.message
+# The radius runs evenly from 1 to 3 along 20 mm: the corner taken off is about the mean of r squared
+# (the ball that rolls along it grows, so the round leans a little: 2% more).
+assert abs((plain - p.volume) / (spandrel * 20 * (1 + 3 + 9) / 3) - 1.02) < 0.01, plain - p.volume
+assert "Fillet1.EndRadius" in p.values
+p.set_value("Fillet1.EndRadius", 1)
+assert abs(plain - p.volume - spandrel * 20) < 1e-4, plain - p.volume
+p.undo()
+
+# The top meets the four sides: rounding where it meets two of them takes those two edges only.
+q = bl.new_part()
+c = q.box(20, 20, 10)
+top = q.faces(normal="Z")[0]
+sides = [q.faces(normal="X")[0], q.faces(normal="Y")[0]]
+ff = q.face_fillet(top, sides, 2)
+assert ff.state == "ok", ff.message
+r = bl.new_part()
+r.box(20, 20, 10)
+r.fillet([e for e in r.edges(type="line") if e.middle[2] > 9 and (e.middle[0] > 9 or e.middle[1] > 9)], 2)
+assert abs(r.volume - q.volume) < 1e-6 and 0 < 4000 - q.volume < 2 * 4 * spandrel * 20, (q.volume, r.volume)
+bottom = q.faces(normal="-Z")[0]
+for bad in (lambda: q.face_fillet(top, [], 1), lambda: q.face_fillet(top, bottom, 1)):
+    try:
+        bad()
+        assert False
+    except bl.Error as e:
+        assert str(e)
+q.save(FOLDER + "fillets.blpart")
+back = bl.open(FOLDER + "fillets.blpart")
+assert abs(back.volume - q.volume) < 1e-6
+p.save(FOLDER + "variable.blpart")
+assert bl.open(FOLDER + "variable.blpart").values == p.values
+)"));
+}
+
 TEST_F(Python, SketchFilesOutAndIn) {
     const QString out = run(QStringLiteral(R"(
 part = bl.new_part()

@@ -22,10 +22,11 @@ class LengthField;
 class PanelGroup;
 class SelectionBox;
 
-// Fillet (constant radius) and Chamfer (one or two distances, or a distance and an angle) on model
-// edges (PLAN.md 6.7). Clicking edges in the graphics area adds or removes them; edges tangent to a
-// picked one are included. A clicked face, or a feature ticked in the panel, takes all its corner
-// edges. The new faces are previewed in yellow; OK adds the feature (or changes the edited one) as
+// Fillet (constant radius, or one that runs from a start to an end radius) and Chamfer (one or two
+// distances, or a distance and an angle) on model edges (PLAN.md 6.7, 12.1). Clicking edges in the
+// graphics area adds or removes them; edges tangent to a picked one are included. A clicked face, or
+// a feature ticked in the panel, takes all its corner edges. A face fillet instead rounds where the
+// faces of two sets, picked into two boxes, meet. The new faces are previewed in yellow; OK adds the feature (or changes the edited one) as
 // one undo step. While editing, the model is shown as it was before the feature so its edges can be
 // picked again.
 class EdgeFeatureCommand : public InteractiveCommand {
@@ -53,6 +54,9 @@ public:
     void setSize(double mm); // fillet radius or chamfer distance
     void setTwoDistances(double first, double second);
     void setAngleDistance(double distance, double degrees);
+    void setEndRadius(double mm);  // a fillet's radius then runs from the radius to this
+    void setFaceFillet(bool on);   // round where two sets of faces meet
+    void pickIntoSet(int set, const QUuid& body, const TopoDS_Face& face); // set 0 or 1
     int edgeCount() const { return static_cast<int>(m_edges.size()); }
     int faceCount() const { return static_cast<int>(m_faces.size()); }
 
@@ -65,7 +69,12 @@ private:
     doc::PartModel applied(QUuid* featureId) const;
     // Earlier features that made faces still on the bodies (they can be taken whole).
     std::vector<QUuid> eligibleFeatures() const;
-    bool nothingPicked() const { return m_edges.empty() && m_faces.empty() && m_features.empty(); }
+    bool nothingPicked() const {
+        return faceMode() ? m_fillet.faceSet1.empty() && m_fillet.faceSet2.empty()
+                          : m_edges.empty() && m_faces.empty() && m_features.empty();
+    }
+    bool faceMode() const { return isFillet() && m_faceMode; }
+    void showSets();
 
     doc::FeatureType m_type;
     QUuid m_editing;
@@ -84,6 +93,11 @@ private:
     QComboBox* m_chamferType = nullptr;
     QCheckBox* m_flip = nullptr;
     QDoubleSpinBox* m_angle = nullptr;
+    LengthField* m_endRadius = nullptr;
+    QComboBox* m_radiusKind = nullptr;
+    bool m_faceMode = false;          // a face fillet: picks go into m_fillet.faceSet1/2
+    SelectionBox* m_sets[2] = {};
+    int m_activeSet = 0;
     void showChamferType();
     bool m_building = false;
     bool m_selecting = false;

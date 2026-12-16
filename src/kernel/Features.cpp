@@ -717,18 +717,23 @@ bool usableSize(double size, const char* what, std::string* error) {
 } // namespace
 
 NamedShape fillet(const NamedShape& body, const std::vector<TopoDS_Edge>& edges, double radius,
-                  const std::string& feature, std::string* error) {
+                  const std::string& feature, std::string* error, double endRadius) {
     if (edges.empty()) {
         fail(error, "no edges");
         return {};
     }
-    if (!usableSize(radius, "radius", error)) {
+    if (!usableSize(radius, "radius", error) || (endRadius != 0.0 && !usableSize(endRadius, "end radius", error))) {
         return {};
     }
     try {
         BRepFilletAPI_MakeFillet op(body.shape);
+        const bool variable = endRadius > 0.0 && std::abs(endRadius - radius) > 1e-9;
         for (const TopoDS_Edge& e : edges) {
-            op.Add(radius, e);
+            if (!variable) {
+                op.Add(radius, e);
+            } else if (op.Contour(e) == 0) { // once a chain: the radius runs along all of it
+                op.Add(radius, endRadius, e);
+            }
         }
         return finishEdgeOp(op, body, feature, "Blend", "fillet", error);
     } catch (const Standard_Failure& e) {

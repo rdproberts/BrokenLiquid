@@ -144,7 +144,12 @@ std::vector<Slot> slotsOf(PartModel& m) {
             add("Angle", Kind::Angle, &f.revolve.angle);
             add("Angle2", Kind::Angle, &f.revolve.angle2);
             break;
-        case FeatureType::Fillet: add("Radius", Kind::Length, &f.fillet.radius); break;
+        case FeatureType::Fillet:
+            add("Radius", Kind::Length, &f.fillet.radius);
+            if (f.fillet.variable) {
+                add("EndRadius", Kind::Length, &f.fillet.endRadius);
+            }
+            break;
         case FeatureType::Chamfer:
             add("Distance", Kind::Length, &f.chamfer.distance);
             add("Distance2", Kind::Length, &f.chamfer.distance2);

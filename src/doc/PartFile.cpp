@@ -373,6 +373,18 @@ bool savePart(const PartModel& m, const QString& path, QString* error, const QBy
             j["radius"] = f.fillet.radius;
             j["edges"] = edgesJson(f.fillet.edges);
             wholeItemsJson(j, f.fillet.faces, f.fillet.features);
+            if (f.fillet.variable) {
+                j["endRadius"] = f.fillet.endRadius;
+            }
+            for (const auto& [key, set] : {std::pair{"faceSet1", &f.fillet.faceSet1}, std::pair{"faceSet2", &f.fillet.faceSet2}}) {
+                if (!set->empty()) {
+                    json out = json::array();
+                    for (const kernel::FaceRef& r : *set) {
+                        out.push_back(faceRefJson(r));
+                    }
+                    j[key] = out;
+                }
+            }
             break;
         case FeatureType::Chamfer: {
             const ChamferParams& p = f.chamfer;
@@ -919,6 +931,15 @@ LoadedPart loadPart(const QString& path) {
                 f.fillet.edges = edgesFrom(j);
                 f.fillet.faces = facesFrom(j);
                 f.fillet.features = idsFrom(j, "features");
+                f.fillet.variable = j.contains("endRadius");
+                f.fillet.endRadius = j.value("endRadius", f.fillet.endRadius);
+                for (const auto& [key, set] : {std::pair{"faceSet1", &f.fillet.faceSet1}, std::pair{"faceSet2", &f.fillet.faceSet2}}) {
+                    if (j.contains(key)) {
+                        for (const json& r : j.at(key)) {
+                            set->push_back(faceRefFrom(r));
+                        }
+                    }
+                }
             } else if (type == "chamfer") {
                 f.type = FeatureType::Chamfer;
                 ChamferParams& p = f.chamfer;

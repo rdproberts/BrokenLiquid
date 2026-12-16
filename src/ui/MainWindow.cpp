@@ -3795,6 +3795,9 @@ void MainWindow::runDemo(const QString& demo) {
             if (demo.startsWith(QLatin1String("part-whole-fillet"))) {
                 runWholeFilletDemo(demo == QLatin1String("part-whole-fillet-panel"));
             }
+            if (demo.startsWith(QLatin1String("part-face-fillet"))) {
+                runFaceFilletDemo(demo == QLatin1String("part-face-fillet-panel"));
+            }
             if (demo.startsWith(QLatin1String("part-chamfer-angle"))) {
                 runChamferAngleDemo(demo == QLatin1String("part-chamfer-angle-panel"));
             }
@@ -4906,6 +4909,72 @@ void MainWindow::runWholeFilletDemo(bool stopInPanel) {
         return;
     }
     spdlog::info("demo part-whole-fillet: volume {:.3f} -> {:.3f}", before,
+                 kernel::computeStats(d->model().bodies.front().shape).volume);
+}
+
+void MainWindow::runFaceFilletDemo(bool stopInPanel) {
+    // On the bracket of the part demo: a face fillet where its front face meets the sides standing
+    // on it, the radius running from 0.5 to 1.5 mm along each chain of edges.
+    doc::Document* d = activeDocument();
+    if (!d || d->model().bodies.empty()) {
+        return;
+    }
+    const doc::Body& body = d->model().bodies.front();
+    const QUuid bodyId = body.id;
+    const double before = kernel::computeStats(body.shape).volume;
+    TopoDS_Face front;
+    double maxZ = -1e100;
+    for (TopExp_Explorer it(body.shape, TopAbs_FACE); it.More(); it.Next()) {
+        const auto plane = planarFace(it.Current());
+        if (plane && plane->Axis().Direction().Z() > 0.999 && plane->Location().Z() > maxZ) {
+            maxZ = plane->Location().Z();
+            front = TopoDS::Face(it.Current());
+        }
+    }
+    if (front.IsNull()) {
+        spdlog::error("demo part-face-fillet: no front face");
+        return;
+    }
+    std::vector<TopoDS_Face> sides;
+    for (TopExp_Explorer it(body.shape, TopAbs_FACE); it.More(); it.Next()) {
+        const auto plane = planarFace(it.Current());
+        const bool touches = [&] {
+            for (TopExp_Explorer e(it.Current(), TopAbs_EDGE); e.More(); e.Next()) {
+                for (TopExp_Explorer f(front, TopAbs_EDGE); f.More(); f.Next()) {
+                    if (e.Current().IsSame(f.Current())) {
+                        return true;
+                    }
+                }
+            }
+            return false;
+        }();
+        if (plane && std::abs(plane->Axis().Direction().Z()) < 1e-6 && touches) {
+            sides.push_back(TopoDS::Face(it.Current()));
+        }
+    }
+    startEdgeFeature(doc::FeatureType::Fillet);
+    auto* fillet = dynamic_cast<EdgeFeatureCommand*>(m_command.get());
+    if (!fillet) {
+        return;
+    }
+    fillet->setFaceFillet(true);
+    fillet->pickIntoSet(0, bodyId, front);
+    for (const TopoDS_Face& side : sides) {
+        fillet->pickIntoSet(1, bodyId, side);
+    }
+    fillet->setSize(0.5);
+    fillet->setEndRadius(1.5);
+    spdlog::info("demo part-face-fillet: 1 face against {} side(s)", sides.size());
+    if (stopInPanel) {
+        return;
+    }
+    finishCommand(true);
+    if (m_command || d->model().bodies.empty()) {
+        spdlog::error("demo part-face-fillet: fillet refused");
+        finishCommand(false, true);
+        return;
+    }
+    spdlog::info("demo part-face-fillet: volume {:.3f} -> {:.3f}", before,
                  kernel::computeStats(d->model().bodies.front().shape).volume);
 }
 

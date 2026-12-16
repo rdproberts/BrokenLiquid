@@ -62,11 +62,12 @@ NamedShape extrude(const Profile& profile, const gp_Dir& direction, double lengt
 NamedShape revolve(const Profile& profile, const gp_Ax1& axis, double angle, const std::string& feature,
                    const std::string& sketchKey, std::string* error = nullptr);
 
-// Rounds `edges` of `body` with a constant radius. Edges tangent to a picked edge are rounded too
-// (OCCT follows smooth chains). New faces: "<feature>/Blend(<edge name>)", corners
-// "<feature>/Corner(...)".
+// Rounds `edges` of `body` with a constant radius, or one that runs evenly from `radius` at the start
+// of each chain of edges to `endRadius` at its end (when that is above zero). Edges tangent to a
+// picked edge are rounded too (OCCT follows smooth chains). New faces: "<feature>/Blend(<edge
+// name>)", corners "<feature>/Corner(...)".
 NamedShape fillet(const NamedShape& body, const std::vector<TopoDS_Edge>& edges, double radius,
-                  const std::string& feature, std::string* error = nullptr);
+                  const std::string& feature, std::string* error = nullptr, double endRadius = 0.0);
 
 // True when `edge` (an edge of `body`) is a corner between two faces: not a seam, not degenerate,
 // and the faces do not run on smoothly across it. Fillets and chamfers of whole faces take these.

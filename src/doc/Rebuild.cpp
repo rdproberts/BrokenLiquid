@@ -1318,7 +1318,12 @@ void buildEdgeFeature(Feature& f, BuildState& state) {
     const std::vector<kernel::EdgeRef>& refs = isFillet ? f.fillet.edges : f.chamfer.edges;
     const std::vector<kernel::FaceRef>& faceRefs = isFillet ? f.fillet.faces : f.chamfer.faces;
     const std::vector<QUuid>& featureIds = isFillet ? f.fillet.features : f.chamfer.features;
-    if (refs.empty() && faceRefs.empty() && featureIds.empty()) {
+    const bool faceFillet = isFillet && f.fillet.faceFillet();
+    if (faceFillet && (f.fillet.faceSet1.empty() || f.fillet.faceSet2.empty())) {
+        setError(f, tr("Pick faces on both sides: a face fillet rounds where the two sets meet."));
+        return;
+    }
+    if (!faceFillet && refs.empty() && faceRefs.empty() && featureIds.empty()) {
         setError(f, isFillet ? tr("Pick the edges, faces or features to round.")
                              : tr("Pick the edges, faces or features to bevel."));
         return;
@@ -1351,6 +1356,37 @@ void buildEdgeFeature(Feature& f, BuildState& state) {
         }
         list.push_back(e);
     };
+    if (faceFillet) {
+        // The corner edges where a face of the first set meets one of the second, in the same body.
+        const FoundFaces first = findFaces(shapes, f.fillet.faceSet1);
+        const FoundFaces second = findFaces(shapes, f.fillet.faceSet2);
+        missing += first.missing + second.missing;
+        guessed += first.guessed + second.guessed;
+        for (const auto& [shape, faces] : first.byBody) {
+            const auto others = second.byBody.find(shape);
+            if (others == second.byBody.end()) {
+                continue;
+            }
+            const TopoDS_Shape& body = shapes[static_cast<size_t>(shape)]->shape;
+            for (const TopoDS_Face& face : faces) {
+                for (TopExp_Explorer it(face, TopAbs_EDGE); it.More(); it.Next()) {
+                    const TopoDS_Edge& edge = TopoDS::Edge(it.Current());
+                    const std::vector<TopoDS_Face> sides = kernel::adjacentFaces(body, edge);
+                    const bool meets = std::any_of(sides.begin(), sides.end(), [&](const TopoDS_Face& side) {
+                        return std::any_of(others->second.begin(), others->second.end(),
+                                           [&](const TopoDS_Face& other) { return other.IsSame(side); });
+                    });
+                    if (meets && kernel::sharpEdge(body, edge)) {
+                        add(shape, edge, {});
+                    }
+                }
+            }
+        }
+        if (byBody.empty() && missing == 0) {
+            setError(f, tr("The two sets of faces do not meet at a corner: a face fillet rounds where they meet."));
+            return;
+        }
+    }
     for (const kernel::EdgeRef& ref : refs) {
         const kernel::ResolvedEdge r = kernel::resolveEdge(shapes, ref);
         if (r.status == kernel::RefStatus::Missing) {
@@ -1411,7 +1447,8 @@ void buildEdgeFeature(Feature& f, BuildState& state) {
             for (const kernel::ChamferEdge& e : edges) {
                 plain.push_back(e.edge);
             }
-            result = kernel::fillet(body.shape, plain, f.fillet.radius, namingKey(f.id), &error);
+            result = kernel::fillet(body.shape, plain, f.fillet.radius, namingKey(f.id), &error,
+                                    f.fillet.variable ? f.fillet.endRadius : 0.0);
         } else {
             const ChamferParams& c = f.chamfer;
             if (c.type == ChamferType::AngleDistance) {

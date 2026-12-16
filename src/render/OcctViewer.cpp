@@ -666,6 +666,9 @@ void OcctViewer::normalTo(const gp_Ax3& plane, bool fit) {
 }
 
 std::optional<gp_Pnt> OcctViewer::pointOnPlane(const QPointF& pos, const gp_Pln& plane) const {
+    if (m_view->Window().IsNull()) { // not shown yet: no pixels to convert
+        return std::nullopt;
+    }
     const NCollection_Vec2<int> px = toPixels(pos);
     double x = 0, y = 0, z = 0, vx = 0, vy = 0, vz = 0;
     m_view->ConvertWithProj(px.x(), px.y(), x, y, z, vx, vy, vz);
@@ -688,6 +691,9 @@ double OcctViewer::pixelSize() const {
 }
 
 QPointF OcctViewer::toWidget(const gp_Pnt& p) const {
+    if (m_view->Window().IsNull()) { // not shown yet (or offscreen before the first paint)
+        return {};
+    }
     int xp = 0, yp = 0;
     m_view->Convert(p.X(), p.Y(), p.Z(), xp, yp);
     const qreal ratio = devicePixelRatioF();

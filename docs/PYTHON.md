@@ -265,9 +265,10 @@ A part document.
 - `export(path, quality='normal')`: Writes the visible bodies as .step, .iges, .brep, .stl, .obj, .glb or .3mf. `quality` of the mesh: "coarse", "normal", "fine".
 - `extrude(sketch: Sketch, depth=None, *, cut=False, mid_plane=False, reverse=False, depth2=None, draft=None, merge=True, up_to=None, name="") -> Feature`: Extrudes a sketch. `depth2`: also the other way; `up_to`: a face or plane instead of a depth.
 - `face_at(point) -> Face`: The face nearest to a point.
+- `face_fillet(faces1, faces2, radius, *, end_radius=None, name="") -> Feature`: Rounds where faces of the first set meet faces of the second (a face or a list on each side).
 - `faces(**filters) -> list[Face]`: Faces of every body. Filters: type="plane", normal="+Z", parallel_to="X" (their axis), radius=, diameter=.
 - `feature(name) -> Feature`
-- `fillet(edges, radius, name="") -> Feature`: Rounds edges, all edges of faces, or of what features made.
+- `fillet(edges, radius, *, end_radius=None, name="") -> Feature`: Rounds edges, all edges of faces, or of what features made. With end_radius the radius runs evenly from radius at the start of each chain of edges to end_radius at its end.
 - `helix(sketch: Sketch, pitch=None, turns=None, height=None, *, taper=0.0, start_angle=0.0, clockwise=False, reverse=False, name="") -> Feature`: A helix starting on the one circle of the sketch and rising along its normal (below it with reverse=True). Give two of pitch, turns and height. taper in degrees widens it as it rises; start_angle turns its start round from the sketch's x axis; clockwise=True makes it left-handed. A path for sweeps and pipes.
 - `hole(face=None, positions=None, *, sketch=None, kind='simple', size=None, diameter=None, depth=None, inch=False, name="") -> Feature`: Holes at positions (x, y) on a face, or at the points of a sketch. `kind`: "simple", "counterbore", "countersink" or "tapped"; `size`: "M6", "1/4" ...; through everything without a depth.
 - `insert(path)`: Adds the bodies of a STEP, IGES, BREP, STL, OBJ or 3MF file.

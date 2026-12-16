@@ -276,7 +276,13 @@ struct FilletParams {
     std::vector<kernel::FaceRef> faces; // every corner edge of these faces is rounded too ...
     std::vector<QUuid> features;        // ... and of every face these features made
     double radius = 2.0;
+    bool variable = false;  // the radius runs evenly from `radius` at the start of each chain of edges ...
+    double endRadius = 4.0; // ... to this at its end (PLAN.md 12.1)
+    // A face fillet (PLAN.md 12.1): where a face of the first set meets one of the second, instead of
+    // the items above.
+    std::vector<kernel::FaceRef> faceSet1, faceSet2;
 
+    bool faceFillet() const { return !faceSet1.empty() || !faceSet2.empty(); }
     bool operator==(const FilletParams&) const = default;
 };
 

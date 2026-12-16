@@ -25,6 +25,7 @@
 #include "drawing/Output.h"
 #include "doc/Rebuild.h"
 #include "kernel/Fonts.h"
+#include "kernel/Naming.h"
 #include "sketch/Operations.h"
 #include "sketch/Solver.h"
 #include "sketch/Svg.h"
@@ -33,6 +34,8 @@
 #include <BRepTools.hxx>
 #include <Prs3d_Drawer.hxx>
 #include <StdPrs_ToolTriangulatedShape.hxx>
+#include <TopoDS.hxx>
+#include <TopExp_Explorer.hxx>
 
 #include <QDateTime>
 #include <QDir>
@@ -322,6 +325,62 @@ std::vector<Scenario> scenarios(const QString& partsDir) {
         }
         r.time([&] { doc::rebuild(m); });
         r.check(bench::allBuilt(m) && m.bodies.size() == 2, "a thread failed");
+    });
+    add("rebuild.fillets.faces-and-variable", "A plate with six bosses rounded where they meet its top, and two "
+        "long edges rounded from 1 to 3 mm, rebuilt from scratch", [](Run& r) {
+        doc::PartModel m;
+        auto& plate = m.features.emplace_back();
+        plate.type = doc::FeatureType::Primitive;
+        plate.primitive.kind = doc::PrimitiveKind::Box;
+        plate.primitive.width = 120;
+        plate.primitive.depth = 40;
+        plate.primitive.height = 8;
+        const QUuid base = plate.id;
+        std::vector<QUuid> bosses;
+        for (int i = 0; i < 6; ++i) {
+            auto& f = m.features.emplace_back();
+            f.type = doc::FeatureType::Primitive;
+            f.primitive.kind = doc::PrimitiveKind::Cylinder;
+            f.primitive.x = 20 * i - 50;
+            f.primitive.diameter = 12;
+            f.primitive.height = 20;
+            bosses.push_back(f.id);
+        }
+        doc::rebuild(m);
+        r.check(m.bodies.size() == 1, "the bosses did not merge");
+        const kernel::NamedShape& body = m.bodies.front().named;
+        const auto face = [&](const QUuid& id, const char* role) {
+            const auto found = body.find(doc::namingKey(id) + role);
+            r.check(!found.empty(), "a face is missing");
+            return kernel::referenceTo(body, found.at(0));
+        };
+        auto& meet = m.features.emplace_back();
+        meet.type = doc::FeatureType::Fillet;
+        meet.fillet.radius = 2;
+        meet.fillet.faceSet1 = {face(base, "/EndCap")};
+        for (const QUuid& id : bosses) {
+            meet.fillet.faceSet2.push_back(face(id, "/Side"));
+        }
+        auto& growing = m.features.emplace_back();
+        growing.type = doc::FeatureType::Fillet;
+        growing.fillet.radius = 1;
+        growing.fillet.variable = true;
+        growing.fillet.endRadius = 3;
+        for (TopExp_Explorer it(body.shape, TopAbs_EDGE); it.More(); it.Next()) {
+            const TopoDS_Edge& e = TopoDS::Edge(it.Current());
+            const std::string name = kernel::edgeName(body, e);
+            const std::string top = doc::namingKey(base) + "/EndCap";
+            if (name.find(top) != std::string::npos &&
+                (name.find(doc::namingKey(base) + "/Front") != std::string::npos ||
+                 name.find(doc::namingKey(base) + "/Back") != std::string::npos) &&
+                std::none_of(growing.fillet.edges.begin(), growing.fillet.edges.end(),
+                             [&](const kernel::EdgeRef& ref) { return ref == kernel::edgeReferenceTo(body, e); })) {
+                growing.fillet.edges.push_back(kernel::edgeReferenceTo(body, e));
+            }
+        }
+        r.check(growing.fillet.edges.size() == 2, "the long top edges were not found");
+        r.time([&] { doc::rebuild(m); });
+        r.check(bench::allBuilt(m) && m.bodies.size() == 1, "a fillet failed");
     });
     add("rebuild.primitives.full", "Block with 18 bosses and 18 bores, rebuilt from scratch", [](Run& r) {
         doc::PartModel m;

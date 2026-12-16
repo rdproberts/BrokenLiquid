@@ -49,6 +49,7 @@ EdgeFeatureCommand::EdgeFeatureCommand(CommandHost& host, doc::FeatureType type,
         m_fillet = f->fillet;
         m_chamfer = f->chamfer;
         m_index = m.featureIndex(editing);
+        m_faceMode = m_fillet.faceFillet();
     }
     static const auto empty = std::make_shared<const doc::BuildState>();
     m_before = m_index > 0 && m.features[static_cast<size_t>(m_index - 1)].after
@@ -104,7 +105,7 @@ void EdgeFeatureCommand::start() {
     }
     m_selecting = true;
     viewer->clearSelection();
-    viewer->setSelectionFilter(true, true, false);
+    viewer->setSelectionFilter(true, !faceMode(), false);
     viewer->setAdditivePicking(true);
     int lost = 0;
     if (!m_editing.isNull()) {
@@ -123,6 +124,12 @@ void EdgeFeatureCommand::start() {
             bodies.push_back(std::move(body));
         }
         view->setBodiesOverride(std::move(bodies));
+        if (faceMode()) {
+            m_selecting = false;
+            showSets();
+            preview();
+            return;
+        }
         std::vector<const kernel::NamedShape*> shapes;
         for (const doc::BuiltBody& b : m_before->bodies) {
             shapes.push_back(&b.shape);
@@ -174,8 +181,42 @@ void EdgeFeatureCommand::buildPanel() {
                                 : tr("Click the edges to bevel, or a face to bevel all its edges; click again to "
                                      "remove one. Edges that run on smoothly from a picked edge are bevelled too."));
     PanelGroup* items = panel.addGroup(isFillet() ? tr("Items to Fillet") : tr("Items to Chamfer"));
+    m_sets[0] = m_sets[1] = nullptr;
+    if (isFillet()) {
+        auto* round = items->addChoice(tr("Round"), {tr("Edges and faces"), tr("Where faces meet")}, m_faceMode ? 1 : 0);
+        round->setToolTip(tr("Where faces meet: round every edge between the faces of the first box and those "
+                             "of the second."));
+        connect(round, &QComboBox::currentIndexChanged, this, [this](int i) { setFaceFillet(i == 1); });
+    }
+    if (faceMode()) {
+        panel.setMessage(tr("Click the faces on one side, then click in the second box and pick the faces on the "
+                            "other: the edges where they meet are rounded."));
+        for (int k = 0; k < 2; ++k) {
+            m_sets[k] = items->addSelectionBox(k == 0 ? tr("First faces") : tr("Second faces"), 3);
+            m_sets[k]->setActive(m_activeSet == k);
+            connect(m_sets[k], &SelectionBox::activated, this, [this, k] {
+                m_activeSet = k;
+                for (int j = 0; j < 2; ++j) {
+                    m_sets[j]->setActive(j == k);
+                }
+            });
+            connect(m_sets[k], &SelectionBox::clearRequested, this, [this, k] {
+                (k == 0 ? m_fillet.faceSet1 : m_fillet.faceSet2).clear();
+                showSets();
+                preview();
+            });
+            connect(m_sets[k], &SelectionBox::removeRequested, this, [this, k](int row) {
+                auto& set = k == 0 ? m_fillet.faceSet1 : m_fillet.faceSet2;
+                set.erase(set.begin() + row);
+                showSets();
+                preview();
+            });
+        }
+        showSets();
+    }
     m_box = items->addSelectionBox(tr("Edges and faces"), 4);
-    m_box->setActive(true);
+    m_box->setVisible(!faceMode());
+    m_box->setActive(!faceMode());
     connect(m_box, &SelectionBox::clearRequested, this, [this] {
         if (DocumentView* view = m_host.activeView()) {
             view->viewer()->clearSelection();
@@ -189,7 +230,7 @@ void EdgeFeatureCommand::buildPanel() {
 
     m_featureChecks.clear();
     m_whole = nullptr;
-    const std::vector<QUuid> eligible = eligibleFeatures();
+    const std::vector<QUuid> eligible = faceMode() ? std::vector<QUuid>{} : eligibleFeatures();
     if (!eligible.empty()) {
         // Whole features: collapsed unless one is ticked, so the list stays out of the way.
         PanelGroup* whole = m_whole = panel.addGroup(tr("Whole Features"));
@@ -218,8 +259,24 @@ void EdgeFeatureCommand::buildPanel() {
     m_size2 = nullptr;
     m_flip = nullptr;
     m_angle = nullptr;
+    m_endRadius = nullptr;
+    m_radiusKind = nullptr;
     if (isFillet()) {
+        auto* kind = params->addChoice(tr("Radius"), {tr("Constant"), tr("Variable")}, m_fillet.variable ? 1 : 0);
+        kind->setToolTip(tr("Variable: the radius runs evenly from the start radius at one end of each chain of "
+                            "edges to the end radius at the other."));
+        m_radiusKind = kind;
+        connect(kind, &QComboBox::currentIndexChanged, this, [this](int i) {
+            m_fillet.variable = i == 1;
+            m_endRadius->setEnabled(m_fillet.variable);
+            preview();
+        });
         m_size = params->addLength(tr("Radius"), m_fillet.radius, u);
+        m_endRadius = params->addLength(tr("End radius"), m_fillet.endRadius, u);
+        m_endRadius->setRange(1e-4, 1e5);
+        m_endRadius->setEnabled(m_fillet.variable);
+        m_endRadius->setToolTip(tr("The radius at the far end of each chain of edges"));
+        connect(m_endRadius, &LengthField::valueChanged, this, [this](double mm) { setEndRadius(mm); });
     } else {
         m_chamferType = params->addChoice(tr("Chamfer type"),
                                           {tr("Equal distance"), tr("Distance distance"), tr("Angle distance")},
@@ -257,6 +314,68 @@ void EdgeFeatureCommand::buildPanel() {
     m_size->setRange(1e-4, 1e5);
     connect(m_size, &LengthField::valueChanged, this, [this](double mm) { setSize(mm); });
     m_building = false;
+}
+
+void EdgeFeatureCommand::setEndRadius(double mm) {
+    if (mm <= 0.0) {
+        return;
+    }
+    m_fillet.endRadius = mm;
+    m_fillet.variable = true;
+    if (m_radiusKind) {
+        const QSignalBlocker block(m_radiusKind);
+        m_radiusKind->setCurrentIndex(1);
+    }
+    if (m_endRadius) {
+        const QSignalBlocker block(m_endRadius);
+        m_endRadius->setEnabled(true);
+        m_endRadius->setValue(mm);
+    }
+    preview();
+}
+
+void EdgeFeatureCommand::setFaceFillet(bool on) {
+    if (!isFillet() || m_faceMode == on) {
+        return;
+    }
+    m_faceMode = on;
+    m_activeSet = 0;
+    if (DocumentView* view = m_host.activeView()) {
+        m_selecting = true;
+        view->viewer()->clearSelection();
+        view->viewer()->setSelectionFilter(true, !on, false);
+        m_selecting = false;
+    }
+    m_edges.clear();
+    m_faces.clear();
+    buildPanel();
+    preview();
+}
+
+void EdgeFeatureCommand::pickIntoSet(int set, const QUuid& body, const TopoDS_Face& face) {
+    const doc::BuiltBody* b = bodyIn(*m_before, body);
+    if (!b || !faceMode()) {
+        return;
+    }
+    auto& faces = set == 0 ? m_fillet.faceSet1 : m_fillet.faceSet2;
+    const kernel::FaceRef ref = kernel::referenceTo(b->shape, face);
+    if (!std::erase(faces, ref)) {
+        faces.push_back(ref);
+    }
+    showSets();
+    preview();
+}
+
+void EdgeFeatureCommand::showSets() {
+    for (int k = 0; k < 2; ++k) {
+        if (m_sets[k]) {
+            QStringList entries;
+            for (size_t i = 0; i < (k == 0 ? m_fillet.faceSet1 : m_fillet.faceSet2).size(); ++i) {
+                entries << tr("Face<%1>").arg(i + 1);
+            }
+            m_sets[k]->setEntries(entries);
+        }
+    }
 }
 
 void EdgeFeatureCommand::setSize(double mm) {
@@ -341,6 +460,22 @@ void EdgeFeatureCommand::selectionChanged() {
     if (!view || !m_box) {
         return;
     }
+    if (faceMode()) {
+        // A click adds a face to the active box, or takes it out again.
+        std::vector<std::pair<QUuid, TopoDS_Face>> picked;
+        for (const auto& pick : view->viewer()->selection()) {
+            if (!pick.shape.IsNull() && pick.shape.ShapeType() == TopAbs_FACE) {
+                picked.emplace_back(view->bodyOf(pick.object), TopoDS::Face(pick.shape));
+            }
+        }
+        m_selecting = true;
+        view->viewer()->clearSelection();
+        m_selecting = false;
+        for (const auto& [body, face] : picked) {
+            pickIntoSet(m_activeSet, body, face);
+        }
+        return;
+    }
     m_edges.clear();
     m_faces.clear();
     QStringList entries;
@@ -373,6 +508,14 @@ doc::PartModel EdgeFeatureCommand::applied(QUuid* featureId) const {
     (isFillet() ? fillet.edges : chamfer.edges) = m_edges;
     (isFillet() ? fillet.faces : chamfer.faces) = m_faces;
     (isFillet() ? fillet.features : chamfer.features) = m_features;
+    if (faceMode()) {
+        fillet.edges.clear();
+        fillet.faces.clear();
+        fillet.features.clear();
+    } else {
+        fillet.faceSet1.clear();
+        fillet.faceSet2.clear();
+    }
     if (!m_editing.isNull()) {
         if (doc::Feature* f = next.feature(m_editing)) {
             f->fillet = fillet;
@@ -449,8 +592,9 @@ bool EdgeFeatureCommand::accept() {
         return true;
     }
     if (nothingPicked()) {
-        m_host.showStatus(isFillet() ? tr("Pick the edges, faces or features to round.")
-                                     : tr("Pick the edges, faces or features to bevel."),
+        m_host.showStatus(faceMode()   ? tr("Pick the faces on both sides.")
+                          : isFillet() ? tr("Pick the edges, faces or features to round.")
+                                       : tr("Pick the edges, faces or features to bevel."),
                           6000);
         return false;
     }
