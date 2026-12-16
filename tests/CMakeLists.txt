@@ -31,6 +31,7 @@ add_executable(bl_tests
     test_standard_parts.cpp
     test_dxf.cpp
     test_features.cpp
+    test_thin.cpp
     test_naming.cpp
     test_export.cpp
     test_autosave.cpp

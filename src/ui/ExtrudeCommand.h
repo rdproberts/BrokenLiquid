@@ -2,6 +2,7 @@
 
 #include "doc/PartModel.h"
 #include "ui/InteractiveCommand.h"
+#include "ui/ThinGroup.h"
 
 #include <AIS_Shape.hxx>
 
@@ -17,7 +18,7 @@ class LengthField;
 class PanelGroup;
 class SelectionBox;
 
-// Extrude and Extrude Cut (PLAN.md 6.7): sweeps the closed regions of a sketch along
+// Extrude and Extrude Cut (PLAN.md 6.7) sweep closed regions or thin walls along
 // its normal. Direction 1 (Blind, Through All, Mid Plane, Up To Vertex, Up To Surface, reverse,
 // draft angle), an optional blind Direction 2 and, for bosses, Merge result. The point or face to
 // go up to is clicked in the graphics area. The swept solid is previewed while the values change;
@@ -42,6 +43,7 @@ public:
 
     // For the smoke test / scripting: set the values as if typed in the panel.
     void setDepth(double mm);
+    void setThin(double mm) { m_thin.setThickness(mm); }
     void setEnd(doc::EndCondition end);
     void setReverse(bool on);
     void setDraft(double degrees);
@@ -66,6 +68,8 @@ private:
 
     doc::ExtrudeParams m_params;
     QUuid m_editing;
+    ThinGroup m_thin;
+    QString m_hint;
     Handle(AIS_Shape) m_preview;
     LengthField* m_depth = nullptr;
     LengthField* m_depth2 = nullptr;

@@ -141,11 +141,17 @@ std::vector<Slot> slotsOf(PartModel& m) {
             break;
         }
         case FeatureType::Extrude:
+            if (f.extrude.thin.enabled) {
+                add("Thickness", Kind::Length, &f.extrude.thin.thickness);
+            }
             add("Depth", Kind::Length, &f.extrude.depth);
             add("Depth2", Kind::Length, &f.extrude.depth2);
             add("Draft", Kind::Angle, &f.extrude.draft, Slot::Range::Any);
             break;
         case FeatureType::Revolve:
+            if (f.revolve.thin.enabled) {
+                add("Thickness", Kind::Length, &f.revolve.thin.thickness);
+            }
             add("Angle", Kind::Angle, &f.revolve.angle);
             add("Angle2", Kind::Angle, &f.revolve.angle2);
             break;

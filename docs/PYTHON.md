@@ -303,7 +303,7 @@ A part document.
 - `circular_pattern(what, axis, count, angle=360.0, *, name="") -> Feature`: Copies round an axis.
 - `combine(target: Body, tools, op='add', *, keep_tools=False, name="") -> Feature`
 - `cone(bottom_diameter, height, top_diameter=0.0, *, on='Front', at=None, angle=0.0, reverse=False, cut=False, merge=True, name="") -> Feature`: A cone from the base centre. Leave top_diameter at zero for a point.
-- `cut(sketch: Sketch, depth=None, *, reverse=False, mid_plane=False, up_to=None, name="") -> Feature`: Cuts a sketch out of the part; through everything without a depth.
+- `cut(sketch: Sketch, depth=None, *, reverse=False, mid_plane=False, up_to=None, thin=None, thin_side='both', cap_ends=False, name="") -> Feature`: Cuts through everything unless given a depth or limit. Use thin, thin_side and cap_ends as in extrude.
 - `cylinder(diameter, height, *, on='Front', at=None, angle=0.0, reverse=False, cut=False, merge=True, name="") -> Feature`: A cylinder from the base centre along the plane normal. Use reverse=True to go into a face.
 - `dogbones(faces, tool_diameter, *, name="") -> Feature`: Relieve the inside corners a round milling tool leaves rounded: every inside corner of the face's body that runs square to the face (the side the tool comes from) gets a hole of the tool's diameter through it, so square-cornered parts fit.
 - `dome(faces, height, *, continuous=False, name="") -> Feature`: Raise an elliptical cap on one flat face or a list of faces. A negative height makes a dent. Use continuous=True for a smooth join to upright flat or cylindrical sides.
@@ -313,7 +313,7 @@ A part document.
 - `emboss(sketch: Sketch, face: Face, height=1.0, *, name="") -> Feature`: Raise a sketch's closed shapes and text from a face: a flat face parallel to the sketch, or a cylinder whose axis lies along the sketch plane, round which they wrap on the side the sketch's normal points to.
 - `engrave(sketch: Sketch, face: Face, depth=0.5, *, name="") -> Feature`: Cut a sketch's closed shapes and text into a face, flat or cylindrical, as for emboss.
 - `export(path, quality='normal')`: Writes the visible bodies as .step, .iges, .brep, .stl, .obj, .glb or .3mf. `quality` of the mesh: "coarse", "normal", "fine".
-- `extrude(sketch: Sketch, depth=None, *, cut=False, mid_plane=False, reverse=False, depth2=None, draft=None, merge=True, up_to=None, name="") -> Feature`: Extrudes a sketch. `depth2`: also the other way; `up_to`: a face or plane instead of a depth.
+- `extrude(sketch: Sketch, depth=None, *, cut=False, mid_plane=False, reverse=False, depth2=None, draft=None, merge=True, up_to=None, thin=None, thin_side='both', cap_ends=False, name="") -> Feature`: Extrudes a sketch. Use depth2 for the other direction or up_to for a face or plane. Set thin to the total wall thickness. thin_side='both' centres it, 'first' grows right along an open chain or outside a loop, 'second' grows left or inside. cap_ends closes both ends of a closed profile with the same thickness.
 - `face_at(point) -> Face`: The face nearest to a point.
 - `face_fillet(faces1, faces2, radius, *, end_radius=None, name="") -> Feature`: Rounds where faces of the first set meet faces of the second (a face or a list on each side).
 - `faces(**filters) -> list[Face]`: Faces of every body. Filters: type="plane", normal="+Z", parallel_to="X" (their axis), radius=, diameter=.
@@ -332,7 +332,7 @@ A part document.
 - `pipe(path, outer_diameter, wall=0.0, *, on=None, at=None, angle=0.0, cut=False, merge=True, name="") -> Feature`: A pipe along a sketch, a curve (such as a helix), an edge or a chain of edges. Zero wall makes a rod. Give on or at to relocate its start.
 - `plane(base, distance=0.0, *, axis=None, angle=45.0, flip=False, name="") -> Feature`: A plane at a distance from another, or turned from it about an axis.
 - `project_curve(sketch: Sketch, faces, *, name="") -> Feature`: The sketch's curves projected along its normal (both ways) onto a face or faces: curves lying on them.
-- `revolve(sketch: Sketch, axis=None, angle=360.0, *, cut=False, mid_plane=False, reverse=False, merge=True, name="") -> Feature`: Turns a sketch about a line of it (its first construction line without `axis`), "X", an edge ...
+- `revolve(sketch: Sketch, axis=None, angle=360.0, *, cut=False, mid_plane=False, reverse=False, merge=True, thin=None, thin_side='both', cap_ends=False, name="") -> Feature`: Turns a sketch about a line, axis or edge. Defaults to the first construction line. Use thin and thin_side as in extrude. cap_ends closes both ends of a partial turn of a closed loop.
 - `rib(sketch: Sketch, thickness, *, side='both', normal=False, reverse=False, draft=0.0, name="") -> Feature`: Grow an open chain of lines or arcs to the body. Growth is to the right of the chord from start to end, or along the sketch normal with normal=True. Reverse flips growth. Use side='first', 'second' or 'both' (centred). Draft widens both sides towards the body in degrees.
 - `set_value(name, value)`: Changes one of `values`: set_value("Extrude1.Depth", 25).
 - `shell(open_faces, thickness, *, outward=False, name="") -> Feature`: Hollows the body, open at the faces given.

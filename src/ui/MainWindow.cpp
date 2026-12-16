@@ -613,15 +613,15 @@ void MainWindow::registerCommands() {
 
     // Features (Phase 3)
     command("features.extrude", tr("Extrude"), "extrude", QKeySequence(),
-            tr("Extrude a sketch's closed contours into a solid (uses the open, selected or newest sketch)"),
+            tr("Extrude a sketch into a solid or a thin wall"),
             [this] { startExtrude(false); });
     command("features.extrudeCut", tr("Extrude Cut"), "extrude-cut", QKeySequence(),
-            tr("Cut a sketch's closed contours out of the bodies (uses the open, selected or newest sketch)"),
+            tr("Cut an extruded solid or thin wall out of the bodies"),
             [this] { startExtrude(true); });
     command("features.revolve", tr("Revolve"), "revolve", QKeySequence(),
-            tr("Turn a sketch's closed contours about its centreline into a solid"), [this] { startRevolve(false); });
+            tr("Turn a sketch about an axis into a solid or a thin wall"), [this] { startRevolve(false); });
     command("features.revolveCut", tr("Revolve Cut"), "revolve-cut", QKeySequence(),
-            tr("Cut the solid a sketch's contours sweep when turned about its centreline"),
+            tr("Cut a revolved solid or thin wall out of the bodies"),
             [this] { startRevolve(true); });
     command("features.fillet", tr("Fillet"), "fillet", QKeySequence(), tr("Round model edges with a radius"),
             [this] { startEdgeFeature(doc::FeatureType::Fillet); });
@@ -3567,6 +3567,10 @@ void MainWindow::runDemo(const QString& demo) {
     }
     if (m_activeView->assembly()) {
         runAssemblyDemo(demo);
+        return;
+    }
+    if (demo == QLatin1String("part-thin")) {
+        runThinDemo();
         return;
     }
     if (demo == QLatin1String("part-rib-web-dome")) {

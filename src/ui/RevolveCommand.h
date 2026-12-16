@@ -2,6 +2,7 @@
 
 #include "doc/PartModel.h"
 #include "ui/InteractiveCommand.h"
+#include "ui/ThinGroup.h"
 
 #include <AIS_Shape.hxx>
 
@@ -18,7 +19,7 @@ namespace bl::ui {
 class PanelGroup;
 class SelectionBox;
 
-// Revolve and Revolve Cut (PLAN.md 6.7): turns the closed regions of a sketch about a
+// Revolve and Revolve Cut (PLAN.md 6.7) turn closed regions or thin walls about a
 // line of that sketch (its centerline by default), a default or reference axis, or a picked model
 // edge or face. One direction or mid plane (or two directions), angle up to 360 degrees, reverse,
 // and for bosses Merge result. Previewed like the extrude; OK refuses while the feature would fail.
@@ -39,6 +40,7 @@ public:
 
     // For the smoke test / scripting.
     void setAngle(double degrees);
+    void setThin(double mm) { m_thin.setThickness(mm); }
     void setMidPlane(bool on);
     void setReverse(bool on);
     void setDirection2(bool on, double degrees);
@@ -57,6 +59,8 @@ private:
 
     doc::RevolveParams m_params;
     QUuid m_editing;
+    ThinGroup m_thin;
+    QString m_hint;
     std::vector<sketch::Id> m_axes;         // the lines offered as axis, first in the choice box ...
     std::vector<doc::AxisRef> m_axisRefs;   // ... then the default and reference axes (then "Picked")
     Handle(AIS_Shape) m_preview;

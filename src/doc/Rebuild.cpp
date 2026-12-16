@@ -1,6 +1,7 @@
 #include "doc/Rebuild.h"
 
 #include "doc/Equations.h"
+#include "doc/ThinProfile.h"
 #include "kernel/Curves.h"
 #include "kernel/Emboss.h"
 #include "kernel/Joints.h"
@@ -318,10 +319,15 @@ kernel::NamedShape extrudeTool(const SketchFeature& sk, const ExtrudeParams& p, 
         }
         return kernel::NamedShape{};
     };
-    const sketch::Contours contours = sketch::findRegions(sk.sketch);
-    const std::vector<int> regions = kernel::defaultRegions(contours);
+    ThinProfile thin;
+    if (!thin.prepare(sk.sketch, p.thin, 0, error)) {
+        return {};
+    }
+    const auto& drawing = p.thin.enabled ? thin.drawing : sk.sketch;
+    const auto& contours = thin.contours;
+    const auto& regions = thin.regions;
     if (regions.empty()) {
-        return fail(tr("The sketch has no closed contour to extrude."));
+        return fail(tr("Close the sketch or enable Thin to extrude open curves."));
     }
     const gp_Dir normal = p.reverse ? sk.plane.Direction().Reversed() : sk.plane.Direction();
     const gp_Pnt origin = sk.plane.Location();
@@ -434,7 +440,7 @@ kernel::NamedShape extrudeTool(const SketchFeature& sk, const ExtrudeParams& p, 
     plane.Translate(gp_Vec(normal) * start);
 
     std::string message;
-    const kernel::Profile profile = kernel::buildProfile(sk.sketch, plane, contours, regions, &message);
+    const kernel::Profile profile = kernel::buildProfile(drawing, plane, contours, regions, &message);
     if (profile.empty()) {
         return fail(tr("The sketch cannot be extruded: %1.").arg(QString::fromStdString(message)));
     }
@@ -446,6 +452,12 @@ kernel::NamedShape extrudeTool(const SketchFeature& sk, const ExtrudeParams& p, 
         tool = kernel::trimByFace(tool, upTo, featureKey, &message);
         if (tool.isNull()) {
             return fail(tr("The extrusion cannot end on the surface: %1.").arg(QString::fromStdString(message)));
+        }
+    }
+    if (p.thin.enabled) {
+        thin.nameFaces(tool, featureKey, namingKey(sk.id));
+        if (p.thin.capEnds && !thin.capExtrude(tool, plane, normal, length, upTo, featureKey, error)) {
+            return {};
         }
     }
     if (std::abs(p.draft) > 1e-9) {
@@ -729,10 +741,15 @@ kernel::NamedShape revolveTool(const SketchFeature& sk, const RevolveParams& p, 
         }
         return kernel::NamedShape{};
     };
-    const sketch::Contours contours = sketch::findRegions(sk.sketch);
-    const std::vector<int> regions = kernel::defaultRegions(contours);
+    ThinProfile thin;
+    if (!thin.prepare(sk.sketch, p.thin, p.axisRef ? 0 : p.axis, error)) {
+        return {};
+    }
+    const auto& drawing = p.thin.enabled ? thin.drawing : sk.sketch;
+    const auto& contours = thin.contours;
+    const auto& regions = thin.regions;
     if (regions.empty()) {
-        return fail(tr("The sketch has no closed contour to revolve."));
+        return fail(tr("Close the sketch or enable Thin to revolve open curves."));
     }
     auto at = [&sk](double x, double y) {
         return sk.plane.Location()
@@ -825,7 +842,7 @@ kernel::NamedShape revolveTool(const SketchFeature& sk, const RevolveParams& p, 
         angle += back;
     }
     std::string message;
-    const kernel::Profile profile = kernel::buildProfile(sk.sketch, plane, contours, regions, &message);
+    const kernel::Profile profile = kernel::buildProfile(drawing, plane, contours, regions, &message);
     if (profile.empty()) {
         return fail(tr("The sketch cannot be revolved: %1.").arg(QString::fromStdString(message)));
     }
@@ -847,6 +864,12 @@ kernel::NamedShape revolveTool(const SketchFeature& sk, const RevolveParams& p, 
     kernel::NamedShape tool = kernel::revolve(profile, axis, angle, featureKey, namingKey(sk.id), &message);
     if (tool.isNull()) {
         return fail(tr("The revolve failed: %1.").arg(QString::fromStdString(message)));
+    }
+    if (p.thin.enabled) {
+        thin.nameFaces(tool, featureKey, namingKey(sk.id));
+        if (p.thin.capEnds && !thin.capRevolve(tool, plane, axis, angle, featureKey, error)) {
+            return {};
+        }
     }
     return tool;
 }

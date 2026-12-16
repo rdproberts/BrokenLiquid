@@ -40,6 +40,26 @@ QUuid uuid(const json& j, const char* key) {
 }
 
 
+void writeThin(json& j, const ThinParams& p) {
+    if (p.enabled) {
+        const auto side = p.side == ThinSide::Both ? "both" : p.side == ThinSide::First ? "first" : "second";
+        j["thin"] = {{"thickness", p.thickness}, {"side", side}, {"capEnds", p.capEnds}};
+    }
+}
+
+ThinParams readThin(const json& j) {
+    ThinParams p;
+    if (j.contains("thin")) {
+        const auto& thin = j.at("thin");
+        p.enabled = true;
+        p.thickness = thin.at("thickness").get<double>();
+        const auto side = thin.value("side", "both");
+        p.side = side == "first" ? ThinSide::First : side == "second" ? ThinSide::Second : ThinSide::Both;
+        p.capEnds = thin.value("capEnds", false);
+    }
+    return p;
+}
+
 const char* endName(EndCondition e) {
     switch (e) {
     case EndCondition::Blind: return "blind";
@@ -385,6 +405,7 @@ bool savePart(const PartModel& m, const QString& path, QString* error, const QBy
         case FeatureType::Extrude: {
             const ExtrudeParams& p = f.extrude;
             j["type"] = "extrude";
+            writeThin(j, p.thin);
             j["sketch"] = idOf(p.sketch);
             j["cut"] = p.cut;
             j["end"] = endName(p.end);
@@ -411,6 +432,7 @@ bool savePart(const PartModel& m, const QString& path, QString* error, const QBy
         case FeatureType::Revolve: {
             const RevolveParams& p = f.revolve;
             j["type"] = "revolve";
+            writeThin(j, p.thin);
             j["sketch"] = idOf(p.sketch);
             j["cut"] = p.cut;
             j["axis"] = p.axis;
@@ -1019,6 +1041,7 @@ LoadedPart loadPart(const QString& path) {
             } else if (type == "extrude") {
                 f.type = FeatureType::Extrude;
                 ExtrudeParams& p = f.extrude;
+                p.thin = readThin(j);
                 p.sketch = uuid(j, "sketch");
                 p.cut = j.value("cut", false);
                 p.end = endFrom(j.value("end", std::string("blind")));
@@ -1037,6 +1060,7 @@ LoadedPart loadPart(const QString& path) {
             } else if (type == "revolve") {
                 f.type = FeatureType::Revolve;
                 RevolveParams& p = f.revolve;
+                p.thin = readThin(j);
                 p.sketch = uuid(j, "sketch");
                 p.cut = j.value("cut", false);
                 p.axis = j.value("axis", sketch::Id{0});
