@@ -115,6 +115,7 @@ public:
     QDialog* reportProblem(bool openIssuePage = true);
     // Looks for plugins (again) and puts their commands into Tools > Plugins.
     void loadPlugins();
+    void exportUrdf(const assembly::AssemblyDocument& a, const QString& path);
     // Asks to allow m_plugins[index] to run, as it is now (to show with open()).
     QMessageBox* askToAllowPlugin(size_t index);
 

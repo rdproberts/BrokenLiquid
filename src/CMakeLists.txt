@@ -98,7 +98,8 @@ add_library(bl_assembly STATIC
     assembly/Mass.cpp             assembly/Mass.h
     assembly/MateGeometry.cpp     assembly/MateGeometry.h
     assembly/MateSolver.cpp       assembly/MateSolver.h
-    assembly/SubAssembly.cpp      assembly/SubAssembly.h)
+    assembly/SubAssembly.cpp      assembly/SubAssembly.h
+    assembly/Urdf.cpp             assembly/Urdf.h)
 add_library(bl::assembly ALIAS bl_assembly)
 target_link_libraries(bl_assembly PUBLIC bl::doc Eigen3::Eigen)
 

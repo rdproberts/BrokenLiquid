@@ -18,6 +18,7 @@
 #include "assembly/AssemblyFile.h"
 #include "assembly/AssemblyRebuild.h"
 #include "assembly/Interference.h"
+#include "assembly/Urdf.h"
 #include "bench/BenchAssemblies.h"
 #include "bench/BenchModels.h"
 #include "doc/PartFile.h"
@@ -724,6 +725,31 @@ std::vector<Scenario> scenarios(const QString& partsDir) {
         r.check(loaded.ok, "the open failed");
     });
 
+    add("file.save.text.4096-circles", "Save that part as plain text", [](Run& r) {
+        const doc::PartModel m = bench::circlesSketchPart(64);
+        QTemporaryDir dir;
+        const QString path = dir.filePath(QStringLiteral("large.blpart"));
+        bool saved = false;
+        r.time([&] { saved = doc::savePart(m, path, nullptr, {}, true); });
+        r.check(saved, "the save failed");
+    });
+    add("file.open.text.plate-import", "Open a plain-text part holding the plate of 12 x 6 holes as an imported body",
+        [](Run& r) {
+        static QTemporaryDir dir;
+        static const QString path = [] {
+            bench::Plate p = bench::platePattern(12, 6);
+            doc::rebuild(p.model);
+            doc::PartModel m;
+            doc::addImport(m, p.model.bodies.front().shape, QStringLiteral("Plate"), QString());
+            const QString file = dir.filePath(QStringLiteral("plate.blpart"));
+            doc::savePart(m, file, nullptr, {}, true);
+            return file;
+        }();
+        doc::LoadedPart loaded;
+        r.time([&] { loaded = doc::loadPart(path); });
+        r.check(loaded.ok && loaded.plainText && loaded.model.features.size() == 1, "the open failed");
+    });
+
     add("file.import.stl-plate-72-holes", "Read the plate of 12 x 6 holes from STL: a solid with its 72 holes "
         "as cylinders again", [](Run& r) {
         static QTemporaryDir dir;
@@ -797,6 +823,15 @@ std::vector<Scenario> scenarios(const QString& partsDir) {
         const gp_Pnt to = grabbed.Transformed(handle.placement.trsf()).Translated(gp_Vec(0, 5, 0));
         r.time([&] { assembly::solve(m, assembly::Drag{handle.id, grabbed, to}); });
         r.check(allMated(m), "a mate failed");
+    });
+    add("file.export.urdf-vice", "The bench vice as URDF: links, meshes and the joints its mates leave", [](Run& r) {
+        QTemporaryDir dir;
+        assembly::AssemblyModel m = bench::viceAssembly(dir.path()).model;
+        assembly::PartCache cache;
+        assembly::rebuild(m, cache, dir.path());
+        assembly::UrdfResult result;
+        r.time([&] { result = assembly::exportUrdf(m, QStringLiteral("vice"), dir.filePath(QStringLiteral("vice.urdf"))); });
+        r.check(result.ok && result.links == 11 && result.moving == 6, "not the vice's 10 links with 6 moving joints");
     });
     add("assembly.interference.vice", "Interference detection over the ten components of the bench vice", [](Run& r) {
         QTemporaryDir dir;

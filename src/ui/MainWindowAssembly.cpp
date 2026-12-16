@@ -583,6 +583,9 @@ void MainWindow::runAssemblyDemo(const QString& demo) {
         spdlog::info("demo assembly: {} shape(s) picked to measure", viewer->selection().size());
     } else if (demo == QLatin1String("assembly-bom")) {
         QTimer::singleShot(0, this, [this] { showBom(); });
+    } else if (demo == QLatin1String("assembly-urdf")) {
+        static const QTemporaryDir out; // removed when the app closes
+        exportUrdf(*a, out.filePath(QStringLiteral("vice.urdf")));
     } else if (demo == QLatin1String("assembly-mass")) {
         QTimer::singleShot(0, this, [this] { showAssemblyMass(); });
     } else if (demo == QLatin1String("assembly-isolate")) {

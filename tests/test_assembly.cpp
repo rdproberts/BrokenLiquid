@@ -10,6 +10,7 @@
 #include "assembly/Interference.h"
 #include "assembly/Mass.h"
 #include "assembly/MateGeometry.h"
+#include "assembly/Urdf.h"
 #include "doc/Autosave.h"
 #include "doc/PartFile.h"
 #include "doc/Rebuild.h"
@@ -25,11 +26,13 @@
 #include <QDir>
 #include <QFile>
 #include <QTemporaryDir>
+#include <QXmlStreamReader>
 
 #include <gtest/gtest.h>
 
 #include <cmath>
 #include <functional>
+#include <map>
 #include <numbers>
 
 using namespace bl;
@@ -789,4 +792,113 @@ TEST(Assembly, CrashedSessionsGiveAssembliesBack) {
     expectPinSeated(loaded.model.components[1]);
     next.discard(found[0]);
     EXPECT_FALSE(QFileInfo::exists(found[0].file));
+}
+
+namespace {
+
+struct UrdfJoint {
+    QString type, parent, child;
+    std::array<double, 3> xyz{}, rpy{}, axis{};
+};
+
+std::array<double, 3> tripleOf(const QString& text) {
+    const QStringList parts = text.split(QLatin1Char(' '), Qt::SkipEmptyParts);
+    return {parts.value(0).toDouble(), parts.value(1).toDouble(), parts.value(2).toDouble()};
+}
+
+// The joints of a URDF file by child link, and the links' masses.
+std::map<QString, UrdfJoint> urdfJoints(const QString& path, std::map<QString, double>* masses = nullptr) {
+    QFile file(path);
+    EXPECT_TRUE(file.open(QIODevice::ReadOnly));
+    QXmlStreamReader xml(&file);
+    std::map<QString, UrdfJoint> out;
+    UrdfJoint joint;
+    QString link;
+    bool inJoint = false;
+    while (!xml.atEnd()) {
+        xml.readNext();
+        const QString name = xml.name().toString();
+        const QXmlStreamAttributes at = xml.attributes();
+        if (xml.isStartElement()) {
+            if (name == QLatin1String("joint")) {
+                joint = {};
+                joint.type = at.value(QLatin1String("type")).toString();
+                inJoint = true;
+            } else if (name == QLatin1String("link") && !inJoint) {
+                link = at.value(QLatin1String("name")).toString();
+            } else if (name == QLatin1String("mass") && masses) {
+                (*masses)[link] = at.value(QLatin1String("value")).toDouble();
+            } else if (inJoint && name == QLatin1String("parent")) {
+                joint.parent = at.value(QLatin1String("link")).toString();
+            } else if (inJoint && name == QLatin1String("child")) {
+                joint.child = at.value(QLatin1String("link")).toString();
+            } else if (inJoint && name == QLatin1String("origin")) {
+                joint.xyz = tripleOf(at.value(QLatin1String("xyz")).toString());
+                joint.rpy = tripleOf(at.value(QLatin1String("rpy")).toString());
+            } else if (inJoint && name == QLatin1String("axis")) {
+                joint.axis = tripleOf(at.value(QLatin1String("xyz")).toString());
+            }
+        } else if (xml.isEndElement() && name == QLatin1String("joint")) {
+            out[joint.child] = joint;
+            inJoint = false;
+        }
+    }
+    EXPECT_FALSE(xml.hasError()) << xml.errorString().toStdString();
+    return out;
+}
+
+} // namespace
+
+TEST(Assembly, UrdfHasLinksAndTheJointsTheMatesLeave) {
+    PinInPlate a;
+    assembly::rebuild(a.model, a.cache, a.dir.path());
+    const QString path = a.dir.filePath(QStringLiteral("robot.urdf"));
+    assembly::UrdfResult r = assembly::exportUrdf(a.model, QStringLiteral("Pin in plate"), path);
+    ASSERT_TRUE(r.ok) << r.error.toStdString();
+    EXPECT_EQ(r.links, 3); // base_link, the plate and the pin
+    EXPECT_EQ(r.joints, 2);
+    EXPECT_EQ(r.moving, 1);
+    EXPECT_TRUE(QFile::exists(a.dir.filePath(QStringLiteral("robot_meshes/plate.stl"))));
+    EXPECT_TRUE(QFile::exists(a.dir.filePath(QStringLiteral("robot_meshes/pin.stl"))));
+    EXPECT_TRUE(r.notes.join(QLatin1Char('\n')).contains(QStringLiteral("no material"))) << r.notes.join(QLatin1Char('\n')).toStdString();
+
+    std::map<QString, double> masses;
+    std::map<QString, UrdfJoint> joints = urdfJoints(path, &masses);
+    ASSERT_EQ(joints.size(), 2u);
+    const UrdfJoint& plate = joints[QStringLiteral("plate_1")];
+    EXPECT_EQ(plate.type, QStringLiteral("fixed"));
+    EXPECT_EQ(plate.parent, QStringLiteral("base_link"));
+    const UrdfJoint& pin = joints[QStringLiteral("pin_1")];
+    EXPECT_EQ(pin.type, QStringLiteral("continuous")); // the pin turns in its hole
+    EXPECT_EQ(pin.parent, QStringLiteral("plate_1"));
+    // Its frame is on the hole's axis, in metres; the axis is the pin's own Z.
+    EXPECT_NEAR(pin.xyz[0], 0.020, 1e-9);
+    EXPECT_NEAR(pin.xyz[1], 0.015, 1e-9);
+    EXPECT_NEAR(std::abs(pin.axis[2]), 1.0, 1e-9);
+    // The turn written as roll, pitch and yaw is the pin's own.
+    gp_Quaternion rpy;
+    rpy.SetEulerAngles(gp_Extrinsic_XYZ, pin.rpy[0], pin.rpy[1], pin.rpy[2]);
+    const gp_Dir up = gp_Dir(0, 0, 1).Transformed([&] {
+        gp_Trsf t;
+        t.SetRotation(rpy);
+        return t;
+    }());
+    EXPECT_TRUE(up.IsEqual(placed(a.model.components[1], gp_Dir(0, 0, 1)), 1e-9));
+    EXPECT_NEAR(masses[QStringLiteral("pin_1")], std::numbers::pi * 25 * 30 / 1e6, 1e-9); // 1 g/cm³, in kg
+
+    // Without the seat it could slide as well as turn: URDF has no joint for that.
+    a.model.mates.pop_back();
+    r = assembly::exportUrdf(a.model, QStringLiteral("Pin in plate"), path);
+    ASSERT_TRUE(r.ok) << r.error.toStdString();
+    EXPECT_EQ(urdfJoints(path)[QStringLiteral("pin_1")].type, QStringLiteral("fixed"));
+    EXPECT_TRUE(r.notes.join(QLatin1Char('\n')).contains(QStringLiteral("pin<1>: its mates leave 2 degree")))
+        << r.notes.join(QLatin1Char('\n')).toStdString();
+
+    // With none it floats.
+    a.model.mates.clear();
+    r = assembly::exportUrdf(a.model, QStringLiteral("Pin in plate"), path);
+    ASSERT_TRUE(r.ok) << r.error.toStdString();
+    joints = urdfJoints(path);
+    EXPECT_EQ(joints[QStringLiteral("pin_1")].type, QStringLiteral("floating"));
+    EXPECT_EQ(joints[QStringLiteral("pin_1")].parent, QStringLiteral("base_link"));
 }

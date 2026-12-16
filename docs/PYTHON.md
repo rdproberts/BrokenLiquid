@@ -150,6 +150,7 @@ blcli run --param width=40 --param name=lid script.py
 blcli convert in.step out.stl --quality fine
 blcli convert bracket.blpart bracket-wide.step --param "Width=60"
 blcli convert bracket.blpart bracket-text.blpart --text
+blcli convert arm.blasm arm.urdf
 blcli drawing part.blpart part.pdf --standard ISO --sheet A3
 blcli massprops part.blpart
 blcli info part.blpart
@@ -160,6 +161,13 @@ as `int`, other numbers as `float`, the rest as text. So one script makes a fami
 `width = bl.params.get("width", 40)`. With `convert`, `massprops` and `info`, `--param` changes a value
 of the part before anything else, as **Tools > Equations** would: a global variable (`Width=60`) or a
 feature's dimension (`Extrude1.Depth=1 in`). The file itself is not changed.
+
+An assembly converted to `.urdf` is ready for robot simulators: a link for each visible component with
+its mass and inertia (1 g/cm³ for parts without a material), meshes in a folder beside the file, and a
+joint for each pair of components the mates join. The joint is what those mates leave free: a turn
+about a concentric axis, a slide, a plane to slide on, nothing (fixed), or anything for a component no
+mate holds. What URDF cannot say is printed as a note; in Python, `assembly.export("arm.urdf")` gives
+the notes as warnings. **File > Export** offers it for assemblies too.
 
 `--text` writes a `.blpart` as plain text: one JSON document that version control can compare line by
 line. It opens like any part, and saving keeps the form it has; in the window **Save As** offers both,
@@ -463,7 +471,7 @@ An assembly document.
 - `properties` (can be set)
 - `bom(parts_only=False) -> list`: The bill of materials: a list of dictionaries (the mass of one in g, None without a material).
 - `component(name) -> Component`
-- `export(path, quality='normal')`: Writes what is visible as .step, .iges, .brep, .stl, .obj, .glb or .3mf.
+- `export(path, quality='normal')`: Writes what is visible as .step, .iges, .brep, .stl, .obj, .glb or .3mf; or as .urdf for robot simulators, with a link for each component, joints from the mates and the meshes in a folder beside it (warnings say what it could not keep).
 - `insert(source, at=None, fixed=None) -> Component`: Adds a saved part or assembly (a document or a file name). The first one is fixed.
 - `interferences() -> list`: Where components run into each other: (component, component, mm³), the largest first.
 - `mass_properties() -> dict`: {"volume": mm³, "area": mm², "mass": g (None if a part has no material), "center": (x, y, z)}

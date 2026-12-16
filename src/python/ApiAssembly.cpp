@@ -5,6 +5,7 @@
 #include "assembly/Interference.h"
 #include "assembly/Mass.h"
 #include "assembly/MateGeometry.h"
+#include "assembly/Urdf.h"
 #include "doc/PartExchange.h"
 #include "kernel/Export.h"
 #include "kernel/StepAssembly.h"
@@ -258,9 +259,20 @@ std::vector<PyEdge> componentEdges(const PyComponent& c, const ShapeFilter& filt
 
 void exportTo(const PyAssembly& a, const py::object& path, const std::string& quality) {
     const QString file = pathOf(path);
+    if (QFileInfo(file).suffix().compare(QLatin1String("urdf"), Qt::CaseInsensitive) == 0) {
+        const assembly::AssemblyDocument& d = a.assembly();
+        const assembly::UrdfResult r = assembly::exportUrdf(d.model(), d.title(), file, qualityFrom(quality));
+        if (!r.ok) {
+            fail(r.error);
+        }
+        for (const QString& note : r.notes) {
+            py::module_::import("warnings").attr("warn")(u8(note), py::arg("stacklevel") = 2);
+        }
+        return;
+    }
     const std::optional<kernel::ExportFormat> format = kernel::exportFormatFor(file.toStdWString());
     if (!format) {
-        throw Error("The file name has to end in .step, .iges, .brep, .stl, .obj, .glb or .3mf.");
+        throw Error("The file name has to end in .step, .iges, .brep, .stl, .obj, .glb, .3mf or .urdf.");
     }
     kernel::ExportOptions options;
     options.quality = qualityFrom(quality);
@@ -508,7 +520,10 @@ void defineAssembly(py::module_& m) {
                 return d;
             },
             "{\"volume\": mm³, \"area\": mm², \"mass\": g (None if a part has no material), \"center\": (x, y, z)}")
-        .def("export", &exportTo, "path"_a, "quality"_a = "normal", "Writes what is visible as .step, .iges, .brep, .stl, .obj, .glb or .3mf.");
+        .def("export", &exportTo, "path"_a, "quality"_a = "normal",
+             "Writes what is visible as .step, .iges, .brep, .stl, .obj, .glb or .3mf; or as .urdf for robot simulators, "
+             "with a link for each component, joints from the mates and the meshes in a folder beside it (warnings "
+             "say what it could not keep).");
 }
 
 } // namespace bl::python

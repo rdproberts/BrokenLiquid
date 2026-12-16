@@ -1,0 +1,465 @@
+#include "assembly/Urdf.h"
+
+#include "assembly/AssemblyRebuild.h"
+#include "assembly/MateGeometry.h"
+#include "bl/Version.h"
+#include "doc/Archive.h"
+#include "doc/PartExchange.h"
+#include "kernel/ShapeInfo.h"
+
+#include <BRepBndLib.hxx>
+#include <BRep_Builder.hxx>
+#include <Bnd_Box.hxx>
+#include <TopoDS_Compound.hxx>
+#include <gp_Quaternion.hxx>
+
+#include <QDir>
+#include <QFileInfo>
+#include <QObject>
+#include <QXmlStreamWriter>
+
+#include <algorithm>
+#include <cmath>
+#include <deque>
+#include <map>
+#include <optional>
+#include <set>
+
+namespace bl::assembly {
+
+namespace {
+
+// "Bracket<1>" -> "Bracket_1": what URDF tools take as a name.
+QString urdfName(const QString& text) {
+    QString out;
+    for (const QChar c : text) {
+        const bool plain = c.unicode() < 128 && (c.isLetterOrNumber() || c == QLatin1Char('_') || c == QLatin1Char('-'));
+        if (plain) {
+            out += c;
+        } else if (!out.endsWith(QLatin1Char('_'))) {
+            out += QLatin1Char('_');
+        }
+    }
+    while (out.endsWith(QLatin1Char('_'))) {
+        out.chop(1);
+    }
+    if (out.isEmpty() || out.front().isDigit()) {
+        out.prepend(QStringLiteral("link_"));
+    }
+    return out;
+}
+
+// `name`, or with "_2", "_3", ... if it is taken; then it is taken.
+QString unique(const QString& name, std::set<QString>& taken) {
+    QString out = name;
+    for (int i = 2; taken.contains(out.toLower()); ++i) {
+        out = name + QStringLiteral("_%1").arg(i);
+    }
+    taken.insert(out.toLower());
+    return out;
+}
+
+QString number(double v) {
+    return QString::number(std::abs(v) < 1e-12 ? 0.0 : v, 'g', 10);
+}
+QString triple(double x, double y, double z) {
+    return number(x) + QLatin1Char(' ') + number(y) + QLatin1Char(' ') + number(z);
+}
+
+struct Joint {
+    enum class Kind { Fixed, Continuous, Prismatic, Planar, Floating };
+    Kind kind = Kind::Fixed;
+    gp_Pnt origin; // where the child's link frame is, in its part's coordinates
+    gp_Dir axis;   // in the same
+};
+
+const char* typeName(Joint::Kind kind) {
+    switch (kind) {
+    case Joint::Kind::Fixed: return "fixed";
+    case Joint::Kind::Continuous: return "continuous";
+    case Joint::Kind::Prismatic: return "prismatic";
+    case Joint::Kind::Planar: return "planar";
+    case Joint::Kind::Floating: return "floating";
+    }
+    return "fixed";
+}
+
+bool holds(const Mate& m) {
+    return !m.suppressed && m.state != MateState::Broken && m.state != MateState::Conflicting &&
+           m.state != MateState::Unsupported && m.state != MateState::Suppressed;
+}
+
+gp_Dir dirOf(const solver::Vec3& v) { return gp_Dir(v.x(), v.y(), v.z()); }
+
+// What the mates between `parent` (null: the assembly) and `child` leave the child free to do while
+// the parent holds still.
+Joint jointFor(const AssemblyModel& model, const Component* parent, const Component& child,
+               const std::vector<size_t>& mates, QStringList& notes) {
+    AssemblyModel pair;
+    pair.units = model.units;
+    if (parent) {
+        Component p = *parent;
+        p.fixed = true;
+        pair.components.push_back(std::move(p));
+    }
+    Component c = child;
+    c.fixed = false;
+    pair.components.push_back(std::move(c));
+    for (const size_t i : mates) {
+        pair.mates.push_back(model.mates[i]);
+    }
+    solve(pair);
+    const int freedom = pair.components.back().freedom;
+
+    std::optional<gp_Ax1> axis; // of a concentric mate, in the child's coordinates
+    std::vector<gp_Dir> normals; // of the child's planes the mates hold
+    for (Mate& m : pair.mates) {
+        if (!holds(m)) {
+            continue;
+        }
+        for (size_t side = 0; side < 2; ++side) {
+            if (m.refs[side].component != child.id) {
+                continue;
+            }
+            const MateGeometry& g = resolvedGeometry(m, side, child.part);
+            if (!g.primitive) {
+                continue;
+            }
+            const solver::Primitive& p = *g.primitive;
+            using Kind = solver::Primitive::Kind;
+            if (m.type == MateType::Concentric &&
+                (p.kind == Kind::Cylinder || p.kind == Kind::Circle || p.kind == Kind::Cone || p.kind == Kind::Line)) {
+                axis = gp_Ax1(gp_Pnt(p.point.x(), p.point.y(), p.point.z()), dirOf(p.direction));
+            } else if (p.kind == Kind::Plane) {
+                normals.push_back(dirOf(p.direction));
+            }
+        }
+    }
+
+    Joint j;
+    if (freedom == 0) {
+        return j;
+    }
+    if (freedom == 1 && axis) {
+        const bool turningStopped = std::any_of(normals.begin(), normals.end(), [&](const gp_Dir& n) {
+            return std::abs(n.Dot(axis->Direction())) < 1e-6;
+        });
+        j.kind = turningStopped ? Joint::Kind::Prismatic : Joint::Kind::Continuous;
+        j.axis = axis->Direction();
+        if (!turningStopped) {
+            j.origin = axis->Location(); // a turn is about the link frame's origin
+        }
+        return j;
+    }
+    if (freedom == 1) {
+        for (size_t a = 0; a < normals.size(); ++a) {
+            for (size_t b = a + 1; b < normals.size(); ++b) {
+                if (!normals[a].IsParallel(normals[b], 1e-6)) {
+                    j.kind = Joint::Kind::Prismatic;
+                    j.axis = gp_Dir(normals[a].XYZ().Crossed(normals[b].XYZ()));
+                    return j;
+                }
+            }
+        }
+    }
+    if (freedom == 3 && !axis && !normals.empty() &&
+        std::all_of(normals.begin(), normals.end(), [&](const gp_Dir& n) { return n.IsParallel(normals.front(), 1e-6); })) {
+        j.kind = Joint::Kind::Planar;
+        j.axis = normals.front();
+        return j;
+    }
+    if (freedom == 6) {
+        j.kind = Joint::Kind::Floating;
+        return j;
+    }
+    notes << QObject::tr("%1: its mates leave %n degree(s) of freedom that URDF has no joint for; it is fixed where it is.",
+                         nullptr, freedom)
+                 .arg(child.name);
+    return j;
+}
+
+struct Inertia {
+    double mass = 0.0; // kg
+    gp_Pnt centre;     // mm, part coordinates
+    double tensor[3][3] = {}; // kg·m², about the centre
+    double size = 0.0; // m: the diagonal of the part's box
+};
+
+Inertia inertiaOf(const doc::PartModel& part) {
+    BRep_Builder builder;
+    TopoDS_Compound all;
+    builder.MakeCompound(all);
+    Bnd_Box box;
+    for (const doc::Body& b : part.bodies) {
+        if (b.visible && !b.shape.IsNull()) {
+            builder.Add(all, b.shape);
+            BRepBndLib::Add(b.shape, box);
+        }
+    }
+    const double density = part.material.isSet() ? part.material.density : 1.0;
+    const kernel::MassProperties p = kernel::massProperties(all, density);
+    Inertia out;
+    out.mass = p.mass / 1000.0;
+    out.centre = p.centre;
+    for (int r = 0; r < 3; ++r) {
+        for (int c = 0; c < 3; ++c) {
+            out.tensor[r][c] = p.inertia[r][c] * 1e-9; // g·mm² -> kg·m²
+        }
+    }
+    if (!box.IsVoid()) {
+        out.size = std::sqrt(box.SquareExtent()) / 1000.0;
+    }
+    return out;
+}
+
+void writeOrigin(QXmlStreamWriter& xml, const gp_Trsf& t) {
+    const gp_XYZ at = t.TranslationPart() / 1000.0;
+    double roll = 0.0, pitch = 0.0, yaw = 0.0;
+    t.GetRotation().GetEulerAngles(gp_Extrinsic_XYZ, roll, pitch, yaw);
+    xml.writeEmptyElement(QStringLiteral("origin"));
+    xml.writeAttribute(QStringLiteral("xyz"), triple(at.X(), at.Y(), at.Z()));
+    xml.writeAttribute(QStringLiteral("rpy"), triple(roll, pitch, yaw));
+}
+
+} // namespace
+
+UrdfResult exportUrdf(const AssemblyModel& model, const QString& name, const QString& path, kernel::MeshQuality quality) {
+    UrdfResult out;
+    std::vector<const Component*> parts;
+    std::map<QUuid, int> index;
+    int hidden = 0;
+    for (const Component& c : model.components) {
+        if (c.suppressed || !c.part || c.state != ComponentState::Ok) {
+            continue;
+        }
+        if (c.hidden) {
+            ++hidden;
+            continue;
+        }
+        index[c.id] = static_cast<int>(parts.size());
+        parts.push_back(&c);
+    }
+    if (parts.empty()) {
+        out.error = QObject::tr("The assembly has no visible components to export.");
+        return out;
+    }
+    if (hidden > 0) {
+        out.notes << QObject::tr("%n hidden component(s) left out.", nullptr, hidden);
+    }
+
+    // Which components the mates join; -1 is the assembly itself.
+    std::map<std::pair<int, int>, std::vector<size_t>> joined;
+    for (size_t i = 0; i < model.mates.size(); ++i) {
+        const Mate& m = model.mates[i];
+        if (!holds(m)) {
+            continue;
+        }
+        std::array<int, 2> ends{};
+        bool known = true;
+        for (size_t side = 0; side < 2; ++side) {
+            const QUuid& id = m.refs[side].component;
+            const auto it = index.find(id);
+            known = known && (id.isNull() || it != index.end());
+            ends[side] = id.isNull() || it == index.end() ? -1 : it->second;
+        }
+        if (known && ends[0] != ends[1]) {
+            joined[{std::min(ends[0], ends[1]), std::max(ends[0], ends[1])}].push_back(i);
+        }
+    }
+
+    // The tree: from the assembly through fixed components, then along the mates; components no
+    // mate holds float.
+    const size_t n = parts.size();
+    std::vector<int> parentOf(n, -2); // -2: not reached yet
+    std::vector<Joint> joints(n);
+    std::set<std::pair<int, int>> used;
+    std::deque<int> queue;
+    const auto hang = [&](int from) {
+        for (const auto& [ends, mates] : joined) {
+            const int other = ends.first == from ? ends.second : ends.second == from ? ends.first : -2;
+            if (other < 0 || parentOf[static_cast<size_t>(other)] != -2) {
+                continue;
+            }
+            const size_t o = static_cast<size_t>(other);
+            parentOf[o] = from;
+            joints[o] = jointFor(model, from < 0 ? nullptr : parts[static_cast<size_t>(from)], *parts[o], mates, out.notes);
+            used.insert(ends);
+            queue.push_back(other);
+        }
+    };
+    for (size_t i = 0; i < n; ++i) {
+        if (parts[i]->fixed) {
+            parentOf[i] = -1;
+            queue.push_back(static_cast<int>(i));
+        }
+    }
+    hang(-1);
+    for (size_t root = 0;; ++root) {
+        while (!queue.empty()) {
+            const int next = queue.front();
+            queue.pop_front();
+            hang(next);
+        }
+        while (root < n && parentOf[root] != -2) {
+            ++root;
+        }
+        if (root == n) {
+            break;
+        }
+        parentOf[root] = -1; // held by nothing
+        joints[root].kind = Joint::Kind::Floating;
+        queue.push_back(static_cast<int>(root));
+    }
+    for (const auto& [ends, mates] : joined) {
+        const bool fixedBoth = (ends.first < 0 || parts[static_cast<size_t>(ends.first)]->fixed) &&
+                               parts[static_cast<size_t>(ends.second)]->fixed;
+        if (!used.contains(ends) && !fixedBoth) {
+            QStringList names;
+            for (const size_t i : mates) {
+                names << model.mates[i].name;
+            }
+            out.notes << QObject::tr("Left out, as they would close a loop: %1.").arg(names.join(QStringLiteral(", ")));
+        }
+    }
+
+    // Names, meshes and masses.
+    const QFileInfo info(path);
+    const QString meshFolder = info.completeBaseName() + QStringLiteral("_meshes");
+    const QDir folder = info.absoluteDir();
+    if (!folder.mkpath(meshFolder)) {
+        out.error = QObject::tr("Cannot make the folder %1.").arg(QDir::toNativeSeparators(folder.filePath(meshFolder)));
+        return out;
+    }
+    std::set<QString> linkNames{QStringLiteral("base_link")}, meshNames;
+    std::vector<QString> links(n);
+    struct PartData {
+        QString mesh; // empty: nothing to see
+        Inertia inertia;
+    };
+    std::map<const doc::PartModel*, PartData> partData;
+    kernel::ExportOptions options;
+    options.quality = quality;
+    for (size_t i = 0; i < n; ++i) {
+        const Component& c = *parts[i];
+        links[i] = unique(urdfName(c.name), linkNames);
+        const auto [it, fresh] = partData.try_emplace(c.part.get());
+        if (!fresh) {
+            continue;
+        }
+        it->second.inertia = inertiaOf(*c.part);
+        if (!c.part->material.isSet()) {
+            out.notes << QObject::tr("%1 has no material: weighed as 1 g/cm³.").arg(QFileInfo(c.file).fileName());
+        }
+        const std::vector<kernel::ExportBody> bodies = doc::exportBodiesOf(*c.part, true);
+        if (bodies.empty()) {
+            continue;
+        }
+        const QString file = unique(urdfName(QFileInfo(c.file).completeBaseName()), meshNames) + QStringLiteral(".stl");
+        const kernel::ExportResult r =
+            kernel::exportBodies(bodies, folder.filePath(meshFolder + QLatin1Char('/') + file).toStdWString(), kernel::ExportFormat::Stl, options);
+        if (!r.ok) {
+            out.error = QObject::tr("%1: %2").arg(file, QString::fromStdString(r.error));
+            return out;
+        }
+        it->second.mesh = meshFolder + QLatin1Char('/') + file;
+    }
+
+    // Each link's frame: its component's placement, moved to the turning axis of its joint.
+    std::vector<gp_Trsf> frames(n);
+    for (size_t i = 0; i < n; ++i) {
+        gp_Trsf shift;
+        shift.SetTranslation(gp_Vec(joints[i].origin.XYZ()));
+        frames[i] = parts[i]->placement.trsf() * shift;
+    }
+
+    QByteArray bytes;
+    QXmlStreamWriter xml(&bytes);
+    xml.setAutoFormatting(true);
+    xml.setAutoFormattingIndent(2);
+    xml.writeStartDocument();
+    xml.writeComment(QStringLiteral(" Written by BrokenLiquid %1 from %2. Lengths in metres, masses in kilograms. ")
+                         .arg(QLatin1String(kVersion), name));
+    xml.writeStartElement(QStringLiteral("robot"));
+    xml.writeAttribute(QStringLiteral("name"), urdfName(name));
+    xml.writeEmptyElement(QStringLiteral("link"));
+    xml.writeAttribute(QStringLiteral("name"), QStringLiteral("base_link"));
+    for (size_t i = 0; i < n; ++i) {
+        const PartData& data = partData.at(parts[i]->part.get());
+        const gp_XYZ offset = joints[i].origin.XYZ();
+        xml.writeStartElement(QStringLiteral("link"));
+        xml.writeAttribute(QStringLiteral("name"), links[i]);
+        if (data.inertia.mass > 0.0) {
+            const gp_XYZ centre = (data.inertia.centre.XYZ() - offset) / 1000.0;
+            const auto& t = data.inertia.tensor;
+            xml.writeStartElement(QStringLiteral("inertial"));
+            xml.writeEmptyElement(QStringLiteral("origin"));
+            xml.writeAttribute(QStringLiteral("xyz"), triple(centre.X(), centre.Y(), centre.Z()));
+            xml.writeAttribute(QStringLiteral("rpy"), QStringLiteral("0 0 0"));
+            xml.writeEmptyElement(QStringLiteral("mass"));
+            xml.writeAttribute(QStringLiteral("value"), number(data.inertia.mass));
+            xml.writeEmptyElement(QStringLiteral("inertia"));
+            xml.writeAttribute(QStringLiteral("ixx"), number(t[0][0]));
+            xml.writeAttribute(QStringLiteral("ixy"), number(t[0][1]));
+            xml.writeAttribute(QStringLiteral("ixz"), number(t[0][2]));
+            xml.writeAttribute(QStringLiteral("iyy"), number(t[1][1]));
+            xml.writeAttribute(QStringLiteral("iyz"), number(t[1][2]));
+            xml.writeAttribute(QStringLiteral("izz"), number(t[2][2]));
+            xml.writeEndElement();
+        }
+        if (!data.mesh.isEmpty()) {
+            for (const QString element : {QStringLiteral("visual"), QStringLiteral("collision")}) {
+                xml.writeStartElement(element);
+                xml.writeEmptyElement(QStringLiteral("origin"));
+                xml.writeAttribute(QStringLiteral("xyz"), triple(-offset.X() / 1000.0, -offset.Y() / 1000.0, -offset.Z() / 1000.0));
+                xml.writeAttribute(QStringLiteral("rpy"), QStringLiteral("0 0 0"));
+                xml.writeStartElement(QStringLiteral("geometry"));
+                xml.writeEmptyElement(QStringLiteral("mesh"));
+                xml.writeAttribute(QStringLiteral("filename"), data.mesh);
+                xml.writeAttribute(QStringLiteral("scale"), QStringLiteral("0.001 0.001 0.001"));
+                xml.writeEndElement();
+                xml.writeEndElement();
+            }
+        }
+        xml.writeEndElement();
+    }
+    for (size_t i = 0; i < n; ++i) {
+        const Joint& j = joints[i];
+        const int parent = parentOf[i];
+        const QString parentLink = parent < 0 ? QStringLiteral("base_link") : links[static_cast<size_t>(parent)];
+        const gp_Trsf parentFrame = parent < 0 ? gp_Trsf() : frames[static_cast<size_t>(parent)];
+        xml.writeStartElement(QStringLiteral("joint"));
+        xml.writeAttribute(QStringLiteral("name"), parentLink + QStringLiteral("_to_") + links[i]);
+        xml.writeAttribute(QStringLiteral("type"), QLatin1String(typeName(j.kind)));
+        xml.writeEmptyElement(QStringLiteral("parent"));
+        xml.writeAttribute(QStringLiteral("link"), parentLink);
+        xml.writeEmptyElement(QStringLiteral("child"));
+        xml.writeAttribute(QStringLiteral("link"), links[i]);
+        writeOrigin(xml, parentFrame.Inverted() * frames[i]);
+        if (j.kind == Joint::Kind::Continuous || j.kind == Joint::Kind::Prismatic || j.kind == Joint::Kind::Planar) {
+            xml.writeEmptyElement(QStringLiteral("axis"));
+            xml.writeAttribute(QStringLiteral("xyz"), triple(j.axis.X(), j.axis.Y(), j.axis.Z()));
+        }
+        if (j.kind == Joint::Kind::Prismatic) {
+            const double reach = partData.at(parts[i]->part.get()).inertia.size;
+            xml.writeComment(QStringLiteral(" The assembly does not limit this slide: set lower and upper. "));
+            xml.writeEmptyElement(QStringLiteral("limit"));
+            xml.writeAttribute(QStringLiteral("lower"), number(-reach));
+            xml.writeAttribute(QStringLiteral("upper"), number(reach));
+            xml.writeAttribute(QStringLiteral("effort"), QStringLiteral("100"));
+            xml.writeAttribute(QStringLiteral("velocity"), QStringLiteral("1"));
+        }
+        xml.writeEndElement();
+        ++out.joints;
+        out.moving += j.kind == Joint::Kind::Fixed ? 0 : 1;
+    }
+    xml.writeEndElement();
+    xml.writeEndDocument();
+    if (!doc::writeFileSafely(path, bytes, &out.error)) {
+        return out;
+    }
+    out.links = static_cast<int>(n) + 1;
+    out.ok = true;
+    return out;
+}
+
+} // namespace bl::assembly

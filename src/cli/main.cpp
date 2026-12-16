@@ -3,6 +3,7 @@
 #include "assembly/AssemblyDocument.h"
 #include "assembly/AssemblyExchange.h"
 #include "assembly/Mass.h"
+#include "assembly/Urdf.h"
 #include "bl/Version.h"
 #include "doc/Document.h"
 #include "doc/Equations.h"
@@ -35,7 +36,8 @@ const char* const kHelp = R"(BrokenLiquid from the command line
 
   blcli convert <in> <out>      Parts, assemblies, STEP, IGES, BREP, STL, OBJ and 3MF files to
                                 .step, .iges, .brep, .stl, .obj, .glb, .3mf or .blpart; drawings
-                                to .pdf, .dxf, .svg or .png
+                                to .pdf, .dxf, .svg or .png; assemblies also to .urdf for robot
+                                simulators (meshes in a folder beside it)
       --quality <q>             of meshes: coarse, normal (default), fine
   blcli drawing <model> <out>   Makes a drawing of a part or assembly: .pdf, .dxf, .svg, .png or .bldraw
       --standard <s>            ISO (default) or ANSI
@@ -140,6 +142,22 @@ int convert(const QString& in, const QString& out, const QString& quality, bool 
         part->setPlainText(text);
         if (!host.save(*part, out, &error)) {
             return failed(error);
+        }
+        print(QDir::toNativeSeparators(out) + QLatin1Char('\n'));
+        return 0;
+    }
+    if (const auto* a = qobject_cast<bl::assembly::AssemblyDocument*>(d);
+        a && QFileInfo(out).suffix().compare(QLatin1String("urdf"), Qt::CaseInsensitive) == 0) {
+        const std::optional<bl::kernel::MeshQuality> q = qualityNamed(quality);
+        if (!q) {
+            return wrongUse(QStringLiteral("the quality is coarse, normal or fine."));
+        }
+        const bl::assembly::UrdfResult urdf = bl::assembly::exportUrdf(a->model(), a->title(), out, *q);
+        if (!urdf.ok) {
+            return failed(urdf.error);
+        }
+        for (const QString& note : urdf.notes) {
+            print(QStringLiteral("note: ") + note + QLatin1Char('\n'), true);
         }
         print(QDir::toNativeSeparators(out) + QLatin1Char('\n'));
         return 0;

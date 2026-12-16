@@ -3,6 +3,7 @@
 #include "assembly/AssemblyDocument.h"
 #include "assembly/AssemblyExchange.h"
 #include "assembly/AssemblyFile.h"
+#include "assembly/Urdf.h"
 #include "ui/AssemblyTreePanel.h"
 #include "ui/AssistantLink.h"
 
@@ -2445,11 +2446,23 @@ void MainWindow::exportDocument() {
             selected = f.text;
         }
     }
+    const QString urdf = tr("URDF for robot simulators (*.urdf)");
+    if (a) {
+        texts << urdf;
+    }
     const QString dir = q(s.get<std::string>("files.exportDir", s.get<std::string>("files.lastDir", "")));
     const QString suggestion = QDir(dir).filePath(title + QLatin1Char('.') + lastExtension);
     QString path =
         QFileDialog::getSaveFileName(this, tr("Export"), suggestion, texts.join(QStringLiteral(";;")), &selected);
     if (path.isEmpty()) {
+        return;
+    }
+    if (a && (selected == urdf || QFileInfo(path).suffix().compare(QLatin1String("urdf"), Qt::CaseInsensitive) == 0)) {
+        if (QFileInfo(path).suffix().compare(QLatin1String("urdf"), Qt::CaseInsensitive) != 0) {
+            path += QStringLiteral(".urdf");
+        }
+        s.set("files.exportDir", QFileInfo(path).absolutePath().toStdString());
+        exportUrdf(*a, path);
         return;
     }
     std::optional<kernel::ExportFormat> format = kernel::exportFormatFor(path.toStdWString());
@@ -2537,6 +2550,24 @@ void MainWindow::exportDocument() {
             return isPart ? kernel::exportBodies(bodies, file, f, options)
                           : kernel::exportAssembly(assemblyName, whole.parts, whole.instances, file, f, options);
         }));
+}
+
+void MainWindow::exportUrdf(const assembly::AssemblyDocument& a, const QString& path) {
+    QApplication::setOverrideCursor(Qt::BusyCursor);
+    const assembly::UrdfResult r = assembly::exportUrdf(a.model(), a.title(), path, meshQualitySetting());
+    QApplication::restoreOverrideCursor();
+    const QString name = QFileInfo(path).fileName();
+    if (!r.ok) {
+        QMessageBox::warning(this, tr("Export failed"), tr("%1\n\n%2").arg(name, r.error));
+        return;
+    }
+    const QString done = tr("Exported %1: %n link(s), %2 of them moving.", nullptr, r.links - 1).arg(QDir::toNativeSeparators(path)).arg(r.moving);
+    showStatus(done, 8000);
+    spdlog::info("exported URDF {}: {} links, {} joints ({} moving){}", path.toStdString(), r.links, r.joints, r.moving,
+                 r.notes.isEmpty() ? std::string() : "; " + r.notes.join(QStringLiteral("; ")).toStdString());
+    if (!r.notes.isEmpty() && !m_testing) {
+        QMessageBox::information(this, tr("Export"), done + QStringLiteral("\n\n") + r.notes.join(QLatin1Char('\n')));
+    }
 }
 
 // --- Autosave and recovery --------------------------------------------------------------------------
