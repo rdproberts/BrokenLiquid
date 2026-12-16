@@ -9,6 +9,10 @@
     it is stopped and reported. The build has to be portable (portable.flag beside
     the program, as in the developer builds), so your own settings are not touched.
 
+    With QT_QPA_PLATFORM=offscreen (and QT_QPA_PLATFORM_PLUGIN_PATH at Qt's platform plugins) no
+    window appears and there is no OpenGL, as on a PC whose OpenGL fails; the app must not crash then
+    either.
+
         ./scripts/monkey.ps1                 # seeds 1 to 5
         ./scripts/monkey.ps1 -Seeds (1..50) -Build build/asan-local   # after ./scripts/asan.ps1
         ./scripts/monkey.ps1 -Seeds 7 -Steps 5000            # a long session: memory is logged every 100 steps

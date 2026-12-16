@@ -65,7 +65,8 @@ added later without rewriting what's there.
 | Rib, dome, wrap, indent, flex, deform | **v1** | M each | Rib first (common in plastics) |
 | Modelled threads | **v1** | M | Helical sweep cut; cosmetic threads stay the default for speed |
 | Full Hole Builder | A | M | More standards (DIN/JIS), slots, tapered pipe threads, hole series across bodies |
-| Feature patterns: table-driven, sketch-driven, curve-driven, fill pattern | A | M | |
+| Feature patterns: curve-driven and fill pattern | **v1** | S | |
+| Feature patterns: table-driven and sketch-driven | A | M | |
 | Thin features (thin extrude/revolve) | **v1** | S | |
 | Split, intersect, delete/keep body, save bodies to parts | **v1** | M | Multibody workflows |
 | Library features | B | M | Save a feature set with references; drop onto new parts |

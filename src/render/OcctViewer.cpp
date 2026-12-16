@@ -749,7 +749,8 @@ QPointF OcctViewer::toWidget(const gp_Pnt& p) const {
 }
 
 std::optional<OcctViewer::Pick> OcctViewer::detectAt(const QPointF& pos) {
-    if (!m_pickable) {
+    // Without a window (OpenGL failed, or not shown yet) there are no pixels to pick at.
+    if (!m_pickable || m_view->Window().IsNull()) {
         return std::nullopt;
     }
     const NCollection_Vec2<int> px = toPixels(pos);

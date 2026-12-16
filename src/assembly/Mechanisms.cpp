@@ -255,8 +255,8 @@ std::optional<Primitive> camOf(const TopoDS_Shape& solid, const TopoDS_Face& fac
                     arc.sweep = whole - arc.sweep;
                 }
             }
-            const double middle = arc.start + 0.5 * arc.sweep;
-            const Eigen::Vector2d out(std::cos(middle), std::sin(middle));
+            const double halfway = arc.start + 0.5 * arc.sweep;
+            const Eigen::Vector2d out(std::cos(halfway), std::sin(halfway));
             arc.away = material(arc.centre + (arc.radius + kProbe) * out) ? -1.0 : 1.0;
             profile->pieces.push_back(arc);
             continue;

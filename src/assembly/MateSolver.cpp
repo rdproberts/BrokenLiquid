@@ -60,8 +60,8 @@ double Profile::distance(const Vec3& p) const {
     for (const Piece& piece : pieces) {
         Eigen::Vector2d nearest, normal; // the nearest point of the piece, and its outward normal there
         if (piece.round) {
-            const Eigen::Vector2d r = q - piece.centre;
-            const double past = std::remainder(std::atan2(r.y(), r.x()) - piece.start - 0.5 * piece.sweep, 2.0 * std::numbers::pi);
+            const Eigen::Vector2d d = q - piece.centre;
+            const double past = std::remainder(std::atan2(d.y(), d.x()) - piece.start - 0.5 * piece.sweep, 2.0 * std::numbers::pi);
             const double at = piece.start + 0.5 * piece.sweep + std::clamp(past, -0.5 * piece.sweep, 0.5 * piece.sweep);
             normal = Eigen::Vector2d(std::cos(at), std::sin(at));
             nearest = piece.centre + piece.radius * normal;

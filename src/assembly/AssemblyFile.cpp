@@ -187,11 +187,11 @@ bool saveAssembly(const AssemblyModel& m, const QString& path, QString* error, c
         for (const ExplodedView& v : m.explodedViews) {
             json steps = json::array();
             for (const ExplodeStep& s : v.steps) {
-                json components = json::array();
+                json ids = json::array();
                 for (const QUuid& c : s.components) {
-                    components.push_back(idOf(c));
+                    ids.push_back(idOf(c));
                 }
-                json j{{"components", std::move(components)}, {"direction", refJson(s.direction)}, {"distance", s.distance}};
+                json j{{"components", std::move(ids)}, {"direction", refJson(s.direction)}, {"distance", s.distance}};
                 if (s.reverse) {
                     j["reverse"] = true;
                 }

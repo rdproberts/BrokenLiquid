@@ -67,9 +67,9 @@ QString HeadlessBackend::where() const { return withoutWindow(); }
 int serveStdio(Server& server) {
     std::fflush(stdout);
 #ifdef _WIN32
-    _setmode(_fileno(stdin), _O_BINARY);
+    (void)_setmode(_fileno(stdin), _O_BINARY); // a console or pipe either way; nothing to do if it fails
     const int messages = _dup(_fileno(stdout));
-    _dup2(_fileno(stderr), _fileno(stdout)); // also the standard output handle of the process
+    (void)_dup2(_fileno(stderr), _fileno(stdout)); // also the standard output handle of the process
     std::FILE* out = messages < 0 ? nullptr : _fdopen(messages, "wb");
 #else
     const int messages = dup(STDOUT_FILENO);
