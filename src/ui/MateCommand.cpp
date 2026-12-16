@@ -38,6 +38,8 @@ QString typeName(MateType type) {
     case MateType::RackPinion: return QObject::tr("Rack and Pinion");
     case MateType::Screw: return QObject::tr("Screw");
     case MateType::Hinge: return QObject::tr("Hinge");
+    case MateType::Slot: return QObject::tr("Slot");
+    case MateType::Cam: return QObject::tr("Cam");
     }
     return {};
 }
@@ -222,7 +224,8 @@ void MateCommand::buildPanel() {
                      [this](double degrees) { m_mate.maximum = degrees; });
         }
     }
-    if (m_mate.type != MateType::Lock && m_mate.type != MateType::Gear && m_mate.type != MateType::RackPinion) {
+    if (m_mate.type != MateType::Lock && m_mate.type != MateType::Gear && m_mate.type != MateType::RackPinion &&
+        m_mate.type != MateType::Slot && m_mate.type != MateType::Cam) {
         m_alignment = group->addCheck(tr("Opposite directions"), m_mate.alignment == assembly::Alignment::AntiAligned);
         m_alignment->setToolTip(tr("Whether the two faces or axes point opposite ways (as two faces that touch do) or the same way"));
         connect(m_alignment, &QCheckBox::toggled, this, [this](bool on) {
@@ -305,19 +308,8 @@ void MateCommand::picksChanged() {
     m_types.clear();
     const assembly::AssemblyModel& model = document()->model();
     if (m_picks.size() == 2) {
-        std::array<assembly::solver::Primitive::Kind, 2> kinds{};
-        bool known = true;
-        for (size_t k = 0; k < 2; ++k) {
-            const assembly::Component* c = model.component(m_picks[k].component);
-            const assembly::MateGeometry g = assembly::mateGeometry(m_picks[k], c ? c->part.get() : nullptr);
-            known = known && g.primitive;
-            if (g.primitive) {
-                kinds[k] = g.primitive->kind;
-            }
-        }
-        if (known) {
-            m_types = assembly::matesFor(kinds[0], kinds[1]);
-        } else if (!m_editing.isNull()) {
+        m_types = assembly::matesFor(model, m_picks[0], m_picks[1]);
+        if (m_types.empty() && !m_editing.isNull()) {
             m_types = {m_mate.type}; // a lost reference: pick another face to repair the mate
         }
         const bool keep = std::find(m_types.begin(), m_types.end(), m_mate.type) != m_types.end();

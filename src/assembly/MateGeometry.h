@@ -10,6 +10,8 @@
 
 #include <QString>
 
+#include <array>
+
 #include <memory>
 #include <optional>
 #include <vector>
@@ -30,9 +32,20 @@ struct ResolvedRef {
     MateRef ref;
     std::shared_ptr<const doc::PartModel> part;
     MateGeometry geometry;
+    mutable std::optional<MateGeometry> slot, cam; // its face as a slot's or a cam's, found when first asked
 };
 // mateGeometry() of side `side` of the mate, kept in the mate until that side or `part` is another.
 const MateGeometry& resolvedGeometry(Mate& mate, size_t side, const std::shared_ptr<const doc::PartModel>& part);
+
+// A face of a slot or of a cam (`type` Slot or Cam) as the slot or cam it belongs to, found from the
+// faces round it (Kind::Slot or Kind::Cam); no primitive, with why, when it is not one.
+MateGeometry mechanismGeometry(const MateRef& ref, const doc::PartModel* part, MateType type);
+// The same for a Slot or Cam mate's side, kept with it as resolvedGeometry() keeps its geometry.
+const MateGeometry& resolvedMechanism(Mate& mate, size_t side, const std::shared_ptr<const doc::PartModel>& part);
+// Which side of a Slot or Cam mate is the slot or the cam, from each side's plain geometry and its
+// geometry as one (`as`): the one that is; when both could be, a slot's flat side or a cam's face
+// that could not follow it, else the second for a slot and the first for a cam. -1 when neither is.
+int mechanismSide(MateType type, const std::array<const MateGeometry*, 2>& plain, const std::array<const MateGeometry*, 2>& as);
 
 // A reference to a face or edge of the component's part (`sub` in part coordinates, as the part's
 // bodies have it); nullopt for anything else.
@@ -42,6 +55,8 @@ TopoDS_Shape referencedShape(const MateRef& ref, const doc::PartModel* part);
 
 // The mate types that join these two kinds of geometry, the one most likely meant first.
 std::vector<MateType> matesFor(solver::Primitive::Kind first, solver::Primitive::Kind second);
+// The same for two picked faces or edges, with slots and cams when the faces belong to one.
+std::vector<MateType> matesFor(const AssemblyModel& model, const MateRef& first, const MateRef& second);
 // The distance (mm) or angle (degrees) between the two sides of a Distance or Angle mate where the
 // components sit now, or how far a Hinge has turned from where it was made (degrees, round the first
 // side's axis); nullopt when there is none to measure.

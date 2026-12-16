@@ -98,6 +98,7 @@ add_library(bl_assembly STATIC
     assembly/Mass.cpp             assembly/Mass.h
     assembly/MateGeometry.cpp     assembly/MateGeometry.h
     assembly/MateSolver.cpp       assembly/MateSolver.h
+    assembly/Mechanisms.cpp       assembly/Mechanisms.h
     assembly/SubAssembly.cpp      assembly/SubAssembly.h
     assembly/StandardParts.cpp    assembly/StandardParts.h
     assembly/Urdf.cpp             assembly/Urdf.h)

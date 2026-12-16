@@ -7,6 +7,7 @@
 #include "doc/Rebuild.h"
 #include "kernel/Naming.h"
 #include "sketch/Geometry.h"
+#include "sketch/Operations.h"
 
 #include <BRepAdaptor_Curve.hxx>
 #include <BRepAdaptor_Surface.hxx>
@@ -396,6 +397,42 @@ BenchAssembly gearTrain(const QString& folder) {
                std::abs(mid.Z() - 5.0) < 1e-6;
     };
     a.mate(MateType::RackPinion, a.face(gears[2], round(15.0), "gear 30"), a.edge(rack, pitchLine, "rack pitch line"), 30.0);
+    return a.finish();
+}
+
+BenchAssembly camFollower(const QString& folder) {
+    AssemblyBuilder a(folder);
+
+    // Plate: 80 x 100 x 6 with the shaft's 6 mm bore at the origin and the follower's slot along Y.
+    PartBuilder plate;
+    plate.extrude(plate.sketch(kFront,
+                               [](sketch::Sketch& s) {
+                                   sketch::addRectangle(s, P2{-40, -40}, P2{40, 60});
+                                   s.addCircle(0, 0, 3.0);
+                                   sketch::addSlot(s, P2{0, 20}, P2{0, 45}, 3.0);
+                               }),
+                  6.0);
+    const QString plateFile = a.part(QStringLiteral("cam-plate"), plate);
+    // Cam: 6 thick, round ends of radius 20 at the origin and 10 along Y, on a 6 mm shaft 8 long below.
+    PartBuilder cam;
+    cam.extrude(cam.sketch(kFront, [](sketch::Sketch& s) { sketch::addSlot(s, P2{0, 0}, P2{0, 10}, 20.0); }), 6.0);
+    cam.extrude(cam.sketch(kFront, [](sketch::Sketch& s) { s.addCircle(0, 0, 3.0); }), 8.0, reversed);
+    const QString camFile = a.part(QStringLiteral("cam"), cam);
+    // Follower: a 10 mm roller 6 thick on a 6 mm pin 8 long below it.
+    PartBuilder follower;
+    follower.extrude(follower.sketch(kFront, [](sketch::Sketch& s) { s.addCircle(0, 0, 5.0); }), 6.0);
+    follower.extrude(follower.sketch(kFront, [](sketch::Sketch& s) { s.addCircle(0, 0, 3.0); }), 8.0, reversed);
+    const QString followerFile = a.part(QStringLiteral("cam-follower"), follower);
+
+    const QUuid base = a.component(plateFile, place(0, 0, 0), true);
+    const QUuid turning = a.component(camFile, place(1, -1, 8, kZ, 5.0));
+    const QUuid riding = a.component(followerFile, place(0.5, 37, 7));
+    a.mate(MateType::Concentric, a.face(turning, round(3.0), "cam shaft"),
+           a.face(base, round(3.0, [](const gp_Pnt& p) { return p.Distance(gp_Pnt(0, 0, 3)) < 1e-6; }), "bore"));
+    a.mate(MateType::Coincident, a.face(turning, flat(kMinusZ, 0.0), "cam underside"), a.face(base, flat(kZ, 6.0), "plate top"));
+    a.mate(MateType::Slot, a.face(riding, round(3.0), "follower pin"), a.face(base, flat(kMinusX, -3.0), "slot side"));
+    a.mate(MateType::Coincident, a.face(riding, flat(kMinusZ, 0.0), "roller underside"), a.face(base, flat(kZ, 6.0), "plate top"));
+    a.mate(MateType::Cam, a.face(turning, flat(kX, 20.0), "cam side"), a.face(riding, round(5.0), "roller"));
     return a.finish();
 }
 

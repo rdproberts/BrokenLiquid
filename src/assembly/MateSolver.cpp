@@ -28,6 +28,8 @@ const char* mateTypeName(MateType type) {
     case MateType::RackPinion: return "RackPinion";
     case MateType::Screw: return "Screw";
     case MateType::Hinge: return "Hinge";
+    case MateType::Slot: return "Slot";
+    case MateType::Cam: return "Cam";
     }
     return "Mate";
 }
@@ -45,8 +47,38 @@ const char* kindName(Primitive::Kind kind) {
     case Primitive::Kind::Cylinder: return "cylinder";
     case Primitive::Kind::Cone: return "cone";
     case Primitive::Kind::Sphere: return "sphere";
+    case Primitive::Kind::Slot: return "slot";
+    case Primitive::Kind::Cam: return "cam";
     }
     return "geometry";
+}
+
+double Profile::distance(const Vec3& p) const {
+    const Vec3 r = p - origin;
+    const Eigen::Vector2d q(r.dot(x), r.dot(y));
+    double best = std::numeric_limits<double>::infinity(), side = 1.0;
+    for (const Piece& piece : pieces) {
+        Eigen::Vector2d nearest, normal; // the nearest point of the piece, and its outward normal there
+        if (piece.round) {
+            const Eigen::Vector2d r = q - piece.centre;
+            const double past = std::remainder(std::atan2(r.y(), r.x()) - piece.start - 0.5 * piece.sweep, 2.0 * std::numbers::pi);
+            const double at = piece.start + 0.5 * piece.sweep + std::clamp(past, -0.5 * piece.sweep, 0.5 * piece.sweep);
+            normal = Eigen::Vector2d(std::cos(at), std::sin(at));
+            nearest = piece.centre + piece.radius * normal;
+            normal *= piece.away;
+        } else {
+            const Eigen::Vector2d along = piece.to - piece.from;
+            const double t = std::clamp((q - piece.from).dot(along) / along.squaredNorm(), 0.0, 1.0);
+            nearest = piece.from + t * along;
+            normal = piece.outward;
+        }
+        const Eigen::Vector2d off = q - nearest;
+        if (const double d = off.squaredNorm(); d < best) {
+            best = d;
+            side = off.dot(normal) < 0.0 ? -1.0 : 1.0;
+        }
+    }
+    return side * std::sqrt(best);
 }
 
 namespace {
@@ -86,10 +118,12 @@ enum class TermKind {
     RackPinion, // move1 - sign * r0 * turn0          (the rack along its edge, the pinion round its axis)
     Screw,      // move1 - sign * pitch * turn1 / 2pi (both along and round axis 0)
     Turn,       // angle of U1 from U0 round D0 - value (radians; a hinge's limits)
+    Follow,     // how far point 0 is from cam 1's outline, less radius 0
 };
 
 bool numeric(TermKind k) {
-    return k == TermKind::Gear || k == TermKind::RackPinion || k == TermKind::Screw || k == TermKind::Turn;
+    return k == TermKind::Gear || k == TermKind::RackPinion || k == TermKind::Screw || k == TermKind::Turn ||
+           k == TermKind::Follow;
 }
 
 // Where a gear's angles are counted from: the line between the axes (parallel axes), the other
@@ -115,6 +149,8 @@ struct Term {
     bool limit = false;
     bool active = false;
     double low = 0.0, high = 0.0;
+    std::shared_ptr<const Profile> profile; // Follow: the cam's
+    double radius = 0.0;                    // Follow: the follower's
 
     int rows() const {
         switch (kind) {
@@ -344,6 +380,40 @@ public:
             m_out.push_back(t);
             return true;
         }
+        case MateType::Slot: {
+            if (b != Kind::Slot || !(turnsRound(a) || isPointLike(a))) {
+                return false; // the slot is side j: the other order, or neither
+            }
+            if (turnsRound(a)) {
+                parallel(i, j); // the pin's axis along the slot's depth
+            }
+            // Its centre on the slot's middle plane, between the centres of its ends.
+            const Primitive& slot = m_mate.geometry[j];
+            const Vec3 along = (slot.end - slot.point).norm() > 1e-9 ? Vec3(slot.end - slot.point) : slot.direction.unitOrthogonal();
+            Term middle = role(TermKind::OnPlane, i, j);
+            middle.direction[1] = slot.direction.cross(along).normalized();
+            m_out.push_back(middle);
+            Term ends = role(TermKind::OnPlane, i, j);
+            ends.direction[1] = along.normalized();
+            ends.limit = true;
+            ends.low = 0.0;
+            ends.high = along.norm();
+            m_out.push_back(ends);
+            return true;
+        }
+        case MateType::Cam: {
+            if (a != Kind::Cam || !(isPointLike(b) || b == Kind::Circle || b == Kind::Cylinder)) {
+                return false; // the cam is side i: the other order, or neither
+            }
+            if (b != Kind::Point && b != Kind::Sphere) {
+                parallel(j, i); // a roller's axis along the cam
+            }
+            Term t = role(TermKind::Follow, j, i);
+            t.profile = m_mate.geometry[i].profile;
+            t.radius = b == Kind::Point ? 0.0 : m_mate.geometry[j].radius;
+            m_out.push_back(t);
+            return true;
+        }
         case MateType::Hinge:
             if (!roundAxis(a) || !roundAxis(b)) {
                 return refuse(why, "Hinge joins two round faces or circular edges");
@@ -479,6 +549,14 @@ double coupled(const Term& t, const Pose& p0, const Pose& p1) {
         return move - t.zero[1] - t.sign * t.size[0] * wrapped(relativeAngle(s) - t.zero[0]) / (2.0 * std::numbers::pi);
     }
     case TermKind::Turn: return relativeAngle(s) - t.value;
+    case TermKind::Follow: {
+        if (!t.profile) {
+            return 0.0;
+        }
+        // The follower's centre in the cam's coordinates.
+        const Vec3 centre = p1.rotation.conjugate() * (p0.point(t.point[0]) - p1.position);
+        return t.profile->distance(centre) - t.radius;
+    }
     default: return 0.0;
     }
 }
@@ -563,7 +641,8 @@ Evaluated evaluate(const Term& t, const std::vector<Pose>& poses) {
     case TermKind::Gear:
     case TermKind::RackPinion:
     case TermKind::Screw:
-    case TermKind::Turn: e.value(0) = coupled(t, poseOf(poses, t.parts[0]), poseOf(poses, t.parts[1])); break;
+    case TermKind::Turn:
+    case TermKind::Follow: e.value(0) = coupled(t, poseOf(poses, t.parts[0]), poseOf(poses, t.parts[1])); break;
     }
     return e;
 }
@@ -593,7 +672,7 @@ double termError(const Term& t, const std::vector<Pose>& poses) {
 }
 
 void anchor(Term& t, const std::vector<Pose>& poses) {
-    if (!numeric(t.kind) || t.kind == TermKind::Turn) {
+    if (!numeric(t.kind) || t.kind == TermKind::Turn || t.kind == TermKind::Follow) {
         return;
     }
     const Sides s = sidesOf(t, poseOf(poses, t.parts[0]), poseOf(poses, t.parts[1]));

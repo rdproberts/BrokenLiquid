@@ -518,7 +518,8 @@ void AssemblyTreePanel::showContextMenu(const QPoint& pos) {
         }
         QAction* edit = menu.addAction(icon(QStringLiteral("mate")), tr("Edit Mate"));
         QAction* flip = menu.addAction(tr("Flip Alignment"));
-        flip->setEnabled(ids.size() == 1 && m->type != assembly::MateType::Lock && m->type != assembly::MateType::Hinge);
+        flip->setEnabled(ids.size() == 1 && m->type != assembly::MateType::Lock && m->type != assembly::MateType::Hinge &&
+                         m->type != assembly::MateType::Slot && m->type != assembly::MateType::Cam);
         QAction* suppress = menu.addAction(m->suppressed ? tr("Unsuppress") : tr("Suppress"));
         menu.addSeparator();
         QAction* rename = menu.addAction(tr("Rename…"));

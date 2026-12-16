@@ -990,6 +990,62 @@ for wrong in (lambda: h.mate("gear", l1.faces(radius=3)[0], l2.faces(radius=3)[0
     EXPECT_EQ(out.count(QStringLiteral("refused:")), 5) << out.toStdString();
 }
 
+TEST_F(Python, SlotAndCamMates) {
+    const QString out = run(QStringLiteral(R"(
+import math
+plate = bl.new_part()
+s = plate.sketch(on="Front")
+s.rectangle_center((0, 0), 100, 40)
+plate.extrude(s, 5)
+s = plate.sketch(on="Front")
+s.slot((-30, 0), (30, 0), 10)
+plate.extrude(s, 5, cut=True)
+plate.save(FOLDER + "slotted.blpart")
+pin = bl.new_part()
+s = pin.sketch(on="Front")
+s.circle((0, 0), radius=5)
+pin.extrude(s, 6)
+pin.save(FOLDER + "pin.blpart")
+cam = bl.new_part()
+s = cam.sketch(on="Front")
+s.slot((-20, 0), (20, 0), 30)
+cam.extrude(s, 6)
+cam.save(FOLDER + "cam.blpart")
+def at(c):
+    return tuple(round(c.matrix[i][3], 6) + 0 for i in range(3))
+
+a = bl.new_assembly()
+base = a.insert(FOLDER + "slotted.blpart", fixed=True)
+p = a.insert(FOLDER + "pin.blpart", at=(3, 2, 0))
+m = a.mate("slot", p.faces(radius=5)[0], base.face_at((0, 5, 2.5)))
+print(m.type, m.state, p.freedom, at(p))
+p.drag(at(p), (60, 10, 0))
+print(at(p))
+
+c = bl.new_assembly()
+body = c.insert(FOLDER + "cam.blpart", fixed=True)
+roller = c.insert(FOLDER + "pin.blpart", at=(5, 30, 0))
+m = c.mate("cam", body.face_at((0, 15, 3)), roller.faces(radius=5)[0])
+print(m.type, m.state, roller.freedom)
+for to in ((0, 40, 0), (40, 10, 0), (-50, 0, 0)):
+    roller.drag(at(roller), to)
+    x, y, z = at(roller)
+    print(round(abs(y) if abs(x) <= 20 else math.hypot(abs(x) - 20, y), 6))
+for wrong in (lambda: a.mate("slot", p.faces(radius=5)[0], base.face_at((50, 0, 2.5))),
+              lambda: c.mate("cam", body.faces(normal="+Z")[0], roller.faces(radius=5)[0])):
+    try:
+        wrong()
+    except bl.Error as e:
+        print("refused:", str(e)[:30])
+)"));
+    EXPECT_EQ(out.toStdString(), std::string("slot ok 3 (3.0, 0.0, 0.0)\n"
+                                  "(30.0, 0.0, 0.0)\n" // stopped by the slot's end
+                                  "cam ok 3\n"
+                                  "20.0\n20.0\n20.0\n" // the roller's centre 15 + 5 from the cam's centre line
+                                  "refused: Slot2 (unsupported): This is n\n"
+                                  "refused: Cam2 (unsupported): Cam does n\n"));
+}
+
 TEST_F(Python, ExplodedViewsAndTheirDrawings) {
     const QString out = run(QStringLiteral(R"(
 base = bl.new_part()

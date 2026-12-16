@@ -34,6 +34,7 @@ constexpr std::pair<MateType, const char*> kTypes[] = {
     {MateType::Tangent, "tangent"},       {MateType::Concentric, "concentric"}, {MateType::Distance, "distance"},
     {MateType::Angle, "angle"},           {MateType::Lock, "lock"},             {MateType::Gear, "gear"},
     {MateType::RackPinion, "rackPinion"}, {MateType::Screw, "screw"},           {MateType::Hinge, "hinge"},
+    {MateType::Slot, "slot"},             {MateType::Cam, "cam"},
 };
 constexpr std::pair<MateRef::Kind, const char*> kKinds[] = {
     {MateRef::Kind::Face, "face"},     {MateRef::Kind::Edge, "edge"},           {MateRef::Kind::Plane, "plane"},

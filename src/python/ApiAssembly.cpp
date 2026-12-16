@@ -170,6 +170,7 @@ constexpr assembly::MateType kScriptMates[] = {
     assembly::MateType::Tangent,    assembly::MateType::Concentric, assembly::MateType::Distance,
     assembly::MateType::Angle,      assembly::MateType::Lock,       assembly::MateType::Gear,
     assembly::MateType::RackPinion, assembly::MateType::Screw,      assembly::MateType::Hinge,
+    assembly::MateType::Slot,       assembly::MateType::Cam,
 };
 
 bool isPair(const py::object& v) { return py::isinstance<py::sequence>(v) && !py::isinstance<py::str>(v) && py::len(v) == 2; }
@@ -248,7 +249,8 @@ PyMate addMate(const PyAssembly& a, const std::string& type, const py::object& f
     }
     if (!known) {
         throw Error("There is no mate '" + type + "': \"coincident\", \"parallel\", \"perpendicular\", \"tangent\", "
-                    "\"concentric\", \"distance\", \"angle\", \"lock\", \"gear\", \"rack_pinion\", \"screw\" or \"hinge\".");
+                    "\"concentric\", \"distance\", \"angle\", \"lock\", \"gear\", \"rack_pinion\", \"screw\", \"hinge\", "
+                    "\"slot\" or \"cam\".");
     }
     assembly::AssemblyDocument& d = a.assembly();
     mate.refs = {mateRef(a, first), mateRef(a, second)};
@@ -1066,8 +1068,10 @@ void defineAssembly(py::module_& m) {
              "aligned"_a = py::none(), "name"_a = "", "limits"_a = py::none(),
              "Joins two faces, edges or planes: \"coincident\", \"parallel\", \"perpendicular\", \"tangent\", \"concentric\", "
              "\"distance\", \"angle\" or \"lock\"; or turns and moves them together: \"gear\" (value: the two pitch "
-             "diameters), \"rack_pinion\" (the pinion's pitch diameter), \"screw\" (the pitch) or \"hinge\". Distance, angle "
-             "and hinge mates can keep within `limits`, (smallest, largest). The components move the least they can.")
+             "diameters), \"rack_pinion\" (the pinion's pitch diameter), \"screw\" (the pitch) or \"hinge\"; or guides one "
+             "along another: \"slot\" (a pin and a face of a straight slot) or \"cam\" (a face of a cam and a follower: a "
+             "point, ball, roller or round edge). Distance, angle and hinge mates can keep within `limits`, (smallest, "
+             "largest). The components move the least they can.")
         .def_property_readonly("components",
                                [](const PyAssembly& a) {
                                    std::vector<PyComponent> all;

@@ -4,6 +4,7 @@
 #include "assembly/AssemblyFile.h"
 #include "assembly/AssemblyRebuild.h"
 #include "assembly/Interference.h"
+#include "assembly/MateGeometry.h"
 #include "bench/BenchAssemblies.h"
 #include "tests/TimeLimits.h"
 
@@ -20,6 +21,7 @@
 using namespace bl;
 using assembly::AssemblyModel;
 using assembly::Component;
+using assembly::MateType;
 
 namespace {
 
@@ -360,6 +362,66 @@ TEST(BenchmarkAssemblies, ViceScrewDrivesTheJaw) {
     // Two turns: 3.5 mm along the screw, which way depends on the screw's hand.
     EXPECT_NEAR(std::abs(at(a.component(1), 0, 0, 0).X() - x), 3.5, 1e-3);
     expectAt(at(a.component(2), 0, 0, 0), 0, 35, 0, "screw head stays");
+    expectRoundTrip(a);
+}
+
+TEST(BenchmarkAssemblies, CamTurnsAndItsFollowerRidesOnIt) {
+    Opened a(bench::camFollower);
+    expectFullyMated(a.model);
+    expectNoInterference(a.model, "as mated");
+    ASSERT_EQ(a.model.components.size(), 3u);
+    EXPECT_EQ(a.component(1).freedom, 1); // the cam turns
+    EXPECT_EQ(a.component(2).freedom, 2); // the roller spins on its pin, and rides up and down as the cam turns
+    // The mate panel offers a slot for the pin and the slot's side, a cam for the cam's side and the
+    // roller, and neither for the shaft in its bore.
+    const auto offers = [&a](size_t mate, MateType type) {
+        const std::vector<MateType> types = assembly::matesFor(a.model, a.model.mates[mate].refs[0], a.model.mates[mate].refs[1]);
+        return std::find(types.begin(), types.end(), type) != types.end();
+    };
+    EXPECT_TRUE(offers(2, MateType::Slot));
+    EXPECT_TRUE(offers(4, MateType::Cam));
+    EXPECT_FALSE(offers(0, MateType::Slot));
+    EXPECT_FALSE(offers(0, MateType::Cam));
+    // Where the follower's centre is for the cam turned to `angle`: as high up the slot as keeps the
+    // roller (5) on the cam (20 round the segment between its ends' centres).
+    const auto expected = [](double angle) {
+        const gp_XY nose(-10.0 * std::sin(angle), 10.0 * std::cos(angle));
+        const auto away = [&nose](double y) {
+            const gp_XY p(0.0, y);
+            const double t = std::clamp(p.Dot(nose) / nose.SquareModulus(), 0.0, 1.0);
+            return (p - nose * t).Modulus();
+        };
+        double low = std::max(0.0, nose.Y()), high = 60.0;
+        for (int i = 0; i < 60; ++i) {
+            (away(0.5 * (low + high)) < 25.0 ? low : high) = 0.5 * (low + high);
+        }
+        return 0.5 * (low + high);
+    };
+    const auto angle = [&a] {
+        const gp_Vec x = gp_Vec(1, 0, 0).Transformed(a.component(1).placement.trsf());
+        return std::atan2(x.Y(), x.X());
+    };
+    double lowest = 1e9, highest = -1e9;
+    const gp_Pnt rim(20, 0, 3);
+    for (int i = 0; i <= 36; ++i) {
+        if (i > 0) { // the cam's rim pulled round its axis, 10 degrees at a time
+            gp_Trsf step;
+            step.SetRotation(gp_Ax1(gp_Pnt(0, 0, 0), gp::DZ()), std::numbers::pi / 18.0);
+            const gp_Pnt now = at(a.component(1), rim.X(), rim.Y(), rim.Z());
+            assembly::solve(a.model, assembly::Drag{a.component(1).id, rim, now.Transformed(step)});
+        }
+        const gp_Pnt centre = at(a.component(2), 0, 0, 0);
+        EXPECT_NEAR(centre.X(), 0.0, 1e-6) << "in the slot at step " << i;
+        EXPECT_NEAR(centre.Y(), expected(angle()), 1e-6) << "on the cam at step " << i;
+        EXPECT_NEAR(centre.Z(), 6.0, 1e-6);
+        lowest = std::min(lowest, centre.Y());
+        highest = std::max(highest, centre.Y());
+    }
+    expectFullyMated(a.model);
+    // A full turn takes it from the cam's round end on the shaft (25 up) to near the other's (35).
+    EXPECT_NEAR(lowest, 25.0, 1e-6);
+    EXPECT_GT(highest, 34.5);
+    EXPECT_LE(highest, 35.0 + 1e-9);
     expectRoundTrip(a);
 }
 

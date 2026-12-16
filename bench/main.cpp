@@ -860,6 +860,22 @@ std::vector<Scenario> scenarios(const QString& partsDir) {
         });
         r.check(allMated(m) && std::abs(m.components.at(4).placement.position.X() - x) > 0.5, "the rack did not move");
     });
+    add("assembly.drag.cam", "One step of turning a cam whose follower rides on it in a slot", [](Run& r) {
+        QTemporaryDir dir;
+        assembly::AssemblyModel m = bench::camFollower(dir.path()).model;
+        assembly::PartCache cache;
+        assembly::rebuild(m, cache, dir.path());
+        const assembly::Component cam = m.components.at(1);
+        const gp_Pnt rim(20, 0, 3);
+        gp_Trsf step;
+        step.SetRotation(gp_Ax1(gp_Pnt(0, 0, 0), gp::DZ()), 0.2);
+        const double before = m.components.at(2).placement.position.Y();
+        r.time([&] {
+            const gp_Pnt now = rim.Transformed(m.components.at(1).placement.trsf());
+            assembly::solve(m, assembly::Drag{cam.id, rim, now.Transformed(step)});
+        });
+        r.check(allMated(m) && std::abs(m.components.at(2).placement.position.Y() - before) > 0.01, "the follower did not move");
+    });
     add("file.export.urdf-vice", "The bench vice as URDF: links, meshes and the joints its mates leave", [](Run& r) {
         QTemporaryDir dir;
         assembly::AssemblyModel m = bench::viceAssembly(dir.path()).model;

@@ -157,9 +157,11 @@ mates stay, and a drawing can show it (`drawing.view(file, exploded=True)`). Sta
 Some mates make components move together: `mate("gear", first, second, (20, 40))` turns two axes
 at the ratio of their pitch diameters, `"rack_pinion"` moves a straight edge as a pinion turns,
 `"screw"` moves a nut along by its pitch a turn, and `"hinge"` keeps two round faces on one axis.
-Distance, angle and hinge mates take `limits=(smallest, largest)` instead of one value. Gears follow
-a component that is turned or dragged (`component.rotate(...)`, `component.drag(grab, to)`): a
-change of position made directly sets them where they stand.
+`"slot"` keeps a pin in a straight slot, between its ends, from the pin and any face of the slot,
+and `"cam"` keeps a follower (a point, ball, roller or round edge) on the outline of a cam, from
+one of the cam's faces. Distance, angle and hinge mates take `limits=(smallest, largest)` instead
+of one value. Gears follow a component that is turned or dragged (`component.rotate(...)`,
+`component.drag(grab, to)`): a change of position made directly sets them where they stand.
 
 ## Without the window
 
@@ -507,7 +509,7 @@ An assembly document.
 - `interferences() -> list`: Where components run into each other: (component, component, mm³), the largest first.
 - `linear_pattern(components, along, count, spacing, *, reverse=False, name="") -> ComponentPattern`: Copies of a component (or a list of them) in a row along a straight edge or a flat face's normal, `spacing` apart. The copies follow what they copy; they can be mated to, but not moved on their own.
 - `mass_properties() -> dict`: {"volume": mm³, "area": mm², "mass": g (None if a part has no material), "center": (x, y, z)}
-- `mate(type, first, second, value=None, *, flip=None, aligned=None, name="", limits=None) -> Mate`: Joins two faces, edges or planes: "coincident", "parallel", "perpendicular", "tangent", "concentric", "distance", "angle" or "lock"; or turns and moves them together: "gear" (value: the two pitch diameters), "rack_pinion" (the pinion's pitch diameter), "screw" (the pitch) or "hinge". Distance, angle and hinge mates can keep within `limits`, (smallest, largest). The components move the least they can.
+- `mate(type, first, second, value=None, *, flip=None, aligned=None, name="", limits=None) -> Mate`: Joins two faces, edges or planes: "coincident", "parallel", "perpendicular", "tangent", "concentric", "distance", "angle" or "lock"; or turns and moves them together: "gear" (value: the two pitch diameters), "rack_pinion" (the pinion's pitch diameter), "screw" (the pitch) or "hinge"; or guides one along another: "slot" (a pin and a face of a straight slot) or "cam" (a face of a cam and a follower: a point, ball, roller or round edge). Distance, angle and hinge mates can keep within `limits`, (smallest, largest). The components move the least they can.
 - `mirror(components, plane, *, name="") -> ComponentPattern`: A copy of each component on the other side of a plane (a flat face or a plane of the assembly). A part that is the same on both sides of one of its own planes becomes its mirror image; one that is not is turned over instead, and the pattern's message says so.
 - `plane(name) -> Reference`: The assembly's "Front", "Top" or "Right" plane, to mate.
 

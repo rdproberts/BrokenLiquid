@@ -33,6 +33,10 @@ BenchAssembly screwVice(const QString& folder);
 // Three gears (pitch diameters 20, 40 and 30) on shafts in a plate, each meshing with the next, and
 // a rack along X driven by the last: turning the first turns them all and moves the rack.
 BenchAssembly gearTrain(const QString& folder);
+// A cam and its follower on a plate: the cam (a 40 mm wide stadium, its round ends 10 apart, one on
+// the shaft) turns on a shaft at the origin; the follower's 6 mm pin slides in a slot along Y (centres
+// at y 20 and 45) and its 10 mm roller rides on the cam. Turning the cam lifts the follower 10 mm.
+BenchAssembly camFollower(const QString& folder);
 // The vice taken apart in an exploded view, shown: the screw with its handle out to the left, the
 // sliding jaw and its plate to the right, the fixed jaw's plate and cap screws up, and the cap screws
 // out of the plate. Eleven explode lines.

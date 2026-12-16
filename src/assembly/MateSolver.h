@@ -31,6 +31,8 @@ enum class MateType {
     RackPinion, // a pinion's turn moves a rack along a straight edge: pi times its pitch diameter a turn
     Screw,      // concentric, and turning one in the other moves it along by the pitch a turn (`flip`: left-handed)
     Hinge,      // concentric (circular edges: their centres together), turning between limits if it has them
+    Slot,       // a pin (an axis or a point) kept in a straight slot, between its ends
+    Cam,        // a follower (a point, sphere, roller or circular edge) kept on a cam's outline
 };
 
 // Whether a mate keeps a value between a smallest and a largest one instead of at one value.
@@ -54,6 +56,24 @@ struct Pose {
     Vec3 direction(const Vec3& d) const { return rotation * d; }
 };
 
+// A cam's outline across `direction`, in its part's coordinates: straight pieces and arcs (other
+// curves as straight pieces short enough to follow them), in x and y from `origin`.
+struct Profile {
+    struct Piece {
+        Eigen::Vector2d from = Eigen::Vector2d::Zero(), to = Eigen::Vector2d::Zero();
+        Eigen::Vector2d outward = Eigen::Vector2d::Zero(); // straight: its side away from the material
+        bool round = false; // an arc: round `centre` from angle `start` anticlockwise through `sweep`
+        Eigen::Vector2d centre = Eigen::Vector2d::Zero();
+        double radius = 0.0, start = 0.0, sweep = 0.0;
+        double away = 1.0; // an arc: 1 when the material is inside it, -1 when outside
+    };
+    Vec3 origin = Vec3::Zero();
+    Vec3 direction = Vec3::UnitZ(), x = Vec3::UnitX(), y = Vec3::UnitY(); // x and y across it
+    std::vector<Piece> pieces;
+    // How far `p` (part coordinates) is from the outline across `direction`: negative in the material.
+    double distance(const Vec3& p) const;
+};
+
 // The geometry one side of a mate holds on to, in its part's coordinates.
 struct Primitive {
     enum class Kind {
@@ -64,11 +84,15 @@ struct Primitive {
         Cylinder, // a cylindrical face: point on the axis, unit axis direction, radius
         Cone,     // a conical face: point on the axis, unit axis direction
         Sphere,   // a spherical face: centre, radius
+        Slot,     // a straight slot: centre of one end, unit depth direction, half its width, `end`
+        Cam,      // a cam: a point in it, the unit direction it runs along, `profile`
     };
     Kind kind = Kind::Plane;
     Vec3 point = Vec3::Zero();
     Vec3 direction = Vec3::UnitZ();
     double radius = 0.0;
+    Vec3 end = Vec3::Zero();                // Slot: the centre of its other end
+    std::shared_ptr<const Profile> profile; // Cam
 };
 
 const char* kindName(Primitive::Kind kind); // "plane", "straight edge", ...

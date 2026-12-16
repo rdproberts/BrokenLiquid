@@ -1,6 +1,7 @@
 #include "assembly/MateGeometry.h"
 
 #include "doc/Rebuild.h"
+#include "assembly/Mechanisms.h"
 #include "doc/ThreadTables.h"
 
 #include <BRepAdaptor_Curve.hxx>
@@ -86,6 +87,14 @@ void faceGeometry(const TopoDS_Face& face, MateGeometry& out) {
         p.kind = Primitive::Kind::Sphere;
         p.point = vec(s.Location().XYZ());
         p.radius = s.Radius();
+        out.primitive = p;
+        return;
+    }
+    case GeomAbs_SurfaceOfExtrusion: {
+        // Drawn out from an outline: a face of a cam, mated as one.
+        p.kind = Primitive::Kind::Cam;
+        p.point = vec(signature.centroid.XYZ());
+        p.direction = vec(surface.Direction().XYZ());
         out.primitive = p;
         return;
     }
@@ -209,6 +218,95 @@ const MateGeometry& resolvedGeometry(Mate& mate, size_t side, const std::shared_
     return kept->geometry;
 }
 
+MateGeometry mechanismGeometry(const MateRef& ref, const doc::PartModel* part, MateType type) {
+    MateGeometry out;
+    const TopoDS_Shape face = ref.kind == MateRef::Kind::Face ? referencedShape(ref, part) : TopoDS_Shape();
+    if (face.IsNull()) {
+        out.why = type == MateType::Slot ? QObject::tr("Pick a face of the slot.") : QObject::tr("Pick a face of the cam.");
+        return out;
+    }
+    for (const kernel::NamedShape* shape : shapesOf(*part)) {
+        for (TopExp_Explorer it(shape->shape, TopAbs_FACE); it.More(); it.Next()) {
+            if (it.Current().IsSame(face)) {
+                out.primitive = type == MateType::Slot ? slotOf(shape->shape, TopoDS::Face(face), &out.why)
+                                                       : camOf(shape->shape, TopoDS::Face(face), &out.why);
+                return out;
+            }
+        }
+    }
+    return out;
+}
+
+const MateGeometry& resolvedMechanism(Mate& mate, size_t side, const std::shared_ptr<const doc::PartModel>& part) {
+    resolvedGeometry(mate, side, part);
+    const ResolvedRef& kept = *mate.resolved.at(side);
+    std::optional<MateGeometry>& found = mate.type == MateType::Slot ? kept.slot : kept.cam;
+    if (!found) {
+        found = mechanismGeometry(kept.ref, part.get(), mate.type);
+    }
+    return *found;
+}
+
+namespace {
+
+bool followerKind(Primitive::Kind k) {
+    return k == Primitive::Kind::Point || k == Primitive::Kind::Sphere || k == Primitive::Kind::Circle ||
+           k == Primitive::Kind::Cylinder;
+}
+
+} // namespace
+
+int mechanismSide(MateType type, const std::array<const MateGeometry*, 2>& plain, const std::array<const MateGeometry*, 2>& as) {
+    const std::array<bool, 2> is{as[0]->primitive.has_value(), as[1]->primitive.has_value()};
+    if (!is[0] || !is[1]) {
+        return is[0] ? 0 : is[1] ? 1 : -1;
+    }
+    // Both could be: a slot's flat side cannot be its pin, and a cam's face that cannot follow it is
+    // the cam. Otherwise the slot is the second, the cam the first.
+    const auto kind = [&plain](int k) { return plain[k]->primitive ? std::optional(plain[k]->primitive->kind) : std::nullopt; };
+    for (const int k : {0, 1}) {
+        const std::optional<Primitive::Kind> other = kind(1 - k);
+        if (type == MateType::Slot && kind(k) == Primitive::Kind::Plane && other != Primitive::Kind::Plane) {
+            return k;
+        }
+        if (type == MateType::Cam && !(kind(k) && followerKind(*kind(k))) && other && followerKind(*other)) {
+            return k;
+        }
+    }
+    return type == MateType::Slot ? 1 : 0;
+}
+
+std::vector<MateType> matesFor(const AssemblyModel& model, const MateRef& first, const MateRef& second) {
+    std::array<MateGeometry, 2> plain;
+    const std::array<const MateRef*, 2> refs{&first, &second};
+    for (size_t k = 0; k < 2; ++k) {
+        const Component* c = model.component(refs[k]->component);
+        plain[k] = mateGeometry(*refs[k], c ? c->part.get() : nullptr);
+        if (!plain[k].primitive) {
+            return {};
+        }
+    }
+    std::vector<MateType> types = matesFor(plain[0].primitive->kind, plain[1].primitive->kind);
+    std::erase(types, MateType::Cam); // offered below only when one side's faces make a cam
+    for (const MateType type : {MateType::Slot, MateType::Cam}) {
+        std::array<MateGeometry, 2> as;
+        for (size_t k = 0; k < 2; ++k) {
+            const Component* c = model.component(refs[k]->component);
+            as[k] = mechanismGeometry(*refs[k], c ? c->part.get() : nullptr, type);
+        }
+        const int side = mechanismSide(type, {&plain[0], &plain[1]}, {&as[0], &as[1]});
+        // A round face is a cam only when it is part of an outline: two round faces are concentric or tangent.
+        const bool round = side >= 0 && type == MateType::Cam && plain[side].primitive->kind == Primitive::Kind::Cylinder &&
+                           as[side].primitive->profile->pieces.size() == 1;
+        if (side >= 0 && !round && solver::supports(type, as[side].primitive->kind, plain[1 - side].primitive->kind)) {
+            // First when nothing else fits these faces, or the slot or cam is picked by a face only it has.
+            const bool only = types.empty() || plain[side].primitive->kind == Primitive::Kind::Cam;
+            types.insert(only ? types.begin() : types.end(), type);
+        }
+    }
+    return types;
+}
+
 std::optional<MateRef> referenceTo(const Component& component, const TopoDS_Shape& sub) {
     if (!component.part || sub.IsNull()) {
         return std::nullopt;
@@ -263,7 +361,7 @@ std::vector<MateType> matesFor(Primitive::Kind first, Primitive::Kind second) {
     std::vector<MateType> types;
     for (const MateType t : {MateType::Coincident, MateType::Parallel, MateType::Perpendicular, MateType::Tangent,
                              MateType::Concentric, MateType::Distance, MateType::Angle, MateType::Lock, MateType::Gear,
-                             MateType::RackPinion, MateType::Screw, MateType::Hinge}) {
+                             MateType::RackPinion, MateType::Screw, MateType::Hinge, MateType::Slot, MateType::Cam}) {
         if (solver::supports(t, first, second)) {
             types.insert(t == likely ? types.begin() : types.end(), t);
         }

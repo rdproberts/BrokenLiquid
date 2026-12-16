@@ -512,7 +512,10 @@ checks after each feature, and a clear error when OCCT fails. Never a half-built
   mates can keep between a smallest and a largest value: a limit that holds counts as a mate at
   that value, and lets go when the motion turns back. Turns are counted from where each solve
   starts, so gears follow drags and turns of a component; a hinge counts from where it was made.
-  Limited hinges are revolute joints in URDF.
+  Limited hinges are revolute joints in URDF. Slot (a pin kept on a straight slot's middle plane and
+  between its ends, the slot found from any of its faces) and cam (a follower, a point, ball,
+  roller or round edge, kept on a cam's outline, found from one of its faces by cutting across the
+  faces round it; arcs kept exact, other curves to 0.1 µm).
 - **Exploded views (Phase 8):** named lists of steps, each moving some components a distance along
   a direction (an edge, a face's normal, a plane or an axis). They only move where components are
   shown: placements, mates and drags work as when assembled. One is shown at a time, saved with the

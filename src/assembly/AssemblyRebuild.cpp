@@ -495,6 +495,9 @@ std::optional<solver::Mate> solverMate(const AssemblyModel& model, const SolverP
     s.limited = m.limited;
     s.minimum = m.minimum;
     s.maximum = m.maximum;
+    const bool mechanism = m.type == MateType::Slot || m.type == MateType::Cam;
+    std::array<const MateGeometry*, 2> found{};
+    std::array<std::shared_ptr<const doc::PartModel>, 2> parts;
     for (size_t k = 0; k < 2; ++k) {
         const MateRef& ref = m.refs[k];
         const Component* c = nullptr;
@@ -514,8 +517,27 @@ std::optional<solver::Mate> solverMate(const AssemblyModel& model, const SolverP
             }
             s.parts[k] = in.index.at(c->id);
         }
-        const std::shared_ptr<const doc::PartModel> part = c ? c->part : nullptr;
-        const MateGeometry& g = resolvedGeometry(m, k, part);
+        parts[k] = c ? c->part : nullptr;
+        found[k] = &resolvedGeometry(m, k, parts[k]);
+    }
+    if (mechanism) {
+        // The slot's or cam's side as the slot or cam its face belongs to.
+        const std::array<const MateGeometry*, 2> as{&resolvedMechanism(m, 0, parts[0]), &resolvedMechanism(m, 1, parts[1])};
+        const int side = mechanismSide(m.type, found, as);
+        if (side < 0) {
+            for (const MateGeometry* g : found) {
+                if (g->status == kernel::RefStatus::Missing) {
+                    setState(m, MateState::Broken, g->why);
+                    return std::nullopt;
+                }
+            }
+            setState(m, MateState::Unsupported, (as[1]->why.isEmpty() ? as[0] : as[1])->why);
+            return std::nullopt;
+        }
+        found[static_cast<size_t>(side)] = as[static_cast<size_t>(side)];
+    }
+    for (size_t k = 0; k < 2; ++k) {
+        const MateGeometry& g = *found[k];
         if (!g.primitive) {
             setState(m, MateState::Broken, g.why);
             return std::nullopt;
