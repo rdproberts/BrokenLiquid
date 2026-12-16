@@ -142,6 +142,11 @@ std::vector<Scenario> scenarios(const QString& partsDir) {
     };
 
     // --- Rebuilds -------------------------------------------------------------------------------
+    add("rebuild.curve-fill.full", "Plate filled with bores and blocks along an arc", [](Run& r) {
+        auto m = bench::curveFillPlate();
+        r.time([&] { doc::rebuild(m); });
+        r.check(bench::allBuilt(m) && m.bodies.size() == 5, "the curve or fill pattern failed");
+    });
     add("rebuild.thin.full", "Four open channels and four revolved hollow sections", [](Run& r) {
         doc::PartModel m;
         for (int i = 0; i < 8; ++i) {

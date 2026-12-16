@@ -44,6 +44,7 @@ public:
     void cancel() override;
 
     // For the smoke test / scripting.
+    void setLayout(const doc::PatternParams& p);
     void setFeatures(const std::vector<QUuid>& features); // pattern these features
     void setBodies(const std::vector<QUuid>& bodies);     // pattern bodies instead (empty: all)
     void setDirection(const doc::AxisRef& axis, bool second = false);
@@ -60,12 +61,15 @@ public:
 private:
     void buildPanel();
     void addDirection(PanelGroup* group, bool second);
+    void addLayout();
     void updateBoxes();
     void itemsChanged();
     void setPickingSecond(bool second);
     void preview();
     void finish();
     bool linear() const { return m_params.type == doc::PatternType::Linear; }
+    bool curve() const { return m_params.type == doc::PatternType::Curve; }
+    bool fill() const { return m_params.type == doc::PatternType::Fill; }
     bool bodiesMode() const { return m_bodiesMode; }
     // The model with this feature applied (new or edited) and rebuilt.
     doc::PartModel applied(QUuid* featureId) const;
@@ -91,6 +95,9 @@ private:
     QDoubleSpinBox* m_angle = nullptr;
     PanelGroup* m_second = nullptr;
     QCheckBox* m_merge = nullptr;
+    LengthField* m_margin = nullptr;
+    QString m_badSkip;
+    QString m_hint;
     int m_instances = 0;
     bool m_building = false;
     bool m_selecting = false;

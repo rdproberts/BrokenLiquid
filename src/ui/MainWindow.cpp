@@ -166,7 +166,8 @@ const char* const kDocumentCommands[] = {
     "view.style.hlv", "view.style.wireframe", "evaluate.measure", "evaluate.massProps", "evaluate.check",
     "part.material", "features.equations", "evaluate.issues", "features.axis", "features.point", "features.combine", "features.moveCopy", "features.csys", "window.next", "sketch.sketch", "file.save", "file.saveAs", "file.export", "features.extrude", "features.extrudeCut", "edit.rebuild",
     "features.revolve", "features.revolveCut", "features.fillet", "features.chamfer", "features.shell", "features.draft", "features.plane",
-    "features.mirror", "features.linearPattern", "features.circularPattern", "features.hole", "features.sweep",
+    "features.mirror", "features.linearPattern", "features.circularPattern", "features.curvePattern",
+    "features.fillPattern", "features.hole", "features.sweep",
     "features.sweepCut", "features.loft", "features.loftCut", "features.box", "features.cylinder",
     "features.sphere", "features.cone", "features.torus", "features.spring", "features.pipe",
     "features.rib", "features.web", "features.dome", "features.helix", "features.spiral", "features.projected-curve",
@@ -750,6 +751,12 @@ void MainWindow::registerCommands() {
             [this] { startPattern(doc::PatternType::Linear); });
     command("features.circularPattern", tr("Circular Pattern"), "circular-pattern", QKeySequence(),
             tr("Copy features or bodies round an axis"), [this] { startPattern(doc::PatternType::Circular); });
+    command("features.curvePattern", tr("Curve Pattern"), "curve-pattern", QKeySequence(),
+            tr("Copy features or bodies along a sketch or joined edges"),
+            [this] { startPattern(doc::PatternType::Curve); });
+    command("features.fillPattern", tr("Fill Pattern"), "fill-pattern", QKeySequence(),
+            tr("Fill a flat face or closed sketch with copies of features"),
+            [this] { startPattern(doc::PatternType::Fill); });
     command("features.sweep", tr("Sweep"), "sweep", QKeySequence(),
             tr("Sweep a sketch's closed contours along the lines and arcs of another sketch"),
             [this] { startSweepLoft(doc::FeatureType::Sweep, false); });
@@ -964,7 +971,8 @@ void MainWindow::buildMenus() {
                    "features.joint", "features.dogbone", nullptr, "features.combine", "features.moveCopy",
                    "features.split-body", "features.split-face", "features.scale-body"});
     QMenu* pattern = insert->addMenu(tr("Pattern/Mirror"));
-    addAll(pattern, {"features.linearPattern", "features.circularPattern", "features.mirror"});
+    addAll(pattern, {"features.linearPattern", "features.circularPattern", "features.curvePattern",
+                     "features.fillPattern", "features.mirror"});
     QMenu* ref = insert->addMenu(tr("Reference Geometry"));
     addAll(ref, {"features.plane", "features.axis", "features.point", "features.csys"});
     addAll(insert->addMenu(tr("Curves")), {"features.helix", "features.spiral", "features.projected-curve",
@@ -1081,7 +1089,8 @@ void MainWindow::buildCommandBar() {
                                                          "features.cone", "features.torus", "features.spring", "features.pipe"});
     m_commandBar->addFlyout(features, tr("Fillet"), {"features.fillet", "features.chamfer"});
     m_commandBar->addFlyout(features, tr("Pattern"),
-                            {"features.linearPattern", "features.circularPattern", "features.mirror"});
+                            {"features.linearPattern", "features.circularPattern", "features.curvePattern",
+                             "features.fillPattern", "features.mirror"});
     m_commandBar->addGroup(features, {"features.shell", "features.draft"});
     m_commandBar->addFlyout(features, tr("Rib"), {"features.rib", "features.web", "features.dome", "features.emboss",
                                                   "features.engrave"});
@@ -3587,6 +3596,10 @@ void MainWindow::runDemo(const QString& demo) {
     }
     if (m_activeView->assembly()) {
         runAssemblyDemo(demo);
+        return;
+    }
+    if (demo == QLatin1String("part-curve-fill")) {
+        runCurveFillDemo();
         return;
     }
     if (demo == QLatin1String("part-thin")) {

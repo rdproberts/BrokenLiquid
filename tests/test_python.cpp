@@ -82,6 +82,55 @@ part.hole(face=base.end_cap, kind="counterbore", size="M6",
 
 } // namespace
 
+TEST_F(Python, CurveAndFillPatterns) {
+    run(QStringLiteral(R"(
+from math import pi
+p = bl.new_part()
+p.box(4,2,3,at=(10,0))
+path = p.sketch()
+path.arc((0,0),(10,0),(-10,0))
+f = p.pattern(p.bodies, path=path, count=3, merge=False, turn=True)
+assert len(p.bodies) == 3 and abs(p.bodies[1].bounds[0][1] - 8) < 1e-5
+p.set_value("CurvePattern1.Count",5)
+assert len(p.bodies) == 5
+p.save(FOLDER + "curve.blpart")
+q = bl.open(FOLDER + "curve.blpart")
+assert len(q.bodies) == 5
+for bad in (lambda: p.pattern(p.bodies), lambda: p.pattern(p.bodies,path=path,count=1),
+            lambda: p.pattern(p.bodies,path="bad"), lambda: p.pattern(p.bodies,path=path,skip=[0]),
+            lambda: p.set_value("CurvePattern1.Count",1),
+            lambda: p.pattern(p.bodies,path=path,spacing=100,count=3)):
+    try:
+        bad()
+        assert False
+    except bl.Error as e:
+        assert str(e)
+    assert len(p.bodies) == 5
+
+p = bl.new_part()
+plate = p.cylinder(50.4,10)
+hole = p.cylinder(4,20,cut=True)
+p.pattern(hole,fill=plate.end_cap,spacing="10mm",margin=3,layout="rings",skip=[1])
+assert abs(p.volume - pi*(25.2**2 - 19*4)*10) < 1e-4
+p.equations = {"FillPattern1.Spacing":"15mm"}
+assert abs(p.volume - pi*(25.2**2 - 6*4)*10) < 1e-4
+p.save(FOLDER + "fill.blpart")
+q = bl.open(FOLDER + "fill.blpart")
+assert abs(q.volume - p.volume) < 1e-4
+try:
+    p.set_value("FillPattern1.Margin",50)
+    assert False
+except bl.Error:
+    assert p.values["FillPattern1.Margin"] == 3
+
+p = bl.new_part()
+b = p.box(40,30,8)
+h = p.hole(face=b.end_cap, positions=[(0,0)], diameter=3)
+p.pattern(h,fill=b.end_cap,spacing=8,layout="staggered",margin=1,angle=15)
+assert abs(p.volume - (9600 - 15*8*pi*1.5**2)) < 1e-4
+)"));
+}
+
 TEST_F(Python, ThinExtrudeRevolveAndCuts) {
     run(QStringLiteral(R"(
 from math import pi

@@ -75,6 +75,7 @@ add_library(bl_doc STATIC
     doc/DocumentBase.cpp     doc/DocumentBase.h
     doc/JsonRefs.cpp         doc/JsonRefs.h
     doc/Rebuild.cpp          doc/Rebuild.h
+    doc/PatternLayout.cpp    doc/PatternLayout.h
     doc/ThinProfile.cpp      doc/ThinProfile.h
     doc/PartExchange.cpp     doc/PartExchange.h
     doc/PartFile.cpp         doc/PartFile.h

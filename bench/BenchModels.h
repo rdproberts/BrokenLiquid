@@ -71,6 +71,9 @@ doc::PartModel splineSheet(int n);
 // The split and stretched block used by rebuild.split-scale.full.
 doc::PartModel splitScaleBlock();
 
+// A grid of bores in a plate, with four separate blocks along an arc.
+doc::PartModel curveFillPlate();
+
 // Whether every feature of a built model is Ok.
 bool allBuilt(const doc::PartModel& built);
 
