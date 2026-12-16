@@ -294,6 +294,34 @@ doc::PartModel splineSheet(int n) {
     return m;
 }
 
+doc::PartModel splitScaleBlock() {
+    doc::PartModel m;
+    auto& block = m.features.emplace_back();
+    block.type = doc::FeatureType::Primitive;
+    block.body = QUuid::createUuid();
+    doc::rebuild(m);
+    const auto& body = m.bodies.front().named;
+    const auto top = kernel::referenceTo(body, body.find(doc::namingKey(block.id) + "/EndCap").at(0));
+    auto& face = m.features.emplace_back();
+    face.type = doc::FeatureType::SplitFace;
+    face.split.faces = {top};
+    face.split.plane.standard = 1;
+    auto& cut = m.features.emplace_back();
+    cut.type = doc::FeatureType::SplitBody;
+    cut.split.bodies = {m.bodies.front().id};
+    cut.split.plane.standard = 2;
+    doc::rebuild(m);
+    auto& scale = m.features.emplace_back();
+    scale.type = doc::FeatureType::Scale;
+    scale.scale.aboutMass = true;
+    scale.scale.uniform = false;
+    scale.scale.z = 1.5;
+    for (const auto& piece : m.bodies) {
+        scale.scale.bodies.push_back(piece.id);
+    }
+    return m;
+}
+
 bool allBuilt(const doc::PartModel& built) {
     for (const doc::Feature& f : built.features) {
         if (f.state != doc::FeatureState::Ok) {

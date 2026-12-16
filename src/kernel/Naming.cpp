@@ -7,6 +7,7 @@
 #include <Bnd_Box.hxx>
 #include <GCPnts_AbscissaPoint.hxx>
 #include <GProp_GProps.hxx>
+#include <GeomLib_IsPlanarSurface.hxx>
 #include <NCollection_IndexedDataMap.hxx>
 #include <NCollection_IndexedMap.hxx>
 #include <TopExp.hxx>
@@ -449,10 +450,24 @@ std::optional<gp_Pln> planeOfFace(const TopoDS_Shape& shape) {
     }
     const TopoDS_Face face = TopoDS::Face(shape);
     BRepAdaptor_Surface surface(face);
-    if (surface.GetType() != GeomAbs_Plane) {
+    gp_Pln plane;
+    if (surface.GetType() == GeomAbs_Plane) {
+        plane = surface.Plane();
+    } else if (surface.GetType() == GeomAbs_BSplineSurface &&
+               GeomLib_IsPlanarSurface(BRep_Tool::Surface(face)).IsPlanar()) {
+        // A non-uniform scale turns even a plane into a spline. Its parameter
+        // directions give the normal with the same sense as the original face.
+        gp_Pnt point;
+        gp_Vec du, dv;
+        surface.D1((surface.FirstUParameter() + surface.LastUParameter()) / 2,
+                   (surface.FirstVParameter() + surface.LastVParameter()) / 2, point, du, dv);
+        if (du.Crossed(dv).SquareMagnitude() < 1e-24) {
+            return std::nullopt;
+        }
+        plane = gp_Pln(point, gp_Dir(du.Crossed(dv)));
+    } else {
         return std::nullopt;
     }
-    gp_Pln plane = surface.Plane();
     if (face.Orientation() == TopAbs_REVERSED) {
         gp_Ax3 pos = plane.Position();
         pos.ZReverse();

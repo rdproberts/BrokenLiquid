@@ -6,6 +6,8 @@
 #include "kernel/Joints.h"
 #include "kernel/Threads.h"
 #include "kernel/Features.h"
+#include "kernel/ShapeInfo.h"
+#include "kernel/SplitScale.h"
 #include "sketch/Operations.h"
 
 #include <BRepAdaptor_Curve.hxx>
@@ -2023,6 +2025,149 @@ void buildCombine(Feature& f, BuildState& state) {
 }
 
 // Move/Copy Body: turned about the axis, then moved; copies keep stable ids of their own.
+bool checkTargets(Feature& f, const BuildState& state, const std::vector<QUuid>& ids) {
+    if (ids.empty() || std::any_of(ids.begin(), ids.end(), [&](const QUuid& id) {
+            return std::none_of(state.bodies.begin(), state.bodies.end(), [&](const auto& b) { return b.id == id; });
+        })) {
+        setError(f, tr("Choose one or more bodies that exist before this feature."));
+        return false;
+    }
+    return true;
+}
+
+void buildScale(Feature& f, BuildState& state) {
+    const auto& p = f.scale;
+    if (!checkTargets(f, state, p.bodies)) {
+        return;
+    }
+    QString why;
+    const auto point = p.aboutMass ? std::optional<gp_Pnt>{}
+                       : p.point.kind == PointKind::Reference ? resolvePoint(p.point.ref, state, &why)
+                                                             : pointOf(p.point, state, &why);
+    if (!p.aboutMass && !point) {
+        setError(f, why);
+        return;
+    }
+    for (auto& b : state.bodies) {
+        if (std::find(p.bodies.begin(), p.bodies.end(), b.id) == p.bodies.end()) {
+            continue;
+        }
+        const auto centre = point ? *point : kernel::massProperties(b.shape.shape, 0).centre;
+        std::string error;
+        b.shape = kernel::scaleBody(b.shape, centre, p.x, p.uniform ? p.x : p.y, p.uniform ? p.x : p.z, error);
+        if (b.shape.isNull()) {
+            setError(f, tr("Cannot scale the body. %1").arg(QString::fromStdString(error)));
+            return;
+        }
+    }
+}
+
+void buildSplit(PartModel& m, Feature& f, int index, BuildState& state) {
+    const auto& p = f.split;
+    kernel::SplitTool tool;
+    tool.key = namingKey(f.id);
+    kernel::RefStatus status = kernel::RefStatus::Exact;
+    if (!p.sketch.isNull()) {
+        const auto* sk = usableSketch(m, f, index, p.sketch);
+        if (!sk) {
+            return;
+        }
+        tool.key += "/Sketch(" + namingKey(p.sketch) + ")";
+        tool.plane = sk->plane;
+        tool.edges = kernel::sketchEdges(sk->sketch, sk->plane);
+        for (const auto& c : sk->sketch.curves()) {
+            if (!c.construction) {
+                tool.ids.push_back(c.id);
+            }
+        }
+        if (tool.edges.empty() || tool.edges.size() != tool.ids.size()) {
+            setError(f, tr("Choose a sketch with usable cutting curves."));
+            return;
+        }
+    } else {
+        QString why;
+        const auto plane = resolvePlane(p.plane, state, &why, &status);
+        if (!plane) {
+            setError(f, why);
+            return;
+        }
+        tool.plane = *plane;
+        const auto source = p.plane.face ? p.plane.face->name
+                            : p.plane.feature.isNull() ? std::to_string(p.plane.standard)
+                                                       : namingKey(p.plane.feature);
+        tool.key += "/Plane(" + source + ")";
+    }
+    std::string error;
+    if (f.type == FeatureType::SplitFace) {
+        const auto found = findFaces(shapesOf(state), p.faces);
+        if (found.missing || found.byBody.empty()) {
+            setError(f, tr("Pick the faces to split."));
+            return;
+        }
+        for (const auto& [i, faces] : found.byBody) {
+            auto& shape = state.bodies[static_cast<size_t>(i)].shape;
+            shape = kernel::splitFaces(shape, faces, tool, error);
+            if (shape.isNull()) {
+                setError(f, tr("Cannot split the faces. %1").arg(QString::fromStdString(error)));
+                return;
+            }
+        }
+        if (found.guessed) {
+            status = kernel::RefStatus::Ambiguous;
+        }
+    } else {
+        if (!checkTargets(f, state, p.bodies)) {
+            return;
+        }
+        std::vector<BuiltBody> result;
+        int number = 0;
+        for (auto& b : state.bodies) {
+            if (std::find(p.bodies.begin(), p.bodies.end(), b.id) == p.bodies.end()) {
+                result.push_back(std::move(b));
+                continue;
+            }
+            auto cutter = tool;
+            cutter.key += "/Body(" + namingKey(b.id) + ")";
+            auto pieces = kernel::splitBody(b.shape, cutter, error);
+            if (!error.empty()) {
+                setError(f, QString::fromStdString(error));
+                return;
+            }
+            if (pieces.empty()) {
+                result.push_back(std::move(b));
+                continue;
+            }
+            const auto* old = m.body(b.id);
+            const auto* source = m.feature(b.creator);
+            const QString name = old ? old->name : !b.pieceName.isEmpty() ? b.pieceName
+                                          : source ? source->name : tr("Body");
+            int local = 0;
+            for (auto& piece : pieces) {
+                ++number;
+                ++local;
+                if (!p.keep.empty() && std::find(p.keep.begin(), p.keep.end(), number) == p.keep.end()) {
+                    continue;
+                }
+                const auto id = QUuid::createUuidV5(f.id, b.id.toString() + QString::number(local));
+                result.push_back({id, f.id, std::move(piece), tr("%1-%2").arg(name).arg(local)});
+            }
+        }
+        if (!number) {
+            setError(f, tr("The cutter does not divide any selected body. Move it through the body."));
+            return;
+        }
+        if (std::any_of(p.keep.begin(), p.keep.end(), [number](int i) { return i < 1 || i > number; })) {
+            setError(f, tr("A chosen piece is missing. Choose the pieces to keep again."));
+            return;
+        }
+        state.bodies = std::move(result);
+    }
+    if (status != kernel::RefStatus::Exact) {
+        f.state = FeatureState::Warning;
+        f.message = tr("A split face was matched by shape. Check the result.");
+    }
+}
+
 void buildMove(Feature& f, BuildState& state) {
     const MoveParams& p = f.move;
     QString why;
@@ -2566,6 +2711,8 @@ void publishBodies(PartModel& m, const BuildState& state) {
             body.visible = old->visible;
             body.color = old->color;
             body.faceColors = old->faceColors;
+        } else if (!b.pieceName.isEmpty()) {
+            body.name = b.pieceName;
         } else if (creator) {
             body.name = creator->type == FeatureType::Import && !creator->import.bodyName.isEmpty()
                             ? creator->import.bodyName
@@ -3183,6 +3330,9 @@ void rebuild(PartModel& m, const PartModel* previous) {
             case FeatureType::Point: buildPoint(f, next); break;
             case FeatureType::Combine: buildCombine(f, next); break;
             case FeatureType::Move: buildMove(f, next); break;
+            case FeatureType::SplitBody:
+            case FeatureType::SplitFace: buildSplit(m, f, static_cast<int>(i), next); break;
+            case FeatureType::Scale: buildScale(f, next); break;
             case FeatureType::Csys: buildCsys(f, next); break;
             case FeatureType::Unknown:
                 setError(f, f.unknown.addon.isEmpty()

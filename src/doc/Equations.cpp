@@ -199,6 +199,15 @@ std::vector<Slot> slotsOf(PartModel& m) {
                 add("Z", Kind::Length, &f.point.z, Slot::Range::Any);
             }
             break;
+        case FeatureType::Scale:
+            if (f.scale.uniform) {
+                add("Factor", Kind::Number, &f.scale.x);
+            } else {
+                add("FactorX", Kind::Number, &f.scale.x);
+                add("FactorY", Kind::Number, &f.scale.y);
+                add("FactorZ", Kind::Number, &f.scale.z);
+            }
+            break;
         case FeatureType::Move:
             add("DX", Kind::Length, &f.move.dx, Slot::Range::Any);
             add("DY", Kind::Length, &f.move.dy, Slot::Range::Any);

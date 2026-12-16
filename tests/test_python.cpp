@@ -82,6 +82,57 @@ part.hole(face=base.end_cap, kind="counterbore", size="M6",
 
 } // namespace
 
+TEST_F(Python, SketchOnStretchedFace) {
+    run(QStringLiteral(R"(
+p = bl.new_part()
+p.box(40,30,20)
+p.scale(p.bodies, (1.5,1,2))
+s = p.sketch(p.face_at((0,0,40)))
+s.rectangle((-2,-2),(2,2))
+p.extrude(s,5)
+assert abs(p.volume - 72080) < 1e-4
+)"));
+}
+
+TEST_F(Python, SplitBodiesFacesAndScale) {
+    run(QStringLiteral(R"(
+p = bl.new_part()
+p.box(40,30,20)
+p.bodies[0].name = "Plate"
+cut = p.split_body(p.bodies[0], "Right", keep=[2])
+assert cut.type == "split_body" and len(p.bodies) == 1
+assert p.bodies[0].name == "Plate-2" and abs(p.volume - 12000) < 1e-5
+s = p.sketch()
+s.line((8,-20),(8,20))
+mark = p.split_faces(p.face_at((10,0,20)), s)
+assert mark.type == "split_faces" and len(p.faces()) == 7
+assert abs(p.volume - 12000) < 1e-5
+resize = p.scale(p.bodies, (2,1,3), about="centre")
+assert resize.type == "scale" and abs(p.volume - 72000) < 1e-4
+p.set_value("Scale1.FactorX", 1)
+p.equations = {"Scale1.FactorZ": "Scale1.FactorX * 2"}
+assert abs(p.volume - 24000) < 1e-4
+before = p.volume, p.values, len(p.features)
+for bad in (lambda: p.scale(p.bodies, 0), lambda: p.scale(p.bodies, (1,2,-1)),
+            lambda: p.split_body(p.bodies, "Right"), lambda: p.set_value("Scale1.FactorX", 0)):
+    try:
+        bad()
+        assert False
+    except bl.Error as e:
+        assert str(e)
+    assert before == (p.volume, p.values, len(p.features))
+
+q = bl.new_part()
+q.box(20,20,10)
+q.scale(q.bodies[0], 2, about=("5mm",0,0))
+assert abs(q.bounds[0][0] + 25) < 1e-5
+q.split_faces(q.face_at((0,0,20)), "Top")
+assert len(q.faces()) == 7
+q.split_body(q.bodies, "Right")
+assert len(q.bodies) == 2 and abs(q.volume - 32000) < 1e-5
+)"));
+}
+
 TEST_F(Python, RibWebAndDome) {
     run(QStringLiteral(R"(
 p = bl.new_part()

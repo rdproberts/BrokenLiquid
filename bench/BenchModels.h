@@ -68,6 +68,9 @@ sketch::Sketch splineWeave(int n);
 // inside, extruded 2 mm: one face with n * n spline holes. Not yet built.
 doc::PartModel splineSheet(int n);
 
+// The split and stretched block used by rebuild.split-scale.full.
+doc::PartModel splitScaleBlock();
+
 // Whether every feature of a built model is Ok.
 bool allBuilt(const doc::PartModel& built);
 
