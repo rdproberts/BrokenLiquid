@@ -9,6 +9,7 @@
 #include "assembly/Bom.h"
 #include "assembly/Mass.h"
 #include "assembly/MateGeometry.h"
+#include "assembly/StandardParts.h"
 #include "assembly/SubAssembly.h"
 #include "bench/BenchAssemblies.h"
 #include "core/Settings.h"
@@ -26,7 +27,9 @@
 #include "ui/MateCommand.h"
 #include "ui/MeasureCommand.h"
 #include "ui/MoveComponentCommand.h"
+#include "ui/StandardPartCommand.h"
 
+#include <BRepAdaptor_Surface.hxx>
 #include <Bnd_Box.hxx>
 
 #include <spdlog/spdlog.h>
@@ -251,6 +254,12 @@ void MainWindow::startMate(const QUuid& editing) {
 void MainWindow::startComponentPattern(int kind, const QUuid& editing) {
     if (activeAssembly()) {
         startCommand(std::make_unique<ComponentPatternCommand>(*this, static_cast<assembly::ComponentPattern::Kind>(kind), editing));
+    }
+}
+
+void MainWindow::startStandardPart() {
+    if (activeAssembly()) {
+        startCommand(std::make_unique<StandardPartCommand>(*this));
     }
 }
 
@@ -623,6 +632,28 @@ void MainWindow::runAssemblyDemo(const QString& demo) {
         const QString message = a->model().patterns.empty() ? QString() : a->model().patterns.back().message;
         spdlog::info("demo assembly: {} cop{} {}; {}", copies, copies == 1 ? "y" : "ies", mirror ? "added" : "previewed",
                      message.isEmpty() ? std::string("no message") : message.toStdString());
+    } else if (demo == QLatin1String("assembly-standard")) {
+        // A socket head screw sized for a free hole of the moving jaw's plate and mated into it.
+        startStandardPart();
+        auto* standard = dynamic_cast<StandardPartCommand*>(m_command.get());
+        const assembly::Component& plate = a->model().components[7];
+        for (const auto& [face, name] : plate.part->bodies.front().named.faces) {
+            if (BRepAdaptor_Surface s(face); s.GetType() == GeomAbs_Cylinder && std::abs(s.Cylinder().Radius() - 3.0) < 1e-6) {
+                standard->pickHole({.kind = assembly::MateRef::Kind::Face, .component = plate.id,
+                                    .face = kernel::referenceTo(plate.part->bodies.front().named, face)});
+                break;
+            }
+        }
+        const QString name = assembly::standardPartName(standard->part());
+        finishCommand(true);
+        const assembly::Component& added = a->model().components.back();
+        std::string states;
+        for (const assembly::Mate& m : a->model().mates) {
+            if (m.refs[0].component == added.id) {
+                states += m.state == assembly::MateState::Ok ? " ok" : " " + m.message.toStdString();
+            }
+        }
+        spdlog::info("demo assembly: {} inserted as {}, mates:{}", name.toStdString(), added.name.toStdString(), states);
     } else if (demo == QLatin1String("assembly-urdf")) {
         static const QTemporaryDir out; // removed when the app closes
         exportUrdf(*a, out.filePath(QStringLiteral("vice.urdf")));

@@ -99,6 +99,7 @@ add_library(bl_assembly STATIC
     assembly/MateGeometry.cpp     assembly/MateGeometry.h
     assembly/MateSolver.cpp       assembly/MateSolver.h
     assembly/SubAssembly.cpp      assembly/SubAssembly.h
+    assembly/StandardParts.cpp    assembly/StandardParts.h
     assembly/Urdf.cpp             assembly/Urdf.h)
 add_library(bl::assembly ALIAS bl_assembly)
 target_link_libraries(bl_assembly PUBLIC bl::doc Eigen3::Eigen)
@@ -225,6 +226,7 @@ add_library(bl_ui STATIC
     ui/InterferenceCommand.cpp ui/InterferenceCommand.h
     ui/MateCommand.cpp       ui/MateCommand.h
     ui/ComponentPatternCommand.cpp ui/ComponentPatternCommand.h
+    ui/StandardPartCommand.cpp ui/StandardPartCommand.h
     ui/MirrorCommand.cpp     ui/MirrorCommand.h
     ui/MoveComponentCommand.cpp ui/MoveComponentCommand.h
     ui/PatternCommand.cpp    ui/PatternCommand.h

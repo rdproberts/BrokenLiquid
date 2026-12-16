@@ -867,6 +867,48 @@ print([round(v) + 0 for v in turned.copies[0].position], len(said), "turned over
     EXPECT_EQ(saved.model.patterns.size(), 3u);
 }
 
+TEST_F(Python, StandardPartsGoInHoles) {
+    const QString out = run(QStringLiteral(R"(
+families = bl.standard_parts()
+print(len(families), families[1]["standard"], families[1]["sizes"][3], families[3]["has_length"])
+plate = bl.new_part()
+s = plate.sketch(on="Top")
+s.rectangle_center((0, 0), width=60, height=40)
+s.circle((-15, 0), 3.3)
+s.circle((15, 0), 4.2)
+plate.extrude(s, depth=12)
+plate.save(FOLDER + "plate.blpart")
+assembly = bl.new_assembly()
+p = assembly.insert(FOLDER + "plate.blpart")
+assembly.save(FOLDER + "bolted.blasm")
+hole = p.faces(type="cylinder", radius=3.3)[0]
+screw = assembly.insert_standard("socket head", hole=hole)
+nut = assembly.insert_standard("ISO 4032", hole=hole, near=(-15, -20, 0))
+washer = assembly.insert_standard("washer", hole=p.faces(type="cylinder", radius=4.2)[0])
+pin = assembly.insert_standard("ISO 8734", "6", 20, at=(50, 0, 0))
+inch = assembly.insert_standard("ASME B18.3", "1/4-20", "3/4", at=(80, 0, 0))
+print([c.name for c in assembly.components[1:]])
+print([round(v) + 0 for v in screw.position], [round(v) + 0 for v in nut.position], [round(v) + 0 for v in washer.position])
+print(len(assembly.mates), {m.state for m in assembly.mates})
+for wrong in (lambda: assembly.insert_standard("rivet"), lambda: assembly.insert_standard("ISO 4762"),
+              lambda: assembly.insert_standard("ISO 4762", "M7", 20), lambda: assembly.insert_standard("ISO 4762", hole=p.faces(normal="+Y")[0])):
+    try:
+        wrong()
+    except bl.Error as e:
+        print("refused:", e)
+)"));
+    const QStringList lines = out.split(QLatin1Char('\n'));
+    EXPECT_EQ(lines.value(0), QStringLiteral("11 ISO 4762 M6 False")) << out.toStdString();
+    EXPECT_EQ(lines.value(1), QStringLiteral("['ISO 4762 M6x20<1>', 'ISO 4032 M6<1>', 'ISO 7089 M8<1>', 'ISO 8734 6x20<1>', "
+                                             "'ASME B18.3 1/4-20 x 3/4<1>']"))
+        << out.toStdString();
+    // The screw's head on the plate's top (12 up), the nut under it, the washer on the top.
+    EXPECT_EQ(lines.value(2), QStringLiteral("[-15, 18, 0] [-15, 0, 0] [15, 12, 0]")) << out.toStdString();
+    EXPECT_EQ(lines.value(3), QStringLiteral("6 {'ok'}")) << out.toStdString();
+    EXPECT_EQ(out.count(QStringLiteral("refused:")), 4) << out.toStdString();
+    EXPECT_TRUE(QFileInfo::exists(folder.filePath(QStringLiteral("Standard Parts/ISO 4762 M6x20.blpart"))));
+}
+
 TEST_F(Python, ErrorsAreReportedWithTheirLine) {
     const QString script = write(QStringLiteral("broken.py"), "import helper\nprint(helper.NAME)\nraise ValueError('nope')\n");
     write(QStringLiteral("helper.py"), "NAME = 'first'\n");
@@ -1031,6 +1073,7 @@ sk = base.sketch()
 sk.rectangle_center((0, 0), 60, 60)
 plate = base.extrude(sk, 20)
 base.hole(face=plate.end_cap, positions=[(0, 0)], diameter=10)
+base.hole(face=plate.end_cap, positions=[(20, 20)], diameter=6.6)
 base.save("base.blpart")
 pin = bl.new_part()
 sk = pin.sketch()

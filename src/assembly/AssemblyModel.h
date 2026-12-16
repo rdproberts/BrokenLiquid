@@ -171,6 +171,8 @@ bool sameInput(const AssemblyModel& a, const AssemblyModel& b);
 
 // "Bracket<3>": the file's name with the first number no component of the model uses yet.
 QString componentName(const AssemblyModel& model, const QString& file);
+// The same for a name of its own ("ISO 4762 M6x20").
+QString numberedName(const AssemblyModel& model, const QString& base);
 // "Concentric2": the type's name with the first number no mate uses yet.
 QString mateName(const AssemblyModel& model, MateType type);
 // "ComponentPattern1", likewise.

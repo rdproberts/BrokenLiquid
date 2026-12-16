@@ -248,6 +248,7 @@ private:
     bool saveAssembly(DocumentView* view, bool saveAs);
     void startMate(const QUuid& editing = {});
     void startComponentPattern(int kind, const QUuid& editing = {}); // assembly::ComponentPattern::Kind
+    void startStandardPart();
     void startMoveComponent(bool rotate);
     void startInterference();
     void showBom();

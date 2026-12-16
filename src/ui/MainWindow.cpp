@@ -184,7 +184,7 @@ const char* const kAnyDocumentCommands[] = {
     "view.style.wireframe", "window.next", "file.save", "file.saveAs", "edit.rebuild", "evaluate.issues"};
 
 // Commands of assembly documents.
-const char* const kAssemblyCommands[] = {"assembly.insert", "assembly.mate", "assembly.pattern", "assembly.mirror", "assembly.move", "assembly.rotate",
+const char* const kAssemblyCommands[] = {"assembly.insert", "assembly.standard", "assembly.mate", "assembly.pattern", "assembly.mirror", "assembly.move", "assembly.rotate",
                                          "assembly.interference", "assembly.bom"};
 
 // Commands of drawings ...
@@ -422,6 +422,9 @@ void MainWindow::registerCommands() {
     command("file.exit", tr("Exit"), "exit", QKeySequence(), tr("Close BrokenLiquid"), [this] { close(); });
     command("assembly.insert", tr("Insert Component"), "insert-component", QKeySequence(),
             tr("Add a part to the assembly"), [this] { insertComponent(); });
+    command("assembly.standard", tr("Insert Standard Part"), "standard-part", QKeySequence(),
+            tr("A screw, nut, washer, pin or bearing of a standard, sized for a hole and mated into it"),
+            [this] { startStandardPart(); });
     command("assembly.mate", tr("Mate"), "mate", QKeySequence(),
             tr("Put two components together by a face, edge or plane of each"), [this] { startMate(); });
     command("assembly.pattern", tr("Component Pattern"), "linear-pattern", QKeySequence(),
@@ -946,7 +949,7 @@ void MainWindow::buildMenus() {
     addAll(ref, {"features.plane", "features.axis", "features.point", "features.csys"});
     addAll(insert->addMenu(tr("Curves")), {"features.helix", "features.spiral", "features.projected-curve",
                                           "features.intersection-curve"});
-    addAll(insert, {nullptr, "insert.body", nullptr, "assembly.insert", "assembly.mate", "assembly.pattern", "assembly.mirror", nullptr, "sketch.sketch",
+    addAll(insert, {nullptr, "insert.body", nullptr, "assembly.insert", "assembly.standard", "assembly.mate", "assembly.pattern", "assembly.mirror", nullptr, "sketch.sketch",
                     "features.equations", nullptr});
     QMenu* sheetViews = insert->addMenu(tr("Drawing View"));
     addAll(sheetViews, {"drawing.auto", "drawing.threeViews", nullptr, "drawing.modelView", "drawing.projected",
@@ -1087,7 +1090,7 @@ void MainWindow::buildCommandBar() {
 
     const int assemblyTab = m_commandBar->addTab(tr("Assembly"));
     m_assemblyTab = assemblyTab;
-    m_commandBar->addGroup(assemblyTab, {"assembly.insert", "assembly.mate"});
+    m_commandBar->addGroup(assemblyTab, {"assembly.insert", "assembly.standard", "assembly.mate"});
     m_commandBar->addGroup(assemblyTab, {"assembly.pattern", "assembly.mirror"});
     m_commandBar->addGroup(assemblyTab, {"assembly.move", "assembly.rotate"});
     m_commandBar->addGroup(assemblyTab, {"assembly.interference", "assembly.bom"});

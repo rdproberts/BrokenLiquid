@@ -115,7 +115,10 @@ bool sameInput(const AssemblyModel& a, const AssemblyModel& b) {
 }
 
 QString componentName(const AssemblyModel& model, const QString& file) {
-    const QString base = QFileInfo(file).completeBaseName();
+    return numberedName(model, QFileInfo(file).completeBaseName());
+}
+
+QString numberedName(const AssemblyModel& model, const QString& base) {
     std::set<QString> used;
     for (const Component& c : model.components) {
         used.insert(c.name);

@@ -18,6 +18,7 @@
 #include "assembly/AssemblyFile.h"
 #include "assembly/AssemblyRebuild.h"
 #include "assembly/Interference.h"
+#include "assembly/StandardParts.h"
 #include "assembly/Urdf.h"
 #include "bench/BenchAssemblies.h"
 #include "bench/BenchModels.h"
@@ -856,6 +857,50 @@ std::vector<Scenario> scenarios(const QString& partsDir) {
         [patterned](Run& r) { patterned(r, assembly::ComponentPattern::Kind::Linear, 20, 190); });
     add("assembly.mirror.vice", "Rebuild the bench vice mirrored about a plane (each part checked for a plane it is the same on both sides of)",
         [patterned](Run& r) { patterned(r, assembly::ComponentPattern::Kind::Mirror, 2, 10); });
+    add("assembly.standard.make", "Make every standard part of every size, 95 of them (a usual length each)", [](Run& r) {
+        int made = 0, sizes = 0;
+        r.time([&] {
+            made = sizes = 0;
+            for (const assembly::StandardFamily& f : assembly::standardFamilies()) {
+                for (const QString& size : f.sizes) {
+                    const std::vector<double> lengths = f.lengths(size);
+                    ++sizes;
+                    made += assembly::standardPart({f.id, size, lengths.empty() ? 0.0 : lengths[lengths.size() / 2]}) ? 1 : 0;
+                }
+            }
+        });
+        r.check(made == sizes && sizes >= 95, "a standard part could not be made");
+    });
+    add("assembly.standard.vice-hole", "Size a socket head screw for a hole of the bench vice and mate it in, mates solved", [](Run& r) {
+        QTemporaryDir dir;
+        assembly::AssemblyModel m = bench::viceAssembly(dir.path()).model;
+        assembly::PartCache cache;
+        assembly::rebuild(m, cache, dir.path());
+        const assembly::Component& plate = m.components.at(7);
+        std::optional<assembly::MateRef> face;
+        for (const auto& [f, name] : plate.part->bodies.front().named.faces) {
+            if (BRepAdaptor_Surface s(f); s.GetType() == GeomAbs_Cylinder && std::abs(s.Cylinder().Radius() - 3.0) < 1e-6) {
+                face = assembly::MateRef{.kind = assembly::MateRef::Kind::Face, .component = plate.id,
+                                         .face = kernel::referenceTo(plate.part->bodies.front().named, f)};
+            }
+        }
+        const assembly::StandardFamily& screws = *assembly::standardFamily(QStringLiteral("ISO 4762"));
+        const QString file = assembly::standardPartFile({screws.id, QStringLiteral("M6"), 12.0}, dir.filePath(QStringLiteral("Standard Parts")));
+        const doc::PartModel screw = cache.get(file).part ? *cache.get(file).part : doc::PartModel{};
+        const assembly::AssemblyModel before = m;
+        r.time([&] {
+            m = before;
+            const std::optional<assembly::HoleFit> hole = assembly::holeAt(m, *face, std::nullopt);
+            const std::optional<assembly::StandardPart> sized = assembly::partForHole(screws, *hole);
+            assembly::Component c;
+            c.file = file;
+            c.name = assembly::numberedName(m, assembly::standardPartName(*sized));
+            m.components.push_back(c);
+            assembly::fitInHole(m, c.id, screw, screws, *hole);
+            assembly::rebuild(m, cache, dir.path());
+        });
+        r.check(m.components.size() == 11 && m.mates.size() == before.mates.size() + 2 && allMated(m), "the screw was not mated in");
+    });
     add("assembly.interference.vice", "Interference detection over the ten components of the bench vice", [](Run& r) {
         QTemporaryDir dir;
         assembly::AssemblyModel m = bench::viceAssembly(dir.path()).model;

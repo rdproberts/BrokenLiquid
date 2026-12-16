@@ -5,6 +5,7 @@
 #include "assembly/Interference.h"
 #include "assembly/Mass.h"
 #include "assembly/MateGeometry.h"
+#include "assembly/StandardParts.h"
 #include "assembly/Urdf.h"
 #include "doc/PartExchange.h"
 #include "kernel/Export.h"
@@ -285,6 +286,76 @@ PyPattern addPattern(const PyAssembly& a, assembly::ComponentPattern::Kind kind,
     return {a, p.id};
 }
 
+PyComponent insertStandard(const PyAssembly& a, const std::string& standard, const py::object& size, const py::object& length,
+                           const py::object& hole, const py::object& near, const py::object& at, const py::object& fixed,
+                           bool thread) {
+    assembly::AssemblyDocument& d = a.assembly();
+    const assembly::StandardFamily* family = assembly::standardFamily(q(standard));
+    if (!family) {
+        QStringList known;
+        for (const assembly::StandardFamily& f : assembly::standardFamilies()) {
+            known << f.id;
+        }
+        fail(QStringLiteral("There is no standard part '%1': %2.").arg(q(standard), known.join(QStringLiteral(", "))));
+    }
+    std::optional<assembly::HoleFit> fit;
+    if (!hole.is_none()) {
+        if (!py::isinstance<PyFace>(hole)) {
+            throw py::type_error("hole is the round face of a hole in a component");
+        }
+        QString why;
+        fit = assembly::holeAt(d.model(), mateRef(a, hole), near.is_none() ? std::nullopt : std::optional(pointOf(near)), &why);
+        if (!fit) {
+            fail(why);
+        }
+    }
+    assembly::StandardPart part{family->id};
+    part.modelledThread = thread;
+    if (fit) {
+        if (const std::optional<assembly::StandardPart> sized = assembly::partForHole(*family, *fit)) {
+            part.size = sized->size;
+            part.length = sized->length;
+        }
+    }
+    if (!size.is_none()) {
+        part.size = q(size.cast<std::string>());
+    }
+    if (!length.is_none()) {
+        if (py::isinstance<py::str>(length)) {
+            // "3/4" for an inch part
+            part.length = 0.0;
+            for (const double mm : family->lengths(part.size)) {
+                if (family->lengthName(mm) == q(length.cast<std::string>())) {
+                    part.length = mm;
+                }
+            }
+            if (part.length == 0.0) {
+                part.length = lengthOf(length, d.units());
+            }
+        } else {
+            part.length = lengthOf(length, d.units());
+        }
+    }
+    if (part.size.isEmpty()) {
+        fail(fit ? QStringLiteral("No %1 fits a hole of %2 mm.").arg(family->id).arg(fit->diameter)
+                 : QStringLiteral("Give the size of %1: %2.").arg(family->id, family->sizes.join(QStringLiteral(", "))));
+    }
+    if (family->hasLength() && part.length <= 0.0 && !family->lengths(part.size).empty()) {
+        part.length = family->lengths(part.size).front();
+    }
+    assembly::Placement placement;
+    if (!at.is_none()) {
+        placement.position = pointOf(at).XYZ();
+    }
+    QString error;
+    const QUuid id = assembly::insertStandardPart(d, part, fit, placement,
+                                                  fixed.is_none() ? std::nullopt : std::optional(fixed.cast<bool>()), &error);
+    if (id.isNull()) {
+        fail(error);
+    }
+    return {a, id};
+}
+
 PyComponent insert(const PyAssembly& a, const py::object& source, const py::object& at, const py::object& fixed) {
     assembly::AssemblyDocument& d = a.assembly();
     QString path;
@@ -374,6 +445,27 @@ void exportTo(const PyAssembly& a, const py::object& path, const std::string& qu
 } // namespace
 
 void defineAssembly(py::module_& m) {
+    m.def(
+        "standard_parts",
+        [] {
+            py::list all;
+            for (const assembly::StandardFamily& f : assembly::standardFamilies()) {
+                py::dict family;
+                family["standard"] = u8(f.id);
+                family["name"] = u8(f.name);
+                py::list sizes;
+                for (const QString& s : f.sizes) {
+                    sizes.append(u8(s));
+                }
+                family["sizes"] = sizes;
+                family["has_length"] = f.hasLength();
+                all.append(family);
+            }
+            return all;
+        },
+        "The standard parts Assembly.insert_standard() makes: a list of {\"standard\", \"name\", \"sizes\", "
+        "\"has_length\"}.");
+
     py::class_<PySide>(m, "Reference", "A standard plane or the origin, to mate to.");
 
     py::class_<PyComponent>(m, "Component", "A part or sub-assembly in an assembly.")
@@ -635,6 +727,12 @@ void defineAssembly(py::module_& m) {
             "Its component patterns and mirrors. Their copies are in `components` too, after the others.")
         .def("insert", &insert, "source"_a, "at"_a = py::none(), "fixed"_a = py::none(),
              "Adds a saved part or assembly (a document or a file name). The first one is fixed.")
+        .def("insert_standard", &insertStandard, "standard"_a, "size"_a = py::none(), "length"_a = py::none(), py::kw_only(),
+             "hole"_a = py::none(), "near"_a = py::none(), "at"_a = py::none(), "fixed"_a = py::none(), "thread"_a = false,
+             "Adds a standard part (\"ISO 4762\", \"socket head\" ...: see brokenliquid.standard_parts()), made as a part "
+             "file in \"Standard Parts\" beside the assembly. Given the round face of a hole in a component, it is sized "
+             "for the hole (unless `size` and `length` say otherwise) and mated into it from the end nearest `near`, or "
+             "the upper end. thread=True models the thread instead of a plain shank.")
         .def("mate", &addMate, "type"_a, "first"_a, "second"_a, "value"_a = py::none(), py::kw_only(), "flip"_a = py::none(),
              "aligned"_a = py::none(), "name"_a = "",
              "Joins two faces, edges or planes: \"coincident\", \"parallel\", \"perpendicular\", \"tangent\", \"concentric\", "

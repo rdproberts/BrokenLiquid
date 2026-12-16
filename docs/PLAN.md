@@ -148,7 +148,7 @@ mate, sketch, view palette) keep their usual meaning.
 | Radial mouse-gesture menu | Gesture Wheel (future) |
 | Sketch repair assistant | Sketch Doctor |
 | Guided hole creation | Hole Builder |
-| Library of standard fasteners and parts | Standard Parts Library (future) |
+| Library of standard fasteners and parts | Insert Standard Part |
 | List of rebuild errors and warnings | Rebuild Issues |
 | Collect a design and its references for sharing | Pack & Bundle (future) |
 | Automatic tolerancing | Auto-Tolerance (future) |
@@ -498,6 +498,13 @@ checks after each feature, and a clear error when OCCT fails. Never a half-built
   mirror, so a mirrored copy is the part turned: its mirror image when the part is the same on both
   sides of one of its own planes, turned over (and said so) when it is not. Opposite-hand parts, a
   mirrored part file of their own, are for later.
+- **Standard parts (Phase 8):** hex bolts, socket head and countersunk screws, nuts, washers, dowel
+  pins and ball bearings, metric (ISO) and inch (ASME), made from their standards' tables as
+  ordinary part files in a "Standard Parts" folder beside the assembly, and used again from there.
+  A plain shank is the default; the thread can be modelled. Picking a hole's round face sizes the
+  part for it (a clearance hole takes the largest screw through it, long enough for a nut; a tapped
+  one its thread, one and a half diameters long) and mates it in: concentric with the hole and
+  seated on the face round its upper end, or the other end.
 - **Interference detection:** pairwise bounding-box filter, then `BRepAlgoAPI_Common` volume;
   results listed and highlighted in red.
 - **BOM data:** per component: part number, description, material, quantity, custom properties;

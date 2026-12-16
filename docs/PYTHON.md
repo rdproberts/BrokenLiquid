@@ -138,11 +138,16 @@ for row in assembly.bom():
 row = assembly.linear_pattern(pin, base.faces(normal="+X")[0], 4, 25)  # four pins, 25 mm apart
 assembly.mirror(pin, "Right")                                          # and one across the Right plane
 row.count = 6                                                          # the copies follow
+hole = base.faces(type="cylinder", radius=3.3)[0]
+screw = assembly.insert_standard("socket head", hole=hole)            # M6, sized and mated in
+assembly.insert_standard("ISO 4032", hole=hole, near=(0, 0, -100))     # its nut, on the far side
+assembly.insert_standard("ISO 15", "608")                              # a bearing, not yet placed
 ```
 
 An assembly uses files: save a part before inserting it. A pattern's copies are components too
 (`component.pattern` says which pattern makes one); they follow what they copy and are changed
-through the pattern.
+through the pattern. Standard parts (`bl.standard_parts()` lists them) are made as part files in
+"Standard Parts" beside the assembly.
 
 ## Without the window
 
@@ -245,6 +250,7 @@ with any Python: `pip install --target "%APPDATA%\BrokenLiquid\python" <package>
 - `open(path)`: Opens a .blpart, .blasm, .bldraw, STEP, IGES, BREP, STL, OBJ or 3MF file; a DXF file as a part with the drawing in Sketch1 on the Front plane.
 - `run_command(id)`: Runs a command of the window, such as "view.fit"; commands() lists them.
 - `selection() -> list`: The faces and edges picked in the active document.
+- `standard_parts() -> list`: The standard parts Assembly.insert_standard() makes: a list of {"standard", "name", "sizes", "has_length"}.
 - `status(text)`: Shows a text in the status bar.
 
 ### Document
@@ -480,6 +486,7 @@ An assembly document.
 - `component(name) -> Component`
 - `export(path, quality='normal')`: Writes what is visible as .step, .iges, .brep, .stl, .obj, .glb or .3mf; or as .urdf for robot simulators, with a link for each component, joints from the mates and the meshes in a folder beside it (warnings say what it could not keep).
 - `insert(source, at=None, fixed=None) -> Component`: Adds a saved part or assembly (a document or a file name). The first one is fixed.
+- `insert_standard(standard, size=None, length=None, *, hole=None, near=None, at=None, fixed=None, thread=False) -> Component`: Adds a standard part ("ISO 4762", "socket head" ...: see brokenliquid.standard_parts()), made as a part file in "Standard Parts" beside the assembly. Given the round face of a hole in a component, it is sized for the hole (unless `size` and `length` say otherwise) and mated into it from the end nearest `near`, or the upper end. thread=True models the thread instead of a plain shank.
 - `interferences() -> list`: Where components run into each other: (component, component, mm³), the largest first.
 - `linear_pattern(components, along, count, spacing, *, reverse=False, name="") -> ComponentPattern`: Copies of a component (or a list of them) in a row along a straight edge or a flat face's normal, `spacing` apart. The copies follow what they copy; they can be mated to, but not moved on their own.
 - `mass_properties() -> dict`: {"volume": mm³, "area": mm², "mass": g (None if a part has no material), "center": (x, y, z)}
