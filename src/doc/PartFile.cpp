@@ -376,6 +376,9 @@ bool savePart(const PartModel& m, const QString& path, QString* error, const QBy
     model["counters"]["engrave"] = m.engraveCount;
     model["counters"]["joint"] = m.jointCount;
     model["counters"]["dogbone"] = m.dogboneCount;
+    model["counters"]["splitBody"] = m.splitBodyCount;
+    model["counters"]["splitFace"] = m.splitFaceCount;
+    model["counters"]["scale"] = m.scaleCount;
     model["rollback"] = m.rollback;
 
     std::vector<std::pair<QString, QByteArray>> shapes;
@@ -753,6 +756,32 @@ bool savePart(const PartModel& m, const QString& path, QString* error, const QBy
             j["keepTools"] = p.keepTools;
             break;
         }
+        case FeatureType::SplitBody:
+        case FeatureType::SplitFace: {
+            const auto& p = f.split;
+            j["type"] = f.type == FeatureType::SplitBody ? "splitBody" : "splitFace";
+            j["plane"] = planeRefJson(p.plane);
+            j["sketch"] = idOf(p.sketch);
+            j["bodies"] = idsJson(p.bodies);
+            j["keep"] = p.keep;
+            j["faces"] = json::array();
+            for (const auto& face : p.faces) {
+                j["faces"].push_back(faceRefJson(face));
+            }
+            break;
+        }
+        case FeatureType::Scale: {
+            const auto& p = f.scale;
+            j["type"] = "scale";
+            j["bodies"] = idsJson(p.bodies);
+            j["aboutMass"] = p.aboutMass;
+            j["origin"] = pointRefJson(p.point.ref);
+            j["coordinates"] = p.point.kind == PointKind::Coordinates;
+            j["point"] = {p.point.x, p.point.y, p.point.z};
+            j["uniform"] = p.uniform;
+            j["factors"] = {p.x, p.y, p.z};
+            break;
+        }
         case FeatureType::Move: {
             const MoveParams& p = f.move;
             j["type"] = "move";
@@ -1002,6 +1031,9 @@ LoadedPart loadPart(const QString& path) {
         m.engraveCount = c.value("engrave", 0);
         m.jointCount = c.value("joint", 0);
         m.dogboneCount = c.value("dogbone", 0);
+        m.splitBodyCount = c.value("splitBody", 0);
+        m.splitFaceCount = c.value("splitFace", 0);
+        m.scaleCount = c.value("scale", 0);
         m.planeCount = c.value("plane", 0);
         m.mirrorCount = c.value("mirror", 0);
         m.holeCount = c.value("hole", 0);
@@ -1343,6 +1375,32 @@ LoadedPart loadPart(const QString& path) {
                 p.target = uuid(j, "target");
                 p.tools = idsFrom(j, "tools");
                 p.keepTools = j.value("keepTools", false);
+            } else if (type == "splitBody" || type == "splitFace") {
+                f.type = type == "splitBody" ? FeatureType::SplitBody : FeatureType::SplitFace;
+                auto& p = f.split;
+                p.plane = planeRefFrom(j.at("plane"));
+                p.sketch = uuid(j, "sketch");
+                p.bodies = idsFrom(j, "bodies");
+                p.keep = j.value("keep", std::vector<int>{});
+                for (const auto& face : j.at("faces")) {
+                    p.faces.push_back(faceRefFrom(face));
+                }
+            } else if (type == "scale") {
+                f.type = FeatureType::Scale;
+                auto& p = f.scale;
+                p.bodies = idsFrom(j, "bodies");
+                p.aboutMass = j.value("aboutMass", false);
+                p.point.ref = pointRefFrom(j.at("origin"));
+                p.point.kind = j.value("coordinates", false) ? PointKind::Coordinates : PointKind::Reference;
+                const auto& point = j.at("point");
+                p.point.x = point.at(0);
+                p.point.y = point.at(1);
+                p.point.z = point.at(2);
+                p.uniform = j.value("uniform", true);
+                const auto& factors = j.at("factors");
+                p.x = factors.at(0);
+                p.y = factors.at(1);
+                p.z = factors.at(2);
             } else if (type == "move") {
                 f.type = FeatureType::Move;
                 MoveParams& p = f.move;

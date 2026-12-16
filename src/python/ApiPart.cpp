@@ -80,6 +80,9 @@ QString nextName(doc::PartModel& m, const doc::Feature& f) {
     case FeatureType::Point: return numbered("Point", m.pointCount);
     case FeatureType::Combine: return numbered("Combine", m.combineCount);
     case FeatureType::Move: return numbered(f.move.copy ? "Copy" : "Move", m.moveCount);
+    case FeatureType::SplitBody: return numbered("SplitBody", m.splitBodyCount);
+    case FeatureType::SplitFace: return numbered("SplitFace", m.splitFaceCount);
+    case FeatureType::Scale: return numbered("Scale", m.scaleCount);
     case FeatureType::Csys: return numbered("Coordinate System", m.csysCount);
     default: return QStringLiteral("Feature");
     }
@@ -154,7 +157,7 @@ void changeDimensions(const PyPart& part, const QString& what, const std::functi
             const bool extrude = f.type == FeatureType::Extrude && f.extrude.thin.enabled;
             const bool revolve = f.type == FeatureType::Revolve && f.revolve.thin.enabled;
             if (!extrude && !revolve && f.type != FeatureType::Primitive && f.type != FeatureType::Rib &&
-                f.type != FeatureType::Dome) {
+                f.type != FeatureType::Dome && f.type != FeatureType::Scale) {
                 continue;
             }
             const auto& old = d.model().features[i];
@@ -715,6 +718,9 @@ const char* typeName(FeatureType type) {
     case FeatureType::Point: return "point";
     case FeatureType::Combine: return "combine";
     case FeatureType::Move: return "move";
+    case FeatureType::SplitBody: return "split_body";
+    case FeatureType::SplitFace: return "split_faces";
+    case FeatureType::Scale: return "scale";
     case FeatureType::Csys: return "coordinate system";
     case FeatureType::Unknown: return "unknown";
     }
@@ -832,6 +838,17 @@ void exportPart(const PyPart& part, const py::object& path, const std::string& q
 }
 
 } // namespace
+
+static doc::Feature splitFeature(const PyPart& p, const py::object& cutter, FeatureType type) {
+    doc::Feature f;
+    f.type = type;
+    if (py::isinstance<PySketch>(cutter)) {
+        f.split.sketch = sketchId(p, cutter.cast<PySketch>());
+    } else {
+        f.split.plane = planeRef(p, cutter);
+    }
+    return f;
+}
 
 void definePart(py::module_& m) {
     py::class_<PyBody>(m, "Body", "A solid body of a part.")
@@ -1547,6 +1564,79 @@ void definePart(py::module_& m) {
                 return add(p, std::move(f), name);
             },
             "target"_a, "tools"_a, "op"_a = "add", py::kw_only(), "keep_tools"_a = false, "name"_a = "")
+        .def("split_body", [](const PyPart& p, const py::object& bodies, const py::object& cutter,
+                              const py::object& keep, const std::string& name) {
+            auto f = splitFeature(p, cutter, FeatureType::SplitBody);
+            f.split.bodies = bodyIds(bodies);
+            if (!keep.is_none()) {
+                try {
+                    f.split.keep = keep.cast<std::vector<int>>();
+                } catch (const py::cast_error&) {
+                    throw Error("Give a list of piece numbers starting at 1.");
+                }
+                if (f.split.keep.empty()) {
+                    throw Error("Keep at least one piece.");
+                }
+            }
+            return add(p, std::move(f), name);
+        }, "bodies"_a, "cutter"_a, py::kw_only(), "keep"_a = py::none(), "name"_a = "",
+           "Split a body or list of bodies with a plane, flat face or sketch extended both ways. "
+           "Keep all pieces or give one-based numbers in keep, in body order then along the plane "
+           "normal or sketch X and Y. Bodies the cutter misses are unchanged.")
+        .def("split_faces", [](const PyPart& p, const py::object& faces, const py::object& cutter,
+                               const std::string& name) {
+            auto f = splitFeature(p, cutter, FeatureType::SplitFace);
+            f.split.faces = faceRefs(p, faces);
+            return add(p, std::move(f), name);
+        }, "faces"_a, "cutter"_a, py::kw_only(), "name"_a = "",
+           "Divide a face or list of faces by a plane or a sketch projected along its normal. "
+           "The body stays in one piece.")
+        .def("scale", [](const PyPart& p, const py::object& bodies, const py::object& factor,
+                         const py::object& about, const std::string& name) {
+            doc::Feature f;
+            f.type = FeatureType::Scale;
+            auto& s = f.scale;
+            s.bodies = bodyIds(bodies);
+            try {
+                if (py::isinstance<py::sequence>(factor)) {
+                    const auto xyz = factor.cast<std::array<double, 3>>();
+                    s.uniform = false;
+                    s.x = xyz[0];
+                    s.y = xyz[1];
+                    s.z = xyz[2];
+                } else {
+                    s.x = factor.cast<double>();
+                }
+            } catch (const py::cast_error&) {
+                throw Error("Give one positive factor or three factors for X, Y and Z.");
+            }
+            if (py::isinstance<py::str>(about)) {
+                const auto key = about.cast<std::string>();
+                if (key == "centre") {
+                    s.aboutMass = true;
+                } else if (key != "origin") {
+                    throw Error("Choose 'origin', 'centre' or a point.");
+                }
+            } else if (py::isinstance<PyFeature>(about)) {
+                const auto ref = about.cast<PyFeature>();
+                if (!(ref.part == p) || ref.get().type != FeatureType::Point) {
+                    throw Error("Choose a reference point of this part.");
+                }
+                s.point.kind = doc::PointKind::Reference;
+                s.point.ref.feature = ref.id;
+            } else if (py::isinstance<py::sequence>(about) && py::len(about) == 3) {
+                const auto xyz = about.cast<py::sequence>();
+                s.point.x = lengthOf(xyz[0], p.get().units());
+                s.point.y = lengthOf(xyz[1], p.get().units());
+                s.point.z = lengthOf(xyz[2], p.get().units());
+            } else {
+                throw Error("Give the point as (x, y, z).");
+            }
+            return add(p, std::move(f), name);
+        }, "bodies"_a, "factor"_a, py::kw_only(), "about"_a = "origin", "name"_a = "",
+           "Scale one or more bodies by a positive factor or (fx, fy, fz). Use about='origin', "
+           "'centre' for each body's centre of mass, a reference point or (x, y, z). "
+           "Drive Factor or FactorX, FactorY and FactorZ with equations or set_value.")
         .def(
             "move",
             [](const PyPart& p, const py::object& bodies, const py::object& by, const py::object& axis, const py::object& angle,

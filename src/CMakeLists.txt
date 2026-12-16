@@ -55,6 +55,7 @@ add_library(bl_kernel STATIC
     kernel/Threads.cpp       kernel/Threads.h
     kernel/Emboss.cpp        kernel/Emboss.h
     kernel/Features.cpp      kernel/Features.h
+    kernel/SplitScale.cpp    kernel/SplitScale.h
     kernel/Fonts.cpp         kernel/Fonts.h)
 add_library(bl::kernel ALIAS bl_kernel)
 if(MSVC)
@@ -222,6 +223,7 @@ add_library(bl_ui STATIC
     ui/PlaneCommand.cpp      ui/PlaneCommand.h
     ui/AxisPointCommand.cpp  ui/AxisPointCommand.h
     ui/BodyCommand.cpp       ui/BodyCommand.h
+    ui/SplitScaleCommand.cpp ui/SplitScaleCommand.h
     ui/CsysCommand.cpp       ui/CsysCommand.h
     ui/RebuildIssuesDialog.cpp ui/RebuildIssuesDialog.h
     ui/BomDialog.cpp         ui/BomDialog.h

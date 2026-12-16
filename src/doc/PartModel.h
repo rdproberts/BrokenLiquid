@@ -83,6 +83,9 @@ enum class FeatureType {
     Point,
     Combine,
     Move,
+    SplitBody,
+    SplitFace,
+    Scale,
     Csys,
     Primitive,
     Rib,
@@ -470,6 +473,27 @@ struct PointParams {
     bool operator==(const PointParams&) const = default;
 };
 
+// A null sketch means the cutter is a plane or the plane of a face.
+struct SplitParams {
+    PlaneRef plane;
+    QUuid sketch;
+    std::vector<QUuid> bodies;
+    std::vector<kernel::FaceRef> faces;
+    std::vector<int> keep; // one-based piece numbers, empty for all
+
+    bool operator==(const SplitParams&) const = default;
+};
+
+struct ScaleParams {
+    std::vector<QUuid> bodies;
+    bool aboutMass = false; // otherwise use the point, which defaults to the origin
+    PointParams point;
+    bool uniform = true;
+    double x = 1.0, y = 1.0, z = 1.0;
+
+    bool operator==(const ScaleParams&) const = default;
+};
+
 enum class PatternType { Linear, Circular };
 
 // Sweep and Sweep Cut (PLAN.md 6.7): a sketch's closed contours swept along the lines and arcs of
@@ -564,6 +588,7 @@ struct BuiltBody {
     QUuid id;
     QUuid creator;
     kernel::NamedShape shape;
+    QString pieceName = {}; // initial name for a body made by a split
 };
 // A reference plane as built: its axes (X and Y in the plane, Z its normal).
 struct BuiltPlane {
@@ -639,6 +664,8 @@ struct Feature {
     PointParams point;
     CombineParams combine;
     MoveParams move;
+    SplitParams split;
+    ScaleParams scale;
     CsysParams csys;
     UnknownParams unknown;
 
@@ -654,11 +681,13 @@ struct Feature {
                mirror == o.mirror && pattern == o.pattern && hole == o.hole && sweep == o.sweep && loft == o.loft &&
                axis == o.axis && point == o.point && combine == o.combine && move == o.move && csys == o.csys &&
                primitive == o.primitive && rib == o.rib && dome == o.dome && curve == o.curve && thread == o.thread && emboss == o.emboss && joint == o.joint && dogbone == o.dogbone &&
-               unknown == o.unknown;
+               split == o.split && scale == o.scale && unknown == o.unknown;
     }
     // The sketches a sketch-based feature (extrude, revolve, hole, sweep, loft) uses; none for others.
     std::vector<QUuid> sketchesUsed() const {
         switch (type) {
+        case FeatureType::SplitBody:
+        case FeatureType::SplitFace: return split.sketch.isNull() ? std::vector<QUuid>{} : std::vector{split.sketch};
         case FeatureType::Rib: return {rib.sketch};
         case FeatureType::Emboss: return {emboss.sketch};
         case FeatureType::Curve:
@@ -751,6 +780,7 @@ struct PartModel {
     int threadCount = 0;
     int embossCount = 0, engraveCount = 0;
     int jointCount = 0, dogboneCount = 0;
+    int splitBodyCount = 0, splitFaceCount = 0, scaleCount = 0;
     // Data of add-ons (ADR 0009), kept as read and written back unchanged when the add-on that
     // owns it is not installed: the "addons" object of model.json (as JSON text) and the files
     // under addons/ in the part file.

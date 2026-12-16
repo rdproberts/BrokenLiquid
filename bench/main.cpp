@@ -173,6 +173,11 @@ std::vector<Scenario> scenarios(const QString& partsDir) {
         r.time([&] { doc::rebuild(m); });
         r.check(bench::allBuilt(m) && m.bodies.size() == 8, "a thin feature failed");
     });
+    add("rebuild.split-scale.full", "Divide the top face, split a block and stretch both halves", [](Run& r) {
+        auto m = bench::splitScaleBlock();
+        r.time([&] { doc::rebuild(m); });
+        r.check(bench::allBuilt(m) && m.bodies.size() == 2, "the split or scale failed");
+    });
     add("rebuild.rib-web-dome.full", "Ribbed bracket with a web and a domed post", [](Run& r) {
         doc::PartModel m;
         const auto block = [&](double x, double width, double height) -> doc::Feature& {

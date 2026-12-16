@@ -45,6 +45,7 @@
 #include "ui/RebuildIssuesDialog.h"
 #include "ui/AxisPointCommand.h"
 #include "ui/BodyCommand.h"
+#include "ui/SplitScaleCommand.h"
 #include "ui/CsysCommand.h"
 #include "ui/EquationsDialog.h"
 #include "ui/SweepLoftCommand.h"
@@ -170,7 +171,7 @@ const char* const kDocumentCommands[] = {
     "features.sphere", "features.cone", "features.torus", "features.spring", "features.pipe",
     "features.rib", "features.web", "features.dome", "features.helix", "features.spiral", "features.projected-curve",
     "features.intersection-curve", "features.thread", "features.emboss", "features.engrave", "features.joint",
-    "features.dogbone"};
+    "features.dogbone", "features.split-body", "features.split-face", "features.scale-body"};
 
 // Of those, the ones that work on any document (assemblies too).
 const char* const kAnyDocumentCommands[] = {
@@ -719,6 +720,20 @@ void MainWindow::registerCommands() {
     command("features.point", tr("Point"), "point", QKeySequence(),
             tr("Add a reference point on a corner, edge or face, or at typed coordinates"),
             [this] { startCommand(std::make_unique<AxisPointCommand>(*this, doc::FeatureType::Point)); });
+    const auto splitScale = [this](doc::FeatureType type) {
+        if (readyForBodyFeature()) {
+            startCommand(std::make_unique<SplitScaleCommand>(*this, type));
+        }
+    };
+    command("features.split-body", tr("Split Body"), "split-body", QKeySequence(),
+            tr("Divide bodies with a plane, flat face or sketch and choose the pieces to keep"),
+            [splitScale] { splitScale(doc::FeatureType::SplitBody); });
+    command("features.split-face", tr("Split Face"), "split-face", QKeySequence(),
+            tr("Divide selected faces with a plane or projected sketch"),
+            [splitScale] { splitScale(doc::FeatureType::SplitFace); });
+    command("features.scale-body", tr("Scale Body"), "scale-body", QKeySequence(),
+            tr("Scale bodies uniformly or along X, Y and Z"),
+            [splitScale] { splitScale(doc::FeatureType::Scale); });
     command("features.combine", tr("Combine"), "combine", QKeySequence(),
             tr("Join bodies, cut bodies out of another, or keep only what they share"),
             [this] { startBodyFeature(doc::FeatureType::Combine); });
@@ -946,7 +961,8 @@ void MainWindow::buildMenus() {
     QMenu* feats = insert->addMenu(tr("Features"));
     addAll(feats, {"features.fillet", "features.chamfer", "features.hole", "features.thread", "features.shell", "features.draft",
                    "features.rib", "features.web", "features.dome", "features.emboss", "features.engrave", nullptr,
-                   "features.joint", "features.dogbone", nullptr, "features.combine", "features.moveCopy"});
+                   "features.joint", "features.dogbone", nullptr, "features.combine", "features.moveCopy",
+                   "features.split-body", "features.split-face", "features.scale-body"});
     QMenu* pattern = insert->addMenu(tr("Pattern/Mirror"));
     addAll(pattern, {"features.linearPattern", "features.circularPattern", "features.mirror"});
     QMenu* ref = insert->addMenu(tr("Reference Geometry"));
@@ -1074,6 +1090,7 @@ void MainWindow::buildCommandBar() {
                             {"features.plane", "features.axis", "features.point", "features.csys"});
     m_commandBar->addFlyout(features, tr("Curves"), {"features.helix", "features.spiral", "features.projected-curve",
                                                      "features.intersection-curve"});
+    m_commandBar->addFlyout(features, tr("Split"), {"features.split-body", "features.split-face", "features.scale-body"});
     m_commandBar->addGroup(features, {"features.combine", "features.equations", "insert.body"});
 
     const int sketch = m_commandBar->addTab(tr("Sketch"));
@@ -2195,6 +2212,9 @@ void MainWindow::editFeature(const QUuid& id) {
         startCommand(std::make_unique<MirrorCommand>(*this, id));
     } else if (f->type == doc::FeatureType::Csys) {
         startCommand(std::make_unique<CsysCommand>(*this, id));
+    } else if (f->type == doc::FeatureType::SplitBody || f->type == doc::FeatureType::SplitFace ||
+               f->type == doc::FeatureType::Scale) {
+        startCommand(std::make_unique<SplitScaleCommand>(*this, f->type, id));
     } else if (f->type == doc::FeatureType::Combine || f->type == doc::FeatureType::Move) {
         startCommand(std::make_unique<BodyCommand>(*this, f->type, id));
     } else if (f->type == doc::FeatureType::Pattern) {
@@ -3571,6 +3591,10 @@ void MainWindow::runDemo(const QString& demo) {
     }
     if (demo == QLatin1String("part-thin")) {
         runThinDemo();
+        return;
+    }
+    if (demo == QLatin1String("part-split-scale")) {
+        runSplitScaleDemo();
         return;
     }
     if (demo == QLatin1String("part-rib-web-dome")) {
