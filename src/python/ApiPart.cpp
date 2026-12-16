@@ -53,6 +53,8 @@ QString nextName(doc::PartModel& m, const doc::Feature& f) {
     }
     case FeatureType::Rib: return f.rib.web ? numbered("Web", m.webCount) : numbered("Rib", m.ribCount);
     case FeatureType::Dome: return numbered("Dome", m.domeCount);
+    case FeatureType::Joint: return numbered("Joint", m.jointCount);
+    case FeatureType::Dogbone: return numbered("Dogbone", m.dogboneCount);
     case FeatureType::Thread: return numbered("Thread", m.threadCount);
     case FeatureType::Emboss: return f.emboss.engrave ? numbered("Engrave", m.engraveCount) : numbered("Emboss", m.embossCount);
     case FeatureType::Curve:
@@ -657,6 +659,8 @@ const char* typeName(FeatureType type) {
     case FeatureType::Primitive: return "primitive";
     case FeatureType::Rib: return "rib";
     case FeatureType::Dome: return "dome";
+    case FeatureType::Joint: return "joint";
+    case FeatureType::Dogbone: return "dogbone";
     case FeatureType::Curve: return "curve";
     case FeatureType::Thread: return "thread";
     case FeatureType::Emboss: return "emboss";
@@ -1220,6 +1224,41 @@ void definePart(py::module_& m) {
         }, "faces"_a, "height"_a, py::kw_only(), "continuous"_a = false, "name"_a = "",
            "Raise an elliptical cap on one flat face or a list of faces. A negative height makes a dent. "
            "Use continuous=True for a smooth join to upright flat or cylindrical sides.")
+        .def("joint", [](const PyPart& part, const PyBody& first, const PyBody& second, int fingers,
+                         const py::object& clearance, bool flip, const std::string& name) {
+            if (fingers < 2) {
+                throw Error("A joint needs at least 2 fingers.");
+            }
+            doc::Feature f;
+            f.type = FeatureType::Joint;
+            f.joint.first = first.get().id;
+            f.joint.second = second.get().id;
+            f.joint.fingers = fingers;
+            f.joint.clearance = lengthOf(clearance, part.get().units());
+            if (f.joint.clearance < 0) {
+                throw Error("The clearance cannot be negative.");
+            }
+            f.joint.flip = flip;
+            return add(part, std::move(f), name);
+        }, "first"_a, "second"_a, py::kw_only(), "fingers"_a = 5, "clearance"_a = 0.0, "flip"_a = false, "name"_a = "",
+           "Join two plates that run into each other: where they overlap is cut into fingers that go to "
+           "one plate and the other in turn. A finger joint at a corner; tabs and slots where one plate's "
+           "edge runs into the other. The end fingers stay on the first plate (the second with flip=True). "
+           "Each slot is `clearance` longer than its finger.")
+        .def("dogbones", [](const PyPart& part, const py::object& faces, const py::object& toolDiameter,
+                            const std::string& name) {
+            doc::Feature f;
+            f.type = FeatureType::Dogbone;
+            f.dogbone.faces = faceRefs(part, faces);
+            f.dogbone.toolDiameter = lengthOf(toolDiameter, part.get().units());
+            if (!(f.dogbone.toolDiameter > 0)) {
+                throw Error("The tool diameter must be more than 0.");
+            }
+            return add(part, std::move(f), name);
+        }, "faces"_a, "tool_diameter"_a, py::kw_only(), "name"_a = "",
+           "Relieve the inside corners a round milling tool leaves rounded: every inside corner of the face's "
+           "body that runs square to the face (the side the tool comes from) gets a hole of the tool's "
+           "diameter through it, so square-cornered parts fit.")
         .def("extrude", &extrude, "sketch"_a, "depth"_a = py::none(), py::kw_only(), "cut"_a = false, "mid_plane"_a = false,
              "reverse"_a = false, "depth2"_a = py::none(), "draft"_a = py::none(), "merge"_a = true, "up_to"_a = py::none(),
              "name"_a = "", "Extrudes a sketch. `depth2`: also the other way; `up_to`: a face or plane instead of a depth.")

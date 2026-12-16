@@ -256,6 +256,7 @@ A part document.
 - `cone(bottom_diameter, height, top_diameter=0.0, *, on='Front', at=None, angle=0.0, reverse=False, cut=False, merge=True, name="") -> Feature`: A cone from the base centre. Leave top_diameter at zero for a point.
 - `cut(sketch: Sketch, depth=None, *, reverse=False, mid_plane=False, up_to=None, name="") -> Feature`: Cuts a sketch out of the part; through everything without a depth.
 - `cylinder(diameter, height, *, on='Front', at=None, angle=0.0, reverse=False, cut=False, merge=True, name="") -> Feature`: A cylinder from the base centre along the plane normal. Use reverse=True to go into a face.
+- `dogbones(faces, tool_diameter, *, name="") -> Feature`: Relieve the inside corners a round milling tool leaves rounded: every inside corner of the face's body that runs square to the face (the side the tool comes from) gets a hole of the tool's diameter through it, so square-cornered parts fit.
 - `dome(faces, height, *, continuous=False, name="") -> Feature`: Raise an elliptical cap on one flat face or a list of faces. A negative height makes a dent. Use continuous=True for a smooth join to upright flat or cylindrical sides.
 - `draft(faces, neutral: Face, angle, *, reverse=False, name="") -> Feature`: Tilts faces about where they meet the neutral face.
 - `edge_at(point) -> Edge`: The edge nearest to a point.
@@ -273,6 +274,7 @@ A part document.
 - `hole(face=None, positions=None, *, sketch=None, kind='simple', size=None, diameter=None, depth=None, inch=False, name="") -> Feature`: Holes at positions (x, y) on a face, or at the points of a sketch. `kind`: "simple", "counterbore", "countersink" or "tapped"; `size`: "M6", "1/4" ...; through everything without a depth.
 - `insert(path)`: Adds the bodies of a STEP, IGES, BREP, STL, OBJ or 3MF file.
 - `intersection_curve(faces, other, *, name="") -> Feature`: Where faces meet a plane ("Front", "Top", "Right" or a plane feature) or other faces: the curves along it.
+- `joint(first: Body, second: Body, *, fingers=5, clearance=0.0, flip=False, name="") -> Feature`: Join two plates that run into each other: where they overlap is cut into fingers that go to one plate and the other in turn. A finger joint at a corner; tabs and slots where one plate's edge runs into the other. The end fingers stay on the first plate (the second with flip=True). Each slot is `clearance` longer than its finger.
 - `linear_pattern(what, direction, spacing, count, *, direction2=None, spacing2=None, count2=2, reverse=False, reverse2=False, name="") -> Feature`: Copies features or bodies (None: every body) in rows.
 - `loft(profiles: list[Sketch], *, cut=False, ruled=False, merge=True, name="") -> Feature`
 - `mass_properties() -> dict`: {"volume": mm³, "area": mm², "mass": g (None without a material), "center": (x, y, z)}

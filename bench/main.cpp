@@ -386,6 +386,48 @@ std::vector<Scenario> scenarios(const QString& partsDir) {
         r.time([&] { doc::rebuild(m); });
         r.check(bench::allBuilt(m) && m.bodies.size() == 1, "a fillet failed");
     });
+    add("rebuild.joints.open-box",
+        "An open box of five 6 mm plates joined at its eight edges with 5 fingers "
+        "each, and the floor's slots relieved for a 6 mm tool",
+        [](Run& r) {
+            doc::PartModel m;
+            std::vector<QUuid> plates;
+            const auto plate = [&](double x, double y, double width, double depth, double height) {
+                auto& f = m.features.emplace_back();
+                f.type = doc::FeatureType::Primitive;
+                f.primitive.kind = doc::PrimitiveKind::Box;
+                f.primitive.x = x;
+                f.primitive.y = y;
+                f.primitive.width = width;
+                f.primitive.depth = depth;
+                f.primitive.height = height;
+                f.primitive.merge = false;
+                plates.push_back(f.id);
+            };
+            plate(0, 0, 200, 120, 6);  // floor
+            plate(0, -57, 200, 6, 80); // front
+            plate(0, 57, 200, 6, 80);  // back
+            plate(-97, 0, 6, 120, 80); // left
+            plate(97, 0, 6, 120, 80);  // right
+            doc::rebuild(m);
+            r.check(m.bodies.size() == 5, "the plates are not five bodies");
+            const auto body = [&](size_t i) { return m.bodies.at(i).id; };
+            const std::pair<size_t, size_t> edges[] = {{0, 1}, {0, 2}, {0, 3}, {0, 4},
+                                                       {3, 1}, {3, 2}, {4, 1}, {4, 2}};
+            for (const auto& [a, b] : edges) {
+                auto& j = m.features.emplace_back();
+                j.type = doc::FeatureType::Joint;
+                j.joint.first = body(a);
+                j.joint.second = body(b);
+            }
+            const auto top = m.bodies.front().named.find(doc::namingKey(plates.front()) + "/EndCap");
+            r.check(!top.empty(), "the floor has no top");
+            auto& bones = m.features.emplace_back();
+            bones.type = doc::FeatureType::Dogbone;
+            bones.dogbone.faces = {kernel::referenceTo(m.bodies.front().named, top.at(0))};
+            r.time([&] { doc::rebuild(m); });
+            r.check(bench::allBuilt(m) && m.bodies.size() == 5, "a joint failed");
+        });
     add("rebuild.primitives.full", "Block with 18 bosses and 18 bores, rebuilt from scratch", [](Run& r) {
         doc::PartModel m;
         const auto make = [&](doc::PrimitiveKind kind) -> doc::PrimitiveParams& {

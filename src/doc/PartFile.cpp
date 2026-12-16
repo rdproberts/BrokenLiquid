@@ -299,6 +299,8 @@ bool savePart(const PartModel& m, const QString& path, QString* error, const QBy
     model["counters"]["thread"] = m.threadCount;
     model["counters"]["emboss"] = m.embossCount;
     model["counters"]["engrave"] = m.engraveCount;
+    model["counters"]["joint"] = m.jointCount;
+    model["counters"]["dogbone"] = m.dogboneCount;
     model["rollback"] = m.rollback;
 
     std::vector<std::pair<QString, QByteArray>> shapes;
@@ -508,6 +510,24 @@ bool savePart(const PartModel& m, const QString& path, QString* error, const QBy
             j["leftHand"] = p.leftHand;
             break;
         }
+        case FeatureType::Joint: {
+            const JointParams& p = f.joint;
+            j["type"] = "joint";
+            j["first"] = idOf(p.first);
+            j["second"] = idOf(p.second);
+            j["fingers"] = p.fingers;
+            j["clearance"] = p.clearance;
+            j["flip"] = p.flip;
+            break;
+        }
+        case FeatureType::Dogbone:
+            j["type"] = "dogbone";
+            j["toolDiameter"] = f.dogbone.toolDiameter;
+            j["faces"] = json::array();
+            for (const auto& ref : f.dogbone.faces) {
+                j["faces"].push_back(faceRefJson(ref));
+            }
+            break;
         case FeatureType::Dome:
             j["type"] = "dome";
             j["height"] = f.dome.height;
@@ -856,6 +876,8 @@ LoadedPart loadPart(const QString& path) {
         m.threadCount = c.value("thread", 0);
         m.embossCount = c.value("emboss", 0);
         m.engraveCount = c.value("engrave", 0);
+        m.jointCount = c.value("joint", 0);
+        m.dogboneCount = c.value("dogbone", 0);
         m.planeCount = c.value("plane", 0);
         m.mirrorCount = c.value("mirror", 0);
         m.holeCount = c.value("hole", 0);
@@ -1034,6 +1056,20 @@ LoadedPart loadPart(const QString& path) {
                 }
                 if (j.contains("plane")) {
                     p.plane = planeRefFrom(j.at("plane"));
+                }
+            } else if (type == "joint") {
+                f.type = FeatureType::Joint;
+                JointParams& p = f.joint;
+                p.first = uuid(j, "first");
+                p.second = uuid(j, "second");
+                p.fingers = j.value("fingers", 5);
+                p.clearance = j.value("clearance", 0.0);
+                p.flip = j.value("flip", false);
+            } else if (type == "dogbone") {
+                f.type = FeatureType::Dogbone;
+                f.dogbone.toolDiameter = j.at("toolDiameter").get<double>();
+                for (const auto& ref : j.at("faces")) {
+                    f.dogbone.faces.push_back(faceRefFrom(ref));
                 }
             } else if (type == "dome") {
                 f.type = FeatureType::Dome;

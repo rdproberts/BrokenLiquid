@@ -3,6 +3,7 @@
 #include "doc/Equations.h"
 #include "kernel/Curves.h"
 #include "kernel/Emboss.h"
+#include "kernel/Joints.h"
 #include "kernel/Threads.h"
 #include "kernel/Features.h"
 #include "sketch/Operations.h"
@@ -1552,6 +1553,104 @@ void buildDome(Feature& f, BuildState& state) {
     warnAboutFaces(f, found);
 }
 
+// Plate joint: the fingers of each plate cut from the other.
+void buildJoint(Feature& f, BuildState& state) {
+    const JointParams& p = f.joint;
+    const auto find = [&state](const QUuid& id) {
+        for (size_t i = 0; i < state.bodies.size(); ++i) {
+            if (state.bodies[i].id == id) {
+                return static_cast<int>(i);
+            }
+        }
+        return -1;
+    };
+    if (p.first.isNull() || p.second.isNull() || p.first == p.second) {
+        setError(f, tr("Choose the two plates to join."));
+        return;
+    }
+    const int a = find(p.first), b = find(p.second);
+    if (a < 0 || b < 0) {
+        setError(f, tr("A plate of the joint is gone. Edit the feature and choose it again."));
+        return;
+    }
+    if (p.fingers < 2) {
+        setError(f, tr("A joint needs at least 2 fingers."));
+        return;
+    }
+    auto& first = state.bodies[static_cast<size_t>(a)].shape;
+    auto& second = state.bodies[static_cast<size_t>(b)].shape;
+    std::string error;
+    const kernel::JointCuts cuts = kernel::jointCuts(first, second, p, namingKey(f.id), error);
+    if (cuts.fromFirst.isNull()) {
+        setError(f, error.find("overlap") != std::string::npos
+                        ? tr("The plates do not overlap. Make one run into the other where they meet.")
+                    : error.find("clearance") != std::string::npos
+                        ? tr("The clearance is as wide as a finger. Use fewer fingers or less clearance.")
+                        : tr("The joint failed: %1.").arg(QString::fromStdString(error)));
+        return;
+    }
+    kernel::NamedShape cutFirst = kernel::cut(first, cuts.fromFirst, &error);
+    kernel::NamedShape cutSecond =
+        cutFirst.isNull() ? kernel::NamedShape() : kernel::cut(second, cuts.fromSecond, &error);
+    if (cutSecond.isNull() || !kernel::hasSolid(cutFirst.shape) || !kernel::hasSolid(cutSecond.shape)) {
+        setError(f, tr("The joint failed: %1.").arg(QString::fromStdString(error)));
+        return;
+    }
+    first = std::move(cutFirst);
+    second = std::move(cutSecond);
+}
+
+// Dogbones: for each picked face, its body's inside corners square to it relieved.
+void buildDogbone(Feature& f, BuildState& state) {
+    const DogboneParams& p = f.dogbone;
+    if (p.faces.empty()) {
+        setError(f, tr("Pick a flat face on the side the tool comes from."));
+        return;
+    }
+    if (!(p.toolDiameter > 0.0)) {
+        setError(f, tr("The tool diameter must be more than 0."));
+        return;
+    }
+    const auto found = findFaces(shapesOf(state), p.faces);
+    if (found.missing || found.byBody.empty()) {
+        setError(f, tr("A face of the dogbones is gone. Pick the faces again."));
+        return;
+    }
+    for (const auto& [index, faces] : found.byBody) {
+        auto& body = state.bodies[static_cast<size_t>(index)].shape;
+        std::vector<gp_Dir> directions; // once each, whichever way the faces look
+        for (const auto& face : faces) {
+            const std::optional<gp_Pln> plane = kernel::planeOfFace(face);
+            if (!plane) {
+                setError(f, tr("Pick flat faces: the tool comes square to them."));
+                return;
+            }
+            const gp_Dir n = plane->Axis().Direction();
+            if (std::none_of(directions.begin(), directions.end(),
+                             [&](const gp_Dir& d) { return d.IsParallel(n, 1e-9); })) {
+                directions.push_back(n);
+            }
+        }
+        for (const gp_Dir& d : directions) {
+            int corners = 0;
+            std::string error;
+            const auto tool = kernel::dogboneTool(body, d, p.toolDiameter, namingKey(f.id), corners, error);
+            if (tool.isNull()) {
+                setError(f, tr("No inside corners run square to the picked face."));
+                return;
+            }
+            auto relieved = kernel::cut(body, tool, &error);
+            if (relieved.isNull() || !kernel::hasSolid(relieved.shape)) {
+                setError(f, tr("The dogbones failed: %1.").arg(QString::fromStdString(error)));
+                return;
+            }
+            body = std::move(relieved);
+            dropLostThreads(state, tool.shape);
+        }
+    }
+    warnAboutFaces(f, found);
+}
+
 // Thread: the picked cylinder's axis and extent, the end it starts from, then the groove cut from
 // its body.
 void buildThread(Feature& f, BuildState& state) {
@@ -3063,6 +3162,8 @@ void rebuild(PartModel& m, const PartModel* previous) {
             case FeatureType::Primitive: buildPrimitive(m, f, static_cast<int>(i), next); break;
             case FeatureType::Rib: buildRib(m, f, static_cast<int>(i), next); break;
             case FeatureType::Dome: buildDome(f, next); break;
+            case FeatureType::Joint: buildJoint(f, next); break;
+            case FeatureType::Dogbone: buildDogbone(f, next); break;
             case FeatureType::Curve: buildCurve(m, f, static_cast<int>(i), next); break;
             case FeatureType::Thread: buildThread(f, next); break;
             case FeatureType::Emboss: buildEmboss(m, f, static_cast<int>(i), next); break;

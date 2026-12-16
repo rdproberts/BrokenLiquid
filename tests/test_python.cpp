@@ -707,6 +707,46 @@ assert bl.open(FOLDER + "variable.blpart").values == p.values
 )"));
 }
 
+TEST_F(Python, PlateJointsAndDogbones) {
+    run(QStringLiteral(R"(
+p = bl.new_part()
+p.box(100, 60, 6, merge=False)
+p.box(100, 6, 40, at=(0, -27), merge=False)  # standing on the floor's back edge
+floor, wall = p.bodies
+bar = 100 * 6 * 6
+j = p.joint(floor, wall)
+assert j.state == "ok", j.message
+floor, wall = p.bodies
+assert abs(floor.volume - (36000 - 0.4 * bar)) < 1e-6 and abs(wall.volume - (24000 - 0.6 * bar)) < 1e-6
+assert p.values["Joint1.Fingers"] == 5
+p.set_value("Joint1.Fingers", 3)
+assert abs(p.bodies[0].volume - (36000 - bar / 3)) < 1e-6
+p.undo()
+p.set_value("Joint1.Clearance", 0.5)  # each of the 4 meetings of fingers leaves 0.25 mm
+assert abs(sum(b.volume for b in p.bodies) - (60000 - bar - 4 * 0.25 * 36)) < 1e-6
+
+# Milled instead: the floor's inside corners between the wall's fingers relieved for a 6 mm tool.
+import math
+top = [f for f in p.faces(normal="Z") if f.center[2] > 5.9 and f.area > 1000][0]
+before = p.bodies[0].volume
+d = p.dogbones(top, 6)
+assert d.state == "ok", d.message
+# Two slots, two corners each, the floor 6 mm thick: two circle segments of 9 (pi / 2 - 1) mm2 a corner.
+assert abs(before - p.bodies[0].volume - 4 * 9 * (math.pi / 2 - 1) * 6) < 1e-6, before - p.bodies[0].volume
+assert p.values["Dogbone1.ToolDiameter"] == 6
+for bad in (lambda: p.joint(p.bodies[0], p.bodies[0]), lambda: p.joint(p.bodies[0], p.bodies[1], fingers=1),
+            lambda: p.dogbones(top, 0)):
+    try:
+        bad()
+        assert False
+    except bl.Error as e:
+        assert str(e)
+p.save(FOLDER + "joint.blpart")
+back = bl.open(FOLDER + "joint.blpart")
+assert abs(back.volume - p.volume) < 1e-6 and back.values == p.values
+)"));
+}
+
 TEST_F(Python, SketchFilesOutAndIn) {
     const QString out = run(QStringLiteral(R"(
 part = bl.new_part()

@@ -85,6 +85,11 @@ std::vector<Slot> slotsOf(PartModel& m) {
             add("Draft", Kind::Angle, &f.rib.draft, Slot::Range::Any);
             break;
         case FeatureType::Dome: add("Height", Kind::Length, &f.dome.height, Slot::Range::Any); break;
+        case FeatureType::Joint:
+            count("Fingers", &f.joint.fingers);
+            add("Clearance", Kind::Length, &f.joint.clearance, Slot::Range::NonNegative);
+            break;
+        case FeatureType::Dogbone: add("ToolDiameter", Kind::Length, &f.dogbone.toolDiameter); break;
         case FeatureType::Emboss:
             add(f.emboss.engrave ? "Depth" : "Height", Kind::Length, &f.emboss.height);
             break;

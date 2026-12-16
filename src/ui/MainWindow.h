@@ -340,6 +340,7 @@ private:
     void runFilletDemo(bool stopInPanel);     // after the part demo: fillet and chamfer edges
     void runPrimitiveDemo();
     void runRibDomeDemo();
+    void runJointDemo(bool stopInPanel);
     void runCurveDemo();
     void runThreadDemo();
     void runEmbossDemo();

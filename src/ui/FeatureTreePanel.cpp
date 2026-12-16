@@ -36,6 +36,8 @@ QString iconFor(const doc::Feature& f) {
     case doc::FeatureType::Dome: return QStringLiteral("dome");
     case doc::FeatureType::Curve: return CurveCommand::icon(f.curve.kind);
     case doc::FeatureType::Thread: return QStringLiteral("thread");
+    case doc::FeatureType::Joint: return QStringLiteral("joint");
+    case doc::FeatureType::Dogbone: return QStringLiteral("dogbone");
     case doc::FeatureType::Emboss: return f.emboss.engrave ? QStringLiteral("engrave") : QStringLiteral("emboss");
     case doc::FeatureType::Shell: return QStringLiteral("shell");
     case doc::FeatureType::Draft: return QStringLiteral("draft");

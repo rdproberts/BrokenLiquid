@@ -4,6 +4,7 @@
 #include "doc/ThreadTables.h"
 #include "kernel/Curves.h"
 #include "kernel/Import.h"
+#include "kernel/Joints.h"
 #include "kernel/Naming.h"
 #include "kernel/Primitives.h"
 #include "kernel/RibDome.h"
@@ -89,6 +90,8 @@ enum class FeatureType {
     Curve,
     Thread,
     Emboss,
+    Joint,
+    Dogbone,
     Unknown, // a feature this version cannot build (UnknownParams)
 };
 
@@ -214,6 +217,24 @@ struct EmbossParams {
     double height = 1.0;  // mm: raised this high, or cut this deep
 
     bool operator==(const EmbossParams&) const = default;
+};
+
+// Plate joint (PLAN.md 12.1): two plates that run into each other cut into fingers where they
+// overlap (kernel::JointSizes): a finger joint at a corner; tabs and slots where one plate's edge runs
+// into the other's face.
+struct JointParams : kernel::JointSizes {
+    QUuid first, second; // the two plate bodies
+
+    bool operator==(const JointParams&) const = default;
+};
+
+// Dogbones (PLAN.md 12.1): reliefs in the inside corners a round tool leaves rounded, at every
+// corner of a picked face's body that runs square to the face (the side the tool comes from).
+struct DogboneParams {
+    std::vector<kernel::FaceRef> faces;
+    double toolDiameter = 6.0; // mm
+
+    bool operator==(const DogboneParams&) const = default;
 };
 
 using kernel::PrimitiveKind;
@@ -586,6 +607,9 @@ struct Feature {
     CurveParams curve;
     ThreadParams thread;
     EmbossParams emboss;
+    JointParams joint;
+    DogboneParams dogbone;
+
     ExtrudeParams extrude;
     RevolveParams revolve;
     FilletParams fillet;
@@ -616,7 +640,7 @@ struct Feature {
                chamfer == o.chamfer && shell == o.shell && draft == o.draft && plane == o.plane &&
                mirror == o.mirror && pattern == o.pattern && hole == o.hole && sweep == o.sweep && loft == o.loft &&
                axis == o.axis && point == o.point && combine == o.combine && move == o.move && csys == o.csys &&
-               primitive == o.primitive && rib == o.rib && dome == o.dome && curve == o.curve && thread == o.thread && emboss == o.emboss &&
+               primitive == o.primitive && rib == o.rib && dome == o.dome && curve == o.curve && thread == o.thread && emboss == o.emboss && joint == o.joint && dogbone == o.dogbone &&
                unknown == o.unknown;
     }
     // The sketches a sketch-based feature (extrude, revolve, hole, sweep, loft) uses; none for others.
@@ -713,6 +737,7 @@ struct PartModel {
     int helixCount = 0, spiralCount = 0, projectedCount = 0, intersectionCount = 0; // "Helix1", "Projected Curve1", ...
     int threadCount = 0;
     int embossCount = 0, engraveCount = 0;
+    int jointCount = 0, dogboneCount = 0;
     // Data of add-ons (ADR 0009), kept as read and written back unchanged when the add-on that
     // owns it is not installed: the "addons" object of model.json (as JSON text) and the files
     // under addons/ in the part file.

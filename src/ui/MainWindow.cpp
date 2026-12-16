@@ -56,6 +56,7 @@
 #include "ui/PrimitiveCommand.h"
 #include "ui/CurveCommand.h"
 #include "ui/RibDomeCommand.h"
+#include "ui/JointCommand.h"
 #include "ui/ThreadCommand.h"
 #include "ui/EmbossCommand.h"
 #include "ui/ShellCommand.h"
@@ -164,7 +165,8 @@ const char* const kDocumentCommands[] = {
     "features.sweepCut", "features.loft", "features.loftCut", "features.box", "features.cylinder",
     "features.sphere", "features.cone", "features.torus", "features.spring", "features.pipe",
     "features.rib", "features.web", "features.dome", "features.helix", "features.spiral", "features.projected-curve",
-    "features.intersection-curve", "features.thread", "features.emboss", "features.engrave"};
+    "features.intersection-curve", "features.thread", "features.emboss", "features.engrave", "features.joint",
+    "features.dogbone"};
 
 // Of those, the ones that work on any document (assemblies too).
 const char* const kAnyDocumentCommands[] = {
@@ -676,6 +678,18 @@ void MainWindow::registerCommands() {
             startCommand(std::make_unique<ThreadCommand>(*this));
         }
     });
+    for (const auto kind : {JointCommand::Kind::Joint, JointCommand::Kind::Dogbone}) {
+        const bool joint = kind == JointCommand::Kind::Joint;
+        command(joint ? "features.joint" : "features.dogbone", joint ? tr("Plate Joint") : tr("Dogbones"),
+                joint ? "joint" : "dogbone", {},
+                joint ? tr("Cut fingers, or tabs and slots, where two plates run into each other")
+                      : tr("Relieve inside corners so square parts fit a milled pocket"),
+                [this, kind] {
+                    if (readyForBodyFeature()) {
+                        startCommand(std::make_unique<JointCommand>(*this, kind));
+                    }
+                });
+    }
     command("features.shell", tr("Shell"), "shell", QKeySequence(),
             tr("Hollow a body out, leaving the picked faces open"), [this] { startShell(); });
     command("features.draft", tr("Draft"), "draft", QKeySequence(),
@@ -915,7 +929,7 @@ void MainWindow::buildMenus() {
     QMenu* feats = insert->addMenu(tr("Features"));
     addAll(feats, {"features.fillet", "features.chamfer", "features.hole", "features.thread", "features.shell", "features.draft",
                    "features.rib", "features.web", "features.dome", "features.emboss", "features.engrave", nullptr,
-                   "features.combine", "features.moveCopy"});
+                   "features.joint", "features.dogbone", nullptr, "features.combine", "features.moveCopy"});
     QMenu* pattern = insert->addMenu(tr("Pattern/Mirror"));
     addAll(pattern, {"features.linearPattern", "features.circularPattern", "features.mirror"});
     QMenu* ref = insert->addMenu(tr("Reference Geometry"));
@@ -1037,6 +1051,7 @@ void MainWindow::buildCommandBar() {
     m_commandBar->addGroup(features, {"features.shell", "features.draft"});
     m_commandBar->addFlyout(features, tr("Rib"), {"features.rib", "features.web", "features.dome", "features.emboss",
                                                   "features.engrave"});
+    m_commandBar->addFlyout(features, tr("Plate Joint"), {"features.joint", "features.dogbone"});
     m_commandBar->addFlyout(features, tr("Reference"),
                             {"features.plane", "features.axis", "features.point", "features.csys"});
     m_commandBar->addFlyout(features, tr("Curves"), {"features.helix", "features.spiral", "features.projected-curve",
@@ -2138,6 +2153,9 @@ void MainWindow::editFeature(const QUuid& id) {
         startCommand(std::make_unique<RibDomeCommand>(*this, kind, QUuid(), id));
     } else if (f->type == doc::FeatureType::Thread) {
         startCommand(std::make_unique<ThreadCommand>(*this, id));
+    } else if (f->type == doc::FeatureType::Joint || f->type == doc::FeatureType::Dogbone) {
+        startCommand(std::make_unique<JointCommand>(
+            *this, f->type == doc::FeatureType::Joint ? JointCommand::Kind::Joint : JointCommand::Kind::Dogbone, id));
     } else if (f->type == doc::FeatureType::Emboss) {
         startCommand(std::make_unique<EmbossCommand>(*this, f->emboss.engrave, QUuid(), id));
     } else if (f->type == doc::FeatureType::Curve) {
@@ -3794,6 +3812,9 @@ void MainWindow::runDemo(const QString& demo) {
             }
             if (demo.startsWith(QLatin1String("part-whole-fillet"))) {
                 runWholeFilletDemo(demo == QLatin1String("part-whole-fillet-panel"));
+            }
+            if (demo.startsWith(QLatin1String("part-joint"))) {
+                runJointDemo(demo == QLatin1String("part-joint-panel"));
             }
             if (demo.startsWith(QLatin1String("part-face-fillet"))) {
                 runFaceFilletDemo(demo == QLatin1String("part-face-fillet-panel"));
