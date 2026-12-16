@@ -36,7 +36,8 @@ public:
     QString version() const; // "3.14.0"; empty before the start
 
     // 0 when the script ran to its end, else its exit code (1 after an error, which was printed).
-    int runFile(const QString& path, const QStringList& arguments = {});
+    // `params`: "name=value", as bl.params while it runs.
+    int runFile(const QString& path, const QStringList& arguments = {}, const QStringList& params = {});
     int runText(const QString& text, const QString& name = QStringLiteral("<script>"));
     // As runText, but what the text defines is kept for the next call (`bl` is imported), and the
     // value of a last expression is printed, as in the console. input() reads nothing. For

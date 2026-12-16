@@ -72,6 +72,7 @@ std::unique_ptr<doc::DocumentBase> loadDocument(const QString& path, const Units
         }
         auto d = std::make_unique<doc::Document>(doc::DocumentType::Part, title, std::move(loaded.model));
         d->setFilePath(path);
+        d->setPlainText(loaded.plainText);
         return d;
     }
     if (extension == QLatin1String("blasm")) {
@@ -107,7 +108,8 @@ std::unique_ptr<doc::DocumentBase> loadDocument(const QString& path, const Units
 bool writeDocument(doc::DocumentBase& document, const QString& path, QString* error) {
     bool ok = false;
     if (auto* part = qobject_cast<doc::Document*>(&document)) {
-        ok = doc::savePart(part->model(), path, error, doc::thumbnailOf(part->model()));
+        ok = doc::savePart(part->model(), path, error,
+                           part->plainText() ? QByteArray() : doc::thumbnailOf(part->model()), part->plainText());
     } else if (auto* assembly = qobject_cast<assembly::AssemblyDocument*>(&document)) {
         ok = assembly::saveAssembly(assembly->committed(), path, error, assembly::thumbnailOf(assembly->committed()));
     } else if (auto* drawing = qobject_cast<drawing::DrawingDocument*>(&document)) {

@@ -834,6 +834,31 @@ TEST_F(Python, ErrorsAreReportedWithTheirLine) {
     EXPECT_TRUE(s_errors.contains(QStringLiteral("SyntaxError"))) << s_errors.toStdString();
 }
 
+TEST_F(Python, ParamsAndPlainTextParts) {
+    const QString script = write(QStringLiteral("family.py"), R"(import brokenliquid as bl, os
+print(sorted(bl.params.items()))
+part = bl.new_part()
+part.box(bl.params.get("width", 40), 30, 10)
+path = os.path.join(os.path.dirname(__file__), "family%s.blpart" % len(bl.params))
+part.save(path, text=True)
+part.close()
+opened = bl.open(path)
+with open(path, encoding="utf-8") as f:
+    print(f.read(1), round(opened.bodies[0].volume))
+opened.save(text=False)
+opened.close()
+with open(path, "rb") as f:
+    print(f.read(2))
+)");
+    Interpreter& python = Interpreter::instance();
+    ASSERT_EQ(python.runFile(script, {}, {QStringLiteral("width=55"), QStringLiteral("name = lid"), QStringLiteral("scale=1.5")}), 0)
+        << s_errors.toStdString();
+    EXPECT_EQ(s_output, QStringLiteral("[('name', 'lid'), ('scale', 1.5), ('width', 55)]\n{ 16500\nb'PK'\n"));
+    s_output.clear();
+    ASSERT_EQ(python.runFile(script), 0) << s_errors.toStdString(); // none the next time
+    EXPECT_TRUE(s_output.startsWith(QStringLiteral("[]\n{ 12000\n"))) << s_output.toStdString();
+}
+
 TEST_F(Python, ClosedDocumentsAndDeletedThingsSaySo) {
     const QString out = run(QString::fromLatin1(kPlate) + QStringLiteral(R"(
 hole = part.feature("Hole1")

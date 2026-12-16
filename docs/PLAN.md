@@ -858,6 +858,9 @@ shapes/<id>.brep     OCCT binary B-rep of imported bodies (built geometry is reb
 thumb.png            256 × 256 preview (Home screen, Explorer thumbnails)
 ```
 
+A part can also be saved as plain text for version control: the same content as one JSON
+document with sorted keys and no save time, so a change shows as the lines it changed (ADR 0008).
+
 - **Schema versioning** from day one: each release has migration functions `vN → vN+1`. Old files
   always open; newer files show a clear "made with a newer version" message.
 - **Assemblies** store component references as relative path + absolute fallback + file UUID; a

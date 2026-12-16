@@ -2,11 +2,13 @@
 // add-on that is not installed, or features of a newer version. The part must open, the rest of
 // it must build, and saving must write the foreign data back unchanged.
 
+#include "assembly/AssemblyRebuild.h"
 #include "doc/PartFile.h"
 #include "doc/Rebuild.h"
 
 #include <BRepPrimAPI_MakeBox.hxx>
 
+#include <QFile>
 #include <QTemporaryDir>
 #include <QtCore/private/qzipreader_p.h>
 #include <QtCore/private/qzipwriter_p.h>
@@ -126,4 +128,72 @@ TEST(PartFile, KeepsWhatAnAddOnOrANewerVersionWrote) {
     EXPECT_EQ(reopened.model.features[1].name, QStringLiteral("Bracket load case"));
     EXPECT_TRUE(reopened.model.features[3].suppressed);
     EXPECT_EQ(reopened.model.addonFiles.size(), 1u);
+}
+
+// The plain-text form (ADR 0008) holds what the packed one does, gives the same bytes for the same
+// part, and opens into the same model.
+TEST(PartFile, PlainTextHoldsTheSameAndSavesTheSame) {
+    QTemporaryDir dir;
+    ASSERT_TRUE(dir.isValid());
+    doc::PartModel m;
+    doc::addImport(m, BRepPrimAPI_MakeBox(10, 10, 10).Shape(), QStringLiteral("Block"), QString());
+    doc::addImport(m, BRepPrimAPI_MakeBox(gp_Pnt(20, 0, 0), 5, 5, 5).Shape(), QStringLiteral("Cube"), QString());
+    m.addonData = R"({"simulation":{"units":"N"}})";
+    m.fileId = QUuid::createUuid();
+    const QByteArray results("\x01\x02\x03 results", 11);
+    m.addonFiles.emplace_back(QStringLiteral("addons/simulation/results.bin"), results);
+    doc::rebuild(m);
+
+    const QString packed = dir.filePath(QStringLiteral("packed.blpart"));
+    const QString text = dir.filePath(QStringLiteral("text.blpart"));
+    const QString again = dir.filePath(QStringLiteral("again.blpart"));
+    QString error;
+    ASSERT_TRUE(doc::savePart(m, packed, &error)) << error.toStdString();
+    ASSERT_TRUE(doc::savePart(m, text, &error, {}, true)) << error.toStdString();
+    ASSERT_TRUE(doc::savePart(m, again, &error, {}, true)) << error.toStdString();
+
+    const auto bytesOf = [](const QString& path) {
+        QFile file(path);
+        return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray();
+    };
+    const QByteArray content = bytesOf(text);
+    ASSERT_TRUE(content.startsWith('{'));
+    EXPECT_EQ(content, bytesOf(again)); // nothing in it changes from one save to the next
+    const json whole = json::parse(content.toStdString());
+    EXPECT_FALSE(whole.contains("saved"));
+    EXPECT_EQ(whole.at("type"), "part");
+    EXPECT_EQ(whole.at("files").size(), 3u); // two bodies, one add-on file
+    for (const auto& [name, value] : whole.at("files").items()) {
+        EXPECT_EQ(value.is_array(), name.starts_with("shapes/")) << name; // text B-rep, a line each
+    }
+
+    doc::LoadedPart loaded = doc::loadPart(text);
+    ASSERT_TRUE(loaded.ok) << loaded.error.toStdString();
+    EXPECT_TRUE(loaded.plainText);
+    EXPECT_FALSE(doc::loadPart(packed).plainText);
+    EXPECT_EQ(assembly::partFileId(text), m.fileId); // how assemblies find a part that moved
+    doc::rebuild(loaded.model);
+    ASSERT_EQ(loaded.model.bodies.size(), 2u);
+    EXPECT_EQ(loaded.model.addonFiles, m.addonFiles);
+
+    // Packed again, it is the file the original packs to (but for when it was saved).
+    const QString repacked = dir.filePath(QStringLiteral("repacked.blpart"));
+    ASSERT_TRUE(doc::savePart(loaded.model, repacked, &error)) << error.toStdString();
+    const std::map<QString, QByteArray> first = entriesOf(packed), second = entriesOf(repacked);
+    EXPECT_EQ(modelOf(first), modelOf(second));
+    for (const auto& [name, bytes] : first) {
+        if (name.startsWith(QLatin1String("shapes/"))) {
+            ASSERT_TRUE(second.contains(name)) << name.toStdString();
+            EXPECT_EQ(second.at(name).size(), bytes.size()) << name.toStdString();
+        }
+    }
+
+    // A damaged text file says so.
+    QFile broken(dir.filePath(QStringLiteral("broken.blpart")));
+    ASSERT_TRUE(broken.open(QIODevice::WriteOnly));
+    broken.write(content.left(content.size() / 2));
+    broken.close();
+    const doc::LoadedPart bad = doc::loadPart(broken.fileName());
+    EXPECT_FALSE(bad.ok);
+    EXPECT_TRUE(bad.error.contains(QStringLiteral("could not be read"))) << bad.error.toStdString();
 }

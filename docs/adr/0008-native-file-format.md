@@ -57,6 +57,19 @@ Options looked at:
    a newer version) is kept and written back unchanged instead of refusing the file, and so are
    `model.json`'s `"addons"` object and the archive's `addons/` files.
 
+## Parts as plain text
+
+*Added in Phase 8 (PLAN.md 12.1).* A part can also be saved as one JSON document with the same
+`.blpart` name, for version control: Save As offers it, `doc.save(path, text=True)` in Python and
+`blcli convert in out.blpart --text`. It has the manifest's fields at the top level except `saved` and
+`build` (which change with every save and every build), `"model"` as `model.json` has it, and
+`"files"`: each `shapes/<featureId>.brep` as OCCT's text B-rep (`BRepTools`), a line per array item,
+and add-on files as `{"base64": ...}`. Keys are sorted and there is no thumbnail, so saving the same
+part twice gives the same bytes and a change shows as the lines it changed. Opening tells the two
+forms apart by the first byte (`{` against the ZIP signature), reads both through the same code, and
+saves back in the form the file had. Writing goes through `writeFileSafely`, the part of
+`writeArchive` that writes, flushes and replaces.
+
 ## Assemblies and drawings
 
 They use the same container, writing and recovery. Both point to other files: the path relative to

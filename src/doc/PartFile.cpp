@@ -4,9 +4,12 @@
 #include "doc/Archive.h"
 #include "doc/JsonRefs.h"
 
+#include <BRepTools.hxx>
+#include <BRep_Builder.hxx>
 #include <BinTools.hxx>
 
 #include <QDateTime>
+#include <QFile>
 #include <QFileInfo>
 
 #include <nlohmann/json.hpp>
@@ -235,11 +238,63 @@ QByteArray shapeBytes(const TopoDS_Shape& shape) {
     const std::string s = out.str();
     return QByteArray(s.data(), static_cast<qsizetype>(s.size()));
 }
+// The B-rep as text, a line each (plain-text part files).
+json shapeLines(const TopoDS_Shape& shape) {
+    std::ostringstream out;
+    BRepTools::Write(shape, out, false, false, TopTools_FormatVersion_CURRENT);
+    json lines = json::array();
+    std::istringstream in(out.str());
+    for (std::string line; std::getline(in, line);) {
+        lines.push_back(line);
+    }
+    return lines;
+}
 TopoDS_Shape shapeFrom(const QByteArray& bytes) {
     std::istringstream in(std::string(bytes.constData(), static_cast<size_t>(bytes.size())), std::ios::binary);
     TopoDS_Shape shape;
-    BinTools::Read(shape, in);
+    if (bytes.trimmed().startsWith("DBRep_DrawableShape") || bytes.trimmed().startsWith("CASCADE Topology")) {
+        BRep_Builder builder;
+        BRepTools::Read(shape, in, builder); // from a plain-text part file
+    } else {
+        BinTools::Read(shape, in);
+    }
     return shape;
+}
+
+// A plain-text part file as the entries its ZIP form would have; nullopt if `path` is not one (it
+// does not start with "{"). Throws when it starts like one but is damaged.
+std::optional<std::map<QString, QByteArray>> plainTextEntries(const QString& path) {
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly)) {
+        return std::nullopt;
+    }
+    const QByteArray start = file.peek(64).trimmed();
+    if (!start.startsWith('{')) {
+        return std::nullopt;
+    }
+    const json text = json::parse(file.readAll().toStdString());
+    std::map<QString, QByteArray> entries;
+    json manifest = json::object();
+    for (const char* key : {"format", "type", "schema", "app", "build"}) {
+        if (text.contains(key)) {
+            manifest[key] = text.at(key);
+        }
+    }
+    entries[QStringLiteral("manifest.json")] = QByteArray::fromStdString(manifest.dump());
+    entries[QStringLiteral("model.json")] = QByteArray::fromStdString(text.value("model", json::object()).dump());
+    const json files = text.value("files", json::object());
+    for (const auto& [name, value] : files.items()) {
+        QByteArray bytes;
+        if (value.is_array()) {
+            for (const json& line : value) {
+                bytes += QByteArray::fromStdString(line.get<std::string>()) + '\n';
+            }
+        } else {
+            bytes = QByteArray::fromBase64(QByteArray::fromStdString(value.at("base64").get<std::string>()));
+        }
+        entries[QString::fromStdString(name)] = bytes;
+    }
+    return entries;
 }
 
 // Brings model.json up to the current schema (one step per version). Nothing to do yet.
@@ -247,7 +302,7 @@ void migrate(json& /*model*/, int /*fromSchema*/) {}
 
 } // namespace
 
-bool savePart(const PartModel& m, const QString& path, QString* error, const QByteArray& thumbnail) {
+bool savePart(const PartModel& m, const QString& path, QString* error, const QByteArray& thumbnail, bool plainText) {
     json model;
     if (!m.fileId.isNull()) {
         model["fileId"] = idOf(m.fileId);
@@ -782,6 +837,32 @@ bool savePart(const PartModel& m, const QString& path, QString* error, const QBy
                         {"build", kBuildId},
                         {"saved", str(QDateTime::currentDateTimeUtc().toString(Qt::ISODate))}};
 
+    if (plainText) {
+        // One JSON document, keys sorted, nothing about when it was saved: the same part is the same
+        // file, and a change shows as the lines it changed.
+        json text = manifest;
+        text.erase("saved");
+        text.erase("build"); // changes with every build; "app" says which version wrote it
+        text["model"] = model;
+        json files = json::object();
+        for (const Feature& f : m.features) {
+            if (f.type == FeatureType::Import) {
+                files[QStringLiteral("shapes/%1.brep").arg(f.id.toString(QUuid::WithoutBraces)).toStdString()] =
+                    shapeLines(f.import.shape);
+            }
+        }
+        for (const auto& [name, bytes] : m.addonFiles) {
+            files[name.toStdString()] = {{"base64", bytes.toBase64().toStdString()}};
+        }
+        if (!files.empty()) {
+            text["files"] = files;
+        }
+        if (!writeFileSafely(path, QByteArray::fromStdString(text.dump(2) + "\n"), error)) {
+            return false;
+        }
+        spdlog::info("saved part {} as text ({} features)", path.toStdString(), m.features.size());
+        return true;
+    }
     ArchiveEntries entries{{QStringLiteral("manifest.json"), QByteArray::fromStdString(manifest.dump(2))},
                            {QStringLiteral("model.json"), QByteArray::fromStdString(model.dump(1))}};
     entries.insert(entries.end(), shapes.begin(), shapes.end());
@@ -796,9 +877,30 @@ bool savePart(const PartModel& m, const QString& path, QString* error, const QBy
     return true;
 }
 
+std::optional<std::map<QString, QByteArray>> readPartEntries(const QString& path) {
+    try {
+        if (std::optional<std::map<QString, QByteArray>> text = plainTextEntries(path)) {
+            return text;
+        }
+    } catch (const std::exception&) {
+        return std::nullopt;
+    }
+    return readArchive(path);
+}
+
 LoadedPart loadPart(const QString& path) {
     LoadedPart out;
-    const std::optional<std::map<QString, QByteArray>> archive = readArchive(path);
+    std::optional<std::map<QString, QByteArray>> archive;
+    try {
+        archive = plainTextEntries(path);
+    } catch (const std::exception& e) {
+        out.error = QObject::tr("%1 could not be read: %2").arg(QFileInfo(path).fileName(), readProblem(e));
+        return out;
+    }
+    out.plainText = archive.has_value();
+    if (!archive) {
+        archive = readArchive(path);
+    }
     if (!archive) {
         out.error = QObject::tr("%1 is not a BrokenLiquid part file.").arg(QFileInfo(path).fileName());
         return out;

@@ -141,7 +141,7 @@ void PartCache::put(const QString& file, std::shared_ptr<const doc::PartModel> p
 void PartCache::forget(const QString& file) { m_entries.erase(keyOf(file)); }
 
 QUuid partFileId(const QString& path) {
-    const std::optional<std::map<QString, QByteArray>> archive = doc::readArchive(path);
+    const std::optional<std::map<QString, QByteArray>> archive = doc::readPartEntries(path);
     if (!archive) {
         return {};
     }

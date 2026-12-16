@@ -2278,10 +2278,14 @@ bool MainWindow::saveDocument(DocumentView* view, bool saveAs) {
         const QString dir = path.isEmpty() ? q(Settings::global().get<std::string>("files.lastDir", ""))
                                            : QFileInfo(path).absolutePath();
         const QString suggestion = QDir(dir).filePath(d->title() + QStringLiteral(".blpart"));
-        path = QFileDialog::getSaveFileName(this, tr("Save As"), suggestion, tr("BrokenLiquid parts (*.blpart)"));
+        const QString packed = tr("BrokenLiquid parts (*.blpart)");
+        const QString text = tr("BrokenLiquid parts as plain text, for version control (*.blpart)");
+        QString chosen = d->plainText() ? text : packed;
+        path = QFileDialog::getSaveFileName(this, tr("Save As"), suggestion, packed + QStringLiteral(";;") + text, &chosen);
         if (path.isEmpty()) {
             return false;
         }
+        d->setPlainText(chosen == text);
         if (!isPartFile(path)) {
             path += QStringLiteral(".blpart");
         }
@@ -2290,7 +2294,8 @@ bool MainWindow::saveDocument(DocumentView* view, bool saveAs) {
         return false;
     }
     QString error;
-    if (!doc::savePart(d->model(), path, &error, doc::thumbnailOf(d->model()))) {
+    if (!doc::savePart(d->model(), path, &error, d->plainText() ? QByteArray() : doc::thumbnailOf(d->model()),
+                       d->plainText())) {
         QMessageBox::warning(this, tr("Save"), error);
         return false;
     }
@@ -2377,6 +2382,7 @@ void MainWindow::openPart(const QString& path) {
     auto document = std::make_unique<doc::Document>(doc::DocumentType::Part, QFileInfo(path).completeBaseName(),
                                                     std::move(loaded.model));
     document->setFilePath(absolute);
+    document->setPlainText(loaded.plainText);
     int errors = 0;
     for (const doc::Feature& f : document->model().features) {
         errors += f.state == doc::FeatureState::Error ? 1 : 0;
@@ -2632,12 +2638,13 @@ void MainWindow::autosaveNow() {
             const bool sketching = editor && editor->hasChanges();
             const auto content = (part->revision() << 32) + (sketching ? editor->edits() + 1 : 0);
             const auto save = [part, editor, sketching](const QString& path, QString* why) {
+                // In the form of its file, which recovering it keeps.
                 if (!sketching) {
-                    return doc::savePart(part->model(), path, why);
+                    return doc::savePart(part->model(), path, why, {}, part->plainText());
                 }
                 doc::PartModel with = part->model();
                 editor->putInto(with);
-                return doc::savePart(with, path, why);
+                return doc::savePart(with, path, why, {}, part->plainText());
             };
             written = m_autosave->write(part->id(), QLatin1String(doc::kPartExtension), save, part->title(), part->filePath(),
                                         content, &error);
@@ -2723,8 +2730,10 @@ void MainWindow::recoverDocuments(bool ask) {
             doc::LoadedPart loaded = doc::loadPart(r.file);
             error = loaded.error;
             if (loaded.ok) {
-                document = std::make_unique<doc::Document>(doc::DocumentType::Part, r.title, std::move(loaded.model));
-                document->setFilePath(r.originalPath);
+                auto part = std::make_unique<doc::Document>(doc::DocumentType::Part, r.title, std::move(loaded.model));
+                part->setFilePath(r.originalPath);
+                part->setPlainText(loaded.plainText);
+                document = std::move(part);
             }
         }
         if (!document) {

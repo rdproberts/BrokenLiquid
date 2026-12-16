@@ -5,6 +5,7 @@
 #include "assembly/Mass.h"
 #include "bl/Version.h"
 #include "doc/Document.h"
+#include "doc/Equations.h"
 #include "doc/Materials.h"
 #include "doc/PartExchange.h"
 #include "drawing/AutoDrawing.h"
@@ -43,11 +44,47 @@ const char* const kHelp = R"(BrokenLiquid from the command line
       --material <name>         for a part that has none
   blcli info <file>             What is in a file, and whether everything in it builds
   blcli run <script.py> [...]   Runs a Python script; the rest of the line is its arguments
+      --param <name=value>      before the script, as often as needed: bl.params[name] in it
+  --param <name=value>          convert, massprops and info: sets a value of the part first, as
+                                its equations would ("Width=40", "Extrude1.Depth=1 in")
+  --text                        convert to .blpart: plain text, for version control
   blcli mcp                     An MCP server on standard input and output, for AI assistants:
                                 they model, measure and look at parts through it
 
   blcli --version
 )";
+
+// --param name=value of convert, massprops and info, in the order given.
+QStringList g_params;
+
+// Sets the part's values from g_params.
+bool applyParams(bl::doc::DocumentBase* d, QString* error) {
+    if (g_params.isEmpty()) {
+        return true;
+    }
+    auto* part = qobject_cast<bl::doc::Document*>(d);
+    if (!part) {
+        *error = QStringLiteral("--param sets values of parts only.");
+        return false;
+    }
+    for (const QString& param : g_params) {
+        const qsizetype equals = param.indexOf(QLatin1Char('='));
+        if (equals <= 0) {
+            *error = QStringLiteral("--param takes name=value, not %1.").arg(param);
+            return false;
+        }
+        const QString name = param.left(equals).trimmed(), value = param.mid(equals + 1).trimmed();
+        bool set = false;
+        part->transact(QStringLiteral("Set %1").arg(name), [&](bl::doc::PartModel& m) {
+            set = bl::doc::setModelValue(m, name, value, error);
+            return set;
+        });
+        if (!set) {
+            return false;
+        }
+    }
+    return true;
+}
 
 // Says what went wrong and gives the exit code for it.
 int failed(const QString& why) {
@@ -88,11 +125,11 @@ int writeSheets(const bl::drawing::DrawingModel& model, const QString& title, co
     return error.isEmpty() ? 0 : failed(error);
 }
 
-int convert(const QString& in, const QString& out, const QString& quality) {
+int convert(const QString& in, const QString& out, const QString& quality, bool text) {
     bl::python::HeadlessHost host;
     QString error;
     bl::doc::DocumentBase* d = host.open(in, &error);
-    if (!d) {
+    if (!d || !applyParams(d, &error)) {
         return failed(error);
     }
     if (const auto* drawing = qobject_cast<bl::drawing::DrawingDocument*>(d)) {
@@ -100,6 +137,7 @@ int convert(const QString& in, const QString& out, const QString& quality) {
     }
     auto* part = qobject_cast<bl::doc::Document*>(d);
     if (part && QFileInfo(out).suffix().compare(QLatin1String("blpart"), Qt::CaseInsensitive) == 0) {
+        part->setPlainText(text);
         if (!host.save(*part, out, &error)) {
             return failed(error);
         }
@@ -194,7 +232,7 @@ int massProperties(const QString& in, const QString& materialName) {
     bl::python::HeadlessHost host;
     QString error;
     bl::doc::DocumentBase* d = host.open(in, &error);
-    if (!d) {
+    if (!d || !applyParams(d, &error)) {
         return failed(error);
     }
     if (const auto* a = qobject_cast<bl::assembly::AssemblyDocument*>(d)) {
@@ -247,7 +285,7 @@ int info(const QString& in) {
     bl::python::HeadlessHost host;
     QString error;
     bl::doc::DocumentBase* d = host.open(in, &error);
-    if (!d) {
+    if (!d || !applyParams(d, &error)) {
         return failed(error);
     }
     QStringList problems;
@@ -330,8 +368,19 @@ int main(int argc, char* argv[]) {
         if (arguments.isEmpty()) {
             return wrongUse(QStringLiteral("run needs a script."));
         }
+        QStringList params; // --param name=value before the script
+        while (!arguments.isEmpty() && arguments.front() == QLatin1String("--param")) {
+            arguments.removeFirst();
+            if (arguments.isEmpty() || arguments.front().indexOf(QLatin1Char('=')) <= 0) {
+                return wrongUse(QStringLiteral("--param takes name=value."));
+            }
+            params << arguments.takeFirst();
+        }
+        if (arguments.isEmpty()) {
+            return wrongUse(QStringLiteral("run needs a script."));
+        }
         const QString script = arguments.takeFirst();
-        return bl::python::runHeadless(script, arguments);
+        return bl::python::runHeadless(script, arguments, params);
     }
     if (verb == QLatin1String("mcp")) {
         if (!arguments.isEmpty()) {
@@ -349,13 +398,17 @@ int main(int argc, char* argv[]) {
     const QCommandLineOption standard(QStringLiteral("standard"), {}, QStringLiteral("s"));
     const QCommandLineOption sheet(QStringLiteral("sheet"), {}, QStringLiteral("paper"));
     const QCommandLineOption material(QStringLiteral("material"), {}, QStringLiteral("name"));
+    const QCommandLineOption param(QStringLiteral("param"), {}, QStringLiteral("name=value"));
+    const QCommandLineOption text(QStringLiteral("text"));
     if (verb == QLatin1String("convert")) {
-        cli.addOption(quality);
+        cli.addOptions({quality, param, text});
     } else if (verb == QLatin1String("drawing")) {
         cli.addOptions({standard, sheet});
     } else if (verb == QLatin1String("massprops")) {
-        cli.addOption(material);
-    } else if (verb != QLatin1String("info")) {
+        cli.addOptions({material, param});
+    } else if (verb == QLatin1String("info")) {
+        cli.addOption(param);
+    } else {
         return wrongUse(QStringLiteral("it has no command %1.").arg(verb));
     }
     if (!cli.parse(QStringList{QStringLiteral("blcli")} + arguments)) {
@@ -373,8 +426,11 @@ int main(int argc, char* argv[]) {
     if (!QFileInfo::exists(files.front())) {
         return failed(QStringLiteral("%1 does not exist.").arg(QDir::toNativeSeparators(files.front())));
     }
+    if (cli.isSet(param)) {
+        g_params = cli.values(param);
+    }
     if (verb == QLatin1String("convert")) {
-        return convert(files[0], files[1], cli.value(quality));
+        return convert(files[0], files[1], cli.value(quality), cli.isSet(text));
     }
     if (verb == QLatin1String("drawing")) {
         return makeDrawing(files[0], files[1], cli.value(standard), cli.value(sheet));

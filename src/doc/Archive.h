@@ -24,6 +24,9 @@ using ArchiveEntries = std::vector<std::pair<QString, QByteArray>>;
 // `error` set when it is the old one.
 bool writeArchive(const QString& path, const ArchiveEntries& entries, QString* error = nullptr);
 
+// Writes `content` to `path` in the same safe way.
+bool writeFileSafely(const QString& path, const QByteArray& content, QString* error = nullptr);
+
 // Every file entry of the archive by name; nullopt if the file is not a readable ZIP archive.
 std::optional<std::map<QString, QByteArray>> readArchive(const QString& path);
 // One entry; empty if there is none. Quick also in a large archive.

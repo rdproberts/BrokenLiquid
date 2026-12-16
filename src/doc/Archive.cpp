@@ -53,15 +53,29 @@ bool writeArchive(const QString& path, const ArchiveEntries& entries, QString* e
             return fail(QObject::tr("Packing %1 failed.").arg(shown));
         }
     }
+    return writeFileSafely(path, archive, error);
+}
+
+bool writeFileSafely(const QString& path, const QByteArray& content, QString* error) {
+    auto fail = [error](const QString& text) {
+        if (error) {
+            *error = text;
+        }
+        return false;
+    };
+    const QString shown = QDir::toNativeSeparators(path);
+    if (const QFileInfo info(path); info.exists() && !info.isWritable()) {
+        return fail(QObject::tr("%1 is read-only.").arg(shown));
+    }
     const QString temp = path + QStringLiteral(".saving");
     QFile file(temp);
     if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
         return fail(QObject::tr("Cannot write %1.\n%2").arg(QDir::toNativeSeparators(temp), reason(file)));
     }
-    const bool written = file.write(archive) == archive.size() && file.flush() && safefile::syncToDisk(file.handle());
+    const bool written = file.write(content) == content.size() && file.flush() && safefile::syncToDisk(file.handle());
     const QString why = reason(file);
     file.close();
-    if (!written || file.error() != QFileDevice::NoError || QFileInfo(temp).size() != archive.size()) {
+    if (!written || file.error() != QFileDevice::NoError || QFileInfo(temp).size() != content.size()) {
         file.remove();
         return fail(QObject::tr("%1 could not be saved; its last version is unchanged. Is the disk full?\n%2").arg(shown, why));
     }

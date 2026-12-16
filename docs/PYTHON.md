@@ -146,11 +146,24 @@ build server.
 
 ```
 blcli run script.py [arguments]
+blcli run --param width=40 --param name=lid script.py
 blcli convert in.step out.stl --quality fine
+blcli convert bracket.blpart bracket-wide.step --param "Width=60"
+blcli convert bracket.blpart bracket-text.blpart --text
 blcli drawing part.blpart part.pdf --standard ISO --sheet A3
 blcli massprops part.blpart
 blcli info part.blpart
 ```
+
+`--param name=value` before the script of `run` gives it `bl.params`, a dict of the values: whole numbers
+as `int`, other numbers as `float`, the rest as text. So one script makes a family of parts:
+`width = bl.params.get("width", 40)`. With `convert`, `massprops` and `info`, `--param` changes a value
+of the part before anything else, as **Tools > Equations** would: a global variable (`Width=60`) or a
+feature's dimension (`Extrude1.Depth=1 in`). The file itself is not changed.
+
+`--text` writes a `.blpart` as plain text: one JSON document that version control can compare line by
+line. It opens like any part, and saving keeps the form it has; in the window **Save As** offers both,
+and in Python `doc.save(path, text=True)` (or `False` to pack it again).
 
 The exit code is 0 when it worked, 1 when it did not, 2 for a command line it does not understand, and
 for `info` 3 when something in the file does not build. `BrokenLiquid.exe --headless script.py` runs a
@@ -230,7 +243,7 @@ An open part, assembly or drawing.
 - `close()`: Closes it. What was not saved is lost.
 - `rebuild()`: Builds everything again from scratch.
 - `redo()`
-- `save(path=None)`: Saves it, to `path` from now on if that is given.
+- `save(path=None, *, text=None)`: Saves it, to `path` from now on if that is given. A part with text=True is written as plain text for version control (the same .blpart name); text=False goes back to the packed form.
 - `undo()`
 
 ### Part (also everything of Document)

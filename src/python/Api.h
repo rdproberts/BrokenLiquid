@@ -167,7 +167,7 @@ py::object wrap(doc::DocumentBase* document);
 py::dict propertiesOf(const std::vector<doc::CustomProperty>& properties);
 std::vector<doc::CustomProperty> propertiesFrom(const py::dict& values);
 
-void saveDocument(const PyDocument& document, const py::object& path);
+void saveDocument(const PyDocument& document, const py::object& path, const py::object& text = py::none());
 
 kernel::MeshQuality qualityFrom(const std::string& name); // "coarse", "normal", "fine"
 

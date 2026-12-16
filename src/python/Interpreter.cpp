@@ -470,7 +470,7 @@ void Interpreter::forgetKept() {
     }
 }
 
-int Interpreter::runFile(const QString& path, const QStringList& arguments) {
+int Interpreter::runFile(const QString& path, const QStringList& arguments, const QStringList& params) {
     QString error;
     QFile file(path);
     const bool read = file.open(QIODevice::ReadOnly);
@@ -490,6 +490,16 @@ int Interpreter::runFile(const QString& path, const QStringList& arguments) {
     for (const QString& a : arguments) {
         args.append(u8(a));
     }
+    py::dict values;
+    for (const QString& param : params) {
+        const qsizetype equals = param.indexOf(QLatin1Char('='));
+        const QString name = param.left(equals).trimmed(), text = param.mid(equals + 1).trimmed();
+        bool whole = false, number = false;
+        const qlonglong i = text.toLongLong(&whole);
+        const double d = text.toDouble(&number);
+        values[py::str(u8(name))] = whole ? py::object(py::int_(i)) : number ? py::object(py::float_(d)) : py::object(py::str(u8(text)));
+    }
+    py::module_::import("brokenliquid").attr("params") = values;
     const Watcher watcher(m->interrupt);
     m_exitCode = m->call("run")(py::bytes(source.constData(), static_cast<size_t>(source.size())), u8(QDir::toNativeSeparators(full)),
                                 u8(QDir::toNativeSeparators(QFileInfo(full).absolutePath())), args)

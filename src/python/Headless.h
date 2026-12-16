@@ -15,6 +15,7 @@ void print(const QString& text, bool error = false);
 void prepareHeadless();
 
 // Runs a script with documents but no window. Returns its exit code.
-int runHeadless(const QString& script, const QStringList& arguments);
+// `params`: "name=value", as bl.params in it.
+int runHeadless(const QString& script, const QStringList& arguments, const QStringList& params = {});
 
 } // namespace bl::python

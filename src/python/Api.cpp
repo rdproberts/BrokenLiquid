@@ -176,8 +176,18 @@ kernel::MeshQuality qualityFrom(const std::string& name) {
     throw Error("The quality is \"coarse\", \"normal\" or \"fine\", not '" + name + "'.");
 }
 
-void saveDocument(const PyDocument& document, const py::object& path) {
+void saveDocument(const PyDocument& document, const py::object& path, const py::object& text) {
     doc::DocumentBase& d = document.get();
+    if (!text.is_none()) {
+        auto* part = qobject_cast<doc::Document*>(&d);
+        if (!part) {
+            if (text.cast<bool>()) {
+                throw Error("Only parts can be saved as plain text.");
+            }
+        } else {
+            part->setPlainText(text.cast<bool>());
+        }
+    }
     const char* const extension = d.type() == doc::DocumentType::Part       ? ".blpart"
                                   : d.type() == doc::DocumentType::Assembly ? ".blasm"
                                                                             : ".bldraw";
@@ -505,6 +515,9 @@ PYBIND11_EMBEDDED_MODULE(brokenliquid, m) {
               "text can have units, like \"0.5in\".";
     m.attr("__version__") = bl::kVersion;
     m.attr("version") = bl::kVersion;
+    // blcli run --param name=value: numbers as int or float, the rest as text. Empty otherwise.
+    m.attr("params") = py::dict();
+
 
     py::register_exception<Error>(m, "Error").doc() = "Something BrokenLiquid could not do; the text says why.";
     // A value of the wrong kind is a TypeError that says what was needed.
@@ -531,7 +544,9 @@ PYBIND11_EMBEDDED_MODULE(brokenliquid, m) {
                                "The length unit it shows: \"mm\", \"cm\", \"m\" or \"in\".")
         .def_property_readonly("modified", [](const PyDocument& d) { return d.get().isModified(); })
         .def_property_readonly("open", [](const PyDocument& d) { return !d.base.isNull(); })
-        .def("save", &saveDocument, py::arg("path") = py::none(), "Saves it, to `path` from now on if that is given.")
+        .def("save", &saveDocument, py::arg("path") = py::none(), py::kw_only(), py::arg("text") = py::none(),
+             "Saves it, to `path` from now on if that is given. A part with text=True is written as plain text "
+             "for version control (the same .blpart name); text=False goes back to the packed form.")
         .def("close", [](const PyDocument& d) { host().close(d.get()); }, "Closes it. What was not saved is lost.")
         .def("rebuild", [](const PyDocument& d) { d.get().regenerate(); }, "Builds everything again from scratch.")
         .def("undo", [](const PyDocument& d) { d.get().undo(); })

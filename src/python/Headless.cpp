@@ -63,12 +63,12 @@ void prepareHeadless() {
     spdlog::set_default_logger(std::make_shared<spdlog::logger>("headless", std::make_shared<spdlog::sinks::null_sink_mt>()));
 }
 
-int runHeadless(const QString& script, const QStringList& arguments) {
+int runHeadless(const QString& script, const QStringList& arguments, const QStringList& params) {
     Interpreter& python = Interpreter::instance();
     HeadlessHost host;
     python.setHost(&host);
     python.setOutput([](const QString& text, bool error) { print(text, error); });
-    const int code = python.runFile(script, arguments);
+    const int code = python.runFile(script, arguments, params);
     python.shutdown(); // before its documents go
     python.setHost(nullptr);
     return code;
