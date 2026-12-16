@@ -1,6 +1,7 @@
 #pragma once
 
 #include "core/Units.h"
+#include "doc/ThreadTables.h"
 #include "kernel/Curves.h"
 #include "kernel/Import.h"
 #include "kernel/Naming.h"
@@ -86,6 +87,7 @@ enum class FeatureType {
     Rib,
     Dome,
     Curve,
+    Thread,
     Unknown, // a feature this version cannot build (UnknownParams)
 };
 
@@ -183,6 +185,23 @@ struct DomeParams {
     double height = 3.0;
     bool continuous = false;
     bool operator==(const DomeParams&) const = default;
+};
+
+// A modelled thread (PLAN.md 12.1), cut into a cylindrical face: on a shaft it is external, in a
+// hole internal. It starts at one end of the face and runs along it.
+struct ThreadParams {
+    std::optional<kernel::FaceRef> face;
+    bool flip = false;                              // start from the face's other end
+    ThreadFamily family = ThreadFamily::MetricCoarse;
+    QString size = QStringLiteral("M6x1");          // in the family's table; empty: custom
+    double major = 6.0, pitch = 1.0;                // mm: the size's, or custom ones
+    bool fullLength = true;                         // the whole face ...
+    double length = 10.0;                           // ... or this far from its start
+    double offset = 0.0;                            // mm from the end of the face to where it starts
+    double clearance = 0.0;                         // mm of play for 3D printing
+    bool leftHand = false;
+
+    bool operator==(const ThreadParams&) const = default;
 };
 
 using kernel::PrimitiveKind;
@@ -547,6 +566,7 @@ struct Feature {
     RibParams rib;
     DomeParams dome;
     CurveParams curve;
+    ThreadParams thread;
     ExtrudeParams extrude;
     RevolveParams revolve;
     FilletParams fillet;
@@ -577,7 +597,8 @@ struct Feature {
                chamfer == o.chamfer && shell == o.shell && draft == o.draft && plane == o.plane &&
                mirror == o.mirror && pattern == o.pattern && hole == o.hole && sweep == o.sweep && loft == o.loft &&
                axis == o.axis && point == o.point && combine == o.combine && move == o.move && csys == o.csys &&
-               primitive == o.primitive && rib == o.rib && dome == o.dome && curve == o.curve && unknown == o.unknown;
+               primitive == o.primitive && rib == o.rib && dome == o.dome && curve == o.curve && thread == o.thread &&
+               unknown == o.unknown;
     }
     // The sketches a sketch-based feature (extrude, revolve, hole, sweep, loft) uses; none for others.
     std::vector<QUuid> sketchesUsed() const {
@@ -670,6 +691,7 @@ struct PartModel {
     std::array<int, primitiveNames.size()> primitiveCounts{};
     int ribCount = 0, webCount = 0, domeCount = 0;
     int helixCount = 0, spiralCount = 0, projectedCount = 0, intersectionCount = 0; // "Helix1", "Projected Curve1", ...
+    int threadCount = 0;
     // Data of add-ons (ADR 0009), kept as read and written back unchanged when the add-on that
     // owns it is not installed: the "addons" object of model.json (as JSON text) and the files
     // under addons/ in the part file.

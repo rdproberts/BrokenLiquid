@@ -49,6 +49,7 @@ add_library(bl_kernel STATIC
     kernel/Rib.cpp           kernel/RibDome.h
     kernel/Dome.cpp
     kernel/Curves.cpp        kernel/Curves.h
+    kernel/Threads.cpp       kernel/Threads.h
     kernel/Features.cpp      kernel/Features.h
     kernel/Fonts.cpp         kernel/Fonts.h)
 add_library(bl::kernel ALIAS bl_kernel)
@@ -76,6 +77,7 @@ add_library(bl_doc STATIC
     doc/Materials.cpp        doc/Materials.h
     doc/Equations.cpp        doc/Equations.h
     doc/HoleTables.cpp       doc/HoleTables.h
+    doc/ThreadTables.cpp     doc/ThreadTables.h
     doc/PartModel.h)
 add_library(bl::doc ALIAS bl_doc)
 target_link_libraries(bl_doc PUBLIC bl::kernel bl::sketch Qt6::Core Qt6::Gui PRIVATE Qt6::CorePrivate)
@@ -202,6 +204,7 @@ add_library(bl_ui STATIC
     ui/PrimitiveCommand.cpp  ui/PrimitiveCommand.h
     ui/CurveCommand.cpp      ui/CurveCommand.h
     ui/RibDomeCommand.cpp    ui/RibDomeCommand.h
+    ui/ThreadCommand.cpp     ui/ThreadCommand.h
     ui/ShellCommand.cpp      ui/ShellCommand.h
     ui/DraftCommand.cpp      ui/DraftCommand.h
     ui/PlaneCommand.cpp      ui/PlaneCommand.h

@@ -56,6 +56,7 @@
 #include "ui/PrimitiveCommand.h"
 #include "ui/CurveCommand.h"
 #include "ui/RibDomeCommand.h"
+#include "ui/ThreadCommand.h"
 #include "ui/ShellCommand.h"
 #include "ui/SketchEditor.h"
 #include "ui/ViewHud.h"
@@ -162,7 +163,7 @@ const char* const kDocumentCommands[] = {
     "features.sweepCut", "features.loft", "features.loftCut", "features.box", "features.cylinder",
     "features.sphere", "features.cone", "features.torus", "features.spring", "features.pipe",
     "features.rib", "features.web", "features.dome", "features.helix", "features.spiral", "features.projected-curve",
-    "features.intersection-curve"};
+    "features.intersection-curve", "features.thread"};
 
 // Of those, the ones that work on any document (assemblies too).
 const char* const kAnyDocumentCommands[] = {
@@ -652,6 +653,14 @@ void MainWindow::registerCommands() {
                     }
                 });
     }
+    command("features.thread", tr("Thread"), "thread", {}, tr("Cut a real screw thread on a shaft or in a hole"), [this] {
+        if (sketchEditor()) {
+            finishCommand(true);
+        }
+        if (activeDocument()) {
+            startCommand(std::make_unique<ThreadCommand>(*this));
+        }
+    });
     command("features.shell", tr("Shell"), "shell", QKeySequence(),
             tr("Hollow a body out, leaving the picked faces open"), [this] { startShell(); });
     command("features.draft", tr("Draft"), "draft", QKeySequence(),
@@ -889,7 +898,7 @@ void MainWindow::buildMenus() {
     addAll(insert->addMenu(tr("Primitives")), {"features.box", "features.cylinder", "features.sphere",
                                               "features.cone", "features.torus", "features.spring", "features.pipe"});
     QMenu* feats = insert->addMenu(tr("Features"));
-    addAll(feats, {"features.fillet", "features.chamfer", "features.hole", "features.shell", "features.draft",
+    addAll(feats, {"features.fillet", "features.chamfer", "features.hole", "features.thread", "features.shell", "features.draft",
                    "features.rib", "features.web", "features.dome", nullptr, "features.combine", "features.moveCopy"});
     QMenu* pattern = insert->addMenu(tr("Pattern/Mirror"));
     addAll(pattern, {"features.linearPattern", "features.circularPattern", "features.mirror"});
@@ -1003,7 +1012,7 @@ void MainWindow::buildCommandBar() {
     const int features = m_commandBar->addTab(tr("Features"));
     m_featuresTab = features;
     m_commandBar->addGroup(features, {"features.extrude", "features.revolve", "features.sweep", "features.loft"});
-    m_commandBar->addGroup(features, {"features.extrudeCut", "features.revolveCut", "features.hole"});
+    m_commandBar->addGroup(features, {"features.extrudeCut", "features.revolveCut", "features.hole", "features.thread"});
     m_commandBar->addFlyout(features, tr("Primitives"), {"features.box", "features.cylinder", "features.sphere",
                                                          "features.cone", "features.torus", "features.spring", "features.pipe"});
     m_commandBar->addFlyout(features, tr("Fillet"), {"features.fillet", "features.chamfer"});
@@ -2110,6 +2119,8 @@ void MainWindow::editFeature(const QUuid& id) {
         using Kind = RibDomeCommand::Kind;
         const auto kind = f->type == doc::FeatureType::Dome ? Kind::Dome : f->rib.web ? Kind::Web : Kind::Rib;
         startCommand(std::make_unique<RibDomeCommand>(*this, kind, QUuid(), id));
+    } else if (f->type == doc::FeatureType::Thread) {
+        startCommand(std::make_unique<ThreadCommand>(*this, id));
     } else if (f->type == doc::FeatureType::Curve) {
         startCommand(std::make_unique<CurveCommand>(*this, f->curve.kind, QUuid(), id));
     } else if (f->type == doc::FeatureType::Primitive) {
@@ -3415,6 +3426,10 @@ void MainWindow::runDemo(const QString& demo) {
     }
     if (demo == QLatin1String("part-curves")) {
         runCurveDemo();
+        return;
+    }
+    if (demo == QLatin1String("part-thread")) {
+        runThreadDemo();
         return;
     }
     if (demo == QLatin1String("part-primitives")) {

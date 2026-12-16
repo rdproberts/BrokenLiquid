@@ -226,6 +226,47 @@ std::vector<Scenario> scenarios(const QString& partsDir) {
         r.time([&] { doc::rebuild(m); });
         r.check(bench::allBuilt(m) && m.bodies.size() == 2 && m.curves.size() == 4, "a curve or what follows it failed");
     });
+    add("rebuild.threads.bolt-and-nut", "An M10 bolt threaded 25 mm and a nut with an M10 thread through its 8 mm "
+        "bore, rebuilt from scratch", [](Run& r) {
+        doc::PartModel m;
+        const auto cylinder = [&](double x, double diameter, double height, bool cut) -> doc::Feature& {
+            auto& f = m.features.emplace_back();
+            f.type = doc::FeatureType::Primitive;
+            f.primitive.kind = doc::PrimitiveKind::Cylinder;
+            f.primitive.x = x;
+            f.primitive.diameter = diameter;
+            f.primitive.height = height;
+            f.primitive.cut = cut;
+            return f;
+        };
+        const QUuid bolt = cylinder(0, 10, 40, false).id;
+        auto& nut = m.features.emplace_back();
+        nut.type = doc::FeatureType::Primitive;
+        nut.primitive.x = 40;
+        nut.primitive.width = nut.primitive.depth = 17;
+        nut.primitive.height = 8;
+        const QUuid bore = cylinder(40, 8.5, 8, true).id;
+        doc::rebuild(m);
+        for (const auto& [id, length] : {std::pair{bolt, 25.0}, std::pair{bore, 0.0}}) {
+            const kernel::NamedShape* body = nullptr;
+            for (const auto& b : m.bodies) {
+                if (!b.named.find(doc::namingKey(id) + "/Side").empty()) {
+                    body = &b.named;
+                }
+            }
+            r.check(body != nullptr, "a cylinder has no side");
+            auto& t = m.features.emplace_back();
+            t.type = doc::FeatureType::Thread;
+            t.thread.size = QStringLiteral("M10x1.5");
+            t.thread.major = 10;
+            t.thread.pitch = 1.5;
+            t.thread.face = kernel::referenceTo(*body, body->find(doc::namingKey(id) + "/Side").at(0));
+            t.thread.fullLength = length == 0;
+            t.thread.length = length;
+        }
+        r.time([&] { doc::rebuild(m); });
+        r.check(bench::allBuilt(m) && m.bodies.size() == 2, "a thread failed");
+    });
     add("rebuild.primitives.full", "Block with 18 bosses and 18 bores, rebuilt from scratch", [](Run& r) {
         doc::PartModel m;
         const auto make = [&](doc::PrimitiveKind kind) -> doc::PrimitiveParams& {

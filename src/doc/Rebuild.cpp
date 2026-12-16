@@ -2,6 +2,7 @@
 
 #include "doc/Equations.h"
 #include "kernel/Curves.h"
+#include "kernel/Threads.h"
 #include "kernel/Features.h"
 #include "sketch/Operations.h"
 
@@ -1513,6 +1514,68 @@ void buildDome(Feature& f, BuildState& state) {
     warnAboutFaces(f, found);
 }
 
+// Thread: the picked cylinder's axis and extent, the end it starts from, then the groove cut from
+// its body.
+void buildThread(Feature& f, BuildState& state) {
+    const ThreadParams& p = f.thread;
+    if (!p.face) {
+        setError(f, tr("Pick the cylindrical face to thread: a shaft or the wall of a hole."));
+        return;
+    }
+    const auto found = findFaces(shapesOf(state), {*p.face});
+    if (found.missing || found.byBody.empty() || found.byBody.begin()->second.empty()) {
+        setError(f, tr("The threaded face is gone. Pick it again."));
+        return;
+    }
+    const int index = found.byBody.begin()->first;
+    const TopoDS_Face face = found.byBody.begin()->second.front();
+    const auto seat = kernel::threadSeat(face);
+    if (!seat) {
+        setError(f, tr("A thread goes on a cylindrical face: the side of a shaft or the wall of a hole."));
+        return;
+    }
+    const gp_Ax3& axes = seat->axes;
+    const gp_Vec axis(axes.Direction());
+    const double v0 = seat->from, v1 = seat->to;
+    const double faceLength = v1 - v0;
+    if (p.offset < 0 || p.offset >= faceLength - 1e-6) {
+        setError(f, tr("The thread's offset must be less than the face's length (%1 mm).").arg(faceLength, 0, 'f', 2));
+        return;
+    }
+    const double length = p.fullLength ? faceLength - p.offset : p.length;
+    if (p.offset + length > faceLength + 1e-6) {
+        setError(f, tr("The thread runs past the end of the face: make it at most %1 mm long.")
+                        .arg(faceLength - p.offset, 0, 'f', 2));
+        return;
+    }
+    const gp_Dir along = p.flip ? axes.Direction().Reversed() : axes.Direction();
+    const gp_Pnt start = axes.Location().Translated(axis * (p.flip ? v1 : v0) + gp_Vec(along) * p.offset);
+    kernel::ThreadCut cut;
+    cut.form = threadForm(p.family, p.major, p.pitch);
+    cut.length = length;
+    cut.clearance = p.clearance;
+    cut.internal = seat->internal;
+    cut.leftHand = p.leftHand;
+    std::string error;
+    const TopoDS_Shape groove = kernel::threadGroove(gp_Ax3(start, along, axes.XDirection()), seat->radius, cut, error);
+    if (groove.IsNull()) {
+        setError(f, QString::fromStdString(error));
+        return;
+    }
+    kernel::NamedShape tool;
+    tool.shape = groove;
+    for (TopExp_Explorer it(groove, TopAbs_FACE); it.More(); it.Next()) {
+        tool.add(TopoDS::Face(it.Current()), namingKey(f.id) + "/Thread");
+    }
+    auto& body = state.bodies[static_cast<size_t>(index)].shape;
+    body = kernel::cut(body, tool, &error);
+    if (body.isNull() || !kernel::hasSolid(body.shape)) {
+        setError(f, tr("The thread could not be cut into the body. %1").arg(QString::fromStdString(error)));
+        return;
+    }
+    warnAboutFaces(f, found);
+}
+
 // The faces of `refs` as they are now, in one list; false, with an error on `f`, if any are gone.
 bool facesNow(Feature& f, const BuildState& state, const std::vector<kernel::FaceRef>& refs, std::vector<TopoDS_Face>& faces) {
     const FoundFaces found = findFaces(shapesOf(state), refs);
@@ -2901,6 +2964,7 @@ void rebuild(PartModel& m, const PartModel* previous) {
             case FeatureType::Rib: buildRib(m, f, static_cast<int>(i), next); break;
             case FeatureType::Dome: buildDome(f, next); break;
             case FeatureType::Curve: buildCurve(m, f, static_cast<int>(i), next); break;
+            case FeatureType::Thread: buildThread(f, next); break;
             case FeatureType::Extrude: buildExtrude(m, f, static_cast<int>(i), next); break;
             case FeatureType::Revolve: buildRevolve(m, f, static_cast<int>(i), next); break;
             case FeatureType::Fillet:

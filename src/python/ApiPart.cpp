@@ -6,6 +6,7 @@
 #include "doc/PartExchange.h"
 #include "doc/Rebuild.h"
 #include "kernel/ShapeInfo.h"
+#include "kernel/Threads.h"
 #include "sketch/Solver.h"
 
 #include <QColor>
@@ -52,6 +53,7 @@ QString nextName(doc::PartModel& m, const doc::Feature& f) {
     }
     case FeatureType::Rib: return f.rib.web ? numbered("Web", m.webCount) : numbered("Rib", m.ribCount);
     case FeatureType::Dome: return numbered("Dome", m.domeCount);
+    case FeatureType::Thread: return numbered("Thread", m.threadCount);
     case FeatureType::Curve:
         switch (f.curve.kind) {
         case doc::CurveKind::Helix: return numbered("Helix", m.helixCount);
@@ -636,6 +638,8 @@ const char* typeName(FeatureType type) {
     case FeatureType::Primitive: return "primitive";
     case FeatureType::Rib: return "rib";
     case FeatureType::Dome: return "dome";
+    case FeatureType::Curve: return "curve";
+    case FeatureType::Thread: return "thread";
     case FeatureType::Shell: return "shell";
     case FeatureType::Draft: return "draft";
     case FeatureType::Plane: return "plane";
@@ -1109,6 +1113,68 @@ void definePart(py::module_& m) {
             },
             "faces"_a, "other"_a, py::kw_only(), "name"_a = "",
             "Where faces meet a plane (\"Front\", \"Top\", \"Right\" or a plane feature) or other faces: the curves along it.")
+        .def(
+            "thread",
+            [](const PyPart& part, const PyFace& face, const py::object& size, const py::object& diameter,
+               const py::object& pitch, const py::object& length, const py::object& offset,
+               const py::object& clearance, bool leftHand, bool flip, const std::string& name) {
+                sameDocument(part, face);
+                const auto seat = kernel::threadSeat(face.own);
+                if (!seat) {
+                    throw Error("A thread goes on a cylindrical face: the side of a shaft or the wall of a hole.");
+                }
+                const Units u = part.get().units();
+                doc::ThreadParams p;
+                p.face = face.ref;
+                p.flip = flip;
+                p.leftHand = leftHand;
+                if (!diameter.is_none() || !pitch.is_none()) {
+                    if (diameter.is_none() || pitch.is_none() || !size.is_none()) {
+                        throw Error("Give a size (\"M6x1\"), or a diameter and a pitch, not both.");
+                    }
+                    p.size.clear();
+                    p.major = lengthOf(diameter, u);
+                    p.pitch = lengthOf(pitch, u);
+                } else {
+                    const doc::ThreadSpec* spec = nullptr;
+                    if (size.is_none()) {
+                        spec = doc::nearestThreadSpec(doc::ThreadFamily::MetricCoarse, 2 * seat->radius, seat->internal);
+                        if (!spec) {
+                            throw Error("No metric thread suits this face's diameter: give a size, or a diameter and a pitch.");
+                        }
+                        p.family = doc::ThreadFamily::MetricCoarse;
+                    } else {
+                        const QString wanted = q(size.cast<std::string>());
+                        const auto family = doc::familyOf(wanted);
+                        if (!family) {
+                            throw Error("There is no thread size '" + size.cast<std::string>() +
+                                        "': try \"M6x1\", \"M10x1.25\", \"1/4-20 UNC\", \"3/8-24 UNF\" or \"G1/4\".");
+                        }
+                        p.family = *family;
+                        spec = doc::findThreadSpec(*family, wanted);
+                    }
+                    p.size = QString::fromLatin1(spec->name);
+                    p.major = spec->major;
+                    p.pitch = spec->pitch;
+                }
+                if (!length.is_none()) {
+                    p.fullLength = false;
+                    p.length = lengthOf(length, u);
+                }
+                p.offset = lengthOf(offset, u);
+                p.clearance = lengthOf(clearance, u);
+                doc::Feature f;
+                f.type = FeatureType::Thread;
+                f.thread = std::move(p);
+                return add(part, std::move(f), name);
+            },
+            "face"_a, "size"_a = py::none(), py::kw_only(), "diameter"_a = py::none(), "pitch"_a = py::none(),
+            "length"_a = py::none(), "offset"_a = 0.0, "clearance"_a = 0.0, "left_hand"_a = false, "flip"_a = false,
+            "name"_a = "",
+            "A modelled thread on a shaft or in a hole: its cylindrical face. size is a standard one (\"M6x1\", "
+            "\"M10x1.25\", \"1/4-20 UNC\", \"3/8-24 UNF\", \"G1/4\"); without it, the metric size that suits the face, "
+            "or a custom diameter and pitch. It starts at one end of the face (the other with flip=True), offset from "
+            "it, and runs its whole length or length. clearance adds play for 3D printing.")
         .def("rib", wall(false), "sketch"_a, "thickness"_a, py::kw_only(), "side"_a = "both",
              "normal"_a = false, "reverse"_a = false, "draft"_a = 0.0, "name"_a = "",
              "Grow an open chain of lines or arcs to the body. Growth is to the right of the chord from "

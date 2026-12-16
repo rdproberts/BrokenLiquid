@@ -28,8 +28,9 @@ struct HelixSizes {
 };
 
 // A helix round the z axis of `place` (its origin the centre), starting in its xy plane `radius`
-// out at `startAngle` and rising along z. Null, with `error`, for sizes it cannot have.
-TopoDS_Wire helix(const gp_Ax3& place, const HelixSizes& sizes, std::string& error);
+// out at `startAngle` and rising along z. Null, with `error`, for sizes it cannot have. Each edge
+// winds round at most `turnsPerEdge` times: fewer make sweeps along it easier to cut with.
+TopoDS_Wire helix(const gp_Ax3& place, const HelixSizes& sizes, std::string& error, double turnsPerEdge = 8.0);
 
 // A flat spiral in the xy plane of `place` round its origin, from `radius` out at `startAngle`,
 // each turn `pitch` further out (inwards for a negative pitch, while it stays clear of the centre).

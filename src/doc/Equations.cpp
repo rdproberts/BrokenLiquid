@@ -85,6 +85,19 @@ std::vector<Slot> slotsOf(PartModel& m) {
             add("Draft", Kind::Angle, &f.rib.draft, Slot::Range::Any);
             break;
         case FeatureType::Dome: add("Height", Kind::Length, &f.dome.height, Slot::Range::Any); break;
+        case FeatureType::Thread: {
+            ThreadParams& p = f.thread;
+            if (p.size.isEmpty()) {
+                add("Diameter", Kind::Length, &p.major);
+                add("Pitch", Kind::Length, &p.pitch);
+            }
+            if (!p.fullLength) {
+                add("Length", Kind::Length, &p.length);
+            }
+            add("Offset", Kind::Length, &p.offset, Slot::Range::NonNegative);
+            add("Clearance", Kind::Length, &p.clearance, Slot::Range::NonNegative);
+            break;
+        }
         case FeatureType::Curve: {
             CurveParams& p = f.curve;
             if (p.kind == CurveKind::Spiral) {

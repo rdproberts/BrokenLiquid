@@ -577,6 +577,48 @@ print("done")
 )"));
 }
 
+TEST_F(Python, ModelledThreads) {
+    run(QStringLiteral(R"(
+p = bl.new_part()
+rod = p.cylinder(6, 20)
+plain = p.volume
+side = rod.faces(type="cylinder")[0]
+t = p.thread(side, length=10)
+assert t.type == "thread" and t.name == "Thread1" and t.state == "ok", t.message
+cut = plain - p.volume
+assert 45 < cut < 60, cut
+p.set_value("Thread1.Length", 5)
+assert abs((plain - p.volume) - cut / 2) < 3, p.volume
+p.undo()
+assert abs(plain - p.volume - cut) < 1e-6
+for bad in (lambda: p.thread(side, "M7x3"), lambda: p.thread(rod.end_cap), lambda: p.thread(side, length=30),
+            lambda: p.thread(side, "M6x1", diameter=6, pitch=1), lambda: p.thread(side, clearance=1)):
+    try:
+        bad()
+        assert False
+    except bl.Error as e:
+        assert str(e)
+assert len(p.features) == 2
+
+# An internal thread in a tapped hole, a custom one, a pipe thread, left-handed, from the far end.
+nut = p.box(14, 14, 8, at=(30, 0))
+p.hole(face=nut.end_cap, kind="tapped", size="M6", positions=[(30, 0)])
+bore = [f for f in p.faces(type="cylinder") if abs(f.radius - 2.5) < 1e-6][0]
+before = p.volume
+inner = p.thread(bore, left_hand=True, flip=True)
+assert inner.state == "ok" and 0 < before - p.volume < 30, before - p.volume
+q = bl.new_part()
+pipe = q.cylinder(13.157, 15)
+q.thread(pipe.faces(type="cylinder")[0], "G1/4", offset=2)
+q.thread(q.cylinder(10, 10, at=(40, 0)).faces(type="cylinder")[0], diameter=10, pitch=2, clearance=0.2)
+assert all(f.state == "ok" for f in q.features), [f.message for f in q.features]
+assert "Thread2.Diameter" in q.values and "Thread1.Diameter" not in q.values
+p.save(FOLDER + "threads.blpart")
+back = bl.open(FOLDER + "threads.blpart")
+assert back.values == p.values and abs(back.volume - p.volume) < 1e-6
+)"));
+}
+
 TEST_F(Python, SketchFilesOutAndIn) {
     const QString out = run(QStringLiteral(R"(
 part = bl.new_part()

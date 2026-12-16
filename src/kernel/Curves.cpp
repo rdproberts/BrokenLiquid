@@ -115,7 +115,7 @@ std::string helixSizeError(const HelixSizes& s, bool spiral) {
     return {};
 }
 
-TopoDS_Wire helix(const gp_Ax3& place, const HelixSizes& s, std::string& error) {
+TopoDS_Wire helix(const gp_Ax3& place, const HelixSizes& s, std::string& error, double turnsPerEdge) {
     error = helixSizeError(s, false);
     if (!error.empty()) {
         return {};
@@ -136,7 +136,7 @@ TopoDS_Wire helix(const gp_Ax3& place, const HelixSizes& s, std::string& error) 
         const double run = (s.clockwise ? -2.0 : 2.0) * kPi;
         Handle(Geom2d_Line) line = new Geom2d_Line(gp_Pnt2d(0, 0), gp_Dir2d(run, along));
         // A few turns to an edge: long edges that wind round many times are hard to approximate.
-        const int pieces = std::max(1, static_cast<int>(std::ceil(s.turns / 8.0)));
+        const int pieces = std::max(1, static_cast<int>(std::ceil(s.turns / turnsPerEdge - 1e-9)));
         const double step = s.turns * std::hypot(run, along) / pieces;
         BRepBuilderAPI_MakeWire wire;
         for (int i = 0; i < pieces; ++i) {

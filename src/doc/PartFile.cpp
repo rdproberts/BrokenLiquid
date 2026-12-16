@@ -296,6 +296,7 @@ bool savePart(const PartModel& m, const QString& path, QString* error, const QBy
     model["counters"]["spiral"] = m.spiralCount;
     model["counters"]["projectedCurve"] = m.projectedCount;
     model["counters"]["intersectionCurve"] = m.intersectionCount;
+    model["counters"]["thread"] = m.threadCount;
     model["rollback"] = m.rollback;
 
     std::vector<std::pair<QString, QByteArray>> shapes;
@@ -461,6 +462,25 @@ bool savePart(const PartModel& m, const QString& path, QString* error, const QBy
                     j["others"] = refs(p.others);
                 }
             }
+            break;
+        }
+        case FeatureType::Thread: {
+            const ThreadParams& p = f.thread;
+            static const char* const families[] = {"metric", "metricFine", "unc", "unf", "pipe"};
+            j["type"] = "thread";
+            if (p.face) {
+                j["face"] = faceRefJson(*p.face);
+            }
+            j["flip"] = p.flip;
+            j["family"] = families[static_cast<int>(p.family)];
+            j["size"] = p.size.toStdString();
+            j["major"] = p.major;
+            j["pitch"] = p.pitch;
+            j["fullLength"] = p.fullLength;
+            j["length"] = p.length;
+            j["offset"] = p.offset;
+            j["clearance"] = p.clearance;
+            j["leftHand"] = p.leftHand;
             break;
         }
         case FeatureType::Dome:
@@ -808,6 +828,7 @@ LoadedPart loadPart(const QString& path) {
         m.spiralCount = c.value("spiral", 0);
         m.projectedCount = c.value("projectedCurve", 0);
         m.intersectionCount = c.value("intersectionCurve", 0);
+        m.threadCount = c.value("thread", 0);
         m.planeCount = c.value("plane", 0);
         m.mirrorCount = c.value("mirror", 0);
         m.holeCount = c.value("hole", 0);
@@ -919,6 +940,27 @@ LoadedPart loadPart(const QString& path) {
                 const auto side = j.value("side", "both");
                 p.side = side == "first" ? kernel::RibSide::First
                          : side == "second" ? kernel::RibSide::Second : kernel::RibSide::Both;
+            } else if (type == "thread") {
+                f.type = FeatureType::Thread;
+                ThreadParams& p = f.thread;
+                if (j.contains("face")) {
+                    p.face = faceRefFrom(j.at("face"));
+                }
+                p.flip = j.value("flip", false);
+                const std::string family = j.value("family", "metric");
+                p.family = family == "metricFine" ? ThreadFamily::MetricFine
+                           : family == "unc"      ? ThreadFamily::UnifiedCoarse
+                           : family == "unf"      ? ThreadFamily::UnifiedFine
+                           : family == "pipe"     ? ThreadFamily::Pipe
+                                                  : ThreadFamily::MetricCoarse;
+                p.size = QString::fromStdString(j.value("size", std::string()));
+                p.major = j.value("major", p.major);
+                p.pitch = j.value("pitch", p.pitch);
+                p.fullLength = j.value("fullLength", true);
+                p.length = j.value("length", p.length);
+                p.offset = j.value("offset", 0.0);
+                p.clearance = j.value("clearance", 0.0);
+                p.leftHand = j.value("leftHand", false);
             } else if (type == "curve") {
                 f.type = FeatureType::Curve;
                 CurveParams& p = f.curve;

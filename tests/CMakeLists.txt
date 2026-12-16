@@ -22,6 +22,7 @@ add_executable(bl_tests
     test_sketch_found_relations.cpp
     test_sketch_files.cpp
     test_curves.cpp
+    test_threads.cpp
     test_dxf.cpp
     test_features.cpp
     test_naming.cpp
