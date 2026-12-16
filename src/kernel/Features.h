@@ -113,6 +113,9 @@ NamedShape draft(const NamedShape& body, const std::vector<TopoDS_Face>& faces, 
 // end to end into one wire. Null, with `error`, if they do not make a single chain.
 TopoDS_Wire pathWire(const sketch::Sketch& sketch, const gp_Ax3& plane, std::string* error = nullptr);
 TopoDS_Wire pathWire(const std::vector<TopoDS_Edge>& edges, std::string* error = nullptr);
+// The sketch's non-construction lines, arcs, circles and other curves as edges on `plane`, as they
+// are (not joined). May throw Standard_Failure.
+std::vector<TopoDS_Edge> sketchEdges(const sketch::Sketch& sketch, const gp_Ax3& plane);
 
 // A circular section normal to a path, mitred at sharp bends.
 NamedShape roundSweep(const TopoDS_Wire& path, double radius, const std::string& feature,

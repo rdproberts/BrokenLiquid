@@ -142,7 +142,8 @@ void SweepLoftCommand::buildPanel() {
     };
     if (sweep()) {
         panel.setMessage(tr("Sweeps the closed contours of the profile sketch along the lines and arcs of the path "
-                            "sketch. Sketch the profile across the start of the path."));
+                            "sketch, or along a curve such as a helix. Sketch the profile across the start of the "
+                            "path."));
         PanelGroup* group = panel.addGroup(tr("Profile and Path"));
         QStringList profiles, paths;
         m_profileChoices.clear();
@@ -154,6 +155,13 @@ void SweepLoftCommand::buildPanel() {
             }
             m_pathChoices.push_back(id);
             paths << nameOf(id);
+        }
+        for (int i = 0; i < m_index && i < static_cast<int>(m.features.size()); ++i) {
+            const doc::Feature& f = m.features[static_cast<size_t>(i)];
+            if (f.type == doc::FeatureType::Curve && (!f.suppressed || f.id == m_sweep.path)) {
+                m_pathChoices.push_back(f.id);
+                paths << m.featureName(f);
+            }
         }
         const auto indexIn = [](const std::vector<QUuid>& ids, const QUuid& id) {
             const auto it = std::find(ids.begin(), ids.end(), id);

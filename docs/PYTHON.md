@@ -266,23 +266,27 @@ A part document.
 - `faces(**filters) -> list[Face]`: Faces of every body. Filters: type="plane", normal="+Z", parallel_to="X" (their axis), radius=, diameter=.
 - `feature(name) -> Feature`
 - `fillet(edges, radius, name="") -> Feature`: Rounds edges, all edges of faces, or of what features made.
+- `helix(sketch: Sketch, pitch=None, turns=None, height=None, *, taper=0.0, start_angle=0.0, clockwise=False, reverse=False, name="") -> Feature`: A helix starting on the one circle of the sketch and rising along its normal (below it with reverse=True). Give two of pitch, turns and height. taper in degrees widens it as it rises; start_angle turns its start round from the sketch's x axis; clockwise=True makes it left-handed. A path for sweeps and pipes.
 - `hole(face=None, positions=None, *, sketch=None, kind='simple', size=None, diameter=None, depth=None, inch=False, name="") -> Feature`: Holes at positions (x, y) on a face, or at the points of a sketch. `kind`: "simple", "counterbore", "countersink" or "tapped"; `size`: "M6", "1/4" ...; through everything without a depth.
 - `insert(path)`: Adds the bodies of a STEP, IGES, BREP, STL, OBJ or 3MF file.
+- `intersection_curve(faces, other, *, name="") -> Feature`: Where faces meet a plane ("Front", "Top", "Right" or a plane feature) or other faces: the curves along it.
 - `linear_pattern(what, direction, spacing, count, *, direction2=None, spacing2=None, count2=2, reverse=False, reverse2=False, name="") -> Feature`: Copies features or bodies (None: every body) in rows.
 - `loft(profiles: list[Sketch], *, cut=False, ruled=False, merge=True, name="") -> Feature`
 - `mass_properties() -> dict`: {"volume": mm³, "area": mm², "mass": g (None without a material), "center": (x, y, z)}
 - `mirror(plane, features=None, *, bodies=None, merge=True, name="") -> Feature`: Mirrors features, or bodies (every body without either).
 - `move(bodies, by=(0, 0, 0), *, axis='Z', angle=0.0, copy=False, name="") -> Feature`: Turns bodies about an axis, then moves them; copy=True leaves the originals.
-- `pipe(path, outer_diameter, wall=0.0, *, on=None, at=None, angle=0.0, cut=False, merge=True, name="") -> Feature`: A pipe along a sketch, edge or chain of edges. Zero wall makes a rod. Give on or at to relocate its start.
+- `pipe(path, outer_diameter, wall=0.0, *, on=None, at=None, angle=0.0, cut=False, merge=True, name="") -> Feature`: A pipe along a sketch, a curve (such as a helix), an edge or a chain of edges. Zero wall makes a rod. Give on or at to relocate its start.
 - `plane(base, distance=0.0, *, axis=None, angle=45.0, flip=False, name="") -> Feature`: A plane at a distance from another, or turned from it about an axis.
+- `project_curve(sketch: Sketch, faces, *, name="") -> Feature`: The sketch's curves projected along its normal (both ways) onto a face or faces: curves lying on them.
 - `revolve(sketch: Sketch, axis=None, angle=360.0, *, cut=False, mid_plane=False, reverse=False, merge=True, name="") -> Feature`: Turns a sketch about a line of it (its first construction line without `axis`), "X", an edge ...
 - `rib(sketch: Sketch, thickness, *, side='both', normal=False, reverse=False, draft=0.0, name="") -> Feature`: Grow an open chain of lines or arcs to the body. Growth is to the right of the chord from start to end, or along the sketch normal with normal=True. Reverse flips growth. Use side='first', 'second' or 'both' (centred). Draft widens both sides towards the body in degrees.
 - `set_value(name, value)`: Changes one of `values`: set_value("Extrude1.Depth", 25).
 - `shell(open_faces, thickness, *, outward=False, name="") -> Feature`: Hollows the body, open at the faces given.
 - `sketch(on='Front', name="") -> Sketch`: A new sketch on "Front", "Top", "Right", a plane feature or a flat face.
 - `sphere(diameter, *, on='Front', at=None, angle=0.0, cut=False, merge=True, name="") -> Feature`: A sphere centred at (x, y) on a plane or flat face.
+- `spiral(sketch: Sketch, pitch, turns, *, start_angle=0.0, clockwise=False, name="") -> Feature`: A flat spiral in the sketch's plane starting on its one circle, each turn pitch further out (inwards for a negative pitch). A path for sweeps and pipes.
 - `spring(coil_diameter, wire_diameter, pitch, turns, *, left_hand=False, on='Front', at=None, angle=0.0, reverse=False, cut=False, merge=True, name="") -> Feature`: A helical spring. Measure coil_diameter to the wire centre. Turns may be fractional.
-- `sweep(profile: Sketch, path: Sketch, *, cut=False, keep_normal=False, merge=True, name="") -> Feature`
+- `sweep(profile: Sketch, path, *, cut=False, keep_normal=False, merge=True, name="") -> Feature`: Sweeps the closed contours of the profile sketch along a path: a sketch, or a curve such as a helix.
 - `torus(ring_diameter, tube_diameter, *, on='Front', at=None, angle=0.0, cut=False, merge=True, name="") -> Feature`: A torus centred on the plane. Measure ring_diameter through the centres of the tube.
 - `web(sketch: Sketch, thickness, *, side='both', normal=False, reverse=False, draft=0.0, name="") -> Feature`: Bridge two walls with a rib. Put the open sketch ends on the walls. Growth stops at the floor or at the end of the shorter wall. The options are the same as for rib.
 

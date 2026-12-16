@@ -40,7 +40,8 @@ PrimitiveCommand::PrimitiveCommand(CommandHost& host, Kind kind, const QUuid& se
     } else if (kind == Kind::Pipe) {
         for (int i = 0; i < m_index; ++i) {
             const auto& entry = m.features[static_cast<size_t>(i)];
-            if (entry.type == doc::FeatureType::Sketch && !entry.suppressed) {
+            const bool curve = entry.type == doc::FeatureType::Curve && entry.state != doc::FeatureState::Error;
+            if ((entry.type == doc::FeatureType::Sketch || curve) && !entry.suppressed) {
                 m_params.path = entry.id;
                 if (entry.id == selected) {
                     break;
@@ -220,14 +221,15 @@ void PrimitiveCommand::pathPanel() {
     std::vector<QUuid> paths(1);
     for (int i = 0; i < m_index; ++i) {
         const auto& f = model.features[static_cast<size_t>(i)];
-        if (f.type == doc::FeatureType::Sketch && (!f.suppressed || f.id == m_params.path)) {
+        const bool usable = f.type == doc::FeatureType::Sketch || f.type == doc::FeatureType::Curve;
+        if (usable && (!f.suppressed || f.id == m_params.path)) {
             paths.push_back(f.id);
             names << model.featureName(f);
         }
     }
     if (std::find(paths.begin(), paths.end(), m_params.path) == paths.end()) {
         paths.push_back(m_params.path);
-        names << tr("Missing sketch");
+        names << tr("Missing path");
     }
     const auto current = std::find(paths.begin(), paths.end(), m_params.path) - paths.begin();
     auto* sketch = group->addChoice(tr("Use"), names, static_cast<int>(current));

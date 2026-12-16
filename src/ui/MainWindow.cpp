@@ -54,6 +54,7 @@
 #include "ui/SectionCommand.h"
 #include "ui/SheetView.h"
 #include "ui/PrimitiveCommand.h"
+#include "ui/CurveCommand.h"
 #include "ui/RibDomeCommand.h"
 #include "ui/ShellCommand.h"
 #include "ui/SketchEditor.h"
@@ -160,7 +161,8 @@ const char* const kDocumentCommands[] = {
     "features.mirror", "features.linearPattern", "features.circularPattern", "features.hole", "features.sweep",
     "features.sweepCut", "features.loft", "features.loftCut", "features.box", "features.cylinder",
     "features.sphere", "features.cone", "features.torus", "features.spring", "features.pipe",
-    "features.rib", "features.web", "features.dome"};
+    "features.rib", "features.web", "features.dome", "features.helix", "features.spiral", "features.projected-curve",
+    "features.intersection-curve"};
 
 // Of those, the ones that work on any document (assemblies too).
 const char* const kAnyDocumentCommands[] = {
@@ -632,6 +634,24 @@ void MainWindow::registerCommands() {
             [startWall] { startWall(Kind::Web); });
     command("features.dome", tr("Dome"), "dome", {}, tr("Raise or dent flat faces"),
             [startWall] { startWall(Kind::Dome); });
+    for (const auto kind : {doc::CurveKind::Helix, doc::CurveKind::Spiral, doc::CurveKind::Projected,
+                            doc::CurveKind::Intersection}) {
+        static const char* const tips[] = {
+            QT_TR_NOOP("A helix rising from a sketch's circle: a path for springs and threads"),
+            QT_TR_NOOP("A flat spiral from a sketch's circle"),
+            QT_TR_NOOP("Project a sketch onto faces of the model"),
+            QT_TR_NOOP("A curve where faces meet a plane or other faces")};
+        const QByteArray icon = CurveCommand::icon(kind).toLatin1();
+        command(("features." + icon).constData(), CurveCommand::label(kind), icon.constData(), {},
+                tr(tips[static_cast<int>(kind)]), [this, kind] {
+                    if (sketchEditor()) {
+                        finishCommand(true);
+                    }
+                    if (activeDocument()) {
+                        startCommand(std::make_unique<CurveCommand>(*this, kind, m_tree->selectedFeature()));
+                    }
+                });
+    }
     command("features.shell", tr("Shell"), "shell", QKeySequence(),
             tr("Hollow a body out, leaving the picked faces open"), [this] { startShell(); });
     command("features.draft", tr("Draft"), "draft", QKeySequence(),
@@ -875,6 +895,8 @@ void MainWindow::buildMenus() {
     addAll(pattern, {"features.linearPattern", "features.circularPattern", "features.mirror"});
     QMenu* ref = insert->addMenu(tr("Reference Geometry"));
     addAll(ref, {"features.plane", "features.axis", "features.point", "features.csys"});
+    addAll(insert->addMenu(tr("Curves")), {"features.helix", "features.spiral", "features.projected-curve",
+                                          "features.intersection-curve"});
     addAll(insert, {nullptr, "insert.body", nullptr, "assembly.insert", "assembly.mate", nullptr, "sketch.sketch",
                     "features.equations", nullptr});
     QMenu* sheetViews = insert->addMenu(tr("Drawing View"));
@@ -991,6 +1013,8 @@ void MainWindow::buildCommandBar() {
     m_commandBar->addFlyout(features, tr("Rib"), {"features.rib", "features.web", "features.dome"});
     m_commandBar->addFlyout(features, tr("Reference"),
                             {"features.plane", "features.axis", "features.point", "features.csys"});
+    m_commandBar->addFlyout(features, tr("Curves"), {"features.helix", "features.spiral", "features.projected-curve",
+                                                     "features.intersection-curve"});
     m_commandBar->addGroup(features, {"features.combine", "features.equations", "insert.body"});
 
     const int sketch = m_commandBar->addTab(tr("Sketch"));
@@ -2086,6 +2110,8 @@ void MainWindow::editFeature(const QUuid& id) {
         using Kind = RibDomeCommand::Kind;
         const auto kind = f->type == doc::FeatureType::Dome ? Kind::Dome : f->rib.web ? Kind::Web : Kind::Rib;
         startCommand(std::make_unique<RibDomeCommand>(*this, kind, QUuid(), id));
+    } else if (f->type == doc::FeatureType::Curve) {
+        startCommand(std::make_unique<CurveCommand>(*this, f->curve.kind, QUuid(), id));
     } else if (f->type == doc::FeatureType::Primitive) {
         startCommand(std::make_unique<PrimitiveCommand>(*this, f->primitive.kind, QUuid(), id));
     } else if (f->type == doc::FeatureType::Shell) {
@@ -3385,6 +3411,10 @@ void MainWindow::runDemo(const QString& demo) {
     }
     if (demo == QLatin1String("part-rib-web-dome")) {
         runRibDomeDemo();
+        return;
+    }
+    if (demo == QLatin1String("part-curves")) {
+        runCurveDemo();
         return;
     }
     if (demo == QLatin1String("part-primitives")) {

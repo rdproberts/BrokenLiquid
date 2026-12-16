@@ -1144,53 +1144,57 @@ NamedShape trimByFace(const NamedShape& prism, const TopoDS_Face& surface, const
     }
 }
 
-TopoDS_Wire pathWire(const sketch::Sketch& s, const gp_Ax3& plane, std::string* error) {
+std::vector<TopoDS_Edge> sketchEdges(const sketch::Sketch& s, const gp_Ax3& plane) {
     const PlaneMap map(plane);
     std::vector<TopoDS_Edge> edges;
-    try {
-        for (const Curve& c : s.curves()) {
-            if (c.construction) {
+    for (const Curve& c : s.curves()) {
+        if (c.construction) {
+            continue;
+        }
+        TopoDS_Edge edge;
+        if (c.type == CurveType::Line) {
+            const sketch::Point* a = s.point(c.p1);
+            const sketch::Point* b = s.point(c.p2);
+            if (!a || !b || std::hypot(b->x - a->x, b->y - a->y) < 1e-9) {
                 continue;
             }
-            TopoDS_Edge edge;
-            if (c.type == CurveType::Line) {
+            edge = BRepBuilderAPI_MakeEdge(map.at(P2{a->x, a->y}), map.at(P2{b->x, b->y})).Edge();
+        } else if (isFreeform(c)) {
+            const auto b = sketch::splineOf(s, c);
+            const sketch::BSpline whole = sketch::segment(*b, b->first(), b->last()); // clamped
+            edge = BRepBuilderAPI_MakeEdge(curveOf(whole, map), whole.first(), whole.last()).Edge();
+        } else {
+            const gp_Pnt center = map.at(sketch::centerOf(s, c));
+            const double r = sketch::radiusOf(s, c);
+            if (r < 1e-9) {
+                continue;
+            }
+            const Handle(Geom_Circle) circle = new Geom_Circle(gp_Ax2(center, map.normal(), map.xDir()), r);
+            if (c.type == CurveType::Circle) {
+                edge = BRepBuilderAPI_MakeEdge(circle).Edge();
+            } else {
                 const sketch::Point* a = s.point(c.p1);
                 const sketch::Point* b = s.point(c.p2);
-                if (!a || !b || std::hypot(b->x - a->x, b->y - a->y) < 1e-9) {
+                if (!a || !b) {
                     continue;
                 }
-                edge = BRepBuilderAPI_MakeEdge(map.at(P2{a->x, a->y}), map.at(P2{b->x, b->y})).Edge();
-            } else if (isFreeform(c)) {
-                const auto b = sketch::splineOf(s, c);
-                const sketch::BSpline whole = sketch::segment(*b, b->first(), b->last()); // clamped
-                edge = BRepBuilderAPI_MakeEdge(curveOf(whole, map), whole.first(), whole.last()).Edge();
-            } else {
-                const gp_Pnt center = map.at(sketch::centerOf(s, c));
-                const double r = sketch::radiusOf(s, c);
-                if (r < 1e-9) {
-                    continue;
+                const gp_Circ g = circle->Circ();
+                const double u1 = ElCLib::Parameter(g, map.at(P2{a->x, a->y}));
+                double u2 = ElCLib::Parameter(g, map.at(P2{b->x, b->y}));
+                while (u2 <= u1 + 1e-12) {
+                    u2 += kTwoPi;
                 }
-                const Handle(Geom_Circle) circle = new Geom_Circle(gp_Ax2(center, map.normal(), map.xDir()), r);
-                if (c.type == CurveType::Circle) {
-                    edge = BRepBuilderAPI_MakeEdge(circle).Edge();
-                } else {
-                    const sketch::Point* a = s.point(c.p1);
-                    const sketch::Point* b = s.point(c.p2);
-                    if (!a || !b) {
-                        continue;
-                    }
-                    const gp_Circ g = circle->Circ();
-                    const double u1 = ElCLib::Parameter(g, map.at(P2{a->x, a->y}));
-                    double u2 = ElCLib::Parameter(g, map.at(P2{b->x, b->y}));
-                    while (u2 <= u1 + 1e-12) {
-                        u2 += kTwoPi;
-                    }
-                    edge = BRepBuilderAPI_MakeEdge(circle, u1, u2).Edge();
-                }
+                edge = BRepBuilderAPI_MakeEdge(circle, u1, u2).Edge();
             }
-            edges.push_back(edge);
         }
-        return pathWire(edges, error);
+        edges.push_back(edge);
+    }
+    return edges;
+}
+
+TopoDS_Wire pathWire(const sketch::Sketch& s, const gp_Ax3& plane, std::string* error) {
+    try {
+        return pathWire(sketchEdges(s, plane), error);
     } catch (const Standard_Failure& e) {
         fail(error, std::string("the path could not be made: ") + e.what());
         return {};

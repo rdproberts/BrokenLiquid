@@ -85,6 +85,27 @@ std::vector<Slot> slotsOf(PartModel& m) {
             add("Draft", Kind::Angle, &f.rib.draft, Slot::Range::Any);
             break;
         case FeatureType::Dome: add("Height", Kind::Length, &f.dome.height, Slot::Range::Any); break;
+        case FeatureType::Curve: {
+            CurveParams& p = f.curve;
+            if (p.kind == CurveKind::Spiral) {
+                add("Pitch", Kind::Length, &p.pitch, Slot::Range::Any);
+                add("Turns", Kind::Number, &p.turns);
+                add("StartAngle", Kind::Angle, &p.startAngle, Slot::Range::Any);
+            } else if (p.kind == CurveKind::Helix) {
+                if (p.by != HelixBy::HeightAndTurns) {
+                    add("Pitch", Kind::Length, &p.pitch);
+                }
+                if (p.by != HelixBy::HeightAndPitch) {
+                    add("Turns", Kind::Number, &p.turns);
+                }
+                if (p.by != HelixBy::PitchAndTurns) {
+                    add("Height", Kind::Length, &p.height);
+                }
+                add("Taper", Kind::Angle, &p.taper, Slot::Range::Any);
+                add("StartAngle", Kind::Angle, &p.startAngle, Slot::Range::Any);
+            }
+            break;
+        }
         case FeatureType::Primitive: {
             PrimitiveParams& p = f.primitive;
             if (p.kind != PrimitiveKind::Pipe || !p.followPath) {

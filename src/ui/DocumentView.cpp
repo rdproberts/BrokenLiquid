@@ -455,6 +455,16 @@ void DocumentView::sync() {
             m_planes.push_back(prs);
         }
     }
+    // Curves (helices, spirals, projected and intersection curves): solid lines, hidden by the
+    // model like its own edges, so a spring swept along a helix covers it.
+    for (const doc::BuiltCurve& c : model.curves) {
+        const Quantity_Color color(0.85, 0.42, 0.12, Quantity_TOC_sRGB);
+        Handle(AIS_Shape) prs = new AIS_Shape(c.shape);
+        prs->SetColor(color);
+        prs->Attributes()->SetWireAspect(new Prs3d_LineAspect(color, Aspect_TOL_SOLID, 2.0));
+        m_viewer->showOverlay(prs, false);
+        m_planes.push_back(prs);
+    }
     // Cosmetic threads, at the mouth of each tapped hole (hidden by the model further down).
     for (const doc::BuiltThread& t : model.threads) {
         Handle(AIS_Shape) prs = threadMarker(t, Quantity_Color(0.30, 0.30, 0.34, Quantity_TOC_sRGB));

@@ -152,7 +152,7 @@ std::string primitiveSizeError(const PrimitiveSizes& p) {
 }
 
 NamedShape primitive(const PrimitiveSizes& p, const gp_Ax2& frame, const TopoDS_Wire& path,
-                     const std::string& feature, std::string* error) {
+                     const std::string& feature, std::string* error, bool coiled) {
     const auto fail = [error](const std::string& why) {
         if (error) {
             *error = why;
@@ -214,11 +214,11 @@ NamedShape primitive(const PrimitiveSizes& p, const gp_Ax2& frame, const TopoDS_
                     return fail("The pipe is too wide for a bend. Reduce the outer diameter.");
                 }
             }
-            result = roundSweep(path, p.outerDiameter / 2, feature, "Outer", error);
+            result = roundSweep(path, p.outerDiameter / 2, feature, "Outer", error, coiled);
             if (result.isNull() || p.wall == 0) {
                 return result;
             }
-            const NamedShape bore = roundSweep(path, p.outerDiameter / 2 - p.wall, feature, "Inner", error);
+            const NamedShape bore = roundSweep(path, p.outerDiameter / 2 - p.wall, feature, "Inner", error, coiled);
             return bore.isNull() ? NamedShape{} : cut(result, bore, error);
         }
         }

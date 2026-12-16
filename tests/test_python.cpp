@@ -514,6 +514,69 @@ for wrong in (lambda: sk.curvature(sk.curves[0], sk.curves[1]), lambda: sk.add_f
     EXPECT_EQ(out.count(QStringLiteral("refused:")), 2) << out.toStdString();
 }
 
+TEST_F(Python, CurvesInSpace) {
+    run(QStringLiteral(R"(
+import math
+p = bl.new_part()
+base = p.sketch("Top")
+base.circle((0, 0), 10)
+h = p.helix(base, pitch=5, turns=4)
+assert h.type == "helix" and h.name == "Helix1"
+rod = p.pipe(h, 2)
+length = 4 * math.hypot(2 * math.pi * 10, 5)
+assert abs(p.volume - math.pi * length) < 1e-3, p.volume
+p.set_value("Helix1.Turns", 6)
+assert abs(p.volume - math.pi * 1.5 * length) < 1e-3, p.volume
+p.undo()
+assert abs(p.volume - math.pi * length) < 1e-3
+for bad in (lambda: p.pipe(h, 6), lambda: p.helix(base, pitch=5), lambda: p.helix(base, pitch=5, turns=2, height=9),
+            lambda: p.set_value("Helix1.Pitch", 0), lambda: p.helix(base, pitch=1, height=10, taper=-60)):
+    try:
+        bad()
+        assert False
+    except bl.Error as e:
+        assert str(e)
+assert len(p.features) == 3 and p.values["Helix1.Pitch"] == 5
+
+# By height and turns, below the sketch and left-handed: a sweep of a round profile along it.
+h2 = p.helix(base, height=12, turns=3, reverse=True, clockwise=True)
+assert abs(p.values["Helix2.Height"] - 12) < 1e-12 and "Helix2.Pitch" not in p.values
+prof = p.sketch("Front")
+prof.circle((10, 0), 1)
+p.sweep(prof, h2, merge=False)
+assert len(p.bodies) == 2 and min(b.volume for b in p.bodies) < math.pi * 3 * math.hypot(2 * math.pi * 10, 4)
+
+# A flat spiral, a pipe along it.
+s2 = p.sketch("Top")
+s2.circle((60, 0), 3)
+sp = p.spiral(s2, 4, 2)
+p.pipe(sp, 1.5, merge=False)
+assert sp.type == "spiral" and len(p.bodies) == 3
+
+# A line projected onto a round face, and where a plane cuts a box.
+q = bl.new_part()
+rod = q.cylinder(20, 40, on="Front")
+line = q.sketch("Top")
+line.line((3, -100), (3, 100))
+pc = q.project_curve(line, q.faces(type="cylinder"))
+assert pc.type == "projected curve" and pc.state == "ok"
+box = q.box(30, 30, 30, at=(100, 0))
+cut = q.intersection_curve(box.faces(), "Top")
+assert cut.type == "intersection curve" and cut.state == "ok"
+for bad in (lambda: q.project_curve(line, box.faces(normal="+X")), lambda: q.intersection_curve(rod.faces(), box.faces())):
+    try:
+        bad()
+        assert False
+    except bl.Error as e:
+        assert str(e)
+p.save(FOLDER + "curves.blpart")
+back = bl.open(FOLDER + "curves.blpart")
+assert back.values == p.values and abs(back.volume - p.volume) < 1e-6
+assert [f.type for f in back.features if "helix" in f.type or "spiral" in f.type] == ["helix", "helix", "spiral"]
+print("done")
+)"));
+}
+
 TEST_F(Python, SketchFilesOutAndIn) {
     const QString out = run(QStringLiteral(R"(
 part = bl.new_part()

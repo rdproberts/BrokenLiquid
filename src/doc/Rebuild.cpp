@@ -1,6 +1,7 @@
 #include "doc/Rebuild.h"
 
 #include "doc/Equations.h"
+#include "kernel/Curves.h"
 #include "kernel/Features.h"
 #include "sketch/Operations.h"
 
@@ -16,6 +17,7 @@
 #include <BRep_Builder.hxx>
 #include <BRep_Tool.hxx>
 #include <BRepTools_WireExplorer.hxx>
+#include <Standard_Failure.hxx>
 #include <TopoDS.hxx>
 #include <TopoDS_Compound.hxx>
 #include <NCollection_DataMap.hxx>
@@ -25,6 +27,7 @@
 #include <gp.hxx>
 #include <gp_Ax1.hxx>
 #include <gp_Lin.hxx>
+#include <gp_Pln.hxx>
 
 #include <QCoreApplication>
 
@@ -508,7 +511,7 @@ kernel::NamedShape extrudeTool(const SketchFeature& sk, const ExtrudeParams& p, 
     return tool;
 }
 
-kernel::NamedShape sweepTool(const SketchFeature& profile, const SketchFeature& path, bool keepNormal,
+kernel::NamedShape sweepTool(const SketchFeature& profile, const TopoDS_Wire& path, bool keepNormal,
                              const std::string& featureKey, QString* error) {
     auto fail = [error](const QString& text) {
         if (error) {
@@ -526,16 +529,44 @@ kernel::NamedShape sweepTool(const SketchFeature& profile, const SketchFeature& 
     if (faces.empty()) {
         return fail(tr("%1 cannot be swept: %2.").arg(profile.name, QString::fromStdString(message)));
     }
-    const TopoDS_Wire wire = kernel::pathWire(path.sketch, path.plane, &message);
-    if (wire.IsNull()) {
-        return fail(tr("%1 is no path: %2.").arg(path.name, QString::fromStdString(message)));
-    }
-    kernel::NamedShape tool = kernel::sweep(faces, wire, featureKey, namingKey(profile.id), &message, keepNormal);
+    kernel::NamedShape tool = kernel::sweep(faces, path, featureKey, namingKey(profile.id), &message, keepNormal);
     if (tool.isNull()) {
         return fail(tr("The sweep failed: %1.").arg(QString::fromStdString(message)));
     }
     return tool;
 }
+
+kernel::NamedShape sweepTool(const SketchFeature& profile, const SketchFeature& path, bool keepNormal,
+                             const std::string& featureKey, QString* error) {
+    std::string message;
+    const TopoDS_Wire wire = kernel::pathWire(path.sketch, path.plane, &message);
+    if (wire.IsNull()) {
+        if (error) {
+            *error = tr("%1 is no path: %2.").arg(path.name, QString::fromStdString(message));
+        }
+        return {};
+    }
+    return sweepTool(profile, wire, keepNormal, featureKey, error);
+}
+
+namespace {
+
+// The one wire of a curve feature as it built in `state`: null if it did not, or is in pieces.
+TopoDS_Wire curveWire(const BuildState& state, const QUuid& id) {
+    for (const BuiltCurve& c : state.curves) {
+        if (c.id == id) {
+            return kernel::onlyWire(c.shape);
+        }
+    }
+    return {};
+}
+
+bool isCurve(const PartModel& m, const QUuid& id) {
+    const Feature* f = m.feature(id);
+    return f && f->type == FeatureType::Curve;
+}
+
+} // namespace
 
 kernel::NamedShape loftTool(const std::vector<const SketchFeature*>& profiles, bool ruled,
                             const std::string& featureKey, QString* error) {
@@ -1056,8 +1087,29 @@ kernel::NamedShape primitiveTool(const PartModel& m, const PrimitiveParams& p, c
     }
     TopoDS_Wire path;
     std::string error;
+    bool coiled = false;
     if (pipe) {
-        if (!p.path.isNull()) {
+        if (isCurve(m, p.path)) {
+            path = curveWire(state, p.path);
+            if (path.IsNull()) {
+                return fail(tr("The path curve is unavailable or in several pieces. Choose another path."));
+            }
+            // Along a helix or spiral, neighbouring turns must stay clear of each other.
+            const CurveParams& c = m.feature(p.path)->curve;
+            if (c.kind == CurveKind::Helix || c.kind == CurveKind::Spiral) {
+                coiled = true;
+                const kernel::HelixSizes s = c.sizes();
+                const SketchFeature* sk = m.sketch(c.sketch);
+                double radius = 0.0;
+                for (const sketch::Curve& k : sk->sketch.curves()) { // it built, so its sketch is there
+                    radius = k.type == sketch::CurveType::Circle ? k.radius : radius;
+                }
+                const double lead = c.kind == CurveKind::Helix ? std::atan2(s.pitch, 2.0 * std::numbers::pi * radius) : 0.0;
+                if (std::abs(s.pitch) * std::cos(lead) <= p.outerDiameter) {
+                    return fail(tr("The turns of the pipe would touch: make the pitch larger than its outer diameter."));
+                }
+            }
+        } else if (!p.path.isNull()) {
             const SketchFeature* sk = m.sketch(p.path);
             const auto* entry = m.feature(p.path);
             if (!sk || !entry) {
@@ -1094,7 +1146,7 @@ kernel::NamedShape primitiveTool(const PartModel& m, const PrimitiveParams& p, c
             path.Move(TopLoc_Location(turn * move));
         }
     }
-    kernel::NamedShape tool = kernel::primitive(p, frame, path, key, &error);
+    kernel::NamedShape tool = kernel::primitive(p, frame, path, key, &error, coiled);
     if (tool.isNull()) {
         return fail(tr("Cannot make the solid. %1").arg(QString::fromStdString(error)));
     }
@@ -1103,7 +1155,7 @@ kernel::NamedShape primitiveTool(const PartModel& m, const PrimitiveParams& p, c
 
 void buildPrimitive(PartModel& m, Feature& f, int index, BuildState& state) {
     const PrimitiveParams& p = f.primitive;
-    if (p.kind == PrimitiveKind::Pipe && !p.path.isNull() && !usableSketch(m, f, index, p.path)) {
+    if (p.kind == PrimitiveKind::Pipe && !p.path.isNull() && !isCurve(m, p.path) && !usableSketch(m, f, index, p.path)) {
         return;
     }
     QString why;
@@ -1150,8 +1202,42 @@ void buildRevolve(PartModel& m, Feature& f, int index, BuildState& state) {
     applyTool(f, tool, p.cut, p.merge, state);
 }
 
+// The path of a sweep or pipe that is a curve feature, or why it cannot be one.
+TopoDS_Wire usableCurve(const PartModel& m, Feature& f, int index, const QUuid& id, const BuildState& state) {
+    const int at = m.featureIndex(id);
+    const Feature& curve = m.features[static_cast<size_t>(at)];
+    if (at > index) {
+        setError(f, tr("Its path comes later in the history."));
+    } else if (curve.suppressed) {
+        setError(f, tr("Its path curve is suppressed."));
+    } else if (const auto built = std::find_if(state.curves.begin(), state.curves.end(), [&](const BuiltCurve& c) { return c.id == id; });
+               built == state.curves.end()) {
+        setError(f, tr("Its path curve has an error."));
+    } else if (const TopoDS_Wire wire = kernel::onlyWire(built->shape); !wire.IsNull()) {
+        return wire;
+    } else {
+        setError(f, tr("%1 is in several pieces: a path must be one.").arg(curve.name));
+    }
+    return {};
+}
+
 void buildSweep(PartModel& m, Feature& f, int index, BuildState& state) {
     const SweepParams& p = f.sweep;
+    if (isCurve(m, p.path)) {
+        const SketchFeature* profile = usableSketch(m, f, index, p.profile, tr("Choose the profile sketch."));
+        const TopoDS_Wire path = profile ? usableCurve(m, f, index, p.path, state) : TopoDS_Wire();
+        if (path.IsNull()) {
+            return;
+        }
+        QString why;
+        const kernel::NamedShape tool = sweepTool(*profile, path, p.keepNormal, namingKey(f.id), &why);
+        if (tool.isNull()) {
+            setError(f, why);
+            return;
+        }
+        applyTool(f, tool, p.cut, p.merge, state);
+        return;
+    }
     const SketchFeature* profile = usableSketch(m, f, index, p.profile, tr("Choose the profile sketch."));
     const SketchFeature* path = profile ? usableSketch(m, f, index, p.path, tr("Choose the path sketch.")) : nullptr;
     if (!path) {
@@ -1425,6 +1511,86 @@ void buildDome(Feature& f, BuildState& state) {
         }
     }
     warnAboutFaces(f, found);
+}
+
+// The faces of `refs` as they are now, in one list; false, with an error on `f`, if any are gone.
+bool facesNow(Feature& f, const BuildState& state, const std::vector<kernel::FaceRef>& refs, std::vector<TopoDS_Face>& faces) {
+    const FoundFaces found = findFaces(shapesOf(state), refs);
+    if (found.missing > 0) {
+        setError(f, tr("A face it uses is gone. Pick the faces again."));
+        return false;
+    }
+    for (const auto& [body, list] : found.byBody) {
+        faces.insert(faces.end(), list.begin(), list.end());
+    }
+    warnAboutFaces(f, found);
+    return true;
+}
+
+void buildCurve(PartModel& m, Feature& f, int index, BuildState& state) {
+    const CurveParams& p = f.curve;
+    std::string error;
+    TopoDS_Shape shape;
+    if (p.kind == CurveKind::Intersection) {
+        std::vector<TopoDS_Face> faces, others;
+        if (!facesNow(f, state, p.faces, faces) || !facesNow(f, state, p.others, others)) {
+            return;
+        }
+        std::optional<gp_Pln> plane;
+        if (p.plane) {
+            QString why;
+            const std::optional<gp_Ax3> at = resolvePlane(*p.plane, state, &why);
+            if (!at) {
+                setError(f, why);
+                return;
+            }
+            plane = gp_Pln(*at);
+        }
+        shape = kernel::intersection(faces, plane, others, error);
+    } else {
+        const SketchFeature* sk = usableSketch(m, f, index, p.sketch);
+        if (!sk) {
+            return;
+        }
+        if (p.kind == CurveKind::Projected) {
+            std::vector<TopoDS_Face> faces;
+            if (!facesNow(f, state, p.faces, faces)) {
+                return;
+            }
+            try {
+                shape = kernel::projectOnto(kernel::sketchEdges(sk->sketch, sk->plane), faces, sk->plane.Direction(), error);
+            } catch (const Standard_Failure&) {
+                error = "The sketch's curves could not be made.";
+            }
+        } else {
+            const sketch::Curve* circle = nullptr;
+            int circles = 0;
+            for (const sketch::Curve& c : sk->sketch.curves()) {
+                if (c.type == sketch::CurveType::Circle) {
+                    circle = &c;
+                    ++circles;
+                }
+            }
+            if (circles != 1) {
+                setError(f, p.kind == CurveKind::Helix ? tr("Draw one circle in its sketch: the helix starts on it.")
+                                                       : tr("Draw one circle in its sketch: the spiral starts on it."));
+                return;
+            }
+            const sketch::P2 c = sketch::centerOf(sk->sketch, *circle);
+            const gp_Pnt centre = sk->plane.Location().Translated(gp_Vec(sk->plane.XDirection()) * c.x +
+                                                                    gp_Vec(sk->plane.YDirection()) * c.y);
+            const gp_Dir up = p.reverse && p.kind == CurveKind::Helix ? sk->plane.Direction().Reversed() : sk->plane.Direction();
+            kernel::HelixSizes sizes = p.sizes();
+            sizes.radius = circle->radius;
+            const gp_Ax3 place(centre, up, sk->plane.XDirection());
+            shape = p.kind == CurveKind::Helix ? kernel::helix(place, sizes, error) : kernel::spiral(place, sizes, error);
+        }
+    }
+    if (shape.IsNull()) {
+        setError(f, QString::fromStdString(error));
+        return;
+    }
+    state.curves.push_back({f.id, shape});
 }
 
 // Shell: find the faces to remove again, then hollow out each body that has some.
@@ -2214,6 +2380,18 @@ kernel::NamedShape featureTool(const PartModel& m, const Feature& f, const Build
         break;
     case FeatureType::Sweep: {
         const SketchFeature* profile = sketchOf(f.sweep.profile);
+        if (profile && isCurve(m, f.sweep.path)) {
+            *cut = f.sweep.cut;
+            *merge = f.sweep.merge;
+            const TopoDS_Wire wire = curveWire(state, f.sweep.path);
+            if (wire.IsNull()) {
+                if (why) {
+                    *why = tr("Its path curve is unavailable.");
+                }
+                return {};
+            }
+            return sweepTool(*profile, wire, f.sweep.keepNormal, key, why);
+        }
         const SketchFeature* path = sketchOf(f.sweep.path);
         if (profile && path) {
             *cut = f.sweep.cut;
@@ -2722,6 +2900,7 @@ void rebuild(PartModel& m, const PartModel* previous) {
             case FeatureType::Primitive: buildPrimitive(m, f, static_cast<int>(i), next); break;
             case FeatureType::Rib: buildRib(m, f, static_cast<int>(i), next); break;
             case FeatureType::Dome: buildDome(f, next); break;
+            case FeatureType::Curve: buildCurve(m, f, static_cast<int>(i), next); break;
             case FeatureType::Extrude: buildExtrude(m, f, static_cast<int>(i), next); break;
             case FeatureType::Revolve: buildRevolve(m, f, static_cast<int>(i), next); break;
             case FeatureType::Fillet:
@@ -2772,6 +2951,7 @@ void rebuild(PartModel& m, const PartModel* previous) {
     m.points = state->points;
     m.csystems = state->csystems;
     m.threads = state->threads;
+    m.curves = state->curves;
     const double ms =
         std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();
     if (k < n) {

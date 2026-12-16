@@ -1,6 +1,7 @@
 #include "ui/FeatureTreePanel.h"
 
 #include "doc/Document.h"
+#include "ui/CurveCommand.h"
 #include "ui/Icons.h"
 #include "ui/PrimitiveCommand.h"
 
@@ -33,6 +34,7 @@ QString iconFor(const doc::Feature& f) {
     case doc::FeatureType::Primitive: return PrimitiveCommand::icon(f.primitive.kind);
     case doc::FeatureType::Rib: return f.rib.web ? QStringLiteral("web") : QStringLiteral("rib");
     case doc::FeatureType::Dome: return QStringLiteral("dome");
+    case doc::FeatureType::Curve: return CurveCommand::icon(f.curve.kind);
     case doc::FeatureType::Shell: return QStringLiteral("shell");
     case doc::FeatureType::Draft: return QStringLiteral("draft");
     case doc::FeatureType::Plane: return QStringLiteral("plane");
@@ -322,7 +324,8 @@ void FeatureTreePanel::rebuild() {
             }
             m_historyItems << item;
             for (const QUuid& used : f.sketchesUsed()) {
-                if (const doc::Feature* sketch = model.feature(used)) {
+                const doc::Feature* sketch = model.feature(used);
+                if (sketch && sketch->type == doc::FeatureType::Sketch) { // a path may be a curve feature
                     historyItem(*sketch, item);
                 }
             }

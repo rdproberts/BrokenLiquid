@@ -169,6 +169,63 @@ std::vector<Scenario> scenarios(const QString& partsDir) {
         r.time([&] { doc::rebuild(m); });
         r.check(bench::allBuilt(m) && m.bodies.size() == 1, "the bracket failed");
     });
+    add("rebuild.curves.threaded-rod", "A rod with a curve projected onto it, where a plane cuts it, a thread cut "
+        "along a 10-turn helix, and a 20-turn spring piped along another", [](Run& r) {
+        doc::PartModel m;
+        const auto sketch = [&](int plane, const std::function<void(sketch::Sketch&)>& draw) {
+            auto& s = m.sketches.emplace_back();
+            s.plane = doc::standardPlane(plane);
+            draw(s.sketch);
+            auto& f = m.features.emplace_back();
+            f.type = doc::FeatureType::Sketch;
+            f.id = s.id;
+            return s.id;
+        };
+        const auto curve = [&](doc::CurveKind kind, const QUuid& on) -> doc::CurveParams& {
+            auto& f = m.features.emplace_back();
+            f.type = doc::FeatureType::Curve;
+            f.curve.kind = kind;
+            f.curve.sketch = on;
+            return f.curve;
+        };
+        auto& rod = m.features.emplace_back();
+        rod.type = doc::FeatureType::Primitive;
+        rod.primitive.kind = doc::PrimitiveKind::Cylinder;
+        rod.primitive.height = 30;
+        const QUuid rodId = rod.id;
+        doc::rebuild(m);
+        const auto side = m.bodies.front().named.find(doc::namingKey(rodId) + "/Side");
+        r.check(side.size() == 1, "the rod has no side");
+        const auto sideRef = kernel::referenceTo(m.bodies.front().named, side.at(0));
+        curve(doc::CurveKind::Projected, sketch(1, [](sketch::Sketch& s) { s.addLine(-3, -2, 3, -28); }))
+            .faces.push_back(sideRef);
+        auto& meet = curve(doc::CurveKind::Intersection, {});
+        meet.faces.push_back(sideRef);
+        meet.plane = doc::PlaneRef{2};
+        auto& thread = curve(doc::CurveKind::Helix, sketch(0, [](sketch::Sketch& s) { s.addCircle(0, 0, 10); }));
+        thread.pitch = 2.5;
+        thread.turns = 10;
+        const QUuid threadId = m.features.back().id;
+        const QUuid tooth = sketch(1, [](sketch::Sketch& s) {
+            s.addLine(8.6, 0, 10.6, 0.9);
+            s.addLine(10.6, 0.9, 10.6, -0.9);
+            s.addLine(10.6, -0.9, 8.6, 0);
+        });
+        auto& cut = m.features.emplace_back();
+        cut.type = doc::FeatureType::Sweep;
+        cut.sweep = {tooth, threadId, false, true, true};
+        auto& coil = curve(doc::CurveKind::Helix, sketch(0, [](sketch::Sketch& s) { s.addCircle(50, 0, 12); }));
+        coil.pitch = 4;
+        coil.turns = 20;
+        auto& spring = m.features.emplace_back();
+        spring.type = doc::FeatureType::Primitive;
+        spring.primitive.kind = doc::PrimitiveKind::Pipe;
+        spring.primitive.path = m.features[m.features.size() - 2].id;
+        spring.primitive.outerDiameter = 2;
+        spring.primitive.merge = false;
+        r.time([&] { doc::rebuild(m); });
+        r.check(bench::allBuilt(m) && m.bodies.size() == 2 && m.curves.size() == 4, "a curve or what follows it failed");
+    });
     add("rebuild.primitives.full", "Block with 18 bosses and 18 bores, rebuilt from scratch", [](Run& r) {
         doc::PartModel m;
         const auto make = [&](doc::PrimitiveKind kind) -> doc::PrimitiveParams& {

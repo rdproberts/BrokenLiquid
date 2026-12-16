@@ -39,7 +39,9 @@ std::string primitiveSizeError(const PrimitiveSizes& sizes);
 
 // The base is centred on the frame, or the whole solid for a sphere or torus.
 // A pipe follows the supplied wire, with its section normal to the path.
+// `coiled`: a pipe's path is a helix or spiral, whose turns the caller has checked stay clear of
+// each other; it is swept as a spring's wire is.
 NamedShape primitive(const PrimitiveSizes& sizes, const gp_Ax2& frame, const TopoDS_Wire& path,
-                     const std::string& feature, std::string* error);
+                     const std::string& feature, std::string* error, bool coiled = false);
 
 } // namespace bl::kernel

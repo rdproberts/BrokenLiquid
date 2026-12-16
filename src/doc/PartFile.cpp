@@ -292,6 +292,10 @@ bool savePart(const PartModel& m, const QString& path, QString* error, const QBy
     model["counters"]["rib"] = m.ribCount;
     model["counters"]["web"] = m.webCount;
     model["counters"]["dome"] = m.domeCount;
+    model["counters"]["helix"] = m.helixCount;
+    model["counters"]["spiral"] = m.spiralCount;
+    model["counters"]["projectedCurve"] = m.projectedCount;
+    model["counters"]["intersectionCurve"] = m.intersectionCount;
     model["rollback"] = m.rollback;
 
     std::vector<std::pair<QString, QByteArray>> shapes;
@@ -419,6 +423,44 @@ bool savePart(const PartModel& m, const QString& path, QString* error, const QBy
             j["reverse"] = p.reverse;
             j["side"] = p.side == kernel::RibSide::First ? "first"
                         : p.side == kernel::RibSide::Second ? "second" : "both";
+            break;
+        }
+        case FeatureType::Curve: {
+            const CurveParams& p = f.curve;
+            static const char* const kinds[] = {"helix", "spiral", "projected", "intersection"};
+            static const char* const by[] = {"pitchAndTurns", "heightAndTurns", "heightAndPitch"};
+            j["type"] = "curve";
+            j["kind"] = kinds[static_cast<int>(p.kind)];
+            if (p.kind != CurveKind::Intersection) {
+                j["sketch"] = idOf(p.sketch);
+            }
+            if (p.kind == CurveKind::Helix || p.kind == CurveKind::Spiral) {
+                j["by"] = by[static_cast<int>(p.by)];
+                j["pitch"] = p.pitch;
+                j["turns"] = p.turns;
+                j["height"] = p.height;
+                j["taper"] = p.taper;
+                j["startAngle"] = p.startAngle;
+                j["clockwise"] = p.clockwise;
+                j["reverse"] = p.reverse;
+            }
+            const auto refs = [](const std::vector<kernel::FaceRef>& faces) {
+                json list = json::array();
+                for (const auto& ref : faces) {
+                    list.push_back(faceRefJson(ref));
+                }
+                return list;
+            };
+            if (p.kind == CurveKind::Projected || p.kind == CurveKind::Intersection) {
+                j["faces"] = refs(p.faces);
+            }
+            if (p.kind == CurveKind::Intersection) {
+                if (p.plane) {
+                    j["plane"] = planeRefJson(*p.plane);
+                } else {
+                    j["others"] = refs(p.others);
+                }
+            }
             break;
         }
         case FeatureType::Dome:
@@ -762,6 +804,10 @@ LoadedPart loadPart(const QString& path) {
         m.ribCount = c.value("rib", 0);
         m.webCount = c.value("web", 0);
         m.domeCount = c.value("dome", 0);
+        m.helixCount = c.value("helix", 0);
+        m.spiralCount = c.value("spiral", 0);
+        m.projectedCount = c.value("projectedCurve", 0);
+        m.intersectionCount = c.value("intersectionCurve", 0);
         m.planeCount = c.value("plane", 0);
         m.mirrorCount = c.value("mirror", 0);
         m.holeCount = c.value("hole", 0);
@@ -873,6 +919,35 @@ LoadedPart loadPart(const QString& path) {
                 const auto side = j.value("side", "both");
                 p.side = side == "first" ? kernel::RibSide::First
                          : side == "second" ? kernel::RibSide::Second : kernel::RibSide::Both;
+            } else if (type == "curve") {
+                f.type = FeatureType::Curve;
+                CurveParams& p = f.curve;
+                const std::string kind = j.value("kind", "helix");
+                p.kind = kind == "spiral"       ? CurveKind::Spiral
+                         : kind == "projected"    ? CurveKind::Projected
+                         : kind == "intersection" ? CurveKind::Intersection
+                                                  : CurveKind::Helix;
+                p.sketch = uuid(j, "sketch");
+                const std::string by = j.value("by", "pitchAndTurns");
+                p.by = by == "heightAndTurns" ? HelixBy::HeightAndTurns
+                       : by == "heightAndPitch" ? HelixBy::HeightAndPitch
+                                                : HelixBy::PitchAndTurns;
+                p.pitch = j.value("pitch", p.pitch);
+                p.turns = j.value("turns", p.turns);
+                p.height = j.value("height", p.height);
+                p.taper = j.value("taper", 0.0);
+                p.startAngle = j.value("startAngle", 0.0);
+                p.clockwise = j.value("clockwise", false);
+                p.reverse = j.value("reverse", false);
+                for (const auto& ref : j.value("faces", json::array())) {
+                    p.faces.push_back(faceRefFrom(ref));
+                }
+                for (const auto& ref : j.value("others", json::array())) {
+                    p.others.push_back(faceRefFrom(ref));
+                }
+                if (j.contains("plane")) {
+                    p.plane = planeRefFrom(j.at("plane"));
+                }
             } else if (type == "dome") {
                 f.type = FeatureType::Dome;
                 f.dome.height = j.at("height").get<double>();

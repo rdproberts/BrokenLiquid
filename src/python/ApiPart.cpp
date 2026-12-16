@@ -52,6 +52,14 @@ QString nextName(doc::PartModel& m, const doc::Feature& f) {
     }
     case FeatureType::Rib: return f.rib.web ? numbered("Web", m.webCount) : numbered("Rib", m.ribCount);
     case FeatureType::Dome: return numbered("Dome", m.domeCount);
+    case FeatureType::Curve:
+        switch (f.curve.kind) {
+        case doc::CurveKind::Helix: return numbered("Helix", m.helixCount);
+        case doc::CurveKind::Spiral: return numbered("Spiral", m.spiralCount);
+        case doc::CurveKind::Projected: return numbered("Projected Curve", m.projectedCount);
+        case doc::CurveKind::Intersection: return numbered("Intersection Curve", m.intersectionCount);
+        }
+        return QStringLiteral("Curve");
     case FeatureType::Shell: return numbered("Shell", m.shellCount);
     case FeatureType::Draft: return numbered("Draft", m.draftCount);
     case FeatureType::Plane: return numbered("Plane", m.planeCount);
@@ -334,6 +342,28 @@ QUuid sketchId(const PyPart& part, const PySketch& s) {
         throw Error("The sketch belongs to another part.");
     }
     return s.get().id;
+}
+
+// The path of a sweep or pipe: a sketch of the part or one of its curves; nothing for others.
+QUuid pathId(const PyPart& part, const py::handle& path) {
+    if (py::isinstance<PySketch>(path)) {
+        return sketchId(part, path.cast<PySketch>());
+    }
+    if (py::isinstance<PyFeature>(path)) {
+        const auto f = path.cast<PyFeature>();
+        if (f.part == part && f.get().type == FeatureType::Curve) {
+            return f.id;
+        }
+        throw Error("A path is a sketch or a curve (helix, spiral, projected or intersection curve) of this part.");
+    }
+    return {};
+}
+
+PyFeature addCurve(const PyPart& part, doc::CurveParams p, const std::string& name) {
+    doc::Feature f;
+    f.type = FeatureType::Curve;
+    f.curve = std::move(p);
+    return add(part, std::move(f), name);
 }
 
 PySketch newSketch(const PyPart& part, const py::object& on, const std::string& name) {
@@ -816,6 +846,10 @@ void definePart(py::module_& m) {
             if (feature.type == FeatureType::Rib && feature.rib.web) {
                 return std::string("web");
             }
+            if (feature.type == FeatureType::Curve) {
+                static const char* const kinds[] = {"helix", "spiral", "projected curve", "intersection curve"};
+                return std::string(kinds[static_cast<int>(feature.curve.kind)]);
+            }
             if (feature.type == FeatureType::Primitive) {
                 return u8(QString::fromLatin1(doc::primitiveNames.at(static_cast<size_t>(feature.primitive.kind))).toLower());
             }
@@ -978,8 +1012,8 @@ void definePart(py::module_& m) {
                 const Units u = part.get().units();
                 p.outerDiameter = lengthOf(outerDiameter, u);
                 p.wall = lengthOf(wall, u);
-                if (py::isinstance<PySketch>(path)) {
-                    p.path = sketchId(part, path.cast<PySketch>());
+                if (py::isinstance<PySketch>(path) || py::isinstance<PyFeature>(path)) {
+                    p.path = pathId(part, path);
                 } else {
                     for (const PyEdge& e : listOf<PyEdge>(path)) {
                         sameDocument(part, e);
@@ -990,7 +1024,91 @@ void definePart(py::module_& m) {
             },
             "path"_a, "outer_diameter"_a, "wall"_a = 0.0, py::kw_only(), "on"_a = py::none(),
             "at"_a = py::none(), "angle"_a = 0.0, "cut"_a = false, "merge"_a = true, "name"_a = "",
-            "A pipe along a sketch, edge or chain of edges. Zero wall makes a rod. Give on or at to relocate its start.")
+            "A pipe along a sketch, a curve (such as a helix), an edge or a chain of edges. Zero wall makes a rod. "
+            "Give on or at to relocate its start.")
+        .def(
+            "helix",
+            [](const PyPart& part, const PySketch& sketch, const py::object& pitch, const py::object& turns,
+               const py::object& height, const py::object& taper, const py::object& startAngle, bool clockwise,
+               bool reverse, const std::string& name) {
+                doc::CurveParams p;
+                p.kind = doc::CurveKind::Helix;
+                p.sketch = sketchId(part, sketch);
+                const Units u = part.get().units();
+                if (pitch.is_none() + turns.is_none() + height.is_none() != 1) {
+                    throw Error("Give two of pitch, turns and height: the third follows.");
+                }
+                if (height.is_none()) {
+                    p.by = doc::HelixBy::PitchAndTurns;
+                    p.pitch = lengthOf(pitch, u);
+                    p.turns = turns.cast<double>();
+                } else if (pitch.is_none()) {
+                    p.by = doc::HelixBy::HeightAndTurns;
+                    p.height = lengthOf(height, u);
+                    p.turns = turns.cast<double>();
+                } else {
+                    p.by = doc::HelixBy::HeightAndPitch;
+                    p.height = lengthOf(height, u);
+                    p.pitch = lengthOf(pitch, u);
+                }
+                const kernel::HelixSizes s = p.sizes(); // the third one, as the panel shows it
+                p.pitch = s.pitch;
+                p.turns = s.turns;
+                p.height = s.pitch * s.turns;
+                p.taper = degreesOf(taper);
+                p.startAngle = degreesOf(startAngle);
+                p.clockwise = clockwise;
+                p.reverse = reverse;
+                return addCurve(part, std::move(p), name);
+            },
+            "sketch"_a, "pitch"_a = py::none(), "turns"_a = py::none(), "height"_a = py::none(), py::kw_only(),
+            "taper"_a = 0.0, "start_angle"_a = 0.0, "clockwise"_a = false, "reverse"_a = false, "name"_a = "",
+            "A helix starting on the one circle of the sketch and rising along its normal (below it with "
+            "reverse=True). Give two of pitch, turns and height. taper in degrees widens it as it rises; "
+            "start_angle turns its start round from the sketch's x axis; clockwise=True makes it left-handed. "
+            "A path for sweeps and pipes.")
+        .def(
+            "spiral",
+            [](const PyPart& part, const PySketch& sketch, const py::object& pitch, double turns,
+               const py::object& startAngle, bool clockwise, const std::string& name) {
+                doc::CurveParams p;
+                p.kind = doc::CurveKind::Spiral;
+                p.sketch = sketchId(part, sketch);
+                p.pitch = lengthOf(pitch, part.get().units());
+                p.turns = turns;
+                p.startAngle = degreesOf(startAngle);
+                p.clockwise = clockwise;
+                return addCurve(part, std::move(p), name);
+            },
+            "sketch"_a, "pitch"_a, "turns"_a, py::kw_only(), "start_angle"_a = 0.0, "clockwise"_a = false, "name"_a = "",
+            "A flat spiral in the sketch's plane starting on its one circle, each turn pitch further out "
+            "(inwards for a negative pitch). A path for sweeps and pipes.")
+        .def(
+            "project_curve",
+            [](const PyPart& part, const PySketch& sketch, const py::object& faces, const std::string& name) {
+                doc::CurveParams p;
+                p.kind = doc::CurveKind::Projected;
+                p.sketch = sketchId(part, sketch);
+                p.faces = faceRefs(part, faces);
+                return addCurve(part, std::move(p), name);
+            },
+            "sketch"_a, "faces"_a, py::kw_only(), "name"_a = "",
+            "The sketch's curves projected along its normal (both ways) onto a face or faces: curves lying on them.")
+        .def(
+            "intersection_curve",
+            [](const PyPart& part, const py::object& faces, const py::object& other, const std::string& name) {
+                doc::CurveParams p;
+                p.kind = doc::CurveKind::Intersection;
+                p.faces = faceRefs(part, faces);
+                if (py::isinstance<py::str>(other) || py::isinstance<PyFeature>(other)) {
+                    p.plane = planeRef(part, other);
+                } else {
+                    p.others = faceRefs(part, other);
+                }
+                return addCurve(part, std::move(p), name);
+            },
+            "faces"_a, "other"_a, py::kw_only(), "name"_a = "",
+            "Where faces meet a plane (\"Front\", \"Top\", \"Right\" or a plane feature) or other faces: the curves along it.")
         .def("rib", wall(false), "sketch"_a, "thickness"_a, py::kw_only(), "side"_a = "both",
              "normal"_a = false, "reverse"_a = false, "draft"_a = 0.0, "name"_a = "",
              "Grow an open chain of lines or arcs to the body. Growth is to the right of the chord from "
@@ -1027,14 +1145,19 @@ void definePart(py::module_& m) {
              "Turns a sketch about a line of it (its first construction line without `axis`), \"X\", an edge ...")
         .def(
             "sweep",
-            [](const PyPart& p, const PySketch& profile, const PySketch& path, bool cut, bool keepNormal, bool merge,
+            [](const PyPart& p, const PySketch& profile, const py::object& path, bool cut, bool keepNormal, bool merge,
                const std::string& name) {
+                const QUuid along = pathId(p, path);
+                if (along.isNull()) {
+                    throw Error("A path is a sketch or a curve (helix, spiral, projected or intersection curve) of this part.");
+                }
                 doc::Feature f;
                 f.type = FeatureType::Sweep;
-                f.sweep = {sketchId(p, profile), sketchId(p, path), keepNormal, cut, merge};
+                f.sweep = {sketchId(p, profile), along, keepNormal, cut, merge};
                 return add(p, std::move(f), name);
             },
-            "profile"_a, "path"_a, py::kw_only(), "cut"_a = false, "keep_normal"_a = false, "merge"_a = true, "name"_a = "")
+            "profile"_a, "path"_a, py::kw_only(), "cut"_a = false, "keep_normal"_a = false, "merge"_a = true, "name"_a = "",
+            "Sweeps the closed contours of the profile sketch along a path: a sketch, or a curve such as a helix.")
         .def(
             "loft",
             [](const PyPart& p, const std::vector<PySketch>& profiles, bool cut, bool ruled, bool merge, const std::string& name) {

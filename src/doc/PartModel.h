@@ -1,6 +1,7 @@
 #pragma once
 
 #include "core/Units.h"
+#include "kernel/Curves.h"
 #include "kernel/Import.h"
 #include "kernel/Naming.h"
 #include "kernel/Primitives.h"
@@ -84,6 +85,7 @@ enum class FeatureType {
     Primitive,
     Rib,
     Dome,
+    Curve,
     Unknown, // a feature this version cannot build (UnknownParams)
 };
 
@@ -145,6 +147,35 @@ enum class EndCondition { Blind, ThroughAll, MidPlane, UpToVertex, UpToSurface }
 struct RibParams : kernel::RibSizes {
     QUuid sketch;
     bool operator==(const RibParams&) const = default;
+};
+
+// Curves in space (PLAN.md 12.1), paths for sweeps and pipes: a helix or spiral starting on the one
+// circle of a sketch, a sketch projected onto faces along its normal, or where faces meet a plane
+// or other faces.
+enum class CurveKind { Helix, Spiral, Projected, Intersection };
+// What sets a helix's size: the other one of height, pitch and turns follows.
+enum class HelixBy { PitchAndTurns, HeightAndTurns, HeightAndPitch };
+struct CurveParams : kernel::HelixSizes { // radius and start: from the sketch's circle and the angle
+    CurveKind kind = CurveKind::Helix;
+    QUuid sketch;                         // Helix, Spiral, Projected
+    HelixBy by = HelixBy::PitchAndTurns;
+    double height = 20.0;                 // Helix: with HeightAnd...
+    bool reverse = false;                 // Helix: down from the sketch instead of up
+    std::vector<kernel::FaceRef> faces;   // Projected: onto these; Intersection: these ...
+    std::optional<PlaneRef> plane;        // ... with this plane
+    std::vector<kernel::FaceRef> others;  // ... or, with no plane, these
+
+    // The pitch and turns a helix has, worked out from what sets it.
+    kernel::HelixSizes sizes() const {
+        kernel::HelixSizes s = *this;
+        if (by == HelixBy::HeightAndTurns) {
+            s.pitch = turns > 0.0 ? height / turns : 0.0;
+        } else if (by == HelixBy::HeightAndPitch) {
+            s.turns = pitch > 0.0 ? height / pitch : 0.0;
+        }
+        return s;
+    }
+    bool operator==(const CurveParams&) const = default;
 };
 
 struct DomeParams {
@@ -489,6 +520,10 @@ struct BuiltThread {
     bool throughAll = false; // in a through-all hole: as deep as the material (up to `depth`) wherever it is copied
     double depth = 0.0;      // the thread depth asked for (infinite: the whole bore)
 };
+struct BuiltCurve {
+    QUuid id;
+    TopoDS_Shape shape; // a wire, or a compound of wires
+};
 struct BuildState {
     std::vector<BuiltBody> bodies;
     std::vector<BuiltPlane> planes;
@@ -496,6 +531,7 @@ struct BuildState {
     std::vector<BuiltPoint> points;
     std::vector<BuiltCsys> csystems;
     std::vector<BuiltThread> threads;
+    std::vector<BuiltCurve> curves;
 };
 
 // One entry of the part's history (the Feature Tree). Sketch entries keep their data in
@@ -510,6 +546,7 @@ struct Feature {
     PrimitiveParams primitive;
     RibParams rib;
     DomeParams dome;
+    CurveParams curve;
     ExtrudeParams extrude;
     RevolveParams revolve;
     FilletParams fillet;
@@ -540,12 +577,14 @@ struct Feature {
                chamfer == o.chamfer && shell == o.shell && draft == o.draft && plane == o.plane &&
                mirror == o.mirror && pattern == o.pattern && hole == o.hole && sweep == o.sweep && loft == o.loft &&
                axis == o.axis && point == o.point && combine == o.combine && move == o.move && csys == o.csys &&
-               primitive == o.primitive && rib == o.rib && dome == o.dome && unknown == o.unknown;
+               primitive == o.primitive && rib == o.rib && dome == o.dome && curve == o.curve && unknown == o.unknown;
     }
     // The sketches a sketch-based feature (extrude, revolve, hole, sweep, loft) uses; none for others.
     std::vector<QUuid> sketchesUsed() const {
         switch (type) {
         case FeatureType::Rib: return {rib.sketch};
+        case FeatureType::Curve:
+            return curve.kind == CurveKind::Intersection ? std::vector<QUuid>{} : std::vector<QUuid>{curve.sketch};
         case FeatureType::Extrude: return {extrude.sketch};
         case FeatureType::Revolve: return {revolve.sketch};
         case FeatureType::Hole: return {hole.sketch};
@@ -597,6 +636,7 @@ struct PartModel {
     std::vector<BuiltPoint> points;      // ... the reference points
     std::vector<BuiltCsys> csystems;     // ... and the coordinate systems
     std::vector<BuiltThread> threads;    // ... and the cosmetic threads of tapped holes
+    std::vector<BuiltCurve> curves;      // ... and the curves in space
     int rollback = -1;                   // features from this index on are rolled back (-1: none)
     Units units;
     Material material;
@@ -629,6 +669,7 @@ struct PartModel {
     int csysCount = 0;            // "Coordinate System1", ...
     std::array<int, primitiveNames.size()> primitiveCounts{};
     int ribCount = 0, webCount = 0, domeCount = 0;
+    int helixCount = 0, spiralCount = 0, projectedCount = 0, intersectionCount = 0; // "Helix1", "Projected Curve1", ...
     // Data of add-ons (ADR 0009), kept as read and written back unchanged when the add-on that
     // owns it is not installed: the "addons" object of model.json (as JSON text) and the files
     // under addons/ in the part file.

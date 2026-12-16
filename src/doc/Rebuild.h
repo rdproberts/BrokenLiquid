@@ -51,8 +51,10 @@ sketch::Id revolveAxis(const sketch::Sketch& sketch, sketch::Id axis);
 
 // The solid a sweep moves along its path, and the solid a loft makes through its profiles (also
 // the commands' previews). Null, with `error`, on failure.
-kernel::NamedShape sweepTool(const SketchFeature& profile, const SketchFeature& path, const std::string& featureKey,
-                             QString* error = nullptr);
+kernel::NamedShape sweepTool(const SketchFeature& profile, const SketchFeature& path, bool keepNormal,
+                             const std::string& featureKey, QString* error = nullptr);
+kernel::NamedShape sweepTool(const SketchFeature& profile, const TopoDS_Wire& path, bool keepNormal,
+                             const std::string& featureKey, QString* error = nullptr);
 kernel::NamedShape loftTool(const std::vector<const SketchFeature*>& profiles, bool ruled,
                             const std::string& featureKey, QString* error = nullptr);
 
