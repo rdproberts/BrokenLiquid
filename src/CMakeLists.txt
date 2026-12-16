@@ -224,6 +224,7 @@ add_library(bl_ui STATIC
     ui/ComponentDragger.cpp  ui/ComponentDragger.h
     ui/InterferenceCommand.cpp ui/InterferenceCommand.h
     ui/MateCommand.cpp       ui/MateCommand.h
+    ui/ComponentPatternCommand.cpp ui/ComponentPatternCommand.h
     ui/MirrorCommand.cpp     ui/MirrorCommand.h
     ui/MoveComponentCommand.cpp ui/MoveComponentCommand.h
     ui/PatternCommand.cpp    ui/PatternCommand.h

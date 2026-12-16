@@ -22,6 +22,7 @@
 #include "ui/BomDialog.h"
 #include "ui/DocumentView.h"
 #include "ui/InterferenceCommand.h"
+#include "ui/ComponentPatternCommand.h"
 #include "ui/MateCommand.h"
 #include "ui/MeasureCommand.h"
 #include "ui/MoveComponentCommand.h"
@@ -247,6 +248,12 @@ void MainWindow::startMate(const QUuid& editing) {
     }
 }
 
+void MainWindow::startComponentPattern(int kind, const QUuid& editing) {
+    if (activeAssembly()) {
+        startCommand(std::make_unique<ComponentPatternCommand>(*this, static_cast<assembly::ComponentPattern::Kind>(kind), editing));
+    }
+}
+
 void MainWindow::startMoveComponent(bool rotate) {
     if (activeAssembly()) {
         startCommand(std::make_unique<MoveComponentCommand>(*this, rotate));
@@ -395,7 +402,7 @@ void MainWindow::editComponents(const QString& label, const QList<QUuid>& ids,
     finishCommand(false);
     a->transact(label, [&](assembly::AssemblyModel& m) {
         for (assembly::Component& c : m.components) {
-            if (ids.contains(c.id)) {
+            if (ids.contains(c.id) && !c.isCopy()) { // copies are made again from what they copy
                 change(c);
             }
         }
@@ -411,10 +418,7 @@ void MainWindow::deleteComponents(const QList<QUuid>& ids) {
     finishCommand(false);
     int mates = 0;
     a->transact(tr("Delete Components"), [&](assembly::AssemblyModel& m) {
-        std::erase_if(m.components, [&ids](const assembly::Component& c) { return ids.contains(c.id); });
-        mates = static_cast<int>(std::erase_if(m.mates, [&ids](const assembly::Mate& mate) {
-            return ids.contains(mate.refs[0].component) || ids.contains(mate.refs[1].component);
-        }));
+        mates = assembly::deleteComponents(m, {ids.begin(), ids.end()});
         return true;
     });
     showStatus(mates ? tr("Deleted %n component(s) and the %1 mate(s) that held them.", nullptr, static_cast<int>(ids.size()))
@@ -433,6 +437,20 @@ void MainWindow::editMates(const QString& label, const QList<QUuid>& ids, const 
             if (ids.contains(mate.id)) {
                 change(mate);
             }
+        }
+        return true;
+    });
+}
+
+void MainWindow::editPattern(const QString& label, const QUuid& id, const std::function<void(assembly::ComponentPattern&)>& change) {
+    assembly::AssemblyDocument* a = activeAssembly();
+    if (!a) {
+        return;
+    }
+    finishCommand(false);
+    a->transact(label, [&](assembly::AssemblyModel& m) {
+        if (assembly::ComponentPattern* p = m.pattern(id)) {
+            change(*p);
         }
         return true;
     });
@@ -583,6 +601,28 @@ void MainWindow::runAssemblyDemo(const QString& demo) {
         spdlog::info("demo assembly: {} shape(s) picked to measure", viewer->selection().size());
     } else if (demo == QLatin1String("assembly-bom")) {
         QTimer::singleShot(0, this, [this] { showBom(); });
+    } else if (demo == QLatin1String("assembly-pattern") || demo == QLatin1String("assembly-mirror")) {
+        // A row of the third component along the assembly's X, previewed in the panel; or the second
+        // mirrored about the Right plane and added, in the tree.
+        const bool mirror = demo == QLatin1String("assembly-mirror");
+        startComponentPattern(static_cast<int>(mirror ? assembly::ComponentPattern::Kind::Mirror : assembly::ComponentPattern::Kind::Linear));
+        auto* pattern = dynamic_cast<ComponentPatternCommand*>(m_command.get());
+        pattern->pickComponent(a->model().components[mirror ? 1 : 2].id);
+        assembly::MateRef right;
+        right.kind = assembly::MateRef::Kind::Plane;
+        right.plane = 2;
+        pattern->pickDirection(right);
+        if (!mirror) {
+            pattern->setCount(4);
+            pattern->setSpacing(120.0);
+        } else {
+            finishCommand(true);
+        }
+        const auto& all = a->model().components;
+        const auto copies = std::count_if(all.begin(), all.end(), [](const assembly::Component& c) { return c.isCopy(); });
+        const QString message = a->model().patterns.empty() ? QString() : a->model().patterns.back().message;
+        spdlog::info("demo assembly: {} cop{} {}; {}", copies, copies == 1 ? "y" : "ies", mirror ? "added" : "previewed",
+                     message.isEmpty() ? std::string("no message") : message.toStdString());
     } else if (demo == QLatin1String("assembly-urdf")) {
         static const QTemporaryDir out; // removed when the app closes
         exportUrdf(*a, out.filePath(QStringLiteral("vice.urdf")));
@@ -626,7 +666,34 @@ void MainWindow::connectAssemblyTree() {
         if (m_activeView && m_activeView->assembly() && !m_command) {
             m_activeView->selectBodies(ids);
             updateSelectionStatus();
+        } else if (auto* pattern = dynamic_cast<ComponentPatternCommand*>(m_command.get()); pattern && ids.size() == 1) {
+            pattern->pickComponent(ids.front());
         }
+    });
+    connect(t, &AssemblyTreePanel::patternEditRequested, this, [this](const QUuid& id) {
+        if (const assembly::AssemblyDocument* a = activeAssembly()) {
+            if (const assembly::ComponentPattern* p = a->model().pattern(id)) {
+                startComponentPattern(static_cast<int>(p->kind), id);
+            }
+        }
+    });
+    connect(t, &AssemblyTreePanel::patternSuppressRequested, this, [this](const QUuid& id, bool suppressed) {
+        editPattern(suppressed ? tr("Suppress Pattern") : tr("Unsuppress Pattern"), id,
+                    [suppressed](assembly::ComponentPattern& p) { p.suppressed = suppressed; });
+    });
+    connect(t, &AssemblyTreePanel::patternRenameRequested, this, [this](const QUuid& id, const QString& name) {
+        editPattern(tr("Rename Pattern"), id, [&name](assembly::ComponentPattern& p) { p.name = name; });
+    });
+    connect(t, &AssemblyTreePanel::patternDeleteRequested, this, [this](const QUuid& id) {
+        assembly::AssemblyDocument* a = activeAssembly();
+        if (!a) {
+            return;
+        }
+        finishCommand(false);
+        a->transact(tr("Delete Pattern"), [&id](assembly::AssemblyModel& m) {
+            assembly::deletePattern(m, id);
+            return true;
+        });
     });
     connect(t, &AssemblyTreePanel::openPartRequested, this, &MainWindow::openComponentPart);
     connect(t, &AssemblyTreePanel::fixRequested, this, [this](const QList<QUuid>& ids, bool fixed) {
@@ -637,14 +704,17 @@ void MainWindow::connectAssemblyTree() {
                        [visible](assembly::Component& c) { c.hidden = !visible; });
     });
     connect(t, &AssemblyTreePanel::isolateRequested, this, [this](const QList<QUuid>& ids) {
-        QList<QUuid> all;
+        QList<QUuid> all, keep = ids;
         if (const assembly::AssemblyDocument* a = activeAssembly()) {
             for (const assembly::Component& c : a->model().components) {
                 all << c.id;
+                if (c.isCopy() && ids.contains(c.id)) {
+                    keep << c.seed; // a copy shows and hides with what it copies
+                }
             }
         }
         editComponents(ids.isEmpty() ? tr("Show All") : tr("Isolate"), all,
-                       [&ids](assembly::Component& c) { c.hidden = !ids.isEmpty() && !ids.contains(c.id); });
+                       [&keep](assembly::Component& c) { c.hidden = !keep.isEmpty() && !keep.contains(c.id); });
     });
     connect(t, &AssemblyTreePanel::suppressRequested, this, [this](const QList<QUuid>& ids, bool suppressed) {
         editComponents(suppressed ? tr("Suppress Components") : tr("Unsuppress Components"), ids,
@@ -675,6 +745,8 @@ void MainWindow::connectAssemblyTree() {
     connect(t, &AssemblyTreePanel::referenceSelected, this, [this](const assembly::MateRef& ref) {
         if (auto* mate = dynamic_cast<MateCommand*>(m_command.get())) {
             mate->pick(ref);
+        } else if (auto* pattern = dynamic_cast<ComponentPatternCommand*>(m_command.get())) {
+            pattern->pickDirection(ref);
         }
     });
 }

@@ -491,6 +491,13 @@ checks after each feature, and a clear error when OCCT fails. Never a half-built
   - Redundant or conflicting mates are detected and named in the error message.
 - **Drag to move:** the mates always hold exactly; the dragged point follows the pointer along the
   motions they leave free, anywhere on the line of sight.
+- **Component patterns and mirrors (Phase 8):** copies of components in a row (along an edge or a
+  face's normal), round an axis, or across a plane. The file keeps the pattern, not the copies: the
+  rebuild makes them again, with the same ids, so mates to a copy hold. Copies follow what they copy
+  and are fixed; they are counted, checked and exported like any component. A placement cannot
+  mirror, so a mirrored copy is the part turned: its mirror image when the part is the same on both
+  sides of one of its own planes, turned over (and said so) when it is not. Opposite-hand parts, a
+  mirrored part file of their own, are for later.
 - **Interference detection:** pairwise bounding-box filter, then `BRepAlgoAPI_Common` volume;
   results listed and highlighted in red.
 - **BOM data:** per component: part number, description, material, quantity, custom properties;

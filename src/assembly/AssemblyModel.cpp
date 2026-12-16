@@ -3,6 +3,7 @@
 #include <QFileInfo>
 
 #include <set>
+#include <vector>
 
 namespace bl::assembly {
 
@@ -60,14 +61,42 @@ const Mate* AssemblyModel::mate(const QUuid& id) const {
 }
 Mate* AssemblyModel::mate(const QUuid& id) { return const_cast<Mate*>(std::as_const(*this).mate(id)); }
 
+const ComponentPattern* AssemblyModel::pattern(const QUuid& id) const {
+    for (const ComponentPattern& p : patterns) {
+        if (p.id == id) {
+            return &p;
+        }
+    }
+    return nullptr;
+}
+ComponentPattern* AssemblyModel::pattern(const QUuid& id) {
+    return const_cast<ComponentPattern*>(std::as_const(*this).pattern(id));
+}
+
 bool sameInput(const AssemblyModel& a, const AssemblyModel& b) {
+    // The copies patterns make are not input.
+    const auto own = [](const AssemblyModel& m) {
+        std::vector<const Component*> out;
+        for (const Component& c : m.components) {
+            if (!c.isCopy()) {
+                out.push_back(&c);
+            }
+        }
+        return out;
+    };
+    const std::vector<const Component*> ownA = own(a), ownB = own(b);
     if (a.fileId != b.fileId || a.units != b.units || a.properties != b.properties || a.addonData != b.addonData ||
-        a.components.size() != b.components.size() || a.mates.size() != b.mates.size()) {
+        ownA.size() != ownB.size() || a.mates.size() != b.mates.size() || a.patterns.size() != b.patterns.size()) {
         return false;
     }
-    for (size_t i = 0; i < a.components.size(); ++i) {
-        const Component& x = a.components[i];
-        const Component& y = b.components[i];
+    for (size_t i = 0; i < a.patterns.size(); ++i) {
+        if (!a.patterns[i].sameInput(b.patterns[i])) {
+            return false;
+        }
+    }
+    for (size_t i = 0; i < ownA.size(); ++i) {
+        const Component& x = *ownA[i];
+        const Component& y = *ownB[i];
         if (x.id != y.id || x.name != y.name || x.file != y.file || x.fileId != y.fileId ||
             !(x.placement == y.placement) || x.fixed != y.fixed || x.hidden != y.hidden || x.suppressed != y.suppressed ||
             x.transparent != y.transparent) {
@@ -97,6 +126,64 @@ QString componentName(const AssemblyModel& model, const QString& file) {
             return name;
         }
     }
+}
+
+QString patternName(const AssemblyModel& model) {
+    std::set<QString> used;
+    for (const ComponentPattern& p : model.patterns) {
+        used.insert(p.name);
+    }
+    for (int n = 1;; ++n) {
+        const QString name = QStringLiteral("ComponentPattern%1").arg(n);
+        if (!used.contains(name)) {
+            return name;
+        }
+    }
+}
+
+namespace {
+
+int dropComponents(AssemblyModel& model, const std::set<QUuid>& gone) {
+    std::erase_if(model.components, [&gone](const Component& c) { return gone.contains(c.id); });
+    return static_cast<int>(std::erase_if(model.mates, [&gone](const Mate& m) {
+        return gone.contains(m.refs[0].component) || gone.contains(m.refs[1].component);
+    }));
+}
+
+} // namespace
+
+int deleteComponents(AssemblyModel& model, const std::vector<QUuid>& ids) {
+    std::set<QUuid> gone;
+    for (const QUuid& id : ids) {
+        if (const Component* c = model.component(id); c && !c->isCopy()) {
+            gone.insert(id);
+        }
+    }
+    std::set<QUuid> emptied;
+    for (ComponentPattern& p : model.patterns) {
+        std::erase_if(p.seeds, [&gone](const QUuid& s) { return gone.contains(s); });
+        if (p.seeds.empty()) {
+            emptied.insert(p.id);
+        }
+    }
+    std::erase_if(model.patterns, [&emptied](const ComponentPattern& p) { return emptied.contains(p.id); });
+    for (const Component& c : model.components) {
+        if (c.isCopy() && (gone.contains(c.seed) || emptied.contains(c.pattern))) {
+            gone.insert(c.id);
+        }
+    }
+    return dropComponents(model, gone);
+}
+
+int deletePattern(AssemblyModel& model, const QUuid& id) {
+    std::erase_if(model.patterns, [&id](const ComponentPattern& p) { return p.id == id; });
+    std::set<QUuid> gone;
+    for (const Component& c : model.components) {
+        if (c.pattern == id) {
+            gone.insert(c.id);
+        }
+    }
+    return dropComponents(model, gone);
 }
 
 QString mateName(const AssemblyModel& model, MateType type) {

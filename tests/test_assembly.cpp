@@ -902,3 +902,143 @@ TEST(Assembly, UrdfHasLinksAndTheJointsTheMatesLeave) {
     EXPECT_EQ(joints[QStringLiteral("pin_1")].type, QStringLiteral("floating"));
     EXPECT_EQ(joints[QStringLiteral("pin_1")].parent, QStringLiteral("base_link"));
 }
+
+TEST(Assembly, ComponentPatternsFollowWhatTheyCopyAndKeepTheirMates) {
+    PinInPlate a;
+    assembly::rebuild(a.model, a.cache, a.dir.path());
+    const QUuid pinId = a.model.components[1].id;
+    const QUuid plateId = a.model.components[0].id;
+
+    // Three pins in a row along the assembly's X (the Right plane's normal), 25 apart.
+    assembly::ComponentPattern row;
+    row.name = assembly::patternName(a.model);
+    row.seeds = {pinId};
+    row.direction = MateRef{.kind = MateRef::Kind::Plane, .plane = 2};
+    row.count = 3;
+    row.spacing = 25.0;
+    a.model.patterns.push_back(row);
+    // The plate four times round its hole, evenly.
+    assembly::ComponentPattern round;
+    round.name = assembly::patternName(a.model);
+    round.kind = assembly::ComponentPattern::Kind::Circular;
+    round.seeds = {plateId};
+    round.direction = faceRef(a.model.components[0], faceOf(*a.model.components[0].part, cylinder(5)));
+    round.count = 4;
+    round.spacing = 0.0;
+    a.model.patterns.push_back(round);
+    // The plate mirrored about its own end face (x = 40).
+    assembly::ComponentPattern mirror;
+    mirror.name = assembly::patternName(a.model);
+    mirror.kind = assembly::ComponentPattern::Kind::Mirror;
+    mirror.seeds = {plateId};
+    mirror.direction = faceRef(a.model.components[0], faceOf(*a.model.components[0].part, [](const TopoDS_Face& f) {
+        const std::optional<gp_Pln> p = kernel::planeOfFace(f);
+        return p && std::abs(p->Axis().Direction().X() - 1.0) < 1e-9 && std::abs(p->Location().X() - 40.0) < 1e-9;
+    }));
+    a.model.patterns.push_back(mirror);
+    EXPECT_EQ(row.name.toStdString(), "ComponentPattern1");
+    EXPECT_EQ(mirror.name.toStdString(), "ComponentPattern3");
+
+    assembly::rebuild(a.model, a.cache, a.dir.path());
+    for (const assembly::ComponentPattern& p : a.model.patterns) {
+        EXPECT_TRUE(p.message.isEmpty()) << p.name.toStdString() << ": " << p.message.toStdString();
+    }
+    ASSERT_EQ(a.model.components.size(), 2u + 2u + 3u + 1u);
+    std::vector<const Component*> pins, plates, mirrored;
+    for (const Component& c : a.model.components) {
+        if (c.pattern == row.id) {
+            pins.push_back(&c);
+        } else if (c.pattern == round.id) {
+            plates.push_back(&c);
+        } else if (c.pattern == mirror.id) {
+            mirrored.push_back(&c);
+        }
+    }
+    ASSERT_EQ(pins.size(), 2u);
+    ASSERT_EQ(plates.size(), 3u);
+    ASSERT_EQ(mirrored.size(), 1u);
+    EXPECT_EQ(pins[0]->name.toStdString(), "pin<1> #2");
+    EXPECT_TRUE(pins[0]->fixed);
+    EXPECT_EQ(pins[0]->part, a.model.components[1].part); // the same part, not another
+    // The copies stand where the pin does, 25 and 50 further along X.
+    expectPinSeated(a.model.components[1]);
+    for (int k = 1; k <= 2; ++k) {
+        const gp_Pnt bottom = placed(*pins[k - 1], gp_Pnt(0, 0, 0));
+        EXPECT_NEAR(bottom.X(), 20.0 + 25.0 * k, 1e-6);
+        EXPECT_NEAR(bottom.Y(), 15.0, 1e-6);
+        EXPECT_NEAR(bottom.Z(), 10.0, 1e-6);
+    }
+    // A quarter turn about the hole's axis (x 20, y 15) takes the plate's corner (0, 0) to (35, -5).
+    const gp_Pnt corner = placed(*plates[0], gp_Pnt(0, 0, 0));
+    EXPECT_NEAR(std::abs(corner.X() - 20.0), 15.0, 1e-6); // the axis may point up or down
+    EXPECT_NEAR(std::abs(corner.Y() - 15.0), 20.0, 1e-6);
+    EXPECT_NEAR(corner.Z(), 0.0, 1e-6);
+    // The mirror image of the plate fills x 40 to 80, its hole at x 60: as the plate turned over.
+    const gp_Pnt hole = placed(*mirrored[0], gp_Pnt(20, 15, 5));
+    EXPECT_NEAR(hole.X(), 60.0, 1e-6);
+    EXPECT_NEAR(hole.Y(), 15.0, 1e-6);
+    EXPECT_NEAR(hole.Z(), 5.0, 1e-6);
+    const gp_Pnt far = placed(*mirrored[0], gp_Pnt(0, 0, 0));
+    EXPECT_NEAR(std::min(far.X(), 2 * 60.0 - far.X()), 40.0, 1e-6);
+
+    const QUuid secondPin = pins[1]->id, firstPin = pins[0]->id, mirroredPlate = mirrored[0]->id; // the vector grows below
+
+    // A free pin mated onto the second copy follows it; the copies follow the pin they copy.
+    Component loose = componentOf(a.model, a.pinFile);
+    loose.placement.position = gp_XYZ(-50, 0, 0);
+    a.model.components.push_back(loose);
+    assembly::rebuild(a.model, a.cache, a.dir.path());
+    const Component* last = a.model.component(secondPin);
+    ASSERT_NE(last, nullptr); // copies keep their ids through a rebuild
+    const doc::PartModel& pinPart = *a.model.components[1].part;
+    Mate onTop = mateOf(a.model, MateType::Coincident, faceRef(*a.model.component(loose.id), faceOf(pinPart, flatAt(0, -1))),
+                        faceRef(*last, faceOf(pinPart, flatAt(30, 1))));
+    assembly::orient(a.model, onTop);
+    a.model.mates.push_back(onTop);
+    Mate inLine = mateOf(a.model, MateType::Concentric, faceRef(*a.model.component(loose.id), faceOf(pinPart, cylinder(5))),
+                         faceRef(*last, faceOf(pinPart, cylinder(5))));
+    assembly::orient(a.model, inLine);
+    a.model.mates.push_back(inLine);
+    row.spacing = 30.0;
+    a.model.pattern(row.id)->spacing = 30.0;
+    assembly::rebuild(a.model, a.cache, a.dir.path());
+    for (const Mate& m : a.model.mates) {
+        EXPECT_EQ(m.state, MateState::Ok) << m.name.toStdString() << ": " << m.message.toStdString();
+    }
+    const gp_Pnt stacked = placed(*a.model.component(loose.id), gp_Pnt(0, 0, 0));
+    EXPECT_NEAR(stacked.X(), 80.0, 1e-6);
+    EXPECT_NEAR(stacked.Y(), 15.0, 1e-6);
+    EXPECT_NEAR(stacked.Z(), 40.0, 1e-6);
+
+    // Saved and opened, the patterns come back and make the same copies (the copies are not stored).
+    const QString path = a.dir.filePath(QStringLiteral("patterns.blasm"));
+    QString error;
+    ASSERT_TRUE(assembly::saveAssembly(a.model, path, &error)) << error.toStdString();
+    assembly::LoadedAssembly loaded = assembly::loadAssembly(path);
+    ASSERT_TRUE(loaded.ok) << loaded.error.toStdString();
+    EXPECT_EQ(loaded.model.components.size(), 3u);
+    ASSERT_EQ(loaded.model.patterns.size(), 3u);
+    for (size_t i = 0; i < 3; ++i) {
+        EXPECT_TRUE(loaded.model.patterns[i].sameInput(a.model.patterns[i])) << i;
+    }
+    AssemblyModel reopened = loaded.model;
+    assembly::rebuild(reopened, a.cache, a.dir.path());
+    ASSERT_EQ(reopened.components.size(), a.model.components.size());
+    for (const Mate& m : reopened.mates) {
+        EXPECT_EQ(m.state, MateState::Ok) << m.name.toStdString() << ": " << m.message.toStdString();
+    }
+    EXPECT_NEAR(placed(*reopened.component(secondPin), gp_Pnt(0, 0, 0)).X(), 80.0, 1e-6);
+    EXPECT_TRUE(assembly::sameInput(reopened, a.model));
+    const gp_Pnt again = placed(*reopened.component(loose.id), gp_Pnt(0, 0, 0));
+    EXPECT_NEAR(again.X(), 80.0, 1e-6);
+
+    // Deleting the pin takes its pattern, its copies and the mates to them.
+    EXPECT_EQ(assembly::deleteComponents(a.model, {pinId}), 4);
+    EXPECT_EQ(a.model.patterns.size(), 2u);
+    EXPECT_EQ(a.model.component(firstPin), nullptr);
+    // A copy is not deleted on its own.
+    EXPECT_EQ(assembly::deleteComponents(a.model, {mirroredPlate}), 0);
+    EXPECT_NE(a.model.component(mirroredPlate), nullptr);
+    EXPECT_EQ(assembly::deletePattern(a.model, mirror.id), 0);
+    EXPECT_EQ(a.model.patterns.size(), 1u);
+}

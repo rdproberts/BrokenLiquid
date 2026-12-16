@@ -126,6 +126,9 @@ bool saveAssembly(const AssemblyModel& m, const QString& path, QString* error, c
 
     json components = json::array();
     for (const Component& c : m.components) {
+        if (c.isCopy()) {
+            continue; // made again from its pattern
+        }
         const QString absolute = QDir::cleanPath(QFileInfo(c.file).absoluteFilePath());
         json j{{"id", idOf(c.id)},
                {"name", str(c.name)},
@@ -150,6 +153,33 @@ bool saveAssembly(const AssemblyModel& m, const QString& path, QString* error, c
         components.push_back(std::move(j));
     }
     model["components"] = std::move(components);
+
+    if (!m.patterns.empty()) {
+        json patterns = json::array();
+        for (const ComponentPattern& p : m.patterns) {
+            json seeds = json::array();
+            for (const QUuid& s : p.seeds) {
+                seeds.push_back(idOf(s));
+            }
+            json j{{"id", idOf(p.id)},
+                   {"name", str(p.name)},
+                   {"kind", p.kind == ComponentPattern::Kind::Circular ? "circular"
+                            : p.kind == ComponentPattern::Kind::Mirror ? "mirror"
+                                                                       : "linear"},
+                   {"seeds", std::move(seeds)},
+                   {"direction", refJson(p.direction)},
+                   {"count", p.count},
+                   {"spacing", p.spacing}};
+            if (p.reverse) {
+                j["reverse"] = true;
+            }
+            if (p.suppressed) {
+                j["suppressed"] = true;
+            }
+            patterns.push_back(std::move(j));
+        }
+        model["patterns"] = std::move(patterns);
+    }
 
     json mates = json::array();
     for (const Mate& mate : m.mates) {
@@ -260,6 +290,27 @@ LoadedAssembly loadAssembly(const QString& path) {
             c.suppressed = j.value("suppressed", false);
             c.transparent = j.value("transparent", false);
             m.components.push_back(std::move(c));
+        }
+        for (const json& j : model.value("patterns", json::array())) {
+            ComponentPattern p;
+            p.id = uuid(j, "id");
+            if (p.id.isNull()) {
+                p.id = QUuid::createUuid();
+            }
+            p.name = qstr(j, "name");
+            const std::string kind = j.value("kind", std::string("linear"));
+            p.kind = kind == "circular" ? ComponentPattern::Kind::Circular
+                     : kind == "mirror" ? ComponentPattern::Kind::Mirror
+                                        : ComponentPattern::Kind::Linear;
+            for (const json& s : j.value("seeds", json::array())) {
+                p.seeds.push_back(QUuid::fromString(QString::fromStdString(s.get<std::string>())));
+            }
+            p.direction = refFrom(j.at("direction"));
+            p.count = j.value("count", 2);
+            p.spacing = j.value("spacing", 20.0);
+            p.reverse = j.value("reverse", false);
+            p.suppressed = j.value("suppressed", false);
+            m.patterns.push_back(std::move(p));
         }
         for (const json& j : model.value("mates", json::array())) {
             Mate mate;

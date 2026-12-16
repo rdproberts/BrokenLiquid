@@ -62,6 +62,13 @@ struct Component {
     ComponentState state = ComponentState::Ok;
     QString message; // why it is missing or failed, or what is missing in a sub-assembly
     int freedom = 6; // degrees of freedom the mates leave (0 for fixed components)
+    // A copy a component pattern made (not stored; made again by every rebuild, with the same id).
+    QUuid pattern;    // null: the user's own component
+    QUuid seed;       // what it is a copy of
+    int copy = 0;     // 1, 2, ...: how many steps from the seed
+    gp_Trsf turnOver; // a mirrored copy: the mirror in the part's own plane that makes its placement a turn
+
+    bool isCopy() const { return !pattern.isNull(); }
 };
 
 // One side of a mate: a face or edge of a component, one of its standard planes or its origin; with
@@ -110,10 +117,41 @@ struct Mate {
     std::array<std::shared_ptr<const ResolvedRef>, 2> resolved;
 };
 
+// Copies of components in a row, round an axis or mirrored about a plane (PLAN.md 12.1). The copies
+// are components of the model that the rebuild makes and places from their seeds; they can be mated
+// to, and are counted, exported and checked like the others, but not moved on their own.
+//
+// A placement cannot mirror, so a mirrored copy is the same part turned: its mirror image when the
+// part is the same on both sides of one of its own planes (most are), turned over when it is not.
+struct ComponentPattern {
+    enum class Kind { Linear, Circular, Mirror };
+    QUuid id = QUuid::createUuid();
+    QString name; // "ComponentPattern1"
+    Kind kind = Kind::Linear;
+    std::vector<QUuid> seeds;
+    // Linear: along a straight edge, an axis or a plane's normal; Circular: round an axis (a
+    // cylindrical face, a circular edge or a straight edge); Mirror: a flat face or a plane. Of a
+    // component or the assembly's own.
+    MateRef direction;
+    bool reverse = false;
+    int count = 2;         // with the seeds (always 2 for Mirror)
+    double spacing = 20.0; // Linear: mm from one copy to the next; Circular: degrees (0: evenly round)
+    bool suppressed = false;
+
+    // Filled by the rebuild.
+    QString message; // why it made no copies, or which mirrored copies are turned over instead
+
+    bool sameInput(const ComponentPattern& o) const {
+        return id == o.id && name == o.name && kind == o.kind && seeds == o.seeds && direction == o.direction &&
+               reverse == o.reverse && count == o.count && spacing == o.spacing && suppressed == o.suppressed;
+    }
+};
+
 struct AssemblyModel {
     QUuid fileId = QUuid::createUuid();
-    std::vector<Component> components;
+    std::vector<Component> components; // the copies of patterns last
     std::vector<Mate> mates;
+    std::vector<ComponentPattern> patterns;
     Units units;
     std::vector<doc::CustomProperty> properties;
     // What add-ons stored in the file; kept unchanged for when the add-on is there (ADR 0009).
@@ -124,6 +162,8 @@ struct AssemblyModel {
     Component* component(const QUuid& id);
     const Mate* mate(const QUuid& id) const;
     Mate* mate(const QUuid& id);
+    const ComponentPattern* pattern(const QUuid& id) const;
+    ComponentPattern* pattern(const QUuid& id);
 };
 
 // Whether two models are made of the same (what the rebuild fills in is not compared).
@@ -133,5 +173,14 @@ bool sameInput(const AssemblyModel& a, const AssemblyModel& b);
 QString componentName(const AssemblyModel& model, const QString& file);
 // "Concentric2": the type's name with the first number no mate uses yet.
 QString mateName(const AssemblyModel& model, MateType type);
+// "ComponentPattern1", likewise.
+QString patternName(const AssemblyModel& model);
+
+// Deletes the components with the mates to them and the copies patterns make of them; a pattern left
+// with nothing to copy goes too. A pattern's copies are not deleted on their own (they are skipped).
+// Returns how many mates went.
+int deleteComponents(AssemblyModel& model, const std::vector<QUuid>& ids);
+// Deletes a pattern, its copies and the mates to them; how many mates went.
+int deletePattern(AssemblyModel& model, const QUuid& id);
 
 } // namespace bl::assembly

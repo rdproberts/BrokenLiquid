@@ -53,6 +53,7 @@ namespace bl::assembly {
 class AssemblyDocument;
 class PartCache;
 struct Component;
+struct ComponentPattern;
 struct Mate;
 }
 namespace bl::drawing {
@@ -246,6 +247,7 @@ private:
     void openAssembly(const QString& path);
     bool saveAssembly(DocumentView* view, bool saveAs);
     void startMate(const QUuid& editing = {});
+    void startComponentPattern(int kind, const QUuid& editing = {}); // assembly::ComponentPattern::Kind
     void startMoveComponent(bool rotate);
     void startInterference();
     void showBom();
@@ -262,6 +264,7 @@ private:
                         const std::function<void(assembly::Component&)>& change);
     void deleteComponents(const QList<QUuid>& ids);
     void editMates(const QString& label, const QList<QUuid>& ids, const std::function<void(assembly::Mate&)>& change);
+    void editPattern(const QString& label, const QUuid& id, const std::function<void(assembly::ComponentPattern&)>& change);
     void deleteMates(const QList<QUuid>& ids);
     // A part file was saved: open assemblies that use it show the new version.
     void reloadAssembliesUsing(const QString& partPath);

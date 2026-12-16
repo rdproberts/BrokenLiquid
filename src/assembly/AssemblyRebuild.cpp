@@ -6,6 +6,12 @@
 #include "doc/Archive.h"
 #include "doc/PartFile.h"
 #include "doc/Rebuild.h"
+#include "kernel/ShapeInfo.h"
+
+#include <BRep_Builder.hxx>
+#include <TopoDS_Compound.hxx>
+#include <gp_Ax1.hxx>
+#include <gp_Ax2.hxx>
 
 #include <QDir>
 #include <QDirIterator>
@@ -17,7 +23,12 @@
 #include <spdlog/spdlog.h>
 
 #include <algorithm>
+#include <array>
 #include <chrono>
+#include <cmath>
+#include <map>
+#include <numbers>
+#include <optional>
 
 namespace bl::assembly {
 namespace {
@@ -173,9 +184,219 @@ std::map<QUuid, QString> partFilesIn(const QString& folder) {
     return out;
 }
 
+namespace {
+
+// Where a pattern's copies go, in the assembly's coordinates; nullopt (with `why`) if its direction
+// is gone or is no direction.
+std::optional<gp_Ax1> patternAxis(const AssemblyModel& model, const ComponentPattern& p, QString& why) {
+    const Component* owner = p.direction.component.isNull() ? nullptr : model.component(p.direction.component);
+    if (!p.direction.component.isNull() && (!owner || !owner->part)) {
+        why = QObject::tr("The component its direction is on is gone.");
+        return std::nullopt;
+    }
+    const MateGeometry g = mateGeometry(p.direction, owner ? owner->part.get() : nullptr);
+    if (!g.primitive) {
+        why = g.why.isEmpty() ? QObject::tr("Its direction is gone.") : g.why;
+        return std::nullopt;
+    }
+    using Kind = solver::Primitive::Kind;
+    const solver::Primitive& prim = *g.primitive;
+    const bool axis = prim.kind == Kind::Line || prim.kind == Kind::Cylinder || prim.kind == Kind::Circle || prim.kind == Kind::Cone;
+    const bool plane = prim.kind == Kind::Plane;
+    switch (p.kind) {
+    case ComponentPattern::Kind::Linear:
+        if (!axis && !plane) {
+            why = QObject::tr("A linear pattern goes along a straight edge, an axis or a flat face's normal.");
+            return std::nullopt;
+        }
+        break;
+    case ComponentPattern::Kind::Circular:
+        if (!axis) {
+            why = QObject::tr("A circular pattern goes round an axis: a cylindrical face, a circular edge or a straight edge.");
+            return std::nullopt;
+        }
+        break;
+    case ComponentPattern::Kind::Mirror:
+        if (!plane) {
+            why = QObject::tr("Components are mirrored about a flat face or a plane.");
+            return std::nullopt;
+        }
+        break;
+    }
+    gp_Ax1 out(gp_Pnt(prim.point.x(), prim.point.y(), prim.point.z()), gp_Dir(prim.direction.x(), prim.direction.y(), prim.direction.z()));
+    if (owner) {
+        out.Transform(owner->placement.trsf());
+    }
+    if (p.reverse) {
+        out.Reverse();
+    }
+    return out;
+}
+
+// Where the pattern puts `copy` of `seed`.
+Placement copyPlacement(const ComponentPattern& p, const gp_Ax1& axis, const Component& seed, const Component& copy) {
+    gp_Trsf t;
+    switch (p.kind) {
+    case ComponentPattern::Kind::Linear: t.SetTranslation(gp_Vec(axis.Direction()) * (p.spacing * copy.copy)); break;
+    case ComponentPattern::Kind::Circular:
+        t.SetRotation(axis, (p.spacing == 0.0 ? 360.0 / p.count : p.spacing) * copy.copy * std::numbers::pi / 180.0);
+        break;
+    case ComponentPattern::Kind::Mirror:
+        // Two mirrors make a turn: the plane's, and one of the part's own (see turnOver()).
+        t.SetMirror(gp_Ax2(axis.Location(), axis.Direction()));
+        return Placement::of(t * seed.placement.trsf() * copy.turnOver);
+    }
+    return Placement::of(t * seed.placement.trsf());
+}
+
+// Which of a part's own planes (through the middle of its box, square to its X, Y and Z) it is the
+// same on both sides of. The sides are compared by the centre of the volume and the products of
+// inertia, which a part that is the same on both sides cannot tell apart.
+struct Symmetry {
+    std::array<bool, 3> same{};
+    gp_Pnt middle;
+};
+
+Symmetry symmetryOf(const doc::PartModel& part) {
+    BRep_Builder builder;
+    TopoDS_Compound all;
+    builder.MakeCompound(all);
+    for (const doc::Body& b : part.bodies) {
+        if (!b.shape.IsNull()) {
+            builder.Add(all, b.shape);
+        }
+    }
+    const kernel::MassProperties m = kernel::massProperties(all, 1.0);
+    const Extent extent = extentOf(part);
+    const double largest = std::max({m.principal[0], m.principal[1], m.principal[2], 1e-12});
+    Symmetry out;
+    out.middle = gp_Pnt(extent.middle.x(), extent.middle.y(), extent.middle.z());
+    for (int i = 0; i < 3 && m.hasVolume; ++i) {
+        out.same[i] = std::abs(m.centre.Coord(i + 1) - extent.middle[i]) <= 1e-6 * extent.size;
+        for (int j = 0; j < 3; ++j) {
+            out.same[i] = out.same[i] && (j == i || std::abs(m.inertia[i][j]) <= 1e-6 * largest);
+        }
+    }
+    return out;
+}
+
+// The mirror in one of the part's own planes that, after the mirror in `normal`, places a copy of
+// `seed`: the plane the part is the same on both sides of, nearest square to `normal`; if there is
+// none, the nearest square (the copy is turned over, not mirrored) and `symmetric` is false.
+gp_Trsf turnOver(const Component& seed, const Symmetry& symmetry, const gp_Dir& normal, bool& symmetric) {
+    const gp_Dir local = normal.Transformed(seed.placement.trsf().Inverted());
+    std::array<int, 3> order{0, 1, 2};
+    std::ranges::stable_sort(order, [&local](int a, int b) { return std::abs(local.Coord(a + 1)) > std::abs(local.Coord(b + 1)); });
+    const auto it = std::ranges::find_if(order, [&symmetry](int i) { return symmetry.same[i]; });
+    symmetric = it != order.end();
+    const int axis = symmetric ? *it : order[0];
+    gp_Trsf t;
+    t.SetMirror(gp_Ax2(symmetry.middle, gp_Dir(axis == 0 ? 1 : 0, axis == 1 ? 1 : 0, axis == 2 ? 1 : 0)));
+    return t;
+}
+
+} // namespace
+
+void makeCopies(AssemblyModel& model) {
+    std::erase_if(model.components, [](const Component& c) { return c.isCopy(); });
+    std::map<const doc::PartModel*, Symmetry> symmetries; // each part worked out once
+    for (ComponentPattern& p : model.patterns) {
+        p.message.clear();
+        if (p.suppressed) {
+            continue;
+        }
+        if (p.count < 2) {
+            p.message = QObject::tr("A pattern has at least 2 of each component: the one there is and a copy.");
+            continue;
+        }
+        QString why;
+        const std::optional<gp_Ax1> axis = patternAxis(model, p, why);
+        if (!axis) {
+            p.message = why;
+            continue;
+        }
+        int seeds = 0;
+        QStringList turned;
+        const int count = p.kind == ComponentPattern::Kind::Mirror ? 2 : p.count;
+        for (const QUuid& id : p.seeds) {
+            const Component* found = model.component(id);
+            if (!found || found->isCopy() || found->suppressed) {
+                continue;
+            }
+            ++seeds;
+            const Component seed = *found; // the vector grows below
+            gp_Trsf over;
+            if (p.kind == ComponentPattern::Kind::Mirror && seed.part) {
+                bool symmetric = true;
+                auto [known, fresh] = symmetries.try_emplace(seed.part.get());
+                if (fresh) {
+                    known->second = symmetryOf(*seed.part);
+                }
+                over = turnOver(seed, known->second, axis->Direction(), symmetric);
+                if (!symmetric) {
+                    turned << seed.name;
+                }
+            }
+            for (int k = 1; k < count; ++k) {
+                Component c = seed;
+                c.id = QUuid::createUuidV5(p.id, seed.id.toByteArray() + QByteArray::number(k));
+                c.name = p.kind == ComponentPattern::Kind::Mirror ? QStringLiteral("%1 (mirrored)").arg(seed.name)
+                                                                 : QStringLiteral("%1 #%2").arg(seed.name).arg(k + 1);
+                c.fixed = true;
+                c.freedom = 0;
+                c.pattern = p.id;
+                c.seed = seed.id;
+                c.copy = k;
+                c.turnOver = over;
+                c.placement = copyPlacement(p, *axis, seed, c);
+                model.components.push_back(std::move(c));
+            }
+        }
+        if (seeds == 0) {
+            p.message = QObject::tr("None of its components is there.");
+        } else if (!turned.isEmpty()) {
+            p.message = QObject::tr("%1 is not the same on both sides of any of its own planes: its copy is turned "
+                                    "over, not its mirror image.")
+                            .arg(turned.join(QStringLiteral(", ")));
+        }
+    }
+}
+
+bool placeCopies(AssemblyModel& model) {
+    std::map<QUuid, std::optional<gp_Ax1>> axes;
+    bool moved = false;
+    for (Component& c : model.components) {
+        if (!c.isCopy()) {
+            continue;
+        }
+        const ComponentPattern* p = model.pattern(c.pattern);
+        const Component* seed = model.component(c.seed);
+        if (!p || !seed) {
+            continue;
+        }
+        auto [axis, fresh] = axes.try_emplace(p->id);
+        if (fresh) {
+            QString why;
+            axis->second = patternAxis(model, *p, why);
+        }
+        if (!axis->second) {
+            continue;
+        }
+        const Placement placed = copyPlacement(*p, *axis->second, *seed, c);
+        const bool same = placed.position.IsEqual(c.placement.position, 1e-9) &&
+                          std::abs(std::abs(placed.rotation.Dot(c.placement.rotation)) - 1.0) < 1e-12;
+        if (!same) {
+            c.placement = placed;
+            moved = true;
+        }
+    }
+    return moved;
+}
+
 void rebuild(AssemblyModel& model, PartCache& cache, const QString& folder, const QString& file) {
     const auto started = std::chrono::steady_clock::now();
     const PartCache::Opening opening(cache, file);
+    std::erase_if(model.components, [](const Component& c) { return c.isCopy(); }); // made again below
     std::optional<std::map<QUuid, QString>> byId; // searched once, when a file is missing
     for (Component& c : model.components) {
         c.part.reset();
@@ -220,6 +441,7 @@ void rebuild(AssemblyModel& model, PartCache& cache, const QString& folder, cons
             c.fileId = entry.part->fileId;
         }
     }
+    makeCopies(model);
     const solver::Result result = solve(model);
     spdlog::info("assembly: rebuilt {} components, {} mates in {} ms ({} solver iterations)", model.components.size(),
                  model.mates.size(),
@@ -331,7 +553,19 @@ void orient(const AssemblyModel& model, Mate& mate) {
     }
 }
 
+static solver::Result solveOnce(AssemblyModel& model, const std::optional<Drag>& drag);
+
 solver::Result solve(AssemblyModel& model, const std::optional<Drag>& drag) {
+    solver::Result result = solveOnce(model, drag);
+    // Copies follow their seeds; what is mated to a copy follows it in turn.
+    if (placeCopies(model)) {
+        result = solveOnce(model, drag);
+        placeCopies(model);
+    }
+    return result;
+}
+
+static solver::Result solveOnce(AssemblyModel& model, const std::optional<Drag>& drag) {
     const SolverParts in = solverParts(model);
     std::vector<solver::Mate> mates;
     std::vector<Mate*> solved; // the model's mate for each solver mate

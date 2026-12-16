@@ -833,6 +833,29 @@ std::vector<Scenario> scenarios(const QString& partsDir) {
         r.time([&] { result = assembly::exportUrdf(m, QStringLiteral("vice"), dir.filePath(QStringLiteral("vice.urdf"))); });
         r.check(result.ok && result.links == 11 && result.moving == 6, "not the vice's 10 links with 6 moving joints");
     });
+    // The vice's components copied by one pattern: an edit that rebuilds it (the parts are open already).
+    const auto patterned = [](Run& r, assembly::ComponentPattern::Kind kind, int count, size_t copies) {
+        QTemporaryDir dir;
+        assembly::AssemblyModel m = bench::viceAssembly(dir.path()).model;
+        assembly::ComponentPattern p;
+        p.kind = kind;
+        p.count = count;
+        p.spacing = 300.0;
+        p.direction = assembly::MateRef{.kind = assembly::MateRef::Kind::Plane, .plane = 2};
+        for (const assembly::Component& c : m.components) {
+            p.seeds.push_back(c.id);
+        }
+        m.patterns.push_back(p);
+        assembly::PartCache cache;
+        assembly::rebuild(m, cache, dir.path());
+        r.time([&] { assembly::rebuild(m, cache, dir.path()); });
+        const auto made = std::count_if(m.components.begin(), m.components.end(), [](const assembly::Component& c) { return c.isCopy(); });
+        r.check(static_cast<size_t>(made) == copies && allMated(m), "not every copy was made, or a mate failed");
+    };
+    add("assembly.pattern.vice-20", "Rebuild the bench vice copied 20 times in a row (190 copies, mates solved)",
+        [patterned](Run& r) { patterned(r, assembly::ComponentPattern::Kind::Linear, 20, 190); });
+    add("assembly.mirror.vice", "Rebuild the bench vice mirrored about a plane (each part checked for a plane it is the same on both sides of)",
+        [patterned](Run& r) { patterned(r, assembly::ComponentPattern::Kind::Mirror, 2, 10); });
     add("assembly.interference.vice", "Interference detection over the ten components of the bench vice", [](Run& r) {
         QTemporaryDir dir;
         assembly::AssemblyModel m = bench::viceAssembly(dir.path()).model;

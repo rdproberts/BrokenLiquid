@@ -83,6 +83,12 @@ void AssemblyDocument::preview(const std::function<void(AssemblyModel&)>& change
     }
     AssemblyModel next = *m_dragStart;
     change(next);
+    const auto samePatterns = [](const AssemblyModel& a, const AssemblyModel& b) {
+        return std::ranges::equal(a.patterns, b.patterns, [](const ComponentPattern& x, const ComponentPattern& y) { return x.sameInput(y); });
+    };
+    if (!samePatterns(next, *m_dragStart)) {
+        makeCopies(next); // a pattern being made or changed
+    }
     solve(next);
     setModel(std::move(next));
 }

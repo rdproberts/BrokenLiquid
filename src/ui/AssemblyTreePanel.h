@@ -17,7 +17,8 @@ class QTreeWidgetItem;
 namespace bl::ui {
 
 // The assembly's tree (PLAN.md 6.8, 7.4): its planes and origin, the components with how free they
-// still are, and the Mates folder with each mate's state. Under each component, the mates that hold
+// still are, the component patterns with the copies they make, and the Mates folder with each mate's
+// state. Under each component, the mates that hold
 // it. Like the Feature Tree, the panel only asks; the main window turns requests into undoable
 // transactions.
 class AssemblyTreePanel : public QWidget {
@@ -53,6 +54,10 @@ signals:
     void mateFlipRequested(const QUuid& mate);
     void mateRenameRequested(const QUuid& mate, const QString& name);
     void mateDeleteRequested(const QList<QUuid>& mates);
+    void patternEditRequested(const QUuid& pattern);
+    void patternSuppressRequested(const QUuid& pattern, bool suppressed);
+    void patternRenameRequested(const QUuid& pattern, const QString& name);
+    void patternDeleteRequested(const QUuid& pattern);
 
 private:
     void rebuild();

@@ -812,6 +812,61 @@ assembly.export(FOLDER + "two.step")
     EXPECT_TRUE(assembly::loadAssembly(folder.filePath(QStringLiteral("two.blasm"))).ok);
 }
 
+TEST_F(Python, ComponentPatternsAndMirrors) {
+    const QString out = run(QString::fromLatin1(kPlate) + QStringLiteral(R"(
+part.save(FOLDER + "plate.blpart")
+assembly = bl.new_assembly()
+a = assembly.insert(part)
+b = assembly.insert(FOLDER + "plate.blpart", at=(0, 0, 50))
+row = assembly.linear_pattern(b, a.faces(normal="+X")[0], 3, 150)
+print(row.name, row.kind, [round(c.position[0]) for c in row.copies], row.copies[0].pattern == row, b.pattern)
+ring = assembly.circular_pattern([b], a.faces(type="cylinder", radius=5)[0], 4)
+print(len(ring.copies), sorted({round(c.position[2]) for c in ring.copies}))
+mirrored = assembly.mirror(b, a.faces(normal="+X")[0])
+print(mirrored.kind, [round(v) + 0 for v in mirrored.copies[0].position], repr(mirrored.message))
+row.count = 4
+print(len(assembly.components), [c.name for c in row.copies][-1])
+for wrong in (lambda: setattr(row.copies[0], "fixed", False), lambda: row.copies[0].delete(),
+              lambda: assembly.circular_pattern(b, a.faces(normal="+Z")[0], 3), lambda: assembly.linear_pattern(row.copies[0], "Top", 2, 5)):
+    try:
+        wrong()
+    except bl.Error as e:
+        print("refused:", e)
+assembly.save(FOLDER + "patterns.blasm")
+ring.delete()
+print(len(assembly.patterns), len(assembly.components))
+b.delete()
+print(len(assembly.patterns), len(assembly.components))
+import warnings
+odd = bl.new_part()  # the same on neither side of any of its planes: a boss off the middle, standing up
+s = odd.sketch(on="Front")
+s.rectangle_center((0, 0), width=40, height=30)
+odd.extrude(s, depth=10)
+s = odd.sketch(on="Front")
+s.circle((12, 7), 3)
+odd.extrude(s, depth=25)
+odd.save(FOLDER + "odd.blpart")
+o = assembly.insert(FOLDER + "odd.blpart", at=(30, 0, 0))
+with warnings.catch_warnings(record=True) as said:
+    warnings.simplefilter("always")
+    turned = assembly.mirror(o, "Right")
+print([round(v) + 0 for v in turned.copies[0].position], len(said), "turned over" in turned.message)
+)"));
+    const QStringList lines = out.split(QLatin1Char('\n'));
+    EXPECT_EQ(lines.value(0), QStringLiteral("ComponentPattern1 linear [150, 300] True None")) << out.toStdString();
+    EXPECT_EQ(lines.value(1), QStringLiteral("3 [50]")) << out.toStdString();
+    EXPECT_EQ(lines.value(2), QStringLiteral("mirror [100, 0, 50] ''")) << out.toStdString(); // 50 beyond the face at x 50
+    EXPECT_EQ(lines.value(3), QStringLiteral("9 plate<2> #4")) << out.toStdString(); // 2 + 3 + 3 + 1
+    EXPECT_EQ(out.count(QStringLiteral("refused:")), 4) << out.toStdString();
+    EXPECT_EQ(lines.value(8), QStringLiteral("2 6")) << out.toStdString();
+    EXPECT_EQ(lines.value(9), QStringLiteral("0 1")) << out.toStdString();
+    EXPECT_EQ(lines.value(10), QStringLiteral("[-30, 0, 0] 1 True")) << out.toStdString();
+    const assembly::LoadedAssembly saved = assembly::loadAssembly(folder.filePath(QStringLiteral("patterns.blasm")));
+    ASSERT_TRUE(saved.ok);
+    EXPECT_EQ(saved.model.components.size(), 2u); // the copies are made again, not stored
+    EXPECT_EQ(saved.model.patterns.size(), 3u);
+}
+
 TEST_F(Python, ErrorsAreReportedWithTheirLine) {
     const QString script = write(QStringLiteral("broken.py"), "import helper\nprint(helper.NAME)\nraise ValueError('nope')\n");
     write(QStringLiteral("helper.py"), "NAME = 'first'\n");

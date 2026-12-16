@@ -63,6 +63,12 @@ QUuid partFileId(const QString& path);
 // The part and assembly files in `folder` and below by their file id, for finding moved files.
 std::map<QUuid, QString> partFilesIn(const QString& folder);
 
+// Makes the copies of the model's patterns again (dropping the ones it had), placed from where the
+// seeds are now; sets each pattern's message. The parts must be loaded.
+void makeCopies(AssemblyModel& model);
+// Moves the copies to where their seeds and directions put them now; whether any moved.
+bool placeCopies(AssemblyModel& model);
+
 // Opens every component's part (through `cache`) and solves the mates. A component whose file is not
 // where the model says is searched for by its file id in `folder` (the assembly's folder) and below.
 // `file`: the assembly's own file, if it has one (a component that uses it fails).

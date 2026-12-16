@@ -135,9 +135,14 @@ assembly.mate("coincident", base.faces(normal="+Z")[0], pin.faces(normal="-Z")[0
 print(pin.freedom, assembly.interferences())
 for row in assembly.bom():
     print(row["quantity"], row["part_number"], row["mass"])
+row = assembly.linear_pattern(pin, base.faces(normal="+X")[0], 4, 25)  # four pins, 25 mm apart
+assembly.mirror(pin, "Right")                                          # and one across the Right plane
+row.count = 6                                                          # the copies follow
 ```
 
-An assembly uses files: save a part before inserting it.
+An assembly uses files: save a part before inserting it. A pattern's copies are components too
+(`component.pattern` says which pattern makes one); they follow what they copy and are changed
+through the pattern.
 
 ## Without the window
 
@@ -468,14 +473,18 @@ An assembly document.
 - `components`
 - `mates`
 - `origin`
+- `patterns`: Its component patterns and mirrors. Their copies are in `components` too, after the others.
 - `properties` (can be set)
 - `bom(parts_only=False) -> list`: The bill of materials: a list of dictionaries (the mass of one in g, None without a material).
+- `circular_pattern(components, axis, count, angle=None, *, reverse=False, name="") -> ComponentPattern`: Copies round an axis (a cylindrical face, a circular edge or a straight edge), `angle` degrees apart; evenly all the way round without one.
 - `component(name) -> Component`
 - `export(path, quality='normal')`: Writes what is visible as .step, .iges, .brep, .stl, .obj, .glb or .3mf; or as .urdf for robot simulators, with a link for each component, joints from the mates and the meshes in a folder beside it (warnings say what it could not keep).
 - `insert(source, at=None, fixed=None) -> Component`: Adds a saved part or assembly (a document or a file name). The first one is fixed.
 - `interferences() -> list`: Where components run into each other: (component, component, mm³), the largest first.
+- `linear_pattern(components, along, count, spacing, *, reverse=False, name="") -> ComponentPattern`: Copies of a component (or a list of them) in a row along a straight edge or a flat face's normal, `spacing` apart. The copies follow what they copy; they can be mated to, but not moved on their own.
 - `mass_properties() -> dict`: {"volume": mm³, "area": mm², "mass": g (None if a part has no material), "center": (x, y, z)}
 - `mate(type, first, second, value=None, *, flip=None, aligned=None, name="") -> Mate`: Joins two faces, edges or planes: "coincident", "parallel", "perpendicular", "tangent", "concentric", "distance", "angle" or "lock". The components move the least they can.
+- `mirror(components, plane, *, name="") -> ComponentPattern`: A copy of each component on the other side of a plane (a flat face or a plane of the assembly). A part that is the same on both sides of one of its own planes becomes its mirror image; one that is not is turned over instead, and the pattern's message says so.
 - `plane(name) -> Reference`: The assembly's "Front", "Top" or "Right" plane, to mate.
 
 ### Component
@@ -490,9 +499,10 @@ A part or sub-assembly in an assembly.
 - `name` (can be set)
 - `origin`
 - `path`
+- `pattern`: The pattern that makes it, or None for a component of its own.
 - `position` (can be set): Where its part's origin is. Mates put a floating component back where it fits, as near as they allow.
 - `suppressed` (can be set)
-- `delete()`: Deletes it with its mates.
+- `delete()`: Deletes it with its mates and the copies patterns make of it.
 - `edge_at(point) -> Edge`: The edge nearest to a point, in the part's own coordinates.
 - `edges(**filters) -> list[Edge]`: Its edges. Filters as for Part.edges(), in the part's own directions.
 - `face_at(point) -> Face`: The face nearest to a point, in the part's own coordinates.
@@ -545,6 +555,21 @@ A view on a sheet.
 - `position` (can be set): Where the model's origin is: mm from the sheet's lower left corner.
 - `scale`: 0.5 is 1:2.
 - `delete()`
+
+### ComponentPattern
+
+Copies of components in a row, round an axis or mirrored.
+
+- `copies`: The components it makes.
+- `count` (can be set): How many of each component, with the one copied.
+- `kind`: "linear", "circular" or "mirror".
+- `message`: Why it makes no copies, or what is not quite as asked; empty when all is well.
+- `name` (can be set)
+- `reverse` (can be set)
+- `seeds`: The components it copies.
+- `spacing` (can be set): mm from one copy to the next in a row; degrees round an axis (0: evenly all the way round).
+- `suppressed` (can be set)
+- `delete()`: Deletes it, its copies and the mates to them.
 
 ### Pattern
 

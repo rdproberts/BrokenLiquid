@@ -14,6 +14,7 @@
 #include <QVBoxLayout>
 
 #include <algorithm>
+#include <map>
 #include <set>
 
 namespace bl::ui {
@@ -22,7 +23,7 @@ namespace {
 constexpr int kKindRole = Qt::UserRole + 1;
 constexpr int kIdRole = Qt::UserRole + 2;
 
-enum Kind { Other = 0, ComponentItem, MateItem, PlaneItem, OriginItem };
+enum Kind { Other = 0, ComponentItem, MateItem, PlaneItem, OriginItem, PatternItem };
 
 QUuid idOf(const QTreeWidgetItem* item) { return QUuid::fromString(item->data(0, kIdRole).toString()); }
 int kindOf(const QTreeWidgetItem* item) { return item->data(0, kKindRole).toInt(); }
@@ -127,6 +128,8 @@ AssemblyTreePanel::AssemblyTreePanel(QWidget* parent)
     connect(m_tree, &QTreeWidget::itemActivated, this, [this](QTreeWidgetItem* item) {
         if (kindOf(item) == MateItem) {
             emit mateEditRequested(idOf(item));
+        } else if (kindOf(item) == PatternItem) {
+            emit patternEditRequested(idOf(item));
         } else if (kindOf(item) == ComponentItem) {
             emit openPartRequested(idOf(item));
         }
@@ -224,9 +227,39 @@ void AssemblyTreePanel::rebuild() {
         }
     };
 
+    // Each pattern after the components, with its copies under it.
+    std::map<QUuid, QTreeWidgetItem*> patterns;
+    const auto patternNode = [&](const assembly::ComponentPattern& p) {
+        QTreeWidgetItem* item = addNode(nullptr, PatternItem, p.id.toString(QUuid::WithoutBraces), p.name,
+                                        p.kind == assembly::ComponentPattern::Kind::Linear     ? QStringLiteral("linear-pattern")
+                                        : p.kind == assembly::ComponentPattern::Kind::Circular ? QStringLiteral("circular-pattern")
+                                                                                               : QStringLiteral("mirror"));
+        m_tree->takeTopLevelItem(m_tree->indexOfTopLevelItem(item));
+        item->setToolTip(0, p.message);
+        if (!p.message.isEmpty()) {
+            item->setForeground(0, warningColor());
+        } else if (p.suppressed) {
+            item->setForeground(0, quietColor());
+        }
+        if (p.suppressed) {
+            QFont font = item->font(0);
+            font.setItalic(true);
+            item->setFont(0, font);
+        }
+        return item;
+    };
+    for (const assembly::ComponentPattern& p : model.patterns) {
+        patterns[p.id] = patternNode(p);
+    }
+
     for (const assembly::Component& c : model.components) {
+        QTreeWidgetItem* parent = root;
+        if (c.isCopy()) {
+            const auto it = patterns.find(c.pattern);
+            parent = it != patterns.end() ? it->second : root;
+        }
         QTreeWidgetItem* item =
-            addNode(root, ComponentItem, c.id.toString(QUuid::WithoutBraces), componentText(c), componentIcon(c));
+            addNode(parent, ComponentItem, c.id.toString(QUuid::WithoutBraces), componentText(c), componentIcon(c));
         item->setToolTip(0, componentTip(c));
         if (c.state != assembly::ComponentState::Ok) {
             item->setForeground(0, errorColor());
@@ -253,6 +286,9 @@ void AssemblyTreePanel::rebuild() {
         if (c.assembly) {
             addInside(item, *c.assembly, addInside);
         }
+    }
+    for (const assembly::ComponentPattern& p : model.patterns) {
+        root->addChild(patterns[p.id]);
     }
     QTreeWidgetItem* mates = addNode(root, Other, QStringLiteral("mates"), tr("Mates"), QStringLiteral("tree-folder"));
     for (const assembly::Mate& m : model.mates) {
@@ -341,6 +377,13 @@ void AssemblyTreePanel::addComponentActions(QMenu& menu, const QList<QUuid>& ids
         [this, main] { emit openPartRequested(main); })
         ->setEnabled(c->state == assembly::ComponentState::Ok);
     menu.addSeparator();
+    if (c->isCopy()) {
+        // Made again from what it copies: changed through its pattern.
+        add({}, tr("Edit Pattern"), [this, pattern = c->pattern] { emit patternEditRequested(pattern); });
+        add({}, tr("Isolate"), [this, ids] { emit isolateRequested(ids); })->setToolTip(tr("Hide the other components"));
+        add({}, tr("Show All"), [this] { emit isolateRequested({}); });
+        return;
+    }
     add({}, c->fixed ? tr("Float") : tr("Fix"), [this, ids, fix = !c->fixed] { emit fixRequested(ids, fix); });
     add(icon(c->hidden ? QStringLiteral("show") : QStringLiteral("hide")), c->hidden ? tr("Show") : tr("Hide"),
         [this, ids, show = c->hidden] { emit visibilityRequested(ids, show); });
@@ -385,6 +428,33 @@ void AssemblyTreePanel::showContextMenu(const QPoint& pos) {
         }
         addComponentActions(menu, ids, c->id);
         menu.exec(where);
+        return;
+    }
+    if (kindOf(item) == PatternItem) {
+        const assembly::ComponentPattern* p = model.pattern(idOf(item));
+        if (!p) {
+            return;
+        }
+        QAction* edit = menu.addAction(icon(QStringLiteral("linear-pattern")), tr("Edit Pattern"));
+        QAction* suppress = menu.addAction(p->suppressed ? tr("Unsuppress") : tr("Suppress"));
+        menu.addSeparator();
+        QAction* rename = menu.addAction(tr("Rename…"));
+        QAction* remove = menu.addAction(icon(QStringLiteral("delete")), tr("Delete"));
+        QAction* chosen = menu.exec(where);
+        if (chosen == edit) {
+            emit patternEditRequested(p->id);
+        } else if (chosen == suppress) {
+            emit patternSuppressRequested(p->id, !p->suppressed);
+        } else if (chosen == rename) {
+            bool ok = false;
+            const QString name =
+                QInputDialog::getText(this, tr("Rename Pattern"), tr("Name:"), QLineEdit::Normal, p->name, &ok);
+            if (ok && !name.trimmed().isEmpty()) {
+                emit patternRenameRequested(p->id, name.trimmed());
+            }
+        } else if (chosen == remove) {
+            emit patternDeleteRequested(p->id);
+        }
         return;
     }
     if (kindOf(item) == MateItem) {
