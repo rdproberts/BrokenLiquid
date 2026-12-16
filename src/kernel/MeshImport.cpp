@@ -591,7 +591,7 @@ TopoDS_Shape shapeOfMesh(const MeshBody& mesh) {
     if (mesh.triangles.empty()) {
         return {};
     }
-        // The pieces that hang together by their edges: each closed one gets its planes, cylinders, cones
+    // The pieces that hang together by their edges: each closed one gets its planes, cylinders, cones
     // and spheres back (MeshSolid.cpp); the rest keep their facets.
     std::vector<int> parent(mesh.triangles.size());
     for (size_t i = 0; i < parent.size(); ++i) {

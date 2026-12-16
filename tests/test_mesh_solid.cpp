@@ -17,18 +17,16 @@
 #include <BRepPrimAPI_MakeTorus.hxx>
 #include <BRep_Tool.hxx>
 #include <GeomAbs_SurfaceType.hxx>
-#include <TopExp.hxx>
 #include <NCollection_IndexedMap.hxx>
-#include <TopTools_ShapeMapHasher.hxx>
+#include <TopExp.hxx>
 #include <TopExp_Explorer.hxx>
+#include <TopTools_ShapeMapHasher.hxx>
 #include <TopoDS.hxx>
 #include <TopoDS_Edge.hxx>
-#include <gp_Ax2.hxx>
-
-#include <gtest/gtest.h>
-
 #include <chrono>
 #include <filesystem>
+#include <gp_Ax2.hxx>
+#include <gtest/gtest.h>
 #include <map>
 #include <numbers>
 
@@ -44,11 +42,13 @@ fs::path testDir() {
 }
 
 // The first solid of `shape` written as `extension` and read back.
-TopoDS_Shape roundTrip(const TopoDS_Shape& shape, const char* extension, MeshQuality quality = MeshQuality::Normal) {
+TopoDS_Shape roundTrip(const TopoDS_Shape& shape, const char* extension,
+                       MeshQuality quality = MeshQuality::Normal) {
     const fs::path file = testDir() / (std::string("part.") + extension);
     ExportOptions options;
     options.quality = quality;
-    const ExportResult out = exportBodies({ExportBody{"Part", detachedCopy(shape)}}, file, *exportFormatFor(file), options);
+    const ExportResult out =
+        exportBodies({ExportBody{"Part", detachedCopy(shape)}}, file, *exportFormatFor(file), options);
     EXPECT_TRUE(out.ok) << out.error;
     const ImportResult in = importFile(file);
     EXPECT_TRUE(in.ok) << in.error;
@@ -69,14 +69,19 @@ std::map<GeomAbs_SurfaceType, int> faceKinds(const TopoDS_Shape& shape) {
     return kinds;
 }
 
-double volumeOf(const TopoDS_Shape& shape) { return massProperties(shape, 0).volume; }
+double volumeOf(const TopoDS_Shape& shape) {
+    return massProperties(shape, 0).volume;
+}
 
 // A plate with a countersunk hole through it and a round boss on top.
 TopoDS_Shape plate() {
     TopoDS_Shape s = BRepPrimAPI_MakeBox(60.0, 40.0, 10.0).Shape();
-    s = BRepAlgoAPI_Cut(s, BRepPrimAPI_MakeCylinder(gp_Ax2(gp_Pnt(20, 20, -1), gp::DZ()), 6.0, 12.0).Shape()).Shape();
-    s = BRepAlgoAPI_Cut(s, BRepPrimAPI_MakeCone(gp_Ax2(gp_Pnt(20, 20, 7), gp::DZ()), 6.0, 10.0, 4.0).Shape()).Shape();
-    s = BRepAlgoAPI_Fuse(s, BRepPrimAPI_MakeCylinder(gp_Ax2(gp_Pnt(45, 20, 10), gp::DZ()), 8.0, 12.0).Shape()).Shape();
+    s = BRepAlgoAPI_Cut(s, BRepPrimAPI_MakeCylinder(gp_Ax2(gp_Pnt(20, 20, -1), gp::DZ()), 6.0, 12.0).Shape())
+            .Shape();
+    s = BRepAlgoAPI_Cut(s, BRepPrimAPI_MakeCone(gp_Ax2(gp_Pnt(20, 20, 7), gp::DZ()), 6.0, 10.0, 4.0).Shape())
+            .Shape();
+    s = BRepAlgoAPI_Fuse(s, BRepPrimAPI_MakeCylinder(gp_Ax2(gp_Pnt(45, 20, 10), gp::DZ()), 8.0, 12.0).Shape())
+            .Shape();
     return s;
 }
 
@@ -92,7 +97,7 @@ TEST(MeshSolid, PlanesCylindersAndConesComeBack) {
         std::map<GeomAbs_SurfaceType, int> kinds = faceKinds(back);
         EXPECT_EQ(kinds[GeomAbs_Cylinder], 2); // the hole and the boss
         EXPECT_EQ(kinds[GeomAbs_Cone], 1);     // the countersink
-                EXPECT_EQ(kinds[GeomAbs_Plane], 7);    // the plate's six sides and the boss's top
+        EXPECT_EQ(kinds[GeomAbs_Plane], 7);    // the plate's six sides and the boss's top
         EXPECT_EQ(kinds.size(), 3u);
         // The true faces measure as the part did, not as its facets.
         EXPECT_NEAR(volumeOf(back), volumeOf(original), 1e-3 * volumeOf(original));
@@ -103,7 +108,7 @@ TEST(MeshSolid, ItCanBeFilleted) {
     const TopoDS_Shape back = roundTrip(plate(), "stl");
     ASSERT_FALSE(back.IsNull());
     // Round the foot of the boss: the circle where it meets the plate's top.
-        // One edge of it is enough: the round runs on round the circle.
+    // One edge of it is enough: the round runs on round the circle.
     BRepFilletAPI_MakeFillet fillet(back);
     NCollection_IndexedMap<TopoDS_Shape, TopTools_ShapeMapHasher> edges;
     TopExp::MapShapes(back, TopAbs_EDGE, edges);
@@ -112,7 +117,8 @@ TEST(MeshSolid, ItCanBeFilleted) {
         double first = 0, last = 0;
         const Handle(Geom_Curve) c = BRep_Tool::Curve(TopoDS::Edge(edges(i)), first, last);
         const gp_Pnt mid = c.IsNull() ? gp_Pnt() : c->Value((first + last) / 2);
-        if (!c.IsNull() && std::abs(mid.Z() - 10) < 1e-3 && std::abs(mid.Distance(gp_Pnt(45, 20, 10)) - 8) < 1e-3) {
+        if (!c.IsNull() && std::abs(mid.Z() - 10) < 1e-3 &&
+            std::abs(mid.Distance(gp_Pnt(45, 20, 10)) - 8) < 1e-3) {
             if (circles++ == 0) {
                 fillet.Add(2.0, TopoDS::Edge(edges(i)));
             }
@@ -150,13 +156,15 @@ TEST(MeshSolid, RoundedEdgesAreCylinders) {
 TEST(MeshSolid, CrossingHolesAndFreeformStillMakeSolids) {
     // A hole across a round bar: the two cylinders meet along a curve that is not a circle.
     TopoDS_Shape bar = BRepPrimAPI_MakeCylinder(gp_Ax2(gp_Pnt(0, 0, 0), gp::DZ()), 20.0, 60.0).Shape();
-    bar = BRepAlgoAPI_Cut(bar, BRepPrimAPI_MakeCylinder(gp_Ax2(gp_Pnt(-30, 0, 30), gp::DX()), 5.0, 60.0).Shape()).Shape();
+    bar = BRepAlgoAPI_Cut(bar,
+                          BRepPrimAPI_MakeCylinder(gp_Ax2(gp_Pnt(-30, 0, 30), gp::DX()), 5.0, 60.0).Shape())
+              .Shape();
     const TopoDS_Shape back = roundTrip(bar, "stl");
     ASSERT_FALSE(back.IsNull());
     EXPECT_TRUE(BRepCheck_Analyzer(back).IsValid());
     EXPECT_NEAR(volumeOf(back), volumeOf(bar), 0.01 * volumeOf(bar));
 
-        // A ball: one sphere again.
+    // A ball: one sphere again.
     const TopoDS_Shape ball = BRepPrimAPI_MakeSphere(15.0).Shape();
     const auto start = std::chrono::steady_clock::now();
     const TopoDS_Shape round = roundTrip(ball, "stl");
@@ -164,7 +172,7 @@ TEST(MeshSolid, CrossingHolesAndFreeformStillMakeSolids) {
     EXPECT_TRUE(BRepCheck_Analyzer(round).IsValid());
     EXPECT_EQ(faceKinds(round)[GeomAbs_Sphere], 1);
     EXPECT_NEAR(volumeOf(round), volumeOf(ball), 1e-3 * volumeOf(ball));
-        EXPECT_LT(std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count(), 5.0);
+    EXPECT_LT(std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count(), 5.0);
 
     // A torus is none of them: its facets stay, as a solid.
     const TopoDS_Shape ring = BRepPrimAPI_MakeTorus(20.0, 5.0).Shape();

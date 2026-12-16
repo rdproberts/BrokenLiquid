@@ -22,11 +22,11 @@
 #include <Geom_Line.hxx>
 #include <Geom_Plane.hxx>
 #include <Geom_SphericalSurface.hxx>
+#include <NCollection_IndexedMap.hxx>
 #include <Precision.hxx>
 #include <ShapeBuild_ReShape.hxx>
 #include <ShapeFix_Edge.hxx>
 #include <ShapeFix_Face.hxx>
-#include <NCollection_IndexedMap.hxx>
 #include <Standard_Failure.hxx>
 #include <TopExp.hxx>
 #include <TopExp_Explorer.hxx>
@@ -38,6 +38,11 @@
 #include <TopoDS_Solid.hxx>
 #include <TopoDS_Vertex.hxx>
 #include <TopoDS_Wire.hxx>
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <cstdint>
+#include <functional>
 #include <gp_Ax2.hxx>
 #include <gp_Ax3.hxx>
 #include <gp_Circ.hxx>
@@ -46,23 +51,16 @@
 #include <gp_Lin.hxx>
 #include <gp_Pln.hxx>
 #include <gp_Sphere.hxx>
+#include <limits>
+#include <map>
 #include <math_Gauss.hxx>
 #include <math_Jacobi.hxx>
 #include <math_Matrix.hxx>
 #include <math_Vector.hxx>
-
-#include <algorithm>
-#include <chrono>
-#include <cmath>
-#include <cstdint>
-#include <functional>
-#include <limits>
-#include <map>
 #include <numbers>
 #include <optional>
 #include <set>
 #include <unordered_map>
-
 
 namespace bl::kernel {
 namespace {
@@ -71,8 +69,10 @@ constexpr double kPi = std::numbers::pi;
 constexpr double kMaxFacetAngle = 40.0 * kPi / 180.0; // between neighbouring facets of one curved face
 constexpr double kMinFacetAngle = 0.02 * kPi / 180.0;
 // Longer than this, and the piece keeps its facets: 2 s, and 0.4 ms a triangle, 30 s at most.
-double secondsFor(size_t triangles) { return std::min(2.0 + 4e-4 * static_cast<double>(triangles), 30.0); }
-constexpr int kMaxIntersections = 64;                 // general surface crossings worked out per piece
+double secondsFor(size_t triangles) {
+    return std::min(2.0 + 4e-4 * static_cast<double>(triangles), 30.0);
+}
+constexpr int kMaxIntersections = 64; // general surface crossings worked out per piece
 
 struct OutOfTime {};
 
@@ -82,7 +82,7 @@ enum class Kind { Plane, Cylinder, Cone, Sphere };
 struct Surface {
     Kind kind = Kind::Plane;
     gp_Pln plane;
-    gp_Ax3 axes;       // Cylinder: on the axis; Cone: at the apex, pointing into the cone; Sphere: at the centre
+    gp_Ax3 axes; // Cylinder: on the axis; Cone: at the apex, pointing into the cone; Sphere: at the centre
     double radius = 0; // Cylinder, Sphere
     double angle = 0;  // Cone: half its opening angle
 };
@@ -92,7 +92,8 @@ double signedDistance(const Surface& s, const gp_XYZ& p) {
     const gp_XYZ o = s.axes.Location().XYZ();
     const gp_XYZ d = s.axes.Direction().XYZ();
     switch (s.kind) {
-    case Kind::Plane: return (p - s.plane.Location().XYZ()).Dot(s.plane.Axis().Direction().XYZ());
+    case Kind::Plane:
+        return (p - s.plane.Location().XYZ()).Dot(s.plane.Axis().Direction().XYZ());
     case Kind::Cylinder: {
         const gp_XYZ w = p - o;
         return (w - d * w.Dot(d)).Modulus() - s.radius;
@@ -103,7 +104,8 @@ double signedDistance(const Surface& s, const gp_XYZ& p) {
         const double rho = (w - d * h).Modulus();
         return rho * std::cos(s.angle) - h * std::sin(s.angle);
     }
-    case Kind::Sphere: return (p - o).Modulus() - s.radius;
+    case Kind::Sphere:
+        return (p - o).Modulus() - s.radius;
     }
     return 0;
 }
@@ -494,7 +496,7 @@ private:
     const std::vector<gp_Pnt>& m_nodes;
     std::vector<std::array<int, 3>> m_tris;
     std::chrono::steady_clock::time_point m_deadline;
-    std::vector<int> m_twin; // half-edge 3t+k runs from corner k of triangle t to corner k+1
+    std::vector<int> m_twin;      // half-edge 3t+k runs from corner k of triangle t to corner k+1
     std::vector<gp_XYZ> m_normal; // unit, out of the body
     std::vector<double> m_area;
     std::vector<Atom> m_atoms;
@@ -533,7 +535,8 @@ bool Recogniser::connect() {
     std::unordered_map<std::uint64_t, std::vector<int>> edges; // by sorted node pair
     edges.reserve(n * 2);
     const auto key = [](int a, int b) {
-        return (static_cast<std::uint64_t>(std::min(a, b)) << 32) | static_cast<std::uint32_t>(std::max(a, b));
+        return (static_cast<std::uint64_t>(std::min(a, b)) << 32) |
+               static_cast<std::uint32_t>(std::max(a, b));
     };
     for (size_t t = 0; t < n; ++t) {
         for (int k = 0; k < 3; ++k) {
@@ -588,7 +591,9 @@ bool Recogniser::connect() {
     }
     std::unordered_map<std::uint64_t, int> directed;
     directed.reserve(n * 3);
-    const auto run = [](int a, int b) { return (static_cast<std::uint64_t>(a) << 32) | static_cast<std::uint32_t>(b); };
+    const auto run = [](int a, int b) {
+        return (static_cast<std::uint64_t>(a) << 32) | static_cast<std::uint32_t>(b);
+    };
     for (int h = 0; h < static_cast<int>(3 * n); ++h) {
         directed[run(from(h), to(h))] = h;
     }
@@ -738,7 +743,8 @@ double Recogniser::span(const Atom& atom, const Surface& s) const {
     return hi - lo;
 }
 
-std::optional<Surface> Recogniser::fitTo(Kind kind, const std::vector<int>& atoms, const Surface* start) const {
+std::optional<Surface> Recogniser::fitTo(Kind kind, const std::vector<int>& atoms,
+                                         const Surface* start) const {
     std::set<int> corners;
     std::vector<gp_XYZ> normals, centres;
     std::vector<double> areas;
@@ -771,10 +777,17 @@ std::optional<Surface> Recogniser::fitTo(Kind kind, const std::vector<int>& atom
     }
     std::optional<Surface> s;
     switch (kind) {
-    case Kind::Cylinder: s = fitCylinder(points, normals, areas, from ? &*from : nullptr); break;
-    case Kind::Cone: s = fitCone(points, normals, areas, centres, from ? &*from : nullptr); break;
-    case Kind::Sphere: s = fitSphere(points, from ? &*from : nullptr); break;
-    case Kind::Plane: break;
+    case Kind::Cylinder:
+        s = fitCylinder(points, normals, areas, from ? &*from : nullptr);
+        break;
+    case Kind::Cone:
+        s = fitCone(points, normals, areas, centres, from ? &*from : nullptr);
+        break;
+    case Kind::Sphere:
+        s = fitSphere(points, from ? &*from : nullptr);
+        break;
+    case Kind::Plane:
+        break;
     }
     if (!s || (s->kind != Kind::Cone && s->radius > 100 * m_size)) {
         return std::nullopt;
@@ -797,7 +810,8 @@ bool Recogniser::fits(const Surface& s, const std::vector<int>& atoms) const {
 }
 
 // The atoms next to `members` that lie on `s` too, refitting it as it grows.
-std::vector<int> Recogniser::grow(Surface& s, std::vector<int> members, const std::vector<bool>& taken) const {
+std::vector<int> Recogniser::grow(Surface& s, std::vector<int> members,
+                                  const std::vector<bool>& taken) const {
     std::set<int> in(members.begin(), members.end());
     std::vector<int> queue = members;
     size_t lastFit = members.size();
@@ -816,7 +830,8 @@ std::vector<int> Recogniser::grow(Surface& s, std::vector<int> members, const st
             members.push_back(b);
             queue.push_back(b);
             if (members.size() >= lastFit * 3 / 2 + 2) {
-                if (const std::optional<Surface> better = fitTo(s.kind, members, &s); better && fits(*better, members)) {
+                if (const std::optional<Surface> better = fitTo(s.kind, members, &s);
+                    better && fits(*better, members)) {
                     s = *better;
                 }
                 lastFit = members.size();
@@ -914,9 +929,12 @@ void Recogniser::curvedRegions() {
 
 Handle(Geom_Surface) Recogniser::surfaceOf(const Surface& s, const std::vector<int>& triangles) const {
     switch (s.kind) {
-    case Kind::Plane: return new Geom_Plane(s.plane);
-    case Kind::Cylinder: return new Geom_CylindricalSurface(s.axes, s.radius);
-    case Kind::Sphere: return new Geom_SphericalSurface(s.axes, s.radius);
+    case Kind::Plane:
+        return new Geom_Plane(s.plane);
+    case Kind::Cylinder:
+        return new Geom_CylindricalSurface(s.axes, s.radius);
+    case Kind::Sphere:
+        return new Geom_SphericalSurface(s.axes, s.radius);
     case Kind::Cone: {
         // Placed as far along the axis as the face reaches, so that its radius there is not zero.
         double h = 0;
@@ -1019,7 +1037,7 @@ TopoDS_Shape Recogniser::build() {
             builder.UpdateVertex(v, d);
         }
     };
-    const auto makeEdge = [&](const Handle(Geom_Curve)& c, double t0, double t1, const TopoDS_Vertex& v0,
+    const auto makeEdge = [&](const Handle(Geom_Curve) & c, double t0, double t1, const TopoDS_Vertex& v0,
                               const TopoDS_Vertex& v1) {
         TopoDS_Edge e;
         builder.MakeEdge(e, c, Precision::Confusion());
@@ -1035,7 +1053,8 @@ TopoDS_Shape Recogniser::build() {
     };
     const auto lineEdge = [&](int a, int b) {
         const gp_Pnt pa = node(a), pb = node(b);
-        return makeEdge(new Geom_Line(pa, gp_Dir(gp_Vec(pa, pb))), 0.0, pa.Distance(pb), vertexAt(a), vertexAt(b));
+        return makeEdge(new Geom_Line(pa, gp_Dir(gp_Vec(pa, pb))), 0.0, pa.Distance(pb), vertexAt(a),
+                        vertexAt(b));
     };
     // Straight edges along a run of nodes, one per straight stretch.
     const auto polyline = [&](const std::vector<int>& run) {
@@ -1067,7 +1086,8 @@ TopoDS_Shape Recogniser::build() {
     };
     // A circle through the run that lies on both surfaces (round a shared axis, or where a plane
     // cuts a round surface square to its axis).
-    const auto circleAlong = [&](int ra, int rb, const std::vector<int>& run, bool closed) -> std::vector<TopoDS_Edge> {
+    const auto circleAlong = [&](int ra, int rb, const std::vector<int>& run,
+                                 bool closed) -> std::vector<TopoDS_Edge> {
         std::vector<gp_XYZ> points;
         gp_XYZ mean(0, 0, 0);
         for (size_t i = 0; i + (closed ? 1 : 0) < run.size(); ++i) {
@@ -1130,7 +1150,8 @@ TopoDS_Shape Recogniser::build() {
     };
     int intersections = 0;
     // The curve where two surfaces meet, along the run.
-    const auto meetingCurve = [&](int ra, int rb, const std::vector<int>& run, bool closed) -> std::vector<TopoDS_Edge> {
+    const auto meetingCurve = [&](int ra, int rb, const std::vector<int>& run,
+                                  bool closed) -> std::vector<TopoDS_Edge> {
         if (++intersections > kMaxIntersections) {
             return {};
         }
@@ -1293,7 +1314,7 @@ TopoDS_Shape Recogniser::build() {
                     }
                 }
             }
-                                    if (edges.empty()) {
+            if (edges.empty()) {
                 edges = polyline(run);
             }
             // Each edge as far off its two faces' surfaces as it is, at most.
@@ -1340,18 +1361,22 @@ TopoDS_Shape Recogniser::build() {
     for (size_t r = 0; r < m_regions.size(); ++r) {
         checkTime();
         const Region& region = m_regions[r];
-        const Handle(Geom_Surface)& surface = surfaces[r];
+        const Handle(Geom_Surface) & surface = surfaces[r];
         // Does the surface face out of the body here?
         const int t = region.triangles.front();
         const auto& tri = m_tris[static_cast<size_t>(t)];
         const gp_Pnt centre((node(tri[0]).XYZ() + node(tri[1]).XYZ() + node(tri[2]).XYZ()) / 3);
         double u = 0, v = 0;
         switch (region.surface.kind) {
-        case Kind::Plane: ElSLib::Parameters(region.surface.plane, centre, u, v); break;
+        case Kind::Plane:
+            ElSLib::Parameters(region.surface.plane, centre, u, v);
+            break;
         case Kind::Cylinder:
             ElSLib::Parameters(Handle(Geom_CylindricalSurface)::DownCast(surface)->Cylinder(), centre, u, v);
             break;
-        case Kind::Cone: ElSLib::Parameters(Handle(Geom_ConicalSurface)::DownCast(surface)->Cone(), centre, u, v); break;
+        case Kind::Cone:
+            ElSLib::Parameters(Handle(Geom_ConicalSurface)::DownCast(surface)->Cone(), centre, u, v);
+            break;
         case Kind::Sphere:
             ElSLib::Parameters(Handle(Geom_SphericalSurface)::DownCast(surface)->Sphere(), centre, u, v);
             break;
@@ -1416,7 +1441,7 @@ TopoDS_Shape Recogniser::build() {
     if (fixed.ShapeType() != TopAbs_SHELL) {
         return {};
     }
-        shell = TopoDS::Shell(fixed);
+    shell = TopoDS::Shell(fixed);
     // Edges of curved faces: their curves on the faces matched to their 3D curves.
     {
         NCollection_IndexedMap<TopoDS_Shape, TopTools_ShapeMapHasher> edges;
@@ -1451,7 +1476,7 @@ TopoDS_Shape Recogniser::build() {
             continue;
         }
         checkTime();
-                const TopoDS_Shape now = context->Apply(made[r]);
+        const TopoDS_Shape now = context->Apply(made[r]);
         for (TopExp_Explorer it(now, TopAbs_FACE); it.More(); it.Next()) {
             const TopoDS_Face& face = TopoDS::Face(it.Current());
             if (!BRepCheck_Analyzer(face).IsValid()) {
@@ -1471,8 +1496,9 @@ TopoDS_Shape Recogniser::build() {
 
 } // namespace
 
-TopoDS_Shape recognisedShell(const std::vector<gp_Pnt>& nodes, const std::vector<std::array<int, 3>>& triangles) {
-        if (triangles.size() < 4 || triangles.size() > kMaxRecognisedTriangles) {
+TopoDS_Shape recognisedShell(const std::vector<gp_Pnt>& nodes,
+                             const std::vector<std::array<int, 3>>& triangles) {
+    if (triangles.size() < 4 || triangles.size() > kMaxRecognisedTriangles) {
         return {};
     }
     try {

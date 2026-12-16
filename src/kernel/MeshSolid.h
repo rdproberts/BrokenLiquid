@@ -7,10 +7,9 @@
 // modelled one.
 
 #include <TopoDS_Shape.hxx>
-#include <gp_Pnt.hxx>
-
 #include <array>
 #include <cstddef>
+#include <gp_Pnt.hxx>
 #include <vector>
 
 namespace bl::kernel {
@@ -22,6 +21,7 @@ constexpr std::size_t kMaxRecognisedTriangles = 120000;
 // `triangles` (indices into `nodes`) hang together by their edges, each edge shared by two of them.
 // Null when the piece is not closed, cannot be oriented, or its faces could not be joined into a
 // valid body; the caller then keeps the facets.
-TopoDS_Shape recognisedShell(const std::vector<gp_Pnt>& nodes, const std::vector<std::array<int, 3>>& triangles);
+TopoDS_Shape recognisedShell(const std::vector<gp_Pnt>& nodes,
+                             const std::vector<std::array<int, 3>>& triangles);
 
 } // namespace bl::kernel
