@@ -13,7 +13,7 @@ namespace bl::doc {
 
 // A value of the model an equation can set or read.
 struct ModelValue {
-    enum class Kind { Length, Angle, Count };
+    enum class Kind { Length, Angle, Count, Number };
     QString name;       // "Sketch1.D1", "Extrude1.Depth"
     Kind kind = Kind::Length;
     double value = 0.0; // mm, radians, or a count

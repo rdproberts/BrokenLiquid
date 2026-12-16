@@ -46,6 +46,10 @@ QString nextName(doc::PartModel& m, const doc::Feature& f) {
     case FeatureType::Revolve: return f.revolve.cut ? numbered("RevolveCut", m.revolveCutCount) : numbered("Revolve", m.revolveCount);
     case FeatureType::Fillet: return numbered("Fillet", m.filletCount);
     case FeatureType::Chamfer: return numbered("Chamfer", m.chamferCount);
+    case FeatureType::Primitive: {
+        const size_t i = static_cast<size_t>(f.primitive.kind);
+        return numbered(doc::primitiveNames.at(i), m.primitiveCounts.at(i));
+    }
     case FeatureType::Shell: return numbered("Shell", m.shellCount);
     case FeatureType::Draft: return numbered("Draft", m.draftCount);
     case FeatureType::Plane: return numbered("Plane", m.planeCount);
@@ -78,7 +82,7 @@ void insertFeature(doc::PartModel& m, const doc::Feature& f) {
 PyFeature add(const PyPart& part, doc::Feature f, const std::string& name) {
     doc::Document& d = part.part();
     if (f.type == FeatureType::Extrude || f.type == FeatureType::Revolve || f.type == FeatureType::Sweep ||
-        f.type == FeatureType::Loft) {
+        f.type == FeatureType::Loft || f.type == FeatureType::Primitive) {
         f.body = QUuid::createUuid();
     }
     const QString own = [&] {
@@ -116,6 +120,35 @@ PyFeature add(const PyPart& part, doc::Feature f, const std::string& name) {
 void change(const PyPart& part, const QString& what, const std::function<void(doc::PartModel&)>& edit) {
     part.part().transact(what, [&edit](doc::PartModel& m) {
         edit(m);
+        return true;
+    });
+}
+
+// A change to one size can make another impossible, for instance a pipe narrower than its wall.
+void changeDimensions(const PyPart& part, const QString& what, const std::function<void(doc::PartModel&)>& edit) {
+    doc::Document& d = part.part();
+    d.transact(what, [&](doc::PartModel& m) {
+        edit(m);
+        return true;
+    }, [&](const doc::PartModel& m) {
+        // Dimension edits keep the history in order. Check dependent features too, and
+        // validate changed sizes even when suppression skips the build.
+        for (size_t i = 0; i < m.features.size(); ++i) {
+            const auto& f = m.features[i];
+            if (f.type != FeatureType::Primitive) {
+                continue;
+            }
+            const auto& old = d.model().features[i];
+            const bool changed = f.primitive != old.primitive;
+            if (f.state == doc::FeatureState::Error && (changed || old.state != doc::FeatureState::Error)) {
+                fail(QStringLiteral("%1: %2").arg(f.name, f.message));
+            }
+            if (changed && (f.state == doc::FeatureState::Suppressed || f.state == doc::FeatureState::RolledBack)) {
+                if (const auto why = kernel::primitiveSizeError(f.primitive); !why.empty()) {
+                    fail(QStringLiteral("%1: %2").arg(f.name, QString::fromStdString(why)));
+                }
+            }
+        }
         return true;
     });
 }
@@ -338,6 +371,32 @@ PySketch newSketch(const PyPart& part, const py::object& on, const std::string& 
 
 // --- Features -------------------------------------------------------------------------------------------
 
+PyFeature addPrimitive(const PyPart& part, doc::PrimitiveParams p, const py::object& on, const py::object& at,
+                       const py::object& angle, bool reverse, bool cut, bool merge, const std::string& name) {
+    if (!on.is_none()) {
+        p.plane = planeRef(part, on);
+    }
+    if (!at.is_none()) {
+        const auto xy = at.cast<std::vector<py::object>>();
+        if (xy.size() != 2) {
+            throw Error("Give the position as (x, y) on the plane.");
+        }
+        p.x = lengthOf(xy[0], part.get().units());
+        p.y = lengthOf(xy[1], part.get().units());
+    }
+    p.angle = degreesOf(angle);
+    p.reverse = reverse;
+    p.cut = cut;
+    p.merge = merge;
+    if (p.kind == doc::PrimitiveKind::Pipe) {
+        p.followPath = on.is_none() && at.is_none() && p.angle == 0;
+    }
+    doc::Feature f;
+    f.type = FeatureType::Primitive;
+    f.primitive = std::move(p);
+    return add(part, std::move(f), name);
+}
+
 PyFeature extrude(const PyPart& part, const PySketch& sketch, const py::object& depth, bool cut, bool midPlane, bool reverse,
                   const py::object& depth2, const py::object& draft, bool merge, const py::object& upTo, const std::string& name) {
     const Units u = part.get().units();
@@ -513,6 +572,7 @@ const char* typeName(FeatureType type) {
     case FeatureType::Revolve: return "revolve";
     case FeatureType::Fillet: return "fillet";
     case FeatureType::Chamfer: return "chamfer";
+    case FeatureType::Primitive: return "primitive";
     case FeatureType::Shell: return "shell";
     case FeatureType::Draft: return "draft";
     case FeatureType::Plane: return "plane";
@@ -718,7 +778,13 @@ void definePart(py::module_& m) {
                     }
                 });
             })
-        .def_property_readonly("type", [](const PyFeature& f) { return std::string(typeName(f.get().type)); })
+        .def_property_readonly("type", [](const PyFeature& f) {
+            const auto& feature = f.get();
+            if (feature.type == FeatureType::Primitive) {
+                return u8(QString::fromLatin1(doc::primitiveNames.at(static_cast<size_t>(feature.primitive.kind))).toLower());
+            }
+            return std::string(typeName(feature.type));
+        })
         .def_property_readonly("state", [](const PyFeature& f) { return std::string(stateName(f.get().state)); },
                                "\"ok\", \"warning\", \"error\", \"suppressed\" or \"rolled back\".")
         .def_property_readonly("message", [](const PyFeature& f) { return u8(f.get().message); }, "What is wrong, if something is.")
@@ -771,6 +837,124 @@ void definePart(py::module_& m) {
     py::class_<PyPart, PyDocument>(m, "Part", "A part document.")
         .def("sketch", &newSketch, "on"_a = "Front", "name"_a = "",
              "A new sketch on \"Front\", \"Top\", \"Right\", a plane feature or a flat face.")
+        .def(
+            "box",
+            [](const PyPart& part, const py::object& width, const py::object& depth, const py::object& height,
+               const py::object& on, const py::object& at, const py::object& angle, bool reverse, bool cut,
+               bool merge, const std::string& name) {
+                doc::PrimitiveParams p;
+                p.kind = doc::PrimitiveKind::Box;
+                const Units u = part.get().units();
+                p.width = lengthOf(width, u);
+                p.depth = lengthOf(depth, u);
+                p.height = lengthOf(height, u);
+                return addPrimitive(part, p, on, at, angle, reverse, cut, merge, name);
+            },
+            "width"_a, "depth"_a, "height"_a, py::kw_only(), "on"_a = "Front", "at"_a = py::none(),
+            "angle"_a = 0.0, "reverse"_a = false, "cut"_a = false, "merge"_a = true, "name"_a = "",
+            "A box centred on its base. Give the centre as (x, y) on a plane or flat face. Turn by angle in degrees.")
+        .def(
+            "cylinder",
+            [](const PyPart& part, const py::object& diameter, const py::object& height, const py::object& on,
+               const py::object& at, const py::object& angle, bool reverse, bool cut, bool merge,
+               const std::string& name) {
+                doc::PrimitiveParams p;
+                p.kind = doc::PrimitiveKind::Cylinder;
+                const Units u = part.get().units();
+                p.diameter = lengthOf(diameter, u);
+                p.height = lengthOf(height, u);
+                return addPrimitive(part, p, on, at, angle, reverse, cut, merge, name);
+            },
+            "diameter"_a, "height"_a, py::kw_only(), "on"_a = "Front", "at"_a = py::none(), "angle"_a = 0.0,
+            "reverse"_a = false, "cut"_a = false, "merge"_a = true, "name"_a = "",
+            "A cylinder from the base centre along the plane normal. Use reverse=True to go into a face.")
+        .def(
+            "sphere",
+            [](const PyPart& part, const py::object& diameter, const py::object& on, const py::object& at,
+               const py::object& angle, bool cut, bool merge, const std::string& name) {
+                doc::PrimitiveParams p;
+                p.kind = doc::PrimitiveKind::Sphere;
+                const Units u = part.get().units();
+                p.diameter = lengthOf(diameter, u);
+                return addPrimitive(part, p, on, at, angle, false, cut, merge, name);
+            },
+            "diameter"_a, py::kw_only(), "on"_a = "Front", "at"_a = py::none(), "angle"_a = 0.0,
+            "cut"_a = false, "merge"_a = true, "name"_a = "",
+            "A sphere centred at (x, y) on a plane or flat face.")
+        .def(
+            "cone",
+            [](const PyPart& part, const py::object& bottomDiameter, const py::object& height,
+               const py::object& topDiameter, const py::object& on, const py::object& at,
+               const py::object& angle, bool reverse, bool cut, bool merge, const std::string& name) {
+                doc::PrimitiveParams p;
+                p.kind = doc::PrimitiveKind::Cone;
+                const Units u = part.get().units();
+                p.bottomDiameter = lengthOf(bottomDiameter, u);
+                p.height = lengthOf(height, u);
+                p.topDiameter = lengthOf(topDiameter, u);
+                return addPrimitive(part, p, on, at, angle, reverse, cut, merge, name);
+            },
+            "bottom_diameter"_a, "height"_a, "top_diameter"_a = 0.0, py::kw_only(), "on"_a = "Front",
+            "at"_a = py::none(), "angle"_a = 0.0, "reverse"_a = false, "cut"_a = false, "merge"_a = true,
+            "name"_a = "",
+            "A cone from the base centre. Leave top_diameter at zero for a point.")
+        .def(
+            "torus",
+            [](const PyPart& part, const py::object& ringDiameter, const py::object& tubeDiameter,
+               const py::object& on, const py::object& at, const py::object& angle, bool cut, bool merge,
+               const std::string& name) {
+                doc::PrimitiveParams p;
+                p.kind = doc::PrimitiveKind::Torus;
+                const Units u = part.get().units();
+                p.ringDiameter = lengthOf(ringDiameter, u);
+                p.tubeDiameter = lengthOf(tubeDiameter, u);
+                return addPrimitive(part, p, on, at, angle, false, cut, merge, name);
+            },
+            "ring_diameter"_a, "tube_diameter"_a, py::kw_only(), "on"_a = "Front", "at"_a = py::none(),
+            "angle"_a = 0.0, "cut"_a = false, "merge"_a = true, "name"_a = "",
+            "A torus centred on the plane. Measure ring_diameter through the centres of the tube.")
+        .def(
+            "spring",
+            [](const PyPart& part, const py::object& coilDiameter, const py::object& wireDiameter,
+               const py::object& pitch, double turns, bool leftHand, const py::object& on, const py::object& at,
+               const py::object& angle, bool reverse, bool cut, bool merge, const std::string& name) {
+                doc::PrimitiveParams p;
+                p.kind = doc::PrimitiveKind::Spring;
+                const Units u = part.get().units();
+                p.coilDiameter = lengthOf(coilDiameter, u);
+                p.wireDiameter = lengthOf(wireDiameter, u);
+                p.pitch = lengthOf(pitch, u);
+                p.turns = turns;
+                p.leftHand = leftHand;
+                return addPrimitive(part, p, on, at, angle, reverse, cut, merge, name);
+            },
+            "coil_diameter"_a, "wire_diameter"_a, "pitch"_a, "turns"_a, py::kw_only(), "left_hand"_a = false,
+            "on"_a = "Front", "at"_a = py::none(), "angle"_a = 0.0, "reverse"_a = false, "cut"_a = false,
+            "merge"_a = true, "name"_a = "",
+            "A helical spring. Measure coil_diameter to the wire centre. Turns may be fractional.")
+        .def(
+            "pipe",
+            [](const PyPart& part, const py::object& path, const py::object& outerDiameter,
+               const py::object& wall, const py::object& on, const py::object& at, const py::object& angle,
+               bool cut, bool merge, const std::string& name) {
+                doc::PrimitiveParams p;
+                p.kind = doc::PrimitiveKind::Pipe;
+                const Units u = part.get().units();
+                p.outerDiameter = lengthOf(outerDiameter, u);
+                p.wall = lengthOf(wall, u);
+                if (py::isinstance<PySketch>(path)) {
+                    p.path = sketchId(part, path.cast<PySketch>());
+                } else {
+                    for (const PyEdge& e : listOf<PyEdge>(path)) {
+                        sameDocument(part, e);
+                        p.edges.push_back(e.ref());
+                    }
+                }
+                return addPrimitive(part, p, on, at, angle, false, cut, merge, name);
+            },
+            "path"_a, "outer_diameter"_a, "wall"_a = 0.0, py::kw_only(), "on"_a = py::none(),
+            "at"_a = py::none(), "angle"_a = 0.0, "cut"_a = false, "merge"_a = true, "name"_a = "",
+            "A pipe along a sketch, edge or chain of edges. Zero wall makes a rod. Give on or at to relocate its start.")
         .def("extrude", &extrude, "sketch"_a, "depth"_a = py::none(), py::kw_only(), "cut"_a = false, "mid_plane"_a = false,
              "reverse"_a = false, "depth2"_a = py::none(), "draft"_a = py::none(), "merge"_a = true, "up_to"_a = py::none(),
              "name"_a = "", "Extrudes a sketch. `depth2`: also the other way; `up_to`: a face or plane instead of a depth.")
@@ -1135,7 +1319,7 @@ void definePart(py::module_& m) {
                     }
                 }
                 QString error;
-                change(p, QStringLiteral("Set %1").arg(q(name)), [&](doc::PartModel& model) {
+                changeDimensions(p, QStringLiteral("Set %1").arg(q(name)), [&](doc::PartModel& model) {
                     if (!doc::setModelValue(model, q(name), q(text), &error)) {
                         fail(error);
                     }
@@ -1164,7 +1348,7 @@ void definePart(py::module_& m) {
                         fail(QStringLiteral("%1: %2").arg(e.target, e.error));
                     }
                 }
-                change(p, QStringLiteral("Equations"), [&](doc::PartModel& model) { model.equations = all; });
+                changeDimensions(p, QStringLiteral("Equations"), [&](doc::PartModel& model) { model.equations = all; });
             },
             "Variables and equations: {\"Width\": \"40mm\", \"Sketch1.D1\": \"Width / 2\"}. Set a whole new one to change them.")
         .def_property_readonly("volume", [](const PyPart& p) {

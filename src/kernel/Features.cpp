@@ -4,6 +4,7 @@
 #include "sketch/Geometry.h"
 #include "sketch/Spline.h"
 
+#include <BRepAlgoAPI_Check.hxx>
 #include <BRepAlgoAPI_Common.hxx>
 #include <BRepAlgoAPI_Cut.hxx>
 #include <BRepAlgoAPI_Fuse.hxx>
@@ -1145,8 +1146,7 @@ NamedShape trimByFace(const NamedShape& prism, const TopoDS_Face& surface, const
 
 TopoDS_Wire pathWire(const sketch::Sketch& s, const gp_Ax3& plane, std::string* error) {
     const PlaneMap map(plane);
-    NCollection_List<TopoDS_Shape> edges;
-    int count = 0;
+    std::vector<TopoDS_Edge> edges;
     try {
         for (const Curve& c : s.curves()) {
             if (c.construction) {
@@ -1188,25 +1188,37 @@ TopoDS_Wire pathWire(const sketch::Sketch& s, const gp_Ax3& plane, std::string* 
                     edge = BRepBuilderAPI_MakeEdge(circle, u1, u2).Edge();
                 }
             }
-            edges.Append(edge);
-            ++count;
+            edges.push_back(edge);
         }
-        if (count == 0) {
-            fail(error, "the path sketch has no lines or arcs");
+        return pathWire(edges, error);
+    } catch (const Standard_Failure& e) {
+        fail(error, std::string("the path could not be made: ") + e.what());
+        return {};
+    }
+}
+
+TopoDS_Wire pathWire(const std::vector<TopoDS_Edge>& edges, std::string* error) {
+    try {
+        if (edges.empty()) {
+            fail(error, "choose a path with at least one curve or edge");
             return {};
+        }
+        NCollection_List<TopoDS_Shape> chain;
+        for (const auto& edge : edges) {
+            chain.Append(edge);
         }
         BRepBuilderAPI_MakeWire wire;
-        wire.Add(edges);
+        wire.Add(chain);
         if (!wire.IsDone()) {
-            fail(error, "the path's lines and arcs do not join into one chain");
+            fail(error, "the curves or edges do not join into one chain");
             return {};
         }
-        int inWire = 0;
+        size_t inWire = 0;
         for (TopExp_Explorer it(wire.Wire(), TopAbs_EDGE); it.More(); it.Next()) {
             ++inWire;
         }
-        if (inWire != count) {
-            fail(error, "the path's lines and arcs do not join into one chain (there is a gap)");
+        if (inWire != edges.size()) {
+            fail(error, "the path does not join into one chain (there is a gap)");
             return {};
         }
         // A chain: no point where three or more of them meet.
@@ -1214,7 +1226,7 @@ TopoDS_Wire pathWire(const sketch::Sketch& s, const gp_Ax3& plane, std::string* 
         TopExp::MapShapesAndAncestors(wire.Wire(), TopAbs_VERTEX, TopAbs_EDGE, ends);
         for (int i = 1; i <= ends.Extent(); ++i) {
             if (ends(i).Extent() > 2) {
-                fail(error, "the path branches: three or more lines and arcs meet at a point");
+                fail(error, "the path branches where three or more edges meet");
                 return {};
             }
         }
@@ -1313,6 +1325,74 @@ std::optional<gp_Dir> startDirection(const TopoDS_Wire& path) {
 }
 
 } // namespace
+
+NamedShape roundSweep(const TopoDS_Wire& path, double radius, const std::string& feature,
+                      const std::string& side, std::string* error, bool helix) {
+    const auto along = startDirection(path);
+    if (!along) {
+        fail(error, "the path needs a start direction");
+        return {};
+    }
+    const gp_Pnt start = BRep_Tool::Pnt(BRepTools_WireExplorer(path).CurrentVertex());
+    const gp_Circ circle(gp_Ax2(start, *along), radius);
+    const TopoDS_Edge rim = BRepBuilderAPI_MakeEdge(circle);
+    BRepOffsetAPI_MakePipeShell op(path);
+    if (helix) {
+        op.SetMode(true); // the Frenet frame follows the helix continuously
+    } else {
+        op.SetTransitionMode(BRepBuilderAPI_RightCorner);
+    }
+    op.Add(BRepBuilderAPI_MakeWire(rim).Wire());
+    Handle(Watch) watch = new Watch(8.0);
+    op.Build(watch->Start());
+    if (watch->ranOut()) {
+        fail(error, "The sweep took too long. Try a shorter path or fewer turns.");
+        return {};
+    }
+    if (!op.IsDone() || !op.MakeSolid() || !isValid(op.Shape())) {
+        fail(error, watch->stopped() ? kStopped : "The sweep failed. Try a smaller diameter or a gentler bend.");
+        return {};
+    }
+    // A wire can be a single chain and still cross itself. The topology check alone misses
+    // intersections between distant stretches of pipe.
+    if (!helix) {
+        BRepAlgoAPI_Check check(op.Shape(), false, true, watch->Start());
+        if (watch->ranOut() || watch->stopped()) {
+            fail(error, watch->stopped() ? kStopped : "Checking the pipe took too long. Try a simpler path.");
+            return {};
+        }
+        if (!check.IsValid()) {
+            fail(error, "The pipe crosses itself. Check the path and diameter.");
+            return {};
+        }
+    }
+    NamedShape result;
+    result.shape = op.Shape();
+    // Each stretch of wall belongs to the segment that swept it. The order along the
+    // path stays the same when the diameter changes, even if the face order changes.
+    int segment = 0;
+    for (BRepTools_WireExplorer it(path); it.More();) {
+        const TopoDS_Edge edge = it.Current();
+        it.Next();
+        ++segment;
+        // The last rim of a spring keeps its two face names when more turns are added.
+        const auto suffix = helix && !it.More() ? "End" : "(" + std::to_string(segment) + ")";
+        for (const auto& made : op.Generated(edge)) {
+            if (made.ShapeType() == TopAbs_FACE) {
+                result.add(TopoDS::Face(made), feature + "/" + side + suffix);
+            }
+        }
+    }
+    for (TopExp_Explorer it(result.shape, TopAbs_FACE); it.More(); it.Next()) {
+        const TopoDS_Face face = TopoDS::Face(it.Current());
+        if (result.namesOf(face).empty()) {
+            const char* cap = face.IsSame(op.FirstShape()) ? "StartCap" : face.IsSame(op.LastShape()) ? "EndCap" : nullptr;
+            result.add(face, feature + "/" + (cap ? cap : side));
+        }
+    }
+    orientAsInShape(result);
+    return result;
+}
 
 NamedShape sweep(const Profile& profile, const TopoDS_Wire& path, const std::string& feature,
                  const std::string& sketchKey, std::string* error, bool keepNormal) {

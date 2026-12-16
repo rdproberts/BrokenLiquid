@@ -112,7 +112,7 @@ std::vector<QUuid> PatternCommand::eligibleFeatures() const {
         const bool built = f.state == doc::FeatureState::Ok || f.state == doc::FeatureState::Warning;
         if (built && (f.type == doc::FeatureType::Extrude || f.type == doc::FeatureType::Revolve ||
                       f.type == doc::FeatureType::Hole || f.type == doc::FeatureType::Sweep ||
-                      f.type == doc::FeatureType::Loft)) {
+                      f.type == doc::FeatureType::Loft || f.type == doc::FeatureType::Primitive)) {
             out.push_back(f.id);
         }
     }
@@ -195,7 +195,7 @@ void PatternCommand::buildPanel() {
             m_itemChecks.emplace_back(id, check);
         }
         if (eligible.empty()) {
-            items->addText(tr("No extrude, revolve, hole, sweep or loft to copy yet: pattern bodies instead."));
+            items->addText(tr("No feature to copy yet. Choose bodies to pattern."));
         }
     }
 

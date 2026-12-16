@@ -25,6 +25,7 @@ QString valueText(const doc::ModelValue& v, const Units& u) {
     switch (v.kind) {
     case doc::ModelValue::Kind::Length: return QString::fromStdString(units::formatLength(v.value, u));
     case doc::ModelValue::Kind::Angle: return QString::fromStdString(units::formatAngle(v.value, u));
+    case doc::ModelValue::Kind::Number: return QString::number(v.value);
     case doc::ModelValue::Kind::Count: return QString::number(static_cast<long long>(v.value));
     }
     return {};

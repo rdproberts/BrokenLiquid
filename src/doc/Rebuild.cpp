@@ -14,6 +14,8 @@
 #include <BRepGProp.hxx>
 #include <GProp_GProps.hxx>
 #include <BRep_Builder.hxx>
+#include <BRep_Tool.hxx>
+#include <BRepTools_WireExplorer.hxx>
 #include <TopoDS.hxx>
 #include <TopoDS_Compound.hxx>
 #include <NCollection_DataMap.hxx>
@@ -847,7 +849,7 @@ const SketchFeature* usableSketch(PartModel& m, Feature& f, int index, const QUu
 }
 
 bool applyToolToBodies(BuildState& state, const kernel::NamedShape& tool, bool cut, bool merge, const QUuid& newBody,
-                       const QUuid& creator, bool* touched, QString* why) {
+                       const QUuid& creator, bool* touched, QString* why, bool requireRemoval) {
     std::string error;
     *touched = false;
     if (!cut) {
@@ -891,11 +893,23 @@ bool applyToolToBodies(BuildState& state, const kernel::NamedShape& tool, bool c
             *why = tr("The cut failed: %1.").arg(QString::fromStdString(error));
             return false;
         }
-        *touched = true;
         if (!kernel::hasSolid(result.shape)) {
+            *touched = true;
             state.bodies.erase(state.bodies.begin() + static_cast<std::ptrdiff_t>(i)); // cut away completely
             continue;
         }
+        if (requireRemoval) {
+            // A cutter pointing out of its support face can split that face without removing
+            // material. Keep the original body and its names in that case.
+            GProp_GProps before, after;
+            BRepGProp::VolumeProperties(body.shape.shape, before);
+            BRepGProp::VolumeProperties(result.shape, after);
+            if (before.Mass() - after.Mass() <= 64 * std::numeric_limits<double>::epsilon() * before.Mass()) {
+                ++i;
+                continue;
+            }
+        }
+        *touched = true;
         body.shape = std::move(result);
         ++i;
     }
@@ -906,8 +920,8 @@ bool applyToolToBodies(BuildState& state, const kernel::NamedShape& tool, bool c
 // `newBody`, made by `creator`) or cuts it from them. False, with `why`, if a boolean failed;
 // `touched`: whether the tool met any body. Tapped holes it fills or cuts away lose their threads.
 bool applyToolTo(BuildState& state, const kernel::NamedShape& tool, bool cut, bool merge, const QUuid& newBody,
-                 const QUuid& creator, bool* touched, QString* why) {
-    if (!applyToolToBodies(state, tool, cut, merge, newBody, creator, touched, why)) {
+                 const QUuid& creator, bool* touched, QString* why, bool requireRemoval = false) {
+    if (!applyToolToBodies(state, tool, cut, merge, newBody, creator, touched, why, requireRemoval)) {
         return false;
     }
     if (*touched) {
@@ -1000,10 +1014,109 @@ void applyTool(Feature& f, const kernel::NamedShape& tool, bool cut, bool merge,
     }
     bool touched = false;
     QString why;
-    if (!applyToolTo(state, tool, cut, merge, f.body, f.id, &touched, &why)) {
+    const bool primitive = f.type == FeatureType::Primitive;
+    if (!applyToolTo(state, tool, cut, merge, f.body, f.id, &touched, &why, primitive)) {
         setError(f, why);
     } else if (cut && !touched) {
-        setError(f, tr("The cut does not touch any body."));
+        setError(f, primitive ? tr("The cut removes no material. Check the position and direction.")
+                              : tr("The cut does not touch any body."));
+    }
+}
+
+kernel::NamedShape primitiveTool(const PartModel& m, const PrimitiveParams& p, const BuildState& state,
+                                 const std::string& key, QString* why, bool* repaired = nullptr) {
+    const auto fail = [why](const QString& message) {
+        if (why) {
+            *why = message;
+        }
+        return kernel::NamedShape{};
+    };
+    const bool pipe = p.kind == PrimitiveKind::Pipe;
+    gp_Ax2 frame;
+    const double angle = p.angle * std::numbers::pi / 180.0;
+    if (!pipe || !p.followPath) {
+        kernel::RefStatus status;
+        const auto plane = resolvePlane(p.plane, state, why, &status);
+        if (!plane) {
+            return {};
+        }
+        if (repaired && status != kernel::RefStatus::Exact) {
+            *repaired = true;
+        }
+        if (!(std::abs(p.x) <= kernel::kModelLimit && std::abs(p.y) <= kernel::kModelLimit &&
+              std::isfinite(angle))) {
+            return fail(tr("Check the angle and keep the position within 1 km of the origin."));
+        }
+        frame = plane->Ax2();
+        frame.Translate(gp_Vec(plane->XDirection()) * p.x + gp_Vec(plane->YDirection()) * p.y);
+        frame.Rotate(frame.Axis(), angle);
+        if (p.reverse) {
+            frame.SetDirection(frame.Direction().Reversed());
+        }
+    }
+    TopoDS_Wire path;
+    std::string error;
+    if (pipe) {
+        if (!p.path.isNull()) {
+            const SketchFeature* sk = m.sketch(p.path);
+            const auto* entry = m.feature(p.path);
+            if (!sk || !entry) {
+                return fail(tr("Choose a sketch for the pipe path."));
+            }
+            if (entry->suppressed || entry->state == FeatureState::Error ||
+                entry->state == FeatureState::RolledBack) {
+                return fail(tr("The path sketch is unavailable. Restore it or choose another sketch."));
+            }
+            path = kernel::pathWire(sk->sketch, sk->plane, &error);
+        } else {
+            const auto shapes = shapesOf(state);
+            std::vector<TopoDS_Edge> edges;
+            for (const auto& ref : p.edges) {
+                const auto r = kernel::resolveEdge(shapes, ref);
+                if (r.status == kernel::RefStatus::Missing) {
+                    return fail(tr("An edge of the pipe path is gone. Pick the path again."));
+                }
+                if (repaired && r.status != kernel::RefStatus::Exact) {
+                    *repaired = true;
+                }
+                edges.push_back(r.edge);
+            }
+            path = kernel::pathWire(edges, &error);
+        }
+        if (path.IsNull()) {
+            return fail(tr("The pipe cannot follow this path because %1.").arg(QString::fromStdString(error)));
+        }
+        if (!p.followPath) {
+            const gp_Pnt start = BRep_Tool::Pnt(BRepTools_WireExplorer(path).CurrentVertex());
+            gp_Trsf move, turn;
+            move.SetTranslation(gp_Vec(start, frame.Location()));
+            turn.SetRotation(frame.Axis(), angle);
+            path.Move(TopLoc_Location(turn * move));
+        }
+    }
+    kernel::NamedShape tool = kernel::primitive(p, frame, path, key, &error);
+    if (tool.isNull()) {
+        return fail(tr("Cannot make the solid. %1").arg(QString::fromStdString(error)));
+    }
+    return tool;
+}
+
+void buildPrimitive(PartModel& m, Feature& f, int index, BuildState& state) {
+    const PrimitiveParams& p = f.primitive;
+    if (p.kind == PrimitiveKind::Pipe && !p.path.isNull() && !usableSketch(m, f, index, p.path)) {
+        return;
+    }
+    QString why;
+    bool repaired = false;
+    const auto tool = primitiveTool(m, p, state, namingKey(f.id), &why, &repaired);
+    if (tool.isNull()) {
+        setError(f, why);
+        return;
+    }
+    applyTool(f, tool, p.cut, p.merge, state);
+    if (repaired && f.state == FeatureState::Ok) {
+        f.state = FeatureState::Warning;
+        f.message = tr("A face or edge changed and was found by its shape. Check the result.");
     }
 }
 
@@ -1590,7 +1703,8 @@ void mirrorFeatures(const PartModel& m, Feature& f, int index, BuildState& state
                 threads.push_back(copiedThread(state, t, reflect, f.id));
             }
             bool touched = false;
-            if (!applyToolTo(state, image, true, merge, QUuid(), f.id, &touched, &why)) {
+            if (!applyToolTo(state, image, true, merge, QUuid(), f.id, &touched, &why,
+                             seed->type == FeatureType::Primitive)) {
                 setError(f, why);
                 return;
             }
@@ -1825,7 +1939,8 @@ void buildPattern(PartModel& m, Feature& f, int index, BuildState& state) {
                     return;
                 }
                 bool touched = false;
-                if (!applyToolTo(state, cutter, true, merge, QUuid(), f.id, &touched, &why)) {
+                if (!applyToolTo(state, cutter, true, merge, QUuid(), f.id, &touched, &why,
+                                 seed->type == FeatureType::Primitive)) {
                     setError(f, why);
                     return;
                 }
@@ -2004,6 +2119,15 @@ kernel::NamedShape featureTool(const PartModel& m, const Feature& f, const Build
     *cut = false;
     *merge = true;
     switch (f.type) {
+    case FeatureType::Primitive: {
+        *cut = f.primitive.cut;
+        *merge = f.primitive.merge;
+        // A boss may cover its support face and a pipe may consume its path edges.
+        // Resolve a copy against the bodies just before the original was built.
+        const int index = m.featureIndex(f.id);
+        const auto before = index > 0 ? m.features[static_cast<size_t>(index - 1)].after : nullptr;
+        return primitiveTool(m, f.primitive, before ? *before : state, key, why);
+    }
     case FeatureType::Extrude:
         if (const SketchFeature* sk = sketchOf(f.extrude.sketch)) {
             *cut = f.extrude.cut;
@@ -2048,7 +2172,7 @@ kernel::NamedShape featureTool(const PartModel& m, const Feature& f, const Build
     }
     default:
         if (why) {
-            *why = tr("%1 cannot be copied: only extrudes, revolves, holes, sweeps and lofts can.").arg(f.name);
+            *why = tr("%1 cannot be copied. Choose a primitive, extrude, revolve, hole, sweep or loft.").arg(f.name);
         }
         return {};
     }
@@ -2532,6 +2656,7 @@ void rebuild(PartModel& m, const PartModel* previous) {
             switch (f.type) {
             case FeatureType::Import: buildImport(f, next); break;
             case FeatureType::Sketch: buildSketch(m, f, next); break;
+            case FeatureType::Primitive: buildPrimitive(m, f, static_cast<int>(i), next); break;
             case FeatureType::Extrude: buildExtrude(m, f, static_cast<int>(i), next); break;
             case FeatureType::Revolve: buildRevolve(m, f, static_cast<int>(i), next); break;
             case FeatureType::Fillet:

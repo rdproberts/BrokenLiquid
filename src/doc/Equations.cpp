@@ -80,6 +80,19 @@ std::vector<Slot> slotsOf(PartModel& m) {
                 }
             }
             break;
+        case FeatureType::Primitive: {
+            PrimitiveParams& p = f.primitive;
+            if (p.kind != PrimitiveKind::Pipe || !p.followPath) {
+                add("X", Kind::Length, &p.x, Slot::Range::Any);
+                add("Y", Kind::Length, &p.y, Slot::Range::Any);
+                add("Angle", Kind::Angle, &p.angle, Slot::Range::Any);
+            }
+            for (const auto& dim : kernel::primitiveDimensions(p.kind)) {
+                add(dim.name, dim.value == &PrimitiveParams::turns ? Kind::Number : Kind::Length,
+                    &(p.*dim.value), dim.allowZero ? Slot::Range::NonNegative : Slot::Range::Positive);
+            }
+            break;
+        }
         case FeatureType::Extrude:
             add("Depth", Kind::Length, &f.extrude.depth);
             add("Depth2", Kind::Length, &f.extrude.depth2);
@@ -157,6 +170,7 @@ expr::Quantity quantityOf(ModelValue::Kind kind, double v) {
     switch (kind) {
     case ModelValue::Kind::Length: return {v, 1, 0};
     case ModelValue::Kind::Angle: return {v, 0, 1};
+    case ModelValue::Kind::Number:
     case ModelValue::Kind::Count: return {v, 0, 0};
     }
     return {v, 0, 0};
@@ -305,7 +319,8 @@ void applyEquations(PartModel& m) {
                     item.result = quantityOf(s.kind, s.get());
                     eq.valueText = s.kind == ModelValue::Kind::Length  ? q(units::formatLength(*value, m.units))
                                    : s.kind == ModelValue::Kind::Angle ? q(units::formatAngle(*value, m.units))
-                                                                       : QString::number(std::lround(*value));
+                                   : s.kind == ModelValue::Kind::Number ? QString::number(*value)
+                                                                        : QString::number(std::lround(*value));
                 }
             }
         }

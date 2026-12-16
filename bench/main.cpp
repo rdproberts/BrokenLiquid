@@ -128,6 +128,31 @@ std::vector<Scenario> scenarios(const QString& partsDir) {
     };
 
     // --- Rebuilds -------------------------------------------------------------------------------
+    add("rebuild.primitives.full", "Block with 18 bosses and 18 bores, rebuilt from scratch", [](Run& r) {
+        doc::PartModel m;
+        const auto make = [&](doc::PrimitiveKind kind) -> doc::PrimitiveParams& {
+            auto& f = m.features.emplace_back();
+            f.type = doc::FeatureType::Primitive;
+            f.primitive.kind = kind;
+            return f.primitive;
+        };
+        auto& base = make(doc::PrimitiveKind::Box);
+        base.width = 120;
+        base.depth = 60;
+        base.height = 5;
+        for (int i = 0; i < 18; ++i) {
+            for (bool cut : {false, true}) {
+                auto& boss = make(doc::PrimitiveKind::Cylinder);
+                boss.x = 20 * (i % 6) - 50;
+                boss.y = 20 * (i / 6) - 20;
+                boss.diameter = cut ? 6 : 14;
+                boss.height = cut ? 20 : 12;
+                boss.cut = cut;
+            }
+        }
+        r.time([&] { doc::rebuild(m); });
+        r.check(bench::allBuilt(m) && m.bodies.size() == 1, "the bosses or bores failed");
+    });
     add("rebuild.holes-12x6.full", "Plate with a 12 x 6 pattern of holes, rebuilt from scratch", [](Run& r) {
         bench::Plate p = bench::platePattern(12, 6);
         r.time([&] { doc::rebuild(p.model); });

@@ -80,6 +80,105 @@ part.hole(face=base.end_cap, kind="counterbore", size="M6",
 
 } // namespace
 
+TEST_F(Python, Primitives) {
+    const auto out = run(QStringLiteral(R"(
+p = bl.new_part()
+box = p.box("4cm", 30, 10, angle=90)
+p.cylinder(8, 10, on=box.end_cap, at=(2, 1), reverse=True, cut=True)
+p.sphere(6, at=(45, 0), merge=False)
+p.cone(16, 20, top_diameter=4, at=(70, 0))
+p.torus(20, 5, at=(100, 0))
+p.spring(16, 2, 6, 3.5, left_hand=True, at=(130, 0))
+s = p.sketch()
+s.line((150, 0), (150, 45))
+p.pipe(s, 8, wall=1)
+p.pipe(box.edges(parallel_to="Z")[0], 3, merge=False)
+assert len(p.bodies) == 7
+assert p.values["Spring1.Turns"] == 3.5
+p.set_value("Box1.Width", 44)
+p.set_value("Cylinder1.Diameter", 9)
+p.set_value("Sphere1.Diameter", 5)
+p.set_value("Cone1.TopDiameter", 0)
+p.set_value("Torus1.RingDiameter", 22)
+p.set_value("Spring1.Turns", 2.25)
+p.set_value("Pipe1.Wall", 2)
+p.equations = {"Spring1.Pitch": "Spring1.WireDiameter * 3", "Pipe1.OuterDiameter": "10mm"}
+assert p.values["Pipe1.OuterDiameter"] == 10
+print([f.type for f in p.features])
+p.save(FOLDER + "primitives.blpart")
+q = bl.open(FOLDER + "primitives.blpart")
+assert q.values == p.values and abs(p.volume - q.volume) < 0.001
+)"));
+    EXPECT_EQ(out.trimmed(), QStringLiteral("['box', 'cylinder', 'sphere', 'cone', 'torus', 'spring', "
+                                            "'sketch', 'pipe', 'pipe']"));
+}
+
+TEST_F(Python, RefusesBadPrimitiveSizesWithoutChangingThePart) {
+    run(QStringLiteral(R"(
+p = bl.new_part()
+s = p.sketch()
+s.line((0, 0), (0, 20))
+p.pipe(s, 10, wall=1)
+before = p.values, p.volume, len(p.features)
+for bad in (lambda: p.box(1, 0, 1), lambda: p.cylinder(-1, 2), lambda: p.sphere(0),
+            lambda: p.cone(6, 3, -1), lambda: p.torus(5, 6), lambda: p.spring(2, 3, 4, 5),
+            lambda: p.spring(20, 3, 2, 4), lambda: p.pipe(s, 10, wall=5),
+            lambda: p.set_value("Pipe1.Wall", 5), lambda: setattr(p, "equations", {"Pipe1.Wall": "6mm"})):
+    try:
+        bad()
+        assert False
+    except bl.Error as e:
+        assert str(e)
+    assert before == (p.values, p.volume, len(p.features))
+assert not p.equations
+)"));
+}
+
+TEST_F(Python, CopiesPrimitivesWhoseSupportsTheyConsumed) {
+    run(QStringLiteral(R"(
+p = bl.new_part()
+base = p.box(20, 10, 10, at=(20, 0))
+boss = p.box(20, 10, 10, on=base.end_cap, at=(20, 0))
+p.linear_pattern(boss, "X", 40, 2)
+p.mirror("Right", features=boss)
+assert len(p.bodies) == 3 and abs(p.volume - 8000) < 1e-6
+p.set_value("Box1.Height", 18)
+assert abs(p.volume - 9600) < 1e-6
+
+p = bl.new_part()
+block = p.box(40, 30, 10)
+rod = p.pipe(block.edges(parallel_to="Z")[0], 4)
+p.linear_pattern(rod, "X", 60, 2)
+assert len(p.bodies) == 2
+)"));
+}
+
+TEST_F(Python, RefusesEmptyPrimitiveCutsAndInvalidSuppressedSizes) {
+    run(QStringLiteral(R"(
+p = bl.new_part()
+base = p.box(40, 30, 10)
+try:
+    p.cylinder(5, 8, on=base.end_cap, cut=True)
+    assert False
+except bl.Error as e:
+    assert "removes no material" in str(e)
+assert len(p.features) == 1 and abs(p.volume - 12000) < 1e-6
+p.cylinder(5, 8, on=base.end_cap, at=(16, 0), cut=True, reverse=True)
+spring = p.spring(20, 2, 4, 4, at=(60, 0))
+spring.suppressed = True
+before = p.values, p.volume
+for bad in (lambda: p.set_value("Box1.Width", 15),
+            lambda: p.set_value("Spring1.WireDiameter", 30),
+            lambda: setattr(p, "equations", {"Spring1.Pitch": "1mm"})):
+    try:
+        bad()
+        assert False
+    except bl.Error as e:
+        assert str(e)
+    assert before == (p.values, p.volume) and not p.equations
+)"));
+}
+
 TEST_F(Python, MakesAPartSavesAndDrawsIt) {
     const QString out = run(QString::fromLatin1(kPlate) + QStringLiteral(R"(
 print([f.name for f in part.features])
