@@ -1,6 +1,7 @@
 #include "drawing/Output.h"
 
 #include "doc/Thumbnail.h"
+#include "sketch/Spline.h"
 
 #include <QBuffer>
 #include <QDir>
@@ -16,6 +17,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <functional>
+#include <memory>
 #include <numbers>
 #include <optional>
 #include <tuple>
@@ -502,7 +505,11 @@ void dxfLabel(Dxf& f, const Label& l, const char* layer) {
 
 } // namespace
 
-QByteArray dxfOf(const Display& sheet) {
+namespace {
+
+// A whole DXF file (R2000, millimetres) whose model space holds what `entities` writes, `area`
+// being its extents: the tables, blocks and objects other programs expect round them.
+QByteArray dxfDocument(const Box2& area, const std::function<void(Dxf&)>& entities) {
     Dxf body; // written first: the header needs to know the last handle
     const QByteArray vports = "8", linetypes = "5", layers = "2", styles = "3", views = "6", ucs = "7", apps = "9",
                      dimstyles = "A", records = "1", named = "C", groups = "D", layout = "E", continuous = "16";
@@ -520,15 +527,15 @@ QByteArray dxfOf(const Display& sheet) {
     };
     pair(10, 0, 0);
     pair(11, 1, 1);
-    pair(12, 0.5 * sheet.width, 0.5 * sheet.height);
+    pair(12, area.middle().x, area.middle().y);
     pair(13, 0, 0);
     pair(14, 10, 10);
     pair(15, 10, 10);
     pair(16, 0, 0);
     body.real(36, 1.0); // looking down
     body.point({0, 0}, 17);
-    body.real(40, 1.05 * sheet.height);
-    body.real(41, sheet.width / std::max(sheet.height, 1.0));
+    body.real(40, 1.05 * std::max(area.height(), 1.0));
+    body.real(41, std::max(area.width(), 1.0) / std::max(area.height(), 1.0));
     body.real(42, 50.0);
     body.group(0, "ENDTAB");
 
@@ -641,24 +648,7 @@ QByteArray dxfOf(const Display& sheet) {
     body.end();
 
     body.section("ENTITIES");
-    for (const Item& item : sheet.items) {
-        const char* name = styleOf(item.layer).name;
-        if (const Curve2* c = std::get_if<Curve2>(&item.shape)) {
-            dxfCurve(body, *c, name);
-        } else if (const Label* l = std::get_if<Label>(&item.shape)) {
-            dxfLabel(body, *l, name);
-        } else {
-            // Filled as a fan of triangles; arrowheads are one.
-            const std::vector<P2>& p = std::get<std::vector<P2>>(item.shape);
-            for (size_t i = 2; i < p.size(); ++i) {
-                body.entity("SOLID", kModel, name, "AcDbTrace");
-                body.point(p[0], 10);
-                body.point(p[i - 1], 11);
-                body.point(p[i], 12);
-                body.point(p[i], 13);
-            }
-        }
-    }
+    entities(body);
     body.end();
 
     body.section("OBJECTS");
@@ -703,8 +693,8 @@ QByteArray dxfOf(const Display& sheet) {
         body.real(41, 0.0);
         body.real(42, 0.0);
         body.real(43, 0.0);
-        body.real(44, sheet.width);
-        body.real(45, sheet.height);
+        body.real(44, area.width());
+        body.real(45, area.height());
         body.real(46, 0.0);
         body.real(47, 0.0);
         body.real(48, 0.0);
@@ -726,11 +716,11 @@ QByteArray dxfOf(const Display& sheet) {
         body.group(1, name);
         body.group(70, 1);
         body.group(71, order);
-        pair(10, 0, 0);
-        pair(11, sheet.width, sheet.height);
+        pair(10, area.x0, area.y0);
+        pair(11, area.x1, area.y1);
         body.point({0, 0}, 12);
-        body.point({0, 0}, 14);
-        body.point({sheet.width, sheet.height}, 15);
+        body.point({area.x0, area.y0}, 14);
+        body.point({area.x1, area.y1}, 15);
         body.real(146, 0.0);
         body.point({0, 0}, 13);
         body.point({1, 0}, 16);
@@ -751,9 +741,9 @@ QByteArray dxfOf(const Display& sheet) {
     variable("$INSBASE");
     head.point({0, 0});
     variable("$EXTMIN");
-    head.point({0, 0});
+    head.point({area.x0, area.y0});
     variable("$EXTMAX");
-    head.point({sheet.width, sheet.height});
+    head.point({area.x1, area.y1});
     variable("$LTSCALE");
     head.real(40, 1.0);
     variable("$MEASUREMENT");
@@ -766,6 +756,290 @@ QByteArray dxfOf(const Display& sheet) {
     head.group(5, QByteArray::number(body.handles() + 1, 16).toUpper());
     head.end();
     return head.take() + body.take();
+}
+
+} // namespace
+
+QByteArray dxfOf(const Display& sheet) {
+    Box2 area;
+    area.add(P2{0.0, 0.0});
+    area.add(P2{sheet.width, sheet.height});
+    return dxfDocument(area, [&sheet](Dxf& body) {
+        for (const Item& item : sheet.items) {
+            const char* name = styleOf(item.layer).name;
+            if (const Curve2* c = std::get_if<Curve2>(&item.shape)) {
+                dxfCurve(body, *c, name);
+            } else if (const Label* l = std::get_if<Label>(&item.shape)) {
+                dxfLabel(body, *l, name);
+            } else {
+                // Filled as a fan of triangles; arrowheads are one.
+                const std::vector<P2>& p = std::get<std::vector<P2>>(item.shape);
+                for (size_t i = 2; i < p.size(); ++i) {
+                    body.entity("SOLID", kModel, name, "AcDbTrace");
+                    body.point(p[0], 10);
+                    body.point(p[i - 1], 11);
+                    body.point(p[i], 12);
+                    body.point(p[i], 13);
+                }
+            }
+        }
+    });
+}
+
+// --- Sketches ----------------------------------------------------------------------------------------------
+
+namespace {
+
+using sketch::CurveType;
+
+std::vector<const sketch::Curve*> curvesToWrite(const sketch::Sketch& s, bool construction) {
+    std::vector<const sketch::Curve*> out;
+    for (const sketch::Curve& c : s.curves()) {
+        if (construction || !c.construction) {
+            out.push_back(&c);
+        }
+    }
+    return out;
+}
+
+// Round the curves: exact for lines, arcs and circles, the control points of the others (which hold
+// the curve).
+Box2 boxOf(const sketch::Sketch& s, const std::vector<const sketch::Curve*>& curves) {
+    Box2 box;
+    for (const sketch::Curve* c : curves) {
+        switch (c->type) {
+        case CurveType::Line:
+            box.add(sketch::pointOf(s, c->p1));
+            box.add(sketch::pointOf(s, c->p2));
+            break;
+        case CurveType::Circle:
+        case CurveType::Arc: {
+            const P2 o = sketch::pointOf(s, c->center);
+            const double r = sketch::radiusOf(s, *c);
+            for (int k = 0; k < 4; ++k) {
+                const double a = k * std::numbers::pi / 2.0;
+                if (c->type == CurveType::Circle || sketch::arcContains(s, *c, a)) {
+                    box.add(o + P2{std::cos(a), std::sin(a)} * r);
+                }
+            }
+            if (c->type == CurveType::Arc) {
+                box.add(sketch::pointOf(s, c->p1));
+                box.add(sketch::pointOf(s, c->p2));
+            }
+            break;
+        }
+        default:
+            for (const P2& p : sketch::splineOf(s, *c)->poles) {
+                box.add(p);
+            }
+            break;
+        }
+    }
+    if (box.isEmpty()) {
+        box.add(P2{0.0, 0.0});
+    }
+    return box;
+}
+
+// An ellipse as its centre, the half axis it is measured along and the other's length, and where a
+// partial one starts and ends in its own parameter (counter-clockwise, end after start).
+struct EllipseParts {
+    P2 center, axis;
+    double other = 0.0, start = 0.0, end = 2.0 * std::numbers::pi;
+};
+EllipseParts ellipseParts(const sketch::Sketch& s, const sketch::Curve& c) {
+    EllipseParts e;
+    e.center = sketch::pointOf(s, c.center);
+    const P2 major = sketch::pointOf(s, c.points.at(0)) - e.center;
+    const P2 minor = sketch::pointOf(s, c.points.at(1)) - e.center;
+    // DXF wants the longer axis first; the parameter is measured from it.
+    const bool swap = sketch::length(minor) > sketch::length(major);
+    e.axis = swap ? minor : major;
+    e.other = sketch::length(swap ? major : minor);
+    if (sketch::hasEnds(c)) {
+        const P2 u = sketch::normalized(e.axis), v = sketch::perpendicular(u);
+        const double a = sketch::length(e.axis), b = std::max(e.other, 1e-300);
+        const auto param = [&](sketch::Id point) {
+            const P2 d = sketch::pointOf(s, point) - e.center;
+            return std::atan2(sketch::dot(d, v) / b, sketch::dot(d, u) / a);
+        };
+        e.start = param(c.p1);
+        e.end = param(c.p2);
+        while (e.end <= e.start + 1e-12) {
+            e.end += 2.0 * std::numbers::pi;
+        }
+    }
+    return e;
+}
+
+void dxfSketchCurve(Dxf& f, const sketch::Sketch& s, const sketch::Curve& c, const char* layer) {
+    switch (c.type) {
+    case CurveType::Line:
+        dxfCurve(f, Curve2::line(sketch::pointOf(s, c.p1), sketch::pointOf(s, c.p2)), layer);
+        return;
+    case CurveType::Circle: dxfCurve(f, Curve2::circle(sketch::pointOf(s, c.center), c.radius), layer); return;
+    case CurveType::Arc:
+        dxfCurve(f, Curve2::arc(sketch::pointOf(s, c.center), sketch::radiusOf(s, c), sketch::arcStart(s, c), sketch::arcSweep(s, c)),
+                 layer);
+        return;
+    case CurveType::Ellipse: {
+        const EllipseParts e = ellipseParts(s, c);
+        f.entity("ELLIPSE", kModel, layer, "AcDbEllipse");
+        f.point(e.center);
+        f.point(e.axis, 11);
+        f.real(40, e.other / std::max(sketch::length(e.axis), 1e-300));
+        f.group(41, QByteArray::number(e.start, 'g', 17)); // a whole turn to the last place
+        f.group(42, QByteArray::number(e.end, 'g', 17));
+        return;
+    }
+    default: break;
+    }
+    const std::shared_ptr<const sketch::BSpline> spline = sketch::splineOf(s, c); // keeps it alive
+    const sketch::BSpline& b = *spline;
+    const bool periodic = b.closed && !b.clampedLoop();
+    f.entity("SPLINE", kModel, layer, "AcDbSpline");
+    f.real(210, 0.0); // the plane's normal
+    f.real(220, 0.0);
+    f.real(230, 1.0);
+    f.group(70, 8 | (b.weights.empty() ? 0 : 4) | (b.closed ? 1 : 0) | (periodic ? 2 : 0));
+    f.group(71, b.degree);
+    f.group(72, static_cast<int>(b.knots.size()));
+    f.group(73, static_cast<int>(b.poles.size()));
+    f.group(74, 0);
+    f.group(42, "0.0000000001"); // knot and control point tolerances
+    f.group(43, "0.0000000001");
+    for (const double k : b.knots) {
+        f.real(40, k);
+    }
+    for (const double w : b.weights) {
+        f.real(41, w);
+    }
+    for (const P2& p : b.poles) {
+        f.point(p);
+    }
+}
+
+// SVG path data of a sketch curve, y turned to point down.
+QByteArray svgPath(const sketch::Sketch& s, const sketch::Curve& c) {
+    const auto at = [](P2 p) { return number(p.x, 6) + ',' + number(-p.y, 6); };
+    const auto len = [](double v) { return number(v, 6); };
+    switch (c.type) {
+    case CurveType::Line: return "M" + at(sketch::pointOf(s, c.p1)) + "L" + at(sketch::pointOf(s, c.p2));
+    case CurveType::Arc: {
+        // Counter-clockwise in the sketch is clockwise once y points down: sweep flag 0.
+        const double r = sketch::radiusOf(s, c);
+        const bool large = sketch::arcSweep(s, c) > std::numbers::pi;
+        return "M" + at(sketch::pointOf(s, c.p1)) + "A" + len(r) + ',' + len(r) + " 0 " + (large ? "1" : "0") + " 0 " +
+               at(sketch::pointOf(s, c.p2));
+    }
+    case CurveType::Ellipse: {
+        const EllipseParts e = ellipseParts(s, c);
+        const double a = sketch::length(e.axis);
+        const P2 u = sketch::normalized(e.axis), v = sketch::perpendicular(u);
+        const auto on = [&](double t) { return e.center + u * (a * std::cos(t)) + v * (e.other * std::sin(t)); };
+        const QByteArray turn = number(-std::atan2(u.y, u.x) * 180.0 / std::numbers::pi, 6);
+        const auto arc = [&](double to, bool large) {
+            return "A" + len(a) + ',' + len(e.other) + ' ' + turn + (large ? " 1 0 " : " 0 0 ") + at(on(to));
+        };
+        return "M" + at(on(e.start)) + arc(e.end, e.end - e.start > std::numbers::pi);
+    }
+    default: break;
+    }
+    // A spline or conic: a Bezier piece for each knot span, cut in halves
+    // until a cubic is within a micron where the span is rational or of a higher degree.
+    const std::shared_ptr<const sketch::BSpline> spline = sketch::splineOf(s, c); // keeps it alive
+    const sketch::BSpline& b = *spline;
+    std::vector<double> knots;
+    for (size_t i = static_cast<size_t>(b.degree); i <= b.poles.size(); ++i) {
+        if (knots.empty() || b.knots[i] > knots.back()) {
+            knots.push_back(b.knots[i]);
+        }
+    }
+    QByteArray d = "M" + at(b.at(b.first()));
+    std::function<void(const sketch::BSpline&, int)> piece = [&](const sketch::BSpline& p, int depth) {
+        if (p.weights.empty() && p.degree <= 3 && static_cast<int>(p.poles.size()) == p.degree + 1) {
+            const std::vector<P2>& q = p.poles;
+            d += p.degree == 1 ? "L" + at(q[1]) : p.degree == 2 ? "Q" + at(q[1]) + ' ' + at(q[2]) : "C" + at(q[1]) + ' ' + at(q[2]) + ' ' + at(q[3]);
+            return;
+        }
+        const double t0 = p.first(), t1 = p.last();
+        const P2 a = p.at(t0), e = p.at(t1);
+        const P2 c1 = a + p.derivative(t0) * ((t1 - t0) / 3.0), c2 = e - p.derivative(t1) * ((t1 - t0) / 3.0);
+        double off = 0.0;
+        for (const double f : {0.25, 0.5, 0.75}) {
+            const double g = 1.0 - f;
+            const P2 bez = a * (g * g * g) + c1 * (3.0 * g * g * f) + c2 * (3.0 * g * f * f) + e * (f * f * f);
+            off = std::max(off, sketch::length(bez - p.at(t0 + f * (t1 - t0))));
+        }
+        if (off <= 1e-3 || depth >= 12) {
+            d += "C" + at(c1) + ' ' + at(c2) + ' ' + at(e);
+            return;
+        }
+        const double m = 0.5 * (t1 - t0);
+        piece(sketch::segment(p, t0, t0 + m), depth + 1);
+        piece(sketch::segment(p, t0 + m, t1), depth + 1);
+    };
+    for (size_t i = 1; i < knots.size(); ++i) {
+        piece(sketch::segment(b, knots[i - 1], knots[i]), 0);
+    }
+    if (b.closed) {
+        d += "Z";
+    }
+    return d;
+}
+
+// The SVG element of a sketch curve: whole circles and ellipses as such, the rest as paths.
+QByteArray svgElement(const sketch::Sketch& s, const sketch::Curve& c) {
+    const auto len = [](double v) { return number(v, 6); };
+    if (c.type == CurveType::Circle) {
+        const P2 o = sketch::pointOf(s, c.center);
+        return "<circle cx=\"" + len(o.x) + "\" cy=\"" + len(-o.y) + "\" r=\"" + len(c.radius) + "\"/>\n";
+    }
+    if (c.type == CurveType::Ellipse && !sketch::hasEnds(c)) {
+        const EllipseParts e = ellipseParts(s, c);
+        const QByteArray x = len(e.center.x), y = len(-e.center.y);
+        return "<ellipse cx=\"" + x + "\" cy=\"" + y + "\" rx=\"" + len(sketch::length(e.axis)) + "\" ry=\"" + len(e.other) +
+               "\" transform=\"rotate(" + number(-std::atan2(e.axis.y, e.axis.x) * 180.0 / std::numbers::pi, 9) + ' ' + x + ' ' + y +
+               ")\"/>\n";
+    }
+    return "<path d=\"" + svgPath(s, c) + "\"/>\n";
+}
+
+} // namespace
+
+QByteArray dxfOf(const sketch::Sketch& sketch, bool construction) {
+    const std::vector<const sketch::Curve*> curves = curvesToWrite(sketch, construction);
+    const char* outline = styleOf(Layer::Visible).name;
+    const char* centre = styleOf(Layer::Centre).name;
+    return dxfDocument(boxOf(sketch, curves), [&](Dxf& body) {
+        for (const sketch::Curve* c : curves) {
+            dxfSketchCurve(body, sketch, *c, c->construction ? centre : outline);
+        }
+    });
+}
+
+QByteArray svgOf(const sketch::Sketch& sketch, bool construction) {
+    const std::vector<const sketch::Curve*> curves = curvesToWrite(sketch, construction);
+    const Box2 box = boxOf(sketch, curves).grown(0.5);
+    QByteArray out = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n";
+    out += "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"" + number(box.width(), 4) + "mm\" height=\"" +
+           number(box.height(), 4) + "mm\" viewBox=\"" + number(box.x0, 6) + ' ' + number(-box.y1, 6) + ' ' +
+           number(box.width(), 6) + ' ' + number(box.height(), 6) + "\">\n";
+    for (const bool dashed : {false, true}) {
+        QByteArray paths;
+        for (const sketch::Curve* c : curves) {
+            if (c->construction == dashed) {
+                paths += svgElement(sketch, *c);
+            }
+        }
+        if (!paths.isEmpty()) {
+            out += dashed ? "<g fill=\"none\" stroke=\"black\" stroke-width=\"0.1\" stroke-dasharray=\"2 1 0.5 1\">\n"
+                          : "<g fill=\"none\" stroke=\"black\" stroke-width=\"0.1\">\n";
+            out += paths + "</g>\n";
+        }
+    }
+    out += "</svg>\n";
+    return out;
 }
 
 // --- Files -------------------------------------------------------------------------------------------------

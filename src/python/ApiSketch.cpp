@@ -1,12 +1,17 @@
 #include "python/Api.h"
 
 #include "doc/Equations.h"
+#include "drawing/Output.h"
 #include "kernel/Fonts.h"
 #include "sketch/Dxf.h"
 #include "sketch/Geometry.h"
 #include "sketch/Operations.h"
 #include "sketch/Solver.h"
 #include "sketch/Spline.h"
+#include "sketch/Svg.h"
+
+#include <QFileInfo>
+#include <QSaveFile>
 
 #include <cmath>
 #include <filesystem>
@@ -1137,6 +1142,51 @@ void defineSketch(py::module_& m) {
             py::arg("path"),
             "Adds the lines, arcs, circles, ellipses and splines of a DXF file, in millimetres, at the sketch's "
             "origin. Ends that meet are joined. Returns the new entities.")
+        .def(
+            "import_svg",
+            [](const PySketch& s, const py::object& path) {
+                std::ifstream in(std::filesystem::path(pathOf(path).toStdU16String()), std::ios::binary);
+                if (!in) {
+                    throw Error("The SVG file cannot be opened.");
+                }
+                const std::string text{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+                return draw(s, "Import SVG", false, [&](Sketch& k) {
+                    const Id before = k.curves().empty() ? 0 : k.curves().back().id;
+                    const ::bl::sketch::SvgImport r = ::bl::sketch::addSvg(k, text);
+                    if (!r.error.empty()) {
+                        throw Error(r.error);
+                    }
+                    std::vector<Id> ids;
+                    for (const auto& c : k.curves()) {
+                        if (c.id > before) {
+                            ids.push_back(c.id);
+                        }
+                    }
+                    return ids;
+                });
+            },
+            py::arg("path"),
+            "Adds the paths, lines, rectangles, circles, ellipses and polygons of an SVG drawing at its true size "
+            "(pixels at 96 to the inch), y up, its origin at the sketch's. Arcs stay arcs, Bezier curves become "
+            "splines, and ends that meet are joined. Text and pictures are left out. Returns the new entities.")
+        .def(
+            "export",
+            [](const PySketch& s, const py::object& path, bool construction) {
+                const QString to = pathOf(path);
+                const QString suffix = QFileInfo(to).suffix().toLower();
+                if (suffix != QLatin1String("dxf") && suffix != QLatin1String("svg")) {
+                    throw Error("Sketches are exported as .dxf or .svg files.");
+                }
+                const QByteArray data = suffix == QLatin1String("svg") ? ::bl::drawing::svgOf(of(s), construction)
+                                                                       : ::bl::drawing::dxfOf(of(s), construction);
+                QSaveFile file(to);
+                if (!file.open(QIODevice::WriteOnly) || file.write(data) != data.size() || !file.commit()) {
+                    throw Error(u8(QStringLiteral("Cannot write %1: %2").arg(to, file.errorString())));
+                }
+            },
+            py::arg("path"), py::kw_only(), py::arg("construction") = false,
+            "Saves the sketch's curves as a DXF or SVG file (by the suffix), in millimetres; construction "
+            "geometry too with construction=True.")
         .def(
             "arc",
             [](const PySketch& s, const py::object& center, const py::object& from, const py::object& to, bool construction) {

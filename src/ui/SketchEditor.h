@@ -129,7 +129,11 @@ public:
     const sketch::SolveResult& solveResult() const { return m_solve; }
     void toggleConstruction(); // selected curves
     // Adds the lines, arcs and circles of a DXF file (one undo step); false after saying why not.
-    bool insertDxf(const QString& path);
+    // Adds the curves of a DXF or SVG file to the sketch, as one step to undo.
+    bool insertOutline(const QString& path);
+    // Writes the sketch's curves (not its construction geometry) as DXF or SVG, by the path's suffix.
+    bool exportTo(const QString& path);
+    QString sketchName() const { return m_feature.name; }
     void showRelations(bool on);
     void shadeRegions(bool on);
 

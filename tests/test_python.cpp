@@ -16,6 +16,8 @@
 #include <QTextStream>
 
 #include <atomic>
+#include <cmath>
+#include <numbers>
 
 using namespace bl;
 using python::Interpreter;
@@ -509,6 +511,41 @@ for wrong in (lambda: sk.curvature(sk.curves[0], sk.curves[1]), lambda: sk.add_f
     // Exactly: three corners, the origin, two level and two upright lines; within 0.01 mm the last
     // corner too.
     EXPECT_TRUE(out.startsWith(QStringLiteral("8 1 0\nunder defined\n"))) << out.toStdString();
+    EXPECT_EQ(out.count(QStringLiteral("refused:")), 2) << out.toStdString();
+}
+
+TEST_F(Python, SketchFilesOutAndIn) {
+    const QString out = run(QStringLiteral(R"(
+part = bl.new_part()
+sk = part.sketch("Front")
+sk.rectangle((0, 0), (40, 20))
+sk.circle((20, 10), 5)
+sk.line((0, 0), (40, 20), construction=True)
+sk.export(FOLDER + "plate.svg")
+sk.export(FOLDER + "plate.dxf", construction=True)
+for name in ("plate.svg", "plate.dxf"):
+    back = bl.new_part().sketch("Front")
+    added = back.import_svg(FOLDER + name) if name.endswith(".svg") else back.import_dxf(FOLDER + name)
+    print(name, len(added), back.status != "")
+with open(FOLDER + "drawn.svg", "w") as f:
+    f.write('<svg width="30mm" height="20mm" viewBox="0 0 30 20"><path d="M0 0h30v20H0z"/><circle cx="15" cy="10" r="4"/></svg>')
+drawn = bl.new_part()
+s2 = drawn.sketch("Top")
+print(len(s2.import_svg(FOLDER + "drawn.svg")))
+drawn.extrude(s2, 5)
+print(round(drawn.bodies[0].volume))
+for wrong in (lambda: sk.export(FOLDER + "plate.png"), lambda: s2.import_svg(FOLDER + "plate.dxf")):
+    try:
+        wrong()
+    except bl.Error as x:
+        print("refused:", x)
+)"));
+    const QStringList lines = out.split(QLatin1Char('\n'));
+    EXPECT_EQ(lines.value(0), QStringLiteral("plate.svg 5 True")) << out.toStdString(); // four sides and the circle
+    EXPECT_EQ(lines.value(1), QStringLiteral("plate.dxf 6 True")) << out.toStdString(); // and the construction line
+    EXPECT_EQ(lines.value(2), QStringLiteral("5")) << out.toStdString();
+    // A plate 30 by 20 with a hole of radius 4, 5 deep: the hole is a region of its own, left out.
+    EXPECT_EQ(lines.value(3), QString::number(std::lround(5.0 * (600.0 - std::numbers::pi * 16.0)))) << out.toStdString();
     EXPECT_EQ(out.count(QStringLiteral("refused:")), 2) << out.toStdString();
 }
 

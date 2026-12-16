@@ -141,7 +141,7 @@ bool isAssemblyFile(const QString& path) {
 }
 
 bool isOpenable(const QString& path) {
-    return doc::isImportFile(path) || isPartFile(path) || isAssemblyFile(path) || drawing::isDrawingFile(path) || doc::isDxfFile(path);
+    return doc::isImportFile(path) || isPartFile(path) || isAssemblyFile(path) || drawing::isDrawingFile(path) || doc::isOutlineFile(path);
 }
 
 QString q(const std::string& s) { return QString::fromStdString(s); }
@@ -386,13 +386,14 @@ void MainWindow::registerCommands() {
     command("file.makeDrawing", tr("Make Drawing"), "make-drawing", QKeySequence(),
             tr("Make a drawing of this part or assembly"), [this] { makeDrawing(); });
     command("file.open", tr("Open…"), "open", QKeySequence::Open,
-            tr("Open a part, an assembly or a drawing, or a STEP, IGES, BREP, STL, OBJ or 3MF file as a new part"), [this] {
+            tr("Open a part, an assembly or a drawing, a STEP, IGES, BREP, STL, OBJ or 3MF file as a new part, or a DXF or SVG "
+               "file as a sketch"), [this] {
         const QString startDir = q(Settings::global().get<std::string>("files.lastDir", ""));
         const QStringList paths = QFileDialog::getOpenFileNames(
             this, tr("Open"), startDir,
-            tr("All supported (*.blpart *.blasm *.bldraw %1 *.dxf);;BrokenLiquid parts (*.blpart);;"
+            tr("All supported (*.blpart *.blasm *.bldraw %1 *.dxf *.svg);;BrokenLiquid parts (*.blpart);;"
                "BrokenLiquid assemblies (*.blasm);;BrokenLiquid drawings (*.bldraw);;STEP, IGES, BREP and mesh files (%1);;"
-               "DXF files (*.dxf);;"
+               "DXF and SVG files (*.dxf *.svg);;"
                "All files (*)")
                 .arg(doc::importPatterns()));
         openFiles(paths);
@@ -753,16 +754,33 @@ void MainWindow::registerCommands() {
                     showStatus(tr("Select the entities to relate; the Property Panel lists the relations that fit."));
                 }
             });
-    command("sketch.importDxf", tr("Insert DXF…"), "open", QKeySequence(),
-            tr("Add the lines, arcs and circles of a DXF file to the sketch"), [this] {
+    command("sketch.importDxf", tr("Insert DXF or SVG…"), "open", QKeySequence(),
+            tr("Add the curves of a DXF or SVG file to the sketch"), [this] {
                 SketchEditor* editor = sketchEditor();
                 if (!editor) {
                     return;
                 }
                 const QString startDir = q(Settings::global().get<std::string>("files.lastDir", ""));
-                const QString path = QFileDialog::getOpenFileName(this, tr("Insert DXF"), startDir, tr("DXF files (*.dxf)"));
+                const QString path = QFileDialog::getOpenFileName(this, tr("Insert DXF or SVG"), startDir,
+                                                                  tr("DXF and SVG files (*.dxf *.svg)"));
                 if (!path.isEmpty()) {
-                    editor->insertDxf(path);
+                    rememberFolder(path);
+                    editor->insertOutline(path);
+                }
+            });
+    command("sketch.export", tr("Export Sketch…"), "export", QKeySequence(),
+            tr("Save the curves of the sketch as a DXF or SVG file, in millimetres"), [this] {
+                SketchEditor* editor = sketchEditor();
+                if (!editor) {
+                    return;
+                }
+                const QDir dir(q(Settings::global().get<std::string>("files.lastDir", "")));
+                QString selected = tr("DXF (*.dxf)");
+                const QString path = QFileDialog::getSaveFileName(this, tr("Export Sketch"), dir.filePath(editor->sketchName() + ".dxf"),
+                                                                  tr("DXF (*.dxf);;SVG (*.svg)"), &selected);
+                if (!path.isEmpty()) {
+                    rememberFolder(path);
+                    editor->exportTo(path);
                 }
             });
     command("sketch.construction", tr("Construction Geometry"), "construction", QKeySequence(Qt::Key_X),
@@ -989,7 +1007,7 @@ void MainWindow::buildCommandBar() {
     m_commandBar->addFlyout(sketch, tr("Sketch Pattern"), {"sketch.linearPattern", "sketch.circularPattern"});
     m_commandBar->addFlyout(sketch, tr("Trim"), {"sketch.trim", "sketch.extend"});
     m_commandBar->addFlyout(sketch, tr("Relations"), {"sketch.relation", "sketch.findRelations"});
-    m_commandBar->addGroup(sketch, {"sketch.construction", "sketch.doctor", "sketch.importDxf"});
+    m_commandBar->addGroup(sketch, {"sketch.construction", "sketch.doctor", "sketch.importDxf", "sketch.export"});
 
     const int assemblyTab = m_commandBar->addTab(tr("Assembly"));
     m_assemblyTab = assemblyTab;
@@ -1553,25 +1571,25 @@ void MainWindow::openFile(const QString& path) {
         openDrawing(path);
         return;
     }
-    if (doc::isDxfFile(path)) {
-        openDxf(path);
+    if (doc::isOutlineFile(path)) {
+        openOutline(path);
         return;
     }
     if (!doc::isImportFile(path)) {
         QMessageBox::information(
             this, tr("Open"),
             tr("BrokenLiquid opens parts (.blpart), assemblies (.blasm), drawings (.bldraw), STEP, IGES and BREP "
-               "files (.step, .stp, .iges, .igs, .brep, .brp), meshes (.stl, .obj, .3mf) and DXF files.\n\n%1")
+               "files (.step, .stp, .iges, .igs, .brep, .brp), meshes (.stl, .obj, .3mf) and DXF or SVG files.\n\n%1")
                 .arg(path));
         return;
     }
     importAsync(path, false);
 }
 
-void MainWindow::openDxf(const QString& path) {
+void MainWindow::openOutline(const QString& path) {
     QString error;
     int curves = 0;
-    std::optional<doc::PartModel> model = doc::partOfDxf(path, defaultUnits(), &error, &curves);
+    std::optional<doc::PartModel> model = doc::partOfOutline(path, defaultUnits(), &error, &curves);
     if (!model) {
         QMessageBox::warning(this, tr("Open"), error + QStringLiteral("\n\n") + path);
         return;
@@ -1582,8 +1600,7 @@ void MainWindow::openDxf(const QString& path) {
         m_activeView->viewer()->fitAll();
     }
     addRecentFile(path);
-    showStatus(tr("%n line(s) and arc(s) of the DXF file are in Sketch1 on the Front plane: extrude it to make a body.", nullptr,
-                  curves),
+    showStatus(tr("%n curve(s) of the file are in Sketch1 on the Front plane: extrude it to make a body.", nullptr, curves),
                10000);
 }
 
@@ -1776,7 +1793,7 @@ void MainWindow::updateSketchActions() {
             a->setChecked(editor && editor->tool() == def.tool);
         }
     }
-    for (const char* id : {"sketch.relation", "sketch.construction", "sketch.importDxf"}) {
+    for (const char* id : {"sketch.relation", "sketch.construction", "sketch.importDxf", "sketch.export"}) {
         if (QAction* a = m_registry->action(QString::fromLatin1(id))) {
             a->setEnabled(editor != nullptr);
         }

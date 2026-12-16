@@ -3,9 +3,10 @@
 #include "core/Units.h"
 #include "doc/Document.h"
 #include "doc/Equations.h"
+#include "doc/PartExchange.h"
 #include "doc/Rebuild.h"
+#include "drawing/Output.h"
 #include "kernel/Fonts.h"
-#include "sketch/Dxf.h"
 #include "sketch/Spline.h"
 #include "ui/DocumentView.h"
 #include "ui/Icons.h"
@@ -27,6 +28,7 @@
 #include <QComboBox>
 #include <QDoubleSpinBox>
 #include <QFile>
+#include <QFileInfo>
 #include <QLabel>
 #include <QLineEdit>
 #include <QLineF>
@@ -35,6 +37,7 @@
 #include <QMouseEvent>
 #include <QPlainTextEdit>
 #include <QPushButton>
+#include <QSaveFile>
 #include <QSpinBox>
 #include <QTimer>
 
@@ -598,27 +601,35 @@ void SketchEditor::toggleConstruction() {
     commitEdit();
 }
 
-bool SketchEditor::insertDxf(const QString& path) {
-    QFile file(path);
-    if (!file.open(QIODevice::ReadOnly)) {
-        m_host.showStatus(tr("%1 cannot be opened: %2").arg(path, file.errorString()));
-        return false;
-    }
-    const QByteArray text = file.readAll();
+bool SketchEditor::insertOutline(const QString& path) {
     sketch::Sketch added = sk();
-    const sketch::DxfImport r = sketch::addDxf(added, std::string_view(text.constData(), static_cast<std::size_t>(text.size())));
-    if (!r.error.empty()) {
-        QMessageBox::warning(m_view, tr("Insert DXF"), QString::fromStdString(r.error));
+    QString error;
+    int skipped = 0;
+    const int curves = doc::addOutlineFile(added, path, &error, &skipped);
+    if (curves < 0) {
+        QMessageBox::warning(m_view, tr("Insert DXF or SVG"), error);
         return false;
     }
     beginEdit();
     sk() = std::move(added);
     commitEdit();
-    QString said = tr("%n curve(s) from the DXF file.", nullptr, r.curves());
-    if (r.skipped > 0) {
-        said += QLatin1Char(' ') + tr("%n item(s) that are not curves (text, hatches, dimensions…) were left out.", nullptr, r.skipped);
+    QString said = tr("%n curve(s) from the file.", nullptr, curves);
+    if (skipped > 0) {
+        said += QLatin1Char(' ') + tr("%n item(s) that are not curves (text, pictures, hatches, dimensions…) were left out.", nullptr, skipped);
     }
     m_host.showStatus(said, 8000);
+    return true;
+}
+
+bool SketchEditor::exportTo(const QString& path) {
+    const bool svg = QFileInfo(path).suffix().compare(QLatin1String("svg"), Qt::CaseInsensitive) == 0;
+    const QByteArray data = svg ? drawing::svgOf(sk()) : drawing::dxfOf(sk());
+    QSaveFile file(path);
+    if (!file.open(QIODevice::WriteOnly) || file.write(data) != data.size() || !file.commit()) {
+        QMessageBox::warning(m_view, tr("Export Sketch"), tr("Cannot write %1: %2").arg(path, file.errorString()));
+        return false;
+    }
+    m_host.showStatus(tr("%1 saved as %2.").arg(m_feature.name, QFileInfo(path).fileName()), 8000);
     return true;
 }
 

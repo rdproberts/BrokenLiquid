@@ -233,7 +233,7 @@ private:
     bool mayWrite(const DocumentView* view, const QString& path);
     void closePristine(); // the empty part from the start, when something else is opened
     void openPart(const QString& path);
-    void openDxf(const QString& path); // a new part with the DXF file as a sketch on the Front plane
+    void openOutline(const QString& path); // a new part with the DXF or SVG file as a sketch on the Front plane
     static Units newDocumentUnits(); // from the Options
     // Assemblies (MainWindowAssembly.cpp)
     void openAssembly(const QString& path);

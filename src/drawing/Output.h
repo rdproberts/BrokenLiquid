@@ -53,4 +53,12 @@ void paintPage(QPainter& painter, const Display& sheet, double dotsPerInch, QSiz
 // ASCII DXF (R2000), millimetres, one layer per line type with its line width.
 QByteArray dxfOf(const Display& sheet);
 
+// A sketch's curves for other programs and for cutting machines, in millimetres on the sketch's
+// own plane (its origin the file's). DXF has them exactly: lines, arcs, circles, ellipses and
+// splines (conics as the rational splines they are). SVG has lines, arcs and ellipses exactly and
+// splines as Bezier pieces, exact up to degree 3. Construction curves only with `construction`, on
+// the centre-line layer, dashed; points are left out.
+QByteArray dxfOf(const sketch::Sketch& sketch, bool construction = false);
+QByteArray svgOf(const sketch::Sketch& sketch, bool construction = false);
+
 } // namespace bl::drawing

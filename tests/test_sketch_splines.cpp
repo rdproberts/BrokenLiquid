@@ -63,6 +63,20 @@ TEST(SketchSplines, ControlSplineIsTheBezierCurve) {
     EXPECT_EQ(s.name(c.id), "Spline1");
 }
 
+TEST(SketchSplines, ClosestWhereTheEndsMeet) {
+    // An open loop: its first and last samples are one point, and the nearer of the two in index
+    // order can be the end on the wrong side.
+    BSpline b;
+    b.degree = 3;
+    b.poles = {{0, 0}, {-4, 6}, {6, 10}, {10, 4}, {6, -4}, {0, 0}};
+    b.knots = {0, 0, 0, 0, 1, 2, 3, 3, 3, 3};
+    for (const double t : {0.02, 0.1, 0.3, 2.7, 2.9, 2.98, 1.5}) {
+        const P2 p = b.at(t);
+        EXPECT_LT(length(b.at(b.closest(p)) - p), 1e-9) << "at " << t;
+        EXPECT_NEAR(b.closest(p), t, 1e-7) << "at " << t;
+    }
+}
+
 TEST(SketchSplines, FitSplinesPassThroughTheirPoints) {
     const std::vector<P2> pts{{0, 0}, {5, 3}, {9, 1}, {14, 6}, {20, 2}, {24, 8}};
     for (const bool closed : {false, true}) {

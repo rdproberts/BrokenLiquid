@@ -4,7 +4,9 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <numbers>
+#include <unordered_map>
 
 namespace bl::sketch {
 
@@ -240,6 +242,43 @@ Id addEllipseThrough(Sketch& s, P2 center, P2 u, P2 v, double t0, double t1) {
     const double angle = 0.5 * std::atan2(2.0 * q, p - r);
     const P2 major = center + P2{std::cos(angle), std::sin(angle)} * a;
     return whole ? s.addEllipse(center, major, b) : s.addEllipse(center, major, b, &from, &to);
+}
+
+void joinEnds(Sketch& s, const std::vector<Id>& ends, double tolerance) {
+    struct Key {
+        std::int64_t x, y;
+        bool operator==(const Key&) const = default;
+    };
+    struct Hash {
+        std::size_t operator()(const Key& k) const { return std::hash<std::int64_t>()(k.x * 73856093 ^ k.y * 19349663); }
+    };
+    std::unordered_map<Key, std::vector<Id>, Hash> cells;
+    const double cell = tolerance * 2.0;
+    for (const Id id : ends) {
+        const Point* p = s.point(id);
+        const Key key{std::int64_t(std::floor(p->x / cell)), std::int64_t(std::floor(p->y / cell))};
+        Id found = 0;
+        for (std::int64_t dx = -1; dx <= 1 && !found; ++dx) {
+            for (std::int64_t dy = -1; dy <= 1 && !found; ++dy) {
+                const auto it = cells.find(Key{key.x + dx, key.y + dy});
+                if (it == cells.end()) {
+                    continue;
+                }
+                for (const Id other : it->second) {
+                    const Point* q = s.point(other);
+                    if (std::hypot(q->x - p->x, q->y - p->y) <= tolerance) {
+                        found = other;
+                        break;
+                    }
+                }
+            }
+        }
+        if (found) {
+            s.addRelation(ConstraintType::Coincident, {found, id});
+        } else {
+            cells[key].push_back(id);
+        }
+    }
 }
 
 } // namespace bl::sketch

@@ -67,4 +67,8 @@ std::optional<P2> lineIntersection(const Sketch& s, const Curve& a, const Curve&
 // flat (a line) or not finite.
 Id addEllipseThrough(Sketch& s, P2 center, P2 u, P2 v, double t0, double t1);
 
+// Holds together, by Coincident relations, the points of `ends` (curve ends, as a file brings them
+// in) that lie within `tolerance` of one another.
+void joinEnds(Sketch& s, const std::vector<Id>& ends, double tolerance);
+
 } // namespace bl::sketch

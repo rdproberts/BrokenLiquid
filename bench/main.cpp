@@ -22,10 +22,12 @@
 #include "bench/BenchModels.h"
 #include "doc/PartFile.h"
 #include "drawing/AutoDrawing.h"
+#include "drawing/Output.h"
 #include "doc/Rebuild.h"
 #include "kernel/Fonts.h"
 #include "sketch/Operations.h"
 #include "sketch/Solver.h"
+#include "sketch/Svg.h"
 
 #include <BRepMesh_IncrementalMesh.hxx>
 #include <BRepTools.hxx>
@@ -299,6 +301,42 @@ std::vector<Scenario> scenarios(const QString& partsDir) {
         std::vector<sketch::Issue> issues;
         r.time([&] { issues = sketch::diagnose(s, 0.1); });
         r.check(issues.empty(), "issues found");
+    });
+    // 32 x 32 cells, each a rounded square drawn as a path, a curve and a circle: 10 curves a cell.
+    const auto svgCells = [] {
+        std::string svg = R"~(<svg xmlns="http://www.w3.org/2000/svg" width="640mm" height="640mm" viewBox="0 0 640 640">)~";
+        char cell[512];
+        for (int i = 0; i < 32; ++i) {
+            for (int j = 0; j < 32; ++j) {
+                const double x = 20.0 * i + 2.0, y = 20.0 * j + 2.0;
+                std::snprintf(cell, sizeof cell,
+                              R"~(<g transform="translate(%g %g)"><path d="M3 0h10a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3H3a3 3 0 0 1-3-3V3a3 3 0 0 1 3-3z"/>)~"
+                              R"~(<path d="M4 8C6 4 10 12 12 8"/><circle cx="8" cy="12" r="1.5"/></g>)~",
+                              x, y);
+                svg += cell;
+            }
+        }
+        return svg + "</svg>";
+    };
+    add("sketch.svg.import-1024-cells", "An SVG drawing of 32 x 32 rounded squares with a curve and a hole each "
+        "(10 240 curves) read into a sketch, its ends joined", [svgCells](Run& r) {
+        const std::string svg = svgCells();
+        sketch::SvgImport result;
+        r.time([&] {
+            sketch::Sketch s;
+            result = sketch::addSvg(s, svg);
+        });
+        r.check(result.error.empty() && result.curves() == 10240, "not 10 240 curves");
+    });
+    add("sketch.export.1024-cells", "That sketch written as DXF and as SVG", [svgCells](Run& r) {
+        sketch::Sketch s;
+        sketch::addSvg(s, svgCells());
+        QByteArray dxf, svg;
+        r.time([&] {
+            dxf = drawing::dxfOf(s);
+            svg = drawing::svgOf(s);
+        });
+        r.check(dxf.count("\r\nLINE\r\n") == 4096 && svg.count("<circle") == 1024, "not every curve written");
     });
     add("sketch.solve.4096-circles", "A sketch of 4096 dimensioned circles, solved with the analysis", [](Run& r) {
         sketch::Sketch s = bench::circlesSketchPart(64).sketches.front().sketch;

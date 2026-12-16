@@ -311,10 +311,12 @@ A sketch of a part. Coordinates are in the sketch, from its origin.
 - `dimension(a: Entity, b=None, value=None, direction="") -> Dimension`: dimension(line, 40), dimension(circle, 10) (its diameter), dimension(a, b, 25): a distance, or the angle between two lines. Without a value it takes what is there.
 - `ellipse(center, major, minor, start=None, end=None, construction=False) -> Entity`: An ellipse round center. major is where one half axis ends, (x, y) or a point; minor is the length of the other, at right angles to it. With start and end, only the part counter-clockwise from start to end, each put where the ray from the centre through it meets the ellipse. Points that are sketch points are joined to them.
 - `equal(*args)`
+- `export(path, *, construction=False)`: Saves the sketch's curves as a DXF or SVG file (by the suffix), in millimetres; construction geometry too with construction=True.
 - `fillet(corner: Entity, radius) -> Entity`: Rounds the corner at a line's end point.
 - `fix(*args)`: Holds points or curves where they are.
 - `horizontal(*args)`: Lines, or two points.
 - `import_dxf(path) -> list[Entity]`: Adds the lines, arcs, circles, ellipses and splines of a DXF file, in millimetres, at the sketch's origin. Ends that meet are joined. Returns the new entities.
+- `import_svg(path) -> list[Entity]`: Adds the paths, lines, rectangles, circles, ellipses and polygons of an SVG drawing at its true size (pixels at 96 to the inch), y up, its origin at the sketch's. Arcs stay arcs, Bezier curves become splines, and ends that meet are joined. Text and pictures are left out. Returns the new entities.
 - `line(start, end, construction=False) -> Entity`: From place to place: (x, y), or a point of the sketch, such as the end of another line, to be joined to.
 - `linear_pattern(items, spacing, count=3, direction=0.0, spacing2=None, count2=1, direction2=90.0) -> Pattern`: Copies of items (curves and sketch points) in a row: count places (the seed's counted) spacing apart along direction, a line to follow or an angle in degrees. count2 rows of them stack spacing2 apart along direction2. Each copy follows its seed, so dimensions of the seed change them all.
 - `midpoint(*args)`

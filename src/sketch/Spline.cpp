@@ -458,40 +458,52 @@ double BSpline::closest(P2 p) const {
     std::vector<P2> pts;
     std::vector<double> ts;
     sample(8, pts, &ts, 32);
-    size_t best = 0;
-    double bestD = 1e300;
-    for (size_t i = 0; i < pts.size(); ++i) {
-        const double d = lengthP(pts[i] - p);
-        if (d < bestD) {
-            bestD = d;
-            best = i;
-        }
+    const size_t n = pts.size();
+    std::vector<double> dist(n);
+    for (size_t i = 0; i < n; ++i) {
+        dist[i] = lengthP(pts[i] - p);
     }
     const double period = last() - first();
-    double lo = best > 0 ? ts[best - 1] : (closed ? ts[ts.size() - 2] - period : ts[0]);
-    double hi = best + 1 < ts.size() ? ts[best + 1] : (closed ? ts[1] + period : ts.back());
-    double t = ts[best];
-    // Newton on (C(t) - p) . C'(t) = 0, kept between the neighbouring samples.
-    for (int iter = 0; iter < 30; ++iter) {
-        const P2 c = at(t) - p;
-        const P2 d1 = derivative(t, 1);
-        const P2 d2 = derivative(t, 2);
-        const double f = dotP(c, d1);
-        const double fp = dotP(d1, d1) + dotP(c, d2);
-        if (!(fp > 0.0)) {
-            break;
+    // Newton on (C(t) - p) . C'(t) = 0 from sample i, kept between the samples beside it.
+    const auto refine = [&](size_t i) {
+        const double lo = i > 0 ? ts[i - 1] : (closed ? ts[n - 2] - period : ts[0]);
+        const double hi = i + 1 < n ? ts[i + 1] : (closed ? ts[1] + period : ts.back());
+        double t = ts[i];
+        for (int iter = 0; iter < 30; ++iter) {
+            const P2 c = at(t) - p;
+            const P2 d1 = derivative(t, 1);
+            const P2 d2 = derivative(t, 2);
+            const double f = dotP(c, d1);
+            const double fp = dotP(d1, d1) + dotP(c, d2);
+            if (!(fp > 0.0)) {
+                break;
+            }
+            const double next = std::clamp(t - f / fp, lo, hi);
+            const bool done = std::abs(next - t) < 1e-14 * (1.0 + std::abs(t));
+            t = next;
+            if (done) {
+                break;
+            }
         }
-        const double next = std::clamp(t - f / fp, lo, hi);
-        const bool done = std::abs(next - t) < 1e-14 * (1.0 + std::abs(t));
-        t = next;
-        if (done) {
-            break;
+        return lengthP(at(t) - p) <= dist[i] ? t : ts[i];
+    };
+    // From every sample nearer than those beside it: the nearest sample alone can be on the wrong
+    // side of a curve that comes back on itself (two ends at one point, a loop).
+    double best = ts[0], bestD = 1e300;
+    for (size_t i = 0; i < n; ++i) {
+        const double before = i > 0 ? dist[i - 1] : (closed && n > 2 ? dist[n - 2] : 1e300);
+        const double after = i + 1 < n ? dist[i + 1] : (closed && n > 2 ? dist[1] : 1e300);
+        if (dist[i] > before || dist[i] > after) {
+            continue;
+        }
+        const double t = refine(i);
+        const double d = lengthP(at(t) - p);
+        if (d < bestD) {
+            bestD = d;
+            best = t;
         }
     }
-    if (lengthP(at(t) - p) > bestD) {
-        t = ts[best];
-    }
-    return wrap(t);
+    return wrap(best);
 }
 
 int effectiveDegree(const Curve& c, int handles) {

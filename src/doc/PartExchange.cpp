@@ -3,6 +3,7 @@
 #include "doc/Rebuild.h"
 #include "sketch/Dxf.h"
 #include "sketch/Solver.h"
+#include "sketch/Svg.h"
 
 #include <QCoreApplication>
 #include <QFile>
@@ -20,19 +21,46 @@ QString importPatterns() { return QStringLiteral("*.step *.stp *.iges *.igs *.br
 
 bool isImportFile(const QString& path) { return kernel::importFormatFor(path.toStdWString()).has_value(); }
 
-bool isDxfFile(const QString& path) { return QFileInfo(path).suffix().compare(QLatin1String("dxf"), Qt::CaseInsensitive) == 0; }
+bool isOutlineFile(const QString& path) {
+    const QString suffix = QFileInfo(path).suffix();
+    return suffix.compare(QLatin1String("dxf"), Qt::CaseInsensitive) == 0 || suffix.compare(QLatin1String("svg"), Qt::CaseInsensitive) == 0;
+}
 
-std::optional<PartModel> partOfDxf(const QString& path, const Units& units, QString* error, int* curves) {
+int addOutlineFile(sketch::Sketch& sketch, const QString& path, QString* error, int* skipped) {
     QFile file(path);
     if (!file.open(QIODevice::ReadOnly)) {
         *error = QCoreApplication::translate("bl::doc", "%1 cannot be opened: %2").arg(path, file.errorString());
-        return std::nullopt;
+        return -1;
     }
-    const QByteArray text = file.readAll();
+    const QByteArray data = file.readAll();
+    const std::string_view text(data.constData(), static_cast<std::size_t>(data.size()));
+    std::string why;
+    int curves = 0, left = 0;
+    if (QFileInfo(path).suffix().compare(QLatin1String("svg"), Qt::CaseInsensitive) == 0) {
+        const sketch::SvgImport r = sketch::addSvg(sketch, text);
+        why = r.error;
+        curves = r.curves();
+        left = r.skipped;
+    } else {
+        const sketch::DxfImport r = sketch::addDxf(sketch, text);
+        why = r.error;
+        curves = r.curves();
+        left = r.skipped;
+    }
+    if (!why.empty()) {
+        *error = QString::fromStdString(why);
+        return -1;
+    }
+    if (skipped) {
+        *skipped = left;
+    }
+    return curves;
+}
+
+std::optional<PartModel> partOfOutline(const QString& path, const Units& units, QString* error, int* curves) {
     SketchFeature s;
-    const sketch::DxfImport r = sketch::addDxf(s.sketch, std::string_view(text.constData(), static_cast<std::size_t>(text.size())));
-    if (!r.error.empty()) {
-        *error = QString::fromStdString(r.error);
+    const int added = addOutlineFile(s.sketch, path, error);
+    if (added < 0) {
         return std::nullopt;
     }
     s.plane = *resolvePlane(PlaneRef{}, BuildState{}); // the Front plane
@@ -48,7 +76,7 @@ std::optional<PartModel> partOfDxf(const QString& path, const Units& units, QStr
     model.features.push_back(entry);
     model.sketches.push_back(std::move(s));
     if (curves) {
-        *curves = r.curves();
+        *curves = added;
     }
     return model;
 }

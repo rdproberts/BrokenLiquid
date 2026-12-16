@@ -18,11 +18,17 @@ namespace bl::doc {
 // The files the program can read besides its own, for a file dialog: "*.step *.stp *.iges ...".
 QString importPatterns();
 bool isImportFile(const QString& path);
-bool isDxfFile(const QString& path);
+// A 2D drawing a sketch is made of: DXF or SVG.
+bool isOutlineFile(const QString& path);
 
-// A part whose one feature is Sketch1 on the Front plane, with the lines and arcs of a DXF file in it
+// Adds the curves of a DXF or SVG file to `sketch`, in millimetres at its origin, ends that meet
+// joined. How many curves (`skipped`: the items that are not curves), or -1 with `error` set and the
+// sketch as it was when the file cannot be read.
+int addOutlineFile(sketch::Sketch& sketch, const QString& path, QString* error, int* skipped = nullptr);
+
+// A part whose one feature is Sketch1 on the Front plane, with the curves of a DXF or SVG file in it
 // (`curves`: how many). Nothing, with `error` set, when the file cannot be read.
-std::optional<PartModel> partOfDxf(const QString& path, const Units& units, QString* error, int* curves = nullptr);
+std::optional<PartModel> partOfOutline(const QString& path, const Units& units, QString* error, int* curves = nullptr);
 
 // Adds a body for every root of an imported file. Returns how many.
 int addImported(PartModel& model, const kernel::ImportResult& result, const QString& path);

@@ -172,42 +172,7 @@ public:
     bool tooMuch() const { return m_visits > kMaxVisits; }
 
     // Ends that meet, as one: Coincident relations.
-    void join(double tolerance) {
-        struct Key {
-            std::int64_t x, y;
-            bool operator==(const Key&) const = default;
-        };
-        struct Hash {
-            std::size_t operator()(const Key& k) const { return std::hash<std::int64_t>()(k.x * 73856093 ^ k.y * 19349663); }
-        };
-        std::unordered_map<Key, std::vector<Id>, Hash> cells;
-        const double cell = tolerance * 2.0;
-        for (const Id id : m_ends) {
-            const Point* p = m_sketch.point(id);
-            const Key key{std::int64_t(std::floor(p->x / cell)), std::int64_t(std::floor(p->y / cell))};
-            Id found = 0;
-            for (std::int64_t dx = -1; dx <= 1 && !found; ++dx) {
-                for (std::int64_t dy = -1; dy <= 1 && !found; ++dy) {
-                    const auto it = cells.find(Key{key.x + dx, key.y + dy});
-                    if (it == cells.end()) {
-                        continue;
-                    }
-                    for (const Id other : it->second) {
-                        const Point* q = m_sketch.point(other);
-                        if (std::hypot(q->x - p->x, q->y - p->y) <= tolerance) {
-                            found = other;
-                            break;
-                        }
-                    }
-                }
-            }
-            if (found) {
-                m_sketch.addRelation(ConstraintType::Coincident, {found, id});
-            } else {
-                cells[key].push_back(id);
-            }
-        }
-    }
+    void join(double tolerance) { joinEnds(m_sketch, m_ends, tolerance); }
 
 private:
     bool full() const { return m_result.curves() > kMaxCurves; }
@@ -341,6 +306,10 @@ private:
         double span = std::fmod(t1 - t0, 2 * kPi); // at most once round
         if (!(span > 0.0)) {
             span += 2 * kPi;
+        }
+        // Once round as written to a few places: 6.28318531 is a hair over, 6.283185 a hair under.
+        if (t1 - t0 > 2 * kPi - 1e-6 && (span < 1e-6 || span > 2 * kPi - 1e-6)) {
+            span = 2 * kPi;
         }
         if (!std::isfinite(span) || !std::isfinite(t0)) {
             ++m_result.skipped;

@@ -29,6 +29,7 @@ add_library(bl_sketch STATIC
     sketch/Spline.cpp        sketch/Spline.h
     sketch/Operations.cpp sketch/Operations.h
     sketch/Dxf.cpp           sketch/Dxf.h
+    sketch/Svg.cpp           sketch/Svg.h
     sketch/Geometry.cpp      sketch/Geometry.h)
 add_library(bl::sketch ALIAS bl_sketch)
 target_link_libraries(bl_sketch PUBLIC bl::core Eigen3::Eigen)
