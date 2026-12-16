@@ -1,8 +1,9 @@
 #pragma once
 
-// Reading triangle meshes (STL, OBJ, 3MF: what 3D printing uses) as bodies (Import.cpp). The triangles
-// become faces that share their edges; a closed mesh becomes a solid, and neighbouring triangles in one
-// plane become one face, so that a box made of triangles is a box of six faces again.
+// Reading triangle meshes (STL, OBJ, 3MF: what 3D printing uses) as bodies (Import.cpp). A closed mesh
+// becomes a solid with its planes, cylinders, cones and spheres found again (MeshSolid.h), so that a
+// box made of triangles is a box of six faces again and a drilled hole a hole; what lies on none of
+// them keeps its facets, neighbouring triangles in one plane as one face.
 
 #include "kernel/Import.h"
 

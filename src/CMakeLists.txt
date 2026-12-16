@@ -39,6 +39,7 @@ set_target_properties(bl_sketch PROPERTIES AUTOMOC OFF)
 add_library(bl_kernel STATIC
     kernel/Import.cpp        kernel/Import.h
     kernel/MeshImport.cpp    kernel/MeshImport.h
+    kernel/MeshSolid.cpp     kernel/MeshSolid.h
     kernel/Export.cpp        kernel/Export.h
     kernel/Thumbnail.cpp     kernel/Thumbnail.h
     kernel/StepAssembly.cpp  kernel/StepAssembly.h

@@ -1,5 +1,7 @@
 #include "kernel/MeshImport.h"
 
+#include "kernel/MeshSolid.h"
+
 #include <BRepBuilderAPI_MakeShapeOnMesh.hxx>
 #include <BRep_Builder.hxx>
 #include <NCollection_IndexedDataMap.hxx>
@@ -521,10 +523,10 @@ std::vector<MeshBody> readMeshes(const std::filesystem::path& file, ImportFormat
     return meshes;
 }
 
-TopoDS_Shape shapeOfMesh(const MeshBody& mesh) {
-    if (mesh.triangles.empty()) {
-        return {};
-    }
+namespace {
+
+// The faces of the triangles, in shells of those that hang together, coplanar neighbours merged.
+TopoDS_Shape facetShells(const MeshBody& mesh) {
     Handle(Poly_Triangulation) tri =
         new Poly_Triangulation(static_cast<int>(mesh.nodes.size()), static_cast<int>(mesh.triangles.size()), false);
     for (std::size_t i = 0; i < mesh.nodes.size(); ++i) {
@@ -581,6 +583,62 @@ TopoDS_Shape shapeOfMesh(const MeshBody& mesh) {
     ShapeUpgrade_UnifySameDomain unify(shells, true, true, false);
     unify.Build();
     return unify.Shape();
+}
+
+} // namespace
+
+TopoDS_Shape shapeOfMesh(const MeshBody& mesh) {
+    if (mesh.triangles.empty()) {
+        return {};
+    }
+        // The pieces that hang together by their edges: each closed one gets its planes, cylinders, cones
+    // and spheres back (MeshSolid.cpp); the rest keep their facets.
+    std::vector<int> parent(mesh.triangles.size());
+    for (size_t i = 0; i < parent.size(); ++i) {
+        parent[i] = static_cast<int>(i);
+    }
+    const std::function<int(int)> root = [&](int i) {
+        while (parent[static_cast<size_t>(i)] != i) {
+            parent[static_cast<size_t>(i)] = parent[static_cast<size_t>(parent[static_cast<size_t>(i)])];
+            i = parent[static_cast<size_t>(i)];
+        }
+        return i;
+    };
+    std::unordered_map<std::uint64_t, int> firstOnEdge;
+    for (size_t t = 0; t < mesh.triangles.size(); ++t) {
+        for (int k = 0; k < 3; ++k) {
+            const int a = mesh.triangles[t][static_cast<size_t>(k)], b = mesh.triangles[t][static_cast<size_t>((k + 1) % 3)];
+            const std::uint64_t key = (static_cast<std::uint64_t>(std::min(a, b)) << 32) | static_cast<std::uint32_t>(std::max(a, b));
+            const auto [it, added] = firstOnEdge.emplace(key, static_cast<int>(t));
+            if (!added) {
+                parent[static_cast<size_t>(root(it->second))] = root(static_cast<int>(t));
+            }
+        }
+    }
+    std::map<int, std::vector<std::array<int, 3>>> pieces;
+    for (size_t t = 0; t < mesh.triangles.size(); ++t) {
+        pieces[root(static_cast<int>(t))].push_back(mesh.triangles[t]);
+    }
+    BRep_Builder builder;
+    TopoDS_Compound result;
+    builder.MakeCompound(result);
+    MeshBody rest;
+    rest.nodes = mesh.nodes;
+    for (auto& [id, triangles] : pieces) {
+        const TopoDS_Shape shell = recognisedShell(mesh.nodes, triangles);
+        if (!shell.IsNull()) {
+            builder.Add(result, shell);
+        } else {
+            rest.triangles.insert(rest.triangles.end(), triangles.begin(), triangles.end());
+        }
+    }
+    if (!rest.triangles.empty()) {
+        const TopoDS_Shape facets = facetShells(rest);
+        for (TopExp_Explorer it(facets, TopAbs_SHELL); it.More(); it.Next()) {
+            builder.Add(result, it.Current());
+        }
+    }
+    return result;
 }
 
 } // namespace bl::kernel

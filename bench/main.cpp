@@ -24,12 +24,15 @@
 #include "drawing/AutoDrawing.h"
 #include "drawing/Output.h"
 #include "doc/Rebuild.h"
+#include "kernel/Export.h"
 #include "kernel/Fonts.h"
+#include "kernel/Import.h"
 #include "kernel/Naming.h"
 #include "sketch/Operations.h"
 #include "sketch/Solver.h"
 #include "sketch/Svg.h"
 
+#include <BRepAdaptor_Surface.hxx>
 #include <BRepMesh_IncrementalMesh.hxx>
 #include <BRepTools.hxx>
 #include <Prs3d_Drawer.hxx>
@@ -52,6 +55,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <filesystem>
 #include <tuple>
 #include <fstream>
 #include <functional>
@@ -676,6 +680,32 @@ std::vector<Scenario> scenarios(const QString& partsDir) {
         doc::LoadedPart loaded;
         r.time([&] { loaded = doc::loadPart(path); });
         r.check(loaded.ok, "the open failed");
+    });
+
+    add("file.import.stl-plate-72-holes", "Read the plate of 12 x 6 holes from STL: a solid with its 72 holes "
+        "as cylinders again", [](Run& r) {
+        static QTemporaryDir dir;
+        static const QString path = [] {
+            bench::Plate p = bench::platePattern(12, 6);
+            doc::rebuild(p.model);
+            const QString file = dir.filePath(QStringLiteral("plate.stl"));
+            const std::filesystem::path out = file.toStdWString();
+            kernel::exportBodies({kernel::ExportBody{"Plate", p.model.bodies.front().shape}}, out,
+                                 *kernel::exportFormatFor(out), {});
+            return file;
+        }();
+        kernel::ImportResult in;
+        r.time([&] { in = kernel::importFile(path.toStdWString()); });
+        int solids = 0, cylinders = 0;
+        for (const kernel::ImportedRoot& root : in.roots) {
+            for (TopExp_Explorer it(root.shape, TopAbs_SOLID); it.More(); it.Next()) {
+                ++solids;
+            }
+            for (TopExp_Explorer it(root.shape, TopAbs_FACE); it.More(); it.Next()) {
+                cylinders += BRepAdaptor_Surface(TopoDS::Face(it.Current())).GetType() == GeomAbs_Cylinder;
+            }
+        }
+        r.check(in.ok && solids == 1 && cylinders >= 72, "the holes did not come back");
     });
 
     // --- Meshing for display ----------------------------------------------------------------------
