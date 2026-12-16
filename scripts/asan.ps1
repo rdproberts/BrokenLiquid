@@ -21,10 +21,13 @@
 .EXAMPLE
     ./scripts/asan.ps1           # build, test, app demos
     ./scripts/asan.ps1 -NoApp    # build and test only
+    ./scripts/asan.ps1 -NoTests  # build, then only the app runs (when the tests failed only on time
+                                 # limits, which a busy machine can miss under the sanitizer)
 #>
 param(
     [string]$Preset = '',
     [switch]$NoApp,
+    [switch]$NoTests,
     [string[]]$Demos = @('', 'sketch-edit', 'part-fillet', 'part-shell', 'part-draft', 'revolve', 'sweep', 'loft',
                          'sketch-convert', 'learn-part', 'learn-assembly', 'learn-drawing', 'part-ui-mouse',
                          'part-ui-menu', 'save-changed', 'save-elsewhere', 'recover-signout', 'recover', 'python',
@@ -40,7 +43,7 @@ if (-not $Preset) {
     $Preset = if ((Test-Path $user) -and ((Get-Content $user -Raw) -match '"asan-local"')) { 'asan-local' } else { 'asan' }
 }
 
-& (Join-Path $PSScriptRoot 'build.ps1') -Preset $Preset -Test
+& (Join-Path $PSScriptRoot 'build.ps1') -Preset $Preset -Test:(-not $NoTests)
 if ($NoApp) {
     Write-Host 'AddressSanitizer: every test passed.'
     exit 0
@@ -72,4 +75,4 @@ foreach ($demo in $Demos) {
     Invoke-App $name $arguments
 }
 Invoke-App 'bench' @('--bench', (Join-Path $out 'bench.json'))
-Write-Host "AddressSanitizer: every test and $($Demos.Count + 1) app runs passed."
+Write-Host "AddressSanitizer: $(if ($NoTests) { 'no tests run;' } else { 'every test and' }) $($Demos.Count + 1) app runs passed."

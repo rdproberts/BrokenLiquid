@@ -348,10 +348,11 @@ TEST(CurveFeature, SaysWhatIsWrong) {
     projected.curve.kind = bl::doc::CurveKind::Projected;
     projected.curve.sketch = line;
     projected.curve.faces.push_back(bl::kernel::referenceTo(body, side.front()));
+    const QUuid path = projected.id; // `projected` dangles once another feature is added
     auto& pipe = m.features.emplace_back();
     pipe.type = FeatureType::Primitive;
     pipe.primitive.kind = bl::doc::PrimitiveKind::Pipe;
-    pipe.primitive.path = projected.id;
+    pipe.primitive.path = path;
     pipe.primitive.outerDiameter = 1;
     bl::doc::rebuild(m);
     EXPECT_EQ(m.features[2].state, bl::doc::FeatureState::Ok) << m.features[2].message.toStdString();

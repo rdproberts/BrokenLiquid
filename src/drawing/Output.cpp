@@ -828,11 +828,14 @@ Box2 boxOf(const sketch::Sketch& s, const std::vector<const sketch::Curve*>& cur
             }
             break;
         }
-        default:
-            for (const P2& p : sketch::splineOf(s, *c)->poles) {
+        default: {
+            // Keep the spline alive while its poles are read: splineOf may build it on the spot.
+            const auto spline = sketch::splineOf(s, *c);
+            for (const P2& p : spline->poles) {
                 box.add(p);
             }
             break;
+        }
         }
     }
     if (box.isEmpty()) {
