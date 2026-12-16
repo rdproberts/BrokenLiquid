@@ -27,6 +27,12 @@ BenchAssembly shaftAssembly(const QString& folder);
 // A bench vice: base with a fixed jaw, a sliding jaw, the screw and its handle with knobs, jaw
 // plates and cap screws; ten components.
 BenchAssembly viceAssembly(const QString& folder);
+// The vice with a screw mate (M12, 1.75 mm a turn) between its screw and the sliding jaw's bore:
+// turning the handle moves the jaw.
+BenchAssembly screwVice(const QString& folder);
+// Three gears (pitch diameters 20, 40 and 30) on shafts in a plate, each meshing with the next, and
+// a rack along X driven by the last: turning the first turns them all and moves the rack.
+BenchAssembly gearTrain(const QString& folder);
 // The vice taken apart in an exploded view, shown: the screw with its handle out to the left, the
 // sliding jaw and its plate to the right, the fixed jaw's plate and cap screws up, and the cap screws
 // out of the plate. Eleven explode lines.

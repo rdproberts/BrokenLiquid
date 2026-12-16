@@ -1,6 +1,7 @@
 #include "assembly/MateGeometry.h"
 
 #include "doc/Rebuild.h"
+#include "doc/ThreadTables.h"
 
 #include <BRepAdaptor_Curve.hxx>
 #include <BRepAdaptor_Surface.hxx>
@@ -261,7 +262,8 @@ std::vector<MateType> matesFor(Primitive::Kind first, Primitive::Kind second) {
     }
     std::vector<MateType> types;
     for (const MateType t : {MateType::Coincident, MateType::Parallel, MateType::Perpendicular, MateType::Tangent,
-                             MateType::Concentric, MateType::Distance, MateType::Angle, MateType::Lock}) {
+                             MateType::Concentric, MateType::Distance, MateType::Angle, MateType::Lock, MateType::Gear,
+                             MateType::RackPinion, MateType::Screw, MateType::Hinge}) {
         if (solver::supports(t, first, second)) {
             types.insert(t == likely ? types.begin() : types.end(), t);
         }
@@ -272,6 +274,8 @@ std::vector<MateType> matesFor(Primitive::Kind first, Primitive::Kind second) {
 std::optional<double> measured(const AssemblyModel& model, const Mate& mate) {
     using Kind = Primitive::Kind;
     std::array<Primitive, 2> g;
+    std::array<gp_Trsf, 2> at;
+    std::array<gp_Vec, 2> across; // a hinge's directions across its axes, as in the solver (world)
     for (size_t k = 0; k < 2; ++k) {
         const Component* c = model.component(mate.refs[k].component);
         const MateGeometry found = mateGeometry(mate.refs[k], c ? c->part.get() : nullptr);
@@ -280,10 +284,23 @@ std::optional<double> measured(const AssemblyModel& model, const Mate& mate) {
         }
         g[k] = *found.primitive;
         if (c) {
-            const gp_Trsf t = c->placement.trsf();
-            g[k].point = vec(gp_Pnt(g[k].point.x(), g[k].point.y(), g[k].point.z()).Transformed(t).XYZ());
-            g[k].direction = vec(gp_Vec(g[k].direction.x(), g[k].direction.y(), g[k].direction.z()).Transformed(t).XYZ());
+            at[k] = c->placement.trsf();
+            g[k].point = vec(gp_Pnt(g[k].point.x(), g[k].point.y(), g[k].point.z()).Transformed(at[k]).XYZ());
+            g[k].direction = vec(gp_Vec(g[k].direction.x(), g[k].direction.y(), g[k].direction.z()).Transformed(at[k]).XYZ());
         }
+    }
+    if (mate.type == MateType::Hinge) {
+        // From where it was made (`lock`): the first side's direction across, seen by the second.
+        const MateGeometry first = mateGeometry(mate.refs[0], model.component(mate.refs[0].component)
+                                                                   ? model.component(mate.refs[0].component)->part.get()
+                                                                   : nullptr);
+        const Vec3 u = first.primitive->direction.unitOrthogonal();
+        across[0] = gp_Vec(u.x(), u.y(), u.z());
+        across[1] = across[0].Transformed(mate.lock.trsf().Inverted()).Transformed(at[1]);
+        across[0].Transform(at[0]);
+        const gp_Vec axis(g[0].direction.x(), g[0].direction.y(), g[0].direction.z());
+        const gp_Vec x = across[0] - axis * axis.Dot(across[0]);
+        return std::atan2(across[1].Dot(axis.Crossed(x)), across[1].Dot(x)) * 180.0 / std::numbers::pi;
     }
     const auto directed = [](Kind k) { return k != Kind::Point && k != Kind::Sphere; };
     if (mate.type == MateType::Angle) {
@@ -308,6 +325,50 @@ std::optional<double> measured(const AssemblyModel& model, const Mate& mate) {
         }
     }
     return apart.norm();
+}
+
+void startValues(const AssemblyModel& model, Mate& mate) {
+    std::array<double, 2> radius{0.0, 0.0}; // of each side, when it is round
+    for (size_t k = 0; k < 2; ++k) {
+        const Component* c = model.component(mate.refs[k].component);
+        const MateGeometry g = mateGeometry(mate.refs[k], c ? c->part.get() : nullptr);
+        if (g.primitive && g.primitive->kind != Primitive::Kind::Line) {
+            radius[k] = g.primitive->radius;
+        }
+    }
+    const auto diameter = [](double r) { return r > 1e-9 ? 2.0 * r : 20.0; };
+    switch (mate.type) {
+    case MateType::Distance:
+    case MateType::Angle:
+        mate.value = measured(model, mate).value_or(mate.type == MateType::Angle ? 45.0 : 10.0);
+        mate.minimum = 0.0;
+        mate.maximum = mate.value;
+        break;
+    case MateType::Gear:
+        mate.value = diameter(radius[0]);
+        mate.value2 = diameter(radius[1]);
+        break;
+    case MateType::RackPinion: mate.value = diameter(std::max(radius[0], radius[1])); break;
+    case MateType::Screw: {
+        const doc::ThreadSpec* thread =
+            doc::nearestThreadSpec(doc::ThreadFamily::MetricCoarse, 2.0 * std::max(radius[0], radius[1]), false);
+        mate.value = thread ? thread->pitch : 1.0;
+        break;
+    }
+    case MateType::Hinge:
+        mate.minimum = -90.0;
+        mate.maximum = 90.0;
+        break;
+    default: break;
+    }
+}
+
+void lockWhereTheyAre(const AssemblyModel& model, Mate& mate) {
+    const auto at = [&model](const MateRef& ref) {
+        const Component* c = model.component(ref.component);
+        return c ? c->placement.trsf() : gp_Trsf();
+    };
+    mate.lock = Placement::of(at(mate.refs[0]).Inverted() * at(mate.refs[1]));
 }
 
 Extent extentOf(const doc::PartModel& part) {

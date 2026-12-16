@@ -22,6 +22,7 @@
 #include <cmath>
 #include <deque>
 #include <map>
+#include <numbers>
 #include <optional>
 #include <set>
 
@@ -67,16 +68,18 @@ QString triple(double x, double y, double z) {
 }
 
 struct Joint {
-    enum class Kind { Fixed, Continuous, Prismatic, Planar, Floating };
+    enum class Kind { Fixed, Continuous, Revolute, Prismatic, Planar, Floating };
     Kind kind = Kind::Fixed;
     gp_Pnt origin; // where the child's link frame is, in its part's coordinates
     gp_Dir axis;   // in the same
+    double lower = 0.0, upper = 0.0; // Revolute: radians from where it is now, round `axis`
 };
 
 const char* typeName(Joint::Kind kind) {
     switch (kind) {
     case Joint::Kind::Fixed: return "fixed";
     case Joint::Kind::Continuous: return "continuous";
+    case Joint::Kind::Revolute: return "revolute";
     case Joint::Kind::Prismatic: return "prismatic";
     case Joint::Kind::Planar: return "planar";
     case Joint::Kind::Floating: return "floating";
@@ -113,7 +116,11 @@ Joint jointFor(const AssemblyModel& model, const Component* parent, const Compon
 
     std::optional<gp_Ax1> axis; // of a concentric mate, in the child's coordinates
     std::vector<gp_Dir> normals; // of the child's planes the mates hold
+    Mate* hinge = nullptr; // a hinge with limits between them
     for (Mate& m : pair.mates) {
+        if (holds(m) && m.type == MateType::Hinge && m.limited) {
+            hinge = &m;
+        }
         if (!holds(m)) {
             continue;
         }
@@ -127,7 +134,7 @@ Joint jointFor(const AssemblyModel& model, const Component* parent, const Compon
             }
             const solver::Primitive& p = *g.primitive;
             using Kind = solver::Primitive::Kind;
-            if (m.type == MateType::Concentric &&
+            if ((m.type == MateType::Concentric || m.type == MateType::Hinge || m.type == MateType::Screw) &&
                 (p.kind == Kind::Cylinder || p.kind == Kind::Circle || p.kind == Kind::Cone || p.kind == Kind::Line)) {
                 axis = gp_Ax1(gp_Pnt(p.point.x(), p.point.y(), p.point.z()), dirOf(p.direction));
             } else if (p.kind == Kind::Plane) {
@@ -148,6 +155,25 @@ Joint jointFor(const AssemblyModel& model, const Component* parent, const Compon
         j.axis = axis->Direction();
         if (!turningStopped) {
             j.origin = axis->Location(); // a turn is about the link frame's origin
+        }
+        if (!turningStopped && hinge) {
+            // The hinge counts its angle round its first side's axis: the child turning round its
+            // own axis by a counts as +a (it is that side, its axis the other way) or -a.
+            const std::optional<double> now = measured(pair, *hinge);
+            const bool childFirst = hinge->refs[0].component == child.id;
+            const Component* first = pair.component(hinge->refs[0].component);
+            const MateGeometry& g = resolvedGeometry(*hinge, 0, first ? first->part : nullptr);
+            const gp_Dir firstAxis = g.primitive ? dirOf(g.primitive->direction).Transformed(first ? first->placement.trsf() : gp_Trsf())
+                                                 : j.axis;
+            const gp_Dir childAxis = j.axis.Transformed(pair.components.back().placement.trsf());
+            const double sign = childFirst ? -1.0 : (childAxis.Dot(firstAxis) > 0.0 ? 1.0 : -1.0);
+            if (now && g.primitive) {
+                const double a = sign * (hinge->minimum - *now) * std::numbers::pi / 180.0;
+                const double b = sign * (hinge->maximum - *now) * std::numbers::pi / 180.0;
+                j.kind = Joint::Kind::Revolute;
+                j.lower = std::min(a, b);
+                j.upper = std::max(a, b);
+            }
         }
         return j;
     }
@@ -435,9 +461,17 @@ UrdfResult exportUrdf(const AssemblyModel& model, const QString& name, const QSt
         xml.writeEmptyElement(QStringLiteral("child"));
         xml.writeAttribute(QStringLiteral("link"), links[i]);
         writeOrigin(xml, parentFrame.Inverted() * frames[i]);
-        if (j.kind == Joint::Kind::Continuous || j.kind == Joint::Kind::Prismatic || j.kind == Joint::Kind::Planar) {
+        if (j.kind == Joint::Kind::Continuous || j.kind == Joint::Kind::Revolute || j.kind == Joint::Kind::Prismatic ||
+            j.kind == Joint::Kind::Planar) {
             xml.writeEmptyElement(QStringLiteral("axis"));
             xml.writeAttribute(QStringLiteral("xyz"), triple(j.axis.X(), j.axis.Y(), j.axis.Z()));
+        }
+        if (j.kind == Joint::Kind::Revolute) {
+            xml.writeEmptyElement(QStringLiteral("limit"));
+            xml.writeAttribute(QStringLiteral("lower"), number(j.lower));
+            xml.writeAttribute(QStringLiteral("upper"), number(j.upper));
+            xml.writeAttribute(QStringLiteral("effort"), QStringLiteral("100"));
+            xml.writeAttribute(QStringLiteral("velocity"), QStringLiteral("1"));
         }
         if (j.kind == Joint::Kind::Prismatic) {
             const double reach = partData.at(parts[i]->part.get()).inertia.size;

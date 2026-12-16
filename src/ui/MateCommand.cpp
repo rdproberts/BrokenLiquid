@@ -34,6 +34,10 @@ QString typeName(MateType type) {
     case MateType::Distance: return QObject::tr("Distance");
     case MateType::Angle: return QObject::tr("Angle");
     case MateType::Lock: return QObject::tr("Lock");
+    case MateType::Gear: return QObject::tr("Gear");
+    case MateType::RackPinion: return QObject::tr("Rack and Pinion");
+    case MateType::Screw: return QObject::tr("Screw");
+    case MateType::Hinge: return QObject::tr("Hinge");
     }
     return {};
 }
@@ -154,26 +158,71 @@ void MateCommand::buildPanel() {
             setType(m_types[static_cast<size_t>(i)]);
         }
     });
-    if (m_mate.type == MateType::Distance) {
-        m_distance = group->addLength(tr("Distance"), m_mate.value, m_host.units());
-        m_distance->setRange(0.0, 1e7);
-        connect(m_distance, &LengthField::valueChanged, this, [this](double mm) {
-            m_mate.value = mm;
+    const auto lengthBox = [this, group](const QString& label, double mm, double low, const std::function<void(double)>& set) {
+        LengthField* field = group->addLength(label, mm, m_host.units());
+        field->setRange(low, 1e7);
+        connect(field, &LengthField::valueChanged, this, [this, set](double value) {
+            set(value);
             preview();
         });
-    } else if (m_mate.type == MateType::Angle) {
-        auto* angle = new QDoubleSpinBox;
-        angle->setRange(0.0, 180.0);
-        angle->setDecimals(std::clamp(m_host.units().angleDecimals, 0, 4));
-        angle->setSuffix(QStringLiteral("°"));
-        angle->setValue(m_mate.value);
-        group->addRow(tr("Angle"), angle);
-        connect(angle, &QDoubleSpinBox::valueChanged, this, [this](double degrees) {
-            m_mate.value = degrees;
+        return field;
+    };
+    const auto angleBox = [this, group](const QString& label, double degrees, double low, double high,
+                                        const std::function<void(double)>& set) {
+        auto* box = new QDoubleSpinBox;
+        box->setRange(low, high);
+        box->setDecimals(std::clamp(m_host.units().angleDecimals, 0, 4));
+        box->setSuffix(QStringLiteral("Â°"));
+        box->setValue(degrees);
+        group->addRow(label, box);
+        connect(box, &QDoubleSpinBox::valueChanged, this, [this, set](double value) {
+            set(value);
             preview();
         });
+    };
+    const bool limited = m_mate.limited && assembly::hasLimits(m_mate.type);
+    switch (m_mate.type) {
+    case MateType::Distance:
+        if (!limited) {
+            m_distance = lengthBox(tr("Distance"), m_mate.value, 0.0, [this](double mm) { m_mate.value = mm; });
+        }
+        break;
+    case MateType::Angle:
+        if (!limited) {
+            angleBox(tr("Angle"), m_mate.value, 0.0, 180.0, [this](double degrees) { m_mate.value = degrees; });
+        }
+        break;
+    case MateType::Gear:
+        lengthBox(tr("First's pitch diameter"), m_mate.value, 1e-3, [this](double mm) { m_mate.value = mm; });
+        lengthBox(tr("Second's pitch diameter"), m_mate.value2, 1e-3, [this](double mm) { m_mate.value2 = mm; });
+        break;
+    case MateType::RackPinion:
+        lengthBox(tr("Pinion's pitch diameter"), m_mate.value, 1e-3, [this](double mm) { m_mate.value = mm; });
+        break;
+    case MateType::Screw: lengthBox(tr("Pitch, a turn"), m_mate.value, 1e-3, [this](double mm) { m_mate.value = mm; }); break;
+    default: break;
     }
-    if (m_mate.type != MateType::Lock) {
+    if (assembly::hasLimits(m_mate.type)) {
+        QCheckBox* limits = group->addCheck(tr("Limits"), limited);
+        limits->setToolTip(m_mate.type == MateType::Hinge ? tr("Turns only between two angles, counted from where it was made")
+                                                          : tr("Kept between a smallest and a largest value instead of at one"));
+        connect(limits, &QCheckBox::toggled, this, [this](bool on) {
+            m_mate.limited = on;
+            buildPanel();
+            preview();
+        });
+        if (limited && m_mate.type == MateType::Distance) {
+            lengthBox(tr("Smallest"), m_mate.minimum, 0.0, [this](double mm) { m_mate.minimum = mm; });
+            lengthBox(tr("Largest"), m_mate.maximum, 0.0, [this](double mm) { m_mate.maximum = mm; });
+        } else if (limited) {
+            const bool hinge = m_mate.type == MateType::Hinge;
+            angleBox(tr("Smallest"), m_mate.minimum, hinge ? -360.0 : 0.0, hinge ? 360.0 : 180.0,
+                     [this](double degrees) { m_mate.minimum = degrees; });
+            angleBox(tr("Largest"), m_mate.maximum, hinge ? -360.0 : 0.0, hinge ? 360.0 : 180.0,
+                     [this](double degrees) { m_mate.maximum = degrees; });
+        }
+    }
+    if (m_mate.type != MateType::Lock && m_mate.type != MateType::Gear && m_mate.type != MateType::RackPinion) {
         m_alignment = group->addCheck(tr("Opposite directions"), m_mate.alignment == assembly::Alignment::AntiAligned);
         m_alignment->setToolTip(tr("Whether the two faces or axes point opposite ways (as two faces that touch do) or the same way"));
         connect(m_alignment, &QCheckBox::toggled, this, [this](bool on) {
@@ -181,13 +230,24 @@ void MateCommand::buildPanel() {
             preview();
         });
     }
-    if (m_mate.type == MateType::Distance || m_mate.type == MateType::Tangent || m_mate.type == MateType::Angle) {
-        m_flip = group->addCheck(m_mate.type == MateType::Angle ? tr("Turn the other way") : tr("Other side"), m_mate.flip);
+    QString flipLabel;
+    switch (m_mate.type) {
+    case MateType::Distance:
+    case MateType::Tangent: flipLabel = tr("Other side"); break;
+    case MateType::Angle: flipLabel = tr("Turn the other way"); break;
+    case MateType::Gear: flipLabel = tr("Turn the same way"); break;
+    case MateType::RackPinion: flipLabel = tr("Reverse"); break;
+    case MateType::Screw: flipLabel = tr("Left-handed"); break;
+    default: break;
+    }
+    if (!flipLabel.isEmpty()) {
+        m_flip = group->addCheck(flipLabel, m_mate.flip);
         connect(m_flip, &QCheckBox::toggled, this, [this](bool on) {
             m_mate.flip = on;
             preview();
         });
     }
+
     m_state = group->addText();
     m_state->setWordWrap(true);
 }
@@ -280,9 +340,7 @@ void MateCommand::orient() {
 }
 
 void MateCommand::typeChanged() {
-    if (m_mate.type == MateType::Distance || m_mate.type == MateType::Angle) {
-        m_mate.value = assembly::measured(document()->committed(), m_mate).value_or(m_mate.type == MateType::Angle ? 45.0 : 10.0);
-    }
+    assembly::startValues(document()->committed(), m_mate);
     if (m_mate.type != MateType::Lock) {
         orient();
     }
@@ -306,6 +364,9 @@ void MateCommand::setValue(double value) {
 
 void MateCommand::apply(assembly::AssemblyModel& model) const {
     assembly::Mate mate = m_mate;
+    if (mate.type == MateType::Hinge && (m_editing.isNull() || !model.mate(m_editing) || model.mate(m_editing)->type != MateType::Hinge)) {
+        assembly::lockWhereTheyAre(model, mate); // a new hinge's angles count from here
+    }
     if (mate.type == MateType::Lock) {
         // Locked: the components as a whole, the way they stand to each other now.
         std::array<gp_Trsf, 2> at;

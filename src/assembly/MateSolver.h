@@ -17,7 +17,24 @@
 
 namespace bl::assembly {
 
-enum class MateType { Coincident, Parallel, Perpendicular, Tangent, Concentric, Distance, Angle, Lock };
+enum class MateType {
+    Coincident,
+    Parallel,
+    Perpendicular,
+    Tangent,
+    Concentric,
+    Distance,
+    Angle,
+    Lock,
+    // Mechanical (PLAN.md 12.1): parts that turn and slide together.
+    Gear,       // two axes turn at the ratio of their pitch diameters: opposite ways, or the same with `flip`
+    RackPinion, // a pinion's turn moves a rack along a straight edge: pi times its pitch diameter a turn
+    Screw,      // concentric, and turning one in the other moves it along by the pitch a turn (`flip`: left-handed)
+    Hinge,      // concentric (circular edges: their centres together), turning between limits if it has them
+};
+
+// Whether a mate keeps a value between a smallest and a largest one instead of at one value.
+bool hasLimits(MateType type); // Distance, Angle, Hinge
 
 // How two directions a mate makes parallel point: the same way or opposite ways.
 enum class Alignment { Aligned, AntiAligned };
@@ -74,6 +91,15 @@ struct Mate {
     std::array<Primitive, 2> geometry;
     // Lock: three points of the first part and where they sit in the second part's coordinates.
     std::array<Vec3, 3> lockFirst{}, lockSecond{};
+    // Gear: the second's pitch diameter (`value` the first's); RackPinion: `value` is the pinion's;
+    // Screw: `value` is the pitch, mm a turn.
+    double value2 = 0.0;
+    // Distance (mm), Angle and Hinge (degrees): kept between these instead of at `value`.
+    bool limited = false;
+    double minimum = 0.0, maximum = 0.0;
+    // Hinge: a direction across each side's axis (in its part's coordinates); its angle is 0 where they
+    // line up.
+    std::array<Vec3, 2> across{Vec3::UnitX(), Vec3::UnitX()};
 };
 
 // Whether `type` joins these two kinds of geometry; if not, why (for the user).
@@ -96,6 +122,10 @@ struct Target {
     // Unit direction: anywhere on the line through `world` along it will do (what the eye sees under
     // the pointer). Zero: `world` itself.
     Vec3 along = Vec3::Zero();
+    // More points of the part (its coordinates) and where they should go: turning a part pulls three.
+    std::vector<std::pair<Vec3, Vec3>> also;
+
+    int rows() const { return static_cast<int>(3 * (1 + also.size())); }
 };
 
 enum class MateStatus {

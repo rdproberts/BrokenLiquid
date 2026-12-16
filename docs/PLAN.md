@@ -505,6 +505,14 @@ checks after each feature, and a clear error when OCCT fails. Never a half-built
   part for it (a clearance hole takes the largest screw through it, long enough for a nut; a tapped
   one its thread, one and a half diameters long) and mates it in: concentric with the hole and
   seated on the face round its upper end, or the other end.
+- **Mechanical mates and limits (Phase 8):** gear (two axes turn at the ratio of their pitch
+  diameters, opposite ways or the same), rack and pinion (a straight edge moves as far as the
+  pinion's pitch circle rolls), screw (concentric, and a turn moves it along by the pitch, right- or
+  left-handed) and hinge (concentric, centres together on circular edges). Distance, angle and hinge
+  mates can keep between a smallest and a largest value: a limit that holds counts as a mate at
+  that value, and lets go when the motion turns back. Turns are counted from where each solve
+  starts, so gears follow drags and turns of a component; a hinge counts from where it was made.
+  Limited hinges are revolute joints in URDF.
 - **Exploded views (Phase 8):** named lists of steps, each moving some components a distance along
   a direction (an edge, a face's normal, a plane or an axis). They only move where components are
   shown: placements, mates and drags work as when assembled. One is shown at a time, saved with the

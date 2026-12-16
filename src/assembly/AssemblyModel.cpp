@@ -125,7 +125,8 @@ bool sameInput(const AssemblyModel& a, const AssemblyModel& b) {
         const Mate& x = a.mates[i];
         const Mate& y = b.mates[i];
         if (x.id != y.id || x.name != y.name || x.type != y.type || x.refs != y.refs || x.alignment != y.alignment ||
-            x.flip != y.flip || x.value != y.value || !(x.lock == y.lock) || x.suppressed != y.suppressed) {
+            x.flip != y.flip || x.value != y.value || x.value2 != y.value2 || x.limited != y.limited ||
+            x.minimum != y.minimum || x.maximum != y.maximum || !(x.lock == y.lock) || x.suppressed != y.suppressed) {
             return false;
         }
     }

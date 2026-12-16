@@ -32,7 +32,8 @@ QUuid uuid(const json& j, const char* key) { return QUuid::fromString(qstr(j, ke
 constexpr std::pair<MateType, const char*> kTypes[] = {
     {MateType::Coincident, "coincident"}, {MateType::Parallel, "parallel"}, {MateType::Perpendicular, "perpendicular"},
     {MateType::Tangent, "tangent"},       {MateType::Concentric, "concentric"}, {MateType::Distance, "distance"},
-    {MateType::Angle, "angle"},           {MateType::Lock, "lock"},
+    {MateType::Angle, "angle"},           {MateType::Lock, "lock"},             {MateType::Gear, "gear"},
+    {MateType::RackPinion, "rackPinion"}, {MateType::Screw, "screw"},           {MateType::Hinge, "hinge"},
 };
 constexpr std::pair<MateRef::Kind, const char*> kKinds[] = {
     {MateRef::Kind::Face, "face"},     {MateRef::Kind::Edge, "edge"},           {MateRef::Kind::Plane, "plane"},
@@ -217,10 +218,17 @@ bool saveAssembly(const AssemblyModel& m, const QString& path, QString* error, c
         if (mate.flip) {
             j["flip"] = true;
         }
-        if (mate.type == MateType::Distance || mate.type == MateType::Angle) {
+        if (mate.type == MateType::Distance || mate.type == MateType::Angle || mate.type == MateType::Gear ||
+            mate.type == MateType::RackPinion || mate.type == MateType::Screw) {
             j["value"] = mate.value;
         }
-        if (mate.type == MateType::Lock) {
+        if (mate.type == MateType::Gear) {
+            j["value2"] = mate.value2;
+        }
+        if (mate.limited && hasLimits(mate.type)) {
+            j["limits"] = json::array({mate.minimum, mate.maximum});
+        }
+        if (mate.type == MateType::Lock || mate.type == MateType::Hinge) {
             j["lock"] = placementJson(mate.lock);
         }
         if (mate.suppressed) {
@@ -381,6 +389,12 @@ LoadedAssembly loadAssembly(const QString& path) {
                                                                                             : Alignment::Aligned;
             mate.flip = j.value("flip", false);
             mate.value = j.value("value", 0.0);
+            mate.value2 = j.value("value2", 0.0);
+            if (const auto limits = j.find("limits"); limits != j.end() && limits->is_array() && limits->size() == 2) {
+                mate.limited = true;
+                mate.minimum = limits->at(0).get<double>();
+                mate.maximum = limits->at(1).get<double>();
+            }
             if (j.contains("lock")) {
                 mate.lock = placementFrom(j.at("lock"));
             }

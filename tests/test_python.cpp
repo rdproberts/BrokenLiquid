@@ -909,6 +909,87 @@ for wrong in (lambda: assembly.insert_standard("rivet"), lambda: assembly.insert
     EXPECT_TRUE(QFileInfo::exists(folder.filePath(QStringLiteral("Standard Parts/ISO 4762 M6x20.blpart"))));
 }
 
+TEST_F(Python, MechanicalMatesAndLimits) {
+    const QString out = run(QStringLiteral(R"(
+import math
+plate = bl.new_part()
+s = plate.sketch(on="Front")
+s.rectangle_center((15, 0), 80, 50)
+p = plate.extrude(s, 5)
+plate.hole(face=p.end_cap, positions=[(0, 0), (30, 0)], diameter=6)
+plate.save(FOLDER + "plate.blpart")
+def gear(radius, name):
+    g = bl.new_part()
+    s = g.sketch(on="Front")
+    s.circle((0, 0), radius=radius)
+    disk = g.extrude(s, 4)
+    s = g.sketch(on=disk.start_cap)
+    s.circle((0, 0), radius=3)
+    g.extrude(s, 10)
+    g.save(FOLDER + name)
+gear(10, "small.blpart")
+gear(20, "big.blpart")
+a = bl.new_assembly()
+base = a.insert(FOLDER + "plate.blpart", fixed=True)
+g1 = a.insert(FOLDER + "small.blpart", at=(0, 0, 20))
+g2 = a.insert(FOLDER + "big.blpart", at=(30, 0, 20))
+for g, x in ((g1, 0), (g2, 30)):
+    a.mate("concentric", base.face_at((x, 0, 2.5)), g.faces(radius=3)[0])
+    a.mate("coincident", base.faces(normal="+Z")[0], g.faces(normal="-Z")[0])
+m = a.mate("gear", g1.faces(radius=10)[0], g2.faces(radius=20)[0])
+def angle(c):
+    t = c.matrix
+    return round(math.degrees(math.atan2(t[1][0], t[0][0])), 6) + 0
+print(m.type, m.value, m.state, g1.freedom, g2.freedom)
+g1.rotate((0, 0, 1), 60)
+print(angle(g1), angle(g2))
+m.flip = True
+m.value = (10, 30)
+g2.rotate((0, 0, 1), 30)
+print(angle(g1), angle(g2))
+a.save(FOLDER + "gears.blasm")
+
+leaf = bl.new_part()
+s = leaf.sketch(on="Front")
+s.rectangle_center((20, 0), 40, 10)
+s.circle((0, 0), radius=3)
+leaf.extrude(s, 4)
+leaf.save(FOLDER + "leaf.blpart")
+h = bl.new_assembly()
+l1 = h.insert(FOLDER + "leaf.blpart", fixed=True)
+l2 = h.insert(FOLDER + "leaf.blpart", at=(0, 0, 4))
+hinge = h.mate("hinge", l1.faces(radius=3)[0], l2.faces(radius=3)[0], limits=(-30, 30))
+h.mate("coincident", l1.faces(normal="+Z")[0], l2.faces(normal="-Z")[0])
+l2.rotate((0, 0, 1), 20)
+print(hinge.type, hinge.limits, angle(l2))
+l2.rotate((0, 0, 1), 40)
+print(angle(l2))
+hinge.limits = None
+l2.rotate((0, 0, 1), 40)
+print(angle(l2))
+for wrong in (lambda: h.mate("gear", l1.faces(radius=3)[0], l2.faces(radius=3)[0], 5),
+              lambda: h.mate("screw", l1.faces(radius=3)[0], l2.faces(radius=3)[0], 0),
+              lambda: h.mate("coincident", l1.faces(normal="+Z")[0], l2.faces(normal="-Z")[0], limits=(0, 1)),
+              lambda: h.mate("distance", l1.faces(normal="+Z")[0], l2.faces(normal="-Z")[0], limits=(5, 1)),
+              lambda: h.mate("cam", l1.faces(normal="+Z")[0], l2.faces(normal="-Z")[0])):
+    try:
+        wrong()
+    except bl.Error as e:
+        print("refused:", str(e)[:40])
+)"));
+    const QStringList lines = out.split(QLatin1Char('\n'));
+    EXPECT_EQ(lines.value(0), QStringLiteral("gear (20.0, 40.0) ok 1 1")) << out.toStdString();
+    EXPECT_EQ(lines.value(1), QStringLiteral("60.0 -30.0")) << out.toStdString(); // half as far, the other way
+    EXPECT_EQ(lines.value(2), QStringLiteral("150.0 0.0")) << out.toStdString(); // 1:3, the same way
+    EXPECT_TRUE(lines.value(3).startsWith(QStringLiteral("hinge (-30.0, 30.0) "))) << out.toStdString();
+    // Its angle counts round the first leaf's axis: turned 20 and then 40 more, it stops at a limit.
+    const double turned = lines.value(3).section(QLatin1Char(' '), -1).toDouble();
+    EXPECT_NEAR(std::abs(turned), 20.0, 1e-6);
+    EXPECT_NEAR(std::abs(lines.value(4).toDouble()), 30.0, 1e-6) << out.toStdString();
+    EXPECT_NEAR(std::abs(lines.value(5).toDouble()), 70.0, 1e-6) << out.toStdString();
+    EXPECT_EQ(out.count(QStringLiteral("refused:")), 5) << out.toStdString();
+}
+
 TEST_F(Python, ExplodedViewsAndTheirDrawings) {
     const QString out = run(QStringLiteral(R"(
 base = bl.new_part()

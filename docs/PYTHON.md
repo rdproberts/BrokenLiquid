@@ -132,6 +132,7 @@ base = assembly.insert("base.blpart")               # the first one is fixed
 pin = assembly.insert("pin.blpart", at=(0, 0, 80))
 assembly.mate("concentric", base.faces(radius=5)[0], pin.faces(type="cylinder")[0])
 assembly.mate("coincident", base.faces(normal="+Z")[0], pin.faces(normal="-Z")[0])
+pin.rotate((0, 0, 1), 30)                           # mated: it turns as far as its mates let it
 print(pin.freedom, assembly.interferences())
 for row in assembly.bom():
     print(row["quantity"], row["part_number"], row["mass"])
@@ -150,8 +151,15 @@ assembly.collapse()                                                    # apart.e
 An assembly uses files: save a part before inserting it. A pattern's copies are components too
 (`component.pattern` says which pattern makes one); they follow what they copy and are changed
 through the pattern. An exploded view only moves where components are shown: their positions and
-mates stay, and a drawing can show it (`drawing.view(file, exploded=True)`). Standard parts (`bl.standard_parts()` lists them) are made as part files in
-"Standard Parts" beside the assembly.
+mates stay, and a drawing can show it (`drawing.view(file, exploded=True)`). Standard parts
+(`bl.standard_parts()` lists them) are made as part files in "Standard Parts" beside the assembly.
+
+Some mates make components move together: `mate("gear", first, second, (20, 40))` turns two axes
+at the ratio of their pitch diameters, `"rack_pinion"` moves a straight edge as a pinion turns,
+`"screw"` moves a nut along by its pitch a turn, and `"hinge"` keeps two round faces on one axis.
+Distance, angle and hinge mates take `limits=(smallest, largest)` instead of one value. Gears follow
+a component that is turned or dragged (`component.rotate(...)`, `component.drag(grab, to)`): a
+change of position made directly sets them where they stand.
 
 ## Without the window
 
@@ -499,7 +507,7 @@ An assembly document.
 - `interferences() -> list`: Where components run into each other: (component, component, mm³), the largest first.
 - `linear_pattern(components, along, count, spacing, *, reverse=False, name="") -> ComponentPattern`: Copies of a component (or a list of them) in a row along a straight edge or a flat face's normal, `spacing` apart. The copies follow what they copy; they can be mated to, but not moved on their own.
 - `mass_properties() -> dict`: {"volume": mm³, "area": mm², "mass": g (None if a part has no material), "center": (x, y, z)}
-- `mate(type, first, second, value=None, *, flip=None, aligned=None, name="") -> Mate`: Joins two faces, edges or planes: "coincident", "parallel", "perpendicular", "tangent", "concentric", "distance", "angle" or "lock". The components move the least they can.
+- `mate(type, first, second, value=None, *, flip=None, aligned=None, name="", limits=None) -> Mate`: Joins two faces, edges or planes: "coincident", "parallel", "perpendicular", "tangent", "concentric", "distance", "angle" or "lock"; or turns and moves them together: "gear" (value: the two pitch diameters), "rack_pinion" (the pinion's pitch diameter), "screw" (the pitch) or "hinge". Distance, angle and hinge mates can keep within `limits`, (smallest, largest). The components move the least they can.
 - `mirror(components, plane, *, name="") -> ComponentPattern`: A copy of each component on the other side of a plane (a flat face or a plane of the assembly). A part that is the same on both sides of one of its own planes becomes its mirror image; one that is not is turned over instead, and the pattern's message says so.
 - `plane(name) -> Reference`: The assembly's "Front", "Top" or "Right" plane, to mate.
 
@@ -520,22 +528,24 @@ A part or sub-assembly in an assembly.
 - `position` (can be set): Where its part's origin is. Mates put a floating component back where it fits, as near as they allow.
 - `suppressed` (can be set)
 - `delete()`: Deletes it with its mates and the copies patterns make of it.
+- `drag(grab, to)`: Pulls its point `grab` towards `to`, as a mouse would: it goes as near as its mates let it, and what they join to it moves with it.
 - `edge_at(point) -> Edge`: The edge nearest to a point, in the part's own coordinates.
 - `edges(**filters) -> list[Edge]`: Its edges. Filters as for Part.edges(), in the part's own directions.
 - `face_at(point) -> Face`: The face nearest to a point, in the part's own coordinates.
 - `faces(**filters) -> list[Face]`: Its faces. Filters as for Part.faces(), in the part's own directions.
 - `plane(name) -> Reference`: Its "Front", "Top" or "Right" plane, to mate.
-- `rotate(axis, angle, about=None)`: Turns it about a direction through its origin (or the point `about`).
+- `rotate(axis, angle, about=None)`: Turns it about a direction through its origin (or the point `about`). A mated component turns as far as its mates let it, and what they join to it (gears, a screw) turns with it.
 
 ### Mate
 
 - `flip` (can be set)
+- `limits` (can be set): Distance, angle and hinge mates: None, or (smallest, largest) it keeps within, mm or degrees (a hinge's from where it was made, or its limits set).
 - `message`
 - `name`
 - `state`
 - `suppressed` (can be set)
 - `type`
-- `value` (can be set): mm of a distance mate, degrees of an angle mate.
+- `value` (can be set): mm of a distance mate, degrees of an angle mate; the pitch diameters of a gear mate, (first, second), and of a rack_pinion's pinion; a screw's pitch, mm a turn.
 - `delete()`
 
 ### Reference

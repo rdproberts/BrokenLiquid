@@ -49,6 +49,7 @@
 
 #include <algorithm>
 #include <map>
+#include <numbers>
 
 namespace bl::ui {
 namespace {
@@ -696,6 +697,34 @@ void MainWindow::runAssemblyDemo(const QString& demo) {
                      std::count_if(model.mates.begin(), model.mates.end(),
                                    [](const assembly::Mate& m) { return m.state == assembly::MateState::Ok; }),
                      model.mates.size(), model.exploded.isNull() ? "collapsed" : "exploded");
+    } else if (demo == QLatin1String("assembly-screw")) {
+        // The screw mated to the sliding jaw's bore as a screw, M12: turning the handle closes the jaw.
+        const auto bore = [](const assembly::Component& c) {
+            for (const auto& [face, name] : c.part->bodies.front().named.faces) {
+                if (BRepAdaptor_Surface s(face); s.GetType() == GeomAbs_Cylinder && std::abs(s.Cylinder().Radius() - 6.0) < 1e-6) {
+                    return assembly::MateRef{.kind = assembly::MateRef::Kind::Face, .component = c.id,
+                                             .face = kernel::referenceTo(c.part->bodies.front().named, face)};
+                }
+            }
+            return assembly::MateRef{};
+        };
+        startMate();
+        auto* mate = dynamic_cast<MateCommand*>(m_command.get());
+        mate->pick(bore(a->model().components[2]));
+        mate->pick(bore(a->model().components[1]));
+        mate->setType(assembly::MateType::Screw);
+        finishCommand(true);
+        const assembly::Mate& made = a->model().mates.back();
+        const double before = a->model().components[1].placement.position.X();
+        gp_Trsf turn;
+        turn.SetRotation(gp_Ax1(gp_Pnt(0, 35, 0), gp::DX()), std::numbers::pi / 6.0);
+        for (int i = 0; i < 12; ++i) {
+            a->turn(a->model().components[3].id, turn); // the handle, a turn in twelve steps
+        }
+        a->endDrag(tr("Rotate Component"));
+        spdlog::info("demo assembly: {} {} pitch {} mm, the jaw moved {:.3f} mm for a turn of the handle",
+                     a->model().mates.back().name.toStdString(), assembly::mateStateName(made.state), made.value,
+                     a->model().components[1].placement.position.X() - before);
     } else if (demo == QLatin1String("assembly-standard")) {
         // A socket head screw sized for a free hole of the moving jaw's plate and mated into it.
         startStandardPart();

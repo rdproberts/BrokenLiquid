@@ -1,12 +1,14 @@
 #include "bench/BenchAssemblies.h"
 
 #include "assembly/AssemblyRebuild.h"
+#include "assembly/MateGeometry.h"
 #include "doc/PartFile.h"
 #include "doc/Thumbnail.h"
 #include "doc/Rebuild.h"
 #include "kernel/Naming.h"
 #include "sketch/Geometry.h"
 
+#include <BRepAdaptor_Curve.hxx>
 #include <BRepAdaptor_Surface.hxx>
 #include <BRepGProp.hxx>
 #include <GProp_GProps.hxx>
@@ -17,6 +19,7 @@
 
 #include <QDir>
 
+#include <array>
 #include <cmath>
 #include <functional>
 #include <map>
@@ -164,13 +167,32 @@ public:
         return ref;
     }
 
-    void mate(MateType type, const MateRef& first, const MateRef& second, double value = 0.0) {
+    MateRef edge(const QUuid& component, const std::function<bool(const TopoDS_Edge&)>& pick, const char* what) {
+        load();
+        const assembly::Component* c = m_out.model.component(component);
+        if (c && c->part) {
+            for (const doc::Body& b : c->part->bodies) {
+                for (TopExp_Explorer it(b.named.shape, TopAbs_EDGE); it.More(); it.Next()) {
+                    if (pick(TopoDS::Edge(it.Current()))) {
+                        if (const std::optional<MateRef> ref = assembly::referenceTo(*c, it.Current())) {
+                            return *ref;
+                        }
+                    }
+                }
+            }
+        }
+        problem(std::string("no edge for ") + what);
+        return {};
+    }
+
+    void mate(MateType type, const MateRef& first, const MateRef& second, double value = 0.0, double value2 = 0.0) {
         load();
         assembly::Mate m;
         m.type = type;
         m.name = assembly::mateName(m_out.model, type);
         m.refs = {first, second};
         m.value = value;
+        m.value2 = value2;
         assembly::orient(m_out.model, m);
         m_out.model.mates.push_back(m);
     }
@@ -317,7 +339,69 @@ BenchAssembly explodedVice(const QString& folder) {
     return vice;
 }
 
-BenchAssembly viceAssembly(const QString& folder) {
+// The bench vice, with a screw mate driving its jaw or not.
+static BenchAssembly vice(const QString& folder, bool driven);
+
+BenchAssembly screwVice(const QString& folder) { return vice(folder, true); }
+
+BenchAssembly gearTrain(const QString& folder) {
+    AssemblyBuilder a(folder);
+
+    // Plate: 140 x 70 x 6 with 6 mm bores for the gears' shafts at x 0, 30 and 65.
+    PartBuilder plate;
+    plate.extrude(plate.sketch(kFront,
+                               [](sketch::Sketch& s) {
+                                   sketch::addRectangle(s, P2{-20, -40}, P2{120, 30});
+                                   s.addCircle(0, 0, 3.0);
+                                   s.addCircle(30, 0, 3.0);
+                                   s.addCircle(65, 0, 3.0);
+                               }),
+                  6.0);
+    const QString plateFile = a.part(QStringLiteral("gear-plate"), plate);
+    // A gear: a 5 mm disc of its pitch radius on a 6 mm shaft 8 long below it.
+    const auto gear = [&a](double radius, const char* name) {
+        PartBuilder g;
+        g.extrude(g.sketch(kFront, [radius](sketch::Sketch& s) { s.addCircle(0, 0, radius); }), 5.0);
+        g.extrude(g.sketch(kFront, [](sketch::Sketch& s) { s.addCircle(0, 0, 3.0); }), 8.0, reversed);
+        return a.part(QLatin1String(name), g);
+    };
+    const QString small = gear(10.0, "gear-20"), big = gear(20.0, "gear-40"), middle = gear(15.0, "gear-30");
+    // Rack: 100 x 8 x 5, its pitch line the top edge.
+    PartBuilder bar;
+    bar.extrude(bar.sketch(kFront, [](sketch::Sketch& s) { sketch::addRectangle(s, P2{0, -8}, P2{100, 0}); }), 5.0);
+    const QString rackFile = a.part(QStringLiteral("gear-rack"), bar);
+
+    const QUuid base = a.component(plateFile, place(0, 0, 0), true);
+    const std::array<double, 3> at{0.0, 30.0, 65.0};
+    const std::array<QUuid, 3> gears{a.component(small, place(at[0], 1, 9, kZ, 10.0)), a.component(big, place(at[1], -1, 8, kZ, 25.0)),
+                                     a.component(middle, place(at[2], 0, 7, kZ, -5.0))};
+    const QUuid rack = a.component(rackFile, place(62, -16, 7)); // clear of the middle gear
+    for (size_t i = 0; i < 3; ++i) {
+        const double x = at[i];
+        const Where here = [x](const gp_Pnt& p) { return std::abs(p.X() - x) < 1e-6; };
+        a.mate(MateType::Concentric, a.face(gears[i], round(3.0), "shaft"), a.face(base, round(3.0, here), "bore"));
+        a.mate(MateType::Coincident, a.face(gears[i], flat(kMinusZ, 0.0), "gear underside"), a.face(base, flat(kZ, 6.0), "plate top"));
+    }
+    a.mate(MateType::Coincident, a.face(rack, flat(kMinusZ, 0.0), "rack underside"), a.face(base, flat(kZ, 6.0), "plate top"));
+    MateRef top; // the assembly's Top plane: the rack's pitch line 15 below the gears' axes
+    top.kind = MateRef::Kind::Plane;
+    top.plane = kTop;
+    a.mate(MateType::Distance, a.face(rack, flat(kY, 0.0), "rack top"), top, 15.0);
+    a.mate(MateType::Gear, a.face(gears[0], round(10.0), "gear 20"), a.face(gears[1], round(20.0), "gear 40"), 20.0, 40.0);
+    a.mate(MateType::Gear, a.face(gears[1], round(20.0), "gear 40"), a.face(gears[2], round(15.0), "gear 30"), 40.0, 30.0);
+    const auto pitchLine = [](const TopoDS_Edge& e) {
+        BRepAdaptor_Curve c(e);
+        const gp_Pnt mid = c.Value(0.5 * (c.FirstParameter() + c.LastParameter()));
+        return c.GetType() == GeomAbs_Line && c.Line().Direction().IsParallel(kX, 1e-9) && std::abs(mid.Y()) < 1e-6 &&
+               std::abs(mid.Z() - 5.0) < 1e-6;
+    };
+    a.mate(MateType::RackPinion, a.face(gears[2], round(15.0), "gear 30"), a.edge(rack, pitchLine, "rack pitch line"), 30.0);
+    return a.finish();
+}
+
+BenchAssembly viceAssembly(const QString& folder) { return vice(folder, false); }
+
+static BenchAssembly vice(const QString& folder, bool driven) {
     AssemblyBuilder a(folder);
 
     // Base: 160 x 60 x 15 with the fixed jaw (x 0..25, up to 55) and the screw's bore at height 35.
@@ -399,6 +483,9 @@ BenchAssembly viceAssembly(const QString& folder) {
     a.mate(MateType::Coincident, a.face(cap1, flat(kX, 0.0), "cap head"), a.face(plate1, flat(kX, 4.0), "plate front"));
     a.mate(MateType::Concentric, a.face(cap2, round(3.0), "cap screw"), a.face(plate1, round(3.0, minusZ), "plate hole"));
     a.mate(MateType::Coincident, a.face(cap2, flat(kX, 0.0), "cap head"), a.face(plate1, flat(kX, 4.0), "plate front"));
+    if (driven) {
+        a.mate(MateType::Screw, a.face(screwC, round(6.0), "screw"), a.face(jawC, round(6.0), "jaw bore"), 1.75); // M12
+    }
     return a.finish();
 }
 

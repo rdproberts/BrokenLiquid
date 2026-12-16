@@ -491,6 +491,10 @@ std::optional<solver::Mate> solverMate(const AssemblyModel& model, const SolverP
     s.alignment = m.alignment;
     s.flip = m.flip;
     s.value = m.value;
+    s.value2 = m.value2;
+    s.limited = m.limited;
+    s.minimum = m.minimum;
+    s.maximum = m.maximum;
     for (size_t k = 0; k < 2; ++k) {
         const MateRef& ref = m.refs[k];
         const Component* c = nullptr;
@@ -525,6 +529,14 @@ std::optional<solver::Mate> solverMate(const AssemblyModel& model, const SolverP
     if (s.parts[0] == s.parts[1]) {
         setState(m, MateState::Unsupported, QObject::tr("Both sides are on the same component."));
         return std::nullopt;
+    }
+    if (m.type == MateType::Hinge) {
+        // A direction across the first side's axis, and the second's that lined up with it when the
+        // hinge was made: its angle is 0 there.
+        const Vec3 across = s.geometry[0].direction.unitOrthogonal();
+        gp_Vec second(across.x(), across.y(), across.z());
+        second.Transform(m.lock.trsf().Inverted());
+        s.across = {across, vec(second.XYZ())};
     }
     if (m.type == MateType::Lock) {
         // Three points of the first part, and where the lock keeps them in the second's coordinates.
@@ -634,7 +646,10 @@ static solver::Result solveOnce(AssemblyModel& model, const std::optional<Drag>&
     if (drag) {
         if (const auto it = in.index.find(drag->component); it != in.index.end()) {
             target = solver::Target{it->second, vec(drag->local.XYZ()), vec(drag->world.XYZ()),
-                                    drag->sight ? vec(drag->sight->XYZ()) : solver::Vec3(solver::Vec3::Zero())};
+                                    drag->sight ? vec(drag->sight->XYZ()) : solver::Vec3(solver::Vec3::Zero()), {}};
+            for (const auto& [local, world] : drag->also) {
+                target->also.emplace_back(vec(local.XYZ()), vec(world.XYZ()));
+            }
         }
     }
     solver::Result result = solver::solve(in.parts, mates, target);

@@ -160,22 +160,95 @@ assembly::MateRef mateRef(const PyAssembly& a, const py::handle& value) {
     return ref;
 }
 
+// Its name in scripts: "rack_pinion" for RackPinion.
+std::string scriptTypeName(assembly::MateType type) {
+    return type == assembly::MateType::RackPinion ? "rack_pinion" : QString::fromLatin1(assembly::mateTypeName(type)).toLower().toStdString();
+}
+
+constexpr assembly::MateType kScriptMates[] = {
+    assembly::MateType::Coincident, assembly::MateType::Parallel, assembly::MateType::Perpendicular,
+    assembly::MateType::Tangent,    assembly::MateType::Concentric, assembly::MateType::Distance,
+    assembly::MateType::Angle,      assembly::MateType::Lock,       assembly::MateType::Gear,
+    assembly::MateType::RackPinion, assembly::MateType::Screw,      assembly::MateType::Hinge,
+};
+
+bool isPair(const py::object& v) { return py::isinstance<py::sequence>(v) && !py::isinstance<py::str>(v) && py::len(v) == 2; }
+
+// A mate's value from a script: mm or degrees by type; a gear's is the two pitch diameters.
+void setMateValue(assembly::Mate& mate, const py::object& value, const Units& units) {
+    using assembly::MateType;
+    switch (mate.type) {
+    case MateType::Distance:
+    case MateType::RackPinion:
+    case MateType::Screw: mate.value = lengthOf(value, units); break;
+    case MateType::Angle: mate.value = degreesOf(value); break;
+    case MateType::Gear: {
+        if (!isPair(value)) {
+            throw Error("A gear mate's value is the two gears' pitch diameters, (first, second).");
+        }
+        const auto pair = value.cast<py::sequence>();
+        mate.value = lengthOf(pair[0], units);
+        mate.value2 = lengthOf(pair[1], units);
+        if (mate.value2 <= 0.0) {
+            throw Error("A gear's pitch diameter is more than 0.");
+        }
+        break;
+    }
+    default: throw Error("Only distance, angle, gear, rack_pinion and screw mates have a value.");
+    }
+    if (mate.value < 0.0) {
+        throw Error("The value of a mate cannot be negative: use flip=True for the other side.");
+    }
+    if ((mate.type == MateType::Gear || mate.type == MateType::RackPinion || mate.type == MateType::Screw) && mate.value <= 0.0) {
+        throw Error(mate.type == MateType::Screw ? "A screw's pitch is more than 0." : "A pitch diameter is more than 0.");
+    }
+}
+
+// Limits from a script: None, or (smallest, largest) in mm or degrees.
+void setMateLimits(assembly::Mate& mate, const py::object& limits, const Units& units) {
+    if (limits.is_none()) {
+        mate.limited = false;
+        return;
+    }
+    if (!assembly::hasLimits(mate.type)) {
+        throw Error("Only distance, angle and hinge mates have limits.");
+    }
+    if (!isPair(limits)) {
+        throw Error("Limits are (smallest, largest).");
+    }
+    const auto pair = limits.cast<py::sequence>();
+    const bool angle = mate.type != assembly::MateType::Distance;
+    const auto one = [&](const py::handle& v) { return angle ? degreesOf(py::reinterpret_borrow<py::object>(v)) : lengthOf(py::reinterpret_borrow<py::object>(v), units); };
+    mate.minimum = one(pair[0]);
+    mate.maximum = one(pair[1]);
+    if (mate.minimum > mate.maximum) {
+        throw Error("The smallest limit is more than the largest.");
+    }
+    if (mate.type != assembly::MateType::Hinge && mate.minimum < 0.0) {
+        throw Error("A distance or angle cannot be less than 0: use flip=True for the other side.");
+    }
+    mate.limited = true;
+}
+
 PyMate addMate(const PyAssembly& a, const std::string& type, const py::object& first, const py::object& second,
-               const py::object& value, const py::object& flip, const py::object& aligned, const std::string& name) {
+               const py::object& value, const py::object& flip, const py::object& aligned, const std::string& name,
+               const py::object& limits) {
     assembly::Mate mate;
     bool known = false;
-    for (const assembly::MateType t :
-         {assembly::MateType::Coincident, assembly::MateType::Parallel, assembly::MateType::Perpendicular,
-          assembly::MateType::Tangent, assembly::MateType::Concentric, assembly::MateType::Distance, assembly::MateType::Angle,
-          assembly::MateType::Lock}) {
-        if (q(type).compare(QLatin1String(assembly::mateTypeName(t)), Qt::CaseInsensitive) == 0) {
+    QString wanted = q(type).toLower();
+    wanted.remove(QLatin1Char(' ')).remove(QLatin1Char('_')).remove(QLatin1Char('-'));
+    if (wanted == QLatin1String("rackandpinion")) {
+        wanted = QStringLiteral("rackpinion");
+    }
+    for (const assembly::MateType t : kScriptMates) {
+        if (wanted.compare(QLatin1String(assembly::mateTypeName(t)), Qt::CaseInsensitive) == 0) {
             mate.type = t;
             known = true;
         }
     }
     if (!known) {
         throw Error("There is no mate '" + type + "': \"coincident\", \"parallel\", \"perpendicular\", \"tangent\", "
-                    "\"concentric\", \"distance\", \"angle\" or \"lock\".");
+                    "\"concentric\", \"distance\", \"angle\", \"lock\", \"gear\", \"rack_pinion\", \"screw\" or \"hinge\".");
     }
     assembly::AssemblyDocument& d = a.assembly();
     mate.refs = {mateRef(a, first), mateRef(a, second)};
@@ -189,25 +262,23 @@ PyMate addMate(const PyAssembly& a, const std::string& type, const py::object& f
             ref.kind = assembly::MateRef::Kind::Component;
             ref.component = component;
         }
-        const auto at = [&d](const assembly::MateRef& ref) {
-            const assembly::Component* c = d.model().component(ref.component);
-            return c ? c->placement.trsf() : gp_Trsf();
-        };
-        mate.lock = assembly::Placement::of(at(mate.refs[0]).Inverted() * at(mate.refs[1]));
     }
-    if (mate.type == assembly::MateType::Distance) {
-        mate.value = value.is_none() ? 0.0 : lengthOf(value, d.units());
-    } else if (mate.type == assembly::MateType::Angle) {
-        mate.value = value.is_none() ? 0.0 : degreesOf(value);
-    } else if (!value.is_none()) {
-        throw Error("Only distance and angle mates have a value.");
+    if (mate.type == assembly::MateType::Lock || mate.type == assembly::MateType::Hinge) {
+        assembly::lockWhereTheyAre(d.model(), mate);
     }
-    if (mate.value < 0.0) {
-        throw Error("The value of a mate cannot be negative: use flip=True for the other side.");
+    if (mate.type == assembly::MateType::Distance || mate.type == assembly::MateType::Angle) {
+        mate.value = 0.0; // a script says where they go; they are not measured
+    } else {
+        assembly::startValues(d.model(), mate);
     }
+    if (!value.is_none()) {
+        setMateValue(mate, value, d.units());
+    }
+    setMateLimits(mate, limits, d.units());
     if (mate.type != assembly::MateType::Lock) {
         assembly::orient(d.model(), mate);
     }
+
     if (!flip.is_none() && flip.cast<bool>()) {
         mate.flip = !mate.flip;
     }
@@ -553,14 +624,46 @@ void defineAssembly(py::module_& m) {
         .def(
             "rotate",
             [](const PyComponent& c, const py::object& axis, const py::object& angle, const py::object& about) {
+                const gp_Ax1 line(about.is_none() ? gp_Pnt(c.get().placement.position) : pointOf(about), directionOf(axis));
+                const double radians = degreesOf(angle) * std::numbers::pi / 180.0;
+                refuseCopy(c);
+                if (c.get().freedom >= 6 || c.get().fixed) {
+                    gp_Trsf turn;
+                    turn.SetRotation(line, radians);
+                    changeComponent(c, QStringLiteral("Rotate Component"), [&](assembly::Component& x) {
+                        x.placement = assembly::Placement::of(turn * x.placement.trsf());
+                    });
+                    return;
+                }
+                // Mated: turned as a mouse would, a few degrees at a time, with what the mates join to it.
+                assembly::AssemblyDocument& d = c.assembly.assembly();
+                const int steps = std::max(1, static_cast<int>(std::ceil(std::abs(radians) / (std::numbers::pi / 12.0))));
                 gp_Trsf turn;
-                turn.SetRotation(gp_Ax1(about.is_none() ? gp_Pnt(c.get().placement.position) : pointOf(about), directionOf(axis)),
-                                 degreesOf(angle) * std::numbers::pi / 180.0);
-                changeComponent(c, QStringLiteral("Rotate Component"), [&](assembly::Component& x) {
-                    x.placement = assembly::Placement::of(turn * x.placement.trsf());
-                });
+                turn.SetRotation(line, radians / steps);
+                for (int i = 0; i < steps; ++i) {
+                    d.turn(c.id, turn);
+                }
+                d.endDrag(QStringLiteral("Rotate Component"));
             },
-            "axis"_a, "angle"_a, "about"_a = py::none(), "Turns it about a direction through its origin (or the point `about`).")
+            "axis"_a, "angle"_a, "about"_a = py::none(),
+            "Turns it about a direction through its origin (or the point `about`). A mated component turns as far as its "
+            "mates let it, and what they join to it (gears, a screw) turns with it.")
+        .def(
+            "drag",
+            [](const PyComponent& c, const py::object& grab, const py::object& to) {
+                refuseCopy(c);
+                assembly::AssemblyDocument& d = c.assembly.assembly();
+                const gp_Pnt from = pointOf(grab), target = pointOf(to);
+                const gp_Pnt local = from.Transformed(c.get().placement.trsf().Inverted());
+                const int steps = std::max(1, static_cast<int>(std::ceil(from.Distance(target) / 5.0)));
+                for (int i = 1; i <= steps; ++i) {
+                    d.drag({c.id, local, gp_Pnt(from.XYZ() + (target.XYZ() - from.XYZ()) * (static_cast<double>(i) / steps)), std::nullopt, {}});
+                }
+                d.endDrag(QStringLiteral("Move Component"));
+            },
+            "grab"_a, "to"_a,
+            "Pulls its point `grab` towards `to`, as a mouse would: it goes as near as its mates let it, and what they join "
+            "to it moves with it.")
         .def_property_readonly(
             "matrix",
             [](const PyComponent& c) {
@@ -634,23 +737,38 @@ void defineAssembly(py::module_& m) {
 
     py::class_<PyMate>(m, "Mate")
         .def_property_readonly("name", [](const PyMate& m) { return u8(m.get().name); })
-        .def_property_readonly("type", [](const PyMate& m) { return u8(QString::fromLatin1(assembly::mateTypeName(m.get().type)).toLower()); })
+        .def_property_readonly("type", [](const PyMate& m) { return scriptTypeName(m.get().type); })
         .def_property_readonly("state", [](const PyMate& m) { return u8(QString::fromLatin1(assembly::mateStateName(m.get().state)).toLower()); })
         .def_property_readonly("message", [](const PyMate& m) { return u8(m.get().message); })
         .def_property(
-            "value", [](const PyMate& m) { return m.get().value; },
-            [](const PyMate& m, const py::object& value) {
-                const bool angle = m.get().type == assembly::MateType::Angle;
-                if (!angle && m.get().type != assembly::MateType::Distance) {
-                    throw Error("Only distance and angle mates have a value.");
-                }
-                const double v = angle ? degreesOf(value) : lengthOf(value, m.assembly.get().units());
-                if (v < 0.0) {
-                    throw Error("The value of a mate cannot be negative: use flip for the other side.");
-                }
-                change(m.assembly, QStringLiteral("Edit Mate"), [&](assembly::AssemblyModel& model) { model.mate(m.id)->value = v; });
+            "value",
+            [](const PyMate& m) {
+                const assembly::Mate& x = m.get();
+                return x.type == assembly::MateType::Gear ? py::object(py::make_tuple(x.value, x.value2)) : py::object(py::float_(x.value));
             },
-            "mm of a distance mate, degrees of an angle mate.")
+            [](const PyMate& m, const py::object& value) {
+                assembly::Mate changed = m.get();
+                setMateValue(changed, value, m.assembly.get().units());
+                change(m.assembly, QStringLiteral("Edit Mate"), [&](assembly::AssemblyModel& model) { *model.mate(m.id) = changed; });
+            },
+            "mm of a distance mate, degrees of an angle mate; the pitch diameters of a gear mate, (first, second), and of a "
+            "rack_pinion's pinion; a screw's pitch, mm a turn.")
+        .def_property(
+            "limits",
+            [](const PyMate& m) {
+                const assembly::Mate& x = m.get();
+                return x.limited ? py::object(py::make_tuple(x.minimum, x.maximum)) : py::object(py::none());
+            },
+            [](const PyMate& m, const py::object& limits) {
+                assembly::Mate changed = m.get();
+                setMateLimits(changed, limits, m.assembly.get().units());
+                if (changed.limited && !m.get().limited && changed.type == assembly::MateType::Hinge) {
+                    assembly::lockWhereTheyAre(m.assembly.assembly().model(), changed); // its angle counts from here
+                }
+                change(m.assembly, QStringLiteral("Edit Mate"), [&](assembly::AssemblyModel& model) { *model.mate(m.id) = changed; });
+            },
+            "Distance, angle and hinge mates: None, or (smallest, largest) it keeps within, mm or degrees (a hinge's from "
+            "where it was made, or its limits set).")
         .def_property(
             "flip", [](const PyMate& m) { return m.get().flip; },
             [](const PyMate& m, bool on) {
@@ -945,9 +1063,11 @@ void defineAssembly(py::module_& m) {
              "for the hole (unless `size` and `length` say otherwise) and mated into it from the end nearest `near`, or "
              "the upper end. thread=True models the thread instead of a plain shank.")
         .def("mate", &addMate, "type"_a, "first"_a, "second"_a, "value"_a = py::none(), py::kw_only(), "flip"_a = py::none(),
-             "aligned"_a = py::none(), "name"_a = "",
+             "aligned"_a = py::none(), "name"_a = "", "limits"_a = py::none(),
              "Joins two faces, edges or planes: \"coincident\", \"parallel\", \"perpendicular\", \"tangent\", \"concentric\", "
-             "\"distance\", \"angle\" or \"lock\". The components move the least they can.")
+             "\"distance\", \"angle\" or \"lock\"; or turns and moves them together: \"gear\" (value: the two pitch "
+             "diameters), \"rack_pinion\" (the pinion's pitch diameter), \"screw\" (the pitch) or \"hinge\". Distance, angle "
+             "and hinge mates can keep within `limits`, (smallest, largest). The components move the least they can.")
         .def_property_readonly("components",
                                [](const PyAssembly& a) {
                                    std::vector<PyComponent> all;

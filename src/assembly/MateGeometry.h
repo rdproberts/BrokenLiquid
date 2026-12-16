@@ -43,8 +43,16 @@ TopoDS_Shape referencedShape(const MateRef& ref, const doc::PartModel* part);
 // The mate types that join these two kinds of geometry, the one most likely meant first.
 std::vector<MateType> matesFor(solver::Primitive::Kind first, solver::Primitive::Kind second);
 // The distance (mm) or angle (degrees) between the two sides of a Distance or Angle mate where the
-// components sit now; nullopt when there is none to measure.
+// components sit now, or how far a Hinge has turned from where it was made (degrees, round the first
+// side's axis); nullopt when there is none to measure.
 std::optional<double> measured(const AssemblyModel& model, const Mate& mate);
+// The values a mate of its type starts with, from its sides where the components sit: a distance's
+// or angle's measure, the pitch diameters of gears and of a pinion from their round faces or edges,
+// a screw's pitch from the metric thread nearest its diameter, a hinge's limits a quarter turn
+// either way.
+void startValues(const AssemblyModel& model, Mate& mate);
+// Lock, Hinge: where the second component sits in the first one's coordinates now (`mate.lock`).
+void lockWhereTheyAre(const AssemblyModel& model, Mate& mate);
 
 // Where turns of a part happen and how far it reaches: the middle of its bounding box and half the
 // box's diagonal (for the solver's balance of moves against turns).

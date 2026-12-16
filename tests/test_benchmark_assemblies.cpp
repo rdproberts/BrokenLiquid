@@ -337,3 +337,64 @@ TEST(BenchmarkAssemblies, ViceExplodesWithoutMovingItsComponents) {
     EXPECT_LT(a.model.components.at(1).exploded.Magnitude(), 1e-9); // the screw stays
     EXPECT_EQ(a.model.explodeLines.size(), 5u);
 }
+
+// PLAN.md 12.1: mechanical mates. Turning the vice's handle moves its jaw by the screw's pitch a turn.
+TEST(BenchmarkAssemblies, ViceScrewDrivesTheJaw) {
+    Opened a(bench::screwVice);
+    expectFullyMated(a.model);
+    ASSERT_EQ(a.model.mates.back().type, assembly::MateType::Screw);
+    EXPECT_EQ(a.component(1).freedom, 1); // the jaw and the screw move together
+    EXPECT_EQ(a.component(2).freedom, 1);
+    const double x = at(a.component(1), 0, 0, 0).X();
+    // The handle's end pulled round the screw's axis, a twelfth of a turn at a time.
+    const gp_Pnt end(0, 0, 50);
+    double turned = 0.0;
+    for (int i = 0; i < 24; ++i) {
+        const gp_Pnt now = at(a.component(3), end.X(), end.Y(), end.Z());
+        gp_Trsf step;
+        step.SetRotation(gp_Ax1(gp_Pnt(0, 35, 0), gp::DX()), std::numbers::pi / 6.0);
+        assembly::solve(a.model, assembly::Drag{a.component(3).id, end, now.Transformed(step)});
+        turned += std::numbers::pi / 6.0;
+    }
+    expectFullyMated(a.model);
+    // Two turns: 3.5 mm along the screw, which way depends on the screw's hand.
+    EXPECT_NEAR(std::abs(at(a.component(1), 0, 0, 0).X() - x), 3.5, 1e-3);
+    expectAt(at(a.component(2), 0, 0, 0), 0, 35, 0, "screw head stays");
+    expectRoundTrip(a);
+}
+
+TEST(BenchmarkAssemblies, GearTrainTurnsTogetherAndMovesTheRack) {
+    Opened a(bench::gearTrain);
+    expectFullyMated(a.model);
+    expectNoInterference(a.model, "as mated");
+    ASSERT_EQ(a.model.components.size(), 5u);
+    for (size_t i = 1; i < 5; ++i) {
+        EXPECT_EQ(a.component(i).freedom, 1) << a.component(i).name.toStdString(); // all move as one
+    }
+    const auto angle = [&a](size_t i) {
+        const gp_Vec x = gp_Vec(1, 0, 0).Transformed(a.component(i).placement.trsf());
+        return std::atan2(x.Y(), x.X());
+    };
+    const std::array<double, 3> start{angle(1), angle(2), angle(3)};
+    const double rack = at(a.component(4), 0, 0, 0).X();
+    // The first gear's rim pulled round its axis by 90 degrees, 10 at a time.
+    const gp_Pnt rim(10, 0, 2.5);
+    for (int i = 0; i < 9; ++i) {
+        const gp_Pnt now = at(a.component(1), rim.X(), rim.Y(), rim.Z());
+        gp_Trsf step;
+        step.SetRotation(gp_Ax1(gp_Pnt(0, 0, 0), gp::DZ()), std::numbers::pi / 18.0);
+        assembly::solve(a.model, assembly::Drag{a.component(1).id, rim, now.Transformed(step)});
+    }
+    expectFullyMated(a.model);
+    const double quarter = std::numbers::pi / 2.0;
+    const auto turned = [&](size_t i) { return std::remainder(angle(i) - start[i - 1], 2.0 * std::numbers::pi); };
+    EXPECT_NEAR(turned(1), quarter, 1e-6);
+    EXPECT_NEAR(turned(2), -quarter * 20.0 / 40.0, 1e-6); // the other way, half as far
+    EXPECT_NEAR(turned(3), quarter * 20.0 / 30.0, 1e-6);  // the first's way again
+    // The rack goes as far as the first gear's pitch circle: 10 mm a radian.
+    EXPECT_NEAR(std::abs(at(a.component(4), 0, 0, 0).X() - rack), 10.0 * quarter, 1e-6);
+    for (size_t i = 1; i < 4; ++i) {
+        expectAt(at(a.component(i), 0, 0, 0), i == 1 ? 0.0 : i == 2 ? 30.0 : 65.0, 0, 6, "gear axis stays");
+    }
+    expectRoundTrip(a);
+}

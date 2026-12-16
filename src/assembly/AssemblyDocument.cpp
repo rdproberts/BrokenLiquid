@@ -1,5 +1,7 @@
 #include "assembly/AssemblyDocument.h"
 
+#include "assembly/MateGeometry.h"
+
 #include <QDir>
 #include <QFileInfo>
 
@@ -71,9 +73,26 @@ void AssemblyDocument::turn(const QUuid& component, const gp_Trsf& turn) {
         m_dragStart = m_model;
     }
     AssemblyModel next = m_model;
-    Component* moved = next.component(component);
-    moved->placement = Placement::of(turn * moved->placement.trsf());
-    solve(next);
+    if (c->freedom >= 6) {
+        Component* moved = next.component(component);
+        moved->placement = Placement::of(turn * moved->placement.trsf());
+        solve(next);
+    } else {
+        // Three points of it pulled to where the turn takes them: what the mates join to it turns
+        // with it (gears, a screw), and it turns as far as they let it. Far out, so the turn counts
+        // for more than a move the mates bring with it (a screw's).
+        const Extent extent = extentOf(*c->part);
+        const gp_Pnt middle(extent.middle.x(), extent.middle.y(), extent.middle.z());
+        const gp_Trsf to = turn * c->placement.trsf();
+        const double far = 100.0 * extent.size;
+        Drag d{component, middle.Translated(gp_Vec(far, 0, 0)), {}, std::nullopt, {}};
+        d.world = d.local.Transformed(to);
+        for (const gp_Vec& offset : {gp_Vec(0, far, 0), gp_Vec(0, 0, far)}) {
+            const gp_Pnt p = middle.Translated(offset);
+            d.also.emplace_back(p, p.Transformed(to));
+        }
+        solve(next, d);
+    }
     setModel(std::move(next));
 }
 

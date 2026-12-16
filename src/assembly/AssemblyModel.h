@@ -114,8 +114,13 @@ struct Mate {
     std::array<MateRef, 2> refs;
     Alignment alignment = Alignment::Aligned;
     bool flip = false;
-    double value = 0.0; // Distance: mm; Angle: degrees
-    // Lock: where the second component sits in the first one's coordinates.
+    double value = 0.0; // Distance: mm; Angle: degrees; Gear, RackPinion: pitch diameter, mm; Screw: pitch, mm a turn
+    double value2 = 0.0; // Gear: the second's pitch diameter
+    // Distance, Angle, Hinge: kept between these (mm, degrees) instead of at `value`.
+    bool limited = false;
+    double minimum = 0.0, maximum = 0.0;
+    // Lock: where the second component sits in the first one's coordinates. Hinge: the same, as it
+    // was made; its angle is counted from there.
     Placement lock;
     bool suppressed = false;
 

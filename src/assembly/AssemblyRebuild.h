@@ -80,6 +80,7 @@ struct Drag {
     gp_Pnt local; // the point, in the component's part coordinates
     gp_Pnt world; // where it should go
     std::optional<gp_Dir> sight; // the view's direction: anywhere under the pointer will do
+    std::vector<std::pair<gp_Pnt, gp_Pnt>> also; // more points (local) and where they go: a turn pulls three
 };
 
 // Sets a new mate's alignment and flip to the ones that move its components the least from where

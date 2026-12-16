@@ -799,6 +799,7 @@ namespace {
 struct UrdfJoint {
     QString type, parent, child;
     std::array<double, 3> xyz{}, rpy{}, axis{};
+    double lower = 0.0, upper = 0.0;
 };
 
 std::array<double, 3> tripleOf(const QString& text) {
@@ -837,6 +838,9 @@ std::map<QString, UrdfJoint> urdfJoints(const QString& path, std::map<QString, d
                 joint.rpy = tripleOf(at.value(QLatin1String("rpy")).toString());
             } else if (inJoint && name == QLatin1String("axis")) {
                 joint.axis = tripleOf(at.value(QLatin1String("xyz")).toString());
+            } else if (inJoint && name == QLatin1String("limit")) {
+                joint.lower = at.value(QLatin1String("lower")).toDouble();
+                joint.upper = at.value(QLatin1String("upper")).toDouble();
             }
         } else if (xml.isEndElement() && name == QLatin1String("joint")) {
             out[joint.child] = joint;
@@ -901,6 +905,67 @@ TEST(Assembly, UrdfHasLinksAndTheJointsTheMatesLeave) {
     joints = urdfJoints(path);
     EXPECT_EQ(joints[QStringLiteral("pin_1")].type, QStringLiteral("floating"));
     EXPECT_EQ(joints[QStringLiteral("pin_1")].parent, QStringLiteral("base_link"));
+}
+
+// A hinge with limits is a revolute joint with them, counted from where the pin is now.
+TEST(Assembly, HingeLimitsHoldAndAreKeptAndExported) {
+    PinInPlate a;
+    assembly::rebuild(a.model, a.cache, a.dir.path());
+    Mate& axis = a.model.mates[0];
+    axis.type = MateType::Hinge;
+    axis.limited = true;
+    axis.minimum = -30.0;
+    axis.maximum = 60.0;
+    assembly::lockWhereTheyAre(a.model, axis);
+    assembly::solve(a.model);
+    EXPECT_EQ(a.model.mates[0].state, assembly::MateState::Ok) << a.model.mates[0].message.toStdString();
+    EXPECT_EQ(a.model.components[1].freedom, 1);
+    EXPECT_NEAR(*assembly::measured(a.model, a.model.mates[0]), 0.0, 1e-9);
+
+    // Pulled round by a point off its axis: it stops at a limit, whichever way it is pulled.
+    const gp_Pnt grip(5, 0, 30); // on the pin's rim
+    const auto pull = [&](double degrees) {
+        for (int i = 0; i < 12; ++i) {
+            const gp_Pnt now = placed(a.model.components[1], grip);
+            gp_Trsf step;
+            step.SetRotation(gp_Ax1(gp_Pnt(20, 15, 0), gp::DZ()), degrees / 12.0 * std::numbers::pi / 180.0);
+            assembly::solve(a.model, assembly::Drag{a.model.components[1].id, grip, now.Transformed(step)});
+        }
+        return *assembly::measured(a.model, a.model.mates[0]);
+    };
+    const double one = pull(120.0), other = pull(-240.0);
+    EXPECT_NEAR(std::max(one, other), 60.0, 1e-6);
+    EXPECT_NEAR(std::min(one, other), -30.0, 1e-6);
+    expectPinSeated(a.model.components[1]);
+    pull(30.0 * (one > other ? 1.0 : -1.0)); // back inside: free again
+    const double inside = *assembly::measured(a.model, a.model.mates[0]);
+    EXPECT_GT(inside, -30.0 + 1.0);
+    EXPECT_LT(inside, 60.0 - 1.0);
+
+    // Saved and opened again, it keeps its limits and where it counts from.
+    const QString file = a.dir.filePath(QStringLiteral("hinge.blasm"));
+    ASSERT_TRUE(assembly::saveAssembly(a.model, file));
+    assembly::LoadedAssembly loaded = assembly::loadAssembly(file);
+    ASSERT_TRUE(loaded.ok);
+    assembly::rebuild(loaded.model, a.cache, a.dir.path());
+    const Mate& back = loaded.model.mates[0];
+    EXPECT_EQ(back.type, MateType::Hinge);
+    EXPECT_TRUE(back.limited);
+    EXPECT_EQ(back.minimum, -30.0);
+    EXPECT_EQ(back.maximum, 60.0);
+    EXPECT_NEAR(*assembly::measured(loaded.model, back), inside, 1e-6);
+    EXPECT_TRUE(assembly::sameInput(loaded.model, a.model));
+
+    // A revolute joint, its limits from where the pin is: together as wide as the hinge's.
+    const QString path = a.dir.filePath(QStringLiteral("robot.urdf"));
+    const assembly::UrdfResult r = assembly::exportUrdf(a.model, QStringLiteral("Hinge"), path);
+    ASSERT_TRUE(r.ok) << r.error.toStdString();
+    const UrdfJoint pin = urdfJoints(path)[QStringLiteral("pin_1")];
+    EXPECT_EQ(pin.type, QStringLiteral("revolute"));
+    EXPECT_NEAR(pin.upper - pin.lower, 90.0 * std::numbers::pi / 180.0, 1e-9);
+    EXPECT_LT(pin.lower, 0.0);
+    EXPECT_GT(pin.upper, 0.0);
+    EXPECT_NEAR(std::min(-pin.lower, pin.upper), std::min(inside + 30.0, 60.0 - inside) * std::numbers::pi / 180.0, 1e-6);
 }
 
 TEST(Assembly, ComponentPatternsFollowWhatTheyCopyAndKeepTheirMates) {

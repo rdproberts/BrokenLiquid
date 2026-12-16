@@ -826,6 +826,40 @@ std::vector<Scenario> scenarios(const QString& partsDir) {
         r.time([&] { assembly::solve(m, assembly::Drag{handle.id, grabbed, to}); });
         r.check(allMated(m), "a mate failed");
     });
+    add("assembly.drag.vice-screw", "One step of swinging the handle of the vice whose screw drives its jaw", [](Run& r) {
+        QTemporaryDir dir;
+        assembly::AssemblyModel m = bench::screwVice(dir.path()).model;
+        assembly::PartCache cache;
+        assembly::rebuild(m, cache, dir.path());
+        const assembly::Component handle = m.components.at(3);
+        const gp_Pnt grabbed(0, 0, 50);
+        const double x = m.components.at(1).placement.position.X();
+        gp_Trsf step;
+        step.SetRotation(gp_Ax1(gp_Pnt(0, 35, 0), gp::DX()), 0.2);
+        int steps = 0;
+        r.time([&] {
+            const gp_Pnt now = grabbed.Transformed(m.components.at(3).placement.trsf());
+            assembly::solve(m, assembly::Drag{handle.id, grabbed, now.Transformed(step)});
+            ++steps;
+        });
+        r.check(allMated(m) && std::abs(m.components.at(1).placement.position.X() - x) > 1e-3 * steps, "the jaw did not move");
+    });
+    add("assembly.drag.gear-train", "One step of turning the first of three meshing gears, a rack driven by the last", [](Run& r) {
+        QTemporaryDir dir;
+        assembly::AssemblyModel m = bench::gearTrain(dir.path()).model;
+        assembly::PartCache cache;
+        assembly::rebuild(m, cache, dir.path());
+        const assembly::Component first = m.components.at(1);
+        const gp_Pnt rim(10, 0, 2.5);
+        const double x = m.components.at(4).placement.position.X();
+        gp_Trsf step;
+        step.SetRotation(gp_Ax1(gp_Pnt(0, 0, 0), gp::DZ()), 0.1);
+        r.time([&] {
+            const gp_Pnt now = rim.Transformed(m.components.at(1).placement.trsf());
+            assembly::solve(m, assembly::Drag{first.id, rim, now.Transformed(step)});
+        });
+        r.check(allMated(m) && std::abs(m.components.at(4).placement.position.X() - x) > 0.5, "the rack did not move");
+    });
     add("file.export.urdf-vice", "The bench vice as URDF: links, meshes and the joints its mates leave", [](Run& r) {
         QTemporaryDir dir;
         assembly::AssemblyModel m = bench::viceAssembly(dir.path()).model;
