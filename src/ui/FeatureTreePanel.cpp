@@ -2,6 +2,7 @@
 
 #include "doc/Document.h"
 #include "ui/Icons.h"
+#include "ui/PrimitiveCommand.h"
 
 #include <QAction>
 #include <QHeaderView>
@@ -29,6 +30,7 @@ QString iconFor(const doc::Feature& f) {
     case doc::FeatureType::Revolve: return f.revolve.cut ? QStringLiteral("revolve-cut") : QStringLiteral("revolve");
     case doc::FeatureType::Fillet: return QStringLiteral("fillet");
     case doc::FeatureType::Chamfer: return QStringLiteral("chamfer");
+    case doc::FeatureType::Primitive: return PrimitiveCommand::icon(f.primitive.kind);
     case doc::FeatureType::Shell: return QStringLiteral("shell");
     case doc::FeatureType::Draft: return QStringLiteral("draft");
     case doc::FeatureType::Plane: return QStringLiteral("plane");

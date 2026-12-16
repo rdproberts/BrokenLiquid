@@ -338,6 +338,7 @@ private:
     bool sessionEnding(); // autosaves; whether the session can end without anything being lost
     void runPartDemo(bool stopAtCut = false); // stopAtCut: leave the Extrude Cut panel and preview open
     void runFilletDemo(bool stopInPanel);     // after the part demo: fillet and chamfer edges
+    void runPrimitiveDemo();
     void runShellDemo(bool stopInPanel);      // after the part demo: hollow the bracket out
     void runDraftDemo(bool stopInPanel);      // after the part demo: draft the outer faces
     void runPlaneDemo(bool stopInPanel);      // after the part demo: a plane, a sketch on it, a boss

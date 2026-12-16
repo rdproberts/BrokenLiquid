@@ -53,6 +53,7 @@
 #include "ui/ResourcePane.h"
 #include "ui/SectionCommand.h"
 #include "ui/SheetView.h"
+#include "ui/PrimitiveCommand.h"
 #include "ui/ShellCommand.h"
 #include "ui/SketchEditor.h"
 #include "ui/ViewHud.h"
@@ -156,7 +157,8 @@ const char* const kDocumentCommands[] = {
     "part.material", "features.equations", "evaluate.issues", "features.axis", "features.point", "features.combine", "features.moveCopy", "features.csys", "window.next", "sketch.sketch", "file.save", "file.saveAs", "file.export", "features.extrude", "features.extrudeCut", "edit.rebuild",
     "features.revolve", "features.revolveCut", "features.fillet", "features.chamfer", "features.shell", "features.draft", "features.plane",
     "features.mirror", "features.linearPattern", "features.circularPattern", "features.hole", "features.sweep",
-    "features.sweepCut", "features.loft", "features.loftCut"};
+    "features.sweepCut", "features.loft", "features.loftCut", "features.box", "features.cylinder",
+    "features.sphere", "features.cone", "features.torus", "features.spring", "features.pipe"};
 
 // Of those, the ones that work on any document (assemblies too).
 const char* const kAnyDocumentCommands[] = {
@@ -595,6 +597,19 @@ void MainWindow::registerCommands() {
             [this] { startEdgeFeature(doc::FeatureType::Fillet); });
     command("features.chamfer", tr("Chamfer"), "chamfer", QKeySequence(), tr("Bevel model edges"),
             [this] { startEdgeFeature(doc::FeatureType::Chamfer); });
+    for (size_t i = 0; i < doc::primitiveNames.size(); ++i) {
+        const auto kind = static_cast<doc::PrimitiveKind>(i);
+        const QByteArray icon = PrimitiveCommand::icon(kind).toLatin1();
+        command(("features." + icon).constData(), PrimitiveCommand::label(kind), icon.constData(), {},
+                tr("Make a solid, add it to the bodies it touches or cut it from them"), [this, kind] {
+                    if (sketchEditor()) {
+                        finishCommand(true);
+                    }
+                    if (activeDocument()) {
+                        startCommand(std::make_unique<PrimitiveCommand>(*this, kind, m_tree->selectedFeature()));
+                    }
+                });
+    }
     command("features.shell", tr("Shell"), "shell", QKeySequence(),
             tr("Hollow a body out, leaving the picked faces open"), [this] { startShell(); });
     command("features.draft", tr("Draft"), "draft", QKeySequence(),
@@ -799,6 +814,8 @@ void MainWindow::buildMenus() {
     addAll(add, {"features.extrude", "features.revolve", "features.sweep", "features.loft"});
     QMenu* cut = insert->addMenu(tr("Cut"));
     addAll(cut, {"features.extrudeCut", "features.revolveCut", "features.sweepCut", "features.loftCut"});
+    addAll(insert->addMenu(tr("Primitives")), {"features.box", "features.cylinder", "features.sphere",
+                                              "features.cone", "features.torus", "features.spring", "features.pipe"});
     QMenu* feats = insert->addMenu(tr("Features"));
     addAll(feats, {"features.fillet", "features.chamfer", "features.hole", "features.shell", "features.draft",
                    nullptr, "features.combine", "features.moveCopy"});
@@ -913,6 +930,8 @@ void MainWindow::buildCommandBar() {
     m_featuresTab = features;
     m_commandBar->addGroup(features, {"features.extrude", "features.revolve", "features.sweep", "features.loft"});
     m_commandBar->addGroup(features, {"features.extrudeCut", "features.revolveCut", "features.hole"});
+    m_commandBar->addFlyout(features, tr("Primitives"), {"features.box", "features.cylinder", "features.sphere",
+                                                         "features.cone", "features.torus", "features.spring", "features.pipe"});
     m_commandBar->addFlyout(features, tr("Fillet"), {"features.fillet", "features.chamfer"});
     m_commandBar->addFlyout(features, tr("Pattern"),
                             {"features.linearPattern", "features.circularPattern", "features.mirror"});
@@ -2007,6 +2026,8 @@ void MainWindow::editFeature(const QUuid& id) {
         startCommand(std::make_unique<RevolveCommand>(*this, f->revolve.sketch, f->revolve.cut, id));
     } else if (f->type == doc::FeatureType::Fillet || f->type == doc::FeatureType::Chamfer) {
         startCommand(std::make_unique<EdgeFeatureCommand>(*this, f->type, id));
+    } else if (f->type == doc::FeatureType::Primitive) {
+        startCommand(std::make_unique<PrimitiveCommand>(*this, f->primitive.kind, QUuid(), id));
     } else if (f->type == doc::FeatureType::Shell) {
         startCommand(std::make_unique<ShellCommand>(*this, id));
     } else if (f->type == doc::FeatureType::Draft) {
@@ -3300,6 +3321,10 @@ void MainWindow::runDemo(const QString& demo) {
     }
     if (m_activeView->assembly()) {
         runAssemblyDemo(demo);
+        return;
+    }
+    if (demo == QLatin1String("part-primitives")) {
+        runPrimitiveDemo();
         return;
     }
     if (demo == QLatin1String("measure")) {
@@ -5011,7 +5036,9 @@ void MainWindow::runSmokeTest(const QString& pngPath, const QString& demo) {
             const int settle = fresh ? 700 : 0;
             QTimer::singleShot(settle, this, [this, demo] { runDemo(demo); });
             // Drawing demos click on the sheet once it is shown.
-            const int work = demo.startsWith(QLatin1String("drawing")) || demo == QLatin1String("assistant") ? 3000 : 900;
+            const int work = demo == QLatin1String("part-primitives") ? 5000
+                           : demo.startsWith(QLatin1String("drawing")) || demo == QLatin1String("assistant") ? 3000
+                                                                                                            : 900;
             QTimer::singleShot(settle + work, this, [this, pngPath] {
                 QWidget* popup = QApplication::activePopupWidget();
                 QWidget* target = popup ? popup : QApplication::activeModalWidget() ? QApplication::activeModalWidget() : this;

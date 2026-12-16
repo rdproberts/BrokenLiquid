@@ -44,6 +44,26 @@ drawing.export("plate.pdf")
   the document changes, until the thing itself is deleted. A **face or edge** is the one there was when
   it was asked for: after a feature changed the part, ask again before reading its size.
 
+### Blocking out a part
+
+```python
+block = bl.new_part()
+foot = block.box(60, 40, 8)
+block.cylinder(12, 6, on=foot.end_cap, at=(15, 0))
+block.cylinder(6, 18, at=(15, 0), cut=True)
+block.set_value("Box1.Width", 75)
+block.spring(16, 2, pitch=5, turns=6.5, at=(-15, 0), merge=False)
+```
+
+Primitives join bodies they touch. Use `merge=False` for a separate body or `cut=True` to remove
+material. The point `at=(x, y)` uses the same axes as a sketch on `on`. It locates the centre of
+the base, the spring axis at the first turn, or the centre of a sphere or torus. The default
+is the origin of the Front plane. The angle turns the feature about the plane normal.
+
+A pipe normally follows its path in place. Pass a sketch, a model edge or a list of joined
+edges. For example, `part.pipe(path, 12, wall=2)` makes a tube with an 8 mm bore. To move the
+start, give a plane and point. The angle then turns the path about its new start.
+
 ### Picking faces and edges
 
 `faces()` and `edges()` of a part, body, feature or component take filters, which can be combined:
@@ -229,10 +249,13 @@ A part document.
 - `values`: Every value that can be set: {"Extrude1.Depth": 20.0, "Sketch1.D1": 40.0 ...}
 - `volume`: Of every body, mm³.
 - `axis(ref, plane2=None, name="") -> Feature`: An axis from an edge or face, or where two planes cross.
+- `box(width, depth, height, *, on='Front', at=None, angle=0.0, reverse=False, cut=False, merge=True, name="") -> Feature`: A box centred on its base. Give the centre as (x, y) on a plane or flat face. Turn by angle in degrees.
 - `chamfer(edges, distance, distance2=None, angle=None, *, flip=False, name="") -> Feature`
 - `circular_pattern(what, axis, count, angle=360.0, *, name="") -> Feature`: Copies round an axis.
 - `combine(target: Body, tools, op='add', *, keep_tools=False, name="") -> Feature`
+- `cone(bottom_diameter, height, top_diameter=0.0, *, on='Front', at=None, angle=0.0, reverse=False, cut=False, merge=True, name="") -> Feature`: A cone from the base centre. Leave top_diameter at zero for a point.
 - `cut(sketch: Sketch, depth=None, *, reverse=False, mid_plane=False, up_to=None, name="") -> Feature`: Cuts a sketch out of the part; through everything without a depth.
+- `cylinder(diameter, height, *, on='Front', at=None, angle=0.0, reverse=False, cut=False, merge=True, name="") -> Feature`: A cylinder from the base centre along the plane normal. Use reverse=True to go into a face.
 - `draft(faces, neutral: Face, angle, *, reverse=False, name="") -> Feature`: Tilts faces about where they meet the neutral face.
 - `edge_at(point) -> Edge`: The edge nearest to a point.
 - `edges(**filters) -> list[Edge]`: Edges of every body. Filters: type="line", parallel_to="Z", radius=, diameter=.
@@ -249,12 +272,16 @@ A part document.
 - `mass_properties() -> dict`: {"volume": mm³, "area": mm², "mass": g (None without a material), "center": (x, y, z)}
 - `mirror(plane, features=None, *, bodies=None, merge=True, name="") -> Feature`: Mirrors features, or bodies (every body without either).
 - `move(bodies, by=(0, 0, 0), *, axis='Z', angle=0.0, copy=False, name="") -> Feature`: Turns bodies about an axis, then moves them; copy=True leaves the originals.
+- `pipe(path, outer_diameter, wall=0.0, *, on=None, at=None, angle=0.0, cut=False, merge=True, name="") -> Feature`: A pipe along a sketch, edge or chain of edges. Zero wall makes a rod. Give on or at to relocate its start.
 - `plane(base, distance=0.0, *, axis=None, angle=45.0, flip=False, name="") -> Feature`: A plane at a distance from another, or turned from it about an axis.
 - `revolve(sketch: Sketch, axis=None, angle=360.0, *, cut=False, mid_plane=False, reverse=False, merge=True, name="") -> Feature`: Turns a sketch about a line of it (its first construction line without `axis`), "X", an edge ...
 - `set_value(name, value)`: Changes one of `values`: set_value("Extrude1.Depth", 25).
 - `shell(open_faces, thickness, *, outward=False, name="") -> Feature`: Hollows the body, open at the faces given.
 - `sketch(on='Front', name="") -> Sketch`: A new sketch on "Front", "Top", "Right", a plane feature or a flat face.
+- `sphere(diameter, *, on='Front', at=None, angle=0.0, cut=False, merge=True, name="") -> Feature`: A sphere centred at (x, y) on a plane or flat face.
+- `spring(coil_diameter, wire_diameter, pitch, turns, *, left_hand=False, on='Front', at=None, angle=0.0, reverse=False, cut=False, merge=True, name="") -> Feature`: A helical spring. Measure coil_diameter to the wire centre. Turns may be fractional.
 - `sweep(profile: Sketch, path: Sketch, *, cut=False, keep_normal=False, merge=True, name="") -> Feature`
+- `torus(ring_diameter, tube_diameter, *, on='Front', at=None, angle=0.0, cut=False, merge=True, name="") -> Feature`: A torus centred on the plane. Measure ring_diameter through the centres of the tube.
 
 ### Sketch
 

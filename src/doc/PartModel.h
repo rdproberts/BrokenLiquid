@@ -3,6 +3,7 @@
 #include "core/Units.h"
 #include "kernel/Import.h"
 #include "kernel/Naming.h"
+#include "kernel/Primitives.h"
 #include "sketch/Sketch.h"
 #include "sketch/Solver.h"
 
@@ -79,6 +80,7 @@ enum class FeatureType {
     Combine,
     Move,
     Csys,
+    Primitive,
     Unknown, // a feature this version cannot build (UnknownParams)
 };
 
@@ -136,6 +138,23 @@ struct PointRef {
 // a point (its distance from the sketch plane), or up to a surface (where the extrusion first
 // meets it; a face is extended to meet the whole profile).
 enum class EndCondition { Blind, ThroughAll, MidPlane, UpToVertex, UpToSurface };
+
+using kernel::PrimitiveKind;
+inline constexpr std::array primitiveNames{"Box", "Cylinder", "Sphere", "Cone", "Torus", "Spring", "Pipe"};
+
+// Primitives (PLAN.md 12.1). X and Y are measured on the plane before turning the solid.
+// A pipe can follow its path in place or start at the given point.
+struct PrimitiveParams : kernel::PrimitiveSizes {
+    PlaneRef plane;
+    double x = 0.0, y = 0.0, angle = 0.0;
+    bool reverse = false;
+    bool cut = false, merge = true;
+    QUuid path;
+    std::vector<kernel::EdgeRef> edges;
+    bool followPath = true;
+
+    bool operator==(const PrimitiveParams&) const = default;
+};
 
 // Extrude and Extrude Cut (PLAN.md 6.7).
 struct ExtrudeParams {
@@ -473,6 +492,7 @@ struct Feature {
     bool suppressed = false;
     QUuid body; // the body this feature creates (imports; bosses that start a new body)
     ImportParams import;
+    PrimitiveParams primitive;
     ExtrudeParams extrude;
     RevolveParams revolve;
     FilletParams fillet;
@@ -503,7 +523,7 @@ struct Feature {
                chamfer == o.chamfer && shell == o.shell && draft == o.draft && plane == o.plane &&
                mirror == o.mirror && pattern == o.pattern && hole == o.hole && sweep == o.sweep && loft == o.loft &&
                axis == o.axis && point == o.point && combine == o.combine && move == o.move && csys == o.csys &&
-               unknown == o.unknown;
+               primitive == o.primitive && unknown == o.unknown;
     }
     // The sketches a sketch-based feature (extrude, revolve, hole, sweep, loft) uses; none for others.
     std::vector<QUuid> sketchesUsed() const {
@@ -511,6 +531,11 @@ struct Feature {
         case FeatureType::Extrude: return {extrude.sketch};
         case FeatureType::Revolve: return {revolve.sketch};
         case FeatureType::Hole: return {hole.sketch};
+        case FeatureType::Primitive:
+            if (primitive.kind == PrimitiveKind::Pipe && !primitive.path.isNull()) {
+                return {primitive.path};
+            }
+            return {};
         case FeatureType::Sweep: return {sweep.profile, sweep.path};
         case FeatureType::Loft: return loft.profiles;
         default: return {};
@@ -584,6 +609,7 @@ struct PartModel {
     int combineCount = 0;         // "Combine1", ...
     int moveCount = 0;            // "Move1", "Copy2", ...
     int csysCount = 0;            // "Coordinate System1", ...
+    std::array<int, primitiveNames.size()> primitiveCounts{};
     // Data of add-ons (ADR 0009), kept as read and written back unchanged when the add-on that
     // owns it is not installed: the "addons" object of model.json (as JSON text) and the files
     // under addons/ in the part file.

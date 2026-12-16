@@ -21,6 +21,13 @@ namespace {
 using nlohmann::json;
 
 std::string str(const QString& s) { return s.toStdString(); }
+
+// A primitive's kind in the file, and its counter: "box", "cylinder", ...
+std::string primitiveKey(size_t kind) {
+    std::string key = primitiveNames.at(kind);
+    key[0] = static_cast<char>(std::tolower(static_cast<unsigned char>(key[0])));
+    return key;
+}
 QString qstr(const json& j, const char* key, const QString& fallback = {}) {
     return j.contains(key) ? QString::fromStdString(j.at(key).get<std::string>()) : fallback;
 }
@@ -279,6 +286,9 @@ bool savePart(const PartModel& m, const QString& path, QString* error, const QBy
                          {"loft", m.loftCount}, {"loftCut", m.loftCutCount},
                          {"axis", m.axisCount}, {"point", m.pointCount},
                          {"combine", m.combineCount}, {"move", m.moveCount}, {"csys", m.csysCount}};
+    for (size_t i = 0; i < primitiveNames.size(); ++i) {
+        model["counters"][primitiveKey(i)] = m.primitiveCounts[i];
+    }
     model["rollback"] = m.rollback;
 
     std::vector<std::pair<QString, QByteArray>> shapes;
@@ -393,6 +403,29 @@ bool savePart(const PartModel& m, const QString& path, QString* error, const QBy
                 faces.push_back(faceRefJson(r));
             }
             j["faces"] = faces;
+            break;
+        }
+        case FeatureType::Primitive: {
+            const PrimitiveParams& p = f.primitive;
+            j["type"] = "primitive";
+            j["kind"] = primitiveKey(static_cast<size_t>(p.kind));
+            j["plane"] = planeRefJson(p.plane);
+            j["x"] = p.x;
+            j["y"] = p.y;
+            j["angle"] = p.angle;
+            j["reverse"] = p.reverse;
+            j["cut"] = p.cut;
+            j["merge"] = p.merge;
+            for (const auto& dim : kernel::primitiveDimensions(p.kind)) {
+                j["sizes"][dim.name] = p.*dim.value;
+            }
+            if (p.kind == PrimitiveKind::Spring) {
+                j["leftHand"] = p.leftHand;
+            } else if (p.kind == PrimitiveKind::Pipe) {
+                j["path"] = idOf(p.path);
+                j["edges"] = edgesJson(p.edges);
+                j["followPath"] = p.followPath;
+            }
             break;
         }
         case FeatureType::Sweep: {
@@ -713,6 +746,9 @@ LoadedPart loadPart(const QString& path) {
         m.combineCount = c.value("combine", 0);
         m.moveCount = c.value("move", 0);
         m.csysCount = c.value("csys", 0);
+        for (size_t i = 0; i < primitiveNames.size(); ++i) {
+            m.primitiveCounts[i] = c.value(primitiveKey(i), 0);
+        }
         m.linearPatternCount = c.value("linearPattern", 0);
         m.circularPatternCount = c.value("circularPattern", 0);
         m.rollback = model.value("rollback", -1);
@@ -796,6 +832,35 @@ LoadedPart loadPart(const QString& path) {
                     for (const json& r : j.at("faces")) {
                         p.faces.push_back(faceRefFrom(r));
                     }
+                }
+            } else if (type == "primitive") {
+                const std::string kind = j.at("kind").get<std::string>();
+                size_t index = 0;
+                while (index < primitiveNames.size() && primitiveKey(index) != kind) {
+                    ++index;
+                }
+                if (index == primitiveNames.size()) {
+                    f.type = FeatureType::Unknown;
+                    f.unknown.type = kind;
+                    f.unknown.data = j.dump();
+                } else {
+                    f.type = FeatureType::Primitive;
+                    PrimitiveParams& p = f.primitive;
+                    p.kind = static_cast<PrimitiveKind>(index);
+                    p.plane = planeRefFrom(j.at("plane"));
+                    p.x = j.value("x", 0.0);
+                    p.y = j.value("y", 0.0);
+                    p.angle = j.value("angle", 0.0);
+                    p.reverse = j.value("reverse", false);
+                    p.cut = j.value("cut", false);
+                    p.merge = j.value("merge", true);
+                    for (const auto& dim : kernel::primitiveDimensions(p.kind)) {
+                        p.*dim.value = j.at("sizes").at(dim.name).get<double>();
+                    }
+                    p.leftHand = j.value("leftHand", false);
+                    p.path = uuid(j, "path");
+                    p.edges = edgesFrom(j);
+                    p.followPath = j.value("followPath", true);
                 }
             } else if (type == "sweep") {
                 f.type = FeatureType::Sweep;

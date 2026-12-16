@@ -44,6 +44,7 @@ add_library(bl_kernel STATIC
     kernel/ShapeInfo.cpp
     kernel/Measure.cpp       kernel/Measure.h
     kernel/Naming.cpp        kernel/Naming.h
+    kernel/Primitives.cpp    kernel/Primitives.h
     kernel/Features.cpp      kernel/Features.h)
 add_library(bl::kernel ALIAS bl_kernel)
 if(MSVC)
@@ -191,6 +192,7 @@ add_library(bl_ui STATIC
     ui/ExtrudeCommand.cpp    ui/ExtrudeCommand.h
     ui/RevolveCommand.cpp    ui/RevolveCommand.h
     ui/EdgeFeatureCommand.cpp ui/EdgeFeatureCommand.h
+    ui/PrimitiveCommand.cpp  ui/PrimitiveCommand.h
     ui/ShellCommand.cpp      ui/ShellCommand.h
     ui/DraftCommand.cpp      ui/DraftCommand.h
     ui/PlaneCommand.cpp      ui/PlaneCommand.h

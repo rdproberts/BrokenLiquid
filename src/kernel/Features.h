@@ -112,6 +112,11 @@ NamedShape draft(const NamedShape& body, const std::vector<TopoDS_Face>& faces, 
 // The path of a sweep: the sketch's non-construction lines, arcs and circles on `plane`, joined
 // end to end into one wire. Null, with `error`, if they do not make a single chain.
 TopoDS_Wire pathWire(const sketch::Sketch& sketch, const gp_Ax3& plane, std::string* error = nullptr);
+TopoDS_Wire pathWire(const std::vector<TopoDS_Edge>& edges, std::string* error = nullptr);
+
+// A circular section normal to a path, mitred at sharp bends.
+NamedShape roundSweep(const TopoDS_Wire& path, double radius, const std::string& feature,
+                      const std::string& side, std::string* error, bool helix = false);
 
 // The solid the profile sweeps along `path`: each face keeping its angle to the path or, with
 // `keepNormal`, facing the same way all along (only moved, never turned). Faces are named
