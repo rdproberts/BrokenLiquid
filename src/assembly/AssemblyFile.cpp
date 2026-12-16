@@ -180,6 +180,32 @@ bool saveAssembly(const AssemblyModel& m, const QString& path, QString* error, c
         }
         model["patterns"] = std::move(patterns);
     }
+    if (!m.explodedViews.empty()) {
+        json views = json::array();
+        for (const ExplodedView& v : m.explodedViews) {
+            json steps = json::array();
+            for (const ExplodeStep& s : v.steps) {
+                json components = json::array();
+                for (const QUuid& c : s.components) {
+                    components.push_back(idOf(c));
+                }
+                json j{{"components", std::move(components)}, {"direction", refJson(s.direction)}, {"distance", s.distance}};
+                if (s.reverse) {
+                    j["reverse"] = true;
+                }
+                steps.push_back(std::move(j));
+            }
+            json j{{"id", idOf(v.id)}, {"name", str(v.name)}, {"steps", std::move(steps)}};
+            if (!v.lines) {
+                j["lines"] = false;
+            }
+            views.push_back(std::move(j));
+        }
+        model["explodedViews"] = std::move(views);
+        if (!m.exploded.isNull()) {
+            model["exploded"] = idOf(m.exploded);
+        }
+    }
 
     json mates = json::array();
     for (const Mate& mate : m.mates) {
@@ -311,6 +337,30 @@ LoadedAssembly loadAssembly(const QString& path) {
             p.reverse = j.value("reverse", false);
             p.suppressed = j.value("suppressed", false);
             m.patterns.push_back(std::move(p));
+        }
+        for (const json& j : model.value("explodedViews", json::array())) {
+            ExplodedView v;
+            v.id = uuid(j, "id");
+            if (v.id.isNull()) {
+                v.id = QUuid::createUuid();
+            }
+            v.name = qstr(j, "name");
+            v.lines = j.value("lines", true);
+            for (const json& s : j.value("steps", json::array())) {
+                ExplodeStep step;
+                for (const json& c : s.value("components", json::array())) {
+                    step.components.push_back(QUuid::fromString(QString::fromStdString(c.get<std::string>())));
+                }
+                step.direction = refFrom(s.at("direction"));
+                step.distance = s.value("distance", 50.0);
+                step.reverse = s.value("reverse", false);
+                v.steps.push_back(std::move(step));
+            }
+            m.explodedViews.push_back(std::move(v));
+        }
+        m.exploded = uuid(model, "exploded");
+        if (!m.explodedView(m.exploded)) {
+            m.exploded = {};
         }
         for (const json& j : model.value("mates", json::array())) {
             Mate mate;

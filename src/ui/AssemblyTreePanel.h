@@ -58,6 +58,10 @@ signals:
     void patternSuppressRequested(const QUuid& pattern, bool suppressed);
     void patternRenameRequested(const QUuid& pattern, const QString& name);
     void patternDeleteRequested(const QUuid& pattern);
+    void explodeRequested(const QUuid& view, bool explode); // show it exploded, or collapse it
+    void explodedEditRequested(const QUuid& view);
+    void explodedRenameRequested(const QUuid& view, const QString& name);
+    void explodedDeleteRequested(const QUuid& view);
 
 private:
     void rebuild();

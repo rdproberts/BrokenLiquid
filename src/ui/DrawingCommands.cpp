@@ -157,6 +157,15 @@ void ModelViewCommand::begin() {
     model->addRow(QString(), browseButton);
     connect(browseButton, &QPushButton::clicked, this, &ModelViewCommand::browse);
     connect(m_model, &QComboBox::currentIndexChanged, this, [this] { useFile(m_model->currentData().toString()); });
+    m_exploded = model->addChoice(tr("Exploded"), {});
+    m_exploded->setToolTip(tr("One of the assembly's exploded views, drawn with its explode lines"));
+    connect(m_exploded, &QComboBox::currentIndexChanged, this, [this] {
+        m_view.exploded = m_exploded->currentData().toUuid();
+        drawing::showExploded(m_view, m_assembled);
+        m_view.projection.reset();
+        m_view.made = {};
+        show();
+    });
 
     PanelGroup* view = panel.addGroup(tr("View"));
     m_orientation = view->addChoice(tr("Seen from"), orientationNames(), static_cast<int>(m_view.orientation));
@@ -195,6 +204,23 @@ void ModelViewCommand::useFile(const QString& file) {
         return;
     }
     if (load(m_view, file, document().cache())) {
+        m_assembled = m_view.part;
+        // An assembly's exploded views: as assembled, or one of them (the one it shows, to start with).
+        const QSignalBlocker quiet(m_exploded);
+        m_exploded->clear();
+        m_view.exploded = {};
+        if (m_view.assembly && !m_view.assembly->explodedViews.empty()) {
+            m_exploded->addItem(tr("As assembled"), QUuid());
+            for (const assembly::ExplodedView& e : m_view.assembly->explodedViews) {
+                m_exploded->addItem(e.name, e.id);
+                if (e.id == m_view.assembly->exploded) {
+                    m_exploded->setCurrentIndex(m_exploded->count() - 1);
+                    m_view.exploded = e.id;
+                }
+            }
+            drawing::showExploded(m_view, m_assembled);
+        }
+        m_exploded->setEnabled(m_exploded->count() > 0);
         m_host.panel().setMessage(tr("Click on the sheet where the view goes."));
         show();
     } else {

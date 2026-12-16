@@ -38,7 +38,7 @@ bool isAssemblyFile(const QString& path) {
     return QFileInfo(path).suffix().compare(QLatin1String(kAssemblyExtension), Qt::CaseInsensitive) == 0;
 }
 
-doc::PartModel asPart(const AssemblyModel& model) {
+doc::PartModel asPart(const AssemblyModel& model, bool shown) {
     doc::PartModel out;
     out.fileId = model.fileId;
     out.units = model.units;
@@ -47,7 +47,7 @@ doc::PartModel asPart(const AssemblyModel& model) {
         if (c.suppressed || !c.part) {
             continue;
         }
-        const TopLoc_Location at(c.placement.trsf());
+        const TopLoc_Location at(shown ? c.shown() : c.placement.trsf());
         const std::string prefix = c.id.toString(QUuid::WithoutBraces).toStdString() + "|";
         for (const doc::Body& b : c.part->bodies) {
             if (b.shape.IsNull()) {

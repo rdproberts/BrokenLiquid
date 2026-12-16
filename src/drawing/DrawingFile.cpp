@@ -237,6 +237,9 @@ json viewJson(const View& v, const QDir& folder) {
     }
     j["hiddenLines"] = v.hiddenLines;
     j["tangentLines"] = v.tangentLines;
+    if (!v.exploded.isNull()) {
+        j["exploded"] = idOf(v.exploded);
+    }
     return j;
 }
 
@@ -276,6 +279,7 @@ View viewFrom(const json& j, const QDir& folder) {
     v.aligned = j.value("aligned", true);
     v.hiddenLines = j.value("hiddenLines", true);
     v.tangentLines = j.value("tangentLines", true);
+    v.exploded = uuid(j, "exploded");
     return v;
 }
 

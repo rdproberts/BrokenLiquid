@@ -331,6 +331,11 @@ void StandardPartCommand::preview() {
             scratch.components.push_back(c);
             assembly::fitInHole(scratch, c.id, *m_built, family(), *m_hole);
             at = scratch.component(c.id)->placement.trsf();
+            if (const assembly::Component* owner = a->model().component(m_hole->bore.component)) {
+                gp_Trsf exploded; // shown by the hole, as it is
+                exploded.SetTranslation(owner->exploded);
+                at.PreMultiply(exploded);
+            }
         } else {
             at = besideAll(*view, *m_built);
         }

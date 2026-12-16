@@ -562,7 +562,61 @@ solver::Result solve(AssemblyModel& model, const std::optional<Drag>& drag) {
         result = solveOnce(model, drag);
         placeCopies(model);
     }
+    explode(model);
     return result;
+}
+
+void explode(AssemblyModel& model) {
+    model.explodeLines.clear();
+    for (Component& c : model.components) {
+        c.exploded = gp_Vec();
+    }
+    for (ExplodedView& v : model.explodedViews) {
+        v.message.clear();
+    }
+    ExplodedView* v = model.explodedView(model.exploded);
+    if (!v) {
+        return;
+    }
+    std::map<const doc::PartModel*, gp_Pnt> middles; // of each part, in its own coordinates
+    const auto middleOf = [&middles](const Component& c) {
+        auto it = middles.find(c.part.get());
+        if (it == middles.end()) {
+            const Extent e = extentOf(*c.part);
+            it = middles.emplace(c.part.get(), gp_Pnt(e.middle.x(), e.middle.y(), e.middle.z())).first;
+        }
+        return it->second.Transformed(c.shown());
+    };
+    QStringList problems;
+    for (size_t i = 0; i < v->steps.size(); ++i) {
+        const ExplodeStep& s = v->steps[i];
+        ComponentPattern along; // the same directions as a row of copies
+        along.direction = s.direction;
+        along.reverse = s.reverse;
+        QString why;
+        const std::optional<gp_Ax1> axis = patternAxis(model, along, why);
+        if (!axis) {
+            problems << QObject::tr("Step %1: %2").arg(i + 1).arg(why);
+            continue;
+        }
+        const gp_Vec move = gp_Vec(axis->Direction()) * s.distance;
+        for (const QUuid& id : s.components) {
+            Component* c = model.component(id);
+            if (!c || c->suppressed) {
+                continue;
+            }
+            if (!c->part) {
+                c->exploded += move;
+                continue;
+            }
+            const gp_Pnt from = middleOf(*c);
+            c->exploded += move;
+            if (v->lines && !c->hidden && s.distance != 0.0) {
+                model.explodeLines.push_back({from, middleOf(*c), c->id});
+            }
+        }
+    }
+    v->message = problems.join(QLatin1Char('\n'));
 }
 
 static solver::Result solveOnce(AssemblyModel& model, const std::optional<Drag>& drag) {

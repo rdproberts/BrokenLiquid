@@ -249,6 +249,9 @@ private:
     void startMate(const QUuid& editing = {});
     void startComponentPattern(int kind, const QUuid& editing = {}); // assembly::ComponentPattern::Kind
     void startStandardPart();
+    void startExplode(const QUuid& editing = {});
+    void setExploded(const QUuid& view); // null: collapse
+    void toggleExploded();               // collapse, or show the last exploded view (or make one)
     void startMoveComponent(bool rotate);
     void startInterference();
     void showBom();

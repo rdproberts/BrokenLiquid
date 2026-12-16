@@ -362,7 +362,7 @@ void MateCommand::showPicks() {
     view->bounds(box);
     for (const MateRef& ref : m_picks) {
         const assembly::Component* c = a->model().component(ref.component);
-        const gp_Trsf at = c ? c->placement.trsf() : gp_Trsf();
+        const gp_Trsf at = c ? c->shown() : gp_Trsf();
         if (ref.kind == MateRef::Kind::Plane) {
             Handle(AIS_Shape) square = planeSquare(doc::standardPlane(ref.plane).Transformed(at), box, kAccent, kAccent);
             view->viewer()->showTemporary(square);

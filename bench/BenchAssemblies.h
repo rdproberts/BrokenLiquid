@@ -27,6 +27,10 @@ BenchAssembly shaftAssembly(const QString& folder);
 // A bench vice: base with a fixed jaw, a sliding jaw, the screw and its handle with knobs, jaw
 // plates and cap screws; ten components.
 BenchAssembly viceAssembly(const QString& folder);
+// The vice taken apart in an exploded view, shown: the screw with its handle out to the left, the
+// sliding jaw and its plate to the right, the fixed jaw's plate and cap screws up, and the cap screws
+// out of the plate. Eleven explode lines.
+BenchAssembly explodedVice(const QString& folder);
 // Not a benchmark: two parts for the app's tutorials, a plate (80 x 50 x 10 mm, with a 12 mm hole) and a
 // pin with a head that fits it. Files that are there already stay. Returns their paths; empty if one
 // cannot be written.

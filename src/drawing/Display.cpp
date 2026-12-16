@@ -423,6 +423,15 @@ std::vector<Item> itemsOf(const DrawingModel& model, const Sheet& sheet, const V
                 drawThreads(out, view);
             }
         }
+        // An exploded view's explode lines: thin chain lines from where each component was.
+        if (view.kind != ViewKind::Section) {
+            for (const auto& [from, to] : view.explodeLines) {
+                const P2 a = view.axes.project(from), b = view.axes.project(to);
+                if (sketch::length(b - a) > 1e-6) {
+                    addToView(out, view, Layer::Centre, Curve2::line(a, b));
+                }
+            }
+        }
     }
     if (view.kind == ViewKind::Detail) {
         out.curve(Layer::Dimension, Curve2::circle(view.at, view.radius * view.drawnScale));

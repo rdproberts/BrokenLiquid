@@ -1,6 +1,8 @@
 #include "drawing/DrawingRebuild.h"
 
+#include "assembly/AssemblyRebuild.h"
 #include "assembly/Mass.h"
+#include "assembly/SubAssembly.h"
 #include "drawing/Annotations.h"
 #include "kernel/ShapeInfo.h"
 
@@ -68,6 +70,7 @@ void placeViews(DrawingModel& model, Sheet& sheet) {
         }
         v.part = parent->part;
         v.assembly = parent->assembly;
+        v.explodeLines = parent->explodeLines;
         v.file = parent->file;
         v.fileId = parent->fileId;
         v.state = parent->state;
@@ -213,6 +216,30 @@ void refresh(DrawingModel& model) {
     }
 }
 
+bool showExploded(View& v, const std::shared_ptr<const doc::PartModel>& assembled) {
+    const assembly::ExplodedView* exploded = v.assembly ? v.assembly->explodedView(v.exploded) : nullptr;
+    if (!exploded) {
+        v.part = assembled;
+        v.explodeLines.clear();
+        v.explodedFrom.reset();
+        return v.exploded.isNull();
+    }
+    if (v.explodedFrom == assembled && v.explodedMade == v.exploded && v.part && v.part != assembled) {
+        return true; // made already
+    }
+    assembly::AssemblyModel apart = *v.assembly;
+    apart.exploded = v.exploded;
+    assembly::explode(apart);
+    v.part = std::make_shared<const doc::PartModel>(assembly::asPart(apart, true));
+    v.explodeLines.clear();
+    for (const assembly::ExplodeLine& l : apart.explodeLines) {
+        v.explodeLines.emplace_back(l.from, l.to);
+    }
+    v.explodedFrom = assembled;
+    v.explodedMade = v.exploded;
+    return true;
+}
+
 void rebuild(DrawingModel& model, assembly::PartCache& cache, const QString& folder) {
     std::optional<std::map<QUuid, QString>> byId; // searched once, when a file is missing
     for (Sheet& sheet : model.sheets) {
@@ -251,9 +278,12 @@ void rebuild(DrawingModel& model, assembly::PartCache& cache, const QString& fol
                 v.message = entry.error;
                 continue;
             }
-            const bool changed = v.part != entry.part;
-            v.part = entry.part;
+            const bool changed = (v.exploded.isNull() ? v.part : v.explodedFrom) != entry.part;
             v.assembly = entry.assembly;
+            if (!showExploded(v, entry.part)) {
+                v.state = ViewState::Warning;
+                v.message = QObject::tr("The exploded view it shows is gone: it shows the assembly as assembled.");
+            }
             if (!entry.part->fileId.isNull()) {
                 v.fileId = entry.part->fileId;
             }

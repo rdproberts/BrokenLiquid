@@ -294,6 +294,29 @@ BenchAssembly shaftAssembly(const QString& folder) {
     return a.finish();
 }
 
+BenchAssembly explodedVice(const QString& folder) {
+    BenchAssembly vice = viceAssembly(folder);
+    assembly::AssemblyModel& m = vice.model;
+    assembly::ExplodedView v;
+    v.name = QStringLiteral("Taken apart");
+    const auto step = [&m, &v](std::vector<int> components, int plane, double distance) {
+        assembly::ExplodeStep s;
+        for (const int i : components) {
+            s.components.push_back(m.components.at(static_cast<size_t>(i)).id);
+        }
+        s.direction = assembly::MateRef{.kind = assembly::MateRef::Kind::Plane, .plane = plane};
+        s.distance = distance;
+        v.steps.push_back(std::move(s));
+    };
+    step({2, 3, 4, 5}, 2, -120.0); // the screw and handle, along -X
+    step({1, 7}, 2, 80.0);         // the sliding jaw, along X
+    step({6, 8, 9}, 1, 70.0);      // the fixed jaw's plate, up
+    step({8, 9}, 2, 40.0);         // the cap screws out of it
+    m.explodedViews.push_back(v);
+    m.exploded = v.id;
+    return vice;
+}
+
 BenchAssembly viceAssembly(const QString& folder) {
     AssemblyBuilder a(folder);
 

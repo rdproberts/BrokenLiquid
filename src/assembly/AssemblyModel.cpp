@@ -73,6 +73,18 @@ ComponentPattern* AssemblyModel::pattern(const QUuid& id) {
     return const_cast<ComponentPattern*>(std::as_const(*this).pattern(id));
 }
 
+const ExplodedView* AssemblyModel::explodedView(const QUuid& id) const {
+    for (const ExplodedView& v : explodedViews) {
+        if (v.id == id) {
+            return &v;
+        }
+    }
+    return nullptr;
+}
+ExplodedView* AssemblyModel::explodedView(const QUuid& id) {
+    return const_cast<ExplodedView*>(std::as_const(*this).explodedView(id));
+}
+
 bool sameInput(const AssemblyModel& a, const AssemblyModel& b) {
     // The copies patterns make are not input.
     const auto own = [](const AssemblyModel& m) {
@@ -86,8 +98,14 @@ bool sameInput(const AssemblyModel& a, const AssemblyModel& b) {
     };
     const std::vector<const Component*> ownA = own(a), ownB = own(b);
     if (a.fileId != b.fileId || a.units != b.units || a.properties != b.properties || a.addonData != b.addonData ||
-        ownA.size() != ownB.size() || a.mates.size() != b.mates.size() || a.patterns.size() != b.patterns.size()) {
+        ownA.size() != ownB.size() || a.mates.size() != b.mates.size() || a.patterns.size() != b.patterns.size() ||
+        a.explodedViews.size() != b.explodedViews.size() || a.exploded != b.exploded) {
         return false;
+    }
+    for (size_t i = 0; i < a.explodedViews.size(); ++i) {
+        if (!a.explodedViews[i].sameInput(b.explodedViews[i])) {
+            return false;
+        }
     }
     for (size_t i = 0; i < a.patterns.size(); ++i) {
         if (!a.patterns[i].sameInput(b.patterns[i])) {
@@ -131,6 +149,19 @@ QString numberedName(const AssemblyModel& model, const QString& base) {
     }
 }
 
+QString explodedViewName(const AssemblyModel& model) {
+    std::set<QString> used;
+    for (const ExplodedView& v : model.explodedViews) {
+        used.insert(v.name);
+    }
+    for (int n = 1;; ++n) {
+        const QString name = QStringLiteral("Exploded View%1").arg(n);
+        if (!used.contains(name)) {
+            return name;
+        }
+    }
+}
+
 QString patternName(const AssemblyModel& model) {
     std::set<QString> used;
     for (const ComponentPattern& p : model.patterns) {
@@ -148,6 +179,12 @@ namespace {
 
 int dropComponents(AssemblyModel& model, const std::set<QUuid>& gone) {
     std::erase_if(model.components, [&gone](const Component& c) { return gone.contains(c.id); });
+    for (ExplodedView& v : model.explodedViews) {
+        for (ExplodeStep& s : v.steps) {
+            std::erase_if(s.components, [&gone](const QUuid& id) { return gone.contains(id); });
+        }
+        std::erase_if(v.steps, [](const ExplodeStep& s) { return s.components.empty(); });
+    }
     return static_cast<int>(std::erase_if(model.mates, [&gone](const Mate& m) {
         return gone.contains(m.refs[0].component) || gone.contains(m.refs[1].component);
     }));

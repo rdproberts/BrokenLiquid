@@ -263,3 +263,77 @@ TEST(BenchmarkAssemblies, TwoHundredComponentsOpenQuickly) {
         expectAt(at(loaded.model.components[i + 1], 0, 0, 0), x + 10, 0, 10, "pin");
     }
 }
+
+// PLAN.md 12: "bench vice exploded, with explode lines in its drawing" (the drawing in test_drawing.cpp).
+TEST(BenchmarkAssemblies, ViceExplodesWithoutMovingItsComponents) {
+    Opened assembled(bench::viceAssembly);
+    Opened a(bench::explodedVice);
+    expectFullyMated(a.model);
+    ASSERT_EQ(a.model.components.size(), 10u);
+    // Where the mates put them is the same exploded or not; only where they are shown moves.
+    for (size_t i = 0; i < a.model.components.size(); ++i) {
+        EXPECT_LT(at(a.component(i), 1, 2, 3).Distance(at(assembled.component(i), 1, 2, 3)), 1e-6) << i;
+    }
+    const auto shown = [&a](size_t i) { return gp_Pnt(0, 0, 0).Transformed(a.component(i).shown()); };
+    const auto placed = [&a](size_t i) { return gp_Pnt(0, 0, 0).Transformed(a.component(i).placement.trsf()); };
+    EXPECT_LT(a.component(0).exploded.Magnitude(), 1e-9); // the base stays
+    EXPECT_LT(shown(2).Distance(placed(2).Translated(gp_Vec(-120, 0, 0))), 1e-6);         // the screw
+    EXPECT_LT(shown(7).Distance(placed(7).Translated(gp_Vec(80, 0, 0))), 1e-6);           // the sliding jaw's plate
+    EXPECT_LT(shown(6).Distance(placed(6).Translated(gp_Vec(0, 70, 0))), 1e-6);           // the fixed jaw's plate
+    EXPECT_LT(shown(8).Distance(placed(8).Translated(gp_Vec(40, 70, 0))), 1e-6);          // a cap screw, after two steps
+    ASSERT_EQ(a.model.explodeLines.size(), 11u);
+    for (const assembly::ExplodeLine& l : a.model.explodeLines) {
+        EXPECT_GT(l.from.Distance(l.to), 39.0);
+    }
+    // A cap screw's two lines join: the second starts where the first ends.
+    std::vector<const assembly::ExplodeLine*> cap;
+    for (const assembly::ExplodeLine& l : a.model.explodeLines) {
+        if (l.component == a.component(8).id) {
+            cap.push_back(&l);
+        }
+    }
+    ASSERT_EQ(cap.size(), 2u);
+    EXPECT_LT(cap[0]->to.Distance(cap[1]->from), 1e-6);
+    expectNoInterference(assembled.model, "as mated");
+
+    // Kept in the file, shown again when opened; collapsed, everything is back.
+    expectRoundTrip(a);
+    const QString path = a.dir.filePath(QStringLiteral("exploded.blasm"));
+    ASSERT_TRUE(assembly::saveAssembly(a.model, path));
+    assembly::LoadedAssembly loaded = assembly::loadAssembly(path);
+    ASSERT_TRUE(loaded.ok);
+    assembly::rebuild(loaded.model, a.cache, a.dir.path());
+    EXPECT_EQ(loaded.model.exploded, a.model.exploded);
+    ASSERT_EQ(loaded.model.explodedViews.size(), 1u);
+    EXPECT_EQ(loaded.model.explodedViews[0].name.toStdString(), "Taken apart");
+    EXPECT_EQ(loaded.model.explodedViews[0].steps, a.model.explodedViews[0].steps);
+    EXPECT_EQ(loaded.model.explodeLines.size(), 11u);
+    loaded.model.exploded = {};
+    assembly::explode(loaded.model);
+    EXPECT_TRUE(loaded.model.explodeLines.empty());
+    for (const Component& c : loaded.model.components) {
+        EXPECT_LT(c.exploded.Magnitude(), 1e-12) << c.name.toStdString();
+    }
+
+    // Dragging the sliding jaw while it is exploded moves it where it is shown.
+    const Component& jaw = a.component(1);
+    const gp_Pnt grip(30, 40, 0);
+    const gp_Pnt before = grip.Transformed(jaw.shown());
+    assembly::solve(a.model, assembly::Drag{jaw.id, grip, before.Translated(gp_Vec(10, 0, 0) - jaw.exploded)});
+    EXPECT_LT(grip.Transformed(a.component(1).shown()).Distance(before.Translated(gp_Vec(10, 0, 0))), 1e-6);
+
+    // A deleted component leaves its steps; a step with nothing left goes; a step whose direction is
+    // gone says so and moves nothing.
+    assembly::deleteComponents(a.model, {a.component(7).id});
+    ASSERT_EQ(a.model.explodedViews[0].steps.size(), 4u);
+    EXPECT_EQ(a.model.explodedViews[0].steps[1].components.size(), 1u);
+    assembly::deleteComponents(a.model, {a.model.components.at(1).id}); // the sliding jaw
+    EXPECT_EQ(a.model.explodedViews[0].steps.size(), 3u);
+    a.model.explodedViews[0].steps[0].direction = assembly::MateRef{.kind = assembly::MateRef::Kind::Face,
+                                                                    .component = QUuid::createUuid()};
+    assembly::rebuild(a.model, a.cache, a.dir.path());
+    EXPECT_TRUE(a.model.explodedViews[0].message.startsWith(QStringLiteral("Step 1:")))
+        << a.model.explodedViews[0].message.toStdString();
+    EXPECT_LT(a.model.components.at(1).exploded.Magnitude(), 1e-9); // the screw stays
+    EXPECT_EQ(a.model.explodeLines.size(), 5u);
+}

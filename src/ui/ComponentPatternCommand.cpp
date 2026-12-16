@@ -357,7 +357,7 @@ void ComponentPatternCommand::showPicks() {
             }
             Handle(AIS_Shape) tint = new AIS_Shape(b.shape);
             tint->SetColor(kAccent);
-            tint->SetLocalTransformation(c->placement.trsf());
+            tint->SetLocalTransformation(c->shown());
             view->viewer()->showTemporary(tint);
             view->viewer()->context()->SetDisplayMode(tint, AIS_Shaded, false);
             view->viewer()->context()->SetTransparency(tint, 0.55, false);
@@ -366,7 +366,7 @@ void ComponentPatternCommand::showPicks() {
     if (m_hasDirection) {
         const MateRef& ref = m_pattern.direction;
         const assembly::Component* c = a->model().component(ref.component);
-        const gp_Trsf at = c ? c->placement.trsf() : gp_Trsf();
+        const gp_Trsf at = c ? c->shown() : gp_Trsf();
         if (ref.kind == MateRef::Kind::Plane) {
             Bnd_Box box;
             view->bounds(box);

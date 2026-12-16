@@ -117,6 +117,7 @@ public:
 private:
     void sync();
     void syncAssembly();
+    void syncExplodeLines();
     bool hasGeometry() const;
 
     struct Entry {
@@ -143,6 +144,8 @@ private:
     std::map<QUuid, Entry> m_objects;
     std::map<QUuid, Handle(render::SketchPresentation)> m_sketches;
     std::vector<Handle(AIS_InteractiveObject)> m_planes; // reference planes, axes and points
+    Handle(AIS_InteractiveObject) m_explodeLines;        // of the exploded view an assembly shows
+    std::vector<std::pair<gp_Pnt, gp_Pnt>> m_explodeShown; // what m_explodeLines draws
     QUuid m_editingSketch;
     std::optional<SectionSpec> m_section;
     std::shared_ptr<const std::vector<doc::Body>> m_override;

@@ -227,6 +227,7 @@ add_library(bl_ui STATIC
     ui/MateCommand.cpp       ui/MateCommand.h
     ui/ComponentPatternCommand.cpp ui/ComponentPatternCommand.h
     ui/StandardPartCommand.cpp ui/StandardPartCommand.h
+    ui/ExplodeCommand.cpp    ui/ExplodeCommand.h
     ui/MirrorCommand.cpp     ui/MirrorCommand.h
     ui/MoveComponentCommand.cpp ui/MoveComponentCommand.h
     ui/PatternCommand.cpp    ui/PatternCommand.h

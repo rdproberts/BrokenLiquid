@@ -162,9 +162,30 @@ PyDrawing newDrawing(const std::string& standard, const py::object& sheet) {
 }
 
 PyView addView(const PyDrawing& d, const py::object& source, const std::string& orientation, const py::object& at,
-               const py::object& scale, int turns, bool hidden) {
+               const py::object& scale, int turns, bool hidden, const py::object& exploded) {
     drawing::View v;
     v.file = modelFile(source);
+    if (!exploded.is_none() && !(py::isinstance<py::bool_>(exploded) && !exploded.cast<bool>())) {
+        // An exploded view of the assembly: by name, or True for the one it shows (or its first).
+        const assembly::PartCache::Entry& entry = d.drawing().cache().get(v.file);
+        if (!entry.assembly || entry.assembly->explodedViews.empty()) {
+            fail(QStringLiteral("%1 has no exploded views.").arg(QFileInfo(v.file).fileName()));
+        }
+        const assembly::AssemblyModel& a = *entry.assembly;
+        if (py::isinstance<py::bool_>(exploded)) {
+            v.exploded = a.exploded.isNull() ? a.explodedViews.front().id : a.exploded;
+        } else {
+            const QString name = q(py::str(py::isinstance<py::str>(exploded) ? exploded : exploded.attr("name")).cast<std::string>());
+            for (const assembly::ExplodedView& e : a.explodedViews) {
+                if (e.name == name) {
+                    v.exploded = e.id;
+                }
+            }
+            if (v.exploded.isNull()) {
+                fail(QStringLiteral("%1 has no exploded view '%2'.").arg(QFileInfo(v.file).fileName(), name));
+            }
+        }
+    }
     v.orientation = orientationFrom(orientation);
     v.scale = scaleOf(scale);
     v.turns = ((turns % 4) + 4) % 4;
@@ -222,6 +243,16 @@ void defineDrawing(py::module_& m) {
             },
             "Where the model's origin is: mm from the sheet's lower left corner.")
         .def_property_readonly("message", [](const PyView& v) { return u8(v.get().message); }, "What is wrong, if something is.")
+        .def_property_readonly(
+            "exploded",
+            [](const PyView& v) {
+                const drawing::View& view = v.get();
+                const assembly::ExplodedView* e = view.assembly ? view.assembly->explodedView(view.exploded) : nullptr;
+                return e ? py::object(py::str(u8(e->name))) : py::object(py::none());
+            },
+            "The name of the exploded view of the assembly it shows, or None.")
+        .def_property_readonly("explode_lines", [](const PyView& v) { return v.get().explodeLines.size(); },
+                               "How many explode lines it draws.")
         .def("delete",
              [](const PyView& v) {
                  v.get();
@@ -250,7 +281,9 @@ void defineDrawing(py::module_& m) {
             },
             "source"_a, "Front, top and side view at a scale that fits.")
         .def("view", &addView, "source"_a, "orientation"_a = "Front", "at"_a = py::none(), py::kw_only(), "scale"_a = py::none(),
-             "turns"_a = 0, "hidden_lines"_a = true, "A view of a saved part or assembly. `scale`: 0.5 or \"1:2\"; the sheet's without.")
+             "turns"_a = 0, "hidden_lines"_a = true, "exploded"_a = py::none(),
+             "A view of a saved part or assembly. `scale`: 0.5 or \"1:2\"; the sheet's without. `exploded`: an "
+             "assembly's exploded view (its name, or True for the one it shows), drawn with its explode lines.")
         .def(
             "dimension",
             [](const PyDrawing& d) {

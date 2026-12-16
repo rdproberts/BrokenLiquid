@@ -276,7 +276,7 @@ void DocumentView::syncAssembly() {
         if (c.suppressed || !c.part) {
             continue;
         }
-        const gp_Trsf placement = c.placement.trsf();
+        const gp_Trsf placement = c.shown(); // moved by the exploded view shown
         const bool visible = !c.hidden;
         auto it = m_objects.find(c.id);
         if (it == m_objects.end()) {
@@ -320,11 +320,48 @@ void DocumentView::syncAssembly() {
             }
         }
     }
+    syncExplodeLines();
     if (!m_fitted && hasGeometry() && m_viewer->isGlReady()) {
         m_fitted = true;
         m_viewer->setStandardView(render::StandardView::Isometric);
     }
     m_viewer->redraw();
+}
+
+void DocumentView::syncExplodeLines() {
+    std::vector<std::pair<gp_Pnt, gp_Pnt>> lines;
+    for (const assembly::ExplodeLine& l : m_assembly->model().explodeLines) {
+        lines.emplace_back(l.from, l.to);
+    }
+    const bool same = lines.size() == m_explodeShown.size() &&
+                      std::ranges::equal(lines, m_explodeShown, [](const auto& a, const auto& b) {
+                          return a.first.IsEqual(b.first, 1e-9) && a.second.IsEqual(b.second, 1e-9);
+                      });
+    if (same) {
+        return;
+    }
+    if (!m_explodeLines.IsNull()) {
+        m_viewer->remove(m_explodeLines);
+        m_explodeLines.Nullify();
+    }
+    m_explodeShown = std::move(lines);
+    if (m_explodeShown.empty()) {
+        return;
+    }
+    BRep_Builder builder;
+    TopoDS_Compound all;
+    builder.MakeCompound(all);
+    for (const auto& [from, to] : m_explodeShown) {
+        if (from.Distance(to) > 1e-6) {
+            builder.Add(all, BRepBuilderAPI_MakeEdge(from, to).Edge());
+        }
+    }
+    const Quantity_Color color(0.85, 0.45, 0.10, Quantity_TOC_sRGB);
+    Handle(AIS_Shape) prs = new AIS_Shape(all);
+    prs->SetColor(color);
+    prs->Attributes()->SetWireAspect(new Prs3d_LineAspect(color, Aspect_TOL_DOTDASH, 1.5));
+    m_viewer->showOverlay(prs, false);
+    m_explodeLines = prs;
 }
 
 void DocumentView::setBodiesOverride(std::optional<std::vector<doc::Body>> bodies) {

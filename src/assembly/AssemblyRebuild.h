@@ -90,4 +90,8 @@ void orient(const AssemblyModel& model, Mate& mate);
 // mate changed or a component moved); `drag` pulls one component along.
 solver::Result solve(AssemblyModel& model, const std::optional<Drag>& drag = {});
 
+// Moves the components of the exploded view shown (Component::exploded) and makes its explode lines;
+// with none shown, puts every component back where its placement is. solve() ends with it.
+void explode(AssemblyModel& model);
+
 } // namespace bl::assembly

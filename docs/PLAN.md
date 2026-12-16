@@ -505,6 +505,11 @@ checks after each feature, and a clear error when OCCT fails. Never a half-built
   part for it (a clearance hole takes the largest screw through it, long enough for a nut; a tapped
   one its thread, one and a half diameters long) and mates it in: concentric with the hole and
   seated on the face round its upper end, or the other end.
+- **Exploded views (Phase 8):** named lists of steps, each moving some components a distance along
+  a direction (an edge, a face's normal, a plane or an axis). They only move where components are
+  shown: placements, mates and drags work as when assembled. One is shown at a time, saved with the
+  assembly, with explode lines from where each component was to where it is shown. A drawing view
+  can show one, its explode lines drawn as thin chain lines, and balloon it like any other view.
 - **Interference detection:** pairwise bounding-box filter, then `BRepAlgoAPI_Common` volume;
   results listed and highlighted in red.
 - **BOM data:** per component: part number, description, material, quantity, custom properties;

@@ -231,6 +231,74 @@ PyMate addMate(const PyAssembly& a, const std::string& type, const py::object& f
     return {a, mate.id};
 }
 
+struct PyExplodedView {
+    PyAssembly assembly;
+    QUuid id;
+
+    const assembly::ExplodedView& get() const {
+        const assembly::ExplodedView* v = assembly.assembly().model().explodedView(id);
+        if (!v) {
+            throw Error("The exploded view has been deleted.");
+        }
+        return *v;
+    }
+};
+
+// The components a step or pattern takes: one component or a list of them, of this assembly.
+std::vector<QUuid> componentIds(const PyAssembly& a, const py::object& components, const char* what) {
+    std::vector<QUuid> ids;
+    const auto take = [&](const py::handle& h) {
+        if (!py::isinstance<PyComponent>(h)) {
+            throw py::type_error(what);
+        }
+        const auto c = h.cast<PyComponent>();
+        if (c.assembly.base != a.base) {
+            throw Error("That component belongs to another assembly.");
+        }
+        c.get();
+        if (std::ranges::find(ids, c.id) == ids.end()) {
+            ids.push_back(c.id);
+        }
+    };
+    if (py::isinstance<PyComponent>(components)) {
+        take(components);
+    } else {
+        for (const py::handle h : components) {
+            take(h);
+        }
+    }
+    return ids;
+}
+
+assembly::ExplodeStep explodeStep(const PyAssembly& a, const py::object& components, const py::object& along,
+                                  const py::object& distance, bool reverse) {
+    assembly::ExplodeStep s;
+    s.components = componentIds(a, components, "a step moves components of the assembly");
+    if (s.components.empty()) {
+        throw Error("A step moves at least one component.");
+    }
+    s.direction = mateRef(a, along);
+    s.distance = lengthOf(distance, a.assembly().units());
+    s.reverse = reverse;
+    return s;
+}
+
+// Changes an exploded view and shows it; undone again (and an error) when a step it adds goes nowhere.
+void changeExploded(const PyExplodedView& v, const QString& what, const std::function<void(assembly::ExplodedView&)>& edit,
+                    bool checkSteps = false) {
+    v.get();
+    assembly::AssemblyDocument& d = v.assembly.assembly();
+    change(v.assembly, what, [&](assembly::AssemblyModel& m) {
+        edit(*m.explodedView(v.id));
+        m.exploded = v.id;
+    });
+    if (const assembly::ExplodedView* now = d.model().explodedView(v.id); checkSteps && now && !now->message.isEmpty()) {
+        const QString why = QStringLiteral("%1: %2").arg(now->name, now->message);
+        d.undo();
+        fail(why);
+    }
+}
+
 PyPattern addPattern(const PyAssembly& a, assembly::ComponentPattern::Kind kind, const py::object& components,
                      const py::object& direction, int count, double spacing, bool reverse, const std::string& name) {
     assembly::ComponentPattern p;
@@ -548,6 +616,9 @@ void defineAssembly(py::module_& m) {
                 return c.get().isCopy() ? py::cast(PyPattern{c.assembly, c.get().pattern}) : py::object(py::none());
             },
             "The pattern that makes it, or None for a component of its own.")
+        .def_property_readonly(
+            "exploded", [](const PyComponent& c) { return tupleOf(c.get().exploded.XYZ()); },
+            "How far the exploded view shown moves it from its position; (0, 0, 0) when it does not.")
         .def(
             "delete",
             [](const PyComponent& c) {
@@ -685,6 +756,88 @@ void defineAssembly(py::module_& m) {
             return reprOf("ComponentPattern", [&] { return "<ComponentPattern " + u8(p.get().name) + ">"; });
         });
 
+    py::class_<PyExplodedView>(m, "ExplodedView",
+                               "Components moved apart step by step to show how they go together. Only where they are shown "
+                               "changes: placements and mates stay. One exploded view is shown at a time.")
+        .def_property(
+            "name", [](const PyExplodedView& v) { return u8(v.get().name); },
+            [](const PyExplodedView& v, const std::string& name) {
+                v.get();
+                change(v.assembly, QStringLiteral("Rename"), [&](assembly::AssemblyModel& m) { m.explodedView(v.id)->name = q(name); });
+            })
+        .def_property(
+            "lines", [](const PyExplodedView& v) { return v.get().lines; },
+            [](const PyExplodedView& v, bool on) {
+                v.get();
+                change(v.assembly, QStringLiteral("Explode Lines"), [&](assembly::AssemblyModel& m) { m.explodedView(v.id)->lines = on; });
+            },
+            "Whether it draws explode lines from where each component was to where it is shown.")
+        .def(
+            "add_step",
+            [](const PyExplodedView& v, const py::object& components, const py::object& along, const py::object& distance,
+               bool reverse) {
+                const assembly::ExplodeStep s = explodeStep(v.assembly, components, along, distance, reverse);
+                changeExploded(v, QStringLiteral("Explode Step"), [&s](assembly::ExplodedView& e) { e.steps.push_back(s); }, true);
+            },
+            "components"_a, "along"_a, "distance"_a, py::kw_only(), "reverse"_a = false,
+            "Moves a component (or a list of them) `distance` along a straight edge, an axis or a flat face's normal, "
+            "after the steps before it, and shows the exploded view.")
+        .def(
+            "remove_step",
+            [](const PyExplodedView& v, int index) {
+                const auto n = static_cast<int>(v.get().steps.size());
+                if (index < -n || index >= n) {
+                    throw py::index_error("there is no such step");
+                }
+                const auto i = static_cast<size_t>(index < 0 ? index + n : index);
+                changeExploded(v, QStringLiteral("Delete Step"), [i](assembly::ExplodedView& e) { e.steps.erase(e.steps.begin() + static_cast<std::ptrdiff_t>(i)); });
+            },
+            "index"_a, "Takes a step out.")
+        .def_property_readonly(
+            "steps",
+            [](const PyExplodedView& v) {
+                py::list all;
+                for (const assembly::ExplodeStep& s : v.get().steps) {
+                    std::vector<PyComponent> moved;
+                    for (const QUuid& id : s.components) {
+                        moved.push_back({v.assembly, id});
+                    }
+                    all.append(py::make_tuple(moved, s.reverse ? -s.distance : s.distance));
+                }
+                return all;
+            },
+            "Its steps in order, as (components, distance); a reversed step's distance is negative.")
+        .def("explode", [](const PyExplodedView& v) { changeExploded(v, QStringLiteral("Explode"), [](assembly::ExplodedView&) {}); },
+             "Shows it.")
+        .def(
+            "collapse",
+            [](const PyExplodedView& v) {
+                v.get();
+                change(v.assembly, QStringLiteral("Collapse"), [](assembly::AssemblyModel& m) { m.exploded = {}; });
+            },
+            "Puts everything back where its mates put it.")
+        .def_property_readonly("shown", [](const PyExplodedView& v) { return v.assembly.assembly().model().exploded == v.get().id; },
+                               "Whether it is the exploded view shown.")
+        .def_property_readonly("message", [](const PyExplodedView& v) { return u8(v.get().message); },
+                               "Which of its steps move nothing while it is shown, and why; empty when all of them do.")
+        .def(
+            "delete",
+            [](const PyExplodedView& v) {
+                v.get();
+                change(v.assembly, QStringLiteral("Delete"), [&v](assembly::AssemblyModel& m) {
+                    std::erase_if(m.explodedViews, [&v](const assembly::ExplodedView& e) { return e.id == v.id; });
+                    if (m.exploded == v.id) {
+                        m.exploded = {};
+                    }
+                });
+            },
+            "Deletes it, collapsed.")
+        .def("__eq__", [](const PyExplodedView& a, const PyExplodedView& b) { return a.id == b.id; })
+        .def("__hash__", [](const PyExplodedView& v) { return qHash(v.id); })
+        .def("__repr__", [](const PyExplodedView& v) {
+            return reprOf("ExplodedView", [&] { return "<ExplodedView " + u8(v.get().name) + ">"; });
+        });
+
     py::class_<PyAssembly, PyDocument>(m, "Assembly", "An assembly document.")
         .def(
             "linear_pattern",
@@ -725,6 +878,64 @@ void defineAssembly(py::module_& m) {
                 return all;
             },
             "Its component patterns and mirrors. Their copies are in `components` too, after the others.")
+        .def(
+            "exploded_view",
+            [](const PyAssembly& a, const py::object& steps, const std::string& name) {
+                assembly::ExplodedView v;
+                for (const py::handle h : steps) {
+                    const py::tuple t = py::reinterpret_borrow<py::object>(h).cast<py::tuple>();
+                    if (t.size() != 3) {
+                        throw py::type_error("a step is (components, along, distance)");
+                    }
+                    v.steps.push_back(explodeStep(a, t[0], t[1], t[2], false));
+                }
+                assembly::AssemblyDocument& d = a.assembly();
+                change(a, QStringLiteral("Exploded View"), [&](assembly::AssemblyModel& m) {
+                    v.name = name.empty() ? assembly::explodedViewName(m) : q(name);
+                    m.explodedViews.push_back(v);
+                    m.exploded = v.id;
+                });
+                if (const assembly::ExplodedView* made = d.model().explodedView(v.id); made && !made->message.isEmpty()) {
+                    const QString why = QStringLiteral("%1: %2").arg(made->name, made->message);
+                    d.undo();
+                    fail(why);
+                }
+                return PyExplodedView{a, v.id};
+            },
+            "steps"_a = py::tuple(), py::kw_only(), "name"_a = "",
+            "A new exploded view, shown: `steps` are (components, along, distance), each moving a component or a list "
+            "of them along a straight edge, an axis or a flat face's normal. More can be added with add_step().")
+        .def_property_readonly(
+            "exploded_views",
+            [](const PyAssembly& a) {
+                std::vector<PyExplodedView> all;
+                for (const assembly::ExplodedView& v : a.assembly().model().explodedViews) {
+                    all.push_back({a, v.id});
+                }
+                return all;
+            },
+            "Its exploded views.")
+        .def_property_readonly(
+            "exploded",
+            [](const PyAssembly& a) {
+                const QUuid id = a.assembly().model().exploded;
+                return id.isNull() ? py::object(py::none()) : py::cast(PyExplodedView{a, id});
+            },
+            "The exploded view shown, or None.")
+        .def(
+            "collapse",
+            [](const PyAssembly& a) { change(a, QStringLiteral("Collapse"), [](assembly::AssemblyModel& m) { m.exploded = {}; }); },
+            "Shows every component where its mates put it.")
+        .def_property_readonly(
+            "explode_lines",
+            [](const PyAssembly& a) {
+                py::list all;
+                for (const assembly::ExplodeLine& l : a.assembly().model().explodeLines) {
+                    all.append(py::make_tuple(tupleOf(l.from.XYZ()), tupleOf(l.to.XYZ())));
+                }
+                return all;
+            },
+            "The explode lines of the exploded view shown, as (from, to) points.")
         .def("insert", &insert, "source"_a, "at"_a = py::none(), "fixed"_a = py::none(),
              "Adds a saved part or assembly (a document or a file name). The first one is fixed.")
         .def("insert_standard", &insertStandard, "standard"_a, "size"_a = py::none(), "length"_a = py::none(), py::kw_only(),

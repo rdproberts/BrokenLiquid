@@ -64,6 +64,7 @@ struct View {
     // Model views: which model, and from where. The others show their parent's.
     QString file; // absolute path of the part or assembly file
     QUuid fileId; // that file's id (finds the file after it moved)
+    QUuid exploded; // an assembly's: which of its exploded views it shows; null: as assembled
     Orientation orientation = Orientation::Front;
     int turns = 0; // Model: quarter turns to the left on the sheet, 0 to 3
     Side side = Side::Right; // Projected: the side of the parent it was placed on
@@ -87,6 +88,11 @@ struct View {
     QString message;
     std::shared_ptr<const doc::PartModel> part; // the built model; an assembly as one part
     std::shared_ptr<const assembly::AssemblyModel> assembly; // of an assembly file
+    // An exploded view's explode lines, in model coordinates; and the assembled model `part` was
+    // exploded from (it is made again only when that changes).
+    std::vector<std::pair<gp_Pnt, gp_Pnt>> explodeLines;
+    std::shared_ptr<const doc::PartModel> explodedFrom;
+    QUuid explodedMade;
     ViewAxes axes;
     double drawnScale = 1.0;
     std::shared_ptr<const Projection> projection; // Detail: its parent's

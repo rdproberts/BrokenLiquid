@@ -909,6 +909,57 @@ for wrong in (lambda: assembly.insert_standard("rivet"), lambda: assembly.insert
     EXPECT_TRUE(QFileInfo::exists(folder.filePath(QStringLiteral("Standard Parts/ISO 4762 M6x20.blpart"))));
 }
 
+TEST_F(Python, ExplodedViewsAndTheirDrawings) {
+    const QString out = run(QStringLiteral(R"(
+base = bl.new_part()
+s = base.sketch()
+s.rectangle_center((0, 0), 60, 60)
+plate = base.extrude(s, 20)
+base.hole(face=plate.end_cap, positions=[(0, 0)], diameter=10)
+base.save(FOLDER + "base.blpart")
+pin = bl.new_part()
+s = pin.sketch()
+s.circle((0, 0), radius=5)
+pin.extrude(s, 40)
+pin.save(FOLDER + "pin.blpart")
+a = bl.new_assembly()
+b = a.insert(FOLDER + "base.blpart")
+p = a.insert(FOLDER + "pin.blpart", at=(0, 0, 80))
+a.mate("concentric", b.faces(radius=5)[0], p.faces(type="cylinder")[0])
+a.mate("coincident", b.faces(normal="+Z")[0], p.faces(normal="-Z")[0])
+up = a.exploded_view([(p, b.faces(normal="+Z")[0], 50)], name="Lifted")
+up.add_step(p, "Right", 30)
+print(up.name, up.shown, [round(v) + 0 for v in p.exploded], [round(v) + 0 for v in p.position], len(a.explode_lines))
+print([(len(c), d) for c, d in up.steps])
+a.save(FOLDER + "lifted.blasm")
+a.collapse()
+print(a.exploded, [round(v) + 0 for v in p.exploded], a.explode_lines)
+up.explode()
+up.remove_step(-1)
+print(a.exploded == up, [round(v) + 0 for v in p.exploded])
+for wrong in (lambda: a.exploded_view([(p, p.faces(type="cylinder")[0].edges()[0], 10, 5)]),
+              lambda: up.add_step([], "Top", 5), lambda: up.remove_step(4)):
+    try:
+        wrong()
+    except (bl.Error, TypeError, IndexError) as e:
+        print("refused:", type(e).__name__)
+d = bl.new_drawing()
+v = d.view(FOLDER + "lifted.blasm", exploded="Lifted", scale=1)
+w = d.view(FOLDER + "lifted.blasm", at=(100, 100), scale=1)
+print(v.exploded, v.explode_lines, w.exploded, w.explode_lines)
+up.delete()
+print(a.exploded_views, a.exploded)
+)"));
+    const QStringList lines = out.split(QLatin1Char('\n'));
+    EXPECT_EQ(lines.value(0), QStringLiteral("Lifted True [30, 0, 50] [0, 0, 20] 2")) << out.toStdString();
+    EXPECT_EQ(lines.value(1), QStringLiteral("[(1, 50.0), (1, 30.0)]")) << out.toStdString();
+    EXPECT_EQ(lines.value(2), QStringLiteral("None [0, 0, 0] []")) << out.toStdString();
+    EXPECT_EQ(lines.value(3), QStringLiteral("True [0, 0, 50]")) << out.toStdString();
+    EXPECT_EQ(out.count(QStringLiteral("refused:")), 3) << out.toStdString();
+    EXPECT_TRUE(out.contains(QStringLiteral("Lifted 2 None 0"))) << out.toStdString();
+    EXPECT_TRUE(out.contains(QStringLiteral("[] None"))) << out.toStdString();
+}
+
 TEST_F(Python, ErrorsAreReportedWithTheirLine) {
     const QString script = write(QStringLiteral("broken.py"), "import helper\nprint(helper.NAME)\nraise ValueError('nope')\n");
     write(QStringLiteral("helper.py"), "NAME = 'first'\n");

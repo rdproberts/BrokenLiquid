@@ -142,11 +142,15 @@ hole = base.faces(type="cylinder", radius=3.3)[0]
 screw = assembly.insert_standard("socket head", hole=hole)            # M6, sized and mated in
 assembly.insert_standard("ISO 4032", hole=hole, near=(0, 0, -100))     # its nut, on the far side
 assembly.insert_standard("ISO 15", "608")                              # a bearing, not yet placed
+apart = assembly.exploded_view([(pin, base.faces(normal="+Z")[0], 60)])  # the pin lifted out
+apart.add_step(screw, "Right", 40)                                     # then the screw to the side
+assembly.collapse()                                                    # apart.explode() shows it again
 ```
 
 An assembly uses files: save a part before inserting it. A pattern's copies are components too
 (`component.pattern` says which pattern makes one); they follow what they copy and are changed
-through the pattern. Standard parts (`bl.standard_parts()` lists them) are made as part files in
+through the pattern. An exploded view only moves where components are shown: their positions and
+mates stay, and a drawing can show it (`drawing.view(file, exploded=True)`). Standard parts (`bl.standard_parts()` lists them) are made as part files in
 "Standard Parts" beside the assembly.
 
 ## Without the window
@@ -477,13 +481,18 @@ An edge of a body. Give it to fillet(), chamfer(), a pattern ...
 An assembly document.
 
 - `components`
+- `explode_lines`: The explode lines of the exploded view shown, as (from, to) points.
+- `exploded`: The exploded view shown, or None.
+- `exploded_views`: Its exploded views.
 - `mates`
 - `origin`
 - `patterns`: Its component patterns and mirrors. Their copies are in `components` too, after the others.
 - `properties` (can be set)
 - `bom(parts_only=False) -> list`: The bill of materials: a list of dictionaries (the mass of one in g, None without a material).
 - `circular_pattern(components, axis, count, angle=None, *, reverse=False, name="") -> ComponentPattern`: Copies round an axis (a cylindrical face, a circular edge or a straight edge), `angle` degrees apart; evenly all the way round without one.
+- `collapse()`: Shows every component where its mates put it.
 - `component(name) -> Component`
+- `exploded_view(steps=(), *, name="") -> ExplodedView`: A new exploded view, shown: `steps` are (components, along, distance), each moving a component or a list of them along a straight edge, an axis or a flat face's normal. More can be added with add_step().
 - `export(path, quality='normal')`: Writes what is visible as .step, .iges, .brep, .stl, .obj, .glb or .3mf; or as .urdf for robot simulators, with a link for each component, joints from the mates and the meshes in a folder beside it (warnings say what it could not keep).
 - `insert(source, at=None, fixed=None) -> Component`: Adds a saved part or assembly (a document or a file name). The first one is fixed.
 - `insert_standard(standard, size=None, length=None, *, hole=None, near=None, at=None, fixed=None, thread=False) -> Component`: Adds a standard part ("ISO 4762", "socket head" ...: see brokenliquid.standard_parts()), made as a part file in "Standard Parts" beside the assembly. Given the round face of a hole in a component, it is sized for the hole (unless `size` and `length` say otherwise) and mated into it from the end nearest `near`, or the upper end. thread=True models the thread instead of a plain shank.
@@ -498,6 +507,7 @@ An assembly document.
 
 A part or sub-assembly in an assembly.
 
+- `exploded`: How far the exploded view shown moves it from its position; (0, 0, 0) when it does not.
 - `fixed` (can be set)
 - `freedom`: How many ways it can still move: 0 is fully placed, 6 is free.
 - `hidden` (can be set)
@@ -551,12 +561,14 @@ A drawing document. Places are mm from the sheet's lower left corner.
 - `export(path) -> list[str]`: Writes every sheet: one .pdf, or a .dxf, .svg or .png for each. Returns the files written.
 - `note(text, at: tuple[float, float], height=0.0)`: Writes a text on the sheet; height 0: the standard's.
 - `three_views(source)`: Front, top and side view at a scale that fits.
-- `view(source, orientation='Front', at=None, *, scale=None, turns=0, hidden_lines=True) -> View`: A view of a saved part or assembly. `scale`: 0.5 or "1:2"; the sheet's without.
+- `view(source, orientation='Front', at=None, *, scale=None, turns=0, hidden_lines=True, exploded=None) -> View`: A view of a saved part or assembly. `scale`: 0.5 or "1:2"; the sheet's without. `exploded`: an assembly's exploded view (its name, or True for the one it shows), drawn with its explode lines.
 
 ### View
 
 A view on a sheet.
 
+- `explode_lines`: How many explode lines it draws.
+- `exploded`: The name of the exploded view of the assembly it shows, or None.
 - `message`: What is wrong, if something is.
 - `name`
 - `position` (can be set): Where the model's origin is: mm from the sheet's lower left corner.
@@ -577,6 +589,21 @@ Copies of components in a row, round an axis or mirrored.
 - `spacing` (can be set): mm from one copy to the next in a row; degrees round an axis (0: evenly all the way round).
 - `suppressed` (can be set)
 - `delete()`: Deletes it, its copies and the mates to them.
+
+### ExplodedView
+
+Components moved apart step by step to show how they go together. Only where they are shown changes: placements and mates stay. One exploded view is shown at a time.
+
+- `lines` (can be set): Whether it draws explode lines from where each component was to where it is shown.
+- `message`: Which of its steps move nothing while it is shown, and why; empty when all of them do.
+- `name` (can be set)
+- `shown`: Whether it is the exploded view shown.
+- `steps`: Its steps in order, as (components, distance); a reversed step's distance is negative.
+- `add_step(components, along, distance, *, reverse=False)`: Moves a component (or a list of them) `distance` along a straight edge, an axis or a flat face's normal, after the steps before it, and shows the exploded view.
+- `collapse()`: Puts everything back where its mates put it.
+- `delete()`: Deletes it, collapsed.
+- `explode()`: Shows it.
+- `remove_step(index)`: Takes a step out.
 
 ### Pattern
 

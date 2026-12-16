@@ -22,6 +22,7 @@
 #include "ui/AssemblyTreePanel.h"
 #include "ui/BomDialog.h"
 #include "ui/DocumentView.h"
+#include "ui/ExplodeCommand.h"
 #include "ui/InterferenceCommand.h"
 #include "ui/ComponentPatternCommand.h"
 #include "ui/MateCommand.h"
@@ -234,7 +235,7 @@ void MainWindow::insertComponent(const QString& chosen) {
     if (c && c->part) {
         // Out of sight, it would look as if nothing had happened.
         const assembly::Extent e = assembly::extentOf(*c->part);
-        const gp_Pnt middle = gp_Pnt(e.middle.x(), e.middle.y(), e.middle.z()).Transformed(c->placement.trsf());
+        const gp_Pnt middle = gp_Pnt(e.middle.x(), e.middle.y(), e.middle.z()).Transformed(c->shown());
         render::OcctViewer* viewer = m_activeView->viewer();
         if (viewer->isGlReady() && !viewer->rect().contains(viewer->toWidget(middle).toPoint())) {
             viewer->fitAll();
@@ -254,6 +255,39 @@ void MainWindow::startMate(const QUuid& editing) {
 void MainWindow::startComponentPattern(int kind, const QUuid& editing) {
     if (activeAssembly()) {
         startCommand(std::make_unique<ComponentPatternCommand>(*this, static_cast<assembly::ComponentPattern::Kind>(kind), editing));
+    }
+}
+
+void MainWindow::startExplode(const QUuid& editing) {
+    if (activeAssembly()) {
+        startCommand(std::make_unique<ExplodeCommand>(*this, editing));
+    }
+}
+
+void MainWindow::setExploded(const QUuid& view) {
+    assembly::AssemblyDocument* a = activeAssembly();
+    if (!a || a->model().exploded == view) {
+        return;
+    }
+    finishCommand(false);
+    a->transact(view.isNull() ? tr("Collapse") : tr("Explode"), [&view](assembly::AssemblyModel& m) {
+        m.exploded = m.explodedView(view) ? view : QUuid();
+        return true;
+    });
+}
+
+void MainWindow::toggleExploded() {
+    const assembly::AssemblyDocument* a = activeAssembly();
+    if (!a) {
+        return;
+    }
+    const assembly::AssemblyModel& m = a->model();
+    if (!m.exploded.isNull()) {
+        setExploded({});
+    } else if (!m.explodedViews.empty()) {
+        setExploded(m.explodedViews.back().id);
+    } else {
+        startExplode();
     }
 }
 
@@ -632,6 +666,36 @@ void MainWindow::runAssemblyDemo(const QString& demo) {
         const QString message = a->model().patterns.empty() ? QString() : a->model().patterns.back().message;
         spdlog::info("demo assembly: {} cop{} {}; {}", copies, copies == 1 ? "y" : "ies", mirror ? "added" : "previewed",
                      message.isEmpty() ? std::string("no message") : message.toStdString());
+    } else if (demo == QLatin1String("assembly-explode")) {
+        // The handle and screw out to the side, the cap screws out of the fixed jaw, the moving jaw up.
+        startExplode();
+        auto* explode = dynamic_cast<ExplodeCommand*>(m_command.get());
+        const auto& all = a->model().components;
+        const auto plane = [](int which) {
+            assembly::MateRef ref;
+            ref.kind = assembly::MateRef::Kind::Plane;
+            ref.plane = which;
+            return ref;
+        };
+        const std::vector<std::tuple<std::vector<int>, int, double>> steps{
+            {{2, 3, 4, 5}, 2, -90.0}, {{3, 4, 5}, 1, 40.0}, {{8, 9}, 2, 40.0}, {{1, 7}, 1, 60.0}};
+        for (size_t i = 0; i < steps.size(); ++i) {
+            if (i > 0) {
+                explode->newStep();
+            }
+            for (const int c : std::get<0>(steps[i])) {
+                explode->pickComponent(all[static_cast<size_t>(c)].id);
+            }
+            explode->pickDirection(plane(std::get<1>(steps[i])));
+            explode->setDistance(std::get<2>(steps[i]));
+        }
+        const int made = explode->steps();
+        finishCommand(true);
+        const auto& model = a->model();
+        spdlog::info("demo assembly: {} steps, {} explode lines, {} of {} mates ok, {}", made, model.explodeLines.size(),
+                     std::count_if(model.mates.begin(), model.mates.end(),
+                                   [](const assembly::Mate& m) { return m.state == assembly::MateState::Ok; }),
+                     model.mates.size(), model.exploded.isNull() ? "collapsed" : "exploded");
     } else if (demo == QLatin1String("assembly-standard")) {
         // A socket head screw sized for a free hole of the moving jaw's plate and mated into it.
         startStandardPart();
@@ -699,7 +763,36 @@ void MainWindow::connectAssemblyTree() {
             updateSelectionStatus();
         } else if (auto* pattern = dynamic_cast<ComponentPatternCommand*>(m_command.get()); pattern && ids.size() == 1) {
             pattern->pickComponent(ids.front());
+        } else if (auto* explode = dynamic_cast<ExplodeCommand*>(m_command.get()); explode && ids.size() == 1) {
+            explode->pickComponent(ids.front());
         }
+    });
+    connect(t, &AssemblyTreePanel::explodeRequested, this, [this](const QUuid& id, bool on) { setExploded(on ? id : QUuid()); });
+    connect(t, &AssemblyTreePanel::explodedEditRequested, this, [this](const QUuid& id) { startExplode(id); });
+    connect(t, &AssemblyTreePanel::explodedRenameRequested, this, [this](const QUuid& id, const QString& name) {
+        if (assembly::AssemblyDocument* a = activeAssembly()) {
+            a->transact(tr("Rename Exploded View"), [&](assembly::AssemblyModel& m) {
+                assembly::ExplodedView* v = m.explodedView(id);
+                if (v) {
+                    v->name = name;
+                }
+                return v != nullptr;
+            });
+        }
+    });
+    connect(t, &AssemblyTreePanel::explodedDeleteRequested, this, [this](const QUuid& id) {
+        assembly::AssemblyDocument* a = activeAssembly();
+        if (!a) {
+            return;
+        }
+        finishCommand(false);
+        a->transact(tr("Delete Exploded View"), [&id](assembly::AssemblyModel& m) {
+            std::erase_if(m.explodedViews, [&id](const assembly::ExplodedView& v) { return v.id == id; });
+            if (m.exploded == id) {
+                m.exploded = {};
+            }
+            return true;
+        });
     });
     connect(t, &AssemblyTreePanel::patternEditRequested, this, [this](const QUuid& id) {
         if (const assembly::AssemblyDocument* a = activeAssembly()) {

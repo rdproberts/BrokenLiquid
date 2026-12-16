@@ -23,7 +23,7 @@ namespace {
 constexpr int kKindRole = Qt::UserRole + 1;
 constexpr int kIdRole = Qt::UserRole + 2;
 
-enum Kind { Other = 0, ComponentItem, MateItem, PlaneItem, OriginItem, PatternItem };
+enum Kind { Other = 0, ComponentItem, MateItem, PlaneItem, OriginItem, PatternItem, ExplodedItem };
 
 QUuid idOf(const QTreeWidgetItem* item) { return QUuid::fromString(item->data(0, kIdRole).toString()); }
 int kindOf(const QTreeWidgetItem* item) { return item->data(0, kKindRole).toInt(); }
@@ -130,6 +130,8 @@ AssemblyTreePanel::AssemblyTreePanel(QWidget* parent)
             emit mateEditRequested(idOf(item));
         } else if (kindOf(item) == PatternItem) {
             emit patternEditRequested(idOf(item));
+        } else if (kindOf(item) == ExplodedItem && m_document) {
+            emit explodeRequested(idOf(item), m_document->model().exploded != idOf(item)); // exploded, or collapsed again
         } else if (kindOf(item) == ComponentItem) {
             emit openPartRequested(idOf(item));
         }
@@ -297,6 +299,25 @@ void AssemblyTreePanel::rebuild() {
                                         QStringLiteral("tree-mate"));
         styleMate(item, m);
     }
+    if (!model.explodedViews.empty()) {
+        QTreeWidgetItem* views =
+            addNode(root, Other, QStringLiteral("exploded"), tr("Exploded Views"), QStringLiteral("tree-folder"));
+        for (const assembly::ExplodedView& v : model.explodedViews) {
+            const bool shown = model.exploded == v.id;
+            QTreeWidgetItem* item = addNode(views, ExplodedItem, v.id.toString(QUuid::WithoutBraces),
+                                            shown ? tr("%1 (exploded)").arg(v.name) : v.name, QStringLiteral("exploded-view"));
+            item->setToolTip(0, v.message.isEmpty() ? tr("Double-click to explode or collapse it") : v.message);
+            if (!v.message.isEmpty()) {
+                item->setForeground(0, warningColor());
+            }
+            if (shown) {
+                QFont font = item->font(0);
+                font.setBold(true);
+                item->setFont(0, font);
+            }
+        }
+        views->setExpanded(true);
+    }
 
     root->setExpanded(true);
     mates->setExpanded(true);
@@ -454,6 +475,34 @@ void AssemblyTreePanel::showContextMenu(const QPoint& pos) {
             }
         } else if (chosen == remove) {
             emit patternDeleteRequested(p->id);
+        }
+        return;
+    }
+    if (kindOf(item) == ExplodedItem) {
+        const assembly::ExplodedView* v = model.explodedView(idOf(item));
+        if (!v) {
+            return;
+        }
+        const bool shown = model.exploded == v->id;
+        QAction* toggle = menu.addAction(icon(QStringLiteral("exploded-view")), shown ? tr("Collapse") : tr("Explode"));
+        QAction* edit = menu.addAction(tr("Edit Exploded View"));
+        menu.addSeparator();
+        QAction* rename = menu.addAction(tr("Rename…"));
+        QAction* remove = menu.addAction(icon(QStringLiteral("delete")), tr("Delete"));
+        QAction* chosen = menu.exec(where);
+        if (chosen == toggle) {
+            emit explodeRequested(v->id, !shown);
+        } else if (chosen == edit) {
+            emit explodedEditRequested(v->id);
+        } else if (chosen == rename) {
+            bool ok = false;
+            const QString name =
+                QInputDialog::getText(this, tr("Rename Exploded View"), tr("Name:"), QLineEdit::Normal, v->name, &ok);
+            if (ok && !name.trimmed().isEmpty()) {
+                emit explodedRenameRequested(v->id, name.trimmed());
+            }
+        } else if (chosen == remove) {
+            emit explodedDeleteRequested(v->id);
         }
         return;
     }

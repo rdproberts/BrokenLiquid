@@ -12,6 +12,11 @@ namespace bl::drawing {
 // its file id.
 void rebuild(DrawingModel& model, assembly::PartCache& cache, const QString& folder = {});
 
+// Makes `view.part` its assembly (`view.assembly`, `assembled` as one part) with the exploded view
+// `view.exploded` shown, and its explode lines; with none, `assembled` as it is. Made again only when
+// one of them changed. False if the assembly has no such exploded view (it is shown as assembled).
+bool showExploded(View& view, const std::shared_ptr<const doc::PartModel>& assembled);
+
 // Works out the views (directions, alignment, scales) and annotations again with the models already
 // loaded: after a view moved or an annotation changed. Projects only what it must.
 void refresh(DrawingModel& model);

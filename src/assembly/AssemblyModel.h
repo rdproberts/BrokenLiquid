@@ -67,8 +67,19 @@ struct Component {
     QUuid seed;       // what it is a copy of
     int copy = 0;     // 1, 2, ...: how many steps from the seed
     gp_Trsf turnOver; // a mirrored copy: the mirror in the part's own plane that makes its placement a turn
+    gp_Vec exploded;  // how far the exploded view shown moves it (it is shown at placement + exploded)
 
     bool isCopy() const { return !pattern.isNull(); }
+    // Where it is shown: its placement, moved by the exploded view.
+    gp_Trsf shown() const {
+        gp_Trsf t = placement.trsf();
+        if (exploded.SquareMagnitude() > 0.0) {
+            gp_Trsf move;
+            move.SetTranslation(exploded);
+            t.PreMultiply(move);
+        }
+        return t;
+    }
 };
 
 // One side of a mate: a face or edge of a component, one of its standard planes or its origin; with
@@ -147,11 +158,49 @@ struct ComponentPattern {
     }
 };
 
+// An exploded view (PLAN.md 12.1): the components moved apart, step by step, to show how they go
+// together. Only where they are shown changes: their placements and mates stay as they are, so
+// collapsing it puts everything back. One exploded view of an assembly is shown at a time, or none.
+struct ExplodeStep {
+    std::vector<QUuid> components;
+    // Along a straight edge, an axis or a flat face's normal, of a component or the assembly's own.
+    MateRef direction;
+    bool reverse = false;
+    double distance = 50.0; // mm
+
+    bool operator==(const ExplodeStep&) const = default;
+};
+
+struct ExplodedView {
+    QUuid id = QUuid::createUuid();
+    QString name; // "Exploded View1"
+    std::vector<ExplodeStep> steps; // in order: a later step moves what earlier ones moved further
+    bool lines = true;              // explode lines from where each component was to where it is shown
+
+    // Filled by the rebuild.
+    QString message; // the steps that moved nothing, and why
+
+    bool sameInput(const ExplodedView& o) const {
+        return id == o.id && name == o.name && steps == o.steps && lines == o.lines;
+    }
+};
+
+// An explode line: where a component's middle was before a step and where the step put it.
+struct ExplodeLine {
+    gp_Pnt from;
+    gp_Pnt to;
+    QUuid component;
+};
+
 struct AssemblyModel {
     QUuid fileId = QUuid::createUuid();
     std::vector<Component> components; // the copies of patterns last
     std::vector<Mate> mates;
     std::vector<ComponentPattern> patterns;
+    std::vector<ExplodedView> explodedViews;
+    QUuid exploded; // the exploded view shown; null: none (everything where its mates put it)
+    // Filled by the rebuild: the explode lines of the exploded view shown, when it has them.
+    std::vector<ExplodeLine> explodeLines;
     Units units;
     std::vector<doc::CustomProperty> properties;
     // What add-ons stored in the file; kept unchanged for when the add-on is there (ADR 0009).
@@ -164,6 +213,8 @@ struct AssemblyModel {
     Mate* mate(const QUuid& id);
     const ComponentPattern* pattern(const QUuid& id) const;
     ComponentPattern* pattern(const QUuid& id);
+    const ExplodedView* explodedView(const QUuid& id) const;
+    ExplodedView* explodedView(const QUuid& id);
 };
 
 // Whether two models are made of the same (what the rebuild fills in is not compared).
@@ -177,6 +228,8 @@ QString numberedName(const AssemblyModel& model, const QString& base);
 QString mateName(const AssemblyModel& model, MateType type);
 // "ComponentPattern1", likewise.
 QString patternName(const AssemblyModel& model);
+// "Exploded View1", likewise.
+QString explodedViewName(const AssemblyModel& model);
 
 // Deletes the components with the mates to them and the copies patterns make of them; a pattern left
 // with nothing to copy goes too. A pattern's copies are not deleted on their own (they are skipped).

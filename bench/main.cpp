@@ -24,6 +24,7 @@
 #include "bench/BenchModels.h"
 #include "doc/PartFile.h"
 #include "drawing/AutoDrawing.h"
+#include "drawing/DrawingRebuild.h"
 #include "drawing/Output.h"
 #include "doc/Rebuild.h"
 #include "kernel/Export.h"
@@ -901,6 +902,14 @@ std::vector<Scenario> scenarios(const QString& partsDir) {
         });
         r.check(m.components.size() == 11 && m.mates.size() == before.mates.size() + 2 && allMated(m), "the screw was not mated in");
     });
+    add("assembly.explode.vice", "Show the bench vice taken apart: four steps, eleven explode lines", [](Run& r) {
+        QTemporaryDir dir;
+        assembly::AssemblyModel m = bench::explodedVice(dir.path()).model;
+        assembly::PartCache cache;
+        assembly::rebuild(m, cache, dir.path());
+        r.time([&] { assembly::explode(m); });
+        r.check(m.explodeLines.size() == 11 && allMated(m), "not taken apart");
+    });
     add("assembly.interference.vice", "Interference detection over the ten components of the bench vice", [](Run& r) {
         QTemporaryDir dir;
         assembly::AssemblyModel m = bench::viceAssembly(dir.path()).model;
@@ -947,6 +956,29 @@ std::vector<Scenario> scenarios(const QString& partsDir) {
         assembly::rebuild(m, cache, dir.path());
         r.check(assembly::saveAssembly(m, path), "the assembly was not saved");
         drawingScenario(r, path, 4);
+    });
+    add("drawing.exploded.vice", "A front view of the bench vice taken apart, with its eleven explode lines", [](Run& r) {
+        QTemporaryDir dir;
+        const QString path = dir.filePath(QStringLiteral("vice.blasm"));
+        assembly::AssemblyModel a = bench::explodedVice(dir.path()).model;
+        assembly::PartCache cache;
+        assembly::rebuild(a, cache, dir.path());
+        r.check(assembly::saveAssembly(a, path), "the assembly was not saved");
+        drawing::DrawingModel m;
+        drawing::View v;
+        v.file = path;
+        v.exploded = a.exploded;
+        v.at = {200, 150};
+        const QUuid id = drawing::addView(m, m.sheets.front(), v);
+        drawing::rebuild(m, cache, dir.path()); // the assembly is open already
+        r.time([&] {
+            drawing::View& shown = *m.sheets.front().view(id);
+            shown.part.reset();
+            shown.projection.reset();
+            drawing::rebuild(m, cache, dir.path());
+        });
+        r.check(m.sheets.front().view(id)->explodeLines.size() == 11 && m.sheets.front().view(id)->projection,
+                "not drawn with its explode lines");
     });
     return all;
 }

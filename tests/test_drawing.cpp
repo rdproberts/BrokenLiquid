@@ -833,6 +833,80 @@ TEST(Drawing, AutoDrawingOfTheBenchmarkAssemblies) {
     }
 }
 
+// PLAN.md 12: "bench vice exploded, with explode lines in its drawing".
+TEST(Drawing, ExplodedViceWithItsExplodeLines) {
+    QTemporaryDir dir;
+    assembly::AssemblyModel a = bench::explodedVice(dir.path()).model;
+    const QString file = dir.filePath(QStringLiteral("vice.blasm"));
+    assembly::PartCache cache;
+    assembly::rebuild(a, cache, dir.path());
+    ASSERT_TRUE(assembly::saveAssembly(a, file));
+    DrawingModel m = newDrawing();
+    Sheet& s = m.sheets.front();
+    View front;
+    front.file = file;
+    front.at = {150, 150};
+    front.scale = 0.5;
+    const QUuid assembled = addView(m, s, front);
+    front.id = QUuid::createUuid(); // a second view
+    front.exploded = a.exploded;
+    front.at = {150, 60};
+    const QUuid exploded = addView(m, s, front);
+    rebuild(m, cache, dir.path());
+    View right;
+    right.kind = ViewKind::Projected;
+    right.parent = exploded;
+    right.side = Side::Right;
+    right.at = {320, 60};
+    const QUuid side = addView(m, s, right);
+    rebuild(m, cache, dir.path());
+
+    const View& plain = *s.view(assembled);
+    const View& apart = *s.view(exploded);
+    EXPECT_EQ(apart.state, ViewState::Ok) << apart.message.toStdString();
+    EXPECT_TRUE(plain.explodeLines.empty());
+    ASSERT_EQ(apart.explodeLines.size(), 11u);
+    EXPECT_EQ(s.view(side)->explodeLines.size(), 11u); // a projected view shows them too
+    // Taken apart it is wider and taller: the screw 120 to the left, the sliding jaw past the base's
+    // end on the right, the fixed jaw's plate 70 up.
+    EXPECT_NEAR(apart.projection->box.x0, plain.projection->box.x0 - 120.0, 1e-3);
+    EXPECT_GT(apart.projection->box.x1, plain.projection->box.x1);
+    EXPECT_GT(apart.projection->box.height(), plain.projection->box.height() + 60.0);
+    // Thin chain lines, one for each line seen from the front (none lies along the line of sight).
+    const auto chains = [&](const View& v) {
+        return std::ranges::count_if(itemsOf(m, s, v), [](const Item& i) { return i.layer == Layer::Centre; });
+    };
+    EXPECT_EQ(chains(apart) - chains(plain), 11);
+    EXPECT_EQ(chains(*s.view(side)), 3); // from the side: the three going up; the others run along the line of sight
+
+    // Its bill of materials, and a balloon on each item where the component is shown: all but the
+    // handle, seen end on behind its knob.
+    ASSERT_FALSE(addBom(m, s, exploded).isNull());
+    const std::vector<QUuid> balloons = autoBalloons(m, s, exploded);
+    EXPECT_EQ(balloons.size() + 1, assembly::billOfMaterials(a, assembly::BomKind::TopLevel).size());
+    rebuild(m, cache, dir.path());
+    for (const Annotation& n : s.annotations) {
+        EXPECT_EQ(n.state, AnnotationState::Ok) << n.message.toStdString();
+    }
+
+    // Kept in the file; a view of an exploded view the assembly no longer has shows it assembled.
+    const QString drawingFile = dir.filePath(QStringLiteral("vice.bldraw"));
+    ASSERT_TRUE(saveDrawing(m, drawingFile));
+    LoadedDrawing loaded = loadDrawing(drawingFile);
+    ASSERT_TRUE(loaded.ok);
+    rebuild(loaded.model, cache, dir.path());
+    EXPECT_EQ(loaded.model.sheets.front().view(exploded)->exploded, a.exploded);
+    EXPECT_EQ(loaded.model.sheets.front().view(exploded)->explodeLines.size(), 11u);
+    loaded.model.sheets.front().view(exploded)->exploded = QUuid::createUuid();
+    rebuild(loaded.model, cache, dir.path());
+    EXPECT_EQ(loaded.model.sheets.front().view(exploded)->state, ViewState::Warning);
+    EXPECT_TRUE(loaded.model.sheets.front().view(exploded)->explodeLines.empty());
+    if (const QByteArray shots = qgetenv("BL_DRAWING_SHOTS"); !shots.isEmpty()) {
+        needFonts();
+        imageOf(displayOf(m, s, QStringLiteral("vice")), 110.0).save(QString::fromLocal8Bit(shots) + QStringLiteral("/exploded-vice.png"));
+    }
+}
+
 // --- Output --------------------------------------------------------------------------------------------------------------------
 
 TEST(Drawing, PdfPagesHaveTheirPapersSize) {

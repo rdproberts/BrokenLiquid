@@ -33,7 +33,7 @@ bool ComponentDragger::mousePress(QMouseEvent* event) {
     m_component = c->id;
     m_pressed = m_last = event->position();
     m_moving = false;
-    m_grabbed = pick->point.Transformed(c->placement.trsf().Inverted());
+    m_grabbed = pick->point.Transformed(c->shown().Inverted()); // where it is shown, exploded or not
     const gp_Dir towardsEye = viewer->view()->Camera()->Direction().Reversed();
     m_plane = gp_Pln(pick->point, towardsEye);
     return true;
@@ -51,7 +51,10 @@ void ComponentDragger::mouseMove(QMouseEvent* event) {
     render::OcctViewer* viewer = m_view.viewer();
     if (m_mode == Mode::Move) {
         if (const auto to = viewer->pointOnPlane(event->position(), m_plane)) {
-            a->drag({m_component, m_grabbed, *to, m_plane.Axis().Direction()});
+            // Moved by an exploded view, it is shown that far from where its placement puts it.
+            const assembly::Component* c = a->model().component(m_component);
+            const gp_Vec exploded = c ? c->exploded : gp_Vec();
+            a->drag({m_component, m_grabbed, to->Translated(-exploded), m_plane.Axis().Direction()});
         }
         return;
     }
