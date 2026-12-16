@@ -33,6 +33,7 @@ add_executable(bl_tests
     test_hole.cpp
     test_sweep_loft.cpp
     test_primitives.cpp
+    test_rib_dome.cpp
     test_material.cpp
     test_equations.cpp
     test_reference_geometry.cpp

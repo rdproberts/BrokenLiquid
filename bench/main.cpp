@@ -128,6 +128,45 @@ std::vector<Scenario> scenarios(const QString& partsDir) {
     };
 
     // --- Rebuilds -------------------------------------------------------------------------------
+    add("rebuild.rib-web-dome.full", "Ribbed bracket with a web and a domed post", [](Run& r) {
+        doc::PartModel m;
+        const auto block = [&](double x, double width, double height) -> doc::Feature& {
+            auto& f = m.features.emplace_back();
+            f.type = doc::FeatureType::Primitive;
+            f.primitive.x = x;
+            f.primitive.width = width;
+            f.primitive.height = height;
+            return f;
+        };
+        block(0, 80, 5);
+        block(-32, 4, 15);
+        block(2, 4, 15);
+        auto& post = block(24, 20, 18);
+        post.primitive.kind = doc::PrimitiveKind::Cylinder;
+        const auto key = doc::namingKey(post.id);
+        doc::rebuild(m);
+        const auto& body = m.bodies.front().named;
+        const auto cap = kernel::referenceTo(body, body.find(key + "/EndCap").at(0));
+        for (int i = -3; i <= 3; ++i) {
+            auto& s = m.sketches.emplace_back();
+            s.plane = doc::standardPlane(1);
+            s.plane.SetLocation(gp_Pnt(0, 4 * i, 0));
+            s.sketch.addLine(i ? -3 : 0, -14, i ? -27 : -30, -14);
+            auto& sk = m.features.emplace_back();
+            sk.type = doc::FeatureType::Sketch;
+            sk.id = s.id;
+            auto& rib = m.features.emplace_back();
+            rib.type = doc::FeatureType::Rib;
+            rib.rib.sketch = s.id;
+            rib.rib.web = i == 0;
+            rib.rib.draft = 2;
+        }
+        auto& dome = m.features.emplace_back();
+        dome.type = doc::FeatureType::Dome;
+        dome.dome.faces.push_back(cap);
+        r.time([&] { doc::rebuild(m); });
+        r.check(bench::allBuilt(m) && m.bodies.size() == 1, "the bracket failed");
+    });
     add("rebuild.primitives.full", "Block with 18 bosses and 18 bores, rebuilt from scratch", [](Run& r) {
         doc::PartModel m;
         const auto make = [&](doc::PrimitiveKind kind) -> doc::PrimitiveParams& {

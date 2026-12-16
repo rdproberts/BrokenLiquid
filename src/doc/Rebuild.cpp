@@ -1364,6 +1364,69 @@ void warnAboutFaces(Feature& f, const FoundFaces& found) {
     }
 }
 
+void buildRib(PartModel& m, Feature& f, int index, BuildState& state) {
+    const auto* sk = usableSketch(m, f, index, f.rib.sketch);
+    if (!sk) {
+        return;
+    }
+    std::string error;
+    const auto tool = kernel::rib(sk->sketch, sk->plane, f.rib, shapesOf(state), namingKey(f.id), error);
+    if (tool.isNull()) {
+        setError(f, tr("Cannot build the wall. %1").arg(QString::fromStdString(error)));
+        return;
+    }
+    bool touched = false;
+    QString why;
+    if (!applyToolTo(state, tool, false, true, {}, f.id, &touched, &why)) {
+        setError(f, why);
+    } else if (!touched) {
+        setError(f, tr("The wall misses the body. Reverse the direction or move the sketch."));
+    }
+}
+
+void buildDome(Feature& f, BuildState& state) {
+    const auto& p = f.dome;
+    if (p.faces.empty()) {
+        setError(f, tr("Pick one or more flat faces."));
+        return;
+    }
+    const auto found = findFaces(shapesOf(state), p.faces);
+    if (found.missing || found.byBody.empty()) {
+        setError(f, tr("A face of the dome is gone. Pick the faces again."));
+        return;
+    }
+    for (const auto& [index, faces] : found.byBody) {
+        auto& body = state.bodies[static_cast<size_t>(index)].shape;
+        const auto original = body;
+        for (const auto& face : faces) {
+            const auto support = kernel::referenceTo(original, face);
+            const auto key = namingKey(f.id) + "/Cap(" + support.name + ")";
+            std::string error;
+            const auto tool = kernel::dome(original, face, p.height, p.continuous, key, error);
+            if (tool.isNull()) {
+                setError(f, tr("Cannot make the dome. %1").arg(QString::fromStdString(error)));
+                return;
+            }
+            // A dent may break through a thin wall away from the apex, or meet
+            // a dent on another face of this same feature.
+            if (p.height < 0) {
+                const auto outside = kernel::cut(tool, body, &error);
+                if (outside.isNull() || kernel::hasSolid(outside.shape)) {
+                    setError(f, tr("The dent breaks through the body. Reduce its depth."));
+                    return;
+                }
+            }
+            body = p.height < 0 ? kernel::cut(body, tool, &error) : kernel::fuse(body, tool, &error);
+            if (body.isNull() || !kernel::hasSolid(body.shape)) {
+                setError(f, tr("Try a smaller dome height. %1").arg(QString::fromStdString(error)));
+                return;
+            }
+            dropLostThreads(state, tool.shape);
+        }
+    }
+    warnAboutFaces(f, found);
+}
+
 // Shell: find the faces to remove again, then hollow out each body that has some.
 void buildShell(Feature& f, BuildState& state) {
     const ShellParams& p = f.shell;
@@ -2657,6 +2720,8 @@ void rebuild(PartModel& m, const PartModel* previous) {
             case FeatureType::Import: buildImport(f, next); break;
             case FeatureType::Sketch: buildSketch(m, f, next); break;
             case FeatureType::Primitive: buildPrimitive(m, f, static_cast<int>(i), next); break;
+            case FeatureType::Rib: buildRib(m, f, static_cast<int>(i), next); break;
+            case FeatureType::Dome: buildDome(f, next); break;
             case FeatureType::Extrude: buildExtrude(m, f, static_cast<int>(i), next); break;
             case FeatureType::Revolve: buildRevolve(m, f, static_cast<int>(i), next); break;
             case FeatureType::Fillet:

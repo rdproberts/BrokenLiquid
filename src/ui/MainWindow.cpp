@@ -54,6 +54,7 @@
 #include "ui/SectionCommand.h"
 #include "ui/SheetView.h"
 #include "ui/PrimitiveCommand.h"
+#include "ui/RibDomeCommand.h"
 #include "ui/ShellCommand.h"
 #include "ui/SketchEditor.h"
 #include "ui/ViewHud.h"
@@ -158,7 +159,8 @@ const char* const kDocumentCommands[] = {
     "features.revolve", "features.revolveCut", "features.fillet", "features.chamfer", "features.shell", "features.draft", "features.plane",
     "features.mirror", "features.linearPattern", "features.circularPattern", "features.hole", "features.sweep",
     "features.sweepCut", "features.loft", "features.loftCut", "features.box", "features.cylinder",
-    "features.sphere", "features.cone", "features.torus", "features.spring", "features.pipe"};
+    "features.sphere", "features.cone", "features.torus", "features.spring", "features.pipe",
+    "features.rib", "features.web", "features.dome"};
 
 // Of those, the ones that work on any document (assemblies too).
 const char* const kAnyDocumentCommands[] = {
@@ -614,6 +616,21 @@ void MainWindow::registerCommands() {
                     }
                 });
     }
+    using Kind = RibDomeCommand::Kind;
+    const auto startWall = [this](Kind kind) {
+        if (sketchEditor()) {
+            finishCommand(true);
+        }
+        if (activeDocument()) {
+            startCommand(std::make_unique<RibDomeCommand>(*this, kind, m_tree->selectedFeature()));
+        }
+    };
+    command("features.rib", tr("Rib"), "rib", {}, tr("Grow a wall from an open sketch to the body"),
+            [startWall] { startWall(Kind::Rib); });
+    command("features.web", tr("Web"), "web", {}, tr("Bridge a gap between two walls"),
+            [startWall] { startWall(Kind::Web); });
+    command("features.dome", tr("Dome"), "dome", {}, tr("Raise or dent flat faces"),
+            [startWall] { startWall(Kind::Dome); });
     command("features.shell", tr("Shell"), "shell", QKeySequence(),
             tr("Hollow a body out, leaving the picked faces open"), [this] { startShell(); });
     command("features.draft", tr("Draft"), "draft", QKeySequence(),
@@ -835,7 +852,7 @@ void MainWindow::buildMenus() {
                                               "features.cone", "features.torus", "features.spring", "features.pipe"});
     QMenu* feats = insert->addMenu(tr("Features"));
     addAll(feats, {"features.fillet", "features.chamfer", "features.hole", "features.shell", "features.draft",
-                   nullptr, "features.combine", "features.moveCopy"});
+                   "features.rib", "features.web", "features.dome", nullptr, "features.combine", "features.moveCopy"});
     QMenu* pattern = insert->addMenu(tr("Pattern/Mirror"));
     addAll(pattern, {"features.linearPattern", "features.circularPattern", "features.mirror"});
     QMenu* ref = insert->addMenu(tr("Reference Geometry"));
@@ -953,6 +970,7 @@ void MainWindow::buildCommandBar() {
     m_commandBar->addFlyout(features, tr("Pattern"),
                             {"features.linearPattern", "features.circularPattern", "features.mirror"});
     m_commandBar->addGroup(features, {"features.shell", "features.draft"});
+    m_commandBar->addFlyout(features, tr("Rib"), {"features.rib", "features.web", "features.dome"});
     m_commandBar->addFlyout(features, tr("Reference"),
                             {"features.plane", "features.axis", "features.point", "features.csys"});
     m_commandBar->addGroup(features, {"features.combine", "features.equations", "insert.body"});
@@ -2047,6 +2065,10 @@ void MainWindow::editFeature(const QUuid& id) {
         startCommand(std::make_unique<RevolveCommand>(*this, f->revolve.sketch, f->revolve.cut, id));
     } else if (f->type == doc::FeatureType::Fillet || f->type == doc::FeatureType::Chamfer) {
         startCommand(std::make_unique<EdgeFeatureCommand>(*this, f->type, id));
+    } else if (f->type == doc::FeatureType::Rib || f->type == doc::FeatureType::Dome) {
+        using Kind = RibDomeCommand::Kind;
+        const auto kind = f->type == doc::FeatureType::Dome ? Kind::Dome : f->rib.web ? Kind::Web : Kind::Rib;
+        startCommand(std::make_unique<RibDomeCommand>(*this, kind, QUuid(), id));
     } else if (f->type == doc::FeatureType::Primitive) {
         startCommand(std::make_unique<PrimitiveCommand>(*this, f->primitive.kind, QUuid(), id));
     } else if (f->type == doc::FeatureType::Shell) {
@@ -3342,6 +3364,10 @@ void MainWindow::runDemo(const QString& demo) {
     }
     if (m_activeView->assembly()) {
         runAssemblyDemo(demo);
+        return;
+    }
+    if (demo == QLatin1String("part-rib-web-dome")) {
+        runRibDomeDemo();
         return;
     }
     if (demo == QLatin1String("part-primitives")) {
