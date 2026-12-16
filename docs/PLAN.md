@@ -766,6 +766,12 @@ Shown after the splash unless a file was opened from Explorer.
 | Next document | Ctrl+Tab |
 | Sketch-mode single keys | L line, C circle, R rectangle, A arc, P point, D Dimension, X construction, T trim, O offset. Enter/Esc end the current chain or value box, never the sketch |
 
+**Options > View** offers other mouse schemes for turning, moving and zooming (Phase 8): the middle
+button moves and Shift + middle turns; the right button turns, the middle moves and Shift + right
+zooms (a right click that does not move is still a right click); or Alt with the left, middle and right
+buttons. Left clicks and drags always select, and Help > Keyboard and Mouse lists the scheme in use.
+
+
 ### 7.7 Options
 
 Options are split into application settings and document settings:

@@ -11,6 +11,9 @@
 #include <gp_Ax3.hxx>
 #include <gp_Pln.hxx>
 
+#include "render/Navigation.h"
+
+
 #include <QColor>
 #include <QElapsedTimer>
 #include <QOpenGLWidget>
@@ -44,7 +47,7 @@ enum class StandardView { Front, Back, Left, Right, Top, Bottom, Isometric, Dime
 // OCCT V3d viewer hosted in a QOpenGLWidget. Based on the approach of OCCT's own Qt sample
 // (Qt owns the GL context and FBO; OCCT renders into it).
 //
-// Mouse (classic CAD conventions, see PLAN.md 7.6):
+// Mouse (classic CAD conventions, see PLAN.md 7.6; other schemes in Navigation.h):
 //   middle drag            rotate          ctrl + middle drag   pan
 //   middle click           rotate about what is there from now on (nothing there: about the middle)
 //   shift + middle drag    zoom            wheel                zoom at cursor
@@ -133,6 +136,9 @@ public:
     DisplayStyle displayStyle() const { return m_style; }
     void setBackgroundGradient(const QColor& top, const QColor& bottom);
     void setReverseWheelZoom(bool reverse) { m_reverseWheel = reverse; }
+    // Which buttons turn, move and zoom the view (Options > View).
+    void setNavigation(NavigationScheme scheme);
+    NavigationScheme navigation() const { return m_scheme; }
 
     bool isGlReady() const { return m_glReady; }
     // Full redraw on the next frame (after changing objects, highlight or clipping directly).
@@ -194,10 +200,25 @@ private:
     Handle(Graphic3d_ClipPlane) m_section;
     bool m_pickFaces = true, m_pickEdges = true, m_pickVertices = true;
     bool m_zoomAreaArmed = false;
+    // The buttons the view's own gestures and the kernel see now: while navigating, the button that
+    // turns, moves or zooms; else all of them, or none while an input handler owns the buttons.
+    Qt::MouseButtons viewButtons(Qt::MouseButtons held) const;
+    void startNavigation(Qt::MouseButton button, ViewGesture gesture, const QPointF& at, Qt::KeyboardModifiers modifiers);
+
+    NavigationScheme m_scheme = NavigationScheme::Middle;
     bool m_navigating = false;
+    Qt::MouseButton m_navigationButton = Qt::NoButton;
+    ViewGesture m_navigationGesture = ViewGesture::None;
+    // A right press that turns or zooms once it moves, and is a click if it does not.
+    struct HeldPress {
+        QPointF at, global;
+        Qt::KeyboardModifiers modifiers;
+        ViewGesture gesture;
+    };
+    std::optional<HeldPress> m_heldRight;
     std::optional<QPointF> m_menuPress; // where the right button went down
-    QPointF m_navigationPress;          // and the middle one
-    std::optional<gp_Pnt> m_turnAbout;  // picked by a middle click
+    QPointF m_navigationPress;          // and the one that navigates
+    std::optional<gp_Pnt> m_turnAbout;  // picked by a click of the button that turns
     QElapsedTimer m_wheelTimer;
     QString m_glInfo;
     bool m_glReady = false;

@@ -168,6 +168,7 @@ add_dependencies(bl_python bl_python_library)
 # --- render: OCCT viewer inside Qt ------------------------------------------------------------------
 add_library(bl_render STATIC
     render/OcctViewer.cpp
+    render/Navigation.cpp    render/Navigation.h
     render/NativeWindow.cpp  render/NativeWindow.h
     render/OcctViewer.h
     render/SketchPresentation.cpp render/SketchPresentation.h)

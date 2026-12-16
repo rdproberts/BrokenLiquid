@@ -93,6 +93,7 @@
 #include <QDesktopServices>
 #include <QDockWidget>
 #include <QDragEnterEvent>
+#include <QElapsedTimer>
 #include <QFile>
 #include <QFileDialog>
 #include <QInputDialog>
@@ -105,6 +106,7 @@
 #include <QMenuBar>
 #include <QMessageBox>
 #include <QMimeData>
+#include <QMouseEvent>
 #include <QPushButton>
 #include <QScopedValueRollback>
 #include <QShortcut>
@@ -126,6 +128,7 @@
 #include <cstring>
 #include <cmath>
 #include <cstdlib>
+#include <numbers>
 #include <string>
 
 namespace bl::ui {
@@ -1323,6 +1326,7 @@ void MainWindow::applyViewerSettings(DocumentView* view) {
     render::OcctViewer* viewer = view->viewer();
     viewer->setBackgroundGradient(c.viewportTop, c.viewportBottom);
     viewer->setReverseWheelZoom(reverse);
+    viewer->setNavigation(render::schemeFromKey(Settings::global().get<std::string>("view.mouse.navigation", "middle")));
 }
 
 // --- Documents -------------------------------------------------------------------------------------
@@ -1362,7 +1366,7 @@ DocumentView* MainWindow::addDocument(std::unique_ptr<doc::DocumentBase> documen
         });
         connect(view->viewer(), &render::OcctViewer::contextMenuRequested, this, &MainWindow::showViewMenu);
         connect(view->viewer(), &render::OcctViewer::turnsAbout, this, [this](bool picked) {
-            showStatus(picked ? tr("The view turns about the point you clicked. Middle-click beside the model to undo that.")
+            showStatus(picked ? tr("The view turns about the point you clicked. Click beside the model the same way to undo that.")
                               : tr("The view turns about the middle of the model."));
         });
         m_registry->attachGraphics(view->viewer());
@@ -3492,6 +3496,58 @@ void MainWindow::runDemo(const QString& demo) {
     }
     if (demo.startsWith(QLatin1String("assembly-ui-"))) {
         runContextDemo(demo);
+        return;
+    }
+    if (demo == QLatin1String("part-navigation")) {
+        // Right drags and right clicks in the default scheme and with the right button turning.
+        render::OcctViewer* viewer = m_activeView->viewer();
+        disconnect(viewer, &render::OcctViewer::contextMenuRequested, this, &MainWindow::showViewMenu); // it would wait
+        int menus = 0;
+        const QMetaObject::Connection counting = connect(viewer, &render::OcctViewer::contextMenuRequested, this, [&menus] { ++menus; });
+        const QPointF middle(viewer->width() / 2.0, viewer->height() / 2.0);
+        const auto send = [viewer](QEvent::Type type, const QPointF& at, Qt::MouseButton button, Qt::MouseButtons held) {
+            QMouseEvent event(type, at, viewer->mapToGlobal(at), button, held, Qt::NoModifier);
+            QApplication::sendEvent(viewer, &event);
+            viewer->timeFrames(1, 0.0);
+        };
+        const auto settle = [] {
+            QElapsedTimer t;
+            t.start();
+            while (t.elapsed() < 100) {
+                QCoreApplication::processEvents();
+            }
+        };
+        const auto drag = [&](Qt::MouseButton button) {
+            const gp_Dir before = viewer->view()->Camera()->Direction();
+            send(QEvent::MouseButtonPress, middle, button, button);
+            for (int i = 1; i <= 6; ++i) {
+                send(QEvent::MouseMove, middle + QPointF(10.0 * i, 0), Qt::NoButton, button);
+            }
+            send(QEvent::MouseButtonRelease, middle + QPointF(60, 0), button, Qt::NoButton);
+            settle();
+            return before.Angle(viewer->view()->Camera()->Direction()) * 180.0 / std::numbers::pi;
+        };
+        const auto rightDrag = [&] { return drag(Qt::RightButton); };
+        spdlog::info("demo part-navigation: a middle drag turns the view {:.1f} degrees", drag(Qt::MiddleButton));
+        const auto rightClick = [&] {
+            send(QEvent::MouseButtonPress, middle, Qt::RightButton, Qt::RightButton);
+            send(QEvent::MouseButtonRelease, middle, Qt::RightButton, Qt::NoButton);
+            settle();
+        };
+        const double usual = rightDrag();
+        const int dragMenus = menus;
+        rightClick();
+        const int usualMenus = menus - dragMenus;
+        viewer->setNavigation(render::NavigationScheme::RightTurns);
+        const double turned = rightDrag();
+        const int turnMenus = menus - usualMenus - dragMenus;
+        rightClick();
+        spdlog::info("demo part-navigation: a right drag turns the view {:.1f} degrees by default and {:.1f} with the right "
+                     "button turning; menus: {} after the drags, {} and {} after the clicks",
+                     usual, turned, dragMenus + turnMenus, usualMenus, menus - usualMenus - dragMenus - turnMenus);
+        disconnect(counting);
+        connect(viewer, &render::OcctViewer::contextMenuRequested, this, &MainWindow::showViewMenu);
+        applyViewerSettings(m_activeView);
         return;
     }
     if (m_activeView->assembly()) {

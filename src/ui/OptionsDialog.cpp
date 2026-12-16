@@ -1,6 +1,7 @@
 #include "ui/OptionsDialog.h"
 
 #include "core/Settings.h"
+#include "render/Navigation.h"
 #include "ui/KeyboardPage.h"
 
 #include <QCheckBox>
@@ -137,6 +138,12 @@ QWidget* OptionsDialog::makeAppSettings() {
     general->addRow(QString(), m_updates);
 
     QFormLayout* view = paged.addPage(tr("View"));
+    m_navigation = new QComboBox(paged.widget);
+    for (const render::NavigationScheme scheme : render::navigationSchemes()) {
+        m_navigation->addItem(render::schemeLabel(scheme), QString::fromLatin1(render::schemeKey(scheme)));
+    }
+    m_navigation->setToolTip(tr("Which mouse buttons turn, move and zoom the 3D view. Help > Keyboard and Mouse lists them."));
+    view->addRow(tr("Turn, move and zoom with"), m_navigation);
     m_reverseZoom = new QCheckBox(tr("Reverse mouse wheel zoom direction"), paged.widget);
     view->addRow(QString(), m_reverseZoom);
     m_contextToolbar = new QCheckBox(tr("Show commands beside the pointer when something is selected"), paged.widget);
@@ -234,6 +241,7 @@ void OptionsDialog::load(const Settings& s, Page page) {
         m_updates->setChecked(s.get<bool>("updates.check", false));
         break;
     case View:
+        m_navigation->setCurrentIndex(std::max(0, m_navigation->findData(QString::fromStdString(s.get<std::string>("view.mouse.navigation", "middle")))));
         m_reverseZoom->setChecked(s.get<bool>("view.mouse.reverseZoom", false));
         m_contextToolbar->setChecked(s.get<bool>("ui.contextToolbar", true));
         m_colorBlind->setChecked(s.get<bool>("ui.colorBlind", false));
@@ -286,6 +294,7 @@ void OptionsDialog::accept() {
     s.set("ui.scale", m_scale->currentData().toInt());
     s.set("app.showSplash", m_splash->isChecked());
     s.set("updates.check", m_updates->isChecked());
+    s.set("view.mouse.navigation", m_navigation->currentData().toString().toStdString());
     s.set("view.mouse.reverseZoom", m_reverseZoom->isChecked());
     s.set("ui.contextToolbar", m_contextToolbar->isChecked());
     s.set("ui.colorBlind", m_colorBlind->isChecked());

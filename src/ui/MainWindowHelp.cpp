@@ -67,10 +67,17 @@ QString keyboardPage(const CommandRegistry& registry) {
     const QString head = QStringLiteral("| %1 | %2 |\n| --- | --- |\n").arg(QObject::tr("Key"), QObject::tr("What it does"));
     QString text = QStringLiteral("# %1\n\n## %2\n\n").arg(QObject::tr("Keyboard and mouse"), QObject::tr("Mouse"));
     text += head;
-    text += keyRow(QObject::tr("Middle drag"), QObject::tr("Turn the view"));
-    text += keyRow(QObject::tr("Middle click"), QObject::tr("Turn the view about the point clicked from now on"));
-    text += keyRow(QObject::tr("Ctrl + middle drag"), QObject::tr("Move the view sideways"));
-    text += keyRow(QObject::tr("Shift + middle drag"), QObject::tr("Zoom"));
+    // As Options > View has them.
+    const render::NavigationScheme scheme = render::schemeFromKey(Settings::global().get<std::string>("view.mouse.navigation", "middle"));
+    for (const render::NavigationBinding& b : render::bindingsOf(scheme)) {
+        text += keyRow(render::bindingText(b), b.gesture == render::ViewGesture::Turn   ? QObject::tr("Turn the view")
+                                               : b.gesture == render::ViewGesture::Move ? QObject::tr("Move the view sideways")
+                                                                                        : QObject::tr("Zoom"));
+        if (b.gesture == render::ViewGesture::Turn && b.button != Qt::RightButton) {
+            text += keyRow(QString(render::bindingText(b)).replace(QObject::tr("drag"), QObject::tr("click")),
+                           QObject::tr("Turn the view about the point clicked from now on"));
+        }
+    }
     text += keyRow(QObject::tr("Wheel"), QObject::tr("Zoom at the pointer (Options can turn it round)"));
     text += keyRow(QObject::tr("Click"), QObject::tr("Select; with Ctrl, add to or take from the selection"));
     text += keyRow(QObject::tr("Drag"), QObject::tr("Select with a rectangle: to the right what is inside it, to the left also what it crosses"));

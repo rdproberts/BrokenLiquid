@@ -201,9 +201,11 @@ void OcctViewer::configureNavigation() {
     auto key = [](unsigned int button, unsigned int flags = Aspect_VKeyFlags_NONE) { return button | flags; };
     auto& gestures = ChangeMouseGestureMap();
     gestures.Clear();
-    gestures.Bind(key(Aspect_VKeyMouse_MiddleButton), AIS_MouseGesture_RotateOrbit);
-    gestures.Bind(key(Aspect_VKeyMouse_MiddleButton, Aspect_VKeyFlags_CTRL), AIS_MouseGesture_Pan);
-    gestures.Bind(key(Aspect_VKeyMouse_MiddleButton, Aspect_VKeyFlags_SHIFT), AIS_MouseGesture_Zoom);
+    for (const NavigationBinding& b : bindingsOf(m_scheme)) {
+        gestures.Bind(key(toVKeys(b.button), toVFlags(b.modifiers)), b.gesture == ViewGesture::Turn   ? AIS_MouseGesture_RotateOrbit
+                                                                     : b.gesture == ViewGesture::Move ? AIS_MouseGesture_Pan
+                                                                                                      : AIS_MouseGesture_Zoom);
+    }
     gestures.Bind(key(Aspect_VKeyMouse_LeftButton), AIS_MouseGesture_SelectRectangle);
     gestures.Bind(key(Aspect_VKeyMouse_LeftButton, Aspect_VKeyFlags_CTRL), AIS_MouseGesture_SelectRectangle);
 
@@ -383,14 +385,50 @@ void OcctViewer::handleSelectionPoly(const Handle(AIS_InteractiveContext)& ctx, 
 
 // --- Input ---------------------------------------------------------------------------------------
 
-// While an input handler owns the left and right buttons, OCCT only sees the middle one (navigation).
-static Qt::MouseButtons navigationButtons(Qt::MouseButtons buttons, const ViewerInput* input) {
-    return input && input->ownsButtons() ? (buttons & Qt::MiddleButton) : buttons;
+void OcctViewer::setNavigation(NavigationScheme scheme) {
+    m_scheme = scheme;
+    m_heldRight.reset();
+    if (!m_zoomAreaArmed) {
+        configureNavigation();
+    }
+}
+
+Qt::MouseButtons OcctViewer::viewButtons(Qt::MouseButtons held) const {
+    if (m_navigating) {
+        return held & m_navigationButton;
+    }
+    if (m_heldRight || (m_input && m_input->ownsButtons())) {
+        return Qt::NoButton;
+    }
+    return held;
+}
+
+void OcctViewer::startNavigation(Qt::MouseButton button, ViewGesture gesture, const QPointF& at, Qt::KeyboardModifiers modifiers) {
+    m_navigating = true;
+    m_navigationButton = button;
+    m_navigationGesture = gesture;
+    m_navigationPress = at;
+    m_menuPress.reset();
+    pushViewState(); // a turn, move or zoom starts: remember where we were
+    if (UpdateMouseButtons(toPixels(at), toVKeys(button), toVFlags(modifiers), false)) {
+        updateView();
+    }
 }
 
 void OcctViewer::mousePressEvent(QMouseEvent* event) {
     QOpenGLWidget::mousePressEvent(event);
-    if (m_input && event->button() != Qt::MiddleButton) {
+    const ViewGesture gesture =
+        m_navigating || m_heldRight ? ViewGesture::None : gestureFor(m_scheme, event->button(), event->modifiers());
+    if (gesture != ViewGesture::None && event->button() == Qt::RightButton) {
+        // It turns or zooms once it moves; if it does not, it is a right click as ever.
+        m_heldRight = HeldPress{event->position(), event->globalPosition(), event->modifiers(), gesture};
+        return;
+    }
+    if (gesture != ViewGesture::None) {
+        startNavigation(event->button(), gesture, event->position(), event->modifiers());
+        return;
+    }
+    if (m_input && !m_navigating && event->button() != Qt::MiddleButton) {
         setFocus(Qt::MouseFocusReason);
         if (m_input->mousePress(event)) {
             return;
@@ -400,13 +438,7 @@ void OcctViewer::mousePressEvent(QMouseEvent* event) {
     if (event->button() == Qt::RightButton && event->buttons() == Qt::RightButton) {
         m_menuPress = event->position();
     }
-    if (event->button() == Qt::MiddleButton && !m_navigating) {
-        m_navigating = true;
-        m_navigationPress = event->position();
-        pushViewState(); // rotate/pan/zoom drag starts: remember where we were
-    }
-    if (UpdateMouseButtons(toPixels(event->position()), toVKeys(navigationButtons(event->buttons(), m_input)),
-                           toVFlags(event->modifiers()), false)) {
+    if (UpdateMouseButtons(toPixels(event->position()), toVKeys(viewButtons(event->buttons())), toVFlags(event->modifiers()), false)) {
         updateView();
     }
 }
@@ -420,6 +452,19 @@ void OcctViewer::mouseDoubleClickEvent(QMouseEvent* event) {
 
 void OcctViewer::mouseReleaseEvent(QMouseEvent* event) {
     QOpenGLWidget::mouseReleaseEvent(event);
+    if (m_heldRight && event->button() == Qt::RightButton) {
+        // It did not move: the press the input handler or the menu would have had.
+        const HeldPress held = *std::exchange(m_heldRight, std::nullopt);
+        QMouseEvent press(QEvent::MouseButtonPress, held.at, held.global, Qt::RightButton, Qt::RightButton, held.modifiers);
+        bool taken = false;
+        if (m_input) {
+            setFocus(Qt::MouseFocusReason);
+            taken = m_input->mousePress(&press);
+        }
+        if (!taken && event->buttons() == Qt::NoButton) {
+            m_menuPress = held.at;
+        }
+    }
     if (event->button() == Qt::RightButton && m_menuPress) {
         const QPointF moved = event->position() - *std::exchange(m_menuPress, std::nullopt);
         if (moved.manhattanLength() < QApplication::startDragDistance()) {
@@ -429,11 +474,10 @@ void OcctViewer::mouseReleaseEvent(QMouseEvent* event) {
             });
         }
     }
-    if (m_input && event->button() != Qt::MiddleButton && m_input->mouseRelease(event)) {
+    if (m_input && !m_navigating && event->button() != Qt::MiddleButton && m_input->mouseRelease(event)) {
         return;
     }
-    if (UpdateMouseButtons(toPixels(event->position()), toVKeys(navigationButtons(event->buttons(), m_input)),
-                           toVFlags(event->modifiers()), false)) {
+    if (UpdateMouseButtons(toPixels(event->position()), toVKeys(viewButtons(event->buttons())), toVFlags(event->modifiers()), false)) {
         updateView();
     }
     if (event->button() == Qt::LeftButton && m_zoomAreaArmed) {
@@ -441,10 +485,11 @@ void OcctViewer::mouseReleaseEvent(QMouseEvent* event) {
         configureNavigation(); // left drag selects again
         unsetCursor();
     }
-    if (event->button() == Qt::MiddleButton && m_navigating) {
+    if (m_navigating && event->button() == m_navigationButton) {
         m_navigating = false;
+        // A click of the button that turns (not the right one, whose click is the menu's).
         if ((event->position() - m_navigationPress).manhattanLength() < QApplication::startDragDistance() &&
-            event->modifiers() == Qt::NoModifier) {
+            m_navigationGesture == ViewGesture::Turn && m_navigationButton != Qt::RightButton) {
             const std::optional<Pick> under = detectAt(event->position());
             const bool had = m_turnAbout.has_value();
             m_turnAbout = under ? std::optional(under->point) : std::nullopt;
@@ -458,11 +503,14 @@ void OcctViewer::mouseReleaseEvent(QMouseEvent* event) {
 
 void OcctViewer::mouseMoveEvent(QMouseEvent* event) {
     QOpenGLWidget::mouseMoveEvent(event);
-    if (m_input && !(event->buttons() & Qt::MiddleButton)) {
+    if (m_heldRight && (event->position() - m_heldRight->at).manhattanLength() >= QApplication::startDragDistance()) {
+        const HeldPress held = *std::exchange(m_heldRight, std::nullopt);
+        startNavigation(Qt::RightButton, held.gesture, held.at, held.modifiers);
+    }
+    if (m_input && !m_navigating && !m_heldRight && !(event->buttons() & Qt::MiddleButton)) {
         m_input->mouseMove(event);
     }
-    if (UpdateMousePosition(toPixels(event->position()), toVKeys(navigationButtons(event->buttons(), m_input)),
-                            toVFlags(event->modifiers()), false)) {
+    if (UpdateMousePosition(toPixels(event->position()), toVKeys(viewButtons(event->buttons())), toVFlags(event->modifiers()), false)) {
         updateView();
     }
 }

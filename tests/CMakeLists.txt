@@ -27,6 +27,7 @@ add_executable(bl_tests
     test_mesh_solid.cpp
     test_joints.cpp
     test_problem_report.cpp
+    test_navigation.cpp
     test_dxf.cpp
     test_features.cpp
     test_naming.cpp
@@ -59,7 +60,7 @@ add_executable(bl_tests
     test_shell_thumbnails.cpp
     ${CMAKE_SOURCE_DIR}/src/shell/ZipEntry.cpp)
 # Qt6::CorePrivate: the fuzz test reads and writes .blpart containers (QZipReader/QZipWriter).
-target_link_libraries(bl_tests PRIVATE bl::kernel bl::doc bl::assembly bl::drawing bl::python bl::mcp bl::sketch bl::bench_models Qt6::CorePrivate GTest::gtest GTest::gtest_main)
+target_link_libraries(bl_tests PRIVATE bl::kernel bl::doc bl::assembly bl::drawing bl::python bl::mcp bl::render bl::sketch bl::bench_models Qt6::CorePrivate GTest::gtest GTest::gtest_main)
 target_compile_definitions(bl_tests PRIVATE BL_BENCH_PARTS="${CMAKE_SOURCE_DIR}/bench/parts"
                                             BL_GOLDEN="${CMAKE_SOURCE_DIR}/tests/golden"
                                             BL_DOCS="${CMAKE_SOURCE_DIR}/docs")
