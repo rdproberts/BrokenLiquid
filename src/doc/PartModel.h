@@ -88,6 +88,7 @@ enum class FeatureType {
     Dome,
     Curve,
     Thread,
+    Emboss,
     Unknown, // a feature this version cannot build (UnknownParams)
 };
 
@@ -202,6 +203,17 @@ struct ThreadParams {
     bool leftHand = false;
 
     bool operator==(const ThreadParams&) const = default;
+};
+
+// Emboss and engrave (PLAN.md 12.1): a sketch's closed shapes and text laid on a flat face, or
+// wrapped round a cylindrical one, and raised from it or cut into it.
+struct EmbossParams {
+    QUuid sketch;
+    std::optional<kernel::FaceRef> face;
+    bool engrave = false; // cut into the face instead of raised from it
+    double height = 1.0;  // mm: raised this high, or cut this deep
+
+    bool operator==(const EmbossParams&) const = default;
 };
 
 using kernel::PrimitiveKind;
@@ -567,6 +579,7 @@ struct Feature {
     DomeParams dome;
     CurveParams curve;
     ThreadParams thread;
+    EmbossParams emboss;
     ExtrudeParams extrude;
     RevolveParams revolve;
     FilletParams fillet;
@@ -597,13 +610,14 @@ struct Feature {
                chamfer == o.chamfer && shell == o.shell && draft == o.draft && plane == o.plane &&
                mirror == o.mirror && pattern == o.pattern && hole == o.hole && sweep == o.sweep && loft == o.loft &&
                axis == o.axis && point == o.point && combine == o.combine && move == o.move && csys == o.csys &&
-               primitive == o.primitive && rib == o.rib && dome == o.dome && curve == o.curve && thread == o.thread &&
+               primitive == o.primitive && rib == o.rib && dome == o.dome && curve == o.curve && thread == o.thread && emboss == o.emboss &&
                unknown == o.unknown;
     }
     // The sketches a sketch-based feature (extrude, revolve, hole, sweep, loft) uses; none for others.
     std::vector<QUuid> sketchesUsed() const {
         switch (type) {
         case FeatureType::Rib: return {rib.sketch};
+        case FeatureType::Emboss: return {emboss.sketch};
         case FeatureType::Curve:
             return curve.kind == CurveKind::Intersection ? std::vector<QUuid>{} : std::vector<QUuid>{curve.sketch};
         case FeatureType::Extrude: return {extrude.sketch};
@@ -692,6 +706,7 @@ struct PartModel {
     int ribCount = 0, webCount = 0, domeCount = 0;
     int helixCount = 0, spiralCount = 0, projectedCount = 0, intersectionCount = 0; // "Helix1", "Projected Curve1", ...
     int threadCount = 0;
+    int embossCount = 0, engraveCount = 0;
     // Data of add-ons (ADR 0009), kept as read and written back unchanged when the add-on that
     // owns it is not installed: the "addons" object of model.json (as JSON text) and the files
     // under addons/ in the part file.

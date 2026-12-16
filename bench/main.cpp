@@ -49,6 +49,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <tuple>
 #include <fstream>
 #include <functional>
 #include <map>
@@ -225,6 +226,61 @@ std::vector<Scenario> scenarios(const QString& partsDir) {
         spring.primitive.merge = false;
         r.time([&] { doc::rebuild(m); });
         r.check(bench::allBuilt(m) && m.bodies.size() == 2 && m.curves.size() == 4, "a curve or what follows it failed");
+    });
+    add("rebuild.emboss.labelled-rod", "Text and a frame wrapped round a 20 mm rod and raised, and a number "
+        "engraved in a block, rebuilt from scratch", [](Run& r) {
+        doc::PartModel m;
+        auto& rod = m.features.emplace_back();
+        rod.type = doc::FeatureType::Primitive;
+        rod.primitive.kind = doc::PrimitiveKind::Cylinder;
+        rod.primitive.diameter = 20;
+        rod.primitive.height = 40;
+        auto& block = m.features.emplace_back();
+        block.type = doc::FeatureType::Primitive;
+        block.primitive.x = 50;
+        block.primitive.width = 40;
+        block.primitive.depth = 20;
+        block.primitive.height = 10;
+        const QUuid rodId = rod.id, blockId = block.id;
+        const auto sketchOf = [&](int plane, const std::string& words, sketch::P2 at) {
+            auto& s = m.sketches.emplace_back();
+            s.plane = doc::standardPlane(plane);
+            sketch::Text text;
+            text.text = words;
+            text.height = 6;
+            text.align = sketch::TextAlign::Middle;
+            r.check(kernel::layoutText(text), "no font for the text");
+            s.sketch.addText(text, at);
+            auto& entry = m.features.emplace_back();
+            entry.type = doc::FeatureType::Sketch;
+            entry.id = s.id;
+            return s.id;
+        };
+        const QUuid label = sketchOf(1, "BROKEN", {0, -22});
+        sketch::addRectangle(m.sketches.back().sketch, {-19, -25}, {19, -14}); // a frame round it
+        sketch::addRectangle(m.sketches.back().sketch, {-20, -26}, {20, -13});
+        const QUuid number = sketchOf(0, "1234", {50, -3});
+        doc::rebuild(m);
+        const auto faceOf = [&](const QUuid& id, const std::string& role) {
+            for (const auto& b : m.bodies) {
+                if (const auto faces = b.named.find(doc::namingKey(id) + role); !faces.empty()) {
+                    return std::optional(kernel::referenceTo(b.named, faces.front()));
+                }
+            }
+            return std::optional<kernel::FaceRef>();
+        };
+        for (const auto& [sketch, face, engrave] :
+             {std::tuple{label, faceOf(rodId, "/Side"), false}, std::tuple{number, faceOf(blockId, "/EndCap"), true}}) {
+            r.check(face.has_value(), "a face to emboss is missing");
+            auto& e = m.features.emplace_back();
+            e.type = doc::FeatureType::Emboss;
+            e.emboss.sketch = sketch;
+            e.emboss.face = face;
+            e.emboss.engrave = engrave;
+            e.emboss.height = engrave ? 0.6 : 1.0;
+        }
+        r.time([&] { doc::rebuild(m); });
+        r.check(bench::allBuilt(m) && m.bodies.size() == 2, "an emboss failed");
     });
     add("rebuild.threads.bolt-and-nut", "An M10 bolt threaded 25 mm and a nut with an M10 thread through its 8 mm "
         "bore, rebuilt from scratch", [](Run& r) {

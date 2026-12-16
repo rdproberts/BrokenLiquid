@@ -619,6 +619,50 @@ assert back.values == p.values and abs(back.volume - p.volume) < 1e-6
 )"));
 }
 
+TEST_F(Python, EmbossAndEngrave) {
+    run(QStringLiteral(R"(
+p = bl.new_part()
+rod = p.cylinder(20, 30)
+plain = p.volume
+side = rod.faces(type="cylinder")[0]
+s = p.sketch("Top")
+s.rectangle((-4, -12), (4, -8))
+s.text("BL", at=(0, -22), height=6, align="centre")
+e = p.emboss(s, side, 1)
+assert e.type == "emboss" and e.name == "Emboss1" and e.state == "ok", e.message
+raised = p.volume - plain
+assert raised > 32 * 1.05, raised
+# Wrapped round the side that faces the sketch (+Y), standing 1 mm proud.
+lo, hi = p.bodies[0].bounds
+assert abs(hi[1] - 11) < 1e-3 and abs(lo[1] + 10) < 1e-3, (lo, hi)
+p.set_value("Emboss1.Height", 2)
+assert 2 * raised < p.volume - plain < 2.2 * raised, p.volume - plain
+p.undo()
+assert abs(p.volume - plain - raised) < 1e-6
+s2 = p.sketch("Front")
+s2.circle((0, 0), 3)
+g = p.engrave(s2, rod.end_cap, 0.5)
+assert g.name == "Engrave1" and g.state == "ok", g.message
+assert abs(plain + raised - p.volume - 3.14159265 * 9 * 0.5) < 1e-3, p.volume
+assert "Emboss1.Height" in p.values and "Engrave1.Depth" in p.values
+off = p.sketch("Front")
+off.rectangle((30, 30), (35, 35))
+wide = p.sketch("Top")
+wide.rectangle((-40, -12), (40, -8))
+for bad in (lambda: p.emboss(off, rod.end_cap, 1), lambda: p.emboss(wide, side, 1), lambda: p.emboss(s, side, 0),
+            lambda: p.engrave(s, rod.end_cap, 1)):
+    try:
+        bad()
+        assert False
+    except bl.Error as e:
+        assert str(e)
+assert len([f for f in p.features if f.type == "emboss"]) == 2
+p.save(FOLDER + "emboss.blpart")
+back = bl.open(FOLDER + "emboss.blpart")
+assert back.values == p.values and abs(back.volume - p.volume) < 1e-6
+)"));
+}
+
 TEST_F(Python, SketchFilesOutAndIn) {
     const QString out = run(QStringLiteral(R"(
 part = bl.new_part()

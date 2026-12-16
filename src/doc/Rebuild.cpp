@@ -2,6 +2,7 @@
 
 #include "doc/Equations.h"
 #include "kernel/Curves.h"
+#include "kernel/Emboss.h"
 #include "kernel/Threads.h"
 #include "kernel/Features.h"
 #include "sketch/Operations.h"
@@ -1576,6 +1577,68 @@ void buildThread(Feature& f, BuildState& state) {
     warnAboutFaces(f, found);
 }
 
+void buildEmboss(PartModel& m, Feature& f, int index, BuildState& state) {
+    const EmbossParams& p = f.emboss;
+    const SketchFeature* sk = usableSketch(m, f, index, p.sketch);
+    if (!sk) {
+        return;
+    }
+    if (!p.face) {
+        setError(f, p.engrave ? tr("Pick the face to engrave: a flat or cylindrical one.")
+                              : tr("Pick the face to emboss on: a flat or cylindrical one."));
+        return;
+    }
+    const auto found = findFaces(shapesOf(state), {*p.face});
+    if (found.missing || found.byBody.empty() || found.byBody.begin()->second.empty()) {
+        setError(f, tr("The face is gone. Pick it again."));
+        return;
+    }
+    if (!(p.height > 0)) {
+        setError(f, p.engrave ? tr("The depth must be more than zero.") : tr("The height must be more than zero."));
+        return;
+    }
+    const int bodyIndex = found.byBody.begin()->first;
+    const sketch::Contours contours = sketch::findRegions(sk->sketch);
+    const std::vector<int> regions = kernel::defaultRegions(contours);
+    if (regions.empty()) {
+        setError(f, tr("The sketch has no closed shape or text."));
+        return;
+    }
+    std::string error;
+    const kernel::Profile profile = kernel::buildProfile(sk->sketch, sk->plane, contours, regions, &error);
+    if (profile.empty()) {
+        setError(f, tr("The sketch's shapes could not be used: %1.").arg(QString::fromStdString(error)));
+        return;
+    }
+    const kernel::NamedShape tool = kernel::embossTool(profile, sk->plane, found.byBody.begin()->second.front(),
+                                                       p.engrave ? -p.height : p.height, namingKey(f.id), error);
+    if (tool.isNull()) {
+        setError(f, QString::fromStdString(error));
+        return;
+    }
+    auto& body = state.bodies[static_cast<size_t>(bodyIndex)].shape;
+    const auto solids = [](const TopoDS_Shape& shape) {
+        int n = 0;
+        for (TopExp_Explorer it(shape, TopAbs_SOLID); it.More(); it.Next()) {
+            ++n;
+        }
+        return n;
+    };
+    const int before = solids(body.shape);
+    // Not simplified: merging the edges round letters spoils them.
+    kernel::NamedShape result = p.engrave ? kernel::cut(body, tool, &error, false) : kernel::fuse(body, tool, &error, false);
+    if (result.isNull() || !kernel::hasSolid(result.shape)) {
+        setError(f, tr("The shapes could not be joined to the body. %1").arg(QString::fromStdString(error)));
+        return;
+    }
+    if (!p.engrave && solids(result.shape) > before) {
+        setError(f, tr("Part of the sketch is off the face: move it onto the face."));
+        return;
+    }
+    body = std::move(result);
+    warnAboutFaces(f, found);
+}
+
 // The faces of `refs` as they are now, in one list; false, with an error on `f`, if any are gone.
 bool facesNow(Feature& f, const BuildState& state, const std::vector<kernel::FaceRef>& refs, std::vector<TopoDS_Face>& faces) {
     const FoundFaces found = findFaces(shapesOf(state), refs);
@@ -2965,6 +3028,7 @@ void rebuild(PartModel& m, const PartModel* previous) {
             case FeatureType::Dome: buildDome(f, next); break;
             case FeatureType::Curve: buildCurve(m, f, static_cast<int>(i), next); break;
             case FeatureType::Thread: buildThread(f, next); break;
+            case FeatureType::Emboss: buildEmboss(m, f, static_cast<int>(i), next); break;
             case FeatureType::Extrude: buildExtrude(m, f, static_cast<int>(i), next); break;
             case FeatureType::Revolve: buildRevolve(m, f, static_cast<int>(i), next); break;
             case FeatureType::Fillet:

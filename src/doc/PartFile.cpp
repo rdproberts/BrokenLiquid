@@ -297,6 +297,8 @@ bool savePart(const PartModel& m, const QString& path, QString* error, const QBy
     model["counters"]["projectedCurve"] = m.projectedCount;
     model["counters"]["intersectionCurve"] = m.intersectionCount;
     model["counters"]["thread"] = m.threadCount;
+    model["counters"]["emboss"] = m.embossCount;
+    model["counters"]["engrave"] = m.engraveCount;
     model["rollback"] = m.rollback;
 
     std::vector<std::pair<QString, QByteArray>> shapes;
@@ -462,6 +464,17 @@ bool savePart(const PartModel& m, const QString& path, QString* error, const QBy
                     j["others"] = refs(p.others);
                 }
             }
+            break;
+        }
+        case FeatureType::Emboss: {
+            const EmbossParams& p = f.emboss;
+            j["type"] = "emboss";
+            j["sketch"] = idOf(p.sketch);
+            if (p.face) {
+                j["face"] = faceRefJson(*p.face);
+            }
+            j["engrave"] = p.engrave;
+            j["height"] = p.height;
             break;
         }
         case FeatureType::Thread: {
@@ -829,6 +842,8 @@ LoadedPart loadPart(const QString& path) {
         m.projectedCount = c.value("projectedCurve", 0);
         m.intersectionCount = c.value("intersectionCurve", 0);
         m.threadCount = c.value("thread", 0);
+        m.embossCount = c.value("emboss", 0);
+        m.engraveCount = c.value("engrave", 0);
         m.planeCount = c.value("plane", 0);
         m.mirrorCount = c.value("mirror", 0);
         m.holeCount = c.value("hole", 0);
@@ -940,6 +955,15 @@ LoadedPart loadPart(const QString& path) {
                 const auto side = j.value("side", "both");
                 p.side = side == "first" ? kernel::RibSide::First
                          : side == "second" ? kernel::RibSide::Second : kernel::RibSide::Both;
+            } else if (type == "emboss") {
+                f.type = FeatureType::Emboss;
+                EmbossParams& p = f.emboss;
+                p.sketch = uuid(j, "sketch");
+                if (j.contains("face")) {
+                    p.face = faceRefFrom(j.at("face"));
+                }
+                p.engrave = j.value("engrave", false);
+                p.height = j.value("height", p.height);
             } else if (type == "thread") {
                 f.type = FeatureType::Thread;
                 ThreadParams& p = f.thread;

@@ -176,8 +176,9 @@ constexpr double kModelLimit = 1e6;
 // Whether `shape` stays within kModelLimit of the origin (an empty shape does).
 bool withinModelLimit(const TopoDS_Shape& shape);
 
-// The booleans refuse operands beyond the model limit.
-NamedShape fuse(const NamedShape& a, const NamedShape& b, std::string* error = nullptr);
+// The booleans refuse operands beyond the model limit. They merge faces and edges that continue one
+// another, unless `simplify` is false (merging the edges round letters of text spoils them).
+NamedShape fuse(const NamedShape& a, const NamedShape& b, std::string* error = nullptr, bool simplify = true);
 // Whether `shapes` overlap one another far more than rows of neighbours do (going by their bounding
 // boxes: more than 8 overlaps a shape), as copies of a body turned about an axis through it.
 bool crowded(const std::vector<NamedShape>& shapes);
@@ -186,7 +187,7 @@ bool crowded(const std::vector<NamedShape>& shapes);
 // with the square of the overlaps (30 copies of a box turned about its middle: 1.1 s instead of 14 s).
 // Null, with `error`, if a union fails.
 NamedShape fuseInPairs(std::vector<NamedShape> shapes, std::string* error = nullptr);
-NamedShape cut(const NamedShape& body, const NamedShape& tool, std::string* error = nullptr);
+NamedShape cut(const NamedShape& body, const NamedShape& tool, std::string* error = nullptr, bool simplify = true);
 // What `a` and `b` share (null result shape when nothing).
 NamedShape common(const NamedShape& a, const NamedShape& b, std::string* error = nullptr);
 

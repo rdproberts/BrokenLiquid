@@ -342,6 +342,7 @@ private:
     void runRibDomeDemo();
     void runCurveDemo();
     void runThreadDemo();
+    void runEmbossDemo();
     void runShellDemo(bool stopInPanel);      // after the part demo: hollow the bracket out
     void runDraftDemo(bool stopInPanel);      // after the part demo: draft the outer faces
     void runPlaneDemo(bool stopInPanel);      // after the part demo: a plane, a sketch on it, a boss

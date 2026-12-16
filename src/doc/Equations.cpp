@@ -85,6 +85,9 @@ std::vector<Slot> slotsOf(PartModel& m) {
             add("Draft", Kind::Angle, &f.rib.draft, Slot::Range::Any);
             break;
         case FeatureType::Dome: add("Height", Kind::Length, &f.dome.height, Slot::Range::Any); break;
+        case FeatureType::Emboss:
+            add(f.emboss.engrave ? "Depth" : "Height", Kind::Length, &f.emboss.height);
+            break;
         case FeatureType::Thread: {
             ThreadParams& p = f.thread;
             if (p.size.isEmpty()) {

@@ -1757,12 +1757,14 @@ bool withinModelLimit(const TopoDS_Shape& shape) {
     return std::max({-x0, -y0, -z0, x1, y1, z1}) <= kModelLimit;
 }
 
-NamedShape fuse(const NamedShape& a, const NamedShape& b, std::string* error) {
+NamedShape fuse(const NamedShape& a, const NamedShape& b, std::string* error, bool simplify) {
     BRepAlgoAPI_Fuse op;
     if (!runBoolean(op, a.shape, b.shape, error)) {
         return {};
     }
-    op.SimplifyResult(true, true);
+    if (simplify) {
+        op.SimplifyResult(true, true);
+    }
     NamedShape r;
     r.shape = singleSolidOrSelf(op.Shape());
     carryNames(op, a, r);
@@ -1815,12 +1817,14 @@ NamedShape fuseInPairs(std::vector<NamedShape> shapes, std::string* error) {
     return std::move(shapes.front());
 }
 
-NamedShape cut(const NamedShape& body, const NamedShape& tool, std::string* error) {
+NamedShape cut(const NamedShape& body, const NamedShape& tool, std::string* error, bool simplify) {
     BRepAlgoAPI_Cut op;
     if (!runBoolean(op, body.shape, tool.shape, error)) {
         return {};
     }
-    op.SimplifyResult(true, true);
+    if (simplify) {
+        op.SimplifyResult(true, true);
+    }
     NamedShape r;
     r.shape = singleSolidOrSelf(op.Shape());
     carryNames(op, body, r);

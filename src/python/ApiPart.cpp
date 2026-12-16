@@ -54,6 +54,7 @@ QString nextName(doc::PartModel& m, const doc::Feature& f) {
     case FeatureType::Rib: return f.rib.web ? numbered("Web", m.webCount) : numbered("Rib", m.ribCount);
     case FeatureType::Dome: return numbered("Dome", m.domeCount);
     case FeatureType::Thread: return numbered("Thread", m.threadCount);
+    case FeatureType::Emboss: return f.emboss.engrave ? numbered("Engrave", m.engraveCount) : numbered("Emboss", m.embossCount);
     case FeatureType::Curve:
         switch (f.curve.kind) {
         case doc::CurveKind::Helix: return numbered("Helix", m.helixCount);
@@ -411,6 +412,24 @@ PySketch newSketch(const PyPart& part, const py::object& on, const std::string& 
 
 // --- Features -------------------------------------------------------------------------------------------
 
+// part.emboss and part.engrave.
+auto emboss(bool engrave) {
+    return [engrave](const PyPart& part, const PySketch& sketch, const PyFace& face, const py::object& height,
+                     const std::string& name) {
+        sameDocument(part, face);
+        doc::Feature f;
+        f.type = FeatureType::Emboss;
+        f.emboss.sketch = sketchId(part, sketch);
+        f.emboss.face = face.ref;
+        f.emboss.engrave = engrave;
+        f.emboss.height = lengthOf(height, part.get().units());
+        if (!(f.emboss.height > 0)) {
+            throw Error(engrave ? "Give the engraving a depth above zero." : "Give the emboss a height above zero.");
+        }
+        return add(part, std::move(f), name);
+    };
+}
+
 auto wall(bool web) {
     return [web](const PyPart& part, const PySketch& sketch, const py::object& thickness, const std::string& side,
                  bool normal, bool reverse, const py::object& draft, const std::string& name) {
@@ -640,6 +659,7 @@ const char* typeName(FeatureType type) {
     case FeatureType::Dome: return "dome";
     case FeatureType::Curve: return "curve";
     case FeatureType::Thread: return "thread";
+    case FeatureType::Emboss: return "emboss";
     case FeatureType::Shell: return "shell";
     case FeatureType::Draft: return "draft";
     case FeatureType::Plane: return "plane";
@@ -1175,6 +1195,11 @@ void definePart(py::module_& m) {
             "\"M10x1.25\", \"1/4-20 UNC\", \"3/8-24 UNF\", \"G1/4\"); without it, the metric size that suits the face, "
             "or a custom diameter and pitch. It starts at one end of the face (the other with flip=True), offset from "
             "it, and runs its whole length or length. clearance adds play for 3D printing.")
+        .def("emboss", emboss(false), "sketch"_a, "face"_a, "height"_a = 1.0, py::kw_only(), "name"_a = "",
+             "Raise a sketch's closed shapes and text from a face: a flat face parallel to the sketch, or a "
+             "cylinder whose axis lies along the sketch plane, round which they wrap on the side the sketch's normal points to.")
+        .def("engrave", emboss(true), "sketch"_a, "face"_a, "depth"_a = 0.5, py::kw_only(), "name"_a = "",
+             "Cut a sketch's closed shapes and text into a face, flat or cylindrical, as for emboss.")
         .def("rib", wall(false), "sketch"_a, "thickness"_a, py::kw_only(), "side"_a = "both",
              "normal"_a = false, "reverse"_a = false, "draft"_a = 0.0, "name"_a = "",
              "Grow an open chain of lines or arcs to the body. Growth is to the right of the chord from "
