@@ -71,6 +71,12 @@ QString nextName(doc::PartModel& m, const doc::Feature& f) {
     case FeatureType::Plane: return numbered("Plane", m.planeCount);
     case FeatureType::Mirror: return numbered("Mirror", m.mirrorCount);
     case FeatureType::Pattern:
+        if (f.pattern.type == doc::PatternType::Curve) {
+            return numbered("CurvePattern", m.curvePatternCount);
+        }
+        if (f.pattern.type == doc::PatternType::Fill) {
+            return numbered("FillPattern", m.fillPatternCount);
+        }
         return f.pattern.type == doc::PatternType::Linear ? numbered("LinearPattern", m.linearPatternCount)
                                                           : numbered("CircularPattern", m.circularPatternCount);
     case FeatureType::Hole: return numbered("Hole", m.holeCount);
@@ -156,7 +162,9 @@ void changeDimensions(const PyPart& part, const QString& what, const std::functi
             const auto& f = m.features[i];
             const bool extrude = f.type == FeatureType::Extrude && f.extrude.thin.enabled;
             const bool revolve = f.type == FeatureType::Revolve && f.revolve.thin.enabled;
-            if (!extrude && !revolve && f.type != FeatureType::Primitive && f.type != FeatureType::Rib &&
+            const bool pattern = f.type == FeatureType::Pattern &&
+                (f.pattern.type == doc::PatternType::Curve || f.pattern.type == doc::PatternType::Fill);
+            if (!extrude && !revolve && !pattern && f.type != FeatureType::Primitive && f.type != FeatureType::Rib &&
                 f.type != FeatureType::Dome && f.type != FeatureType::Scale) {
                 continue;
             }
@@ -166,6 +174,12 @@ void changeDimensions(const PyPart& part, const QString& what, const std::functi
                 fail(QStringLiteral("%1: %2").arg(f.name, f.message));
             }
             if (changed && (f.state == doc::FeatureState::Suppressed || f.state == doc::FeatureState::RolledBack)) {
+                if (pattern) {
+                    if (f.pattern.count < 2 || f.pattern.count > 1000) {
+                        throw Error("Choose 2 to 1000 instances.");
+                    }
+                    continue;
+                }
                 if (extrude || revolve) {
                     const auto* sk = m.sketch(extrude ? f.extrude.sketch : f.revolve.sketch);
                     const auto& thin = extrude ? f.extrude.thin : f.revolve.thin;
@@ -1454,6 +1468,88 @@ void definePart(py::module_& m) {
              "name"_a = "",
              "Holes at positions (x, y) on a face, or at the points of a sketch. `kind`: \"simple\", \"counterbore\", "
              "\"countersink\" or \"tapped\"; `size`: \"M6\", \"1/4\" ...; through everything without a depth.")
+        .def(
+            "pattern",
+            [](const PyPart& part, const py::object& what, const py::object& path, const py::object& fill,
+               const py::object& count, const py::object& spacing, bool turn, bool reverse,
+               const std::string& layout, const py::object& angle, const py::object& margin,
+               const std::vector<int>& skip, bool merge, const std::string& name) {
+                if (path.is_none() == fill.is_none()) {
+                    throw Error("Choose either a path or a fill boundary.");
+                }
+                doc::Feature f;
+                f.type = FeatureType::Pattern;
+                auto& p = f.pattern;
+                try {
+                    patternSource(part, what, p);
+                } catch (const py::cast_error&) {
+                    throw Error("Choose a feature, a body or a list of the same kind.");
+                }
+                if (!what.is_none() && p.features.empty() && p.bodies.empty()) {
+                    throw Error("Choose what to copy.");
+                }
+                p.merge = merge;
+                p.skip = skip;
+                if (!count.is_none()) {
+                    try {
+                        p.count = count.cast<int>();
+                    } catch (const py::cast_error&) {
+                        throw Error("Give a whole number of instances.");
+                    }
+                }
+                if (!spacing.is_none()) {
+                    p.spacing = lengthOf(spacing, part.get().units());
+                }
+                if (!path.is_none()) {
+                    p.type = doc::PatternType::Curve;
+                    p.equal = spacing.is_none();
+                    p.turn = turn;
+                    p.reverse = reverse;
+                    if (py::isinstance<PySketch>(path)) {
+                        p.sketch = sketchId(part, path.cast<PySketch>());
+                    } else {
+                        try {
+                            for (const PyEdge& e : listOf<PyEdge>(path)) {
+                                sameDocument(part, e);
+                                p.edges.push_back(e.ref());
+                            }
+                        } catch (const py::cast_error&) {
+                            throw Error("Choose a path sketch or a chain of model edges.");
+                        }
+                    }
+                } else {
+                    p.type = doc::PatternType::Fill;
+                    p.limitFill = !count.is_none();
+                    p.margin = lengthOf(margin, part.get().units());
+                    p.angle = degreesOf(angle);
+                    if (py::isinstance<PySketch>(fill)) {
+                        p.sketch = sketchId(part, fill.cast<PySketch>());
+                    } else if (py::isinstance<PyFace>(fill)) {
+                        const auto face = fill.cast<PyFace>();
+                        sameDocument(part, face);
+                        p.face = face.ref;
+                    } else {
+                        throw Error("Fill a flat face or a closed sketch.");
+                    }
+                    if (layout == "staggered") {
+                        p.layout = doc::FillLayout::Staggered;
+                    } else if (layout == "rings") {
+                        p.layout = doc::FillLayout::Rings;
+                    } else if (layout != "square") {
+                        throw Error("Choose 'square', 'staggered' or 'rings' for the layout.");
+                    }
+                }
+                return add(part, std::move(f), name);
+            },
+            "what"_a, py::kw_only(), "path"_a = py::none(), "fill"_a = py::none(), "count"_a = py::none(),
+            "spacing"_a = py::none(), "turn"_a = false, "reverse"_a = false, "layout"_a = "square",
+            "angle"_a = 0.0, "margin"_a = 0.0, "skip"_a = std::vector<int>{}, "merge"_a = true, "name"_a = "",
+            "Copy features or bodies along a path sketch or connected model edges. The original is at "
+            "station zero. Give count (default 3) and optionally spacing, otherwise use the whole path. "
+            "Use turn=True to follow its tangent. Or fill a flat face or closed sketch with features on "
+            "a 'square' or 'staggered' grid or 'rings' centred on the seed. Set spacing (default 10 mm), "
+            "angle, boundary margin and optionally a count limit. Count includes the original, skip lists "
+            "copy numbers starting at 1. Use merge=False for separate body copies.")
         .def(
             "linear_pattern",
             [](const PyPart& p, const py::object& what, const py::object& direction, const py::object& spacing, int count,

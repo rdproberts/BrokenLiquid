@@ -364,6 +364,8 @@ bool savePart(const PartModel& m, const QString& path, QString* error, const QBy
     for (size_t i = 0; i < primitiveNames.size(); ++i) {
         model["counters"][primitiveKey(i)] = m.primitiveCounts[i];
     }
+    model["counters"]["curvePattern"] = m.curvePatternCount;
+    model["counters"]["fillPattern"] = m.fillPatternCount;
     model["counters"]["rib"] = m.ribCount;
     model["counters"]["web"] = m.webCount;
     model["counters"]["dome"] = m.domeCount;
@@ -689,7 +691,25 @@ bool savePart(const PartModel& m, const QString& path, QString* error, const QBy
         case FeatureType::Pattern: {
             const PatternParams& p = f.pattern;
             j["type"] = "pattern";
-            j["kind"] = p.type == PatternType::Circular ? "circular" : "linear";
+            if (p.type == PatternType::Curve) {
+                j["kind"] = "curve";
+                j["sketch"] = idOf(p.sketch);
+                j["edges"] = edgesJson(p.edges);
+                j["equal"] = p.equal;
+                j["turn"] = p.turn;
+            } else if (p.type == PatternType::Fill) {
+                j["kind"] = "fill";
+                j["sketch"] = idOf(p.sketch);
+                if (p.face) {
+                    j["face"] = faceRefJson(*p.face);
+                }
+                j["layout"] = p.layout == FillLayout::Rings ? "rings"
+                              : p.layout == FillLayout::Staggered ? "staggered" : "square";
+                j["margin"] = p.margin;
+                j["limitFill"] = p.limitFill;
+            } else {
+                j["kind"] = p.type == PatternType::Circular ? "circular" : "linear";
+            }
             j["features"] = idsJson(p.features);
             j["bodies"] = idsJson(p.bodies);
             j["direction"] = axisRefJson(p.direction);
@@ -1050,6 +1070,8 @@ LoadedPart loadPart(const QString& path) {
             m.primitiveCounts[i] = c.value(primitiveKey(i), 0);
         }
         m.linearPatternCount = c.value("linearPattern", 0);
+        m.curvePatternCount = c.value("curvePattern", 0);
+        m.fillPatternCount = c.value("fillPattern", 0);
         m.circularPatternCount = c.value("circularPattern", 0);
         m.rollback = model.value("rollback", -1);
 
@@ -1308,7 +1330,27 @@ LoadedPart loadPart(const QString& path) {
             } else if (type == "pattern") {
                 f.type = FeatureType::Pattern;
                 PatternParams& p = f.pattern;
-                p.type = j.value("kind", std::string("linear")) == "circular" ? PatternType::Circular : PatternType::Linear;
+                const auto kind = j.value("kind", "linear");
+                if (kind == "curve") {
+                    p.type = PatternType::Curve;
+                    p.sketch = uuid(j, "sketch");
+                    p.edges = edgesFrom(j);
+                    p.equal = j.value("equal", true);
+                    p.turn = j.value("turn", false);
+                } else if (kind == "fill") {
+                    p.type = PatternType::Fill;
+                    p.sketch = uuid(j, "sketch");
+                    if (j.contains("face")) {
+                        p.face = faceRefFrom(j.at("face"));
+                    }
+                    const auto layout = j.value("layout", "square");
+                    p.layout = layout == "rings" ? FillLayout::Rings
+                               : layout == "staggered" ? FillLayout::Staggered : FillLayout::Square;
+                    p.margin = j.value("margin", 0.0);
+                    p.limitFill = j.value("limitFill", false);
+                } else {
+                    p.type = kind == "circular" ? PatternType::Circular : PatternType::Linear;
+                }
                 p.features = idsFrom(j, "features");
                 p.bodies = idsFrom(j, "bodies");
                 if (j.contains("direction")) {

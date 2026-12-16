@@ -55,6 +55,10 @@ QString iconFor(const doc::Feature& f) {
     case doc::FeatureType::Sweep: return f.sweep.cut ? QStringLiteral("sweep-cut") : QStringLiteral("sweep");
     case doc::FeatureType::Loft: return f.loft.cut ? QStringLiteral("loft-cut") : QStringLiteral("loft");
     case doc::FeatureType::Pattern:
+        if (f.pattern.type == doc::PatternType::Curve || f.pattern.type == doc::PatternType::Fill) {
+            return f.pattern.type == doc::PatternType::Curve ? QStringLiteral("curve-pattern")
+                                                             : QStringLiteral("fill-pattern");
+        }
         return f.pattern.type == doc::PatternType::Circular ? QStringLiteral("circular-pattern")
                                                              : QStringLiteral("linear-pattern");
     case doc::FeatureType::Unknown: return QStringLiteral("addon");

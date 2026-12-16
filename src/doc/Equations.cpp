@@ -176,7 +176,18 @@ std::vector<Slot> slotsOf(PartModel& m) {
             }
             break;
         case FeatureType::Pattern:
-            if (f.pattern.type == PatternType::Linear) {
+            if (f.pattern.type == PatternType::Curve || f.pattern.type == PatternType::Fill) {
+                if (f.pattern.type == PatternType::Curve || f.pattern.limitFill) {
+                    count("Count", &f.pattern.count);
+                }
+                if (f.pattern.type == PatternType::Fill || !f.pattern.equal) {
+                    add("Spacing", Kind::Length, &f.pattern.spacing);
+                }
+                if (f.pattern.type == PatternType::Fill) {
+                    add("Margin", Kind::Length, &f.pattern.margin, Slot::Range::NonNegative);
+                    add("Angle", Kind::Angle, &f.pattern.angle, Slot::Range::Any);
+                }
+            } else if (f.pattern.type == PatternType::Linear) {
                 add("Spacing", Kind::Length, &f.pattern.spacing);
                 count("Count", &f.pattern.count);
                 add("Spacing2", Kind::Length, &f.pattern.spacing2);

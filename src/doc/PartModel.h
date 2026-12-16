@@ -494,7 +494,8 @@ struct ScaleParams {
     bool operator==(const ScaleParams&) const = default;
 };
 
-enum class PatternType { Linear, Circular };
+enum class PatternType { Linear, Circular, Curve, Fill };
+enum class FillLayout { Square, Staggered, Rings };
 
 // Sweep and Sweep Cut (PLAN.md 6.7): a sketch's closed contours swept along the lines and arcs of
 // another sketch.
@@ -548,9 +549,9 @@ struct HoleParams {
     bool operator==(const HoleParams&) const = default;
 };
 
-// Linear and Circular Pattern (PLAN.md 6.7): copies of features (their extruded or revolved solid,
+// Patterns copy features (their extruded or revolved solid,
 // added or cut again at each place) or of whole bodies, in rows along one or two directions or
-// round an axis. Instances are numbered from 0 (the original) along direction 1 first.
+// round an axis, along a curve or within a region. Instance 0 is the original.
 struct PatternParams {
     PatternType type = PatternType::Linear;
     std::vector<QUuid> features; // the features to copy (extrudes, revolves, holes) ...
@@ -567,6 +568,14 @@ struct PatternParams {
     int count2 = 2;
     bool merge = true;           // bodies: copies merge into the bodies they touch
     std::vector<int> skip;       // instance numbers to leave out
+    QUuid sketch;                // curve path or fill boundary
+    std::vector<kernel::EdgeRef> edges; // model edges instead of a path sketch
+    bool equal = true;           // distribute over the whole curve
+    bool turn = false;           // follow the tangent
+    std::optional<kernel::FaceRef> face; // fill boundary instead of a sketch
+    FillLayout layout = FillLayout::Square;
+    double margin = 0.0;
+    bool limitFill = false;      // stop after count instances
 
     bool operator==(const PatternParams&) const = default;
 };
@@ -688,6 +697,7 @@ struct Feature {
         switch (type) {
         case FeatureType::SplitBody:
         case FeatureType::SplitFace: return split.sketch.isNull() ? std::vector<QUuid>{} : std::vector{split.sketch};
+        case FeatureType::Pattern: return pattern.sketch.isNull() ? std::vector<QUuid>{} : std::vector{pattern.sketch};
         case FeatureType::Rib: return {rib.sketch};
         case FeatureType::Emboss: return {emboss.sketch};
         case FeatureType::Curve:
@@ -764,6 +774,7 @@ struct PartModel {
     int mirrorCount = 0;     // "Mirror1", ...
     int linearPatternCount = 0;   // "LinearPattern1", ...
     int circularPatternCount = 0; // "CircularPattern1", ...
+    int curvePatternCount = 0, fillPatternCount = 0;
     int holeCount = 0;            // "Hole1", ...
     int sweepCount = 0;           // "Sweep1", ...
     int sweepCutCount = 0;        // "SweepCut1", ...

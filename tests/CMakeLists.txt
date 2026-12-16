@@ -40,6 +40,7 @@ add_executable(bl_tests
     test_plane.cpp
     test_mirror.cpp
     test_pattern.cpp
+    test_curve_fill.cpp
     test_hole.cpp
     test_sweep_loft.cpp
     test_primitives.cpp

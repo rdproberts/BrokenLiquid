@@ -2,6 +2,7 @@
 
 #include "doc/Rebuild.h"
 #include "kernel/Naming.h"
+#include "sketch/Geometry.h"
 #include "sketch/Operations.h"
 
 #include <BRepAdaptor_Curve.hxx>
@@ -319,6 +320,55 @@ doc::PartModel splitScaleBlock() {
     for (const auto& piece : m.bodies) {
         scale.scale.bodies.push_back(piece.id);
     }
+    return m;
+}
+
+doc::PartModel curveFillPlate() {
+    doc::PartModel m;
+    auto& plate = m.features.emplace_back();
+    plate.type = doc::FeatureType::Primitive;
+    plate.primitive.width = 80;
+    plate.primitive.depth = 60;
+    plate.primitive.height = 10;
+    auto& hole = m.features.emplace_back();
+    hole.type = doc::FeatureType::Primitive;
+    hole.primitive.kind = doc::PrimitiveKind::Cylinder;
+    hole.primitive.diameter = 4;
+    hole.primitive.cut = true;
+    const auto seed = hole.id;
+    auto& boundary = m.sketches.emplace_back();
+    sketch::addRectangle(boundary.sketch, {-35, -25}, {35, 25});
+    auto& outline = m.features.emplace_back();
+    outline.type = doc::FeatureType::Sketch;
+    outline.id = boundary.id;
+    auto& fill = m.features.emplace_back();
+    fill.type = doc::FeatureType::Pattern;
+    fill.pattern.type = doc::PatternType::Fill;
+    fill.pattern.sketch = boundary.id;
+    fill.pattern.features = {seed};
+    fill.pattern.spacing = 10;
+    fill.pattern.margin = 2;
+    auto& pin = m.features.emplace_back();
+    pin.type = doc::FeatureType::Primitive;
+    pin.primitive.merge = false;
+    pin.primitive.y = 50;
+    pin.primitive.width = 4;
+    pin.primitive.depth = 2;
+    pin.body = QUuid::createUuid();
+    const auto body = pin.body;
+    auto& path = m.sketches.emplace_back();
+    path.sketch.addArc(0, 70, 0, 50, 0, 90);
+    auto& arc = m.features.emplace_back();
+    arc.type = doc::FeatureType::Sketch;
+    arc.id = path.id;
+    auto& curve = m.features.emplace_back();
+    curve.type = doc::FeatureType::Pattern;
+    curve.pattern.type = doc::PatternType::Curve;
+    curve.pattern.sketch = path.id;
+    curve.pattern.bodies = {body};
+    curve.pattern.count = 4;
+    curve.pattern.turn = true;
+    curve.pattern.merge = false;
     return m;
 }
 

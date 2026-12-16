@@ -1,6 +1,7 @@
 #include "doc/Rebuild.h"
 
 #include "doc/Equations.h"
+#include "doc/PatternLayout.h"
 #include "doc/ThinProfile.h"
 #include "kernel/Curves.h"
 #include "kernel/Emboss.h"
@@ -2539,7 +2540,11 @@ void buildHole(PartModel& m, Feature& f, int index, BuildState& state) {
 void buildPattern(PartModel& m, Feature& f, int index, BuildState& state) {
     const PatternParams& p = f.pattern;
     QString why;
-    const auto moves = patternMoves(p, state, &why);
+    if (!p.sketch.isNull() && !usableSketch(m, f, index, p.sketch)) {
+        return;
+    }
+    bool repaired = false;
+    const auto moves = layoutPattern(p, state, m, &why, &repaired);
     if (!moves) {
         setError(f, why);
         return;
@@ -2683,7 +2688,10 @@ void buildPattern(PartModel& m, Feature& f, int index, BuildState& state) {
             }
         }
     }
-    if (missed > 0) {
+    if (repaired) {
+        f.state = FeatureState::Warning;
+        f.message = tr("A path edge or fill face was matched by shape. Check the pattern.");
+    } else if (missed > 0) {
         f.state = FeatureState::Warning;
         f.message = missed == 1 ? tr("A copy misses the body and cuts nothing.")
                                 : tr("%1 copies miss the body and cut nothing.").arg(missed);
