@@ -5,7 +5,9 @@
 #include "bl/Version.h"
 #include "core/Paths.h"
 
+#include <QCryptographicHash>
 #include <QDir>
+#include <QDirIterator>
 #include <QFile>
 #include <QFileInfo>
 
@@ -561,7 +563,8 @@ std::vector<Interpreter::Plugin> Interpreter::findPlugins(const QString& folder)
         for (const py::handle item : m->call("plugins")(u8(folder)).cast<py::list>()) {
             const auto d = item.cast<py::dict>();
             const auto text = [&d](const char* key) { return q(d[key].cast<std::string>()); };
-            Plugin p{text("id"), text("name"), text("version"), text("description"), text("folder"), {}, text("error")};
+            Plugin p{text("id"), text("name"), text("version"), text("description"), text("folder"), {}, text("error"), {}, {}};
+            p.hash = pluginHash(p.folder, &p.files);
             for (const py::handle command : d["commands"].cast<py::list>()) {
                 const auto c = command.cast<std::vector<std::string>>();
                 p.commands.push_back({q(c[0]), q(c[1]), q(c[2]), q(c[3]), q(c[4])});
@@ -572,6 +575,37 @@ std::vector<Interpreter::Plugin> Interpreter::findPlugins(const QString& folder)
         spdlog::error("plugins: {}", e.what());
     }
     return all;
+}
+
+QString Interpreter::pluginHash(const QString& folder, QStringList* files) {
+    const QDir root(folder);
+    QStringList found;
+    QDirIterator it(folder, QDir::Files | QDir::Hidden | QDir::NoSymLinks, QDirIterator::Subdirectories);
+    while (it.hasNext()) {
+        const QString relative = root.relativeFilePath(it.next());
+        if (!relative.contains(QLatin1String("__pycache__/")) && !relative.endsWith(QLatin1String(".pyc"))) {
+            found << relative;
+        }
+    }
+    found.sort(Qt::CaseInsensitive);
+    QCryptographicHash hash(QCryptographicHash::Sha256);
+    for (const QString& relative : std::as_const(found)) {
+        QFile file(root.filePath(relative));
+        hash.addData(relative.toUtf8());
+        hash.addData(QByteArrayView("\0", 1));
+        if (file.open(QIODevice::ReadOnly)) {
+            const QByteArray bytes = file.readAll();
+            hash.addData(QByteArray::number(bytes.size()));
+            hash.addData(QByteArrayView("\0", 1));
+            hash.addData(bytes);
+        } else {
+            hash.addData("unreadable"); // and so not what was approved
+        }
+    }
+    if (files) {
+        *files = found;
+    }
+    return QString::fromLatin1(hash.result().toHex());
 }
 
 bool Interpreter::runPlugin(const Plugin& plugin, const PluginCommand& command) {

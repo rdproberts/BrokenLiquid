@@ -28,6 +28,8 @@
 #include <QFileInfo>
 #include <QMenu>
 #include <QMessageBox>
+#include <QPushButton>
+#include <QTimer>
 #include <QStandardPaths>
 #include <QStringList>
 #include <QTabWidget>
@@ -39,6 +41,19 @@ namespace bl::ui {
 namespace {
 
 QString pluginFolder() { return QString::fromStdWString((paths::configDir() / "plugins").wstring()); }
+
+// What the user allowed: the hash of each plugin's files by its folder's name.
+QString allowedHash(const QString& id) {
+    const nlohmann::json allowed = Settings::global().get<nlohmann::json>("plugins.allowed", nlohmann::json::object());
+    const auto it = allowed.find(id.toStdString());
+    return it != allowed.end() && it->is_string() ? QString::fromStdString(it->get<std::string>()) : QString();
+}
+void allow(const QString& id, const QString& hash) {
+    nlohmann::json allowed = Settings::global().get<nlohmann::json>("plugins.allowed", nlohmann::json::object());
+    allowed[id.toStdString()] = hash.toStdString();
+    Settings::global().set("plugins.allowed", allowed);
+    Settings::global().save();
+}
 
 } // namespace
 
@@ -445,6 +460,14 @@ void MainWindow::loadPlugins() {
             spdlog::warn("plugin {}: {}", p.id.toStdString(), p.error.toStdString());
             continue;
         }
+        if (allowedHash(p.id) != p.hash) {
+            // Code nobody has looked at yet, or that changed since: it waits to be allowed.
+            auto* a = new QAction(icon(QStringLiteral("addon")), tr("%1: Allow to Run…").arg(p.name), this);
+            connect(a, &QAction::triggered, this, [this, i] { askToAllowPlugin(i)->open(); });
+            put(a);
+            spdlog::info("plugin {} {}: waits to be allowed", p.name.toStdString(), p.version.toStdString());
+            continue;
+        }
         for (size_t c = 0; c < p.commands.size(); ++c) {
             const python::Interpreter::PluginCommand& command = p.commands[c];
             CommandSpec s;
@@ -462,6 +485,18 @@ void MainWindow::loadPlugins() {
             put(m_registry->add(s, [this, i, c] {
                 const python::Interpreter::Plugin plugin = m_plugins[i];
                 const python::Interpreter::PluginCommand chosen = plugin.commands[c];
+                if (python::Interpreter::pluginHash(plugin.folder) != allowedHash(plugin.id)) {
+                    showStatus(tr("%1 changed since it was allowed: it runs again once you allow it.").arg(plugin.name), 8000);
+                    QTimer::singleShot(0, this, [this, id = plugin.id] { // not while this command's action is in use
+                        loadPlugins(); // with what is there now
+                        for (size_t again = 0; again < m_plugins.size(); ++again) {
+                            if (m_plugins[again].id == id && m_plugins[again].error.isEmpty()) {
+                                askToAllowPlugin(again)->open();
+                            }
+                        }
+                    });
+                    return;
+                }
                 bool ok = false;
                 runPython(chosen.text, m_scriptFolder, [&] { ok = python::Interpreter::instance().runPlugin(plugin, chosen); });
                 if (!ok) {
@@ -506,7 +541,72 @@ void MainWindow::runAssistantDemo() {
     });
 }
 
+QMessageBox* MainWindow::askToAllowPlugin(size_t index) {
+    const python::Interpreter::Plugin& p = m_plugins[index];
+    QStringList adds;
+    for (const python::Interpreter::PluginCommand& c : p.commands) {
+        adds << QStringLiteral("• %1  (%2)").arg(c.text, c.call);
+    }
+    QStringList files;
+    qint64 bytes = 0;
+    for (const QString& f : p.files) {
+        const qint64 size = QFileInfo(QDir(p.folder).filePath(f)).size();
+        bytes += size;
+        files << QStringLiteral("%1  (%2 bytes)").arg(f).arg(size);
+    }
+    auto* box = new QMessageBox(QMessageBox::Question, tr("Allow a Plugin"),
+                                tr("Allow the plugin “%1”%2 to run?").arg(p.name, p.version.isEmpty() ? QString() : QLatin1Char(' ') + p.version),
+                                QMessageBox::NoButton, this);
+    box->setAttribute(Qt::WA_DeleteOnClose);
+    QString info = p.description.isEmpty() ? QString() : p.description + QStringLiteral("\n\n");
+    info += tr("A plugin is Python code. It can do anything BrokenLiquid can, with your files too, so allow only plugins "
+               "from people you trust.");
+    info += QStringLiteral("\n\n") + (adds.isEmpty() ? tr("It adds no commands.") : tr("It adds:\n%1").arg(adds.join(QLatin1Char('\n'))));
+    info += QStringLiteral("\n\n") + tr("If any of its files change, BrokenLiquid asks again.");
+    box->setInformativeText(info);
+    box->setDetailedText(tr("Folder: %1\n\n%n file(s), %2 bytes:\n%3\n\nSHA-256 of the files: %4", nullptr, static_cast<int>(p.files.size()))
+                             .arg(QDir::toNativeSeparators(p.folder))
+                             .arg(bytes)
+                             .arg(files.join(QLatin1Char('\n')), p.hash));
+    QPushButton* const yes = box->addButton(tr("Allow"), QMessageBox::AcceptRole);
+    box->setDefaultButton(box->addButton(tr("Not Now"), QMessageBox::RejectRole));
+    const QString id = p.id, hash = p.hash, name = p.name;
+    connect(box, &QMessageBox::buttonClicked, this, [this, yes, id, hash, name](QAbstractButton* clicked) {
+        if (clicked != yes) {
+            return;
+        }
+        allow(id, hash);
+        spdlog::info("plugin {} allowed ({})", name.toStdString(), hash.left(12).toStdString());
+        QTimer::singleShot(0, this, [this, name] {
+            loadPlugins();
+            showStatus(tr("%1 is allowed: its commands are in Tools > Plugins.").arg(name), 6000);
+        });
+    });
+    return box;
+}
+
 void MainWindow::runScriptDemo(const QString& demo) {
+    if (demo == QLatin1String("python-plugin")) { // the question before a new plugin runs (not answered)
+        const QDir plugins(QString::fromStdWString((paths::localDataDir() / "demo-plugins").wstring()));
+        plugins.mkpath(QStringLiteral("gears"));
+        const auto put = [&plugins](const char* name, const char* text) {
+            QFile file(plugins.filePath(QLatin1String(name)));
+            return file.open(QIODevice::WriteOnly | QIODevice::Truncate) && file.write(text) > 0;
+        };
+        put("gears/plugin.toml", "name = 'Gears'\nversion = '1.2'\ndescription = 'Spur and helical gears from module and teeth.'\n"
+                                 "[[commands]]\nid = 'spur'\ntext = 'Spur Gear'\ncall = 'main:spur'\n");
+        put("gears/main.py", "def spur():\n    pass\n");
+        m_plugins = python::Interpreter::instance().findPlugins(plugins.path());
+        if (m_plugins.empty()) {
+            spdlog::error("demo python-plugin: no plugin found");
+            return;
+        }
+        QMessageBox* box = askToAllowPlugin(0);
+        box->open();
+        spdlog::info("demo python-plugin: asks about {} ({} file(s), {})", m_plugins[0].name.toStdString(), m_plugins[0].files.size(),
+                     m_plugins[0].hash.left(12).toStdString());
+        return;
+    }
     showConsole(true);
     const auto type = [this](const char* line) { emit console().lineEntered(QString::fromLatin1(line)); };
     const size_t before = views().size();

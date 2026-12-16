@@ -1041,4 +1041,22 @@ TEST_F(Python, PluginsAreFoundRunAndReadAgain) {
     EXPECT_FALSE(python.runPlugin(found[1], found[1].commands[0]));
     EXPECT_TRUE(s_errors.contains(QStringLiteral("AttributeError"))) << s_errors.toStdString();
     EXPECT_TRUE(python.findPlugins(folder.filePath(QStringLiteral("nowhere"))).empty());
+
+    // What the user allows: every file, and nothing Python writes beside them.
+    const QString gears = folder.filePath(QStringLiteral("plugins/gears"));
+    EXPECT_EQ(found[1].files, (QStringList{QStringLiteral("main.py"), QStringLiteral("plugin.toml"), QStringLiteral("sizes.py")}));
+    EXPECT_EQ(found[1].hash.size(), 64);
+    const QString now = Interpreter::pluginHash(gears);
+    EXPECT_NE(now, found[1].hash); // main.py changed above
+    write(QStringLiteral("plugins/gears/__pycache__/main.cpython-314.pyc"), "compiled");
+    EXPECT_EQ(Interpreter::pluginHash(gears), now);
+    write(QStringLiteral("plugins/gears/data/teeth.csv"), "12\n");
+    QStringList files;
+    const QString withData = Interpreter::pluginHash(gears, &files);
+    EXPECT_NE(withData, now);
+    EXPECT_TRUE(files.contains(QStringLiteral("data/teeth.csv")));
+    // The same bytes under another name are another plugin.
+    ASSERT_TRUE(QFile::rename(folder.filePath(QStringLiteral("plugins/gears/data/teeth.csv")),
+                              folder.filePath(QStringLiteral("plugins/gears/data/teeth2.csv"))));
+    EXPECT_NE(Interpreter::pluginHash(gears), withData);
 }

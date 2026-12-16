@@ -28,6 +28,7 @@ class QDockWidget;
 class QLabel;
 class QLineEdit;
 class QMenu;
+class QMessageBox;
 class QNetworkAccessManager;
 class QShortcut;
 class QStackedWidget;
@@ -114,6 +115,8 @@ public:
     QDialog* reportProblem(bool openIssuePage = true);
     // Looks for plugins (again) and puts their commands into Tools > Plugins.
     void loadPlugins();
+    // Asks to allow m_plugins[index] to run, as it is now (to show with open()).
+    QMessageBox* askToAllowPlugin(size_t index);
 
     // Test hook: once the first frame and any pending import are done, optionally run a demo
     // ("measure", "section"), save a screenshot of the window to `pngPath` and quit with exit

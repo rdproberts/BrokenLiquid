@@ -202,9 +202,12 @@ def spur_gear():
     ...
 ```
 
-Its commands are under **Tools > Plugins** and in the command search (Ctrl+K). Files are read when a
-command first runs, and again when they changed; after changing `plugin.toml`, use **Look for Plugins
-Again**. A plugin with a mistake says so in the menu and the console, and does not disturb the rest.
+A new plugin does not run until you allow it: **Tools > Plugins** has "Gears: Allow to Run…", which
+shows what it adds, its files and a SHA-256 hash of them. Once allowed, its commands are under
+**Tools > Plugins** and in the command search (Ctrl+K). If any of its files change (an update, or your
+own edits while you write it), it asks again before the next run. Files are read when a command first
+runs, and again when they changed; after changing `plugin.toml`, use **Look for Plugins Again**. A
+plugin with a mistake says so in the menu and the console, and does not disturb the rest.
 
 Modules for all scripts go into `%APPDATA%\BrokenLiquid\python`. Pure Python packages can be put there
 with any Python: `pip install --target "%APPDATA%\BrokenLiquid\python" <package>`.

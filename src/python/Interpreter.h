@@ -70,7 +70,12 @@ public:
         QString folder;
         std::vector<PluginCommand> commands;
         QString error; // why it cannot be used
+        QString hash;  // pluginHash() of its folder
+        QStringList files;
     };
+    // SHA-256 (hex) of the files in a plugin's folder, with their names: what the user approves before
+    // it runs (PLAN.md 12.1). Python's own __pycache__ is left out. `files`: their paths in it, sorted.
+    static QString pluginHash(const QString& folder, QStringList* files = nullptr);
     std::vector<Plugin> findPlugins(const QString& folder);
     // Calls a plugin's function; false after an error, which was printed.
     bool runPlugin(const Plugin& plugin, const PluginCommand& command);
