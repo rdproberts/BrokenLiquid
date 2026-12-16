@@ -961,7 +961,8 @@ void MainWindow::buildMenus() {
     addAll(tutorials, {"learn.part", "learn.assembly", "learn.drawing"});
     addAll(help, {"help.basics"});
     help->addMenu(tutorials);
-    addAll(help, {"help.keys", "help.python", "help.assistant", nullptr, "help.graphics", "help.logs", nullptr, "help.updates", "help.about"});
+    addAll(help, {"help.keys", "help.python", "help.assistant", nullptr, "help.graphics", "help.logs", "help.report", nullptr, "help.updates",
+                  "help.about"});
 }
 
 void MainWindow::buildQuickAccess() {

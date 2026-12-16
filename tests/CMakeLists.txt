@@ -26,6 +26,7 @@ add_executable(bl_tests
     test_emboss.cpp
     test_mesh_solid.cpp
     test_joints.cpp
+    test_problem_report.cpp
     test_dxf.cpp
     test_features.cpp
     test_naming.cpp

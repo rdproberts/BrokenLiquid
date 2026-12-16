@@ -5,16 +5,24 @@
 #include "bl/Version.h"
 #include "core/CrashHandler.h"
 #include "core/Paths.h"
+#include "core/ProblemReport.h"
 #include "core/ProcessInfo.h"
 #include "core/Release.h"
 #include "core/Settings.h"
+#include "render/OcctViewer.h"
 #include "ui/CommandRegistry.h"
+#include "ui/DocumentView.h"
 #include "ui/HelpWindow.h"
 
 #include <spdlog/spdlog.h>
 
 #include <QApplication>
+#include <QCheckBox>
 #include <QClipboard>
+#include <QDateTime>
+#include <QLineEdit>
+#include <QSysInfo>
+#include <QVBoxLayout>
 #include <QCryptographicHash>
 #include <QDate>
 #include <QDir>
@@ -126,6 +134,8 @@ void MainWindow::registerHelpCommands() {
             tr("Let an assistant that speaks MCP model, measure and look at parts here"), [this] { showAssistantSetup(); });
     command("help.updates", tr("Check for Updates…"), "open", QKeySequence(), tr("Ask GitHub for the number of the latest version"),
             [this] { checkForUpdates(true); });
+    command("help.report", tr("Report a Problem…"), "report", QKeySequence(),
+            tr("A draft bug report to read, change and send from your browser"), [this] { reportProblem(); });
     command("help.about", tr("About BrokenLiquid"), "about", QKeySequence(), tr("Version and licences"), [this] { showAbout(); });
 }
 
@@ -419,6 +429,87 @@ void MainWindow::offerCrashReports(const std::vector<std::filesystem::path>& rep
     box->open();
 }
 
+// Report a Problem: a draft issue with what BrokenLiquid knows filled in. Nothing is sent from here;
+// the browser shows the draft and the user sends it there, or copies it.
+QDialog* MainWindow::reportProblem(bool openIssuePage) {
+    const QPixmap shot = grab(); // the window as it is, before the dialog covers it
+    report::Facts facts;
+    facts.version =
+        std::string(kVersion) + (*kBuildId ? std::string(" (build ") + kBuildId + ")" : std::string());
+    facts.system =
+        (QSysInfo::prettyProductName() + QLatin1Char(' ') + QSysInfo::currentCpuArchitecture()).toStdString();
+    if (render::OcctViewer* viewer = m_activeView ? m_activeView->viewer() : nullptr;
+        viewer && viewer->isGlReady()) {
+        facts.graphics = viewer->glInfo().simplified().toStdString();
+    }
+    if (m_activeView) {
+        facts.document = m_activeView->assembly() ? "assembly" : m_activeView->drawing() ? "drawing" : "part";
+    }
+    if (const QString last = m_registry->lastCommand(); !last.isEmpty()) {
+        const CommandSpec* spec = m_registry->spec(last);
+        facts.lastCommand = (spec ? QString(spec->label).remove(QChar(0x2026)) : last).toStdString();
+    }
+    spdlog::default_logger()->flush();
+    facts.log = report::lastLines(paths::logDir() / "bl.log", 60);
+
+    auto* dialog = new QDialog(this);
+    dialog->setAttribute(Qt::WA_DeleteOnClose);
+    dialog->setWindowTitle(tr("Report a Problem"));
+    dialog->resize(640, 560);
+    auto* layout = new QVBoxLayout(dialog);
+    auto* intro =
+        new QLabel(tr("Nothing is sent from here. Read the draft and take out anything you would rather not "
+                      "share (the log can name your files). Open Issue Page shows it in your browser, on "
+                      "GitHub, where you send it yourself."));
+    intro->setWordWrap(true);
+    layout->addWidget(intro);
+    auto* title = new QLineEdit;
+    title->setPlaceholderText(tr("What went wrong, in a few words"));
+    layout->addWidget(title);
+    auto* body = new QPlainTextEdit(QString::fromStdString(report::draftBody(facts)));
+    body->setLineWrapMode(QPlainTextEdit::NoWrap);
+    layout->addWidget(body, 1);
+    auto* picture = new QCheckBox(tr("Save a picture of the window, to attach to the issue"));
+    layout->addWidget(picture);
+    auto* buttons = new QDialogButtonBox;
+    QPushButton* copy = buttons->addButton(tr("Copy"), QDialogButtonBox::ActionRole);
+    QPushButton* open = buttons->addButton(tr("Open Issue Page"), QDialogButtonBox::AcceptRole);
+    buttons->addButton(QDialogButtonBox::Close);
+    layout->addWidget(buttons);
+    connect(buttons, &QDialogButtonBox::rejected, dialog, &QDialog::reject);
+    connect(copy, &QPushButton::clicked, dialog, [title, body] {
+        QApplication::clipboard()->setText(QStringLiteral("# ") + title->text() + QStringLiteral("\n\n") +
+                                           body->toPlainText());
+    });
+    connect(open, &QPushButton::clicked, dialog, [this, dialog, title, body, picture, shot, openIssuePage] {
+        if (title->text().trimmed().isEmpty()) {
+            title->setFocus();
+            title->setPlaceholderText(tr("Give the problem a title first"));
+            return;
+        }
+        if (picture->isChecked()) {
+            const auto dir = paths::ensure(paths::localDataDir() / "reports");
+            const QString file = QString::fromStdWString(dir.wstring()) + QStringLiteral("/window-") +
+                                 QDateTime::currentDateTime().toString(QStringLiteral("yyyyMMdd-HHmmss")) +
+                                 QStringLiteral(".png");
+            if (shot.save(file) && openIssuePage) {
+                QDesktopServices::openUrl(QUrl::fromLocalFile(QString::fromStdWString(dir.wstring())));
+            }
+            showStatus(
+                tr("The picture is in %1: drag it into the issue.").arg(QDir::toNativeSeparators(file)),
+                10000);
+        }
+        const std::string url =
+            report::issueUrl(kReleasePages, title->text().toStdString(), body->toPlainText().toStdString());
+        if (openIssuePage) {
+            QDesktopServices::openUrl(QUrl::fromEncoded(QByteArray::fromStdString(url)));
+        }
+        dialog->accept();
+    });
+    dialog->show();
+    return dialog;
+}
+
 void MainWindow::reportException(const QString& what) {
     spdlog::error("an exception reached the event loop: {}", what.toStdString());
     if (m_reportingException) {
@@ -466,6 +557,23 @@ void MainWindow::runHelpDemo(const QString& demo) {
     }
     if (demo == QLatin1String("help-feed")) { // with BL_RELEASE_FEED set to a test server
         checkForUpdates(false);
+        return;
+    }
+    if (demo.startsWith(QLatin1String("help-report"))) {
+        QDialog* dialog = reportProblem(false);
+        const auto* body = dialog->findChild<QPlainTextEdit*>();
+        spdlog::info("demo help-report: a draft of {} lines", body ? body->blockCount() : 0);
+        if (demo == QLatin1String("help-report-send")) { // titled, with a picture; nothing opened outside
+            dialog->findChild<QLineEdit*>()->setText(QStringLiteral("Demo"));
+            dialog->findChild<QCheckBox*>()->setChecked(true);
+            for (QPushButton* button : dialog->findChildren<QPushButton*>()) {
+                if (button->text() == tr("Open Issue Page")) {
+                    button->click();
+                }
+            }
+            const QDir saved(QString::fromStdWString((paths::localDataDir() / "reports").wstring()));
+            spdlog::info("demo help-report: {} picture(s) saved", saved.entryList({QStringLiteral("*.png")}).size());
+        }
         return;
     }
     if (demo == QLatin1String("help-crashed")) {

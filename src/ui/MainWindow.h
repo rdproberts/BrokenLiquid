@@ -23,6 +23,7 @@
 #include <thread>
 #include <vector>
 
+class QDialog;
 class QDockWidget;
 class QLabel;
 class QLineEdit;
@@ -109,6 +110,8 @@ public:
     void offerCrashReports(const std::vector<std::filesystem::path>& reports);
     // An exception that reached the event loop: the app goes on, the user is told.
     void reportException(const QString& what);
+    // Report a Problem; with `openIssuePage` false (the smoke test) nothing is opened outside.
+    QDialog* reportProblem(bool openIssuePage = true);
     // Looks for plugins (again) and puts their commands into Tools > Plugins.
     void loadPlugins();
 

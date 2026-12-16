@@ -8,6 +8,7 @@ add_library(bl_core STATIC
     core/CrashHandler.cpp    core/CrashHandler.h
     core/Release.cpp         core/Release.h
     core/ProcessInfo.cpp     core/ProcessInfo.h
+    core/ProblemReport.cpp   core/ProblemReport.h
     core/SafeFile.cpp        core/SafeFile.h
     core/Units.cpp           core/Units.h
     core/Expression.cpp      core/Expression.h
