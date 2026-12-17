@@ -157,6 +157,44 @@ std::vector<Slot> slotsOf(PartModel& m) {
             }
             break;
         }
+        case FeatureType::Plastic: {
+            auto& p = f.plastic;
+            if (p.kind == PlasticKind::Lip || p.kind == PlasticKind::Hook) {
+                add("Width", Kind::Length, &p.width);
+            }
+            if (p.kind == PlasticKind::Lip || p.kind == PlasticKind::Groove) {
+                add("Clearance", Kind::Length, &p.clearance, Slot::Range::NonNegative);
+            }
+            if (p.kind == PlasticKind::Lip || p.kind == PlasticKind::Boss) {
+                add("Height", Kind::Length, &p.height);
+            }
+            if (p.kind == PlasticKind::Hook || p.kind == PlasticKind::Boss) {
+                add("Direction", Kind::Angle, &p.direction, Slot::Range::Any);
+                for (size_t i = 0; i < p.positions.size(); ++i) {
+                    const auto suffix = i == 0 ? std::string() : std::to_string(i + 1);
+                    add(("X" + suffix).c_str(), Kind::Length, &p.positions[i][0], Slot::Range::Any);
+                    add(("Y" + suffix).c_str(), Kind::Length, &p.positions[i][1], Slot::Range::Any);
+                }
+            }
+            if (p.kind == PlasticKind::Hook) {
+                add("Length", Kind::Length, &p.length);
+                add("RootThickness", Kind::Length, &p.root);
+                add("TipThickness", Kind::Length, &p.tip);
+                add("CatchDepth", Kind::Length, &p.catchDepth);
+                add("CatchAngle", Kind::Angle, &p.catchAngle);
+            } else if (p.kind == PlasticKind::Boss) {
+                add("Diameter", Kind::Length, &p.diameter);
+                add("Draft", Kind::Angle, &p.draft, Slot::Range::NonNegative);
+                add("Fillet", Kind::Length, &p.fillet, Slot::Range::NonNegative);
+                add("PinHeight", Kind::Length, &p.pinHeight);
+                count("Ribs", &p.ribs);
+                out.back().range = Slot::Range::NonNegative;
+                add("RibThickness", Kind::Length, &p.ribThickness);
+                add("RibHeight", Kind::Length, &p.ribHeight);
+                add("RibLength", Kind::Length, &p.ribLength);
+            }
+            break;
+        }
         case FeatureType::Primitive: {
             PrimitiveParams& p = f.primitive;
             if (p.kind != PrimitiveKind::Pipe || !p.followPath) {
@@ -424,8 +462,11 @@ void applyEquations(PartModel& m) {
                 if (!value) {
                     eq.error = q(why);
                 } else if (s.kind == ModelValue::Kind::Count &&
-                           (std::abs(*value - std::round(*value)) > 1e-6 || std::round(*value) < 1.0)) {
-                    eq.error = tr("%1 needs a whole number, at least 1.").arg(s.name);
+                           (std::abs(*value - std::round(*value)) > 1e-6 ||
+                            std::round(*value) < (s.range == Slot::Range::NonNegative ? 0.0 : 1.0))) {
+                    eq.error = s.range == Slot::Range::NonNegative
+                                   ? tr("%1 needs a whole number, at least 0.").arg(s.name)
+                                   : tr("%1 needs a whole number, at least 1.").arg(s.name);
                 } else if (s.range == Slot::Range::Positive && !(*value > 1e-9)) {
                     eq.error = tr("%1 needs to be above zero.").arg(s.name);
                 } else if (s.range == Slot::Range::NonNegative && *value < 0.0) {

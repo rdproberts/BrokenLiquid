@@ -7,6 +7,7 @@
 #include "kernel/Import.h"
 #include "kernel/Joints.h"
 #include "kernel/Naming.h"
+#include "kernel/Plastic.h"
 #include "kernel/Primitives.h"
 #include "kernel/SheetMetal.h"
 #include "kernel/RibDome.h"
@@ -93,6 +94,7 @@ enum class FeatureType {
     Csys,
     Primitive,
     SheetMetal,
+    Plastic,
     Rib,
     Dome,
     Curve,
@@ -259,6 +261,20 @@ struct SheetParams : kernel::SheetOptions {
     bool centred = false;
 
     bool operator==(const SheetParams&) const = default;
+};
+
+using kernel::PlasticKind;
+inline constexpr std::array plasticNames{"LipGroove", "SnapHook", "SnapGroove", "MountingBoss"};
+inline constexpr std::array plasticKeys{"lip-groove", "snap-hook", "snap-groove", "mounting-boss"};
+
+struct PlasticParams : kernel::PlasticSizes {
+    kernel::FaceRef face;
+    std::vector<kernel::EdgeRef> edges;
+    QUuid target, hook, sketch;
+    std::vector<std::array<double, 2>> positions; // mm in the face's sketch axes
+    QString size = QStringLiteral("M3");
+
+    bool operator==(const PlasticParams&) const = default;
 };
 
 using kernel::PrimitiveKind;
@@ -674,6 +690,11 @@ struct BuiltCurve {
     QUuid id;
     TopoDS_Shape shape; // a wire, or a compound of wires
 };
+struct BuiltHook {
+    QUuid id, body;
+    gp_Ax3 axes;
+    kernel::PlasticSizes sizes;
+};
 struct BuildState {
     std::vector<BuiltBody> bodies;
     std::vector<BuiltPlane> planes;
@@ -684,6 +705,7 @@ struct BuildState {
     std::vector<BuiltCurve> curves;
     QUuid sheetBody;
     kernel::SheetRules sheetRules;
+    std::vector<BuiltHook> hooks;
 };
 
 // One entry of the part's history (the Feature Tree). Sketch entries keep their data in
@@ -698,6 +720,7 @@ struct Feature {
     PrimitiveParams primitive;
     SurfaceParams surface;
     SheetParams sheet;
+    PlasticParams plastic;
     RibParams rib;
     DomeParams dome;
     CurveParams curve;
@@ -739,7 +762,7 @@ struct Feature {
                mirror == o.mirror && pattern == o.pattern && hole == o.hole && sweep == o.sweep && loft == o.loft &&
                axis == o.axis && point == o.point && combine == o.combine && move == o.move && csys == o.csys &&
                primitive == o.primitive && rib == o.rib && dome == o.dome && curve == o.curve && thread == o.thread && emboss == o.emboss && joint == o.joint && dogbone == o.dogbone &&
-               surface == o.surface && sheet == o.sheet &&
+               surface == o.surface && sheet == o.sheet && plastic == o.plastic &&
                split == o.split && scale == o.scale && unknown == o.unknown;
     }
     // The sketches a sketch-based feature (extrude, revolve, hole, sweep, loft) uses; none for others.
@@ -749,6 +772,8 @@ struct Feature {
         case FeatureType::SplitFace: return split.sketch.isNull() ? std::vector<QUuid>{} : std::vector{split.sketch};
         case FeatureType::Pattern: return pattern.sketch.isNull() ? std::vector<QUuid>{} : std::vector{pattern.sketch};
         case FeatureType::SheetMetal: return sheet.sketch.isNull() ? std::vector<QUuid>{} : std::vector{sheet.sketch};
+        case FeatureType::Plastic:
+            return plastic.sketch.isNull() ? std::vector<QUuid>{} : std::vector{plastic.sketch};
         case FeatureType::Rib: return {rib.sketch};
         case FeatureType::Emboss: return {emboss.sketch};
         case FeatureType::Curve:
@@ -841,6 +866,7 @@ struct PartModel {
     int csysCount = 0;            // "Coordinate System1", ...
     std::array<int, primitiveNames.size()> primitiveCounts{};
     std::array<int, sheetNames.size()> sheetCounts{};
+    std::array<int, plasticNames.size()> plasticCounts{};
     int ribCount = 0, webCount = 0, domeCount = 0;
     int helixCount = 0, spiralCount = 0, projectedCount = 0, intersectionCount = 0; // "Helix1", "Projected Curve1", ...
     int threadCount = 0;

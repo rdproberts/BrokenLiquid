@@ -5,6 +5,7 @@
 #include "ui/Icons.h"
 #include "ui/PrimitiveCommand.h"
 #include "ui/SheetMetalCommand.h"
+#include "ui/PlasticCommand.h"
 
 #include <QAction>
 #include <QHeaderView>
@@ -33,6 +34,7 @@ QString iconFor(const doc::Feature& f) {
     case doc::FeatureType::Fillet: return QStringLiteral("fillet");
     case doc::FeatureType::Chamfer: return QStringLiteral("chamfer");
     case doc::FeatureType::SheetMetal: return SheetMetalCommand::icon(f.sheet.kind);
+    case doc::FeatureType::Plastic: return PlasticCommand::icon(f.plastic.kind);
     case doc::FeatureType::Primitive: return PrimitiveCommand::icon(f.primitive.kind);
     case doc::FeatureType::Rib: return f.rib.web ? QStringLiteral("web") : QStringLiteral("rib");
     case doc::FeatureType::Dome: return QStringLiteral("dome");

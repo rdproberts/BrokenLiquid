@@ -3,6 +3,7 @@
 
 #include "doc/Equations.h"
 #include "doc/PatternLayout.h"
+#include "doc/Plastic.h"
 #include "doc/ThinProfile.h"
 #include "kernel/Curves.h"
 #include "kernel/Emboss.h"
@@ -3493,6 +3494,14 @@ void rebuild(PartModel& m, const PartModel* previous) {
             case FeatureType::SheetMetal: buildSheet(m, f, static_cast<int>(i), next); break;
             case FeatureType::Rib: buildRib(m, f, static_cast<int>(i), next); break;
             case FeatureType::Dome: buildDome(f, next); break;
+            case FeatureType::Plastic: {
+                const auto id = f.plastic.sketch;
+                const auto* sk = id.isNull() ? nullptr : usableSketch(m, f, static_cast<int>(i), id);
+                if (id.isNull() || sk) {
+                    buildPlastic(f, sk, next);
+                }
+                break;
+            }
             case FeatureType::Joint: buildJoint(f, next); break;
             case FeatureType::Dogbone: buildDogbone(f, next); break;
             case FeatureType::Curve: buildCurve(m, f, static_cast<int>(i), next); break;

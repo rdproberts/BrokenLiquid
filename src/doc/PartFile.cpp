@@ -388,6 +388,11 @@ bool savePart(const PartModel& m, const QString& path, QString* error, const QBy
             model["counters"][sheetKeys[i]] = m.sheetCounts[i];
         }
     }
+    for (size_t i = 0; i < plasticKeys.size(); ++i) {
+        if (m.plasticCounts[i]) {
+            model["counters"][plasticKeys[i]] = m.plasticCounts[i];
+        }
+    }
     model["counters"]["rib"] = m.ribCount;
     model["counters"]["web"] = m.webCount;
     model["counters"]["dome"] = m.domeCount;
@@ -664,6 +669,42 @@ bool savePart(const PartModel& m, const QString& path, QString* error, const QBy
             j["reverse"] = p.reverse;
             j["fixedOther"] = p.fixedOther;
             j["centred"] = p.centred;
+            break;
+        }
+        case FeatureType::Plastic: {
+            const auto& p = f.plastic;
+            j["type"] = "plastic";
+            j["kind"] = plasticKeys.at(static_cast<size_t>(p.kind));
+            if (!p.face.isNull()) {
+                j["face"] = faceRefJson(p.face);
+            }
+            j["edges"] = edgesJson(p.edges);
+            j["sketch"] = idOf(p.sketch);
+            j["target"] = idOf(p.target);
+            j["hook"] = idOf(p.hook);
+            j["positions"] = p.positions;
+            j["mode"] = static_cast<int>(p.mode);
+            j["size"] = str(p.size);
+            j["width"] = p.width;
+            j["height"] = p.height;
+            j["clearance"] = p.clearance;
+            j["length"] = p.length;
+            j["root"] = p.root;
+            j["tip"] = p.tip;
+            j["catchDepth"] = p.catchDepth;
+            j["catchAngle"] = p.catchAngle;
+            j["direction"] = p.direction;
+            j["diameter"] = p.diameter;
+            j["draft"] = p.draft;
+            j["fillet"] = p.fillet;
+            j["pinHeight"] = p.pinHeight;
+            j["ribs"] = p.ribs;
+            j["ribThickness"] = p.ribThickness;
+            j["ribHeight"] = p.ribHeight;
+            j["ribLength"] = p.ribLength;
+            j["outside"] = p.outside;
+            j["toWalls"] = p.toWalls;
+            j["pin"] = p.pin;
             break;
         }
         case FeatureType::Primitive: {
@@ -1122,6 +1163,9 @@ LoadedPart loadPart(const QString& path) {
         for (size_t i = 0; i < sheetKeys.size(); ++i) {
             m.sheetCounts[i] = c.value(sheetKeys[i], 0);
         }
+        for (size_t i = 0; i < plasticKeys.size(); ++i) {
+            m.plasticCounts[i] = c.value(plasticKeys[i], 0);
+        }
         m.ribCount = c.value("rib", 0);
         m.webCount = c.value("web", 0);
         m.domeCount = c.value("dome", 0);
@@ -1374,6 +1418,52 @@ LoadedPart loadPart(const QString& path) {
                     p.reverse = j.value("reverse", false);
                     p.fixedOther = j.value("fixedOther", false);
                     p.centred = j.value("centred", false);
+                }
+            } else if (type == "plastic") {
+                const auto kind = j.at("kind").get<std::string>();
+                const auto it = std::find(plasticKeys.begin(), plasticKeys.end(), kind);
+                if (it == plasticKeys.end()) {
+                    f.type = FeatureType::Unknown;
+                    f.unknown.type = kind;
+                    f.unknown.data = j.dump();
+                } else {
+                    f.type = FeatureType::Plastic;
+                    auto& p = f.plastic;
+                    p.kind = static_cast<PlasticKind>(it - plasticKeys.begin());
+                    if (j.contains("face")) {
+                        p.face = faceRefFrom(j.at("face"));
+                    }
+                    p.edges = edgesFrom(j);
+                    p.sketch = uuid(j, "sketch");
+                    p.target = uuid(j, "target");
+                    p.hook = uuid(j, "hook");
+                    j.at("positions").get_to(p.positions);
+                    const auto mode = j.at("mode").get<int>();
+                    if (mode < 0 || mode > 2) {
+                        throw std::runtime_error("Unknown lip and groove mode.");
+                    }
+                    p.mode = static_cast<kernel::LipMode>(mode);
+                    p.size = qstr(j, "size");
+                    p.width = j.value("width", p.width);
+                    p.height = j.value("height", p.height);
+                    p.clearance = j.value("clearance", p.clearance);
+                    p.length = j.value("length", p.length);
+                    p.root = j.value("root", p.root);
+                    p.tip = j.value("tip", p.tip);
+                    p.catchDepth = j.value("catchDepth", p.catchDepth);
+                    p.catchAngle = j.value("catchAngle", p.catchAngle);
+                    p.direction = j.value("direction", p.direction);
+                    p.diameter = j.value("diameter", p.diameter);
+                    p.draft = j.value("draft", p.draft);
+                    p.fillet = j.value("fillet", p.fillet);
+                    p.pinHeight = j.value("pinHeight", p.pinHeight);
+                    p.ribs = j.value("ribs", p.ribs);
+                    p.ribThickness = j.value("ribThickness", p.ribThickness);
+                    p.ribHeight = j.value("ribHeight", p.ribHeight);
+                    p.ribLength = j.value("ribLength", p.ribLength);
+                    p.outside = j.value("outside", p.outside);
+                    p.toWalls = j.value("toWalls", p.toWalls);
+                    p.pin = j.value("pin", p.pin);
                 }
             } else if (type == "primitive") {
                 const std::string kind = j.at("kind").get<std::string>();

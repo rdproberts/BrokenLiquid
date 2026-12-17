@@ -48,6 +48,7 @@ add_library(bl_kernel STATIC
     kernel/Measure.cpp       kernel/Measure.h
     kernel/Analysis.cpp      kernel/Analysis.h
     kernel/Naming.cpp        kernel/Naming.h
+    kernel/Plastic.cpp       kernel/Plastic.h
     kernel/Primitives.cpp    kernel/Primitives.h
     kernel/SheetMetal.cpp    kernel/SheetMetal.h
     kernel/Rib.cpp           kernel/RibDome.h
@@ -79,6 +80,7 @@ add_library(bl_doc STATIC
     doc/JsonRefs.cpp         doc/JsonRefs.h
     doc/Rebuild.cpp          doc/Rebuild.h
     doc/Surface.cpp          doc/Surface.h
+    doc/Plastic.cpp          doc/Plastic.h
     doc/PatternLayout.cpp    doc/PatternLayout.h
     doc/ThinProfile.cpp      doc/ThinProfile.h
     doc/SheetRules.cpp       doc/SheetRules.h
@@ -142,6 +144,7 @@ add_library(bl_python STATIC
     python/ApiPart.cpp
     python/ApiAnalysis.cpp
     python/ApiSheetMetal.cpp
+    python/ApiPlastic.cpp
     python/ApiSketch.cpp
     python/Headless.cpp      python/Headless.h
     python/Host.cpp          python/Host.h
@@ -225,6 +228,7 @@ add_library(bl_ui STATIC
     ui/RevolveCommand.cpp    ui/RevolveCommand.h
     ui/EdgeFeatureCommand.cpp ui/EdgeFeatureCommand.h
     ui/SheetMetalCommand.cpp ui/SheetMetalCommand.h
+    ui/PlasticCommand.cpp    ui/PlasticCommand.h
     ui/PrimitiveCommand.cpp  ui/PrimitiveCommand.h
     ui/CurveCommand.cpp      ui/CurveCommand.h
     ui/RibDomeCommand.cpp    ui/RibDomeCommand.h

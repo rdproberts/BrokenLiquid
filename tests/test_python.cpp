@@ -270,6 +270,81 @@ assert len(p.sheet_bends()) == 2
 )"));
 }
 
+TEST_F(Python, PlasticParts) {
+    run(QStringLiteral(R"(
+p = bl.new_part()
+b = p.box(50,40,5)
+top = b.end_cap
+p.box(50,40,15,on=top,merge=False)
+mate = p.bodies[1]
+joint = p.lip_groove(top,top.edges(),1.5,2,mate=mate,outside=True)
+assert joint.type == "lip-groove" and len(p.bodies)==2
+p.set_value("LipGroove1.Width",1.75)
+h = p.snap_hook(top,(0,0),direction=30,width=5,catch_angle=35)
+p.snap_hook_groove(h,mate,clearance=.3)
+p.set_value("SnapHook1.Length",10)
+p.save(FOLDER+"hooks.blpart")
+q=bl.open(FOLDER+"hooks.blpart")
+assert all(f.state == "ok" for f in q.features)
+p=bl.new_part()
+b=p.box(60,40,5)
+face=b.end_cap
+v=p.volume
+p.lip_groove(face,face.edges()[0],2,1,groove_only=True)
+assert p.volume < v
+p=bl.new_part()
+b=p.box(60,40,5)
+sk=p.sketch(b.end_cap)
+sk.point((-14,0))
+sk.point((14,0))
+p.mounting_boss(b.end_cap,sketch=sk,size="M3",ribs=4)
+p.set_value("MountingBoss1.Ribs",0)
+p.mounting_boss(b.end_cap,[(0,0)],size="M4",pin=True,fillet=0)
+assert len(p.faces(type="cylinder",radius=1.7)) == 2
+assert len(p.faces(type="cylinder",radius=2)) == 1
+v=p.volume
+for bad in (lambda: p.mounting_boss(b.end_cap,[(0,12)],size="M70"),
+            lambda: p.snap_hook(b.end_cap,(50,0)),
+            lambda: p.snap_hook(b.end_cap,(0,10),catch_angle=90),
+            lambda: p.set_value("MountingBoss1.Diameter",1)):
+    try:
+        bad()
+        assert False
+    except bl.Error:
+        pass
+assert abs(p.volume-v)<1e-6
+)"));
+}
+
+TEST_F(Python, PlasticRibsAndRims) {
+    run(QStringLiteral(R"(
+import math
+p = bl.new_part()
+b = p.cylinder(40,5)
+f = b.end_cap
+p.lip_groove(f,f.edges(),2,1)
+assert abs(p.volume-math.pi*(20**2*5+18**2-16**2)) < 1e-4
+p = bl.new_part()
+b = p.box(60,40,20)
+p.shell(b.end_cap,2)
+floor = p.face_at((0,0,2))
+boss = p.mounting_boss(floor,[(0,0)],ribs=4,to_walls=True)
+assert boss.state == "ok"
+# The four radial ribs touch the inner walls, 28 or 18 mm from the centre.
+for x,y in ((28,0),(-28,0),(0,18),(0,-18)):
+    edge = p.edge_at((x,y,6))
+    assert math.dist(edge.middle,(x,y,6)) < 1e-5
+p = bl.new_part()
+b = p.box(60,40,10)
+f = b.end_cap
+lip = p.lip_groove(f,f.edges(),2,2)
+names = {face.name for face in lip.faces()}
+assert len(names) == 9
+p.set_value("LipGroove1.Width",2.3)
+assert {face.name for face in lip.faces()} == names
+)"));
+}
+
 TEST_F(Python, CurveAndFillPatterns) {
     run(QStringLiteral(R"(
 from math import pi
