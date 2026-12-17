@@ -2,6 +2,7 @@
 
 #include "doc/HoleTables.h"
 #include "doc/Rebuild.h"
+#include "doc/Weld.h"
 
 #include <BRepAdaptor_Curve.hxx>
 #include <BRepAdaptor_Surface.hxx>
@@ -808,6 +809,15 @@ std::vector<QStringList> tableRows(const DrawingModel& model, const Sheet& sheet
     std::vector<QStringList> rows{
         {QObject::tr("ITEM"), QObject::tr("PART NUMBER"), QObject::tr("DESCRIPTION"), QObject::tr("MATERIAL"), QObject::tr("QTY")}};
     const View* view = sheet.view(table.view);
+    if (view && !view->assembly && view->part) {
+        rows = {{QObject::tr("PROFILE"), QObject::tr("LENGTH (mm)"), QObject::tr("END 1 (°)"),
+                 QObject::tr("END 2 (°)"), QObject::tr("QTY")}};
+        for (const auto& r : doc::cutList(*view->part)) {
+            rows.push_back({r.profile, QString::number(r.length, 'f', 2), QString::number(r.angle1, 'f', 2),
+                            QString::number(r.angle2, 'f', 2), QString::number(r.count)});
+        }
+        return rows;
+    }
     if (view && view->assembly) {
         for (const assembly::BomItem& item : assembly::billOfMaterials(*view->assembly, table.bomKind)) {
             rows.push_back({QString::number(item.number),

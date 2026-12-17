@@ -2,6 +2,7 @@
 
 #include "assembly/Bom.h"
 #include "doc/Rebuild.h"
+#include "doc/Weld.h"
 #include "drawing/Annotations.h"
 #include "drawing/Arrange.h"
 #include "drawing/AutoDimension.h"
@@ -572,7 +573,7 @@ P2 cornerFor(const DrawingModel& model, const Sheet& sheet, const Annotation& ta
 
 QUuid addBom(DrawingModel& model, Sheet& sheet, const QUuid& id, assembly::BomKind kind) {
     const View* view = sheet.view(id);
-    if (!view || !view->assembly) {
+    if (!view || (!view->assembly && (!view->part || doc::cutList(*view->part).empty()))) {
         return {};
     }
     Annotation table;

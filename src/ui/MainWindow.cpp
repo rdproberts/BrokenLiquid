@@ -62,6 +62,7 @@
 #include "ui/PrimitiveCommand.h"
 #include "ui/SheetMetalCommand.h"
 #include "ui/PlasticCommand.h"
+#include "ui/WeldCommand.h"
 #include "ui/CurveCommand.h"
 #include "ui/RibDomeCommand.h"
 #include "ui/JointCommand.h"
@@ -185,6 +186,7 @@ const char* const kDocumentCommands[] = {
     "features.sketched-bend", "features.hem", "features.jog", "features.sheet-corner",
     "features.flat-pattern", "features.unfold", "features.fold", "features.convert-sheet",
     "features.lip-groove", "features.snap-hook", "features.snap-groove", "features.mounting-boss",
+    "features.structural-member", "features.trim-extend", "features.end-cap", "features.gusset",
     "features.rib", "features.web", "features.dome", "features.helix", "features.spiral", "features.projected-curve",
     "features.intersection-curve", "features.thread", "features.emboss", "features.engrave", "features.joint",
     "features.dogbone", "features.split-body", "features.split-face", "features.scale-body",
@@ -641,6 +643,19 @@ void MainWindow::registerCommands() {
                     }
                 });
     }
+    for (size_t i = 0; i < doc::weldNames.size(); ++i) {
+        const auto kind = static_cast<doc::WeldKind>(i);
+        const auto icon = WeldCommand::icon(kind).toLatin1();
+        command(("features." + icon).constData(), WeldCommand::label(kind), icon.constData(), {},
+                tr("Build a frame from structural sections"), [this, kind] {
+                    if (sketchEditor()) {
+                        finishCommand(true);
+                    }
+                    if (activeDocument()) {
+                        startCommand(std::make_unique<WeldCommand>(*this, kind));
+                    }
+                });
+    }
     for (size_t i = 0; i < doc::plasticNames.size(); ++i) {
         const auto kind = static_cast<doc::PlasticKind>(i);
         const auto icon = PlasticCommand::icon(kind).toLatin1();
@@ -1027,6 +1042,8 @@ void MainWindow::buildMenus() {
         "features.fold", "features.convert-sheet"});
     addAll(insert->addMenu(tr("Plastic Parts")), {"features.lip-groove", "features.snap-hook",
                                                   "features.snap-groove", "features.mounting-boss"});
+    addAll(insert->addMenu(tr("Weldments")), {"features.structural-member", "features.trim-extend",
+                                               "features.end-cap", "features.gusset"});
     QMenu* feats = insert->addMenu(tr("Features"));
     addAll(feats, {"features.fillet", "features.chamfer", "features.hole", "features.thread", "features.shell", "features.draft",
                    "features.rib", "features.web", "features.dome", "features.emboss", "features.engrave", nullptr,
@@ -1163,6 +1180,8 @@ void MainWindow::buildCommandBar() {
         "features.fold", "features.convert-sheet"});
     m_commandBar->addFlyout(features, tr("Plastic Parts"), {"features.lip-groove", "features.snap-hook",
                                                            "features.snap-groove", "features.mounting-boss"});
+    m_commandBar->addFlyout(features, tr("Weldments"), {"features.structural-member", "features.trim-extend",
+                                                       "features.end-cap", "features.gusset"});
     m_commandBar->addFlyout(features, tr("Fillet"), {"features.fillet", "features.chamfer"});
     m_commandBar->addFlyout(features, tr("Pattern"),
                             {"features.linearPattern", "features.circularPattern", "features.curvePattern",
@@ -2295,6 +2314,8 @@ void MainWindow::editFeature(const QUuid& id) {
         startCommand(std::make_unique<SheetMetalCommand>(*this, f->sheet.kind, QUuid(), id));
     } else if (f->type == doc::FeatureType::Plastic) {
         startCommand(std::make_unique<PlasticCommand>(*this, f->plastic.kind, id));
+    } else if (f->type == doc::FeatureType::Weld) {
+        startCommand(std::make_unique<WeldCommand>(*this, f->weld.kind, id));
     } else if (f->type == doc::FeatureType::Primitive) {
         startCommand(std::make_unique<PrimitiveCommand>(*this, f->primitive.kind, QUuid(), id));
     } else if (f->type == doc::FeatureType::Shell) {
@@ -3744,6 +3765,10 @@ void MainWindow::runDemo(const QString& demo) {
     }
     if (demo == QLatin1String("part-plastic")) {
         runPlasticDemo();
+        return;
+    }
+    if (demo == QLatin1String("part-weldments")) {
+        runWeldDemo();
         return;
     }
     if (demo == QLatin1String("part-primitives")) {

@@ -332,10 +332,10 @@ void defineDrawing(py::module_& m) {
                                 .isNull();
                 });
                 if (!done) {
-                    throw Error("The view shows no assembly.");
+                    throw Error("Choose a view of an assembly or a frame.");
                 }
             },
-            "view"_a, "parts_only"_a = false, "Adds the bill of materials of the assembly a view shows.")
+            "view"_a, "parts_only"_a = false, "Add an assembly bill of materials or a structural cut list for a part view.")
         .def(
             "balloons",
             [](const PyDrawing& d, const PyView& view) {

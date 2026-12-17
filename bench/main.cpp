@@ -26,6 +26,7 @@
 #include "drawing/AutoDrawing.h"
 #include "drawing/DrawingRebuild.h"
 #include "drawing/Output.h"
+#include "doc/Weld.h"
 #include "doc/Rebuild.h"
 #include "kernel/Analysis.h"
 #include "kernel/Export.h"
@@ -183,6 +184,12 @@ std::vector<Scenario> scenarios(const QString& partsDir) {
         auto m = bench::sheetEnclosure();
         r.time([&] { doc::rebuild(m); });
         r.check(bench::allBuilt(m) && m.bodies.size() == 1 && m.bends.size() == 8, "the enclosure failed");
+    });
+    add("rebuild.weld-table.full", "Tube table with legs, rails, gussets and caps", [](Run& r) {
+        auto m = bench::weldTable();
+        r.time([&] { doc::rebuild(m); });
+        r.check(bench::allBuilt(m) && m.bodies.size() == 16 && doc::cutList(m).size() == 3,
+                "the table frame did not build");
     });
     add("rebuild.plastic-housing.full", "A housing with a lip, four bosses and two snap hooks", [](Run& r) {
         auto m = bench::plasticHousing();

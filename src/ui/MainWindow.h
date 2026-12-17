@@ -355,6 +355,7 @@ private:
     void runAnalysisDemo();
     void runSheetMetalDemo(bool flat = false);
     void runPlasticDemo();
+    void runWeldDemo();
     void runPrimitiveDemo();
     void runCurveFillDemo();
     void runSurfaceDemo();

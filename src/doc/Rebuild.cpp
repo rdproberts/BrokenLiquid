@@ -4,6 +4,7 @@
 #include "doc/Equations.h"
 #include "doc/PatternLayout.h"
 #include "doc/Plastic.h"
+#include "doc/Weld.h"
 #include "doc/ThinProfile.h"
 #include "kernel/Curves.h"
 #include "kernel/Emboss.h"
@@ -3027,6 +3028,7 @@ void publishBodies(PartModel& m, const BuildState& state) {
         body.id = b.id;
         body.feature = b.creator;
         body.named = b.shape;
+        body.stock = b.stock;
         body.shape = b.shape.shape;
         const Feature* creator = m.feature(b.creator);
         const Body* old = m.body(b.id);
@@ -3638,6 +3640,20 @@ void rebuild(PartModel& m, const PartModel* previous) {
             case FeatureType::SheetMetal: buildSheet(m, f, static_cast<int>(i), next); break;
             case FeatureType::Rib: buildRib(m, f, static_cast<int>(i), next); break;
             case FeatureType::Dome: buildDome(f, next); break;
+            case FeatureType::Weld: {
+                std::vector<const SketchFeature*> paths;
+                for (const auto& id : f.weld.paths) {
+                    if (auto* sk = usableSketch(m, f, static_cast<int>(i), id)) {
+                        paths.push_back(sk);
+                    } else {
+                        break;
+                    }
+                }
+                if (paths.size() == f.weld.paths.size()) {
+                    buildWeld(m, f, paths, next);
+                }
+                break;
+            }
             case FeatureType::Plastic: {
                 const auto id = f.plastic.sketch;
                 const auto* sk = id.isNull() ? nullptr : usableSketch(m, f, static_cast<int>(i), id);
