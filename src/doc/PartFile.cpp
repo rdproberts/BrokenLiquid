@@ -647,7 +647,16 @@ bool savePart(const PartModel& m, const QString& path, QString* error, const QBy
             j["kind"] = sheetKeys.at(static_cast<size_t>(p.kind));
             j["sketch"] = idOf(p.sketch);
             j["edges"] = edgesJson(p.edges);
-            if (p.kind == SheetKind::Base) {
+            if (!p.fixed.isNull()) {
+                j["fixed"] = faceRefJson(p.fixed);
+            }
+            for (const auto& face : p.bends) {
+                j["unfold"].push_back(faceRefJson(face));
+            }
+            if (p.kind == SheetKind::Flat) {
+                j["grain"] = p.grain;
+            }
+            if (p.kind == SheetKind::Base || p.kind == SheetKind::Convert) {
                 j["rules"] = rulesJson(p.rules);
             }
             j["position"] = static_cast<int>(p.position);
@@ -1357,7 +1366,14 @@ LoadedPart loadPart(const QString& path) {
                     p.kind = static_cast<SheetKind>(it - sheetKeys.begin());
                     p.sketch = uuid(j, "sketch");
                     p.edges = edgesFrom(j);
-                    if (p.kind == SheetKind::Base) {
+                    if (j.contains("fixed")) {
+                        p.fixed = faceRefFrom(j.at("fixed"));
+                    }
+                    for (const auto& face : j.value("unfold", json::array())) {
+                        p.bends.push_back(faceRefFrom(face));
+                    }
+                    p.grain = j.value("grain", 0.0);
+                    if (p.kind == SheetKind::Base || p.kind == SheetKind::Convert) {
                         p.rules = rulesFrom(j.at("rules"));
                     }
                     p.position = static_cast<kernel::FlangePosition>(j.value("position", 2));

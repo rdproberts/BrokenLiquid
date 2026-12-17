@@ -50,6 +50,7 @@ add_library(bl_kernel STATIC
     kernel/Naming.cpp        kernel/Naming.h
     kernel/Primitives.cpp    kernel/Primitives.h
     kernel/SheetMetal.cpp    kernel/SheetMetal.h
+    kernel/Develop.cpp
     kernel/Rib.cpp           kernel/RibDome.h
     kernel/Dome.cpp
     kernel/Joints.cpp        kernel/Joints.h

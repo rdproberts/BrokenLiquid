@@ -168,6 +168,9 @@ void ModelViewCommand::begin() {
     });
 
     PanelGroup* view = panel.addGroup(tr("View"));
+    m_flat = view->addChoice(tr("Sheet metal"), {tr("Folded"), tr("Flat pattern"), tr("Flat with bend table")});
+    m_flat->setEnabled(false);
+    connect(m_flat, &QComboBox::currentIndexChanged, this, &ModelViewCommand::show);
     m_orientation = view->addChoice(tr("Seen from"), orientationNames(), static_cast<int>(m_view.orientation));
     m_turns = view->addChoice(tr("Turned left"), turnNames());
     connect(m_orientation, &QComboBox::currentIndexChanged, this, [this](int orientation) {
@@ -205,6 +208,11 @@ void ModelViewCommand::useFile(const QString& file) {
     }
     if (load(m_view, file, document().cache())) {
         m_assembled = m_view.part;
+        m_flat->setEnabled(m_view.part && m_view.part->flat);
+        if (!m_flat->isEnabled()) {
+            const QSignalBlocker block(m_flat);
+            m_flat->setCurrentIndex(0);
+        }
         // An assembly's exploded views: as assembled, or one of them (the one it shows, to start with).
         const QSignalBlocker quiet(m_exploded);
         m_exploded->clear();
@@ -233,6 +241,9 @@ void ModelViewCommand::show() {
     if (!m_view.part) {
         return;
     }
+    m_view.flatPattern = m_flat->currentIndex() > 0;
+    m_view.bendTable = m_flat->currentIndex() == 2;
+    m_orientation->setEnabled(!m_view.flatPattern);
     m_view.orientation = static_cast<drawing::Orientation>(m_orientation->currentIndex());
     m_view.turns = m_turns->currentIndex();
     m_look.apply(m_view);

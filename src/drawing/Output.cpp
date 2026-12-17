@@ -509,7 +509,8 @@ namespace {
 
 // A whole DXF file (R2000, millimetres) whose model space holds what `entities` writes, `area`
 // being its extents: the tables, blocks and objects other programs expect round them.
-QByteArray dxfDocument(const Box2& area, const std::function<void(Dxf&)>& entities) {
+QByteArray dxfDocument(const Box2& area, const std::function<void(Dxf&)>& entities,
+                       bool flatPattern = false) {
     Dxf body; // written first: the header needs to know the last handle
     const QByteArray vports = "8", linetypes = "5", layers = "2", styles = "3", views = "6", ucs = "7", apps = "9",
                      dimstyles = "A", records = "1", named = "C", groups = "D", layout = "E", continuous = "16";
@@ -564,7 +565,7 @@ QByteArray dxfDocument(const Box2& area, const std::function<void(Dxf&)>& entiti
     linetype("BL_CENTRE", "Centre", styleOf(Layer::Centre).dashes);
     body.group(0, "ENDTAB");
 
-    body.table("LAYER", layers, kLayers + 1);
+    body.table("LAYER", layers, kLayers + 1 + (flatPattern ? 4 : 0));
     const auto layer = [&](const char* name, const char* type, int width, const QByteArray& handle = {}) {
         body.record("LAYER", layers, "AcDbLayerTableRecord", handle);
         body.group(2, name);
@@ -575,6 +576,12 @@ QByteArray dxfDocument(const Box2& area, const std::function<void(Dxf&)>& entiti
         body.group(390, "F");
     };
     layer("0", "Continuous", -3, "10");
+    if (flatPattern) {
+        layer("OUTLINE", "Continuous", 50);
+        layer("BEND_UP", "BL_CENTRE", 25);
+        layer("BEND_DOWN", "BL_HIDDEN", 25);
+        layer("GRAIN", "Continuous", 18);
+    }
     for (int i = 0; i < kLayers; ++i) {
         const Layer l = static_cast<Layer>(i);
         const LayerStyle& style = styleOf(l);
@@ -759,6 +766,28 @@ QByteArray dxfDocument(const Box2& area, const std::function<void(Dxf&)>& entiti
 }
 
 } // namespace
+
+QByteArray dxfOf(const kernel::FlatPattern& flat) {
+    const ViewAxes axes{flat.axes.Direction(), flat.axes.XDirection()};
+    const auto outline = flatProjection(flat.blank, axes);
+    if (outline.lines.empty()) {
+        return {};
+    }
+    return dxfDocument(outline.box, [&](Dxf& body) {
+        for (const auto& line : outline.lines) {
+            dxfCurve(body, line.curve, "OUTLINE");
+        }
+        for (const auto& mark : flat.lines) {
+            dxfCurve(body, Curve2::line(axes.project(mark.a), axes.project(mark.b)),
+                     mark.up ? "BEND_UP" : "BEND_DOWN");
+        }
+        const auto centre = outline.box.middle();
+        const double angle = flat.grain * std::numbers::pi / 180;
+        const auto half = P2{std::cos(angle), std::sin(angle)} *
+                          (0.15 * std::min(outline.box.width(), outline.box.height()));
+        dxfCurve(body, Curve2::line(centre - half, centre + half), "GRAIN");
+    }, true);
+}
 
 QByteArray dxfOf(const Display& sheet) {
     Box2 area;

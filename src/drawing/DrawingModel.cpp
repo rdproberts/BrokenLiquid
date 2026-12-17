@@ -29,6 +29,7 @@ bool same(const View& a, const View& b) {
     return a.id == b.id && a.name == b.name && a.kind == b.kind && a.parent == b.parent && file &&
            a.orientation == b.orientation && a.turns == b.turns && a.side == b.side && same(a.at, b.at) &&
            a.scale == b.scale && a.aligned == b.aligned && a.hiddenLines == b.hiddenLines &&
+           a.flatPattern == b.flatPattern && a.bendTable == b.bendTable &&
            a.tangentLines == b.tangentLines && same(a.from, b.from) && same(a.to, b.to) && same(a.center, b.center) &&
            a.radius == b.radius && a.label == b.label;
 }

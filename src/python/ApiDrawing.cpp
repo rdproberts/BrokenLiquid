@@ -162,7 +162,8 @@ PyDrawing newDrawing(const std::string& standard, const py::object& sheet) {
 }
 
 PyView addView(const PyDrawing& d, const py::object& source, const std::string& orientation, const py::object& at,
-               const py::object& scale, int turns, bool hidden, const py::object& exploded) {
+               const py::object& scale, int turns, bool hidden, const py::object& exploded,
+               bool flat, bool table) {
     drawing::View v;
     v.file = modelFile(source);
     if (!exploded.is_none() && !(py::isinstance<py::bool_>(exploded) && !exploded.cast<bool>())) {
@@ -186,6 +187,8 @@ PyView addView(const PyDrawing& d, const py::object& source, const std::string& 
             }
         }
     }
+    v.flatPattern = flat || table;
+    v.bendTable = table;
     v.orientation = orientationFrom(orientation);
     v.scale = scaleOf(scale);
     v.turns = ((turns % 4) + 4) % 4;
@@ -282,6 +285,8 @@ void defineDrawing(py::module_& m) {
             "source"_a, "Front, top and side view at a scale that fits.")
         .def("view", &addView, "source"_a, "orientation"_a = "Front", "at"_a = py::none(), py::kw_only(), "scale"_a = py::none(),
              "turns"_a = 0, "hidden_lines"_a = true, "exploded"_a = py::none(),
+             "flat_pattern"_a = false, "bend_table"_a = false,
+             "Use flat_pattern=True for a sheet with bend notes or bend_table=True to include its table. "
              "A view of a saved part or assembly. `scale`: 0.5 or \"1:2\"; the sheet's without. `exploded`: an "
              "assembly's exploded view (its name, or True for the one it shows), drawn with its explode lines.")
         .def(

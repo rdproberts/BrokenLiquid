@@ -6,7 +6,7 @@
 
 namespace bl::kernel {
 
-enum class SheetKind { Base, Edge, Mitre, Tab, Bend, Hem, Jog, Corner };
+enum class SheetKind { Base, Edge, Mitre, Tab, Bend, Hem, Jog, Corner, Flat, Unfold, Fold, Convert };
 enum class FlangePosition { Inside, Outside, BendOutside };
 enum class SheetRelief { Rectangle, Round, Tear };
 enum class HemType { Closed, Open, Teardrop, Rolled };
@@ -42,6 +42,35 @@ struct SheetBend {
     double angle, radius, thickness, kFactor;
     double allowance() const { return angle * (radius + kFactor * thickness); }
 };
+
+struct BendLine {
+    SheetBend bend;
+    gp_Pnt a, b;
+    bool up;
+};
+
+struct FlatPattern {
+    NamedShape blank;
+    gp_Ax3 axes;
+    double grain = 0; // degrees from X in the plane of the fixed face
+    std::vector<BendLine> lines;
+};
+
+// Each step records the two rigid regions and the bend between them.
+// Refolding walks this stack backwards, including cuts made on the flat.
+struct UnfoldStep {
+    NamedShape before, after, moving;
+    SheetBend bend;
+    double width;
+    gp_Trsf move;
+};
+
+FlatPattern develop(const NamedShape& body, const SheetRules& rules, const FaceRef& fixed,
+                    const std::vector<FaceRef>& selected, std::vector<UnfoldStep>* history = nullptr);
+NamedShape refold(NamedShape sheet, const std::vector<UnfoldStep>& history);
+NamedShape convertSheet(const NamedShape& source, const TopoDS_Face& fixed,
+                        const std::vector<TopoDS_Edge>& rips, const SheetRules& rules,
+                        double gap, const std::string& key);
 
 void checkRules(const SheetRules& rules);
 std::vector<SheetBend> sheetBends(const NamedShape& body, const SheetRules& rules);

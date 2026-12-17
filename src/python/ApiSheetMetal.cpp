@@ -1,6 +1,9 @@
 #include "python/Api.h"
 
 #include "doc/SheetRules.h"
+#include "drawing/Output.h"
+
+#include <QSaveFile>
 
 #include <numbers>
 
@@ -59,6 +62,23 @@ void pickEdges(const PyPart& part, doc::SheetParams& p, const py::object& edges)
         }
         p.edges.push_back(edge.ref());
     }
+}
+
+void fixedFace(const PyPart& part, doc::SheetParams& p, const py::object& face) {
+    if (!face.is_none()) {
+        if (!py::isinstance<PyFace>(face) || !(part == face.cast<PyFace>().document)) {
+            throw Error("Choose a fixed face of this part.");
+        }
+        p.fixed = face.cast<PyFace>().ref;
+    }
+}
+
+const kernel::FlatPattern& flatOf(const PyPart& part) {
+    const auto& flat = part.part().model().flat;
+    if (!flat) {
+        throw Error("Make a flat pattern first.");
+    }
+    return *flat;
 }
 
 std::vector<doc::SheetPreset> presets() {
@@ -192,6 +212,66 @@ void defineSheetMetal(py::class_<PyPart, PyDocument>& cls,
             return add(part, f, name);
         }, "edges"_a, "kind"_a = "open", "gap"_a = .5, py::kw_only(), "name"_a = "",
         "Trim or extend two free wall ends for an open, butt_first, butt_second or overlap corner.")
+    .def("flat_pattern", [add](const PyPart& part, const py::object& fixed, const py::object& grain,
+                               const std::string& name) {
+        auto f = sheet(part, Kind::Flat);
+        fixedFace(part, f.sheet, fixed);
+        f.sheet.grain = degreesOf(grain);
+        return add(part, f, name);
+    }, "fixed"_a = py::none(), py::kw_only(), "grain"_a = 0., "name"_a = "",
+       "Develop a blank without changing the folded body. Hold a planar face or the largest flat face. "
+       "Grain is in degrees from the blank's X direction.")
+    .def("unfold", [add](const PyPart& part, const std::vector<int>& bends, const py::object& fixed,
+                         const std::string& name) {
+        auto f = sheet(part, Kind::Unfold);
+        fixedFace(part, f.sheet, fixed);
+        const auto& list = part.part().model().bends;
+        for (int index : bends) {
+            if (index < 1 || index > int(list.size())) {
+                throw Error("Choose bend numbers from sheet_bends(), starting at 1.");
+            }
+            f.sheet.bends.push_back(list[static_cast<size_t>(index - 1)].inner);
+        }
+        return add(part, f, name);
+    }, "bends"_a = std::vector<int>{}, py::kw_only(), "fixed"_a = py::none(), "name"_a = "",
+       "Open numbered bends to work on the sheet. The default opens all bends.")
+    .def("fold", [add](const PyPart& part, const std::string& name) {
+        return add(part, sheet(part, Kind::Fold), name);
+    }, py::kw_only(), "name"_a = "", "Restore the open bends, carrying cuts back around them.")
+    .def("convert_sheet", [add](const PyPart& part, const py::object& fixed, const py::object& rips,
+                                const py::object& thickness, const py::object& radius, double k,
+                                const py::object& gap, const std::string& name) {
+        auto f = sheet(part, Kind::Convert);
+        fixedFace(part, f.sheet, fixed);
+        if (!rips.is_none()) {
+            pickEdges(part, f.sheet, rips);
+        }
+        f.sheet.rules = rule(part, thickness, radius, k, "rectangle", py::none(), py::none());
+        f.sheet.gap = lengthOf(gap, part.get().units());
+        return add(part, f, name);
+    }, "fixed"_a, "rips"_a = py::none(), py::kw_only(), "thickness"_a = 1., "radius"_a = 1.,
+       "k_factor"_a = .42, "gap"_a = .5, "name"_a = "",
+       "Convert a uniform thin solid. Pick a flat base and the square wall corners to rip.")
+    .def("export_flat", [](const PyPart& part, const py::object& path) {
+        const auto bytes = drawing::dxfOf(flatOf(part));
+        QSaveFile file(pathOf(path));
+        if (bytes.isEmpty() || !file.open(QIODevice::WriteOnly) || file.write(bytes) != bytes.size() ||
+            !file.commit()) {
+            throw Error("The flat DXF could not be written. Check the sheet and destination.");
+        }
+    }, "path"_a, "Write a full-size DXF in mm on OUTLINE, BEND_UP, BEND_DOWN and GRAIN layers.")
+    .def("bend_table", [](const PyPart& part) {
+        py::list rows;
+        int index = 0;
+        for (const auto& line : flatOf(part).lines) {
+            const auto& b = line.bend;
+            rows.append(py::dict("number"_a = ++index, "direction"_a = (line.up ? "up" : "down"),
+                                 "angle"_a = b.angle * 180 / std::numbers::pi, "radius"_a = b.radius,
+                                 "k_factor"_a = b.kFactor, "allowance"_a = b.allowance(),
+                                 "start"_a = tupleOf(line.a.XYZ()), "end"_a = tupleOf(line.b.XYZ())));
+        }
+        return rows;
+    }, "Rows of the flat pattern's bend table in degrees and mm, with model-space bend lines.")
     .def("sheet_bends", [](const PyPart& part) {
         py::list result;
         for (const auto& b : part.part().model().bends) {

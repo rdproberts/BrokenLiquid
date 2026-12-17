@@ -353,7 +353,7 @@ private:
     void runPartDemo(bool stopAtCut = false); // stopAtCut: leave the Extrude Cut panel and preview open
     void runFilletDemo(bool stopInPanel);     // after the part demo: fillet and chamfer edges
     void runAnalysisDemo();
-    void runSheetMetalDemo();
+    void runSheetMetalDemo(bool flat = false);
     void runPrimitiveDemo();
     void runCurveFillDemo();
     void runSurfaceDemo();

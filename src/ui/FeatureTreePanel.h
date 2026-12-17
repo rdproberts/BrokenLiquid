@@ -46,6 +46,7 @@ signals:
     void sketchVisibilityRequested(const QUuid& id, bool visible);
     void sketchDeleteRequested(const QUuid& id);
     void featureEditRequested(const QUuid& id);
+    void flatPatternRequested(const QUuid& id);
     void featureRenameRequested(const QUuid& id, const QString& name);
     void featureSuppressRequested(const QUuid& id, bool suppressed);
     void featureDeleteRequested(const QUuid& id);

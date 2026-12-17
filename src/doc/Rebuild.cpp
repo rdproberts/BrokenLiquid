@@ -1543,6 +1543,33 @@ void warnAboutFaces(Feature& f, const FoundFaces& found) {
 void buildSheet(PartModel& m, Feature& f, int index, BuildState& state) {
     const auto& p = f.sheet;
     const bool base = p.kind == SheetKind::Base;
+    if (p.kind == SheetKind::Convert) {
+        if (!state.sheetBody.isNull() || p.fixed.isNull()) {
+            setError(f, tr("Choose a fixed face in a part without sheet metal."));
+            return;
+        }
+        for (auto& b : state.bodies) {
+            const auto fixed = kernel::resolve({&b.shape}, p.fixed);
+            if (fixed.status != kernel::RefStatus::Exact) {
+                continue;
+            }
+            std::vector<TopoDS_Edge> rips;
+            for (const auto& ref : p.edges) {
+                const auto pick = kernel::resolveEdge({&b.shape}, ref);
+                if (pick.status != kernel::RefStatus::Exact) {
+                    setError(f, tr("Pick the rip edges on the fixed face's body again."));
+                    return;
+                }
+                rips.push_back(pick.edge);
+            }
+            b.shape = kernel::convertSheet(b.shape, fixed.face, rips, p.rules, p.gap, namingKey(f.id));
+            state.sheetBody = b.id;
+            state.sheetRules = p.rules;
+            return;
+        }
+        setError(f, tr("The fixed face is missing. Pick it again."));
+        return;
+    }
     if (base != state.sheetBody.isNull()) {
         setError(f, base ? tr("Edit the existing base flange to change its rules.")
                          : tr("Create a base flange first."));
@@ -1566,6 +1593,50 @@ void buildSheet(PartModel& m, Feature& f, int index, BuildState& state) {
         return;
     }
     const auto& rules = state.sheetRules;
+    if (p.kind == SheetKind::Flat) {
+        if (state.unfolded) {
+            setError(f, tr("Fold the sheet before making a flat pattern."));
+            return;
+        }
+        auto flat = state.developed && state.refolded.IsSame(sheet->shape.shape) && p.fixed.isNull()
+                        ? *state.developed : kernel::develop(sheet->shape, rules, p.fixed, {});
+        flat.grain = p.grain;
+        state.flat = std::make_shared<kernel::FlatPattern>(std::move(flat));
+        return;
+    }
+    if (p.kind == SheetKind::Unfold) {
+        if (state.unfolded) {
+            setError(f, tr("Fold the open bends first."));
+            return;
+        }
+        auto history = std::make_shared<std::vector<kernel::UnfoldStep>>();
+        auto flat = kernel::develop(sheet->shape, rules, p.fixed, p.bends, history.get());
+        if (history->empty()) {
+            setError(f, tr("The sheet has no bends to open."));
+            return;
+        }
+        sheet->shape = flat.blank;
+        state.unfolded = history;
+        state.developed = kernel::sheetBends(sheet->shape, rules).empty()
+                              ? std::make_shared<kernel::FlatPattern>(std::move(flat)) : nullptr;
+        return;
+    }
+    if (p.kind == SheetKind::Fold) {
+        if (!state.unfolded) {
+            setError(f, tr("Unfold the sheet before folding it."));
+            return;
+        }
+        const auto folded = kernel::refold(sheet->shape, *state.unfolded);
+        if (state.developed) {
+            auto pattern = std::make_shared<kernel::FlatPattern>(*state.developed);
+            pattern->blank = sheet->shape;
+            state.developed = pattern;
+            state.refolded = folded.shape;
+        }
+        sheet->shape = folded;
+        state.unfolded.reset();
+        return;
+    }
     if (base || p.kind == SheetKind::Tab) {
         const auto contours = sketch::findRegions(sk->sketch);
         const bool open = !contours.openEnds.empty();
@@ -3566,6 +3637,7 @@ void rebuild(PartModel& m, const PartModel* previous) {
     m.csystems = state->csystems;
     m.threads = state->threads;
     m.curves = state->curves;
+    m.flat = state->flat;
     m.bends.clear();
     if (!state->sheetBody.isNull()) {
         if (const auto* body = m.body(state->sheetBody)) {
@@ -3580,6 +3652,7 @@ void rebuild(PartModel& m, const PartModel* previous) {
 }
 
 void dropBuildResults(PartModel& model) {
+    model.flat.reset();
     model.bends.clear();
     for (Feature& f : model.features) {
         f.after.reset();

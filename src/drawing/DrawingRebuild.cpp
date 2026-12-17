@@ -57,6 +57,10 @@ void placeViews(DrawingModel& model, Sheet& sheet) {
         const View* parent = v.kind == ViewKind::Model ? nullptr : sheet.view(v.parent);
         if (v.kind == ViewKind::Model) {
             v.axes = axesOf(v.orientation);
+            if (v.flatPattern && v.part && v.part->flat) {
+                const auto& frame = v.part->flat->axes;
+                v.axes = {frame.Direction(), frame.XDirection()};
+            }
             for (int i = 0; i < v.turns; ++i) { // the model turns left when the sheet's X turns right in it
                 v.axes.right = v.axes.up().Reversed();
             }
@@ -160,7 +164,13 @@ void refresh(DrawingModel& model) {
             if (v.kind == ViewKind::Detail || !v.part) {
                 continue;
             }
-            View::Made key{v.part, v.axes, std::nullopt, v.hiddenLines};
+            if (v.flatPattern && !v.part->flat) {
+                v.projection.reset();
+                v.state = ViewState::Failed;
+                v.message = QObject::tr("Add a flat pattern to the part and save it first.");
+                continue;
+            }
+            View::Made key{v.part, v.axes, std::nullopt, v.hiddenLines, v.flatPattern};
             if (v.kind == ViewKind::Section) {
                 const View* parent = sheet.view(v.parent);
                 if (!parent || sketch::length(v.to - v.from) < 1e-6) {
@@ -169,7 +179,7 @@ void refresh(DrawingModel& model) {
                 key.section = sectionPlane(parent->axes, v.from, v.to);
             }
             if (v.projection && v.made.part == key.part && v.made.axes.sameAs(key.axes) && v.made.hidden == key.hidden &&
-                samePlane(v.made.section, key.section)) {
+                v.made.flatPattern == key.flatPattern && samePlane(v.made.section, key.section)) {
                 continue;
             }
             tasks.push_back({&v, std::move(key), visibleBodies(*v.part), {}});
@@ -182,7 +192,8 @@ void refresh(DrawingModel& model) {
             ProjectionOptions options;
             options.hidden = t.key.hidden;
             options.section = t.key.section;
-            t.result = project(t.bodies, t.key.axes, options);
+            t.result = t.key.flatPattern ? flatProjection(t.key.part->flat->blank, t.key.axes)
+                                         : project(t.bodies, t.key.axes, options);
         });
         for (Task& t : tasks) {
             t.view->projection = std::make_shared<Projection>(std::move(t.result));
