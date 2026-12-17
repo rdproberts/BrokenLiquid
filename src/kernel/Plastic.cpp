@@ -14,9 +14,11 @@
 #include <BRepPrimAPI_MakeCylinder.hxx>
 #include <BRepPrimAPI_MakePrism.hxx>
 #include <BRepTools_WireExplorer.hxx>
+#include <BRep_Builder.hxx>
 #include <IntCurvesFace_ShapeIntersector.hxx>
 #include <TopExp_Explorer.hxx>
 #include <TopoDS.hxx>
+#include <TopoDS_Compound.hxx>
 #include <gp_Lin.hxx>
 #include <gp_Pnt2d.hxx>
 
@@ -276,13 +278,21 @@ NamedShape mountingBoss(const NamedShape& body, const gp_Ax3& axes, const Plasti
     require(p.ribHeight <= p.height && p.ribThickness < top * 2,
             "Keep the ribs below the top and narrower than the boss.");
     const double inner = (top + coreDiameter / 2) / 2;
+    IntCurvesFace_ShapeIntersector ray;
+    if (p.toWalls) {
+        ray.Load(body.shape, tol);
+    }
+    // Every union with the body also simplifies and checks the whole body, so join the ribs to it
+    // in one step. The boolean takes the compound's ribs as separate tools, so they may overlap.
+    NamedShape ribs;
+    TopoDS_Compound all;
+    BRep_Builder builder;
+    builder.MakeCompound(all);
     for (int i = 0; i < p.ribs; ++i) {
         const auto out = axes.XDirection().Rotated(axes.Axis(), 2 * std::numbers::pi * i / p.ribs);
         const auto across = up.Crossed(gp_Vec(out)) * p.ribThickness;
         double reach = root + p.ribLength;
         if (p.toWalls) {
-            IntCurvesFace_ShapeIntersector ray;
-            ray.Load(body.shape, tol);
             ray.Perform(gp_Lin(axes.Location().Translated(up * p.ribHeight / 2), out), root, kModelLimit);
             require(ray.IsDone() && ray.NbPnt(), "A rib has no wall to meet. Choose a fixed rib length.");
             reach = ray.WParameter(1);
@@ -303,9 +313,11 @@ NamedShape mountingBoss(const NamedShape& body, const gp_Ax3& axes, const Plasti
         points.push_back(corner(inner, p.ribHeight));
         roles.insert(roles.end(), {"Slope", "Top", "Root"});
         const auto tool = prism(outline(points, roles), across, key + "/Rib(" + std::to_string(i) + ")");
-        result = combine(result, tool);
+        builder.Add(all, tool.shape);
+        ribs.faces.insert(ribs.faces.end(), tool.faces.begin(), tool.faces.end());
     }
-    return result;
+    ribs.shape = all;
+    return combine(result, ribs);
 }
 
 } // namespace bl::kernel
