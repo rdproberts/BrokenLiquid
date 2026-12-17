@@ -82,6 +82,50 @@ part.hole(face=base.end_cap, kind="counterbore", size="M6",
 
 } // namespace
 
+TEST_F(Python, AnalysisAndSections) {
+    run(QStringLiteral(R"(
+import math
+p = bl.new_part()
+block = p.box(10,10,10)
+p.box(10,10,10,at=(15,0),merge=False)
+a,b = p.bodies
+pair = p.minimum_distance(a,b)
+assert abs(pair["distance"]-5) < 1e-6
+assert abs(math.dist(pair["first"],pair["second"])-5) < 1e-6
+assert p.minimum_distance(block.end_cap,b)["distance"] == 5
+assert p.minimum_distance(a.edges()[0],b.edges()[0])["distance"] >= 5
+groups = p.draft_analysis(a,block.end_cap,3)
+assert len(groups["insufficient"]) == 4 and len(groups["negative"]) == 1
+assert p.deviation(a,a)["rms"] == 0
+assert abs(p.deviation(a,b)["max"] - 15) < 1e-6
+p.save_section("A",on=block.end_cap,offset="-2mm",flip=True,cap=False)
+p.save_section("B",on="Top")
+p.save(FOLDER + "views.blpart")
+q = bl.open(FOLDER + "views.blpart")
+assert set(q.section_views()) == {"A","B"}
+view = q.show_section("A")
+assert view["flip"] and not view["cap"] and view["offset"] == -2
+q.delete_section("A")
+assert set(q.section_views()) == {"B"}
+assert q.show_section() == {}
+p = bl.new_part()
+c = p.cylinder(20,10)
+wall = c.faces(type="cylinder")[0]
+assert abs(p.curvature(wall,0,3)["mean"] - 0.05) < 1e-6
+assert abs(p.curvature_map(wall, "maximum")["min"] - 0.1) < 1e-6
+teeth = p.curvature_comb(c.end_cap.edges()[0],10)
+assert len(teeth) == 10 and abs(math.hypot(*teeth[0][1]) - .1) < 1e-6
+for bad in (lambda: p.save_section("",on="Front"), lambda: p.show_section("missing"),
+            lambda: p.curvature_map(wall,"bad"), lambda: p.draft_analysis(a,"Z",3),
+            lambda: p.draft_analysis(p.bodies[0],"Z",90)):
+    try:
+        bad()
+        assert False
+    except bl.Error:
+        pass
+)"));
+}
+
 TEST_F(Python, CurveAndFillPatterns) {
     run(QStringLiteral(R"(
 from math import pi

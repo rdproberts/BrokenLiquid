@@ -5,6 +5,7 @@
 
 #include "assembly/AssemblyRebuild.h"
 #include "doc/DocumentBase.h"
+#include "doc/Section.h"
 
 #include <TopoDS_Shape.hxx>
 
@@ -36,6 +37,7 @@ public:
 
     // Only with a window.
     virtual bool hasWindow() const { return false; }
+    virtual void showSection(doc::DocumentBase&, const std::optional<doc::SectionSpec>&) {}
     virtual bool runCommand(const QString& /*id*/) { return false; }
     virtual QStringList commands() const { return {}; }
     virtual void showStatus(const QString& /*text*/) {}

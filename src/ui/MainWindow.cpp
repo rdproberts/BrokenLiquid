@@ -4,6 +4,7 @@
 #include "assembly/AssemblyExchange.h"
 #include "assembly/AssemblyFile.h"
 #include "assembly/Urdf.h"
+#include "ui/AnalysisCommand.h"
 #include "ui/AssemblyTreePanel.h"
 #include "ui/AssistantLink.h"
 
@@ -164,6 +165,7 @@ const char* const kDocumentCommands[] = {
     "view.back", "view.left", "view.right", "view.top", "view.bottom", "view.isometric", "view.dimetric",
     "view.trimetric", "view.normalTo", "view.style.shadedEdges", "view.style.shaded", "view.style.hlr",
     "view.style.hlv", "view.style.wireframe", "evaluate.measure", "evaluate.massProps", "evaluate.check",
+    "evaluate.analysis",
     "part.material", "features.equations", "evaluate.issues", "features.axis", "features.point", "features.combine", "features.moveCopy", "features.csys", "window.next", "sketch.sketch", "file.save", "file.saveAs", "file.export", "features.extrude", "features.extrudeCut", "edit.rebuild",
     "features.revolve", "features.revolveCut", "features.fillet", "features.chamfer", "features.shell", "features.draft", "features.plane",
     "features.mirror", "features.linearPattern", "features.circularPattern", "features.curvePattern",
@@ -891,6 +893,13 @@ void MainWindow::registerCommands() {
     command("evaluate.measure", tr("Measure"), "measure", QKeySequence(),
             tr("Distances, angles, lengths and areas of picked entities"),
             [this] { startCommand(std::make_unique<MeasureCommand>(*this)); });
+    command("evaluate.analysis", tr("Analysis Displays"), "analysis", QKeySequence(),
+            tr("Inspect reflections, curvature, draft, distance and deviation"),
+            [this] {
+                if (activeDocument()) {
+                    startCommand(std::make_unique<AnalysisCommand>(*this));
+                }
+            });
     command("evaluate.massProps", tr("Mass Properties"), "mass-properties", QKeySequence(),
             tr("Mass, volume, centre of mass and moments of inertia of the visible bodies"),
             [this] { showMassProperties(); });
@@ -989,7 +998,8 @@ void MainWindow::buildMenus() {
     addAll(insert, {"sheet.add"});
 
     QMenu* tools = menuBar()->addMenu(tr("&Tools"));
-    addAll(tools, {"evaluate.measure", "evaluate.massProps", "evaluate.check", nullptr, "part.material", nullptr,
+    addAll(tools, {"evaluate.measure", "evaluate.analysis", "evaluate.massProps", "evaluate.check", nullptr,
+                   "part.material", nullptr,
                    "assembly.move", "assembly.rotate", "assembly.interference", "assembly.bom", nullptr,
                    "tools.console", "tools.runScript", "tools.runAgain"});
     m_pluginMenu = tools->addMenu(icon(QStringLiteral("addon"), tr("Plugins")), tr("Plugins"));
@@ -1151,7 +1161,7 @@ void MainWindow::buildCommandBar() {
 
     const int evaluate = m_commandBar->addTab(tr("Evaluate"));
     m_evaluateTab = evaluate;
-    m_commandBar->addGroup(evaluate, {"evaluate.measure", "evaluate.massProps", "view.section"});
+    m_commandBar->addGroup(evaluate, {"evaluate.measure", "evaluate.analysis", "evaluate.massProps", "view.section"});
     m_commandBar->addGroup(evaluate, {"evaluate.check", "evaluate.issues"});
     m_commandBar->addGroup(evaluate, {"file.makeDrawing"});
 
@@ -3624,6 +3634,10 @@ void MainWindow::runDemo(const QString& demo) {
     }
     if (demo == QLatin1String("part-emboss")) {
         runEmbossDemo();
+        return;
+    }
+    if (demo == QLatin1String("part-analysis")) {
+        runAnalysisDemo();
         return;
     }
     if (demo == QLatin1String("part-primitives")) {

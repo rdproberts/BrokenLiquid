@@ -303,11 +303,17 @@ A part document.
 - `circular_pattern(what, axis, count, angle=360.0, *, name="") -> Feature`: Copies round an axis.
 - `combine(target: Body, tools, op='add', *, keep_tools=False, name="") -> Feature`
 - `cone(bottom_diameter, height, top_diameter=0.0, *, on='Front', at=None, angle=0.0, reverse=False, cut=False, merge=True, name="") -> Feature`: A cone from the base centre. Leave top_diameter at zero for a point.
+- `curvature(face: Face, u, v) -> dict`: Principal, mean and Gaussian curvature at surface parameters u and v. Convex is positive.
+- `curvature_comb(edge: Edge, samples=32) -> list`: Pairs of points (mm) and curvature vectors (1/mm) at equal distances along an edge.
+- `curvature_map(shape, kind='mean') -> dict`: Sample mean, gaussian, minimum or maximum curvature on a face or body. Returns min, max, mean and rms.
 - `cut(sketch: Sketch, depth=None, *, reverse=False, mid_plane=False, up_to=None, thin=None, thin_side='both', cap_ends=False, name="") -> Feature`: Cuts through everything unless given a depth or limit. Use thin, thin_side and cap_ends as in extrude.
 - `cylinder(diameter, height, *, on='Front', at=None, angle=0.0, reverse=False, cut=False, merge=True, name="") -> Feature`: A cylinder from the base centre along the plane normal. Use reverse=True to go into a face.
+- `delete_section(name)`: Remove a saved section as one undo step.
+- `deviation(source: Body, target: Body) -> dict`: Sample the distance from source to the surface of target in mm. Returns min, max, area-weighted mean and rms.
 - `dogbones(faces, tool_diameter, *, name="") -> Feature`: Relieve the inside corners a round milling tool leaves rounded: every inside corner of the face's body that runs square to the face (the side the tool comes from) gets a hole of the tool's diameter through it, so square-cornered parts fit.
 - `dome(faces, height, *, continuous=False, name="") -> Feature`: Raise an elliptical cap on one flat face or a list of faces. A negative height makes a dent. Use continuous=True for a smooth join to upright flat or cylindrical sides.
 - `draft(faces, neutral: Face, angle, *, reverse=False, name="") -> Feature`: Tilts faces about where they meet the neutral face.
+- `draft_analysis(body: Body, pull='Z', angle=3.0) -> dict`: Group face names by draft in degrees along an axis, direction, plane normal or flat face normal.
 - `edge_at(point) -> Edge`: The edge nearest to a point.
 - `edges(**filters) -> list[Edge]`: Edges of every body. Filters: type="line", parallel_to="Z", radius=, diameter=.
 - `emboss(sketch: Sketch, face: Face, height=1.0, *, name="") -> Feature`: Raise a sketch's closed shapes and text from a face: a flat face parallel to the sketch, or a cylinder whose axis lies along the sketch plane, round which they wrap on the side the sketch's normal points to.
@@ -327,6 +333,7 @@ A part document.
 - `linear_pattern(what, direction, spacing, count, *, direction2=None, spacing2=None, count2=2, reverse=False, reverse2=False, name="") -> Feature`: Copies features or bodies (None: every body) in rows.
 - `loft(profiles: list[Sketch], *, cut=False, ruled=False, merge=True, name="") -> Feature`
 - `mass_properties() -> dict`: {"volume": mm³, "area": mm², "mass": g (None without a material), "center": (x, y, z)}
+- `minimum_distance(first, second) -> dict`: Minimum distance and closest points first and second on bodies, faces or edges, in mm.
 - `mirror(plane, features=None, *, bodies=None, merge=True, name="") -> Feature`: Mirrors features, or bodies (every body without either).
 - `move(bodies, by=(0, 0, 0), *, axis='Z', angle=0.0, copy=False, name="") -> Feature`: Turns bodies about an axis, then moves them; copy=True leaves the originals.
 - `pattern(what, *, path=None, fill=None, count=None, spacing=None, turn=False, reverse=False, layout='square', angle=0.0, margin=0.0, skip: list[int]=[], merge=True, name="") -> Feature`: Copy features or bodies along a path sketch or connected model edges. The original is at station zero. Give count (default 3) and optionally spacing, otherwise use the whole path. Use turn=True to follow its tangent. Or fill a flat face or closed sketch with features on a 'square' or 'staggered' grid or 'rings' centred on the seed. Set spacing (default 10 mm), angle, boundary margin and optionally a count limit. Count includes the original, skip lists copy numbers starting at 1. Use merge=False for separate body copies.
@@ -335,9 +342,12 @@ A part document.
 - `project_curve(sketch: Sketch, faces, *, name="") -> Feature`: The sketch's curves projected along its normal (both ways) onto a face or faces: curves lying on them.
 - `revolve(sketch: Sketch, axis=None, angle=360.0, *, cut=False, mid_plane=False, reverse=False, merge=True, thin=None, thin_side='both', cap_ends=False, name="") -> Feature`: Turns a sketch about a line, axis or edge. Defaults to the first construction line. Use thin and thin_side as in extrude. cap_ends closes both ends of a partial turn of a closed loop.
 - `rib(sketch: Sketch, thickness, *, side='both', normal=False, reverse=False, draft=0.0, name="") -> Feature`: Grow an open chain of lines or arcs to the body. Growth is to the right of the chord from start to end, or along the sketch normal with normal=True. Reverse flips growth. Use side='first', 'second' or 'both' (centred). Draft widens both sides towards the body in degrees.
+- `save_section(name, on='Front', offset=0.0, *, flip=False, cap=True)`: Save or update a named section at a plane or flat face with a signed offset in mm.
 - `scale(bodies, factor, *, about='origin', name="") -> Feature`: Scale one or more bodies by a positive factor or (fx, fy, fz). Use about='origin', 'centre' for each body's centre of mass, a reference point or (x, y, z). Drive Factor or FactorX, FactorY and FactorZ with equations or set_value.
+- `section_views() -> dict`: Saved section settings keyed by name.
 - `set_value(name, value)`: Changes one of `values`: set_value("Extrude1.Depth", 25).
 - `shell(open_faces, thickness, *, outward=False, name="") -> Feature`: Hollows the body, open at the faces given.
+- `show_section(name=None) -> dict`: Return a saved section and show it in the window. Omit the name to clear the cut.
 - `sketch(on='Front', name="") -> Sketch`: A new sketch on "Front", "Top", "Right", a plane feature or a flat face.
 - `sphere(diameter, *, on='Front', at=None, angle=0.0, cut=False, merge=True, name="") -> Feature`: A sphere centred at (x, y) on a plane or flat face.
 - `spiral(sketch: Sketch, pitch, turns, *, start_angle=0.0, clockwise=False, name="") -> Feature`: A flat spiral in the sketch's plane starting on its one circle, each turn pitch further out (inwards for a negative pitch). A path for sweeps and pipes.

@@ -336,6 +336,13 @@ bool savePart(const PartModel& m, const QString& path, QString* error, const QBy
     if (m.color) {
         model["appearance"] = str(m.color->name(QColor::HexRgb));
     }
+    for (auto it = m.sections.cbegin(); it != m.sections.cend(); ++it) {
+        const auto& s = it.value();
+        model["sections"].push_back({{"name", str(it.key())}, {"reference", int(s.reference)},
+                                     {"origin", xyz(s.face.Location().XYZ())},
+                                     {"normal", xyz(s.face.Axis().Direction().XYZ())},
+                                     {"offset", s.offset}, {"flip", s.flip}, {"cap", s.cap}});
+    }
     if (!m.properties.empty()) {
         json properties = json::array();
         for (const CustomProperty& p : m.properties) {
@@ -1010,6 +1017,19 @@ LoadedPart loadPart(const QString& path) {
             if (!m.material.isSet()) {
                 m.material = {};
             }
+        }
+        for (const auto& item : model.value("sections", json::array())) {
+            SectionSpec s;
+            const int ref = item.at("reference").get<int>();
+            if (ref < SectionSpec::Front || ref > SectionSpec::Face) {
+                throw std::runtime_error("Unknown section plane.");
+            }
+            s.reference = static_cast<SectionSpec::Reference>(ref);
+            s.face = gp_Pln(gp_Pnt(toXyz(item.at("origin"))), gp_Dir(toXyz(item.at("normal"))));
+            s.offset = item.value("offset", 0.0);
+            s.flip = item.value("flip", false);
+            s.cap = item.value("cap", true);
+            m.sections.insert(qstr(item, "name"), s);
         }
         for (const json& j : model.value("properties", json::array())) {
             m.properties.push_back({qstr(j, "name"), qstr(j, "value")});

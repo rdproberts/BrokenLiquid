@@ -1,6 +1,7 @@
 #pragma once
 
 #include "core/Units.h"
+#include "doc/Section.h"
 #include "doc/ThreadTables.h"
 #include "kernel/Curves.h"
 #include "kernel/Import.h"
@@ -15,6 +16,7 @@
 #include <gp_Ax3.hxx>
 
 #include <QColor>
+#include <QMap>
 #include <QString>
 #include <QUuid>
 
@@ -759,6 +761,7 @@ struct PartModel {
     Material material;
     std::optional<QColor> color; // the part's appearance: the colour of bodies without one of their own
     std::vector<CustomProperty> properties; // in the user's order
+    QMap<QString, SectionSpec> sections;
     std::vector<Equation> equations; // in the order the user wrote them
     int importCount = 0;  // numbering for "Imported1", ...
     int sketchCount = 0;  // "Sketch1", ...

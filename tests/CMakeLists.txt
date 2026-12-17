@@ -10,6 +10,7 @@ add_executable(bl_tests
     test_thumbnail.cpp
     test_undo.cpp
     test_measure.cpp
+    test_analysis.cpp
     test_document.cpp
     test_drawing.cpp
     test_drawing_views.cpp
