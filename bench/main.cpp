@@ -169,6 +169,16 @@ std::vector<Scenario> scenarios(const QString& partsDir) {
         r.time([&] { doc::rebuild(m); });
         r.check(bench::allBuilt(m) && m.bodies.size() == 9, "a surface failed");
     });
+    add("sheet.flatten-enclosure", "Develop four flanges and four hems", [](Run& r) {
+        auto m = bench::sheetEnclosure();
+        doc::rebuild(m);
+        r.check(bench::allBuilt(m) && m.bodies.size() == 1, "the enclosure failed");
+        kernel::FlatPattern flat;
+        r.time([&] { flat = kernel::develop(m.bodies.front().named, {}, {}, {}); });
+        const auto s = kernel::computeStats(flat.blank.shape);
+        r.check(flat.lines.size() == 8 && s.valid && s.solids == 1 &&
+                    std::abs(s.bbox[5] - s.bbox[2] - 1) < 1e-5, "the enclosure did not flatten");
+    });
     add("rebuild.sheet-enclosure.full", "Sheet enclosure with four flanges and four hems", [](Run& r) {
         auto m = bench::sheetEnclosure();
         r.time([&] { doc::rebuild(m); });

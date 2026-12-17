@@ -94,6 +94,9 @@ inline constexpr const char* kSectionKey = "section";
 Projection project(const std::vector<kernel::NamedShape>& bodies, const ViewAxes& axes,
                    const ProjectionOptions& options = {});
 
+// The cut outline of a developed sheet, without seams between tangent faces.
+Projection flatProjection(const kernel::NamedShape& blank, const ViewAxes& axes);
+
 // A model edge as it looks in a view: a line, an arc or a polyline; nullopt when it is seen end on.
 std::optional<Curve2> projectEdge(const TopoDS_Edge& edge, const ViewAxes& axes, double deflection);
 

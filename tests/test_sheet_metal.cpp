@@ -81,6 +81,70 @@ kernel::EdgeRef at(const doc::PartModel& m, double x, double y, double z = 1) {
     return {};
 }
 
+TEST(SheetMetal, FlatBracketAndChannel) {
+    for (double k : {0.3, 0.5}) {
+        auto m = base();
+        m.features.back().sheet.rules.kFactor = k;
+        auto& wall = feature(m, Kind::Edge);
+        wall.edges = {at(m, 60, 20)};
+        wall.length = 15;
+        volume(m);
+        const auto rules = m.features[1].sheet.rules;
+        const double leg = 15 + pi / 2 * (1 + k);
+        const auto bracket = kernel::develop(m.bodies.front().named, rules, {}, {});
+        ASSERT_EQ(bracket.lines.size(), 1u);
+        auto s = kernel::computeStats(bracket.blank.shape);
+        EXPECT_NEAR(s.volume, 40 * (60 + leg), 1e-5);
+        EXPECT_NEAR(s.bbox[3] - s.bbox[0], 60 + leg, 1e-5);
+        wall.edges.push_back(at(m, 0, 20));
+        volume(m);
+        const auto channel = kernel::develop(m.bodies.front().named, rules, {}, {});
+        EXPECT_EQ(channel.lines.size(), 2u);
+        EXPECT_NEAR(kernel::computeStats(channel.blank.shape).volume, 40 * (60 + 2 * leg), 1e-5);
+    }
+}
+
+TEST(SheetMetal, FlatPatternUndoAndFoldedBody) {
+    auto m = base();
+    auto& wall = feature(m, Kind::Edge);
+    wall.edges = {at(m, 60, 20)};
+    wall.length = 15;
+    const auto folded = volume(m);
+    feature(m, Kind::Flat).grain = 33;
+    EXPECT_NEAR(volume(m), folded, 1e-6);
+    ASSERT_TRUE(m.flat);
+    EXPECT_EQ(m.flat->lines.size(), 1u);
+    QTemporaryDir dir;
+    const auto file = dir.filePath(QStringLiteral("blank.blpart"));
+    ASSERT_TRUE(doc::savePart(m, file));
+    auto opened = doc::loadPart(file);
+    ASSERT_TRUE(opened.ok);
+    doc::Document d(doc::DocumentType::Part, file, std::move(opened.model));
+    ASSERT_TRUE(d.model().flat);
+    EXPECT_EQ(d.model().flat->grain, 33);
+    ASSERT_TRUE(d.transact(QStringLiteral("Open bends"), [](doc::PartModel& next) {
+        feature(next, Kind::Unfold);
+        return true;
+    }));
+    EXPECT_TRUE(d.model().bends.empty());
+    d.undo();
+    EXPECT_EQ(d.model().bends.size(), 1u);
+    EXPECT_NEAR(kernel::computeStats(d.model().bodies.front().shape).volume, folded, 1e-5);
+}
+
+TEST(SheetMetal, FlatEnclosure) {
+    auto m = bench::sheetEnclosure();
+    volume(m);
+    ASSERT_TRUE(bench::allBuilt(m));
+    ASSERT_EQ(m.bodies.size(), 1u);
+    const auto flat = kernel::develop(m.bodies.front().named, {}, {}, {});
+    EXPECT_EQ(flat.lines.size(), 8u);
+    const auto s = kernel::computeStats(flat.blank.shape);
+    EXPECT_TRUE(s.valid);
+    EXPECT_EQ(s.solids, 1);
+    EXPECT_NEAR(s.bbox[5] - s.bbox[2], 1, 1e-5);
+}
+
 TEST(SheetMetal, BaseAndOpenProfile) {
     EXPECT_GE(doc::sheetPresets().size(), 6u);
     auto flat = base();

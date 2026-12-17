@@ -1,6 +1,7 @@
 #include "ui/FeatureTreePanel.h"
 
 #include "doc/Document.h"
+#include "drawing/Output.h"
 #include "ui/CurveCommand.h"
 #include "ui/Icons.h"
 #include "ui/PrimitiveCommand.h"
@@ -8,7 +9,10 @@
 #include "ui/FaceEditCommand.h"
 
 #include <QAction>
+#include <QFileDialog>
 #include <QHeaderView>
+#include <QMessageBox>
+#include <QSaveFile>
 #include <QKeyEvent>
 #include <QLabel>
 #include <QLineEdit>
@@ -439,6 +443,13 @@ void FeatureTreePanel::showFeatureMenu(QTreeWidgetItem* item, const QPoint& glob
     const doc::PartModel& model = m_document->model();
     const int index = model.featureIndex(id);
     QMenu menu(this);
+    QAction* flat = nullptr;
+    QAction* exportFlat = nullptr;
+    if (f->type == doc::FeatureType::SheetMetal && f->sheet.kind == doc::SheetKind::Flat &&
+        f->state == doc::FeatureState::Ok && f->after && f->after->flat) {
+        flat = menu.addAction(tr("Show / hide flat pattern"));
+        exportFlat = menu.addAction(tr("Export flat DXF…"));
+    }
     QAction* edit = nullptr;
     if (f->type != doc::FeatureType::Import && f->type != doc::FeatureType::Sketch) {
         edit = menu.addAction(icon(iconFor(*f)), tr("Edit Feature"));
@@ -459,7 +470,20 @@ void FeatureTreePanel::showFeatureMenu(QTreeWidgetItem* item, const QPoint& glob
     if (!chosen) {
         return;
     }
-    if (chosen == edit) {
+    if (chosen == flat) {
+        emit flatPatternRequested(id);
+    } else if (chosen == exportFlat) {
+        const auto pattern = f->after->flat;
+        const auto path = QFileDialog::getSaveFileName(this, tr("Export flat pattern"), {}, tr("DXF (*.dxf)"));
+        if (!path.isEmpty()) {
+            const auto bytes = drawing::dxfOf(*pattern);
+            QSaveFile file(path);
+            if (bytes.isEmpty() || !file.open(QIODevice::WriteOnly) || file.write(bytes) != bytes.size() ||
+                !file.commit()) {
+                QMessageBox::warning(this, tr("Flat pattern"), tr("Cannot save the DXF. Check the file path."));
+            }
+        }
+    } else if (chosen == edit) {
         emit featureEditRequested(id);
     } else if (chosen == rename) {
         m_updating = true;

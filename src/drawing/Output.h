@@ -52,6 +52,7 @@ void paintPage(QPainter& painter, const Display& sheet, double dotsPerInch, QSiz
 
 // ASCII DXF (R2000), millimetres, one layer per line type with its line width.
 QByteArray dxfOf(const Display& sheet);
+QByteArray dxfOf(const kernel::FlatPattern& flat);
 
 // A sketch's curves for other programs and for cutting machines, in millimetres on the sketch's
 // own plane (its origin the file's). DXF has them exactly: lines, arcs, circles, ellipses and

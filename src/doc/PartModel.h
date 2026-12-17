@@ -250,15 +250,20 @@ struct DogboneParams {
 
 using kernel::SheetKind;
 inline constexpr std::array sheetNames{"BaseFlange", "EdgeFlange", "MitreFlange", "Tab",
-                                       "SketchedBend", "Hem", "Jog", "SheetCorner"};
+                                       "SketchedBend", "Hem", "Jog", "SheetCorner",
+                                       "FlatPattern", "Unfold", "Fold", "ConvertSheet"};
 inline constexpr std::array sheetKeys{"base-flange", "edge-flange", "mitre-flange", "tab",
-                                      "sketched-bend", "hem", "jog", "sheet-corner"};
+                                      "sketched-bend", "hem", "jog", "sheet-corner",
+                                      "flat-pattern", "unfold", "fold", "convert-sheet"};
 
 struct SheetParams : kernel::SheetOptions {
     kernel::SheetRules rules; // set on the base flange
     QUuid sketch;
     std::vector<kernel::EdgeRef> edges;
     bool centred = false;
+    kernel::FaceRef fixed;
+    std::vector<kernel::FaceRef> bends; // inner faces to unfold, empty for all
+    double grain = 0;
 
     bool operator==(const SheetParams&) const = default;
 };
@@ -720,6 +725,10 @@ struct BuildState {
     std::vector<BuiltCurve> curves;
     QUuid sheetBody;
     kernel::SheetRules sheetRules;
+    std::shared_ptr<const kernel::FlatPattern> flat;
+    std::shared_ptr<const std::vector<kernel::UnfoldStep>> unfolded;
+    std::shared_ptr<const kernel::FlatPattern> developed; // a full unfold including intervening cuts
+    TopoDS_Shape refolded;
 };
 
 // One entry of the part's history (the Feature Tree). Sketch entries keep their data in
@@ -844,6 +853,7 @@ struct PartModel {
     std::vector<BuiltThread> threads;    // ... and the cosmetic threads of tapped holes
     std::vector<BuiltCurve> curves;      // ... and the curves in space
     std::vector<kernel::SheetBend> bends; // the current sheet body, after all cuts and moves
+    std::shared_ptr<const kernel::FlatPattern> flat;
     int rollback = -1;                   // features from this index on are rolled back (-1: none)
     Units units;
     Material material;

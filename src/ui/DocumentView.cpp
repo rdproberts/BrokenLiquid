@@ -4,6 +4,7 @@
 #include "doc/Document.h"
 #include "doc/PartExchange.h"
 #include "drawing/DrawingDocument.h"
+#include "kernel/ShapeInfo.h"
 #include "ui/ComponentDragger.h"
 #include "ui/ConfirmCorner.h"
 #include "ui/SheetView.h"
@@ -32,6 +33,7 @@
 #include <QVBoxLayout>
 
 #include <algorithm>
+#include <numbers>
 
 namespace bl::ui {
 namespace {
@@ -224,7 +226,13 @@ DocumentView::DocumentView(doc::DocumentBase* document, CommandRegistry& registr
         m_dragger = std::make_unique<ComponentDragger>(*this);
         m_viewer->setInput(m_dragger.get());
     }
-    connect(m_base, &doc::DocumentBase::modelChanged, this, &DocumentView::sync);
+    connect(m_base, &doc::DocumentBase::modelChanged, this, [this] {
+        if (!m_flatId.isNull()) {
+            toggleFlatPattern();
+        } else {
+            sync();
+        }
+    });
     sync();
 }
 
@@ -347,6 +355,53 @@ void DocumentView::syncExplodeLines() {
     prs->Attributes()->SetWireAspect(new Prs3d_LineAspect(color, Aspect_TOL_DOTDASH, 1.5));
     m_viewer->showOverlay(prs, false);
     m_explodeLines = prs;
+}
+
+void DocumentView::toggleFlatPattern(const QUuid& id) {
+    if (!m_document || (id.isNull() && m_flatId.isNull())) {
+        return;
+    }
+    if (!m_bendLines.IsNull()) {
+        m_viewer->remove(m_bendLines);
+        m_bendLines.Nullify();
+    }
+    const auto* f = m_document->model().feature(id);
+    if (id == m_flatId || !f || !f->after || !f->after->flat) {
+        m_flatId = {};
+        setBodiesOverride(std::nullopt);
+        return;
+    }
+    m_flatId = id;
+    const auto& flat = *f->after->flat;
+    doc::Body body;
+    body.id = id;
+    body.named = flat.blank;
+    body.shape = flat.blank.shape;
+    setBodiesOverride(std::vector<doc::Body>{body});
+    BRep_Builder builder;
+    TopoDS_Compound lines;
+    builder.MakeCompound(lines);
+    for (const auto& line : flat.lines) {
+        builder.Add(lines, BRepBuilderAPI_MakeEdge(line.a, line.b).Edge());
+    }
+    auto grain = flat.axes.XDirection();
+    grain.Rotate(flat.axes.Axis(), flat.grain * std::numbers::pi / 180);
+    GProp_GProps props;
+    kernel::volumeProperties(body.shape, props);
+    const auto c = props.CentreOfMass();
+    const gp_Vec d(grain);
+    const auto tip = c.Translated(8 * d);
+    builder.Add(lines, BRepBuilderAPI_MakeEdge(c.Translated(-8 * d), tip).Edge());
+    for (double sign : {-1., 1.}) {
+        const auto wing = tip.Translated(-3 * d + sign * d.Crossed(flat.axes.Direction()));
+        builder.Add(lines, BRepBuilderAPI_MakeEdge(tip, wing).Edge());
+    }
+    Handle(AIS_Shape) marks = new AIS_Shape(lines);
+    marks->SetColor(Quantity_Color(0.9, 0.4, 0.1, Quantity_TOC_sRGB));
+    marks->SetWidth(2);
+    m_viewer->showOverlay(marks, true);
+    m_bendLines = marks;
+    m_viewer->fitAll();
 }
 
 void DocumentView::setBodiesOverride(std::optional<std::vector<doc::Body>> bodies) {

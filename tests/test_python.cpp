@@ -396,6 +396,82 @@ for tangent, area in [(True,40*pi),(False,44*pi)]:
 )"));
 }
 
+TEST_F(Python, SheetDevelopment) {
+    run(QStringLiteral(R"(
+import math
+def bracket():
+    p=bl.new_part()
+    s=p.sketch()
+    s.rectangle((0,0),(60,40))
+    p.base_flange(s)
+    p.edge_flange(p.edge_at((60,20,1)),15)
+    return p
+p=bracket()
+original=p.volume
+p.unfold([1])
+
+assert not p.sheet_bends()
+p.box(10,5,3,at=(61,20),cut=True)
+p.fold()
+removed = (10 - 1.42*math.pi/2 + 1.5*math.pi/2)*5
+assert abs(original-p.volume-removed)<1e-5 and len(p.sheet_bends())==1
+p.unfold()
+assert abs(p.volume - ((60+15+1.42*math.pi/2)*40-50))<1e-5
+p.fold()
+p.flat_pattern(grain=30)
+assert abs(original-p.volume-removed)<1e-5
+assert len(p.bend_table()) == 1
+p.save(FOLDER+'develop.blpart')
+q=bl.open(FOLDER+'develop.blpart')
+assert abs(q.volume-p.volume)<1e-5 and len(q.bend_table())==1
+d=bl.new_drawing()
+v=d.view(q,flat_pattern=True,bend_table=True)
+d.save(FOLDER+'develop.bldraw')
+drawing=bl.open(FOLDER+'develop.bldraw')
+drawing.export(FOLDER+'blank.svg')
+from pathlib import Path
+svg=Path(FOLDER+'blank.svg').read_text(encoding='utf8')
+assert "Allowance" in svg and "Grain" in svg and "Up" in svg
+p=bracket()
+p.edge_flange(p.edge_at((0,20,1)),12,reverse=True)
+p.flat_pattern()
+rows=p.bend_table()
+assert sorted(row["direction"] for row in rows)==["down","up"]
+assert all(abs(r["allowance"]-1.42*math.pi/2)<1e-5 for r in rows)
+p.export_flat(FOLDER+"bends.dxf")
+data=Path(FOLDER+"bends.dxf").read_text().splitlines()
+layers=[data[i+1] for i,v in enumerate(data[:-1]) if v.strip()=="8"]
+assert layers.count("BEND_UP")==1 and layers.count("BEND_DOWN")==1
+assert "GRAIN" in layers and "OUTLINE" in layers
+p.unfold([1])
+assert len(p.sheet_bends())==1
+p.fold()
+assert len(p.sheet_bends())==2
+p=bl.new_part()
+b=p.box(60,40,20)
+p.shell(b.end_cap,1)
+rips=[e for e in p.edges(parallel_to='Z') if abs(e.length-20)<1e-6]
+assert len(rips)==4
+p.convert_sheet(p.face_at((0,0,0)),rips)
+assert len(p.sheet_bends())==4
+p.flat_pattern()
+assert len(p.bend_table())==4
+
+# A round opening reaches across both tangencies. Only the area in
+# the strip scales by the ratio of the middle to the neutral radius.
+p=bracket()
+v=p.volume
+p.unfold()
+x=1.42*math.pi/4
+p.cylinder(5,3,at=(60+x,20),cut=True)
+p.fold()
+strip=2*(x*math.sqrt(2.5**2-x*x)+2.5**2*math.asin(x/2.5))
+expected=math.pi*2.5**2 + (1.5/1.42-1)*strip
+assert abs(v-p.volume-expected)<1e-4
+p.flat_pattern()
+)"));
+}
+
 TEST_F(Python, SheetMetal) {
     run(QStringLiteral(R"(
 import math

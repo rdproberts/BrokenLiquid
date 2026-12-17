@@ -74,6 +74,8 @@ struct View {
     bool aligned = true;         // Projected, Section: keeps in line with its parent
     bool hiddenLines = true;
     bool tangentLines = true;
+    bool flatPattern = false;
+    bool bendTable = false;
 
     // Section: the cutting line in the parent's coordinates (model mm); the part on the line's left
     // (looking from its start to its end) is taken away, and the view looks at the cut from there.
@@ -102,6 +104,7 @@ struct View {
         ViewAxes axes;
         std::optional<gp_Pln> section;
         bool hidden = false;
+        bool flatPattern = false;
     };
     Made made;
     double mass = 0.0; // Model: of the whole model in g, when the title block asks for it

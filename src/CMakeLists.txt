@@ -51,6 +51,7 @@ add_library(bl_kernel STATIC
     kernel/Primitives.cpp    kernel/Primitives.h
     kernel/SheetMetal.cpp    kernel/SheetMetal.h
     kernel/FaceEdit.cpp      kernel/FaceEdit.h
+    kernel/Develop.cpp
     kernel/Rib.cpp           kernel/RibDome.h
     kernel/Dome.cpp
     kernel/Joints.cpp        kernel/Joints.h

@@ -102,6 +102,7 @@ public:
     // Shows these bodies instead of the model's (a command editing a feature shows the model as it
     // was before that feature); nullopt goes back to the model.
     void setBodiesOverride(std::optional<std::vector<doc::Body>> bodies);
+    void toggleFlatPattern(const QUuid& id = {});
 
 private:
     void sync();
@@ -138,6 +139,8 @@ private:
     QUuid m_editingSketch;
     std::optional<SectionSpec> m_section;
     std::shared_ptr<const std::vector<doc::Body>> m_override;
+    QUuid m_flatId;
+    Handle(AIS_InteractiveObject) m_bendLines;
     bool m_fitted = false;
 };
 

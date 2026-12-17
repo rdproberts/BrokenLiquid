@@ -341,7 +341,9 @@ std::vector<SheetBend> sheetBends(const NamedShape& body, const SheetRules& rule
         const auto axis = a.cylinder.Axis();
         for (const auto& b : skins) {
             if (std::abs(b.cylinder.Radius() - a.cylinder.Radius() - rules.thickness) > tol ||
-                !axis.IsCoaxial(b.cylinder.Axis(), tol, tol) || std::abs(a.sweep - b.sweep) > tol) {
+                !axis.IsParallel(b.cylinder.Axis(), tol) ||
+                gp_Vec(axis.Location(), b.cylinder.Location()).Crossed(axis.Direction()).Magnitude() > tol ||
+                std::abs(a.sweep - b.sweep) > tol) {
                 continue;
             }
             const auto radial = [&](const gp_Pnt& p) {
@@ -354,8 +356,17 @@ std::vector<SheetBend> sheetBends(const NamedShape& body, const SheetRules& rule
             const auto s = BRepAdaptor_Surface(a.face);
             const auto start = radial(s.Value(a.first, s.FirstVParameter()));
             const auto sweepAxis = a.cylinder.Direct() ? axis : axis.Reversed();
-            bends.push_back({referenceTo(body, a.face), referenceTo(body, b.face), sweepAxis, start,
-                             a.sweep, a.cylinder.Radius(), rules.thickness, rules.kFactor});
+            // A through slot can split both skins, but the two portions
+            // still describe a single bend on the drawing and in the tree.
+            const auto inner = referenceTo(body, a.face);
+            const auto outer = referenceTo(body, b.face);
+            if (std::none_of(bends.begin(), bends.end(), [&](const auto& bend) {
+                    return !inner.name.empty() && bend.inner.name == inner.name &&
+                           bend.outer.name == outer.name && bend.axis.IsParallel(sweepAxis, tol);
+                })) {
+                bends.push_back({inner, outer, sweepAxis, start, a.sweep, a.cylinder.Radius(),
+                                 rules.thickness, rules.kFactor});
+            }
             break;
         }
     }

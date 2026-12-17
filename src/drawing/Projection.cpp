@@ -395,4 +395,32 @@ Projection project(const std::vector<kernel::NamedShape>& bodies, const ViewAxes
     return out;
 }
 
+Projection flatProjection(const kernel::NamedShape& blank, const ViewAxes& axes) {
+    Projection result;
+    result.bodies = {blank};
+    result.source = {0};
+    // Internal seams occur twice on the outward skin. Only the other
+    // edges belong to the outline or the rim of a cut-out.
+    NCollection_IndexedMap<TopoDS_Shape, TopTools_ShapeMapHasher> rim;
+    for (TopExp_Explorer it(blank.shape, TopAbs_FACE); it.More(); it.Next()) {
+        const auto plane = kernel::planeOfFace(it.Current());
+        if (!plane || !plane->Axis().Direction().IsEqual(axes.normal, 1e-6)) {
+            continue;
+        }
+        for (TopExp_Explorer e(it.Current(), TopAbs_EDGE); e.More(); e.Next()) {
+            if (!rim.RemoveKey(e.Current())) {
+                rim.Add(e.Current());
+            }
+        }
+    }
+    for (const auto& shape : rim) {
+        const auto edge = TopoDS::Edge(shape);
+        if (auto curve = projectEdge(edge, axes, 0.005)) {
+            result.box.add(curve->box());
+            result.lines.push_back({LineKind::Visible, *curve, 0, edge, {}});
+        }
+    }
+    return result;
+}
+
 } // namespace bl::drawing

@@ -406,12 +406,60 @@ CuttingLine cuttingLine(const View& parent, const View& section) {
     return {a + along * from, a + along * to};
 }
 
+static void drawBends(Out& out, const View& view) {
+    const auto& flat = *view.part->flat;
+    const auto box = view.box();
+    if (box.isEmpty()) {
+        return;
+    }
+    const auto first = P2{box.middle().x - 60, box.y0 - 14};
+    const auto row = [&](int i, const QStringList& cells) {
+        const double y = first.y - 6 * i;
+        for (int col = 0; col < cells.size(); ++col) {
+            const double x = first.x + 20 * col;
+            out.line(Layer::Table, {x, y}, {x, y - 6});
+            out.text(Layer::Table, {x + 10, y - 4}, cells[col], 2.5, TextAlign::Centre, 19);
+        }
+        out.line(Layer::Table, {first.x, y - 6}, {first.x + 120, y - 6});
+        out.line(Layer::Table, {first.x + 120, y}, {first.x + 120, y - 6});
+    };
+    if (view.bendTable) {
+        out.line(Layer::Table, first, first + P2{120, 0});
+        row(0, {QObject::tr("Bend"), QObject::tr("Direction"), QObject::tr("Angle"),
+                QObject::tr("Radius"), QObject::tr("K-factor"), QObject::tr("Allowance")});
+    }
+    int i = 0;
+    for (const auto& mark : flat.lines) {
+        const auto a = view.toSheet(view.axes.project(mark.a)), b = view.toSheet(view.axes.project(mark.b));
+        out.line(Layer::Centre, a, b);
+        const auto& bend = mark.bend;
+        const auto direction = mark.up ? QObject::tr("Up") : QObject::tr("Down");
+        const auto angle = QObject::tr("%1°").arg(bend.angle * 180 / kPi, 0, 'g', 5);
+        out.text(Layer::Dimension, (a + b) * 0.5 + P2{1, 1},
+                 QObject::tr("%1 %2 %3 R%4").arg(++i).arg(direction, angle).arg(bend.radius), 2.5);
+        if (view.bendTable) {
+            row(i, {QString::number(i), direction, angle, QString::number(bend.radius),
+                    QString::number(bend.kFactor), QString::number(bend.allowance(), 'f', 3)});
+        }
+    }
+    auto grain = flat.axes.XDirection();
+    grain.Rotate(flat.axes.Axis(), flat.grain * kPi / 180);
+    const auto d = view.axes.project(grain);
+    const P2 centre{box.x0 + 10, box.y1 + 10};
+    out.line(Layer::Dimension, centre - d * 8, centre + d * 8);
+    out.arrow(Layer::Dimension, centre + d * 8, d * -1, 3);
+    out.text(Layer::Dimension, centre + P2{10, -1}, QObject::tr("Grain"), 2.5);
+}
+
 std::vector<Item> itemsOf(const DrawingModel& model, const Sheet& sheet, const View& view) {
     std::vector<Item> items;
     Out out(items, view.id);
     const Style style = styleFor(model.standard);
     if (view.projection) {
         drawHatching(out, view);
+        if (view.flatPattern && view.part && view.part->flat) {
+            drawBends(out, view);
+        }
         // Thin lines first, so that thick ones end up on top.
         for (const Layer wanted : {Layer::Hidden, Layer::Tangent, Layer::Visible}) {
             for (size_t i = 0; i < view.projection->lines.size(); ++i) {
@@ -419,7 +467,7 @@ std::vector<Item> itemsOf(const DrawingModel& model, const Sheet& sheet, const V
                     addToView(out, view, wanted, view.projection->lines[i].curve, static_cast<int>(i));
                 }
             }
-            if (wanted == Layer::Tangent) {
+            if (wanted == Layer::Tangent && !view.flatPattern) {
                 drawThreads(out, view);
             }
         }

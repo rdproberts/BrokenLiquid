@@ -129,13 +129,20 @@ std::vector<Slot> slotsOf(PartModel& m) {
         }
         case FeatureType::SheetMetal: {
             auto& p = f.sheet;
-            if (p.kind == SheetKind::Base) {
+            if (p.kind == SheetKind::Flat || p.kind == SheetKind::Fold || p.kind == SheetKind::Unfold) {
+                break;
+            }
+            if (p.kind == SheetKind::Base || p.kind == SheetKind::Convert) {
                 add("Thickness", Kind::Length, &p.rules.thickness);
                 add("Radius", Kind::Length, &p.rules.radius);
                 add("KFactor", Kind::Number, &p.rules.kFactor, Slot::Range::NonNegative);
                 add("ReliefWidth", Kind::Length, &p.rules.reliefWidth);
                 add("ReliefDepth", Kind::Length, &p.rules.reliefDepth);
-                add("Depth", Kind::Length, &p.depth);
+                if (p.kind == SheetKind::Base) {
+                    add("Depth", Kind::Length, &p.depth);
+                } else {
+                    add("Gap", Kind::Length, &p.gap, Slot::Range::NonNegative);
+                }
             } else if (p.kind != SheetKind::Tab && p.kind != SheetKind::Corner) {
                 add("Radius", Kind::Length, &p.radius, Slot::Range::NonNegative);
             }

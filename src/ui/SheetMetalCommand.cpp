@@ -12,6 +12,9 @@
 #include <Prs3d_Drawer.hxx>
 #include <TopoDS.hxx>
 
+#include <algorithm>
+#include <numbers>
+
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDoubleSpinBox>
@@ -25,11 +28,12 @@ namespace {
 using Kind = doc::SheetKind;
 
 bool needsEdges(Kind kind) {
-    return kind == Kind::Edge || kind == Kind::Mitre || kind == Kind::Hem || kind == Kind::Corner;
+    return kind == Kind::Edge || kind == Kind::Mitre || kind == Kind::Hem || kind == Kind::Corner ||
+           kind == Kind::Convert;
 }
 
 bool needsSketch(Kind kind) {
-    return !needsEdges(kind) || kind == Kind::Mitre;
+    return kind < Kind::Flat && (!needsEdges(kind) || kind == Kind::Mitre);
 }
 
 } // namespace
@@ -48,6 +52,10 @@ QString SheetMetalCommand::label(Kind kind) {
     case Kind::Hem: return tr("Hem");
     case Kind::Jog: return tr("Jog");
     case Kind::Corner: return tr("Sheet Corner");
+    case Kind::Flat: return tr("Flat Pattern");
+    case Kind::Unfold: return tr("Unfold");
+    case Kind::Fold: return tr("Fold");
+    case Kind::Convert: return tr("Convert to Sheet Metal");
     }
     return {};
 }
@@ -102,9 +110,11 @@ void SheetMetalCommand::start() {
         view->setBodiesOverride(std::move(bodies));
         viewer->clearSelection();
     }
-    viewer->setSelectionFilter(false, true, false);
+    const auto kind = m_feature.sheet.kind;
+    viewer->setSelectionFilter(kind == Kind::Convert || kind == Kind::Flat || kind == Kind::Unfold,
+                               needsEdges(kind), false);
     panel();
-    if (!m_editing && m_edges && !viewer->selection().empty()) {
+    if (!m_editing && (m_edges || kind >= Kind::Flat) && !viewer->selection().empty()) {
         selectionChanged();
     } else {
         preview();
@@ -225,6 +235,66 @@ void SheetMetalCommand::panel() {
             }
         });
     }
+    if (kind == Kind::Fold) {
+        m_hint = tr("Restore the bends opened by Unfold.");
+        group->addText(m_hint);
+        return;
+    }
+    if (kind == Kind::Flat || kind == Kind::Unfold || kind == Kind::Convert) {
+        auto* face = group->addSelectionBox(tr("Fixed face"), 1);
+        face->setActive(true);
+        if (!p.fixed.isNull()) {
+            face->setEntries({tr("Fixed face")});
+        }
+        const auto clear = [this, &p] {
+            p.fixed = {};
+            panel();
+            preview();
+        };
+        connect(face, &SelectionBox::clearRequested, this, clear);
+        connect(face, &SelectionBox::removeRequested, this, clear);
+        m_hint = tr("Pick a flat face to hold still. Leave it blank for the largest flat face.");
+        if (kind == Kind::Flat) {
+            auto* grain = new QDoubleSpinBox;
+            grain->setRange(-360, 360);
+            grain->setSuffix(tr("°"));
+            grain->setValue(p.grain);
+            group->addRow(tr("Grain angle"), grain);
+            connect(grain, &QDoubleSpinBox::valueChanged, this, [this, &p](double angle) {
+                p.grain = angle;
+                preview();
+            });
+            group->addText(tr("Right-click the feature to show the blank or export its DXF."));
+        } else if (kind == Kind::Unfold) {
+            group->addText(tr("Tick bends to open. Leave all unticked to open the whole sheet."));
+            for (const auto& b : m_before->bodies) {
+                if (b.id != m_before->sheetBody) {
+                    continue;
+                }
+                int index = 0;
+                for (const auto& bend : kernel::sheetBends(b.shape, m_before->sheetRules)) {
+                    const bool on = std::any_of(p.bends.begin(), p.bends.end(), [&](const auto& ref) {
+                        return ref.name == bend.inner.name;
+                    });
+                    const auto text = tr("Bend %1 · %2° · R%3").arg(++index)
+                                          .arg(bend.angle * 180 / std::numbers::pi, 0, 'g', 4).arg(bend.radius);
+                    auto* box = group->addCheck(text, on);
+                    connect(box, &QCheckBox::toggled, this, [this, &p, face = bend.inner](bool checked) {
+                        std::erase_if(p.bends, [&](const auto& ref) { return ref.name == face.name; });
+                        if (checked) {
+                            p.bends.push_back(face);
+                        }
+                        preview();
+                    });
+                }
+            }
+        } else {
+            m_hint = tr("Choose the fixed face and pick the square wall corners to rip.");
+            length(group, tr("Rip gap"), p.gap);
+            rules();
+        }
+        return;
+    }
     if (kind == Kind::Base) {
         m_hint = tr("A closed outline makes a plate. Use depth for an open profile of lines and arcs.");
         auto* side = group->addChoice(tr("Material"), {tr("Outside"), tr("Inside"), tr("Centred")},
@@ -313,7 +383,8 @@ void SheetMetalCommand::panel() {
 
 void SheetMetalCommand::selectionChanged() {
     auto* view = m_host.activeView();
-    if (!view || !m_edges || m_busy || m_done) {
+    auto& p = m_feature.sheet;
+    if (!view || (!m_edges && p.kind != Kind::Flat && p.kind != Kind::Unfold) || m_busy || m_done) {
         return;
     }
     auto& edges = m_feature.sheet.edges;
@@ -322,11 +393,18 @@ void SheetMetalCommand::selectionChanged() {
         return;
     }
     for (const auto& pick : picks) {
-        if (pick.shape.IsNull() || pick.shape.ShapeType() != TopAbs_EDGE) {
+        if (pick.shape.IsNull()) {
             continue;
         }
         for (const auto& body : m_before->bodies) {
-            if (body.id == view->bodyOf(pick.object) && body.id == m_before->sheetBody) {
+            if (body.id != view->bodyOf(pick.object) ||
+                (body.id != m_before->sheetBody && p.kind != Kind::Convert)) {
+                continue;
+            }
+            if (p.kind >= Kind::Flat && pick.shape.ShapeType() == TopAbs_FACE) {
+                p.fixed = kernel::referenceTo(body.shape, TopoDS::Face(pick.shape));
+                panel();
+            } else if (m_edges && pick.shape.ShapeType() == TopAbs_EDGE) {
                 auto ref = kernel::edgeReferenceTo(body.shape, TopoDS::Edge(pick.shape));
                 if (!std::erase(edges, ref)) {
                     edges.push_back(ref);
@@ -369,7 +447,7 @@ void SheetMetalCommand::preview() {
                           .arg(QString::fromStdString(units::formatLength(ref.signature.length, m_host.units())));
         }
         m_edges->setEntries(labels);
-        if (labels.empty()) {
+        if (labels.empty() && m_feature.sheet.kind != Kind::Convert) {
             m_host.panel().setMessage(m_hint);
             return;
         }
@@ -384,7 +462,8 @@ void SheetMetalCommand::preview() {
     m_host.panel().setMessage(f->message.isEmpty() ? m_hint : f->message);
     if (f->state != doc::FeatureState::Error && f->after) {
         if (const auto* body = next.body(f->after->sheetBody)) {
-            Handle(AIS_Shape) preview = new AIS_Shape(body->shape);
+            const bool flat = m_feature.sheet.kind == Kind::Flat && next.flat;
+            Handle(AIS_Shape) preview = new AIS_Shape(flat ? next.flat->blank.shape : body->shape);
             preview->SetDisplayMode(AIS_Shaded);
             preview->SetColor(Quantity_Color(0.96, 0.78, 0.24, Quantity_TOC_sRGB));
             preview->SetTransparency(0.35);
@@ -434,7 +513,7 @@ void SheetMetalCommand::cancel() {
     }
 }
 
-void MainWindow::runSheetMetalDemo() {
+void MainWindow::runSheetMetalDemo(bool flat) {
     auto* document = activeDocument();
     if (!document) {
         return;
@@ -478,7 +557,14 @@ void MainWindow::runSheetMetalDemo() {
         }
     }
     activeView()->viewer()->fitAll();
-    if (document->model().bends.size() == 8) {
+    if (flat && document->model().bends.size() == 8) {
+        startCommand(std::make_unique<SheetMetalCommand>(*this, Kind::Flat));
+        finishCommand(true);
+        if (!m_command && document->model().flat && document->model().flat->lines.size() == 8) {
+            activeView()->toggleFlatPattern(document->model().features.back().id);
+            spdlog::info("part-flat-pattern: displayed the blank with eight bend lines and grain");
+        }
+    } else if (document->model().bends.size() == 8) {
         spdlog::info("part-sheet-metal: built four flanges and four hems through the panels");
     }
 }

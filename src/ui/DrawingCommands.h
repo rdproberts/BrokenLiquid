@@ -95,6 +95,7 @@ private:
     QComboBox* m_orientation = nullptr;
     QComboBox* m_turns = nullptr;
     QComboBox* m_exploded = nullptr; // an assembly's exploded view
+    QComboBox* m_flat = nullptr;
     ViewLook m_look;
     drawing::View m_view; // as last shown, with its projection
     std::shared_ptr<const doc::PartModel> m_assembled; // its model as assembled
