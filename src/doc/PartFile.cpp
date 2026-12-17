@@ -3,6 +3,7 @@
 #include "bl/Version.h"
 #include "doc/Archive.h"
 #include "doc/JsonRefs.h"
+#include "doc/SheetRules.h"
 
 #include <BRepTools.hxx>
 #include <BRep_Builder.hxx>
@@ -382,6 +383,11 @@ bool savePart(const PartModel& m, const QString& path, QString* error, const QBy
     }
     model["counters"]["curvePattern"] = m.curvePatternCount;
     model["counters"]["fillPattern"] = m.fillPatternCount;
+    for (size_t i = 0; i < sheetKeys.size(); ++i) {
+        if (m.sheetCounts[i]) {
+            model["counters"][sheetKeys[i]] = m.sheetCounts[i];
+        }
+    }
     model["counters"]["rib"] = m.ribCount;
     model["counters"]["web"] = m.webCount;
     model["counters"]["dome"] = m.domeCount;
@@ -635,6 +641,31 @@ bool savePart(const PartModel& m, const QString& path, QString* error, const QBy
                 j["faces"].push_back(faceRefJson(ref));
             }
             break;
+        case FeatureType::SheetMetal: {
+            const auto& p = f.sheet;
+            j["type"] = "sheet-metal";
+            j["kind"] = sheetKeys.at(static_cast<size_t>(p.kind));
+            j["sketch"] = idOf(p.sketch);
+            j["edges"] = edgesJson(p.edges);
+            if (p.kind == SheetKind::Base) {
+                j["rules"] = rulesJson(p.rules);
+            }
+            j["position"] = static_cast<int>(p.position);
+            j["hem"] = static_cast<int>(p.hem);
+            j["corner"] = static_cast<int>(p.corner);
+            j["depth"] = p.depth;
+            j["length"] = p.length;
+            j["angle"] = p.angle;
+            j["height"] = p.height;
+            j["radius"] = p.radius;
+            j["start"] = p.start;
+            j["end"] = p.end;
+            j["gap"] = p.gap;
+            j["reverse"] = p.reverse;
+            j["fixedOther"] = p.fixedOther;
+            j["centred"] = p.centred;
+            break;
+        }
         case FeatureType::Primitive: {
             const PrimitiveParams& p = f.primitive;
             j["type"] = "primitive";
@@ -1088,6 +1119,9 @@ LoadedPart loadPart(const QString& path) {
         m.chamferCount = c.value("chamfer", 0);
         m.shellCount = c.value("shell", 0);
         m.draftCount = c.value("draft", 0);
+        for (size_t i = 0; i < sheetKeys.size(); ++i) {
+            m.sheetCounts[i] = c.value(sheetKeys[i], 0);
+        }
         m.ribCount = c.value("rib", 0);
         m.webCount = c.value("web", 0);
         m.domeCount = c.value("dome", 0);
@@ -1309,6 +1343,37 @@ LoadedPart loadPart(const QString& path) {
                 f.dome.continuous = j.value("continuous", false);
                 for (const auto& ref : j.at("faces")) {
                     f.dome.faces.push_back(faceRefFrom(ref));
+                }
+            } else if (type == "sheet-metal") {
+                const auto kind = j.at("kind").get<std::string>();
+                const auto it = std::find(sheetKeys.begin(), sheetKeys.end(), kind);
+                if (it == sheetKeys.end()) {
+                    f.type = FeatureType::Unknown;
+                    f.unknown.type = kind;
+                    f.unknown.data = j.dump();
+                } else {
+                    f.type = FeatureType::SheetMetal;
+                    auto& p = f.sheet;
+                    p.kind = static_cast<SheetKind>(it - sheetKeys.begin());
+                    p.sketch = uuid(j, "sketch");
+                    p.edges = edgesFrom(j);
+                    if (p.kind == SheetKind::Base) {
+                        p.rules = rulesFrom(j.at("rules"));
+                    }
+                    p.position = static_cast<kernel::FlangePosition>(j.value("position", 2));
+                    p.hem = static_cast<kernel::HemType>(j.value("hem", 1));
+                    p.corner = static_cast<kernel::CornerType>(j.value("corner", 0));
+                    p.depth = j.at("depth");
+                    p.length = j.at("length");
+                    p.angle = j.at("angle");
+                    p.height = j.at("height");
+                    p.radius = j.at("radius");
+                    p.start = j.at("start");
+                    p.end = j.at("end");
+                    p.gap = j.at("gap");
+                    p.reverse = j.value("reverse", false);
+                    p.fixedOther = j.value("fixedOther", false);
+                    p.centred = j.value("centred", false);
                 }
             } else if (type == "primitive") {
                 const std::string kind = j.at("kind").get<std::string>();

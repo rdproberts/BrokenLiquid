@@ -33,6 +33,7 @@ add_executable(bl_tests
     test_dxf.cpp
     test_features.cpp
     test_thin.cpp
+    test_sheet_metal.cpp
     test_naming.cpp
     test_export.cpp
     test_autosave.cpp

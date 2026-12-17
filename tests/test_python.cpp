@@ -210,6 +210,66 @@ for tangent, area in [(True,40*pi),(False,44*pi)]:
 )"));
 }
 
+TEST_F(Python, SheetMetal) {
+    run(QStringLiteral(R"(
+import math
+def base():
+    p = bl.new_part()
+    s = p.sketch()
+    s.rectangle((0,0),(60,40))
+    p.base_flange(s, material="Mild steel")
+    assert len(p.sheet_rules()) >= 7
+    return p
+def edge(p,x,y,z=1):
+    return next(e for e in p.edges() if math.dist(e.middle,(x,y,z)) < 1e-6)
+p = base()
+p.edge_flange(edge(p,60,20),15)
+assert len(p.sheet_bends()) == 1
+p.set_value("BaseFlange1.Thickness",1.2)
+p.set_value("EdgeFlange1.Angle",45)
+b = p.sheet_bends()[0]
+assert abs(b["angle"]-45)<1e-6 and b["thickness"] == 1.2
+p.save(FOLDER+"folded.blpart")
+q = bl.open(FOLDER+"folded.blpart")
+assert q.sheet_bends()[0]["inner"] == b["inner"]
+other = base()
+for bad in (lambda: p.set_value("BaseFlange1.Thickness",0),
+            lambda: p.set_value("BaseFlange1.KFactor",1.5),
+            lambda: p.set_value("EdgeFlange1.Angle",190),
+            lambda: p.hem(edge(other,0,20))):
+    try:
+        bad()
+        assert False
+    except bl.Error:
+        pass
+assert p.sheet_bends()[0]["thickness"] == 1.2
+p = base()
+s = p.sketch()
+s.rectangle((59,10),(70,20))
+p.tab(s)
+p.hem(edge(p,0,20),kind="closed")
+assert len(p.sheet_bends()) == 1
+for jog in (True,False):
+    p = base()
+    s = p.sketch()
+    s.line((30,0),(30,40))
+    if jog:
+        p.jog(s,6,fixed_other=True)
+    else:
+        p.sketched_bend(s,50)
+    assert len(p.sheet_bends()) == (2 if jog else 1)
+p = base()
+s = p.sketch()
+s.line((0,0),(0,15))
+p.mitre_flange(s,[edge(p,0,20),edge(p,30,0),edge(p,60,20)])
+assert len(p.sheet_bends()) == 3
+p = base()
+p.edge_flange([edge(p,60,20),edge(p,30,40)],15)
+p.sheet_corner([edge(p,62,39.75,9.5),edge(p,59.75,42,9.5)],"butt_first",gap=.3)
+assert len(p.sheet_bends()) == 2
+)"));
+}
+
 TEST_F(Python, CurveAndFillPatterns) {
     run(QStringLiteral(R"(
 from math import pi

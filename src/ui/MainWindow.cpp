@@ -58,6 +58,7 @@
 #include "ui/SectionCommand.h"
 #include "ui/SheetView.h"
 #include "ui/PrimitiveCommand.h"
+#include "ui/SheetMetalCommand.h"
 #include "ui/CurveCommand.h"
 #include "ui/RibDomeCommand.h"
 #include "ui/JointCommand.h"
@@ -175,6 +176,8 @@ const char* const kDocumentCommands[] = {
     "features.fillPattern", "features.hole", "features.sweep",
     "features.sweepCut", "features.loft", "features.loftCut", "features.box", "features.cylinder",
     "features.sphere", "features.cone", "features.torus", "features.spring", "features.pipe",
+    "features.base-flange", "features.edge-flange", "features.mitre-flange", "features.tab",
+    "features.sketched-bend", "features.hem", "features.jog", "features.sheet-corner",
     "features.rib", "features.web", "features.dome", "features.helix", "features.spiral", "features.projected-curve",
     "features.intersection-curve", "features.thread", "features.emboss", "features.engrave", "features.joint",
     "features.dogbone", "features.split-body", "features.split-face", "features.scale-body"};
@@ -634,6 +637,19 @@ void MainWindow::registerCommands() {
             [this] { startEdgeFeature(doc::FeatureType::Fillet); });
     command("features.chamfer", tr("Chamfer"), "chamfer", QKeySequence(), tr("Bevel model edges"),
             [this] { startEdgeFeature(doc::FeatureType::Chamfer); });
+    for (size_t i = 0; i < doc::sheetNames.size(); ++i) {
+        const auto kind = static_cast<doc::SheetKind>(i);
+        const auto icon = SheetMetalCommand::icon(kind).toLatin1();
+        command(("features." + icon).constData(), SheetMetalCommand::label(kind), icon.constData(), {},
+                tr("Form the sheet using the base flange rules"), [this, kind] {
+                    if (sketchEditor()) {
+                        finishCommand(true);
+                    }
+                    if (activeDocument()) {
+                        startCommand(std::make_unique<SheetMetalCommand>(*this, kind, m_tree->selectedFeature()));
+                    }
+                });
+    }
     for (size_t i = 0; i < doc::primitiveNames.size(); ++i) {
         const auto kind = static_cast<doc::PrimitiveKind>(i);
         const QByteArray icon = PrimitiveCommand::icon(kind).toLatin1();
@@ -989,6 +1005,9 @@ void MainWindow::buildMenus() {
                                               "features.cone", "features.torus", "features.spring", "features.pipe"});
     addAll(insert->addMenu(tr("Surfaces")), {"features.planar-surface", "features.extruded-surface", "features.revolved-surface",
                                 "features.swept-surface", "features.lofted-surface", "features.offset-surface", "features.ruled-surface"});
+    addAll(insert->addMenu(tr("Sheet Metal")), {"features.base-flange", "features.edge-flange",
+        "features.mitre-flange", "features.tab", "features.sketched-bend", "features.hem",
+        "features.jog", "features.sheet-corner"});
     QMenu* feats = insert->addMenu(tr("Features"));
     addAll(feats, {"features.fillet", "features.chamfer", "features.hole", "features.thread", "features.shell", "features.draft",
                    "features.rib", "features.web", "features.dome", "features.emboss", "features.engrave", nullptr,
@@ -1115,6 +1134,9 @@ void MainWindow::buildCommandBar() {
     m_commandBar->addFlyout(features, tr("Surfaces"),
                             {"features.planar-surface", "features.extruded-surface", "features.revolved-surface",
                                 "features.swept-surface", "features.lofted-surface", "features.offset-surface", "features.ruled-surface"});
+    m_commandBar->addFlyout(features, tr("Sheet Metal"), {"features.base-flange", "features.edge-flange",
+        "features.mitre-flange", "features.tab", "features.sketched-bend", "features.hem",
+        "features.jog", "features.sheet-corner"});
     m_commandBar->addFlyout(features, tr("Fillet"), {"features.fillet", "features.chamfer"});
     m_commandBar->addFlyout(features, tr("Pattern"),
                             {"features.linearPattern", "features.circularPattern", "features.curvePattern",
@@ -2235,6 +2257,8 @@ void MainWindow::editFeature(const QUuid& id) {
         startCommand(std::make_unique<EmbossCommand>(*this, f->emboss.engrave, QUuid(), id));
     } else if (f->type == doc::FeatureType::Curve) {
         startCommand(std::make_unique<CurveCommand>(*this, f->curve.kind, QUuid(), id));
+    } else if (f->type == doc::FeatureType::SheetMetal) {
+        startCommand(std::make_unique<SheetMetalCommand>(*this, f->sheet.kind, QUuid(), id));
     } else if (f->type == doc::FeatureType::Primitive) {
         startCommand(std::make_unique<PrimitiveCommand>(*this, f->primitive.kind, QUuid(), id));
     } else if (f->type == doc::FeatureType::Shell) {
@@ -3662,6 +3686,10 @@ void MainWindow::runDemo(const QString& demo) {
     }
     if (demo == QLatin1String("part-analysis")) {
         runAnalysisDemo();
+        return;
+    }
+    if (demo == QLatin1String("part-sheet-metal")) {
+        runSheetMetalDemo();
         return;
     }
     if (demo == QLatin1String("part-primitives")) {

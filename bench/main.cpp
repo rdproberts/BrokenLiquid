@@ -160,6 +160,11 @@ std::vector<Scenario> scenarios(const QString& partsDir) {
         r.time([&] { doc::rebuild(m); });
         r.check(bench::allBuilt(m) && m.bodies.size() == 9, "a surface failed");
     });
+    add("rebuild.sheet-enclosure.full", "Sheet enclosure with four flanges and four hems", [](Run& r) {
+        auto m = bench::sheetEnclosure();
+        r.time([&] { doc::rebuild(m); });
+        r.check(bench::allBuilt(m) && m.bodies.size() == 1 && m.bends.size() == 8, "the enclosure failed");
+    });
     add("rebuild.curve-fill.full", "Plate filled with bores and blocks along an arc", [](Run& r) {
         auto m = bench::curveFillPlate();
         r.time([&] { doc::rebuild(m); });
