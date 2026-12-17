@@ -61,6 +61,7 @@ add_library(bl_kernel STATIC
     kernel/Threads.cpp       kernel/Threads.h
     kernel/Emboss.cpp        kernel/Emboss.h
     kernel/Features.cpp      kernel/Features.h
+    kernel/Setback.cpp       kernel/Setback.h
     kernel/Surfaces.cpp      kernel/Surfaces.h
     kernel/SurfaceTools.cpp
     kernel/SplitScale.cpp    kernel/SplitScale.h

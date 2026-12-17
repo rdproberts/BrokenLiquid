@@ -380,6 +380,8 @@ struct FilletParams {
     double radius = 2.0;
     bool variable = false;  // the radius runs evenly from `radius` at the start of each chain of edges ...
     double endRadius = 4.0; // ... to this at its end (PLAN.md 12.1)
+    bool setback = false;         // corners where three or more of the edges meet are cut back ...
+    double setbackDistance = 6.0; // ... this far from the vertex and closed by one smooth patch (PLAN.md 12.1)
     // A face fillet (PLAN.md 12.1): where a face of the first set meets one of the second, instead of
     // the items above.
     std::vector<kernel::FaceRef> faceSet1, faceSet2;

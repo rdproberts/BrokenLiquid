@@ -269,6 +269,9 @@ std::vector<Slot> slotsOf(PartModel& m) {
             if (f.fillet.variable) {
                 add("EndRadius", Kind::Length, &f.fillet.endRadius);
             }
+            if (f.fillet.setback) {
+                add("Setback", Kind::Length, &f.fillet.setbackDistance);
+            }
             break;
         case FeatureType::Chamfer:
             add("Distance", Kind::Length, &f.chamfer.distance);

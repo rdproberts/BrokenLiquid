@@ -1417,6 +1417,37 @@ assert back.values == p.values and abs(back.volume - p.volume) < 1e-6
 )"));
 }
 
+TEST_F(Python, SetbackCorners) {
+    run(QStringLiteral(R"(
+p = bl.new_part()
+b = p.box(30, 20, 10)
+f = p.fillet(b, 2, setback=4)
+assert f.state == "ok", f.message
+# Eight corners, each one smooth patch instead of a ball; the twelve rounds stay cylinders.
+assert len(f.faces(type="sphere")) == 0 and len(f.faces(type="freeform")) == 8, [x.type for x in f.faces()]
+assert len(f.faces(type="cylinder")) == 12
+plain = bl.new_part()
+plain.fillet(plain.box(30, 20, 10), 2)
+assert abs(p.volume - plain.volume) < 0.01 * plain.volume, (p.volume, plain.volume)
+assert "Fillet1.Setback" in p.values
+p.set_value("Fillet1.Setback", 1)  # inside the rounded corner: refused, with the reason
+assert f.state == "error" and "larger" in f.message, (f.state, f.message)
+p.undo()
+assert f.state == "ok", f.message
+p.save(FOLDER + "setback.blpart")
+again = bl.open(FOLDER + "setback.blpart")
+assert abs(again.volume - p.volume) < 1e-6 and "Fillet1.Setback" in again.values
+
+# A pocket: inside corners at its floor, saddles where its rim meets a wall.
+q = bl.new_part()
+q.box(60, 40, 20)
+pocket = q.box(30, 20, 8, on=q.faces(normal="+Z")[0], cut=True, reverse=True)
+r = q.fillet(pocket, 2, setback=4)
+assert r.state == "ok", r.message
+assert len(r.faces(type="freeform")) == 8 and len(r.faces(type="sphere")) == 0, [x.type for x in r.faces()]
+)"));
+}
+
 TEST_F(Python, VariableAndFaceFillets) {
     run(QStringLiteral(R"(
 import math

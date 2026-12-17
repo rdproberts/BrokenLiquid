@@ -380,6 +380,18 @@ void corners(const PyPart& part, const py::handle& value, Params& params) {
     }
 }
 
+// The keyword options both fillets share: a variable radius and setback corners.
+void filletOptions(const PyPart& part, doc::FilletParams& p, const py::object& endRadius, const py::object& setback) {
+    if (!endRadius.is_none()) {
+        p.variable = true;
+        p.endRadius = lengthOf(endRadius, part.get().units());
+    }
+    if (!setback.is_none()) {
+        p.setback = true;
+        p.setbackDistance = lengthOf(setback, part.get().units());
+    }
+}
+
 std::vector<kernel::FaceRef> faceRefs(const PyPart& part, const py::handle& value) {
     std::vector<kernel::FaceRef> refs;
     for (const PyFace& f : listOf<PyFace>(value)) {
@@ -1736,24 +1748,24 @@ void definePart(py::module_& m) {
         .def(
             "fillet",
             [](const PyPart& p, const py::object& what, const py::object& radius, const py::object& endRadius,
-               const std::string& name) {
+               const py::object& setback, const std::string& name) {
                 doc::Feature f;
                 f.type = FeatureType::Fillet;
                 corners(p, what, f.fillet);
                 f.fillet.radius = lengthOf(radius, p.get().units());
-                if (!endRadius.is_none()) {
-                    f.fillet.variable = true;
-                    f.fillet.endRadius = lengthOf(endRadius, p.get().units());
-                }
+                filletOptions(p, f.fillet, endRadius, setback);
                 return add(p, std::move(f), name);
             },
-            "edges"_a, "radius"_a, py::kw_only(), "end_radius"_a = py::none(), "name"_a = "",
+            "edges"_a, "radius"_a, py::kw_only(), "end_radius"_a = py::none(), "setback"_a = py::none(),
+            "name"_a = "",
             "Rounds edges, all edges of faces, or of what features made. With end_radius the radius runs evenly "
-            "from radius at the start of each chain of edges to end_radius at its end.")
+            "from radius at the start of each chain of edges to end_radius at its end. With setback, each corner "
+            "where three or more of the edges meet is cut back that far from its vertex and closed by one smooth "
+            "patch.")
         .def(
             "face_fillet",
             [](const PyPart& p, const py::object& faces1, const py::object& faces2, const py::object& radius,
-               const py::object& endRadius, const std::string& name) {
+               const py::object& endRadius, const py::object& setback, const std::string& name) {
                 doc::Feature f;
                 f.type = FeatureType::Fillet;
                 f.fillet.faceSet1 = faceRefs(p, faces1);
@@ -1762,13 +1774,11 @@ void definePart(py::module_& m) {
                     throw Error("Give faces on both sides.");
                 }
                 f.fillet.radius = lengthOf(radius, p.get().units());
-                if (!endRadius.is_none()) {
-                    f.fillet.variable = true;
-                    f.fillet.endRadius = lengthOf(endRadius, p.get().units());
-                }
+                filletOptions(p, f.fillet, endRadius, setback);
                 return add(p, std::move(f), name);
             },
-            "faces1"_a, "faces2"_a, "radius"_a, py::kw_only(), "end_radius"_a = py::none(), "name"_a = "",
+            "faces1"_a, "faces2"_a, "radius"_a, py::kw_only(), "end_radius"_a = py::none(),
+            "setback"_a = py::none(), "name"_a = "",
             "Rounds where faces of the first set meet faces of the second (a face or a list on each side).")
         .def(
             "chamfer",

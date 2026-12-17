@@ -95,6 +95,7 @@ private:
     QDoubleSpinBox* m_angle = nullptr;
     LengthField* m_endRadius = nullptr;
     QComboBox* m_radiusKind = nullptr;
+    LengthField* m_setback = nullptr; // enabled while "Setback corners" is ticked
     bool m_faceMode = false;          // a face fillet: picks go into m_fillet.faceSet1/2
     SelectionBox* m_sets[2] = {};
     int m_activeSet = 0;

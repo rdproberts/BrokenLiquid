@@ -65,9 +65,11 @@ NamedShape revolve(const Profile& profile, const gp_Ax1& axis, double angle, con
 // Rounds `edges` of `body` with a constant radius, or one that runs evenly from `radius` at the start
 // of each chain of edges to `endRadius` at its end (when that is above zero). Edges tangent to a
 // picked edge are rounded too (OCCT follows smooth chains). New faces: "<feature>/Blend(<edge
-// name>)", corners "<feature>/Corner(...)".
+// name>)", corners "<feature>/Corner(...)". With a `setback` above zero, corners where three or more
+// of the edges meet are set back that far (see setbackCorners).
 NamedShape fillet(const NamedShape& body, const std::vector<TopoDS_Edge>& edges, double radius,
-                  const std::string& feature, std::string* error = nullptr, double endRadius = 0.0);
+                  const std::string& feature, std::string* error = nullptr, double endRadius = 0.0,
+                  double setback = 0.0);
 
 // True when `edge` (an edge of `body`) is a corner between two faces: not a seam, not degenerate,
 // and the faces do not run on smoothly across it. Fillets and chamfers of whole faces take these.

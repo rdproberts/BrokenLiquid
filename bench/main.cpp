@@ -494,6 +494,37 @@ std::vector<Scenario> scenarios(const QString& partsDir) {
         r.time([&] { doc::rebuild(m); });
         r.check(bench::allBuilt(m) && m.bodies.size() == 1, "a fillet failed");
     });
+    add("rebuild.fillets.setback-pocket", "A block with a pocket, every edge rounded and its sixteen corners "
+        "(outside, inside and saddles) set back, rebuilt from scratch", [](Run& r) {
+        doc::PartModel m;
+        auto& block = m.features.emplace_back();
+        block.type = doc::FeatureType::Primitive;
+        block.primitive.kind = doc::PrimitiveKind::Box;
+        block.primitive.width = 60;
+        block.primitive.depth = 40;
+        block.primitive.height = 20;
+        block.primitive.reverse = true; // its top on the Front plane
+        auto& pocket = m.features.emplace_back();
+        pocket.type = doc::FeatureType::Primitive;
+        pocket.primitive.kind = doc::PrimitiveKind::Box;
+        pocket.primitive.width = 30;
+        pocket.primitive.depth = 20;
+        pocket.primitive.height = 8;
+        pocket.primitive.reverse = true;
+        pocket.primitive.cut = true;
+        auto& round = m.features.emplace_back();
+        round.type = doc::FeatureType::Fillet;
+        round.fillet.radius = 1.5;
+        round.fillet.features = {block.id, pocket.id};
+        round.fillet.setback = true;
+        round.fillet.setbackDistance = 3.5;
+        const std::string patches = doc::namingKey(round.id) + "/Setback(";
+        r.time([&] { doc::rebuild(m); });
+        r.check(bench::allBuilt(m) && m.bodies.size() == 1 &&
+                    std::count_if(m.bodies.front().named.faces.begin(), m.bodies.front().named.faces.end(),
+                                  [&](const auto& f) { return f.second.rfind(patches, 0) == 0; }) == 16,
+                "the corners were not set back");
+    });
     add("rebuild.joints.open-box",
         "An open box of five 6 mm plates joined at its eight edges with 5 fingers "
         "each, and the floor's slots relieved for a 6 mm tool",

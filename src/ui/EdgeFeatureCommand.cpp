@@ -261,6 +261,7 @@ void EdgeFeatureCommand::buildPanel() {
     m_angle = nullptr;
     m_endRadius = nullptr;
     m_radiusKind = nullptr;
+    m_setback = nullptr;
     if (isFillet()) {
         auto* kind = params->addChoice(tr("Radius"), {tr("Constant"), tr("Variable")}, m_fillet.variable ? 1 : 0);
         kind->setToolTip(tr("Variable: the radius runs evenly from the start radius at one end of each chain of "
@@ -277,6 +278,24 @@ void EdgeFeatureCommand::buildPanel() {
         m_endRadius->setEnabled(m_fillet.variable);
         m_endRadius->setToolTip(tr("The radius at the far end of each chain of edges"));
         connect(m_endRadius, &LengthField::valueChanged, this, [this](double mm) { setEndRadius(mm); });
+        QCheckBox* setback = params->addCheck(tr("Setback corners"), m_fillet.setback);
+        setback->setToolTip(tr("Where three or more rounded edges meet, cut the corner back and close it with one "
+                               "smooth patch instead of a ball-shaped corner"));
+        m_setback = params->addLength(tr("Setback"), m_fillet.setbackDistance, u);
+        m_setback->setRange(1e-4, 1e5);
+        m_setback->setEnabled(m_fillet.setback);
+        m_setback->setToolTip(tr("How far from each corner's vertex the patch starts; more than the radius"));
+        connect(setback, &QCheckBox::toggled, this, [this](bool on) {
+            m_fillet.setback = on;
+            m_setback->setEnabled(on);
+            preview();
+        });
+        connect(m_setback, &LengthField::valueChanged, this, [this](double mm) {
+            if (mm > 0.0) {
+                m_fillet.setbackDistance = mm;
+                preview();
+            }
+        });
     } else {
         m_chamferType = params->addChoice(tr("Chamfer type"),
                                           {tr("Equal distance"), tr("Distance distance"), tr("Angle distance")},

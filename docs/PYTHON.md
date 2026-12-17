@@ -333,10 +333,10 @@ A part document.
 - `extrude(sketch: Sketch, depth=None, *, cut=False, mid_plane=False, reverse=False, depth2=None, draft=None, merge=True, up_to=None, thin=None, thin_side='both', cap_ends=False, name="") -> Feature`: Extrudes a sketch. Use depth2 for the other direction or up_to for a face or plane. Set thin to the total wall thickness. thin_side='both' centres it, 'first' grows right along an open chain or outside a loop, 'second' grows left or inside. cap_ends closes both ends of a closed profile with the same thickness.
 - `extruded_surface(sketch: Sketch, depth=None, *, depth2=0.0, reverse=False, up_to=None, name="") -> Feature`: Extrude an open or closed chain by depth or up to a face. depth2 extends the opposite side.
 - `face_at(point) -> Face`: The face nearest to a point.
-- `face_fillet(faces1, faces2, radius, *, end_radius=None, name="") -> Feature`: Rounds where faces of the first set meet faces of the second (a face or a list on each side).
+- `face_fillet(faces1, faces2, radius, *, end_radius=None, setback=None, name="") -> Feature`: Rounds where faces of the first set meet faces of the second (a face or a list on each side).
 - `faces(**filters) -> list[Face]`: Faces of every body. Filters: type="plane", normal="+Z", parallel_to="X" (their axis), radius=, diameter=.
 - `feature(name) -> Feature`
-- `fillet(edges, radius, *, end_radius=None, name="") -> Feature`: Rounds edges, all edges of faces, or of what features made. With end_radius the radius runs evenly from radius at the start of each chain of edges to end_radius at its end.
+- `fillet(edges, radius, *, end_radius=None, setback=None, name="") -> Feature`: Rounds edges, all edges of faces, or of what features made. With end_radius the radius runs evenly from radius at the start of each chain of edges to end_radius at its end. With setback, each corner where three or more of the edges meet is cut back that far from its vertex and closed by one smooth patch.
 - `flat_pattern(fixed=None, *, grain=0.0, name="") -> Feature`: Develop a blank without changing the folded body. Hold a planar face or the largest flat face. Grain is in degrees from the blank's X direction.
 - `fold(*, name="") -> Feature`: Restore the open bends, carrying cuts back around them.
 - `gusset(first: Body, second: Body, size, thickness, *, position=0.0, clip=0.0, name="") -> Feature`: Add a triangular gusset between two members. Clip both tips for a polygon.

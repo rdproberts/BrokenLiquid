@@ -1,4 +1,5 @@
 #include "kernel/Features.h"
+#include "kernel/Setback.h"
 
 #include "kernel/ShapeInfo.h"
 #include "sketch/Geometry.h"
@@ -705,12 +706,13 @@ bool usableSize(double size, const char* what, std::string* error) {
 } // namespace
 
 NamedShape fillet(const NamedShape& body, const std::vector<TopoDS_Edge>& edges, double radius,
-                  const std::string& feature, std::string* error, double endRadius) {
+                  const std::string& feature, std::string* error, double endRadius, double setback) {
     if (edges.empty()) {
         fail(error, "no edges");
         return {};
     }
-    if (!usableSize(radius, "radius", error) || (endRadius != 0.0 && !usableSize(endRadius, "end radius", error))) {
+    if (!usableSize(radius, "radius", error) || (endRadius != 0.0 && !usableSize(endRadius, "end radius", error)) ||
+        (setback != 0.0 && !usableSize(setback, "setback", error))) {
         return {};
     }
     try {
@@ -723,7 +725,11 @@ NamedShape fillet(const NamedShape& body, const std::vector<TopoDS_Edge>& edges,
                 op.Add(radius, endRadius, e);
             }
         }
-        return finishEdgeOp(op, body, feature, "Blend", "fillet", error);
+        NamedShape rounded = finishEdgeOp(op, body, feature, "Blend", "fillet", error);
+        if (rounded.isNull() || setback == 0.0) {
+            return rounded;
+        }
+        return setbackCorners(body, rounded, edges, setback, feature, error);
     } catch (const Standard_Failure& e) {
         fail(error, thrown(e));
         return {};

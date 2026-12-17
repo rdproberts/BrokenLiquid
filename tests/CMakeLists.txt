@@ -48,6 +48,7 @@ add_executable(bl_tests
     test_primitives.cpp
     test_plastic.cpp
     test_weld.cpp
+    test_setback.cpp
     test_rib_dome.cpp
     test_material.cpp
     test_equations.cpp

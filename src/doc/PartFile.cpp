@@ -497,6 +497,9 @@ bool savePart(const PartModel& m, const QString& path, QString* error, const QBy
             if (f.fillet.variable) {
                 j["endRadius"] = f.fillet.endRadius;
             }
+            if (f.fillet.setback) {
+                j["setback"] = f.fillet.setbackDistance;
+            }
             for (const auto& [key, set] : {std::pair{"faceSet1", &f.fillet.faceSet1}, std::pair{"faceSet2", &f.fillet.faceSet2}}) {
                 if (!set->empty()) {
                     json out = json::array();
@@ -1357,6 +1360,8 @@ LoadedPart loadPart(const QString& path) {
                 f.fillet.features = idsFrom(j, "features");
                 f.fillet.variable = j.contains("endRadius");
                 f.fillet.endRadius = j.value("endRadius", f.fillet.endRadius);
+                f.fillet.setback = j.contains("setback");
+                f.fillet.setbackDistance = j.value("setback", f.fillet.setbackDistance);
                 for (const auto& [key, set] : {std::pair{"faceSet1", &f.fillet.faceSet1}, std::pair{"faceSet2", &f.fillet.faceSet2}}) {
                     if (j.contains(key)) {
                         for (const json& r : j.at(key)) {

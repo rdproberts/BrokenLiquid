@@ -1501,7 +1501,8 @@ void buildEdgeFeature(Feature& f, BuildState& state) {
                 plain.push_back(e.edge);
             }
             result = kernel::fillet(body.shape, plain, f.fillet.radius, namingKey(f.id), &error,
-                                    f.fillet.variable ? f.fillet.endRadius : 0.0);
+                                    f.fillet.variable ? f.fillet.endRadius : 0.0,
+                                    f.fillet.setback ? f.fillet.setbackDistance : 0.0);
         } else {
             const ChamferParams& c = f.chamfer;
             if (c.type == ChamferType::AngleDistance) {
