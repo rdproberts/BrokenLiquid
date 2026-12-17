@@ -14,8 +14,7 @@ class LengthField;
 class SelectionBox;
 
 // View > Section View (PLAN.md 6.10): cut the display with a plane, live preview while editing.
-// OK keeps the section on; Cancel goes back to what was shown before. Display only: the model
-// does not change and nothing goes on the undo stack.
+// OK keeps the section on. Only saving or deleting a named view changes the part.
 class SectionCommand : public InteractiveCommand {
     Q_OBJECT
 public:
@@ -32,6 +31,7 @@ public:
     void cancel() override;
 
 private:
+    void savedViews(doc::Document& document);
     void preview();
     void resetOffset(); // centre of the visible model along the plane normal
 

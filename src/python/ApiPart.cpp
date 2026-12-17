@@ -20,6 +20,8 @@ namespace bl::python {
 
 using doc::FeatureType;
 
+void defineAnalysis(py::class_<PyPart, PyDocument>& part);
+
 const doc::Feature& PyFeature::get() const {
     const doc::Feature* f = part.part().model().feature(id);
     if (!f) {
@@ -1002,7 +1004,9 @@ void definePart(py::module_& m) {
         });
 
     using namespace py::literals;
-    py::class_<PyPart, PyDocument>(m, "Part", "A part document.")
+    py::class_<PyPart, PyDocument> partClass(m, "Part", "A part document.");
+    defineAnalysis(partClass);
+    partClass
         .def("sketch", &newSketch, "on"_a = "Front", "name"_a = "",
              "A new sketch on \"Front\", \"Top\", \"Right\", a plane feature or a flat face.")
         .def(

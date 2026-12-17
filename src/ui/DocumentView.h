@@ -1,5 +1,6 @@
 #pragma once
 
+#include "doc/Section.h"
 #include "kernel/Naming.h"
 #include "render/OcctViewer.h"
 #include "render/SketchPresentation.h"
@@ -42,19 +43,7 @@ class ConfirmCorner;
 class SheetView;
 class ViewHud;
 
-// A section view as the user set it up (PLAN.md 6.10). The cut plane is a reference plane or a
-// planar face, moved `offset` mm along its normal; `flip` keeps the other side.
-struct SectionSpec {
-    enum Reference { Front, Top, Right, Face };
-    Reference reference = Front;
-    gp_Pln face;          // used when reference == Face
-    double offset = 0.0;  // mm along the reference normal
-    bool flip = false;
-    bool cap = true;
-
-    gp_Pln basePlane() const;
-    gp_Pln plane() const; // the actual cut plane
-};
+using doc::SectionSpec;
 
 // A see-through square standing for a plane: centred where the plane passes the middle of `around`
 // (the model's bounds) and a little larger than the model.

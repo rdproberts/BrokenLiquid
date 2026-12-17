@@ -46,6 +46,7 @@ add_library(bl_kernel STATIC
     kernel/StepAssembly.cpp  kernel/StepAssembly.h
     kernel/ShapeInfo.cpp
     kernel/Measure.cpp       kernel/Measure.h
+    kernel/Analysis.cpp      kernel/Analysis.h
     kernel/Naming.cpp        kernel/Naming.h
     kernel/Primitives.cpp    kernel/Primitives.h
     kernel/Rib.cpp           kernel/RibDome.h
@@ -133,6 +134,7 @@ add_library(bl_python STATIC
     python/ApiAssembly.cpp
     python/ApiDrawing.cpp
     python/ApiPart.cpp
+    python/ApiAnalysis.cpp
     python/ApiSketch.cpp
     python/Headless.cpp      python/Headless.h
     python/Host.cpp          python/Host.h
@@ -172,6 +174,7 @@ add_dependencies(bl_python bl_python_library)
 
 # --- render: OCCT viewer inside Qt ------------------------------------------------------------------
 add_library(bl_render STATIC
+    render/AnalysisDisplay.cpp render/AnalysisDisplay.h
     render/OcctViewer.cpp
     render/Navigation.cpp    render/Navigation.h
     render/NativeWindow.cpp  render/NativeWindow.h
@@ -206,6 +209,7 @@ add_library(bl_ui STATIC
     ui/ConfirmCorner.cpp ui/ConfirmCorner.h
     ui/InteractiveCommand.h
     ui/DocumentView.cpp      ui/DocumentView.h
+    ui/AnalysisCommand.cpp   ui/AnalysisCommand.h
     ui/MeasureCommand.cpp    ui/MeasureCommand.h
     ui/SectionCommand.cpp    ui/SectionCommand.h
     ui/SketchEditor.cpp      ui/SketchEditor.h

@@ -1,5 +1,6 @@
 #include "ui/SectionCommand.h"
 
+#include "doc/Document.h"
 #include "ui/PropertyPanel.h"
 
 #include <BRepAdaptor_Surface.hxx>
@@ -10,6 +11,7 @@
 
 #include <QCheckBox>
 #include <QComboBox>
+#include <QPushButton>
 #include <QSignalBlocker>
 
 #include <algorithm>
@@ -98,6 +100,9 @@ void SectionCommand::start() {
         }
     });
 
+    if (auto* document = m_host.activeDocument()) {
+        savedViews(*document);
+    }
     if (view) {
         view->viewer()->setSelectionFilter(true, false, false);
         view->viewer()->clearSelection();
@@ -106,6 +111,67 @@ void SectionCommand::start() {
         resetOffset();
     }
     preview();
+}
+
+void SectionCommand::savedViews(doc::Document& document) {
+    auto* group = m_host.panel().addGroup(tr("Saved sections"));
+    auto* names = group->addChoice(tr("Name"), document.model().sections.keys());
+    names->setObjectName(QStringLiteral("sectionNames"));
+    names->setEditable(true);
+    names->setInsertPolicy(QComboBox::NoInsert);
+    names->setCurrentIndex(-1);
+    names->lineEdit()->setPlaceholderText(tr("Enter a name or choose a view"));
+    auto* save = new QPushButton(tr("Save or update"));
+    auto* remove = new QPushButton(tr("Delete"));
+    save->setObjectName(QStringLiteral("saveSection"));
+    remove->setObjectName(QStringLiteral("deleteSection"));
+    group->addRow({}, save);
+    group->addRow({}, remove);
+    connect(names, &QComboBox::activated, this, [this, names, &document](int index) {
+        const auto& views = document.model().sections;
+        const auto it = views.constFind(names->itemText(index));
+        if (it == views.cend()) {
+            return;
+        }
+        m_spec = *it;
+        const QSignalBlocker reference(m_reference), offset(m_offset), flip(m_flip), cap(m_cap);
+        m_reference->setCurrentIndex(m_spec.reference);
+        m_offset->setValue(m_spec.offset);
+        m_flip->setChecked(m_spec.flip);
+        m_cap->setChecked(m_spec.cap);
+        m_hasFace = m_spec.reference == SectionSpec::Face;
+        m_faceBox->setEntries(m_hasFace ? QStringList{tr("Face<1>")} : QStringList{});
+        preview();
+    });
+    connect(save, &QPushButton::clicked, this, [this, names, &document] {
+        const QString name = names->currentText().trimmed();
+        if (name.isEmpty() || m_reference->currentIndex() != m_spec.reference) {
+            m_host.showStatus(tr("Enter a name and choose a plane or a flat face."));
+            return;
+        }
+        document.transact(tr("Save section"), [&](doc::PartModel& model) {
+            model.sections.insert(name, m_spec);
+            return true;
+        });
+        if (names->findText(name) < 0) {
+            names->addItem(name);
+        }
+        names->setCurrentText(name);
+        preview();
+    });
+    connect(remove, &QPushButton::clicked, this, [this, names, &document] {
+        const int index = names->findText(names->currentText().trimmed());
+        if (index < 0) {
+            m_host.showStatus(tr("Choose a saved section to delete."));
+            return;
+        }
+        document.transact(tr("Delete section"), [&](doc::PartModel& model) {
+            return model.sections.remove(names->itemText(index)) > 0;
+        });
+        names->removeItem(index);
+        names->setCurrentIndex(-1);
+        preview();
+    });
 }
 
 void SectionCommand::selectionChanged() {

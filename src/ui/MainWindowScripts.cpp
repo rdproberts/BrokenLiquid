@@ -129,6 +129,11 @@ public:
         m_window.showStatus(text);
         m_window.keepAlive();
     }
+    void showSection(doc::DocumentBase& document, const std::optional<doc::SectionSpec>& spec) override {
+        if (auto* view = viewOf(document)) {
+            view->setSection(spec);
+        }
+    }
     std::vector<Picked> selection() override {
         std::vector<Picked> picked;
         m_window.showScriptChanges();

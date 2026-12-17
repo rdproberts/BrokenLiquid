@@ -372,6 +372,16 @@ doc::PartModel curveFillPlate() {
     return m;
 }
 
+std::pair<TopoDS_Shape, TopoDS_Shape> analysisPlate() {
+    auto p = platePattern(6, 5);
+    doc::rebuild(p.model);
+    if (!allBuilt(p.model) || p.model.bodies.empty()) {
+        return {};
+    }
+    const auto& stock = p.model.feature(p.plate)->after->bodies.front();
+    return {p.model.bodies.front().shape, stock.shape.shape};
+}
+
 bool allBuilt(const doc::PartModel& built) {
     for (const doc::Feature& f : built.features) {
         if (f.state != doc::FeatureState::Ok) {

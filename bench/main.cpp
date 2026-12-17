@@ -27,6 +27,7 @@
 #include "drawing/DrawingRebuild.h"
 #include "drawing/Output.h"
 #include "doc/Rebuild.h"
+#include "kernel/Analysis.h"
 #include "kernel/Export.h"
 #include "kernel/Fonts.h"
 #include "kernel/Import.h"
@@ -140,6 +141,18 @@ std::vector<Scenario> scenarios(const QString& partsDir) {
     auto add = [&all](std::string name, std::string what, std::function<void(Run&)> run, double budgetMs = 0.0) {
         all.push_back({std::move(name), std::move(what), std::move(run), budgetMs});
     };
+
+    add("analysis.plate", "Draft and deviation of a plate with thirty holes", [](Run& r) {
+        const auto [plate, stock] = bench::analysisPlate();
+        kernel::DraftFaces groups;
+        kernel::Field field;
+        r.time([&] {
+            groups = kernel::draftAnalysis(plate, gp_Dir(0, 0, 1), 3);
+            field = kernel::deviation(plate, stock);
+        });
+        r.check(groups[2].size() == 34 && field.maximum > 1 && field.maximum <= 2.501,
+                "unexpected draft groups or deviation from stock");
+    });
 
     // --- Rebuilds -------------------------------------------------------------------------------
     add("rebuild.curve-fill.full", "Plate filled with bores and blocks along an arc", [](Run& r) {

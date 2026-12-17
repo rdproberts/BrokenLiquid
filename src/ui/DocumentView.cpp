@@ -176,22 +176,6 @@ Handle(AIS_InteractiveObject) csysMarker(const gp_Ax3& axes, const Bnd_Box& arou
     return prs;
 }
 
-gp_Pln SectionSpec::basePlane() const {
-    switch (reference) {
-    case Front: return gp_Pln(gp_Pnt(0, 0, 0), gp_Dir(0, 0, 1));
-    case Top: return gp_Pln(gp_Pnt(0, 0, 0), gp_Dir(0, 1, 0));
-    case Right: return gp_Pln(gp_Pnt(0, 0, 0), gp_Dir(1, 0, 0));
-    case Face: return face;
-    }
-    return face;
-}
-
-gp_Pln SectionSpec::plane() const {
-    const gp_Pln base = basePlane();
-    const gp_Dir n = base.Axis().Direction();
-    const gp_Pnt origin = base.Location().Translated(gp_Vec(n) * offset);
-    return gp_Pln(origin, flip ? n.Reversed() : n);
-}
 
 DocumentView::DocumentView(doc::DocumentBase* document, CommandRegistry& registry, QWidget* parent)
     : QWidget(parent), m_base(document), m_document(qobject_cast<doc::Document*>(document)),
