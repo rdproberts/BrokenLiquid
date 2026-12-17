@@ -11,6 +11,7 @@
 #include <NCollection_IndexedDataMap.hxx>
 #include <NCollection_IndexedMap.hxx>
 #include <TopExp.hxx>
+#include <BRepTools.hxx>
 #include <TopExp_Explorer.hxx>
 #include <NCollection_List.hxx>
 #include <TopTools_ShapeMapHasher.hxx>
@@ -23,6 +24,11 @@
 #include <limits>
 
 namespace bl::kernel {
+
+bool isSurface(const TopoDS_Shape& shape) {
+    return !shape.IsNull() && !TopExp_Explorer(shape, TopAbs_SOLID).More() &&
+           TopExp_Explorer(shape, TopAbs_FACE).More();
+}
 namespace {
 
 using FaceMap = NCollection_IndexedMap<TopoDS_Shape, TopTools_ShapeMapHasher>;
@@ -205,8 +211,29 @@ std::vector<TopoDS_Face> adjacentFaces(const TopoDS_Shape& shape, const TopoDS_E
     return i > 0 ? distinctFaces(map(i)) : std::vector<TopoDS_Face>{};
 }
 
+// A free edge has no second face. Use the side of the face's parameter
+// domain where possible. Several rims with the same role still need a
+// signature and the usual ambiguity warning.
+static std::string rimRole(const TopoDS_Face& face, const TopoDS_Edge& edge) {
+    double u0, u1, v0, v1, a, b, c, d;
+    BRepTools::UVBounds(face, u0, u1, v0, v1);
+    BRepTools::UVBounds(face, edge, a, b, c, d);
+    if (std::abs(a - b) < 1e-7) {
+        if (std::abs(a - u0) < 1e-7) return "RimUMin";
+        if (std::abs(b - u1) < 1e-7) return "RimUMax";
+    }
+    if (std::abs(c - d) < 1e-7) {
+        if (std::abs(c - v0) < 1e-7) return "RimVMin";
+        if (std::abs(d - v1) < 1e-7) return "RimVMax";
+    }
+    return "Rim";
+}
+
 std::string edgeName(const NamedShape& shape, const TopoDS_Edge& edge) {
     const std::vector<TopoDS_Face> faces = adjacentFaces(shape.shape, edge);
+    if (faces.size() == 1 && isSurface(shape.shape)) {
+        return edgeReferenceTo(shape, edge).name();
+    }
     if (faces.size() != 2) {
         return {};
     }
@@ -368,6 +395,12 @@ EdgeRef edgeReferenceTo(const NamedShape& shape, const TopoDS_Edge& edge) {
     const std::vector<TopoDS_Face> faces = adjacentFaces(shape.shape, own);
     if (faces.size() == 2) {
         std::tie(ref.face1, ref.face2) = pairName(shape, faces[0], faces[1]);
+    } else if (faces.size() == 1 && isSurface(shape.shape) && !BRep_Tool::IsClosed(own, faces.front())) {
+        const auto names = shape.namesOf(faces.front());
+        if (!names.empty()) {
+            ref.face1 = names.front();
+            ref.face2 = rimRole(faces.front(), own);
+        }
     }
     ref.signature = edgeSignatureOf(own);
     return ref;
@@ -410,6 +443,11 @@ ResolvedEdge resolveEdge(const std::vector<const NamedShape*>& shapes, const Edg
                 continue;
             }
             const std::vector<TopoDS_Face> faces = distinctFaces(map(i));
+            if (faces.size() == 1 && ref.face2.starts_with("Rim") && isSurface(shape->shape) &&
+                hasName(shape->namesOf(faces.front()), ref.face1) && !BRep_Tool::IsClosed(edge, faces.front()) &&
+                rimRole(faces.front(), edge) == ref.face2) {
+                named.push_back({edge, static_cast<int>(s)});
+            }
             if (faces.size() != 2) {
                 continue;
             }

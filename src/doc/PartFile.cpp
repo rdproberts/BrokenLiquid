@@ -25,6 +25,12 @@ using nlohmann::json;
 
 std::string str(const QString& s) { return s.toStdString(); }
 
+std::string surfaceKey(size_t kind) {
+    std::string key = surfaceNames.at(kind);
+    key[0] = static_cast<char>(std::tolower(static_cast<unsigned char>(key[0])));
+    return key;
+}
+
 // A primitive's kind in the file, and its counter: "box", "cylinder", ...
 std::string primitiveKey(size_t kind) {
     std::string key = primitiveNames.at(kind);
@@ -371,6 +377,9 @@ bool savePart(const PartModel& m, const QString& path, QString* error, const QBy
     for (size_t i = 0; i < primitiveNames.size(); ++i) {
         model["counters"][primitiveKey(i)] = m.primitiveCounts[i];
     }
+    for (size_t i = 0; i < surfaceNames.size(); ++i) {
+        model["counters"][surfaceKey(i) + "Surface"] = m.surfaceCounts[i];
+    }
     model["counters"]["curvePattern"] = m.curvePatternCount;
     model["counters"]["fillPattern"] = m.fillPatternCount;
     model["counters"]["rib"] = m.ribCount;
@@ -647,6 +656,26 @@ bool savePart(const PartModel& m, const QString& path, QString* error, const QBy
                 j["edges"] = edgesJson(p.edges);
                 j["followPath"] = p.followPath;
             }
+            break;
+        }
+        case FeatureType::Surface: {
+            const auto& p = f.surface;
+            j["type"] = "surface";
+            j["kind"] = surfaceKey(static_cast<size_t>(p.kind));
+            j["sketches"] = idsJson(p.sketches);
+            j["edges"] = edgesJson(p.edges);
+            wholeItemsJson(j, p.faces, {});
+            if (p.axis) {
+                j["axis"] = axisRefJson(*p.axis);
+            }
+            j["line"] = p.line;
+            j["length"] = p.length;
+            j["back"] = p.back;
+            j["angle"] = p.angle;
+            j["reverse"] = p.reverse;
+            j["keepNormal"] = p.keepNormal;
+            j["ruled"] = p.ruled;
+            j["ruling"] = p.ruling == Ruling::Normal ? "normal" : p.ruling == Ruling::Tangent ? "tangent" : "direction";
             break;
         }
         case FeatureType::Sweep: {
@@ -1079,6 +1108,9 @@ LoadedPart loadPart(const QString& path) {
         m.holeCount = c.value("hole", 0);
         m.sweepCount = c.value("sweep", 0);
         m.sweepCutCount = c.value("sweepCut", 0);
+        for (size_t i = 0; i < surfaceNames.size(); ++i) {
+            m.surfaceCounts[i] = c.value(surfaceKey(i) + "Surface", 0);
+        }
         m.loftCount = c.value("loft", 0);
         m.loftCutCount = c.value("loftCut", 0);
         m.axisCount = c.value("axis", 0);
@@ -1307,6 +1339,37 @@ LoadedPart loadPart(const QString& path) {
                     p.edges = edgesFrom(j);
                     p.followPath = j.value("followPath", true);
                 }
+            } else if (type == "surface") {
+                f.type = FeatureType::Surface;
+                auto& p = f.surface;
+                const auto kind = j.at("kind").get<std::string>();
+                size_t index = 0;
+                while (index < surfaceNames.size() && surfaceKey(index) != kind) {
+                    ++index;
+                }
+                if (index == surfaceNames.size()) {
+                    f.type = FeatureType::Unknown;
+                    f.unknown.type = kind;
+                    f.unknown.data = j.dump();
+                    m.features.push_back(std::move(f));
+                    continue;
+                }
+                p.kind = static_cast<SurfaceKind>(index);
+                p.sketches = idsFrom(j, "sketches");
+                p.edges = edgesFrom(j);
+                p.faces = facesFrom(j);
+                if (j.contains("axis")) {
+                    p.axis = axisRefFrom(j.at("axis"));
+                }
+                p.line = j.value("line", 0);
+                p.length = j.value("length", 10.0);
+                p.back = j.value("back", 0.0);
+                p.angle = j.value("angle", 360.0);
+                p.reverse = j.value("reverse", false);
+                p.keepNormal = j.value("keepNormal", false);
+                p.ruled = j.value("ruled", false);
+                const auto ruling = j.value("ruling", "direction");
+                p.ruling = ruling == "normal" ? Ruling::Normal : ruling == "tangent" ? Ruling::Tangent : Ruling::Direction;
             } else if (type == "sweep") {
                 f.type = FeatureType::Sweep;
                 f.sweep.profile = uuid(j, "profile");

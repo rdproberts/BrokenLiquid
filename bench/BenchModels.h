@@ -77,6 +77,9 @@ doc::PartModel splitScaleBlock();
 // A grid of bores in a plate, with four separate blocks along an arc.
 doc::PartModel curveFillPlate();
 
+// Open sheets for the surface rebuild scenario.
+doc::PartModel surfaceSheets();
+
 // Whether every feature of a built model is Ok.
 bool allBuilt(const doc::PartModel& built);
 

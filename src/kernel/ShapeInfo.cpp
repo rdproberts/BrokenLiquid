@@ -209,6 +209,15 @@ void byFaces(const TopoDS_Shape& shape, GProp_GProps& props, bool volume) {
 } // namespace
 
 void volumeProperties(const TopoDS_Shape& shape, GProp_GProps& props) {
+    // Free sheets contribute area only, even in a compound with solids.
+    if (TopExp_Explorer(shape, TopAbs_FACE, TopAbs_SOLID).More()) {
+        for (TopExp_Explorer it(shape, TopAbs_SOLID); it.More(); it.Next()) {
+            GProp_GProps solid;
+            volumeProperties(it.Current(), solid);
+            props.Add(solid);
+        }
+        return;
+    }
     if (!hasRational(shape)) {
         if (hasLongSpline(shape)) {
             byFaces(shape, props, true);

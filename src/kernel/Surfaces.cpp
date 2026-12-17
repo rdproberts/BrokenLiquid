@@ -1,0 +1,291 @@
+#include "kernel/Surfaces.h"
+
+#include <BRepAdaptor_Curve.hxx>
+#include <BRepAdaptor_Surface.hxx>
+#include <BRepAlgoAPI_Splitter.hxx>
+#include <BRepBndLib.hxx>
+#include <BRepBuilderAPI_Copy.hxx>
+#include <BRepBuilderAPI_MakeEdge.hxx>
+#include <BRepBuilderAPI_MakeFace.hxx>
+#include <BRepBuilderAPI_Sewing.hxx>
+#include <BRepCheck_Analyzer.hxx>
+#include <BRepFill.hxx>
+#include <BRepOffsetAPI_MakeOffsetShape.hxx>
+#include <BRepOffsetAPI_MakePipeShell.hxx>
+#include <BRepOffsetAPI_ThruSections.hxx>
+#include <BRepPrimAPI_MakePrism.hxx>
+#include <BRepPrimAPI_MakeRevol.hxx>
+#include <BRep_Tool.hxx>
+#include <Bnd_Box.hxx>
+#include <GeomAPI_Interpolate.hxx>
+#include <Geom_BSplineCurve.hxx>
+#include <NCollection_HArray1.hxx>
+#include <TopExp_Explorer.hxx>
+#include <TopoDS.hxx>
+
+#include <cmath>
+#include <numbers>
+#include <stdexcept>
+
+namespace bl::kernel {
+namespace {
+
+NamedShape sheet(const TopoDS_Shape& shape, const std::string& name) {
+    if (!isSurface(shape) || !BRepCheck_Analyzer(shape).IsValid()) {
+        throw std::runtime_error("The surface is invalid. Check the curves and distances.");
+    }
+    NamedShape result;
+    result.shape = shape;
+    for (TopExp_Explorer it(shape, TopAbs_FACE); it.More(); it.Next()) {
+        result.add(TopoDS::Face(it.Current()), name);
+    }
+    return result;
+}
+
+NamedShape sides(BRepBuilderAPI_MakeShape& op, const Section& section, const std::string& key) {
+    auto result = sheet(op.Shape(), key + "/Sheet");
+    for (const auto& [edge, source] : section.edges) {
+        for (const auto& made : op.Generated(edge)) {
+            for (auto& [face, name] : result.faces) {
+                if (face.IsSame(made)) {
+                    name = key + "/Side(" + source + ")";
+                }
+            }
+        }
+    }
+    return result;
+}
+
+// Only keep the pieces incident to the starting rim. A partial intersection
+// that still reaches the far rim is not an end condition.
+NamedShape trimSheet(const NamedShape& full, const TopoDS_Shape& start, const TopoDS_Shape& end,
+                     const TopoDS_Face& cutter) {
+    NCollection_List<TopoDS_Shape> sheets, tools;
+    sheets.Append(full.shape);
+    tools.Append(cutter);
+    BRepAlgoAPI_Splitter op;
+    op.SetArguments(sheets);
+    op.SetTools(tools);
+    op.SetNonDestructive(true);
+    op.Build();
+    if (!op.IsDone()) {
+        throw std::runtime_error("The end face could not split the extrusion.");
+    }
+    const auto touchesRim = [](const TopoDS_Shape& face, const TopoDS_Shape& rim) {
+        for (TopExp_Explorer it(face, TopAbs_EDGE); it.More(); it.Next()) {
+            for (TopExp_Explorer e(rim, TopAbs_EDGE); e.More(); e.Next()) {
+                if (it.Current().IsSame(e.Current())) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    };
+    BRepBuilderAPI_Sewing sew;
+    NamedShape result;
+    for (const auto& [face, name] : full.faces) {
+        bool found = false;
+        for (const auto& piece : op.Modified(face)) {
+            if (piece.ShapeType() == TopAbs_FACE && touchesRim(piece, start) && !touchesRim(piece, end)) {
+                result.add(TopoDS::Face(piece), name);
+                sew.Add(piece);
+                found = true;
+            }
+        }
+        if (!found) {
+            throw std::runtime_error("Choose an end face across the whole profile in the extrusion direction.");
+        }
+    }
+    sew.Perform();
+    result.shape = sew.SewedShape();
+    for (auto& [face, name] : result.faces) {
+        if (sew.IsModified(face)) {
+            face = TopoDS::Face(sew.Modified(face));
+        }
+    }
+    orientAsInShape(result);
+    return result;
+}
+
+} // namespace
+
+Section surfaceSection(const std::vector<TopoDS_Edge>& edges, const std::vector<std::string>& names) {
+    std::string why;
+    Section section;
+    section.wire = pathWire(edges, &why);
+    if (section.wire.IsNull() || edges.size() != names.size()) {
+        throw std::runtime_error("Choose one connected chain of curves. " + why);
+    }
+    // Joining vertices may copy an edge, but keeps its underlying curve.
+    for (TopExp_Explorer it(section.wire, TopAbs_EDGE); it.More(); it.Next()) {
+        const auto edge = TopoDS::Edge(it.Current());
+        double a, b;
+        const auto curve = BRep_Tool::Curve(edge, a, b);
+        for (size_t i = 0; i < edges.size(); ++i) {
+            double c, d;
+            if (edges[i].IsSame(edge) || (curve == BRep_Tool::Curve(edges[i], c, d) && a == c && b == d)) {
+                section.edges.emplace_back(edge, names[i]);
+                break;
+            }
+        }
+    }
+    return section;
+}
+
+NamedShape planarSurface(const TopoDS_Wire& loop, const std::string& key) {
+    if (!BRep_Tool::IsClosed(loop)) {
+        throw std::runtime_error("Choose a closed loop of edges.");
+    }
+    BRepBuilderAPI_MakeFace op(loop, true);
+    if (!op.IsDone()) {
+        throw std::runtime_error("The loop must lie in a plane.");
+    }
+    return sheet(BRepBuilderAPI_Copy(op.Face()).Shape(), key);
+}
+
+NamedShape extrudedSurface(const Section& profile, const gp_Dir& normal, double depth, double back,
+                           const TopoDS_Face& limit, const std::string& key) {
+    if (!(back >= 0 && back <= kModelLimit) || (limit.IsNull() && !(depth > 0 && depth <= kModelLimit))) {
+        throw std::runtime_error("Enter a positive depth and a second depth of zero or more.");
+    }
+    TopoDS_Face cutter;
+    if (!limit.IsNull()) {
+        Bnd_Box bounds;
+        BRepBndLib::Add(profile.wire, bounds);
+        BRepBndLib::Add(limit, bounds);
+        depth = std::sqrt(bounds.SquareExtent()) + 1;
+        const gp_Pnt centre((bounds.CornerMax().XYZ() + bounds.CornerMin().XYZ()) / 2);
+        if (const auto plane = planeOfFace(limit)) {
+            const double cosine = std::abs(plane->Axis().Direction().Dot(normal));
+            if (cosine < 1e-8) {
+                throw std::runtime_error("The end face is parallel to the extrusion direction.");
+            }
+            depth /= cosine;
+        }
+        cutter = extendedFace(limit, centre, 3 * depth);
+    }
+    gp_Trsf shift;
+    shift.SetTranslation(-back * gp_Vec(normal));
+    const TopLoc_Location placement(shift);
+    Section from = profile;
+    from.wire.Move(placement);
+    for (auto& [edge, name] : from.edges) {
+        edge.Move(placement);
+    }
+    BRepPrimAPI_MakePrism op(from.wire, gp_Vec(normal) * (depth + back), true);
+    const auto result = sides(op, from, key);
+    return limit.IsNull() ? result : trimSheet(result, op.FirstShape(), op.LastShape(), cutter);
+}
+
+NamedShape revolvedSurface(const Section& profile, const gp_Ax1& axis, double degrees, const std::string& key) {
+    if (!(degrees > 0 && degrees <= 360)) {
+        throw std::runtime_error("Choose an angle above zero and at most 360 degrees.");
+    }
+    BRepPrimAPI_MakeRevol op(profile.wire, axis, degrees * std::numbers::pi / 180, true);
+    return sides(op, profile, key);
+}
+
+NamedShape sweptSurface(const Section& profile, const TopoDS_Wire& path, const std::optional<gp_Ax2>& fixed,
+                        const std::string& key) {
+    BRepOffsetAPI_MakePipeShell op(path);
+    if (fixed) {
+        op.SetMode(*fixed);
+    }
+    op.SetTransitionMode(BRepBuilderAPI_RightCorner);
+    op.Add(profile.wire);
+    op.Build();
+    if (!op.IsDone()) {
+        throw std::runtime_error("The sweep failed. Check the profile and the path.");
+    }
+    return sides(op, profile, key);
+}
+
+NamedShape loftedSurface(const std::vector<Section>& sections, bool ruled, const std::string& key) {
+    if (sections.size() < 2) {
+        throw std::runtime_error("Choose at least two sections for the loft.");
+    }
+    BRepOffsetAPI_ThruSections op(false, ruled, 1e-6);
+    op.SetMutableInput(false);
+    for (const auto& section : sections) {
+        op.AddWire(section.wire);
+    }
+    op.Build();
+    if (!op.IsDone()) {
+        throw std::runtime_error("The loft failed. Check the section order and shapes.");
+    }
+    return sides(op, sections.front(), key);
+}
+
+NamedShape offsetSurface(const TopoDS_Face& face, double distance, const std::string& key) {
+    if (!(std::abs(distance) <= kModelLimit)) {
+        throw std::runtime_error("Choose a smaller offset distance.");
+    }
+    if (distance == 0) {
+        return sheet(BRepBuilderAPI_Copy(face).Shape(), key);
+    }
+    BRepOffsetAPI_MakeOffsetShape op;
+    op.PerformBySimple(face, distance);
+    if (!op.IsDone()) {
+        throw std::runtime_error("The offset failed. Reduce the distance or reverse the side.");
+    }
+    return sheet(op.Shape(), key);
+}
+
+NamedShape ruledSurface(const TopoDS_Edge& edge, const TopoDS_Face& support, bool tangent,
+                        const std::optional<gp_Dir>& direction, double length, const std::string& key) {
+    if (!(std::abs(length) > 1e-7 && std::abs(length) <= kModelLimit)) {
+        throw std::runtime_error("Choose a positive length.");
+    }
+    const auto prism = [&](const gp_Dir& dir) {
+        return sheet(BRepPrimAPI_MakePrism(edge, gp_Vec(dir) * length, true).Shape(), key);
+    };
+    if (direction) {
+        return prism(*direction);
+    }
+    double first, last;
+    const auto uv = BRep_Tool::CurveOnSurface(edge, support, first, last);
+    if (uv.IsNull()) {
+        throw std::runtime_error("Choose a face next to the edge.");
+    }
+    const BRepAdaptor_Surface surface(support);
+    const BRepAdaptor_Curve curve(edge);
+    const auto ruling = [&](double u) {
+        const auto p = uv->Value(u);
+        gp_Pnt at;
+        gp_Vec du, dv, along;
+        surface.D1(p.X(), p.Y(), at, du, dv);
+        gp_Vec n = du.Crossed(dv);
+        if (support.Orientation() == TopAbs_REVERSED) {
+            n.Reverse();
+        }
+        if (tangent) {
+            curve.D1(u, at, along);
+            if (edge.Orientation() == TopAbs_REVERSED) {
+                along.Reverse();
+            }
+            n = along.Crossed(n);
+        }
+        return gp_Dir(n);
+    };
+    if (surface.GetType() == GeomAbs_Plane && (!tangent || curve.GetType() == GeomAbs_Line)) {
+        return prism(ruling(first));
+    }
+    // On curved supports the outer rail follows the changing direction.
+    constexpr int spans = 64;
+    Handle(NCollection_HArray1<gp_Pnt>) points = new NCollection_HArray1<gp_Pnt>(1, spans + 1);
+    Handle(NCollection_HArray1<double>) params = new NCollection_HArray1<double>(1, spans + 1);
+    for (int i = 0; i <= spans; ++i) {
+        const double u = first + (last - first) * i / spans;
+        points->SetValue(i + 1, curve.Value(u).Translated(gp_Vec(ruling(u)) * length));
+        params->SetValue(i + 1, u);
+    }
+    GeomAPI_Interpolate rail(points, params, false, 1e-8);
+    rail.Perform();
+    if (!rail.IsDone()) {
+        throw std::runtime_error("The ruling folds over. Reduce its length.");
+    }
+    const auto base = TopoDS::Edge(BRepBuilderAPI_Copy(edge).Shape().Oriented(TopAbs_FORWARD));
+    return sheet(BRepFill::Face(base, BRepBuilderAPI_MakeEdge(rail.Curve()).Edge()), key);
+}
+
+} // namespace bl::kernel

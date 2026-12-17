@@ -35,6 +35,7 @@ struct Body {
     QString name;
     TopoDS_Shape shape;
     kernel::NamedShape named;      // `shape` with persistent face names (ADR 0003)
+    bool isSurface() const { return kernel::isSurface(shape); }
     QUuid feature;                 // the feature that created the body
     QString sourceFile;            // where it was imported from
     bool visible = true;
@@ -97,6 +98,7 @@ enum class FeatureType {
     Emboss,
     Joint,
     Dogbone,
+    Surface,
     Unknown, // a feature this version cannot build (UnknownParams)
 };
 
@@ -496,6 +498,29 @@ struct ScaleParams {
     bool operator==(const ScaleParams&) const = default;
 };
 
+enum class SurfaceKind { Planar, Extruded, Revolved, Swept, Lofted, Offset, Ruled };
+inline constexpr std::array surfaceNames{"Planar", "Extruded", "Revolved", "Swept", "Lofted", "Offset", "Ruled"};
+
+enum class Ruling { Direction, Normal, Tangent };
+
+struct SurfaceParams {
+    SurfaceKind kind = SurfaceKind::Planar;
+    std::vector<QUuid> sketches; // profile then path, or loft sections in order
+    std::vector<kernel::EdgeRef> edges;
+    std::vector<kernel::FaceRef> faces; // offset faces, end face or ruling support
+    std::optional<AxisRef> axis;
+    sketch::Id line = 0; // axis in the profile sketch
+    double length = 10;
+    double back = 0;
+    double angle = 360;
+    bool reverse = false;
+    bool keepNormal = false;
+    bool ruled = false;
+    Ruling ruling = Ruling::Direction;
+
+    bool operator==(const SurfaceParams&) const = default;
+};
+
 enum class PatternType { Linear, Circular, Curve, Fill };
 enum class FillLayout { Square, Staggered, Rings };
 
@@ -600,6 +625,7 @@ struct BuiltBody {
     QUuid creator;
     kernel::NamedShape shape;
     QString pieceName = {}; // initial name for a body made by a split
+    bool isSurface() const { return kernel::isSurface(shape.shape); }
 };
 // A reference plane as built: its axes (X and Y in the plane, Z its normal).
 struct BuiltPlane {
@@ -651,6 +677,7 @@ struct Feature {
     QUuid body; // the body this feature creates (imports; bosses that start a new body)
     ImportParams import;
     PrimitiveParams primitive;
+    SurfaceParams surface;
     RibParams rib;
     DomeParams dome;
     CurveParams curve;
@@ -692,7 +719,7 @@ struct Feature {
                mirror == o.mirror && pattern == o.pattern && hole == o.hole && sweep == o.sweep && loft == o.loft &&
                axis == o.axis && point == o.point && combine == o.combine && move == o.move && csys == o.csys &&
                primitive == o.primitive && rib == o.rib && dome == o.dome && curve == o.curve && thread == o.thread && emboss == o.emboss && joint == o.joint && dogbone == o.dogbone &&
-               split == o.split && scale == o.scale && unknown == o.unknown;
+               surface == o.surface && split == o.split && scale == o.scale && unknown == o.unknown;
     }
     // The sketches a sketch-based feature (extrude, revolve, hole, sweep, loft) uses; none for others.
     std::vector<QUuid> sketchesUsed() const {
@@ -712,6 +739,7 @@ struct Feature {
                 return {primitive.path};
             }
             return {};
+        case FeatureType::Surface: return surface.sketches;
         case FeatureType::Sweep: return {sweep.profile, sweep.path};
         case FeatureType::Loft: return loft.profiles;
         default: return {};
@@ -795,6 +823,7 @@ struct PartModel {
     int embossCount = 0, engraveCount = 0;
     int jointCount = 0, dogboneCount = 0;
     int splitBodyCount = 0, splitFaceCount = 0, scaleCount = 0;
+    std::array<int, 7> surfaceCounts{};
     // Data of add-ons (ADR 0009), kept as read and written back unchanged when the add-on that
     // owns it is not installed: the "addons" object of model.json (as JSON text) and the files
     // under addons/ in the part file.

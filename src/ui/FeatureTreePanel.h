@@ -75,6 +75,7 @@ private:
     QLabel* m_empty;
     QTreeWidgetItem* m_root = nullptr;
     QTreeWidgetItem* m_bodies = nullptr;
+    QTreeWidgetItem* m_surfaces = nullptr;
     QTreeWidgetItem* m_material = nullptr;
     QTreeWidgetItem* m_equations = nullptr;
     QTreeWidgetItem* m_rollback = nullptr;

@@ -30,7 +30,7 @@ int addOutlineFile(sketch::Sketch& sketch, const QString& path, QString* error, 
 // (`curves`: how many). Nothing, with `error` set, when the file cannot be read.
 std::optional<PartModel> partOfOutline(const QString& path, const Units& units, QString* error, int* curves = nullptr);
 
-// Adds a body for every root of an imported file. Returns how many.
+// Adds bodies for each root, separating loose sheets from solids. Returns the number of bodies.
 int addImported(PartModel& model, const kernel::ImportResult& result, const QString& path);
 
 // The colour a body is drawn in (sRGB): its own, else the part's, else the viewer's default.

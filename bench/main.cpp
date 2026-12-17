@@ -155,6 +155,11 @@ std::vector<Scenario> scenarios(const QString& partsDir) {
     });
 
     // --- Rebuilds -------------------------------------------------------------------------------
+    add("rebuild.surfaces.full", "Eight extruded sheets and a loft through their profiles", [](Run& r) {
+        auto m = bench::surfaceSheets();
+        r.time([&] { doc::rebuild(m); });
+        r.check(bench::allBuilt(m) && m.bodies.size() == 9, "a surface failed");
+    });
     add("rebuild.curve-fill.full", "Plate filled with bores and blocks along an arc", [](Run& r) {
         auto m = bench::curveFillPlate();
         r.time([&] { doc::rebuild(m); });

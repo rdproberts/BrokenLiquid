@@ -56,6 +56,7 @@ add_library(bl_kernel STATIC
     kernel/Threads.cpp       kernel/Threads.h
     kernel/Emboss.cpp        kernel/Emboss.h
     kernel/Features.cpp      kernel/Features.h
+    kernel/Surfaces.cpp      kernel/Surfaces.h
     kernel/SplitScale.cpp    kernel/SplitScale.h
     kernel/Fonts.cpp         kernel/Fonts.h)
 add_library(bl::kernel ALIAS bl_kernel)
@@ -76,6 +77,7 @@ add_library(bl_doc STATIC
     doc/DocumentBase.cpp     doc/DocumentBase.h
     doc/JsonRefs.cpp         doc/JsonRefs.h
     doc/Rebuild.cpp          doc/Rebuild.h
+    doc/Surface.cpp          doc/Surface.h
     doc/PatternLayout.cpp    doc/PatternLayout.h
     doc/ThinProfile.cpp      doc/ThinProfile.h
     doc/PartExchange.cpp     doc/PartExchange.h
@@ -243,6 +245,7 @@ add_library(bl_ui STATIC
     ui/PatternCommand.cpp    ui/PatternCommand.h
     ui/HoleCommand.cpp       ui/HoleCommand.h
     ui/SweepLoftCommand.cpp  ui/SweepLoftCommand.h
+    ui/SurfaceCommand.cpp    ui/SurfaceCommand.h
     ui/MaterialDialog.cpp    ui/MaterialDialog.h
     ui/EquationsDialog.cpp   ui/EquationsDialog.h
     ui/HomePage.cpp          ui/HomePage.h

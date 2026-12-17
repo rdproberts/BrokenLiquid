@@ -355,6 +355,7 @@ private:
     void runAnalysisDemo();
     void runPrimitiveDemo();
     void runCurveFillDemo();
+    void runSurfaceDemo();
     void runThinDemo();
     void runSplitScaleDemo();
     void runRibDomeDemo();

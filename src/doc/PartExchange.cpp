@@ -5,6 +5,10 @@
 #include "sketch/Solver.h"
 #include "sketch/Svg.h"
 
+#include <BRep_Builder.hxx>
+#include <TopExp_Explorer.hxx>
+#include <TopoDS_Compound.hxx>
+
 #include <QCoreApplication>
 #include <QFile>
 #include <QFileInfo>
@@ -83,6 +87,7 @@ std::optional<PartModel> partOfOutline(const QString& path, const Units& units, 
 
 int addImported(PartModel& model, const kernel::ImportResult& result, const QString& path) {
     const QString stem = QFileInfo(path).completeBaseName();
+    const auto before = model.features.size();
     int index = 0;
     for (const kernel::ImportedRoot& root : result.roots) {
         ++index;
@@ -91,9 +96,30 @@ int addImported(PartModel& model, const kernel::ImportResult& result, const QStr
         if (name.isEmpty() || name.startsWith(QLatin1String("Open CASCADE STEP translator"))) {
             name = result.roots.size() == 1 ? stem : QStringLiteral("%1-%2").arg(stem).arg(index);
         }
-        addImport(model, root.shape, name, path, root.colors);
+        // A product can group loose sheets with solids. Keep them separate
+        // for booleans and mesh exports while preserving connected shells.
+        if (TopExp_Explorer(root.shape, TopAbs_SOLID).More() &&
+            TopExp_Explorer(root.shape, TopAbs_FACE, TopAbs_SOLID).More()) {
+            BRep_Builder builder;
+            TopoDS_Compound solids, sheets;
+            builder.MakeCompound(solids);
+            builder.MakeCompound(sheets);
+            for (TopExp_Explorer it(root.shape, TopAbs_SOLID); it.More(); it.Next()) {
+                builder.Add(solids, it.Current());
+            }
+            for (TopExp_Explorer it(root.shape, TopAbs_SHELL, TopAbs_SOLID); it.More(); it.Next()) {
+                builder.Add(sheets, it.Current());
+            }
+            for (TopExp_Explorer it(root.shape, TopAbs_FACE, TopAbs_SHELL); it.More(); it.Next()) {
+                builder.Add(sheets, it.Current());
+            }
+            addImport(model, solids, name, path, root.colors);
+            addImport(model, sheets, name + QCoreApplication::translate("bl::doc", " (surfaces)"), path, root.colors);
+        } else {
+            addImport(model, root.shape, name, path, root.colors);
+        }
     }
-    return index;
+    return static_cast<int>(model.features.size() - before);
 }
 
 std::array<double, 3> exportColor(const Body& body, const std::optional<QColor>& partColor) {
@@ -157,7 +183,7 @@ kernel::ExportBody exportBodyOf(const Body& body, const std::optional<QColor>& p
 std::vector<kernel::ExportBody> exportBodiesOf(const PartModel& model, bool mesh) {
     std::vector<kernel::ExportBody> bodies;
     for (const Body& body : model.bodies) {
-        if (body.visible && !body.shape.IsNull()) {
+        if (body.visible && !body.shape.IsNull() && (!mesh || !body.isSurface())) {
             bodies.push_back(exportBodyOf(body, model.color, mesh));
         }
     }

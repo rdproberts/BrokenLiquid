@@ -1018,8 +1018,6 @@ NamedShape draft(const NamedShape& body, const std::vector<TopoDS_Face>& faces, 
     }
 }
 
-namespace {
-
 // `face`'s surface made large enough to cut right across anything within `reach` of `centre`:
 // a plane as a big square, a cylinder or cone all round and far along (a cone stops at its apex),
 // a sphere or torus whole. Other surfaces: the face itself.
@@ -1055,8 +1053,6 @@ TopoDS_Face extendedFace(const TopoDS_Face& face, const gp_Pnt& centre, double r
     default: return face;
     }
 }
-
-} // namespace
 
 NamedShape trimByFace(const NamedShape& prism, const TopoDS_Face& surface, const std::string& feature,
                       std::string* error) {

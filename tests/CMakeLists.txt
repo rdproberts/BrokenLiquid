@@ -51,6 +51,7 @@ add_executable(bl_tests
     test_reference_geometry.cpp
     test_combine_move.cpp
     test_split_scale.cpp
+    test_surfaces.cpp
     test_benchmark_parts.cpp
     test_file_fuzz.cpp
     test_file_compat.cpp

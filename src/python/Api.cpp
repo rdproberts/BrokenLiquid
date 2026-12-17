@@ -303,7 +303,9 @@ std::vector<PyEdge> edgesOf(const PyDocument& document, const QUuid& owner, cons
     TopExp::MapShapesAndUniqueAncestors(body.shape, TopAbs_EDGE, TopAbs_FACE, all);
     for (int i = 1; i <= all.Extent(); ++i) {
         const TopoDS_Edge edge = TopoDS::Edge(all.FindKey(i));
-        if (BRep_Tool::Degenerated(edge) || all(i).Extent() < 2 || !fits(edge, filter)) {
+        const bool rim = all(i).Extent() == 1 && kernel::isSurface(body.shape) &&
+                         !BRep_Tool::IsClosed(edge, TopoDS::Face(all(i).First()));
+        if (BRep_Tool::Degenerated(edge) || (all(i).Extent() < 2 && !rim) || !fits(edge, filter)) {
             continue; // a sphere's pole, a cylinder's seam: nothing anyone can pick
         }
         if (!filter.madeBy.empty() && std::none_of(all(i).begin(), all(i).end(), [&](const TopoDS_Shape& face) {

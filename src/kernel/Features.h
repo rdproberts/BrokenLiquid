@@ -95,6 +95,9 @@ NamedShape chamferAngle(const NamedShape& body, const std::vector<ChamferEdge>& 
 NamedShape shell(const NamedShape& body, const std::vector<TopoDS_Face>& openFaces, double thickness, bool outward,
                  const std::string& feature, std::string* error = nullptr);
 
+// Extend an analytic cutting face for an extrusion ending at its surface.
+TopoDS_Face extendedFace(const TopoDS_Face& face, const gp_Pnt& centre, double reach);
+
 // The part of `prism` (an extrusion whose caps are named "<feature>/StartCap" and "/EndCap") from
 // its start to where it first meets `surface`. The surface is extended to cut right across (a plane
 // far out, a cylinder, cone, sphere or torus all round); other surfaces are used as they are. The

@@ -2,6 +2,7 @@
 
 #include "core/SafeFile.h"
 #include "kernel/Import.h"
+#include "kernel/Naming.h"
 
 #include <BRepBndLib.hxx>
 #include <BRepBuilderAPI_Copy.hxx>
@@ -608,7 +609,7 @@ ExportResult exportBodies(const std::vector<ExportBody>& bodies, const std::file
     const auto t0 = std::chrono::steady_clock::now();
     std::vector<ExportBody> valid;
     for (const ExportBody& body : bodies) {
-        if (!body.shape.IsNull()) {
+        if (!body.shape.IsNull() && (!isMeshFormat(format) || !isSurface(body.shape))) {
             valid.push_back(body);
         }
     }

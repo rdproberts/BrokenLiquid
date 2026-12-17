@@ -126,6 +126,90 @@ for bad in (lambda: p.save_section("",on="Front"), lambda: p.show_section("missi
 )"));
 }
 
+TEST_F(Python, SurfaceFeatures) {
+    run(QStringLiteral(R"(
+from math import pi
+p = bl.new_part()
+s = p.sketch()
+s.rectangle((-5,-3),(5,3))
+flat = p.planar_surface(s)
+assert flat.type == "planar_surface" and len(flat.edges()) == 4
+assert p.bodies[0].is_surface and abs(p.bodies[0].area - 60) < 1e-6
+p.offset_surface(flat.faces(), 7)
+assert p.volume == 0 and abs(p.mass_properties()["area"] - 120) < 1e-5
+p.save(FOLDER + "sheets.blpart")
+q = bl.open(FOLDER + "sheets.blpart")
+assert len(q.bodies) == 2 and all(b.is_surface for b in q.bodies)
+try:
+    p.export(FOLDER + "sheets.stl")
+    assert False
+except bl.Error:
+    pass
+p = bl.new_part()
+s = p.sketch()
+s.line((5,0),(5,10))
+p.extruded_surface(s,5,depth2=2)
+p.set_value("ExtrudedSurface1.Depth",8)
+assert abs(p.bodies[0].area - 100) < 1e-5
+p.revolved_surface(s,"Y")
+assert abs(p.bodies[1].area - 100*pi) < 1e-4
+path = p.sketch(on="Top")
+path.line((5,0),(5,7))
+p.swept_surface(s,path)
+assert abs(p.bodies[2].area - 70) < 1e-5
+b = p.box(30,30,8)
+assert not p.bodies[-1].is_surface and abs(p.volume - 7200) < 1e-5
+top = p.sketch(on=b.end_cap)
+top.line((5,0),(5,10))
+p.lofted_surface([s,top])
+assert abs(p.bodies[-1].area - 80) < 1e-4
+p.ruled_surface(b.end_cap.edges()[0],4,face=b.end_cap)
+assert abs(p.bodies[-1].area - 120) < 1e-4
+for bad in (lambda: p.planar_surface(s), lambda: p.extruded_surface(s,-1),
+            lambda: p.lofted_surface([s]), lambda: p.combine(p.bodies[3],p.bodies[0])):
+    try:
+        bad()
+        assert False
+    except bl.Error as e:
+        assert str(e)
+    assert len(p.bodies) == 6
+)"));
+}
+
+TEST_F(Python, SketchOnSheetAndCutOnlyMaterial) {
+    run(QStringLiteral(R"(
+from math import pi
+p = bl.new_part()
+s = p.sketch()
+s.rectangle((-3,-6),(3,6))
+p.planar_surface(s)
+p.offset_surface(p.bodies[0].faces(),4)
+top = p.sketch(on=p.bodies[-1].faces()[0])
+top.circle((0,0),1.5)
+p.extrude(top,5)
+assert [b.is_surface for b in p.bodies] == [True, True, False]
+assert abs(p.volume - 11.25*pi) < 1e-6
+p.box(8,8,10,cut=True)
+assert len(p.bodies) == 2 and p.volume == 0
+assert all(b.is_surface and abs(b.area - 72) < 1e-6 for b in p.bodies)
+)"));
+}
+
+TEST_F(Python, SurfaceRulingsAndOffsetsOnCylinder) {
+    run(QStringLiteral(R"(
+from math import pi
+p = bl.new_part()
+c = p.cylinder(20,10)
+wall = c.faces(type="cylinder")[0]
+for n in (2,-2):
+    p.offset_surface(wall,n)
+    assert abs(p.bodies[-1].area - (10+n)*20*pi) < 1e-4
+for tangent, area in [(True,40*pi),(False,44*pi)]:
+    p.ruled_surface(c.end_cap.edges()[0],2,face=wall,tangent=tangent)
+    assert abs(p.bodies[-1].area - area) < 1e-3
+)"));
+}
+
 TEST_F(Python, CurveAndFillPatterns) {
     run(QStringLiteral(R"(
 from math import pi

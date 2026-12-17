@@ -52,6 +52,9 @@ QString iconFor(const doc::Feature& f) {
     case doc::FeatureType::Csys: return QStringLiteral("csys");
     case doc::FeatureType::Mirror: return QStringLiteral("mirror");
     case doc::FeatureType::Hole: return QStringLiteral("hole");
+    case doc::FeatureType::Surface:
+        return QString::fromLatin1(doc::surfaceNames.at(static_cast<size_t>(f.surface.kind))).toLower() +
+               QStringLiteral("-surface");
     case doc::FeatureType::Sweep: return f.sweep.cut ? QStringLiteral("sweep-cut") : QStringLiteral("sweep");
     case doc::FeatureType::Loft: return f.loft.cut ? QStringLiteral("loft-cut") : QStringLiteral("loft");
     case doc::FeatureType::Pattern:
@@ -100,6 +103,7 @@ FeatureTreePanel::FeatureTreePanel(QWidget* parent)
     m_root = addNode(nullptr, QStringLiteral("doc"), tr("Part1"), QStringLiteral("tree-part"));
     addNode(m_root, QStringLiteral("history"), tr("History"), QStringLiteral("tree-folder"));
     m_bodies = addNode(m_root, QStringLiteral("bodies"), tr("Bodies"), QStringLiteral("tree-folder"));
+    m_surfaces = addNode(m_root, QStringLiteral("surfaces"), tr("Surface Bodies"), QStringLiteral("tree-folder"));
     m_material = addNode(m_root, QStringLiteral("material"), tr("Material (none)"), QStringLiteral("tree-material"));
     m_equations = addNode(m_root, QStringLiteral("equations"), tr("Equations"), QStringLiteral("equations"));
     addNode(m_root, QStringLiteral("plane.front"), tr("Front Plane"), QStringLiteral("tree-plane"));
@@ -117,6 +121,7 @@ FeatureTreePanel::FeatureTreePanel(QWidget* parent)
 
     m_root->setExpanded(true);
     m_bodies->setExpanded(true);
+    m_surfaces->setExpanded(true);
 
     connect(m_filter, &QLineEdit::textChanged, this, &FeatureTreePanel::applyFilter);
     connect(m_tree, &QTreeWidget::itemActivated, this, [this](QTreeWidgetItem* item) {
@@ -262,6 +267,7 @@ void FeatureTreePanel::rebuild() {
     const QUuid selectedSketchId = selectedSketch();
     const QUuid selectedFeatureId = selectedFeature();
     qDeleteAll(m_bodies->takeChildren());
+    qDeleteAll(m_surfaces->takeChildren());
     qDeleteAll(m_historyItems);
     m_historyItems.clear();
     m_tree->setVisible(m_document != nullptr);
@@ -299,7 +305,7 @@ void FeatureTreePanel::rebuild() {
     if (m_document) {
         const QColor hidden = palette().color(QPalette::Disabled, QPalette::Text);
         for (const doc::Body& body : m_document->model().bodies) {
-            auto* item = new QTreeWidgetItem(m_bodies);
+            auto* item = new QTreeWidgetItem(body.isSurface() ? m_surfaces : m_bodies);
             item->setText(0, body.name);
             item->setIcon(0, icon(QStringLiteral("tree-body"), body.name));
             item->setData(0, kIdRole, QStringLiteral("body"));
@@ -355,6 +361,9 @@ void FeatureTreePanel::rebuild() {
             reselect(item);
         }
     }
+    count -= m_surfaces->childCount();
+    m_surfaces->setText(0, tr("Surface Bodies (%1)").arg(m_surfaces->childCount()));
+    m_surfaces->setHidden(m_surfaces->childCount() == 0);
     m_bodies->setText(0, tr("Bodies (%1)").arg(count));
     m_bodies->setHidden(count == 0);
     applyFilter(m_filter->text());
@@ -478,9 +487,11 @@ QList<QUuid> FeatureTreePanel::selectedBodies() const {
 void FeatureTreePanel::setSelectedBodies(const QList<QUuid>& ids) {
     m_updating = true;
     m_tree->clearSelection();
-    for (int i = 0; i < m_bodies->childCount(); ++i) {
-        QTreeWidgetItem* item = m_bodies->child(i);
-        item->setSelected(ids.contains(bodyId(item)));
+    for (auto* folder : {m_bodies, m_surfaces}) {
+        for (int i = 0; i < folder->childCount(); ++i) {
+            auto* item = folder->child(i);
+            item->setSelected(ids.contains(bodyId(item)));
+        }
     }
     m_updating = false;
 }
@@ -601,7 +612,7 @@ void FeatureTreePanel::applyFilter(const QString& text) {
             any = visit(item->child(i)) || any;
         }
         if (item != m_root) {
-            item->setHidden(!any || (item == m_bodies && item->childCount() == 0));
+            item->setHidden(!any || ((item == m_bodies || item == m_surfaces) && item->childCount() == 0));
         }
         return any;
     };

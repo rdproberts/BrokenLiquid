@@ -34,6 +34,9 @@ struct NamedShape {
     void add(const TopoDS_Face& face, const std::string& name) { faces.emplace_back(face, name); }
 };
 
+// A sheet has faces and no solid, including a shell read from a file (ADR 0012).
+bool isSurface(const TopoDS_Shape& shape);
+
 // Names faces of a shape that has no history (an imported body): "<prefix>/Face<i>" in the
 // shape's own face order, which never changes because the imported shape never changes.
 NamedShape namedImport(const TopoDS_Shape& shape, const std::string& prefix);
@@ -55,7 +58,8 @@ void nameGenerated(BRepBuilderAPI_MakeShape& op, const NamedShape& input, NamedS
 
 // --- Edges ----------------------------------------------------------------------------------------
 // An edge is named by the two faces it joins: "<face name>^<face name>", the names sorted, each
-// face by its first name. Seam edges (a face meeting itself) and edges of unnamed faces have no name.
+// face by its first name. A sheet's free rim uses the adjacent face and its parameter boundary.
+// Seam edges (a face meeting itself) and edges of unnamed faces have no name.
 
 // The distinct faces of `shape` that contain `edge` (two for an ordinary edge of a solid).
 std::vector<TopoDS_Face> adjacentFaces(const TopoDS_Shape& shape, const TopoDS_Edge& edge);
