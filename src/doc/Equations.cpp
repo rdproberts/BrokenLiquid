@@ -127,6 +127,36 @@ std::vector<Slot> slotsOf(PartModel& m) {
             }
             break;
         }
+        case FeatureType::SheetMetal: {
+            auto& p = f.sheet;
+            if (p.kind == SheetKind::Base) {
+                add("Thickness", Kind::Length, &p.rules.thickness);
+                add("Radius", Kind::Length, &p.rules.radius);
+                add("KFactor", Kind::Number, &p.rules.kFactor, Slot::Range::NonNegative);
+                add("ReliefWidth", Kind::Length, &p.rules.reliefWidth);
+                add("ReliefDepth", Kind::Length, &p.rules.reliefDepth);
+                add("Depth", Kind::Length, &p.depth);
+            } else if (p.kind != SheetKind::Tab && p.kind != SheetKind::Corner) {
+                add("Radius", Kind::Length, &p.radius, Slot::Range::NonNegative);
+            }
+            if (p.kind == SheetKind::Edge || p.kind == SheetKind::Hem) {
+                add("Length", Kind::Length, &p.length);
+                add("Start", Kind::Length, &p.start, Slot::Range::NonNegative);
+                add("End", Kind::Length, &p.end, Slot::Range::NonNegative);
+            }
+            if (p.kind == SheetKind::Jog) {
+                add("Height", Kind::Length, &p.height);
+            }
+            if (p.kind == SheetKind::Edge || p.kind == SheetKind::Jog || p.kind == SheetKind::Bend ||
+                (p.kind == SheetKind::Hem && p.hem == kernel::HemType::Rolled)) {
+                add("Angle", Kind::Angle, &p.angle);
+            }
+            if (p.kind == SheetKind::Edge || p.kind == SheetKind::Mitre || p.kind == SheetKind::Corner ||
+                p.kind == SheetKind::Hem) {
+                add("Gap", Kind::Length, &p.gap, Slot::Range::NonNegative);
+            }
+            break;
+        }
         case FeatureType::Primitive: {
             PrimitiveParams& p = f.primitive;
             if (p.kind != PrimitiveKind::Pipe || !p.followPath) {

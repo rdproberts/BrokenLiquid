@@ -7,6 +7,7 @@
 #include "kernel/Joints.h"
 #include "kernel/Naming.h"
 #include "kernel/Primitives.h"
+#include "kernel/SheetMetal.h"
 #include "kernel/RibDome.h"
 #include "sketch/Sketch.h"
 #include "sketch/Solver.h"
@@ -88,6 +89,7 @@ enum class FeatureType {
     Scale,
     Csys,
     Primitive,
+    SheetMetal,
     Rib,
     Dome,
     Curve,
@@ -238,6 +240,21 @@ struct DogboneParams {
     double toolDiameter = 6.0; // mm
 
     bool operator==(const DogboneParams&) const = default;
+};
+
+using kernel::SheetKind;
+inline constexpr std::array sheetNames{"BaseFlange", "EdgeFlange", "MitreFlange", "Tab",
+                                       "SketchedBend", "Hem", "Jog", "SheetCorner"};
+inline constexpr std::array sheetKeys{"base-flange", "edge-flange", "mitre-flange", "tab",
+                                      "sketched-bend", "hem", "jog", "sheet-corner"};
+
+struct SheetParams : kernel::SheetOptions {
+    kernel::SheetRules rules; // set on the base flange
+    QUuid sketch;
+    std::vector<kernel::EdgeRef> edges;
+    bool centred = false;
+
+    bool operator==(const SheetParams&) const = default;
 };
 
 using kernel::PrimitiveKind;
@@ -637,6 +654,8 @@ struct BuildState {
     std::vector<BuiltCsys> csystems;
     std::vector<BuiltThread> threads;
     std::vector<BuiltCurve> curves;
+    QUuid sheetBody;
+    kernel::SheetRules sheetRules;
 };
 
 // One entry of the part's history (the Feature Tree). Sketch entries keep their data in
@@ -649,6 +668,7 @@ struct Feature {
     QUuid body; // the body this feature creates (imports; bosses that start a new body)
     ImportParams import;
     PrimitiveParams primitive;
+    SheetParams sheet;
     RibParams rib;
     DomeParams dome;
     CurveParams curve;
@@ -690,7 +710,7 @@ struct Feature {
                mirror == o.mirror && pattern == o.pattern && hole == o.hole && sweep == o.sweep && loft == o.loft &&
                axis == o.axis && point == o.point && combine == o.combine && move == o.move && csys == o.csys &&
                primitive == o.primitive && rib == o.rib && dome == o.dome && curve == o.curve && thread == o.thread && emboss == o.emboss && joint == o.joint && dogbone == o.dogbone &&
-               split == o.split && scale == o.scale && unknown == o.unknown;
+               sheet == o.sheet && split == o.split && scale == o.scale && unknown == o.unknown;
     }
     // The sketches a sketch-based feature (extrude, revolve, hole, sweep, loft) uses; none for others.
     std::vector<QUuid> sketchesUsed() const {
@@ -698,6 +718,7 @@ struct Feature {
         case FeatureType::SplitBody:
         case FeatureType::SplitFace: return split.sketch.isNull() ? std::vector<QUuid>{} : std::vector{split.sketch};
         case FeatureType::Pattern: return pattern.sketch.isNull() ? std::vector<QUuid>{} : std::vector{pattern.sketch};
+        case FeatureType::SheetMetal: return sheet.sketch.isNull() ? std::vector<QUuid>{} : std::vector{sheet.sketch};
         case FeatureType::Rib: return {rib.sketch};
         case FeatureType::Emboss: return {emboss.sketch};
         case FeatureType::Curve:
@@ -754,6 +775,7 @@ struct PartModel {
     std::vector<BuiltCsys> csystems;     // ... and the coordinate systems
     std::vector<BuiltThread> threads;    // ... and the cosmetic threads of tapped holes
     std::vector<BuiltCurve> curves;      // ... and the curves in space
+    std::vector<kernel::SheetBend> bends; // the current sheet body, after all cuts and moves
     int rollback = -1;                   // features from this index on are rolled back (-1: none)
     Units units;
     Material material;
@@ -786,6 +808,7 @@ struct PartModel {
     int moveCount = 0;            // "Move1", "Copy2", ...
     int csysCount = 0;            // "Coordinate System1", ...
     std::array<int, primitiveNames.size()> primitiveCounts{};
+    std::array<int, sheetNames.size()> sheetCounts{};
     int ribCount = 0, webCount = 0, domeCount = 0;
     int helixCount = 0, spiralCount = 0, projectedCount = 0, intersectionCount = 0; // "Helix1", "Projected Curve1", ...
     int threadCount = 0;

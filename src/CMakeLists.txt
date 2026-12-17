@@ -48,6 +48,7 @@ add_library(bl_kernel STATIC
     kernel/Measure.cpp       kernel/Measure.h
     kernel/Naming.cpp        kernel/Naming.h
     kernel/Primitives.cpp    kernel/Primitives.h
+    kernel/SheetMetal.cpp    kernel/SheetMetal.h
     kernel/Rib.cpp           kernel/RibDome.h
     kernel/Dome.cpp
     kernel/Joints.cpp        kernel/Joints.h
@@ -77,6 +78,7 @@ add_library(bl_doc STATIC
     doc/Rebuild.cpp          doc/Rebuild.h
     doc/PatternLayout.cpp    doc/PatternLayout.h
     doc/ThinProfile.cpp      doc/ThinProfile.h
+    doc/SheetRules.cpp       doc/SheetRules.h
     doc/PartExchange.cpp     doc/PartExchange.h
     doc/PartFile.cpp         doc/PartFile.h
     doc/Thumbnail.cpp        doc/Thumbnail.h
@@ -87,6 +89,8 @@ add_library(bl_doc STATIC
     doc/ThreadTables.cpp     doc/ThreadTables.h
     doc/PartModel.h)
 add_library(bl::doc ALIAS bl_doc)
+qt_add_resources(bl_doc "sheet_rules" PREFIX "/" BASE "${CMAKE_SOURCE_DIR}/resources"
+    FILES "${CMAKE_SOURCE_DIR}/resources/sheet-metal.json")
 target_link_libraries(bl_doc PUBLIC bl::kernel bl::sketch Qt6::Core Qt6::Gui PRIVATE Qt6::CorePrivate)
 
 # --- assembly: assembly documents, mates and the mate solver ----------------------------------------
@@ -133,6 +137,7 @@ add_library(bl_python STATIC
     python/ApiAssembly.cpp
     python/ApiDrawing.cpp
     python/ApiPart.cpp
+    python/ApiSheetMetal.cpp
     python/ApiSketch.cpp
     python/Headless.cpp      python/Headless.h
     python/Host.cpp          python/Host.h
@@ -213,6 +218,7 @@ add_library(bl_ui STATIC
     ui/ThinGroup.cpp         ui/ThinGroup.h
     ui/RevolveCommand.cpp    ui/RevolveCommand.h
     ui/EdgeFeatureCommand.cpp ui/EdgeFeatureCommand.h
+    ui/SheetMetalCommand.cpp ui/SheetMetalCommand.h
     ui/PrimitiveCommand.cpp  ui/PrimitiveCommand.h
     ui/CurveCommand.cpp      ui/CurveCommand.h
     ui/RibDomeCommand.cpp    ui/RibDomeCommand.h

@@ -20,6 +20,9 @@ namespace bl::python {
 
 using doc::FeatureType;
 
+void defineSheetMetal(py::class_<PyPart, PyDocument>& cls,
+                      PyFeature (*add)(const PyPart&, doc::Feature, const std::string&));
+
 const doc::Feature& PyFeature::get() const {
     const doc::Feature* f = part.part().model().feature(id);
     if (!f) {
@@ -48,6 +51,10 @@ QString nextName(doc::PartModel& m, const doc::Feature& f) {
     case FeatureType::Revolve: return f.revolve.cut ? numbered("RevolveCut", m.revolveCutCount) : numbered("Revolve", m.revolveCount);
     case FeatureType::Fillet: return numbered("Fillet", m.filletCount);
     case FeatureType::Chamfer: return numbered("Chamfer", m.chamferCount);
+    case FeatureType::SheetMetal: {
+        const size_t i = static_cast<size_t>(f.sheet.kind);
+        return numbered(doc::sheetNames.at(i), m.sheetCounts.at(i));
+    }
     case FeatureType::Primitive: {
         const size_t i = static_cast<size_t>(f.primitive.kind);
         return numbered(doc::primitiveNames.at(i), m.primitiveCounts.at(i));
@@ -165,7 +172,7 @@ void changeDimensions(const PyPart& part, const QString& what, const std::functi
             const bool pattern = f.type == FeatureType::Pattern &&
                 (f.pattern.type == doc::PatternType::Curve || f.pattern.type == doc::PatternType::Fill);
             if (!extrude && !revolve && !pattern && f.type != FeatureType::Primitive && f.type != FeatureType::Rib &&
-                f.type != FeatureType::Dome && f.type != FeatureType::Scale) {
+                f.type != FeatureType::Dome && f.type != FeatureType::Scale && f.type != FeatureType::SheetMetal) {
                 continue;
             }
             const auto& old = d.model().features[i];
@@ -712,6 +719,7 @@ const char* typeName(FeatureType type) {
     case FeatureType::Revolve: return "revolve";
     case FeatureType::Fillet: return "fillet";
     case FeatureType::Chamfer: return "chamfer";
+    case FeatureType::SheetMetal: return "sheet metal";
     case FeatureType::Primitive: return "primitive";
     case FeatureType::Rib: return "rib";
     case FeatureType::Dome: return "dome";
@@ -948,6 +956,9 @@ void definePart(py::module_& m) {
                 static const char* const kinds[] = {"helix", "spiral", "projected curve", "intersection curve"};
                 return std::string(kinds[static_cast<int>(feature.curve.kind)]);
             }
+            if (feature.type == FeatureType::SheetMetal) {
+                return std::string(doc::sheetKeys.at(static_cast<size_t>(feature.sheet.kind)));
+            }
             if (feature.type == FeatureType::Primitive) {
                 return u8(QString::fromLatin1(doc::primitiveNames.at(static_cast<size_t>(feature.primitive.kind))).toLower());
             }
@@ -1002,7 +1013,9 @@ void definePart(py::module_& m) {
         });
 
     using namespace py::literals;
-    py::class_<PyPart, PyDocument>(m, "Part", "A part document.")
+    py::class_<PyPart, PyDocument> partClass(m, "Part", "A part document.");
+    defineSheetMetal(partClass, &add);
+    partClass
         .def("sketch", &newSketch, "on"_a = "Front", "name"_a = "",
              "A new sketch on \"Front\", \"Top\", \"Right\", a plane feature or a flat face.")
         .def(

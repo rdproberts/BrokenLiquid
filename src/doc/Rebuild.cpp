@@ -1516,6 +1516,101 @@ void warnAboutFaces(Feature& f, const FoundFaces& found) {
     }
 }
 
+void buildSheet(PartModel& m, Feature& f, int index, BuildState& state) {
+    const auto& p = f.sheet;
+    const bool base = p.kind == SheetKind::Base;
+    if (base != state.sheetBody.isNull()) {
+        setError(f, base ? tr("Edit the existing base flange to change its rules.")
+                         : tr("Create a base flange first."));
+        return;
+    }
+    const auto key = namingKey(f.id);
+    const bool needsSketch = base || p.kind == SheetKind::Tab || p.kind == SheetKind::Bend ||
+                             p.kind == SheetKind::Jog || p.kind == SheetKind::Mitre;
+    const auto* sk = needsSketch ? usableSketch(m, f, index, p.sketch) : nullptr;
+    if (needsSketch && !sk) {
+        return;
+    }
+    if (base) {
+        kernel::checkRules(p.rules);
+        state.sheetRules = p.rules;
+    }
+    auto sheet = std::find_if(state.bodies.begin(), state.bodies.end(),
+                              [&](const auto& b) { return b.id == state.sheetBody; });
+    if (!base && sheet == state.bodies.end()) {
+        setError(f, tr("The sheet body is missing."));
+        return;
+    }
+    const auto& rules = state.sheetRules;
+    if (base || p.kind == SheetKind::Tab) {
+        const auto contours = sketch::findRegions(sk->sketch);
+        const bool open = !contours.openEnds.empty();
+        if (open && (!base || !contours.regions.empty())) {
+            setError(f, tr("Close the tab sketch or use a single open profile for a base flange."));
+            return;
+        }
+        ExtrudeParams e;
+        e.depth = open ? p.depth : rules.thickness;
+        if (open) {
+            e.thin.enabled = true;
+            e.thin.thickness = rules.thickness;
+            e.thin.side = p.centred ? ThinSide::Both : p.reverse ? ThinSide::Second : ThinSide::First;
+        } else {
+            e.reverse = p.reverse;
+            e.end = p.centred ? EndCondition::MidPlane : EndCondition::Blind;
+        }
+        QString why;
+        auto plate = extrudeTool(*sk, e, state, key, &why);
+        if (plate.isNull()) {
+            setError(f, why);
+            return;
+        }
+        if (base) {
+            if (open) {
+                plate = kernel::roundProfile(plate, sk->plane.Direction(), rules, key);
+            }
+            applyTool(f, plate, false, false, state);
+            state.sheetBody = f.body;
+        } else {
+            std::string error;
+            auto added = kernel::fuse(sheet->shape, plate, &error);
+            if (added.isNull() || kernel::computeStats(added.shape).solids != 1) {
+                setError(f, tr("Place the tab against the flat sheet face."));
+                return;
+            }
+            sheet->shape = std::move(added);
+        }
+        return;
+    }
+    TopoDS_Wire path;
+    if (sk) {
+        std::string error;
+        path = kernel::pathWire(sk->sketch, sk->plane, &error);
+        if (path.IsNull()) {
+            setError(f, tr("Check the sheet profile. %1").arg(QString::fromStdString(error)));
+            return;
+        }
+    }
+    if (p.kind == SheetKind::Bend || p.kind == SheetKind::Jog) {
+        sheet->shape = kernel::bendSheet(sheet->shape, path, sk->plane, rules, p, key);
+        return;
+    }
+    std::vector<TopoDS_Edge> edges;
+    for (const auto& ref : p.edges) {
+        const auto resolved = kernel::resolveEdge({&sheet->shape}, ref);
+        if (resolved.edge.IsNull()) {
+            setError(f, tr("A sheet edge is missing. Pick the free edge again."));
+            return;
+        }
+        if (resolved.status != kernel::RefStatus::Exact) {
+            f.state = FeatureState::Warning;
+            f.message = tr("A sheet edge changed and was found by shape. Check the result.");
+        }
+        edges.push_back(resolved.edge);
+    }
+    sheet->shape = kernel::sheetEdges(sheet->shape, edges, path, sk ? sk->plane : gp_Ax3(), rules, p, key);
+}
+
 void buildRib(PartModel& m, Feature& f, int index, BuildState& state) {
     const auto* sk = usableSketch(m, f, index, f.rib.sketch);
     if (!sk) {
@@ -3338,6 +3433,7 @@ void rebuild(PartModel& m, const PartModel* previous) {
             case FeatureType::Import: buildImport(f, next); break;
             case FeatureType::Sketch: buildSketch(m, f, next); break;
             case FeatureType::Primitive: buildPrimitive(m, f, static_cast<int>(i), next); break;
+            case FeatureType::SheetMetal: buildSheet(m, f, static_cast<int>(i), next); break;
             case FeatureType::Rib: buildRib(m, f, static_cast<int>(i), next); break;
             case FeatureType::Dome: buildDome(f, next); break;
             case FeatureType::Joint: buildJoint(f, next); break;
@@ -3399,6 +3495,12 @@ void rebuild(PartModel& m, const PartModel* previous) {
     m.csystems = state->csystems;
     m.threads = state->threads;
     m.curves = state->curves;
+    m.bends.clear();
+    if (!state->sheetBody.isNull()) {
+        if (const auto* body = m.body(state->sheetBody)) {
+            m.bends = kernel::sheetBends(body->named, state->sheetRules);
+        }
+    }
     const double ms =
         std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();
     if (k < n) {
@@ -3407,6 +3509,7 @@ void rebuild(PartModel& m, const PartModel* previous) {
 }
 
 void dropBuildResults(PartModel& model) {
+    model.bends.clear();
     for (Feature& f : model.features) {
         f.after.reset();
     }

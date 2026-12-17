@@ -1,0 +1,9 @@
+[
+    {"material":"Mild steel","thickness":1.0,"radius":1.0,"k":0.42},
+    {"material":"Mild steel","thickness":1.5,"radius":1.5,"k":0.43},
+    {"material":"Mild steel","thickness":2.0,"radius":2.0,"k":0.44},
+    {"material":"Aluminium","thickness":1.0,"radius":1.5,"k":0.40},
+    {"material":"Aluminium","thickness":2.0,"radius":3.0,"k":0.41},
+    {"material":"Stainless steel","thickness":1.0,"radius":1.5,"k":0.44},
+    {"material":"Stainless steel","thickness":1.5,"radius":2.25,"k":0.45}
+]

@@ -21,6 +21,8 @@ struct Plate {
 };
 Plate platePattern(int cols, int rows, bool pins = false);
 
+doc::PartModel sheetEnclosure(); // four upstanding walls with turned-back rims
+
 // Adds a fillet of `radius` on the top rim of every hole of a built plate of holes (one edge
 // reference to resolve per hole). Returns the fillet's id; `rims`: how many edges it got.
 QUuid addRimFillet(doc::PartModel& built, double radius, std::size_t* rims = nullptr);

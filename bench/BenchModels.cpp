@@ -47,6 +47,44 @@ doc::Feature extrudeOf(const QUuid& sketch, const QString& name, double depth) {
 
 } // namespace
 
+doc::PartModel sheetEnclosure() {
+    doc::PartModel m;
+    const auto sketch = addSketch(m, 0, [](sketch::Sketch& s) {
+        sketch::addRectangle(s, {0, 0}, {100, 80});
+    });
+    auto& base = m.features.emplace_back();
+    base.type = doc::FeatureType::SheetMetal;
+    base.sheet.sketch = sketch;
+    base.name = QStringLiteral("BaseFlange1");
+    for (bool hem : {false, true}) {
+        doc::rebuild(m);
+        if (!allBuilt(m) || m.bodies.size() != 1) {
+            return m;
+        }
+        auto& feature = m.features.emplace_back();
+        feature.type = doc::FeatureType::SheetMetal;
+        feature.name = hem ? QStringLiteral("Hem1") : QStringLiteral("EdgeFlange1");
+        auto& p = feature.sheet;
+        p.kind = hem ? doc::SheetKind::Hem : doc::SheetKind::Edge;
+        p.length = hem ? 6 : 24;
+        p.gap = 1;
+        const auto& body = m.bodies.front();
+        NCollection_IndexedMap<TopoDS_Shape, TopTools_ShapeMapHasher> edges;
+        TopExp::MapShapes(body.shape, TopAbs_EDGE, edges);
+        for (const auto& shape : edges) {
+            const auto edge = TopoDS::Edge(shape);
+            const auto s = kernel::edgeSignatureOf(edge);
+            const auto& mid = s.middle;
+            if (s.straight && s.length > 60 && std::abs(mid.Z() - (hem ? 26.0 : 1.0)) < 1e-6 &&
+                (!hem || mid.X() < -1.9 || mid.X() > 101.9 || mid.Y() < -1.9 || mid.Y() > 81.9)) {
+                p.edges.push_back(kernel::edgeReferenceTo(body.named, edge));
+            }
+        }
+    }
+    doc::dropBuildResults(m);
+    return m;
+}
+
 Plate platePattern(int cols, int rows, bool pins) {
     Plate p;
     doc::PartModel& m = p.model;
