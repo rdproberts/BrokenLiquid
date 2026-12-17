@@ -196,6 +196,18 @@ std::vector<Slot> slotsOf(PartModel& m) {
             add("Distance2", Kind::Length, &f.chamfer.distance2);
             add("Angle", Kind::Angle, &f.chamfer.angle);
             break;
+        case FeatureType::FaceEdit: {
+            auto& p = f.faceEdit;
+            if (p.kind == FaceEditKind::Push || p.kind == FaceEditKind::Offset) {
+                add("Distance", Kind::Length, &p.distance, Slot::Range::Any);
+            } else if (p.kind == FaceEditKind::Move) {
+                add("DX", Kind::Length, &p.dx, Slot::Range::Any);
+                add("DY", Kind::Length, &p.dy, Slot::Range::Any);
+                add("DZ", Kind::Length, &p.dz, Slot::Range::Any);
+                add("Angle", Kind::Angle, &p.angle, Slot::Range::Any);
+            }
+            break;
+        }
         case FeatureType::Shell: add("Thickness", Kind::Length, &f.shell.thickness); break;
         case FeatureType::Draft: add("Angle", Kind::Angle, &f.draft.angle); break;
         case FeatureType::Plane:

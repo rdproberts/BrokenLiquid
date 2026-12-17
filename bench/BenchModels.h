@@ -74,6 +74,7 @@ doc::PartModel splineSheet(int n);
 
 // The split and stretched block used by rebuild.split-scale.full.
 doc::PartModel splitScaleBlock();
+doc::PartModel editedImport();
 
 // A grid of bores in a plate, with four separate blocks along an arc.
 doc::PartModel curveFillPlate();

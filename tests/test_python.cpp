@@ -126,6 +126,74 @@ for bad in (lambda: p.save_section("",on="Front"), lambda: p.show_section("missi
 )"));
 }
 
+TEST_F(Python, DirectFaceEdits) {
+    run(QStringLiteral(R"(
+from math import pi
+p = bl.new_part()
+box = p.box(40,30,10)
+push = p.push_pull(box.end_cap,5)
+assert abs(p.volume - 18000) < 1e-5
+p.set_value("PushPull1.Distance",3)
+assert abs(p.volume - 15600) < 1e-5
+p.move_faces(box.end_cap, by=(0,0,-2))
+assert abs(p.volume - 13200) < 1e-5
+p.offset_faces([box.end_cap,box.start_cap],2)
+assert abs(p.volume - 18000) < 1e-5
+p.replace_face(box.end_cap,p.plane("Front",17))
+assert abs(p.volume - 22800) < 1e-5
+before = p.volume
+for bad in (lambda: p.push_pull(box.end_cap,-100), lambda: p.push_pull(box.end_cap,0),
+            lambda: p.move_faces(box.end_cap), lambda: p.set_value("PushPull1.Distance",-50)):
+    try:
+        bad()
+        assert False
+    except bl.Error:
+        assert abs(p.volume-before) < 1e-5
+p.delete_faces(box.end_cap,heal=False)
+assert p.bodies[0].is_surface and len(p.faces()) == 5 and p.volume == 0
+p = bl.new_part()
+cyl = p.cylinder(20,10)
+p.push_pull(cyl.end_cap,2)
+assert abs(p.volume - pi*100*12) < 1e-5
+wall = p.faces(type="cylinder")[0]
+p.offset_faces(wall,2)
+assert abs(p.volume - pi*144*12) < 1e-5
+try:
+    p.push_pull(p.faces(type="cylinder")[0],2)
+    assert False
+except bl.Error:
+    pass
+p = bl.new_part()
+b = p.box(20,20,10)
+p.offset_surface(b.end_cap,4)
+p.replace_face(b.end_cap,p.bodies[1])
+assert abs(p.volume-5600) < 1e-5
+)"));
+}
+
+TEST_F(Python, FaceEditsAroundBoresAndBosses) {
+    run(QStringLiteral(R"(
+from math import pi
+p = bl.new_part()
+b = p.box(40,30,10)
+p.cylinder(6,10,cut=True)
+p.push_pull(b.end_cap,2)
+p.offset_faces(p.faces(type="cylinder")[0],1)
+assert abs(p.volume - 12*(1200 - 4*pi)) < 1e-5
+p = bl.new_part()
+b = p.box(40,30,10)
+boss = p.cylinder(8,6,on=b.end_cap)
+wall = p.faces(type="cylinder")[0]
+p.move_faces([boss.end_cap,wall],by=(2,0,0))
+assert abs(p.volume - (12000 + 96*pi)) < 1e-5
+assert abs(p.mass_properties()["center"][0] - 2*96*pi/p.volume) < 1e-5
+p.equations = {"MoveFaces1.DX": "4mm"}
+assert abs(p.mass_properties()["center"][0] - 4*96*pi/p.volume) < 1e-5
+p.delete_faces([boss.end_cap,wall])
+assert abs(p.volume-12000) < 1e-5
+)"));
+}
+
 TEST_F(Python, SurfaceFeatures) {
     run(QStringLiteral(R"(
 from math import pi

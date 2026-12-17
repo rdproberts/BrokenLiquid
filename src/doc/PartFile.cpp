@@ -403,6 +403,11 @@ bool savePart(const PartModel& m, const QString& path, QString* error, const QBy
     model["counters"]["splitBody"] = m.splitBodyCount;
     model["counters"]["splitFace"] = m.splitFaceCount;
     model["counters"]["scale"] = m.scaleCount;
+    for (size_t i = 0; i < faceEditKeys.size(); ++i) {
+        if (m.faceEditCounts[i]) {
+            model["counters"][faceEditKeys[i]] = m.faceEditCounts[i];
+        }
+    }
     model["rollback"] = m.rollback;
 
     std::vector<std::pair<QString, QByteArray>> shapes;
@@ -504,6 +509,22 @@ bool savePart(const PartModel& m, const QString& path, QString* error, const QBy
             j["flip"] = p.flip;
             j["edges"] = edgesJson(p.edges);
             wholeItemsJson(j, p.faces, p.features);
+            break;
+        }
+        case FeatureType::FaceEdit: {
+            const auto& p = f.faceEdit;
+            j["type"] = "face-edit";
+            j["kind"] = faceEditKeys.at(static_cast<size_t>(p.kind));
+            wholeItemsJson(j, p.faces, {});
+            j["distance"] = p.distance;
+            j["dx"] = p.dx;
+            j["dy"] = p.dy;
+            j["dz"] = p.dz;
+            j["angle"] = p.angle;
+            j["axis"] = axisRefJson(p.axis);
+            j["plane"] = planeRefJson(p.plane);
+            j["surface"] = idOf(p.surface);
+            j["heal"] = p.heal;
             break;
         }
         case FeatureType::Shell: {
@@ -1137,6 +1158,9 @@ LoadedPart loadPart(const QString& path) {
         m.splitBodyCount = c.value("splitBody", 0);
         m.splitFaceCount = c.value("splitFace", 0);
         m.scaleCount = c.value("scale", 0);
+        for (size_t i = 0; i < faceEditKeys.size(); ++i) {
+            m.faceEditCounts[i] = c.value(faceEditKeys[i], 0);
+        }
         m.planeCount = c.value("plane", 0);
         m.mirrorCount = c.value("mirror", 0);
         m.holeCount = c.value("hole", 0);
@@ -1242,6 +1266,28 @@ LoadedPart loadPart(const QString& path) {
                 p.edges = edgesFrom(j);
                 p.faces = facesFrom(j);
                 p.features = idsFrom(j, "features");
+            } else if (type == "face-edit") {
+                const auto kind = j.value("kind", std::string());
+                const auto it = std::find(faceEditKeys.begin(), faceEditKeys.end(), kind);
+                if (it == faceEditKeys.end()) {
+                    f.type = FeatureType::Unknown;
+                    f.unknown.type = type;
+                    f.unknown.data = j.dump();
+                } else {
+                    f.type = FeatureType::FaceEdit;
+                    auto& p = f.faceEdit;
+                    p.kind = static_cast<FaceEditKind>(it - faceEditKeys.begin());
+                    p.faces = facesFrom(j);
+                    p.distance = j.value("distance", 1.0);
+                    p.dx = j.value("dx", 0.0);
+                    p.dy = j.value("dy", 0.0);
+                    p.dz = j.value("dz", 0.0);
+                    p.angle = j.value("angle", 0.0);
+                    p.axis = axisRefFrom(j.at("axis"));
+                    p.plane = planeRefFrom(j.at("plane"));
+                    p.surface = uuid(j, "surface");
+                    p.heal = j.value("heal", true);
+                }
             } else if (type == "shell") {
                 f.type = FeatureType::Shell;
                 ShellParams& p = f.shell;

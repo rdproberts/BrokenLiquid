@@ -359,6 +359,7 @@ private:
     void runSurfaceDemo();
     void runThinDemo();
     void runSplitScaleDemo();
+    void runFaceEditDemo();
     void runRibDomeDemo();
     void runJointDemo(bool stopInPanel);
     void runCurveDemo();

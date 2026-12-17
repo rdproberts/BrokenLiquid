@@ -8,6 +8,7 @@
 #include "kernel/Joints.h"
 #include "kernel/Naming.h"
 #include "kernel/Primitives.h"
+#include "kernel/FaceEdit.h"
 #include "kernel/SheetMetal.h"
 #include "kernel/RibDome.h"
 #include "sketch/Sketch.h"
@@ -76,6 +77,7 @@ enum class FeatureType {
     Fillet,
     Chamfer,
     Shell,
+    FaceEdit,
     Draft,
     Plane,
     Mirror,
@@ -505,6 +507,23 @@ struct SplitParams {
     bool operator==(const SplitParams&) const = default;
 };
 
+using kernel::FaceEditKind;
+inline constexpr std::array faceEditNames{"PushPull", "OffsetFaces", "MoveFaces", "ReplaceFace", "DeleteFaces"};
+inline constexpr std::array faceEditKeys{"push-pull", "offset-faces", "move-faces", "replace-face", "delete-faces"};
+
+struct FaceEditParams {
+    FaceEditKind kind = FaceEditKind::Push;
+    std::vector<kernel::FaceRef> faces;
+    double distance = 1;
+    double dx = 0, dy = 0, dz = 0, angle = 0;
+    AxisRef axis = standardAxis(2);
+    PlaneRef plane; // a replacement plane or face (including a curved face)
+    QUuid surface;
+    bool heal = true;
+
+    bool operator==(const FaceEditParams&) const = default;
+};
+
 struct ScaleParams {
     std::vector<QUuid> bodies;
     bool aboutMass = false; // otherwise use the point, which defaults to the origin
@@ -711,6 +730,7 @@ struct Feature {
     FilletParams fillet;
     ChamferParams chamfer;
     ShellParams shell;
+    FaceEditParams faceEdit;
     DraftParams draft;
     PlaneParams plane;
     MirrorParams mirror;
@@ -739,7 +759,7 @@ struct Feature {
                mirror == o.mirror && pattern == o.pattern && hole == o.hole && sweep == o.sweep && loft == o.loft &&
                axis == o.axis && point == o.point && combine == o.combine && move == o.move && csys == o.csys &&
                primitive == o.primitive && rib == o.rib && dome == o.dome && curve == o.curve && thread == o.thread && emboss == o.emboss && joint == o.joint && dogbone == o.dogbone &&
-               surface == o.surface && sheet == o.sheet &&
+               surface == o.surface && sheet == o.sheet && faceEdit == o.faceEdit &&
                split == o.split && scale == o.scale && unknown == o.unknown;
     }
     // The sketches a sketch-based feature (extrude, revolve, hole, sweep, loft) uses; none for others.
@@ -841,6 +861,7 @@ struct PartModel {
     int csysCount = 0;            // "Coordinate System1", ...
     std::array<int, primitiveNames.size()> primitiveCounts{};
     std::array<int, sheetNames.size()> sheetCounts{};
+    std::array<int, faceEditNames.size()> faceEditCounts{};
     int ribCount = 0, webCount = 0, domeCount = 0;
     int helixCount = 0, spiralCount = 0, projectedCount = 0, intersectionCount = 0; // "Helix1", "Projected Curve1", ...
     int threadCount = 0;

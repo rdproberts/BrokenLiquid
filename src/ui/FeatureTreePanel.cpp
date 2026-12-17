@@ -5,6 +5,7 @@
 #include "ui/Icons.h"
 #include "ui/PrimitiveCommand.h"
 #include "ui/SheetMetalCommand.h"
+#include "ui/FaceEditCommand.h"
 
 #include <QAction>
 #include <QHeaderView>
@@ -51,6 +52,7 @@ QString iconFor(const doc::Feature& f) {
     case doc::FeatureType::SplitBody: return QStringLiteral("split-body");
     case doc::FeatureType::SplitFace: return QStringLiteral("split-face");
     case doc::FeatureType::Scale: return QStringLiteral("scale-body");
+    case doc::FeatureType::FaceEdit: return FaceEditCommand::icon(f.faceEdit.kind);
     case doc::FeatureType::Csys: return QStringLiteral("csys");
     case doc::FeatureType::Mirror: return QStringLiteral("mirror");
     case doc::FeatureType::Hole: return QStringLiteral("hole");

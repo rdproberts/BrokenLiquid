@@ -74,6 +74,10 @@ QString nextName(doc::PartModel& m, const doc::Feature& f) {
         case doc::CurveKind::Intersection: return numbered("Intersection Curve", m.intersectionCount);
         }
         return QStringLiteral("Curve");
+    case FeatureType::FaceEdit: {
+        const auto i = static_cast<size_t>(f.faceEdit.kind);
+        return numbered(doc::faceEditNames.at(i), m.faceEditCounts.at(i));
+    }
     case FeatureType::Shell: return numbered("Shell", m.shellCount);
     case FeatureType::Draft: return numbered("Draft", m.draftCount);
     case FeatureType::Plane: return numbered("Plane", m.planeCount);
@@ -178,7 +182,7 @@ void changeDimensions(const PyPart& part, const QString& what, const std::functi
                 (f.pattern.type == doc::PatternType::Curve || f.pattern.type == doc::PatternType::Fill);
             if (!extrude && !revolve && !pattern && f.type != FeatureType::Primitive && f.type != FeatureType::Rib &&
                 f.type != FeatureType::Dome && f.type != FeatureType::Scale && f.type != FeatureType::Surface &&
-                f.type != FeatureType::SheetMetal) {
+                f.type != FeatureType::SheetMetal && f.type != FeatureType::FaceEdit) {
                 continue;
             }
             const auto& old = d.model().features[i];
@@ -412,6 +416,18 @@ QUuid pathId(const PyPart& part, const py::handle& path) {
         throw Error("A path is a sketch or a curve (helix, spiral, projected or intersection curve) of this part.");
     }
     return {};
+}
+
+doc::Feature editFaces(const PyPart& part, doc::FaceEditKind kind, const py::object& faces) {
+    doc::Feature f;
+    f.type = FeatureType::FaceEdit;
+    f.faceEdit.kind = kind;
+    try {
+        f.faceEdit.faces = faceRefs(part, faces);
+    } catch (const py::cast_error&) {
+        throw Error("Choose one or more faces of this part.");
+    }
+    return f;
 }
 
 doc::Feature surface(doc::SurfaceKind kind) {
@@ -766,6 +782,7 @@ const char* typeName(FeatureType type) {
     case FeatureType::Curve: return "curve";
     case FeatureType::Thread: return "thread";
     case FeatureType::Emboss: return "emboss";
+    case FeatureType::FaceEdit: return "face edit";
     case FeatureType::Shell: return "shell";
     case FeatureType::Draft: return "draft";
     case FeatureType::Plane: return "plane";
@@ -996,6 +1013,11 @@ void definePart(py::module_& m) {
             if (feature.type == FeatureType::Curve) {
                 static const char* const kinds[] = {"helix", "spiral", "projected curve", "intersection curve"};
                 return std::string(kinds[static_cast<int>(feature.curve.kind)]);
+            }
+            if (feature.type == FeatureType::FaceEdit) {
+                auto key = std::string(doc::faceEditKeys.at(static_cast<size_t>(feature.faceEdit.kind)));
+                std::replace(key.begin(), key.end(), '-', '_');
+                return key;
             }
             if (feature.type == FeatureType::SheetMetal) {
                 return std::string(doc::sheetKeys.at(static_cast<size_t>(feature.sheet.kind)));
@@ -1609,6 +1631,60 @@ void definePart(py::module_& m) {
             },
             "edges"_a, "distance"_a, "distance2"_a = py::none(), "angle"_a = py::none(), py::kw_only(), "flip"_a = false,
             "name"_a = "")
+        .def("push_pull", [](const PyPart& part, const py::object& face, const py::object& distance,
+                             const std::string& name) {
+            auto f = editFaces(part, doc::FaceEditKind::Push, face);
+            f.faceEdit.distance = lengthOf(distance, part.get().units());
+            return add(part, std::move(f), name);
+        }, "face"_a, "distance"_a, py::kw_only(), "name"_a = "",
+           "Move a planar face along its normal. Positive extends the solid, negative shortens it.")
+        .def("offset_faces", [](const PyPart& part, const py::object& faces, const py::object& distance,
+                                const std::string& name) {
+            auto f = editFaces(part, doc::FaceEditKind::Offset, faces);
+            f.faceEdit.distance = lengthOf(distance, part.get().units());
+            return add(part, std::move(f), name);
+        }, "faces"_a, "distance"_a, py::kw_only(), "name"_a = "",
+           "Offset faces along their outward normals. A positive offset shrinks a bore.")
+        .def("move_faces", [](const PyPart& part, const py::object& faces, const py::sequence& by,
+                              const py::object& axis, const py::object& angle, const std::string& name) {
+            auto f = editFaces(part, doc::FaceEditKind::Move, faces);
+            if (by.size() != 3) {
+                throw Error("Enter three distances for the move.");
+            }
+            auto& p = f.faceEdit;
+            p.dx = lengthOf(by[0], part.get().units());
+            p.dy = lengthOf(by[1], part.get().units());
+            p.dz = lengthOf(by[2], part.get().units());
+            p.axis = axisRef(part, axis);
+            p.angle = degreesOf(angle);
+            return add(part, std::move(f), name);
+        }, "faces"_a, "by"_a = py::make_tuple(0, 0, 0), py::kw_only(), "axis"_a = "Z", "angle"_a = 0.,
+           "name"_a = "", "Turn faces about the given axis in degrees, then translate by (dx, dy, dz).")
+        .def("replace_face", [](const PyPart& part, const py::object& faces, const py::object& target,
+                                const std::string& name) {
+            auto f = editFaces(part, doc::FaceEditKind::Replace, faces);
+            if (py::isinstance<PyBody>(target)) {
+                const auto body = target.cast<PyBody>();
+                if (!(part == body.part)) {
+                    throw Error("Choose a surface of this part.");
+                }
+                f.faceEdit.surface = body.get().id;
+            } else if (py::isinstance<PyFace>(target)) {
+                const auto face = target.cast<PyFace>();
+                sameDocument(part, face);
+                f.faceEdit.plane.face = face.ref;
+            } else {
+                f.faceEdit.plane = planeRef(part, target);
+            }
+            return add(part, std::move(f), name);
+        }, "faces"_a, "target"_a, py::kw_only(), "name"_a = "",
+           "Extend or trim the neighbouring faces to another face, plane or single-face surface body.")
+        .def("delete_faces", [](const PyPart& part, const py::object& faces, bool heal, const std::string& name) {
+            auto f = editFaces(part, doc::FaceEditKind::Delete, faces);
+            f.faceEdit.heal = heal;
+            return add(part, std::move(f), name);
+        }, "faces"_a, py::kw_only(), "heal"_a = true, "name"_a = "",
+           "Remove a detail and heal its neighbours. Use heal=False to leave an open surface body.")
         .def(
             "shell",
             [](const PyPart& p, const py::object& faces, const py::object& thickness, bool outward, const std::string& name) {

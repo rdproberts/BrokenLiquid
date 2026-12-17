@@ -50,6 +50,7 @@ add_library(bl_kernel STATIC
     kernel/Naming.cpp        kernel/Naming.h
     kernel/Primitives.cpp    kernel/Primitives.h
     kernel/SheetMetal.cpp    kernel/SheetMetal.h
+    kernel/FaceEdit.cpp      kernel/FaceEdit.h
     kernel/Rib.cpp           kernel/RibDome.h
     kernel/Dome.cpp
     kernel/Joints.cpp        kernel/Joints.h
@@ -237,6 +238,7 @@ add_library(bl_ui STATIC
     ui/AxisPointCommand.cpp  ui/AxisPointCommand.h
     ui/BodyCommand.cpp       ui/BodyCommand.h
     ui/SplitScaleCommand.cpp ui/SplitScaleCommand.h
+    ui/FaceEditCommand.cpp ui/FaceEditCommand.h
     ui/CsysCommand.cpp       ui/CsysCommand.h
     ui/RebuildIssuesDialog.cpp ui/RebuildIssuesDialog.h
     ui/BomDialog.cpp         ui/BomDialog.h
