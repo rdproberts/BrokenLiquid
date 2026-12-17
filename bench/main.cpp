@@ -32,6 +32,7 @@
 #include "kernel/Fonts.h"
 #include "kernel/Import.h"
 #include "kernel/Naming.h"
+#include "kernel/ShapeInfo.h"
 #include "sketch/Geometry.h"
 #include "sketch/Operations.h"
 #include "sketch/Solver.h"
@@ -200,6 +201,13 @@ std::vector<Scenario> scenarios(const QString& partsDir) {
         }
         r.time([&] { doc::rebuild(m); });
         r.check(bench::allBuilt(m) && m.bodies.size() == 8, "a thin feature failed");
+    });
+    add("rebuild.face-edits.full", "Adjust six faces on imported stock", [](Run& r) {
+        auto m = bench::editedImport();
+        r.time([&] { doc::rebuild(m); });
+        r.check(bench::allBuilt(m) && m.bodies.size() == 1 &&
+                    std::abs(kernel::computeStats(m.bodies.front().shape).volume - 42 * 32 * 12) < 1e-5,
+                "a face edit failed");
     });
     add("rebuild.split-scale.full", "Divide the top face, split a block and stretch both halves", [](Run& r) {
         auto m = bench::splitScaleBlock();

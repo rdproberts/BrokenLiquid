@@ -47,6 +47,7 @@
 #include "ui/AxisPointCommand.h"
 #include "ui/BodyCommand.h"
 #include "ui/SplitScaleCommand.h"
+#include "ui/FaceEditCommand.h"
 #include "ui/CsysCommand.h"
 #include "ui/EquationsDialog.h"
 #include "ui/SweepLoftCommand.h"
@@ -180,7 +181,9 @@ const char* const kDocumentCommands[] = {
     "features.sketched-bend", "features.hem", "features.jog", "features.sheet-corner",
     "features.rib", "features.web", "features.dome", "features.helix", "features.spiral", "features.projected-curve",
     "features.intersection-curve", "features.thread", "features.emboss", "features.engrave", "features.joint",
-    "features.dogbone", "features.split-body", "features.split-face", "features.scale-body"};
+    "features.dogbone", "features.split-body", "features.split-face", "features.scale-body",
+    "features.push-pull", "features.offset-faces", "features.move-faces",
+    "features.replace-face", "features.delete-faces"};
 
 // Of those, the ones that work on any document (assemblies too).
 const char* const kAnyDocumentCommands[] = {
@@ -756,6 +759,16 @@ void MainWindow::registerCommands() {
     command("features.scale-body", tr("Scale Body"), "scale-body", QKeySequence(),
             tr("Scale bodies uniformly or along X, Y and Z"),
             [splitScale] { splitScale(doc::FeatureType::Scale); });
+    for (size_t i = 0; i < doc::faceEditKeys.size(); ++i) {
+        const auto kind = static_cast<doc::FaceEditKind>(i);
+        const auto icon = FaceEditCommand::icon(kind).toLatin1();
+        command(("features." + icon).constData(), FaceEditCommand::label(kind), icon.constData(), {},
+                tr("Change selected faces on a modelled or imported body"), [this, kind] {
+                    if (readyForBodyFeature()) {
+                        startCommand(std::make_unique<FaceEditCommand>(*this, kind));
+                    }
+                });
+    }
     command("features.combine", tr("Combine"), "combine", QKeySequence(),
             tr("Join bodies, cut bodies out of another, or keep only what they share"),
             [this] { startBodyFeature(doc::FeatureType::Combine); });
@@ -1013,6 +1026,8 @@ void MainWindow::buildMenus() {
                    "features.rib", "features.web", "features.dome", "features.emboss", "features.engrave", nullptr,
                    "features.joint", "features.dogbone", nullptr, "features.combine", "features.moveCopy",
                    "features.split-body", "features.split-face", "features.scale-body"});
+    addAll(insert->addMenu(tr("Edit Faces")), {"features.push-pull", "features.offset-faces",
+           "features.move-faces", "features.replace-face", "features.delete-faces"});
     QMenu* pattern = insert->addMenu(tr("Pattern/Mirror"));
     addAll(pattern, {"features.linearPattern", "features.circularPattern", "features.curvePattern",
                      "features.fillPattern", "features.mirror"});
@@ -1150,6 +1165,8 @@ void MainWindow::buildCommandBar() {
     m_commandBar->addFlyout(features, tr("Curves"), {"features.helix", "features.spiral", "features.projected-curve",
                                                      "features.intersection-curve"});
     m_commandBar->addFlyout(features, tr("Split"), {"features.split-body", "features.split-face", "features.scale-body"});
+    m_commandBar->addFlyout(features, tr("Edit Faces"), {"features.push-pull", "features.offset-faces",
+                            "features.move-faces", "features.replace-face", "features.delete-faces"});
     m_commandBar->addGroup(features, {"features.combine", "features.equations", "insert.body"});
 
     const int sketch = m_commandBar->addTab(tr("Sketch"));
@@ -2276,6 +2293,8 @@ void MainWindow::editFeature(const QUuid& id) {
     } else if (f->type == doc::FeatureType::SplitBody || f->type == doc::FeatureType::SplitFace ||
                f->type == doc::FeatureType::Scale) {
         startCommand(std::make_unique<SplitScaleCommand>(*this, f->type, id));
+    } else if (f->type == doc::FeatureType::FaceEdit) {
+        startCommand(std::make_unique<FaceEditCommand>(*this, f->faceEdit.kind, id));
     } else if (f->type == doc::FeatureType::Combine || f->type == doc::FeatureType::Move) {
         startCommand(std::make_unique<BodyCommand>(*this, f->type, id));
     } else if (f->type == doc::FeatureType::Pattern) {
@@ -3666,6 +3685,10 @@ void MainWindow::runDemo(const QString& demo) {
     }
     if (demo == QLatin1String("part-split-scale")) {
         runSplitScaleDemo();
+        return;
+    }
+    if (demo == QLatin1String("part-face-edits")) {
+        runFaceEditDemo();
         return;
     }
     if (demo == QLatin1String("part-rib-web-dome")) {

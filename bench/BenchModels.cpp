@@ -6,6 +6,7 @@
 #include "sketch/Operations.h"
 
 #include <BRepAdaptor_Curve.hxx>
+#include <BRepPrimAPI_MakeBox.hxx>
 #include <NCollection_IndexedMap.hxx>
 #include <TopExp.hxx>
 #include <TopTools_ShapeMapHasher.hxx>
@@ -330,6 +331,21 @@ doc::PartModel splineSheet(int n) {
         }
     });
     m.features.push_back(extrudeOf(sk, QStringLiteral("Extrude1"), 2.0));
+    return m;
+}
+
+doc::PartModel editedImport() {
+    doc::PartModel m;
+    doc::addImport(m, BRepPrimAPI_MakeBox(40, 30, 10).Shape(), QStringLiteral("Stock"), {});
+    const auto& source = m.features.front();
+    const auto block = kernel::namedImport(source.import.shape, doc::namingKey(source.id));
+    for (const auto& [face, name] : block.faces) {
+        auto& edit = m.features.emplace_back();
+        edit.type = doc::FeatureType::FaceEdit;
+        edit.name = QStringLiteral("PushPull%1").arg(++m.faceEditCounts[0]);
+        edit.faceEdit.faces = {kernel::referenceTo(block, face)};
+        edit.faceEdit.distance = 1;
+    }
     return m;
 }
 

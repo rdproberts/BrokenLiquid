@@ -2017,6 +2017,79 @@ void buildCurve(PartModel& m, Feature& f, int index, BuildState& state) {
     state.curves.push_back({f.id, shape});
 }
 
+void buildFaceEdit(Feature& f, BuildState& state) {
+    const auto& p = f.faceEdit;
+    auto found = findFaces(shapesOf(state), p.faces);
+    if (found.missing || found.byBody.size() != 1) {
+        setError(f, tr("Pick the faces to edit on one body."));
+        return;
+    }
+    const auto& [index, faces] = *found.byBody.begin();
+    auto& body = state.bodies[static_cast<size_t>(index)];
+    if (!(p.kind == FaceEditKind::Delete && !p.heal) && !requireSolid(f, body)) {
+        return;
+    }
+    kernel::FaceChange change;
+    change.kind = p.kind;
+    change.heal = p.heal;
+    change.distance = p.distance;
+    QString why;
+    if (p.kind == FaceEditKind::Move) {
+        if (std::abs(p.angle) < 1e-9 && std::hypot(p.dx, p.dy, p.dz) < 1e-7) {
+            setError(f, tr("Enter a move distance or angle."));
+            return;
+        }
+        if (std::abs(p.angle) > 1e-9) {
+            const auto axis = resolveAxis(p.axis, state, &why);
+            if (!axis) {
+                setError(f, why);
+                return;
+            }
+            change.motion.SetRotation(*axis, p.angle * std::numbers::pi / 180);
+        }
+        gp_Trsf shift;
+        shift.SetTranslation(gp_Vec(p.dx, p.dy, p.dz));
+        change.motion = shift * change.motion;
+    } else if (p.kind == FaceEditKind::Replace) {
+        if (!p.surface.isNull()) {
+            const auto it = std::find_if(state.bodies.begin(), state.bodies.end(),
+                                         [&](const auto& b) { return b.id == p.surface; });
+            if (it == state.bodies.end() || !it->isSurface()) {
+                setError(f, tr("Choose a surface body for the replacement."));
+                return;
+            }
+            TopExp_Explorer face(it->shape.shape, TopAbs_FACE);
+            change.replacement = TopoDS::Face(face.Current());
+            face.Next();
+            if (face.More()) {
+                setError(f, tr("This sheet has several faces. Pick one of them as the replacement."));
+                return;
+            }
+        } else if (p.plane.face) {
+            if (p.plane.face->isNull()) {
+                setError(f, tr("Pick the replacement face."));
+                return;
+            }
+            const auto target = kernel::resolve(shapesOf(state), *p.plane.face);
+            if (target.status == kernel::RefStatus::Missing) {
+                setError(f, tr("The replacement face is missing. Pick it again."));
+                return;
+            }
+            found.guessed += target.status != kernel::RefStatus::Exact;
+            change.replacement = target.face;
+        } else {
+            const auto plane = resolvePlane(p.plane, state, &why);
+            if (!plane) {
+                setError(f, why);
+                return;
+            }
+            change.replacement = BRepBuilderAPI_MakeFace(gp_Pln(*plane), -1, 1, -1, 1).Face();
+        }
+    }
+    body.shape = kernel::editFaces(body.shape, faces, change, namingKey(f.id));
+    warnAboutFaces(f, found);
+}
+
 // Shell: find the faces to remove again, then hollow out each body that has some.
 void buildShell(Feature& f, BuildState& state) {
     const ShellParams& p = f.shell;
@@ -3502,6 +3575,7 @@ void rebuild(PartModel& m, const PartModel* previous) {
             case FeatureType::Revolve: buildRevolve(m, f, static_cast<int>(i), next); break;
             case FeatureType::Fillet:
             case FeatureType::Chamfer: buildEdgeFeature(f, next); break;
+            case FeatureType::FaceEdit: buildFaceEdit(f, next); break;
             case FeatureType::Shell: buildShell(f, next); break;
             case FeatureType::Draft: buildDraft(f, next); break;
             case FeatureType::Plane: buildPlane(f, next); break;
