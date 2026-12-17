@@ -31,8 +31,7 @@ bool autoDrawing(DrawingModel& model, Sheet& sheet, const QString& file, assembl
 // The three-view layout alone: front, top and side view of `file` at a scale that fits.
 bool threeViews(DrawingModel& model, Sheet& sheet, const QString& file, assembly::PartCache& cache, QString* error = nullptr);
 
-// A bill of materials on the sheet for the view's assembly, where there is room. Null id if the view
-// shows no assembly.
+// A bill of materials for an assembly or a cut list for a frame. Null id for other views.
 QUuid addBom(DrawingModel& model, Sheet& sheet, const QUuid& view, assembly::BomKind kind = assembly::BomKind::TopLevel);
 // A balloon for each item of the bill of materials that the view shows and that has none there yet.
 std::vector<QUuid> autoBalloons(DrawingModel& model, Sheet& sheet, const QUuid& view);

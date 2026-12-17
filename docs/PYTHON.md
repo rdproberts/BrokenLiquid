@@ -312,6 +312,7 @@ A part document.
 - `curvature_comb(edge: Edge, samples=32) -> list`: Pairs of points (mm) and curvature vectors (1/mm) at equal distances along an edge.
 - `curvature_map(shape, kind='mean') -> dict`: Sample mean, gaussian, minimum or maximum curvature on a face or body. Returns min, max, mean and rms.
 - `cut(sketch: Sketch, depth=None, *, reverse=False, mid_plane=False, up_to=None, thin=None, thin_side='both', cap_ends=False, name="") -> Feature`: Cuts through everything unless given a depth or limit. Use thin, thin_side and cap_ends as in extrude.
+- `cut_list() -> list`: Group structural members by section, stock length in mm and end angles from square in degrees.
 - `cylinder(diameter, height, *, on='Front', at=None, angle=0.0, reverse=False, cut=False, merge=True, name="") -> Feature`: A cylinder from the base centre along the plane normal. Use reverse=True to go into a face.
 - `delete_faces(faces, *, heal=True, name="") -> Feature`: Remove a detail and heal its neighbours. Use heal=False to leave an open surface body.
 - `delete_section(name)`: Remove a saved section as one undo step.
@@ -324,6 +325,7 @@ A part document.
 - `edge_flange(edges, length, angle=90.0, *, position='bend_outside', radius=0.0, reverse=False, start=0.0, end=0.0, gap=0.5, name="") -> Feature`: Bend one or more edges and add a straight length. Use inside, outside or bend_outside. Zero radius follows the base rules. Start and end offsets leave reliefs.
 - `edges(**filters) -> list[Edge]`: Edges of every body. Filters: type="line", parallel_to="Z", radius=, diameter=.
 - `emboss(sketch: Sketch, face: Face, height=1.0, *, name="") -> Feature`: Raise a sketch's closed shapes and text from a face: a flat face parallel to the sketch, or a cylinder whose axis lies along the sketch plane, round which they wrap on the side the sketch's normal points to.
+- `end_cap(member: Body, thickness, *, start=False, inset=0.0, chamfer=0.0, name="") -> Feature`: Cap a tube end with a separate plate. Inset is measured from the outside edges.
 - `engrave(sketch: Sketch, face: Face, depth=0.5, *, name="") -> Feature`: Cut a sketch's closed shapes and text into a face, flat or cylindrical, as for emboss.
 - `export(path, quality='normal')`: Writes the visible bodies as .step, .iges, .brep, .stl, .obj, .glb or .3mf. `quality` of the mesh: "coarse", "normal", "fine".
 - `export_flat(path)`: Write a full-size DXF in mm on OUTLINE, BEND_UP, BEND_DOWN and GRAIN layers.
@@ -337,6 +339,7 @@ A part document.
 - `fillet(edges, radius, *, end_radius=None, name="") -> Feature`: Rounds edges, all edges of faces, or of what features made. With end_radius the radius runs evenly from radius at the start of each chain of edges to end_radius at its end.
 - `flat_pattern(fixed=None, *, grain=0.0, name="") -> Feature`: Develop a blank without changing the folded body. Hold a planar face or the largest flat face. Grain is in degrees from the blank's X direction.
 - `fold(*, name="") -> Feature`: Restore the open bends, carrying cuts back around them.
+- `gusset(first: Body, second: Body, size, thickness, *, position=0.0, clip=0.0, name="") -> Feature`: Add a triangular gusset between two members. Clip both tips for a polygon.
 - `helix(sketch: Sketch, pitch=None, turns=None, height=None, *, taper=0.0, start_angle=0.0, clockwise=False, reverse=False, name="") -> Feature`: A helix starting on the one circle of the sketch and rising along its normal (below it with reverse=True). Give two of pitch, turns and height. taper in degrees widens it as it rises; start_angle turns its start round from the sketch's x axis; clockwise=True makes it left-handed. A path for sweeps and pipes.
 - `hem(edges, length=6.0, *, kind='open', angle=270.0, radius=0.0, reverse=False, gap=0.5, name="") -> Feature`: Turn back free edges. Use open, closed, teardrop with a tip gap or rolled with an angle.
 - `hole(face=None, positions=None, *, sketch=None, kind='simple', size=None, diameter=None, depth=None, inch=False, name="") -> Feature`: Holes at positions (x, y) on a face, or at the points of a sketch. `kind`: "simple", "counterbore", "countersink" or "tapped"; `size`: "M6", "1/4" ...; through everything without a depth.
@@ -363,6 +366,7 @@ A part document.
 - `pipe(path, outer_diameter, wall=0.0, *, on=None, at=None, angle=0.0, cut=False, merge=True, name="") -> Feature`: A pipe along a sketch, a curve (such as a helix), an edge or a chain of edges. Zero wall makes a rod. Give on or at to relocate its start.
 - `planar_surface(boundary, *, name="") -> Feature`: Make a planar surface from a closed sketch or a loop of model edges.
 - `plane(base, distance=0.0, *, axis=None, angle=45.0, flip=False, name="") -> Feature`: A plane at a distance from another, or turned from it about an axis.
+- `profiles() -> list[str]`: Names of the built-in metric and inch structural sections.
 - `project_curve(sketch: Sketch, faces, *, name="") -> Feature`: The sketch's curves projected along its normal (both ways) onto a face or faces: curves lying on them.
 - `push_pull(face, distance, *, name="") -> Feature`: Move a planar face along its normal. Positive extends the solid, negative shortens it.
 - `replace_face(faces, target, *, name="") -> Feature`: Extend or trim the neighbouring faces to another face, plane or single-face surface body.
@@ -370,6 +374,7 @@ A part document.
 - `revolved_surface(sketch: Sketch, axis=None, angle=360.0, *, reverse=False, name="") -> Feature`: Revolve a sketch about a line or axis, by default the sketch centreline. The angle is in degrees.
 - `rib(sketch: Sketch, thickness, *, side='both', normal=False, reverse=False, draft=0.0, name="") -> Feature`: Grow an open chain of lines or arcs to the body. Growth is to the right of the chord from start to end, or along the sketch normal with normal=True. Reverse flips growth. Use side='first', 'second' or 'both' (centred). Draft widens both sides towards the body in degrees.
 - `ruled_surface(edges, length, *, direction=None, face=None, tangent=False, reverse=False, name="") -> Feature`: Extend edges along a direction (default Z) or normal to a face. Use tangent=True along the face.
+- `save_profile(sketch: Sketch, file)`: Save a closed section sketch as a .blprofile file. Its origin locates the section.
 - `save_section(name, on='Front', offset=0.0, *, flip=False, cap=True)`: Save or update a named section at a plane or flat face with a signed offset in mm.
 - `scale(bodies, factor, *, about='origin', name="") -> Feature`: Scale one or more bodies by a positive factor or (fx, fy, fz). Use about='origin', 'centre' for each body's centre of mass, a reference point or (x, y, z). Drive Factor or FactorX, FactorY and FactorZ with equations or set_value.
 - `section_views() -> dict`: Saved section settings keyed by name.
@@ -388,12 +393,14 @@ A part document.
 - `split_body(bodies, cutter, *, keep=None, name="") -> Feature`: Split a body or list of bodies with a plane, flat face or sketch extended both ways. Keep all pieces or give one-based numbers in keep, in body order then along the plane normal or sketch X and Y. Bodies the cutter misses are unchanged.
 - `split_faces(faces, cutter, *, name="") -> Feature`: Divide a face or list of faces by a plane or a sketch projected along its normal. The body stays in one piece.
 - `spring(coil_diameter, wire_diameter, pitch, turns, *, left_hand=False, on='Front', at=None, angle=0.0, reverse=False, cut=False, merge=True, name="") -> Feature`: A helical spring. Measure coil_diameter to the wire centre. Turns may be fractional.
+- `structural_member(paths, profile, *, corner='mitre', gap=0.0, angle=0.0, at: list=(0, 0), name="") -> Feature`: Make one member per line or arc of one or more sketches. Use a profile name or file. Straight corners take mitre, first or second through, or separate. Locate at a section point and turn in degrees.
 - `sweep(profile: Sketch, path, *, cut=False, keep_normal=False, merge=True, name="") -> Feature`: Sweeps the closed contours of the profile sketch along a path: a sketch, or a curve such as a helix.
 - `swept_surface(profile: Sketch, path, *, keep_normal=False, name="") -> Feature`: Sweep a profile sketch along a sketch, a curve or joined model edges. keep_normal fixes its orientation.
 - `tab(sketch: Sketch, *, reverse=False, name="") -> Feature`: Join a closed outline to the sheet, one thickness along the sketch normal or its reverse.
 - `thicken_surface(body: Body, thickness, *, reverse=False, both=False, merge=False, cut=False, name="") -> Feature`: Turn a sheet into a solid. Reverse the side or split the total thickness equally on both sides. By default make a new body. Use merge or cut to change the solids it touches.
 - `thread(face: Face, size=None, *, diameter=None, pitch=None, length=None, offset=0.0, clearance=0.0, left_hand=False, flip=False, name="") -> Feature`: A modelled thread on a shaft or in a hole: its cylindrical face. size is a standard one ("M6x1", "M10x1.25", "1/4-20 UNC", "3/8-24 UNF", "G1/4"); without it, the metric size that suits the face, or a custom diameter and pitch. It starts at one end of the face (the other with flip=True), offset from it, and runs its whole length or length. clearance adds play for 3D printing.
 - `torus(ring_diameter, tube_diameter, *, on='Front', at=None, angle=0.0, cut=False, merge=True, name="") -> Feature`: A torus centred on the plane. Measure ring_diameter through the centres of the tube.
+- `trim_extend(member: Body, to, *, start=False, gap=0.0, name="") -> Feature`: Trim or extend the end of a straight member to another member or flat face, leaving a weld gap.
 - `trim_surface(body: Body, cutter, pieces: list[int]=[1], *, remove=False, name="") -> Feature`: Trim a sheet with a plane, sketch or body. Keep numbered pieces (from 1) or remove them. Plane cuts count from the negative side, sketch cuts along sketch X then Y, body cuts along Z then X and Y.
 - `unfold(bends: list[int]=[], *, fixed=None, name="") -> Feature`: Open numbered bends to work on the sheet. The default opens all bends.
 - `untrim_surface(face: Face, *, holes_only=False, name="") -> Feature`: Restore the face bounds or just fill inner holes. A face of a solid makes a new sheet.
@@ -509,7 +516,9 @@ A solid or surface body of a part.
 - `bounds`: ((xmin, ymin, zmin), (xmax, ymax, zmax))
 - `color` (can be set): "#RRGGBB", (r, g, b) from 0 to 1, or None for the part's own.
 - `is_surface`: True for a sheet with area and no volume.
+- `length`: Member cut length in mm, or None for other bodies.
 - `name` (can be set)
+- `profile`: Member section name, empty for other bodies.
 - `visible` (can be set)
 - `volume`: mm³
 - `edges(**filters) -> list[Edge]`: Filters as for Part.edges().
@@ -623,7 +632,7 @@ A drawing document. Places are mm from the sheet's lower left corner.
 - `add_sheet(name="", paper=None)`: Adds an empty sheet and shows it.
 - `auto(source, *, sheet=None, front=None, section=True, isometric=True, dimensions=True, notes=True) -> Drawing`: Fills the empty sheet with a finished drawing of a saved part or assembly.
 - `balloons(view: View) -> int`: Adds a balloon for each item the view shows that has none. Returns how many.
-- `bom(view: View, parts_only=False)`: Adds the bill of materials of the assembly a view shows.
+- `bom(view: View, parts_only=False)`: Add an assembly bill of materials or a structural cut list for a part view.
 - `dimension() -> int`: Adds the dimensions, centre marks and notes that are missing. Returns how many.
 - `export(path) -> list[str]`: Writes every sheet: one .pdf, or a .dxf, .svg or .png for each. Returns the files written.
 - `note(text, at: tuple[float, float], height=0.0)`: Writes a text on the sheet; height 0: the standard's.

@@ -532,6 +532,88 @@ assert len(p.sheet_bends()) == 2
 )"));
 }
 
+TEST_F(Python, Weldments) {
+    run(QStringLiteral(R"(
+from math import pi
+p = bl.new_part()
+assert "SHS 20x20x2" in p.profiles()
+s = p.sketch("Front")
+s.line((0,0),(100,0))
+s.line((100,0),(100,60))
+rails = p.structural_member(s,"SHS 20x20x2",corner="first",gap=1)
+a,b = p.bodies
+assert abs(a.length-110)<1e-6 and abs(b.length-49)<1e-6
+assert a.profile=="SHS 20x20x2" and len(p.cut_list())==2
+p.set_value("Member1.Gap",2)
+assert abs(b.length-48)<1e-6
+p.trim_extend(a,b,gap=1)
+assert abs(a.length-89)<1e-6
+before=p.volume
+p.end_cap(a,3,start=True,inset=1,chamfer=2)
+assert abs(p.volume-before-3*(18*18-8))<1e-4
+before=p.volume
+p.gusset(a,b,20,3)
+assert abs(p.volume-before-600)<1e-4
+p = bl.new_part()
+s = p.sketch("Front")
+s.arc((0,0),(100,0),(0,100))
+p.structural_member(s,"Flat 30x5")
+assert abs(p.volume-150*50*pi)<1e-4
+p = bl.new_part()
+s = p.sketch("Front")
+s.circle((0,0),4)
+p.save_profile(s,FOLDER+"round.blprofile")
+line = p.sketch("Top")
+line.line((0,0),(50,0))
+p.structural_member(line,FOLDER+"round.blprofile",at=(2,0),angle=30)
+assert abs(p.volume-800*pi)<1e-4
+p=bl.new_part()
+s=p.sketch("Front")
+s.line((0,0),(100,0))
+s.line((100,-60),(100,60))
+p.structural_member(s,"SHS 20x20x2",corner="separate")
+a,b=p.bodies
+p.fillet(a.edges()[0],0.5)
+before=p.volume
+try:
+    p.trim_extend(a,b)
+    assert False
+except bl.Error:
+    assert abs(p.volume-before)<1e-6
+)"));
+}
+
+TEST_F(Python, WeldSectionOriginAndPlates) {
+    run(QStringLiteral(R"(
+from math import pi
+p = bl.new_part()
+s = p.sketch("Front")
+s.circle((30,0),4)
+p.save_profile(s,FOLDER+"offset.blprofile")
+path = p.sketch("Front")
+path.line((0,0),(100,0))
+path.line((100,0),(100,100))
+p.structural_member(path,FOLDER+"offset.blprofile",at=(30,0))
+assert abs(p.volume-3200*pi)<1e-4
+assert abs(p.bodies[0].length-104)<1e-5
+p = bl.new_part()
+s = p.sketch("Front")
+s.arc((0,0),(100,0),(0,100))
+p.structural_member(s,"CHS 40x3")
+before = p.volume
+p.end_cap(p.bodies[0],2)
+assert abs(p.volume-before-800*pi)<1e-4
+p = bl.new_part()
+s = p.sketch("Front")
+s.line((0,0),(100,0))
+s.line((0,0),(100,100))
+p.structural_member(s,"SHS 20x20x2")
+before = p.volume
+p.gusset(p.bodies[0],p.bodies[1],30,3,clip=5)
+assert abs(p.volume-before-(450-25)*3/2**.5)<1e-4
+)"));
+}
+
 TEST_F(Python, PlasticParts) {
     run(QStringLiteral(R"(
 p = bl.new_part()

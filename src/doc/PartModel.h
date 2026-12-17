@@ -8,6 +8,7 @@
 #include "kernel/Joints.h"
 #include "kernel/Naming.h"
 #include "kernel/Plastic.h"
+#include "kernel/Weld.h"
 #include "kernel/Primitives.h"
 #include "kernel/FaceEdit.h"
 #include "kernel/SheetMetal.h"
@@ -44,6 +45,7 @@ struct Body {
     bool visible = true;
     std::optional<QColor> color;   // user override; unset = the part's colour, else the default
     std::vector<std::pair<kernel::FaceRef, QColor>> faceColors; // single faces in their own colour, found by name
+    std::shared_ptr<const kernel::Stock> stock;
 };
 
 // A custom property of a part (PLAN.md 3.2): part number, description, ... for title blocks and
@@ -97,6 +99,7 @@ enum class FeatureType {
     Primitive,
     SheetMetal,
     Plastic,
+    Weld,
     Rib,
     Dome,
     Curve,
@@ -268,6 +271,24 @@ struct SheetParams : kernel::SheetOptions {
     double grain = 0;
 
     bool operator==(const SheetParams&) const = default;
+};
+
+enum class WeldKind { Member, Trim, Cap, Gusset };
+inline constexpr std::array weldKeys{"structural-member", "trim-extend", "end-cap", "gusset"};
+inline constexpr std::array weldNames{"Member", "TrimExtend", "EndCap", "Gusset"};
+
+struct WeldParams {
+    WeldKind kind = WeldKind::Member;
+    std::vector<QUuid> paths;
+    kernel::StockSection section;
+    kernel::JointStyle joint = kernel::JointStyle::Mitre;
+    double angle = 0, x = 0, y = 0, gap = 0;
+    QUuid member, other;
+    std::optional<kernel::FaceRef> face;
+    bool start = false;
+    double thickness = 3, inset = 0, chamfer = 0, size = 30, position = 0;
+
+    bool operator==(const WeldParams&) const = default;
 };
 
 using kernel::PlasticKind;
@@ -699,6 +720,7 @@ struct BuiltBody {
     QUuid creator;
     kernel::NamedShape shape;
     QString pieceName = {}; // initial name for a body made by a split
+    std::shared_ptr<const kernel::Stock> stock = {};
     bool isSurface() const { return kernel::isSurface(shape.shape); }
 };
 // A reference plane as built: its axes (X and Y in the plane, Z its normal).
@@ -766,6 +788,7 @@ struct Feature {
     SurfaceParams surface;
     SheetParams sheet;
     PlasticParams plastic;
+    WeldParams weld;
     RibParams rib;
     DomeParams dome;
     CurveParams curve;
@@ -809,6 +832,7 @@ struct Feature {
                axis == o.axis && point == o.point && combine == o.combine && move == o.move && csys == o.csys &&
                primitive == o.primitive && rib == o.rib && dome == o.dome && curve == o.curve && thread == o.thread && emboss == o.emboss && joint == o.joint && dogbone == o.dogbone &&
                surface == o.surface && sheet == o.sheet && faceEdit == o.faceEdit && plastic == o.plastic &&
+               weld == o.weld &&
                split == o.split && scale == o.scale && unknown == o.unknown;
     }
     // The sketches a sketch-based feature (extrude, revolve, hole, sweep, loft) uses; none for others.
@@ -818,6 +842,7 @@ struct Feature {
         case FeatureType::SplitFace: return split.sketch.isNull() ? std::vector<QUuid>{} : std::vector{split.sketch};
         case FeatureType::Pattern: return pattern.sketch.isNull() ? std::vector<QUuid>{} : std::vector{pattern.sketch};
         case FeatureType::SheetMetal: return sheet.sketch.isNull() ? std::vector<QUuid>{} : std::vector{sheet.sketch};
+        case FeatureType::Weld: return weld.paths;
         case FeatureType::Plastic:
             return plastic.sketch.isNull() ? std::vector<QUuid>{} : std::vector{plastic.sketch};
         case FeatureType::Rib: return {rib.sketch};
@@ -915,6 +940,7 @@ struct PartModel {
     std::array<int, sheetNames.size()> sheetCounts{};
     std::array<int, faceEditNames.size()> faceEditCounts{};
     std::array<int, plasticNames.size()> plasticCounts{};
+    std::array<int, weldNames.size()> weldCounts{};
     int ribCount = 0, webCount = 0, domeCount = 0;
     int helixCount = 0, spiralCount = 0, projectedCount = 0, intersectionCount = 0; // "Helix1", "Projected Curve1", ...
     int threadCount = 0;

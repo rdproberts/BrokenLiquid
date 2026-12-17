@@ -8,6 +8,7 @@
 #include "ui/SheetMetalCommand.h"
 #include "ui/FaceEditCommand.h"
 #include "ui/PlasticCommand.h"
+#include "ui/WeldCommand.h"
 
 #include <QAction>
 #include <QFileDialog>
@@ -40,6 +41,7 @@ QString iconFor(const doc::Feature& f) {
     case doc::FeatureType::Chamfer: return QStringLiteral("chamfer");
     case doc::FeatureType::SheetMetal: return SheetMetalCommand::icon(f.sheet.kind);
     case doc::FeatureType::Plastic: return PlasticCommand::icon(f.plastic.kind);
+    case doc::FeatureType::Weld: return WeldCommand::icon(f.weld.kind);
     case doc::FeatureType::Primitive: return PrimitiveCommand::icon(f.primitive.kind);
     case doc::FeatureType::Rib: return f.rib.web ? QStringLiteral("web") : QStringLiteral("rib");
     case doc::FeatureType::Dome: return QStringLiteral("dome");
@@ -322,6 +324,10 @@ void FeatureTreePanel::rebuild() {
             item->setData(0, kBodyRole, body.id);
             item->setFlags(item->flags() | Qt::ItemIsEditable);
             QString tip = body.sourceFile.isEmpty() ? body.name : tr("%1\nImported from %2").arg(body.name, body.sourceFile);
+            if (body.stock) {
+                tip += tr("\n%1 · %2 mm").arg(QString::fromStdString(body.stock->section.name))
+                                            .arg(body.stock->length, 0, 'f', 2);
+            }
             if (!body.visible) {
                 item->setForeground(0, hidden);
                 tip += tr("\n(hidden)");

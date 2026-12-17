@@ -86,6 +86,51 @@ doc::PartModel sheetEnclosure() {
     return m;
 }
 
+doc::PartModel weldTable() {
+    doc::PartModel m;
+    const auto rails = addSketch(m, 700, [](sketch::Sketch& s) {
+        s.addLine(0, 0, 800, 0);
+        s.addLine(800, 0, 800, 500);
+        s.addLine(800, 500, 0, 500);
+        s.addLine(0, 500, 0, 0);
+    });
+    std::vector<QUuid> legs;
+    for (double y : {0., 500.}) {
+        legs.push_back(addSketch(m, 0, [](sketch::Sketch& s) {
+            s.addLine(0, 0, 0, -690);
+            s.addLine(800, 0, 800, -690);
+        }));
+        auto& plane = m.sketches.back().plane;
+        plane = doc::standardPlane(1);
+        plane.Translate(gp_Vec(0, y, 0));
+    }
+    const auto weld = [&](doc::WeldKind kind) -> doc::WeldParams& {
+        auto& f = m.features.emplace_back();
+        f.type = doc::FeatureType::Weld;
+        const auto index = static_cast<size_t>(kind);
+        f.name = QString::fromLatin1(doc::weldNames[index]) + QString::number(++m.weldCounts[index]);
+        f.weld.kind = kind;
+        return f.weld;
+    };
+    for (const auto& paths : {std::vector{rails}, legs}) {
+        auto& p = weld(doc::WeldKind::Member);
+        p.paths = paths;
+        p.section = {"SHS 20x20x2", "tube", 20, 20, 2};
+    }
+    doc::rebuild(m);
+    if (m.bodies.size() == 8) {
+        for (size_t i = 0; i < 4; ++i) {
+            auto& plate = weld(doc::WeldKind::Gusset);
+            plate.member = m.bodies[i].id;
+            plate.other = m.bodies[(i + 1) % 4].id;
+            auto& cap = weld(doc::WeldKind::Cap);
+            cap.member = m.bodies[i + 4].id;
+            cap.start = true;
+        }
+    }
+    return m;
+}
+
 doc::PartModel plasticHousing() {
     doc::PartModel m;
     const auto outline = addSketch(m, 0, [](sketch::Sketch& s) {

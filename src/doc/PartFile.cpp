@@ -388,6 +388,11 @@ bool savePart(const PartModel& m, const QString& path, QString* error, const QBy
             model["counters"][sheetKeys[i]] = m.sheetCounts[i];
         }
     }
+    for (size_t i = 0; i < weldKeys.size(); ++i) {
+        if (m.weldCounts[i]) {
+            model["counters"][weldKeys[i]] = m.weldCounts[i];
+        }
+    }
     for (size_t i = 0; i < plasticKeys.size(); ++i) {
         if (m.plasticCounts[i]) {
             model["counters"][plasticKeys[i]] = m.plasticCounts[i];
@@ -699,6 +704,32 @@ bool savePart(const PartModel& m, const QString& path, QString* error, const QBy
             j["reverse"] = p.reverse;
             j["fixedOther"] = p.fixedOther;
             j["centred"] = p.centred;
+            break;
+        }
+        case FeatureType::Weld: {
+            const auto& p = f.weld;
+            const auto& s = p.section;
+            j["type"] = "weld";
+            j["kind"] = weldKeys.at(static_cast<size_t>(p.kind));
+            j["paths"] = idsJson(p.paths);
+            j["section"] = {{"name", s.name}, {"shape", s.shape}, {"width", s.width}, {"height", s.height},
+                            {"wall", s.wall}, {"flange", s.flange}, {"sketch", s.sketch}};
+            j["joint"] = std::array{"mitre", "first", "second", "separate"}.at(static_cast<size_t>(p.joint));
+            j["member"] = idOf(p.member);
+            j["other"] = idOf(p.other);
+            j["start"] = p.start;
+            if (p.face) {
+                j["face"] = faceRefJson(*p.face);
+            }
+            j["angle"] = p.angle;
+            j["x"] = p.x;
+            j["y"] = p.y;
+            j["gap"] = p.gap;
+            j["thickness"] = p.thickness;
+            j["inset"] = p.inset;
+            j["chamfer"] = p.chamfer;
+            j["size"] = p.size;
+            j["position"] = p.position;
             break;
         }
         case FeatureType::Plastic: {
@@ -1218,6 +1249,9 @@ LoadedPart loadPart(const QString& path) {
         for (size_t i = 0; i < sheetKeys.size(); ++i) {
             m.sheetCounts[i] = c.value(sheetKeys[i], 0);
         }
+        for (size_t i = 0; i < weldKeys.size(); ++i) {
+            m.weldCounts[i] = c.value(weldKeys[i], 0);
+        }
         for (size_t i = 0; i < plasticKeys.size(); ++i) {
             m.plasticCounts[i] = c.value(plasticKeys[i], 0);
         }
@@ -1505,6 +1539,42 @@ LoadedPart loadPart(const QString& path) {
                     p.reverse = j.value("reverse", false);
                     p.fixedOther = j.value("fixedOther", false);
                     p.centred = j.value("centred", false);
+                }
+            } else if (type == "weld") {
+                const auto kind = j.at("kind").get<std::string>();
+                const auto it = std::find(weldKeys.begin(), weldKeys.end(), kind);
+                if (it == weldKeys.end()) {
+                    f.type = FeatureType::Unknown;
+                    f.unknown.type = type;
+                    f.unknown.data = j.dump();
+                } else {
+                    f.type = FeatureType::Weld;
+                    auto& p = f.weld;
+                    p.kind = static_cast<WeldKind>(it - weldKeys.begin());
+                    p.paths = idsFrom(j, "paths");
+                    const auto& s = j.at("section");
+                    p.section = {s.at("name").get<std::string>(), s.at("shape").get<std::string>(),
+                                 s.value("width", 0.), s.value("height", 0.), s.value("wall", 0.),
+                                 s.value("flange", 0.), s.value("sketch", std::string())};
+                    const auto joint = j.value("joint", std::string());
+                    p.joint = joint == "first" ? kernel::JointStyle::First
+                            : joint == "second" ? kernel::JointStyle::Second
+                            : joint == "separate" ? kernel::JointStyle::Separate : kernel::JointStyle::Mitre;
+                    p.member = uuid(j, "member");
+                    p.other = uuid(j, "other");
+                    p.start = j.value("start", false);
+                    if (j.contains("face")) {
+                        p.face = faceRefFrom(j.at("face"));
+                    }
+                    p.angle = j.value("angle", p.angle);
+                    p.x = j.value("x", p.x);
+                    p.y = j.value("y", p.y);
+                    p.gap = j.value("gap", p.gap);
+                    p.thickness = j.value("thickness", p.thickness);
+                    p.inset = j.value("inset", p.inset);
+                    p.chamfer = j.value("chamfer", p.chamfer);
+                    p.size = j.value("size", p.size);
+                    p.position = j.value("position", p.position);
                 }
             } else if (type == "plastic") {
                 const auto kind = j.at("kind").get<std::string>();

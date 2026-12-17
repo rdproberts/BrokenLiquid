@@ -23,6 +23,8 @@ using doc::FeatureType;
 void defineAnalysis(py::class_<PyPart, PyDocument>& part);
 void defineSheetMetal(py::class_<PyPart, PyDocument>& cls,
                       PyFeature (*add)(const PyPart&, doc::Feature, const std::string&));
+void defineWeld(py::class_<PyPart, PyDocument>& cls,
+                PyFeature (*add)(const PyPart&, doc::Feature, const std::string&));
 void definePlastic(py::class_<PyPart, PyDocument>& cls,
                    PyFeature (*add)(const PyPart&, doc::Feature, const std::string&));
 
@@ -57,6 +59,10 @@ QString nextName(doc::PartModel& m, const doc::Feature& f) {
     case FeatureType::SheetMetal: {
         const size_t i = static_cast<size_t>(f.sheet.kind);
         return numbered(doc::sheetNames.at(i), m.sheetCounts.at(i));
+    }
+    case FeatureType::Weld: {
+        const auto i = static_cast<size_t>(f.weld.kind);
+        return numbered(doc::weldNames.at(i), m.weldCounts.at(i));
     }
     case FeatureType::Plastic: {
         const size_t i = static_cast<size_t>(f.plastic.kind);
@@ -189,7 +195,7 @@ void changeDimensions(const PyPart& part, const QString& what, const std::functi
             if (!extrude && !revolve && !pattern && f.type != FeatureType::Primitive && f.type != FeatureType::Rib &&
                 f.type != FeatureType::Dome && f.type != FeatureType::Scale && f.type != FeatureType::Surface &&
                 f.type != FeatureType::SheetMetal && f.type != FeatureType::FaceEdit &&
-                f.type != FeatureType::Plastic) {
+                f.type != FeatureType::Weld && f.type != FeatureType::Plastic) {
                 continue;
             }
             const auto& old = d.model().features[i];
@@ -788,6 +794,7 @@ const char* typeName(FeatureType type) {
     case FeatureType::Fillet: return "fillet";
     case FeatureType::Chamfer: return "chamfer";
     case FeatureType::SheetMetal: return "sheet metal";
+    case FeatureType::Weld: return "weld";
     case FeatureType::Plastic: return "plastic";
     case FeatureType::Primitive: return "primitive";
     case FeatureType::Rib: return "rib";
@@ -945,6 +952,17 @@ static doc::Feature splitFeature(const PyPart& p, const py::object& cutter, Feat
 
 void definePart(py::module_& m) {
     py::class_<PyBody>(m, "Body", "A solid or surface body of a part.")
+        .def_property_readonly("profile", [](const PyBody& b) {
+            const auto& stock = b.get().stock;
+            return stock ? stock->section.name : std::string();
+        }, "Member section name, empty for other bodies.")
+        .def_property_readonly("length", [](const PyBody& b) -> py::object {
+            const auto& stock = b.get().stock;
+            if (stock) {
+                return py::float_(stock->length);
+            }
+            return py::none();
+        }, "Member cut length in mm, or None for other bodies.")
         .def_property_readonly("is_surface", [](const PyBody& b) { return b.get().isSurface(); },
                                "True for a sheet with area and no volume.")
         .def_property(
@@ -1037,6 +1055,9 @@ void definePart(py::module_& m) {
             if (feature.type == FeatureType::SheetMetal) {
                 return std::string(doc::sheetKeys.at(static_cast<size_t>(feature.sheet.kind)));
             }
+            if (feature.type == FeatureType::Weld) {
+                return std::string(doc::weldKeys.at(static_cast<size_t>(feature.weld.kind)));
+            }
             if (feature.type == FeatureType::Plastic) {
                 return std::string(doc::plasticKeys.at(static_cast<size_t>(feature.plastic.kind)));
             }
@@ -1101,6 +1122,7 @@ void definePart(py::module_& m) {
     py::class_<PyPart, PyDocument> partClass(m, "Part", "A part document.");
     defineAnalysis(partClass);
     defineSheetMetal(partClass, &add);
+    defineWeld(partClass, &add);
     definePlastic(partClass, &add);
     partClass
         .def("sketch", &newSketch, "on"_a = "Front", "name"_a = "",

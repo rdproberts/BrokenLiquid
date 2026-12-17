@@ -164,6 +164,40 @@ std::vector<Slot> slotsOf(PartModel& m) {
             }
             break;
         }
+        case FeatureType::Weld: {
+            auto& p = f.weld;
+            if (p.kind == WeldKind::Member) {
+                add("Angle", Kind::Angle, &p.angle, Slot::Range::Any);
+                add("X", Kind::Length, &p.x, Slot::Range::Any);
+                add("Y", Kind::Length, &p.y, Slot::Range::Any);
+                auto& s = p.section;
+                if (s.shape != "sketch") {
+                    add("Width", Kind::Length, &s.width);
+                    if (s.shape != "round" && s.shape != "pipe") {
+                        add("Height", Kind::Length, &s.height);
+                    }
+                    if (s.wall > 0) {
+                        add("Wall", Kind::Length, &s.wall);
+                    }
+                    if (s.flange > 0) {
+                        add("Flange", Kind::Length, &s.flange);
+                    }
+                }
+            }
+            if (p.kind == WeldKind::Member || p.kind == WeldKind::Trim) {
+                add("Gap", Kind::Length, &p.gap, Slot::Range::NonNegative);
+            } else {
+                add("Thickness", Kind::Length, &p.thickness);
+                add("Chamfer", Kind::Length, &p.chamfer, Slot::Range::NonNegative);
+                if (p.kind == WeldKind::Cap) {
+                    add("Inset", Kind::Length, &p.inset, Slot::Range::NonNegative);
+                } else {
+                    add("Size", Kind::Length, &p.size);
+                    add("Position", Kind::Length, &p.position, Slot::Range::Any);
+                }
+            }
+            break;
+        }
         case FeatureType::Plastic: {
             auto& p = f.plastic;
             if (p.kind == PlasticKind::Lip || p.kind == PlasticKind::Hook) {

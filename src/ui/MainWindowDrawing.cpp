@@ -13,6 +13,7 @@
 #include "drawing/Arrange.h"
 #include "drawing/AutoDimension.h"
 #include "drawing/AutoDrawing.h"
+#include "doc/Weld.h"
 #include "drawing/DrawingDocument.h"
 #include "drawing/DrawingFile.h"
 #include "drawing/Output.h"
@@ -381,15 +382,17 @@ void MainWindow::registerDrawingCommands() {
                     startCommand(std::make_unique<CentreCommand>(*this, AnnotationType::Centreline));
                 }
             });
-    command("annotate.bom", tr("BOM Table"), "bom", tr("The bill of materials of the assembly shown"), [this, selectedView] {
+    command("annotate.bom", tr("BOM / Cut List"), "bom", tr("List assembly items or frame members"), [this, selectedView] {
         finishCommand(false);
         QUuid view = selectedView();
         for (const View& v : activeDrawing()->sheet().views) {
-            view = view.isNull() && v.assembly ? v.id : view;
+            if (view.isNull() && (v.assembly || (v.part && !doc::cutList(*v.part).empty()))) {
+                view = v.id;
+            }
         }
         const View* shown = activeDrawing()->sheet().view(view);
-        if (!shown || !shown->assembly) {
-            showStatus(tr("A bill of materials needs a view of an assembly."));
+        if (!shown || (!shown->assembly && (!shown->part || doc::cutList(*shown->part).empty()))) {
+            showStatus(tr("Choose a view of an assembly or a part with structural members."));
             return;
         }
         QUuid table;
@@ -398,7 +401,7 @@ void MainWindow::registerDrawingCommands() {
             return !table.isNull();
         });
         m_activeView->sheets()->setSelection({table});
-        showStatus(tr("Drag the table to its place; double-click it for what it lists."), 6000);
+        showStatus(tr("Drag the table into place."), 6000);
     });
     command("annotate.table", tr("Table"), "table", tr("A table of texts, for example of revisions"), [this] {
         finishCommand(false);
@@ -964,6 +967,10 @@ void MainWindow::editSheetItem(const QUuid& id) {
         break;
     case AnnotationType::Table:
         if (n->bom) {
+            if (const auto* view = sheet.view(n->view); view && !view->assembly) {
+                showStatus(tr("The cut list follows the structural members in the part."));
+                return;
+            }
             const QStringList kinds{tr("Sub-assemblies as one item"), tr("Parts only")};
             bool ok = false;
             const QString kind = QInputDialog::getItem(this, tr("Bill of Materials"), tr("List:"), kinds,
