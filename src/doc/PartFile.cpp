@@ -728,6 +728,31 @@ bool savePart(const PartModel& m, const QString& path, QString* error, const QBy
             j["keepNormal"] = p.keepNormal;
             j["ruled"] = p.ruled;
             j["ruling"] = p.ruling == Ruling::Normal ? "normal" : p.ruling == Ruling::Tangent ? "tangent" : "direction";
+            for (const auto& point : p.points) {
+                j["points"].push_back(point.kind == PointKind::Reference
+                                          ? pointRefJson(point.ref)
+                                          : json::array({point.x, point.y, point.z}));
+            }
+            if (!p.bodies.empty()) {
+                j["bodies"] = idsJson(p.bodies);
+            }
+            if (p.kind == SurfaceKind::Knit) {
+                j["tolerance"] = p.tolerance;
+                j["solid"] = p.solid;
+            } else if (p.kind == SurfaceKind::Trim) {
+                j["plane"] = planeRefJson(p.plane);
+                j["cutter"] = idOf(p.cutter);
+                j["pieces"] = p.pieces;
+                j["remove"] = p.remove;
+            } else if (p.kind == SurfaceKind::Untrim) {
+                j["holesOnly"] = p.holesOnly;
+            } else if (p.kind == SurfaceKind::Extend) {
+                j["linear"] = p.linear;
+            } else if (p.kind == SurfaceKind::Thicken) {
+                j["both"] = p.both;
+                j["merge"] = p.merge;
+                j["cut"] = p.cut;
+            }
             break;
         }
         case FeatureType::Sweep: {
@@ -1481,6 +1506,29 @@ LoadedPart loadPart(const QString& path) {
                 p.ruled = j.value("ruled", false);
                 const auto ruling = j.value("ruling", "direction");
                 p.ruling = ruling == "normal" ? Ruling::Normal : ruling == "tangent" ? Ruling::Tangent : Ruling::Direction;
+                for (const auto& point : j.value("points", json::array())) {
+                    auto& at = p.points.emplace_back();
+                    if (point.is_array()) {
+                        at.x = point.at(0);
+                        at.y = point.at(1);
+                        at.z = point.at(2);
+                    } else {
+                        at.kind = PointKind::Reference;
+                        at.ref = pointRefFrom(point);
+                    }
+                }
+                p.bodies = idsFrom(j, "bodies");
+                p.tolerance = j.value("tolerance", 0.001);
+                p.solid = j.value("solid", false);
+                p.plane = planeRefFrom(j.value("plane", json::object()));
+                p.cutter = uuid(j, "cutter");
+                p.pieces = j.value("pieces", std::vector<int>{1});
+                p.remove = j.value("remove", false);
+                p.holesOnly = j.value("holesOnly", false);
+                p.linear = j.value("linear", false);
+                p.both = j.value("both", false);
+                p.merge = j.value("merge", false);
+                p.cut = j.value("cut", false);
             } else if (type == "sweep") {
                 f.type = FeatureType::Sweep;
                 f.sweep.profile = uuid(j, "profile");

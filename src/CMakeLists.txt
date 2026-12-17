@@ -59,6 +59,7 @@ add_library(bl_kernel STATIC
     kernel/Emboss.cpp        kernel/Emboss.h
     kernel/Features.cpp      kernel/Features.h
     kernel/Surfaces.cpp      kernel/Surfaces.h
+    kernel/SurfaceTools.cpp
     kernel/SplitScale.cpp    kernel/SplitScale.h
     kernel/Fonts.cpp         kernel/Fonts.h)
 add_library(bl::kernel ALIAS bl_kernel)

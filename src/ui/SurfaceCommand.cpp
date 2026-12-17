@@ -2,6 +2,9 @@
 
 #include "doc/Document.h"
 #include "doc/Rebuild.h"
+#include "doc/Surface.h"
+#include "kernel/ShapeInfo.h"
+#include "sketch/Operations.h"
 #include "ui/DocumentView.h"
 #include "ui/MainWindow.h"
 #include "ui/PropertyPanel.h"
@@ -13,6 +16,7 @@
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDoubleSpinBox>
+#include <QPushButton>
 
 #include <spdlog/spdlog.h>
 
@@ -30,6 +34,13 @@ QString SurfaceCommand::label(Kind kind) {
     case Kind::Lofted: return tr("Lofted Surface");
     case Kind::Offset: return tr("Offset Surface");
     case Kind::Ruled: return tr("Ruled Surface");
+    case Kind::Boundary: return tr("Boundary Surface");
+    case Kind::Patch: return tr("N-sided Patch");
+    case Kind::Knit: return tr("Knit Surfaces");
+    case Kind::Trim: return tr("Trim Surface");
+    case Kind::Untrim: return tr("Untrim Surface");
+    case Kind::Extend: return tr("Extend Surface");
+    case Kind::Thicken: return tr("Thicken Surface");
     }
     return {};
 }
@@ -50,7 +61,8 @@ SurfaceCommand::SurfaceCommand(CommandHost& host, Kind kind, const QUuid& sketch
         if (kind == Kind::Offset) {
             m_params.length = 0;
         }
-        if (kind != Kind::Offset && kind != Kind::Ruled && !sketch.isNull() && model.featureIndex(sketch) < m_index) {
+        if ((kind <= Kind::Lofted || kind == Kind::Boundary || kind == Kind::Trim) &&
+            !sketch.isNull() && model.featureIndex(sketch) < m_index) {
             m_params.sketches = {sketch};
         }
     }
@@ -113,6 +125,160 @@ void SurfaceCommand::picks(PanelGroup* group, bool faces, const QString& prompt)
     });
 }
 
+void SurfaceCommand::sheetChoices(PanelGroup* group) {
+    const auto& model = m_host.activeDocument()->model();
+    const bool knit = m_params.kind == Kind::Knit;
+    QStringList labels;
+    std::vector<QUuid> ids;
+    if (m_before) {
+        for (const auto& b : m_before->bodies) {
+            if (!b.isSurface()) {
+                continue;
+            }
+            const auto* body = model.body(b.id);
+            const auto label = body ? body->name : tr("Sheet %1").arg(ids.size() + 1);
+            ids.push_back(b.id);
+            labels << label;
+            if (knit) {
+                const auto& list = m_params.bodies;
+                auto* box = group->addCheck(label, std::find(list.begin(), list.end(), b.id) != list.end());
+                connect(box, &QCheckBox::toggled, this, [this, id = b.id](bool on) {
+                    std::erase(m_params.bodies, id);
+                    if (on) {
+                        m_params.bodies.push_back(id);
+                    }
+                    preview();
+                });
+            }
+        }
+    }
+    if (ids.empty()) {
+        group->addText(tr("Make a surface body first."));
+    } else if (!knit) {
+        if (m_params.bodies.empty()) {
+            m_params.bodies = {ids.front()};
+        }
+        const auto it = std::find(ids.begin(), ids.end(), m_params.bodies.front());
+        auto* combo = group->addChoice(tr("Sheet"), labels, it == ids.end() ? -1 : int(it - ids.begin()));
+        connect(combo, &QComboBox::currentIndexChanged, this, [this, ids](int i) {
+            m_params.bodies = {ids.at(static_cast<size_t>(i))};
+            m_params.pieces = {1};
+            unitsChanged();
+        });
+    }
+}
+
+void SurfaceCommand::trimChoices(PanelGroup* group) {
+    auto& p = m_params;
+    const auto& model = m_host.activeDocument()->model();
+    struct Cutter {
+        doc::PlaneRef plane;
+        QUuid sketch;
+        QUuid body;
+    };
+    QStringList labels{tr("Front"), tr("Top"), tr("Right")};
+    std::vector<Cutter> choices(3);
+    choices[1].plane.standard = 1;
+    choices[2].plane.standard = 2;
+    for (int i = 0; i < m_index; ++i) {
+        const auto& feature = model.features[static_cast<size_t>(i)];
+        if (feature.type == doc::FeatureType::Sketch) {
+            choices.emplace_back().sketch = feature.id;
+        } else if (feature.type == doc::FeatureType::Plane) {
+            choices.emplace_back().plane.feature = feature.id;
+        } else {
+            continue;
+        }
+        labels << model.featureName(feature);
+    }
+    if (p.plane.face) {
+        labels << tr("Face plane");
+        choices.emplace_back().plane = p.plane;
+    }
+    if (m_before) {
+        for (const auto& b : m_before->bodies) {
+            if (!p.bodies.empty() && b.id == p.bodies.front()) {
+                continue;
+            }
+            const auto* body = model.body(b.id);
+            labels << (body ? body->name : tr("Body %1").arg(choices.size() + 1));
+            choices.emplace_back().body = b.id;
+        }
+    }
+    const auto it = std::find_if(choices.begin(), choices.end(), [&](const Cutter& c) {
+        return c.body == p.cutter && c.plane == p.plane &&
+               c.sketch == (p.sketches.empty() ? QUuid{} : p.sketches.front());
+    });
+    auto* combo = group->addChoice(tr("Cutter"), labels, it == choices.end() ? -1 : int(it - choices.begin()));
+    connect(combo, &QComboBox::currentIndexChanged, this, [this, choices](int i) {
+        const auto& c = choices.at(static_cast<size_t>(i));
+        m_params.cutter = c.body;
+        m_params.plane = c.plane;
+        m_params.sketches.clear();
+        if (!c.sketch.isNull()) {
+            m_params.sketches.push_back(c.sketch);
+        }
+        m_params.pieces = {1};
+        unitsChanged();
+    });
+    auto* mode = group->addChoice(tr("Checked pieces"), {tr("Keep"), tr("Remove")}, p.remove);
+    connect(mode, &QComboBox::currentIndexChanged, this, [this](int i) {
+        m_params.remove = i == 1;
+        preview();
+    });
+    if (!m_before) {
+        return;
+    }
+    std::vector<kernel::NamedShape> parts;
+    try {
+        bool repaired = false;
+        parts = doc::surfaceTrimPieces(model, *m_before, p, m_id, repaired);
+    } catch (const Standard_Failure&) {
+        return; // The preview reports the rebuild error.
+    } catch (const std::exception&) {
+        return;
+    }
+    int number = 0;
+    for (const auto& piece : parts) {
+        ++number;
+        GProp_GProps props;
+        kernel::surfaceProperties(piece.shape, props);
+        const bool checked = std::find(p.pieces.begin(), p.pieces.end(), number) != p.pieces.end();
+        auto* box = group->addCheck(tr("Piece %1 (%2 mm²)").arg(number).arg(props.Mass(), 0, 'g', 6), checked);
+        connect(box, &QCheckBox::toggled, this, [this, number](bool on) {
+            std::erase(m_params.pieces, number);
+            if (on) {
+                m_params.pieces.push_back(number);
+            }
+            preview();
+        });
+    }
+}
+
+void SurfaceCommand::patchPoints(PanelGroup* group) {
+    const auto& model = m_host.activeDocument()->model();
+    for (int i = 0; i < m_index; ++i) {
+        const auto& f = model.features[static_cast<size_t>(i)];
+        if (f.type != doc::FeatureType::Point) {
+            continue;
+        }
+        const auto& points = m_params.points;
+        const bool on = std::any_of(points.begin(), points.end(), [&](const auto& pt) {
+            return pt.ref.feature == f.id;
+        });
+        auto* box = group->addCheck(model.featureName(f), on);
+        connect(box, &QCheckBox::toggled, this, [this, id = f.id](bool checked) {
+            std::erase_if(m_params.points, [&](const auto& pt) { return pt.ref.feature == id; });
+            if (checked) {
+                auto& pt = m_params.points.emplace_back();
+                pt.kind = doc::PointKind::Reference;
+                pt.ref.feature = id;
+            }
+            unitsChanged();
+        });
+    }
+}
+
 void SurfaceCommand::buildPanel() {
     m_building = true;
     m_fields.clear();
@@ -162,8 +328,35 @@ void SurfaceCommand::buildPanel() {
             }
         });
     };
-    if (kind == Kind::Lofted) {
-        group->addText(tr("Tick sketches in section order or pick edges in order."));
+    const bool fill = kind == Kind::Boundary || kind == Kind::Patch;
+    if (kind == Kind::Lofted || fill) {
+        if (kind == Kind::Patch) {
+            group->addText(tr("Pick a closed edge loop. Tick optional guide sketches and reference points."));
+            patchPoints(group);
+            for (size_t i = 0; i < p.points.size(); ++i) {
+                auto& pt = p.points[i];
+                if (pt.kind == doc::PointKind::Coordinates) {
+                    length(tr("X"), pt.x);
+                    length(tr("Y"), pt.y);
+                    length(tr("Z"), pt.z);
+                    auto* remove = new QPushButton(tr("Remove point"));
+                    group->addRow({}, remove);
+                    connect(remove, &QPushButton::clicked, this, [this, i] {
+                        m_params.points.erase(m_params.points.begin() + i);
+                        unitsChanged();
+                    });
+                }
+            }
+            auto* add = new QPushButton(tr("Add point"));
+            group->addRow({}, add);
+            connect(add, &QPushButton::clicked, this, [this] {
+                m_params.points.emplace_back();
+                unitsChanged();
+            });
+        } else {
+            group->addText(fill ? tr("Choose two rails or a loop of up to four sketch curves or edges.")
+                                : tr("Tick sketches in section order or pick edges in order."));
+        }
         for (int i = 0; i < m_index; ++i) {
             const auto& f = model.features[static_cast<size_t>(i)];
             if (f.type != doc::FeatureType::Sketch) {
@@ -174,7 +367,9 @@ void SurfaceCommand::buildPanel() {
             const auto prefix = on ? QStringLiteral("%1. ").arg(it - p.sketches.begin() + 1) : QString();
             auto* box = group->addCheck(prefix + model.featureName(f), on);
             connect(box, &QCheckBox::toggled, this, [this, id = f.id](bool checked) {
-                m_params.edges.clear();
+                if (m_params.kind == Kind::Lofted) {
+                    m_params.edges.clear();
+                }
                 std::erase(m_params.sketches, id);
                 if (checked) {
                     m_params.sketches.push_back(id);
@@ -182,7 +377,41 @@ void SurfaceCommand::buildPanel() {
                 unitsChanged();
             });
         }
-        check(tr("Straight spans"), p.ruled);
+        if (fill) {
+            picks(group, true, tr("Optional tangent faces"));
+        } else {
+            check(tr("Straight spans"), p.ruled);
+        }
+    } else if (kind == Kind::Trim || kind == Kind::Knit || kind == Kind::Thicken) {
+        sheetChoices(group);
+        if (kind == Kind::Trim) {
+            trimChoices(group);
+        } else if (kind == Kind::Knit) {
+            length(tr("Gap tolerance"), p.tolerance);
+            check(tr("Make a solid"), p.solid);
+        } else {
+            length(tr("Total thickness"), p.length);
+            auto* side = group->addChoice(tr("Side"), {tr("Forward"), tr("Reverse"), tr("Both")},
+                                          p.both ? 2 : int(p.reverse));
+            connect(side, &QComboBox::currentIndexChanged, this, [this](int i) {
+                m_params.both = i == 2;
+                m_params.reverse = i == 1;
+                preview();
+            });
+            auto* mode = group->addChoice(tr("Result"), {tr("New body"), tr("Merge"), tr("Cut")},
+                                          p.cut ? 2 : int(p.merge));
+            connect(mode, &QComboBox::currentIndexChanged, this, [this](int i) {
+                m_params.cut = i == 2;
+                m_params.merge = i == 1;
+                preview();
+            });
+        }
+    } else if (kind == Kind::Untrim) {
+        picks(group, true, tr("Pick the trimmed face"));
+        check(tr("Fill inner holes only"), p.holesOnly);
+    } else if (kind == Kind::Extend) {
+        length(tr("Distance"), p.length);
+        check(tr("Straight extension"), p.linear);
     } else if (kind != Kind::Offset && kind != Kind::Ruled) {
         sketchChoice(false);
     }
@@ -256,7 +485,8 @@ void SurfaceCommand::buildPanel() {
             preview();
         });
     }
-    const bool edges = kind == Kind::Planar || kind == Kind::Lofted || kind == Kind::Swept || kind == Kind::Ruled;
+    const bool edges = kind == Kind::Planar || kind == Kind::Lofted || kind == Kind::Swept ||
+                       kind == Kind::Ruled || fill || kind == Kind::Extend;
     if (edges) {
         picks(group, false, kind == Kind::Swept ? tr("Pick path edges") : tr("Pick edges"));
     }
@@ -264,7 +494,8 @@ void SurfaceCommand::buildPanel() {
         check(tr("Reverse"), p.reverse);
     }
     if (auto* view = m_host.activeView()) {
-        const bool faces = kind == Kind::Extruded || kind == Kind::Offset || kind == Kind::Revolved ||
+        const bool faces = fill || kind == Kind::Untrim || kind == Kind::Extruded ||
+                           kind == Kind::Offset || kind == Kind::Revolved ||
                            (kind == Kind::Ruled && p.ruling != doc::Ruling::Direction);
         view->viewer()->setSelectionFilter(faces, edges || kind == Kind::Revolved, false);
     }
@@ -304,7 +535,7 @@ void SurfaceCommand::selectionChanged() {
                 toggle(p.edges, ref);
                 if (p.kind == Kind::Swept) {
                     p.sketches.resize(1);
-                } else {
+                } else if (p.kind != Kind::Patch && p.kind != Kind::Boundary) {
                     p.sketches.clear();
                 }
             }
@@ -313,7 +544,7 @@ void SurfaceCommand::selectionChanged() {
             if (p.kind == Kind::Revolved) {
                 p.axis.emplace().face = ref;
                 p.line = 0;
-            } else if (p.kind == Kind::Offset) {
+            } else if (p.kind == Kind::Offset || p.kind == Kind::Boundary || p.kind == Kind::Patch) {
                 toggle(p.faces, ref);
             } else {
                 p.faces = {ref};
@@ -363,11 +594,18 @@ void SurfaceCommand::preview() {
     if (f.state == doc::FeatureState::Error || !f.after || f.after->bodies.empty()) {
         return;
     }
-    Handle(AIS_Shape) shown = new AIS_Shape(f.after->bodies.back().shape.shape);
-    shown->SetDisplayMode(AIS_Shaded);
-    shown->SetTransparency(0.35);
-    shown->SetColor(Quantity_Color(0.13, 0.76, 0.90, Quantity_TOC_sRGB));
-    view->viewer()->showTemporary(shown);
+    for (const auto& body : f.after->bodies) {
+        if (m_before && std::any_of(m_before->bodies.begin(), m_before->bodies.end(), [&](const auto& old) {
+                return body.shape.shape.IsSame(old.shape.shape);
+            })) {
+            continue;
+        }
+        Handle(AIS_Shape) shown = new AIS_Shape(body.shape.shape);
+        shown->SetDisplayMode(AIS_Shaded);
+        shown->SetTransparency(0.35);
+        shown->SetColor(Quantity_Color(0.13, 0.76, 0.90, Quantity_TOC_sRGB));
+        view->viewer()->showTemporary(shown);
+    }
 }
 
 bool SurfaceCommand::accept() {
@@ -401,6 +639,72 @@ void SurfaceCommand::cancel() {
     }
 }
 
+void MainWindow::runSurfaceToolsDemo() {
+    auto* d = activeDocument();
+    if (!d) {
+        return;
+    }
+    QUuid outline;
+    d->transact(tr("Boundary curves"), [&](doc::PartModel& m) {
+        auto& sk = m.sketches.emplace_back();
+        sk.name = tr("Sketch%1").arg(++m.sketchCount);
+        sketch::addRectangle(sk.sketch, {-20, -10}, {20, 10});
+        auto& entry = m.features.emplace_back();
+        entry.type = doc::FeatureType::Sketch;
+        entry.id = outline = sk.id;
+        return true;
+    });
+    const auto apply = [&](const doc::SurfaceParams& p) {
+        auto command = std::make_unique<SurfaceCommand>(*this, p.kind);
+        command->setParameters(p);
+        startCommand(std::move(command));
+        finishCommand(true);
+        if (m_command || d->model().bodies.empty()) {
+            spdlog::error("demo part-surface-tools: {} failed", doc::surfaceNames[static_cast<size_t>(p.kind)]);
+            return false;
+        }
+        return true;
+    };
+    doc::SurfaceParams p;
+    p.kind = Kind::Boundary;
+    p.sketches = {outline};
+    if (!apply(p)) {
+        return;
+    }
+    const auto sheet = d->model().bodies.front().id;
+    p = {};
+    p.kind = Kind::Trim;
+    p.bodies = {sheet};
+    p.plane.standard = 2;
+    if (!apply(p)) {
+        return;
+    }
+    p = {};
+    p.kind = Kind::Untrim;
+    const auto& half = d->model().bodies.front().named;
+    p.faces = {kernel::referenceTo(half, half.faces.front().first)};
+    if (!apply(p)) {
+        return;
+    }
+    p = {};
+    p.kind = Kind::Extend;
+    const auto& plate = d->model().bodies.front().named;
+    const TopExp_Explorer edge(plate.shape, TopAbs_EDGE);
+    p.edges = {kernel::edgeReferenceTo(plate, TopoDS::Edge(edge.Current()))};
+    p.length = 6;
+    if (!apply(p)) {
+        return;
+    }
+    p = {};
+    p.kind = Kind::Thicken;
+    p.bodies = {sheet};
+    p.length = 4;
+    p.both = true;
+    if (apply(p) && !d->model().bodies.front().isSurface()) {
+        spdlog::info("demo part-surface-tools: trimmed, restored, extended and thickened a boundary sheet");
+    }
+}
+
 void MainWindow::runSurfaceDemo() {
     auto* d = activeDocument();
     if (!d) {
@@ -431,10 +735,11 @@ void MainWindow::runSurfaceDemo() {
         top.sketch.addLine(-6, -23, 6, -17);
         return true;
     });
-    for (size_t i = 0; i < doc::surfaceNames.size(); ++i) {
+    for (size_t i = 0; i <= static_cast<size_t>(Kind::Ruled); ++i) {
         doc::SurfaceParams p;
         p.kind = static_cast<Kind>(i);
         switch (p.kind) {
+        default: return;
         case Kind::Planar: p.sketches = {plate}; break;
         case Kind::Extruded: p.sketches = {flange}; break;
         case Kind::Revolved:

@@ -4,9 +4,14 @@
 #include "doc/PartFile.h"
 #include "doc/Rebuild.h"
 #include "kernel/ShapeInfo.h"
+#include "kernel/Surfaces.h"
 #include "sketch/Operations.h"
 
+#include <BRepAdaptor_Surface.hxx>
+#include <BRepAlgoAPI_Common.hxx>
 #include <BRepBuilderAPI_MakeFace.hxx>
+#include <BRepPrimAPI_MakeHalfSpace.hxx>
+#include <BRep_Tool.hxx>
 #include <BRepPrimAPI_MakeBox.hxx>
 #include <BRep_Builder.hxx>
 #include <TopoDS_Compound.hxx>
@@ -66,6 +71,127 @@ void check(doc::PartModel& m, double area, int edges) {
 }
 
 } // namespace
+
+TEST(Surfaces, TrimAndThickenBenchmarkModel) {
+    auto m = bench::trimmedSheets();
+    doc::rebuild(m);
+    for (const auto& f : m.features) {
+        ASSERT_EQ(f.state, doc::FeatureState::Ok) << f.message.toStdString();
+    }
+    ASSERT_TRUE(bench::allBuilt(m));
+    ASSERT_EQ(m.bodies.size(), 6u);
+    for (size_t i = 0; i < m.bodies.size(); ++i) {
+        const auto& body = m.bodies[i];
+        const auto s = kernel::computeStats(body.shape);
+        EXPECT_TRUE(s.valid);
+        EXPECT_EQ(s.solids, 1);
+        EXPECT_NEAR(s.volume, 200, 1e-5);
+        EXPECT_NEAR(s.bbox[2], 5.0 * i - 1, 1e-5);
+        EXPECT_NEAR(s.bbox[5], 5.0 * i + 1, 1e-5);
+        EXPECT_NEAR(s.bbox[0], i % 2 ? 0 : -10, 1e-5);
+        for (TopExp_Explorer it(body.shape, TopAbs_FACE); it.More(); it.Next()) {
+            EXPECT_FALSE(body.named.namesOf(it.Current()).empty());
+        }
+    }
+}
+
+TEST(Surfaces, TrimmedSheetKeepsNamesThroughFileEditAndUndo) {
+    auto m = bench::trimmedSheets();
+    m.features.resize(4);
+    m.sketches.resize(1);
+    doc::rebuild(m);
+    ASSERT_TRUE(bench::allBuilt(m));
+    ASSERT_EQ(m.bodies.size(), 1u);
+    const auto& before = m.bodies.front().named;
+    std::vector<kernel::FaceRef> refs;
+    for (TopExp_Explorer it(before.shape, TopAbs_FACE); it.More(); it.Next()) {
+        refs.push_back(kernel::referenceTo(before, TopoDS::Face(it.Current())));
+    }
+    ASSERT_EQ(refs.size(), 6u);
+    QTemporaryDir dir;
+    const auto file = dir.filePath(QStringLiteral("trimmed.blpart"));
+    ASSERT_TRUE(doc::savePart(m, file));
+    auto opened = doc::loadPart(file);
+    ASSERT_TRUE(opened.ok);
+    doc::Document d(doc::DocumentType::Part, file, std::move(opened.model));
+    ASSERT_TRUE(d.transact(QStringLiteral("Thickness"), [](doc::PartModel& next) {
+        next.features.back().surface.length = 6;
+        return true;
+    }));
+    ASSERT_TRUE(bench::allBuilt(d.model()));
+    ASSERT_EQ(d.model().bodies.size(), 1u);
+    const auto& after = d.model().bodies.front().named;
+    EXPECT_NEAR(kernel::computeStats(after.shape).volume, 600, 1e-5);
+    for (const auto& ref : refs) {
+        EXPECT_EQ(kernel::resolve({&after}, ref).status, kernel::RefStatus::Exact) << ref.name;
+    }
+    d.undo();
+    EXPECT_NEAR(kernel::computeStats(d.model().bodies.front().shape).volume, 200, 1e-5);
+}
+
+TEST(Surfaces, CutCornerPatchAndTangency) {
+    const auto plane = BRepBuilderAPI_MakeFace(gp_Pln(gp_Pnt(10, 10, 6), gp_Dir(1, 1, 1))).Face();
+    const auto half = BRepPrimAPI_MakeHalfSpace(plane, gp_Pnt()).Solid();
+    const auto box = BRepAlgoAPI_Common(BRepPrimAPI_MakeBox(10, 10, 10).Shape(), half).Shape();
+    std::vector<TopoDS_Edge> rim;
+    for (TopExp_Explorer it(box, TopAbs_FACE); it.More(); it.Next()) {
+        const auto face = TopoDS::Face(it.Current());
+        if (kernel::signatureOf(face).area < 20) {
+            for (TopExp_Explorer e(face, TopAbs_EDGE); e.More(); e.Next()) {
+                rim.push_back(TopoDS::Edge(e.Current()));
+            }
+        }
+    }
+    ASSERT_EQ(rim.size(), 3u);
+    auto flat = kernel::fillSurface(rim, {}, {}, {}, false, "Flat");
+    EXPECT_NEAR(kernel::computeStats(flat.shape).area, 8 * std::sqrt(3.), 1e-6);
+    const auto adjacent = kernel::adjacentFaces(box, rim[0]);
+    ASSERT_EQ(adjacent.size(), 2u);
+    const auto side = kernel::signatureOf(adjacent[0]).area > 20 ? adjacent[0] : adjacent[1];
+    auto patch = kernel::fillSurface(rim, {side}, {}, {}, false, "Smooth");
+    auto face = patch.faces.front().first;
+    const auto mid = kernel::edgeSignatureOf(rim[0]).middle;
+    for (TopExp_Explorer it(face, TopAbs_EDGE); it.More(); it.Next()) {
+        const auto edge = TopoDS::Edge(it.Current());
+        if (kernel::edgeSignatureOf(edge).middle.Distance(mid) > 0.001) {
+            continue;
+        }
+        double a, b;
+        auto uv = BRep_Tool::CurveOnSurface(edge, face, a, b)->Value((a + b) / 2);
+        gp_Vec du, dv;
+        gp_Pnt at;
+        BRepAdaptor_Surface(face).D1(uv.X(), uv.Y(), at, du, dv);
+        EXPECT_TRUE(gp_Dir(du.Crossed(dv)).IsParallel(kernel::signatureOf(side).normal, 0.02));
+        return;
+    }
+    FAIL() << "Missing tangent edge";
+}
+
+TEST(Surfaces, KnitBoxAndBoundaryFromFourEdges) {
+    auto box = kernel::namedImport(BRepPrimAPI_MakeBox(12, 8, 5).Shape(), "Box");
+    std::vector<kernel::NamedShape> sheets;
+    for (const auto& [face, name] : box.faces) {
+        sheets.push_back(kernel::offsetSurface(face, 0, name));
+    }
+    ASSERT_EQ(sheets.size(), 6u);
+    const auto solid = kernel::knit(sheets, 0.001, true);
+    EXPECT_EQ(solid.faces.size(), 6u);
+    EXPECT_NEAR(kernel::computeStats(solid.shape).volume, 480, 1e-5);
+    for (const auto& [face, name] : solid.faces) {
+        EXPECT_EQ(kernel::resolve({&solid}, kernel::referenceTo(box, box.find(name).front())).status,
+                  kernel::RefStatus::Exact);
+    }
+    std::vector<TopoDS_Edge> rim;
+    const auto& side = solid.faces.front().first;
+    for (TopExp_Explorer it(side, TopAbs_EDGE); it.More(); it.Next()) {
+        rim.push_back(TopoDS::Edge(it.Current()));
+    }
+    ASSERT_EQ(rim.size(), 4u);
+    const auto flat = kernel::fillSurface(rim, {}, {}, {}, true, "Boundary");
+    EXPECT_NEAR(kernel::computeStats(flat.shape).area, kernel::signatureOf(side).area, 1e-6);
+    sheets.pop_back();
+    EXPECT_THROW(kernel::knit(sheets, 0.001, true), std::runtime_error);
+}
 
 TEST(Surfaces, BenchmarkModel) {
     auto m = bench::surfaceSheets();

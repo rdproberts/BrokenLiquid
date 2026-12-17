@@ -287,6 +287,12 @@ std::vector<Slot> slotsOf(PartModel& m) {
                 add("Angle", Kind::Angle, &f.surface.angle);
             } else if (f.surface.kind == SurfaceKind::Offset) {
                 add("Distance", Kind::Length, &f.surface.length, Slot::Range::Any);
+            } else if (f.surface.kind == SurfaceKind::Knit) {
+                add("Tolerance", Kind::Length, &f.surface.tolerance);
+            } else if (f.surface.kind == SurfaceKind::Thicken) {
+                add("Thickness", Kind::Length, &f.surface.length);
+            } else if (f.surface.kind == SurfaceKind::Extend) {
+                add("Distance", Kind::Length, &f.surface.length);
             } else if (f.surface.kind == SurfaceKind::Ruled) {
                 add("Length", Kind::Length, &f.surface.length);
             }

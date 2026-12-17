@@ -156,6 +156,14 @@ std::vector<Scenario> scenarios(const QString& partsDir) {
     });
 
     // --- Rebuilds -------------------------------------------------------------------------------
+    add("rebuild.trimmed-sheets.full", "Trim and thicken six boundary surfaces", [](Run& r) {
+        auto m = bench::trimmedSheets();
+        r.time([&] { doc::rebuild(m); });
+        r.check(bench::allBuilt(m) && m.bodies.size() == 6 &&
+                    std::all_of(m.bodies.begin(), m.bodies.end(), [](const auto& body) {
+                        return std::abs(kernel::computeStats(body.shape).volume - 200) < 1e-5;
+                    }), "a trimmed sheet failed");
+    });
     add("rebuild.surfaces.full", "Eight extruded sheets and a loft through their profiles", [](Run& r) {
         auto m = bench::surfaceSheets();
         r.time([&] { doc::rebuild(m); });

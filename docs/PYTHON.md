@@ -300,6 +300,7 @@ A part document.
 - `add_sheet_rule(material, thickness, radius, k_factor, *, relief='rectangle', relief_width=None, relief_depth=None)`: Save a local material rule with rectangle, round or tear relief for future parts.
 - `axis(ref, plane2=None, name="") -> Feature`: An axis from an edge or face, or where two planes cross.
 - `base_flange(sketch: Sketch, thickness=1.0, radius=1.0, *, k_factor=0.42, material="", depth=20.0, side='outside', relief='rectangle', relief_width=None, relief_depth=None, name="") -> Feature`: Create the sheet from a closed outline or extrude an open profile by depth. Side is outside, inside or centre. A material and thickness select a preset instead of the individual rules.
+- `boundary_surface(curves: list, *, tangent=None, name="") -> Feature`: Span two rails or a loop of two to four curves from sketches or edges. Pass adjacent faces for tangency.
 - `box(width, depth, height, *, on='Front', at=None, angle=0.0, reverse=False, cut=False, merge=True, name="") -> Feature`: A box centred on its base. Give the centre as (x, y) on a plane or flat face. Turn by angle in degrees.
 - `chamfer(edges, distance, distance2=None, angle=None, *, flip=False, name="") -> Feature`
 - `circular_pattern(what, axis, count, angle=360.0, *, name="") -> Feature`: Copies round an axis.
@@ -323,6 +324,7 @@ A part document.
 - `emboss(sketch: Sketch, face: Face, height=1.0, *, name="") -> Feature`: Raise a sketch's closed shapes and text from a face: a flat face parallel to the sketch, or a cylinder whose axis lies along the sketch plane, round which they wrap on the side the sketch's normal points to.
 - `engrave(sketch: Sketch, face: Face, depth=0.5, *, name="") -> Feature`: Cut a sketch's closed shapes and text into a face, flat or cylindrical, as for emboss.
 - `export(path, quality='normal')`: Writes the visible bodies as .step, .iges, .brep, .stl, .obj, .glb or .3mf. `quality` of the mesh: "coarse", "normal", "fine".
+- `extend_surface(edges, distance, *, linear=False, name="") -> Feature`: Extend free edges of one sheet along its surface or in straight tangent lines.
 - `extrude(sketch: Sketch, depth=None, *, cut=False, mid_plane=False, reverse=False, depth2=None, draft=None, merge=True, up_to=None, thin=None, thin_side='both', cap_ends=False, name="") -> Feature`: Extrudes a sketch. Use depth2 for the other direction or up_to for a face or plane. Set thin to the total wall thickness. thin_side='both' centres it, 'first' grows right along an open chain or outside a loop, 'second' grows left or inside. cap_ends closes both ends of a closed profile with the same thickness.
 - `extruded_surface(sketch: Sketch, depth=None, *, depth2=0.0, reverse=False, up_to=None, name="") -> Feature`: Extrude an open or closed chain by depth or up to a face. depth2 extends the opposite side.
 - `face_at(point) -> Face`: The face nearest to a point.
@@ -337,6 +339,7 @@ A part document.
 - `intersection_curve(faces, other, *, name="") -> Feature`: Where faces meet a plane ("Front", "Top", "Right" or a plane feature) or other faces: the curves along it.
 - `jog(line: Sketch, height, angle=90.0, *, fixed_other=False, reverse=False, radius=0.0, name="") -> Feature`: Offset the sheet by height with two opposite bends along a sketch line.
 - `joint(first: Body, second: Body, *, fingers=5, clearance=0.0, flip=False, name="") -> Feature`: Join two plates that run into each other: where they overlap is cut into fingers that go to one plate and the other in turn. A finger joint at a corner; tabs and slots where one plate's edge runs into the other. The end fingers stay on the first plate (the second with flip=True). Each slot is `clearance` longer than its finger.
+- `knit_surface(bodies: list, *, tolerance=0.001, solid=False, name="") -> Feature`: Join sheets that meet within the gap tolerance. Use solid=True to require a closed solid.
 - `linear_pattern(what, direction, spacing, count, *, direction2=None, spacing2=None, count2=2, reverse=False, reverse2=False, name="") -> Feature`: Copies features or bodies (None: every body) in rows.
 - `loft(profiles: list[Sketch], *, cut=False, ruled=False, merge=True, name="") -> Feature`
 - `lofted_surface(profiles: list, *, ruled=False, name="") -> Feature`: Loft a sheet through sketches or model edges in order. Use ruled=True for straight spans.
@@ -348,6 +351,7 @@ A part document.
 - `move_faces(faces, by: list=(0, 0, 0), *, axis='Z', angle=0.0, name="") -> Feature`: Turn faces about the given axis in degrees, then translate by (dx, dy, dz).
 - `offset_faces(faces, distance, *, name="") -> Feature`: Offset faces along their outward normals. A positive offset shrinks a bore.
 - `offset_surface(faces, distance=0.0, *, reverse=False, name="") -> Feature`: Copy one or more faces at a signed distance along their normals. Zero makes an independent copy.
+- `patch_surface(edges, *, tangent=None, points: list=(), guides: list=(), name="") -> Feature`: Fill a loop of edges. Supply tangent faces, points (XYZ triples in mm or reference points) and guide sketches.
 - `pattern(what, *, path=None, fill=None, count=None, spacing=None, turn=False, reverse=False, layout='square', angle=0.0, margin=0.0, skip: list[int]=[], merge=True, name="") -> Feature`: Copy features or bodies along a path sketch or connected model edges. The original is at station zero. Give count (default 3) and optionally spacing, otherwise use the whole path. Use turn=True to follow its tangent. Or fill a flat face or closed sketch with features on a 'square' or 'staggered' grid or 'rings' centred on the seed. Set spacing (default 10 mm), angle, boundary margin and optionally a count limit. Count includes the original, skip lists copy numbers starting at 1. Use merge=False for separate body copies.
 - `pipe(path, outer_diameter, wall=0.0, *, on=None, at=None, angle=0.0, cut=False, merge=True, name="") -> Feature`: A pipe along a sketch, a curve (such as a helix), an edge or a chain of edges. Zero wall makes a rod. Give on or at to relocate its start.
 - `planar_surface(boundary, *, name="") -> Feature`: Make a planar surface from a closed sketch or a loop of model edges.
@@ -378,8 +382,11 @@ A part document.
 - `sweep(profile: Sketch, path, *, cut=False, keep_normal=False, merge=True, name="") -> Feature`: Sweeps the closed contours of the profile sketch along a path: a sketch, or a curve such as a helix.
 - `swept_surface(profile: Sketch, path, *, keep_normal=False, name="") -> Feature`: Sweep a profile sketch along a sketch, a curve or joined model edges. keep_normal fixes its orientation.
 - `tab(sketch: Sketch, *, reverse=False, name="") -> Feature`: Join a closed outline to the sheet, one thickness along the sketch normal or its reverse.
+- `thicken_surface(body: Body, thickness, *, reverse=False, both=False, merge=False, cut=False, name="") -> Feature`: Turn a sheet into a solid. Reverse the side or split the total thickness equally on both sides. By default make a new body. Use merge or cut to change the solids it touches.
 - `thread(face: Face, size=None, *, diameter=None, pitch=None, length=None, offset=0.0, clearance=0.0, left_hand=False, flip=False, name="") -> Feature`: A modelled thread on a shaft or in a hole: its cylindrical face. size is a standard one ("M6x1", "M10x1.25", "1/4-20 UNC", "3/8-24 UNF", "G1/4"); without it, the metric size that suits the face, or a custom diameter and pitch. It starts at one end of the face (the other with flip=True), offset from it, and runs its whole length or length. clearance adds play for 3D printing.
 - `torus(ring_diameter, tube_diameter, *, on='Front', at=None, angle=0.0, cut=False, merge=True, name="") -> Feature`: A torus centred on the plane. Measure ring_diameter through the centres of the tube.
+- `trim_surface(body: Body, cutter, pieces: list[int]=[1], *, remove=False, name="") -> Feature`: Trim a sheet with a plane, sketch or body. Keep numbered pieces (from 1) or remove them. Plane cuts count from the negative side, sketch cuts along sketch X then Y, body cuts along Z then X and Y.
+- `untrim_surface(face: Face, *, holes_only=False, name="") -> Feature`: Restore the face bounds or just fill inner holes. A face of a solid makes a new sheet.
 - `web(sketch: Sketch, thickness, *, side='both', normal=False, reverse=False, draft=0.0, name="") -> Feature`: Bridge two walls with a rib. Put the open sketch ends on the walls. Growth stops at the floor or at the end of the shorter wall. The options are the same as for rib.
 
 ### Sketch

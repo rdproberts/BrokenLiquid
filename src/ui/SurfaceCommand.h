@@ -28,6 +28,9 @@ public:
 
 private:
     void buildPanel();
+    void sheetChoices(PanelGroup* group);
+    void trimChoices(PanelGroup* group);
+    void patchPoints(PanelGroup* group);
     void picks(PanelGroup* group, bool faces, const QString& prompt);
     void preview();
     doc::PartModel applied() const;

@@ -9,7 +9,10 @@ struct SplitTool {
     std::vector<TopoDS_Edge> edges;
     std::vector<int> ids;
     std::string key;
+    TopoDS_Shape cutter; // finite sheet or solid instead of a plane or sketch
 };
+
+std::vector<NamedShape> trimPieces(const NamedShape& body, const SplitTool& tool);
 
 // A miss returns no pieces and no error, as another body may still be cut.
 std::vector<NamedShape> splitBody(const NamedShape& body, const SplitTool& tool, std::string& error);

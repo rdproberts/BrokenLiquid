@@ -456,6 +456,13 @@ std::vector<kernel::FaceRef> surfaceFaces(const PyPart& part, const py::handle& 
     }
 }
 
+QUuid surfaceBody(const PyPart& part, const PyBody& body) {
+    if (!(part == body.part)) {
+        throw Error("The body belongs to another part.");
+    }
+    return body.get().id;
+}
+
 PyFeature addCurve(const PyPart& part, doc::CurveParams p, const std::string& name) {
     doc::Feature f;
     f.type = FeatureType::Curve;
@@ -1544,6 +1551,125 @@ void definePart(py::module_& m) {
         }, "edges"_a, "length"_a, py::kw_only(), "direction"_a = py::none(), "face"_a = py::none(),
            "tangent"_a = false, "reverse"_a = false, "name"_a = "",
            "Extend edges along a direction (default Z) or normal to a face. Use tangent=True along the face.")
+        .def("boundary_surface", [](const PyPart& part, const py::sequence& curves,
+                                    const py::object& tangent, const std::string& name) {
+            auto f = surface(doc::SurfaceKind::Boundary);
+            for (const auto& item : curves) {
+                if (py::isinstance<PySketch>(item)) {
+                    f.surface.sketches.push_back(sketchId(part, item.cast<PySketch>()));
+                } else {
+                    surfaceEdges(part, item, f.surface);
+                }
+            }
+            if (!tangent.is_none()) {
+                f.surface.faces = surfaceFaces(part, tangent);
+            }
+            return add(part, std::move(f), name);
+        }, "curves"_a, py::kw_only(), "tangent"_a = py::none(), "name"_a = "",
+           "Span two rails or a loop of two to four curves from sketches or edges. Pass adjacent faces for tangency.")
+        .def("patch_surface", [](const PyPart& part, const py::object& edges, const py::object& tangent,
+                                 const py::sequence& points, const py::sequence& guides, const std::string& name) {
+            auto f = surface(doc::SurfaceKind::Patch);
+            auto& p = f.surface;
+            surfaceEdges(part, edges, p);
+            if (!tangent.is_none()) {
+                p.faces = surfaceFaces(part, tangent);
+            }
+            for (const auto& item : points) {
+                auto& point = p.points.emplace_back();
+                if (py::isinstance<PyFeature>(item)) {
+                    const auto ref = item.cast<PyFeature>();
+                    if (!(ref.part == part) || ref.get().type != FeatureType::Point) {
+                        throw Error("Choose a reference point of this part.");
+                    }
+                    point.kind = doc::PointKind::Reference;
+                    point.ref.feature = ref.id;
+                } else {
+                    const auto at = pointOf(item);
+                    point.x = at.X();
+                    point.y = at.Y();
+                    point.z = at.Z();
+                }
+            }
+            for (const auto& item : guides) {
+                if (!py::isinstance<PySketch>(item)) {
+                    throw Error("Choose sketches for the guide curves.");
+                }
+                p.sketches.push_back(sketchId(part, item.cast<PySketch>()));
+            }
+            return add(part, std::move(f), name);
+        }, "edges"_a, py::kw_only(), "tangent"_a = py::none(), "points"_a = py::tuple(),
+           "guides"_a = py::tuple(), "name"_a = "",
+           "Fill a loop of edges. Supply tangent faces, points (XYZ triples in mm or reference points) and guide sketches.")
+        .def("knit_surface", [](const PyPart& part, const py::sequence& bodies, const py::object& tolerance,
+                                bool solid, const std::string& name) {
+            auto f = surface(doc::SurfaceKind::Knit);
+            for (const auto& item : bodies) {
+                if (!py::isinstance<PyBody>(item)) {
+                    throw Error("Choose surface bodies to join.");
+                }
+                const auto id = surfaceBody(part, item.cast<PyBody>());
+                auto& ids = f.surface.bodies;
+                if (std::find(ids.begin(), ids.end(), id) != ids.end()) {
+                    throw Error("Choose each sheet only once.");
+                }
+                ids.push_back(id);
+            }
+            f.surface.solid = solid;
+            f.surface.tolerance = lengthOf(tolerance, part.get().units());
+            return add(part, std::move(f), name);
+        }, "bodies"_a, py::kw_only(), "tolerance"_a = 0.001, "solid"_a = false, "name"_a = "",
+           "Join sheets that meet within the gap tolerance. Use solid=True to require a closed solid.")
+        .def("trim_surface", [](const PyPart& part, const PyBody& body, const py::object& cutter,
+                                const std::vector<int>& pieces, bool remove, const std::string& name) {
+            auto f = surface(doc::SurfaceKind::Trim);
+            auto& p = f.surface;
+            p.bodies = {surfaceBody(part, body)};
+            if (py::isinstance<PySketch>(cutter)) {
+                p.sketches = {sketchId(part, cutter.cast<PySketch>())};
+            } else if (py::isinstance<PyBody>(cutter)) {
+                p.cutter = surfaceBody(part, cutter.cast<PyBody>());
+            } else {
+                p.plane = planeRef(part, cutter);
+            }
+            p.pieces = pieces;
+            p.remove = remove;
+            return add(part, std::move(f), name);
+        }, "body"_a, "cutter"_a, "pieces"_a = std::vector<int>{1}, py::kw_only(), "remove"_a = false, "name"_a = "",
+           "Trim a sheet with a plane, sketch or body. Keep numbered pieces (from 1) or remove them. "
+           "Plane cuts count from the negative side, sketch cuts along sketch X then Y, body cuts along Z then X and Y.")
+        .def("untrim_surface", [](const PyPart& part, const PyFace& face, bool holesOnly, const std::string& name) {
+            auto f = surface(doc::SurfaceKind::Untrim);
+            sameDocument(part, face);
+            f.surface.faces = {face.ref};
+            f.surface.holesOnly = holesOnly;
+            return add(part, std::move(f), name);
+        }, "face"_a, py::kw_only(), "holes_only"_a = false, "name"_a = "",
+           "Restore the face bounds or just fill inner holes. A face of a solid makes a new sheet.")
+        .def("extend_surface", [](const PyPart& part, const py::object& edges, const py::object& distance,
+                                  bool linear, const std::string& name) {
+            auto f = surface(doc::SurfaceKind::Extend);
+            surfaceEdges(part, edges, f.surface);
+            f.surface.length = lengthOf(distance, part.get().units());
+            f.surface.linear = linear;
+            return add(part, std::move(f), name);
+        }, "edges"_a, "distance"_a, py::kw_only(), "linear"_a = false, "name"_a = "",
+           "Extend free edges of one sheet along its surface or in straight tangent lines.")
+        .def("thicken_surface", [](const PyPart& part, const PyBody& body, const py::object& thickness,
+                                   bool reverse, bool both, bool merge, bool cut, const std::string& name) {
+            auto f = surface(doc::SurfaceKind::Thicken);
+            auto& p = f.surface;
+            p.bodies = {surfaceBody(part, body)};
+            p.length = lengthOf(thickness, part.get().units());
+            p.reverse = reverse;
+            p.both = both;
+            p.merge = merge;
+            p.cut = cut;
+            return add(part, std::move(f), name);
+        }, "body"_a, "thickness"_a, py::kw_only(), "reverse"_a = false, "both"_a = false,
+           "merge"_a = false, "cut"_a = false, "name"_a = "",
+           "Turn a sheet into a solid. Reverse the side or split the total thickness equally on both sides. "
+           "By default make a new body. Use merge or cut to change the solids it touches.")
         .def(
             "sweep",
             [](const PyPart& p, const PySketch& profile, const py::object& path, bool cut, bool keepNormal, bool merge,

@@ -194,6 +194,124 @@ assert abs(p.volume-12000) < 1e-5
 )"));
 }
 
+TEST_F(Python, SurfaceTools) {
+    run(QStringLiteral(R"(
+p = bl.new_part()
+box = p.box(20,16,8)
+rim = box.end_cap.edges()
+p.boundary_surface(rim)
+assert abs(p.bodies[-1].area - 320) < 1e-5
+p.patch_surface(rim, points=[(0,0,10)])
+assert p.bodies[-1].area > 320
+p = bl.new_part()
+box = p.box(20,16,8)
+for face in box.faces():
+    p.offset_surface(face)
+p.knit_surface(p.bodies[1:], solid=True)
+assert len(p.bodies) == 2 and abs(p.bodies[-1].volume - 2560) < 1e-5
+p = bl.new_part()
+p.box(20,16,8)
+s = p.sketch()
+s.rectangle((-5,-4),(5,4))
+s.circle((0,0),1)
+p.planar_surface(s)
+p.untrim_surface(p.bodies[-1].faces()[0], holes_only=True)
+assert abs(p.bodies[-1].area - 80) < 1e-5
+p.trim_surface(p.bodies[-1], "Right", [1])
+assert abs(p.bodies[-1].area - 40) < 1e-5
+p.untrim_surface(p.bodies[-1].faces()[0])
+assert abs(p.bodies[-1].area - 80) < 1e-5
+p.extend_surface(p.bodies[-1].edges(parallel_to="Y")[0], 2)
+assert abs(p.bodies[-1].area - 96) < 1e-5
+p.save(FOLDER + "trim.blpart")
+q = bl.open(FOLDER + "trim.blpart")
+assert abs(q.bodies[-1].area - 96) < 1e-5
+q.set_value("ExtendSurface1.Distance", 3)
+assert abs(q.bodies[-1].area - 104) < 1e-5
+p = bl.new_part()
+p.box(20,16,8)
+s = p.sketch()
+s.rectangle((-5,-4),(5,4))
+p.planar_surface(s)
+for bad in (lambda: p.thicken_surface(p.bodies[-1],0),
+            lambda: p.trim_surface(p.bodies[-1],"Right",[3]),
+            lambda: p.knit_surface(p.bodies)):
+    try:
+        bad()
+        assert False
+    except bl.Error:
+        assert len(p.bodies) == 2 and p.bodies[-1].is_surface
+p.thicken_surface(p.bodies[-1],4,both=True,cut=True)
+assert len(p.bodies) == 1 and abs(p.volume - 2400) < 1e-5
+)"));
+}
+
+TEST_F(Python, SurfaceCuttersAndCurvedExtension) {
+    run(QStringLiteral(R"(
+from math import pi
+for mode in ["sketch","sheet","solid"]:
+    p = bl.new_part()
+    s = p.sketch()
+    s.rectangle((-10,-5),(10,5))
+    p.planar_surface(s)
+    if mode == "solid":
+        p.box(12,15,3,at=(6,0))
+        cutter = p.bodies[-1]
+    elif mode == "sketch":
+        cutter = p.sketch()
+        cutter.line((0,-8),(0,8))
+    else:
+        path = p.sketch(on="Right")
+        path.rectangle((-10,-10),(10,10))
+        p.planar_surface(path)
+        cutter = p.bodies[-1]
+    p.trim_surface(p.bodies[0],cutter,remove=True)
+    assert abs(p.bodies[0].area - 100) < 1e-5
+p = bl.new_part()
+c = p.cylinder(20,10)
+p.offset_surface(c.faces(type="cylinder")[0])
+e = p.bodies[-1].edges(type="circle")[0]
+p.extend_surface(e,3)
+assert abs(p.bodies[-1].area - 260*pi) < 1e-4
+p = bl.new_part()
+s = p.sketch()
+s.line((0,0),(10,0))
+s.line((10,0),(10,10))
+p.extruded_surface(s,5)
+p.thicken_surface(p.bodies[0],1,both=True)
+assert abs(p.volume - 100) < 1e-5, p.volume
+)"));
+}
+
+TEST_F(Python, SurfaceRailsKnitAndMerge) {
+    run(QStringLiteral(R"(
+p = bl.new_part()
+a = p.sketch()
+a.line((-5,0),(5,0))
+b = p.sketch()
+b.line((-5,8),(5,8))
+p.boundary_surface([a,b])
+assert abs(p.bodies[0].area - 80) < 1e-5
+s = p.sketch()
+s.rectangle((-5,8.002),(5,10))
+p.planar_surface(s)
+try:
+    p.knit_surface(p.bodies,tolerance=0.0001)
+    assert False
+except bl.Error:
+    assert len(p.bodies) == 2
+p.knit_surface(p.bodies,tolerance=0.01)
+assert len(p.bodies) == 1 and p.bodies[0].is_surface
+for reverse in [True,False]:
+    p = bl.new_part()
+    box = p.box(20,16,8)
+    p.offset_surface(box.end_cap)
+    p.thicken_surface(p.bodies[-1],2,reverse=reverse,merge=True)
+    assert len(p.bodies) == 1
+    assert abs(p.volume - (2560 if reverse else 3200)) < 1e-5
+)"));
+}
+
 TEST_F(Python, SurfaceFeatures) {
     run(QStringLiteral(R"(
 from math import pi

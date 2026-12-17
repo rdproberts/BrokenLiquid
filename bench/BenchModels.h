@@ -81,6 +81,7 @@ doc::PartModel curveFillPlate();
 
 // Open sheets for the surface rebuild scenario.
 doc::PartModel surfaceSheets();
+doc::PartModel trimmedSheets();
 
 // Whether every feature of a built model is Ok.
 bool allBuilt(const doc::PartModel& built);
