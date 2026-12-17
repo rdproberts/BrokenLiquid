@@ -23,4 +23,13 @@ NamedShape offsetSurface(const TopoDS_Face& face, double distance, const std::st
 NamedShape ruledSurface(const TopoDS_Edge& edge, const TopoDS_Face& support, bool tangent,
                         const std::optional<gp_Dir>& direction, double length, const std::string& key);
 
+NamedShape fillSurface(std::vector<TopoDS_Edge> edges, const std::vector<TopoDS_Face>& supports,
+                       const std::vector<gp_Pnt>& points, const std::vector<TopoDS_Edge>& guides,
+                       bool boundary, const std::string& key);
+NamedShape knit(const std::vector<NamedShape>& sheets, double tolerance, bool solid);
+NamedShape untrim(const TopoDS_Face& face, bool holesOnly, const std::string& key);
+NamedShape extend(const NamedShape& sheet, const std::vector<TopoDS_Edge>& edges, double distance,
+                  bool linear, const std::string& key);
+NamedShape thicken(const NamedShape& sheet, double thickness, bool both, const std::string& key);
+
 } // namespace bl::kernel

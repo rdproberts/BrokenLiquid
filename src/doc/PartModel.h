@@ -515,8 +515,11 @@ struct ScaleParams {
     bool operator==(const ScaleParams&) const = default;
 };
 
-enum class SurfaceKind { Planar, Extruded, Revolved, Swept, Lofted, Offset, Ruled };
-inline constexpr std::array surfaceNames{"Planar", "Extruded", "Revolved", "Swept", "Lofted", "Offset", "Ruled"};
+enum class SurfaceKind {
+    Planar, Extruded, Revolved, Swept, Lofted, Offset, Ruled, Boundary, Patch, Knit, Trim, Untrim, Extend, Thicken
+};
+inline constexpr std::array surfaceNames{"Planar", "Extruded", "Revolved", "Swept", "Lofted", "Offset", "Ruled",
+                                         "Boundary", "Patch", "Knit", "Trim", "Untrim", "Extend", "Thicken"};
 
 enum class Ruling { Direction, Normal, Tangent };
 
@@ -534,6 +537,20 @@ struct SurfaceParams {
     bool keepNormal = false;
     bool ruled = false;
     Ruling ruling = Ruling::Direction;
+
+    std::vector<PointParams> points; // patch constraints, alongside the guide sketches
+    std::vector<QUuid> bodies;    // knit inputs, trim target or sheet to thicken
+    double tolerance = 0.001;
+    bool solid = false;
+    PlaneRef plane;
+    QUuid cutter;
+    std::vector<int> pieces{1};
+    bool remove = false;
+    bool holesOnly = false;
+    bool linear = false;
+    bool both = false;
+    bool cut = false;
+    bool merge = false;
 
     bool operator==(const SurfaceParams&) const = default;
 };
@@ -847,7 +864,7 @@ struct PartModel {
     int embossCount = 0, engraveCount = 0;
     int jointCount = 0, dogboneCount = 0;
     int splitBodyCount = 0, splitFaceCount = 0, scaleCount = 0;
-    std::array<int, 7> surfaceCounts{};
+    std::array<int, surfaceNames.size()> surfaceCounts{};
     // Data of add-ons (ADR 0009), kept as read and written back unchanged when the add-on that
     // owns it is not installed: the "addons" object of model.json (as JSON text) and the files
     // under addons/ in the part file.

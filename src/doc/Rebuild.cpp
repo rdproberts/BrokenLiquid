@@ -1087,12 +1087,12 @@ void applyTool(Feature& f, const kernel::NamedShape& tool, bool cut, bool merge,
     }
     bool touched = false;
     QString why;
-    const bool primitive = f.type == FeatureType::Primitive;
-    if (!applyToolTo(state, tool, cut, merge, f.body, f.id, &touched, &why, primitive)) {
+    const bool requireRemoval = f.type == FeatureType::Primitive || f.type == FeatureType::Surface;
+    if (!applyToolTo(state, tool, cut, merge, f.body, f.id, &touched, &why, requireRemoval)) {
         setError(f, why);
     } else if (cut && !touched) {
-        setError(f, primitive ? tr("The cut removes no material. Check the position and direction.")
-                              : tr("The cut does not touch any body."));
+        setError(f, requireRemoval ? tr("The cut removes no material. Check the position and direction.")
+                                   : tr("The cut does not touch any body."));
     }
 }
 
@@ -3518,7 +3518,10 @@ void rebuild(PartModel& m, const PartModel* previous) {
                     }
                 }
                 if (f.state != FeatureState::Error) {
-                    buildSurface(m, f, next, path);
+                    const auto solid = buildSurface(m, f, next, path);
+                    if (!solid.isNull()) {
+                        applyTool(f, solid, f.surface.cut, f.surface.merge, next);
+                    }
                 }
                 break;
             }

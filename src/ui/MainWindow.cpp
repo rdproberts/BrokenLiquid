@@ -173,6 +173,8 @@ const char* const kDocumentCommands[] = {
     "features.mirror", "features.linearPattern", "features.circularPattern", "features.curvePattern",
     "features.planar-surface", "features.extruded-surface", "features.revolved-surface", "features.swept-surface",
     "features.lofted-surface", "features.offset-surface", "features.ruled-surface",
+    "features.boundary-surface", "features.patch-surface", "features.knit-surface",
+    "features.trim-surface", "features.untrim-surface", "features.extend-surface", "features.thicken-surface",
     "features.fillPattern", "features.hole", "features.sweep",
     "features.sweepCut", "features.loft", "features.loftCut", "features.box", "features.cylinder",
     "features.sphere", "features.cone", "features.torus", "features.spring", "features.pipe",
@@ -1004,7 +1006,9 @@ void MainWindow::buildMenus() {
     addAll(insert->addMenu(tr("Primitives")), {"features.box", "features.cylinder", "features.sphere",
                                               "features.cone", "features.torus", "features.spring", "features.pipe"});
     addAll(insert->addMenu(tr("Surfaces")), {"features.planar-surface", "features.extruded-surface", "features.revolved-surface",
-                                "features.swept-surface", "features.lofted-surface", "features.offset-surface", "features.ruled-surface"});
+                                "features.swept-surface", "features.lofted-surface", "features.offset-surface", "features.ruled-surface",
+                                "features.boundary-surface", "features.patch-surface", "features.knit-surface",
+                                "features.trim-surface", "features.untrim-surface", "features.extend-surface", "features.thicken-surface"});
     addAll(insert->addMenu(tr("Sheet Metal")), {"features.base-flange", "features.edge-flange",
         "features.mitre-flange", "features.tab", "features.sketched-bend", "features.hem",
         "features.jog", "features.sheet-corner"});
@@ -1133,7 +1137,9 @@ void MainWindow::buildCommandBar() {
                                                          "features.cone", "features.torus", "features.spring", "features.pipe"});
     m_commandBar->addFlyout(features, tr("Surfaces"),
                             {"features.planar-surface", "features.extruded-surface", "features.revolved-surface",
-                                "features.swept-surface", "features.lofted-surface", "features.offset-surface", "features.ruled-surface"});
+                                "features.swept-surface", "features.lofted-surface", "features.offset-surface", "features.ruled-surface",
+                                "features.boundary-surface", "features.patch-surface", "features.knit-surface",
+                                "features.trim-surface", "features.untrim-surface", "features.extend-surface", "features.thicken-surface"});
     m_commandBar->addFlyout(features, tr("Sheet Metal"), {"features.base-flange", "features.edge-flange",
         "features.mitre-flange", "features.tab", "features.sketched-bend", "features.hem",
         "features.jog", "features.sheet-corner"});
@@ -3650,6 +3656,10 @@ void MainWindow::runDemo(const QString& demo) {
     }
     if (m_activeView->assembly()) {
         runAssemblyDemo(demo);
+        return;
+    }
+    if (demo == QLatin1String("part-surface-tools")) {
+        runSurfaceToolsDemo();
         return;
     }
     if (demo == QLatin1String("part-surfaces")) {

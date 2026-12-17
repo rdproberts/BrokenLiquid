@@ -9,7 +9,9 @@
 #include <BRepBuilderAPI_GTransform.hxx>
 #include <BRepBuilderAPI_MakeFace.hxx>
 #include <BRepPrimAPI_MakePrism.hxx>
+#include <BRep_Builder.hxx>
 #include <TopExp.hxx>
+#include <TopoDS_Shell.hxx>
 #include <TopExp_Explorer.hxx>
 #include <NCollection_IndexedMap.hxx>
 #include <TopTools_ShapeMapHasher.hxx>
@@ -19,6 +21,7 @@
 #include <array>
 #include <cmath>
 #include <map>
+#include <stdexcept>
 
 namespace bl::kernel {
 namespace {
@@ -76,10 +79,11 @@ bool split(BRepAlgoAPI_Splitter& op, const TopoDS_Shape& body, const NCollection
 
 } // namespace
 
-std::vector<NamedShape> splitBody(const NamedShape& body, const SplitTool& tool, std::string& error) {
+static NCollection_List<TopoDS_Shape> cuttingShapes(const SplitTool& tool, NamedShape& cutter) {
     NCollection_List<TopoDS_Shape> tools;
-    NamedShape cutter;
-    if (tool.edges.empty()) {
+    if (!tool.cutter.IsNull()) {
+        tools.Append(tool.cutter);
+    } else if (tool.edges.empty()) {
         const auto face = BRepBuilderAPI_MakeFace(gp_Pln(tool.plane)).Face();
         tools.Append(face);
         cutter.add(face, "Plane");
@@ -94,6 +98,80 @@ std::vector<NamedShape> splitBody(const NamedShape& body, const SplitTool& tool,
             cutter.add(face, "Curve(" + std::to_string(tool.ids[i]) + ")");
         }
     }
+    return tools;
+}
+
+std::vector<NamedShape> trimPieces(const NamedShape& body, const SplitTool& tool) {
+    NamedShape cutter;
+    BRepAlgoAPI_Splitter op;
+    if (!split(op, body.shape, cuttingShapes(tool, cutter)) ||
+        count(op.Shape(), TopAbs_FACE) <= count(body.shape, TopAbs_FACE)) {
+        throw std::runtime_error("Choose a cutter that crosses the sheet or makes a closed outline on it.");
+    }
+
+    // Walk across old seams but stop at the new cut, so a folded sheet
+    // cut in half gives two choices even when each half has many faces.
+    // A cutter flush with the sheet can leave an imprint which the
+    // splitter does not list among the transverse section edges.
+    NCollection_IndexedMap<TopoDS_Shape, TopTools_ShapeMapHasher> seams;
+    for (TopExp_Explorer it(body.shape, TopAbs_EDGE); it.More(); it.Next()) {
+        seams.Add(it.Current());
+        for (const auto& edge : op.Modified(it.Current())) {
+            seams.Add(edge);
+        }
+    }
+    for (const auto& edge : op.SectionEdges()) {
+        if (seams.Contains(edge)) {
+            seams.RemoveKey(edge);
+        }
+    }
+    std::vector<TopoDS_Face> remaining;
+    for (TopExp_Explorer it(op.Shape(), TopAbs_FACE); it.More(); it.Next()) {
+        remaining.push_back(TopoDS::Face(it.Current()));
+    }
+    std::vector<NamedShape> pieces;
+    while (!remaining.empty()) {
+        BRep_Builder builder;
+        TopoDS_Shell shell;
+        builder.MakeShell(shell);
+        NCollection_IndexedMap<TopoDS_Shape, TopTools_ShapeMapHasher> seen;
+        auto add = [&](const TopoDS_Face& face) {
+            builder.Add(shell, face);
+            TopExp::MapShapes(face, TopAbs_EDGE, seen);
+        };
+        add(remaining.back());
+        remaining.pop_back();
+        while (std::erase_if(remaining, [&](const TopoDS_Face& face) {
+            for (TopExp_Explorer it(face, TopAbs_EDGE); it.More(); it.Next()) {
+                if (seen.Contains(it.Current()) && seams.Contains(it.Current())) {
+                    add(face);
+                    return true;
+                }
+            }
+            return false;
+        })) {
+        }
+        auto& piece = pieces.emplace_back();
+        piece.shape = shell;
+        carryNames(op, body, piece);
+    }
+    const auto order = [&](const NamedShape& piece) {
+        GProp_GProps props;
+        surfaceProperties(piece.shape, props);
+        return std::pair{position(tool, props.CentreOfMass()), props.Mass()};
+    };
+    std::stable_sort(pieces.begin(), pieces.end(), [&](const auto& a, const auto& b) {
+        return order(a) < order(b);
+    });
+    for (size_t i = 0; i < pieces.size(); ++i) {
+        nameRegions(pieces[i], tool, tool.key + "/Piece" + std::to_string(i + 1), true);
+    }
+    return pieces;
+}
+
+std::vector<NamedShape> splitBody(const NamedShape& body, const SplitTool& tool, std::string& error) {
+    NamedShape cutter;
+    const auto tools = cuttingShapes(tool, cutter);
     BRepAlgoAPI_Splitter op;
     if (!split(op, body.shape, tools)) {
         error = "The cutter could not split this body. Check where it meets the body.";

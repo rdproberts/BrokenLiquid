@@ -1,6 +1,7 @@
 #include "doc/Surface.h"
 
 #include "doc/Rebuild.h"
+#include "kernel/SplitScale.h"
 #include "kernel/Surfaces.h"
 #include "sketch/Operations.h"
 
@@ -68,7 +69,58 @@ kernel::NamedShape group(const std::vector<kernel::NamedShape>& parts) {
 
 } // namespace
 
-void buildSurface(const PartModel& model, Feature& f, BuildState& state, const TopoDS_Wire& curve) {
+std::vector<kernel::NamedShape> surfaceTrimPieces(const PartModel& model, const BuildState& state,
+                                                  const SurfaceParams& p, const QUuid& id, bool& repaired) {
+    const auto body = [&](const QUuid& which) -> const BuiltBody* {
+        for (const auto& b : state.bodies) {
+            if (b.id == which) {
+                return &b;
+            }
+        }
+        return nullptr;
+    };
+    const auto* target = p.bodies.empty() ? nullptr : body(p.bodies.front());
+    if (!target || !target->isSurface()) {
+        throw std::runtime_error("Choose a surface body.");
+    }
+    kernel::SplitTool tool;
+    tool.key = namingKey(id);
+    if (!p.cutter.isNull()) {
+        const auto* cutter = body(p.cutter);
+        if (!cutter || cutter == target) {
+            throw std::runtime_error("Choose another surface or solid to trim with.");
+        }
+        tool.cutter = cutter->shape.shape;
+    } else if (!p.sketches.empty()) {
+        const auto* sk = model.sketch(p.sketches.front());
+        if (!sk) {
+            throw std::runtime_error("Choose a cutting sketch.");
+        }
+        tool.plane = sk->plane;
+        tool.edges = kernel::sketchEdges(sk->sketch, sk->plane);
+        for (const auto& c : sk->sketch.curves()) {
+            if (!c.construction) {
+                tool.ids.push_back(c.id);
+            }
+        }
+        if (tool.edges.empty() || tool.edges.size() != tool.ids.size()) {
+            throw std::runtime_error("Choose a sketch with usable cutting curves.");
+        }
+    } else {
+        kernel::RefStatus status = kernel::RefStatus::Exact;
+        QString why;
+        const auto plane = resolvePlane(p.plane, state, &why, &status);
+        if (!plane) {
+            throw std::runtime_error(why.toStdString());
+        }
+        tool.plane = *plane;
+        repaired |= status != kernel::RefStatus::Exact;
+    }
+    return kernel::trimPieces(target->shape, tool);
+}
+
+kernel::NamedShape buildSurface(const PartModel& model, Feature& f, BuildState& state,
+                                const TopoDS_Wire& curve) {
     const auto& p = f.surface;
     const auto key = namingKey(f.id);
     std::vector<const kernel::NamedShape*> shapes;
@@ -111,6 +163,22 @@ void buildSurface(const PartModel& model, Feature& f, BuildState& state, const T
         }
         return *found;
     };
+    const auto findBody = [&](const QUuid& id) -> BuiltBody* {
+        for (auto& b : state.bodies) {
+            if (b.id == id) {
+                return &b;
+            }
+        }
+        return nullptr;
+    };
+    const auto sheet = [&](const QUuid& id) -> BuiltBody& {
+        auto* b = findBody(id);
+        if (!b || !b->isSurface()) {
+            throw std::runtime_error("Choose a surface body.");
+        }
+        return *b;
+    };
+    bool edited = false;
     const double sign = p.reverse ? -1 : 1;
     std::vector<kernel::NamedShape> parts;
     switch (p.kind) {
@@ -220,19 +288,146 @@ void buildSurface(const PartModel& model, Feature& f, BuildState& state, const T
                                                   sign * p.length, key + "/Rule(" + names[i] + ")"));
         }
         break;
+    case SurfaceKind::Boundary:
+    case SurfaceKind::Patch: {
+        std::vector<TopoDS_Edge> guides;
+        std::vector<gp_Pnt> points;
+        for (size_t i = 0; i < p.sketches.size(); ++i) {
+            const auto& sk = sketchAt(i);
+            auto curves = kernel::sketchEdges(sk.sketch, sk.plane);
+            auto& list = p.kind == SurfaceKind::Boundary ? edges : guides;
+            list.insert(list.end(), curves.begin(), curves.end());
+        }
+        for (const auto& point : p.points) {
+            if (point.kind == PointKind::Coordinates) {
+                points.emplace_back(point.x, point.y, point.z);
+            } else {
+                const auto at = resolvePoint(point.ref, state);
+                if (!at) {
+                    throw std::runtime_error("A patch point is missing. Choose another point.");
+                }
+                points.push_back(*at);
+            }
+        }
+        parts.push_back(kernel::fillSurface(edges, faces, points, guides, p.kind == SurfaceKind::Boundary,
+                                            key + "/Fill"));
+        break;
     }
-    auto body = group(parts);
-    if (!kernel::isSurface(body.shape)) {
-        throw std::runtime_error("The curves did not make a surface.");
+    case SurfaceKind::Knit: {
+        for (const auto& id : p.bodies) {
+            parts.push_back(sheet(id).shape);
+        }
+        auto sewn = kernel::knit(parts, p.tolerance, p.solid);
+        sheet(p.bodies.front()).shape = std::move(sewn);
+        std::erase_if(state.bodies, [&](const auto& body) {
+            return std::find(p.bodies.begin() + 1, p.bodies.end(), body.id) != p.bodies.end();
+        });
+        return {};
     }
-    if (f.body.isNull()) {
-        f.body = QUuid::createUuid();
+    case SurfaceKind::Trim: {
+        auto& target = sheet(p.bodies.empty() ? QUuid{} : p.bodies.front());
+        const auto pieces = surfaceTrimPieces(model, state, p, f.id, repaired);
+        const int count = static_cast<int>(pieces.size());
+        if (p.pieces.empty() || std::any_of(p.pieces.begin(), p.pieces.end(),
+                                           [count](int i) { return i < 1 || i > count; })) {
+            throw std::runtime_error(tr("Choose piece numbers from 1 to %1.").arg(count).toStdString());
+        }
+        for (int i = 0; i < count; ++i) {
+            const bool selected = std::find(p.pieces.begin(), p.pieces.end(), i + 1) != p.pieces.end();
+            if (selected != p.remove) {
+                parts.push_back(pieces[static_cast<size_t>(i)]);
+            }
+        }
+        if (parts.empty() || parts.size() == pieces.size()) {
+            throw std::runtime_error("Keep at least one piece and remove at least one.");
+        }
+        target.shape = group(parts);
+        edited = true;
+        break;
     }
-    state.bodies.push_back({f.body, f.id, std::move(body)});
+    case SurfaceKind::Untrim: {
+        if (faces.size() != 1) {
+            throw std::runtime_error("Choose one face to untrim.");
+        }
+        const auto& face = faces.front();
+        auto restored = kernel::untrim(face, p.holesOnly, key + "/Restored");
+        for (auto& body : state.bodies) {
+            if (!body.isSurface() || body.shape.namesOf(face).empty()) {
+                continue;
+            }
+            // A trim on an infinite plane has no finite natural ends. Recover
+            // the face before the cut when the sheet came from a trim.
+            if (!p.holesOnly && body.shape.faces.size() == 1) {
+                for (int i = model.featureIndex(f.id) - 1; i > 0; --i) {
+                    const auto& trim = model.features[static_cast<size_t>(i)];
+                    const auto& before = model.features[static_cast<size_t>(i - 1)].after;
+                    if (!before || trim.type != FeatureType::Surface || trim.surface.kind != SurfaceKind::Trim ||
+                        !p.faces.front().name.starts_with(namingKey(trim.id) + "/Piece")) {
+                        continue;
+                    }
+                    for (const auto& old : before->bodies) {
+                        if (old.id == body.id && old.shape.faces.size() == 1) {
+                            restored = kernel::untrim(old.shape.faces.front().first, true, key + "/Restored");
+                        }
+                    }
+                    break;
+                }
+            }
+            parts.push_back(restored);
+            for (const auto& [other, name] : body.shape.faces) {
+                if (!other.IsSame(face)) {
+                    parts.push_back({other, {{other, name}}});
+                }
+            }
+            body.shape = parts.size() == 1 ? restored : kernel::knit(parts, 1e-6, false);
+            break;
+        }
+        if (parts.empty()) {
+            parts.push_back(restored); // a solid face makes a new sheet
+        } else {
+            edited = true;
+        }
+        break;
+    }
+    case SurfaceKind::Extend: {
+        if (edges.empty()) {
+            throw std::runtime_error("Choose the sheet edges to extend.");
+        }
+        const auto it = std::find_if(state.bodies.begin(), state.bodies.end(), [&](const auto& body) {
+            return body.isSurface() && !kernel::adjacentFaces(body.shape.shape, edges.front()).empty();
+        });
+        if (it == state.bodies.end()) {
+            throw std::runtime_error("Choose free edges on a surface body.");
+        }
+        it->shape = kernel::extend(it->shape, edges, p.length, p.linear, key);
+        edited = true;
+        break;
+    }
+    case SurfaceKind::Thicken: {
+        auto& body = sheet(p.bodies.empty() ? QUuid{} : p.bodies.front());
+        if (!(p.length > 0)) {
+            throw std::runtime_error("Enter a positive thickness.");
+        }
+        auto solid = kernel::thicken(body.shape, p.both ? p.length : sign * p.length, p.both, key);
+        std::erase_if(state.bodies, [&](const auto& b) { return b.id == p.bodies.front(); });
+        return solid;
+    }
+    }
+    if (!edited) {
+        auto body = group(parts);
+        if (!kernel::isSurface(body.shape)) {
+            throw std::runtime_error("The curves did not make a surface.");
+        }
+        if (f.body.isNull()) {
+            f.body = QUuid::createUuid();
+        }
+        state.bodies.push_back({f.body, f.id, std::move(body)});
+    }
     if (repaired) {
         f.state = FeatureState::Warning;
         f.message = tr("A surface reference was matched by shape. Check the result.");
     }
+    return {};
 }
 
 } // namespace bl::doc

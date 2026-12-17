@@ -6,6 +6,11 @@
 
 namespace bl::doc {
 
-void buildSurface(const PartModel& model, Feature& feature, BuildState& state, const TopoDS_Wire& curve);
+// Sheet operations edit the state. A thickened sheet returns a solid for the usual add or cut.
+kernel::NamedShape buildSurface(const PartModel& model, Feature& feature, BuildState& state,
+                                const TopoDS_Wire& curve);
+
+std::vector<kernel::NamedShape> surfaceTrimPieces(const PartModel& model, const BuildState& state,
+                                                  const SurfaceParams& p, const QUuid& id, bool& repaired);
 
 } // namespace bl::doc

@@ -444,6 +444,36 @@ doc::PartModel surfaceSheets() {
     return m;
 }
 
+doc::PartModel trimmedSheets() {
+    doc::PartModel m;
+    const auto add = [&](doc::SurfaceKind kind) -> doc::Feature& {
+        auto& f = m.features.emplace_back();
+        f.type = doc::FeatureType::Surface;
+        f.surface.kind = kind;
+        return f;
+    };
+    for (int i = 0; i < 6; ++i) {
+        auto& sk = m.sketches.emplace_back();
+        sk.plane.SetLocation(gp_Pnt(0, 0, i * 5));
+        sketch::addRectangle(sk.sketch, {-10, -5}, {10, 5});
+        auto& entry = m.features.emplace_back();
+        entry.type = doc::FeatureType::Sketch;
+        entry.id = sk.id;
+        auto& flat = add(doc::SurfaceKind::Boundary);
+        flat.surface.sketches = {sk.id};
+        const auto sheet = flat.body = QUuid::createUuid();
+        auto& trim = add(doc::SurfaceKind::Trim).surface;
+        trim.bodies = {sheet};
+        trim.plane.standard = 2;
+        trim.remove = i % 2 != 0;
+        auto& solid = add(doc::SurfaceKind::Thicken).surface;
+        solid.bodies = {sheet};
+        solid.length = 2;
+        solid.both = true;
+    }
+    return m;
+}
+
 bool allBuilt(const doc::PartModel& built) {
     for (const doc::Feature& f : built.features) {
         if (f.state != doc::FeatureState::Ok) {
