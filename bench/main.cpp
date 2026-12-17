@@ -17,6 +17,7 @@
 
 #include "assembly/AssemblyFile.h"
 #include "assembly/AssemblyRebuild.h"
+#include "assembly/Motion.h"
 #include "assembly/Interference.h"
 #include "assembly/StandardParts.h"
 #include "assembly/Urdf.h"
@@ -901,6 +902,18 @@ std::vector<Scenario> scenarios(const QString& partsDir) {
             assembly::solve(m, assembly::Drag{first.id, rim, now.Transformed(step)});
         });
         r.check(allMated(m) && std::abs(m.components.at(4).placement.position.X() - x) > 0.5, "the rack did not move");
+    });
+    add("assembly.motion.cam", "Drive three gears, a rack and a cam over 360 frames", [](Run& r) {
+        QTemporaryDir dir;
+        auto m = bench::drivenCam(dir.path()).model;
+        assembly::PartCache cache;
+        assembly::rebuild(m, cache, dir.path());
+        std::shared_ptr<const assembly::Recording> result;
+        r.time([&] { result = assembly::recordMotion(m, m.studies.front()); });
+        r.check(result && result->stopped.isEmpty() && result->frames.size() == 360 &&
+                    std::abs(result->frames.front().poses.back().position.Y() -
+                             result->frames[180].poses.back().position.Y()) > 8,
+                "the geared cam did not lift its follower");
     });
     add("assembly.drag.cam", "One step of turning a cam whose follower rides on it in a slot", [](Run& r) {
         QTemporaryDir dir;

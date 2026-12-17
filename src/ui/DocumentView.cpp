@@ -257,8 +257,7 @@ bool DocumentView::hasGeometry() const {
     return m_document && !m_document->model().bodies.empty();
 }
 
-void DocumentView::syncAssembly() {
-    const assembly::AssemblyModel& model = m_assembly->model();
+void DocumentView::showAssembly(const assembly::AssemblyModel& model) {
     const Handle(AIS_InteractiveContext)& ctx = m_viewer->context();
     auto shown = [&model](const QUuid& id) {
         const assembly::Component* c = model.component(id);
@@ -320,7 +319,7 @@ void DocumentView::syncAssembly() {
             }
         }
     }
-    syncExplodeLines();
+    syncExplodeLines(model);
     if (!m_fitted && hasGeometry() && m_viewer->isGlReady()) {
         m_fitted = true;
         m_viewer->setStandardView(render::StandardView::Isometric);
@@ -328,9 +327,9 @@ void DocumentView::syncAssembly() {
     m_viewer->redraw();
 }
 
-void DocumentView::syncExplodeLines() {
+void DocumentView::syncExplodeLines(const assembly::AssemblyModel& model) {
     std::vector<std::pair<gp_Pnt, gp_Pnt>> lines;
-    for (const assembly::ExplodeLine& l : m_assembly->model().explodeLines) {
+    for (const assembly::ExplodeLine& l : model.explodeLines) {
         lines.emplace_back(l.from, l.to);
     }
     const bool same = lines.size() == m_explodeShown.size() &&
@@ -371,7 +370,7 @@ void DocumentView::setBodiesOverride(std::optional<std::vector<doc::Body>> bodie
 
 void DocumentView::sync() {
     if (m_assembly) {
-        syncAssembly();
+        showAssembly(m_assembly->model());
         return;
     }
     const doc::PartModel& model = m_document->model();

@@ -29,6 +29,7 @@ struct PartModel;
 }
 namespace bl::assembly {
 class AssemblyDocument;
+struct AssemblyModel;
 }
 namespace bl::drawing {
 class DrawingDocument;
@@ -113,11 +114,12 @@ public:
     // Shows these bodies instead of the model's (a command editing a feature shows the model as it
     // was before that feature); nullopt goes back to the model.
     void setBodiesOverride(std::optional<std::vector<doc::Body>> bodies);
+    // Motion playback changes the view only, leaving the design placements untouched.
+    void showAssembly(const assembly::AssemblyModel& model);
 
 private:
     void sync();
-    void syncAssembly();
-    void syncExplodeLines();
+    void syncExplodeLines(const assembly::AssemblyModel& model);
     bool hasGeometry() const;
 
     struct Entry {

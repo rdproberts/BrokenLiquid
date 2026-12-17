@@ -92,6 +92,7 @@ target_link_libraries(bl_doc PUBLIC bl::kernel bl::sketch Qt6::Core Qt6::Gui PRI
 # --- assembly: assembly documents, mates and the mate solver ----------------------------------------
 add_library(bl_assembly STATIC
     assembly/AssemblyDocument.cpp assembly/AssemblyDocument.h
+    assembly/Motion.cpp          assembly/Motion.h
     assembly/AssemblyExchange.cpp assembly/AssemblyExchange.h
     assembly/AssemblyFile.cpp     assembly/AssemblyFile.h
     assembly/AssemblyModel.cpp    assembly/AssemblyModel.h
@@ -230,6 +231,7 @@ add_library(bl_ui STATIC
     ui/BomDialog.cpp         ui/BomDialog.h
     ui/ComponentDragger.cpp  ui/ComponentDragger.h
     ui/InterferenceCommand.cpp ui/InterferenceCommand.h
+    ui/MotionCommand.cpp ui/MotionCommand.h
     ui/MateCommand.cpp       ui/MateCommand.h
     ui/ComponentPatternCommand.cpp ui/ComponentPatternCommand.h
     ui/StandardPartCommand.cpp ui/StandardPartCommand.h

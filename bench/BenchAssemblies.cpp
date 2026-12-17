@@ -400,6 +400,36 @@ BenchAssembly gearTrain(const QString& folder) {
     return a.finish();
 }
 
+BenchAssembly drivenCam(const QString& folder) {
+    auto gears = gearTrain(folder);
+    auto cam = camFollower(folder);
+    gears.problems.insert(gears.problems.end(), cam.problems.begin(), cam.problems.end());
+    auto& m = gears.model;
+    for (auto& c : cam.model.components) {
+        c.placement.position += gp_XYZ(180, 0, 0);
+        m.components.push_back(c);
+    }
+    for (auto& mate : cam.model.mates) {
+        mate.name = assembly::mateName(m, mate.type);
+        m.mates.push_back(mate);
+    }
+    assembly::Mate link;
+    link.type = MateType::Gear;
+    link.name = assembly::mateName(m, link.type);
+    link.refs = {m.mates.front().refs[0], cam.model.mates.front().refs[0]};
+    link.value = link.value2 = 20;
+    m.mates.push_back(link);
+
+    auto& study = m.studies.emplace_back();
+    study.name = QStringLiteral("Cam cycle");
+    study.fps = 60;
+    study.seconds = 359.0 / study.fps; // 360 frames including the two endpoints
+    auto& motor = study.motors.emplace_back();
+    motor.mate = m.mates.front().id;
+    motor.speed = 360 / study.seconds;
+    return gears;
+}
+
 BenchAssembly camFollower(const QString& folder) {
     AssemblyBuilder a(folder);
 

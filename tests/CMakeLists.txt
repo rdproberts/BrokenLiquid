@@ -54,6 +54,7 @@ add_executable(bl_tests
     test_file_fuzz.cpp
     test_file_compat.cpp
     test_assembly.cpp
+    test_motion.cpp
     test_benchmark_assemblies.cpp
     test_mate_solver.cpp
     test_step_fuzz.cpp

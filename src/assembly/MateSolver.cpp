@@ -278,6 +278,9 @@ public:
                 (isRound(a) || isRound(b))) {
                 parallel(i, j);
                 onLine(i, j);
+                if (m_mate.drivenTurn) {
+                    turn(i, j);
+                }
             } else if ((isAxis(a) || a == Kind::Circle) && b == Kind::Sphere) {
                 onLine(j, i);
             } else if (a == Kind::Sphere && isPointLike(b)) {
@@ -424,10 +427,8 @@ public:
             } else {
                 onLine(i, j);
             }
-            if (m_mate.limited) {
-                Term t = role(TermKind::Turn, i, j);
-                t.across = {m_mate.across[i], m_mate.across[j]};
-                m_out.push_back(t);
+            if (m_mate.limited || m_mate.drivenTurn) {
+                turn(i, j);
             }
             return true;
         }
@@ -435,6 +436,13 @@ public:
     }
 
 private:
+    void turn(int i, int j) {
+        Term t = role(TermKind::Turn, i, j);
+        t.across = {m_mate.across[i], m_mate.across[j]};
+        t.value = m_mate.drivenTurn.value_or(0) * std::numbers::pi / 180;
+        m_out.push_back(t);
+    }
+
     const Mate& m_mate;
     std::vector<Term>& m_out;
 };
@@ -548,7 +556,9 @@ double coupled(const Term& t, const Pose& p0, const Pose& p1) {
         const double move = (s.point[1] - s.point[0]).dot(s.direction[0]);
         return move - t.zero[1] - t.sign * t.size[0] * wrapped(relativeAngle(s) - t.zero[0]) / (2.0 * std::numbers::pi);
     }
-    case TermKind::Turn: return relativeAngle(s) - t.value;
+    case TermKind::Turn:
+        // Motor targets can cross the seam on every revolution. Limits use signed angles.
+        return t.limit ? relativeAngle(s) - t.value : wrapped(relativeAngle(s) - t.value);
     case TermKind::Follow: {
         if (!t.profile) {
             return 0.0;
@@ -633,11 +643,32 @@ Evaluated evaluate(const Term& t, const std::vector<Pose>& poses) {
         e.by[3].row(0) = u.transpose() * crossMatrix(a);
         break;
     }
-    case TermKind::Angle:
-        e.value(0) = D0.dot(D1) - t.value;
-        e.by[1].row(0) = D1.transpose();
-        e.by[3].row(0) = D0.transpose();
+    case TermKind::Angle: {
+        const double cosine = D0.dot(D1);
+        // Limits measure the cosine. For a prescribed angle use radians:
+        // the cosine loses both slope and precision near parallel.
+        if (t.limit) {
+            e.value(0) = cosine - t.value;
+            e.by[1].row(0) = D1.transpose();
+            e.by[3].row(0) = D0.transpose();
+            break;
+        }
+        const Vec3 normal = D0.cross(D1);
+        const double sine = normal.norm();
+        e.value(0) = std::atan2(sine, cosine) - std::acos(std::clamp(t.value, -1., 1.));
+        if (sine > 1e-10) {
+            const Vec3 axis = normal / sine;
+            e.by[1].row(0) = D0.cross(axis).transpose();
+            e.by[3].row(0) = axis.cross(D1).transpose();
+        } else if (std::abs(e.value(0)) > 1e-10) {
+            // At parallel choose a tangent for the first step away from zero.
+            const Vec3 u = D0.unitOrthogonal();
+            const Vec3 tangent = (u + 0.5 * D0.cross(u)).normalized();
+            e.by[1].row(0) = tangent.transpose();
+            e.by[3].row(0) = -cosine * tangent.transpose();
+        }
         break;
+    }
     case TermKind::Gear:
     case TermKind::RackPinion:
     case TermKind::Screw:

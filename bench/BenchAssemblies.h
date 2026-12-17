@@ -37,6 +37,8 @@ BenchAssembly gearTrain(const QString& folder);
 // the shaft) turns on a shaft at the origin; the follower's 6 mm pin slides in a slot along Y (centres
 // at y 20 and 45) and its 10 mm roller rides on the cam. Turning the cam lifts the follower 10 mm.
 BenchAssembly camFollower(const QString& folder);
+// Drive the cam from the gear train and record one revolution.
+BenchAssembly drivenCam(const QString& folder);
 // The vice taken apart in an exploded view, shown: the screw with its handle out to the left, the
 // sliding jaw and its plate to the right, the fixed jaw's plate and cap screws up, and the cap screws
 // out of the plate. Eleven explode lines.

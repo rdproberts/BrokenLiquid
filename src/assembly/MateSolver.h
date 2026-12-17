@@ -121,6 +121,7 @@ struct Mate {
     // Distance (mm), Angle and Hinge (degrees): kept between these instead of at `value`.
     bool limited = false;
     double minimum = 0.0, maximum = 0.0;
+    std::optional<double> drivenTurn; // hinge or concentric angle, degrees
     // Hinge: a direction across each side's axis (in its part's coordinates); its angle is 0 where they
     // line up.
     std::array<Vec3, 2> across{Vec3::UnitX(), Vec3::UnitX()};

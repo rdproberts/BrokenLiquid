@@ -552,7 +552,13 @@ std::optional<solver::Mate> solverMate(const AssemblyModel& model, const SolverP
         setState(m, MateState::Unsupported, QObject::tr("Both sides are on the same component."));
         return std::nullopt;
     }
-    if (m.type == MateType::Hinge) {
+    if (m.type == MateType::Hinge || m.drivenTurn) {
+        if (m.drivenTurn && (s.geometry[0].kind == solver::Primitive::Kind::Sphere ||
+                             s.geometry[1].kind == solver::Primitive::Kind::Sphere)) {
+            setState(m, MateState::Unsupported, QObject::tr("A sphere has no axis to turn about."));
+            return std::nullopt;
+        }
+        s.drivenTurn = m.drivenTurn;
         // A direction across the first side's axis, and the second's that lined up with it when the
         // hinge was made: its angle is 0 there.
         const Vec3 across = s.geometry[0].direction.unitOrthogonal();
