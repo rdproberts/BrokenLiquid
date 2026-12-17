@@ -755,7 +755,17 @@ struct BuildState {
 
 // One entry of the part's history (the Feature Tree). Sketch entries keep their data in
 // PartModel::sketches under the same id.
-struct Feature {
+// Results of the last rebuild. A base of Feature so that they are never compared when deciding whether
+// anything changed: two results always count as equal.
+struct FeatureResult {
+    FeatureState state = FeatureState::Ok;
+    QString message;
+    std::shared_ptr<const BuildState> after; // bodies after this feature, reused while unchanged
+
+    bool operator==(const FeatureResult&) const { return true; }
+};
+
+struct Feature : FeatureResult {
     QUuid id = QUuid::createUuid();
     FeatureType type = FeatureType::Extrude;
     QString name; // sketches: their name lives in the SketchFeature
@@ -796,21 +806,9 @@ struct Feature {
     CsysParams csys;
     UnknownParams unknown;
 
-    // Results of the last rebuild (not compared when deciding whether anything changed).
-    FeatureState state = FeatureState::Ok;
-    QString message;
-    std::shared_ptr<const BuildState> after; // bodies after this feature, reused while unchanged
-
-    bool sameInput(const Feature& o) const {
-        return id == o.id && type == o.type && name == o.name && suppressed == o.suppressed && body == o.body &&
-               import == o.import && extrude == o.extrude && revolve == o.revolve && fillet == o.fillet &&
-               chamfer == o.chamfer && shell == o.shell && draft == o.draft && plane == o.plane &&
-               mirror == o.mirror && pattern == o.pattern && hole == o.hole && sweep == o.sweep && loft == o.loft &&
-               axis == o.axis && point == o.point && combine == o.combine && move == o.move && csys == o.csys &&
-               primitive == o.primitive && rib == o.rib && dome == o.dome && curve == o.curve && thread == o.thread && emboss == o.emboss && joint == o.joint && dogbone == o.dogbone &&
-               surface == o.surface && sheet == o.sheet && faceEdit == o.faceEdit && plastic == o.plastic &&
-               split == o.split && scale == o.scale && unknown == o.unknown;
-    }
+    // Every member above is input; the results of the last rebuild live in the FeatureResult base, which
+    // never counts. So a new member is compared without being listed anywhere.
+    bool sameInput(const Feature& o) const { return *this == o; }
     // The sketches a sketch-based feature (extrude, revolve, hole, sweep, loft) uses; none for others.
     std::vector<QUuid> sketchesUsed() const {
         switch (type) {
@@ -838,6 +836,10 @@ struct Feature {
         default: return {};
         }
     }
+
+private:
+    // Member by member, the FeatureResult base included (always equal); use sameInput().
+    bool operator==(const Feature&) const = default;
 };
 
 // What the part is made of. An empty name means no material: mass properties then show volume

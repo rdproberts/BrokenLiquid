@@ -143,8 +143,6 @@ public:
         readGiven();
     }
 
-    bool hasPart() const { return m_part != nullptr; }
-
     DimensionCheck check() const {
         DimensionCheck out;
         if (!m_part) {

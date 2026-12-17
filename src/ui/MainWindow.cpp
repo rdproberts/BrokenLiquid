@@ -23,6 +23,7 @@
 #include "doc/Rebuild.h"
 #include "drawing/DrawingDocument.h"
 #include "drawing/DrawingFile.h"
+#include "kernel/Naming.h"
 #include "kernel/Measure.h"
 #include "kernel/ShapeInfo.h"
 #include "ui/CommandBar.h"
@@ -252,24 +253,6 @@ kernel::MeshQuality meshQualitySetting() {
     const std::string q = Settings::global().get<std::string>("export.meshQuality", "normal");
     return q == "coarse" ? kernel::MeshQuality::Coarse
                          : q == "fine" ? kernel::MeshQuality::Fine : kernel::MeshQuality::Normal;
-}
-
-std::optional<gp_Pln> planarFace(const TopoDS_Shape& shape) {
-    if (shape.IsNull() || shape.ShapeType() != TopAbs_FACE) {
-        return std::nullopt;
-    }
-    const TopoDS_Face face = TopoDS::Face(shape);
-    BRepAdaptor_Surface surface(face);
-    if (surface.GetType() != GeomAbs_Plane) {
-        return std::nullopt;
-    }
-    gp_Pln plane = surface.Plane();
-    if (face.Orientation() == TopAbs_REVERSED) {
-        gp_Ax3 pos = plane.Position();
-        pos.ZReverse();
-        plane.SetPosition(pos);
-    }
-    return plane;
 }
 
 } // namespace
@@ -588,7 +571,7 @@ void MainWindow::registerCommands() {
     command("view.normalTo", tr("Normal To"), "view-normal", QKeySequence(Qt::CTRL | Qt::Key_8),
             tr("Look straight at the selected planar face"), onViewer([this](render::OcctViewer& v) {
                 for (const auto& pick : v.selection()) {
-                    if (const auto plane = planarFace(pick.shape)) {
+                    if (const auto plane = kernel::planeOfFace(pick.shape)) {
                         v.normalTo(plane->Axis().Direction());
                         return;
                     }
@@ -2046,7 +2029,7 @@ void MainWindow::startSketch() {
             }
         }
         for (const auto& pick : m_activeView->viewer()->selection()) {
-            if (const auto plane = planarFace(pick.shape)) {
+            if (const auto plane = kernel::planeOfFace(pick.shape)) {
                 const doc::Body* body = activeDocument()->model().body(m_activeView->bodyOf(pick.object));
                 std::optional<kernel::FaceRef> ref;
                 if (body) {
@@ -3772,7 +3755,7 @@ void MainWindow::runDemo(const QString& demo) {
         const doc::Body& body = m_activeView->document()->model().bodies.front();
         std::vector<std::pair<TopoDS_Shape, gp_Pln>> faces;
         for (TopExp_Explorer it(body.shape, TopAbs_FACE); it.More(); it.Next()) {
-            if (const auto plane = planarFace(it.Current())) {
+            if (const auto plane = kernel::planeOfFace(it.Current())) {
                 faces.emplace_back(it.Current(), *plane);
             }
         }
@@ -3851,7 +3834,7 @@ void MainWindow::runDemo(const QString& demo) {
         TopoDS_Shape best;
         double bestArea = 0.0;
         for (TopExp_Explorer it(d->model().bodies.front().shape, TopAbs_FACE); it.More(); it.Next()) {
-            if (!planarFace(it.Current())) {
+            if (!kernel::planeOfFace(it.Current())) {
                 continue;
             }
             GProp_GProps props;
@@ -3864,7 +3847,7 @@ void MainWindow::runDemo(const QString& demo) {
         if (best.IsNull()) {
             return;
         }
-        startSketchOn(facePlane(*planarFace(best)), tr("Face"));
+        startSketchOn(facePlane(*kernel::planeOfFace(best)), tr("Face"));
         if (SketchEditor* e = sketchEditor()) {
             e->setTool(SketchEditor::Tool::Convert);
             e->convertShape(best);
@@ -4183,7 +4166,7 @@ void MainWindow::runDemo(const QString& demo) {
                 const doc::Body& body = activeDocument()->model().bodies.front();
                 int picked = 0;
                 for (TopExp_Explorer it(body.shape, TopAbs_FACE); it.More(); it.Next()) {
-                    const auto plane = planarFace(it.Current());
+                    const auto plane = kernel::planeOfFace(it.Current());
                     if (plane && plane->Axis().Direction().Y() > 0.999 && std::abs(plane->Location().Y() - 10.0) < 1e-6) {
                         picked += m_activeView->viewer()->select(m_activeView->objectOf(body.id), it.Current()) ? 1 : 0;
                     }
@@ -4415,7 +4398,7 @@ void MainWindow::runShellDemo(bool stopInPanel) {
     TopoDS_Face front;
     double bestZ = -1e100;
     for (TopExp_Explorer it(d->model().bodies.front().shape, TopAbs_FACE); it.More(); it.Next()) {
-        const auto plane = planarFace(it.Current());
+        const auto plane = kernel::planeOfFace(it.Current());
         if (plane && plane->Axis().Direction().Z() > 0.999 && plane->Location().Z() > bestZ) {
             bestZ = plane->Location().Z();
             front = TopoDS::Face(it.Current());
@@ -4523,7 +4506,7 @@ void MainWindow::runMirrorDemo(bool stopInPanel) {
     TopoDS_Face left;
     double minX = 1e100;
     for (TopExp_Explorer it(d->model().bodies.front().shape, TopAbs_FACE); it.More(); it.Next()) {
-        const auto plane = planarFace(it.Current());
+        const auto plane = kernel::planeOfFace(it.Current());
         if (plane && plane->Axis().Direction().X() < -0.999 && plane->Location().X() < minX) {
             minX = plane->Location().X();
             left = TopoDS::Face(it.Current());
@@ -4697,7 +4680,7 @@ void MainWindow::runHoleDemo(bool stopInPanel, bool tapped) {
     const doc::Body& body = d->model().bodies.front();
     TopoDS_Face top;
     for (TopExp_Explorer it(body.shape, TopAbs_FACE); it.More(); it.Next()) {
-        const auto plane = planarFace(it.Current());
+        const auto plane = kernel::planeOfFace(it.Current());
         if (plane && plane->Axis().Direction().Y() > 0.999 && std::abs(plane->Location().Y() - 10.0) < 1e-6) {
             top = TopoDS::Face(it.Current());
         }
@@ -4948,7 +4931,7 @@ void MainWindow::runPlaneDemo(bool stopInPanel) {
     TopoDS_Face front;
     double maxZ = -1e100;
     for (TopExp_Explorer it(d->model().bodies.front().shape, TopAbs_FACE); it.More(); it.Next()) {
-        const auto plane = planarFace(it.Current());
+        const auto plane = kernel::planeOfFace(it.Current());
         if (plane && plane->Axis().Direction().Z() > 0.999 && plane->Location().Z() > maxZ) {
             maxZ = plane->Location().Z();
             front = TopoDS::Face(it.Current());
@@ -5010,7 +4993,7 @@ void MainWindow::runRefPlanesDemo(bool stopInPanel) {
     std::vector<TopoDS_Shape> frontVertices;
     double maxZ = -1e100, minZ = 1e100, lowest = 1e100;
     for (TopExp_Explorer it(body.shape, TopAbs_FACE); it.More(); it.Next()) {
-        const auto plane = planarFace(it.Current());
+        const auto plane = kernel::planeOfFace(it.Current());
         if (plane && plane->Axis().Direction().Z() > 0.999 && plane->Location().Z() > maxZ) {
             maxZ = plane->Location().Z();
             front = it.Current();
@@ -5185,7 +5168,7 @@ void MainWindow::runWholeFilletDemo(bool stopInPanel) {
     TopoDS_Face front;
     double maxZ = -1e100;
     for (TopExp_Explorer it(body.shape, TopAbs_FACE); it.More(); it.Next()) {
-        const auto plane = planarFace(it.Current());
+        const auto plane = kernel::planeOfFace(it.Current());
         if (plane && plane->Axis().Direction().Z() > 0.999 && plane->Location().Z() > maxZ) {
             maxZ = plane->Location().Z();
             front = TopoDS::Face(it.Current());
@@ -5236,7 +5219,7 @@ void MainWindow::runFaceFilletDemo(bool stopInPanel) {
     TopoDS_Face front;
     double maxZ = -1e100;
     for (TopExp_Explorer it(body.shape, TopAbs_FACE); it.More(); it.Next()) {
-        const auto plane = planarFace(it.Current());
+        const auto plane = kernel::planeOfFace(it.Current());
         if (plane && plane->Axis().Direction().Z() > 0.999 && plane->Location().Z() > maxZ) {
             maxZ = plane->Location().Z();
             front = TopoDS::Face(it.Current());
@@ -5248,7 +5231,7 @@ void MainWindow::runFaceFilletDemo(bool stopInPanel) {
     }
     std::vector<TopoDS_Face> sides;
     for (TopExp_Explorer it(body.shape, TopAbs_FACE); it.More(); it.Next()) {
-        const auto plane = planarFace(it.Current());
+        const auto plane = kernel::planeOfFace(it.Current());
         const bool touches = [&] {
             for (TopExp_Explorer e(it.Current(), TopAbs_EDGE); e.More(); e.Next()) {
                 for (TopExp_Explorer f(front, TopAbs_EDGE); f.More(); f.Next()) {
@@ -5339,7 +5322,7 @@ void MainWindow::runUpToDemo(bool stopInPanel) {
     TopoDS_Face front, back;
     double maxZ = -1e100, minZ = 1e100;
     for (TopExp_Explorer it(body.shape, TopAbs_FACE); it.More(); it.Next()) {
-        const auto plane = planarFace(it.Current());
+        const auto plane = kernel::planeOfFace(it.Current());
         if (plane && plane->Axis().Direction().Z() > 0.999 && plane->Location().Z() > maxZ) {
             maxZ = plane->Location().Z();
             front = TopoDS::Face(it.Current());
@@ -5355,7 +5338,7 @@ void MainWindow::runUpToDemo(bool stopInPanel) {
     }
     const QUuid bodyId = body.id;
     const double before = kernel::computeStats(body.shape).volume;
-    startSketchOn(facePlane(*planarFace(front)), tr("Face of %1").arg(body.name),
+    startSketchOn(facePlane(*kernel::planeOfFace(front)), tr("Face of %1").arg(body.name),
                   kernel::referenceTo(body.named, front));
     if (SketchEditor* e = sketchEditor()) {
         e->setTool(SketchEditor::Tool::Circle);
@@ -5398,7 +5381,7 @@ void MainWindow::runDraftDemo(bool stopInPanel) {
     TopoDS_Face back, left, bottom;
     double minZ = 1e100, minX = 1e100, minY = 1e100;
     for (TopExp_Explorer it(d->model().bodies.front().shape, TopAbs_FACE); it.More(); it.Next()) {
-        const auto plane = planarFace(it.Current());
+        const auto plane = kernel::planeOfFace(it.Current());
         if (!plane) {
             continue;
         }

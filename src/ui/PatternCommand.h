@@ -70,7 +70,6 @@ private:
     bool linear() const { return m_params.type == doc::PatternType::Linear; }
     bool curve() const { return m_params.type == doc::PatternType::Curve; }
     bool fill() const { return m_params.type == doc::PatternType::Fill; }
-    bool bodiesMode() const { return m_bodiesMode; }
     // The model with this feature applied (new or edited) and rebuilt.
     doc::PartModel applied(QUuid* featureId) const;
     doc::PatternParams params() const;

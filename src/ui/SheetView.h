@@ -76,7 +76,6 @@ public:
 
     drawing::P2 toSheet(QPointF pixel) const;
     QPointF toPixel(drawing::P2 p) const;
-    double pixelsPerMm() const { return m_scale; }
     SheetHit hitAt(QPointF pixel) const;
 
 signals:

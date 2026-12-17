@@ -6,6 +6,7 @@
 #include "doc/PartExchange.h"
 #include "doc/Rebuild.h"
 #include "drawing/Output.h"
+#include "kernel/Naming.h"
 #include "kernel/Fonts.h"
 #include "sketch/Spline.h"
 #include "ui/DocumentView.h"
@@ -169,24 +170,6 @@ std::vector<gp_Pnt2d> arcPoints(P2 center, double radius, double start, double s
     return pts;
 }
 
-std::optional<gp_Pln> planarFaceOf(const TopoDS_Shape& shape) {
-    if (shape.IsNull() || shape.ShapeType() != TopAbs_FACE) {
-        return std::nullopt;
-    }
-    const TopoDS_Face face = TopoDS::Face(shape);
-    BRepAdaptor_Surface surface(face);
-    if (surface.GetType() != GeomAbs_Plane) {
-        return std::nullopt;
-    }
-    gp_Pln plane = surface.Plane();
-    if (face.Orientation() == TopAbs_REVERSED) {
-        gp_Ax3 pos = plane.Position();
-        pos.ZReverse();
-        plane.SetPosition(pos);
-    }
-    return plane;
-}
-
 bool isLine(const Curve* c) { return c && c->type == CurveType::Line; }
 bool isRound(const Curve* c) { return c && sketch::isRound(*c); }
 
@@ -204,17 +187,7 @@ QString referencePlaneName(int which) {
     }
 }
 
-gp_Ax3 facePlane(const gp_Pln& face) {
-    const gp_Dir n = face.Axis().Direction();
-    // Sketch origin: the model origin projected onto the face.
-    const gp_Vec toOrigin(face.Location(), gp_Pnt(0, 0, 0));
-    const gp_Pnt origin = gp_Pnt(0, 0, 0).Translated(-gp_Vec(n) * toOrigin.Dot(gp_Vec(n)));
-    // Keep "up" as close to the model's +Y as the face allows (like the standard views).
-    gp_Vec up = std::abs(n.Y()) < 0.9 ? gp_Vec(0, 1, 0) : gp_Vec(0, 0, n.Y() > 0 ? -1 : 1);
-    up -= gp_Vec(n) * up.Dot(gp_Vec(n));
-    const gp_Dir x = gp_Dir(up.Crossed(gp_Vec(n)));
-    return gp_Ax3(origin, n, x);
-}
+gp_Ax3 facePlane(const gp_Pln& face) { return kernel::sketchAxesOnFace(face); }
 
 render::Drawing2d inactiveSketchDrawing(const sketch::Sketch& s, bool dark) {
     render::Drawing2d d;
@@ -268,7 +241,7 @@ void SketchPlaneCommand::selectionChanged() {
         return;
     }
     for (const render::OcctViewer::Pick& pick : view->viewer()->selection()) {
-        if (const auto plane = planarFaceOf(pick.shape)) {
+        if (const auto plane = kernel::planeOfFace(pick.shape)) {
             const doc::Body* body = view->document()->model().body(view->bodyOf(pick.object));
             std::optional<kernel::FaceRef> ref;
             if (body) {

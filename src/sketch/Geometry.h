@@ -16,6 +16,17 @@ double cross(P2 a, P2 b);
 double length(P2 a);
 P2 normalized(P2 a);   // (1, 0) for a zero vector
 P2 perpendicular(P2 a); // rotated +90 degrees
+// Even-odd test of a point against one closed polygon. Inline: region finding calls it in its hottest loop.
+inline bool pointInPolygon(P2 p, const std::vector<P2>& poly) {
+    bool inside = false;
+    for (size_t i = 0, j = poly.size() - 1; i < poly.size(); j = i++) {
+        const P2 a = poly[i], b = poly[j];
+        if ((a.y > p.y) != (b.y > p.y) && p.x < (b.x - a.x) * (p.y - a.y) / (b.y - a.y) + a.x) {
+            inside = !inside;
+        }
+    }
+    return inside;
+}
 
 P2 pointOf(const Sketch& s, Id point);
 P2 centerOf(const Sketch& s, const Curve& c);

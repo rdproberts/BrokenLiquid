@@ -113,7 +113,6 @@ public:
     void clear();
     // Removes the groups and message but keeps the header (for commands that rebuild their panel).
     void clearContent();
-    bool isOpen() const { return m_open; }
 
     void setMessage(const QString& text);
     PanelGroup* addGroup(const QString& title, bool checkable = false);

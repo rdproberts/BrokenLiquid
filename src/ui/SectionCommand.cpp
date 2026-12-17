@@ -2,6 +2,7 @@
 
 #include "doc/Document.h"
 #include "ui/PropertyPanel.h"
+#include "kernel/Naming.h"
 
 #include <BRepAdaptor_Surface.hxx>
 #include <Bnd_Box.hxx>
@@ -20,26 +21,16 @@
 namespace bl::ui {
 namespace {
 
-// Planar face -> plane with its outward normal (respecting the face orientation).
-std::optional<gp_Pln> planeOfFace(const TopoDS_Shape& shape) {
-    if (shape.IsNull() || shape.ShapeType() != TopAbs_FACE) {
-        return std::nullopt;
+// Planar face -> plane with its outward normal, anchored at the face's middle so offsets are
+// measured from the face itself.
+std::optional<gp_Pln> sectionPlaneOfFace(const TopoDS_Shape& shape) {
+    std::optional<gp_Pln> plane = kernel::planeOfFace(shape);
+    if (plane) {
+        BRepAdaptor_Surface surface(TopoDS::Face(shape));
+        const double u = (surface.FirstUParameter() + surface.LastUParameter()) / 2.0;
+        const double v = (surface.FirstVParameter() + surface.LastVParameter()) / 2.0;
+        plane->SetLocation(surface.Value(u, v));
     }
-    const TopoDS_Face face = TopoDS::Face(shape);
-    BRepAdaptor_Surface surface(face);
-    if (surface.GetType() != GeomAbs_Plane) {
-        return std::nullopt;
-    }
-    gp_Pln plane = surface.Plane();
-    if (face.Orientation() == TopAbs_REVERSED) {
-        gp_Ax3 pos = plane.Position();
-        pos.ZReverse();
-        plane.SetPosition(pos);
-    }
-    // Anchor the plane at the face's middle so offsets are measured from the face itself.
-    const double u = (surface.FirstUParameter() + surface.LastUParameter()) / 2.0;
-    const double v = (surface.FirstVParameter() + surface.LastVParameter()) / 2.0;
-    plane.SetLocation(surface.Value(u, v));
     return plane;
 }
 
@@ -183,7 +174,7 @@ void SectionCommand::selectionChanged() {
     if (picks.empty()) {
         return;
     }
-    const std::optional<gp_Pln> plane = planeOfFace(picks.back().shape);
+    const std::optional<gp_Pln> plane = sectionPlaneOfFace(picks.back().shape);
     if (!plane) {
         m_host.showStatus(tr("Section View needs a planar face."));
         return;

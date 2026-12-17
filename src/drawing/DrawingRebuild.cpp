@@ -28,16 +28,6 @@ bool samePlane(const std::optional<gp_Pln>& a, const std::optional<gp_Pln>& b) {
     return !a || (a->Axis().Direction().Dot(b->Axis().Direction()) > 1.0 - 1e-12 && a->Distance(b->Location()) < 1e-9);
 }
 
-std::vector<kernel::NamedShape> visibleBodies(const doc::PartModel& part) {
-    std::vector<kernel::NamedShape> out;
-    for (const doc::Body& b : part.bodies) {
-        if (b.visible && !b.shape.IsNull()) {
-            out.push_back(b.named.isNull() ? kernel::NamedShape{b.shape, {}} : b.named);
-        }
-    }
-    return out;
-}
-
 double massOf(const View& view) {
     if (view.assembly) {
         return assembly::massOf(*view.assembly).mass;
@@ -334,6 +324,16 @@ bool usesFile(const DrawingModel& model, const QString& path) {
         }
     }
     return false;
+}
+
+std::vector<kernel::NamedShape> visibleBodies(const doc::PartModel& part) {
+    std::vector<kernel::NamedShape> out;
+    for (const doc::Body& b : part.bodies) {
+        if (b.visible && !b.shape.IsNull()) {
+            out.push_back(b.named.isNull() ? kernel::NamedShape{b.shape, {}} : b.named);
+        }
+    }
+    return out;
 }
 
 } // namespace bl::drawing

@@ -291,17 +291,6 @@ double polygonArea(const std::vector<P2>& poly) {
     return 0.5 * a;
 }
 
-bool pointInPolygon(P2 p, const std::vector<P2>& poly) {
-    bool inside = false;
-    for (size_t i = 0, j = poly.size() - 1; i < poly.size(); j = i++) {
-        const P2 a = poly[i], b = poly[j];
-        if ((a.y > p.y) != (b.y > p.y) && p.x < (b.x - a.x) * (p.y - a.y) / (b.y - a.y) + a.x) {
-            inside = !inside;
-        }
-    }
-    return inside;
-}
-
 // Drops the points of a sampled curve that lie within a 10000th of its size of the chord between
 // the points kept either side (Douglas-Peucker), keeping both ends. Straight runs of a spline, such
 // as the sides of letters, come down to their ends.

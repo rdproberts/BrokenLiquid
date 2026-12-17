@@ -50,16 +50,6 @@ Orientation facing(int axis, bool positive) {
     }
 }
 
-std::vector<kernel::NamedShape> bodiesOf(const doc::PartModel& part) {
-    std::vector<kernel::NamedShape> out;
-    for (const doc::Body& b : part.bodies) {
-        if (b.visible && !b.shape.IsNull()) {
-            out.push_back(b.named.isNull() ? kernel::NamedShape{b.shape, {}} : b.named);
-        }
-    }
-    return out;
-}
-
 double hiddenLength(const Projection& p) {
     double sum = 0.0;
     for (const ViewLine& l : p.lines) {
@@ -119,7 +109,7 @@ Front chooseFront(const doc::PartModel& part, const PartStudy& study) {
     }
     Front front;
     // The side with less behind it.
-    const std::vector<kernel::NamedShape> bodies = bodiesOf(part);
+    const std::vector<kernel::NamedShape> bodies = visibleBodies(part);
     ProjectionOptions options;
     const double plus = hiddenLength(project(bodies, axesOf(facing(best, true)), options));
     const double minus = hiddenLength(project(bodies, axesOf(facing(best, false)), options));
@@ -681,7 +671,7 @@ bool autoDrawing(DrawingModel& model, Sheet& sheet, const QString& file, assembl
     if (!entry.part) {
         return fail(entry.error);
     }
-    if (bodiesOf(*entry.part).empty()) {
+    if (visibleBodies(*entry.part).empty()) {
         return fail(QObject::tr("The model has no visible bodies to draw."));
     }
     const bool assembly = entry.assembly != nullptr;

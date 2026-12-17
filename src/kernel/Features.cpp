@@ -157,18 +157,6 @@ private:
     std::atomic<bool> m_ranOut{false};
 };
 
-// Even-odd test of a point against one closed polygon.
-bool insidePolygon(const std::vector<P2>& poly, P2 p) {
-    bool in = false;
-    for (size_t i = 0, j = poly.size() - 1; i < poly.size(); j = i++) {
-        const P2 a = poly[i], b = poly[j];
-        if ((a.y > p.y) != (b.y > p.y) && p.x < (b.x - a.x) * (p.y - a.y) / (b.y - a.y) + a.x) {
-            in = !in;
-        }
-    }
-    return in;
-}
-
 // A point inside the region (inside the outer loop, outside its holes).
 std::optional<P2> interiorPoint(const Region& r) {
     const std::vector<P2>& poly = r.outer.polygon;
@@ -511,7 +499,7 @@ std::vector<int> defaultRegions(const sketch::Contours& contours) {
             for (size_t h = 0; h < regions[j].holes.size(); ++h) {
                 const std::array<double, 4>& b = boxes[j][h];
                 if (p->x >= b[0] && p->x <= b[2] && p->y >= b[1] && p->y <= b[3] &&
-                    insidePolygon(regions[j].holes[h].polygon, *p)) {
+                    sketch::pointInPolygon(*p, regions[j].holes[h].polygon)) {
                     ++depth;
                 }
             }
@@ -1758,8 +1746,11 @@ bool withinModelLimit(const TopoDS_Shape& shape) {
     return std::max({-x0, -y0, -z0, x1, y1, z1}) <= kModelLimit;
 }
 
-NamedShape fuse(const NamedShape& a, const NamedShape& b, std::string* error, bool simplify) {
-    BRepAlgoAPI_Fuse op;
+namespace {
+
+// Runs `op` on `a` and `b`, keeps the names of both and checks the body it made (`what`: "union", ...).
+NamedShape booleanOf(BRepAlgoAPI_BooleanOperation&& op, const NamedShape& a, const NamedShape& b, std::string* error,
+                     bool simplify, const char* what) {
     if (!runBoolean(op, a.shape, b.shape, error)) {
         return {};
     }
@@ -1771,10 +1762,16 @@ NamedShape fuse(const NamedShape& a, const NamedShape& b, std::string* error, bo
     carryNames(op, a, r);
     carryNames(op, b, r);
     if (!isValid(r.shape)) {
-        fail(error, "the union made an invalid body");
+        fail(error, std::string("the ") + what + " made an invalid body");
         return {};
     }
     return r;
+}
+
+} // namespace
+
+NamedShape fuse(const NamedShape& a, const NamedShape& b, std::string* error, bool simplify) {
+    return booleanOf(BRepAlgoAPI_Fuse(), a, b, error, simplify, "union");
 }
 
 bool crowded(const std::vector<NamedShape>& shapes) {
@@ -1819,39 +1816,11 @@ NamedShape fuseInPairs(std::vector<NamedShape> shapes, std::string* error) {
 }
 
 NamedShape cut(const NamedShape& body, const NamedShape& tool, std::string* error, bool simplify) {
-    BRepAlgoAPI_Cut op;
-    if (!runBoolean(op, body.shape, tool.shape, error)) {
-        return {};
-    }
-    if (simplify) {
-        op.SimplifyResult(true, true);
-    }
-    NamedShape r;
-    r.shape = singleSolidOrSelf(op.Shape());
-    carryNames(op, body, r);
-    carryNames(op, tool, r);
-    if (!isValid(r.shape)) {
-        fail(error, "the cut made an invalid body");
-        return {};
-    }
-    return r;
+    return booleanOf(BRepAlgoAPI_Cut(), body, tool, error, simplify, "cut");
 }
 
 NamedShape common(const NamedShape& a, const NamedShape& b, std::string* error) {
-    BRepAlgoAPI_Common op;
-    if (!runBoolean(op, a.shape, b.shape, error)) {
-        return {};
-    }
-    op.SimplifyResult(true, true);
-    NamedShape r;
-    r.shape = singleSolidOrSelf(op.Shape());
-    carryNames(op, a, r);
-    carryNames(op, b, r);
-    if (!isValid(r.shape)) {
-        fail(error, "the intersection made an invalid body");
-        return {};
-    }
-    return r;
+    return booleanOf(BRepAlgoAPI_Common(), a, b, error, true, "intersection");
 }
 
 bool touches(const TopoDS_Shape& a, const TopoDS_Shape& b) {

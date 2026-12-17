@@ -87,7 +87,6 @@ public:
     QPointF toWidget(const gp_Pnt& p) const;
     // false: model objects cannot be picked or hover-highlighted at all (sketch mode).
     void setModelPickable(bool pickable);
-    bool isModelPickable() const { return m_pickable; }
 
     // --- Overlays (sketch graphics): displayed above the model, never selectable -----------------
     void showOverlay(const Handle(AIS_InteractiveObject)& object, bool alwaysOnTop);
@@ -131,7 +130,6 @@ public:
     // Keeps the material on the side opposite to the plane normal; the cut face is capped.
     void setSection(const gp_Pln& plane, bool cap);
     void clearSection();
-    bool hasSection() const { return !m_section.IsNull(); }
     void setDisplayStyle(DisplayStyle style);
     DisplayStyle displayStyle() const { return m_style; }
     void setBackgroundGradient(const QColor& top, const QColor& bottom);
