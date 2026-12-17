@@ -184,6 +184,12 @@ std::vector<Scenario> scenarios(const QString& partsDir) {
         r.time([&] { doc::rebuild(m); });
         r.check(bench::allBuilt(m) && m.bodies.size() == 1 && m.bends.size() == 8, "the enclosure failed");
     });
+    add("rebuild.plastic-housing.full", "A housing with a lip, four bosses and two snap hooks", [](Run& r) {
+        auto m = bench::plasticHousing();
+        r.time([&] { doc::rebuild(m); });
+        r.check(bench::allBuilt(m) && m.bodies.size() == 1 && m.features.size() == 6 &&
+                    m.features.back().after->hooks.size() == 2, "the plastic housing failed");
+    });
     add("rebuild.curve-fill.full", "Plate filled with bores and blocks along an arc", [](Run& r) {
         auto m = bench::curveFillPlate();
         r.time([&] { doc::rebuild(m); });

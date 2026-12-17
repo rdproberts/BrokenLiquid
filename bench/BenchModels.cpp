@@ -86,6 +86,48 @@ doc::PartModel sheetEnclosure() {
     return m;
 }
 
+doc::PartModel plasticHousing() {
+    doc::PartModel m;
+    const auto outline = addSketch(m, 0, [](sketch::Sketch& s) {
+        sketch::addRectangle(s, {0, 0}, {120, 80});
+    });
+    m.features.push_back(extrudeOf(outline, QStringLiteral("Extrude1"), 4));
+    doc::rebuild(m);
+    if (!allBuilt(m) || m.bodies.empty()) {
+        return m;
+    }
+    const auto& body = m.bodies.front().named;
+    const auto top = body.find(doc::namingKey(m.features.back().id) + "/EndCap").at(0);
+    const auto make = [&](doc::PlasticKind kind) -> doc::PlasticParams& {
+        auto& f = m.features.emplace_back();
+        f.type = doc::FeatureType::Plastic;
+        const auto i = static_cast<size_t>(kind);
+        f.name = QString::fromLatin1(doc::plasticNames[i]) + QString::number(++m.plasticCounts[i]);
+        f.plastic.kind = kind;
+        f.plastic.face = kernel::referenceTo(body, top);
+        return f.plastic;
+    };
+    auto& lip = make(doc::PlasticKind::Lip);
+    lip.outside = true;
+    NCollection_IndexedMap<TopoDS_Shape, TopTools_ShapeMapHasher> edges;
+    TopExp::MapShapes(top, TopAbs_EDGE, edges);
+    for (const auto& edge : edges) {
+        lip.edges.push_back(kernel::edgeReferenceTo(body, TopoDS::Edge(edge)));
+    }
+    auto& bosses = make(doc::PlasticKind::Boss);
+    bosses.positions = {{16, 16}, {104, 16}, {16, 64}, {104, 64}};
+    bosses.height = 9;
+    bosses.ribs = 4;
+    for (double y : {8., 72.}) {
+        auto& hook = make(doc::PlasticKind::Hook);
+        hook.positions = {{60, y}};
+        hook.direction = y < 40 ? -90 : 90;
+        hook.width = 5;
+    }
+    doc::dropBuildResults(m);
+    return m;
+}
+
 Plate platePattern(int cols, int rows, bool pins) {
     Plate p;
     doc::PartModel& m = p.model;

@@ -24,6 +24,7 @@ Plate platePattern(int cols, int rows, bool pins = false);
 // The perforated plate and uncut stock for draft and deviation checks.
 std::pair<TopoDS_Shape, TopoDS_Shape> analysisPlate();
 doc::PartModel sheetEnclosure(); // four upstanding walls with turned-back rims
+doc::PartModel plasticHousing(); // lip, four ribbed bosses and two snap hooks
 
 // Adds a fillet of `radius` on the top rim of every hole of a built plate of holes (one edge
 // reference to resolve per hole). Returns the fillet's id; `rims`: how many edges it got.

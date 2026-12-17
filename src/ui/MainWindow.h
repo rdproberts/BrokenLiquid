@@ -354,6 +354,7 @@ private:
     void runFilletDemo(bool stopInPanel);     // after the part demo: fillet and chamfer edges
     void runAnalysisDemo();
     void runSheetMetalDemo(bool flat = false);
+    void runPlasticDemo();
     void runPrimitiveDemo();
     void runCurveFillDemo();
     void runSurfaceDemo();

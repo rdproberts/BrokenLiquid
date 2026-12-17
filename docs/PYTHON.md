@@ -346,12 +346,14 @@ A part document.
 - `joint(first: Body, second: Body, *, fingers=5, clearance=0.0, flip=False, name="") -> Feature`: Join two plates that run into each other: where they overlap is cut into fingers that go to one plate and the other in turn. A finger joint at a corner; tabs and slots where one plate's edge runs into the other. The end fingers stay on the first plate (the second with flip=True). Each slot is `clearance` longer than its finger.
 - `knit_surface(bodies: list, *, tolerance=0.001, solid=False, name="") -> Feature`: Join sheets that meet within the gap tolerance. Use solid=True to require a closed solid.
 - `linear_pattern(what, direction, spacing, count, *, direction2=None, spacing2=None, count2=2, reverse=False, reverse2=False, name="") -> Feature`: Copies features or bodies (None: every body) in rows.
+- `lip_groove(face: Face, edges, width, height, *, mate=None, clearance=0.2, outside=False, groove_only=False, name="") -> Feature`: Raise a lip along joined edges and optionally cut the mating body. The outside lip is flush, the inside lip inset by one width. Use groove_only on a single body to cut into the face.
 - `loft(profiles: list[Sketch], *, cut=False, ruled=False, merge=True, name="") -> Feature`
 - `lofted_surface(profiles: list, *, ruled=False, name="") -> Feature`: Loft a sheet through sketches or model edges in order. Use ruled=True for straight spans.
 - `mass_properties() -> dict`: {"volume": mm³, "area": mm², "mass": g (None without a material), "center": (x, y, z)}
 - `minimum_distance(first, second) -> dict`: Minimum distance and closest points first and second on bodies, faces or edges, in mm.
 - `mirror(plane, features=None, *, bodies=None, merge=True, name="") -> Feature`: Mirrors features, or bodies (every body without either).
 - `mitre_flange(profile: Sketch, edges, *, gap=0.5, radius=0.0, reverse=False, name="") -> Feature`: Carry straight sketch legs along adjoining edges, mitring the corners. Sketch X points out from the edge, Y towards the selected skin.
+- `mounting_boss(face: Face, positions=None, *, sketch=None, size='M3', pin=False, diameter=8.0, height=8.0, draft=1.0, fillet=0.5, pin_height=3.0, ribs=0, rib_thickness=1.0, rib_height=4.0, rib_length=5.0, to_walls=False, direction=0.0, name="") -> Feature`: Add drafted bosses at face positions or sketch points. Size selects a clearance hole or nominal pin. Ribs run radially from direction in degrees, by rib_length or to the first wall.
 - `move(bodies, by=(0, 0, 0), *, axis='Z', angle=0.0, copy=False, name="") -> Feature`: Turns bodies about an axis, then moves them; copy=True leaves the originals.
 - `move_faces(faces, by: list=(0, 0, 0), *, axis='Z', angle=0.0, name="") -> Feature`: Turn faces about the given axis in degrees, then translate by (dx, dy, dz).
 - `offset_faces(faces, distance, *, name="") -> Feature`: Offset faces along their outward normals. A positive offset shrinks a bore.
@@ -379,6 +381,8 @@ A part document.
 - `show_section(name=None) -> dict`: Return a saved section and show it in the window. Omit the name to clear the cut.
 - `sketch(on='Front', name="") -> Sketch`: A new sketch on "Front", "Top", "Right", a plane feature or a flat face.
 - `sketched_bend(line: Sketch, angle, *, fixed_other=False, reverse=False, radius=0.0, name="") -> Feature`: Bend across a straight sketch line. Set fixed_other to keep the opposite side fixed.
+- `snap_hook(face: Face, at, direction=0.0, *, length=12.0, width=5.0, root_thickness=2.0, tip_thickness=1.0, catch_depth=1.5, catch_angle=45.0, name="") -> Feature`: Place a tapered hook at (x, y) on a flat face. Direction is the catch angle from the face X axis in degrees. Catch_angle is the entry ramp angle above the face.
+- `snap_hook_groove(hook: Feature, body: Body, clearance=0.2, *, name="") -> Feature`: Cut a pocket around the hook in a mating body. Clearance is measured normal to its sides.
 - `sphere(diameter, *, on='Front', at=None, angle=0.0, cut=False, merge=True, name="") -> Feature`: A sphere centred at (x, y) on a plane or flat face.
 - `spiral(sketch: Sketch, pitch, turns, *, start_angle=0.0, clockwise=False, name="") -> Feature`: A flat spiral in the sketch's plane starting on its one circle, each turn pitch further out (inwards for a negative pitch). A path for sweeps and pipes.
 - `split_body(bodies, cutter, *, keep=None, name="") -> Feature`: Split a body or list of bodies with a plane, flat face or sketch extended both ways. Keep all pieces or give one-based numbers in keep, in body order then along the plane normal or sketch X and Y. Bodies the cutter misses are unchanged.
