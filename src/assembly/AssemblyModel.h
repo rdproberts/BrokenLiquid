@@ -128,6 +128,7 @@ struct Mate {
     MateState state = MateState::Ok;
     QString message; // what is wrong, or a warning (a reference that had to be repaired)
     bool warning = false;
+    std::optional<double> drivenTurn; // degrees, only on the working copy during a motion study
     // What each side was last found to be: looked up again only when the side or its part changed
     // (dragging solves the mates again for every frame).
     std::array<std::shared_ptr<const ResolvedRef>, 2> resolved;
@@ -197,12 +198,48 @@ struct ExplodeLine {
     QUuid component;
 };
 
+struct Motor {
+    QUuid mate;
+    // Speed from a starting value, or a table of (second, value), or a formula in t.
+    double speed = 0, start = 0;
+    std::vector<std::pair<double, double>> keys;
+    bool smooth = false;
+    QString expression;
+
+    bool operator==(const Motor&) const = default;
+};
+
+struct MotionFrame {
+    double time = 0;
+    std::vector<Placement> poses;
+    bool contact = false;
+};
+
+struct Recording {
+    std::vector<QUuid> components; // column order in every frame
+    std::vector<MotionFrame> frames;
+    QString stopped; // the first unreachable frame and why
+};
+
+struct MotionStudy {
+    QUuid id = QUuid::createUuid();
+    QString name;
+    double seconds = 5;
+    int fps = 30;
+    std::vector<Motor> motors;
+    std::vector<QUuid> solids; // check contact between these components
+    std::shared_ptr<const Recording> result; // shared by undo records and the playback view
+
+    bool operator==(const MotionStudy&) const = default;
+};
+
 struct AssemblyModel {
     QUuid fileId = QUuid::createUuid();
     std::vector<Component> components; // the copies of patterns last
     std::vector<Mate> mates;
     std::vector<ComponentPattern> patterns;
     std::vector<ExplodedView> explodedViews;
+    std::vector<MotionStudy> studies;
     QUuid exploded; // the exploded view shown; null: none (everything where its mates put it)
     // Filled by the rebuild: the explode lines of the exploded view shown, when it has them.
     std::vector<ExplodeLine> explodeLines;

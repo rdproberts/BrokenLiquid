@@ -99,7 +99,7 @@ bool sameInput(const AssemblyModel& a, const AssemblyModel& b) {
     const std::vector<const Component*> ownA = own(a), ownB = own(b);
     if (a.fileId != b.fileId || a.units != b.units || a.properties != b.properties || a.addonData != b.addonData ||
         ownA.size() != ownB.size() || a.mates.size() != b.mates.size() || a.patterns.size() != b.patterns.size() ||
-        a.explodedViews.size() != b.explodedViews.size() || a.exploded != b.exploded) {
+        a.explodedViews.size() != b.explodedViews.size() || a.exploded != b.exploded || a.studies != b.studies) {
         return false;
     }
     for (size_t i = 0; i < a.explodedViews.size(); ++i) {

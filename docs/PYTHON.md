@@ -559,6 +559,7 @@ An assembly document.
 - `exploded`: The exploded view shown, or None.
 - `exploded_views`: Its exploded views.
 - `mates`
+- `motion_studies`: Motion studies in this assembly, including saved recordings.
 - `origin`
 - `patterns`: Its component patterns and mirrors. Their copies are in `components` too, after the others.
 - `properties` (can be set)
@@ -575,6 +576,7 @@ An assembly document.
 - `mass_properties() -> dict`: {"volume": mm³, "area": mm², "mass": g (None if a part has no material), "center": (x, y, z)}
 - `mate(type, first, second, value=None, *, flip=None, aligned=None, name="", limits=None) -> Mate`: Joins two faces, edges or planes: "coincident", "parallel", "perpendicular", "tangent", "concentric", "distance", "angle" or "lock"; or turns and moves them together: "gear" (value: the two pitch diameters), "rack_pinion" (the pinion's pitch diameter), "screw" (the pitch) or "hinge"; or guides one along another: "slot" (a pin and a face of a straight slot) or "cam" (a face of a cam and a follower: a point, ball, roller or round edge). Distance, angle and hinge mates can keep within `limits`, (smallest, largest). The components move the least they can.
 - `mirror(components, plane, *, name="") -> ComponentPattern`: A copy of each component on the other side of a plane (a flat face or a plane of the assembly). A part that is the same on both sides of one of its own planes becomes its mirror image; one that is not is turned over instead, and the pattern's message says so.
+- `motion_study(name, seconds=5.0, fps=30) -> MotionStudy`: Add a named motion study to this assembly.
 - `plane(name) -> Reference`: The assembly's "Front", "Top" or "Right" plane, to mate.
 
 ### Component
@@ -680,6 +682,24 @@ Components moved apart step by step to show how they go together. Only where the
 - `delete()`: Deletes it, collapsed.
 - `explode()`: Shows it.
 - `remove_step(index)`: Takes a step out.
+
+### MotionStudy
+
+A saved motor programme and its recorded assembly placements.
+
+- `contacts`: Zero-based indices of frames stopped by contact.
+- `fps` (can be set)
+- `name` (can be set)
+- `seconds` (can be set)
+- `stopped`: First unreachable frame and reason, or an empty string.
+- `times`: Times of the recorded frames in seconds.
+- `contact(components: list[Component])`: Check for contact between these solid components. Pass [] to disable.
+- `export_csv(path)`: Write time, contact and all recorded placements as CSV.
+- `motor(mate: Mate, *, speed=0.0, start=0.0, keys: list[tuple[float, float]]=(), smooth=False, expression="")`: Add or replace a motor. Use start + speed*t, keys=[(second, value), ...] with optional smooth interpolation, or an expression in t (seconds). Values are mm or degrees. Concentric turns are relative to the initial position, hinge turns to the hinge zero.
+- `placement(frame, component: Component) -> tuple[tuple, tuple[float, float, float, float]]`: Recorded (position, quaternion xyzw) at a zero-based frame.
+- `remove_motor(mate: Mate)`: Remove the motor on this mate.
+- `run() -> int`: Record placements and return the frame count, including time zero. Check stopped for an early stop.
+- `values(component: Component, quantity, *, point=None, other=None, to=None, axis=2) -> list[float]`: Plot x, y, z, speed (mm/s), angle (degrees about world axis 0, 1 or 2) or distance (mm). Points are local to their component. Without other, to is a world point.
 
 ### Pattern
 

@@ -1536,6 +1536,46 @@ for wrong in (lambda: sk.export(FOLDER + "plate.png"), lambda: s2.import_svg(FOL
     EXPECT_EQ(out.count(QStringLiteral("refused:")), 2) << out.toStdString();
 }
 
+TEST_F(Python, MotionStudies) {
+    run(QStringLiteral(R"(
+p = bl.new_part()
+p.box(4,4,4)
+p.save(FOLDER + "travel.blpart")
+a = bl.new_assembly()
+base = a.insert(p)
+slider = a.insert(p,at=(6,0,0))
+fixed = a.mate("coincident", base.plane("Front"), slider.plane("Front"))
+a.mate("coincident", base.plane("Top"), slider.plane("Top"))
+drive = a.mate("distance", base.plane("Right"), slider.plane("Right"), 6)
+s = a.motion_study("Slide", seconds=1, fps=4)
+try:
+    s.motor(fixed, speed=1)
+    assert False
+except bl.Error:
+    pass
+s.motor(drive, start=6, speed=12)
+assert s.run() == 5 and not s.stopped
+assert abs(s.placement(2,slider)[0][0] - 12) < 1e-5
+assert abs(s.values(slider,"speed")[1] - 12) < 1e-5
+s.fps = 8
+s.motor(drive, keys=[(0,6),(.5,10),(1,8)])
+assert s.run() == 9
+assert abs(s.values(slider,"distance",other=base)[4] - 10) < 1e-5
+assert a.motion_studies[0].times[-1] == 1
+s.export_csv(FOLDER+"travel.csv")
+a = bl.new_assembly()
+base = a.insert(p)
+arm = a.insert(p, at=(6,0,0))
+a.mate("coincident",base.plane("Front"),arm.plane("Front"))
+angle = a.mate("angle",base.plane("Right"),arm.plane("Right"),0)
+s = a.motion_study("Quarter turn",seconds=1,fps=4)
+s.motor(angle,speed=90)
+assert s.run() == 5 and abs(abs(s.values(arm,"angle")[-1])-90) < 1e-5
+s.motor(angle,expression='1/(1-t)')
+assert s.run() == 4 and "frame 4" in s.stopped
+)"));
+}
+
 TEST_F(Python, AssemblyWithMatesAndBom) {
     const QString out = run(QString::fromLatin1(kPlate) + QStringLiteral(R"(
 try:

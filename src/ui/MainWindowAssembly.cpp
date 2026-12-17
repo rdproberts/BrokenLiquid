@@ -24,6 +24,7 @@
 #include "ui/DocumentView.h"
 #include "ui/ExplodeCommand.h"
 #include "ui/InterferenceCommand.h"
+#include "ui/MotionCommand.h"
 #include "ui/ComponentPatternCommand.h"
 #include "ui/MateCommand.h"
 #include "ui/MeasureCommand.h"
@@ -304,6 +305,12 @@ void MainWindow::startMoveComponent(bool rotate) {
     }
 }
 
+void MainWindow::startMotion() {
+    if (activeAssembly()) {
+        startCommand(std::make_unique<MotionCommand>(*this));
+    }
+}
+
 void MainWindow::startInterference() {
     if (activeAssembly()) {
         startCommand(std::make_unique<InterferenceCommand>(*this));
@@ -552,10 +559,10 @@ void MainWindow::showAssemblyIssues() {
     box.exec();
 }
 
-void MainWindow::openDemoAssembly() {
+void MainWindow::openDemoAssembly(bool motion) {
     static const QTemporaryDir folder; // removed when the app closes
-    const bench::BenchAssembly vice = bench::viceAssembly(folder.path());
-    const QString path = folder.filePath(QStringLiteral("bench vice.blasm"));
+    const auto vice = motion ? bench::drivenCam(folder.path()) : bench::viceAssembly(folder.path());
+    const QString path = folder.filePath(motion ? QStringLiteral("cam.blasm") : QStringLiteral("bench vice.blasm"));
     if (!vice.problems.empty() || !assembly::saveAssembly(vice.model, path)) {
         spdlog::error("demo assembly: {}", vice.problems.empty() ? "cannot be saved" : vice.problems.front());
         return;
@@ -568,7 +575,17 @@ void MainWindow::runAssemblyDemo(const QString& demo) {
     if (!a || a->model().components.size() < 4 || a->model().mates.empty()) {
         return;
     }
-    if (demo == QLatin1String("assembly-mate")) {
+    if (demo == QLatin1String("assembly-motion")) {
+        startMotion();
+        if (auto* motion = dynamic_cast<MotionCommand*>(m_command.get())) {
+            motion->record();
+            motion->showFrame(180);
+            const auto& r = a->model().studies.front().result;
+            if (r && r->frames.size() == 360 && r->stopped.isEmpty()) {
+                spdlog::info("assembly-motion: recorded 360 frames and scrubbed the geared cam to frame 180");
+            }
+        }
+    } else if (demo == QLatin1String("assembly-mate")) {
         // The last mate taken out and the component it held moved away: mating the same two faces
         // again, stopped in the panel.
         const assembly::Mate last = a->model().mates.back();

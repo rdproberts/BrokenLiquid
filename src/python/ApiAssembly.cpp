@@ -5,6 +5,7 @@
 #include "assembly/Interference.h"
 #include "assembly/Mass.h"
 #include "assembly/MateGeometry.h"
+#include "assembly/Motion.h"
 #include "assembly/StandardParts.h"
 #include "assembly/Urdf.h"
 #include "doc/PartExchange.h"
@@ -583,6 +584,194 @@ void exportTo(const PyAssembly& a, const py::object& path, const std::string& qu
     }
 }
 
+struct PyStudy {
+    PyAssembly owner;
+    QUuid id;
+
+    const assembly::MotionStudy& get() const {
+        if (const auto* s = assembly::studyOf(owner.assembly().model(), id)) {
+            return *s;
+        }
+        throw Error("This study has been deleted.");
+    }
+
+    const assembly::Recording& result() const {
+        if (!get().result) {
+            throw Error("Run this study first.");
+        }
+        return *get().result;
+    }
+
+    void save(assembly::MotionStudy study, bool recorded = false) const {
+        if (!recorded) {
+            study.result.reset();
+        }
+        change(owner, QStringLiteral("Motion Study"), [&](assembly::AssemblyModel& m) {
+            for (auto& s : m.studies) {
+                if (s.id == id) {
+                    s = std::move(study);
+                    return;
+                }
+            }
+            m.studies.push_back(std::move(study));
+        });
+    }
+
+    void check(const PyComponent& c) const {
+        if (owner.base != c.assembly.base) {
+            throw Error("Choose a component of this assembly.");
+        }
+        c.get();
+    }
+};
+
+void settings(assembly::MotionStudy& study, const std::string& name, double seconds, int fps) {
+    if (q(name).trimmed().isEmpty() || !(seconds > 0) || fps < 1 || fps > 1000 || seconds * fps > 100000) {
+        throw Error("Give the study a name, positive duration and 1–1000 fps, up to 100000 intervals.");
+    }
+    study.name = q(name);
+    study.seconds = seconds;
+    study.fps = fps;
+}
+
+void bindMotion(py::module_& m) {
+    using namespace assembly;
+    py::class_<PyStudy>(m, "MotionStudy", "A saved motor programme and its recorded assembly placements.")
+        .def_property("name", [](const PyStudy& s) { return u8(s.get().name); },
+                      [](const PyStudy& s, const std::string& name) {
+                          auto copy = s.get();
+                          settings(copy, name, copy.seconds, copy.fps);
+                          s.save(copy, true);
+                      })
+        .def_property("seconds", [](const PyStudy& s) { return s.get().seconds; },
+                      [](const PyStudy& s, double seconds) {
+                          auto copy = s.get();
+                          settings(copy, u8(copy.name), seconds, copy.fps);
+                          s.save(copy);
+                      })
+        .def_property("fps", [](const PyStudy& s) { return s.get().fps; },
+                      [](const PyStudy& s, int fps) {
+                          auto copy = s.get();
+                          settings(copy, u8(copy.name), copy.seconds, fps);
+                          s.save(copy);
+                      })
+        .def("motor", [](const PyStudy& s, const PyMate& mate, double speed, double start,
+                          const std::vector<std::pair<double, double>>& keys, bool smooth,
+                          const std::string& expression) {
+            if (mate.assembly.base != s.owner.base) {
+                throw Error("Choose a mate of this assembly.");
+            }
+            Motor motor{mate.id, speed, start, keys, smooth, q(expression)};
+            if (auto error = motorError(s.owner.assembly().model(), motor); !error.isEmpty()) {
+                fail(error);
+            }
+            auto copy = s.get();
+            std::erase_if(copy.motors, [&](const auto& existing) { return existing.mate == mate.id; });
+            copy.motors.push_back(motor);
+            s.save(copy);
+        }, "mate"_a, py::kw_only(), "speed"_a = 0., "start"_a = 0., "keys"_a = py::tuple(),
+           "smooth"_a = false, "expression"_a = "",
+           "Add or replace a motor. Use start + speed*t, keys=[(second, value), ...] with optional smooth "
+           "interpolation, or an expression in t (seconds). Values are mm or degrees. Concentric turns "
+           "are relative to the initial position, hinge turns to the hinge zero.")
+        .def("remove_motor", [](const PyStudy& s, const PyMate& mate) {
+            auto copy = s.get();
+            if (mate.assembly.base != s.owner.base ||
+                !std::erase_if(copy.motors, [&](const auto& motor) { return motor.mate == mate.id; })) {
+                throw Error("This mate has no motor in the study.");
+            }
+            s.save(copy);
+        }, "mate"_a, "Remove the motor on this mate.")
+        .def("contact", [](const PyStudy& s, const std::vector<PyComponent>& parts) {
+            auto copy = s.get();
+            copy.solids.clear();
+            for (const auto& c : parts) {
+                s.check(c);
+                copy.solids.push_back(c.id);
+            }
+            s.save(copy);
+        }, "components"_a, "Check for contact between these solid components. Pass [] to disable.")
+        .def("run", [](const PyStudy& s) {
+            auto copy = s.get();
+            copy.result = recordMotion(s.owner.assembly().model(), copy);
+            if (copy.result->frames.empty()) {
+                fail(copy.result->stopped);
+            }
+            s.save(copy, true);
+            return copy.result->frames.size();
+        }, "Record placements and return the frame count, including time zero. Check stopped for an early stop.")
+        .def_property_readonly("stopped", [](const PyStudy& s) { return u8(s.result().stopped); },
+                               "First unreachable frame and reason, or an empty string.")
+        .def_property_readonly("times", [](const PyStudy& s) {
+            std::vector<double> times;
+            for (const auto& f : s.result().frames) {
+                times.push_back(f.time);
+            }
+            return times;
+        }, "Times of the recorded frames in seconds.")
+        .def_property_readonly("contacts", [](const PyStudy& s) {
+            py::list frames;
+            int i = 0;
+            for (const auto& f : s.result().frames) {
+                if (f.contact) {
+                    frames.append(i);
+                }
+                ++i;
+            }
+            return frames;
+        }, "Zero-based indices of frames stopped by contact.")
+        .def("placement", [](const PyStudy& s, int frame, const PyComponent& c) {
+            s.check(c);
+            const auto& r = s.result();
+            const auto it = std::find(r.components.begin(), r.components.end(), c.id);
+            if (it == r.components.end() || frame < 0 || frame >= int(r.frames.size())) {
+                throw Error("Choose a recorded frame and component.");
+            }
+            const auto& p = r.frames[frame].poses[it - r.components.begin()];
+            const auto& q = p.rotation;
+            return py::make_tuple(tupleOf(p.position), py::make_tuple(q.X(), q.Y(), q.Z(), q.W()));
+        }, "frame"_a, "component"_a, "Recorded (position, quaternion xyzw) at a zero-based frame.")
+        .def("values", [](const PyStudy& s, const PyComponent& c, const std::string& quantity,
+                           const py::object& point, const py::object& other, const py::object& to, int axis) {
+            s.check(c);
+            const QStringList names{QStringLiteral("x"), QStringLiteral("y"), QStringLiteral("z"),
+                                    QStringLiteral("angle"), QStringLiteral("speed"), QStringLiteral("distance")};
+            const int index = int(names.indexOf(q(quantity).toLower()));
+            if (index < 0 || axis < 0 || axis > 2) {
+                throw Error("Choose x, y, z, angle, speed or distance and axis 0, 1 or 2.");
+            }
+            MotionPlot plot;
+            plot.quantity = MotionQuantity(index);
+            plot.component = c.id;
+            plot.axis = axis;
+            if (!point.is_none()) {
+                plot.point = pointOf(point);
+            }
+            if (!other.is_none()) {
+                const auto component = other.cast<PyComponent>();
+                s.check(component);
+                plot.other = component.id;
+            }
+            if (!to.is_none()) {
+                plot.otherPoint = pointOf(to);
+            }
+            auto values = motionValues(s.result(), plot);
+            if (values.empty()) {
+                throw Error("Choose a recorded component.");
+            }
+            return values;
+        }, "component"_a, "quantity"_a, py::kw_only(), "point"_a = py::none(), "other"_a = py::none(),
+           "to"_a = py::none(), "axis"_a = 2,
+           "Plot x, y, z, speed (mm/s), angle (degrees about world axis 0, 1 or 2) or distance (mm). "
+           "Points are local to their component. Without other, to is a world point.")
+        .def("export_csv", [](const PyStudy& s, const py::object& path) {
+            QString error;
+            if (!exportMotionCsv(s.result(), pathOf(path), &error)) {
+                fail(error);
+            }
+        }, "path"_a, "Write time, contact and all recorded placements as CSV.");
+}
+
 } // namespace
 
 void defineAssembly(py::module_& m) {
@@ -958,7 +1147,22 @@ void defineAssembly(py::module_& m) {
             return reprOf("ExplodedView", [&] { return "<ExplodedView " + u8(v.get().name) + ">"; });
         });
 
+    bindMotion(m);
     py::class_<PyAssembly, PyDocument>(m, "Assembly", "An assembly document.")
+        .def("motion_study", [](const PyAssembly& a, const std::string& name, double seconds, int fps) {
+            assembly::MotionStudy study;
+            settings(study, name, seconds, fps);
+            PyStudy s{a, study.id};
+            s.save(study);
+            return s;
+        }, "name"_a, "seconds"_a = 5., "fps"_a = 30, "Add a named motion study to this assembly.")
+        .def_property_readonly("motion_studies", [](const PyAssembly& a) {
+            std::vector<PyStudy> all;
+            for (const auto& s : a.assembly().model().studies) {
+                all.push_back({a, s.id});
+            }
+            return all;
+        }, "Motion studies in this assembly, including saved recordings.")
         .def(
             "linear_pattern",
             [](const PyAssembly& a, const py::object& components, const py::object& along, int count, const py::object& spacing,

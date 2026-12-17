@@ -254,6 +254,7 @@ private:
     void toggleExploded();               // collapse, or show the last exploded view (or make one)
     void startMoveComponent(bool rotate);
     void startInterference();
+    void startMotion();
     void showBom();
     void showAssemblyMass();
     // A STEP file that is an assembly: asks whether to open it as one, and does. Returns true when
@@ -416,7 +417,7 @@ private:
     void showAbout();
     void showAssistantSetup(); // Help > Connect an AI Assistant
     void runDemo(const QString& demo);
-    void openDemoAssembly();                     // the bench vice, its files in a temporary folder
+    void openDemoAssembly(bool motion = false);
     void runAssemblyDemo(const QString& demo);   // on the open assembly: "assembly-mate", "assembly-move"
     void restoreLayout();
     void saveLayout();

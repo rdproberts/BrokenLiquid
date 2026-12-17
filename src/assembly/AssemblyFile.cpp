@@ -75,6 +75,75 @@ Placement placementFrom(const json& j) {
     return p;
 }
 
+json studyJson(const MotionStudy& s) {
+    json j{{"id", idOf(s.id)}, {"name", str(s.name)}, {"seconds", s.seconds}, {"fps", s.fps}};
+    for (const auto& id : s.solids) {
+        j["solids"].push_back(idOf(id));
+    }
+    for (const auto& motor : s.motors) {
+        j["motors"].push_back({{"mate", idOf(motor.mate)}, {"speed", motor.speed}, {"start", motor.start},
+                               {"keys", motor.keys}, {"smooth", motor.smooth}, {"expression", str(motor.expression)}});
+    }
+    if (s.result) {
+        auto& result = j["recording"];
+        result["stopped"] = str(s.result->stopped);
+        for (const auto& id : s.result->components) {
+            result["components"].push_back(idOf(id));
+        }
+        for (const auto& frame : s.result->frames) {
+            json poses = json::array();
+            for (const auto& pose : frame.poses) {
+                poses.push_back(placementJson(pose));
+            }
+            result["frames"].push_back({{"time", frame.time}, {"contact", frame.contact}, {"poses", std::move(poses)}});
+        }
+    }
+    return j;
+}
+
+MotionStudy studyFrom(const json& j) {
+    MotionStudy s;
+    s.id = uuid(j, "id");
+    s.name = qstr(j, "name");
+    s.seconds = j.at("seconds").get<double>();
+    s.fps = j.at("fps").get<int>();
+    for (const auto& id : j.value("solids", json::array())) {
+        s.solids.push_back(QUuid::fromString(QString::fromStdString(id.get<std::string>())));
+    }
+    for (const auto& row : j.value("motors", json::array())) {
+        auto& motor = s.motors.emplace_back();
+        motor.mate = uuid(row, "mate");
+        motor.speed = row.value("speed", 0.);
+        motor.start = row.value("start", 0.);
+        motor.smooth = row.value("smooth", false);
+        motor.expression = qstr(row, "expression");
+        row.at("keys").get_to(motor.keys);
+    }
+    if (j.contains("recording")) {
+        auto result = std::make_shared<Recording>();
+        const auto& r = j.at("recording");
+        result->stopped = qstr(r, "stopped");
+        for (const auto& id : r.value("components", json::array())) {
+            result->components.push_back(QUuid::fromString(QString::fromStdString(id.get<std::string>())));
+        }
+        if (r.contains("frames")) {
+            for (const auto& item : r.at("frames")) {
+                auto& frame = result->frames.emplace_back();
+                frame.time = item.at("time").get<double>();
+                frame.contact = item.value("contact", false);
+                for (const auto& pose : item.at("poses")) {
+                    frame.poses.push_back(placementFrom(pose));
+                }
+                if (frame.poses.size() != result->components.size()) {
+                    throw std::runtime_error("A motion frame has the wrong number of placements.");
+                }
+            }
+        }
+        s.result = std::move(result);
+    }
+    return s;
+}
+
 json refJson(const MateRef& r) {
     json j{{"kind", nameIn(kKinds, r.kind)}};
     if (!r.component.isNull()) {
@@ -209,6 +278,9 @@ bool saveAssembly(const AssemblyModel& m, const QString& path, QString* error, c
         }
     }
 
+    for (const auto& study : m.studies) {
+        model["motionStudies"].push_back(studyJson(study));
+    }
     json mates = json::array();
     for (const Mate& mate : m.mates) {
         json j{{"id", idOf(mate.id)},
@@ -366,6 +438,11 @@ LoadedAssembly loadAssembly(const QString& path) {
                 v.steps.push_back(std::move(step));
             }
             m.explodedViews.push_back(std::move(v));
+        }
+        if (model.contains("motionStudies")) {
+            for (const auto& study : model.at("motionStudies")) {
+                m.studies.push_back(studyFrom(study));
+            }
         }
         m.exploded = uuid(model, "exploded");
         if (!m.explodedView(m.exploded)) {

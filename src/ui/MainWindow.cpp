@@ -206,7 +206,7 @@ const char* const kAnyDocumentCommands[] = {
 
 // Commands of assembly documents.
 const char* const kAssemblyCommands[] = {"assembly.insert", "assembly.standard", "assembly.mate", "assembly.pattern", "assembly.mirror", "assembly.explode", "assembly.collapse", "assembly.move", "assembly.rotate",
-                                         "assembly.interference", "assembly.bom"};
+                                         "assembly.interference", "assembly.motion", "assembly.bom"};
 
 // Commands of drawings ...
 const char* const kDrawingCommands[] = {
@@ -446,6 +446,8 @@ void MainWindow::registerCommands() {
             tr("Turn components as far as their mates allow"), [this] { startMoveComponent(true); });
     command("assembly.interference", tr("Interference Detection"), "interference", QKeySequence(),
             tr("Find where components run into each other"), [this] { startInterference(); });
+    command("assembly.motion", tr("Motion Studies"), "motion", QKeySequence(),
+            tr("Drive mates, record motion and plot results"), [this] { startMotion(); });
     command("assembly.bom", tr("Bill of Materials"), "bom", QKeySequence(),
             tr("The parts the assembly is made of, how many of each, and their mass"), [this] { showBom(); });
     command("insert.body", tr("Imported Body…"), "open", QKeySequence(),
@@ -1072,7 +1074,7 @@ void MainWindow::buildMenus() {
     QMenu* tools = menuBar()->addMenu(tr("&Tools"));
     addAll(tools, {"evaluate.measure", "evaluate.analysis", "evaluate.massProps", "evaluate.check", nullptr,
                    "part.material", nullptr,
-                   "assembly.move", "assembly.rotate", "assembly.interference", "assembly.bom", nullptr,
+                   "assembly.move", "assembly.rotate", "assembly.interference", "assembly.motion", "assembly.bom", nullptr,
                    "tools.console", "tools.runScript", "tools.runAgain"});
     m_pluginMenu = tools->addMenu(icon(QStringLiteral("addon"), tr("Plugins")), tr("Plugins"));
     addAll(m_pluginMenu, {"tools.pluginFolder", "tools.pluginsAgain"});
@@ -1221,7 +1223,7 @@ void MainWindow::buildCommandBar() {
     m_commandBar->addGroup(assemblyTab, {"assembly.pattern", "assembly.mirror"});
     m_commandBar->addGroup(assemblyTab, {"assembly.explode", "assembly.collapse"});
     m_commandBar->addGroup(assemblyTab, {"assembly.move", "assembly.rotate"});
-    m_commandBar->addGroup(assemblyTab, {"assembly.interference", "assembly.bom"});
+    m_commandBar->addGroup(assemblyTab, {"assembly.interference", "assembly.motion", "assembly.bom"});
     m_commandBar->addGroup(assemblyTab, {"file.makeDrawing"});
     m_commandBar->setTabVisible(assemblyTab, false);
 
@@ -5629,7 +5631,7 @@ void MainWindow::runSmokeTest(const QString& pngPath, const QString& demo) {
                                demo == QLatin1String("assistant");
             const bool assembly = demo.startsWith(QLatin1String("assembly")) || demo.startsWith(QLatin1String("drawing-assembly"));
             if (assembly && !m_activeView) {
-                openDemoAssembly();
+                openDemoAssembly(demo == QLatin1String("assembly-motion"));
             }
             if (fresh && !m_activeView) {
                 newPart(); // sketch and part demos start from an empty part
