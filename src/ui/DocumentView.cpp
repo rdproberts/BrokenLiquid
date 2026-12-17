@@ -25,6 +25,7 @@
 #include <TopoDS_Compound.hxx>
 #include <gp_Circ.hxx>
 #include <Prs3d_PointAspect.hxx>
+#include <Prs3d_ShadingAspect.hxx>
 #include <Prs3d_Drawer.hxx>
 #include <Prs3d_LineAspect.hxx>
 
@@ -422,6 +423,11 @@ void DocumentView::sync() {
                 }
                 keepEdgeColor(shape->Attributes(), ctx);
                 entry.object = shape;
+            }
+            if (body.isSurface()) {
+                const auto& drawer = entry.object->Attributes();
+                drawer->SetupOwnShadingAspect(ctx->DefaultDrawer());
+                drawer->ShadingAspect()->Aspect()->SetFaceCulling(Graphic3d_TypeOfBackfacingModel_DoubleSided);
             }
             if (body.visible) {
                 m_viewer->display(entry.object, false);

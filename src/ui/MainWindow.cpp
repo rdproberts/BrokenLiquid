@@ -49,6 +49,7 @@
 #include "ui/CsysCommand.h"
 #include "ui/EquationsDialog.h"
 #include "ui/SweepLoftCommand.h"
+#include "ui/SurfaceCommand.h"
 #include "ui/OptionsDialog.h"
 #include "ui/PlaneCommand.h"
 #include "ui/PropertyPanel.h"
@@ -167,6 +168,8 @@ const char* const kDocumentCommands[] = {
     "part.material", "features.equations", "evaluate.issues", "features.axis", "features.point", "features.combine", "features.moveCopy", "features.csys", "window.next", "sketch.sketch", "file.save", "file.saveAs", "file.export", "features.extrude", "features.extrudeCut", "edit.rebuild",
     "features.revolve", "features.revolveCut", "features.fillet", "features.chamfer", "features.shell", "features.draft", "features.plane",
     "features.mirror", "features.linearPattern", "features.circularPattern", "features.curvePattern",
+    "features.planar-surface", "features.extruded-surface", "features.revolved-surface", "features.swept-surface",
+    "features.lofted-surface", "features.offset-surface", "features.ruled-surface",
     "features.fillPattern", "features.hole", "features.sweep",
     "features.sweepCut", "features.loft", "features.loftCut", "features.box", "features.cylinder",
     "features.sphere", "features.cone", "features.torus", "features.spring", "features.pipe",
@@ -757,6 +760,16 @@ void MainWindow::registerCommands() {
     command("features.fillPattern", tr("Fill Pattern"), "fill-pattern", QKeySequence(),
             tr("Fill a flat face or closed sketch with copies of features"),
             [this] { startPattern(doc::PatternType::Fill); });
+    for (size_t i = 0; i < doc::surfaceNames.size(); ++i) {
+        const auto kind = static_cast<doc::SurfaceKind>(i);
+        const auto icon = SurfaceCommand::icon(kind).toLatin1();
+        const auto label = SurfaceCommand::label(kind);
+        command(("features." + icon).constData(), label, icon.constData(), {}, label, [this, kind] {
+            if (activeDocument()) {
+                startCommand(std::make_unique<SurfaceCommand>(*this, kind, m_tree->selectedSketch()));
+            }
+        });
+    }
     command("features.sweep", tr("Sweep"), "sweep", QKeySequence(),
             tr("Sweep a sketch's closed contours along the lines and arcs of another sketch"),
             [this] { startSweepLoft(doc::FeatureType::Sweep, false); });
@@ -965,6 +978,8 @@ void MainWindow::buildMenus() {
     addAll(cut, {"features.extrudeCut", "features.revolveCut", "features.sweepCut", "features.loftCut"});
     addAll(insert->addMenu(tr("Primitives")), {"features.box", "features.cylinder", "features.sphere",
                                               "features.cone", "features.torus", "features.spring", "features.pipe"});
+    addAll(insert->addMenu(tr("Surfaces")), {"features.planar-surface", "features.extruded-surface", "features.revolved-surface",
+                                "features.swept-surface", "features.lofted-surface", "features.offset-surface", "features.ruled-surface"});
     QMenu* feats = insert->addMenu(tr("Features"));
     addAll(feats, {"features.fillet", "features.chamfer", "features.hole", "features.thread", "features.shell", "features.draft",
                    "features.rib", "features.web", "features.dome", "features.emboss", "features.engrave", nullptr,
@@ -1087,6 +1102,9 @@ void MainWindow::buildCommandBar() {
     m_commandBar->addGroup(features, {"features.extrudeCut", "features.revolveCut", "features.hole", "features.thread"});
     m_commandBar->addFlyout(features, tr("Primitives"), {"features.box", "features.cylinder", "features.sphere",
                                                          "features.cone", "features.torus", "features.spring", "features.pipe"});
+    m_commandBar->addFlyout(features, tr("Surfaces"),
+                            {"features.planar-surface", "features.extruded-surface", "features.revolved-surface",
+                                "features.swept-surface", "features.lofted-surface", "features.offset-surface", "features.ruled-surface"});
     m_commandBar->addFlyout(features, tr("Fillet"), {"features.fillet", "features.chamfer"});
     m_commandBar->addFlyout(features, tr("Pattern"),
                             {"features.linearPattern", "features.circularPattern", "features.curvePattern",
@@ -2230,6 +2248,8 @@ void MainWindow::editFeature(const QUuid& id) {
         startCommand(std::make_unique<PatternCommand>(*this, f->pattern.type, id));
     } else if (f->type == doc::FeatureType::Hole) {
         startCommand(std::make_unique<HoleCommand>(*this, f->hole.sketch, id));
+    } else if (f->type == doc::FeatureType::Surface) {
+        startCommand(std::make_unique<SurfaceCommand>(*this, f->surface.kind, QUuid(), id));
     } else if (f->type == doc::FeatureType::Sweep || f->type == doc::FeatureType::Loft) {
         const bool cut = f->type == doc::FeatureType::Sweep ? f->sweep.cut : f->loft.cut;
         startCommand(std::make_unique<SweepLoftCommand>(*this, f->type, cut, QUuid(), id));
@@ -3596,6 +3616,10 @@ void MainWindow::runDemo(const QString& demo) {
     }
     if (m_activeView->assembly()) {
         runAssemblyDemo(demo);
+        return;
+    }
+    if (demo == QLatin1String("part-surfaces")) {
+        runSurfaceDemo();
         return;
     }
     if (demo == QLatin1String("part-curve-fill")) {

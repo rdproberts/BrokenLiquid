@@ -1,4 +1,5 @@
 #include "doc/Rebuild.h"
+#include "doc/Surface.h"
 
 #include "doc/Equations.h"
 #include "doc/PatternLayout.h"
@@ -176,6 +177,9 @@ public:
 
     // In body `i` (or on its surface, with `orOn`).
     bool in(size_t i, const gp_Pnt& at, bool orOn) {
+        if (m_bodies[i].isSurface()) {
+            return false;
+        }
         Solid& solid = m_solids[i];
         if (!solid.classifier) {
             BRepBndLib::Add(m_bodies[i].shape.shape, solid.box);
@@ -268,6 +272,9 @@ std::vector<BuiltThread> threadsOf(const BuildState& state, const QUuid& feature
 double materialDepth(const BuildState& state, const gp_Ax1& axis, double limit) {
     double deepest = 0.0;
     for (const BuiltBody& b : state.bodies) {
+        if (b.isSurface()) {
+            continue;
+        }
         BRepIntCurveSurface_Inter hits;
         for (hits.Init(b.shape.shape, gp_Lin(axis), 1e-7); hits.More(); hits.Next()) {
             if (hits.W() > 0.0 && hits.W() <= limit) {
@@ -282,7 +289,9 @@ double materialDepth(const BuildState& state, const gp_Ax1& axis, double limit) 
 std::optional<double> throughAllLength(const BuildState& state, const gp_Pnt& origin, const gp_Dir& direction) {
     Bnd_Box box;
     for (const BuiltBody& b : state.bodies) {
-        BRepBndLib::Add(b.shape.shape, box);
+        if (!b.isSurface()) {
+            BRepBndLib::Add(b.shape.shape, box);
+        }
     }
     if (box.IsVoid()) {
         return std::nullopt;
@@ -397,7 +406,9 @@ kernel::NamedShape extrudeTool(const SketchFeature& sk, const ExtrudeParams& p, 
         // Far enough to pass the surface (as beyond as it reaches) and every body; trimmed after.
         Bnd_Box box;
         for (const BuiltBody& b : state.bodies) {
-            BRepBndLib::Add(b.shape.shape, box);
+            if (!b.isSurface()) {
+                BRepBndLib::Add(b.shape.shape, box);
+            }
         }
         if (!flat) {
             BRepBndLib::Add(upTo, box);
@@ -485,7 +496,9 @@ kernel::NamedShape extrudeTool(const SketchFeature& sk, const ExtrudeParams& p, 
         // extrusion; what is outside the contours goes.
         Bnd_Box box;
         for (const BuiltBody& b : state.bodies) {
-            BRepBndLib::Add(b.shape.shape, box);
+            if (!b.isSurface()) {
+                BRepBndLib::Add(b.shape.shape, box);
+            }
         }
         if (box.IsVoid()) {
             return fail(tr("There is no body to cut yet."));
@@ -916,7 +929,7 @@ bool applyToolToBodies(BuildState& state, const kernel::NamedShape& tool, bool c
         std::vector<size_t> touching;
         if (merge) {
             for (size_t i = 0; i < state.bodies.size(); ++i) {
-                if (kernel::touches(state.bodies[i].shape.shape, tool.shape)) {
+                if (!state.bodies[i].isSurface() && kernel::touches(state.bodies[i].shape.shape, tool.shape)) {
                     touching.push_back(i);
                 }
             }
@@ -944,7 +957,7 @@ bool applyToolToBodies(BuildState& state, const kernel::NamedShape& tool, bool c
 
     for (size_t i = 0; i < state.bodies.size();) {
         BuiltBody& body = state.bodies[i];
-        if (!kernel::touches(body.shape.shape, tool.shape)) {
+        if (body.isSurface() || !kernel::touches(body.shape.shape, tool.shape)) {
             ++i;
             continue;
         }
@@ -1031,7 +1044,7 @@ bool addCopies(BuildState& state, std::vector<std::pair<kernel::NamedShape, QUui
         size_t hit = 0;
         int hits = 0;
         for (size_t i = 0; merge && i < original && hits < 2; ++i) {
-            if (kernel::touches(state.bodies[i].shape.shape, copies[c].first.shape)) {
+            if (!state.bodies[i].isSurface() && kernel::touches(state.bodies[i].shape.shape, copies[c].first.shape)) {
                 hit = i;
                 ++hits;
             }
@@ -1340,6 +1353,14 @@ FoundFaces findFaces(const std::vector<const kernel::NamedShape*>& shapes, const
 
 // Fillet and Chamfer: find the picked edges again (and the corner edges of the picked faces and
 // features), then treat each body that has some.
+bool requireSolid(Feature& f, const BuiltBody& body) {
+    if (body.isSurface()) {
+        setError(f, tr("This feature needs a solid body. Choose a solid instead of a surface."));
+        return false;
+    }
+    return true;
+}
+
 void buildEdgeFeature(Feature& f, BuildState& state) {
     const bool isFillet = f.type == FeatureType::Fillet;
     const std::vector<kernel::EdgeRef>& refs = isFillet ? f.fillet.edges : f.chamfer.edges;
@@ -1466,6 +1487,9 @@ void buildEdgeFeature(Feature& f, BuildState& state) {
         return;
     }
     for (auto& [index, edges] : byBody) {
+        if (!requireSolid(f, state.bodies[static_cast<size_t>(index)])) {
+            return;
+        }
         BuiltBody& body = state.bodies[static_cast<size_t>(index)];
         std::string error;
         kernel::NamedShape result;
@@ -1522,7 +1546,9 @@ void buildRib(PartModel& m, Feature& f, int index, BuildState& state) {
         return;
     }
     std::string error;
-    const auto tool = kernel::rib(sk->sketch, sk->plane, f.rib, shapesOf(state), namingKey(f.id), error);
+    auto targets = shapesOf(state);
+    std::erase_if(targets, [](const auto* shape) { return kernel::isSurface(shape->shape); });
+    const auto tool = kernel::rib(sk->sketch, sk->plane, f.rib, targets, namingKey(f.id), error);
     if (tool.isNull()) {
         setError(f, tr("Cannot build the wall. %1").arg(QString::fromStdString(error)));
         return;
@@ -1548,6 +1574,9 @@ void buildDome(Feature& f, BuildState& state) {
         return;
     }
     for (const auto& [index, faces] : found.byBody) {
+        if (!requireSolid(f, state.bodies[static_cast<size_t>(index)])) {
+            return;
+        }
         auto& body = state.bodies[static_cast<size_t>(index)].shape;
         const auto original = body;
         for (const auto& face : faces) {
@@ -1603,6 +1632,9 @@ void buildJoint(Feature& f, BuildState& state) {
         setError(f, tr("A joint needs at least 2 fingers."));
         return;
     }
+    if (!requireSolid(f, state.bodies[static_cast<size_t>(a)]) || !requireSolid(f, state.bodies[static_cast<size_t>(b)])) {
+        return;
+    }
     auto& first = state.bodies[static_cast<size_t>(a)].shape;
     auto& second = state.bodies[static_cast<size_t>(b)].shape;
     std::string error;
@@ -1643,6 +1675,9 @@ void buildDogbone(Feature& f, BuildState& state) {
         return;
     }
     for (const auto& [index, faces] : found.byBody) {
+        if (!requireSolid(f, state.bodies[static_cast<size_t>(index)])) {
+            return;
+        }
         auto& body = state.bodies[static_cast<size_t>(index)].shape;
         std::vector<gp_Dir> directions; // once each, whichever way the faces look
         for (const auto& face : faces) {
@@ -1730,6 +1765,9 @@ void buildThread(Feature& f, BuildState& state) {
     for (TopExp_Explorer it(groove, TopAbs_FACE); it.More(); it.Next()) {
         tool.add(TopoDS::Face(it.Current()), namingKey(f.id) + "/Thread");
     }
+    if (!requireSolid(f, state.bodies[static_cast<size_t>(index)])) {
+        return;
+    }
     auto& body = state.bodies[static_cast<size_t>(index)].shape;
     body = kernel::cut(body, tool, &error);
     if (body.isNull() || !kernel::hasSolid(body.shape)) {
@@ -1776,6 +1814,9 @@ void buildEmboss(PartModel& m, Feature& f, int index, BuildState& state) {
                                                        p.engrave ? -p.height : p.height, namingKey(f.id), error);
     if (tool.isNull()) {
         setError(f, QString::fromStdString(error));
+        return;
+    }
+    if (!requireSolid(f, state.bodies[static_cast<size_t>(bodyIndex)])) {
         return;
     }
     auto& body = state.bodies[static_cast<size_t>(bodyIndex)].shape;
@@ -1894,6 +1935,9 @@ void buildShell(Feature& f, BuildState& state) {
         return;
     }
     for (const auto& [index, faces] : found.byBody) {
+        if (!requireSolid(f, state.bodies[static_cast<size_t>(index)])) {
+            return;
+        }
         BuiltBody& body = state.bodies[static_cast<size_t>(index)];
         std::string error;
         kernel::NamedShape result = kernel::shell(body.shape, faces, p.thickness, p.outward, namingKey(f.id), &error);
@@ -1936,6 +1980,9 @@ void buildDraft(Feature& f, BuildState& state) {
     // The faces lean in going away from the neutral face into the material.
     const gp_Dir pull = plane->Axis().Direction().Reversed();
     for (const auto& [index, faces] : found.byBody) {
+        if (!requireSolid(f, state.bodies[static_cast<size_t>(index)])) {
+            return;
+        }
         BuiltBody& body = state.bodies[static_cast<size_t>(index)];
         std::string error;
         kernel::NamedShape result =
@@ -1994,6 +2041,10 @@ void buildCombine(Feature& f, BuildState& state) {
     }
     // Adding or subtracting takes all the tools in one boolean; what is common to all of them
     // needs one per tool (one boolean would keep what the main body shares with any of them).
+    if (!requireSolid(f, state.bodies[static_cast<size_t>(target)]) ||
+        !std::all_of(tools.begin(), tools.end(), [&](int i) { return requireSolid(f, state.bodies[static_cast<size_t>(i)]); })) {
+        return;
+    }
     kernel::NamedShape result = state.bodies[static_cast<size_t>(target)].shape;
     std::vector<kernel::NamedShape> operands;
     if (p.op == CombineOp::Common) {
@@ -2149,6 +2200,9 @@ void buildSplit(PartModel& m, Feature& f, int index, BuildState& state) {
             if (std::find(p.bodies.begin(), p.bodies.end(), b.id) == p.bodies.end()) {
                 result.push_back(std::move(b));
                 continue;
+            }
+            if (!requireSolid(f, b)) {
+                return;
             }
             auto cutter = tool;
             cutter.key += "/Body(" + namingKey(b.id) + ")";
@@ -2444,7 +2498,7 @@ void buildMirror(const PartModel& m, Feature& f, int index, BuildState& state) {
             setError(f, tr("The mirror failed: %1.").arg(QString::fromStdString(error)));
             return;
         }
-        if (p.merge && kernel::touches(state.bodies[i].shape.shape, copy.shape)) {
+        if (p.merge && !state.bodies[i].isSurface() && kernel::touches(state.bodies[i].shape.shape, copy.shape)) {
             kernel::NamedShape merged = kernel::fuse(state.bodies[i].shape, copy, &error);
             if (merged.isNull()) {
                 setError(f, tr("The mirror failed: %1.").arg(QString::fromStdString(error)));
@@ -2455,7 +2509,7 @@ void buildMirror(const PartModel& m, Feature& f, int index, BuildState& state) {
                 continue;
             }
         }
-        apart += p.merge ? 1 : 0;
+        apart += p.merge && !state.bodies[i].isSurface() ? 1 : 0;
         // The copy's id is the same on every rebuild, so its name and colour stay.
         state.bodies.push_back({QUuid::createUuidV5(f.id, source.toString()), f.id, std::move(copy)});
     }
@@ -2491,7 +2545,7 @@ void buildHole(PartModel& m, Feature& f, int index, BuildState& state) {
     for (size_t i = 0; i < tools.size(); ++i) {
         const kernel::NamedShape& tool = tools[i];
         const bool hit = std::any_of(state.bodies.begin(), state.bodies.end(),
-                                     [&](const BuiltBody& b) { return kernel::touches(b.shape.shape, tool.shape); });
+                                     [&](const BuiltBody& b) { return !b.isSurface() && kernel::touches(b.shape.shape, tool.shape); });
         if (hit) {
             hits.push_back(tool);
             if (p.type == HoleType::Tapped) {
@@ -2512,6 +2566,9 @@ void buildHole(PartModel& m, Feature& f, int index, BuildState& state) {
         double v = 0.0;
         for (const BuiltBody& b : state.bodies) {
             GProp_GProps props;
+            if (b.isSurface()) {
+                continue;
+            }
             BRepGProp::VolumeProperties(b.shape.shape, props);
             v += props.Mass();
         }
@@ -2682,7 +2739,7 @@ void buildPattern(PartModel& m, Feature& f, int index, BuildState& state) {
                 }
                 copies.emplace_back(std::move(copy), QUuid::createUuidV5(f.id, source.id.toString() + QString::number(n)));
             }
-            if (!addCopies(state, copies, p.merge, f.id, &why)) {
+            if (!addCopies(state, copies, p.merge && !source.isSurface(), f.id, &why)) {
                 setError(f, why);
                 return;
             }
@@ -3355,6 +3412,20 @@ void rebuild(PartModel& m, const PartModel* previous) {
             case FeatureType::Mirror: buildMirror(m, f, static_cast<int>(i), next); break;
             case FeatureType::Pattern: buildPattern(m, f, static_cast<int>(i), next); break;
             case FeatureType::Hole: buildHole(m, f, static_cast<int>(i), next); break;
+            case FeatureType::Surface: {
+                TopoDS_Wire path;
+                for (const auto& id : f.surface.sketches) {
+                    if (f.surface.kind == SurfaceKind::Swept && isCurve(m, id)) {
+                        path = usableCurve(m, f, static_cast<int>(i), id, next);
+                    } else if (!usableSketch(m, f, static_cast<int>(i), id)) {
+                        break;
+                    }
+                }
+                if (f.state != FeatureState::Error) {
+                    buildSurface(m, f, next, path);
+                }
+                break;
+            }
             case FeatureType::Sweep: buildSweep(m, f, static_cast<int>(i), next); break;
             case FeatureType::Loft: buildLoft(m, f, static_cast<int>(i), next); break;
             case FeatureType::Axis: buildAxis(f, next); break;

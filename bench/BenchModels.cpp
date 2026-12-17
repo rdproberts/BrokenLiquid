@@ -372,6 +372,30 @@ doc::PartModel curveFillPlate() {
     return m;
 }
 
+doc::PartModel surfaceSheets() {
+    doc::PartModel m;
+    std::vector<QUuid> sections;
+    for (int i = 0; i < 8; ++i) {
+        auto& sk = m.sketches.emplace_back();
+        sk.plane.SetLocation(gp_Pnt(0, 0, i * 10));
+        sk.sketch.addLine(10, 0, 10, 20 + i);
+        sections.push_back(sk.id);
+        auto& entry = m.features.emplace_back();
+        entry.id = sk.id;
+        entry.type = doc::FeatureType::Sketch;
+        auto& f = m.features.emplace_back();
+        f.type = doc::FeatureType::Surface;
+        f.surface.kind = doc::SurfaceKind::Extruded;
+        f.surface.sketches = {sk.id};
+        f.surface.length = 5;
+    }
+    auto& loft = m.features.emplace_back();
+    loft.type = doc::FeatureType::Surface;
+    loft.surface.kind = doc::SurfaceKind::Lofted;
+    loft.surface.sketches = sections;
+    return m;
+}
+
 bool allBuilt(const doc::PartModel& built) {
     for (const doc::Feature& f : built.features) {
         if (f.state != doc::FeatureState::Ok) {

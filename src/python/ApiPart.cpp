@@ -80,6 +80,10 @@ QString nextName(doc::PartModel& m, const doc::Feature& f) {
         return f.pattern.type == doc::PatternType::Linear ? numbered("LinearPattern", m.linearPatternCount)
                                                           : numbered("CircularPattern", m.circularPatternCount);
     case FeatureType::Hole: return numbered("Hole", m.holeCount);
+    case FeatureType::Surface: {
+        const auto i = static_cast<size_t>(f.surface.kind);
+        return QString::fromLatin1(doc::surfaceNames.at(i)) + numbered("Surface", m.surfaceCounts.at(i));
+    }
     case FeatureType::Sweep: return f.sweep.cut ? numbered("SweepCut", m.sweepCutCount) : numbered("Sweep", m.sweepCount);
     case FeatureType::Loft: return f.loft.cut ? numbered("LoftCut", m.loftCutCount) : numbered("Loft", m.loftCount);
     case FeatureType::Axis: return numbered("Axis", m.axisCount);
@@ -165,7 +169,7 @@ void changeDimensions(const PyPart& part, const QString& what, const std::functi
             const bool pattern = f.type == FeatureType::Pattern &&
                 (f.pattern.type == doc::PatternType::Curve || f.pattern.type == doc::PatternType::Fill);
             if (!extrude && !revolve && !pattern && f.type != FeatureType::Primitive && f.type != FeatureType::Rib &&
-                f.type != FeatureType::Dome && f.type != FeatureType::Scale) {
+                f.type != FeatureType::Dome && f.type != FeatureType::Scale && f.type != FeatureType::Surface) {
                 continue;
             }
             const auto& old = d.model().features[i];
@@ -174,6 +178,12 @@ void changeDimensions(const PyPart& part, const QString& what, const std::functi
                 fail(QStringLiteral("%1: %2").arg(f.name, f.message));
             }
             if (changed && (f.state == doc::FeatureState::Suppressed || f.state == doc::FeatureState::RolledBack)) {
+                if (f.type == FeatureType::Surface) {
+                    if (f.surface.kind == doc::SurfaceKind::Revolved && f.surface.angle > 360) {
+                        throw Error("Choose an angle up to 360 degrees.");
+                    }
+                    continue;
+                }
                 if (pattern) {
                     if (f.pattern.count < 2 || f.pattern.count > 1000) {
                         throw Error("Choose 2 to 1000 instances.");
@@ -393,6 +403,32 @@ QUuid pathId(const PyPart& part, const py::handle& path) {
         throw Error("A path is a sketch or a curve (helix, spiral, projected or intersection curve) of this part.");
     }
     return {};
+}
+
+doc::Feature surface(doc::SurfaceKind kind) {
+    doc::Feature f;
+    f.type = FeatureType::Surface;
+    f.surface.kind = kind;
+    return f;
+}
+
+void surfaceEdges(const PyPart& part, const py::handle& value, doc::SurfaceParams& params) {
+    try {
+        for (const auto& e : listOf<PyEdge>(value)) {
+            sameDocument(part, e);
+            params.edges.push_back(e.ref());
+        }
+    } catch (const py::cast_error&) {
+        throw Error("Choose one or more model edges.");
+    }
+}
+
+std::vector<kernel::FaceRef> surfaceFaces(const PyPart& part, const py::handle& value) {
+    try {
+        return faceRefs(part, value);
+    } catch (const py::cast_error&) {
+        throw Error("Choose one or more model faces.");
+    }
 }
 
 PyFeature addCurve(const PyPart& part, doc::CurveParams p, const std::string& name) {
@@ -726,6 +762,7 @@ const char* typeName(FeatureType type) {
     case FeatureType::Mirror: return "mirror";
     case FeatureType::Pattern: return "pattern";
     case FeatureType::Hole: return "hole";
+    case FeatureType::Surface: return "surface";
     case FeatureType::Sweep: return "sweep";
     case FeatureType::Loft: return "loft";
     case FeatureType::Axis: return "axis";
@@ -865,7 +902,9 @@ static doc::Feature splitFeature(const PyPart& p, const py::object& cutter, Feat
 }
 
 void definePart(py::module_& m) {
-    py::class_<PyBody>(m, "Body", "A solid body of a part.")
+    py::class_<PyBody>(m, "Body", "A solid or surface body of a part.")
+        .def_property_readonly("is_surface", [](const PyBody& b) { return b.get().isSurface(); },
+                               "True for a sheet with area and no volume.")
         .def_property(
             "name", [](const PyBody& b) { return u8(b.get().name); },
             [](const PyBody& b, const std::string& name) {
@@ -950,6 +989,10 @@ void definePart(py::module_& m) {
             }
             if (feature.type == FeatureType::Primitive) {
                 return u8(QString::fromLatin1(doc::primitiveNames.at(static_cast<size_t>(feature.primitive.kind))).toLower());
+            }
+            if (feature.type == FeatureType::Surface) {
+                const auto kind = doc::surfaceNames.at(static_cast<size_t>(feature.surface.kind));
+                return u8(QString::fromLatin1(kind).toLower()) + "_surface";
             }
             return std::string(typeName(feature.type));
         })
@@ -1351,6 +1394,118 @@ void definePart(py::module_& m) {
              "thin_side"_a = "both", "cap_ends"_a = false, "name"_a = "",
              "Turns a sketch about a line, axis or edge. Defaults to the first construction line. "
              "Use thin and thin_side as in extrude. cap_ends closes both ends of a partial turn of a closed loop.")
+        .def("planar_surface", [](const PyPart& part, const py::object& boundary, const std::string& name) {
+            auto f = surface(doc::SurfaceKind::Planar);
+            if (py::isinstance<PySketch>(boundary)) {
+                f.surface.sketches = {sketchId(part, boundary.cast<PySketch>())};
+            } else {
+                surfaceEdges(part, boundary, f.surface);
+            }
+            return add(part, std::move(f), name);
+        }, "boundary"_a, py::kw_only(), "name"_a = "",
+           "Make a planar surface from a closed sketch or a loop of model edges.")
+        .def("extruded_surface", [](const PyPart& part, const PySketch& sketch, const py::object& depth,
+                                    const py::object& depth2, bool reverse, const py::object& upTo,
+                                    const std::string& name) {
+            auto f = surface(doc::SurfaceKind::Extruded);
+            auto& p = f.surface;
+            p.sketches = {sketchId(part, sketch)};
+            if (depth.is_none() == upTo.is_none()) {
+                throw Error("Give either a depth or an end face.");
+            }
+            if (!depth.is_none()) {
+                p.length = lengthOf(depth, part.get().units());
+            } else {
+                p.faces = surfaceFaces(part, upTo);
+                if (p.faces.size() != 1) {
+                    throw Error("Choose one end face.");
+                }
+            }
+            p.back = lengthOf(depth2, part.get().units());
+            p.reverse = reverse;
+            return add(part, std::move(f), name);
+        }, "sketch"_a, "depth"_a = py::none(), py::kw_only(), "depth2"_a = 0.0, "reverse"_a = false,
+           "up_to"_a = py::none(), "name"_a = "",
+           "Extrude an open or closed chain by depth or up to a face. depth2 extends the opposite side.")
+        .def("revolved_surface", [](const PyPart& part, const PySketch& sketch, const py::object& axis,
+                                    const py::object& angle, bool reverse, const std::string& name) {
+            auto f = surface(doc::SurfaceKind::Revolved);
+            auto& p = f.surface;
+            p.sketches = {sketchId(part, sketch)};
+            if (py::isinstance<PyEntity>(axis)) {
+                const auto e = axis.cast<PyEntity>();
+                if (sketchId(part, e.sketch) != sketch.id) {
+                    throw Error("Choose a line of the profile sketch.");
+                }
+                p.line = e.id;
+            } else if (!axis.is_none()) {
+                p.axis = axisRef(part, axis);
+            }
+            p.angle = degreesOf(angle);
+            p.reverse = reverse;
+            return add(part, std::move(f), name);
+        }, "sketch"_a, "axis"_a = py::none(), "angle"_a = 360.0, py::kw_only(), "reverse"_a = false, "name"_a = "",
+           "Revolve a sketch about a line or axis, by default the sketch centreline. The angle is in degrees.")
+        .def("swept_surface", [](const PyPart& part, const PySketch& profile, const py::object& path,
+                                 bool keepNormal, const std::string& name) {
+            auto f = surface(doc::SurfaceKind::Swept);
+            f.surface.sketches = {sketchId(part, profile)};
+            if (const auto id = pathId(part, path); !id.isNull()) {
+                f.surface.sketches.push_back(id);
+            } else {
+                surfaceEdges(part, path, f.surface);
+            }
+            f.surface.keepNormal = keepNormal;
+            return add(part, std::move(f), name);
+        }, "profile"_a, "path"_a, py::kw_only(), "keep_normal"_a = false, "name"_a = "",
+           "Sweep a profile sketch along a sketch, a curve or joined model edges. keep_normal fixes its orientation.")
+        .def("lofted_surface", [](const PyPart& part, const py::sequence& profiles, bool ruled, const std::string& name) {
+            auto f = surface(doc::SurfaceKind::Lofted);
+            for (const auto& item : profiles) {
+                if (py::isinstance<PySketch>(item) && f.surface.edges.empty()) {
+                    f.surface.sketches.push_back(sketchId(part, item.cast<PySketch>()));
+                } else if (py::isinstance<PyEdge>(item) && f.surface.sketches.empty()) {
+                    surfaceEdges(part, item, f.surface);
+                } else {
+                    throw Error("Choose a list of sketches or a list of edges.");
+                }
+            }
+            f.surface.ruled = ruled;
+            return add(part, std::move(f), name);
+        }, "profiles"_a, py::kw_only(), "ruled"_a = false, "name"_a = "",
+           "Loft a sheet through sketches or model edges in order. Use ruled=True for straight spans.")
+        .def("offset_surface", [](const PyPart& part, const py::object& faces, const py::object& distance,
+                                  bool reverse, const std::string& name) {
+            auto f = surface(doc::SurfaceKind::Offset);
+            f.surface.faces = surfaceFaces(part, faces);
+            f.surface.length = lengthOf(distance, part.get().units());
+            f.surface.reverse = reverse;
+            return add(part, std::move(f), name);
+        }, "faces"_a, "distance"_a = 0.0, py::kw_only(), "reverse"_a = false, "name"_a = "",
+           "Copy one or more faces at a signed distance along their normals. Zero makes an independent copy.")
+        .def("ruled_surface", [](const PyPart& part, const py::object& edges, const py::object& length,
+                                 const py::object& direction, const py::object& face, bool tangent,
+                                 bool reverse, const std::string& name) {
+            auto f = surface(doc::SurfaceKind::Ruled);
+            auto& p = f.surface;
+            surfaceEdges(part, edges, p);
+            p.length = lengthOf(length, part.get().units());
+            p.reverse = reverse;
+            if (!face.is_none()) {
+                p.faces = surfaceFaces(part, face);
+                if (p.faces.size() != 1 || !direction.is_none()) {
+                    throw Error("Choose one support face or a direction.");
+                }
+                p.ruling = tangent ? doc::Ruling::Tangent : doc::Ruling::Normal;
+            } else if (tangent) {
+                throw Error("Choose a support face for tangency.");
+            } else if (!direction.is_none()) {
+                p.axis = axisRef(part, direction);
+            }
+            return add(part, std::move(f), name);
+        }, "edges"_a, "length"_a, py::kw_only(), "direction"_a = py::none(), "face"_a = py::none(),
+           "tangent"_a = false, "reverse"_a = false, "name"_a = "",
+           "Extend edges along a direction (default Z) or normal to a face. Use tangent=True along the face.")
         .def(
             "sweep",
             [](const PyPart& p, const PySketch& profile, const py::object& path, bool cut, bool keepNormal, bool merge,

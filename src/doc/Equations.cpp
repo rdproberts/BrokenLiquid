@@ -234,7 +234,21 @@ std::vector<Slot> slotsOf(PartModel& m) {
         case FeatureType::Combine:
         case FeatureType::Axis:
         case FeatureType::Import:
-        case FeatureType::Mirror:
+        case FeatureType::Mirror: break;
+        case FeatureType::Surface:
+            if (f.surface.kind == SurfaceKind::Extruded) {
+                if (f.surface.faces.empty()) {
+                    add("Depth", Kind::Length, &f.surface.length);
+                }
+                add("Depth2", Kind::Length, &f.surface.back, Slot::Range::NonNegative);
+            } else if (f.surface.kind == SurfaceKind::Revolved) {
+                add("Angle", Kind::Angle, &f.surface.angle);
+            } else if (f.surface.kind == SurfaceKind::Offset) {
+                add("Distance", Kind::Length, &f.surface.length, Slot::Range::Any);
+            } else if (f.surface.kind == SurfaceKind::Ruled) {
+                add("Length", Kind::Length, &f.surface.length);
+            }
+            break;
         case FeatureType::Sweep:
         case FeatureType::Loft:
         case FeatureType::Csys:
