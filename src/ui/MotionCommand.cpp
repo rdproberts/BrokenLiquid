@@ -381,6 +381,7 @@ void MotionCommand::record() {
 void MotionCommand::timeline() {
     auto* view = m_host.activeView();
     m_bar = new QWidget(view);
+    m_bar->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed); // one row: the model gets the rest
     view->layout()->addWidget(m_bar);
     auto* row = new QHBoxLayout(m_bar);
     row->setContentsMargins(6, 2, 6, 4);

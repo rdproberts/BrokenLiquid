@@ -28,6 +28,8 @@ public:
     void setUnits(const Units& units);
     void setRange(double minMm, double maxMm);
     void setStep(double mm) { m_step = mm; }
+    // Puts back the value it has over what was typed since (Esc while typing).
+    void revert() { refresh(); selectAll(); }
 
 signals:
     void valueChanged(double mm);

@@ -102,7 +102,7 @@ sidebar on the right.
 | **Status bar** | Tool descriptions, rebuild indicator, sketch status and pointer coordinates, measurements of the selection, "editing part in assembly" message, unit-system switcher | **Adopt** all of these |
 | **Start-up dialog** | Home, recent files, learning material, alerts; online sign-in | **Adopt** as the *Home screen*: Home, Recent, Learn. No login, no alerts feed |
 | **Commands, menus, toolbars** | Menu bar, mouse gestures, toolbars, repeat last command, recent commands (last ten unique), customisation, multi-touch | **Adopt:** repeat last command, recent commands, keyboard customisation. **v1.1:** mouse gestures. **Later:** toolbar customisation, touch |
-| **Drag handles** | Create and modify geometry with drag handles and rulers | **v1.1** (extrude-depth arrows first) |
+| **Drag handles** | Create and modify geometry with drag handles and rulers | **Started:** arrows drag the extrude depths, an offset plane's distance and the section view's offset; rulers **v1.1** |
 | **Message bars** | Document-specific information bar at the top of the window | **Adopt** (read-only, imported geometry, rebuild needed, recovered file) |
 | **Display overview** | Display settings of every item in one list | **Defer** |
 
@@ -740,7 +740,12 @@ Panels can float and dock. Multiple documents open as tabs (or tiled windows).
   tree; right-click → Delete / Clear Selections; auto-advance to the next box when filled;
   hovering an item highlights it in the model.
 - **Inputs:** numeric spin boxes accept units and equations (`20mm`, `=Width/2`); mouse-wheel
-  steps; values with a linked equation show an `Σ` marker.
+  steps; values with a linked equation show an `Σ` marker. Enter in a box confirms what was typed
+  and leaves the panel open (Enter again, with nothing new typed, is OK; Ctrl+Enter is OK at once);
+  Esc in a box puts back the value it had.
+- **Live handles:** a length that can be shown in the model has an arrow there (extrude depths, an
+  offset plane's distance, the section view's offset); dragging it changes the value in round
+  steps for the zoom, and the box shows it as it changes. The section view also shows its plane.
 - **Keyboard:** Tab through controls, Space toggles checkboxes, arrow keys move between options.
 - **Live preview** updates on every change (debounced ~100 ms; heavy features preview on a
   worker thread).

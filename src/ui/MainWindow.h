@@ -253,6 +253,10 @@ private:
     bool reloadView(DocumentView* view, QString* error);
     void watchFiles(); // the files of the open tabs
     void closePristine(); // the empty part from the start, when something else is opened
+    // The box outside the graphics area with typing not yet confirmed (a panel's field, the console).
+    QWidget* typingIn() const;
+    // Enter or Esc about to reach the running command while such a box has the focus: the box gets it.
+    bool typingKey(QObject* to, QEvent* event);
     void openPart(const QString& path);
     void openOutline(const QString& path); // a new part with the DXF or SVG file as a sketch on the Front plane
     static Units newDocumentUnits(); // from the Options

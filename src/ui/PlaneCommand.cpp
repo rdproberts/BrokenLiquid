@@ -5,6 +5,7 @@
 #include "kernel/Naming.h"
 #include "ui/AxisPointCommand.h"
 #include "ui/DocumentView.h"
+#include "ui/LengthHandle.h"
 #include "ui/PropertyPanel.h"
 #include "ui/SketchEditor.h"
 
@@ -498,9 +499,37 @@ void PlaneCommand::preview() {
                                            Quantity_Color(0.59, 0.43, 0.08, Quantity_TOC_sRGB));
     square->SetTransparency(0.6);
     view->viewer()->showTemporary(square);
+    showHandle(*axes, box);
+}
+
+void PlaneCommand::showHandle(const gp_Ax3& axes, const Bnd_Box& around) {
+    DocumentView* view = m_host.activeView();
+    if (m_params.kind != doc::PlaneKind::Offset || !view || !view->viewer()) {
+        delete m_handle.data();
+        return;
+    }
+    if (!m_handle || m_handle->viewer() != view->viewer()) {
+        connect(lengthHandle(m_handle, *view->viewer(), this), &LengthHandle::dragged, this, [this](int, double mm) {
+            setDistance(std::max(0.0, mm));
+        });
+    }
+    // Along the way the distance moves it (Flip: the other way), from where it starts, at the middle of
+    // the square that shows it.
+    const gp_Vec n = gp_Vec(axes.Direction()) * (m_params.flip ? -1.0 : 1.0);
+    gp_Pnt middle = axes.Location();
+    double size = 10.0;
+    if (!around.IsVoid()) {
+        double x0, y0, z0, x1, y1, z1;
+        around.Get(x0, y0, z0, x1, y1, z1);
+        const gp_Pnt centre((x0 + x1) / 2.0, (y0 + y1) / 2.0, (z0 + z1) / 2.0);
+        middle = centre.Translated(-n * gp_Vec(axes.Location(), centre).Dot(n));
+        size = std::max(2.0, 0.12 * std::sqrt(around.SquareExtent()));
+    }
+    m_handle->show(0, gp_Ax1(middle.Translated(-n * m_params.distance), gp_Dir(n)), m_params.distance, size);
 }
 
 void PlaneCommand::finish() {
+    delete m_handle.data();
     m_done = true;
     if (DocumentView* view = m_host.activeView()) {
         view->viewer()->clearTemporary();

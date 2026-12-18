@@ -585,6 +585,11 @@ void MainWindow::runAssemblyDemo(const QString& demo) {
             if (r && r->frames.size() == 360 && r->stopped.isEmpty()) {
                 spdlog::info("assembly-motion: recorded 360 frames and scrubbed the geared cam to frame 180");
             }
+            QTimer::singleShot(100, this, [view = QPointer<DocumentView>(m_activeView)] {
+                if (view) { // the player is one row under the model
+                    spdlog::info("assembly-motion: model {} px high of {}", view->viewer()->height(), view->height());
+                }
+            });
         }
     } else if (demo == QLatin1String("assembly-mate")) {
         // The last mate taken out and the component it held moved away: mating the same two faces

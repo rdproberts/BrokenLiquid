@@ -5,6 +5,7 @@
 #include "kernel/Naming.h"
 #include "ui/AxisPointCommand.h"
 #include "ui/DocumentView.h"
+#include "ui/LengthHandle.h"
 #include "ui/PlaneCommand.h"
 #include "ui/PropertyPanel.h"
 
@@ -107,6 +108,7 @@ void ExtrudeCommand::start() {
 
 void ExtrudeCommand::finish() {
     clearPreview();
+    delete m_handle.data();
     if (DocumentView* view = m_host.activeView()) {
         m_selecting = true;
         view->viewer()->clearSelection();
@@ -383,7 +385,59 @@ void ExtrudeCommand::preview() {
     m_preview->SetDisplayMode(AIS_Shaded);
     view->viewer()->display(m_preview, false);
     view->viewer()->context()->Deactivate(m_preview); // not pickable
+
+    Bnd_Box box;
+    BRepBndLib::Add(tool.shape, box);
+    if (!box.IsVoid()) {
+        double x0, y0, z0, x1, y1, z1;
+        box.Get(x0, y0, z0, x1, y1, z1);
+        const gp_Ax3& plane = sketch->plane;
+        const gp_Vec n(plane.Direction());
+        const gp_Pnt centre((x0 + x1) / 2.0, (y0 + y1) / 2.0, (z0 + z1) / 2.0);
+        if (m_modelSize < 0.0) {
+            Bnd_Box model;
+            for (const doc::BuiltBody& b : before().bodies) {
+                BRepBndLib::Add(b.shape.shape, model);
+            }
+            m_modelSize = model.IsVoid() ? 0.0 : std::sqrt(model.SquareExtent());
+        }
+        showHandles(centre.Translated(-n * gp_Vec(plane.Location(), centre).Dot(n)),
+                    std::max({2.0, 0.12 * std::sqrt(box.SquareExtent()), 0.12 * m_modelSize}));
+    }
     view->viewer()->redraw();
+}
+
+void ExtrudeCommand::showHandles(const gp_Pnt& middle, double size) {
+    DocumentView* view = m_host.activeView();
+    const doc::Document* d = m_host.activeDocument();
+    const doc::SketchFeature* sketch = d ? d->model().sketch(m_params.sketch) : nullptr;
+    if (!view || !view->viewer() || !sketch) {
+        return;
+    }
+    if (!m_handle || m_handle->viewer() != view->viewer()) {
+        connect(lengthHandle(m_handle, *view->viewer(), this), &LengthHandle::dragged, this, [this](int arrow, double mm) {
+            if (mm <= 0.0) {
+                return; // a depth is never nothing or less
+            }
+            if (arrow == 1) {
+                m_depth2->setValue(mm);
+            } else {
+                setDepth(m_params.end == doc::EndCondition::MidPlane ? 2.0 * mm : mm);
+            }
+        });
+    }
+    const gp_Dir normal = m_params.reverse ? sketch->plane.Direction().Reversed() : sketch->plane.Direction();
+    const bool midPlane = m_params.end == doc::EndCondition::MidPlane;
+    if (m_params.end == doc::EndCondition::Blind || midPlane) {
+        m_handle->show(0, gp_Ax1(middle, normal), midPlane ? m_params.depth / 2.0 : m_params.depth, size);
+    } else {
+        m_handle->hide(0);
+    }
+    if (m_params.direction2 && !midPlane) {
+        m_handle->show(1, gp_Ax1(middle, normal.Reversed()), m_params.depth2, size);
+    } else {
+        m_handle->hide(1);
+    }
 }
 
 doc::PartModel ExtrudeCommand::applied(QUuid* featureId) const {

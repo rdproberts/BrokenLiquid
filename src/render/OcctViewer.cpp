@@ -921,11 +921,26 @@ void OcctViewer::setSelectionFilter(bool faces, bool edges, bool vertices) {
 
 // --- Temporary graphics ----------------------------------------------------------------------------
 
-void OcctViewer::showTemporary(const Handle(AIS_InteractiveObject)& object) {
+void OcctViewer::showTemporary(const Handle(AIS_InteractiveObject)& object, bool clipped) {
+    if (!clipped) {
+        Handle(Graphic3d_SequenceOfHClipPlane) none = new Graphic3d_SequenceOfHClipPlane();
+        none->SetOverrideGlobal(true);
+        object->SetClipPlanes(none);
+    }
     m_context->Display(object, false);
     m_context->Deactivate(object);
     m_context->SetZLayer(object, Graphic3d_ZLayerId_Topmost);
     m_temporary.push_back(object);
+    redraw();
+}
+
+void OcctViewer::removeTemporary(const Handle(AIS_InteractiveObject)& object) {
+    const auto it = std::find(m_temporary.begin(), m_temporary.end(), object);
+    if (it == m_temporary.end()) {
+        return;
+    }
+    m_context->Remove(object, false);
+    m_temporary.erase(it);
     redraw();
 }
 

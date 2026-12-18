@@ -123,8 +123,10 @@ public:
     void setAdditivePicking(bool additive);
 
     // --- Temporary graphics (measure lines, previews): drawn on top, never selectable ------------
-    void showTemporary(const Handle(AIS_InteractiveObject)& object);
+    // `clipped` false: the section view does not cut it (a handle, the section plane itself).
+    void showTemporary(const Handle(AIS_InteractiveObject)& object, bool clipped = true);
     void clearTemporary();
+    void removeTemporary(const Handle(AIS_InteractiveObject)& object);
 
     // --- Section view (PLAN.md 6.10: Graphic3d_ClipPlane with capping) ---------------------------
     // Keeps the material on the side opposite to the plane normal; the cut face is capped.

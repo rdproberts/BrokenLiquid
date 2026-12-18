@@ -3,8 +3,12 @@
 #include "doc/PartModel.h"
 #include "ui/InteractiveCommand.h"
 
+#include <QPointer>
 #include <QStringList>
 #include <QUuid>
+
+#include <Bnd_Box.hxx>
+#include <gp_Ax3.hxx>
 
 #include <memory>
 #include <vector>
@@ -16,6 +20,7 @@ class QDoubleSpinBox;
 namespace bl::ui {
 
 class LengthField;
+class LengthHandle;
 class PanelGroup;
 class SelectionBox;
 
@@ -67,6 +72,7 @@ private:
     std::vector<doc::PointRef*> points();
     void preview();
     void finish();
+    void showHandle(const gp_Ax3& axes, const Bnd_Box& around); // Offset: the arrow that drags the distance
     // The model with this feature applied (new or edited) and rebuilt.
     doc::PartModel applied(QUuid* featureId) const;
 
@@ -76,6 +82,7 @@ private:
     std::vector<doc::PlaneRef> m_choices[2];         // what each entry of the plane lists stands for
     std::vector<doc::AxisRef> m_axisChoices;         // Angle: what each entry of the line list stands for
     LengthField* m_distance = nullptr;
+    QPointer<LengthHandle> m_handle;
     QDoubleSpinBox* m_angle = nullptr;
     QCheckBox* m_flip = nullptr;
     SelectionBox* m_box[3] = {nullptr, nullptr, nullptr};

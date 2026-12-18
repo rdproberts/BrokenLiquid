@@ -38,6 +38,7 @@
 #include "ui/RevolveCommand.h"
 #include "ui/FeatureTreePanel.h"
 #include "ui/HomePage.h"
+#include "ui/LengthHandle.h"
 #include "ui/LongOperations.h"
 #include "ui/Icons.h"
 #include "ui/MeasureCommand.h"
@@ -92,6 +93,7 @@
 
 #include <spdlog/spdlog.h>
 
+#include <QAbstractSpinBox>
 #include <QActionGroup>
 #include <QApplication>
 #include <QCloseEvent>
@@ -106,6 +108,7 @@
 #include <QFile>
 #include <QFileDialog>
 #include <QInputDialog>
+#include <QKeyEvent>
 #include <QFileInfo>
 #include <QFileSystemWatcher>
 #include <QFutureWatcher>
@@ -117,6 +120,7 @@
 #include <QMessageBox>
 #include <QMimeData>
 #include <QMouseEvent>
+#include <QPlainTextEdit>
 #include <QPushButton>
 #include <QScopedValueRollback>
 #include <QShortcut>
@@ -144,6 +148,18 @@
 namespace bl::ui {
 
 namespace {
+
+// Hands the events of the whole application to a function first.
+class KeyFilter : public QObject {
+public:
+    KeyFilter(std::function<bool(QObject*, QEvent*)> filter, QObject* parent) : QObject(parent), m_filter(std::move(filter)) {}
+
+protected:
+    bool eventFilter(QObject* watched, QEvent* event) override { return m_filter(watched, event); }
+
+private:
+    std::function<bool(QObject*, QEvent*)> m_filter;
+};
 
 // Windows does not tell B.blpart from b.blpart.
 bool isSameFile(const QString& a, const QString& b) {
@@ -300,7 +316,9 @@ MainWindow::MainWindow(QWidget* parent)
     const QString theme = q(Settings::global().get<std::string>("ui.theme", "light"));
     setTheme(theme == QLatin1String("dark") ? ThemeKind::Dark : ThemeKind::Light);
 
-    // Enter / Esc / D drive the running command (PLAN.md 7.3); off while no command runs.
+    // Enter / Esc / D drive the running command (PLAN.md 7.3); off while no command runs. While a
+    // box of a panel is being typed in, Enter confirms what was typed and Esc puts back what the box
+    // had: the command goes on. With nothing new typed Enter is OK again; Ctrl+Enter is OK anyway.
     auto key = [this](const QKeySequence& seq, std::function<void()> fn) {
         auto* shortcut = new QShortcut(seq, this);
         shortcut->setEnabled(false);
@@ -314,6 +332,16 @@ MainWindow::MainWindow(QWidget* parent)
     };
     key(QKeySequence(Qt::Key_Return), enter);
     key(QKeySequence(Qt::Key_Enter), enter);
+    for (const QKeySequence& ok : {QKeySequence(Qt::CTRL | Qt::Key_Return), QKeySequence(Qt::CTRL | Qt::Key_Enter)}) {
+        key(ok, [this] {
+            if (QWidget* box = typingIn()) {
+                box->clearFocus(); // what was typed counts
+            }
+            finishCommand(true);
+        });
+    }
+    // The box takes the key before the shortcut sees it (Qt asks the focus widget first).
+    qApp->installEventFilter(new KeyFilter([this](QObject* to, QEvent* event) { return typingKey(to, event); }, this));
     key(QKeySequence(Qt::Key_Escape), [this] {
         if (!(m_command && m_command->escapePressed())) {
             finishCommand(false);
@@ -2495,6 +2523,53 @@ bool MainWindow::saveDocument(DocumentView* view, bool saveAs) {
     return true;
 }
 
+bool MainWindow::typingKey(QObject* to, QEvent* event) {
+    if (event->type() != QEvent::ShortcutOverride || !m_command || to != QApplication::focusWidget()) {
+        return false;
+    }
+    auto* key = static_cast<QKeyEvent*>(event);
+    const bool enter = (key->key() == Qt::Key_Return || key->key() == Qt::Key_Enter) &&
+                       (key->modifiers() & ~Qt::KeypadModifier) == Qt::NoModifier;
+    const bool escape = key->key() == Qt::Key_Escape && key->modifiers() == Qt::NoModifier;
+    QWidget* box = enter || escape ? typingIn() : nullptr;
+    if (!box) {
+        return false;
+    }
+    if (escape) {
+        auto* field = qobject_cast<LengthField*>(box);
+        if (!field) {
+            return false; // Esc cancels as usual
+        }
+        field->revert();
+    } else if (QLineEdit* line = qobject_cast<QLineEdit*>(box) ? qobject_cast<QLineEdit*>(box) : box->findChild<QLineEdit*>()) {
+        // Once the box has taken Enter what it shows is confirmed (unless it could not be read), so
+        // Enter again is OK.
+        QTimer::singleShot(0, line, [line] {
+            if (!line->property("invalid").toBool()) {
+                line->setModified(false);
+            }
+        });
+    }
+    event->accept(); // the key goes to the box, not to the command
+    return true;
+}
+
+QWidget* MainWindow::typingIn() const {
+    QWidget* box = QApplication::focusWidget();
+    if (!box || !box->isEnabled() || (m_activeView && m_activeView->isAncestorOf(box))) {
+        return nullptr; // the graphics area's own boxes (a sketch's value box) go by the command
+    }
+    if (qobject_cast<QPlainTextEdit*>(box)) {
+        return box; // the console: Enter runs what was typed
+    }
+    // A line (on its own, or the one in a spin box or a combo box) with text not yet confirmed.
+    const QLineEdit* line = qobject_cast<QLineEdit*>(box);
+    if (!line && (qobject_cast<QAbstractSpinBox*>(box) || qobject_cast<QComboBox*>(box))) {
+        line = box->findChild<QLineEdit*>();
+    }
+    return line && !line->isReadOnly() && line->isModified() ? box : nullptr;
+}
+
 bool MainWindow::hasUnsavedWork(const DocumentView* view) const {
     return view->base()->isModified() || (view == m_activeView && m_command && m_command->hasChanges());
 }
@@ -3929,6 +4004,59 @@ void MainWindow::runDemo(const QString& demo) {
             const bool b = m_activeView->viewer()->select(object, faces[pick.second].first);
             spdlog::info("demo measure: picked faces {} / {}", a, b);
         }
+    } else if (demo == QLatin1String("section-keys")) {
+        // Enter in the offset box confirms what was typed and the section stays open; Esc puts back
+        // what was typed over; the arrow on the plane drags the offset.
+        startCommand(std::make_unique<SectionCommand>(*this));
+        auto* field = m_panel->findChild<LengthField*>();
+        auto press = [](int key) { // as typed: the focus widget, else the shortcut, gets it
+            QWidget* to = QApplication::focusWidget();
+            QKeyEvent down(QEvent::KeyPress, key, Qt::NoModifier), up(QEvent::KeyRelease, key, Qt::NoModifier);
+            if (to) {
+                QCoreApplication::sendEvent(to, &down);
+                QCoreApplication::sendEvent(to, &up);
+            }
+        };
+        if (!field) {
+            spdlog::error("demo section-keys: no offset box");
+            return;
+        }
+        activateWindow();
+        field->setFocus(Qt::OtherFocusReason);
+        QCoreApplication::processEvents();
+        field->setText(QStringLiteral("12"));
+        field->setModified(true);
+        const bool typing = typingIn() == field;
+        press(Qt::Key_Return);
+        spdlog::info("demo section-keys: typing {}, after Enter open {} offset {:.2f}", typing, m_command != nullptr,
+                     field->value());
+        field->setText(QStringLiteral("99"));
+        field->setModified(true);
+        press(Qt::Key_Escape);
+        spdlog::info("demo section-keys: after Esc open {} text {}", m_command != nullptr, field->text().toStdString());
+        render::OcctViewer* viewer = m_activeView->viewer();
+        auto* handle = dynamic_cast<LengthHandle*>(viewer->input());
+        const auto arrow = handle ? handle->onScreen(0) : std::nullopt;
+        if (!arrow) {
+            spdlog::error("demo section-keys: no arrow");
+            return;
+        }
+        const QPointF along = arrow->second - arrow->first;
+        const QPointF from = arrow->first + along * 0.5;
+        const QPointF to = from + along * (40.0 / std::max(1.0, std::hypot(along.x(), along.y())));
+        auto mouse = [viewer](QEvent::Type type, const QPointF& at, Qt::MouseButton button, Qt::MouseButtons held) {
+            QMouseEvent event(type, at, viewer->mapToGlobal(at), button, held, Qt::NoModifier);
+            QCoreApplication::sendEvent(viewer, &event);
+        };
+        mouse(QEvent::MouseMove, from, Qt::NoButton, Qt::NoButton);
+        mouse(QEvent::MouseButtonPress, from, Qt::LeftButton, Qt::LeftButton);
+        mouse(QEvent::MouseMove, (from + to) / 2.0, Qt::NoButton, Qt::LeftButton);
+        mouse(QEvent::MouseMove, to, Qt::NoButton, Qt::LeftButton);
+        mouse(QEvent::MouseButtonRelease, to, Qt::LeftButton, Qt::NoButton);
+        spdlog::info("demo section-keys: after drag offset {:.2f} (was 12)", field->value());
+        press(Qt::Key_Escape); // nothing typed: closes it, and the section goes back
+        spdlog::info("demo section-keys: after the second Esc open {} section {}", m_command != nullptr,
+                     m_activeView->section().has_value());
     } else if (demo == QLatin1String("section") || demo == QLatin1String("section-right")) {
         startCommand(std::make_unique<SectionCommand>(*this));
         if (demo == QLatin1String("section-right")) {
@@ -4221,6 +4349,9 @@ void MainWindow::runDemo(const QString& demo) {
             }
             if (demo.startsWith(QLatin1String("part-plane"))) {
                 runPlaneDemo(demo == QLatin1String("part-plane-panel"));
+            }
+            if (demo == QLatin1String("part-section-keys")) {
+                runDemo(QStringLiteral("section-keys")); // on the bracket
             }
             if (demo.startsWith(QLatin1String("part-refplanes"))) {
                 runRefPlanesDemo(demo == QLatin1String("part-refplanes-panel"));

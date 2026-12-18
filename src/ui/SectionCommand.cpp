@@ -1,6 +1,7 @@
 #include "ui/SectionCommand.h"
 
 #include "doc/Document.h"
+#include "ui/LengthHandle.h"
 #include "ui/PropertyPanel.h"
 #include "kernel/Naming.h"
 
@@ -44,8 +45,8 @@ void SectionCommand::start() {
     }
 
     PropertyPanel& panel = m_host.panel();
-    panel.setMessage(tr("Choose a plane or pick a planar face, then drag the offset. The cut face is "
-                        "filled (capped) so you can see inside solids."));
+    panel.setMessage(tr("Choose a plane or pick a planar face, then set the offset: type it, or drag the "
+                        "arrow on the plane. The cut face is filled (capped) so you can see inside solids."));
 
     PanelGroup* group = panel.addGroup(tr("Section 1"));
     m_reference = group->addChoice(tr("Plane"), {tr("Front Plane"), tr("Top Plane"), tr("Right Plane"), tr("Selected face")},
@@ -221,9 +222,60 @@ void SectionCommand::preview() {
     if (DocumentView* view = m_host.activeView()) {
         view->previewSection(m_spec);
     }
+    showPlane();
+}
+
+void SectionCommand::showPlane() {
+    DocumentView* view = m_host.activeView();
+    if (!view || !view->viewer()) {
+        hidePlane();
+        return;
+    }
+    render::OcctViewer& viewer = *view->viewer();
+    if (m_planeView != view) {
+        hidePlane();
+        m_planeView = view;
+        connect(lengthHandle(m_handle, viewer, this), &LengthHandle::dragged, this,
+                [this](int, double mm) { m_offset->setValue(m_spec.flip ? -mm : mm); });
+    }
+    Bnd_Box box;
+    view->bounds(box);
+    const gp_Pln cut = m_spec.plane();
+    if (!m_square.IsNull()) {
+        viewer.removeTemporary(m_square);
+    }
+    // See-through, and left whole by the cut it stands for.
+    m_square = planeSquare(cut.Position(), box, Quantity_Color(0.45, 0.70, 0.95, Quantity_TOC_sRGB),
+                           Quantity_Color(0.10, 0.45, 0.85, Quantity_TOC_sRGB));
+    m_square->SetTransparency(0.75);
+    viewer.showTemporary(m_square, false);
+
+    // The arrow stands where the plane passes the model's middle and drags along the plane's normal.
+    const gp_Pln base = m_spec.basePlane();
+    const gp_Dir n = base.Axis().Direction();
+    gp_Pnt middle = base.Location();
+    double size = 20.0;
+    if (!box.IsVoid()) {
+        double x0, y0, z0, x1, y1, z1;
+        box.Get(x0, y0, z0, x1, y1, z1);
+        const gp_Pnt centre((x0 + x1) / 2.0, (y0 + y1) / 2.0, (z0 + z1) / 2.0);
+        middle = centre.Translated(-gp_Vec(n) * gp_Vec(base.Location(), centre).Dot(gp_Vec(n)));
+        size = std::max(2.0, 0.15 * std::sqrt(box.SquareExtent()));
+    }
+    m_handle->show(0, gp_Ax1(middle, m_spec.flip ? n.Reversed() : n), m_spec.flip ? -m_spec.offset : m_spec.offset, size);
+}
+
+void SectionCommand::hidePlane() {
+    if (m_planeView && !m_square.IsNull() && m_planeView->viewer()) {
+        m_planeView->viewer()->removeTemporary(m_square);
+    }
+    m_square.Nullify();
+    delete m_handle.data();
+    m_planeView = nullptr;
 }
 
 bool SectionCommand::accept() {
+    hidePlane();
     if (DocumentView* view = m_host.activeView()) {
         view->setSection(m_spec);
         view->viewer()->clearSelection();
@@ -232,6 +284,7 @@ bool SectionCommand::accept() {
 }
 
 void SectionCommand::cancel() {
+    hidePlane();
     if (DocumentView* view = m_host.activeView()) {
         view->restoreSection();
         view->viewer()->clearSelection();

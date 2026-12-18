@@ -256,6 +256,7 @@ add_library(bl_ui STATIC
     ui/RebuildIssuesDialog.cpp ui/RebuildIssuesDialog.h
     ui/BomDialog.cpp         ui/BomDialog.h
     ui/ComponentDragger.cpp  ui/ComponentDragger.h
+    ui/LengthHandle.cpp ui/LengthHandle.h
     ui/InterferenceCommand.cpp ui/InterferenceCommand.h
     ui/MotionCommand.cpp ui/MotionCommand.h
     ui/MateCommand.cpp       ui/MateCommand.h

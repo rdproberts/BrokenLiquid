@@ -68,6 +68,9 @@ void LengthField::commit() {
     }
     setValue(*v);
     refresh();
+    if (hasFocus()) {
+        selectAll(); // typing again replaces it
+    }
 }
 
 void LengthField::focusOutEvent(QFocusEvent* event) {
@@ -271,7 +274,7 @@ PropertyPanel::PropertyPanel(QWidget* parent)
     m_cancel->setObjectName(QStringLiteral("PanelCancel"));
     m_ok->setText(QStringLiteral("✔"));
     m_cancel->setText(QStringLiteral("✖"));
-    m_ok->setToolTip(tr("OK (Enter)"));
+    m_ok->setToolTip(tr("OK (Enter; Ctrl+Enter while typing in a box)"));
     m_cancel->setToolTip(tr("Cancel (Esc)"));
     for (QToolButton* b : {m_ok, m_cancel}) {
         b->setAutoRaise(true);

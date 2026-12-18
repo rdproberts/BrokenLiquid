@@ -6,7 +6,10 @@
 
 #include <AIS_Shape.hxx>
 
+#include <QPointer>
 #include <QUuid>
+
+#include <gp_Pnt.hxx>
 
 class QCheckBox;
 class QComboBox;
@@ -15,6 +18,7 @@ class QDoubleSpinBox;
 namespace bl::ui {
 
 class LengthField;
+class LengthHandle;
 class PanelGroup;
 class SelectionBox;
 
@@ -57,6 +61,8 @@ private:
     void buildPanel();
     void preview();
     void clearPreview();
+    // The arrows that drag the depths, at `middle` on the sketch plane, sized for a model `size` across.
+    void showHandles(const gp_Pnt& middle, double size);
     void finish();
     // What the feature builds on: the model before it.
     const doc::BuildState& before() const;
@@ -71,6 +77,8 @@ private:
     ThinGroup m_thin;
     QString m_hint;
     Handle(AIS_Shape) m_preview;
+    QPointer<LengthHandle> m_handle;
+    double m_modelSize = -1.0; // across the bodies before the feature (sizes the arrows); < 0: not yet known
     LengthField* m_depth = nullptr;
     LengthField* m_depth2 = nullptr;
     QComboBox* m_end = nullptr;
