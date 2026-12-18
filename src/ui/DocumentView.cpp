@@ -47,6 +47,57 @@ void keepEdgeColor(const Handle(Prs3d_Drawer)& drawer, const Handle(AIS_Interact
     drawer->SetFaceBoundaryAspect(new Prs3d_LineAspect(edges->Color(), Aspect_TOL_SOLID, edges->Width()));
 }
 
+void finishBody(const Handle(AIS_ColoredShape)& shape, const doc::Scene& scene, const doc::Body& body,
+                const Handle(AIS_InteractiveContext)& context) {
+    const auto apply = [&](const TopoDS_Shape& sub, const doc::Appearance& a) {
+        const auto color = toOcct(a.color);
+        Graphic3d_PBRMaterial pbr;
+        pbr.SetColor(color);
+        pbr.SetMetallic(static_cast<float>(a.metalness));
+        pbr.SetRoughness(static_cast<float>(a.roughness));
+        pbr.SetAlpha(static_cast<float>(1 - a.transparency));
+        pbr.SetIOR(static_cast<float>(a.refraction));
+        const NCollection_Vec3<float> rgb = color;
+        pbr.SetEmission(rgb * static_cast<float>(a.emission));
+        auto bsdf = Graphic3d_BSDF::CreateMetallicRoughness(pbr);
+        if (a.transparency > 0) {
+            bsdf = Graphic3d_BSDF::CreateGlass(NCollection_Vec3<float>(1.f, 1.f, 1.f), rgb,
+                                               static_cast<float>(1 - a.transparency),
+                                               static_cast<float>(a.refraction));
+        }
+        bsdf.Le = pbr.Emission();
+        Graphic3d_MaterialAspect mat(Graphic3d_NameOfMaterial_UserDefined);
+        mat.SetColor(color);
+        mat.SetTransparency(static_cast<float>(a.transparency));
+        mat.SetRefractionIndex(static_cast<float>(a.refraction));
+        mat.SetPBRMaterial(pbr);
+        mat.SetBSDF(bsdf);
+        shape->SetCustomColor(sub, color);
+        shape->SetCustomTransparency(sub, a.transparency);
+        auto drawer = shape->CustomAspects(sub);
+        drawer->SetupOwnShadingAspect(context->DefaultDrawer());
+        drawer->ShadingAspect()->SetMaterial(mat);
+        drawer->ShadingAspect()->Aspect()->SetShadingModel(Graphic3d_TypeOfShadingModel_Pbr);
+        drawer->SetOwnMaterial();
+        keepEdgeColor(drawer, context);
+    };
+    const auto* base = scene.appearance(body.id);
+    if (!base && !body.color) {
+        base = scene.appearance();
+    }
+    if (base) {
+        apply(body.shape, *base);
+    }
+    for (const auto& f : scene.finishes) {
+        if (f.body == body.id && !f.face.isNull()) {
+            const auto resolved = kernel::resolve({&body.named}, f.face);
+            if (resolved.status != kernel::RefStatus::Missing) {
+                apply(resolved.face, f.look);
+            }
+        }
+    }
+}
+
 // How a part looks as a component: its visible bodies in their colours (and faces in theirs).
 Handle(AIS_ColoredShape) partPresentation(const doc::PartModel& part, const Handle(AIS_InteractiveContext)& context) {
     TopoDS_Compound compound;
@@ -76,6 +127,7 @@ Handle(AIS_ColoredShape) partPresentation(const doc::PartModel& part, const Hand
         for (const auto& [face, faceColor] : doc::coloredFaces(body)) {
             paint(face, faceColor);
         }
+        finishBody(prs, part.scene, body, context);
     }
     return prs;
 }
@@ -221,6 +273,7 @@ DocumentView::DocumentView(doc::DocumentBase* document, CommandRegistry& registr
     connect(m_viewer, &render::OcctViewer::glReady, this, [this] {
         m_viewer->setStandardView(render::StandardView::Isometric);
         m_fitted = hasGeometry();
+        sync();
     });
     if (m_assembly) {
         m_dragger = std::make_unique<ComponentDragger>(*this);
@@ -317,6 +370,8 @@ void DocumentView::showAssembly(const assembly::AssemblyModel& model) {
         m_fitted = true;
         m_viewer->setStandardView(render::StandardView::Isometric);
     }
+    m_viewer->applyScene(model.scene);
+    m_viewer->updateGround();
     m_viewer->redraw();
 }
 
@@ -416,6 +471,10 @@ void DocumentView::sync() {
     const doc::PartModel& model = m_document->model();
     const Handle(AIS_InteractiveContext)& ctx = m_viewer->context();
     const std::vector<doc::Body>& bodies = m_override ? *m_override : model.bodies;
+    const bool changed = m_finishes != model.scene.finishes;
+    if (changed) {
+        m_finishes = model.scene.finishes;
+    }
     auto shown = [&bodies](const QUuid& id) {
         return std::any_of(bodies.begin(), bodies.end(), [&id](const doc::Body& b) { return b.id == id; });
     };
@@ -434,7 +493,7 @@ void DocumentView::sync() {
         auto it = m_objects.find(body.id);
         const std::optional<QColor> color = body.color ? body.color : model.color;
         const bool rebuild = it == m_objects.end() || !it->second.shape.IsSame(body.shape) ||
-                             it->second.color != color || it->second.faceColors != body.faceColors;
+                             it->second.color != color || it->second.faceColors != body.faceColors || changed;
         if (rebuild) {
             if (it != m_objects.end()) {
                 m_viewer->remove(it->second.object);
@@ -445,7 +504,7 @@ void DocumentView::sync() {
             entry.color = color;
             entry.faceColors = body.faceColors;
             entry.visible = body.visible;
-            if (body.faceColors.empty()) {
+            if (body.faceColors.empty() && model.scene.finishes.empty()) {
                 Handle(AIS_Shape) shape = new AIS_Shape(body.shape);
                 if (color) {
                     shape->SetColor(toOcct(*color));
@@ -459,6 +518,7 @@ void DocumentView::sync() {
                 for (const auto& [face, faceColor] : doc::coloredFaces(body)) {
                     shape->SetCustomColor(face, toOcct(faceColor));
                 }
+                finishBody(shape, model.scene, body, ctx);
                 keepEdgeColor(shape->Attributes(), ctx);
                 entry.object = shape;
             }
@@ -557,6 +617,8 @@ void DocumentView::sync() {
         m_fitted = true;
         m_viewer->setStandardView(render::StandardView::Isometric);
     }
+    m_viewer->applyScene(model.scene);
+    m_viewer->updateGround();
     m_viewer->redraw();
 }
 

@@ -130,6 +130,14 @@ public:
         m_window.showStatus(text);
         m_window.keepAlive();
     }
+    QString renderImage(doc::DocumentBase& document, const QString& path,
+                        const doc::ImageSettings& settings) override {
+        m_window.showScriptChanges();
+        if (auto* view = viewOf(document); view && view->viewer()) {
+            return view->viewer()->renderImage(path, settings);
+        }
+        return tr("Rendering requires an open 3D window.");
+    }
     void showSection(doc::DocumentBase& document, const std::optional<doc::SectionSpec>& spec) override {
         if (auto* view = viewOf(document)) {
             view->setSection(spec);

@@ -253,6 +253,7 @@ with any Python: `pip install --target "%APPDATA%\BrokenLiquid\python" <package>
 ### Functions of the module
 
 - `active()`: The document in front; None if there is none.
+- `appearance_presets() -> dict`: Built-in and user appearances by name.
 - `auto_drawing(source, standard='ISO', sheet=None) -> Drawing`: A finished drawing of a saved part or assembly.
 - `commands() -> list`: The ids run_command() takes.
 - `documents() -> list`: Every open document.
@@ -263,6 +264,7 @@ with any Python: `pip install --target "%APPDATA%\BrokenLiquid\python" <package>
 - `new_part(units=None)`: A new part. `units`: "mm", "cm", "m" or "in" (what it shows; scripts always use mm).
 - `open(path)`: Opens a .blpart, .blasm, .bldraw, STEP, IGES, BREP, STL, OBJ or 3MF file; a DXF file as a part with the drawing in Sketch1 on the Front plane.
 - `run_command(id)`: Runs a command of the window, such as "view.fit"; commands() lists them.
+- `save_appearance(name, value)`: Save a named appearance in the local preset library.
 - `selection() -> list`: The faces and edges picked in the active document.
 - `standard_parts() -> list`: The standard parts Assembly.insert_standard() makes: a list of {"standard", "name", "sizes", "has_length"}.
 - `status(text)`: Shows a text in the status bar.
@@ -274,11 +276,13 @@ An open part, assembly or drawing.
 - `modified`
 - `open`
 - `path`: Its file; None before the first save.
+- `scene` (can be set): Part or assembly settings. Assign any of environment (engineering, studio, outdoor, dark), ground, lights (list of dicts with type, color, position, direction, intensity and angle), cameras (name, eye, target, up, perspective, fov and scale) and camera (active name). Angles in degrees, positions in mm.
 - `title`
 - `units`: The length unit it shows: "mm", "cm", "m" or "in".
 - `close()`: Closes it. What was not saved is lost.
 - `rebuild()`: Builds everything again from scratch.
 - `redo()`
+- `render(path, width=1920, height=1080, samples=64, transparent=False)`: Trace the current part or assembly view to PNG. Requires an open 3D window with ray tracing.
 - `save(path=None, *, text=None)`: Saves it, to `path` from now on if that is given. A part with text=True is written as plain text for version control (the same .blpart name); text=False goes back to the packed form.
 - `undo()`
 
@@ -302,6 +306,7 @@ A part document.
 - `volume`: Of every body, mm³.
 - `add_configuration(name, overrides: dict={})`: Add a row. Keys are dimensions (numeric lengths in mm), variables, suppress:Feature, material or property:Name. For example, add_configuration('Short', {'Box1.Width': 20, 'suppress:Hole1': True}).
 - `add_sheet_rule(material, thickness, radius, k_factor, *, relief='rectangle', relief_width=None, relief_depth=None)`: Save a local material rule with rectangle, round or tear relief for future parts.
+- `appearance(target=None)`: The appearance assigned here, or None if inherited.
 - `axis(ref, plane2=None, name="") -> Feature`: An axis from an edge or face, or where two planes cross.
 - `base_flange(sketch: Sketch, thickness=1.0, radius=1.0, *, k_factor=0.42, material="", depth=20.0, side='outside', relief='rectangle', relief_width=None, relief_depth=None, name="") -> Feature`: Create the sheet from a closed outline or extrude an open profile by depth. Side is outside, inside or centre. A material and thickness select a preset instead of the individual rules.
 - `bend_table() -> list`: Rows of the flat pattern's bend table in degrees and mm, with model-space bend lines.
@@ -388,6 +393,7 @@ A part document.
 - `save_section(name, on='Front', offset=0.0, *, flip=False, cap=True)`: Save or update a named section at a plane or flat face with a signed offset in mm.
 - `scale(bodies, factor, *, about='origin', name="") -> Feature`: Scale one or more bodies by a positive factor or (fx, fy, fz). Use about='origin', 'centre' for each body's centre of mass, a reference point or (x, y, z). Drive Factor or FactorX, FactorY and FactorZ with equations or set_value.
 - `section_views() -> dict`: Saved section settings keyed by name.
+- `set_appearance(value, target=None)`: Apply a preset name or a dict of color (#rrggbb), metalness, roughness, transparency, refraction and emission to the part, a body or a face. None clears the override.
 - `set_configuration(name, overrides: dict)`: Replace the overrides of a row. Omitted cells inherit the part values.
 - `set_value(name, value)`: Changes one of `values`: set_value("Extrude1.Depth", 25).
 - `sheet_bends() -> list`: Current bend face names, axes, angles in degrees, dimensions in mm and K-factors.

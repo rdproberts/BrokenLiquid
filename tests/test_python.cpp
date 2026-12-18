@@ -217,6 +217,46 @@ assert y.configuration == 'Default' and q.active_configuration == 'Thin'
 )"));
 }
 
+TEST_F(Python, Rendering) {
+    run(QStringLiteral(R"(
+p = bl.new_part()
+box = p.box(10,20,30)
+assert 'Glass' in bl.appearance_presets()
+p.set_appearance('Brass')
+p.set_appearance('Rubber', p.bodies[0])
+p.set_appearance({'color':'#005577', 'roughness':0.3, 'emission':2}, box.end_cap)
+assert p.appearance(box.end_cap)['emission'] == 2
+assert p.appearance(p.bodies[0])['roughness'] > 0.7
+assert p.appearance()['metalness'] > 0.8
+p.undo()
+assert p.appearance(box.end_cap) is None
+p.redo()
+p.scene = dict(environment='dark', ground=True, lights=[dict(type='spot', position=[1,2,3])],
+               cameras=[dict(name='View',eye=[30,20,10])], camera='View')
+old = p.scene
+for bad in [lambda: p.set_appearance({'metalness':2}),
+            lambda: setattr(p,'scene',dict(lights=[dict(type='pointless')])),
+            lambda: setattr(p,'scene',dict(camera='Gone')),
+            lambda: p.render(FOLDER+'bad.png',width=0),
+            lambda: p.render(FOLDER+'bad.png',samples=0),
+            lambda: p.render(FOLDER+'headless.png',transparent=True)]:
+    try:
+        bad()
+        assert False
+    except bl.Error:
+        assert p.scene == old
+p.save(FOLDER+'render.blpart')
+p.close()
+q=bl.open(FOLDER+'render.blpart')
+assert q.scene == old
+assert q.appearance(q.faces(normal='Z')[0])['color'] == '#005577'
+a=bl.new_assembly()
+a.insert(q)
+a.scene = old
+assert a.scene == old
+)"));
+}
+
 TEST_F(Python, AnalysisAndSections) {
     run(QStringLiteral(R"(
 import math

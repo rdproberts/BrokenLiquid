@@ -134,6 +134,7 @@ private:
     ViewHud* m_hud;
     ConfirmCorner* m_corner;
     std::map<QUuid, Entry> m_objects;
+    std::vector<doc::Finish> m_finishes;
     std::map<QUuid, Handle(render::SketchPresentation)> m_sketches;
     std::vector<Handle(AIS_InteractiveObject)> m_planes; // reference planes, axes and points
     Handle(AIS_InteractiveObject) m_explodeLines;        // of the exploded view an assembly shows

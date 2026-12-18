@@ -47,6 +47,7 @@
 #include "ui/PatternCommand.h"
 #include "ui/HoleCommand.h"
 #include "ui/MaterialDialog.h"
+#include "ui/RenderingDialog.h"
 #include "ui/RebuildIssuesDialog.h"
 #include "ui/AxisPointCommand.h"
 #include "ui/BodyCommand.h"
@@ -587,6 +588,8 @@ void MainWindow::registerCommands() {
                         showStatus(tr("No previous view."));
                     }
                 }));
+    command("view.render", tr("Rendering"), "render", QKeySequence(),
+            tr("Appearances, lighting, cameras and path-traced images"), [this] { editRendering(m_activeView); });
     QAction* section = command("view.section", tr("Section View"), "view-section", QKeySequence(),
                                tr("Cut the model open with a plane to see inside"), [this] { toggleSection(); });
     section->setCheckable(true);
@@ -1077,7 +1080,7 @@ void MainWindow::buildMenus() {
     QMenu* style = view->addMenu(icon(QStringLiteral("view-style"), tr("Display Style")), tr("Display Style"));
     addAll(style, {"view.style.shadedEdges", "view.style.shaded", "view.style.hlr", "view.style.hlv",
                    "view.style.wireframe"});
-    addAll(view, {"view.section", "assembly.collapse", nullptr});
+    addAll(view, {"view.section", "view.render", "assembly.collapse", nullptr});
     QMenu* theme = view->addMenu(tr("Theme"));
     addAll(theme, {"view.theme.light", "view.theme.dark"});
     addAll(view, {nullptr, "view.quickBar", nullptr, "window.next"});
@@ -1306,6 +1309,7 @@ void MainWindow::buildCommandBar() {
     const int evaluate = m_commandBar->addTab(tr("Evaluate"));
     m_evaluateTab = evaluate;
     m_commandBar->addGroup(evaluate, {"evaluate.measure", "evaluate.analysis", "evaluate.massProps", "view.section"});
+    m_commandBar->addGroup(evaluate, {"view.render"});
     m_commandBar->addGroup(evaluate, {"evaluate.check", "evaluate.issues"});
     m_commandBar->addGroup(evaluate, {"file.makeDrawing"});
 
@@ -1727,6 +1731,9 @@ void MainWindow::updateDocumentState() {
                 a->setEnabled(true);
             }
         }
+    }
+    if (auto* a = m_registry->action(QStringLiteral("view.render"))) {
+        a->setEnabled(d && !activeDrawing() && !m_command);
     }
     if (QAction* a = m_registry->action(QStringLiteral("file.makeDrawing"))) {
         a->setEnabled(d != nullptr && !activeDrawing());
@@ -4356,6 +4363,22 @@ void MainWindow::runDemo(const QString& demo) {
                              m.configurations.size(), m.activeConfiguration.toStdString(),
                              m.features.at(1).extrude.depth, m.configurationError.toStdString());
                 QTimer::singleShot(0, this, [this] { editConfigurations(*activeDocument(), this); });
+            }
+            if (demo == QLatin1String("part-render")) {
+                const auto finishes = doc::appearanceLibrary();
+                activeDocument()->transact(tr("Rendering"), [&](doc::PartModel& part) {
+                    part.scene.environment = "studio";
+                    part.scene.ground = true;
+                    part.scene.paint({}, {}, finishes.value("Brass"));
+                    part.scene.lights.emplace_back();
+                    part.scene.cameras.push_back({"Overview"});
+                    part.scene.camera = "Overview";
+                    return true;
+                });
+                const auto& scene = activeDocument()->model().scene;
+                spdlog::info("part-render: {} presets, {} lighting, ground {}, metalness {}, {} light, camera {}",
+                             finishes.size(), scene.environment.toStdString(), scene.ground,
+                             scene.appearance()->metalness, scene.lights.size(), scene.camera.toStdString());
             }
             if (demo.startsWith(QLatin1String("part-ui-"))) {
                 m_activeView->viewer()->setStandardView(render::StandardView::Isometric);

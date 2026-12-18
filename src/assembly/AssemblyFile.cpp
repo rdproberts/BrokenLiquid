@@ -186,6 +186,9 @@ bool saveAssembly(const AssemblyModel& m, const QString& path, QString* error, c
     const QDir folder = QFileInfo(path).absoluteDir();
     json model;
     model["fileId"] = idOf(m.fileId);
+    if (m.scene != doc::Scene{}) {
+        model["scene"] = doc::sceneJson(m.scene);
+    }
     model["units"] = {{"system", units::systemName(m.units.system)},
                       {"decimals", m.units.decimals},
                       {"angleDecimals", m.units.angleDecimals}};
@@ -367,6 +370,9 @@ LoadedAssembly loadAssembly(const QString& path) {
         migrate(model, schema);
 
         AssemblyModel& m = out.model;
+        if (model.contains("scene")) {
+            m.scene = doc::sceneFrom(model.at("scene"));
+        }
         if (const QUuid id = uuid(model, "fileId"); !id.isNull()) {
             m.fileId = id;
         }

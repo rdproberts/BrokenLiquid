@@ -235,6 +235,7 @@ struct MotionStudy {
 };
 
 struct AssemblyModel {
+    doc::Scene scene;
     QUuid fileId = QUuid::createUuid();
     std::vector<Component> components; // the copies of patterns last
     std::vector<Mate> mates;
