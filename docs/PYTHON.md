@@ -286,9 +286,11 @@ An open part, assembly or drawing.
 
 A part document.
 
+- `active_configuration` (can be set): Read or switch the current configuration by name.
 - `bodies`
 - `bounds`: ((xmin, ymin, zmin), (xmax, ymax, zmax)) of every body.
 - `color` (can be set)
+- `configurations`: A copy of the table, keyed by configuration name, with cell values as text.
 - `equations` (can be set): Variables and equations: {"Width": "40mm", "Sketch1.D1": "Width / 2"}. Set a whole new one to change them.
 - `errors`: What did not build, as texts.
 - `external_references`: Links to other components, each with id, feature, component, geometry, state and frozen.
@@ -298,6 +300,7 @@ A part document.
 - `sketches`
 - `values`: Every value that can be set: {"Extrude1.Depth": 20.0, "Sketch1.D1": 40.0 ...}
 - `volume`: Of every body, mm³.
+- `add_configuration(name, overrides: dict={})`: Add a row. Keys are dimensions (numeric lengths in mm), variables, suppress:Feature, material or property:Name. For example, add_configuration('Short', {'Box1.Width': 20, 'suppress:Hole1': True}).
 - `add_sheet_rule(material, thickness, radius, k_factor, *, relief='rectangle', relief_width=None, relief_depth=None)`: Save a local material rule with rectangle, round or tear relief for future parts.
 - `axis(ref, plane2=None, name="") -> Feature`: An axis from an edge or face, or where two planes cross.
 - `base_flange(sketch: Sketch, thickness=1.0, radius=1.0, *, k_factor=0.42, material="", depth=20.0, side='outside', relief='rectangle', relief_width=None, relief_depth=None, name="") -> Feature`: Create the sheet from a closed outline or extrude an open profile by depth. Side is outside, inside or centre. A material and thickness select a preset instead of the individual rules.
@@ -316,6 +319,7 @@ A part document.
 - `cut(sketch: Sketch, depth=None, *, reverse=False, mid_plane=False, up_to=None, thin=None, thin_side='both', cap_ends=False, name="") -> Feature`: Cuts through everything unless given a depth or limit. Use thin, thin_side and cap_ends as in extrude.
 - `cut_list() -> list`: Group structural members by section, stock length in mm and end angles from square in degrees.
 - `cylinder(diameter, height, *, on='Front', at=None, angle=0.0, reverse=False, cut=False, merge=True, name="") -> Feature`: A cylinder from the base centre along the plane normal. Use reverse=True to go into a face.
+- `delete_configuration(name)`: Remove a row. Deleting the active row activates the first remaining row.
 - `delete_faces(faces, *, heal=True, name="") -> Feature`: Remove a detail and heal its neighbours. Use heal=False to leave an open surface body.
 - `delete_section(name)`: Remove a saved section as one undo step.
 - `deviation(source: Body, target: Body) -> dict`: Sample the distance from source to the surface of target in mm. Returns min, max, area-weighted mean and rms.
@@ -330,6 +334,7 @@ A part document.
 - `end_cap(member: Body, thickness, *, start=False, inset=0.0, chamfer=0.0, name="") -> Feature`: Cap a tube end with a separate plate. Inset is measured from the outside edges.
 - `engrave(sketch: Sketch, face: Face, depth=0.5, *, name="") -> Feature`: Cut a sketch's closed shapes and text into a face, flat or cylindrical, as for emboss.
 - `export(path, quality='normal')`: Writes the visible bodies as .step, .iges, .brep, .stl, .obj, .glb or .3mf. `quality` of the mesh: "coarse", "normal", "fine".
+- `export_configurations(path)`: Write the configuration table to CSV. Blank cells inherit the part value.
 - `export_flat(path)`: Write a full-size DXF in mm on OUTLINE, BEND_UP, BEND_DOWN and GRAIN layers.
 - `extend_surface(edges, distance, *, linear=False, name="") -> Feature`: Extend free edges of one sheet along its surface or in straight tangent lines.
 - `extrude(sketch: Sketch, depth=None, *, cut=False, mid_plane=False, reverse=False, depth2=None, draft=None, merge=True, up_to=None, thin=None, thin_side='both', cap_ends=False, name="") -> Feature`: Extrudes a sketch. Use depth2 for the other direction or up_to for a face or plane. Set thin to the total wall thickness. thin_side='both' centres it, 'first' grows right along an open chain or outside a loop, 'second' grows left or inside. cap_ends closes both ends of a closed profile with the same thickness.
@@ -347,6 +352,7 @@ A part document.
 - `helix(sketch: Sketch, pitch=None, turns=None, height=None, *, taper=0.0, start_angle=0.0, clockwise=False, reverse=False, name="") -> Feature`: A helix starting on the one circle of the sketch and rising along its normal (below it with reverse=True). Give two of pitch, turns and height. taper in degrees widens it as it rises; start_angle turns its start round from the sketch's x axis; clockwise=True makes it left-handed. A path for sweeps and pipes.
 - `hem(edges, length=6.0, *, kind='open', angle=270.0, radius=0.0, reverse=False, gap=0.5, name="") -> Feature`: Turn back free edges. Use open, closed, teardrop with a tip gap or rolled with an angle.
 - `hole(face=None, positions=None, *, sketch=None, kind='simple', size=None, diameter=None, depth=None, inch=False, name="") -> Feature`: Holes at positions (x, y) on a face, or at the points of a sketch. `kind`: "simple", "counterbore", "countersink" or "tapped"; `size`: "M6", "1/4" ...; through everything without a depth.
+- `import_configurations(path)`: Replace the table from a UTF-8 CSV file. The first column is Configuration.
 - `insert(path)`: Adds the bodies of a STEP, IGES, BREP, STL, OBJ or 3MF file.
 - `intersection_curve(faces, other, *, name="") -> Feature`: Where faces meet a plane ("Front", "Top", "Right" or a plane feature) or other faces: the curves along it.
 - `jog(line: Sketch, height, angle=90.0, *, fixed_other=False, reverse=False, radius=0.0, name="") -> Feature`: Offset the sheet by height with two opposite bends along a sketch line.
@@ -382,6 +388,7 @@ A part document.
 - `save_section(name, on='Front', offset=0.0, *, flip=False, cap=True)`: Save or update a named section at a plane or flat face with a signed offset in mm.
 - `scale(bodies, factor, *, about='origin', name="") -> Feature`: Scale one or more bodies by a positive factor or (fx, fy, fz). Use about='origin', 'centre' for each body's centre of mass, a reference point or (x, y, z). Drive Factor or FactorX, FactorY and FactorZ with equations or set_value.
 - `section_views() -> dict`: Saved section settings keyed by name.
+- `set_configuration(name, overrides: dict)`: Replace the overrides of a row. Omitted cells inherit the part values.
 - `set_value(name, value)`: Changes one of `values`: set_value("Extrude1.Depth", 25).
 - `sheet_bends() -> list`: Current bend face names, axes, angles in degrees, dimensions in mm and K-factors.
 - `sheet_corner(edges, kind='open', gap=0.5, *, name="") -> Feature`: Trim or extend two free wall ends for an open, butt_first, butt_second or overlap corner.
@@ -589,6 +596,7 @@ An assembly document.
 
 A part or sub-assembly in an assembly.
 
+- `configuration` (can be set): Part configuration name. An empty string follows the part's active configuration.
 - `exploded`: How far the exploded view shown moves it from its position; (0, 0, 0) when it does not.
 - `fixed` (can be set)
 - `freedom`: How many ways it can still move: 0 is fully placed, 6 is free.
@@ -651,6 +659,7 @@ A drawing document. Places are mm from the sheet's lower left corner.
 
 A view on a sheet.
 
+- `configuration` (can be set): Part configuration name. An empty string follows the part's active configuration.
 - `explode_lines`: How many explode lines it draws.
 - `exploded`: The name of the exploded view of the assembly it shows, or None.
 - `message`: What is wrong, if something is.

@@ -1,5 +1,6 @@
 #include "doc/Document.h"
 
+#include "doc/Configurations.h"
 #include "doc/Rebuild.h"
 
 #include <spdlog/spdlog.h>
@@ -9,7 +10,8 @@ namespace {
 
 // Cheap structural comparison: did the transaction change anything?
 bool sameModel(const PartModel& a, const PartModel& b) {
-    if (a.external != b.external) {
+    if (a.external != b.external || a.configurations != b.configurations ||
+        a.activeConfiguration != b.activeConfiguration) {
         return false;
     }
     if (a.units != b.units || a.material != b.material || a.color != b.color || a.properties != b.properties || a.importCount != b.importCount || a.bodies.size() != b.bodies.size() ||
@@ -70,6 +72,7 @@ bool Document::transact(const QString& label, const std::function<bool(PartModel
     if (!change(next)) {
         return false;
     }
+    recordConfigurationEdits(next, m_model);
     rebuild(next, &m_model);
     if (sameModel(next, m_model) || (accept && !accept(next))) {
         return false;

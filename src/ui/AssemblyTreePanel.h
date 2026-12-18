@@ -48,6 +48,7 @@ signals:
     void isolateRequested(const QList<QUuid>& components); // hide the others; none: show everything
     void suppressRequested(const QList<QUuid>& components, bool suppressed);
     void transparencyRequested(const QList<QUuid>& components, bool transparent);
+    void configurationRequested(const QUuid& component, const QString& name);
     void componentRenameRequested(const QUuid& component, const QString& name);
     void componentDeleteRequested(const QList<QUuid>& components);
     void mateEditRequested(const QUuid& mate);

@@ -206,6 +206,9 @@ bool saveAssembly(const AssemblyModel& m, const QString& path, QString* error, c
                {"file", str(folder.relativeFilePath(absolute))},
                {"absolute", str(absolute)},
                {"placement", placementJson(c.placement)}};
+        if (!c.configuration.isEmpty()) {
+            j["configuration"] = str(c.configuration);
+        }
         if (!c.fileId.isNull()) {
             j["fileId"] = idOf(c.fileId);
         }
@@ -391,6 +394,7 @@ LoadedAssembly loadAssembly(const QString& path) {
             const QString absolute = qstr(j, "absolute");
             c.file = QFileInfo::exists(relative) || absolute.isEmpty() || !QFileInfo::exists(absolute) ? relative : absolute;
             c.fileId = uuid(j, "fileId");
+            c.configuration = qstr(j, "configuration");
             c.placement = placementFrom(j.at("placement"));
             c.fixed = j.value("fixed", false);
             c.hidden = j.value("hidden", false);

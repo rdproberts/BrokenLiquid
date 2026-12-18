@@ -5,6 +5,7 @@
 #include "assembly/MateGeometry.h"
 #include "assembly/SubAssembly.h"
 #include "doc/Archive.h"
+#include "doc/Configurations.h"
 #include "doc/PartFile.h"
 #include "doc/Rebuild.h"
 #include "kernel/ShapeInfo.h"
@@ -97,7 +98,7 @@ bool PartCache::current(const Entry& entry, const QDateTime& modified) {
     }
     const auto& used = entry.assembly->components;
     return std::all_of(used.begin(), used.end(), [this](const Component& c) {
-        return c.suppressed || (QFileInfo::exists(c.file) ? get(c.file).part : nullptr) == c.part;
+        return c.suppressed || (QFileInfo::exists(c.file) ? get(c.file, c.configuration).part : nullptr) == c.part;
     });
 }
 
@@ -141,9 +142,38 @@ const PartCache::Entry& PartCache::get(const QString& file) {
     return m_entries[key] = std::move(entry);
 }
 
+const PartCache::Entry& PartCache::get(const QString& file, const QString& name) {
+    const auto& source = get(file);
+    if (name.isEmpty() || !source.part) {
+        return source;
+    }
+    if (!source.assembly && source.part->activeConfiguration == name && source.part->configurationError.isEmpty()) {
+        return source;
+    }
+    auto& variant = source.variants[name];
+    if (!variant) {
+        variant = std::make_shared<Entry>();
+        if (source.assembly || !doc::configuration(*source.part, name)) {
+            variant->error = QObject::tr("Configuration %1 is missing from %2. Choose another configuration.")
+                                 .arg(name, QFileInfo(file).fileName());
+        } else {
+            auto part = std::make_shared<doc::PartModel>(*source.part);
+            part->activeConfiguration = name;
+            doc::rebuild(*part, source.part.get());
+            if (part->configurationError.isEmpty()) {
+                variant->part = std::move(part);
+            } else {
+                variant->error = part->configurationError;
+            }
+        }
+    }
+    return *variant;
+}
+
 void PartCache::put(const QString& file, std::shared_ptr<const doc::PartModel> part) {
     Entry& entry = m_entries[keyOf(file)];
     entry.part = std::move(part);
+    entry.variants.clear();
     entry.assembly.reset();
     entry.error.clear();
     entry.modified = QFileInfo(file).lastModified();
@@ -421,7 +451,7 @@ void rebuild(AssemblyModel& model, PartCache& cache, const QString& folder, cons
             c.message = QObject::tr("%1 is not there any more.").arg(QDir::toNativeSeparators(c.file));
             continue;
         }
-        const PartCache::Entry& entry = cache.get(c.file);
+        const PartCache::Entry& entry = cache.get(c.file, c.configuration);
         if (!entry.part) {
             c.state = ComponentState::Failed;
             c.message = entry.error;

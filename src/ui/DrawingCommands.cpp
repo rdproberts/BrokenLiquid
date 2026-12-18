@@ -696,6 +696,23 @@ std::vector<drawing::Item> DetailViewCommand::overlay() const {
 
 QString ViewPropertiesCommand::title() const { return tr("View Properties"); }
 
+void ViewPropertiesCommand::configurationChoices(const View& view) {
+    const QSignalBlocker block(m_configuration);
+    m_configuration->clear();
+    m_configuration->addItem(tr("Follow part"), QString());
+    const auto& source = document().cache().get(view.file);
+    if (source.part && !source.assembly) {
+        for (const auto& row : source.part->configurations) {
+            m_configuration->addItem(row.name, row.name);
+        }
+    }
+    if (m_configuration->findData(view.configuration) < 0) {
+        m_configuration->addItem(tr("%1 (missing)").arg(view.configuration), view.configuration);
+    }
+    m_configuration->setCurrentIndex(m_configuration->findData(view.configuration));
+    m_configuration->setEnabled(!source.assembly);
+}
+
 void ViewPropertiesCommand::begin() {
     const View* v = committed().view(m_id);
     if (!v) {
@@ -713,6 +730,9 @@ void ViewPropertiesCommand::begin() {
         auto* replace = new QPushButton(tr("Other Model…"));
         group->addRow(QString(), replace);
         connect(replace, &QPushButton::clicked, this, &ViewPropertiesCommand::replaceModel);
+        m_configuration = group->addChoice(tr("Configuration"), {});
+        configurationChoices(*v);
+        connect(m_configuration, &QComboBox::currentIndexChanged, this, changed);
         m_orientation = group->addChoice(tr("Seen from"), orientationNames(), static_cast<int>(v->orientation));
         m_turns = group->addChoice(tr("Turned left"), turnNames(), v->turns);
         connect(m_orientation, &QComboBox::currentIndexChanged, this, changed);
@@ -759,6 +779,7 @@ void ViewPropertiesCommand::replaceModel() {
         return;
     }
     m_file = probe.file;
+    configurationChoices(probe);
     m_fileText->setText(QFileInfo(path).fileName());
     m_fileText->setToolTip(QDir::toNativeSeparators(path));
     m_host.panel().setMessage(tr("Annotations find their edges again where the models share them; the others are marked red."));
@@ -779,6 +800,7 @@ void ViewPropertiesCommand::show() {
             load(*v, m_file, document().cache());
         }
         if (m_orientation) {
+            v->configuration = m_configuration->currentData().toString();
             v->orientation = static_cast<drawing::Orientation>(m_orientation->currentIndex());
             v->turns = m_turns->currentIndex();
         }

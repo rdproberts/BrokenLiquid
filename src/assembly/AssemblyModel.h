@@ -54,6 +54,7 @@ struct Component {
     bool hidden = false;
     bool suppressed = false;  // left out: not shown, not solved, its mates are suppressed with it
     bool transparent = false;
+    QString configuration; // empty follows the active row in the file
 
     // Filled by the rebuild.
     std::shared_ptr<const doc::PartModel> part; // built; shared by every component of the same file

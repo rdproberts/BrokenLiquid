@@ -479,6 +479,40 @@ TEST(Drawing, SectionAndDetailViews) {
 
 // --- Annotations ------------------------------------------------------------------------------------------------------
 
+TEST(Configuration, DrawingKeepsDimensionOrReportsSuppression) {
+    QTemporaryDir dir;
+    const QString file = dir.filePath("plate.blpart");
+    auto model = plate();
+    model.configurations.push_back({"Deep", {{"Extrude1.Depth", "20mm"}}});
+    model.configurations.push_back({"Off", {{"suppress:Extrude1", "true"}}});
+    save(model, file);
+    assembly::PartCache cache;
+    auto m = newDrawing();
+    auto& sheet = m.sheets.front();
+    addView(m, sheet, frontView(file));
+    rebuild(m, cache, dir.path());
+    auto& v = sheet.views.front();
+    sheet.annotations.push_back(dimension(v, DimensionType::Diameter, circleOf(v, 5)));
+    v.configuration = "Deep";
+    rebuild(m, cache, dir.path());
+    ASSERT_TRUE(v.part);
+    EXPECT_DOUBLE_EQ(v.part->features.back().extrude.depth, 20);
+    EXPECT_EQ(sheet.annotations.front().state, AnnotationState::Ok);
+    EXPECT_EQ(textsOf(m, sheet), QStringList{"Ø10"});
+    const auto path = dir.filePath("variants.bldraw");
+    ASSERT_TRUE(saveDrawing(m, path));
+    auto loaded = loadDrawing(path);
+    ASSERT_TRUE(loaded.ok);
+    EXPECT_EQ(loaded.model.sheets.front().views.front().configuration, "Deep");
+    v.configuration = "Off";
+    rebuild(m, cache, dir.path());
+    EXPECT_EQ(sheet.annotations.front().state, AnnotationState::Dangling);
+    EXPECT_FALSE(sheet.annotations.front().message.isEmpty());
+    v.configuration.clear();
+    rebuild(m, cache, dir.path());
+    EXPECT_EQ(sheet.annotations.front().state, AnnotationState::Ok);
+}
+
 TEST(Drawing, DimensionsFollowTheModelAndDangleWhenItIsGone) {
     QTemporaryDir dir;
     const QString part = dir.filePath(QStringLiteral("plate.blpart"));

@@ -1,0 +1,389 @@
+#include "doc/Configurations.h"
+
+#include "core/Expression.h"
+#include "doc/Equations.h"
+#include "doc/Materials.h"
+
+#include <QCoreApplication>
+#include <QFile>
+#include <QObject>
+#include <QSaveFile>
+#include <QSet>
+
+#include <algorithm>
+
+namespace bl::doc {
+namespace {
+QString tr(const char* text) { return QCoreApplication::translate("Configurations", text); }
+
+const auto suppress = QStringLiteral("suppress:");
+const auto property = QStringLiteral("property:");
+const auto material = QStringLiteral("material");
+
+QStringList columns(const std::vector<Configuration>& rows) {
+    QStringList keys;
+    for (const auto& row : rows) {
+        for (auto it = row.cells.cbegin(); it != row.cells.cend(); ++it) {
+            if (!keys.contains(it.key())) {
+                keys << it.key();
+            }
+        }
+    }
+    keys.sort();
+    return keys;
+}
+
+QString quoted(QString s) {
+    s.replace(QLatin1Char('"'), QStringLiteral("\"\""));
+    return QLatin1Char('"') + s + QLatin1Char('"');
+}
+
+} // namespace
+
+const Configuration* configuration(const PartModel& model, const QString& name) {
+    for (const auto& r : model.configurations) {
+        if (r.name == name) {
+            return &r;
+        }
+    }
+    return nullptr;
+}
+
+QStringList configurationColumns(const PartModel& m) {
+    auto keys = columns(m.configurations);
+    keys << material;
+    for (const auto& value : modelValues(m)) {
+        keys << value.name;
+    }
+    for (const auto& eq : m.equations) {
+        keys << eq.target;
+    }
+    for (const auto& f : m.features) {
+        keys << suppress + m.featureName(f);
+    }
+    for (const auto& p : m.properties) {
+        keys << property + p.name;
+    }
+    keys.removeDuplicates();
+    return keys;
+}
+
+// A direct edit in a feature panel or script changes an existing override.
+// Values without a cell are ordinary part edits shared by the other rows.
+void recordConfigurationEdits(PartModel& m, const PartModel& previous) {
+    if (m.activeConfiguration != previous.activeConfiguration || m.configurations != previous.configurations) {
+        return;
+    }
+    for (auto& row : m.configurations) {
+        if (row.name != m.activeConfiguration || row.cells.empty()) {
+            continue;
+        }
+        if (m.baseValues.material && m.material != previous.material) {
+            QString error;
+            if (materialNamed(m.material.name, &error) == m.material) {
+                row.cells[material] = m.material.name;
+            } else {
+                // Custom materials include a density and live on the part.
+                row.cells.remove(material);
+                m.baseValues.material.reset();
+            }
+        }
+        for (const auto& f : m.features) {
+            if (m.baseValues.suppression.contains(f.id)) {
+                const auto* old = previous.feature(f.id);
+                if (old && f.suppressed != old->suppressed) {
+                    row.cells[suppress + m.featureName(f)] = f.suppressed ? "true" : "false";
+                }
+            }
+        }
+        if (m.properties != previous.properties) {
+            for (const auto& name : m.baseValues.properties.keys()) {
+                auto p = std::find_if(m.properties.begin(), m.properties.end(),
+                                      [&](const auto& x) { return x.name == name; });
+                if (p == m.properties.end() || p->value.isEmpty()) {
+                    row.cells.remove(property + name);
+                } else {
+                    row.cells[property + name] = p->value;
+                }
+            }
+        }
+        QMap<QString, double> old;
+        for (const auto& v : modelValues(previous)) {
+            if (row.cells.contains(v.name)) {
+                old.insert(v.name, v.value);
+            }
+        }
+        for (const auto& v : modelValues(m)) {
+            if (old.contains(v.name) && old.value(v.name) != v.value && !equationSetting(previous, v.name)) {
+                const auto unit = v.kind == ModelValue::Kind::Length ? "mm" :
+                                  v.kind == ModelValue::Kind::Angle ? "rad" : "";
+                row.cells[v.name] = QString::number(v.value, 'g', 17) + QLatin1String(unit);
+            }
+        }
+    }
+}
+
+void restoreBase(PartModel& m) {
+    auto& base = m.baseValues;
+    if (!base.dimensions.empty()) {
+        restoreDimensions(m, base.dimensions);
+    }
+    for (auto it = base.suppression.cbegin(); it != base.suppression.cend(); ++it) {
+        if (auto* f = m.feature(it.key())) {
+            f->suppressed = it.value();
+        }
+    }
+    if (base.material) {
+        m.material = *base.material;
+    }
+    for (auto it = base.properties.cbegin(); it != base.properties.cend(); ++it) {
+        if (!it.value()) {
+            std::erase_if(m.properties, [&](const auto& p) { return p.name == it.key(); });
+        } else {
+            auto p = std::find_if(m.properties.begin(), m.properties.end(),
+                                  [&](const auto& x) { return x.name == it.key(); });
+            if (p == m.properties.end()) {
+                m.properties.push_back({it.key(), *it.value()});
+            } else {
+                p->value = *it.value();
+            }
+        }
+    }
+    base = {};
+}
+
+void applyConfiguration(PartModel& m) {
+    restoreBase(m);
+    m.configurationError.clear();
+    const auto* row = configuration(m, m.activeConfiguration);
+    if (!row || row->cells.empty()) {
+        if (!row) {
+            m.configurationError = tr("Choose a configuration that exists in this part.");
+        }
+        applyEquations(m);
+        return;
+    }
+    // Replace equation sources for this evaluation only. The table and
+    // the part equations share one dependency order and one cycle check.
+    const auto original = m.equations;
+    auto& base = m.baseValues;
+    const auto values = modelValues(m);
+    for (auto it = row->cells.cbegin(); it != row->cells.cend(); ++it) {
+        const QString key = it.key();
+        const QString text = it.value();
+        if (key == material) {
+            base.material = m.material;
+            if (const auto mat = materialNamed(text, &m.configurationError)) {
+                m.material = *mat;
+            }
+        } else if (key.startsWith(property)) {
+            const QString name = key.mid(property.size());
+            if (name.trimmed().isEmpty()) {
+                m.configurationError = tr("Give the property a name.");
+                break;
+            }
+            auto p = std::find_if(m.properties.begin(), m.properties.end(), [&](const auto& x) { return x.name == name; });
+            if (p == m.properties.end()) {
+                base.properties.insert(name, std::nullopt);
+                m.properties.push_back({name, text});
+            } else {
+                base.properties.insert(name, p->value);
+                p->value = text;
+            }
+        } else if (key.startsWith(suppress)) {
+            const auto name = key.mid(suppress.size());
+            const auto found = std::find_if(m.features.begin(), m.features.end(),
+                                            [&](const auto& f) { return m.featureName(f) == name; });
+            const auto flag = text.trimmed().toLower();
+            if (found == m.features.end()) {
+                m.configurationError = tr("No feature named %1.").arg(name);
+            } else if (flag != "true" && flag != "false" && flag != "1" && flag != "0") {
+                m.configurationError = tr("Set %1 to true or false.").arg(key);
+            } else {
+                base.suppression.insert(found->id, found->suppressed);
+                found->suppressed = flag == "true" || flag == "1";
+            }
+        } else {
+            auto eq = std::find_if(m.equations.begin(), m.equations.end(),
+                                   [&](const auto& e) { return e.target.trimmed() == key; });
+            if (eq != m.equations.end()) {
+                eq->expression = text;
+            } else if (std::any_of(values.begin(), values.end(), [&](const auto& v) { return v.name == key; })) {
+                m.equations.push_back({key, text, {}, {}});
+            } else {
+                m.configurationError = tr("No dimension or variable named %1.").arg(key);
+            }
+        }
+        if (!m.configurationError.isEmpty()) {
+            break;
+        }
+    }
+    applyEquations(m);
+    for (size_t i = 0; i < m.equations.size(); ++i) {
+        auto& eq = m.equations[i];
+        if (!eq.error.isEmpty() && m.configurationError.isEmpty()) {
+            m.configurationError = eq.target + QStringLiteral(" — ") + eq.error;
+        }
+        if (i < original.size()) {
+            eq.expression = original[i].expression;
+        }
+    }
+    m.equations.resize(original.size());
+    QMap<QString, double> evaluated;
+    for (const auto& value : modelValues(m)) {
+        evaluated.insert(value.name, value.value);
+    }
+    for (const auto& value : values) {
+        if (row->cells.contains(value.name) || value.value != evaluated.value(value.name, value.value)) {
+            base.dimensions.insert(value.name, value.value);
+        }
+    }
+}
+
+QString validateConfigurations(const PartModel& model, const std::vector<Configuration>& rows) {
+    if (rows.empty()) {
+        return tr("Keep at least one configuration.");
+    }
+    QSet<QString> names;
+    PartModel trial = model;
+    trial.configurations = rows;
+    for (const auto& row : rows) {
+        if (row.name.trimmed().isEmpty() || row.name.trimmed() != row.name || names.contains(row.name)) {
+            return tr("Use unique configuration names without spaces at either end.");
+        }
+        names.insert(row.name);
+        trial.activeConfiguration = row.name;
+        applyConfiguration(trial);
+        if (!trial.configurationError.isEmpty()) {
+            return row.name + QStringLiteral(" — ") + trial.configurationError;
+        }
+    }
+    return {};
+}
+
+void renameConfigurationTargets(PartModel& m, const QString& from, const QString& to) {
+    const auto rename = [&](const QString& key) {
+        if (key == suppress + from) {
+            return suppress + to;
+        }
+        return key == from || key.startsWith(from + QLatin1Char('.')) ? to + key.mid(from.size()) : key;
+    };
+    for (auto& row : m.configurations) {
+        QMap<QString, QString> next;
+        for (auto it = row.cells.cbegin(); it != row.cells.cend(); ++it) {
+            QString value = it.value();
+            if (it.key() != material && !it.key().startsWith(suppress) && !it.key().startsWith(property)) {
+                value = QString::fromStdString(expr::renameReferences(value.toStdString(), from.toStdString(), to.toStdString()));
+            }
+            next.insert(rename(it.key()), value);
+        }
+        row.cells = std::move(next);
+    }
+    QMap<QString, double> saved;
+    for (auto it = m.baseValues.dimensions.cbegin(); it != m.baseValues.dimensions.cend(); ++it) {
+        saved.insert(rename(it.key()), it.value());
+    }
+    m.baseValues.dimensions = std::move(saved);
+}
+
+bool writeConfigurations(const std::vector<Configuration>& rows, const QString& path, QString& error) {
+    const auto keys = columns(rows);
+    QString csv = QStringLiteral("Configuration");
+    for (const auto& key : keys) {
+        csv += QLatin1Char(',') + quoted(key);
+    }
+    for (const auto& row : rows) {
+        csv += QStringLiteral("\r\n") + quoted(row.name);
+        for (const auto& key : keys) {
+            csv += QLatin1Char(',') + quoted(row.cells.value(key));
+        }
+    }
+    auto bytes = csv.toUtf8() + "\r\n";
+    QSaveFile file(path);
+    if (!file.open(QIODevice::WriteOnly) || file.write(bytes) != bytes.size() || !file.commit()) {
+        error = file.errorString();
+        return false;
+    }
+    return true;
+}
+
+bool readConfigurations(const PartModel& model, const QString& path, std::vector<Configuration>& rows,
+                        QString& error) {
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly)) {
+        error = file.errorString();
+        return false;
+    }
+    auto csv = QString::fromUtf8(file.readAll());
+    if (csv.startsWith(QChar::ByteOrderMark)) {
+        csv.remove(0, 1);
+    }
+    csv += QLatin1Char('\n');
+    QStringList header, record;
+    std::vector<Configuration> table;
+    QString text;
+    bool inside = false, closed = false;
+    error = tr("Check the quotes and columns in the configuration CSV.");
+    for (qsizetype i = 0; i < csv.size(); ++i) {
+        const auto c = csv.at(i);
+        if (inside) {
+            if (c != '"') {
+                text += c;
+            } else if (i + 1 < csv.size() && csv.at(i + 1) == '"') {
+                text += c;
+                ++i;
+            } else {
+                inside = false;
+                closed = true;
+            }
+        } else if (c == ',' || c == '\n' || c == '\r') {
+            record << text;
+            text.clear();
+            closed = false;
+            if (c == ',') {
+                continue;
+            }
+            if (record.size() == 1 && record[0].isEmpty()) {
+                record.clear();
+                continue;
+            }
+            if (header.empty()) {
+                header = record;
+                if (header.front() != QStringLiteral("Configuration") || header.contains(QString()) ||
+                    header.removeDuplicates()) {
+                    error = tr("Start with Configuration and give each column a unique name.");
+                    return false;
+                }
+            } else {
+                if (record.size() != header.size()) {
+                    return false;
+                }
+                auto& row = table.emplace_back();
+                row.name = record[0];
+                for (qsizetype j = 1; j < record.size(); ++j) {
+                    if (!record[j].isEmpty()) {
+                        row.cells.insert(header[j], record[j]);
+                    }
+                }
+            }
+            record.clear();
+        } else if (closed || (c == '"' && !text.isEmpty())) {
+            return false;
+        } else if (c == '"') {
+            inside = true;
+        } else {
+            text += c;
+        }
+    }
+    if (inside) {
+        return false;
+    }
+    error = validateConfigurations(model, table);
+    if (!error.isEmpty()) {
+        return false;
+    }
+    rows = std::move(table);
+    return true;
+}
+
+} // namespace bl::doc

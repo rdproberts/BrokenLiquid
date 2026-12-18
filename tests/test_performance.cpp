@@ -122,6 +122,26 @@ TEST(Performance, SolveBigSketch) {
     }
 }
 
+TEST(Configuration, FiftyFeaturesReuseTheUnchangedPrefix) {
+    auto m = bench::fiftyFeaturePart().model;
+    ASSERT_EQ(m.features.size(), 50u);
+    m.configurations.push_back({"Tall", {{"Feature24.Depth", "8mm"}}});
+    doc::rebuild(m);
+    auto tall = m;
+    tall.activeConfiguration = "Tall";
+    doc::rebuild(tall, &m);
+    ASSERT_TRUE(bench::allBuilt(tall));
+    EXPECT_DOUBLE_EQ(tall.features.back().extrude.depth, 8);
+    ASSERT_TRUE(m.features[47].after);
+    EXPECT_EQ(m.features[47].after, tall.features[47].after);
+    m = tall;
+    m.activeConfiguration = "Default";
+    doc::rebuild(m, &tall);
+    EXPECT_TRUE(bench::allBuilt(m));
+    EXPECT_DOUBLE_EQ(m.features.back().extrude.depth, 4);
+    EXPECT_EQ(m.features[47].after, tall.features[47].after);
+}
+
 TEST(Performance, FiftyFeaturePart) {
     // PLAN.md 11.2: regenerate a 50-feature part in under a second (bl_bench tracks that budget).
     bench::FiftyFeatures part = bench::fiftyFeaturePart();

@@ -1,6 +1,7 @@
 #include "ui/AssemblyTreePanel.h"
 
 #include "assembly/AssemblyDocument.h"
+#include "assembly/AssemblyRebuild.h"
 #include "assembly/SubAssembly.h"
 #include "ui/Icons.h"
 
@@ -409,6 +410,24 @@ void AssemblyTreePanel::addComponentActions(QMenu& menu, const QList<QUuid>& ids
         add({}, tr("Edit Part in Assembly"), [this, main] { emit editComponentRequested(main, false); });
         add({}, tr("New Part on Face or Plane…"), [this, main] { emit editComponentRequested(main, true); });
         menu.addSeparator();
+    }
+    if (!assembly::isAssemblyFile(c->file)) {
+        QMenu* choices = menu.addMenu(tr("Configuration"));
+        const auto option = [this, main, choices, c](const QString& title, const QString& name) {
+            auto* action = choices->addAction(title);
+            action->setCheckable(true);
+            action->setChecked(name == c->configuration);
+            connect(action, &QAction::triggered, this, [this, main, name] {
+                emit configurationRequested(main, name);
+            });
+        };
+        option(tr("Follow part"), {});
+        const auto part = c->part ? c->part : m_document->cache().get(c->file).part;
+        if (part) {
+            for (const auto& row : part->configurations) {
+                option(row.name, row.name);
+            }
+        }
     }
     add({}, c->fixed ? tr("Float") : tr("Fix"), [this, ids, fix = !c->fixed] { emit fixRequested(ids, fix); });
     add(icon(c->hidden ? QStringLiteral("show") : QStringLiteral("hide")), c->hidden ? tr("Show") : tr("Hide"),

@@ -25,11 +25,13 @@ public:
         QString error;
         QDateTime modified; // of the file when it was read
         bool live = false;  // given by put(): not read again from the file
+        mutable std::map<QString, std::shared_ptr<Entry>> variants;
     };
 
     // The part built from `file`; read again when the file changed on disk since (or, for an
     // assembly, a file it uses).
     const Entry& get(const QString& file);
+    const Entry& get(const QString& file, const QString& configuration);
     // Uses `part` for `file` from now on (a part open in a document: its edits show before saving).
     void put(const QString& file, std::shared_ptr<const doc::PartModel> part);
     void forget(const QString& file);

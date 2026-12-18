@@ -194,6 +194,44 @@ void expectPinSeated(const Component& pinComponent) {
 
 } // namespace
 
+TEST(Configuration, TwoOccurrencesAndMatesOnTheSameNamedFaces) {
+    PinInPlate a;
+    auto part = std::make_shared<doc::PartModel>(*a.model.components.front().part);
+    part->configurations.push_back({"Thick", {{"Extrude1.Depth", "16mm"}}});
+    part->configurations.push_back({"Off", {{"suppress:Extrude1", "true"}}});
+    a.cache.put(a.plateFile, part);
+    assembly::rebuild(a.model, a.cache, a.dir.path());
+    expectPinSeated(a.model.components[1]);
+    auto other = componentOf(a.model, a.plateFile);
+    other.fixed = true;
+    other.configuration = "Default";
+    a.model.components.push_back(other);
+    auto& first = a.model.components.front();
+    first.configuration = "Thick";
+    assembly::rebuild(a.model, a.cache, a.dir.path());
+    ASSERT_TRUE(first.part && a.model.components.back().part);
+    EXPECT_DOUBLE_EQ(first.part->features.back().extrude.depth, 16);
+    EXPECT_DOUBLE_EQ(a.model.components.back().part->features.back().extrude.depth, 10);
+    EXPECT_EQ(first.part, a.cache.get(a.plateFile, "Thick").part);
+    for (const auto& mate : a.model.mates) {
+        EXPECT_EQ(mate.state, MateState::Ok) << mate.message.toStdString();
+    }
+    EXPECT_NEAR(placed(a.model.components[1], gp_Pnt(0, 0, 0)).Z(), 16, 1e-6);
+    const auto path = a.dir.filePath("variants.blasm");
+    ASSERT_TRUE(assembly::saveAssembly(a.model, path));
+    auto loaded = assembly::loadAssembly(path);
+    ASSERT_TRUE(loaded.ok);
+    EXPECT_EQ(loaded.model.components.front().configuration, "Thick");
+    a.model.components.front().configuration = "Off";
+    assembly::rebuild(a.model, a.cache, a.dir.path());
+    EXPECT_EQ(a.model.mates.front().state, MateState::Broken);
+    EXPECT_FALSE(a.model.mates.front().message.isEmpty());
+    a.model.components.front().configuration = "Missing";
+    assembly::rebuild(a.model, a.cache, a.dir.path());
+    EXPECT_FALSE(a.model.components.front().part);
+    EXPECT_TRUE(a.model.components.front().message.contains("Missing"));
+}
+
 TEST(Assembly, MatesOnRealFacesPlaceThePin) {
     PinInPlate a;
     assembly::rebuild(a.model, a.cache, a.dir.path());

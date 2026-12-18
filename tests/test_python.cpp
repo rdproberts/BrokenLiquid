@@ -141,6 +141,82 @@ assert abs(standalone.volume - 62*32*9) < 1e-5, standalone.volume
 )"));
 }
 
+TEST_F(Python, Configurations) {
+    run(QStringLiteral(R"(
+p = bl.new_part()
+p.box(40,30,5)
+assert p.configurations == {'Default': {}}
+p.properties = {'Stock': 'Base'}
+p.add_configuration('Blank', {'suppress:Box1': True, 'property:Stock': 'Blank', 'material': 'Aluminium 6061'})
+p.active_configuration = 'Blank'
+assert p.features[0].suppressed and p.properties['Stock'] == 'Blank'
+p.features[0].suppressed = False
+p.properties = {'Stock': 'Block'}
+p.material = 'Aluminium 7075'
+p.active_configuration = 'Default'
+assert p.properties['Stock'] == 'Base' and not p.material
+p.active_configuration = 'Blank'
+assert not p.features[0].suppressed and p.properties['Stock'] == 'Block'
+assert p.material == 'Aluminium 7075'
+p.active_configuration = 'Default'
+p.delete_configuration('Blank')
+p.add_configuration('Tall', {'Box1.Height': 10})
+p.add_configuration('Thin', {'Box1.Height': '2mm'})
+p.active_configuration = 'Tall'
+assert p.values['Box1.Height'] == 10
+p.set_value('Box1.Width', 55)
+p.set_value('Box1.Height', 11)
+p.active_configuration = 'Default'
+assert p.values['Box1.Height'] == 5 and p.values['Box1.Width'] == 55
+p.undo()
+assert p.active_configuration == 'Tall' and p.values['Box1.Height'] == 11
+p.export_configurations(FOLDER + 'rows.csv')
+table = p.configurations
+p.delete_configuration('Tall')
+assert p.active_configuration == 'Default'
+p.import_configurations(FOLDER + 'rows.csv')
+assert p.configurations == table
+for csv in ['Configuration,Box1.Width,Box1.Width\nWide,40,50', 'Configuration\n"unfinished',
+            'Configuration,Box1.Height\nBad,-1', 'Configuration\nSame\nSame']:
+    with open(FOLDER + 'invalid.csv', 'w', encoding='utf-8') as out:
+        out.write(csv)
+    try:
+        p.import_configurations(FOLDER + 'invalid.csv')
+        assert False
+    except bl.Error:
+        assert p.configurations == table
+for change in [lambda: p.add_configuration('Tall'), lambda: p.add_configuration(''),
+               lambda: p.set_configuration('Thin', {'Box1.Unknown': 1}),
+               lambda: p.add_configuration('Bad', {'suppress:Box1': 'maybe'}),
+               lambda: setattr(p, 'active_configuration', 'Missing')]:
+    try:
+        change()
+        assert False
+    except bl.Error:
+        assert p.configurations == table and p.active_configuration == 'Default'
+p.set_configuration('Thin', {'Box1.Height': 3})
+p.active_configuration = 'Thin'
+p.save(FOLDER + 'base.blpart')
+q = bl.open(FOLDER + 'base.blpart')
+assert q.values['Box1.Height'] == 3
+a = bl.new_assembly()
+x = a.insert(q)
+y = a.insert(q, at=(100,0,0))
+x.configuration = 'Tall'
+y.configuration = 'Default'
+d = bl.new_drawing()
+v = d.view(q)
+v.configuration = 'Tall'
+for obj in [x, v]:
+    try:
+        obj.configuration = 'Missing'
+        assert False
+    except bl.Error:
+        assert obj.configuration == 'Tall'
+assert y.configuration == 'Default' and q.active_configuration == 'Thin'
+)"));
+}
+
 TEST_F(Python, AnalysisAndSections) {
     run(QStringLiteral(R"(
 import math

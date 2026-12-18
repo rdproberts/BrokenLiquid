@@ -801,6 +801,19 @@ void defineAssembly(py::module_& m) {
 
     py::class_<PyComponent>(m, "Component", "A part or sub-assembly in an assembly.")
         .def_property(
+            "configuration", [](const PyComponent& c) { return u8(c.get().configuration); },
+            [](const PyComponent& c, const std::string& name) {
+                const auto& item = c.get();
+                const auto& entry = c.assembly.assembly().cache().get(item.file, q(name));
+                if (!entry.part) {
+                    fail(entry.error);
+                }
+                changeComponent(c, QStringLiteral("Configuration"), [&](assembly::Component& x) {
+                    x.configuration = q(name);
+                });
+            },
+            "Part configuration name. An empty string follows the part's active configuration.")
+        .def_property(
             "name", [](const PyComponent& c) { return u8(c.get().name); },
             [](const PyComponent& c, const std::string& name) {
                 changeComponent(c, QStringLiteral("Rename"), [&](assembly::Component& x) { x.name = q(name); });

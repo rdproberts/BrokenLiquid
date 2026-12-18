@@ -1,3 +1,4 @@
+#include "doc/Configurations.h"
 #include "doc/Document.h"
 #include "doc/Equations.h"
 #include "doc/PartFile.h"
@@ -174,6 +175,90 @@ TEST(Primitives, PipePreviewRejectsASuppressedPath) {
     const auto preview = doc::featureTool(m, m.features.back(), {}, &cut, &merge, &why);
     EXPECT_TRUE(preview.isNull());
     EXPECT_FALSE(why.isEmpty());
+}
+
+TEST(Configuration, DirectEditOfAnOverrideInitiallyEqualToThePart) {
+    doc::PartModel part;
+    append(part, Kind::Box);
+    part.configurations.push_back({"Variant", {{"Box1.Width", "40mm"}}});
+    part.activeConfiguration = "Variant";
+    doc::Document d(doc::DocumentType::Part, "Part", part);
+    ASSERT_TRUE(d.transact("Resize", [](doc::PartModel& m) {
+        m.features.front().primitive.width = 55;
+        m.features.front().primitive.depth = 25;
+        return true;
+    }));
+    EXPECT_DOUBLE_EQ(d.model().features.front().primitive.width, 55);
+    ASSERT_TRUE(d.transact("Switch", [](doc::PartModel& m) {
+        m.activeConfiguration = "Default";
+        return true;
+    }));
+    EXPECT_DOUBLE_EQ(d.model().features.front().primitive.width, 40);
+    EXPECT_DOUBLE_EQ(d.model().features.front().primitive.depth, 25);
+}
+
+TEST(Configuration, BracketVolumesTableAndUndo) {
+    doc::PartModel m;
+    append(m, Kind::Box);
+    auto& bore = append(m, Kind::Cylinder).primitive;
+    bore.cut = true;
+    bore.diameter = 8;
+    bore.height = 60;
+    m.equations.push_back({"Span", "40mm", {}, {}});
+    m.equations.push_back({"Box1.Width", "Span", {}, {}});
+    m.properties.push_back({"Stock", "Standard"});
+    m.configurations.push_back({"Wide", {{"Span", "65mm"}, {"material", "Aluminium 6061"},
+                                        {"property:Stock", "Alloy, \"A\"\nExtruded"}}});
+    m.configurations.push_back({"Blank", {{"Box1.Width", "45mm"}, {"Box1.Height", "15mm"},
+                                         {"suppress:Cylinder1", "true"}, {"property:Finish", "Plain"}}});
+    QTemporaryDir dir;
+    const auto csv = dir.filePath("bracket.csv");
+    QString why;
+    ASSERT_TRUE(doc::writeConfigurations(m.configurations, csv, why)) << why.toStdString();
+    std::vector<doc::Configuration> rows;
+    ASSERT_TRUE(doc::readConfigurations(m, csv, rows, why)) << why.toStdString();
+    ASSERT_EQ(rows, m.configurations);
+    doc::rebuild(m);
+    const auto check = [](const doc::PartModel& part, double expected) {
+        EXPECT_TRUE(part.configurationError.isEmpty()) << part.configurationError.toStdString();
+        ASSERT_EQ(part.bodies.size(), 1u);
+        EXPECT_NEAR(kernel::computeStats(part.bodies.front().shape).volume, expected, 1e-5);
+    };
+    for (int i = 0; i < 3; ++i) {
+        check(m, (40 * 30 - 16 * pi) * 20);
+        EXPECT_FALSE(m.material.isSet());
+        ASSERT_EQ(m.properties.size(), 1u);
+        EXPECT_EQ(m.properties.front().value, "Standard");
+        m.activeConfiguration = "Wide";
+        doc::rebuild(m);
+        check(m, (65 * 30 - 16 * pi) * 20);
+        EXPECT_TRUE(m.material.isSet());
+        EXPECT_EQ(m.properties.front().value, "Alloy, \"A\"\nExtruded");
+        m.activeConfiguration = "Blank";
+        doc::rebuild(m);
+        check(m, 45 * 30 * 15);
+        EXPECT_EQ(m.properties.size(), 2u);
+        m.activeConfiguration = "Default";
+        doc::rebuild(m);
+    }
+    m.activeConfiguration = "Blank";
+    doc::rebuild(m);
+    const auto path = dir.filePath("bracket.blpart");
+    ASSERT_TRUE(doc::savePart(m, path, &why)) << why.toStdString();
+    auto loaded = doc::loadPart(path);
+    ASSERT_TRUE(loaded.ok) << loaded.error.toStdString();
+    doc::Document d(doc::DocumentType::Part, path, std::move(loaded.model));
+    EXPECT_EQ(d.model().activeConfiguration, "Blank");
+    check(d.model(), 45 * 30 * 15);
+    ASSERT_TRUE(d.transact("Switch", [](doc::PartModel& next) {
+        next.activeConfiguration = "Default";
+        return true;
+    }));
+    check(d.model(), (40 * 30 - 16 * pi) * 20);
+    d.undo();
+    check(d.model(), 45 * 30 * 15);
+    d.redo();
+    check(d.model(), (40 * 30 - 16 * pi) * 20);
 }
 
 TEST(Primitives, MitredPipeFollowsTwoModelEdges) {

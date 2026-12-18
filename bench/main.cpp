@@ -626,6 +626,21 @@ std::vector<Scenario> scenarios(const QString& partsDir) {
         r.time([&] { doc::rebuild(f.model); });
         r.check(bench::allBuilt(f.model), "a feature failed");
     }, 1000.0);
+    add("rebuild.50-features.switch", "Switch a 50-feature part to a taller last pin and back", [](Run& r) {
+        auto m = bench::fiftyFeaturePart().model;
+        m.configurations.push_back({"Tall", {{"Feature24.Depth", "8mm"}}});
+        doc::rebuild(m);
+        auto tall = m;
+        tall.activeConfiguration = "Tall";
+        r.time([&] {
+            doc::rebuild(tall, &m);
+            m = tall;
+            m.activeConfiguration = "Default";
+            doc::rebuild(m, &tall);
+        });
+        r.check(bench::allBuilt(tall) && tall.features.back().extrude.depth == 8 &&
+                    bench::allBuilt(m) && m.features.back().extrude.depth == 4, "the pin did not switch");
+    });
     add("rebuild.50-features.last-edit", "The 50-feature part, its last feature edited", [](Run& r) {
         bench::FiftyFeatures f = bench::fiftyFeaturePart();
         doc::rebuild(f.model);

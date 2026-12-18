@@ -907,6 +907,9 @@ void MainWindow::connectAssemblyTree() {
     connect(t, &AssemblyTreePanel::transparencyRequested, this, [this](const QList<QUuid>& ids, bool transparent) {
         editComponents(tr("Transparency"), ids, [transparent](assembly::Component& c) { c.transparent = transparent; });
     });
+    connect(t, &AssemblyTreePanel::configurationRequested, this, [this](const QUuid& id, const QString& name) {
+        editComponents(tr("Configuration"), {id}, [&name](assembly::Component& c) { c.configuration = name; });
+    });
     connect(t, &AssemblyTreePanel::componentRenameRequested, this, [this](const QUuid& id, const QString& name) {
         editComponents(tr("Rename Component"), {id}, [&name](assembly::Component& c) { c.name = name; });
     });

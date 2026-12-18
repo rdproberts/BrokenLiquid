@@ -66,6 +66,7 @@ void placeViews(DrawingModel& model, Sheet& sheet) {
         v.assembly = parent->assembly;
         v.explodeLines = parent->explodeLines;
         v.file = parent->file;
+        v.configuration = parent->configuration;
         v.fileId = parent->fileId;
         v.state = parent->state;
         v.message = parent->message;
@@ -271,7 +272,7 @@ void rebuild(DrawingModel& model, assembly::PartCache& cache, const QString& fol
                 v.message = QObject::tr("%1 is not there any more.").arg(QDir::toNativeSeparators(v.file));
                 continue;
             }
-            const assembly::PartCache::Entry& entry = cache.get(v.file);
+            const assembly::PartCache::Entry& entry = cache.get(v.file, v.configuration);
             if (!entry.part) {
                 v.part.reset();
                 v.assembly.reset();

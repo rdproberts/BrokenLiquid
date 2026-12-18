@@ -65,6 +65,7 @@ struct View {
     QString file; // absolute path of the part or assembly file
     QUuid fileId; // that file's id (finds the file after it moved)
     QUuid exploded; // an assembly's: which of its exploded views it shows; null: as assembled
+    QString configuration; // model view only, inherited by projected views
     Orientation orientation = Orientation::Front;
     int turns = 0; // Model: quarter turns to the left on the sheet, 0 to 3
     Side side = Side::Right; // Projected: the side of the parent it was placed on
