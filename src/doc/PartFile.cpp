@@ -359,6 +359,9 @@ bool savePart(const PartModel& part, const QString& path, QString* error, const 
     if (m.material.isSet()) {
         model["material"] = {{"name", m.material.name.toStdString()}, {"density", m.material.density}};
     }
+    if (m.scene != Scene{}) {
+        model["scene"] = sceneJson(m.scene);
+    }
     if (m.color) {
         model["appearance"] = str(m.color->name(QColor::HexRgb));
     }
@@ -1231,6 +1234,9 @@ LoadedPart loadPart(const QString& path) {
         migrate(model, schema);
 
         PartModel& m = out.model;
+        if (model.contains("scene")) {
+            m.scene = doc::sceneFrom(model.at("scene"));
+        }
         if (const QUuid id = uuid(model, "fileId"); !id.isNull()) {
             m.fileId = id; // files from before file ids keep the one the model was given
         }

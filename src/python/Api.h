@@ -173,6 +173,8 @@ kernel::MeshQuality qualityFrom(const std::string& name); // "coarse", "normal",
 
 // The parts of the module.
 void definePart(py::module_& m);
+void defineRendering(py::module_& m, py::class_<PyDocument>& document);
+void defineAppearances(py::class_<PyPart, PyDocument>& part);
 void defineSketch(py::module_& m);
 void defineAssembly(py::module_& m);
 void defineDrawing(py::module_& m);

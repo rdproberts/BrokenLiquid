@@ -11,6 +11,7 @@
 #include <gp_Ax3.hxx>
 #include <gp_Pln.hxx>
 
+#include "doc/Rendering.h"
 #include "render/Navigation.h"
 
 
@@ -141,6 +142,12 @@ public:
     NavigationScheme navigation() const { return m_scheme; }
 
     bool isGlReady() const { return m_glReady; }
+    doc::Camera camera(const QString& name) const;
+    void applyScene(const doc::Scene& scene);
+    void updateGround();
+    QString startTracing(int samples);
+    void stopTracing();
+    QString renderImage(const QString& path, const doc::ImageSettings& settings);
     // Full redraw on the next frame (after changing objects, highlight or clipping directly).
     void redraw();
     // Benchmarks (the app's --bench mode): renders `frames` frames now, the camera turned `degrees`
@@ -150,6 +157,7 @@ public:
     QString glInfo() const { return m_glInfo; }
 
 signals:
+    void renderProgress(int sample, int total);
     void navigationFinished(); // a rotate/pan/zoom drag ended (view history)
     void glReady(const QString& info);
     void glFailed(const QString& error);
@@ -221,6 +229,11 @@ private:
     std::optional<gp_Pnt> m_turnAbout;  // picked by a click of the button that turns
     QElapsedTimer m_wheelTimer;
     QString m_glInfo;
+    doc::Scene m_scene;
+    std::vector<Handle(Graphic3d_CLight)> m_lights;
+    Handle(AIS_InteractiveObject) m_ground;
+    std::optional<Graphic3d_RenderingParams> m_beforeTrace;
+    int m_samples = 0, m_frame = 0;
     bool m_glReady = false;
     bool m_firstFrameSent = false;
     bool m_reverseWheel = false;

@@ -6,6 +6,7 @@
 #include "assembly/AssemblyRebuild.h"
 #include "doc/DocumentBase.h"
 #include "doc/Section.h"
+#include "doc/Rendering.h"
 
 #include <TopoDS_Shape.hxx>
 
@@ -37,6 +38,9 @@ public:
 
     // Only with a window.
     virtual bool hasWindow() const { return false; }
+    virtual QString renderImage(doc::DocumentBase&, const QString&, const doc::ImageSettings&) {
+        return QStringLiteral("Rendering requires an open 3D window.");
+    }
     virtual void showSection(doc::DocumentBase&, const std::optional<doc::SectionSpec>&) {}
     virtual bool runCommand(const QString& /*id*/) { return false; }
     virtual QStringList commands() const { return {}; }

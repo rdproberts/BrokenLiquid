@@ -86,6 +86,9 @@ ExplodedView* AssemblyModel::explodedView(const QUuid& id) {
 }
 
 bool sameInput(const AssemblyModel& a, const AssemblyModel& b) {
+    if (a.scene != b.scene) {
+        return false;
+    }
     // The copies patterns make are not input.
     const auto own = [](const AssemblyModel& m) {
         std::vector<const Component*> out;

@@ -51,6 +51,7 @@ add_executable(bl_tests
     test_setback.cpp
     test_rib_dome.cpp
     test_material.cpp
+    test_rendering.cpp
     test_equations.cpp
     test_reference_geometry.cpp
     test_combine_move.cpp

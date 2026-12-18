@@ -1,0 +1,15 @@
+{
+  "Polished steel": {"color": "#a9b3be", "metalness": 1, "roughness": 0.13},
+  "Brushed steel": {"color": "#88939e", "metalness": 0.95, "roughness": 0.36},
+  "Aluminium": {"color": "#ced4dc", "metalness": 1, "roughness": 0.27},
+  "Brass": {"color": "#d1a557", "metalness": 0.94, "roughness": 0.28},
+  "Copper": {"color": "#c5794f", "metalness": 1, "roughness": 0.22},
+  "Gloss plastic": {"color": "#20549a", "metalness": 0, "roughness": 0.14},
+  "Matt plastic": {"color": "#df6346", "metalness": 0, "roughness": 0.65},
+  "Rubber": {"color": "#23252b", "metalness": 0, "roughness": 0.84},
+  "Glass": {"color": "#e3f5fe", "metalness": 0, "roughness": 0.05, "transparency": 0.93, "refraction": 1.52},
+  "Smoked glass": {"color": "#6d8495", "metalness": 0, "roughness": 0.1, "transparency": 0.66, "refraction": 1.5},
+  "Oak": {"color": "#bd8c56", "metalness": 0, "roughness": 0.54},
+  "Walnut": {"color": "#69402c", "metalness": 0, "roughness": 0.44},
+  "Maple": {"color": "#e7c79e", "metalness": 0, "roughness": 0.58}
+}

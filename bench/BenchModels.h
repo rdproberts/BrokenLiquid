@@ -53,6 +53,7 @@ FiftyFeatures fiftyFeaturePart();
 // One sketch of an outline with n x n circles (radius 3, 10 mm apart) inside, extruded 2 mm: one
 // face with n * n holes. Not yet built.
 doc::PartModel perforatedSheet(int n);
+bool finishSheet(doc::PartModel& model, const QString& path);
 
 // A part with one sketch: an outline and n x n circles, each with its radius dimension (for
 // saving, opening and solving large sketches).

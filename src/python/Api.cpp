@@ -533,7 +533,9 @@ PYBIND11_EMBEDDED_MODULE(brokenliquid, m) {
         }
     });
 
-    py::class_<PyDocument>(m, "Document", "An open part, assembly or drawing.")
+    py::class_<PyDocument> document(m, "Document", "An open part, assembly or drawing.");
+    defineRendering(m, document);
+    document
         .def_property_readonly("title", [](const PyDocument& d) { return u8(d.get().title()); })
         .def_property_readonly(
             "path",

@@ -293,6 +293,12 @@ void OcctViewer::paintGL() {
     try {
         m_view->InvalidateImmediate();
         FlushViewEvents(m_context, m_view, true);
+        if (m_frame < m_samples) {
+            emit renderProgress(++m_frame, m_samples);
+            if (m_frame < m_samples) {
+                redraw();
+            }
+        }
     } catch (const Standard_Failure& f) {
         spdlog::error("render error: {}", f.what());
     }

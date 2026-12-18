@@ -1137,6 +1137,7 @@ void definePart(py::module_& m) {
     defineAnalysis(partClass);
     definePartReferences(partClass);
     defineConfigurations(partClass);
+    defineAppearances(partClass);
     defineSheetMetal(partClass, &add);
     defineWeld(partClass, &add);
     definePlastic(partClass, &add);

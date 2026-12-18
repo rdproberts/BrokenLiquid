@@ -621,6 +621,14 @@ std::vector<Scenario> scenarios(const QString& partsDir) {
         r.time([&] { doc::rebuild(p.model, &before); });
         r.check(bench::allBuilt(p.model), "the fillet failed");
     });
+    add("render.appearances", "Assign metal finishes to a perforated sheet and save", [](Run& r) {
+        auto m = bench::perforatedSheet(10);
+        doc::rebuild(m);
+        QTemporaryDir dir;
+        bool saved = false;
+        r.time([&] { saved = bench::finishSheet(m, dir.filePath("finishes.blpart")); });
+        r.check(saved, "fewer than 100 finishes or save failed");
+    });
     add("rebuild.50-features.full", "PLAN.md 11.2: a 50-feature part, rebuilt from scratch", [](Run& r) {
         bench::FiftyFeatures f = bench::fiftyFeaturePart();
         r.time([&] { doc::rebuild(f.model); });

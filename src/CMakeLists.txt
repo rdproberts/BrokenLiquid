@@ -80,6 +80,7 @@ set_target_properties(bl_kernel PROPERTIES AUTOMOC OFF)
 # --- doc: documents, their models and undo history ---------------------------------------------------
 add_library(bl_doc STATIC
     doc/Archive.cpp          doc/Archive.h
+    doc/Rendering.cpp        doc/Rendering.h
     doc/Document.cpp         doc/Document.h
     doc/DocumentBase.cpp     doc/DocumentBase.h
     doc/JsonRefs.cpp         doc/JsonRefs.h
@@ -104,6 +105,7 @@ add_library(bl_doc STATIC
 add_library(bl::doc ALIAS bl_doc)
 qt_add_resources(bl_doc "sheet_rules" PREFIX "/" BASE "${CMAKE_SOURCE_DIR}/resources"
     FILES "${CMAKE_SOURCE_DIR}/resources/sheet-metal.json"
+          "${CMAKE_SOURCE_DIR}/resources/appearances.json"
           "${CMAKE_SOURCE_DIR}/resources/stock-sections.json")
 target_link_libraries(bl_doc PUBLIC bl::kernel bl::sketch Qt6::Core Qt6::Gui PRIVATE Qt6::CorePrivate)
 
@@ -155,6 +157,7 @@ add_library(bl_python STATIC
     python/ApiDrawing.cpp
     python/ApiPart.cpp
     python/ApiConfigurations.cpp
+    python/ApiRendering.cpp
     python/ApiAnalysis.cpp
     python/ApiSheetMetal.cpp
     python/ApiWeld.cpp
@@ -200,6 +203,7 @@ add_dependencies(bl_python bl_python_library)
 add_library(bl_render STATIC
     render/AnalysisDisplay.cpp render/AnalysisDisplay.h
     render/OcctViewer.cpp
+    render/Rendering.cpp
     render/Navigation.cpp    render/Navigation.h
     render/NativeWindow.cpp  render/NativeWindow.h
     render/OcctViewer.h
@@ -276,6 +280,7 @@ add_library(bl_ui STATIC
     ui/SweepLoftCommand.cpp  ui/SweepLoftCommand.h
     ui/SurfaceCommand.cpp    ui/SurfaceCommand.h
     ui/MaterialDialog.cpp    ui/MaterialDialog.h
+    ui/RenderingDialog.cpp   ui/RenderingDialog.h
     ui/EquationsDialog.cpp   ui/EquationsDialog.h
     ui/ConfigurationsDialog.cpp ui/ConfigurationsDialog.h
     ui/HomePage.cpp          ui/HomePage.h

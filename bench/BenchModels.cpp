@@ -1,4 +1,5 @@
 #include "bench/BenchModels.h"
+#include "doc/PartFile.h"
 
 #include "doc/Rebuild.h"
 #include "kernel/Naming.h"
@@ -299,6 +300,22 @@ FiftyFeatures fiftyFeaturePart() {
         m.features.push_back(f);
     }
     return out;
+}
+
+bool finishSheet(doc::PartModel& model, const QString& path) {
+    if (model.bodies.size() != 1) {
+        return false;
+    }
+    const auto& body = model.bodies.front();
+    const auto library = doc::appearanceLibrary();
+    if (!library.contains("Copper") || !library.contains("Aluminium")) {
+        return false;
+    }
+    for (const auto& [face, name] : body.named.faces) {
+        const auto& key = model.scene.finishes.size() % 2 ? "Copper" : "Aluminium";
+        model.scene.paint(body.id, kernel::referenceTo(body.named, face), library.value(key));
+    }
+    return model.scene.finishes.size() >= 100 && doc::savePart(model, path);
 }
 
 doc::PartModel perforatedSheet(int n) {
