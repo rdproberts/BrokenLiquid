@@ -2,6 +2,7 @@
 
 #include "kernel/Export.h"
 #include "kernel/Import.h"
+#include "kernel/Thumbnail.h"
 #include "mcp/Server.h"
 #include "python/Interpreter.h"
 #include "render/OcctViewer.h"
@@ -11,6 +12,7 @@
 #include "ui/Theme.h"
 
 #include <QColor>
+#include <QDateTime>
 #include <QElapsedTimer>
 #include <QMainWindow>
 #include <QPointer>
@@ -18,6 +20,7 @@
 
 #include <filesystem>
 #include <functional>
+#include <map>
 #include <memory>
 #include <optional>
 #include <thread>
@@ -33,6 +36,7 @@ class QNetworkAccessManager;
 class QShortcut;
 class QStackedWidget;
 class QTabWidget;
+class QFileSystemWatcher;
 class QTimer;
 class QToolButton;
 
@@ -136,7 +140,7 @@ public:
     // a script is (one undo step for each document it changes; Esc stops it), and a picture of the
     // active document.
     mcp::Reply runForAssistant(const QString& code);
-    mcp::Reply pictureForAssistant(const QString& view, int size);
+    mcp::Reply pictureForAssistant(const QString& view, int size, bool keep = false);
 
     // CommandHost
     PropertyPanel& panel() override { return *m_panel; }
@@ -239,6 +243,15 @@ private:
     // Whether the document may be saved there: not over one that is open in another tab, and over a
     // file that changed since it was opened only if the user says so.
     bool mayWrite(const DocumentView* view, const QString& path);
+    // Files changed on disk by someone else (a script, another program): a tab with nothing unsaved
+    // reads its file again, one with unsaved changes asks first, once for each change. Checked when
+    // the window comes back to the front, when an open file is written and when it is opened again.
+    void checkFilesOnDisk(DocumentView* only = nullptr);
+    // For scripts: reads the tab's file again if it changed on disk; false with `error` when the tab
+    // has unsaved changes as well.
+    bool reopenView(DocumentView* view, QString* error);
+    bool reloadView(DocumentView* view, QString* error);
+    void watchFiles(); // the files of the open tabs
     void closePristine(); // the empty part from the start, when something else is opened
     void openPart(const QString& path);
     void openOutline(const QString& path); // a new part with the DXF or SVG file as a sketch on the Front plane
@@ -486,6 +499,11 @@ private:
     std::unique_ptr<doc::AutosaveSession> m_autosave;
     QTimer* m_autosaveTimer = nullptr;
     QTimer* m_contextTimer = nullptr; // the context toolbar follows a selection
+    QFileSystemWatcher* m_watcher = nullptr;
+    QTimer* m_diskTimer = nullptr;             // a file was written: look once the writing is over
+    std::map<QUuid, QDateTime> m_diskAsked;    // the file times already asked about, by document
+    std::map<QUuid, kernel::ThumbnailFrame> m_pictureFrames; // of the last picture an assistant saw, by document
+    bool m_checkingDisk = false;
     bool m_firstFrame = false;
 };
 

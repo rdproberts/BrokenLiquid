@@ -19,6 +19,8 @@
 
 #include <BRepAdaptor_Curve.hxx>
 #include <BRepAdaptor_Surface.hxx>
+#include <BRepGProp.hxx>
+#include <GProp_GProps.hxx>
 #include <TopExp_Explorer.hxx>
 #include <TopoDS.hxx>
 #include <gp_Quaternion.hxx>
@@ -533,6 +535,31 @@ TEST(Assembly, InterferencesAreOverlapsNotContacts) {
     r = assembly::findInterferences(a.model, {}, [](int, int) { return false; });
     EXPECT_TRUE(r.cancelled);
     EXPECT_TRUE(r.found.empty());
+
+    // A copy of both, 100 along X and turned a quarter about Z: the copies sit as the first two do, so
+    // they are compared once, and the answer moves to where they are.
+    for (int k = 0; k < 2; ++k) {
+        Component copy = a.model.components[static_cast<size_t>(k)];
+        copy.id = QUuid::createUuid();
+        gp_Trsf turn;
+        turn.SetRotation(gp_Ax1(gp::Origin(), gp::DZ()), std::numbers::pi / 2);
+        gp_Trsf move;
+        move.SetTranslation(gp_Vec(100, 0, 0));
+        copy.placement = assembly::Placement::of(move * turn * copy.placement.trsf());
+        a.model.components.push_back(copy);
+    }
+    r = assembly::findInterferences(a.model);
+    ASSERT_EQ(r.found.size(), 2u);
+    EXPECT_NEAR(r.found[0].volume, r.found[1].volume, 1e-9);
+    for (const assembly::Interference& i : r.found) {
+        GProp_GProps props;
+        BRepGProp::VolumeProperties(i.shape, props);
+        const gp_Pnt pin(a.model.component(i.second)->placement.position); // on its axis
+        // The shared volume is the pin where it goes through the plate.
+        EXPECT_NEAR(props.Mass(), std::numbers::pi * 25.0 * 10.0, 1e-3);
+        EXPECT_NEAR(props.CentreOfMass().X(), pin.X(), 1e-6) << pin.X();
+        EXPECT_NEAR(props.CentreOfMass().Y(), pin.Y(), 1e-6) << pin.Y();
+    }
 }
 
 TEST(Assembly, BillOfMaterialsCountsPartsByFile) {

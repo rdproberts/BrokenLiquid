@@ -131,6 +131,29 @@ TEST(SketchOperations, FilletKeepsTheBracketFullyDefined) {
     EXPECT_FALSE(filletCorner(b.s, b.c(b.l5).p2, 50.0)); // does not fit
 }
 
+// A centre rectangle's construction diagonals meet its corners too: they are not the corner's lines,
+// and stay at the sharp corner it had.
+TEST(SketchOperations, FilletLeavesConstructionLinesAtTheCorner) {
+    Sketch s;
+    const auto ids = addCenterRectangle(s, {0, 0}, {31, 30});
+    ASSERT_TRUE(solve(s).converged);
+    for (int i = 0; i < 4; ++i) {
+        const auto arc = filletCorner(s, s.curve(ids[static_cast<size_t>(i)])->p2, 8.0);
+        ASSERT_TRUE(arc) << "corner " << i;
+        EXPECT_NEAR(radiusOf(s, *s.curve(*arc)), 8.0, kTol);
+    }
+    const SolveResult r = solve(s);
+    ASSERT_TRUE(r.converged);
+    EXPECT_TRUE(r.redundant.empty());
+    for (int d : {4, 5}) {
+        const Curve& diagonal = *s.curve(ids[static_cast<size_t>(d)]);
+        EXPECT_TRUE(diagonal.construction);
+        const P2 a = pointOf(s, diagonal.p1), b = pointOf(s, diagonal.p2);
+        EXPECT_NEAR(std::abs(a.x - b.x), 62, 1e-6); // still corner to corner
+        EXPECT_NEAR(std::abs(a.y - b.y), 60, 1e-6);
+    }
+}
+
 TEST(SketchOperations, SlotAndPolygonHaveTheExpectedFreedom) {
     Sketch s;
     const auto slot = addSlot(s, {0, 0}, {30, 0}, 5.0);

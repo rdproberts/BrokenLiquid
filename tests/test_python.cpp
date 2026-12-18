@@ -1417,6 +1417,105 @@ assert back.values == p.values and abs(back.volume - p.volume) < 1e-6
 )"));
 }
 
+// Opening a file that is open already gives the open document; read again when the file was changed
+// since by someone else, refused when the document has unsaved changes as well.
+TEST_F(Python, OpenReadsAChangedFileAgain) {
+    run(QStringLiteral(R"(
+import os, shutil, time
+small = bl.new_part()
+small.box(10, 10, 10)
+small.save(FOLDER + "changing.blpart")
+big = bl.new_part()
+big.box(20, 10, 10)
+big.save(FOLDER + "bigger.blpart")
+big.close()
+assert bl.open(FOLDER + "changing.blpart") == small and abs(small.volume - 1000) < 1e-6
+
+def rewrite(source):  # another program writes the file
+    shutil.copyfile(FOLDER + source, FOLDER + "changing.blpart")
+    later = time.time() + 10
+    os.utime(FOLDER + "changing.blpart", (later, later))
+
+rewrite("bigger.blpart")
+again = bl.open(FOLDER + "changing.blpart")
+assert again == small and abs(small.volume - 2000) < 1e-6, small.volume
+assert not small.modified
+small.undo()  # what it had before is still there
+assert abs(small.volume - 1000) < 1e-6
+small.redo()
+
+small.box(5, 5, 5)
+features = len(small.features)
+rewrite("bigger.blpart")
+try:
+    bl.open(FOLDER + "changing.blpart")
+    raise AssertionError("opened over unsaved changes")
+except bl.Error as e:
+    assert "not saved" in str(e), str(e)
+assert small.modified and len(small.features) == features
+)"));
+}
+
+// A screw in a tapped hole shares the volume of its thread with the hole: a threaded fit, left out of
+// the interferences unless asked for. A screw too large for its hole still interferes.
+TEST_F(Python, ThreadedFitsAreNotInterferences) {
+    run(QStringLiteral(R"(
+def screwed(tap):
+    plate = bl.new_part(); plate.box(80, 80, 12, on="Top")
+    plate.hole(face=plate.face_at((0, 12, 0)), positions=[(20, 20)], kind="tapped", size=tap, depth=10)
+    plate.save(FOLDER + tap + "plate.blpart")
+    cover = bl.new_part(); cover.box(80, 80, 6, on="Top")
+    cover.hole(face=cover.face_at((0, 6, 0)), positions=[(20, 20)], diameter=5.5)
+    cover.save(FOLDER + "cover.blpart")
+    a = bl.new_assembly(); a.save(FOLDER + tap + "screw.blasm")
+    P = a.insert(FOLDER + tap + "plate.blpart"); C = a.insert(FOLDER + "cover.blpart", at=(0, 12, 0))
+    a.mate("coincident", C.face_at((0, 0, 30)), P.face_at((0, 12, 30)))
+    a.mate("coincident", C.plane("Right"), P.plane("Right"))
+    a.mate("coincident", C.plane("Front"), P.plane("Front"))
+    screw = a.insert_standard("socket head", hole=C.faces(type="cylinder")[0], length=16, near=(0, 60, 0))
+    return a, P, screw
+
+a, P, screw = screwed("M5")
+assert a.interferences() == [], a.interferences()
+both = a.interferences(threaded=True)
+assert len(both) == 1 and {both[0][0].name, both[0][1].name} == {P.name, screw.name}, both
+assert 20 < both[0][2] < 100, both[0][2]
+
+# An M5 screw in an M4 tapped hole cuts beyond the thread: that is an interference.
+a, P, screw = screwed("M4")
+found = a.interferences()
+assert len(found) == 1 and {found[0][0].name, found[0][1].name} == {P.name, screw.name}, found
+)"));
+}
+
+// A pattern copies a fillet or chamfer with what it rounds: onto the copies' edges.
+TEST_F(Python, PatternsCopyFilletsAndChamfers) {
+    run(QStringLiteral(R"(
+import math
+p = bl.new_part()
+pad = p.box(30, 30, 10, on=p.plane("Top", 50))
+fil = p.fillet(pad.edges(parallel_to="Y"), 4)
+one = p.volume
+assert abs(one - (9000 - 4 * (16 - math.pi * 4) * 10)) < 1e-3, one
+row = p.circular_pattern([fil, pad], p.axis("Top", "Right"), 5)  # given in any order
+assert row.state == "ok", row.message
+assert abs(p.volume - 5 * one) < 1e-3, (p.volume, 5 * one)
+assert len(p.faces(type="cylinder")) == 20, len(p.faces(type="cylinder"))
+
+# Chamfered with two distances: each copy leans the same way.
+q = bl.new_part()
+plate = q.box(200, 40, 5)
+boss = q.box(20, 20, 10, on=plate.faces(normal="+Z")[0])
+top = boss.faces(normal="+Z")[0]
+ch = q.chamfer(top.edges(), 2, distance2=4)
+before = q.volume
+lin = q.linear_pattern([boss, ch], q.axis("Front", "Top"), 40, 3)
+assert lin.state == "ok", lin.message
+assert abs(q.volume - (before + 2 * (before - 200 * 40 * 5))) < 1e-3, (q.volume, before)
+assert len(q.faces(type="plane")) == 6 + 3 * (5 + 4), len(q.faces(type="plane"))
+)"));
+}
+
 TEST_F(Python, SetbackCorners) {
     run(QStringLiteral(R"(
 p = bl.new_part()

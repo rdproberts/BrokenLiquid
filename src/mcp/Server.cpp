@@ -29,7 +29,7 @@ const char* const kInstructions = R"(BrokenLiquid is a parametric 3D CAD program
 - What cannot be done raises bl.Error with the reason and changes nothing.
 - Name features (name="Base") to find them again with part.feature(name). Change a size with part.set_value("Base.Depth", 25) instead of building again.
 - Faces and edges are picked with filters (part.faces(normal="+Z"), feature.edges(parallel_to="Z")) or by a point (part.face_at((0, 0, 10))).
-- Save with part.save(path).)";
+- Save with part.save(path). Give files as absolute paths: a relative path is taken from the folder BrokenLiquid works in (`inspect` says which), and that can change when the user opens files.)";
 
 // Lists what is open, for the inspect tool. In a function, so that it leaves no names behind in the
 // assistant's session.
@@ -53,6 +53,8 @@ def _bl_inspect():
             for line in lines:
                 print(f"    {line}")
 
+    import os
+    print(f"Working folder (where relative paths start): {os.getcwd()}")
     documents = bl.documents()
     if not documents:
         print("No document is open: bl.new_part(), bl.new_assembly(), bl.new_drawing() or bl.open(path) makes one.")
@@ -165,10 +167,15 @@ QJsonObject Server::toolList() {
              schema(QJsonObject{{"search", QJsonObject{{"type", "string"}, {"description", "A word, such as fillet or Sketch."}}}}),
              true),
         tool("picture", "Look at the model",
-             "A picture of the active document, as a PNG.",
+             "A picture of the active document, as a PNG. An assembly is shown as the window shows it: in its exploded "
+             "view, when one is shown, with the explode lines.",
              schema(QJsonObject{
                  {"view", QJsonObject{{"type", "string"}, {"enum", views}, {"description", "Where it is seen from (iso by default)."}}},
                  {"size", QJsonObject{{"type", "integer"}, {"minimum", 200}, {"maximum", 1200}, {"description", "Width in pixels (800 by default)."}}},
+                 {"fit", QJsonObject{{"type", "string"}, {"enum", QJsonArray{"auto", "keep"}},
+                                     {"description", "auto (the default) fits the model into the picture; keep frames it as the "
+                                                     "last picture of this document was, so that pictures before and after a "
+                                                     "change can be compared."}}},
              }),
              true),
     }}};
@@ -223,7 +230,11 @@ QJsonObject Server::callTool(const QString& name, const QJsonObject& arguments) 
         return result(Reply{QStringLiteral("`view` is one of: %1.").arg(views.join(QStringLiteral(", "))), true, {}});
     }
     const int size = std::clamp(arguments.value("size").toInt(800), 200, 1200);
-    return result(m_backend.picture(view, size));
+    const QString fit = arguments.value("fit").toString(QStringLiteral("auto"));
+    if (fit != QLatin1String("auto") && fit != QLatin1String("keep")) {
+        return result(Reply{QStringLiteral("`fit` is auto or keep."), true, {}});
+    }
+    return result(m_backend.picture(view, size, fit == QLatin1String("keep")));
 }
 
 QByteArray Server::handle(const QByteArray& message) {

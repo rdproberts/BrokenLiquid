@@ -34,6 +34,7 @@
 #include <TopExp_Explorer.hxx>
 #include <TopTools_ShapeMapHasher.hxx>
 #include <Bnd_Box.hxx>
+#include <Geom2d_Curve.hxx>
 #include <gp.hxx>
 #include <gp_Ax1.hxx>
 #include <gp_Lin.hxx>
@@ -44,6 +45,7 @@
 #include <spdlog/spdlog.h>
 
 #include <algorithm>
+#include <array>
 #include <functional>
 #include <chrono>
 #include <climits>
@@ -1363,24 +1365,33 @@ bool requireSolid(Feature& f, const BuiltBody& body) {
     return true;
 }
 
-void buildEdgeFeature(Feature& f, BuildState& state) {
+// The edges a fillet or chamfer works on, by body (index into shapesOf(state)), with the face the
+// first chamfer distance goes on. Empty with `error` when there are none.
+struct EdgeFeatureEdges {
+    std::map<int, std::vector<kernel::ChamferEdge>> byBody;
+    int missing = 0, guessed = 0;
+    QString error;
+};
+
+EdgeFeatureEdges edgeFeatureEdges(const Feature& f, const BuildState& state) {
+    EdgeFeatureEdges out;
     const bool isFillet = f.type == FeatureType::Fillet;
     const std::vector<kernel::EdgeRef>& refs = isFillet ? f.fillet.edges : f.chamfer.edges;
     const std::vector<kernel::FaceRef>& faceRefs = isFillet ? f.fillet.faces : f.chamfer.faces;
     const std::vector<QUuid>& featureIds = isFillet ? f.fillet.features : f.chamfer.features;
     const bool faceFillet = isFillet && f.fillet.faceFillet();
     if (faceFillet && (f.fillet.faceSet1.empty() || f.fillet.faceSet2.empty())) {
-        setError(f, tr("Pick faces on both sides: a face fillet rounds where the two sets meet."));
-        return;
+        out.error = tr("Pick faces on both sides: a face fillet rounds where the two sets meet.");
+        return out;
     }
     if (!faceFillet && refs.empty() && faceRefs.empty() && featureIds.empty()) {
-        setError(f, isFillet ? tr("Pick the edges, faces or features to round.")
-                             : tr("Pick the edges, faces or features to bevel."));
-        return;
+        out.error = isFillet ? tr("Pick the edges, faces or features to round.") : tr("Pick the edges, faces or features to bevel.");
+        return out;
     }
     const std::vector<const kernel::NamedShape*> shapes = shapesOf(state);
-    std::map<int, std::vector<kernel::ChamferEdge>> byBody; // faces only matter for chamfers
-    int missing = 0, guessed = 0;
+    std::map<int, std::vector<kernel::ChamferEdge>>& byBody = out.byBody; // faces only matter for chamfers
+    int& missing = out.missing;
+    int& guessed = out.guessed;
     // `first` names the face the first chamfer distance goes on.
     const auto add = [&](int shape, const TopoDS_Edge& edge, const std::string& first) {
         std::vector<kernel::ChamferEdge>& list = byBody[shape];
@@ -1433,8 +1444,8 @@ void buildEdgeFeature(Feature& f, BuildState& state) {
             }
         }
         if (byBody.empty() && missing == 0) {
-            setError(f, tr("The two sets of faces do not meet at a corner: a face fillet rounds where they meet."));
-            return;
+            out.error = tr("The two sets of faces do not meet at a corner: a face fillet rounds where they meet.");
+            return out;
         }
     }
     for (const kernel::EdgeRef& ref : refs) {
@@ -1483,36 +1494,45 @@ void buildEdgeFeature(Feature& f, BuildState& state) {
     }
     std::erase_if(byBody, [](const auto& entry) { return entry.second.empty(); });
     if (byBody.empty()) {
-        setError(f, missing > 0 ? tr("The picked items are gone. Edit the feature and pick them again.")
+        out.error = missing > 0 ? tr("The picked items are gone. Edit the feature and pick them again.")
                                 : tr("The picked faces and features have no corner edges to %1.")
-                                      .arg(isFillet ? tr("round") : tr("bevel")));
+                                      .arg(isFillet ? tr("round") : tr("bevel"));
+    }
+    return out;
+}
+
+// The fillet or chamfer `f` on these edges of `body`, its faces named after `key`.
+kernel::NamedShape edgeFeatureOn(const Feature& f, const kernel::NamedShape& body, const std::vector<kernel::ChamferEdge>& edges,
+                                 const std::string& key, std::string* error) {
+    if (f.type == FeatureType::Fillet) {
+        std::vector<TopoDS_Edge> plain;
+        for (const kernel::ChamferEdge& e : edges) {
+            plain.push_back(e.edge);
+        }
+        return kernel::fillet(body, plain, f.fillet.radius, key, error, f.fillet.variable ? f.fillet.endRadius : 0.0,
+                              f.fillet.setback ? f.fillet.setbackDistance : 0.0);
+    }
+    const ChamferParams& c = f.chamfer;
+    if (c.type == ChamferType::AngleDistance) {
+        return kernel::chamferAngle(body, edges, c.distance, c.angle, key, error);
+    }
+    return kernel::chamfer(body, edges, c.distance, c.type == ChamferType::TwoDistances ? c.distance2 : 0.0, key, error);
+}
+
+void buildEdgeFeature(Feature& f, BuildState& state) {
+    const bool isFillet = f.type == FeatureType::Fillet;
+    const EdgeFeatureEdges found = edgeFeatureEdges(f, state);
+    if (found.byBody.empty()) {
+        setError(f, found.error);
         return;
     }
-    for (auto& [index, edges] : byBody) {
+    for (const auto& [index, edges] : found.byBody) {
         if (!requireSolid(f, state.bodies[static_cast<size_t>(index)])) {
             return;
         }
         BuiltBody& body = state.bodies[static_cast<size_t>(index)];
         std::string error;
-        kernel::NamedShape result;
-        if (isFillet) {
-            std::vector<TopoDS_Edge> plain;
-            for (const kernel::ChamferEdge& e : edges) {
-                plain.push_back(e.edge);
-            }
-            result = kernel::fillet(body.shape, plain, f.fillet.radius, namingKey(f.id), &error,
-                                    f.fillet.variable ? f.fillet.endRadius : 0.0,
-                                    f.fillet.setback ? f.fillet.setbackDistance : 0.0);
-        } else {
-            const ChamferParams& c = f.chamfer;
-            if (c.type == ChamferType::AngleDistance) {
-                result = kernel::chamferAngle(body.shape, edges, c.distance, c.angle, namingKey(f.id), &error);
-            } else {
-                result = kernel::chamfer(body.shape, edges, c.distance,
-                                         c.type == ChamferType::TwoDistances ? c.distance2 : 0.0, namingKey(f.id),
-                                         &error);
-            }
-        }
+        kernel::NamedShape result = edgeFeatureOn(f, body.shape, edges, namingKey(f.id), &error);
         if (result.isNull()) {
             setError(f, (isFillet ? tr("The fillet failed: %1.") : tr("The chamfer failed: %1."))
                             .arg(QString::fromStdString(error)));
@@ -1520,13 +1540,13 @@ void buildEdgeFeature(Feature& f, BuildState& state) {
         }
         body.shape = std::move(result);
     }
-    if (missing > 0) {
+    if (found.missing > 0) {
         f.state = FeatureState::Warning;
         f.message = tr("%n of the picked items are gone; the others were done. Edit the feature to pick again.", nullptr,
-                       missing);
-    } else if (guessed > 0) {
+                       found.missing);
+    } else if (found.guessed > 0) {
         f.state = FeatureState::Warning;
-        f.message = tr("%n edge(s) changed upstream and were found by their shape. Check the result.", nullptr, guessed);
+        f.message = tr("%n edge(s) changed upstream and were found by their shape. Check the result.", nullptr, found.guessed);
     }
 }
 
@@ -2836,6 +2856,136 @@ void buildHole(PartModel& m, Feature& f, int index, BuildState& state) {
 }
 
 // Pattern: the features' solids (or the bodies) again at each instance.
+// Three points of an edge: its ends and its middle.
+std::array<gp_Pnt, 3> edgePoints(const TopoDS_Edge& edge) {
+    const BRepAdaptor_Curve c(edge);
+    const double a = c.FirstParameter(), b = c.LastParameter();
+    return {c.Value(a), c.Value(0.5 * (a + b)), c.Value(b)};
+}
+
+// The edge of one of the bodies where `points` (an edge's, moved) are: its body index and the edge.
+std::optional<std::pair<int, TopoDS_Edge>> edgeAt(const BuildState& state, const std::array<gp_Pnt, 3>& points, double tol) {
+    for (size_t i = 0; i < state.bodies.size(); ++i) {
+        Bnd_Box box;
+        BRepBndLib::Add(state.bodies[i].shape.shape, box);
+        if (box.IsOut(points[1])) {
+            continue;
+        }
+        for (TopExp_Explorer it(state.bodies[i].shape.shape, TopAbs_EDGE); it.More(); it.Next()) {
+            const TopoDS_Edge& edge = TopoDS::Edge(it.Current());
+            if (BRep_Tool::Degenerated(edge)) {
+                continue;
+            }
+            const std::array<gp_Pnt, 3> here = edgePoints(edge);
+            const bool same = here[1].Distance(points[1]) < tol &&
+                              ((here[0].Distance(points[0]) < tol && here[2].Distance(points[2]) < tol) ||
+                               (here[0].Distance(points[2]) < tol && here[2].Distance(points[0]) < tol));
+            if (same) {
+                return std::make_pair(static_cast<int>(i), edge);
+            }
+        }
+    }
+    return std::nullopt;
+}
+
+// The normal of `face` where `edge` is (at the edge's middle), pointing out of the material.
+std::optional<gp_Dir> normalBeside(const TopoDS_Face& face, const TopoDS_Edge& edge) {
+    double first = 0.0, last = 0.0;
+    const Handle(Geom2d_Curve) curve = BRep_Tool::CurveOnSurface(edge, face, first, last);
+    if (curve.IsNull()) {
+        return std::nullopt;
+    }
+    const gp_Pnt2d uv = curve->Value(0.5 * (first + last));
+    BRepAdaptor_Surface surface(face);
+    gp_Pnt p;
+    gp_Vec du, dv;
+    surface.D1(uv.X(), uv.Y(), p, du, dv);
+    gp_Vec n = du.Crossed(dv);
+    if (n.Magnitude() < 1e-12) {
+        return std::nullopt;
+    }
+    if (face.Orientation() == TopAbs_REVERSED) {
+        n.Reverse();
+    }
+    return gp_Dir(n);
+}
+
+// A fillet or chamfer copied as a pattern copies it: on the edges where the pattern moves the edges it
+// worked on, which the copies of the features it rounds made. Instance n's faces are named as the
+// copies of other features are. False with `why` when a copy's edges are not all there.
+bool copyEdgeFeature(const PartModel& m, const Feature& f, const Feature& seed, int seedIndex, const PatternMoves& moves,
+                     BuildState& state, QString* why) {
+    const auto before = seedIndex > 0 ? m.features[static_cast<size_t>(seedIndex - 1)].after : nullptr;
+    if (!before) {
+        *why = tr("%1 could not be copied: what it rounds is not built.").arg(seed.name);
+        return false;
+    }
+    const EdgeFeatureEdges found = edgeFeatureEdges(seed, *before);
+    if (found.byBody.empty()) {
+        *why = tr("%1 could not be copied: %2").arg(seed.name, found.error);
+        return false;
+    }
+    Bnd_Box box;
+    for (const BuiltBody& b : state.bodies) {
+        BRepBndLib::Add(b.shape.shape, box);
+    }
+    const double tol = box.IsVoid() ? 1e-4 : std::max(1e-4, 1e-6 * std::sqrt(box.SquareExtent()));
+    const std::string key = namingKey(f.id), seedKey = namingKey(seed.id);
+    for (const auto& [n, move] : moves) {
+        std::map<int, std::vector<kernel::ChamferEdge>> here;
+        int lost = 0;
+        for (const auto& [shape, edges] : found.byBody) {
+            for (const kernel::ChamferEdge& e : edges) {
+                std::array<gp_Pnt, 3> points = edgePoints(e.edge);
+                for (gp_Pnt& p : points) {
+                    p.Transform(move);
+                }
+                const auto at = edgeAt(state, points, tol);
+                if (!at) {
+                    ++lost;
+                    continue;
+                }
+                kernel::ChamferEdge copy{at->second, {}};
+                if (!e.face.IsNull()) {
+                    // The face beside the edge that faces the way the original one, moved, does.
+                    const std::optional<gp_Dir> wanted = normalBeside(e.face, e.edge);
+                    double best = -2.0;
+                    for (const TopoDS_Face& side : kernel::adjacentFaces(state.bodies[static_cast<size_t>(at->first)].shape.shape, at->second)) {
+                        const std::optional<gp_Dir> normal = normalBeside(side, at->second);
+                        if (wanted && normal && normal->Dot(wanted->Transformed(move)) > best) {
+                            best = normal->Dot(wanted->Transformed(move));
+                            copy.face = side;
+                        }
+                    }
+                }
+                here[at->first].push_back(copy);
+            }
+        }
+        if (lost > 0) {
+            *why = tr("The copy %1 of %2 is missing %n of its edges: the copies of what it rounds changed them.", nullptr, lost)
+                       .arg(n)
+                       .arg(seed.name);
+            return false;
+        }
+        for (auto& [index, edges] : here) {
+            BuiltBody& body = state.bodies[static_cast<size_t>(index)];
+            if (body.isSurface()) {
+                *why = tr("%1 could not be copied: it would go on a surface body.").arg(seed.name);
+                return false;
+            }
+            std::string error;
+            kernel::NamedShape result =
+                edgeFeatureOn(seed, body.shape, edges, key + "/" + std::to_string(n) + "/" + seedKey, &error);
+            if (result.isNull()) {
+                *why = tr("The copy %1 of %2 failed: %3.").arg(n).arg(seed.name, QString::fromStdString(error));
+                return false;
+            }
+            body.shape = std::move(result);
+        }
+    }
+    return true;
+}
+
 void buildPattern(PartModel& m, Feature& f, int index, BuildState& state) {
     const PatternParams& p = f.pattern;
     QString why;
@@ -2855,7 +3005,10 @@ void buildPattern(PartModel& m, Feature& f, int index, BuildState& state) {
     };
     int missed = 0;
     if (!p.features.empty()) {
-        for (const QUuid& id : p.features) {
+        // In the order of the history: a fillet's copies go on the copies of what it rounds.
+        std::vector<QUuid> seeds = p.features;
+        std::stable_sort(seeds.begin(), seeds.end(), [&m](const QUuid& a, const QUuid& b) { return m.featureIndex(a) < m.featureIndex(b); });
+        for (const QUuid& id : seeds) {
             const int seedIndex = m.featureIndex(id);
             const Feature* seed = m.feature(id);
             if (!seed || seedIndex < 0 || seedIndex >= index) {
@@ -2866,6 +3019,13 @@ void buildPattern(PartModel& m, Feature& f, int index, BuildState& state) {
                 seed->state == FeatureState::RolledBack) {
                 setError(f, tr("%1, which this pattern copies, is not built.").arg(seed->name));
                 return;
+            }
+            if (seed->type == FeatureType::Fillet || seed->type == FeatureType::Chamfer) {
+                if (!copyEdgeFeature(m, f, *seed, seedIndex, *moves, state, &why)) {
+                    setError(f, why);
+                    return;
+                }
+                continue;
             }
             bool cut = false, merge = true;
             const kernel::NamedShape tool = featureTool(m, *seed, state, &cut, &merge, &why);
@@ -3153,7 +3313,7 @@ kernel::NamedShape featureTool(const PartModel& m, const Feature& f, const Build
     }
     default:
         if (why) {
-            *why = tr("%1 cannot be copied. Choose a primitive, extrude, revolve, hole, sweep or loft.").arg(f.name);
+            *why = tr("%1 cannot be copied. Choose a primitive, extrude, revolve, hole, sweep, loft, fillet or chamfer.").arg(f.name);
         }
         return {};
     }

@@ -5,6 +5,7 @@
 #include <gp_Dir.hxx>
 #include <gp_Pnt.hxx>
 
+#include <array>
 #include <string>
 #include <vector>
 
@@ -24,6 +25,11 @@ struct ShapeStats {
 
 // Topology counts (unique sub-shapes), volume, area, bounding box and validity.
 ShapeStats computeStats(const TopoDS_Shape& shape);
+
+// One of those alone, as computeStats gives it, for a query that needs no more (0 on a damaged shape).
+double shapeVolume(const TopoDS_Shape& shape);
+double shapeArea(const TopoDS_Shape& shape);
+std::array<double, 6> shapeBounds(const TopoDS_Shape& shape); // xmin, ymin, zmin, xmax, ymax, zmax
 
 // Volume and surface properties of a shape. Fixed-order integration is exact for planes, quadrics
 // and polynomial splines but strays by up to a few tenths of a percent on rational curves and

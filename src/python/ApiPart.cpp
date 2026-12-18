@@ -890,10 +890,10 @@ py::dict massProperties(const doc::PartModel& m, const std::vector<TopoDS_Shape>
 py::tuple boundsOf(const std::vector<TopoDS_Shape>& shapes) {
     double box[6] = {1e300, 1e300, 1e300, -1e300, -1e300, -1e300};
     for (const TopoDS_Shape& s : shapes) {
-        const kernel::ShapeStats stats = kernel::computeStats(s);
+        const std::array<double, 6> b = kernel::shapeBounds(s);
         for (int i = 0; i < 3; ++i) {
-            box[i] = std::min(box[i], stats.bbox[i]);
-            box[i + 3] = std::max(box[i + 3], stats.bbox[i + 3]);
+            box[i] = std::min(box[i], b[i]);
+            box[i + 3] = std::max(box[i + 3], b[i + 3]);
         }
     }
     if (shapes.empty()) {
@@ -998,8 +998,8 @@ void definePart(py::module_& m) {
                 change(b.part, QStringLiteral("Body Colour"), [&](doc::PartModel& model) { model.body(b.id)->color = c; });
             },
             "\"#RRGGBB\", (r, g, b) from 0 to 1, or None for the part's own.")
-        .def_property_readonly("volume", [](const PyBody& b) { return kernel::computeStats(b.get().shape).volume; }, "mm³")
-        .def_property_readonly("area", [](const PyBody& b) { return kernel::computeStats(b.get().shape).area; }, "mm²")
+        .def_property_readonly("volume", [](const PyBody& b) { return kernel::shapeVolume(b.get().shape); }, "mm³")
+        .def_property_readonly("area", [](const PyBody& b) { return kernel::shapeArea(b.get().shape); }, "mm²")
         .def_property_readonly("bounds", [](const PyBody& b) { return boundsOf({b.get().shape}); }, "((xmin, ymin, zmin), (xmax, ymax, zmax))")
         .def(
             "faces",
@@ -1990,7 +1990,8 @@ void definePart(py::module_& m) {
             },
             "what"_a, "direction"_a, "spacing"_a, "count"_a, py::kw_only(), "direction2"_a = py::none(),
             "spacing2"_a = py::none(), "count2"_a = 2, "reverse"_a = false, "reverse2"_a = false, "name"_a = "",
-            "Copies features or bodies (None: every body) in rows.")
+            "Copies features or bodies (None: every body) in rows. A fillet or chamfer among the features is put on "
+            "the same edges of each copy.")
         .def(
             "circular_pattern",
             [](const PyPart& p, const py::object& what, const py::object& axis, int count, const py::object& angle,
@@ -2004,7 +2005,8 @@ void definePart(py::module_& m) {
                 f.pattern.angle = degreesOf(angle);
                 return add(p, std::move(f), name);
             },
-            "what"_a, "axis"_a, "count"_a, "angle"_a = 360.0, py::kw_only(), "name"_a = "", "Copies round an axis.")
+            "what"_a, "axis"_a, "count"_a, "angle"_a = 360.0, py::kw_only(), "name"_a = "",
+            "Copies round an axis. A fillet or chamfer among the features is put on the same edges of each copy.")
         .def(
             "mirror",
             [](const PyPart& p, const py::object& plane, const py::object& features, const py::object& bodies, bool merge,
@@ -2340,7 +2342,7 @@ void definePart(py::module_& m) {
         .def_property_readonly("volume", [](const PyPart& p) {
             double v = 0.0;
             for (const TopoDS_Shape& s : shapesOf(p)) {
-                v += kernel::computeStats(s).volume;
+                v += kernel::shapeVolume(s);
             }
             return v;
         }, "Of every body, mm³.")

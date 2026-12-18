@@ -80,7 +80,7 @@ public:
         for (DocumentView* view : m_window.views()) {
             if (!view->base()->filePath().isEmpty() && QFileInfo(view->base()->filePath()) == QFileInfo(path)) {
                 m_window.m_documents->setCurrentWidget(view);
-                return view->base();
+                return m_window.reopenView(view, error) ? view->base() : nullptr;
             }
         }
         std::unique_ptr<doc::DocumentBase> document = python::loadDocument(path, newDocumentUnits(), *m_window.m_partCache, error);
@@ -109,6 +109,7 @@ public:
             m_window.updateTabText(view);
         }
         m_window.reloadAssembliesUsing(path);
+        m_window.watchFiles();
         return true;
     }
     void close(doc::DocumentBase& document) override {
@@ -234,13 +235,13 @@ mcp::Reply MainWindow::runForAssistant(const QString& code) {
     return reply;
 }
 
-mcp::Reply MainWindow::pictureForAssistant(const QString& view, int size) {
+mcp::Reply MainWindow::pictureForAssistant(const QString& view, int size, bool keep) {
     if (!m_activeView) {
         return {tr("No document is open."), true, {}};
     }
     mcp::Reply reply;
     const doc::DocumentBase& document = *m_activeView->base();
-    reply.png = mcp::pictureOf(document, view, size, &reply.text);
+    reply.png = mcp::pictureOf(document, view, size, &reply.text, &m_pictureFrames[document.id()], keep);
     reply.error = reply.png.isEmpty();
     if (!reply.error) {
         reply.text = tr("%1, seen from %2.").arg(document.title(), view);
@@ -532,7 +533,7 @@ void MainWindow::runAssistantDemo() {
         const mcp::Reply made = client.python(QStringLiteral("part = bl.new_part()\nsk = part.sketch()\n"
                                                              "sk.rectangle((0, 0), (40, 20))\nbase = part.extrude(sk, 10)"));
         const mcp::Reply kept = client.python(QStringLiteral("part.fillet(base.edges(parallel_to='Z'), 2)\nround(part.volume, 1)"));
-        const mcp::Reply picture = client.picture(QStringLiteral("iso"), 300);
+        const mcp::Reply picture = client.picture(QStringLiteral("iso"), 300, false);
         QMetaObject::invokeMethod(this, [this, made, kept, picture] {
             const doc::Document* d = activeDocument();
             spdlog::info("demo assistant: made '{}' {}, kept '{}' {}, picture {} bytes {}, undo '{}', features {}",

@@ -29,9 +29,21 @@ struct ViewDirection {
     gp_XYZ up{0, 1, 0};
 };
 
+// What a picture shows: the point of the model at its middle and how many millimetres its width
+// holds (with a margin).
+struct ThumbnailFrame {
+    gp_XYZ centre;
+    double extent = 0.0; // 0: none yet
+};
+
 // The shapes seen from `view`, filling a square of `size` pixels: RGBA, 4 bytes a pixel, transparent
 // where there is nothing. Empty when there is nothing to draw. Uses the triangles the shapes have;
-// faces without any are meshed in a copy.
-std::vector<std::uint8_t> drawThumbnail(const std::vector<ThumbnailItem>& items, int size, const ViewDirection& view = {});
+// faces without any are meshed in a copy. With `frame`, what the picture shows is given back in it;
+// with `keep` as well, the picture shows what `frame` says (when it says anything) instead of
+// fitting the shapes, so that pictures one after another can be compared.
+std::vector<std::uint8_t> drawThumbnail(const std::vector<ThumbnailItem>& items, int size, const ViewDirection& view = {},
+                                        ThumbnailFrame* frame = nullptr, bool keep = false);
+// Where the model point `p` is in a picture drawn so, in pixels from its top left corner.
+std::array<double, 2> thumbnailPoint(const gp_XYZ& p, int size, const ViewDirection& view, const ThumbnailFrame& frame);
 
 } // namespace bl::kernel

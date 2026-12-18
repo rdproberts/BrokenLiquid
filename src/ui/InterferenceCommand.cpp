@@ -7,12 +7,15 @@
 
 #include <AIS_Shape.hxx>
 
+#include <QCheckBox>
 #include <QCoreApplication>
 #include <QHeaderView>
 #include <QLabel>
 #include <QProgressDialog>
 #include <QPushButton>
 #include <QTreeWidget>
+
+#include <algorithm>
 
 namespace bl::ui {
 
@@ -33,6 +36,14 @@ void InterferenceCommand::start() {
     PanelGroup* group = panel.addGroup(tr("Results"));
     m_summary = group->addText();
     m_summary->setWordWrap(true);
+    m_threaded = new QCheckBox(tr("Include threaded fits"));
+    m_threaded->setToolTip(tr("A screw in a tapped hole shares the volume of its thread with it. Such fits are left out unless "
+                              "this is on."));
+    group->addRow(QString(), m_threaded);
+    connect(m_threaded, &QCheckBox::toggled, this, [this] {
+        list();
+        show();
+    });
     m_list = new QTreeWidget;
     m_list->setObjectName(QStringLiteral("InterferenceList"));
     m_list->setHeaderLabels({tr("Components"), tr("Volume")});
@@ -81,7 +92,13 @@ void InterferenceCommand::list() {
     const DocumentView* view = m_host.activeView();
     const assembly::AssemblyModel& model = view->assembly()->model();
     m_list->clear();
-    for (const assembly::Interference& i : m_result.found) {
+    m_shown = m_result.found;
+    if (m_threaded->isChecked()) {
+        m_shown.insert(m_shown.end(), m_result.threaded.begin(), m_result.threaded.end());
+        std::stable_sort(m_shown.begin(), m_shown.end(),
+                         [](const assembly::Interference& a, const assembly::Interference& b) { return a.volume > b.volume; });
+    }
+    for (const assembly::Interference& i : m_shown) {
         const assembly::Component* a = model.component(i.first);
         const assembly::Component* b = model.component(i.second);
         auto* item = new QTreeWidgetItem(m_list);
@@ -91,9 +108,15 @@ void InterferenceCommand::list() {
         item->setText(1, QString::fromStdString(units::formatVolume(i.volume, m_host.units())));
         item->setTextAlignment(1, Qt::AlignRight | Qt::AlignVCenter);
     }
-    QString text = m_result.found.empty() ? tr("No interference: %n pair(s) near each other, none overlap.", nullptr, m_result.pairs)
-                                          : tr("%n pair(s) of components overlap, shown in red.", nullptr,
-                                               static_cast<int>(m_result.found.size()));
+    QString text = m_shown.empty() ? tr("No interference: %n pair(s) near each other, none overlap.", nullptr, m_result.pairs)
+                                   : tr("%n pair(s) of components overlap, shown in red.", nullptr, static_cast<int>(m_shown.size()));
+    if (!m_result.threaded.empty()) {
+        text += QLatin1Char(' ') + (m_threaded->isChecked()
+                                        ? tr("%n of them are threaded fits (screws in tapped holes).", nullptr,
+                                             static_cast<int>(m_result.threaded.size()))
+                                        : tr("%n threaded fit(s) (screws in tapped holes) left out.", nullptr,
+                                             static_cast<int>(m_result.threaded.size())));
+    }
     if (m_result.failed) {
         text += QLatin1Char(' ') + tr("%n pair(s) could not be compared.", nullptr, m_result.failed);
     }
@@ -111,11 +134,11 @@ void InterferenceCommand::show() {
     render::OcctViewer* viewer = view->viewer();
     viewer->clearTemporary();
     const QList<QTreeWidgetItem*> picked = m_list->selectedItems();
-    for (size_t k = 0; k < m_result.found.size(); ++k) {
+    for (size_t k = 0; k < m_shown.size(); ++k) {
         if (!picked.isEmpty() && !picked.contains(m_list->topLevelItem(static_cast<int>(k)))) {
             continue;
         }
-        Handle(AIS_Shape) red = new AIS_Shape(m_result.found[k].shape);
+        Handle(AIS_Shape) red = new AIS_Shape(m_shown[k].shape);
         red->SetColor(colorBlindSafe() ? Quantity_Color(0.835, 0.369, 0.0, Quantity_TOC_sRGB) : Quantity_Color(0.85, 0.10, 0.10, Quantity_TOC_sRGB));
         viewer->showTemporary(red);
         viewer->context()->SetDisplayMode(red, AIS_Shaded, false);

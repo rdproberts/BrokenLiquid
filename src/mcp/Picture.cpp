@@ -61,7 +61,11 @@ std::vector<kernel::ThumbnailItem> itemsOf(const doc::DocumentBase& document) {
             }
         }
     } else if (const auto* a = qobject_cast<const assembly::AssemblyDocument*>(&document)) {
-        const assembly::AssemblyExport whole = assembly::exportOf(a->model(), false);
+        assembly::AssemblyModel shown = a->model(); // where the window shows them: moved by the exploded view
+        for (assembly::Component& c : shown.components) {
+            c.placement = assembly::Placement::of(c.shown());
+        }
+        const assembly::AssemblyExport whole = assembly::exportOf(shown, false);
         for (const kernel::StepInstance& instance : whole.instances) {
             for (const kernel::ExportBody& body : whole.parts[instance.part].bodies) {
                 items.push_back({body.shape, body.color, body.faces, instance.at});
@@ -103,7 +107,8 @@ void drawAxes(QPainter& painter, const kernel::ViewDirection& view, int size) {
 
 } // namespace
 
-QByteArray pictureOf(const doc::DocumentBase& document, const QString& view, int size, QString* error) {
+QByteArray pictureOf(const doc::DocumentBase& document, const QString& view, int size, QString* error,
+                     kernel::ThumbnailFrame* frame, bool keep) {
     const auto fail = [error](const QString& why) {
         if (error) {
             *error = why;
@@ -126,8 +131,9 @@ QByteArray pictureOf(const doc::DocumentBase& document, const QString& view, int
     }
     const kernel::ViewDirection direction = directionOf(view);
     std::vector<std::uint8_t> pixels;
+    kernel::ThumbnailFrame used = frame ? *frame : kernel::ThumbnailFrame{};
     try {
-        pixels = kernel::drawThumbnail(items, size, direction);
+        pixels = kernel::drawThumbnail(items, size, direction, &used, keep);
     } catch (const std::exception& e) {
         return fail(QStringLiteral("The picture could not be drawn: %1").arg(QString::fromUtf8(e.what())));
     }
@@ -139,7 +145,20 @@ QByteArray pictureOf(const doc::DocumentBase& document, const QString& view, int
     QPainter painter(&picture);
     painter.setRenderHint(QPainter::Antialiasing);
     painter.drawImage(0, 0, QImage(pixels.data(), size, size, size * 4, QImage::Format_RGBA8888));
+    if (const auto* a = qobject_cast<const assembly::AssemblyDocument*>(&document)) {
+        // The explode lines, over the model as in the window.
+        QPen pen(QColor(217, 115, 26), std::max(1.5, size / 450.0), Qt::DashDotLine);
+        painter.setPen(pen);
+        for (const assembly::ExplodeLine& l : a->model().explodeLines) {
+            const auto from = kernel::thumbnailPoint(l.from.XYZ(), size, direction, used);
+            const auto to = kernel::thumbnailPoint(l.to.XYZ(), size, direction, used);
+            painter.drawLine(QPointF(from[0], from[1]), QPointF(to[0], to[1]));
+        }
+    }
     drawAxes(painter, direction, size);
+    if (frame) {
+        *frame = used;
+    }
     painter.end();
     return png(picture);
 }

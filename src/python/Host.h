@@ -78,6 +78,16 @@ std::unique_ptr<doc::DocumentBase> newDocument(doc::DocumentType type, const QSt
 // Writes the document to `path` and makes that its file.
 bool writeDocument(doc::DocumentBase& document, const QString& path, QString* error);
 
+// Whether the document's file was written by someone else since it was opened or saved here.
+bool changedOnDisk(const doc::DocumentBase& document);
+// Reads the document's file again into it, as one undo step: what it had is still there to undo.
+// False with `error` when the file cannot be read.
+bool reloadDocument(doc::DocumentBase& document, const Units& stepUnits, assembly::PartCache& cache, QString* error);
+// What opening a file gives when it is open already as `document`: that document; read again from
+// the file first when the file changed since and nothing in it is unsaved. Null with `error` when
+// the file changed and the document has unsaved changes too.
+doc::DocumentBase* reopen(doc::DocumentBase& document, const Units& stepUnits, assembly::PartCache& cache, QString* error);
+
 // A part model from a STEP file (its bodies as imported features). Null model with `error` on failure.
 std::optional<doc::PartModel> partFromFile(const QString& path, const Units& units, QString* error);
 

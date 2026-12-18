@@ -29,6 +29,7 @@
 #include <BRepGProp_Face.hxx>
 #include <BRepGProp_Sinert.hxx>
 #include <BRepGProp_Domain.hxx>
+#include <BRepGProp_VinertGK.hxx>
 #include <Bnd_Box.hxx>
 #include <GProp_GProps.hxx>
 #include <GProp_PrincipalProps.hxx>
@@ -206,6 +207,32 @@ void byFaces(const TopoDS_Shape& shape, GProp_GProps& props, bool volume) {
         }
     }
 }
+// Gauss-Kronrod by knot spans, face by face, about a point off the body. BRepGProp measures about a
+// point near the middle; on a body symmetric about it a first moment comes to nothing, its relative
+// error never gets small, and the integration splits until it gives up: a turned conic took 17 s
+// for its volume instead of a tenth of a second.
+void byFacesAdaptive(const TopoDS_Shape& shape, GProp_GProps& props) {
+    Bnd_Box box;
+    BRepBndLib::Add(shape, box);
+    gp_Pnt at;
+    if (!box.IsVoid()) {
+        const gp_XYZ low = box.CornerMin().XYZ(), high = box.CornerMax().XYZ();
+        at = gp_Pnt(low - (high - low) - gp_XYZ(1, 1, 1));
+    }
+    for (TopExp_Explorer it(shape, TopAbs_FACE); it.More(); it.Next()) {
+        const TopoDS_Face face = TopoDS::Face(it.Current());
+        if (face.Orientation() != TopAbs_FORWARD && face.Orientation() != TopAbs_REVERSED) {
+            continue;
+        }
+        BRepGProp_Face surface(face, true);
+        if (face.NbChildren() == 0) {
+            props.Add(BRepGProp_VinertGK(surface, at, kAdaptive, true, true));
+        } else {
+            BRepGProp_Domain domain(face);
+            props.Add(BRepGProp_VinertGK(surface, domain, at, kAdaptive, true, true));
+        }
+    }
+}
 } // namespace
 
 void volumeProperties(const TopoDS_Shape& shape, GProp_GProps& props) {
@@ -229,7 +256,7 @@ void volumeProperties(const TopoDS_Shape& shape, GProp_GProps& props) {
     } else {
         // Gauss-Kronrod by knot spans: the plain adaptive integration of volume can stray further
         // than the fixed one on these.
-        BRepGProp::VolumePropertiesGK(shape, props, kAdaptive, false, true, true, true);
+        byFacesAdaptive(shape, props);
     }
 }
 
@@ -241,6 +268,16 @@ void surfaceProperties(const TopoDS_Shape& shape, GProp_GProps& props) {
     } else {
         BRepGProp::SurfaceProperties(shape, props);
     }
+}
+
+static std::array<double, 6> boxOf(const TopoDS_Shape& shape) {
+    std::array<double, 6> out{};
+    Bnd_Box box;
+    BRepBndLib::AddOptimal(shape, box, /*useTriangulation*/ false, /*useShapeTolerance*/ false);
+    if (!box.IsVoid()) {
+        box.Get(out[0], out[1], out[2], out[3], out[4], out[5]);
+    }
+    return out;
 }
 
 static ShapeStats statsOf(const TopoDS_Shape& shape) {
@@ -262,11 +299,8 @@ static ShapeStats statsOf(const TopoDS_Shape& shape) {
     surfaceProperties(shape, sprops);
     s.area = sprops.Mass();
 
-    Bnd_Box box;
-    BRepBndLib::AddOptimal(shape, box, /*useTriangulation*/ false, /*useShapeTolerance*/ false);
-    if (!box.IsVoid()) {
-        box.Get(s.bbox[0], s.bbox[1], s.bbox[2], s.bbox[3], s.bbox[4], s.bbox[5]);
-    }
+    const std::array<double, 6> box = boxOf(shape);
+    std::copy(box.begin(), box.end(), s.bbox);
 
     BRepCheck_Analyzer analyzer(shape, true, true); // in parallel
     s.valid = analyzer.IsValid();
@@ -426,6 +460,38 @@ ShapeStats computeStats(const TopoDS_Shape& shape) {
         ShapeStats s;
         s.valid = false;
         return s;
+    }
+}
+
+double shapeVolume(const TopoDS_Shape& shape) {
+    try {
+        GProp_GProps props;
+        if (!shape.IsNull()) {
+            volumeProperties(shape, props);
+        }
+        return props.Mass();
+    } catch (const Standard_Failure&) {
+        return 0.0;
+    }
+}
+
+double shapeArea(const TopoDS_Shape& shape) {
+    try {
+        GProp_GProps props;
+        if (!shape.IsNull()) {
+            surfaceProperties(shape, props);
+        }
+        return props.Mass();
+    } catch (const Standard_Failure&) {
+        return 0.0;
+    }
+}
+
+std::array<double, 6> shapeBounds(const TopoDS_Shape& shape) {
+    try {
+        return shape.IsNull() ? std::array<double, 6>{} : boxOf(shape);
+    } catch (const Standard_Failure&) {
+        return {};
     }
 }
 

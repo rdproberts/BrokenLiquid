@@ -43,13 +43,13 @@ Reply HeadlessBackend::python(const QString& code) {
     return reply;
 }
 
-Reply HeadlessBackend::picture(const QString& view, int size) {
+Reply HeadlessBackend::picture(const QString& view, int size, bool keep) {
     Reply reply;
     const doc::DocumentBase* document = m_host->active();
     if (!document) {
         return Reply{QStringLiteral("No document is open."), true, {}};
     }
-    reply.png = pictureOf(*document, view, size, &reply.text);
+    reply.png = pictureOf(*document, view, size, &reply.text, &m_frames[document->id()], keep);
     reply.error = reply.png.isEmpty();
     if (!reply.error) {
         reply.text = QStringLiteral("%1, seen from %2.").arg(document->title(), view);

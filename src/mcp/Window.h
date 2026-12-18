@@ -2,7 +2,7 @@
 
 // Between `blcli mcp` and the BrokenLiquid window (PLAN.md 6.13): while the window is open, it does
 // the work, and the user watches it happen. One JSON object a line each way: {"tool": "python",
-// "code": ...} or {"tool": "picture", "view": ..., "size": ...}, answered with {"text": ..., "error":
+// "code": ...} or {"tool": "picture", "view": ..., "size": ..., "keep": ...}, answered with {"text": ..., "error":
 // ..., "png": base64}.
 
 #include "mcp/Headless.h"
@@ -34,7 +34,7 @@ public:
     bool connected() const;
 
     Reply python(const QString& code) override;
-    Reply picture(const QString& view, int size) override;
+    Reply picture(const QString& view, int size, bool keep) override;
     QString where() const override;
 
 private:
@@ -51,7 +51,7 @@ public:
     ~AutoBackend() override;
 
     Reply python(const QString& code) override;
-    Reply picture(const QString& view, int size) override;
+    Reply picture(const QString& view, int size, bool keep) override;
     QString where() const override;
 
     // Ends Python if it ran here (HeadlessBackend::end).

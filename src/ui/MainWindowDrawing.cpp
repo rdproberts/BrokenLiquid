@@ -659,6 +659,7 @@ void MainWindow::openDrawing(const QString& path) {
     const QString absolute = QFileInfo(path).absoluteFilePath();
     if (DocumentView* view = viewOfFile(absolute)) {
         m_documents->setCurrentWidget(view); // already open
+        checkFilesOnDisk(view);
         return;
     }
     DrawingDocument* d = nullptr;

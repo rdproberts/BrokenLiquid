@@ -76,7 +76,9 @@ Reply WindowBackend::request(const QJsonObject& message) {
 
 Reply WindowBackend::python(const QString& code) { return request({{"tool", "python"}, {"code", code}}); }
 
-Reply WindowBackend::picture(const QString& view, int size) { return request({{"tool", "picture"}, {"view", view}, {"size", size}}); }
+Reply WindowBackend::picture(const QString& view, int size, bool keep) {
+    return request({{"tool", "picture"}, {"view", view}, {"size", size}, {"keep", keep}});
+}
 
 QString WindowBackend::where() const {
     return QStringLiteral("in the BrokenLiquid window the user has open: they see each step, and every call is one step they "
@@ -110,9 +112,9 @@ Reply AutoBackend::python(const QString& code) {
     return reply;
 }
 
-Reply AutoBackend::picture(const QString& view, int size) {
+Reply AutoBackend::picture(const QString& view, int size, bool keep) {
     Backend& used = pick();
-    Reply reply = used.picture(view, size);
+    Reply reply = used.picture(view, size, keep);
     noticeClosed(used);
     return reply;
 }

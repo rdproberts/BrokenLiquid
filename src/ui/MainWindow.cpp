@@ -4,6 +4,7 @@
 #include "assembly/AssemblyExchange.h"
 #include "assembly/AssemblyFile.h"
 #include "assembly/Urdf.h"
+#include "python/Host.h"
 #include "ui/AnalysisCommand.h"
 #include "ui/AssemblyTreePanel.h"
 #include "ui/AssistantLink.h"
@@ -106,6 +107,7 @@
 #include <QFileDialog>
 #include <QInputDialog>
 #include <QFileInfo>
+#include <QFileSystemWatcher>
 #include <QFutureWatcher>
 #include <QLabel>
 #include <QLineEdit>
@@ -140,6 +142,7 @@
 #include <string>
 
 namespace bl::ui {
+
 namespace {
 
 // Windows does not tell B.blpart from b.blpart.
@@ -275,6 +278,17 @@ MainWindow::MainWindow(QWidget* parent)
     m_contextTimer->setSingleShot(true);
     m_contextTimer->setInterval(0); // once the click is over
     connect(m_contextTimer, &QTimer::timeout, this, &MainWindow::updateContextToolbar);
+    m_watcher = new QFileSystemWatcher(this);
+    m_diskTimer = new QTimer(this);
+    m_diskTimer->setSingleShot(true);
+    m_diskTimer->setInterval(300);
+    connect(m_diskTimer, &QTimer::timeout, this, [this] { checkFilesOnDisk(); });
+    connect(m_watcher, &QFileSystemWatcher::fileChanged, m_diskTimer, qOverload<>(&QTimer::start));
+    connect(qApp, &QGuiApplication::applicationStateChanged, this, [this](Qt::ApplicationState state) {
+        if (state == Qt::ApplicationActive) {
+            m_diskTimer->start();
+        }
+    });
     buildDocks();
     buildCentral();
     buildMenus();
@@ -1529,6 +1543,7 @@ DocumentView* MainWindow::addDocument(std::unique_ptr<doc::DocumentBase> documen
     m_central->setCurrentWidget(m_documents);
     m_documents->setCurrentIndex(index);
     setActiveView(view);
+    watchFiles();
     return view;
 }
 
@@ -1565,10 +1580,12 @@ void MainWindow::removeDocument(DocumentView* view) {
         m_autosave->remove(view->base()->id());
     }
     m_documents->removeTab(m_documents->indexOf(view));
+    m_diskAsked.erase(view->base()->id());
     view->deleteLater();
     if (m_documents->count() == 0) {
         setActiveView(nullptr);
     }
+    watchFiles();
 }
 
 void MainWindow::setActiveView(DocumentView* view) {
@@ -2474,6 +2491,7 @@ bool MainWindow::saveDocument(DocumentView* view, bool saveAs) {
     showStatus(tr("Saved %1.").arg(QDir::toNativeSeparators(path)));
     updateTabText(view);
     reloadAssembliesUsing(path);
+    watchFiles();
     return true;
 }
 
@@ -2529,10 +2547,113 @@ bool MainWindow::confirmClose(DocumentView* view) {
     return answer == QMessageBox::Discard || saveDocument(view, false);
 }
 
+void MainWindow::watchFiles() {
+    QStringList files;
+    for (DocumentView* view : views()) {
+        if (const QString path = view->base()->filePath(); !path.isEmpty() && QFileInfo::exists(path)) {
+            files << QFileInfo(path).absoluteFilePath();
+        }
+    }
+    files.removeDuplicates();
+    QStringList gone = m_watcher->files();
+    for (const QString& f : files) {
+        gone.removeAll(f);
+    }
+    if (!gone.isEmpty()) {
+        m_watcher->removePaths(gone);
+    }
+    QStringList added;
+    for (const QString& f : files) {
+        if (!m_watcher->files().contains(f)) {
+            added << f;
+        }
+    }
+    if (!added.isEmpty()) {
+        m_watcher->addPaths(added); // again after a file was replaced: the old one's watch ends with it
+    }
+}
+
+bool MainWindow::reloadView(DocumentView* view, QString* error) {
+    if (view == m_activeView && m_command) {
+        finishCommand(false, true); // what it showed was of the model as it was
+    }
+    QApplication::setOverrideCursor(Qt::BusyCursor);
+    const bool ok = python::reloadDocument(*view->base(), newDocumentUnits(), *m_partCache, error);
+    QApplication::restoreOverrideCursor();
+    if (!ok) {
+        return false;
+    }
+    m_diskAsked.erase(view->base()->id());
+    updateTabText(view);
+    if (!view->drawing()) {
+        reloadAssembliesUsing(view->base()->filePath());
+    }
+    showStatus(tr("%1 was changed outside this window and was read again (Undo goes back to what was here).")
+                   .arg(QFileInfo(view->base()->filePath()).fileName()),
+               10000);
+    return true;
+}
+
+bool MainWindow::reopenView(DocumentView* view, QString* error) {
+    doc::DocumentBase* d = view->base();
+    if (!python::changedOnDisk(*d)) {
+        return true;
+    }
+    if (hasUnsavedWork(view)) {
+        *error = tr("%1 is open with changes that are not saved, and the file was changed since it was opened. "
+                    "Save it under another name, or close it without saving, then open it again.")
+                     .arg(QFileInfo(d->filePath()).fileName());
+        return false;
+    }
+    return reloadView(view, error);
+}
+
+void MainWindow::checkFilesOnDisk(DocumentView* only) {
+    if (m_checkingDisk) {
+        return;
+    }
+    const QScopedValueRollback busy(m_checkingDisk, true);
+    for (DocumentView* view : views()) {
+        doc::DocumentBase* d = view->base();
+        if ((only && view != only) || !python::changedOnDisk(*d)) {
+            continue;
+        }
+        const QDateTime written = QFileInfo(d->filePath()).lastModified();
+        if (const auto asked = m_diskAsked.find(d->id()); !only && asked != m_diskAsked.end() && asked->second == written) {
+            continue; // kept as it is here before
+        }
+        if (view == m_activeView && m_command && !only) {
+            m_diskTimer->start(1000); // once the command is over
+            continue;
+        }
+        const QString name = QFileInfo(d->filePath()).fileName();
+        if (hasUnsavedWork(view)) {
+            m_documents->setCurrentWidget(view); // what is being asked about
+            const auto answer = QMessageBox::question(
+                this, tr("Changed on disk"),
+                tr("%1 was changed outside this window, and has changes here that are not saved.\n\n"
+                   "Read the file again and lose the changes here?")
+                    .arg(name),
+                QMessageBox::Yes | QMessageBox::No, QMessageBox::No);
+            if (answer != QMessageBox::Yes) {
+                m_diskAsked[d->id()] = written; // saving later still asks before writing over it
+                continue;
+            }
+        }
+        QString error;
+        if (!reloadView(view, &error)) {
+            m_diskAsked[d->id()] = written;
+            QMessageBox::warning(this, tr("Changed on disk"), tr("%1 was changed outside this window and cannot be read again.\n\n%2").arg(name, error));
+        }
+    }
+    watchFiles();
+}
+
 void MainWindow::openPart(const QString& path) {
     const QString absolute = QFileInfo(path).absoluteFilePath();
     if (DocumentView* view = viewOfFile(absolute)) {
         m_documents->setCurrentWidget(view); // already open
+        checkFilesOnDisk(view);
         return;
     }
     QApplication::setOverrideCursor(Qt::BusyCursor);

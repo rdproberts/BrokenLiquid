@@ -1333,19 +1333,27 @@ void defineAssembly(py::module_& m) {
             "parts_only"_a = false, "The bill of materials: a list of dictionaries (the mass of one in g, None without a material).")
         .def(
             "interferences",
-            [](const PyAssembly& a) {
+            [](const PyAssembly& a, bool threaded) {
                 const assembly::InterferenceResult r =
                     assembly::findInterferences(a.assembly().model(), {}, [](int, int) { return PyErr_CheckSignals() == 0; });
                 if (PyErr_Occurred()) {
                     throw py::error_already_set();
                 }
+                std::vector<assembly::Interference> found = r.found;
+                if (threaded) {
+                    found.insert(found.end(), r.threaded.begin(), r.threaded.end());
+                    std::stable_sort(found.begin(), found.end(),
+                                     [](const assembly::Interference& x, const assembly::Interference& y) { return x.volume > y.volume; });
+                }
                 py::list all;
-                for (const assembly::Interference& i : r.found) {
+                for (const assembly::Interference& i : found) {
                     all.append(py::make_tuple(PyComponent{a, i.first}, PyComponent{a, i.second}, i.volume));
                 }
                 return all;
             },
-            "Where components run into each other: (component, component, mm³), the largest first.")
+            py::kw_only(), "threaded"_a = false,
+            "Where components run into each other: (component, component, mm³), the largest first. A screw in a "
+            "tapped hole shares the volume of the thread with it: such threaded fits are left out unless threaded=True.")
         .def(
             "mass_properties",
             [](const PyAssembly& a) {

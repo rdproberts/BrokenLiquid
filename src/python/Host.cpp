@@ -123,6 +123,71 @@ bool writeDocument(doc::DocumentBase& document, const QString& path, QString* er
     return ok;
 }
 
+bool changedOnDisk(const doc::DocumentBase& document) {
+    if (document.filePath().isEmpty() || !document.fileTime().isValid()) {
+        return false;
+    }
+    const QFileInfo info(document.filePath());
+    return info.exists() && info.lastModified() != document.fileTime();
+}
+
+bool reloadDocument(doc::DocumentBase& document, const Units& stepUnits, assembly::PartCache& cache, QString* error) {
+    const QString path = document.filePath();
+    const std::unique_ptr<doc::DocumentBase> fresh = loadDocument(path, stepUnits, cache, error);
+    if (!fresh) {
+        return false;
+    }
+    const QString label = tr("Reload");
+    if (auto* part = qobject_cast<doc::Document*>(&document)) {
+        const auto* read = qobject_cast<const doc::Document*>(fresh.get());
+        if (!read) {
+            *error = tr("%1 is not a part any more.").arg(QFileInfo(path).fileName());
+            return false;
+        }
+        part->transact(label, [&](doc::PartModel& m) {
+            m = read->model();
+            return true;
+        });
+        part->setPlainText(read->plainText());
+    } else if (auto* assembly = qobject_cast<assembly::AssemblyDocument*>(&document)) {
+        const auto* read = qobject_cast<const assembly::AssemblyDocument*>(fresh.get());
+        if (!read) {
+            *error = tr("%1 is not an assembly any more.").arg(QFileInfo(path).fileName());
+            return false;
+        }
+        assembly->transact(label, [&](assembly::AssemblyModel& m) {
+            m = read->committed();
+            return true;
+        });
+    } else if (auto* drawing = qobject_cast<drawing::DrawingDocument*>(&document)) {
+        const auto* read = qobject_cast<const drawing::DrawingDocument*>(fresh.get());
+        if (!read) {
+            *error = tr("%1 is not a drawing any more.").arg(QFileInfo(path).fileName());
+            return false;
+        }
+        drawing->transact(label, [&](drawing::DrawingModel& m) {
+            m = read->committed();
+            return true;
+        });
+    }
+    document.setFilePath(path); // the file's time as now read
+    document.markSaved();
+    return true;
+}
+
+doc::DocumentBase* reopen(doc::DocumentBase& document, const Units& stepUnits, assembly::PartCache& cache, QString* error) {
+    if (!changedOnDisk(document)) {
+        return &document;
+    }
+    if (document.isModified()) {
+        *error = tr("%1 is open with changes that are not saved, and the file was changed since it was opened. "
+                    "Save it under another name, or close it without saving, then open it again.")
+                     .arg(QFileInfo(document.filePath()).fileName());
+        return nullptr;
+    }
+    return reloadDocument(document, stepUnits, cache, error) ? &document : nullptr;
+}
+
 HeadlessHost::HeadlessHost() : m_cache(std::make_unique<assembly::PartCache>()) {}
 HeadlessHost::~HeadlessHost() { m_documents.clear(); }
 
@@ -147,7 +212,7 @@ doc::DocumentBase* HeadlessHost::create(doc::DocumentType type, const std::optio
 doc::DocumentBase* HeadlessHost::open(const QString& path, QString* error) {
     for (const auto& d : m_documents) {
         if (!d->filePath().isEmpty() && QFileInfo(d->filePath()) == QFileInfo(path)) {
-            return d.get();
+            return reopen(*d, Units{}, *m_cache, error);
         }
     }
     std::unique_ptr<doc::DocumentBase> d = loadDocument(path, Units{}, *m_cache, error);

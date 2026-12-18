@@ -313,6 +313,9 @@ PatternMoves fillRegion(const PatternParams& p, const SketchFeature* sketch, con
             why = tr("A feature to fill with has been deleted.");
             return {};
         }
+        if (f->type == FeatureType::Fillet || f->type == FeatureType::Chamfer) {
+            continue; // goes on the copies of what it rounds: they take the room
+        }
         const auto tool = featureTool(model, *f, state, &cut, &merge, &why);
         if (tool.isNull()) {
             return {};

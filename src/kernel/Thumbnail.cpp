@@ -40,6 +40,8 @@ struct Line {
 };
 
 // The picture's axes in model coordinates.
+constexpr double kFill = 0.92; // of the picture's width, the model's
+
 struct Axes {
     gp_XYZ right, up, eye;
 
@@ -137,7 +139,15 @@ void collect(const ThumbnailItem& item, const Axes& axes, std::vector<Triangle>&
 
 } // namespace
 
-std::vector<std::uint8_t> drawThumbnail(const std::vector<ThumbnailItem>& items, int size, const ViewDirection& view) {
+std::array<double, 2> thumbnailPoint(const gp_XYZ& p, int size, const ViewDirection& view, const ThumbnailFrame& frame) {
+    const Axes axes(view);
+    const gp_XYZ at = axes.seen(p), centre = axes.seen(frame.centre);
+    const double scale = size * kFill / std::max(frame.extent, 1e-9);
+    return {(at.X() - centre.X()) * scale + size / 2.0, size / 2.0 - (at.Y() - centre.Y()) * scale};
+}
+
+std::vector<std::uint8_t> drawThumbnail(const std::vector<ThumbnailItem>& items, int size, const ViewDirection& view,
+                                        ThumbnailFrame* frame, bool keep) {
     const Axes axes(view);
     std::vector<Triangle> triangles;
     std::vector<Line> lines;
@@ -153,15 +163,24 @@ std::vector<std::uint8_t> drawThumbnail(const std::vector<ThumbnailItem>& items,
             minZ = std::min(minZ, c.z), maxZ = std::max(maxZ, c.z);
         }
     }
-    const double extent = std::max(maxX - minX, maxY - minY);
+    double extent = std::max(maxX - minX, maxY - minY);
     if (triangles.empty() || size < 4 || !std::isfinite(extent) || extent < 1e-9) {
         return {};
+    }
+    double cx = (minX + maxX) / 2.0, cy = (minY + maxY) / 2.0;
+    if (frame && keep && frame->extent > 0.0) {
+        const gp_XYZ centre = axes.seen(frame->centre);
+        cx = centre.X();
+        cy = centre.Y();
+        extent = frame->extent;
+    } else if (frame) {
+        frame->centre = axes.right * cx + axes.up * cy + axes.eye * ((minZ + maxZ) / 2.0);
+        frame->extent = extent;
     }
 
     // Twice as large, and then made smaller: smooth edges.
     const int n = size * 2;
-    const double scale = n * 0.92 / extent;
-    const double cx = (minX + maxX) / 2.0, cy = (minY + maxY) / 2.0;
+    const double scale = n * kFill / extent;
     const auto toX = [&](double x) { return (x - cx) * scale + n / 2.0; };
     const auto toY = [&](double y) { return n / 2.0 - (y - cy) * scale; };
     std::vector<float> depth(static_cast<size_t>(n) * n, -std::numeric_limits<float>::max());

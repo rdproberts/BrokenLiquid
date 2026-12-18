@@ -7,10 +7,12 @@
 #include "sketch/Operations.h"
 #include "sketch/Solver.h"
 #include "sketch/Spline.h"
+#include "TimeLimits.h"
 
 #include <gtest/gtest.h>
 #include <nlohmann/json.hpp>
 
+#include <chrono>
 #include <cmath>
 #include <functional>
 #include <numbers>
@@ -233,6 +235,36 @@ TEST(SketchEllipses, RegionsAndSolids) {
     ASSERT_FALSE(arch.isNull()) << error;
     EXPECT_NEAR(kernel::computeStats(arch.shape).volume, 3.0 * 100.0 / 3.0, 1e-6);
     EXPECT_EQ(arch.find("E/Side(S:" + std::to_string(k) + ")").size(), 1u);
+}
+
+// A half ellipse turned a full turn about its major axis: a spheroid, exact, in a fraction of a second.
+// Measured about its middle, the moments of a body this symmetric come to nothing and the adaptive
+// integration never settled (17 s for a turned conic).
+TEST(SketchEllipses, TurnedSolidsMeasureQuickly) {
+    Sketch h;
+    const P2 right{40, 0}, left{-40, 0};
+    const Id half = h.addEllipse({0, 0}, {40, 0}, 25, &right, &left);
+    const Id chord = h.addLine(-40, 0, 40, 0);
+    h.addRelation(ConstraintType::Coincident, {h.curve(half)->p2, h.curve(chord)->p1});
+    h.addRelation(ConstraintType::Coincident, {h.curve(chord)->p2, h.curve(half)->p1});
+    const Contours top = findRegions(h);
+    std::string error;
+    const kernel::Profile profile = kernel::buildProfile(h, kFront, top, kernel::defaultRegions(top), &error);
+    ASSERT_EQ(profile.faces.size(), 1u) << error;
+    const kernel::NamedShape spheroid =
+        kernel::revolve(profile, gp_Ax1(gp::Origin(), gp::DX()), 2 * kPi, "R", "S", &error);
+    ASSERT_FALSE(spheroid.isNull()) << error;
+    const auto start = std::chrono::steady_clock::now();
+    const double volume = kernel::shapeVolume(spheroid.shape);
+    const kernel::MassProperties mass = kernel::massProperties(spheroid.shape, 1.0);
+    const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+    EXPECT_NEAR(volume, 4.0 / 3.0 * kPi * 40 * 25 * 25, 1e-6 * volume);
+    EXPECT_NEAR(mass.volume, volume, 1e-9 * volume);
+    EXPECT_NEAR(mass.centre.Distance(gp::Origin()), 0.0, 1e-6);
+    EXPECT_LT(seconds, bl::test::timeLimit(2.0));
+    const std::array<double, 6> box = kernel::shapeBounds(spheroid.shape);
+    EXPECT_NEAR(box[3] - box[0], 80, 1e-3);
+    EXPECT_NEAR(box[4] - box[1], 50, 1e-3);
 }
 
 TEST(SketchEllipses, TrimKeepsTheCurve) {

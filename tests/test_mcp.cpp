@@ -6,6 +6,7 @@
 #include "mcp/Window.h"
 
 #include <QImage>
+#include <QTemporaryDir>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -43,15 +44,17 @@ public:
         ran.push_back(code);
         return {QStringLiteral("printed"), code.contains(QLatin1String("fail")), {}};
     }
-    mcp::Reply picture(const QString& view, int size) override {
+    mcp::Reply picture(const QString& view, int size, bool keep) override {
         views.push_back(view);
         sizes.push_back(size);
+        keeps.push_back(keep);
         return {QStringLiteral("seen"), false, QByteArray("PNG")};
     }
     QString where() const override { return QStringLiteral("in a test"); }
 
     std::vector<QString> ran, views;
     std::vector<int> sizes;
+    std::vector<bool> keeps;
 };
 
 QJsonObject send(mcp::Server& server, const QJsonObject& message) {
@@ -153,8 +156,13 @@ TEST(Mcp, ToolsGoToTheBackend) {
     EXPECT_EQ(QByteArray::fromBase64(content[0].toObject().value("data").toString().toLatin1()), QByteArray("PNG"));
     EXPECT_EQ(backend.views.back(), QStringLiteral("top"));
     EXPECT_EQ(backend.sizes.back(), 1200);
+    EXPECT_FALSE(backend.keeps.back()); // fitted unless asked
     EXPECT_TRUE(call(server, "picture", {{"view", "sideways"}}).value("isError").toBool());
+    EXPECT_TRUE(call(server, "picture", {{"fit", "tight"}}).value("isError").toBool());
     EXPECT_EQ(backend.views.size(), 1u);
+    call(server, "picture", {{"fit", "keep"}});
+    ASSERT_EQ(backend.keeps.size(), 2u);
+    EXPECT_TRUE(backend.keeps.back());
 }
 
 TEST(Mcp, AHeadlessSession) {
@@ -183,9 +191,10 @@ TEST(Mcp, AHeadlessSession) {
     EXPECT_TRUE(seen.contains(QLatin1String("Base (extrude): ok"))) << seen.toStdString();
     EXPECT_TRUE(seen.contains(QLatin1String("8000 mm3"))) << seen.toStdString();
     EXPECT_TRUE(seen.contains(QLatin1String("40 x 20 x 10 mm"))) << seen.toStdString();
+    EXPECT_TRUE(seen.startsWith(QLatin1String("Working folder (where relative paths start): "))) << seen.toStdString();
     EXPECT_FALSE(backend.python(QStringLiteral("'_bl_inspect' in dir()")).text.contains(QLatin1String("True"))); // nothing left behind
 
-    const mcp::Reply front = backend.picture(QStringLiteral("front"), 300);
+    const mcp::Reply front = backend.picture(QStringLiteral("front"), 300, false);
     ASSERT_FALSE(front.error) << front.text.toStdString();
     const QImage image = QImage::fromData(front.png, "PNG");
     ASSERT_EQ(image.size(), QSize(300, 300));
@@ -199,8 +208,75 @@ TEST(Mcp, AHeadlessSession) {
     }
     EXPECT_NEAR(static_cast<double>(across) / down, 2.0, 0.3);
 
+    // A box far to the right: kept framing leaves the first one as large as it was, fitting makes
+    // room for both.
+    const auto heightOf = [](const mcp::Reply& r, int column) {
+        const QImage picture = QImage::fromData(r.png, "PNG");
+        const QColor empty = picture.pixelColor(picture.width() - 1, 0);
+        int covered = 0;
+        for (int i = 0; i < picture.height(); ++i) {
+            covered += picture.pixelColor(column, i) != empty;
+        }
+        return covered;
+    };
+    ASSERT_FALSE(backend.python(QStringLiteral("part.box(20, 20, 20, at=(200, 0))")).error);
+    const mcp::Reply kept = backend.picture(QStringLiteral("front"), 300, true);
+    ASSERT_FALSE(kept.error) << kept.text.toStdString();
+    EXPECT_NEAR(heightOf(kept, 150), down, 2);
+    const mcp::Reply fitted = backend.picture(QStringLiteral("front"), 300, false);
+    int tallest = 0;
+    for (int column = 0; column < 300; column += 5) {
+        tallest = std::max(tallest, heightOf(fitted, column));
+    }
+    EXPECT_GT(tallest, 0);
+    EXPECT_LT(tallest, down / 2);
+
     EXPECT_FALSE(backend.python(QStringLiteral("part.close()")).error);
-    EXPECT_TRUE(backend.picture(QStringLiteral("iso"), 300).error); // nothing open
+    EXPECT_TRUE(backend.picture(QStringLiteral("iso"), 300, false).error); // nothing open
+}
+
+// An assembly is pictured as the window shows it: in its exploded view, with the explode lines.
+TEST(Mcp, PicturesShowTheExplodedView) {
+    needFonts();
+    QTemporaryDir folder;
+    mcp::HeadlessBackend backend;
+    const mcp::Reply built = backend.python(QStringLiteral(
+        "F = r'%1/'\n"
+        "base = bl.new_part()\n"
+        "base.box(60, 60, 10)\n"
+        "base.save(F + 'base.blpart')\n"
+        "pin = bl.new_part()\n"
+        "pin.box(10, 10, 20)\n"
+        "pin.save(F + 'pin.blpart')\n"
+        "a = bl.new_assembly()\n"
+        "b = a.insert(F + 'base.blpart')\n"
+        "p = a.insert(F + 'pin.blpart', at=(0, 10, 0))\n"
+        "a.mate('coincident', b.faces(normal='+Y')[0], p.faces(normal='-Y')[0])\n").arg(folder.path()));
+    ASSERT_FALSE(built.error) << built.text.toStdString();
+    const auto picture = [&backend] {
+        const mcp::Reply r = backend.picture(QStringLiteral("front"), 400, false);
+        EXPECT_FALSE(r.error) << r.text.toStdString();
+        return QImage::fromData(r.png, "PNG");
+    };
+    const auto orange = [](const QImage& image) {
+        int count = 0;
+        for (int y = 0; y < image.height(); ++y) {
+            for (int x = 0; x < image.width(); ++x) {
+                const QColor c = image.pixelColor(x, y);
+                // Drawn smooth: shades of it, but not the red of the X arrow.
+                count += c.red() > 150 && c.green() > 70 && c.green() < c.red() - 30 && c.blue() < c.green();
+            }
+        }
+        return count;
+    };
+    const QImage together = picture();
+    EXPECT_LT(orange(together), 10); // a few smooth edges of the X arrow at most
+    const mcp::Reply apart = backend.python(QStringLiteral("a.exploded_view([(p, b.faces(normal='+Y')[0], 80)])\nprint(len(a.explode_lines))"));
+    ASSERT_FALSE(apart.error) << apart.text.toStdString();
+    ASSERT_EQ(apart.text.trimmed(), QStringLiteral("1"));
+    const QImage exploded = picture();
+    EXPECT_NE(exploded, together);
+    EXPECT_GT(orange(exploded), 60); // the explode line
 }
 
 namespace {

@@ -23,8 +23,9 @@ public:
     // Runs Python in the session kept for the assistant (python::Interpreter::runKept).
     virtual Reply python(const QString& code) = 0;
     // A PNG of the active document seen from `view` ("iso", "front", "back", "top", "bottom", "left",
-    // "right"), about `size` pixels wide.
-    virtual Reply picture(const QString& view, int size) = 0;
+    // "right"), about `size` pixels wide. `keep`: framed as the last picture of that document was,
+    // instead of fitting the model.
+    virtual Reply picture(const QString& view, int size, bool keep) = 0;
     // Where the work is done, for the assistant: in the window, or headless.
     virtual QString where() const = 0;
 };

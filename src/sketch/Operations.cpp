@@ -923,7 +923,9 @@ std::optional<Id> filletCorner(Sketch& s, Id corner, double radius, bool addDime
     }
     const double tol = tolerance(s);
     const P2 v{cp->x, cp->y};
-    std::vector<std::pair<Id, Id>> ends; // (line, its end at the corner)
+    // (line, its end at the corner). Construction lines meeting there (a centre rectangle's
+    // diagonals) stay at the sharp corner; they are rounded only where nothing else meets.
+    std::vector<std::pair<Id, Id>> ends, construction;
     for (const Curve& k : s.curves()) {
         if (k.type != CurveType::Line) {
             continue;
@@ -933,9 +935,12 @@ std::optional<Id> filletCorner(Sketch& s, Id corner, double radius, bool addDime
                 if (s.copyOf(k.id)) {
                     return std::nullopt; // a pattern's copy takes its corners from its seed
                 }
-                ends.emplace_back(k.id, e);
+                (k.construction ? construction : ends).emplace_back(k.id, e);
             }
         }
+    }
+    if (ends.empty()) {
+        ends = construction;
     }
     if (ends.size() != 2 || ends[0].first == ends[1].first) {
         return std::nullopt;

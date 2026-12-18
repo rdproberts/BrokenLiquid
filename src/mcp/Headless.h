@@ -2,7 +2,12 @@
 
 // The MCP server without a window (PLAN.md 6.13): `blcli mcp` when BrokenLiquid is not open.
 
+#include "kernel/Thumbnail.h"
 #include "mcp/Server.h"
+
+#include <QUuid>
+
+#include <map>
 
 #include <memory>
 
@@ -19,7 +24,7 @@ public:
     ~HeadlessBackend() override;
 
     Reply python(const QString& code) override;
-    Reply picture(const QString& view, int size) override;
+    Reply picture(const QString& view, int size, bool keep) override;
     QString where() const override;
 
     // Ends Python: files scripts left open are written. Nothing can run after it. Before the
@@ -28,6 +33,7 @@ public:
 
 private:
     std::unique_ptr<python::HeadlessHost> m_host;
+    std::map<QUuid, kernel::ThumbnailFrame> m_frames; // of the last picture of each document
 };
 
 // What an assistant is told about working without a window.
