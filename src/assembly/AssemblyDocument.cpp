@@ -4,6 +4,7 @@
 
 #include <QDir>
 #include <QFileInfo>
+#include <QScopedValueRollback>
 
 #include <spdlog/spdlog.h>
 
@@ -24,6 +25,24 @@ QString AssemblyDocument::folder() const {
 
 void AssemblyDocument::setModel(AssemblyModel model) {
     m_model = std::move(model);
+    if (!m_openParts.empty() && !m_dragStart) {
+        QScopedValueRollback<bool> guard(m_refreshing, true);
+        for (const auto& part : m_openParts) {
+            if (!part || part->model().external.empty()) {
+                continue;
+            }
+            for (const auto& c : m_model.components) {
+                if (c.part && c.fileId == part->model().fileId && !c.part->external.empty() &&
+                    std::any_of(c.part->external.begin(), c.part->external.end(), [&](const auto& link) {
+                        return link.assembly == m_model.fileId && link.owner == c.id;
+                    })) {
+                    part->refreshFromAssembly(*c.part);
+                    m_cache.put(c.file, c.part);
+                    break;
+                }
+            }
+        }
+    }
     modelReplaced();
 }
 
@@ -121,6 +140,11 @@ void AssemblyDocument::endDrag(const QString& label) {
     if (sameInput(before, m_model)) {
         return;
     }
+    if (std::any_of(m_model.components.begin(), m_model.components.end(), [](const auto& c) {
+            return c.part && !c.part->external.empty();
+        })) {
+        reloadParts();
+    }
     m_history.push(label.toStdString(), std::move(before), m_model);
     emit historyChanged();
 }
@@ -134,7 +158,40 @@ void AssemblyDocument::cancelDrag() {
     setModel(std::move(before));
 }
 
+void AssemblyDocument::watchPart(doc::Document& part) {
+    const auto path = part.filePath();
+    if (path.isEmpty() || !usesFile(path) || std::find(m_openParts.begin(), m_openParts.end(), &part) != m_openParts.end()) {
+        return;
+    }
+    m_openParts.emplace_back(&part);
+    connect(this, &QObject::destroyed, &part, [&part, id = m_model.fileId] {
+        auto detached = part.model();
+        for (auto& link : detached.external) {
+            if (link.assembly == id) {
+                link.status.clear();
+            }
+        }
+        part.refreshFromAssembly(detached);
+    });
+    connect(&part, &doc::DocumentBase::modelChanged, this, [this, &part, path] {
+        if (!m_refreshing && part.filePath() == path && usesFile(path)) {
+            reloadParts();
+        }
+    });
+    connect(&part, &QObject::destroyed, this, [this, path] {
+        m_cache.forget(path);
+        std::erase_if(m_openParts, [](const auto& p) { return !p; });
+    });
+    reloadParts();
+}
+
 void AssemblyDocument::reloadParts() {
+    // Regenerate discards cached files. An open part still owns its unsaved edits.
+    for (const auto& part : m_openParts) {
+        if (part && usesFile(part->filePath())) {
+            m_cache.put(part->filePath(), std::make_shared<doc::PartModel>(part->model()));
+        }
+    }
     AssemblyModel next = m_model;
     rebuild(next, m_cache, folder(), filePath());
     setModel(std::move(next));

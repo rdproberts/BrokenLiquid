@@ -291,6 +291,7 @@ A part document.
 - `color` (can be set)
 - `equations` (can be set): Variables and equations: {"Width": "40mm", "Sketch1.D1": "Width / 2"}. Set a whole new one to change them.
 - `errors`: What did not build, as texts.
+- `external_references`: Links to other components, each with id, feature, component, geometry, state and frozen.
 - `features`: The history, in order.
 - `material` (can be set): A name from materials(), or (name, density in g/cm³).
 - `properties` (can be set): The part's properties as a dictionary. Set a whole new one to change them.
@@ -303,6 +304,7 @@ A part document.
 - `bend_table() -> list`: Rows of the flat pattern's bend table in degrees and mm, with model-space bend lines.
 - `boundary_surface(curves: list, *, tangent=None, name="") -> Feature`: Span two rails or a loop of two to four curves from sketches or edges. Pass adjacent faces for tangency.
 - `box(width, depth, height, *, on='Front', at=None, angle=0.0, reverse=False, cut=False, merge=True, name="") -> Feature`: A box centred on its base. Give the centre as (x, y) on a plane or flat face. Turn by angle in degrees.
+- `break_reference(id)`: Keep the geometry and remove its link to the assembly.
 - `chamfer(edges, distance, distance2=None, angle=None, *, flip=False, name="") -> Feature`
 - `circular_pattern(what, axis, count, angle=360.0, *, name="") -> Feature`: Copies round an axis. A fillet or chamfer among the features is put on the same edges of each copy.
 - `combine(target: Body, tools, op='add', *, keep_tools=False, name="") -> Feature`
@@ -339,6 +341,8 @@ A part document.
 - `fillet(edges, radius, *, end_radius=None, setback=None, name="") -> Feature`: Rounds edges, all edges of faces, or of what features made. With end_radius the radius runs evenly from radius at the start of each chain of edges to end_radius at its end. With setback, each corner where three or more of the edges meet is cut back that far from its vertex and closed by one smooth patch.
 - `flat_pattern(fixed=None, *, grain=0.0, name="") -> Feature`: Develop a blank without changing the folded body. Hold a planar face or the largest flat face. Grain is in degrees from the blank's X direction.
 - `fold(*, name="") -> Feature`: Restore the open bends, carrying cuts back around them.
+- `freeze_all_references(freeze=True)`: Freeze all links or pass False to resume updates.
+- `freeze_reference(id, freeze=True)`: Hold one link at its last geometry. Pass False to update again.
 - `gusset(first: Body, second: Body, size, thickness, *, position=0.0, clip=0.0, name="") -> Feature`: Add a triangular gusset between two members. Clip both tips for a polygon.
 - `helix(sketch: Sketch, pitch=None, turns=None, height=None, *, taper=0.0, start_angle=0.0, clockwise=False, reverse=False, name="") -> Feature`: A helix starting on the one circle of the sketch and rising along its normal (below it with reverse=True). Give two of pitch, turns and height. taper in degrees widens it as it rises; start_angle turns its start round from the sketch's x axis; clockwise=True makes it left-handed. A path for sweeps and pipes.
 - `hem(edges, length=6.0, *, kind='open', angle=270.0, radius=0.0, reverse=False, gap=0.5, name="") -> Feature`: Turn back free edges. Use open, closed, teardrop with a tip gap or rolled with an angle.
@@ -567,6 +571,7 @@ An assembly document.
 - `circular_pattern(components, axis, count, angle=None, *, reverse=False, name="") -> ComponentPattern`: Copies round an axis (a cylindrical face, a circular edge or a straight edge), `angle` degrees apart; evenly all the way round without one.
 - `collapse()`: Shows every component where its mates put it.
 - `component(name) -> Component`
+- `edit_part(component) -> PartEdit`: Edit a component in place. The returned PartEdit holds the part and its assembly.
 - `exploded_view(steps=(), *, name="") -> ExplodedView`: A new exploded view, shown: `steps` are (components, along, distance), each moving a component or a list of them along a straight edge, an axis or a flat face's normal. More can be added with add_step().
 - `export(path, quality='normal')`: Writes what is visible as .step, .iges, .brep, .stl, .obj, .glb or .3mf; or as .urdf for robot simulators, with a link for each component, joints from the mates and the meshes in a folder beside it (warnings say what it could not keep).
 - `insert(source, at=None, fixed=None) -> Component`: Adds a saved part or assembly (a document or a file name). The first one is fixed.
@@ -577,6 +582,7 @@ An assembly document.
 - `mate(type, first, second, value=None, *, flip=None, aligned=None, name="", limits=None) -> Mate`: Joins two faces, edges or planes: "coincident", "parallel", "perpendicular", "tangent", "concentric", "distance", "angle" or "lock"; or turns and moves them together: "gear" (value: the two pitch diameters), "rack_pinion" (the pinion's pitch diameter), "screw" (the pitch) or "hinge"; or guides one along another: "slot" (a pin and a face of a straight slot) or "cam" (a face of a cam and a follower: a point, ball, roller or round edge). Distance, angle and hinge mates can keep within `limits`, (smallest, largest). The components move the least they can.
 - `mirror(components, plane, *, name="") -> ComponentPattern`: A copy of each component on the other side of a plane (a flat face or a plane of the assembly). A part that is the same on both sides of one of its own planes becomes its mirror image; one that is not is turned over instead, and the pattern's message says so.
 - `motion_study(name, seconds=5.0, fps=30) -> MotionStudy`: Add a named motion study to this assembly.
+- `new_part(path, on) -> PartEdit`: Save and insert a new part with a sketch on a component face or plane. Return a PartEdit.
 - `plane(name) -> Reference`: The assembly's "Front", "Top" or "Right" plane, to mate.
 
 ### Component
@@ -700,6 +706,16 @@ A saved motor programme and its recorded assembly placements.
 - `remove_motor(mate: Mate)`: Remove the motor on this mate.
 - `run() -> int`: Record placements and return the frame count, including time zero. Check stopped for an early stop.
 - `values(component: Component, quantity, *, point=None, other=None, to=None, axis=2) -> list[float]`: Plot x, y, z, speed (mm/s), angle (degrees about world axis 0, 1 or 2) or distance (mm). Points are local to their component. Without other, to is a world point.
+
+### PartEdit
+
+A part being edited in assembly coordinates.
+
+- `part`: The part document. Save it to keep changes on disk.
+- `extrude(sketch: Sketch, up_to: Face, cut=False, reverse=False) -> Feature`: Extrude to a face on another component. Follow the face when it moves.
+- `finish() -> Assembly`: Finish editing and refresh the assembly.
+- `project(sketch: Sketch, edges: list[Edge], offset=0) -> list[Entity]`: Project component edges into a sketch, optionally offset in mm.
+- `sketch(on) -> Sketch`: Create a sketch that follows a component face or plane.
 
 ### Pattern
 

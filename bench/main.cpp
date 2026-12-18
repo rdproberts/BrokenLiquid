@@ -996,6 +996,15 @@ std::vector<Scenario> scenarios(const QString& partsDir) {
         });
         r.check(allMated(m) && std::abs(m.components.at(4).placement.position.X() - x) > 0.5, "the rack did not move");
     });
+    add("assembly.context.chain", "Widen the first of ten linked plates", [](Run& r) {
+        QTemporaryDir dir;
+        auto m = bench::linkedPlates(dir.path()).model;
+        assembly::PartCache cache;
+        assembly::rebuild(m, cache, dir.path());
+        bool ok = false;
+        r.time([&] { ok = bench::changeFirstPlate(m, cache, 55); });
+        r.check(ok, "the last plate did not change width");
+    });
     add("assembly.motion.cam", "Drive three gears, a rack and a cam over 360 frames", [](Run& r) {
         QTemporaryDir dir;
         auto m = bench::drivenCam(dir.path()).model;

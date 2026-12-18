@@ -1,6 +1,7 @@
 #include "assembly/AssemblyRebuild.h"
 
 #include "assembly/AssemblyFile.h"
+#include "assembly/Context.h"
 #include "assembly/MateGeometry.h"
 #include "assembly/SubAssembly.h"
 #include "doc/Archive.h"
@@ -442,7 +443,10 @@ void rebuild(AssemblyModel& model, PartCache& cache, const QString& folder, cons
         }
     }
     makeCopies(model);
-    const solver::Result result = solve(model);
+    auto result = solve(model);
+    if (refreshReferences(model)) {
+        result = solve(model);
+    }
     spdlog::info("assembly: rebuilt {} components, {} mates in {} ms ({} solver iterations)", model.components.size(),
                  model.mates.size(),
                  std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - started).count(),

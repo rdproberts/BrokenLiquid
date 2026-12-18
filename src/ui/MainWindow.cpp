@@ -1,6 +1,7 @@
 #include "ui/MainWindow.h"
 
 #include "assembly/AssemblyDocument.h"
+#include "assembly/Context.h"
 #include "assembly/AssemblyExchange.h"
 #include "assembly/AssemblyFile.h"
 #include "assembly/Urdf.h"
@@ -1007,6 +1008,8 @@ void MainWindow::registerCommands() {
             [this] { showMassProperties(); });
     command("part.material", tr("Edit Material…"), "tree-material", QKeySequence(),
             tr("Pick what the part is made of, for its mass"), [this] { editMaterial(); });
+    command("features.references", tr("External References"), "tree-assembly", QKeySequence(),
+            tr("List, freeze or break links to other components"), [this] { externalReferences(); });
     command("features.equations", tr("Equations"), "equations", QKeySequence(),
             tr("Global variables and equations that drive dimensions and feature values"),
             [this] { editEquations(); });
@@ -1103,7 +1106,7 @@ void MainWindow::buildMenus() {
     addAll(insert->addMenu(tr("Curves")), {"features.helix", "features.spiral", "features.projected-curve",
                                           "features.intersection-curve"});
     addAll(insert, {nullptr, "insert.body", nullptr, "assembly.insert", "assembly.standard", "assembly.mate", "assembly.pattern", "assembly.mirror", "assembly.explode", nullptr, "sketch.sketch",
-                    "features.equations", nullptr});
+                    "features.equations", "features.references", nullptr});
     QMenu* sheetViews = insert->addMenu(tr("Drawing View"));
     addAll(sheetViews, {"drawing.auto", "drawing.threeViews", nullptr, "drawing.modelView", "drawing.projected",
                         "drawing.section", "drawing.detail"});
@@ -1567,6 +1570,9 @@ DocumentView* MainWindow::addDocument(std::unique_ptr<doc::DocumentBase> documen
                              : view->drawing() ? QStringLiteral("tree-drawing")
                                                : QStringLiteral("tree-part");
     const int index = m_documents->addTab(view, icon(iconName, d->title()), d->title());
+    for (auto* other : views()) {
+        assembly::watchContext(d, other->base());
+    }
     updateTabText(view);
     m_central->setCurrentWidget(m_documents);
     m_documents->setCurrentIndex(index);

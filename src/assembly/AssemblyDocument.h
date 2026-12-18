@@ -7,6 +7,9 @@
 #include "assembly/AssemblyRebuild.h"
 #include "core/UndoHistory.h"
 #include "doc/DocumentBase.h"
+#include "doc/Document.h"
+
+#include <QPointer>
 
 #include <functional>
 #include <optional>
@@ -50,6 +53,8 @@ public:
 
     // Opens part files that changed on disk again (a part was saved) and solves; no undo step.
     void reloadParts();
+    // Use the open part's unsaved changes when editing in context.
+    void watchPart(doc::Document& part);
     // Whether a component uses the part or assembly file at `path`, itself or inside a sub-assembly.
     bool usesFile(const QString& path) const;
 
@@ -77,6 +82,8 @@ private:
 
     AssemblyModel m_model;
     PartCache& m_cache;
+    std::vector<QPointer<doc::Document>> m_openParts;
+    bool m_refreshing = false;
     UndoHistory<AssemblyModel> m_history;
     std::optional<AssemblyModel> m_dragStart;
 };

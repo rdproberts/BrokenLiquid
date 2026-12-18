@@ -5,6 +5,7 @@
 #include "doc/JsonRefs.h"
 #include "doc/SheetRules.h"
 
+#include <TopoDS.hxx>
 #include <BRepTools.hxx>
 #include <BRep_Builder.hxx>
 #include <BinTools.hxx>
@@ -463,6 +464,8 @@ bool savePart(const PartModel& m, const QString& path, QString* error, const QBy
                 j["upToPlane"] = planeRefJson(p.upToPlane);
                 if (p.upToFace) {
                     j["upToFace"] = faceRefJson(*p.upToFace);
+                } else if (!p.limitSurface.IsNull()) {
+                    j["limitSurface"] = shapeBytes(p.limitSurface).toBase64().toStdString();
                 }
             }
             j["draft"] = p.draft;
@@ -1041,6 +1044,23 @@ bool savePart(const PartModel& m, const QString& path, QString* error, const QBy
         features.push_back(j);
     }
     model["features"] = features;
+    for (const auto& r : m.external) {
+        json item{{"id", idOf(r.id)}, {"feature", idOf(r.feature)}, {"assembly", idOf(r.assembly)},
+                  {"owner", idOf(r.owner)}, {"source", idOf(r.source)}, {"sourceFile", idOf(r.sourceFile)},
+                  {"component", str(r.component)}, {"frozen", r.frozen}};
+        if (r.kind == ExternalReference::Kind::Projection) {
+            item["edges"] = edgesJson(r.edges);
+            item["curves"] = r.curves;
+            item["offset"] = r.offset;
+        } else if (!r.face.isNull()) {
+            item["face"] = faceRefJson(r.face);
+            item["limit"] = r.kind == ExternalReference::Kind::Limit;
+        } else {
+            item["standard"] = r.standard;
+            item["plane"] = idOf(r.plane);
+        }
+        model["external"].push_back(std::move(item));
+    }
 
     json sketches = json::array();
     for (const SketchFeature& s : m.sketches) {
@@ -1240,6 +1260,31 @@ LoadedPart loadPart(const QString& path) {
         }
         const json& c = model.at("counters");
         m.importCount = c.value("import", 0);
+        for (const auto& j : model.value("external", json::array())) {
+            auto& r = m.external.emplace_back();
+            r.id = uuid(j, "id");
+            r.feature = uuid(j, "feature");
+            r.assembly = uuid(j, "assembly");
+            r.owner = uuid(j, "owner");
+            r.source = uuid(j, "source");
+            r.sourceFile = uuid(j, "sourceFile");
+            r.component = qstr(j, "component");
+            r.frozen = j.value("frozen", false);
+            if (j.contains("edges")) {
+                r.kind = ExternalReference::Kind::Projection;
+                r.edges = edgesFrom(j);
+                r.curves = j.at("curves").get<std::vector<int>>();
+                r.offset = j.value("offset", 0.);
+            } else if (j.contains("face")) {
+                r.face = faceRefFrom(j.at("face"));
+                if (j.value("limit", false)) {
+                    r.kind = ExternalReference::Kind::Limit;
+                }
+            } else {
+                r.standard = j.value("standard", -1);
+                r.plane = uuid(j, "plane");
+            }
+        }
         m.sketchCount = c.value("sketch", 0);
         m.extrudeCount = c.value("extrude", 0);
         m.cutCount = c.value("cut", 0);
@@ -1333,6 +1378,9 @@ LoadedPart loadPart(const QString& path) {
                 p.upToPlane = planeRefFrom(j.value("upToPlane", json::object()));
                 if (j.contains("upToFace")) {
                     p.upToFace = faceRefFrom(j.at("upToFace"));
+                } else if (j.contains("limitSurface")) {
+                    const auto bytes = QByteArray::fromBase64(qstr(j, "limitSurface").toLatin1());
+                    p.limitSurface = TopoDS::Face(shapeFrom(bytes));
                 }
                 p.draft = j.value("draft", 0.0);
                 p.flipSide = p.cut && j.value("flipSide", false);

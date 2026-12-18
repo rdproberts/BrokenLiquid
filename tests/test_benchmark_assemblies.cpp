@@ -2,6 +2,11 @@
 // correctly) and the open-time metric for a 200-component assembly (PLAN.md 11.2).
 
 #include "assembly/AssemblyFile.h"
+#include "assembly/AssemblyDocument.h"
+#include "assembly/Context.h"
+#include "doc/PartFile.h"
+#include "doc/Rebuild.h"
+#include "kernel/ShapeInfo.h"
 #include "assembly/AssemblyRebuild.h"
 #include "assembly/Interference.h"
 #include "assembly/MateGeometry.h"
@@ -93,6 +98,86 @@ double distanceToLine(const gp_Pnt& p, const gp_Pnt& on, const gp_Dir& d) {
 }
 
 } // namespace
+
+TEST(Context, TenLinkedPlatesFollowAndRefuseLoops) {
+    QTemporaryDir dir;
+    auto made = bench::linkedPlates(dir.path());
+    for (const auto& error : made.problems) {
+        ADD_FAILURE() << error;
+    }
+    auto& m = made.model;
+    ASSERT_EQ(m.components.size(), 10u);
+    assembly::PartCache cache;
+    assembly::rebuild(m, cache, dir.path());
+    EXPECT_TRUE(bench::changeFirstPlate(m, cache, 55));
+    auto first = *m.components.front().part;
+    doc::ExternalReference r;
+    r.source = m.components.back().id;
+    r.standard = 0;
+    EXPECT_TRUE(assembly::addReference(m, m.components.front(), first, r).contains("circular"));
+    EXPECT_TRUE(first.external.empty());
+    EXPECT_TRUE(first.sketches.empty());
+}
+
+TEST(Context, FreezeCatchUpBreakSaveAndUndo) {
+    QTemporaryDir dir;
+    auto m = bench::linkedPlates(dir.path()).model;
+    ASSERT_EQ(m.components.size(), 10u);
+    m.components.resize(2);
+    const auto file = dir.filePath("pair.blasm");
+    ASSERT_TRUE(assembly::saveAssembly(m, file));
+    auto loaded = assembly::loadAssembly(file);
+    ASSERT_TRUE(loaded.ok);
+    assembly::PartCache cache;
+    assembly::AssemblyDocument a("Stack", loaded.model, cache, file);
+    auto open = [&](int i) {
+        const auto& c = a.model().components[i];
+        auto p = std::make_unique<doc::Document>(doc::DocumentType::Part, c.name, *c.part);
+        p->setFilePath(c.file);
+        a.watchPart(*p);
+        return p;
+    };
+    auto base = open(0), lid = open(1);
+    const auto width = [&](double w) {
+        ASSERT_TRUE(base->transact("Width", [&](auto& part) {
+            part.features.front().primitive.width = w;
+            return true;
+        }));
+    };
+    const auto check = [&](double w) {
+        ASSERT_EQ(lid->model().bodies.size(), 1u);
+        EXPECT_NEAR(kernel::computeStats(lid->model().bodies.front().shape).volume, w * 30 * 5, 1e-5);
+    };
+    const auto alter = [&](bool freeze, bool remove) {
+        ASSERT_TRUE(lid->transact("References", [&](auto& part) {
+            return assembly::changeReference(part, {}, freeze, remove, &a.model()).isEmpty();
+        }));
+    };
+    width(50);
+    a.regenerate(); // neither document has saved its new width
+    EXPECT_DOUBLE_EQ(base->model().features.front().primitive.width, 50);
+    check(50);
+    alter(true, false);
+    width(60);
+    check(50);
+    alter(false, false);
+    check(60);
+    const auto path = dir.filePath("lid.blpart");
+    ASSERT_TRUE(doc::savePart(lid->model(), path));
+    auto alone = doc::loadPart(path);
+    ASSERT_TRUE(alone.ok);
+    doc::rebuild(alone.model);
+    ASSERT_EQ(alone.model.external.size(), 2u);
+    EXPECT_EQ(assembly::referenceState(alone.model.external.front()), "Out of context");
+    EXPECT_NEAR(kernel::computeStats(alone.model.bodies.at(0).shape).volume, 60 * 30 * 5, 1e-5);
+    alter(false, true);
+    width(75);
+    check(60);
+    EXPECT_TRUE(lid->model().external.empty());
+    lid->undo();
+    check(75);
+    EXPECT_EQ(lid->model().external.size(), 2u);
+}
 
 TEST(BenchmarkAssemblies, HingeTurnsOnItsPin) {
     Opened a(bench::hingeAssembly);

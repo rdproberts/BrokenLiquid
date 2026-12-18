@@ -281,6 +281,8 @@ private:
     bool openStepAssembly(const kernel::StepAssembly& step, const QString& path, const QString& folder, QString* error);
     void insertComponent(const QString& path = {});
     void openComponentPart(const QUuid& component);
+    void editComponent(QUuid id, bool create);
+    void externalReferences();
     // Runs `change` on each of `ids` in the active assembly as one undoable step.
     void editComponents(const QString& label, const QList<QUuid>& ids,
                         const std::function<void(assembly::Component&)>& change);

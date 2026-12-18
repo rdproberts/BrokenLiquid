@@ -1,4 +1,5 @@
 #include "python/Api.h"
+#include "python/ApiContext.h"
 
 #include "doc/Equations.h"
 #include "doc/HoleTables.h"
@@ -1133,6 +1134,7 @@ void definePart(py::module_& m) {
     using namespace py::literals;
     py::class_<PyPart, PyDocument> partClass(m, "Part", "A part document.");
     defineAnalysis(partClass);
+    definePartReferences(partClass);
     defineSheetMetal(partClass, &add);
     defineWeld(partClass, &add);
     definePlastic(partClass, &add);

@@ -1,6 +1,8 @@
 #include "bench/BenchAssemblies.h"
 
 #include "assembly/AssemblyRebuild.h"
+#include "assembly/Context.h"
+#include "kernel/ShapeInfo.h"
 #include "assembly/MateGeometry.h"
 #include "doc/PartFile.h"
 #include "doc/Thumbnail.h"
@@ -254,6 +256,80 @@ BenchAssembly hingeAssembly(const QString& folder) {
     a.mate(MateType::Concentric, a.face(rod, round(2.0), "pin"), a.face(first, round(2.1), "leaf hole"));
     a.mate(MateType::Coincident, a.face(rod, flat(kMinusX, 0.0), "pin end"), a.face(first, flat(kMinusX, 0.0), "leaf end"));
     return a.finish();
+}
+
+BenchAssembly linkedPlates(const QString& folder) {
+    BenchAssembly out;
+    for (int i = 0; i < 10; ++i) {
+        assembly::Component c;
+        c.name = QStringLiteral("Plate%1").arg(i + 1);
+        c.file = QDir(folder).filePath(c.name + QStringLiteral(".blpart"));
+        c.fixed = true;
+        auto part = std::make_shared<doc::PartModel>();
+        c.fileId = part->fileId;
+        QString why;
+        if (i == 0) {
+            auto& base = part->features.emplace_back();
+            base.type = doc::FeatureType::Primitive;
+            base.name = QStringLiteral("Box1");
+            base.primitive.kind = doc::PrimitiveKind::Box;
+            base.primitive.width = 40;
+            base.primitive.depth = 30;
+            base.primitive.height = 5;
+            ++part->primitiveCounts[static_cast<size_t>(doc::PrimitiveKind::Box)];
+        } else {
+            const auto& last = out.model.components.back();
+            const auto& shape = last.part->bodies.front().named;
+            const auto top = shape.find(doc::namingKey(last.part->features.back().id) + "/EndCap");
+            if (top.size() != 1) {
+                out.problems.push_back("Missing top of plate");
+                break;
+            }
+            doc::ExternalReference support;
+            support.source = last.id;
+            support.face = kernel::referenceTo(shape, top.front());
+            why = assembly::addReference(out.model, c, *part, support);
+            doc::ExternalReference rim;
+            rim.kind = doc::ExternalReference::Kind::Projection;
+            rim.feature = support.feature;
+            rim.source = last.id;
+            for (TopExp_Explorer it(top.front(), TopAbs_EDGE); it.More(); it.Next()) {
+                rim.edges.push_back(kernel::edgeReferenceTo(shape, TopoDS::Edge(it.Current())));
+            }
+            if (why.isEmpty()) {
+                why = assembly::addReference(out.model, c, *part, rim);
+            }
+            auto& f = part->features.emplace_back();
+            f.type = doc::FeatureType::Extrude;
+            f.name = QStringLiteral("Extrude1");
+            ++part->extrudeCount;
+            f.extrude.sketch = support.feature;
+            f.extrude.depth = 5;
+        }
+        doc::rebuild(*part);
+        if (!why.isEmpty() || part->bodies.empty() || !doc::savePart(*part, c.file, &why)) {
+            out.problems.push_back(c.name.toStdString() + " " + why.toStdString());
+            break;
+        }
+        c.part = part;
+        out.model.components.push_back(c);
+    }
+    return out;
+}
+
+bool changeFirstPlate(assembly::AssemblyModel& m, assembly::PartCache& cache, double width) {
+    if (m.components.size() != 10 || !m.components.front().part) {
+        return false;
+    }
+    const auto& base = m.components.front();
+    auto part = std::make_shared<doc::PartModel>(*base.part);
+    part->features.front().primitive.width = width;
+    doc::rebuild(*part);
+    cache.put(base.file, part);
+    assembly::rebuild(m, cache);
+    const auto& lid = m.components.back().part;
+    return lid && lid->bodies.size() == 1 &&
+           std::abs(kernel::computeStats(lid->bodies.front().shape).volume - width * 30 * 5) < 1e-5;
 }
 
 BenchAssembly shaftAssembly(const QString& folder) {

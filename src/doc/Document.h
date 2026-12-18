@@ -41,6 +41,8 @@ public:
     bool isModified() const override { return !m_history.isClean(); }
     // Rebuilds every feature from scratch (Edit > Rebuild); no undo step.
     void regenerate() override;
+    // Refresh linked geometry without adding a second undo step to the user's edit.
+    void refreshFromAssembly(const PartModel& part);
     void markSaved() override;
     void markRecovered() override;
 

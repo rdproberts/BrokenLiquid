@@ -1,0 +1,301 @@
+#include "assembly/Context.h"
+#include "assembly/AssemblyDocument.h"
+#include "doc/PartFile.h"
+
+#include "doc/EdgeProjection.h"
+#include "doc/Rebuild.h"
+
+#include <TopoDS.hxx>
+
+#include <QObject>
+#include <QFileInfo>
+#include <QSet>
+
+#include <algorithm>
+#include <functional>
+
+namespace bl::assembly {
+using Link = doc::ExternalReference;
+
+gp_Trsf relativePlacement(const Component& owner, const Component& source) {
+    return owner.placement.trsf().Inverted() * source.placement.trsf();
+}
+
+QString referenceState(const Link& link) {
+    if (link.frozen) {
+        return QObject::tr("Frozen");
+    }
+    return link.status.isEmpty() ? QObject::tr("Out of context") : link.status;
+}
+
+QString geometryName(const Link& link) {
+    if (link.kind == Link::Kind::Projection) {
+        QStringList names;
+        for (const auto& e : link.edges) {
+            names << QString::fromStdString(e.name());
+        }
+        return (link.offset ? QObject::tr("Offset %1 mm").arg(link.offset) : QObject::tr("Projection")) +
+               QStringLiteral(" — ") + names.join(QStringLiteral(", "));
+    }
+    if (link.face.isNull()) {
+        return link.standard >= 0 ? QObject::tr("Standard plane %1").arg(link.standard + 1)
+                                  : QObject::tr("Plane %1").arg(link.plane.toString());
+    }
+    const auto name = QString::fromStdString(link.face.name);
+    return link.kind == Link::Kind::Support ? QObject::tr("Sketch on %1").arg(name)
+                                            : QObject::tr("Extrude up to %1").arg(name);
+}
+
+namespace {
+QString loopMessage() {
+    return QObject::tr("This would make a circular reference. Pick a part that does not depend on this one.");
+}
+
+// Test files as well as occurrences. Another instance of this part cannot be its own source.
+bool dependsOn(const AssemblyModel& a, const Component& source, const QUuid& target, QSet<QUuid>& seen) {
+    if (source.fileId == target) {
+        return true;
+    }
+    if (!source.part || seen.contains(source.id)) {
+        return false;
+    }
+    seen.insert(source.id);
+    for (const auto& r : source.part->external) {
+        if (!r.frozen && r.assembly == a.fileId) {
+            if (const auto* c = a.component(r.source); c && dependsOn(a, *c, target, seen)) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+QString resolve(const AssemblyModel& a, const Component& owner, doc::PartModel& part, Link& r) {
+    const auto* source = a.component(r.source);
+    if (!source || !source->part || source->suppressed || source->fileId != r.sourceFile) {
+        return QObject::tr("The source component is missing, suppressed or replaced.");
+    }
+    const auto transform = relativePlacement(owner, *source);
+    r.component = source->name;
+    std::vector<const kernel::NamedShape*> shapes;
+    for (const auto& b : source->part->bodies) {
+        shapes.push_back(&b.named);
+    }
+    r.status = QObject::tr("Up to date");
+    const auto note = [&](kernel::RefStatus status) {
+        if (status != kernel::RefStatus::Exact) {
+            r.status = QObject::tr("Check this reference. The geometry was matched by shape.");
+        }
+    };
+    auto* sketch = part.sketch(r.feature);
+    if (r.kind == Link::Kind::Projection) {
+        if (!sketch) {
+            return QObject::tr("Choose a sketch for the projected edges.");
+        }
+        std::vector<TopoDS_Edge> edges;
+        for (const auto& ref : r.edges) {
+            const auto match = kernel::resolveEdge(shapes, ref);
+            if (match.status == kernel::RefStatus::Missing) {
+                return QObject::tr("A projected edge is missing. Pick the edges again.");
+            }
+            note(match.status);
+            edges.push_back(TopoDS::Edge(match.edge.Moved(TopLoc_Location(transform))));
+        }
+        return doc::projectEdges(*sketch, r, edges);
+    }
+    gp_Ax3 plane;
+    if (!r.face.isNull()) {
+        const auto match = kernel::resolve(shapes, r.face);
+        if (match.status == kernel::RefStatus::Missing) {
+            return QObject::tr("The referenced face is gone. Pick the face again.");
+        }
+        note(match.status);
+        const auto face = TopoDS::Face(match.face.Moved(TopLoc_Location(transform)));
+        if (r.kind == Link::Kind::Limit) {
+            auto* feature = part.feature(r.feature);
+            if (!feature || feature->type != doc::FeatureType::Extrude) {
+                return QObject::tr("Choose an extrusion to limit.");
+            }
+            auto& p = feature->extrude;
+            p.end = doc::EndCondition::UpToSurface;
+            p.upToFace.reset();
+            p.limitSurface = face;
+            return {};
+        }
+        const auto flat = kernel::planeOfFace(face);
+        if (!flat) {
+            return QObject::tr("Choose a flat face for the sketch.");
+        }
+        plane = kernel::sketchAxesOnFace(*flat);
+    } else if (r.standard >= 0 && r.standard < 3) {
+        plane = doc::standardPlane(r.standard).Transformed(transform);
+    } else {
+        const auto& planes = source->part->planes;
+        const auto p = std::find_if(planes.begin(), planes.end(), [&](const auto& x) { return x.id == r.plane; });
+        if (p == planes.end()) {
+            return QObject::tr("The reference plane is gone. Choose another plane.");
+        }
+        plane = p->axes.Transformed(transform);
+    }
+    if (!sketch && part.feature(r.feature)) {
+        return QObject::tr("Choose a sketch for the reference.");
+    }
+    if (!sketch) {
+        auto& entry = part.features.emplace_back();
+        entry.type = doc::FeatureType::Sketch;
+        r.feature = entry.id;
+        sketch = &part.sketches.emplace_back();
+        sketch->id = entry.id;
+        sketch->name = QStringLiteral("Sketch%1").arg(++part.sketchCount);
+    }
+    sketch->face.reset();
+    sketch->onPlane = {};
+    sketch->planeName = source->name;
+    sketch->plane = plane;
+    return {};
+}
+} // namespace
+
+QString addReference(const AssemblyModel& a, const Component& owner, doc::PartModel& part, Link& r) {
+    const auto* source = a.component(r.source);
+    if (!source || !source->part || owner.isCopy() || owner.assembly) {
+        return QObject::tr("Choose a part to edit and another component to refer to.");
+    }
+    QSet<QUuid> seen;
+    if (source->id == owner.id || dependsOn(a, *source, part.fileId, seen)) {
+        return loopMessage();
+    }
+    r.assembly = a.fileId;
+    r.owner = owner.id;
+    r.sourceFile = source->fileId;
+    const auto error = resolve(a, owner, part, r);
+    if (!error.isEmpty()) {
+        return error;
+    }
+    if (r.kind != Link::Kind::Projection) {
+        std::erase_if(part.external, [&](const Link& old) { return old.feature == r.feature && old.kind == r.kind; });
+    }
+    part.external.push_back(r);
+    return {};
+}
+
+void watchContext(doc::DocumentBase* opened, doc::DocumentBase* other) {
+    auto* a = qobject_cast<AssemblyDocument*>(opened);
+    auto* part = qobject_cast<doc::Document*>(a ? other : opened);
+    if (!a) {
+        a = qobject_cast<AssemblyDocument*>(other);
+    }
+    if (!a || !part || part->filePath().isEmpty()) {
+        return;
+    }
+    const auto& components = a->model().components;
+    if (std::any_of(components.begin(), components.end(), [&](const Component& c) {
+            return c.part && std::any_of(c.part->external.begin(), c.part->external.end(), [&](const Link& r) {
+                return r.assembly == a->model().fileId && (r.owner == c.id || r.sourceFile == part->model().fileId);
+            });
+        })) {
+        a->watchPart(*part);
+    }
+}
+
+QString newContextPart(AssemblyDocument& a, const QString& path, Link support, QUuid& component) {
+    if (QFileInfo::exists(path) || !path.endsWith(".blpart", Qt::CaseInsensitive)) {
+        return QObject::tr("Choose a new part file ending in .blpart.");
+    }
+    Component c;
+    c.file = QFileInfo(path).absoluteFilePath();
+    c.name = componentName(a.model(), c.file);
+    c.fixed = true;
+    doc::PartModel part;
+    part.units = a.units();
+    c.fileId = part.fileId;
+    auto why = addReference(a.model(), c, part, support);
+    if (!why.isEmpty()) {
+        return why;
+    }
+    doc::rebuild(part);
+    if (!doc::savePart(part, c.file, &why)) {
+        return why;
+    }
+    a.transact(QObject::tr("New Part in Assembly"), [&](AssemblyModel& model) {
+        model.components.push_back(c);
+        return true;
+    });
+    component = c.id;
+    return {};
+}
+
+QString changeReference(doc::PartModel& part, const QUuid& id, bool freeze, bool remove, const AssemblyModel* a) {
+    bool found = false;
+    for (auto& r : part.external) {
+        if (id.isNull() || r.id == id) {
+            found = true;
+            if (!remove && !freeze && a && a->fileId == r.assembly) {
+                QSet<QUuid> seen;
+                if (const auto* c = a->component(r.source); c && dependsOn(*a, *c, part.fileId, seen)) {
+                    return loopMessage();
+                }
+            }
+            r.frozen = freeze;
+            r.status.clear();
+        }
+    }
+    if (remove) {
+        std::erase_if(part.external, [&](const Link& r) { return id.isNull() || id == r.id; });
+    }
+    return found || id.isNull() ? QString() : QObject::tr("This reference no longer exists.");
+}
+
+// Each file has one design context, even if it is used more than once.
+// Refresh a source before evaluating any of its consumers.
+bool refreshReferences(AssemblyModel& a) {
+    QSet<QUuid> visited;
+    bool changed = false;
+    const std::function<void(Component&)> visit = [&](Component& c) {
+        if (!c.part || c.part->external.empty() || visited.contains(c.id)) {
+            return;
+        }
+        visited.insert(c.id);
+        const auto original = c.part;
+        std::shared_ptr<doc::PartModel> next;
+        for (const auto& ref : original->external) {
+            if (ref.assembly == a.fileId && ref.owner == c.id && !ref.frozen) {
+                if (auto* source = a.component(ref.source)) {
+                    visit(*source);
+                }
+                if (!next) {
+                    next = std::make_shared<doc::PartModel>(*original);
+                }
+            }
+        }
+        if (!next) {
+            return;
+        }
+        for (auto& ref : next->external) {
+            if (ref.assembly != a.fileId || ref.owner != c.id || ref.frozen) {
+                continue;
+            }
+            QSet<QUuid> seen;
+            const auto* source = a.component(ref.source);
+            const auto error = source && dependsOn(a, *source, c.fileId, seen) ? loopMessage()
+                                                                               : resolve(a, c, *next, ref);
+            if (!error.isEmpty()) {
+                ref.status = error;
+                c.message = error;
+            }
+        }
+        doc::rebuild(*next, original.get());
+        for (auto& instance : a.components) {
+            if (instance.part && instance.fileId == c.fileId && !instance.isCopy()) {
+                instance.part = next;
+            }
+        }
+        changed = true;
+    };
+    for (auto& component : a.components) {
+        visit(component);
+    }
+    return changed;
+}
+
+} // namespace bl::assembly

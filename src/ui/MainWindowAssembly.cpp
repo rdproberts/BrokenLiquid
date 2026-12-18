@@ -576,7 +576,14 @@ void MainWindow::runAssemblyDemo(const QString& demo) {
     if (!a || a->model().components.size() < 4 || a->model().mates.empty()) {
         return;
     }
-    if (demo == QLatin1String("assembly-motion")) {
+    if (demo == QLatin1String("assembly-context")) {
+        const auto id = a->model().components.front().id;
+        editComponent(id, false);
+        if (activeDocument()) {
+            spdlog::info("assembly-context: editing {} with {} surrounding components",
+                         activeDocument()->title().toStdString(), a->model().components.size() - 1);
+        }
+    } else if (demo == QLatin1String("assembly-motion")) {
         startMotion();
         if (auto* motion = dynamic_cast<MotionCommand*>(m_command.get())) {
             motion->record();
@@ -872,6 +879,7 @@ void MainWindow::connectAssemblyTree() {
         });
     });
     connect(t, &AssemblyTreePanel::openPartRequested, this, &MainWindow::openComponentPart);
+    connect(t, &AssemblyTreePanel::editComponentRequested, this, &MainWindow::editComponent);
     connect(t, &AssemblyTreePanel::fixRequested, this, [this](const QList<QUuid>& ids, bool fixed) {
         editComponents(fixed ? tr("Fix") : tr("Float"), ids, [fixed](assembly::Component& c) { c.fixed = fixed; });
     });

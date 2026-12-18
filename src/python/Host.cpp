@@ -1,6 +1,7 @@
 #include "python/Host.h"
 
 #include "assembly/AssemblyDocument.h"
+#include "assembly/Context.h"
 #include "assembly/AssemblyExchange.h"
 #include "assembly/AssemblyFile.h"
 #include "doc/Document.h"
@@ -218,6 +219,9 @@ doc::DocumentBase* HeadlessHost::open(const QString& path, QString* error) {
     std::unique_ptr<doc::DocumentBase> d = loadDocument(path, Units{}, *m_cache, error);
     if (!d) {
         return nullptr;
+    }
+    for (const auto& other : m_documents) {
+        assembly::watchContext(d.get(), other.get());
     }
     m_documents.push_back(std::move(d));
     return m_documents.back().get();
