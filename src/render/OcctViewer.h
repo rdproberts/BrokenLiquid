@@ -191,6 +191,7 @@ private:
     void applyStyle(const Handle(AIS_InteractiveObject)& object);
     void configureNavigation();
     void configureLook();
+    void traceSuns(bool on); // while path tracing (Rendering.cpp)
     NCollection_Vec2<int> toPixels(const QPointF& logical) const;
 
     Handle(V3d_Viewer) m_viewer;
@@ -231,6 +232,7 @@ private:
     QString m_glInfo;
     doc::Scene m_scene;
     std::vector<Handle(Graphic3d_CLight)> m_lights;
+    std::vector<Handle(Graphic3d_CLight)> m_suns, m_standIns; // see traceSuns()
     Handle(AIS_InteractiveObject) m_ground;
     std::optional<Graphic3d_RenderingParams> m_beforeTrace;
     int m_samples = 0, m_frame = 0;

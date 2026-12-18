@@ -94,6 +94,16 @@ TEST(Rendering, Settings) {
     EXPECT_FALSE(doc::validate(scene).isEmpty());
 }
 
+// Models have Y up: a new light shines down onto them from above, and a new camera stands upright.
+TEST(Rendering, DefaultsHaveYUp) {
+    const doc::Light light;
+    EXPECT_LT(light.direction[1], 0);
+    EXPECT_GT(light.position[1], 0);
+    const doc::Camera camera;
+    EXPECT_EQ(camera.up, (doc::Triple{0, 1, 0}));
+    EXPECT_GT(camera.eye[1], camera.target[1]);
+}
+
 TEST(Rendering, ManyFaces) {
     auto m = bench::perforatedSheet(10);
     doc::rebuild(m);

@@ -6,6 +6,8 @@
 #include <Graphic3d_CView.hxx>
 #include <Graphic3d_CubeMapSeparate.hxx>
 #include <Graphic3d_GraphicDriver.hxx>
+#include <Graphic3d_MaterialAspect.hxx>
+#include <Graphic3d_PBRMaterial.hxx>
 #include <Image_PixMap.hxx>
 
 #include <QImage>
@@ -15,6 +17,7 @@
 #include <algorithm>
 #include <cmath>
 #include <numbers>
+#include <vector>
 
 namespace bl::render {
 namespace {
@@ -24,7 +27,9 @@ gp_Dir direction(const doc::Triple& a) { return {a[0], a[1], a[2]}; }
 doc::Triple triple(const gp_XYZ& v) { return {v.X(), v.Y(), v.Z()}; }
 
 // A sky and two softboxes in linear light. Generate all six sides from
-// directions so the luminance agrees along the joins.
+// directions so the luminance agrees along the joins. The view reads a cube
+// map with the world's Z as its up (its sides are (y, z, x) of the world),
+// while models here have Y up: work in world directions, Y up.
 Handle(Graphic3d_CubeMap) environment(const QString& name) {
     constexpr int n = 128;
     NCollection_Array1<Handle(Image_PixMap)> faces(0, 5);
@@ -39,10 +44,11 @@ Handle(Graphic3d_CubeMap) environment(const QString& name) {
             for (int x = 0; x < n; ++x) {
                 const double u = (2. * x + 1) / n - 1, v = (2. * y + 1) / n - 1;
                 const gp_Dir dirs[] = {{1, -v, -u}, {-1, -v, u}, {u, 1, v}, {u, -1, -v}, {u, -v, 1}, {-u, -v, -1}};
-                const auto& d = dirs[side];
-                const double h = (d.Z() + 1) * 0.5;
-                const double key = std::pow(std::max(0., d.Dot(gp_Dir(1, -2, 3))), sky ? 350 : 25);
-                const double rim = std::pow(std::max(0., d.Dot(gp_Dir(-3, 1, 1))), 50);
+                const auto& c = dirs[side];
+                const gp_Dir d(c.Z(), c.X(), c.Y()); // in the world
+                const double h = (d.Y() + 1) * 0.5;
+                const double key = std::pow(std::max(0., d.Dot(gp_Dir(1, 3, 2))), sky ? 350 : 25);
+                const double rim = std::pow(std::max(0., d.Dot(gp_Dir(-3, 1, -1))), 50);
                 const double base = dark ? 0.012 + 0.04 * h : 0.14 + 0.55 * h;
                 const double boost = (sky ? 12 : 3) * key + (dark ? 2 : 1) * rim;
                 const double blue = sky ? h * h * 0.36 : 0.02;
@@ -95,18 +101,36 @@ void OcctViewer::applyScene(const doc::Scene& scene) {
             params.PbrEnvPow2Size = 7;
             params.PbrEnvBakingDiffNbSamples = 128;
             params.PbrEnvBakingSpecNbSamples = 64;
+            // Off first: after a path-traced frame the view no longer bakes a new map
+            // while the old one is on, and metals go on reflecting the previous lighting.
+            m_view->SetImageBasedLighting(false);
             m_view->SetBackgroundCubeMap(environment(scene.environment), true, false);
             m_view->SetImageBasedLighting(true);
         }
     }
     if (m_scene.lights != scene.lights || m_scene.ground != scene.ground) {
-        m_viewer->SetLightOff();
+        const bool tracingSuns = !m_standIns.empty();
+        traceSuns(false);
+        // One at a time: the viewer's SetLightOff() for all lights throws once a view exists
+        // ("the light is global"), while this form drops the light from the viewer first.
+        const auto active = m_viewer->ActiveLights();
+        for (const auto& light : active) {
+            m_viewer->SetLightOff(light);
+        }
         for (const auto& light : m_lights) {
             m_viewer->DelLight(light);
         }
         m_lights.clear();
         if (scene.lights.empty()) {
             m_viewer->SetLightOn();
+        } else {
+            // The view scales the light it takes from the environment by the ambient light, so
+            // the scene's own lights keep one: without it metals, which only reflect, turn black.
+            Handle(Graphic3d_CLight) ambient = new Graphic3d_CLight(Graphic3d_TOLS_AMBIENT);
+            ambient->SetColor(Quantity_NOC_WHITE);
+            m_viewer->AddLight(ambient);
+            m_viewer->SetLightOn(ambient);
+            m_lights.push_back(ambient);
         }
         for (const auto& l : scene.lights) {
             const bool spot = l.type == "spot", sun = l.type == "directional";
@@ -132,6 +156,9 @@ void OcctViewer::applyScene(const doc::Scene& scene) {
             if (light->Type() == Graphic3d_TOLS_DIRECTIONAL) {
                 light->SetCastShadows(scene.ground);
             }
+        }
+        if (tracingSuns) {
+            traceSuns(true);
         }
     }
     if (const auto* c = scene.activeCamera(); c && (scene.camera != m_scene.camera || scene.cameras != m_scene.cameras)) {
@@ -165,12 +192,69 @@ void OcctViewer::updateGround() {
     }
     double x, y, z, x1, y1, z1;
     bounds.Get(x, y, z, x1, y1, z1);
-    const double radius = std::max({x1 - x, y1 - y, z1 - z, 1.}) * 4;
-    const gp_Pln floor(gp_Pnt((x+x1)/2, (y+y1)/2, z - radius * 1e-5), gp::DZ());
+    // Finite, so the view's depth range takes it in: an infinite ground is clipped to the
+    // model's depth and disappears. Large enough to catch the shadows.
+    const double radius = std::max({x1 - x, y1 - y, z1 - z, 1.}) * 1.5;
+    const gp_Pln floor(gp_Pnt((x+x1)/2, y - radius * 1e-5, (z+z1)/2), gp::DY()); // Y is up
     m_ground = new AIS_Shape(BRepBuilderAPI_MakeFace(floor, -radius, radius, -radius, radius).Face());
-    m_ground->SetColor(m_scene.environment == "dark" ? Quantity_NOC_GRAY20 : Quantity_NOC_GRAY75);
-    m_ground->SetInfiniteState(true);
+    // A matt floor; the default material is a metal, which mirrors the scene in the trace.
+    const Quantity_Color floorColor(m_scene.environment == "dark" ? Quantity_NOC_GRAY20 : Quantity_NOC_GRAY75);
+    Graphic3d_PBRMaterial pbr;
+    pbr.SetColor(floorColor);
+    pbr.SetMetallic(0.f);
+    pbr.SetRoughness(0.85f);
+    Graphic3d_MaterialAspect material(Graphic3d_NameOfMaterial_UserDefined);
+    material.SetColor(floorColor);
+    material.SetPBRMaterial(pbr);
+    material.SetBSDF(Graphic3d_BSDF::CreateMetallicRoughness(pbr));
+    m_ground->SetMaterial(material);
+    m_ground->SetColor(floorColor);
     m_context->Display(m_ground, AIS_Shaded, -1, false);
+}
+
+// The path tracer takes no light from directional lights: while it runs, a point light far
+// away against each one's direction stands in for it. The view keeps the directional ones
+// otherwise, as only they cast its shadows.
+void OcctViewer::traceSuns(bool on) {
+    if (!on) {
+        for (const auto& light : m_standIns) {
+            m_viewer->SetLightOff(light);
+            m_viewer->DelLight(light);
+        }
+        m_standIns.clear();
+        for (const auto& light : m_suns) {
+            m_viewer->SetLightOn(light);
+        }
+        m_suns.clear();
+        return;
+    }
+    if (!m_standIns.empty() || !m_suns.empty()) {
+        return;
+    }
+    gp_Pnt centre;
+    double size = 1000;
+    if (const auto bounds = m_view->View()->MinMaxValues(); !bounds.IsVoid() && !bounds.IsOpen()) {
+        double x, y, z, x1, y1, z1;
+        bounds.Get(x, y, z, x1, y1, z1);
+        centre = gp_Pnt((x + x1) / 2, (y + y1) / 2, (z + z1) / 2);
+        size = std::max({x1 - x, y1 - y, z1 - z, 1.});
+    }
+    const auto active = m_viewer->ActiveLights();
+    for (const auto& light : active) {
+        if (light->Type() != Graphic3d_TOLS_DIRECTIONAL) {
+            continue;
+        }
+        const gp_Dir d = light->IsHeadlight() ? m_view->Camera()->Direction() : light->Direction();
+        Handle(Graphic3d_CLight) standIn = new Graphic3d_CLight(Graphic3d_TOLS_POSITIONAL);
+        standIn->SetColor(light->Color());
+        standIn->SetIntensity(light->Intensity());
+        standIn->SetPosition(centre.Translated(gp_Vec(d) * (-100 * size)));
+        m_viewer->SetLightOff(light);
+        m_suns.push_back(light);
+        m_viewer->AddLight(standIn);
+        m_viewer->SetLightOn(standIn);
+        m_standIns.push_back(standIn);
+    }
 }
 
 QString OcctViewer::startTracing(int samples) {
@@ -184,6 +268,7 @@ QString OcctViewer::startTracing(int samples) {
     m_beforeTrace = m_view->RenderingParams();
     m_view->TriedronErase();
     tracing(m_view->ChangeRenderingParams(), samples);
+    traceSuns(true);
     m_samples = samples;
     m_frame = 0;
     redraw();
@@ -192,6 +277,7 @@ QString OcctViewer::startTracing(int samples) {
 
 void OcctViewer::stopTracing() {
     if (m_beforeTrace) {
+        traceSuns(false);
         m_view->ChangeRenderingParams() = *m_beforeTrace;
         m_view->TriedronDisplay(Aspect_TOTP_LEFT_LOWER, Quantity_NOC_GRAY40, 0.09, V3d_ZBUFFER);
         m_beforeTrace.reset();
@@ -227,24 +313,49 @@ QString OcctViewer::renderImage(const QString& path, const doc::ImageSettings& s
             m_view->Camera()->SetAspect(aspect);
             m_view->ChangeRenderingParams() = before;
             if (!m_beforeTrace) {
+                traceSuns(false);
                 m_view->TriedronDisplay(Aspect_TOTP_LEFT_LOWER, Quantity_NOC_GRAY40, 0.09, V3d_ZBUFFER);
             }
             redraw();
         });
-        view->SetFBO(target);
         m_view->TriedronErase();
-        m_view->Camera()->SetAspect(double(w) / h);
-        auto& params = m_view->ChangeRenderingParams();
         Image_PixMap depth, pixels;
         if (settings.transparent) {
-            params.Method = Graphic3d_RM_RASTERIZATION;
-            params.NbMsaaSamples = 0;
-            m_view->Redraw();
-            if (!depth.InitZero(Image_Format_GrayF, w, h) || !view->BufferDump(depth, Graphic3d_BT_Depth)) {
+            // The background mask: depth from a plain rasterised frame of the same size.
+            auto& raster = m_view->ChangeRenderingParams();
+            raster.Method = Graphic3d_RM_RASTERIZATION;
+            raster.NbMsaaSamples = 0;
+            // Overlay layers clear the depth before they draw, which would leave none of the
+            // model's: keep it for this frame.
+            NCollection_Sequence<int> layers;
+            m_viewer->GetAllZLayers(layers);
+            std::vector<std::pair<int, Graphic3d_ZLayerSettings>> cleared;
+            for (const int layer : layers) {
+                auto layerSettings = m_viewer->ZLayerSettings(layer);
+                if (layerSettings.ToClearDepth()) {
+                    cleared.emplace_back(layer, layerSettings);
+                    layerSettings.SetClearDepth(false);
+                    m_viewer->SetZLayerSettings(layer, layerSettings);
+                }
+            }
+            const auto restoreLayers = qScopeGuard([&] {
+                for (const auto& [layer, layerSettings] : cleared) {
+                    m_viewer->SetZLayerSettings(layer, layerSettings);
+                }
+            });
+            V3d_ImageDumpOptions dump;
+            dump.Width = w;
+            dump.Height = h;
+            dump.BufferType = Graphic3d_BT_Depth;
+            if (!depth.InitZero(Image_Format_GrayF, w, h) || !m_view->ToPixMap(depth, dump)) {
                 return tr("The graphics driver could not read the background mask.");
             }
         }
+        view->SetFBO(target);
+        m_view->Camera()->SetAspect(double(w) / h);
+        auto& params = m_view->ChangeRenderingParams();
         tracing(params, settings.samples);
+        traceSuns(true);
         for (int i = 0; i < settings.samples; ++i) {
             m_view->Redraw();
             emit renderProgress(i + 1, settings.samples);

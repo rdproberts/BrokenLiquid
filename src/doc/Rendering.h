@@ -30,14 +30,14 @@ using Triple = std::array<double, 3>;
 struct Light {
     QString type = QStringLiteral("directional");
     QColor color{Qt::white};
-    Triple position{100, -100, 150}, direction{-1, 1, -1};
+    Triple position{-100, 200, 100}, direction{1, -2, -1}; // Y is up; from the upper left of the usual view
     double intensity = 1, angle = 45; // full cone in degrees
     bool operator==(const Light&) const = default;
 };
 
 struct Camera {
     QString name;
-    Triple eye{100, -100, 100}, target{0, 0, 0}, up{0, 0, 1};
+    Triple eye{100, 100, 100}, target{0, 0, 0}, up{0, 1, 0};
     double scale = 100, fov = 45;
     bool perspective = false;
     bool operator==(const Camera&) const = default;
