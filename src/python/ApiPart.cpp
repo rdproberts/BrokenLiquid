@@ -22,6 +22,7 @@ namespace bl::python {
 using doc::FeatureType;
 
 void defineAnalysis(py::class_<PyPart, PyDocument>& part);
+void defineConfigurations(py::class_<PyPart, PyDocument>& part);
 void defineSheetMetal(py::class_<PyPart, PyDocument>& cls,
                       PyFeature (*add)(const PyPart&, doc::Feature, const std::string&));
 void defineWeld(py::class_<PyPart, PyDocument>& cls,
@@ -1135,6 +1136,7 @@ void definePart(py::module_& m) {
     py::class_<PyPart, PyDocument> partClass(m, "Part", "A part document.");
     defineAnalysis(partClass);
     definePartReferences(partClass);
+    defineConfigurations(partClass);
     defineSheetMetal(partClass, &add);
     defineWeld(partClass, &add);
     definePlastic(partClass, &add);

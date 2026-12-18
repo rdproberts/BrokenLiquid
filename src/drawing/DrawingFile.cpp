@@ -204,6 +204,9 @@ json viewJson(const View& v, const QDir& folder) {
         const QString absolute = QDir::cleanPath(QFileInfo(v.file).absoluteFilePath());
         j["file"] = str(folder.relativeFilePath(absolute));
         j["absolute"] = str(absolute);
+        if (!v.configuration.isEmpty()) {
+            j["configuration"] = str(v.configuration);
+        }
         if (!v.fileId.isNull()) {
             j["fileId"] = idOf(v.fileId);
         }
@@ -268,6 +271,7 @@ View viewFrom(const json& j, const QDir& folder) {
         const QString absolute = qstr(j, "absolute");
         v.file = QFileInfo::exists(relative) || absolute.isEmpty() || !QFileInfo::exists(absolute) ? relative : absolute;
         v.fileId = uuid(j, "fileId");
+        v.configuration = qstr(j, "configuration");
         v.orientation = valueOf(j, "orientation", kOrientationNames, Orientation::Front);
         v.turns = ((j.value("turns", 0) % 4) + 4) % 4;
     }

@@ -54,6 +54,7 @@
 #include "ui/FaceEditCommand.h"
 #include "ui/CsysCommand.h"
 #include "ui/EquationsDialog.h"
+#include "ui/ConfigurationsDialog.h"
 #include "ui/SweepLoftCommand.h"
 #include "ui/SurfaceCommand.h"
 #include "ui/OptionsDialog.h"
@@ -1013,6 +1014,15 @@ void MainWindow::registerCommands() {
     command("features.equations", tr("Equations"), "equations", QKeySequence(),
             tr("Global variables and equations that drive dimensions and feature values"),
             [this] { editEquations(); });
+    command("features.configurations", tr("Configurations"), "configurations", QKeySequence(),
+            tr("Choose or edit part configurations and exchange the table as CSV"), [this] {
+                if (m_command) {
+                    finishCommand(m_command->keepOnInterrupt());
+                }
+                if (auto* d = activeDocument()) {
+                    editConfigurations(*d, this);
+                }
+            });
     command("evaluate.check", tr("Check Geometry"), "check", QKeySequence(),
             tr("Check the visible bodies for geometry errors"), [this] { checkGeometry(); });
     command("evaluate.issues", tr("Rebuild Issues"), "issues", QKeySequence(),
@@ -1244,7 +1254,7 @@ void MainWindow::buildCommandBar() {
     m_commandBar->addFlyout(features, tr("Split"), {"features.split-body", "features.split-face", "features.scale-body"});
     m_commandBar->addFlyout(features, tr("Edit Faces"), {"features.push-pull", "features.offset-faces",
                             "features.move-faces", "features.replace-face", "features.delete-faces"});
-    m_commandBar->addGroup(features, {"features.combine", "features.equations", "insert.body"});
+    m_commandBar->addGroup(features, {"features.combine", "features.equations", "features.configurations", "insert.body"});
 
     const int sketch = m_commandBar->addTab(tr("Sketch"));
     m_sketchTab = sketch;
@@ -4334,6 +4344,19 @@ void MainWindow::runDemo(const QString& demo) {
         }
         if (demo.startsWith(QLatin1String("part"))) {
             runPartDemo(demo == QLatin1String("part-preview"));
+            if (demo == QLatin1String("part-configurations")) {
+                activeDocument()->transact(tr("Configurations"), [](doc::PartModel& m) {
+                    m.configurations.push_back({"Short", {{"Extrude1.Depth", "8mm"}}});
+                    m.configurations.push_back({"Tall", {{"Extrude1.Depth", "30mm"}}});
+                    m.activeConfiguration = "Tall";
+                    return true;
+                });
+                const auto& m = activeDocument()->model();
+                spdlog::info("demo part-configurations: {} rows, {} depth {} mm {}",
+                             m.configurations.size(), m.activeConfiguration.toStdString(),
+                             m.features.at(1).extrude.depth, m.configurationError.toStdString());
+                QTimer::singleShot(0, this, [this] { editConfigurations(*activeDocument(), this); });
+            }
             if (demo.startsWith(QLatin1String("part-ui-"))) {
                 m_activeView->viewer()->setStandardView(render::StandardView::Isometric);
                 QTimer::singleShot(150, this, [this, demo] { runContextDemo(demo); }); // once that is drawn

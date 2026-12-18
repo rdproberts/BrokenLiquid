@@ -25,7 +25,9 @@ bool same(const Curve2& a, const Curve2& b) {
 }
 
 bool same(const View& a, const View& b) {
-    const bool file = a.kind != ViewKind::Model || (a.file == b.file && a.fileId == b.fileId && a.exploded == b.exploded); // others have their parent's
+    const bool file = a.kind != ViewKind::Model ||
+                      (a.file == b.file && a.fileId == b.fileId && a.exploded == b.exploded &&
+                       a.configuration == b.configuration);
     return a.id == b.id && a.name == b.name && a.kind == b.kind && a.parent == b.parent && file &&
            a.orientation == b.orientation && a.turns == b.turns && a.side == b.side && same(a.at, b.at) &&
            a.scale == b.scale && a.aligned == b.aligned && a.hiddenLines == b.hiddenLines &&

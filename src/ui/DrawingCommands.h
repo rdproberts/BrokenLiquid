@@ -218,6 +218,8 @@ private:
     QUuid m_id;
     QString m_file; // another model
     QLabel* m_fileText = nullptr;
+    QComboBox* m_configuration = nullptr;
+    void configurationChoices(const drawing::View& view);
     QComboBox* m_orientation = nullptr;
     QComboBox* m_turns = nullptr;
     QLineEdit* m_label = nullptr;

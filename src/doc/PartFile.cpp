@@ -2,6 +2,7 @@
 
 #include "bl/Version.h"
 #include "doc/Archive.h"
+#include "doc/Configurations.h"
 #include "doc/JsonRefs.h"
 #include "doc/SheetRules.h"
 
@@ -330,8 +331,25 @@ void migrate(json& /*model*/, int /*fromSchema*/) {}
 
 } // namespace
 
-bool savePart(const PartModel& m, const QString& path, QString* error, const QByteArray& thumbnail, bool plainText) {
+bool savePart(const PartModel& part, const QString& path, QString* error, const QByteArray& thumbnail, bool plainText) {
+    std::optional<PartModel> base;
+    if (const auto* row = configuration(part, part.activeConfiguration); row && !row->cells.empty()) {
+        base.emplace(part);
+        restoreBase(*base);
+    }
+    const auto& m = base ? *base : part;
     json model;
+    if (m.configurations.size() != 1 || m.activeConfiguration != QStringLiteral("Default") ||
+        !m.configurations.front().cells.empty()) {
+        model["activeConfiguration"] = str(m.activeConfiguration);
+        for (const auto& row : m.configurations) {
+            json cells = json::object();
+            for (auto it = row.cells.cbegin(); it != row.cells.cend(); ++it) {
+                cells[str(it.key())] = str(it.value());
+            }
+            model["configurations"].push_back({{"name", str(row.name)}, {"cells", std::move(cells)}});
+        }
+    }
     if (!m.fileId.isNull()) {
         model["fileId"] = idOf(m.fileId);
     }
@@ -1248,6 +1266,20 @@ LoadedPart loadPart(const QString& path) {
             const QColor color(QString::fromStdString(model.at("appearance").get<std::string>()));
             if (color.isValid()) {
                 m.color = color;
+            }
+        }
+        if (model.contains("configurations")) {
+            m.configurations.clear();
+            for (const auto& j : model.at("configurations")) {
+                auto& row = m.configurations.emplace_back();
+                row.name = qstr(j, "name");
+                for (const auto& [key, value] : j.at("cells").items()) {
+                    row.cells.insert(QString::fromStdString(key), QString::fromStdString(value.get<std::string>()));
+                }
+            }
+            m.activeConfiguration = qstr(model, "activeConfiguration");
+            if (!configuration(m, m.activeConfiguration)) {
+                throw std::runtime_error("The active configuration is missing.");
             }
         }
         if (model.contains("equations")) {

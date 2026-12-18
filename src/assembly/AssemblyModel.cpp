@@ -117,7 +117,7 @@ bool sameInput(const AssemblyModel& a, const AssemblyModel& b) {
         const Component& y = *ownB[i];
         if (x.id != y.id || x.name != y.name || x.file != y.file || x.fileId != y.fileId ||
             !(x.placement == y.placement) || x.fixed != y.fixed || x.hidden != y.hidden || x.suppressed != y.suppressed ||
-            x.transparent != y.transparent) {
+            x.transparent != y.transparent || x.configuration != y.configuration) {
             return false;
         }
     }

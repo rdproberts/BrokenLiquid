@@ -1,4 +1,5 @@
 #include "doc/Equations.h"
+#include "doc/Configurations.h"
 
 #include "core/Expression.h"
 #include "core/Units.h"
@@ -431,6 +432,21 @@ std::vector<ModelValue> modelValues(const PartModel& model) {
     return out;
 }
 
+void restoreDimensions(PartModel& m, const QMap<QString, double>& values) {
+    std::vector<SketchFeature*> changed;
+    for (auto& slot : slotsOf(m)) {
+        if (values.contains(slot.name)) {
+            slot.set(values.value(slot.name));
+            if (slot.sketch && std::find(changed.begin(), changed.end(), slot.sketch) == changed.end()) {
+                changed.push_back(slot.sketch);
+            }
+        }
+    }
+    for (auto* sk : changed) {
+        sk->status = sketch::solve(sk->sketch).status;
+    }
+}
+
 void applyEquations(PartModel& m) {
     for (Equation& e : m.equations) {
         e.valueText.clear();
@@ -638,6 +654,22 @@ void applyEquations(PartModel& m) {
 }
 
 bool setModelValue(PartModel& model, const QString& name, const QString& expression, QString* error) {
+    const auto* active = configuration(model, model.activeConfiguration);
+    if (active && active->cells.contains(name) && !name.contains(QLatin1Char(':')) && name != "material") {
+        PartModel trial = model;
+        for (auto& row : trial.configurations) {
+            if (row.name == model.activeConfiguration) {
+                row.cells[name] = expression;
+            }
+        }
+        applyConfiguration(trial);
+        if (!trial.configurationError.isEmpty()) {
+            *error = trial.configurationError;
+            return false;
+        }
+        model = std::move(trial);
+        return true;
+    }
     if (equationSetting(model, name)) {
         *error = tr("An equation sets %1.").arg(name);
         return false;
@@ -693,6 +725,7 @@ void renameInEquations(PartModel& model, const QString& oldName, const QString& 
         return;
     }
     const std::string from = oldName.toStdString();
+    renameConfigurationTargets(model, oldName, newName);
     const std::string to = newName.toStdString();
     for (Equation& eq : model.equations) {
         const QString target = eq.target.trimmed();

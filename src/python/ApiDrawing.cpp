@@ -234,6 +234,22 @@ std::vector<std::string> exportTo(const PyDrawing& d, const py::object& path) {
 
 void defineDrawing(py::module_& m) {
     py::class_<PyView>(m, "View", "A view on a sheet.")
+        .def_property(
+            "configuration", [](const PyView& v) { return u8(v.get().configuration); },
+            [](const PyView& v, const std::string& name) {
+                const auto& item = v.get();
+                if (item.kind != drawing::ViewKind::Model) {
+                    throw Error("Choose the configuration on the parent view.");
+                }
+                const auto& entry = v.drawing.drawing().cache().get(item.file, q(name));
+                if (!entry.part) {
+                    fail(entry.error);
+                }
+                change(v.drawing, QStringLiteral("Configuration"), [&](drawing::DrawingModel& m) {
+                    m.sheetOf(v.id)->view(v.id)->configuration = q(name);
+                });
+            },
+            "Part configuration name. An empty string follows the part's active configuration.")
         .def_property_readonly("name", [](const PyView& v) { return u8(v.get().name); })
         .def_property_readonly("scale", [](const PyView& v) { return v.get().drawnScale; }, "0.5 is 1:2.")
         .def_property(

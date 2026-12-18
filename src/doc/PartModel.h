@@ -910,6 +910,20 @@ struct ExternalReference {
     bool operator==(const ExternalReference&) const = default;
 };
 
+struct Configuration {
+    QString name;
+    QMap<QString, QString> cells; // missing cells inherit the part
+    bool operator==(const Configuration&) const = default;
+};
+
+// The part values hidden by the active row. Recreated at rebuild and never serialised.
+struct ConfigurationBase {
+    QMap<QString, double> dimensions;
+    QMap<QUuid, bool> suppression;
+    QMap<QString, std::optional<QString>> properties;
+    std::optional<Material> material;
+};
+
 // The editable state of a part document. Undo/redo snapshots this whole struct.
 struct PartModel {
     // Identifies the part file, so assemblies can find it after it moved (PLAN.md 9.1). Files from
@@ -934,6 +948,10 @@ struct PartModel {
     std::optional<QColor> color; // the part's appearance: the colour of bodies without one of their own
     std::vector<CustomProperty> properties; // in the user's order
     QMap<QString, SectionSpec> sections;
+    std::vector<Configuration> configurations{{QStringLiteral("Default"), {}}};
+    QString activeConfiguration = QStringLiteral("Default");
+    ConfigurationBase baseValues;
+    QString configurationError;
     std::vector<Equation> equations; // in the order the user wrote them
     int importCount = 0;  // numbering for "Imported1", ...
     int sketchCount = 0;  // "Sketch1", ...

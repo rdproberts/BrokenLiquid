@@ -22,6 +22,7 @@ struct ModelValue {
 // Every settable value: driving sketch dimensions, then feature values (depths, radii, angles,
 // counts ...), in history order.
 std::vector<ModelValue> modelValues(const PartModel& model);
+void restoreDimensions(PartModel& model, const QMap<QString, double>& values);
 
 // Works the equations out and writes their values into the model, re-solving sketches whose
 // dimensions changed. Fills each equation's `valueText` or `error`. Called by rebuild().

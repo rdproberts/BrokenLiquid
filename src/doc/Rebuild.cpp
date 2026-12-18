@@ -1,6 +1,7 @@
 #include "doc/Rebuild.h"
 #include "doc/Surface.h"
 
+#include "doc/Configurations.h"
 #include "doc/Equations.h"
 #include "doc/PatternLayout.h"
 #include "doc/Plastic.h"
@@ -3755,7 +3756,7 @@ void rebuild(PartModel& m, const PartModel* previous) {
     const auto started = std::chrono::steady_clock::now();
     normalizeHistory(m);
     std::erase_if(m.external, [&](const auto& link) { return !m.feature(link.feature); });
-    applyEquations(m); // before the cache check: they may change features and sketches
+    applyConfiguration(m); // equations and overrides affect the reusable prefix
     const size_t n = m.features.size();
     const int rollback = m.rollback < 0 ? INT_MAX : m.rollback;
 

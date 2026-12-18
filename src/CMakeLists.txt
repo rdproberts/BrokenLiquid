@@ -97,6 +97,7 @@ add_library(bl_doc STATIC
     doc/Autosave.cpp         doc/Autosave.h
     doc/Materials.cpp        doc/Materials.h
     doc/Equations.cpp        doc/Equations.h
+    doc/Configurations.cpp   doc/Configurations.h
     doc/HoleTables.cpp       doc/HoleTables.h
     doc/ThreadTables.cpp     doc/ThreadTables.h
     doc/PartModel.h)
@@ -153,6 +154,7 @@ add_library(bl_python STATIC
     python/ApiContext.cpp
     python/ApiDrawing.cpp
     python/ApiPart.cpp
+    python/ApiConfigurations.cpp
     python/ApiAnalysis.cpp
     python/ApiSheetMetal.cpp
     python/ApiWeld.cpp
@@ -275,6 +277,7 @@ add_library(bl_ui STATIC
     ui/SurfaceCommand.cpp    ui/SurfaceCommand.h
     ui/MaterialDialog.cpp    ui/MaterialDialog.h
     ui/EquationsDialog.cpp   ui/EquationsDialog.h
+    ui/ConfigurationsDialog.cpp ui/ConfigurationsDialog.h
     ui/HomePage.cpp          ui/HomePage.h
     ui/OptionsDialog.cpp     ui/OptionsDialog.h
     ui/MainWindow.cpp        ui/MainWindow.h
