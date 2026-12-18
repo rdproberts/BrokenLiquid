@@ -2,6 +2,7 @@
 
 #include "core/Units.h"
 #include "doc/Document.h"
+#include "doc/EdgeProjection.h"
 #include "doc/Equations.h"
 #include "doc/PartExchange.h"
 #include "doc/Rebuild.h"
@@ -1941,69 +1942,7 @@ void SketchEditor::addPatternControls(PanelGroup* g, const Pattern& p, bool pick
 }
 
 int SketchEditor::convertEdge(const TopoDS_Edge& edge) {
-    Sketch& s = sk();
-    const gp_Ax3& a = m_feature.plane;
-    auto flat = [&a](const gp_Pnt& p) {
-        const gp_Vec d(a.Location(), p);
-        return P2{d.Dot(gp_Vec(a.XDirection())), d.Dot(gp_Vec(a.YDirection()))};
-    };
-    auto fix = [&s](Id id) { s.addRelation(ConstraintType::Fix, {id}); };
-    BRepAdaptor_Curve c(edge);
-    const double f = c.FirstParameter(), l = c.LastParameter();
-    if (c.GetType() == GeomAbs_Line) {
-        const P2 p = flat(c.Value(f)), q = flat(c.Value(l));
-        if (length(q - p) < 1e-9) {
-            return 0;
-        }
-        fix(s.addLine(p.x, p.y, q.x, q.y));
-        return 1;
-    }
-    if (c.GetType() == GeomAbs_Circle && c.Circle().Axis().Direction().IsParallel(a.Direction(), 1e-6)) {
-        const gp_Circ circle = c.Circle();
-        const P2 center = flat(circle.Location());
-        if (std::abs(l - f - 2.0 * kPi) < 1e-9 || BRep_Tool::IsClosed(edge)) {
-            fix(s.addCircle(center.x, center.y, circle.Radius()));
-            return 1;
-        }
-        const P2 p = flat(c.Value(f)), q = flat(c.Value(l)), m = flat(c.Value(0.5 * (f + l)));
-        auto angle = [&center](P2 x) { return std::atan2(x.y - center.y, x.x - center.x); };
-        auto wrap = [](double x) { return std::fmod(std::fmod(x, 2.0 * kPi) + 2.0 * kPi, 2.0 * kPi); };
-        const bool ccw = wrap(angle(m) - angle(p)) < wrap(angle(q) - angle(p)); // p to q the short way round passes m
-        fix(ccw ? s.addArc(center.x, center.y, p.x, p.y, q.x, q.y) : s.addArc(center.x, center.y, q.x, q.y, p.x, p.y));
-        return 1;
-    }
-    // Circles seen at an angle and ellipses: ellipses (a slanted view of one is one), unless seen
-    // edge on.
-    if (c.GetType() == GeomAbs_Circle || c.GetType() == GeomAbs_Ellipse) {
-        const bool round = c.GetType() == GeomAbs_Circle;
-        const gp_Ax2 axes = round ? c.Circle().Position() : c.Ellipse().Position();
-        const double ru = round ? c.Circle().Radius() : c.Ellipse().MajorRadius();
-        const double rv = round ? c.Circle().Radius() : c.Ellipse().MinorRadius();
-        const P2 center = flat(axes.Location());
-        const P2 u = flat(axes.Location().Translated(gp_Vec(axes.XDirection()) * ru)) - center;
-        const P2 v = flat(axes.Location().Translated(gp_Vec(axes.YDirection()) * rv)) - center;
-        const bool closed = std::abs(l - f - 2.0 * kPi) < 1e-9 || BRep_Tool::IsClosed(edge);
-        if (const Id id = addEllipseThrough(s, center, u, v, closed ? 0.0 : f, closed ? 2.0 * kPi : l)) {
-            fix(id);
-            return 1;
-        }
-    }
-    // Anything else (splines, circles and ellipses seen edge on): a polyline close to it.
-    GCPnts_QuasiUniformDeflection points(c, 0.02 * std::max(1.0, m_px * 20.0));
-    if (!points.IsDone() || points.NbPoints() < 2) {
-        return 0;
-    }
-    int added = 0;
-    P2 previous = flat(points.Value(1));
-    for (int i = 2; i <= points.NbPoints(); ++i) {
-        const P2 next = flat(points.Value(i));
-        if (length(next - previous) > 1e-9) {
-            fix(s.addLine(previous.x, previous.y, next.x, next.y));
-            ++added;
-            previous = next;
-        }
-    }
-    return added;
+    return doc::convertEdge(sk(), m_feature.plane, edge, m_px);
 }
 
 void SketchEditor::convertShape(const TopoDS_Shape& shape) {

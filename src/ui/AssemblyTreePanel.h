@@ -42,6 +42,7 @@ signals:
     void mateSelectionChanged(const QList<QUuid>& ids);
     void referenceSelected(const assembly::MateRef& ref); // a plane or an origin
     void openPartRequested(const QUuid& component);
+    void editComponentRequested(QUuid id, bool create);
     void fixRequested(const QList<QUuid>& components, bool fixed);
     void visibilityRequested(const QList<QUuid>& components, bool visible);
     void isolateRequested(const QList<QUuid>& components); // hide the others; none: show everything

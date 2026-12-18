@@ -9,6 +9,9 @@ namespace {
 
 // Cheap structural comparison: did the transaction change anything?
 bool sameModel(const PartModel& a, const PartModel& b) {
+    if (a.external != b.external) {
+        return false;
+    }
     if (a.units != b.units || a.material != b.material || a.color != b.color || a.properties != b.properties || a.importCount != b.importCount || a.bodies.size() != b.bodies.size() ||
         a.sections != b.sections ||
         a.sketchCount != b.sketchCount || a.sketches.size() != b.sketches.size() || a.rollback != b.rollback ||
@@ -100,6 +103,20 @@ void Document::restore(const PartModel& step) {
         rebuild(model, &m_model);
     }
     setModel(std::move(model));
+}
+
+void Document::refreshFromAssembly(const PartModel& part) {
+    if (m_model.fileId == part.fileId && !sameModel(part, m_model)) {
+        const bool geometry = part.sketches.size() == m_model.sketches.size() &&
+                              std::any_of(part.features.begin(), part.features.end(), [&](const Feature& f) {
+                                  const auto* current = m_model.feature(f.id);
+                                  return current && f.after != current->after;
+                              });
+        setModel(part);
+        if (geometry) {
+            markRecovered();
+        }
+    }
 }
 
 void Document::regenerate() {

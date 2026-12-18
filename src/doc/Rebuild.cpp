@@ -386,6 +386,9 @@ kernel::NamedShape extrudeTool(const SketchFeature& sk, const ExtrudeParams& p, 
             }
             upTo = r.face;
             flat = kernel::planeOfFace(r.face);
+        } else if (!p.limitSurface.IsNull()) {
+            upTo = p.limitSurface;
+            flat = kernel::planeOfFace(upTo);
         } else {
             QString why;
             const std::optional<gp_Ax3> plane = resolvePlane(p.upToPlane, state, &why);
@@ -3751,6 +3754,7 @@ std::optional<gp_Ax3> resolvePlane(const PlaneRef& ref, const BuildState& state,
 void rebuild(PartModel& m, const PartModel* previous) {
     const auto started = std::chrono::steady_clock::now();
     normalizeHistory(m);
+    std::erase_if(m.external, [&](const auto& link) { return !m.feature(link.feature); });
     applyEquations(m); // before the cache check: they may change features and sketches
     const size_t n = m.features.size();
     const int rollback = m.rollback < 0 ? INT_MAX : m.rollback;

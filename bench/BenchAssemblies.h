@@ -6,6 +6,7 @@
 // components roughly where they go, each mate taking the alignment that moves them least.
 
 #include "assembly/AssemblyModel.h"
+#include "assembly/AssemblyRebuild.h"
 
 #include <QString>
 #include <QStringList>
@@ -19,6 +20,10 @@ struct BenchAssembly {
     assembly::AssemblyModel model; // its components' files are in the folder; not rebuilt
     std::vector<std::string> problems; // a part that did not build, a face that was not found
 };
+
+// A stack of ten plates. Each sketch is projected from the plate immediately below it.
+BenchAssembly linkedPlates(const QString& folder);
+bool changeFirstPlate(assembly::AssemblyModel& m, assembly::PartCache& cache, double width);
 
 // Two leaves (one part file, used twice) turning on a pin: each moving part keeps one freedom.
 BenchAssembly hingeAssembly(const QString& folder);

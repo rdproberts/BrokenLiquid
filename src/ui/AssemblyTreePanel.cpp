@@ -405,6 +405,11 @@ void AssemblyTreePanel::addComponentActions(QMenu& menu, const QList<QUuid>& ids
         add({}, tr("Show All"), [this] { emit isolateRequested({}); });
         return;
     }
+    if (c->part && !c->assembly) {
+        add({}, tr("Edit Part in Assembly"), [this, main] { emit editComponentRequested(main, false); });
+        add({}, tr("New Part on Face or Plane…"), [this, main] { emit editComponentRequested(main, true); });
+        menu.addSeparator();
+    }
     add({}, c->fixed ? tr("Float") : tr("Fix"), [this, ids, fix = !c->fixed] { emit fixRequested(ids, fix); });
     add(icon(c->hidden ? QStringLiteral("show") : QStringLiteral("hide")), c->hidden ? tr("Show") : tr("Hide"),
         [this, ids, show = c->hidden] { emit visibilityRequested(ids, show); });

@@ -82,6 +82,65 @@ part.hole(face=base.end_cap, kind="counterbore", size="M6",
 
 } // namespace
 
+TEST_F(Python, EditInContext) {
+    run(QStringLiteral(R"(
+p = bl.new_part()
+p.box(40,30,5)
+p.save(FOLDER + 'base.blpart')
+a = bl.new_assembly()
+base = a.insert(p, at=(7,10,3), fixed=True)
+stop = a.insert(p, at=(7,10,20), fixed=True)
+top = base.faces(normal='Z')[0]
+edit = a.new_part(FOLDER + 'lid.blpart', on=top)
+lid = edit.part
+s = lid.sketches[0]
+assert len(edit.project(s, top.edges(), offset=1)) == 4
+e = edit.extrude(s, up_to=stop.faces(normal='-Z')[0])
+assert abs(lid.volume - 42*32*12) < 1e-5, lid.volume
+assert len(lid.external_references) == 3
+p.set_value('Box1.Width', 50)
+assert abs(lid.volume - 52*32*12) < 1e-5, lid.volume
+lid.freeze_all_references()
+p.set_value('Box1.Height', 8)
+assert abs(lid.volume - 52*32*12) < 1e-5
+lid.freeze_all_references(False)
+assert abs(lid.volume - 52*32*9) < 1e-5, lid.volume
+lid.save(FOLDER + 'lid.blpart')
+edit.finish()
+other = a.edit_part(base)
+try:
+    other.sketch(a.components[-1].plane('Front'))
+    assert False
+except bl.Error as exc:
+    assert 'circular' in str(exc)
+assert not p.external_references
+other.finish()
+again = a.edit_part(a.components[-1])
+key = lid.external_references[-1]['id']
+lid.freeze_reference(key)
+assert lid.external_references[-1]['frozen']
+lid.break_reference(key)
+assert len(lid.external_references) == 2
+lid.undo()
+assert len(lid.external_references) == 3
+again.finish()
+plane = a.new_part(FOLDER + 'on-plane.blpart', on=base.plane('Top'))
+assert len(plane.part.sketches) == 1
+plane.finish()
+p.save()
+a.save(FOLDER + 'stack.blasm')
+a.close()
+assert all(r['state'] == 'Out of context' or r['frozen'] for r in lid.external_references)
+lid.close()
+standalone = bl.open(FOLDER + 'lid.blpart')
+assert abs(standalone.volume - 52*32*9) < 1e-5, standalone.volume
+assert all(r['state'] == 'Out of context' for r in standalone.external_references)
+reopened = bl.open(FOLDER + 'stack.blasm')
+p.set_value('Box1.Width', 60)
+assert abs(standalone.volume - 62*32*9) < 1e-5, standalone.volume
+)"));
+}
+
 TEST_F(Python, AnalysisAndSections) {
     run(QStringLiteral(R"(
 import math

@@ -1,4 +1,5 @@
 #include "python/Api.h"
+#include "python/ApiContext.h"
 
 #include "assembly/AssemblyExchange.h"
 #include "assembly/Bom.h"
@@ -1148,7 +1149,35 @@ void defineAssembly(py::module_& m) {
         });
 
     bindMotion(m);
-    py::class_<PyAssembly, PyDocument>(m, "Assembly", "An assembly document.")
+    py::class_<PyAssembly, PyDocument> cls(m, "Assembly", "An assembly document.");
+    defineContext(m, cls, [](const PyAssembly& a, const py::object& object) {
+        if (py::isinstance<PyComponent>(object)) {
+            const auto c = object.cast<PyComponent>();
+            if (c.assembly == a) {
+                return c.id;
+            }
+        }
+        throw Error("Choose a component of this assembly.");
+    }, [](const PyAssembly& a, const py::object& on) {
+        doc::ExternalReference ref;
+        if (py::isinstance<PyFace>(on)) {
+            const auto face = on.cast<PyFace>();
+            if (face.document == a) {
+                ref.source = face.owner;
+                ref.face = face.ref;
+                return ref;
+            }
+        } else if (py::isinstance<PySide>(on)) {
+            const auto side = on.cast<PySide>();
+            if (side.assembly == a && side.ref.kind == assembly::MateRef::Kind::Plane) {
+                ref.source = side.ref.component;
+                ref.standard = side.ref.plane;
+                return ref;
+            }
+        }
+        throw Error("Choose a face or plane of a component in this assembly.");
+    });
+    cls
         .def("motion_study", [](const PyAssembly& a, const std::string& name, double seconds, int fps) {
             assembly::MotionStudy study;
             settings(study, name, seconds, fps);

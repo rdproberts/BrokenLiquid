@@ -346,6 +346,7 @@ struct ExtrudeParams {
     PointRef upToPoint;                      // Up To Vertex: a corner, a point of an edge or a reference point
     PlaneRef upToPlane;                      // Up To Surface: a default or reference plane, unless ...
     std::optional<kernel::FaceRef> upToFace; // ... a model face (flat or curved) is set
+    TopoDS_Face limitSurface; // last surface picked in another component, in part coordinates
     double draft = 0.0; // degrees the sides lean in going away from the sketch plane (out when negative)
     bool flipSide = false; // cut: remove what is outside the contours (between the same ends) instead
 
@@ -890,12 +891,32 @@ struct Equation {
     bool sameInput(const Equation& o) const { return target == o.target && expression == o.expression; }
 };
 
+struct ExternalReference {
+    enum class Kind { Support, Projection, Limit };
+    Kind kind = Kind::Support;
+    QUuid id = QUuid::createUuid();
+    QUuid feature;
+    QUuid assembly, owner, source, sourceFile; // occurrence path through the owning assembly
+    QString component;
+    kernel::FaceRef face;
+    std::vector<kernel::EdgeRef> edges;
+    int standard = -1;
+    QUuid plane;
+    std::vector<int> curves;
+    double offset = 0;
+    bool frozen = false;
+    QString status; // empty outside the assembly, never saved
+
+    bool operator==(const ExternalReference&) const = default;
+};
+
 // The editable state of a part document. Undo/redo snapshots this whole struct.
 struct PartModel {
     // Identifies the part file, so assemblies can find it after it moved (PLAN.md 9.1). Files from
     // before file ids get one when they are next saved.
     QUuid fileId = QUuid::createUuid();
     std::vector<Feature> features;       // the history, in order
+    std::vector<ExternalReference> external;
     std::vector<SketchFeature> sketches; // sketch data (their history entries are in `features`)
     std::vector<Body> bodies;            // rebuild output, with the user's names/colours
     std::vector<Body> awayBodies;        // names/colours of those a rolled back or suppressed feature makes

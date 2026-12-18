@@ -84,6 +84,7 @@ add_library(bl_doc STATIC
     doc/DocumentBase.cpp     doc/DocumentBase.h
     doc/JsonRefs.cpp         doc/JsonRefs.h
     doc/Rebuild.cpp          doc/Rebuild.h
+    doc/EdgeProjection.cpp   doc/EdgeProjection.h
     doc/Surface.cpp          doc/Surface.h
     doc/Plastic.cpp          doc/Plastic.h
     doc/Weld.cpp             doc/Weld.h
@@ -113,6 +114,7 @@ add_library(bl_assembly STATIC
     assembly/AssemblyFile.cpp     assembly/AssemblyFile.h
     assembly/AssemblyModel.cpp    assembly/AssemblyModel.h
     assembly/AssemblyRebuild.cpp  assembly/AssemblyRebuild.h
+    assembly/Context.cpp          assembly/Context.h
     assembly/Bom.cpp              assembly/Bom.h
     assembly/Interference.cpp     assembly/Interference.h
     assembly/Mass.cpp             assembly/Mass.h
@@ -148,6 +150,7 @@ target_link_libraries(bl_drawing PUBLIC bl::assembly)
 add_library(bl_python STATIC
     python/Api.cpp           python/Api.h
     python/ApiAssembly.cpp
+    python/ApiContext.cpp
     python/ApiDrawing.cpp
     python/ApiPart.cpp
     python/ApiAnalysis.cpp
@@ -208,6 +211,7 @@ target_link_libraries(bl_render
 add_library(bl_ui STATIC
     ui/AssemblyTreePanel.cpp      ui/AssemblyTreePanel.h
     ui/MainWindowAssembly.cpp
+    ui/MainWindowEditPart.cpp
     ui/SheetView.cpp         ui/SheetView.h
     ui/DrawingTreePanel.cpp  ui/DrawingTreePanel.h
     ui/DrawingDialogs.cpp    ui/DrawingDialogs.h
