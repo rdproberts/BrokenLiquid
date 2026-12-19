@@ -59,6 +59,7 @@
 #include "ui/SweepLoftCommand.h"
 #include "ui/SurfaceCommand.h"
 #include "ui/OptionsDialog.h"
+#include "ui/Controller.h"
 #include "ui/PlaneCommand.h"
 #include "ui/PropertyPanel.h"
 #include "ui/ResourcePane.h"
@@ -1204,6 +1205,7 @@ void MainWindow::buildQuickAccess() {
         }
     });
     addAction(focusSearch);
+    startController(this, *m_registry, focusSearch, [this] { return activeView(); });
 
     addToolBar(Qt::TopToolBarArea, bar);
     addToolBarBreak(Qt::TopToolBarArea);
@@ -4351,6 +4353,9 @@ void MainWindow::runDemo(const QString& demo) {
         }
         if (demo.startsWith(QLatin1String("part"))) {
             runPartDemo(demo == QLatin1String("part-preview"));
+            if (demo == QLatin1String("part-controller")) {
+                demoController(this);
+            }
             if (demo == QLatin1String("part-configurations")) {
                 activeDocument()->transact(tr("Configurations"), [](doc::PartModel& m) {
                     m.configurations.push_back({"Short", {{"Extrude1.Depth", "8mm"}}});

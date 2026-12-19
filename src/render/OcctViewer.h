@@ -11,6 +11,7 @@
 #include <gp_Ax3.hxx>
 #include <gp_Pln.hxx>
 
+#include "core/SixAxis.h"
 #include "doc/Rendering.h"
 #include "render/Navigation.h"
 
@@ -71,6 +72,7 @@ public:
     void fitAll();
     void zoomBy(double factor);                 // about the middle
     void turn(double rightDeg, double upDeg);   // the view about the model, as by the arrow keys
+    void navigate(const sixaxis::Motion& step, bool first);
     void setStandardView(StandardView v);
     // Looks straight at a plane with the given outward normal.
     void normalTo(const gp_Dir& normal);

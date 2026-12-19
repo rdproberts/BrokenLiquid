@@ -3,6 +3,7 @@
 #include "core/Settings.h"
 #include "render/Navigation.h"
 #include "ui/KeyboardPage.h"
+#include "ui/Controller.h"
 
 #include <QCheckBox>
 #include <QComboBox>
@@ -191,6 +192,9 @@ QWidget* OptionsDialog::makeAppSettings() {
     m_stlFormat->addItem(tr("Text (ASCII)"), true);
     exporting->addRow(tr("STL files"), m_stlFormat);
 
+    m_controller = new ControllerPage(paged.widget);
+    paged.addPage(tr("3D Mouse"), tr("Control the active view with a six-axis device."), m_controller);
+
     m_pages = paged.list;
     paged.list->setCurrentRow(0);
     return paged.widget;
@@ -227,13 +231,14 @@ void OptionsDialog::showKeyboard() {
 }
 
 void OptionsDialog::loadAll(const Settings& settings) {
-    for (const Page page : {General, View, DefaultUnits, Files, Export}) {
+    for (const Page page : {General, View, DefaultUnits, Files, Export, Controller}) {
         load(settings, page);
     }
 }
 
 void OptionsDialog::load(const Settings& s, Page page) {
     switch (page) {
+    case Controller: m_controller->load(sixaxis::Options::read(s)); break;
     case General:
         m_theme->setCurrentIndex(m_theme->findData(QString::fromStdString(s.get<std::string>("ui.theme", "light"))));
         m_scale->setCurrentIndex(std::max(0, m_scale->findData(s.get<int>("ui.scale", 100))));
@@ -294,6 +299,7 @@ void OptionsDialog::accept() {
     s.set("ui.scale", m_scale->currentData().toInt());
     s.set("app.showSplash", m_splash->isChecked());
     s.set("updates.check", m_updates->isChecked());
+    m_controller->options().write(s);
     s.set("view.mouse.navigation", m_navigation->currentData().toString().toStdString());
     s.set("view.mouse.reverseZoom", m_reverseZoom->isChecked());
     s.set("ui.contextToolbar", m_contextToolbar->isChecked());
