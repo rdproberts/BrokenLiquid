@@ -133,7 +133,7 @@ void defineContext(py::module_& m, py::class_<PyAssembly, PyDocument>& cls,
     }, "component"_a, "Edit a component in place. The returned PartEdit holds the part and its assembly.")
     .def("new_part", [support](const PyAssembly& a, const py::object& path, const py::object& on) {
         QUuid id;
-        const auto why = assembly::newContextPart(a.assembly(), pathOf(path), support(a, on), id);
+        const auto why = assembly::newContextPart(a.assembly(), outputPath(path), support(a, on), id);
         if (!why.isEmpty()) {
             fail(why);
         }

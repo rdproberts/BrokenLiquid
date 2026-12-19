@@ -206,6 +206,8 @@ QString Server::referenceFor(const QString& reference, const QString& word) {
     return found.isEmpty() ? QStringLiteral("Nothing in the reference mentions \"%1\".").arg(word.trimmed()) : found.join(QStringLiteral("\n\n"));
 }
 
+QString Server::instructions() const { return QString::fromUtf8(kInstructions).arg(m_backend.where()); }
+
 QJsonObject Server::callTool(const QString& name, const QJsonObject& arguments) {
     if (name == QLatin1String("python")) {
         const QJsonValue code = arguments.value("code");
@@ -223,7 +225,7 @@ QJsonObject Server::callTool(const QString& name, const QJsonObject& arguments) 
         }
         return result(Reply{referenceFor(m_reference, arguments.value("search").toString()), false, {}});
     }
-    // picture
+    if (name != QLatin1String("picture")) return result({QStringLiteral("Unknown tool."), true, {}});
     const QString view = arguments.value("view").toString(QStringLiteral("iso"));
     static const QStringList views{"iso", "front", "back", "top", "bottom", "left", "right"};
     if (!views.contains(view)) {
@@ -265,7 +267,7 @@ QByteArray Server::handle(const QByteArray& message) {
             {"protocolVersion", version},
             {"capabilities", QJsonObject{{"tools", QJsonObject{{"listChanged", false}}}}},
             {"serverInfo", QJsonObject{{"name", "brokenliquid"}, {"title", "BrokenLiquid"}, {"version", QString::fromLatin1(kVersion)}}},
-            {"instructions", QString::fromUtf8(kInstructions).arg(m_backend.where())},
+            {"instructions", instructions()},
         });
     }
     if (method == QLatin1String("ping")) {

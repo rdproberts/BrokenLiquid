@@ -44,8 +44,10 @@ public:
     // The sections of `reference` that mention `word` (all of it when `word` is empty).
     static QString referenceFor(const QString& reference, const QString& word);
 
-private:
+    QString instructions() const;
     QJsonObject callTool(const QString& name, const QJsonObject& arguments);
+
+private:
 
     Backend& m_backend;
     QString m_reference;

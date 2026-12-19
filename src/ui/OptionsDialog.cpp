@@ -4,6 +4,7 @@
 #include "render/Navigation.h"
 #include "ui/KeyboardPage.h"
 #include "ui/Controller.h"
+#include "ui/AssistantOptions.h"
 
 #include <QCheckBox>
 #include <QComboBox>
@@ -194,6 +195,8 @@ QWidget* OptionsDialog::makeAppSettings() {
 
     m_controller = new ControllerPage(paged.widget);
     paged.addPage(tr("3D Mouse"), tr("Control the active view with a six-axis device."), m_controller);
+    m_assistant = new AssistantOptions(paged.widget);
+    paged.addPage(tr("Assistant"), tr("Choose your server. Test requests its model list."), m_assistant);
 
     m_pages = paged.list;
     paged.list->setCurrentRow(0);
@@ -230,8 +233,13 @@ void OptionsDialog::showKeyboard() {
     m_pages->setCurrentRow(Keyboard);
 }
 
+void OptionsDialog::showAssistant() {
+    m_tabs->setCurrentIndex(0);
+    m_pages->setCurrentRow(Assistant);
+}
+
 void OptionsDialog::loadAll(const Settings& settings) {
-    for (const Page page : {General, View, DefaultUnits, Files, Export, Controller}) {
+    for (const Page page : {General, View, DefaultUnits, Files, Export, Controller, Assistant}) {
         load(settings, page);
     }
 }
@@ -239,6 +247,7 @@ void OptionsDialog::loadAll(const Settings& settings) {
 void OptionsDialog::load(const Settings& s, Page page) {
     switch (page) {
     case Controller: m_controller->load(sixaxis::Options::read(s)); break;
+    case Assistant: m_assistant->load(s); break;
     case General:
         m_theme->setCurrentIndex(m_theme->findData(QString::fromStdString(s.get<std::string>("ui.theme", "light"))));
         m_scale->setCurrentIndex(std::max(0, m_scale->findData(s.get<int>("ui.scale", 100))));
@@ -295,6 +304,7 @@ void OptionsDialog::resetAll() {
 
 void OptionsDialog::accept() {
     Settings& s = Settings::global();
+    if (!m_assistant->save(s)) return;
     s.set("ui.theme", m_theme->currentData().toString().toStdString());
     s.set("ui.scale", m_scale->currentData().toInt());
     s.set("app.showSplash", m_splash->isChecked());

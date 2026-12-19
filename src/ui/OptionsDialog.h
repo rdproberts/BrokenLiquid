@@ -22,6 +22,7 @@ namespace bl::ui {
 class CommandRegistry;
 class KeyboardPage;
 class ControllerPage;
+class AssistantOptions;
 
 // Tools > Options (PLAN.md 7.7): application settings are per user (Settings), document settings
 // belong to the active document and change through an undoable transaction.
@@ -33,6 +34,7 @@ public:
 
     void showDocumentSettings();
     void showKeyboard();
+    void showAssistant();
 
     // After exec(): the document units if the user changed them.
     std::optional<Units> changedDocumentUnits() const { return m_changedUnits; }
@@ -42,7 +44,7 @@ public:
 private:
     QWidget* makeAppSettings();
     QWidget* makeDocumentSettings(const Units& units);
-    enum Page { General, View, Keyboard, DefaultUnits, Files, Export, Controller };
+    enum Page { General, View, Keyboard, DefaultUnits, Files, Export, Controller, Assistant };
     void load(const Settings& settings, Page page); // one page's fields
     void loadAll(const Settings& settings);
     void resetPage(); // the one shown; takes effect with OK
@@ -62,6 +64,7 @@ private:
     QCheckBox* m_colorBlind = nullptr;
     KeyboardPage* m_keyboard = nullptr;
     ControllerPage* m_controller = nullptr;
+    AssistantOptions* m_assistant = nullptr;
     QComboBox* m_defaultUnits = nullptr;
     QSpinBox* m_defaultDecimals = nullptr;
     QSpinBox* m_recentMax = nullptr;

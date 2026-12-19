@@ -934,7 +934,7 @@ std::optional<QColor> colorFrom(const py::object& value) {
 py::object colorTo(const std::optional<QColor>& c) { return c ? py::object(py::str(u8(c->name()))) : py::object(py::none()); }
 
 void exportPart(const PyPart& part, const py::object& path, const std::string& quality) {
-    const QString file = pathOf(path);
+    const QString file = outputPath(path);
     const std::optional<kernel::ExportFormat> format = kernel::exportFormatFor(file.toStdWString());
     if (!format) {
         throw Error("The file name has to end in .step, .iges, .brep, .stl, .obj, .glb or .3mf.");

@@ -44,6 +44,7 @@ public:
     // assistants working through the MCP server (PLAN.md 6.13).
     int runKept(const QString& text, const QString& name = QStringLiteral("<assistant>"));
     void forgetKept(); // starts the kept names afresh
+    void forgetPanel();
 
     // The console: one line at a time.
     enum class Push {

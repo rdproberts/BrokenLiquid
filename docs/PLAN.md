@@ -681,6 +681,23 @@ assistant's app starts. Help > Connect an AI Assistant shows the settings to giv
 - Scripts run with the user's rights, as scripts from the Tools menu do. The server only answers
   on standard output; anything else printed there goes to standard error.
 
+### 6.14 Assistant panel
+
+View > Assistant opens a dock, closed by default. In Options > Assistant enter the server's
+base address and model name. Local servers work too. Test asks for the model list. The optional
+key is kept separately from settings. No request goes out until Test or Send. Before the first
+conversation with a remote address, the panel explains what will be shared and asks permission.
+
+The panel streams replies and uses the four tools of §6.13 in the window. Expand a step for its
+arguments and result. Pictures stay in the window unless enabled for the model. Each Python call
+is one undo step per changed document. Stop or Esc interrupts it. The default limit is 25 tool
+calls per message. Send another message to continue.
+
+The panel asks before file changes and program launches. Allow once, allow for this conversation
+or deny. New conversation clears the history, Python names and permissions. These checks cover
+the application's file commands and audited Python operations. Scripts retain the user's system
+rights. Only connect to a server you trust.
+
 ---
 
 ## 7. UI specification
@@ -1353,7 +1370,7 @@ from PCB (Gerber) files as sketches. **M**
 |---|---|---|
 | 3D mouse (6-DOF device) support | M | |
 | Navigation presets: the mouse and key schemes people bring from other CAD tools | S | The §7.6 defaults stay the default |
-| Assistant panel in the window | M | Uses the MCP tools of §6.13 with a model the user chooses, local models included; asks before running anything that writes files |
+| Assistant panel in the window (§6.14) | M | Uses the tools of §6.13 with a model the user chooses, including local models. Asks before file changes and program launches. |
 | Report a Problem | S | A prefilled issue draft (version, log, the last command, an optional screenshot) that the user reads and sends; nothing is sent by itself |
 | Plugins run only after the user approves their exact contents, and again after they change | S | A hash of the plugin's files, shown with what it asks to do |
 | `blcli run --param name=value`; a plain-text form of part files for version-control diffs | S | |

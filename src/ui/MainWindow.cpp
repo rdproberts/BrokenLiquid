@@ -9,6 +9,7 @@
 #include "ui/AnalysisCommand.h"
 #include "ui/AssemblyTreePanel.h"
 #include "ui/AssistantLink.h"
+#include "ui/AssistantPanel.h"
 
 #include "bl/Version.h"
 #include "core/CrashHandler.h"
@@ -563,6 +564,8 @@ void MainWindow::registerCommands() {
             });
 
     // View
+    command("view.assistant", tr("Assistant"), "assistant-panel", QKeySequence(),
+            tr("Open a conversation in the Assistant panel"), [this] { showAssistantPanel(); });
     command("view.fit", tr("Zoom to Fit"), "view-fit", QKeySequence(Qt::Key_F), tr("Fit the model in the window"),
             onEither([](render::OcctViewer& v) { v.fitAll(); }, [](SheetView& s) { s.fit(); }));
     command("view.zoomArea", tr("Zoom to Area"), "view-zoom-area", QKeySequence(),
@@ -1071,6 +1074,7 @@ void MainWindow::buildMenus() {
                   "edit.showAll", "edit.appearance", nullptr, "edit.rebuild"});
 
     QMenu* view = menuBar()->addMenu(tr("&View"));
+    addAll(view, {"view.assistant", nullptr});
     addAll(view, {"view.fit", "view.zoomArea", "view.zoomIn", "view.zoomOut", "view.previous", nullptr});
     QMenu* orient = view->addMenu(icon(QStringLiteral("view-orientation"), tr("Orientation")), tr("Orientation"));
     addAll(orient, {"view.front", "view.back", "view.left", "view.right", "view.top", "view.bottom", nullptr,
@@ -3471,16 +3475,28 @@ void MainWindow::updateUnitsStatus() {
     }
 }
 
-void MainWindow::showOptions(bool documentPage) {
+void MainWindow::showAssistantPanel() {
+    if (!m_assistantPanel) {
+        m_assistantPanel = new AssistantPanel(*this, [this] { showOptions(false, true); });
+        addDockWidget(Qt::RightDockWidgetArea, m_assistantPanel);
+    }
+    m_assistantPanel->show();
+    m_assistantPanel->raise();
+    m_assistantPanel->refresh();
+}
+
+void MainWindow::showOptions(bool documentPage, bool assistantPage) {
     const doc::DocumentBase* d = m_activeView ? m_activeView->base() : nullptr;
     const Units current = units();
     OptionsDialog dialog(*m_registry, d ? &current : nullptr, d ? d->title() : QString(), this);
+    if (assistantPage) dialog.showAssistant();
     if (documentPage) {
         dialog.showDocumentSettings();
     }
     if (dialog.exec() != QDialog::Accepted) {
         return;
     }
+    if (m_assistantPanel) m_assistantPanel->refresh();
     saveShortcuts();
     Settings::global().save();
     const QString theme = q(Settings::global().get<std::string>("ui.theme", "light"));
@@ -3864,6 +3880,11 @@ void MainWindow::runDemo(const QString& demo) {
     }
     if (demo.startsWith(QLatin1String("drawing"))) {
         runDrawingDemo(demo);
+        return;
+    }
+    if (demo == QLatin1String("assistant-panel")) {
+        showAssistantPanel();
+        m_assistantPanel->demo();
         return;
     }
     if (demo == QLatin1String("assistant")) {
@@ -5937,7 +5958,7 @@ void MainWindow::runSmokeTest(const QString& pngPath, const QString& demo) {
                                demo.startsWith(QLatin1String("sweep")) || demo.startsWith(QLatin1String("loft")) ||
                                demo.startsWith(QLatin1String("assembly")) || demo.startsWith(QLatin1String("drawing")) ||
                                demo.startsWith(QLatin1String("python")) || demo.startsWith(QLatin1String("save")) ||
-                               demo == QLatin1String("assistant");
+                               demo.startsWith(QLatin1String("assistant"));
             const bool assembly = demo.startsWith(QLatin1String("assembly")) || demo.startsWith(QLatin1String("drawing-assembly"));
             if (assembly && !m_activeView) {
                 openDemoAssembly(demo == QLatin1String("assembly-motion"));
@@ -5949,7 +5970,7 @@ void MainWindow::runSmokeTest(const QString& pngPath, const QString& demo) {
             QTimer::singleShot(settle, this, [this, demo] { runDemo(demo); });
             // Drawing demos click on the sheet once it is shown.
             const int work = demo == QLatin1String("part-primitives") ? 5000
-                           : demo.startsWith(QLatin1String("drawing")) || demo == QLatin1String("assistant") ? 3000
+                           : demo.startsWith(QLatin1String("drawing")) || demo.startsWith(QLatin1String("assistant")) ? 3000
                                                                                                             : 900;
             QTimer::singleShot(settle + work, this, [this, pngPath] {
                 QWidget* popup = QApplication::activePopupWidget();

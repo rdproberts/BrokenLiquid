@@ -1,4 +1,6 @@
 #include "python/Api.h"
+#include "python/WriteCheck.h"
+#include "core/Paths.h"
 
 #include <nlohmann/json.hpp>
 
@@ -120,6 +122,8 @@ void defineRendering(py::module_& m, py::class_<PyDocument>& document) {
         return result;
     }, "Built-in and user appearances by name.");
     m.def("save_appearance", [](const std::string& name, const py::object& value) {
+        WriteCheck::confirm(QObject::tr("Save appearance in %1").arg(
+            QString::fromStdWString((paths::configDir() / "appearances.json").wstring())));
         const auto why = doc::saveAppearance(q(name), finish(value));
         if (!why.isEmpty()) {
             fail(why);
@@ -152,7 +156,7 @@ void defineRendering(py::module_& m, py::class_<PyDocument>& document) {
         if (auto why = doc::validate(settings); !why.isEmpty()) {
             fail(why);
         }
-        if (auto why = host().renderImage(d.get(), pathOf(path), settings); !why.isEmpty()) {
+        if (auto why = host().renderImage(d.get(), outputPath(path), settings); !why.isEmpty()) {
             fail(why);
         }
     }, "path"_a, "width"_a = 1920, "height"_a = 1080, "samples"_a = 64, "transparent"_a = false,
