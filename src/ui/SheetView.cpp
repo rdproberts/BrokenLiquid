@@ -169,6 +169,15 @@ void SheetView::zoomBy(double factor) {
     setPlacement(scale, {middle.x() - fixed.x * scale, middle.y() + fixed.y * scale});
 }
 
+void SheetView::navigate(const sixaxis::Motion& step, bool first) {
+    if (m_scale <= 0) return;
+    if (first) rememberPlacement();
+    const QPointF middle = area().center();
+    const double scale = std::clamp(m_scale * std::exp(step.zoom), 0.05, 400.);
+    const QPointF pan = QPointF(step.x, -step.y) * area().height();
+    setPlacement(scale, middle + (m_origin - middle) * (scale / m_scale) + pan);
+}
+
 void SheetView::armZoomArea() {
     m_zoomArea = true;
     setCursor(Qt::CrossCursor);

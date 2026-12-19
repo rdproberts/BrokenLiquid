@@ -29,6 +29,7 @@ add_executable(bl_tests
     test_joints.cpp
     test_problem_report.cpp
     test_navigation.cpp
+    test_controller.cpp
     test_standard_parts.cpp
     test_dxf.cpp
     test_features.cpp

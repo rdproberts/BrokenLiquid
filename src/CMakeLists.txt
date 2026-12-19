@@ -5,6 +5,7 @@ add_library(bl_core STATIC
     core/Log.cpp
     core/Paths.cpp
     core/Settings.cpp
+    core/SixAxis.cpp         core/SixAxis.h
     core/CrashHandler.cpp    core/CrashHandler.h
     core/Release.cpp         core/Release.h
     core/ProcessInfo.cpp     core/ProcessInfo.h
@@ -203,6 +204,8 @@ add_dependencies(bl_python bl_python_library)
 add_library(bl_render STATIC
     render/AnalysisDisplay.cpp render/AnalysisDisplay.h
     render/OcctViewer.cpp
+    render/ControllerMotion.cpp render/ControllerMotion.h
+    render/ControllerInput.cpp render/ControllerInput.h
     render/Rendering.cpp
     render/Navigation.cpp    render/Navigation.h
     render/NativeWindow.cpp  render/NativeWindow.h
@@ -211,7 +214,7 @@ add_library(bl_render STATIC
 add_library(bl::render ALIAS bl_render)
 target_link_libraries(bl_render
     PUBLIC  bl::kernel bl::doc Qt6::Widgets Qt6::OpenGLWidgets
-    PRIVATE Qt6::OpenGL $<$<PLATFORM_ID:Windows>:opengl32>)
+    PRIVATE Qt6::OpenGL $<$<PLATFORM_ID:Windows>:opengl32;hid;user32>)
 
 # --- ui: main window and panels ---------------------------------------------------------------------
 add_library(bl_ui STATIC
@@ -285,6 +288,7 @@ add_library(bl_ui STATIC
     ui/ConfigurationsDialog.cpp ui/ConfigurationsDialog.h
     ui/HomePage.cpp          ui/HomePage.h
     ui/OptionsDialog.cpp     ui/OptionsDialog.h
+    ui/Controller.cpp        ui/Controller.h
     ui/MainWindow.cpp        ui/MainWindow.h
     ui/HelpWindow.cpp        ui/HelpWindow.h
     ui/MainWindowBench.cpp

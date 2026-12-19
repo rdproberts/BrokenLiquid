@@ -1,5 +1,6 @@
 #pragma once
 
+#include "core/SixAxis.h"
 #include "drawing/Display.h"
 #include "drawing/DrawingDocument.h"
 
@@ -61,6 +62,7 @@ public:
 
     void fit();
     void zoomBy(double factor); // about the middle
+    void navigate(const sixaxis::Motion& step, bool first);
     void armZoomArea();         // the next drag zooms into a rectangle
     bool previousView();
     void setReverseWheelZoom(bool reverse) { m_reverseWheel = reverse; }
