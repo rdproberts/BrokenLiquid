@@ -21,6 +21,28 @@
 
 namespace bl::bench {
 
+doc::PartModel scannedBlock() {
+    doc::PartModel m;
+    m.bodies.emplace_back().shape = BRepPrimAPI_MakeBox(40, 40, 40).Shape();
+    auto cloud = std::make_shared<doc::PointCloud>();
+    cloud->name = QStringLiteral("Block");
+    for (int i = 0; i < 100000; ++i) {
+        const double u = (i % 199 + 1) / 5., v = (i / 199 % 199 + 1) / 5.;
+        const double w = (i / 3) % 2 ? 40 : 0;
+        gp_Pnt q = i % 3 == 0 ? gp_Pnt(u, v, w) : i % 3 == 1 ? gp_Pnt(w, u, v) : gp_Pnt(v, w, u);
+        cloud->points.push_back({gp_Pnt(50 - q.Y(), 3 + q.X(), 2 + q.Z()), {}, {}});
+    }
+    m.scan = cloud;
+    return m;
+}
+
+doc::Comparison fitBlock(doc::PartModel& m) {
+    const doc::PointPairs pairs{{{50, 3, 2}, {0, 0, 0}}, {{50, 43, 2}, {40, 0, 0}},
+                                {{10, 3, 2}, {0, 40, 0}}};
+    m.scan = doc::alignCloud(m, pairs, 10);
+    return doc::compareCloud(m);
+}
+
 namespace {
 
 QUuid addSketch(doc::PartModel& m, double z, const std::function<void(sketch::Sketch&)>& draw) {

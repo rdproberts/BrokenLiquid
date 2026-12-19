@@ -280,6 +280,9 @@ DocumentView::DocumentView(doc::DocumentBase* document, CommandRegistry& registr
         m_viewer->setInput(m_dragger.get());
     }
     connect(m_base, &doc::DocumentBase::modelChanged, this, [this] {
+        if (m_scanCompared) {
+            displayScan();
+        }
         if (!m_flatId.isNull()) {
             toggleFlatPattern();
         } else {
@@ -300,7 +303,7 @@ bool DocumentView::hasGeometry() const {
         const auto& components = m_assembly->model().components;
         return std::any_of(components.begin(), components.end(), [](const assembly::Component& c) { return c.part; });
     }
-    return m_document && !m_document->model().bodies.empty();
+    return m_document && (!m_document->model().bodies.empty() || m_document->model().scan);
 }
 
 void DocumentView::showAssembly(const assembly::AssemblyModel& model) {
@@ -469,6 +472,9 @@ void DocumentView::sync() {
         return;
     }
     const doc::PartModel& model = m_document->model();
+    if (model.scan != m_scan) {
+        displayScan();
+    }
     const Handle(AIS_InteractiveContext)& ctx = m_viewer->context();
     const std::vector<doc::Body>& bodies = m_override ? *m_override : model.bodies;
     const bool changed = m_finishes != model.scene.finishes;
@@ -613,7 +619,7 @@ void DocumentView::sync() {
         m_planes.push_back(prs);
     }
 
-    if (!m_fitted && !model.bodies.empty() && m_viewer->isGlReady()) {
+    if (!m_fitted && (!model.bodies.empty() || model.scan) && m_viewer->isGlReady()) {
         m_fitted = true;
         m_viewer->setStandardView(render::StandardView::Isometric);
     }

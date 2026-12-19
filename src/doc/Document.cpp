@@ -11,7 +11,8 @@ namespace {
 // Cheap structural comparison: did the transaction change anything?
 bool sameModel(const PartModel& a, const PartModel& b) {
     if (a.external != b.external || a.configurations != b.configurations ||
-        a.activeConfiguration != b.activeConfiguration || a.scene != b.scene) {
+        a.activeConfiguration != b.activeConfiguration || a.scene != b.scene ||
+        a.scan != b.scan) {
         return false;
     }
     if (a.units != b.units || a.material != b.material || a.color != b.color || a.properties != b.properties || a.importCount != b.importCount || a.bodies.size() != b.bodies.size() ||

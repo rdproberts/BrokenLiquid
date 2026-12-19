@@ -362,6 +362,9 @@ bool savePart(const PartModel& part, const QString& path, QString* error, const 
     if (m.scene != Scene{}) {
         model["scene"] = sceneJson(m.scene);
     }
+    if (m.scan) {
+        model["pointCloud"] = packCloud(*m.scan).toBase64().toStdString();
+    }
     if (m.color) {
         model["appearance"] = str(m.color->name(QColor::HexRgb));
     }
@@ -1244,6 +1247,10 @@ LoadedPart loadPart(const QString& path) {
         m.units.system = units::systemFromName(u.value("system", std::string("mm"))).value_or(UnitSystem::Millimetre);
         m.units.decimals = u.value("decimals", 2);
         m.units.angleDecimals = u.value("angleDecimals", 2);
+        if (model.contains("pointCloud")) {
+            m.scan = unpackCloud(QByteArray::fromBase64(QByteArray::fromStdString(
+                model.at("pointCloud").get<std::string>()), QByteArray::AbortOnBase64DecodingErrors));
+        }
         if (model.contains("material")) {
             const json& mat = model.at("material");
             m.material.name = QString::fromStdString(mat.value("name", std::string()));

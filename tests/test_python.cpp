@@ -257,6 +257,33 @@ assert a.scene == old
 )"));
 }
 
+TEST_F(Python, Manufacturing) {
+    write("scan.xyz", "2 0 0\n3 0 0\n2 1 0\n");
+    write("board.gbr", "%FSLAX24Y24*%%MOMM*%X0Y0D02*X100000Y0D01*X100000Y100000D01*X0Y100000D01*X0Y0D01*M02*");
+    write("drills.drl", "M48\nMETRIC,TZ\nT1C2\n%\nT1\nX5000Y5000\nM30\n");
+    run(QStringLiteral(R"(
+import math
+p = bl.new_part()
+p.box(10,10,10)
+assert p.insert_point_cloud(FOLDER+'scan.xyz') == 3
+p.align_point_cloud([((2,0,0),(0,0,0)), ((3,0,0),(1,0,0)), ((2,1,0),(0,1,0))])
+c = p.compare_point_cloud()
+assert len(c['distances']) == 3 and c['max'] < 1e-7 and c['rms'] < 1e-7
+assert isinstance(bl.slicers(), list)
+for attempt in (lambda: p.send_to_slicer('missing-3mf-handler'),
+                lambda: p.align_point_cloud([((1,2,3),(1,2,3))]),
+                lambda: p.insert_point_cloud(FOLDER+'gone.xyz')):
+    try: attempt()
+    except bl.Error: pass
+    else: raise AssertionError()
+assert c == p.compare_point_cloud()
+b = bl.new_part()
+sk = b.import_board(FOLDER+'board.gbr', FOLDER+'drills.drl')
+b.extrude(sk, 1.6)
+assert abs(b.volume - (100-math.pi)*1.6) < 1e-5
+)"));
+}
+
 TEST_F(Python, AnalysisAndSections) {
     run(QStringLiteral(R"(
 import math

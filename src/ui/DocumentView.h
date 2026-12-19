@@ -1,6 +1,7 @@
 #pragma once
 
 #include "doc/Section.h"
+#include "doc/PointCloud.h"
 #include "kernel/Naming.h"
 #include "render/OcctViewer.h"
 #include "render/SketchPresentation.h"
@@ -106,6 +107,7 @@ public:
     void toggleFlatPattern(const QUuid& id = {});
     // Motion playback changes the view only, leaving the design placements untouched.
     void showAssembly(const assembly::AssemblyModel& model);
+    void displayScan(const doc::Comparison* comparison = nullptr);
 
 private:
     void sync();
@@ -145,6 +147,9 @@ private:
     QUuid m_flatId;
     Handle(AIS_InteractiveObject) m_bendLines;
     bool m_fitted = false;
+    doc::Scan m_scan;
+    bool m_scanCompared = false;
+    Handle(AIS_InteractiveObject) m_scanObject;
 };
 
 } // namespace bl::ui

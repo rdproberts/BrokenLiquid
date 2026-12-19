@@ -3,6 +3,7 @@
 #include "core/Units.h"
 #include "doc/Rendering.h"
 #include "doc/Section.h"
+#include "doc/PointCloud.h"
 #include "doc/ThreadTables.h"
 #include "kernel/Curves.h"
 #include "kernel/Import.h"
@@ -946,6 +947,7 @@ struct PartModel {
     int rollback = -1;                   // features from this index on are rolled back (-1: none)
     Units units;
     Material material;
+    Scan scan; // measured points, shared by undo steps and excluded from the solid
     std::optional<QColor> color; // the part's appearance: the colour of bodies without one of their own
     Scene scene;
     std::vector<CustomProperty> properties; // in the user's order

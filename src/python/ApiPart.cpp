@@ -1141,6 +1141,7 @@ void definePart(py::module_& m) {
     defineSheetMetal(partClass, &add);
     defineWeld(partClass, &add);
     definePlastic(partClass, &add);
+    defineManufacturing(m, partClass);
     partClass
         .def("sketch", &newSketch, "on"_a = "Front", "name"_a = "",
              "A new sketch on \"Front\", \"Top\", \"Right\", a plane feature or a flat face.")
