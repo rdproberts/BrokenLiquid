@@ -47,7 +47,7 @@ void defineWeld(py::class_<PyPart, PyDocument>& cls,
             throw Error("Choose a section sketch from this part.");
         }
         try {
-            doc::saveSection(sk.get(), pathOf(file));
+            doc::saveSection(sk.get(), outputPath(file));
         } catch (const std::exception& e) {
             throw Error(e.what());
         }

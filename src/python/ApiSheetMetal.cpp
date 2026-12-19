@@ -254,7 +254,7 @@ void defineSheetMetal(py::class_<PyPart, PyDocument>& cls,
        "Convert a uniform thin solid. Pick a flat base and the square wall corners to rip.")
     .def("export_flat", [](const PyPart& part, const py::object& path) {
         const auto bytes = drawing::dxfOf(flatOf(part));
-        QSaveFile file(pathOf(path));
+        QSaveFile file(outputPath(path));
         if (bytes.isEmpty() || !file.open(QIODevice::WriteOnly) || file.write(bytes) != bytes.size() ||
             !file.commit()) {
             throw Error("The flat DXF could not be written. Check the sheet and destination.");

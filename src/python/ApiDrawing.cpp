@@ -211,7 +211,7 @@ PyView addView(const PyDrawing& d, const py::object& source, const std::string& 
 }
 
 std::vector<std::string> exportTo(const PyDrawing& d, const py::object& path) {
-    const QString to = pathOf(path);
+    const QString to = outputPath(path);
     const QString extension = QFileInfo(to).suffix().toLower();
     if (extension != QLatin1String("pdf") && extension != QLatin1String("dxf") && extension != QLatin1String("svg") &&
         extension != QLatin1String("png")) {

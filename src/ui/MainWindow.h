@@ -71,6 +71,7 @@ namespace bl::ui {
 
 class AssemblyTreePanel;
 class AssistantLink;
+class AssistantPanel;
 class CommandRegistry;
 class CommandBar;
 class DocumentView;
@@ -422,7 +423,8 @@ private:
     void onViewerSelection();
     void updateSelectionStatus();
     void updateUnitsStatus();
-    void showOptions(bool documentPage = false);
+    void showOptions(bool documentPage = false, bool assistantPage = false);
+    void showAssistantPanel();
     void applyViewerSettings(DocumentView* view);
     void checkGeometry();
     static QString checkGeometryHtml(const doc::Document& d, int* bodies);
@@ -495,6 +497,7 @@ private:
     int m_scriptDepth = 0;
     QString m_scriptFolder; // the console's current folder
     AssistantLink* m_assistants = nullptr;
+    AssistantPanel* m_assistantPanel = nullptr;
     std::thread m_assistantDemo;
     QElapsedTimer m_alive;
     QMenu* m_pluginMenu = nullptr;

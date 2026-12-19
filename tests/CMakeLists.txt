@@ -69,6 +69,7 @@ add_executable(bl_tests
     test_step_fuzz.cpp
     test_python.cpp
     test_mcp.cpp
+    test_assistant.cpp
     test_release.cpp
     test_performance.cpp
     test_shell_thumbnails.cpp

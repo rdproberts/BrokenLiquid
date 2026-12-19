@@ -157,6 +157,7 @@ add_library(bl_python STATIC
     python/ApiContext.cpp
     python/ApiDrawing.cpp
     python/ApiPart.cpp
+    python/WriteCheck.cpp    python/WriteCheck.h
     python/ApiConfigurations.cpp
     python/ApiRendering.cpp
     python/ApiAnalysis.cpp
@@ -180,12 +181,16 @@ if(MSVC)
 endif()
 # --- mcp: the server assistants model through (PLAN.md 6.13) -----------------------------------------------
 add_library(bl_mcp STATIC
+    assistant/Config.cpp
+    assistant/Connection.cpp assistant/Connection.h
+    assistant/Conversation.cpp assistant/Conversation.h
+    assistant/DemoServer.cpp assistant/DemoServer.h
     mcp/Headless.cpp         mcp/Headless.h
     mcp/Picture.cpp          mcp/Picture.h
     mcp/Server.cpp           mcp/Server.h
     mcp/Window.cpp           mcp/Window.h)
 add_library(bl::mcp ALIAS bl_mcp)
-target_link_libraries(bl_mcp PUBLIC bl::python Qt6::Network)
+target_link_libraries(bl_mcp PUBLIC bl::python Qt6::Network PRIVATE $<$<PLATFORM_ID:Windows>:advapi32>)
 set_target_properties(bl_mcp PROPERTIES AUTOMOC OFF)
 
 # The Python library next to the programs.
@@ -299,6 +304,8 @@ add_library(bl_ui STATIC
     ui/TutorialPanel.cpp     ui/TutorialPanel.h
     ui/MainWindowScripts.cpp
     ui/AssistantLink.cpp     ui/AssistantLink.h
+    ui/AssistantOptions.cpp  ui/AssistantOptions.h
+    ui/AssistantPanel.cpp    ui/AssistantPanel.h
     ui/PythonConsole.cpp     ui/PythonConsole.h)
 add_library(bl::ui ALIAS bl_ui)
 target_link_libraries(bl_ui PUBLIC bl::render bl::drawing bl::python bl::mcp Qt6::Widgets Qt6::Svg Qt6::Concurrent

@@ -65,6 +65,7 @@ gp_Dir directionOf(const py::handle& value);
 gp_Pnt pointOf(const py::handle& value);
 py::tuple tupleOf(const gp_XYZ& v);
 QString pathOf(const py::handle& value); // a str or a pathlib.Path, made absolute
+QString outputPath(const py::handle& value);
 
 // --- Handles ------------------------------------------------------------------------------------------
 // What Python holds: the document and the id of a thing in it, looked up at every use.

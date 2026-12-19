@@ -1172,7 +1172,7 @@ void defineSketch(py::module_& m) {
         .def(
             "export",
             [](const PySketch& s, const py::object& path, bool construction) {
-                const QString to = pathOf(path);
+                const QString to = outputPath(path);
                 const QString suffix = QFileInfo(to).suffix().toLower();
                 if (suffix != QLatin1String("dxf") && suffix != QLatin1String("svg")) {
                     throw Error("Sketches are exported as .dxf or .svg files.");

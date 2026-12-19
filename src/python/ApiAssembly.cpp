@@ -554,7 +554,7 @@ std::vector<PyEdge> componentEdges(const PyComponent& c, const ShapeFilter& filt
 }
 
 void exportTo(const PyAssembly& a, const py::object& path, const std::string& quality) {
-    const QString file = pathOf(path);
+    const QString file = outputPath(path);
     if (QFileInfo(file).suffix().compare(QLatin1String("urdf"), Qt::CaseInsensitive) == 0) {
         const assembly::AssemblyDocument& d = a.assembly();
         const assembly::UrdfResult r = assembly::exportUrdf(d.model(), d.title(), file, qualityFrom(quality));
@@ -767,7 +767,7 @@ void bindMotion(py::module_& m) {
            "Points are local to their component. Without other, to is a world point.")
         .def("export_csv", [](const PyStudy& s, const py::object& path) {
             QString error;
-            if (!exportMotionCsv(s.result(), pathOf(path), &error)) {
+            if (!exportMotionCsv(s.result(), outputPath(path), &error)) {
                 fail(error);
             }
         }, "path"_a, "Write time, contact and all recorded placements as CSV.");

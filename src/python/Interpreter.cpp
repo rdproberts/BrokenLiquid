@@ -1,6 +1,7 @@
 #include "python/Api.h"
 
 #include "python/Interpreter.h"
+#include "python/WriteCheck.h"
 
 #include "bl/Version.h"
 #include "core/Paths.h"
@@ -107,17 +108,18 @@ def run(source, name, folder, arguments):
             _forget(folder, before)
 
 
-_kept = None
+_sessions = {}
 
 
-def run_kept(source, name):
+def run_kept(source, name, panel):
     """Runs source where what it defines is kept for the next call; the value of a last expression
     is printed, as in the console. input() reads nothing."""
-    global _kept
     import ast, io
+    _kept = _sessions.get(panel)
     if _kept is None:
         _kept = {"__name__": "__main__", "__doc__": None, "__builtins__": builtins}
         exec("import brokenliquid as bl", _kept)
+        _sessions[panel] = _kept
     kept_stdin = sys.stdin
     sys.stdin = io.StringIO()
     try:
@@ -138,9 +140,8 @@ def run_kept(source, name):
         sys.stdin = kept_stdin
 
 
-def forget_kept():
-    global _kept
-    _kept = None
+def forget_kept(panel=False):
+    _sessions.pop(panel, None)
 
 
 class Console:
@@ -284,7 +285,8 @@ builtins.help = _Help()
 class Watcher {
 public:
     explicit Watcher(const std::function<bool()>& wanted) {
-        if (wanted) {
+        m_panel = WriteCheck::active();
+        if (wanted || m_panel) {
             s_running = true;
             m_thread = std::thread([this, &wanted] { watch(wanted); });
         }
@@ -309,11 +311,15 @@ private:
         PyErr_SetNone(PyExc_KeyboardInterrupt);
         return -1;
     }
+    static int poll(void*) {
+        return s_running && WriteCheck::stopped() ? raise(nullptr) : 0;
+    }
     void watch(const std::function<bool()>& wanted) {
-        bool before = wanted(); // held down since before the start: not meant for this script
+        bool before = wanted && wanted(); // ignore Escape held before the script started
         std::unique_lock lock(m_mutex);
         while (!m_wake.wait_for(lock, std::chrono::milliseconds(40), [this] { return m_done; })) {
-            const bool now = wanted();
+            if (m_panel) Py_AddPendingCall(&poll, nullptr);
+            const bool now = wanted && wanted();
             if (now && !before) {
                 Py_AddPendingCall(&raise, nullptr);
             }
@@ -326,6 +332,7 @@ private:
     std::mutex m_mutex;
     std::condition_variable m_wake;
     bool m_done = false;
+    bool m_panel = false;
 };
 
 std::wstring wide(const std::filesystem::path& p) { return p.wstring(); }
@@ -417,6 +424,7 @@ bool Interpreter::start(QString* error) {
     try {
         m->support["__builtins__"] = py::module_::import("builtins");
         m->support["__name__"] = "_brokenliquid_support";
+        WriteCheck::install();
         const py::object code = py::reinterpret_steal<py::object>(Py_CompileString(kSupport, "<brokenliquid>", Py_file_input));
         if (!code) {
             throw py::error_already_set();
@@ -462,8 +470,17 @@ int Interpreter::runKept(const QString& text, const QString& name) {
         return m_exitCode = 1;
     }
     const Watcher watcher(m->interrupt);
-    m_exitCode = m->call("run_kept")(u8(text), u8(name)).cast<int>();
+    try {
+        m_exitCode = m->call("run_kept")(u8(text), u8(name), WriteCheck::active()).cast<int>();
+    } catch (const py::error_already_set& e) {
+        if (g_output) g_output(QString::fromUtf8(e.what()), true);
+        m_exitCode = 1;
+    }
     return m_exitCode;
+}
+
+void Interpreter::forgetPanel() {
+    if (isStarted()) m->call("forget_kept")(true);
 }
 
 void Interpreter::forgetKept() {

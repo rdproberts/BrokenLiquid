@@ -1,4 +1,5 @@
 #include "python/Api.h"
+#include "python/WriteCheck.h"
 
 #include "bl/Version.h"
 #include "kernel/Measure.h"
@@ -112,6 +113,12 @@ gp_Pnt pointOf(const py::handle& value) {
 
 py::tuple tupleOf(const gp_XYZ& v) { return py::make_tuple(v.X(), v.Y(), v.Z()); }
 
+QString outputPath(const py::handle& value) {
+    const QString file = pathOf(value);
+    WriteCheck::confirm(QObject::tr("Write file\n%1").arg(file));
+    return file;
+}
+
 QString pathOf(const py::handle& value) {
     const std::string text = py::isinstance<py::str>(value) ? value.cast<std::string>() : py::str(value).cast<std::string>();
     if (text.empty()) {
@@ -184,8 +191,6 @@ void saveDocument(const PyDocument& document, const py::object& path, const py::
             if (text.cast<bool>()) {
                 throw Error("Only parts can be saved as plain text.");
             }
-        } else {
-            part->setPlainText(text.cast<bool>());
         }
     }
     const char* const extension = d.type() == doc::DocumentType::Part       ? ".blpart"
@@ -202,6 +207,10 @@ void saveDocument(const PyDocument& document, const py::object& path, const py::
         to += QLatin1String(extension);
     }
     QString error;
+    WriteCheck::confirm(QObject::tr("Save document\n%1").arg(to));
+    if (!text.is_none()) {
+        if (auto* part = qobject_cast<doc::Document*>(&d)) part->setPlainText(text.cast<bool>());
+    }
     if (!host().save(d, to, &error)) {
         fail(error);
     }
