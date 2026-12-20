@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light">
+<meta name="referrer" content="no-referrer">
+<link rel="icon" href="data:,">
+<title>BrokenLiquid Viewer</title>
+<link rel="stylesheet" href="viewer.css">
+<script defer src="view.js"></script>
+<script defer src="viewer.js"></script>
+</head>
+<body>
+<svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+  <symbol id="box" viewBox="0 0 24 24"><path d="M2 6.5 12 1l10 5.5v11L12 23 2 17.5Zm0 0L12 12l10-5.5M12 12v11"/></symbol>
+  <symbol id="eye" viewBox="0 0 24 24"><path d="M1 12Q12-4 23 12 12 28 1 12Z"/><circle cx="12" cy="12" r="3.5"/></symbol>
+  <symbol id="open" viewBox="0 0 24 24"><path d="M2 19V5h7l2 2h9v4M2 19l3-9h18l-3 9Z"/></symbol>
+  <symbol id="aim" viewBox="0 0 24 24"><path d="M3 9V3h6m6 0h6v6M3 15v6h6m6 0h6v-6M7 7h10v10H7z"/></symbol>
+  <symbol id="rule" viewBox="0 0 24 24"><path d="m2 16 14-14 6 6L8 22Zm4-4 3 3m0-6 2 2m1-5 3 3"/></symbol>
+  <symbol id="cut" viewBox="0 0 24 24"><path d="M7 10V3h10v7M7 14v7h10v-7M1 15l5-6h17l-5 6Z"/></symbol>
+  <symbol id="tree" viewBox="0 0 24 24"><path d="M3 3h6v6H3ZM6 9v10h7m0-3h7v6h-7Zm0-12h7v6h-7ZM9 6h4"/></symbol>
+  <symbol id="orbit" viewBox="0 0 24 24"><ellipse cx="12" cy="12" rx="11" ry="4.5" transform="rotate(-30 12 12)"/><path d="M5 12a7 7 0 0 1 13-4m1 4a7 7 0 0 1-13 4"/></symbol>
+</svg>
+<header>
+  <svg id="brand" viewBox="0 0 32 36" aria-hidden="true"><path fill="#42d3ed" d="M16 0 2 8v16l14-8L9 12l14-8Z"/><path fill="#fff" d="M16 36 2 28l14-8 7 4V12l7-4v20Z"/></svg>
+  <strong>BrokenLiquid</strong><span class="muted">Viewer</span>
+  <span id="filename"></span>
+  <input hidden type="file" id="file" accept=".blview">
+  <button id="choose" class="primary"><svg><use href="#open"/></svg>Open file</button>
+</header>
+<main>
+  <aside id="parts" hidden>
+    <div class="heading">Model tree <button id="close" title="Close tree" aria-label="Close tree">×</button></div>
+    <div id="nodes"></div>
+  </aside>
+  <section id="stage" aria-label="Model viewport">
+    <canvas id="canvas" tabindex="0" aria-label="3D model"></canvas>
+    <div id="empty">
+      <svg id="drawing" viewBox="0 0 234 158" fill="none" aria-hidden="true">
+        <path d="m15 91 101 57 103-57L116 31Zm101-78v139M8 66l208 78M18 144l206-78" stroke="#8ab8c8" stroke-dasharray="4 5"/>
+        <g stroke="#1f4562" stroke-width="1.8" stroke-linejoin="round">
+          <path fill="#adcede" d="m42 55 74 41v40l-74-41z"/>
+          <path fill="#4d849e" d="m116 96 74-41v40l-74 41z"/>
+          <path fill="#f6fbfd" d="m42 55 74-41 74 41-74 41Z"/>
+          <ellipse cx="116" cy="55" rx="31" ry="17" fill="#5895ae"/>
+          <path d="M88 62q28-17 56 0a31 17 0 0 1-56 0Z" fill="#cae8f2"/>
+          <path d="M77 74v40m78-40v40" stroke="#fff" stroke-width="1" stroke-dasharray="3 3"/>
+        </g>
+      </svg>
+      <h1>Open a shared model</h1>
+      <p>Drop a <b>.blview</b> file here or choose one from your device.</p>
+      <button id="browse" class="primary">Choose file</button>
+      <small>Read-only · Files stay on your device</small>
+    </div>
+    <div id="tools" hidden>
+      <button id="toggle" aria-label="Model tree" title="Model tree"><svg><use href="#tree"/></svg></button>
+      <button id="fit" title="Fit model (F)" aria-label="Fit model"><svg><use href="#aim"/></svg></button>
+      <select id="view" aria-label="Standard view">
+        <option>Isometric</option><option>Front</option><option>Back</option><option>Left</option>
+        <option>Right</option><option>Top</option><option>Bottom</option><option>Dimetric</option>
+        <option>Trimetric</option>
+        <option hidden disabled>Custom</option>
+      </select>
+      <span class="divider"></span>
+      <button id="measure" aria-pressed="false" title="Measure"><svg><use href="#rule"/></svg><span>Measure</span></button>
+      <button id="section" aria-pressed="false" title="Section"><svg><use href="#cut"/></svg><span>Section</span></button>
+    </div>
+    <div class="panel" id="ruler" hidden>
+      <div class="heading">Measure<button id="reset">Clear</button></div>
+      <div class="row" id="entities"><button>Face</button><button>Edge</button><button>Point</button></div>
+      <output id="result">Pick one or two entities.</output>
+    </div>
+    <div class="panel" id="sectioning" hidden>
+      <div class="heading">Section<button id="reverse" aria-pressed="false">Flip</button></div>
+      <div class="row" id="planes"><button>X</button><button>Y</button><button>Z</button><button>Face</button></div>
+      <input type="range" id="offset" aria-label="Section offset" step="any">
+      <output id="distance"></output>
+    </div>
+    <div id="message" role="status" hidden></div>
+    <div id="help" hidden><svg><use href="#orbit"/></svg><span>Middle drag to turn · Ctrl to pan · Shift or wheel to zoom</span></div>
+  </section>
+</main>
+</body>
+</html>

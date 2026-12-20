@@ -23,6 +23,7 @@
 #include "assembly/Urdf.h"
 #include "bench/BenchAssemblies.h"
 #include "bench/BenchModels.h"
+#include "exchange/Share.h"
 #include "doc/PartFile.h"
 #include "drawing/AutoDrawing.h"
 #include "drawing/DrawingRebuild.h"
@@ -954,6 +955,22 @@ std::vector<Scenario> scenarios(const QString& partsDir) {
     });
 
     // --- Assemblies -----------------------------------------------------------------------------
+    add("assembly.share.200", "Write a browser view of 200 components", [](Run& r) {
+        QTemporaryDir dir;
+        auto fixture = bench::largeAssembly(dir.path(), 200);
+        r.check(fixture.problems.empty(), "the assembly was not made");
+        assembly::PartCache cache;
+        assembly::rebuild(fixture.model, cache, dir.path());
+        const auto path = dir.filePath(QStringLiteral("large.blview"));
+        QString error;
+        r.time([&] { error = exchange::share(fixture.model, path); });
+        r.check(error.isEmpty(), error.toStdString());
+        QFile file(path);
+        r.check(file.open(QIODevice::ReadOnly), "missing browser view");
+        const auto model = web::decode(file.readAll().toStdString());
+        r.check(model.bodies.size() == 2 && model.nodes.size() == 400, "lost instances or duplicated shapes");
+    });
+
     add("assembly.open.200", "PLAN.md 11.2: open an assembly of 200 components (497 mates): its parts built, its mates solved",
         [](Run& r) {
             QTemporaryDir dir;

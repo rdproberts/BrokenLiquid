@@ -1,6 +1,8 @@
 #include "python/Api.h"
 #include "python/ApiContext.h"
 
+#include "exchange/Share.h"
+
 #include "doc/Equations.h"
 #include "doc/HoleTables.h"
 #include "doc/Materials.h"
@@ -2356,6 +2358,12 @@ void definePart(py::module_& m) {
                                "((xmin, ymin, zmin), (xmax, ymax, zmax)) of every body.")
         .def("mass_properties", [](const PyPart& p) { return massProperties(p.part().model(), shapesOf(p)); },
              "{\"volume\": mm³, \"area\": mm², \"mass\": g (None without a material), \"center\": (x, y, z)}")
+        .def("share", [](const PyPart& self, const py::object& path) {
+            const auto error = exchange::share(self.part().model(), outputPath(path));
+            if (!error.isEmpty()) {
+                fail(error);
+            }
+        }, "path"_a, "Save visible bodies and appearances in a local .blview file for the browser.")
         .def("export", &exportPart, "path"_a, "quality"_a = "normal",
              "Writes the visible bodies as .step, .iges, .brep, .stl, .obj, .glb or .3mf. `quality` of the mesh: \"coarse\", \"normal\", \"fine\".");
 

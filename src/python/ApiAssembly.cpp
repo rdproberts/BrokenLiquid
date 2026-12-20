@@ -1,6 +1,8 @@
 #include "python/Api.h"
 #include "python/ApiContext.h"
 
+#include "exchange/Share.h"
+
 #include "assembly/AssemblyExchange.h"
 #include "assembly/Bom.h"
 #include "assembly/Interference.h"
@@ -1410,6 +1412,12 @@ void defineAssembly(py::module_& m) {
                 return d;
             },
             "{\"volume\": mm³, \"area\": mm², \"mass\": g (None if a part has no material), \"center\": (x, y, z)}")
+        .def("share", [](const PyAssembly& self, const py::object& path) {
+            const auto error = exchange::share(self.assembly().model(), outputPath(path));
+            if (!error.isEmpty()) {
+                fail(error);
+            }
+        }, "path"_a, "Save visible bodies and appearances with component placements in a local .blview file for the browser.")
         .def("export", &exportTo, "path"_a, "quality"_a = "normal",
              "Writes what is visible as .step, .iges, .brep, .stl, .obj, .glb or .3mf; or as .urdf for robot simulators, "
              "with a link for each component, joints from the mates and the meshes in a folder beside it (warnings "

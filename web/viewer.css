@@ -1,0 +1,68 @@
+* { box-sizing: border-box }
+[hidden] { display: none !important }
+:root { font: 14px "Segoe UI", system-ui, sans-serif; color: #19374b; --line: #d5e0e6; --blue: #026b8a }
+body { height: 100dvh; margin: 0; display: flex; flex-direction: column; background: #edf2f7 }
+header, .row, button, #tools, .heading, #help { display: flex; align-items: center }
+header { gap: 8px; background: #162f45; color: white; padding: 12px 20px; font-size: 18px }
+#brand { width: 26px; height: 30px; margin-right: 3px }
+.muted { color: #b5ccd9; font-weight: 300 }
+#filename { margin: auto; font-size: 14px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis }
+button, select { font: inherit; font-size: 14px; color: inherit; cursor: pointer; background: none;
+  border: 1px solid transparent; border-radius: 6px; min-height: 36px; padding: 7px 11px; gap: 7px;
+  justify-content: center; font-weight: 500; white-space: nowrap }
+button:hover, select:hover { background: #eaf2f7 }
+button[aria-pressed=true] { background: #d8f4fa; color: #006483 }
+button.primary { background: #55d4eb; color: #0b3345; font-weight: 650; padding-inline: 16px }
+button.primary:hover { background: #80e5f6 }
+button:disabled { opacity: .55; cursor: wait }
+:focus-visible { outline: 2px solid #15accd; outline-offset: 2px }
+svg:not(#brand, #drawing) { width: 18px; height: 18px; fill: none; stroke: currentColor;
+  stroke-width: 1.7; stroke-linejoin: round; stroke-linecap: round; flex: none }
+.symbols { position: absolute; visibility: hidden }
+main { flex: 1; display: flex; min-height: 0; position: relative }
+#stage { flex: 1; position: relative; min-width: 0; overflow: hidden }
+/* Wasm_Window writes inline pixel sizes. Keep following the stage as the tree opens and closes. */
+canvas { width: 100% !important; height: calc(100% - 72px) !important; margin-top: 66px;
+  display: block; touch-action: none; outline: none }
+#empty { position: absolute; inset: 0; display: flex; flex-direction: column; justify-content: center;
+  align-items: center; text-align: center; padding: 24px; background: radial-gradient(ellipse,#fff,#e4eef5) }
+#drawing { width: min(260px,50vw); max-height: 29vh }
+h1 { font-size: 27px; font-weight: 600; letter-spacing: -.6px; margin: 20px 0 0 }
+p { color: #536c7c; margin: 10px 0 24px }
+#browse { background: var(--blue); color: white; padding: 11px 22px }
+#browse:hover { background: #015973 }
+small { color: #557081; margin-top: 18px }
+#tools, .panel, #message { position: absolute; background: white; border: 1px solid var(--line);
+  box-shadow: 0 4px 15px #102a4514; border-radius: 10px }
+#tools { top: 16px; left: 50%; transform: translateX(-50%); padding: 5px; gap: 2px }
+.divider { width: 1px; height: 23px; background: var(--line); margin: 0 4px }
+aside { width: clamp(215px,21vw,340px); overflow: auto; background: white; border-right: 1px solid var(--line) }
+.heading { font-weight: 650; justify-content: space-between; padding: 0 12px 0 16px }
+.heading button { color: var(--blue); padding: 6px }
+aside .heading { height: 53px; border-bottom: 1px solid var(--line) }
+#close { font-size: 22px; width: 34px }
+#nodes { padding: 10px 4px; overflow: auto }
+#nodes button { width: 100%; text-align: left; font-size: 13px; padding-left: calc(var(--depth)*14px + 11px) }
+#nodes span { flex: 1; overflow: hidden; text-overflow: ellipsis }
+#nodes svg { color: #56849b; width: 16px }
+#nodes .off { opacity: .46; text-decoration: line-through }
+.panel { right: 16px; top: 80px; padding: 10px 14px 16px; width: 232px }
+.panel .heading { padding: 0 0 6px }
+.row { border: 1px solid var(--line); padding: 2px; border-radius: 8px }
+.row button { flex: 1; min-height: 30px; padding: 4px }
+output { white-space: pre-line; display: block; padding-top: 10px; line-height: 1.65; font-variant-numeric: tabular-nums }
+#offset { display: block; width: 100%; margin: 18px 0 2px; accent-color: var(--blue) }
+#message { bottom: 50px; left: 50%; width: max-content; max-width: 90%; transform: translateX(-50%); padding: 12px 18px }
+#help { color: #486279; gap: 7px; position: absolute; bottom: 15px; left: 16px; font-size: 12px; pointer-events: none }
+body.dragging #stage { outline: 3px dashed #1496ba; outline-offset: -9px }
+@media(max-width:830px) {
+  aside { position: absolute; inset: 0 auto 0 0; z-index: 2; width: min(300px,90vw) }
+  #tools button span, .muted, #help { display: none }
+  #tools { top: 9px }
+  #tools button { padding-inline: 7px }
+  .panel { top: 66px; right: 8px; padding-block: 4px 9px }
+  header { padding: 9px 10px; font-size: 15px }
+  #filename { font-size: 12px }
+  #choose { padding: 6px 10px }
+  #choose svg { display: none }
+}

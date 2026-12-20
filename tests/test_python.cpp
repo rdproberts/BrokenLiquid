@@ -1993,6 +1993,28 @@ print([round(v) + 0 for v in turned.copies[0].position], len(said), "turned over
     EXPECT_EQ(saved.model.patterns.size(), 3u);
 }
 
+TEST_F(Python, SharePartAndAssemblyLocally) {
+    run(QStringLiteral(R"(
+from pathlib import Path
+p = bl.new_part()
+p.box(50, 30, 10)
+p.save(FOLDER + "block.blpart")
+a = bl.new_assembly()
+a.insert(p)
+a.insert(p, at=(75, 0, 0))
+for name, document in (("block", p), ("pair", a)):
+    view = Path(FOLDER) / (name + ".blview")
+    document.share(str(view))
+    data = view.read_bytes()
+    assert data.startswith(b"BLVIEW") and b"block.blpart" not in data
+    try:
+        document.share(FOLDER + "block.blpart")
+        assert False
+    except bl.Error:
+        pass
+)"));
+}
+
 TEST_F(Python, StandardPartsGoInHoles) {
     const QString out = run(QStringLiteral(R"(
 families = bl.standard_parts()
