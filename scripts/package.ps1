@@ -6,6 +6,7 @@
     Builds the release preset and puts together in build/package:
       BrokenLiquid/                          the program as it is installed
       BrokenLiquid-Setup.exe                 the installer (always this name, ADR 0009)
+      winget/                                manifests for manual submission
       BrokenLiquid-<version>-portable.zip    the same without an installer; settings stay beside it
       BrokenLiquid-<version>-symbols.zip     to read crash dumps with; kept, not published
       SHA256SUMS.txt
@@ -65,7 +66,8 @@ Get-ChildItem $runtime.FullName -Filter '*.dll' | Where-Object { $_.Name -match 
 
 # --- Licences -------------------------------------------------------------------------------------
 $licences = New-Item -ItemType Directory (Join-Path $stage 'licenses')
-$installed = if (Test-Path (Join-Path $root "build/$Preset/vcpkg_installed")) { Join-Path $root "build/$Preset/vcpkg_installed" } else { Join-Path $root 'vcpkg_installed' }
+$installed = (Select-String -LiteralPath (Join-Path $root "build/$Preset/CMakeCache.txt") `
+    -Pattern '^VCPKG_INSTALLED_DIR:[^=]+=(.+)$' | Select-Object -First 1).Matches.Groups[1].Value
 $status = Get-Content (Join-Path $installed 'vcpkg/status') -Raw
 $buildOnly = '^(vcpkg-|gtest$|pkgconf$|egl-registry$|opengl)'
 $rows = foreach ($copyright in Get-ChildItem (Join-Path $installed 'x64-windows-rel/share') -Recurse -Depth 1 -Filter 'copyright') {
@@ -103,7 +105,7 @@ terms of Visual Studio.
 
 # --- Is everything there? -------------------------------------------------------------------------
 $windows = @('advapi32', 'authz', 'bcrypt', 'cfgmgr32', 'comctl32', 'comdlg32', 'crypt32', 'cryptbase', 'd2d1', 'd3d9', 'd3d11', 'd3d12', 'dbghelp',
-    'dcomp', 'dnsapi', 'dwmapi', 'dwrite', 'dxgi', 'gdi32', 'icuuc', 'imm32', 'iphlpapi', 'kernel32', 'mpr', 'ncrypt', 'netapi32', 'ntdll', 'ole32',
+    'dcomp', 'dnsapi', 'dwmapi', 'dwrite', 'dxgi', 'gdi32', 'hid', 'icuuc', 'imm32', 'iphlpapi', 'kernel32', 'mpr', 'ncrypt', 'netapi32', 'ntdll', 'ole32',
     'oleaut32', 'opengl32', 'pdh', 'powrprof', 'propsys', 'psapi', 'rpcrt4', 'secur32', 'setupapi', 'shcore', 'shell32', 'shlwapi', 'synchronization',
     'ucrtbase', 'uiautomationcore', 'user32', 'userenv', 'uxtheme', 'version', 'windowscodecs', 'winhttp', 'winmm', 'winspool.drv', 'wintrust', 'ws2_32', 'wsock32', 'wtsapi32', 'runtimeobject')
 $missing = @()
@@ -153,8 +155,26 @@ print("made with", sys.version.split()[0])
     if ($LASTEXITCODE) { throw 'The packaged blcli does not work.' }
     $shot = Join-Path $test 'window.png'
     $flag = New-Item -ItemType File (Join-Path $stage 'portable.flag') # no settings of this PC
-    $app = Start-Process (Join-Path $stage 'BrokenLiquid.exe') -ArgumentList '--new-instance', '--nosplash', '--smoke-test', "`"$shot`"", "`"$(Join-Path $test 'test.blpart')`"" -PassThru -Wait
+    $smoke = @('--new-instance', '--nosplash', '--smoke-test', "`"$shot`"")
+    if ($env:QT_QPA_PLATFORM -eq 'offscreen') {
+        # Opening a file waits for the first rendered frame. Offscreen, build a part in the window.
+        $smoke += '--smoke-demo', 'part-export'
+    } else {
+        $smoke += "`"$(Join-Path $test 'test.blpart')`""
+    }
+    $app = Start-Process (Join-Path $stage 'BrokenLiquid.exe') -WindowStyle Hidden -ArgumentList $smoke -PassThru
+    if (-not $app.WaitForExit(20000)) {
+        $app.Kill()
+        throw 'The packaged window did not finish its smoke test within 20 seconds.'
+    }
     if ($app.ExitCode) { throw "The packaged BrokenLiquid.exe ended with $($app.ExitCode)." }
+    if ($env:QT_QPA_PLATFORM -eq 'offscreen') {
+        $logs = Join-Path $stage 'userdata/local/logs/*.log'
+        if (-not (Select-String -Path $logs -SimpleMatch 'demo part-export: step ok')) {
+            throw 'The packaged window did not export the test part.'
+        }
+        Write-Host 'Packaged window exported the demo part as STEP.'
+    }
     Remove-Item -Recurse -Force (Join-Path $stage 'userdata')
     Remove-Item $flag
     Write-Host "Both programs run on their own (window: $shot)"
@@ -190,6 +210,7 @@ if (-not $NoInstaller) {
     }
     & $iscc @arguments (Join-Path $root 'installer/BrokenLiquid.iss')
     if ($LASTEXITCODE) { throw 'The installer could not be built.' }
+    & (Join-Path $PSScriptRoot 'winget.ps1') -Folder $out -Version $version
 }
 
 $files = Get-ChildItem $out -File

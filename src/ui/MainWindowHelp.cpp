@@ -242,10 +242,9 @@ QString replaceableAppImage() {
     return {};
 #else
     const QString image = qEnvironmentVariable("APPIMAGE");
-    if (image.isEmpty() || !QFileInfo(image).isFile() || !QFileInfo(QFileInfo(image).absolutePath()).isWritable()) {
-        return {};
-    }
-    return image;
+    const QFileInfo file(image);
+    const bool writable = !image.isEmpty() && file.isFile() && QFileInfo(file.absolutePath()).isWritable();
+    return linuxUpdate(paths::executableDir(), writable) == LinuxUpdate::AppImage ? image : QString();
 #endif
 }
 
@@ -293,6 +292,14 @@ void MainWindow::showRelease(const Release& release, bool asked) {
     auto* layout = new QVBoxLayout(dialog);
     layout->addWidget(heading);
     layout->addWidget(notes, 1);
+#ifndef _WIN32
+    const bool managed = linuxUpdate(paths::executableDir(), false) == LinuxUpdate::PackageManager;
+    spdlog::info("update {}: {}, install button {}", release.version, managed ? "package manager" : "standalone",
+                 installs ? "shown" : "hidden");
+    if (managed) {
+        layout->addWidget(new QLabel(tr("Use your system’s package manager to update BrokenLiquid."), dialog));
+    }
+#endif
     layout->addWidget(buttons);
     dialog->resize(560, 420);
     dialog->open();
@@ -307,6 +314,9 @@ void MainWindow::installUpdate(const Release& release) {
     auto file = std::make_shared<QFile>(folder + QLatin1Char('/') + QLatin1String(kInstallerName));
 #else
     const QString image = replaceableAppImage();
+    if (image.isEmpty()) {
+        return; // The AppImage may have moved while the update prompt was open.
+    }
     const QString folder = QFileInfo(image).absolutePath();
     auto file = std::make_shared<QFile>(image + QStringLiteral(".download")); // beside it: moved into its place in one step
 #endif

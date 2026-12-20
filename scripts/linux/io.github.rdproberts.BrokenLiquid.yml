@@ -1,0 +1,39 @@
+app-id: io.github.rdproberts.BrokenLiquid
+runtime: org.freedesktop.Platform
+runtime-version: '25.08'
+sdk: org.freedesktop.Sdk
+command: brokenliquid
+finish-args:
+  - --socket=x11
+  - --share=ipc
+  - --device=dri
+  - --filesystem=home
+  - --share=network # Help > Check for Updates
+build-options:
+  no-debuginfo: true
+modules:
+  - name: brokenliquid
+    buildsystem: simple
+    build-commands:
+      - |
+        set -eu
+        id=io.github.rdproberts.BrokenLiquid
+        app=/app/opt/brokenliquid
+        mkdir -p "$app" /app/bin /app/share/applications /app/share/mime/packages
+        cp -a program/. "$app/"
+        touch "$app/package-managed"
+        ln -s "$app/BrokenLiquid" /app/bin/brokenliquid
+        ln -s "$app/blcli" /app/bin/blcli
+        sed "s|Exec=BrokenLiquid|Exec=brokenliquid|;s|Icon=brokenliquid|Icon=$id|" \
+            "$app/brokenliquid.desktop" > "/app/share/applications/$id.desktop"
+        sed "s|name=\"brokenliquid\"|name=\"$id\"|g" "$app/brokenliquid-mime.xml" \
+            > "/app/share/mime/packages/$id.xml"
+        install -Dm644 "$app/brokenliquid.png" "/app/share/icons/hicolor/256x256/apps/$id.png"
+        install -Dm644 app.svg "/app/share/icons/hicolor/scalable/apps/$id.svg"
+        rm "$app/install.sh" "$app/brokenliquid.desktop" "$app/brokenliquid-mime.xml" "$app/.DirIcon"
+    sources:
+      - type: dir
+        path: ../../build/package-linux/BrokenLiquid
+        dest: program
+      - type: file
+        path: ../../resources/app/app.svg

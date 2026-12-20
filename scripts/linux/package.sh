@@ -4,12 +4,15 @@
 #   BrokenLiquid-<version>-linux-x86_64.tar.gz     that folder; install.sh in it adds it to the menu
 #   BrokenLiquid-x86_64.AppImage                   the same in one file (appimagetool: see the end)
 #   BrokenLiquid-<version>-linux-symbols.tar.gz   the programs before stripping: kept, to read crash reports with
+#   brokenliquid_<version>-1_amd64.deb           Debian and Ubuntu (--deb)
+#   brokenliquid-<version>-1.x86_64.rpm          Fedora (--rpm)
+#   BrokenLiquid-<version>-x86_64.flatpak        local bundle (--flatpak)
 #   SHA256SUMS.txt
 #
 # Every library the programs need is in the folder, but for those every Linux desktop has (the C and
 # C++ runtimes, OpenGL, X11, fontconfig): this is checked, and the packaged programs are then run.
 #
-#   scripts/linux/package.sh [--no-build]
+#   scripts/linux/package.sh [--no-build] [--deb] [--rpm] [--flatpak] [--all]
 set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 preset=linux-release
@@ -18,7 +21,17 @@ installed="$here/build/$preset/vcpkg_installed/x64-linux-rel"
 out="$here/build/package-linux"
 stage="$out/BrokenLiquid"
 
-if [[ "${1:-}" != --no-build ]]; then
+build=yes
+packages=()
+for option in "$@"; do
+    case "$option" in
+        --no-build) build=no ;;
+        --deb|--rpm|--flatpak) packages+=("${option#--}") ;;
+        --all) packages=(deb rpm flatpak) ;;
+        *) echo "Unknown package option: $option" >&2; exit 2 ;;
+    esac
+done
+if [[ "$build" == yes ]]; then
     "$here/scripts/linux/build.sh" "$preset"
 fi
 version="$(sed -nE 's/^\s+VERSION ([0-9][^ ]*).*/\1/p' "$here/CMakeLists.txt" | head -1)"
@@ -146,7 +159,11 @@ print("made with", sys.version.split()[0])
 EOF
 clean=(env -i HOME="$test/home" PATH=/usr/bin:/bin LANG=C.UTF-8)
 "${clean[@]}" QT_QPA_PLATFORM=offscreen "$stage/AppRun" --cli run "$test/test.py"
-if command -v xvfb-run >/dev/null; then
+if [[ "${QT_QPA_PLATFORM:-}" == offscreen ]]; then
+    "${clean[@]}" QT_QPA_PLATFORM=offscreen timeout 20s "$stage/AppRun" --new-instance --nosplash \
+        --smoke-test "$test/window.png" --smoke-demo help-update 2>"$test/window.log"
+    grep -F 'update 9.0.0: standalone, install button hidden' "$test/window.log"
+elif command -v xvfb-run >/dev/null; then
     "${clean[@]}" xvfb-run -a -s '-screen 0 1600x1000x24' \
         "$stage/AppRun" --new-instance --nosplash --smoke-test "$test/window.png" "$test/test.blpart"
     echo "Both programs run on their own (window: $test/window.png)"
@@ -181,7 +198,10 @@ if [[ -n "$tool" ]]; then
 else
     echo "No AppImage: appimagetool was not found (BL_APPIMAGETOOL, the PATH or .toolchain/appimage)"
 fi
-(cd "$out" && sha256sum -- *.tar.gz *.AppImage 2>/dev/null > SHA256SUMS.txt || true)
+for package in "${packages[@]}"; do
+    bash "$here/scripts/linux/managed.sh" "$package" "$out" "$version"
+done
+(cd "$out" && shopt -s nullglob && sha256sum -- *.tar.gz *.AppImage *.deb *.rpm *.flatpak > SHA256SUMS.txt)
 echo
 du -sh "$stage" | awk '{print "Installed: " $1}'
 ls -lh "$out" | awk 'NR > 1 && $NF != "BrokenLiquid" {print $NF, $5}'
