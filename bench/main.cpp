@@ -145,6 +145,12 @@ std::vector<Scenario> scenarios(const QString& partsDir) {
         all.push_back({std::move(name), std::move(what), std::move(run), budgetMs});
     };
 
+    add("manufacturing.scan", "Align and compare 100,000 measured points", [](Run& r) {
+        auto m = bench::scannedBlock();
+        doc::Comparison c;
+        r.time([&] { c = bench::fitBlock(m); });
+        r.check(c.distances.size() == 100000 && c.maximum < 1e-6, "scan differs from the block");
+    });
     add("analysis.plate", "Draft and deviation of a plate with thirty holes", [](Run& r) {
         const auto [plate, stock] = bench::analysisPlate();
         kernel::DraftFaces groups;

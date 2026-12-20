@@ -266,6 +266,7 @@ with any Python: `pip install --target "%APPDATA%\BrokenLiquid\python" <package>
 - `run_command(id)`: Runs a command of the window, such as "view.fit"; commands() lists them.
 - `save_appearance(name, value)`: Save a named appearance in the local preset library.
 - `selection() -> list`: The faces and edges picked in the active document.
+- `slicers() -> list[str]`: Names of registered 3MF handlers. An empty name selects the system default.
 - `standard_parts() -> list`: The standard parts Assembly.insert_standard() makes: a list of {"standard", "name", "sizes", "has_length"}.
 - `status(text)`: Shows a text in the status bar.
 
@@ -306,6 +307,7 @@ A part document.
 - `volume`: Of every body, mm³.
 - `add_configuration(name, overrides: dict={})`: Add a row. Keys are dimensions (numeric lengths in mm), variables, suppress:Feature, material or property:Name. For example, add_configuration('Short', {'Box1.Width': 20, 'suppress:Hole1': True}).
 - `add_sheet_rule(material, thickness, radius, k_factor, *, relief='rectangle', relief_width=None, relief_depth=None)`: Save a local material rule with rectangle, round or tear relief for future parts.
+- `align_point_cloud(pairs: collections.abc.Iterable=(), iterations=30)`: Fit at least three (scan XYZ, part XYZ) pairs in mm and refine against visible faces. Omit pairs to refine the current pose. Use zero iterations for the picked fit alone.
 - `appearance(target=None)`: The appearance assigned here, or None if inherited.
 - `axis(ref, plane2=None, name="") -> Feature`: An axis from an edge or face, or where two planes cross.
 - `base_flange(sketch: Sketch, thickness=1.0, radius=1.0, *, k_factor=0.42, material="", depth=20.0, side='outside', relief='rectangle', relief_width=None, relief_depth=None, name="") -> Feature`: Create the sheet from a closed outline or extrude an open profile by depth. Side is outside, inside or centre. A material and thickness select a preset instead of the individual rules.
@@ -316,6 +318,7 @@ A part document.
 - `chamfer(edges, distance, distance2=None, angle=None, *, flip=False, name="") -> Feature`
 - `circular_pattern(what, axis, count, angle=360.0, *, name="") -> Feature`: Copies round an axis. A fillet or chamfer among the features is put on the same edges of each copy.
 - `combine(target: Body, tools, op='add', *, keep_tools=False, name="") -> Feature`
+- `compare_point_cloud() -> dict`: Unsigned distances to visible faces in scan order and their max, mean and rms in mm.
 - `cone(bottom_diameter, height, top_diameter=0.0, *, on='Front', at=None, angle=0.0, reverse=False, cut=False, merge=True, name="") -> Feature`: A cone from the base centre. Leave top_diameter at zero for a point.
 - `convert_sheet(fixed, rips=None, *, thickness=1.0, radius=1.0, k_factor=0.42, gap=0.5, name="") -> Feature`: Convert a uniform thin solid. Pick a flat base and the square wall corners to rip.
 - `curvature(face: Face, u, v) -> dict`: Principal, mean and Gaussian curvature at surface parameters u and v. Convex is positive.
@@ -357,8 +360,10 @@ A part document.
 - `helix(sketch: Sketch, pitch=None, turns=None, height=None, *, taper=0.0, start_angle=0.0, clockwise=False, reverse=False, name="") -> Feature`: A helix starting on the one circle of the sketch and rising along its normal (below it with reverse=True). Give two of pitch, turns and height. taper in degrees widens it as it rises; start_angle turns its start round from the sketch's x axis; clockwise=True makes it left-handed. A path for sweeps and pipes.
 - `hem(edges, length=6.0, *, kind='open', angle=270.0, radius=0.0, reverse=False, gap=0.5, name="") -> Feature`: Turn back free edges. Use open, closed, teardrop with a tip gap or rolled with an angle.
 - `hole(face=None, positions=None, *, sketch=None, kind='simple', size=None, diameter=None, depth=None, inch=False, name="") -> Feature`: Holes at positions (x, y) on a face, or at the points of a sketch. `kind`: "simple", "counterbore", "countersink" or "tapped"; `size`: "M6", "1/4" ...; through everything without a depth.
+- `import_board(outline, drills=None) -> Sketch`: Import the selected Gerber outline layer and optional Excellon drills as a front-plane sketch.
 - `import_configurations(path)`: Replace the table from a UTF-8 CSV file. The first column is Configuration.
 - `insert(path)`: Adds the bodies of a STEP, IGES, BREP, STL, OBJ or 3MF file.
+- `insert_point_cloud(path) -> int`: Replace the reference scan with XYZ, PLY or ASCII PCD points in mm. Return the point count. XYZ accepts a header such as x y z nx ny nz r g b with byte colours.
 - `intersection_curve(faces, other, *, name="") -> Feature`: Where faces meet a plane ("Front", "Top", "Right" or a plane feature) or other faces: the curves along it.
 - `jog(line: Sketch, height, angle=90.0, *, fixed_other=False, reverse=False, radius=0.0, name="") -> Feature`: Offset the sheet by height with two opposite bends along a sketch line.
 - `joint(first: Body, second: Body, *, fingers=5, clearance=0.0, flip=False, name="") -> Feature`: Join two plates that run into each other: where they overlap is cut into fingers that go to one plate and the other in turn. A finger joint at a corner; tabs and slots where one plate's edge runs into the other. The end fingers stay on the first plate (the second with flip=True). Each slot is `clearance` longer than its finger.
@@ -393,6 +398,7 @@ A part document.
 - `save_section(name, on='Front', offset=0.0, *, flip=False, cap=True)`: Save or update a named section at a plane or flat face with a signed offset in mm.
 - `scale(bodies, factor, *, about='origin', name="") -> Feature`: Scale one or more bodies by a positive factor or (fx, fy, fz). Use about='origin', 'centre' for each body's centre of mass, a reference point or (x, y, z). Drive Factor or FactorX, FactorY and FactorZ with equations or set_value.
 - `section_views() -> dict`: Saved section settings keyed by name.
+- `send_to_slicer(handler="")`: Open the visible bodies as a temporary 3MF in a registered handler or the system default.
 - `set_appearance(value, target=None)`: Apply a preset name or a dict of color (#rrggbb), metalness, roughness, transparency, refraction and emission to the part, a body or a face. None clears the override.
 - `set_configuration(name, overrides: dict)`: Replace the overrides of a row. Omitted cells inherit the part values.
 - `set_value(name, value)`: Changes one of `values`: set_value("Extrude1.Depth", 25).
@@ -597,6 +603,7 @@ An assembly document.
 - `motion_study(name, seconds=5.0, fps=30) -> MotionStudy`: Add a named motion study to this assembly.
 - `new_part(path, on) -> PartEdit`: Save and insert a new part with a sketch on a component face or plane. Return a PartEdit.
 - `plane(name) -> Reference`: The assembly's "Front", "Top" or "Right" plane, to mate.
+- `send_to_slicer(handler="")`: Open the visible components as a temporary 3MF in a registered handler or the system default.
 
 ### Component
 

@@ -1191,6 +1191,8 @@ void defineAssembly(py::module_& m) {
         throw Error("Choose a face or plane of a component in this assembly.");
     });
     cls
+        .def("send_to_slicer", &sendToSlicer, "handler"_a = "",
+             "Open the visible components as a temporary 3MF in a registered handler or the system default.")
         .def("motion_study", [](const PyAssembly& a, const std::string& name, double seconds, int fps) {
             assembly::MotionStudy study;
             settings(study, name, seconds, fps);

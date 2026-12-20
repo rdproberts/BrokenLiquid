@@ -94,6 +94,9 @@ add_library(bl_doc STATIC
     doc/ThinProfile.cpp      doc/ThinProfile.h
     doc/SheetRules.cpp       doc/SheetRules.h
     doc/PartExchange.cpp     doc/PartExchange.h
+    doc/PointCloud.cpp       doc/PointCloud.h
+    doc/CloudAlignment.cpp
+    doc/Board.cpp            doc/Board.h
     doc/PartFile.cpp         doc/PartFile.h
     doc/Thumbnail.cpp        doc/Thumbnail.h
     doc/Autosave.cpp         doc/Autosave.h
@@ -115,6 +118,7 @@ add_library(bl_assembly STATIC
     assembly/AssemblyDocument.cpp assembly/AssemblyDocument.h
     assembly/Motion.cpp          assembly/Motion.h
     assembly/AssemblyExchange.cpp assembly/AssemblyExchange.h
+    exchange/Slicer.cpp      exchange/Slicer.h
     assembly/AssemblyFile.cpp     assembly/AssemblyFile.h
     assembly/AssemblyModel.cpp    assembly/AssemblyModel.h
     assembly/AssemblyRebuild.cpp  assembly/AssemblyRebuild.h
@@ -130,6 +134,7 @@ add_library(bl_assembly STATIC
     assembly/Urdf.cpp             assembly/Urdf.h)
 add_library(bl::assembly ALIAS bl_assembly)
 target_link_libraries(bl_assembly PUBLIC bl::doc Eigen3::Eigen)
+target_link_libraries(bl_assembly PRIVATE $<$<PLATFORM_ID:Windows>:ole32;shlwapi;shell32;uuid>)
 
 # --- drawing: views, annotations, sheets and their files -------------------------------------------
 add_library(bl_drawing STATIC
@@ -160,6 +165,7 @@ add_library(bl_python STATIC
     python/WriteCheck.cpp    python/WriteCheck.h
     python/ApiConfigurations.cpp
     python/ApiRendering.cpp
+    python/ApiManufacturing.cpp
     python/ApiAnalysis.cpp
     python/ApiSheetMetal.cpp
     python/ApiWeld.cpp
@@ -246,6 +252,7 @@ add_library(bl_ui STATIC
     ui/ConfirmCorner.cpp ui/ConfirmCorner.h
     ui/InteractiveCommand.h
     ui/DocumentView.cpp      ui/DocumentView.h
+    ui/Manufacturing.cpp     ui/Manufacturing.h
     ui/AnalysisCommand.cpp   ui/AnalysisCommand.h
     ui/MeasureCommand.cpp    ui/MeasureCommand.h
     ui/SectionCommand.cpp    ui/SectionCommand.h
