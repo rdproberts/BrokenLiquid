@@ -34,6 +34,7 @@
 #include "ui/ConfirmCorner.h"
 #include "ui/DocumentView.h"
 #include "ui/Manufacturing.h"
+#include "ui/Share.h"
 #include "ui/DrawingTreePanel.h"
 #include "ui/DraftCommand.h"
 #include "ui/EdgeFeatureCommand.h"
@@ -189,7 +190,7 @@ QString q(const std::string& s) { return QString::fromStdString(s); }
 
 // Commands that act on an open document; disabled on the Home screen.
 const char* const kDocumentCommands[] = {
-    "file.slicer", "file.scan", "file.board",
+    "file.share", "file.slicer", "file.scan", "file.board",
     "file.close", "insert.body", "view.fit", "view.zoomArea", "view.previous", "view.section", "view.front",
     "view.turnLeft", "view.turnRight", "view.turnUp", "view.turnDown", "view.turnLeftQuarter", "view.turnRightQuarter",
     "view.turnUpQuarter", "view.turnDownQuarter", "view.zoomIn", "view.zoomOut", "view.orientation", "view.quickBar",
@@ -221,7 +222,7 @@ const char* const kDocumentCommands[] = {
 
 // Of those, the ones that work on any document (assemblies too).
 const char* const kAnyDocumentCommands[] = {
-    "file.slicer",
+    "file.share", "file.slicer",
     "file.close", "file.export", "evaluate.measure", "evaluate.massProps", "view.fit", "view.zoomArea",
     "view.turnLeft", "view.turnRight", "view.turnUp", "view.turnDown", "view.turnLeftQuarter", "view.turnRightQuarter",
     "view.turnUpQuarter", "view.turnDownQuarter", "view.zoomIn", "view.zoomOut", "view.orientation", "view.quickBar",
@@ -470,6 +471,9 @@ void MainWindow::registerCommands() {
     command("file.export", tr("Export…"), "export", QKeySequence(),
             tr("Save the visible bodies as STEP, IGES, BREP, STL, OBJ, glTF or 3MF, or a drawing as PDF, DXF, SVG or PNG"),
             [this] { exportDocument(); });
+    command("file.share", tr("Share for the Browser…"), "export", QKeySequence(),
+            tr("Save the visible bodies in a read-only .blview file on this computer"),
+            [this] { shareForBrowser(activeView()); });
     command("file.slicer", tr("Send to Slicer…"), "print", QKeySequence(),
             tr("Open a 3MF of the visible bodies in a registered program"), [this] { sendModel(activeView()); });
     command("file.scan", tr("Point Cloud…"), "scan", QKeySequence(),
@@ -1076,7 +1080,7 @@ void MainWindow::buildMenus() {
     QMenu* file = menuBar()->addMenu(tr("&File"));
     addAll(file, {"file.new.part", "file.new.assembly", "file.new.drawing", "file.makeDrawing", nullptr, "file.open",
                   "file.close", "file.save", "file.saveAs", "sheet.saveTemplate", nullptr, "file.export", nullptr,
-                  "file.slicer", "file.scan", "file.board", nullptr,
+                  "file.share", "file.slicer", "file.scan", "file.board", nullptr,
                   "file.print", nullptr, "file.exit"});
 
     QMenu* edit = menuBar()->addMenu(tr("&Edit"));
@@ -4415,6 +4419,9 @@ void MainWindow::runDemo(const QString& demo) {
                 spdlog::info("part-render: {} presets, {} lighting, ground {}, metalness {}, {} light, camera {}",
                              finishes.size(), scene.environment.toStdString(), scene.ground,
                              scene.appearance()->metalness, scene.lights.size(), scene.camera.toStdString());
+            }
+            if (demo == QLatin1String("part-share")) {
+                shareForBrowser(activeView(), m_smokeOut + QStringLiteral(".blview"));
             }
             if (demo == QLatin1String("part-scan")) {
                 demoScan(activeView());

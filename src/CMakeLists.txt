@@ -113,12 +113,19 @@ qt_add_resources(bl_doc "sheet_rules" PREFIX "/" BASE "${CMAKE_SOURCE_DIR}/resou
           "${CMAKE_SOURCE_DIR}/resources/stock-sections.json")
 target_link_libraries(bl_doc PUBLIC bl::kernel bl::sketch Qt6::Core Qt6::Gui PRIVATE Qt6::CorePrivate)
 
+# The same Qt-free reader and measurements build in the browser.
+add_library(bl_web STATIC ../web/Model.cpp ../web/Model.h)
+target_include_directories(bl_web PUBLIC ${CMAKE_SOURCE_DIR})
+target_link_libraries(bl_web PUBLIC bl::kernel)
+set_target_properties(bl_web PROPERTIES AUTOMOC OFF)
+
 # --- assembly: assembly documents, mates and the mate solver ----------------------------------------
 add_library(bl_assembly STATIC
     assembly/AssemblyDocument.cpp assembly/AssemblyDocument.h
     assembly/Motion.cpp          assembly/Motion.h
     assembly/AssemblyExchange.cpp assembly/AssemblyExchange.h
     exchange/Slicer.cpp      exchange/Slicer.h
+    exchange/Share.cpp       exchange/Share.h
     assembly/AssemblyFile.cpp     assembly/AssemblyFile.h
     assembly/AssemblyModel.cpp    assembly/AssemblyModel.h
     assembly/AssemblyRebuild.cpp  assembly/AssemblyRebuild.h
@@ -133,7 +140,7 @@ add_library(bl_assembly STATIC
     assembly/StandardParts.cpp    assembly/StandardParts.h
     assembly/Urdf.cpp             assembly/Urdf.h)
 add_library(bl::assembly ALIAS bl_assembly)
-target_link_libraries(bl_assembly PUBLIC bl::doc Eigen3::Eigen)
+target_link_libraries(bl_assembly PUBLIC bl::doc bl_web Eigen3::Eigen)
 target_link_libraries(bl_assembly PRIVATE $<$<PLATFORM_ID:Windows>:ole32;shlwapi;shell32;uuid>)
 
 # --- drawing: views, annotations, sheets and their files -------------------------------------------
@@ -253,6 +260,7 @@ add_library(bl_ui STATIC
     ui/InteractiveCommand.h
     ui/DocumentView.cpp      ui/DocumentView.h
     ui/Manufacturing.cpp     ui/Manufacturing.h
+    ui/Share.cpp             ui/Share.h
     ui/AnalysisCommand.cpp   ui/AnalysisCommand.h
     ui/MeasureCommand.cpp    ui/MeasureCommand.h
     ui/SectionCommand.cpp    ui/SectionCommand.h

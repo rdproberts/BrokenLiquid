@@ -402,6 +402,7 @@ A part document.
 - `set_appearance(value, target=None)`: Apply a preset name or a dict of color (#rrggbb), metalness, roughness, transparency, refraction and emission to the part, a body or a face. None clears the override.
 - `set_configuration(name, overrides: dict)`: Replace the overrides of a row. Omitted cells inherit the part values.
 - `set_value(name, value)`: Changes one of `values`: set_value("Extrude1.Depth", 25).
+- `share(path)`: Save visible bodies and appearances in a local .blview file for the browser.
 - `sheet_bends() -> list`: Current bend face names, axes, angles in degrees, dimensions in mm and K-factors.
 - `sheet_corner(edges, kind='open', gap=0.5, *, name="") -> Feature`: Trim or extend two free wall ends for an open, butt_first, butt_second or overlap corner.
 - `sheet_rules() -> list`: Built-in and user rules by material and thickness.
@@ -604,6 +605,7 @@ An assembly document.
 - `new_part(path, on) -> PartEdit`: Save and insert a new part with a sketch on a component face or plane. Return a PartEdit.
 - `plane(name) -> Reference`: The assembly's "Front", "Top" or "Right" plane, to mate.
 - `send_to_slicer(handler="")`: Open the visible components as a temporary 3MF in a registered handler or the system default.
+- `share(path)`: Save visible bodies and appearances with component placements in a local .blview file for the browser.
 
 ### Component
 
