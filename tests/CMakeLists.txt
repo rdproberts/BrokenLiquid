@@ -79,6 +79,7 @@ add_executable(bl_tests
 # Qt6::CorePrivate: the fuzz test reads and writes .blpart containers (QZipReader/QZipWriter).
 target_link_libraries(bl_tests PRIVATE bl::kernel bl::doc bl::assembly bl::drawing bl::python bl::mcp bl::render bl::sketch bl::bench_models Qt6::CorePrivate GTest::gtest GTest::gtest_main)
 target_compile_definitions(bl_tests PRIVATE BL_BENCH_PARTS="${CMAKE_SOURCE_DIR}/bench/parts"
+                                            BL_ACCEPTANCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/acceptance"
                                             BL_GOLDEN="${CMAKE_SOURCE_DIR}/tests/golden"
                                             BL_DOCS="${CMAKE_SOURCE_DIR}/docs")
 set_target_properties(bl_tests PROPERTIES AUTOMOC OFF)

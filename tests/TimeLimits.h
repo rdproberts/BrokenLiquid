@@ -14,4 +14,6 @@ inline constexpr double kTimeScale = 1.0;
 
 constexpr double timeLimit(double seconds) { return seconds * kTimeScale; }
 
+inline constexpr double kPlateEditSeconds = timeLimit(1.0);
+
 } // namespace bl::test

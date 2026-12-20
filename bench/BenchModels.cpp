@@ -43,8 +43,6 @@ doc::Comparison fitBlock(doc::PartModel& m) {
     return doc::compareCloud(m);
 }
 
-namespace {
-
 QUuid addSketch(doc::PartModel& m, double z, const std::function<void(sketch::Sketch&)>& draw) {
     doc::SketchFeature s;
     s.name = s.planeName = QStringLiteral("Sketch%1").arg(m.sketches.size() + 1);
@@ -58,6 +56,8 @@ QUuid addSketch(doc::PartModel& m, double z, const std::function<void(sketch::Sk
     m.sketches.push_back(std::move(s));
     return entry.id;
 }
+
+namespace {
 
 doc::Feature extrudeOf(const QUuid& sketch, const QString& name, double depth) {
     doc::Feature f;

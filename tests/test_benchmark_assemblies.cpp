@@ -11,6 +11,7 @@
 #include "assembly/Interference.h"
 #include "assembly/MateGeometry.h"
 #include "bench/BenchAssemblies.h"
+#include "bench/Acceptance.h"
 #include "tests/TimeLimits.h"
 
 #include <QDir>
@@ -98,6 +99,19 @@ double distanceToLine(const gp_Pnt& p, const gp_Pnt& on, const gp_Dir& d) {
 }
 
 } // namespace
+
+// Phase 8. Each case uses the benchmark's build and hand checks.
+class BenchmarkAssembliesAcceptance : public testing::TestWithParam<const char*> {};
+
+TEST_P(BenchmarkAssembliesAcceptance, Phase8) {
+    QTemporaryDir dir;
+    ASSERT_TRUE(dir.isValid());
+    const auto result = bench::acceptance(QString::fromLatin1(GetParam()), dir.path());
+    ASSERT_TRUE(result.error.isEmpty()) << result.error.toStdString();
+}
+INSTANTIATE_TEST_SUITE_P(Models, BenchmarkAssembliesAcceptance,
+                         testing::Values("gears", "vice", "bolted"),
+                         [](const auto& info) { return std::string(info.param); });
 
 TEST(Context, TenLinkedPlatesFollowAndRefuseLoops) {
     QTemporaryDir dir;

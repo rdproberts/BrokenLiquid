@@ -1,5 +1,6 @@
 // Scripts (PLAN.md 6.11): run through the interpreter the way the app and blcli run them.
 
+#include "bench/Acceptance.h"
 #include "assembly/AssemblyFile.h"
 #include "doc/PartFile.h"
 #include "drawing/DrawingFile.h"
@@ -68,6 +69,16 @@ protected:
     python::HeadlessHost host;
     static inline QString s_output, s_errors;
 };
+
+class PythonAcceptance : public Python, public testing::WithParamInterface<const char*> {};
+
+TEST_P(PythonAcceptance, Phase8) {
+    QFile script(QStringLiteral(BL_ACCEPTANCE_DIR "/%1.py").arg(QLatin1String(GetParam())));
+    ASSERT_TRUE(script.open(QIODevice::ReadOnly));
+    EXPECT_FALSE(run(QString::fromUtf8(script.readAll())).trimmed().isEmpty());
+}
+INSTANTIATE_TEST_SUITE_P(Models, PythonAcceptance, testing::ValuesIn(bench::acceptanceNames),
+                         [](const auto& info) { return std::string(info.param); });
 
 // The example of PLAN.md 6.11 and docs/PYTHON.md.
 const char* const kPlate = R"(

@@ -29,6 +29,7 @@
 #include <QMenu>
 #include <QMessageBox>
 #include <QPushButton>
+#include <QTemporaryDir>
 #include <QTimer>
 #include <QStandardPaths>
 #include <QStringList>
@@ -600,6 +601,30 @@ QMessageBox* MainWindow::askToAllowPlugin(size_t index) {
 }
 
 void MainWindow::runScriptDemo(const QString& demo) {
+    // These examples need exact topology picks, file round trips or recorded values. Use the
+    // window's Run Script command path so edits go to live documents without a file picker.
+    const QString prefix = QStringLiteral("python-accept-");
+    if (demo.startsWith(prefix)) {
+        QFile file(QStringLiteral(":/acceptance/%1.py").arg(demo.sliced(prefix.size())));
+        auto folder = std::make_shared<QTemporaryDir>();
+        if (!file.open(QIODevice::ReadOnly) || !folder->isValid()) {
+            spdlog::error("{}: cannot open the example or its folder", demo.toStdString());
+            return;
+        }
+        connect(this, &QObject::destroyed, [folder] {}); // keep referenced files until the window closes
+        const QString code = QStringLiteral("FOLDER = './'\n") + QString::fromUtf8(file.readAll());
+        QString output;
+        int status = -1;
+        runPython(tr("Run Script"), folder->path(), [&] {
+            auto& interpreter = python::Interpreter::instance();
+            interpreter.setOutput([&output](const QString& line, bool) { output += line; });
+            status = interpreter.runText(code, file.fileName());
+            interpreter.setOutput([this](const QString& line, bool error) { writeConsole(line, error); });
+        });
+        spdlog::info("{} {} {}", demo.toStdString(), status == 0 ? "OK" : "FAILED",
+                     output.simplified().toStdString());
+        return;
+    }
     if (demo == QLatin1String("python-plugin")) { // the question before a new plugin runs (not answered)
         const QDir plugins(QString::fromStdWString((paths::localDataDir() / "demo-plugins").wstring()));
         plugins.mkpath(QStringLiteral("gears"));

@@ -10,11 +10,13 @@
 #include <QUuid>
 
 #include <cstddef>
+#include <functional>
 
 namespace bl::bench {
 
 doc::PartModel scannedBlock();
 doc::Comparison fitBlock(doc::PartModel& model);
+QUuid addSketch(doc::PartModel& m, double z, const std::function<void(sketch::Sketch&)>& draw);
 
 // A plate cols x rows x 5 mm (20 mm a cell) with a round hole (radius 4) cut through at (10, 10),
 // or a pin (10 mm tall) standing there, patterned in a grid. Not yet built.
