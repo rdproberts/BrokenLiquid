@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <filesystem>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -32,6 +33,10 @@ inline constexpr const char* kInstallerName = "BrokenLiquid-Setup.exe";
 #else
 inline constexpr const char* kInstallerName = "BrokenLiquid-x86_64.AppImage";
 #endif
+
+// A managed installation takes precedence even if a launcher passed on its own APPIMAGE.
+enum class LinuxUpdate { PackageManager, AppImage, Manual };
+LinuxUpdate linuxUpdate(const std::filesystem::path& programDir, bool writableAppImage);
 
 // Nothing if it is no release: not JSON, a draft, without a version, or its page is somewhere else.
 // An installer whose address does not begin with `downloads` is left out.

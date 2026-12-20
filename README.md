@@ -52,14 +52,28 @@ It needs Windows 10 (version 1809 or newer) or Windows 11, 64-bit, and a graphic
 or so (OpenGL 3.3). To remove it again: Windows Settings > Apps > BrokenLiquid > Uninstall. Your parts,
 assemblies and drawings stay.
 
+Once the release is in the winget catalogue, `winget install --id BrokenLiquid.BrokenLiquid -e`
+runs the same Windows installer.
+
 Prefer not to install anything? The *portable* ZIP on the
 [releases page](https://github.com/rdproberts/BrokenLiquid/releases) can be unpacked anywhere, a USB
 stick included, and keeps its settings beside it.
 
-**Linux** (64-bit; Ubuntu 24.04, Debian 13, Fedora 40 or newer): download
-`BrokenLiquid-x86_64.AppImage` from the releases page, make it executable (`chmod +x`) and start it;
-it updates itself like the Windows version. Or unpack the `.tar.gz` anywhere and run `./install.sh`
-in it to add BrokenLiquid to your menu. macOS comes later.
+**Linux** (x86-64, Ubuntu 24.04, Debian 13, Fedora 40 or newer). Download one file from the
+releases page and run the matching command in its folder. Use the actual version in place of `1.0.0`.
+
+| Download | Install or start |
+| --- | --- |
+| Debian or Ubuntu | `sudo apt install ./brokenliquid_1.0.0-1_amd64.deb` |
+| Fedora | `sudo dnf install ./brokenliquid-1.0.0-1.x86_64.rpm` |
+| Flatpak with the Freedesktop 25.08 runtime | `flatpak install --user ./BrokenLiquid-1.0.0-x86_64.flatpak` |
+| AppImage | `chmod +x BrokenLiquid-x86_64.AppImage && ./BrokenLiquid-x86_64.AppImage` |
+| Portable archive | Unpack the `.tar.gz` anywhere and run `./install.sh` inside it to add the menu entry. |
+
+For the first two, start `brokenliquid` or `blcli` from a terminal. For Flatpak, use
+`flatpak run io.github.rdproberts.BrokenLiquid` or add `--command=blcli` after `run`.
+Help > Check for Updates checks the release feed. Install a newer package with the same
+package manager. The AppImage can update itself. macOS comes later.
 
 ## Plans for V1
 
@@ -283,7 +297,11 @@ $env:VCPKG_ROOT = "$PWD\.toolchain\vcpkg"
 
 On Linux (Ubuntu 24.04 or Debian 13), `sudo scripts/linux/setup.sh` installs the compilers and
 libraries the build needs, `scripts/linux/build.sh` builds and runs the tests, and
-`scripts/linux/package.sh` makes the `.tar.gz` and the AppImage. For the AppImage, put
+`scripts/linux/package.sh` makes the `.tar.gz` and, with the tools below, the AppImage.
+Add `--deb` (dpkg-deb), `--rpm` (rpmbuild), `--flatpak` (Flatpak, flatpak-builder and the
+Freedesktop 25.08 Platform and SDK) or `--all` for all three. In WSL use the Linux filesystem
+so Unix modes and symbolic links survive. See [Making a release](docs/RELEASING.md) for
+installation checks and the Windows winget manifests. For the AppImage, put
 `appimagetool-x86_64.AppImage` from [AppImage/appimagetool](https://github.com/AppImage/appimagetool/releases)
 and `runtime-x86_64` from [AppImage/type2-runtime](https://github.com/AppImage/type2-runtime/releases)
 into `.toolchain/appimage/` (or name the tool in `BL_APPIMAGETOOL`).

@@ -3,6 +3,8 @@
 #include "core/CrashHandler.h"
 #include "core/Release.h"
 
+#include <QTemporaryDir>
+
 #include <gtest/gtest.h>
 
 #include <chrono>
@@ -11,6 +13,18 @@
 
 using namespace bl;
 namespace fs = std::filesystem;
+
+TEST(Release, ManagedPackagesNeverReplaceAnAppImage) {
+    QTemporaryDir folder;
+    ASSERT_TRUE(folder.isValid());
+    const fs::path dir = folder.path().toStdWString();
+    EXPECT_EQ(linuxUpdate(dir, false), LinuxUpdate::Manual);
+    EXPECT_EQ(linuxUpdate(dir, true), LinuxUpdate::AppImage);
+    ASSERT_TRUE(std::ofstream(dir / "package-managed").good());
+    EXPECT_EQ(linuxUpdate(dir, false), LinuxUpdate::PackageManager);
+    EXPECT_EQ(linuxUpdate(dir, true), LinuxUpdate::PackageManager);
+    EXPECT_TRUE(isNewer("1.2.3", "1.2.2"));
+}
 
 TEST(Release, VersionsAreComparedAsNumbers) {
     EXPECT_TRUE(isNewer("1.10.0", "1.9.9"));

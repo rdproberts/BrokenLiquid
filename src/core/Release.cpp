@@ -8,6 +8,15 @@
 #include <charconv>
 
 namespace bl {
+
+LinuxUpdate linuxUpdate(const std::filesystem::path& programDir, bool writableAppImage) {
+    std::error_code error;
+    if (std::filesystem::exists(programDir / "package-managed", error) || error) {
+        return LinuxUpdate::PackageManager;
+    }
+    return writableAppImage ? LinuxUpdate::AppImage : LinuxUpdate::Manual;
+}
+
 namespace {
 
 struct Version {

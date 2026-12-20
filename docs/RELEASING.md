@@ -15,6 +15,7 @@ Everything up to step 6 happens on one PC; nothing is published before step 7.
    | File | What for |
    | --- | --- |
    | `BrokenLiquid-Setup.exe` | published, always under this name (ADR 0009) |
+   | `winget/` | version, installer and en-US manifests for manual submission after publication |
    | `BrokenLiquid-<version>-portable.zip` | published |
    | `SHA256SUMS.txt` | published in the release notes |
    | `BrokenLiquid-<version>-symbols.zip` | kept: crash dumps of this version can only be read with it |
@@ -22,7 +23,15 @@ Everything up to step 6 happens on one PC; nothing is published before step 7.
    To sign, set `BL_SIGN_COMMAND` first (see the script's help). The programs, the installer and the
    uninstaller are signed; check with `signtool verify /pa /all build/package/BrokenLiquid-Setup.exe`.
 
-   **Linux:** `scripts/linux/package.sh` on Ubuntu 24.04 (or in WSL with that distribution). It builds
+   Run `winget validate --manifest build/package/winget` and compare the installer manifest's
+   SHA-256 with `Get-FileHash build/package/BrokenLiquid-Setup.exe`. Regenerate the manifests
+   if the signed installer changes.
+
+   **Linux.** Run `scripts/linux/package.sh --all` on Ubuntu 24.04, in a Linux filesystem.
+   For individual formats use `--deb`, `--rpm` or `--flatpak`. Install `dpkg`, `rpm`, `flatpak`
+   and `flatpak-builder` first. From a configured Flatpak remote install
+   `org.freedesktop.Platform//25.08` and `org.freedesktop.Sdk//25.08` for x86-64.
+   The script builds
    the `linux-release` preset, puts every library the programs need into the folder but for those every
    desktop has, runs the packaged programs with an empty environment (the window under `xvfb-run`), and
    writes to `build/package-linux`:
@@ -31,6 +40,10 @@ Everything up to step 6 happens on one PC; nothing is published before step 7.
    | --- | --- |
    | `BrokenLiquid-x86_64.AppImage` | published, always under this name: the update of a running AppImage (needs appimagetool: see Building in the README) |
    | `BrokenLiquid-<version>-linux-x86_64.tar.gz` | published |
+   | `brokenliquid_<version>-1_amd64.deb` | published for Debian and Ubuntu |
+   | `brokenliquid-<version>-1.x86_64.rpm` | published for Fedora |
+   | `BrokenLiquid-<version>-x86_64.flatpak` | published as a local bundle |
+   | `BrokenLiquid-<version>-linux-symbols.tar.gz` | kept for crash reports |
    | `SHA256SUMS.txt` | added to the release notes |
 5. **A clean machine.** On a Windows installation that has never had a compiler or BrokenLiquid on it
    (a fresh virtual machine, or Windows Sandbox):
@@ -44,10 +57,26 @@ Everything up to step 6 happens on one PC; nothing is published before step 7.
 
    On Linux, a fresh Ubuntu 24.04 desktop: start the AppImage; unpack the `.tar.gz`, run `install.sh`
    and open a part from the file manager; `AppRun --cli run` a script.
+   Install the .deb with `sudo apt install ./brokenliquid_<version>-1_amd64.deb`. On Fedora use
+   `sudo dnf install ./brokenliquid-<version>-1.x86_64.rpm`. Check the menu, file associations,
+   `blcli --version` and `blcli run example.py`. Remove with `sudo apt remove brokenliquid` or
+   `sudo dnf remove brokenliquid` and check that `/opt/brokenliquid` and both launchers are gone.
+
+   Try `flatpak install --user ./BrokenLiquid-<version>-x86_64.flatpak`, then
+   `flatpak run --command=blcli io.github.rdproberts.BrokenLiquid --version` and a script.
+   Use `flatpak uninstall --user io.github.rdproberts.BrokenLiquid` to remove it. The bundle
+   allows X11 with shared memory, graphics acceleration, home files and network access for
+   the release check.
 6. **Tag** the commit `v<version>`.
-7. **Publish** a GitHub release for the tag with the installer, the portable ZIP, the AppImage and
-   the `.tar.gz`, notes and checksums. The README's download link follows by itself, because it points to the latest release.
+7. **Publish** a GitHub release for the tag with the installer, portable ZIP, AppImage,
+   `.tar.gz`, `.deb`, `.rpm` and `.flatpak`, notes and checksums. Verify the versioned URL in
+   the winget installer manifest against the published file. A maintainer can then submit
+   the three validated manifests to the winget community repository under
+   `manifests/b/BrokenLiquid/BrokenLiquid/<version>/`. Packaging never submits them.
 8. **Update feed.** The app's update check (off unless the user turned it on) reads the latest GitHub
    release: its tag is the version, its text what is shown. Where an update installs itself, the file
    it downloads is the asset named `BrokenLiquid-Setup.exe` (Windows) or `BrokenLiquid-x86_64.AppImage`
    (Linux), checked against the SHA-256 GitHub gives for it.
+   Debian, RPM and Flatpak installs report new releases and direct the user to the system's
+   package manager. Install the new local package there. Windows installations made through
+   winget retain the normal installer update path.
