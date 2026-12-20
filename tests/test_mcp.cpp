@@ -1,10 +1,12 @@
 // The MCP server assistants model through (PLAN.md 6.13): its messages, its tools, and a real
 // headless session behind them.
 
+#include "bench/Acceptance.h"
 #include "mcp/Headless.h"
 #include "mcp/Server.h"
 #include "mcp/Window.h"
 
+#include <QFile>
 #include <QImage>
 #include <QTemporaryDir>
 #include <QJsonArray>
@@ -164,6 +166,24 @@ TEST(Mcp, ToolsGoToTheBackend) {
     ASSERT_EQ(backend.keeps.size(), 2u);
     EXPECT_TRUE(backend.keeps.back());
 }
+
+class McpAcceptance : public testing::TestWithParam<const char*> {};
+
+TEST_P(McpAcceptance, Phase8) {
+    needFonts();
+    QTemporaryDir folder;
+    ASSERT_TRUE(folder.isValid());
+    QFile script(QStringLiteral(BL_ACCEPTANCE_DIR "/%1.py").arg(QLatin1String(GetParam())));
+    ASSERT_TRUE(script.open(QIODevice::ReadOnly));
+    const QString code = QStringLiteral("FOLDER = r'%1/'\n").arg(folder.path()) + QString::fromUtf8(script.readAll());
+    mcp::HeadlessBackend backend;
+    mcp::Server server(backend, {});
+    const auto reply = call(server, "python", {{"code", code}});
+    ASSERT_FALSE(reply.value("isError").toBool()) << textOf(reply).toStdString();
+    EXPECT_FALSE(textOf(reply).trimmed().isEmpty());
+}
+INSTANTIATE_TEST_SUITE_P(Models, McpAcceptance, testing::ValuesIn(bl::bench::acceptanceNames),
+                         [](const auto& info) { return std::string(info.param); });
 
 TEST(Mcp, AHeadlessSession) {
     needFonts();

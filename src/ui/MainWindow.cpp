@@ -5987,7 +5987,12 @@ void MainWindow::runSmokeTest(const QString& pngPath, const QString& demo) {
                 newPart(); // sketch and part demos start from an empty part
             }
             const int settle = fresh ? 700 : 0;
-            QTimer::singleShot(settle, this, [this, demo] { runDemo(demo); });
+            // A script can process events during a long rebuild. Start its capture timer when it returns.
+            if (demo.startsWith(QLatin1String("python-accept-"))) {
+                runDemo(demo);
+            } else {
+                QTimer::singleShot(settle, this, [this, demo] { runDemo(demo); });
+            }
             // Drawing demos click on the sheet once it is shown.
             const int work = demo == QLatin1String("part-primitives") ? 5000
                            : demo.startsWith(QLatin1String("drawing")) || demo.startsWith(QLatin1String("assistant")) ? 3000

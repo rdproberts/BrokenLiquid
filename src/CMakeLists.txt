@@ -357,6 +357,11 @@ qt_add_resources(BrokenLiquid "bl_guides"
     PREFIX "/help"
     BASE ${CMAKE_SOURCE_DIR}/docs
     FILES ${CMAKE_SOURCE_DIR}/docs/PYTHON.md)
+file(GLOB acceptance_scripts CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/tests/acceptance/*.py")
+qt_add_resources(BrokenLiquid "acceptance"
+    PREFIX "/acceptance"
+    BASE "${CMAKE_SOURCE_DIR}/tests/acceptance"
+    FILES ${acceptance_scripts})
 target_link_libraries(BrokenLiquid PRIVATE bl::ui bl::python Qt6::Network)
 set_target_properties(BrokenLiquid PROPERTIES OUTPUT_NAME "BrokenLiquid")
 

@@ -22,6 +22,7 @@
 #include "assembly/StandardParts.h"
 #include "assembly/Urdf.h"
 #include "bench/BenchAssemblies.h"
+#include "bench/Acceptance.h"
 #include "bench/BenchModels.h"
 #include "exchange/Share.h"
 #include "doc/PartFile.h"
@@ -152,6 +153,17 @@ std::vector<Scenario> scenarios(const QString& partsDir) {
         r.time([&] { c = bench::fitBlock(m); });
         r.check(c.distances.size() == 100000 && c.maximum < 1e-6, "scan differs from the block");
     });
+
+    for (const std::string name : bench::acceptanceNames) {
+        add("acceptance." + name, "Build, edit and check the Phase 8 " + name + " model", [name](Run& r) {
+            QTemporaryDir dir;
+            r.check(dir.isValid(), "cannot create scratch directory");
+            bench::AcceptanceResult result;
+            r.time([&] { result = bench::acceptance(QString::fromStdString(name), dir.path()); });
+            r.check(result.error.isEmpty(), result.error.toStdString());
+        });
+    }
+
     add("analysis.plate", "Draft and deviation of a plate with thirty holes", [](Run& r) {
         const auto [plate, stock] = bench::analysisPlate();
         kernel::DraftFaces groups;

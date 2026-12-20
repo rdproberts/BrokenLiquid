@@ -10,6 +10,7 @@
 #include "kernel/Naming.h"
 #include "kernel/ShapeInfo.h"
 #include "kernel/Import.h"
+#include "bench/Acceptance.h"
 #include "tests/TimeLimits.h"
 
 #include <BRepAdaptor_Curve.hxx>
@@ -320,6 +321,23 @@ void lProfile(sketch::Sketch& s) {
 }
 
 } // namespace
+
+// Phase 8. Each case uses the benchmark's build and hand checks.
+class BenchmarkPartsAcceptance : public testing::TestWithParam<const char*> {};
+
+TEST_P(BenchmarkPartsAcceptance, Phase8) {
+    QTemporaryDir dir;
+    ASSERT_TRUE(dir.isValid());
+    const auto result = bench::acceptance(QString::fromLatin1(GetParam()), dir.path());
+    ASSERT_TRUE(result.error.isEmpty()) << result.error.toStdString();
+    if (QLatin1String(GetParam()) == QLatin1String("plate")) {
+        RecordProperty("editSeconds", std::to_string(result.editSeconds));
+        EXPECT_LT(result.editSeconds, bl::test::kPlateEditSeconds);
+    }
+}
+INSTANTIATE_TEST_SUITE_P(Models, BenchmarkPartsAcceptance,
+                         testing::Values("threads", "bracket", "bottle", "housing", "weld", "rows", "mesh", "plate"),
+                         [](const auto& info) { return std::string(info.param); });
 
 // 1. L-bracket with holes and fillets.
 TEST(BenchmarkParts, LBracketWithHolesAndFillets) {
