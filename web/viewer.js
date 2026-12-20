@@ -256,7 +256,10 @@ window.ondrop = event => {
 };
 el("toggle").onclick = el("close").onclick = () => { el("parts").hidden = !el("parts").hidden; };
 el("fit").onclick = () => viewer.fit();
-el("view").onchange = event => viewer.orient(event.target.selectedIndex);
+el("view").onchange = event => {
+    viewer.orient(event.target.selectedIndex);
+    event.target.blur(); // keys go to the view again: F fits instead of picking "Front" from the list
+};
 el("measure").onclick = () => tool("measure");
 el("section").onclick = () => tool("section");
 el("reset").onclick = reset;

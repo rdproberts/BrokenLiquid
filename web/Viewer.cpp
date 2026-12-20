@@ -33,11 +33,19 @@ Quantity_Color colorOf(const Finish& f) {
     return Quantity_Color(f.rgb[0], f.rgb[1], f.rgb[2], Quantity_TOC_sRGB);
 }
 
+// Metals scatter little light, so their base colour is dimmed and their highlight takes that
+// colour. A white highlight on top of the full colour turned a metal face square to the camera
+// light white.
+Quantity_Color shadedOf(const Finish& f) {
+    return Quantity_Color(colorOf(f).Rgb() * (1 - 0.35f * f.metalness));
+}
+
 Graphic3d_MaterialAspect surface(const Finish& f, bool transparent) {
     Graphic3d_MaterialAspect m(Graphic3d_NameOfMaterial_Plastified);
     m.SetShininess(1 - f.roughness);
-    const float shine = 0.15f + 0.75f * f.metalness;
-    m.SetSpecularColor(Quantity_Color(shine, shine, shine, Quantity_TOC_RGB));
+    const auto highlight =
+        NCollection_Vec3<float>(0.15f * (1 - f.metalness)) + colorOf(f).Rgb() * (0.6f * f.metalness);
+    m.SetSpecularColor(Quantity_Color(highlight));
     auto pbr = m.PBRMaterial();
     pbr.SetColor(colorOf(f));
     pbr.SetMetallic(f.metalness);
@@ -72,7 +80,7 @@ class Viewer {
         object = new AIS_ColoredShape(shape);
         const auto mat = surface(body.material, transparent);
         object->SetMaterial(mat);
-        object->SetColor(colorOf(body.material));
+        object->SetColor(shadedOf(body.material));
         object->SetTransparency(mat.Transparency());
         object->Attributes()->SetFaceBoundaryDraw(true);
         if (!body.faces.empty()) {
@@ -81,7 +89,7 @@ class Viewer {
             for (const auto& [index, finish] : body.faces) {
                 const auto& face = faces.FindKey(index);
                 const auto look = surface(finish, transparent);
-                object->SetCustomColor(face, colorOf(finish));
+                object->SetCustomColor(face, shadedOf(finish));
                 object->SetCustomTransparency(face, look.Transparency());
                 auto drawer = object->CustomAspects(face);
                 drawer->ShadingAspect()->SetMaterial(look);
@@ -106,6 +114,7 @@ public:
         view->SetWindow(window);
         view->SetBackgroundColor(Quantity_Color(0.93, 0.95, 0.97, Quantity_TOC_sRGB));
         view->SetShadingModel(Graphic3d_TypeOfShadingModel_Phong);
+        view->ChangeRenderingParams().NbMsaaSamples = 4; // smooth silhouettes and face boundaries
         context = new AIS_InteractiveContext(viewer);
         context->DefaultDrawer()->SetFaceBoundaryAspect(
             new Prs3d_LineAspect(Quantity_Color(0.1, 0.15, 0.2, Quantity_TOC_sRGB), Aspect_TOL_SOLID, 1));
