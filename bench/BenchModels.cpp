@@ -306,6 +306,20 @@ sketch::Sketch squareGrid(int n) {
     return s;
 }
 
+sketch::Sketch bareSquares(int n) {
+    sketch::Sketch s;
+    for (int i = 0; i < n; ++i) {
+        for (int j = 0; j < n; ++j) {
+            const double x0 = 10.0 * i + 1.0, y0 = 10.0 * j + 1.0, x1 = x0 + 5.0, y1 = y0 + 5.0;
+            s.addLine(x0, y0, x1, y0);
+            s.addLine(x1, y0, x1, y1);
+            s.addLine(x1, y1, x0, y1);
+            s.addLine(x0, y1, x0, y0);
+        }
+    }
+    return s;
+}
+
 FiftyFeatures fiftyFeaturePart() {
     FiftyFeatures out;
     doc::PartModel& m = out.model;

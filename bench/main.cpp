@@ -25,6 +25,7 @@
 #include "bench/Acceptance.h"
 #include "bench/BenchModels.h"
 #include "exchange/Share.h"
+#include "doc/Board.h"
 #include "doc/PartFile.h"
 #include "drawing/AutoDrawing.h"
 #include "drawing/DrawingRebuild.h"
@@ -152,6 +153,35 @@ std::vector<Scenario> scenarios(const QString& partsDir) {
         doc::Comparison c;
         r.time([&] { c = bench::fitBlock(m); });
         r.check(c.distances.size() == 100000 && c.maximum < 1e-6, "scan differs from the block");
+    });
+    add("manufacturing.board", "Read a board outline and 4096 drill holes", [](Run& r) {
+        QTemporaryDir dir;
+        r.check(dir.isValid(), "cannot create scratch directory");
+        const QString outline = dir.filePath(QStringLiteral("board.gko")), drills = dir.filePath(QStringLiteral("board.drl"));
+        QByteArray holes = "M48\nMETRIC,TZ,000.000\nT01C1.0\n%\nT01\n";
+        for (int i = 0; i < 64; ++i) {
+            for (int j = 0; j < 64; ++j) {
+                holes += "X" + QByteArray::number((10 * i + 5) * 1000) + "Y" + QByteArray::number((10 * j + 5) * 1000) + "\n";
+            }
+        }
+        holes += "M30\n";
+        const auto write = [](const QString& path, const QByteArray& data) {
+            QFile file(path);
+            return file.open(QIODevice::WriteOnly) && file.write(data) == data.size();
+        };
+        r.check(write(outline, "%TF.FileFunction,Profile,NP*%%FSLAX34Y34*%%MOMM*%G01*X0Y0D02*X6400000Y0D01*"
+                               "X6400000Y6400000D01*X0Y6400000D01*X0Y0D01*M02*") &&
+                    write(drills, holes),
+                "cannot write the board files");
+        sketch::Sketch s;
+        r.time([&] {
+            try {
+                s = doc::readBoard(outline, drills);
+            } catch (const std::exception& e) {
+                r.check(false, e.what());
+            }
+        });
+        r.check(s.curves().size() == 4100, "not 4 sides and 4096 holes");
     });
 
     for (const std::string name : bench::acceptanceNames) {
@@ -741,6 +771,12 @@ std::vector<Scenario> scenarios(const QString& partsDir) {
         std::vector<sketch::Issue> issues;
         r.time([&] { issues = sketch::diagnose(s, 0.1); });
         r.check(issues.empty(), "issues found");
+    });
+    add("sketch.relations.1024-squares", "Add Relations to 32 x 32 squares drawn as bare lines", [](Run& r) {
+        sketch::Sketch s = bench::bareSquares(32);
+        std::vector<sketch::Id> added;
+        r.time([&] { added = sketch::addFoundRelations(s); });
+        r.check(added.size() == 8192, "not four joins and four levels a square");
     });
     // 32 x 32 cells, each a rounded square drawn as a path, a curve and a circle: 10 curves a cell.
     const auto svgCells = [] {

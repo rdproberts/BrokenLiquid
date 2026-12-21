@@ -46,6 +46,9 @@ sketch::Sketch polygonOutline(int sides, double radius = 50.0);
 
 // An n x n grid of separate 5 mm squares, 10 mm apart (a perforated sheet).
 sketch::Sketch squareGrid(int n);
+// The same squares as four bare lines each, with no relations, as a drawing read from a file has
+// them. Clear of the origin, so Add Relations finds four joins and four levels per square.
+sketch::Sketch bareSquares(int n);
 
 // PLAN.md 11.2: a plate, then 24 sketches each with a hole cut through or a pin standing on the
 // top, in turn: 50 features, each a boolean on a body with more faces than the last. Not yet built.

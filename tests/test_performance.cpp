@@ -196,6 +196,20 @@ TEST(Performance, RegionsOfLargeSketches) {
     }
 }
 
+TEST(Performance, AddRelationsToLargeSketches) {
+    // Add Relations looks at the whole sketch at once, as after a drawing is read in: every square
+    // gets its four joins and its four levels, and nothing it already has.
+    for (const int n : {8, 16, 32}) {
+        sketch::Sketch s = bench::bareSquares(n);
+        std::vector<sketch::Id> added;
+        const double seconds = secondsOf([&] { added = sketch::addFoundRelations(s); });
+        std::printf("[ perf ] %d bare squares: add relations %.3f s\n", n * n, seconds);
+        EXPECT_EQ(added.size(), static_cast<size_t>(8 * n * n));
+        EXPECT_TRUE(sketch::addFoundRelations(s).empty());
+        EXPECT_LT(seconds, test::timeLimit(5.0));
+    }
+}
+
 TEST(Performance, ExtrudeSketchWithManyHoles) {
     // A perforated sheet drawn in one sketch: an outline with n x n circles inside, extruded. The
     // sketch's regions become one face with n * n holes.

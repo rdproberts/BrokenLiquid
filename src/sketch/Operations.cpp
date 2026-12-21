@@ -10,6 +10,7 @@
 #include <map>
 #include <numbers>
 #include <numeric>
+#include <set>
 
 namespace bl::sketch {
 
@@ -2147,19 +2148,28 @@ bool repair(Sketch& s, const Issue& issue) {
 std::vector<Id> addFoundRelations(Sketch& s, const RelationSearch& search) {
     const double tol = std::max(search.within, tolerance(s));
     auto usable = [&s](const Curve& k) { return !k.text && !s.copyOf(k.id); };
-    auto has = [&s](ConstraintType type, std::vector<Id> refs) {
+    // The relations the sketch has, by kind and references in any order: looked up for every
+    // candidate, so a set rather than a pass over the list (which made large sketches quadratic).
+    using Key = std::pair<ConstraintType, std::vector<Id>>;
+    auto keyOf = [](ConstraintType type, std::vector<Id> refs) {
         std::sort(refs.begin(), refs.end());
-        return std::any_of(s.constraints().begin(), s.constraints().end(), [&](const Constraint& c) {
-            std::vector<Id> r = c.refs;
-            std::sort(r.begin(), r.end());
-            return c.type == type && r == refs;
-        });
+        return Key{type, std::move(refs)};
     };
+    std::set<Key> present;
+    for (const Constraint& c : s.constraints()) {
+        present.insert(keyOf(c.type, c.refs));
+    }
+    auto has = [&](ConstraintType type, std::vector<Id> refs) { return present.contains(keyOf(type, std::move(refs))); };
     std::vector<Id> added;
     auto relate = [&](ConstraintType type, std::vector<Id> refs) {
         if (!has(type, refs)) {
+            const size_t before = s.constraints().size();
             if (const Id c = s.addRelation(type, std::move(refs))) {
                 added.push_back(c);
+            }
+            // New ids come last; take whatever the relation brought with it too.
+            for (size_t i = before; i < s.constraints().size(); ++i) {
+                present.insert(keyOf(s.constraints()[i].type, s.constraints()[i].refs));
             }
         }
     };
