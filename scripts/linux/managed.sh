@@ -4,6 +4,9 @@ set -euo pipefail
 kind=$1
 out=$2
 version=$3
+arch=${4:-x86_64}
+deb_arch=amd64
+if [[ "$arch" == aarch64 ]]; then deb_arch=arm64; fi
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 stage="$out/BrokenLiquid"
 tmp="$(mktemp -d "$out/../managed.XXXXXXXX")"
@@ -35,7 +38,7 @@ Package: brokenliquid
 Version: $version-1
 Section: graphics
 Priority: optional
-Architecture: amd64
+Architecture: $deb_arch
 Maintainer: BrokenLiquid <rdproberts@users.noreply.github.com>
 Homepage: https://github.com/rdproberts/BrokenLiquid
 Installed-Size: $(du -sk "$root" | cut -f1)
@@ -45,7 +48,7 @@ Depends: libc6 (>= 2.39), libstdc++6, libgcc-s1, libgl1, libglx0, libegl1, libop
 Description: Parametric 3D CAD for parts, assemblies and drawings
  Design locally with sketches, part features, assembly mates and drawings.
 EOF
-    dpkg-deb --root-owner-group -Zxz -z3 --build "$root" "$out/brokenliquid_${version}-1_amd64.deb"
+    dpkg-deb --root-owner-group -Zxz -z3 --build "$root" "$out/brokenliquid_${version}-1_$deb_arch.deb"
     ;;
 rpm)
     # The bundled libraries are private. Keep them out of the system's provides and requirements.
@@ -79,8 +82,8 @@ cp -a "%{_topdir}/root/." "%{buildroot}/"
 /usr/share/mime/packages/brokenliquid.xml
 /usr/share/icons/hicolor/*/apps/brokenliquid.*
 EOF
-    rpmbuild --define "_topdir $tmp" --target x86_64 -bb "$tmp/brokenliquid.spec"
-    cp "$tmp/RPMS/x86_64/"*.rpm "$out/"
+    rpmbuild --define "_topdir $tmp" --target "$arch" -bb "$tmp/brokenliquid.spec"
+    cp "$tmp/RPMS/$arch/"*.rpm "$out/"
     ;;
 flatpak)
     manifest="$here/io.github.rdproberts.BrokenLiquid.yml"

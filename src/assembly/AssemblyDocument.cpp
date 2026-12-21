@@ -19,6 +19,15 @@ AssemblyDocument::AssemblyDocument(QString title, AssemblyModel initial, PartCac
     rebuild(m_model, m_cache, folder(), this->filePath());
 }
 
+AssemblyDocument::~AssemblyDocument() {
+    // Detaching a part on QObject::destroyed emits modelChanged after our members have gone.
+    for (const auto& part : m_openParts) {
+        if (part) {
+            disconnect(part, nullptr, this, nullptr);
+        }
+    }
+}
+
 QString AssemblyDocument::folder() const {
     return filePath().isEmpty() ? QString() : QFileInfo(filePath()).absolutePath();
 }

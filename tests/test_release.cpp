@@ -96,6 +96,35 @@ TEST(Release, FindsTheInstaller) {
     EXPECT_EQ(local->installer, "file:///E:/feed/BrokenLiquid-Setup.exe");
 }
 
+TEST(Release, SelectsOnlyTheNativeInstaller) {
+    const std::pair<UpdateTarget, std::string> installers[] = {
+        {UpdateTarget::WindowsX64, "BrokenLiquid-Setup.exe"},
+        {UpdateTarget::WindowsArm64, "BrokenLiquid-arm64-Setup.exe"},
+        {UpdateTarget::LinuxX64, "BrokenLiquid-x86_64.AppImage"},
+        {UpdateTarget::LinuxArm64, "BrokenLiquid-aarch64.AppImage"}};
+    const std::string prefix = std::string(kReleaseDownloads) + "v1.2.0/";
+    const std::string start = R"({"tag_name":"1.2.0","html_url":")" + std::string(kReleasePages) +
+                              R"(releases/tag/v1.2.0","assets":[)";
+    std::string assets;
+    for (const auto& [target, name] : installers) {
+        if (!assets.empty()) {
+            assets += ',';
+        }
+        assets += R"({"name":")" + name + R"(","browser_download_url":")" + prefix + name +
+                  R"(","size":512,"digest":"sha256:)" + std::string(64, 'a') + R"("})";
+        if (target == UpdateTarget::WindowsX64) {
+            auto missing = parseRelease(start + assets + "]}", kReleaseDownloads, UpdateTarget::WindowsArm64);
+            ASSERT_TRUE(missing);
+            EXPECT_TRUE(missing->installer.empty());
+        }
+    }
+    for (const auto& [target, name] : installers) {
+        const auto release = parseRelease(start + assets + "]}", kReleaseDownloads, target);
+        ASSERT_TRUE(release);
+        EXPECT_EQ(release->installer, prefix + name);
+    }
+}
+
 TEST(Crash, ReportsAreShownOnceWithTheLog) {
     const fs::path dir = fs::temp_directory_path() / "bl_test_crash";
     fs::remove_all(dir);

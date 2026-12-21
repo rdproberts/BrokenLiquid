@@ -1,3 +1,4 @@
+#include "TimeLimits.h"
 #include "sketch/Dxf.h"
 #include "sketch/Operations.h"
 #include "sketch/Spline.h"
@@ -285,7 +286,7 @@ TEST(Dxf, BlocksPlacedTooOftenFailQuickly) {
     const DxfImport many = addDxf(s, dxfOf(minsert, {}, "0\nBLOCK\n2\nA\n10\n0\n20\n0\n0\nLINE\n10\n0\n20\n0\n11\n0.5\n21\n0\n0\nENDBLK\n"));
     EXPECT_NE(many.error.find("too many for a sketch"), std::string::npos) << many.error;
     EXPECT_TRUE(s.curves().empty());
-    EXPECT_LT(std::chrono::steady_clock::now() - start, std::chrono::seconds(5));
+    EXPECT_LT(std::chrono::steady_clock::now() - start, std::chrono::duration<double>(bl::test::timeLimit(5.0)));
 }
 
 // A file with one of everything, damaged in many seeded ways: each copy is read, or refused with a

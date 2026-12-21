@@ -194,7 +194,11 @@ private:
             }
             cost += 0.06 * m_count[l.d][side];
             cost += l.d == 0 && side == 0 && m_captioned ? 3.0 : 0.0;
-            if (cost < best) {
+            // If the two sides tie, give a vertical dimension the wider page margin
+            // once the view is on the sheet. Ignore round-off in projected endpoints.
+            const bool right = l.d == 1 && m_box.x0 > 0.0 && m_box.y0 > 0.0 &&
+                               m_sheet.width() - m_box.x1 > m_box.x0;
+            if (cost < best - 1e-12 || (right && std::abs(cost - best) <= 1e-12)) {
                 best = cost;
                 l.side = side;
                 const double a = l.d == 0 ? line->a.x : line->a.y, b = l.d == 0 ? line->b.x : line->b.y;

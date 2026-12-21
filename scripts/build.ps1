@@ -31,7 +31,8 @@ if (-not $Preset) {
     $Preset = if (Test-Path (Join-Path $root 'CMakeUserPresets.json')) { 'dev-local' } else { 'dev' }
 }
 
-& (Join-Path $PSScriptRoot 'vsenv.ps1')
+$arch = if ($Preset -eq 'windows-arm64') { 'arm64' } else { 'x64' }
+& (Join-Path $PSScriptRoot 'vsenv.ps1') -Arch $arch
 
 # --- vcpkg + Ninja --------------------------------------------------------------------------------
 if (-not $env:VCPKG_ROOT) {

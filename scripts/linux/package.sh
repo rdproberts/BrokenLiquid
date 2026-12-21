@@ -12,25 +12,38 @@
 # Every library the programs need is in the folder, but for those every Linux desktop has (the C and
 # C++ runtimes, OpenGL, X11, fontconfig): this is checked, and the packaged programs are then run.
 #
-#   scripts/linux/package.sh [--no-build] [--deb] [--rpm] [--flatpak] [--all]
+#   scripts/linux/package.sh [--arm64] [--no-build] [--deb] [--rpm] [--flatpak] [--all]
 set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 preset=linux-release
-bin="$here/build/$preset/bin"
-installed="$here/build/$preset/vcpkg_installed/x64-linux-rel"
-out="$here/build/package-linux"
-stage="$out/BrokenLiquid"
+arch=x86_64
+triplet=x64-linux-rel
+suffix=
+strip=strip
 
 build=yes
 packages=()
 for option in "$@"; do
     case "$option" in
         --no-build) build=no ;;
+        --arm64) preset=linux-arm64; arch=aarch64; triplet=arm64-linux-rel; suffix=-arm64
+                 strip=aarch64-linux-gnu-strip ;;
         --deb|--rpm|--flatpak) packages+=("${option#--}") ;;
         --all) packages=(deb rpm flatpak) ;;
         *) echo "Unknown package option: $option" >&2; exit 2 ;;
     esac
 done
+bin="$here/build/$preset/bin"
+installed="$here/build/$preset/vcpkg_installed/$triplet"
+out="$here/build/package-linux$suffix"
+stage="$out/BrokenLiquid"
+if [[ "$arch" == aarch64 ]]; then
+    if [[ " ${packages[*]} " == *" flatpak "* ]]; then
+        echo "Use --deb and --rpm for ARM64. Flatpak is x86-64 only." >&2
+        exit 2
+    fi
+    syslib="${BL_ARM64_SYSROOT:-$here/.toolchain/arm64/sysroot}/usr/lib/aarch64-linux-gnu"
+fi
 if [[ "$build" == yes ]]; then
     "$here/scripts/linux/build.sh" "$preset"
 fi
@@ -94,7 +107,8 @@ EOF
 system='^(ld-linux.*|libc|libm|libdl|libpthread|librt|libresolv|libutil|libanl|libmvec|libstdc\+\+|libgcc_s|libGL|libGLX|libEGL|libOpenGL|libGLdispatch|libGLESv2|libdrm|libgbm|libX11|libX11-xcb|libxcb|libxcb-glx|libXau|libXdmcp|libXext|libXrender|libfontconfig|libfreetype|libz|libexpat|libuuid|libbsd|libmd)\.so'
 elves() { find "$stage" -path "$stage/python" -prune -o -type f \( -name '*.so*' -o -perm -u+x \) -print | while read -r f; do
     [[ "$(head -c 4 "$f")" == $'\x7fELF' ]] && echo "$f"; done; }
-known="$(ldconfig -p)" # once: a reader that stops early would end ldconfig with SIGPIPE
+known=
+if [[ "$arch" == x86_64 ]]; then known="$(ldconfig -p)"; fi
 from_system=()
 missing=()
 fetched=1
@@ -106,6 +120,12 @@ while ((fetched)); do # libraries need libraries of their own
             [[ "$name" =~ $system ]] && continue
             if [[ -e "$installed/lib/$name" ]]; then
                 cp -L "$installed/lib/$name" "$stage/lib/$name"
+            elif [[ "$arch" == aarch64 && -e "$syslib/$name" ]]; then
+                cp -L "$syslib/$name" "$stage/lib/$name"
+                from_system+=("$name")
+            elif [[ "$arch" == aarch64 && -e "/usr/aarch64-linux-gnu/lib/$name" ]]; then
+                cp -L "/usr/aarch64-linux-gnu/lib/$name" "$stage/lib/$name"
+                from_system+=("$name")
             elif found="$(awk -v n="$name" '$1 == n && /x86-64/ {print $NF; exit}' <<< "$known")" && [[ -n "$found" ]]; then
                 cp -L "$found" "$stage/lib/$name"
                 from_system+=("$name")
@@ -133,13 +153,13 @@ while read -r file; do
         "$stage"/*/*) rpath='$ORIGIN/../lib' ;;
         *) rpath='$ORIGIN/lib' ;;
     esac
-    strip --strip-unneeded "$file"
+    "$strip" --strip-unneeded "$file"
     patchelf --set-rpath "$rpath" "$file"
 done < <(elves)
 echo "$(elves | wc -l) programs and libraries, all they need is there"
 
 # --- Do they run with nothing else? ---------------------------------------------------------------
-test="$here/build/package-linux-test"
+test="$here/build/package-linux$suffix-test"
 rm -rf "$test"
 mkdir -p "$test"
 cat > "$test/test.py" <<'EOF'
@@ -158,8 +178,23 @@ bl.auto_drawing(part).export("test.pdf")
 print("made with", sys.version.split()[0])
 EOF
 clean=(env -i HOME="$test/home" PATH=/usr/bin:/bin LANG=C.UTF-8)
-"${clean[@]}" QT_QPA_PLATFORM=offscreen "$stage/AppRun" --cli run "$test/test.py"
-if [[ "${QT_QPA_PLATFORM:-}" == offscreen ]]; then
+if [[ "$arch" == aarch64 ]]; then
+    while IFS= read -r -d '' binary; do
+        if [[ "$(head -c 4 "$binary")" == $'\x7fELF' ]]; then
+            readelf -h "$binary" | grep -q 'Machine:.*AArch64' || { echo "Wrong architecture: $binary"; exit 1; }
+        fi
+    done < <(find "$stage" -type f -print0)
+    run_arm=("${clean[@]}" QT_QPA_PLATFORM=offscreen timeout 60s qemu-aarch64 -L /usr/aarch64-linux-gnu
+             -E "LD_LIBRARY_PATH=$syslib")
+    "${run_arm[@]}" "$stage/blcli" run "$test/test.py"
+else
+    "${clean[@]}" QT_QPA_PLATFORM=offscreen "$stage/AppRun" --cli run "$test/test.py"
+fi
+if [[ "$arch" == aarch64 ]]; then
+    "${run_arm[@]}" "$stage/BrokenLiquid" --new-instance --nosplash --smoke-test "$test/window.png" \
+        --smoke-demo help-update 2>"$test/window.log"
+    grep -F 'update 9.0.0: standalone, install button hidden' "$test/window.log"
+elif [[ "${QT_QPA_PLATFORM:-}" == offscreen ]]; then
     "${clean[@]}" QT_QPA_PLATFORM=offscreen timeout 20s "$stage/AppRun" --new-instance --nosplash \
         --smoke-test "$test/window.png" --smoke-demo help-update 2>"$test/window.log"
     grep -F 'update 9.0.0: standalone, install button hidden' "$test/window.log"
@@ -173,8 +208,8 @@ fi
 rm -rf "$stage/userdata" "$test/home"
 
 # --- What is downloaded ---------------------------------------------------------------------------
-tar -C "$out" -czf "$out/BrokenLiquid-$version-linux-x86_64.tar.gz" BrokenLiquid
-tar -C "$out" -czf "$out/BrokenLiquid-$version-linux-symbols.tar.gz" symbols
+tar -C "$out" -czf "$out/BrokenLiquid-$version-linux-$arch.tar.gz" BrokenLiquid
+tar -C "$out" -czf "$out/BrokenLiquid-$version-linux$suffix-symbols.tar.gz" symbols
 rm -rf "$out/symbols"
 # The AppImage: appimagetool from $BL_APPIMAGETOOL, the PATH or .toolchain/appimage, with the runtime it
 # puts in front of the folder (runtime-x86_64) from beside it; without one there, it downloads one.
@@ -182,7 +217,23 @@ tool="${BL_APPIMAGETOOL:-$(command -v appimagetool || true)}"
 if [[ -z "$tool" && -x "$here/.toolchain/appimage/appimagetool-x86_64.AppImage" ]]; then
     tool="$here/.toolchain/appimage/appimagetool-x86_64.AppImage"
 fi
-if [[ -n "$tool" ]]; then
+if [[ "$arch" == aarch64 ]]; then
+    tool="${BL_APPIMAGETOOL:-$here/.toolchain/appimage/appimagetool-aarch64.AppImage}"
+    runtime="$(dirname "$tool")/runtime-aarch64"
+    image="$out/BrokenLiquid-aarch64.AppImage"
+    # Run the ARM64 packer under QEMU and let it use the host's mksquashfs.
+    mkdir -p "$test/packer" "$test/image"
+    (cd "$test/packer" && qemu-aarch64 "$tool" --appimage-extract >/dev/null)
+    tools="$test/packer/squashfs-root/usr/bin"
+    # The validator shipped with the packer also needs QEMU.
+    printf '#!/bin/sh\nexec qemu-aarch64 "%s" "$@"\n' "$tools/desktop-file-validate" > "$test/desktop-file-validate"
+    chmod +x "$test/desktop-file-validate"
+    PATH="$test:$PATH" ARCH=aarch64 qemu-aarch64 "$tools/appimagetool" \
+        --no-appstream --runtime-file "$runtime" "$stage" "$image"
+    (cd "$test/image" && qemu-aarch64 "$image" --appimage-extract >/dev/null)
+    "${run_arm[@]}" "$test/image/squashfs-root/blcli" run "$test/test.py"
+    rm -rf "$test/home"
+elif [[ -n "$tool" ]]; then
     runtime=()
     if [[ -e "$(dirname "$tool")/runtime-x86_64" ]]; then
         runtime=(--runtime-file "$(dirname "$tool")/runtime-x86_64")
@@ -199,7 +250,7 @@ else
     echo "No AppImage: appimagetool was not found (BL_APPIMAGETOOL, the PATH or .toolchain/appimage)"
 fi
 for package in "${packages[@]}"; do
-    bash "$here/scripts/linux/managed.sh" "$package" "$out" "$version"
+    bash "$here/scripts/linux/managed.sh" "$package" "$out" "$version" "$arch"
 done
 (cd "$out" && shopt -s nullglob && sha256sum -- *.tar.gz *.AppImage *.deb *.rpm *.flatpak > SHA256SUMS.txt)
 echo

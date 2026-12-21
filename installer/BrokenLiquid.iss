@@ -26,8 +26,15 @@ DisableProgramGroupPage=yes
 DisableWelcomePage=yes
 DisableReadyPage=yes
 UsePreviousTasks=yes
+#ifdef TargetArm64
+ArchitecturesAllowed=arm64
+ArchitecturesInstallIn64BitMode=arm64
+OutputBaseFilename=BrokenLiquid-arm64-Setup
+#else
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
+OutputBaseFilename=BrokenLiquid-Setup
+#endif
 ; Windows 10 1809: what Qt needs
 MinVersion=10.0.17763
 ; Asks to close the app first: it may have unsaved work, so it is never closed for the user.
@@ -36,7 +43,6 @@ CloseApplications=no
 ChangesAssociations=yes
 Compression=lzma2/max
 SolidCompression=yes
-OutputBaseFilename=BrokenLiquid-Setup
 SetupIconFile=..\resources\app\BrokenLiquid.ico
 UninstallDisplayIcon={app}\BrokenLiquid.exe
 UninstallDisplayName=BrokenLiquid

@@ -1,0 +1,16 @@
+include("${CMAKE_CURRENT_LIST_DIR}/x64-linux-rel.cmake")
+set(VCPKG_TARGET_ARCHITECTURE arm64)
+
+# Only the target builds use these libraries. The x64 Qt tools use the host's X11 and OpenGL.
+if(PORT MATCHES "^(opencascade|qtbase|qtsvg)$")
+    set(VCPKG_ENV_PASSTHROUGH BL_ARM64_SYSROOT)
+    set(prefix "$ENV{BL_ARM64_SYSROOT}/usr")
+    set(lib "${prefix}/lib/aarch64-linux-gnu")
+    set(VCPKG_C_FLAGS "-idirafter ${prefix}/include")
+    set(VCPKG_CXX_FLAGS "${VCPKG_C_FLAGS}")
+    set(VCPKG_LINKER_FLAGS "-L${lib} -Wl,-rpath-link,${lib}")
+    set(VCPKG_CMAKE_CONFIGURE_OPTIONS "-DCMAKE_PREFIX_PATH=${prefix}")
+    if(PORT STREQUAL "opencascade")
+        list(APPEND VCPKG_CMAKE_CONFIGURE_OPTIONS "-DBUILD_USE_PCH=ON")
+    endif()
+endif()

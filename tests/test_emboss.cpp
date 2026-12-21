@@ -5,6 +5,7 @@
 #include "kernel/ShapeInfo.h"
 #include "sketch/Geometry.h"
 #include "sketch/Operations.h"
+#include "sketch/Spline.h"
 
 #include <BRepAdaptor_Surface.hxx>
 #include <BRepAlgoAPI_Cut.hxx>
@@ -167,7 +168,18 @@ TEST(Emboss, TextMeasuresTrue) {
     for (const auto& f : profile.faces) {
         area += computeStats(f).area;
     }
-    EXPECT_NEAR(area, 21.2725, 1e-3); // as a fine mesh measures it
+    // The default font varies. Measure its sketch outlines independently of the solid.
+    // Holes run the other way, so their signed areas subtract from the letters.
+    double signedArea = 0, perimeter = 0;
+    std::vector<sketch::P2> points;
+    for (const auto& curve : s.curves()) {
+        sketch::splineOf(s, curve)->sample(512, points);
+        for (size_t i = 1; i < points.size(); ++i) {
+            signedArea += 0.5 * sketch::cross(points[i - 1], points[i]);
+            perimeter += sketch::length(points[i] - points[i - 1]);
+        }
+    }
+    EXPECT_NEAR(area, std::abs(signedArea), 1e-3);
     const NamedShape tool = embossTool(profile, sketch, faceWhere(rod, GeomAbs_Cylinder), 1, "E", error);
     ASSERT_FALSE(tool.isNull()) << error;
     // From 9.95 to 11 mm out, lengths kept at 10: (11^2 - 9.95^2) / 20 of the area.
@@ -176,5 +188,5 @@ TEST(Emboss, TextMeasuresTrue) {
     // Extruded, its walls are splines swept along a line: the fixed rule was 5% out on the volume.
     const auto extruded = computeStats(extrude(profile, sketch.Direction(), 1, "X", "S", &error).shape);
     EXPECT_NEAR(extruded.volume, area, 1e-4 * area);
-    EXPECT_NEAR(extruded.area, 99.487, 0.01); // a fine mesh: 99.483, its chords a little short
+    EXPECT_NEAR(extruded.area, 2 * std::abs(signedArea) + perimeter, 0.01);
 }

@@ -24,6 +24,7 @@ public:
     // in its folder).
     AssemblyDocument(QString title, AssemblyModel initial, PartCache& cache, const QString& filePath = {},
                      QObject* parent = nullptr);
+    ~AssemblyDocument() override;
 
     const AssemblyModel& model() const { return m_model; }
     PartCache& cache() { return m_cache; }

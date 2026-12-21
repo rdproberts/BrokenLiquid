@@ -27,6 +27,14 @@ Everything up to step 6 happens on one PC; nothing is published before step 7.
    SHA-256 with `Get-FileHash build/package/BrokenLiquid-Setup.exe`. Regenerate the manifests
    if the signed installer changes.
 
+   **Windows ARM64.** With the MSVC ARM64 tools installed, run
+   `./scripts/package.ps1 -Preset windows-arm64` from an x64 machine. The script checks each
+   executable, DLL and Python extension in the staged folder with `dumpbin /headers`.
+   In `build/package-arm64`, publish `BrokenLiquid-arm64-Setup.exe` and
+   `BrokenLiquid-<version>-arm64-portable.zip`. Keep `BrokenLiquid-<version>-arm64-symbols.zip`
+   for crash reports. Check both packages on ARM64 hardware before release, including an upgrade
+   from an emulated x64 installation. The installer retains the application ID.
+
    **Linux.** Run `scripts/linux/package.sh --all` on Ubuntu 24.04, in a Linux filesystem.
    For individual formats use `--deb`, `--rpm` or `--flatpak`. Install `dpkg`, `rpm`, `flatpak`
    and `flatpak-builder` first. From a configured Flatpak remote install
@@ -45,6 +53,19 @@ Everything up to step 6 happens on one PC; nothing is published before step 7.
    | `BrokenLiquid-<version>-x86_64.flatpak` | published as a local bundle |
    | `BrokenLiquid-<version>-linux-symbols.tar.gz` | kept for crash reports |
    | `SHA256SUMS.txt` | added to the release notes |
+
+   **Linux ARM64.** On x86-64 Ubuntu 24.04 run the two setup scripts in the README. Place
+   `appimagetool-aarch64.AppImage` and `runtime-aarch64` in `.toolchain/appimage/`. Run
+   `bash scripts/linux/package.sh --arm64 --deb --rpm`. The build runs headless tests with
+   QEMU and uses the isolated graphics libraries in `.toolchain/arm64/sysroot`.
+   Only the QEMU runner sets `BL_TEST_QEMU` to allow for slow emulation in timed tests.
+   Run the tests again on native hardware to check the usual time limits.
+   From `build/package-linux-arm64` publish `BrokenLiquid-aarch64.AppImage`,
+   `BrokenLiquid-<version>-linux-aarch64.tar.gz`, `brokenliquid_<version>-1_arm64.deb` and
+   `brokenliquid-<version>-1.aarch64.rpm`. Keep `BrokenLiquid-<version>-linux-arm64-symbols.tar.gz`.
+   Include checksums from all four output folders. The Flatpak bundle and winget manifest
+   remain x86-64 only. Repeat the installation checks for each native architecture.
+
 5. **A clean machine.** On a Windows installation that has never had a compiler or BrokenLiquid on it
    (a fresh virtual machine, or Windows Sandbox):
    - install, start, make and save a part, make its drawing, export a PDF;
@@ -76,7 +97,9 @@ Everything up to step 6 happens on one PC; nothing is published before step 7.
 8. **Update feed.** The app's update check (off unless the user turned it on) reads the latest GitHub
    release: its tag is the version, its text what is shown. Where an update installs itself, the file
    it downloads is the asset named `BrokenLiquid-Setup.exe` (Windows) or `BrokenLiquid-x86_64.AppImage`
-   (Linux), checked against the SHA-256 GitHub gives for it.
+   (Linux) on x86-64. On ARM64 the corresponding names are `BrokenLiquid-arm64-Setup.exe`
+   and `BrokenLiquid-aarch64.AppImage`. Windows reports the native machine even when running
+   an emulated x64 installation. Check the SHA-256 for each asset against the release.
    Debian, RPM and Flatpak installs report new releases and direct the user to the system's
    package manager. Install the new local package there. Windows installations made through
    winget retain the normal installer update path.

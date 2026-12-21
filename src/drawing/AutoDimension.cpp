@@ -954,7 +954,15 @@ private:
                         }
                         cost += nearest;
                     }
-                    if (ends[0] && ends[1] && cost < best.cost) {
+                    if (!ends[0] || !ends[1]) {
+                        continue;
+                    }
+                    // For equally close, separate vertical edges prefer the upper one,
+                    // leaving the lower side for the overall width.
+                    const bool upper = high && d == 0 && best.seen == &seen && best.d == d &&
+                                       ends[1]->lo > best.b->hi + tolerance() && best.b->hi > best.b->lo &&
+                                       ends[1]->hi > ends[1]->lo;
+                    if (cost < best.cost || (upper && std::abs(cost - best.cost) <= 1e-12)) {
                         best = {&seen, d, ends[0], ends[1], cost};
                     }
                 }
