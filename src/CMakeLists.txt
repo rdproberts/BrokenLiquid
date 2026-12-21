@@ -207,7 +207,11 @@ target_link_libraries(bl_mcp PUBLIC bl::python Qt6::Network PRIVATE $<$<PLATFORM
 set_target_properties(bl_mcp PROPERTIES AUTOMOC OFF)
 
 # The Python library next to the programs.
-get_filename_component(_bl_python_home "${Python_EXECUTABLE}" DIRECTORY)
+if(CMAKE_CROSSCOMPILING)
+    set(_bl_python_home "${VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}/tools/python3")
+else()
+    get_filename_component(_bl_python_home "${Python_EXECUTABLE}" DIRECTORY)
+endif()
 set(BL_PYTHON_LIBRARY "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/python/python${Python_VERSION_MAJOR}${Python_VERSION_MINOR}.zip")
 add_custom_command(OUTPUT "${BL_PYTHON_LIBRARY}"
     COMMAND "${Python_EXECUTABLE}" -I "${CMAKE_SOURCE_DIR}/scripts/pack_python.py" "${_bl_python_home}"
@@ -395,7 +399,15 @@ qt_add_resources(blcli "bl_cli_guides"
 
 # Deploy Qt runtime (DLLs + platform/style/imageformat plugins) next to the exe after each build.
 # vcpkg's app-local step already copies OCCT and other non-Qt DLLs.
-if(WIN32 AND TARGET Qt6::windeployqt)
+if(WIN32 AND CMAKE_CROSSCOMPILING)
+    # The host deployment tool looks beside itself for plugins. Take the target's copies.
+    foreach(folder IN ITEMS iconengines imageformats platforms styles tls)
+        add_custom_command(TARGET BrokenLiquid POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy_directory
+                "${VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}/Qt6/plugins/${folder}"
+                "$<TARGET_FILE_DIR:BrokenLiquid>/${folder}" VERBATIM)
+    endforeach()
+elseif(WIN32 AND TARGET Qt6::windeployqt)
     add_custom_command(TARGET BrokenLiquid POST_BUILD
         COMMAND Qt6::windeployqt
             --no-translations --no-compiler-runtime --no-opengl-sw --no-system-d3d-compiler --no-system-dxc-compiler

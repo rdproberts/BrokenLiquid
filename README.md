@@ -41,6 +41,9 @@ way to continue 3D modelling without breaking the bank.
 **1. [Download BrokenLiquid-Setup.exe](https://github.com/rdproberts/BrokenLiquid/releases/latest/download/BrokenLiquid-Setup.exe)**
 (one file, about 35 MB; nothing else to find or fetch).
 
+For Windows on ARM64 choose `BrokenLiquid-arm64-Setup.exe` or the portable ZIP ending in
+`-arm64-portable.zip`. The standard installer and winget manifest are for x86-64.
+
 **2. Open it** from your Downloads folder and click through. No administrator password is needed.
 
 **3. Start BrokenLiquid** from the last page of the installer, or from the Start menu.
@@ -59,7 +62,7 @@ Prefer not to install anything? The *portable* ZIP on the
 [releases page](https://github.com/rdproberts/BrokenLiquid/releases) can be unpacked anywhere, a USB
 stick included, and keeps its settings beside it.
 
-**Linux** (x86-64, Ubuntu 24.04, Debian 13, Fedora 40 or newer). Download one file from the
+**Linux** (x86-64 or ARM64, Ubuntu 24.04, Debian 13, Fedora 40 or newer). Download one file from the
 releases page and run the matching command in its folder. Use the actual version in place of `1.0.0`.
 
 | Download | Install or start |
@@ -69,6 +72,10 @@ releases page and run the matching command in its folder. Use the actual version
 | Flatpak with the Freedesktop 25.08 runtime | `flatpak install --user ./BrokenLiquid-1.0.0-x86_64.flatpak` |
 | AppImage | `chmod +x BrokenLiquid-x86_64.AppImage && ./BrokenLiquid-x86_64.AppImage` |
 | Portable archive | Unpack the `.tar.gz` anywhere and run `./install.sh` inside it to add the menu entry. |
+
+The commands above show x86-64. On ARM64 use `arm64` in place of `amd64` for Debian or Ubuntu,
+and `aarch64` in place of `x86_64` for RPM, AppImage and the portable archive. The Flatpak bundle
+is available for x86-64.
 
 For the first two, start `brokenliquid` or `blcli` from a terminal. For Flatpak, use
 `flatpak run io.github.rdproberts.BrokenLiquid` or add `--command=blcli` after `run`.
@@ -305,6 +312,13 @@ installation checks and the Windows winget manifests. For the AppImage, put
 `appimagetool-x86_64.AppImage` from [AppImage/appimagetool](https://github.com/AppImage/appimagetool/releases)
 and `runtime-x86_64` from [AppImage/type2-runtime](https://github.com/AppImage/type2-runtime/releases)
 into `.toolchain/appimage/` (or name the tool in `BL_APPIMAGETOOL`).
+
+**Cross-building ARM64 on x86-64.** On Windows install the MSVC ARM64 build tools alongside
+the x64 tools and run `./scripts/build.ps1 -Preset windows-arm64`. On Ubuntu 24.04 run
+`sudo bash scripts/linux/setup-arm64.sh` after the usual setup, then
+`bash scripts/linux/build.sh linux-arm64`. The latter runs the tests under QEMU. Each preset
+builds its own target libraries. Qt's build tools and the interpreter used to pack Python
+run on the host. See [Making a release](docs/RELEASING.md) for the package names and checks.
 
 The benchmarks time rebuilds, sketch solving, files and the benchmark parts. They also time the
 app's startup, memory, frame rate and previews, and check them against the budgets in

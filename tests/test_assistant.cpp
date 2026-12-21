@@ -1,7 +1,9 @@
 #include "assistant/Conversation.h"
 #include "assistant/DemoServer.h"
 #include "core/Settings.h"
+#include "doc/Document.h"
 #include "mcp/Headless.h"
+#include "python/Host.h"
 #include "python/Interpreter.h"
 
 #include <QEventLoop>
@@ -110,7 +112,14 @@ TEST_F(Assistant, LimitAndStop) {
     EXPECT_TRUE(note.contains("Stopped"));
     config.limit = 25;
     server.queue(call("python", R"({"code":"import time\np=bl.new_part()\np.box(10,10,10)\nt=time.monotonic()\nwhile time.monotonic()-t < 2: pass"})"));
-    chat.pump = [&] { chat.stop(); };
+    // Stop in the loop. Under emulation the first poll can arrive before the box exists.
+    chat.pump = [&] {
+        auto* host = python::Interpreter::instance().host();
+        auto* part = host ? qobject_cast<doc::Document*>(host->active()) : nullptr;
+        if (part && !part->model().bodies.empty()) {
+            chat.stop();
+        }
+    };
     run();
     EXPECT_TRUE(note.contains("Stopped"));
     EXPECT_FALSE(chat.runningTool());

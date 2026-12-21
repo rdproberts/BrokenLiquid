@@ -1,6 +1,7 @@
 // Shell: the kernel operation, the feature in a part's history (references to the removed faces
 // survive upstream edits), and saving it in a .blpart file.
 
+#include "TimeLimits.h"
 #include "doc/PartFile.h"
 #include "doc/Rebuild.h"
 #include "kernel/Features.h"
@@ -219,7 +220,7 @@ TEST(Shell, WallsThickerThanARoundSaySo) {
         std::string error;
         const auto start = std::chrono::steady_clock::now();
         EXPECT_TRUE(kernel::shell(rounded, {topFace(rounded)}, 2.0, false, "S", &error).isNull());
-        EXPECT_LT(std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count(), 10.0);
+        EXPECT_LT(std::chrono::steady_clock::now() - start, std::chrono::duration<double>(bl::test::timeLimit(10.0)));
         EXPECT_NE(error.find("thicker than the radius of a curved face"), std::string::npos) << error;
     }
 }

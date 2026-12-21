@@ -1,5 +1,10 @@
 cmake_minimum_required(VERSION 3.27)
 
+# The Linux triplet needs the target system libraries before project() runs vcpkg.
+if(VCPKG_TARGET_TRIPLET STREQUAL "arm64-linux-rel" AND NOT DEFINED ENV{BL_ARM64_SYSROOT})
+    set(ENV{BL_ARM64_SYSROOT} "${CMAKE_CURRENT_SOURCE_DIR}/.toolchain/arm64/sysroot")
+endif()
+
 project(BrokenLiquid
     VERSION 0.9.0
     DESCRIPTION "Free, local, parametric 3D CAD"
@@ -19,6 +24,11 @@ option(BL_BUILD_BENCH  "Build the benchmark runner"    ON)
 option(BL_ASAN         "Build with AddressSanitizer (PLAN.md 11.4, preset asan)" OFF)
 
 # --- Dependencies (provided by vcpkg, see vcpkg.json) ------------------------------------------
+if(CMAKE_CROSSCOMPILING AND CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_SYSTEM_PROCESSOR STREQUAL "aarch64")
+    set(_bl_sysroot "$ENV{BL_ARM64_SYSROOT}/usr")
+    list(APPEND CMAKE_PREFIX_PATH "${_bl_sysroot}")
+    add_link_options("-Wl,-rpath-link,${_bl_sysroot}/lib/aarch64-linux-gnu")
+endif()
 find_package(Qt6 REQUIRED COMPONENTS Core Gui Widgets OpenGL OpenGLWidgets Network Svg Concurrent PrintSupport)
 # QZipReader/QZipWriter (QtCore private API) for the .blpart container (ADR 0008).
 find_package(Qt6 REQUIRED COMPONENTS CorePrivate)
@@ -28,6 +38,11 @@ find_package(Eigen3 CONFIG REQUIRED)
 find_package(spdlog CONFIG REQUIRED)
 find_package(nlohmann_json CONFIG REQUIRED)
 # Scripts (PLAN.md 6.11). Not debug: there is only the release Python.
+if(CMAKE_CROSSCOMPILING)
+    # vcpkg supplies target headers and libraries. Only the host can run the packer.
+    find_program(Python_EXECUTABLE NAMES python python3
+        PATHS "${VCPKG_INSTALLED_DIR}/${VCPKG_HOST_TRIPLET}/tools/python3" NO_DEFAULT_PATH REQUIRED)
+endif()
 find_package(Python 3.12 COMPONENTS Interpreter Development.Embed REQUIRED)
 find_package(pybind11 CONFIG REQUIRED)
 

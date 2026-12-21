@@ -7,7 +7,44 @@
 #include <cctype>
 #include <charconv>
 
+#ifdef _WIN32
+#include <windows.h>
+#endif
+
 namespace bl {
+
+UpdateTarget nativeUpdateTarget() {
+#ifdef _WIN32
+#ifdef _M_ARM64
+    return UpdateTarget::WindowsArm64;
+#else
+    // An x64 process can be running under emulation. Offer it the native installer.
+    USHORT process = 0, machine = 0;
+    if (IsWow64Process2(GetCurrentProcess(), &process, &machine) && machine == IMAGE_FILE_MACHINE_ARM64) {
+        return UpdateTarget::WindowsArm64;
+    }
+    return UpdateTarget::WindowsX64;
+#endif
+#elif defined(__aarch64__)
+    return UpdateTarget::LinuxArm64;
+#else
+    return UpdateTarget::LinuxX64;
+#endif
+}
+
+const char* installerName(UpdateTarget target) {
+    switch (target) {
+        case UpdateTarget::WindowsX64:
+            return "BrokenLiquid-Setup.exe";
+        case UpdateTarget::WindowsArm64:
+            return "BrokenLiquid-arm64-Setup.exe";
+        case UpdateTarget::LinuxX64:
+            return "BrokenLiquid-x86_64.AppImage";
+        case UpdateTarget::LinuxArm64:
+            return "BrokenLiquid-aarch64.AppImage";
+    }
+    return "";
+}
 
 LinuxUpdate linuxUpdate(const std::filesystem::path& programDir, bool writableAppImage) {
     std::error_code error;
@@ -91,7 +128,7 @@ bool isNewer(std::string_view version, std::string_view than) {
     return compareLabels(a->label, b->label) > 0;
 }
 
-std::optional<Release> parseRelease(std::string_view json, std::string_view downloads) {
+std::optional<Release> parseRelease(std::string_view json, std::string_view downloads, UpdateTarget target) {
     const nlohmann::json j = nlohmann::json::parse(json, nullptr, false);
     if (!j.is_object()) {
         return std::nullopt;
@@ -113,7 +150,7 @@ std::optional<Release> parseRelease(std::string_view json, std::string_view down
     }
     if (const auto assets = j.find("assets"); assets != j.end() && assets->is_array() && !downloads.empty()) {
         for (const nlohmann::json& asset : *assets) {
-            if (!asset.is_object() || asset.value("name", nlohmann::json()) != kInstallerName) {
+            if (!asset.is_object() || asset.value("name", nlohmann::json()) != installerName(target)) {
                 continue;
             }
             const nlohmann::json url = asset.value("browser_download_url", nlohmann::json());

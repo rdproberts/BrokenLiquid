@@ -48,6 +48,31 @@
       }
     },
     {
+      "name": "linux-arm64",
+      "inherits": "linux-release",
+      "displayName": "Linux ARM64 release and headless tests",
+      "cacheVariables": {
+        "VCPKG_TARGET_TRIPLET": "arm64-linux-rel",
+        "CMAKE_SYSTEM_NAME": "Linux",
+        "CMAKE_SYSTEM_PROCESSOR": "aarch64",
+        "CMAKE_CXX_COMPILER": "aarch64-linux-gnu-g++",
+        "CMAKE_C_COMPILER": "aarch64-linux-gnu-gcc",
+        "BL_BUILD_TESTS": "ON"
+      }
+    },
+    {
+      "name": "windows-arm64",
+      "inherits": "release",
+      "displayName": "Windows ARM64 release",
+      "architecture": { "value": "arm64", "strategy": "external" },
+      "cacheVariables": {
+        "VCPKG_TARGET_TRIPLET": "arm64-windows-rel",
+        "VCPKG_INSTALL_OPTIONS": "--x-buildtrees-root=${sourceDir}/build/arm;--x-packages-root=${sourceDir}/build/arm-pkgs",
+        "CMAKE_SYSTEM_NAME": "Windows",
+        "CMAKE_SYSTEM_PROCESSOR": "ARM64"
+      }
+    },
+    {
       "name": "dev",
       "inherits": "base",
       "displayName": "Dev (RelWithDebInfo, tests + spikes)",
@@ -79,6 +104,8 @@
     { "name": "dev", "configurePreset": "dev" },
     { "name": "asan", "configurePreset": "asan" },
     { "name": "release", "configurePreset": "release" },
+    { "name": "windows-arm64", "configurePreset": "windows-arm64" },
+    { "name": "linux-arm64", "configurePreset": "linux-arm64" },
     { "name": "linux-dev", "configurePreset": "linux-dev" },
     { "name": "linux-release", "configurePreset": "linux-release" }
   ],
