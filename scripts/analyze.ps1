@@ -11,7 +11,9 @@
 
     Known findings that are not bugs (checked by hand):
       MateSolver.cpp C6001       evaluate() and sidesOf(): every member is set before it is read
-      Rebuild.cpp C6011          buildSweep(): `profile` is null only when `path` is, which returns first
+      Rebuild.cpp C6011          buildSweep(): `profile` is null only when `path` is, which returns first;
+                                 buildSheet(): a bend or jog needs its sketch and returns first without one
+      SixAxis.cpp C28020         motion(): `strongest` is an index of the six axes
       CrashHandler.cpp C6262     the crash handler keeps its buffer on the stack on purpose
       CrashHandler.cpp C6011     the deliberate crash of --crash-test
       ApiSketch.cpp C6011        dimension(): `first` is not null when there is no second entity

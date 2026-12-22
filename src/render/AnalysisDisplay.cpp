@@ -56,7 +56,7 @@ Handle(AIS_InteractiveObject) zebra(const TopoDS_Shape& shape, int width, double
     for (int y = 0; y < size; ++y) {
         for (int x = 0; x < size; ++x) {
             const double t = ((x - size / 2) * dx + (y - size / 2) * dy) / width;
-            image->SetPixelColor(x, y, Quantity_Color(static_cast<int>(std::floor(t)) % 2
+            image->SetPixelColor(x, y, Quantity_Color((static_cast<int>(std::floor(t)) % 2) != 0
                                                           ? Quantity_NOC_WHITE : Quantity_NOC_BLACK));
         }
     }

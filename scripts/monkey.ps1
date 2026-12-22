@@ -33,13 +33,20 @@ $failed = 0
 foreach ($seed in $Seeds) {
     $run = Join-Path $work "seed-$seed"
     if (Test-Path $run) { Remove-Item -Recurse -Force $run }
-    New-Item -ItemType Directory -Force "$run/parts" | Out-Null
+    New-Item -ItemType Directory -Force "$run/parts", "$run/temp" | Out-Null
     Copy-Item (Join-Path $root 'bench/parts/*.blpart') "$run/parts"
     $parts = Get-ChildItem "$run/parts" -Filter *.blpart | Get-Random -Count 3 -SetSeed $seed | ForEach-Object { $_.FullName }
     $before = if (Test-Path $log) { @(Get-Content $log).Count } else { 0 }
     $started = Get-Date
-    $p = Start-Process (Join-Path $bin 'BrokenLiquid.exe') -ArgumentList (@('--monkey', "${seed}:$Steps", '--nosplash') + ($parts | ForEach-Object { "`"$_`"" })) -PassThru -WorkingDirectory $run `
-        -RedirectStandardError "$run/stderr.log" -RedirectStandardOutput "$run/stdout.log"
+    # The app's temporary files (the vice it saves, what a stopped run leaves) stay with the run.
+    $temp = $env:TEMP, $env:TMP
+    $env:TEMP = $env:TMP = Join-Path $run 'temp'
+    try {
+        $p = Start-Process (Join-Path $bin 'BrokenLiquid.exe') -ArgumentList (@('--monkey', "${seed}:$Steps", '--nosplash') + ($parts | ForEach-Object { "`"$_`"" })) -PassThru -WorkingDirectory $run `
+            -RedirectStandardError "$run/stderr.log" -RedirectStandardOutput "$run/stdout.log"
+    } finally {
+        $env:TEMP, $env:TMP = $temp
+    }
     $null = $p.Handle # without it the exit code is lost
     $hung = $false
     try {

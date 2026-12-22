@@ -329,6 +329,10 @@ add_library(bl_ui STATIC
 add_library(bl::ui ALIAS bl_ui)
 target_link_libraries(bl_ui PUBLIC bl::render bl::drawing bl::python bl::mcp Qt6::Widgets Qt6::Svg Qt6::Concurrent
     PRIVATE Qt6::PrintSupport Qt6::Network bl::bench_models)
+if(MSVC)
+    # MainWindow.cpp outgrows the normal object format once the AddressSanitizer instruments it.
+    target_compile_options(bl_ui PRIVATE /bigobj)
+endif()
 
 # --- app: executable --------------------------------------------------------------------------------
 file(GLOB BL_ICON_FILES CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/resources/icons/*.svg)
