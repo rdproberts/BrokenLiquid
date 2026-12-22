@@ -206,7 +206,7 @@ void SplitScaleCommand::cutterPanel() {
             keep.clear();
             for (int i = 0; i < m_pieces->count(); ++i) {
                 if (m_pieces->item(i)->checkState() == Qt::Checked) {
-                    keep.push_back(i + 1);
+                    keep.push_back(m_pieces->item(i)->data(Qt::UserRole).toInt());
                 }
             }
             m_noneKept = keep.empty();
@@ -405,13 +405,15 @@ void SplitScaleCommand::preview() {
                 continue;
             }
             const QSignalBlocker block(m_pieces);
-            const bool kept = !m_noneKept && (p.keep.empty() || contains(p.keep, i + 1));
+            const bool kept = !m_noneKept && (p.keep.empty() || contains(p.keep, b.piece));
             auto* item = m_pieces->item(i);
             if (!item) {
                 item = new QListWidgetItem(m_pieces);
             }
             const auto volume = kernel::massProperties(b.shape.shape, 0).volume;
-            item->setText(tr("%1. %2 (%3 mm³)").arg(++i).arg(b.pieceName).arg(volume, 0, 'g', 5));
+            ++i;
+            item->setText(tr("%1. %2 (%3 mm³)").arg(b.piece).arg(b.pieceName).arg(volume, 0, 'g', 5));
+            item->setData(Qt::UserRole, b.piece);
             item->setCheckState(kept ? Qt::Checked : Qt::Unchecked);
             if (!kept) {
                 continue;

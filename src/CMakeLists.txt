@@ -47,7 +47,8 @@ add_library(bl_kernel STATIC
     kernel/StepAssembly.cpp  kernel/StepAssembly.h
     kernel/ShapeInfo.cpp
     kernel/Measure.cpp       kernel/Measure.h
-    kernel/Analysis.cpp      kernel/Analysis.h
+    kernel/Analysis.cpp
+    kernel/Analytic.cpp      kernel/Analytic.h
     kernel/Naming.cpp        kernel/Naming.h
     kernel/Plastic.cpp       kernel/Plastic.h
     kernel/Weld.cpp          kernel/Weld.h
@@ -61,17 +62,21 @@ add_library(bl_kernel STATIC
     kernel/Curves.cpp        kernel/Curves.h
     kernel/Threads.cpp       kernel/Threads.h
     kernel/Emboss.cpp        kernel/Emboss.h
+    kernel/FaceIntegrals.cpp kernel/FaceIntegrals.h
+    kernel/Mesher.cpp        kernel/Mesher.h
+    kernel/Overlap.cpp       kernel/Overlap.h
     kernel/Features.cpp      kernel/Features.h
     kernel/Setback.cpp       kernel/Setback.h
     kernel/Surfaces.cpp      kernel/Surfaces.h
     kernel/SurfaceTools.cpp
     kernel/SplitScale.cpp    kernel/SplitScale.h
+    kernel/Faults.cpp        kernel/Faults.h
     kernel/Fonts.cpp         kernel/Fonts.h)
 add_library(bl::kernel ALIAS bl_kernel)
 if(MSVC)
-    # Faults in the readers become exceptions there (Import.cpp), which needs asynchronous
-    # exception handling in that file.
-    set_source_files_properties(kernel/Import.cpp PROPERTIES COMPILE_OPTIONS /EHa)
+    # Faults in the geometry library become exceptions there, which needs asynchronous exception
+    # handling in those files.
+    set_source_files_properties(kernel/Import.cpp kernel/Faults.cpp PROPERTIES COMPILE_OPTIONS /EHa)
 endif()
 target_link_libraries(bl_kernel PUBLIC bl::core bl::occt bl::sketch
     PRIVATE Qt6::CorePrivate  # zip for 3MF
@@ -105,7 +110,7 @@ add_library(bl_doc STATIC
     doc/Configurations.cpp   doc/Configurations.h
     doc/HoleTables.cpp       doc/HoleTables.h
     doc/ThreadTables.cpp     doc/ThreadTables.h
-    doc/PartModel.h)
+    doc/PartModel.h          doc/PartSnapshot.h)
 add_library(bl::doc ALIAS bl_doc)
 qt_add_resources(bl_doc "sheet_rules" PREFIX "/" BASE "${CMAKE_SOURCE_DIR}/resources"
     FILES "${CMAKE_SOURCE_DIR}/resources/sheet-metal.json"

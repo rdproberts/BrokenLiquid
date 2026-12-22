@@ -8,9 +8,11 @@
 #include <BRepBuilderAPI_MakeFace.hxx>
 #include <BRepBuilderAPI_MakeWire.hxx>
 #include <BRepBuilderAPI_MakePolygon.hxx>
+#include <BRepBuilderAPI_MakeSolid.hxx>
+#include <BRepBuilderAPI_Sewing.hxx>
 #include <BRepClass3d_SolidClassifier.hxx>
+#include <BRepFill.hxx>
 #include <BRepLib.hxx>
-#include <BRepOffset_MakeSimpleOffset.hxx>
 #include <BRepPrimAPI_MakeBox.hxx>
 #include <BRepPrimAPI_MakeRevol.hxx>
 #include <BRepTools.hxx>
@@ -21,11 +23,29 @@
 #include <Geom_BSplineCurve.hxx>
 #include <Geom_CylindricalSurface.hxx>
 #include <Geom_TrimmedCurve.hxx>
+#include <BOPTools_AlgoTools3D.hxx>
+#include <BRepAdaptor_Curve.hxx>
+#include <BRepAlgoAPI_Common.hxx>
+#include <BRepAlgoAPI_Splitter.hxx>
+#include <BRepPrimAPI_MakePrism.hxx>
+#include <BRep_Builder.hxx>
+#include <Geom2dAdaptor_Curve.hxx>
+#include <Geom2dConvert.hxx>
+#include <Geom2d_TrimmedCurve.hxx>
+#include <IntCurvesFace_ShapeIntersector.hxx>
+#include <IntTools_Context.hxx>
+#include <NCollection_Array1.hxx>
+#include <NCollection_List.hxx>
+#include <ShapeFix_Face.hxx>
+#include <TopoDS_Compound.hxx>
 #include <TopExp_Explorer.hxx>
 #include <TopoDS.hxx>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <cstdio>
+#include <numbers>
 #include <stdexcept>
 
 namespace bl::kernel {
@@ -160,8 +180,245 @@ struct Mark {
     gp_Dir radial;
 };
 
-UnfoldStep openBend(const NamedShape& body, const SheetBend& bend, const std::string& fixed,
-                    std::vector<Mark>& marks) {
+// Bends that are not plain strips, cut across or mitred. The strip comes off along the lines where the round
+// skins end, and its skins are rolled flat.
+gp_Pnt2d onSkin(const SheetBend& b, const gp_Pnt& p) { // angle from the start, place along the axis
+    const gp_Vec v(b.axis.Location(), p);
+    const double angle = std::atan2(v.Dot(gp_Vec(tangent(b))), v.Dot(gp_Vec(b.start)));
+    return {angle < -0.5 * (2.0 * std::numbers::pi - b.angle) ? angle + 2.0 * std::numbers::pi : angle, v.Dot(gp_Vec(b.axis.Direction()))};
+}
+
+std::vector<TopoDS_Face> skinsOf(const NamedShape& sheet, const SheetBend& b, bool outer) {
+    std::vector<TopoDS_Face> skins;
+    for (TopExp_Explorer it(sheet.shape, TopAbs_FACE); it.More(); it.Next()) {
+        const auto face = TopoDS::Face(it.Current());
+        const BRepAdaptor_Surface s(face);
+        const auto& names = sheet.namesOf(face);
+        if (s.GetType() == GeomAbs_Cylinder && std::abs(s.Cylinder().Radius() - b.radius - (outer ? b.thickness : 0)) < tol &&
+            std::find(names.begin(), names.end(), outer ? b.outer.name : b.inner.name) != names.end()) {
+            skins.push_back(face);
+        }
+    }
+    require(!skins.empty(), "A bend face disappeared. Pick the bend again.");
+    return skins;
+}
+
+// Where the skins end at `angle` from the start: from .. to along the axis, in order.
+std::vector<std::pair<double, double>> endsAt(const std::vector<TopoDS_Face>& skins, const SheetBend& b, double angle) {
+    std::vector<std::pair<double, double>> ends;
+    for (const auto& skin : skins) {
+        for (TopExp_Explorer it(skin, TopAbs_EDGE); it.More(); it.Next()) {
+            const BRepAdaptor_Curve curve(TopoDS::Edge(it.Current()));
+            const double from = curve.FirstParameter(), to = curve.LastParameter();
+            const auto a = onSkin(b, curve.Value(from)), m = onSkin(b, curve.Value((from + to) / 2)), c = onSkin(b, curve.Value(to));
+            if (std::abs(a.X() - angle) < 1e-5 && std::abs(m.X() - angle) < 1e-5 && std::abs(c.X() - angle) < 1e-5 &&
+                std::abs(a.Y() - c.Y()) > tol) {
+                ends.emplace_back(std::min(a.Y(), c.Y()), std::max(a.Y(), c.Y()));
+            }
+        }
+    }
+    std::sort(ends.begin(), ends.end());
+    return ends;
+}
+
+// The outline of a round skin on the flat, as material of the thickness of the sheet.
+TopoDS_Shape rolledOut(const TopoDS_Face& skin, const SheetBend& b) {
+    const double rate = b.allowance() / b.angle;
+    const auto face = TopoDS::Face(skin.Oriented(TopAbs_FORWARD));
+    const Handle(Geom_Surface) surface = BRep_Tool::Surface(face);
+    // Angle and place along the axis go evenly with the parameters of the skin.
+    double u0 = 0, u1 = 0, v0 = 0, v1 = 0;
+    BRepTools::UVBounds(face, u0, u1, v0, v1);
+    const double um = (u0 + u1) / 2, vm = (v0 + v1) / 2;
+    const auto mid = onSkin(b, surface->Value(um, vm)), side = onSkin(b, surface->Value(um + (u1 - u0) / 8, vm)),
+               up = onSkin(b, surface->Value(um, vm + (v1 - v0) / 8));
+    const double du = std::copysign(1.0, side.X() - mid.X()), dv = std::copysign(1.0, up.Y() - mid.Y());
+    const auto flat = [&](const gp_Pnt2d& uv) {
+        return onFlat(b, (mid.X() + du * (uv.X() - um)) * rate, mid.Y() + dv * (uv.Y() - vm));
+    };
+    const auto wireOf = [&](const TopoDS_Wire& loop) {
+        NCollection_List<TopoDS_Shape> edges;
+        for (BRepTools_WireExplorer it(loop, face); it.More(); it.Next()) {
+            double first = 0, last = 0;
+            const auto line = BRep_Tool::CurveOnSurface(it.Current(), face, first, last);
+            require(!line.IsNull(), "The bend has a damaged edge.");
+            TopoDS_Edge edge;
+            if (Geom2dAdaptor_Curve(line, first, last).GetType() == GeomAbs_Line) {
+                edge = BRepBuilderAPI_MakeEdge(flat(line->Value(first)), flat(line->Value(last))).Edge();
+            } else {
+                const auto spline = Geom2dConvert::CurveToBSplineCurve(new Geom2d_TrimmedCurve(line, first, last));
+                NCollection_Array1<gp_Pnt> poles(1, spline->NbPoles());
+                NCollection_Array1<double> weights(1, spline->NbPoles());
+                for (int i = 1; i <= spline->NbPoles(); ++i) {
+                    poles.SetValue(i, flat(spline->Pole(i)));
+                    weights.SetValue(i, spline->Weight(i));
+                }
+                edge = BRepBuilderAPI_MakeEdge(new Geom_BSplineCurve(poles, weights, spline->Knots(), spline->Multiplicities(), spline->Degree())).Edge();
+            }
+            for (TopExp_Explorer corner(edge, TopAbs_VERTEX); corner.More(); corner.Next()) {
+                BRep_Builder().UpdateVertex(TopoDS::Vertex(corner.Current()), 1e-5);
+            }
+            edges.Append(edge);
+        }
+        BRepBuilderAPI_MakeWire wire;
+        wire.Add(edges);
+        require(wire.IsDone(), "The outline of the bend does not close on the flat.");
+        return wire.Wire();
+    };
+    const auto outer = BRepTools::OuterWire(face);
+    BRepBuilderAPI_MakeFace made(gp_Pln(onFlat(b, 0, 0), b.start), wireOf(outer), true);
+    require(made.IsDone(), "The outline of the bend does not close on the flat.");
+    for (TopExp_Explorer it(face, TopAbs_WIRE); it.More(); it.Next()) {
+        if (!it.Current().IsSame(outer)) {
+            made.Add(wireOf(TopoDS::Wire(it.Current())));
+        }
+    }
+    ShapeFix_Face fix(made.Face());
+    fix.FixOrientation();
+    TopoDS_Shape solid = BRepPrimAPI_MakePrism(fix.Face(), gp_Vec(b.start) * b.thickness).Shape();
+    require(isValid(solid), "The outline of the bend crosses itself on the flat.");
+    return solid;
+}
+
+UnfoldStep openCutBend(const NamedShape& body, const SheetBend& bend, const std::string& fixed, std::vector<Mark>& marks) {
+    auto b = bend;
+    const auto inner = skinsOf(body, b, false), outer = skinsOf(body, b, true);
+    // The axis from the lowest place either skin reaches.
+    double lo = kModelLimit, hi = -kModelLimit;
+    for (const auto* skins : {&inner, &outer}) {
+        for (const auto& skin : *skins) {
+            const BRepAdaptor_Surface s(skin);
+            for (const double v : {s.FirstVParameter(), s.LastVParameter()}) {
+                const double at = onSkin(b, s.Value(s.FirstUParameter(), v)).Y();
+                lo = std::min(lo, at);
+                hi = std::max(hi, at);
+            }
+        }
+    }
+    b.axis.SetLocation(b.axis.Location().Translated(gp_Vec(b.axis.Direction()) * lo));
+    const double width = hi - lo;
+
+    // Cut the strip off where its skins end.
+    NCollection_List<TopoDS_Shape> knives, whole;
+    double sample = -1;
+    for (const double angle : {0.0, b.angle}) {
+        const auto in = endsAt(inner, b, angle), out = endsAt(outer, b, angle);
+        require(!in.empty() && in.size() == out.size(), "The cut across this bend goes in at a slant. Make it between Unfold and Fold.");
+        for (size_t i = 0; i < in.size(); ++i) {
+            BRepBuilderAPI_MakePolygon loop;
+            for (const auto& [y, z] : {std::pair{in[i].first, 0.0}, std::pair{in[i].second, 0.0},
+                                       std::pair{out[i].second, b.thickness}, std::pair{out[i].first, b.thickness}}) {
+                loop.Add(onFlat(b, 0, y, z).Rotated(b.axis, angle));
+            }
+            loop.Close();
+            knives.Append(BRepBuilderAPI_MakeFace(loop.Wire()).Face());
+        }
+        if (angle == 0.0) {
+            sample = (std::max(in.front().first, out.front().first) + std::min(in.front().second, out.front().second)) / 2;
+        }
+    }
+    whole.Append(body.shape);
+    BRepAlgoAPI_Splitter op;
+    op.SetNonDestructive(true);
+    op.SetArguments(whole);
+    op.SetTools(knives);
+    op.Build();
+    require(op.IsDone() && !op.HasErrors(), "The bend cannot be separated from the adjoining walls.");
+    NamedShape parts{op.Shape()};
+    carryNames(op, body, parts);
+    NamedShape still;
+    std::vector<NamedShape> strips, walls;
+    for (TopExp_Explorer it(parts.shape, TopAbs_SOLID); it.More(); it.Next()) {
+        auto part = piece(parts, it.Current());
+        const auto bent = part.find(b.inner.name);
+        if (std::any_of(bent.begin(), bent.end(), [](const auto& f) { return BRepAdaptor_Surface(f).GetType() == GeomAbs_Cylinder; })) {
+            strips.push_back(std::move(part));
+        } else if (!part.find(fixed).empty()) {
+            require(still.isNull(), "The bend is interrupted. Choose a continuous strip.");
+            still = std::move(part);
+        } else {
+            walls.push_back(std::move(part));
+        }
+    }
+    require(!still.isNull() && !strips.empty(), "The fixed face did not survive the cut. Choose another face.");
+    NamedShape free;
+    if (!walls.empty()) {
+        TopoDS_Compound all;
+        BRep_Builder().MakeCompound(all);
+        for (const auto& wall : walls) {
+            BRep_Builder().Add(all, wall.shape);
+            free.faces.insert(free.faces.end(), wall.faces.begin(), wall.faces.end());
+        }
+        free.shape = walls.size() == 1 ? walls.front().shape : TopoDS_Shape(all);
+    }
+    if (!contains(still, onFlat(b, 0, sample, b.thickness / 2))) {
+        reverse(b, width);
+        const auto in = endsAt(inner, b, 0), out = endsAt(outer, b, 0);
+        require(!in.empty() && !out.empty(), "Pick a fixed face on one side of the bend.");
+        sample = (std::max(in.front().first, out.front().first) + std::min(in.front().second, out.front().second)) / 2;
+    }
+    require(contains(still, onFlat(b, 0, sample, b.thickness / 2)), "Pick a fixed face on one side of the bend.");
+
+    const double length = b.allowance();
+    gp_Trsf rotate, shift;
+    rotate.SetRotation(b.axis, -b.angle);
+    shift.SetTranslation(length * gp_Vec(tangent(b)));
+    const auto move = shift * rotate;
+    if (!free.isNull()) {
+        for (auto& mark : marks) {
+            const gp_Pnt mid((mark.line.a.XYZ() + mark.line.b.XYZ()) * 0.5);
+            if (contains(free, mid)) {
+                mark.line.a.Transform(move);
+                mark.line.b.Transform(move);
+                mark.radial.Transform(move);
+            }
+        }
+        free = moved(free, move);
+    }
+    auto opened = still;
+    double from = width, to = 0;
+    int index = 0;
+    for (const auto& strip : strips) {
+        const auto flat = [&](bool out) {
+            NamedShape all;
+            for (const auto& skin : skinsOf(strip, b, out)) {
+                const NamedShape one{rolledOut(skin, b)};
+                all = all.isNull() ? one : fuse(all, one);
+                require(!all.isNull(), "The bend cannot be laid flat.");
+            }
+            return all;
+        };
+        // Where the cut is not square to the skins, the sheet is no larger than fits either.
+        NamedShape made = flat(false);
+        const NamedShape under = flat(true), both = common(made, under);
+        require(!both.isNull(), "The bend cannot be laid flat.");
+        if (volume(made) - volume(both) > 1e-6 * volume(made)) {
+            made = both;
+        }
+        const double folded = volume(made) / length * b.angle * (b.radius + b.thickness / 2);
+        require(volume(strip) > folded * (1 - 1e-3), "This bend has a pocket that does not go through the sheet. Suppress it for the flat pattern.");
+        // The middle line only as long as there is sheet under it.
+        const TopoDS_Edge middle = BRepBuilderAPI_MakeEdge(onFlat(b, length / 2, -1, b.thickness / 2), onFlat(b, length / 2, width + 1, b.thickness / 2)).Edge();
+        for (TopExp_Explorer it(BRepAlgoAPI_Common(middle, made.shape).Shape(), TopAbs_VERTEX); it.More(); it.Next()) {
+            const double y = gp_Vec(b.axis.Location(), BRep_Tool::Pnt(TopoDS::Vertex(it.Current()))).Dot(gp_Vec(b.axis.Direction()));
+            from = std::min(from, y);
+            to = std::max(to, y);
+        }
+        opened = join(opened, namedImport(made.shape, b.inner.name + "/Developed/Cut" + std::to_string(++index)));
+    }
+    if (from >= to) { // cut away in the middle
+        from = 0;
+        to = width;
+    }
+    marks.push_back({{b, onFlat(b, length / 2, from), onFlat(b, length / 2, to), false}, b.start});
+    if (!free.isNull()) {
+        opened = join(opened, free);
+    }
+    return {body, opened, free, b, width, move};
+}
+
+UnfoldStep openPlainBend(const NamedShape& body, const SheetBend& bend, const std::string& fixed,
+                         std::vector<Mark>& marks) {
     auto b = bend;
     auto spans = locate(body, b);
     const double width = spans.back().second;
@@ -223,6 +480,16 @@ UnfoldStep openBend(const NamedShape& body, const SheetBend& bend, const std::st
     return {body, opened, free, b, width, move};
 }
 
+UnfoldStep openBend(const NamedShape& body, const SheetBend& bend, const std::string& fixed, std::vector<Mark>& marks) {
+    const auto before = marks;
+    try {
+        return openPlainBend(body, bend, fixed, marks);
+    } catch (const std::runtime_error&) {
+        marks = before;
+        return openCutBend(body, bend, fixed, marks);
+    }
+}
+
 } // namespace
 
 FlatPattern develop(const NamedShape& body, const SheetRules& rules, const FaceRef& fixed,
@@ -231,6 +498,7 @@ FlatPattern develop(const NamedShape& body, const SheetRules& rules, const FaceR
     const auto ref = referenceTo(body, face);
     FlatPattern flat;
     flat.blank = body;
+    flat.folded = body.shape;
     const auto normal = planeOfFace(face)->Axis().Direction();
     const auto right = std::abs(normal.X()) < 0.99 ? gp_Dir(1, 0, 0) : gp_Dir(0, 1, 0);
     flat.axes = gp_Ax3(planeOfFace(face)->Location(), normal, right);
@@ -288,8 +556,10 @@ NamedShape wrapWindow(const SheetBend& b, const TopoDS_Shape& shape) {
                 tol * volume({shape}), "Use a through cut across the bend.");
     const double extra = std::min(b.radius, b.thickness) * 0.01;
     const gp_Ax3 axes(b.axis.Location(), b.axis.Direction(), b.start);
-    Handle(Geom_CylindricalSurface) cylinder = new Geom_CylindricalSurface(axes, b.radius - extra);
-    BRepBuilderAPI_MakeWire loop;
+    Handle(Geom_CylindricalSurface) cylinders[2] = {new Geom_CylindricalSurface(axes, b.radius - extra),
+                                                    new Geom_CylindricalSurface(axes, b.radius + b.thickness + extra)};
+    BRepBuilderAPI_MakeWire loops[2];
+    std::vector<std::array<TopoDS_Edge, 2>> rims;
     for (BRepTools_WireExplorer it(BRepTools::OuterWire(cap), cap); it.More(); it.Next()) {
         const auto& edge = it.Current();
         double first, last;
@@ -304,24 +574,32 @@ NamedShape wrapWindow(const SheetBend& b, const TopoDS_Shape& shape) {
         }
         Handle(Geom2d_BSplineCurve) uv = new Geom2d_BSplineCurve(poles, weights, span->Knots(),
                                                                  span->Multiplicities(), span->Degree());
-        auto mapped = BRepBuilderAPI_MakeEdge(uv, cylinder).Edge();
-        if (edge.Orientation() == TopAbs_REVERSED) {
-            mapped.Reverse();
+        auto& rim = rims.emplace_back();
+        for (int side : {0, 1}) {
+            auto mapped = BRepBuilderAPI_MakeEdge(uv, cylinders[side]).Edge();
+            BRepLib::BuildCurves3d(mapped);
+            if (edge.Orientation() == TopAbs_REVERSED) {
+                mapped.Reverse();
+            }
+            loops[side].Add(mapped);
+            require(loops[side].IsDone(), "The cut does not form a closed loop on the bend.");
+            rim[side] = loops[side].Edge();
         }
-        loop.Add(mapped);
     }
-    require(loop.IsDone(), "The cut does not form a closed loop on the bend.");
-    auto face = BRepBuilderAPI_MakeFace(cylinder, loop.Wire(), true).Face();
-    BRepLib::BuildCurves3d(face);
-    BRepOffset_MakeSimpleOffset op(face, b.thickness + 2 * extra);
-    op.SetBuildSolidFlag(true);
-    op.Perform();
-    require(op.IsDone() && !op.GetResultShape().IsNull() && isValid(op.GetResultShape()),
-            "The cutting contour folds over on this radius.");
-    TopExp_Explorer it(op.GetResultShape(), TopAbs_SOLID);
-    require(it.More(), "The cutting contour must enclose an area.");
-    auto tool = TopoDS::Solid(it.Current());
+    // The two skins and, between them, what each edge sweeps through the thickness.
+    BRepBuilderAPI_Sewing sewing(1e-5);
+    for (int side : {0, 1}) {
+        sewing.Add(BRepBuilderAPI_MakeFace(cylinders[side], loops[side].Wire(), true).Face());
+    }
+    for (const auto& rim : rims) {
+        sewing.Add(BRepFill::Face(TopoDS::Edge(rim[0].Oriented(TopAbs_FORWARD)), TopoDS::Edge(rim[1].Oriented(TopAbs_FORWARD))));
+    }
+    sewing.Perform();
+    TopExp_Explorer it(sewing.SewedShape(), TopAbs_SHELL);
+    require(it.More() && sewing.NbFreeEdges() == 0, "The cutting contour must enclose an area.");
+    auto tool = BRepBuilderAPI_MakeSolid(TopoDS::Shell(it.Current())).Solid();
     require(BRepLib::OrientClosedSolid(tool), "The cutting contour is open.");
+    require(isValid(tool), "The cutting contour folds over on this radius.");
     return namedImport(tool, b.inner.name + "/Window");
 }
 
@@ -384,6 +662,50 @@ NamedShape refold(NamedShape sheet, const std::vector<UnfoldStep>& history) {
         sheet = subtract(sheet, subtract(missing, strip));
     }
     return sheet;
+}
+
+// Every flat face is a skin, with the thickness of the sheet behind it, or an end, as wide as that.
+static void checkWalls(const NamedShape& body, double t) {
+    IntCurvesFace_ShapeIntersector ray;
+    ray.Load(body.shape, 1e-7);
+    // How far it is through the material at `p`, both ways along `d`.
+    const auto through = [&](const gp_Pnt& p, const gp_Dir& d) {
+        ray.Perform(gp_Lin(p, d), -2 * kModelLimit, 2 * kModelLimit);
+        double ahead = kModelLimit, behind = kModelLimit;
+        for (int i = 1; ray.IsDone() && i <= ray.NbPnt(); ++i) {
+            const double at = ray.WParameter(i);
+            (at > 0 ? ahead : behind) = std::min(at > 0 ? ahead : behind, std::abs(at));
+        }
+        return ahead + behind;
+    };
+    const Handle(IntTools_Context) context = new IntTools_Context;
+    for (TopExp_Explorer it(body.shape, TopAbs_FACE); it.More(); it.Next()) {
+        const auto face = TopoDS::Face(it.Current());
+        const auto plane = planeOfFace(face);
+        gp_Pnt on;
+        gp_Pnt2d uv;
+        if (!plane || BOPTools_AlgoTools3D::PointInFace(face, on, uv, context) != 0) {
+            continue;
+        }
+        const gp_Dir n = plane->Axis().Direction();
+        const double deep = 0.01 * t;
+        const gp_Pnt p = on.Translated(-deep * gp_Vec(n));
+        double nearest = through(p, n);
+        bool good = std::abs(nearest - t) < 1e-4;
+        for (TopExp_Explorer e(face, TopAbs_EDGE); e.More() && !good; e.Next()) {
+            const auto line = edgeSignatureOf(TopoDS::Edge(e.Current()));
+            if (line.straight) {
+                const double wide = through(p, line.direction.Crossed(n));
+                good = std::abs(wide - t) < 1e-4;
+                nearest = std::abs(wide - t) < std::abs(nearest - t) ? wide : nearest;
+            }
+        }
+        if (!good) {
+            char text[160];
+            std::snprintf(text, sizeof text, "One wall is %.4g mm thick, not %.4g mm as the sheet. All walls have to be the same.", nearest, t);
+            throw std::runtime_error(text);
+        }
+    }
 }
 
 // Work from the actual solid so holes and cut-outs in the walls survive.
@@ -484,6 +806,7 @@ NamedShape convertSheet(const NamedShape& source, const TopoDS_Face& fixed,
         body = fillet(body, outside, rules.radius + t, key + "/Outside");
         require(!body.isNull(), "Reduce the bend radius or enlarge the rip gap.");
     }
+    checkWalls(body, t);
     if (sheetBends(body, rules).empty()) {
         require(std::abs(volume(body) - signatureOf(fixed).area * t) < tol * volume(body),
                 "Check the sheet thickness and rip the corners where walls meet.");

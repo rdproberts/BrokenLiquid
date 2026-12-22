@@ -80,6 +80,44 @@ TEST_P(PythonAcceptance, Phase8) {
 INSTANTIATE_TEST_SUITE_P(Models, PythonAcceptance, testing::ValuesIn(bench::acceptanceNames),
                          [](const auto& info) { return std::string(info.param); });
 
+// Small cases, by subject: every case_ function of the files in tests/cases, with common.py in front.
+class PythonCases : public Python, public testing::WithParamInterface<std::string> {
+public:
+    static std::vector<std::string> files() {
+        std::vector<std::string> names;
+        for (const QString& name : QDir(QStringLiteral(BL_CASES_DIR)).entryList({QStringLiteral("*.py")}, QDir::Files, QDir::Name)) {
+            if (name != QLatin1String("common.py")) {
+                names.push_back(QFileInfo(name).baseName().toStdString());
+            }
+        }
+        return names;
+    }
+};
+
+TEST_P(PythonCases, Pass) {
+    QString script;
+    for (const std::string& name : {std::string("common"), GetParam()}) {
+        QFile file(QStringLiteral(BL_CASES_DIR "/%1.py").arg(QString::fromStdString(name)));
+        ASSERT_TRUE(file.open(QIODevice::ReadOnly));
+        script += QString::fromUtf8(file.readAll()) + QLatin1Char('\n');
+    }
+    const QString output = run(script + QStringLiteral(R"(
+import traceback
+failed = []
+for name, case in list(globals().items()):
+    if name.startswith("case_"):
+        try:
+            case()
+        except Exception:
+            failed.append(name)
+            print(name, traceback.format_exc())
+print(len(failed) or "all", "failed" if failed else "passed")
+)"));
+    EXPECT_TRUE(output.endsWith(QLatin1String("all passed\n"))) << output.toStdString();
+}
+INSTANTIATE_TEST_SUITE_P(Subjects, PythonCases, testing::ValuesIn(PythonCases::files()),
+                         [](const auto& info) { return info.param; });
+
 // The example of PLAN.md 6.11 and docs/PYTHON.md.
 const char* const kPlate = R"(
 part = bl.new_part(units="mm")

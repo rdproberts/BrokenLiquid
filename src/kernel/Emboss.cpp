@@ -13,7 +13,7 @@
 #include <GProp_GProps.hxx>
 #include <TopoDS_Shell.hxx>
 #include <BRepLib.hxx>
-#include <BRepOffsetAPI_MakeThickSolid.hxx>
+#include <BRepPrimAPI_MakePrism.hxx>
 #include <BRepTools.hxx>
 #include <BRepTools_WireExplorer.hxx>
 #include <BRep_Builder.hxx>
@@ -159,6 +159,25 @@ std::pair<gp_Pnt, gp_Dir> normalOf(const TopoDS_Face& face) {
 
 } // namespace
 
+double embossVolume(const Profile& profile, const TopoDS_Face& face, double height) {
+    double area = 0.0;
+    for (const TopoDS_Face& region : profile.faces) {
+        GProp_GProps props;
+        BRepGProp::SurfaceProperties(region, props);
+        area += std::abs(props.Mass());
+    }
+    const BRepAdaptor_Surface target(face);
+    if (target.GetType() != GeomAbs_Cylinder) {
+        return area * std::abs(height);
+    }
+    const auto [onFace, out] = normalOf(face);
+    const gp_Ax1 axis = target.Cylinder().Axis();
+    const gp_Vec toMiddle(axis.Location(), onFace), axial(axis.Direction());
+    const bool shaft = gp_Vec(out).Dot(toMiddle - axial * toMiddle.Dot(axial)) > 0;
+    const double r = target.Cylinder().Radius(), far = r + (shaft ? height : -height);
+    return area * std::abs(far * far - r * r) / (2.0 * r); // the walls run straight out from the axis
+}
+
 NamedShape embossTool(const Profile& profile, const gp_Ax3& sketchPlane, const TopoDS_Face& face, double height,
                       const std::string& feature, std::string& error) {
     if (profile.empty()) {
@@ -239,13 +258,11 @@ NamedShape embossTool(const Profile& profile, const gp_Ax3& sketchPlane, const T
             TopoDS_Shape solid;
             if (shift) {
                 // On a flat face the sketch just moves along its normal, its arcs kept exact, and is
-                // thickened along the face's normal, which may point either way.
+                // raised along the face's normal, which may point either way.
                 const TopoDS_Face laid = TopoDS::Face(BRepBuilderAPI_Transform(region, *shift, true).Shape());
-                const auto [p, normal] = normalOf(laid);
-                BRepOffsetAPI_MakeThickSolid thick;
-                thick.MakeThickSolidBySimple(laid, normal.Dot(towards) > 0 ? thickness : -thickness);
-                if (thick.IsDone()) {
-                    solid = thick.Shape();
+                BRepPrimAPI_MakePrism prism(laid, gp_Vec(towards) * thickness, true);
+                if (prism.IsDone()) {
+                    solid = prism.Shape();
                 }
             } else {
                 // Round a cylinder: the shape laid at both radii, joined by walls that run straight out

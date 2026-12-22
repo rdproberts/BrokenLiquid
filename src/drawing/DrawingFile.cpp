@@ -588,6 +588,9 @@ bool saveDrawing(const DrawingModel& m, const QString& path, QString* error, con
         }
     }
 
+    if (!doc::allFinite(model, error)) {
+        return false;
+    }
     const json manifest{{"format", "BrokenLiquid"},
                         {"type", "drawing"},
                         {"schema", kDrawingSchema},

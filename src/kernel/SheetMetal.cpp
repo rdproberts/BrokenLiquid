@@ -25,6 +25,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <numbers>
 #include <stdexcept>
 
@@ -58,6 +59,21 @@ NamedShape join(const NamedShape& a, const NamedShape& b) {
     require(solids.More(), "The sheet has no solid material.");
     solids.Next();
     require(!solids.More(), "The new material must meet the sheet along the full bend.");
+    return result;
+}
+
+double volumeOf(const NamedShape& solid) {
+    GProp_GProps props;
+    volumeProperties(solid.shape, props);
+    return props.Mass();
+}
+
+// The same for material that is to lie beside the sheet: where the two share some, one of them would vanish
+// into the other, and from the flat pattern.
+NamedShape attach(const NamedShape& sheet, const NamedShape& more, const char* why) {
+    NamedShape result = join(sheet, more);
+    const double apart = volumeOf(sheet) + volumeOf(more);
+    require(apart - volumeOf(result) < 1e-6 * apart + 1e-4, why);
     return result;
 }
 
@@ -489,6 +505,16 @@ NamedShape sheetEdges(const NamedShape& body, const std::vector<TopoDS_Edge>& ed
         const double width = f.width - start - end;
         length(width);
         if (setback > tol) {
+            // The bend starts this far in from the edge, and has to find the sheet there.
+            bool there = false;
+            for (int k = 1; k < 20 && !there; ++k) {
+                there = inside(result, f.at(-setback - 0.01 * t, 0, start + width * k / 20.0));
+            }
+            if (!there) {
+                char text[160];
+                std::snprintf(text, sizeof text, "The bend would start %.4g mm in from the edge, past the end of the sheet. Reduce the angle or the radius, or put the bend outside.", setback);
+                throw std::runtime_error(text);
+            }
             result = trim(result, block(f, -setback, tol, -t / 2, t / 2, start, f.width - end, name));
         }
         for (bool first : {true, false}) {
@@ -543,7 +569,8 @@ NamedShape sheetEdges(const NamedShape& body, const std::vector<TopoDS_Edge>& ed
             lip = trim(lip, block(planeFrame, -p.gap / 2, size, -size, size, -size, size,
                                    name + (f.along(bevel.point) < tol ? "/StartMitre" : "/EndMitre")));
         }
-        result = join(result, lip);
+        result = attach(result, lip, hem ? "The hem runs into the sheet or into another hem. Shorten it, start it further from the corner or roll it less."
+                                         : "The flange runs into the sheet or into another flange. Shorten it or change its angle.");
     }
     require(BRepCheck_Analyzer(result.shape).IsValid(), "The flanges intersect. Increase the gap or shorten them.");
     return result;
@@ -605,13 +632,8 @@ NamedShape bendSheet(const NamedShape& body, const TopoDS_Wire& line, const gp_A
     require(take < span, "The bend allowance exceeds the available sheet.");
     const auto fixed = trim(body, block(f, 0, span, -span, span, -span, span, key + "/Fixed"));
     const auto moving = trim(body, block(f, -span, take, -span, span, -span, span, key + "/Moving"));
-    const auto volume = [](const NamedShape& solid) {
-        GProp_GProps props;
-        volumeProperties(solid.shape, props);
-        return props.Mass();
-    };
     const double developed = take * t * f.width;
-    const double removed = volume(body) - volume(fixed) - volume(moving);
+    const double removed = volumeOf(body) - volumeOf(fixed) - volumeOf(moving);
     require(std::abs(removed - developed) < tol * std::max(1.0, developed),
             "Keep a straight, unbroken strip across the bend allowance.");
     gp_Trsf rotation, translation;
@@ -622,7 +644,8 @@ NamedShape bendSheet(const NamedShape& body, const TopoDS_Wire& line, const gp_A
     const auto turned = checked(transformed(moving, translation * rotation,
                                              [&](const std::string& name) { return key + "/Moving(" + name + ")"; },
                                              &error), error);
-    return join(join(fixed, strip.solid(f.width, key)), turned);
+    return attach(join(fixed, strip.solid(f.width, key)), turned,
+                  "The bent side runs into the rest of the sheet. Change the angle or the bend line.");
 }
 
 } // namespace bl::kernel

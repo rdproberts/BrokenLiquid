@@ -11,6 +11,6 @@ kernel::NamedShape buildSurface(const PartModel& model, Feature& feature, BuildS
                                 const TopoDS_Wire& curve);
 
 std::vector<kernel::NamedShape> surfaceTrimPieces(const PartModel& model, const BuildState& state,
-                                                  const SurfaceParams& p, const QUuid& id, bool& repaired);
+                                                  const SurfaceParams& p, const QUuid& id, bool& repaired, kernel::PieceMarks& marks);
 
 } // namespace bl::doc

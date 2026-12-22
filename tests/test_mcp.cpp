@@ -151,7 +151,7 @@ TEST(Mcp, ToolsGoToTheBackend) {
     EXPECT_FALSE(found.contains(QLatin1String("chamfer")));
     EXPECT_TRUE(textOf(call(server, "api_reference", {{"search", "loft"}})).contains(QLatin1String("Nothing")));
 
-    r = call(server, "picture", {{"view", "top"}, {"size", 5000}});
+    r = call(server, "picture", {{"view", "top"}, {"size", 1200}});
     const QJsonArray content = r.value("content").toArray();
     ASSERT_EQ(content.size(), 2);
     EXPECT_EQ(content[0].toObject().value("type").toString(), QStringLiteral("image"));
@@ -161,6 +161,9 @@ TEST(Mcp, ToolsGoToTheBackend) {
     EXPECT_FALSE(backend.keeps.back()); // fitted unless asked
     EXPECT_TRUE(call(server, "picture", {{"view", "sideways"}}).value("isError").toBool());
     EXPECT_TRUE(call(server, "picture", {{"fit", "tight"}}).value("isError").toBool());
+    for (const QJsonValue& size : {QJsonValue(5000), QJsonValue(199), QJsonValue(1e12), QJsonValue(400.5), QJsonValue("big")}) {
+        EXPECT_TRUE(call(server, "picture", {{"size", size}}).value("isError").toBool()); // refused, not drawn at another size
+    }
     EXPECT_EQ(backend.views.size(), 1u);
     call(server, "picture", {{"fit", "keep"}});
     ASSERT_EQ(backend.keeps.size(), 2u);

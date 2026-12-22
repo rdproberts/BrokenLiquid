@@ -20,13 +20,17 @@ NamedShape sweptSurface(const Section& profile, const TopoDS_Wire& path, const s
                         const std::string& key);
 NamedShape loftedSurface(const std::vector<Section>& sections, bool ruled, const std::string& key);
 NamedShape offsetSurface(const TopoDS_Face& face, double distance, const std::string& key);
+// Whether the face, moved by `distance` to the side it faces, gets as far as its centre of curvature somewhere:
+// it would fold over there.
+bool bendsTooMuch(const TopoDS_Face& face, double distance);
 NamedShape ruledSurface(const TopoDS_Edge& edge, const TopoDS_Face& support, bool tangent,
                         const std::optional<gp_Dir>& direction, double length, const std::string& key);
 
 NamedShape fillSurface(std::vector<TopoDS_Edge> edges, const std::vector<TopoDS_Face>& supports,
                        const std::vector<gp_Pnt>& points, const std::vector<TopoDS_Edge>& guides,
                        bool boundary, const std::string& key);
-NamedShape knit(const std::vector<NamedShape>& sheets, double tolerance, bool solid);
+// `strict`: refuses sheets that overlap or cross, or whose edges are farther apart somewhere than the tolerance.
+NamedShape knit(const std::vector<NamedShape>& sheets, double tolerance, bool solid, bool strict = false);
 NamedShape untrim(const TopoDS_Face& face, bool holesOnly, const std::string& key);
 NamedShape extend(const NamedShape& sheet, const std::vector<TopoDS_Edge>& edges, double distance,
                   bool linear, const std::string& key);

@@ -1,7 +1,12 @@
 #include "kernel/Joints.h"
 
 #include "kernel/Features.h"
+#include "kernel/ShapeInfo.h"
 
+#include <BOPTools_AlgoTools3D.hxx>
+#include <IntTools_Context.hxx>
+#include <NCollection_List.hxx>
+#include <gp_Pln.hxx>
 #include <BRepAdaptor_Curve.hxx>
 #include <BRepAdaptor_Curve2d.hxx>
 #include <BRepAdaptor_Surface.hxx>
@@ -31,6 +36,7 @@
 #include <gp_Ax2.hxx>
 #include <limits>
 #include <numbers>
+#include <optional>
 #include <vector>
 
 namespace bl::kernel {
@@ -92,6 +98,57 @@ std::pair<double, double> extentAlong(const TopoDS_Shape& shape, const gp_Dir& d
     return {lo, hi};
 }
 
+// The direction the fingers of a joint follow one another in: along the line where the plates meet. Each
+// plate goes on from the overlap to a side of its own, and every finger has to hang on to its plate, so
+// that line is square to both. Mostly it is also the longest way through the overlap.
+gp_Dir fingerLine(const TopoDS_Shape& piece, const TopoDS_Shape& first, const TopoDS_Shape& second) {
+    const gp_Dir longest = lengthwise(piece);
+    BRepClass3d_SolidClassifier in[2] = {BRepClass3d_SolidClassifier(first), BRepClass3d_SolidClassifier(second)};
+    std::vector<gp_Dir> onwards[2];
+    const double step = 1e-3 * sizeOf(piece);
+    const Handle(IntTools_Context) context = new IntTools_Context;
+    for (TopExp_Explorer it(piece, TopAbs_FACE); it.More(); it.Next()) {
+        const TopoDS_Face& face = TopoDS::Face(it.Current());
+        const std::optional<gp_Pln> plane = planeOfFace(face);
+        gp_Pnt p;
+        gp_Pnt2d uv;
+        if (!plane || BOPTools_AlgoTools3D::PointInFace(face, p, uv, context) != 0) {
+            continue;
+        }
+        const gp_Dir n = plane->Axis().Direction();
+        for (int i : {0, 1}) {
+            in[i].Perform(p.Translated(gp_Vec(n) * step), 1e-7);
+            if (in[i].State() == TopAbs_IN) {
+                onwards[i].push_back(n);
+            }
+        }
+    }
+    std::optional<gp_Dir> best;
+    double length = 0.0;
+    for (const gp_Dir& a : onwards[0]) {
+        for (const gp_Dir& b : onwards[1]) {
+            if (a.IsParallel(b, 1e-3)) {
+                continue;
+            }
+            if (longest.IsNormal(a, 1e-3) && longest.IsNormal(b, 1e-3)) {
+                return longest;
+            }
+            const gp_Dir d = a.Crossed(b);
+            const auto [lo, hi] = extentAlong(piece, d);
+            if (hi - lo > length * (1.0 + 1e-6)) {
+                length = hi - lo;
+                best = d;
+            }
+        }
+    }
+    if (!best) {
+        return longest;
+    }
+    const gp_XYZ& c = best->XYZ();
+    const double big = std::abs(c.X()) > 0.5 ? c.X() : std::abs(c.Y()) > 0.5 ? c.Y() : c.Z();
+    return big < 0 ? best->Reversed() : *best;
+}
+
 // A slab across `d` from `from` to `to` along it, wide enough to take in anything within `reach`
 // of `centre`, its two faces across `d` named "<name>.Start" and "<name>.End".
 NamedShape slab(const gp_Pnt& centre, const gp_Dir& d, double from, double to, double reach,
@@ -151,7 +208,7 @@ JointCuts jointCuts(const NamedShape& first, const NamedShape& second, const Joi
         if (props.Mass() <= 1e-9 * std::pow(std::max(sizeOf(first.shape), sizeOf(second.shape)), 3)) {
             continue; // a sliver where faces touch
         }
-        const gp_Dir d = lengthwise(piece);
+        const gp_Dir d = fingerLine(piece, first.shape, second.shape);
         const auto [lo, hi] = extentAlong(piece, d);
         const double width = (hi - lo) / sizes.fingers;
         if (sizes.clearance >= width) {
@@ -187,9 +244,10 @@ JointCuts jointCuts(const NamedShape& first, const NamedShape& second, const Joi
     return {compound(fromFirst), compound(fromSecond)};
 }
 
-NamedShape dogboneTool(const NamedShape& body, const gp_Dir& direction, double toolDiameter,
-                       const std::string& key, int& corners, std::string& error) {
+NamedShape dogboneTool(const NamedShape& body, const gp_Dir& direction, bool bothSides, double toolDiameter,
+                       const std::string& key, int& corners, int& tight, std::string& error) {
     corners = 0;
+    tight = 0;
     if (!(toolDiameter > 0.0)) {
         error = "the tool diameter must be more than 0";
         return {};
@@ -218,6 +276,8 @@ NamedShape dogboneTool(const NamedShape& body, const gp_Dir& direction, double t
         }
     }
     BRepClass3d_SolidClassifier inside(body.shape);
+    NCollection_IndexedDataMap<TopoDS_Shape, NCollection_List<TopoDS_Shape>, TopTools_ShapeMapHasher> around;
+    TopExp::MapShapesAndAncestors(body.shape, TopAbs_VERTEX, TopAbs_FACE, around);
     std::vector<NamedShape> reliefs;
     for (int i = 1; i <= uses.Extent(); ++i) {
         const auto& both = uses.FindFromIndex(i);
@@ -270,8 +330,42 @@ NamedShape dogboneTool(const NamedShape& body, const gp_Dir& direction, double t
                 inside.Perform(beyond, eps);
                 return inside.State() == TopAbs_OUT;
             };
-            const double before = open(a, -gp_Vec(axis)) ? toolDiameter : 0.0;
-            const double after = open(b, gp_Vec(axis)) ? toolDiameter : 0.0;
+            const bool openBefore = open(a, -gp_Vec(axis)), openAfter = open(b, gp_Vec(axis));
+            // The tool comes in at an open end on its own side.
+            if (!bothSides && !(axis.Dot(direction) > 0 ? openAfter : openBefore)) {
+                continue;
+            }
+            // Touching both walls, it must not run into a third.
+            const gp_Pnt middle = curve.Value(tm);
+            const gp_Pnt seat = middle.Translated(into * (r / std::max(0.05, into.Dot(normals[0]))));
+            bool fits = true;
+            for (int k = -4; k <= 4 && fits; ++k) {
+                const gp_Vec to = into.Rotated(gp_Ax1(middle, axis), k * std::numbers::pi / 9);
+                inside.Perform(seat.Translated(to * (r * (1 - 1e-3))), eps);
+                fits = inside.State() != TopAbs_IN;
+            }
+            if (!fits) {
+                ++tight;
+                continue;
+            }
+            // How far past an open end the hole has to go: just clear of a face square to it.
+            const auto past = [&](const gp_Pnt& end) {
+                for (int v = 1; v <= around.Extent(); ++v) {
+                    if (BRep_Tool::Pnt(TopoDS::Vertex(around.FindKey(v))).Distance(end) > eps) {
+                        continue;
+                    }
+                    for (const TopoDS_Shape& face : around.FindFromIndex(v)) {
+                        const std::optional<gp_Pln> plane = planeOfFace(TopoDS::Face(face));
+                        const double lean = plane ? std::abs(plane->Axis().Direction().Dot(axis)) : 0.5;
+                        if (!face.IsSame(both[0].first) && !face.IsSame(both[1].first) && lean < 1 - 1e-9) {
+                            return toolDiameter;
+                        }
+                    }
+                }
+                return std::min(toolDiameter, 1e-3 * size);
+            };
+            const double before = openBefore ? past(a) : 0.0;
+            const double after = openAfter ? past(b) : 0.0;
             const gp_Pnt start(a.XYZ() + into.XYZ() * r - axis.XYZ() * before);
             BRepPrimAPI_MakeCylinder make(gp_Ax2(start, axis), r, before + length + after);
             make.Build();
@@ -290,7 +384,8 @@ NamedShape dogboneTool(const NamedShape& body, const gp_Dir& direction, double t
         }
     }
     if (reliefs.empty()) {
-        error = "there is no inside corner along that direction";
+        error = tight > 0 ? "the tool is too wide for the pockets: it does not fit between their walls"
+                          : "there is no inside corner along that direction";
         return {};
     }
     return compound(reliefs);

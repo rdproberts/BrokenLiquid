@@ -137,7 +137,7 @@ void JointCommand::buildPanel() {
         }
         auto* sizes = panel.addGroup(tr("Fingers"));
         m_fingers = new QSpinBox;
-        m_fingers->setRange(2, 999);
+        m_fingers->setRange(2, doc::kMaxJointFingers);
         m_fingers->setValue(p.fingers);
         m_fingers->setKeyboardTracking(false);
         sizes->addRow(tr("Count"), m_fingers);

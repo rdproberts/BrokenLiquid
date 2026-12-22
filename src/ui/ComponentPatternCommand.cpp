@@ -192,7 +192,7 @@ void ComponentPatternCommand::buildPanel() {
         PanelGroup* copies = panel.addGroup(tr("Copies"));
         last = copies;
         auto* count = new QSpinBox;
-        count->setRange(2, 1000);
+        count->setRange(2, assembly::kMaxPatternCount);
         count->setValue(m_pattern.count);
         count->setToolTip(tr("How many of each component, with the one copied"));
         copies->addRow(tr("Number"), count);

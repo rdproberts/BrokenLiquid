@@ -639,7 +639,7 @@ TEST(Hole, AThreadGoesWhenItsHoleDoes) {
               1u);
     // The tapped plate used up as the tool of a subtract.
     EXPECT_EQ(threadsAfter([&](Part& p) {
-                  const QUuid box = addBox(p, P2{0, 0}, P2{100, 40}, 5.0, true, false, atEnd(p));
+                  const QUuid box = addBox(p, P2{0, 0}, P2{100, 40}, 50.0, false, false, atEnd(p));
                   combine(p, doc::CombineOp::Subtract, box, plateBody(p));
               }),
               0u);

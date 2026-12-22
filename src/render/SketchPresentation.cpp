@@ -1,8 +1,9 @@
 #include "render/SketchPresentation.h"
 
+#include "kernel/Mesher.h"
+
 #include <BRepBuilderAPI_MakeFace.hxx>
 #include <BRepBuilderAPI_MakePolygon.hxx>
-#include <BRepMesh_IncrementalMesh.hxx>
 #include <BRep_Tool.hxx>
 #include <Graphic3d_ArrayOfPoints.hxx>
 #include <Graphic3d_ArrayOfTriangles.hxx>
@@ -97,7 +98,7 @@ Handle(Graphic3d_ArrayOfTriangles) SketchPresentation::meshFill(const Drawing2d:
         ShapeFix_Face fix(maker.Face());
         fix.FixOrientation();
         face = fix.Face();
-        BRepMesh_IncrementalMesh mesher(face, 1.0, false, 0.5);
+        kernel::triangulate(face, 1.0, 0.5, false);
     } catch (const Standard_Failure& e) { // a sliver of a region: left unshaded
         spdlog::warn("region shading skipped: {}", e.GetMessageString());
         return result;

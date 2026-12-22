@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <cmath>
 #include <functional>
+#include <memory>
 #include <numbers>
 #include <numeric>
 #include <optional>
@@ -124,6 +125,16 @@ public:
                 build(c);
             }
         }
+        takeSides();
+    }
+
+    // Angles between lines are kept on the side they are on now (see Side).
+    void takeSides() {
+        for (const std::shared_ptr<Side>& s : m_sides) {
+            const double ux = x[s->b] - x[s->a], uy = x[s->b + 1] - x[s->a + 1];
+            const double wx = x[s->q] - x[s->p], wy = x[s->q + 1] - x[s->p + 1];
+            s->sign = ux * wy - uy * wx < 0.0 ? -1.0 : 1.0;
+        }
     }
 
     int variables() const { return static_cast<int>(slotOf.size()); }
@@ -183,6 +194,28 @@ public:
         }
     }
 
+    // A curve of `sketch` that had a size and has none left where the points and radii are now, or 0.
+    Id collapsed(const Sketch& sketch) const {
+        constexpr double kGone = 1e-7, kSome = 1e-5; // mm
+        const auto now = [this](Id id) { return P2{x[m_pointSlot.at(id)], x[m_pointSlot.at(id) + 1]}; };
+        for (const Curve& c : sketch.curves()) {
+            if (c.text) {
+                continue;
+            }
+            if (c.type == CurveType::Circle) {
+                if (c.radius > 0.0 && x[m_radiusSlot.at(c.id)] < kGone) {
+                    return c.id;
+                }
+            } else if (c.type == CurveType::Line || c.type == CurveType::Arc) {
+                const Id a = c.type == CurveType::Line ? c.p1 : c.center, b = c.type == CurveType::Line ? c.p2 : c.p1;
+                if (length(pointOf(sketch, b) - pointOf(sketch, a)) > kSome && length(now(b) - now(a)) < kGone) {
+                    return c.id;
+                }
+            }
+        }
+        return 0;
+    }
+
     int pointSlot(Id id) const { return m_pointSlot.at(id); }
     int radiusSlot(Id id) const {
         const auto it = m_radiusSlot.find(id);
@@ -195,6 +228,14 @@ public:
     std::vector<Equation> eqs;
 
 private:
+    // Which side of the first line the second one of an angle lies on. The size of an angle alone is met
+    // by the mirror image too, so a dimension driven close to 180 degrees and back could come back mirrored.
+    struct Side {
+        int a, b, p, q;
+        double sign = 1.0;
+    };
+    std::vector<std::shared_ptr<Side>> m_sides;
+
     int P(Id id) const {
         const auto it = m_pointSlot.find(id);
         return it == m_pointSlot.end() ? -1 : it->second;
@@ -535,7 +576,11 @@ private:
             const int a = P(line(r[0])->p1), b = P(line(r[0])->p2), p = P(line(r[1])->p1), q = P(line(r[1])->p2);
             const ConstraintType type = c.type;
             const bool supplement = c.variant == 1;
-            add(id, join({pts(a, b), pts(p, q)}), [a, b, p, q, type, value, supplement](const Vec& v) {
+            std::shared_ptr<Side> side;
+            if (type == ConstraintType::Angle) {
+                side = m_sides.emplace_back(std::make_shared<Side>(Side{a, b, p, q}));
+            }
+            add(id, join({pts(a, b), pts(p, q)}), [a, b, p, q, type, value, supplement, side](const Vec& v) {
                 const double ux = v[b] - v[a], uy = v[b + 1] - v[a + 1];
                 const double wx = v[q] - v[p], wy = v[q + 1] - v[p + 1];
                 const double n = std::max(1e-300, std::hypot(ux, uy) * std::hypot(wx, wy));
@@ -546,8 +591,12 @@ private:
                 if (type == ConstraintType::Perpendicular) {
                     return dot;
                 }
-                const double angle = std::abs(std::atan2(cross, dot));
-                return (supplement ? std::numbers::pi - angle : angle) - value;
+                const double angle = std::atan2(side->sign * cross, dot);
+                const double wanted = supplement ? std::numbers::pi - value : value;
+                if (wanted < 0.0 || wanted > std::numbers::pi) {
+                    return std::abs(angle) - wanted; // no two lines have such an angle
+                }
+                return std::remainder(angle - wanted, 2.0 * std::numbers::pi);
             });
             break;
         }
@@ -1362,8 +1411,19 @@ SolveResult solve(Sketch& sketch, const SolveOptions& options) {
             invWeight[sys.column[s + 1]] = 1e-6;
         }
     }
+    if (!drags.empty()) {
+        sys.takeSides(); // a line dragged over another one is on its other side now
+    }
 
     result.converged = iterate(sys, invWeight, options.maxIterations, options.tolerance, result.iterations, result.residual);
+    if (result.converged && drags.empty()) {
+        if (const Id gone = sys.collapsed(sketch)) {
+            result.converged = false;
+            result.status = SketchStatus::OverDefined;
+            result.collapsed = gone;
+            return result; // the relations hold only without that curve: the geometry stays as it was
+        }
+    }
     if (result.converged) {
         sys.writeBack(sketch);
         sketch.placeTexts(); // their letters follow where they start, or the curve they follow

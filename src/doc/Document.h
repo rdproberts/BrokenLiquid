@@ -1,6 +1,6 @@
 #pragma once
 
-#include "core/UndoHistory.h"
+#include "doc/PartSnapshot.h"
 #include "doc/DocumentBase.h"
 #include "doc/PartModel.h"
 

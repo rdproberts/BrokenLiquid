@@ -5,12 +5,15 @@
 #include "sketch/Solver.h"
 
 #include <algorithm>
+#include <cstdint>
 #include <cmath>
 #include <functional>
 #include <map>
 #include <numbers>
 #include <numeric>
 #include <set>
+#include <tuple>
+#include <unordered_map>
 
 namespace bl::sketch {
 
@@ -337,6 +340,65 @@ std::vector<P2> withoutStraightRuns(const std::vector<P2>& pts) {
     return out;
 }
 
+// Where a freeform curve crosses itself: both parameters of each crossing.
+std::vector<double> selfCrossings(const Sketch& s, const Curve& k, double tol) {
+    std::vector<double> out;
+    if (!isFreeform(k)) {
+        return out;
+    }
+    const auto b = splineOf(s, k);
+    const double end = b->last(), start = b->first();
+    const int n = std::clamp(static_cast<int>(16 * b->poles.size()), 64, 800);
+    std::vector<P2> at(static_cast<size_t>(n) + 1);
+    for (int i = 0; i <= n; ++i) {
+        at[static_cast<size_t>(i)] = b->at(i == n ? end : start + (end - start) * i / n);
+    }
+    const bool closed = length(at.front() - at.back()) <= tol;
+    const double step = (end - start) / n;
+    for (int i = 0; i < n; ++i) {
+        const P2 a0 = at[static_cast<size_t>(i)], a1 = at[static_cast<size_t>(i) + 1];
+        const double x0 = std::min(a0.x, a1.x), x1 = std::max(a0.x, a1.x), y0 = std::min(a0.y, a1.y), y1 = std::max(a0.y, a1.y);
+        for (int j = i + 2; j < n; ++j) {
+            const P2 b0 = at[static_cast<size_t>(j)], b1 = at[static_cast<size_t>(j) + 1];
+            if (std::min(b0.x, b1.x) > x1 || std::max(b0.x, b1.x) < x0 || std::min(b0.y, b1.y) > y1 || std::max(b0.y, b1.y) < y0 ||
+                (closed && i == 0 && j == n - 1)) {
+                continue;
+            }
+            const P2 u = a1 - a0, v = b1 - b0;
+            const double d = cross(u, v);
+            if (std::abs(d) < 1e-14) {
+                continue;
+            }
+            const double p = cross(b0 - a0, v) / d, q = cross(b0 - a0, u) / d;
+            if (p < 0.0 || p >= 1.0 || q < 0.0 || q >= 1.0) {
+                continue;
+            }
+            // From the polygon onto the curve.
+            double t = start + (i + p) * step, w = start + (j + q) * step;
+            for (int round = 0; round < 12; ++round) {
+                const P2 off = b->at(t) - b->at(w);
+                if (length(off) < 1e-12) {
+                    break;
+                }
+                const double h = step * 1e-4;
+                const P2 dt = (b->at(std::min(t + h, end)) - b->at(std::max(t - h, start))) * (1.0 / (std::min(t + h, end) - std::max(t - h, start)));
+                const P2 dw = (b->at(std::min(w + h, end)) - b->at(std::max(w - h, start))) * (1.0 / (std::min(w + h, end) - std::max(w - h, start)));
+                const double det = cross(dt, dw);
+                if (std::abs(det) < 1e-14) {
+                    break;
+                }
+                t = std::clamp(t - cross(off, dw) / det, start, end);
+                w = std::clamp(w - cross(off, dt) / det, start, end);
+            }
+            if (length(b->at(t) - b->at(w)) <= tol && std::abs(t - w) > step) {
+                out.push_back(t - start);
+                out.push_back(w - start);
+            }
+        }
+    }
+    return out;
+}
+
 // Points along a piece of a curve from t0 to t1 (either direction), ending at t1. Arcs are sampled
 // at most 0.05 rad apart, splines at most 1/40 of a knot span apart less their straight runs. A
 // piece is sampled from its lower parameter up whichever way it is walked, so the two walks of a
@@ -364,6 +426,172 @@ std::vector<P2> piecePoints(const Sketch& s, const Curve& k, double t0, double t
     }
     if (t0 > t1) {
         std::reverse(out.begin(), out.end());
+    }
+    return out;
+}
+
+// The direction a piece sets off in: that of a point a little way along, so tangent curves still sort apart.
+double leavingAngle(const Sketch& s, const Piece& p) {
+    const Curve& k = *s.curve(p.curve);
+    const P2 from = pointAt(s, k, p.t0);
+    const double span = std::abs(p.t1 - p.t0);
+    const double step = k.type == CurveType::Line ? 0.25 : std::min(0.05, 0.25 * span) / span;
+    return angleOf(pointAt(s, k, p.t0 + (p.t1 - p.t0) * step) - from);
+}
+
+Piece turned(Piece p) {
+    std::swap(p.t0, p.t1);
+    std::swap(p.start, p.end);
+    return p;
+}
+
+// How often a closed polygon goes round a point, counter-clockwise.
+int windingNumber(P2 p, const std::vector<P2>& poly) {
+    int turns = 0;
+    for (size_t i = 0, j = poly.size() - 1; i < poly.size(); j = i++) {
+        const P2 a = poly[j], b = poly[i];
+        if ((a.y <= p.y) != (b.y <= p.y)) {
+            const double side = cross(b - a, p - a);
+            turns += b.y > a.y ? (side > 0.0 ? 1 : 0) : (side < 0.0 ? -1 : 0);
+        }
+    }
+    return turns;
+}
+
+// The points of a sketch closer than `reach` as one, found by their cells of a grid.
+class Nodes {
+public:
+    explicit Nodes(double reach) : m_reach(reach) {}
+    int at(P2 p) {
+        const auto cx = static_cast<std::int64_t>(std::floor(p.x / (2 * m_reach))), cy = static_cast<std::int64_t>(std::floor(p.y / (2 * m_reach)));
+        for (std::int64_t x = cx - 1; x <= cx + 1; ++x) {
+            for (std::int64_t y = cy - 1; y <= cy + 1; ++y) {
+                if (const auto it = m_cells.find(key(x, y)); it != m_cells.end()) {
+                    for (const int i : it->second) {
+                        if (length(m_points[static_cast<size_t>(i)] - p) < m_reach) {
+                            return i;
+                        }
+                    }
+                }
+            }
+        }
+        m_points.push_back(p);
+        m_cells[key(cx, cy)].push_back(static_cast<int>(m_points.size()) - 1);
+        return static_cast<int>(m_points.size()) - 1;
+    }
+    const std::vector<P2>& points() const { return m_points; }
+
+private:
+    static std::uint64_t key(std::int64_t x, std::int64_t y) {
+        return static_cast<std::uint64_t>(x) * 0x9E3779B97F4A7C15ull ^ static_cast<std::uint64_t>(y);
+    }
+    double m_reach;
+    std::vector<P2> m_points;
+    std::unordered_map<std::uint64_t, std::vector<int>> m_cells;
+};
+
+// A point inside a region, off the middle of a side of it by one of `steps` (parts of its size), the first
+// that finds one.
+std::optional<P2> pointInside(const Region& r, std::initializer_list<double> steps) {
+    const std::vector<P2>& poly = r.outer.polygon;
+    double extent = 0.0;
+    for (const P2& p : poly) {
+        extent = std::max({extent, std::abs(p.x - poly.front().x), std::abs(p.y - poly.front().y)});
+    }
+    for (const double eps : steps) {
+        const double step = std::max(extent, 1.0) * eps;
+        for (size_t i = 0; i < poly.size(); ++i) {
+            const P2 a = poly[i], b = poly[(i + 1) % poly.size()];
+            const P2 d = b - a;
+            const double len = length(d);
+            if (len < 1e-12) {
+                continue;
+            }
+            const P2 inward{-d.y / len, d.x / len}; // left of a counter-clockwise outline
+            const P2 p = (a + b) * 0.5 + inward * step;
+            if (regionContains(r, p)) {
+                return p;
+            }
+        }
+    }
+    return std::nullopt;
+}
+
+// The closed outlines of a sketch: closed curves, and chains of curves that join end to end without a
+// branch. The contours of a text belong together: they run one way round its letters and the other way
+// round the holes in them.
+struct Outline {
+    std::vector<Id> curves;
+    std::vector<P2> polygon;
+    Id text = 0;
+};
+std::vector<Outline> closedOutlines(const Sketch& s, double tol) {
+    std::map<Id, Id> textOfCurve;
+    for (const Text& t : s.texts()) {
+        for (const Id c : t.curves) {
+            textOfCurve[c] = t.id;
+        }
+    }
+    std::vector<Outline> out;
+    Nodes nodes(tol * 10.0);
+    struct Ends {
+        const Curve* curve;
+        int from, to;
+        bool used = false;
+    };
+    std::vector<Ends> open;
+    for (const Curve& k : s.curves()) {
+        if (k.construction) {
+            continue;
+        }
+        const double end = parameterEnd(s, k);
+        if (!hasEnds(k)) {
+            const auto text = textOfCurve.find(k.id);
+            out.push_back({{k.id}, piecePoints(s, k, 0.0, end), text == textOfCurve.end() ? 0 : text->second});
+            out.back().polygon.pop_back();
+        } else {
+            open.push_back({&k, nodes.at(pointAt(s, k, 0.0)), nodes.at(pointAt(s, k, end))});
+        }
+    }
+    std::vector<std::vector<size_t>> at(nodes.points().size());
+    for (size_t i = 0; i < open.size(); ++i) {
+        at[static_cast<size_t>(open[i].from)].push_back(i);
+        at[static_cast<size_t>(open[i].to)].push_back(i);
+    }
+    for (size_t first = 0; first < open.size(); ++first) {
+        if (open[first].used) {
+            continue;
+        }
+        Outline o;
+        size_t i = first;
+        int node = open[first].from;
+        bool closed = false;
+        for (;;) {
+            Ends& e = open[i];
+            e.used = true;
+            const bool back = e.from != node;
+            const double end = parameterEnd(s, *e.curve);
+            const std::vector<P2> pts = piecePoints(s, *e.curve, back ? end : 0.0, back ? 0.0 : end);
+            o.curves.push_back(e.curve->id);
+            o.polygon.insert(o.polygon.end(), pts.begin(), pts.end() - 1);
+            node = back ? e.from : e.to;
+            if (node == open[first].from) {
+                closed = at[static_cast<size_t>(node)].size() == 2;
+                break;
+            }
+            const auto& here = at[static_cast<size_t>(node)];
+            if (here.size() != 2) {
+                break;
+            }
+            const size_t next = here[0] == i ? here[1] : here[0];
+            if (open[next].used) {
+                break;
+            }
+            i = next;
+        }
+        if (closed) {
+            out.push_back(std::move(o));
+        }
     }
     return out;
 }
@@ -948,6 +1176,18 @@ std::optional<Id> filletCorner(Sketch& s, Id corner, double radius, bool addDime
     }
     const Id l1 = ends[0].first, e1 = ends[0].second;
     const Id l2 = ends[1].first, e2 = ends[1].second;
+    // Lines that are patterned are rounded in every copy: the arc becomes a seed beside them. With only
+    // one of the two patterned the copies could not follow.
+    std::vector<Id> patterns;
+    for (const Pattern& p : s.patterns()) {
+        const auto seeds = [&p](Id id) { return std::find(p.seeds.begin(), p.seeds.end(), id) != p.seeds.end(); };
+        if (seeds(l1) != seeds(l2)) {
+            return std::nullopt;
+        }
+        if (seeds(l1)) {
+            patterns.push_back(p.id);
+        }
+    }
     const Id o1 = otherEnd(*s.curve(l1), e1), o2 = otherEnd(*s.curve(l2), e2);
     const P2 u1 = normalized(pointOf(s, o1) - v), u2 = normalized(pointOf(s, o2) - v);
     const double phi = std::acos(std::clamp(dot(u1, u2), -1.0, 1.0));
@@ -999,6 +1239,10 @@ std::optional<Id> filletCorner(Sketch& s, Id corner, double radius, bool addDime
             dim->labelX = label.x;
             dim->labelY = label.y;
         }
+    }
+    for (const Id p : patterns) {
+        s.pattern(p)->seeds.push_back(arc);
+        s.updatePattern(p);
     }
     return arc;
 }
@@ -1682,26 +1926,39 @@ Contours findRegions(const Sketch& s) {
         int from = -1, to = -1;
         bool alive = true;
     };
-    std::vector<P2> nodes;
-    auto nodeOf = [&](P2 p) {
-        for (size_t i = 0; i < nodes.size(); ++i) {
-            if (length(nodes[i] - p) < tol * 10.0) {
-                return static_cast<int>(i);
-            }
-        }
-        nodes.push_back(p);
-        return static_cast<int>(nodes.size()) - 1;
-    };
+    Nodes grid(tol * 10.0);
+    const std::vector<P2>& nodes = grid.points();
+    std::set<Id> letters; // curves of texts, whose fonts may cross themselves on purpose
+    for (const Text& t : s.texts()) {
+        letters.insert(t.curves.begin(), t.curves.end());
+    }
     std::vector<Edge> edges;
     std::vector<Loop> loneCircles; // circles crossing nothing: closed by themselves
+    std::vector<const Curve*> circles;
 
     for (const Curve& k : s.curves()) {
         if (k.construction) {
             continue;
         }
+        // A circle on top of another, but for the last digits (a pattern through 359.9999999 degrees),
+        // would leave slivers and no whole circle.
+        if (k.type == CurveType::Circle) {
+            const P2 centre = pointOf(s, k.center);
+            if (std::any_of(circles.begin(), circles.end(), [&](const Curve* o) {
+                    const double off = length(pointOf(s, o->center) - centre) + std::abs(o->radius - k.radius);
+                    return off > 0.0 && off < 10.0 * tol;
+                })) {
+                continue;
+            }
+            circles.push_back(&k);
+        }
         std::vector<double> ts;
         for (const Crossing& x : crossingsOn(s, k, tol, false, &boxes)) {
             ts.push_back(x.t);
+        }
+        if (!letters.contains(k.id)) {
+            const std::vector<double> own = selfCrossings(s, k, tol);
+            ts.insert(ts.end(), own.begin(), own.end());
         }
         const double end = parameterEnd(s, k);
         const bool loop = !hasEnds(k); // a circle or closed spline
@@ -1714,8 +1971,9 @@ Contours findRegions(const Sketch& s) {
         }
         std::sort(ts.begin(), ts.end());
         std::vector<double> cuts;
+        const double apart = 0.02 * end; // one place that the curve comes back to is two cuts
         for (double t : ts) {
-            if (cuts.empty() || length(pointAt(s, k, t) - pointAt(s, k, cuts.back())) > tol) {
+            if (cuts.empty() || t - cuts.back() > apart || length(pointAt(s, k, t) - pointAt(s, k, cuts.back())) > tol) {
                 cuts.push_back(t);
             }
         }
@@ -1729,7 +1987,8 @@ Contours findRegions(const Sketch& s) {
                 loneCircles.push_back(std::move(lone));
                 continue;
             }
-            if (cuts.size() > 1 && length(pointAt(s, k, cuts.front()) - pointAt(s, k, cuts.back())) <= tol) {
+            if (cuts.size() > 1 && cuts.front() + end - cuts.back() <= apart &&
+                length(pointAt(s, k, cuts.front()) - pointAt(s, k, cuts.back())) <= tol) {
                 cuts.pop_back();
             }
             cuts.push_back(cuts.front() + end);
@@ -1737,8 +1996,8 @@ Contours findRegions(const Sketch& s) {
         for (size_t i = 0; i + 1 < cuts.size(); ++i) {
             Edge e;
             e.piece = {k.id, cuts[i], cuts[i + 1], pointAt(s, k, cuts[i]), pointAt(s, k, cuts[i + 1])};
-            e.from = nodeOf(e.piece.start);
-            e.to = nodeOf(e.piece.end);
+            e.from = grid.at(e.piece.start);
+            e.to = grid.at(e.piece.end);
             edges.push_back(e);
         }
     }
@@ -1795,15 +2054,7 @@ Contours findRegions(const Sketch& s) {
         const Curve& k = *s.curve(p.curve);
         return h % 2 == 0 ? piecePoints(s, k, p.t0, p.t1) : piecePoints(s, k, p.t1, p.t0);
     };
-    auto leaving = [&](size_t h) {
-        const Piece& p = edges[h / 2].piece;
-        const Curve& k = *s.curve(p.curve);
-        const double t0 = h % 2 == 0 ? p.t0 : p.t1, t1 = h % 2 == 0 ? p.t1 : p.t0;
-        const P2 from = pointAt(s, k, t0);
-        const double step = k.type == CurveType::Line ? 0.25 : std::min(0.05, 0.25 * std::abs(t1 - t0)) / std::abs(t1 - t0);
-        const P2 ahead = pointAt(s, k, t0 + (t1 - t0) * step);
-        return angleOf(ahead - from);
-    };
+    auto leaving = [&](size_t h) { return leavingAngle(s, h % 2 == 0 ? edges[h / 2].piece : turned(edges[h / 2].piece)); };
     std::vector<std::vector<size_t>> around(nodes.size());
     for (size_t h = 0; h < halfCount; ++h) {
         if (edges[h / 2].alive) {
@@ -1910,6 +2161,60 @@ Contours findRegions(const Sketch& s) {
             holes[best].push_back(i);
         }
     }
+    // Which outlines cross which, to tell the gaps between them from what is inside them. Outlines that
+    // cross nothing leave none.
+    std::map<int, std::vector<const Outline*>> crossing; // by component
+    std::map<Id, int> componentOf;
+    for (const Edge& e : edges) {
+        if (e.alive) {
+            componentOf[e.piece.curve] = rootOf(e.from);
+        }
+    }
+    const std::vector<Outline> outlines = edges.empty() && letters.empty() ? std::vector<Outline>{} : closedOutlines(s, tol);
+    std::set<Id> onOutlines;
+    for (const Outline& o : outlines) {
+        onOutlines.insert(o.curves.begin(), o.curves.end());
+        if (const auto it = componentOf.find(o.curves.front()); it != componentOf.end()) {
+            crossing[it->second].push_back(&o);
+        }
+    }
+    const auto isGap = [&](const Region& r, int component) {
+        const auto around = crossing.find(component);
+        if (r.ofLetters || r.inLetters || around == crossing.end() || around->second.size() < 2 ||
+            !std::all_of(r.outer.pieces.begin(), r.outer.pieces.end(), [&](const Piece& p) { return onOutlines.contains(p.curve); })) {
+            return false; // shut in by loose curves too: a space of its own
+        }
+        // Well inside: the outlines are polygons here, and may stray a little over the region's edge.
+        const std::optional<P2> p = pointInside(r, {0.2, 0.1, 0.05, 0.02, 0.01, 1e-3, 1e-4});
+        if (!p) {
+            return false;
+        }
+        return std::none_of(around->second.begin(), around->second.end(),
+                            [&](const Outline* o) { return o->text == 0 && windingNumber(*p, o->polygon) != 0; });
+    };
+    // Letters: a place is in a stroke if the contours of a text go round it, those of its holes backwards.
+    std::vector<std::pair<const Outline*, Box>> contours;
+    std::set<int> plain; // components with a curve that is not of a text
+    for (const Outline& o : outlines) {
+        if (o.text != 0) {
+            contours.emplace_back(&o, boxOf(o.polygon));
+        }
+    }
+    for (const auto& [loop, component] : loops) {
+        if (std::any_of(loop.pieces.begin(), loop.pieces.end(), [&](const Piece& p) { return !letters.contains(p.curve); })) {
+            plain.insert(component);
+        }
+    }
+    const auto isInLetters = [&](const Region& r) {
+        const std::optional<P2> p = contours.empty() ? std::nullopt : pointInside(r, {0.2, 0.1, 0.05, 0.02, 0.01, 1e-3, 1e-4});
+        std::map<Id, int> turns; // by text
+        for (const auto& [contour, box] : contours) {
+            if (p && box.contains(*p)) {
+                turns[contour->text] += windingNumber(*p, contour->polygon);
+            }
+        }
+        return std::any_of(turns.begin(), turns.end(), [](const auto& t) { return t.second != 0; });
+    };
     for (size_t f : faces) {
         Region r;
         r.outer = loops[f].first;
@@ -1918,6 +2223,9 @@ Contours findRegions(const Sketch& s) {
             r.holes.push_back(loops[h].first);
             r.area += loops[h].first.area; // negative
         }
+        r.inLetters = isInLetters(r);
+        r.ofLetters = !plain.contains(loops[f].second);
+        r.gap = isGap(r, loops[f].second);
         result.regions.push_back(std::move(r));
     }
     std::sort(result.regions.begin(), result.regions.end(), [](const Region& a, const Region& b) { return a.area > b.area; });
@@ -1929,6 +2237,178 @@ bool regionContains(const Region& r, P2 p) {
         return false;
     }
     return std::none_of(r.holes.begin(), r.holes.end(), [p](const Loop& h) { return pointInPolygon(p, h.polygon); });
+}
+
+std::optional<P2> interiorPoint(const Region& r) { return pointInside(r, {1e-4, 1e-3, 1e-2}); }
+
+std::vector<Region> joinedRegions(const Sketch& s, const Contours& contours, const std::vector<int>& chosen) {
+    std::vector<Region> out;
+    std::vector<size_t> list;
+    for (const int i : chosen) {
+        if (i >= 0 && static_cast<size_t>(i) < contours.regions.size() && std::find(list.begin(), list.end(), static_cast<size_t>(i)) == list.end()) {
+            list.push_back(static_cast<size_t>(i));
+        }
+    }
+    // Where a stretch of curve is walked both ways, the regions on both sides of it are chosen.
+    using Key = std::tuple<Id, double, double>;
+    const auto keyOf = [](const Piece& p) { return Key{p.curve, std::min(p.t0, p.t1), std::max(p.t0, p.t1)}; };
+    std::map<Key, std::vector<size_t>> sides;
+    const auto eachLoop = [&](size_t region, const auto& what) {
+        what(contours.regions[region].outer);
+        for (const Loop& hole : contours.regions[region].holes) {
+            what(hole);
+        }
+    };
+    for (size_t n = 0; n < list.size(); ++n) {
+        eachLoop(list[n], [&](const Loop& loop) {
+            for (const Piece& p : loop.pieces) {
+                sides[keyOf(p)].push_back(n);
+            }
+        });
+    }
+    std::vector<size_t> parent(list.size());
+    std::iota(parent.begin(), parent.end(), size_t{0});
+    const auto rootOf = [&parent](size_t i) {
+        while (parent[i] != i) {
+            i = parent[i] = parent[parent[i]];
+        }
+        return i;
+    };
+    for (const auto& [key, regions] : sides) {
+        for (size_t i = 1; i < regions.size(); ++i) {
+            parent[rootOf(regions[i])] = rootOf(regions[0]);
+        }
+    }
+    std::map<size_t, std::vector<size_t>> groups;
+    for (size_t n = 0; n < list.size(); ++n) {
+        groups[rootOf(n)].push_back(n);
+    }
+    for (size_t n = 0; n < list.size(); ++n) {
+        const auto group = groups.find(n);
+        if (group == groups.end()) {
+            continue; // with the one its group goes by
+        }
+        if (group->second.size() == 1) {
+            out.push_back(contours.regions[list[n]]);
+            continue;
+        }
+        std::vector<Piece> pieces;
+        for (const size_t member : group->second) {
+            eachLoop(list[member], [&](const Loop& loop) {
+                for (const Piece& p : loop.pieces) {
+                    if (sides[keyOf(p)].size() == 1) {
+                        pieces.push_back(p);
+                    }
+                }
+            });
+        }
+        // Walk what is left as findRegions walks: the area on the left, and at a corner the next piece
+        // clockwise from the way back, which keeps loops that touch in a point apart.
+        Nodes nodes(tolerance(s) * 10.0);
+        std::vector<int> from, to;
+        for (const Piece& p : pieces) {
+            from.push_back(nodes.at(p.start));
+            to.push_back(nodes.at(p.end));
+        }
+        std::vector<std::vector<size_t>> leaving(nodes.points().size());
+        for (size_t i = 0; i < pieces.size(); ++i) {
+            leaving[static_cast<size_t>(from[i])].push_back(i);
+        }
+        std::vector<bool> used(pieces.size(), false);
+        std::vector<Loop> loops;
+        bool whole = true;
+        for (size_t start = 0; start < pieces.size(); ++start) {
+            if (used[start]) {
+                continue;
+            }
+            Loop loop;
+            size_t i = start;
+            for (;;) {
+                used[i] = true;
+                const Piece& p = pieces[i];
+                Piece* last = loop.pieces.empty() ? nullptr : &loop.pieces.back();
+                const std::vector<P2> pts = piecePoints(s, *s.curve(p.curve), p.t0, p.t1);
+                loop.polygon.insert(loop.polygon.end(), pts.begin(), pts.end() - 1);
+                if (last && last->curve == p.curve && last->t1 == p.t0 && (last->t1 > last->t0) == (p.t1 > p.t0)) {
+                    last->t1 = p.t1; // the same curve goes on where only a dropped boundary met it
+                    last->end = p.end;
+                } else {
+                    loop.pieces.push_back(p);
+                }
+                const double back = leavingAngle(s, turned(p));
+                size_t next = pieces.size();
+                double least = 10.0;
+                for (const size_t c : leaving[static_cast<size_t>(to[i])]) {
+                    if (used[c] && c != start) {
+                        continue;
+                    }
+                    double turn = back - leavingAngle(s, pieces[c]); // clockwise
+                    while (turn <= 1e-9) {
+                        turn += 2.0 * std::numbers::pi;
+                    }
+                    if (turn < least) {
+                        least = turn;
+                        next = c;
+                    }
+                }
+                if (next == pieces.size()) {
+                    whole = false;
+                    break;
+                }
+                if (next == start) {
+                    break;
+                }
+                i = next;
+            }
+            // The first and the last may be one stretch as well.
+            if (loop.pieces.size() > 1) {
+                Piece& first = loop.pieces.front();
+                const Piece& last = loop.pieces.back();
+                if (first.curve == last.curve && last.t1 == first.t0 && (last.t1 > last.t0) == (first.t1 > first.t0)) {
+                    first.t0 = last.t0;
+                    first.start = last.start;
+                    loop.pieces.pop_back();
+                }
+            }
+            loop.area = polygonArea(loop.polygon);
+            loops.push_back(std::move(loop));
+        }
+        std::vector<Region> joined;
+        for (Loop& loop : loops) {
+            if (loop.area > 0.0) {
+                Region r;
+                r.area = loop.area;
+                r.outer = std::move(loop);
+                joined.push_back(std::move(r));
+            }
+        }
+        for (Loop& loop : loops) {
+            if (loop.area >= 0.0) {
+                continue; // moved from, or nothing
+            }
+            Region* best = nullptr;
+            const P2 at = (loop.polygon[0] + loop.polygon[1]) * 0.5;
+            for (Region& r : joined) {
+                if (pointInPolygon(at, r.outer.polygon) && (!best || r.outer.area < best->outer.area)) {
+                    best = &r;
+                }
+            }
+            if (!best) {
+                whole = false;
+                break;
+            }
+            best->area += loop.area;
+            best->holes.push_back(std::move(loop));
+        }
+        if (whole) {
+            out.insert(out.end(), std::make_move_iterator(joined.begin()), std::make_move_iterator(joined.end()));
+        } else {
+            for (const size_t member : group->second) {
+                out.push_back(contours.regions[list[member]]);
+            }
+        }
+    }
+    return out;
 }
 
 // --- Sketch Doctor -------------------------------------------------------------------------------
@@ -2228,9 +2708,23 @@ std::vector<Id> addFoundRelations(Sketch& s, const RelationSearch& search) {
             }
         }
         std::sort(pairs.begin(), pairs.end());
+        // The two ends of one curve are never joined, neither directly nor through other points: a short
+        // line would shrink to nothing.
+        std::vector<std::pair<Id, Id>> close;
+        for (const Curve& k : s.curves()) {
+            if (k.p1 && k.p2 && length(pointOf(s, k.p2) - pointOf(s, k.p1)) <= 100.0 * tol) {
+                close.emplace_back(k.p1, k.p2);
+            }
+        }
+        const auto wouldClose = [&](Id a, Id b) {
+            return std::any_of(close.begin(), close.end(), [&](const auto& ends) {
+                const Id p = root(ends.first), q = root(ends.second);
+                return (p == root(a) && q == root(b)) || (p == root(b) && q == root(a));
+            });
+        };
         for (const auto& [d, a, b] : pairs) {
             const bool fixedA = a == s.origin(), fixedB = b == s.origin();
-            if (root(a) != root(b) && !(fixedA && fixedB)) {
+            if (root(a) != root(b) && !(fixedA && fixedB) && !wouldClose(a, b)) {
                 relate(ConstraintType::Coincident, {a, b});
                 unite(a, b);
             }

@@ -79,6 +79,11 @@ struct Region {
     Loop outer;
     std::vector<Loop> holes;
     double area = 0.0;
+    // A gap that closed outlines shut in between them, inside none of them: the middle of a ring of
+    // overlapping circles.
+    bool gap = false;
+    bool inLetters = false; // in the strokes of a text's letters, not in a hole of theirs or between them
+    bool ofLetters = false; // its outline and those that cross it are all of texts
 };
 struct Contours {
     std::vector<Region> regions;
@@ -87,6 +92,10 @@ struct Contours {
 Contours findRegions(const Sketch& s);
 // Is `p` inside the region (inside the outer loop and outside every hole)?
 bool regionContains(const Region& r, P2 p);
+// A point inside it.
+std::optional<P2> interiorPoint(const Region& r);
+// The chosen regions as areas of their own: those that share a boundary become one, without it.
+std::vector<Region> joinedRegions(const Sketch& s, const Contours& contours, const std::vector<int>& chosen);
 
 // --- Sketch Doctor -------------------------------------------------------------------------------
 

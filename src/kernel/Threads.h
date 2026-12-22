@@ -33,6 +33,9 @@ struct ThreadCut {
     double clearance = 0.0; // radial play for 3D printing: an external thread shrinks by it, an internal one grows
     bool internal = false;  // in the wall of a hole (else on a shaft)
     bool leftHand = false;
+    // Whether each end is a free one, that the thread runs out of. Else it stays between the two: a
+    // shoulder, the floor of a hole, or a thread on part of a shaft.
+    bool openStart = true, openEnd = false;
 
     bool operator==(const ThreadCut&) const = default;
 };
@@ -43,12 +46,14 @@ struct ThreadSeat {
     double radius = 0.0;
     double from = 0.0, to = 0.0;
     bool internal = false; // the wall of a hole (it faces the axis), not a shaft
+    bool openFrom = false, openTo = false; // whether nothing but air follows the face at each end
 };
-std::optional<ThreadSeat> threadSeat(const TopoDS_Face& face);
+// `face` as it sits in `body`; without the body the ends are not looked at.
+std::optional<ThreadSeat> threadSeat(const TopoDS_Face& face, const TopoDS_Shape& body = TopoDS_Shape());
 
 // The solid to cut away for a thread on the cylinder of radius `radius` whose axis is `start`'s:
-// it starts at `start`'s location (from a pitch before it, so it runs out of the end it starts at)
-// and goes `length` along its direction. On a shaft it takes the cylinder down to the thread; in a
+// it starts at `start`'s location and goes `length` along its direction, and a pitch further at an
+// open end, so it runs out of it. On a shaft it takes the cylinder down to the thread; in a
 // hole it is the groove. Null, with `error` set, when the sizes are wrong.
 TopoDS_Shape threadGroove(const gp_Ax3& start, double radius, const ThreadCut& thread, std::string& error);
 

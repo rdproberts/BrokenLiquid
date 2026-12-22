@@ -9,6 +9,18 @@
 
 namespace bl {
 
+// How the history keeps a model: whole. A model with parts that are large and seldom change can have a
+// Snapshot of its own that shares them with `like`, the step next to it (doc/PartSnapshot.h).
+template <class Model>
+class Snapshot {
+public:
+    Snapshot(Model model, const Snapshot* like) : m_model(std::move(model)) { (void)like; }
+    Model model() const { return m_model; }
+
+private:
+    Model m_model;
+};
+
 // Snapshot-based undo history (PLAN.md 6.3: "undo restores the document model, then regenerates").
 // Each entry stores the model before and after one named transaction. Models are value types whose
 // heavy parts (OCCT shapes) are reference counted, so snapshots are cheap.
@@ -25,14 +37,17 @@ public:
     }
 
     void push(std::string label, Model before, Model after) {
-        m_undo.push_back({std::move(label), std::move(before), std::move(after)});
+        Snapshot<Model> first(std::move(before), m_undo.empty() ? nullptr : &m_undo.back().after);
+        Snapshot<Model> second(std::move(after), &first);
+        m_undo.push_back({std::move(label), std::move(first), std::move(second)});
         trim();
         if (m_compact && m_undo.size() > m_keep) {
             // Entries keep their places (pushes add at the back, the limit drops the front), so
             // compacting the one that has just become old leaves every older one compacted.
-            Entry& old = m_undo[m_undo.size() - 1 - m_keep];
-            m_compact(old.before);
-            m_compact(old.after);
+            const size_t index = m_undo.size() - 1 - m_keep;
+            Entry& old = m_undo[index];
+            old.before = compacted(old.before, index > 0 ? &m_undo[index - 1].after : nullptr);
+            old.after = compacted(old.after, &old.before);
         }
         m_redo.clear();
         if (m_clean > static_cast<long>(m_undo.size()) - 1) {
@@ -46,15 +61,15 @@ public:
     std::string redoLabel() const { return m_redo.empty() ? std::string() : m_redo.back().label; }
 
     // Returns the model to restore.
-    const Model& undo() {
+    Model undo() {
         m_redo.push_back(std::move(m_undo.back()));
         m_undo.pop_back();
-        return m_redo.back().before;
+        return m_redo.back().before.model();
     }
-    const Model& redo() {
+    Model redo() {
         m_undo.push_back(std::move(m_redo.back()));
         m_redo.pop_back();
-        return m_undo.back().after;
+        return m_undo.back().after.model();
     }
 
     // Saved-state tracking: the document is unmodified when the undo depth equals the clean index.
@@ -102,6 +117,12 @@ public:
 private:
     static constexpr long kUnreachable = -1000000;
 
+    Snapshot<Model> compacted(const Snapshot<Model>& step, const Snapshot<Model>* like) const {
+        Model model = step.model();
+        m_compact(model);
+        return Snapshot<Model>(std::move(model), like);
+    }
+
     void trim() {
         while (m_undo.size() > m_limit && m_marks == 0) {
             m_undo.pop_front();
@@ -113,8 +134,8 @@ private:
 
     struct Entry {
         std::string label;
-        Model before;
-        Model after;
+        Snapshot<Model> before;
+        Snapshot<Model> after;
     };
     std::deque<Entry> m_undo;
     std::deque<Entry> m_redo;

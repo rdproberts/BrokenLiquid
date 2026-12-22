@@ -1838,6 +1838,13 @@ void SketchEditor::editPattern(Id id, const std::function<void(Pattern&)>& chang
     if (!sketch().pattern(id)) {
         return;
     }
+    Pattern wanted = *sketch().pattern(id);
+    change(wanted);
+    if (!countsFit(wanted)) {
+        m_host.showStatus(tr("A pattern has 2 to %1 places.").arg(kMaxPatternPlaces), 6000);
+        rebuildPanel();
+        return;
+    }
     beginEdit();
     change(*sk().pattern(id));
     solveAll(); // makes and places the copies first
@@ -2360,6 +2367,7 @@ void SketchEditor::addRelation(ConstraintType type) {
         solveAll();
         redraw();
         m_host.showStatus(added == 0      ? tr("%1 does not suit the selection.").arg(tr(typeName(type)))
+                          : r.collapsed   ? tr("%1 would shrink %2 to nothing.").arg(tr(typeName(type)), QString::fromStdString(sketch().name(r.collapsed)))
                           : !r.converged  ? tr("%1 conflicts with the existing relations and dimensions.").arg(tr(typeName(type)))
                                           : tr("%1 is already implied by the existing relations.").arg(tr(typeName(type))),
                           6000);

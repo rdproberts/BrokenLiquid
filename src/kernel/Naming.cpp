@@ -8,6 +8,7 @@
 #include <GCPnts_AbscissaPoint.hxx>
 #include <GProp_GProps.hxx>
 #include <GeomLib_IsPlanarSurface.hxx>
+#include <NCollection_DataMap.hxx>
 #include <NCollection_IndexedDataMap.hxx>
 #include <NCollection_IndexedMap.hxx>
 #include <TopExp.hxx>
@@ -17,11 +18,15 @@
 #include <TopTools_ShapeMapHasher.hxx>
 #include <BRep_Tool.hxx>
 #include <TopoDS.hxx>
+#include <gp_Quaternion.hxx>
 
 #include <algorithm>
-#include <tuple>
+#include <array>
 #include <cmath>
 #include <limits>
+#include <memory>
+#include <string_view>
+#include <tuple>
 
 namespace bl::kernel {
 
@@ -40,6 +45,8 @@ constexpr double kRepairLimit = 0.02;
 // Edges: tighter (half a percent of the model size). A chamfer or fillet next to an edge moves its
 // neighbours by about its size, and those must not pass for the edge that went away.
 constexpr double kEdgeRepairLimit = 0.005;
+// It has not changed at all.
+constexpr double kSameScore = 1e-6;
 
 FaceMap facesOf(const TopoDS_Shape& shape) {
     FaceMap map;
@@ -99,7 +106,196 @@ double sizeOf(const std::vector<const NamedShape*>& shapes) {
     return std::max(1e-3, std::sqrt(box.SquareExtent()));
 }
 
+// What borders what in a shape, and the names of its faces. Kept for the last few shapes asked about:
+// picking all the faces of a body asks once for each.
+struct Topology {
+    TopoDS_Shape shape;
+    const void* names = nullptr; // the list the names were read from
+    std::size_t count = 0;
+    AncestorMap edgeFaces, vertexFaces;
+    NCollection_DataMap<TopoDS_Shape, std::vector<std::string>, TopTools_ShapeMapHasher> faceNames;
+
+    const std::vector<std::string>& namesOf(const TopoDS_Shape& face) const {
+        static const std::vector<std::string> none;
+        const auto* found = faceNames.Seek(face);
+        return found ? *found : none;
+    }
+};
+
+std::shared_ptr<const Topology> topologyOf(const NamedShape& shape) {
+    thread_local std::array<std::shared_ptr<const Topology>, 3> kept;
+    for (std::size_t i = 0; i < kept.size(); ++i) {
+        const auto& t = kept[i];
+        if (t && t->shape.IsSame(shape.shape) && t->names == shape.faces.data() && t->count == shape.faces.size()) {
+            const auto found = t;
+            std::rotate(kept.begin(), kept.begin() + static_cast<std::ptrdiff_t>(i), kept.begin() + static_cast<std::ptrdiff_t>(i) + 1);
+            return found;
+        }
+    }
+    auto made = std::make_shared<Topology>();
+    made->shape = shape.shape;
+    made->names = shape.faces.data();
+    made->count = shape.faces.size();
+    TopExp::MapShapesAndAncestors(shape.shape, TopAbs_EDGE, TopAbs_FACE, made->edgeFaces);
+    TopExp::MapShapesAndAncestors(shape.shape, TopAbs_VERTEX, TopAbs_FACE, made->vertexFaces);
+    for (const auto& [face, name] : shape.faces) {
+        std::vector<std::string>* names = made->faceNames.ChangeSeek(face);
+        if (!names) {
+            names = made->faceNames.Bound(face, {});
+        }
+        if (!hasName(*names, name)) {
+            names->push_back(name);
+        }
+    }
+    std::rotate(kept.begin(), kept.end() - 1, kept.end());
+    kept.front() = made;
+    return made;
+}
+
+std::uint32_t hashOf(std::string_view name) {
+    std::uint32_t h = 2166136261u; // FNV-1a: the same everywhere, as it is saved
+    for (const char c : name) {
+        h = (h ^ static_cast<unsigned char>(c)) * 16777619u;
+    }
+    return h;
+}
+
+// The hash of a face's name and of the names inside it: a fillet between two faces, "Blend(A^B)", stands
+// where A and B met, so what bordered A still does.
+void addHashes(std::string_view name, std::vector<std::uint32_t>& out) {
+    out.push_back(hashOf(name));
+    const std::size_t open = name.find('(');
+    if (open == std::string_view::npos || name.back() != ')') {
+        return;
+    }
+    const std::string_view inside = name.substr(open + 1, name.size() - open - 2);
+    int depth = 0;
+    std::size_t start = 0;
+    for (std::size_t i = 0; i <= inside.size(); ++i) {
+        if (i == inside.size() || (inside[i] == '^' && depth == 0)) {
+            if (const std::string_view part = inside.substr(start, i - start); part.find('/') != std::string_view::npos) {
+                addHashes(part, out);
+            }
+            start = i + 1;
+        } else {
+            depth += inside[i] == '(' ? 1 : inside[i] == ')' ? -1 : 0;
+        }
+    }
+}
+
+std::vector<TopoDS_Face> bordering(const Topology& t, const TopoDS_Face& face) {
+    std::vector<TopoDS_Face> out;
+    for (TopExp_Explorer it(face, TopAbs_EDGE); it.More(); it.Next()) {
+        if (const ShapeList* faces = t.edgeFaces.Seek(it.Current())) {
+            for (const TopoDS_Face& f : distinctFaces(*faces)) {
+                if (!f.IsSame(face) && std::none_of(out.begin(), out.end(), [&](const TopoDS_Face& o) { return o.IsSame(f); })) {
+                    out.push_back(f);
+                }
+            }
+        }
+    }
+    return out;
+}
+
+// The faces at the ends of an edge, without the two it joins.
+std::vector<TopoDS_Face> atEnds(const Topology& t, const TopoDS_Edge& edge) {
+    std::vector<TopoDS_Face> own, out;
+    if (const ShapeList* faces = t.edgeFaces.Seek(edge)) {
+        own = distinctFaces(*faces);
+    }
+    const auto isIn = [](const std::vector<TopoDS_Face>& list, const TopoDS_Face& f) {
+        return std::any_of(list.begin(), list.end(), [&](const TopoDS_Face& o) { return o.IsSame(f); });
+    };
+    for (TopExp_Explorer it(edge, TopAbs_VERTEX); it.More(); it.Next()) {
+        if (const ShapeList* faces = t.vertexFaces.Seek(it.Current())) {
+            for (const TopoDS_Face& f : distinctFaces(*faces)) {
+                if (!isIn(own, f) && !isIn(out, f)) {
+                    out.push_back(f);
+                }
+            }
+        }
+    }
+    return out;
+}
+
+// What a reference keeps of the faces round it: a hash for each, by its first name.
+std::vector<std::uint32_t> nearOf(const Topology& t, const std::vector<TopoDS_Face>& faces) {
+    std::vector<std::uint32_t> out;
+    for (const TopoDS_Face& f : faces) {
+        if (const auto& names = t.namesOf(f); !names.empty()) {
+            out.push_back(hashOf(names.front()));
+        }
+    }
+    std::sort(out.begin(), out.end());
+    out.erase(std::unique(out.begin(), out.end()), out.end());
+    if (out.size() > kMostNear) {
+        out.resize(kMostNear);
+    }
+    return out;
+}
+
+// How much of `beside` is round there still, 0 to 1.
+double sharedNear(const Topology& t, const std::vector<TopoDS_Face>& faces, const std::vector<std::uint32_t>& beside) {
+    if (beside.empty()) {
+        return 0.0;
+    }
+    std::vector<std::uint32_t> now;
+    for (const TopoDS_Face& f : faces) {
+        for (const std::string& name : t.namesOf(f)) {
+            addHashes(name, now);
+        }
+    }
+    const auto there = std::count_if(beside.begin(), beside.end(), [&](std::uint32_t h) { return std::find(now.begin(), now.end(), h) != now.end(); });
+    return static_cast<double>(there) / static_cast<double>(beside.size());
+}
+
+// Whether what is round the best of several shows that it is the picked one. When there are more than there
+// were, it could be a part of what was picked, unless everything that was round that is round it.
+bool standsOut(double best, double next, bool divided) {
+    return best > next && best >= (divided ? 1.0 : 0.5);
+}
+
+gp_Pnt middleOf(const TopoDS_Face& face) {
+    GProp_GProps props;
+    BRepGProp::SurfaceProperties(face, props);
+    return props.CentreOfMass();
+}
+
+thread_local RefLog* t_log = nullptr;
+
 } // namespace
+
+std::uint32_t nameHash(const std::string& name) { return hashOf(name); }
+
+std::vector<std::string> namesRound(const NamedShape& shape, const TopoDS_Face& face) {
+    const auto t = topologyOf(shape);
+    std::vector<std::string> out;
+    for (const TopoDS_Face& f : bordering(*t, face)) {
+        const auto& names = t->namesOf(f);
+        out.insert(out.end(), names.begin(), names.end());
+    }
+    return out;
+}
+
+RefLog::RefLog() : m_outer(t_log) { t_log = this; }
+RefLog::~RefLog() { t_log = m_outer; }
+
+RefStatus RefLog::worst() const {
+    RefStatus worst = RefStatus::Exact;
+    for (const auto& [key, status] : m_found) {
+        if (status != RefStatus::Missing && status > worst) {
+            worst = status;
+        }
+    }
+    return worst;
+}
+
+void RefLog::note(const std::string& key, RefStatus status) {
+    if (t_log) {
+        const auto [it, fresh] = t_log->m_found.emplace(key, status);
+        it->second = std::min(it->second, status);
+    }
+}
 
 std::vector<TopoDS_Face> NamedShape::find(const std::string& name) const {
     std::vector<TopoDS_Face> out;
@@ -290,9 +486,12 @@ const char* refStatusName(RefStatus status) {
 
 FaceRef referenceTo(const NamedShape& shape, const TopoDS_Face& face) {
     FaceRef ref;
-    const std::vector<std::string> names = shape.namesOf(face);
-    if (!names.empty()) {
+    const auto t = topologyOf(shape);
+    if (const std::vector<std::string>& names = t->namesOf(face); !names.empty()) {
         ref.name = names.front();
+        ref.also.assign(names.begin() + 1, names.end());
+        ref.beside = nearOf(*t, bordering(*t, face));
+        ref.twins = static_cast<int>(shape.find(ref.name).size());
     }
     // The signature of the face as it sits in the shape (orientation decides the plane normal).
     const FaceMap map = facesOf(shape.shape);
@@ -301,55 +500,107 @@ FaceRef referenceTo(const NamedShape& shape, const TopoDS_Face& face) {
     return ref;
 }
 
-Resolved resolve(const std::vector<const NamedShape*>& shapes, const FaceRef& ref) {
+static Resolved findFace(const std::vector<const NamedShape*>& shapes, const FaceRef& ref) {
     Resolved r;
-    const double size = sizeOf(shapes);
-    auto closest = [&](const std::vector<TopoDS_Face>& faces) {
-        TopoDS_Face best;
-        double bestScore = std::numeric_limits<double>::infinity();
-        for (const TopoDS_Face& f : faces) {
-            const double score = mismatch(ref.signature, signatureOf(f), size);
-            if (score < bestScore) {
-                bestScore = score;
-                best = f;
-            }
-        }
-        return std::make_pair(best, bestScore);
+    struct Candidate {
+        TopoDS_Face face;
+        const NamedShape* shape;
+        double names, beside, score;
     };
+    std::vector<Candidate> named;
     if (!ref.name.empty()) {
-        std::vector<TopoDS_Face> named;
         for (const NamedShape* s : shapes) {
-            for (const TopoDS_Face& f : s->find(ref.name)) {
-                named.push_back(f);
+            const auto take = [&](const std::string& name) {
+                for (const TopoDS_Face& f : s->find(name)) {
+                    if (std::none_of(named.begin(), named.end(), [&](const Candidate& c) { return c.face.IsSame(f); })) {
+                        named.push_back({f, s, 1.0, 0.0, 0.0});
+                    }
+                }
+            };
+            take(ref.name);
+            for (const std::string& name : ref.also) {
+                take(name);
             }
         }
-        if (named.size() == 1) {
-            r.face = named.front();
-            r.status = RefStatus::Exact;
+    }
+    if (named.size() == 1 && ref.twins < 2) {
+        r.face = named.front().face;
+        r.status = RefStatus::Exact;
+        return r;
+    }
+    const double size = sizeOf(shapes);
+    if (!named.empty()) {
+        // The names of a merged face are on several faces now: they have parted.
+        std::vector<std::string> wanted{ref.name}, there;
+        wanted.insert(wanted.end(), ref.also.begin(), ref.also.end());
+        std::vector<std::vector<std::string>> has;
+        for (const Candidate& c : named) {
+            has.push_back(c.shape->namesOf(c.face));
+            for (const std::string& n : wanted) {
+                if (hasName(has.back(), n) && !hasName(there, n)) {
+                    there.push_back(n);
+                }
+            }
+        }
+        for (size_t i = 0; i < named.size(); ++i) {
+            Candidate& c = named[i];
+            const auto n = std::count_if(there.begin(), there.end(), [&](const std::string& w) { return hasName(has[i], w); });
+            c.names = static_cast<double>(n) / static_cast<double>(there.size());
+            const auto t = ref.beside.empty() ? nullptr : topologyOf(*c.shape);
+            c.beside = t ? sharedNear(*t, bordering(*t, c.face), ref.beside) : 0.0;
+            c.score = mismatch(ref.signature, signatureOf(c.face), size);
+        }
+        const bool parted = std::none_of(named.begin(), named.end(), [](const Candidate& c) { return c.names >= 1.0; });
+        if (parted) {
+            std::stable_sort(named.begin(), named.end(), [](const Candidate& a, const Candidate& b) { return a.score < b.score; });
+        } else {
+            std::erase_if(named, [](const Candidate& c) { return c.names < 1.0; });
+            std::stable_sort(named.begin(), named.end(), [](const Candidate& a, const Candidate& b) {
+                return a.beside != b.beside ? a.beside > b.beside : a.score < b.score;
+            });
+        }
+        const Candidate& best = named.front();
+        const bool lost = !parted && ref.twins > 1 && !ref.beside.empty() && best.beside == 0.0 && best.score >= kRepairLimit;
+        if (!lost) {
+            const bool alone = named.size() == 1 ||
+                               standsOut(best.beside, named[1].beside, static_cast<int>(named.size()) > ref.twins);
+            r.face = best.face;
+            r.status = !parted && (alone || best.score < kSameScore) ? RefStatus::Exact : RefStatus::Ambiguous;
             return r;
         }
-        if (named.size() > 1) {
-            r.face = closest(named).first;
-            r.status = RefStatus::Ambiguous;
-            return r;
-        }
+        // Another face with its name is still there, but not where it stood: it is not taken for it.
     }
     if (ref.signature.surface < 0) {
         return r; // nothing is known of its looks
     }
     // The name is gone: accept only a face that looks the same.
-    std::vector<TopoDS_Face> all;
+    TopoDS_Face face;
+    double score = std::numeric_limits<double>::infinity();
     for (const NamedShape* s : shapes) {
         const FaceMap map = facesOf(s->shape);
         for (int i = 1; i <= map.Extent(); ++i) {
-            all.push_back(TopoDS::Face(map(i)));
+            const TopoDS_Face& f = TopoDS::Face(map(i));
+            if (const double m = mismatch(ref.signature, signatureOf(f), size); m < score) {
+                score = m;
+                face = f;
+            }
         }
     }
-    const auto [face, score] = closest(all);
     if (!face.IsNull() && score < kRepairLimit) {
         r.face = face;
         r.status = RefStatus::Repaired;
     }
+    return r;
+}
+
+// Which reference an answer is for (RefLog).
+static std::string keyOf(const std::string& name, const gp_Pnt& at) {
+    return name + "@" + std::to_string(at.X()) + "," + std::to_string(at.Y()) + "," + std::to_string(at.Z());
+}
+
+Resolved resolve(const std::vector<const NamedShape*>& shapes, const FaceRef& ref) {
+    const Resolved r = findFace(shapes, ref);
+    RefLog::note(keyOf(ref.name, ref.signature.centroid), r.status);
     return r;
 }
 
@@ -392,9 +643,34 @@ EdgeRef edgeReferenceTo(const NamedShape& shape, const TopoDS_Edge& edge) {
     const FaceMap map = edgesOf(shape.shape);
     const int i = map.FindIndex(edge);
     const TopoDS_Edge own = i > 0 ? TopoDS::Edge(map(i)) : edge;
-    const std::vector<TopoDS_Face> faces = adjacentFaces(shape.shape, own);
+    const auto t = topologyOf(shape);
+    const ShapeList* list = t->edgeFaces.Seek(own);
+    const std::vector<TopoDS_Face> faces = list ? distinctFaces(*list) : std::vector<TopoDS_Face>{};
     if (faces.size() == 2) {
-        std::tie(ref.face1, ref.face2) = pairName(shape, faces[0], faces[1]);
+        std::vector<std::string> a = t->namesOf(faces[0]), b = t->namesOf(faces[1]);
+        if (!a.empty() && !b.empty()) {
+            const bool turned = b.front() < a.front();
+            if (turned) {
+                std::swap(a, b);
+            }
+            ref.face1 = a.front();
+            ref.face2 = b.front();
+            ref.also1.assign(a.begin() + 1, a.end());
+            ref.also2.assign(b.begin() + 1, b.end());
+            ref.beside = nearOf(*t, atEnds(*t, own));
+            ref.offset = edgeSignatureOf(own).middle.XYZ() - middleOf(faces[turned ? 1 : 0]).XYZ();
+            // How many edges have the name now: those of the first face that also border the second.
+            for (const TopoDS_Face& f : shape.find(ref.face1)) {
+                FaceMap edges;
+                TopExp::MapShapes(f, TopAbs_EDGE, edges);
+                for (int e = 1; e <= edges.Extent(); ++e) {
+                    const ShapeList* beside = t->edgeFaces.Seek(edges(e));
+                    for (const TopoDS_Face& o : beside ? distinctFaces(*beside) : std::vector<TopoDS_Face>{}) {
+                        ref.twins += !o.IsSame(f) && hasName(t->namesOf(o), ref.face2) ? 1 : 0;
+                    }
+                }
+            }
+        }
     } else if (faces.size() == 1 && isSurface(shape.shape) && !BRep_Tool::IsClosed(own, faces.front())) {
         const auto names = shape.namesOf(faces.front());
         if (!names.empty()) {
@@ -406,77 +682,116 @@ EdgeRef edgeReferenceTo(const NamedShape& shape, const TopoDS_Edge& edge) {
     return ref;
 }
 
-ResolvedEdge resolveEdge(const std::vector<const NamedShape*>& shapes, const EdgeRef& ref) {
+static ResolvedEdge findEdge(const std::vector<const NamedShape*>& shapes, const EdgeRef& ref) {
     ResolvedEdge r;
     const double size = sizeOf(shapes);
     struct Candidate {
         TopoDS_Edge edge;
         int shape;
-    };
-    auto closest = [&](const std::vector<Candidate>& candidates) {
-        Candidate best{{}, -1};
-        double bestScore = std::numeric_limits<double>::infinity();
-        for (const Candidate& c : candidates) {
-            const double score = mismatch(ref.signature, edgeSignatureOf(c.edge), size);
-            if (score < bestScore) {
-                bestScore = score;
-                best = c;
-            }
-        }
-        return std::make_pair(best, bestScore);
+        TopoDS_Face first; // the face it was named by first
+        double names, beside, away, score;
     };
     std::vector<Candidate> named, all;
+    const auto namesOn = [](const std::vector<std::string>& on, const std::string& name, const std::vector<std::string>& also) {
+        const auto n = std::count_if(also.begin(), also.end(), [&](const std::string& x) { return hasName(on, x); });
+        return n + (hasName(on, name) ? 1 : 0);
+    };
     for (size_t s = 0; s < shapes.size(); ++s) {
         const NamedShape* shape = shapes[s];
         if (!shape || shape->isNull()) {
             continue;
         }
-        AncestorMap map;
-        TopExp::MapShapesAndAncestors(shape->shape, TopAbs_EDGE, TopAbs_FACE, map);
+        const auto t = topologyOf(*shape);
+        const AncestorMap& map = t->edgeFaces;
         for (int i = 1; i <= map.Extent(); ++i) {
             const TopoDS_Edge edge = TopoDS::Edge(map.FindKey(i));
             if (BRep_Tool::Degenerated(edge)) {
                 continue;
             }
-            all.push_back({edge, static_cast<int>(s)});
+            const int at = static_cast<int>(s);
+            all.push_back({edge, at, {}, 0, 0, 0, 0});
             if (ref.face1.empty()) {
                 continue;
             }
             const std::vector<TopoDS_Face> faces = distinctFaces(map(i));
             if (faces.size() == 1 && ref.face2.starts_with("Rim") && isSurface(shape->shape) &&
-                hasName(shape->namesOf(faces.front()), ref.face1) && !BRep_Tool::IsClosed(edge, faces.front()) &&
+                hasName(t->namesOf(faces.front()), ref.face1) && !BRep_Tool::IsClosed(edge, faces.front()) &&
                 rimRole(faces.front(), edge) == ref.face2) {
-                named.push_back({edge, static_cast<int>(s)});
+                named.push_back({edge, at, faces.front(), 1.0, 0, 0, 0});
             }
             if (faces.size() != 2) {
                 continue;
             }
-            const std::vector<std::string> a = shape->namesOf(faces[0]);
-            const std::vector<std::string> b = shape->namesOf(faces[1]);
-            if ((hasName(a, ref.face1) && hasName(b, ref.face2)) || (hasName(a, ref.face2) && hasName(b, ref.face1))) {
-                named.push_back({edge, static_cast<int>(s)});
+            for (const int first : {0, 1}) {
+                const auto n1 = namesOn(t->namesOf(faces[static_cast<size_t>(first)]), ref.face1, ref.also1);
+                const auto n2 = namesOn(t->namesOf(faces[static_cast<size_t>(1 - first)]), ref.face2, ref.also2);
+                if (n1 > 0 && n2 > 0) {
+                    named.push_back({edge, at, faces[static_cast<size_t>(first)], static_cast<double>(n1 + n2), 0, 0, 0});
+                    break;
+                }
             }
         }
     }
-    if (named.size() == 1) {
-        r.edge = named.front().edge;
-        r.shape = named.front().shape;
-        r.status = RefStatus::Exact;
+    const auto take = [&r](const Candidate& c, RefStatus status) {
+        r.edge = c.edge;
+        r.shape = c.shape;
+        r.status = status;
+    };
+    if (named.size() == 1 && ref.twins < 2) {
+        take(named.front(), RefStatus::Exact);
         return r;
     }
-    if (named.size() > 1) {
-        const Candidate best = closest(named).first;
-        r.edge = best.edge;
-        r.shape = best.shape;
-        r.status = RefStatus::Ambiguous;
-        return r;
+    if (!named.empty()) {
+        for (Candidate& c : named) {
+            const auto t = topologyOf(*shapes[static_cast<size_t>(c.shape)]);
+            const EdgeSignature now = edgeSignatureOf(c.edge);
+            c.beside = sharedNear(*t, atEnds(*t, c.edge), ref.beside);
+            c.away = (now.middle.XYZ() - middleOf(c.first).XYZ() - ref.offset).Modulus() / std::max(size, 1e-9);
+            c.score = mismatch(ref.signature, now, size);
+        }
+        // Merged faces have parted when their names are on different edges now.
+        const double most = std::max_element(named.begin(), named.end(), [](const Candidate& a, const Candidate& b) { return a.names < b.names; })->names;
+        const bool merged = !ref.also1.empty() || !ref.also2.empty();
+        const bool parted = merged && named.size() > 1 && most < static_cast<double>(2 + ref.also1.size() + ref.also2.size());
+        if (parted) {
+            std::stable_sort(named.begin(), named.end(), [](const Candidate& a, const Candidate& b) { return a.score < b.score; });
+            take(named.front(), RefStatus::Ambiguous);
+            return r;
+        }
+        std::erase_if(named, [most](const Candidate& c) { return c.names < most; });
+        const bool known = ref.twins > 0; // made by a version that kept what is round it
+        std::stable_sort(named.begin(), named.end(), [known](const Candidate& a, const Candidate& b) {
+            return a.beside != b.beside ? a.beside > b.beside : known && a.away != b.away ? a.away < b.away : a.score < b.score;
+        });
+        const Candidate& best = named.front();
+        const bool lost = ref.twins > 1 && !ref.beside.empty() && best.beside == 0.0 && best.score >= kRepairLimit;
+        if (!lost) {
+            bool alone = named.size() == 1 || best.score < kSameScore;
+            if (!alone && known) {
+                const Candidate& next = named[1];
+                const bool divided = static_cast<int>(named.size()) > ref.twins;
+                alone = best.beside > next.beside ? standsOut(best.beside, next.beside, divided) : !divided && best.away < 0.25 * next.away;
+            }
+            take(best, alone ? RefStatus::Exact : RefStatus::Ambiguous);
+            return r;
+        }
     }
-    const auto [best, score] = closest(all);
-    if (best.shape >= 0 && score < kEdgeRepairLimit) {
-        r.edge = best.edge;
-        r.shape = best.shape;
-        r.status = RefStatus::Repaired;
+    const Candidate* closest = nullptr;
+    for (Candidate& c : all) {
+        c.score = mismatch(ref.signature, edgeSignatureOf(c.edge), size);
+        if (!closest || c.score < closest->score) {
+            closest = &c;
+        }
     }
+    if (closest && closest->score < kEdgeRepairLimit) {
+        take(*closest, RefStatus::Repaired);
+    }
+    return r;
+}
+
+ResolvedEdge resolveEdge(const std::vector<const NamedShape*>& shapes, const EdgeRef& ref) {
+    const ResolvedEdge r = findEdge(shapes, ref);
+    RefLog::note(keyOf(ref.name(), ref.signature.middle), r.status);
     return r;
 }
 
@@ -506,28 +821,50 @@ std::optional<gp_Pln> planeOfFace(const TopoDS_Shape& shape) {
     } else {
         return std::nullopt;
     }
-    if (face.Orientation() == TopAbs_REVERSED) {
-        gp_Ax3 pos = plane.Position();
-        pos.ZReverse();
-        plane.SetPosition(pos);
+    gp_Ax3 pos = plane.Position();
+    if (!pos.Direct()) {
+        pos.ZReverse(); // a mirrored plane: its normal is where its two directions put it, not its axis
     }
+    if (face.Orientation() == TopAbs_REVERSED) {
+        pos.ZReverse();
+    }
+    plane.SetPosition(pos);
     return plane;
 }
 
-gp_Ax3 sketchAxesOnFace(const gp_Pln& face) {
+static gp_Ax3 axesWithUp(const gp_Pln& face, gp_Vec up) {
     const gp_Dir n = face.Axis().Direction();
     const gp_Vec toOrigin(face.Location(), gp_Pnt(0, 0, 0));
     const gp_Pnt origin = gp_Pnt(0, 0, 0).Translated(-gp_Vec(n) * toOrigin.Dot(gp_Vec(n)));
-    gp_Vec up = std::abs(n.Y()) < 0.9 ? gp_Vec(0, 1, 0) : gp_Vec(0, 0, n.Y() > 0 ? -1 : 1);
     up -= gp_Vec(n) * up.Dot(gp_Vec(n));
     const gp_Dir x = gp_Dir(up.Crossed(gp_Vec(n)));
     return gp_Ax3(origin, n, x);
 }
 
+gp_Ax3 sketchAxesOnFace(const gp_Pln& face) {
+    const double y = face.Axis().Direction().Y();
+    return axesWithUp(face, std::abs(y) < 0.9 ? gp_Vec(0, 1, 0) : gp_Vec(0, 0, y > 0 ? -1 : 1));
+}
+
 gp_Ax3 followFace(const gp_Ax3& old, const gp_Pln& face) {
     const gp_Dir n = face.Axis().Direction();
     if (!n.IsEqual(old.Direction(), 1e-9)) {
-        return sketchAxesOnFace(face);
+        if (n.IsOpposite(old.Direction(), 1e-6)) {
+            return sketchAxesOnFace(face); // turned over: there is no nearest way round
+        }
+        // The sketch turned with the face, and the fresh axes nearest to that: "up" stays the way it was.
+        gp_Trsf turn;
+        turn.SetRotation(gp_Quaternion(gp_Vec(old.Direction()), gp_Vec(n)));
+        const gp_Dir x = old.XDirection().Transformed(turn);
+        gp_Ax3 best = sketchAxesOnFace(face);
+        for (const gp_Vec& up : {gp_Vec(0, 1, 0), gp_Vec(0, 0, 1), gp_Vec(0, 0, -1)}) {
+            if (std::abs(gp_Vec(n).Dot(up)) < 0.999) {
+                if (const gp_Ax3 other = axesWithUp(face, up); other.XDirection().Dot(x) > best.XDirection().Dot(x) + 1e-9) {
+                    best = other;
+                }
+            }
+        }
+        return best.XDirection().Dot(x) > 0.9 ? best : gp_Ax3(best.Location(), n, x);
     }
     const gp_Vec shift = gp_Vec(n) * gp_Vec(old.Location(), face.Location()).Dot(gp_Vec(n));
     gp_Ax3 moved = old;

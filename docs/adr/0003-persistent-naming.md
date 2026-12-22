@@ -44,8 +44,16 @@ instead of guessing. Resolution cost is negligible (whole spike < 0.1 s).
 3. Resolution order: exact name → (several matches) pick by signature and **warn** → (none)
    geometric match above a confidence threshold, flagged as **repaired** → otherwise **missing**:
    the feature shows an error and the user re-picks. Never a silent guess.
-4. Sketch entities get stable ids (UUIDs) at creation; ids never get reused or renumbered.
-5. Our own map, not OCAF `TNaming`. `TNaming` was reviewed but not prototyped: it binds naming
+   A reference also keeps the names of the **faces beside** the one it means, how many faces shared
+   its name when it was made, and for an edge where along the pair's shared line it lay. A fillet
+   that divides a face, or a pattern that makes a twin of it, leaves several faces with the name:
+   the one with the same neighbours is the one meant, and only when they do not tell is the
+   signature asked (and the user warned).
+4. Pieces of a split, a trim or a divided face have no name of their own to go by. They are marked
+   when they are made (`kernel::PieceMark`: a point inside and the faces around it) and keep their
+   numbers through later rebuilds, so a small edit cannot hand a name or a colour to the next piece.
+5. Sketch entities get stable ids (UUIDs) at creation; ids never get reused or renumbered.
+6. Our own map, not OCAF `TNaming`. `TNaming` was reviewed but not prototyped: it binds naming
    to the OCAF label tree and its selector logic is hard to debug or extend, while the history
    API we need (`BRepBuilderAPI_MakeShape`) is the same one it uses internally. Published
    element-map approaches follow the same "name by origin" idea and are our reference for edge

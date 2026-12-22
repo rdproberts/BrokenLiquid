@@ -655,6 +655,10 @@ PyFeature extrude(const PyPart& part, const PySketch& sketch, const py::object& 
         if (!cut) {
             throw py::type_error("extrude() needs a depth or up_to");
         }
+        if (midPlane) {
+            throw Error("mid_plane needs a depth, which is centred on the sketch; without one a cut goes all the way "
+                        "through on one side.");
+        }
         p.end = doc::EndCondition::ThroughAll;
     } else {
         p.end = midPlane ? doc::EndCondition::MidPlane : doc::EndCondition::Blind;
@@ -796,6 +800,9 @@ void patternSource(const PyPart& /*part*/, const py::object& what, doc::PatternP
         p.bodies = bodyIds(what);
     } else {
         p.features = featureIds(what);
+    }
+    if (p.bodies.empty() && p.features.empty()) {
+        throw Error("Choose what to copy."); // an empty list is not every body
     }
 }
 
@@ -1410,7 +1417,8 @@ void definePart(py::module_& m) {
             "A modelled thread on a shaft or in a hole: its cylindrical face. size is a standard one (\"M6x1\", "
             "\"M10x1.25\", \"1/4-20 UNC\", \"3/8-24 UNF\", \"G1/4\"); without it, the metric size that suits the face, "
             "or a custom diameter and pitch. It starts at one end of the face (the other with flip=True), offset from "
-            "it, and runs its whole length or length. clearance adds play for 3D printing.")
+            "it, and runs its whole length or length: out of an end with nothing beyond it, and up to a shoulder, the "
+            "floor of a hole or its own end elsewhere. clearance adds play for 3D printing.")
         .def("emboss", emboss(false), "sketch"_a, "face"_a, "height"_a = 1.0, py::kw_only(), "name"_a = "",
              "Raise a sketch's closed shapes and text from a face: a flat face parallel to the sketch, or a "
              "cylinder whose axis lies along the sketch plane, round which they wrap on the side the sketch's normal points to.")
@@ -1766,10 +1774,10 @@ void definePart(py::module_& m) {
             },
             "edges"_a, "radius"_a, py::kw_only(), "end_radius"_a = py::none(), "setback"_a = py::none(),
             "name"_a = "",
-            "Rounds edges, all edges of faces, or of what features made. With end_radius the radius runs evenly "
-            "from radius at the start of each chain of edges to end_radius at its end. With setback, each corner "
-            "where three or more of the edges meet is cut back that far from its vertex and closed by one smooth "
-            "patch.")
+            "Rounds edges, all edges of faces, or of what features made. With end_radius the radius goes "
+            "from radius at the start of each chain of edges to end_radius at its end, slowly at first and at last. "
+            "With setback, each corner where three or more of the edges meet is cut back that far from its vertex and "
+            "closed by one smooth patch.")
         .def(
             "face_fillet",
             [](const PyPart& p, const py::object& faces1, const py::object& faces2, const py::object& radius,
@@ -1910,9 +1918,6 @@ void definePart(py::module_& m) {
                 } catch (const py::cast_error&) {
                     throw Error("Choose a feature, a body or a list of the same kind.");
                 }
-                if (!what.is_none() && p.features.empty() && p.bodies.empty()) {
-                    throw Error("Choose what to copy.");
-                }
                 p.merge = merge;
                 p.skip = skip;
                 if (!count.is_none()) {
@@ -2024,6 +2029,9 @@ void definePart(py::module_& m) {
                 f.mirror.plane = planeRef(p, plane);
                 f.mirror.features = featureIds(features);
                 f.mirror.bodies = bodyIds(bodies);
+                if ((!features.is_none() || !bodies.is_none()) && f.mirror.features.empty() && f.mirror.bodies.empty()) {
+                    throw Error("Choose what to mirror."); // an empty list is not every body
+                }
                 f.mirror.merge = merge;
                 return add(p, std::move(f), name);
             },
@@ -2260,6 +2268,9 @@ void definePart(py::module_& m) {
                 doc::Material material;
                 if (py::isinstance<py::tuple>(value)) {
                     const auto [name, density] = value.cast<std::pair<std::string, double>>();
+                    if (!(density > 0.0) || !std::isfinite(density)) {
+                        throw Error("A density is more than 0 g/cm³.");
+                    }
                     material = {q(name), density};
                 } else if (!value.is_none() && !value.cast<std::string>().empty()) {
                     QString error;

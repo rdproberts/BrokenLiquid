@@ -60,6 +60,7 @@ Host& host();
 double lengthOf(const py::handle& value, const Units& units);
 double degreesOf(const py::handle& value);
 double radiansOf(const py::handle& value);
+double finite(double value, const char* what); // the value, or an error saying what has to be a finite number
 // "X", "+Y", "-Z" or three numbers.
 gp_Dir directionOf(const py::handle& value);
 gp_Pnt pointOf(const py::handle& value);

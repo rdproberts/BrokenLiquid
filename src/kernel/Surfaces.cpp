@@ -1,5 +1,12 @@
 #include "kernel/Surfaces.h"
 
+#include "kernel/Overlap.h"
+
+#include <BRepLProp_SLProps.hxx>
+#include <BRepTools.hxx>
+#include <BRepTopAdaptor_FClass2d.hxx>
+#include <Geom2d_Curve.hxx>
+#include <Precision.hxx>
 #include <BRepAdaptor_Curve.hxx>
 #include <BRepAdaptor_Surface.hxx>
 #include <BRepAlgoAPI_Splitter.hxx>
@@ -17,6 +24,11 @@
 #include <BRepPrimAPI_MakeRevol.hxx>
 #include <BRep_Tool.hxx>
 #include <Bnd_Box.hxx>
+#include <Convert_ParameterisationType.hxx>
+#include <ElCLib.hxx>
+#include <GeomConvert.hxx>
+#include <GeomFill.hxx>
+#include <Geom_TrimmedCurve.hxx>
 #include <GeomAPI_Interpolate.hxx>
 #include <Geom_BSplineCurve.hxx>
 #include <NCollection_HArray1.hxx>
@@ -190,6 +202,8 @@ NamedShape sweptSurface(const Section& profile, const TopoDS_Wire& path, const s
     BRepOffsetAPI_MakePipeShell op(path);
     if (fixed) {
         op.SetMode(*fixed);
+    } else if (isHelix(path)) {
+        op.SetMode(true); // the frame of the curve itself: the profile stays as it is to the axis
     }
     op.SetTransitionMode(BRepBuilderAPI_RightCorner);
     op.Add(profile.wire);
@@ -216,12 +230,54 @@ NamedShape loftedSurface(const std::vector<Section>& sections, bool ruled, const
     return sides(op, sections.front(), key);
 }
 
+bool bendsTooMuch(const TopoDS_Face& face, double distance) {
+    const BRepAdaptor_Surface surface(face);
+    if (surface.GetType() == GeomAbs_Plane) {
+        return false;
+    }
+    const double along = face.Orientation() == TopAbs_REVERSED ? -distance : distance;
+    const auto folds = [&](double u, double v) {
+        BRepLProp_SLProps props(surface, u, v, 2, 1e-9);
+        if (!props.IsNormalDefined() || !props.IsCurvatureDefined()) {
+            return false;
+        }
+        return along * props.MaxCurvature() > 1.0 - 1e-4 || along * props.MinCurvature() > 1.0 - 1e-4;
+    };
+    double u0 = 0.0, u1 = 0.0, v0 = 0.0, v1 = 0.0;
+    BRepTools::UVBounds(face, u0, u1, v0, v1);
+    const BRepTopAdaptor_FClass2d inside(face, Precision::PConfusion());
+    constexpr int kSteps = 32;
+    for (int i = 0; i < kSteps; ++i) {
+        for (int k = 0; k < kSteps; ++k) {
+            const double u = u0 + (u1 - u0) * (i + 0.5) / kSteps, v = v0 + (v1 - v0) * (k + 0.5) / kSteps;
+            if (inside.Perform(gp_Pnt2d(u, v)) != TopAbs_OUT && folds(u, v)) {
+                return true;
+            }
+        }
+    }
+    for (TopExp_Explorer it(face, TopAbs_EDGE); it.More(); it.Next()) {
+        double first = 0.0, last = 0.0;
+        const auto line = BRep_Tool::CurveOnSurface(TopoDS::Edge(it.Current()), face, first, last);
+        for (int i = 0; !line.IsNull() && i <= kSteps; ++i) {
+            const gp_Pnt2d uv = line->Value(first + (last - first) * i / kSteps);
+            if (folds(uv.X(), uv.Y())) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
 NamedShape offsetSurface(const TopoDS_Face& face, double distance, const std::string& key) {
     if (!(std::abs(distance) <= kModelLimit)) {
         throw std::runtime_error("Choose a smaller offset distance.");
     }
     if (distance == 0) {
         return sheet(BRepBuilderAPI_Copy(face).Shape(), key);
+    }
+    // The library counts from the side the surface was made with, not the one the face shows.
+    if (bendsTooMuch(TopoDS::Face(face.Oriented(TopAbs_FORWARD)), distance)) {
+        throw std::runtime_error("The offset reaches the centre of a round there and would fold over. Reduce the distance or reverse the side.");
     }
     BRepOffsetAPI_MakeOffsetShape op;
     op.PerformBySimple(face, distance);
@@ -272,17 +328,42 @@ NamedShape ruledSurface(const TopoDS_Edge& edge, const TopoDS_Face& support, boo
     }
     // On curved supports the outer rail follows the changing direction.
     constexpr int spans = 64;
+    // A circle or an ellipse turned into a spline in the usual way has breaks in its speed, and a face made on
+    // it could not be offset or thickened. So make one without them.
+    Handle(Geom_BSplineCurve) round;
+    if (curve.GetType() == GeomAbs_Circle || curve.GetType() == GeomAbs_Ellipse) {
+        double from = 0, to = 0;
+        const Handle(Geom_Curve) conic = BRep_Tool::Curve(edge, from, to);
+        round = GeomConvert::CurveToBSplineCurve(new Geom_TrimmedCurve(conic, from, to), Convert_QuasiAngular);
+        if (round->IsPeriodic()) {
+            round->SetNotPeriodic();
+        }
+        if (round->Continuity() == GeomAbs_C0) {
+            round.Nullify();
+        }
+    }
+    const auto conicAt = [&](const gp_Pnt& p) {
+        const double u = curve.GetType() == GeomAbs_Circle ? ElCLib::Parameter(curve.Circle(), p) : ElCLib::Parameter(curve.Ellipse(), p);
+        return ElCLib::InPeriod(u, first - 1e-9, first - 1e-9 + 2 * std::numbers::pi);
+    };
     Handle(NCollection_HArray1<gp_Pnt>) points = new NCollection_HArray1<gp_Pnt>(1, spans + 1);
     Handle(NCollection_HArray1<double>) params = new NCollection_HArray1<double>(1, spans + 1);
     for (int i = 0; i <= spans; ++i) {
-        const double u = first + (last - first) * i / spans;
+        double u = first + (last - first) * i / spans, at = u;
+        if (!round.IsNull()) {
+            at = round->FirstParameter() + (round->LastParameter() - round->FirstParameter()) * i / spans;
+            u = i == 0 ? first : i == spans ? last : conicAt(round->Value(at));
+        }
         points->SetValue(i + 1, curve.Value(u).Translated(gp_Vec(ruling(u)) * length));
-        params->SetValue(i + 1, u);
+        params->SetValue(i + 1, at);
     }
     GeomAPI_Interpolate rail(points, params, false, 1e-8);
     rail.Perform();
     if (!rail.IsDone()) {
         throw std::runtime_error("The ruling folds over. Reduce its length.");
+    }
+    if (!round.IsNull()) {
+        return sheet(BRepBuilderAPI_MakeFace(GeomFill::Surface(round, rail.Curve()), 1e-7).Face(), key);
     }
     const auto base = TopoDS::Edge(BRepBuilderAPI_Copy(edge).Shape().Oriented(TopAbs_FORWARD));
     return sheet(BRepFill::Face(base, BRepBuilderAPI_MakeEdge(rail.Curve()).Edge()), key);

@@ -7,8 +7,8 @@
 
 #include <QUuid>
 
+#include <atomic>
 #include <map>
-
 #include <memory>
 
 namespace bl::python {
@@ -24,6 +24,7 @@ public:
     ~HeadlessBackend() override;
 
     Reply python(const QString& code) override;
+    void setInterrupted(bool on) override;
     Reply picture(const QString& view, int size, bool keep) override;
     QString where() const override;
 
@@ -33,6 +34,7 @@ public:
 
 private:
     std::unique_ptr<python::HeadlessHost> m_host;
+    std::atomic<bool> m_interrupted{false};
     std::map<QUuid, kernel::ThumbnailFrame> m_frames; // of the last picture of each document
 };
 

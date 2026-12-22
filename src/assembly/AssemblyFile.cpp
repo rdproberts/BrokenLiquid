@@ -322,6 +322,9 @@ bool saveAssembly(const AssemblyModel& m, const QString& path, QString* error, c
         }
     }
 
+    if (!doc::allFinite(model, error)) {
+        return false;
+    }
     const json manifest{{"format", "BrokenLiquid"},
                         {"type", "assembly"},
                         {"schema", kAssemblySchema},

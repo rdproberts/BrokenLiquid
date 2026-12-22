@@ -70,6 +70,9 @@ std::optional<double> scaleOf(const py::object& value) {
     if (!scale || !(*scale > 0.0)) {
         throw Error("A scale is a number or like \"1:2\".");
     }
+    if (*scale < 1e-5 || *scale > 1e5) {
+        throw Error("A scale is between 1:100000 and 100000:1.");
+    }
     return scale;
 }
 
@@ -93,11 +96,26 @@ QString modelFile(const py::object& source) {
     return QFileInfo(d.filePath()).absoluteFilePath();
 }
 
-void change(const PyDrawing& d, const QString& what, const std::function<void(drawing::DrawingModel&)>& edit) {
-    d.drawing().transact(what, [&edit](drawing::DrawingModel& m) {
-        edit(m);
-        return true;
-    });
+// `accept` looks at the result: an error it raises leaves everything as it was, with nothing to redo.
+void change(const PyDrawing& d, const QString& what, const std::function<void(drawing::DrawingModel&)>& edit,
+            const std::function<void(const drawing::DrawingModel&)>& accept = {}) {
+    d.drawing().transact(
+        what,
+        [&edit](drawing::DrawingModel& m) {
+            edit(m);
+            return true;
+        },
+        [&accept](const drawing::DrawingModel& m) {
+            if (accept) {
+                accept(m);
+            }
+            return true;
+        });
+}
+
+// A place on the sheet from a script.
+drawing::P2 onSheet(const std::pair<double, double>& at) {
+    return {finite(at.first, "A position"), finite(at.second, "A position")};
 }
 
 // The sheet scripts work on: the one shown.
@@ -196,18 +214,18 @@ PyView addView(const PyDrawing& d, const py::object& source, const std::string& 
     const drawing::Sheet& s = d.drawing().sheet();
     v.at = {s.width() / 2.0, s.height() / 2.0};
     if (!at.is_none()) {
-        const auto p = at.cast<std::pair<double, double>>();
-        v.at = {p.first, p.second};
+        v.at = onSheet(at.cast<std::pair<double, double>>());
     }
     QUuid id;
-    change(d, QStringLiteral("Model View"), [&](drawing::DrawingModel& m) { id = drawing::addView(m, current(d, m), v); });
-    const PyView made{d, id};
-    if (made.get().state == drawing::ViewState::Failed || made.get().state == drawing::ViewState::Missing) {
-        const QString why = made.get().message;
-        d.drawing().undo();
-        fail(why);
-    }
-    return made;
+    change(
+        d, QStringLiteral("Model View"), [&](drawing::DrawingModel& m) { id = drawing::addView(m, current(d, m), v); },
+        [&](const drawing::DrawingModel& m) {
+            const drawing::View& made = *m.sheetOf(id)->view(id);
+            if (made.state == drawing::ViewState::Failed || made.state == drawing::ViewState::Missing) {
+                fail(made.message);
+            }
+        });
+    return PyView{d, id};
 }
 
 std::vector<std::string> exportTo(const PyDrawing& d, const py::object& path) {
@@ -256,9 +274,8 @@ void defineDrawing(py::module_& m) {
             "position", [](const PyView& v) { return py::make_tuple(v.get().at.x, v.get().at.y); },
             [](const PyView& v, const std::pair<double, double>& at) {
                 v.get();
-                change(v.drawing, QStringLiteral("Move View"), [&](drawing::DrawingModel& m) {
-                    m.sheetOf(v.id)->view(v.id)->at = {at.first, at.second};
-                });
+                const auto to = onSheet(at);
+                change(v.drawing, QStringLiteral("Move View"), [&](drawing::DrawingModel& m) { m.sheetOf(v.id)->view(v.id)->at = to; });
             },
             "Where the model's origin is: mm from the sheet's lower left corner.")
         .def_property_readonly("message", [](const PyView& v) { return u8(v.get().message); }, "What is wrong, if something is.")
@@ -327,6 +344,10 @@ void defineDrawing(py::module_& m) {
         .def(
             "note",
             [](const PyDrawing& d, const std::string& text, const std::pair<double, double>& at, double height) {
+                onSheet(at);
+                if (!(height >= 0.0 && height <= 1000.0)) {
+                    throw Error("The height of a note is 0 (the standard's) to 1000 mm.");
+                }
                 change(d, QStringLiteral("Note"), [&](drawing::DrawingModel& m) {
                     drawing::Annotation a;
                     a.type = drawing::AnnotationType::Note;
@@ -394,6 +415,11 @@ void defineDrawing(py::module_& m) {
         .def(
             "add_sheet",
             [](const PyDrawing& d, const std::string& name, const py::object& paper) {
+                for (const drawing::Sheet& s : d.drawing().model().sheets) {
+                    if (!name.empty() && s.name.compare(q(name), Qt::CaseInsensitive) == 0) {
+                        fail(QStringLiteral("There is a sheet called %1 already.").arg(s.name));
+                    }
+                }
                 change(d, QStringLiteral("Add Sheet"), [&](drawing::DrawingModel& m) {
                     drawing::Sheet s;
                     const int number = ++m.sheetCount;

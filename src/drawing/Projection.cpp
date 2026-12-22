@@ -2,12 +2,12 @@
 
 #include "drawing/LineWork.h"
 #include "kernel/Features.h"
+#include "kernel/Mesher.h"
 
 #include <BRepAdaptor_Curve.hxx>
 #include <BRepBndLib.hxx>
 #include <BRepBuilderAPI_Copy.hxx>
 #include <BRepLib.hxx>
-#include <BRepMesh_IncrementalMesh.hxx>
 #include <BRepPrimAPI_MakeBox.hxx>
 #include <BRepTools_WireExplorer.hxx>
 #include <BRep_Builder.hxx>
@@ -237,7 +237,7 @@ Found hiddenLines(const std::vector<kernel::NamedShape>& bodies, const ViewAxes&
     for (const kernel::NamedShape& b : bodies) {
         // Meshed on a copy: other threads may be reading this shape.
         BRepBuilderAPI_Copy copy(b.shape, false, true);
-        BRepMesh_IncrementalMesh(copy.Shape(), meshDeflection, false, 0.2, true);
+        kernel::triangulate(copy.Shape(), meshDeflection, 0.2);
         algo->Load(copy.Shape());
     }
     algo->Projector(projector);

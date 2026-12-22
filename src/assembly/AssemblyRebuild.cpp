@@ -340,6 +340,10 @@ void makeCopies(AssemblyModel& model) {
             p.message = QObject::tr("A pattern has at least 2 of each component: the one there is and a copy.");
             continue;
         }
+        if (p.count > kMaxPatternCount) {
+            p.message = QObject::tr("A pattern has up to %1 of each component.").arg(kMaxPatternCount);
+            continue;
+        }
         QString why;
         const std::optional<gp_Ax1> axis = patternAxis(model, p, why);
         if (!axis) {

@@ -69,7 +69,8 @@ def exit_code(e):
     if e.code is None:
         return 0
     if isinstance(e.code, int):
-        return e.code
+        code = e.code & 0xffffffff  # as the system keeps it
+        return code - 0x100000000 if code > 0x7fffffff else code
     print(e.code, file=sys.stderr)
     return 1
 

@@ -8,7 +8,23 @@
 #include <QJsonObject>
 #include <QString>
 
+#include <deque>
+
 namespace bl::mcp {
+
+// The longest text a tool gives back: more fills the assistant's context and says little.
+inline constexpr qsizetype kLongestText = 60000;
+
+// Text as it is printed, of which only the start and the end are kept.
+class Printed {
+public:
+    void add(const QString& text);
+    QString text() const;
+
+private:
+    QString m_start, m_end;
+    qsizetype m_left = 0; // characters left out between them
+};
 
 // What a tool gives back.
 struct Reply {
@@ -22,6 +38,9 @@ public:
     virtual ~Backend() = default;
     // Runs Python in the session kept for the assistant (python::Interpreter::runKept).
     virtual Reply python(const QString& code) = 0;
+    // Stops the Python that is running, as Ctrl+C would (and any that starts, until it is off again).
+    // From any thread.
+    virtual void setInterrupted(bool /*on*/) {}
     // A PNG of the active document seen from `view` ("iso", "front", "back", "top", "bottom", "left",
     // "right"), about `size` pixels wide. `keep`: framed as the last picture of that document was,
     // instead of fitting the model.
@@ -38,6 +57,13 @@ public:
     // One message in; the line to send back (without its line end), empty for a notification or
     // anything else that gets no answer.
     QByteArray handle(const QByteArray& message);
+
+    // The same for a message that has to be dealt with while handle() is still at an earlier one: true
+    // when it was (`answer` may be empty). From any thread. `running` is the message being handled,
+    // `waiting` those after it: a cancelled one is taken out.
+    bool handleAtOnce(const QByteArray& message, const QByteArray& running, std::deque<QByteArray>& waiting, QByteArray* answer);
+    // Before each handle() of such a queue: what was cancelled is over.
+    void starting() { m_backend.setInterrupted(false); }
 
     // The tools as tools/list gives them.
     static QJsonObject toolList();

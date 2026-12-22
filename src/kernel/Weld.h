@@ -28,11 +28,20 @@ struct Stock {
     double length = 0, angles[2]{};
     gp_Ax1 bend;
     double sweep = 0; // radians, zero for straight stock
+    bool turned = false; // runs against the line it was drawn as
+    std::vector<gp_Pln> more[2]; // further cuts at an end, where several members meet
+    double from = 0, to = 0; // where the material starts and stops: mm along the frame, or radians about the bend
+    bool flat[2]{true, true}; // the end is still where `ends` says
+    TopoDS_Shape made; // the shape it describes; another one means that it was worked on
 };
 
 sketch::Sketch sectionSketch(const StockSection& section);
 void joinStock(std::vector<Stock>& members, JointStyle style, double gap);
 NamedShape makeStock(Stock& stock);
+// The stock of a moved, turned, mirrored or evenly scaled body, now `shape`.
+Stock movedStock(const Stock& stock, const gp_Trsf& move, const TopoDS_Shape& shape);
+// After a cut: the length and the ends that `shape` still has. Holes and notches leave them as they were.
+Stock workedStock(const Stock& stock, const TopoDS_Shape& shape);
 gp_Pln trimPlane(const Stock& member, int end, const Stock& target);
 NamedShape endCap(const Stock& stock, int end, double thickness, double inset,
                    double chamfer, const std::string& key);

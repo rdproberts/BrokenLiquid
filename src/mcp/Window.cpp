@@ -107,9 +107,19 @@ void AutoBackend::noticeClosed(const Backend& used) {
 
 Reply AutoBackend::python(const QString& code) {
     Backend& used = pick();
+    m_running = &used;
+    used.setInterrupted(m_interrupted);
     Reply reply = used.python(code);
+    m_running = nullptr;
     noticeClosed(used);
     return reply;
+}
+
+void AutoBackend::setInterrupted(bool on) {
+    m_interrupted = on;
+    if (Backend* running = m_running) {
+        running->setInterrupted(on);
+    }
 }
 
 Reply AutoBackend::picture(const QString& view, int size, bool keep) {

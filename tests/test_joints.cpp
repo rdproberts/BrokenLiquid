@@ -127,9 +127,9 @@ TEST(Joints, DogbonesInsideCorners) {
     plate = BRepAlgoAPI_Cut(plate, box(10, 10, -1, 30, 30, 11)).Shape();
     plate = BRepAlgoAPI_Cut(plate, box(45, 10, 6, 70, 30, 11)).Shape();
     const NamedShape body = namedImport(plate, "P");
-    int corners = 0;
+    int corners = 0, tight = 0;
     std::string error;
-    const NamedShape tool = dogboneTool(body, gp::DZ(), 6.0, "D", corners, error);
+    const NamedShape tool = dogboneTool(body, gp::DZ(), false, 6.0, "D", corners, tight, error);
     ASSERT_FALSE(tool.isNull()) << error;
     EXPECT_EQ(corners, 8);
     const NamedShape relieved = cut(body, tool, &error);
@@ -170,7 +170,7 @@ TEST(Joints, DogbonesInsideCorners) {
 
     // Nothing to relieve along X.
     EXPECT_TRUE(
-        dogboneTool(namedImport(box(0, 0, 0, 10, 10, 10), "B"), gp::DZ(), 6.0, "D", corners, error).isNull());
+        dogboneTool(namedImport(box(0, 0, 0, 10, 10, 10), "B"), gp::DZ(), false, 6.0, "D", corners, tight, error).isNull());
     EXPECT_EQ(corners, 0);
-    EXPECT_TRUE(dogboneTool(body, gp::DZ(), 0.0, "D", corners, error).isNull());
+    EXPECT_TRUE(dogboneTool(body, gp::DZ(), false, 0.0, "D", corners, tight, error).isNull());
 }

@@ -1,5 +1,6 @@
 #include "kernel/Surfaces.h"
 
+#include "kernel/Overlap.h"
 #include "kernel/ShapeInfo.h"
 
 #include <BRepAdaptor_Curve.hxx>
@@ -14,16 +15,34 @@
 #include <BRepOffset_MakeOffset.hxx>
 #include <BRepTools.hxx>
 #include <BRep_Tool.hxx>
+#include <GProp_GProps.hxx>
+#include <GeomAPI_Interpolate.hxx>
 #include <GeomLib.hxx>
+#include <Geom2d_Curve.hxx>
+#include <Geom_BSplineCurve.hxx>
+#include <Geom_BSplineSurface.hxx>
 #include <Geom_BezierSurface.hxx>
 #include <Geom_BoundedSurface.hxx>
+#include <NCollection_Array1.hxx>
+#include <NCollection_Array2.hxx>
+#include <NCollection_HArray1.hxx>
+#include <NCollection_IndexedDataMap.hxx>
+#include <NCollection_List.hxx>
+#include <Standard_Failure.hxx>
 #include <TopExp.hxx>
 #include <TopExp_Explorer.hxx>
+#include <TopTools_ShapeMapHasher.hxx>
 #include <TopoDS.hxx>
 #include <TopoDS_Solid.hxx>
+#include <gp_Circ.hxx>
+#include <gp_Sphere.hxx>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <cstdio>
+#include <numbers>
+#include <optional>
 #include <stdexcept>
 
 namespace bl::kernel {
@@ -98,6 +117,164 @@ TopoDS_Face tangentTriangle(const std::vector<TopoDS_Edge>& edges, const TopoDS_
     return {};
 }
 
+// The direction the support goes on in past its edge, at the edge's parameter `t`.
+gp_Vec onwards(const TopoDS_Edge& edge, const TopoDS_Face& support, double t) {
+    double first = 0.0, last = 0.0;
+    const auto line = BRep_Tool::CurveOnSurface(edge, support, first, last);
+    if (line.IsNull()) {
+        throw std::runtime_error("Each tangent face must share a boundary edge.");
+    }
+    gp_Pnt2d uv;
+    gp_Vec2d side;
+    line->D1(t, uv, side);
+    gp_Pnt p;
+    gp_Vec du, dv;
+    BRep_Tool::Surface(support)->D1(uv.X(), uv.Y(), p, du, dv);
+    const gp_Vec normal = du.Crossed(dv), along = du * side.X() + dv * side.Y();
+    // The face is on the left of its edges, seen from its side.
+    gp_Vec out = along.Crossed(normal);
+    for (TopExp_Explorer it(support.Oriented(TopAbs_FORWARD), TopAbs_EDGE); it.More(); it.Next()) {
+        if (edge.IsSame(it.Current())) {
+            if (it.Current().Orientation() == TopAbs_REVERSED) {
+                out.Reverse();
+            }
+            break;
+        }
+    }
+    if (out.Magnitude() < 1e-12) {
+        throw std::runtime_error("The surface ends in a point here. Choose another edge.");
+    }
+    return out.Normalized();
+}
+
+// A round opening whose wall leans the same all round: the cap of a ball meets it smoothly. The surface
+// solver makes a spike there, or finds nothing where the wall stands upright.
+TopoDS_Face roundCap(const std::vector<TopoDS_Edge>& edges, const std::vector<TopoDS_Face>& supports) {
+    std::optional<gp_Circ> rim;
+    std::optional<gp_Dir> up;
+    double lean = 0.0;
+    for (const TopoDS_Edge& edge : edges) {
+        const BRepAdaptor_Curve curve(edge);
+        const auto support = std::find_if(supports.begin(), supports.end(), [&](const auto& f) { return includes(f, edge); });
+        if (curve.GetType() != GeomAbs_Circle || support == supports.end()) {
+            return {};
+        }
+        const gp_Circ circle = curve.Circle();
+        if (!rim) {
+            rim = circle;
+        } else if (rim->Location().Distance(circle.Location()) > 1e-6 || std::abs(rim->Radius() - circle.Radius()) > 1e-6 ||
+                   !rim->Axis().IsParallel(circle.Axis(), 1e-6)) {
+            return {};
+        }
+        for (int i = 0; i <= 8; ++i) {
+            const double t = curve.FirstParameter() + (curve.LastParameter() - curve.FirstParameter()) * i / 8;
+            const gp_Vec on = onwards(edge, *support, t), in = gp_Vec(curve.Value(t), rim->Location()).Normalized();
+            if (!up) {
+                up = on.Dot(gp_Vec(rim->Axis().Direction())) < 0.0 ? rim->Axis().Direction().Reversed() : rim->Axis().Direction();
+                lean = std::asin(std::clamp(on.Dot(in), -1.0, 1.0));
+            }
+            if ((on - gp_Vec(*up) * std::cos(lean) - in * std::sin(lean)).Magnitude() > 1e-4) {
+                return {};
+            }
+        }
+    }
+    constexpr double kSteepest = 80.0 * std::numbers::pi / 180.0;
+    if (!rim || lean < -kSteepest || lean > std::numbers::pi / 2 - 1e-6) {
+        return {};
+    }
+    const double radius = rim->Radius() / std::cos(lean);
+    const gp_Pnt centre = rim->Location().Translated(gp_Vec(*up) * (-rim->Radius() * std::tan(lean)));
+    const gp_Ax3 axes(centre, *up, gp_Dir(gp_Vec(rim->Location(), BRepAdaptor_Curve(edges.front()).Value(BRepAdaptor_Curve(edges.front()).FirstParameter()))));
+    return BRepBuilderAPI_MakeFace(gp_Sphere(axes, radius), 0.0, 2.0 * std::numbers::pi, lean, std::numbers::pi / 2).Face();
+}
+
+// Between two rails, setting off from each the way its tangent face goes on; the sides follow from that.
+TopoDS_Face tangentBridge(const std::vector<TopoDS_Edge>& rails, const std::vector<TopoDS_Face>& supports) {
+    const BRepAdaptor_Curve one(rails[0]), two(rails[1]);
+    const double a0 = one.FirstParameter(), a1 = one.LastParameter();
+    double b0 = two.FirstParameter(), b1 = two.LastParameter();
+    if (one.Value(a0).Distance(two.Value(b0)) + one.Value(a1).Distance(two.Value(b1)) >
+        one.Value(a0).Distance(two.Value(b1)) + one.Value(a1).Distance(two.Value(b0))) {
+        std::swap(b0, b1);
+    }
+    std::array<TopoDS_Face, 2> beside;
+    for (size_t i = 0; i < 2; ++i) {
+        const auto it = std::find_if(supports.begin(), supports.end(), [&](const auto& f) { return includes(f, rails[i]); });
+        beside[i] = it == supports.end() ? TopoDS_Face() : *it;
+    }
+    const int rows = beside[0].IsNull() || beside[1].IsNull() ? 3 : 4;
+    // The four (three) points across at each place along.
+    const auto across = [&](double s) {
+        const double ta = a0 + (a1 - a0) * s, tb = b0 + (b1 - b0) * s;
+        const gp_Pnt from = one.Value(ta), to = two.Value(tb);
+        const gp_Vec chord(from, to);
+        const double length = chord.Magnitude();
+        std::vector<gp_Pnt> poles{from};
+        // As long as makes it an arc where both sides set off alike.
+        const auto handle = [&](const TopoDS_Edge& rail, const TopoDS_Face& face, double t, const gp_Vec& way) {
+            const gp_Vec on = onwards(rail, face, t);
+            const double turned = length > 1e-9 ? std::clamp(on.Dot(way) / length, -0.5, 1.0) : 1.0;
+            return on * (length * (rows == 4 ? 2.0 / 3.0 / (1.0 + turned) : 0.5 / std::max(turned, 0.5)));
+        };
+        if (!beside[0].IsNull()) {
+            poles.push_back(from.Translated(handle(rails[0], beside[0], ta, chord)));
+        }
+        if (!beside[1].IsNull()) {
+            poles.push_back(to.Translated(handle(rails[1], beside[1], tb, chord.Reversed())));
+        }
+        poles.push_back(to);
+        return poles;
+    };
+    for (int spans = 8; spans <= 256; spans *= 2) {
+        std::vector<Handle(Geom_BSplineCurve)> lines;
+        for (int r = 0; r < rows; ++r) {
+            Handle(NCollection_HArray1<gp_Pnt>) points = new NCollection_HArray1<gp_Pnt>(1, spans + 1);
+            Handle(NCollection_HArray1<double>) places = new NCollection_HArray1<double>(1, spans + 1);
+            for (int i = 0; i <= spans; ++i) {
+                points->SetValue(i + 1, across(static_cast<double>(i) / spans)[static_cast<size_t>(r)]);
+                places->SetValue(i + 1, static_cast<double>(i) / spans);
+            }
+            GeomAPI_Interpolate line(points, places, false, 1e-9);
+            line.Perform();
+            if (!line.IsDone()) {
+                return {};
+            }
+            lines.push_back(line.Curve());
+        }
+        double off = 0.0;
+        for (int i = 0; i < spans; ++i) {
+            const double s = (i + 0.5) / spans;
+            const auto want = across(s);
+            for (int r = 0; r < rows; ++r) {
+                off = std::max(off, lines[static_cast<size_t>(r)]->Value(s).Distance(want[static_cast<size_t>(r)]));
+            }
+        }
+        if (off > 1e-6 && spans < 256) {
+            continue;
+        }
+        if (off > 1e-3) {
+            return {};
+        }
+        const int n = lines.front()->NbPoles();
+        NCollection_Array2<gp_Pnt> poles(1, n, 1, rows);
+        for (int r = 0; r < rows; ++r) {
+            for (int i = 1; i <= n; ++i) {
+                poles.SetValue(i, r + 1, lines[static_cast<size_t>(r)]->Pole(i));
+            }
+        }
+        NCollection_Array1<double> ends(1, 2);
+        ends.SetValue(1, 0.0);
+        ends.SetValue(2, 1.0);
+        NCollection_Array1<int> times(1, 2);
+        times.SetValue(1, rows);
+        times.SetValue(2, rows);
+        const Handle(Geom_BSplineSurface) surface = new Geom_BSplineSurface(
+            poles, lines.front()->Knots(), ends, lines.front()->Multiplicities(), times, lines.front()->Degree(), rows - 1);
+        return BRepBuilderAPI_MakeFace(surface, Precision::Confusion()).Face();
+    }
+    return {};
+}
+
 // Two rails leave the ends open. Join the nearer pair of ends at each side.
 void closeRails(std::vector<TopoDS_Edge>& edges) {
     const auto ends = [](const TopoDS_Edge& edge) {
@@ -122,6 +299,7 @@ void closeRails(std::vector<TopoDS_Edge>& edges) {
 NamedShape fillSurface(std::vector<TopoDS_Edge> edges, const std::vector<TopoDS_Face>& supports,
                        const std::vector<gp_Pnt>& points, const std::vector<TopoDS_Edge>& guides,
                        bool boundary, const std::string& key) {
+    std::vector<TopoDS_Edge> rails; // two that are to be joined
     if (boundary && (edges.size() < 2 || edges.size() > 4)) {
         throw std::runtime_error("Choose two to four boundary curves.");
     }
@@ -130,6 +308,7 @@ NamedShape fillSurface(std::vector<TopoDS_Edge> edges, const std::vector<TopoDS_
             return loftedSurface({surfaceSection({edges[0]}, {"Rail"}), surfaceSection({edges[1]}, {"End"})},
                                  false, key);
         }
+        rails = edges;
         closeRails(edges);
     }
     const auto wire = pathWire(edges);
@@ -146,6 +325,12 @@ NamedShape fillSurface(std::vector<TopoDS_Edge> edges, const std::vector<TopoDS_
         const auto patch = tangentTriangle(edges, supports.front());
         if (!patch.IsNull()) {
             return singleFace(patch, key);
+        }
+    }
+    if (!boundary && !supports.empty() && points.empty() && guides.empty()) {
+        const TopoDS_Face cap = roundCap(edges, supports);
+        if (!cap.IsNull()) {
+            return singleFace(cap, key);
         }
     }
     BRepOffsetAPI_MakeFilling fill;
@@ -178,14 +363,76 @@ NamedShape fillSurface(std::vector<TopoDS_Edge> edges, const std::vector<TopoDS_
     }
     fill.Build();
     if (!fill.IsDone() || fill.G0Error() > 0.001 || (!supports.empty() && fill.G1Error() > 0.02)) {
+        // Straight sides between two rails contradict the tangent faces unless these are level with them.
+        if (rails.size() == 2 && !supports.empty() && points.empty() && guides.empty()) {
+            const TopoDS_Face bridge = tangentBridge(rails, supports);
+            if (!bridge.IsNull()) {
+                return singleFace(bridge, key);
+            }
+        }
         throw std::runtime_error("The surface cannot meet these constraints. Check tangency and guides.");
     }
     return singleFace(TopoDS::Face(fill.Shape()), key);
 }
 
-NamedShape knit(const std::vector<NamedShape>& sheets, double tolerance, bool solid) {
+namespace {
+
+// The widest gap between the edges that were sewn together.
+double widestGap(const TopoDS_Shape& sewn) {
+    NCollection_IndexedDataMap<TopoDS_Shape, NCollection_List<TopoDS_Shape>, TopTools_ShapeMapHasher> uses;
+    TopExp::MapShapesAndAncestors(sewn, TopAbs_EDGE, TopAbs_FACE, uses);
+    double widest = 0.0;
+    for (int i = 1; i <= uses.Extent(); ++i) {
+        const TopoDS_Edge& edge = TopoDS::Edge(uses.FindKey(i));
+        if (uses(i).Extent() != 2 || uses(i).First().IsSame(uses(i).Last()) || BRep_Tool::Degenerated(edge)) {
+            continue;
+        }
+        constexpr int kSteps = 200;
+        std::array<std::vector<gp_Pnt>, 2> sides;
+        size_t side = 0;
+        for (const TopoDS_Shape& other : uses(i)) {
+            const TopoDS_Face& face = TopoDS::Face(other);
+            double first = 0.0, last = 0.0;
+            const auto line = BRep_Tool::CurveOnSurface(edge, face, first, last);
+            const auto surface = BRep_Tool::Surface(face);
+            for (int k = 0; !line.IsNull() && k <= kSteps; ++k) {
+                const gp_Pnt2d uv = line->Value(first + (last - first) * k / kSteps);
+                sides[side].push_back(surface->Value(uv.X(), uv.Y()));
+            }
+            ++side;
+        }
+        if (sides[0].size() != sides[1].size()) {
+            continue;
+        }
+        // To the nearest place on the other: the two may run at different paces.
+        for (size_t k = 0; k < sides[0].size(); ++k) {
+            double least = sides[0][k].Distance(sides[1][k]);
+            for (size_t j = k > 12 ? k - 12 : 0; j + 1 < sides[1].size() && j < k + 12; ++j) {
+                const gp_Vec along(sides[1][j], sides[1][j + 1]), to(sides[1][j], sides[0][k]);
+                const double square = along.SquareMagnitude();
+                const double t = square > 0.0 ? std::clamp(to.Dot(along) / square, 0.0, 1.0) : 0.0;
+                least = std::min(least, (to - along * t).Magnitude());
+            }
+            widest = std::max(widest, least);
+        }
+    }
+    return widest;
+}
+
+} // namespace
+
+NamedShape knit(const std::vector<NamedShape>& sheets, double tolerance, bool solid, bool strict) {
     if (sheets.size() < 2 || !(tolerance > 0 && tolerance <= kModelLimit)) {
         throw std::runtime_error("Choose at least two sheets and enter a positive gap tolerance.");
+    }
+    if (strict) {
+        std::vector<TopoDS_Shape> shapes;
+        for (const auto& sheet : sheets) {
+            shapes.push_back(sheet.shape);
+        }
+        if (sheetsOverlap(shapes)) {
+            throw std::runtime_error("Two of the sheets lie on each other or cross. Trim them first, so that they meet only at their edges.");
+        }
     }
     BRepBuilderAPI_Sewing sew(tolerance);
     NamedShape result;
@@ -198,12 +445,25 @@ NamedShape knit(const std::vector<NamedShape>& sheets, double tolerance, bool so
     if (result.isNull() || result.shape.ShapeType() != TopAbs_SHELL || sew.NbDeletedFaces()) {
         throw std::runtime_error("The sheets must meet edge to edge. Check the gap tolerance.");
     }
+    if (strict) {
+        if (const double gap = widestGap(result.shape); gap > 1.05 * tolerance + 1e-6) {
+            char text[160];
+            std::snprintf(text, sizeof text, "The edges are up to %.3g mm apart, more than the gap tolerance. Bring them closer or allow that much.", gap);
+            throw std::runtime_error(text);
+        }
+    }
     if (solid) {
         if (!BRep_Tool::IsClosed(result.shape)) {
             throw std::runtime_error("The sheets leave an opening. Close it before making a solid.");
         }
         auto body = BRepBuilderAPI_MakeSolid(TopoDS::Shell(result.shape)).Solid();
         if (!BRepLib::OrientClosedSolid(body)) {
+            throw std::runtime_error("The sheets do not enclose a solid.");
+        }
+        GProp_GProps volume, area;
+        volumeProperties(body, volume);
+        surfaceProperties(body, area);
+        if (!(volume.Mass() > 1e-6 * std::pow(area.Mass(), 1.5)) || (strict && overlapsItself(body))) {
             throw std::runtime_error("The sheets do not enclose a solid.");
         }
         result.shape = body;
@@ -272,6 +532,14 @@ NamedShape continuation(const TopoDS_Edge& edge, const TopoDS_Face& face, double
         throw std::runtime_error("The surface ends in a point here. Choose another edge.");
     }
     double end = start + (after ? length : -length) / speed;
+    if (inU ? surface->IsUPeriodic() : surface->IsVPeriodic()) {
+        const double room = (inU ? surface->UPeriod() - (b - a) : surface->VPeriod() - (d - c)) * speed;
+        if (length > room - Precision::Confusion()) {
+            char text[160];
+            std::snprintf(text, sizeof text, "The sheet would run round into itself: there is room for %.4g mm.", std::max(room, 0.0));
+            throw std::runtime_error(text);
+        }
+    }
     if (auto bounded = Handle(Geom_BoundedSurface)::DownCast(surface->Copy())) {
         bounded->Bounds(a, b, c, d);
         const auto bound = [&]() { return inU ? (after ? b : a) : (after ? d : c); };
@@ -318,6 +586,13 @@ NamedShape extend(const NamedShape& sheet, const std::vector<TopoDS_Edge>& edges
             }
         }
     }
+    std::vector<TopoDS_Shape> shapes;
+    for (const auto& part : parts) {
+        shapes.push_back(part.shape);
+    }
+    if (sheetsOverlap(shapes)) {
+        throw std::runtime_error("The extension would run into the sheet. Reduce the distance.");
+    }
     return knit(parts, 1e-5, false);
 }
 
@@ -326,12 +601,32 @@ NamedShape thicken(const NamedShape& sheet, double thickness, bool both, const s
         throw std::runtime_error("Enter a positive thickness.");
     }
     const auto side = [&](double distance, const std::string& prefix) {
+        for (TopExp_Explorer it(sheet.shape, TopAbs_FACE); it.More(); it.Next()) {
+            if (bendsTooMuch(TopoDS::Face(it.Current()), distance)) {
+                throw std::runtime_error("The thickness reaches the centre of a round in the sheet. Reduce the thickness or reverse the side.");
+            }
+        }
         // Intersect the offset faces at a crease. Moving the old vertices
         // along averaged normals would change the wall thickness there.
-        BRepOffset_MakeOffset op;
-        op.Initialize(sheet.shape, distance, 1e-6, BRepOffset_Skin, false, false, GeomAbs_Intersection, true);
-        op.MakeOffsetShape();
-        if (!op.IsDone() || op.Shape().IsNull() || !isValid(op.Shape())) {
+        // Where freeform faces cannot be extended until they meet, round the outside of the crease: the wall
+        // has the same thickness everywhere there too.
+        std::optional<BRepOffset_MakeOffset> attempt;
+        bool made = false;
+        for (const GeomAbs_JoinType join : {GeomAbs_Intersection, GeomAbs_Arc}) {
+            BRepOffset_MakeOffset& op = attempt.emplace();
+            op.Initialize(sheet.shape, distance, 1e-6, BRepOffset_Skin, false, false, join, true);
+            try {
+                op.MakeOffsetShape();
+            } catch (const Standard_Failure&) {
+                continue;
+            }
+            made = op.IsDone() && !op.Shape().IsNull() && isValid(op.Shape());
+            if (made) {
+                break;
+            }
+        }
+        BRepOffset_MakeOffset& op = *attempt;
+        if (!made) {
             throw std::runtime_error("The sheet cannot be thickened. Reduce the thickness or reverse the side.");
         }
         NamedShape result;
@@ -350,20 +645,20 @@ NamedShape thicken(const NamedShape& sheet, double thickness, bool both, const s
         result.shape = body;
         for (TopExp_Explorer it(result.shape, TopAbs_FACE); it.More(); it.Next()) {
             const auto face = TopoDS::Face(it.Current());
-            const auto made = [&](const auto& shapes) {
+            const auto has = [&](const auto& shapes) {
                 return std::any_of(shapes.begin(), shapes.end(), [&](const auto& s) { return face.IsSame(s); });
             };
             for (const auto& [source, name] : sheet.faces) {
                 if (face.IsSame(source)) {
                     result.add(face, name);
-                } else if (made(op.Generated(source)) || made(op.Modified(source))) {
+                } else if (has(op.Generated(source)) || has(op.Modified(source))) {
                     result.add(face, prefix + "/Cap(" + name + ")");
                 }
             }
             if (result.namesOf(face).empty()) {
                 for (TopExp_Explorer e(sheet.shape, TopAbs_EDGE); e.More(); e.Next()) {
                     const auto edge = TopoDS::Edge(e.Current());
-                    if (includes(face, edge) || made(op.Generated(edge))) {
+                    if (includes(face, edge) || has(op.Generated(edge))) {
                         result.add(face, prefix + "/Rim(" + edgeName(sheet, edge) + ")");
                         break;
                     }

@@ -17,6 +17,7 @@
 
 #include <QDir>
 #include <QFileInfo>
+#include <QRegularExpression>
 
 #include <algorithm>
 #include <array>
@@ -80,11 +81,21 @@ struct PySide {
     assembly::MateRef ref;
 };
 
-void change(const PyAssembly& a, const QString& what, const std::function<void(assembly::AssemblyModel&)>& edit) {
-    a.assembly().transact(what, [&edit](assembly::AssemblyModel& m) {
-        edit(m);
-        return true;
-    });
+// `accept` looks at the result: an error it raises leaves everything as it was, with nothing to redo.
+void change(const PyAssembly& a, const QString& what, const std::function<void(assembly::AssemblyModel&)>& edit,
+            const std::function<void(const assembly::AssemblyModel&)>& accept = {}) {
+    a.assembly().transact(
+        what,
+        [&edit](assembly::AssemblyModel& m) {
+            edit(m);
+            return true;
+        },
+        [&accept](const assembly::AssemblyModel& m) {
+            if (accept) {
+                accept(m);
+            }
+            return true;
+        });
 }
 
 // Copies are made again from their pattern by every rebuild: changes to one would not last.
@@ -291,20 +302,19 @@ PyMate addMate(const PyAssembly& a, const std::string& type, const py::object& f
     if (!aligned.is_none()) {
         mate.alignment = aligned.cast<bool>() ? assembly::Alignment::Aligned : assembly::Alignment::AntiAligned;
     }
-    const bool changed = d.transact(QStringLiteral("New Mate"), [&](assembly::AssemblyModel& m) {
-        mate.name = name.empty() ? assembly::mateName(m, mate.type) : q(name);
-        m.mates.push_back(mate);
-        return true;
-    });
-    const assembly::Mate& made = *d.model().mate(mate.id);
-    if (made.state != assembly::MateState::Ok && made.state != assembly::MateState::Redundant) {
-        const QString why = QStringLiteral("%1 (%2): %3")
-                                .arg(made.name, QLatin1String(assembly::mateStateName(made.state)).toString().toLower(), made.message);
-        if (changed) {
-            d.undo();
-        }
-        fail(why);
-    }
+    change(
+        a, QStringLiteral("New Mate"),
+        [&](assembly::AssemblyModel& m) {
+            mate.name = name.empty() ? assembly::mateName(m, mate.type) : q(name);
+            m.mates.push_back(mate);
+        },
+        [&](const assembly::AssemblyModel& m) {
+            const assembly::Mate& made = *m.mate(mate.id);
+            if (made.state != assembly::MateState::Ok && made.state != assembly::MateState::Redundant) {
+                fail(QStringLiteral("%1 (%2): %3").arg(made.name, QLatin1String(assembly::mateStateName(made.state)).toString().toLower(),
+                                                       made.message));
+            }
+        });
     return {a, mate.id};
 }
 
@@ -360,20 +370,40 @@ assembly::ExplodeStep explodeStep(const PyAssembly& a, const py::object& compone
     return s;
 }
 
-// Changes an exploded view and shows it; undone again (and an error) when a step it adds goes nowhere.
+// An error when a step of the exploded view `id` goes nowhere.
+std::function<void(const assembly::AssemblyModel&)> stepsWork(const QUuid& id) {
+    return [id](const assembly::AssemblyModel& m) {
+        if (const assembly::ExplodedView* now = m.explodedView(id); now && !now->message.isEmpty()) {
+            fail(QStringLiteral("%1: %2").arg(now->name, now->message));
+        }
+    };
+}
+
+// Changes an exploded view and shows it; an error (and no change) when a step it adds goes nowhere.
 void changeExploded(const PyExplodedView& v, const QString& what, const std::function<void(assembly::ExplodedView&)>& edit,
                     bool checkSteps = false) {
     v.get();
-    assembly::AssemblyDocument& d = v.assembly.assembly();
-    change(v.assembly, what, [&](assembly::AssemblyModel& m) {
-        edit(*m.explodedView(v.id));
-        m.exploded = v.id;
-    });
-    if (const assembly::ExplodedView* now = d.model().explodedView(v.id); checkSteps && now && !now->message.isEmpty()) {
-        const QString why = QStringLiteral("%1: %2").arg(now->name, now->message);
-        d.undo();
-        fail(why);
+    change(
+        v.assembly, what,
+        [&](assembly::AssemblyModel& m) {
+            edit(*m.explodedView(v.id));
+            m.exploded = v.id;
+        },
+        checkSteps ? stepsWork(v.id) : nullptr);
+}
+
+// The name for a new or renamed exploded view: one of its own, as drawings find it by that.
+QString explodedName(const assembly::AssemblyModel& m, const std::string& name, const QUuid& own) {
+    const QString wanted = q(name).trimmed();
+    if (wanted.isEmpty()) {
+        throw Error("Give the exploded view a name.");
     }
+    for (const assembly::ExplodedView& v : m.explodedViews) {
+        if (v.id != own && v.name.compare(wanted, Qt::CaseInsensitive) == 0) {
+            fail(QStringLiteral("There is an exploded view called %1 already.").arg(v.name));
+        }
+    }
+    return wanted;
 }
 
 PyPattern addPattern(const PyAssembly& a, assembly::ComponentPattern::Kind kind, const py::object& components,
@@ -405,25 +435,31 @@ PyPattern addPattern(const PyAssembly& a, assembly::ComponentPattern::Kind kind,
     }
     p.direction = mateRef(a, direction);
     p.count = count;
-    p.spacing = spacing;
+    p.spacing = finite(spacing, "The spacing");
     p.reverse = reverse;
     if (count < 2) {
         throw Error("A pattern has at least 2 of each component: the one there is and a copy.");
     }
-    assembly::AssemblyDocument& d = a.assembly();
-    d.transact(QStringLiteral("Component Pattern"), [&](assembly::AssemblyModel& m) {
-        p.name = name.empty() ? assembly::patternName(m) : q(name);
-        m.patterns.push_back(p);
-        return true;
-    });
-    const assembly::ComponentPattern* made = d.model().pattern(p.id);
-    if (made && !made->message.isEmpty()) {
-        const QString why = QStringLiteral("%1: %2").arg(made->name, made->message);
-        const auto& all = d.model().components;
-        if (std::ranges::none_of(all, [&p](const assembly::Component& c) { return c.pattern == p.id; })) {
-            d.undo();
-            fail(why); // it makes nothing
-        }
+    if (count > assembly::kMaxPatternCount) {
+        throw Error("A pattern has up to " + std::to_string(assembly::kMaxPatternCount) + " of each component.");
+    }
+    QString why;
+    change(
+        a, QStringLiteral("Component Pattern"),
+        [&](assembly::AssemblyModel& m) {
+            p.name = name.empty() ? assembly::patternName(m) : q(name);
+            m.patterns.push_back(p);
+        },
+        [&](const assembly::AssemblyModel& m) {
+            const assembly::ComponentPattern* made = m.pattern(p.id);
+            if (made && !made->message.isEmpty()) {
+                why = QStringLiteral("%1: %2").arg(made->name, made->message);
+                if (std::ranges::none_of(m.components, [&p](const assembly::Component& c) { return c.pattern == p.id; })) {
+                    fail(why); // it makes nothing
+                }
+            }
+        });
+    if (!why.isEmpty()) {
         if (PyErr_WarnEx(PyExc_UserWarning, u8(why).c_str(), 2) < 0) {
             throw py::error_already_set(); // warnings are errors in this run
         }
@@ -463,22 +499,37 @@ PyComponent insertStandard(const PyAssembly& a, const std::string& standard, con
         }
     }
     if (!size.is_none()) {
-        part.size = q(size.cast<std::string>());
+        part.size = q(size.cast<std::string>()).trimmed();
+        for (const QString& known : family->sizes) {
+            if (known.compare(part.size, Qt::CaseInsensitive) == 0) {
+                part.size = known; // as the table writes it: it goes into the file's name
+            }
+        }
     }
     if (!length.is_none()) {
         if (py::isinstance<py::str>(length)) {
             // "3/4" for an inch part
+            const QString text = q(length.cast<std::string>()).simplified();
+            // "2-1/4" and "2 1/4" are two and a quarter inches, not a subtraction; "3/4" is a fraction.
+            static const QRegularExpression inches(QStringLiteral("^(?:(\\d+)[- ])?(\\d+)/(\\d+)\\s*(?:in|\")?$"));
+            const QRegularExpressionMatch m = inches.match(text);
             part.length = 0.0;
             for (const double mm : family->lengths(part.size)) {
-                if (family->lengthName(mm) == q(length.cast<std::string>())) {
+                if (family->lengthName(mm) == text) {
                     part.length = mm;
                 }
+            }
+            if (part.length == 0.0 && family->inch && m.hasMatch() && m.captured(3).toInt() > 0) {
+                part.length = 25.4 * (m.captured(1).toInt() + m.captured(2).toDouble() / m.captured(3).toInt());
             }
             if (part.length == 0.0) {
                 part.length = lengthOf(length, d.units());
             }
         } else {
             part.length = lengthOf(length, d.units());
+        }
+        if (family->hasLength() && !(part.length > 0.0)) {
+            throw Error("The length has to be more than 0.");
         }
     }
     if (part.size.isEmpty()) {
@@ -1088,7 +1139,9 @@ void defineAssembly(py::module_& m) {
             "name", [](const PyExplodedView& v) { return u8(v.get().name); },
             [](const PyExplodedView& v, const std::string& name) {
                 v.get();
-                change(v.assembly, QStringLiteral("Rename"), [&](assembly::AssemblyModel& m) { m.explodedView(v.id)->name = q(name); });
+                change(v.assembly, QStringLiteral("Rename"), [&](assembly::AssemblyModel& m) {
+                    m.explodedView(v.id)->name = explodedName(m, name, v.id);
+                });
             })
         .def_property(
             "lines", [](const PyExplodedView& v) { return v.get().lines; },
@@ -1259,17 +1312,14 @@ void defineAssembly(py::module_& m) {
                     }
                     v.steps.push_back(explodeStep(a, t[0], t[1], t[2], false));
                 }
-                assembly::AssemblyDocument& d = a.assembly();
-                change(a, QStringLiteral("Exploded View"), [&](assembly::AssemblyModel& m) {
-                    v.name = name.empty() ? assembly::explodedViewName(m) : q(name);
-                    m.explodedViews.push_back(v);
-                    m.exploded = v.id;
-                });
-                if (const assembly::ExplodedView* made = d.model().explodedView(v.id); made && !made->message.isEmpty()) {
-                    const QString why = QStringLiteral("%1: %2").arg(made->name, made->message);
-                    d.undo();
-                    fail(why);
-                }
+                change(
+                    a, QStringLiteral("Exploded View"),
+                    [&](assembly::AssemblyModel& m) {
+                        v.name = name.empty() ? assembly::explodedViewName(m) : explodedName(m, name, v.id);
+                        m.explodedViews.push_back(v);
+                        m.exploded = v.id;
+                    },
+                    stepsWork(v.id));
                 return PyExplodedView{a, v.id};
             },
             "steps"_a = py::tuple(), py::kw_only(), "name"_a = "",

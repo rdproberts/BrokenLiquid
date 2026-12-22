@@ -35,12 +35,7 @@ bool sameModel(const PartModel& a, const PartModel& b) {
         }
     }
     for (size_t i = 0; i < a.sketches.size(); ++i) {
-        const SketchFeature& x = a.sketches[i];
-        const SketchFeature& y = b.sketches[i];
-        if (x.id != y.id || x.name != y.name || x.visible != y.visible || x.planeName != y.planeName ||
-            x.status != y.status || !(x.sketch == y.sketch) || x.face != y.face || x.onPlane != y.onPlane ||
-            !x.plane.Location().IsEqual(y.plane.Location(), 0.0) || !x.plane.Direction().IsEqual(y.plane.Direction(), 0.0) ||
-            !x.plane.XDirection().IsEqual(y.plane.XDirection(), 0.0)) {
+        if (!a.sketches[i].same(b.sketches[i])) {
             return false;
         }
     }

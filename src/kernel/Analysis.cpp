@@ -1,6 +1,7 @@
 #include "kernel/Analysis.h"
 
 #include "kernel/Export.h"
+#include "kernel/Mesher.h"
 
 #include <BRepAdaptor_Curve.hxx>
 #include <BRepAdaptor_Surface.hxx>
@@ -8,7 +9,6 @@
 #include <BRepBuilderAPI_MakeVertex.hxx>
 #include <BRepExtrema_DistShapeShape.hxx>
 #include <BRepLProp_SLProps.hxx>
-#include <BRepMesh_IncrementalMesh.hxx>
 #include <BRep_Builder.hxx>
 #include <BRep_Tool.hxx>
 #include <GCPnts_UniformAbscissa.hxx>
@@ -57,7 +57,7 @@ void visitFaces(const TopoDS_Shape& shape, Visit visit) {
     }
     BRepBuilderAPI_Copy copy(shape, true, false);
     const auto tolerance = meshTolerance(shape, MeshQuality::Normal);
-    BRepMesh_IncrementalMesh mesh(copy.Shape(), tolerance.linear, false, 0.22, false);
+    triangulate(copy.Shape(), tolerance.linear, 0.22, false);
     for (TopExp_Explorer it(shape, TopAbs_FACE); it.More(); it.Next()) {
         const auto face = TopoDS::Face(it.Current());
         TopLoc_Location location;

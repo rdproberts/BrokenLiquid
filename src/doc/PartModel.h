@@ -14,6 +14,7 @@
 #include "kernel/Primitives.h"
 #include "kernel/FaceEdit.h"
 #include "kernel/SheetMetal.h"
+#include "kernel/SplitScale.h"
 #include "kernel/RibDome.h"
 #include "sketch/Sketch.h"
 #include "sketch/Solver.h"
@@ -72,6 +73,13 @@ struct SketchFeature {
     ::bl::sketch::Sketch sketch;
     ::bl::sketch::SketchStatus status = ::bl::sketch::SketchStatus::UnderDefined; // as last solved
     bool visible = true;
+
+    bool same(const SketchFeature& o) const {
+        return id == o.id && name == o.name && visible == o.visible && planeName == o.planeName && status == o.status &&
+               sketch == o.sketch && face == o.face && onPlane == o.onPlane &&
+               plane.Location().IsEqual(o.plane.Location(), 0.0) && plane.Direction().IsEqual(o.plane.Direction(), 0.0) &&
+               plane.XDirection().IsEqual(o.plane.XDirection(), 0.0);
+    }
 };
 
 enum class FeatureType {
@@ -240,6 +248,7 @@ struct EmbossParams {
 // Plate joint (PLAN.md 12.1): two plates that run into each other cut into fingers where they
 // overlap (kernel::JointSizes): a finger joint at a corner; tabs and slots where one plate's edge runs
 // into the other's face.
+constexpr int kMaxJointFingers = 500;
 struct JointParams : kernel::JointSizes {
     QUuid first, second; // the two plate bodies
 
@@ -550,6 +559,7 @@ struct SplitParams {
     std::vector<QUuid> bodies;
     std::vector<kernel::FaceRef> faces;
     std::vector<int> keep; // one-based piece numbers, empty for all
+    kernel::PieceMarks marks; // filled by the rebuild: the pieces keep their numbers
 
     bool operator==(const SplitParams&) const = default;
 };
@@ -611,6 +621,7 @@ struct SurfaceParams {
     PlaneRef plane;
     QUuid cutter;
     std::vector<int> pieces{1};
+    kernel::PieceMarks marks; // filled by the rebuild: the pieces keep their numbers
     bool remove = false;
     bool holesOnly = false;
     bool linear = false;
@@ -726,6 +737,7 @@ struct BuiltBody {
     kernel::NamedShape shape;
     QString pieceName = {}; // initial name for a body made by a split
     std::shared_ptr<const kernel::Stock> stock = {};
+    int piece = 0; // its number, for a body made by a split
     bool isSurface() const { return kernel::isSurface(shape.shape); }
 };
 // A reference plane as built: its axes (X and Y in the plane, Z its normal).

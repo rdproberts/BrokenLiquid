@@ -1,5 +1,7 @@
 #include "kernel/Export.h"
 
+#include "kernel/Mesher.h"
+
 #include "core/SafeFile.h"
 #include "kernel/Import.h"
 #include "kernel/Naming.h"
@@ -7,7 +9,6 @@
 #include <BRepBndLib.hxx>
 #include <BRepBuilderAPI_Copy.hxx>
 #include <BRepLib_ToolTriangulatedShape.hxx>
-#include <BRepMesh_IncrementalMesh.hxx>
 #include <BRepTools.hxx>
 #include <BRep_Builder.hxx>
 #include <BRep_Tool.hxx>
@@ -107,7 +108,7 @@ std::size_t meshBodies(const std::vector<ExportBody>& bodies, MeshQuality qualit
     std::size_t triangles = 0;
     for (const ExportBody& body : bodies) {
         const MeshTolerance tol = meshTolerance(body.shape, quality);
-        BRepMesh_IncrementalMesh mesher(body.shape, tol.linear, false, tol.angular, true);
+        triangulate(body.shape, tol.linear, tol.angular);
         for (TopExp_Explorer ex(body.shape, TopAbs_FACE); ex.More(); ex.Next()) {
             TopLoc_Location loc;
             const Handle(Poly_Triangulation) tri = BRep_Tool::Triangulation(TopoDS::Face(ex.Current()), loc);

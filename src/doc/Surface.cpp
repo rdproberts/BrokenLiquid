@@ -67,10 +67,41 @@ kernel::NamedShape group(const std::vector<kernel::NamedShape>& parts) {
     return result;
 }
 
+// The only face of a sheet as it was before the last trim of the face `name`, looking back from feature `from`.
+// A face untrimmed once goes back by the trim before the one that took back.
+struct BeforeTrim {
+    TopoDS_Face face;
+    std::string name;
+    int feature = 0;
+};
+std::optional<BeforeTrim> beforeTrim(const PartModel& model, const QUuid& body, const std::string& name, int from) {
+    for (int i = from - 1; i > 0; --i) {
+        const Feature& f = model.features[static_cast<size_t>(i)];
+        if (f.type != FeatureType::Surface || f.suppressed) {
+            continue;
+        }
+        if (f.surface.kind == SurfaceKind::Untrim && !f.surface.faces.empty() && name.starts_with(namingKey(f.id) + "/Restored")) {
+            const auto same = f.surface.holesOnly ? std::nullopt : beforeTrim(model, body, f.surface.faces.front().name, i);
+            return same ? beforeTrim(model, body, same->name, same->feature) : std::nullopt;
+        }
+        const auto& before = model.features[static_cast<size_t>(i - 1)].after;
+        if (f.surface.kind != SurfaceKind::Trim || !before || !name.starts_with(namingKey(f.id) + "/Piece")) {
+            continue;
+        }
+        for (const auto& old : before->bodies) {
+            if (old.id == body && old.shape.faces.size() == 1) {
+                return BeforeTrim{old.shape.faces.front().first, old.shape.faces.front().second, i};
+            }
+        }
+        return std::nullopt;
+    }
+    return std::nullopt;
+}
+
 } // namespace
 
 std::vector<kernel::NamedShape> surfaceTrimPieces(const PartModel& model, const BuildState& state,
-                                                  const SurfaceParams& p, const QUuid& id, bool& repaired) {
+                                                  const SurfaceParams& p, const QUuid& id, bool& repaired, kernel::PieceMarks& marks) {
     const auto body = [&](const QUuid& which) -> const BuiltBody* {
         for (const auto& b : state.bodies) {
             if (b.id == which) {
@@ -116,7 +147,7 @@ std::vector<kernel::NamedShape> surfaceTrimPieces(const PartModel& model, const 
         tool.plane = *plane;
         repaired |= status != kernel::RefStatus::Exact;
     }
-    return kernel::trimPieces(target->shape, tool);
+    return kernel::trimPieces(target->shape, tool, marks);
 }
 
 kernel::NamedShape buildSurface(const PartModel& model, Feature& f, BuildState& state,
@@ -317,7 +348,7 @@ kernel::NamedShape buildSurface(const PartModel& model, Feature& f, BuildState& 
         for (const auto& id : p.bodies) {
             parts.push_back(sheet(id).shape);
         }
-        auto sewn = kernel::knit(parts, p.tolerance, p.solid);
+        auto sewn = kernel::knit(parts, p.tolerance, p.solid, true);
         sheet(p.bodies.front()).shape = std::move(sewn);
         std::erase_if(state.bodies, [&](const auto& body) {
             return std::find(p.bodies.begin() + 1, p.bodies.end(), body.id) != p.bodies.end();
@@ -326,18 +357,25 @@ kernel::NamedShape buildSurface(const PartModel& model, Feature& f, BuildState& 
     }
     case SurfaceKind::Trim: {
         auto& target = sheet(p.bodies.empty() ? QUuid{} : p.bodies.front());
-        const auto pieces = surfaceTrimPieces(model, state, p, f.id, repaired);
-        const int count = static_cast<int>(pieces.size());
-        if (p.pieces.empty() || std::any_of(p.pieces.begin(), p.pieces.end(),
-                                           [count](int i) { return i < 1 || i > count; })) {
-            throw std::runtime_error(tr("Choose piece numbers from 1 to %1.").arg(count).toStdString());
+        kernel::PieceMarks marks = p.marks;
+        const auto pieces = surfaceTrimPieces(model, state, p, f.id, repaired, marks);
+        const auto isThere = [&marks](int i) {
+            return std::any_of(marks.begin(), marks.end(), [i](const kernel::PieceMark& mark) { return mark.number == i; });
+        };
+        if (p.pieces.empty() || !std::all_of(p.pieces.begin(), p.pieces.end(), isThere)) {
+            QStringList numbers;
+            for (const kernel::PieceMark& mark : marks) {
+                numbers << QString::number(mark.number);
+            }
+            throw std::runtime_error(tr("Choose pieces that are there: %1.").arg(numbers.join(QStringLiteral(", "))).toStdString());
         }
-        for (int i = 0; i < count; ++i) {
-            const bool selected = std::find(p.pieces.begin(), p.pieces.end(), i + 1) != p.pieces.end();
+        for (size_t i = 0; i < pieces.size(); ++i) {
+            const bool selected = std::find(p.pieces.begin(), p.pieces.end(), marks[i].number) != p.pieces.end();
             if (selected != p.remove) {
-                parts.push_back(pieces[static_cast<size_t>(i)]);
+                parts.push_back(pieces[i]);
             }
         }
+        f.surface.marks = std::move(marks);
         if (parts.empty() || parts.size() == pieces.size()) {
             throw std::runtime_error("Keep at least one piece and remove at least one.");
         }
@@ -358,19 +396,8 @@ kernel::NamedShape buildSurface(const PartModel& model, Feature& f, BuildState& 
             // A trim on an infinite plane has no finite natural ends. Recover
             // the face before the cut when the sheet came from a trim.
             if (!p.holesOnly && body.shape.faces.size() == 1) {
-                for (int i = model.featureIndex(f.id) - 1; i > 0; --i) {
-                    const auto& trim = model.features[static_cast<size_t>(i)];
-                    const auto& before = model.features[static_cast<size_t>(i - 1)].after;
-                    if (!before || trim.type != FeatureType::Surface || trim.surface.kind != SurfaceKind::Trim ||
-                        !p.faces.front().name.starts_with(namingKey(trim.id) + "/Piece")) {
-                        continue;
-                    }
-                    for (const auto& old : before->bodies) {
-                        if (old.id == body.id && old.shape.faces.size() == 1) {
-                            restored = kernel::untrim(old.shape.faces.front().first, true, key + "/Restored");
-                        }
-                    }
-                    break;
+                if (const auto before = beforeTrim(model, body.id, p.faces.front().name, model.featureIndex(f.id))) {
+                    restored = kernel::untrim(before->face, true, key + "/Restored");
                 }
             }
             parts.push_back(restored);

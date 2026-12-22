@@ -336,6 +336,15 @@ nlohmann::json Sketch::toJson() const {
     return j;
 }
 
+std::string Sketch::problem() const {
+    try {
+        check(*this, m_next);
+        return {};
+    } catch (const std::exception& e) {
+        return e.what();
+    }
+}
+
 bool Sketch::fromJson(const nlohmann::json& j, Sketch& out, std::string* error) {
     using nlohmann::json;
     try {

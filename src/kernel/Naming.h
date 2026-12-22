@@ -15,6 +15,8 @@
 #include <gp_Pln.hxx>
 #include <gp_Pnt.hxx>
 
+#include <cstdint>
+#include <map>
 #include <optional>
 #include <string>
 #include <utility>
@@ -80,17 +82,29 @@ FaceSignature signatureOf(const TopoDS_Face& face);
 // 0 for identical faces, growing with the difference; `size` scales distances (the model size).
 double mismatch(const FaceSignature& a, const FaceSignature& b, double size);
 
+// What tells apart faces or edges that share their names: hashes of the names round them, of which
+// at most kMostNear are kept. Not part of what is compared: a pick is the same pick without them.
+constexpr std::size_t kMostNear = 16;
+
 struct FaceRef {
     std::string name;
     FaceSignature signature;
+    std::vector<std::string> also;   // the other names of a merged face
+    std::vector<std::uint32_t> beside; // the faces it borders
+    int twins = 0;                   // how many faces had the name when it was picked (0: not known)
 
     bool isNull() const { return name.empty() && signature.surface < 0; }
-    bool operator==(const FaceRef&) const = default;
+    bool operator==(const FaceRef& o) const { return name == o.name && signature == o.signature; }
 };
 
+// The hash references keep of a name; the names of the faces that border `face`, a face of `shape`.
+std::uint32_t nameHash(const std::string& name);
+std::vector<std::string> namesRound(const NamedShape& shape, const TopoDS_Face& face);
+
 enum class RefStatus {
-    Exact,     // the name found exactly one face
-    Ambiguous, // the name sits on several faces (split): the closest by signature was taken
+    Exact,     // the name found one face, or one of several that stands where the picked one stood
+    Ambiguous, // the name sits on several faces (split) that nothing tells apart, or the names of a
+               // merged face have parted: the closest by signature was taken
     Repaired,  // the name is gone: a face that looks the same was taken
     Missing,   // nothing found: the user must pick again
 };
@@ -99,6 +113,25 @@ const char* refStatusName(RefStatus status);
 struct Resolved {
     TopoDS_Face face;
     RefStatus status = RefStatus::Missing;
+};
+
+// Notes how each reference looked for on this thread was found, while one is alive: what one of them
+// was found as is the best answer of all the shapes it was looked for in. For features that take
+// planes, axes and points through several hands to say so when one was a guess.
+class RefLog {
+public:
+    RefLog();
+    ~RefLog();
+    RefLog(const RefLog&) = delete;
+    RefLog& operator=(const RefLog&) = delete;
+    // The worst of the answers, leaving out references that were not found at all.
+    RefStatus worst() const;
+
+    static void note(const std::string& key, RefStatus status);
+
+private:
+    std::map<std::string, RefStatus> m_found;
+    RefLog* m_outer;
 };
 
 // A reference to `face` (a face of `shape`) for storing in a feature.
@@ -121,10 +154,14 @@ double mismatch(const EdgeSignature& a, const EdgeSignature& b, double size);
 struct EdgeRef {
     std::string face1, face2; // the names of the two faces it joins, sorted (empty: no name)
     EdgeSignature signature;
+    std::vector<std::string> also1, also2; // the other names of those faces, when merged
+    std::vector<std::uint32_t> beside;       // the faces that meet it at its ends
+    gp_XYZ offset;                         // from the middle of the first face to the middle of the edge
+    int twins = 0;                         // how many edges had the name when it was picked (0: not known)
 
     bool isNull() const { return face1.empty() && face2.empty() && signature.curve < 0; }
     std::string name() const { return face1.empty() && face2.empty() ? std::string() : face1 + "^" + face2; }
-    bool operator==(const EdgeRef&) const = default;
+    bool operator==(const EdgeRef& o) const { return face1 == o.face1 && face2 == o.face2 && signature == o.signature; }
 };
 
 struct ResolvedEdge {
@@ -144,7 +181,8 @@ std::optional<gp_Pln> planeOfFace(const TopoDS_Shape& face);
 // as the face allows (like the standard views).
 gp_Ax3 sketchAxesOnFace(const gp_Pln& face);
 // The sketch axes after the face moved: same in-plane directions when the normal did not change
-// (only the origin follows the face), fresh axes otherwise.
+// (only the origin follows the face); otherwise fresh axes, "up" chosen so that the sketch turns
+// no further than the face did.
 gp_Ax3 followFace(const gp_Ax3& old, const gp_Pln& face);
 
 } // namespace bl::kernel

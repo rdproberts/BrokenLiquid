@@ -1,5 +1,7 @@
 #include "kernel/ShapeInfo.h"
 
+#include "kernel/FaceIntegrals.h"
+
 #include <BRepAdaptor_Curve.hxx>
 #include <BRepAdaptor_Surface.hxx>
 #include <BRepBndLib.hxx>
@@ -7,29 +9,21 @@
 #include <BRepCheck_Analyzer.hxx>
 #include <BRepCheck_Result.hxx>
 #include <BRep_Tool.hxx>
-#include <Geom2d_BSplineCurve.hxx>
+#include <Geom2d_Curve.hxx>
+#include <GeomBndLib_OtherSurface.hxx>
+#include <Geom2dAdaptor_Curve.hxx>
+#include <BRepTools.hxx>
 #include <GCPnts_AbscissaPoint.hxx>
-#include <Geom_BSplineCurve.hxx>
-#include <Geom_BSplineSurface.hxx>
-#include <Geom_BezierCurve.hxx>
-#include <Geom_BezierSurface.hxx>
-#include <Geom_OffsetCurve.hxx>
-#include <Geom_OffsetSurface.hxx>
-#include <Geom_RectangularTrimmedSurface.hxx>
-#include <Geom_SweptSurface.hxx>
-#include <Geom_TrimmedCurve.hxx>
 #include <TopExp_Explorer.hxx>
 #include <NCollection_IndexedDataMap.hxx>
 #include <NCollection_List.hxx>
 #include <Standard_Failure.hxx>
 #include <TopoDS.hxx>
-#include <BRepBuilderAPI_NurbsConvert.hxx>
 #include <BRepGProp.hxx>
 #include <BRepGProp_Vinert.hxx>
 #include <BRepGProp_Face.hxx>
 #include <BRepGProp_Sinert.hxx>
 #include <BRepGProp_Domain.hxx>
-#include <BRepGProp_VinertGK.hxx>
 #include <Bnd_Box.hxx>
 #include <GProp_GProps.hxx>
 #include <GProp_PrincipalProps.hxx>
@@ -46,6 +40,7 @@
 #include <cmath>
 #include <map>
 #include <sstream>
+#include <vector>
 
 namespace bl::kernel {
 
@@ -56,183 +51,84 @@ int countOf(const TopoDS_Shape& shape, TopAbs_ShapeEnum type) {
     return map.Extent();
 }
 
-bool isRational(const Handle(Geom_Curve)& c) {
-    if (const auto b = Handle(Geom_BSplineCurve)::DownCast(c)) {
-        return b->IsRational();
-    }
-    if (const auto b = Handle(Geom_BezierCurve)::DownCast(c)) {
-        return b->IsRational();
-    }
-    if (const auto t = Handle(Geom_TrimmedCurve)::DownCast(c)) {
-        return isRational(t->BasisCurve());
-    }
-    if (const auto o = Handle(Geom_OffsetCurve)::DownCast(c)) {
-        return isRational(o->BasisCurve());
-    }
-    return false;
-}
-
-bool isRational(const Handle(Geom_Surface)& s) {
-    if (const auto b = Handle(Geom_BSplineSurface)::DownCast(s)) {
-        return b->IsURational() || b->IsVRational();
-    }
-    if (const auto b = Handle(Geom_BezierSurface)::DownCast(s)) {
-        return b->IsURational() || b->IsVRational();
-    }
-    if (const auto t = Handle(Geom_RectangularTrimmedSurface)::DownCast(s)) {
-        return isRational(t->BasisSurface());
-    }
-    if (const auto o = Handle(Geom_OffsetSurface)::DownCast(s)) {
-        return isRational(o->BasisSurface());
-    }
-    if (const auto e = Handle(Geom_SweptSurface)::DownCast(s)) {
-        return isRational(e->BasisCurve());
-    }
-    return false;
-}
-
-// Does any face lie on, or any edge run along, a rational curve or surface?
-bool hasRational(const TopoDS_Shape& shape) {
-    for (TopExp_Explorer ex(shape, TopAbs_FACE); ex.More(); ex.Next()) {
-        TopLoc_Location loc;
-        const Handle(Geom_Surface) s = BRep_Tool::Surface(TopoDS::Face(ex.Current()), loc);
-        if (!s.IsNull() && isRational(s)) {
-            return true;
-        }
-    }
-    for (TopExp_Explorer ex(shape, TopAbs_EDGE); ex.More(); ex.Next()) {
-        double f = 0.0, l = 0.0;
-        const Handle(Geom_Curve) c = BRep_Tool::Curve(TopoDS::Edge(ex.Current()), f, l);
-        if (!c.IsNull() && isRational(c)) {
-            return true;
-        }
-    }
-    return false;
-}
-
-// Gauss-Kronrod can stall on rational spline patches, including the pole of
-// a dome and the curved wall of a sweep with its section held parallel.
-bool hasRationalPatch(const TopoDS_Shape& shape) {
-    for (TopExp_Explorer it(shape, TopAbs_FACE); it.More(); it.Next()) {
-        TopLoc_Location location;
-        const auto surface = BRep_Tool::Surface(TopoDS::Face(it.Current()), location);
-        if (const auto patch = Handle(Geom_BSplineSurface)::DownCast(surface)) {
-            if (patch->IsURational() || patch->IsVRational()) {
-                return true;
-            }
-        }
-    }
-    return false;
-}
-
-bool swept(const TopoDS_Face& face) {
-    const GeomAbs_SurfaceType type = BRepAdaptor_Surface(face, false).GetType();
-    return type == GeomAbs_SurfaceOfExtrusion || type == GeomAbs_SurfaceOfRevolution;
-}
-
-// A face that is, or is bounded by, or sweeps, a spline of more than one span, such as a letter of
-// text, its walls and the face it is raised from: the fixed Gauss rule takes too few points over
-// it, worst at the spline's corners (off by percents).
-bool isLongSpline(const TopoDS_Face& face) {
-    constexpr int kManyKnots = 2;
-    TopLoc_Location location;
-    const auto patch = Handle(Geom_BSplineSurface)::DownCast(BRep_Tool::Surface(face, location));
-    if (patch && (patch->NbUKnots() > kManyKnots || patch->NbVKnots() > kManyKnots)) {
-        return true;
-    }
-    // A spline extruded or turned: the walls of extruded text.
-    if (swept(face)) {
-        const auto basis = BRepAdaptor_Surface(face, false).BasisCurve();
-        if (basis->GetType() == GeomAbs_BSplineCurve && basis->NbKnots() > kManyKnots) {
-            return true;
-        }
+// Whether the fixed rule of the modelling library will do for a face: a plain surface with an outline of
+// straight lines and conics.
+bool isPlain(const TopoDS_Face& face) {
+    switch (BRepAdaptor_Surface(face, false).GetType()) {
+    case GeomAbs_Plane:
+    case GeomAbs_Cylinder:
+    case GeomAbs_Cone:
+    case GeomAbs_Sphere:
+    case GeomAbs_Torus: break;
+    default: return false;
     }
     for (TopExp_Explorer it(face, TopAbs_EDGE); it.More(); it.Next()) {
         double first = 0, last = 0;
-        const auto curve = Handle(Geom2d_BSplineCurve)::DownCast(
-            BRep_Tool::CurveOnSurface(TopoDS::Edge(it.Current()), face, first, last));
-        if (curve && curve->NbKnots() > kManyKnots) {
-            return true;
+        const Handle(Geom2d_Curve) curve = BRep_Tool::CurveOnSurface(TopoDS::Edge(it.Current()), face, first, last);
+        if (curve.IsNull()) {
+            continue;
+        }
+        switch (Geom2dAdaptor_Curve(curve, first, last).GetType()) {
+        case GeomAbs_Line:
+        case GeomAbs_Circle:
+        case GeomAbs_Ellipse: break;
+        default: return false;
         }
     }
-    return false;
+    return true;
 }
 
-bool hasLongSpline(const TopoDS_Shape& shape) {
-    for (TopExp_Explorer it(shape, TopAbs_FACE); it.More(); it.Next()) {
-        if (isLongSpline(TopoDS::Face(it.Current()))) {
-            return true;
-        }
-    }
-    return false;
-}
-
-constexpr double kAdaptive = 1e-9; // relative error of the adaptive integration
-
-// The volume (or area) of `shape` face by face, as BRepGProp does it, about one point: faces that
-// are, sweep or are bounded by splines of several spans by adaptive integration, the rest by the
-// fixed rule. Measuring the whole shape adaptively, or span by span, can take seconds.
+// The volume (or area) of `shape` face by face about one point: plain faces by the modelling library's
+// fixed rule, the rest by integration of our own (FaceIntegrals.h).
 void byFaces(const TopoDS_Shape& shape, GProp_GProps& props, bool volume) {
-    constexpr double kCareful = 1e-6; // relative error, far below the fixed rule's on these faces
+    std::vector<TopoDS_Face> plain, others;
+    for (TopExp_Explorer it(shape, TopAbs_FACE); it.More(); it.Next()) {
+        const TopoDS_Face& face = TopoDS::Face(it.Current());
+        if (!volume || face.Orientation() == TopAbs_FORWARD || face.Orientation() == TopAbs_REVERSED) {
+            (isPlain(face) ? plain : others).push_back(face);
+        }
+    }
+    // Does an edge lie so far off its faces that it shows in the volume?
+    const auto loose = [&shape] {
+        for (TopExp_Explorer it(shape, TopAbs_EDGE); it.More(); it.Next()) {
+            if (BRep_Tool::Tolerance(TopoDS::Edge(it.Current())) > 1.1e-4) {
+                return true;
+            }
+        }
+        return false;
+    };
+    if (others.empty() && !(volume && loose())) {
+        volume ? BRepGProp::VolumeProperties(shape, props) : BRepGProp::SurfaceProperties(shape, props);
+        return;
+    }
     Bnd_Box box;
     BRepBndLib::Add(shape, box);
     const gp_Pnt at = box.IsVoid() ? gp_Pnt() : gp_Pnt((box.CornerMin().XYZ() + box.CornerMax().XYZ()) / 2);
-    for (TopExp_Explorer it(shape, TopAbs_FACE); it.More(); it.Next()) {
-        TopoDS_Face face = TopoDS::Face(it.Current());
-        if (volume && face.Orientation() != TopAbs_FORWARD && face.Orientation() != TopAbs_REVERSED) {
-            continue;
-        }
-        const bool careful = isLongSpline(face);
-        if (careful && swept(face)) {
-            // The adaptive rule strays on extruded and turned splines (by percents, tens of percents
-            // for the volume) but not on the same face as a spline patch.
-            face = TopoDS::Face(BRepBuilderAPI_NurbsConvert(face, false).Shape());
-        }
-        BRepGProp_Face surface(face, careful);
+    for (const TopoDS_Face& face : plain) {
+        BRepGProp_Face surface(face);
         const bool natural = face.NbChildren() == 0;
         BRepGProp_Domain domain;
         if (!natural) {
             domain.Init(face);
         }
-        if (!volume) {
-            if (careful) {
-                props.Add(natural ? BRepGProp_Sinert(surface, at, kCareful) : BRepGProp_Sinert(surface, domain, at, kCareful));
-            } else {
-                props.Add(natural ? BRepGProp_Sinert(surface, at) : BRepGProp_Sinert(surface, domain, at));
-            }
-        } else if (careful) {
-            props.Add(natural ? BRepGProp_Vinert(surface, at, kCareful) : BRepGProp_Vinert(surface, domain, at, kCareful));
-        } else {
+        if (volume) {
             props.Add(natural ? BRepGProp_Vinert(surface, at) : BRepGProp_Vinert(surface, domain, at));
-        }
-    }
-}
-// Gauss-Kronrod by knot spans, face by face, about a point off the body. BRepGProp measures about a
-// point near the middle; on a body symmetric about it a first moment comes to nothing, its relative
-// error never gets small, and the integration splits until it gives up: a turned conic took 17 s
-// for its volume instead of a tenth of a second.
-void byFacesAdaptive(const TopoDS_Shape& shape, GProp_GProps& props) {
-    Bnd_Box box;
-    BRepBndLib::Add(shape, box);
-    gp_Pnt at;
-    if (!box.IsVoid()) {
-        const gp_XYZ low = box.CornerMin().XYZ(), high = box.CornerMax().XYZ();
-        at = gp_Pnt(low - (high - low) - gp_XYZ(1, 1, 1));
-    }
-    for (TopExp_Explorer it(shape, TopAbs_FACE); it.More(); it.Next()) {
-        const TopoDS_Face face = TopoDS::Face(it.Current());
-        if (face.Orientation() != TopAbs_FORWARD && face.Orientation() != TopAbs_REVERSED) {
-            continue;
-        }
-        BRepGProp_Face surface(face, true);
-        if (face.NbChildren() == 0) {
-            props.Add(BRepGProp_VinertGK(surface, at, kAdaptive, true, true));
         } else {
-            BRepGProp_Domain domain(face);
-            props.Add(BRepGProp_VinertGK(surface, domain, at, kAdaptive, true, true));
+            props.Add(natural ? BRepGProp_Sinert(surface, at) : BRepGProp_Sinert(surface, domain, at));
         }
     }
+    FaceIntegrals integrals(volume ? FaceIntegrals::Kind::Volume : FaceIntegrals::Kind::Area, at,
+                            box.IsVoid() ? 1.0 : std::sqrt(box.SquareExtent()));
+    for (const TopoDS_Face& face : others) {
+        integrals.add(face);
+        integrals.addGaps(face);
+    }
+    for (const TopoDS_Face& face : plain) {
+        integrals.addGaps(face);
+    }
+    props.Add(integrals.properties());
 }
+
 } // namespace
 
 void volumeProperties(const TopoDS_Shape& shape, GProp_GProps& props) {
@@ -245,35 +141,50 @@ void volumeProperties(const TopoDS_Shape& shape, GProp_GProps& props) {
         }
         return;
     }
-    if (!hasRational(shape)) {
-        if (hasLongSpline(shape)) {
-            byFaces(shape, props, true);
-        } else {
-            BRepGProp::VolumeProperties(shape, props);
-        }
-    } else if (hasRationalPatch(shape)) {
-        BRepGProp::VolumeProperties(shape, props, kAdaptive);
-    } else {
-        // Gauss-Kronrod by knot spans: the plain adaptive integration of volume can stray further
-        // than the fixed one on these.
-        byFacesAdaptive(shape, props);
-    }
+    byFaces(shape, props, true);
 }
 
-void surfaceProperties(const TopoDS_Shape& shape, GProp_GProps& props) {
-    if (hasRational(shape)) {
-        BRepGProp::SurfaceProperties(shape, props, kAdaptive);
-    } else if (hasLongSpline(shape)) {
-        byFaces(shape, props, false);
-    } else {
-        BRepGProp::SurfaceProperties(shape, props);
-    }
-}
+void surfaceProperties(const TopoDS_Shape& shape, GProp_GProps& props) { byFaces(shape, props, false); }
 
 static std::array<double, 6> boxOf(const TopoDS_Shape& shape) {
     std::array<double, 6> out{};
     Bnd_Box box;
-    BRepBndLib::AddOptimal(shape, box, /*useTriangulation*/ false, /*useShapeTolerance*/ false);
+    std::vector<TopoDS_Face> turned; // freeform profiles turned round an axis
+    for (TopExp_Explorer it(shape, TopAbs_FACE); it.More(); it.Next()) {
+        if (BRepAdaptor_Surface(TopoDS::Face(it.Current()), false).GetType() == GeomAbs_SurfaceOfRevolution) {
+            turned.push_back(TopoDS::Face(it.Current()));
+        }
+    }
+    if (turned.empty()) {
+        BRepBndLib::AddOptimal(shape, box, /*useTriangulation*/ false, /*useShapeTolerance*/ false);
+    } else {
+        // The library turns the corners of the box round the profile, which is millimetres too large
+        // when the axis is not along one of the model's. Measured on the surface instead.
+        for (TopExp_Explorer it(shape, TopAbs_FACE); it.More(); it.Next()) {
+            const TopoDS_Face& face = TopoDS::Face(it.Current());
+            Bnd_Box of;
+            BRepBndLib::AddOptimal(face, of, false, false);
+            const BRepAdaptor_Surface surface(face, false);
+            if (surface.GetType() == GeomAbs_SurfaceOfRevolution && !of.IsVoid()) {
+                double u0 = 0, u1 = 0, v0 = 0, v1 = 0;
+                BRepTools::UVBounds(face, u0, u1, v0, v1);
+                const Bnd_Box seen = GeomBndLib_OtherSurface(surface).BoxOptimal(u0, u1, v0, v1, 0.0);
+                if (!seen.IsVoid()) {
+                    double a[6], b[6];
+                    of.Get(a[0], a[1], a[2], a[3], a[4], a[5]);
+                    seen.Get(b[0], b[1], b[2], b[3], b[4], b[5]);
+                    of.SetVoid();
+                    of.Update(std::max(a[0], b[0]), std::max(a[1], b[1]), std::max(a[2], b[2]), std::min(a[3], b[3]),
+                              std::min(a[4], b[4]), std::min(a[5], b[5]));
+                }
+            }
+            if (!of.IsVoid()) {
+                double b[6];
+                of.Get(b[0], b[1], b[2], b[3], b[4], b[5]);
+                box.Update(b[0], b[1], b[2], b[3], b[4], b[5]);
+            }
+        }
+    }
     if (!box.IsVoid()) {
         box.Get(out[0], out[1], out[2], out[3], out[4], out[5]);
     }

@@ -391,15 +391,13 @@ Id Sketch::addPattern(Pattern spec) {
             }
         }
         if (!std::isfinite(spec.angle) || !std::isfinite(spec.angle2) || !std::isfinite(spec.spacing) ||
-            !std::isfinite(spec.spacing2) || spec.count < 1 || spec.count2 < 1 || spec.count * spec.count2 < 2 ||
-            spec.count * spec.count2 > 10000) {
+            !std::isfinite(spec.spacing2) || !countsFit(spec)) {
             return 0;
         }
         spec.center = 0;
     } else {
         const Point* c = point(spec.center);
-        if (!c || isLetterPoint(*c) || !std::isfinite(spec.sweep) || spec.sweep == 0.0 || spec.count < 2 ||
-            spec.count > 10000) {
+        if (!c || isLetterPoint(*c) || !std::isfinite(spec.sweep) || spec.sweep == 0.0 || !countsFit(spec)) {
             return 0;
         }
         spec.along = spec.along2 = 0;
@@ -709,6 +707,11 @@ Id Sketch::addRelation(ConstraintType type, std::vector<Id> refs) {
     Constraint c;
     c.type = type;
     c.refs = std::move(refs);
+    for (size_t i = 0; i < c.refs.size(); ++i) {
+        if (std::find(c.refs.begin() + static_cast<std::ptrdiff_t>(i) + 1, c.refs.end(), c.refs[i]) != c.refs.end()) {
+            return 0; // nothing is related to itself
+        }
+    }
     if (type == ConstraintType::Fix) {
         if (c.refs.size() != 1) {
             return 0;

@@ -55,7 +55,8 @@ void AssemblyDocument::setModel(AssemblyModel model) {
     modelReplaced();
 }
 
-bool AssemblyDocument::transact(const QString& label, const std::function<bool(AssemblyModel&)>& change) {
+bool AssemblyDocument::transact(const QString& label, const std::function<bool(AssemblyModel&)>& change,
+                                const std::function<bool(const AssemblyModel&)>& accept) {
     if (m_dragStart) {
         endDrag(QObject::tr("Move Component"));
     }
@@ -64,6 +65,9 @@ bool AssemblyDocument::transact(const QString& label, const std::function<bool(A
         return false;
     }
     rebuild(next, m_cache, folder(), filePath());
+    if (accept && !accept(next)) {
+        return false;
+    }
     spdlog::debug("transaction '{}' on {}", label.toStdString(), title().toStdString());
     m_history.push(label.toStdString(), m_model, next);
     setModel(std::move(next));

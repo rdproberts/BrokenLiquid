@@ -76,7 +76,15 @@ double radiansOf(const py::handle& value) {
 
 double degreesOf(const py::handle& value) {
     // Straight through for numbers: 90 stays 90.
-    return py::isinstance<py::str>(value) ? radiansOf(value) * 180.0 / std::numbers::pi : value.cast<double>();
+    return py::isinstance<py::str>(value) ? radiansOf(value) * 180.0 / std::numbers::pi
+                                          : finite(value.cast<double>(), "An angle");
+}
+
+double finite(double v, const char* what) {
+    if (!std::isfinite(v)) {
+        throw Error(std::string(what) + " has to be a finite number.");
+    }
+    return v;
 }
 
 gp_Dir directionOf(const py::handle& value) {
@@ -108,6 +116,9 @@ gp_Pnt pointOf(const py::handle& value) {
     if (v.size() != 3) {
         throw Error("A point needs three numbers: (x, y, z).");
     }
+    for (const double x : v) {
+        finite(x, "A coordinate");
+    }
     return gp_Pnt(v[0], v[1], v[2]);
 }
 
@@ -120,6 +131,10 @@ QString outputPath(const py::handle& value) {
 }
 
 QString pathOf(const py::handle& value) {
+    // A text or a path object; anything else (None, a number) is a slip, not a file name.
+    if (!py::isinstance<py::str>(value) && !py::hasattr(value, "__fspath__")) {
+        throw py::type_error("a file name is a text or a path, not " + py::repr(value).cast<std::string>());
+    }
     const std::string text = py::isinstance<py::str>(value) ? value.cast<std::string>() : py::str(value).cast<std::string>();
     if (text.empty()) {
         throw Error("The file name is empty.");

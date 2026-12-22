@@ -136,27 +136,22 @@ void threads() {
     PartModel bolt, nut;
     cylinder(bolt, 6, 8);
     thread(bolt, 0.15);
-    // Trapezoidal tooth, pitch 1. The last half pitch retains the full turned diameter.
+    // Trapezoidal tooth, pitch 1, running out of both ends.
     const double depth = 5 * std::sqrt(3.) / 16, minor = 2.85 - depth;
     const double area = depth * (0.75 + 0.125) / 2;
     const double centroid = minor + depth * (0.75 + 2 * 0.125) / (3 * (0.75 + 0.125));
     const double section = pi * (minor * minor + 2 * area * centroid);
-    const double runout = (pi * 2.85 * 2.85 - section) / 2;
-    near(volume(bolt), section * 8 + runout, 0.01);
+    near(volume(bolt), section * 8, 0.01);
     bolt.features.front().primitive.height = 9;
     cylinder(bolt, 10, 4, "Head").reverse = true;
     build(bolt);
-    near(volume(bolt), section * 9 + runout + 100 * pi, 0.01);
+    near(volume(bolt), section * 9 + 100 * pi, 0.01);
 
     box(nut, 12, 12, 4);
     cylinder(nut, 5.36, 4).cut = true;
     thread(nut, 0.22);
     require(volume(nut) > 4 * (144 - pi * 3.22 * 3.22) && volume(nut) < 4 * (144 - pi * 2.68 * 2.68),
             "Thread outside diameter limits");
-    auto& relief = cylinder(nut, 6.6, 1, "Relief");
-    relief.plane.face = plane(nut, 4);
-    relief.reverse = relief.cut = true;
-    build(nut);
     for (double turns : {0., 0.5}) {
         gp_Trsf pose;
         pose.SetRotation(gp::OZ(), 2 * pi * turns);

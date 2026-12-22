@@ -4,6 +4,9 @@
 
 #include "kernel/Import.h"
 
+#include "kernel/Analytic.h"
+#include "kernel/Faults.h"
+
 #include "kernel/MeshImport.h"
 
 #include <BRepBndLib.hxx>
@@ -68,7 +71,9 @@
 #include <cstdlib>
 #include <fstream>
 #include <map>
+#include <set>
 #include <stdexcept>
+#include <string_view>
 
 #ifdef _MSC_VER
 #include <eh.h>
@@ -94,63 +99,10 @@ namespace {
 // kernel's signal handlers jump back to the OCC_CATCH_SIGNALS of guarded(), which throws an
 // OSD_Signal.
 //
-// The reader may be left in a bad state by the fault (a later import was seen to hang), so after
-// one, imports are refused until the program is restarted.
-struct ReaderFault : std::runtime_error {
-    using std::runtime_error::runtime_error;
-};
-std::atomic<bool> g_readerFaulted{false};
-
-class FaultsAsExceptions {
-public:
-#ifdef _MSC_VER
-    FaultsAsExceptions() : m_previous(_set_se_translator(&translate)) {}
-    ~FaultsAsExceptions() { _set_se_translator(m_previous); }
-#else
-    // Signal handlers belong to the whole process: the kernel's are there while any import runs, and
-    // what was there before comes back after the last one (a crash elsewhere stays a crash, with its
-    // core dump). Ctrl+C and hang-ups are left as they were.
-    FaultsAsExceptions() {
-        const std::lock_guard lock(s_mutex);
-        if (s_imports++ == 0) {
-            for (std::size_t i = 0; i < kSignals.size(); ++i) {
-                sigaction(kSignals[i], nullptr, &s_before[i]);
-            }
-            OSD::SetSignal(OSD_SignalMode_Set, false); // no floating point traps
-            for (std::size_t i = kFaults; i < kSignals.size(); ++i) {
-                sigaction(kSignals[i], &s_before[i], nullptr);
-            }
-        }
-    }
-    ~FaultsAsExceptions() {
-        const std::lock_guard lock(s_mutex);
-        if (--s_imports == 0) {
-            for (std::size_t i = 0; i < kFaults; ++i) {
-                sigaction(kSignals[i], &s_before[i], nullptr);
-            }
-        }
-    }
-#endif
-    FaultsAsExceptions(const FaultsAsExceptions&) = delete;
-    FaultsAsExceptions& operator=(const FaultsAsExceptions&) = delete;
-
-private:
-#ifdef _MSC_VER
-    static void translate(unsigned int code, EXCEPTION_POINTERS*) {
-        char text[64];
-        std::snprintf(text, sizeof text, "the reader failed (fault 0x%08X)", code);
-        throw ReaderFault(text);
-    }
-    _se_translator_function m_previous;
-#else
-    // The faults first; the others are what OSD::SetSignal sets too.
-    static constexpr std::array<int, 8> kSignals{SIGSEGV, SIGBUS, SIGILL, SIGFPE, SIGHUP, SIGINT, SIGQUIT, SIGSYS};
-    static constexpr std::size_t kFaults = 4;
-    static inline std::mutex s_mutex;
-    static inline int s_imports = 0;
-    static inline std::array<struct sigaction, kSignals.size()> s_before{};
-#endif
-};
+// The STEP and IGES readers, which are one underneath, may be left in a bad state by the fault (a
+// later import was seen to hang), so after one they are not used until the program is restarted. The
+// others keep nothing from one file to the next.
+std::atomic<bool> g_exchangeFaulted{false};
 
 std::string labelName(const TDF_Label& label) {
     Handle(TDataStd_Name) attr;
@@ -188,9 +140,10 @@ ImportResult guarded(const std::filesystem::path& file, const char* format, Read
     ImportResult result;
     const auto t0 = std::chrono::steady_clock::now();
     const std::string path = toUtf8(file);
-    if (g_readerFaulted) {
+    const bool exchange = std::string_view(format) == "STEP" || std::string_view(format) == "IGES";
+    if (exchange && g_exchangeFaulted) {
         result.error = "A damaged file upset the reader earlier. Save your work and restart BrokenLiquid "
-                       "to import again.";
+                       "to import STEP or IGES files again.";
         return result;
     }
     std::error_code ec;
@@ -199,9 +152,13 @@ ImportResult guarded(const std::filesystem::path& file, const char* format, Read
         return result;
     }
     const auto faulted = [&](const char* what) {
-        g_readerFaulted = true;
+        if (!exchange) {
+            result.error = std::string("The file is damaged: the ") + format + " reader failed on it (" + what + ").";
+            return;
+        }
+        g_exchangeFaulted = true;
         result.error = std::string("The file is damaged, and reading it upset the ") + format + " reader (" + what +
-                       "). Save your work and restart BrokenLiquid before importing again.";
+                       "). Save your work and restart BrokenLiquid before importing STEP or IGES files again.";
     };
     try {
         const FaultsAsExceptions guard;
@@ -217,7 +174,7 @@ ImportResult guarded(const std::filesystem::path& file, const char* format, Read
             }
         }();
         result.ok = result.error.empty();
-    } catch (const ReaderFault& e) {
+    } catch (const GeometryFault& e) {
         faulted(e.what());
     } catch (const OSD_Signal& s) {
         faulted(s.what());
@@ -278,8 +235,17 @@ std::vector<TopoDS_Shape> solidsOf(const TopoDS_Shape& sewn) {
             if (around.IsOut(corner)) {
                 continue;
             }
-            const BRepClass3d_SolidClassifier where(closed[k].solid, corner, 1e-6);
-            if (where.State() == TopAbs_IN) {
+            // All of it has to be inside: one that pokes out is a solid of its own that overlaps.
+            BRepClass3d_SolidClassifier where(closed[k].solid, corner, 1e-6);
+            bool within = where.State() == TopAbs_IN;
+            NCollection_IndexedMap<TopoDS_Shape, TopTools_ShapeMapHasher> corners;
+            TopExp::MapShapes(closed[i].solid, TopAbs_VERTEX, corners);
+            const int step = std::max(1, corners.Extent() / 500);
+            for (int c = 1; within && c <= corners.Extent(); c += step) {
+                where.Perform(BRep_Tool::Pnt(TopoDS::Vertex(corners(c))), 1e-6);
+                within = where.State() != TopAbs_OUT;
+            }
+            if (within) {
                 closed[i].inside = static_cast<int>(k);
                 closed[i].depth = closed[k].depth + 1;
                 break;
@@ -302,6 +268,99 @@ std::vector<TopoDS_Shape> solidsOf(const TopoDS_Shape& sewn) {
         out.push_back(ex.Current()); // on its own
     }
     return out;
+}
+
+// What is wrong with a STEP file: entities that others refer to and it does not have, as when a byte is
+// changed or lines are lost. The reader follows such a reference to nowhere, which ends in a fault, and
+// after one of those it cannot be used again. Empty when all are there.
+std::string stepProblem(const std::filesystem::path& file) {
+    std::ifstream in(file, std::ios::binary);
+    if (!in) {
+        return "The file could not be opened.";
+    }
+    std::vector<bool> has, wanted; // by number
+    std::set<unsigned long long> hasFar, wantedFar; // the numbers too large for a table
+    constexpr unsigned long long kTable = 1ull << 28;
+    const auto note = [](std::vector<bool>& table, std::set<unsigned long long>& distant, unsigned long long id) {
+        if (id >= kTable) {
+            distant.insert(id);
+            return;
+        }
+        if (id >= table.size()) {
+            table.resize(std::max<size_t>(static_cast<size_t>(id) + 1, table.size() * 2));
+        }
+        table[static_cast<size_t>(id)] = true;
+    };
+    enum class In { Text, String, Comment, Number, After } state = In::Text;
+    bool starts = true;       // at the start of a statement
+    bool numberStarts = false; // the number being read stood there
+    unsigned long long id = 0;
+    char before = 0;
+    std::vector<char> buffer(1 << 20);
+    while (in) {
+        in.read(buffer.data(), static_cast<std::streamsize>(buffer.size()));
+        const auto got = static_cast<size_t>(in.gcount());
+        for (size_t i = 0; i < got; ++i) {
+            const char c = buffer[i];
+            if (state == In::String) {
+                state = c == '\'' ? In::Text : In::String;
+                continue;
+            }
+            if (state == In::Comment) {
+                state = before == '*' && c == '/' ? In::Text : In::Comment;
+                before = c;
+                continue;
+            }
+            if (state == In::Number) {
+                if (c >= '0' && c <= '9') {
+                    id = id > (~0ull - 9) / 10 ? ~0ull : id * 10 + static_cast<unsigned long long>(c - '0');
+                    continue;
+                }
+                state = In::After;
+            }
+            if (state == In::After) {
+                if (c == ' ' || c == '\t' || c == '\r' || c == '\n') {
+                    continue;
+                }
+                const bool defines = numberStarts && c == '=';
+                note(defines ? has : wanted, defines ? hasFar : wantedFar, id);
+                state = In::Text;
+            }
+            if (c == '\'') {
+                state = In::String;
+                starts = false;
+            } else if (before == '/' && c == '*') {
+                state = In::Comment;
+                before = 0;
+                continue;
+            } else if (c == '#') {
+                state = In::Number;
+                numberStarts = starts;
+                starts = false;
+                id = 0;
+            } else if (c == ';') {
+                starts = true;
+            } else if (c != ' ' && c != '\t' && c != '\r' && c != '\n' && c != '/') {
+                starts = false;
+            }
+            before = c;
+        }
+    }
+    unsigned long long missing = 0;
+    bool any = false;
+    for (size_t i = 0; i < wanted.size() && !any; ++i) {
+        if (wanted[i] && (i >= has.size() || !has[i])) {
+            missing = i;
+            any = true;
+        }
+    }
+    for (const unsigned long long distant : wantedFar) {
+        if (!any && !hasFar.contains(distant)) {
+            missing = distant;
+            any = true;
+        }
+    }
+    return any ? "The file is damaged: it refers to #" + std::to_string(missing) + ", which it does not contain." : std::string();
 }
 
 // What is wrong with the frame of an IGES file: 80-column lines that say which section they are in and
@@ -473,7 +532,7 @@ void sewLoose(ImportResult& result, const FaceColors& known) {
                     color = c;
                 }
             }
-            loose.push_back({face, color});
+            loose.push_back({analytic(face), color});
         }
         const std::string name = labelName(label);
         if (!here.empty() && looseName.empty()) {
@@ -680,7 +739,11 @@ ImportResult importMesh(const std::filesystem::path& file, ImportFormat format) 
 }
 
 ImportResult importStep(const std::filesystem::path& file) {
-    return guarded(file, "STEP", [](const std::string& path, ImportResult& result) {
+    return guarded(file, "STEP", [&file](const std::string& path, ImportResult& result) {
+        result.error = stepProblem(file);
+        if (!result.error.empty()) {
+            return;
+        }
         STEPCAFControl_Reader reader;
         reader.SetColorMode(true);
         reader.SetNameMode(true);

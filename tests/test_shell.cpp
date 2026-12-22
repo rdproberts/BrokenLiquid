@@ -10,6 +10,7 @@
 #include "sketch/Geometry.h"
 
 #include <BRepPrimAPI_MakeBox.hxx>
+#include <BRepPrimAPI_MakeCylinder.hxx>
 #include <TopExp_Explorer.hxx>
 #include <TopoDS.hxx>
 
@@ -212,17 +213,24 @@ TEST(Shell, OpensAFaceBetweenRounds) {
                 roundedBoxVolume(64, 44, 24, 5) - roundedBoxVolume(60, 40, 20, 3) - 54.0 * 34.0 * 2.0, 1e-3);
 }
 
-// Walls as thick as the rounds or thicker cannot go round them inwards. Said at once: OCCT's offset
-// of the whole body took minutes over a round it shrinks to nothing.
-TEST(Shell, WallsThickerThanARoundSaySo) {
+// Walls as thick as the rounds or thicker close up behind them, with sharp corners inside. A pin no
+// thicker than its walls leaves nothing. At once: OCCT's offset of the whole body took minutes over a
+// round it shrinks to nothing.
+TEST(Shell, WallsThickerThanARoundAreSharpInside) {
     for (const double radius : {1.0, 2.0}) {
         const kernel::NamedShape rounded = roundedBox(radius);
         std::string error;
         const auto start = std::chrono::steady_clock::now();
-        EXPECT_TRUE(kernel::shell(rounded, {topFace(rounded)}, 2.0, false, "S", &error).isNull());
+        const kernel::NamedShape in = kernel::shell(rounded, {topFace(rounded)}, 2.0, false, "S", &error);
+        ASSERT_FALSE(in.isNull()) << error;
         EXPECT_LT(std::chrono::steady_clock::now() - start, std::chrono::duration<double>(bl::test::timeLimit(10.0)));
-        EXPECT_NE(error.find("thicker than the radius of a curved face"), std::string::npos) << error;
+        EXPECT_TRUE(kernel::computeStats(in.shape).valid);
+        EXPECT_NEAR(kernel::computeStats(in.shape).volume, roundedBoxVolume(60, 40, 20, radius) - 56.0 * 36.0 * 18.0, 1e-3);
     }
+    const kernel::NamedShape pin = kernel::namedImport(BRepPrimAPI_MakeCylinder(2.0, 20.0).Shape(), "Pin");
+    std::string error;
+    EXPECT_TRUE(kernel::shell(pin, {topFace(pin)}, 2.0, false, "S", &error).isNull());
+    EXPECT_NE(error.find("thicker than the radius of a curved face"), std::string::npos) << error;
 }
 
 // Long operations ask the stop check (the app: Esc held down) and fail saying they were stopped.

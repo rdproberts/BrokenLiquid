@@ -1,6 +1,7 @@
 #include "kernel/Threads.h"
 
 #include "kernel/Curves.h"
+#include "kernel/Naming.h"
 
 #include <BRepAdaptor_Surface.hxx>
 #include <BRepAlgoAPI_Cut.hxx>
@@ -12,6 +13,12 @@
 #include <BRepTools.hxx>
 #include <gp_Cylinder.hxx>
 #include <Standard_Failure.hxx>
+#include <BRepAdaptor_Curve.hxx>
+#include <BRep_Tool.hxx>
+#include <Geom2d_Curve.hxx>
+#include <TopExp_Explorer.hxx>
+#include <TopoDS.hxx>
+#include <TopoDS_Edge.hxx>
 #include <TopoDS_Wire.hxx>
 
 #include <algorithm>
@@ -33,7 +40,7 @@ std::string fixed(double v) {
 
 } // namespace
 
-std::optional<ThreadSeat> threadSeat(const TopoDS_Face& face) {
+std::optional<ThreadSeat> threadSeat(const TopoDS_Face& face, const TopoDS_Shape& body) {
     const BRepAdaptor_Surface surface(face);
     if (surface.GetType() != GeomAbs_Cylinder) {
         return std::nullopt;
@@ -54,6 +61,62 @@ std::optional<ThreadSeat> threadSeat(const TopoDS_Face& face) {
     }
     const gp_Vec axis(seat.axes.Direction()), toMiddle(seat.axes.Location(), middle);
     seat.internal = normal.Dot(toMiddle - axis * toMiddle.Dot(axis)) < 0;
+    if (body.IsNull()) {
+        return seat;
+    }
+    // An end is open when the body turns away from the cylinder at every edge there: the end of a shaft or
+    // of a through hole, but not a shoulder, the floor of a hole or a round that runs on from the face.
+    bool closed[2] = {false, false}, any[2] = {false, false};
+    for (TopExp_Explorer it(face, TopAbs_EDGE); it.More(); it.Next()) {
+        const TopoDS_Edge& edge = TopoDS::Edge(it.Current());
+        if (BRep_Tool::Degenerated(edge) || BRep_Tool::IsClosed(edge, face)) {
+            continue;
+        }
+        const BRepAdaptor_Curve curve(edge);
+        gp_Pnt at;
+        gp_Vec way;
+        curve.D1(0.5 * (curve.FirstParameter() + curve.LastParameter()), at, way);
+        if (std::abs(way.Dot(axis)) > 0.99 * way.Magnitude()) {
+            continue; // along the cylinder: the side of a keyway
+        }
+        const double along = gp_Vec(seat.axes.Location(), at).Dot(axis);
+        const int end = along - seat.from < seat.to - along ? 0 : 1;
+        any[end] = true;
+        bool away = false;
+        for (const TopoDS_Face& side : adjacentFaces(body, edge)) {
+            if (side.IsSame(face)) {
+                continue;
+            }
+            // Into the other face from the edge, against the way out of the cylinder there.
+            for (TopExp_Explorer e(side.Oriented(TopAbs_FORWARD), TopAbs_EDGE); e.More(); e.Next()) {
+                if (!e.Current().IsSame(edge)) {
+                    continue;
+                }
+                double first = 0, last = 0;
+                const Handle(Geom2d_Curve) rim = BRep_Tool::CurveOnSurface(TopoDS::Edge(e.Current()), side, first, last);
+                if (rim.IsNull()) {
+                    break;
+                }
+                const gp_Pnt2d uv = rim->Value(0.5 * (first + last));
+                gp_Pnt p;
+                gp_Vec su, sv;
+                BRepAdaptor_Surface(side).D1(uv.X(), uv.Y(), p, su, sv);
+                gp_Vec inwards = su.Crossed(sv).Crossed(e.Current().Orientation() == TopAbs_REVERSED ? -way : way);
+                gp_Vec out(seat.axes.Location(), at);
+                out -= axis * out.Dot(axis);
+                if (seat.internal) {
+                    out.Reverse();
+                }
+                if (inwards.Magnitude() > 1e-12 && out.Magnitude() > 1e-12) {
+                    away = inwards.Normalized().Dot(out.Normalized()) < -0.02;
+                }
+                break;
+            }
+        }
+        closed[end] = closed[end] || !away;
+    }
+    seat.openFrom = any[0] && !closed[0];
+    seat.openTo = any[1] && !closed[1];
     return seat;
 }
 
@@ -124,9 +187,13 @@ TopoDS_Shape threadGroove(const gp_Ax3& start, double radius, const ThreadCut& t
     try {
         const gp_Dir along = start.Direction();
         const gp_Vec axial(along), out(start.XDirection());
-        // The groove's centre runs from a pitch before the start (so the thread runs out of that end)
-        // to half a pitch short of its end.
-        const double from = -p, to = t.length - p / 2.0;
+        // The groove's centre runs to a pitch past an open end (so the thread runs out of it) and stops
+        // half a pitch short of any other.
+        const double from = t.openStart ? -p : p / 2.0, to = t.openEnd ? t.length + p : t.length - p / 2.0;
+        if (to - from < 0.01 * p) {
+            error = "The thread is too short: it needs more than a pitch (" + fixed(p) + " mm).";
+            return {};
+        }
         const gp_Ax3 place(start.Location().Translated(axial * from), along, start.XDirection());
         HelixSizes h;
         h.radius = f.major / 2.0;
@@ -162,11 +229,13 @@ TopoDS_Shape threadGroove(const gp_Ax3& start, double radius, const ThreadCut& t
             return sweep.Shape();
         }
         // A shaft wider than the thread is first turned down to it over the thread's length.
-        gp_Ax2 base(start.Location().Translated(-axial * p), along, start.XDirection());
+        const double sleeveFrom = t.openStart ? -p : 0.0, sleeveTo = t.openEnd ? t.length + p : t.length;
+        gp_Ax2 base(start.Location().Translated(axial * sleeveFrom), along, start.XDirection());
         base.Rotate(gp_Ax1(base.Location(), along), 2.0); // its seam off the groove's end face
-        const TopoDS_Shape sleeve = BRepAlgoAPI_Cut(BRepPrimAPI_MakeCylinder(base, radius + p, t.length + p).Shape(),
-                                                    BRepPrimAPI_MakeCylinder(base, major, t.length + p).Shape())
-                                        .Shape();
+        const TopoDS_Shape sleeve =
+            BRepAlgoAPI_Cut(BRepPrimAPI_MakeCylinder(base, radius + p, sleeveTo - sleeveFrom).Shape(),
+                            BRepPrimAPI_MakeCylinder(base, major, sleeveTo - sleeveFrom).Shape())
+                .Shape();
         BRepAlgoAPI_Fuse both(sleeve, sweep.Shape());
         if (!both.IsDone() || !BRepCheck_Analyzer(both.Shape()).IsValid()) {
             error = "The thread could not be cut. Check its size and pitch.";

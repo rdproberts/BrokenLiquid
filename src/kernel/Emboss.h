@@ -10,6 +10,9 @@
 
 namespace bl::kernel {
 
+// What a shape of this height on the face adds, or takes away, when all of it is on the face.
+double embossVolume(const Profile& profile, const TopoDS_Face& face, double height);
+
 // The solid an emboss adds (height > 0) or an engraving cuts (height < 0, as deep as -height): the
 // profile's faces laid on `face` (flat and parallel to the sketch, or a cylinder whose axis lies
 // along the sketch plane) and thickened out of the material or into it. It reaches a little into

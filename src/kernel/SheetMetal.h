@@ -51,6 +51,7 @@ struct BendLine {
 
 struct FlatPattern {
     NamedShape blank;
+    TopoDS_Shape folded; // the body it was made of
     gp_Ax3 axes;
     double grain = 0; // degrees from X in the plane of the fixed face
     std::vector<BendLine> lines;

@@ -35,8 +35,9 @@ JointCuts jointCuts(const NamedShape& first, const NamedShape& second, const Joi
 // through the corner, and a square-cornered part fits the pocket. The hole's centre lies on the
 // corner's bisector, its rim through the corner line. Returns the tool to cut away (faces named
 // "<key>/Relief(<edge name>)"), null with `error` when there is no such corner; `corners` counts
-// them.
-NamedShape dogboneTool(const NamedShape& body, const gp_Dir& direction, double toolDiameter,
-                       const std::string& key, int& corners, std::string& error);
+// them, `tight` those left alone as the tool does not fit between the walls there. The tool comes from the
+// side `direction` points to, and leaves pockets that open on the other side only, unless `bothSides`.
+NamedShape dogboneTool(const NamedShape& body, const gp_Dir& direction, bool bothSides, double toolDiameter,
+                       const std::string& key, int& corners, int& tight, std::string& error);
 
 } // namespace bl::kernel

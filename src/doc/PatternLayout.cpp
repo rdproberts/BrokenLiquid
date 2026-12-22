@@ -9,6 +9,7 @@
 #include <BRepClass_FaceClassifier.hxx>
 #include <BRepExtrema_DistShapeShape.hxx>
 #include <BRepPrimAPI_MakePrism.hxx>
+#include <BRepTools.hxx>
 #include <BRepTools_WireExplorer.hxx>
 #include <BRep_Builder.hxx>
 #include <BRep_Tool.hxx>
@@ -19,6 +20,8 @@
 #include <TopExp_Explorer.hxx>
 #include <TopoDS.hxx>
 #include <TopoDS_Compound.hxx>
+#include <TopoDS_Iterator.hxx>
+#include <TopoDS_Wire.hxx>
 #include <gp_Pnt2d.hxx>
 #include <gp_Quaternion.hxx>
 #include <gp_Vec2d.hxx>
@@ -258,6 +261,46 @@ std::vector<Site> sites(const PatternParams& p, const Bnd_Box& bounds, QString& 
     return out;
 }
 
+// The flat face without the holes the seeds themselves made in it: a boss stands in one, a cut is one.
+TopoDS_Face withoutFootprint(const TopoDS_Face& face, const Shapes& bodies, const std::vector<QUuid>& seeds) {
+    const kernel::NamedShape* body = nullptr;
+    for (const kernel::NamedShape* shape : bodies) {
+        for (TopExp_Explorer it(shape->shape, TopAbs_FACE); it.More() && !body; it.Next()) {
+            body = it.Current().IsSame(face) ? shape : nullptr;
+        }
+    }
+    if (!body) {
+        return face;
+    }
+    std::vector<std::string> keys;
+    for (const QUuid& id : seeds) {
+        keys.push_back(namingKey(id) + "/");
+    }
+    const auto ofSeed = [&](const TopoDS_Shape& wire) {
+        for (TopExp_Explorer it(wire, TopAbs_EDGE); it.More(); it.Next()) {
+            for (const TopoDS_Face& side : kernel::adjacentFaces(body->shape, TopoDS::Edge(it.Current()))) {
+                const std::vector<std::string> names = body->namesOf(side);
+                if (!side.IsSame(face) && std::none_of(names.begin(), names.end(), [&](const std::string& name) {
+                        return std::any_of(keys.begin(), keys.end(), [&](const std::string& key) { return name.starts_with(key); });
+                    })) {
+                    return false;
+                }
+            }
+        }
+        return true;
+    };
+    const TopoDS_Wire outer = BRepTools::OuterWire(face);
+    TopoDS_Face plain = TopoDS::Face(face.EmptyCopied().Oriented(TopAbs_FORWARD));
+    BRep_Builder builder;
+    for (TopoDS_Iterator it(face.Oriented(TopAbs_FORWARD)); it.More(); it.Next()) {
+        if (it.Value().IsSame(outer) || !ofSeed(it.Value())) {
+            builder.Add(plain, it.Value());
+        }
+    }
+    plain.Orientation(face.Orientation());
+    return plain;
+}
+
 PatternMoves fillRegion(const PatternParams& p, const SketchFeature* sketch, const Shapes& bodies,
                         const PartModel& model, const BuildState& state, QString& why, bool& repaired) {
     if (p.features.empty()) {
@@ -281,7 +324,7 @@ PatternMoves fillRegion(const PatternParams& p, const SketchFeature* sketch, con
         if (const auto flat = kernel::planeOfFace(r.face)) {
             repaired |= r.status != kernel::RefStatus::Exact;
             plane = kernel::sketchAxesOnFace(*flat);
-            faces.push_back(r.face);
+            faces.push_back(withoutFootprint(r.face, bodies, p.features));
         }
     }
     if (faces.empty()) {

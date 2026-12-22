@@ -40,6 +40,7 @@
 #include <numbers>
 #include <utility>
 
+#include "kernel/Mesher.h"
 #include "render/NativeWindow.h"
 
 namespace bl::render {
@@ -128,6 +129,7 @@ OcctViewer::OcctViewer(QWidget* parent) : QOpenGLWidget(parent) {
     // meshes one face after another. In parallel, a fillet preview's faces on a large body show in
     // about 15 ms instead of 80.
     BRepMesh_IncrementalMesh::SetParallelDefault(true);
+    kernel::triangulateForDisplay();
     m_view = m_viewer->CreateView();
     m_view->SetImmediateUpdate(false);
     m_view->ChangeRenderingParams().NbMsaaSamples = 4;

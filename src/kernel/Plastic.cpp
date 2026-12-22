@@ -8,6 +8,7 @@
 #include <BRepBuilderAPI_MakeEdge.hxx>
 #include <BRepBuilderAPI_MakeFace.hxx>
 #include <BRepBuilderAPI_MakeWire.hxx>
+#include <BRepClass3d_SolidClassifier.hxx>
 #include <BRepClass_FaceClassifier.hxx>
 #include <BRepOffsetAPI_MakePipeShell.hxx>
 #include <BRepPrimAPI_MakeCone.hxx>
@@ -170,6 +171,24 @@ NamedShape lipTool(const TopoDS_Face& face, const std::vector<TopoDS_Edge>& chai
     const double mid = (first + last) / 2;
     const auto test = curve.Value(mid).Translated(side(mid) * (0.01 * p.width));
     const bool left = BRepClass_FaceClassifier(face, test, 1e-8).State() == TopAbs_IN;
+    // On the inside of a round, the far side of the lip must not pass the centre.
+    const double widest = (p.outside ? 0 : p.width) + p.width + (cutter ? p.clearance : 0);
+    for (BRepTools_WireExplorer it(wire); it.More(); it.Next()) {
+        BRepAdaptor_Curve round(it.Current());
+        const double way = (it.Current().Orientation() == TopAbs_REVERSED) == backwards ? 1 : -1;
+        const double from = round.FirstParameter(), to = round.LastParameter();
+        for (int i = 0; i <= 32; ++i) {
+            gp_Pnt pt;
+            gp_Vec d1, d2;
+            round.D2(from + (to - from) * i / 32, pt, d1, d2);
+            if (d1.Magnitude() < 1e-9) {
+                continue;
+            }
+            const auto in = normal.Crossed(d1).Normalized() * (left ? way : -way);
+            const double bend = d2.Dot(in) / d1.SquareMagnitude();
+            require(bend * widest < 1 - 1e-6, "The lip is wider than the round it follows. Reduce its width.");
+        }
+    }
     const auto start = backwards ? last : first;
     const auto inward = side(start) * (left ? 1 : -1);
     const double offset = p.outside ? 0 : p.width;
@@ -278,6 +297,7 @@ NamedShape mountingBoss(const NamedShape& body, const gp_Ax3& axes, const Plasti
     require(p.ribHeight <= p.height && p.ribThickness < top * 2,
             "Keep the ribs below the top and narrower than the boss.");
     const double inner = (top + coreDiameter / 2) / 2;
+    const double half = p.ribThickness / 2;
     IntCurvesFace_ShapeIntersector ray;
     if (p.toWalls) {
         ray.Load(body.shape, tol);
@@ -292,10 +312,24 @@ NamedShape mountingBoss(const NamedShape& body, const gp_Ax3& axes, const Plasti
         const auto out = axes.XDirection().Rotated(axes.Axis(), 2 * std::numbers::pi * i / p.ribs);
         const auto across = up.Crossed(gp_Vec(out)) * p.ribThickness;
         double reach = root + p.ribLength;
+        bool slanted = false;
         if (p.toWalls) {
-            ray.Perform(gp_Lin(axes.Location().Translated(up * p.ribHeight / 2), out), root, kModelLimit);
-            require(ray.IsDone() && ray.NbPnt(), "A rib has no wall to meet. Choose a fixed rib length.");
-            reach = ray.WParameter(1);
+            // The wall can lean or curve: go to its furthest place and cut the rib off along it.
+            double least = kModelLimit, most = 0;
+            for (const double z : {0.01, 0.5, 0.99}) {
+                for (const double y : {-0.99, 0.0, 0.99}) {
+                    const auto from = axes.Location().Translated(up * (z * p.ribHeight) + across * (0.5 * y));
+                    ray.Perform(gp_Lin(from, out), root, kModelLimit);
+                    if (ray.IsDone() && ray.NbPnt()) {
+                        least = std::min(least, ray.WParameter(1));
+                        most = std::max(most, ray.WParameter(1));
+                    } else {
+                        require(z != 0.5 || y != 0, "A rib has no wall to meet. Choose a fixed rib length.");
+                    }
+                }
+            }
+            slanted = most - least > 1e-7;
+            reach = slanted ? most + 0.05 * (most - least) + half * 0.01 : most;
         } else {
             positive(p.ribLength);
         }
@@ -312,7 +346,25 @@ NamedShape mountingBoss(const NamedShape& body, const gp_Ax3& axes, const Plasti
         points.push_back(corner(root, p.ribHeight));
         points.push_back(corner(inner, p.ribHeight));
         roles.insert(roles.end(), {"Slope", "Top", "Root"});
-        const auto tool = prism(outline(points, roles), across, key + "/Rib(" + std::to_string(i) + ")");
+        auto tool = prism(outline(points, roles), across, key + "/Rib(" + std::to_string(i) + ")");
+        if (slanted) {
+            const auto pieces = cut(tool, body, nullptr);
+            const gp_Pnt start = axes.Location().Translated(gp_Vec(out) * (inner * 0.99 + root * 0.01) + up * p.ribHeight / 2);
+            tool = {};
+            for (TopExp_Explorer it(pieces.shape, TopAbs_SOLID); it.More() && tool.isNull(); it.Next()) {
+                if (BRepClass3d_SolidClassifier(it.Current(), start, tol).State() != TopAbs_OUT) {
+                    tool.shape = it.Current();
+                    for (TopExp_Explorer face(tool.shape, TopAbs_FACE); face.More(); face.Next()) {
+                        for (const auto& name : pieces.namesOf(face.Current())) {
+                            if (name.starts_with(key)) {
+                                tool.add(TopoDS::Face(face.Current()), name);
+                            }
+                        }
+                    }
+                }
+            }
+            require(!tool.isNull(), "A rib does not meet its wall. Choose a fixed rib length.");
+        }
         builder.Add(all, tool.shape);
         ribs.faces.insert(ribs.faces.end(), tool.faces.begin(), tool.faces.end());
     }

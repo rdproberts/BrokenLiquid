@@ -33,7 +33,9 @@ public:
     // Runs `change` on a copy of the model. If it returns true and changed what the drawing is made
     // of, the copy is rebuilt and becomes current, with an undo entry named `label`. Returns whether
     // it applied.
-    bool transact(const QString& label, const std::function<bool(DrawingModel&)>& change);
+    // `accept` looks at the rebuilt copy first: when it returns false nothing is changed or recorded.
+    bool transact(const QString& label, const std::function<bool(DrawingModel&)>& change,
+                  const std::function<bool(const DrawingModel&)>& accept = {});
 
     // Dragging and previews: the model as it was with `change` made, without an undo step. Each call
     // starts again from that model; endPreview() records the last one as one step, cancelPreview()

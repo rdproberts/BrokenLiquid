@@ -271,7 +271,7 @@ TEST(SketchSplines, RegionsAndProfiles) {
     ASSERT_EQ(split.regions.size(), 2u);
     EXPECT_NEAR(std::abs(split.regions[0].area) + std::abs(split.regions[1].area), 50.0, 1e-6);
     const kernel::Profile both = kernel::buildProfile(r, kFront, split, {0, 1}, &error);
-    ASSERT_EQ(both.faces.size(), 2u) << error;
+    ASSERT_EQ(both.faces.size(), 1u) << error; // neighbours are joined: they extrude to one body
     const kernel::NamedShape slab = kernel::extrude(both, gp::DZ(), 1.0, "E", "S", &error);
     ASSERT_FALSE(slab.isNull()) << error;
     EXPECT_TRUE(kernel::computeStats(slab.shape).valid);

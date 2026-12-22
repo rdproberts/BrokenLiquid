@@ -8,6 +8,7 @@
 #include <QStringList>
 
 #include <algorithm>
+#include <cmath>
 #include <utility>
 
 namespace bl::mcp {
@@ -16,9 +17,6 @@ namespace {
 // The versions of the protocol this server speaks, newest first. A client asking for another one
 // is answered with the newest, and decides itself whether to go on.
 const char* const kVersions[] = {"2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"};
-
-// The longest text a tool gives back: more fills the assistant's context and says little.
-constexpr qsizetype kLongest = 60000;
 
 const char* const kInstructions = R"(BrokenLiquid is a parametric 3D CAD program: parts built from sketches and features, assemblies of parts, and drawings of both. You are working %1.
 
@@ -54,6 +52,7 @@ def _bl_inspect():
                 print(f"    {line}")
 
     import os
+    import brokenliquid as bl
     print(f"Working folder (where relative paths start): {os.getcwd()}")
     documents = bl.documents()
     if not documents:
@@ -120,12 +119,10 @@ QByteArray failure(const QJsonValue& id, int code, const QString& message) {
     return line(QJsonObject{{"jsonrpc", "2.0"}, {"id", id}, {"error", QJsonObject{{"code", code}, {"message", message}}}});
 }
 
-QString shortened(QString text) {
-    if (text.size() <= kLongest) {
-        return text;
-    }
-    const qsizetype keep = kLongest / 2;
-    return text.left(keep) + QStringLiteral("\n... (%1 characters left out) ...\n").arg(text.size() - 2 * keep) + text.right(keep);
+QString shortened(const QString& text) {
+    Printed kept;
+    kept.add(text);
+    return kept.text();
 }
 
 QJsonObject result(const Reply& reply) {
@@ -144,6 +141,24 @@ QJsonObject result(const Reply& reply) {
 }
 
 } // namespace
+
+void Printed::add(const QString& text) {
+    constexpr qsizetype half = kLongestText / 2;
+    const qsizetype first = std::min(text.size(), half - m_start.size());
+    m_start += QStringView(text).left(first);
+    m_end += QStringView(text).mid(first);
+    if (m_end.size() > 4 * half) { // not at every line
+        m_left += m_end.size() - half;
+        m_end = m_end.right(half);
+    }
+}
+
+QString Printed::text() const {
+    constexpr qsizetype half = kLongestText / 2;
+    const qsizetype left = m_left + std::max<qsizetype>(0, m_end.size() - half);
+    return left == 0 ? m_start + m_end
+                     : m_start + QStringLiteral("\n... (%1 characters left out) ...\n").arg(left) + m_end.right(half);
+}
 
 Server::Server(Backend& backend, QString reference) : m_backend(backend), m_reference(std::move(reference)) {}
 
@@ -226,17 +241,27 @@ QJsonObject Server::callTool(const QString& name, const QJsonObject& arguments) 
         return result(Reply{referenceFor(m_reference, arguments.value("search").toString()), false, {}});
     }
     if (name != QLatin1String("picture")) return result({QStringLiteral("Unknown tool."), true, {}});
+    const auto wrong = [&arguments](const char* what, QJsonValue::Type type) {
+        const QJsonValue v = arguments.value(QLatin1String(what));
+        return !v.isUndefined() && !v.isNull() && v.type() != type;
+    };
+    if (wrong("view", QJsonValue::String) || wrong("fit", QJsonValue::String)) {
+        return result(Reply{QStringLiteral("`view` and `fit` are texts."), true, {}});
+    }
+    const double size = arguments.value("size").toDouble(800.0);
+    if (wrong("size", QJsonValue::Double) || !(size >= 200.0 && size <= 1200.0) || size != std::floor(size)) {
+        return result(Reply{QStringLiteral("`size` is a whole number of pixels, 200 to 1200."), true, {}});
+    }
     const QString view = arguments.value("view").toString(QStringLiteral("iso"));
     static const QStringList views{"iso", "front", "back", "top", "bottom", "left", "right"};
     if (!views.contains(view)) {
         return result(Reply{QStringLiteral("`view` is one of: %1.").arg(views.join(QStringLiteral(", "))), true, {}});
     }
-    const int size = std::clamp(arguments.value("size").toInt(800), 200, 1200);
     const QString fit = arguments.value("fit").toString(QStringLiteral("auto"));
     if (fit != QLatin1String("auto") && fit != QLatin1String("keep")) {
         return result(Reply{QStringLiteral("`fit` is auto or keep."), true, {}});
     }
-    return result(m_backend.picture(view, size, fit == QLatin1String("keep")));
+    return result(m_backend.picture(view, static_cast<int>(size), fit == QLatin1String("keep")));
 }
 
 QByteArray Server::handle(const QByteArray& message) {
@@ -285,6 +310,27 @@ QByteArray Server::handle(const QByteArray& message) {
         return answer(id, callTool(name, params.value("arguments").toObject()));
     }
     return failure(id, -32601, QStringLiteral("Method not found: %1").arg(method));
+}
+
+bool Server::handleAtOnce(const QByteArray& message, const QByteArray& running, std::deque<QByteArray>& waiting, QByteArray* reply) {
+    const QJsonObject m = QJsonDocument::fromJson(message).object();
+    const QString method = m.value("method").toString();
+    if (method == QLatin1String("ping") && m.contains("id")) {
+        *reply = answer(m.value("id"), {});
+        return true;
+    }
+    if (method == QLatin1String("notifications/cancelled")) {
+        const QJsonValue id = m.value("params").toObject().value("requestId");
+        const auto isIt = [&id](const QByteArray& other) {
+            return !other.isEmpty() && !id.isUndefined() && QJsonDocument::fromJson(other).object().value("id") == id;
+        };
+        if (isIt(running)) {
+            m_backend.setInterrupted(true);
+        }
+        std::erase_if(waiting, isIt);
+        return true;
+    }
+    return false;
 }
 
 } // namespace bl::mcp

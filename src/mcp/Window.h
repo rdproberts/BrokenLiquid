@@ -10,6 +10,7 @@
 
 #include <QJsonObject>
 
+#include <atomic>
 #include <memory>
 
 class QLocalSocket;
@@ -51,6 +52,7 @@ public:
     ~AutoBackend() override;
 
     Reply python(const QString& code) override;
+    void setInterrupted(bool on) override;
     Reply picture(const QString& view, int size, bool keep) override;
     QString where() const override;
 
@@ -63,6 +65,8 @@ private:
 
     mutable WindowBackend m_window;
     std::unique_ptr<HeadlessBackend> m_headless; // made when first needed
+    std::atomic<Backend*> m_running{nullptr};    // where a script runs now
+    std::atomic<bool> m_interrupted{false};
     bool m_lost = false;                         // the window was closed while in use
 };
 

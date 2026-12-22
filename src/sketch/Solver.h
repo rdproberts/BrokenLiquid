@@ -46,6 +46,7 @@ struct SolveResult {
     std::vector<Id> conflicting; // cannot all hold together (only when not converged)
     std::vector<Id> redundant;   // implied by earlier constraints (converged but over-defined)
     std::vector<Id> defined;     // points and curves that can no longer move
+    Id collapsed = 0;            // the relations can only be met with this curve shrunk to nothing (not converged)
 
     bool isDefined(Id id) const;
 };

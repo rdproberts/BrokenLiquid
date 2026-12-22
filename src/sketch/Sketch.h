@@ -159,6 +159,12 @@ struct Pattern {
 };
 // How many instances along each direction (a circular pattern has one row), the seed's included.
 inline int patternRows(const Pattern& p) { return p.kind == PatternKind::Linear ? p.count2 : 1; }
+// The most places a pattern may have; whether its counts are in range.
+constexpr int kMaxPatternPlaces = 10000;
+inline bool countsFit(const Pattern& p) {
+    return p.count >= 1 && patternRows(p) >= 1 && static_cast<long long>(p.count) * patternRows(p) >= 2 &&
+           static_cast<long long>(p.count) * patternRows(p) <= kMaxPatternPlaces;
+}
 // The angle between neighbouring places of a circular pattern (0 for a linear one).
 double patternStep(const Pattern& p);
 
@@ -321,6 +327,8 @@ public:
     // and fills `error` when the data does not fit.
     nlohmann::json toJson() const;
     static bool fromJson(const nlohmann::json& j, Sketch& out, std::string* error = nullptr);
+    // Why fromJson would refuse this sketch once written; empty when it would not.
+    std::string problem() const;
 
 private:
     int nextNumber(int kind) { return ++m_counters[kind]; }

@@ -141,6 +141,7 @@ struct Mate {
 //
 // A placement cannot mirror, so a mirrored copy is the same part turned: its mirror image when the
 // part is the same on both sides of one of its own planes (most are), turned over when it is not.
+constexpr int kMaxPatternCount = 1000; // of each component, the one there is counted
 struct ComponentPattern {
     enum class Kind { Linear, Circular, Mirror };
     QUuid id = QUuid::createUuid();

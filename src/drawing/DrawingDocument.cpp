@@ -59,13 +59,17 @@ void DrawingDocument::setSheetIndex(int index) {
     }
 }
 
-bool DrawingDocument::transact(const QString& label, const std::function<bool(DrawingModel&)>& change) {
+bool DrawingDocument::transact(const QString& label, const std::function<bool(DrawingModel&)>& change,
+                                const std::function<bool(const DrawingModel&)>& accept) {
     cancelPreview();
     DrawingModel next = m_model;
     if (!change(next) || next.sheets.empty() || sameInput(next, m_model)) {
         return false;
     }
     rebuild(next, m_cache, folder());
+    if (accept && !accept(next)) {
+        return false;
+    }
     spdlog::debug("transaction '{}' on {}", label.toStdString(), title().toStdString());
     m_history.push(label.toStdString(), m_model, next);
     setModel(std::move(next));

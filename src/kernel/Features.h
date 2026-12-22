@@ -115,6 +115,11 @@ NamedShape trimByFace(const NamedShape& prism, const TopoDS_Face& surface, const
 NamedShape draft(const NamedShape& body, const std::vector<TopoDS_Face>& faces, const gp_Pln& neutral,
                  const gp_Dir& pull, double angleDegrees, const std::string& feature, std::string* error = nullptr);
 
+// Drafts the `sides` of an extrusion, as draft() does. What grows into each other is joined; sides that
+// would run through each other or close to a point before the end are refused.
+NamedShape draftExtrusion(const NamedShape& extrusion, const std::vector<TopoDS_Face>& sides, const gp_Pln& neutral,
+                          const gp_Dir& pull, double angleDegrees, const std::string& feature, std::string* error = nullptr);
+
 // The path of a sweep: the sketch's non-construction lines, arcs and circles on `plane`, joined
 // end to end into one wire. Null, with `error`, if they do not make a single chain.
 TopoDS_Wire pathWire(const sketch::Sketch& sketch, const gp_Ax3& plane, std::string* error = nullptr);

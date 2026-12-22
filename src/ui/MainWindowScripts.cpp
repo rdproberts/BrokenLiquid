@@ -219,6 +219,7 @@ mcp::Reply MainWindow::runForAssistant(const QString& code) {
         return {tr("Python could not be started in BrokenLiquid."), true, {}};
     }
     mcp::Reply reply;
+    mcp::Printed printed; // what goes to the assistant: the start and the end of a long output
     bool ran = false;
     python::Interpreter& python = python::Interpreter::instance();
     showStatus(tr("An assistant is working. Hold Esc to stop it."), 0);
@@ -230,11 +231,12 @@ mcp::Reply MainWindow::runForAssistant(const QString& code) {
             shown += (i == 0 ? QStringLiteral(">>> ") : QStringLiteral("... ")) + lines[i] + QLatin1Char('\n');
         }
         writeConsole(shown, false);
-        python.setOutput([this, &reply](const QString& text, bool error) {
-            reply.text += text;
+        python.setOutput([this, &printed](const QString& text, bool error) {
+            printed.add(text);
             writeConsole(text, error);
         });
         reply.error = python.runKept(code) != 0;
+        reply.text = printed.text();
         python.setOutput([this](const QString& text, bool error) { writeConsole(text, error); });
     }); // in m_scriptFolder, which follows os.chdir()
     if (!ran) {

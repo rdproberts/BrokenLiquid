@@ -1,9 +1,9 @@
 #include "kernel/Thumbnail.h"
 
 #include "kernel/Export.h"
+#include "kernel/Mesher.h"
 
 #include <BRepBndLib.hxx>
-#include <BRepMesh_IncrementalMesh.hxx>
 #include <BRep_Tool.hxx>
 #include <Bnd_Box.hxx>
 #include <Poly_PolygonOnTriangulation.hxx>
@@ -87,7 +87,7 @@ void collect(const ThumbnailItem& item, const Axes& axes, std::vector<Triangle>&
             return;
         }
         shape = detachedCopy(item.shape); // not into the shape the model has
-        BRepMesh_IncrementalMesh(shape, std::max(1e-4, std::sqrt(box.SquareExtent()) * 0.004), false, 0.35, true);
+        triangulate(shape, std::max(1e-4, std::sqrt(box.SquareExtent()) * 0.004), 0.35);
     }
     size_t index = 0;
     for (TopExp_Explorer it(shape, TopAbs_FACE); it.More(); it.Next(), ++index) {

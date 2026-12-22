@@ -45,6 +45,10 @@ void PySketch::edit(const QString& label, const std::function<void(Sketch&)>& ch
         doc::SketchFeature& s = *m.sketch(id);
         change(s.sketch);
         const ::bl::sketch::SolveResult r = ::bl::sketch::solve(s.sketch);
+        if (r.collapsed) {
+            fail(QStringLiteral("%1 cannot be solved this way: %2 would shrink to nothing.")
+                     .arg(s.name, QString::fromStdString(s.sketch.name(r.collapsed))));
+        }
         if (!r.converged) {
             QStringList names;
             for (const Id c : r.conflicting) {
@@ -156,17 +160,70 @@ void construct(Sketch& s, Id id, bool on) {
     }
 }
 
-void relate(const PySketch& sketch, ConstraintType type, const std::vector<PyEntity>& items) {
-    std::vector<Id> ids;
-    for (const PyEntity& e : items) {
-        ids.push_back(idOf(sketch, e));
+// One relation for each of `sets`, all of them or, when one is refused, none.
+void relateEach(const PySketch& sketch, ConstraintType type, const std::vector<std::vector<PyEntity>>& sets) {
+    std::vector<std::vector<Id>> ids;
+    for (const std::vector<PyEntity>& items : sets) {
+        std::vector<Id>& refs = ids.emplace_back();
+        for (const PyEntity& e : items) {
+            refs.push_back(idOf(sketch, e));
+            if (std::count(refs.begin(), refs.end(), refs.back()) > 1) {
+                throw Error("A relation is between different curves or points, not of one with itself.");
+            }
+        }
+    }
+    if (ids.empty()) {
+        return;
     }
     sketch.edit(QStringLiteral("Add Relation"), [&](Sketch& s) {
-        const Id added = s.addRelation(type, ids);
-        if (!added || !::bl::sketch::holdsAnything(s, *s.constraint(added))) {
-            fail(QStringLiteral("%1 does not fit what it was given.").arg(QLatin1String(::bl::sketch::typeName(type))));
+        for (const std::vector<Id>& refs : ids) {
+            const Id added = s.addRelation(type, refs);
+            if (!added || !::bl::sketch::holdsAnything(s, *s.constraint(added))) {
+                fail(QStringLiteral("%1 does not fit what it was given.").arg(QLatin1String(::bl::sketch::typeName(type))));
+            }
         }
     });
+}
+
+void relate(const PySketch& sketch, ConstraintType type, const std::vector<PyEntity>& items) {
+    relateEach(sketch, type, {items});
+}
+
+// Joins points `made` was drawn with to the sketch points they were given as: to the point of the new
+// curves that is there, or for a centre no curve has, to a construction point of its own.
+void joinMade(Sketch& s, const std::vector<Id>& made, const Spot& to) {
+    if (!to.point) {
+        return;
+    }
+    for (const Id id : made) {
+        const Curve* c = s.curve(id);
+        for (const Id p : {c ? c->p1 : 0, c ? c->p2 : 0, c ? c->center : 0}) {
+            if (p && ::bl::sketch::length(::bl::sketch::pointOf(s, p) - to.at) < 1e-9 * (1.0 + ::bl::sketch::length(to.at))) {
+                s.addRelation(ConstraintType::Coincident, {p, to.point});
+                return;
+            }
+        }
+    }
+}
+
+// The value of a dimension from a script: mm or degrees, checked as the value box of the window does.
+double dimensionValue(const PySketch& sketch, ConstraintType type, const py::object& value) {
+    const bool angle = type == ConstraintType::Angle;
+    const double v = angle ? radiansOf(value) : lengthOf(value, sketch.part.get().units());
+    if (!(v > (angle ? 1e-9 : 1e-7))) {
+        throw Error("A dimension has to be more than 0.");
+    }
+    if (angle && v > std::numbers::pi + 1e-9) {
+        throw Error("An angle between two lines is up to 180 degrees.");
+    }
+    return v;
+}
+
+// Two places a curve is drawn between: they have to be apart.
+void apart(const Spot& a, const Spot& b, const char* what) {
+    if (!(::bl::sketch::length(b.at - a.at) > 1e-7)) {
+        throw Error(what);
+    }
 }
 
 PyDimension dimension(const PySketch& sketch, const PyEntity& a, py::object b, py::object value, const std::string& direction) {
@@ -234,7 +291,7 @@ PyDimension dimension(const PySketch& sketch, const PyEntity& a, py::object b, p
     }
     std::optional<double> wanted;
     if (!value.is_none()) {
-        wanted = type == ConstraintType::Angle ? radiansOf(value) : lengthOf(value, sketch.part.get().units());
+        wanted = dimensionValue(sketch, type, value);
     }
     Id id = 0;
     sketch.edit(QStringLiteral("Add Dimension"), [&](Sketch& m) {
@@ -360,7 +417,11 @@ const ::bl::sketch::Pattern& patternOf(const PyPattern& p) {
 }
 
 void changePattern(const PyPattern& p, const std::function<void(::bl::sketch::Pattern&)>& change) {
-    patternOf(p);
+    ::bl::sketch::Pattern wanted = patternOf(p);
+    change(wanted);
+    if (!::bl::sketch::countsFit(wanted)) {
+        throw Error("A pattern has 2 to " + std::to_string(::bl::sketch::kMaxPatternPlaces) + " places.");
+    }
     p.sketch.edit(QStringLiteral("Sketch Pattern"), [&](Sketch& s) { change(*s.pattern(p.id)); });
 }
 
@@ -425,9 +486,12 @@ void defineSketch(py::module_& m) {
         .def_property_readonly("type",
                                [](const PyEntity& e) {
                                    const Curve* c = of(e.sketch).curve(e.id);
+                                   if (!c) {
+                                       idOf(e.sketch, e);
+                                   }
                                    return c ? kindOf(*c) : std::string("point");
                                })
-        .def_property_readonly("name", [](const PyEntity& e) { return of(e.sketch).name(e.id); })
+        .def_property_readonly("name", [](const PyEntity& e) { return of(e.sketch).name(idOf(e.sketch, e)); })
         .def_property_readonly(
             "xy",
             [](const PyEntity& e) {
@@ -561,7 +625,10 @@ void defineSketch(py::module_& m) {
                 e.sketch.edit(QStringLiteral("Construction Geometry"), [&](Sketch& s) { construct(s, e.id, on); });
             },
             "Construction geometry helps to place things; features leave it out.")
-        .def("delete", [](const PyEntity& e) { e.sketch.edit(QStringLiteral("Delete"), [&](Sketch& s) { s.remove(e.id); }); })
+        .def("delete", [](const PyEntity& e) {
+            const Id id = idOf(e.sketch, e);
+            e.sketch.edit(QStringLiteral("Delete"), [&](Sketch& s) { s.remove(id); });
+        })
         .def("__eq__", [](const PyEntity& a, const PyEntity& b) { return a.sketch.id == b.sketch.id && a.id == b.id; })
         .def("__hash__", [](const PyEntity& e) { return qHash(e.sketch.id) ^ static_cast<size_t>(e.id); })
         .def("__repr__", [](const PyEntity& e) {
@@ -762,13 +829,13 @@ void defineSketch(py::module_& m) {
         .def_property(
             "value", [](const PyDimension& d) { return shownValue(constraintOf(d)); },
             [](const PyDimension& d, const py::object& value) {
-                const bool angle = constraintOf(d).type == ConstraintType::Angle;
-                const double v = angle ? radiansOf(value) : lengthOf(value, d.sketch.part.get().units());
+                const double v = dimensionValue(d.sketch, constraintOf(d).type, value);
                 d.sketch.edit(QStringLiteral("Edit Dimension"), [&](Sketch& s) { s.constraint(d.id)->value = v; });
             },
             "mm or degrees. Changing it changes the part.")
         .def_property_readonly("name",
                                [](const PyDimension& d) {
+                                   constraintOf(d);
                                    return u8(doc::dimensionValueName(d.sketch.part.part().model(), d.sketch.id, d.id));
                                },
                                "What equations call it: \"Sketch1.D1\".")
@@ -873,14 +940,19 @@ void defineSketch(py::module_& m) {
         .def(
             "point",
             [](const PySketch& s, const py::object& at, bool construction) {
-                const P2 p = xy(s, at);
-                return draw(s, "Point", construction, [&](Sketch& k) { return std::vector<Id>{k.addPoint(p.x, p.y)}; }).front();
+                const Spot p = spotOf(s, at);
+                return draw(s, "Point", construction, [&](Sketch& k) {
+                    const Id id = k.addPoint(p.at.x, p.at.y);
+                    join(k, id, p);
+                    return std::vector<Id>{id};
+                }).front();
             },
             py::arg("at"), py::arg("construction") = false)
         .def(
             "line",
             [](const PySketch& s, const py::object& from, const py::object& to, bool construction) {
                 const Spot a = spotOf(s, from), b = spotOf(s, to);
+                apart(a, b, "A line needs two different places.");
                 return draw(s, "Line", construction, [&](Sketch& k) {
                     const Id id = k.addLine(a.at.x, a.at.y, b.at.x, b.at.y);
                     join(k, k.curve(id)->p1, a);
@@ -899,6 +971,11 @@ void defineSketch(py::module_& m) {
                 }
                 if (at.size() < (closed ? 3u : 2u)) {
                     throw Error(closed ? "A closed outline needs three points." : "A line needs two points.");
+                }
+                for (size_t i = closed ? 0 : 1; i < at.size(); ++i) {
+                    apart(at[(i + at.size() - 1) % at.size()], at[i], closed && i == 0
+                              ? "The last point is where the first one is: closed=True joins them by itself."
+                              : "Two points that follow one another are in the same place.");
                 }
                 return draw(s, "Lines", construction, [&](Sketch& k) {
                     std::vector<Id> ids;
@@ -951,6 +1028,7 @@ void defineSketch(py::module_& m) {
                 if (!start.is_none()) {
                     from = spotOf(s, start);
                     to = spotOf(s, end);
+                    apart(*from, *to, "The start and the end are in the same place: leave both out for a whole ellipse.");
                 }
                 return draw(s, "Ellipse", construction, [&](Sketch& k) {
                     const Id id = k.addEllipse(c.at, a.at, b, from ? &from->at : nullptr, to ? &to->at : nullptr);
@@ -1064,6 +1142,9 @@ void defineSketch(py::module_& m) {
                 if (at.size() < (closed ? 3u : 2u)) {
                     throw Error(closed ? "A closed spline needs three points or more." : "A spline needs two points or more.");
                 }
+                for (size_t i = closed ? 0 : 1; through && i < at.size(); ++i) {
+                    apart(at[(i + at.size() - 1) % at.size()], at[i], "Two points of the spline that follow one another are in the same place.");
+                }
                 if (degree < 2 || degree > 5 || (through && degree != 3 && degree != 5)) {
                     throw Error(through ? "A spline through points has degree 3 or 5." : "A spline's degree is 2 to 5.");
                 }
@@ -1076,8 +1157,8 @@ void defineSketch(py::module_& m) {
                     }
                     const auto q = v.cast<py::sequence>();
                     const P2 d{q[0].cast<double>(), q[1].cast<double>()};
-                    if (!(::bl::sketch::length(d) > 0.0)) {
-                        throw Error("A tangent direction cannot be (0, 0).");
+                    if (!(::bl::sketch::length(d) > 0.0) || !std::isfinite(::bl::sketch::length(d))) {
+                        throw Error("A tangent direction is two finite numbers, not both 0.");
                     }
                     return ::bl::sketch::normalized(d);
                 };
@@ -1192,6 +1273,9 @@ void defineSketch(py::module_& m) {
             [](const PySketch& s, const py::object& center, const py::object& from, const py::object& to, bool construction) {
                 const Spot c = spotOf(s, center), a = spotOf(s, from), b = spotOf(s, to);
                 positive(::bl::sketch::length(a.at - c.at), "The radius");
+                positive(::bl::sketch::length(b.at - c.at), "The distance from the centre to the end");
+                apart({c.at + ::bl::sketch::normalized(a.at - c.at) * 1.0}, {c.at + ::bl::sketch::normalized(b.at - c.at) * 1.0},
+                      "The arc starts where it ends: draw a circle for a whole turn.");
                 return draw(s, "Arc", construction, [&](Sketch& k) {
                     const Id id = k.addArc(c.at.x, c.at.y, a.at.x, a.at.y, b.at.x, b.at.y);
                     join(k, k.curve(id)->center, c);
@@ -1205,13 +1289,17 @@ void defineSketch(py::module_& m) {
         .def(
             "rectangle",
             [](const PySketch& s, const py::object& corner, const py::object& opposite, bool construction) {
-                const P2 a = xy(s, corner), b = xy(s, opposite);
+                const Spot from = spotOf(s, corner), to = spotOf(s, opposite);
+                const P2 a = from.at, b = to.at;
                 positive(std::abs(a.x - b.x), "The width");
                 positive(std::abs(a.y - b.y), "The height");
                 return rectangleOf(draw(s, "Rectangle", construction, [&](Sketch& k) {
                     const auto ids = ::bl::sketch::addRectangle(k, {std::min(a.x, b.x), std::min(a.y, b.y)},
                                                                 {std::max(a.x, b.x), std::max(a.y, b.y)});
-                    return std::vector<Id>(ids.begin(), ids.end());
+                    std::vector<Id> made(ids.begin(), ids.end());
+                    joinMade(k, made, from);
+                    joinMade(k, made, to);
+                    return made;
                 }));
             },
             py::arg("corner"), py::arg("opposite"), py::arg("construction") = false)
@@ -1219,10 +1307,12 @@ void defineSketch(py::module_& m) {
             "rectangle_center",
             [](const PySketch& s, const py::object& center, const py::object& width, const py::object& height, bool construction) {
                 const Units u = s.part.get().units();
-                const P2 c = xy(s, center);
+                const Spot middle = spotOf(s, center);
+                const P2 c = middle.at;
                 const double w = positive(lengthOf(width, u), "The width"), h = positive(lengthOf(height, u), "The height");
                 return rectangleOf(draw(s, "Rectangle", construction, [&](Sketch& k) {
                     const auto ids = ::bl::sketch::addCenterRectangle(k, c, {c.x + 0.5 * w, c.y + 0.5 * h});
+                    join(k, ids.back(), middle);
                     return std::vector<Id>(ids.begin(), ids.begin() + 4);
                 }));
             },
@@ -1231,11 +1321,14 @@ void defineSketch(py::module_& m) {
             "slot",
             [](const PySketch& s, const py::object& from, const py::object& to, const py::object& width) {
                 const Units u = s.part.get().units();
-                const P2 a = xy(s, from), b = xy(s, to);
+                const Spot first = spotOf(s, from), second = spotOf(s, to);
+                const P2 a = first.at, b = second.at;
                 const double w = positive(lengthOf(width, u), "The width");
                 positive(::bl::sketch::length(b - a), "The distance between the centres");
                 return draw(s, "Slot", false, [&](Sketch& k) {
                     const auto ids = ::bl::sketch::addSlot(k, a, b, 0.5 * w);
+                    join(k, k.curve(ids[0])->center, first);
+                    join(k, k.curve(ids[1])->center, second);
                     return std::vector<Id>(ids.begin(), ids.end());
                 });
             },
@@ -1244,12 +1337,18 @@ void defineSketch(py::module_& m) {
         .def(
             "polygon",
             [](const PySketch& s, const py::object& center, const py::object& vertex, int sides) {
-                const P2 c = xy(s, center), v = xy(s, vertex);
+                const Spot middle = spotOf(s, center), corner = spotOf(s, vertex);
+                const P2 c = middle.at, v = corner.at;
                 if (sides < 3 || sides > 200) {
                     throw Error("A polygon has 3 to 200 sides.");
                 }
                 positive(::bl::sketch::length(v - c), "The size");
-                return draw(s, "Polygon", false, [&](Sketch& k) { return ::bl::sketch::addPolygon(k, c, v, sides); });
+                return draw(s, "Polygon", false, [&](Sketch& k) {
+                    std::vector<Id> made = ::bl::sketch::addPolygon(k, c, v, sides);
+                    join(k, k.curve(made.back())->center, middle);
+                    join(k, k.curve(made.front())->p1, corner);
+                    return made;
+                });
             },
             py::arg("center"), py::arg("vertex"), py::arg("sides"), "A regular polygon. Returns its sides, then its construction circle.")
         .def(
@@ -1274,6 +1373,12 @@ void defineSketch(py::module_& m) {
                     ids.push_back(idOf(s, e));
                 }
                 const double d = lengthOf(distance, s.part.get().units());
+                if (std::abs(d) < 1e-6) {
+                    throw Error("The offset distance cannot be 0.");
+                }
+                if (std::abs(d) > 1e6) {
+                    throw Error("These curves cannot be offset by that much.");
+                }
                 return draw(s, "Offset", false, [&](Sketch& k) {
                     std::vector<Id> made = ::bl::sketch::offset(k, ids, d);
                     if (made.empty()) {
@@ -1399,9 +1504,11 @@ void defineSketch(py::module_& m) {
                     relate(s, type, all);
                     return;
                 }
+                std::vector<std::vector<PyEntity>> each;
                 for (const PyEntity& e : all) {
-                    relate(s, type, {e});
+                    each.push_back({e});
                 }
+                relateEach(s, type, each);
             },
             "Lines, or two points.");
     }
@@ -1444,9 +1551,11 @@ void defineSketch(py::module_& m) {
     sketch.def(
         "fix",
         [](const PySketch& s, const py::args& items) {
+            std::vector<std::vector<PyEntity>> each;
             for (const PyEntity& e : items.cast<std::vector<PyEntity>>()) {
-                relate(s, ConstraintType::Fix, {e});
+                each.push_back({e});
             }
+            relateEach(s, ConstraintType::Fix, each);
         },
         "Holds points or curves where they are.");
 }

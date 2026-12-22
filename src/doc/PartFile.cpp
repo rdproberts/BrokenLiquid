@@ -329,6 +329,32 @@ std::optional<std::map<QString, QByteArray>> plainTextEntries(const QString& pat
 // Brings model.json up to the current schema (one step per version). Nothing to do yet.
 void migrate(json& /*model*/, int /*fromSchema*/) {}
 
+// The pieces a split or trim made, which keep their numbers by it.
+json marksJson(const kernel::PieceMarks& marks) {
+    json all = json::array();
+    for (const kernel::PieceMark& m : marks) {
+        json j{{"of", m.of}, {"number", m.number}, {"beside", m.beside}, {"centre", xyz(m.centre.XYZ())}, {"size", m.size}};
+        if (m.overall > 0) {
+            j["overall"] = m.overall;
+        }
+        all.push_back(std::move(j));
+    }
+    return all;
+}
+kernel::PieceMarks marksFrom(const json& feature) {
+    kernel::PieceMarks marks;
+    for (const json& j : feature.value("marks", json::array())) {
+        kernel::PieceMark& m = marks.emplace_back();
+        m.of = j.value("of", std::string());
+        m.number = j.value("number", 0);
+        m.overall = j.value("overall", 0);
+        m.beside = j.value("beside", std::vector<std::uint32_t>());
+        m.centre = gp_Pnt(toXyz(j.at("centre")));
+        m.size = j.value("size", 0.0);
+    }
+    return marks;
+}
+
 } // namespace
 
 bool savePart(const PartModel& part, const QString& path, QString* error, const QByteArray& thumbnail, bool plainText) {
@@ -854,6 +880,9 @@ bool savePart(const PartModel& part, const QString& path, QString* error, const 
                 j["plane"] = planeRefJson(p.plane);
                 j["cutter"] = idOf(p.cutter);
                 j["pieces"] = p.pieces;
+                if (!p.marks.empty()) {
+                    j["marks"] = marksJson(p.marks);
+                }
                 j["remove"] = p.remove;
             } else if (p.kind == SurfaceKind::Untrim) {
                 j["holesOnly"] = p.holesOnly;
@@ -1008,6 +1037,9 @@ bool savePart(const PartModel& part, const QString& path, QString* error, const 
             j["sketch"] = idOf(p.sketch);
             j["bodies"] = idsJson(p.bodies);
             j["keep"] = p.keep;
+            if (!p.marks.empty()) {
+                j["marks"] = marksJson(p.marks);
+            }
             j["faces"] = json::array();
             for (const auto& face : p.faces) {
                 j["faces"].push_back(faceRefJson(face));
@@ -1148,6 +1180,21 @@ bool savePart(const PartModel& part, const QString& path, QString* error, const 
                         {"app", kVersion},
                         {"build", kBuildId},
                         {"saved", str(QDateTime::currentDateTimeUtc().toString(Qt::ISODate))}};
+
+    if (!allFinite(model, error)) {
+        return false;
+    }
+    for (const SketchFeature& s : m.sketches) {
+        if (const std::string why = s.sketch.problem(); !why.empty()) {
+            spdlog::error("not saved: {}: {}", s.name.toStdString(), why);
+            if (error) {
+                *error = QObject::tr("It was not saved, because %1 is not valid (%2) and the file could not be opened again. Undo the "
+                            "last change and save again.")
+                             .arg(s.name, QString::fromStdString(why));
+            }
+            return false;
+        }
+    }
 
     if (plainText) {
         // One JSON document, keys sorted, nothing about when it was saved: the same part is the same
@@ -1797,6 +1844,7 @@ LoadedPart loadPart(const QString& path) {
                 p.plane = planeRefFrom(j.value("plane", json::object()));
                 p.cutter = uuid(j, "cutter");
                 p.pieces = j.value("pieces", std::vector<int>{1});
+                p.marks = marksFrom(j);
                 p.remove = j.value("remove", false);
                 p.holesOnly = j.value("holesOnly", false);
                 p.linear = j.value("linear", false);
@@ -1940,6 +1988,7 @@ LoadedPart loadPart(const QString& path) {
                 p.sketch = uuid(j, "sketch");
                 p.bodies = idsFrom(j, "bodies");
                 p.keep = j.value("keep", std::vector<int>{});
+                p.marks = marksFrom(j);
                 for (const auto& face : j.at("faces")) {
                     p.faces.push_back(faceRefFrom(face));
                 }

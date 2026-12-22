@@ -230,17 +230,19 @@ void SurfaceCommand::trimChoices(PanelGroup* group) {
         return;
     }
     std::vector<kernel::NamedShape> parts;
+    kernel::PieceMarks marks = p.marks;
     try {
         bool repaired = false;
-        parts = doc::surfaceTrimPieces(model, *m_before, p, m_id, repaired);
+        parts = doc::surfaceTrimPieces(model, *m_before, p, m_id, repaired, marks);
     } catch (const Standard_Failure&) {
         return; // The preview reports the rebuild error.
     } catch (const std::exception&) {
         return;
     }
-    int number = 0;
-    for (const auto& piece : parts) {
-        ++number;
+    m_params.marks = marks; // the numbers shown stay these pieces'
+    for (size_t i = 0; i < parts.size(); ++i) {
+        const auto& piece = parts[i];
+        const int number = marks[i].number;
         GProp_GProps props;
         kernel::surfaceProperties(piece.shape, props);
         const bool checked = std::find(p.pieces.begin(), p.pieces.end(), number) != p.pieces.end();

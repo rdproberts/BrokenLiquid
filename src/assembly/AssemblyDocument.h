@@ -33,7 +33,9 @@ public:
     // Runs `change` on a copy of the model. If it returns true and changed what the assembly is made
     // of, the copy is rebuilt (new parts opened, mates solved) and becomes current, with an undo
     // entry named `label`. Returns whether it applied.
-    bool transact(const QString& label, const std::function<bool(AssemblyModel&)>& change);
+    // `accept` looks at the rebuilt copy first: when it returns false nothing is changed or recorded.
+    bool transact(const QString& label, const std::function<bool(AssemblyModel&)>& change,
+                  const std::function<bool(const AssemblyModel&)>& accept = {});
 
     // Dragging: each call pulls the component's point towards the place as far as the mates allow
     // (a component with no mates holding it just follows), without an undo step; endDrag() records

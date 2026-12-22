@@ -15,9 +15,11 @@
 #include <BRepTools_WireExplorer.hxx>
 #include <BRep_Tool.hxx>
 #include <Bnd_Box.hxx>
+#include <IntCurvesFace_ShapeIntersector.hxx>
 #include <TopExp.hxx>
 #include <TopExp_Explorer.hxx>
 #include <TopoDS.hxx>
+#include <gp_Lin.hxx>
 
 #include <algorithm>
 #include <cmath>
@@ -68,6 +70,42 @@ double wallDepth(const gp_Pnt& p, const gp_Dir& intoGap, const Wall& w,
         }
     }
     return depth;
+}
+
+// How far to run an end on so that the whole width of the wall meets the body, not just its middle line.
+// None where the end is in the open, or the body square to it.
+double runIn(const gp_Pnt& end, const gp_Dir& out, const Wall& w, const gp_Dir& across, double slope,
+             const std::vector<const NamedShape*>& bodies) {
+    const double limit = 20 * (w.high - w.low), step = 1e-4;
+    double furthest = 0;
+    for (const auto* b : bodies) {
+        BRepClass3d_SolidClassifier solid(b->shape);
+        const gp_Pnt start = end.Translated(gp_Vec(w.grow) * step);
+        solid.Perform(start.Translated(gp_Vec(out) * step), 1e-7);
+        if (solid.State() != TopAbs_IN) {
+            continue;
+        }
+        solid.Perform(start.Translated(gp_Vec(out) * -step), 1e-7);
+        if (solid.State() == TopAbs_IN) {
+            continue; // already inside
+        }
+        IntCurvesFace_ShapeIntersector ray;
+        ray.Load(b->shape, 1e-7);
+        for (const double depth : {step, 0.5 * w.reach, w.reach - step}) {
+            for (const double side : {w.low - slope * depth, w.high + slope * depth}) {
+                const gp_Pnt from = end.Translated(gp_Vec(across) * side + gp_Vec(w.grow) * depth);
+                ray.Perform(gp_Lin(from, out), -step, limit);
+                double first = limit;
+                for (int i = 1; ray.IsDone() && i <= ray.NbPnt(); ++i) {
+                    first = std::min(first, ray.WParameter(i));
+                }
+                if (first < limit) {
+                    furthest = std::max(furthest, first);
+                }
+            }
+        }
+    }
+    return furthest > 1e-6 ? furthest * 1.01 + 1e-3 : 0;
 }
 
 // Close the open outline well beyond the body, then give it thickness across the sketch.
@@ -244,6 +282,61 @@ NamedShape rib(const sketch::Sketch& sketch, const gp_Ax3& plane, const RibSizes
         }
     }
     const double slope = std::tan(sizes.draft * std::numbers::pi / 180);
+    // The way each end points, and the wall run on that way where the body stands at a slant to it.
+    {
+        TopoDS_Edge ends[2];
+        for (BRepTools_WireExplorer it(w.path); it.More(); it.Next()) {
+            if (ends[0].IsNull()) {
+                ends[0] = it.Current();
+            }
+            ends[1] = it.Current();
+        }
+        TopoDS_Edge more[2];
+        for (int i : {0, 1}) {
+            const BRepAdaptor_Curve curve(ends[i]);
+            const gp_Pnt at = i ? w.end : w.start;
+            const bool last = curve.Value(curve.LastParameter()).Distance(at) < curve.Value(curve.FirstParameter()).Distance(at);
+            gp_Pnt p;
+            gp_Vec d;
+            curve.D1(last ? curve.LastParameter() : curve.FirstParameter(), p, d);
+            const gp_Dir out(last ? d : -d);
+            // Offsets of the section are measured across the path, which the end may run against.
+            const gp_Dir across = sizes.normal ? gp_Dir(axis.Crossed(i ? out : out.Reversed())) : axis;
+            Wall sized = w;
+            if (!sizes.normal) {
+                sized.high -= w.low;
+                sized.low = 0;
+            }
+            if (!sizes.web && !sizes.normal) {
+                sized.reach = std::min(w.reach, 0.5 * sizes.thickness);
+            } else if (!sizes.web) {
+                sized.reach = sizes.thickness;
+            }
+            const double run = runIn(at, out, sized, across, slope, bodies);
+            if (run > 0) {
+                const gp_Pnt tip = at.Translated(run * gp_Vec(out));
+                more[i] = i ? BRepBuilderAPI_MakeEdge(at, tip).Edge() : BRepBuilderAPI_MakeEdge(tip, at).Edge();
+                (i ? w.end : w.start) = tip;
+            }
+        }
+        if (!more[0].IsNull() || !more[1].IsNull()) {
+            BRepBuilderAPI_MakeWire path;
+            if (!more[0].IsNull()) {
+                path.Add(more[0]);
+                w.curves.insert(w.curves.begin(), w.curves.front());
+            }
+            for (BRepTools_WireExplorer it(w.path); it.More(); it.Next()) {
+                path.Add(it.Current());
+            }
+            if (!more[1].IsNull()) {
+                path.Add(more[1]);
+                w.curves.push_back(w.curves.back());
+            }
+            if (path.IsDone()) {
+                w.path = path.Wire();
+            }
+        }
+    }
     NamedShape wall = sizes.normal ? normalToPlane(w, axis, slope) : inPlane(w, axis, sizes.draft, error);
     if (wall.isNull() || !BRepCheck_Analyzer(wall.shape).IsValid()) {
         return fail("The wall folds over. Reduce the thickness or draft, or change the sketch.");
