@@ -6,10 +6,19 @@
 
 #include <BRepPrimAPI_MakeBox.hxx>
 #include <BRepPrimAPI_MakeCylinder.hxx>
+#include <QCoreApplication>
 #include <QDataStream>
+#include <QElapsedTimer>
 #include <QFile>
+#include <QFileInfo>
+#include <QGuiApplication>
 #include <QTemporaryDir>
 #include <gtest/gtest.h>
+
+#include <atomic>
+#include <chrono>
+#include <future>
+#include <thread>
 
 namespace bl {
 namespace {
@@ -50,6 +59,50 @@ TEST_F(Manufacturing, DesktopAndHandoff) {
     a.components.emplace_back().part = part;
     EXPECT_FALSE(exchange::sendToSlicer(nullptr, &a, handlers.front()).isEmpty());
     EXPECT_EQ(calls, 2);
+}
+
+TEST_F(Manufacturing, HandOffInTheBackground) {
+    if (!QCoreApplication::instance()) { // the failure comes back through the event loop
+        static int argc = 1;
+        static char name[] = "bl_tests";
+        static char* argv[] = {name, nullptr};
+        static auto* app = new QGuiApplication(argc, argv);
+        (void)app;
+    }
+    auto part = std::make_shared<doc::PartModel>();
+    part->bodies.emplace_back().shape = BRepPrimAPI_MakeBox(10, 10, 10).Shape();
+    const auto main = std::this_thread::get_id();
+    std::promise<void> release;
+    auto released = release.get_future().share();
+    std::atomic<bool> onMain = true;
+    QString file;
+    exchange::Handler handler{QStringLiteral("Slow utility"), [&, released](const QString& path) {
+        onMain = std::this_thread::get_id() == main;
+        file = path;
+        released.wait_for(std::chrono::seconds(10)); // as Windows does for a program that is gone
+        return false;
+    }};
+    bool failed = false;
+    bool failedOnMain = false;
+    // It returns while the hand-off still waits.
+    EXPECT_TRUE(exchange::sendToSlicerInBackground(part.get(), nullptr, handler, [&](const QString& why) {
+        failed = !why.isEmpty();
+        failedOnMain = std::this_thread::get_id() == main;
+    }).isEmpty());
+    release.set_value();
+    QElapsedTimer waited;
+    waited.start();
+    while (!failed && waited.elapsed() < 10000) {
+        QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
+    }
+    ASSERT_TRUE(failed);
+    EXPECT_TRUE(failedOnMain);
+    EXPECT_FALSE(onMain);
+    EXPECT_TRUE(file.endsWith(".3mf"));
+    EXPECT_FALSE(QFileInfo::exists(file)); // a refused hand-off leaves nothing behind
+
+    // Nothing to send: said at once, and no hand-off.
+    EXPECT_FALSE(exchange::sendToSlicerInBackground(nullptr, nullptr, handler, {}).isEmpty());
 }
 
 TEST_F(Manufacturing, ReadersAndPersistence) {

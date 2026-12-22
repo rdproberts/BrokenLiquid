@@ -22,6 +22,7 @@
 #include <QLabel>
 #include <QMessageBox>
 #include <QMouseEvent>
+#include <QPointer>
 #include <QPushButton>
 #include <QVBoxLayout>
 #include <spdlog/spdlog.h>
@@ -272,8 +273,10 @@ void sendModel(DocumentView* view) {
     const auto name = QInputDialog::getItem(view, title, QObject::tr("Open the 3MF with"), choices,
         std::max(0, int(choices.indexOf(exchange::lastSlicer()))), false, &ok);
     if (!ok || name.isEmpty()) return;
-    const auto why = exchange::sendToSlicer(view->document() ? &view->document()->model() : nullptr,
-        view->assembly() ? &view->assembly()->model() : nullptr, handlers[choices.indexOf(name)]);
+    const QPointer<QWidget> parent(view);
+    const auto why = exchange::sendToSlicerInBackground(view->document() ? &view->document()->model() : nullptr,
+        view->assembly() ? &view->assembly()->model() : nullptr, handlers[choices.indexOf(name)],
+        [parent, title](const QString& failed) { QMessageBox::warning(parent, title, failed); });
     if (!why.isEmpty()) QMessageBox::warning(view, title, why);
 }
 

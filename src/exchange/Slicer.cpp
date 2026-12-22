@@ -12,7 +12,9 @@
 #include "core/Paths.h"
 #include "doc/PartExchange.h"
 
+#include <QCoreApplication>
 #include <QDir>
+#include <QFileInfo>
 #include <QFile>
 #include <QLocale>
 #include <QObject>
@@ -23,6 +25,7 @@
 
 #include <QSet>
 #include <memory>
+#include <thread>
 
 namespace bl::exchange {
 namespace {
@@ -89,34 +92,65 @@ std::vector<Handler> desktopHandlers(const QStringList& folders) {
     return result;
 }
 
+#ifdef Q_OS_WIN
+namespace {
+
+// Every hand-off works in an apartment of its own, so it can run on any thread.
+template <class F>
+void eachHandler(F&& f) {
+    ComPtr<IEnumAssocHandlers> list;
+    if (FAILED(SHAssocEnumHandlers(L".3mf", ASSOC_FILTER_NONE, &list))) return;
+    ComPtr<IAssocHandler> handler;
+    ULONG count = 0;
+    while (list->Next(1, handler.ReleaseAndGetAddressOf(), &count) == S_OK && count) {
+        const auto name = label(handler.Get());
+        if (!name.isEmpty() && f(name, handler.Get())) return;
+    }
+}
+
+bool openWith(const QString& name, const QString& file) {
+    Apartment apartment;
+    bool opened = false;
+    eachHandler([&](const QString& candidate, IAssocHandler* handler) {
+        if (candidate != name) return false;
+        ComPtr<IShellItem> item;
+        ComPtr<IDataObject> data;
+        const auto path = QDir::toNativeSeparators(file).toStdWString();
+        opened = SUCCEEDED(SHCreateItemFromParsingName(path.c_str(), nullptr, IID_PPV_ARGS(&item))) &&
+                 SUCCEEDED(item->BindToHandler(nullptr, BHID_DataObject, IID_PPV_ARGS(&data))) &&
+                 SUCCEEDED(handler->Invoke(data.Get()));
+        return true;
+    });
+    return opened;
+}
+
+bool openWithDefault(const QString& file) {
+    Apartment apartment;
+    const auto path = QDir::toNativeSeparators(file).toStdWString();
+    SHELLEXECUTEINFOW info{};
+    info.cbSize = sizeof info;
+    info.fMask = SEE_MASK_NOASYNC; // the thread may end as soon as this returns
+    info.lpVerb = L"open";
+    info.lpFile = path.c_str();
+    info.nShow = SW_SHOWNORMAL;
+    return ShellExecuteExW(&info) != FALSE;
+}
+
+} // namespace
+#endif
+
 std::vector<Handler> slicers() {
+    std::vector<Handler> result;
 #ifdef Q_OS_WIN
     // The shell combines registered handlers and the user's Open With list.
-    auto apartment = std::make_shared<Apartment>();
-    std::vector<Handler> result;
-    ComPtr<IEnumAssocHandlers> list;
-    if (SUCCEEDED(SHAssocEnumHandlers(L".3mf", ASSOC_FILTER_NONE, &list))) {
-        ComPtr<IAssocHandler> handler;
-        ULONG count = 0;
-        while (list->Next(1, handler.ReleaseAndGetAddressOf(), &count) == S_OK && count) {
-            const auto name = label(handler.Get());
-            if (name.isEmpty()) continue;
-            result.push_back({name, [apartment, handler](const QString& file) {
-                ComPtr<IShellItem> item;
-                ComPtr<IDataObject> data;
-                const auto path = QDir::toNativeSeparators(file).toStdWString();
-                return SUCCEEDED(SHCreateItemFromParsingName(path.c_str(), nullptr, IID_PPV_ARGS(&item))) &&
-                       SUCCEEDED(item->BindToHandler(nullptr, BHID_DataObject, IID_PPV_ARGS(&data))) &&
-                       SUCCEEDED(handler->Invoke(data.Get()));
-            }});
-        }
-    }
-    result.insert(result.begin(), Handler{{}, [](const QString& path) {
-        const auto file = QDir::toNativeSeparators(path).toStdWString();
-        return INT_PTR(ShellExecuteW(nullptr, L"open", file.c_str(), nullptr, nullptr, SW_SHOWNORMAL)) > 32;
-    }});
+    Apartment apartment;
+    eachHandler([&](const QString& name, IAssocHandler*) {
+        result.push_back({name, [name](const QString& file) { return openWith(name, file); }});
+        return false;
+    });
+    result.insert(result.begin(), Handler{{}, openWithDefault});
 #else
-    auto result = desktopHandlers(QStandardPaths::standardLocations(QStandardPaths::ApplicationsLocation));
+    result = desktopHandlers(QStandardPaths::standardLocations(QStandardPaths::ApplicationsLocation));
     result.insert(result.begin(), Handler{{}, [](const QString& path) {
         return QProcess::startDetached("xdg-open", {path});
     }});
@@ -128,7 +162,16 @@ QString lastSlicer() {
     return QSettings(settings(), QSettings::IniFormat).value("handler").toString();
 }
 
-QString sendToSlicer(const doc::PartModel* part, const assembly::AssemblyModel* model, const Handler& handler) {
+namespace {
+
+QString cannotOpen() {
+    return QObject::tr("Cannot open the 3MF file. Choose another handler or the system default.");
+}
+
+// Writes the visible bodies to model.3mf in a new temporary folder, which the caller removes when
+// the hand-off fails. Returns why it could not.
+QString writeModel(const doc::PartModel* part, const assembly::AssemblyModel* model, QString& file) {
+    if (!part && !model) return QObject::tr("Open a part or an assembly first.");
     QTemporaryDir folder;
     if (!folder.isValid()) return folder.errorString();
     const auto name = folder.filePath(QStringLiteral("model.3mf"));
@@ -136,18 +179,44 @@ QString sendToSlicer(const doc::PartModel* part, const assembly::AssemblyModel* 
     kernel::ExportResult result;
     if (part) {
         result = kernel::exportBodies(doc::exportBodiesOf(*part, true), path, kernel::ExportFormat::ThreeMf);
-    } else if (model) {
+    } else {
         const auto data = assembly::exportOf(*model, true);
         result = kernel::exportAssembly("Assembly", data.parts, data.instances, path, kernel::ExportFormat::ThreeMf);
-    } else {
-        return QObject::tr("Open a part or an assembly first.");
     }
     if (!result.ok) return QString::fromStdString(result.error);
-    if (!handler.open(name)) {
-        return QObject::tr("Cannot open the 3MF file. Choose another handler or the system default.");
-    }
     folder.setAutoRemove(false);
-    QSettings(settings(), QSettings::IniFormat).setValue("handler", handler.name);
+    file = name;
+    return {};
+}
+
+// Hands the file over; remembers the handler when it opened, removes the file when not.
+bool handOver(const Handler& handler, const QString& file) {
+    if (handler.open && handler.open(file)) {
+        QSettings(settings(), QSettings::IniFormat).setValue("handler", handler.name);
+        return true;
+    }
+    QDir(QFileInfo(file).absolutePath()).removeRecursively();
+    return false;
+}
+
+} // namespace
+
+QString sendToSlicer(const doc::PartModel* part, const assembly::AssemblyModel* model, const Handler& handler) {
+    QString file;
+    if (auto why = writeModel(part, model, file); !why.isEmpty()) return why;
+    return handOver(handler, file) ? QString() : cannotOpen();
+}
+
+QString sendToSlicerInBackground(const doc::PartModel* part, const assembly::AssemblyModel* model,
+                                 const Handler& handler, std::function<void(const QString&)> failed) {
+    QString file;
+    if (auto why = writeModel(part, model, file); !why.isEmpty()) return why;
+    std::thread([handler, file, failed = std::move(failed)] {
+        if (handOver(handler, file) || !failed) return;
+        if (auto* app = QCoreApplication::instance()) {
+            QMetaObject::invokeMethod(app, [failed] { failed(cannotOpen()); }, Qt::QueuedConnection);
+        }
+    }).detach();
     return {};
 }
 
