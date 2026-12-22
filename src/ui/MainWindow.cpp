@@ -392,7 +392,19 @@ assembly::AssemblyDocument* MainWindow::activeAssembly() { return m_activeView ?
 
 Units MainWindow::units() const { return m_activeView ? m_activeView->base()->units() : defaultUnits(); }
 
-void MainWindow::showStatus(const QString& text, int ms) { statusBar()->showMessage(text, ms); }
+void MainWindow::showStatus(const QString& text, int ms) {
+    m_said.setRemainingTime(text.isEmpty() ? 0 : ms);
+    statusBar()->showMessage(text, ms);
+}
+
+bool MainWindow::event(QEvent* event) {
+    // The pointer is on a command, or has left one: its description (or nothing) would replace what the
+    // user was just told, most often why that very command did not start.
+    if (event->type() == QEvent::StatusTip && !m_said.hasExpired()) {
+        return true;
+    }
+    return QMainWindow::event(event);
+}
 
 std::vector<DocumentView*> MainWindow::views() const {
     std::vector<DocumentView*> result;
@@ -2182,8 +2194,20 @@ void MainWindow::editSketch(const QUuid& id) {
     startCommand(std::make_unique<SketchEditor>(*this, *feature, false));
 }
 
+// Whether `name` can be given to a sketch or feature; says why not, and puts the tree right again.
+bool MainWindow::nameIsFree(const QUuid& id, const QString& name) {
+    const doc::Document* d = activeDocument();
+    if (!d || !doc::featureNameTaken(d->model(), name, id)) {
+        return true;
+    }
+    m_tree->refresh();
+    showStatus(tr("There already is a feature called %1. Equations find features by their names, so each needs its own.").arg(name),
+               8000);
+    return false;
+}
+
 void MainWindow::renameSketch(const QUuid& id, const QString& name) {
-    if (doc::Document* d = activeDocument()) {
+    if (doc::Document* d = activeDocument(); d && nameIsFree(id, name)) {
         d->transact(tr("Rename Sketch"), [&](doc::PartModel& m) {
             doc::SketchFeature* s = m.sketch(id);
             if (!s) {
@@ -2444,7 +2468,7 @@ void MainWindow::editFeature(const QUuid& id) {
 }
 
 void MainWindow::renameFeature(const QUuid& id, const QString& name) {
-    if (doc::Document* d = activeDocument()) {
+    if (doc::Document* d = activeDocument(); d && nameIsFree(id, name)) {
         d->transact(tr("Rename Feature"), [&](doc::PartModel& m) {
             doc::Feature* f = m.feature(id);
             if (!f || f->type == doc::FeatureType::Sketch) {
@@ -2546,11 +2570,13 @@ bool MainWindow::saveDocument(DocumentView* view, bool saveAs) {
         return false;
     }
     QString error;
+    doc::SavingAs as(*d, path);
     if (!doc::savePart(d->model(), path, &error, d->plainText() ? QByteArray() : doc::thumbnailOf(d->model()),
                        d->plainText())) {
         QMessageBox::warning(this, tr("Save"), error);
         return false;
     }
+    as.saved();
     d->setFilePath(path);
     d->setTitle(QFileInfo(path).completeBaseName());
     d->markSaved();
@@ -3522,7 +3548,7 @@ void MainWindow::showOptions(bool documentPage, bool assistantPage) {
         setDocumentUnits(*changed);
     }
     applyAutosaveInterval();
-    m_home->refresh();
+    m_home->settingsWereChanged();
 }
 
 // --- Evaluate / help -------------------------------------------------------------------------------

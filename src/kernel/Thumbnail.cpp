@@ -184,6 +184,7 @@ std::vector<std::uint8_t> drawThumbnail(const std::vector<ThumbnailItem>& items,
     const auto toX = [&](double x) { return (x - cx) * scale + n / 2.0; };
     const auto toY = [&](double y) { return n / 2.0 - (y - cy) * scale; };
     std::vector<float> depth(static_cast<size_t>(n) * n, -std::numeric_limits<float>::max());
+    std::vector<float> rise(depth.size(), 0.0f); // how much deeper the face there gets from one pixel to the next
     std::vector<std::array<float, 3>> pixels(static_cast<size_t>(n) * n, {0.0f, 0.0f, 0.0f});
     const gp_XYZ light = gp_XYZ(-0.35, 0.55, 0.76).Normalized();
 
@@ -207,6 +208,9 @@ std::vector<std::uint8_t> drawThumbnail(const std::vector<ThumbnailItem>& items,
             }
             shade[k] = static_cast<float>(0.42 + 0.62 * std::max(0.0, normal.Dot(light)));
         }
+        const double z1 = t.corners[1].z - t.corners[0].z, z2 = t.corners[2].z - t.corners[0].z;
+        const auto slope = static_cast<float>(std::abs(z1 * (y[2] - y[0]) - z2 * (y[1] - y[0])) / std::abs(area) +
+                                              std::abs(z2 * (x[1] - x[0]) - z1 * (x[2] - x[0])) / std::abs(area));
         const int x0 = std::max(0, static_cast<int>(std::floor(std::min({x[0], x[1], x[2]}))));
         const int x1 = std::min(n - 1, static_cast<int>(std::ceil(std::max({x[0], x[1], x[2]}))));
         const int y0 = std::max(0, static_cast<int>(std::floor(std::min({y[0], y[1], y[2]}))));
@@ -226,6 +230,7 @@ std::vector<std::uint8_t> drawThumbnail(const std::vector<ThumbnailItem>& items,
                     continue;
                 }
                 depth[at] = z;
+                rise[at] = slope;
                 const auto s = static_cast<float>(a * shade[0] + b * shade[1] + c * shade[2]);
                 for (int k = 0; k < 3; ++k) {
                     pixels[at][k] = std::min(1.0f, static_cast<float>(t.color[k]) * s);
@@ -234,8 +239,9 @@ std::vector<std::uint8_t> drawThumbnail(const std::vector<ThumbnailItem>& items,
         }
     }
 
-    // The edges, where nothing is in front of them.
-    const auto slack = static_cast<float>(extent * 0.006);
+    // The edges, where nothing is in front of them but the faces they are on: those may come forward within
+    // the pixel or two that a line is wide.
+    const auto slack = static_cast<float>(0.75 / scale);
     for (const Line& line : lines) {
         const double ax = toX(line.a.X()), ay = toY(line.a.Y()), bx = toX(line.b.X()), by = toY(line.b.Y());
         const int steps = std::clamp(static_cast<int>(std::ceil(std::max(std::abs(bx - ax), std::abs(by - ay)))), 1, 4 * n);
@@ -249,7 +255,7 @@ std::vector<std::uint8_t> drawThumbnail(const std::vector<ThumbnailItem>& items,
                     continue;
                 }
                 const size_t at = static_cast<size_t>(qy) * n + qx;
-                if (z + slack >= depth[at]) {
+                if (z + slack + 1.5f * rise[at] >= depth[at]) {
                     depth[at] = std::max(depth[at], z);
                     pixels[at] = {0.11f, 0.17f, 0.24f};
                 }

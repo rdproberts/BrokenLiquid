@@ -213,6 +213,7 @@ struct Annotation {
     AnnotationState state = AnnotationState::Ok;
     QString message;
     double value = 0.0; // Dimension: measured, mm or radians (dangling: when it last was)
+    QString said;       // HoleCallout: what the hole was, for when the model is not there
     // What the anchors were found to be, and where: looked up again only when that changed.
     std::array<std::shared_ptr<const AnchorGeometry>, 2> geometry;
     std::array<Anchor, 2> found;

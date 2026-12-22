@@ -757,7 +757,7 @@ struct BuiltCsys {
     QUuid id;
     gp_Ax3 axes;
 };
-// A cosmetic thread of a tapped hole: from `axis`'s location `length` along it.
+// A thread of a tapped hole or shaft: from `axis`'s location `length` along it.
 struct BuiltThread {
     QUuid feature;
     gp_Ax1 axis;
@@ -765,6 +765,9 @@ struct BuiltThread {
     double length = 0.0;
     bool throughAll = false; // in a through-all hole: as deep as the material (up to `depth`) wherever it is copied
     double depth = 0.0;      // the thread depth asked for (infinite: the whole bore)
+    bool cosmetic = true;    // drawn as lines; otherwise it is in the shape, or only known
+    bool external = false;   // on a shaft
+    double minor = 0.0;      // mm: a modelled thread's smaller diameter
 };
 struct BuiltCurve {
     QUuid id;
@@ -920,6 +923,7 @@ struct ExternalReference {
     double offset = 0;
     bool frozen = false;
     QString status; // empty outside the assembly, never saved
+    bool failed = false; // it could not follow its source; `status` says why. Never saved
 
     bool operator==(const ExternalReference&) const = default;
 };

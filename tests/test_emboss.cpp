@@ -124,6 +124,35 @@ TEST(Emboss, WrappedRoundACylinder) {
     EXPECT_TRUE(embossTool(plate(across), across, side, 1, "E", error).isNull());
 }
 
+TEST(Emboss, AtTheBackOfAShaftAndPastItsEnd) {
+    const TopoDS_Shape shaft = BRepPrimAPI_MakeCylinder(10.0, 40.0).Shape();
+    const TopoDS_Face face = faceWhere(shaft, GeomAbs_Cylinder);
+    // A plane touching the shaft, its x going round and its y along the axis; the plate moved along x
+    // comes to the back, where the shaft's face begins and ends.
+    const auto at = [&](double across, double along) {
+        const gp_Ax3 plane(gp_Pnt(10, 0, 0), gp_Dir(1, 0, 0), gp_Dir(0, 1, 0));
+        sketch::Sketch s;
+        sketch::addRectangle(s, {across - 5, along - 2}, {across + 5, along + 2});
+        s.addCircle(across + 3, along, 0.5);
+        const sketch::Contours contours = sketch::findRegions(s);
+        std::string error;
+        const Profile p = buildProfile(s, plane, contours, defaultRegions(contours), &error);
+        const NamedShape tool = embossTool(p, plane, face, 1.0, "E", error);
+        if (tool.isNull()) {
+            EXPECT_FALSE(error.empty());
+            return 0.0;
+        }
+        return shapeVolume(BRepAlgoAPI_Fuse(shaft, tool.shape).Shape()) - shapeVolume(shaft);
+    };
+    const double raised = kPlateArea * (11.0 * 11.0 - 10.0 * 10.0) / 20.0;
+    for (const double across : {0.0, 25.0, 10.0 * kPi - 1.0, 10.0 * kPi, 10.0 * kPi + 4.0, -10.0 * kPi, 45.0}) {
+        EXPECT_NEAR(at(across, 20.0), raised, 1e-3) << across;
+    }
+    EXPECT_NEAR(at(0.0, 38.0), raised, 1e-3); // up to the end
+    EXPECT_EQ(at(0.0, 39.0), 0.0);            // over it
+    EXPECT_EQ(at(0.0, 60.0), 0.0);            // beside the shaft altogether
+}
+
 TEST(Emboss, CurvedShapesMeasureTrue) {
     // A closed spline and a circle wrapped round a rod: their walls are long splines, which the
     // volume must be measured over span by span.

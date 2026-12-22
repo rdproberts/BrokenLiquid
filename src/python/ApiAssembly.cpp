@@ -5,6 +5,7 @@
 
 #include "assembly/AssemblyExchange.h"
 #include "assembly/Bom.h"
+#include "assembly/Context.h"
 #include "assembly/Interference.h"
 #include "assembly/Mass.h"
 #include "assembly/MateGeometry.h"
@@ -107,6 +108,13 @@ void refuseCopy(const PyComponent& c) {
     }
 }
 
+// Parts made in place stay on what they were made on.
+void refuseHeld(const PyComponent& c) {
+    if (const QString why = assembly::heldInPlace(c.assembly.assembly().model(), c.get()); !why.isEmpty()) {
+        fail(why);
+    }
+}
+
 void changeComponent(const PyComponent& c, const QString& what, const std::function<void(assembly::Component&)>& edit) {
     refuseCopy(c);
     change(c.assembly, what, [&](assembly::AssemblyModel& m) { edit(*m.component(c.id)); });
@@ -197,7 +205,12 @@ void setMateValue(assembly::Mate& mate, const py::object& value, const Units& un
     case MateType::Distance:
     case MateType::RackPinion:
     case MateType::Screw: mate.value = lengthOf(value, units); break;
-    case MateType::Angle: mate.value = degreesOf(value); break;
+    case MateType::Angle:
+        mate.value = degreesOf(value);
+        if (mate.value > 180.0) {
+            throw Error("Two directions are 0 to 180 degrees apart. Use flip=True for the supplementary angle, or a hinge.");
+        }
+        break;
     case MateType::Gear: {
         if (!isPair(value)) {
             throw Error("A gear mate's value is the two gears' pitch diameters, (first, second).");
@@ -242,6 +255,13 @@ void setMateLimits(assembly::Mate& mate, const py::object& limits, const Units& 
     }
     if (mate.type != assembly::MateType::Hinge && mate.minimum < 0.0) {
         throw Error("A distance or angle cannot be less than 0: use flip=True for the other side.");
+    }
+    if (mate.type == assembly::MateType::Angle && mate.maximum > 180.0) {
+        throw Error("The limits of an angle mate are from 0 to 180 degrees: two directions are never further apart. "
+                    "Use a hinge for a wider range.");
+    }
+    if (mate.type == assembly::MateType::Hinge && mate.maximum - mate.minimum >= 360.0) {
+        throw Error("A hinge's limits are less than a whole turn apart. Without limits it turns freely.");
     }
     mate.limited = true;
 }
@@ -292,12 +312,12 @@ PyMate addMate(const PyAssembly& a, const std::string& type, const py::object& f
         setMateValue(mate, value, d.units());
     }
     setMateLimits(mate, limits, d.units());
+    // What the caller leaves open goes the nearest way; an angle is the one asked for, not its supplement.
+    const std::optional<bool> side = !flip.is_none() ? std::optional(flip.cast<bool>())
+                                     : mate.type == assembly::MateType::Angle ? std::optional(false)
+                                                                               : std::nullopt;
     if (mate.type != assembly::MateType::Lock) {
-        assembly::orient(d.model(), mate);
-    }
-
-    if (!flip.is_none() && flip.cast<bool>()) {
-        mate.flip = !mate.flip;
+        assembly::orient(d.model(), mate, side);
     }
     if (!aligned.is_none()) {
         mate.alignment = aligned.cast<bool>() ? assembly::Alignment::Aligned : assembly::Alignment::AntiAligned;
@@ -373,8 +393,16 @@ assembly::ExplodeStep explodeStep(const PyAssembly& a, const py::object& compone
 // An error when a step of the exploded view `id` goes nowhere.
 std::function<void(const assembly::AssemblyModel&)> stepsWork(const QUuid& id) {
     return [id](const assembly::AssemblyModel& m) {
-        if (const assembly::ExplodedView* now = m.explodedView(id); now && !now->message.isEmpty()) {
-            fail(QStringLiteral("%1: %2").arg(now->name, now->message));
+        // The new step alone: one from before may have lost its direction since.
+        const assembly::ExplodedView* now = m.explodedView(id);
+        if (!now || now->message.isEmpty() || now->steps.empty()) {
+            return;
+        }
+        assembly::AssemblyModel alone = m;
+        alone.explodedView(id)->steps = {now->steps.back()};
+        assembly::explode(alone);
+        if (const QString why = alone.explodedView(id)->message; !why.isEmpty()) {
+            fail(QStringLiteral("%1: %2").arg(now->name, QString(why).replace(QStringLiteral("Step 1:"), QStringLiteral("Step %1:").arg(now->steps.size()))));
         }
     };
 }
@@ -485,25 +513,26 @@ PyComponent insertStandard(const PyAssembly& a, const std::string& standard, con
             throw py::type_error("hole is the round face of a hole in a component");
         }
         QString why;
-        fit = assembly::holeAt(d.model(), mateRef(a, hole), near.is_none() ? std::nullopt : std::optional(pointOf(near)), &why);
+        fit = assembly::holeAt(d.model(), mateRef(a, hole), near.is_none() ? std::nullopt : std::optional(pointOf(near)), &why,
+                               family->kind == assembly::StandardKind::BallBearing);
         if (!fit) {
             fail(why);
         }
     }
     assembly::StandardPart part{family->id};
     part.modelledThread = thread;
-    if (fit) {
-        if (const std::optional<assembly::StandardPart> sized = assembly::partForHole(*family, *fit)) {
-            part.size = sized->size;
-            part.length = sized->length;
-        }
-    }
     if (!size.is_none()) {
         part.size = q(size.cast<std::string>()).trimmed();
         for (const QString& known : family->sizes) {
             if (known.compare(part.size, Qt::CaseInsensitive) == 0) {
                 part.size = known; // as the table writes it: it goes into the file's name
             }
+        }
+    }
+    if (fit) {
+        if (const std::optional<assembly::StandardPart> sized = assembly::partForHole(*family, *fit, part.size)) {
+            part.size = sized->size;
+            part.length = sized->length;
         }
     }
     if (!length.is_none()) {
@@ -569,6 +598,10 @@ PyComponent insert(const PyAssembly& a, const py::object& source, const py::obje
     const assembly::PartCache::Entry& entry = d.cache().get(path);
     if (!entry.part) {
         fail(entry.error);
+    }
+    if (entry.assembly && assembly::usesFile(*entry.assembly, d.filePath())) {
+        d.cache().forget(path); // read while this one was closed to it
+        fail(QStringLiteral("%1 uses this assembly: it cannot go into it.").arg(QFileInfo(path).fileName()));
     }
     assembly::Component c;
     c.file = path;
@@ -736,6 +769,19 @@ void bindMotion(py::module_& m) {
             }
             s.save(copy);
         }, "mate"_a, "Remove the motor on this mate.")
+        .def_property_readonly("motors", [](const PyStudy& s) {
+            std::vector<PyMate> all;
+            for (const auto& motor : s.get().motors) {
+                all.push_back({s.owner, motor.mate});
+            }
+            return all;
+        }, "The mates its motors drive.")
+        .def("delete", [](const PyStudy& s) {
+            s.get();
+            change(s.owner, QStringLiteral("Delete Study"), [&](AssemblyModel& m) {
+                std::erase_if(m.studies, [&](const MotionStudy& study) { return study.id == s.id; });
+            });
+        }, "Delete the study and its recording.")
         .def("contact", [](const PyStudy& s, const std::vector<PyComponent>& parts) {
             auto copy = s.get();
             copy.solids.clear();
@@ -876,6 +922,7 @@ void defineAssembly(py::module_& m) {
             "position", [](const PyComponent& c) { return tupleOf(c.get().placement.position); },
             [](const PyComponent& c, const py::object& at) {
                 const gp_XYZ to = pointOf(at).XYZ();
+                refuseHeld(c);
                 changeComponent(c, QStringLiteral("Move Component"), [&](assembly::Component& x) { x.placement.position = to; });
             },
             "Where its part's origin is. Mates put a floating component back where it fits, as near as they allow.")
@@ -885,7 +932,8 @@ void defineAssembly(py::module_& m) {
                 const gp_Ax1 line(about.is_none() ? gp_Pnt(c.get().placement.position) : pointOf(about), directionOf(axis));
                 const double radians = degreesOf(angle) * std::numbers::pi / 180.0;
                 refuseCopy(c);
-                if (c.get().freedom >= 6 || c.get().fixed) {
+                refuseHeld(c);
+                if (c.get().fixed || !assembly::isMated(c.assembly.assembly().model(), c.id)) {
                     gp_Trsf turn;
                     turn.SetRotation(line, radians);
                     changeComponent(c, QStringLiteral("Rotate Component"), [&](assembly::Component& x) {
@@ -910,6 +958,7 @@ void defineAssembly(py::module_& m) {
             "drag",
             [](const PyComponent& c, const py::object& grab, const py::object& to) {
                 refuseCopy(c);
+                refuseHeld(c);
                 assembly::AssemblyDocument& d = c.assembly.assembly();
                 const gp_Pnt from = pointOf(grab), target = pointOf(to);
                 const gp_Pnt local = from.Transformed(c.get().placement.trsf().Inverted());
@@ -1044,7 +1093,7 @@ void defineAssembly(py::module_& m) {
              [](const PyMate& m) {
                  m.get();
                  change(m.assembly, QStringLiteral("Delete"), [&](assembly::AssemblyModel& model) {
-                     std::erase_if(model.mates, [&](const assembly::Mate& x) { return x.id == m.id; });
+                     assembly::deleteMates(model, {m.id});
                  });
              })
         .def("__eq__", [](const PyMate& a, const PyMate& b) { return a.id == b.id; })
@@ -1178,7 +1227,9 @@ void defineAssembly(py::module_& m) {
                 for (const assembly::ExplodeStep& s : v.get().steps) {
                     std::vector<PyComponent> moved;
                     for (const QUuid& id : s.components) {
-                        moved.push_back({v.assembly, id});
+                        if (v.assembly.assembly().model().component(id)) { // not a copy a pattern has no more
+                            moved.push_back({v.assembly, id});
+                        }
                     }
                     all.append(py::make_tuple(moved, s.reverse ? -s.distance : s.distance));
                 }
@@ -1421,18 +1472,24 @@ void defineAssembly(py::module_& m) {
                     row["material"] = u8(item.material);
                     row["mass"] = item.mass > 0.0 ? py::object(py::float_(item.mass)) : py::object(py::none());
                     row["quantity"] = item.quantity;
+                    row["configuration"] = u8(item.configuration);
                     row["path"] = u8(QDir::toNativeSeparators(item.file));
                     rows.append(row);
                 }
                 return rows;
             },
-            "parts_only"_a = false, "The bill of materials: a list of dictionaries (the mass of one in g, None without a material).")
+            "parts_only"_a = false, "The bill of materials: a list of dictionaries (the mass of one in g, None without a material). Each "
+             "configuration of a part has its own row.")
         .def(
             "interferences",
             [](const PyAssembly& a, bool threaded) {
                 const assembly::InterferenceResult r =
                     assembly::findInterferences(a.assembly().model(), {}, [](int, int) { return PyErr_CheckSignals() == 0; });
                 if (PyErr_Occurred()) {
+                    throw py::error_already_set();
+                }
+                if (r.failed > 0 &&
+                    PyErr_WarnEx(PyExc_UserWarning, (std::to_string(r.failed) + " pair(s) of parts that touch could not be compared").c_str(), 2) < 0) {
                     throw py::error_already_set();
                 }
                 std::vector<assembly::Interference> found = r.found;
@@ -1448,8 +1505,9 @@ void defineAssembly(py::module_& m) {
                 return all;
             },
             py::kw_only(), "threaded"_a = false,
-            "Where components run into each other: (component, component, mm³), the largest first. A screw in a "
-            "tapped hole shares the volume of the thread with it: such threaded fits are left out unless threaded=True.")
+            "Where components run into each other: (component, component, mm³), the largest first. Two parts of one "
+            "sub-assembly that do are given as that sub-assembly twice. A screw in a tapped hole or nut of its size shares "
+            "the volume of the thread with it: such threaded fits are left out unless threaded=True.")
         .def(
             "mass_properties",
             [](const PyAssembly& a) {

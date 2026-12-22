@@ -7,6 +7,7 @@
 
 #include <QString>
 
+#include <optional>
 #include <span>
 
 namespace bl::doc {
@@ -33,6 +34,8 @@ double standardCountersinkAngle(HoleStandard standard);
 
 // The callout a drawing puts on `count` holes of one hole feature, in the units of its standard:
 // "4× Ø6.6 THRU, ⌴ Ø11 ↧ 6.4", "Ø5 ↧ 15, M6x1 ↧ 12".
-QString holeCallout(const HoleParams& p, int count = 1);
+QString holeCallout(const HoleParams& params, int count = 1, std::optional<HoleStandard> units = {});
+// "M16x2 × 30 LONG": what a Thread feature cuts.
+QString threadCallout(const ThreadParams& params, HoleStandard units);
 
 } // namespace bl::doc

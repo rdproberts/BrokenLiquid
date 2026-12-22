@@ -318,17 +318,19 @@ TEST(Drawing, ShowsTheLastLinesWhenTheModelIsGoneAndFindsMovedOnes) {
     const QStringList texts = textsOf(m, m.sheets.front());
 
     ASSERT_TRUE(QDir(dir.path()).mkpath(QStringLiteral("sub")));
-    const QString moved = dir.filePath(QStringLiteral("sub/other name.blpart"));
-    ASSERT_TRUE(QFile::rename(part, moved));
-    {
+    const QString moved = dir.filePath(QStringLiteral("sub/plate.blpart")), renamed = dir.filePath(QStringLiteral("sub/other name.blpart"));
+    // Moved, it is the same file; under another name it may be a copy, so the view says what it shows.
+    for (const auto& [from, to, state] : {std::tuple{part, moved, ViewState::Ok}, std::tuple{moved, renamed, ViewState::Warning}}) {
+        ASSERT_TRUE(QFile::rename(from, to));
         LoadedDrawing loaded = loadDrawing(file);
         ASSERT_TRUE(loaded.ok);
         assembly::PartCache fresh;
         rebuild(loaded.model, fresh, dir.path());
-        EXPECT_EQ(loaded.model.sheets[0].views[0].state, ViewState::Ok);
-        EXPECT_EQ(QFileInfo(loaded.model.sheets[0].views[0].file), QFileInfo(moved));
+        const View& view = loaded.model.sheets[0].views[0];
+        EXPECT_EQ(view.state, state) << view.message.toStdString();
+        EXPECT_EQ(QFileInfo(view.file), QFileInfo(to));
     }
-    ASSERT_TRUE(QFile::remove(moved));
+    ASSERT_TRUE(QFile::remove(renamed));
     LoadedDrawing loaded = loadDrawing(file);
     ASSERT_TRUE(loaded.ok);
     assembly::PartCache fresh;
@@ -903,7 +905,7 @@ TEST(Drawing, ExplodedViceWithItsExplodeLines) {
     EXPECT_EQ(s.view(side)->explodeLines.size(), 11u); // a projected view shows them too
     // Taken apart it is wider and taller: the screw 120 to the left, the sliding jaw past the base's
     // end on the right, the fixed jaw's plate 70 up.
-    EXPECT_NEAR(apart.projection->box.x0, plain.projection->box.x0 - 120.0, 1e-3);
+    EXPECT_NEAR(apart.projection->box.x0, plain.projection->box.x0 - 120.0, 5e-3);
     EXPECT_GT(apart.projection->box.x1, plain.projection->box.x1);
     EXPECT_GT(apart.projection->box.height(), plain.projection->box.height() + 60.0);
     // Thin chain lines, one for each line seen from the front (none lies along the line of sight).

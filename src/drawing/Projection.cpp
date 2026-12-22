@@ -1,10 +1,12 @@
 #include "drawing/Projection.h"
 
 #include "drawing/LineWork.h"
+#include "kernel/Faults.h"
 #include "kernel/Features.h"
 #include "kernel/Mesher.h"
 
 #include <BRepAdaptor_Curve.hxx>
+#include <BRepAdaptor_Surface.hxx>
 #include <BRepBndLib.hxx>
 #include <BRepBuilderAPI_Copy.hxx>
 #include <BRepLib.hxx>
@@ -28,9 +30,13 @@
 #include <TopoDS_Compound.hxx>
 #include <gp_Circ.hxx>
 
+#include <spdlog/spdlog.h>
+
 #include <algorithm>
 #include <cmath>
+#include <mutex>
 #include <numbers>
+#include <string>
 #include <utility>
 
 namespace bl::drawing {
@@ -42,6 +48,9 @@ constexpr double kTwoPi = 2.0 * std::numbers::pi;
 // Above this many faces, exact hidden-line removal takes too long to wait for: its time grows with
 // about the square of the faces.
 constexpr int kExactFaces = 1500;
+// Exact lines of freeform faces take a time that grows with the square of their number: seconds for the
+// flanks of a thread seen from the side, minutes seen along it.
+constexpr int kExactFreeform = 32;
 
 // A curve whose points `map` puts into the view. `facing`: the direction the view looks along, in
 // the curve's own space.
@@ -214,6 +223,15 @@ Found collect(Lines& lines, bool hidden) {
     return out;
 }
 
+int freeformFaces(const ShapeMap& faces) {
+    int count = 0;
+    for (const TopoDS_Shape& face : faces) {
+        const GeomAbs_SurfaceType type = BRepAdaptor_Surface(TopoDS::Face(face), false).GetType();
+        count += type > GeomAbs_Torus ? 1 : 0;
+    }
+    return count;
+}
+
 Found hiddenLines(const std::vector<kernel::NamedShape>& bodies, const ViewAxes& axes, bool exact, double meshDeflection,
                   bool hidden) {
     const HLRAlgo_Projector projector(gp_Ax2(gp::Origin(), axes.normal, axes.right));
@@ -228,7 +246,16 @@ Found hiddenLines(const std::vector<kernel::NamedShape>& bodies, const ViewAxes&
         }
         algo->Add(all);
         algo->Projector(projector);
-        algo->Update();
+        {
+            // The kernel looks for the outlines of faces with their limits in variables that every thread
+            // shares: one view at a time, or lines go missing.
+            static std::mutex outlines;
+            const std::lock_guard one(outlines);
+            std::string fault;
+            if (!kernel::catchingFaults([&algo] { algo->Update(); }, &fault)) {
+                throw Standard_Failure(fault.c_str());
+            }
+        }
         algo->Hide();
         HLRBRep_HLRToShape lines(algo);
         return collect(lines, hidden);
@@ -321,13 +348,32 @@ Projection project(const std::vector<kernel::NamedShape>& bodies, const ViewAxes
         }
         const double size = std::sqrt(bounds.SquareExtent());
         out.exact = options.engine == ProjectionOptions::Engine::Exact ||
-                    (options.engine == ProjectionOptions::Engine::Auto && faces.Extent() <= kExactFaces);
+                    (options.engine == ProjectionOptions::Engine::Auto && faces.Extent() <= kExactFaces &&
+                     freeformFaces(faces) <= kExactFreeform);
         const double meshDeflection = std::max(5e-4 * size, 1e-3);
-        // How far apart two curves may be and still count as the same.
-        const double tol = out.exact ? std::max(1e-4 * size, 1e-4) : 2.0 * meshDeflection;
         const double deflection = 0.25 * std::max(1e-4 * size, 1e-4);
 
-        Found found = hiddenLines(out.bodies, axes, out.exact, meshDeflection, options.hidden);
+        Found found;
+        if (out.exact) {
+            // Lettering seen edge-on and the like can be too much for it: then the mesh has to do.
+            std::string why;
+            bool drawn = false;
+            try {
+                drawn = kernel::catchingFaults(
+                    [&] { found = hiddenLines(out.bodies, axes, true, meshDeflection, options.hidden); }, &why);
+            } catch (const Standard_Failure& e) {
+                why = e.what() ? e.what() : "";
+            }
+            if (!drawn || found.empty()) {
+                spdlog::warn("drawing: drawn from the mesh, as the exact lines failed: {}", why);
+                out.exact = false;
+            }
+        }
+        if (!out.exact) {
+            found = hiddenLines(out.bodies, axes, false, meshDeflection, options.hidden);
+        }
+        // How far apart two curves may be and still count as the same.
+        const double tol = out.exact ? std::max(1e-4 * size, 1e-4) : 2.0 * meshDeflection;
         std::vector<ViewLine> raw, maybe; // `maybe`: outlines, if they turn out to be
         const auto flat = [](const gp_Pnt& p) { return P2{p.X(), p.Y()}; };
         for (FoundEdges& f : found) {
@@ -379,10 +425,13 @@ Projection project(const std::vector<kernel::NamedShape>& bodies, const ViewAxes
                 continue;
             }
             for (Curve2& rest : overlaps.uncovered(line.curve)) {
-                ViewLine piece{line.kind, std::move(rest), -1, {}, {}};
-                finder.find(piece);
-                overlaps.accept(piece.curve);
-                out.lines.push_back(std::move(piece));
+                for (ViewLine& piece : finder.findAll({line.kind, std::move(rest), -1, {}, {}})) {
+                    if (!out.exact) {
+                        sharpen(piece, axes);
+                    }
+                    overlaps.accept(piece.curve);
+                    out.lines.push_back(std::move(piece));
+                }
             }
         }
         joinPieces(out.lines, tol);

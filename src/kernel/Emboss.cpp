@@ -198,10 +198,13 @@ NamedShape embossTool(const Profile& profile, const gp_Ax3& sketchPlane, const T
         const double overlap = std::clamp(0.05 * std::abs(height), 1e-3, 0.05);
         const double raise = height > 0 ? 1.0 : -1.0;
         const auto [onFace, out] = normalOf(face); // out of the material
-        Handle(Geom_Surface) surface;
+        // On a cylinder: the two radii the shape reaches, and where the sketch lands on them.
+        std::optional<gp_Ax3> round; // the axis, its x axis away from the sketch
+        double lowRadius = 0, highRadius = 0;
+        double endBelow = 0, endAbove = 0; // where the face ends along the axis
+        double turnedFrom = 0, turnedTo = 0; // round the axis, all shapes together
         Affine2d map;
         std::optional<gp_Trsf> shift;
-        Handle(Geom_Surface) outerSurface; // on a cylinder, the other radius the shape reaches
         // On a flat face: which way, and how far, the laid shape is thickened.
         gp_Dir towards;
         const double thickness = std::abs(height) + overlap;
@@ -241,8 +244,11 @@ NamedShape embossTool(const Profile& profile, const gp_Ax3& sketchPlane, const T
                               : "The emboss is higher than the hole's radius.";
                 return {};
             }
-            surface = new Geom_CylindricalSurface(gp_Ax3(l, t, n.Reversed()), std::min(far, near));
-            outerSurface = new Geom_CylindricalSurface(gp_Ax3(l, t, n.Reversed()), std::max(far, near));
+            round.emplace(l, t, n.Reversed());
+            lowRadius = std::min(far, near);
+            highRadius = std::max(far, near);
+            double u0 = 0, u1 = 0;
+            BRepTools::UVBounds(face, u0, u1, endBelow, endAbove);
             const gp_Vec from(l, o);
             map = {x.Dot(across) / radius, y.Dot(across) / radius, kPi + from.Dot(across) / radius,
                    x.Dot(axial), y.Dot(axial), from.Dot(axial)};
@@ -269,8 +275,18 @@ NamedShape embossTool(const Profile& profile, const gp_Ax3& sketchPlane, const T
                 // from the axis (plain planes and splines, where thickening makes rational ones that are
                 // slow to cut and measure).
                 std::vector<TopoDS_Wire> inner, outer;
-                const TopoDS_Face low = mappedFace(region, surface, map, &inner);
-                const TopoDS_Face high = mappedFace(region, outerSurface, map, &outer);
+                // A shape that comes near the seam of the surface is laid on one turned away from it.
+                double x0 = 0, x1 = 0, y0 = 0, y1 = 0;
+                BRepTools::UVBounds(region, x0, x1, y0, y1);
+                const gp_Pnt2d middle = map(gp_Pnt2d((x0 + x1) / 2, (y0 + y1) / 2));
+                const double reach = (std::abs(map.a) * (x1 - x0) + std::abs(map.b) * (y1 - y0)) / 2;
+                const double turn = std::abs(middle.X() - kPi) + reach > kPi - 0.05 ? middle.X() - kPi : 0.0;
+                gp_Ax3 at = *round;
+                at.Rotate(gp_Ax1(at.Location(), at.Direction()), turn);
+                Affine2d onto = map;
+                onto.c -= turn;
+                const TopoDS_Face low = mappedFace(region, new Geom_CylindricalSurface(at, lowRadius), onto, &inner);
+                const TopoDS_Face high = mappedFace(region, new Geom_CylindricalSurface(at, highRadius), onto, &outer);
                 if (low.IsNull() || high.IsNull() || inner.size() != outer.size() ||
                     !BRepCheck_Analyzer(low).IsValid()) {
                     error = "The sketch could not be laid on the face.";
@@ -278,8 +294,15 @@ NamedShape embossTool(const Profile& profile, const gp_Ax3& sketchPlane, const T
                 }
                 double u0 = 0, u1 = 0, v0 = 0, v1 = 0;
                 BRepTools::UVBounds(low, u0, u1, v0, v1);
-                if (u1 - u0 >= 2 * kPi - 1e-6 || u0 < 0 || u1 > 2 * kPi) {
+                const bool first = turnedFrom == turnedTo;
+                turnedFrom = first ? u0 + turn : std::min(turnedFrom, u0 + turn);
+                turnedTo = first ? u1 + turn : std::max(turnedTo, u1 + turn);
+                if (turnedTo - turnedFrom >= 2 * kPi - 1e-6 || u0 < 0 || u1 > 2 * kPi) {
                     error = "The sketch is wider than the cylinder is round.";
+                    return {};
+                }
+                if (raise > 0 && (v0 < endBelow - 1e-4 || v1 > endAbove + 1e-4)) {
+                    error = "Part of the sketch is off the face: move it onto the face.";
                     return {};
                 }
                 BRepBuilderAPI_Sewing sewing(1e-6);

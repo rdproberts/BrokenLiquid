@@ -154,14 +154,20 @@ bool MainWindow::saveAssembly(DocumentView* view, bool saveAs) {
             path += QStringLiteral(".blasm");
         }
     }
+    if (a->usesFile(path)) {
+        QMessageBox::warning(this, tr("Save"), tr("%1 is used in this assembly: save it under another name.").arg(QFileInfo(path).fileName()));
+        return false;
+    }
     if (!mayWrite(view, path)) {
         return false;
     }
     QString error;
+    doc::SavingAs as(*a, path);
     if (!assembly::saveAssembly(a->committed(), path, &error, assembly::thumbnailOf(a->committed()))) {
         QMessageBox::warning(this, tr("Save"), error);
         return false;
     }
+    as.saved();
     a->setFilePath(QFileInfo(path).absoluteFilePath());
     a->setTitle(QFileInfo(path).completeBaseName());
     a->markSaved();
@@ -198,6 +204,11 @@ void MainWindow::insertComponent(const QString& chosen) {
     QApplication::restoreOverrideCursor();
     if (!entry.part) {
         QMessageBox::warning(this, tr("Insert Component"), entry.error);
+        return;
+    }
+    if (entry.assembly && assembly::usesFile(*entry.assembly, a->filePath())) {
+        QMessageBox::warning(this, tr("Insert Component"), tr("%1 uses this assembly: it cannot go into it.").arg(QFileInfo(path).fileName()));
+        m_partCache->forget(path); // read while this one was closed to it
         return;
     }
     // A part or assembly open in a tab with unsaved changes: the component shows the file as saved.
@@ -515,7 +526,7 @@ void MainWindow::deleteMates(const QList<QUuid>& ids) {
     }
     finishCommand(false);
     a->transact(tr("Delete Mates"), [&ids](assembly::AssemblyModel& m) {
-        std::erase_if(m.mates, [&ids](const assembly::Mate& mate) { return ids.contains(mate.id); });
+        assembly::deleteMates(m, {ids.begin(), ids.end()});
         return true;
     });
 }

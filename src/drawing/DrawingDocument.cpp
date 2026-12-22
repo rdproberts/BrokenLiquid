@@ -124,6 +124,7 @@ void DrawingDocument::undo() {
         return;
     }
     DrawingModel step = m_history.undo();
+    step.fileId = m_model.fileId;    // of the file it is saved to now
     rebuild(step, m_cache, folder()); // the models may have changed since
     setModel(std::move(step));
     emit historyChanged();
@@ -135,6 +136,7 @@ void DrawingDocument::redo() {
         return;
     }
     DrawingModel step = m_history.redo();
+    step.fileId = m_model.fileId;
     rebuild(step, m_cache, folder());
     setModel(std::move(step));
     emit historyChanged();

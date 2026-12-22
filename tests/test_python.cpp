@@ -2229,7 +2229,7 @@ for to in ((0, 40, 0), (40, 10, 0), (-50, 0, 0)):
     x, y, z = at(roller)
     print(round(abs(y) if abs(x) <= 20 else math.hypot(abs(x) - 20, y), 6))
 for wrong in (lambda: a.mate("slot", p.faces(radius=5)[0], base.face_at((50, 0, 2.5))),
-              lambda: c.mate("cam", body.faces(normal="+Z")[0], roller.faces(radius=5)[0])):
+              lambda: c.mate("cam", body.faces(normal="+Z")[0], roller.faces(type="plane")[0])):
     try:
         wrong()
     except bl.Error as e:

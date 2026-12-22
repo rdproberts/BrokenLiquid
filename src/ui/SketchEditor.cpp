@@ -662,11 +662,22 @@ void SketchEditor::setTextOptions(const QString& words, const QString& font, dou
 }
 
 void SketchEditor::layoutTextSpec() {
-    std::string error;
-    if (!kernel::layoutText(m_textSpec, &error)) {
+    if (!layOut(m_textSpec)) {
         m_textSpec.glyphs.clear();
-        m_host.showStatus(tr("No text: %1.").arg(QString::fromStdString(error)), 6000);
     }
+}
+
+// Sets a text's letters, and tells the user when there is no font or nothing to draw for some.
+bool SketchEditor::layOut(Text& text) {
+    std::string error, left;
+    if (!kernel::layoutText(text, &error, &left)) {
+        m_host.showStatus(tr("No text: %1.").arg(QString::fromStdString(error)), 6000);
+        return false;
+    }
+    if (!left.empty()) {
+        m_host.showStatus(tr("Some of the text is left out: %1.").arg(QString::fromStdString(left)), 8000);
+    }
+    return true;
 }
 
 Id SketchEditor::selectedText() const {
@@ -775,7 +786,7 @@ void SketchEditor::editText(Id id, const std::function<void(Text&)>& change, boo
     change(spec);
     const bool relayout = spec.text != t->text || spec.font != t->font || spec.bold != t->bold ||
                           spec.italic != t->italic || spec.height != t->height;
-    if (relayout && !kernel::layoutText(spec)) {
+    if (relayout && !layOut(spec)) {
         return;
     }
     if (!typing || m_typingText != id) {
@@ -3304,6 +3315,11 @@ void SketchEditor::drawDimension(render::Drawing2d& d, const Constraint& c, cons
             if (length(b - a) < 1e-9) {
                 dir = u;
             }
+        } else if (r.size() == 2 && isRound(s.curve(r[0])) && isRound(s.curve(r[1]))) { // concentric: the gap
+            const P2 center = centerOf(s, *s.curve(r[0]));
+            const P2 towards = length(label - center) > 1e-12 ? normalized(label - center) : P2{1.0, 0.0};
+            a = center + towards * radiusOf(s, *s.curve(r[0]));
+            b = center + towards * radiusOf(s, *s.curve(r[1]));
         } else {
             text();
             return;

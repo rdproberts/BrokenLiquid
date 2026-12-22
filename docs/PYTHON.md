@@ -297,7 +297,7 @@ A part document.
 - `color` (can be set)
 - `configurations`: A copy of the table, keyed by configuration name, with cell values as text.
 - `equations` (can be set): Variables and equations: {"Width": "40mm", "Sketch1.D1": "Width / 2"}. Set a whole new one to change them.
-- `errors`: What did not build, as texts.
+- `errors`: What did not build, and the equations and the configuration that do not work out, as texts.
 - `external_references`: Links to other components, each with id, feature, component, geometry, state and frozen.
 - `features`: The history, in order.
 - `material` (can be set): A name from materials(), or (name, density in g/cm³).
@@ -372,7 +372,7 @@ A part document.
 - `lip_groove(face: Face, edges, width, height, *, mate=None, clearance=0.2, outside=False, groove_only=False, name="") -> Feature`: Raise a lip along joined edges and optionally cut the mating body. The outside lip is flush, the inside lip inset by one width. Use groove_only on a single body to cut into the face.
 - `loft(profiles: list[Sketch], *, cut=False, ruled=False, merge=True, name="") -> Feature`
 - `lofted_surface(profiles: list, *, ruled=False, name="") -> Feature`: Loft a sheet through sketches or model edges in order. Use ruled=True for straight spans.
-- `mass_properties() -> dict`: {"volume": mm³, "area": mm², "mass": g (None without a material), "center": (x, y, z)}
+- `mass_properties() -> dict`: {"volume": mm³, "area": mm², "mass": g (None without a material), "center": (x, y, z)} of the visible bodies, as in assemblies and parts lists.
 - `minimum_distance(first, second) -> dict`: Minimum distance and closest points first and second on bodies, faces or edges, in mm.
 - `mirror(plane, features=None, *, bodies=None, merge=True, name="") -> Feature`: Mirrors features, or bodies (every body without either).
 - `mitre_flange(profile: Sketch, edges, *, gap=0.5, radius=0.0, reverse=False, name="") -> Feature`: Carry straight sketch legs along adjoining edges, mitring the corners. Sketch X points out from the edge, Y towards the selected skin.
@@ -587,7 +587,7 @@ An assembly document.
 - `origin`
 - `patterns`: Its component patterns and mirrors. Their copies are in `components` too, after the others.
 - `properties` (can be set)
-- `bom(parts_only=False) -> list`: The bill of materials: a list of dictionaries (the mass of one in g, None without a material).
+- `bom(parts_only=False) -> list`: The bill of materials: a list of dictionaries (the mass of one in g, None without a material). Each configuration of a part has its own row.
 - `circular_pattern(components, axis, count, angle=None, *, reverse=False, name="") -> ComponentPattern`: Copies round an axis (a cylindrical face, a circular edge or a straight edge), `angle` degrees apart; evenly all the way round without one.
 - `collapse()`: Shows every component where its mates put it.
 - `component(name) -> Component`
@@ -596,7 +596,7 @@ An assembly document.
 - `export(path, quality='normal')`: Writes what is visible as .step, .iges, .brep, .stl, .obj, .glb or .3mf; or as .urdf for robot simulators, with a link for each component, joints from the mates and the meshes in a folder beside it (warnings say what it could not keep).
 - `insert(source, at=None, fixed=None) -> Component`: Adds a saved part or assembly (a document or a file name). The first one is fixed.
 - `insert_standard(standard, size=None, length=None, *, hole=None, near=None, at=None, fixed=None, thread=False) -> Component`: Adds a standard part ("ISO 4762", "socket head" ...: see brokenliquid.standard_parts()), made as a part file in "Standard Parts" beside the assembly. Given the round face of a hole in a component, it is sized for the hole (unless `size` and `length` say otherwise) and mated into it from the end nearest `near`, or the upper end. thread=True models the thread instead of a plain shank.
-- `interferences(*, threaded=False) -> list`: Where components run into each other: (component, component, mm³), the largest first. A screw in a tapped hole shares the volume of the thread with it: such threaded fits are left out unless threaded=True.
+- `interferences(*, threaded=False) -> list`: Where components run into each other: (component, component, mm³), the largest first. Two parts of one sub-assembly that do are given as that sub-assembly twice. A screw in a tapped hole or nut of its size shares the volume of the thread with it: such threaded fits are left out unless threaded=True.
 - `linear_pattern(components, along, count, spacing, *, reverse=False, name="") -> ComponentPattern`: Copies of a component (or a list of them) in a row along a straight edge or a flat face's normal, `spacing` apart. The copies follow what they copy; they can be mated to, but not moved on their own.
 - `mass_properties() -> dict`: {"volume": mm³, "area": mm², "mass": g (None if a part has no material), "center": (x, y, z)}
 - `mate(type, first, second, value=None, *, flip=None, aligned=None, name="", limits=None) -> Mate`: Joins two faces, edges or planes: "coincident", "parallel", "perpendicular", "tangent", "concentric", "distance", "angle" or "lock"; or turns and moves them together: "gear" (value: the two pitch diameters), "rack_pinion" (the pinion's pitch diameter), "screw" (the pitch) or "hinge"; or guides one along another: "slot" (a pin and a face of a straight slot) or "cam" (a face of a cam and a follower: a point, ball, roller or round edge). Distance, angle and hinge mates can keep within `limits`, (smallest, largest). The components move the least they can.
@@ -719,11 +719,13 @@ A saved motor programme and its recorded assembly placements.
 
 - `contacts`: Zero-based indices of frames stopped by contact.
 - `fps` (can be set)
+- `motors`: The mates its motors drive.
 - `name` (can be set)
 - `seconds` (can be set)
 - `stopped`: First unreachable frame and reason, or an empty string.
 - `times`: Times of the recorded frames in seconds.
 - `contact(components: list[Component])`: Check for contact between these solid components. Pass [] to disable.
+- `delete()`: Delete the study and its recording.
 - `export_csv(path)`: Write time, contact and all recorded placements as CSV.
 - `motor(mate: Mate, *, speed=0.0, start=0.0, keys: list[tuple[float, float]]=(), smooth=False, expression="")`: Add or replace a motor. Use start + speed*t, keys=[(second, value), ...] with optional smooth interpolation, or an expression in t (seconds). Values are mm or degrees. Concentric turns are relative to the initial position, hinge turns to the hinge zero.
 - `placement(frame, component: Component) -> tuple[tuple, tuple[float, float, float, float]]`: Recorded (position, quaternion xyzw) at a zero-based frame.

@@ -71,7 +71,8 @@ add_library(bl_kernel STATIC
     kernel/SurfaceTools.cpp
     kernel/SplitScale.cpp    kernel/SplitScale.h
     kernel/Faults.cpp        kernel/Faults.h
-    kernel/Fonts.cpp         kernel/Fonts.h)
+    kernel/Fonts.cpp         kernel/Fonts.h
+    kernel/TextOrder.cpp     kernel/TextOrder.h)
 add_library(bl::kernel ALIAS bl_kernel)
 if(MSVC)
     # Faults in the geometry library become exceptions there, which needs asynchronous exception

@@ -1,5 +1,6 @@
 #include "assembly/AssemblyDocument.h"
 
+#include "assembly/Context.h"
 #include "assembly/MateGeometry.h"
 
 #include <QDir>
@@ -24,8 +25,32 @@ AssemblyDocument::~AssemblyDocument() {
     for (const auto& part : m_openParts) {
         if (part) {
             disconnect(part, nullptr, this, nullptr);
+            m_cache.forget(part->filePath()); // others read the file, or say again that it is open
         }
     }
+}
+
+void AssemblyDocument::setFileId(const QUuid& id) {
+    m_model.fileId = id;
+    if (m_dragStart) {
+        m_dragStart->fileId = id;
+    }
+}
+
+bool AssemblyDocument::keepsFileId() const {
+    return std::any_of(m_model.components.begin(), m_model.components.end(), [this](const Component& c) {
+        return c.part && std::any_of(c.part->external.begin(), c.part->external.end(),
+                                     [this](const auto& link) { return link.assembly == m_model.fileId; });
+    });
+}
+
+void AssemblyDocument::rebuildParts(AssemblyModel& model) {
+    for (const auto& part : m_openParts) {
+        if (part && !m_cache.isLive(part->filePath()) && usesFile(part->filePath())) {
+            m_cache.put(part->filePath(), std::make_shared<doc::PartModel>(part->model()), part);
+        }
+    }
+    rebuild(model, m_cache, folder(), filePath());
 }
 
 QString AssemblyDocument::folder() const {
@@ -40,13 +65,16 @@ void AssemblyDocument::setModel(AssemblyModel model) {
             if (!part || part->model().external.empty()) {
                 continue;
             }
+            if (doc::PartModel lost = part->model(); markOrphans(lost, m_model)) {
+                part->refreshFromAssembly(lost);
+            }
             for (const auto& c : m_model.components) {
-                if (c.part && c.fileId == part->model().fileId && !c.part->external.empty() &&
+                if (c.part && samePath(c.file, part->filePath()) && !c.part->external.empty() &&
                     std::any_of(c.part->external.begin(), c.part->external.end(), [&](const auto& link) {
                         return link.assembly == m_model.fileId && link.owner == c.id;
                     })) {
                     part->refreshFromAssembly(*c.part);
-                    m_cache.put(c.file, c.part);
+                    m_cache.put(c.file, c.part, part);
                     break;
                 }
             }
@@ -64,7 +92,7 @@ bool AssemblyDocument::transact(const QString& label, const std::function<bool(A
     if (!change(next) || sameInput(next, m_model)) {
         return false;
     }
-    rebuild(next, m_cache, folder(), filePath());
+    rebuildParts(next);
     if (accept && !accept(next)) {
         return false;
     }
@@ -84,7 +112,7 @@ void AssemblyDocument::drag(const Drag& d) {
         m_dragStart = m_model;
     }
     AssemblyModel next = m_model;
-    if (c->freedom >= 6) {
+    if (!isMated(m_model, d.component)) {
         // Nothing holds it: it follows the pointer without turning.
         Component* moved = next.component(d.component);
         const gp_Pnt now = d.local.Transformed(moved->placement.trsf());
@@ -105,7 +133,7 @@ void AssemblyDocument::turn(const QUuid& component, const gp_Trsf& turn) {
         m_dragStart = m_model;
     }
     AssemblyModel next = m_model;
-    if (c->freedom >= 6) {
+    if (!isMated(m_model, component)) {
         Component* moved = next.component(component);
         moved->placement = Placement::of(turn * moved->placement.trsf());
         solve(next);
@@ -116,7 +144,7 @@ void AssemblyDocument::turn(const QUuid& component, const gp_Trsf& turn) {
         const Extent extent = extentOf(*c->part);
         const gp_Pnt middle(extent.middle.x(), extent.middle.y(), extent.middle.z());
         const gp_Trsf to = turn * c->placement.trsf();
-        const double far = 100.0 * extent.size;
+        const double far = 400.0 * extent.size;
         Drag d{component, middle.Translated(gp_Vec(far, 0, 0)), {}, std::nullopt, {}};
         d.world = d.local.Transformed(to);
         for (const gp_Vec& offset : {gp_Vec(0, far, 0), gp_Vec(0, 0, far)}) {
@@ -191,9 +219,21 @@ void AssemblyDocument::watchPart(doc::Document& part) {
             reloadParts();
         }
     });
+    const auto unsaved = [this, &part, path] {
+        if (part.isModified()) {
+            m_unsaved.insert(path);
+        } else {
+            m_unsaved.erase(path);
+        }
+    };
+    unsaved();
+    connect(&part, &doc::DocumentBase::historyChanged, this, unsaved);
     connect(&part, &QObject::destroyed, this, [this, path] {
         m_cache.forget(path);
         std::erase_if(m_openParts, [](const auto& p) { return !p; });
+        if (m_unsaved.erase(path) > 0) {
+            reloadParts(); // its changes were thrown away
+        }
     });
     reloadParts();
 }
@@ -202,7 +242,7 @@ void AssemblyDocument::reloadParts() {
     // Regenerate discards cached files. An open part still owns its unsaved edits.
     for (const auto& part : m_openParts) {
         if (part && usesFile(part->filePath())) {
-            m_cache.put(part->filePath(), std::make_shared<doc::PartModel>(part->model()));
+            m_cache.put(part->filePath(), std::make_shared<doc::PartModel>(part->model()), part);
         }
     }
     AssemblyModel next = m_model;
@@ -211,13 +251,6 @@ void AssemblyDocument::reloadParts() {
 }
 
 namespace {
-
-bool uses(const AssemblyModel& model, const QString& wanted) {
-    return std::any_of(model.components.begin(), model.components.end(), [&wanted](const Component& c) {
-        return QDir::cleanPath(QFileInfo(c.file).absoluteFilePath()).compare(wanted, Qt::CaseInsensitive) == 0 ||
-               (c.assembly && uses(*c.assembly, wanted));
-    });
-}
 
 void forgetParts(const AssemblyModel& model, PartCache& cache) {
     for (const Component& c : model.components) {
@@ -230,17 +263,14 @@ void forgetParts(const AssemblyModel& model, PartCache& cache) {
 
 } // namespace
 
-bool AssemblyDocument::usesFile(const QString& path) const {
-    return uses(m_model, QDir::cleanPath(QFileInfo(path).absoluteFilePath()));
-}
-
 void AssemblyDocument::undo() {
     cancelDrag();
     if (!canUndo()) {
         return;
     }
     AssemblyModel step = m_history.undo();
-    rebuild(step, m_cache, folder(), filePath()); // the parts may have changed on disk since
+    step.fileId = m_model.fileId; // of the file it is saved to now
+    rebuildParts(step);           // the parts may have changed on disk since
     setModel(std::move(step));
     emit historyChanged();
 }
@@ -250,7 +280,8 @@ void AssemblyDocument::redo() {
         return;
     }
     AssemblyModel step = m_history.redo();
-    rebuild(step, m_cache, folder(), filePath());
+    step.fileId = m_model.fileId;
+    rebuildParts(step);
     setModel(std::move(step));
     emit historyChanged();
 }

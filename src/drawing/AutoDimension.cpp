@@ -5,7 +5,9 @@
 #include "drawing/PartStudy.h"
 
 #include <BRepAdaptor_Surface.hxx>
+#include <NCollection_IndexedMap.hxx>
 #include <TopExp_Explorer.hxx>
+#include <TopTools_ShapeMapHasher.hxx>
 #include <TopoDS.hxx>
 #include <gp_Cylinder.hxx>
 
@@ -70,6 +72,10 @@ std::optional<Annotation> fromConstraint(const View& view, const doc::SketchFeat
     if (!sketch::isDimension(c.type) || c.refs.empty() || std::abs(s.plane.Direction().Dot(view.axes.normal)) < 1.0 - 1e-9) {
         return std::nullopt;
     }
+    if (c.type == sketch::ConstraintType::Distance && c.refs.size() == 2 && !s.sketch.point(c.refs[0]) &&
+        s.sketch.curve(c.refs[1]) && sketch::isRound(*s.sketch.curve(c.refs[1]))) {
+        return std::nullopt; // the gap between two circles: their diameters say it
+    }
     Annotation n;
     n.type = AnnotationType::Dimension;
     n.view = view.id;
@@ -131,6 +137,15 @@ public:
                 }
             }
         }
+        for (size_t i = 0; i < m_part->features.size(); ++i) {
+            const doc::Feature& f = m_part->features[i];
+            const auto cut = std::ranges::count_if(m_part->threads, [&f](const doc::BuiltThread& t) {
+                return t.feature == f.id && !t.cosmetic;
+            });
+            if (!f.suppressed && f.type == doc::FeatureType::Thread && cut > 0) {
+                m_threads.push_back({static_cast<int>(i), static_cast<int>(cut), false});
+            }
+        }
         m_groupDone.assign(m_groups.size(), false);
         m_slopeDone.assign(m_study.slopes.size(), false);
         for (const doc::Feature& f : m_part->features) {
@@ -173,6 +188,12 @@ public:
             ++out.needed;
             if (!m_slopeDone[i]) {
                 out.missing << QObject::tr("Slope of %1").arg(angleText(m_study.slopes[i].angle, m_model));
+            }
+        }
+        for (const ThreadNeed& t : m_threads) {
+            ++out.needed;
+            if (!t.done) {
+                out.missing << QObject::tr("Thread %1").arg(m_part->features[t.feature].name);
             }
         }
         for (const NoteNeed& n : m_study.notes) {
@@ -329,6 +350,13 @@ private:
         const SquareView& s = seen->square;
         const AnchorGeometry& a = *n.geometry[0];
         if (n.type == AnnotationType::HoleCallout) {
+            const doc::Feature* thread = threadOf(*s.view, n.anchors[0]);
+            if (thread && !holeOf(*s.view, n.anchors[0])) {
+                for (ThreadNeed& t : m_threads) {
+                    t.done = t.done || &m_part->features[t.feature] == thread;
+                }
+                return;
+            }
             const doc::Feature* hole = holeOf(*s.view, n.anchors[0]);
             const int index = hole ? static_cast<int>(hole - m_part->features.data()) : -1;
             const int round = roundOf(s, a);
@@ -516,7 +544,7 @@ private:
                 for (size_t i = 0; i < m_study.rounds.size() && round < 0; ++i) {
                     const Round& r = m_study.rounds[i];
                     if ((r.k == s.axis[0] || r.k == s.axis[1]) && !r.blend && std::abs(r.radius - c.Radius()) <= tolerance() &&
-                        r.axis.IsCoaxial(c.Axis(), 1e-9, tolerance())) {
+                        sameLine(r.axis, c.Axis(), 1e-9, tolerance())) {
                         const double at = part3({c.Location().X(), c.Location().Y(), c.Location().Z()}, r.k) +
                                           part3({c.Axis().Direction().X(), c.Axis().Direction().Y(), c.Axis().Direction().Z()}, r.k) *
                                               0.5 * (surface.FirstVParameter() + surface.LastVParameter());
@@ -724,7 +752,66 @@ private:
             m_groupDone[i] = true;
             add(std::move(n));
         }
+        threads();
         slopes();
+    }
+
+    // "M16x2 × 30 LONG" at the thread, as high up in its view as there is a line of it.
+    void threads() {
+        for (ThreadNeed& t : m_threads) {
+            if (t.done) {
+                continue;
+            }
+            const doc::Feature& f = m_part->features[t.feature];
+            const std::string key = doc::namingKey(f.id) + "/";
+            const auto built = std::ranges::find(m_part->threads, f.id, &doc::BuiltThread::feature);
+            const Seen* best = nullptr;
+            int line = -1;
+            double least = 1e300;
+            for (const Seen& seen : m_seen) {
+                const View& view = *seen.square.view;
+                const Projection& p = *view.projection;
+                // The edges between two faces of the thread: no hole's or shaft's callout is at those.
+                NCollection_IndexedMap<TopoDS_Shape, TopTools_ShapeMapHasher> once, edges;
+                for (const kernel::NamedShape& body : p.bodies) {
+                    for (const auto& [face, name] : body.faces) {
+                        if (name.find(key) == std::string::npos) {
+                            continue;
+                        }
+                        for (TopExp_Explorer ex(face, TopAbs_EDGE); ex.More(); ex.Next()) {
+                            (once.Contains(ex.Current()) ? edges : once).Add(ex.Current());
+                        }
+                    }
+                }
+                const bool along = std::abs(view.axes.normal.Dot(built->axis.Direction())) > 1.0 - 1e-6;
+                for (int i = 0; i < static_cast<int>(p.lines.size()); ++i) {
+                    const ViewLine& l = p.lines[i];
+                    if (l.edge.IsNull() || l.hidden() || !edges.Contains(l.edge)) {
+                        continue;
+                    }
+                    const P2 at = l.curve.at(0.5);
+                    const double cost = (along == built->external ? 10.0 : 0.0) - (at.y - p.box.y0) / std::max(p.box.height(), 1e-9) +
+                                        std::abs(at.x - p.box.middle().x) / std::max(p.box.width(), 1e-9);
+                    if (cost < least) {
+                        least = cost;
+                        best = &seen;
+                        line = i;
+                    }
+                }
+            }
+            if (!best) {
+                continue;
+            }
+            const View& view = *best->square.view;
+            const ViewLine& l = view.projection->lines[line];
+            Annotation n;
+            n.type = AnnotationType::HoleCallout;
+            n.view = view.id;
+            n.anchors[0] = edgeAnchor(view, l.body, l.edge);
+            n.count = t.count;
+            t.done = true;
+            add(std::move(n));
+        }
     }
 
     // Steps of a shaft (and bores seen in a section) read best from the side.
@@ -732,7 +819,7 @@ private:
         const Round& first = m_study.rounds[g.rounds.front()];
         int steps = 0;
         for (const Round& r : m_study.rounds) {
-            steps += r.k == g.k && r.full() && !r.hole && r.axis.IsCoaxial(first.axis, 1e-9, tolerance()) ? 1 : 0;
+            steps += r.k == g.k && r.full() && !r.hole && sameLine(r.axis, first.axis, 1e-9, tolerance()) ? 1 : 0;
         }
         const bool shaft = !g.hole && (steps >= 2 || first.to - first.from > 4.0 * first.radius);
         if (!shaft && arc.seen && arc.cost < 2.0) {
@@ -791,7 +878,7 @@ private:
                 const Round& r = m_study.rounds[round];
                 if (groupOf(round) == c.group) {
                     hole = hole < 0 || l.curve.center.x - l.curve.center.y < p.lines[hole].curve.center.x - p.lines[hole].curve.center.y ? i : hole;
-                } else if (r.axis.IsCoaxial(m_study.rounds[c.center].axis, 1e-9, 10.0 * tolerance())) {
+                } else if (sameLine(r.axis, m_study.rounds[c.center].axis, 1e-9, 10.0 * tolerance())) {
                     middle = i;
                 }
             }
@@ -1431,6 +1518,12 @@ private:
     std::vector<RoundGroup> m_groups;
     std::vector<BoltCircle> m_circles;
     std::vector<Seen> m_seen;
+    struct ThreadNeed {
+        int feature;
+        int count;
+        bool done;
+    };
+    std::vector<ThreadNeed> m_threads; // the ones cut into the shape, which nothing else says
     std::vector<bool> m_groupDone, m_slopeDone;
     std::vector<QUuid> m_sweptSketches;
     std::vector<QUuid> m_added;

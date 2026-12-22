@@ -175,7 +175,11 @@ ThreadProbes threadProbes(const BuiltThread& t) {
     const gp_Dir across = std::abs(t.axis.Direction().X()) < 0.9 ? t.axis.Direction().Crossed(gp::DX())
                                                                    : t.axis.Direction().Crossed(gp::DY());
     const gp_Pnt mid = t.axis.Location().Translated(gp_Vec(t.axis.Direction()) * (0.5 * t.length));
-    return {mid, mid.Translated(gp_Vec(across) * (0.5 * t.diameter))};
+    const auto out = [&](double diameter) { return mid.Translated(gp_Vec(across) * (0.5 * diameter)); };
+    if (t.external) {
+        return {out(1.02 * t.diameter), out(0.98 * t.minor)};
+    }
+    return {mid, out(t.cosmetic ? t.diameter : 1.02 * t.diameter)}; // past the groove of a modelled one
 }
 
 // Whether points lie in the bodies' material: each body's classifier is loaded once, when first
@@ -2020,6 +2024,15 @@ void buildThread(Feature& f, BuildState& state) {
         setError(f, tr("The thread could not be cut into the body. %1").arg(QString::fromStdString(error)));
         return;
     }
+    BuiltThread thread;
+    thread.feature = f.id;
+    thread.axis = gp_Ax1(start, along);
+    thread.diameter = p.major;
+    thread.length = thread.depth = length;
+    thread.cosmetic = false;
+    thread.external = !seat->internal;
+    thread.minor = p.major - 2.0 * kernel::threadDepth(cut.form);
+    state.threads.push_back(thread);
     warnAboutFaces(f, found);
 }
 

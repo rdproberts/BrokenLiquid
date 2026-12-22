@@ -1,6 +1,7 @@
 #include "ui/ComponentDragger.h"
 
 #include "assembly/AssemblyDocument.h"
+#include "assembly/Context.h"
 #include "assembly/MateGeometry.h"
 #include "ui/DocumentView.h"
 
@@ -23,9 +24,11 @@ bool ComponentDragger::mousePress(QMouseEvent* event) {
     if (!c) {
         return false;
     }
-    if (c->fixed || c->freedom == 0) {
+    const QString held = assembly::heldInPlace(a->model(), *c);
+    if (c->fixed || c->freedom == 0 || !held.isEmpty()) {
         if (m_refused) {
-            m_refused(c->fixed ? QObject::tr("%1 is fixed: Float it in the Assembly Tree to move it.").arg(c->name)
+            m_refused(!held.isEmpty() ? held
+                      : c->fixed ? QObject::tr("%1 is fixed: Float it in the Assembly Tree to move it.").arg(c->name)
                                : QObject::tr("%1 is fully held by its mates.").arg(c->name));
         }
         return false;

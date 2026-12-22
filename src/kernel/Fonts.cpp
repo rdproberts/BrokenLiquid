@@ -1,4 +1,5 @@
 #include "kernel/Fonts.h"
+#include "kernel/TextOrder.h"
 
 #include <Font_FTFont.hxx>
 #include <Font_FontMgr.hxx>
@@ -12,6 +13,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <map>
 #include <mutex>
 #include <set>
@@ -35,6 +37,23 @@ struct Loaded {
     std::string family;
 };
 
+Loaded open(const occ::handle<Font_SystemFont>& found, Font_FontAspect aspect) {
+    Loaded out;
+    Font_FTFontParams params(kPixels, 72u);
+    bool synthesize = false;
+    int face = 0;
+    const TCollection_AsciiString& path = found->FontPathAny(aspect, synthesize, face);
+    params.ToSynthesizeItalic = synthesize;
+    occ::handle<Font_FTFont> font = new Font_FTFont();
+    font->SetUseUnicodeSubsetFallback(false); // fontWith() does that, and says when there is none
+    if (path.IsEmpty() || !font->Init(path, params, face)) {
+        return out;
+    }
+    out.font = font;
+    out.family = found->FontName().ToCString();
+    return out;
+}
+
 // Fonts opened before, by family and style.
 Loaded fontFor(const std::string& family, bool bold, bool italic) {
     static std::map<std::tuple<std::string, bool, bool>, Loaded> opened;
@@ -50,19 +69,72 @@ Loaded fontFor(const std::string& family, bool bold, bool italic) {
     if (found.IsNull()) {
         return out;
     }
-    Font_FTFontParams params(kPixels, 72u);
-    bool synthesize = false;
-    int face = 0;
-    const TCollection_AsciiString& path = found->FontPathAny(aspect, synthesize, face);
-    params.ToSynthesizeItalic = synthesize;
-    occ::handle<Font_FTFont> font = new Font_FTFont();
-    if (path.IsEmpty() || !font->Init(path, params, face)) {
-        return out;
+    out = open(found, aspect);
+    if (!out.font.IsNull()) {
+        opened[key] = out;
     }
-    out.font = font;
-    out.family = found->FontName().ToCString();
-    opened[key] = out;
     return out;
+}
+
+std::set<std::string> installedFamilies() {
+    NCollection_Sequence<occ::handle<TCollection_HAsciiString>> names;
+    Font_FontMgr::GetInstance()->GetAvailableFontsNames(names);
+    std::set<std::string> out;
+    for (const auto& n : names) {
+        if (!n.IsNull() && n->Length() > 0) {
+            out.insert(n->ToCString());
+        }
+    }
+    return out;
+}
+
+// A font that has a character the text's own lacks: the one the system keeps for its writing system, or one of
+// the fonts made of symbols. Null if there is none.
+occ::handle<Font_FTFont> fontWith(char32_t ch, bool bold, bool italic) {
+    static std::map<int, Loaded> ofSubset;
+    const Font_UnicodeSubset subset = Font_FTFont::CharSubset(ch);
+    if (subset != Font_UnicodeSubset_Western) {
+        const auto [it, fresh] = ofSubset.try_emplace(static_cast<int>(subset));
+        if (fresh) {
+            Font_FontAspect aspect = Font_FA_Regular;
+            if (const occ::handle<Font_SystemFont> found = Font_FontMgr::GetInstance()->FindFallbackFont(subset, aspect); !found.IsNull()) {
+                it->second = open(found, aspect);
+            }
+        }
+        if (!it->second.font.IsNull() && it->second.font->HasSymbol(ch)) {
+            return it->second.font;
+        }
+    }
+    static const std::set<std::string> installed = installedFamilies();
+    for (const char* family : {"Segoe UI", "Segoe UI Symbol", "Segoe UI Historic", "Segoe UI Emoji", "Arial Unicode MS", "DejaVu Sans",
+                               "Noto Sans", "Noto Sans Symbols", "Noto Sans Symbols2", "Noto Emoji", "FreeSans"}) {
+        if (!installed.contains(family)) {
+            continue;
+        }
+        const Loaded other = fontFor(family, bold, italic);
+        if (!other.font.IsNull() && other.font->HasSymbol(ch)) {
+            return other.font;
+        }
+    }
+    return {};
+}
+
+// A character as a message shows it: itself, and its number.
+std::string named(char32_t ch) {
+    std::string out;
+    if (ch < 0x80) {
+        out += static_cast<char>(ch);
+    } else if (ch < 0x800) {
+        out += {static_cast<char>(0xC0 | (ch >> 6)), static_cast<char>(0x80 | (ch & 0x3F))};
+    } else if (ch < 0x10000) {
+        out += {static_cast<char>(0xE0 | (ch >> 12)), static_cast<char>(0x80 | ((ch >> 6) & 0x3F)), static_cast<char>(0x80 | (ch & 0x3F))};
+    } else {
+        out += {static_cast<char>(0xF0 | (ch >> 18)), static_cast<char>(0x80 | ((ch >> 12) & 0x3F)),
+                static_cast<char>(0x80 | ((ch >> 6) & 0x3F)), static_cast<char>(0x80 | (ch & 0x3F))};
+    }
+    char number[16];
+    std::snprintf(number, sizeof number, " (U+%04X)", static_cast<unsigned>(ch));
+    return out + number;
 }
 
 // A contour as FreeType walks it: Bezier pieces of degree 1 to 3 end to end.
@@ -140,7 +212,7 @@ TextContour contourOf(const std::vector<Piece>& pieces, double scale) {
     return out;
 }
 
-// The outline of one character, scaled; nothing for a space or a character the font lacks.
+// The outline of one character the font has, scaled; nothing for a space.
 std::vector<TextContour> outlineOf(Font_FTFont& font, char32_t ch, double scale) {
     std::vector<TextContour> out;
     const FT_Outline* outline = font.renderGlyphOutline(ch);
@@ -198,18 +270,11 @@ double capitalHeight(Font_FTFont& font) {
 
 std::vector<std::string> fontFamilies() {
     std::lock_guard<std::mutex> lock(g_lock);
-    NCollection_Sequence<occ::handle<TCollection_HAsciiString>> names;
-    Font_FontMgr::GetInstance()->GetAvailableFontsNames(names);
-    std::set<std::string> sorted;
-    for (const auto& n : names) {
-        if (!n.IsNull() && n->Length() > 0) {
-            sorted.insert(n->ToCString());
-        }
-    }
+    const std::set<std::string> sorted = installedFamilies();
     return {sorted.begin(), sorted.end()};
 }
 
-bool layoutText(sketch::Text& text, std::string* error) {
+bool layoutText(sketch::Text& text, std::string* error, std::string* left) {
     std::lock_guard<std::mutex> lock(g_lock);
     const Loaded loaded = fontFor(text.font, text.bold, text.italic);
     if (loaded.font.IsNull()) {
@@ -224,34 +289,75 @@ bool layoutText(sketch::Text& text, std::string* error) {
     const double scale = height / capitalHeight(font);
     const double lineSpacing = font.LineSpacing() * scale;
 
-    std::vector<char32_t> chars;
+    std::vector<std::vector<char32_t>> lines(1);
     for (NCollection_UtfIterator<char> it(text.text.c_str()); *it != 0; ++it) {
-        chars.push_back(*it);
+        if (*it == U'\n') {
+            lines.emplace_back();
+        } else if (*it != U'\r') {
+            lines.back().push_back(*it == U'\t' ? U' ' : *it);
+        }
     }
     text.glyphs.clear();
-    double x = 0.0;
-    int line = 0;
-    for (size_t i = 0; i < chars.size(); ++i) {
-        const char32_t ch = chars[i] == U'\t' ? U' ' : chars[i];
-        if (ch == U'\r') {
-            continue;
+    std::vector<char32_t> missing;
+    const char* unsupported = nullptr;
+    const auto has = [&font](char32_t ch) { return font.HasSymbol(ch); };
+    for (size_t line = 0; line < lines.size(); ++line) {
+        std::vector<char32_t> chars = setInOrder(std::move(lines[line]), has);
+        std::erase_if(chars, isInvisible);
+        double x = 0.0;
+        bool afterArabic = false, raised = false;
+        for (size_t i = 0; i < chars.size(); ++i) {
+            char32_t ch = chars[i];
+            if (ch == 0x00A0 || (ch >= 0x2000 && ch <= 0x200A) || ch == 0x202F || ch == 0x205F) {
+                ch = font.HasSymbol(ch) ? ch : U' '; // some fonts only have the plain space
+            }
+            if (const char* script = needsComposing(ch)) {
+                unsupported = script;
+                continue;
+            }
+            const char32_t next = i + 1 < chars.size() ? chars[i + 1] : 0;
+            occ::handle<Font_FTFont> own = loaded.font;
+            if (!font.HasSymbol(ch)) {
+                own = fontWith(ch, text.bold, text.italic);
+                if (own.IsNull()) {
+                    if (std::find(missing.begin(), missing.end(), ch) == missing.end()) {
+                        missing.push_back(ch);
+                    }
+                    continue;
+                }
+            }
+            Glyph g;
+            g.x = x;
+            g.y = static_cast<double>(line) * lineSpacing;
+            g.advance = own->AdvanceX(ch, own == loaded.font && font.HasSymbol(next) ? next : 0) * scale;
+            g.contours = outlineOf(*own, ch, scale);
+            // The strokes that join Arabic letters lie over each other edge on edge, where nobody can say
+            // which outline crosses which: every other letter stands a thousandth higher.
+            if (!isMark(ch)) {
+                raised = isArabic(ch) && afterArabic && !raised;
+                afterArabic = isArabic(ch);
+            }
+            if (raised) {
+                for (TextContour& contour : g.contours) {
+                    for (P2& p : contour.poles) {
+                        p.y += 1e-3 * text.height;
+                    }
+                }
+            }
+            x += g.advance;
+            text.glyphs.push_back(std::move(g));
         }
-        if (ch == U'\n') {
-            x = 0.0;
-            ++line;
-            continue;
+    }
+    if (left) {
+        left->clear();
+        if (unsupported) {
+            *left = std::string(unsupported) + " letters cannot be set yet";
+        } else if (!missing.empty()) {
+            *left = "no font on this computer has ";
+            for (size_t i = 0; i < missing.size() && i < 5; ++i) {
+                *left += (i ? ", " : "") + named(missing[i]);
+            }
         }
-        if (ch < 0x20) {
-            continue;
-        }
-        const char32_t next = i + 1 < chars.size() && chars[i + 1] != U'\n' ? chars[i + 1] : 0;
-        Glyph g;
-        g.x = x;
-        g.y = line * lineSpacing;
-        g.advance = font.AdvanceX(ch, next) * scale;
-        g.contours = outlineOf(font, ch, scale);
-        x += g.advance;
-        text.glyphs.push_back(std::move(g));
     }
     return true;
 }

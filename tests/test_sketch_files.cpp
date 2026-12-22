@@ -180,6 +180,38 @@ TEST(SketchSvg, Transforms) {
                 (length(ends[1] - P2{60, -80}) < 1e-9 && length(ends[0] - P2{70, -80}) < 1e-9));
 }
 
+TEST(SketchSvg, CopiesOfElements) {
+    Sketch s;
+    const SvgImport r = addSvg(s, R"~(<svg xmlns:xlink="x" width="100mm" height="100mm" viewBox="0 0 100 100">
+        <defs>
+          <g id="pair"><line id="one" x1="0" y1="0" x2="1" y2="0"/><use href="#one" y="1"/></g>
+          <symbol id="sign" viewBox="0 0 10 10"><circle cx="5" cy="5" r="5"/></symbol>
+        </defs>
+        <use xlink:href="#pair" x="10" y="20" transform="translate(5 0)"/>
+        <use href="#sign" x="40" y="40" width="20" height="30"/>
+        <use href="#nowhere"/>
+        <g id="self"><use href="#self"/></g>
+      </svg>)~");
+    EXPECT_TRUE(r.error.empty()) << r.error;
+    EXPECT_EQ(r.lines, 2);
+    EXPECT_EQ(r.arcs, 1);
+    EXPECT_GE(r.skipped, 1);
+    std::vector<P2> starts;
+    for (const Curve& c : s.curves()) {
+        if (c.type == CurveType::Line) {
+            starts.push_back(pointOf(s, c.p1));
+        } else {
+            EXPECT_NEAR(c.radius, 10.0, 1e-9); // fitted into 20 x 30, in the middle
+            EXPECT_NEAR(centerOf(s, c).x, 50.0, 1e-9);
+            EXPECT_NEAR(centerOf(s, c).y, -55.0, 1e-9);
+        }
+    }
+    ASSERT_EQ(starts.size(), 2u);
+    EXPECT_NEAR(starts[0].x, 15.0, 1e-9);
+    EXPECT_NEAR(starts[0].y, -20.0, 1e-9);
+    EXPECT_NEAR(starts[1].y, -21.0, 1e-9);
+}
+
 TEST(SketchSvg, NotADrawing) {
     Sketch s;
     s.addLine(0, 0, 1, 1);
@@ -227,6 +259,26 @@ TEST(SketchFiles, DxfOutAndBackIn) {
     const QByteArray all = bl::drawing::dxfOf(s, true);
     Sketch withConstruction;
     EXPECT_EQ(addDxf(withConstruction, std::string_view(all.constData(), static_cast<size_t>(all.size()))).lines, 2);
+}
+
+TEST(SketchFiles, SmallGapsInADrawingInMetresStay) {
+    // Two squares 0.6 mm apart: less than a thousandth of a metre, but no slip of the pen.
+    std::string dxf = "0\nSECTION\n2\nHEADER\n9\n$INSUNITS\n70\n6\n0\nENDSEC\n0\nSECTION\n2\nENTITIES\n";
+    for (const double x : {0.0, 0.0106}) {
+        const double at[4][2] = {{x, 0}, {x + 0.01, 0}, {x + 0.01, 0.01}, {x, 0.01}};
+        for (int i = 0; i < 4; ++i) {
+            const auto& a = at[i];
+            const auto& b = at[(i + 1) % 4];
+            dxf += "0\nLINE\n8\n0\n10\n" + std::to_string(a[0]) + "\n20\n" + std::to_string(a[1]) + "\n11\n" + std::to_string(b[0]) +
+                   "\n21\n" + std::to_string(b[1]) + "\n";
+        }
+    }
+    dxf += "0\nENDSEC\n0\nEOF\n";
+    Sketch s;
+    ASSERT_TRUE(addDxf(s, dxf).error.empty());
+    const Contours found = findRegions(s);
+    ASSERT_EQ(found.regions.size(), 2u);
+    EXPECT_NEAR(found.regions[0].area, 100.0, 1e-6);
 }
 
 TEST(SketchFiles, AWholeTurnToAFewPlaces) {

@@ -6,6 +6,7 @@
 #include "kernel/Features.h"
 #include "kernel/Fonts.h"
 #include "kernel/ShapeInfo.h"
+#include "kernel/TextOrder.h"
 #include "sketch/Operations.h"
 #include "sketch/Solver.h"
 #include "sketch/Spline.h"
@@ -284,4 +285,65 @@ TEST(SketchText, Mirrored) {
         }
     }
     EXPECT_EQ(findRegions(s).regions.size(), 6u); // H, the O's ring and middle, both sides
+}
+
+TEST(SketchText, OrderOfRightToLeftWriting) {
+    const auto all = [](char32_t) { return true; };
+    const auto set = [&](std::u32string_view s) {
+        const std::vector<char32_t> out = kernel::setInOrder({s.begin(), s.end()}, all);
+        return std::u32string(out.begin(), out.end());
+    };
+    EXPECT_EQ(set(U"Size 12.5 (mm)"), U"Size 12.5 (mm)");
+    // Hebrew from the right; numbers and words of the other kind keep their own way, brackets turn.
+    EXPECT_EQ(set(U"\u05D0\u05D1\u05D2"), U"\u05D2\u05D1\u05D0");
+    EXPECT_EQ(set(U"\u05D0\u05D1 12.5"), U"12.5 \u05D1\u05D0");
+    EXPECT_EQ(set(U"\u05D0 (12) mm"), U"mm (12) \u05D0");
+    EXPECT_EQ(set(U"AB \u05D0\u05D1 CD"), U"AB \u05D1\u05D0 CD");
+    EXPECT_EQ(set(U"AB \u05D0\u05D1 12"), U"AB 12 \u05D1\u05D0");
+    // A mark stays with its letter, after it.
+    EXPECT_EQ(set(U"\u05D0\u05B8\u05D1"), U"\u05D1\u05D0\u05B8");
+    // Arabic letters join: beh at the start, in the middle and at the end; alef joins only what is before it.
+    EXPECT_EQ(set(U"\u0628\u0628\u0628"), U"\uFE90\uFE92\uFE91");
+    EXPECT_EQ(set(U"\u0628\u0627\u0628"), U"\uFE8F\uFE8E\uFE91");
+    EXPECT_EQ(set(U"\u0644\u0627"), U"\uFEFB"); // lam and alef are one
+    EXPECT_EQ(set(U"\u0628\u0644\u0627"), U"\uFEFC\uFE91");
+    // Shapes the font lacks stay as typed.
+    const std::vector<char32_t> plain = kernel::setInOrder({U'\u0628', U'\u0628'}, [](char32_t) { return false; });
+    EXPECT_EQ(plain, (std::vector<char32_t>{U'\u0628', U'\u0628'}));
+}
+
+TEST(SketchText, CharactersNoFontHas) {
+    Text t;
+    t.text = "A\xF1\x90\x80\x80" "B"; // U+50000 is no character
+    std::string error, left;
+    ASSERT_TRUE(kernel::layoutText(t, &error, &left)) << error;
+    EXPECT_EQ(t.glyphs.size(), 2u);
+    EXPECT_NE(left.find("U+50000"), std::string::npos) << left;
+    t.text = "\xE0\xA4\xA8"; // Devanagari
+    ASSERT_TRUE(kernel::layoutText(t, &error, &left)) << error;
+    EXPECT_TRUE(t.glyphs.empty());
+    EXPECT_NE(left.find("Devanagari"), std::string::npos) << left;
+    t.text = "A B\xE2\x80\x8B"; // a space of no width draws nothing
+    ASSERT_TRUE(kernel::layoutText(t, &error, &left)) << error;
+    EXPECT_TRUE(left.empty()) << left;
+}
+
+TEST(SketchText, LinesOnACurveEachInTheMiddle) {
+    Sketch s;
+    Text t = laidOut("HH\nHHHHHH", 10.0);
+    t.along = s.addLine(0, 0, 200, 0);
+    t.align = TextAlign::Middle;
+    const Id id = s.addText(t);
+    double lo[2] = {1e9, 1e9}, hi[2] = {-1e9, -1e9};
+    for (const Id c : s.text(id)->curves) {
+        std::vector<P2> pts;
+        splineOf(s, *s.curve(c))->sample(4, pts);
+        const int line = pts.front().y > -1e-6 ? 0 : 1;
+        for (const P2& p : pts) {
+            lo[line] = std::min(lo[line], p.x);
+            hi[line] = std::max(hi[line], p.x);
+        }
+    }
+    EXPECT_NEAR((lo[0] + hi[0]) / 2, 100.0, 0.5);
+    EXPECT_NEAR((lo[1] + hi[1]) / 2, 100.0, 0.5);
 }

@@ -29,9 +29,12 @@ void restoreDimensions(PartModel& model, const QMap<QString, double>& values);
 void applyEquations(PartModel& model);
 
 // Sets a value of the model ("Extrude1.Depth", "Sketch1.D1") once, to what `expression` says ("25",
-// "2 * Width"). False, with `error`, if there is no such value, an equation sets it or the
+// "2 * Width"); for a variable ("Width") that becomes its equation. False, with `error`, if there is no such value, an equation sets it or the
 // expression cannot be worked out.
 bool setModelValue(PartModel& model, const QString& name, const QString& expression, QString* error);
+
+// What is wrong with the equations and the configuration in use, a text each.
+QStringList equationProblems(const PartModel& model);
 
 // The equation (one without an error) that sets the value `name` ("Sketch1.D1", "Extrude1.Depth"),
 // or null. Whatever the user types for such a value is replaced on the next rebuild.
@@ -45,5 +48,17 @@ std::vector<const Equation*> equationsSetting(const PartModel& model, const QUui
 
 // After a sketch or feature was renamed: rewrites the equations that refer to it.
 void renameInEquations(PartModel& model, const QString& oldName, const QString& newName);
+
+// Drops the equations (and configuration cells) of values that were in `before` and are gone because
+// their dimension, sketch or feature was deleted.
+void dropLostEquations(PartModel& model, const PartModel& before);
+
+// Whether a sketch or feature other than `except` has this name. Equations and scripts find features
+// by their names, so no two may have the same one.
+bool featureNameTaken(const PartModel& model, const QString& name, const QUuid& except = {});
+
+// Gives the sketches and features that are new or renamed since `before`, and whose name another one
+// has, the next free number: "Base" -> "Base2".
+void keepFeatureNamesApart(PartModel& model, const PartModel& before);
 
 } // namespace bl::doc

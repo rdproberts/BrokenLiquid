@@ -751,10 +751,12 @@ bool MainWindow::saveDrawing(DocumentView* view, bool saveAs) {
         return false;
     }
     QString error;
+    doc::SavingAs as(*d, path);
     if (!drawing::saveDrawing(d->committed(), path, &error, drawing::thumbnailOf(d->committed()))) {
         QMessageBox::warning(this, tr("Save"), error);
         return false;
     }
+    as.saved();
     d->setFilePath(QFileInfo(path).absoluteFilePath());
     d->setTitle(QFileInfo(path).completeBaseName());
     d->markSaved();

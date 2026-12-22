@@ -12,7 +12,9 @@
 
 #include <array>
 #include <optional>
+#include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace bl::assembly {
@@ -121,7 +123,10 @@ struct Mate {
     // Distance (mm), Angle and Hinge (degrees): kept between these instead of at `value`.
     bool limited = false;
     double minimum = 0.0, maximum = 0.0;
-    std::optional<double> drivenTurn; // hinge or concentric angle, degrees
+    std::optional<double> drivenTurn; // by a motor: hinge, concentric or angle mate, degrees
+    // Angle, driven: the turn it stood at (radians) and what it was counted round, from the last solve
+    // (Result::turns). Two directions tell their angle only from 0 to 180 degrees; a motor goes on.
+    std::optional<std::pair<double, Vec3>> turned;
     // Hinge: a direction across each side's axis (in its part's coordinates); its angle is 0 where they
     // line up.
     std::array<Vec3, 2> across{Vec3::UnitX(), Vec3::UnitX()};
@@ -136,7 +141,7 @@ struct Orientation {
     Alignment alignment = Alignment::Aligned;
     bool flip = false;
 };
-Orientation closestOrientation(const Mate& mate, const std::vector<Part>& parts);
+Orientation closestOrientation(const Mate& mate, const std::vector<Part>& parts, std::optional<bool> flip = {}); // `flip`: as given
 
 // Pulls a point of a part towards a place (dragging): the mates still hold; the part comes as close
 // as they let it.
@@ -165,6 +170,8 @@ struct Result {
     std::vector<int> freedom;           // per part: degrees of freedom left (0 for fixed parts)
     std::vector<MateStatus> mates;      // per mate
     std::vector<std::vector<int>> with; // per conflicting mate: the mates it conflicts with
+    std::vector<Vec3> turned;           // per part: how far it was turned on the way (radians about the world's axes)
+    std::vector<std::optional<std::pair<double, Vec3>>> turns; // per angle mate that holds: see Mate::turned
     bool solved = true;                 // every mate but the conflicting ones holds
     int iterations = 0;
 };

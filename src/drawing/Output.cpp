@@ -60,6 +60,8 @@ QFont sheetFont() {
     return font;
 }
 
+constexpr char kLost[] = "#d03030"; // annotations whose geometry is gone, as in the window
+
 void paintLabel(QPainter& painter, const Label& label, const QColor& color) {
     const TextRuns runs = runsOf(label);
     static const QFont font = sheetFont();
@@ -126,7 +128,7 @@ void paint(QPainter& painter, const std::vector<Item>& items, const PaintOptions
     for (const Item& item : items) {
         QColor color = options.color ? options.color(item) : QColor();
         if (!color.isValid()) {
-            color = options.ink;
+            color = item.layer == Layer::Lost ? QColor(kLost) : options.ink;
         }
         if (const Curve2* c = std::get_if<Curve2>(&item.shape)) {
             if (!kind || kind->first != item.layer || kind->second != color) {
@@ -270,6 +272,7 @@ QByteArray svgOf(const Display& sheet, const QString& title) {
         out += "<title>" + title.toHtmlEscaped().toUtf8() + "</title>\n";
     }
     out += "<rect width=\"100%\" height=\"100%\" fill=\"white\"/>\n";
+    const auto ink = [](Layer layer) -> QByteArray { return layer == Layer::Lost ? kLost : "black"; };
     std::optional<Layer> open; // the group of lines being written
     const auto close = [&] {
         if (open) {
@@ -284,7 +287,7 @@ QByteArray svgOf(const Display& sheet, const QString& title) {
         }
         close();
         const LayerStyle& style = styleOf(layer);
-        out += "<path class=\"" + QByteArray(style.name) + "\" fill=\"none\" stroke=\"black\" stroke-width=\"" +
+        out += "<path class=\"" + QByteArray(style.name) + "\" fill=\"none\" stroke=\"" + ink(layer) + "\" stroke-width=\"" +
                number(style.width) + "\" stroke-linejoin=\"round\" stroke-linecap=\"";
         out += style.dashes.empty() ? "round\"" : "butt\"";
         if (!style.dashes.empty()) {
@@ -324,13 +327,16 @@ QByteArray svgOf(const Display& sheet, const QString& title) {
                 out += "<text font-family=\"Arial, Helvetica, sans-serif\" xml:space=\"preserve\" font-size=\"" +
                        number(l->height / 0.716) + "\" textLength=\"" + number(r.width) +
                        "\" lengthAdjust=\"spacingAndGlyphs\" x=\"" + number(r.at.x) + "\" y=\"" + number(h - r.at.y) + '"';
+                if (item.layer == Layer::Lost) {
+                    out += " fill=\"" + ink(item.layer) + '"';
+                }
                 if (turned) {
                     out += " transform=\"rotate(" + number(-l->angle * kDegrees) + ' ' + point(r.at) + ")\"";
                 }
                 out += '>' + r.text.toHtmlEscaped().toUtf8() + "</text>\n";
             }
             for (const std::vector<P2>& s : runs.strokes) {
-                out += "<path fill=\"none\" stroke=\"black\" stroke-linecap=\"round\" stroke-linejoin=\"round\" stroke-width=\"" +
+                out += "<path fill=\"none\" stroke=\"" + ink(item.layer) + "\" stroke-linecap=\"round\" stroke-linejoin=\"round\" stroke-width=\"" +
                        number(kSymbolStroke * l->height) + "\" d=\"";
                 for (size_t i = 0; i < s.size(); ++i) {
                     out += (i ? 'L' : 'M') + point(s[i]);
@@ -338,7 +344,7 @@ QByteArray svgOf(const Display& sheet, const QString& title) {
                 out += "\"/>\n";
             }
         } else {
-            out += "<path fill=\"black\" d=\"";
+            out += "<path fill=\"" + ink(item.layer) + "\" d=\"";
             const std::vector<P2>& polygon = std::get<std::vector<P2>>(item.shape);
             for (size_t i = 0; i < polygon.size(); ++i) {
                 out += (i ? 'L' : 'M') + point(polygon[i]);
@@ -566,11 +572,11 @@ QByteArray dxfDocument(const Box2& area, const std::function<void(Dxf&)>& entiti
     body.group(0, "ENDTAB");
 
     body.table("LAYER", layers, kLayers + 1 + (flatPattern ? 4 : 0));
-    const auto layer = [&](const char* name, const char* type, int width, const QByteArray& handle = {}) {
+    const auto layer = [&](const char* name, const char* type, int width, const QByteArray& handle = {}, int color = 7) {
         body.record("LAYER", layers, "AcDbLayerTableRecord", handle);
         body.group(2, name);
         body.group(70, 0);
-        body.group(62, 7);
+        body.group(62, color);
         body.group(6, type);
         body.group(370, width); // hundredths of a millimetre
         body.group(390, "F");
@@ -586,7 +592,7 @@ QByteArray dxfDocument(const Box2& area, const std::function<void(Dxf&)>& entiti
         const Layer l = static_cast<Layer>(i);
         const LayerStyle& style = styleOf(l);
         layer(style.name, l == Layer::Hidden ? "BL_HIDDEN" : l == Layer::Centre ? "BL_CENTRE" : "Continuous",
-              static_cast<int>(std::lround(100.0 * style.width)));
+              static_cast<int>(std::lround(100.0 * style.width)), {}, l == Layer::Lost ? 1 : 7);
     }
     body.group(0, "ENDTAB");
 

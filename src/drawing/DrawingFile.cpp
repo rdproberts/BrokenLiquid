@@ -324,6 +324,7 @@ json annotationJson(const Annotation& a) {
             j[key] = str(value);
         }
     };
+    text("lastText", a.said);
     text("prefix", a.prefix);
     text("suffix", a.suffix);
     text("text", a.text);
@@ -380,6 +381,7 @@ Annotation annotationFrom(const json& j) {
     }
     a.decimals = std::clamp(j.value("decimals", -1), -1, 8);
     a.value = std::max(0.0, j.value("lastValue", 0.0));
+    a.said = qstr(j, "lastText");
     a.prefix = qstr(j, "prefix");
     a.suffix = qstr(j, "suffix");
     a.text = qstr(j, "text");

@@ -19,6 +19,8 @@ public:
 
     const PartModel& model() const { return m_model; }
     Units units() const override { return m_model.units; }
+    QUuid fileId() const override { return m_model.fileId; }
+    void setFileId(const QUuid& id) override { m_model.fileId = id; }
 
     // Runs `change` on a copy of the model. If it returns true and the model differs, the copy
     // becomes current and an undo entry named `label` is recorded. Returns whether it applied.

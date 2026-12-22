@@ -13,7 +13,9 @@
 
 #include <algorithm>
 #include <cmath>
+#include <map>
 #include <numbers>
+#include <optional>
 #include <set>
 
 namespace bl::assembly {
@@ -77,7 +79,7 @@ QString advance(AssemblyModel& next, const MotionStudy& study, const std::vector
     for (size_t i = 0; i < values.size(); ++i) {
         auto& mate = *next.mate(study.motors[i].mate);
         mate.limited = false; // the targets have already been clipped to the limits
-        if (mate.type == MateType::Concentric || mate.type == MateType::Hinge) {
+        if (mate.type != MateType::Distance) {
             mate.drivenTurn = values[i];
         } else {
             mate.value = values[i];
@@ -91,6 +93,74 @@ QString advance(AssemblyModel& next, const MotionStudy& study, const std::vector
     }
     return solved.solved ? QString() : QObject::tr("The mates could not reach this position.");
 }
+
+// The solid components of a study, and how far they may move between two looks at whether they
+// overlap: less than their walls are thick, or one could pass through another unseen.
+class Solids {
+public:
+    Solids(const AssemblyModel& model, const std::vector<QUuid>& ids) {
+        std::map<const doc::PartModel*, std::pair<Bnd_Box, double>> known;
+        for (const QUuid& id : ids) {
+            const auto& part = model.component(id)->part;
+            auto [it, fresh] = known.try_emplace(part.get());
+            if (fresh) {
+                for (const auto& body : part->bodies) {
+                    if (!body.shape.IsNull()) {
+                        BRepBndLib::AddOptimal(body.shape, it->second.first, false, false);
+                    }
+                }
+                it->second.second = thinnest(*part);
+            }
+            if (!it->second.first.IsVoid()) {
+                m_solids.push_back({id, it->second.first, it->second.second});
+            }
+        }
+    }
+
+    // How much of the way they may go at most the step from `from` to `to` takes: over 1 is too far.
+    double share(const AssemblyModel& from, const AssemblyModel& to) const {
+        double most = 0.0;
+        for (size_t i = 0; i < m_solids.size(); ++i) {
+            most = std::max(most, to.component(m_solids[i].id)->turned.Magnitude() / kMostTurn);
+        }
+        for (size_t i = 0; i < m_solids.size(); ++i) {
+            for (size_t j = i + 1; j < m_solids.size(); ++j) {
+                const Solid &a = m_solids[i], &b = m_solids[j];
+                const gp_Trsf a0 = at(from, a), b0 = at(from, b), a1 = at(to, a), b1 = at(to, b);
+                // As far as a corner of one goes, seen from the other.
+                const double moves = std::min(farthest(a.box, a1.Inverted() * b1 * b0.Inverted() * a0),
+                                              farthest(b.box, b1.Inverted() * a1 * a0.Inverted() * b0));
+                const Bnd_Box first = a.box.Transformed(a0);
+                Bnd_Box second = b.box.Transformed(b0);
+                second.Enlarge(moves);
+                if (!first.IsOut(second)) {
+                    most = std::max(most, moves / std::max(0.75 * (a.thin + b.thin), kLeast));
+                }
+            }
+        }
+        return most;
+    }
+
+private:
+    static constexpr double kMostTurn = 0.6; // radians: on from there corners go noticeably further than straight across
+    static constexpr double kLeast = 0.1;    // mm
+    struct Solid {
+        QUuid id;
+        Bnd_Box box; // in its part's coordinates
+        double thin;
+    };
+    static gp_Trsf at(const AssemblyModel& model, const Solid& s) { return model.component(s.id)->placement.trsf(); }
+    static double farthest(const Bnd_Box& box, const gp_Trsf& move) {
+        const gp_Pnt low = box.CornerMin(), high = box.CornerMax();
+        double most = 0.0;
+        for (int k = 0; k < 8; ++k) {
+            const gp_Pnt p((k & 1) != 0 ? high.X() : low.X(), (k & 2) != 0 ? high.Y() : low.Y(), (k & 4) != 0 ? high.Z() : low.Z());
+            most = std::max(most, p.Distance(p.Transformed(move)));
+        }
+        return most;
+    }
+    std::vector<Solid> m_solids;
+};
 
 } // namespace
 
@@ -185,35 +255,34 @@ std::shared_ptr<const Recording> recordMotion(const AssemblyModel& model, const 
             mate.lock = Placement::of(at(0).Inverted() * at(1));
         }
         const bool measuredStart = mate.type == MateType::Hinge || mate.limited;
-        previous.push_back(measuredStart ? measured(current, mate).value_or(mate.value)
-                           : mate.type == MateType::Concentric ? 0 : mate.value);
+        double stands = measuredStart ? measured(current, mate).value_or(mate.value)
+                        : mate.type == MateType::Concentric ? 0 : mate.value;
+        if (mate.type == MateType::Hinge) {
+            // Measured to a whole turn: the turn nearest to where the motor starts.
+            QString why;
+            double first = target(motor, false, 0, why).value_or(stands);
+            if (mate.limited) {
+                first = std::clamp(first, std::min(mate.minimum, mate.maximum), std::max(mate.minimum, mate.maximum));
+            }
+            stands = first + std::remainder(stands - first, 360.0);
+        }
+        previous.push_back(stands);
     }
 
     QList<QUuid> solids(study.solids.begin(), study.solids.end());
-    double stride = 5;
+    std::optional<Solids> walls;
     if (solids.size() > 1) {
-        for (const auto& id : solids) {
-            for (const auto& body : model.component(id)->part->bodies) {
-                if (body.shape.IsNull()) {
-                    continue;
-                }
-                Bnd_Box box;
-                BRepBndLib::AddOptimal(body.shape, box, false, false);
-                if (!box.IsVoid()) {
-                    const auto size = box.CornerMax().XYZ() - box.CornerMin().XYZ();
-                    stride = std::min(stride, 0.5 * std::min({size.X(), size.Y(), size.Z()}));
-                }
-            }
-        }
-        stride = std::max(stride, 0.001);
-        auto check = findInterferences(current, solids);
+        walls.emplace(current, study.solids);
+        auto check = findInterferences(current, solids, {}, false);
         if (check.failed || !check.found.empty()) {
             out->stopped = QObject::tr("Check the solid components. They already overlap or cannot be compared.");
             return out;
         }
     }
     double blocked = 0;
-    const int count = 1 + int(std::ceil(study.seconds * study.fps));
+    std::vector<gp_XYZ> turned(current.components.size()); // since the start, turns counted
+    const double intervals = study.seconds * study.fps;
+    const int count = 1 + int(std::ceil(intervals * (1.0 - 1e-9))); // 1.1 s at 100 fps is 110 intervals
     for (int frame = 0; frame < count; ++frame) {
         if (progress && !progress(frame, count)) {
             out->stopped = QObject::tr("Recording cancelled.");
@@ -237,7 +306,7 @@ std::shared_ptr<const Recording> recordMotion(const AssemblyModel& model, const 
             if (m.limited) {
                 *v = std::clamp(*v, std::min(m.minimum, m.maximum), std::max(m.minimum, m.maximum));
             }
-            const double step = solids.size() > 1 ? (linear ? stride : 2.0) : (linear ? 1e8 : 15.0);
+            const double step = linear ? 1e8 : 15.0;
             const double n = std::ceil(std::abs(*v - previous[wanted.size()]) / step);
             if (n > 10000) {
                 return stop(QObject::tr("Reduce the motor speed or increase the frame rate."));
@@ -251,24 +320,60 @@ std::shared_ptr<const Recording> recordMotion(const AssemblyModel& model, const 
         if (!contact) {
             blocked = 0;
         }
-        // Small turns keep gears on their current branch. If a trial
-        // overlaps, bisect from the last accepted pose, never from inside.
+        // Small turns keep the mates from losing their way. Solids go no further at a time than they
+        // are thick; if a trial overlaps, bisect from the last accepted pose, never from inside.
         const auto move = [&](const std::vector<double>& goal, bool& hit) -> QString {
             const auto begin = previous;
-            for (int step = 1; step <= steps && !hit; ++step) {
-                double low = double(step - 1) / steps, high = double(step) / steps;
-                for (int trial = 0; trial < 20; ++trial) {
-                    const double fraction = trial ? (low + high) / 2 : high;
-                    auto next = current;
-                    std::vector<double> values;
-                    for (size_t i = 0; i < begin.size(); ++i) {
-                        values.push_back(std::lerp(begin[i], goal[i], fraction));
+            const auto attempt = [&](double fraction, AssemblyModel& next, std::vector<double>& values) {
+                next = current;
+                values.clear();
+                for (size_t i = 0; i < begin.size(); ++i) {
+                    values.push_back(fraction >= 1.0 ? goal[i] : std::lerp(begin[i], goal[i], fraction));
+                }
+                return advance(next, study, values);
+            };
+            const auto accept = [&](AssemblyModel& next, std::vector<double>& values) {
+                for (size_t i = 0; i < turned.size(); ++i) {
+                    const Component &was = current.components[i], &now = next.components[i];
+                    gp_Vec turn = now.turned;
+                    if (now.isCopy()) { // placed, not solved
+                        double radians = 0;
+                        (now.placement.rotation * was.placement.rotation.Inverted()).GetVectorAndAngle(turn, radians);
+                        turn = turn * std::remainder(radians, 2 * std::numbers::pi);
                     }
-                    if (auto error = advance(next, study, values); !error.isEmpty()) {
-                        return error;
+                    turned[i] += turn.XYZ();
+                }
+                current = std::move(next);
+                previous = std::move(values);
+            };
+            AssemblyModel next;
+            std::vector<double> values;
+            double done = 0, step = 1.0 / steps;
+            int looks = 0;
+            while (done < 1 && !hit) {
+                const double to = done + step > 1 - 1e-9 ? 1 : done + step;
+                if (auto error = attempt(to, next, values); !error.isEmpty()) {
+                    return error;
+                }
+                if (walls) {
+                    if (++looks > 20000) {
+                        return QObject::tr("Reduce the motor speed or increase the frame rate.");
                     }
-                    if (solids.size() > 1) {
-                        const auto check = findInterferences(next, solids);
+                    if (const double share = walls->share(current, next); share > 1 && to - done > 1e-9) {
+                        step = (to - done) * std::clamp(0.9 / share, 0.02, 0.9);
+                        continue;
+                    } else {
+                        step = std::min(1.0 / steps, (to - done) * std::clamp(0.9 / std::max(share, 1e-9), 1.0, 4.0));
+                    }
+                    double low = done, high = to;
+                    for (int trial = 0; trial < 20; ++trial) {
+                        const double fraction = trial > 0 ? (low + high) / 2 : high;
+                        if (trial > 0) {
+                            if (auto error = attempt(fraction, next, values); !error.isEmpty()) {
+                                return error;
+                            }
+                        }
+                        const auto check = findInterferences(next, solids, {}, false);
                         if (check.failed) {
                             return QObject::tr("Could not check the solids for overlap.");
                         }
@@ -277,14 +382,16 @@ std::shared_ptr<const Recording> recordMotion(const AssemblyModel& model, const 
                             high = fraction;
                             continue;
                         }
+                        accept(next, values);
+                        low = fraction;
+                        if (!hit) {
+                            break;
+                        }
                     }
-                    current = std::move(next);
-                    previous = std::move(values);
-                    low = fraction;
-                    if (!hit) {
-                        break;
-                    }
+                } else {
+                    accept(next, values);
                 }
+                done = to;
             }
             return {};
         };
@@ -308,6 +415,7 @@ std::shared_ptr<const Recording> recordMotion(const AssemblyModel& model, const 
         auto& saved = out->frames.emplace_back();
         saved.time = t;
         saved.contact = contact;
+        saved.turned = turned;
         for (const auto& c : current.components) {
             saved.poses.push_back(c.placement);
         }
@@ -365,7 +473,12 @@ std::vector<double> motionValues(const Recording& recording, const MotionPlot& p
                 change.GetVectorAndAngle(axis, radians);
                 angle += axis.Coord(plot.axis + 1) * std::remainder(radians, 2 * std::numbers::pi) / degree;
             }
-            values.push_back(angle);
+            if (frame.turned.empty()) {
+                values.push_back(angle);
+            } else { // more than half a turn between two frames: which turn it is in
+                const double all = (frame.turned[first] - recording.frames.front().turned[first]).Coord(plot.axis + 1) / degree;
+                values.push_back(angle + 360.0 * std::round((all - angle) / 360.0));
+            }
             last = rotation;
             break;
         }

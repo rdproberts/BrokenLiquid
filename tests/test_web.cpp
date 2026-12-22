@@ -99,6 +99,7 @@ TEST(WebViewer, NestedPlacementsAndVisibility) {
     child.name = QStringLiteral("Insert");
     child.placement.position.SetX(10);
     child.part = part;
+    child.exploded = gp_Vec(0, 0, 500); // how the sub-assembly's own window shows it says nothing here
     assembly::AssemblyModel assembly;
     for (int i = 0; i < 4; ++i) {
         auto& c = assembly.components.emplace_back();

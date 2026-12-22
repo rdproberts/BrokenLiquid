@@ -302,18 +302,38 @@ QWidget* HomePage::makeFirstRun() {
     buttons->addWidget(done);
     static_cast<QVBoxLayout*>(frame->layout())->addLayout(buttons);
 
-    connect(done, &QPushButton::clicked, this, [this, units, standard, theme, updates] {
+    m_units = units;
+    m_standard = standard;
+    m_theme = theme;
+    m_updates = updates;
+    showChoices();
+
+    connect(done, &QPushButton::clicked, this, [this] {
         Settings& s = Settings::global();
-        s.set("units.default", units->currentData().toString().toStdString());
-        s.set("drawing.standard", standard->currentText().toStdString());
-        s.set("ui.theme", theme->currentData().toString().toStdString());
-        s.set("updates.check", updates->isChecked());
+        s.set("units.default", m_units->currentData().toString().toStdString());
+        s.set("drawing.standard", m_standard->currentText().toStdString());
+        s.set("ui.theme", m_theme->currentData().toString().toStdString());
+        s.set("updates.check", m_updates->isChecked());
         s.set("app.firstRunDone", true);
         s.save();
         m_firstRun->hide();
         emit settingsChanged();
     });
     return frame;
+}
+
+void HomePage::showChoices() {
+    const Settings& s = Settings::global();
+    const auto show = [](QComboBox* box, int index) { box->setCurrentIndex(std::max(index, 0)); };
+    show(m_units, m_units->findData(QString::fromStdString(s.get<std::string>("units.default", "mm"))));
+    show(m_standard, m_standard->findText(QString::fromStdString(s.get<std::string>("drawing.standard", "ISO"))));
+    show(m_theme, m_theme->findData(QString::fromStdString(s.get<std::string>("ui.theme", "light"))));
+    m_updates->setChecked(s.get<bool>("updates.check", false));
+}
+
+void HomePage::settingsWereChanged() {
+    showChoices();
+    refresh();
 }
 
 void HomePage::refresh() {

@@ -1,6 +1,7 @@
 #include "assembly/SubAssembly.h"
 
 #include "assembly/AssemblyFile.h"
+#include "assembly/StandardParts.h"
 
 #include <TopLoc_Location.hxx>
 #include <TopoDS.hxx>
@@ -32,7 +33,31 @@ doc::Body placed(const doc::Body& body, const TopLoc_Location& at, const std::st
     return out;
 }
 
+void addOwners(const AssemblyModel& model, const QString& id, const QString& name, std::vector<BodyOwner>& out) {
+    for (const Component& c : model.components) {
+        if (c.suppressed || !c.part) {
+            continue;
+        }
+        const BodyOwner owner{id + c.id.toString(QUuid::WithoutBraces), name + c.name};
+        if (c.assembly) {
+            addOwners(*c.assembly, owner.id + QLatin1Char('/'), owner.name + QLatin1Char('/'), out);
+            continue;
+        }
+        for (const doc::Body& b : c.part->bodies) {
+            if (!b.shape.IsNull()) {
+                out.push_back(owner);
+            }
+        }
+    }
+}
+
 } // namespace
+
+std::vector<BodyOwner> bodyOwners(const AssemblyModel& model) {
+    std::vector<BodyOwner> out;
+    addOwners(model, {}, {}, out);
+    return out;
+}
 
 bool isAssemblyFile(const QString& path) {
     return QFileInfo(path).suffix().compare(QLatin1String(kAssemblyExtension), Qt::CaseInsensitive) == 0;
@@ -61,7 +86,7 @@ doc::PartModel asPart(const AssemblyModel& model, bool shown) {
             out.bodies.push_back(std::move(body));
         }
         if (!c.hidden) {
-            for (doc::BuiltThread thread : c.part->threads) { // drawings show them
+            for (doc::BuiltThread thread : knownThreads(*c.part)) { // drawings show them
                 thread.axis.Transform(at.Transformation());
                 out.threads.push_back(std::move(thread));
             }

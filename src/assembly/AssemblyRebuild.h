@@ -4,9 +4,12 @@
 // many components use it), then place the floating components so the mates hold.
 
 #include "assembly/AssemblyModel.h"
+#include "doc/DocumentBase.h"
 
 #include <QDateTime>
+#include <QPointer>
 #include <QString>
+#include <QStringList>
 
 #include <map>
 #include <memory>
@@ -24,7 +27,9 @@ public:
         std::shared_ptr<const AssemblyModel> assembly; // of an assembly file: built and solved
         QString error;
         QDateTime modified; // of the file when it was read
-        bool live = false;  // given by put(): not read again from the file
+        bool live = false;                  // given by put() ...
+        bool open = false;                  // ... for a document,
+        QPointer<doc::DocumentBase> source; // and good while this one is open on the file
         mutable std::map<QString, std::shared_ptr<Entry>> variants;
     };
 
@@ -32,8 +37,10 @@ public:
     // assembly, a file it uses).
     const Entry& get(const QString& file);
     const Entry& get(const QString& file, const QString& configuration);
-    // Uses `part` for `file` from now on (a part open in a document: its edits show before saving).
-    void put(const QString& file, std::shared_ptr<const doc::PartModel> part);
+    // Uses `part` for `file` while `source` is open on it (its edits show before saving), or, without
+    // one, until forget().
+    void put(const QString& file, std::shared_ptr<const doc::PartModel> part, doc::DocumentBase* source = nullptr);
+    bool isLive(const QString& file) const;
     void forget(const QString& file);
     void clear() { m_entries.clear(); }
     size_t size() const { return m_entries.size(); }
@@ -63,7 +70,16 @@ private:
 QUuid partFileId(const QString& path);
 
 // The part and assembly files in `folder` and below by their file id, for finding moved files.
-std::map<QUuid, QString> partFilesIn(const QString& folder);
+std::map<QUuid, QStringList> partFilesIn(const QString& folder);
+
+// Where the file `id`, last seen at `file`, is now, among `found`: one of the same name if there is
+// one. `note` says so when it is not certain that it is the same. Empty if it is not there.
+QString movedFile(const std::map<QUuid, QStringList>& found, const QUuid& id, const QString& file, QString& note);
+
+bool samePath(const QString& a, const QString& b);
+
+// Whether a component of `model` uses the part or assembly file at `path`, itself or in a sub-assembly.
+bool usesFile(const AssemblyModel& model, const QString& path);
 
 // Makes the copies of the model's patterns again (dropping the ones it had), placed from where the
 // seeds are now; sets each pattern's message. The parts must be loaded.
@@ -87,7 +103,8 @@ struct Drag {
 
 // Sets a new mate's alignment and flip to the ones that move its components the least from where
 // they sit now (the parts must be loaded).
-void orient(const AssemblyModel& model, Mate& mate);
+// With `flip`, that is kept and only the alignment chosen.
+void orient(const AssemblyModel& model, Mate& mate, std::optional<bool> flip = {});
 
 // Solves the mates again from where the components sit now, with the parts already loaded (after a
 // mate changed or a component moved); `drag` pulls one component along.

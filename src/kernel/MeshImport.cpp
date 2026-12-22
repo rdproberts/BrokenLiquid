@@ -32,6 +32,8 @@
 #include <functional>
 #include <limits>
 #include <map>
+#include <numbers>
+#include <optional>
 #include <sstream>
 #include <unordered_map>
 
@@ -121,7 +123,33 @@ void weld(MeshBody& mesh) {
     mesh.triangles = std::move(triangles);
 }
 
+// What a binary STL says it holds and does not: its reader takes what there is.
+std::string stlProblem(const std::filesystem::path& file) {
+    std::ifstream in(file, std::ios::binary);
+    std::string start(1024, '\0');
+    in.read(start.data(), static_cast<std::streamsize>(start.size()));
+    start.resize(static_cast<std::size_t>(in.gcount()));
+    if (start.size() < 84 || (start.starts_with("solid") && start.find("facet") != std::string::npos)) {
+        return {}; // text
+    }
+    std::uint32_t count = 0;
+    for (int i = 3; i >= 0; --i) {
+        count = count << 8 | static_cast<unsigned char>(start[80 + static_cast<std::size_t>(i)]);
+    }
+    std::error_code ec;
+    const std::uintmax_t size = std::filesystem::file_size(file, ec);
+    const std::uintmax_t held = ec ? count : (size - 84) / 50;
+    if (held >= count) {
+        return {};
+    }
+    return "The file is not complete: it says it has " + std::to_string(count) + " triangles, but there are only " +
+           std::to_string(held) + " in it.";
+}
+
 std::vector<MeshBody> readStl(const std::filesystem::path& file, std::string& error) {
+    if (error = stlProblem(file); !error.empty()) {
+        return {};
+    }
     const Handle(Poly_Triangulation) tri = RWStl::ReadFile(toUtf8(file).c_str());
     if (tri.IsNull() || tri->NbTriangles() == 0) {
         error = "The file could not be read as STL.";
@@ -585,6 +613,60 @@ TopoDS_Shape facetShells(const MeshBody& mesh) {
     return unify.Shape();
 }
 
+// Which of the triangles round one edge (nodes a and b) belong to one skin: each goes on in the one that is
+// reached first through the material behind it. Empty if they are not turned consistently.
+std::vector<std::pair<int, int>> sameSkin(const MeshBody& mesh, int a, int b, const std::vector<int>& around) {
+    const gp_Pnt& from = mesh.nodes[static_cast<size_t>(a)];
+    const gp_Vec line(from, mesh.nodes[static_cast<size_t>(b)]);
+    if (line.SquareMagnitude() <= 0.0) {
+        return {};
+    }
+    const gp_Dir axis(line);
+    struct Leaf {
+        int triangle;
+        bool along;   // it runs from a to b
+        double angle; // about the axis
+    };
+    std::vector<Leaf> leaves;
+    std::optional<gp_Dir> zero;
+    for (const int t : around) {
+        const auto& corners = mesh.triangles[static_cast<size_t>(t)];
+        const int at = static_cast<int>(std::find(corners.begin(), corners.end(), a) - corners.begin());
+        const bool along = corners[static_cast<size_t>((at + 1) % 3)] == b;
+        const int third = corners[static_cast<size_t>((at + (along ? 2 : 1)) % 3)];
+        gp_Vec out(from, mesh.nodes[static_cast<size_t>(third)]);
+        out -= gp_Vec(axis) * out.Dot(axis);
+        if (out.Magnitude() <= 0.0) {
+            return {};
+        }
+        const gp_Dir d(out);
+        zero = zero ? zero : d;
+        leaves.push_back({t, along, zero->AngleWithRef(d, axis)});
+    }
+    std::vector<std::pair<int, int>> pairs;
+    for (const Leaf& l : leaves) {
+        const Leaf* next = nullptr;
+        double least = std::numeric_limits<double>::max();
+        for (const Leaf& o : leaves) {
+            if (o.along == l.along) {
+                continue; // the wrong way round for it
+            }
+            // Its outward side is a quarter turn about its own direction: the material is the other way.
+            double turn = std::remainder((l.along ? l.angle - o.angle : o.angle - l.angle), 2.0 * std::numbers::pi);
+            turn += turn <= 1e-6 ? 2.0 * std::numbers::pi : 0.0;
+            if (turn < least) {
+                least = turn;
+                next = &o;
+            }
+        }
+        if (!next) {
+            return {};
+        }
+        pairs.emplace_back(l.triangle, next->triangle);
+    }
+    return pairs;
+}
+
 } // namespace
 
 TopoDS_Shape shapeOfMesh(const MeshBody& mesh) {
@@ -604,15 +686,50 @@ TopoDS_Shape shapeOfMesh(const MeshBody& mesh) {
         }
         return i;
     };
-    std::unordered_map<std::uint64_t, int> firstOnEdge;
+    struct Edge {
+        int first = -1, second = -1;
+        int count = 0;
+    };
+    const auto keyOf = [&mesh](size_t t, int k) {
+        const int a = mesh.triangles[t][static_cast<size_t>(k)], b = mesh.triangles[t][static_cast<size_t>((k + 1) % 3)];
+        return (static_cast<std::uint64_t>(std::min(a, b)) << 32) | static_cast<std::uint32_t>(std::max(a, b));
+    };
+    std::unordered_map<std::uint64_t, Edge> edges;
+    edges.reserve(mesh.triangles.size() * 3 / 2);
     for (size_t t = 0; t < mesh.triangles.size(); ++t) {
         for (int k = 0; k < 3; ++k) {
-            const int a = mesh.triangles[t][static_cast<size_t>(k)], b = mesh.triangles[t][static_cast<size_t>((k + 1) % 3)];
-            const std::uint64_t key = (static_cast<std::uint64_t>(std::min(a, b)) << 32) | static_cast<std::uint32_t>(std::max(a, b));
-            const auto [it, added] = firstOnEdge.emplace(key, static_cast<int>(t));
-            if (!added) {
-                parent[static_cast<size_t>(root(it->second))] = root(static_cast<int>(t));
+            Edge& e = edges[keyOf(t, k)];
+            (e.count == 0 ? e.first : e.second) = static_cast<int>(t);
+            ++e.count;
+        }
+    }
+    std::map<std::uint64_t, std::vector<int>> crowded; // where solids touch: more than two at one edge
+    for (const auto& [key, e] : edges) {
+        if (e.count == 2) {
+            parent[static_cast<size_t>(root(e.first))] = root(e.second);
+        } else if (e.count > 2) {
+            crowded[key];
+        }
+    }
+    if (!crowded.empty()) {
+        for (size_t t = 0; t < mesh.triangles.size(); ++t) {
+            for (int k = 0; k < 3; ++k) {
+                if (const auto it = crowded.find(keyOf(t, k)); it != crowded.end()) {
+                    it->second.push_back(static_cast<int>(t));
+                }
             }
+        }
+    }
+    bool split = false;
+    for (const auto& [key, around] : crowded) {
+        const std::vector<std::pair<int, int>> pairs =
+            sameSkin(mesh, static_cast<int>(key >> 32), static_cast<int>(key & 0xffffffffu), around);
+        split = split || !pairs.empty();
+        for (const auto& [x, y] : pairs) {
+            parent[static_cast<size_t>(root(x))] = root(y);
+        }
+        for (size_t i = 1; pairs.empty() && i < around.size(); ++i) {
+            parent[static_cast<size_t>(root(around[i]))] = root(around[0]);
         }
     }
     std::map<int, std::vector<std::array<int, 3>>> pieces;
@@ -623,21 +740,39 @@ TopoDS_Shape shapeOfMesh(const MeshBody& mesh) {
     TopoDS_Compound result;
     builder.MakeCompound(result);
     MeshBody rest;
-    rest.nodes = mesh.nodes;
+    const auto addFacets = [&] {
+        if (rest.triangles.empty()) {
+            return;
+        }
+        std::unordered_map<int, int> local;
+        rest.nodes.clear();
+        for (auto& t : rest.triangles) {
+            for (int& corner : t) {
+                const auto [it, added] = local.try_emplace(corner, static_cast<int>(rest.nodes.size()));
+                if (added) {
+                    rest.nodes.push_back(mesh.nodes[static_cast<size_t>(corner)]);
+                }
+                corner = it->second;
+            }
+        }
+        const TopoDS_Shape facets = facetShells(rest);
+        for (TopExp_Explorer it(facets, TopAbs_SHELL); it.More(); it.Next()) {
+            builder.Add(result, it.Current());
+        }
+        rest.triangles.clear();
+    };
     for (auto& [id, triangles] : pieces) {
         const TopoDS_Shape shell = recognisedShell(mesh.nodes, triangles);
         if (!shell.IsNull()) {
             builder.Add(result, shell);
         } else {
             rest.triangles.insert(rest.triangles.end(), triangles.begin(), triangles.end());
+            if (split) { // on its own, or it would hang together with the solid beside it again
+                addFacets();
+            }
         }
     }
-    if (!rest.triangles.empty()) {
-        const TopoDS_Shape facets = facetShells(rest);
-        for (TopExp_Explorer it(facets, TopAbs_SHELL); it.More(); it.Next()) {
-            builder.Add(result, it.Current());
-        }
-    }
+    addFacets();
     return result;
 }
 

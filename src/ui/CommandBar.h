@@ -5,14 +5,14 @@
 
 class QTabBar;
 class QStackedWidget;
-class QHBoxLayout;
 
 namespace bl::ui {
 
 class CommandRegistry;
 
 // The Command Bar (PLAN.md 7.2): tabs of large icon+label buttons, grouped and separated,
-// with optional flyout buttons. Content depends on the document type.
+// with optional flyout buttons. Content depends on the document type. The buttons a narrow window has no
+// room for are in a menu at the right end.
 class CommandBar : public QWidget {
     Q_OBJECT
 public:
@@ -30,8 +30,8 @@ public:
     void clearTabs();
 
 private:
-    QHBoxLayout* rowOf(int tab);
-    void addSeparatorIfNeeded(QHBoxLayout* row);
+    void append(int tab, QWidget* widget);
+    void addSeparatorIfNeeded(int tab);
 
     CommandRegistry& m_registry;
     QTabBar* m_tabs;

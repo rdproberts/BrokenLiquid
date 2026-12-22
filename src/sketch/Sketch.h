@@ -178,13 +178,15 @@ enum class ConstraintType {
     Collinear,     // line, line
     Equal,         // line, line (length) | circle/arc, circle/arc (radius)
     Tangent,       // line, circle/arc | circle/arc, circle/arc
-    Concentric,    // circle/arc, circle/arc
+    Concentric,    // circle/arc, circle/arc | arc, arc with variant 1: only level with each other along the
+                   // first one's chord (an offset arc whose neighbours hold the rest)
     Midpoint,      // point, line
     PointOnCurve,  // point, line/circle/arc
     Symmetric,     // point, point, line (mirror axis)
     Fix,           // point (held at fx, fy) | curve (all its points; circle radius too)
     // Dimensions (value in mm, or radians for Angle)
-    Distance,           // point, point | line (length) | point, line | line, line (parallel)
+    Distance,           // point, point | line (length) | point, line | line, line (parallel) |
+                        // circle/arc, circle/arc (the gap between concentric ones)
     HorizontalDistance, // point, point
     VerticalDistance,   // point, point
     Angle,              // line, line

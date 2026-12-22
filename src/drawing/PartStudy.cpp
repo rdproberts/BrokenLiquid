@@ -164,6 +164,11 @@ public:
     }
 
     void run() {
+        for (const doc::BuiltThread& t : m_part.threads) {
+            if (!t.cosmetic) {
+                m_threads.push_back(&t);
+            }
+        }
         Bnd_Box box;
         for (const doc::Body& b : m_part.bodies) {
             if (b.visible && !b.shape.IsNull()) {
@@ -218,7 +223,7 @@ private:
             const std::vector<std::string>& called = names.at(face);
             const BRepAdaptor_Surface s(face);
             switch (s.GetType()) {
-            case GeomAbs_Plane: flat(face, called); break;
+            case GeomAbs_Plane: flat(face, called, owners); break;
             case GeomAbs_Cylinder: cylinder(face, s, called, owners); break;
             case GeomAbs_Cone: cone(face, s, called); break;
             case GeomAbs_Torus:
@@ -236,7 +241,39 @@ private:
         }
     }
 
-    void flat(const TopoDS_Face& face, const std::vector<std::string>& names) {
+    // Whether a sloped face is a chamfer: its neighbours turn away from it to the same side, and are
+    // themselves about square to each other. The flank of a tooth or the side of a polygon is not.
+    static bool takesCornerOff(const TopoDS_Face& face, const gp_Dir& normal, int m, const FaceOwners& owners) {
+        const int u = (m + 1) % 3, v = (m + 2) % 3;
+        const auto angle = [u, v](const gp_Dir& d) { return std::atan2(coordinates(d)[v], coordinates(d)[u]); };
+        std::vector<double> turns;
+        for (TopExp_Explorer ex(face, TopAbs_EDGE); ex.More(); ex.Next()) {
+            const TopoDS_Edge edge = TopoDS::Edge(ex.Current());
+            const BRepAdaptor_Curve curve(edge);
+            const int at = owners.FindIndex(edge);
+            if (at <= 0 || curve.GetType() != GeomAbs_Line || axisAlong(curve.Line().Direction()) != m) {
+                continue;
+            }
+            for (const TopoDS_Shape& owner : owners(at)) {
+                if (owner.IsSame(face)) {
+                    continue;
+                }
+                const std::optional<gp_Dir> beside = normalBeside(edge, TopoDS::Face(owner), 0.5);
+                if (!beside || std::abs(coordinates(*beside)[m]) > 1e-6) {
+                    return true; // the corner of something else
+                }
+                turns.push_back(std::remainder(angle(*beside) - angle(normal), 2.0 * kPi));
+            }
+        }
+        if (turns.size() != 2) {
+            return true; // open, or cut up: as before
+        }
+        constexpr double kLeast = 10.0 * kPi / 180.0, kMost = 100.0 * kPi / 180.0;
+        return turns[0] * turns[1] < 0.0 && std::min(std::abs(turns[0]), std::abs(turns[1])) > kLeast &&
+               std::abs(turns[0]) + std::abs(turns[1]) < kMost;
+    }
+
+    void flat(const TopoDS_Face& face, const std::vector<std::string>& names, const FaceOwners& owners) {
         if (holeOf(names) >= 0) {
             return; // its callout says how deep
         }
@@ -312,6 +349,11 @@ private:
             }
             return;
         }
+        slope.corner = takesCornerOff(face, n, slope.m, owners);
+        if (!slope.corner && hi - lo <= 0.25 * m_out.size) {
+            m_out.freeForm = true; // teeth, facets: their sketch says what they are
+            return;
+        }
         m_out.slopes.push_back(std::move(slope));
     }
 
@@ -363,6 +405,23 @@ private:
         r.sweep = std::abs(s.LastUParameter() - s.FirstUParameter());
         r.hole = (face.Orientation() == TopAbs_REVERSED) == s.Cylinder().Direct();
         r.feature = holeOf(names);
+        if (r.k >= 0 && r.feature < 0) {
+            const double along = coordinates(r.axis.Direction())[r.k] > 0.0 ? 1.0 : -1.0;
+            const double middle = r.at[r.k] + along * 0.5 * (s.FirstVParameter() + s.LastVParameter());
+            for (const doc::BuiltThread* t : m_threads) {
+                const double t0 = coordinates(t->axis.Location())[r.k];
+                const double t1 = t0 + coordinates(t->axis.Direction())[r.k] * t->length;
+                if (t->external == r.hole || !sameLine(t->axis, r.axis, 1e-7, 10.0 * m_out.tolerance) ||
+                    middle < std::min(t0, t1) || middle > std::max(t0, t1)) {
+                    continue;
+                }
+                const double between = 0.25 * (t->diameter + t->minor);
+                if (t->external ? r.radius < between : r.radius > between) {
+                    return; // the bottom of the thread: its callout says it
+                }
+                r.threaded = true;
+            }
+        }
         r.swept = isSwept(names);
         r.faces = {face};
         r.original = names.empty() ? std::string() : names.front();
@@ -408,7 +467,7 @@ private:
                     const BRepAdaptor_Surface o(other);
                     // The other half of the same cylinder is no neighbour.
                     if (o.GetType() == GeomAbs_Cylinder && std::abs(o.Cylinder().Radius() - r.radius) < m_out.tolerance &&
-                        o.Cylinder().Axis().IsCoaxial(r.axis, 1e-9, m_out.tolerance)) {
+                        sameLine(o.Cylinder().Axis(), r.axis, 1e-9, m_out.tolerance)) {
                         --r.tangents;
                     } else {
                         others = true;
@@ -429,11 +488,12 @@ private:
             Round* same = nullptr;
             for (Round& m : merged) {
                 if (m.k != r.k || m.hole != r.hole || std::abs(m.radius - r.radius) > m_out.tolerance || m.swept != r.swept ||
-                    m.feature != r.feature || !m.axis.IsCoaxial(r.axis, 1e-9, m_out.tolerance)) {
+                    m.feature != r.feature || !sameLine(m.axis, r.axis, 1e-9, m_out.tolerance)) {
                     continue;
                 }
+                const bool thread = m.k >= 0 && (m.threaded || r.threaded);
                 const bool beside = m.k < 0 || (r.from < m.to - m_out.tolerance && m.from < r.to - m_out.tolerance);
-                if (beside && m.sweep + r.sweep < 2.0 * kPi + 1e-4) {
+                if (thread || (beside && m.sweep + r.sweep < 2.0 * kPi + 1e-4)) {
                     same = &m;
                     break;
                 }
@@ -442,7 +502,8 @@ private:
                 merged.push_back(std::move(r));
                 continue;
             }
-            same->sweep += r.sweep;
+            same->threaded = same->threaded || r.threaded;
+            same->sweep = same->threaded ? 2.0 * kPi : same->sweep + r.sweep;
             same->from = std::min(same->from, r.from);
             same->to = std::max(same->to, r.to);
             same->tangents += r.tangents;
@@ -596,6 +657,7 @@ private:
     std::vector<std::pair<int, std::string>> m_holes, m_fillets, m_shells;
     std::vector<std::string> m_swept, m_patterns;
     std::vector<int> m_drafts;
+    std::vector<const doc::BuiltThread*> m_threads; // the ones in the shape
     std::map<int, int> m_filletFaces;
     std::vector<Wall> m_walls;
 };
@@ -656,7 +718,7 @@ std::vector<RoundGroup> groupsOf(const PartStudy& study) {
         // Counted once: the pieces of one drilled hole, along one axis; shoulders of a shaft each.
         const bool counted = std::any_of(group->rounds.begin(), group->rounds.end(), [&](int j) {
             const Round& o = study.rounds[j];
-            return (r.hole || group->feature >= 0) && o.axis.IsCoaxial(r.axis, 1e-9, study.tolerance);
+            return (r.hole || group->feature >= 0) && sameLine(o.axis, r.axis, 1e-9, study.tolerance);
         });
         group->count += counted ? 0 : 1;
         group->radius = std::max(group->radius, r.radius); // a hole feature: its widest part

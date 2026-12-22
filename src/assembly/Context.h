@@ -21,5 +21,10 @@ QString changeReference(doc::PartModel& part, const QUuid& id, bool freeze, bool
 QString geometryName(const doc::ExternalReference& link);
 QString referenceState(const doc::ExternalReference& link);
 bool refreshReferences(AssemblyModel& model);
+// Why `component` cannot be moved: its first sketch lies on another component, so all of it stays
+// there wherever the component is. Empty if it can.
+QString heldInPlace(const AssemblyModel& model, const Component& component);
+// Marks the links of a part whose component the assembly has no more; whether there were any.
+bool markOrphans(doc::PartModel& part, const AssemblyModel& model);
 gp_Trsf relativePlacement(const Component& owner, const Component& source);
 } // namespace bl::assembly

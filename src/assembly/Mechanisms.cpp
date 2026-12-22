@@ -3,9 +3,11 @@
 #include <BRepAdaptor_Curve.hxx>
 #include <BRepAdaptor_Surface.hxx>
 #include <BRepAlgoAPI_Section.hxx>
+#include <BRepBndLib.hxx>
 #include <BRepClass3d_SolidClassifier.hxx>
 #include <BRepGProp.hxx>
 #include <BRep_Builder.hxx>
+#include <Bnd_Box.hxx>
 #include <GCPnts_QuasiUniformDeflection.hxx>
 #include <GProp_GProps.hxx>
 #include <NCollection_IndexedDataMap.hxx>
@@ -19,7 +21,9 @@
 #include <algorithm>
 #include <cmath>
 #include <gp_Cylinder.hxx>
+#include <gp_Ax3.hxx>
 #include <gp_Pln.hxx>
+#include <gp_Trsf.hxx>
 #include <memory>
 #include <numbers>
 #include <vector>
@@ -124,6 +128,43 @@ bool runsAlong(const TopoDS_Face& f, const gp_Dir& d) {
     }
 }
 
+// The direction a cam with only flat faces round it was drawn out in: along a straight edge of `face`
+// to a face beside it. Of several, the one a round hole runs along (its shaft's), then the one it is
+// thinnest in.
+std::optional<gp_Dir> flatCam(const TopoDS_Shape& solid, const TopoDS_Face& face) {
+    if (BRepAdaptor_Surface(face).GetType() != GeomAbs_Plane) {
+        return std::nullopt;
+    }
+    std::vector<gp_Dir> holes;
+    for (TopExp_Explorer f(solid, TopAbs_FACE); f.More(); f.Next()) {
+        if (const std::optional<gp_Cylinder> c = cylinderOf(TopoDS::Face(f.Current()))) {
+            holes.push_back(c->Axis().Direction());
+        }
+    }
+    std::optional<gp_Dir> best;
+    double least = 0.0;
+    for (TopExp_Explorer e(face, TopAbs_EDGE); e.More(); e.Next()) {
+        const BRepAdaptor_Curve curve(TopoDS::Edge(e.Current()));
+        if (curve.GetType() != GeomAbs_Line) {
+            continue;
+        }
+        const gp_Dir d = curve.Line().Direction();
+        gp_Trsf turn;
+        turn.SetTransformation(gp_Ax3(gp_Pnt(), d));
+        Bnd_Box box;
+        BRepBndLib::AddOptimal(solid.Moved(TopLoc_Location(turn)), box, false, false);
+        double thick = box.CornerMax().Z() - box.CornerMin().Z();
+        if (std::ranges::none_of(holes, [&d](const gp_Dir& h) { return h.IsParallel(d, kParallel); })) {
+            thick += 1e6;
+        }
+        if (!best || thick < least - 1e-9) {
+            best = d;
+            least = thick;
+        }
+    }
+    return best;
+}
+
 } // namespace
 
 std::optional<Primitive> slotOf(const TopoDS_Shape& solid, const TopoDS_Face& face, QString* why) {
@@ -186,6 +227,9 @@ std::optional<Primitive> camOf(const TopoDS_Shape& solid, const TopoDS_Face& fac
                 break;
             }
         }
+    }
+    if (!along) {
+        along = flatCam(solid, face);
     }
     if (!along) {
         return refuse(

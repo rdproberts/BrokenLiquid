@@ -238,6 +238,57 @@ Inertia inertiaOf(const doc::PartModel& part) {
     return out;
 }
 
+// A sub-assembly's is that of its parts, each of its own material. `weightless`: the files without one.
+Inertia inertiaOf(const Component& component, QStringList& weightless) {
+    if (!component.assembly) {
+        if (!component.part->material.isSet()) {
+            const QString file = QFileInfo(component.file).fileName();
+            if (!weightless.contains(file)) {
+                weightless << file;
+            }
+        }
+        return inertiaOf(*component.part);
+    }
+    std::vector<std::pair<Inertia, gp_Trsf>> parts;
+    Inertia out;
+    gp_XYZ moment;
+    for (const Component& c : component.assembly->components) {
+        if (c.part && !c.suppressed && !c.hidden) {
+            const auto& [one, at] = parts.emplace_back(inertiaOf(c, weightless), c.placement.trsf());
+            out.mass += one.mass;
+            moment += one.centre.Transformed(at).XYZ() * one.mass;
+        }
+    }
+    if (out.mass > 0.0) {
+        out.centre = gp_Pnt(moment / out.mass);
+    }
+    for (const auto& [one, at] : parts) {
+        // Turned as the part is, and moved from its centre to that of all of it.
+        const gp_XYZ d = (one.centre.Transformed(at).XYZ() - out.centre.XYZ()) / 1000.0;
+        for (int r = 0; r < 3; ++r) {
+            for (int c = 0; c < 3; ++c) {
+                double turned = 0.0;
+                for (int i = 0; i < 3; ++i) {
+                    for (int j = 0; j < 3; ++j) {
+                        turned += at.HVectorialPart().Value(r + 1, i + 1) * one.tensor[i][j] * at.HVectorialPart().Value(c + 1, j + 1);
+                    }
+                }
+                out.tensor[r][c] += turned + one.mass * ((r == c ? d.SquareModulus() : 0.0) - d.Coord(r + 1) * d.Coord(c + 1));
+            }
+        }
+    }
+    Bnd_Box box;
+    for (const doc::Body& b : component.part->bodies) {
+        if (b.visible && !b.shape.IsNull()) {
+            BRepBndLib::Add(b.shape, box);
+        }
+    }
+    if (!box.IsVoid()) {
+        out.size = std::sqrt(box.SquareExtent()) / 1000.0;
+    }
+    return out;
+}
+
 void writeOrigin(QXmlStreamWriter& xml, const gp_Trsf& t) {
     const gp_XYZ at = t.TranslationPart() / 1000.0;
     double roll = 0.0, pitch = 0.0, yaw = 0.0;
@@ -365,6 +416,7 @@ UrdfResult exportUrdf(const AssemblyModel& model, const QString& name, const QSt
     std::map<const doc::PartModel*, PartData> partData;
     kernel::ExportOptions options;
     options.quality = quality;
+    QStringList weightless;
     for (size_t i = 0; i < n; ++i) {
         const Component& c = *parts[i];
         links[i] = unique(urdfName(c.name), linkNames);
@@ -372,10 +424,7 @@ UrdfResult exportUrdf(const AssemblyModel& model, const QString& name, const QSt
         if (!fresh) {
             continue;
         }
-        it->second.inertia = inertiaOf(*c.part);
-        if (!c.part->material.isSet()) {
-            out.notes << QObject::tr("%1 has no material: weighed as 1 g/cm³.").arg(QFileInfo(c.file).fileName());
-        }
+        it->second.inertia = inertiaOf(c, weightless);
         const std::vector<kernel::ExportBody> bodies = doc::exportBodiesOf(*c.part, true);
         if (bodies.empty()) {
             continue;
@@ -388,6 +437,10 @@ UrdfResult exportUrdf(const AssemblyModel& model, const QString& name, const QSt
             return out;
         }
         it->second.mesh = meshFolder + QLatin1Char('/') + file;
+    }
+
+    for (const QString& file : weightless) {
+        out.notes << QObject::tr("%1 has no material: weighed as 1 g/cm³.").arg(file);
     }
 
     // Each link's frame: its component's placement, moved to the turning axis of its joint.

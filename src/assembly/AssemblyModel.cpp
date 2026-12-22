@@ -27,6 +27,12 @@ bool Placement::operator==(const Placement& o) const {
            rotation.W() == o.rotation.W();
 }
 
+bool ContextBuild::Source::operator==(const Source& o) const {
+    return component == o.component && part == o.part && name == o.name &&
+           (placement.position - o.placement.position).Modulus() < 1e-6 &&
+           std::abs(placement.rotation.Dot(o.placement.rotation)) > 1.0 - 1e-15;
+}
+
 const char* mateStateName(MateState state) {
     switch (state) {
     case MateState::Ok: return "ok";
@@ -189,12 +195,34 @@ int dropComponents(AssemblyModel& model, const std::set<QUuid>& gone) {
         }
         std::erase_if(v.steps, [](const ExplodeStep& s) { return s.components.empty(); });
     }
-    return static_cast<int>(std::erase_if(model.mates, [&gone](const Mate& m) {
+    const auto mates = std::erase_if(model.mates, [&gone](const Mate& m) {
         return gone.contains(m.refs[0].component) || gone.contains(m.refs[1].component);
-    }));
+    });
+    dropLostMotors(model);
+    return static_cast<int>(mates);
 }
 
 } // namespace
+
+bool isMated(const AssemblyModel& model, const QUuid& component) {
+    return std::ranges::any_of(model.mates, [&component](const Mate& m) {
+        return (m.state == MateState::Ok || m.state == MateState::Redundant) &&
+               (m.refs[0].component == component || m.refs[1].component == component);
+    });
+}
+
+void dropLostMotors(AssemblyModel& model) {
+    for (MotionStudy& study : model.studies) {
+        if (std::erase_if(study.motors, [&model](const Motor& m) { return !model.mate(m.mate); }) > 0) {
+            study.result.reset();
+        }
+    }
+}
+
+void deleteMates(AssemblyModel& model, const std::vector<QUuid>& ids) {
+    std::erase_if(model.mates, [&ids](const Mate& m) { return std::ranges::find(ids, m.id) != ids.end(); });
+    dropLostMotors(model);
+}
 
 int deleteComponents(AssemblyModel& model, const std::vector<QUuid>& ids) {
     std::set<QUuid> gone;

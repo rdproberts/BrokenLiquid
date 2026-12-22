@@ -26,6 +26,7 @@ struct AnchorGeometry {
     bool across = false;          // round, seen from the side: `curve` is the axis (or the edge, a line)
     P2 axis;                      // across: the axis' direction (unit)
     double length = 0.0;          // of a straight edge, in the model
+    std::vector<Curve2> seen;     // the lines of it that are drawn and not hidden
 
     bool found() const { return status != kernel::RefStatus::Missing; }
     // The place it stands for when one point is wanted: nearest to `from`.
@@ -51,15 +52,26 @@ P2 originOf(const Sheet& sheet, const Annotation& annotation);
 // "60", "Ø8 ±0.1", "4× Ø6.6 THRU"; notes: their text.
 QString textOf(const DrawingModel& model, const Sheet& sheet, const Annotation& annotation);
 
-// The callout of the hole feature a face or edge of the part belongs to; empty if it is none.
-QString holeText(const View& view, const Anchor& anchor, int count);
+// The callout of the hole or thread feature a face or edge of the part belongs to, in the drawing's
+// units; empty if it is none.
+QString holeText(const DrawingModel& model, const View& view, const Anchor& anchor, int count);
 // The Hole feature that made the face or edge an anchor is on; null if none did.
 const doc::Feature* holeOf(const View& view, const Anchor& anchor);
+// The same for a Thread feature.
+const doc::Feature* threadOf(const View& view, const Anchor& anchor);
 
-// An assembly item's number in the bill of materials shown on the sheet (0: not in it).
-int itemNumber(const Sheet& sheet, const View& view, const QUuid& component);
+// The kind of bill of materials that numbers a view's items: of the sheet's own table, or of one on
+// another sheet.
+assembly::BomKind bomKindOn(const DrawingModel& model, const Sheet& sheet, const View& view);
+// An assembly item's number in that bill of materials (0: not in it). `on`: where in the component, which
+// decides between the parts of a sub-assembly when they are listed.
+int itemNumber(const DrawingModel& model, const Sheet& sheet, const View& view, const QUuid& component, const Anchor* on = nullptr);
 // The component of the view's assembly a drawn body belongs to; null for parts.
 QUuid componentOf(const View& view, int body);
+// The same, followed by the components inside it down to the part.
+std::vector<QUuid> componentPathOf(const View& view, int body);
+// Whether `item` stands for the component at `path`, or for one it is inside.
+bool isItemAt(const assembly::BomItem& item, const std::vector<QUuid>& path);
 
 // A linear dimension (or a diameter seen from the side) with its text at `text`, on the sheet: the
 // points it runs between, its direction and the width of its text. Nullopt for others.

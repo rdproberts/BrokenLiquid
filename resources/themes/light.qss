@@ -14,6 +14,9 @@ QToolButton#CommandButton {
     color: #1B2633; font-size: 11px; padding: 3px 4px 2px 4px; border: 1px solid transparent; border-radius: 4px;
 }
 QToolButton#CommandButton:hover { background: #E3F6FB; border-color: #9EE2F2; }
+QToolButton#CommandBarMore:hover { background: #E3F6FB; border-color: #9EE2F2; }
+QToolButton#CommandBarMore { color: #1B2633; font-size: 18px; padding: 2px 5px; border: 1px solid transparent; border-radius: 4px; }
+QToolButton#CommandBarMore::menu-indicator { image: none; width: 0; }
 QToolButton#CommandButton:pressed { background: #C9EEF8; }
 QToolButton#CommandButton:disabled { color: #8795A6; }
 QFrame#CommandBarSeparator { color: #D5DDE6; margin: 6px 3px; }

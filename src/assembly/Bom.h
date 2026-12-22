@@ -20,9 +20,11 @@ struct BomItem {
     double mass = 0.0; // of one, in grams; 0 without a material (of every part, for a sub-assembly)
     int quantity = 0;
     QString file;
+    QString configuration; // of a part with several
     bool assembly = false; // a sub-assembly
     std::vector<doc::CustomProperty> properties; // the part's other properties
     std::vector<QUuid> components; // the assembly's own components it is, or is in
+    std::vector<std::vector<QUuid>> paths; // of each one counted: the component, after the ones it is inside
 };
 
 enum class BomKind {
@@ -30,7 +32,7 @@ enum class BomKind {
     PartsOnly, // the parts in it are listed instead
 };
 
-// One item per file, in the order the assembly first uses them. Suppressed components are not
+// One item per file and configuration, in the order the assembly first uses them. Suppressed components are not
 // counted; hidden ones are. Without `weigh` every mass is 0: weighing integrates each part's volume,
 // which takes long on curved parts and which a drawing's balloons and tables do not need.
 std::vector<BomItem> billOfMaterials(const AssemblyModel& model, BomKind kind = BomKind::TopLevel, bool weigh = true);

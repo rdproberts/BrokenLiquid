@@ -33,11 +33,11 @@ std::optional<PartModel> partOfOutline(const QString& path, const Units& units, 
 // Adds bodies for each root, separating loose sheets from solids. Returns the number of bodies.
 int addImported(PartModel& model, const kernel::ImportResult& result, const QString& path);
 
-// The colour a body is drawn in (sRGB): its own, else the part's, else the viewer's default.
-std::array<double, 3> exportColor(const Body& body, const std::optional<QColor>& partColor);
+// The colour a body is drawn in (sRGB): its appearance's or its own, else the part's, else the viewer's default.
+std::array<double, 3> exportColor(const Body& body, const PartModel& part);
 // The faces that have another colour than the rest of their body.
 std::vector<std::pair<TopoDS_Face, QColor>> coloredFaces(const Body& body);
-kernel::ExportBody exportBodyOf(const Body& body, const std::optional<QColor>& partColor, bool mesh);
+kernel::ExportBody exportBodyOf(const Body& body, const PartModel& part, bool mesh);
 
 // The visible bodies. `mesh`: as copies, for the formats that write triangles into the shapes.
 std::vector<kernel::ExportBody> exportBodiesOf(const PartModel& model, bool mesh);

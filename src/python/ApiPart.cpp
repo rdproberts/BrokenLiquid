@@ -3,6 +3,7 @@
 
 #include "exchange/Share.h"
 
+#include "doc/Configurations.h"
 #include "doc/Equations.h"
 #include "doc/HoleTables.h"
 #include "doc/Materials.h"
@@ -682,7 +683,11 @@ PyFeature revolve(const PyPart& part, const PySketch& sketch, const py::object& 
     f.revolve.sketch = sketchId(part, sketch);
     f.revolve.thin = thinOptions(thin, thinSide, capEnds, part.get().units());
     if (py::isinstance<PyEntity>(axis)) {
-        f.revolve.axis = axis.cast<PyEntity>().id;
+        const auto line = axis.cast<PyEntity>();
+        if (!(line.sketch.part == part) || line.sketch.id != f.revolve.sketch) {
+            throw Error("That line is of another sketch: draw the axis in the sketch that is revolved, or give an edge or an axis.");
+        }
+        f.revolve.axis = line.id;
     } else if (!axis.is_none()) {
         f.revolve.axisRef = axisRef(part, axis);
     }
@@ -921,6 +926,16 @@ std::vector<TopoDS_Shape> shapesOf(const PyPart& part) {
     return shapes;
 }
 
+std::vector<TopoDS_Shape> visibleShapesOf(const PyPart& part) {
+    std::vector<TopoDS_Shape> shapes;
+    for (const doc::Body& b : part.part().model().bodies) {
+        if (b.visible) {
+            shapes.push_back(b.shape);
+        }
+    }
+    return shapes;
+}
+
 std::optional<QColor> colorFrom(const py::object& value) {
     if (value.is_none()) {
         return std::nullopt;
@@ -1050,6 +1065,9 @@ void definePart(py::module_& m) {
                 const QString wanted = q(name).trimmed();
                 if (wanted.isEmpty()) {
                     throw Error("A feature needs a name.");
+                }
+                if (doc::featureNameTaken(f.part.part().model(), wanted, f.id)) {
+                    fail(QStringLiteral("There already is a feature called \"%1\".").arg(wanted));
                 }
                 change(f.part, QStringLiteral("Rename"), [&](doc::PartModel& model) {
                     doc::Feature& x = *model.feature(f.id);
@@ -2259,9 +2277,12 @@ void definePart(py::module_& m) {
                                            all.push_back(u8(model.featureName(f) + QStringLiteral(": ") + f.message));
                                        }
                                    }
+                                   for (const QString& e : doc::equationProblems(model)) {
+                                       all.push_back(u8(e));
+                                   }
                                    return all;
                                },
-                               "What did not build, as texts.")
+                               "What did not build, and the equations and the configuration that do not work out, as texts.")
         .def_property(
             "material", [](const PyPart& p) { return u8(p.part().model().material.name); },
             [](const PyPart& p, const py::object& value) {
@@ -2350,10 +2371,19 @@ void definePart(py::module_& m) {
                 doc::PartModel trial = p.part().model();
                 trial.equations = all;
                 doc::applyEquations(trial);
+                const std::vector<doc::Equation>& before = p.part().model().equations;
                 for (const doc::Equation& e : trial.equations) {
-                    if (!e.error.isEmpty()) {
+                    // One that was wrong already (in a file from elsewhere, say) does not stop the others.
+                    const bool known = std::any_of(before.begin(), before.end(), [&e](const doc::Equation& b) {
+                        return !b.error.isEmpty() && b.target == e.target && b.expression == e.expression;
+                    });
+                    if (!e.error.isEmpty() && !known) {
                         fail(QStringLiteral("%1: %2").arg(e.target, e.error));
                     }
+                }
+                doc::followRenamedVariables(trial, p.part().model());
+                if (const QString why = doc::configurationBroken(trial, p.part().model()); !why.isEmpty()) {
+                    fail(QStringLiteral("The configuration %1 Change the configuration first.").arg(why));
                 }
                 changeDimensions(p, QStringLiteral("Equations"), [&](doc::PartModel& model) { model.equations = all; });
             },
@@ -2367,8 +2397,9 @@ void definePart(py::module_& m) {
         }, "Of every body, mm³.")
         .def_property_readonly("bounds", [](const PyPart& p) { return boundsOf(shapesOf(p)); },
                                "((xmin, ymin, zmin), (xmax, ymax, zmax)) of every body.")
-        .def("mass_properties", [](const PyPart& p) { return massProperties(p.part().model(), shapesOf(p)); },
-             "{\"volume\": mm³, \"area\": mm², \"mass\": g (None without a material), \"center\": (x, y, z)}")
+        .def("mass_properties", [](const PyPart& p) { return massProperties(p.part().model(), visibleShapesOf(p)); },
+             "{\"volume\": mm³, \"area\": mm², \"mass\": g (None without a material), \"center\": (x, y, z)} of the visible "
+             "bodies, as in assemblies and parts lists.")
         .def("share", [](const PyPart& self, const py::object& path) {
             const auto error = exchange::share(self.part().model(), outputPath(path));
             if (!error.isEmpty()) {

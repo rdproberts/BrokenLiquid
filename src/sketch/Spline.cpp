@@ -465,10 +465,7 @@ double BSpline::closest(P2 p) const {
     }
     const double period = last() - first();
     // Newton on (C(t) - p) . C'(t) = 0 from sample i, kept between the samples beside it.
-    const auto refine = [&](size_t i) {
-        const double lo = i > 0 ? ts[i - 1] : (closed ? ts[n - 2] - period : ts[0]);
-        const double hi = i + 1 < n ? ts[i + 1] : (closed ? ts[1] + period : ts.back());
-        double t = ts[i];
+    const auto newton = [&](double t, double lo, double hi) {
         for (int iter = 0; iter < 30; ++iter) {
             const P2 c = at(t) - p;
             const P2 d1 = derivative(t, 1);
@@ -485,7 +482,25 @@ double BSpline::closest(P2 p) const {
                 break;
             }
         }
-        return lengthP(at(t) - p) <= dist[i] ? t : ts[i];
+        return t;
+    };
+    const auto refine = [&](size_t i) {
+        const double lo = i > 0 ? ts[i - 1] : (closed ? ts[n - 2] - period : ts[0]);
+        const double hi = i + 1 < n ? ts[i + 1] : (closed ? ts[1] + period : ts.back());
+        double best = ts[i], bestD = dist[i];
+        const auto keep = [&](double t) {
+            if (const double d = lengthP(at(t) - p); d < bestD) {
+                best = t;
+                bestD = d;
+            }
+        };
+        keep(newton(ts[i], lo, hi));
+        if (bestD > 1e-9 * (1.0 + lengthP(p))) {
+            // At a corner of the curve the way on is not the way back: each side is tried from within.
+            keep(newton(0.5 * (lo + ts[i]), lo, ts[i]));
+            keep(newton(0.5 * (ts[i] + hi), ts[i], hi));
+        }
+        return best;
     };
     // From every sample nearer than those beside it: the nearest sample alone can be on the wrong
     // side of a curve that comes back on itself (two ends at one point, a loop).

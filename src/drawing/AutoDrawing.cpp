@@ -602,19 +602,17 @@ std::vector<QUuid> autoBalloons(DrawingModel& model, Sheet& sheet, const QUuid& 
     if (!view || !view->assembly || !view->projection) {
         return added;
     }
-    assembly::BomKind kind = assembly::BomKind::TopLevel;
+    const assembly::BomKind kind = bomKindOn(model, sheet, *view);
     std::set<int> done;
     for (const Annotation& n : sheet.annotations) {
-        if (n.type == AnnotationType::Table && n.bom) {
-            kind = n.bomKind;
-        } else if (n.type == AnnotationType::Balloon && n.view == id) {
-            done.insert(itemNumber(sheet, *view, n.component));
+        if (n.type == AnnotationType::Balloon && n.view == id) {
+            done.insert(itemNumber(model, sheet, *view, n.component, &n.anchors[0]));
         }
     }
     const Projection& p = *view->projection;
-    std::vector<QUuid> components;
+    std::vector<std::vector<QUuid>> paths;
     for (int b = 0; b < static_cast<int>(p.bodies.size()); ++b) {
-        components.push_back(componentOf(*view, b));
+        paths.push_back(componentPathOf(*view, b));
     }
     for (const assembly::BomItem& item : assembly::billOfMaterials(*view->assembly, kind, false)) {
         if (done.contains(item.number)) {
@@ -625,8 +623,8 @@ std::vector<QUuid> autoBalloons(DrawingModel& model, Sheet& sheet, const QUuid& 
         double farthest = -1.0;
         for (int i = 0; i < static_cast<int>(p.lines.size()); ++i) {
             const ViewLine& l = p.lines[i];
-            if (l.hidden() || l.edge.IsNull() || l.body < 0 || l.kind == LineKind::Tangent ||
-                std::find(item.components.begin(), item.components.end(), components[l.body]) == item.components.end()) {
+            if (l.hidden() || (l.edge.IsNull() && l.face.IsNull()) || l.body < 0 || l.kind == LineKind::Tangent ||
+                !isItemAt(item, paths[l.body])) {
                 continue;
             }
             const double d = sketch::length(l.curve.at(0.5) - p.box.middle()) + 0.2 * l.curve.length();
@@ -641,8 +639,8 @@ std::vector<QUuid> autoBalloons(DrawingModel& model, Sheet& sheet, const QUuid& 
         Annotation n;
         n.type = AnnotationType::Balloon;
         n.view = id;
-        n.anchors[0] = edgeAnchor(*view, p.lines[best].body, p.lines[best].edge);
-        n.component = components[p.lines[best].body];
+        n.anchors[0] = anchorFor(*view, best).value_or(Anchor{});
+        n.component = paths[p.lines[best].body].front();
         added.push_back(n.id);
         sheet.annotations.push_back(std::move(n));
     }

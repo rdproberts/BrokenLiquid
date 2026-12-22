@@ -1,6 +1,7 @@
 #include "ui/MoveComponentCommand.h"
 
 #include "assembly/AssemblyDocument.h"
+#include "assembly/Context.h"
 #include "ui/ComponentDragger.h"
 #include "ui/DocumentView.h"
 #include "ui/PropertyPanel.h"
@@ -41,7 +42,9 @@ void MoveComponentCommand::describe() {
     QStringList lines;
     for (const QUuid& id : view->selectedBodies()) {
         if (const assembly::Component* c = a->model().component(id)) {
-            lines << (c->fixed          ? tr("%1 is fixed: Float it in the Assembly Tree to move it.").arg(c->name)
+            const QString held = assembly::heldInPlace(a->model(), *c);
+            lines << (!held.isEmpty()   ? held
+                      : c->fixed        ? tr("%1 is fixed: Float it in the Assembly Tree to move it.").arg(c->name)
                       : c->freedom == 0 ? tr("%1 is fully held by its mates.").arg(c->name)
                                         : tr("%1 has %n degree(s) of freedom left.", nullptr, c->freedom).arg(c->name));
         }

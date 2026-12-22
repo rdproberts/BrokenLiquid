@@ -7,6 +7,8 @@
 
 #include <QString>
 
+#include <vector>
+
 namespace bl::assembly {
 
 bool isAssemblyFile(const QString& path); // by its extension
@@ -15,5 +17,11 @@ bool isAssemblyFile(const QString& path); // by its extension
 // names made unique by the component, so that mates and colours keep finding their faces. `shown`:
 // where the exploded view shown moves them (a drawing of it), not where their placements are.
 doc::PartModel asPart(const AssemblyModel& model, bool shown = false);
+
+// The part each body of asPart(`model`) comes from, through assemblies inside it: "arm<1>/bolt<2>".
+struct BodyOwner {
+    QString id, name;
+};
+std::vector<BodyOwner> bodyOwners(const AssemblyModel& model);
 
 } // namespace bl::assembly

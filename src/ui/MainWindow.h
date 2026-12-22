@@ -13,6 +13,7 @@
 
 #include <QColor>
 #include <QDateTime>
+#include <QDeadlineTimer>
 #include <QElapsedTimer>
 #include <QMainWindow>
 #include <QPointer>
@@ -156,6 +157,7 @@ signals:
     void importFinished(bool ok);
 
 protected:
+    bool event(QEvent* event) override;
     void closeEvent(QCloseEvent* event) override;
     bool nativeEvent(const QByteArray& type, void* message, qintptr* result) override;
     void dragEnterEvent(QDragEnterEvent* event) override;
@@ -210,6 +212,7 @@ private:
     void startSketchOn(const gp_Ax3& plane, const QString& planeName,
                        const std::optional<kernel::FaceRef>& face = std::nullopt, const QUuid& onPlane = {});
     void editSketch(const QUuid& id);
+    bool nameIsFree(const QUuid& id, const QString& name); // for a sketch or feature
     void renameSketch(const QUuid& id, const QString& name);
     void setSketchVisible(const QUuid& id, bool visible);
     void deleteSketch(const QUuid& id);
@@ -445,6 +448,7 @@ private:
 
     std::unique_ptr<CommandRegistry> m_registry;
     CommandBar* m_commandBar = nullptr;
+    QDeadlineTimer m_said; // what showStatus() said stays until then
     FeatureTreePanel* m_tree = nullptr;
     AssemblyTreePanel* m_assemblyTree = nullptr;
     DrawingTreePanel* m_drawingTree = nullptr;

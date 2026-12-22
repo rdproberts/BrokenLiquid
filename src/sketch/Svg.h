@@ -4,8 +4,9 @@
 // paths and shapes drawn in a vector editor come in to be extruded, cut or engraved. Paths (lines,
 // Bezier curves, arcs), rectangles (rounded too), circles, ellipses, lines, polylines and polygons
 // come in exactly, through the transforms of their groups: straight pieces as lines, Bezier curves
-// as control splines of their degree, arcs as arcs or partial ellipses. Text, pictures, and what
-// only a reference draws (defs, symbols, clip paths, masks, markers, patterns, use) are left out.
+// as control splines of their degree, arcs as arcs or partial ellipses. Copies (use) of elements and
+// symbols of the same file come in where they stand. Text, pictures, and what other references draw
+// (clip paths, masks, markers, patterns) are left out.
 
 #include "sketch/Sketch.h"
 
@@ -19,7 +20,7 @@ struct SvgImport {
     int arcs = 0; // circles included
     int splines = 0;
     int ellipses = 0; // whole and partial
-    int skipped = 0;  // text, pictures and references left out
+    int skipped = 0;  // text, pictures and copies of what is not in the file, left out
     std::string error; // empty when the file could be read
 
     int curves() const { return lines + arcs + splines + ellipses; }
@@ -29,7 +30,7 @@ struct SvgImport {
 // the sketch's, y turned to point up (a page drawn from its top-left corner comes in below the x
 // axis). A unit of the drawing is what its width and height (mm, cm, in, pt, pc, px) give its
 // viewBox, or a pixel, 1/96 inch. Ends that meet are held together by Coincident relations.
-// Nothing is added when the file cannot be read.
+// Nothing is added when the file cannot be read or has nothing to add.
 SvgImport addSvg(Sketch& sketch, std::string_view svg);
 
 } // namespace bl::sketch

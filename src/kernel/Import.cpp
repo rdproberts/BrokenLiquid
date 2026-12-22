@@ -71,6 +71,7 @@
 #include <cstdlib>
 #include <fstream>
 #include <map>
+#include <memory>
 #include <set>
 #include <stdexcept>
 #include <string_view>
@@ -498,17 +499,52 @@ FaceColors entityColors(const IGESCAFControl_Reader& reader) {
     return out;
 }
 
+struct LooseFace {
+    TopoDS_Face face;
+    std::optional<Rgb> color;
+};
+// Faces sewn together, and what became of each.
+struct Sewn {
+    std::vector<LooseFace> from;
+    std::string name;
+    std::vector<TopoDS_Shape> bodies;
+    BRepBuilderAPI_Sewing sewing;
+
+    bool closed() const { // solids, and nothing but
+        return !bodies.empty() &&
+               std::all_of(bodies.begin(), bodies.end(), [](const TopoDS_Shape& s) { return s.ShapeType() == TopAbs_SOLID; });
+    }
+};
+
+std::unique_ptr<Sewn> sew(std::vector<LooseFace> faces, const std::string& name) {
+    auto out = std::make_unique<Sewn>();
+    out->from = std::move(faces);
+    out->name = name;
+    Bnd_Box box;
+    for (const LooseFace& l : out->from) {
+        BRepBndLib::Add(l.face, box);
+    }
+    const double size = box.IsVoid() ? 1.0 : std::sqrt(box.SquareExtent());
+    out->sewing.Init(std::clamp(size * 1e-5, 1e-4, 0.05));
+    for (const LooseFace& l : out->from) {
+        out->sewing.Add(l.face);
+    }
+    out->sewing.Perform();
+    if (const TopoDS_Shape shape = out->sewing.SewedShape(); !shape.IsNull()) {
+        out->bodies = solidsOf(shape);
+    }
+    return out;
+}
+
 // What the document has in loose faces and shells, sewn together; in a document of its own. Solids
-// and assemblies stay as they are.
+// and assemblies stay as they are. The faces of one entity of the file that close by themselves are a
+// body: only the rest is tried with the faces of others, which might be parts of the same skin.
 void sewLoose(ImportResult& result, const FaceColors& known) {
     Handle(XCAFDoc_ShapeTool) from = XCAFDoc_DocumentTool::ShapeTool(result.doc->Main());
     NCollection_Sequence<TDF_Label> roots;
     from->GetFreeShapes(roots);
-    struct Loose {
-        TopoDS_Face face;
-        std::optional<Rgb> color;
-    };
-    std::vector<Loose> loose;
+    std::vector<LooseFace> loose;
+    std::vector<std::unique_ptr<Sewn>> sewn;
     std::vector<ImportedRoot> whole;
     std::string looseName;
     for (int i = 1; i <= roots.Length(); ++i) {
@@ -518,11 +554,10 @@ void sewLoose(ImportResult& result, const FaceColors& known) {
             continue;
         }
         const ShapeColors colors = colorsAt(label);
-        std::vector<TopoDS_Face> here;
+        const std::string name = labelName(label);
+        std::vector<LooseFace> here;
         for (TopExp_Explorer ex(shape, TopAbs_FACE, TopAbs_SOLID); ex.More(); ex.Next()) {
-            here.push_back(TopoDS::Face(ex.Current()));
-        }
-        for (const TopoDS_Face& face : here) {
+            const TopoDS_Face face = TopoDS::Face(ex.Current());
             std::optional<Rgb> color = colors.all;
             if (const auto it = known.find(face.TShape().get()); it != known.end()) {
                 color = it->second;
@@ -532,30 +567,28 @@ void sewLoose(ImportResult& result, const FaceColors& known) {
                     color = c;
                 }
             }
-            loose.push_back({analytic(face), color});
+            here.push_back({analytic(face), color});
         }
-        const std::string name = labelName(label);
+        if (here.size() > 1 && roots.Length() > 1) {
+            if (std::unique_ptr<Sewn> own = sew(here, name); own->closed()) {
+                sewn.push_back(std::move(own));
+                here.clear();
+            }
+        }
         if (!here.empty() && looseName.empty()) {
             looseName = name;
         }
+        loose.insert(loose.end(), here.begin(), here.end());
         for (TopExp_Explorer ex(shape, TopAbs_SOLID); ex.More(); ex.Next()) {
             whole.push_back({{}, name, ex.Current(), colors});
         }
     }
-    if (loose.empty()) {
+    if (loose.empty() && sewn.empty()) {
         return; // nothing to sew; keeps the structure the file has
     }
-    Bnd_Box box;
-    for (const Loose& l : loose) {
-        BRepBndLib::Add(l.face, box);
+    if (!loose.empty()) {
+        sewn.push_back(sew(std::move(loose), looseName));
     }
-    const double size = box.IsVoid() ? 1.0 : std::sqrt(box.SquareExtent());
-    BRepBuilderAPI_Sewing sewing(std::clamp(size * 1e-5, 1e-4, 0.05));
-    for (const Loose& l : loose) {
-        sewing.Add(l.face);
-    }
-    sewing.Perform();
-    const TopoDS_Shape sewn = sewing.SewedShape();
     Handle(TDocStd_Document) doc;
     XCAFApp_Application::GetApplication()->NewDocument("MDTV-XCAF", doc);
     Handle(XCAFDoc_ShapeTool) shapes = XCAFDoc_DocumentTool::ShapeTool(doc->Main());
@@ -581,19 +614,20 @@ void sewLoose(ImportResult& result, const FaceColors& known) {
             paint(label, face, color);
         }
     }
-    const std::vector<TopoDS_Shape> bodies = sewn.IsNull() ? std::vector<TopoDS_Shape>{} : solidsOf(sewn);
-    for (const TopoDS_Shape& body : bodies) {
-        const TDF_Label label = add(body, bodies.size() == 1 ? looseName : std::string());
-        NCollection_IndexedMap<TopoDS_Shape, TopTools_ShapeMapHasher> faces;
-        TopExp::MapShapes(body, TopAbs_FACE, faces);
-        for (const Loose& l : loose) {
-            if (!l.color) {
-                continue;
-            }
-            const TopoDS_Shape now = sewing.IsModified(l.face) ? sewing.Modified(l.face) : TopoDS_Shape(l.face);
-            for (TopExp_Explorer ex(now, TopAbs_FACE); ex.More(); ex.Next()) {
-                if (faces.Contains(ex.Current())) {
-                    paint(label, ex.Current(), *l.color);
+    for (const std::unique_ptr<Sewn>& group : sewn) {
+        for (const TopoDS_Shape& body : group->bodies) {
+            const TDF_Label label = add(body, group->bodies.size() == 1 ? group->name : std::string());
+            NCollection_IndexedMap<TopoDS_Shape, TopTools_ShapeMapHasher> faces;
+            TopExp::MapShapes(body, TopAbs_FACE, faces);
+            for (const LooseFace& l : group->from) {
+                if (!l.color) {
+                    continue;
+                }
+                const TopoDS_Shape now = group->sewing.IsModified(l.face) ? group->sewing.Modified(l.face) : TopoDS_Shape(l.face);
+                for (TopExp_Explorer ex(now, TopAbs_FACE); ex.More(); ex.Next()) {
+                    if (faces.Contains(ex.Current())) {
+                        paint(label, ex.Current(), *l.color);
+                    }
                 }
             }
         }

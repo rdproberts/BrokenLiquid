@@ -122,9 +122,13 @@ int addImported(PartModel& model, const kernel::ImportResult& result, const QStr
     return static_cast<int>(model.features.size() - before);
 }
 
-std::array<double, 3> exportColor(const Body& body, const std::optional<QColor>& partColor) {
+std::array<double, 3> exportColor(const Body& body, const PartModel& part) {
     const QColor fallback(0xB8, 0xC2, 0xCE); // OcctViewer's default shading colour
-    const QColor color = body.color ? *body.color : partColor.value_or(fallback);
+    const Appearance* look = part.scene.appearance(body.id);
+    if (!look && !body.color) {
+        look = part.scene.appearance();
+    }
+    const QColor color = look ? look->color : body.color ? *body.color : part.color.value_or(fallback);
     return {color.redF(), color.greenF(), color.blueF()};
 }
 
@@ -164,10 +168,10 @@ std::vector<std::pair<TopoDS_Face, QColor>> coloredFaces(const Body& body) {
     return out;
 }
 
-kernel::ExportBody exportBodyOf(const Body& body, const std::optional<QColor>& partColor, bool mesh) {
+kernel::ExportBody exportBodyOf(const Body& body, const PartModel& part, bool mesh) {
     kernel::ExportBody out;
     out.name = body.name.toStdString();
-    out.color = exportColor(body, partColor);
+    out.color = exportColor(body, part);
     if (mesh) {
         // Meshing writes triangles into the shape; a copy keeps the one on screen untouched.
         out.shape = kernel::detachedCopy(body.shape);
@@ -175,6 +179,17 @@ kernel::ExportBody exportBodyOf(const Body& body, const std::optional<QColor>& p
         out.shape = body.shape;
         for (const auto& [face, color] : coloredFaces(body)) {
             out.faces.emplace_back(face, std::array<double, 3>{color.redF(), color.greenF(), color.blueF()});
+        }
+        for (const Finish& finish : part.scene.finishes) { // over the plain colours, as in the window
+            if (finish.body != body.id || finish.face.isNull()) {
+                continue;
+            }
+            const kernel::Resolved r = kernel::resolve({&body.named}, finish.face);
+            if (!r.face.IsNull()) {
+                const QColor& c = finish.look.color;
+                std::erase_if(out.faces, [&r](const auto& painted) { return painted.first.IsSame(r.face); });
+                out.faces.emplace_back(r.face, std::array<double, 3>{c.redF(), c.greenF(), c.blueF()});
+            }
         }
     }
     return out;
@@ -184,7 +199,7 @@ std::vector<kernel::ExportBody> exportBodiesOf(const PartModel& model, bool mesh
     std::vector<kernel::ExportBody> bodies;
     for (const Body& body : model.bodies) {
         if (body.visible && !body.shape.IsNull() && (!mesh || !body.isSurface())) {
-            bodies.push_back(exportBodyOf(body, model.color, mesh));
+            bodies.push_back(exportBodyOf(body, model, mesh));
         }
     }
     return bodies;

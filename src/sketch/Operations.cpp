@@ -1536,6 +1536,104 @@ void endSplineAt(OffsetCurve& o, P2 x, size_t seg, bool atEnd, double tol) {
     o.b = p.back();
 }
 
+// A curve of a chain as it is, walked the chain's way.
+OffsetCurve asItIs(const Sketch& s, const Step& step) {
+    const Curve& k = *s.curve(step.curve);
+    OffsetCurve o;
+    o.a = pointOf(s, walkStart(k, step.reversed));
+    o.b = pointOf(s, walkEnd(k, step.reversed));
+    o.line = k.type == CurveType::Line;
+    if (isFreeform(k)) {
+        o.spline = true;
+        splineOf(s, k)->sample(8, o.pts);
+        if (step.reversed) {
+            std::reverse(o.pts.begin(), o.pts.end());
+        }
+    } else if (!o.line) {
+        o.c = centerOf(s, k);
+        o.r = radiusOf(s, k);
+        o.ccw = !step.reversed;
+    }
+    return o;
+}
+
+// Whether curves joined one after another cross (or run back over) each other away from their joints.
+bool crosses(const std::vector<OffsetCurve>& chain, bool closed, double tol) {
+    struct Piece {
+        std::vector<P2> pts;
+        P2 low, high;
+    };
+    std::vector<Piece> pieces;
+    for (const OffsetCurve& o : chain) {
+        Piece p;
+        if (o.spline) {
+            p.pts = o.pts;
+            p.pts.front() = o.a;
+            p.pts.back() = o.b;
+        } else if (o.line) {
+            p.pts = {o.a, o.b};
+        } else {
+            const double from = angleOf(o.a - o.c);
+            double sweep = angleOf(o.b - o.c) - from;
+            while (o.ccw && sweep <= 1e-12) {
+                sweep += kTwoPi;
+            }
+            while (!o.ccw && sweep >= -1e-12) {
+                sweep -= kTwoPi;
+            }
+            const int n = std::max(2, static_cast<int>(std::ceil(std::abs(sweep) / (kPi / 90.0))));
+            for (int i = 0; i <= n; ++i) {
+                const double a = from + sweep * i / n;
+                p.pts.push_back(i == 0 ? o.a : i == n ? o.b : o.c + P2{std::cos(a), std::sin(a)} * o.r);
+            }
+        }
+        p.low = p.high = p.pts.front();
+        for (const P2& q : p.pts) {
+            p.low = {std::min(p.low.x, q.x), std::min(p.low.y, q.y)};
+            p.high = {std::max(p.high.x, q.x), std::max(p.high.y, q.y)};
+        }
+        pieces.push_back(std::move(p));
+    }
+    const auto meets = [tol](P2 a, P2 b, P2 c, P2 d) {
+        const P2 u = b - a, v = d - c;
+        const double lu = length(u), lv = length(v), turn = cross(u, v);
+        if (lu < tol || lv < tol) {
+            return false;
+        }
+        if (std::abs(turn) < 1e-9 * lu * lv) { // side by side: over each other?
+            if (std::abs(cross(u, c - a)) / lu > tol) {
+                return false;
+            }
+            const double p = dot(c - a, u) / lu, q = dot(d - a, u) / lu;
+            return std::min(std::max(p, q), lu) - std::max(std::min(p, q), 0.0) > 10.0 * tol;
+        }
+        const double t = cross(c - a, v) / turn, w = cross(c - a, u) / turn;
+        return t * lu > tol && (1.0 - t) * lu > tol && w * lv > tol && (1.0 - w) * lv > tol;
+    };
+    const size_t n = pieces.size();
+    for (size_t i = 0; i < n; ++i) {
+        for (size_t j = i + 1; j < n; ++j) {
+            const Piece& e = pieces[i];
+            const Piece& f = pieces[j];
+            if (e.low.x > f.high.x + tol || f.low.x > e.high.x + tol || e.low.y > f.high.y + tol || f.low.y > e.high.y + tol) {
+                continue;
+            }
+            const bool follows = j == i + 1, wraps = closed && i == 0 && j + 1 == n;
+            for (size_t p = 0; p + 1 < e.pts.size(); ++p) {
+                for (size_t q = 0; q + 1 < f.pts.size(); ++q) {
+                    if ((follows && p + 2 == e.pts.size() && q == 0) || (wraps && p == 0 && q + 2 == f.pts.size())) {
+                        continue; // the two at the joint
+                    }
+                    if (meets(e.pts[p], e.pts[p + 1], f.pts[q], f.pts[q + 1])) {
+                        return true;
+                    }
+                }
+            }
+        }
+    }
+    return false;
+}
+
 } // namespace
 
 std::vector<Id> offset(Sketch& s, const std::vector<Id>& curves, double distance, bool addDimensions) {
@@ -1574,7 +1672,7 @@ std::vector<Id> offset(Sketch& s, const std::vector<Id>& curves, double distance
         s.curve(n)->construction = k.construction;
         s.addRelation(ConstraintType::Concentric, {id, n});
         if (addDimensions) {
-            if (Constraint* dim = s.constraint(s.addDimension(ConstraintType::Diameter, {n}))) {
+            if (Constraint* dim = s.constraint(s.addDimension(ConstraintType::Distance, {id, n}))) {
                 dim->labelX = c.x + 0.8 * r;
                 dim->labelY = c.y + 0.8 * r;
             }
@@ -1689,6 +1787,14 @@ std::vector<Id> offset(Sketch& s, const std::vector<Id>& curves, double distance
                 }
             }
         }
+        // Past a narrow neck the offset of one side crosses the other's: it would be several outlines.
+        std::vector<OffsetCurve> before;
+        for (const Step& st : chain) {
+            before.push_back(asItIs(s, st));
+        }
+        if (crosses(out, closed, tol) && !crosses(before, closed, tol)) {
+            return {};
+        }
         // Build the curves.
         std::vector<Id> ids;
         std::vector<std::pair<Id, Id>> walkPoints; // (start, end) of each new curve
@@ -1738,26 +1844,25 @@ std::vector<Id> offset(Sketch& s, const std::vector<Id>& curves, double distance
                 }
                 continue;
             }
-            // An arc between two lines it was tangent to stays tangent to both and keeps its
-            // radius (concentric as well would say the same thing twice); next to one such line it
-            // is concentric and tangent to that line; otherwise concentric with its radius held.
+            // An arc between two lines it was tangent to stays tangent to both, which leaves it one way
+            // to go: that is held to the source (concentric would say the rest twice). Next to one such
+            // line it is concentric and tangent to that line; otherwise concentric at the distance.
             const size_t prev = (i + n - 1) % n;
             const bool prevJoint = (i > 0 || closed) && smooth[prev] && out[prev].line && !out[prev].spline;
             const bool nextJoint = (i + 1 < n || closed) && smooth[i] && out[(i + 1) % n].line && !out[(i + 1) % n].spline;
-            if (!(prevJoint && nextJoint)) {
-                s.addRelation(ConstraintType::Concentric, {source, ids[i]});
-            }
+            Constraint level;
+            level.type = ConstraintType::Concentric;
+            level.refs = {source, ids[i]};
+            level.variant = prevJoint && nextJoint ? 1 : 0;
+            s.addConstraint(level);
             if (prevJoint) {
                 s.addRelation(ConstraintType::Tangent, {ids[prev], ids[i]});
             }
             if (nextJoint) {
                 s.addRelation(ConstraintType::Tangent, {ids[(i + 1) % n], ids[i]});
             }
-            if ((prevJoint != nextJoint) || !addDimensions) {
-                continue;
-            }
-            {
-                if (Constraint* dim = s.constraint(s.addDimension(ConstraintType::Radius, {ids[i]}))) {
+            if (!prevJoint && !nextJoint && addDimensions) {
+                if (Constraint* dim = s.constraint(s.addDimension(ConstraintType::Distance, {source, ids[i]}))) {
                     const P2 label = out[i].c + normalized((out[i].a + out[i].b) * 0.5 - out[i].c) * (out[i].r * 1.3);
                     dim->labelX = label.x;
                     dim->labelY = label.y;

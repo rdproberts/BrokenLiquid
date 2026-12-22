@@ -312,13 +312,55 @@ TEST(Equations, SetsAValueOnce) {
     doc::rebuild(b.m);
     EXPECT_NEAR(b.volume(), 30 * 20 * 15, 1e-6);
     for (const auto& [name, value] : {std::pair{"Sketch1.D1", "20"}, {"Extrude1.Depth", "0"}, {"Extrude1.Depth", "2 +"},
-                                      {"Extrude1.Nothing", "5"}, {"Width", "5"}, {"New", "5"}}) {
+                                      {"Extrude1.Nothing", "5"}, {"New", "5"}}) {
         EXPECT_FALSE(doc::setModelValue(b.m, QLatin1String(name), QLatin1String(value), &error)) << name;
         EXPECT_FALSE(error.isEmpty()) << name;
     }
     EXPECT_EQ(b.m.equations.size(), 2u);
     doc::rebuild(b.m);
     EXPECT_NEAR(b.volume(), 30 * 20 * 15, 1e-6);
+    EXPECT_TRUE(doc::setModelValue(b.m, QStringLiteral("Width"), QStringLiteral("35"), &error)) << error.toStdString();
+    EXPECT_EQ(b.m.equations.size(), 2u);
+    doc::rebuild(b.m);
+    EXPECT_NEAR(b.volume(), 35 * 20 * 15, 1e-6); // a variable's equation is its value
+}
+
+TEST(Equations, GoWithWhatTheySet) {
+    Block b;
+    b.set({{"Width", "30"}, {"Sketch1.D1", "Width"}, {"Extrude1.Depth", "Width / 2"}});
+    doc::Configuration row;
+    row.name = QStringLiteral("Wide");
+    row.cells.insert(QStringLiteral("Sketch1.D1"), QStringLiteral("50"));
+    row.cells.insert(QStringLiteral("Width"), QStringLiteral("60"));
+    b.m.configurations.push_back(row);
+    const doc::PartModel before = b.m;
+    sketch::Sketch& s = b.m.sketches[0].sketch;
+    const auto d1 = std::find_if(s.constraints().begin(), s.constraints().end(),
+                                 [](const sketch::Constraint& c) { return sketch::isDimension(c.type); });
+    ASSERT_NE(d1, s.constraints().end());
+    s.remove(d1->id);
+    doc::dropLostEquations(b.m, before);
+    ASSERT_EQ(b.m.equations.size(), 2u);
+    EXPECT_EQ(b.m.equations[1].target, QStringLiteral("Extrude1.Depth"));
+    EXPECT_EQ(b.m.configurations.back().cells.keys(), QStringList{QStringLiteral("Width")});
+}
+
+TEST(Equations, FeatureNamesStayApart) {
+    Block b;
+    const doc::PartModel before = b.m;
+    doc::Feature second = b.m.features.back();
+    second.id = QUuid::createUuid();
+    second.name = b.m.featureName(b.m.features.back());
+    b.m.features.push_back(second);
+    second.id = QUuid::createUuid();
+    b.m.features.push_back(second);
+    doc::keepFeatureNamesApart(b.m, before);
+    const size_t n = b.m.features.size();
+    EXPECT_EQ(b.m.featureName(b.m.features[n - 3]), QStringLiteral("Extrude1"));
+    EXPECT_EQ(b.m.featureName(b.m.features[n - 2]), QStringLiteral("Extrude2"));
+    EXPECT_EQ(b.m.featureName(b.m.features[n - 1]), QStringLiteral("Extrude3"));
+    EXPECT_TRUE(doc::featureNameTaken(b.m, QStringLiteral("Extrude2"), b.m.features[n - 1].id));
+    EXPECT_FALSE(doc::featureNameTaken(b.m, QStringLiteral("Extrude2"), b.m.features[n - 2].id));
 }
 
 TEST(Equations, ValuesListAndRenaming) {

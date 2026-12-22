@@ -90,12 +90,26 @@ json studyJson(const MotionStudy& s) {
         for (const auto& id : s.result->components) {
             result["components"].push_back(idOf(id));
         }
-        for (const auto& frame : s.result->frames) {
+        // How far they turned is kept only where the placements do not tell it: more than about half a turn a frame.
+        const auto& frames = s.result->frames;
+        bool fast = false;
+        for (size_t f = 1; f < frames.size() && !fast; ++f) {
+            for (size_t i = 0; i < std::min(frames[f].turned.size(), frames[f - 1].turned.size()); ++i) {
+                fast = fast || (frames[f].turned[i] - frames[f - 1].turned[i]).Modulus() > 3.0;
+            }
+        }
+        for (const auto& frame : frames) {
             json poses = json::array();
             for (const auto& pose : frame.poses) {
                 poses.push_back(placementJson(pose));
             }
-            result["frames"].push_back({{"time", frame.time}, {"contact", frame.contact}, {"poses", std::move(poses)}});
+            auto& row = result["frames"].emplace_back(
+                json{{"time", frame.time}, {"contact", frame.contact}, {"poses", std::move(poses)}});
+            if (fast) {
+                for (const gp_XYZ& t : frame.turned) {
+                    row["turned"].push_back({t.X(), t.Y(), t.Z()});
+                }
+            }
         }
     }
     return j;
@@ -134,7 +148,11 @@ MotionStudy studyFrom(const json& j) {
                 for (const auto& pose : item.at("poses")) {
                     frame.poses.push_back(placementFrom(pose));
                 }
-                if (frame.poses.size() != result->components.size()) {
+                for (const auto& t : item.value("turned", json::array())) {
+                    frame.turned.emplace_back(t.at(0).get<double>(), t.at(1).get<double>(), t.at(2).get<double>());
+                }
+                if (frame.poses.size() != result->components.size() ||
+                    (!frame.turned.empty() && frame.turned.size() != frame.poses.size())) {
                     throw std::runtime_error("A motion frame has the wrong number of placements.");
                 }
             }
@@ -492,6 +510,7 @@ LoadedAssembly loadAssembly(const QString& path) {
             mate.suppressed = j.value("suppressed", false);
             m.mates.push_back(std::move(mate));
         }
+        dropLostMotors(m); // files saved before motors went with their mates
         if (model.contains("addons")) {
             m.addonData = model.at("addons").dump();
         }

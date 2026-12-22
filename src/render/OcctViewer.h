@@ -4,6 +4,7 @@
 #include <AIS_ViewController.hxx>
 #include <Graphic3d_Camera.hxx>
 #include <Graphic3d_ClipPlane.hxx>
+#include <Graphic3d_Texture2D.hxx>
 #include <NCollection_Vec2.hxx>
 #include <TopoDS_Shape.hxx>
 #include <V3d_View.hxx>
@@ -193,6 +194,8 @@ private:
     void applyStyle(const Handle(AIS_InteractiveObject)& object);
     void configureNavigation();
     void configureLook();
+    void setLineColors(bool onDark);
+    void spaceHatch();
     void traceSuns(bool on); // while path tracing (Rendering.cpp)
     NCollection_Vec2<int> toPixels(const QPointF& logical) const;
 
@@ -201,6 +204,7 @@ private:
     Handle(AIS_InteractiveContext) m_context;
 
     DisplayStyle m_style = DisplayStyle::ShadedWithEdges;
+    bool m_onDark = false; // the background, so lines are light
     std::vector<Handle(Graphic3d_Camera)> m_viewHistory;
     std::vector<Handle(AIS_InteractiveObject)> m_temporary;
     std::vector<Handle(AIS_InteractiveObject)> m_overlays;
@@ -209,6 +213,7 @@ private:
     double m_lastScale = 0.0;
     gp_Dir m_lastDirection;
     Handle(Graphic3d_ClipPlane) m_section;
+    Handle(Graphic3d_Texture2D) m_hatch; // of the section's cut faces
     bool m_pickFaces = true, m_pickEdges = true, m_pickVertices = true;
     bool m_zoomAreaArmed = false;
     // The buttons the view's own gestures and the kernel see now: while navigating, the button that

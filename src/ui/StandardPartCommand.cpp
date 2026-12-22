@@ -237,12 +237,13 @@ void StandardPartCommand::fitHole() {
     if (!m_holeFace || !document()) {
         return;
     }
-    m_hole = assembly::holeAt(document()->model(), *m_holeFace, std::nullopt);
+    const bool bearing = family().kind == assembly::StandardKind::BallBearing;
+    m_hole = assembly::holeAt(document()->model(), *m_holeFace, std::nullopt, nullptr, bearing);
     if (m_hole && m_flipped) {
         // From the end the other side: the point beyond it is nearest that one.
         const gp_Pnt beyond =
             m_hole->axis.Location().Translated(gp_Vec(m_hole->axis.Direction()) * -(m_hole->depth + 1.0));
-        m_hole = assembly::holeAt(document()->model(), *m_holeFace, beyond);
+        m_hole = assembly::holeAt(document()->model(), *m_holeFace, beyond, nullptr, bearing);
     }
 }
 
@@ -264,6 +265,7 @@ void StandardPartCommand::setFamily(const QString& idOrName) {
     const double d = family().diameter(m_part.size);
     const double length = m_part.length;
     m_part.family = f->id;
+    fitHole(); // a bearing sits elsewhere in it
     if (m_hole && assembly::partForHole(*f, *m_hole)) {
         sizeForHole();
     } else {
@@ -286,9 +288,8 @@ void StandardPartCommand::setSize(const QString& size) {
     }
     m_part.size = size;
     if (f.hasLength()) {
-        const double wanted =
-            m_hole ? assembly::partForHole(f, *m_hole).value_or(m_part).length : m_part.length;
-        m_part.length = m_hole ? assembly::lengthAtLeast(f, size, wanted) : nearestLength(f, size, wanted);
+        m_part.length = m_hole ? assembly::partForHole(f, *m_hole, size).value_or(m_part).length
+                               : nearestLength(f, size, m_part.length);
     }
     buildPanel();
     preview();

@@ -542,6 +542,16 @@ private:
         case ConstraintType::Coincident:
         case ConstraintType::Concentric: {
             int a = -1, b = -1;
+            if (c.type == ConstraintType::Concentric && c.variant == 1 && r.size() == 2 && round(r[0]) && round(r[1]) &&
+                round(r[0])->type == CurveType::Arc) {
+                const Curve* k = round(r[0]);
+                const int from = P(k->center), to = P(round(r[1])->center), p = P(k->p1), q = P(k->p2);
+                add(id, join({pts(from, to), pts(p, q)}), [from, to, p, q](const Vec& v) {
+                    const double x = v[q] - v[p], y = v[q + 1] - v[p + 1], chord = std::hypot(x, y);
+                    return chord > 1e-300 ? ((v[to + 1] - v[from + 1]) * x - (v[to] - v[from]) * y) / chord : 0.0;
+                });
+                break;
+            }
             if (c.type == ConstraintType::Coincident && r.size() == 2 && isPoint(r[0]) && isPoint(r[1])) {
                 a = P(r[0]), b = P(r[1]);
             } else if (c.type == ConstraintType::Concentric && r.size() == 2 && centred(r[0]) && centred(r[1])) {
@@ -942,6 +952,12 @@ private:
                 const int a = P(line(r[1])->p1), b = P(line(r[1])->p2);
                 add(id, join({pts(a, b), {p, p + 1}}),
                     [a, b, p, value](const Vec& v) { return std::abs(lineDistance(v, a, b, p)) - value; });
+            } else if (Fn ra, rb; r.size() == 2 && round(r[0]) && round(r[1])) {
+                std::vector<int> sa, sb;
+                radius(round(r[0]), ra, sa);
+                radius(round(r[1]), rb, sb);
+                const double side = rb(x) - ra(x) < 0.0 ? -1.0 : 1.0; // the bigger one now stays the bigger
+                add(id, join({sa, sb}), [ra, rb, side, value](const Vec& v) { return side * (rb(v) - ra(v)) - value; });
             }
             break;
         }

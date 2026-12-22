@@ -18,9 +18,12 @@
 #include <TopoDS_Compound.hxx>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <limits>
 #include <map>
 #include <numbers>
+#include <optional>
 #include <stdexcept>
 
 namespace bl::kernel {
@@ -37,15 +40,24 @@ BRepLProp_SLProps properties(const BRepAdaptor_Surface& s, double u, double v) {
     return props;
 }
 
-Curvature principal(const BRepAdaptor_Surface& s, double u, double v) {
+// Nullopt at the tip of a cone and the like: the closer to it, the more the surface curves, without end.
+std::optional<Curvature> principal(const BRepAdaptor_Surface& s, double u, double v) {
     auto props = properties(s, u, v);
     if (!props.IsCurvatureDefined()) {
-        throw std::runtime_error("Curvature is undefined at this point.");
+        return std::nullopt;
+    }
+    if (BRepLProp_SLProps here(s, u, v, 2, 1e-10); !here.IsNormalDefined() || !here.IsCurvatureDefined()) {
+        BRepLProp_SLProps further(s, std::lerp(u, (s.FirstUParameter() + s.LastUParameter()) / 2, 1e-4),
+                                  std::lerp(v, (s.FirstVParameter() + s.LastVParameter()) / 2, 1e-4), 2, 1e-10);
+        const auto most = [](BRepLProp_SLProps& p) { return std::max(std::abs(p.MinCurvature()), std::abs(p.MaxCurvature())); };
+        if (!further.IsCurvatureDefined() || most(props) > 3.0 * most(further)) {
+            return std::nullopt;
+        }
     }
     if (s.Face().Orientation() == TopAbs_REVERSED) {
-        return {props.MinCurvature(), props.MaxCurvature()};
+        return Curvature{props.MinCurvature(), props.MaxCurvature()};
     }
-    return {-props.MaxCurvature(), -props.MinCurvature()};
+    return Curvature{-props.MaxCurvature(), -props.MinCurvature()};
 }
 
 // Mesh a detached copy. Measurements must never change the display mesh
@@ -69,6 +81,8 @@ void visitFaces(const TopoDS_Shape& shape, Visit visit) {
     }
 }
 
+// `sample` gives a number, or not a number where there is none (the tip of a cone): those points are left
+// out of the figures and take the value beside them.
 template <typename Sample>
 Field field(const TopoDS_Shape& shape, Sample sample, double spacing = 0) {
     Field result;
@@ -80,7 +94,7 @@ Field field(const TopoDS_Shape& shape, Sample sample, double spacing = 0) {
             parameters.push_back(uv);
             const gp_Pnt point = s.Value(uv.X(), uv.Y());
             const double value = sample(s, uv, point);
-            if (!std::isfinite(value)) {
+            if (std::isinf(value)) {
                 throw std::runtime_error("A sample on the surface could not be measured.");
             }
             result.points.push_back(point);
@@ -97,11 +111,15 @@ Field field(const TopoDS_Shape& shape, Sample sample, double spacing = 0) {
             if (weight == 0) {
                 return;
             }
+            const auto known = std::ranges::count_if(std::array{i, j, k}, [&](int n) { return !std::isnan(result.values[n]); });
             for (int n : {i, j, k}) {
                 const double value = result.values[n];
-                result.mean += weight * value;
-                result.rms += weight * value * value;
-                area += weight;
+                if (!std::isnan(value)) {
+                    const double share = weight * 3.0 / static_cast<double>(known);
+                    result.mean += share * value;
+                    result.rms += share * value * value;
+                    area += share;
+                }
             }
             result.triangles.push_back({i, j, k});
         };
@@ -154,28 +172,47 @@ Field field(const TopoDS_Shape& shape, Sample sample, double spacing = 0) {
     if (!(area > 0)) {
         throw std::runtime_error("The selected surface has no measurable area.");
     }
-    const auto range = std::minmax_element(result.values.begin(), result.values.end());
-    result.minimum = *range.first;
-    result.maximum = *range.second;
+    result.minimum = std::numeric_limits<double>::infinity();
+    result.maximum = -result.minimum;
+    for (const double value : result.values) {
+        if (!std::isnan(value)) {
+            result.minimum = std::min(result.minimum, value);
+            result.maximum = std::max(result.maximum, value);
+        }
+    }
+    for (const auto& t : result.triangles) {
+        for (int i = 0; i < 3; ++i) {
+            double& value = result.values[t[i]];
+            value = !std::isnan(value) ? value : !std::isnan(result.values[t[(i + 1) % 3]]) ? result.values[t[(i + 1) % 3]] : result.values[t[(i + 2) % 3]];
+        }
+    }
     result.mean /= area;
     result.rms = std::sqrt(result.rms / area);
+    std::ranges::replace_if(result.values, [](double value) { return std::isnan(value); }, result.mean);
     return result;
 }
 
 } // namespace
 
 Curvature curvatureAt(const TopoDS_Face& face, double u, double v) {
-    return principal(BRepAdaptor_Surface(face), u, v);
+    const std::optional<Curvature> c = principal(BRepAdaptor_Surface(face), u, v);
+    if (!c) {
+        throw std::runtime_error("The surface has no curvature at this point: it comes to a tip there.");
+    }
+    return *c;
 }
 
 Field curvatureMap(const TopoDS_Shape& shape, CurvatureKind kind) {
     return field(shape, [kind](const auto& s, const gp_Pnt2d& uv, const gp_Pnt&) {
-        const auto c = principal(s, uv.X(), uv.Y());
+        const std::optional<Curvature> c = principal(s, uv.X(), uv.Y());
+        if (!c) {
+            return std::numeric_limits<double>::quiet_NaN();
+        }
         switch (kind) {
-        case CurvatureKind::Mean: return c.mean();
-        case CurvatureKind::Gaussian: return c.gaussian();
-        case CurvatureKind::Minimum: return c.minimum;
-        case CurvatureKind::Maximum: return c.maximum;
+        case CurvatureKind::Mean: return c->mean();
+        case CurvatureKind::Gaussian: return c->gaussian();
+        case CurvatureKind::Minimum: return c->minimum;
+        case CurvatureKind::Maximum: return c->maximum;
         }
         return 0.0;
     });

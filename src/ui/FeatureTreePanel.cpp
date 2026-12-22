@@ -1,6 +1,7 @@
 #include "ui/FeatureTreePanel.h"
 
 #include "doc/Document.h"
+#include "doc/Equations.h"
 #include "drawing/Output.h"
 #include "ui/CurveCommand.h"
 #include "ui/Icons.h"
@@ -298,15 +299,9 @@ void FeatureTreePanel::rebuild() {
                                      "Double-click to pick one."));
     }
     {
-        const std::vector<doc::Equation> none;
-        const std::vector<doc::Equation>& equations = m_document ? m_document->model().equations : none;
-        QStringList errors;
-        for (const doc::Equation& eq : equations) {
-            if (!eq.error.isEmpty()) {
-                errors << QStringLiteral("%1: %2").arg(eq.target, eq.error);
-            }
-        }
-        m_equations->setText(0, equations.empty() ? tr("Equations") : tr("Equations (%1)").arg(equations.size()));
+        const size_t count = m_document ? m_document->model().equations.size() : 0;
+        const QStringList errors = m_document ? doc::equationProblems(m_document->model()) : QStringList();
+        m_equations->setText(0, count == 0 ? tr("Equations") : tr("Equations (%1)").arg(count));
         m_equations->setForeground(0, errors.isEmpty() ? palette().color(QPalette::Text) : QColor(0xc0, 0x39, 0x2b));
         m_equations->setToolTip(0, errors.isEmpty()
                                        ? tr("Global variables and equations that drive dimensions.\nDouble-click to edit them.")

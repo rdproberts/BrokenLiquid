@@ -1,6 +1,7 @@
 #include "doc/Document.h"
 
 #include "doc/Configurations.h"
+#include "doc/Equations.h"
 #include "doc/Rebuild.h"
 
 #include <spdlog/spdlog.h>
@@ -68,6 +69,9 @@ bool Document::transact(const QString& label, const std::function<bool(PartModel
     if (!change(next)) {
         return false;
     }
+    keepFeatureNamesApart(next, m_model);
+    dropLostEquations(next, m_model);
+    followRenamedVariables(next, m_model);
     recordConfigurationEdits(next, m_model);
     rebuild(next, &m_model);
     if (sameModel(next, m_model) || (accept && !accept(next))) {
@@ -98,6 +102,7 @@ void Document::redo() {
 
 void Document::restore(const PartModel& step) {
     PartModel model = step;
+    model.fileId = m_model.fileId; // of the file it is saved to now
     if (!hasBuildResults(model)) {
         rebuild(model, &m_model);
     }

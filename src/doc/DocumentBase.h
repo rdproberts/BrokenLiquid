@@ -38,6 +38,12 @@ public:
 
     virtual Units units() const = 0;
 
+    // The file's own id: assemblies and drawings find it by this after it moved.
+    virtual QUuid fileId() const = 0;
+    virtual void setFileId(const QUuid& id) = 0;
+    // Whether a copy saved under another name must keep it.
+    virtual bool keepsFileId() const { return false; }
+
     virtual bool canUndo() const = 0;
     virtual bool canRedo() const = 0;
     virtual QString undoLabel() const = 0;
@@ -75,6 +81,31 @@ private:
     QString m_filePath;
     QDateTime m_fileTime;
     quint64 m_revision = 0;
+};
+
+// While a document is saved to `path`: beside the file it came from, that is another file, with an id
+// of its own. Without saved() the document gets its old one back.
+class SavingAs {
+public:
+    SavingAs(DocumentBase& document, const QString& path) : m_document(document), m_before(document.fileId()) {
+        const QFileInfo was(document.filePath()), now(path);
+        if (!document.filePath().isEmpty() && was.exists() && was != now && !document.keepsFileId()) {
+            document.setFileId(QUuid::createUuid());
+        }
+    }
+    ~SavingAs() {
+        if (!m_saved && m_document.fileId() != m_before) {
+            m_document.setFileId(m_before);
+        }
+    }
+    SavingAs(const SavingAs&) = delete;
+    SavingAs& operator=(const SavingAs&) = delete;
+    void saved() { m_saved = true; }
+
+private:
+    DocumentBase& m_document;
+    QUuid m_before;
+    bool m_saved = false;
 };
 
 } // namespace bl::doc

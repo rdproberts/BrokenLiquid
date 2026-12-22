@@ -79,25 +79,40 @@ std::optional<QString> sizeForHole(const StandardFamily& family, double diameter
 // The shortest usual length of `size` that is at least `wanted` mm (the longest one if none is).
 double lengthAtLeast(const StandardFamily& family, const QString& size, double wanted);
 
+// The longest length in the standards' series, also below the usual ones of `size`, that is at most
+// `room` mm (the shortest such a part can have if none is).
+double longestWithin(const StandardFamily& family, const QString& size, double room);
+
+// The threads a part is known to have: its own, and those of a standard screw or nut that is plain
+// at its thread's diameter (told by its part number).
+std::vector<doc::BuiltThread> knownThreads(const doc::PartModel& part);
+
 // A round hole in a component, as a standard part going into it sees it.
 struct HoleFit {
     gp_Ax1 axis;                 // in the assembly: on the hole's axis at its entry, pointing out of it
-    double diameter = 0.0;       // mm: the narrowest of its coaxial cylinders (a counterbore's hole)
+    double diameter = 0.0;       // mm: of the hole itself, where a counterbore or countersink leads to it
     double tapped = 0.0;         // mm: its thread's major diameter, when it is tapped
-    double depth = 0.0;          // mm: how long the narrowest cylinder is
-    MateRef bore;                // that cylinder
-    std::optional<MateRef> seat; // the flat face round it at the entry (a counterbore's floor)
+    double depth = 0.0;          // mm: from end to end, a chamfer or countersink included
+    double room = 0.0;           // mm a screw can go in from the entry before it meets material; infinite if none
+    double sinkDiameter = 0.0;   // mm: a countersink's at the entry, if it has one ...
+    double sinkSlope = 0.0;      // ... and how much its radius grows per mm
+    bool shoulder = false;       // `axis` is at the shoulder at the far end instead: a bearing's seat
+    MateRef bore;                // the hole's cylinder
+    std::optional<MateRef> seat; // the flat face round it at the entry (a counterbore's floor), or the shoulder
 };
 
 // The hole `picked` (a cylindrical face of a component) is part of, entered from the end nearest
-// `near` (in the assembly), or else from its upper end (+Y, or +Z for a hole lying down); nullopt
-// with `error` if it is not the face of a hole.
+// `near` (in the assembly), or else from its upper end (+Y, or +Z for a hole lying down), but not
+// from a closed end; nullopt with `error` if it is not the face of a hole. A counterbore or
+// countersink stands for the hole it is for, except for a `bearing`, which goes into the cylinder
+// picked, down to its shoulder.
 std::optional<HoleFit> holeAt(const AssemblyModel& model, const MateRef& picked,
-                              const std::optional<gp_Pnt>& near, QString* error = nullptr);
+                              const std::optional<gp_Pnt>& near, QString* error = nullptr, bool bearing = false);
 
-// The size and length (for screws and pins) of `family` for `hole`: a screw through a plain hole
-// long enough for a nut; into a tapped one, one and a half times its diameter.
-std::optional<StandardPart> partForHole(const StandardFamily& family, const HoleFit& hole);
+// The size (or the one `given`) and length (for screws and pins) of `family` for `hole`: a screw
+// through a plain hole long enough for a nut; into a tapped one, one and a half times its diameter;
+// never longer than the hole has room for.
+std::optional<StandardPart> partForHole(const StandardFamily& family, const HoleFit& hole, const QString& given = {});
 
 // Puts `component` (a standard part of `family`, built in `part`) in `hole`: placed there, with a
 // concentric mate and a coincident one on its seat. A screw's head and a nut, washer or bearing sit

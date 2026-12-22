@@ -113,3 +113,32 @@ def case_deleted_things_say_so():
         refused(read)
     s.circle((50, 50), 3)
     refused(lambda: line.type)
+
+
+def case_offsets_follow_their_source():
+    s = bl.new_part().sketch()
+    hole = s.circle((0, 0), 10)
+    size = s.dimension(hole, 20)
+    ring = s.offset([hole], 3)[0]
+    size.value = 30
+    same(ring.radius, 18)
+
+
+def case_text_no_font_can_draw_is_refused():
+    s = bl.new_part().sketch()
+    assert "U+50000" in refused(s.text, "A\U00050000", at=(0, 0), height=5)
+    assert "Devanagari" in refused(s.text, "\u0928", at=(0, 0), height=5)
+    words = s.text("AB", at=(0, 0), height=5)
+    refused(setattr, words, "words", "\U00050000")
+    assert words.words == "AB" and len(s.curves) == len(words.curves)
+
+
+def case_arabic_is_joined_and_solid():
+    for words in ("\u0627\u0644\u0633\u0644\u0627\u0645", "\u062d\u0627", "\u062d\u0644"):
+        for y in (0, 20, 33):
+            part = bl.new_part()
+            s = part.sketch()
+            s.text(words, at=(1.7, y), height=10)
+            part.extrude(s, 1)
+            all_ok(part)
+            assert part.volume > 5

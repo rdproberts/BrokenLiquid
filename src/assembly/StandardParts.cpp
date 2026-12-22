@@ -9,9 +9,13 @@
 #include "doc/Rebuild.h"
 #include "kernel/Naming.h"
 
+#include <BRepAdaptor_Curve.hxx>
 #include <BRepAdaptor_Surface.hxx>
+#include <BRepBndLib.hxx>
 #include <BRepLProp_SLProps.hxx>
 #include <BRepTools.hxx>
+#include <Bnd_Box.hxx>
+#include <IntCurvesFace_ShapeIntersector.hxx>
 #include <NCollection_IndexedDataMap.hxx>
 #include <NCollection_List.hxx>
 #include <QCoreApplication>
@@ -26,8 +30,10 @@
 #include <array>
 #include <cmath>
 #include <functional>
+#include <gp_Ax2.hxx>
 #include <gp_Lin.hxx>
 #include <gp_Quaternion.hxx>
+#include <limits>
 #include <numbers>
 #include <span>
 
@@ -35,6 +41,7 @@ namespace bl::assembly {
 namespace {
 
 constexpr double kInch = 25.4;
+constexpr double kHeadEdge = 0.1; // mm: the rim of a countersunk head
 const double kTan30 = std::tan(std::numbers::pi / 6.0);
 
 // One size of a family: the nominal diameter and pitch (mm), the thread's name in the thread
@@ -436,7 +443,7 @@ std::optional<doc::PartModel> standardPart(const StandardPart& part, QString* er
     }
     case StandardKind::CountersunkScrew: {
         // A 90° head from its diameter at the top down to the shank; the length is overall.
-        const double r = x[0] / 2.0, cone = r - d / 2.0, edge = 0.1, c = tipChamfer(d, s->pitch);
+        const double r = x[0] / 2.0, cone = r - d / 2.0, edge = kHeadEdge, c = tipChamfer(d, s->pitch);
         if (length <= edge + cone + c) {
             return failed(QObject::tr("%1 %2 is at least %3 mm long.")
                               .arg(family->id, part.size)
@@ -590,8 +597,8 @@ std::optional<QString> sizeForHole(const StandardFamily& family, double diameter
     const Size* best = nullptr;
     for (const Size& s : data->sizes) {
         switch (family.kind) {
-        case StandardKind::BallBearing: // in a bore of its outside diameter, or on a shaft of its bore
-            if (std::abs(s.dims[0] - diameter) < 0.05 || std::abs(s.d - diameter) < 0.05) {
+        case StandardKind::BallBearing: // in a bore of its outside diameter
+            if (std::abs(s.dims[0] - diameter) < 0.05) {
                 return QString::fromLatin1(s.name);
             }
             break;
@@ -646,8 +653,195 @@ const doc::Body* bodyWith(const doc::PartModel& part, const TopoDS_Shape& face) 
 
 } // namespace
 
+namespace {
+
+// The round wall of a hole in a body: its cylinder, in one piece or several, and what is at its ends.
+class Bore {
+public:
+    Bore(const TopoDS_Shape& body, const TopoDS_Face& face) : m_surface(face) {
+        TopExp::MapShapesAndAncestors(body, TopAbs_EDGE, TopAbs_FACE, m_facesOf);
+        m_axis = m_surface.Cylinder().Axis();
+        for (int i = 1; i <= m_facesOf.Extent(); ++i) { // oriented as in the solid
+            for (const TopoDS_Shape& f : m_facesOf.FindFromIndex(i)) {
+                if (f.IsSame(face)) {
+                    take(TopoDS::Face(f));
+                    return;
+                }
+            }
+        }
+    }
+
+    // Material round it, not in it (a shaft or boss).
+    bool isHole() const { return !m_faces.empty() && facesAxis(m_faces.front()); }
+    const TopoDS_Face& face() const { return m_faces.front(); }
+    double radius() const { return m_radius; }
+    const gp_Ax1& axis() const { return m_axis; }
+    double along(const gp_Pnt& p) const { return gp_Vec(m_axis.Location(), p).Dot(gp_Vec(m_axis.Direction())); }
+
+    // Down a counterbore or countersink into the hole it is for: the narrowest it leads to.
+    void narrow() {
+        for (bool deeper = true; deeper;) {
+            deeper = false;
+            std::optional<TopoDS_Face> best;
+            double radius = m_radius - 1e-6;
+            const auto look = [&](const TopoDS_Face& f) {
+                const BRepAdaptor_Surface s(f);
+                if (s.GetType() == GeomAbs_Cylinder && coaxial(s.Cylinder().Axis(), m_axis) && s.Cylinder().Radius() < radius &&
+                    facesAxis(f)) {
+                    radius = s.Cylinder().Radius();
+                    best = f;
+                }
+            };
+            for (const TopoDS_Face& mine : m_faces) {
+                for (const auto& [next, edge] : around(mine)) {
+                    look(next);
+                    if (isStep(next)) {
+                        for (const auto& [after, further] : around(next)) {
+                            look(after);
+                        }
+                    }
+                }
+            }
+            if (best) {
+                take(*best);
+                deeper = true;
+            }
+        }
+    }
+
+    struct End {
+        double at = 0.0;                   // along the axis, a chamfer or countersink there included
+        std::optional<TopoDS_Face> flat;   // round it, square to the axis
+        bool floor = false;                // `flat` closes the hole off, or leaves a narrower one: a shoulder
+        double mouth = 0.0, slope = 0.0;   // a countersink's radius at the mouth, and how fast it widens
+    };
+    // The lower end along the axis, or the upper one.
+    End end(bool upper) const {
+        const double sign = upper ? 1.0 : -1.0;
+        End out;
+        out.at = upper ? m_to : m_from;
+        for (const TopoDS_Face& mine : m_faces) {
+            for (const auto& [next, edge] : around(mine)) {
+                const auto [t, r] = middleOf(edge);
+                if (std::abs(t - out.at) > 1e-6 + 0.5 * (m_to - m_from) || (t - 0.5 * (m_from + m_to)) * sign < 0.0) {
+                    continue;
+                }
+                if (isFlat(next)) {
+                    out.flat = next;
+                    out.at = t;
+                    out.floor = outwardNormal(next).Dot(m_axis.Direction()) * sign < 0.0;
+                    return out;
+                }
+                if (!isStep(next)) {
+                    continue;
+                }
+                // A chamfer, countersink or fillet: to its far edge, if it widens.
+                for (const auto& [after, further] : around(next)) {
+                    const auto [t2, r2] = middleOf(further);
+                    if (r2 < r + 1e-6 || (t2 - t) * sign < 0.0 || (t2 - out.at) * sign < 0.0) {
+                        continue;
+                    }
+                    out.at = t2;
+                    out.mouth = r2;
+                    out.slope = std::abs(t2 - t) > 1e-9 ? (r2 - r) / std::abs(t2 - t) : 0.0;
+                    if (isFlat(after)) {
+                        out.flat = after;
+                    }
+                }
+            }
+        }
+        return out;
+    }
+
+private:
+    using Next = std::pair<TopoDS_Face, TopoDS_Edge>;
+
+    void take(const TopoDS_Face& face) {
+        m_surface.Initialize(face);
+        m_radius = m_surface.Cylinder().Radius();
+        m_faces = {face};
+        m_from = 1e300;
+        m_to = -1e300;
+        for (size_t i = 0; i < m_faces.size(); ++i) { // and the rest of the cylinder, if it is in pieces
+            const BRepAdaptor_Surface s(m_faces[i]);
+            double u0 = 0, u1 = 0, v0 = 0, v1 = 0;
+            BRepTools::UVBounds(m_faces[i], u0, u1, v0, v1);
+            for (const double v : {v0, v1}) {
+                const double t = along(s.Value(u0, v));
+                m_from = std::min(m_from, t);
+                m_to = std::max(m_to, t);
+            }
+            for (const auto& [next, edge] : around(m_faces[i])) {
+                const BRepAdaptor_Surface other(next);
+                if (other.GetType() == GeomAbs_Cylinder && coaxial(other.Cylinder().Axis(), m_axis) &&
+                    std::abs(other.Cylinder().Radius() - m_radius) < 1e-6 && facesAxis(next) == facesAxis(face) &&
+                    std::ranges::none_of(m_faces, [&next](const TopoDS_Face& f) { return f.IsSame(next); })) {
+                    m_faces.push_back(next);
+                }
+            }
+        }
+    }
+
+    // The faces next to `face`, each with an edge they share.
+    std::vector<Next> around(const TopoDS_Face& face) const {
+        std::vector<Next> out;
+        for (TopExp_Explorer e(face, TopAbs_EDGE); e.More(); e.Next()) {
+            if (const int i = m_facesOf.FindIndex(e.Current()); i != 0) {
+                for (const TopoDS_Shape& f : m_facesOf.FindFromIndex(i)) {
+                    if (!f.IsSame(face)) {
+                        out.emplace_back(TopoDS::Face(f), TopoDS::Edge(e.Current()));
+                    }
+                }
+            }
+        }
+        return out;
+    }
+    // Where the middle of `edge` is along the axis, and how far from it.
+    std::pair<double, double> middleOf(const TopoDS_Edge& edge) const {
+        const BRepAdaptor_Curve c(edge);
+        const gp_Pnt p = c.Value(0.5 * (c.FirstParameter() + c.LastParameter()));
+        return {along(p), gp_Lin(m_axis).Distance(p)};
+    }
+    bool facesAxis(const TopoDS_Face& f) const {
+        const BRepAdaptor_Surface s(f);
+        double u0 = 0, u1 = 0, v0 = 0, v1 = 0;
+        BRepTools::UVBounds(f, u0, u1, v0, v1);
+        const gp_Pnt on = s.Value(0.5 * (u0 + u1), 0.5 * (v0 + v1));
+        const gp_Vec out(m_axis.Location().Translated(gp_Vec(m_axis.Direction()) * along(on)), on);
+        return out.Magnitude() > 1e-9 && out.Dot(gp_Vec(outwardNormal(f))) < 0.0;
+    }
+    bool isFlat(const TopoDS_Face& f) const {
+        const std::optional<gp_Pln> plane = kernel::planeOfFace(f);
+        return plane && plane->Axis().Direction().IsParallel(m_axis.Direction(), 1e-6);
+    }
+    // Flat, or turned about the axis: what a hole narrows or widens over.
+    bool isStep(const TopoDS_Face& f) const {
+        const BRepAdaptor_Surface s(f);
+        switch (s.GetType()) {
+        case GeomAbs_Cone: return coaxial(s.Cone().Axis(), m_axis);
+        case GeomAbs_Torus: return coaxial(s.Torus().Axis(), m_axis);
+        case GeomAbs_SurfaceOfRevolution: return coaxial(s.AxeOfRevolution(), m_axis);
+        default: return isFlat(f);
+        }
+    }
+
+    NCollection_IndexedDataMap<TopoDS_Shape, NCollection_List<TopoDS_Shape>, TopTools_ShapeMapHasher> m_facesOf;
+    BRepAdaptor_Surface m_surface;
+    gp_Ax1 m_axis;
+    double m_radius = 0.0, m_from = 0.0, m_to = 0.0;
+    std::vector<TopoDS_Face> m_faces;
+};
+
+// How far from `from` along `way` the first face of `rays`' shape is; infinite if there is none.
+double clearAlong(IntCurvesFace_ShapeIntersector& rays, const gp_Pnt& from, const gp_Dir& way) {
+    rays.PerformNearest(gp_Lin(from, way), 1e-6, RealLast());
+    return rays.IsDone() && rays.NbPnt() > 0 ? rays.WParameter(1) : std::numeric_limits<double>::infinity();
+}
+
+} // namespace
+
 std::optional<HoleFit> holeAt(const AssemblyModel& model, const MateRef& picked,
-                              const std::optional<gp_Pnt>& near, QString* error) {
+                              const std::optional<gp_Pnt>& near, QString* error, bool bearing) {
     const auto failed = [error](const QString& why) {
         if (error) {
             *error = why;
@@ -664,110 +858,82 @@ std::optional<HoleFit> holeAt(const AssemblyModel& model, const MateRef& picked,
         BRepAdaptor_Surface(TopoDS::Face(shape)).GetType() != GeomAbs_Cylinder) {
         return failed(QObject::tr("Pick the round face of a hole in a component."));
     }
-    const gp_Ax1 axis = BRepAdaptor_Surface(TopoDS::Face(shape)).Cylinder().Axis();
-    // The narrowest of the coaxial cylinders the material is round (not a boss).
-    TopoDS_Face bore;
-    double radius = 0.0;
-    for (TopExp_Explorer e(body->shape, TopAbs_FACE); e.More(); e.Next()) { // oriented as in the solid
-        const TopoDS_Face f = TopoDS::Face(e.Current());
-        BRepAdaptor_Surface s(f);
-        if (s.GetType() != GeomAbs_Cylinder || !coaxial(s.Cylinder().Axis(), axis)) {
-            continue;
-        }
-        const gp_Dir n = outwardNormal(f);
-        double u0 = 0, u1 = 0, v0 = 0, v1 = 0;
-        BRepTools::UVBounds(f, u0, u1, v0, v1);
-        const gp_Pnt on = s.Value(0.5 * (u0 + u1), 0.5 * (v0 + v1));
-        const gp_Ax1 a = s.Cylinder().Axis();
-        const gp_Vec along(a.Location(), on);
-        const gp_Vec out =
-            along - gp_Vec(a.Direction()) * along.Dot(gp_Vec(a.Direction())); // from the axis to the face
-        if (out.Magnitude() < 1e-9 || out.Dot(gp_Vec(n)) > 0.0) {
-            continue; // the outside of a shaft or boss
-        }
-        if (bore.IsNull() || s.Cylinder().Radius() < radius) {
-            bore = f;
-            radius = s.Cylinder().Radius();
-        }
-    }
-    if (bore.IsNull()) {
+    Bore bore(body->shape, TopoDS::Face(shape));
+    if (!bore.isHole()) {
         return failed(QObject::tr("That is the outside of a round shape, not a hole."));
     }
-    // Its ends along the axis.
-    BRepAdaptor_Surface boreSurface(bore);
-    double u0 = 0, u1 = 0, v0 = 0, v1 = 0;
-    BRepTools::UVBounds(bore, u0, u1, v0, v1);
-    const gp_Ax1 boreAxis = boreSurface.Cylinder().Axis();
-    const gp_Dir dir = boreAxis.Direction();
-    const auto along = [&](const gp_Pnt& p) { return gp_Vec(boreAxis.Location(), p).Dot(gp_Vec(dir)); };
-    const double t0 = along(boreSurface.Value(u0, v0)), t1 = along(boreSurface.Value(u0, v1));
-    // The flat faces round its ends, square to the axis.
-    NCollection_IndexedDataMap<TopoDS_Shape, NCollection_List<TopoDS_Shape>, TopTools_ShapeMapHasher>
-        facesOfEdges;
-    TopExp::MapShapesAndAncestors(body->shape, TopAbs_EDGE, TopAbs_FACE, facesOfEdges);
-    std::vector<std::pair<TopoDS_Face, double>> ends; // face, where along the axis
-    for (TopExp_Explorer e(bore, TopAbs_EDGE); e.More(); e.Next()) {
-        const int i = facesOfEdges.FindIndex(e.Current());
-        if (i == 0) {
-            continue;
-        }
-        for (const TopoDS_Shape& next : facesOfEdges.FindFromIndex(i)) {
-            const TopoDS_Face f = TopoDS::Face(next);
-            const std::optional<gp_Pln> plane = kernel::planeOfFace(f);
-            if (f.IsSame(bore) || !plane || !plane->Axis().Direction().IsParallel(dir, 1e-6)) {
-                continue;
-            }
-            if (std::ranges::none_of(ends, [&f](const auto& known) { return known.first.IsSame(f); })) {
-                ends.emplace_back(f, along(plane->Location()));
-            }
-        }
+    if (!bearing) {
+        bore.narrow();
+    }
+    const std::array<Bore::End, 2> ends{bore.end(false), bore.end(true)};
+    const gp_Dir up = bore.axis().Direction();
+    const auto at = [&](double t) { return bore.axis().Location().Translated(gp_Vec(up) * t); };
+    IntCurvesFace_ShapeIntersector rays;
+    rays.Load(body->shape, 1e-7);
+    // What is past each end: nothing, something further on, or the hole's own bottom.
+    std::array<int, 2> shut{};
+    const double middle = 0.5 * (ends[0].at + ends[1].at), half = 0.5 * (ends[1].at - ends[0].at);
+    for (size_t k = 0; k < 2; ++k) {
+        const double clear = clearAlong(rays, at(middle), k == 1 ? up : up.Reversed());
+        shut[k] = clear < half + 1.1 * bore.radius() ? 2 : std::isfinite(clear) ? 1 : 0;
     }
     const gp_Trsf placed = c->placement.trsf();
-    // The end it is entered from: nearest `near`, or facing up most.
-    const auto outAt = [&](double t) {
-        return std::abs(t - t0) < std::abs(t - t1) ? -1.0 : 1.0;
-    }; // which way is out there
-    double entry = 0.0;
-    std::optional<TopoDS_Face> seat;
-    if (near) {
-        const double t = along(near->Transformed(placed.Inverted()));
-        entry = std::abs(t - t0) < std::abs(t - t1) ? t0 : t1;
+    // The end it is entered from: an open one, nearest `near`, or facing up most.
+    size_t entry = 0;
+    if (bearing && ends[0].floor != ends[1].floor) {
+        entry = ends[0].floor ? 1 : 0; // it goes down to the shoulder
+    } else if ((shut[0] == 2) != (shut[1] == 2)) {
+        entry = shut[0] == 2 ? 1 : 0;
+    } else if (near) {
+        const double t = bore.along(near->Transformed(placed.Inverted()));
+        entry = std::abs(t - ends[1].at) < std::abs(t - ends[0].at) ? 1 : 0;
+    } else if (shut[0] != shut[1]) {
+        entry = shut[0] < shut[1] ? 0 : 1;
     } else {
         // Out of the far end is along the axis; up is +Y, then +Z for a hole lying down.
-        const gp_Dir far = gp_Dir(dir).Transformed(placed);
-        entry = std::abs(far.Y()) > 1e-6 ? (far.Y() > 0.0 ? t1 : t0) : (far.Z() >= 0.0 ? t1 : t0);
+        const gp_Dir far = gp_Dir(up).Transformed(placed);
+        entry = (std::abs(far.Y()) > 1e-6 ? far.Y() > 0.0 : far.Z() >= 0.0) ? 1 : 0;
     }
-    double best = 1e300;
-    for (const auto& [f, t] : ends) {
-        if (std::abs(t - entry) < best && std::abs(t - entry) < 1e-6 + 0.5 * std::abs(t1 - t0)) {
-            best = std::abs(t - entry);
-            seat = f;
-        }
-    }
+    const bool down = bearing && ends[1 - entry].floor; // rests on the shoulder at the far end
+    const Bore::End& in = ends[entry];
+    const Bore::End& rest = down ? ends[1 - entry] : in;
+    const gp_Dir out = entry == 1 ? up : up.Reversed();
     HoleFit fit;
-    gp_Dir out = dir;
-    if (outAt(entry) < 0.0) {
-        out.Reverse();
+    fit.axis = gp_Ax1(at(rest.at), out).Transformed(placed);
+    fit.diameter = 2.0 * bore.radius();
+    fit.depth = std::abs(ends[1].at - ends[0].at);
+    fit.shoulder = down;
+    fit.sinkDiameter = 2.0 * in.mouth;
+    fit.sinkSlope = in.slope;
+    // How far something as wide as the hole goes in before it meets material.
+    fit.room = clearAlong(rays, at(in.at), out.Reversed());
+    const gp_Ax2 round(at(in.at), out);
+    for (int k = 0; k < 8; ++k) {
+        const double a = std::numbers::pi / 4.0 * k;
+        const gp_Vec side = (gp_Vec(round.XDirection()) * std::cos(a) + gp_Vec(round.YDirection()) * std::sin(a)) * (0.97 * bore.radius());
+        fit.room = std::min(fit.room, clearAlong(rays, at(in.at).Translated(side), out.Reversed()));
     }
-    fit.axis = gp_Ax1(boreAxis.Location().Translated(gp_Vec(dir) * entry), out).Transformed(placed);
-    fit.diameter = 2.0 * radius;
-    fit.depth = std::abs(t1 - t0);
     for (const doc::BuiltThread& t : c->part->threads) {
-        if (coaxial(t.axis, boreAxis)) {
+        const double mid = bore.along(t.axis.Location()) + 0.5 * t.length * t.axis.Direction().Dot(up);
+        if (!t.external && coaxial(t.axis, bore.axis()) && mid > ends[0].at && mid < ends[1].at) {
             fit.tapped = t.diameter;
+            if (std::isfinite(fit.room)) { // blind: no deeper than its thread
+                fit.room = std::min(fit.room, std::abs(bore.along(t.axis.Location()) - in.at) + t.length);
+            }
         }
     }
-    fit.bore = MateRef{
-        .kind = MateRef::Kind::Face, .component = c->id, .face = kernel::referenceTo(body->named, bore)};
-    if (seat) {
+    fit.bore = MateRef{.kind = MateRef::Kind::Face,
+                       .component = c->id,
+                       .face = kernel::referenceTo(body->named, bore.face())};
+    if (rest.flat) {
         fit.seat = MateRef{
-            .kind = MateRef::Kind::Face, .component = c->id, .face = kernel::referenceTo(body->named, *seat)};
+            .kind = MateRef::Kind::Face, .component = c->id, .face = kernel::referenceTo(body->named, *rest.flat)};
     }
     return fit;
 }
 
-std::optional<StandardPart> partForHole(const StandardFamily& family, const HoleFit& hole) {
-    const std::optional<QString> size = sizeForHole(family, hole.diameter, hole.tapped);
+std::optional<StandardPart> partForHole(const StandardFamily& family, const HoleFit& hole, const QString& given) {
+    const std::optional<QString> size = given.isEmpty() ? sizeForHole(family, hole.diameter, hole.tapped) : given;
     if (!size) {
         return std::nullopt;
     }
@@ -778,6 +944,9 @@ std::optional<StandardPart> partForHole(const StandardFamily& family, const Hole
                               : hole.tapped > 0.0                   ? 1.5 * d
                                                                     : hole.depth + d; // and a nut
         part.length = lengthAtLeast(family, *size, wanted);
+        if (part.length > hole.room + 0.05) { // the bottom of a blind hole, or what is behind it
+            part.length = longestWithin(family, *size, hole.room + 0.05);
+        }
     }
     return part;
 }
@@ -795,7 +964,7 @@ void fitInHole(AssemblyModel& model, const QUuid& component, const doc::PartMode
     }
     const doc::PartModel& part = *built;
     // Which way the part goes: its Z out of the hole, or into it (a bearing).
-    const bool into = family.kind == StandardKind::BallBearing;
+    const bool into = family.kind == StandardKind::BallBearing && !hole.shoulder;
     const bool flush = family.kind == StandardKind::CountersunkScrew || family.kind == StandardKind::DowelPin;
     const bool under = family.kind == StandardKind::HexBolt ||
                        family.kind == StandardKind::SocketScrew; // a head's underside
@@ -835,12 +1004,26 @@ void fitInHole(AssemblyModel& model, const QUuid& component, const doc::PartMode
         }
     }
 
+    // A countersunk head in a countersink too small for it stands out of it by this much.
+    double proud = 0.0;
+    if (family.kind == StandardKind::CountersunkScrew && hole.sinkDiameter > 0.0) {
+        double head = 0.0;
+        for (const doc::Body& b : part.bodies) {
+            Bnd_Box box;
+            BRepBndLib::AddOptimal(b.shape, box, false, false);
+            head = std::max(head, box.CornerMax().X());
+        }
+        const double short_ = head - 0.5 * hole.sinkDiameter;
+        const double sticks = kHeadEdge + (short_ > 0.0 || hole.sinkSlope < 1e-9 ? short_ : short_ / hole.sinkSlope);
+        proud = sticks > 0.01 && sticks < 0.5 * head ? sticks : 0.0;
+    }
+
     // Placed on the hole's axis with its end on the seat, then held there by the mates.
     const gp_Dir zAxis = into ? hole.axis.Direction().Reversed() : hole.axis.Direction();
     gp_Trsf turn;
     turn.SetRotation(gp_Quaternion(gp_Vec(0, 0, 1), gp_Vec(zAxis)));
     c->placement.rotation = turn.GetRotation();
-    c->placement.position = hole.axis.Location().XYZ() - gp_Vec(zAxis).XYZ() * endZ;
+    c->placement.position = hole.axis.Location().XYZ() + gp_Vec(zAxis).XYZ() * (proud - endZ);
     c->part = built; // for orient(); the rebuild opens its file
     if (round) {
         Mate concentric;
@@ -855,8 +1038,9 @@ void fitInHole(AssemblyModel& model, const QUuid& component, const doc::PartMode
     }
     if (end && hole.seat) {
         Mate seated;
-        seated.type = MateType::Coincident;
-        seated.name = mateName(model, MateType::Coincident);
+        seated.type = proud > 0.0 ? MateType::Distance : MateType::Coincident;
+        seated.value = proud;
+        seated.name = mateName(model, seated.type);
         seated.refs = {MateRef{.kind = MateRef::Kind::Face,
                                .component = component,
                                .face = kernel::referenceTo(end->first->named, end->second)},
@@ -903,6 +1087,84 @@ QUuid insertStandardPart(AssemblyDocument& document, const StandardPart& part,
         return true;
     });
     return c.id;
+}
+
+double longestWithin(const StandardFamily& family, const QString& size, double room) {
+    const FamilyData* data = dataOf(family.id);
+    const Size* s = data ? sizeOf(*data, size) : nullptr;
+    if (!s) {
+        return 0.0;
+    }
+    // Also the short ones, down to what such a screw can be.
+    double shortest = std::max(0.5 * s->d, 1.0), best = 0.0;
+    if (family.kind == StandardKind::CountersunkScrew) {
+        shortest = kHeadEdge + 0.5 * (s->dims[0] - s->d) + tipChamfer(s->d, s->pitch) + 0.01;
+    }
+    const auto offer = [&](double l) {
+        if (l >= shortest && (best == 0.0 || (l <= room && l > best))) {
+            best = l;
+        }
+    };
+    if (family.inch) {
+        for (const InchLength& l : kInchLengths) {
+            offer(l.inches * kInch);
+        }
+    } else {
+        for (const double l : kMetricLengths) {
+            offer(l);
+        }
+    }
+    return best;
+}
+
+std::vector<doc::BuiltThread> knownThreads(const doc::PartModel& part) {
+    std::vector<doc::BuiltThread> out = part.threads;
+    const auto number = std::ranges::find(part.properties, QStringLiteral("Part number"), &doc::CustomProperty::name);
+    if (number == part.properties.end()) {
+        return out;
+    }
+    // One of the standard parts, plain at its thread's diameter: "ISO 4762 M6x20", "ASME B18.2.2 1/4-20".
+    for (const FamilyData& f : kFamilies) {
+        const QString id = QLatin1String(f.id) + QLatin1Char(' ');
+        if (!number->value.startsWith(id)) {
+            continue;
+        }
+        const QString rest = number->value.mid(id.size());
+        const Size* size = nullptr;
+        for (const Size& s : f.sizes) {
+            const QLatin1String name(s.name);
+            if (*s.thread != 0 && rest.startsWith(name) && (rest.size() == name.size() || !rest[name.size()].isDigit())) {
+                size = &s;
+            }
+        }
+        if (!size) {
+            break;
+        }
+        const bool nut = f.kind == StandardKind::HexNut;
+        const double wanted = nut ? 0.5 * (size->d - size->pitch) : 0.5 * size->d;
+        for (const doc::Body& b : part.bodies) {
+            for (TopExp_Explorer e(b.shape, TopAbs_FACE); e.More(); e.Next()) {
+                const BRepAdaptor_Surface s(TopoDS::Face(e.Current()));
+                if (s.GetType() != GeomAbs_Cylinder || std::abs(s.Cylinder().Radius() - wanted) > 1e-6 ||
+                    !s.Cylinder().Axis().Direction().IsParallel(gp::DZ(), 1e-9)) {
+                    continue;
+                }
+                double u0 = 0, u1 = 0, v0 = 0, v1 = 0;
+                BRepTools::UVBounds(s.Face(), u0, u1, v0, v1);
+                const gp_Pnt a = s.Value(u0, v0), c = s.Value(u0, v1);
+                doc::BuiltThread t;
+                // A nut's from face to face: its bore is countersunk.
+                t.axis = gp_Ax1(gp_Pnt(0, 0, nut ? 0.0 : std::min(a.Z(), c.Z())), gp::DZ());
+                t.diameter = size->d;
+                t.length = nut ? size->dims[1] : std::abs(a.Z() - c.Z());
+                t.cosmetic = false;
+                t.external = !nut;
+                out.push_back(t);
+            }
+        }
+        break;
+    }
+    return out;
 }
 
 double lengthAtLeast(const StandardFamily& family, const QString& size, double wanted) {

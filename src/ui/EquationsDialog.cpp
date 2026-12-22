@@ -2,6 +2,7 @@
 
 #include "core/Expression.h"
 #include "core/Units.h"
+#include "doc/Configurations.h"
 #include "doc/Equations.h"
 
 #include <QDialogButtonBox>
@@ -259,7 +260,11 @@ void EquationsDialog::evaluate() {
         }
     }
     m_updating = false;
-    if (errors == 0) {
+    doc::followRenamedVariables(work, m_model);
+    if (const QString why = errors == 0 ? doc::configurationBroken(work, m_model) : QString(); !why.isEmpty()) {
+        m_status->setText(tr("A configuration will not work any more: %1").arg(why));
+        m_status->setStyleSheet(QStringLiteral("color: #c0392b"));
+    } else if (errors == 0) {
         m_status->setText(rows.empty() ? tr("No equations yet: Add one, or double-click a value on the right.")
                                        : tr("All equations work out."));
         m_status->setStyleSheet({});

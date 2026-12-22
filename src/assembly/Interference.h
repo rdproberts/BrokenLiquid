@@ -10,6 +10,7 @@
 #include <QUuid>
 
 #include <functional>
+#include <utility>
 #include <vector>
 
 namespace bl::assembly {
@@ -18,12 +19,14 @@ struct Interference {
     QUuid first, second; // components
     double volume = 0.0; // mm³ they share
     TopoDS_Shape shape;  // the shared volume, in assembly coordinates
+    // Of two parts of one sub-assembly (`first` and `second` are both it): what they are called there.
+    std::pair<QString, QString> inside;
 };
 
 struct InterferenceResult {
     std::vector<Interference> found;    // the largest volume first
-    // Threaded fits: all the volume two components share is inside the thread of a tapped hole of one
-    // of them (a screw's thread in its hole, modelled at its full diameter). Not in `found`.
+    // Threaded fits: all the volume two components share is where the thread of a tapped hole or nut
+    // and that of a screw of its size meet (each at its full diameter, or modelled). Not in `found`.
     std::vector<Interference> threaded;
     int pairs = 0;                      // pairs near enough to each other to be compared
     int failed = 0;                     // pairs the kernel could not compare
@@ -34,8 +37,13 @@ struct InterferenceResult {
 // then the solids that could touch. Parts that only touch, or fit exactly, do not interfere. Pairs
 // that sit as another pair does (copies of a pattern) are compared once; pairs are compared on
 // several threads at once. `progress` is told how many of how many comparisons are done, on the
-// calling thread; returning false stops.
+// calling thread; returning false stops. `within`: the parts of each sub-assembly are compared with
+// each other too.
 InterferenceResult findInterferences(const AssemblyModel& model, const QList<QUuid>& components = {},
-                                     const std::function<bool(int done, int total)>& progress = {});
+                                     const std::function<bool(int done, int total)>& progress = {}, bool within = true);
+
+// About how thin the shown solids of a part are where they are thinnest, mm: between faces that look
+// away from each other. What moves less than this between two looks cannot pass through a wall unseen.
+double thinnest(const doc::PartModel& part);
 
 } // namespace bl::assembly

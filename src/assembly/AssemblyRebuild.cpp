@@ -87,9 +87,6 @@ PartCache::Opening::~Opening() {
 // Whether the entry still stands for its file (last changed `modified`) and, for an assembly, for the
 // files it uses.
 bool PartCache::current(const Entry& entry, const QDateTime& modified) {
-    if (entry.live) {
-        return true;
-    }
     if (entry.modified != modified) {
         return false;
     }
@@ -98,7 +95,7 @@ bool PartCache::current(const Entry& entry, const QDateTime& modified) {
     }
     const auto& used = entry.assembly->components;
     return std::all_of(used.begin(), used.end(), [this](const Component& c) {
-        return c.suppressed || (QFileInfo::exists(c.file) ? get(c.file, c.configuration).part : nullptr) == c.part;
+        return c.suppressed || (QFileInfo::exists(c.file) ? get(c.file, c.configuration).part : nullptr) == c.opened;
     });
 }
 
@@ -110,7 +107,7 @@ const PartCache::Entry& PartCache::get(const QString& file) {
     }
     const Opening opening(*this, file);
     const QDateTime modified = QFileInfo(file).lastModified();
-    if (const auto it = m_entries.find(key); it != m_entries.end() && current(it->second, modified)) {
+    if (const auto it = m_entries.find(key); it != m_entries.end() && (it->second.live ? isLive(file) : current(it->second, modified))) {
         return it->second;
     }
     const auto started = std::chrono::steady_clock::now();
@@ -170,7 +167,13 @@ const PartCache::Entry& PartCache::get(const QString& file, const QString& name)
     return *variant;
 }
 
-void PartCache::put(const QString& file, std::shared_ptr<const doc::PartModel> part) {
+bool PartCache::isLive(const QString& file) const {
+    const auto it = m_entries.find(keyOf(file));
+    return it != m_entries.end() && it->second.live &&
+           (!it->second.open || (it->second.source && samePath(it->second.source->filePath(), file)));
+}
+
+void PartCache::put(const QString& file, std::shared_ptr<const doc::PartModel> part, doc::DocumentBase* source) {
     Entry& entry = m_entries[keyOf(file)];
     entry.part = std::move(part);
     entry.variants.clear();
@@ -178,6 +181,8 @@ void PartCache::put(const QString& file, std::shared_ptr<const doc::PartModel> p
     entry.error.clear();
     entry.modified = QFileInfo(file).lastModified();
     entry.live = true;
+    entry.open = source != nullptr;
+    entry.source = source;
 }
 
 void PartCache::forget(const QString& file) { m_entries.erase(keyOf(file)); }
@@ -198,8 +203,39 @@ QUuid partFileId(const QString& path) {
     return QUuid::fromString(QString::fromStdString(model.at("fileId").get<std::string>()));
 }
 
-std::map<QUuid, QString> partFilesIn(const QString& folder) {
-    std::map<QUuid, QString> out;
+bool samePath(const QString& a, const QString& b) { return keyOf(a) == keyOf(b); }
+
+bool usesFile(const AssemblyModel& model, const QString& path) {
+    return !path.isEmpty() && std::any_of(model.components.begin(), model.components.end(), [&path](const Component& c) {
+        return samePath(c.file, path) || (c.assembly && usesFile(*c.assembly, path));
+    });
+}
+
+QString movedFile(const std::map<QUuid, QStringList>& found, const QUuid& id, const QString& file, QString& note) {
+    const auto it = found.find(id);
+    if (it == found.end()) {
+        return {};
+    }
+    const QString name = QFileInfo(file).fileName();
+    QStringList same;
+    for (const QString& path : it->second) {
+        if (QFileInfo(path).fileName().compare(name, Qt::CaseInsensitive) == 0) {
+            same << path;
+        }
+    }
+    const QString& now = same.isEmpty() ? it->second.front() : same.front();
+    if (same.size() > 1) {
+        note = QObject::tr("%1 was moved, and is in more than one folder now. The one used is %2.")
+                   .arg(name, QDir::toNativeSeparators(now));
+    } else if (same.isEmpty()) {
+        note = QObject::tr("%1 is not there any more. %2, a copy of it or its new name, is used instead.")
+                   .arg(name, QDir::toNativeSeparators(now));
+    }
+    return now;
+}
+
+std::map<QUuid, QStringList> partFilesIn(const QString& folder) {
+    std::map<QUuid, QStringList> out;
     constexpr int kMostFiles = 5000; // a whole drive is not searched
     int seen = 0;
     QDirIterator it(folder,
@@ -209,7 +245,7 @@ std::map<QUuid, QString> partFilesIn(const QString& folder) {
     while (it.hasNext() && seen++ < kMostFiles) {
         const QString path = it.next();
         if (const QUuid id = partFileId(path); !id.isNull()) {
-            out.try_emplace(id, path);
+            out[id] << path;
         }
     }
     return out;
@@ -428,13 +464,56 @@ bool placeCopies(AssemblyModel& model) {
     return moved;
 }
 
+namespace {
+
+bool samePlace(const Placement& a, const Placement& b) {
+    return a.position.IsEqual(b.position, 1e-6) && std::abs(std::abs(a.rotation.Dot(b.rotation)) - 1.0) < 1e-12;
+}
+
+// A part made in place, one of the components it refers to, and how they sit.
+struct InContext {
+    QUuid owner, source;
+    Placement seen;
+};
+
+std::vector<InContext> placesInContext(const AssemblyModel& model) {
+    std::vector<InContext> out;
+    for (const Component& c : model.components) {
+        if (!c.part || c.isCopy()) {
+            continue;
+        }
+        for (const doc::ExternalReference& ref : c.part->external) {
+            const Component* source = ref.assembly == model.fileId && ref.owner == c.id && !ref.frozen ? model.component(ref.source) : nullptr;
+            if (source) {
+                out.push_back({c.id, source->id, Placement::of(relativePlacement(c, *source))});
+            }
+        }
+    }
+    return out;
+}
+
+// The owners that do not sit on their sources as they did.
+std::vector<QUuid> movedInContext(const AssemblyModel& model, const std::vector<InContext>& sat) {
+    std::vector<QUuid> out;
+    for (const InContext& i : sat) {
+        if (!samePlace(i.seen, Placement::of(relativePlacement(*model.component(i.owner), *model.component(i.source)))) &&
+            std::ranges::find(out, i.owner) == out.end()) {
+            out.push_back(i.owner);
+        }
+    }
+    return out;
+}
+
+} // namespace
+
 void rebuild(AssemblyModel& model, PartCache& cache, const QString& folder, const QString& file) {
     const auto started = std::chrono::steady_clock::now();
     const PartCache::Opening opening(cache, file);
     std::erase_if(model.components, [](const Component& c) { return c.isCopy(); }); // made again below
-    std::optional<std::map<QUuid, QString>> byId; // searched once, when a file is missing
+    std::optional<std::map<QUuid, QStringList>> byId; // searched once, when a file is missing
     for (Component& c : model.components) {
         c.part.reset();
+        c.opened.reset();
         c.assembly.reset();
         c.state = ComponentState::Ok;
         c.message.clear();
@@ -445,9 +524,9 @@ void rebuild(AssemblyModel& model, PartCache& cache, const QString& folder, cons
             if (!byId) {
                 byId = partFilesIn(folder);
             }
-            if (const auto it = byId->find(c.fileId); it != byId->end()) {
-                spdlog::info("assembly: {} moved to {}", c.file.toStdString(), it->second.toStdString());
-                c.file = it->second;
+            if (const QString now = movedFile(*byId, c.fileId, c.file, c.message); !now.isEmpty()) {
+                spdlog::info("assembly: {} moved to {}", c.file.toStdString(), now.toStdString());
+                c.file = now;
             }
         }
         if (!QFileInfo::exists(c.file)) {
@@ -461,7 +540,7 @@ void rebuild(AssemblyModel& model, PartCache& cache, const QString& folder, cons
             c.message = entry.error;
             continue;
         }
-        c.part = entry.part;
+        c.part = c.opened = entry.part;
         c.assembly = entry.assembly;
         if (c.assembly) {
             const auto& inside = c.assembly->components;
@@ -477,9 +556,59 @@ void rebuild(AssemblyModel& model, PartCache& cache, const QString& folder, cons
         }
     }
     makeCopies(model);
+    for (Mate& m : model.mates) {
+        m.fights.clear();
+    }
+    std::vector<Placement> before;
+    for (const Component& c : model.components) {
+        before.push_back(c.placement);
+    }
     auto result = solve(model);
-    if (refreshReferences(model)) {
+    // Parts made in place follow their sources, which can move what the mates hold, and that the parts:
+    // until nothing moves any more.
+    std::vector<QUuid> running;
+    for (int round = 0; round < 3; ++round) {
+        const auto sat = placesInContext(model);
+        if (sat.empty() || !refreshReferences(model)) {
+            running.clear();
+            break;
+        }
         result = solve(model);
+        running = movedInContext(model, sat);
+        if (running.empty()) {
+            break;
+        }
+    }
+    if (!running.empty()) {
+        // A mate that moves such a part off what it was made on never holds: the part's shape goes
+        // back there as far as the mate moves it. Without those mates.
+        for (size_t i = 0; i < model.components.size(); ++i) {
+            model.components[i].placement = before[i];
+        }
+        refreshReferences(model);
+        for (Mate& m : model.mates) {
+            const auto owner = std::ranges::find_if(running, [&m](const QUuid& id) {
+                return m.refs[0].component == id || m.refs[1].component == id;
+            });
+            if (owner == running.end() || m.suppressed) {
+                continue;
+            }
+            AssemblyModel alone = model;
+            for (Mate& other : alone.mates) {
+                other.suppressed = other.id != m.id;
+            }
+            solve(alone);
+            const bool moves = std::ranges::any_of(model.components, [&alone](const Component& c) {
+                return !samePlace(c.placement, alone.component(c.id)->placement);
+            });
+            if (moves) {
+                m.fights = QObject::tr("%1 was made in place and follows the part it was made on, so this mate can never hold. "
+                                       "Freeze its references to place it with mates.")
+                               .arg(model.component(*owner)->name);
+            }
+        }
+        result = solve(model);
+        refreshReferences(model);
     }
     spdlog::info("assembly: rebuilt {} components, {} mates in {} ms ({} solver iterations)", model.components.size(),
                  model.mates.size(),
@@ -522,6 +651,10 @@ std::optional<solver::Mate> solverMate(const AssemblyModel& model, const SolverP
     setState(m, MateState::Ok, {});
     if (m.suppressed) {
         m.state = MateState::Suppressed;
+        return std::nullopt;
+    }
+    if (!m.fights.isEmpty()) {
+        setState(m, MateState::Conflicting, m.fights);
         return std::nullopt;
     }
     solver::Mate s;
@@ -590,6 +723,12 @@ std::optional<solver::Mate> solverMate(const AssemblyModel& model, const SolverP
         setState(m, MateState::Unsupported, QObject::tr("Both sides are on the same component."));
         return std::nullopt;
     }
+    if (m.limited && ((m.type == MateType::Hinge && std::abs(m.maximum - m.minimum) >= 360.0) ||
+                      (m.type == MateType::Angle && std::max(m.minimum, m.maximum) > 180.0))) {
+        m.message = m.type == MateType::Hinge ? QObject::tr("Limits a whole turn or more apart hold nothing: set them closer together.")
+                                              : QObject::tr("Two directions are 0 to 180 degrees apart. Use a hinge for wider limits.");
+        m.warning = true;
+    }
     if (m.type == MateType::Hinge || m.drivenTurn) {
         if (m.drivenTurn && (s.geometry[0].kind == solver::Primitive::Kind::Sphere ||
                              s.geometry[1].kind == solver::Primitive::Kind::Sphere)) {
@@ -597,6 +736,9 @@ std::optional<solver::Mate> solverMate(const AssemblyModel& model, const SolverP
             return std::nullopt;
         }
         s.drivenTurn = m.drivenTurn;
+        if (m.turned) {
+            s.turned = {m.turned->first, vec(m.turned->second)};
+        }
         // A direction across the first side's axis, and the second's that lined up with it when the
         // hinge was made: its angle is 0 there.
         const Vec3 across = s.geometry[0].direction.unitOrthogonal();
@@ -621,11 +763,11 @@ std::optional<solver::Mate> solverMate(const AssemblyModel& model, const SolverP
 
 } // namespace
 
-void orient(const AssemblyModel& model, Mate& mate) {
+void orient(const AssemblyModel& model, Mate& mate, std::optional<bool> flip) {
     const SolverParts in = solverParts(model);
     Mate probe = mate;
     if (const std::optional<solver::Mate> s = solverMate(model, in, probe)) {
-        const solver::Orientation o = solver::closestOrientation(*s, in.parts);
+        const solver::Orientation o = solver::closestOrientation(*s, in.parts, flip);
         mate.alignment = o.alignment;
         mate.flip = o.flip;
     }
@@ -634,6 +776,9 @@ void orient(const AssemblyModel& model, Mate& mate) {
 static solver::Result solveOnce(AssemblyModel& model, const std::optional<Drag>& drag);
 
 solver::Result solve(AssemblyModel& model, const std::optional<Drag>& drag) {
+    for (Component& c : model.components) {
+        c.turned = gp_Vec();
+    }
     solver::Result result = solveOnce(model, drag);
     // Copies follow their seeds; what is mated to a copy follows it in turn.
     if (placeCopies(model)) {
@@ -729,11 +874,15 @@ static solver::Result solveOnce(AssemblyModel& model, const std::optional<Drag>&
         const size_t i = static_cast<size_t>(it->second);
         if (!c.fixed) {
             c.placement = placementOf(result.poses[i]);
+            c.turned += gp_Vec(xyzOf(result.turned[i]));
         }
         c.freedom = result.freedom[i];
     }
     for (size_t k = 0; k < solved.size(); ++k) {
         Mate& m = *solved[k];
+        if (m.drivenTurn && result.turns[k]) {
+            m.turned = {result.turns[k]->first, xyzOf(result.turns[k]->second)};
+        }
         switch (result.mates[k]) {
         case solver::MateStatus::Ok: break;
         case solver::MateStatus::Redundant:

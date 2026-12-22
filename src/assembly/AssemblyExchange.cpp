@@ -101,7 +101,7 @@ void addExport(const AssemblyModel& model, const gp_Trsf& at, bool detached, std
             part.name = QFileInfo(c.file).completeBaseName().toStdString();
             for (const doc::Body& b : c.part->bodies) {
                 if (b.visible && !b.shape.IsNull()) {
-                    part.bodies.push_back(doc::exportBodyOf(b, c.part->color, detached));
+                    part.bodies.push_back(doc::exportBodyOf(b, *c.part, detached));
                 }
             }
             out.parts.push_back(std::move(part));

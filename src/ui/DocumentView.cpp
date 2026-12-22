@@ -614,6 +614,9 @@ void DocumentView::sync() {
     }
     // Cosmetic threads, at the mouth of each tapped hole (hidden by the model further down).
     for (const doc::BuiltThread& t : model.threads) {
+        if (!t.cosmetic) {
+            continue;
+        }
         Handle(AIS_Shape) prs = threadMarker(t, Quantity_Color(0.30, 0.30, 0.34, Quantity_TOC_sRGB));
         m_viewer->showOverlay(prs, false);
         m_planes.push_back(prs);

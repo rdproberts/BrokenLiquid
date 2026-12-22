@@ -86,7 +86,12 @@ void add(PointCloud& out, const std::vector<Column>& fields, const std::vector<d
 }
 
 QList<QByteArray> words(QFile& f) {
-    return f.readLine().split('#').front().replace(',', ' ').simplified().toLower().split(' ');
+    const bool first = f.pos() == 0;
+    QByteArray line = f.readLine();
+    if (first && line.startsWith("\xEF\xBB\xBF")) { // a byte order mark, as spreadsheets put before the text
+        line.remove(0, 3);
+    }
+    return line.split('#').front().replace(',', ' ').simplified().toLower().split(' ');
 }
 
 void readTable(QFile& file, PointCloud& cloud, bool ply, bool pcd) {

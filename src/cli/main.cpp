@@ -27,6 +27,7 @@
 #include <QGuiApplication>
 
 #include <algorithm>
+#include <set>
 
 namespace {
 
@@ -59,8 +60,9 @@ const char* const kHelp = R"(BrokenLiquid from the command line
 // --param name=value of convert, massprops and info, in the order given.
 QStringList g_params;
 
-// Sets the part's values from g_params.
-bool applyParams(bl::doc::DocumentBase* d, QString* error) {
+// Sets the part's values from g_params. False, with why, when they do not fit or leave a feature that was
+// fine without them unbuilt (unless `anyway`: whoever asks lists what is wrong).
+bool applyParams(bl::doc::DocumentBase* d, QString* error, bool anyway = false) {
     if (g_params.isEmpty()) {
         return true;
     }
@@ -68,6 +70,12 @@ bool applyParams(bl::doc::DocumentBase* d, QString* error) {
     if (!part) {
         *error = QStringLiteral("--param sets values of parts only.");
         return false;
+    }
+    std::set<QUuid> broken;
+    for (const bl::doc::Feature& f : part->model().features) {
+        if (f.state == bl::doc::FeatureState::Error) {
+            broken.insert(f.id);
+        }
     }
     for (const QString& param : g_params) {
         const qsizetype equals = param.indexOf(QLatin1Char('='));
@@ -84,6 +92,16 @@ bool applyParams(bl::doc::DocumentBase* d, QString* error) {
         if (!set) {
             return false;
         }
+    }
+    QStringList now;
+    for (const bl::doc::Feature& f : part->model().features) {
+        if (f.state == bl::doc::FeatureState::Error && !f.suppressed && !broken.contains(f.id)) {
+            now << QStringLiteral("%1: %2").arg(f.name, f.message);
+        }
+    }
+    if (!anyway && !now.isEmpty()) {
+        *error = QStringLiteral("With %1 the part does not build. %2").arg(g_params.join(QStringLiteral(", ")), now.join(QLatin1Char(' ')));
+        return false;
     }
     return true;
 }
@@ -279,14 +297,19 @@ int massProperties(const QString& in, const QString& materialName) {
     }
     double volume = 0.0, area = 0.0, mass = 0.0;
     gp_XYZ moment;
+    int bodies = 0;
     for (const bl::doc::Body& b : part->model().bodies) {
+        if (!b.visible) { // as in assemblies and parts lists
+            continue;
+        }
+        ++bodies;
         const bl::kernel::MassProperties p = bl::kernel::massProperties(b.shape, material.isSet() ? material.density : 1.0);
         volume += p.volume;
         area += p.area;
         mass += p.mass;
         moment += p.centre.XYZ() * p.mass;
     }
-    line(QStringLiteral("Bodies"), QString::number(part->model().bodies.size()));
+    line(QStringLiteral("Bodies"), QString::number(bodies));
     line(QStringLiteral("Volume"), number(volume) + QStringLiteral(" mm³"));
     line(QStringLiteral("Area"), number(area) + QStringLiteral(" mm²"));
     if (material.isSet()) {
@@ -303,7 +326,7 @@ int info(const QString& in) {
     bl::python::HeadlessHost host;
     QString error;
     bl::doc::DocumentBase* d = host.open(in, &error);
-    if (!d || !applyParams(d, &error)) {
+    if (!d || !applyParams(d, &error, true)) {
         return failed(error);
     }
     QStringList problems;
@@ -321,6 +344,7 @@ int info(const QString& in) {
                 problems << m.featureName(f) + QStringLiteral(": ") + f.message;
             }
         }
+        problems << bl::doc::equationProblems(m);
     } else if (const auto* a = qobject_cast<bl::assembly::AssemblyDocument*>(d)) {
         line(QStringLiteral("Type"), QStringLiteral("assembly"));
         line(QStringLiteral("Components"), QString::number(a->model().components.size()));

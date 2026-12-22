@@ -1,5 +1,6 @@
 #include "assembly/Context.h"
 #include "assembly/AssemblyDocument.h"
+#include "assembly/AssemblyRebuild.h"
 #include "doc/PartFile.h"
 
 #include "doc/EdgeProjection.h"
@@ -13,6 +14,7 @@
 
 #include <algorithm>
 #include <functional>
+#include <map>
 
 namespace bl::assembly {
 using Link = doc::ExternalReference;
@@ -246,11 +248,59 @@ QString changeReference(doc::PartModel& part, const QUuid& id, bool freeze, bool
     return found || id.isNull() ? QString() : QObject::tr("This reference no longer exists.");
 }
 
+QString heldInPlace(const AssemblyModel& model, const Component& component) {
+    if (!component.part || component.part->features.empty()) {
+        return {};
+    }
+    const QUuid& first = component.part->features.front().id;
+    for (const Link& r : component.part->external) {
+        const Component* source = r.kind == Link::Kind::Support && r.feature == first && !r.frozen && r.assembly == model.fileId &&
+                                          r.owner == component.id
+                                      ? model.component(r.source)
+                                      : nullptr;
+        if (source) {
+            return QObject::tr("%1 was made in place on %2 and stays on it. Freeze its references to move it.")
+                .arg(component.name, source->name);
+        }
+    }
+    return {};
+}
+
+static bool orphaned(const Link& r, const AssemblyModel& a) {
+    return r.assembly == a.fileId && !r.frozen && !a.component(r.owner);
+}
+
+bool markOrphans(doc::PartModel& part, const AssemblyModel& model) {
+    bool any = false;
+    for (Link& r : part.external) {
+        if (orphaned(r, model)) {
+            r.status = QObject::tr("The component it was made for is gone.");
+            r.failed = any = true;
+        }
+    }
+    return any;
+}
+
 // Each file has one design context, even if it is used more than once.
 // Refresh a source before evaluating any of its consumers.
 bool refreshReferences(AssemblyModel& a) {
     QSet<QUuid> visited;
     bool changed = false;
+    // Links of a component that is gone hold nothing.
+    std::map<std::shared_ptr<const doc::PartModel>, std::shared_ptr<const doc::PartModel>> orphans;
+    for (Component& c : a.components) {
+        if (!c.part || std::none_of(c.part->external.begin(), c.part->external.end(),
+                                    [&a](const Link& r) { return orphaned(r, a); })) {
+            continue;
+        }
+        auto [now, fresh] = orphans.try_emplace(c.part);
+        if (fresh) {
+            auto next = std::make_shared<doc::PartModel>(*c.part);
+            markOrphans(*next, a);
+            now->second = std::move(next);
+        }
+        c.part = now->second;
+    }
     const std::function<void(Component&)> visit = [&](Component& c) {
         if (!c.part || c.part->external.empty() || visited.contains(c.id)) {
             return;
@@ -271,6 +321,37 @@ bool refreshReferences(AssemblyModel& a) {
         if (!next) {
             return;
         }
+        // Nothing it is made from has changed or moved since it was last made.
+        ContextBuild made{original, {}, {}};
+        for (const auto& ref : original->external) {
+            if (ref.assembly == a.fileId && ref.owner == c.id && !ref.frozen) {
+                const auto* source = a.component(ref.source);
+                made.sources.push_back({ref.source, source ? source->part : nullptr,
+                                        source ? Placement::of(relativePlacement(c, *source)) : Placement(), source ? source->name : QString()});
+            }
+        }
+        const auto use = [&](const std::shared_ptr<const doc::PartModel>& part) {
+            for (auto& instance : a.components) { // the others of the file, in this configuration, are the same part
+                if (instance.part == original ||
+                    (instance.part && samePath(instance.file, c.file) && instance.configuration == c.configuration)) {
+                    instance.part = part;
+                }
+            }
+            changed = true;
+        };
+        if (const auto known = a.contextBuilds.find(c.id); known != a.contextBuilds.end() && known->second->made &&
+                                                           (known->second->from == original || known->second->made == original) &&
+                                                           known->second->sources == made.sources) {
+            if (known->second->made != original) {
+                use(known->second->made);
+            }
+            for (const auto& ref : known->second->made->external) {
+                if (ref.assembly == a.fileId && ref.owner == c.id && !ref.frozen && ref.failed) {
+                    c.message = ref.status;
+                }
+            }
+            return;
+        }
         for (auto& ref : next->external) {
             if (ref.assembly != a.fileId || ref.owner != c.id || ref.frozen) {
                 continue;
@@ -279,18 +360,16 @@ bool refreshReferences(AssemblyModel& a) {
             const auto* source = a.component(ref.source);
             const auto error = source && dependsOn(a, *source, c.fileId, seen) ? loopMessage()
                                                                                : resolve(a, c, *next, ref);
-            if (!error.isEmpty()) {
+            ref.failed = !error.isEmpty();
+            if (ref.failed) {
                 ref.status = error;
                 c.message = error;
             }
         }
         doc::rebuild(*next, original.get());
-        for (auto& instance : a.components) {
-            if (instance.part && instance.fileId == c.fileId && !instance.isCopy()) {
-                instance.part = next;
-            }
-        }
-        changed = true;
+        use(next);
+        made.made = std::move(next);
+        a.contextBuilds[c.id] = std::make_shared<const ContextBuild>(std::move(made));
     };
     for (auto& component : a.components) {
         visit(component);

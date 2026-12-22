@@ -1,0 +1,131 @@
+def with_holes(build, size=(60, 60, 20), name="plate.blpart"):
+    """An assembly with a plate, 0 to `size[2]` in Z, and what `build(plate, its top)` makes in it."""
+    part, _ = block(*size)
+    build(part, part.faces(normal="+Z")[0])
+    path = saved(part, name)
+    a = bl.new_assembly()
+    a.save(FOLDER + "a.blasm")
+    return a, a.insert(path)
+
+
+def bores(c):
+    return c.faces(type="cylinder")
+
+
+def clear(a):
+    found = [(x.name, y.name, round(v, 2)) for x, y, v in a.interferences()]
+    assert not found, found
+
+
+def case_screws_are_no_longer_than_the_hole_is_deep():
+    def build(p, top):
+        p.hole(face=top, positions=[(-15, 0)], diameter=6.6, depth=8)
+        p.hole(face=top, positions=[(15, 0)], kind="tapped", size="M6", depth=8)
+    a, plate = with_holes(build)
+    for hole in bores(plate):
+        a.insert_standard("socket head", hole=hole)
+    clear(a)
+
+
+def case_length_is_worked_out_for_the_size_asked_for():
+    a, plate = with_holes(lambda p, top: p.cylinder(6.6, 5, cut=True), (60, 60, 5))
+    assert "M12x25" in a.insert_standard("socket head", "M12", hole=bores(plate)[0]).name
+
+
+def case_screws_go_in_at_the_open_end():
+    part, _ = block(60, 60, 20)
+    part.hole(face=part.faces(normal="-Z")[0], positions=[(0, 0)], kind="tapped", size="M6", depth=15)
+    a = bl.new_assembly()
+    a.save(FOLDER + "under.blasm")
+    plate = a.insert(saved(part, "under.blpart"))
+    screw = a.insert_standard("socket head", hole=bores(plate)[0])
+    assert screw.matrix[2][2] < 0
+    clear(a)
+
+
+def case_a_countersunk_head_is_flush():
+    a, plate = with_holes(lambda p, top: p.hole(face=top, positions=[(0, 0)], kind="countersink", size="M6"), (60, 60, 10))
+    screw = a.insert_standard("ISO 10642", hole=bores(plate)[0])
+    same(screw.position[2], 10, 0.2)
+    clear(a)
+
+
+def case_the_hole_picked_is_the_one_used():
+    def build(p, top):
+        p.box(50, 80, 30, on=p.plane("Front", 10), at=(5, 0), cut=True)
+        for z, diameter in ((50, 9), (10, 6.6)):
+            face = [f for f in p.faces(normal="+Z") if abs(f.center[2] - z) < 1e-6][0]
+            p.hole(face=face, positions=[(0, 0)], diameter=diameter, depth=10)
+    a, plate = with_holes(build, (60, 60, 50))
+    upper = max(bores(plate), key=lambda f: f.center[2])
+    screw = a.insert_standard("socket head", hole=upper)
+    assert "M8" in screw.name and screw.position[2] >= 50, (screw.name, screw.position)
+
+
+def case_bearings_fit_their_seat():
+    def build(p, top):
+        p.cylinder(40, 20, cut=True)
+        p.cylinder(47, 14, on=top, cut=True, reverse=True)
+    a, plate = with_holes(build)
+    seat = max(bores(plate), key=lambda f: f.radius)
+    bearing = a.insert_standard("ISO 15", "6204", hole=seat)
+    z = bearing.position[2]
+    same(sorted((z, z + 14 * bearing.matrix[2][2])), (6, 20), 0.01)
+    clear(a)
+
+
+def case_a_modelled_thread_is_a_tapped_hole():
+    def build(p, top):
+        p.cylinder(5, 20, cut=True)
+        p.thread(p.faces(type="cylinder")[0], "M6x1")
+    a, plate = with_holes(build)
+    hole = bores(plate)[0]
+    found = a.insert_standard("socket head", hole=hole)
+    assert "M6" in found.name, found.name
+    found.delete()
+    a.insert_standard("socket head", "M6", 12, hole=hole)
+    clear(a)
+
+
+def case_a_nut_on_its_bolt_is_a_fit():
+    a, plate = with_holes(lambda p, top: p.cylinder(6.6, 10, cut=True), (60, 60, 10))
+    hole = bores(plate)[0]
+    a.insert_standard("socket head", length=20, hole=hole, near=(0, 0, 100))
+    a.insert_standard("nut", hole=hole, near=(0, 0, -100))
+    clear(a)
+
+
+def case_a_pin_in_a_tapped_hole_is_no_thread():
+    a, plate = with_holes(lambda p, top: p.hole(face=top, positions=[(0, 0)], kind="tapped", size="M6"))
+    a.insert_standard("ISO 8734", "6", 16, hole=bores(plate)[0])
+    assert len(a.interferences()) == 1
+
+
+def case_a_thread_in_a_plain_bore_of_its_core_size_is_a_clash():
+    pitch = 1.75
+    core = 12 - 2 * (5 * math.sqrt(3) / 16) * pitch
+    bolt = bl.new_part()
+    bolt.cylinder(12, 20)
+    bolt.thread(bolt.faces(type="cylinder")[0], "M12x1.75")
+    bolt = saved(bolt, "bolt.blpart")
+    for bore in (core, core - 0.001):
+        ring = bl.new_part()
+        ring.cylinder(20, 7)
+        ring.hole(face=ring.faces(normal="+Z")[0], positions=[(0, 0)], diameter=bore)
+        a = bl.new_assembly()
+        a.insert(bolt)
+        a.insert(saved(ring, "ring.blpart"), at=(0, 0, 3.5))
+        (_, _, volume), = a.interferences(threaded=True)
+        same(volume, 98.7, 3)
+
+
+def case_parts_of_one_sub_assembly_are_compared():
+    part, _ = block(10, 10, 10)
+    path = saved(part, "cube.blpart")
+    inner = bl.new_assembly()
+    inner.insert(path)
+    inner.insert(path, at=(5, 0, 0))
+    a = bl.new_assembly()
+    a.insert(saved(inner, "inner.blasm"))
+    (_, _, volume), = a.interferences()
+    same(volume, 500, 1e-3)

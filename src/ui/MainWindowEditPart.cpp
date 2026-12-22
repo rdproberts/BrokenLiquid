@@ -296,6 +296,7 @@ void MainWindow::editComponent(QUuid id, bool create) {
         }
     }
 
+    addToolBarBreak(); // a row of its own: beside the Command Bar there is no room for its buttons
     auto* bar = addToolBar(tr("Edit Part in Assembly"));
     bar->setObjectName(QStringLiteral("PartInAssembly"));
     bar->setMovable(false);

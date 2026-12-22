@@ -292,16 +292,16 @@ bool usable(const TextContour& c) {
 // Where a glyph of the text stands and which way its baseline runs (unit length), or nothing if the
 // text follows a curve that is not there.
 std::optional<std::pair<P2, P2>> glyphFrame(const Sketch& s, const Text& t, const Glyph& g) {
+    double width = 0.0; // of the glyph's line
+    for (const Glyph& other : t.glyphs) {
+        if (std::abs(other.y - g.y) < 1e-9) {
+            width = std::max(width, other.x + other.advance);
+        }
+    }
     if (!t.along) {
         const Point* a = s.point(t.anchor);
         if (!a) {
             return std::nullopt;
-        }
-        double width = 0.0; // of the glyph's line
-        for (const Glyph& other : t.glyphs) {
-            if (std::abs(other.y - g.y) < 1e-9) {
-                width = std::max(width, other.x + other.advance);
-            }
         }
         const double shift = t.align == TextAlign::Middle ? -0.5 * width : t.align == TextAlign::End ? -width : 0.0;
         const P2 dir{std::cos(t.angle), std::sin(t.angle)};
@@ -310,10 +310,6 @@ std::optional<std::pair<P2, P2>> glyphFrame(const Sketch& s, const Text& t, cons
     const Curve* k = s.curve(t.along);
     if (!k || (k->type != CurveType::Line && k->type != CurveType::Arc)) {
         return std::nullopt;
-    }
-    double width = 0.0;
-    for (const Glyph& other : t.glyphs) {
-        width = std::max(width, other.x + other.advance);
     }
     double length = 0.0;
     if (k->type == CurveType::Line) {
@@ -1054,6 +1050,10 @@ std::optional<double> Sketch::measure(const Constraint& c) const {
                 return std::hypot(b->x - a->x, b->y - a->y);
             }
             const Curve* l = curve(r[1]);
+            if (const Curve* k = curve(r[0]); k && l && isRound(*k) && isRound(*l)) {
+                return std::abs((l->type == CurveType::Circle ? l->radius : arcRadius(*l)) -
+                                (k->type == CurveType::Circle ? k->radius : arcRadius(*k)));
+            }
             if (!a && curve(r[0]) && curve(r[0])->type == CurveType::Line) {
                 a = pt(curve(r[0])->p1); // parallel lines: from a point of the first
             }

@@ -211,6 +211,71 @@ TEST(SketchOperations, OffsetChainsAndDimensions) {
     EXPECT_TRUE(offset(b.s, outline, -20.0).empty()); // collapses
 }
 
+TEST(SketchOperations, OffsetsFollowRoundCurves) {
+    // A circle and its offset: changing the one changes the other by as much.
+    Sketch s;
+    const Id circle = s.addCircle(0, 0, 10);
+    const std::vector<Id> out = offset(s, {circle}, 3.0);
+    ASSERT_EQ(out.size(), 1u);
+    const Id size = s.addDimension(ConstraintType::Diameter, {circle});
+    s.constraint(size)->value = 30.0;
+    SolveResult r = solve(s);
+    EXPECT_TRUE(r.converged);
+    EXPECT_TRUE(r.redundant.empty());
+    EXPECT_NEAR(radiusOf(s, *s.curve(out[0])), 18.0, kTol);
+
+    // A slot: straight sides, round ends. Wider and longer, the outline round it keeps its distance.
+    Sketch t;
+    const Id top = t.addLine(20, 5, 0, 5), left = t.addArc(0, 0, 0, 5, 0, -5), low = t.addLine(0, -5, 20, -5),
+             right = t.addArc(20, 0, 20, -5, 20, 5);
+    const auto p = [&t](Id c, bool second) { return second ? t.curve(c)->p2 : t.curve(c)->p1; };
+    for (const auto& [a, b] : {std::pair{top, left}, std::pair{left, low}, std::pair{low, right}, std::pair{right, top}}) {
+        t.addRelation(ConstraintType::Coincident, {p(a, true), p(b, false)});
+        t.addRelation(ConstraintType::Tangent, {a, b});
+    }
+    t.addRelation(ConstraintType::Horizontal, {top});
+    t.addRelation(ConstraintType::Horizontal, {low});
+    t.addRelation(ConstraintType::Coincident, {t.curve(left)->center, t.origin()});
+    const Id width = t.addDimension(ConstraintType::Radius, {left}), length = t.addDimension(ConstraintType::Distance, {top});
+    ASSERT_EQ(solve(t).status, SketchStatus::FullyDefined);
+    const std::vector<Id> round = offset(t, {top, left, low, right}, 2.0);
+    ASSERT_EQ(round.size(), 4u);
+    EXPECT_EQ(solve(t).status, SketchStatus::FullyDefined);
+    t.constraint(width)->value = 8.0;
+    t.constraint(length)->value = 35.0;
+    r = solve(t);
+    EXPECT_TRUE(r.converged);
+    EXPECT_TRUE(r.redundant.empty());
+    double maxX = -1e9;
+    for (const Id id : round) {
+        const Curve& c = *t.curve(id);
+        if (c.type == CurveType::Arc) {
+            EXPECT_NEAR(radiusOf(t, c), 10.0, 1e-6);
+            maxX = std::max(maxX, centerOf(t, c).x);
+        }
+    }
+    EXPECT_NEAR(maxX, 35.0, 1e-6);
+}
+
+TEST(SketchOperations, OffsetPastANeckIsRefused) {
+    // A dumbbell: two squares joined by a bar 4 wide. Inwards by 3, the bar's sides pass each other.
+    Sketch s;
+    const std::vector<P2> at{{0, 0}, {20, 0}, {20, 8}, {40, 8}, {40, 0}, {60, 0}, {60, 20}, {40, 20}, {40, 12}, {20, 12}, {20, 20}, {0, 20}};
+    std::vector<Id> lines;
+    for (size_t i = 0; i < at.size(); ++i) {
+        const P2 a = at[i], b = at[(i + 1) % at.size()];
+        lines.push_back(s.addLine(a.x, a.y, b.x, b.y));
+    }
+    for (size_t i = 0; i < lines.size(); ++i) {
+        s.addRelation(ConstraintType::Coincident, {s.curve(lines[i])->p2, s.curve(lines[(i + 1) % lines.size()])->p1});
+    }
+    const size_t before = s.curves().size();
+    EXPECT_TRUE(offset(s, lines, -3.0).empty());
+    EXPECT_EQ(s.curves().size(), before);
+    EXPECT_EQ(offset(s, lines, -1.0).size(), lines.size());
+    EXPECT_EQ(offset(s, lines, 3.0).size(), lines.size());
+}
+
 TEST(SketchOperations, MirrorHoldsCopiesSymmetric) {
     Sketch s;
     const Id axis = s.addLine(0, -20, 0, 20);

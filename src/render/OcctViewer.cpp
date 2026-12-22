@@ -4,6 +4,9 @@
 #include <AIS_Shape.hxx>
 #include <BRepMesh_IncrementalMesh.hxx>
 #include <Graphic3d_MaterialAspect.hxx>
+#include <Graphic3d_Texture2D.hxx>
+#include <Graphic3d_TextureParams.hxx>
+#include <Image_PixMap.hxx>
 #include <Aspect_DisplayConnection.hxx>
 #include <Aspect_NeutralWindow.hxx>
 #include <Graphic3d_Camera.hxx>
@@ -61,6 +64,29 @@ public:
     }
     void BindReadBuffer(const Handle(OpenGl_Context)& ctx) override { OpenGl_FrameBuffer::BindReadBuffer(ctx); }
 };
+
+// The hatch of cut faces: lines at 45 degrees over the part's own colour, a little darker so that the cut
+// stands out from faces of the same colour. (The library's hatch styles leave holes between the dots.)
+Handle(Graphic3d_Texture2D) hatchTexture() {
+    constexpr int kSize = 128; // one line for each repeat of the picture
+    Handle(Image_PixMap) image = new Image_PixMap();
+    image->InitTrash(Image_Format_RGB, kSize, kSize);
+    for (int y = 0; y < kSize; ++y) {
+        for (int x = 0; x < kSize; ++x) {
+            const double along = static_cast<double>((x + y) % kSize) / kSize; // across the line, 0 to 1
+            const double line = std::clamp((0.09 - std::abs(along - 0.5)) * 40.0, 0.0, 1.0);
+            const float tone = static_cast<float>(0.86 - 0.5 * line);
+            image->SetPixelColor(x, y, Quantity_ColorRGBA(tone, tone, tone, 1.0f));
+        }
+    }
+    Handle(Graphic3d_Texture2D) texture = new Graphic3d_Texture2D(image);
+    texture->EnableRepeat();
+    texture->EnableModulate();
+    texture->SetMipmapsGeneration(true);
+    texture->GetParams()->SetFilter(Graphic3d_TOTF_TRILINEAR);
+    texture->GetParams()->SetAnisoFilter(Graphic3d_LOTA_MIDDLE);
+    return texture;
+}
 
 Handle(OpenGl_Context) glContextOf(const Handle(V3d_View)& view) {
     Handle(OpenGl_View) glView = Handle(OpenGl_View)::DownCast(view->View());
@@ -178,8 +204,8 @@ void OcctViewer::configureLook() {
     drawer->SetDeviationAngle(0.2); // ~11 degrees: smoother curved faces than the default
     drawer->ShadingAspect()->SetColor(hex("#B8C2CE"));
     drawer->ShadingAspect()->SetMaterial(Graphic3d_NameOfMaterial_Plastified);
-    drawer->SetHiddenLineAspect(new Prs3d_LineAspect(hex("#6B7787"), Aspect_TOL_DASH, 1.0));
     drawer->SetTypeOfHLR(Prs3d_TOH_PolyAlgo);
+    setLineColors(false);
 
     // Hover = accent cyan, selection = deep blue.
     const Quantity_Color hover = hex("#22C3E6");
@@ -196,6 +222,20 @@ void OcctViewer::configureLook() {
     m_context->HighlightStyle(Prs3d_TypeOfHighlight_LocalSelected)->SetDisplayMode(AIS_Shaded);
     m_context->HighlightStyle(Prs3d_TypeOfHighlight_LocalDynamic)->SetDisplayMode(AIS_Shaded);
     m_context->SetPixelTolerance(4);
+}
+
+void OcctViewer::setLineColors(bool onDark) {
+    // Edges without a shaded face behind them (Wireframe and the hidden line styles) have to stand out
+    // from the background.
+    const Quantity_Color seen = hex(onDark ? "#DCE3EA" : "#1A1F26");
+    const Quantity_Color hidden = hex(onDark ? "#8C9AAA" : "#6B7787");
+    const Handle(Prs3d_Drawer)& drawer = m_context->DefaultDrawer();
+    drawer->SetWireAspect(new Prs3d_LineAspect(seen, Aspect_TOL_SOLID, 1.0));
+    drawer->SetLineAspect(new Prs3d_LineAspect(seen, Aspect_TOL_SOLID, 1.0));
+    drawer->SetSeenLineAspect(new Prs3d_LineAspect(seen, Aspect_TOL_SOLID, 1.0));
+    drawer->SetFreeBoundaryAspect(new Prs3d_LineAspect(seen, Aspect_TOL_SOLID, 1.0));
+    drawer->SetUnFreeBoundaryAspect(new Prs3d_LineAspect(seen, Aspect_TOL_SOLID, 1.0));
+    drawer->SetHiddenLineAspect(new Prs3d_LineAspect(hidden, Aspect_TOL_DASH, 1.0));
 }
 
 void OcctViewer::configureNavigation() {
@@ -292,6 +332,7 @@ void OcctViewer::paintGL() {
         m_view->Invalidate();
     }
 
+    spaceHatch();
     try {
         m_view->InvalidateImmediate();
         FlushViewEvents(m_context, m_view, true);
@@ -586,11 +627,6 @@ void OcctViewer::applyStyle(const Handle(AIS_InteractiveObject)& object) {
     const bool shaded = m_style == DisplayStyle::ShadedWithEdges || m_style == DisplayStyle::Shaded;
     const Handle(Prs3d_Drawer)& attrs = object->Attributes();
     attrs->SetFaceBoundaryDraw(m_style == DisplayStyle::ShadedWithEdges);
-    if (m_style == DisplayStyle::HiddenLinesVisible) {
-        attrs->EnableDrawHiddenLine();
-    } else {
-        attrs->DisableDrawHiddenLine();
-    }
     m_context->SetDisplayMode(object, shaded ? AIS_Shaded : AIS_WireFrame, false);
 }
 
@@ -827,6 +863,12 @@ void OcctViewer::setDisplayStyle(DisplayStyle style) {
     m_style = style;
     const bool hlr = style == DisplayStyle::HiddenLinesRemoved || style == DisplayStyle::HiddenLinesVisible;
     m_context->DefaultDrawer()->SetFaceBoundaryDraw(style == DisplayStyle::ShadedWithEdges);
+    // Taken from here when the lines are worked out; an object's own choice is overwritten.
+    if (style == DisplayStyle::HiddenLinesVisible) {
+        m_context->DefaultDrawer()->EnableDrawHiddenLine();
+    } else {
+        m_context->DefaultDrawer()->DisableDrawHiddenLine();
+    }
 
     NCollection_List<Handle(AIS_InteractiveObject)> objects;
     m_context->DisplayedObjects(objects);
@@ -844,6 +886,13 @@ void OcctViewer::setDisplayStyle(DisplayStyle style) {
 
 void OcctViewer::setBackgroundGradient(const QColor& top, const QColor& bottom) {
     m_view->SetBgGradientColors(toOcct(top), toOcct(bottom), Aspect_GradientFillMethod_Vertical, false);
+    if (const bool dark = qGray(top.rgb()) + qGray(bottom.rgb()) < 256; dark != m_onDark) {
+        m_onDark = dark;
+        setLineColors(dark);
+        if (m_style != DisplayStyle::ShadedWithEdges && m_style != DisplayStyle::Shaded) {
+            setDisplayStyle(m_style); // what is shown takes the new colours
+        }
+    }
     m_view->Invalidate();
     redraw();
 }
@@ -962,6 +1011,19 @@ void OcctViewer::clearTemporary() {
 
 // --- Section view ----------------------------------------------------------------------------------
 
+// The hatch lines keep about the same distance on the screen; in steps, so that they do not creep over
+// the cut while zooming.
+void OcctViewer::spaceHatch() {
+    if (m_section.IsNull() || m_hatch.IsNull() || height() <= 0) {
+        return;
+    }
+    const double wanted = 14.0 * m_view->Camera()->Scale() / height();
+    if (wanted > 0.0 && std::isfinite(wanted)) {
+        const float repeats = static_cast<float>(1.0 / std::exp2(std::round(std::log2(wanted))));
+        m_hatch->GetParams()->SetScale(NCollection_Vec2<float>(repeats, repeats));
+    }
+}
+
 void OcctViewer::setSection(const gp_Pln& cut, bool cap) {
     // Graphic3d_ClipPlane keeps what lies on the side its normal points to; we keep the material
     // behind the plane instead, so the capped cut face looks towards the viewer.
@@ -974,8 +1036,10 @@ void OcctViewer::setSection(const gp_Pln& cut, bool cap) {
     }
     m_section->SetCapping(cap);
     m_section->SetUseObjectMaterial(true); // cut faces take the part's colour...
-    m_section->SetCappingHatch(Aspect_HS_DIAGONAL_45);
-    m_section->SetCappingHatchOn(); // ...with a hatch, like a drawing section
+    if (m_hatch.IsNull()) {
+        m_hatch = hatchTexture();
+    }
+    m_section->SetCappingTexture(m_hatch); // ...with a hatch, like a drawing section
     m_section->SetOn(true);
     m_view->Invalidate();
     redraw();

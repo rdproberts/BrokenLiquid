@@ -19,6 +19,7 @@
 #include <QUuid>
 
 #include <array>
+#include <map>
 #include <memory>
 #include <string>
 #include <utility>
@@ -58,6 +59,7 @@ struct Component {
 
     // Filled by the rebuild.
     std::shared_ptr<const doc::PartModel> part; // built; shared by every component of the same file
+    std::shared_ptr<const doc::PartModel> opened; // as its file has it: `part` may follow other components
     // A sub-assembly's own components and mates; `part` is then all of it as one (SubAssembly.h).
     std::shared_ptr<const AssemblyModel> assembly;
     ComponentState state = ComponentState::Ok;
@@ -69,6 +71,7 @@ struct Component {
     int copy = 0;     // 1, 2, ...: how many steps from the seed
     gp_Trsf turnOver; // a mirrored copy: the mirror in the part's own plane that makes its placement a turn
     gp_Vec exploded;  // how far the exploded view shown moves it (it is shown at placement + exploded)
+    gp_Vec turned;    // how far the last solve turned it: radians about the assembly's axes, whole turns counted
 
     bool isCopy() const { return !pattern.isNull(); }
     // Where it is shown: its placement, moved by the exploded view.
@@ -129,7 +132,11 @@ struct Mate {
     MateState state = MateState::Ok;
     QString message; // what is wrong, or a warning (a reference that had to be repaired)
     bool warning = false;
-    std::optional<double> drivenTurn; // degrees, only on the working copy during a motion study
+    // Only on the working copy during a motion study: the angle a motor turns it to (degrees), and for
+    // an angle mate how far it has turned (solver::Mate::turned).
+    std::optional<double> drivenTurn;
+    std::optional<std::pair<double, gp_XYZ>> turned;
+    QString fights; // why it is left out: it pulls a part made in place off what that was made on
     // What each side was last found to be: looked up again only when the side or its part changed
     // (dragging solves the mates again for every frame).
     std::array<std::shared_ptr<const ResolvedRef>, 2> resolved;
@@ -215,6 +222,7 @@ struct MotionFrame {
     double time = 0;
     std::vector<Placement> poses;
     bool contact = false;
+    std::vector<gp_XYZ> turned; // how far each has turned since the start: radians about the assembly's axes, turns counted
 };
 
 struct Recording {
@@ -235,6 +243,20 @@ struct MotionStudy {
     bool operator==(const MotionStudy&) const = default;
 };
 
+// A part made in place as it was last made, and what it was made from (Context.h).
+struct ContextBuild {
+    struct Source {
+        QUuid component;
+        std::shared_ptr<const doc::PartModel> part;
+        Placement placement; // seen from the part made
+        QString name;
+
+        bool operator==(const Source& other) const; // places a nanometre apart are the same
+    };
+    std::shared_ptr<const doc::PartModel> from, made;
+    std::vector<Source> sources;
+};
+
 struct AssemblyModel {
     doc::Scene scene;
     QUuid fileId = QUuid::createUuid();
@@ -246,6 +268,7 @@ struct AssemblyModel {
     QUuid exploded; // the exploded view shown; null: none (everything where its mates put it)
     // Filled by the rebuild: the explode lines of the exploded view shown, when it has them.
     std::vector<ExplodeLine> explodeLines;
+    std::map<QUuid, std::shared_ptr<const ContextBuild>> contextBuilds; // by component
     Units units;
     std::vector<doc::CustomProperty> properties;
     // What add-ons stored in the file; kept unchanged for when the add-on is there (ADR 0009).
@@ -282,5 +305,11 @@ QString explodedViewName(const AssemblyModel& model);
 int deleteComponents(AssemblyModel& model, const std::vector<QUuid>& ids);
 // Deletes a pattern, its copies and the mates to them; how many mates went.
 int deletePattern(AssemblyModel& model, const QUuid& id);
+// Deletes mates and the motors that drove them.
+void deleteMates(AssemblyModel& model, const std::vector<QUuid>& ids);
+// Whether a mate that works joins the component to anything: it may still be free every way (a chain's end).
+bool isMated(const AssemblyModel& model, const QUuid& component);
+// Removes motors whose mate is gone (with the recording they made).
+void dropLostMotors(AssemblyModel& model);
 
 } // namespace bl::assembly

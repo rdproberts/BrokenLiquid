@@ -34,6 +34,8 @@ public:
     QUuid selectedFeature() const; // the first selected history entry (sketches included), if any
     int selectedDefaultPlane() const; // 0 Front, 1 Top, 2 Right if one of them is selected, else -1
 
+    void refresh() { rebuild(); } // shows the document again as it is
+
 signals:
     void itemActivated(const QString& id);
     void bodySelectionChanged(const QList<QUuid>& ids);

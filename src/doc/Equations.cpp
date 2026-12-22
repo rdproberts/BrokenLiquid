@@ -7,6 +7,7 @@
 
 #include <QCoreApplication>
 #include <QHash>
+#include <QSet>
 
 #include <algorithm>
 #include <cmath>
@@ -483,6 +484,9 @@ void applyEquations(PartModel& m) {
         } else if (target.contains(QLatin1Char('.'))) {
             eq.error = tr("There is no %1 to set.").arg(target);
             continue;
+        } else if (target == QStringLiteral("material")) {
+            eq.error = tr("material is the part's material in the configurations: give the variable another name.");
+            continue;
         } else if (!expr::isVariableName(target.toStdString())) {
             eq.error = tr("%1 cannot be a variable name: start with a letter and use letters, digits and _.").arg(target);
             continue;
@@ -670,6 +674,24 @@ bool setModelValue(PartModel& model, const QString& name, const QString& express
         model = std::move(trial);
         return true;
     }
+    if (!name.contains(QLatin1Char('.'))) { // a variable: its equation is its value
+        const auto own = std::find_if(model.equations.begin(), model.equations.end(),
+                                      [&](const Equation& e) { return e.target.trimmed() == name; });
+        if (own != model.equations.end()) {
+            const std::vector<Equation> before = model.equations;
+            own->expression = expression;
+            applyEquations(model);
+            for (size_t i = 0; i < before.size(); ++i) {
+                if (!model.equations[i].error.isEmpty() && before[i].error.isEmpty()) {
+                    *error = model.equations[i].target.trimmed() == name
+                                 ? model.equations[i].error
+                                 : QStringLiteral("%1: %2").arg(model.equations[i].target.trimmed(), model.equations[i].error);
+                    return false;
+                }
+            }
+            return true;
+        }
+    }
     if (equationSetting(model, name)) {
         *error = tr("An equation sets %1.").arg(name);
         return false;
@@ -684,6 +706,19 @@ bool setModelValue(PartModel& model, const QString& name, const QString& express
     *error = model.equations.back().error;
     model.equations.pop_back();
     return error->isEmpty();
+}
+
+QStringList equationProblems(const PartModel& model) {
+    QStringList all;
+    for (const Equation& e : model.equations) {
+        if (!e.error.isEmpty()) {
+            all << tr("Equation of %1: %2").arg(e.target.trimmed(), e.error);
+        }
+    }
+    if (!model.configurationError.isEmpty()) {
+        all << tr("Configuration %1: %2").arg(model.activeConfiguration, model.configurationError);
+    }
+    return all;
 }
 
 const Equation* equationSetting(const PartModel& model, const QString& name) {
@@ -735,6 +770,72 @@ void renameInEquations(PartModel& model, const QString& oldName, const QString& 
             eq.target = newName + target.mid(oldName.size());
         }
         eq.expression = q(expr::renameReferences(eq.expression.toStdString(), from, to));
+    }
+}
+
+void dropLostEquations(PartModel& model, const PartModel& before) {
+    if (model.equations.empty() && model.configurations.empty()) {
+        return;
+    }
+    QSet<QString> now, lost;
+    for (const ModelValue& v : modelValues(model)) {
+        now.insert(v.name);
+    }
+    QSet<QString> features; // one still there may get the value back: an extrusion set to go through all
+    for (const Feature& f : model.features) {
+        if (f.type != FeatureType::Sketch) {
+            features.insert(model.featureName(f));
+        }
+    }
+    for (const ModelValue& v : modelValues(before)) {
+        if (!now.contains(v.name) && !features.contains(v.name.section(QLatin1Char('.'), 0, -2))) {
+            lost.insert(v.name);
+        }
+    }
+    if (lost.isEmpty()) {
+        return;
+    }
+    std::erase_if(model.equations, [&lost](const Equation& e) { return lost.contains(e.target.trimmed()); });
+    for (Configuration& row : model.configurations) {
+        row.cells.removeIf([&lost](const auto& cell) { return lost.contains(cell.key()); });
+    }
+}
+
+bool featureNameTaken(const PartModel& model, const QString& name, const QUuid& except) {
+    return std::any_of(model.features.begin(), model.features.end(),
+                       [&](const Feature& f) { return f.id != except && model.featureName(f) == name; });
+}
+
+void keepFeatureNamesApart(PartModel& model, const PartModel& before) {
+    QHash<QUuid, QString> known;
+    for (const Feature& f : before.features) {
+        known.insert(f.id, before.featureName(f));
+    }
+    QHash<QString, int> uses;
+    for (const Feature& f : model.features) {
+        ++uses[model.featureName(f)];
+    }
+    for (Feature& f : model.features) {
+        const QString name = model.featureName(f);
+        if (name.isEmpty() || uses.value(name) < 2 || known.value(f.id) == name) {
+            continue; // files made by earlier versions may have such names: they stay
+        }
+        QString stem = name;
+        while (stem.size() > 1 && stem.back().isDigit()) {
+            stem.chop(1);
+        }
+        int number = std::max(name.mid(stem.size()).toInt(), 1);
+        QString free;
+        do {
+            free = stem + QString::number(++number);
+        } while (uses.contains(free));
+        --uses[name];
+        ++uses[free];
+        if (SketchFeature* sketch = model.sketch(f.id)) {
+            sketch->name = free;
+        } else {
+            f.name = free;
+        }
     }
 }
 

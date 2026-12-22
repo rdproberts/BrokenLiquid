@@ -5,9 +5,12 @@
 #include <QFile>
 #include <QObject>
 #include <QRegularExpression>
+#include <QSet>
+#include <QStringList>
 
 #include <cmath>
 #include <stdexcept>
+#include <vector>
 
 namespace bl::doc {
 namespace {
@@ -15,7 +18,11 @@ namespace {
 QString read(const QString& path) {
     QFile file(path);
     if (!file.open(QIODevice::ReadOnly)) throw std::runtime_error(file.errorString().toStdString());
-    return QString::fromLatin1(file.readAll());
+    QByteArray data = file.readAll();
+    if (data.startsWith("\xEF\xBB\xBF")) { // a byte order mark, as some editors put before the text
+        data.remove(0, 3);
+    }
+    return QString::fromLatin1(data);
 }
 
 void check(bool ok) {
@@ -67,15 +74,58 @@ void profile(sketch::Sketch& sketch, const QString& data) {
     Format f;
     XY at;
     int mode = 1, operation = 2;
-    bool single = false;
+    bool single = false, flashed = false;
     const QRegularExpression format(R"(FS([LT])A[X](\d)(\d)Y\2\3)");
     const QRegularExpression codes(R"(([GD])(\d+))");
     int drawn = 0;
+    QStringList lines;
     for (auto line : data.toUpper().split('*')) {
         line.remove('%');
-        line = line.simplified().remove(' ');
-        if (line.startsWith("G04") || line.startsWith("G4") || line.startsWith('T') ||
-            line.startsWith('A') || line.startsWith("LP")) continue;
+        lines << line.simplified().remove(' ');
+    }
+    const QRegularExpression repeat(R"(^SRX(\d+)Y(\d+)I([0-9.]+)J([0-9.]+)$)");
+    // Step and repeat: the lines up to the next "SR" are drawn once for each place, moved to it.
+    XY shift;
+    std::vector<XY> places; // still to come, the next one last
+    qsizetype again = 0;
+    XY before;
+    bool block = false; // inside the definition of a block of apertures
+    QSet<int> blocks;
+    for (qsizetype n = 0; n < lines.size(); ++n) {
+        const QString& line = lines[n];
+        if (line.startsWith("SR") || (line == "M02" && again > 0)) {
+            if (again > 0 && !places.empty()) {
+                shift = places.back();
+                places.pop_back();
+                at = before;
+                n = again - 1;
+                continue;
+            }
+            again = 0;
+            shift = {};
+            if (const auto m = repeat.match(line); m.hasMatch()) {
+                const int across = m.captured(1).toInt(), up = m.captured(2).toInt();
+                const double dx = m.captured(3).toDouble() * f.unit, dy = m.captured(4).toDouble() * f.unit;
+                check(across >= 1 && up >= 1 && double(across) * up <= 10000);
+                for (int x = across - 1; x >= 0; --x) {
+                    for (int y = up - 1; y >= 0; --y) places.push_back({x * dx, y * dy});
+                }
+                places.pop_back(); // the first is where it is drawn
+                again = n + 1;
+                before = at;
+            } else {
+                check(line == "SR" || line == "M02");
+            }
+            if (line != "M02") continue;
+        }
+        if (line.startsWith("AB")) {
+            block = line.size() > 2;
+            if (const auto m = codes.match(line); m.hasMatch()) blocks.insert(m.captured(2).toInt());
+            continue;
+        }
+        if (block && !line.startsWith("FS") && !line.startsWith("MO")) continue; // drawn only where it is flashed
+        if (line.startsWith("G04") || line.startsWith("G4") || line.startsWith('T') || line.startsWith('A') ||
+            line.startsWith('L') || line.startsWith("IP") || line.startsWith("IN")) continue;
         if (line.startsWith("FS")) {
             auto m = format.match(line);
             check(m.hasMatch());
@@ -93,6 +143,7 @@ void profile(sketch::Sketch& sketch, const QString& data) {
             const int code = m.captured(2).toInt();
             if (m.captured(1) == "D") {
                 if (code <= 3) operation = code;
+                else flashed = blocks.contains(code);
             } else {
                 if (code >= 1 && code <= 3) mode = code;
                 if (code == 74 || code == 75) single = code == 74;
@@ -102,10 +153,14 @@ void profile(sketch::Sketch& sketch, const QString& data) {
         }
         if (!line.contains('X') && !line.contains('Y') && !line.contains('I') && !line.contains('J')) continue;
         const auto end = coordinates(line, f, at);
+        if (operation == 3 && flashed) {
+            throw std::runtime_error(QObject::tr("The board outline is drawn with repeated blocks of apertures, which cannot be "
+                                                 "read. Export the outline as plain lines and arcs.").toStdString());
+        }
         if (operation == 1) {
             if (mode == 1) {
                 check(at.x != end.x || at.y != end.y);
-                sketch.addLine(at.x, at.y, end.x, end.y);
+                sketch.addLine(at.x + shift.x, at.y + shift.y, end.x + shift.x, end.y + shift.y);
             } else {
                 const auto delta = coordinates(line, f, {}, true);
                 const double radius = std::hypot(delta.x, delta.y);
@@ -128,10 +183,11 @@ void profile(sketch::Sketch& sketch, const QString& data) {
                 }
                 check(error(centre) < std::max(1e-5, 2 * f.unit * std::pow(10., -f.fraction)));
                 if (at.x == end.x && at.y == end.y) {
-                    sketch.addCircle(centre.x, centre.y, radius);
+                    sketch.addCircle(centre.x + shift.x, centre.y + shift.y, radius);
                 } else {
                     const XY a = mode == 2 ? end : at, b = mode == 2 ? at : end;
-                    sketch.addArc(centre.x, centre.y, a.x, a.y, b.x, b.y);
+                    sketch.addArc(centre.x + shift.x, centre.y + shift.y, a.x + shift.x, a.y + shift.y,
+                                  b.x + shift.x, b.y + shift.y);
                 }
             }
             ++drawn;

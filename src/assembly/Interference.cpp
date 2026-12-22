@@ -1,22 +1,28 @@
 #include "assembly/Interference.h"
 
+#include "assembly/StandardParts.h"
+#include "assembly/SubAssembly.h"
+
 #include <BRepAdaptor_Curve.hxx>
 #include <BRepAdaptor_Surface.hxx>
 #include <BRepAlgoAPI_Common.hxx>
 #include <BRepBndLib.hxx>
 #include <BRepGProp.hxx>
+#include <BRepClass3d_SolidClassifier.hxx>
 #include <BRepClass_FaceClassifier.hxx>
 #include <BRepTools.hxx>
 #include <BRep_Builder.hxx>
 #include <BRep_Tool.hxx>
 #include <Bnd_Box.hxx>
 #include <GProp_GProps.hxx>
+#include <IntCurvesFace_ShapeIntersector.hxx>
 #include <NCollection_List.hxx>
 #include <Standard_Failure.hxx>
 #include <TopExp_Explorer.hxx>
 #include <TopoDS.hxx>
 #include <TopoDS_Compound.hxx>
 #include <TopoDS_TShape.hxx>
+#include <gp_Lin.hxx>
 
 #include <spdlog/spdlog.h>
 
@@ -27,6 +33,7 @@
 #include <cmath>
 #include <condition_variable>
 #include <cstdint>
+#include <limits>
 #include <map>
 #include <mutex>
 #include <optional>
@@ -42,13 +49,15 @@ struct Placed {
     Bnd_Box box;
     const TopoDS_TShape* solid; // the same for every copy of a part's solid
     gp_Trsf at;                 // where this copy of it is
+    const BodyOwner* inside = nullptr; // the part it is in a sub-assembly
 };
 
-// The thread of a tapped hole where its component puts it: from the axis's location `length` along it.
+// A thread where its component puts it: from the axis's location `length` along it.
 struct Thread {
     gp_Ax1 axis;
     double radius = 0.0; // of its nominal (major) diameter
     double length = 0.0;
+    bool external = false; // on a shaft, not in a hole
 };
 
 // The volume two solids share; nullopt when the kernel cannot tell.
@@ -94,10 +103,10 @@ bool solidOverlap(const Interference& i) {
 std::vector<Thread> threadsOf(const Component& c) {
     std::vector<Thread> out;
     const gp_Trsf at = c.placement.trsf();
-    for (const doc::BuiltThread& t : c.part->threads) {
+    for (const doc::BuiltThread& t : knownThreads(*c.part)) {
         const double length = t.throughAll && std::isfinite(t.depth) ? std::max(t.length, t.depth) : t.length;
         if (t.diameter > 0.0 && length > 0.0) {
-            out.push_back({t.axis.Transformed(at), 0.5 * t.diameter, length});
+            out.push_back({t.axis.Transformed(at), 0.5 * t.diameter, length, t.external});
         }
     }
     return out;
@@ -133,30 +142,137 @@ std::vector<gp_Pnt> samplesOf(const TopoDS_Shape& solid) {
     return out;
 }
 
-// Whether all of `shared` lies in the thread of one of `threads`: between the bore (at least half
-// the nominal diameter from the axis) and the nominal diameter, along the thread's length and its
-// run-out (some four pitches of a coarse thread) below it.
-bool inThread(const TopoDS_Shape& shared, const std::vector<Thread>& threads) {
-    if (threads.empty()) {
+// Whether all of `points` lie in the thread `t`: between the bore (at least half the nominal diameter
+// from the axis) and the nominal diameter, along the thread's length and its run-out (some four
+// pitches of a coarse thread) past it.
+bool inThread(const std::vector<gp_Pnt>& points, const Thread& t) {
+    const double tol = 0.02 + 0.01 * t.radius;
+    const double runOut = 1.3 * t.radius;
+    const gp_XYZ o = t.axis.Location().XYZ(), d = t.axis.Direction().XYZ();
+    return std::all_of(points.begin(), points.end(), [&](const gp_Pnt& p) {
+        const gp_XYZ v = p.XYZ() - o;
+        const double along = v.Dot(d), off = (v - d * along).Modulus();
+        return along > -tol - (t.external ? runOut : 0.0) && along < t.length + runOut + tol && off < t.radius + tol &&
+               off > 0.5 * t.radius;
+    });
+}
+
+// Whether `screw` goes in `hole`: the same size on the same axis.
+bool sameThread(const Thread& hole, const Thread& screw) {
+    return !hole.external && screw.external && std::abs(hole.radius - screw.radius) < 0.03 * hole.radius &&
+           hole.axis.Direction().IsParallel(screw.axis.Direction(), 1e-3) &&
+           gp_Lin(hole.axis).Distance(screw.axis.Location()) < 0.02 + 0.01 * hole.radius;
+}
+
+// Whether all of `shared` lies where threads of `a` and `b` meet: a screw in a tapped hole or a nut.
+bool threadedFit(const TopoDS_Shape& shared, const std::vector<Thread>& a, const std::vector<Thread>& b) {
+    std::vector<std::pair<const Thread*, const Thread*>> fits; // hole, screw
+    for (const auto* holes : {&a, &b}) {
+        for (const auto* screws : {&a, &b}) {
+            for (const Thread& hole : *holes) {
+                for (const Thread& screw : *screws) {
+                    if (sameThread(hole, screw)) {
+                        fits.emplace_back(&hole, &screw);
+                    }
+                }
+            }
+        }
+    }
+    if (fits.empty()) {
         return false;
     }
     for (TopExp_Explorer it(shared, TopAbs_SOLID); it.More(); it.Next()) {
         const std::vector<gp_Pnt> points = samplesOf(it.Current());
-        const bool fits = !points.empty() && std::any_of(threads.begin(), threads.end(), [&points](const Thread& t) {
-            const double tol = 0.02 + 0.01 * t.radius;
-            const double runOut = 1.3 * t.radius;
-            const gp_XYZ o = t.axis.Location().XYZ(), d = t.axis.Direction().XYZ();
-            return std::all_of(points.begin(), points.end(), [&](const gp_Pnt& p) {
-                const gp_XYZ v = p.XYZ() - o;
-                const double along = v.Dot(d), off = (v - d * along).Modulus();
-                return along > -tol && along < t.length + runOut + tol && off < t.radius + tol && off > 0.5 * t.radius;
-            });
-        });
-        if (!fits) {
+        if (points.empty() || std::none_of(fits.begin(), fits.end(), [&points](const auto& fit) {
+                return inThread(points, *fit.first) && inThread(points, *fit.second);
+            })) {
             return false;
         }
     }
     return true;
+}
+
+// Whether a point a little inside one solid's surface is inside the other too: what a boolean that
+// finds nothing in common has missed.
+bool reaches(const Placed& a, const Placed& b) {
+    constexpr double kDeep = 2e-3; // mm
+    const auto freeform = [](const TopoDS_Shape& s) {
+        for (TopExp_Explorer f(s, TopAbs_FACE); f.More(); f.Next()) {
+            if (BRepAdaptor_Surface(TopoDS::Face(f.Current()), false).GetType() > GeomAbs_Torus) {
+                return true;
+            }
+        }
+        return false;
+    };
+    if (!freeform(a.shape) && !freeform(b.shape)) {
+        return false; // it gets those right
+    }
+    for (const auto& [one, other] : {std::pair(&a, &b), std::pair(&b, &a)}) {
+        BRepClass3d_SolidClassifier inside(other->shape);
+        BRepClass3d_SolidClassifier own(one->shape);
+        int left = 300;
+        for (TopExp_Explorer f(one->shape, TopAbs_FACE); f.More() && left > 0; f.Next()) {
+            const TopoDS_Face& face = TopoDS::Face(f.Current());
+            Bnd_Box box;
+            BRepBndLib::Add(face, box, false);
+            if (box.IsOut(other->box)) {
+                continue;
+            }
+            double u0, u1, v0, v1;
+            BRepTools::UVBounds(face, u0, u1, v0, v1);
+            const BRepAdaptor_Surface surface(face, false);
+            for (int i = 1; i <= 7; ++i) {
+                for (int j = 1; j <= 3; ++j) {
+                    gp_Pnt p;
+                    gp_Vec du, dv;
+                    surface.D1(u0 + (u1 - u0) * i / 8.0, v0 + (v1 - v0) * j / 4.0, p, du, dv);
+                    gp_Vec in = dv.Crossed(du);
+                    if (in.Magnitude() < 1e-12 || other->box.IsOut(p)) {
+                        continue;
+                    }
+                    in *= (face.Orientation() == TopAbs_REVERSED ? -kDeep : kDeep) / in.Magnitude();
+                    p.Translate(in);
+                    --left;
+                    inside.Perform(p, 1e-6);
+                    if (inside.State() == TopAbs_IN) {
+                        own.Perform(p, 1e-6);
+                        if (own.State() == TopAbs_IN) {
+                            return true;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    return false;
+}
+
+// As common(), but where that finds nothing though the solids do overlap (faces that lie on each
+// other, such as a thread's in its nut), asked again with one of them a few micrometres aside.
+std::optional<Interference> shared(const Placed& a, const Placed& b) {
+    std::optional<Interference> found = common(a, b);
+    if (found && solidOverlap(*found)) {
+        return found;
+    }
+    try {
+        if (!reaches(a, b)) {
+            return found;
+        }
+        const gp_Dir ways[] = {gp_Dir(0.61, 0.52, 0.60), gp_Dir(-0.47, 0.66, -0.58), gp_Dir(0.36, -0.71, 0.60), gp_Dir(-0.68, -0.41, 0.61)};
+        double by = 5e-4;
+        for (const gp_Dir& way : ways) {
+            gp_Trsf aside;
+            aside.SetTranslation(gp_Vec(way) * by);
+            Placed moved = b;
+            moved.shape = b.shape.Moved(TopLoc_Location(aside));
+            if (auto again = common(a, moved); again && solidOverlap(*again)) {
+                return again;
+            }
+            by *= 2.0;
+        }
+    } catch (const Standard_Failure&) {
+    }
+    return std::nullopt; // they overlap, but not by how much
 }
 
 // Pairs that sit the same way: the same two solids with the same placement of one against the other.
@@ -185,9 +301,71 @@ struct Compared {
 
 } // namespace
 
+double thinnest(const doc::PartModel& part) {
+    double least = std::numeric_limits<double>::infinity();
+    for (const doc::Body& body : part.bodies) {
+        if (!body.visible || body.shape.IsNull()) {
+            continue;
+        }
+        for (TopExp_Explorer solid(body.shape, TopAbs_SOLID); solid.More(); solid.Next()) {
+            Bnd_Box box;
+            BRepBndLib::AddOptimal(solid.Current(), box, false, false);
+            if (box.IsVoid()) {
+                continue;
+            }
+            const gp_XYZ size = box.CornerMax().XYZ() - box.CornerMin().XYZ();
+            least = std::min({least, size.X(), size.Y(), size.Z()});
+            std::vector<TopoDS_Face> faces;
+            for (TopExp_Explorer f(solid.Current(), TopAbs_FACE); f.More(); f.Next()) {
+                faces.push_back(TopoDS::Face(f.Current()));
+            }
+            // From points on each face straight in, to the wall's other side.
+            const int across = faces.size() <= 60 ? 3 : faces.size() <= 300 ? 2 : 1;
+            const size_t every = std::max<size_t>(1, faces.size() / 1500);
+            IntCurvesFace_ShapeIntersector rays;
+            rays.Load(solid.Current(), 1e-7);
+            for (size_t k = 0; k < faces.size(); k += every) {
+                const BRepAdaptor_Surface surface(faces[k], false);
+                double u0, u1, v0, v1;
+                BRepTools::UVBounds(faces[k], u0, u1, v0, v1);
+                for (int i = 1; i <= across; ++i) {
+                    for (int j = 1; j <= across; ++j) {
+                        const gp_Pnt2d uv(u0 + (u1 - u0) * i / (across + 1), v0 + (v1 - v0) * j / (across + 1));
+                        gp_Pnt p;
+                        gp_Vec du, dv;
+                        surface.D1(uv.X(), uv.Y(), p, du, dv);
+                        gp_Vec in = dv.Crossed(du);
+                        if (in.Magnitude() < 1e-12 || BRepClass_FaceClassifier(faces[k], uv, 1e-7).State() != TopAbs_IN) {
+                            continue;
+                        }
+                        in.Normalize();
+                        if (faces[k].Orientation() == TopAbs_REVERSED) {
+                            in.Reverse();
+                        }
+                        rays.PerformNearest(gp_Lin(p, gp_Dir(in)), 1e-5, least);
+                        if (!rays.IsDone() || rays.NbPnt() == 0) {
+                            continue;
+                        }
+                        const BRepAdaptor_Surface other(rays.Face(1), false);
+                        gp_Pnt q;
+                        other.D1(rays.UParameter(1), rays.VParameter(1), q, du, dv);
+                        const gp_Vec n = du.Crossed(dv);
+                        // Its other side, not a slope of the same corner.
+                        if (n.Magnitude() > 1e-12 && std::abs(n.Normalized().Dot(in)) > 0.7) {
+                            least = std::min(least, rays.WParameter(1));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    return least;
+}
+
 InterferenceResult findInterferences(const AssemblyModel& model, const QList<QUuid>& components,
-                                     const std::function<bool(int, int)>& progress) {
+                                     const std::function<bool(int, int)>& progress, bool within) {
     InterferenceResult result;
+    std::map<const AssemblyModel*, std::vector<BodyOwner>> owners; // of the bodies of each sub-assembly
     std::vector<Placed> solids;
     std::map<size_t, std::vector<Thread>> threads; // by component
     for (size_t i = 0; i < model.components.size(); ++i) {
@@ -197,13 +375,22 @@ InterferenceResult findInterferences(const AssemblyModel& model, const QList<QUu
         }
         const gp_Trsf placement = c.placement.trsf();
         const TopLoc_Location at(placement);
-        for (const doc::Body& body : c.part->bodies) {
+        const std::vector<BodyOwner>* inside = nullptr;
+        if (within && c.assembly) {
+            const auto [it, fresh] = owners.try_emplace(c.assembly.get());
+            if (fresh) {
+                it->second = bodyOwners(*c.assembly);
+            }
+            inside = it->second.size() == c.part->bodies.size() ? &it->second : nullptr;
+        }
+        for (size_t b = 0; b < c.part->bodies.size(); ++b) {
+            const doc::Body& body = c.part->bodies[b];
             if (!body.visible || body.shape.IsNull()) {
                 continue;
             }
             for (TopExp_Explorer it(body.shape, TopAbs_SOLID); it.More(); it.Next()) {
                 Placed p{i, it.Current().Moved(at), {}, it.Current().TShape().get(),
-                         placement * it.Current().Location().Transformation()};
+                         placement * it.Current().Location().Transformation(), inside ? &(*inside)[b] : nullptr};
                 BRepBndLib::AddOptimal(p.shape, p.box, false, false);
                 solids.push_back(std::move(p));
             }
@@ -213,7 +400,8 @@ InterferenceResult findInterferences(const AssemblyModel& model, const QList<QUu
     std::vector<std::pair<size_t, size_t>> near;
     for (size_t i = 0; i < solids.size(); ++i) {
         for (size_t j = i + 1; j < solids.size(); ++j) {
-            if (solids[i].component != solids[j].component && !solids[i].box.IsOut(solids[j].box)) {
+            const Placed &a = solids[i], &b = solids[j];
+            if ((a.component != b.component || (a.inside && b.inside && a.inside->id != b.inside->id)) && !a.box.IsOut(b.box)) {
                 near.emplace_back(i, j);
             }
         }
@@ -237,12 +425,12 @@ InterferenceResult findInterferences(const AssemblyModel& model, const QList<QUu
     const auto compare = [&](size_t w) {
         const auto [i, j] = near[work[w]];
         Compared& c = answers[w];
-        c.shared = common(solids[i], solids[j]);
+        c.shared = shared(solids[i], solids[j]);
         if (c.shared && solidOverlap(*c.shared)) {
             c.overlap = true;
             try {
-                c.threaded = inThread(c.shared->shape, threadsOfComponent.at(solids[i].component)) ||
-                             inThread(c.shared->shape, threadsOfComponent.at(solids[j].component));
+                c.threaded = threadedFit(c.shared->shape, threadsOfComponent.at(solids[i].component),
+                                         threadsOfComponent.at(solids[j].component));
             } catch (const Standard_Failure&) {
                 c.threaded = false;
             }
@@ -291,7 +479,9 @@ InterferenceResult findInterferences(const AssemblyModel& model, const QList<QUu
         }
     }
 
-    std::map<std::pair<size_t, size_t>, Interference> byPair, threadedByPair; // two components with several solids: one entry
+    // Two components with several solids: one entry. Two parts of one sub-assembly: also by which they are.
+    using Pair = std::pair<std::pair<size_t, size_t>, std::pair<QString, QString>>;
+    std::map<Pair, Interference> byPair, threadedByPair;
     for (size_t k = 0; k < near.size(); ++k) {
         const size_t w = sameAs[k];
         if (!answered[w]) {
@@ -311,7 +501,15 @@ InterferenceResult findInterferences(const AssemblyModel& model, const QList<QUu
             const Placed& compared = solids[near[work[w]].first];
             shape = shape.Moved(TopLoc_Location(solids[i].at * compared.at.Inverted()));
         }
-        Interference& entry = (c.threaded ? threadedByPair : byPair)[std::minmax(solids[i].component, solids[j].component)];
+        Pair key{std::minmax(solids[i].component, solids[j].component), {}};
+        const bool same = solids[i].component == solids[j].component;
+        if (same) {
+            key.second = std::minmax(solids[i].inside->id, solids[j].inside->id);
+        }
+        Interference& entry = (c.threaded ? threadedByPair : byPair)[key];
+        if (same) {
+            entry.inside = {solids[i].inside->name, solids[j].inside->name};
+        }
         if (entry.volume > 0.0) {
             BRep_Builder builder;
             TopoDS_Compound both;
@@ -324,10 +522,10 @@ InterferenceResult findInterferences(const AssemblyModel& model, const QList<QUu
         }
         entry.volume += c.shared->volume;
     }
-    const auto take = [&model](std::map<std::pair<size_t, size_t>, Interference>& from, std::vector<Interference>& to) {
+    const auto take = [&model](std::map<Pair, Interference>& from, std::vector<Interference>& to) {
         for (auto& [pair, entry] : from) {
-            entry.first = model.components[pair.first].id;
-            entry.second = model.components[pair.second].id;
+            entry.first = model.components[pair.first.first].id;
+            entry.second = model.components[pair.first.second].id;
             to.push_back(std::move(entry));
         }
         std::stable_sort(to.begin(), to.end(), [](const Interference& a, const Interference& b) { return a.volume > b.volume; });

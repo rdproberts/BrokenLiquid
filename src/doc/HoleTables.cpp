@@ -140,8 +140,8 @@ const ThreadSize* findThread(HoleStandard standard, const QString& name) {
 
 double standardCountersinkAngle(HoleStandard standard) { return standard == HoleStandard::Inch ? 82.0 : 90.0; }
 
-QString holeCallout(const HoleParams& p, int count) {
-    const HoleStandard u = p.standard;
+QString holeCallout(const HoleParams& p, int count, std::optional<HoleStandard> units) {
+    const HoleStandard u = units.value_or(p.standard);
     const QString deep = QStringLiteral(" ↧ ");
     QString text = count > 1 ? QStringLiteral("%1× ").arg(count) : QString();
     const QString bore = p.throughAll ? QStringLiteral("THRU") : deep.trimmed() + QLatin1Char(' ') + length(p.depth, u);
@@ -161,6 +161,14 @@ QString holeCallout(const HoleParams& p, int count) {
         text += QStringLiteral(", ⌵ Ø%1 × %2").arg(length(p.countersinkDiameter, u), degrees(p.countersinkAngle));
     }
     return text;
+}
+
+QString threadCallout(const ThreadParams& p, HoleStandard units) {
+    QString text = p.size.isEmpty() ? QStringLiteral("Ø%1 × %2 THREAD").arg(length(p.major, units), length(p.pitch, units)) : p.size;
+    if (p.leftHand) {
+        text += QStringLiteral(" LH");
+    }
+    return p.fullLength ? text : text + QStringLiteral(" × %1 LONG").arg(length(p.length, units));
 }
 
 } // namespace bl::doc

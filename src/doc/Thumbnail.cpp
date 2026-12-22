@@ -38,7 +38,7 @@ QByteArray thumbnailOf(const PartModel& model) {
     std::vector<kernel::ThumbnailItem> items;
     for (const Body& body : model.bodies) {
         if (body.visible && !body.shape.IsNull()) {
-            const kernel::ExportBody whole = exportBodyOf(body, model.color, false);
+            const kernel::ExportBody whole = exportBodyOf(body, model, false);
             items.push_back({whole.shape, whole.color, whole.faces, gp_Trsf()});
         }
     }

@@ -368,9 +368,13 @@ std::string alignName(::bl::sketch::TextAlign a) {
 }
 
 void layOut(::bl::sketch::Text& spec) {
-    std::string error;
-    if (!kernel::layoutText(spec, &error)) {
+    std::string error, left;
+    if (!kernel::layoutText(spec, &error, &left)) {
         throw Error("No text: " + error + ".");
+    }
+    if (!left.empty()) {
+        left.front() = static_cast<char>(std::toupper(static_cast<unsigned char>(left.front())));
+        throw Error(left + ".");
     }
 }
 
@@ -867,6 +871,9 @@ void defineSketch(py::module_& m) {
                     throw Error("A sketch needs a name.");
                 }
                 s.get();
+                if (doc::featureNameTaken(s.part.part().model(), wanted, s.id)) {
+                    throw Error("There already is a feature called \"" + u8(wanted) + "\".");
+                }
                 s.part.part().transact(QStringLiteral("Rename Sketch"), [&](doc::PartModel& model) {
                     doc::SketchFeature& f = *model.sketch(s.id);
                     doc::renameInEquations(model, f.name, wanted);
@@ -1382,7 +1389,7 @@ void defineSketch(py::module_& m) {
                 return draw(s, "Offset", false, [&](Sketch& k) {
                     std::vector<Id> made = ::bl::sketch::offset(k, ids, d);
                     if (made.empty()) {
-                        throw Error("These curves cannot be offset by that much.");
+                        throw Error("These curves cannot be offset by that much: the outline would close up or cross itself.");
                     }
                     return made;
                 });

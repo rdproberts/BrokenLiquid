@@ -24,6 +24,13 @@ public:
     const DrawingModel& model() const { return m_model; }
     assembly::PartCache& cache() { return m_cache; }
     Units units() const override { return m_model.units; }
+    QUuid fileId() const override { return m_model.fileId; }
+    void setFileId(const QUuid& id) override {
+        m_model.fileId = id;
+        if (m_before) {
+            m_before->fileId = id;
+        }
+    }
 
     // The sheet shown. Not part of the model: changing it is no undo step.
     int sheetIndex() const;

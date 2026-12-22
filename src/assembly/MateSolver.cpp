@@ -56,14 +56,15 @@ const char* kindName(Primitive::Kind kind) {
 double Profile::distance(const Vec3& p) const {
     const Vec3 r = p - origin;
     const Eigen::Vector2d q(r.dot(x), r.dot(y));
-    double best = std::numeric_limits<double>::infinity(), side = 1.0;
+    double best = std::numeric_limits<double>::infinity();
+    Eigen::Vector2d at = Eigen::Vector2d::Zero(), out = Eigen::Vector2d::Zero(); // the nearest point, and outward there
     for (const Piece& piece : pieces) {
         Eigen::Vector2d nearest, normal; // the nearest point of the piece, and its outward normal there
         if (piece.round) {
             const Eigen::Vector2d d = q - piece.centre;
             const double past = std::remainder(std::atan2(d.y(), d.x()) - piece.start - 0.5 * piece.sweep, 2.0 * std::numbers::pi);
-            const double at = piece.start + 0.5 * piece.sweep + std::clamp(past, -0.5 * piece.sweep, 0.5 * piece.sweep);
-            normal = Eigen::Vector2d(std::cos(at), std::sin(at));
+            const double angle = piece.start + 0.5 * piece.sweep + std::clamp(past, -0.5 * piece.sweep, 0.5 * piece.sweep);
+            normal = Eigen::Vector2d(std::cos(angle), std::sin(angle));
             nearest = piece.centre + piece.radius * normal;
             normal *= piece.away;
         } else {
@@ -72,13 +73,16 @@ double Profile::distance(const Vec3& p) const {
             nearest = piece.from + t * along;
             normal = piece.outward;
         }
-        const Eigen::Vector2d off = q - nearest;
-        if (const double d = off.squaredNorm(); d < best) {
-            best = d;
-            side = off.dot(normal) < 0.0 ? -1.0 : 1.0;
+        const double d = (q - nearest).norm();
+        if (std::abs(d - best) < 1e-9 && (nearest - at).norm() < 1e-7) {
+            out += normal; // the corner two pieces share: which side of it is told by both
+        } else if (d < best) {
+            at = nearest;
+            out = normal;
         }
+        best = std::min(best, d);
     }
-    return side * std::sqrt(best);
+    return (q - at).dot(out) < 0.0 ? -best : best;
 }
 
 namespace {
@@ -110,10 +114,9 @@ enum class TermKind {
     SamePoint,     // P0 - P1                        (3)
     PointDistance, // |P0 - P1| - value              (1)
     LineDistance,  // |(P0 - P1) x D1| - value       (1) point 0 `value` from line 1
-    Angle,         // D0 . D1 - value                (1) value = cos(angle)
+    Angle,         // angle from D0 to sign * D1 - value (1) radians, counted on past 0 and 180 degrees
     // Turns and moves compared (1 row each); worked out from the poses, their derivatives by small
-    // moves. Angles are counted from where the solve started, so a solve can turn a side by less
-    // than half a turn.
+    // moves. Turns are counted on from where the solve started (see Count).
     Gear,       // r0 * turn0 + sign * r1 * turn1     (each round its own axis)
     RackPinion, // move1 - sign * r0 * turn0          (the rack along its edge, the pinion round its axis)
     Screw,      // move1 - sign * pitch * turn1 / 2pi (both along and round axis 0)
@@ -121,9 +124,22 @@ enum class TermKind {
     Follow,     // how far point 0 is from cam 1's outline, less radius 0
 };
 
+// The turns a term compares, as far as they have gone: a pose alone tells them only to a whole turn,
+// and an angle between directions not even which way round it is. Each step of a solve knows how far
+// it turns the parts, which carries them on.
+struct Count {
+    std::array<double, 2> turn{0.0, 0.0};  // radians: each side's (gears), or the one there is
+    Vec3 axis = Vec3::Zero();              // Angle: what it is counted round, in side 0's part coordinates
+};
+
 bool numeric(TermKind k) {
     return k == TermKind::Gear || k == TermKind::RackPinion || k == TermKind::Screw || k == TermKind::Turn ||
            k == TermKind::Follow;
+}
+bool counts(TermKind k) { return k == TermKind::Angle || (numeric(k) && k != TermKind::Follow); }
+// Whether its rows compare directions or angles, not lengths.
+bool angular(TermKind k) {
+    return k == TermKind::Parallel || k == TermKind::Perpendicular || k == TermKind::Angle || k == TermKind::Turn;
 }
 
 // Where a gear's angles are counted from: the line between the axes (parallel axes), the other
@@ -142,6 +158,8 @@ struct Term {
     std::array<Vec3, 2> across{Vec3::UnitX(), Vec3::UnitX()};
     std::array<double, 2> size{1.0, 1.0};
     std::array<double, 2> zero{0.0, 0.0};
+    Count start;         // Angle, Gear, RackPinion, Screw, Turn: the turns where the solve started
+    double weight = 1.0; // of its rows in the equations: angles and directions count as moves of the parts' far sides
     Frame frame = Frame::Between;
     Vec3 fixed = Vec3::UnitX(); // Frame::Fixed, in world coordinates
     // A limit: the value it measures (`value` plus its residual) stays between low and high; held at
@@ -192,18 +210,37 @@ public:
     void onLine(int point, int line) { m_out.push_back(role(TermKind::OnLine, point, line)); }
     void samePoint(int i, int j) { m_out.push_back(role(TermKind::SamePoint, i, j)); }
     void pointDistance(int i, int j, double d) {
+        if (d == 0.0) {
+            samePoint(i, j);
+            return;
+        }
         Term t = role(TermKind::PointDistance, i, j);
         t.value = d;
         m_out.push_back(t);
     }
     void lineDistance(int point, int line, double d) {
+        if (d == 0.0) {
+            onLine(point, line);
+            return;
+        }
         Term t = role(TermKind::LineDistance, point, line);
         t.value = d;
         m_out.push_back(t);
     }
     void angle(int i, int j, double degrees) {
+        const double radians = m_mate.drivenTurn.value_or(degrees) * std::numbers::pi / 180.0;
+        if (!m_mate.limited && !m_mate.drivenTurn && std::abs(std::sin(radians)) < 1e-9) {
+            Term t = role(TermKind::Parallel, i, j); // 0 or 180 degrees hold the direction, not only an angle
+            t.sign = std::cos(radians) * side();
+            t.sign = t.sign < 0.0 ? -1.0 : 1.0;
+            m_out.push_back(t);
+            return;
+        }
         Term t = role(TermKind::Angle, i, j);
-        t.value = std::cos(degrees * std::numbers::pi / 180.0) * (m_mate.flip ? -1.0 : 1.0);
+        t.sign = side();
+        t.value = radians;
+        t.zero[0] = m_mate.drivenTurn && m_mate.turned ? m_mate.turned->first : radians; // counted from the turn nearest this
+        t.start.axis = m_mate.turned ? m_mate.turned->second : Vec3(Vec3::Zero());
         m_out.push_back(t);
     }
     Term coupling(TermKind kind, int i, int j) const {
@@ -450,18 +487,33 @@ private:
 // Makes the last term, the one that holds the mate's value, keep it between the mate's limits.
 void limitLast(const Mate& mate, std::vector<Term>& out) {
     Term& t = out.back();
-    double low = mate.minimum, high = mate.maximum;
+    double low = std::min(mate.minimum, mate.maximum), high = std::max(mate.minimum, mate.maximum);
     const double side = mate.flip ? -1.0 : 1.0;
+    constexpr double kUnlimited = 1e30;
     switch (t.kind) {
     case TermKind::OnPlane: // value = side * distance
         low *= side;
         high *= side;
         break;
-    case TermKind::Angle: // value = side * cos(angle)
-        low = side * std::cos(mate.maximum * std::numbers::pi / 180.0);
-        high = side * std::cos(mate.minimum * std::numbers::pi / 180.0);
+    case TermKind::Angle:
+        // Directions are 0 to 180 degrees apart. Neither end is a stop: past it the angle comes back.
+        t.zero[0] = high > 180.0 + 1e-9 ? 0.5 * (low + high) * std::numbers::pi / 180.0 : 0.5 * std::numbers::pi;
+        if (low <= 1e-9 && high >= 180.0 - 1e-9) {
+            low = -kUnlimited;
+            high = kUnlimited;
+        } else if (low <= 1e-9) {
+            low = -high;
+        } else if (std::abs(high - 180.0) < 1e-9) {
+            high = 360.0 - low;
+        }
+        low *= std::numbers::pi / 180.0;
+        high *= std::numbers::pi / 180.0;
         break;
     case TermKind::Turn:
+        if (high - low >= 360.0 - 1e-9) { // where it stands does not tell which turn it is on
+            low = -kUnlimited;
+            high = kUnlimited;
+        }
         low *= std::numbers::pi / 180.0;
         high *= std::numbers::pi / 180.0;
         break;
@@ -540,25 +592,100 @@ double pinionAngle(const Term& t, const Sides& s) {
 
 double relativeAngle(const Sides& s) { return angleRound(s.direction[0], s.across[0], s.across[1]); }
 
-// The residual of a turn-and-move term.
-double coupled(const Term& t, const Pose& p0, const Pose& p1) {
-    const Sides s = sidesOf(t, p0, p1);
-    switch (t.kind) {
-    case TermKind::Gear: {
-        const std::array<double, 2> a = gearAngles(t, s);
-        return t.size[0] * wrapped(a[0] - t.zero[0]) + t.sign * t.size[1] * wrapped(a[1] - t.zero[1]);
+// `turn` plus whole turns, nearest to `about`.
+double nearestTurn(double turn, double about) { return about + wrapped(turn - about); }
+
+// The angle between two directions read as a turn near `about`: it may be that much round either way.
+// `axis` (world) keeps what it is counted round, or gets it from the directions when they tell it.
+double angleBetween(const Vec3& d0, const Vec3& d1, double about, Vec3& axis) {
+    const Vec3 normal = d0.cross(d1);
+    const double sine = normal.norm();
+    const double apart = std::atan2(sine, d0.dot(d1));
+    const double one = nearestTurn(apart, about), other = nearestTurn(-apart, about);
+    const bool forward = std::abs(one - about) <= std::abs(other - about) + 1e-12;
+    if (sine > 1e-9) {
+        axis = normal * ((forward ? 1.0 : -1.0) / sine);
+    } else {
+        axis -= d0 * d0.dot(axis);
+        const Vec3 u = d0.unitOrthogonal();
+        // Any way round will do, but not one the other mates may happen to forbid.
+        axis = axis.norm() > 1e-6 ? axis.normalized() : (u + 0.5 * d0.cross(u)).normalized();
     }
+    return forward ? one : other;
+}
+
+// The turns a pose shows, each to a whole turn.
+std::array<double, 2> turnsShown(const Term& t, const Sides& s) {
+    switch (t.kind) {
+    case TermKind::Gear: return gearAngles(t, s);
+    case TermKind::RackPinion: return {pinionAngle(t, s), 0.0};
+    case TermKind::Screw:
+    case TermKind::Turn: return {relativeAngle(s), 0.0};
+    default: return {0.0, 0.0};
+    }
+}
+
+// The turns after a step from poses `p` to poses `q` that turned the sides by `w` (world).
+Count carriedOn(const Term& t, const Count& before, const std::array<const Pose*, 2>& p, const std::array<const Pose*, 2>& q,
+                const std::array<Vec3, 2>& w) {
+    Count after = before;
+    if (t.kind == TermKind::Angle) {
+        Vec3 axis = p[0]->direction(before.axis);
+        const double expected = before.turn[0] + (w[1] - w[0]).dot(axis);
+        axis = q[0]->direction(before.axis);
+        after.turn[0] = angleBetween(q[0]->direction(t.direction[0]), q[1]->direction(t.direction[1]) * t.sign, expected, axis);
+        after.axis = q[0]->rotation.conjugate() * axis;
+        return after;
+    }
+    const Sides from = sidesOf(t, *p[0], *p[1]), to = sidesOf(t, *q[0], *q[1]);
+    const auto spin = [&](size_t side, const Vec3& a, const Vec3& b) { return angleRound(from.direction[side], a, b); };
+    std::array<double, 2> expected = before.turn;
+    switch (t.kind) {
+    case TermKind::Gear:
+        for (size_t k = 0; k < 2; ++k) {
+            expected[k] += w[k].dot(from.direction[k]);
+            if (t.frame == Frame::Between) {
+                expected[k] -= spin(k, from.point[1] - from.point[0], to.point[1] - to.point[0]);
+            } else if (t.frame == Frame::Other) {
+                expected[k] -= spin(k, from.direction[1 - k], to.direction[1 - k]);
+            }
+        }
+        break;
+    case TermKind::RackPinion:
+        expected[0] += w[0].dot(from.direction[0]);
+        if (t.frame != Frame::Fixed) {
+            expected[0] -= spin(0, from.direction[1], to.direction[1]);
+        }
+        break;
+    case TermKind::Screw:
+    case TermKind::Turn: expected[0] += (w[1] - w[0]).dot(from.direction[0]); break;
+    default: break;
+    }
+    const std::array<double, 2> shown = turnsShown(t, to);
+    for (size_t k = 0; k < 2; ++k) {
+        after.turn[k] = nearestTurn(shown[k], expected[k]);
+    }
+    return after;
+}
+
+// The residual of a turn-and-move term at poses whose turns are within half a turn of `count`.
+double coupled(const Term& t, const Pose& p0, const Pose& p1, const Count& count) {
+    const Sides s = sidesOf(t, p0, p1);
+    std::array<double, 2> turn = turnsShown(t, s);
+    for (size_t k = 0; k < 2; ++k) {
+        turn[k] = nearestTurn(turn[k], count.turn[k]);
+    }
+    switch (t.kind) {
+    case TermKind::Gear: return t.size[0] * (turn[0] - t.zero[0]) + t.sign * t.size[1] * (turn[1] - t.zero[1]);
     case TermKind::RackPinion: {
         const double move = (s.point[1] - s.point[0]).dot(s.direction[1]);
-        return move - t.zero[1] - t.sign * t.size[0] * wrapped(pinionAngle(t, s) - t.zero[0]);
+        return move - t.zero[1] - t.sign * t.size[0] * (turn[0] - t.zero[0]);
     }
     case TermKind::Screw: {
         const double move = (s.point[1] - s.point[0]).dot(s.direction[0]);
-        return move - t.zero[1] - t.sign * t.size[0] * wrapped(relativeAngle(s) - t.zero[0]) / (2.0 * std::numbers::pi);
+        return move - t.zero[1] - t.sign * t.size[0] * (turn[0] - t.zero[0]) / (2.0 * std::numbers::pi);
     }
-    case TermKind::Turn:
-        // Motor targets can cross the seam on every revolution. Limits use signed angles.
-        return t.limit ? relativeAngle(s) - t.value : wrapped(relativeAngle(s) - t.value);
+    case TermKind::Turn: return turn[0] - t.value;
     case TermKind::Follow: {
         if (!t.profile) {
             return 0.0;
@@ -571,7 +698,7 @@ double coupled(const Term& t, const Pose& p0, const Pose& p1) {
     }
 }
 
-// Counts a coupling's turns and moves from `poses`, where a solve starts: it holds there.
+// Counts a term's turns and moves from `poses`, where a solve starts: couplings hold there.
 void anchor(Term& t, const std::vector<Pose>& poses);
 
 // Values of a term, and their derivatives by P0, D0, P1, D1 (each rows x 3).
@@ -581,7 +708,7 @@ struct Evaluated {
     std::array<Vec3, 2> point, direction;
 };
 
-Evaluated evaluate(const Term& t, const std::vector<Pose>& poses) {
+Evaluated evaluate(const Term& t, const std::vector<Pose>& poses, const Count& count) {
     Evaluated e;
     for (int k = 0; k < 2; ++k) {
         const Pose& p = poseOf(poses, t.parts[k]);
@@ -598,16 +725,44 @@ Evaluated evaluate(const Term& t, const std::vector<Pose>& poses) {
     const Vec3& D1 = e.direction[1];
     const Vec3 a = P0 - P1;
     switch (t.kind) {
-    case TermKind::Parallel:
+    case TermKind::Parallel: {
         e.value = D0 - t.sign * D1;
         e.by[1] = Mat3::Identity();
         e.by[3] = -t.sign * Mat3::Identity();
+        if (const double cosine = t.sign * D0.dot(D1); cosine < 0.0) {
+            // More than a quarter turn off. The slope says little about how far to go there, and
+            // nothing at all half a turn off: point the step the rest of the way round instead.
+            Vec3 axis = t.sign * D1.cross(D0);
+            const double left = std::atan2(axis.norm(), cosine);
+            if (axis.norm() > 1e-9) {
+                axis.normalize();
+            } else {
+                const Vec3 u = D0.unitOrthogonal();
+                axis = (u + 0.5 * D0.cross(u)).normalized();
+            }
+            const Mat3 aside = axis * axis.transpose();
+            e.by[1] = e.value * axis.cross(D0).transpose() / left + aside;
+            e.by[3] = -e.value * axis.cross(D1).transpose() / left - t.sign * aside;
+        }
         break;
-    case TermKind::Perpendicular:
-        e.value(0) = D0.dot(D1);
-        e.by[1].row(0) = D1.transpose();
-        e.by[3].row(0) = D0.transpose();
+    }
+    case TermKind::Perpendicular: {
+        // The same: how far to turn, not the slope, which is nothing where they are parallel.
+        const double cosine = D0.dot(D1);
+        Vec3 axis = D0.cross(D1);
+        const double left = std::atan2(cosine, axis.norm()); // a quarter turn less the angle
+        if (axis.norm() > 1e-9) {
+            axis.normalize();
+        } else {
+            const Vec3 u = D0.unitOrthogonal();
+            axis = (u + 0.5 * D0.cross(u)).normalized();
+        }
+        const double per = std::abs(left) > 1e-9 ? cosine / left : 1.0;
+        e.value(0) = cosine;
+        e.by[1].row(0) = per * axis.cross(D0).transpose();
+        e.by[3].row(0) = -per * axis.cross(D1).transpose();
         break;
+    }
     case TermKind::OnPlane:
         e.value(0) = a.dot(D1) - t.value;
         e.by[0].row(0) = D1.transpose();
@@ -627,7 +782,7 @@ Evaluated evaluate(const Term& t, const std::vector<Pose>& poses) {
         break;
     case TermKind::PointDistance: {
         const double n = a.norm();
-        const Vec3 u = n > 1e-12 ? Vec3(a / n) : Vec3::UnitX();
+        const Vec3 u = n > 1e-9 ? Vec3(a / n) : Vec3(0.6, 0.64, 0.48); // in the same place: any way out will do
         e.value(0) = n - t.value;
         e.by[0].row(0) = u.transpose();
         e.by[2].row(0) = -u.transpose();
@@ -636,55 +791,43 @@ Evaluated evaluate(const Term& t, const std::vector<Pose>& poses) {
     case TermKind::LineDistance: {
         const Vec3 w = a.cross(D1);
         const double n = w.norm();
-        const Vec3 u = n > 1e-12 ? Vec3(w / n) : Vec3::Zero();
         e.value(0) = n - t.value;
+        if (n < 1e-9) { // in line: any way out will do
+            const Vec3 out = D1.unitOrthogonal();
+            e.by[0].row(0) = (out + 0.5 * D1.cross(out)).normalized().transpose();
+            e.by[2].row(0) = -e.by[0].row(0);
+            break;
+        }
+        const Vec3 u = w / n;
         e.by[0].row(0) = u.transpose() * -crossMatrix(D1);
         e.by[2].row(0) = u.transpose() * crossMatrix(D1);
         e.by[3].row(0) = u.transpose() * crossMatrix(a);
         break;
     }
     case TermKind::Angle: {
-        const double cosine = D0.dot(D1);
-        // Limits measure the cosine. For a prescribed angle use radians:
-        // the cosine loses both slope and precision near parallel.
-        if (t.limit) {
-            e.value(0) = cosine - t.value;
-            e.by[1].row(0) = D1.transpose();
-            e.by[3].row(0) = D0.transpose();
-            break;
-        }
-        const Vec3 normal = D0.cross(D1);
-        const double sine = normal.norm();
-        e.value(0) = std::atan2(sine, cosine) - std::acos(std::clamp(t.value, -1., 1.));
-        if (sine > 1e-10) {
-            const Vec3 axis = normal / sine;
-            e.by[1].row(0) = D0.cross(axis).transpose();
-            e.by[3].row(0) = axis.cross(D1).transpose();
-        } else if (std::abs(e.value(0)) > 1e-10) {
-            // At parallel choose a tangent for the first step away from zero.
-            const Vec3 u = D0.unitOrthogonal();
-            const Vec3 tangent = (u + 0.5 * D0.cross(u)).normalized();
-            e.by[1].row(0) = tangent.transpose();
-            e.by[3].row(0) = -cosine * tangent.transpose();
-        }
+        Vec3 axis = poseOf(poses, t.parts[0]).direction(count.axis);
+        const Vec3 d1 = t.sign * D1;
+        e.value(0) = angleBetween(D0, d1, count.turn[0], axis) - t.value;
+        e.by[1].row(0) = D0.cross(axis).transpose();
+        e.by[3].row(0) = axis.cross(D1).transpose();
         break;
     }
     case TermKind::Gear:
     case TermKind::RackPinion:
     case TermKind::Screw:
     case TermKind::Turn:
-    case TermKind::Follow: e.value(0) = coupled(t, poseOf(poses, t.parts[0]), poseOf(poses, t.parts[1])); break;
+    case TermKind::Follow: e.value(0) = coupled(t, poseOf(poses, t.parts[0]), poseOf(poses, t.parts[1]), count); break;
     }
     return e;
 }
 
-// What a limit term measures: its residual with `value` at 0.
-double measure(const Term& t, const std::vector<Pose>& poses) { return evaluate(t, poses).value(0) + t.value; }
+// What a term measures: its residual with `value` at 0.
+double measure(const Term& t, const std::vector<Pose>& poses, const Count& count) { return evaluate(t, poses, count).value(0) + t.value; }
 
 // A limit holds at the bound it is past, if it is past one.
-bool settle(Term& t, const std::vector<Pose>& poses) {
+bool settle(Term& t, const std::vector<Pose>& poses, const Count& count) {
     constexpr double kTolerance = 1e-9;
-    const double q = measure(t, poses);
+    const double q = measure(t, poses, count);
     if (q < t.low - kTolerance || q > t.high + kTolerance) {
         t.active = true;
         t.value = q < t.low ? t.low : t.high;
@@ -695,18 +838,38 @@ bool settle(Term& t, const std::vector<Pose>& poses) {
 
 double termError(const Term& t, const std::vector<Pose>& poses) {
     if (t.limit && !t.active) {
-        const double q = measure(t, poses);
+        const double q = measure(t, poses, t.start);
         const double past = q < t.low ? t.low - q : q > t.high ? q - t.high : 0.0;
         return past * past;
     }
-    return evaluate(t, poses).value.head(t.rows()).squaredNorm();
+    return evaluate(t, poses, t.start).value.head(t.rows()).squaredNorm();
 }
 
 void anchor(Term& t, const std::vector<Pose>& poses) {
-    if (!numeric(t.kind) || t.kind == TermKind::Turn || t.kind == TermKind::Follow) {
+    if (!counts(t.kind)) {
         return;
     }
-    const Sides s = sidesOf(t, poseOf(poses, t.parts[0]), poseOf(poses, t.parts[1]));
+    const Pose& p0 = poseOf(poses, t.parts[0]);
+    const Pose& p1 = poseOf(poses, t.parts[1]);
+    if (t.kind == TermKind::Angle) {
+        Vec3 axis = p0.direction(t.start.axis);
+        t.start.turn[0] = angleBetween(p0.direction(t.direction[0]), p1.direction(t.direction[1]) * t.sign, t.zero[0], axis);
+        t.start.axis = p0.rotation.conjugate() * axis;
+        t.value = t.limit ? t.value : nearestTurn(t.value, t.start.turn[0]);
+        return;
+    }
+    const Sides s = sidesOf(t, p0, p1);
+    if (t.kind == TermKind::Turn) {
+        const double shown = relativeAngle(s);
+        t.start.turn[0] = shown;
+        if (!t.limit) {
+            t.value = nearestTurn(t.value, shown); // a motor goes the short way to where it should be
+        } else if (t.high < 1e20) {
+            // The turn that is between its limits, or nearest to them.
+            t.start.turn[0] = nearestTurn(shown, 0.5 * (t.low + t.high));
+        }
+        return;
+    }
     const double along = s.direction[0].dot(s.direction[1]);
     const bool parallel = std::abs(along) > 1.0 - 1e-6;
     t.fixed = s.across[0];
@@ -721,20 +884,34 @@ void anchor(Term& t, const std::vector<Pose>& poses) {
         } else {
             t.frame = Frame::Other;
         }
-        const std::array<double, 2> a = gearAngles(t, s);
-        t.zero = {a[0], a[1]};
         break;
     }
-    case TermKind::RackPinion:
-        t.frame = parallel ? Frame::Fixed : Frame::Other;
-        t.zero = {pinionAngle(t, s), (s.point[1] - s.point[0]).dot(s.direction[1])};
-        break;
-    case TermKind::Screw: t.zero = {relativeAngle(s), (s.point[1] - s.point[0]).dot(s.direction[0])}; break;
+    case TermKind::RackPinion: t.frame = parallel ? Frame::Fixed : Frame::Other; break;
     default: break;
+    }
+    t.start.turn = turnsShown(t, s);
+    t.zero = t.start.turn;
+    if (t.kind == TermKind::RackPinion) {
+        t.zero[1] = (s.point[1] - s.point[0]).dot(s.direction[1]);
+    } else if (t.kind == TermKind::Screw) {
+        t.zero[1] = (s.point[1] - s.point[0]).dot(s.direction[0]);
     }
 }
 
 // --- One cluster of parts joined by mates ----------------------------------------------------------
+
+// Where a solve is: the poses, and what they alone do not tell.
+struct State {
+    std::vector<Pose> poses;
+    std::vector<Count> counts, watched; // per term of the list being solved, and of the limits it may go past
+    std::vector<Vec3> turned; // per part: how far it has been turned, added up over the steps (radians, world axes)
+};
+
+using Terms = std::vector<std::pair<int, const Term*>>; // with the mate each belongs to
+struct Problem {
+    Terms terms;
+    Terms watched; // limits that hold nothing yet
+};
 
 struct Equations {
     Eigen::VectorXd r;
@@ -754,7 +931,7 @@ public:
     int columns() const { return static_cast<int>(6 * m_members.size()); }
 
     // Residuals and Jacobian (by each member's move: 3 translations, then 3 turns about its pivot).
-    Equations equations(const std::vector<Pose>& poses, const std::vector<std::pair<int, const Term*>>& terms,
+    Equations equations(const std::vector<Pose>& poses, const std::vector<Count>& counts, const Terms& terms,
                         const std::optional<Target>& drag) const {
         int rows = 0;
         for (const auto& [mate, term] : terms) {
@@ -767,15 +944,20 @@ public:
         eq.r.resize(rows);
         eq.rowMate.reserve(static_cast<size_t>(rows));
         int row = 0;
-        for (const auto& [mate, term] : terms) {
+        for (size_t index = 0; index < terms.size(); ++index) {
+            const auto& [mate, term] = terms[index];
             if (numeric(term->kind)) {
-                coupledRow(poses, *term, row, eq);
+                coupledRow(poses, counts[index], *term, row, eq);
                 eq.rowMate.push_back(mate);
                 ++row;
                 continue;
             }
-            const Evaluated e = evaluate(*term, poses);
+            Evaluated e = evaluate(*term, poses, counts[index]);
             const int n = term->rows();
+            e.value *= term->weight;
+            for (Mat3& m : e.by) {
+                m *= term->weight;
+            }
             eq.r.segment(row, n) = e.value.head(n);
             for (int side = 0; side < 2; ++side) {
                 const int part = term->parts[side];
@@ -831,11 +1013,11 @@ public:
     }
 
     // A turn-and-move term's row: its derivatives by small moves of each side, either way.
-    void coupledRow(const std::vector<Pose>& poses, const Term& t, int row, Equations& eq) const {
+    void coupledRow(const std::vector<Pose>& poses, const Count& count, const Term& t, int row, Equations& eq) const {
         constexpr double kStep = 1e-6; // mm, radians
         const Pose& p0 = poseOf(poses, t.parts[0]);
         const Pose& p1 = poseOf(poses, t.parts[1]);
-        eq.r(row) = coupled(t, p0, p1);
+        eq.r(row) = t.weight * coupled(t, p0, p1, count);
         for (int side = 0; side < 2; ++side) {
             const int part = t.parts[static_cast<size_t>(side)];
             if (part < 0 || m_column[static_cast<size_t>(part)] < 0) {
@@ -856,9 +1038,9 @@ public:
                         nudged.rotation = (turn * base.rotation).normalized();
                         nudged.position = turn * (base.position - c) + c;
                     }
-                    v[static_cast<size_t>(way)] = side == 0 ? coupled(t, nudged, p1) : coupled(t, p0, nudged);
+                    v[static_cast<size_t>(way)] = side == 0 ? coupled(t, nudged, p1, count) : coupled(t, p0, nudged, count);
                 }
-                if (const double d = (v[0] - v[1]) / (2.0 * kStep); d != 0.0) {
+                if (const double d = t.weight * (v[0] - v[1]) / (2.0 * kStep); d != 0.0) {
                     eq.j.emplace_back(row, col + k, d);
                 }
             }
@@ -883,6 +1065,33 @@ public:
         return out;
     }
 
+    // How far `step` turns a part (world).
+    Vec3 turnOf(const Eigen::VectorXd& step, int part) const {
+        const int col = part < 0 ? -1 : m_column[static_cast<size_t>(part)];
+        return col < 0 ? Vec3(Vec3::Zero()) : Vec3(step.segment<3>(col + 3));
+    }
+
+    // The members moved by `step`, with the turns of the problem's terms carried on.
+    State stepped(const State& at, const Problem& problem, const Eigen::VectorXd& step) const {
+        State next{moved(at.poses, step), at.counts, at.watched, at.turned};
+        const auto carry = [&](const Terms& terms, const std::vector<Count>& before, std::vector<Count>& after) {
+            for (size_t i = 0; i < terms.size(); ++i) {
+                const Term& t = *terms[i].second;
+                if (counts(t.kind)) {
+                    after[i] = carriedOn(t, before[i], {&poseOf(at.poses, t.parts[0]), &poseOf(at.poses, t.parts[1])},
+                                         {&poseOf(next.poses, t.parts[0]), &poseOf(next.poses, t.parts[1])},
+                                         {turnOf(step, t.parts[0]), turnOf(step, t.parts[1])});
+                }
+            }
+        };
+        carry(problem.terms, at.counts, next.counts);
+        carry(problem.watched, at.watched, next.watched);
+        for (const int part : m_members) {
+            next.turned[static_cast<size_t>(part)] += turnOf(step, part);
+        }
+        return next;
+    }
+
     // Damping in balanced units: a move of 1 mm weighs as much as a turn that carries the part's far
     // side 1 mm. (Scaling by the Jacobian's own diagonal instead lets a column that is momentarily
     // flat take huge steps.)
@@ -896,12 +1105,13 @@ public:
         return scale;
     }
 
-    // Levenberg-Marquardt from `poses`. Returns whether every equation holds.
-    bool solve(std::vector<Pose>& poses, const std::vector<std::pair<int, const Term*>>& terms,
-               int* iterations) const {
+    // Meets every equation from `at`, moving the parts as little as it can; false if it cannot. Each
+    // step first tries the smallest move that would meet the equations if they were straight: it
+    // does not turn a part to help it slide. Where they are too curved for that, Levenberg-Marquardt.
+    bool solve(State& at, const Problem& problem, int* iterations) const {
         constexpr double kTolerance = 1e-10;
         const int n = columns();
-        Equations eq = equations(poses, terms, std::nullopt);
+        Equations eq = equations(at.poses, at.counts, problem.terms, std::nullopt);
         double cost = eq.r.squaredNorm();
         const Eigen::VectorXd scale = damping();
         double lambda = -1.0; // set from the first Jacobian
@@ -914,38 +1124,43 @@ public:
             J.setFromTriplets(eq.j.begin(), eq.j.end());
             const Eigen::SparseMatrix<double> A = J.transpose() * J;
             const Eigen::VectorXd g = J.transpose() * eq.r;
-            if (lambda < 0.0) {
-                double largest = 0.0;
-                for (Eigen::Index k = 0; k < n; ++k) {
-                    largest = std::max(largest, A.coeff(k, k) / scale(k));
-                }
-                lambda = 1e-3 * std::max(largest, 1e-12);
+            double largest = 1e-12;
+            for (Eigen::Index k = 0; k < n; ++k) {
+                largest = std::max(largest, A.coeff(k, k) / scale(k));
             }
-            bool improved = false;
+            if (lambda < 0.0) {
+                lambda = 1e-3 * largest;
+            }
             Eigen::VectorXd step;
-            for (int attempt = 0; attempt < 40; ++attempt) {
+            // Takes the step with this much damping if it brings the cost under `enough`.
+            const auto take = [&](double damp, double enough) {
                 Eigen::SparseMatrix<double> damped = A;
                 for (Eigen::Index k = 0; k < n; ++k) {
-                    damped.coeffRef(k, k) += lambda * scale(k);
+                    damped.coeffRef(k, k) += damp * scale(k);
                 }
-                Eigen::SimplicialLDLT<Eigen::SparseMatrix<double>> ldlt(damped);
+                const Eigen::SimplicialLDLT<Eigen::SparseMatrix<double>> ldlt(damped);
                 if (ldlt.info() != Eigen::Success) {
-                    lambda *= 4.0;
-                    continue;
+                    return false;
                 }
                 step = ldlt.solve(-g);
-                const std::vector<Pose> trial = moved(poses, step);
-                Equations next = equations(trial, terms, std::nullopt);
-                const double nextCost = next.r.squaredNorm();
-                if (nextCost < cost) {
-                    poses = trial;
-                    eq = std::move(next);
-                    cost = nextCost;
-                    lambda = std::max(lambda / 3.0, 1e-18);
-                    improved = true;
-                    break;
+                if (!step.allFinite()) {
+                    return false;
                 }
-                lambda *= 4.0;
+                State trial = stepped(at, problem, step);
+                Equations next = equations(trial.poses, trial.counts, problem.terms, std::nullopt);
+                const double nextCost = next.r.squaredNorm();
+                if (!(nextCost < enough)) {
+                    return false;
+                }
+                at = std::move(trial);
+                eq = std::move(next);
+                cost = nextCost;
+                return true;
+            };
+            bool improved = take(1e-10 * largest, 0.25 * cost);
+            for (int attempt = 0; attempt < 40 && !improved; ++attempt) {
+                improved = take(lambda, cost);
+                lambda = improved ? std::max(lambda / 3.0, 1e-18) : 4.0 * lambda;
                 if (lambda > 1e15) {
                     break;
                 }
@@ -966,14 +1181,14 @@ public:
         return worst < 1e-7;
     }
 
-    // Brings the dragged point as close to its target as the mates allow. `poses` must satisfy the
+    // Brings the dragged point as close to its target as the mates allow. `at` must satisfy the
     // mates, and still does afterwards: each step goes along the motions the mates leave free, then
     // back onto the mates. (Pulling with a weak equation next to the mates instead bends them a
     // little, which ends beside the closest point, and creeps along curved paths.)
-    void follow(std::vector<Pose>& poses, const std::vector<std::pair<int, const Term*>>& terms, const Target& drag,
-                int* iterations) const {
+    void follow(State& at, const Problem& problem, const Target& drag, int* iterations) const {
         constexpr double kPull = 1e-6;   // the pull's weight against the mates' equations
         constexpr double kMaxTurn = 0.5; // radians a step may turn a part
+        constexpr int kMostSteps = 2000; // a fine thread turns many times for a short pull
         const int n = columns();
         const Eigen::VectorXd scale = damping();
         const auto away = [&drag](const std::vector<Pose>& at) {
@@ -986,10 +1201,10 @@ public:
             return sum;
         };
         const int pullRows = drag.rows();
-        double cost = away(poses);
+        double cost = away(at.poses);
         double lambda = 1e-3;
-        for (int it = 0; it < 60 && cost > 1e-20; ++it) {
-            const Equations eq = equations(poses, terms, drag);
+        for (int it = 0, whole = 0; it < kMostSteps && whole < 60 && cost > 1e-20; ++it) {
+            const Equations eq = equations(at.poses, at.counts, problem.terms, drag);
             const Eigen::Index mateRows = eq.r.size() - pullRows; // the pull's rows come last
             std::vector<Eigen::Triplet<double>> mateEntries;
             std::vector<Eigen::Triplet<double>> pullEntries;
@@ -1008,7 +1223,7 @@ public:
             const Eigen::SparseMatrix<double> Pt = P.transpose();
             const Eigen::SparseMatrix<double> A = Mt * M + Eigen::SparseMatrix<double>(kPull * (Pt * P));
             const Eigen::VectorXd g = kPull * (Pt * eq.r.tail(pullRows));
-            bool improved = false;
+            bool improved = false, cutShort = false;
             double moves = 0.0;
             for (int attempt = 0; attempt < 12; ++attempt, lambda *= 8.0) {
                 Eigen::SparseMatrix<double> damped = A;
@@ -1030,14 +1245,15 @@ public:
                 for (size_t k = 0; k < m_members.size(); ++k) {
                     turn = std::max(turn, step.segment<3>(static_cast<Eigen::Index>(6 * k + 3)).norm());
                 }
-                if (turn > kMaxTurn) {
+                cutShort = turn > kMaxTurn;
+                if (cutShort) {
                     step *= kMaxTurn / turn;
                 }
-                std::vector<Pose> trial = moved(poses, step);
-                if (!solve(trial, terms, iterations)) {
+                State trial = stepped(at, problem, step);
+                if (!solve(trial, problem, iterations)) {
                     continue;
                 }
-                const double next = away(trial);
+                const double next = away(trial.poses);
                 if (next < cost) {
                     // Along a curve whose far side the target lies beyond, undamped steps overshoot
                     // from side to side: the damping settles where the gain matches the straight
@@ -1046,7 +1262,7 @@ public:
                     const double gain = predicted > 0.0 ? std::min((cost - next) / predicted, 1.5) : 0.0;
                     lambda = std::max(lambda * std::max(1.0 / 8.0, 1.0 - std::pow(2.0 * gain - 1.0, 3)), 1e-9);
                     moves = std::sqrt(step.cwiseAbs2().dot(scale));
-                    poses = std::move(trial);
+                    at = std::move(trial);
                     cost = next;
                     improved = true;
                     break;
@@ -1055,6 +1271,7 @@ public:
             if (iterations) {
                 ++*iterations;
             }
+            whole += cutShort ? 0 : 1;
             if (!improved || moves < 1e-9) {
                 break;
             }
@@ -1062,57 +1279,67 @@ public:
     }
 
     // After a solve: which mates add no equation the earlier ones lack (in mate order, so the newest
-    // gets the blame), and each member's remaining freedom.
-    void analyse(const std::vector<Pose>& poses, const std::vector<std::pair<int, const Term*>>& terms,
-                 std::vector<bool>& addsNothing, std::vector<int>& freedom) const {
+    // gets the blame), and each member's remaining freedom. A limit holds nothing until it is
+    // reached, so `limits` count only for whether their mates would add something then.
+    void analyse(const std::vector<Pose>& poses, const Terms& terms, const std::vector<Count>& turns, const Terms& limits,
+                 const std::vector<Count>& limitTurns, std::vector<bool>& addsNothing, std::vector<int>& freedom) const {
         const int n = columns();
-        const Equations eq = equations(poses, terms, std::nullopt);
-        Eigen::SparseMatrix<double, Eigen::RowMajor> J(eq.r.size(), n);
-        J.setFromTriplets(eq.j.begin(), eq.j.end());
+        // Moves and turns in the same measure: how far a part's far side goes.
+        const Eigen::VectorXd size = damping().cwiseSqrt();
         std::vector<Eigen::VectorXd> basis; // orthonormal rows found so far
-        std::vector<bool> independent(eq.rowMate.size(), false);
-        for (Eigen::Index i = 0; i < J.rows(); ++i) {
-            Eigen::VectorXd row = Eigen::VectorXd::Zero(n);
-            for (Eigen::SparseMatrix<double, Eigen::RowMajor>::InnerIterator it(J, i); it; ++it) {
-                row(it.col()) = it.value();
-            }
+        // What is left of an equation's row (as long as 1 or its own length) without the ones before it.
+        const auto rest = [&](Eigen::VectorXd row) {
             const double length = row.norm();
-            if (length < 1e-12) {
-                continue;
+            if (length > 1.0) {
+                row /= length;
             }
-            row /= length;
             for (int pass = 0; pass < 2; ++pass) { // twice, for accuracy
                 for (const Eigen::VectorXd& b : basis) {
                     row -= b.dot(row) * b;
                 }
             }
-            const double rest = row.norm();
-            if (rest > 1e-6) {
-                basis.push_back(row / rest);
-                independent[static_cast<size_t>(i)] = true;
+            return row;
+        };
+        constexpr double kNothing = 1e-6; // rounding and the solver's own tolerance leave less than this
+        const auto rows = [&](const Equations& eq, const auto& each) {
+            Eigen::SparseMatrix<double, Eigen::RowMajor> J(eq.r.size(), n);
+            J.setFromTriplets(eq.j.begin(), eq.j.end());
+            for (Eigen::Index i = 0; i < J.rows(); ++i) {
+                Eigen::VectorXd row = Eigen::VectorXd::Zero(n);
+                for (Eigen::SparseMatrix<double, Eigen::RowMajor>::InnerIterator it(J, i); it; ++it) {
+                    row(it.col()) = it.value() / size(it.col());
+                }
+                each(eq.rowMate[static_cast<size_t>(i)], rest(std::move(row)));
             }
-        }
+        };
         std::map<int, bool> adds;
-        for (size_t i = 0; i < eq.rowMate.size(); ++i) {
-            adds[eq.rowMate[i]] = adds[eq.rowMate[i]] || independent[i];
-        }
+        rows(equations(poses, turns, terms, std::nullopt), [&](int mate, const Eigen::VectorXd& left) {
+            const double length = left.norm();
+            adds[mate] = adds[mate] || length > kNothing;
+            if (length > kNothing) {
+                basis.push_back(left / length);
+            }
+        });
+        rows(equations(poses, limitTurns, limits, std::nullopt),
+             [&](int mate, const Eigen::VectorXd& left) { adds[mate] = adds[mate] || left.norm() > kNothing; });
         for (const auto& [mate, any] : adds) {
             if (mate >= 0 && !any) {
                 addsNothing[static_cast<size_t>(mate)] = true;
             }
         }
         // A member's motions the mates leave: the null space of J seen through its six columns.
-        // With B the orthonormal rows, that is rank(I - Bk^T Bk) for its columns k.
+        // With B the orthonormal rows, that is rank(I - Bk^T Bk) for its columns k. A part far from
+        // what it is joined to turns only a little for how far it moves, so little counts.
         for (size_t k = 0; k < m_members.size(); ++k) {
-            Eigen::Matrix<double, 6, 6> fixedPart = Eigen::Matrix<double, 6, 6>::Zero();
+            Eigen::Matrix<double, 6, 6> freePart = Eigen::Matrix<double, 6, 6>::Identity();
             for (const Eigen::VectorXd& b : basis) {
                 const Eigen::Matrix<double, 6, 1> bk = b.segment<6>(static_cast<Eigen::Index>(6 * k));
-                fixedPart += bk * bk.transpose();
+                freePart -= bk * bk.transpose();
             }
-            const Eigen::SelfAdjointEigenSolver<Eigen::Matrix<double, 6, 6>> eig(fixedPart);
+            const Eigen::SelfAdjointEigenSolver<Eigen::Matrix<double, 6, 6>> eig(freePart);
             int free = 0;
             for (int i = 0; i < 6; ++i) {
-                if (eig.eigenvalues()(i) < 1.0 - 1e-6) {
+                if (eig.eigenvalues()(i) > 1e-9) {
                     ++free;
                 }
             }
@@ -1148,15 +1375,18 @@ bool supports(MateType type, Primitive::Kind first, Primitive::Kind second, std:
     return termsOf(m, terms, why);
 }
 
-Orientation closestOrientation(const Mate& mate, const std::vector<Part>& parts) {
+Orientation closestOrientation(const Mate& mate, const std::vector<Part>& parts, std::optional<bool> side) {
     std::vector<Pose> poses;
     for (const Part& p : parts) {
         poses.push_back(p.pose);
     }
-    Orientation best;
+    Orientation best{Alignment::Aligned, side.value_or(false)};
     double bestError = std::numeric_limits<double>::infinity();
     for (const Alignment alignment : {Alignment::Aligned, Alignment::AntiAligned}) {
         for (const bool flip : {false, true}) {
+            if (side && *side != flip) {
+                continue;
+            }
             Mate m = mate;
             m.alignment = alignment;
             m.flip = flip;
@@ -1190,15 +1420,42 @@ Result solve(const std::vector<Part>& parts, const std::vector<Mate>& mates, con
         result.freedom[i] = parts[i].fixed ? 0 : 6;
     }
 
+    result.turned.assign(parts.size(), Vec3::Zero());
+    result.turns.resize(mates.size());
+
     std::vector<std::vector<Term>> terms(mates.size());
     for (size_t m = 0; m < mates.size(); ++m) {
         if (!termsOf(mates[m], terms[m], nullptr)) {
             result.mates[m] = MateStatus::Unsupported;
         }
+        double size = 0.0;
+        for (const int part : mates[m].parts) {
+            size = floating(parts, part) ? std::max(size, parts[static_cast<size_t>(part)].size) : size;
+        }
         for (Term& t : terms[m]) {
+            t.weight = angular(t.kind) && size > 0.0 ? size : 1.0;
             anchor(t, result.poses);
             if (t.limit) {
-                settle(t, result.poses); // past a limit already: brought back to it
+                settle(t, result.poses, t.start); // past a limit already: brought back to it
+            }
+        }
+    }
+
+    // Gears on axes that nothing else holds turn where they are, not round each other.
+    for (size_t m = 0; m < mates.size(); ++m) {
+        for (Term& t : terms[m]) {
+            if (t.kind != TermKind::Gear || t.frame != Frame::Between) {
+                continue;
+            }
+            const auto held = [&](int part) {
+                return !floating(parts, part) || std::ranges::any_of(mates, [&](const Mate& other) {
+                    return other.type != MateType::Gear && (other.parts[0] == part || other.parts[1] == part);
+                });
+            };
+            if (!held(t.parts[0]) || !held(t.parts[1])) {
+                t.frame = Frame::Fixed;
+                t.start.turn = turnsShown(t, sidesOf(t, poseOf(result.poses, t.parts[0]), poseOf(result.poses, t.parts[1])));
+                t.zero = t.start.turn;
             }
         }
     }
@@ -1246,54 +1503,116 @@ Result solve(const std::vector<Part>& parts, const std::vector<Mate>& mates, con
             continue; // nothing holds these parts: they stay where they are, free
         }
         const Cluster solverCluster(parts, cluster);
-        // Limits count while they hold a value at a bound; `limits` false leaves them all out.
-        const auto termList = [&terms](const std::vector<int>& use, bool limits = true) {
-            std::vector<std::pair<int, const Term*>> list;
+        // Limits count while they hold a value at a bound.
+        const auto problemOf = [&terms](const std::vector<int>& use) {
+            Problem p;
             for (const int m : use) {
                 for (const Term& t : terms[static_cast<size_t>(m)]) {
-                    if (!t.limit || (limits && t.active)) {
-                        list.emplace_back(m, &t);
-                    }
+                    (!t.limit || t.active ? p.terms : p.watched).emplace_back(m, &t);
                 }
             }
-            return list;
+            return p;
+        };
+        const auto startsOf = [](const Terms& list) {
+            std::vector<Count> starts;
+            for (const auto& [mate, term] : list) {
+                starts.push_back(term->start);
+            }
+            return starts;
         };
         const std::optional<Target> pull =
             drag && std::find(cluster.begin(), cluster.end(), drag->part) != cluster.end() ? drag : std::nullopt;
         const std::vector<Pose> start = result.poses;
-        auto attempt = [&](const std::vector<int>& use, std::vector<Pose>& poses) {
-            for (int round = 0;; ++round) {
-                poses = start;
-                const auto list = termList(use);
-                if (!solverCluster.solve(poses, list, &result.iterations)) {
-                    return false;
-                }
-                if (pull) {
-                    solverCluster.follow(poses, list, *pull, &result.iterations);
-                }
-                // A limit the motion went past holds at its bound, and the motion is worked out again.
-                bool past = false;
-                for (const int m : use) {
-                    for (Term& t : terms[static_cast<size_t>(m)]) {
-                        past = (t.limit && !t.active && settle(t, poses)) || past;
+        // Meets the mates and goes as near the pull as they let it. `gently`: values far from where
+        // they are now are gone to little by little, for mates that lose their way in one leap.
+        const auto reach = [&](const std::vector<int>& use, State& at, bool gently) {
+            const Problem problem = problemOf(use);
+            at = {start, startsOf(problem.terms), startsOf(problem.watched), std::vector<Vec3>(parts.size(), Vec3::Zero())};
+            struct Value {
+                Term* term;
+                double from, to;
+            };
+            std::vector<Value> values;
+            for (const auto& [mate, term] : problem.terms) {
+                const TermKind k = term->kind;
+                if (gently && (k == TermKind::OnPlane || k == TermKind::LineDistance || k == TermKind::PointDistance ||
+                               k == TermKind::Angle || k == TermKind::Turn)) {
+                    const double from = measure(*term, start, term->start);
+                    if (std::abs(from - term->value) * term->weight > 1e-6) {
+                        values.push_back({const_cast<Term*>(term), from, term->value});
                     }
                 }
-                if (!past || round == 8) {
-                    return true;
+            }
+            if (gently && values.empty()) {
+                return false; // as before
+            }
+            const int steps = gently ? 24 : 1;
+            bool there = true;
+            for (int k = 1; k <= steps && there; ++k) {
+                for (const Value& v : values) {
+                    v.term->value = k == steps ? v.to : std::lerp(v.from, v.to, static_cast<double>(k) / steps);
+                }
+                there = solverCluster.solve(at, problem, &result.iterations);
+            }
+            for (const Value& v : values) {
+                v.term->value = v.to;
+            }
+            if (there && pull) {
+                solverCluster.follow(at, problem, *pull, &result.iterations);
+            }
+            return there;
+        };
+        // The limits `at` is past, which hold at their bounds from now on.
+        const auto settleAll = [&](const std::vector<int>& use, const State& at) {
+            std::vector<Term*> past;
+            const Problem problem = problemOf(use);
+            for (size_t i = 0; i < problem.watched.size(); ++i) {
+                Term* t = const_cast<Term*>(problem.watched[i].second);
+                if (settle(*t, at.poses, at.watched[i])) {
+                    past.push_back(t);
                 }
             }
+            return past;
+        };
+        const auto attempt = [&](const std::vector<int>& use, State& at, bool gently = false) {
+            std::vector<Term*> held; // since the start of this attempt
+            while (reach(use, at, gently)) {
+                // A limit the motion went past holds at its bound, and the motion is worked out again.
+                const std::vector<Term*> past = settleAll(use, at);
+                if (past.empty()) {
+                    return true;
+                }
+                held.insert(held.end(), past.begin(), past.end());
+            }
+            // Too many limits held at once: one that was passed on the way need not be in the end.
+            for (auto it = held.rbegin(); it != held.rend(); ++it) {
+                (*it)->active = false;
+                if (reach(use, at, gently)) {
+                    const std::vector<Term*> past = settleAll(use, at);
+                    if (past.empty()) {
+                        return true;
+                    }
+                    for (Term* t : past) {
+                        t->active = false;
+                    }
+                }
+                (*it)->active = true;
+            }
+            for (Term* t : held) {
+                t->active = false;
+            }
+            return false;
         };
 
-        std::vector<Pose> poses;
-        bool ok = attempt(active, poses);
+        State now;
+        bool ok = attempt(active, now) || attempt(active, now, true);
         // Conflicts: leave out the newest mate whose absence lets the others hold, and repeat.
         while (!ok && !active.empty()) {
             int culprit = active.back();
-            std::vector<Pose> without;
             for (auto it = active.rbegin(); it != active.rend(); ++it) {
                 std::vector<int> rest;
                 std::copy_if(active.begin(), active.end(), std::back_inserter(rest), [&](int m) { return m != *it; });
-                if (attempt(rest, without)) {
+                if (attempt(rest, now)) {
                     culprit = *it;
                     ok = true;
                     break;
@@ -1311,19 +1630,34 @@ Result solve(const std::vector<Part>& parts, const std::vector<Mate>& mates, con
                 }
             }
             std::erase(active, culprit);
-            if (ok) {
-                poses = without;
-            } else if (!active.empty()) {
-                ok = attempt(active, poses);
-            } else {
-                poses = start;
+            if (!ok && !active.empty()) {
+                ok = attempt(active, now);
+            } else if (!ok) {
+                now = {start, {}, {}, std::vector<Vec3>(parts.size(), Vec3::Zero())};
             }
         }
         for (const int part : cluster) {
-            result.poses[static_cast<size_t>(part)] = poses[static_cast<size_t>(part)];
+            result.poses[static_cast<size_t>(part)] = now.poses[static_cast<size_t>(part)];
+            result.turned[static_cast<size_t>(part)] = now.turned[static_cast<size_t>(part)];
         }
+        // Limits reached or not are not taken for held: they let the parts go the other way.
+        const Problem problem = problemOf(active);
+        Problem held, limits;
+        std::vector<Count> heldTurns, limitTurns;
+        const auto sort = [&](const Terms& list, const std::vector<Count>& turns) {
+            for (size_t i = 0; i < list.size(); ++i) {
+                const auto& [mate, term] = list[i];
+                (term->limit ? limits : held).terms.push_back(list[i]);
+                (term->limit ? limitTurns : heldTurns).push_back(turns[i]);
+                if (term->kind == TermKind::Angle) {
+                    result.turns[static_cast<size_t>(mate)] = {turns[i].turn[0], turns[i].axis};
+                }
+            }
+        };
+        sort(problem.terms, now.counts);
+        sort(problem.watched, now.watched);
         std::vector<bool> addsNothing(mates.size(), false);
-        solverCluster.analyse(result.poses, termList(active, false), addsNothing, result.freedom);
+        solverCluster.analyse(result.poses, held.terms, heldTurns, limits.terms, limitTurns, addsNothing, result.freedom);
         for (const int m : active) {
             if (addsNothing[static_cast<size_t>(m)]) {
                 result.mates[static_cast<size_t>(m)] = MateStatus::Redundant;

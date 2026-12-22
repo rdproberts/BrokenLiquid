@@ -198,6 +198,9 @@ void drawThreads(Out& out, const View& view) {
         return;
     }
     for (const doc::BuiltThread& t : view.part->threads) {
+        if (!t.cosmetic) {
+            continue; // in the shape
+        }
         const double r = 0.5 * t.diameter;
         const P2 along = view.axes.project(t.axis.Direction());
         const P2 start = view.axes.project(t.axis.Location());
@@ -292,6 +295,7 @@ const LayerStyle& styleOf(Layer layer) {
         {"Cutting", 0.7, {}},
         {"Dimension", 0.25, {}},
         {"Table", 0.25, {}},
+        {"Lost", 0.25, {}},
     }};
     return styles[static_cast<size_t>(layer)];
 }

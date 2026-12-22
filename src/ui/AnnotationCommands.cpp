@@ -594,7 +594,7 @@ void LeaderCommand::sheetClicked(const SheetHit& hit) {
                 m_host.showStatus(tr("Balloons are for views of assemblies."));
                 return;
             }
-            if (drawing::itemNumber(committed(), *v, m_component) == 0) {
+            if (drawing::itemNumber(document().model(), committed(), *v, m_component, &*a) == 0) {
                 m_host.showStatus(tr("That component is not in the bill of materials."));
             }
         }

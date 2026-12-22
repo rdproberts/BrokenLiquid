@@ -40,7 +40,8 @@ bool sameSurface(const TopoDS_Face& a, const TopoDS_Face& b) {
     case GeomAbs_Plane: return true; // they are smooth at the edge already
     case GeomAbs_Cylinder:
         return std::abs(s.Cylinder().Radius() - t.Cylinder().Radius()) < 1e-6 &&
-               s.Cylinder().Axis().IsCoaxial(t.Cylinder().Axis(), 1e-9, 1e-6);
+               (s.Cylinder().Axis().IsCoaxial(t.Cylinder().Axis(), 1e-9, 1e-6) ||
+                s.Cylinder().Axis().IsCoaxial(t.Cylinder().Axis().Reversed(), 1e-9, 1e-6));
     case GeomAbs_Sphere:
         return std::abs(s.Sphere().Radius() - t.Sphere().Radius()) < 1e-6 &&
                s.Sphere().Location().Distance(t.Sphere().Location()) < 1e-6;
@@ -60,23 +61,24 @@ bool sameSurface(const TopoDS_Face& a, const TopoDS_Face& b) {
 
 } // namespace
 
+std::optional<gp_Dir> normalBeside(const TopoDS_Edge& edge, const TopoDS_Face& face, double t) {
+    double first = 0.0, last = 0.0;
+    const Handle(Geom2d_Curve) flat = BRep_Tool::CurveOnSurface(edge, face, first, last);
+    if (flat.IsNull()) {
+        return std::nullopt;
+    }
+    const gp_Pnt2d uv = flat->Value(first + t * (last - first));
+    const BRepAdaptor_Surface s(face);
+    BRepLProp_SLProps props(s, uv.X(), uv.Y(), 1, 1e-7);
+    if (!props.IsNormalDefined()) {
+        return std::nullopt;
+    }
+    return face.Orientation() == TopAbs_REVERSED ? props.Normal().Reversed() : props.Normal();
+}
+
 bool smoothAt(const TopoDS_Edge& edge, const TopoDS_Face& a, const TopoDS_Face& b) {
-    const auto normal = [&edge](const TopoDS_Face& f, double t) -> std::optional<gp_Dir> {
-        double first = 0.0, last = 0.0;
-        const Handle(Geom2d_Curve) flat = BRep_Tool::CurveOnSurface(edge, f, first, last);
-        if (flat.IsNull()) {
-            return std::nullopt;
-        }
-        const gp_Pnt2d uv = flat->Value(first + t * (last - first));
-        const BRepAdaptor_Surface s(f);
-        BRepLProp_SLProps props(s, uv.X(), uv.Y(), 1, 1e-7);
-        if (!props.IsNormalDefined()) {
-            return std::nullopt;
-        }
-        return f.Orientation() == TopAbs_REVERSED ? props.Normal().Reversed() : props.Normal();
-    };
     for (const double t : {0.5, 0.1, 0.9}) {
-        const std::optional<gp_Dir> na = normal(a, t), nb = normal(b, t);
+        const std::optional<gp_Dir> na = normalBeside(edge, a, t), nb = normalBeside(edge, b, t);
         if (!na || !nb || na->Dot(*nb) < 1.0 - 1e-5) {
             return false;
         }
@@ -277,6 +279,31 @@ void SourceFinder::find(ViewLine& line) {
     } else {
         findEdge(line);
     }
+}
+
+std::vector<ViewLine> SourceFinder::findAll(ViewLine line) {
+    find(line);
+    if (line.body >= 0 || line.curve.type != Curve2::Type::Polyline) {
+        return {std::move(line)};
+    }
+    std::vector<ViewLine> out;
+    const std::vector<P2> points = line.curve.points;
+    for (size_t i = 1; i < points.size(); ++i) {
+        ViewLine piece{line.kind, Curve2::line(points[i - 1], points[i]), -1, {}, {}};
+        find(piece);
+        ViewLine* last = out.empty() ? nullptr : &out.back();
+        const bool same = last && last->body == piece.body && last->kind == piece.kind && last->edge.IsSame(piece.edge) &&
+                          last->face.IsSame(piece.face);
+        if (!same) {
+            out.push_back(std::move(piece));
+            continue;
+        }
+        std::vector<P2> longer = last->curve.type == Curve2::Type::Polyline ? last->curve.points
+                                                                           : std::vector<P2>{last->curve.a, last->curve.b};
+        longer.push_back(points[i]);
+        last->curve = Curve2::polyline(std::move(longer));
+    }
+    return out;
 }
 
 template <typename F>
@@ -602,6 +629,40 @@ void joinPieces(std::vector<ViewLine>& lines, double tolerance) {
         }
     }
     lines.resize(n);
+}
+
+void sharpen(ViewLine& line, const ViewAxes& axes) {
+    if (line.edge.IsNull() || line.curve.type != Curve2::Type::Polyline || line.curve.points.size() < 2) {
+        return;
+    }
+    const GeomAbs_CurveType type = BRepAdaptor_Curve(line.edge).GetType();
+    if (type != GeomAbs_Line && type != GeomAbs_Circle) {
+        return;
+    }
+    const std::optional<Curve2> edge = projectEdge(line.edge, axes, 1e-3);
+    if (!edge) {
+        return;
+    }
+    const P2 a = line.curve.points.front(), b = line.curve.points.back();
+    if (edge->type == Curve2::Type::Line) {
+        P2 p, q;
+        distanceTo(*edge, a, &p);
+        distanceTo(*edge, b, &q);
+        if (sketch::length(q - p) > 0.5 * sketch::length(b - a)) {
+            line.curve = Curve2::line(p, q);
+        }
+    } else if (edge->type == Curve2::Type::Arc) {
+        const auto angle = [&edge](P2 p) { return std::atan2(p.y - edge->center.y, p.x - edge->center.x); };
+        double turned = 0.0;
+        for (size_t i = 1; i < line.curve.points.size(); ++i) {
+            turned += std::remainder(angle(line.curve.points[i]) - angle(line.curve.points[i - 1]), 2.0 * std::numbers::pi);
+        }
+        if (std::abs(turned) > 2.0 * std::numbers::pi - 1e-3) {
+            line.curve = Curve2::circle(edge->center, edge->radius);
+        } else if (std::abs(turned) > 1e-6) {
+            line.curve = Curve2::arc(edge->center, edge->radius, angle(turned > 0.0 ? a : b), std::abs(turned));
+        }
+    }
 }
 
 void joinChains(std::vector<ViewLine>& lines, double tolerance) {

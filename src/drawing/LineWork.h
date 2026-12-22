@@ -14,6 +14,9 @@ namespace bl::drawing {
 // geometry come as splines); otherwise the polyline.
 Curve2 simplified(std::vector<P2> points, double tolerance);
 
+// A face's outward direction beside an edge of it, `t` of the way along; nullopt where it has none.
+std::optional<gp_Dir> normalBeside(const TopoDS_Edge& edge, const TopoDS_Face& face, double t);
+
 // Whether two faces run into each other at an edge without a corner.
 bool smoothAt(const TopoDS_Edge& edge, const TopoDS_Face& a, const TopoDS_Face& b);
 
@@ -62,6 +65,8 @@ class SourceFinder {
 public:
     SourceFinder(const std::vector<kernel::NamedShape>& bodies, const ViewAxes& axes, double tolerance, const Box2& area);
     void find(ViewLine& line); // fills in body and edge or face
+    // The same for a line that may run along several edges: what each stretch of it is.
+    std::vector<ViewLine> findAll(ViewLine line);
     // Whether a smooth edge or a seam that `line` lies on is the outline of its faces: there the
     // surface runs along the line of sight. The kernel does not report those as outlines.
     bool onOutline(const ViewLine& line);
@@ -137,6 +142,8 @@ void joinPieces(std::vector<ViewLine>& lines, double tolerance);
 
 // Joins short lines of one kind that run on into each other into lines, arcs and polylines, whatever
 // their source (the mesh engine's output).
+// A line drawn from the mesh along a round or straight edge: as the edge is.
+void sharpen(ViewLine& line, const ViewAxes& axes);
 void joinChains(std::vector<ViewLine>& lines, double tolerance);
 
 } // namespace bl::drawing

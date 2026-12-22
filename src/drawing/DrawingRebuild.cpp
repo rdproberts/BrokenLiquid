@@ -243,7 +243,7 @@ bool showExploded(View& v, const std::shared_ptr<const doc::PartModel>& assemble
 }
 
 void rebuild(DrawingModel& model, assembly::PartCache& cache, const QString& folder) {
-    std::optional<std::map<QUuid, QString>> byId; // searched once, when a file is missing
+    std::optional<std::map<QUuid, QStringList>> byId; // searched once, when a file is missing
     for (Sheet& sheet : model.sheets) {
         const SheetFormat format = formatOf(model, sheet);
         bool wantsMass = false;
@@ -260,9 +260,10 @@ void rebuild(DrawingModel& model, assembly::PartCache& cache, const QString& fol
                 if (!byId) {
                     byId = assembly::partFilesIn(folder);
                 }
-                if (const auto it = byId->find(v.fileId); it != byId->end()) {
-                    spdlog::info("drawing: {} moved to {}", v.file.toStdString(), it->second.toStdString());
-                    v.file = it->second;
+                if (const QString now = assembly::movedFile(*byId, v.fileId, v.file, v.message); !now.isEmpty()) {
+                    spdlog::info("drawing: {} moved to {}", v.file.toStdString(), now.toStdString());
+                    v.file = now;
+                    v.state = v.message.isEmpty() ? ViewState::Ok : ViewState::Warning;
                 }
             }
             if (!QFileInfo::exists(v.file)) {

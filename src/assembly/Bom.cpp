@@ -28,33 +28,43 @@ QString quoted(const QString& text) {
 }
 
 // Adds the model's components to `items`; `top` is the top-level component they are in.
-void addItems(const AssemblyModel& model, BomKind kind, bool weigh, const QUuid& top, std::vector<BomItem>& items,
+void addItems(const AssemblyModel& model, BomKind kind, bool weigh, const std::vector<QUuid>& inside, std::vector<BomItem>& items,
               QMap<QString, size_t>& byFile) {
     for (const Component& c : model.components) {
         if (c.suppressed) {
             continue;
         }
-        const QUuid component = top.isNull() ? c.id : top;
+        std::vector<QUuid> path = inside;
+        path.push_back(c.id);
+        const QUuid component = path.front();
         if (kind == BomKind::PartsOnly && c.assembly) {
-            addItems(*c.assembly, kind, weigh, component, items, byFile);
+            addItems(*c.assembly, kind, weigh, path, items, byFile);
             continue;
         }
-        const QString key = QDir::cleanPath(c.file).toLower();
+        // A configuration is another part: another number, mass and material.
+        const QString configuration = c.assembly || !c.part || c.part->configurations.size() < 2 ? QString() : c.part->activeConfiguration;
+        const QString key = QDir::cleanPath(c.file).toLower() + QLatin1Char('|') + configuration;
         if (const auto known = byFile.constFind(key); known != byFile.constEnd()) {
             BomItem& item = items[*known];
             ++item.quantity;
             if (item.components.back() != component) {
                 item.components.push_back(component);
             }
+            item.paths.push_back(std::move(path));
             continue;
         }
         BomItem item;
         item.number = static_cast<int>(items.size()) + 1;
         item.quantity = 1;
         item.file = c.file;
+        item.configuration = configuration;
         item.assembly = c.assembly != nullptr;
         item.partNumber = QFileInfo(c.file).completeBaseName();
+        if (!c.configuration.isEmpty() && !configuration.isEmpty()) {
+            item.partNumber += QStringLiteral(" (%1)").arg(configuration);
+        }
         item.components.push_back(component);
+        item.paths.push_back(std::move(path));
         if (c.part) {
             for (const doc::CustomProperty& p : c.part->properties) {
                 if (plain(p.name) == QLatin1String("partnumber")) {

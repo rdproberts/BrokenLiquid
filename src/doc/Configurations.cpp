@@ -123,6 +123,38 @@ void recordConfigurationEdits(PartModel& m, const PartModel& previous) {
     }
 }
 
+void followRenamedVariables(PartModel& m, const PartModel& previous) {
+    if (m.equations.size() != previous.equations.size() || m.configurations != previous.configurations) {
+        return;
+    }
+    const auto has = [](const PartModel& in, const QString& name) {
+        return std::any_of(in.equations.begin(), in.equations.end(), [&](const auto& e) { return e.target.trimmed() == name; });
+    };
+    for (size_t i = 0; i < m.equations.size(); ++i) {
+        const QString from = previous.equations[i].target.trimmed(), to = m.equations[i].target.trimmed();
+        if (from != to && expr::isVariableName(from.toStdString()) && expr::isVariableName(to.toStdString()) && !has(m, from) &&
+            !has(previous, to)) {
+            renameConfigurationTargets(m, from, to);
+        }
+    }
+}
+
+QString configurationBroken(const PartModel& model, const PartModel& previous) {
+    PartModel now = model, before = previous;
+    for (const auto& row : model.configurations) {
+        now.activeConfiguration = before.activeConfiguration = row.name;
+        applyConfiguration(now);
+        if (now.configurationError.isEmpty()) {
+            continue;
+        }
+        applyConfiguration(before);
+        if (before.configurationError.isEmpty()) {
+            return row.name + QStringLiteral(" — ") + now.configurationError;
+        }
+    }
+    return {};
+}
+
 void restoreBase(PartModel& m) {
     auto& base = m.baseValues;
     if (!base.dimensions.empty()) {
@@ -204,8 +236,8 @@ void applyConfiguration(PartModel& m) {
                 found->suppressed = flag == "true" || flag == "1";
             }
         } else {
-            auto eq = std::find_if(m.equations.begin(), m.equations.end(),
-                                   [&](const auto& e) { return e.target.trimmed() == key; });
+            const auto eq = std::find_if(m.equations.begin(), m.equations.end(),
+                                         [&](const auto& e) { return e.target.trimmed() == key; });
             if (eq != m.equations.end()) {
                 eq->expression = text;
             } else if (std::any_of(values.begin(), values.end(), [&](const auto& v) { return v.name == key; })) {
@@ -219,14 +251,35 @@ void applyConfiguration(PartModel& m) {
         }
     }
     applyEquations(m);
+    // An equation that does not work without the row either is no fault of the row's.
+    std::optional<PartModel> without;
+    const auto alreadyWrong = [&](size_t i) {
+        if (i >= original.size() || row->cells.contains(original[i].target.trimmed())) {
+            return false;
+        }
+        if (!without) {
+            without = m;
+            without->equations = original;
+            for (const auto& value : values) {
+                if (!row->cells.contains(value.name)) {
+                    continue;
+                }
+                QMap<QString, double> old;
+                old.insert(value.name, value.value);
+                restoreDimensions(*without, old);
+            }
+            applyEquations(*without);
+        }
+        return !without->equations[i].error.isEmpty();
+    };
     for (size_t i = 0; i < m.equations.size(); ++i) {
-        auto& eq = m.equations[i];
-        if (!eq.error.isEmpty() && m.configurationError.isEmpty()) {
+        const auto& eq = m.equations[i];
+        if (!eq.error.isEmpty() && m.configurationError.isEmpty() && !alreadyWrong(i)) {
             m.configurationError = eq.target + QStringLiteral(" — ") + eq.error;
         }
-        if (i < original.size()) {
-            eq.expression = original[i].expression;
-        }
+    }
+    for (size_t i = 0; i < original.size(); ++i) {
+        m.equations[i].expression = original[i].expression;
     }
     m.equations.resize(original.size());
     QMap<QString, double> evaluated;
@@ -252,6 +305,9 @@ QString validateConfigurations(const PartModel& model, const std::vector<Configu
             return tr("Use unique configuration names without spaces at either end.");
         }
         names.insert(row.name);
+        if (const auto* old = configuration(model, row.name); old && *old == row) {
+            continue; // as it was: when it is broken, that does not hold up the others
+        }
         trial.activeConfiguration = row.name;
         applyConfiguration(trial);
         if (!trial.configurationError.isEmpty()) {

@@ -108,6 +108,11 @@ std::unique_ptr<doc::DocumentBase> loadDocument(const QString& path, const Units
 
 bool writeDocument(doc::DocumentBase& document, const QString& path, QString* error) {
     bool ok = false;
+    if (auto* assembly = qobject_cast<assembly::AssemblyDocument*>(&document); assembly && assembly->usesFile(path)) {
+        *error = tr("%1 is used in this assembly: save it under another name.").arg(QFileInfo(path).fileName());
+        return false;
+    }
+    doc::SavingAs as(document, path);
     if (auto* part = qobject_cast<doc::Document*>(&document)) {
         ok = doc::savePart(part->model(), path, error,
                            part->plainText() ? QByteArray() : doc::thumbnailOf(part->model()), part->plainText());
@@ -117,6 +122,7 @@ bool writeDocument(doc::DocumentBase& document, const QString& path, QString* er
         ok = drawing::saveDrawing(drawing->committed(), path, error, drawing::thumbnailOf(drawing->committed()));
     }
     if (ok) {
+        as.saved();
         document.setFilePath(path);
         document.setTitle(QFileInfo(path).completeBaseName());
         document.markSaved();

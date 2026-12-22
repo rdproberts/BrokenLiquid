@@ -56,7 +56,7 @@ std::vector<kernel::ThumbnailItem> itemsOf(const doc::DocumentBase& document) {
     if (const auto* part = qobject_cast<const doc::Document*>(&document)) {
         for (const doc::Body& body : part->model().bodies) {
             if (body.visible && !body.shape.IsNull()) {
-                const kernel::ExportBody whole = doc::exportBodyOf(body, part->model().color, false);
+                const kernel::ExportBody whole = doc::exportBodyOf(body, part->model(), false);
                 items.push_back({whole.shape, whole.color, whole.faces, gp_Trsf()});
             }
         }

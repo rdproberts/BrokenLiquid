@@ -2,6 +2,8 @@
 
 #include <QWidget>
 
+class QCheckBox;
+class QComboBox;
 class QFrame;
 class QLabel;
 class QListWidget;
@@ -20,6 +22,7 @@ public:
     HomePage(CommandRegistry& registry, QWidget* parent = nullptr);
 
     void refresh(); // re-reads recent files and first-run state from Settings
+    void settingsWereChanged(); // in the options: the first-run card shows them
 
 signals:
     void openRecentRequested(const QString& path);
@@ -28,6 +31,7 @@ signals:
 private:
     QWidget* makeActions();
     QWidget* makeFirstRun();
+    void showChoices(); // the first-run card shows what the settings say
     QWidget* makeLearn();
     QWidget* makeTips();
     QWidget* makeRecent();
@@ -40,6 +44,10 @@ private:
     QVBoxLayout* m_learn = nullptr; // the tutorials
     int m_pictureRun = 0;           // pictures of an earlier list are not wanted any more
     QWidget* m_firstRun = nullptr;
+    QComboBox* m_units = nullptr;
+    QComboBox* m_standard = nullptr;
+    QComboBox* m_theme = nullptr;
+    QCheckBox* m_updates = nullptr;
 };
 
 } // namespace bl::ui

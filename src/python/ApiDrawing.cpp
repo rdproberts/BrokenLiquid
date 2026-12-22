@@ -30,6 +30,12 @@ struct PyView {
     }
 };
 
+void warn(const QString& what) {
+    if (PyErr_WarnEx(PyExc_UserWarning, u8(what).c_str(), 2) < 0) {
+        throw py::error_already_set(); // warnings are errors in this run
+    }
+}
+
 drawing::DraftingStandard standardFrom(const std::string& name) {
     const QString text = q(name).trimmed().toLower();
     if (text == QLatin1String("iso")) {
@@ -240,6 +246,19 @@ std::vector<std::string> exportTo(const PyDrawing& d, const py::object& path) {
     const QStringList written = drawing::exportSheets(doc.model(), doc.title(), to, &error);
     if (!error.isEmpty()) {
         fail(error);
+    }
+    for (const drawing::Sheet& s : doc.model().sheets) {
+        for (const drawing::View& v : s.views) {
+            if (v.state != drawing::ViewState::Ok && !v.message.isEmpty()) {
+                warn(QStringLiteral("%1, %2: %3").arg(s.name, v.name, v.message));
+            }
+        }
+        const auto lost = std::count_if(s.annotations.begin(), s.annotations.end(), [](const drawing::Annotation& n) {
+            return n.state == drawing::AnnotationState::Dangling;
+        });
+        if (lost > 0) {
+            warn(QStringLiteral("%1: %2 annotation(s) lost what they were attached to; they say what they last did, in red.").arg(s.name).arg(lost));
+        }
     }
     std::vector<std::string> files;
     for (const QString& f : written) {

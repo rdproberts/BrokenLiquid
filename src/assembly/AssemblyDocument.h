@@ -13,6 +13,7 @@
 
 #include <functional>
 #include <optional>
+#include <set>
 
 namespace bl::assembly {
 
@@ -29,6 +30,10 @@ public:
     const AssemblyModel& model() const { return m_model; }
     PartCache& cache() { return m_cache; }
     Units units() const override { return m_model.units; }
+    QUuid fileId() const override { return m_model.fileId; }
+    void setFileId(const QUuid& id) override;
+    // Parts made in place refer to the assembly by it: they go on following a copy.
+    bool keepsFileId() const override;
 
     // Runs `change` on a copy of the model. If it returns true and changed what the assembly is made
     // of, the copy is rebuilt (new parts opened, mates solved) and becomes current, with an undo
@@ -59,7 +64,7 @@ public:
     // Use the open part's unsaved changes when editing in context.
     void watchPart(doc::Document& part);
     // Whether a component uses the part or assembly file at `path`, itself or inside a sub-assembly.
-    bool usesFile(const QString& path) const;
+    bool usesFile(const QString& path) const { return assembly::usesFile(m_model, path); }
 
     bool canUndo() const override { return m_history.canUndo(); }
     bool canRedo() const override { return m_history.canRedo(); }
@@ -82,10 +87,12 @@ public:
 private:
     QString folder() const;
     void setModel(AssemblyModel model);
+    void rebuildParts(AssemblyModel& model); // with the open parts as they are now
 
     AssemblyModel m_model;
     PartCache& m_cache;
     std::vector<QPointer<doc::Document>> m_openParts;
+    std::set<QString> m_unsaved; // the files of open parts with unsaved changes
     bool m_refreshing = false;
     UndoHistory<AssemblyModel> m_history;
     std::optional<AssemblyModel> m_dragStart;

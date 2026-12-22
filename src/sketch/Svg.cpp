@@ -9,6 +9,7 @@
 #include <numbers>
 #include <optional>
 #include <string>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -222,6 +223,8 @@ std::string decoded(std::string_view v) {
 class Xml {
 public:
     explicit Xml(std::string_view text) : m_s(text) {}
+    size_t position() const { return m_i; }  // after the tag read last
+    size_t tagStart() const { return m_start; } // where that began
 
     // The next start or end tag; false at the end of the text, or with `error` when it is cut short.
     bool next(Tag& tag, std::string& error) {
@@ -278,6 +281,7 @@ public:
                 m_i = j + 1;
                 continue;
             }
+            m_start = m_i;
             return tagAt(tag, error);
         }
     }
@@ -351,7 +355,7 @@ private:
     }
 
     std::string_view m_s;
-    size_t m_i = 0;
+    size_t m_i = 0, m_start = 0;
 };
 
 // --- Drawing -------------------------------------------------------------------------------------------
@@ -403,14 +407,46 @@ public:
     explicit Reader(Sketch& sketch) : m_sketch(sketch) {}
 
     SvgImport run(std::string_view svg) {
+        m_svg = svg;
         Xml xml(svg);
         Tag tag;
+        if (!xml.next(tag, m_result.error) || tag.closing || tag.name != "svg") {
+            if (m_result.error.empty()) {
+                m_result.error = "This is not an SVG drawing.";
+            }
+            return m_result;
+        }
+        const Affine root = rootTransform(tag);
+        if (!tag.empty) {
+            walk(xml, root);
+        }
+        if (m_result.error.empty() && m_tags > kMaxTags) {
+            m_result.error = "The SVG file places its elements inside each other too many times to be read.";
+        }
+        if (m_result.error.empty() && m_result.curves() == 0) {
+            m_result.error = "The SVG file has no outlines to use. Text has to be turned into paths first.";
+        }
+        if (m_result.error.empty()) {
+            // A thousandth of the drawing's unit, but nothing that can be seen.
+            joinEnds(m_sketch, m_ends, std::min(1e-3 * m_unit, 0.0254));
+        }
+        return m_result;
+    }
+
+private:
+    static constexpr int kMaxTags = 2'000'000; // copies of copies counted each time
+    static constexpr int kMaxDepth = 24;       // copies inside copies
+
+    bool full() const { return m_result.curves() >= kMaxCurves || m_tags > kMaxTags; }
+
+    // Draws the elements that follow in `xml`, inside one placed at `outer`, to the end of the text.
+    void walk(Xml& xml, const Affine& outer, int depth = 0) {
         struct Level {
             Affine t;
             bool skip = false;
         };
         std::vector<Level> stack;
-        bool root = false;
+        Tag tag;
         while (!full() && xml.next(tag, m_result.error)) {
             if (tag.closing) {
                 if (!stack.empty()) {
@@ -418,20 +454,14 @@ public:
                 }
                 continue;
             }
-            Level level = stack.empty() ? Level{} : stack.back();
-            if (!root) {
-                if (tag.name != "svg") {
-                    m_result.error = "This is not an SVG drawing.";
-                    return m_result;
-                }
-                root = true;
-                level.t = rootTransform(tag);
-            } else if (!level.skip) {
+            ++m_tags;
+            Level level = stack.empty() ? Level{outer} : stack.back();
+            if (!level.skip) {
                 if (hidden(tag)) {
                     level.skip = true;
                 } else if (leftOut(tag.name)) {
                     level.skip = true;
-                    if (tag.name == "text" || tag.name == "image" || tag.name == "use" || tag.name == "foreignObject") {
+                    if (tag.name == "text" || tag.name == "image" || tag.name == "foreignObject") {
                         ++m_result.skipped;
                     }
                 } else {
@@ -441,24 +471,97 @@ public:
                     if (tag.name == "svg") { // a drawing inside the drawing, where it is placed
                         level.t = level.t * Affine{1, 0, 0, 1, tag.number("x"), tag.number("y")};
                     }
-                    draw(tag, level.t);
+                    if (tag.name == "use") {
+                        copy(tag, level.t, depth);
+                    } else {
+                        draw(tag, level.t);
+                    }
                 }
             }
             if (!tag.empty) {
                 stack.push_back(level);
             }
         }
-        if (m_result.error.empty() && !root) {
-            m_result.error = "This is not an SVG drawing.";
-        }
-        if (m_result.error.empty()) {
-            joinEnds(m_sketch, m_ends, 1e-3 * m_unit); // a thousandth of the drawing's unit
-        }
-        return m_result;
     }
 
-private:
-    bool full() const { return m_result.curves() >= kMaxCurves; }
+    // <use>: the element it names once more, moved by its x and y.
+    void copy(const Tag& use, Affine t, int depth) {
+        std::string_view name = trimmed(use.get("href").value_or(""));
+        if (!name.starts_with('#') || depth >= kMaxDepth) {
+            ++m_result.skipped;
+            return;
+        }
+        const auto found = elements().find(std::string(name.substr(1)));
+        if (found == elements().end()) {
+            ++m_result.skipped;
+            return;
+        }
+        t = t * Affine{1, 0, 0, 1, use.number("x"), use.number("y")};
+        const std::string_view text = m_svg.substr(found->second.first, found->second.second - found->second.first);
+        Xml xml(text);
+        Tag tag;
+        if (!xml.next(tag, m_result.error)) {
+            return;
+        }
+        if (tag.name != "symbol" && tag.name != "svg") {
+            Xml whole(text);
+            walk(whole, t, depth + 1);
+            return;
+        }
+        // A symbol's own box is fitted into the size asked for (or the drawing's), in the middle.
+        const std::vector<double> box = tag.get("viewBox") ? numbersIn(*tag.get("viewBox")) : std::vector<double>{};
+        if (box.size() == 4 && box[2] > 0.0 && box[3] > 0.0) {
+            const auto size = [&](const char* key, double whole) {
+                const std::string_view v = trimmed(use.get(key).value_or(tag.get(key).value_or("100%")));
+                Numbers n{v};
+                const double x = n.number().value_or(100.0);
+                return v.ends_with('%') ? whole * x / 100.0 : x;
+            };
+            const double w = size("width", m_width), h = size("height", m_height);
+            const auto keep = tag.get("preserveAspectRatio");
+            double sx = w / box[2], sy = h / box[3];
+            if (!(keep && trimmed(*keep).starts_with("none"))) {
+                sx = sy = std::min(sx, sy);
+            }
+            if (!(sx > 0.0 && sy > 0.0)) {
+                return; // no size: not drawn
+            }
+            t = t * Affine{sx, 0, 0, sy, (w - sx * box[2]) / 2.0 - sx * box[0], (h - sy * box[3]) / 2.0 - sy * box[1]};
+        }
+        if (!tag.empty) {
+            walk(xml, t, depth + 1);
+        }
+    }
+
+    // Where each element with a name begins and ends in the text.
+    const std::unordered_map<std::string, std::pair<size_t, size_t>>& elements() {
+        if (m_indexed) {
+            return m_elements;
+        }
+        m_indexed = true;
+        std::vector<std::pair<std::string, size_t>> open;
+        Xml xml(m_svg);
+        Tag tag;
+        std::string ignored;
+        while (xml.next(tag, ignored)) {
+            if (tag.closing) {
+                if (!open.empty()) {
+                    if (!open.back().first.empty()) {
+                        m_elements.try_emplace(open.back().first, open.back().second, xml.position());
+                    }
+                    open.pop_back();
+                }
+                continue;
+            }
+            const std::string id(tag.get("id").value_or(""));
+            if (!tag.empty) {
+                open.emplace_back(id, xml.tagStart());
+            } else if (!id.empty()) {
+                m_elements.try_emplace(id, xml.tagStart(), xml.position());
+            }
+        }
+        return m_elements;
+    }
 
     static bool hidden(const Tag& tag) {
         if (tag.get("display") == std::optional<std::string_view>("none")) {
@@ -479,7 +582,7 @@ private:
     static bool leftOut(const std::string& name) {
         static const char* const names[] = {"defs",   "symbol", "clipPath", "mask",   "marker",        "pattern",
                                             "linearGradient", "radialGradient", "filter", "style", "script",
-                                            "metadata", "title", "desc", "text", "image", "use", "foreignObject"};
+                                            "metadata", "title", "desc", "text", "image", "foreignObject"};
         return std::any_of(std::begin(names), std::end(names), [&](const char* n) { return name == n; });
     }
 
@@ -510,6 +613,8 @@ private:
             sx = sy = kPixel;
         }
         m_unit = std::min(sx, sy);
+        m_width = box.size() == 4 && box[2] > 0.0 ? box[2] : width.value_or(100.0 * kPixel) / kPixel;
+        m_height = box.size() == 4 && box[3] > 0.0 ? box[3] : height.value_or(100.0 * kPixel) / kPixel;
         return {sx, 0.0, 0.0, -sy, 0.0, 0.0};
     }
 
@@ -824,6 +929,11 @@ private:
     SvgImport m_result;
     std::vector<Id> m_ends;
     double m_unit = kPixel;
+    double m_width = 100.0, m_height = 100.0; // of the drawing, in its units
+    std::string_view m_svg;
+    std::unordered_map<std::string, std::pair<size_t, size_t>> m_elements; // by id
+    bool m_indexed = false;
+    int m_tags = 0;
 };
 
 } // namespace

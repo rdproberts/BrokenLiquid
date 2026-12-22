@@ -665,7 +665,9 @@ DxfImport addDxf(Sketch& sketch, std::string_view dxf) {
         result.error = "The DXF file has no lines, arcs, circles or splines in its model.";
         return result;
     }
-    builder.join(1e-3 * scale); // a thousandth of the drawing's unit
+    // A thousandth of the drawing's unit, but nothing that can be seen: a drawing in metres has gaps
+    // smaller than a millimetre that are meant.
+    builder.join(std::min(1e-3 * scale, 0.0254));
     sketch = std::move(out);
     return result;
 }

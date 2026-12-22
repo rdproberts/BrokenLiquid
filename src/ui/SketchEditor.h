@@ -216,6 +216,7 @@ private:
     std::vector<std::vector<P2>> textPreview(const Snap& at) const;
     Id placeText(const Snap& at);
     void layoutTextSpec();
+    bool layOut(sketch::Text& text);
     // Changes a text as `change` says, laid out again if its words, font or size changed. `typing`:
     // one undo step for a run of them, and the panel (with the words being typed) is kept.
     void editText(Id text, const std::function<void(sketch::Text&)>& change, bool typing = false);

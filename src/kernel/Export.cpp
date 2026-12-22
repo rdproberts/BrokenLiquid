@@ -14,6 +14,7 @@
 #include <BRep_Tool.hxx>
 #include <Bnd_Box.hxx>
 #include <IFSelect_ReturnStatus.hxx>
+#include <IGESBasic_Name.hxx>
 #include <IGESCAFControl_Writer.hxx>
 #include <IGESData_GlobalSection.hxx>
 #include <IGESData_IGESModel.hxx>
@@ -24,6 +25,9 @@
 #include <STEPCAFControl_Writer.hxx>
 #include <Standard_Failure.hxx>
 #include <StlAPI_Writer.hxx>
+#include <TransferBRep.hxx>
+#include <TransferBRep_ShapeMapper.hxx>
+#include <Transfer_FinderProcess.hxx>
 #include <TCollection_HAsciiString.hxx>
 #include <TDataStd_Name.hxx>
 #include <TDocStd_Document.hxx>
@@ -52,6 +56,7 @@
 #include <fstream>
 #include <limits>
 #include <numbers>
+#include <set>
 #include <unordered_map>
 
 namespace bl::kernel {
@@ -135,7 +140,56 @@ void writeStep(const std::vector<ExportBody>& bodies, const std::filesystem::pat
     closeDocument(doc);
 }
 
-void writeIges(const std::vector<ExportBody>& bodies, const std::filesystem::path& file, ExportResult& result) {
+// The names as UTF-8: the writer puts underscores for what is not Latin, and the first eight letters,
+// as bytes, where the format wants plain ones.
+void nameEntities(const IGESCAFControl_Writer& writer, const std::vector<ExportBody>& bodies) {
+    const Handle(Transfer_FinderProcess) made = writer.TransferProcess();
+    for (const ExportBody& body : bodies) {
+        Handle(IGESData_IGESEntity) entity;
+        if (!made->FindTypedTransient(TransferBRep::ShapeMapper(made, body.shape), STANDARD_TYPE(IGESData_IGESEntity), entity)) {
+            continue;
+        }
+        if (std::all_of(body.name.begin(), body.name.end(), [](unsigned char c) { return c >= 32 && c < 127; })) {
+            continue; // written as it is
+        }
+        std::string label;
+        for (const unsigned char c : body.name) {
+            if (c >= 32 && c < 127 && label.size() < 8) {
+                label += static_cast<char>(c);
+            }
+        }
+        label.insert(0, 8 - label.size(), ' ');
+        entity->SetLabel(new TCollection_HAsciiString(label.c_str()));
+        for (int i = 1; i <= entity->NbTypedProperties(STANDARD_TYPE(IGESBasic_Name)); ++i) {
+            const Handle(IGESBasic_Name) name =
+                Handle(IGESBasic_Name)::DownCast(entity->TypedProperty(STANDARD_TYPE(IGESBasic_Name), i));
+            if (!name.IsNull()) {
+                name->Init(1, new TCollection_HAsciiString(body.name.c_str()));
+            }
+        }
+    }
+}
+
+// The same shape in several places gets its colour in one of them only: each a shape of its own.
+std::vector<ExportBody> ownShapes(std::vector<ExportBody> bodies) {
+    std::set<const TopoDS_TShape*> seen;
+    for (ExportBody& body : bodies) {
+        if (seen.insert(body.shape.TShape().get()).second && body.shape.Location().IsIdentity()) {
+            continue;
+        }
+        const gp_Trsf at = body.shape.Location().Transformation();
+        BRepBuilderAPI_Copy copy(body.shape.Located(TopLoc_Location()), true, false);
+        for (auto& [face, color] : body.faces) {
+            const TopoDS_Shape now = copy.ModifiedShape(face.Moved(TopLoc_Location(at.Inverted())));
+            face = TopoDS::Face(now.Moved(TopLoc_Location(at)));
+        }
+        body.shape = copy.Shape().Moved(TopLoc_Location(at));
+    }
+    return bodies;
+}
+
+void writeIges(const std::vector<ExportBody>& given, const std::filesystem::path& file, ExportResult& result) {
+    const std::vector<ExportBody> bodies = ownShapes(given);
     Handle(TDocStd_Document) doc = makeDocument(bodies);
     IGESCAFControl_Writer writer;
     // The header would name the Windows user.
@@ -151,7 +205,11 @@ void writeIges(const std::vector<ExportBody>& bodies, const std::filesystem::pat
     writer.SetColorMode(true);
     writer.SetNameMode(true);
     std::ofstream out(file, std::ios::binary | std::ios::trunc);
-    if (!writer.Transfer(doc)) {
+    const bool converted = writer.Transfer(doc);
+    if (converted) {
+        nameEntities(writer, bodies);
+    }
+    if (!converted) {
         result.error = "The bodies could not be converted to IGES.";
     } else if (!out || !writer.Write(out) || !out.flush()) {
         result.error = "The IGES file could not be written.";
@@ -259,9 +317,8 @@ void writeGlb(const std::vector<ExportBody>& bodies, const std::filesystem::path
     json accessors = json::array(), views = json::array(), meshes = json::array(), materials = json::array();
     json children = json::array(), nodes = json::array();
 
-    // Node 0 turns the model's Z-up millimetres into glTF's Y-up metres.
-    const double h = std::sqrt(0.5);
-    nodes.push_back({{"name", "BrokenLiquid"}, {"rotation", {-h, 0.0, 0.0, h}}, {"scale", {0.001, 0.001, 0.001}}});
+    // Node 0 turns the model's millimetres into glTF's metres. Up is Y in both.
+    nodes.push_back({{"name", "BrokenLiquid"}, {"scale", {0.001, 0.001, 0.001}}});
 
     auto addView = [&](const auto& data, int target) {
         const std::size_t offset = bin.size();

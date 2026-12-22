@@ -136,6 +136,15 @@ void describeFace(AnchorGeometry& g, const View& view, const TopoDS_Face& face) 
     }
 }
 
+template <typename Of>
+void addSeen(AnchorGeometry& g, const View& view, Of of) {
+    for (const ViewLine& l : view.projection->lines) {
+        if (!l.hidden() && of(l)) {
+            g.seen.push_back(l.curve);
+        }
+    }
+}
+
 void describeSketch(AnchorGeometry& g, const View& view, const Anchor& anchor) {
     const doc::SketchFeature* s = view.part ? view.part->sketch(anchor.sketch) : nullptr;
     if (!s) {
@@ -222,6 +231,7 @@ AnchorGeometry geometryOf(const View& view, const Anchor& anchor) {
             g.status = r.status;
             if (g.found()) {
                 describeEdge(g, view, r.edge, anchor);
+                addSeen(g, view, [&r](const ViewLine& l) { return !l.edge.IsNull() && l.edge.IsSame(r.edge); });
             }
             break;
         }
@@ -230,6 +240,7 @@ AnchorGeometry geometryOf(const View& view, const Anchor& anchor) {
             g.status = r.status;
             if (g.found()) {
                 describeFace(g, view, r.face);
+                addSeen(g, view, [&r](const ViewLine& l) { return !l.face.IsNull() && l.face.IsSame(r.face); });
             }
             break;
         }
@@ -499,6 +510,9 @@ void resolveAnnotations(const DrawingModel& model, Sheet& sheet) {
                 n.message = QObject::tr("It was attached again to geometry that looks the same. Check it.");
             }
         }
+        if (n.type == AnnotationType::HoleCallout && view->part && n.state != AnnotationState::Dangling) {
+            n.said = holeText(model, *view, n.anchors[0], n.count);
+        }
         if (n.type != AnnotationType::Dimension || n.state == AnnotationState::Dangling) {
             continue;
         }
@@ -700,7 +714,10 @@ QString textOf(const DrawingModel& model, const Sheet& sheet, const Annotation& 
     case AnnotationType::Note: return withFields(n.text, model, sheet, {});
     case AnnotationType::HoleCallout: {
         const View* view = sheet.view(n.view);
-        QString hole = view && view->part ? holeText(*view, n.anchors[0], n.count) : QString();
+        QString hole = view && view->part ? holeText(model, *view, n.anchors[0], n.count) : QString();
+        if (hole.isEmpty() && (!view || !view->part || n.state == AnnotationState::Dangling)) {
+            hole = n.said;
+        }
         if (hole.isEmpty() && n.geometry[0] && n.geometry[0]->radius > 0.0) {
             hole = (n.count > 1 ? QStringLiteral("%1× ").arg(n.count) : QString()) + QStringLiteral("Ø") +
                    lengthText(2.0 * n.geometry[0]->radius, model, n.decimals);
@@ -712,7 +729,7 @@ QString textOf(const DrawingModel& model, const Sheet& sheet, const Annotation& 
             return n.text;
         }
         const View* view = sheet.view(n.view);
-        const int number = view ? itemNumber(sheet, *view, n.component) : 0;
+        const int number = view ? itemNumber(model, sheet, *view, n.component, &n.anchors[0]) : 0;
         return number > 0 ? QString::number(number) : QStringLiteral("?");
     }
     default: return n.text;
@@ -734,13 +751,13 @@ std::vector<std::string> namesOf(const Anchor& anchor) {
 
 } // namespace
 
-const doc::Feature* holeOf(const View& view, const Anchor& anchor) {
+static const doc::Feature* makerOf(const View& view, const Anchor& anchor, doc::FeatureType type) {
     if (!view.part) {
         return nullptr;
     }
     const std::vector<std::string> names = namesOf(anchor);
     for (const doc::Feature& f : view.part->features) {
-        if (f.type != doc::FeatureType::Hole) {
+        if (f.type != type) {
             continue;
         }
         // "<hole>/<point>/Wall", or "<pattern>/<n>/<hole>/..." for copies. A face the hole only cuts
@@ -756,43 +773,96 @@ const doc::Feature* holeOf(const View& view, const Anchor& anchor) {
     return nullptr;
 }
 
-QString holeText(const View& view, const Anchor& anchor, int count) {
-    const doc::Feature* hole = holeOf(view, anchor);
-    return hole ? doc::holeCallout(hole->hole, count) : QString();
+const doc::Feature* holeOf(const View& view, const Anchor& anchor) { return makerOf(view, anchor, doc::FeatureType::Hole); }
+const doc::Feature* threadOf(const View& view, const Anchor& anchor) { return makerOf(view, anchor, doc::FeatureType::Thread); }
+
+QString holeText(const DrawingModel& model, const View& view, const Anchor& anchor, int count) {
+    const doc::HoleStandard units = model.units.system == UnitSystem::Inch ? doc::HoleStandard::Inch : doc::HoleStandard::Metric;
+    if (const doc::Feature* hole = holeOf(view, anchor)) {
+        return doc::holeCallout(hole->hole, count, units);
+    }
+    const doc::Feature* thread = threadOf(view, anchor);
+    return thread ? (count > 1 ? QStringLiteral("%1× ").arg(count) : QString()) + doc::threadCallout(thread->thread, units)
+                  : QString();
 }
 
-QUuid componentOf(const View& view, int body) {
+// The components a face is of, as the assembly names it: "<component>|<component inside it>|...|<face>".
+static std::vector<QUuid> pathOf(const std::string& name) {
+    std::vector<QUuid> path;
+    for (size_t from = 0, bar = 0; (bar = name.find('|', from)) != std::string::npos; from = bar + 1) {
+        const QUuid id = QUuid::fromString(QString::fromStdString(name.substr(from, bar - from)));
+        if (id.isNull()) {
+            break;
+        }
+        path.push_back(id);
+    }
+    return path;
+}
+
+std::vector<QUuid> componentPathOf(const View& view, int body) {
     if (!view.assembly || !view.projection || body < 0 || body >= static_cast<int>(view.projection->bodies.size())) {
         return {};
     }
-    const kernel::NamedShape& shape = view.projection->bodies[body];
-    for (const auto& [face, name] : shape.faces) { // "<component>|..."
-        if (const size_t bar = name.find('|'); bar != std::string::npos) {
-            return QUuid::fromString(QString::fromStdString(name.substr(0, bar)));
+    for (const auto& [face, name] : view.projection->bodies[body].faces) {
+        if (std::vector<QUuid> path = pathOf(name); !path.empty()) {
+            return path;
         }
     }
     return {};
 }
 
-namespace {
+QUuid componentOf(const View& view, int body) {
+    const std::vector<QUuid> path = componentPathOf(view, body);
+    return path.empty() ? QUuid() : path.front();
+}
 
-assembly::BomKind bomKindOn(const Sheet& sheet, const View& view) {
-    for (const Annotation& n : sheet.annotations) {
-        const View* shown = n.type == AnnotationType::Table && n.bom ? sheet.view(n.view) : nullptr;
-        if (shown && shown->file == view.file) {
-            return n.bomKind;
+bool isItemAt(const assembly::BomItem& item, const std::vector<QUuid>& path) {
+    return std::any_of(item.paths.begin(), item.paths.end(), [&path](const std::vector<QUuid>& p) {
+        return p.size() <= path.size() && std::equal(p.begin(), p.end(), path.begin());
+    });
+}
+
+assembly::BomKind bomKindOn(const DrawingModel& model, const Sheet& sheet, const View& view) {
+    const auto tableOn = [&view](const Sheet& s) -> const Annotation* {
+        for (const Annotation& n : s.annotations) {
+            const View* shown = n.type == AnnotationType::Table && n.bom ? s.view(n.view) : nullptr;
+            if (shown && shown->file == view.file) {
+                return &n;
+            }
+        }
+        return nullptr;
+    };
+    if (const Annotation* own = tableOn(sheet)) {
+        return own->bomKind;
+    }
+    for (const Sheet& s : model.sheets) {
+        if (const Annotation* other = tableOn(s)) {
+            return other->bomKind;
         }
     }
     return assembly::BomKind::TopLevel;
 }
 
-} // namespace
-
-int itemNumber(const Sheet& sheet, const View& view, const QUuid& component) {
+int itemNumber(const DrawingModel& model, const Sheet& sheet, const View& view, const QUuid& component, const Anchor* on) {
     if (!view.assembly) {
         return 0;
     }
-    for (const assembly::BomItem& item : assembly::billOfMaterials(*view.assembly, bomKindOn(sheet, view), false)) {
+    std::vector<QUuid> path{component};
+    if (on) {
+        for (const std::string& name : namesOf(*on)) {
+            if (std::vector<QUuid> named = pathOf(name); !named.empty() && named.front() == component) {
+                path = std::move(named);
+                break;
+            }
+        }
+    }
+    const std::vector<assembly::BomItem> items = assembly::billOfMaterials(*view.assembly, bomKindOn(model, sheet, view), false);
+    for (const assembly::BomItem& item : items) {
+        if (isItemAt(item, path)) {
+            return item.number;
+        }
+    }
+    for (const assembly::BomItem& item : items) {
         if (std::find(item.components.begin(), item.components.end(), component) != item.components.end()) {
             return item.number;
         }
@@ -1159,6 +1229,38 @@ void drawCentreline(Pen& pen, const View& view, const AnchorGeometry& a, const A
     }
 }
 
+// `tip`, or when it is on a part of the edge that is hidden, the place nearest to `text` that is not (sheet
+// coordinates): a little in from where the edge goes out of sight, as something else begins there.
+P2 seenTip(const View& view, const AnchorGeometry& g, P2 tip, P2 text) {
+    const P2 at = view.fromSheet(tip), from = view.fromSheet(text);
+    const double near_ = 0.05 / view.drawnScale;
+    const Curve2* best = nullptr;
+    double least = 0.0;
+    P2 found;
+    for (const Curve2& c : g.seen) {
+        P2 q;
+        if (distanceTo(c, at, &q) < near_) {
+            return tip;
+        }
+        const double d = distanceTo(c, from, &q);
+        if (!best || d < least) {
+            best = &c;
+            least = d;
+            found = q;
+        }
+    }
+    if (!best) {
+        return tip;
+    }
+    const double in = std::min(0.5, 2.0 / view.drawnScale / std::max(best->length(), 1e-9));
+    if (sketch::length(found - best->at(0.0)) < near_) {
+        found = best->at(in);
+    } else if (sketch::length(found - best->at(1.0)) < near_) {
+        found = best->at(1.0 - in);
+    }
+    return view.toSheet(found);
+}
+
 // Where on the curve a leader from `text` points (sheet coordinates).
 P2 tipOn(const View& view, const AnchorGeometry& g, P2 text) {
     P2 tip;
@@ -1171,7 +1273,7 @@ P2 tipOn(const View& view, const AnchorGeometry& g, P2 text) {
         const P2 side = sketch::perpendicular(g.axis) * (g.radius * view.drawnScale);
         tip = tip + side * (sketch::dot(text - tip, side) >= 0.0 ? 1.0 : -1.0);
     }
-    return tip;
+    return seenTip(view, g, tip, text);
 }
 
 // Notes and callouts: lines of text around `text`, with a leader when there is something to point at.
@@ -1194,7 +1296,7 @@ void drawNote(Pen& pen, const Style& style, const View* view, const AnchorGeomet
                 const double half = 0.5 * g->curve->sweep, middle = g->curve->start + half;
                 angle = middle + std::clamp(std::remainder(angle - middle, 2.0 * kPi), -half, half);
             }
-            tip = c + unit(angle) * r;
+            tip = seenTip(*view, *g, c + unit(angle) * r, text);
         } else if (g->curve) {
             tip = tipOn(*view, *g, text);
         } else {
@@ -1306,7 +1408,8 @@ std::vector<Item> itemsOf(const DrawingModel& model, const Sheet& sheet, const A
         }
         return Layer::Visible;
     };
-    Pen pen(n, mark                                ? Layer::Centre
+    Pen pen(n, n.state == AnnotationState::Dangling ? Layer::Lost
+               : mark                              ? Layer::Centre
                : n.type == AnnotationType::Table  ? Layer::Table
                : n.type == AnnotationType::Sketch ? sketchLayer()
                                                   : Layer::Dimension);

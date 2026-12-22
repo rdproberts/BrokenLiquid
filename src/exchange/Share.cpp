@@ -74,15 +74,16 @@ struct Builder {
         }
     }
 
-    void append(const assembly::AssemblyModel& a, int parent) {
+    // `exploded`: as the assembly shared shows itself; the ones in it are put together.
+    void append(const assembly::AssemblyModel& a, int parent, bool exploded = true) {
         for (const auto& c : a.components) {
             if (c.hidden || c.suppressed || !c.part) {
                 continue;
             }
             const int index = static_cast<int>(model.nodes.size());
-            model.nodes.push_back({c.name.toStdString(), parent, -1, c.shown(), c.transparent});
+            model.nodes.push_back({c.name.toStdString(), parent, -1, exploded ? c.shown() : c.placement.trsf(), c.transparent});
             if (c.assembly) {
-                append(*c.assembly, index);
+                append(*c.assembly, index, false);
             } else {
                 append(*c.part, index);
             }

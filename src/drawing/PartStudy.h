@@ -26,6 +26,11 @@ struct SquareView {
 };
 std::optional<SquareView> squareView(const View& view);
 
+// Whether two axes are on one line, whichever way each points.
+inline bool sameLine(const gp_Ax1& a, const gp_Ax1& b, double angular, double linear) {
+    return a.IsCoaxial(b, angular, linear) || a.IsCoaxial(b.Reversed(), angular, linear);
+}
+
 // One cylinder of the part (its faces may be several).
 struct Round {
     gp_Ax1 axis;
@@ -39,6 +44,7 @@ struct Round {
     int tangents = 0;            // flat neighbours it runs into smoothly, per ...
     std::array<std::optional<double>, 3> beside; // ... axis: their place along it
     int feature = -1;            // index of the Hole feature that made it
+    bool threaded = false;       // has a thread cut into it: many small pieces, taken together
     bool swept = false;          // from a sweep or loft: its sketches say what it is
     std::string original, copy;  // its face's name, and which copy of it this is when it was patterned
     std::vector<TopoDS_Face> faces;
@@ -53,6 +59,7 @@ struct Slope {
     std::array<std::array<double, 3>, 2> ends = {}; // two points across it, as model coordinates
     double along = 0.0, angle = 0.0;    // as a chamfer: how far along the axis, and its angle to it
     bool drafted = false;               // a draft note says its angle
+    bool corner = true;                 // takes the corner off two faces nearly square to each other
     TopoDS_Face face;
 };
 

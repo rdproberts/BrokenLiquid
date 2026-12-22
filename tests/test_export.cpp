@@ -261,9 +261,11 @@ TEST(Export, ImportedColoursStayWithThePart) {
 
 TEST(Export, APartsColourIsExported) {
     doc::Body plain;
-    EXPECT_NEAR(doc::exportColor(plain, QColor(255, 0, 0))[0], 1.0, 1e-6);
+    doc::PartModel part;
+    part.color = QColor(255, 0, 0);
+    EXPECT_NEAR(doc::exportColor(plain, part)[0], 1.0, 1e-6);
     plain.color = QColor(0, 255, 0);
-    EXPECT_NEAR(doc::exportColor(plain, QColor(255, 0, 0))[0], 0.0, 1e-6);
+    EXPECT_NEAR(doc::exportColor(plain, part)[0], 0.0, 1e-6);
 }
 
 TEST(Export, BinaryStlHasEveryTriangle) {
