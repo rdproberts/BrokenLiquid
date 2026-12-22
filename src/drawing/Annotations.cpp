@@ -792,7 +792,7 @@ int itemNumber(const Sheet& sheet, const View& view, const QUuid& component) {
     if (!view.assembly) {
         return 0;
     }
-    for (const assembly::BomItem& item : assembly::billOfMaterials(*view.assembly, bomKindOn(sheet, view))) {
+    for (const assembly::BomItem& item : assembly::billOfMaterials(*view.assembly, bomKindOn(sheet, view), false)) {
         if (std::find(item.components.begin(), item.components.end(), component) != item.components.end()) {
             return item.number;
         }
@@ -819,7 +819,7 @@ std::vector<QStringList> tableRows(const DrawingModel& model, const Sheet& sheet
         return rows;
     }
     if (view && view->assembly) {
-        for (const assembly::BomItem& item : assembly::billOfMaterials(*view->assembly, table.bomKind)) {
+        for (const assembly::BomItem& item : assembly::billOfMaterials(*view->assembly, table.bomKind, false)) {
             rows.push_back({QString::number(item.number),
                             item.partNumber.isEmpty() ? QFileInfo(item.file).completeBaseName() : item.partNumber,
                             item.description, item.material, QString::number(item.quantity)});

@@ -28,7 +28,7 @@ QString quoted(const QString& text) {
 }
 
 // Adds the model's components to `items`; `top` is the top-level component they are in.
-void addItems(const AssemblyModel& model, BomKind kind, const QUuid& top, std::vector<BomItem>& items,
+void addItems(const AssemblyModel& model, BomKind kind, bool weigh, const QUuid& top, std::vector<BomItem>& items,
               QMap<QString, size_t>& byFile) {
     for (const Component& c : model.components) {
         if (c.suppressed) {
@@ -36,7 +36,7 @@ void addItems(const AssemblyModel& model, BomKind kind, const QUuid& top, std::v
         }
         const QUuid component = top.isNull() ? c.id : top;
         if (kind == BomKind::PartsOnly && c.assembly) {
-            addItems(*c.assembly, kind, component, items, byFile);
+            addItems(*c.assembly, kind, weigh, component, items, byFile);
             continue;
         }
         const QString key = QDir::cleanPath(c.file).toLower();
@@ -68,8 +68,10 @@ void addItems(const AssemblyModel& model, BomKind kind, const QUuid& top, std::v
                 }
             }
             item.material = c.part->material.name;
-            const MassSummary mass = massOf(c);
-            item.mass = mass.weighed() ? mass.mass : 0.0;
+            if (weigh) {
+                const MassSummary mass = massOf(c);
+                item.mass = mass.weighed() ? mass.mass : 0.0;
+            }
         }
         byFile.insert(key, items.size());
         items.push_back(std::move(item));
@@ -78,10 +80,10 @@ void addItems(const AssemblyModel& model, BomKind kind, const QUuid& top, std::v
 
 } // namespace
 
-std::vector<BomItem> billOfMaterials(const AssemblyModel& model, BomKind kind) {
+std::vector<BomItem> billOfMaterials(const AssemblyModel& model, BomKind kind, bool weigh) {
     std::vector<BomItem> items;
     QMap<QString, size_t> byFile;
-    addItems(model, kind, {}, items, byFile);
+    addItems(model, kind, weigh, {}, items, byFile);
     return items;
 }
 

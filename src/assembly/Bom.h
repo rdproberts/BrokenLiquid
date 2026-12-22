@@ -31,8 +31,9 @@ enum class BomKind {
 };
 
 // One item per file, in the order the assembly first uses them. Suppressed components are not
-// counted; hidden ones are.
-std::vector<BomItem> billOfMaterials(const AssemblyModel& model, BomKind kind = BomKind::TopLevel);
+// counted; hidden ones are. Without `weigh` every mass is 0: weighing integrates each part's volume,
+// which takes long on curved parts and which a drawing's balloons and tables do not need.
+std::vector<BomItem> billOfMaterials(const AssemblyModel& model, BomKind kind = BomKind::TopLevel, bool weigh = true);
 
 // As a CSV table (comma, quotes where needed), with a column for every other property a part has.
 QString bomCsv(const std::vector<BomItem>& items, const Units& units);

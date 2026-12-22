@@ -616,7 +616,7 @@ std::vector<QUuid> autoBalloons(DrawingModel& model, Sheet& sheet, const QUuid& 
     for (int b = 0; b < static_cast<int>(p.bodies.size()); ++b) {
         components.push_back(componentOf(*view, b));
     }
-    for (const assembly::BomItem& item : assembly::billOfMaterials(*view->assembly, kind)) {
+    for (const assembly::BomItem& item : assembly::billOfMaterials(*view->assembly, kind, false)) {
         if (done.contains(item.number)) {
             continue;
         }

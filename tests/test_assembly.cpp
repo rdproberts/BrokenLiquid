@@ -627,6 +627,18 @@ TEST(Assembly, BillOfMaterialsCountsPartsByFile) {
     EXPECT_EQ(items[1].material, QStringLiteral("Steel"));
     EXPECT_NEAR(items[1].mass, (40.0 * 30.0 - std::numbers::pi * 25.0) * 10.0 * 0.008, 0.01);
 
+    // A drawing's balloons and tables list the same items without weighing them.
+    const std::vector<assembly::BomItem> listed = assembly::billOfMaterials(model, assembly::BomKind::TopLevel, false);
+    ASSERT_EQ(listed.size(), items.size());
+    for (size_t i = 0; i < items.size(); ++i) {
+        EXPECT_EQ(listed[i].number, items[i].number);
+        EXPECT_EQ(listed[i].partNumber, items[i].partNumber);
+        EXPECT_EQ(listed[i].material, items[i].material);
+        EXPECT_EQ(listed[i].quantity, items[i].quantity);
+        EXPECT_EQ(listed[i].components, items[i].components);
+        EXPECT_EQ(listed[i].mass, 0.0);
+    }
+
     const QStringList lines = assembly::bomCsv(items, Units{}).split(QStringLiteral("\r\n"));
     ASSERT_EQ(lines.size(), 4); // header, two items, the end of the last line
     EXPECT_TRUE(lines[0].endsWith(QStringLiteral("Mass (g),Finish"))) << lines[0].toStdString();
