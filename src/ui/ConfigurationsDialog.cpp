@@ -45,9 +45,10 @@ public:
             }
         });
         button(tr("Add column…"), [this] {
+            bool ok = false; // Cancel still returns the first item
             const auto key = QInputDialog::getItem(this, tr("Add column"),
-                tr("Choose a value or enter property:Name"), doc::configurationColumns(m_model), 0, true).trimmed();
-            if (!key.isEmpty()) {
+                tr("Choose a value or enter property:Name"), doc::configurationColumns(m_model), 0, true, &ok).trimmed();
+            if (ok && !key.isEmpty()) {
                 grid->setCurrentCell(std::max(0, grid->currentRow()), column(key));
             }
         });

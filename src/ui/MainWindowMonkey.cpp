@@ -38,9 +38,10 @@ namespace bl::ui {
 namespace {
 
 // Commands that would leave the window or the test: quitting, printing (Windows' own dialog), the web,
-// Explorer, the clipboard.
+// Explorer, the clipboard, other programs (Send to Slicer).
 bool leavesTheTest(const QString& id) {
-    static const char* const kAway[] = {"exit", "quit", "print", "help.updates", "help.logs", "help.assistant", "pluginFolder", "crash"};
+    static const char* const kAway[] = {"exit", "quit", "print", "help.updates", "help.logs", "help.assistant", "pluginFolder", "crash",
+                                        "file.slicer"};
     for (const char* away : kAway) {
         if (id.contains(QLatin1String(away), Qt::CaseInsensitive)) {
             return true;

@@ -127,9 +127,10 @@ Link pickSupport(const assembly::Component& c, const TopoDS_Shape& shape, QWidge
     for (const auto& p : c.part->planes) {
         names << c.part->feature(p.id)->name;
     }
+    bool ok = false; // Cancel still returns the first item
     const int i = names.indexOf(QInputDialog::getItem(parent, QObject::tr("Sketch Plane"),
-                                                      QObject::tr("Plane of %1").arg(c.name), names, 0, false));
-    if (i >= 0) {
+                                                      QObject::tr("Plane of %1").arg(c.name), names, 0, false, &ok));
+    if (ok && i >= 0) {
         link.source = c.id;
         if (i < 3) {
             link.standard = i;
@@ -334,9 +335,10 @@ void MainWindow::editComponent(QUuid id, bool create) {
                     for (const auto& s : sketches) {
                         names << s.name;
                     }
+                    bool ok = false; // Cancel still returns the last item
                     const auto name = QInputDialog::getItem(this, tr("Edit Part"), tr("Sketch"), names,
-                                                            names.size() - 1, false);
-                    if (name.isEmpty()) {
+                                                            names.size() - 1, false, &ok);
+                    if (!ok || name.isEmpty()) {
                         return;
                     }
                     link.feature = sketches[names.indexOf(name)].id;

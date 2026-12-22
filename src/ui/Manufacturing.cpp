@@ -245,9 +245,10 @@ void importBoard(DocumentView* view) {
                 if (function.startsWith("Profile", Qt::CaseInsensitive)) choice = int(layers.size());
                 layers << QStringLiteral("%1  %2").arg(QFileInfo(path).fileName(), function);
             }
+            bool ok = false; // Cancel still returns the chosen item
             const auto layer = QInputDialog::getItem(view, QObject::tr("Import Board"),
-                QObject::tr("Outline layer"), layers, choice, false);
-            if (layer.isEmpty()) return;
+                QObject::tr("Outline layer"), layers, choice, false, &ok);
+            if (!ok || layer.isEmpty()) return;
             choice = int(layers.indexOf(layer));
         }
         const auto drill = QFileDialog::getOpenFileName(view, QObject::tr("Choose Drills or Cancel to Skip"),
@@ -267,9 +268,10 @@ void sendModel(DocumentView* view) {
     QStringList choices;
     for (const auto& h : handlers) choices << (h.name.isEmpty() ? QObject::tr("System default") : h.name);
     const auto title = QObject::tr("Send to Slicer");
+    bool ok = false; // Cancel still returns the chosen item
     const auto name = QInputDialog::getItem(view, title, QObject::tr("Open the 3MF with"), choices,
-        std::max(0, int(choices.indexOf(exchange::lastSlicer()))), false);
-    if (name.isEmpty()) return;
+        std::max(0, int(choices.indexOf(exchange::lastSlicer()))), false, &ok);
+    if (!ok || name.isEmpty()) return;
     const auto why = exchange::sendToSlicer(view->document() ? &view->document()->model() : nullptr,
         view->assembly() ? &view->assembly()->model() : nullptr, handlers[choices.indexOf(name)]);
     if (!why.isEmpty()) QMessageBox::warning(view, title, why);
