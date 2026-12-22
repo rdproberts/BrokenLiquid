@@ -1272,7 +1272,8 @@ phases 2–5 partly in parallel once Phase 1 is done.
 | **8. Breadth** | 1.0 | 40–60 wks | What §12.1 lists: sketch splines, text and patterns; threads, primitives and the other part features; configurations; direct face editing; mesh to solid; sheet metal; surfaces; plastic parts and weldments; analysis displays; rendering; exploded views, mechanical mates and motion; standard parts; 3D mouse, assistant panel, more packages and a browser viewer. The release rules of §11.6 apply from here on | Every item has its tests and benchmark scenarios; the acceptance set gains the Phase 8 parts below, each built through the window, Python and MCP; no benchmark is more than 20% slower than at the end of Phase 7 |
 
 **Total:** roughly **85–125 weeks** for one developer (Phases 0–7: 45–66, Phase 8: 40–60). There
-is no public beta: the initial scope, Phase 8 included, is finished first.
+is no public beta: the initial scope, Phase 8 included, is finished first. It is: what is left
+before the first release is in [PRE_RELEASE.md](PRE_RELEASE.md).
 
 **Every phase** adds benchmark scenarios for what it built and ends with a benchmark snapshot
 (§11.3). Phase 6's "performance budgets met" is checked on the reference laptop (§11.5).
