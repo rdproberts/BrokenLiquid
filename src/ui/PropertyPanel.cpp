@@ -224,6 +224,7 @@ void PanelGroup::setExpanded(bool expanded) {
 SelectionBox* PanelGroup::addSelectionBox(const QString& placeholder, int rows) {
     auto* box = new SelectionBox(placeholder, m_body);
     box->setFixedHeight(std::max(2, rows) * 20 + 8);
+    box->setAccessibleName(placeholder);
     m_form->addRow(box);
     return box;
 }

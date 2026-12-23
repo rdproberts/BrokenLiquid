@@ -113,6 +113,7 @@ void SectionCommand::savedViews(doc::Document& document) {
     names->setInsertPolicy(QComboBox::NoInsert);
     names->setCurrentIndex(-1);
     names->lineEdit()->setPlaceholderText(tr("Enter a name or choose a view"));
+    names->lineEdit()->setAccessibleName(tr("Name of the section"));
     auto* save = new QPushButton(tr("Save or update"));
     auto* remove = new QPushButton(tr("Delete"));
     save->setObjectName(QStringLiteral("saveSection"));

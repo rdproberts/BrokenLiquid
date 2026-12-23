@@ -1,0 +1,347 @@
+diff --git a/src/ModelingAlgorithms/TKFillet/ChFi3d/ChFi3d_Builder_0.cxx b/src/ModelingAlgorithms/TKFillet/ChFi3d/ChFi3d_Builder_0.cxx
+index 2fe42a0..112788e 100644
+--- a/src/ModelingAlgorithms/TKFillet/ChFi3d/ChFi3d_Builder_0.cxx
++++ b/src/ModelingAlgorithms/TKFillet/ChFi3d/ChFi3d_Builder_0.cxx
+@@ -1358,57 +1358,27 @@ bool ChFi3d_IntTraces(const occ::handle<ChFiDS_SurfData>& fd1,
+         for (int i = 2; i <= nbpt; i++)
+         {
+           int2d = Intersection.Point(i);
+-          if (isper1)
++          if (isper1 || isper2)
+           {
+-            double pp1 = int2d.ParamOnFirst();
+-            pp1        = recadre(pp1, pref1, sens1, first1, last1);
+-            if ((std::abs(pp1 - pref1) < std::abs(p1 - pref1)))
++            const double pp1 = isper1 ? recadre(int2d.ParamOnFirst(), pref1, sens1, first1, last1)
++                                      : int2d.ParamOnFirst();
++            const double pp2 = isper2 ? recadre(int2d.ParamOnSecond(), pref2, sens2, first2, last2)
++                                      : int2d.ParamOnSecond();
++            // Two circles cross twice: the point next to the vertex is the one, whichever order
++            // they come in. Where both are about as far, that closest to the border.
++            const double aBest = RefP2d.Distance(p2d), aDist = RefP2d.Distance(int2d.Value());
++            bool isBetter = isper1 ? std::abs(pp1 - pref1) < std::abs(p1 - pref1)
++                                   : std::abs(pp2 - pref2) < std::abs(p2 - pref2);
++            if (Check2dDistance && (aDist > 2. * aBest || aBest > 2. * aDist))
+             {
+-              p1  = pp1;
+-              p2  = int2d.ParamOnSecond();
+-              p2d = int2d.Value();
++              isBetter = aDist < aBest;
+             }
+-            //  Modified by skv - Mon Jun 16 15:51:21 2003 OCC615 Begin
+-            else if (Check2dDistance && RefP2d.Distance(int2d.Value()) < RefP2d.Distance(p2d))
++            if (isBetter)
+             {
+-              double pp2 = int2d.ParamOnSecond();
+-
+-              if (isper2)
+-              {
+-                pp2 = recadre(pp2, pref2, sens2, first2, last2);
+-              }
+-
+               p1  = pp1;
+               p2  = pp2;
+               p2d = int2d.Value();
+             }
+-            //  Modified by skv - Mon Jun 16 15:51:22 2003 OCC615 End
+-          }
+-          else if (isper2)
+-          {
+-            double pp2 = int2d.ParamOnSecond();
+-            pp2        = recadre(pp2, pref2, sens2, first2, last2);
+-            if ((std::abs(pp2 - pref2) < std::abs(p2 - pref2)))
+-            {
+-              p2  = pp2;
+-              p1  = int2d.ParamOnFirst();
+-              p2d = int2d.Value();
+-            }
+-            //  Modified by skv - Mon Jun 16 15:51:21 2003 OCC615 Begin
+-            else if (Check2dDistance && RefP2d.Distance(int2d.Value()) < RefP2d.Distance(p2d))
+-            {
+-              double pp1 = int2d.ParamOnFirst();
+-
+-              if (isper1)
+-              {
+-                pp1 = recadre(pp1, pref1, sens1, first1, last1);
+-              }
+-
+-              p1  = pp1;
+-              p2  = pp2;
+-              p2d = int2d.Value();
+-            }
+-            //  Modified by skv - Mon Jun 16 15:51:22 2003 OCC615 End
+           }
+           else if (((int2d.ParamOnFirst() - p1) * sens1 < 0.)
+                    && ((int2d.ParamOnSecond() - p2) * sens2 < 0.))
+@@ -3680,6 +3650,45 @@ static void CurveCleaner(occ::handle<Geom_BSplineCurve>& BS, const double Tol, c
+   }
+ }
+ 
++//=======================================================================
++// function : NearestTurn
++// purpose  : Brings parameters to the turn of a periodic surface that others are in, as what
++//            follows a line on the surface goes past the ends of its period.
++//=======================================================================
++static gp_Pnt2d NearestTurn(const occ::handle<Adaptor3d_Surface>& theSurface,
++                            const double                          theU,
++                            const double                          theV,
++                            const double                          theNearU,
++                            const double                          theNearV)
++{
++  gp_Pnt2d aResult(theU, theV);
++  if (theSurface->IsUPeriodic())
++  {
++    const double aPeriod = theSurface->UPeriod();
++    aResult.SetX(theU + aPeriod * std::round((theNearU - theU) / aPeriod));
++  }
++  if (theSurface->IsVPeriodic())
++  {
++    const double aPeriod = theSurface->VPeriod();
++    aResult.SetY(theV + aPeriod * std::round((theNearV - theV) / aPeriod));
++  }
++  return aResult;
++}
++
++// The same for the two parameter pairs of a point on both surfaces.
++static void SetNearestTurn(IntSurf_PntOn2S&                      thePoint,
++                           const gp_Pnt&                         theValue,
++                           const occ::handle<Adaptor3d_Surface>& theS1,
++                           const occ::handle<Adaptor3d_Surface>& theS2,
++                           const NCollection_Array1<double>&     theParameters)
++{
++  double aU1, aV1, aU2, aV2;
++  thePoint.Parameters(aU1, aV1, aU2, aV2);
++  const gp_Pnt2d a1 = NearestTurn(theS1, theParameters(1), theParameters(2), aU1, aV1);
++  const gp_Pnt2d a2 = NearestTurn(theS2, theParameters(3), theParameters(4), aU2, aV2);
++  thePoint.SetValue(theValue, a1.X(), a1.Y(), a2.X(), a2.Y());
++}
++
+ //=======================================================================
+ // function : ComputeCurves
+ // purpose  : Calculates intersection between two HSurfaces.
+@@ -3691,7 +3700,7 @@ static void CurveCleaner(occ::handle<Geom_BSplineCurve>& BS, const double Tol, c
+ //           <wholeCurv> means that the resulting curve is restricted by
+ //           boundaries of input surfaces (eap 30 May occ354)
+ //=======================================================================
+-bool ChFi3d_ComputeCurves(const occ::handle<Adaptor3d_Surface>& S1,
++static bool computeCurves(const occ::handle<Adaptor3d_Surface>& S1,
+                           const occ::handle<Adaptor3d_Surface>& S2,
+                           const NCollection_Array1<double>&     Pardeb,
+                           const NCollection_Array1<double>&     Parfin,
+@@ -3701,7 +3710,8 @@ bool ChFi3d_ComputeCurves(const occ::handle<Adaptor3d_Surface>& S1,
+                           const double                          tol3d,
+                           const double                          tol2d,
+                           double&                               tolreached,
+-                          const bool                            wholeCurv)
++                          const bool                            wholeCurv,
++                          const bool                            isByWalk)
+ {
+   gp_Pnt pdeb1 = S1->Value(Pardeb(1), Pardeb(2));
+   gp_Pnt pfin1 = S1->Value(Parfin(1), Parfin(2));
+@@ -3892,7 +3902,7 @@ bool ChFi3d_ComputeCurves(const occ::handle<Adaptor3d_Surface>& S1,
+     occ::handle<Geom_Surface>        gs1 = trsfsurf(S1, dom1);
+     occ::handle<Geom_Surface>        gs2 = trsfsurf(S2, dom2);
+     int                              nbl;
+-    if (!gs1.IsNull() && !gs2.IsNull())
++    if (!isByWalk && !gs1.IsNull() && !gs2.IsNull())
+     {
+       GeomInt_IntSS inter;
+       //  Modified by skv - Fri Oct 24 14:24:47 2003 OCC4077 Begin
+@@ -4187,7 +4197,7 @@ bool ChFi3d_ComputeCurves(const occ::handle<Adaptor3d_Surface>& S1,
+         gp_Vec v1(pntd, p1.Value());
+         gp_Vec v2(p1.Value(), p2.Value());
+         gp_Vec v3(pntd, p2.Value());
+-        p1.SetValue(pntd, Pardeb(1), Pardeb(2), Pardeb(3), Pardeb(4));
++        SetNearestTurn(p1, pntd, S1, S2, Pardeb);
+         if (v1.Dot(v3) < 0)
+         {
+           if (v3.Magnitude() < 0.2 * v2.Magnitude())
+@@ -4215,7 +4225,7 @@ bool ChFi3d_ComputeCurves(const occ::handle<Adaptor3d_Surface>& S1,
+         gp_Vec          v1(pntf, p1.Value());
+         gp_Vec          v2(p1.Value(), p2.Value());
+         gp_Vec          v3(pntf, p2.Value());
+-        p1.SetValue(pntf, Parfin(1), Parfin(2), Parfin(3), Parfin(4));
++        SetNearestTurn(p1, pntf, S1, S2, Parfin);
+         if (v1.Dot(v3) < 0)
+         {
+           if (v3.Magnitude() < 0.2 * v2.Magnitude())
+@@ -4267,18 +4277,29 @@ bool ChFi3d_ComputeCurves(const occ::handle<Adaptor3d_Surface>& S1,
+       if (ddeb >= tol1)
+       {
+         pol3d(1) = pntd;
+-        pol2d1(1).SetCoord(Pardeb(1), Pardeb(2));
+-        pol2d2(1).SetCoord(Pardeb(3), Pardeb(4));
++        pol2d1(1) = NearestTurn(S1, Pardeb(1), Pardeb(2), pol2d1(1).X(), pol2d1(1).Y());
++        pol2d2(1) = NearestTurn(S2, Pardeb(3), Pardeb(4), pol2d2(1).X(), pol2d2(1).Y());
+         //	tolreached = std::max(tolreached,ddeb);
+       }
+ 
+       if (dfin >= tol2)
+       {
+         pol3d(nbpol) = pntf;
+-        pol2d1(nbpol).SetCoord(Parfin(1), Parfin(2));
+-        pol2d2(nbpol).SetCoord(Parfin(3), Parfin(4));
++        pol2d1(nbpol) =
++          NearestTurn(S1, Parfin(1), Parfin(2), pol2d1(nbpol).X(), pol2d1(nbpol).Y());
++        pol2d2(nbpol) =
++          NearestTurn(S2, Parfin(3), Parfin(4), pol2d2(nbpol).X(), pol2d2(nbpol).Y());
+         //	tolreached = std::max(tolreached,dfin);
+       }
++      // and the curves on the surfaces start in the turn that was asked for
++      const gp_Pnt2d anAt1 = NearestTurn(S1, pol2d1(1).X(), pol2d1(1).Y(), Pardeb(1), Pardeb(2));
++      const gp_Pnt2d anAt2 = NearestTurn(S2, pol2d2(1).X(), pol2d2(1).Y(), Pardeb(3), Pardeb(4));
++      const gp_Vec2d aTurn1(pol2d1(1), anAt1), aTurn2(pol2d2(1), anAt2);
++      for (i = 1; i <= nbpol; i++)
++      {
++        pol2d1(i).Translate(aTurn1);
++        pol2d2(i).Translate(aTurn2);
++      }
+       const NCollection_Array1<double>& knots = mbs.Knots();
+       const NCollection_Array1<int>&    mults = mbs.Multiplicities();
+       int                               deg   = mbs.Degree();
+@@ -4293,6 +4314,47 @@ bool ChFi3d_ComputeCurves(const occ::handle<Adaptor3d_Surface>& S1,
+   }
+ }
+ 
++//=================================================================================================
++
++bool ChFi3d_ComputeCurves(const occ::handle<Adaptor3d_Surface>& S1,
++                          const occ::handle<Adaptor3d_Surface>& S2,
++                          const NCollection_Array1<double>&     Pardeb,
++                          const NCollection_Array1<double>&     Parfin,
++                          occ::handle<Geom_Curve>&              C3d,
++                          occ::handle<Geom2d_Curve>&            Pc1,
++                          occ::handle<Geom2d_Curve>&            Pc2,
++                          const double                          tol3d,
++                          const double                          tol2d,
++                          double&                               tolreached,
++                          const bool                            wholeCurv)
++{
++  if (!computeCurves(S1, S2, Pardeb, Parfin, C3d, Pc1, Pc2, tol3d, tol2d, tolreached, wholeCurv, false))
++  {
++    return false;
++  }
++  // The curves of an intersection that starts at the seam of a surface can jump by a whole turn just
++  // there, and are then nowhere near one another. What follows the line from its ends does better.
++  const double aFar = std::max(50. * tol3d,
++                               0.01
++                                 * S1->Value(Pardeb(1), Pardeb(2))
++                                     .Distance(S1->Value(Parfin(1), Parfin(2))));
++  if (tolreached > aFar)
++  {
++    occ::handle<Geom_Curve>   aC3d;
++    occ::handle<Geom2d_Curve> aPc1, aPc2;
++    double                    aTol = tol3d;
++    if (computeCurves(S1, S2, Pardeb, Parfin, aC3d, aPc1, aPc2, tol3d, tol2d, aTol, false, true)
++        && aTol < tolreached)
++    {
++      C3d        = aC3d;
++      Pc1        = aPc1;
++      Pc2        = aPc2;
++      tolreached = aTol;
++    }
++  }
++  return true;
++}
++
+ //=======================================================================
+ // function : IntCS
+ // purpose  : Fast calculation of the intersection curve surface.
+diff --git a/src/ModelingAlgorithms/TKFillet/ChFi3d/ChFi3d_Builder_6.cxx b/src/ModelingAlgorithms/TKFillet/ChFi3d/ChFi3d_Builder_6.cxx
+index e1c8bb1..bbf67c9 100644
+--- a/src/ModelingAlgorithms/TKFillet/ChFi3d/ChFi3d_Builder_6.cxx
++++ b/src/ModelingAlgorithms/TKFillet/ChFi3d/ChFi3d_Builder_6.cxx
+@@ -944,7 +944,7 @@ bool ChFi3d_Builder::StoreData(occ::handle<ChFiDS_SurfData>&         Data,
+     {
+       aDenom++;
+ 
+-      if (std::abs(aDeltav) <= tolget2d)
++      if (std::abs(aDeltav) <= tolget2d || aDenom > 1000)
+       {
+         return false;
+       }
+diff --git a/src/ModelingAlgorithms/TKFillet/ChFi3d/ChFi3d_Builder_C2.cxx b/src/ModelingAlgorithms/TKFillet/ChFi3d/ChFi3d_Builder_C2.cxx
+index 4b4b447..de2d033 100644
+--- a/src/ModelingAlgorithms/TKFillet/ChFi3d/ChFi3d_Builder_C2.cxx
++++ b/src/ModelingAlgorithms/TKFillet/ChFi3d/ChFi3d_Builder_C2.cxx
+@@ -339,6 +339,14 @@ bool ChFi3d_Builder::PerformTwoCornerbyInter(const int Index)
+     Parfin(3) = UV.X();
+     Parfin(4) = UV.Y();
+ 
++    // Where the lines on the common face do not meet there is no such corner.
++    if (PFaCo.Distance(HS2->Value(Pardeb(3), Pardeb(4)))
++        > std::max(100. * tolapp3d, 0.1 * PFaCo.Distance(HS1->Value(Parfin(1), Parfin(2)))))
++    {
++      done = false;
++      return done;
++    }
++
+     if (Fd1->Surf() == Fd2->Surf())
+     {
+       Reduce(UIntPC1, UIntPC2, HS1, HS2);
+diff --git a/src/ModelingAlgorithms/TKFillet/ChFi3d/ChFi3d_Builder_CnCrn.cxx b/src/ModelingAlgorithms/TKFillet/ChFi3d/ChFi3d_Builder_CnCrn.cxx
+index 3e645a1..3ea0ede 100644
+--- a/src/ModelingAlgorithms/TKFillet/ChFi3d/ChFi3d_Builder_CnCrn.cxx
++++ b/src/ModelingAlgorithms/TKFillet/ChFi3d/ChFi3d_Builder_CnCrn.cxx
+@@ -1265,11 +1265,13 @@ void ChFi3d_Builder::PerformMoreThreeCorner(const int Jndex, const int nconges)
+   NCollection_Array1<occ::handle<ChFiDS_Stripe>> CD(0, size);
+   NCollection_Array1<int>                        jf(0, size);
+   NCollection_Array1<int>                        Index(0, size);
+-  NCollection_Array1<int>                        Indice(0, size);
++  // one entry per curve round the corner: up to one for each face next to it as well
++  const int                                      sizecurves = size + 256;
++  NCollection_Array1<int>                        Indice(0, sizecurves);
+   NCollection_Array1<int>                        sens(0, size);
+-  NCollection_Array1<int>                        indcurve3d(0, size);
++  NCollection_Array1<int>                        indcurve3d(0, sizecurves);
+   NCollection_Array2<int>                        numfa(0, size, 0, size);
+-  NCollection_Array1<int>                        Order(0, size);
++  NCollection_Array1<int>                        Order(0, sizecurves);
+   NCollection_Array2<int>                        i(0, size, 0, size);
+   NCollection_Array2<int>                        indpoint(0, size, 0, 1);
+   NCollection_Array1<bool>                       oksea(0, size);
+@@ -1285,13 +1287,15 @@ void ChFi3d_Builder::PerformMoreThreeCorner(const int Jndex, const int nconges)
+   NCollection_Array1<bool>                       libre(0, size);
+   NCollection_Array1<bool>                       tangentregul(0, size);
+   NCollection_Array1<bool>                       isG1(0, size);
++  Indice.Init(0);
++  indcurve3d.Init(0);
++  Order.Init(0);
+   //  for(int ind=0;ind<=size;ind++){
+   int ind;
+   for (ind = 0; ind <= size; ind++)
+   {
+     indpoint.SetValue(ind, 0, 0);
+     indpoint.SetValue(ind, 1, 0);
+-    Indice.SetValue(ind, 0);
+     oksea.SetValue(ind, false);
+     sharp.SetValue(ind, false);
+     regul.SetValue(ind, false);
+@@ -3294,6 +3298,10 @@ void ChFi3d_Builder::PerformMoreThreeCorner(const int Jndex, const int nconges)
+         if (!Eproj.Value(nb).IsNull())
+         {
+           n3d++;
++          if (n3d > sizecurves)
++          {
++            throw Standard_OutOfRange("PerformMoreThreeCorner: too many curves round the corner");
++          }
+           proj = BRep_Tool::CurveOnSurface(TopoDS::Edge(Eproj.Value(nb)),
+                                            TopoDS::Face(Fproj.Value(nb)),
+                                            up1,
+diff --git a/src/ModelingAlgorithms/TKFillet/ChFi3d/ChFi3d_FilBuilder_C2.cxx b/src/ModelingAlgorithms/TKFillet/ChFi3d/ChFi3d_FilBuilder_C2.cxx
+index 7be2607..dbf1d2b 100644
+--- a/src/ModelingAlgorithms/TKFillet/ChFi3d/ChFi3d_FilBuilder_C2.cxx
++++ b/src/ModelingAlgorithms/TKFillet/ChFi3d/ChFi3d_FilBuilder_C2.cxx
+@@ -567,6 +567,12 @@ void ChFi3d_FilBuilder::PerformTwoCorner(const int Index)
+       {
+         // Construction by filling remplissage
+         // ----------------------------
++        if (!sameparam && Hpivot.IsNull())
++        {
++          PerformMoreThreeCorner(Index, 2); // no edge the two fillets both end on
++          done = true;
++          return;
++        }
+         double                         uPCArc1, uPCArc2;
+         gp_Pnt2d                       p2da1, p2df1, p2da2, p2df2, p2dfac1, p2dfac2;
+         gp_Vec2d                       v2dfac1, v2dfac2;

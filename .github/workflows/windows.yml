@@ -38,7 +38,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ${{ env.VCPKG_DEFAULT_BINARY_CACHE }}
-          key: vcpkg-${{ runner.os }}-${{ steps.baseline.outputs.sha }}-${{ hashFiles('vcpkg.json', 'cmake/triplets/**') }}
+          key: vcpkg-${{ runner.os }}-${{ steps.baseline.outputs.sha }}-${{ hashFiles('vcpkg*.json', 'cmake/triplets/**', 'cmake/ports/**') }}
           restore-keys: |
             vcpkg-${{ runner.os }}-${{ steps.baseline.outputs.sha }}-
             vcpkg-${{ runner.os }}-

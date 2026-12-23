@@ -3,11 +3,16 @@
 #include <BRepAdaptor_Surface.hxx>
 #include <BRepBlend_AppFunc.hxx>
 #include <BRepBlend_AppSurface.hxx>
+#include <BRepBlend_ChAsym.hxx>
+#include <BRepBlend_ChAsymInv.hxx>
+#include <BRepBlend_ChamfInv.hxx>
+#include <BRepBlend_Chamfer.hxx>
 #include <BRepBlend_ConstRad.hxx>
 #include <BRepBlend_ConstRadInv.hxx>
 #include <BRepBlend_EvolRad.hxx>
 #include <BRepBlend_EvolRadInv.hxx>
 #include <BRepBlend_Line.hxx>
+#include <ChFiDS_ChamfSpine.hxx>
 #include <ChFiDS_ElSpine.hxx>
 #include <ChFiDS_FilSpine.hxx>
 #include <ChFiDS_SurfData.hxx>
@@ -24,6 +29,7 @@
 #include <functional>
 #include <memory>
 #include <optional>
+#include <type_traits>
 #include <vector>
 
 namespace bl::kernel {
@@ -31,10 +37,13 @@ namespace bl::kernel {
 namespace {
 
 // How many sections of one round are worked out before the usual way is given up, and how many points its line may
-// have: those of letters that settle take up to 15,000 and 230. More for a round that is long for its radius.
+// have: those of letters that settle take up to 15,000 and 230, and 33,000 sections with all bridges tried. More for
+// a round that is long for its radius.
 constexpr int kMostSteps = 20000, kMostPoints = 1000;
-constexpr double kStepsPerRadius = 100.0;
-constexpr int kLookEvery = 64;       // steps, for whether the user stops it
+constexpr double kStepsPerRadius = 5.0;
+constexpr double kMostInAll = 2.5; // times as many, for all tries together
+constexpr int kLookEvery = 64;       // sections, for whether the user stops it
+constexpr double kLeast = 1e-6;      // radii: parts of it shorter than this are taken with the next
 constexpr double kShortest = 1e-5;   // radii: a piece of it that is this short and still not exact enough is a rough spot
 constexpr double kMostOff = 1e-4;    // mm: how far sections may be from the straight way over a rough spot,
 constexpr double kLongest = 0.05;    // and how long that way may be, radii
@@ -46,8 +55,8 @@ constexpr int kMostBridges = 24;     // tries
 class Sections : public BRepBlend_AppFunc {
 public:
     Sections(occ::handle<BRepBlend_Line>& line, Blend_Function& function, double tolerance, double from, double to,
-             std::function<void()> step)
-        : BRepBlend_AppFunc(line, function, tolerance, 1e-5), m_from(from), m_to(to), m_step(std::move(step)) {}
+             double least, std::function<void()> step)
+        : BRepBlend_AppFunc(line, function, tolerance, 1e-5), m_from(from), m_to(to), m_least(least), m_step(std::move(step)) {}
 
     // From here on: a piece shorter than this throws, and roughAt() is where.
     void setShortest(double length) { m_shortest = length; }
@@ -201,10 +210,20 @@ private:
             }
         }
         std::sort(all.begin(), all.end());
-        return all;
+        // Ends of the faces' own pieces can all but fall together. What is fitted over next to nothing swings out
+        // to any size, unseen as nothing is measured there.
+        std::vector<double> apart;
+        for (const double at : all) {
+            if (apart.empty() || (at - apart.back() > m_least && (at == all.back() || all.back() - at > m_least))) {
+                apart.push_back(at);
+            } else if (at == all.back()) {
+                (apart.size() > 1 ? apart.back() : apart.emplace_back()) = at;
+            }
+        }
+        return apart;
     }
 
-    double m_from, m_to, m_shortest = 0.0;
+    double m_from, m_to, m_least, m_shortest = 0.0;
     std::function<void()> m_step;
     std::optional<double> m_roughAt;
     std::vector<Bridge> m_bridges;
@@ -218,93 +237,156 @@ void thin(BRepBlend_Line& line) {
     }
 }
 
+// The library's function of a round, asking now and then whether to stop while the line is followed.
+template <class Function>
+class Watched : public Function {
+public:
+    template <class... Args>
+    explicit Watched(std::function<void()> look, const Args&... args) : Function(args...), m_look(std::move(look)) {}
+    using Function::Set;
+    void Set(const double at) override {
+        m_look();
+        Function::Set(at);
+    }
+
+private:
+    std::function<void()> m_look;
+};
+
 } // namespace
 
-void RoundBuilder::step(int& steps, int most) {
-    ++steps;
-    m_over = m_over || (steps % kLookEvery == 0 && m_range && m_range->UserBreak());
-    if (m_over || steps > most) {
+template <class Library>
+void EdgeBuilder<Library>::look() {
+    m_over = m_over || (++m_looks % kLookEvery == 0 && m_range && m_range->UserBreak());
+    if (m_over) {
         throw Standard_Failure("The round was given up.");
     }
 }
 
 // As the library's own, but for the sections.
-bool RoundBuilder::PerformSurf(NCollection_Sequence<occ::handle<ChFiDS_SurfData>>& pieces, const occ::handle<ChFiDS_ElSpine>& guide,
-                               const occ::handle<ChFiDS_Spine>& spine, int side, const occ::handle<BRepAdaptor_Surface>& s1,
-                               const occ::handle<Adaptor3d_TopolTool>& i1, const occ::handle<BRepAdaptor_Surface>& s2,
-                               const occ::handle<Adaptor3d_TopolTool>& i2, double maxStep, double sag, double guideTolerance, double& first,
-                               double& last, bool inside, bool approach, bool forward, bool onS1, bool onS2, const math_Vector& start,
-                               int& atFirst, int& atLast) {
-    const occ::handle<ChFiDS_FilSpine> round = occ::down_cast<ChFiDS_FilSpine>(spine);
-    int steps = 0;
-    if (round.IsNull() || m_over) {
-        throw Standard_Failure("No round can be made here.");
+template <class Library>
+template <class Function, class Inverse>
+bool EdgeBuilder<Library>::make(const Task& t, Function& function, Inverse& inverse, double size) {
+    if (m_over) {
+        throw Standard_Failure("The round was given up.");
     }
-    occ::handle<ChFiDS_SurfData> data = pieces(1);
-    const double from = first;
-    if (atFirst) {
-        first = round->FirstParameter(1);
+    occ::handle<ChFiDS_SurfData> data = t.pieces(1);
+    const double from = t.first;
+    if (t.atFirst) {
+        t.first = t.spine->FirstParameter(1);
     }
-    if (atLast) {
-        last = round->LastParameter(round->NbEdges());
+    if (t.atLast) {
+        t.last = t.spine->LastParameter(t.spine->NbEdges());
     }
-    const auto make = [&](auto& function, auto& inverse) {
-        occ::handle<BRepBlend_Line> line;
-        bool gd1 = false, gd2 = false, gf1 = false, gf2 = false;
-        done = ComputeData(data, guide, spine, line, s1, i1, s2, i2, function, inverse, from, maxStep, sag, guideTolerance, first, last, inside,
-                           approach, forward, start, atFirst, atLast, gd1, gd2, gf1, gf2, onS1, onS2);
-        if (!done) {
-            return false;
+    occ::handle<BRepBlend_Line> line;
+    bool gd1 = false, gd2 = false, gf1 = false, gf2 = false;
+    this->done = this->ComputeData(data, t.guide, t.spine, line, t.s1, t.i1, t.s2, t.i2, function, inverse, from, t.maxStep, t.sag,
+                                   t.guideTolerance, t.first, t.last, t.inside, t.approach, t.forward, t.start, t.atFirst, t.atLast, gd1,
+                                   gd2, gf1, gf2, t.onS1, t.onS2);
+    if (!this->done) {
+        return false;
+    }
+    thin(*line);
+    const double start = line->Point(1).Parameter(), end = line->Point(line->NbPoints()).Parameter();
+    size = std::max(size, 1e-7);
+    const int most = std::max(kMostSteps, static_cast<int>(kStepsPerRadius * std::min(1e6, std::abs(t.last - t.first) / size)));
+    int steps = 0, inAll = 0;
+    const occ::handle<Sections> sections = new Sections(line, function, this->tolapp3d, start, end, kLeast * size, [&steps, &inAll, most] {
+        if (++steps > most || ++inAll > kMostInAll * most) {
+            throw Standard_Failure("The round was given up.");
         }
-        thin(*line);
-        const double start1 = line->Point(1).Parameter(), end1 = line->Point(line->NbPoints()).Parameter();
-        const double radius = std::max(round->MaxRadFromSeqAndLaws(), 1e-7), radii = std::min(1e6, std::abs(last - first) / radius);
-        const int most = std::max(kMostSteps, static_cast<int>(kStepsPerRadius * radii));
-        const occ::handle<Sections> sections =
-            new Sections(line, function, tolapp3d, start1, end1, [this, &steps, most] { step(steps, most); });
-        std::unique_ptr<BRepBlend_AppSurface> made;
-        for (int i = 0; !made && i <= kMostBridges; ++i) {
-            steps = 0;
-            try {
-                made = std::make_unique<BRepBlend_AppSurface>(sections, start1, end1, tolapp3d, 1e-5, tolappangle, myConti, 20, 5000);
-            } catch (const Standard_Failure&) {
-                if (m_over || (i > 0 && !sections->roughAt())) {
-                    break;
-                }
-                sections->setShortest(kShortest * radius);
-                if (i > 0 && !sections->bridge(*sections->roughAt(), kLongest * radius)) {
-                    break;
-                }
+    });
+    std::unique_ptr<BRepBlend_AppSurface> made;
+    for (int i = 0; !made && i <= kMostBridges && inAll <= kMostInAll * most; ++i) {
+        steps = 0;
+        try {
+            made = std::make_unique<BRepBlend_AppSurface>(sections, start, end, this->tolapp3d, 1e-5, this->tolappangle, this->myConti, 20, 5000);
+        } catch (const Standard_Failure&) {
+            if (m_over || (i > 0 && !sections->roughAt())) {
+                break;
+            }
+            sections->setShortest(kShortest * size);
+            if (i > 0 && !sections->bridge(*sections->roughAt(), kLongest * size)) {
+                break;
             }
         }
-        if (!made) {
-            m_over = true;
-            throw Standard_Failure("The surface of the round does not settle.");
+    }
+    if (!made) {
+        m_over = true;
+        throw Standard_Failure("The surface of the round does not settle.");
+    }
+    this->done = made->IsDone() && this->StoreData(data, *made, line, t.s1, t.s2, t.s1->Face().Orientation(), gd1, gd2, gf1, gf2);
+    if (!this->done) {
+        throw Standard_Failure("The surface of the round could not be made.");
+    }
+    if constexpr (std::is_same_v<Library, ChFi3d_FilBuilder>) {
+        if (function.GetMinimalDistance() <= 100.0 * this->tolapp3d) {
+            this->SplitSurf(t.pieces, line);
         }
-        const BRepBlend_AppSurface& surface = *made;
-        done = surface.IsDone() && StoreData(data, surface, line, s1, s2, s1->Face().Orientation(), gd1, gd2, gf1, gf2);
-        if (!done) {
-            throw Standard_Failure("The surface of the round could not be made.");
-        }
-        if (function.GetMinimalDistance() <= 100.0 * tolapp3d) {
-            SplitSurf(pieces, line);
-        }
-        return true;
-    };
+    }
+    return true;
+}
+
+bool RoundBuilder::PerformSurf(Pieces& pieces, const occ::handle<ChFiDS_ElSpine>& guide, const occ::handle<ChFiDS_Spine>& spine, int side,
+                               const occ::handle<BRepAdaptor_Surface>& s1, const occ::handle<Adaptor3d_TopolTool>& i1,
+                               const occ::handle<BRepAdaptor_Surface>& s2, const occ::handle<Adaptor3d_TopolTool>& i2, double maxStep,
+                               double sag, double guideTolerance, double& first, double& last, bool inside, bool approach, bool forward,
+                               bool onS1, bool onS2, const math_Vector& start, int& atFirst, int& atLast) {
+    const occ::handle<ChFiDS_FilSpine> round = occ::down_cast<ChFiDS_FilSpine>(spine);
+    if (round.IsNull()) {
+        throw Standard_Failure("No round can be made here.");
+    }
+    const Task task{pieces, guide,  spine,    s1,      i1,   s2,   i2,    maxStep, sag,     guideTolerance,
+                    first,  last,   inside,   approach, forward, onS1, onS2,  start,   atFirst, atLast};
+    const auto ask = [this] { look(); };
     if (round->IsConstant()) {
-        BRepBlend_ConstRad function(s1, s2, guide);
+        Watched<BRepBlend_ConstRad> function(ask, s1, s2, guide);
         BRepBlend_ConstRadInv inverse(s1, s2, guide);
         function.Set(round->Radius(), side);
         inverse.Set(round->Radius(), side);
         function.Set(BlendFunc_Rational);
-        return make(function, inverse);
+        return make(task, function, inverse, round->Radius());
     }
-    BRepBlend_EvolRad function(s1, s2, guide, round->Law(guide));
+    Watched<BRepBlend_EvolRad> function(ask, s1, s2, guide, round->Law(guide));
     BRepBlend_EvolRadInv inverse(s1, s2, guide, round->Law(guide));
     function.Set(side);
     inverse.Set(side);
     function.Set(BlendFunc_Rational);
-    return make(function, inverse);
+    return make(task, function, inverse, round->MaxRadFromSeqAndLaws());
+}
+
+bool BevelBuilder::PerformSurf(Pieces& pieces, const occ::handle<ChFiDS_ElSpine>& guide, const occ::handle<ChFiDS_Spine>& spine, int side,
+                               const occ::handle<BRepAdaptor_Surface>& s1, const occ::handle<Adaptor3d_TopolTool>& i1,
+                               const occ::handle<BRepAdaptor_Surface>& s2, const occ::handle<Adaptor3d_TopolTool>& i2, double maxStep,
+                               double sag, double guideTolerance, double& first, double& last, bool inside, bool approach, bool forward,
+                               bool onS1, bool onS2, const math_Vector& start, int& atFirst, int& atLast) {
+    const occ::handle<ChFiDS_ChamfSpine> bevel = occ::down_cast<ChFiDS_ChamfSpine>(spine);
+    if (bevel.IsNull() || bevel->Mode() != ChFiDS_ClassicChamfer) {
+        throw Standard_Failure("No bevel can be made here.");
+    }
+    const Task task{pieces, guide,  spine,    s1,      i1,   s2,   i2,    maxStep, sag,     guideTolerance,
+                    first,  last,   inside,   approach, forward, onS1, onS2,  start,   atFirst, atLast};
+    const auto ask = [this] { look(); };
+    double one = 0.0, other = 0.0;
+    if (bevel->IsChamfer() == ChFiDS_DistAngle) {
+        bevel->GetDistAngle(one, other);
+        Watched<BRepBlend_ChAsym> function(ask, s1, s2, guide);
+        BRepBlend_ChAsymInv inverse(s1, s2, guide);
+        function.Set(one, other, side);
+        inverse.Set(one, other, side);
+        return make(task, function, inverse, one);
+    }
+    if (bevel->IsChamfer() == ChFiDS_Sym) {
+        bevel->GetDist(one);
+        other = one;
+    } else {
+        bevel->Dists(one, other);
+    }
+    Watched<BRepBlend_Chamfer> function(ask, s1, s2, guide);
+    BRepBlend_ChamfInv inverse(s1, s2, guide);
+    function.Set(one, other, side);
+    inverse.Set(one, other, side);
+    return make(task, function, inverse, std::min(one, other));
 }
 
 void RoundMaker::Add(double first, double last, const TopoDS_Edge& edge) {
@@ -319,7 +401,8 @@ void RoundMaker::Add(double first, double last, const TopoDS_Edge& edge) {
     }
 }
 
-void RoundMaker::Build(const Message_ProgressRange& range) {
+template <class Builder>
+void EdgeMaker<Builder>::Build(const Message_ProgressRange& range) {
     m_builder.watch(&range);
     m_builder.Compute();
     m_builder.watch(nullptr);
@@ -332,7 +415,8 @@ void RoundMaker::Build(const Message_ProgressRange& range) {
     }
 }
 
-const NCollection_List<TopoDS_Shape>& RoundMaker::Modified(const TopoDS_Shape& face) {
+template <class Builder>
+const NCollection_List<TopoDS_Shape>& EdgeMaker<Builder>::Modified(const TopoDS_Shape& face) {
     myGenerated.Clear();
     for (const TopAbs_State state : {TopAbs_OUT, TopAbs_IN, TopAbs_ON}) {
         if (m_builder.Builder()->IsSplit(face, state)) {
@@ -344,9 +428,13 @@ const NCollection_List<TopoDS_Shape>& RoundMaker::Modified(const TopoDS_Shape& f
     return myGenerated;
 }
 
-bool RoundMaker::IsDeleted(const TopoDS_Shape& face) {
+template <class Builder>
+bool EdgeMaker<Builder>::IsDeleted(const TopoDS_Shape& face) {
     const auto builder = m_builder.Builder();
     return !(m_faces.Contains(face) || builder->IsSplit(face, TopAbs_OUT) || builder->IsSplit(face, TopAbs_IN) || builder->IsSplit(face, TopAbs_ON));
 }
+
+template class EdgeMaker<RoundBuilder>;
+template class EdgeMaker<BevelBuilder>;
 
 } // namespace bl::kernel

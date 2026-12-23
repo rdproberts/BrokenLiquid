@@ -127,6 +127,7 @@ std::size_t meshBodies(const std::vector<ExportBody>& bodies, const ExportOption
             }
             const MeshTolerance tol = meshTolerance(own, options);
             triangulate(own, tol.linear, tol.angular);
+            closeSlivers(own, 5.0 * tol.linear);
         }
         for (TopExp_Explorer ex(body.shape, TopAbs_FACE); ex.More(); ex.Next()) {
             TopLoc_Location loc;

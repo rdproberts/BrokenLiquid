@@ -317,6 +317,52 @@ def case_an_offset_as_long_as_a_side_stays_closed():
                 assert min(away(p, a, b) for a, b in zip(outline, outline[1:] + outline[:1])) > abs(distance) - 1e-5
 
 
+def case_an_offset_past_a_corner_radius_is_sharp():
+    # What is left of a rounded outline is that of the sharp one, whether the corners turn out or in.
+    plate = [(0, 0), (60, 0), (60, 40), (0, 40)]
+    ell = [(0, 0), (60, 0), (60, 20), (25, 20), (25, 50), (0, 50)]
+    skew = [(3, 1), (57.3, -4.2), (61.7, 38.4), (31.2, 21.9), (-2.4, 41.3)]
+    for outline, turned in ((plate, 0), (ell, 0), (ell, 33.7), (skew, 0), (skew, 71.3)):
+        a = math.radians(turned)
+        at = [(x * math.cos(a) - y * math.sin(a), x * math.sin(a) + y * math.cos(a)) for x, y in outline]
+        inner = [i for i, (p, q, r) in enumerate(zip(at[-1:] + at[:-1], at, at[1:] + at[:1]))
+                 if (q[0] - p[0]) * (r[1] - q[1]) < (q[1] - p[1]) * (r[0] - q[0])]
+        for distance in (-3, -3.01, -4.2, -6.5):
+            volumes = []
+            for radius in (None, 3):
+                part = bl.new_part()
+                s = part.sketch()
+                source = list(s.polyline(at, closed=True))
+                corners = [line.start for line in source]
+                for i, corner in enumerate(corners):
+                    if radius and i not in inner:
+                        source.append(s.fillet(corner, radius))
+                made = s.offset(source, distance)
+                assert len(made) == len(at), (outline, turned, distance)
+                for curve in source:
+                    curve.construction = True
+                part.extrude(s, 1)
+                volumes.append(part.volume)
+            same(volumes[1], volumes[0], 1e-5)
+            # With the corners that turn in rounded too, those stay round: r + distance.
+            if inner:
+                part = bl.new_part()
+                s = part.sketch()
+                source = list(s.polyline(at, closed=True))
+                for corner in [line.start for line in source]:
+                    source.append(s.fillet(corner, 3))
+                made = s.offset(source, distance)
+                assert len(made) == len(at) + len(inner), (outline, turned, distance)
+                same([c.radius for c in made if "arc" in str(c.type).lower()], [3 - distance] * len(inner), 1e-6)
+
+
+def case_an_offset_that_touches_itself_is_refused():
+    # Two squares that share a corner and no more are not one outline.
+    outline = [(16, 8), (32, 8), (32, 16), (24, 16), (24, 32), (8, 32), (8, 16), (0, 16), (0, 0), (16, 0)]
+    s = bl.new_part().sketch()
+    refused(s.offset, list(s.polyline(outline, closed=True)), -4)
+
+
 def case_an_offset_keeps_the_main_part_when_a_limb_all_but_closes():
     # The limbs on the left are 10 wide: with 5 they are gone, and just before that they are too narrow to count.
     outline = [(0, -22), (10, -22), (10, -15), (15, -15), (15, -22), (20, -22), (20, 25), (15, 25), (15, 5), (10, 5), (10, 25), (0, 25)]

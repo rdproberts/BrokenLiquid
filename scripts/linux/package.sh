@@ -96,7 +96,8 @@ folders): you may replace them with your own builds of the same version.
 Their sources, unchanged but for the patches of the vcpkg ports named here:
   Qt                 https://download.qt.io/archive/qt/
   Open CASCADE       https://github.com/Open-Cascade-SAS/OCCT
-  Ports and patches  https://github.com/microsoft/vcpkg (the commit is "builtin-baseline" in vcpkg.json)
+  Ports and patches  https://github.com/microsoft/vcpkg (the commit is "builtin-baseline" in vcpkg.json);
+                     that of opencascade is in cmake/ports of BrokenLiquid's own source
 BrokenLiquid's own source, with everything needed to build all of it:
   https://github.com/rdproberts/BrokenLiquid
 EOF

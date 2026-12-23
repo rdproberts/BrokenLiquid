@@ -26,6 +26,8 @@
 #include <BRepBndLib.hxx>
 #include <BRepBuilderAPI_MakeEdge.hxx>
 #include <BRepBuilderAPI_MakeVertex.hxx>
+#include <Geom2d_BSplineCurve.hxx>
+#include <Geom2d_TrimmedCurve.hxx>
 #include <Geom_Ellipse.hxx>
 #include <Geom_TrimmedCurve.hxx>
 #include <GC_MakeArcOfCircle.hxx>
@@ -34,7 +36,6 @@
 #include <BRepBuilderAPI_MakeWire.hxx>
 #include <BRepBuilderAPI_Transform.hxx>
 #include <BRepExtrema_DistShapeShape.hxx>
-#include <BRepFilletAPI_MakeChamfer.hxx>
 #include <BRepGProp.hxx>
 #include <BRepGProp_Domain.hxx>
 #include <BRepGProp_Face.hxx>
@@ -137,6 +138,7 @@ constexpr const char* kStopped = "it was stopped (Esc)";
 // The start of the operation running on this thread when it is made of many steps (OneOperation):
 // the stop check counts from there. Each step on its own may be too short to be stopped.
 thread_local std::optional<std::chrono::steady_clock::time_point> t_operationStart;
+thread_local std::optional<std::chrono::steady_clock::time_point> t_limitEnd; // of a TimeLimit
 
 class OneOperation {
 public:
@@ -158,15 +160,15 @@ private:
 };
 
 // Watches a long modelling operation, which asks it now and then whether to stop (OCCT's helper
-// threads too): when the check set by setStopCheck says so, or after `limit` seconds when one is
-// given (0: none).
+// threads too): when the check set by setStopCheck says so, after `limit` seconds when one is
+// given (0: none), or at the end of a TimeLimit.
 class Watch : public Message_ProgressIndicator {
 public:
     explicit Watch(double limit = 0.0)
-        : m_start(std::chrono::steady_clock::now()), m_operationStart(t_operationStart.value_or(m_start)), m_limit(limit) {}
+        : m_start(std::chrono::steady_clock::now()), m_operationStart(t_operationStart.value_or(m_start)), m_end(t_limitEnd), m_limit(limit) {}
     bool UserBreak() override {
         const auto now = std::chrono::steady_clock::now();
-        if (m_limit > 0.0 && std::chrono::duration<double>(now - m_start).count() > m_limit) {
+        if ((m_end && now > *m_end) || (m_limit > 0.0 && std::chrono::duration<double>(now - m_start).count() > m_limit)) {
             m_ranOut = true;
             return true;
         }
@@ -184,6 +186,7 @@ public:
 private:
     std::chrono::steady_clock::time_point m_start;
     std::chrono::steady_clock::time_point m_operationStart;
+    std::optional<std::chrono::steady_clock::time_point> m_end;
     double m_limit;
     std::atomic<bool> m_stopped{false};
     std::atomic<bool> m_ranOut{false};
@@ -899,10 +902,76 @@ void restoreHoles(Maker& op, const NamedShape& body, NamedShape& result) {
     orientAsInShape(result);
 }
 
-// Runs a fillet/chamfer maker and names its result; `role` names the new faces.
+// Whether a round or bevel of `size` came out wrong though the library finds nothing amiss: it takes any gap
+// between a face and its edge as long as the edge's tolerance says so, and does not look where a curve runs to.
+bool cameOutWrong(const TopoDS_Shape& body, const TopoDS_Shape& made, double size) {
+    constexpr double kMostGap = 0.25;    // sizes (0.19 was the largest seen that looks right),
+    constexpr double kMostCorner = 1.0;  // sizes, where several rounds end at a corner and do not quite meet,
+    constexpr double kLeastGap = 0.01;   // mm, or this for small ones: the library works to 1e-4
+    constexpr double kFarPole = 1000.0;  // lengths of the curve
+    constexpr int kSamples = 16;
+    NCollection_IndexedMap<TopoDS_Shape, TopTools_ShapeMapHasher> before, now;
+    TopExp::MapShapes(body, before);
+    TopExp::MapShapes(made, now);
+    const auto toleranceOf = [](const TopoDS_Shape& s) {
+        return s.ShapeType() == TopAbs_EDGE     ? BRep_Tool::Tolerance(TopoDS::Edge(s))
+               : s.ShapeType() == TopAbs_VERTEX ? BRep_Tool::Tolerance(TopoDS::Vertex(s))
+                                                : 0.0;
+    };
+    double had = 0.0;
+    for (const TopoDS_Shape& s : before) {
+        had = std::max(had, toleranceOf(s));
+    }
+    const double most = std::max({kMostGap * size, kLeastGap, 2.0 * had}), mostAtCorner = std::max(kMostCorner * size, most);
+    Bnd_Box box;
+    BRepBndLib::Add(body, box);
+    box.Enlarge(size + most);
+    for (const TopoDS_Shape& s : now) {
+        if (!before.Contains(s) && toleranceOf(s) > (s.ShapeType() == TopAbs_VERTEX ? mostAtCorner : most)) {
+            return true;
+        }
+        if (s.ShapeType() != TopAbs_FACE || before.Contains(s)) {
+            continue;
+        }
+        const TopoDS_Face& face = TopoDS::Face(s);
+        const Handle(Geom_Surface) surface = BRep_Tool::Surface(face);
+        for (TopExp_Explorer it(face, TopAbs_EDGE); it.More(); it.Next()) {
+            const TopoDS_Edge& edge = TopoDS::Edge(it.Current());
+            double first = 0.0, last = 0.0;
+            const Handle(Geom2d_Curve) flat = BRep_Tool::CurveOnSurface(edge, face, first, last);
+            if (flat.IsNull() || surface.IsNull()) {
+                continue;
+            }
+            const gp_Pnt2d start = flat->Value(first);
+            double length = 0.0;
+            for (int i = 0; i <= kSamples; ++i) {
+                const gp_Pnt2d at = flat->Value(first + (last - first) * i / kSamples);
+                length = std::max(length, start.Distance(at));
+                if (box.IsOut(surface->Value(at.X(), at.Y()))) {
+                    return true;
+                }
+            }
+            Handle(Geom2d_Curve) basis = flat;
+            if (const auto trimmed = occ::down_cast<Geom2d_TrimmedCurve>(basis); !trimmed.IsNull()) {
+                basis = trimmed->BasisCurve();
+            }
+            if (const auto spline = occ::down_cast<Geom2d_BSplineCurve>(basis); !spline.IsNull()) {
+                for (int i = 1; i <= spline->NbPoles(); ++i) {
+                    if (!(start.Distance(spline->Pole(i)) <= kFarPole * (length + size))) {
+                        return true;
+                    }
+                }
+            }
+        }
+    }
+    return false;
+}
+
+// Runs a fillet/chamfer maker and names its result; `role` names the new faces. `size`: its radius or widest side.
+// `wrong` is set when it was made, but not right.
 template <class Maker>
-NamedShape finishEdgeOp(Maker& op, const NamedShape& body, const std::string& feature, const std::string& role,
-                        const char* what, std::string* error) {
+NamedShape finishEdgeOp(Maker& op, const NamedShape& body, double size, const std::string& feature, const std::string& role,
+                        const char* what, std::string* error, bool* wrong = nullptr) {
     Handle(Watch) watch = new Watch();
     op.Build(watch->Start());
     if (!op.IsDone()) {
@@ -920,7 +989,11 @@ NamedShape finishEdgeOp(Maker& op, const NamedShape& body, const std::string& fe
         restoreHoles(op, body, r);
         valid = isValid(r.shape);
     }
-    if (!valid) {
+    const bool cannotBe = valid && cameOutWrong(body.shape, r.shape, size);
+    if (wrong) {
+        *wrong = cannotBe;
+    }
+    if (!valid || cannotBe) {
         fail(error, std::string("the ") + what + " made an invalid body (try a smaller size)");
         return {};
     }
@@ -1036,6 +1109,10 @@ NamedShape filletBeforeEarlier(const NamedShape& body, const std::vector<TopoDS_
     }
     RoundMaker rim(uprights.shape);
     std::set<std::string> done;
+    double largest = 0.0;
+    for (const auto& [name, r] : radii) {
+        largest = std::max(largest, r);
+    }
     for (TopExp_Explorer it(uprights.shape, TopAbs_EDGE); it.More(); it.Next()) {
         const TopoDS_Edge& edge = TopoDS::Edge(it.Current());
         if (BRep_Tool::Degenerated(edge)) {
@@ -1048,7 +1125,7 @@ NamedShape filletBeforeEarlier(const NamedShape& body, const std::vector<TopoDS_
             }
         }
     }
-    return done.size() == radii.size() ? finishEdgeOp(rim, uprights, earlier, "Blend", "fillet", nullptr) : NamedShape();
+    return done.size() == radii.size() ? finishEdgeOp(rim, uprights, largest, earlier, "Blend", "fillet", nullptr) : NamedShape();
 }
 
 // A full round: the edges run in pairs along the two sides of narrow faces that are exactly two radii
@@ -1200,7 +1277,19 @@ NamedShape fillet(const NamedShape& body, const std::vector<TopoDS_Edge>& edges,
             }
         }
         std::string why;
-        NamedShape rounded = finishEdgeOp(op, body, feature, "Blend", "fillet", &why);
+        bool wrong = false;
+        NamedShape rounded = finishEdgeOp(op, body, std::max(radius, endRadius), feature, "Blend", "fillet", &why, &wrong);
+        if (wrong && !variable) {
+            // The library goes other ways for the same edges in another order, and for a radius a hair less.
+            for (const double r : {radius, std::max(radius - 1e-6, 0.5 * radius)}) {
+                RoundMaker again(body.shape);
+                std::for_each(edges.rbegin(), edges.rend(), [&](const TopoDS_Edge& e) { again.Add(r, e); });
+                rounded = finishEdgeOp(again, body, radius, feature, "Blend", "fillet", &why);
+                if (!rounded.isNull() || why == kStopped) {
+                    break;
+                }
+            }
+        }
         if (rounded.isNull() && why != kStopped && !variable && setback == 0.0) {
             try {
                 rounded = filletBeforeEarlier(body, edges, radius, feature);
@@ -1276,7 +1365,7 @@ NamedShape chamfer(const NamedShape& body, const std::vector<ChamferEdge>& edges
         return {};
     }
     try {
-        BRepFilletAPI_MakeChamfer op(body.shape);
+        BevelMaker op(body.shape);
         for (const ChamferEdge& e : edges) {
             if (distance2 > 1e-7 && !e.face.IsNull()) {
                 op.Add(distance1, distance2, e.edge, e.face);
@@ -1284,7 +1373,7 @@ NamedShape chamfer(const NamedShape& body, const std::vector<ChamferEdge>& edges
                 op.Add(distance1, e.edge);
             }
         }
-        return finishEdgeOp(op, body, feature, "Chamfer", "chamfer", error);
+        return finishEdgeOp(op, body, std::max(distance1, distance2), feature, "Chamfer", "chamfer", error);
     } catch (const Standard_Failure& e) {
         fail(error, thrown(e));
         return {};
@@ -1305,7 +1394,7 @@ NamedShape chamferAngle(const NamedShape& body, const std::vector<ChamferEdge>& 
         return {};
     }
     try {
-        BRepFilletAPI_MakeChamfer op(body.shape);
+        BevelMaker op(body.shape);
         for (const ChamferEdge& e : edges) {
             if (e.face.IsNull()) {
                 fail(error, "an edge has no face to measure from");
@@ -1313,7 +1402,8 @@ NamedShape chamferAngle(const NamedShape& body, const std::vector<ChamferEdge>& 
             }
             op.AddDA(distance, angleDegrees * std::numbers::pi / 180.0, e.edge, e.face);
         }
-        return finishEdgeOp(op, body, feature, "Chamfer", "chamfer", error);
+        return finishEdgeOp(op, body, distance * std::max(1.0, std::tan(angleDegrees * std::numbers::pi / 180.0)), feature, "Chamfer",
+                            "chamfer", error);
     } catch (const Standard_Failure& e) {
         fail(error, thrown(e));
         return {};
@@ -3071,6 +3161,14 @@ bool stopAsked(double seconds) {
     const StopCheck check = g_stopCheck.load();
     return check && check(seconds);
 }
+
+TimeLimit::TimeLimit(double seconds) : m_outer(t_limitEnd) {
+    const auto end = std::chrono::steady_clock::now() +
+                     std::chrono::duration_cast<std::chrono::steady_clock::duration>(std::chrono::duration<double>(seconds));
+    t_limitEnd = m_outer ? std::min(*m_outer, end) : end;
+}
+TimeLimit::~TimeLimit() { t_limitEnd = m_outer; }
+bool TimeLimit::ranOut() const { return std::chrono::steady_clock::now() > *t_limitEnd; }
 
 namespace {
 

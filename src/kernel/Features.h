@@ -17,7 +17,9 @@
 #include <gp_Pln.hxx>
 #include <gp_Trsf.hxx>
 
+#include <chrono>
 #include <functional>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -32,6 +34,19 @@ using StopCheck = bool (*)(double seconds);
 void setStopCheck(StopCheck check);
 // For work of our own that takes long: whether to stop now, after `seconds` of it.
 bool stopAsked(double seconds);
+// While one is alive, the operations of this thread that ask whether to stop are given up `seconds` after it was
+// made, all together, and fail as if they could not be done.
+class TimeLimit {
+public:
+    explicit TimeLimit(double seconds);
+    ~TimeLimit();
+    TimeLimit(const TimeLimit&) = delete;
+    TimeLimit& operator=(const TimeLimit&) = delete;
+    bool ranOut() const;
+
+private:
+    std::optional<std::chrono::steady_clock::time_point> m_outer;
+};
 
 // A sketch's regions as faces on its plane. Every boundary edge remembers the sketch curve it came
 // from, which names the faces a feature sweeps from it.

@@ -19,6 +19,12 @@ needs dynamic linking.
 - `qtbase` with **default features off** and only what we use (gui, widgets, opengl, concurrent,
   network, png/jpeg, freetype/harfbuzz, testlib, windeployqt). Plus qtsvg, opencascade, eigen3,
   spdlog, nlohmann-json, gtest.
+- A port we have to mend is copied to `cmake/ports/`, which `vcpkg-configuration.json` puts before
+  vcpkg's own. There is one: `opencascade`, the port of the baseline with one patch more
+  (`0006-rounds-at-corners.patch`). Without it rounds at some corners end the program, come out
+  wrong or take minutes. When the baseline moves, copy the port again and see whether the patch is
+  still needed (`case_rounding_all_edges_at_a_point_does_not_crash` and those after it in
+  `tests/cases/features.py`). The web viewer makes no rounds and builds vcpkg's own port.
 - Because deps are release-only, BrokenLiquid's everyday build type is **RelWithDebInfo**
   (`dev` preset) so the CRT (`/MD`) matches. No Debug configuration. To step through a file,
   add `/Od` to that target locally.

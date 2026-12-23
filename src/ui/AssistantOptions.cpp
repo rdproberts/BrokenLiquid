@@ -19,6 +19,7 @@ AssistantOptions::AssistantOptions(QWidget* parent) : QWidget(parent) {
     form->addRow(tr("Base address"), m_address = new QLineEdit);
     form->addRow(tr("Model"), m_model = new QComboBox);
     m_model->setEditable(true);
+    m_model->lineEdit()->setAccessibleName(tr("Model"));
     m_model->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
     m_model->setMinimumContentsLength(16);
     form->addRow(tr("Key (optional)"), m_key = new QLineEdit);

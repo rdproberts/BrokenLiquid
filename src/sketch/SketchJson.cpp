@@ -393,7 +393,7 @@ bool Sketch::fromJson(const nlohmann::json& j, Sketch& out, std::string* error) 
                 cv.startHandle = c.value("startHandle", 0);
                 cv.endHandle = c.value("endHandle", 0);
                 cv.knots = c.value("knots", std::vector<double>{});
-                cv.cornersOnly = !cv.knots.empty() && c.value("walls", std::string("corners")) == "corners"; // none in older files
+                cv.cornersOnly = !cv.knots.empty() && c.value("walls", std::string("corners")) == "corners"; // not in older files, whose letters stay as they were
             } else if (cv.type == CurveType::Ellipse || cv.type == CurveType::Conic) {
                 cv.points = c.at("points").get<std::vector<Id>>();
                 cv.rho = c.value("rho", 0.5);

@@ -4,6 +4,7 @@
 #include "drawing/DrawingFile.h"
 
 #include <QComboBox>
+#include <QCoreApplication>
 #include <QDialogButtonBox>
 #include <QDir>
 #include <QFileDialog>
@@ -59,6 +60,7 @@ void fillScales(QComboBox* box, DraftingStandard standard, std::optional<double>
     box->clear();
     box->setEditable(true);
     box->setInsertPolicy(QComboBox::NoInsert);
+    box->lineEdit()->setAccessibleName(QCoreApplication::translate("DrawingDialogs", "Scale"));
     if (!unset.isEmpty()) {
         box->addItem(unset);
     }

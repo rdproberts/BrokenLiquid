@@ -1608,13 +1608,17 @@ struct SizeHint {
 };
 
 // Looks for the largest size under `wanted` that `works` takes, by halving. `took` is how long the try
-// that failed took (ms): where that is long there is no looking, as the user waits.
-SizeHint largestThatWorks(double wanted, double took, const std::function<bool(double)>& works) {
+// that failed took (ms): where that is long there is no looking, as the user waits. `step` is the smallest
+// step that is shown of a size (0: three digits are).
+SizeHint largestThatWorks(double wanted, double took, double step, const std::function<bool(double)>& works) {
     if (!(wanted > 1e-3) || took > 150.0) {
         return {};
     }
+    // For all the looking together. A size far too small can take a hundred times as long as the one asked for.
+    constexpr double kLookSeconds = 0.6, kMostSeconds = 0.9;
+    const kernel::TimeLimit limit(kMostSeconds);
     const auto started = std::chrono::steady_clock::now();
-    const auto late = [&started] { return std::chrono::steady_clock::now() - started > std::chrono::milliseconds(600); };
+    const auto late = [&started] { return std::chrono::steady_clock::now() - started > std::chrono::duration<double>(kLookSeconds); };
     const auto fits = [&works](double size) {
         try {
             return works(size);
@@ -1626,30 +1630,42 @@ SizeHint largestThatWorks(double wanted, double took, const std::function<bool(d
     };
     double low = std::max(1e-3, wanted / 100.0), high = wanted;
     if (!fits(low)) {
-        return {{}, true};
+        low = wanted / 10.0; // the first may have been too small
+        if (late() || low <= 1e-3) {
+            return {};
+        }
+        if (!fits(low)) {
+            return {{}, !late()};
+        }
     }
+    // What is said has to work the way it is read: rounded down, and tried.
+    const auto say = [&](double size) -> SizeHint {
+        const double unit = step > 0.0 ? step : std::pow(10.0, std::floor(std::log10(size)) - 2.0);
+        const double shown = std::floor(size / unit + 1e-6) * unit;
+        return shown > 0.0 && fits(shown) ? SizeHint{shown, false} : SizeHint{};
+    };
     while (high - low > 0.01 * high) {
         if (late()) {
-            return high - low < 0.3 * high ? SizeHint{std::floor(low * 100.0) / 100.0, false} : SizeHint{};
+            return high - low < 0.3 * high ? say(low) : SizeHint{};
         }
         const double middle = high > 4.0 * low ? std::sqrt(high * low) : 0.5 * (high + low);
         (fits(middle) ? low : high) = middle;
     }
     // The roundest number there: what fits exactly is mostly one, such as half a thickness.
     int tries = 0;
-    for (double step = std::pow(10.0, std::ceil(std::log10(high))); step > 1e-4 && tries < 4 && !late(); step /= 10.0) {
+    for (double digit = std::pow(10.0, std::ceil(std::log10(high))); digit > 1e-4 && tries < 4 && !late(); digit /= 10.0) {
         for (const double part : {1.0, 0.5, 0.2}) {
-            const double size = std::floor(high / (step * part) + 1e-9) * step * part;
+            const double size = std::floor(high / (digit * part) + 1e-9) * digit * part;
             if (size < 0.97 * low || size >= wanted) {
                 continue;
             }
-            if (size <= low || (++tries, fits(size))) {
-                return {size, false};
+            ++tries;
+            if (const SizeHint hint = say(size); hint.size) {
+                return hint;
             }
         }
     }
-    const double digits = std::pow(10.0, 2.0 - std::floor(std::log10(low)));
-    return {std::floor(low * digits) / digits, false};
+    return say(low);
 }
 
 double msSince(std::chrono::steady_clock::time_point start) {
@@ -1657,6 +1673,8 @@ double msSince(std::chrono::steady_clock::time_point start) {
 }
 
 QString lengthText(double mm, const PartModel& m) { return QString::fromStdString(units::formatLength(mm, m.units)); }
+// The smallest step of a length that is shown (mm).
+double lengthStep(const PartModel& m) { return units::lengthFactor(m.units.system) * std::pow(10.0, -m.units.decimals); }
 
 // Whether the user stopped it (Esc): then nothing more is to be tried.
 bool wasStopped(const std::string& error) { return error.find("(Esc)") != std::string::npos; }
@@ -1690,7 +1708,7 @@ void buildEdgeFeature(const PartModel& m, Feature& f, BuildState& state) {
             SizeHint hint;
             if (oneSize && wanted <= kernel::kModelLimit && !wasStopped(error)) {
                 Feature smaller = f;
-                hint = largestThatWorks(wanted, msSince(started), [&](double size) {
+                hint = largestThatWorks(wanted, msSince(started), lengthStep(m), [&](double size) {
                     (isFillet ? smaller.fillet.radius : smaller.chamfer.distance) = size;
                     return !edgeFeatureOn(smaller, body.shape, edges, namingKey(f.id), nullptr).isNull();
                 });
@@ -2242,6 +2260,9 @@ void buildEmboss(PartModel& m, Feature& f, int index, BuildState& state) {
         QString problem;
     };
     std::vector<Attempt> attempts;
+    // Older files had the first only. What refers to an edge of a letter (all its walls have one name) relies on the
+    // order the faces come in, so where both come to the same theirs stay with it.
+    const bool older = std::ranges::any_of(sk->sketch.curves(), [](const sketch::Curve& c) { return c.cornersOnly; });
     const bool flat = BRepAdaptor_Surface(onto).GetType() == GeomAbs_Plane;
     for (const double reach : flat ? std::vector{1.0, 0.0} : std::vector{1.0, 2.5, 0.4}) {
         const kernel::NamedShape tool = kernel::embossTool(profile, sk->plane, onto, height, namingKey(f.id), error, reach);
@@ -2263,11 +2284,15 @@ void buildEmboss(PartModel& m, Feature& f, int index, BuildState& state) {
             now.changed = std::abs(volumeOf(now.result.shape) - was);
         }
         const bool right = now.problem.isEmpty() && std::abs(now.changed - whole) <= slack;
-        const bool same = built && std::ranges::any_of(attempts, [&](const Attempt& a) {
-            return a.problem == now.problem && std::abs(a.changed - now.changed) <= slack;
+        const auto same = std::ranges::find_if(attempts, [&](const Attempt& a) {
+            return built && a.problem == now.problem && std::abs(a.changed - now.changed) <= slack;
         });
+        if (same != attempts.end() && older) {
+            now = std::move(*same);
+        }
+        const bool taken = right || same != attempts.end();
         attempts.push_back(std::move(now));
-        if (right || same || wasStopped(error)) {
+        if (taken || wasStopped(error)) {
             if (attempts.back().problem.isEmpty()) {
                 body = std::move(attempts.back().result);
                 warnAboutFaces(f, found);
@@ -2452,7 +2477,7 @@ void buildFaceEdit(const PartModel& m, Feature& f, BuildState& state) {
         }
         if ((p.kind == FaceEditKind::Push || p.kind == FaceEditKind::Offset) && std::abs(p.distance) < kernel::kModelLimit) {
             const double sign = p.distance < 0 ? -1.0 : 1.0;
-            const SizeHint hint = largestThatWorks(std::abs(p.distance), msSince(started), [&](double size) {
+            const SizeHint hint = largestThatWorks(std::abs(p.distance), msSince(started), lengthStep(m), [&](double size) {
                 kernel::FaceChange less = change;
                 less.distance = std::copysign(size, change.distance);
                 return !kernel::editFaces(body.shape, faces, less, namingKey(f.id)).isNull();
@@ -2490,7 +2515,7 @@ void buildShell(const PartModel& m, Feature& f, BuildState& state) {
         if (result.isNull()) {
             SizeHint hint;
             if (!wasStopped(error)) {
-                hint = largestThatWorks(p.thickness, msSince(started), [&](double size) {
+                hint = largestThatWorks(p.thickness, msSince(started), lengthStep(m), [&](double size) {
                     return !kernel::shell(body.shape, faces, size, p.outward, namingKey(f.id), nullptr).isNull();
                 });
             }
@@ -2546,7 +2571,7 @@ void buildDraft(Feature& f, BuildState& state) {
         if (result.isNull()) {
             SizeHint hint;
             if (!wasStopped(error)) {
-                hint = largestThatWorks(std::abs(p.angle), msSince(started), [&](double size) {
+                hint = largestThatWorks(std::abs(p.angle), msSince(started), 0.0, [&](double size) {
                     const double angle = std::copysign(size, p.angle);
                     return !kernel::draft(body.shape, faces, *plane, pull, p.reverse ? -angle : angle, namingKey(f.id), nullptr).isNull();
                 });

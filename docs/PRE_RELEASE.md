@@ -58,6 +58,10 @@ Numbers are from the development PC, measured at the end of Phase 8 (`bench/resu
   some 2,000 holes 7 s.
 - **Ways to move of a straight arm.** An arm of three or four links that lies stretched out is said to
   move in two ways instead of three; any other pose gives the right number.
+- **Rounds on tight letters.** In fonts whose strokes end in tiny curves (Calibri, Times New Roman)
+  most letters 20 mm high still refuse a 0.3 mm round along their top.
+- **The patch of the modelling library** (`cmake/ports/opencascade`, ADR 0002): offer it to the
+  library's authors, so that the copy of the port can go again.
 - **A beta channel** (PLAN.md §10.5, release rule 3). The update check reads only the latest stable
   release; builds between releases need their own opt-in channel, or the rule should say there is
   none in 1.0.

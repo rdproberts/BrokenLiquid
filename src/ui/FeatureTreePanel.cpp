@@ -91,10 +91,12 @@ FeatureTreePanel::FeatureTreePanel(QWidget* parent)
     layout->setSpacing(4);
 
     m_filter->setPlaceholderText(tr("Filter tree…"));
+    m_filter->setAccessibleName(tr("Filter tree"));
     m_filter->setClearButtonEnabled(true);
     layout->addWidget(m_filter);
 
     m_tree->setHeaderHidden(true);
+    m_tree->setAccessibleName(tr("Feature tree"));
     m_tree->setIconSize(QSize(18, 18));
     m_tree->setIndentation(16);
     m_tree->setUniformRowHeights(true);

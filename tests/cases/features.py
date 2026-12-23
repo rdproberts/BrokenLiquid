@@ -206,9 +206,110 @@ def case_rounds_on_letters_do_not_take_minutes():
         assert time.monotonic() - start < 30, letter
 
 
+def open_edges(part):
+    """How many edges of the part's triangles have none beside them, and the volume within."""
+    import struct
+    part.export(FOLDER + "whole.stl", quality="fine")
+    with open(FOLDER + "whole.stl", "rb") as file:
+        data = file.read()
+    edges, volume = {}, 0
+    for i in range(struct.unpack_from("<I", data, 80)[0]):
+        v = struct.unpack_from("<9f", data, 96 + 50 * i)
+        a, b, c = v[:3], v[3:6], v[6:]
+        volume += (a[0] * (b[1] * c[2] - b[2] * c[1]) - a[1] * (b[0] * c[2] - b[2] * c[0]) + a[2] * (b[0] * c[1] - b[1] * c[0])) / 6
+        for p, q in ((a, b), (b, c), (c, a)):
+            edges[p, q] = edges.get((p, q), 0) + 1
+            edges[q, p] = edges.get((q, p), 0) - 1
+    return sum(k > 0 for k in edges.values()), volume
+
+
+def case_rounding_all_edges_at_a_point_does_not_crash():
+    # The hole goes through the very point of the cone. It must stay refused however often it is tried.
+    for _ in range(3):
+        part = bl.new_part()
+        part.cone(28, 32)
+        part.torus(22, 9)
+        part.cylinder(10, 60, at=(-5, 0), cut=True)
+        before = part.volume
+        try:
+            part.fillet(part.edges(), 0.5)
+            assert open_edges(part)[0] == 0
+        except bl.Error:
+            same(part.volume, before)
+
+
+def case_a_round_does_not_depend_on_what_is_picked_first():
+    notch, boss = (13.4535, -11.1792, 0), (18.5132, -39.4, 0)
+    lost = []
+    for order in ((boss, notch), (notch, boss)):
+        part = bl.new_part()
+        part.box(34, 62, 14)
+        part.cylinder(18, 17, at=(22, -14), cut=True)
+        part.cylinder(23, 18, at=(17, -28))
+        before = part.volume
+        part.fillet([part.edge_at(p) for p in order], 0.5)
+        lost.append(before - part.volume)
+        same(lost[-1], (1 - math.pi / 4) * 0.25 * 66.5, 0.1)  # with the edges that go on smoothly
+        assert open_edges(part)[0] == 0
+    same(lost[0], lost[1], 1e-3)
+
+
+def case_a_round_that_cannot_be_made_is_refused_soon():
+    # Smaller rounds are tried to say what works. A hundredth of the size asked for took minutes here.
+    import time
+    part = bl.new_part()
+    s = part.sketch()
+    s.spline([(10, 0), (15.5, 8), (7.5, 18.5), (24.5, 31.5), (10.5, 41)])
+    s.polyline([(10.5, 41), (0, 41), (0, 0), (10, 0)])
+    part.revolve(s, "Y")
+    part.cylinder(9, 60, on="Right", at=(18, 0), cut=True)
+    ends = [e for e in part.edges(type="spline") if sorted((round(e.start[1], 1), round(e.end[1], 1))) == [1.5, 4.3]]
+    edge = max(ends, key=lambda e: e.length)
+    for make, size in ((part.fillet, 1), (part.chamfer, 1), (part.fillet, 0.1)):
+        start = time.monotonic()
+        before = part.volume
+        try:
+            make(edge, size)
+            assert part.volume != before
+            part.undo()
+        except bl.Error:
+            same(part.volume, before)
+        assert time.monotonic() - start < 15, size
+
+
+def case_rounded_letters_are_whole_or_refused():
+    # A round along an outline takes away 0.2146 r r of its length. Some letters came out with spikes or holes.
+    for letter, font in (("v", "Impact"), ("x", "Segoe UI"), ("y", "Candara"), ("b", "Verdana"), ("3", "Arial"), ("6", "Calibri"),
+                         ("0", "Tahoma"), ("j", "Comic Sans MS")):
+        part, top = raised(letter, font)
+        _, before = open_edges(part)
+        right = (1 - math.pi / 4) * 0.09 * sum(e.length for e in top)
+        try:
+            part.fillet(top, 0.3)
+        except bl.Error:
+            continue
+        gaps, after = open_edges(part)
+        assert gaps == 0, (letter, font)
+        same(before - after, right, 0.5 * right)
+
+
+def case_the_size_said_to_work_works():
+    import re
+    part, _ = block(20, 20, 3.4567)
+    part.cylinder(7.123, 10, at=(6.21, 0), cut=True)
+    said = 0
+    for make, edges, size in ((part.fillet, part.edges(normal="+Z"), 5), (part.fillet, part.edges(), 3), (part.chamfer, part.edges(), 3)):
+        found = re.search(r"Up to ([0-9.]+) mm works", refused(make, edges, size))
+        if found:
+            make(edges, float(found[1]))
+            part.undo()
+            said += 1
+    assert said
+
+
 def case_older_files_keep_the_walls_of_their_letters():
-    # Their outlines were divided at corners only. What refers to a wall by its name needs the walls as they were;
-    # letters nothing refers to get those of today.
+    # Their outlines were divided at corners only, and faces and edges are found again by their names and order: they
+    # keep the walls they had.
     import json, zipfile
 
     def older(part, name):
@@ -233,8 +334,10 @@ def case_older_files_keep_the_walls_of_their_letters():
         return bl.open(FOLDER + "older-" + name)
 
     part, _ = raised("2", "Calibri")
-    walls = len(part.faces())
-    assert len(older(part, "plain.blpart").faces()) == walls
+    plain = older(part, "plain.blpart")
+    assert len(plain.faces()) <= len(part.faces())
+    same(plain.volume, part.volume, 1e-3)
+    assert len(older(plain, "twice.blpart").faces()) == len(plain.faces())
     upright = [e for e in part.edges() if {round(e.start[2], 4), round(e.end[2], 4)} == {10.0, 13.0}]
     for edge in upright:
         try:

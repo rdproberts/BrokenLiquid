@@ -1795,6 +1795,19 @@ bool crosses(const std::vector<OffsetCurve>& chain, bool closed, double tol) {
     return false;
 }
 
+// Whether a corner of a closed outline lies on a side that is not its own.
+bool touchesItself(const std::vector<OffsetCurve>& outline, double tol) {
+    const size_t n = outline.size();
+    for (size_t i = 0; i < n; ++i) {
+        for (size_t j = 0; j < n; ++j) {
+            if (j != i && (j + 1) % n != i && !outline[j].spline && distanceTo(outline[j], outline[i].a) < 10.0 * tol) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
 // The offset of those curves of a chain (`keep`, in order) that are left of it.
 struct ChainOffset {
     std::vector<OffsetCurve> curves;
@@ -2048,7 +2061,7 @@ Offsets offsetOutline(const Sketch& s, const std::vector<Step>& chain, double di
         if (std::abs(turn) < 1e-6 && dot(u, v) < 0.0) {
             return Offsets::Unknown; // back along itself
         }
-        const bool opens = turn * distance > 0.0;
+        const bool opens = std::abs(turn) >= 1e-6 && turn * distance > 0.0; // a round that is gone ends smoothly
         if (gone[i] || gone[next]) {
             if (opens) {
                 return Offsets::Unknown;
@@ -2083,6 +2096,26 @@ Offsets offsetOutline(const Sketch& s, const std::vector<Step>& chain, double di
         }
         drawn[i].b = x;
         drawn[next].a = x;
+    }
+    // Rounds that are gone leave a sharp corner: the sides before and after them end where they cross.
+    for (size_t i = 0; i < n; ++i) {
+        size_t next = (i + 1) % n;
+        if (gone[i] || !gone[next]) {
+            continue;
+        }
+        while (gone[next]) {
+            next = (next + 1) % n;
+        }
+        const std::vector<P2> xs = next == i ? std::vector<P2>{} : meet(carrier(moved[i]), carrier(moved[next]), tol);
+        if (xs.empty()) {
+            continue;
+        }
+        const P2 x = *std::min_element(xs.begin(), xs.end(), [&](P2 p, P2 q) { return length(p - moved[i].b) < length(q - moved[i].b); });
+        const double t = placeOn(moved[i], x), u = placeOn(moved[next], x);
+        if (t > slack && t < lengthOf(moved[i]) && u > 0.0 && u < lengthOf(moved[next]) - slack) {
+            stops[i] = t;
+            starts[next] = u;
+        }
     }
     // Cut where they cross, in the order along each.
     struct Piece {
@@ -2329,7 +2362,7 @@ std::vector<Id> offset(Sketch& s, const std::vector<Id>& curves, double distance
         const std::vector<bool>&joined = made.joined, &smooth = made.smooth;
         const size_t n = out.size();
         // Past a narrow neck the offset of one side crosses the other's: it would be several outlines.
-        if (simple && (crosses(out, closed, tol) || (closed && !isOffsetOf(out, before, distance, tol)))) {
+        if (simple && (crosses(out, closed, tol) || (closed && (touchesItself(out, tol) || !isOffsetOf(out, before, distance, tol))))) {
             return {};
         }
         // Build the curves.

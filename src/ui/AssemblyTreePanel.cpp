@@ -104,6 +104,7 @@ AssemblyTreePanel::AssemblyTreePanel(QWidget* parent)
     layout->setSpacing(4);
 
     m_tree->setHeaderHidden(true);
+    m_tree->setAccessibleName(tr("Assembly tree"));
     m_tree->setIconSize(QSize(18, 18));
     m_tree->setIndentation(16);
     m_tree->setUniformRowHeights(true);
