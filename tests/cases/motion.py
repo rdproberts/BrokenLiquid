@@ -125,3 +125,98 @@ def case_a_motor_goes_with_its_mate():
     assert len(study.motors) == 1
     a = bl.open(saved(a, "motors.blasm"))
     assert a.motion_studies[0].run() == 5
+
+
+def swinging():
+    """An assembly file with a base (fixed), an arm turning on it about Z and a slider the arm carries along X."""
+    a, arm, pivot = hinged("crank.blpart", 60, 8, 5, at=(30, 0))
+    arm.name = "Arm"
+    path = FOLDER + "swinging.blasm"
+    a.save(path)
+    return path
+
+
+def case_a_flexible_sub_assembly_moves_inside():
+    path = swinging()
+    top = bl.new_assembly()
+    sub = top.insert(path, fixed=True)
+    assert not sub.flexible and sub.freedom == 0
+    tip = (60, 0, 2.5)
+    sub.flexible = True
+    sub.drag(tip, (0, 60, 2.5))
+    end = max(sub.faces(type="plane"), key=lambda f: math.hypot(*f.center[:2])).center
+    same(math.degrees(math.atan2(end[1], end[0])), 90, 0.5)
+    assert sub.position == (0, 0, 0)
+    # kept in the file, by undo, and gone when it is rigid again
+    top.save(FOLDER + "top.blasm")
+    again = bl.open(FOLDER + "top.blasm").components[0]
+    far = max(again.faces(type="plane"), key=lambda f: math.hypot(*f.center[:2])).center
+    same(far, end, 1e-6)
+    top.undo()
+    far = max(sub.faces(type="plane"), key=lambda f: math.hypot(*f.center[:2])).center
+    same(far, (60, 0, 2.5), 1e-6)
+    top.redo()
+    sub.flexible = False
+    far = max(sub.faces(type="plane"), key=lambda f: math.hypot(*f.center[:2])).center
+    same(far, (60, 0, 2.5), 1e-6)
+
+
+def case_a_motor_drives_a_mechanism_one_level_down():
+    path = swinging()
+    top = bl.new_assembly()
+    sub = top.insert(path, at=(100, 0, 0), fixed=True)
+    sub.flexible = True
+    wheel = top.insert(made("wheel.blpart", lambda p: p.cylinder(30, 5, at=(0, 0))), at=(100, 0, 20))
+    top.mate("concentric", wheel.faces(type="cylinder")[0], sub.faces(type="cylinder", radius=5.1)[0])
+    top.mate("distance", wheel.faces(normal="-Z")[0], sub.faces(normal="+Z")[0], 10)
+    arm_end = max(sub.faces(type="plane"), key=lambda f: math.hypot(f.center[0] - 100, f.center[1]))
+    turn = top.mate("angle", arm_end, top.plane("Right"), 0)
+    study = top.motion_study("swing", seconds=1, fps=10)
+    study.motor(turn, speed=90)
+    study.run()
+    assert not study.stopped, study.stopped
+    posed = study.assembly_at(-1)
+    end = max(posed.components[0].faces(type="plane"), key=lambda f: math.hypot(f.center[0] - 100, f.center[1])).center
+    same((abs(end[0] - 100), abs(end[1])), (0, 60), 0.05)
+
+
+def case_a_flexible_one_in_a_flexible_one_moves_as_one():
+    path = swinging()
+    middle = bl.new_assembly()
+    post = middle.insert(made("post.blpart", lambda p: p.cylinder(5.1 * 2, 30, reverse=True)), fixed=True)
+    sub = middle.insert(path)
+    sub.flexible = True
+    middle.mate("concentric", post.faces(type="cylinder")[0], sub.faces(type="cylinder", radius=5)[0])
+    middle.mate("coincident", post.plane("Front"), sub.plane("Front"))
+    assert [m.state for m in middle.mates] == ["ok", "ok"]
+    middle.save(FOLDER + "middle.blasm")
+    top = bl.new_assembly()
+    whole = top.insert(FOLDER + "middle.blasm", at=(0, 0, 100), fixed=True)
+    whole.flexible = True
+    corner = max(whole.faces(type="plane"), key=lambda f: math.hypot(*f.center[:2])).center
+    same(corner, (60, 0, 102.5))
+    whole.drag(corner, (0, 60, 102.5))
+    corner = max(whole.faces(type="plane"), key=lambda f: math.hypot(*f.center[:2])).center
+    same(math.degrees(math.atan2(corner[1], corner[0])), 90, 0.5), same(corner[2], 102.5)
+
+
+def case_parts_of_one_flexible_sub_assembly_can_be_mated():
+    path = swinging()
+    top = bl.new_assembly()
+    sub = top.insert(path, fixed=True)
+    end = max(sub.faces(type="plane"), key=lambda f: math.hypot(*f.center[:2]))
+    base = min(sub.faces(normal="+Y"), key=lambda f: -f.center[1])
+    refused(top.mate, "angle", end, base, 30)  # rigid: one lump
+    sub.flexible = True
+    end = max(sub.faces(type="plane"), key=lambda f: math.hypot(*f.center[:2]))
+    base = [f for f in sub.faces(type="plane") if abs(abs(f.center[1]) - 15) < 1e-6][0]
+    m = top.mate("angle", end, base, 30)
+    assert m.state == "ok", (m.state, m.message)
+    # two of them, each with its own pose, and what the mates cannot do is told on the mate out here
+    other = top.insert(path, at=(0, 0, 50), fixed=True)
+    other.flexible = True
+    other.drag((60, 0, 52.5), (0, 60, 52.5))
+    places = [max(c.faces(type="plane"), key=lambda f: math.hypot(*f.center[:2])).center for c in (sub, other)]
+    assert abs(places[0][0] - places[1][0]) > 1, places
+    single = top.insert(made("lone.blpart", lambda p: p.box(5, 5, 5)))
+    refused(setattr, single, "flexible", True)

@@ -9,11 +9,12 @@
 #include "doc/Autosave.h"
 #include "doc/Document.h"
 #include "doc/PartFile.h"
+#include "doc/Weld.h"
 #include "drawing/Annotations.h"
 #include "drawing/Arrange.h"
 #include "drawing/AutoDimension.h"
 #include "drawing/AutoDrawing.h"
-#include "doc/Weld.h"
+#include "drawing/HoleTable.h"
 #include "drawing/DrawingDocument.h"
 #include "drawing/DrawingFile.h"
 #include "drawing/Output.h"
@@ -145,7 +146,7 @@ void MainWindow::registerDrawingCommands() {
         if (!activeDrawing()->sheet().views.empty()) {
             return true;
         }
-        showStatus(tr("Add a view to the sheet first (Auto Drawing or Model View)."));
+        refuse(tr("Add a view to the sheet first (Auto Drawing or Model View)."));
         return false;
     };
 
@@ -403,6 +404,36 @@ void MainWindow::registerDrawingCommands() {
         m_activeView->sheets()->setSelection({table});
         showStatus(tr("Drag the table into place."), 6000);
     });
+    command("annotate.holeTable", tr("Hole Table"), "hole-table", tr("List the holes a view shows, with their places and sizes"),
+            [this, selectedView, needsViews] {
+                if (!needsViews()) {
+                    return;
+                }
+                finishCommand(false);
+                QUuid view = selectedView();
+                if (view.isNull()) { // the one that shows the most, if none is chosen
+                    size_t most = 0;
+                    for (const View& v : activeDrawing()->sheet().views) {
+                        Annotation holes;
+                        drawing::followHoles(activeDrawing()->model(), v, holes);
+                        if (holes.holeList && holes.holeList->tags.size() > most) {
+                            most = holes.holeList->tags.size();
+                            view = v.id;
+                        }
+                    }
+                }
+                QUuid table;
+                editSheet(tr("Hole Table"), [&](DrawingModel& m, Sheet& s) {
+                    table = drawing::addHoleTable(m, s, view);
+                    return !table.isNull();
+                });
+                if (table.isNull()) {
+                    showStatus(tr("Choose a view of a part that looks into its round holes, square to the part."));
+                    return;
+                }
+                m_activeView->sheets()->setSelection({table});
+                showStatus(tr("Drag the table into place."), 6000);
+            });
     command("annotate.table", tr("Table"), "table", tr("A table of texts, for example of revisions"), [this] {
         finishCommand(false);
         TableDialog dialog({{tr("Rev"), tr("Description"), tr("Date"), tr("By")}, {QString(), QString(), QString(), QString()}}, this);
@@ -457,7 +488,7 @@ void MainWindow::registerDrawingCommands() {
 
 void MainWindow::placeModelView(drawing::Orientation orientation, bool dragged) {
     if (!activeDrawing()) {
-        showStatus(tr("Open or make a drawing first."));
+        refuse(tr("Open or make a drawing first."));
         return;
     }
     QStringList files;
@@ -984,6 +1015,8 @@ void MainWindow::editSheetItem(const QUuid& id) {
                     return true;
                 });
             }
+        } else if (n->holes) {
+            showStatus(tr("The table follows the holes of its view."));
         } else {
             TableDialog dialog(n->cells, this);
             if (dialog.exec() == QDialog::Accepted) {
@@ -1240,7 +1273,7 @@ void MainWindow::showSheetMenu(const QPoint& global, const SheetHit& hit) {
             registered(id);
         }
         menu.addSeparator();
-        for (const char* id : {"annotate.modelDimensions", "annotate.autoBalloon"}) {
+        for (const char* id : {"annotate.modelDimensions", "annotate.holeTable", "annotate.autoBalloon"}) {
             registered(id);
         }
         if (isAnnotated(sheet, view->id)) {

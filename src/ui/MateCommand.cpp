@@ -2,6 +2,7 @@
 
 #include "assembly/AssemblyDocument.h"
 #include "assembly/MateGeometry.h"
+#include "assembly/SubAssembly.h"
 #include "doc/Rebuild.h"
 #include "ui/DocumentView.h"
 #include "ui/PropertyPanel.h"
@@ -281,8 +282,8 @@ void MateCommand::pick(const MateRef& ref) {
     if (!a || m_done) {
         return;
     }
-    const assembly::Component* c = a->model().component(ref.component);
-    if (const assembly::MateGeometry g = assembly::mateGeometry(ref, c ? c->part.get() : nullptr); !g.primitive) {
+    if (const assembly::MateGeometry g = assembly::mateGeometry(ref, assembly::placeOf(a->model(), ref).part.get());
+        !g.primitive) {
         m_host.showStatus(g.why, 6000);
         return;
     }
@@ -293,7 +294,7 @@ void MateCommand::pick(const MateRef& ref) {
     }
     // Two sides on two components: another pick on the same component takes the first one's place.
     const auto other = std::find_if(m_picks.begin(), m_picks.end(),
-                                    [&ref](const MateRef& p) { return p.component == ref.component; });
+                                    [&](const MateRef& p) { return assembly::onOnePart(a->model(), p, ref); });
     if (other != m_picks.end()) {
         *other = ref;
     } else if (m_picks.size() == 2) {

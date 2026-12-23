@@ -7,12 +7,14 @@
 #include "doc/Plastic.h"
 #include "doc/Weld.h"
 #include "doc/ThinProfile.h"
+#include "core/Units.h"
 #include "kernel/Faults.h"
 #include "kernel/Curves.h"
 #include "kernel/Emboss.h"
 #include "kernel/Joints.h"
 #include "kernel/Threads.h"
 #include "kernel/Features.h"
+#include "kernel/Inside.h"
 #include "kernel/ShapeInfo.h"
 #include "kernel/SplitScale.h"
 #include "sketch/Operations.h"
@@ -182,7 +184,7 @@ ThreadProbes threadProbes(const BuiltThread& t) {
     return {mid, out(t.cosmetic ? t.diameter : 1.02 * t.diameter)}; // past the groove of a modelled one
 }
 
-// Whether points lie in the bodies' material: each body's classifier is loaded once, when first
+// Whether points lie in the bodies' material: each body is got ready once, when first
 // needed, for all the points asked about.
 class Material {
 public:
@@ -193,18 +195,11 @@ public:
         if (m_bodies[i].isSurface()) {
             return false;
         }
-        Solid& solid = m_solids[i];
-        if (!solid.classifier) {
-            BRepBndLib::Add(m_bodies[i].shape.shape, solid.box);
-            solid.box.Enlarge(1e-3);
-            solid.classifier = std::make_unique<BRepClass3d_SolidClassifier>();
-            solid.classifier->Load(m_bodies[i].shape.shape);
+        std::unique_ptr<kernel::Inside>& solid = m_solids[i];
+        if (!solid) {
+            solid = std::make_unique<kernel::Inside>(m_bodies[i].shape.shape);
         }
-        if (solid.box.IsOut(at)) {
-            return false;
-        }
-        solid.classifier->Perform(at, 1e-6);
-        const TopAbs_State where = solid.classifier->State();
+        const TopAbs_State where = solid->at(at, 1e-6);
         return where == TopAbs_IN || (orOn && where == TopAbs_ON);
     }
     bool inAny(const gp_Pnt& at, bool orOn) {
@@ -217,12 +212,8 @@ public:
     }
 
 private:
-    struct Solid {
-        std::unique_ptr<BRepClass3d_SolidClassifier> classifier;
-        Bnd_Box box;
-    };
     const std::vector<BuiltBody>& m_bodies;
-    std::vector<Solid> m_solids;
+    std::vector<std::unique_ptr<kernel::Inside>> m_solids;
 };
 
 // The cosmetic threads of tapped holes in `bodies[body]` (indices into `threads`): those whose
@@ -620,8 +611,31 @@ bool isCurve(const PartModel& m, const QUuid& id) {
 
 } // namespace
 
+std::vector<TopoDS_Wire> railWires(const PartModel& model, const std::vector<QUuid>& rails, const BuildState& state,
+                                   QString* error) {
+    std::vector<TopoDS_Wire> out;
+    for (const QUuid& id : rails) {
+        TopoDS_Wire wire;
+        std::string why = "it did not build";
+        if (isCurve(model, id)) {
+            wire = curveWire(state, id);
+        } else if (const SketchFeature* s = model.sketch(id)) {
+            wire = kernel::pathWire(s->sketch, s->plane, &why);
+        }
+        if (wire.IsNull()) {
+            if (error) {
+                const Feature* f = model.feature(id);
+                *error = tr("%1 cannot be a rail: %2.").arg(f ? model.featureName(*f) : tr("A deleted sketch"), QString::fromStdString(why));
+            }
+            return {};
+        }
+        out.push_back(wire);
+    }
+    return out;
+}
+
 kernel::NamedShape loftTool(const std::vector<const SketchFeature*>& profiles, bool ruled,
-                            const std::string& featureKey, QString* error) {
+                            const std::string& featureKey, QString* error, const std::vector<TopoDS_Wire>& rails) {
     auto fail = [error](const QString& text) {
         if (error) {
             *error = text;
@@ -648,7 +662,7 @@ kernel::NamedShape loftTool(const std::vector<const SketchFeature*>& profiles, b
         sections.push_back({std::move(faces), namingKey(sk->id)});
     }
     std::string message;
-    kernel::NamedShape tool = kernel::loft(sections, ruled, featureKey, &message);
+    kernel::NamedShape tool = kernel::loft(sections, ruled, featureKey, &message, rails);
     if (tool.isNull()) {
         return fail(tr("The loft failed: %1.").arg(QString::fromStdString(message)));
     }
@@ -995,10 +1009,8 @@ bool applyToolToBodies(BuildState& state, const kernel::NamedShape& tool, bool c
         if (requireRemoval) {
             // A cutter pointing out of its support face can split that face without removing
             // material. Keep the original body and its names in that case.
-            GProp_GProps before, after;
-            BRepGProp::VolumeProperties(body.shape.shape, before);
-            BRepGProp::VolumeProperties(result.shape, after);
-            if (before.Mass() - after.Mass() <= 64 * std::numeric_limits<double>::epsilon() * before.Mass()) {
+            double scale = 0.0;
+            if (const double removed = kernel::removedVolume(body.shape.shape, result.shape, &scale); removed <= 1e-13 * scale) {
                 ++i;
                 continue;
             }
@@ -1324,6 +1336,23 @@ void buildSweep(PartModel& m, Feature& f, int index, BuildState& state) {
     applyTool(f, tool, p.cut, p.merge, state);
 }
 
+// The rails of a loft; false, with the feature's error set, if one cannot be used.
+bool usableRails(PartModel& m, Feature& f, int index, const std::vector<QUuid>& ids, const BuildState& state,
+                 std::vector<TopoDS_Wire>& rails) {
+    for (const QUuid& id : ids) {
+        if (isCurve(m, id) ? usableCurve(m, f, index, id, state).IsNull() : !usableSketch(m, f, index, id)) {
+            return false;
+        }
+    }
+    QString why;
+    rails = railWires(m, ids, state, &why);
+    if (rails.size() != ids.size()) {
+        setError(f, why);
+        return false;
+    }
+    return true;
+}
+
 void buildLoft(PartModel& m, Feature& f, int index, BuildState& state) {
     const LoftParams& p = f.loft;
     std::vector<const SketchFeature*> profiles;
@@ -1338,8 +1367,12 @@ void buildLoft(PartModel& m, Feature& f, int index, BuildState& state) {
         }
         profiles.push_back(sk);
     }
+    std::vector<TopoDS_Wire> rails;
+    if (!usableRails(m, f, index, p.rails, state, rails)) {
+        return;
+    }
     QString why;
-    const kernel::NamedShape tool = loftTool(profiles, p.ruled, namingKey(f.id), &why);
+    const kernel::NamedShape tool = loftTool(profiles, p.ruled, namingKey(f.id), &why, rails);
     if (tool.isNull()) {
         setError(f, why);
         return;
@@ -1559,7 +1592,67 @@ kernel::NamedShape edgeFeatureOn(const Feature& f, const kernel::NamedShape& bod
     return kernel::chamfer(body, edges, c.distance, c.type == ChamferType::TwoDistances ? c.distance2 : 0.0, key, error);
 }
 
-void buildEdgeFeature(Feature& f, BuildState& state) {
+// A size that would work where the one asked for did not.
+struct SizeHint {
+    std::optional<double> size; // the largest that works, near enough, as a person would write it
+    bool none = false;          // not even a small one does: the size is not the reason
+};
+
+// Looks for the largest size under `wanted` that `works` takes, by halving. `took` is how long the try
+// that failed took (ms): where that is long there is no looking, as the user waits.
+SizeHint largestThatWorks(double wanted, double took, const std::function<bool(double)>& works) {
+    if (!(wanted > 1e-3) || took > 150.0) {
+        return {};
+    }
+    const auto started = std::chrono::steady_clock::now();
+    const auto late = [&started] { return std::chrono::steady_clock::now() - started > std::chrono::milliseconds(600); };
+    const auto fits = [&works](double size) {
+        try {
+            return works(size);
+        } catch (const Standard_Failure&) {
+            return false;
+        } catch (const std::exception&) {
+            return false;
+        }
+    };
+    double low = std::max(1e-3, wanted / 100.0), high = wanted;
+    if (!fits(low)) {
+        return {{}, true};
+    }
+    while (high - low > 0.01 * high) {
+        if (late()) {
+            return high - low < 0.3 * high ? SizeHint{std::floor(low * 100.0) / 100.0, false} : SizeHint{};
+        }
+        const double middle = high > 4.0 * low ? std::sqrt(high * low) : 0.5 * (high + low);
+        (fits(middle) ? low : high) = middle;
+    }
+    // The roundest number there: what fits exactly is mostly one, such as half a thickness.
+    int tries = 0;
+    for (double step = std::pow(10.0, std::ceil(std::log10(high))); step > 1e-4 && tries < 4 && !late(); step /= 10.0) {
+        for (const double part : {1.0, 0.5, 0.2}) {
+            const double size = std::floor(high / (step * part) + 1e-9) * step * part;
+            if (size < 0.97 * low || size >= wanted) {
+                continue;
+            }
+            if (size <= low || (++tries, fits(size))) {
+                return {size, false};
+            }
+        }
+    }
+    const double digits = std::pow(10.0, 2.0 - std::floor(std::log10(low)));
+    return {std::floor(low * digits) / digits, false};
+}
+
+double msSince(std::chrono::steady_clock::time_point start) {
+    return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+}
+
+QString lengthText(double mm, const PartModel& m) { return QString::fromStdString(units::formatLength(mm, m.units)); }
+
+// Whether the user stopped it (Esc): then nothing more is to be tried.
+bool wasStopped(const std::string& error) { return error.find("(Esc)") != std::string::npos; }
+
+void buildEdgeFeature(const PartModel& m, Feature& f, BuildState& state) {
     const bool isFillet = f.type == FeatureType::Fillet;
     const EdgeFeatureEdges found = edgeFeatureEdges(f, state);
     if (found.byBody.empty()) {
@@ -1580,10 +1673,31 @@ void buildEdgeFeature(Feature& f, BuildState& state) {
             setError(f, tr("The second distance must be more than zero."));
             return;
         }
+        const auto started = std::chrono::steady_clock::now();
         kernel::NamedShape result = edgeFeatureOn(f, body.shape, edges, namingKey(f.id), &error);
         if (result.isNull()) {
-            setError(f, (isFillet ? tr("The fillet failed: %1.") : tr("The chamfer failed: %1."))
-                            .arg(QString::fromStdString(error)));
+            const double wanted = isFillet ? f.fillet.radius : f.chamfer.distance;
+            const bool oneSize = isFillet ? !f.fillet.variable && !f.fillet.setback : f.chamfer.type != ChamferType::TwoDistances;
+            SizeHint hint;
+            if (oneSize && wanted <= kernel::kModelLimit && !wasStopped(error)) {
+                Feature smaller = f;
+                hint = largestThatWorks(wanted, msSince(started), [&](double size) {
+                    (isFillet ? smaller.fillet.radius : smaller.chamfer.distance) = size;
+                    return !edgeFeatureOn(smaller, body.shape, edges, namingKey(f.id), nullptr).isNull();
+                });
+            }
+            if (hint.size) {
+                setError(f, (isFillet ? tr("A radius of %1 is too large here. Up to %2 works.") : tr("A distance of %1 is too large here. Up to %2 works."))
+                                .arg(lengthText(wanted, m), lengthText(*hint.size, m)));
+            } else if (hint.none) {
+                setError(f, isFillet ? tr("These edges cannot be rounded at any size as the part is now: what meets at their "
+                                          "ends is in the way. Round them earlier in the history, or one after another.")
+                                     : tr("These edges cannot be bevelled at any size as the part is now: what meets at their "
+                                          "ends is in the way. Bevel them earlier in the history, or one after another."));
+            } else {
+                setError(f, (isFillet ? tr("The fillet failed: %1.") : tr("The chamfer failed: %1."))
+                                .arg(QString::fromStdString(error)));
+            }
             return;
         }
         body.shape = std::move(result);
@@ -1636,6 +1750,13 @@ void buildSheet(PartModel& m, Feature& f, int index, BuildState& state) {
             b.shape = kernel::convertSheet(b.shape, fixed.face, rips, p.rules, p.gap, namingKey(f.id));
             state.sheetBody = b.id;
             state.sheetRules = p.rules;
+            try {
+                kernel::develop(b.shape, p.rules, {}, {});
+            } catch (const std::exception& e) {
+                f.state = FeatureState::Warning;
+                f.message = tr("This sheet cannot be unfolded: %1 Walls that meet at a corner need its edge among the rips.")
+                                .arg(QString::fromUtf8(e.what()));
+            }
             return;
         }
         setError(f, tr("The fixed face is missing. Pick it again."));
@@ -1994,6 +2115,12 @@ void buildThread(Feature& f, BuildState& state) {
                         .arg(faceLength - p.offset, 0, 'f', 2));
         return;
     }
+    if (!seat->internal && 2.0 * seat->radius > p.major + std::max(p.pitch, 0.1 * p.major) + 2.0 * p.clearance) {
+        setError(f, tr("The shaft is Ø%1, too thick for a Ø%2 thread. Choose a larger thread or make the shaft thinner first.")
+                        .arg(2.0 * seat->radius, 0, 'g', 6)
+                        .arg(p.major, 0, 'g', 6));
+        return;
+    }
     const gp_Dir along = p.flip ? axes.Direction().Reversed() : axes.Direction();
     const gp_Pnt start = axes.Location().Translated(axis * (p.flip ? v1 : v0) + gp_Vec(along) * p.offset);
     kernel::ThreadCut cut;
@@ -2196,7 +2323,7 @@ void buildCurve(PartModel& m, Feature& f, int index, BuildState& state) {
     state.curves.push_back({f.id, shape});
 }
 
-void buildFaceEdit(Feature& f, BuildState& state) {
+void buildFaceEdit(const PartModel& m, Feature& f, BuildState& state) {
     const auto& p = f.faceEdit;
     auto found = findFaces(shapesOf(state), p.faces);
     if (found.missing || found.byBody.size() != 1) {
@@ -2265,12 +2392,39 @@ void buildFaceEdit(Feature& f, BuildState& state) {
             change.replacement = BRepBuilderAPI_MakeFace(gp_Pln(*plane), -1, 1, -1, 1).Face();
         }
     }
-    body.shape = kernel::editFaces(body.shape, faces, change, namingKey(f.id));
+    const auto started = std::chrono::steady_clock::now();
+    try {
+        change.tangent = p.tangent;
+        body.shape = kernel::editFaces(body.shape, faces, change, namingKey(f.id));
+    } catch (const std::runtime_error& e) {
+        const auto* blocked = dynamic_cast<const kernel::FaceInTheWay*>(&e);
+        QString text = QString::fromUtf8(e.what());
+        if (blocked) {
+            const std::string key = blocked->name.substr(0, blocked->name.find('/'));
+            const auto maker = std::find_if(m.features.begin(), m.features.end(), [&key](const Feature& g) { return namingKey(g.id) == key; });
+            if (maker != m.features.end()) {
+                text = tr("The edit would take away a face of %1. Reduce the change, or delete that face first.").arg(m.featureName(*maker));
+            }
+        }
+        if ((p.kind == FaceEditKind::Push || p.kind == FaceEditKind::Offset) && std::abs(p.distance) < kernel::kModelLimit) {
+            const double sign = p.distance < 0 ? -1.0 : 1.0;
+            const SizeHint hint = largestThatWorks(std::abs(p.distance), msSince(started), [&](double size) {
+                kernel::FaceChange less = change;
+                less.distance = sign * size;
+                return !kernel::editFaces(body.shape, faces, less, namingKey(f.id)).isNull();
+            });
+            if (hint.size) {
+                text += QLatin1Char(' ') + tr("Up to %1 works.").arg(lengthText(sign * *hint.size, m));
+            }
+        }
+        setError(f, text);
+        return;
+    }
     warnAboutFaces(f, found);
 }
 
 // Shell: find the faces to remove again, then hollow out each body that has some.
-void buildShell(Feature& f, BuildState& state) {
+void buildShell(const PartModel& m, Feature& f, BuildState& state) {
     const ShellParams& p = f.shell;
     if (p.faces.empty()) {
         setError(f, tr("Pick the faces to remove."));
@@ -2287,9 +2441,19 @@ void buildShell(Feature& f, BuildState& state) {
         }
         BuiltBody& body = state.bodies[static_cast<size_t>(index)];
         std::string error;
+        const auto started = std::chrono::steady_clock::now();
         kernel::NamedShape result = kernel::shell(body.shape, faces, p.thickness, p.outward, namingKey(f.id), &error);
         if (result.isNull()) {
-            setError(f, tr("The shell failed: %1.").arg(QString::fromStdString(error)));
+            SizeHint hint;
+            if (!wasStopped(error)) {
+                hint = largestThatWorks(p.thickness, msSince(started), [&](double size) {
+                    return !kernel::shell(body.shape, faces, size, p.outward, namingKey(f.id), nullptr).isNull();
+                });
+            }
+            setError(f, hint.size   ? tr("Walls of %1 do not fit this body. Up to %2 works.").arg(lengthText(p.thickness, m), lengthText(*hint.size, m))
+                        : hint.none ? tr("The body cannot be hollowed out with these faces open, however thin the walls. Open other faces, "
+                                         "or shell it before the features that are in the way.")
+                                    : tr("The shell failed: %1.").arg(QString::fromStdString(error)));
             return;
         }
         body.shape = std::move(result);
@@ -2332,10 +2496,31 @@ void buildDraft(Feature& f, BuildState& state) {
         }
         BuiltBody& body = state.bodies[static_cast<size_t>(index)];
         std::string error;
+        const auto started = std::chrono::steady_clock::now();
         kernel::NamedShape result =
             kernel::draft(body.shape, faces, *plane, pull, p.reverse ? -p.angle : p.angle, namingKey(f.id), &error);
         if (result.isNull()) {
-            setError(f, tr("The draft failed: %1.").arg(QString::fromStdString(error)));
+            SizeHint hint;
+            if (!wasStopped(error)) {
+                hint = largestThatWorks(std::abs(p.angle), msSince(started), [&](double size) {
+                    const double angle = std::copysign(size, p.angle);
+                    return !kernel::draft(body.shape, faces, *plane, pull, p.reverse ? -angle : angle, namingKey(f.id), nullptr).isNull();
+                });
+            }
+            // A round along the edge has to be made after the draft: it cannot lean over with the face.
+            const bool runsOn = hint.none && std::any_of(faces.begin(), faces.end(), [&](const TopoDS_Face& face) {
+                for (TopExp_Explorer it(face, TopAbs_EDGE); it.More(); it.Next()) {
+                    const TopoDS_Edge& edge = TopoDS::Edge(it.Current());
+                    if (!BRep_Tool::Degenerated(edge) && kernel::adjacentFaces(body.shape.shape, edge).size() == 2 &&
+                        !kernel::sharpEdge(body.shape.shape, edge)) {
+                        return true;
+                    }
+                }
+                return false;
+            });
+            setError(f, hint.size ? tr("These faces cannot lean by %1°. Up to %2° works.").arg(p.angle, 0, 'g', 4).arg(std::copysign(*hint.size, p.angle), 0, 'g', 4)
+                        : runsOn  ? tr("These faces run smoothly into a round, which is in the way. Draft them before rounding their edges.")
+                                  : tr("The draft failed: %1.").arg(QString::fromStdString(error)));
             return;
         }
         body.shape = std::move(result);
@@ -2792,6 +2977,7 @@ std::array<gp_Pnt, 3> edgePoints(const TopoDS_Edge& edge) {
 
 bool copyEdgeFeature(const PartModel& m, const Feature& f, const Feature& seed, int seedIndex, const PatternMoves& moves,
                      BuildState& state, QString* why);
+bool copyFeature(const PartModel& m, const Feature& f, const Feature& seed, const PatternMoves& moves, BuildState& state, int* missed, QString* why);
 
 // Whether a solid and a moved copy of it fill the same space, such as a round hole turned about its own axis.
 bool samePlace(const TopoDS_Shape& a, const TopoDS_Shape& b) {
@@ -2816,6 +3002,253 @@ bool samePlace(const TopoDS_Shape& a, const TopoDS_Shape& b) {
             BRepClass3d_SolidClassifier where(b, p, tol);
             if (!distance.IsDone() || distance.Value() > tol || where.State() != TopAbs_ON) {
                 return false;
+            }
+        }
+    }
+    return true;
+}
+
+// A feature to copy and where to. Patterns and mirrors that are copied themselves are taken apart: what they
+// copy is made anew at each place.
+struct CopyJob {
+    QUuid seed;
+    PatternMoves moves;
+};
+constexpr int kNested = 50'000; // copy k of a copied pattern, in copy n: k * this + n
+
+// The jobs for copying `seeds` by `moves`, in the order of the history: a fillet's copies go on the copies of
+// what it rounds. None, with `why`, if a feature is gone or not built.
+std::optional<std::vector<CopyJob>> copyJobs(const PartModel& m, std::vector<QUuid> seeds, const PatternMoves& moves, int index, QString* why,
+                                             int depth = 0) {
+    std::vector<CopyJob> jobs;
+    for (size_t i = 0; i < seeds.size(); ++i) { // grows: what a copied pattern copies is copied with it
+        const QUuid id = seeds[i];
+        const int at = m.featureIndex(id);
+        const Feature* seed = m.feature(id);
+        if (!seed || at < 0 || at >= index) {
+            *why = tr("A feature this copies is gone. Edit the feature.");
+            return std::nullopt;
+        }
+        if (seed->state == FeatureState::Error || seed->state == FeatureState::Suppressed || seed->state == FeatureState::RolledBack) {
+            *why = tr("%1, which this copies, is not built.").arg(seed->name);
+            return std::nullopt;
+        }
+        const bool pattern = seed->type == FeatureType::Pattern, mirror = seed->type == FeatureType::Mirror;
+        if (!pattern && !mirror) {
+            jobs.push_back({id, moves});
+            continue;
+        }
+        const std::vector<QUuid>& inner = pattern ? seed->pattern.features : seed->mirror.features;
+        if (inner.empty()) {
+            *why = tr("%1 copies bodies, not features. Copy its bodies instead.").arg(seed->name);
+            return std::nullopt;
+        }
+        if (depth >= 3) {
+            *why = tr("%1 is a pattern of a pattern of a pattern. That is as deep as they go.").arg(seed->name);
+            return std::nullopt;
+        }
+        const auto before = at > 0 ? m.features[static_cast<size_t>(at - 1)].after : nullptr;
+        static const BuildState nothing;
+        const BuildState& there = before ? *before : nothing;
+        PatternMoves own;
+        if (pattern) {
+            PartModel& layout = const_cast<PartModel&>(m); // only reads it
+            const auto laid = layoutPattern(seed->pattern, there, layout, why);
+            if (!laid) {
+                return std::nullopt;
+            }
+            own = *laid;
+        } else {
+            const std::optional<gp_Ax3> axes = resolvePlane(seed->mirror.plane, there, why);
+            if (!axes) {
+                return std::nullopt;
+            }
+            gp_Trsf reflect;
+            reflect.SetMirror(gp_Ax2(axes->Location(), axes->Direction()));
+            own.emplace_back(1, reflect);
+        }
+        const auto within = copyJobs(m, inner, own, at, why, depth + 1);
+        if (!within) {
+            return std::nullopt;
+        }
+        for (const CopyJob& job : *within) {
+            CopyJob all{job.seed, {}};
+            for (const auto& [n, move] : moves) {
+                for (const auto& [k, first] : job.moves) {
+                    if (n >= kNested || k >= std::numeric_limits<int>::max() / kNested) {
+                        *why = tr("%1 has too many copies to be copied.").arg(seed->name);
+                        return std::nullopt;
+                    }
+                    all.moves.emplace_back(k * kNested + n, move * first);
+                }
+            }
+            jobs.push_back(std::move(all));
+        }
+        for (const QUuid& original : inner) {
+            if (std::find(seeds.begin(), seeds.end(), original) == seeds.end()) {
+                seeds.push_back(original);
+            }
+        }
+    }
+    std::stable_sort(jobs.begin(), jobs.end(),
+                     [&m](const CopyJob& a, const CopyJob& b) { return m.featureIndex(a.seed) < m.featureIndex(b.seed); });
+    return jobs;
+}
+
+// What a feature did to one body, as solids.
+struct BodyChange {
+    QUuid body;
+    kernel::NamedShape was, added, removed;
+};
+
+// Features that are no one solid joined or cut.
+bool copiedByChange(FeatureType type) {
+    switch (type) {
+    case FeatureType::Plastic:
+    case FeatureType::Joint:
+    case FeatureType::Dogbone:
+    case FeatureType::Rib:
+    case FeatureType::Dome:
+    case FeatureType::Emboss: return true;
+    default: return false;
+    }
+}
+
+// Copies of a feature that is no one solid joined or cut, such as a boss with its hole and ribs or a joint
+// that cuts two plates: what it added to its bodies and what it took from them, put at each place. A copy of
+// one that worked on several bodies does so too, on those that lie there as the originals do.
+bool copyChanges(const PartModel& m, const Feature& f, const Feature& seed, const PatternMoves& moves, BuildState& state, int* missed, QString* why) {
+    const int at = m.featureIndex(seed.id);
+    const auto before = at > 0 ? m.features[static_cast<size_t>(at - 1)].after : nullptr;
+    const auto after = seed.after;
+    if (!before || !after) {
+        *why = tr("%1 could not be copied: it is not built.").arg(seed.name);
+        return false;
+    }
+    std::vector<BodyChange> changes;
+    for (const BuiltBody& b : after->bodies) {
+        const auto old = std::find_if(before->bodies.begin(), before->bodies.end(), [&b](const BuiltBody& o) { return o.id == b.id; });
+        if (old == before->bodies.end() || b.isSurface()) {
+            continue;
+        }
+        if (old->shape.shape.IsSame(b.shape.shape)) {
+            continue;
+        }
+        const auto difference = [](const kernel::NamedShape& a, const kernel::NamedShape& less) {
+            kernel::NamedShape rest = kernel::cut(a, less);
+            return !rest.isNull() && kernel::hasSolid(rest.shape) ? rest : kernel::NamedShape();
+        };
+        BodyChange change{b.id, old->shape, difference(b.shape, old->shape), difference(old->shape, b.shape)};
+        const auto volume = [](const kernel::NamedShape& s) {
+            GProp_GProps props;
+            if (!s.isNull()) {
+                BRepGProp::VolumeProperties(s.shape, props);
+            }
+            return props.Mass();
+        };
+        const double now = volume(b.shape), sum = volume(old->shape) + volume(change.added) - volume(change.removed);
+        if (std::abs(now - sum) > 1e-6 * std::max(now, 1.0)) {
+            *why = tr("%1 could not be copied: what it changed cannot be told apart from the body.").arg(seed.name);
+            return false;
+        }
+        if (!change.added.isNull() || !change.removed.isNull()) {
+            changes.push_back(std::move(change));
+        }
+    }
+    if (changes.empty()) {
+        *why = tr("%1 could not be copied: it changed no body.").arg(seed.name);
+        return false;
+    }
+    const std::string key = namingKey(f.id);
+    const auto moved = [&](const kernel::NamedShape& shape, int n, const gp_Trsf& move, std::string* error) {
+        return kernel::transformed(shape, move, [prefix = key + "/" + std::to_string(n) + "/"](const std::string& name) { return prefix + name; }, error);
+    };
+    std::string error;
+    const auto failed = [&] {
+        *why = tr("%1 could not be copied: %2").arg(seed.name, QString::fromStdString(error));
+        return false;
+    };
+    if (changes.size() == 1) {
+        const BodyChange& change = changes.front();
+        std::vector<kernel::NamedShape> cuts;
+        std::vector<std::pair<kernel::NamedShape, QUuid>> additions;
+        for (const auto& [n, move] : moves) {
+            bool hits = false;
+            for (const bool add : {false, true}) {
+                const kernel::NamedShape& part = add ? change.added : change.removed;
+                if (part.isNull()) {
+                    continue;
+                }
+                kernel::NamedShape copy = moved(part, n, move, &error);
+                if (copy.isNull()) {
+                    return failed();
+                }
+                hits = hits || add || std::any_of(state.bodies.begin(), state.bodies.end(), [&copy](const BuiltBody& b) {
+                    return !b.isSurface() && kernel::touches(b.shape.shape, copy.shape);
+                });
+                if (add) {
+                    additions.emplace_back(std::move(copy), QUuid::createUuidV5(f.id, seed.id.toString() + QString::number(n)));
+                } else {
+                    cuts.push_back(std::move(copy));
+                }
+            }
+            *missed += hits ? 0 : 1;
+        }
+        if (!cuts.empty()) {
+            const kernel::NamedShape cutter = kernel::crowded(cuts) ? kernel::fuseInPairs(cuts, &error) : compoundOf(cuts);
+            bool touched = false;
+            if (cutter.isNull()) {
+                return failed();
+            }
+            if (!applyToolTo(state, cutter, true, true, QUuid(), f.id, &touched, why, true)) {
+                return false;
+            }
+        }
+        return additions.empty() || addCopies(state, additions, true, f.id, why);
+    }
+    for (const auto& [n, move] : moves) {
+        for (const BodyChange& change : changes) {
+            const kernel::NamedShape image = moved(change.was, n, move, &error);
+            if (image.isNull()) {
+                return failed();
+            }
+            // The body that lies here as the original lies there.
+            BuiltBody* target = nullptr;
+            double most = 1e-6;
+            Bnd_Box here;
+            BRepBndLib::Add(image.shape, here);
+            for (BuiltBody& b : state.bodies) {
+                Bnd_Box box;
+                BRepBndLib::Add(b.shape.shape, box);
+                if (b.isSurface() || here.IsOut(box)) {
+                    continue;
+                }
+                const kernel::NamedShape both = kernel::common(image, b.shape);
+                GProp_GProps props;
+                if (!both.isNull()) {
+                    BRepGProp::VolumeProperties(both.shape, props);
+                }
+                if (props.Mass() > most) {
+                    most = props.Mass();
+                    target = &b;
+                }
+            }
+            if (!target) {
+                ++*missed;
+                continue;
+            }
+            for (const bool add : {false, true}) {
+                const kernel::NamedShape& part = add ? change.added : change.removed;
+                if (part.isNull()) {
+                    continue;
+                }
+                const kernel::NamedShape copy = moved(part, n, move, &error);
+                kernel::NamedShape result = copy.isNull() ? copy : add ? kernel::fuse(target->shape, copy, &error) : kernel::cut(target->shape, copy, &error);
+                if (result.isNull() || !kernel::hasSolid(result.shape)) {
+                    return failed();
+                }
+                target->shape = std::move(result);
+                dropLostThreads(state, copy.shape);
             }
         }
     }
@@ -2856,29 +3289,30 @@ void mirrorFeatures(const PartModel& m, Feature& f, int index, BuildState& state
             return;
         }
     }
-    // In the order of the history, as the originals were made.
-    std::sort(seeds.begin(), seeds.end(),
-              [&m](const QUuid& a, const QUuid& b) { return m.featureIndex(a) < m.featureIndex(b); });
     const std::string key = namingKey(f.id);
     int missed = 0;
-    for (const QUuid& id : seeds) {
-        const int seedIndex = m.featureIndex(id);
-        const Feature* seed = m.feature(id);
-        if (!seed || seedIndex < 0 || seedIndex >= index) {
-            setError(f, tr("A feature this mirror copies is gone. Edit the mirror."));
-            return;
-        }
-        if (seed->state == FeatureState::Error || seed->state == FeatureState::Suppressed ||
-            seed->state == FeatureState::RolledBack) {
-            setError(f, tr("%1, which this mirror copies, is not built.").arg(seed->name));
-            return;
+    gp_Trsf reflect;
+    reflect.SetMirror(plane);
+    QString why;
+    const auto jobs = copyJobs(m, seeds, {{1, reflect}}, index, &why);
+    if (!jobs) {
+        setError(f, why);
+        return;
+    }
+    for (const CopyJob& job : *jobs) {
+        const Feature* seed = m.feature(job.seed);
+        if (job.moves.size() != 1 || job.moves.front().first != 1 || copiedByChange(seed->type)) {
+            int misses = 0;
+            if (!copyFeature(m, f, *seed, job.moves, state, &misses, &why)) {
+                setError(f, why);
+                return;
+            }
+            missed += misses;
+            continue;
         }
         bool cut = false, merge = true;
-        QString why;
         if (seed->type == FeatureType::Fillet || seed->type == FeatureType::Chamfer) {
-            gp_Trsf reflect;
-            reflect.SetMirror(plane);
-            if (!copyEdgeFeature(m, f, *seed, seedIndex, {{1, reflect}}, state, &why)) {
+            if (!copyEdgeFeature(m, f, *seed, m.featureIndex(job.seed), job.moves, state, &why)) {
                 setError(f, why);
                 return;
             }
@@ -2897,8 +3331,6 @@ void mirrorFeatures(const PartModel& m, Feature& f, int index, BuildState& state
         }
         if (cut) {
             // A tapped hole's image is tapped too (as deep as the material there: measured before the cut).
-            gp_Trsf reflect;
-            reflect.SetMirror(plane);
             std::vector<BuiltThread> threads;
             for (const BuiltThread& t : threadsOf(state, seed->id)) {
                 threads.push_back(copiedThread(state, t, reflect, f.id));
@@ -3049,25 +3481,24 @@ void buildHole(PartModel& m, Feature& f, int index, BuildState& state) {
         return;
     }
     // A hole that only grazes a face (drilled out of the material) cuts nothing.
-    const auto volume = [&state] {
-        double v = 0.0;
+    const auto solids = [&state] {
+        TopoDS_Compound all;
+        BRep_Builder().MakeCompound(all);
         for (const BuiltBody& b : state.bodies) {
-            GProp_GProps props;
-            if (b.isSurface()) {
-                continue;
+            if (!b.isSurface() && !b.shape.isNull()) {
+                BRep_Builder().Add(all, b.shape.shape);
             }
-            BRepGProp::VolumeProperties(b.shape.shape, props);
-            v += props.Mass();
         }
-        return v;
+        return all;
     };
-    const double before = volume();
+    const TopoDS_Compound before = solids();
     bool touched = false;
     if (!applyToolTo(state, compoundOf(hits), true, true, {}, f.id, &touched, &why)) {
         setError(f, why);
         return;
     }
-    if (before - volume() < 1e-9 * std::max(1.0, before)) {
+    double scale = 0.0;
+    if (const double removed = kernel::removedVolume(before, solids(), &scale); removed < 1e-9 * std::max(1.0, scale)) {
         setError(f, p.reverse ? tr("The holes cut nothing: they go out of the material. Untick Reverse direction.")
                               : tr("The holes cut nothing. Check the direction."));
         return;
@@ -3291,6 +3722,110 @@ bool copyEdgeFeature(const PartModel& m, const Feature& f, const Feature& seed, 
     return true;
 }
 
+// Copies one feature to `moves` for the pattern or mirror `f`. False, with `why`, if that fails; `missed` counts
+// the copies of cuts that cut nothing.
+bool copyFeature(const PartModel& m, const Feature& f, const Feature& seed, const PatternMoves& moves, BuildState& state, int* missed, QString* why) {
+    const std::string key = namingKey(f.id);
+    // Instance n's faces: "<pattern>/<n>/<name in the original>".
+    const auto instanceName = [&key](int n) {
+        return [prefix = key + "/" + std::to_string(n) + "/"](const std::string& name) { return prefix + name; };
+    };
+    if (copiedByChange(seed.type)) {
+        return copyChanges(m, f, seed, moves, state, missed, why);
+    }
+    if (seed.type == FeatureType::Fillet || seed.type == FeatureType::Chamfer) {
+        if (!copyEdgeFeature(m, f, seed, m.featureIndex(seed.id), moves, state, why)) {
+            return false;
+        }
+        return true;
+    }
+    bool cut = false, merge = true;
+    const kernel::NamedShape tool = featureTool(m, seed, state, &cut, &merge, why);
+    if (tool.isNull()) {
+        *why = tr("%1 could not be copied: %2").arg(seed.name, *why);
+        return false;
+    }
+    if (cut) {
+        // All the copies cut in one go: one boolean on the body instead of one per copy,
+        // each on a body with more faces than the last (that went quadratic).
+        std::vector<kernel::NamedShape> copies;
+        for (const auto& [n, move] : moves) {
+            std::string error;
+            copies.push_back(kernel::transformed(tool, move, instanceName(n), &error));
+            if (copies.back().isNull()) {
+                *why = tr("The pattern failed: %1.").arg(QString::fromStdString(error));
+                return false;
+            }
+        }
+        // The copies of a tapped hole are tapped too (as deep as the material where each one
+        // is: measured before the cut).
+        std::map<int, std::vector<BuiltThread>> threads;
+        for (const BuiltThread& t : threadsOf(state, seed.id)) {
+            for (const auto& [n, move] : moves) {
+                threads[n].push_back(copiedThread(state, t, move, f.id));
+            }
+        }
+        // Copies crowded together are joined first, in pairs (as in addCopies).
+        std::string error;
+        const kernel::NamedShape cutter =
+            kernel::crowded(copies) ? kernel::fuseInPairs(copies, &error) : compoundOf(copies);
+        if (cutter.isNull()) {
+            *why = tr("The pattern failed: %1.").arg(QString::fromStdString(error));
+            return false;
+        }
+        bool touched = false;
+        if (!applyToolTo(state, cutter, true, merge, QUuid(), f.id, &touched, why,
+                         seed.type == FeatureType::Primitive)) {
+            return false;
+        }
+        // A copy that cut something left faces of its own in a body:
+        // "<pattern>/<n>/<seed>/...", this seed's (another seed's copy n may have cut).
+        const std::string prefix = key + "/";
+        const std::string seedKey = namingKey(seed.id) + "/";
+        std::set<int> cutting;
+        for (const BuiltBody& b : state.bodies) {
+            for (const auto& [face, name] : b.shape.faces) {
+                if (name.compare(0, prefix.size(), prefix) != 0) {
+                    continue;
+                }
+                const char* number = name.c_str() + prefix.size();
+                char* end = nullptr;
+                const long n = std::strtol(number, &end, 10);
+                if (end != number && *end == '/' && std::string_view(end + 1).starts_with(seedKey)) {
+                    cutting.insert(static_cast<int>(n));
+                }
+            }
+        }
+        for (const auto& [n, move] : moves) {
+            // A copy that lands on the original, or on another copy, has nothing left to cut.
+            const auto copy = std::find_if(copies.begin(), copies.end(),
+                                           [&, k = size_t{0}](const kernel::NamedShape&) mutable { return moves[k++].first == n; });
+            const bool there = !cutting.count(n) && copy != copies.end() &&
+                               (samePlace(copy->shape, tool.shape) ||
+                                std::any_of(copies.begin(), copy, [&](const kernel::NamedShape& c) { return samePlace(copy->shape, c.shape); }));
+            *missed += cutting.count(n) || there ? 0 : 1;
+            if (cutting.count(n) && threads.count(n)) {
+                state.threads.insert(state.threads.end(), threads[n].begin(), threads[n].end());
+            }
+        }
+        return true;
+    }
+    std::vector<std::pair<kernel::NamedShape, QUuid>> copies;
+    for (const auto& [n, move] : moves) {
+        std::string error;
+        kernel::NamedShape copy = kernel::transformed(tool, move, instanceName(n), &error);
+        if (copy.isNull()) {
+            *why = tr("The pattern failed: %1.").arg(QString::fromStdString(error));
+            return false;
+        }
+        copies.emplace_back(std::move(copy), QUuid::createUuidV5(f.id, seed.id.toString() + QString::number(n)));
+    }
+    if (!addCopies(state, copies, merge, f.id, why)) {
+        return false;
+    }
+    return true;
+}
+
 void buildPattern(PartModel& m, Feature& f, int index, BuildState& state) {
     const PatternParams& p = f.pattern;
     QString why;
@@ -3310,111 +3845,13 @@ void buildPattern(PartModel& m, Feature& f, int index, BuildState& state) {
     };
     int missed = 0;
     if (!p.features.empty()) {
-        // In the order of the history: a fillet's copies go on the copies of what it rounds.
-        std::vector<QUuid> seeds = p.features;
-        std::stable_sort(seeds.begin(), seeds.end(), [&m](const QUuid& a, const QUuid& b) { return m.featureIndex(a) < m.featureIndex(b); });
-        for (const QUuid& id : seeds) {
-            const int seedIndex = m.featureIndex(id);
-            const Feature* seed = m.feature(id);
-            if (!seed || seedIndex < 0 || seedIndex >= index) {
-                setError(f, tr("A feature this pattern copies is gone. Edit the pattern."));
-                return;
-            }
-            if (seed->state == FeatureState::Error || seed->state == FeatureState::Suppressed ||
-                seed->state == FeatureState::RolledBack) {
-                setError(f, tr("%1, which this pattern copies, is not built.").arg(seed->name));
-                return;
-            }
-            if (seed->type == FeatureType::Fillet || seed->type == FeatureType::Chamfer) {
-                if (!copyEdgeFeature(m, f, *seed, seedIndex, *moves, state, &why)) {
-                    setError(f, why);
-                    return;
-                }
-                continue;
-            }
-            bool cut = false, merge = true;
-            const kernel::NamedShape tool = featureTool(m, *seed, state, &cut, &merge, &why);
-            if (tool.isNull()) {
-                setError(f, tr("%1 could not be copied: %2").arg(seed->name, why));
-                return;
-            }
-            if (cut) {
-                // All the copies cut in one go: one boolean on the body instead of one per copy,
-                // each on a body with more faces than the last (that went quadratic).
-                std::vector<kernel::NamedShape> copies;
-                for (const auto& [n, move] : *moves) {
-                    std::string error;
-                    copies.push_back(kernel::transformed(tool, move, instanceName(n), &error));
-                    if (copies.back().isNull()) {
-                        setError(f, tr("The pattern failed: %1.").arg(QString::fromStdString(error)));
-                        return;
-                    }
-                }
-                // The copies of a tapped hole are tapped too (as deep as the material where each one
-                // is: measured before the cut).
-                std::map<int, std::vector<BuiltThread>> threads;
-                for (const BuiltThread& t : threadsOf(state, seed->id)) {
-                    for (const auto& [n, move] : *moves) {
-                        threads[n].push_back(copiedThread(state, t, move, f.id));
-                    }
-                }
-                // Copies crowded together are joined first, in pairs (as in addCopies).
-                std::string error;
-                const kernel::NamedShape cutter =
-                    kernel::crowded(copies) ? kernel::fuseInPairs(copies, &error) : compoundOf(copies);
-                if (cutter.isNull()) {
-                    setError(f, tr("The pattern failed: %1.").arg(QString::fromStdString(error)));
-                    return;
-                }
-                bool touched = false;
-                if (!applyToolTo(state, cutter, true, merge, QUuid(), f.id, &touched, &why,
-                                 seed->type == FeatureType::Primitive)) {
-                    setError(f, why);
-                    return;
-                }
-                // A copy that cut something left faces of its own in a body:
-                // "<pattern>/<n>/<seed>/...", this seed's (another seed's copy n may have cut).
-                const std::string prefix = key + "/";
-                const std::string seedKey = namingKey(seed->id) + "/";
-                std::set<int> cutting;
-                for (const BuiltBody& b : state.bodies) {
-                    for (const auto& [face, name] : b.shape.faces) {
-                        if (name.compare(0, prefix.size(), prefix) != 0) {
-                            continue;
-                        }
-                        const char* number = name.c_str() + prefix.size();
-                        char* end = nullptr;
-                        const long n = std::strtol(number, &end, 10);
-                        if (end != number && *end == '/' && std::string_view(end + 1).starts_with(seedKey)) {
-                            cutting.insert(static_cast<int>(n));
-                        }
-                    }
-                }
-                for (const auto& [n, move] : *moves) {
-                    // A copy that lands on the original, or on another copy, has nothing left to cut.
-                    const auto copy = std::find_if(copies.begin(), copies.end(),
-                                                   [&, k = size_t{0}](const kernel::NamedShape&) mutable { return (*moves)[k++].first == n; });
-                    const bool there = !cutting.count(n) && copy != copies.end() &&
-                                       (samePlace(copy->shape, tool.shape) ||
-                                        std::any_of(copies.begin(), copy, [&](const kernel::NamedShape& c) { return samePlace(copy->shape, c.shape); }));
-                    missed += cutting.count(n) || there ? 0 : 1;
-                    if (cutting.count(n) && threads.count(n)) {
-                        state.threads.insert(state.threads.end(), threads[n].begin(), threads[n].end());
-                    }
-                }
-                continue;
-            }
-            std::vector<std::pair<kernel::NamedShape, QUuid>> copies;
-            for (const auto& [n, move] : *moves) {
-                std::string error;
-                kernel::NamedShape copy = kernel::transformed(tool, move, instanceName(n), &error);
-                if (copy.isNull()) {
-                    setError(f, tr("The pattern failed: %1.").arg(QString::fromStdString(error)));
-                    return;
-                }
-                copies.emplace_back(std::move(copy), QUuid::createUuidV5(f.id, seed->id.toString() + QString::number(n)));
-            }
-            if (!addCopies(state, copies, merge, f.id, &why)) {
+        const auto jobs = copyJobs(m, p.features, *moves, index, &why);
+        if (!jobs) {
+            setError(f, why);
+            return;
+        }
+        for (const CopyJob& job : *jobs) {
+            if (!copyFeature(m, f, *m.feature(job.seed), job.moves, state, &missed, &why)) {
                 setError(f, why);
                 return;
             }
@@ -3564,6 +4001,22 @@ void publishBodies(PartModel& m, const BuildState& state) {
 
 std::string namingKey(const QUuid& id) { return id.toString(QUuid::WithoutBraces).left(8).toStdString(); }
 
+bool canBeCopied(const Feature& f) {
+    switch (f.type) {
+    case FeatureType::Primitive:
+    case FeatureType::Extrude:
+    case FeatureType::Revolve:
+    case FeatureType::Hole:
+    case FeatureType::Sweep:
+    case FeatureType::Loft:
+    case FeatureType::Fillet:
+    case FeatureType::Chamfer: return true;
+    case FeatureType::Pattern: return !f.pattern.features.empty();
+    case FeatureType::Mirror: return !f.mirror.features.empty();
+    default: return copiedByChange(f.type);
+    }
+}
+
 kernel::NamedShape featureTool(const PartModel& m, const Feature& f, const BuildState& state, bool* cut, bool* merge,
                                QString* why) {
     const std::string key = namingKey(f.id);
@@ -3632,11 +4085,15 @@ kernel::NamedShape featureTool(const PartModel& m, const Feature& f, const Build
         }
         *cut = f.loft.cut;
         *merge = f.loft.merge;
-        return loftTool(profiles, f.loft.ruled, key, why);
+        const std::vector<TopoDS_Wire> rails = railWires(m, f.loft.rails, state, why);
+        if (rails.size() != f.loft.rails.size()) {
+            return {};
+        }
+        return loftTool(profiles, f.loft.ruled, key, why, rails);
     }
     default:
         if (why) {
-            *why = tr("%1 cannot be copied. Choose a primitive, extrude, revolve, hole, sweep, loft, fillet or chamfer.").arg(f.name);
+            *why = tr("%1 cannot be copied. Choose features that add or cut a shape, fillets and chamfers, or patterns and mirrors of them.").arg(f.name);
         }
         return {};
     }
@@ -4080,6 +4537,157 @@ std::optional<gp_Ax3> resolvePlane(const PlaneRef& ref, const BuildState& state,
 
 namespace {
 
+// --- What a feature did to the bodies ------------------------------------------------------------
+
+int countOf(const TopoDS_Shape& shape, TopAbs_ShapeEnum kind) {
+    int n = 0;
+    for (TopExp_Explorer it(shape, kind); it.More(); it.Next()) {
+        ++n;
+    }
+    return n;
+}
+
+// Whether two states of a body are the same solid: as many faces, edges and corners, the corners in
+// the same places, and the same volume and area (measured only when all the rest agrees).
+bool sameSolid(const TopoDS_Shape& a, const TopoDS_Shape& b) {
+    if (a.IsSame(b)) {
+        return true;
+    }
+    NCollection_IndexedMap<TopoDS_Shape, TopTools_ShapeMapHasher> cornersA, cornersB;
+    TopExp::MapShapes(a, TopAbs_VERTEX, cornersA);
+    TopExp::MapShapes(b, TopAbs_VERTEX, cornersB);
+    if (cornersA.Extent() != cornersB.Extent() || countOf(a, TopAbs_FACE) != countOf(b, TopAbs_FACE) ||
+        countOf(a, TopAbs_EDGE) != countOf(b, TopAbs_EDGE)) {
+        return false;
+    }
+    const auto places = [](const auto& corners) {
+        std::vector<std::array<double, 3>> out;
+        for (int i = 1; i <= corners.Extent(); ++i) {
+            const gp_Pnt p = BRep_Tool::Pnt(TopoDS::Vertex(corners(i)));
+            out.push_back({std::round(p.X() * 1e5), std::round(p.Y() * 1e5), std::round(p.Z() * 1e5)});
+        }
+        std::sort(out.begin(), out.end());
+        return out;
+    };
+    const auto pa = places(cornersA), pb = places(cornersB);
+    for (size_t i = 0; i < pa.size(); ++i) {
+        for (size_t k = 0; k < 3; ++k) {
+            if (std::abs(pa[i][k] - pb[i][k]) > 1.0) {
+                return false;
+            }
+        }
+    }
+    const kernel::MassProperties before = kernel::massProperties(a, 0), after = kernel::massProperties(b, 0);
+    return std::abs(before.volume - after.volume) <= 1e-9 * std::max(1.0, std::abs(before.volume)) &&
+           std::abs(before.area - after.area) <= 1e-9 * std::max(1.0, before.area);
+}
+
+// Whether a feature takes material away (a copy of features: whether all of them do).
+bool takesAway(const PartModel& m, const Feature& f) {
+    const auto all = [&m](const std::vector<QUuid>& seeds) {
+        return !seeds.empty() && std::all_of(seeds.begin(), seeds.end(), [&m](const QUuid& id) {
+            const Feature* seed = m.feature(id);
+            return seed && takesAway(m, *seed);
+        });
+    };
+    switch (f.type) {
+    case FeatureType::Extrude: return f.extrude.cut;
+    case FeatureType::Revolve: return f.revolve.cut;
+    case FeatureType::Primitive: return f.primitive.cut;
+    case FeatureType::Sweep: return f.sweep.cut;
+    case FeatureType::Loft: return f.loft.cut;
+    case FeatureType::Surface: return f.surface.cut;
+    case FeatureType::Hole: return true;
+    case FeatureType::Pattern: return all(f.pattern.features);
+    case FeatureType::Mirror: return all(f.mirror.features);
+    default: return false;
+    }
+}
+
+// What a feature that built did to the bodies and its user can hardly want: nothing at all, a whole
+// body gone, or pieces that hang on nothing. Empty when there is nothing to say.
+QString doubtfulResult(const PartModel& m, const Feature& f, const BuildState& before, const BuildState& after) {
+    switch (f.type) {
+    case FeatureType::Import:
+    case FeatureType::Sketch:
+    case FeatureType::Plane:
+    case FeatureType::Axis:
+    case FeatureType::Point:
+    case FeatureType::Csys:
+    case FeatureType::Curve:
+    case FeatureType::Move: // says so itself
+    case FeatureType::SplitBody:
+    case FeatureType::SplitFace:
+    case FeatureType::Weld:
+    case FeatureType::Unknown: return {};
+    case FeatureType::SheetMetal:
+        if (f.sheet.kind == SheetKind::Flat || f.sheet.kind == SheetKind::Unfold || f.sheet.kind == SheetKind::Fold) {
+            return {}; // the same sheet, laid out another way
+        }
+        break;
+    default: break;
+    }
+    const auto in = [](const BuildState& state, const QUuid& id) {
+        const auto at = std::find_if(state.bodies.begin(), state.bodies.end(), [&id](const BuiltBody& b) { return b.id == id; });
+        return at == state.bodies.end() ? nullptr : &*at;
+    };
+    const auto nameOf = [&m](const BuiltBody& b) {
+        const Body* body = m.body(b.id);
+        const Feature* maker = m.feature(b.creator);
+        return body ? body->name : !b.pieceName.isEmpty() ? b.pieceName : maker ? maker->name : tr("a body");
+    };
+    if (takesAway(m, f)) {
+        if (after.bodies.empty() && !before.bodies.empty()) {
+            return tr("It removes the whole part: nothing is left.");
+        }
+        QStringList gone;
+        for (const BuiltBody& b : before.bodies) {
+            if (!in(after, b.id)) {
+                gone << nameOf(b);
+            }
+        }
+        if (!gone.isEmpty()) {
+            return tr("It removes all of %1.").arg(gone.join(QStringLiteral(", ")));
+        }
+    }
+    for (const BuiltBody& b : after.bodies) {
+        const BuiltBody* old = in(before, b.id);
+        if (!old || old->shape.shape.IsSame(b.shape.shape)) {
+            continue;
+        }
+        const int pieces = countOf(b.shape.shape, TopAbs_SOLID);
+        if (pieces > 1 && pieces > countOf(old->shape.shape, TopAbs_SOLID)) {
+            return tr("It leaves %1 in %2 pieces that do not touch. They still count as one body.").arg(nameOf(b)).arg(pieces);
+        }
+    }
+    // Copies of something that joins the part should join it too.
+    if (f.type == FeatureType::Pattern || f.type == FeatureType::Mirror) {
+        const std::vector<QUuid>& seeds = f.type == FeatureType::Pattern ? f.pattern.features : f.mirror.features;
+        const bool joined = !seeds.empty() && std::none_of(seeds.begin(), seeds.end(), [&](const QUuid& id) {
+            return std::any_of(before.bodies.begin(), before.bodies.end(), [&id](const BuiltBody& b) { return b.creator == id; });
+        });
+        const auto loose = std::count_if(after.bodies.begin(), after.bodies.end(), [&f](const BuiltBody& b) { return b.creator == f.id; });
+        if (joined && loose > 0) {
+            return tr("%n of the copies do not touch the part, so they are bodies of their own.", nullptr, static_cast<int>(loose));
+        }
+    }
+    if (before.bodies.size() == after.bodies.size() && !after.bodies.empty() &&
+        std::all_of(after.bodies.begin(), after.bodies.end(), [&](const BuiltBody& b) {
+            const BuiltBody* old = in(before, b.id);
+            return old && sameSolid(old->shape.shape, b.shape.shape);
+        })) {
+        // A thread that is only drawn changes no solid.
+        if (std::any_of(after.threads.begin(), after.threads.end(), [&f](const BuiltThread& t) { return t.feature == f.id && t.cosmetic; })) {
+            return {};
+        }
+        return f.type == FeatureType::Extrude || f.type == FeatureType::Revolve || f.type == FeatureType::Primitive ||
+                       f.type == FeatureType::Sweep || f.type == FeatureType::Loft
+                   ? tr("It changes nothing: all it adds is inside the part already.")
+                   : tr("It changes nothing in the part.");
+    }
+    return {};
+}
+
 // Builds feature `f`, the one at `index`, on `next`.
 void buildOne(PartModel& m, Feature& f, int index, BuildState& next) {
     switch (f.type) {
@@ -4119,9 +4727,9 @@ void buildOne(PartModel& m, Feature& f, int index, BuildState& next) {
     case FeatureType::Extrude: buildExtrude(m, f, index, next); break;
     case FeatureType::Revolve: buildRevolve(m, f, index, next); break;
     case FeatureType::Fillet:
-    case FeatureType::Chamfer: buildEdgeFeature(f, next); break;
-    case FeatureType::FaceEdit: buildFaceEdit(f, next); break;
-    case FeatureType::Shell: buildShell(f, next); break;
+    case FeatureType::Chamfer: buildEdgeFeature(m, f, next); break;
+    case FeatureType::FaceEdit: buildFaceEdit(m, f, next); break;
+    case FeatureType::Shell: buildShell(m, f, next); break;
     case FeatureType::Draft: buildDraft(f, next); break;
     case FeatureType::Plane: buildPlane(f, next); break;
     case FeatureType::Mirror: buildMirror(m, f, index, next); break;
@@ -4136,8 +4744,9 @@ void buildOne(PartModel& m, Feature& f, int index, BuildState& next) {
                 break;
             }
         }
-        if (f.state != FeatureState::Error) {
-            const auto solid = buildSurface(m, f, next, path);
+        std::vector<TopoDS_Wire> rails;
+        if (f.state != FeatureState::Error && usableRails(m, f, index, f.surface.rails, next, rails)) {
+            const auto solid = buildSurface(m, f, next, path, rails);
             if (!solid.isNull()) {
                 applyTool(f, solid, f.surface.cut, f.surface.merge, next);
             }
@@ -4180,8 +4789,10 @@ std::shared_ptr<const kernel::FlatPattern> currentFlat(PartModel& m, const Build
     }
     maker->state = FeatureState::Ok;
     maker->message.clear();
-    if (previous && previous->flat && previous->flat->folded.IsSame(sheet->shape.shape) && previous->flat->grain == maker->sheet.grain) {
-        return previous->flat;
+    for (const auto& known : {previous ? previous->flat : nullptr, m.flat}) { // m.flat: it came with the file
+        if (known && known->folded.IsSame(sheet->shape.shape) && known->grain == maker->sheet.grain) {
+            return known;
+        }
     }
     std::string why;
     std::shared_ptr<kernel::FlatPattern> flat;
@@ -4230,7 +4841,22 @@ void rebuild(PartModel& m, const PartModel* previous) {
             m.features[k].after = b.after;
             m.features[k].state = b.state;
             m.features[k].message = b.message;
+            m.features[k].buildTime = b.buildTime;
+            if (b.ofWhole) { // found on the finished part, which is looked at again
+                m.features[k].state = FeatureState::Ok;
+                m.features[k].message.clear();
+            }
             ++k;
+        }
+    }
+
+    if (std::exchange(m.stored, false) && !previous) {
+        for (; k < n && m.features[k].after; ++k) {
+            if (m.features[k].ofWhole) {
+                m.features[k].state = FeatureState::Ok;
+                m.features[k].message.clear();
+                m.features[k].ofWhole = false;
+            }
         }
     }
 
@@ -4240,6 +4866,8 @@ void rebuild(PartModel& m, const PartModel* previous) {
         Feature& f = m.features[i];
         f.message.clear();
         f.state = FeatureState::Ok;
+        f.ofWhole = false;
+        f.buildTime = 0.0;
         if (static_cast<int>(i) >= rollback) {
             f.state = FeatureState::RolledBack;
             f.after = state;
@@ -4251,6 +4879,7 @@ void rebuild(PartModel& m, const PartModel* previous) {
             continue;
         }
         BuildState next = *state;
+        const auto began = std::chrono::steady_clock::now();
         // The modelling library reports most failures, but can also throw one; it then fails
         // this feature alone instead of ending the program.
         try {
@@ -4269,6 +4898,12 @@ void rebuild(PartModel& m, const PartModel* previous) {
                                 ? tr("A face or edge it uses was divided or has a twin now; the closest was used. Check the result.")
                                 : tr("A face or edge it uses was replaced; one that looks the same was used. Check the result.");
             }
+            if (f.state == FeatureState::Ok) {
+                if (const QString doubt = doubtfulResult(m, f, *state, next); !doubt.isEmpty()) {
+                    f.state = FeatureState::Warning;
+                    f.message = doubt;
+                }
+            }
         } catch (const std::exception& e) {
             const QString what = QString::fromUtf8(e.what()).trimmed();
             setError(f, what.isEmpty() ? tr("It could not be built.") : tr("It could not be built: %1").arg(what));
@@ -4277,6 +4912,10 @@ void rebuild(PartModel& m, const PartModel* previous) {
         }
         if (f.state != FeatureState::Error && f.type != FeatureType::Import && reachesTooFar(*state, next)) {
             setError(f, tr("The result reaches more than 1 km from the origin, beyond the largest model."));
+        }
+        f.buildTime = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - began).count();
+        if (f.buildTime > 500.0) {
+            spdlog::info("{} took {:.0f} ms to build", f.name.toStdString(), f.buildTime);
         }
         if (f.state == FeatureState::Error) {
             f.after = state; // a failed feature changes nothing
@@ -4294,6 +4933,11 @@ void rebuild(PartModel& m, const PartModel* previous) {
     m.threads = state->threads;
     m.curves = state->curves;
     m.flat = currentFlat(m, *state, previous);
+    try {
+        warnAboutOverlaps(m, *state);
+    } catch (const Standard_Failure&) {
+        // no answer
+    }
     m.bends.clear();
     if (!state->sheetBody.isNull()) {
         if (const auto* body = m.body(state->sheetBody)) {

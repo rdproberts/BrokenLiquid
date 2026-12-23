@@ -749,6 +749,11 @@ void ViewPropertiesCommand::begin() {
     if (v->kind == ViewKind::Section) {
         m_flip = group->addCheck(tr("Look the other way"), false);
         connect(m_flip, &QCheckBox::toggled, this, changed);
+        if (v->assembly) {
+            m_cutAll = group->addCheck(tr("Cut shafts and fasteners"), v->cutAll);
+            m_cutAll->setToolTip(tr("Off: screws, nuts, washers, pins and shafts stay whole where the cut runs along them"));
+            connect(m_cutAll, &QCheckBox::toggled, this, changed);
+        }
     }
     if (v->kind == ViewKind::Section || v->kind == ViewKind::Projected) {
         m_aligned = group->addCheck(tr("In line with its parent"), v->aligned);
@@ -809,6 +814,9 @@ void ViewPropertiesCommand::show() {
         }
         if (m_flip && m_flip->isChecked()) {
             std::swap(v->from, v->to);
+        }
+        if (m_cutAll) {
+            v->cutAll = m_cutAll->isChecked();
         }
         if (m_aligned) {
             v->aligned = m_aligned->isChecked();

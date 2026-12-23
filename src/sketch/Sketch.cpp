@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <map>
 #include <numbers>
 
 namespace bl::sketch {
@@ -399,6 +400,9 @@ Id Sketch::addPattern(Pattern spec) {
         spec.along = spec.along2 = 0;
         spec.count2 = 1;
     }
+    if (spec.count * patternRows(spec) < 2) {
+        return 0; // nothing to copy: only a count changed later may come to that
+    }
     spec.id = m_next++;
     spec.number = nextNumber(spec.kind == PatternKind::Linear ? kLinearPatternKind : kCircularPatternKind);
     spec.copies.clear();
@@ -697,6 +701,25 @@ Id Sketch::addConstraint(Constraint c) {
     c.number = nextNumber(isDimension(c.type) ? kDimensionKind : static_cast<int>(c.type));
     m_constraints.push_back(std::move(c));
     return m_constraints.back().id;
+}
+
+void Sketch::followDimensions() {
+    std::map<Id, Id> instead; // of a dimension that is gone, the first of those that went with it
+    for (Constraint& c : m_constraints) {
+        if (!c.with) {
+            continue;
+        }
+        const Constraint* lead = constraint(c.with);
+        if (!lead) {
+            const auto [it, first] = instead.try_emplace(c.with, c.id);
+            c.with = first ? 0 : it->second;
+            lead = first ? nullptr : constraint(c.with);
+        }
+        if (lead) {
+            c.value = lead->value;
+            c.driving = lead->driving;
+        }
+    }
 }
 
 Id Sketch::addRelation(ConstraintType type, std::vector<Id> refs) {
@@ -1129,6 +1152,9 @@ std::string Sketch::name(Id id) const {
         return "Point" + std::to_string(p->number);
     }
     if (const Constraint* c = constraint(id)) {
+        if (const Constraint* lead = c->with ? constraint(c->with) : nullptr) {
+            c = lead; // the one there is to see
+        }
         return (isDimension(c->type) ? std::string("D") : std::string(typeName(c->type))) + std::to_string(c->number);
     }
     return "Item" + std::to_string(id);

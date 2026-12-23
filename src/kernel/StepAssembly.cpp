@@ -195,7 +195,9 @@ ExportResult exportAssembly(const std::string& name, const std::vector<ExportPar
         for (const StepInstance& i : instances) {
             for (const ExportBody& b : parts[i.part].bodies) {
                 ExportBody placed = b;
-                placed.name = parts[i.part].bodies.size() == 1 ? i.name : i.name + " " + b.name;
+                const bool alone = parts[i.part].bodies.size() == 1;
+                placed.name = alone ? i.name : i.name + " " + b.name;
+                placed.part = alone ? parts[i.part].name : parts[i.part].name + " " + b.name;
                 placed.shape = b.shape.Moved(TopLoc_Location(i.at));
                 for (auto& [face, color] : placed.faces) {
                     face.Move(TopLoc_Location(i.at));

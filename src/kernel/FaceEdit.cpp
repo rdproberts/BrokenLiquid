@@ -403,6 +403,12 @@ NamedShape moveWalls(const NamedShape& body, const std::vector<TopoDS_Face>& fac
     }
     require(hasSolid(result.shape), "The edit would collapse the body or move it too far.");
     require(solidsIn(result.shape) == solidsIn(body.shape) && isValid(result.shape), kNotClosed);
+    NCollection_IndexedMap<TopoDS_Shape, TopTools_ShapeMapHasher> were, are;
+    TopExp::MapShapes(body.shape, TopAbs_FACE, were);
+    TopExp::MapShapes(result.shape, TopAbs_FACE, are);
+    if (are.Extent() > were.Extent()) {
+        result = joinedFaces(result);
+    }
 
     // The faces are where they should be, and the neighbours the right way round.
     NCollection_IndexedMap<TopoDS_Shape, TopTools_ShapeMapHasher> after;
@@ -428,7 +434,9 @@ NamedShape moveWalls(const NamedShape& body, const std::vector<TopoDS_Face>& fac
         require(lies(face, From::New) || lies(face, From::Beside), kNotClosed);
     }
     for (const auto& [face, name] : body.faces) {
-        require(!result.find(name).empty(), "The edit would take other faces of the body away. Reduce the change or delete them first.");
+        if (result.find(name).empty()) {
+            throw FaceInTheWay("The edit would take other faces of the body away. Reduce the change or delete them first.", name);
+        }
     }
     return result;
 }
@@ -483,7 +491,9 @@ NamedShape trimmedAt(const NamedShape& body, const TopoDS_Face& face, const Topo
     require(!result.isNull() && hasSolid(result.shape), "The edit would collapse the body or move it too far.");
     require(solidsIn(result.shape) == solidsIn(body.shape), kNotClosed);
     for (const auto& [other, name] : body.faces) {
-        require(!result.find(name).empty(), "The edit would take other faces of the body away. Reduce the change or delete them first.");
+        if (result.find(name).empty()) {
+            throw FaceInTheWay("The edit would take other faces of the body away. Reduce the change or delete them first.", name);
+        }
     }
     return result;
 }
@@ -562,6 +572,37 @@ std::vector<TopoDS_Face> alongNeighbours(const NamedShape& body, const std::vect
         }
     }
     return walls;
+}
+
+// The flat `face` with the rounds that run smoothly into it, and those that close their corners: what has to
+// move with it to stay smooth. Faces that a move along its normal leaves in their own surface (the sides
+// next to it, rounds that run that way) are no part of it: they only get longer or shorter.
+std::vector<TopoDS_Face> withRounds(const NamedShape& body, const TopoDS_Face& face) {
+    const gp_Dir way = planeOfFace(face)->Axis().Direction();
+    const auto stays = [&way](const TopoDS_Face& f) {
+        const BRepAdaptor_Surface s(f);
+        switch (s.GetType()) {
+        case GeomAbs_Plane: return true; // sides are carried on; a slanted one then says that it does not fit
+        case GeomAbs_Cylinder: return s.Cylinder().Axis().Direction().IsParallel(way, 1e-7);
+        case GeomAbs_SurfaceOfExtrusion: return s.Direction().IsParallel(way, 1e-7);
+        default: return false;
+        }
+    };
+    std::vector<TopoDS_Face> all{face};
+    for (size_t i = 0; i < all.size() && all.size() < 200; ++i) {
+        for (TopExp_Explorer it(all[i], TopAbs_EDGE); it.More(); it.Next()) {
+            const TopoDS_Edge edge = TopoDS::Edge(it.Current());
+            if (BRep_Tool::Degenerated(edge) || sharpEdge(body.shape, edge)) {
+                continue;
+            }
+            for (const TopoDS_Face& next : adjacentFaces(body.shape, edge)) {
+                if (!picked(all, next) && !stays(next)) {
+                    all.push_back(next);
+                }
+            }
+        }
+    }
+    return all;
 }
 
 // How far any point of the face can get by the change.
@@ -738,10 +779,14 @@ NamedShape editFaces(const NamedShape& body, const std::vector<TopoDS_Face>& fac
         return result;
     };
     std::string why;
+    std::optional<FaceInTheWay> blocked;
     // Each try's reason; the first is the one to tell, unless it says no more than that it did not close.
     const auto attempt = [&](const auto& make) -> std::optional<NamedShape> {
         try {
             return finished(make());
+        } catch (const FaceInTheWay& e) {
+            blocked = blocked ? blocked : e;
+            why = why.empty() || why == kNotClosed ? e.what() : why;
         } catch (const std::runtime_error& e) {
             why = why.empty() || why == kNotClosed ? e.what() : why;
         } catch (const Standard_Failure&) {
@@ -749,6 +794,21 @@ NamedShape editFaces(const NamedShape& body, const std::vector<TopoDS_Face>& fac
         }
         return std::nullopt;
     };
+
+    if (push && change.tangent) {
+        const std::vector<TopoDS_Face> along = withRounds(body, faces.front());
+        if (along.size() > 1) {
+            FaceChange move = change;
+            move.kind = Kind::Move;
+            move.motion.SetTranslation(change.distance * gp_Vec(planeOfFace(faces.front())->Axis().Direction()));
+            const std::vector<TopoDS_Face> walls = alongNeighbours(body, along, move);
+            if (!walls.empty()) {
+                if (auto done = attempt([&] { return moveWalls(body, along, walls, true, std::abs(change.distance) * 2 + 1, key); })) {
+                    return *done;
+                }
+            }
+        }
+    }
 
     if (auto done = attempt([&] {
             const std::vector<TopoDS_Face> walls = alongNeighbours(body, faces, change);
@@ -845,6 +905,9 @@ NamedShape editFaces(const NamedShape& body, const std::vector<TopoDS_Face>& fac
             })) {
             return *done;
         }
+    }
+    if (blocked && why == blocked->what()) {
+        throw *blocked;
     }
     throw std::runtime_error(why);
 }

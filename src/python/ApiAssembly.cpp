@@ -4,6 +4,7 @@
 #include "exchange/Share.h"
 
 #include "assembly/AssemblyExchange.h"
+#include "assembly/AssemblyFile.h"
 #include "assembly/Bom.h"
 #include "assembly/Context.h"
 #include "assembly/Interference.h"
@@ -11,10 +12,16 @@
 #include "assembly/MateGeometry.h"
 #include "assembly/Motion.h"
 #include "assembly/StandardParts.h"
+#include "assembly/SubAssembly.h"
 #include "assembly/Urdf.h"
 #include "doc/PartExchange.h"
 #include "kernel/Export.h"
+#include "kernel/ShapeInfo.h"
 #include "kernel/StepAssembly.h"
+
+#include <BRepBndLib.hxx>
+#include <Bnd_Box.hxx>
+#include <TopExp_Explorer.hxx>
 
 #include <QDir>
 #include <QFileInfo>
@@ -23,7 +30,9 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <map>
 #include <numbers>
+#include <set>
 
 namespace bl::python {
 namespace {
@@ -115,6 +124,23 @@ void refuseHeld(const PyComponent& c) {
     }
 }
 
+// Says so when a drag or turn has left a component where it was.
+void warnIfHeld(const PyComponent& c, const assembly::Placement& before, const assembly::Placement& now, bool turning) {
+    const bool turned = std::abs(now.rotation.Dot(before.rotation)) < 1.0 - 1e-9; // about 0.01 degrees
+    if (turned || (!turning && !now.position.IsEqual(before.position, 1e-4))) {
+        return;
+    }
+    const QLatin1String what(turning ? "turn" : "move");
+    QString why;
+    for (const assembly::Mate& m : c.assembly.assembly().model().mates) {
+        if ((m.refs[0].component == c.id || m.refs[1].component == c.id) && m.warning && why.isEmpty()) {
+            why = QLatin1Char(' ') + m.message; // gears that lock each other
+        }
+    }
+    warn(c.get().fixed ? QStringLiteral("%1 did not %2: it is fixed.").arg(c.get().name, what)
+                       : QStringLiteral("%1 did not %2: its mates hold it there.%3").arg(c.get().name, what, why));
+}
+
 void changeComponent(const PyComponent& c, const QString& what, const std::function<void(assembly::Component&)>& edit) {
     refuseCopy(c);
     change(c.assembly, what, [&](assembly::AssemblyModel& m) { edit(*m.component(c.id)); });
@@ -147,6 +173,14 @@ PySide originSide(const PyAssembly& a, const QUuid& component) {
     return side;
 }
 
+// A side on a flexible sub-assembly is told by where its file has the face or edge, wherever it is now.
+void flexibleRef(const PyAssembly& a, assembly::MateRef& ref, const TopoDS_Shape& own) {
+    const assembly::Component* c = a.assembly().model().component(ref.component);
+    if (c && c->flexible) {
+        ref = assembly::referenceTo(*c, own).value_or(ref);
+    }
+}
+
 assembly::MateRef mateRef(const PyAssembly& a, const py::handle& value) {
     const auto own = [&a](const PyDocument& d) {
         if (d.base != a.base) {
@@ -160,12 +194,14 @@ assembly::MateRef mateRef(const PyAssembly& a, const py::handle& value) {
         ref.kind = assembly::MateRef::Kind::Face;
         ref.component = f.owner;
         ref.face = f.ref;
+        flexibleRef(a, ref, f.own);
     } else if (py::isinstance<PyEdge>(value)) {
         const auto e = value.cast<PyEdge>();
         own(e.document);
         ref.kind = assembly::MateRef::Kind::Edge;
         ref.component = e.owner;
         ref.edge = e.ref();
+        flexibleRef(a, ref, e.own);
     } else if (py::isinstance<PySide>(value)) {
         const auto s = value.cast<PySide>();
         own(s.assembly);
@@ -266,6 +302,22 @@ void setMateLimits(assembly::Mate& mate, const py::object& limits, const Units& 
     mate.limited = true;
 }
 
+// An error where a side given for the mate would do nothing.
+void checkSides(const assembly::AssemblyModel& m, const assembly::Mate& mate, bool flip, bool aligned) {
+    if (!flip && !aligned) {
+        return;
+    }
+    const assembly::solver::Matters matters = assembly::whatMatters(m, mate);
+    if (flip && !matters.flip) {
+        throw Error("flip does nothing to a " + scriptTypeName(mate.type) + " mate of these two." +
+                    (matters.alignment ? " Use aligned=True or False to have them look the same way or at each other." : ""));
+    }
+    if (aligned && !matters.alignment) {
+        throw Error("aligned does nothing to a " + scriptTypeName(mate.type) + " mate of these two." +
+                    (matters.flip ? " Use flip=True for the other side." : ""));
+    }
+}
+
 PyMate addMate(const PyAssembly& a, const std::string& type, const py::object& first, const py::object& second,
                const py::object& value, const py::object& flip, const py::object& aligned, const std::string& name,
                const py::object& limits) {
@@ -289,7 +341,8 @@ PyMate addMate(const PyAssembly& a, const std::string& type, const py::object& f
     }
     assembly::AssemblyDocument& d = a.assembly();
     mate.refs = {mateRef(a, first), mateRef(a, second)};
-    if (mate.refs[0].component == mate.refs[1].component) {
+    if (mate.type == assembly::MateType::Lock ? mate.refs[0].component == mate.refs[1].component
+                                              : assembly::onOnePart(d.model(), mate.refs[0], mate.refs[1])) {
         throw Error("A mate joins two different components.");
     }
     if (mate.type == assembly::MateType::Lock) {
@@ -308,6 +361,13 @@ PyMate addMate(const PyAssembly& a, const std::string& type, const py::object& f
     } else {
         assembly::startValues(d.model(), mate);
     }
+    if (!value.is_none() && !limits.is_none()) {
+        throw Error("Give a value or limits, not both: with limits the mate goes anywhere between them.");
+    }
+    if (value.is_none() && limits.is_none() && (mate.type == assembly::MateType::Distance || mate.type == assembly::MateType::Angle)) {
+        throw Error(mate.type == assembly::MateType::Distance ? "Give the distance in mm (0 to touch), or limits=(smallest, largest)."
+                                                              : "Give the angle in degrees, or limits=(smallest, largest).");
+    }
     if (!value.is_none()) {
         setMateValue(mate, value, d.units());
     }
@@ -321,7 +381,10 @@ PyMate addMate(const PyAssembly& a, const std::string& type, const py::object& f
     }
     if (!aligned.is_none()) {
         mate.alignment = aligned.cast<bool>() ? assembly::Alignment::Aligned : assembly::Alignment::AntiAligned;
+        checkSides(d.model(), mate, false, true);
     }
+    checkSides(d.model(), mate, !flip.is_none() && flip.cast<bool>(), false);
+    QString warning;
     change(
         a, QStringLiteral("New Mate"),
         [&](assembly::AssemblyModel& m) {
@@ -334,7 +397,11 @@ PyMate addMate(const PyAssembly& a, const std::string& type, const py::object& f
                 fail(QStringLiteral("%1 (%2): %3").arg(made.name, QLatin1String(assembly::mateStateName(made.state)).toString().toLower(),
                                                        made.message));
             }
+            warning = made.warning ? made.message : QString();
         });
+    if (!warning.isEmpty()) {
+        warn(warning);
+    }
     return {a, mate.id};
 }
 
@@ -377,11 +444,48 @@ std::vector<QUuid> componentIds(const PyAssembly& a, const py::object& component
     return ids;
 }
 
+// A component inside a sub-assembly.
+struct PyInner {
+    PyComponent owner;
+    QUuid id;
+
+    const assembly::Component& get() const {
+        const auto& own = owner.get().assembly;
+        const assembly::Component* c = own ? own->component(id) : nullptr;
+        if (!c) {
+            throw Error("That component is not in the sub-assembly any more.");
+        }
+        return *c;
+    }
+};
+
 assembly::ExplodeStep explodeStep(const PyAssembly& a, const py::object& components, const py::object& along,
                                   const py::object& distance, bool reverse) {
     assembly::ExplodeStep s;
-    s.components = componentIds(a, components, "a step moves components of the assembly");
-    if (s.components.empty()) {
+    py::list whole;
+    const auto take = [&](const py::handle& h) {
+        if (!py::isinstance<PyInner>(h)) {
+            whole.append(h);
+            return;
+        }
+        const auto inner = h.cast<PyInner>();
+        if (inner.owner.assembly.base != a.base) {
+            throw Error("That belongs to another document: a step moves components of the assembly.");
+        }
+        inner.get();
+        s.inside.emplace_back(inner.owner.id, inner.id);
+    };
+    if (py::isinstance<py::list>(components) || py::isinstance<py::tuple>(components)) {
+        for (const py::handle h : components) {
+            take(h);
+        }
+    } else {
+        take(components);
+    }
+    if (!whole.empty() || s.inside.empty()) {
+        s.components = componentIds(a, whole, "a step moves components of the assembly");
+    }
+    if (s.empty()) {
         throw Error("A step moves at least one component.");
     }
     s.direction = mateRef(a, along);
@@ -434,8 +538,42 @@ QString explodedName(const assembly::AssemblyModel& m, const std::string& name, 
     return wanted;
 }
 
+// Copies to leave out, from a script: numbers, or (component, number) for one of several.
+std::vector<assembly::ComponentPattern::Skip> skipFrom(const assembly::ComponentPattern& p, const py::object& skip) {
+    assembly::ComponentPattern out;
+    out.seeds = p.seeds;
+    for (const py::handle h : skip) {
+        QUuid of;
+        py::object number = py::reinterpret_borrow<py::object>(h);
+        if (isPair(number)) {
+            const auto pair = number.cast<py::sequence>();
+            if (!py::isinstance<PyComponent>(pair[0])) {
+                throw py::type_error("skip lists copy numbers, or (component, number)");
+            }
+            of = pair[0].cast<PyComponent>().id;
+            if (std::ranges::find(p.seeds, of) == p.seeds.end()) {
+                throw Error("skip names a component that the pattern does not copy.");
+            }
+            number = pair[1];
+        }
+        const int copy = number.cast<int>();
+        if (copy < 1 || copy >= p.count) {
+            throw Error("skip lists copy numbers, from 1 (the original is 0) to " + std::to_string(std::max(p.count - 1, 1)) + ".");
+        }
+        if (of.isNull()) {
+            for (const QUuid& s : p.seeds) {
+                out.leaveOut(s, copy);
+            }
+        } else {
+            out.leaveOut(of, copy);
+        }
+    }
+    return out.skip;
+}
+
 PyPattern addPattern(const PyAssembly& a, assembly::ComponentPattern::Kind kind, const py::object& components,
-                     const py::object& direction, int count, double spacing, bool reverse, const std::string& name) {
+                     const py::object& direction, int count, double spacing, bool reverse, const std::string& name,
+                     const py::object& skip = py::tuple()) {
     assembly::ComponentPattern p;
     p.kind = kind;
     const auto seed = [&](const py::handle& h) {
@@ -471,6 +609,7 @@ PyPattern addPattern(const PyAssembly& a, assembly::ComponentPattern::Kind kind,
     if (count > assembly::kMaxPatternCount) {
         throw Error("A pattern has up to " + std::to_string(assembly::kMaxPatternCount) + " of each component.");
     }
+    p.skip = skipFrom(p, skip);
     QString why;
     change(
         a, QStringLiteral("Component Pattern"),
@@ -488,9 +627,7 @@ PyPattern addPattern(const PyAssembly& a, assembly::ComponentPattern::Kind kind,
             }
         });
     if (!why.isEmpty()) {
-        if (PyErr_WarnEx(PyExc_UserWarning, u8(why).c_str(), 2) < 0) {
-            throw py::error_already_set(); // warnings are errors in this run
-        }
+        warn(why);
     }
     return {a, p.id};
 }
@@ -499,6 +636,12 @@ PyComponent insertStandard(const PyAssembly& a, const std::string& standard, con
                            const py::object& hole, const py::object& near, const py::object& at, const py::object& fixed,
                            bool thread) {
     assembly::AssemblyDocument& d = a.assembly();
+    if (hole.is_none() && !near.is_none()) {
+        throw Error("near says which end of a hole: give the hole too.");
+    }
+    if (!hole.is_none() && !at.is_none()) {
+        throw Error("Give a hole or a place (at), not both: a hole says where it goes.");
+    }
     const assembly::StandardFamily* family = assembly::standardFamily(q(standard));
     if (!family) {
         QStringList known;
@@ -533,6 +676,14 @@ PyComponent insertStandard(const PyAssembly& a, const std::string& standard, con
         if (const std::optional<assembly::StandardPart> sized = assembly::partForHole(*family, *fit, part.size)) {
             part.size = sized->size;
             part.length = sized->length;
+            const double through = fit->thread > 0.0 ? fit->threadAt : fit->stack;
+            const bool screw = family->hasLength() && family->kind != assembly::StandardKind::DowelPin;
+            if (screw && length.is_none() && fit->tapped == 0.0 && part.length < through - 1e-6) {
+                warn(QStringLiteral("%1 %2 comes up to %3 mm long: it does not reach through the %4 mm it goes into.")
+                         .arg(family->id, part.size)
+                         .arg(part.length)
+                         .arg(std::round(through * 100.0) / 100.0));
+            }
         }
     }
     if (!length.is_none()) {
@@ -581,7 +732,8 @@ PyComponent insertStandard(const PyAssembly& a, const std::string& standard, con
     return {a, id};
 }
 
-PyComponent insert(const PyAssembly& a, const py::object& source, const py::object& at, const py::object& fixed) {
+// A component of the part or assembly `source`, a document or a file name; not in the assembly yet.
+assembly::Component componentOf(const PyAssembly& a, const py::handle& source) {
     assembly::AssemblyDocument& d = a.assembly();
     QString path;
     if (py::isinstance<PyDocument>(source)) {
@@ -606,15 +758,103 @@ PyComponent insert(const PyAssembly& a, const py::object& source, const py::obje
     assembly::Component c;
     c.file = path;
     c.fileId = entry.part->fileId;
-    c.fixed = fixed.is_none() ? d.model().components.empty() : fixed.cast<bool>();
+    return c;
+}
+
+PyComponent insert(const PyAssembly& a, const py::object& source, const py::object& at, const py::object& fixed) {
+    assembly::Component c = componentOf(a, source);
+    c.fixed = fixed.is_none() ? a.assembly().model().components.empty() : fixed.cast<bool>();
     if (!at.is_none()) {
         c.placement.position = pointOf(at).XYZ();
     }
     change(a, QStringLiteral("Insert Component"), [&](assembly::AssemblyModel& m) {
-        c.name = assembly::componentName(m, path);
+        c.name = assembly::componentName(m, c.file);
         m.components.push_back(c);
     });
     return {a, c.id};
+}
+
+// A place from a script: a point, or three rows of four numbers as Component.matrix gives.
+assembly::Placement placementOf(const py::handle& value) {
+    assembly::Placement p;
+    const auto rows = py::isinstance<py::sequence>(value) ? py::reinterpret_borrow<py::sequence>(value) : py::sequence();
+    if (rows.size() < 3 || !py::isinstance<py::sequence>(rows[0])) {
+        p.position = pointOf(value).XYZ();
+        return p;
+    }
+    double m[3][4];
+    for (size_t i = 0; i < 3; ++i) {
+        const auto row = rows[i].cast<std::vector<double>>();
+        if (row.size() != 4) {
+            throw Error("A place is a point, or three rows of four numbers.");
+        }
+        for (size_t k = 0; k < 4; ++k) {
+            m[i][k] = finite(row[k], "A place");
+        }
+    }
+    const gp_XYZ x(m[0][0], m[1][0], m[2][0]), y(m[0][1], m[1][1], m[2][1]), z(m[0][2], m[1][2], m[2][2]);
+    if (std::abs(x.Modulus() - 1.0) > 1e-6 || std::abs(y.Modulus() - 1.0) > 1e-6 || std::abs(x.Dot(y)) > 1e-6 || !x.Crossed(y).IsEqual(z, 1e-6)) {
+        throw Error("The rows of a place turn and move a component: they cannot stretch or mirror it.");
+    }
+    gp_Trsf t;
+    t.SetValues(m[0][0], m[0][1], m[0][2], m[0][3], m[1][0], m[1][1], m[1][2], m[1][3], m[2][0], m[2][1], m[2][2], m[2][3]);
+    return assembly::Placement::of(t);
+}
+
+std::vector<PyComponent> insertMany(const PyAssembly& a, const py::object& source, const py::object& places, const py::object& fixed) {
+    std::vector<assembly::Component> made;
+    for (const py::handle h : places) {
+        made.emplace_back().placement = placementOf(h);
+    }
+    const bool one = py::isinstance<PyDocument>(source) || py::isinstance<py::str>(source) || py::hasattr(source, "__fspath__");
+    const auto fill = [&](assembly::Component& c, const assembly::Component& from) {
+        c.file = from.file;
+        c.fileId = from.fileId;
+        c.fixed = !fixed.is_none() && fixed.cast<bool>();
+    };
+    if (one) {
+        const assembly::Component from = componentOf(a, source);
+        for (assembly::Component& c : made) {
+            fill(c, from);
+        }
+    } else {
+        size_t n = 0;
+        for (const py::handle h : source) {
+            if (n < made.size()) {
+                fill(made[n], componentOf(a, h));
+            }
+            ++n;
+        }
+        if (n != made.size()) {
+            throw Error("Give one source, or one for each place: " + std::to_string(n) + " sources, " + std::to_string(made.size()) + " places.");
+        }
+    }
+    if (made.empty()) {
+        return {};
+    }
+    if (fixed.is_none() && a.assembly().model().components.empty()) {
+        made.front().fixed = true;
+    }
+    change(a, QStringLiteral("Insert Components"), [&](assembly::AssemblyModel& m) {
+        std::set<QString> used;
+        for (const assembly::Component& c : m.components) {
+            used.insert(c.name);
+        }
+        std::map<QString, int> next; // the number to try, by file name
+        for (assembly::Component& c : made) {
+            const QString base = QFileInfo(c.file).completeBaseName();
+            int& n = next.try_emplace(base, 1).first->second;
+            do {
+                c.name = QStringLiteral("%1<%2>").arg(base).arg(n++);
+            } while (!used.insert(c.name).second);
+            m.components.push_back(c);
+        }
+    });
+    std::vector<PyComponent> out;
+    for (const assembly::Component& c : made) {
+        out.push_back({a, c.id});
+    }
+    return out;
 }
 
 template <class T, class Get>
@@ -639,11 +879,11 @@ std::vector<PyEdge> componentEdges(const PyComponent& c, const ShapeFilter& filt
     });
 }
 
-void exportTo(const PyAssembly& a, const py::object& path, const std::string& quality) {
+void exportTo(const PyAssembly& a, const py::object& path, const std::string& quality, const py::object& tolerance) {
     const QString file = outputPath(path);
     if (QFileInfo(file).suffix().compare(QLatin1String("urdf"), Qt::CaseInsensitive) == 0) {
         const assembly::AssemblyDocument& d = a.assembly();
-        const assembly::UrdfResult r = assembly::exportUrdf(d.model(), d.title(), file, qualityFrom(quality));
+        const assembly::UrdfResult r = assembly::exportUrdf(d.model(), d.title(), file, exportOptions(quality, tolerance, true));
         if (!r.ok) {
             fail(r.error);
         }
@@ -656,8 +896,7 @@ void exportTo(const PyAssembly& a, const py::object& path, const std::string& qu
     if (!format) {
         throw Error("The file name has to end in .step, .iges, .brep, .stl, .obj, .glb, .3mf or .urdf.");
     }
-    kernel::ExportOptions options;
-    options.quality = qualityFrom(quality);
+    const kernel::ExportOptions options = exportOptions(quality, tolerance, kernel::isMeshFormat(*format));
     const assembly::AssemblyDocument& d = a.assembly();
     const assembly::AssemblyExport whole =
         assembly::exportOf(d.model(), kernel::isMeshFormat(*format));
@@ -712,6 +951,21 @@ struct PyStudy {
     }
 };
 
+// A study's motor, as it is now.
+struct PyMotor {
+    PyStudy study;
+    QUuid mate;
+
+    const assembly::Motor& get() const {
+        for (const assembly::Motor& m : study.get().motors) {
+            if (m.mate == mate) {
+                return m;
+            }
+        }
+        throw Error("This motor has been removed.");
+    }
+};
+
 void settings(assembly::MotionStudy& study, const std::string& name, double seconds, int fps) {
     if (q(name).trimmed().isEmpty() || !(seconds > 0) || fps < 1 || fps > 1000 || seconds * fps > 100000) {
         throw Error("Give the study a name, positive duration and 1–1000 fps, up to 100000 intervals.");
@@ -723,6 +977,23 @@ void settings(assembly::MotionStudy& study, const std::string& name, double seco
 
 void bindMotion(py::module_& m) {
     using namespace assembly;
+    py::class_<PyMotor>(m, "Motor", "What drives a mate in a motion study. MotionStudy.motor() with the same mate changes it.")
+        .def_property_readonly("mate", [](const PyMotor& m) { return PyMate{m.study.owner, m.get().mate}; })
+        .def_property_readonly("speed", [](const PyMotor& m) { return m.get().speed; }, "mm or degrees a second.")
+        .def_property_readonly("start", [](const PyMotor& m) { return m.get().start; }, "mm or degrees at time zero.")
+        .def_property_readonly("keys", [](const PyMotor& m) { return m.get().keys; }, "[(second, value), ...], empty without a table.")
+        .def_property_readonly("smooth", [](const PyMotor& m) { return m.get().smooth; })
+        .def_property_readonly("expression", [](const PyMotor& m) { return u8(m.get().expression); }, "Its formula in t, or \"\".")
+        .def("remove", [](const PyMotor& m) {
+            m.get();
+            auto copy = m.study.get();
+            std::erase_if(copy.motors, [&](const Motor& x) { return x.mate == m.mate; });
+            m.study.save(copy);
+        }, "Remove it from the study.")
+        .def("__repr__", [](const PyMotor& m) {
+            return reprOf("Motor", [&] { return "<Motor on " + u8(PyMate{m.study.owner, m.get().mate}.get().name) + ">"; });
+        });
+
     py::class_<PyStudy>(m, "MotionStudy", "A saved motor programme and its recorded assembly placements.")
         .def_property("name", [](const PyStudy& s) { return u8(s.get().name); },
                       [](const PyStudy& s, const std::string& name) {
@@ -748,6 +1019,12 @@ void bindMotion(py::module_& m) {
             if (mate.assembly.base != s.owner.base) {
                 throw Error("Choose a mate of this assembly.");
             }
+            if ((speed != 0. || start != 0.) && (!keys.empty() || !expression.empty())) {
+                throw Error("speed and start do nothing beside keys or an expression: give one of the three.");
+            }
+            if (smooth && keys.empty()) {
+                throw Error("smooth is for keys: give keys=[(second, value), ...].");
+            }
             Motor motor{mate.id, speed, start, keys, smooth, q(expression)};
             if (auto error = motorError(s.owner.assembly().model(), motor); !error.isEmpty()) {
                 fail(error);
@@ -770,12 +1047,12 @@ void bindMotion(py::module_& m) {
             s.save(copy);
         }, "mate"_a, "Remove the motor on this mate.")
         .def_property_readonly("motors", [](const PyStudy& s) {
-            std::vector<PyMate> all;
+            std::vector<PyMotor> all;
             for (const auto& motor : s.get().motors) {
-                all.push_back({s.owner, motor.mate});
+                all.push_back({s, motor.mate});
             }
             return all;
-        }, "The mates its motors drive.")
+        }, "Its motors.")
         .def("delete", [](const PyStudy& s) {
             s.get();
             change(s.owner, QStringLiteral("Delete Study"), [&](AssemblyModel& m) {
@@ -787,10 +1064,25 @@ void bindMotion(py::module_& m) {
             copy.solids.clear();
             for (const auto& c : parts) {
                 s.check(c);
+                if (std::ranges::find(copy.solids, c.id) != copy.solids.end()) {
+                    fail(QStringLiteral("%1 is given twice.").arg(c.get().name));
+                }
                 copy.solids.push_back(c.id);
             }
+            if (copy.solids.size() == 1) {
+                throw Error("Contact is between two components or more.");
+            }
             s.save(copy);
-        }, "components"_a, "Check for contact between these solid components. Pass [] to disable.")
+        }, "components"_a, "Check for contact between these solid components, two or more. Pass [] to disable.")
+        .def_property_readonly("contact_components", [](const PyStudy& s) {
+            std::vector<PyComponent> all;
+            for (const QUuid& id : s.get().solids) {
+                if (s.owner.assembly().model().component(id)) {
+                    all.push_back({s.owner, id});
+                }
+            }
+            return all;
+        }, "The components it checks for contact.")
         .def("run", [](const PyStudy& s) {
             auto copy = s.get();
             copy.result = recordMotion(s.owner.assembly().model(), copy);
@@ -802,6 +1094,42 @@ void bindMotion(py::module_& m) {
         }, "Record placements and return the frame count, including time zero. Check stopped for an early stop.")
         .def_property_readonly("stopped", [](const PyStudy& s) { return u8(s.result().stopped); },
                                "First unreachable frame and reason, or an empty string.")
+        .def_property_readonly("notes", [](const PyStudy& s) { return u8(s.result().notes); },
+                               "Motors that asked for more than their mates' limits allow, and from when, or an empty string.")
+        .def_property_readonly("recorded", [](const PyStudy& s) { return s.get().result != nullptr; },
+                               "Whether there is a recording. Changing the study throws it away.")
+        .def_property_readonly("out_of_date", [](const PyStudy& s) {
+            return outOfDate(s.owner.assembly().committed(), s.result());
+        }, "Whether the assembly has changed since the recording: a part or mate changed, or a component moved. The recording "
+           "still gives the old motion then; run the study again.")
+        .def("assembly_at", [](const PyStudy& s, int frame) {
+            AssemblyModel posed = s.owner.assembly().committed();
+            const auto& r = s.result();
+            const int count = int(r.frames.size());
+            if (frame < -count || frame >= count) {
+                throw py::index_error("there is no such frame");
+            }
+            if (!restoreFrame(posed, r, frame < 0 ? frame + count : frame)) {
+                throw Error("Components were added or deleted since the recording: run the study again.");
+            }
+            QString error;
+            auto* made = qobject_cast<AssemblyDocument*>(host().create(doc::DocumentType::Assembly, s.owner.assembly().units(), &error));
+            if (!made) {
+                fail(error);
+            }
+            PyAssembly out;
+            out.base = made;
+            change(out, QStringLiteral("Motion Frame"), [&](AssemblyModel& m) {
+                m.components = posed.components;
+                m.patterns = posed.patterns;
+                m.scene = posed.scene;
+                for (Component& c : m.components) {
+                    c.fixed = true;
+                }
+            });
+            return out;
+        }, "frame"_a, "A new assembly document with everything where it was at a zero-based frame (-1: the last), fixed and without "
+           "mates: for a picture, an export or an interference check of that moment.")
         .def_property_readonly("times", [](const PyStudy& s) {
             std::vector<double> times;
             for (const auto& f : s.result().frames) {
@@ -866,15 +1194,49 @@ void bindMotion(py::module_& m) {
            "Points are local to their component. Without other, to is a world point.")
         .def("export_csv", [](const PyStudy& s, const py::object& path) {
             QString error;
-            if (!exportMotionCsv(s.result(), outputPath(path), &error)) {
+            if (!exportMotionCsv(s.owner.assembly().committed(), s.result(), outputPath(path), &error)) {
                 fail(error);
             }
-        }, "path"_a, "Write time, contact and all recorded placements as CSV.");
+        }, "path"_a, "Write time, contact and all recorded placements as CSV. The columns are named after the components: \"arm<1>.x_mm\".");
 }
 
 } // namespace
 
 void defineAssembly(py::module_& m) {
+    m.def(
+        "import_assembly",
+        [](const py::object& path, const py::object& folder) {
+            const QString file = pathOf(path);
+            if (!QFileInfo::exists(file)) {
+                PyErr_SetString(PyExc_FileNotFoundError, u8(file).c_str());
+                throw py::error_already_set();
+            }
+            if (kernel::importFormatFor(file.toStdWString()) != kernel::ImportFormat::Step) {
+                throw Error("Only a STEP file holds an assembly: open this one as a part.");
+            }
+            const kernel::ImportResult read = kernel::importFile(file.toStdWString());
+            if (!read.ok) {
+                throw Error(read.error);
+            }
+            const QString to = folder.is_none() ? assembly::importFolderFor(file) : pathOf(folder);
+            const QString target = QDir(to).filePath(QFileInfo(file).completeBaseName() + QStringLiteral(".blasm"));
+            if (QFileInfo::exists(target)) {
+                fail(QStringLiteral("There is already %1.").arg(QDir::toNativeSeparators(target)));
+            }
+            const assembly::ImportedAssembly made = assembly::importStepAssembly(kernel::assemblyOf(read), file, to, {});
+            QString error = made.error;
+            if (!made.ok || !assembly::saveAssembly(made.model, target, &error)) {
+                fail(error);
+            }
+            doc::DocumentBase* d = host().open(target, &error);
+            if (!d) {
+                fail(error);
+            }
+            return wrap(d);
+        },
+        "path"_a, "folder"_a = py::none(),
+        "Opens a STEP file as an assembly: a part file for each part it has, in `folder` (a new one beside it if left out), and "
+        "an assembly file that puts them where the STEP file does. bl.open() makes one part of it, with a body for each.");
     m.def(
         "standard_parts",
         [] {
@@ -915,7 +1277,14 @@ void defineAssembly(py::module_& m) {
         .def_property(
             "name", [](const PyComponent& c) { return u8(c.get().name); },
             [](const PyComponent& c, const std::string& name) {
-                changeComponent(c, QStringLiteral("Rename"), [&](assembly::Component& x) { x.name = q(name); });
+                const QString wanted = q(name).trimmed();
+                if (wanted.isEmpty()) {
+                    throw Error("Give the component a name.");
+                }
+                if (assembly::nameTaken(c.assembly.assembly().model(), wanted, c.get().id)) {
+                    fail(QStringLiteral("There is another component called %1.").arg(wanted));
+                }
+                changeComponent(c, QStringLiteral("Rename"), [&](assembly::Component& x) { x.name = wanted; });
             })
         .def_property_readonly("path", [](const PyComponent& c) { return u8(QDir::toNativeSeparators(c.get().file)); })
         .def_property(
@@ -946,10 +1315,14 @@ void defineAssembly(py::module_& m) {
                 const int steps = std::max(1, static_cast<int>(std::ceil(std::abs(radians) / (std::numbers::pi / 12.0))));
                 gp_Trsf turn;
                 turn.SetRotation(line, radians / steps);
+                const assembly::Placement before = c.get().placement;
                 for (int i = 0; i < steps; ++i) {
                     d.turn(c.id, turn);
                 }
                 d.endDrag(QStringLiteral("Rotate Component"));
+                if (radians != 0.0) {
+                    warnIfHeld(c, before, c.get().placement, true);
+                }
             },
             "axis"_a, "angle"_a, "about"_a = py::none(),
             "Turns it about a direction through its origin (or the point `about`). A mated component turns as far as its "
@@ -961,12 +1334,23 @@ void defineAssembly(py::module_& m) {
                 refuseHeld(c);
                 assembly::AssemblyDocument& d = c.assembly.assembly();
                 const gp_Pnt from = pointOf(grab), target = pointOf(to);
-                const gp_Pnt local = from.Transformed(c.get().placement.trsf().Inverted());
+                assembly::Drag grip = assembly::gripOn(d.model(), c.id, from.Transformed(c.get().placement.trsf().Inverted()));
                 const int steps = std::max(1, static_cast<int>(std::ceil(from.Distance(target) / 5.0)));
+                const auto where = [&c, &grip] { // of the part it holds
+                    const auto inner = c.get().inside.find(grip.inside);
+                    return inner == c.get().inside.end()
+                               ? c.get().placement
+                               : assembly::Placement::of(c.get().placement.trsf() * inner->second.trsf());
+                };
+                const assembly::Placement before = where();
                 for (int i = 1; i <= steps; ++i) {
-                    d.drag({c.id, local, gp_Pnt(from.XYZ() + (target.XYZ() - from.XYZ()) * (static_cast<double>(i) / steps)), std::nullopt, {}});
+                    grip.world = gp_Pnt(from.XYZ() + (target.XYZ() - from.XYZ()) * (static_cast<double>(i) / steps));
+                    d.drag(grip);
                 }
                 d.endDrag(QStringLiteral("Move Component"));
+                if (from.Distance(target) > 1e-6) {
+                    warnIfHeld(c, before, where(), false);
+                }
             },
             "grab"_a, "to"_a,
             "Pulls its point `grab` towards `to`, as a mouse would: it goes as near as its mates let it, and what they join "
@@ -998,28 +1382,70 @@ void defineAssembly(py::module_& m) {
                 changeComponent(c, on ? QStringLiteral("Suppress") : QStringLiteral("Unsuppress"),
                                 [on](assembly::Component& x) { x.suppressed = on; });
             })
+        .def_property(
+            "flexible", [](const PyComponent& c) { return c.get().flexible; },
+            [](const PyComponent& c, bool on) {
+                if (on && !c.get().assembly) {
+                    throw Error("Only a sub-assembly can be flexible.");
+                }
+                changeComponent(c, on ? QStringLiteral("Make Flexible") : QStringLiteral("Make Rigid"),
+                                [on](assembly::Component& x) { x.flexible = on; });
+            },
+            "Of a sub-assembly: its own mates let its parts move here too, for a mechanism inside it. Otherwise it is one "
+            "solid lump, as its own file has it. A sub-assembly inside a flexible one moves as one.")
+        .def_property_readonly(
+            "components",
+            [](const PyComponent& c) {
+                std::vector<PyInner> all;
+                if (const auto& own = c.get().assembly) {
+                    for (const assembly::Component& i : own->components) {
+                        all.push_back({c, i.id});
+                    }
+                }
+                return all;
+            },
+            "Of a sub-assembly: the components in it, for exploded views and to see where a flexible one has them.")
         .def_property_readonly("freedom", [](const PyComponent& c) { return c.get().freedom; },
                                "How many ways it can still move: 0 is fully placed, 6 is free.")
-        .def_property_readonly("message", [](const PyComponent& c) { return u8(c.get().message); }, "What is wrong, if something is.")
+        .def_property_readonly("message", [](const PyComponent& c) { return u8(c.get().message); },
+                               "What is wrong, if something is: its file is gone, or a feature or an equation in it fails.")
         .def("plane", [](const PyComponent& c, const std::string& name) { return planeSide(c.assembly, c.get().id, name); }, "name"_a,
              "Its \"Front\", \"Top\" or \"Right\" plane, to mate.")
         .def_property_readonly("origin", [](const PyComponent& c) { return originSide(c.assembly, c.get().id); })
+        .def(
+            "to_part",
+            [](const PyComponent& c, const py::object& point, bool direction) {
+                const gp_Trsf back = c.get().placement.trsf().Inverted();
+                return tupleOf(direction ? gp_Vec(directionOf(point)).Transformed(back).XYZ() : pointOf(point).Transformed(back).XYZ());
+            },
+            "point"_a, py::kw_only(), "direction"_a = false,
+            "A point of the assembly in its part's own coordinates, for face_at() and filters; direction=True for a direction.")
+        .def(
+            "to_assembly",
+            [](const PyComponent& c, const py::object& point, bool direction) {
+                const gp_Trsf at = c.get().placement.trsf();
+                return tupleOf(direction ? gp_Vec(directionOf(point)).Transformed(at).XYZ() : pointOf(point).Transformed(at).XYZ());
+            },
+            "point"_a, py::kw_only(), "direction"_a = false,
+            "A point of its part in the assembly's coordinates, where the component is now; direction=True for a direction.")
         .def(
             "faces",
             [](const PyComponent& c, const py::kwargs& kwargs) {
                 return componentFaces(c, filterOf(kwargs, c.assembly.get().units()));
             },
-            "Its faces. Filters as for Part.faces(), in the part's own directions.")
+            "Its faces. Filters as for Part.faces(), in the part's own directions; the center, normal and axis of the faces it "
+            "gives are the assembly's, where the component is now.")
         .def(
             "edges",
             [](const PyComponent& c, const py::kwargs& kwargs) {
                 return componentEdges(c, filterOf(kwargs, c.assembly.get().units()));
             },
-            "Its edges. Filters as for Part.edges(), in the part's own directions.")
+            "Its edges. Filters as for Part.edges(), in the part's own directions; their start, middle and end are the "
+            "assembly's, where the component is now.")
         .def("face_at", [](const PyComponent& c, const py::object& at) { return nearest(componentFaces(c, {}), pointOf(at)); },
-             "point"_a, "The face nearest to a point, in the part's own coordinates.")
+             "point"_a, "The face nearest to a point in the part's own coordinates; to_part() gives those of a point of the assembly.")
         .def("edge_at", [](const PyComponent& c, const py::object& at) { return nearest(componentEdges(c, {}), pointOf(at)); },
-             "point"_a, "The edge nearest to a point, in the part's own coordinates.")
+             "point"_a, "The edge nearest to a point in the part's own coordinates; to_part() gives those of a point of the assembly.")
         .def_property_readonly(
             "pattern",
             [](const PyComponent& c) {
@@ -1032,11 +1458,12 @@ void defineAssembly(py::module_& m) {
         .def(
             "delete",
             [](const PyComponent& c) {
-                refuseCopy(c);
+                c.get();
                 change(c.assembly, QStringLiteral("Delete"), [&](assembly::AssemblyModel& m) { assembly::deleteComponents(m, {c.id}); });
             },
-            "Deletes it with its mates and the copies patterns make of it.")
-        .def("__eq__", [](const PyComponent& a, const PyComponent& b) { return a.id == b.id; })
+            "Deletes it with its mates and the copies patterns make of it. A copy is left out of its pattern "
+            "(ComponentPattern.skip brings it back).")
+        .def("__eq__", [](const PyComponent& a, const PyComponent& b) { return a.id == b.id; }, py::is_operator())
         .def("__hash__", [](const PyComponent& c) { return qHash(c.id); })
         .def("__repr__", [](const PyComponent& c) {
             return reprOf("Component", [&] { return "<Component " + u8(c.get().name) + ">"; });
@@ -1055,6 +1482,9 @@ void defineAssembly(py::module_& m) {
             },
             [](const PyMate& m, const py::object& value) {
                 assembly::Mate changed = m.get();
+                if (changed.limited) {
+                    fail(QStringLiteral("%1 goes anywhere between its limits: change those, or set limits = None first.").arg(changed.name));
+                }
                 setMateValue(changed, value, m.assembly.get().units());
                 change(m.assembly, QStringLiteral("Edit Mate"), [&](assembly::AssemblyModel& model) { *model.mate(m.id) = changed; });
             },
@@ -1079,9 +1509,20 @@ void defineAssembly(py::module_& m) {
         .def_property(
             "flip", [](const PyMate& m) { return m.get().flip; },
             [](const PyMate& m, bool on) {
-                m.get();
+                checkSides(m.assembly.assembly().model(), m.get(), on, false);
                 change(m.assembly, QStringLiteral("Edit Mate"), [&](assembly::AssemblyModel& model) { model.mate(m.id)->flip = on; });
-            })
+            },
+            "Whether it is on the other side: of a distance or tangent mate, the angle's supplement, gears that turn the same "
+            "way, a left-handed screw.")
+        .def_property(
+            "aligned", [](const PyMate& m) { return m.get().alignment == assembly::Alignment::Aligned; },
+            [](const PyMate& m, bool on) {
+                assembly::Mate changed = m.get();
+                changed.alignment = on ? assembly::Alignment::Aligned : assembly::Alignment::AntiAligned;
+                checkSides(m.assembly.assembly().model(), changed, false, true);
+                change(m.assembly, QStringLiteral("Edit Mate"), [&](assembly::AssemblyModel& model) { *model.mate(m.id) = changed; });
+            },
+            "Whether its two sides look the same way; False: at each other (or opposite ways).")
         .def_property(
             "suppressed", [](const PyMate& m) { return m.get().suppressed; },
             [](const PyMate& m, bool on) {
@@ -1096,7 +1537,7 @@ void defineAssembly(py::module_& m) {
                      assembly::deleteMates(model, {m.id});
                  });
              })
-        .def("__eq__", [](const PyMate& a, const PyMate& b) { return a.id == b.id; })
+        .def("__eq__", [](const PyMate& a, const PyMate& b) { return a.id == b.id; }, py::is_operator())
         .def("__hash__", [](const PyMate& m) { return qHash(m.id); })
         .def("__repr__", [](const PyMate& m) {
             return reprOf("Mate", [&] { return "<Mate " + u8(m.get().name) + ">"; });
@@ -1141,6 +1582,25 @@ void defineAssembly(py::module_& m) {
                 changePattern(p, QStringLiteral("Edit Pattern"), [on](assembly::ComponentPattern& x) { x.reverse = on; });
             })
         .def_property(
+            "skip",
+            [](const PyPattern& p) {
+                py::list all;
+                for (const assembly::ComponentPattern::Skip& s : p.get().skip) {
+                    if (s.seed.isNull()) {
+                        all.append(s.copy);
+                    } else {
+                        all.append(py::make_tuple(PyComponent{p.assembly, s.seed}, s.copy));
+                    }
+                }
+                return all;
+            },
+            [](const PyPattern& p, const py::object& skip) {
+                const auto wanted = skipFrom(p.get(), skip);
+                changePattern(p, QStringLiteral("Edit Pattern"), [&wanted](assembly::ComponentPattern& x) { x.skip = wanted; });
+            },
+            "Copies left out: numbers (1 is the first after the original), or (component, number) for one of several "
+            "components it copies.")
+        .def_property(
             "suppressed", [](const PyPattern& p) { return p.get().suppressed; },
             [](const PyPattern& p, bool on) {
                 changePattern(p, on ? QStringLiteral("Suppress") : QStringLiteral("Unsuppress"),
@@ -1175,10 +1635,32 @@ void defineAssembly(py::module_& m) {
                  change(p.assembly, QStringLiteral("Delete"), [&](assembly::AssemblyModel& model) { assembly::deletePattern(model, p.id); });
              },
              "Deletes it, its copies and the mates to them.")
-        .def("__eq__", [](const PyPattern& a, const PyPattern& b) { return a.id == b.id; })
+        .def("__eq__", [](const PyPattern& a, const PyPattern& b) { return a.id == b.id; }, py::is_operator())
         .def("__hash__", [](const PyPattern& p) { return qHash(p.id); })
         .def("__repr__", [](const PyPattern& p) {
             return reprOf("ComponentPattern", [&] { return "<ComponentPattern " + u8(p.get().name) + ">"; });
+        });
+
+    py::class_<PyInner>(m, "InnerComponent", "A component inside a sub-assembly (Component.components).")
+        .def_property_readonly("name", [](const PyInner& i) { return u8(i.get().name); })
+        .def_property_readonly(
+            "position",
+            [](const PyInner& i) {
+                return tupleOf((i.owner.get().placement.trsf() * i.get().placement.trsf()).TranslationPart());
+            },
+            "Where its part's origin is in this assembly.")
+        .def_property_readonly(
+            "shown_at",
+            [](const PyInner& i) {
+                const assembly::Component& c = i.owner.get();
+                const assembly::Component* apart = c.apart ? c.apart->assembly->component(i.id) : nullptr;
+                return tupleOf((c.shown() * (apart ? apart->shown() : i.get().placement.trsf())).TranslationPart());
+            },
+            "The same where it is shown: moved by the exploded view shown.")
+        .def("__eq__", [](const PyInner& a, const PyInner& b) { return a.id == b.id && a.owner.id == b.owner.id; }, py::is_operator())
+        .def("__hash__", [](const PyInner& i) { return qHash(i.id) ^ qHash(i.owner.id); })
+        .def("__repr__", [](const PyInner& i) {
+            return reprOf("InnerComponent", [&] { return "<InnerComponent " + u8(i.owner.get().name + QLatin1Char('/') + i.get().name) + ">"; });
         });
 
     py::class_<PyExplodedView>(m, "ExplodedView",
@@ -1208,7 +1690,8 @@ void defineAssembly(py::module_& m) {
             },
             "components"_a, "along"_a, "distance"_a, py::kw_only(), "reverse"_a = false,
             "Moves a component (or a list of them) `distance` along a straight edge, an axis or a flat face's normal, "
-            "after the steps before it, and shows the exploded view.")
+            "after the steps before it, and shows the exploded view. Parts of a sub-assembly move alone too: give some of its "
+            "`components`.")
         .def(
             "remove_step",
             [](const PyExplodedView& v, int index) {
@@ -1225,10 +1708,15 @@ void defineAssembly(py::module_& m) {
             [](const PyExplodedView& v) {
                 py::list all;
                 for (const assembly::ExplodeStep& s : v.get().steps) {
-                    std::vector<PyComponent> moved;
+                    py::list moved;
                     for (const QUuid& id : s.components) {
                         if (v.assembly.assembly().model().component(id)) { // not a copy a pattern has no more
-                            moved.push_back({v.assembly, id});
+                            moved.append(PyComponent{v.assembly, id});
+                        }
+                    }
+                    for (const auto& [id, inner] : s.inside) {
+                        if (v.assembly.assembly().model().component(id)) {
+                            moved.append(PyInner{{v.assembly, id}, inner});
                         }
                     }
                     all.append(py::make_tuple(moved, s.reverse ? -s.distance : s.distance));
@@ -1241,7 +1729,9 @@ void defineAssembly(py::module_& m) {
         .def(
             "collapse",
             [](const PyExplodedView& v) {
-                v.get();
+                if (v.assembly.assembly().model().exploded != v.get().id) {
+                    return; // another one is shown, or none
+                }
                 change(v.assembly, QStringLiteral("Collapse"), [](assembly::AssemblyModel& m) { m.exploded = {}; });
             },
             "Puts everything back where its mates put it.")
@@ -1261,7 +1751,7 @@ void defineAssembly(py::module_& m) {
                 });
             },
             "Deletes it, collapsed.")
-        .def("__eq__", [](const PyExplodedView& a, const PyExplodedView& b) { return a.id == b.id; })
+        .def("__eq__", [](const PyExplodedView& a, const PyExplodedView& b) { return a.id == b.id; }, py::is_operator())
         .def("__hash__", [](const PyExplodedView& v) { return qHash(v.id); })
         .def("__repr__", [](const PyExplodedView& v) {
             return reprOf("ExplodedView", [&] { return "<ExplodedView " + u8(v.get().name) + ">"; });
@@ -1316,23 +1806,25 @@ void defineAssembly(py::module_& m) {
         .def(
             "linear_pattern",
             [](const PyAssembly& a, const py::object& components, const py::object& along, int count, const py::object& spacing,
-               bool reverse, const std::string& name) {
+               bool reverse, const py::object& skip, const std::string& name) {
                 return addPattern(a, assembly::ComponentPattern::Kind::Linear, components, along, count,
-                                  lengthOf(spacing, a.assembly().units()), reverse, name);
+                                  lengthOf(spacing, a.assembly().units()), reverse, name, skip);
             },
-            "components"_a, "along"_a, "count"_a, "spacing"_a, py::kw_only(), "reverse"_a = false, "name"_a = "",
+            "components"_a, "along"_a, "count"_a, "spacing"_a, py::kw_only(), "reverse"_a = false, "skip"_a = py::tuple(), "name"_a = "",
             "Copies of a component (or a list of them) in a row along a straight edge or a flat face's normal, `spacing` "
-            "apart. The copies follow what they copy; they can be mated to, but not moved on their own.")
+            "apart. The copies follow what they copy; they can be mated to, but not moved on their own. `skip` lists copies to "
+            "leave out: 1 is the first after the original.")
         .def(
             "circular_pattern",
             [](const PyAssembly& a, const py::object& components, const py::object& axis, int count, const py::object& angle,
-               bool reverse, const std::string& name) {
+               bool reverse, const py::object& skip, const std::string& name) {
                 return addPattern(a, assembly::ComponentPattern::Kind::Circular, components, axis, count,
-                                  angle.is_none() ? 0.0 : degreesOf(angle), reverse, name);
+                                  angle.is_none() ? 0.0 : degreesOf(angle), reverse, name, skip);
             },
-            "components"_a, "axis"_a, "count"_a, "angle"_a = py::none(), py::kw_only(), "reverse"_a = false, "name"_a = "",
+            "components"_a, "axis"_a, "count"_a, "angle"_a = py::none(), py::kw_only(), "reverse"_a = false, "skip"_a = py::tuple(),
+            "name"_a = "",
             "Copies round an axis (a cylindrical face, a circular edge or a straight edge), `angle` degrees apart; evenly "
-            "all the way round without one.")
+            "all the way round without one. `skip` as in linear_pattern().")
         .def(
             "mirror",
             [](const PyAssembly& a, const py::object& components, const py::object& plane, const std::string& name) {
@@ -1408,7 +1900,11 @@ void defineAssembly(py::module_& m) {
             },
             "The explode lines of the exploded view shown, as (from, to) points.")
         .def("insert", &insert, "source"_a, "at"_a = py::none(), "fixed"_a = py::none(),
-             "Adds a saved part or assembly (a document or a file name). The first one is fixed.")
+             "Adds a saved part or assembly (a document or a file name). The first one is fixed. insert_many() is quicker for "
+             "more than a few.")
+        .def("insert_many", &insertMany, "source"_a, "places"_a, py::kw_only(), "fixed"_a = py::none(),
+             "Adds a component at each of `places` in one step: points, or three rows of four numbers as Component.matrix gives. "
+             "`source` is a document or file name for all of them, or a list with one for each place. Returns them in order.")
         .def("insert_standard", &insertStandard, "standard"_a, "size"_a = py::none(), "length"_a = py::none(), py::kw_only(),
              "hole"_a = py::none(), "near"_a = py::none(), "at"_a = py::none(), "fixed"_a = py::none(), "thread"_a = false,
              "Adds a standard part (\"ISO 4762\", \"socket head\" ...: see brokenliquid.standard_parts()), made as a part "
@@ -1482,7 +1978,7 @@ void defineAssembly(py::module_& m) {
              "configuration of a part has its own row.")
         .def(
             "interferences",
-            [](const PyAssembly& a, bool threaded) {
+            [](const PyAssembly& a, bool threaded, bool details) {
                 const assembly::InterferenceResult r =
                     assembly::findInterferences(a.assembly().model(), {}, [](int, int) { return PyErr_CheckSignals() == 0; });
                 if (PyErr_Occurred()) {
@@ -1499,14 +1995,34 @@ void defineAssembly(py::module_& m) {
                                      [](const assembly::Interference& x, const assembly::Interference& y) { return x.volume > y.volume; });
                 }
                 py::list all;
+                const auto named = [&a](const QUuid& id, const QString& inside) {
+                    const QString own = a.assembly().model().component(id)->name;
+                    return u8(inside.isEmpty() ? own : own + QLatin1Char('/') + inside);
+                };
                 for (const assembly::Interference& i : found) {
-                    all.append(py::make_tuple(PyComponent{a, i.first}, PyComponent{a, i.second}, i.volume));
+                    if (!details) {
+                        all.append(py::make_tuple(PyComponent{a, i.first}, PyComponent{a, i.second}, i.volume));
+                        continue;
+                    }
+                    py::list clashes;
+                    for (TopExp_Explorer s(i.shape, TopAbs_SOLID); s.More(); s.Next()) {
+                        const kernel::MassProperties p = kernel::massProperties(s.Current(), 1.0);
+                        Bnd_Box box;
+                        BRepBndLib::AddOptimal(s.Current(), box, false, false);
+                        const gp_XYZ size = box.IsVoid() ? gp_XYZ() : box.CornerMax().XYZ() - box.CornerMin().XYZ();
+                        clashes.append(py::dict("volume"_a = p.volume, "center"_a = tupleOf(p.centre.XYZ()), "size"_a = tupleOf(size)));
+                    }
+                    all.append(py::dict("components"_a = py::make_tuple(PyComponent{a, i.first}, PyComponent{a, i.second}),
+                                        "parts"_a = py::make_tuple(named(i.first, i.inside.first), named(i.second, i.inside.second)),
+                                        "volume"_a = i.volume, "clashes"_a = clashes));
                 }
                 return all;
             },
-            py::kw_only(), "threaded"_a = false,
-            "Where components run into each other: (component, component, mm³), the largest first. Two parts of one "
-            "sub-assembly that do are given as that sub-assembly twice. A screw in a tapped hole or nut of its size shares "
+            py::kw_only(), "threaded"_a = false, "details"_a = false,
+            "Where components run into each other: (component, component, mm³), the largest first. The parts of sub-assemblies "
+            "are compared one by one, with each other too: two of one sub-assembly are given as that sub-assembly twice. "
+            "details=True gives dictionaries that name the parts: {\"components\", \"parts\": (\"arm<1>/bolt<2>\", ...), "
+            "\"volume\", \"clashes\": [{\"volume\", \"center\", \"size\"} of each place they overlap]}. A screw in a tapped hole or nut of its size shares "
             "the volume of the thread with it: such threaded fits are left out unless threaded=True.")
         .def(
             "mass_properties",
@@ -1517,16 +2033,20 @@ void defineAssembly(py::module_& m) {
                 d["area"] = s.area;
                 d["mass"] = s.weighed() ? py::object(py::float_(s.mass)) : py::object(py::none());
                 d["center"] = tupleOf((s.weighed() ? s.centreOfMass : s.centreOfVolume).XYZ());
+                d["inertia"] = s.weighed() ? rowsOf(s.inertia) : py::object(py::none());
+                d["hidden"] = s.hidden;
                 return d;
             },
-            "{\"volume\": mm³, \"area\": mm², \"mass\": g (None if a part has no material), \"center\": (x, y, z)}")
+            "{\"volume\": mm³, \"area\": mm², \"mass\": g (None if a part has no material), \"center\": (x, y, z), \"inertia\": "
+            "three rows of the tensor about the centre of mass along the axes, g·mm² (None as the mass), \"hidden\": how many "
+            "components are hidden}. Hidden components count, as in the parts list; suppressed ones do not.")
         .def("share", [](const PyAssembly& self, const py::object& path) {
             const auto error = exchange::share(self.assembly().model(), outputPath(path));
             if (!error.isEmpty()) {
                 fail(error);
             }
         }, "path"_a, "Save visible bodies and appearances with component placements in a local .blview file for the browser.")
-        .def("export", &exportTo, "path"_a, "quality"_a = "normal",
+        .def("export", &exportTo, "path"_a, "quality"_a = "", "tolerance"_a = py::none(),
              "Writes what is visible as .step, .iges, .brep, .stl, .obj, .glb or .3mf; or as .urdf for robot simulators, "
              "with a link for each component, joints from the mates and the meshes in a folder beside it (warnings "
              "say what it could not keep).");

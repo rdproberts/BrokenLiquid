@@ -662,7 +662,7 @@ void OcctViewer::display(const Handle(AIS_InteractiveObject)& object, bool fit) 
     activateSelection(object);
 
     if (fit) {
-        m_view->FitAll(0.08, false);
+        fitView();
         m_view->Invalidate();
     }
     redraw();
@@ -671,6 +671,7 @@ void OcctViewer::display(const Handle(AIS_InteractiveObject)& object, bool fit) 
 void OcctViewer::remove(const Handle(AIS_InteractiveObject)& object) {
     m_context->Remove(object, false);
     std::erase(m_overlays, object);
+    std::erase(m_uncounted, object);
     redraw();
 }
 
@@ -678,12 +679,37 @@ void OcctViewer::removeAll() {
     m_context->RemoveAll(false);
     m_temporary.clear();
     m_overlays.clear();
+    m_uncounted.clear();
     redraw();
+}
+
+void OcctViewer::fitView() {
+    // Those that do not count are out of sight for the moment the box takes, unless there is nothing else.
+    std::vector<Handle(Graphic3d_Structure)> aside;
+    for (const Handle(AIS_InteractiveObject)& object : m_uncounted) {
+        for (const Handle(PrsMgr_Presentation)& prs : object->Presentations()) {
+            if (!prs.IsNull() && prs->IsVisible()) {
+                prs->CStructure()->visible = 0;
+                aside.push_back(prs);
+            }
+        }
+    }
+    const bool others = !m_view->View()->MinMaxValues().IsVoid();
+    const auto show = [&aside] {
+        for (const Handle(Graphic3d_Structure)& prs : aside) {
+            prs->CStructure()->visible = 1;
+        }
+    };
+    if (!others) {
+        show();
+    }
+    m_view->FitAll(0.08, false);
+    show();
 }
 
 void OcctViewer::fitAll() {
     pushViewState();
-    m_view->FitAll(0.08, false);
+    fitView();
     m_view->Invalidate();
     redraw();
 }
@@ -726,7 +752,7 @@ void OcctViewer::setStandardView(StandardView v) {
     pushViewState();
     m_view->SetProj(x, y, z);
     m_view->SetUp(ux, uy, uz);
-    m_view->FitAll(0.08, false);
+    fitView();
     m_view->Invalidate();
     redraw();
 }
@@ -739,7 +765,7 @@ void OcctViewer::normalTo(const gp_Dir& n) {
     } else {
         m_view->SetUp(0.0, 1.0, 0.0);
     }
-    m_view->FitAll(0.08, false);
+    fitView();
     m_view->Invalidate();
     redraw();
 }
@@ -751,7 +777,7 @@ void OcctViewer::normalTo(const gp_Ax3& plane, bool fit) {
     m_view->SetProj(n.X(), n.Y(), n.Z());
     m_view->SetUp(up.X(), up.Y(), up.Z());
     if (fit) {
-        m_view->FitAll(0.08, false);
+        fitView();
     }
     m_view->Invalidate();
     redraw();
@@ -843,12 +869,16 @@ void OcctViewer::setModelPickable(bool pickable) {
     redraw();
 }
 
-void OcctViewer::showOverlay(const Handle(AIS_InteractiveObject)& object, bool alwaysOnTop) {
+void OcctViewer::showOverlay(const Handle(AIS_InteractiveObject)& object, bool alwaysOnTop, bool counts) {
     m_context->Display(object, 0, -1, false);
     m_context->Deactivate(object);
     m_context->SetZLayer(object, alwaysOnTop ? Graphic3d_ZLayerId_Topmost : Graphic3d_ZLayerId_Top);
     if (std::find(m_overlays.begin(), m_overlays.end(), object) == m_overlays.end()) {
         m_overlays.push_back(object);
+    }
+    std::erase(m_uncounted, object);
+    if (!counts) {
+        m_uncounted.push_back(object);
     }
     redraw();
 }

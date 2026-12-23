@@ -38,6 +38,7 @@ private:
     std::shared_ptr<const doc::BuildState> m_before;
     SelectionBox* m_edges = nullptr;
     QString m_hint;
+    QString m_ruleMaterial;
 };
 
 } // namespace bl::ui

@@ -159,11 +159,13 @@ void defineAnalysis(py::class_<PyPart, PyDocument>& part) {
         }
         return result;
     }, "body"_a, "pull"_a = "Z", "angle"_a = 3.0, "Group face names by draft in degrees along an axis, direction, plane normal or flat face normal.")
-    .def("deviation", [](const PyPart& p, const PyBody& source, const PyBody& target) {
+    .def("deviation", [](const PyPart& p, const PyBody& source, const PyBody& target, bool sides) {
         const auto& a = bodyOf(p, source);
         const auto& b = bodyOf(p, target);
-        return stats(measure([&] { return kernel::deviation(a.shape, b.shape); }));
-    }, "source"_a, "target"_a, "Sample the distance from source to the surface of target in mm. Returns min, max, area-weighted mean and rms.")
+        return stats(measure([&] { return kernel::deviation(a.shape, b.shape, sides); }));
+    }, "source"_a, "target"_a, py::kw_only(), "signed"_a = false,
+       "Sample the distance from source to the surface of target in mm. Returns min, max, area-weighted mean and rms. "
+       "signed=True makes what lies inside the target negative, so min is the deepest and max the proudest place.")
     .def("save_section", [](const PyPart& p, const std::string& name, const py::object& on,
                             const py::object& offset, bool flip, bool cap) {
         const auto key = q(name).trimmed();

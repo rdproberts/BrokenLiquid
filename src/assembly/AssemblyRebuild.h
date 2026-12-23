@@ -99,8 +99,16 @@ struct Drag {
     gp_Pnt world; // where it should go
     std::optional<gp_Dir> sight; // the view's direction: anywhere under the pointer will do
     std::vector<std::pair<gp_Pnt, gp_Pnt>> also; // more points (local) and where they go: a turn pulls three
+    QUuid inside; // the component of a flexible sub-assembly it pulls: `local` is then in that one's coordinates
 };
+// A grip on a component at `local` (its coordinates): of a flexible sub-assembly, on the part that is there.
+// `shown`: that point is where the exploded view shown has it.
+Drag gripOn(const AssemblyModel& model, const QUuid& component, const gp_Pnt& local, bool shown = false);
+// How many ways what a grip holds can still move.
+int freedomOf(const AssemblyModel& model, const Drag& grip);
 
+// Whether `flip` and the alignment of a mate do anything for the two sides it has.
+solver::Matters whatMatters(const AssemblyModel& model, const Mate& mate);
 // Sets a new mate's alignment and flip to the ones that move its components the least from where
 // they sit now (the parts must be loaded).
 // With `flip`, that is kept and only the alignment chosen.

@@ -288,6 +288,9 @@ void MainWindow::setExploded(const QUuid& view) {
         m.exploded = m.explodedView(view) ? view : QUuid();
         return true;
     });
+    if (m_activeView && m_activeView->viewer()) {
+        m_activeView->viewer()->fitAll(); // it takes another size now; Previous View goes back
+    }
 }
 
 void MainWindow::toggleExploded() {
@@ -345,7 +348,7 @@ void MainWindow::showAssemblyMass() {
     }
     const assembly::MassSummary m = assembly::massOf(a->model());
     if (m.components == 0) {
-        QMessageBox::information(this, tr("Mass Properties"), tr("There are no visible components to evaluate."));
+        QMessageBox::information(this, tr("Mass Properties"), tr("There are no components to evaluate."));
         return;
     }
     const Units u = a->model().units;
@@ -354,7 +357,7 @@ void MainWindow::showAssemblyMass() {
         return QStringLiteral("<tr><td>%1</td><td align='right'><b>%2</b></td></tr>").arg(label, value);
     };
     QString html = QStringLiteral("<table cellspacing='6'>");
-    html += row(tr("Components"), QString::number(m.components));
+    html += row(tr("Components"), m.hidden > 0 ? tr("%1, %2 of them hidden").arg(m.components).arg(m.hidden) : QString::number(m.components));
     if (m.mass > 0.0) {
         html += row(tr("Mass"), text(units::formatMass(m.mass, u)));
     }
@@ -392,11 +395,7 @@ bool MainWindow::offerStepAssembly(const kernel::ImportResult& result, const QSt
     }
     // A new folder beside the STEP file, so nothing there is mixed up or overwritten.
     const QFileInfo file(path);
-    const QString stem = file.completeBaseName();
-    QString folder = file.absoluteDir().filePath(stem);
-    for (int n = 2; QFileInfo::exists(folder); ++n) {
-        folder = file.absoluteDir().filePath(QStringLiteral("%1 (%2)").arg(stem).arg(n));
-    }
+    const QString folder = assembly::importFolderFor(path);
     QMessageBox ask(QMessageBox::Question, tr("Open"),
                     tr("%1 is an assembly of %2 components (%3 different parts).")
                         .arg(file.fileName())
@@ -875,6 +874,9 @@ void MainWindow::connectAssemblyTree() {
         editPattern(suppressed ? tr("Suppress Pattern") : tr("Unsuppress Pattern"), id,
                     [suppressed](assembly::ComponentPattern& p) { p.suppressed = suppressed; });
     });
+    connect(t, &AssemblyTreePanel::patternFillRequested, this, [this](const QUuid& id) {
+        editPattern(tr("Bring Back Copies"), id, [](assembly::ComponentPattern& p) { p.skip.clear(); });
+    });
     connect(t, &AssemblyTreePanel::patternRenameRequested, this, [this](const QUuid& id, const QString& name) {
         editPattern(tr("Rename Pattern"), id, [&name](assembly::ComponentPattern& p) { p.name = name; });
     });
@@ -914,6 +916,10 @@ void MainWindow::connectAssemblyTree() {
     connect(t, &AssemblyTreePanel::suppressRequested, this, [this](const QList<QUuid>& ids, bool suppressed) {
         editComponents(suppressed ? tr("Suppress Components") : tr("Unsuppress Components"), ids,
                        [suppressed](assembly::Component& c) { c.suppressed = suppressed; });
+    });
+    connect(t, &AssemblyTreePanel::flexibleRequested, this, [this](const QList<QUuid>& ids, bool flexible) {
+        editComponents(flexible ? tr("Make Flexible") : tr("Make Rigid"), ids,
+                       [flexible](assembly::Component& c) { c.flexible = flexible && c.assembly; });
     });
     connect(t, &AssemblyTreePanel::transparencyRequested, this, [this](const QList<QUuid>& ids, bool transparent) {
         editComponents(tr("Transparency"), ids, [transparent](assembly::Component& c) { c.transparent = transparent; });

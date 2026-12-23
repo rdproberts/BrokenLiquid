@@ -477,6 +477,7 @@ NamedShape sheetEdges(const NamedShape& body, const std::vector<TopoDS_Edge>& ed
         const auto& f = frames[i];
         const auto name = key + "/Flange(" + edgeName(body, edges[i]) + ")";
         double start = p.start, end = p.end;
+        bool clearStart = false, clearEnd = false; // the plate goes away up to the corner
         struct Bevel {
             gp_Pnt point;
             gp_Dir normal;
@@ -496,8 +497,19 @@ NamedShape sheetEdges(const NamedShape& body, const std::vector<TopoDS_Edge>& ed
                     bevels.push_back({point, normal});
                     (first ? start : end) = -span;
                 } else {
+                    // Where the two bend lines meet, measured along the edge: at a corner that sticks out.
+                    const gp_Vec along = gp_Vec(point, f.at(0, 0, f.width / 2)).Normalized();
+                    const bool out = along.Dot(gp_Vec(neighbour.x)) < -tol;
+                    const double turn = f.x.Angle(neighbour.x);
+                    const double meet = out && turn < pi - 0.01 ? setback * std::tan(turn / 2) : setback;
                     auto& side = first ? start : end;
-                    side = std::max(side, setback + p.gap / 2);
+                    const bool atStart = neighbour.origin.IsEqual(point, tol);
+                    // Nothing is left to hold a piece of plate between two bends, unless they were asked to begin
+                    // farther from the corner.
+                    if (out && side <= meet + tol && (atStart ? p.start : p.end) <= meet + tol) {
+                        (first ? clearStart : clearEnd) = true;
+                    }
+                    side = std::max(side, meet + p.gap / 2);
                 }
             }
         }
@@ -506,16 +518,26 @@ NamedShape sheetEdges(const NamedShape& body, const std::vector<TopoDS_Edge>& ed
         length(width);
         if (setback > tol) {
             // The bend starts this far in from the edge, and has to find the sheet there.
-            bool there = false;
-            for (int k = 1; k < 20 && !there; ++k) {
-                there = inside(result, f.at(-setback - 0.01 * t, 0, start + width * k / 20.0));
-            }
-            if (!there) {
-                char text[160];
-                std::snprintf(text, sizeof text, "The bend would start %.4g mm in from the edge, past the end of the sheet. Reduce the angle or the radius, or put the bend outside.", setback);
+            const auto sheetAt = [&](double back) {
+                for (int k = 1; k < 20; ++k) {
+                    if (inside(result, f.at(-back - 0.01 * t, 0, start + width * k / 20.0))) {
+                        return true;
+                    }
+                }
+                return false;
+            };
+            if (!sheetAt(setback)) {
+                // How far the sheet goes in, and the bend that ends there.
+                double low = 0, high = setback;
+                for (int k = 0; k < 40; ++k) {
+                    (sheetAt((low + high) / 2) ? low : high) = (low + high) / 2;
+                }
+                const double most = 2 * std::atan(low / (setback / std::tan(angle / 2))) * 180 / pi;
+                char text[240];
+                std::snprintf(text, sizeof text, "The bend would start %.4g mm in from the edge, past the end of the sheet at %.4g mm. With this radius the angle can be at most %.3g degrees here. Reduce the angle or the radius, or put the bend outside.", setback, low, std::floor(most * 10) / 10);
                 throw std::runtime_error(text);
             }
-            result = trim(result, block(f, -setback, tol, -t / 2, t / 2, start, f.width - end, name));
+            result = trim(result, block(f, -setback, tol, -t / 2, t / 2, clearStart ? 0 : start, clearEnd ? f.width : f.width - end, name));
         }
         for (bool first : {true, false}) {
             const double offset = first ? p.start : p.end;

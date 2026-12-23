@@ -262,9 +262,9 @@ void AnalysisCommand::draw(Mode mode) {
         const bool deviation = mode == Deviation;
         const auto kind = static_cast<kernel::CurvatureKind>(m_curvature->currentIndex());
         if (deviation) {
-            panel.setMessage(tr("Distances are sampled on the first body to the surface of the second."));
+            panel.setMessage(tr("Distances are sampled on the first body to the surface of the second. Less than zero is inside it."));
         }
-        const auto field = deviation ? kernel::deviation(operand(0), operand(1))
+        const auto field = deviation ? kernel::deviation(operand(0), operand(1), true)
                                      : kernel::curvatureMap(operand(0), kind);
         viewer->showTemporary(render::colorMap(field));
         const auto format = [&](double value) {

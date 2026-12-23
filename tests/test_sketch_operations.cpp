@@ -5,6 +5,7 @@
 #include <gtest/gtest.h>
 #include <nlohmann/json.hpp>
 
+#include <array>
 #include <cmath>
 #include <functional>
 #include <limits>
@@ -418,4 +419,182 @@ TEST(SketchFile, ListsInAnyOrderLoad) {
     EXPECT_EQ(out, s);
     ASSERT_NE(out.curve(circle), nullptr);
     EXPECT_NE(out.point(out.curve(circle)->center), nullptr);
+}
+
+TEST(SketchOperations, OneDistanceMovesAWholeOffset) {
+    Sketch s;
+    addRectangle(s, {0, 0}, {30, 20});
+    std::vector<Id> lines;
+    for (const Curve& c : s.curves()) {
+        lines.push_back(c.id);
+    }
+    const std::vector<Id> out = offset(s, lines, 2.0);
+    ASSERT_EQ(out.size(), 4u);
+    std::vector<Id> dims;
+    for (const Constraint& c : s.constraints()) {
+        if (c.type == ConstraintType::Distance && c.refs.size() == 2) {
+            dims.push_back(c.id);
+        }
+    }
+    ASSERT_EQ(dims.size(), 4u);
+    const auto boxOf = [&](const Sketch& k) {
+        P2 lo{1e9, 1e9}, hi{-1e9, -1e9};
+        for (Id id : out) {
+            for (Id p : {k.curve(id)->p1, k.curve(id)->p2}) {
+                const P2 at = pointOf(k, p);
+                lo = {std::min(lo.x, at.x), std::min(lo.y, at.y)};
+                hi = {std::max(hi.x, at.x), std::max(hi.y, at.y)};
+            }
+        }
+        return std::array{lo.x, lo.y, hi.x, hi.y};
+    };
+    for (Id l : lines) {
+        s.addRelation(ConstraintType::Fix, {l});
+    }
+    const auto expect = [&](Sketch& k, double d) {
+        ASSERT_TRUE(solve(k).converged);
+        const auto b = boxOf(k);
+        EXPECT_NEAR(b[0], -d, kTol);
+        EXPECT_NEAR(b[1], -d, kTol);
+        EXPECT_NEAR(b[2], 30 + d, kTol);
+        EXPECT_NEAR(b[3], 20 + d, kTol);
+    };
+    s.constraint(dims[0])->value = 5.0;
+    expect(s, 5.0);
+    for (Id d : dims) { // all of them are the one there is to see
+        EXPECT_EQ(s.name(d), s.name(dims[0]));
+    }
+    // It stays so in a file, and when the first of them is deleted.
+    Sketch read;
+    ASSERT_TRUE(Sketch::fromJson(s.toJson(), read));
+    read.constraint(dims[0])->value = 4.0;
+    expect(read, 4.0);
+    s.remove(dims[0]);
+    ASSERT_TRUE(solve(s).converged);
+    EXPECT_EQ(s.constraint(dims[1])->with, 0);
+    EXPECT_EQ(s.constraint(dims[2])->with, dims[1]);
+    s.constraint(dims[1])->value = 3.0;
+    ASSERT_TRUE(solve(s).converged);
+    EXPECT_NEAR(s.constraint(dims[3])->value, 3.0, kTol);
+}
+
+TEST(SketchOperations, OffsetsLeaveOutWhatVanishes) {
+    // A plate 40 x 30 with corners of radius 4, clockwise from the top left as drawn: 6 inwards, only its sides are
+    // left, meeting at sharp corners.
+    Sketch s;
+    std::vector<Id> chain;
+    const auto join = [&](Id a, Id b) { s.addRelation(ConstraintType::Coincident, {s.curve(a)->p2, s.curve(b)->p1}); };
+    chain.push_back(s.addLine(4, 0, 36, 0));
+    chain.push_back(s.addArc(36, 4, 36, 0, 40, 4));
+    chain.push_back(s.addLine(40, 4, 40, 26));
+    chain.push_back(s.addArc(36, 26, 40, 26, 36, 30));
+    chain.push_back(s.addLine(36, 30, 4, 30));
+    chain.push_back(s.addArc(4, 26, 4, 30, 0, 26));
+    chain.push_back(s.addLine(0, 26, 0, 4));
+    chain.push_back(s.addArc(4, 4, 0, 4, 4, 0));
+    for (size_t i = 0; i < chain.size(); ++i) {
+        join(chain[i], chain[(i + 1) % chain.size()]);
+    }
+    Sketch t = s;
+    std::vector<Id> in = offset(t, chain, -6.0);
+    ASSERT_EQ(in.size(), 4u);
+    double area = 0.0;
+    for (Id id : in) {
+        EXPECT_EQ(t.curve(id)->type, CurveType::Line);
+        area += 0.5 * cross(pointOf(t, t.curve(id)->p1), pointOf(t, t.curve(id)->p2));
+    }
+    EXPECT_NEAR(std::abs(area), 28.0 * 18.0, 1e-6);
+    SolveResult r = solve(t);
+    EXPECT_TRUE(r.converged);
+    EXPECT_TRUE(r.redundant.empty());
+    t = s;
+    EXPECT_EQ(offset(t, chain, -3.0).size(), 8u); // the corners are there still
+    EXPECT_TRUE(offset(t, chain, -15.0).empty()); // nothing is left between the long sides
+    EXPECT_TRUE(offset(t, chain, -16.0).empty());
+
+    // A block with a slot 4 wide in its top: 3 outwards the slot has closed and the top is one line.
+    Sketch u;
+    const P2 at[] = {{0, 0}, {40, 0}, {40, 30}, {22, 30}, {22, 20}, {18, 20}, {18, 30}, {0, 30}};
+    chain.clear();
+    for (size_t i = 0; i < 8; ++i) {
+        chain.push_back(u.addLine(at[i].x, at[i].y, at[(i + 1) % 8].x, at[(i + 1) % 8].y));
+    }
+    for (size_t i = 0; i < 8; ++i) {
+        u.addRelation(ConstraintType::Coincident, {u.curve(chain[i])->p2, u.curve(chain[(i + 1) % 8])->p1});
+    }
+    Sketch v = u;
+    EXPECT_EQ(offset(v, chain, 1.0).size(), 8u);
+    v = u;
+    in = offset(v, chain, 3.0);
+    ASSERT_EQ(in.size(), 4u);
+    double top = 0.0;
+    for (Id id : in) {
+        for (Id p : {v.curve(id)->p1, v.curve(id)->p2}) {
+            top = std::max(top, pointOf(v, p).y);
+        }
+    }
+    EXPECT_NEAR(top, 33.0, 1e-9);
+}
+
+TEST(SketchOperations, FilletsBetweenLinesAndArcs) {
+    // A half disc of radius 20 on a line, its right corner rounded with 4: the round lies inside, touching both.
+    Sketch s;
+    const Id base = s.addLine(-20, 0, 20, 0), dome = s.addArc(0, 0, 20, 0, -20, 0);
+    s.addRelation(ConstraintType::Coincident, {s.curve(base)->p2, s.curve(dome)->p1});
+    s.addRelation(ConstraintType::Coincident, {s.curve(base)->p1, s.curve(dome)->p2});
+    const SolveResult before = solve(s);
+    const std::optional<Id> round = filletCorner(s, s.curve(base)->p2, 4.0);
+    ASSERT_TRUE(round);
+    const Curve& a = *s.curve(*round);
+    EXPECT_NEAR(centerOf(s, a).y, 4.0, 1e-9);
+    EXPECT_NEAR(length(centerOf(s, a)), 16.0, 1e-9);
+    EXPECT_GT(centerOf(s, a).x, 0.0);
+    EXPECT_NEAR(pointOf(s, s.curve(base)->p2).y, 0.0, 1e-9);
+    EXPECT_NEAR(length(pointOf(s, s.curve(dome)->p1)), 20.0, 1e-9);
+    EXPECT_LT(arcSweep(s, a), std::numbers::pi);
+    SolveResult r = solve(s);
+    EXPECT_TRUE(r.converged);
+    EXPECT_TRUE(r.redundant.empty());
+    EXPECT_EQ(r.dof, before.dof);
+    EXPECT_FALSE(filletCorner(s, s.curve(base)->p1, 15.0)); // more than fits in the half disc
+
+    // Two arcs that meet in a point, as a lens has them.
+    Sketch t;
+    const double h = std::sqrt(20.0 * 20.0 - 12.0 * 12.0);
+    const Id low = t.addArc(0, 12, -h, 0, h, 0), high = t.addArc(0, -12, h, 0, -h, 0);
+    t.addRelation(ConstraintType::Coincident, {t.curve(low)->p2, t.curve(high)->p1});
+    const std::optional<Id> nose = filletCorner(t, t.curve(low)->p2, 2.0);
+    ASSERT_TRUE(nose);
+    EXPECT_NEAR(centerOf(t, *t.curve(*nose)).y, 0.0, 1e-9);
+    EXPECT_NEAR(centerOf(t, *t.curve(*nose)).x, std::sqrt(18.0 * 18.0 - 12.0 * 12.0), 1e-9);
+    EXPECT_TRUE(solve(t).converged);
+    // One that runs on from the other has no corner.
+    Sketch u;
+    const Id flat = u.addLine(0, 0, 10, 0), bend = u.addArc(10, 5, 10, 0, 15, 5);
+    u.addRelation(ConstraintType::Coincident, {u.curve(flat)->p2, u.curve(bend)->p1});
+    EXPECT_FALSE(filletCorner(u, u.curve(flat)->p2, 1.0));
+}
+
+TEST(SketchOperations, SymmetricLinesAndCircles) {
+    Sketch s;
+    const Id axis = s.addLine(0, -10, 0, 10);
+    s.curve(axis)->construction = true;
+    s.addRelation(ConstraintType::Fix, {axis});
+    const Id left = s.addLine(-10, 0, -6, 8), right = s.addLine(11, 1, 5, 9);
+    s.addRelation(ConstraintType::Fix, {left});
+    ASSERT_TRUE(s.addRelation(ConstraintType::Symmetric, {left, right, axis}));
+    const Id c1 = s.addCircle(-20, 3, 4), c2 = s.addCircle(18, 2, 6);
+    s.addRelation(ConstraintType::Fix, {c1});
+    ASSERT_TRUE(s.addRelation(ConstraintType::Symmetric, {c1, c2, axis}));
+    const SolveResult r = solve(s);
+    ASSERT_TRUE(r.converged);
+    EXPECT_TRUE(r.redundant.empty());
+    EXPECT_EQ(r.dof, 2); // where the line on the right ends
+    for (Id p : {s.curve(right)->p1, s.curve(right)->p2}) { // on the mirror image of the other
+        const P2 at = pointOf(s, p);
+        EXPECT_NEAR(cross(P2{-4, 8}, at - P2{10, 0}), 0.0, 1e-6);
+    }
+    EXPECT_NEAR(centerOf(s, *s.curve(c2)).x, 20.0, kTol);
+    EXPECT_NEAR(centerOf(s, *s.curve(c2)).y, 3.0, kTol);
+    EXPECT_NEAR(radiusOf(s, *s.curve(c2)), 4.0, kTol);
 }

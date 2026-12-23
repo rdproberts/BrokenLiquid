@@ -22,15 +22,17 @@ bool isImportFile(const QString& path);
 bool isOutlineFile(const QString& path);
 
 // Adds the curves of a DXF or SVG file to `sketch`, in millimetres at its origin, ends that meet
-// joined. How many curves (`skipped`: the items that are not curves), or -1 with `error` set and the
-// sketch as it was when the file cannot be read.
-int addOutlineFile(sketch::Sketch& sketch, const QString& path, QString* error, int* skipped = nullptr);
+// joined. How many curves (`notes`: what was left out, and a unit taken for granted, to be told; empty when there
+// is nothing), or -1 with `error` set and the sketch as it was when the file cannot be read.
+int addOutlineFile(sketch::Sketch& sketch, const QString& path, QString* error, QString* notes = nullptr);
 
 // A part whose one feature is Sketch1 on the Front plane, with the curves of a DXF or SVG file in it
-// (`curves`: how many). Nothing, with `error` set, when the file cannot be read.
-std::optional<PartModel> partOfOutline(const QString& path, const Units& units, QString* error, int* curves = nullptr);
+// (`curves`: how many; `notes` as above). Nothing, with `error` set, when the file cannot be read.
+std::optional<PartModel> partOfOutline(const QString& path, const Units& units, QString* error, int* curves = nullptr,
+                                       QString* notes = nullptr);
 
-// Adds bodies for each root, separating loose sheets from solids. Returns the number of bodies.
+// Adds bodies for each root, separating loose sheets from solids, and one for each component of an assembly.
+// Returns the number of bodies.
 int addImported(PartModel& model, const kernel::ImportResult& result, const QString& path);
 
 // The colour a body is drawn in (sRGB): its appearance's or its own, else the part's, else the viewer's default.

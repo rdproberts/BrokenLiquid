@@ -69,22 +69,35 @@ void defineManufacturing(py::module_& m, py::class_<PyPart, PyDocument>& part) {
         "Replace the reference scan with XYZ, PLY or ASCII PCD points in mm. Return the point count. "
         "XYZ accepts a header such as x y z nx ny nz r g b with byte colours.")
         .def("align_point_cloud", [](const PyPart& p, py::iterable pairs, int iterations) {
-            checked([&] {
+            const doc::AlignedScan a = checked([&] {
                 doc::PointPairs picks;
                 for (auto pair : pairs) {
                     auto [source, target] = pair.cast<std::pair<py::object, py::object>>();
                     picks.emplace_back(pick(source), pick(target));
                 }
-                replace(p, doc::alignCloud(p.part().model(), picks, iterations));
+                return doc::alignCloud(p.part().model(), picks, iterations);
             });
+            replace(p, a.scan);
+            if (!a.doubt.isEmpty()) {
+                warn(a.doubt);
+            }
+            return py::dict("rms"_a = a.rms, "mean"_a = a.mean, "max"_a = a.maximum, "outliers"_a = a.outliers,
+                            "iterations"_a = a.iterations, "settled"_a = a.settled);
         }, "pairs"_a = py::tuple(), "iterations"_a = 30,
         "Fit at least three (scan XYZ, part XYZ) pairs in mm and refine against visible faces. "
-        "Omit pairs to refine the current pose. Use zero iterations for the picked fit alone.")
-        .def("compare_point_cloud", [](const PyPart& p) {
-            const auto c = checked([&] { return doc::compareCloud(p.part().model()); });
-            return py::dict("max"_a = c.maximum, "mean"_a = c.mean, "rms"_a = c.rms,
+        "Omit pairs to refine the current pose. Use zero iterations for the picked fit alone. Returns how well it lies: "
+        "rms, mean and max in mm of up to 10,000 points without the outliers (left out of the fit), and whether it settled. "
+        "Warns when the sizes or the distances say that it cannot be right.")
+        .def("compare_point_cloud", [](const PyPart& p, bool sides) {
+            auto c = checked([&] { return doc::compareCloud(p.part().model()); });
+            for (double& d : c.distances) {
+                d = sides ? d : std::abs(d);
+            }
+            return py::dict("max"_a = c.maximum, "mean"_a = c.mean, "rms"_a = c.rms, "outside"_a = c.outside, "inside"_a = c.inside,
                             "distances"_a = c.distances);
-        }, "Unsigned distances to visible faces in scan order and their max, mean and rms in mm.")
+        }, py::kw_only(), "signed"_a = false,
+        "Distances to the visible faces in scan order, their max, mean and rms in mm, and the farthest point outside the "
+        "part and inside it. signed=True makes the distances inside negative.")
         .def("import_board", [](const PyPart& p, py::object outline, py::object drills) {
             const auto layer = pathOf(outline);
             const auto holes = drills.is_none() ? QString{} : pathOf(drills);

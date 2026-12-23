@@ -383,7 +383,7 @@ void MainWindow::runPython(const QString& label, const QString& folder, const st
     if (m_command) { // an open sketch is kept
         finishCommand(m_command->keepOnInterrupt());
         if (m_command) {
-            showStatus(tr("Finish the command in the Property Panel first."));
+            refuse(tr("Finish the command in the Property Panel first."));
             return;
         }
     }

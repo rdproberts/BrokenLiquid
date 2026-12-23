@@ -2,6 +2,8 @@
 
 #include <array>
 #include <cmath>
+#include <initializer_list>
+#include <vector>
 
 namespace bl::doc {
 namespace {
@@ -9,20 +11,15 @@ namespace {
 constexpr double kInch = 25.4;
 
 // ISO metric: clearance holes (ISO 273 normal), socket head counterbores, countersinks for flat
-// heads (ISO 10642).
+// heads (ISO 10642; twice the screw's diameter for the sizes it has no head for).
 constexpr ClearanceSize kMetricClearance[] = {
-    {"M2", 2.4, 4.4, 2.4, 4.6},      {"M2.5", 2.9, 5.4, 2.9, 5.7},    {"M3", 3.4, 6.5, 3.4, 6.9},
-    {"M4", 4.5, 8.0, 4.4, 9.2},      {"M5", 5.5, 10.0, 5.4, 11.4},    {"M6", 6.6, 11.0, 6.4, 13.7},
-    {"M8", 9.0, 15.0, 8.6, 18.2},    {"M10", 11.0, 18.0, 10.6, 22.7}, {"M12", 13.5, 20.0, 12.6, 27.2},
-    {"M16", 17.5, 26.0, 16.6, 34.0}, {"M20", 22.0, 33.0, 20.6, 40.7},
-};
-
-// ISO metric coarse threads and their tap drills.
-constexpr ThreadSize kMetricThreads[] = {
-    {"M2x0.4", 2.0, 0.4, 1.6},      {"M2.5x0.45", 2.5, 0.45, 2.05}, {"M3x0.5", 3.0, 0.5, 2.5},
-    {"M4x0.7", 4.0, 0.7, 3.3},      {"M5x0.8", 5.0, 0.8, 4.2},      {"M6x1", 6.0, 1.0, 5.0},
-    {"M8x1.25", 8.0, 1.25, 6.8},    {"M10x1.5", 10.0, 1.5, 8.5},    {"M12x1.75", 12.0, 1.75, 10.2},
-    {"M16x2", 16.0, 2.0, 14.0},     {"M20x2.5", 20.0, 2.5, 17.5},
+    {"M1.6", 1.8, 3.5, 1.9, 3.7},    {"M2", 2.4, 4.4, 2.4, 4.6},      {"M2.5", 2.9, 5.4, 2.9, 5.7},
+    {"M3", 3.4, 6.5, 3.4, 6.9},      {"M3.5", 3.9, 7.5, 3.9, 8.2},    {"M4", 4.5, 8.0, 4.4, 9.2},
+    {"M5", 5.5, 10.0, 5.4, 11.4},    {"M6", 6.6, 11.0, 6.4, 13.7},    {"M8", 9.0, 15.0, 8.6, 18.2},
+    {"M10", 11.0, 18.0, 10.6, 22.7}, {"M12", 13.5, 20.0, 12.6, 27.2}, {"M14", 15.5, 24.0, 14.6, 31.2},
+    {"M16", 17.5, 26.0, 16.6, 34.0}, {"M18", 20.0, 30.0, 18.6, 36.0}, {"M20", 22.0, 33.0, 20.6, 40.7},
+    {"M22", 24.0, 36.0, 22.8, 44.0}, {"M24", 26.0, 40.0, 24.8, 48.0}, {"M27", 30.0, 43.0, 28.0, 54.0},
+    {"M30", 33.0, 48.0, 31.0, 60.0}, {"M36", 39.0, 57.0, 37.0, 72.0},
 };
 
 // ANSI inch, in inches here: free-fit clearance holes, socket head cap screw counterbores, and
@@ -39,19 +36,6 @@ constexpr InchClearance kInchClearanceInches[] = {
     {"1/2", 0.5312, 0.8125, 0.500, 1.016},
 };
 
-// Unified coarse (UNC) threads: major diameter and tap drill in inches, threads per inch.
-struct InchThread {
-    const char* name;
-    double major;
-    int perInch;
-    double tapDrill;
-};
-constexpr InchThread kInchThreadsInches[] = {
-    {"#2-56 UNC", 0.086, 56, 0.0700},  {"#4-40 UNC", 0.112, 40, 0.0890},  {"#6-32 UNC", 0.138, 32, 0.1065},
-    {"#8-32 UNC", 0.164, 32, 0.1360},  {"#10-24 UNC", 0.190, 24, 0.1495}, {"1/4-20 UNC", 0.250, 20, 0.2010},
-    {"5/16-18 UNC", 0.3125, 18, 0.2570}, {"3/8-16 UNC", 0.375, 16, 0.3125}, {"1/2-13 UNC", 0.500, 13, 0.4219},
-};
-
 template <class Out, class In, size_t N, class Convert>
 std::array<Out, N> converted(const In (&in)[N], Convert convert) {
     std::array<Out, N> out{};
@@ -65,13 +49,6 @@ const auto& inchClearance() {
     static const auto table = converted<ClearanceSize>(kInchClearanceInches, [](const InchClearance& s) {
         return ClearanceSize{s.name, s.clearance * kInch, s.counterbore * kInch, s.counterboreDepth * kInch,
                              s.countersink * kInch};
-    });
-    return table;
-}
-
-const auto& inchThreads() {
-    static const auto table = converted<ThreadSize>(kInchThreadsInches, [](const InchThread& s) {
-        return ThreadSize{s.name, s.major * kInch, kInch / s.perInch, s.tapDrill * kInch};
     });
     return table;
 }
@@ -114,19 +91,40 @@ std::span<const ClearanceSize> clearanceSizes(HoleStandard standard) {
 }
 
 std::span<const ThreadSize> threadSizes(HoleStandard standard) {
-    if (standard == HoleStandard::Inch) {
-        return inchThreads();
-    }
-    return kMetricThreads;
+    const auto joined = [](std::initializer_list<ThreadFamily> families) {
+        std::vector<ThreadSize> all;
+        for (const ThreadFamily family : families) {
+            const auto specs = threadSpecs(family);
+            all.insert(all.end(), specs.begin(), specs.end());
+        }
+        return all;
+    };
+    static const auto metric = joined({ThreadFamily::MetricCoarse, ThreadFamily::MetricFine, ThreadFamily::Pipe});
+    static const auto inch = joined({ThreadFamily::UnifiedCoarse, ThreadFamily::UnifiedFine});
+    return standard == HoleStandard::Inch ? inch : metric;
 }
 
 const ClearanceSize* findClearance(HoleStandard standard, const QString& name) {
-    for (const ClearanceSize& s : clearanceSizes(standard)) {
-        if (name == QLatin1String(s.name)) {
-            return &s;
+    for (const bool whole : {true, false}) {
+        // "M6x1" and "1/4-20 UNC" say a pitch, which the hole for a screw does not need.
+        const QString wanted = whole ? name.trimmed() : name.trimmed().section(standard == HoleStandard::Inch ? QLatin1Char('-') : QLatin1Char('x'), 0, 0);
+        for (const ClearanceSize& s : clearanceSizes(standard)) {
+            if (wanted.compare(QLatin1String(s.name), Qt::CaseInsensitive) == 0) {
+                return &s;
+            }
         }
     }
     return nullptr;
+}
+
+const ThreadSize* nearestThread(HoleStandard standard, double major) {
+    const ThreadSize* best = nullptr;
+    for (const ThreadSize& s : threadSizes(standard)) {
+        if (s.name[0] != 'G' && (!best || std::abs(s.major - major) < std::abs(best->major - major))) {
+            best = &s;
+        }
+    }
+    return best;
 }
 
 const ThreadSize* findThread(HoleStandard standard, const QString& name) {

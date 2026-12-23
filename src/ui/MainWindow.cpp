@@ -30,6 +30,7 @@
 #include "kernel/Measure.h"
 #include "kernel/ShapeInfo.h"
 #include "ui/CommandBar.h"
+#include "ui/Callout.h"
 #include "ui/CommandRegistry.h"
 #include "ui/ConfirmCorner.h"
 #include "ui/DocumentView.h"
@@ -199,7 +200,7 @@ const char* const kDocumentCommands[] = {
     "view.trimetric", "view.normalTo", "view.style.shadedEdges", "view.style.shaded", "view.style.hlr",
     "view.style.hlv", "view.style.wireframe", "evaluate.measure", "evaluate.massProps", "evaluate.check",
     "evaluate.analysis",
-    "part.material", "features.equations", "evaluate.issues", "features.axis", "features.point", "features.combine", "features.moveCopy", "features.csys", "window.next", "sketch.sketch", "file.save", "file.saveAs", "file.export", "features.extrude", "features.extrudeCut", "edit.rebuild",
+    "part.material", "features.equations", "evaluate.issues", "features.axis", "features.point", "features.combine", "features.moveCopy", "features.csys", "window.next", "sketch.sketch", "file.save", "file.saveAs", "file.export", "file.exportFace", "features.extrude", "features.extrudeCut", "edit.rebuild",
     "features.revolve", "features.revolveCut", "features.fillet", "features.chamfer", "features.shell", "features.draft", "features.plane",
     "features.mirror", "features.linearPattern", "features.circularPattern", "features.curvePattern",
     "features.planar-surface", "features.extruded-surface", "features.revolved-surface", "features.swept-surface",
@@ -241,7 +242,7 @@ const char* const kDrawingCommands[] = {
     "drawing.auto", "drawing.threeViews", "drawing.modelView", "drawing.projected", "drawing.section", "drawing.detail",
     "drawing.update", "annotate.dimension", "annotate.modelDimensions", "annotate.auto", "annotate.note",
     "annotate.balloon", "annotate.autoBalloon", "annotate.arrange", "annotate.centreMark", "annotate.centreline", "annotate.holeCallout",
-    "annotate.bom", "annotate.table", "sheet.line", "sheet.rectangle", "sheet.circle", "sheet.properties",
+    "annotate.bom", "annotate.holeTable", "annotate.table", "sheet.line", "sheet.rectangle", "sheet.circle", "sheet.properties",
     "sheet.titleBlock", "sheet.add", "sheet.exportPdf", "sheet.exportDxf", "sheet.exportSvg", "sheet.saveTemplate",
     "file.print"};
 // ... and those of any document that make sense on a sheet.
@@ -279,10 +280,14 @@ Units defaultUnits() {
     return u;
 }
 
-kernel::MeshQuality meshQualitySetting() {
-    const std::string q = Settings::global().get<std::string>("export.meshQuality", "normal");
-    return q == "coarse" ? kernel::MeshQuality::Coarse
-                         : q == "fine" ? kernel::MeshQuality::Fine : kernel::MeshQuality::Normal;
+kernel::ExportOptions meshSettings() {
+    const Settings& s = Settings::global();
+    const std::string q = s.get<std::string>("export.meshQuality", "normal");
+    kernel::ExportOptions options;
+    options.quality = q == "coarse" ? kernel::MeshQuality::Coarse
+                                    : q == "fine" ? kernel::MeshQuality::Fine : kernel::MeshQuality::Normal;
+    options.tolerance = std::max(s.get<double>("export.meshTolerance", 0.0), 0.0);
+    return options;
 }
 
 } // namespace
@@ -395,6 +400,23 @@ Units MainWindow::units() const { return m_activeView ? m_activeView->base()->un
 void MainWindow::showStatus(const QString& text, int ms) {
     m_said.setRemainingTime(text.isEmpty() ? 0 : ms);
     statusBar()->showMessage(text, ms);
+}
+
+void MainWindow::refuse(const QString& text, int ms) {
+    showStatus(text, ms);
+    // The button of the command being run: the one under the mouse, else one that can be seen.
+    const QToolButton* pressed = nullptr;
+    if (const QAction* running = m_registry->running()) {
+        for (const QToolButton* button : findChildren<QToolButton*>()) {
+            if (button->defaultAction() == running && button->isVisible() && (!pressed || button->underMouse())) {
+                pressed = button;
+            }
+        }
+    }
+    if (!m_callout) {
+        m_callout = new Callout(this);
+    }
+    m_callout->say(text, pressed, m_activeView, ms);
 }
 
 bool MainWindow::event(QEvent* event) {
@@ -656,7 +678,7 @@ void MainWindow::registerCommands() {
                         return;
                     }
                 }
-                showStatus(tr("Select a flat face first."));
+                refuse(tr("Select a flat face first."));
             }));
 
     struct StyleDef {
@@ -1091,7 +1113,7 @@ void MainWindow::buildMenus() {
 
     QMenu* file = menuBar()->addMenu(tr("&File"));
     addAll(file, {"file.new.part", "file.new.assembly", "file.new.drawing", "file.makeDrawing", nullptr, "file.open",
-                  "file.close", "file.save", "file.saveAs", "sheet.saveTemplate", nullptr, "file.export", nullptr,
+                  "file.close", "file.save", "file.saveAs", "sheet.saveTemplate", nullptr, "file.export", "file.exportFace", nullptr,
                   "file.share", "file.slicer", "file.scan", "file.board", nullptr,
                   "file.print", nullptr, "file.exit"});
 
@@ -1157,7 +1179,7 @@ void MainWindow::buildMenus() {
     QMenu* annotations = insert->addMenu(tr("Annotations"));
     addAll(annotations, {"annotate.dimension", "annotate.modelDimensions", "annotate.auto", nullptr, "annotate.note",
                          "annotate.holeCallout", "annotate.balloon", "annotate.autoBalloon", "annotate.arrange", nullptr,
-                         "annotate.centreMark", "annotate.centreline", nullptr, "annotate.bom", "annotate.table"});
+                         "annotate.centreMark", "annotate.centreline", nullptr, "annotate.bom", "annotate.holeTable", "annotate.table"});
     addAll(insert, {"sheet.add"});
 
     QMenu* tools = menuBar()->addMenu(tr("&Tools"));
@@ -1326,7 +1348,7 @@ void MainWindow::buildCommandBar() {
     m_commandBar->addGroup(annotationTab, {"annotate.note", "annotate.holeCallout"});
     m_commandBar->addGroup(annotationTab, {"annotate.balloon", "annotate.autoBalloon", "annotate.arrange"});
     m_commandBar->addGroup(annotationTab, {"annotate.centreMark", "annotate.centreline"});
-    m_commandBar->addGroup(annotationTab, {"annotate.bom", "annotate.table"});
+    m_commandBar->addGroup(annotationTab, {"annotate.bom", "annotate.holeTable", "annotate.table"});
     const int sheetSketchTab = m_commandBar->addTab(tr("Sketch"));
     m_commandBar->addGroup(sheetSketchTab, {"sheet.line", "sheet.rectangle", "sheet.circle"});
     const int sheetTab = m_commandBar->addTab(tr("Sheet"));
@@ -1397,6 +1419,9 @@ void MainWindow::buildDocks() {
     m_managerTabs->setTabToolTip(0, tr("Feature Tree"));
     m_managerTabs->addTab(m_panel, icon(QStringLiteral("tab-property"), tr("Property Panel")), QString());
     m_managerTabs->setTabToolTip(1, tr("Property Panel"));
+    for (int i = 0; i < m_managerTabs->count(); ++i) { // they have pictures only
+        m_managerTabs->tabBar()->setAccessibleTabName(i, m_managerTabs->tabToolTip(i));
+    }
 
     connect(m_panel, &PropertyPanel::okClicked, this, [this] { finishCommand(true); });
     connect(m_panel, &PropertyPanel::cancelClicked, this, [this] { finishCommand(false); });
@@ -1903,9 +1928,9 @@ void MainWindow::openFile(const QString& path) {
 }
 
 void MainWindow::openOutline(const QString& path) {
-    QString error;
+    QString error, notes;
     int curves = 0;
-    std::optional<doc::PartModel> model = doc::partOfOutline(path, defaultUnits(), &error, &curves);
+    std::optional<doc::PartModel> model = doc::partOfOutline(path, defaultUnits(), &error, &curves, &notes);
     if (!model) {
         QMessageBox::warning(this, tr("Open"), error + QStringLiteral("\n\n") + path);
         return;
@@ -1916,8 +1941,8 @@ void MainWindow::openOutline(const QString& path) {
         m_activeView->viewer()->fitAll();
     }
     addRecentFile(path);
-    showStatus(tr("%n curve(s) of the file are in Sketch1 on the Front plane: extrude it to make a body.", nullptr, curves),
-               10000);
+    const QString said = tr("%n curve(s) of the file are in Sketch1 on the Front plane: extrude it to make a body.", nullptr, curves);
+    showStatus(notes.isEmpty() ? said : said + QLatin1Char(' ') + notes, notes.isEmpty() ? 10000 : 15000);
 }
 
 void MainWindow::insertFile(const QString& path) {
@@ -2021,7 +2046,7 @@ void MainWindow::addRecentFile(const QString& path) {
 
 void MainWindow::startCommand(std::unique_ptr<InteractiveCommand> command) {
     if (!m_activeView) {
-        showStatus(tr("Open or create a part first."));
+        refuse(tr("Open or create a part first."));
         return;
     }
     if (m_command) {
@@ -2127,7 +2152,7 @@ void MainWindow::startSketch() {
         return;
     }
     if (!activeDocument() || !m_activeView) {
-        showStatus(tr("Open or create a part first."));
+        refuse(tr("Open or create a part first."));
         return;
     }
     if (!m_command) {
@@ -2277,14 +2302,14 @@ void MainWindow::startRevolve(bool cut) {
 bool MainWindow::readyForBodyFeature() {
     doc::Document* d = activeDocument();
     if (!d || !m_activeView) {
-        showStatus(tr("Open or create a part first."));
+        refuse(tr("Open or create a part first."));
         return false;
     }
     if (sketchEditor()) {
         finishCommand(true); // leave the sketch; the picks are on the model
     }
     if (d->model().bodies.empty()) {
-        showStatus(tr("There is no body to work on yet: extrude or revolve a sketch first."), 6000);
+        refuse(tr("There is no body to work on yet: extrude or revolve a sketch first."), 6000);
         return false;
     }
     return true;
@@ -2304,7 +2329,7 @@ void MainWindow::startShell() {
 
 void MainWindow::startPlane() {
     if (!activeDocument() || !m_activeView) {
-        showStatus(tr("Open or create a part first."));
+        refuse(tr("Open or create a part first."));
         return;
     }
     if (sketchEditor()) {
@@ -2354,7 +2379,7 @@ void MainWindow::startDraft() {
 QUuid MainWindow::sketchForFeature() {
     doc::Document* d = activeDocument();
     if (!d || !m_activeView) {
-        showStatus(tr("Open or create a part first."));
+        refuse(tr("Open or create a part first."));
         return {};
     }
     QUuid sketch;
@@ -2377,11 +2402,11 @@ QUuid MainWindow::sketchForFeature() {
         }
     }
     if (sketch.isNull() || !m.sketch(sketch)) {
-        showStatus(tr("Draw a sketch first (Sketch tab), or select one in the Feature Tree."), 6000);
+        refuse(tr("Draw a sketch first (Sketch tab), or select one in the Feature Tree."), 6000);
         return {};
     }
     if (const doc::Feature* f = m.consumerOf(sketch)) {
-        showStatus(tr("%1 is already used by %2: edit that feature instead.").arg(m.sketch(sketch)->name, f->name), 6000);
+        refuse(tr("%1 is already used by %2: edit that feature instead.").arg(m.sketch(sketch)->name, f->name), 6000);
         return {};
     }
     return sketch;
@@ -2927,8 +2952,7 @@ void MainWindow::exportDocument() {
         }
     }
 
-    kernel::ExportOptions options;
-    options.quality = meshQualitySetting();
+    kernel::ExportOptions options = meshSettings();
     options.stlAscii = s.get<bool>("export.stlAscii", false);
     const bool mesh = kernel::isMeshFormat(*format);
     std::vector<kernel::ExportBody> bodies;
@@ -2982,7 +3006,7 @@ void MainWindow::exportDocument() {
 
 void MainWindow::exportUrdf(const assembly::AssemblyDocument& a, const QString& path) {
     QApplication::setOverrideCursor(Qt::BusyCursor);
-    const assembly::UrdfResult r = assembly::exportUrdf(a.model(), a.title(), path, meshQualitySetting());
+    const assembly::UrdfResult r = assembly::exportUrdf(a.model(), a.title(), path, meshSettings());
     QApplication::restoreOverrideCursor();
     const QString name = QFileInfo(path).fileName();
     if (!r.ok) {
@@ -3099,11 +3123,11 @@ void MainWindow::autosaveNow() {
             const auto save = [part, editor, sketching](const QString& path, QString* why) {
                 // In the form of its file, which recovering it keeps.
                 if (!sketching) {
-                    return doc::savePart(part->model(), path, why, {}, part->plainText());
+                    return doc::savePart(part->model(), path, why, {}, part->plainText(), false);
                 }
                 doc::PartModel with = part->model();
                 editor->putInto(with);
-                return doc::savePart(with, path, why, {}, part->plainText());
+                return doc::savePart(with, path, why, {}, part->plainText(), false);
             };
             written = m_autosave->write(part->id(), QLatin1String(doc::kPartExtension), save, part->title(), part->filePath(),
                                         content, &error);
@@ -3299,11 +3323,11 @@ void MainWindow::applyAppearance(const std::optional<QColor>& color) {
     doc::Document* d = activeDocument();
     DocumentView* view = activeView();
     if (!d || !view) {
-        showStatus(tr("Open a part to give it an appearance."));
+        refuse(tr("Open a part to give it an appearance."));
         return;
     }
     if (m_command) {
-        showStatus(tr("Finish or cancel %1 first.").arg(m_command->title()));
+        refuse(tr("Finish or cancel %1 first.").arg(m_command->title()));
         return;
     }
     // Faces picked in the graphics area; else bodies picked there or in the tree; else the part.
@@ -3916,6 +3940,13 @@ void MainWindow::runDemo(const QString& demo) {
         return;
     }
     if (demo.isEmpty() || !m_activeView) {
+        return;
+    }
+    if (demo == QLatin1String("sketch-plane") || demo == QLatin1String("part-refusal")) {
+        // Sketch in a new part asks for a plane; Extrude has nothing to extrude and says so at its button.
+        m_registry->trigger(demo == QLatin1String("part-refusal") ? QStringLiteral("features.extrude")
+                                                                  : QStringLiteral("sketch.sketch"));
+        spdlog::info("demo {}: {}", demo.toStdString(), m_callout && m_callout->isVisible() ? "refused" : "started");
         return;
     }
     if (demo.startsWith(QLatin1String("drawing"))) {

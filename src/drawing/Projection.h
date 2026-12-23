@@ -14,6 +14,8 @@
 #include <gp_Pln.hxx>
 #include <gp_Pnt.hxx>
 
+#include <array>
+#include <atomic>
 #include <optional>
 #include <string>
 #include <vector>
@@ -65,7 +67,7 @@ struct CutFace {
 
 struct ProjectionOptions {
     enum class Engine {
-        Auto,  // exact, unless the model has very many faces
+        Auto,  // exact, unless that takes too long
         Exact, // curves stay curves
         Mesh,  // from the triangulation: much faster for large models, curves become polylines
     };
@@ -74,6 +76,11 @@ struct ProjectionOptions {
     bool tangent = true;
     // Cuts the bodies first: what lies on the side its normal points to is taken away.
     std::optional<gp_Pln> section;
+    // Of each body, whether it stays whole where the cut runs through it (WholeParts.h); empty: none.
+    std::vector<char> whole;
+    // Set when the user stops the views being worked out (kernel::setStopCheck), here or in another one that
+    // shares it: the lines then come from the mesh.
+    std::atomic<bool>* stopped = nullptr;
 };
 
 struct Projection {
@@ -84,6 +91,17 @@ struct Projection {
     Box2 box; // of everything drawn
     bool exact = true;
     std::string error; // why it, or part of it, could not be projected
+    double seconds = 0.0; // it took
+    bool stopped = false; // from the mesh because the user stopped the exact lines
+};
+
+// A projection as a drawing's file keeps it: its lines without the bodies they come from.
+struct StoredProjection {
+    // Of the bodies and options it was made from; and of each line the numbers of its edge and its face in
+    // the body as drawn (0: none).
+    std::string key;
+    std::vector<std::array<int, 2>> from;
+    std::vector<int> edges; // of each body as drawn, how many it has
 };
 
 // The names cut faces get in a section view's bodies start with this.
@@ -93,6 +111,13 @@ inline constexpr const char* kSectionKey = "section";
 // same bodies can run at once.
 Projection project(const std::vector<kernel::NamedShape>& bodies, const ViewAxes& axes,
                    const ProjectionOptions& options = {});
+
+// What project() makes depends on this alone: the same for the same shapes, wherever they were built.
+std::string projectionKey(const std::vector<kernel::NamedShape>& bodies, const ViewAxes& axes, const ProjectionOptions& options);
+StoredProjection stored(const Projection& projection, std::string key);
+// The projection of these bodies from its lines `kept` (as in a file) and `from`; nullopt when they are of others.
+std::optional<Projection> restored(const std::vector<kernel::NamedShape>& bodies, const ProjectionOptions& options,
+                                   const Projection& kept, const StoredProjection& from);
 
 // The cut outline of a developed sheet, without seams between tangent faces.
 Projection flatProjection(const kernel::NamedShape& blank, const ViewAxes& axes);

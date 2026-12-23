@@ -96,8 +96,14 @@ def case_faces_that_run_into_each_other():
     part, base = block(100, 60, 10)
     part.fillet(base.edges(parallel_to="Z"), 10)
     half = 50 * (PI / 2 - math.asin(0.5) - 0.5 * math.sqrt(0.75))  # of a round, past x = 45
-    same(changed(part, lambda: part.push_pull(near(part, (50, 0, 5)), -5)), -10 * (300 - 2 * (50 - half)), 1e-3)
-    refused(part.push_pull, near(part, (45, 0, 5)), 20)
+    side = near(part, (50, 0, 5))
+    same(changed(part, lambda: part.push_pull(side, -5, tangent=False)), -10 * (300 - 2 * (50 - half)), 1e-3)
+    part.undo()
+    for by in (-5, 7):  # with the rounds beside it
+        same(changed(part, lambda: part.push_pull(side, by)), 10 * 60 * by, 1e-3)
+        part.undo()
+    part.push_pull(side, -5, tangent=False)
+    refused(lambda: part.push_pull(near(part, (45, 0, 5)), 20, tangent=False))
     part, base = block(100, 60, 10)
     part.fillet(base.end_cap, 2)
     same(changed(part, lambda: part.move_faces(between(part, 9, 11), (0, 0, 3))), 18000, 1e-3)

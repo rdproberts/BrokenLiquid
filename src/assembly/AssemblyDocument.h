@@ -47,8 +47,8 @@ public:
     // the whole drag as one step, cancelDrag() puts everything back.
     void drag(const Drag& drag);
     // The same for turning: moves the component by `turn` (assembly coordinates), then back to where
-    // its mates let it be.
-    void turn(const QUuid& component, const gp_Trsf& turn);
+    // its mates let it be. `inside`: of a flexible sub-assembly, that one of its components.
+    void turn(const QUuid& component, const gp_Trsf& turn, const QUuid& inside = {});
     void endDrag(const QString& label);
     void cancelDrag();
     bool dragging() const { return m_dragStart.has_value(); }

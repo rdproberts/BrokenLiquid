@@ -210,6 +210,12 @@ public:
                     link.face = kernel::referenceTo(body->named, TopoDS::Face(pick.local));
                     return {};
                 }
+                if (link.kind == Link::Kind::Projection && pick.local.ShapeType() == TopAbs_FACE && link.edges.empty() &&
+                    viewer->selection().size() == 1) { // a face alone: its edges as they are from now on
+                    link.source = c->id;
+                    link.face = kernel::referenceTo(body->named, TopoDS::Face(pick.local));
+                    return {};
+                }
                 if (link.kind == Link::Kind::Projection) {
                     for (TopExp_Explorer it(pick.local, TopAbs_EDGE); it.More(); it.Next()) {
                         link.source = c->id;
@@ -325,7 +331,7 @@ void MainWindow::editComponent(QUuid id, bool create) {
         if (kind != Link::Kind::Support) {
             const auto& sketches = part->model().sketches;
             if (sketches.empty()) {
-                showStatus(tr("Make a sketch first."));
+                refuse(tr("Make a sketch first."));
                 return;
             }
             link.feature = m_tree->selectedSketch();

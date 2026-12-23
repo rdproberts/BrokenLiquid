@@ -1,3 +1,4 @@
+#include "drawing/HoleTable.h"
 #include "drawing/Display.h"
 
 #include "drawing/Annotations.h"
@@ -532,6 +533,7 @@ Display displayOf(const DrawingModel& model, const Sheet& sheet, const QString& 
     }
     for (const Annotation& a : sheet.annotations) {
         append(itemsOf(model, sheet, a));
+        append(tagsOf(model, sheet, a));
     }
     return d;
 }

@@ -55,8 +55,10 @@
 #include <cstring>
 #include <fstream>
 #include <limits>
+#include <map>
 #include <numbers>
 #include <set>
+#include <tuple>
 #include <unordered_map>
 
 namespace bl::kernel {
@@ -109,11 +111,15 @@ TopoDS_Compound compoundOf(const std::vector<ExportBody>& bodies) {
 }
 
 // Triangulates every body; returns the number of triangles.
-std::size_t meshBodies(const std::vector<ExportBody>& bodies, MeshQuality quality) {
+std::size_t meshBodies(const std::vector<ExportBody>& bodies, const ExportOptions& options) {
     std::size_t triangles = 0;
+    std::set<const TopoDS_TShape*> meshed; // copies share their triangles
     for (const ExportBody& body : bodies) {
-        const MeshTolerance tol = meshTolerance(body.shape, quality);
-        triangulate(body.shape, tol.linear, tol.angular);
+        if (meshed.insert(body.shape.TShape().get()).second) {
+            const TopoDS_Shape own = body.shape.Located(TopLoc_Location());
+            const MeshTolerance tol = meshTolerance(own, options);
+            triangulate(own, tol.linear, tol.angular);
+        }
         for (TopExp_Explorer ex(body.shape, TopAbs_FACE); ex.More(); ex.Next()) {
             TopLoc_Location loc;
             const Handle(Poly_Triangulation) tri = BRep_Tool::Triangulation(TopoDS::Face(ex.Current()), loc);
@@ -311,6 +317,40 @@ void append(std::vector<char>& bin, const std::vector<T>& data) {
     bin.insert(bin.end(), bytes, bytes + data.size() * sizeof(T));
 }
 
+// The bodies that are one shape in one colour, in several places: written once.
+struct Copies {
+    TopoDS_Shape shape;            // in its own place
+    std::vector<std::size_t> uses; // the bodies
+};
+
+std::vector<Copies> copiesOf(const std::vector<ExportBody>& bodies) {
+    std::vector<Copies> all;
+    std::map<std::tuple<const TopoDS_TShape*, TopAbs_Orientation, std::array<double, 3>>, std::size_t> known;
+    for (std::size_t i = 0; i < bodies.size(); ++i) {
+        const TopoDS_Shape& shape = bodies[i].shape;
+        const gp_Trsf at = shape.Location().Transformation();
+        if (at.IsNegative() || std::abs(at.ScaleFactor() - 1.0) > 1e-12) { // a place turns and moves, nothing else
+            all.push_back({shape, {i}});
+            continue;
+        }
+        const auto [it, fresh] = known.try_emplace({shape.TShape().get(), shape.Orientation(), bodies[i].color}, all.size());
+        if (fresh) {
+            all.push_back({shape, {i}});
+        } else if (Copies& same = all[it->second]; same.uses.size() == 1) {
+            same.shape = shape.Located(TopLoc_Location());
+            same.uses.push_back(i);
+        } else {
+            same.uses.push_back(i);
+        }
+    }
+    return all;
+}
+
+const std::string& nameOf(const std::vector<ExportBody>& bodies, const Copies& copies) {
+    const ExportBody& first = bodies[copies.uses.front()];
+    return copies.uses.size() > 1 && !first.part.empty() ? first.part : first.name;
+}
+
 void writeGlb(const std::vector<ExportBody>& bodies, const std::filesystem::path& file, ExportResult& result) {
     constexpr int kFloat = 5126, kUint = 5125, kArrayBuffer = 34962, kElementBuffer = 34963, kTriangles = 4;
     std::vector<char> bin;
@@ -327,11 +367,12 @@ void writeGlb(const std::vector<ExportBody>& bodies, const std::filesystem::path
         return views.size() - 1;
     };
 
-    for (const ExportBody& body : bodies) {
-        const Mesh mesh = collectMesh(body.shape);
+    for (const Copies& copies : copiesOf(bodies)) {
+        const Mesh mesh = collectMesh(copies.shape);
         if (mesh.indices.empty()) {
             continue;
         }
+        const std::string& name = nameOf(bodies, copies);
         std::array<float, 3> lo{}, hi{};
         lo.fill(std::numeric_limits<float>::max());
         hi.fill(std::numeric_limits<float>::lowest());
@@ -348,20 +389,34 @@ void writeGlb(const std::vector<ExportBody>& bodies, const std::filesystem::path
         accessors.push_back({{"bufferView", addView(mesh.indices, kElementBuffer)}, {"componentType", kUint},
                              {"count", mesh.indices.size()}, {"type", "SCALAR"}});
 
-        const auto& c = body.color;
-        materials.push_back({{"name", body.name},
+        const auto& c = bodies[copies.uses.front()].color;
+        materials.push_back({{"name", name},
                              {"pbrMetallicRoughness",
                               {{"baseColorFactor", {srgbToLinear(c[0]), srgbToLinear(c[1]), srgbToLinear(c[2]), 1.0}},
                                {"metallicFactor", 0.0},
                                {"roughnessFactor", 0.6}}}});
-        meshes.push_back({{"name", body.name},
+        meshes.push_back({{"name", name},
                           {"primitives",
                            {{{"attributes", {{"POSITION", position}, {"NORMAL", position + 1}}},
                              {"indices", position + 2},
                              {"material", materials.size() - 1},
                              {"mode", kTriangles}}}}});
-        children.push_back(nodes.size());
-        nodes.push_back({{"name", body.name}, {"mesh", meshes.size() - 1}});
+        for (const std::size_t use : copies.uses) {
+            json node{{"name", bodies[use].name}, {"mesh", meshes.size() - 1}};
+            if (copies.uses.size() > 1) {
+                const gp_Trsf at = bodies[use].shape.Location().Transformation();
+                json matrix = json::array(); // by columns
+                for (int column = 1; column <= 4; ++column) {
+                    for (int row = 1; row <= 3; ++row) {
+                        matrix.push_back(at.Value(row, column));
+                    }
+                    matrix.push_back(column == 4 ? 1.0 : 0.0);
+                }
+                node["matrix"] = std::move(matrix);
+            }
+            children.push_back(nodes.size());
+            nodes.push_back(std::move(node));
+        }
     }
     if (meshes.empty()) {
         result.error = "The bodies have no triangles to export.";
@@ -517,14 +572,13 @@ void writeThreeMf(const std::vector<ExportBody>& bodies, const std::filesystem::
     model += "  </basematerials>\n";
     std::string build = " <build>\n";
     int id = 2;
-    for (std::size_t b = 0; b < bodies.size(); ++b) {
-        const ExportBody& body = bodies[b];
-        const WeldedMesh mesh = weld(collectMesh(body.shape), meshTolerance(body.shape, MeshQuality::Fine).linear * 0.05);
+    for (const Copies& copies : copiesOf(bodies)) {
+        const WeldedMesh mesh = weld(collectMesh(copies.shape), meshTolerance(copies.shape, MeshQuality::Fine).linear * 0.05);
         if (mesh.triangles.empty()) {
             continue;
         }
-        model += "  <object id=\"" + std::to_string(id) + "\" type=\"model\" name=\"" + xmlEscaped(body.name) +
-                 "\" pid=\"1\" pindex=\"" + std::to_string(b) + "\">\n   <mesh>\n    <vertices>\n";
+        model += "  <object id=\"" + std::to_string(id) + "\" type=\"model\" name=\"" + xmlEscaped(nameOf(bodies, copies)) +
+                 "\" pid=\"1\" pindex=\"" + std::to_string(copies.uses.front()) + "\">\n   <mesh>\n    <vertices>\n";
         for (const auto& v : mesh.vertices) {
             model += "     <vertex x=\"";
             appendNumber(model, v[0]);
@@ -540,7 +594,21 @@ void writeThreeMf(const std::vector<ExportBody>& bodies, const std::filesystem::
                      std::to_string(t[2]) + "\"/>\n";
         }
         model += "    </triangles>\n   </mesh>\n  </object>\n";
-        build += "  <item objectid=\"" + std::to_string(id) + "\"/>\n";
+        for (const std::size_t use : copies.uses) {
+            build += "  <item objectid=\"" + std::to_string(id) + "\"";
+            if (copies.uses.size() > 1) {
+                const gp_Trsf at = bodies[use].shape.Location().Transformation();
+                build += " transform=\"";
+                for (int column = 1; column <= 4; ++column) {
+                    for (int row = 1; row <= 3; ++row) {
+                        build += column + row > 2 ? " " : "";
+                        appendNumber(build, at.Value(row, column));
+                    }
+                }
+                build += "\" partnumber=\"" + xmlEscaped(bodies[use].name) + "\"";
+            }
+            build += "/>\n";
+        }
         ++id;
     }
     if (id == 2) {
@@ -646,6 +714,14 @@ MeshTolerance meshTolerance(const TopoDS_Shape& shape, MeshQuality quality) {
     return {std::max(size * 0.001, 5e-4), 15.0 * deg};
 }
 
+MeshTolerance meshTolerance(const TopoDS_Shape& shape, const ExportOptions& options) {
+    MeshTolerance t = meshTolerance(shape, options.quality);
+    if (options.tolerance > 0.0) {
+        t.linear = std::max(options.tolerance, 1e-4);
+    }
+    return t;
+}
+
 void writeExport(const std::filesystem::path& file, ExportResult& result,
                  const std::function<void(const std::filesystem::path&)>& write) {
     std::string error;
@@ -677,7 +753,7 @@ ExportResult exportBodies(const std::vector<ExportBody>& bodies, const std::file
     }
     try {
         if (isMeshFormat(format)) {
-            result.triangles = meshBodies(valid, options.quality);
+            result.triangles = meshBodies(valid, options);
         }
         writeExport(file, result, [&](const std::filesystem::path& to) {
             switch (format) {

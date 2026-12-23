@@ -134,6 +134,14 @@ void FaceEditCommand::panel() {
         m_distance = length(tr("Distance"), p.distance);
         group->addText(p.kind == Kind::Push ? tr("Drag a flat face or enter a signed distance.")
                                            : tr("Positive values grow the material along the face normal."));
+        if (p.kind == Kind::Push) {
+            auto* tangent = group->addCheck(tr("Take rounds along"), p.tangent);
+            tangent->setToolTip(tr("Rounds that run smoothly into the face move with it and keep their radius"));
+            connect(tangent, &QCheckBox::toggled, this, [this, &p](bool on) {
+                p.tangent = on;
+                preview();
+            });
+        }
     } else if (p.kind == Kind::Move) {
         length(tr("Move X"), p.dx);
         length(tr("Move Y"), p.dy);

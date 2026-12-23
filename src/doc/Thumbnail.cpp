@@ -7,7 +7,9 @@
 
 #include <QBuffer>
 
+#include <algorithm>
 #include <exception>
+#include <mutex>
 
 namespace bl::doc {
 
@@ -23,7 +25,26 @@ QByteArray thumbnailOf(const QImage& picture) {
     return png;
 }
 
-QByteArray thumbnailOf(const std::vector<kernel::ThumbnailItem>& items) {
+namespace {
+
+bool same(const std::vector<kernel::ThumbnailItem>& a, const std::vector<kernel::ThumbnailItem>& b) {
+    return std::ranges::equal(a, b, [](const kernel::ThumbnailItem& x, const kernel::ThumbnailItem& y) {
+        if (!x.shape.IsEqual(y.shape) || x.color != y.color ||
+            !std::ranges::equal(x.faces, y.faces, [](const auto& p, const auto& q) { return p.first.IsSame(q.first) && p.second == q.second; })) {
+            return false;
+        }
+        for (int row = 1; row <= 3; ++row) {
+            for (int column = 1; column <= 4; ++column) {
+                if (x.placement.Value(row, column) != y.placement.Value(row, column)) {
+                    return false;
+                }
+            }
+        }
+        return true;
+    });
+}
+
+QByteArray drawn(const std::vector<kernel::ThumbnailItem>& items) {
     std::vector<std::uint8_t> pixels;
     try {
         pixels = kernel::drawThumbnail(items, kThumbnailSize);
@@ -32,6 +53,26 @@ QByteArray thumbnailOf(const std::vector<kernel::ThumbnailItem>& items) {
     }
     return pixels.empty() ? QByteArray()
                           : thumbnailOf(QImage(pixels.data(), kThumbnailSize, kThumbnailSize, kThumbnailSize * 4, QImage::Format_RGBA8888));
+}
+
+} // namespace
+
+QByteArray thumbnailOf(const std::vector<kernel::ThumbnailItem>& items) {
+    // Saved again without a change to be seen (a name, a mate that holds the same): the picture made last.
+    static std::mutex lock;
+    static std::vector<kernel::ThumbnailItem> last;
+    static QByteArray picture;
+    {
+        const std::scoped_lock hold(lock);
+        if (!picture.isEmpty() && same(items, last)) {
+            return picture;
+        }
+    }
+    const QByteArray made = drawn(items);
+    const std::scoped_lock hold(lock);
+    last = items;
+    picture = made;
+    return made;
 }
 
 QByteArray thumbnailOf(const PartModel& model) {

@@ -5,6 +5,7 @@
 #include "doc/Configurations.h"
 #include "doc/JsonRefs.h"
 #include "doc/SheetRules.h"
+#include "doc/StoredBuild.h"
 
 #include <TopoDS.hxx>
 #include <BRepTools.hxx>
@@ -357,7 +358,7 @@ kernel::PieceMarks marksFrom(const json& feature) {
 
 } // namespace
 
-bool savePart(const PartModel& part, const QString& path, QString* error, const QByteArray& thumbnail, bool plainText) {
+bool savePart(const PartModel& part, const QString& path, QString* error, const QByteArray& thumbnail, bool plainText, bool withBuild) {
     std::optional<PartModel> base;
     if (const auto* row = configuration(part, part.activeConfiguration); row && !row->cells.empty()) {
         base.emplace(part);
@@ -591,6 +592,7 @@ bool savePart(const PartModel& part, const QString& path, QString* error, const 
             j["plane"] = planeRefJson(p.plane);
             j["surface"] = idOf(p.surface);
             j["heal"] = p.heal;
+            j["tangent"] = p.tangent;
             break;
         }
         case FeatureType::Shell: {
@@ -769,7 +771,8 @@ bool savePart(const PartModel& part, const QString& path, QString* error, const 
             j["kind"] = weldKeys.at(static_cast<size_t>(p.kind));
             j["paths"] = idsJson(p.paths);
             j["section"] = {{"name", s.name}, {"shape", s.shape}, {"width", s.width}, {"height", s.height},
-                            {"wall", s.wall}, {"flange", s.flange}, {"sketch", s.sketch}};
+                            {"wall", s.wall}, {"flange", s.flange}, {"sketch", s.sketch},
+                            {"corner", s.corner}, {"root", s.root}, {"toe", s.toe}};
             j["joint"] = std::array{"mitre", "first", "second", "separate"}.at(static_cast<size_t>(p.joint));
             j["member"] = idOf(p.member);
             j["other"] = idOf(p.other);
@@ -864,6 +867,9 @@ bool savePart(const PartModel& part, const QString& path, QString* error, const 
             j["reverse"] = p.reverse;
             j["keepNormal"] = p.keepNormal;
             j["ruled"] = p.ruled;
+            if (!p.rails.empty()) {
+                j["rails"] = idsJson(p.rails);
+            }
             j["ruling"] = p.ruling == Ruling::Normal ? "normal" : p.ruling == Ruling::Tangent ? "tangent" : "direction";
             for (const auto& point : p.points) {
                 j["points"].push_back(point.kind == PointKind::Reference
@@ -909,6 +915,9 @@ bool savePart(const PartModel& part, const QString& path, QString* error, const 
             const LoftParams& p = f.loft;
             j["type"] = "loft";
             j["profiles"] = idsJson(p.profiles);
+            if (!p.rails.empty()) {
+                j["rails"] = idsJson(p.rails);
+            }
             j["ruled"] = p.ruled;
             j["cut"] = p.cut;
             j["merge"] = p.merge;
@@ -1108,6 +1117,9 @@ bool savePart(const PartModel& part, const QString& path, QString* error, const 
             item["edges"] = edgesJson(r.edges);
             item["curves"] = r.curves;
             item["offset"] = r.offset;
+            if (!r.face.isNull()) {
+                item["loops"] = faceRefJson(r.face);
+            }
         } else if (!r.face.isNull()) {
             item["face"] = faceRefJson(r.face);
             item["limit"] = r.kind == ExternalReference::Kind::Limit;
@@ -1228,6 +1240,11 @@ bool savePart(const PartModel& part, const QString& path, QString* error, const 
     entries.insert(entries.end(), m.addonFiles.begin(), m.addonFiles.end());
     if (!thumbnail.isEmpty()) {
         entries.emplace_back(QString::fromLatin1(kThumbnailEntry), thumbnail);
+    }
+    if (withBuild && !base) { // a configuration's sizes are not those the file has
+        if (const QByteArray built = packBuild(part, entries[1].second); !built.isEmpty()) {
+            entries.emplace_back(QString::fromLatin1(kBuiltEntry), built);
+        }
     }
     if (!writeArchive(path, entries, error)) {
         return false;
@@ -1367,6 +1384,9 @@ LoadedPart loadPart(const QString& path) {
                 r.edges = edgesFrom(j);
                 r.curves = j.at("curves").get<std::vector<int>>();
                 r.offset = j.value("offset", 0.);
+                if (j.contains("loops")) {
+                    r.face = faceRefFrom(j.at("loops"));
+                }
             } else if (j.contains("face")) {
                 r.face = faceRefFrom(j.at("face"));
                 if (j.value("limit", false)) {
@@ -1544,6 +1564,7 @@ LoadedPart loadPart(const QString& path) {
                     p.plane = planeRefFrom(j.at("plane"));
                     p.surface = uuid(j, "surface");
                     p.heal = j.value("heal", true);
+                    p.tangent = j.value("tangent", false); // files from before it: the face alone
                 }
             } else if (type == "shell") {
                 f.type = FeatureType::Shell;
@@ -1700,7 +1721,8 @@ LoadedPart loadPart(const QString& path) {
                     const auto& s = j.at("section");
                     p.section = {s.at("name").get<std::string>(), s.at("shape").get<std::string>(),
                                  s.value("width", 0.), s.value("height", 0.), s.value("wall", 0.),
-                                 s.value("flange", 0.), s.value("sketch", std::string())};
+                                 s.value("flange", 0.), s.value("sketch", std::string()),
+                                 s.value("corner", 0.), s.value("root", 0.), s.value("toe", 0.)};
                     const auto joint = j.value("joint", std::string());
                     p.joint = joint == "first" ? kernel::JointStyle::First
                             : joint == "second" ? kernel::JointStyle::Second
@@ -1813,6 +1835,7 @@ LoadedPart loadPart(const QString& path) {
                 }
                 p.kind = static_cast<SurfaceKind>(index);
                 p.sketches = idsFrom(j, "sketches");
+                p.rails = idsFrom(j, "rails");
                 p.edges = edgesFrom(j);
                 p.faces = facesFrom(j);
                 if (j.contains("axis")) {
@@ -1861,6 +1884,7 @@ LoadedPart loadPart(const QString& path) {
             } else if (type == "loft") {
                 f.type = FeatureType::Loft;
                 f.loft.profiles = idsFrom(j, "profiles");
+                f.loft.rails = idsFrom(j, "rails");
                 f.loft.ruled = j.value("ruled", false);
                 f.loft.cut = j.value("cut", false);
                 f.loft.merge = j.value("merge", true);
@@ -2110,6 +2134,7 @@ LoadedPart loadPart(const QString& path) {
                 m.addonFiles.emplace_back(name, bytes);
             }
         }
+        unpackBuild(m, entry(QString::fromLatin1(kBuiltEntry)), entry(QStringLiteral("model.json")));
         out.ok = true;
     } catch (const std::exception& e) {
         spdlog::warn("cannot read part {}: {}", path.toStdString(), e.what());

@@ -1,15 +1,24 @@
 #include "python/Api.h"
 
+#include "drawing/Annotations.h"
+#include "drawing/Arrange.h"
 #include "drawing/AutoDimension.h"
 #include "drawing/AutoDrawing.h"
 #include "drawing/DrawingRebuild.h"
 #include "drawing/Output.h"
+
+#include <BRepAdaptor_Curve.hxx>
+#include <BRep_Tool.hxx>
+#include <TopExp_Explorer.hxx>
+#include <TopoDS.hxx>
 
 #include <QDate>
 #include <QDir>
 #include <QFileInfo>
 
 #include <algorithm>
+#include <map>
+#include <numbers>
 
 namespace bl::python {
 namespace {
@@ -30,10 +39,45 @@ struct PyView {
     }
 };
 
-void warn(const QString& what) {
-    if (PyErr_WarnEx(PyExc_UserWarning, u8(what).c_str(), 2) < 0) {
-        throw py::error_already_set(); // warnings are errors in this run
+// A dimension, note or the like on a sheet.
+struct PyAnnotation {
+    PyDrawing drawing;
+    QUuid id;
+
+    const drawing::Sheet& sheet() const {
+        const drawing::Sheet* s = drawing.drawing().model().sheetOf(id);
+        if (!s || !s->annotation(id)) {
+            throw Error("The annotation has been deleted.");
+        }
+        return *s;
     }
+    const drawing::Annotation& get() const { return *sheet().annotation(id); }
+};
+
+struct NamedType {
+    drawing::DimensionType type;
+    const char* name;
+};
+constexpr NamedType kDimensionNames[] = {
+    {drawing::DimensionType::Horizontal, "horizontal"}, {drawing::DimensionType::Vertical, "vertical"},
+    {drawing::DimensionType::Aligned, "aligned"},       {drawing::DimensionType::Angle, "angle"},
+    {drawing::DimensionType::Radius, "radius"},         {drawing::DimensionType::Diameter, "diameter"},
+    {drawing::DimensionType::OrdinateX, "ordinate_x"},  {drawing::DimensionType::OrdinateY, "ordinate_y"},
+    {drawing::DimensionType::Chamfer, "chamfer"}};
+
+const char* kindOf(const drawing::Annotation& a) {
+    using Type = drawing::AnnotationType;
+    switch (a.type) {
+    case Type::Dimension: return "dimension";
+    case Type::CentreMark: return "centre mark";
+    case Type::Centreline: return "centreline";
+    case Type::Note: return "note";
+    case Type::HoleCallout: return "hole callout";
+    case Type::Balloon: return "balloon";
+    case Type::Table: return a.holes ? "hole table" : a.bom ? "bill of materials" : "table";
+    case Type::Sketch: return "sketch";
+    }
+    return "annotation";
 }
 
 drawing::DraftingStandard standardFrom(const std::string& name) {
@@ -234,6 +278,299 @@ PyView addView(const PyDrawing& d, const py::object& source, const std::string& 
     return PyView{d, id};
 }
 
+// A view made from another one, put beside its parent or at `at`.
+PyView addFrom(const PyView& parent, const QString& what, drawing::View v, const py::object& at, std::optional<drawing::Side> side) {
+    v.parent = parent.id;
+    std::optional<drawing::P2> place;
+    if (!at.is_none()) {
+        place = onSheet(at.cast<std::pair<double, double>>());
+    }
+    const PyDrawing& d = parent.drawing;
+    QUuid id;
+    change(
+        d, what,
+        [&](drawing::DrawingModel& m) {
+            drawing::Sheet& s = *m.sheetOf(parent.id);
+            v.at = s.view(parent.id)->at;
+            if (v.kind != drawing::ViewKind::Projected && v.label.isEmpty()) {
+                v.label = drawing::nextLabel(m);
+            }
+            id = drawing::addView(m, s, v);
+            drawing::refresh(m);
+            drawing::View& made = *s.view(id);
+            const drawing::Box2 from = s.view(parent.id)->box(), own = made.box();
+            const drawing::P2 middle = own.isEmpty() ? made.at : own.middle();
+            if (!place) {
+                constexpr double kGap = 20.0;
+                const double dx = 0.5 * (from.width() + own.width()) + kGap, dy = 0.5 * (from.height() + own.height()) + kGap;
+                const drawing::Side to = side.value_or(drawing::sectionSide(v.from, v.to, m.firstAngle));
+                place = from.middle() + (to == drawing::Side::Left    ? drawing::P2{-dx, 0.0}
+                                         : to == drawing::Side::Right ? drawing::P2{dx, 0.0}
+                                         : to == drawing::Side::Above ? drawing::P2{0.0, dy}
+                                                                      : drawing::P2{0.0, -dy});
+            }
+            made.at = made.at + (*place - middle); // refresh() lines it up with its parent
+        },
+        [&](const drawing::DrawingModel& m) {
+            const drawing::View& made = *m.sheetOf(id)->view(id);
+            if (made.state == drawing::ViewState::Failed) {
+                fail(made.message);
+            }
+        });
+    const PyView out{d, id};
+    if (out.get().state == drawing::ViewState::Warning) {
+        warn(out.get().message);
+    }
+    return out;
+}
+
+drawing::P2 inParent(const std::pair<double, double>& p) { return {finite(p.first, "A place"), finite(p.second, "A place")}; }
+
+PyView sectionView(const PyView& parent, const std::pair<double, double>& from, const std::pair<double, double>& to,
+                   const py::object& at, const std::string& label, const py::object& scale, bool cutAll) {
+    drawing::View v;
+    v.kind = drawing::ViewKind::Section;
+    if (parent.get().kind == drawing::ViewKind::Detail) {
+        throw Error("Cut the view the detail was made from.");
+    }
+    v.from = inParent(from);
+    v.to = inParent(to);
+    if (sketch::length(v.to - v.from) < 1e-6) {
+        throw Error("The cutting line needs two different ends.");
+    }
+    v.label = q(label);
+    v.scale = scaleOf(scale);
+    v.hiddenLines = v.tangentLines = false;
+    v.cutAll = cutAll;
+    return addFrom(parent, QStringLiteral("Section View"), std::move(v), at, std::nullopt);
+}
+
+PyView detailView(const PyView& parent, const std::pair<double, double>& center, double radius, const py::object& at,
+                  const std::string& label, const py::object& scale) {
+    const drawing::View& p = parent.get();
+    drawing::View v;
+    v.kind = drawing::ViewKind::Detail;
+    if (p.kind == drawing::ViewKind::Detail) {
+        throw Error("A detail view cannot show a detail view: use the view it came from.");
+    }
+    if (!(radius > 1e-6 && radius < 1e9)) {
+        throw Error("The circle of a detail needs a radius above zero.");
+    }
+    v.center = inParent(center);
+    v.radius = radius;
+    v.label = q(label);
+    v.scale = scaleOf(scale);
+    v.hiddenLines = p.hiddenLines;
+    v.tangentLines = p.tangentLines;
+    return addFrom(parent, QStringLiteral("Detail View"), std::move(v), at, drawing::Side::Right);
+}
+
+PyView projectedView(const PyView& parent, const std::string& side, const py::object& at, const std::optional<bool>& hidden) {
+    static const std::map<std::string, drawing::Side> sides{{"left", drawing::Side::Left}, {"right", drawing::Side::Right},
+                                                            {"above", drawing::Side::Above}, {"below", drawing::Side::Below}};
+    const auto it = sides.find(side);
+    if (it == sides.end()) {
+        throw Error("The side is \"left\", \"right\", \"above\" or \"below\".");
+    }
+    if (parent.get().kind == drawing::ViewKind::Detail) {
+        throw Error("Look at the view the detail was made from.");
+    }
+    drawing::View v;
+    v.kind = drawing::ViewKind::Projected;
+    v.side = it->second;
+    v.hiddenLines = hidden.value_or(parent.get().hiddenLines);
+    v.tangentLines = parent.get().tangentLines;
+    return addFrom(parent, QStringLiteral("Projected View"), std::move(v), at, it->second);
+}
+
+// What a script points at, as the view holds on to it: an edge, a round face, or a point (a corner or a middle).
+drawing::Anchor anchorOn(const drawing::View& view, const py::handle& what) {
+    if (!view.projection) {
+        throw Error("The view shows nothing to measure.");
+    }
+    const std::vector<kernel::NamedShape>& bodies = view.projection->bodies;
+    const auto eachEdge = [&](const auto& accept) -> std::optional<drawing::Anchor> {
+        for (size_t b = 0; b < bodies.size(); ++b) {
+            for (TopExp_Explorer it(bodies[b].shape, TopAbs_EDGE); it.More(); it.Next()) {
+                const TopoDS_Edge edge = TopoDS::Edge(it.Current());
+                if (!BRep_Tool::Degenerated(edge)) {
+                    if (std::optional<drawing::Anchor> found = accept(static_cast<int>(b), edge, BRepAdaptor_Curve(edge))) {
+                        return found;
+                    }
+                }
+            }
+        }
+        return std::nullopt;
+    };
+    if (py::isinstance<PyEdge>(what)) {
+        const PyEdge edge = what.cast<PyEdge>();
+        const BRepAdaptor_Curve c(edge.shape);
+        const gp_Pnt a = c.Value(c.FirstParameter()), b = c.Value(c.LastParameter()),
+                     m = c.Value(0.5 * (c.FirstParameter() + c.LastParameter()));
+        if (auto found = eachEdge([&](int body, const TopoDS_Edge& e, const BRepAdaptor_Curve& o) -> std::optional<drawing::Anchor> {
+                const gp_Pnt x = o.Value(o.FirstParameter()), y = o.Value(o.LastParameter());
+                const bool same = o.GetType() == c.GetType() && o.Value(0.5 * (o.FirstParameter() + o.LastParameter())).Distance(m) < 1e-5 &&
+                                  ((x.Distance(a) < 1e-5 && y.Distance(b) < 1e-5) || (x.Distance(b) < 1e-5 && y.Distance(a) < 1e-5));
+                return same ? std::optional(drawing::edgeAnchor(view, body, e)) : std::nullopt;
+            })) {
+            return *found;
+        }
+        throw Error("The view does not show this edge: save the model, and pick an edge of what the view shows.");
+    }
+    if (py::isinstance<PyFace>(what)) {
+        const PyFace face = what.cast<PyFace>();
+        const kernel::FaceSignature wanted = kernel::signatureOf(face.shape);
+        for (const kernel::NamedShape& body : bodies) {
+            for (TopExp_Explorer it(body.shape, TopAbs_FACE); it.More(); it.Next()) {
+                const kernel::FaceSignature s = kernel::signatureOf(TopoDS::Face(it.Current()));
+                if (s.surface == wanted.surface && s.centroid.Distance(wanted.centroid) < 1e-5 &&
+                    std::abs(s.area - wanted.area) < 1e-6 * std::max(1.0, wanted.area)) {
+                    drawing::Anchor a;
+                    a.kind = drawing::Anchor::Kind::Face;
+                    a.face = kernel::referenceTo(body, TopoDS::Face(it.Current()));
+                    return a;
+                }
+            }
+        }
+        throw Error("The view does not show this face: save the model, and pick a face of what the view shows.");
+    }
+    std::array<double, 3> p{};
+    try {
+        p = what.cast<std::array<double, 3>>();
+    } catch (const py::cast_error&) {
+        throw Error("Give an edge, a round face or a point (x, y, z) of the model.");
+    }
+    const gp_Pnt at(p[0], p[1], p[2]);
+    const auto pointOf = [&](int body, const TopoDS_Edge& e, drawing::Anchor::At where) {
+        drawing::Anchor a = drawing::edgeAnchor(view, body, e, where);
+        a.hint = p;
+        return a;
+    };
+    if (auto found = eachEdge([&](int body, const TopoDS_Edge& e, const BRepAdaptor_Curve& c) -> std::optional<drawing::Anchor> {
+            const bool closed = c.Value(c.FirstParameter()).Distance(c.Value(c.LastParameter())) < 1e-7;
+            if (!closed && c.Value(c.FirstParameter()).Distance(at) < 1e-5) {
+                return pointOf(body, e, drawing::Anchor::At::Start);
+            }
+            if (!closed && c.Value(c.LastParameter()).Distance(at) < 1e-5) {
+                return pointOf(body, e, drawing::Anchor::At::End);
+            }
+            return std::nullopt;
+        })) {
+        return *found;
+    }
+    if (auto found = eachEdge([&](int body, const TopoDS_Edge& e, const BRepAdaptor_Curve& c) -> std::optional<drawing::Anchor> {
+            if (c.GetType() == GeomAbs_Circle && c.Circle().Location().Distance(at) < 1e-5) {
+                return pointOf(body, e, drawing::Anchor::At::Centre);
+            }
+            if (c.Value(0.5 * (c.FirstParameter() + c.LastParameter())).Distance(at) < 1e-5) {
+                return pointOf(body, e, drawing::Anchor::At::Middle);
+            }
+            return std::nullopt;
+        })) {
+        return *found;
+    }
+    throw Error("There is no corner, middle of an edge or centre of a round edge at that point.");
+}
+
+drawing::Tolerance toleranceFrom(const py::object& value) {
+    drawing::Tolerance t;
+    if (value.is_none()) {
+        return t;
+    }
+    if (py::isinstance<py::str>(value)) {
+        if (value.cast<std::string>() != "reference") {
+            throw Error("A tolerance is a number, (upper, lower), (upper, lower, \"limits\") or \"reference\".");
+        }
+        t.kind = drawing::Tolerance::Kind::Reference;
+    } else if (py::isinstance<py::tuple>(value) || py::isinstance<py::list>(value)) {
+        const auto all = value.cast<py::sequence>();
+        const bool limits = all.size() == 3 && py::isinstance<py::str>(all[2]) && all[2].cast<std::string>() == "limits";
+        if (all.size() != 2 && !limits) {
+            throw Error("A tolerance is a number, (upper, lower), (upper, lower, \"limits\") or \"reference\".");
+        }
+        t.kind = limits ? drawing::Tolerance::Kind::Limits : drawing::Tolerance::Kind::Deviation;
+        t.upper = finite(all[0].cast<double>(), "A tolerance");
+        t.lower = finite(all[1].cast<double>(), "A tolerance");
+    } else {
+        t.kind = drawing::Tolerance::Kind::Symmetric;
+        t.upper = std::abs(finite(value.cast<double>(), "A tolerance"));
+    }
+    return t;
+}
+
+PyAnnotation addDimension(const PyView& v, const py::object& first, const py::object& second, const std::string& type,
+                          const py::object& at, const std::string& text, const std::string& prefix, const std::string& suffix,
+                          const py::object& tolerance, const std::optional<int>& decimals) {
+    const drawing::View& view = v.get();
+    drawing::Annotation n;
+    n.type = drawing::AnnotationType::Dimension;
+    n.view = v.id;
+    n.anchors[0] = anchorOn(view, first);
+    const bool two = !second.is_none();
+    if (two) {
+        n.anchors[1] = anchorOn(view, second);
+    }
+    std::optional<drawing::P2> place;
+    if (!at.is_none()) {
+        place = onSheet(at.cast<std::pair<double, double>>());
+    }
+    if (type.empty()) {
+        const drawing::Box2 box = view.box();
+        const std::optional<drawing::DimensionType> fits =
+            drawing::dimensionFor(view, n.anchors[0], two ? &n.anchors[1] : nullptr, view.fromSheet(place.value_or(box.middle())));
+        if (!fits) {
+            throw Error("What was given makes no dimension in this view.");
+        }
+        n.dimension = *fits;
+    } else {
+        const auto it = std::ranges::find_if(kDimensionNames, [&](const NamedType& t) { return type == t.name; });
+        if (it == std::end(kDimensionNames)) {
+            throw Error("There is no dimension '" + type + "': \"horizontal\", \"vertical\", \"aligned\", \"angle\", \"radius\", "
+                        "\"diameter\", \"ordinate_x\", \"ordinate_y\" or \"chamfer\".");
+        }
+        n.dimension = it->type;
+    }
+    n.text = q(text);
+    n.prefix = q(prefix);
+    n.suffix = q(suffix);
+    n.tolerance = toleranceFrom(tolerance);
+    if (decimals && (*decimals < 0 || *decimals > 8)) {
+        throw Error("Decimals are 0 to 8.");
+    }
+    n.decimals = decimals.value_or(-1);
+    change(
+        v.drawing, QStringLiteral("Dimension"),
+        [&](drawing::DrawingModel& m) {
+            drawing::Sheet& s = *m.sheetOf(v.id);
+            s.annotations.push_back(n);
+            drawing::resolveAnnotations(m, s);
+            if (place) {
+                drawing::Annotation& made = *s.annotation(n.id);
+                made.place = *place - drawing::originOf(s, made);
+            } else {
+                drawing::arrange(m, s, {n.id});
+            }
+        },
+        [&](const drawing::DrawingModel& m) {
+            const drawing::Sheet& s = *m.sheetOf(n.id);
+            const drawing::Annotation& made = *s.annotation(n.id);
+            if (made.state == drawing::AnnotationState::Dangling || drawing::itemsOf(m, s, made).empty()) {
+                fail(made.message.isEmpty() ? QStringLiteral("What was given makes no such dimension in this view.") : made.message);
+            }
+        });
+    return {v.drawing, n.id};
+}
+
+std::vector<PyAnnotation> annotationsOf(const PyDrawing& d, const QUuid& view, bool dimensions) {
+    std::vector<PyAnnotation> all;
+    for (const drawing::Annotation& a : d.drawing().sheet().annotations) {
+        if ((view.isNull() || a.view == view) && (!dimensions || a.type == drawing::AnnotationType::Dimension)) {
+            all.push_back({d, a.id});
+        }
+    }
+    return all;
+}
+
 std::vector<std::string> exportTo(const PyDrawing& d, const py::object& path) {
     const QString to = outputPath(path);
     const QString extension = QFileInfo(to).suffix().toLower();
@@ -270,6 +607,9 @@ std::vector<std::string> exportTo(const PyDrawing& d, const py::object& path) {
 } // namespace
 
 void defineDrawing(py::module_& m) {
+    py::class_<PyAnnotation> annotation(m, "Annotation",
+                                        "A dimension, callout, note, table or mark on a sheet.");
+
     py::class_<PyView>(m, "View", "A view on a sheet.")
         .def_property(
             "configuration", [](const PyView& v) { return u8(v.get().configuration); },
@@ -308,15 +648,159 @@ void defineDrawing(py::module_& m) {
             "The name of the exploded view of the assembly it shows, or None.")
         .def_property_readonly("explode_lines", [](const PyView& v) { return v.get().explodeLines.size(); },
                                "How many explode lines it draws.")
+        .def_property_readonly("label", [](const PyView& v) { return u8(v.get().label); }, "The letter of a section or detail.")
+        .def_property_readonly(
+            "kind",
+            [](const PyView& v) {
+                static const char* const names[] = {"model", "projected", "section", "detail"};
+                return names[static_cast<int>(v.get().kind)];
+            },
+            "\"model\", \"projected\", \"section\" or \"detail\".")
+        .def_property_readonly(
+            "parent",
+            [](const PyView& v) {
+                const QUuid id = v.get().parent;
+                return id.isNull() ? py::object(py::none()) : py::cast(PyView{v.drawing, id});
+            },
+            "The view it was made from, or None.")
+        .def_property_readonly(
+            "box",
+            [](const PyView& v) {
+                const drawing::Box2 b = v.get().box();
+                return b.isEmpty() ? py::object(py::none()) : py::object(py::make_tuple(b.x0, b.y0, b.x1, b.y1));
+            },
+            "What it takes on the sheet: (left, bottom, right, top) in mm.")
+        .def_property_readonly(
+            "cut_area",
+            [](const PyView& v) {
+                double area = 0.0;
+                if (const drawing::View& view = v.get(); view.projection) {
+                    for (const drawing::CutFace& cut : view.projection->cuts) {
+                        double face = 0.0; // holes go round the other way
+                        for (const std::vector<drawing::P2>& loop : cut.loops) {
+                            for (size_t i = 0; i < loop.size(); ++i) {
+                                face += 0.5 * sketch::cross(loop[i], loop[(i + 1) % loop.size()]);
+                            }
+                        }
+                        area += std::abs(face);
+                    }
+                }
+                return area;
+            },
+            "Of a section: how much material it cuts, in mm² of the model.")
+        .def(
+            "place_of",
+            [](const PyView& v, const std::array<double, 3>& p) {
+                const drawing::P2 at = v.get().axes.project(gp_Pnt(p[0], p[1], p[2]));
+                return py::make_tuple(at.x, at.y);
+            },
+            "point"_a, "Where the view shows a point of the model, in the view's own millimetres, as section and detail take them.")
+        .def("section", &sectionView, "start"_a, "end"_a, "at"_a = py::none(), py::kw_only(), "label"_a = "", "scale"_a = py::none(),
+             "cut_all"_a = false,
+             "Cuts the model along a line across this view and shows the cut. The line is given in the view's own millimetres "
+             "from the model's origin (see place_of); what lies to its left, going from start to end, is taken away. Screws, "
+             "nuts, washers, pins and shafts of an assembly stay whole where the cut runs along them, unless cut_all. `at`: the "
+             "middle of the new view on the sheet, beside this one if left out.")
+        .def("detail", &detailView, "center"_a, "radius"_a, "at"_a = py::none(), py::kw_only(), "label"_a = "", "scale"_a = py::none(),
+             "Shows the circle round a place of this view larger, twice its scale if none is given.")
+        .def("projected", &projectedView, "side"_a, "at"_a = py::none(), py::kw_only(), "hidden_lines"_a = py::none(),
+             "The model seen from the side: \"left\", \"right\", \"above\" or \"below\" says where the new view goes.")
+        .def("dimension", &addDimension, "first"_a, "second"_a = py::none(), "type"_a = "", "at"_a = py::none(), py::kw_only(),
+             "text"_a = "", "prefix"_a = "", "suffix"_a = "", "tolerance"_a = py::none(), "decimals"_a = py::none(),
+             "Adds a dimension of an edge or a round face, or between two of them or points (x, y, z) of the model: a corner, "
+             "the middle of an edge or the centre of a round one. The type follows from them, or is \"horizontal\", \"vertical\", "
+             "\"aligned\", \"angle\", \"radius\", \"diameter\", \"ordinate_x\", \"ordinate_y\" or \"chamfer\". `at`: where its "
+             "text goes on the sheet. `text` stands instead of the measured one, with <DIM> for it. tolerance: 0.1, (0.2, -0.1), "
+             "(0.2, -0.1, \"limits\") or \"reference\".")
+        .def_property_readonly("dimensions", [](const PyView& v) { v.get(); return annotationsOf(v.drawing, v.id, true); },
+                               "The dimensions that belong to this view.")
         .def("delete",
              [](const PyView& v) {
                  v.get();
                  change(v.drawing, QStringLiteral("Delete"), [&](drawing::DrawingModel& m) { drawing::removeItems(m, {v.id}); });
              })
-        .def("__eq__", [](const PyView& a, const PyView& b) { return a.id == b.id; })
+        .def("__eq__", [](const PyView& a, const PyView& b) { return a.id == b.id; }, py::is_operator())
         .def("__hash__", [](const PyView& v) { return qHash(v.id); })
         .def("__repr__", [](const PyView& v) {
             return reprOf("View", [&] { return "<View " + u8(v.get().name) + ">"; });
+        });
+
+    annotation
+        .def_property_readonly("kind", [](const PyAnnotation& a) { return kindOf(a.get()); }, "\"dimension\", \"hole callout\", \"note\" ...")
+        .def_property_readonly(
+            "type",
+            [](const PyAnnotation& a) {
+                const drawing::Annotation& n = a.get();
+                const auto it = std::ranges::find(kDimensionNames, n.dimension, &NamedType::type);
+                return n.type == drawing::AnnotationType::Dimension ? py::object(py::str(it->name)) : py::object(py::none());
+            },
+            "Of a dimension: \"horizontal\", \"diameter\" ... None for others.")
+        .def_property_readonly(
+            "value",
+            [](const PyAnnotation& a) {
+                const drawing::Annotation& n = a.get();
+                if (n.type != drawing::AnnotationType::Dimension) {
+                    return py::object(py::none());
+                }
+                return py::object(py::float_(n.dimension == drawing::DimensionType::Angle ? n.value * 180.0 / std::numbers::pi : n.value));
+            },
+            "What a dimension measures, in mm or degrees; what it last did when it is lost. None for others.")
+        .def_property_readonly(
+            "text", [](const PyAnnotation& a) { return u8(drawing::textOf(a.drawing.drawing().model(), a.sheet(), a.get())); },
+            "As it reads on the sheet.")
+        .def_property_readonly(
+            "state",
+            [](const PyAnnotation& a) {
+                static const char* const names[] = {"ok", "warning", "lost"};
+                return names[static_cast<int>(a.get().state)];
+            },
+            "\"ok\", \"warning\" when what it holds on to was found again by its shape, or \"lost\" when it is gone.")
+        .def_property_readonly("message", [](const PyAnnotation& a) { return u8(a.get().message); }, "What is wrong, if something is.")
+        .def_property_readonly(
+            "view",
+            [](const PyAnnotation& a) {
+                const QUuid id = a.get().view;
+                return id.isNull() ? py::object(py::none()) : py::cast(PyView{a.drawing, id});
+            },
+            "The view it belongs to, or None.")
+        .def_property_readonly(
+            "rows",
+            [](const PyAnnotation& a) {
+                std::vector<std::vector<std::string>> rows;
+                if (a.get().type == drawing::AnnotationType::Table) {
+                    for (const QStringList& row : drawing::tableRows(a.drawing.drawing().model(), a.sheet(), a.get())) {
+                        rows.emplace_back();
+                        for (const QString& cell : row) {
+                            rows.back().push_back(u8(cell));
+                        }
+                    }
+                }
+                return rows;
+            },
+            "The rows of a table, header first.")
+        .def_property(
+            "position",
+            [](const PyAnnotation& a) {
+                const drawing::P2 p = drawing::originOf(a.sheet(), a.get()) + a.get().place;
+                return py::make_tuple(p.x, p.y);
+            },
+            [](const PyAnnotation& a, const std::pair<double, double>& at) {
+                const drawing::P2 to = onSheet(at) - drawing::originOf(a.sheet(), a.get());
+                change(a.drawing, QStringLiteral("Move"), [&](drawing::DrawingModel& m) { m.sheetOf(a.id)->annotation(a.id)->place = to; });
+            },
+            "Where its text (or a table's upper left corner) is on the sheet, in mm.")
+        .def("delete",
+             [](const PyAnnotation& a) {
+                 a.get();
+                 change(a.drawing, QStringLiteral("Delete"), [&](drawing::DrawingModel& m) { drawing::removeItems(m, {a.id}); });
+             })
+        .def("__eq__", [](const PyAnnotation& a, const PyAnnotation& b) { return a.id == b.id; }, py::is_operator())
+        .def("__hash__", [](const PyAnnotation& a) { return qHash(a.id); })
+        .def("__repr__", [](const PyAnnotation& a) {
+            return reprOf("Annotation", [&] {
+                return "<Annotation " + std::string(kindOf(a.get())) + " " +
+                       u8(drawing::textOf(a.drawing.drawing().model(), a.sheet(), a.get())) + ">";
+            });
         });
 
     py::class_<PyDrawing, PyDocument>(m, "Drawing", "A drawing document. Places are mm from the sheet's lower left corner.")
@@ -393,6 +877,19 @@ void defineDrawing(py::module_& m) {
             },
             "view"_a, "parts_only"_a = false, "Add an assembly bill of materials or a structural cut list for a part view.")
         .def(
+            "hole_table",
+            [](const PyDrawing& d, const PyView& view) {
+                view.get();
+                bool done = false;
+                change(d, QStringLiteral("Hole Table"), [&](drawing::DrawingModel& m) {
+                    done = !drawing::addHoleTable(m, *m.sheetOf(view.id), view.id).isNull();
+                });
+                if (!done) {
+                    throw Error("Choose a view of a part that looks into its round holes, square to the part.");
+                }
+            },
+            "view"_a, "Lists the holes the view shows with their tags, places from the lower left corner and sizes.")
+        .def(
             "balloons",
             [](const PyDrawing& d, const PyView& view) {
                 view.get();
@@ -402,6 +899,10 @@ void defineDrawing(py::module_& m) {
                 return count;
             },
             "view"_a, "Adds a balloon for each item the view shows that has none. Returns how many.")
+        .def_property_readonly("annotations", [](const PyDrawing& d) { return annotationsOf(d, {}, false); },
+                               "The dimensions, callouts, notes, marks and tables on the sheet shown.")
+        .def_property_readonly("dimensions", [](const PyDrawing& d) { return annotationsOf(d, {}, true); },
+                               "The dimensions on the sheet shown, with their values and whether one lost what it measured.")
         .def_property_readonly("views",
                                [](const PyDrawing& d) {
                                    std::vector<PyView> all;

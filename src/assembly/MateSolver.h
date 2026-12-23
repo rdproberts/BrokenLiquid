@@ -141,6 +141,11 @@ struct Orientation {
     Alignment alignment = Alignment::Aligned;
     bool flip = false;
 };
+// Whether turning the mate over (`flip`) or facing it the other way (`alignment`) makes it another one.
+struct Matters {
+    bool flip = false, alignment = false;
+};
+Matters whatMatters(const Mate& mate);
 Orientation closestOrientation(const Mate& mate, const std::vector<Part>& parts, std::optional<bool> flip = {}); // `flip`: as given
 
 // Pulls a point of a part towards a place (dragging): the mates still hold; the part comes as close

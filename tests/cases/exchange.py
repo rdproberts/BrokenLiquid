@@ -128,3 +128,93 @@ def case_an_axis_of_another_sketch_is_refused():
     other = part.sketch("Front")
     line = other.line((20, 0), (20, 10))
     assert "another sketch" in refused(part.revolve, ring, line)
+
+
+def three_pins():
+    """An assembly with a red pin three times, one of them lying down, and a green block."""
+    pin = bl.new_part()
+    pin.cylinder(6, 30, on="Top")
+    pin.color = (1, 0, 0)
+    saved(pin, "pin.blpart")
+    base = bl.new_part()
+    base.box(80, 40, 5)
+    base.color = (0, 0.5, 0)
+    saved(base, "base.blpart")
+    asm = bl.new_assembly()
+    asm.insert(base).name = "Base"
+    asm.insert(pin, at=(-20, 0, 5)).name = "Pin left"
+    asm.insert(pin, at=(20, 0, 5)).name = "Pin right"
+    lying = asm.insert(pin, at=(0, 0, 50))
+    lying.name = "Pin lying"
+    lying.rotate("Z", 90)
+    saved(asm, "pins.blasm")
+    return asm
+
+
+def case_meshes_keep_to_a_tolerance():
+    part = bl.new_part()
+    part.cylinder(400, 5)
+    sizes = {}
+    for tolerance in (1, 0.01):
+        part.export(FOLDER + "disc.stl", tolerance=tolerance)
+        sizes[tolerance] = os.path.getsize(FOLDER + "disc.stl")
+    assert sizes[0.01] > 5 * sizes[1], sizes
+    for bad in (0, -1, NAN):
+        refused(part.export, FOLDER + "disc.stl", tolerance=bad)
+
+
+def middle(body):
+    """Halfway between a body's flat ends."""
+    flat = [f.center for f in body.faces(type="plane")]
+    return tuple(sum(c[i] for c in flat) / len(flat) for i in range(3))
+
+
+def case_copies_are_written_once():
+    import json
+    import re
+    import struct
+    import zipfile
+    asm = three_pins()
+    asm.export(FOLDER + "pins.glb")
+    data = open(FOLDER + "pins.glb", "rb").read()
+    gltf = json.loads(data[20:20 + struct.unpack("<I", data[12:16])[0]])
+    assert len(gltf["meshes"]) == 2 and len(gltf["nodes"]) == 5, (gltf["meshes"], gltf["nodes"])
+    assert {n["name"] for n in gltf["nodes"][1:]} == {"Base", "Pin left", "Pin right", "Pin lying"}
+    assert "pin" in [m["name"] for m in gltf["meshes"]]
+    asm.export(FOLDER + "pins.3mf")
+    model = zipfile.ZipFile(FOLDER + "pins.3mf").read("3D/3dmodel.model").decode()
+    assert len(re.findall("<object ", model)) == 2 and len(re.findall("<item ", model)) == 4, model[:2000]
+    back = bl.open(FOLDER + "pins.3mf")
+    assert sorted(b.name for b in back.bodies) == ["Base", "Pin left", "Pin lying", "Pin right"]
+    spots = {b.name: middle(b) for b in back.bodies}
+    same(spots["Pin left"], (-20, 15, 5), 0.01), same(spots["Pin right"], (20, 15, 5), 0.01)
+    same(spots["Pin lying"], (-15, 0, 50), 0.01)
+    assert {b.color for b in back.bodies if b.name != "Base"} == {"#ff0000"}, [b.color for b in back.bodies]
+
+
+def case_a_step_assembly_keeps_its_parts():
+    asm = three_pins()
+    asm.export(FOLDER + "pins.step")
+    one = bl.open(FOLDER + "pins.step")
+    assert sorted(b.name for b in one.bodies) == ["Base", "Pin left", "Pin lying", "Pin right"]
+    spots = {b.name: middle(b) for b in one.bodies}
+    same(spots["Pin left"], (-20, 15, 5)), same(spots["Pin lying"], (-15, 0, 50))
+    assert {b.color for b in one.bodies if b.name != "Base"} == {"#ff0000"}, [b.color for b in one.bodies]
+    shutil.rmtree(FOLDER + "from step", ignore_errors=True)
+    again = bl.import_assembly(FOLDER + "pins.step", FOLDER + "from step")
+    assert len(again.components) == 4
+    assert len([f for f in os.listdir(FOLDER + "from step") if f.endswith(".blpart")]) == 2
+    same(sorted(c.position for c in again.components), sorted(c.position for c in asm.components))
+    refused(bl.import_assembly, FOLDER + "pins.step", FOLDER + "from step")  # it is there
+    asm.export(FOLDER + "pins.stl")
+    refused(bl.import_assembly, FOLDER + "pins.stl")
+
+
+def case_an_obj_keeps_its_colours():
+    three_pins().export(FOLDER + "pins.obj")
+    back = bl.open(FOLDER + "pins.obj")
+    assert len(back.bodies) == 4
+    assert sorted(b.color for b in back.bodies) == ["#008000"] + ["#ff0000"] * 3, [b.color for b in back.bodies]
+    with open(FOLDER + "bare.obj", "w") as f:  # without its material file it still opens
+        f.write("mtllib gone.mtl\nusemtl red\nv 0 0 0\nv 10 0 0\nv 0 10 0\nv 0 0 10\nf 1 3 2\nf 1 2 4\nf 2 3 4\nf 1 4 3\n")
+    same(bl.open(FOLDER + "bare.obj").bodies[0].volume, 1000 / 6)

@@ -2,20 +2,17 @@
 
 #include "kernel/Export.h"
 #include "kernel/Mesher.h"
+#include "kernel/Nearest.h"
 
 #include <BRepAdaptor_Curve.hxx>
 #include <BRepAdaptor_Surface.hxx>
 #include <BRepBuilderAPI_Copy.hxx>
-#include <BRepBuilderAPI_MakeVertex.hxx>
-#include <BRepExtrema_DistShapeShape.hxx>
 #include <BRepLProp_SLProps.hxx>
-#include <BRep_Builder.hxx>
 #include <BRep_Tool.hxx>
 #include <GCPnts_UniformAbscissa.hxx>
 #include <Poly_Triangulation.hxx>
 #include <TopExp_Explorer.hxx>
 #include <TopoDS.hxx>
-#include <TopoDS_Compound.hxx>
 
 #include <algorithm>
 #include <array>
@@ -270,30 +267,20 @@ DraftFaces draftAnalysis(const TopoDS_Shape& shape, const gp_Dir& pull, double a
     return groups;
 }
 
-Field deviation(const TopoDS_Shape& source, const TopoDS_Shape& target) {
+Field deviation(const TopoDS_Shape& source, const TopoDS_Shape& target, bool sides) {
     if (source.IsNull()) {
         throw std::runtime_error("Choose a source body.");
     }
     if (target.IsNull() || !TopExp_Explorer(target, TopAbs_FACE).More()) {
         throw std::runtime_error("Choose a target body.");
     }
-    BRep_Builder builder;
-    TopoDS_Compound boundary;
-    builder.MakeCompound(boundary);
-    for (TopExp_Explorer it(target, TopAbs_FACE); it.More(); it.Next()) {
-        builder.Add(boundary, it.Current());
-    }
-    BRepExtrema_DistShapeShape distance;
-    distance.LoadS2(boundary);
+    const NearestPoint nearest({target});
     return field(source, [&](const auto&, const gp_Pnt2d&, const gp_Pnt& point) {
         if (source.IsSame(target)) {
             return 0.0;
         }
-        distance.LoadS1(BRepBuilderAPI_MakeVertex(point).Vertex());
-        if (!distance.Perform() || !distance.IsDone()) {
-            throw std::runtime_error("Could not measure the distance to the target.");
-        }
-        return distance.Value();
+        const NearestPoint::Hit hit = nearest.to(point);
+        return sides ? hit.signedDistance() : hit.distance;
     }, meshTolerance(source, MeshQuality::Normal).linear * 60);
 }
 

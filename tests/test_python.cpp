@@ -822,7 +822,7 @@ p=bl.new_part()
 s=p.sketch("Front")
 s.line((0,0),(100,0))
 s.line((100,-60),(100,60))
-p.structural_member(s,"SHS 20x20x2",corner="separate")
+p.structural_member(s,"Flat 30x5",corner="separate")
 a,b=p.bodies
 p.fillet(a.edges()[0],0.5)
 before=p.volume
@@ -1723,7 +1723,7 @@ def screwed(tap):
     a.mate("coincident", C.face_at((0, 0, 30)), P.face_at((0, 12, 30)))
     a.mate("coincident", C.plane("Right"), P.plane("Right"))
     a.mate("coincident", C.plane("Front"), P.plane("Front"))
-    screw = a.insert_standard("socket head", hole=C.faces(type="cylinder")[0], length=16, near=(0, 60, 0))
+    screw = a.insert_standard("socket head", "M5", hole=C.faces(type="cylinder")[0], length=16, near=(0, 60, 0))
     return a, P, screw
 
 a, P, screw = screwed("M5")
@@ -1957,6 +1957,221 @@ assert s.run() == 4 and "frame 4" in s.stopped
 )"));
 }
 
+TEST_F(Python, MotionStudiesCanBeReadAndSeen) {
+    run(QStringLiteral(R"(
+import warnings
+p = bl.new_part()
+p.box(4, 4, 4)
+p.save(FOLDER + "slide.blpart")
+a = bl.new_assembly()
+base = a.insert(p)
+slider = a.insert(p, at=(6, 0, 0))
+slider.name = "slider, long"
+a.mate("coincident", base.plane("Front"), slider.plane("Front"))
+a.mate("coincident", base.plane("Top"), slider.plane("Top"))
+drive = a.mate("distance", base.plane("Right"), slider.plane("Right"), limits=(0, 10))
+s = a.motion_study("Slide", seconds=1, fps=4)
+def refused(what, words):
+    try:
+        what()
+    except bl.Error as e:
+        assert words in str(e), e
+        return
+    assert False, words
+refused(lambda: s.motor(drive, speed=3, keys=[(0, 6), (1, 8)]), "speed and start do nothing")
+refused(lambda: s.motor(drive, start=3, expression="t"), "speed and start do nothing")
+refused(lambda: s.motor(drive, speed=3, smooth=True), "smooth is for keys")
+refused(lambda: s.contact([base]), "two components or more")
+refused(lambda: s.contact([base, base]), "given twice")
+s.motor(drive, start=6, speed=12)
+s.contact([base, slider])
+motor, = s.motors
+assert (motor.mate, motor.speed, motor.start, motor.keys, motor.smooth, motor.expression) == (drive, 12, 6, [], False, "")
+assert s.contact_components == [base, slider] and not s.recorded
+s.run()
+assert s.recorded and not s.stopped and "Distance1 asks for more" in s.notes and "0.5 s" in s.notes, s.notes
+s.export_csv(FOLDER + "slide.csv")
+with open(FOLDER + "slide.csv") as f:
+    assert f.readline().endswith('"slider, long.qw"\n')
+seen = s.assembly_at(-1)
+assert [round(c.position[0], 6) for c in seen.components] == [0, 10] and all(c.fixed for c in seen.components) and not seen.mates
+assert slider.position[0] == 6 and not s.out_of_date
+seen.close()
+drive.limits = (0, 8)
+assert s.out_of_date
+motor.remove()
+assert not s.motors and not s.recorded
+)"));
+}
+
+TEST_F(Python, AssembliesRefuseWhatDoesNothing) {
+    run(QStringLiteral(R"(
+import warnings
+p = bl.new_part()
+p.box(20, 20, 20)
+p.save(FOLDER + "block.blpart")
+a = bl.new_assembly()
+x, y = a.insert(p), a.insert(p, at=(50, 0, 0))
+top = lambda c: c.faces(normal="+Z")[0]
+side = lambda c: c.faces(normal="+X")[0]
+def refused(what, words):
+    try:
+        what()
+    except bl.Error as e:
+        assert words in str(e), e
+        return
+    assert False, words
+refused(lambda: a.mate("coincident", top(x), top(y), flip=True), "flip does nothing to a coincident mate")
+refused(lambda: a.mate("perpendicular", top(x), side(y), aligned=True), "aligned does nothing")
+refused(lambda: a.mate("lock", x, y, flip=True), "flip does nothing")
+refused(lambda: a.mate("distance", side(x), side(y)), "Give the distance")
+refused(lambda: a.mate("angle", side(x), side(y)), "Give the angle")
+refused(lambda: a.mate("distance", side(x), side(y), 5, limits=(0, 9)), "not both")
+flat = a.mate("coincident", top(x), top(y), aligned=True)
+assert flat.aligned
+flat.aligned = False
+assert not flat.aligned and y.to_assembly((0, 0, 1), direction=True)[2] < -0.999
+flat.delete()
+far = a.mate("distance", side(x), side(y), limits=(0, 90))
+refused(lambda: setattr(far, "value", 20), "between its limits")
+refused(lambda: a.insert_standard("ISO 4762", "M6", near=(0, 0, 0)), "give the hole too")
+refused(lambda: setattr(x, "name", y.name), "another component called")
+b = bl.new_assembly()
+b.insert(p)
+second = b.insert(p, at=(50, 0, 0), fixed=True)
+refused(lambda: b.mate("coincident", top(b.components[0]), side(second)), "Neither side can move")
+with warnings.catch_warnings(record=True) as seen:
+    warnings.simplefilter("always")
+    second.drag((50, 0, 0), (80, 0, 0))
+assert "is fixed" in str(seen[0].message)
+other = bl.new_part()
+other.box(1, 1, 1)
+other.save(FOLDER + "block.blpart")     # its file now: the next save of p does not write over it
+assert p.modified and not other.modified
+refused(lambda: p.save(), "has no file")
+p.save(FOLDER + "block again.blpart")
+)"));
+}
+
+TEST_F(Python, GearsThatLockSaySo) {
+    run(QStringLiteral(R"(
+import warnings
+p = bl.new_part()
+p.cylinder(40, 5)
+p.save(FOLDER + "wheel.blpart")
+def train(turns, *mates):
+    a = bl.new_assembly()
+    wheels = a.insert_many(p, [(100 * i, 0, 0) for i in range(turns)], fixed=False)
+    round_ = lambda c: c.faces(type="cylinder")[0]
+    axles = a.insert_many(p, [(100 * i, 0, -20) for i in range(turns)], fixed=True)
+    for w, axle in zip(wheels, axles):
+        a.mate("coincident", w.faces(normal="-Z")[0], "Front")
+        a.mate("concentric", round_(w), round_(axle))
+    with warnings.catch_warnings(record=True) as seen:
+        warnings.simplefilter("always")
+        for one, other, value, flip in mates:
+            a.mate("gear", round_(wheels[one]), round_(wheels[other]), value, flip=flip)
+    return [str(w.message) for w in seen]
+even = (40, 40)
+assert not train(3, (0, 1, even, False), (1, 2, even, False))
+said, = train(3, (0, 1, even, False), (1, 2, even, False), (2, 0, even, False))
+assert said.startswith("Gear1, Gear2, Gear3 lock each other"), said
+assert not train(3, (0, 1, even, False), (1, 2, even, False), (2, 0, even, True))
+said, = train(2, (0, 1, even, False), (0, 1, (40, 20), False))
+assert said.startswith("Gear1, Gear2 lock each other"), said
+)"));
+}
+
+TEST_F(Python, ManyComponentsAndPatternsWithGaps) {
+    run(QStringLiteral(R"(
+p = bl.new_part()
+p.box(20, 20, 20)
+p.save(FOLDER + "block.blpart")
+q = bl.new_part()
+q.box(5, 5, 5)
+q.save(FOLDER + "small.blpart")
+a = bl.new_assembly()
+many = a.insert_many(p, [(30 * i, 0, 0) for i in range(400)])
+assert len(many) == 400 and many[-1].name == "block<400>" and many[0].fixed and not many[1].fixed
+a.undo()
+assert not a.components
+quarter = ((0, -1, 0, 5), (1, 0, 0, 6), (0, 0, 1, 7))
+x, y = a.insert_many([p, q], [(0, 0, 0), quarter])
+assert y.matrix == quarter and y.name == "small<1>"
+assert [round(v, 9) for v in y.to_part((5, 6, 7))] == [0, 0, 0]
+try:
+    a.insert_many([p], [(0, 0, 0), (1, 1, 1)])
+    assert False
+except bl.Error as e:
+    assert "1 sources, 2 places" in str(e)
+row = a.linear_pattern([x, y], "Right", 6, 40, skip=[2, 4])
+assert len(row.copies) == 6 and row.skip == [2, 4]
+row.copies[0].delete()                       # one of the first pair
+assert row.skip == [(x, 1), 2, 4], row.skip
+assert len(row.copies) == 5
+path = FOLDER + "row.blasm"
+a.save(path)
+a.close()
+a = bl.open(path)
+row, = a.patterns
+assert len(row.copies) == 5 and [s if isinstance(s, int) else s[1] for s in row.skip] == [1, 2, 4]
+row.skip = []
+assert len(row.copies) == 10
+try:
+    row.skip = [6]
+    assert False
+except bl.Error as e:
+    assert "from 1" in str(e)
+)"));
+}
+
+TEST_F(Python, MassAndClashesOfAssemblies) {
+    run(QStringLiteral(R"(
+import math
+p = bl.new_part()
+p.box(20, 20, 20)
+p.save(FOLDER + "block.blpart")
+sub = bl.new_assembly()
+sub.insert(p)
+sub.insert(p, at=(15, 0, 0))
+sub.save(FOLDER + "pair.blasm")
+a = bl.new_assembly()
+a.insert(sub)
+loose = a.insert(p, at=(5, 5, 15))
+found = a.interferences(details=True)
+assert [f["parts"] for f in found] == [("pair<1>/block<1>", "pair<1>/block<2>"), ("pair<1>/block<1>", "block<1>"),
+                                       ("pair<1>/block<2>", "block<1>")], found
+clash, = found[1]["clashes"]
+assert all(math.isclose(g, w, abs_tol=1e-6) for g, w in zip(clash["size"], (15, 15, 5))), clash
+whole = a.mass_properties()
+loose.hidden = True
+seen = a.mass_properties()
+assert seen["hidden"] == 1 and math.isclose(seen["volume"], whole["volume"]) and math.isclose(whole["volume"], 24000)
+)"));
+}
+
+TEST_F(Python, InertiaAboutTheCentre) {
+    run(QStringLiteral(R"(
+import math
+p = bl.new_part()
+p.box(20, 30, 40)
+p.material = "Plain carbon steel"
+one = p.mass_properties()
+m = one["mass"]
+want = (m * (30**2 + 40**2) / 12, m * (20**2 + 40**2) / 12, m * (20**2 + 30**2) / 12)
+diagonal = [one["inertia"][i][i] for i in range(3)]
+assert all(math.isclose(g, w, rel_tol=1e-9) for g, w in zip(sorted(diagonal), sorted(want))), (diagonal, want)
+p.save(FOLDER + "bar.blpart")
+a = bl.new_assembly()
+a.insert(p)
+a.insert(p, at=(100, 0, 0))
+two = a.mass_properties()
+assert math.isclose(two["mass"], 2 * m)
+assert math.isclose(two["inertia"][0][0], 2 * diagonal[0], rel_tol=1e-9)
+assert math.isclose(two["inertia"][1][1], 2 * (diagonal[1] + m * 50**2), rel_tol=1e-9)
+)"));
+}
+
 TEST_F(Python, AssemblyWithMatesAndBom) {
     const QString out = run(QString::fromLatin1(kPlate) + QStringLiteral(R"(
 try:
@@ -2001,7 +2216,7 @@ mirrored = assembly.mirror(b, a.faces(normal="+X")[0])
 print(mirrored.kind, [round(v) + 0 for v in mirrored.copies[0].position], repr(mirrored.message))
 row.count = 4
 print(len(assembly.components), [c.name for c in row.copies][-1])
-for wrong in (lambda: setattr(row.copies[0], "fixed", False), lambda: row.copies[0].delete(),
+for wrong in (lambda: setattr(row.copies[0], "fixed", False), lambda: setattr(row, "skip", [4]),
               lambda: assembly.circular_pattern(b, a.faces(normal="+Z")[0], 3), lambda: assembly.linear_pattern(row.copies[0], "Top", 2, 5)):
     try:
         wrong()

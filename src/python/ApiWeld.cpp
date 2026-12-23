@@ -54,7 +54,7 @@ void defineWeld(py::class_<PyPart, PyDocument>& cls,
     }, "sketch"_a, "file"_a, "Save a closed section sketch as a .blprofile file. Its origin locates the section.")
     .def("structural_member", [add](const PyPart& part, const py::object& paths, const py::object& profile,
                                     const std::string& corner, const py::object& gap, const py::object& angle,
-                                    const py::sequence& at, const std::string& name) {
+                                    const py::sequence& at, bool rounded, const std::string& name) {
         doc::Feature f;
         f.type = doc::FeatureType::Weld;
         auto& p = f.weld;
@@ -68,6 +68,9 @@ void defineWeld(py::class_<PyPart, PyDocument>& cls,
             p.paths.push_back(sk.id);
         }
         p.section = section(profile);
+        if (!rounded) {
+            p.section = doc::withCorners(p.section, false);
+        }
         if (corner == "first") {
             p.joint = kernel::JointStyle::First;
         } else if (corner == "second") {
@@ -86,9 +89,10 @@ void defineWeld(py::class_<PyPart, PyDocument>& cls,
         p.gap = lengthOf(gap, part.get().units());
         return add(part, std::move(f), name);
     }, "paths"_a, "profile"_a, py::kw_only(), "corner"_a = "mitre", "gap"_a = 0., "angle"_a = 0.,
-       "at"_a = py::make_tuple(0, 0), "name"_a = "",
+       "at"_a = py::make_tuple(0, 0), "rounded"_a = true, "name"_a = "",
        "Make one member per line or arc of one or more sketches. Use a profile name or file. "
-       "Straight corners take mitre, first or second through, or separate. Locate at a section point and turn in degrees.")
+       "Straight corners take mitre, first or second through, or separate. Locate at a section point and turn in degrees. "
+       "Tubes and rolled sections have the rounded corners they have in reality; rounded=False makes them sharp.")
     .def("trim_extend", [add](const PyPart& part, const PyBody& member, const py::object& to, bool start,
                               const py::object& gap, const std::string& name) {
         auto f = plate(part, member, doc::WeldKind::Trim);
@@ -136,10 +140,14 @@ void defineWeld(py::class_<PyPart, PyDocument>& cls,
         py::list rows;
         for (const auto& r : doc::cutList(part.part().model())) {
             rows.append(py::dict("profile"_a=u8(r.profile), "length"_a=r.length, "angle1"_a=r.angle1,
-                                 "angle2"_a=r.angle2, "count"_a=r.count));
+                                 "angle2"_a=r.angle2, "count"_a=r.count,
+                                 "cuts"_a=u8(r.cuts.isEmpty() ? QStringLiteral("square") : r.cuts)));
         }
         return rows;
-    }, "Group structural members by section, stock length in mm and end angles from square in degrees.");
+    }, "Group structural members by section, stock length in mm and end angles from square in degrees. 'cuts' says how "
+       "the two ends lie to each other: 'parallel' (the piece is a parallelogram), 'opposed' (a trapezium), 'turned' "
+       "(cut over different sides), 'one end' or 'square'; 'across 40' is the size of the section that the angle is "
+       "seen on, and the second hand of a piece that has two is 'mirrored'.");
 }
 
 } // namespace bl::python

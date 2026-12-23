@@ -31,7 +31,8 @@ struct Slot {
     int* i = nullptr;     // ... or count
     bool degrees = false; // *d is in degrees (feature angles); sketch angles are radians
     SketchFeature* sketch = nullptr;
-    sketch::Id constraint = 0;
+    sketch::Id constraint = 0; // a dimension of the sketch ...
+    sketch::Id pattern = 0;    // ... or a size of one of its patterns
 
     // In mm, radians or a count.
     double get() const { return i ? *i : degrees ? *d * kDegree : *d; }
@@ -69,7 +70,7 @@ std::vector<Slot> slotsOf(PartModel& m) {
         case FeatureType::Sketch:
             if (SketchFeature* sk = m.sketch(f.id)) {
                 for (sketch::Constraint& c : sk->sketch.constraints()) {
-                    if (!sketch::isDimension(c.type) || !c.driving) {
+                    if (!sketch::isDimension(c.type) || !c.driving || c.with) {
                         continue;
                     }
                     Slot s;
@@ -79,6 +80,34 @@ std::vector<Slot> slotsOf(PartModel& m) {
                     s.sketch = sk;
                     s.constraint = c.id;
                     out.push_back(s);
+                }
+                for (sketch::Pattern& p : sk->sketch.patterns()) {
+                    const bool linear = p.kind == sketch::PatternKind::Linear;
+                    const auto of = [&](const char* part, Kind kind, double* d, int* i) {
+                        Slot s;
+                        s.name = owner + QLatin1Char('.') + q(sk->sketch.name(p.id)) + QLatin1Char('.') + QLatin1String(part);
+                        s.kind = kind;
+                        s.range = d && (*d < 0.0 || kind == Kind::Angle) ? Slot::Range::Any : Slot::Range::Positive;
+                        s.d = d;
+                        s.i = i;
+                        s.sketch = sk;
+                        s.pattern = p.id;
+                        out.push_back(s);
+                    };
+                    of("Count", Kind::Count, nullptr, &p.count);
+                    if (!linear) {
+                        of("Angle", Kind::Angle, &p.sweep, nullptr);
+                        continue;
+                    }
+                    of("Spacing", Kind::Length, &p.spacing, nullptr);
+                    if (!p.along) {
+                        of("Angle", Kind::Angle, &p.angle, nullptr);
+                    }
+                    of("Count2", Kind::Count, nullptr, &p.count2);
+                    of("Spacing2", Kind::Length, &p.spacing2, nullptr);
+                    if (!p.along2) {
+                        of("Angle2", Kind::Angle, &p.angle2, nullptr);
+                    }
                 }
             }
             break;
@@ -556,10 +585,25 @@ void applyEquations(PartModel& m) {
                 } else {
                     const double old = s.get();
                     if (std::abs(old - *value) > 1e-12 * std::max(1.0, std::abs(*value))) {
+                        if (s.i && *value > sketch::kMaxPatternPlaces && s.pattern) { // before it is made an int
+                            eq.error = tr("A pattern of a sketch has 1 to %1 places.").arg(sketch::kMaxPatternPlaces);
+                            return;
+                        }
+                        s.set(*value);
+                        if (s.pattern && !sketch::countsFit(*s.sketch->sketch.pattern(s.pattern))) {
+                            s.set(old);
+                            eq.error = tr("A pattern of a sketch has 1 to %1 places.").arg(sketch::kMaxPatternPlaces);
+                            return;
+                        }
+                        if (s.pattern && s.sketch->sketch.pattern(s.pattern)->kind == sketch::PatternKind::Circular && !s.i &&
+                            (*value == 0.0 || std::abs(*value) > 2.0 * std::numbers::pi + 1e-9)) {
+                            s.set(old);
+                            eq.error = tr("%1 is up to 360 degrees either way, and not 0.").arg(s.name);
+                            return;
+                        }
                         if (s.sketch) {
                             changed.emplace_back(item.slot, old);
                         }
-                        s.set(*value);
                     }
                     item.result = quantityOf(s.kind, s.get());
                     eq.valueText = s.kind == ModelValue::Kind::Length  ? q(units::formatLength(*value, m.units))
@@ -721,6 +765,16 @@ QStringList equationProblems(const PartModel& model) {
     return all;
 }
 
+QStringList partProblems(const PartModel& model) {
+    QStringList all;
+    for (const Feature& f : model.features) {
+        if (f.state == FeatureState::Error) {
+            all << model.featureName(f) + QStringLiteral(": ") + f.message;
+        }
+    }
+    return all + equationProblems(model);
+}
+
 const Equation* equationSetting(const PartModel& model, const QString& name) {
     for (const Equation& eq : model.equations) {
         if (eq.error.isEmpty() && eq.target.trimmed() == name) {
@@ -771,6 +825,34 @@ void renameInEquations(PartModel& model, const QString& oldName, const QString& 
         }
         eq.expression = q(expr::renameReferences(eq.expression.toStdString(), from, to));
     }
+}
+
+QString renameVariable(PartModel& model, const QString& oldName, const QString& newName) {
+    const QString to = newName.trimmed();
+    const auto known = [&model](const QString& name) {
+        return std::ranges::find_if(model.equations, [&name](const Equation& e) { return e.target.trimmed() == name; });
+    };
+    const auto it = known(oldName);
+    if (it == model.equations.end() || oldName.contains(QLatin1Char('.'))) {
+        return tr("There is no variable %1.").arg(oldName);
+    }
+    if (to == oldName) {
+        return {};
+    }
+    if (known(to) != model.equations.end() || featureNameTaken(model, to)) {
+        return tr("There is a %1 already.").arg(to);
+    }
+    // Worked out by itself, it says whether the name can stand in an expression.
+    PartModel trial;
+    trial.units = model.units;
+    trial.equations = {{to, QStringLiteral("1"), {}, {}}};
+    applyEquations(trial);
+    if (to.isEmpty() || !trial.equations.front().error.isEmpty()) {
+        return to.isEmpty() ? tr("A variable needs a name.") : trial.equations.front().error;
+    }
+    it->target = to;
+    renameInEquations(model, oldName, to);
+    return {};
 }
 
 void dropLostEquations(PartModel& model, const PartModel& before) {

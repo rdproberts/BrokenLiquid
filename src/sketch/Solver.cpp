@@ -867,10 +867,38 @@ private:
             break;
         }
         case ConstraintType::Symmetric: {
-            if (r.size() != 3 || !isPoint(r[0]) || !isPoint(r[1]) || !line(r[2])) {
+            if (r.size() != 3 || !line(r[2])) {
                 break;
             }
-            const int p = P(r[0]), q = P(r[1]), a = P(line(r[2])->p1), b = P(line(r[2])->p2);
+            const int a = P(line(r[2])->p1), b = P(line(r[2])->p2);
+            Id first = r[0], second = r[1];
+            if (line(first) && line(second)) { // each line's mirror image runs along the other; their ends stay free
+                const int p = P(line(first)->p1), q = P(line(first)->p2), g = P(line(second)->p1), h = P(line(second)->p2);
+                for (const int end : {p, q}) {
+                    add(id, join({pts(p, q), pts(g, h), pts(a, b)}), [end, g, h, a, b](const Vec& v) {
+                        const double dx = v[b] - v[a], dy = v[b + 1] - v[a + 1];
+                        const double nn = std::max(1e-300, dx * dx + dy * dy);
+                        const double off = 2.0 * (dx * (v[end + 1] - v[a + 1]) - dy * (v[end] - v[a])) / nn;
+                        const double x = v[end] + off * dy, y = v[end + 1] - off * dx; // mirrored
+                        const double ux = v[h] - v[g], uy = v[h + 1] - v[g + 1];
+                        return (ux * (y - v[g + 1]) - uy * (x - v[g])) / std::max(1e-300, std::hypot(ux, uy));
+                    });
+                }
+                break;
+            }
+            if (round(first) && round(second)) { // alike, with their centres symmetric
+                Fn r1, r2;
+                std::vector<int> s1, s2;
+                if (!radius(round(first), r1, s1) || !radius(round(second), r2, s2)) {
+                    break;
+                }
+                add(id, join({s1, s2}), [r1, r2](const Vec& v) { return r1(v) - r2(v); });
+                first = round(first)->center, second = round(second)->center;
+            }
+            if (!isPoint(first) || !isPoint(second)) {
+                break;
+            }
+            const int p = P(first), q = P(second);
             const auto slots = join({pts(p, q), pts(a, b)});
             if (c.variant != 1) add(id, slots, [p, q, a, b](const Vec& v) { // the midpoint of p and q lies on the axis
                 const double mx = 0.5 * (v[p] + v[q]), my = 0.5 * (v[p + 1] + v[q + 1]);
@@ -1414,6 +1442,7 @@ SolveResult solve(Sketch& sketch, const SolveOptions& options) {
             }
         }
     }
+    sketch.followDimensions();
     sketch.updatePatterns(); // copies in line with their seeds before they are held to them
     System sys(sketch, 0);
 

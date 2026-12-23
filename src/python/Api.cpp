@@ -2,6 +2,8 @@
 #include "python/WriteCheck.h"
 
 #include "bl/Version.h"
+#include "doc/EdgeProjection.h"
+#include "drawing/Output.h"
 #include "kernel/Measure.h"
 #include "python/Interpreter.h"
 
@@ -21,6 +23,7 @@
 
 #include <QDir>
 #include <QFileInfo>
+#include <QSaveFile>
 
 #include <algorithm>
 #include <cmath>
@@ -33,6 +36,12 @@ namespace bl::python {
 void useModule() {} // makes the linker take this file, and the module with it
 
 void fail(const QString& why) { throw Error(why.toStdString()); }
+
+void warn(const QString& what) {
+    if (PyErr_WarnEx(PyExc_UserWarning, u8(what).c_str(), 2) < 0) {
+        throw py::error_already_set(); // warnings are errors in this run
+    }
+}
 
 Host& host() {
     Host* h = Interpreter::instance().host();
@@ -124,6 +133,10 @@ gp_Pnt pointOf(const py::handle& value) {
 
 py::tuple tupleOf(const gp_XYZ& v) { return py::make_tuple(v.X(), v.Y(), v.Z()); }
 
+py::object rowsOf(const gp_Mat& m) {
+    return py::make_tuple(tupleOf(m.Row(1)), tupleOf(m.Row(2)), tupleOf(m.Row(3)));
+}
+
 QString outputPath(const py::handle& value) {
     const QString file = pathOf(value);
     WriteCheck::confirm(QObject::tr("Write file\n%1").arg(file));
@@ -196,6 +209,21 @@ kernel::MeshQuality qualityFrom(const std::string& name) {
         return kernel::MeshQuality::Fine;
     }
     throw Error("The quality is \"coarse\", \"normal\" or \"fine\", not '" + name + "'.");
+}
+
+kernel::ExportOptions exportOptions(const std::string& quality, const py::object& tolerance, bool mesh) {
+    kernel::ExportOptions options;
+    options.quality = quality.empty() ? kernel::MeshQuality::Normal : qualityFrom(quality);
+    if (!tolerance.is_none()) {
+        options.tolerance = tolerance.cast<double>();
+        if (!(options.tolerance > 0.0) || !std::isfinite(options.tolerance)) {
+            throw Error("The tolerance is how many mm the mesh may be from the shape: more than 0.");
+        }
+    }
+    if (!mesh && (!quality.empty() || !tolerance.is_none())) {
+        warn(QStringLiteral("Quality and tolerance are for meshes: this format keeps the exact shape."));
+    }
+    return options;
 }
 
 void saveDocument(const PyDocument& document, const py::object& path, const py::object& text) {
@@ -369,7 +397,24 @@ void defineShapes(py::module_& m) {
         .def_property_readonly("type", [](const PyFace& f) { return u8(typeOf(f.shape)); },
                                "\"plane\", \"cylinder\", \"cone\", \"sphere\", \"torus\", \"freeform\" ...")
         .def_property_readonly("area", [](const PyFace& f) { return kernel::describe(f.shape).area; }, "mm²")
-        .def_property_readonly("center", [](const PyFace& f) { return tupleOf(centreOf(f.shape).XYZ()); })
+        .def("export_outline", [](const PyFace& f, const py::object& path) {
+            const sketch::Sketch outline = doc::outlineOf(f.shape);
+            if (outline.curves().empty()) {
+                throw Error("Only a flat face has an outline to export.");
+            }
+            const QString to = outputPath(path), suffix = QFileInfo(to).suffix().toLower();
+            if (suffix != QLatin1String("dxf") && suffix != QLatin1String("svg")) {
+                throw Error("Outlines are exported as .dxf or .svg files.");
+            }
+            const QByteArray data = suffix == QLatin1String("svg") ? drawing::svgOf(outline) : drawing::dxfOf(outline);
+            QSaveFile file(to);
+            if (!file.open(QIODevice::WriteOnly) || file.write(data) != data.size() || !file.commit()) {
+                fail(QStringLiteral("Cannot write %1: %2").arg(to, file.errorString()));
+            }
+        }, py::arg("path"), "Saves the edges of a flat face, its holes included, as a DXF or SVG file in millimetres for a laser or "
+           "router: seen from outside, along its longest straight edge, the lower left corner at 0, 0.")
+        .def_property_readonly("center", [](const PyFace& f) { return tupleOf(centreOf(f.shape).XYZ()); },
+                               "Its middle: in the part's coordinates; a component's face in the assembly's, where it was when you asked for it.")
         .def_property_readonly(
             "normal",
             [](const PyFace& f) -> py::object {
@@ -410,7 +455,7 @@ void defineShapes(py::module_& m) {
                 return out;
             },
             "The edges round it; the same filters as Part.edges().")
-        .def("__eq__", [](const PyFace& a, const PyFace& b) { return a.owner == b.owner && a.own.IsSame(b.own); })
+        .def("__eq__", [](const PyFace& a, const PyFace& b) { return a.owner == b.owner && a.own.IsSame(b.own); }, py::is_operator())
         .def("__hash__", [](const PyFace& f) { return TopTools_ShapeMapHasher{}(f.own); })
         .def("__repr__", [](const PyFace& f) {
             return reprOf("Face", [&] { return "<Face " + u8(typeOf(f.shape)) + " " + f.ref.name + ">"; });
@@ -449,7 +494,7 @@ void defineShapes(py::module_& m) {
             "Of circles and arcs; None for others.")
         .def_property_readonly("name", [](const PyEdge& e) { return e.ref().name(); },
                                "The name that finds it again after a rebuild.")
-        .def("__eq__", [](const PyEdge& a, const PyEdge& b) { return a.owner == b.owner && a.own.IsSame(b.own); })
+        .def("__eq__", [](const PyEdge& a, const PyEdge& b) { return a.owner == b.owner && a.own.IsSame(b.own); }, py::is_operator())
         .def("__hash__", [](const PyEdge& e) { return TopTools_ShapeMapHasher{}(e.own); })
         .def("__repr__", [](const PyEdge& e) {
             return reprOf("Edge", [&] { return "<Edge " + u8(typeOf(e.shape)) + " " + e.ref().name() + ">"; });
@@ -579,7 +624,7 @@ PYBIND11_EMBEDDED_MODULE(brokenliquid, m) {
         .def("rebuild", [](const PyDocument& d) { d.get().regenerate(); }, "Builds everything again from scratch.")
         .def("undo", [](const PyDocument& d) { d.get().undo(); })
         .def("redo", [](const PyDocument& d) { d.get().redo(); })
-        .def("__eq__", [](const PyDocument& a, const PyDocument& b) { return a == b; })
+        .def("__eq__", [](const PyDocument& a, const PyDocument& b) { return a == b; }, py::is_operator())
         .def("__hash__", [](const PyDocument& d) { return std::hash<const void*>{}(d.base.data()); })
         .def("__repr__", [](const PyDocument& d) {
             if (!d.base) {
@@ -614,10 +659,14 @@ PYBIND11_EMBEDDED_MODULE(brokenliquid, m) {
             if (!d) {
                 fail(error);
             }
+            if (!error.isEmpty()) { // it is open, but not all of it
+                warn(QFileInfo(file).fileName() + QStringLiteral(": ") + error);
+            }
             return wrap(d);
         },
         py::arg("path"), "Opens a .blpart, .blasm, .bldraw, STEP, IGES, BREP, STL, OBJ or 3MF file; a DXF file as a part with "
-        "the drawing in Sketch1 on the Front plane.");
+        "the drawing in Sketch1 on the Front plane. A STEP assembly comes in as one part with a body for each component; "
+        "see import_assembly().");
     m.def("active", [] { return wrap(host().active()); }, "The document in front; None if there is none.");
     m.def(
         "documents",

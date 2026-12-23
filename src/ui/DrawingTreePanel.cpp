@@ -24,7 +24,7 @@ QString annotationName(const drawing::Annotation& n) {
     case AnnotationType::HoleCallout: return QObject::tr("Hole callout");
     case AnnotationType::Balloon: return QObject::tr("Balloon");
     case AnnotationType::Sketch: return QObject::tr("Sketch");
-    case AnnotationType::Table: return n.bom ? QObject::tr("Bill of Materials") : QObject::tr("Table");
+    case AnnotationType::Table: return n.holes ? QObject::tr("Hole Table") : n.bom ? QObject::tr("Bill of Materials") : QObject::tr("Table");
     }
     return {};
 }

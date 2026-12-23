@@ -35,6 +35,8 @@ bool setModelValue(PartModel& model, const QString& name, const QString& express
 
 // What is wrong with the equations and the configuration in use, a text each.
 QStringList equationProblems(const PartModel& model);
+// The same, and before them the features that did not build with why: what is wrong with the part, as texts.
+QStringList partProblems(const PartModel& model);
 
 // The equation (one without an error) that sets the value `name` ("Sketch1.D1", "Extrude1.Depth"),
 // or null. Whatever the user types for such a value is replaced on the next rebuild.
@@ -48,6 +50,10 @@ std::vector<const Equation*> equationsSetting(const PartModel& model, const QUui
 
 // After a sketch or feature was renamed: rewrites the equations that refer to it.
 void renameInEquations(PartModel& model, const QString& oldName, const QString& newName);
+
+// Gives the variable `oldName` another name, in the equations that use it and the configurations too. Why it cannot
+// have it (there is no such variable, or the name is taken or no name), or empty.
+QString renameVariable(PartModel& model, const QString& oldName, const QString& newName);
 
 // Drops the equations (and configuration cells) of values that were in `before` and are gone because
 // their dimension, sketch or feature was deleted.

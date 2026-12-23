@@ -56,8 +56,14 @@ kernel::NamedShape sweepTool(const SketchFeature& profile, const SketchFeature& 
 kernel::NamedShape sweepTool(const SketchFeature& profile, const TopoDS_Wire& path, bool keepNormal,
                              const std::string& featureKey, QString* error = nullptr);
 kernel::NamedShape loftTool(const std::vector<const SketchFeature*>& profiles, bool ruled,
-                            const std::string& featureKey, QString* error = nullptr);
+                            const std::string& featureKey, QString* error = nullptr,
+                            const std::vector<TopoDS_Wire>& rails = {});
+// The rails of a loft, sketches and curves of `model` as they are in `state`. Empty if one cannot be used, with `error`.
+std::vector<TopoDS_Wire> railWires(const PartModel& model, const std::vector<QUuid>& rails, const BuildState& state,
+                                   QString* error = nullptr);
 
+// Whether a pattern or a mirror can copy the feature. What a copied pattern or mirror copies is copied with it.
+bool canBeCopied(const Feature& feature);
 // The solid a sketch-based feature adds or cuts (extrude, revolve, hole, sweep, loft), made again
 // for `state` (patterns copy it); `cut` and `merge` say how it applies. Null, with `why`, for
 // other features or if it cannot be made.

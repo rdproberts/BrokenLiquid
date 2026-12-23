@@ -300,7 +300,7 @@ void writeOrigin(QXmlStreamWriter& xml, const gp_Trsf& t) {
 
 } // namespace
 
-UrdfResult exportUrdf(const AssemblyModel& model, const QString& name, const QString& path, kernel::MeshQuality quality) {
+UrdfResult exportUrdf(const AssemblyModel& model, const QString& name, const QString& path, const kernel::ExportOptions& options) {
     UrdfResult out;
     std::vector<const Component*> parts;
     std::map<QUuid, int> index;
@@ -414,8 +414,6 @@ UrdfResult exportUrdf(const AssemblyModel& model, const QString& name, const QSt
         Inertia inertia;
     };
     std::map<const doc::PartModel*, PartData> partData;
-    kernel::ExportOptions options;
-    options.quality = quality;
     QStringList weightless;
     for (size_t i = 0; i < n; ++i) {
         const Component& c = *parts[i];

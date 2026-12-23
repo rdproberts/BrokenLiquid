@@ -2,12 +2,17 @@
 
 #include "assembly/AssemblyRebuild.h"
 #include "assembly/Interference.h"
+#include "assembly/Mass.h"
 #include "assembly/MateGeometry.h"
+#include "assembly/SubAssembly.h"
 #include "core/Expression.h"
 
 #include <BRepBndLib.hxx>
 #include <Bnd_Box.hxx>
+#include <QCryptographicHash>
+#include <QDataStream>
 #include <QObject>
+#include <QRegularExpression>
 #include <QSaveFile>
 #include <QTextStream>
 
@@ -101,18 +106,29 @@ public:
     Solids(const AssemblyModel& model, const std::vector<QUuid>& ids) {
         std::map<const doc::PartModel*, std::pair<Bnd_Box, double>> known;
         for (const QUuid& id : ids) {
-            const auto& part = model.component(id)->part;
-            auto [it, fresh] = known.try_emplace(part.get());
-            if (fresh) {
-                for (const auto& body : part->bodies) {
-                    if (!body.shape.IsNull()) {
-                        BRepBndLib::AddOptimal(body.shape, it->second.first, false, false);
+            const auto add = [&](const doc::PartModel& part, const QUuid& inner) {
+                auto [it, fresh] = known.try_emplace(&part);
+                if (fresh) {
+                    for (const auto& body : part.bodies) {
+                        if (!body.shape.IsNull()) {
+                            BRepBndLib::AddOptimal(body.shape, it->second.first, false, false);
+                        }
                     }
+                    it->second.second = thinnest(part);
                 }
-                it->second.second = thinnest(*part);
+                if (!it->second.first.IsVoid()) {
+                    m_solids.push_back({id, inner, it->second.first, it->second.second});
+                }
+            };
+            const Component& c = *model.component(id);
+            if (!c.flexible || !c.assembly) {
+                add(*c.part, {});
+                continue;
             }
-            if (!it->second.first.IsVoid()) {
-                m_solids.push_back({id, it->second.first, it->second.second});
+            for (const Component& inner : c.assembly->components) { // each goes its own way
+                if (!inner.suppressed && inner.part) {
+                    add(*inner.part, inner.id);
+                }
             }
         }
     }
@@ -121,11 +137,16 @@ public:
     double share(const AssemblyModel& from, const AssemblyModel& to) const {
         double most = 0.0;
         for (size_t i = 0; i < m_solids.size(); ++i) {
-            most = std::max(most, to.component(m_solids[i].id)->turned.Magnitude() / kMostTurn);
+            const Component* c = to.component(m_solids[i].id);
+            const Component* inner = c->assembly ? c->assembly->component(m_solids[i].inner) : nullptr;
+            most = std::max({most, c->turned.Magnitude() / kMostTurn, (inner ? inner->turned.Magnitude() : 0.0) / kMostTurn});
         }
         for (size_t i = 0; i < m_solids.size(); ++i) {
             for (size_t j = i + 1; j < m_solids.size(); ++j) {
                 const Solid &a = m_solids[i], &b = m_solids[j];
+                if (a.id == b.id) {
+                    continue; // of one sub-assembly: not compared
+                }
                 const gp_Trsf a0 = at(from, a), b0 = at(from, b), a1 = at(to, a), b1 = at(to, b);
                 // As far as a corner of one goes, seen from the other.
                 const double moves = std::min(farthest(a.box, a1.Inverted() * b1 * b0.Inverted() * a0),
@@ -146,10 +167,15 @@ private:
     static constexpr double kLeast = 0.1;    // mm
     struct Solid {
         QUuid id;
+        QUuid inner; // of a flexible sub-assembly
         Bnd_Box box; // in its part's coordinates
         double thin;
     };
-    static gp_Trsf at(const AssemblyModel& model, const Solid& s) { return model.component(s.id)->placement.trsf(); }
+    static gp_Trsf at(const AssemblyModel& model, const Solid& s) {
+        const Component* c = model.component(s.id);
+        const Component* inner = c->assembly ? c->assembly->component(s.inner) : nullptr;
+        return inner ? c->placement.trsf() * inner->placement.trsf() : c->placement.trsf();
+    }
     static double farthest(const Bnd_Box& box, const gp_Trsf& move) {
         const gp_Pnt low = box.CornerMin(), high = box.CornerMax();
         double most = 0.0;
@@ -162,7 +188,62 @@ private:
     std::vector<Solid> m_solids;
 };
 
+// The mates and which components there are, for telling when they have changed.
+QByteArray makingOf(const AssemblyModel& model) {
+    QByteArray text;
+    QDataStream out(&text, QIODevice::WriteOnly);
+    const auto side = [&out](const MateRef& r) {
+        out << int(r.kind) << r.component << r.plane << QByteArray::fromStdString(r.face.name) << QByteArray::fromStdString(r.edge.name());
+    };
+    for (const Component& c : model.components) {
+        out << c.id << c.fixed << c.suppressed << c.configuration;
+        if (c.flexible) { // recordings from before there were any stay good
+            out << QByteArray("flexible");
+        }
+    }
+    for (const Mate& m : model.mates) {
+        out << m.id << int(m.type) << int(m.alignment) << m.flip << m.value << m.value2 << m.limited << m.minimum << m.maximum << m.suppressed;
+        side(m.refs[0]);
+        side(m.refs[1]);
+    }
+    return QCryptographicHash::hash(text, QCryptographicHash::Sha1);
+}
+
+std::vector<std::array<double, 4>> partsOf(const AssemblyModel& model) {
+    std::map<const doc::PartModel*, std::array<double, 4>> known;
+    std::vector<std::array<double, 4>> out;
+    for (const Component& c : model.components) {
+        const auto [it, fresh] = known.try_emplace(c.part.get());
+        if (fresh && c.part) {
+            const MassSummary m = massOf(c);
+            it->second = {m.volume, m.centreOfVolume.X(), m.centreOfVolume.Y(), m.centreOfVolume.Z()};
+        }
+        out.push_back(it->second);
+    }
+    return out;
+}
+
 } // namespace
+
+bool outOfDate(const AssemblyModel& model, const Recording& recording) {
+    if (recording.made.isEmpty()) {
+        return false;
+    }
+    if (recording.made != makingOf(model) || recording.stood.size() != model.components.size()) {
+        return true;
+    }
+    for (size_t i = 0; i < model.components.size(); ++i) {
+        const Placement &now = model.components[i].placement, &was = recording.stood[i];
+        if (!now.position.IsEqual(was.position, 1e-4) || std::abs(now.rotation.Dot(was.rotation)) < 1.0 - 1e-10) {
+            return true;
+        }
+    }
+    const auto parts = partsOf(model);
+    return !std::ranges::equal(parts, recording.parts, [](const auto& a, const auto& b) {
+        return std::abs(a[0] - b[0]) <= 1e-6 * std::max(1.0, std::abs(b[0])) && std::abs(a[1] - b[1]) < 1e-4 && std::abs(a[2] - b[2]) < 1e-4 &&
+               std::abs(a[3] - b[3]) < 1e-4;
+    });
+}
 
 const MotionStudy* studyOf(const AssemblyModel& model, const QUuid& id) {
     for (const auto& study : model.studies) {
@@ -184,7 +265,7 @@ QString motorError(const AssemblyModel& model, const Motor& motor) {
     }
     if (std::none_of(m->refs.begin(), m->refs.end(), [&](const MateRef& side) {
             const auto* c = model.component(side.component);
-            return c && !c->fixed && !c->suppressed && !c->isCopy();
+            return c && (!c->fixed || c->flexible) && !c->suppressed && !c->isCopy();
         })) {
         return QObject::tr("The mate has no moving component. Free one side first.");
     }
@@ -243,16 +324,19 @@ std::shared_ptr<const Recording> recordMotion(const AssemblyModel& model, const 
     current.exploded = {};
     for (const auto& c : current.components) {
         out->components.push_back(c.id);
+        out->stood.push_back(c.placement);
+        for (const auto& [id, at] : c.inside) {
+            out->inside.emplace_back(c.id, id);
+        }
     }
+    out->made = makingOf(model);
+    out->parts = partsOf(model);
+    std::vector<double> heldFrom(study.motors.size(), -1); // when a motor first asked for more than its mate's limits
     std::vector<double> previous;
     for (const auto& motor : study.motors) {
         auto& mate = *current.mate(motor.mate);
         if (mate.type == MateType::Concentric) {
-            const auto at = [&](int i) {
-                const auto* c = current.component(mate.refs[i].component);
-                return c ? c->placement.trsf() : gp_Trsf();
-            };
-            mate.lock = Placement::of(at(0).Inverted() * at(1));
+            lockWhereTheyAre(current, mate);
         }
         const bool measuredStart = mate.type == MateType::Hinge || mate.limited;
         double stands = measuredStart ? measured(current, mate).value_or(mate.value)
@@ -279,6 +363,17 @@ std::shared_ptr<const Recording> recordMotion(const AssemblyModel& model, const 
             return out;
         }
     }
+    const auto tellHeld = [&] {
+        QStringList held;
+        for (size_t i = 0; i < heldFrom.size(); ++i) {
+            if (heldFrom[i] >= 0) {
+                held << QObject::tr("The motor of %1 asks for more than its limits allow, first at %2 s: it is held there.")
+                            .arg(model.mate(study.motors[i].mate)->name)
+                            .arg(heldFrom[i]);
+            }
+        }
+        out->notes = held.join(QLatin1Char('\n'));
+    };
     double blocked = 0;
     std::vector<gp_XYZ> turned(current.components.size()); // since the start, turns counted
     const double intervals = study.seconds * study.fps;
@@ -291,6 +386,7 @@ std::shared_ptr<const Recording> recordMotion(const AssemblyModel& model, const 
         const double t = std::min(study.seconds, double(frame) / study.fps);
         const auto stop = [&](const QString& message) {
             out->stopped = QObject::tr("Stopped at frame %1 (%2 s). %3").arg(frame).arg(t).arg(message);
+            tellHeld();
             return out;
         };
         std::vector<double> wanted;
@@ -304,7 +400,11 @@ std::shared_ptr<const Recording> recordMotion(const AssemblyModel& model, const 
                 return stop(why.isEmpty() ? QObject::tr("Check the motor value.") : why);
             }
             if (m.limited) {
+                const double asked = *v;
                 *v = std::clamp(*v, std::min(m.minimum, m.maximum), std::max(m.minimum, m.maximum));
+                if (std::abs(asked - *v) > 1e-9 && heldFrom[wanted.size()] < 0) {
+                    heldFrom[wanted.size()] = t;
+                }
             }
             const double step = linear ? 1e8 : 15.0;
             const double n = std::ceil(std::abs(*v - previous[wanted.size()]) / step);
@@ -419,7 +519,11 @@ std::shared_ptr<const Recording> recordMotion(const AssemblyModel& model, const 
         for (const auto& c : current.components) {
             saved.poses.push_back(c.placement);
         }
+        for (const auto& [id, inner] : out->inside) {
+            saved.inside.push_back(current.component(id)->inside.at(inner));
+        }
     }
+    tellHeld();
     return out;
 }
 
@@ -436,6 +540,17 @@ bool restoreFrame(AssemblyModel& model, const Recording& recording, int frame) {
     }
     for (size_t i = 0; i < positions.size(); ++i) {
         model.component(recording.components[i])->placement = positions[i];
+    }
+    const auto& inside = recording.frames[frame].inside;
+    for (size_t i = 0; i < std::min(inside.size(), recording.inside.size()); ++i) {
+        if (Component* c = model.component(recording.inside[i].first); c && c->flexible) {
+            c->inside[recording.inside[i].second] = inside[i];
+        }
+    }
+    for (Component& c : model.components) {
+        if (c.flexible) {
+            flex(c);
+        }
     }
     model.exploded = {};
     explode(model);
@@ -500,15 +615,27 @@ std::vector<double> motionValues(const Recording& recording, const MotionPlot& p
     return values;
 }
 
-bool exportMotionCsv(const Recording& recording, const QString& file, QString* error) {
+bool exportMotionCsv(const AssemblyModel& model, const Recording& recording, const QString& file, QString* error) {
     QSaveFile output(file);
     if (output.open(QIODevice::WriteOnly | QIODevice::Text)) {
         QTextStream text(&output);
         text.setRealNumberPrecision(17);
         text << "time_s,contact";
+        std::set<QString> used;
         for (const auto& id : recording.components) {
+            const Component* c = model.component(id);
+            const QString own = c ? c->name : id.toString(QUuid::WithoutBraces); // deleted since
+            QString name = own;
+            for (int n = 2; !used.insert(name).second; ++n) {
+                name = QStringLiteral("%1 (%2)").arg(own).arg(n);
+            }
+            if (name.contains(QRegularExpression(QStringLiteral("[,;\"\\r\\n]")))) {
+                name = QLatin1Char('"') + name.replace(QLatin1Char('"'), QLatin1String("\"\"")) + QLatin1Char('"');
+            }
+            const bool quoted = name.startsWith(QLatin1Char('"'));
+            const QString before = quoted ? name.chopped(1) : name, after = quoted ? QStringLiteral("\"") : QString();
             for (const auto* field : {"x_mm", "y_mm", "z_mm", "qx", "qy", "qz", "qw"}) {
-                text << ',' << id.toString(QUuid::WithoutBraces) << '.' << field;
+                text << ',' << before << '.' << field << after;
             }
         }
         text << '\n';

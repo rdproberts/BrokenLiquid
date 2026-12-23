@@ -34,7 +34,7 @@ public:
     void cancel() override;
 
     // From the graphics area, the Assembly Tree or a script: for the step being made.
-    void pickComponent(const QUuid& component);
+    void pickComponent(const QUuid& component, const QUuid& inner = {}); // `inner`: one component of that sub-assembly
     void pickDirection(const assembly::MateRef& ref);
     void setDistance(double mm);
     void newStep();
@@ -55,6 +55,7 @@ private:
     int m_current = 0;
     std::vector<bool> m_directed; // whether each step has had its direction picked
     bool m_directionActive = false;
+    bool m_pickInside = false; // clicks take parts of sub-assemblies
     SelectionBox* m_componentBox = nullptr;
     SelectionBox* m_directionBox = nullptr;
     bool m_selecting = false;

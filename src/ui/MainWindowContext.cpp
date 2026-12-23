@@ -6,7 +6,9 @@
 #include "assembly/AssemblyDocument.h"
 #include "core/Settings.h"
 #include "doc/Document.h"
+#include "doc/EdgeProjection.h"
 #include "doc/Rebuild.h"
+#include "drawing/Output.h"
 #include "kernel/Naming.h"
 #include "render/OcctViewer.h"
 #include "ui/AssemblyTreePanel.h"
@@ -25,8 +27,13 @@
 
 #include <QApplication>
 #include <QCursor>
+#include <QDir>
+#include <QFileDialog>
+#include <QFileInfo>
 #include <QMenu>
+#include <QMessageBox>
 #include <QMouseEvent>
+#include <QSaveFile>
 #include <QStatusBar>
 #include <QTimer>
 
@@ -97,7 +104,7 @@ void MainWindow::registerContextCommands() {
             tr("Start the last command again"), [this] {
                 const QString id = repeatable();
                 if (id.isEmpty() || m_command) {
-                    showStatus(tr("There is no command to repeat."));
+                    refuse(tr("There is no command to repeat."));
                 } else {
                     m_registry->trigger(id);
                 }
@@ -107,7 +114,7 @@ void MainWindow::registerContextCommands() {
                 if (const doc::Feature* f = pickedFeature()) {
                     editFeature(f->id);
                 } else {
-                    showStatus(tr("Select a face first."));
+                    refuse(tr("Select a face first."));
                 }
             });
     command("edit.featureSketch", tr("Edit Sketch"), "edit-sketch", QKeySequence(), KeyScope::Window,
@@ -116,13 +123,41 @@ void MainWindow::registerContextCommands() {
                 if (f && !f->sketchesUsed().empty()) {
                     editSketch(f->sketchesUsed().front());
                 } else {
-                    showStatus(tr("Select a face first."));
+                    refuse(tr("Select a face first."));
                 }
+            });
+    command("file.exportFace", tr("Export Face Outline…"), "export-dxf", QKeySequence(), KeyScope::Window,
+            tr("Save the outline of the selected flat face, its holes included, as a DXF or SVG file for cutting"), [this] {
+                const auto picks = m_activeView && m_activeView->viewer() ? m_activeView->viewer()->selection()
+                                                                         : std::vector<render::OcctViewer::Pick>();
+                const auto pick = std::ranges::find_if(picks, [](const render::OcctViewer::Pick& p) {
+                    return !p.shape.IsNull() && p.shape.ShapeType() == TopAbs_FACE;
+                });
+                const ::bl::sketch::Sketch outline = pick == picks.end() ? ::bl::sketch::Sketch() : doc::outlineOf(TopoDS::Face(pick->shape));
+                if (outline.curves().empty()) {
+                    refuse(tr("Select a flat face first."));
+                    return;
+                }
+                const QDir dir(QString::fromStdString(Settings::global().get<std::string>("files.lastDir", "")));
+                const QString path = QFileDialog::getSaveFileName(this, tr("Export Face Outline"), dir.filePath(tr("outline") + ".dxf"),
+                                                                  tr("DXF (*.dxf);;SVG (*.svg)"));
+                if (path.isEmpty()) {
+                    return;
+                }
+                rememberFolder(path);
+                const bool svg = QFileInfo(path).suffix().compare(QLatin1String("svg"), Qt::CaseInsensitive) == 0;
+                const QByteArray data = svg ? drawing::svgOf(outline) : drawing::dxfOf(outline);
+                QSaveFile file(path);
+                if (!file.open(QIODevice::WriteOnly) || file.write(data) != data.size() || !file.commit()) {
+                    QMessageBox::warning(this, tr("Export Face Outline"), tr("Cannot write %1: %2").arg(path, file.errorString()));
+                    return;
+                }
+                showStatus(tr("Saved the outline, %n curve(s).", nullptr, static_cast<int>(outline.curves().size())));
             });
     command("edit.hide", tr("Hide"), "hide", QKeySequence(), KeyScope::Window, tr("Hide the selected bodies or components"), [this] {
         const QList<QUuid> ids = m_activeView && m_activeView->viewer() ? m_activeView->selectedBodies() : QList<QUuid>();
         if (ids.isEmpty()) {
-            showStatus(tr("Select what to hide first."));
+            refuse(tr("Select what to hide first."));
         } else if (activeAssembly()) {
             editComponents(tr("Hide Components"), ids, [](assembly::Component& c) { c.hidden = true; });
         } else {
@@ -159,7 +194,7 @@ void MainWindow::registerContextCommands() {
                 if (activeDocument() && m_activeView->viewer() && !m_activeView->selectedBodies().isEmpty()) {
                     recolorBodies(m_activeView->selectedBodies());
                 } else {
-                    showStatus(tr("Select a body first."));
+                    refuse(tr("Select a body first."));
                 }
             });
 }
@@ -242,6 +277,9 @@ QStringList MainWindow::contextCommands() {
         ids << QStringLiteral("features.plane") << QStringLiteral("features.point");
     }
     ids << QStringLiteral("evaluate.measure") << QStringLiteral("edit.appearance") << QStringLiteral("edit.hide");
+    if (flat) {
+        ids << QStringLiteral("file.exportFace");
+    }
     return ids;
 }
 
@@ -291,7 +329,8 @@ void MainWindow::showQuickBar(const QPoint& global) {
         add({QStringLiteral("drawing.modelView"), QStringLiteral("drawing.projected"), QStringLiteral("drawing.section"),
              QStringLiteral("drawing.detail"), QStringLiteral("annotate.dimension"), QStringLiteral("annotate.note")});
         add({QStringLiteral("annotate.holeCallout"), QStringLiteral("annotate.centreMark"), QStringLiteral("annotate.centreline"),
-             QStringLiteral("annotate.balloon"), QStringLiteral("annotate.bom"), QStringLiteral("annotate.arrange")});
+             QStringLiteral("annotate.balloon"), QStringLiteral("annotate.bom"), QStringLiteral("annotate.holeTable"),
+             QStringLiteral("annotate.arrange")});
     } else if (activeAssembly()) {
         add({QStringLiteral("assembly.insert"), QStringLiteral("assembly.mate"), QStringLiteral("assembly.move"), QStringLiteral("assembly.rotate"),
              QStringLiteral("assembly.interference"), QStringLiteral("evaluate.measure")});

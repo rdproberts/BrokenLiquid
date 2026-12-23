@@ -1,4 +1,5 @@
 #include "drawing/AutoDrawing.h"
+#include "drawing/HoleTable.h"
 
 #include "assembly/Bom.h"
 #include "doc/Rebuild.h"
@@ -571,6 +572,26 @@ P2 cornerFor(const DrawingModel& model, const Sheet& sheet, const Annotation& ta
 
 } // namespace
 
+namespace {
+
+// In its corner, else wherever there is room.
+QUuid placeTable(DrawingModel& model, Sheet& sheet, Annotation table) {
+    const Box2 size = sizeOf(model, sheet, table);
+    const P2 half{0.5 * size.width(), -0.5 * size.height()};
+    table.place = cornerFor(model, sheet, table);
+    const Box2 there = size.moved(table.place - P2{0.0, size.height()});
+    if (std::any_of(sheet.views.begin(), sheet.views.end(),
+                    [&](const View& v) { return takenBy(model, sheet, v).overlaps(there); })) {
+        if (const std::optional<P2> middle = freePlace(model, sheet, size.width(), size.height(), table.place + half)) {
+            table.place = *middle - half;
+        }
+    }
+    sheet.annotations.push_back(std::move(table));
+    return sheet.annotations.back().id;
+}
+
+} // namespace
+
 QUuid addBom(DrawingModel& model, Sheet& sheet, const QUuid& id, assembly::BomKind kind) {
     const View* view = sheet.view(id);
     if (!view || (!view->assembly && (!view->part || doc::cutList(*view->part).empty()))) {
@@ -581,19 +602,24 @@ QUuid addBom(DrawingModel& model, Sheet& sheet, const QUuid& id, assembly::BomKi
     table.view = id;
     table.bom = true;
     table.bomKind = kind;
-    const Box2 size = sizeOf(model, sheet, table);
-    const P2 half{0.5 * size.width(), -0.5 * size.height()};
-    table.place = cornerFor(model, sheet, table);
-    // In its corner, else wherever there is room.
-    const Box2 there = size.moved(table.place - P2{0.0, size.height()});
-    if (std::any_of(sheet.views.begin(), sheet.views.end(),
-                    [&](const View& v) { return takenBy(model, sheet, v).overlaps(there); })) {
-        if (const std::optional<P2> middle = freePlace(model, sheet, size.width(), size.height(), table.place + half)) {
-            table.place = *middle - half;
-        }
+    return placeTable(model, sheet, std::move(table));
+}
+
+QUuid addHoleTable(DrawingModel& model, Sheet& sheet, const QUuid& id) {
+    const View* view = sheet.view(id);
+    if (!view) {
+        return {};
     }
-    sheet.annotations.push_back(table);
-    return table.id;
+    Annotation table;
+    table.type = AnnotationType::Table;
+    table.view = id;
+    table.bom = false;
+    table.holes = true;
+    followHoles(model, *view, table);
+    if (!table.holeList || table.holeList->tags.empty()) {
+        return {};
+    }
+    return placeTable(model, sheet, std::move(table));
 }
 
 std::vector<QUuid> autoBalloons(DrawingModel& model, Sheet& sheet, const QUuid& id) {
@@ -756,6 +782,16 @@ bool autoDrawing(DrawingModel& model, Sheet& sheet, const QString& file, assembl
         }
     }
     std::vector<QUuid> added;
+    QUuid holes;
+    if (options.dimensions && !assembly) {
+        // Many different holes: a table of them, instead of leaders and chains across each other.
+        for (const QUuid& id : {layout.front, layout.across, layout.beside}) {
+            const View* v = sheet.view(id);
+            if (holes.isNull() && v && wantsHoleTable(*v, holesIn(model, *v, study))) {
+                holes = addHoleTable(model, sheet, id);
+            }
+        }
+    }
     if (options.dimensions) {
         if (assembly) {
             addOverall(sheet, *sheet.view(layout.front), true, true, added);
@@ -781,7 +817,7 @@ bool autoDrawing(DrawingModel& model, Sheet& sheet, const QString& file, assembl
         papers = {Paper::AnsiA, Paper::AnsiB, Paper::AnsiC};
     }
     const bool balloons = assembly && options.dimensions;
-    const QUuid table = balloons ? addBom(model, sheet, layout.front) : QUuid{};
+    const QUuid table = balloons ? addBom(model, sheet, layout.front) : holes;
     struct Try {
         Paper paper;
         double scale;

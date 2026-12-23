@@ -64,6 +64,14 @@ std::vector<kernel::ThumbnailItem> itemsOf(const doc::DocumentBase& document) {
         assembly::AssemblyModel shown = a->model(); // where the window shows them: moved by the exploded view
         for (assembly::Component& c : shown.components) {
             c.placement = assembly::Placement::of(c.shown());
+            if (c.apart) {
+                const auto moved = std::make_shared<assembly::AssemblyModel>(*c.apart->assembly);
+                for (assembly::Component& inner : moved->components) {
+                    inner.placement = assembly::Placement::of(inner.shown());
+                }
+                c.assembly = moved;
+                c.part = c.apart->part;
+            }
         }
         const assembly::AssemblyExport whole = assembly::exportOf(shown, false);
         for (const kernel::StepInstance& instance : whole.instances) {

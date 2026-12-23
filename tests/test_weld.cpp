@@ -63,7 +63,9 @@ TEST(Weld, MitresAndDrawing) {
     auto rows = drawing::tableRows(drawing, sheet, sheet.annotations.back());
     ASSERT_EQ(rows.size(), 3u);
     EXPECT_EQ(rows.at(1).at(1), QStringLiteral("120.00"));
-    EXPECT_EQ(rows.at(2).back(), QStringLiteral("2"));
+    EXPECT_EQ(rows.at(0).back(), QStringLiteral("CUTS"));
+    EXPECT_EQ(rows.at(2).back(), QStringLiteral("opposed"));
+    EXPECT_EQ(rows.at(2).at(rows.at(2).size() - 2), QStringLiteral("2"));
 }
 
 TEST(Weld, ButtAndTrim) {
@@ -81,8 +83,12 @@ TEST(Weld, ButtAndTrim) {
     trim.weld.member = m.bodies[0].id;
     trim.weld.other = m.bodies[1].id;
     trim.weld.gap = 2;
+    const auto built = [&m] {
+        return std::ranges::none_of(m.features, [](const doc::Feature& f) { return f.state == doc::FeatureState::Error; });
+    };
+    EXPECT_EQ(m.features[1].state, doc::FeatureState::Warning); // they run through each other until they are trimmed
     doc::rebuild(m);
-    ASSERT_TRUE(bench::allBuilt(m));
+    ASSERT_TRUE(built());
     EXPECT_NEAR(m.bodies[0].stock->length, 88, 1e-6);
     const auto& side = m.bodies[1].named;
     for (const auto& [face, name] : side.faces) {
@@ -94,7 +100,7 @@ TEST(Weld, ButtAndTrim) {
     ASSERT_TRUE(trim.weld.face);
     trim.weld.other = {};
     doc::rebuild(m);
-    ASSERT_TRUE(bench::allBuilt(m));
+    ASSERT_TRUE(built());
     EXPECT_NEAR(m.bodies[0].stock->length, 108, 1e-6);
 }
 

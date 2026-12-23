@@ -10,6 +10,8 @@
 
 #include "sketch/Sketch.h"
 
+#include "sketch/LeftOut.h"
+
 #include <string>
 #include <string_view>
 
@@ -20,7 +22,7 @@ struct SvgImport {
     int arcs = 0; // circles included
     int splines = 0;
     int ellipses = 0; // whole and partial
-    int skipped = 0;  // text, pictures and copies of what is not in the file, left out
+    LeftOut leftOut;  // text, pictures and copies of what is not in the file
     std::string error; // empty when the file could be read
 
     int curves() const { return lines + arcs + splines + ellipses; }

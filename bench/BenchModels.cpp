@@ -39,7 +39,7 @@ doc::PartModel scannedBlock() {
 doc::Comparison fitBlock(doc::PartModel& m) {
     const doc::PointPairs pairs{{{50, 3, 2}, {0, 0, 0}}, {{50, 43, 2}, {40, 0, 0}},
                                 {{10, 3, 2}, {0, 40, 0}}};
-    m.scan = doc::alignCloud(m, pairs, 10);
+    m.scan = doc::alignCloud(m, pairs, 10).scan;
     return doc::compareCloud(m);
 }
 

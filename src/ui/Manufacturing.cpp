@@ -83,14 +83,27 @@ public:
                 m_info->setText(tr("Complete at least three point pairs first."));
                 return;
             }
-            replace(m_view, doc::alignCloud(model(), m_pairs, 40));
+            const auto aligned = doc::alignCloud(model(), m_pairs, 40);
+            replace(m_view, aligned.scan);
             m_view->viewer()->fitAll();
+            QString text = tr("Within %1 mm (RMS), at most %2 mm").arg(aligned.rms, 0, 'g', 3).arg(aligned.maximum, 0, 'g', 3);
+            if (aligned.outliers > 0) {
+                text += tr("\n%n stray point(s) left out", nullptr, int(aligned.outliers));
+            }
+            if (!aligned.settled) {
+                text += tr("\nStill moving: align again to go on.");
+            }
+            if (!aligned.doubt.isEmpty()) {
+                text += QLatin1Char('\n') + aligned.doubt;
+            }
+            m_info->setWordWrap(true);
+            m_info->setText(text);
         });
         m_compare = button(tr("Compare to faces"), [this] {
             auto c = doc::compareCloud(model());
             m_view->displayScan(&c);
-            m_info->setText(tr("Blue 0 to red %1 mm\nMean %2 mm, RMS %3 mm")
-                                .arg(c.maximum, 0, 'g', 5).arg(c.mean, 0, 'g', 5).arg(c.rms, 0, 'g', 5));
+            m_info->setText(tr("Blue 0 to red %1 mm\nMean %2 mm, RMS %3 mm\nUp to %4 mm outside and %5 mm inside")
+                                .arg(c.maximum, 0, 'g', 5).arg(c.mean, 0, 'g', 5).arg(c.rms, 0, 'g', 5).arg(c.outside, 0, 'g', 5).arg(c.inside, 0, 'g', 5));
         });
         button(tr("Restore point colours"), [this] { m_view->displayScan(); });
         m_remove = button(tr("Remove scan"), [this] { replace(m_view, {}); });
@@ -205,7 +218,7 @@ void DocumentView::displayScan(const doc::Comparison* comparison) {
         for (const auto& p : m_scan->points) {
             auto color = p.color.isValid() ? p.color : QColor(0, 150, 220);
             if (comparison) {
-                const double t = comparison->distances[index++] / std::max(1e-9, comparison->maximum);
+                const double t = std::abs(comparison->distances[index++]) / std::max(1e-9, comparison->maximum);
                 color = QColor::fromHsvF(float((1 - t) * 2 / 3), 1, 1);
             }
             points->AddVertex(p.point, Quantity_Color(color.redF(), color.greenF(), color.blueF(),

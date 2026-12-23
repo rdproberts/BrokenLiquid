@@ -198,14 +198,29 @@ void MotionCommand::load(const QUuid& id) {
         button(chart, tr("Export CSV"), [this] {
             const auto file = QFileDialog::getSaveFileName(m_bar, tr("Motion results"), {}, tr("CSV (*.csv)"));
             QString error;
-            if (!file.isEmpty() && !exportMotionCsv(*m_study.result, file, &error)) {
+            if (!file.isEmpty() && !exportMotionCsv(m_host.activeView()->assembly()->committed(), *m_study.result, file, &error)) {
                 m_host.panel().setMessage(error);
             }
         });
         button(chart, tr("Export PNG frames"), [this] { exportFrames(); });
         showFrame(0);
     }
-    panel.setMessage(result ? result->stopped : tr("Add a motor and record the study."));
+    showOutcome();
+}
+
+// How the recording went, and whether it still shows the assembly as it is.
+void MotionCommand::showOutcome() {
+    const auto& result = m_study.result;
+    if (!result) {
+        m_host.panel().setMessage(tr("Add a motor and record the study."));
+        return;
+    }
+    QStringList say{result->stopped, result->notes};
+    if (outOfDate(m_host.activeView()->assembly()->committed(), *result)) {
+        say.prepend(tr("The assembly has changed since this was recorded. Record it again."));
+    }
+    say.removeAll(QString());
+    m_host.panel().setMessage(say.join(QLatin1Char('\n')));
 }
 
 void MotionCommand::showMotors() {
@@ -349,6 +364,10 @@ void MotionCommand::record() {
             study.solids.push_back(item->data(Qt::UserRole).toUuid());
         }
     }
+    if (study.solids.size() == 1) {
+        m_host.panel().setMessage(tr("Contact is between two components or more: check another one."));
+        return;
+    }
     QProgressDialog progress(tr("Recording motion…"), tr("Cancel"), 0, 100, m_bar);
     progress.setWindowModality(Qt::WindowModal);
     progress.setMinimumDuration(800);
@@ -488,7 +507,7 @@ void MotionCommand::plot() {
     }
     m_graph->values = motionValues(*m_study.result, spec);
     m_graph->update();
-    m_host.panel().setMessage(m_study.result->stopped);
+    showOutcome();
 }
 
 void MotionCommand::exportFrames() {

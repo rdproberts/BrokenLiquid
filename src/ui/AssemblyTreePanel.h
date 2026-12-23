@@ -47,6 +47,7 @@ signals:
     void visibilityRequested(const QList<QUuid>& components, bool visible);
     void isolateRequested(const QList<QUuid>& components); // hide the others; none: show everything
     void suppressRequested(const QList<QUuid>& components, bool suppressed);
+    void flexibleRequested(const QList<QUuid>& components, bool flexible);
     void transparencyRequested(const QList<QUuid>& components, bool transparent);
     void configurationRequested(const QUuid& component, const QString& name);
     void componentRenameRequested(const QUuid& component, const QString& name);
@@ -58,6 +59,7 @@ signals:
     void mateDeleteRequested(const QList<QUuid>& mates);
     void patternEditRequested(const QUuid& pattern);
     void patternSuppressRequested(const QUuid& pattern, bool suppressed);
+    void patternFillRequested(const QUuid& pattern); // the copies left out back in
     void patternRenameRequested(const QUuid& pattern, const QString& name);
     void patternDeleteRequested(const QUuid& pattern);
     void explodeRequested(const QUuid& view, bool explode); // show it exploded, or collapse it

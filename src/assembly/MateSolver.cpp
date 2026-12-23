@@ -1375,6 +1375,25 @@ bool supports(MateType type, Primitive::Kind first, Primitive::Kind second, std:
     return termsOf(m, terms, why);
 }
 
+Matters whatMatters(const Mate& mate) {
+    std::vector<Term> as;
+    if (!termsOf(mate, as, nullptr)) {
+        return {true, true}; // it says why it cannot work
+    }
+    const auto differs = [&as](const Mate& other) {
+        std::vector<Term> terms;
+        termsOf(other, terms, nullptr);
+        return !std::ranges::equal(as, terms, [](const Term& a, const Term& b) {
+            return a.kind == b.kind && a.parts == b.parts && a.point == b.point && a.direction == b.direction && a.value == b.value &&
+                   a.sign == b.sign && a.across == b.across && a.size == b.size && a.zero == b.zero && a.low == b.low && a.high == b.high;
+        });
+    };
+    Mate flipped = mate, turned = mate;
+    flipped.flip = !mate.flip;
+    turned.alignment = mate.alignment == Alignment::Aligned ? Alignment::AntiAligned : Alignment::Aligned;
+    return {differs(flipped), differs(turned)};
+}
+
 Orientation closestOrientation(const Mate& mate, const std::vector<Part>& parts, std::optional<bool> side) {
     std::vector<Pose> poses;
     for (const Part& p : parts) {

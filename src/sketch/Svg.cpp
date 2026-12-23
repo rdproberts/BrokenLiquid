@@ -461,8 +461,10 @@ private:
                     level.skip = true;
                 } else if (leftOut(tag.name)) {
                     level.skip = true;
-                    if (tag.name == "text" || tag.name == "image" || tag.name == "foreignObject") {
-                        ++m_result.skipped;
+                    if (tag.name == "text" || tag.name == "foreignObject") {
+                        m_result.leftOut.add("text");
+                    } else if (tag.name == "image") {
+                        m_result.leftOut.add("picture");
                     }
                 } else {
                     if (const auto t = tag.get("transform")) {
@@ -488,12 +490,12 @@ private:
     void copy(const Tag& use, Affine t, int depth) {
         std::string_view name = trimmed(use.get("href").value_or(""));
         if (!name.starts_with('#') || depth >= kMaxDepth) {
-            ++m_result.skipped;
+            m_result.leftOut.add("copy of what is not in the file");
             return;
         }
         const auto found = elements().find(std::string(name.substr(1)));
         if (found == elements().end()) {
-            ++m_result.skipped;
+            m_result.leftOut.add("copy of what is not in the file");
             return;
         }
         t = t * Affine{1, 0, 0, 1, use.number("x"), use.number("y")};
@@ -711,7 +713,7 @@ private:
         }
         const Id id = m_sketch.addSpline(p, false, static_cast<int>(p.size()) - 1);
         if (!id) {
-            ++m_result.skipped;
+            m_result.leftOut.add("damaged curve");
             return;
         }
         ends(id);

@@ -6,6 +6,10 @@
 #include "doc/EdgeProjection.h"
 #include "doc/Rebuild.h"
 
+#include <BRep_Tool.hxx>
+#include <NCollection_IndexedMap.hxx>
+#include <TopExp.hxx>
+#include <TopTools_ShapeMapHasher.hxx>
 #include <TopoDS.hxx>
 
 #include <QObject>
@@ -31,6 +35,10 @@ QString referenceState(const Link& link) {
 }
 
 QString geometryName(const Link& link) {
+    if (link.kind == Link::Kind::Projection && !link.face.isNull()) {
+        return (link.offset ? QObject::tr("Offset %1 mm").arg(link.offset) : QObject::tr("Projection")) +
+               QStringLiteral(" — ") + QObject::tr("all edges of %1").arg(QString::fromStdString(link.face.name));
+    }
     if (link.kind == Link::Kind::Projection) {
         QStringList names;
         for (const auto& e : link.edges) {
@@ -95,15 +103,42 @@ QString resolve(const AssemblyModel& a, const Component& owner, doc::PartModel& 
             return QObject::tr("Choose a sketch for the projected edges.");
         }
         std::vector<TopoDS_Edge> edges;
-        for (const auto& ref : r.edges) {
-            const auto match = kernel::resolveEdge(shapes, ref);
+        std::vector<kernel::EdgeRef> refs = r.edges;
+        if (!r.face.isNull()) { // all the edges the face has now
+            const auto match = kernel::resolve(shapes, r.face);
             if (match.status == kernel::RefStatus::Missing) {
-                return QObject::tr("A projected edge is missing. Pick the edges again.");
+                return QObject::tr("The projected face is gone. Pick the face again.");
             }
             note(match.status);
-            edges.push_back(TopoDS::Edge(match.edge.Moved(TopLoc_Location(transform))));
+            refs.clear();
+            NCollection_IndexedMap<TopoDS_Shape, TopTools_ShapeMapHasher> rim;
+            TopExp::MapShapes(match.face, TopAbs_EDGE, rim);
+            const auto body = std::ranges::find_if(shapes, [&match](const kernel::NamedShape* s) {
+                return std::ranges::any_of(s->faces, [&match](const auto& f) { return f.first.IsSame(match.face); });
+            });
+            if (body == shapes.end()) {
+                return QObject::tr("The projected face is gone. Pick the face again.");
+            }
+            for (const TopoDS_Shape& shape : rim) {
+                const TopoDS_Edge edge = TopoDS::Edge(shape);
+                if (BRep_Tool::Degenerated(edge)) {
+                    continue;
+                }
+                refs.push_back(kernel::edgeReferenceTo(**body, edge));
+                edges.push_back(TopoDS::Edge(edge.Moved(TopLoc_Location(transform))));
+            }
+        } else {
+            for (const auto& ref : r.edges) {
+                const auto match = kernel::resolveEdge(shapes, ref);
+                if (match.status == kernel::RefStatus::Missing) {
+                    edges.emplace_back();
+                    continue;
+                }
+                note(match.status);
+                edges.push_back(TopoDS::Edge(match.edge.Moved(TopLoc_Location(transform))));
+            }
         }
-        return doc::projectEdges(*sketch, r, edges);
+        return doc::projectEdges(*sketch, r, edges, refs);
     }
     gp_Ax3 plane;
     if (!r.face.isNull()) {

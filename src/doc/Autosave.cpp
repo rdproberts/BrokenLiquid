@@ -85,7 +85,7 @@ QString AutosaveSession::pathFor(const QUuid& id, const QString& suffix) const {
 
 bool AutosaveSession::write(const QUuid& id, const PartModel& model, const QString& title,
                             const QString& originalPath, quint64 revision, QString* error) {
-    const auto save = [&model](const QString& path, QString* why) { return savePart(model, path, why); };
+    const auto save = [&model](const QString& path, QString* why) { return savePart(model, path, why, {}, false, false); };
     return write(id, QLatin1String(kPartExtension), save, title, originalPath, revision, error);
 }
 

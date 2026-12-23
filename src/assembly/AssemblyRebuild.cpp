@@ -6,6 +6,7 @@
 #include "assembly/SubAssembly.h"
 #include "doc/Archive.h"
 #include "doc/Configurations.h"
+#include "doc/Equations.h"
 #include "doc/PartFile.h"
 #include "doc/Rebuild.h"
 #include "kernel/ShapeInfo.h"
@@ -29,6 +30,9 @@
 #include <chrono>
 #include <cmath>
 #include <map>
+#include <functional>
+#include <set>
+#include <tuple>
 #include <numbers>
 #include <optional>
 
@@ -409,6 +413,9 @@ void makeCopies(AssemblyModel& model) {
                 }
             }
             for (int k = 1; k < count; ++k) {
+                if (p.skips(seed.id, k)) {
+                    continue;
+                }
                 Component c = seed;
                 c.id = QUuid::createUuidV5(p.id, seed.id.toByteArray() + QByteArray::number(k));
                 c.name = p.kind == ComponentPattern::Kind::Mirror ? QStringLiteral("%1 (mirrored)").arg(seed.name)
@@ -444,6 +451,12 @@ bool placeCopies(AssemblyModel& model) {
         const Component* seed = model.component(c.seed);
         if (!p || !seed) {
             continue;
+        }
+        if (seed->flexible && c.part != seed->part) { // its parts have moved
+            c.part = seed->part;
+            c.assembly = seed->assembly;
+            c.inside = seed->inside;
+            moved = true;
         }
         auto [axis, fresh] = axes.try_emplace(p->id);
         if (fresh) {
@@ -504,6 +517,26 @@ std::vector<QUuid> movedInContext(const AssemblyModel& model, const std::vector<
     return out;
 }
 
+// What is wrong with a file that did open: features and equations of a part, components of an assembly.
+QString problemsIn(const PartCache::Entry& entry) {
+    QStringList all;
+    if (entry.assembly) {
+        for (const Component& c : entry.assembly->components) {
+            if (!c.suppressed && (c.state != ComponentState::Ok || !c.message.isEmpty())) {
+                all << c.name + QStringLiteral(": ") + c.message;
+            }
+        }
+    } else if (entry.part) {
+        all = doc::partProblems(*entry.part);
+    }
+    if (all.isEmpty()) {
+        return {};
+    }
+    const QString first = all.front();
+    return all.size() == 1 ? QObject::tr("In the file: %1").arg(first)
+                           : QObject::tr("In the file: %1 (and %n more)", nullptr, static_cast<int>(all.size()) - 1).arg(first);
+}
+
 } // namespace
 
 void rebuild(AssemblyModel& model, PartCache& cache, const QString& folder, const QString& file) {
@@ -511,16 +544,33 @@ void rebuild(AssemblyModel& model, PartCache& cache, const QString& folder, cons
     const PartCache::Opening opening(cache, file);
     std::erase_if(model.components, [](const Component& c) { return c.isCopy(); }); // made again below
     std::optional<std::map<QUuid, QStringList>> byId; // searched once, when a file is missing
+    // Each file is looked at once, however many components use it.
+    struct Seen {
+        const PartCache::Entry* entry = nullptr;
+        QString problem; // that it opened with
+    };
+    std::map<std::pair<QString, QString>, Seen> seen;
+    std::map<QString, bool> there;
+    const auto exists = [&there](const QString& path) {
+        const auto [it, fresh] = there.try_emplace(path);
+        if (fresh) {
+            it->second = QFileInfo::exists(path);
+        }
+        return it->second;
+    };
     for (Component& c : model.components) {
+        const auto flexed = c.flexible ? std::pair(c.part, c.assembly) : decltype(std::pair(c.part, c.assembly)){};
+        const auto from = c.rigid;
         c.part.reset();
         c.opened.reset();
         c.assembly.reset();
+        c.rigid.reset();
         c.state = ComponentState::Ok;
         c.message.clear();
         if (c.suppressed) {
             continue;
         }
-        if (!QFileInfo::exists(c.file) && !c.fileId.isNull() && !folder.isEmpty()) {
+        if (!exists(c.file) && !c.fileId.isNull() && !folder.isEmpty()) {
             if (!byId) {
                 byId = partFilesIn(folder);
             }
@@ -529,12 +579,17 @@ void rebuild(AssemblyModel& model, PartCache& cache, const QString& folder, cons
                 c.file = now;
             }
         }
-        if (!QFileInfo::exists(c.file)) {
+        if (!exists(c.file)) {
             c.state = ComponentState::Missing;
             c.message = QObject::tr("%1 is not there any more.").arg(QDir::toNativeSeparators(c.file));
             continue;
         }
-        const PartCache::Entry& entry = cache.get(c.file, c.configuration);
+        const auto [known, fresh] = seen.try_emplace({c.file, c.configuration});
+        if (fresh) {
+            known->second.entry = &cache.get(c.file, c.configuration);
+            known->second.problem = problemsIn(*known->second.entry);
+        }
+        const PartCache::Entry& entry = *known->second.entry;
         if (!entry.part) {
             c.state = ComponentState::Failed;
             c.message = entry.error;
@@ -542,15 +597,17 @@ void rebuild(AssemblyModel& model, PartCache& cache, const QString& folder, cons
         }
         c.part = c.opened = entry.part;
         c.assembly = entry.assembly;
-        if (c.assembly) {
-            const auto& inside = c.assembly->components;
-            const auto lost = std::count_if(inside.begin(), inside.end(), [](const Component& i) {
-                return i.state != ComponentState::Ok || (!i.suppressed && !i.message.isEmpty());
-            });
-            if (lost > 0) {
-                c.message = QObject::tr("%n component(s) in it could not be opened.", nullptr, static_cast<int>(lost));
+        if (!c.flexible || !entry.assembly) {
+            c.flexible = false;
+            c.inside.clear();
+        } else {
+            c.rigid = entry.assembly;
+            if (from == c.rigid && flexed.first) { // as it was: nothing made of it has to be made again
+                std::tie(c.part, c.assembly) = flexed;
             }
+            flex(c);
         }
+        c.message = known->second.problem;
         if (c.fileId.isNull()) {
             c.fileId = entry.part->fileId;
         }
@@ -622,6 +679,8 @@ namespace {
 struct SolverParts {
     std::vector<solver::Part> parts;
     std::map<QUuid, int> index; // component id -> part
+    // Of a flexible sub-assembly `index` has what is fixed in it, as one part; this the others.
+    std::map<QUuid, std::map<QUuid, int>> inside; // component id -> its component's id -> part
 };
 
 SolverParts solverParts(const AssemblyModel& model) {
@@ -642,8 +701,43 @@ SolverParts solverParts(const AssemblyModel& model) {
         p.size = extent->second.size;
         out.index[c.id] = static_cast<int>(out.parts.size());
         out.parts.push_back(p);
+        if (!c.flexible || !c.assembly) {
+            continue;
+        }
+        for (const Component& inner : c.assembly->components) {
+            if (!floats(*c.assembly, inner)) {
+                continue;
+            }
+            const Extent e = extentOf(*inner.part);
+            solver::Part own;
+            own.pose = poseOf(Placement::of(c.placement.trsf() * inner.placement.trsf()));
+            own.pivot = e.middle;
+            own.size = e.size;
+            out.inside[c.id][inner.id] = static_cast<int>(out.parts.size());
+            out.parts.push_back(own);
+        }
     }
     return out;
+}
+
+// What side `k` of a mate holds on to, from the coordinates of the part it was found in to those `at` puts them in.
+void bring(solver::Mate& mate, size_t k, const solver::Pose& at) {
+    solver::Primitive& g = mate.geometry[k];
+    g.point = at.point(g.point);
+    g.direction = at.direction(g.direction);
+    g.end = at.point(g.end);
+    if (g.profile) {
+        auto profile = std::make_shared<solver::Profile>(*g.profile);
+        profile->origin = at.point(profile->origin);
+        for (Vec3* d : {&profile->direction, &profile->x, &profile->y}) {
+            *d = at.direction(*d);
+        }
+        g.profile = std::move(profile);
+    }
+    mate.across[k] = at.direction(mate.across[k]);
+    for (Vec3& p : k == 0 ? mate.lockFirst : mate.lockSecond) {
+        p = at.point(p);
+    }
 }
 
 // The solver's form of `m`; nullopt (with m's state and message saying why) when it cannot take part.
@@ -669,6 +763,7 @@ std::optional<solver::Mate> solverMate(const AssemblyModel& model, const SolverP
     const bool mechanism = m.type == MateType::Slot || m.type == MateType::Cam;
     std::array<const MateGeometry*, 2> found{};
     std::array<std::shared_ptr<const doc::PartModel>, 2> parts;
+    std::array<std::optional<std::pair<int, solver::Pose>>, 2> inner; // on a part of a flexible sub-assembly: which, and how it gets there
     for (size_t k = 0; k < 2; ++k) {
         const MateRef& ref = m.refs[k];
         const Component* c = nullptr;
@@ -689,6 +784,19 @@ std::optional<solver::Mate> solverMate(const AssemblyModel& model, const SolverP
             s.parts[k] = in.index.at(c->id);
         }
         parts[k] = c ? c->part : nullptr;
+        if (c && c->flexible && c->rigid) {
+            // Found in the sub-assembly as its file has it, which stays the same while its parts move.
+            parts[k] = c->opened;
+            const Component* now = innerOf(*c, ref);
+            const Component* then = now ? c->rigid->component(now->id) : nullptr;
+            if (then) {
+                const auto own = in.inside.find(c->id);
+                const auto part = own != in.inside.end() ? own->second.find(now->id) : decltype(own->second.find(now->id)){};
+                const bool moves = own != in.inside.end() && part != own->second.end();
+                const gp_Trsf back = then->placement.trsf().Inverted();
+                inner[k] = {moves ? part->second : s.parts[k], poseOf(Placement::of(moves ? back : now->placement.trsf() * back))};
+            }
+        }
         found[k] = &resolvedGeometry(m, k, parts[k]);
     }
     if (mechanism) {
@@ -719,7 +827,7 @@ std::optional<solver::Mate> solverMate(const AssemblyModel& model, const SolverP
         }
         s.geometry[k] = *g.primitive;
     }
-    if (s.parts[0] == s.parts[1]) {
+    if ((inner[0] ? inner[0]->first : s.parts[0]) == (inner[1] ? inner[1]->first : s.parts[1])) {
         setState(m, MateState::Unsupported, QObject::tr("Both sides are on the same component."));
         return std::nullopt;
     }
@@ -758,7 +866,66 @@ std::optional<solver::Mate> solverMate(const AssemblyModel& model, const SolverP
             s.lockSecond[i] = vec(p);
         }
     }
+    for (size_t k = 0; k < 2; ++k) {
+        if (inner[k]) {
+            s.parts[k] = inner[k]->first;
+            bring(s, k, inner[k]->second);
+        }
+    }
     return s;
+}
+
+// The mates inside the flexible sub-assemblies, for the solver; `names` for telling of them.
+std::vector<solver::Mate> innerMates(AssemblyModel& model, const SolverParts& in, QStringList& names) {
+    std::vector<solver::Mate> out;
+    for (Component& c : model.components) {
+        const auto own = in.inside.find(c.id);
+        if (own == in.inside.end()) {
+            continue;
+        }
+        const auto inner = std::make_shared<AssemblyModel>(*c.assembly); // keeps what the mates were found to be
+        // A flexible sub-assembly in it moves as one here: only the parts one level down do on their own.
+        AssemblyModel lumps = *inner;
+        for (Component& i : lumps.components) {
+            i.flexible = false;
+        }
+        const SolverParts alone = solverParts(lumps);
+        std::vector<const Component*> of(alone.parts.size(), nullptr);
+        for (const Component& i : lumps.components) {
+            if (const auto at = alone.index.find(i.id); at != alone.index.end()) {
+                of[static_cast<size_t>(at->second)] = &i;
+            }
+        }
+        const int frame = in.index.at(c.id);
+        for (Mate& m : inner->mates) {
+            const Mate* then = c.rigid->mate(m.id);
+            if (!then || (then->state != MateState::Ok && then->state != MateState::Redundant)) {
+                continue; // it does not hold in its own file either
+            }
+            std::optional<solver::Mate> s = solverMate(lumps, alone, m);
+            if (!s) {
+                continue;
+            }
+            for (size_t k = 0; k < 2; ++k) {
+                const Component* on = s->parts[k] < 0 ? nullptr : of[static_cast<size_t>(s->parts[k])];
+                const auto moves = on ? own->second.find(on->id) : own->second.end();
+                if (moves != own->second.end()) {
+                    s->parts[k] = moves->second;
+                } else {
+                    s->parts[k] = frame;
+                    if (on) {
+                        bring(*s, k, poseOf(on->placement));
+                    }
+                }
+            }
+            if (s->parts[0] != s->parts[1]) {
+                out.push_back(*s);
+                names << c.name + QLatin1Char('/') + m.name;
+            }
+        }
+        c.assembly = inner;
+    }
+    return out;
 }
 
 } // namespace
@@ -773,7 +940,102 @@ void orient(const AssemblyModel& model, Mate& mate, std::optional<bool> flip) {
     }
 }
 
+solver::Matters whatMatters(const AssemblyModel& model, const Mate& mate) {
+    const SolverParts in = solverParts(model);
+    Mate probe = mate;
+    const std::optional<solver::Mate> s = solverMate(model, in, probe);
+    return s ? solver::whatMatters(*s) : solver::Matters{true, true};
+}
+
 static solver::Result solveOnce(AssemblyModel& model, const std::optional<Drag>& drag);
+
+namespace {
+
+bool couples(const Mate& m) {
+    return (m.type == MateType::Gear || m.type == MateType::RackPinion || m.type == MateType::Screw) && m.state == MateState::Ok;
+}
+
+// Gears in a ring turn only when each can turn against its neighbours: three in a ring cannot, nor two that
+// two mates join at different ratios. Every mate holds then, and nothing moves: said on those mates.
+void tellOfLockedGears(AssemblyModel& model) {
+    std::map<QUuid, QUuid> parent; // the parts that couplings join; null: what cannot move
+    const std::function<QUuid(const QUuid&)> root = [&](const QUuid& id) {
+        const auto it = parent.find(id);
+        return it == parent.end() || it->second == id ? id : it->second = root(it->second);
+    };
+    const auto sideOf = [&model](const MateRef& r) {
+        const Component* c = model.component(r.component);
+        return c && !c->fixed && !c->isCopy() ? c->id : QUuid();
+    };
+    bool ring = false;
+    for (const Mate& m : model.mates) {
+        if (couples(m)) {
+            const QUuid a = root(sideOf(m.refs[0])), b = root(sideOf(m.refs[1]));
+            ring = ring || a == b;
+            parent[a] = b;
+            parent.try_emplace(b, b);
+        }
+    }
+    if (!ring) {
+        return;
+    }
+    AssemblyModel loose = model;
+    for (Mate& m : loose.mates) {
+        m.suppressed = m.suppressed || couples(m);
+    }
+    solveOnce(loose, std::nullopt);
+    std::map<QUuid, std::vector<Mate*>> rings;
+    for (Mate& m : model.mates) {
+        if (couples(m)) {
+            rings[root(sideOf(m.refs[0]))].push_back(&m);
+        }
+    }
+    for (const auto& [id, mates] : rings) {
+        std::set<QUuid> wheels;
+        for (const Mate* m : mates) {
+            wheels.insert({sideOf(m->refs[0]), sideOf(m->refs[1])});
+        }
+        // Each has lost a way to move, though nothing outside the ring holds it.
+        if (mates.size() < wheels.size() || std::ranges::any_of(wheels, [&](const QUuid& w) {
+                const Component *now = model.component(w), *was = loose.component(w);
+                return !now || !was || was->freedom == 0 || now->freedom >= was->freedom;
+            })) {
+            continue;
+        }
+        QStringList names;
+        for (const Mate* m : mates) {
+            names << m->name;
+        }
+        for (Mate* m : mates) {
+            m->message = QObject::tr("%1 lock each other: nothing they join can turn. In a ring of gears each has to turn against "
+                                     "its neighbours, at ratios that agree all the way round.")
+                             .arg(names.join(QStringLiteral(", ")));
+            m->warning = true;
+        }
+    }
+}
+
+} // namespace
+
+Drag gripOn(const AssemblyModel& model, const QUuid& component, const gp_Pnt& local, bool shown) {
+    Drag d{component, local, {}, std::nullopt, {}, {}};
+    if (const Component* c = model.component(component); c && c->flexible && c->assembly) {
+        if (const Component* inner = (shown && c->apart ? c->apart->assembly : c->assembly)->component(innerAt(*c, local, shown))) {
+            d.inside = inner->id;
+            d.local.Transform((shown && c->apart ? inner->shown() : inner->placement.trsf()).Inverted());
+        }
+    }
+    return d;
+}
+
+int freedomOf(const AssemblyModel& model, const Drag& grip) {
+    const Component* c = model.component(grip.component);
+    if (!c || grip.inside.isNull() || !c->assembly) {
+        return !c || c->fixed ? 0 : c->freedom;
+    }
+    const Component* inner = c->assembly->component(grip.inside);
+    return inner ? inner->freedom : 0;
+}
 
 solver::Result solve(AssemblyModel& model, const std::optional<Drag>& drag) {
     for (Component& c : model.components) {
@@ -785,6 +1047,7 @@ solver::Result solve(AssemblyModel& model, const std::optional<Drag>& drag) {
         result = solveOnce(model, drag);
         placeCopies(model);
     }
+    tellOfLockedGears(model);
     explode(model);
     return result;
 }
@@ -799,8 +1062,12 @@ void explode(AssemblyModel& model) {
     }
     ExplodedView* v = model.explodedView(model.exploded);
     if (!v) {
+        for (Component& c : model.components) {
+            c.apart.reset();
+        }
         return;
     }
+    std::map<QUuid, std::map<QUuid, gp_Vec>> inside; // how far the steps move parts of sub-assemblies
     std::map<const doc::PartModel*, gp_Pnt> middles; // of each part, in its own coordinates
     const auto middleOf = [&middles](const Component& c) {
         auto it = middles.find(c.part.get());
@@ -838,25 +1105,54 @@ void explode(AssemblyModel& model) {
                 model.explodeLines.push_back({from, middleOf(*c), c->id});
             }
         }
+        for (const auto& [id, part] : s.inside) {
+            const Component* c = model.component(id);
+            if (!c || c->suppressed) {
+                continue;
+            }
+            const Component* inner = c->assembly ? c->assembly->component(part) : nullptr;
+            if (!inner) {
+                problems << QObject::tr("Step %1: a part it moves is not in %2 any more.").arg(i + 1).arg(c->name);
+                continue;
+            }
+            gp_Vec& way = inside[id][part];
+            if (v->lines && !c->hidden && !inner->hidden && inner->part && s.distance != 0.0) {
+                Component alone = *inner;
+                alone.exploded = gp_Vec();
+                const gp_Pnt at = middleOf(alone).Transformed(c->shown()).Translated(way);
+                model.explodeLines.push_back({at, at.Translated(move), c->id});
+            }
+            way += move;
+        }
+    }
+    for (Component& c : model.components) {
+        const auto it = inside.find(c.id);
+        pullApart(c, it == inside.end() ? std::map<QUuid, gp_Vec>() : it->second);
     }
     v->message = problems.join(QLatin1Char('\n'));
 }
 
 static solver::Result solveOnce(AssemblyModel& model, const std::optional<Drag>& drag) {
     const SolverParts in = solverParts(model);
-    std::vector<solver::Mate> mates;
-    std::vector<Mate*> solved; // the model's mate for each solver mate
+    // Those inside flexible sub-assemblies first: where not all can hold, it is the ones out here that do not.
+    QStringList names;
+    std::vector<solver::Mate> mates = innerMates(model, in, names);
+    std::vector<Mate*> solved(mates.size(), nullptr); // the model's mate for each solver mate
     for (Mate& m : model.mates) {
         if (std::optional<solver::Mate> s = solverMate(model, in, m)) {
             mates.push_back(*s);
             solved.push_back(&m);
+            names << m.name;
         }
     }
 
     std::optional<solver::Target> target;
     if (drag) {
-        if (const auto it = in.index.find(drag->component); it != in.index.end()) {
-            target = solver::Target{it->second, vec(drag->local.XYZ()), vec(drag->world.XYZ()),
+        const auto own = in.inside.find(drag->component);
+        const auto part = own != in.inside.end() ? own->second.find(drag->inside) : std::map<QUuid, int>::const_iterator{};
+        const bool inside = own != in.inside.end() && part != own->second.end();
+        if (const auto it = in.index.find(drag->component); it != in.index.end() && (inside || drag->inside.isNull())) {
+            target = solver::Target{inside ? part->second : it->second, vec(drag->local.XYZ()), vec(drag->world.XYZ()),
                                     drag->sight ? vec(drag->sight->XYZ()) : solver::Vec3(solver::Vec3::Zero()), {}};
             for (const auto& [local, world] : drag->also) {
                 target->also.emplace_back(vec(local.XYZ()), vec(world.XYZ()));
@@ -877,8 +1173,29 @@ static solver::Result solveOnce(AssemblyModel& model, const std::optional<Drag>&
             c.turned += gp_Vec(xyzOf(result.turned[i]));
         }
         c.freedom = result.freedom[i];
+        if (const auto own = in.inside.find(c.id); own != in.inside.end()) {
+            const gp_Trsf back = c.placement.trsf().Inverted();
+            for (const auto& [id, part] : own->second) {
+                const Placement at = Placement::of(back * placementOf(result.poses[static_cast<size_t>(part)]).trsf());
+                const auto [was, fresh] = c.inside.try_emplace(id, at);
+                if (!fresh && !samePlace(was->second, at)) {
+                    was->second = at;
+                }
+            }
+            flex(c);
+            const auto now = std::make_shared<AssemblyModel>(*c.assembly);
+            for (const auto& [id, part] : own->second) {
+                Component& inner = *now->component(id);
+                inner.freedom = result.freedom[static_cast<size_t>(part)];
+                inner.turned = gp_Vec(xyzOf(result.turned[static_cast<size_t>(part)]));
+            }
+            c.assembly = now;
+        }
     }
     for (size_t k = 0; k < solved.size(); ++k) {
+        if (!solved[k]) {
+            continue;
+        }
         Mate& m = *solved[k];
         if (m.drivenTurn && result.turns[k]) {
             m.turned = {result.turns[k]->first, xyzOf(result.turns[k]->second)};
@@ -889,13 +1206,19 @@ static solver::Result solveOnce(AssemblyModel& model, const std::optional<Drag>&
             setState(m, MateState::Redundant, QObject::tr("Adds nothing: the other mates already hold what it would."));
             break;
         case solver::MateStatus::Conflicting: {
-            QStringList names;
+            QStringList others;
             for (const int j : result.with[k]) {
-                names << solved[static_cast<size_t>(j)]->name;
+                others << names[j];
             }
+            const auto stuck = [&model](const MateRef& r) {
+                const Component* c = model.component(r.component);
+                return !c || c->fixed || c->isCopy();
+            };
             setState(m, MateState::Conflicting,
-                     names.isEmpty() ? QObject::tr("Cannot hold together with the other mates; not applied.")
-                                     : QObject::tr("Cannot hold together with %1; not applied.").arg(names.join(QStringLiteral(", "))));
+                     stuck(m.refs[0]) && stuck(m.refs[1]) ? QObject::tr("Neither side can move: float one of them first. Not applied.")
+                     : solved.size() == 1                 ? QObject::tr("Its two sides cannot be brought together like this; not applied.")
+                     : others.isEmpty()                   ? QObject::tr("Cannot hold together with the other mates; not applied.")
+                                     : QObject::tr("Cannot hold together with %1; not applied.").arg(others.join(QStringLiteral(", "))));
             break;
         }
         case solver::MateStatus::Unsupported: {

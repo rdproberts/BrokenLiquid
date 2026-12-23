@@ -1,4 +1,5 @@
 #include "drawing/Annotations.h"
+#include "drawing/HoleTable.h"
 
 #include "doc/HoleTables.h"
 #include "doc/Rebuild.h"
@@ -480,6 +481,13 @@ void resolveAnnotations(const DrawingModel& model, Sheet& sheet) {
                 }
             }
         }
+        if (n.holes && view) {
+            followHoles(model, *view, n);
+            if (n.holeList && n.holeList->tags.empty()) {
+                n.state = AnnotationState::Warning;
+                n.message = QObject::tr("The view shows no round holes from above. Choose another one.");
+            }
+        }
         if (!view || !anchored) {
             n.geometry = {};
             n.foundIn.reset();
@@ -882,9 +890,17 @@ std::vector<QStringList> tableRows(const DrawingModel& model, const Sheet& sheet
     if (view && !view->assembly && view->part) {
         rows = {{QObject::tr("PROFILE"), QObject::tr("LENGTH (mm)"), QObject::tr("END 1 (°)"),
                  QObject::tr("END 2 (°)"), QObject::tr("QTY")}};
-        for (const auto& r : doc::cutList(*view->part)) {
+        const auto cuts = doc::cutList(*view->part);
+        const bool angled = std::any_of(cuts.begin(), cuts.end(), [](const auto& r) { return !r.cuts.isEmpty(); });
+        for (const auto& r : cuts) {
             rows.push_back({r.profile, QString::number(r.length, 'f', 2), QString::number(r.angle1, 'f', 2),
                             QString::number(r.angle2, 'f', 2), QString::number(r.count)});
+            if (angled) {
+                rows.back().push_back(r.cuts.isEmpty() ? QObject::tr("square") : r.cuts);
+            }
+        }
+        if (angled) {
+            rows.front().push_back(QObject::tr("CUTS"));
         }
         return rows;
     }

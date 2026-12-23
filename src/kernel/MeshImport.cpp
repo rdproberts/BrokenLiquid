@@ -184,8 +184,42 @@ bool parseDouble(std::string_view text, double& value) {
     return ec == std::errc() && end != text.data();
 }
 
+// The diffuse colours in the material files an OBJ names, beside it. What cannot be read has none.
+void readMaterials(const std::filesystem::path& file, std::map<std::string, Rgb>& colors) {
+    std::error_code none;
+    const auto size = std::filesystem::file_size(file, none);
+    std::ifstream in(file, std::ios::binary);
+    if (none || size > (16u << 20) || !in) {
+        return;
+    }
+    std::string line, current;
+    while (std::getline(in, line)) {
+        if (!line.empty() && line.back() == '\r') {
+            line.pop_back();
+        }
+        std::istringstream words(line);
+        std::string word;
+        words >> word;
+        if (word == "newmtl") {
+            std::getline(words >> std::ws, current);
+        } else if (word == "Kd" && !current.empty()) {
+            std::string part[3];
+            Rgb c{};
+            words >> part[0];
+            const bool one = !(words >> part[1] >> part[2]); // "Kd 0.5" is a grey
+            bool ok = true;
+            for (int i = 0; i < 3; ++i) {
+                ok = ok && parseDouble(part[one ? 0 : i], c[i]) && c[i] >= 0.0 && c[i] <= 1.0;
+            }
+            if (ok) {
+                colors[current] = c;
+            }
+        }
+    }
+}
+
 // OBJ: "v x y z" and "f a b c ..." (polygons, as fans; "a/t/n" and negative indices too). Each "o"
-// starts a body; in a file without them, each "g".
+// starts a body; in a file without them, each "g". A body has the colour of the material most of it is made of.
 std::vector<MeshBody> readObj(const std::filesystem::path& file, std::string& error) {
     std::ifstream in(file, std::ios::binary);
     if (!in) {
@@ -196,7 +230,11 @@ std::vector<MeshBody> readObj(const std::filesystem::path& file, std::string& er
     struct Body {
         std::string name;
         std::vector<std::array<int, 3>> triangles; // into vertices
+        std::map<int, std::size_t> materials{};    // how many triangles are of each
     };
+    std::map<std::string, Rgb> colors;
+    std::vector<std::string> materials{std::string()}; // the names seen; the first: none
+    int material = 0;
     std::vector<Body> objects(1), groups(1);
     bool sawObject = false;
     std::size_t triangleCount = 0;
@@ -242,6 +280,23 @@ std::vector<MeshBody> readObj(const std::filesystem::path& file, std::string& er
                 }
                 objects.back().triangles.push_back({polygon[0], polygon[i - 1], polygon[i]});
                 groups.back().triangles.push_back({polygon[0], polygon[i - 1], polygon[i]});
+                ++objects.back().materials[material];
+                ++groups.back().materials[material];
+            }
+        } else if (word == "mtllib") {
+            std::string name;
+            std::getline(words >> std::ws, name);
+            const std::filesystem::path beside = std::filesystem::path(QString::fromUtf8(name.c_str()).toStdU16String()).filename();
+            if (!beside.empty()) {
+                readMaterials(file.parent_path() / beside, colors);
+            }
+        } else if (word == "usemtl") {
+            std::string name;
+            std::getline(words >> std::ws, name);
+            const auto at = std::ranges::find(materials, name);
+            material = static_cast<int>(at - materials.begin());
+            if (at == materials.end()) {
+                materials.push_back(name);
             }
         } else if (word == "o" || word == "g") {
             std::string name;
@@ -272,6 +327,12 @@ std::vector<MeshBody> readObj(const std::filesystem::path& file, std::string& er
                 l[i] = it->second;
             }
             mesh.triangles.push_back(l);
+        }
+        const auto most = std::ranges::max_element(body.materials, {}, [](const auto& m) { return m.second; });
+        if (most != body.materials.end()) {
+            if (const auto c = colors.find(materials[static_cast<std::size_t>(most->first)]); c != colors.end()) {
+                mesh.color = c->second;
+            }
         }
         out.push_back(std::move(mesh));
     }
@@ -398,6 +459,7 @@ std::vector<MeshBody> readThreeMf(const std::filesystem::path& file, std::string
     struct Component {
         int object = 0;
         Affine transform;
+        QString name{}; // of an item: its own, where the object is there several times
     };
     struct Object {
         QString name;
@@ -452,7 +514,8 @@ std::vector<MeshBody> readThreeMf(const std::filesystem::path& file, std::string
         } else if (name == QLatin1String("component") && object) {
             object->components.push_back({a.value("objectid").toInt(), affineOf(a.value("transform").toString(), ok)});
         } else if (name == QLatin1String("item")) {
-            items.push_back({a.value("objectid").toInt(), affineOf(a.value("transform").toString(), ok)});
+            items.push_back({a.value("objectid").toInt(), affineOf(a.value("transform").toString(), ok),
+                             a.value("partnumber").toString()});
         }
         if (!ok) {
             error = "The 3MF file is damaged: a number cannot be read.";
@@ -508,7 +571,8 @@ std::vector<MeshBody> readThreeMf(const std::filesystem::path& file, std::string
             continue;
         }
         const Object& o = objects[item.object];
-        mesh.name = o.name.toStdString();
+        const bool copied = std::ranges::count(items, item.object, &Component::object) > 1;
+        mesh.name = (copied && !item.name.isEmpty() ? item.name : o.name).toStdString();
         if (const auto group = materials.find(o.pid); group != materials.end() && o.pindex >= 0 &&
                                                        o.pindex < static_cast<int>(group->second.size())) {
             mesh.color = group->second[static_cast<std::size_t>(o.pindex)];

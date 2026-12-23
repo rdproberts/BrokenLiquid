@@ -17,6 +17,7 @@ def tidy(signature):
     s = s.replace("brokenliquid.", "").replace("collections.abc.Sequence", "list")
     s = re.sub(r"typing\.Supports(Int|Float|Index)( \| typing\.Supports(Int|Float|Index))*",
                lambda m: "int" if "Int" in m[0] else "float", s)
+    s = re.sub(r": (object|str|bool|int|float) \| None(?= = None)", "", s)
     s = re.sub(r": (object|str|bool|int|float)(?=[,)= ])", "", s)
     s = re.sub(r" = ", "=", s)
     s = s.replace(" -> None", "").replace(" -> object", "").replace("**kwargs", "**filters")
@@ -50,7 +51,7 @@ def reference():
             yield line(name, thing)
     order = ["Document", "Part", "Sketch", "Entity", "Dimension", "Rectangle", "Feature", "Body", "Face", "Edge",
              "Assembly", "Component", "Mate", "Reference", "Drawing", "View"]
-    classes = {n: getattr(bl, n) for n in dir(bl) if isinstance(getattr(bl, n), type) and n != "Error"}
+    classes = {n: getattr(bl, n) for n in dir(bl) if isinstance(getattr(bl, n), type) and n != "Error" and not n.startswith("_")}
     for name in order + sorted(set(classes) - set(order)):
         cls = classes[name]
         base = cls.__bases__[0].__name__

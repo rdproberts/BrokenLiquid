@@ -159,10 +159,11 @@ struct Pattern {
 };
 // How many instances along each direction (a circular pattern has one row), the seed's included.
 inline int patternRows(const Pattern& p) { return p.kind == PatternKind::Linear ? p.count2 : 1; }
-// The most places a pattern may have; whether its counts are in range.
+// The most places a pattern may have; whether its counts are in range. One place is the seeds alone, as a count
+// worked out by an equation can come to.
 constexpr int kMaxPatternPlaces = 10000;
 inline bool countsFit(const Pattern& p) {
-    return p.count >= 1 && patternRows(p) >= 1 && static_cast<long long>(p.count) * patternRows(p) >= 2 &&
+    return p.count >= 1 && patternRows(p) >= 1 &&
            static_cast<long long>(p.count) * patternRows(p) <= kMaxPatternPlaces;
 }
 // The angle between neighbouring places of a circular pattern (0 for a linear one).
@@ -182,7 +183,7 @@ enum class ConstraintType {
                    // first one's chord (an offset arc whose neighbours hold the rest)
     Midpoint,      // point, line
     PointOnCurve,  // point, line/circle/arc
-    Symmetric,     // point, point, line (mirror axis)
+    Symmetric,     // two points, lines or rounds (circles, arcs), line (mirror axis)
     Fix,           // point (held at fx, fy) | curve (all its points; circle radius too)
     // Dimensions (value in mm, or radians for Angle)
     Distance,           // point, point | line (length) | point, line | line, line (parallel) |
@@ -211,6 +212,7 @@ struct Constraint {
                            // Angle: 0 = between the line directions, 1 = its supplement;
                            // Symmetric: 1 = only "p-q at right angles to the axis" (a mirrored
                            // arc's end, which its circle already holds at the right distance)
+    Id with = 0;           // a dimension that has the value of this one: those of the other sides of an offset
     std::vector<double> anchor;         // Fix: the held coordinates (x, y per point; then radius)
     double labelX = 0.0, labelY = 0.0;  // dimension text position (sketch coordinates)
 
@@ -263,6 +265,9 @@ public:
     // for every pattern before a solve.
     void updatePattern(Id pattern);
     void updatePatterns();
+    // Gives the dimensions that go with another (Constraint::with) its value; when that one is gone, the next takes
+    // its place. Before every solve.
+    void followDimensions();
     // Where the instance (i, j) of a pattern puts a point of its seeds, with the pattern's line and
     // centre where they are now.
     P2 patternPlace(const Pattern& p, int i, int j, P2 at) const;

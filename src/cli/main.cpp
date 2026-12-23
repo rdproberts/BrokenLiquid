@@ -40,6 +40,7 @@ const char* const kHelp = R"(BrokenLiquid from the command line
                                 to .pdf, .dxf, .svg or .png; assemblies also to .urdf for robot
                                 simulators (meshes in a folder beside it)
       --quality <q>             of meshes: coarse, normal (default), fine
+      --tolerance <mm>          of meshes: how far they may be from the shape
   blcli drawing <model> <out>   Makes a drawing of a part or assembly: .pdf, .dxf, .svg, .png or .bldraw
       --standard <s>            ISO (default) or ANSI
       --sheet <paper>           A4 to A0, "ANSI A" to "ANSI E"; without it, the one that fits
@@ -145,7 +146,43 @@ int writeSheets(const bl::drawing::DrawingModel& model, const QString& title, co
     return error.isEmpty() ? 0 : failed(error);
 }
 
-int convert(const QString& in, const QString& out, const QString& quality, bool text) {
+// What --quality and --tolerance say; nullopt after saying what is wrong with them.
+std::optional<bl::kernel::ExportOptions> meshOptions(const QCommandLineParser& cli) {
+    bl::kernel::ExportOptions options;
+    const std::optional<bl::kernel::MeshQuality> q = qualityNamed(cli.value(QStringLiteral("quality")));
+    if (!q) {
+        wrongUse(QStringLiteral("the quality is coarse, normal or fine."));
+        return std::nullopt;
+    }
+    options.quality = *q;
+    if (cli.isSet(QStringLiteral("tolerance"))) {
+        bool ok = false;
+        options.tolerance = cli.value(QStringLiteral("tolerance")).toDouble(&ok);
+        if (!ok || !(options.tolerance > 0.0)) {
+            wrongUse(QStringLiteral("the tolerance is a number of millimetres above 0."));
+            return std::nullopt;
+        }
+    }
+    return options;
+}
+
+// Options that would do nothing for what is written are refused, so that nobody counts on them.
+bool optionsFit(const QCommandLineParser& cli, const QString& out) {
+    const QString suffix = QFileInfo(out).suffix().toLower();
+    const auto format = bl::kernel::exportFormatFor(out.toStdWString());
+    const bool mesh = suffix == QLatin1String("urdf") || (format && bl::kernel::isMeshFormat(*format));
+    if (!mesh && (cli.isSet(QStringLiteral("quality")) || cli.isSet(QStringLiteral("tolerance")))) {
+        wrongUse(QStringLiteral("--quality and --tolerance are for meshes: .stl, .obj, .glb, .3mf and .urdf."));
+        return false;
+    }
+    if (suffix != QLatin1String("blpart") && cli.isSet(QStringLiteral("text"))) {
+        wrongUse(QStringLiteral("--text is for .blpart files."));
+        return false;
+    }
+    return true;
+}
+
+int convert(const QString& in, const QString& out, const bl::kernel::ExportOptions& options, bool text) {
     bl::python::HeadlessHost host;
     QString error;
     bl::doc::DocumentBase* d = host.open(in, &error);
@@ -166,11 +203,7 @@ int convert(const QString& in, const QString& out, const QString& quality, bool 
     }
     if (const auto* a = qobject_cast<bl::assembly::AssemblyDocument*>(d);
         a && QFileInfo(out).suffix().compare(QLatin1String("urdf"), Qt::CaseInsensitive) == 0) {
-        const std::optional<bl::kernel::MeshQuality> q = qualityNamed(quality);
-        if (!q) {
-            return wrongUse(QStringLiteral("the quality is coarse, normal or fine."));
-        }
-        const bl::assembly::UrdfResult urdf = bl::assembly::exportUrdf(a->model(), a->title(), out, *q);
+        const bl::assembly::UrdfResult urdf = bl::assembly::exportUrdf(a->model(), a->title(), out, options);
         if (!urdf.ok) {
             return failed(urdf.error);
         }
@@ -184,12 +217,6 @@ int convert(const QString& in, const QString& out, const QString& quality, bool 
     if (!format) {
         return wrongUse(QStringLiteral("%1 cannot be written from %2.").arg(QFileInfo(out).fileName(), QFileInfo(in).fileName()));
     }
-    const std::optional<bl::kernel::MeshQuality> q = qualityNamed(quality);
-    if (!q) {
-        return wrongUse(QStringLiteral("the quality is coarse, normal or fine."));
-    }
-    bl::kernel::ExportOptions options;
-    options.quality = *q;
     const bool mesh = bl::kernel::isMeshFormat(*format);
     bl::kernel::ExportResult result;
     if (part) {
@@ -329,7 +356,7 @@ int info(const QString& in) {
     if (!d || !applyParams(d, &error, true)) {
         return failed(error);
     }
-    QStringList problems;
+    QStringList problems, warnings; // of problems the program ends with 3
     line(QStringLiteral("Units"), QString::fromLatin1(bl::units::systemName(d->units().system)));
     if (const auto* part = qobject_cast<bl::doc::Document*>(d)) {
         const bl::doc::PartModel& m = part->model();
@@ -339,18 +366,18 @@ int info(const QString& in) {
         if (m.material.isSet()) {
             line(QStringLiteral("Material"), m.material.name);
         }
+        problems << bl::doc::partProblems(m);
         for (const bl::doc::Feature& f : m.features) {
-            if (f.state == bl::doc::FeatureState::Error) {
-                problems << m.featureName(f) + QStringLiteral(": ") + f.message;
+            if (f.state == bl::doc::FeatureState::Warning) {
+                warnings << m.featureName(f) + QStringLiteral(": ") + f.message;
             }
         }
-        problems << bl::doc::equationProblems(m);
     } else if (const auto* a = qobject_cast<bl::assembly::AssemblyDocument*>(d)) {
         line(QStringLiteral("Type"), QStringLiteral("assembly"));
         line(QStringLiteral("Components"), QString::number(a->model().components.size()));
         line(QStringLiteral("Mates"), QString::number(a->model().mates.size()));
         for (const bl::assembly::Component& c : a->model().components) {
-            if (c.state != bl::assembly::ComponentState::Ok) {
+            if (!c.suppressed && (c.state != bl::assembly::ComponentState::Ok || !c.message.isEmpty())) {
                 problems << c.name + QStringLiteral(": ") + c.message;
             }
         }
@@ -382,6 +409,9 @@ int info(const QString& in) {
     }
     for (const QString& p : std::as_const(problems)) {
         line(QStringLiteral("Problem"), p);
+    }
+    for (const QString& w : std::as_const(warnings)) {
+        line(QStringLiteral("Warning"), w);
     }
     return problems.isEmpty() ? 0 : 3;
 }
@@ -437,13 +467,14 @@ int main(int argc, char* argv[]) {
 
     QCommandLineParser cli;
     const QCommandLineOption quality(QStringLiteral("quality"), {}, QStringLiteral("q"));
+    const QCommandLineOption tolerance(QStringLiteral("tolerance"), {}, QStringLiteral("mm"));
     const QCommandLineOption standard(QStringLiteral("standard"), {}, QStringLiteral("s"));
     const QCommandLineOption sheet(QStringLiteral("sheet"), {}, QStringLiteral("paper"));
     const QCommandLineOption material(QStringLiteral("material"), {}, QStringLiteral("name"));
     const QCommandLineOption param(QStringLiteral("param"), {}, QStringLiteral("name=value"));
     const QCommandLineOption text(QStringLiteral("text"));
     if (verb == QLatin1String("convert")) {
-        cli.addOptions({quality, param, text});
+        cli.addOptions({quality, tolerance, param, text});
     } else if (verb == QLatin1String("drawing")) {
         cli.addOptions({standard, sheet});
     } else if (verb == QLatin1String("massprops")) {
@@ -472,7 +503,8 @@ int main(int argc, char* argv[]) {
         g_params = cli.values(param);
     }
     if (verb == QLatin1String("convert")) {
-        return convert(files[0], files[1], cli.value(quality), cli.isSet(text));
+        const std::optional<bl::kernel::ExportOptions> options = meshOptions(cli);
+        return options && optionsFit(cli, files[1]) ? convert(files[0], files[1], *options, cli.isSet(text)) : 2;
     }
     if (verb == QLatin1String("drawing")) {
         return makeDrawing(files[0], files[1], cli.value(standard), cli.value(sheet));

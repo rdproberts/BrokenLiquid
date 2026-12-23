@@ -1,5 +1,7 @@
 #include "doc/PartExchange.h"
 
+#include "kernel/StepAssembly.h"
+
 #include "doc/Rebuild.h"
 #include "sketch/Dxf.h"
 #include "sketch/Solver.h"
@@ -30,7 +32,7 @@ bool isOutlineFile(const QString& path) {
     return suffix.compare(QLatin1String("dxf"), Qt::CaseInsensitive) == 0 || suffix.compare(QLatin1String("svg"), Qt::CaseInsensitive) == 0;
 }
 
-int addOutlineFile(sketch::Sketch& sketch, const QString& path, QString* error, int* skipped) {
+int addOutlineFile(sketch::Sketch& sketch, const QString& path, QString* error, QString* notes) {
     QFile file(path);
     if (!file.open(QIODevice::ReadOnly)) {
         *error = QCoreApplication::translate("bl::doc", "%1 cannot be opened: %2").arg(path, file.errorString());
@@ -39,31 +41,41 @@ int addOutlineFile(sketch::Sketch& sketch, const QString& path, QString* error, 
     const QByteArray data = file.readAll();
     const std::string_view text(data.constData(), static_cast<std::size_t>(data.size()));
     std::string why;
-    int curves = 0, left = 0;
+    int curves = 0;
+    bool unitSaid = true;
+    sketch::LeftOut left;
     if (QFileInfo(path).suffix().compare(QLatin1String("svg"), Qt::CaseInsensitive) == 0) {
         const sketch::SvgImport r = sketch::addSvg(sketch, text);
         why = r.error;
         curves = r.curves();
-        left = r.skipped;
+        left = r.leftOut;
     } else {
         const sketch::DxfImport r = sketch::addDxf(sketch, text);
         why = r.error;
         curves = r.curves();
-        left = r.skipped;
+        left = r.leftOut;
+        unitSaid = r.unitSaid;
     }
     if (!why.empty()) {
         *error = QString::fromStdString(why);
         return -1;
     }
-    if (skipped) {
-        *skipped = left;
+    if (notes) {
+        QStringList said;
+        if (!left.empty()) {
+            said.append(QCoreApplication::translate("bl::doc", "Left out, not being curves: %1.").arg(QString::fromStdString(left.text())));
+        }
+        if (!unitSaid) {
+            said.append(QCoreApplication::translate("bl::doc", "The file does not say its unit: it is read as millimetres."));
+        }
+        *notes = said.join(QLatin1Char(' '));
     }
     return curves;
 }
 
-std::optional<PartModel> partOfOutline(const QString& path, const Units& units, QString* error, int* curves) {
+std::optional<PartModel> partOfOutline(const QString& path, const Units& units, QString* error, int* curves, QString* notes) {
     SketchFeature s;
-    const int added = addOutlineFile(s.sketch, path, error);
+    const int added = addOutlineFile(s.sketch, path, error, notes);
     if (added < 0) {
         return std::nullopt;
     }
@@ -88,6 +100,23 @@ std::optional<PartModel> partOfOutline(const QString& path, const Units& units, 
 int addImported(PartModel& model, const kernel::ImportResult& result, const QString& path) {
     const QString stem = QFileInfo(path).completeBaseName();
     const auto before = model.features.size();
+    // An assembly: a body for each component, by its name. A great many stay together, as features of their own
+    // would only be in the way.
+    constexpr size_t kMostComponents = 500;
+    if (const kernel::StepAssembly step = kernel::assemblyOf(result);
+        step.structured && step.instances.size() > 1 && step.instances.size() <= kMostComponents) {
+        for (const kernel::StepInstance& i : step.instances) {
+            const kernel::StepPart& part = step.parts[i.part];
+            const TopLoc_Location at(i.at);
+            kernel::ShapeColors colors = part.colors;
+            for (auto& [face, color] : colors.faces) {
+                face.Move(at);
+            }
+            const QString name = QString::fromStdString(i.name.empty() ? part.name : i.name).trimmed();
+            addImport(model, part.shape.Moved(at), name.isEmpty() ? stem : name, path, std::move(colors));
+        }
+        return static_cast<int>(model.features.size() - before);
+    }
     int index = 0;
     for (const kernel::ImportedRoot& root : result.roots) {
         ++index;

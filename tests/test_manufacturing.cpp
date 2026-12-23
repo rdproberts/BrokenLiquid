@@ -172,7 +172,7 @@ TEST_F(Manufacturing, Registration) {
     const auto error = doc::compareCloud(m);
     EXPECT_NEAR(error.mean, 0.1 / 3, 1e-8);
     EXPECT_NEAR(error.rms, 0.1 / std::sqrt(3.), 1e-8);
-    m.scan = doc::alignCloud(m, {}, 40);
+    m.scan = doc::alignCloud(m, {}, 40).scan;
     EXPECT_LT(doc::compareCloud(m).maximum, 1e-6);
 }
 

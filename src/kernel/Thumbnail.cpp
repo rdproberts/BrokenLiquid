@@ -57,17 +57,59 @@ struct Axes {
     gp_XYZ seen(const gp_XYZ& p) const { return {p.Dot(right), p.Dot(up), p.Dot(eye)}; }
 };
 
-bool hasTriangles(const TopoDS_Shape& shape) {
-    for (TopExp_Explorer it(shape, TopAbs_FACE); it.More(); it.Next()) {
-        TopLoc_Location location;
-        if (BRep_Tool::Triangulation(TopoDS::Face(it.Current()), location).IsNull()) {
-            return false;
-        }
-    }
-    return true;
-}
+// How fine a picture's triangles have to be.
+struct Fineness {
+    double linear, angle; // of the shape's size; radians
+};
 
-void collect(const ThumbnailItem& item, const Axes& axes, std::vector<Triangle>& triangles, std::vector<Line>& lines) {
+// The shapes' triangles, or those of a copy meshed for the picture where they have none that are as fine: made
+// once for all the places a part is at.
+class Meshes {
+public:
+    explicit Meshes(const Fineness& fineness) : m_fineness(fineness) {}
+
+    TopoDS_Shape of(const TopoDS_Shape& shape) {
+        const TopLoc_Location at = shape.Location();
+        TopoDS_Shape own = shape.Located(TopLoc_Location());
+        if (TopoDS_Shape* known = m_known.ChangeSeek(own)) {
+            return known->IsNull() ? *known : known->Moved(at);
+        }
+        Bnd_Box box;
+        BRepBndLib::Add(own, box);
+        TopoDS_Shape meshed;
+        if (!box.IsVoid()) {
+            const double linear = std::max(1e-4, std::sqrt(box.SquareExtent()) * m_fineness.linear);
+            meshed = own;
+            if (!fineEnough(own, linear)) {
+                meshed = detachedCopy(own); // not into the shape the model has
+                triangulate(meshed, linear, m_fineness.angle);
+            }
+        }
+        m_known.Bind(own, meshed);
+        return meshed.IsNull() ? meshed : meshed.Moved(at);
+    }
+
+private:
+    bool fineEnough(const TopoDS_Shape& shape, double linear) const {
+        for (TopExp_Explorer it(shape, TopAbs_FACE); it.More(); it.Next()) {
+            TopLoc_Location location;
+            const Handle(Poly_Triangulation) mesh = BRep_Tool::Triangulation(TopoDS::Face(it.Current()), location);
+            if (mesh.IsNull() || (m_fineness.angle < kIconFineness.angle && mesh->Deflection() > 1.5 * linear)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+public:
+    static constexpr Fineness kIconFineness{0.004, 0.35};
+
+private:
+    Fineness m_fineness;
+    NCollection_DataMap<TopoDS_Shape, TopoDS_Shape, TopTools_ShapeMapHasher> m_known;
+};
+
+void collect(const ThumbnailItem& item, const Axes& axes, Meshes& meshes, std::vector<Triangle>& triangles, std::vector<Line>& lines) {
     if (item.shape.IsNull()) {
         return;
     }
@@ -79,15 +121,9 @@ void collect(const ThumbnailItem& item, const Axes& axes, std::vector<Triangle>&
     for (TopExp_Explorer it(item.shape, TopAbs_FACE); it.More(); it.Next()) {
         colors.push_back(own.IsBound(it.Current()) ? own.Find(it.Current()) : -1);
     }
-    TopoDS_Shape shape = item.shape;
-    if (!hasTriangles(shape)) {
-        Bnd_Box box;
-        BRepBndLib::Add(shape, box);
-        if (box.IsVoid()) {
-            return;
-        }
-        shape = detachedCopy(item.shape); // not into the shape the model has
-        triangulate(shape, std::max(1e-4, std::sqrt(box.SquareExtent()) * 0.004), 0.35);
+    const TopoDS_Shape shape = meshes.of(item.shape);
+    if (shape.IsNull()) {
+        return;
     }
     size_t index = 0;
     for (TopExp_Explorer it(shape, TopAbs_FACE); it.More(); it.Next(), ++index) {
@@ -151,8 +187,10 @@ std::vector<std::uint8_t> drawThumbnail(const std::vector<ThumbnailItem>& items,
     const Axes axes(view);
     std::vector<Triangle> triangles;
     std::vector<Line> lines;
+    // Round things look round in a large picture; an icon does not show the difference.
+    Meshes meshes(size > 256 ? Fineness{0.4 / size, 0.12} : Meshes::kIconFineness);
     for (const ThumbnailItem& item : items) {
-        collect(item, axes, triangles, lines);
+        collect(item, axes, meshes, triangles, lines);
     }
     double minX = std::numeric_limits<double>::max(), minY = minX, minZ = minX;
     double maxX = -minX, maxY = -minX, maxZ = -minX;

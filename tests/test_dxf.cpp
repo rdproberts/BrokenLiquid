@@ -92,6 +92,14 @@ TEST(Dxf, UnitsBecomeMillimetres) {
     ASSERT_TRUE(r.error.empty()) << r.error;
     ASSERT_EQ(s.curves().size(), 1u);
     EXPECT_NEAR(length(s, s.curves()[0]), 50.8, 1e-9);
+    EXPECT_TRUE(r.unitSaid);
+    // US survey feet are a little longer than feet.
+    for (const auto& [unit, mm] : {std::pair{"2", 304.8}, std::pair{"21", 1200000.0 / 3937.0}, std::pair{"15", 1e4}}) {
+        Sketch t;
+        ASSERT_TRUE(addDxf(t, dxfOf("0\nLINE\n10\n0\n20\n0\n11\n1\n21\n0\n", std::string("9\n$INSUNITS\n70\n") + unit + "\n")).error.empty());
+        EXPECT_NEAR(length(t, t.curves()[0]), mm, 1e-9 * mm) << unit;
+    }
+    EXPECT_FALSE(addDxf(s, dxfOf("0\nLINE\n10\n0\n20\n0\n11\n2\n21\n0\n")).unitSaid);
 }
 
 // A block put in twice: turned a quarter turn and twice the size, and mirrored.
@@ -272,7 +280,7 @@ TEST(Dxf, WhatCannotBeReadChangesNothing) {
     EXPECT_EQ(s, before);
     const DxfImport text = addDxf(s, dxfOf("0\nTEXT\n1\nHello\n0\nCIRCLE\n10\n0\n20\n0\n40\n3\n"));
     EXPECT_TRUE(text.error.empty());
-    EXPECT_EQ(text.skipped, 1);
+    EXPECT_EQ(text.leftOut.text(), "1 text");
     EXPECT_EQ(text.arcs, 1);
 }
 

@@ -31,7 +31,7 @@ bool same(const View& a, const View& b) {
     return a.id == b.id && a.name == b.name && a.kind == b.kind && a.parent == b.parent && file &&
            a.orientation == b.orientation && a.turns == b.turns && a.side == b.side && same(a.at, b.at) &&
            a.scale == b.scale && a.aligned == b.aligned && a.hiddenLines == b.hiddenLines &&
-           a.flatPattern == b.flatPattern && a.bendTable == b.bendTable &&
+           a.flatPattern == b.flatPattern && a.bendTable == b.bendTable && a.cutAll == b.cutAll &&
            a.tangentLines == b.tangentLines && same(a.from, b.from) && same(a.to, b.to) && same(a.center, b.center) &&
            a.radius == b.radius && a.label == b.label;
 }
@@ -41,7 +41,8 @@ bool same(const Annotation& a, const Annotation& b) {
     return a.id == b.id && a.type == b.type && a.view == b.view && a.anchors == b.anchors && same(a.place, b.place) &&
            measures && a.tolerance == b.tolerance && a.decimals == b.decimals && a.prefix == b.prefix &&
            a.suffix == b.suffix && a.text == b.text && a.textHeight == b.textHeight && a.count == b.count &&
-           a.component == b.component && a.bom == b.bom && a.bomKind == b.bomKind && a.cells == b.cells &&
+           a.component == b.component && a.bom == b.bom && a.bomKind == b.bomKind && a.holes == b.holes &&
+           (a.holes || a.cells == b.cells) &&
            a.columns == b.columns && a.style == b.style && a.curves.size() == b.curves.size() &&
            std::equal(a.curves.begin(), a.curves.end(), b.curves.begin(),
                       [](const Curve2& x, const Curve2& y) { return same(x, y); });

@@ -838,6 +838,123 @@ double clearAlong(IntCurvesFace_ShapeIntersector& rays, const gp_Pnt& from, cons
     return rays.IsDone() && rays.NbPnt() > 0 ? rays.WParameter(1) : std::numeric_limits<double>::infinity();
 }
 
+// Whether the line `axis` passes through `box`, or within `near` of it.
+bool passes(const Bnd_Box& box, const gp_Ax1& axis, double near) {
+    if (box.IsVoid()) {
+        return false;
+    }
+    Bnd_Box wide = box;
+    wide.Enlarge(near);
+    return !wide.IsOut(gp_Lin(axis));
+}
+
+// What the other components have in line with a hole that goes right through its own: their holes one behind
+// the other, a thread among them, and the material that ends the way.
+void followStack(const AssemblyModel& model, const Component& own, const gp_Ax1& in, HoleFit& fit) {
+    struct Piece {
+        double from, to, radius; // along `in`
+        double thread = 0.0, threadFrom = 0.0, threadTo = 0.0;
+    };
+    std::vector<Piece> pieces;
+    struct Solid {
+        TopoDS_Shape shape;
+        gp_Trsf placed;
+    };
+    std::vector<Solid> solids;
+    const double most = 0.5 * fit.diameter;
+    const auto along = [&in](const gp_Pnt& p) { return gp_Vec(in.Location(), p).Dot(gp_Vec(in.Direction())); };
+    for (const Component& c : model.components) {
+        if (c.id == own.id || c.suppressed || !c.part) {
+            continue;
+        }
+        const gp_Trsf placed = c.placement.trsf();
+        const gp_Ax1 line = in.Transformed(placed.Inverted()); // in the component
+        const std::vector<doc::BuiltThread> threads = knownThreads(*c.part);
+        if (std::ranges::any_of(threads, [&line](const doc::BuiltThread& t) {
+                return t.external && t.axis.Direction().IsParallel(line.Direction(), 1e-4) &&
+                       gp_Lin(line).Distance(t.axis.Location()) < 0.05;
+            })) {
+            continue; // the screw that is in the hole now
+        }
+        for (const doc::Body& b : c.part->bodies) {
+            Bnd_Box box;
+            BRepBndLib::Add(b.shape, box);
+            if (!passes(box, line, most)) {
+                continue;
+            }
+            solids.push_back({b.shape, placed});
+            for (TopExp_Explorer e(b.shape, TopAbs_FACE); e.More(); e.Next()) {
+                const TopoDS_Face face = TopoDS::Face(e.Current());
+                const BRepAdaptor_Surface s(face, false);
+                if (s.GetType() != GeomAbs_Cylinder || !s.Cylinder().Axis().Direction().IsParallel(line.Direction(), 1e-4) ||
+                    gp_Lin(line).Distance(s.Cylinder().Axis().Location()) > 0.05) {
+                    continue;
+                }
+                const Bore bore(b.shape, face);
+                if (!bore.isHole()) {
+                    continue;
+                }
+                Piece p{1e300, -1e300, bore.radius()};
+                for (const bool upper : {false, true}) {
+                    const gp_Pnt at = bore.axis().Location().Translated(gp_Vec(bore.axis().Direction()) * bore.end(upper).at);
+                    const double t = along(at.Transformed(placed));
+                    p.from = std::min(p.from, t);
+                    p.to = std::max(p.to, t);
+                }
+                for (const doc::BuiltThread& t : threads) {
+                    const double a = along(t.axis.Location().Transformed(placed));
+                    const double z = along(t.axis.Location().Translated(gp_Vec(t.axis.Direction()) * t.length).Transformed(placed));
+                    if (!t.external && t.axis.Direction().IsParallel(line.Direction(), 1e-4) &&
+                        gp_Lin(line).Distance(t.axis.Location()) < 0.05 && std::max(a, z) > p.from && std::min(a, z) < p.to) {
+                        p.thread = t.diameter;
+                        p.threadFrom = std::min(a, z);
+                        p.threadTo = std::max(a, z);
+                    }
+                }
+                pieces.push_back(p);
+            }
+        }
+    }
+    // From the far end of the hole on: each that begins where the last ended, a gasket or a gap between them.
+    double narrowest = most, threadTo = 0.0;
+    const double gap = std::max(1.0, 0.5 * most);
+    for (bool more = true; more && fit.thread == 0.0;) {
+        more = false;
+        for (const Piece& p : pieces) {
+            if (p.from > fit.stack + gap || p.to < fit.stack + 1e-3 || p.from < fit.stack - 0.1 - 0.5 * (p.to - p.from)) {
+                continue;
+            }
+            fit.stack = p.to;
+            narrowest = std::min(narrowest, p.radius);
+            if (p.thread > 0.0) {
+                fit.thread = p.thread;
+                fit.threadAt = std::max(p.threadFrom, 0.0);
+                threadTo = p.threadTo;
+            }
+            more = true;
+            break;
+        }
+    }
+    // What is in the way, as wide as the narrowest hole of them.
+    double room = std::numeric_limits<double>::infinity();
+    for (const Solid& s : solids) {
+        IntCurvesFace_ShapeIntersector rays;
+        rays.Load(s.shape, 1e-7);
+        const gp_Ax2 round(in.Location(), in.Direction());
+        for (int k = 0; k <= 8; ++k) {
+            const double a = std::numbers::pi / 4.0 * k;
+            const gp_Vec side = k == 8 ? gp_Vec() : (gp_Vec(round.XDirection()) * std::cos(a) + gp_Vec(round.YDirection()) * std::sin(a)) * (0.9 * narrowest);
+            const gp_Pnt from = in.Location().Translated(gp_Vec(in.Direction()) * (fit.depth - 0.05) + side);
+            const double clear = clearAlong(rays, from.Transformed(s.placed.Inverted()), in.Direction().Transformed(s.placed.Inverted()));
+            room = std::min(room, clear + fit.depth - 0.05);
+        }
+    }
+    if (fit.thread > 0.0 && std::isfinite(room)) { // blind: no deeper than its thread
+        room = std::min(room, threadTo);
+    }
+    fit.room = std::min(fit.room, room);
+}
+
 } // namespace
 
 std::optional<HoleFit> holeAt(const AssemblyModel& model, const MateRef& picked,
@@ -922,6 +1039,10 @@ std::optional<HoleFit> holeAt(const AssemblyModel& model, const MateRef& picked,
             }
         }
     }
+    fit.stack = fit.depth;
+    if (!bearing && shut[1 - entry] != 2 && fit.tapped == 0.0) {
+        followStack(model, *c, gp_Ax1(at(in.at), out.Reversed()).Transformed(placed), fit);
+    }
     fit.bore = MateRef{.kind = MateRef::Kind::Face,
                        .component = c->id,
                        .face = kernel::referenceTo(body->named, bore.face())};
@@ -933,7 +1054,12 @@ std::optional<HoleFit> holeAt(const AssemblyModel& model, const MateRef& picked,
 }
 
 std::optional<StandardPart> partForHole(const StandardFamily& family, const HoleFit& hole, const QString& given) {
-    const std::optional<QString> size = given.isEmpty() ? sizeForHole(family, hole.diameter, hole.tapped) : given;
+    std::optional<QString> size = given.isEmpty() ? sizeForHole(family, hole.diameter, hole.tapped) : given;
+    if (given.isEmpty() && hole.thread > 0.0 && hole.thread < hole.diameter + 0.05 && family.threaded()) {
+        if (const auto inThread = sizeForHole(family, hole.diameter, hole.thread)) {
+            size = inThread; // the screw for the thread behind this hole
+        }
+    }
     if (!size) {
         return std::nullopt;
     }
@@ -942,7 +1068,8 @@ std::optional<StandardPart> partForHole(const StandardFamily& family, const Hole
         const double d = family.diameter(*size);
         const double wanted = family.kind == StandardKind::DowelPin ? std::min(hole.depth, 2.0 * d)
                               : hole.tapped > 0.0                   ? 1.5 * d
-                                                                    : hole.depth + d; // and a nut
+                              : hole.thread > 0.0                   ? hole.threadAt + 1.5 * d
+                                                                    : std::max(hole.depth, hole.stack) + d; // and a nut
         part.length = lengthAtLeast(family, *size, wanted);
         if (part.length > hole.room + 0.05) { // the bottom of a blind hole, or what is behind it
             part.length = longestWithin(family, *size, hole.room + 0.05);

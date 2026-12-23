@@ -24,6 +24,9 @@ struct ImportedAssembly {
 ImportedAssembly importStepAssembly(const kernel::StepAssembly& step, const QString& sourceFile, const QString& folder,
                                     const Units& units);
 
+// A folder for them beside the STEP file, named after it, that is not there yet.
+QString importFolderFor(const QString& sourceFile);
+
 // What to export of an assembly: the parts and where its visible components put them. `detached`: copies that share nothing with what is on screen
 // (the mesh formats triangulate them).
 struct AssemblyExport {

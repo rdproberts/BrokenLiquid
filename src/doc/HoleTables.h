@@ -4,6 +4,7 @@
 // countersunk screws, and tapped holes, in ISO metric and ANSI inch. All values are in mm.
 
 #include "doc/PartModel.h"
+#include "doc/ThreadTables.h"
 
 #include <QString>
 
@@ -19,16 +20,17 @@ struct ClearanceSize {
     double clearance, counterbore, counterboreDepth, countersink;
 };
 
-// A coarse thread and the drill for tapping it.
-struct ThreadSize {
-    const char* name; // "M6x1", "1/4-20 UNC"
-    double major, pitch, tapDrill;
-};
+// A thread and the drill for tapping it.
+using ThreadSize = ThreadSpec;
 
 std::span<const ClearanceSize> clearanceSizes(HoleStandard standard);
+// Metric: coarse, fine, then pipe threads ("G1/4"). Inch: UNC, then UNF.
 std::span<const ThreadSize> threadSizes(HoleStandard standard);
+// "M6" and "1/4", as in the table, or with a thread's pitch ("M6x1").
 const ClearanceSize* findClearance(HoleStandard standard, const QString& name);
 const ThreadSize* findThread(HoleStandard standard, const QString& name);
+// The screw thread (no pipe thread) whose major diameter is nearest: the coarse one of its size.
+const ThreadSize* nearestThread(HoleStandard standard, double major);
 // The usual angle across a countersink: 90 degrees for metric screws, 82 for inch ones.
 double standardCountersinkAngle(HoleStandard standard);
 

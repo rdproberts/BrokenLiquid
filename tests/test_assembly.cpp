@@ -1178,9 +1178,9 @@ TEST(Assembly, ComponentPatternsFollowWhatTheyCopyAndKeepTheirMates) {
     EXPECT_EQ(assembly::deleteComponents(a.model, {pinId}), 4);
     EXPECT_EQ(a.model.patterns.size(), 2u);
     EXPECT_EQ(a.model.component(firstPin), nullptr);
-    // A copy is not deleted on its own.
+    // A copy deleted on its own is left out; a mirror without its copy is nothing.
     EXPECT_EQ(assembly::deleteComponents(a.model, {mirroredPlate}), 0);
-    EXPECT_NE(a.model.component(mirroredPlate), nullptr);
-    EXPECT_EQ(assembly::deletePattern(a.model, mirror.id), 0);
+    EXPECT_EQ(a.model.component(mirroredPlate), nullptr);
+    EXPECT_EQ(a.model.pattern(mirror.id), nullptr);
     EXPECT_EQ(a.model.patterns.size(), 1u);
 }

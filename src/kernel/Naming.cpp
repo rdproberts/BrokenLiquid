@@ -26,6 +26,7 @@
 #include <limits>
 #include <memory>
 #include <string_view>
+#include <unordered_map>
 #include <tuple>
 
 namespace bl::kernel {
@@ -114,11 +115,19 @@ struct Topology {
     std::size_t count = 0;
     AncestorMap edgeFaces, vertexFaces;
     NCollection_DataMap<TopoDS_Shape, std::vector<std::string>, TopTools_ShapeMapHasher> faceNames;
+    FaceMap faces, edges; // as they lie in the shape
+    std::unordered_map<std::string, std::vector<TopoDS_Face>> byName;
 
     const std::vector<std::string>& namesOf(const TopoDS_Shape& face) const {
         static const std::vector<std::string> none;
         const auto* found = faceNames.Seek(face);
         return found ? *found : none;
+    }
+    // As NamedShape::find().
+    const std::vector<TopoDS_Face>& find(const std::string& name) const {
+        static const std::vector<TopoDS_Face> none;
+        const auto found = byName.find(name);
+        return found == byName.end() ? none : found->second;
     }
 };
 
@@ -138,6 +147,8 @@ std::shared_ptr<const Topology> topologyOf(const NamedShape& shape) {
     made->count = shape.faces.size();
     TopExp::MapShapesAndAncestors(shape.shape, TopAbs_EDGE, TopAbs_FACE, made->edgeFaces);
     TopExp::MapShapesAndAncestors(shape.shape, TopAbs_VERTEX, TopAbs_FACE, made->vertexFaces);
+    TopExp::MapShapes(shape.shape, TopAbs_FACE, made->faces);
+    TopExp::MapShapes(shape.shape, TopAbs_EDGE, made->edges);
     for (const auto& [face, name] : shape.faces) {
         std::vector<std::string>* names = made->faceNames.ChangeSeek(face);
         if (!names) {
@@ -145,6 +156,7 @@ std::shared_ptr<const Topology> topologyOf(const NamedShape& shape) {
         }
         if (!hasName(*names, name)) {
             names->push_back(name);
+            made->byName[name].push_back(face);
         }
     }
     std::rotate(kept.begin(), kept.end() - 1, kept.end());
@@ -491,12 +503,11 @@ FaceRef referenceTo(const NamedShape& shape, const TopoDS_Face& face) {
         ref.name = names.front();
         ref.also.assign(names.begin() + 1, names.end());
         ref.beside = nearOf(*t, bordering(*t, face));
-        ref.twins = static_cast<int>(shape.find(ref.name).size());
+        ref.twins = static_cast<int>(t->find(ref.name).size());
     }
     // The signature of the face as it sits in the shape (orientation decides the plane normal).
-    const FaceMap map = facesOf(shape.shape);
-    const int i = map.FindIndex(face);
-    ref.signature = signatureOf(i > 0 ? TopoDS::Face(map(i)) : face);
+    const int i = t->faces.FindIndex(face);
+    ref.signature = signatureOf(i > 0 ? TopoDS::Face(t->faces(i)) : face);
     return ref;
 }
 
@@ -640,10 +651,9 @@ double mismatch(const EdgeSignature& a, const EdgeSignature& b, double size) {
 
 EdgeRef edgeReferenceTo(const NamedShape& shape, const TopoDS_Edge& edge) {
     EdgeRef ref;
-    const FaceMap map = edgesOf(shape.shape);
-    const int i = map.FindIndex(edge);
-    const TopoDS_Edge own = i > 0 ? TopoDS::Edge(map(i)) : edge;
     const auto t = topologyOf(shape);
+    const int i = t->edges.FindIndex(edge);
+    const TopoDS_Edge own = i > 0 ? TopoDS::Edge(t->edges(i)) : edge;
     const ShapeList* list = t->edgeFaces.Seek(own);
     const std::vector<TopoDS_Face> faces = list ? distinctFaces(*list) : std::vector<TopoDS_Face>{};
     if (faces.size() == 2) {
@@ -660,7 +670,7 @@ EdgeRef edgeReferenceTo(const NamedShape& shape, const TopoDS_Edge& edge) {
             ref.beside = nearOf(*t, atEnds(*t, own));
             ref.offset = edgeSignatureOf(own).middle.XYZ() - middleOf(faces[turned ? 1 : 0]).XYZ();
             // How many edges have the name now: those of the first face that also border the second.
-            for (const TopoDS_Face& f : shape.find(ref.face1)) {
+            for (const TopoDS_Face& f : t->find(ref.face1)) {
                 FaceMap edges;
                 TopExp::MapShapes(f, TopAbs_EDGE, edges);
                 for (int e = 1; e <= edges.Extent(); ++e) {

@@ -23,9 +23,11 @@ QAction* CommandRegistry::add(const CommandSpec& spec, std::function<void()> han
     action->setStatusTip(spec.tooltip.isEmpty() ? spec.label : spec.tooltip);
 
     const QString id = spec.id;
-    connect(action, &QAction::triggered, this, [this, id, handler] {
+    connect(action, &QAction::triggered, this, [this, id, action, handler] {
         if (handler) {
+            m_running = action;
             handler();
+            m_running = nullptr;
         }
         noteRecent(id);
         emit commandTriggered(id);

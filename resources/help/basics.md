@@ -27,6 +27,8 @@ Double-click a feature in the tree to change it later. Everything after it follo
 Save the parts first. Then [New Assembly](command:file.new.assembly) and
 [Insert Component](command:assembly.insert): the first part stays where it is, the others can be
 dragged. [Mate](command:assembly.mate) joins them: pick a face of each, and the parts move together.
+An assembly goes into another one the same way, as one solid lump. Right-click it and choose
+**Flexible** when the parts inside it should still move.
 
 ## A drawing
 

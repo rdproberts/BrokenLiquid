@@ -224,6 +224,7 @@ private:
     QComboBox* m_turns = nullptr;
     QLineEdit* m_label = nullptr;
     QCheckBox* m_flip = nullptr;
+    QCheckBox* m_cutAll = nullptr;
     QCheckBox* m_aligned = nullptr;
     LengthField* m_radius = nullptr;
     ViewLook m_look;

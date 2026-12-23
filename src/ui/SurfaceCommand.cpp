@@ -373,11 +373,33 @@ void SurfaceCommand::buildPanel() {
                     m_params.edges.clear();
                 }
                 std::erase(m_params.sketches, id);
+                std::erase(m_params.rails, id);
                 if (checked) {
                     m_params.sketches.push_back(id);
                 }
                 unitsChanged();
             });
+        }
+        if (kind == Kind::Lofted && p.sketches.size() + p.edges.size() > 1) {
+            PanelGroup* rails = nullptr;
+            for (int i = 0; i < m_index; ++i) {
+                const auto& f = model.features[static_cast<size_t>(i)];
+                if (f.type != doc::FeatureType::Sketch || std::ranges::find(p.sketches, f.id) != p.sketches.end()) {
+                    continue;
+                }
+                if (!rails) {
+                    rails = m_host.panel().addGroup(tr("Rails"));
+                }
+                auto* box = rails->addCheck(model.featureName(f), std::ranges::find(p.rails, f.id) != p.rails.end());
+                box->setToolTip(tr("The sheet follows this curve, which has to touch every profile"));
+                connect(box, &QCheckBox::toggled, this, [this, id = f.id](bool checked) {
+                    std::erase(m_params.rails, id);
+                    if (checked) {
+                        m_params.rails.push_back(id);
+                    }
+                    unitsChanged();
+                });
+            }
         }
         if (fill) {
             picks(group, true, tr("Optional tangent faces"));

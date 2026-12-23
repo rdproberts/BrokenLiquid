@@ -46,3 +46,39 @@ def case_a_variable_can_be_set():
     refused(part.set_value, "Width", -5)
     same(part.volume, 8000, 1e-3)
     refused(setattr, part, "equations", {"material": "8mm"})
+
+
+def case_tables_as_spreadsheets_write_them():
+    part = bl.new_part()
+    part.box(60, 40, 20, name="Box1")
+    part.equations = {"Width": "60", "Box1.Width": "Width"}
+    path = FOLDER + "table.csv"
+    for data in (
+        "Configuration;Width\r\nØ33;33,5\r\nplain;20\r\n".encode("cp1252"),
+        "Configuration\tWidth\r\nØ33\t33,5\r\nplain\t20\r\n".encode("utf-16"),
+        "Configuration,Width\r\nØ33,33.5\r\nplain,20\r\n".encode("utf-8-sig"),
+        '"Configuration";"Width"\n"Ø33";"33,5 mm"\n"plain";"20"\n'.encode("utf-8"),
+    ):
+        with open(path, "wb") as f:
+            f.write(data)
+        part.import_configurations(path)
+        assert "Ø33" in part.configurations, (part.configurations, data)
+        part.active_configuration = "Ø33"
+        same(part.values["Box1.Width"], 33.5)
+
+
+def case_a_variable_is_set_and_renamed():
+    part = bl.new_part()
+    part.box(60, 40, 20, name="Box1")
+    part.equations = {"Width": "60", "Box1.Width": "Width * 2"}
+    part.add_configuration("Wide", {"Width": 70})
+    part.set_value("Width", 50)
+    part.rename_variable("Width", "PlateWidth")
+    assert part.equations["Box1.Width"] == "PlateWidth * 2", part.equations
+    part.active_configuration = "Wide"
+    same(part.values["Box1.Width"], 140)
+    refused(part.rename_variable, "Width", "Other")
+    refused(part.rename_variable, "PlateWidth", "Box1")
+    refused(part.rename_variable, "PlateWidth", "2 wide")
+    refused(part.rename_variable, "PlateWidth", "")
+    part.rename_variable("PlateWidth", "PlateWidth")

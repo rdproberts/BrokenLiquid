@@ -184,3 +184,113 @@ def case_fingers_run_along_the_edge():
         part.joint(part.bodies[0], part.bodies[1], fingers=3)
         cuts = {round(f.center[0], 3) for b in part.bodies for f in b.faces(type="plane", normal="+X") if 0.1 < f.center[0] < wide - 0.1}
         same(sorted(cuts), [wide / 3, 2 * wide / 3], 1e-3)
+
+
+def case_a_flat_face_is_exported_for_cutting():
+    part = bl.new_part()
+    lid = part.box(80, 50, 6, on="Top")
+    top = part.faces(normal="+Y")[0]
+    part.hole(face=top, positions=[(20, 10), (-20, -10)], diameter=8)
+    path = FOLDER + "lid.dxf"
+    top = part.faces(normal="+Y")[0]
+    top.export_outline(path)
+    s = bl.new_part().sketch()
+    kinds = sorted(e.type for e in s.import_dxf(path))
+    assert kinds == ["circle"] * 2 + ["line"] * 4, kinds
+    ends = [p.xy for e in s.curves if e.type == "line" for p in (e.start, e.end)]
+    same(min(ends), (0, 0), 1e-6)
+    same(max(ends), (80, 50), 1e-6)
+    same(sorted(e.center.xy for e in s.curves if e.type == "circle")[0][0], 20, 1e-6)
+    # Turned any way, it lies along its longest side.
+    turned = bl.new_part()
+    o = turned.sketch()
+    o.polyline([(0, 0), (30, 40), (10, 55), (-20, 15)], closed=True)
+    turned.extrude(o, 3)
+    turned.faces(normal="+Z")[0].export_outline(FOLDER + "turned.svg")
+    turned.faces(normal="+Z")[0].export_outline(path)
+    s = bl.new_part().sketch()
+    s.import_dxf(path)
+    xs, ys = zip(*[p.xy for e in s.curves for p in (e.start, e.end)])
+    same((min(xs), min(ys), max(xs), max(ys)), (0, 0, 50, 25), 1e-6)
+    ring = bl.new_part()
+    ring.cylinder(20, 10)
+    refused(ring.faces(type="cylinder")[0].export_outline, path)
+    refused(top.export_outline, FOLDER + "lid.step")
+
+
+def case_sheet_rules_can_be_changed_and_taken_away():
+    part = bl.new_part()
+    mine = lambda: [r for r in part.sheet_rules() if r["user"]]
+    before = len(mine())
+    part.add_sheet_rule("Case steel", 1.2, 1.5, 0.4)
+    refused(part.add_sheet_rule, "case STEEL", 1.2, 2, 0.4)
+    part.add_sheet_rule("case steel", 1.2, 2, 0.41, replace=True)
+    rule, = [r for r in mine() if r["material"].lower() == "case steel"]
+    same(rule["radius"], 2)
+    part.remove_sheet_rule("Case Steel", 1.2)
+    assert len(mine()) == before
+    refused(part.remove_sheet_rule, "Case steel", 1.2)
+    refused(part.remove_sheet_rule, part.sheet_rules()[0]["material"], part.sheet_rules()[0]["thickness"])
+
+
+def plate(width, height, **options):
+    part = bl.new_part()
+    s = part.sketch("Top")
+    s.rectangle((0, 0), (width, height))
+    part.base_flange(s, 1, **options)
+    return part
+
+
+def rim(part, *sides):
+    top = max((x for x in part.faces(type="plane") if abs(x.normal[1]) > 0.99), key=lambda x: x.center[1])
+    return [e for e in top.edges() for axis, value in sides if abs(e.middle["xyz".index(axis)] - value) < 1e-6]
+
+
+def case_two_flanges_leave_no_plate_in_the_corner():
+    for position, back in (("inside", 2), ("outside", 1), ("bend_outside", 0)):
+        part = plate(100, 60)
+        part.edge_flange(rim(part, ("x", 100), ("z", -60)), 15, position=position)
+        bend = math.pi / 2 * 1.5
+        wide = (100 - back - 0.25) + (60 - back - 0.25)
+        same(part.volume, (100 - back) * (60 - back) + wide * (bend + 15), 1e-3)
+        flat = part.flat_pattern()
+        assert flat.state == "ok", flat.message
+    # A bend asked to begin farther in keeps its plate.
+    part = plate(100, 60)
+    part.edge_flange(rim(part, ("x", 100), ("z", -60)), 15, position="inside", start=10, end=10)
+    assert part.volume > 98 * 58
+
+
+def case_a_bend_past_the_sheet_says_what_fits():
+    part = plate(100, 4)
+    why = refused(part.edge_flange, rim(part, ("z", -4))[0], 15, radius=5, position="outside")
+    assert "at most" in why and "degrees" in why, why
+
+
+def case_presets_give_way_to_what_is_given():
+    part = bl.new_part()
+    rule = next(r for r in part.sheet_rules())
+    s = part.sketch("Top")
+    s.rectangle((0, 0), (100, 60))
+    f = part.base_flange(s, rule["thickness"], radius=7, material=rule["material"].upper())
+    same(part.values[f.name + ".Radius"], 7)
+    same(part.values[f.name + ".KFactor"], rule["k_factor"])
+
+
+def case_sheets_that_come_to_nothing_say_so():
+    import warnings
+
+    part = plate(100, 60)
+    inside = part.sketch("Top")
+    inside.rectangle((20, 20), (40, 40))
+    with warnings.catch_warnings(record=True) as seen:
+        warnings.simplefilter("always")
+        part.tab(inside)
+    assert any("changes nothing" in str(w.message) for w in seen), [str(w.message) for w in seen]
+    box = bl.new_part()
+    box.box(100, 60, 40)
+    box.shell([box.faces(normal="+Z")[0]], 1)
+    with warnings.catch_warnings(record=True) as seen:
+        warnings.simplefilter("always")
+        box.convert_sheet(box.faces(normal="-Z")[0])
+    assert any("cannot be unfolded" in str(w.message) for w in seen), [str(w.message) for w in seen]

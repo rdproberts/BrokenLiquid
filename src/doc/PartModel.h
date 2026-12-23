@@ -577,6 +577,7 @@ struct FaceEditParams {
     PlaneRef plane; // a replacement plane or face (including a curved face)
     QUuid surface;
     bool heal = true;
+    bool tangent = true; // Push: rounds that run smoothly into the face go with it
 
     bool operator==(const FaceEditParams&) const = default;
 };
@@ -602,6 +603,7 @@ enum class Ruling { Direction, Normal, Tangent };
 struct SurfaceParams {
     SurfaceKind kind = SurfaceKind::Planar;
     std::vector<QUuid> sketches; // profile then path, or loft sections in order
+    std::vector<QUuid> rails;    // of a loft: as LoftParams::rails
     std::vector<kernel::EdgeRef> edges;
     std::vector<kernel::FaceRef> faces; // offset faces, end face or ruling support
     std::optional<AxisRef> axis;
@@ -651,6 +653,7 @@ struct SweepParams {
 // in order.
 struct LoftParams {
     std::vector<QUuid> profiles;
+    std::vector<QUuid> rails; // sketches and curves that touch every profile and that the sides follow
     bool ruled = false; // flat sides between neighbouring profiles instead of smooth ones
     bool cut = false;
     bool merge = true;
@@ -803,6 +806,8 @@ struct FeatureResult {
     FeatureState state = FeatureState::Ok;
     QString message;
     std::shared_ptr<const BuildState> after; // bodies after this feature, reused while unchanged
+    bool ofWhole = false; // the warning was found on the finished part, not on what this feature made
+    double buildTime = 0.0; // ms it took
 
     bool operator==(const FeatureResult&) const { return true; }
 };
@@ -874,14 +879,19 @@ struct Feature : FeatureResult {
                 return {primitive.path};
             }
             return {};
-        case FeatureType::Surface: return surface.sketches;
+        case FeatureType::Surface: return with(surface.sketches, surface.rails);
         case FeatureType::Sweep: return {sweep.profile, sweep.path};
-        case FeatureType::Loft: return loft.profiles;
+        case FeatureType::Loft: return with(loft.profiles, loft.rails);
         default: return {};
         }
     }
 
 private:
+    static std::vector<QUuid> with(std::vector<QUuid> ids, const std::vector<QUuid>& more) {
+        ids.insert(ids.end(), more.begin(), more.end());
+        return ids;
+    }
+
     // Member by member, the FeatureResult base included (always equal); use sameInput().
     bool operator==(const Feature&) const = default;
 };
@@ -916,10 +926,10 @@ struct ExternalReference {
     QUuid assembly, owner, source, sourceFile; // occurrence path through the owning assembly
     QString component;
     kernel::FaceRef face;
-    std::vector<kernel::EdgeRef> edges;
+    std::vector<kernel::EdgeRef> edges; // Projection: these, or with a `face` all of its edges as they are now
     int standard = -1;
     QUuid plane;
-    std::vector<int> curves;
+    std::vector<int> curves; // of the sketch, for `edges`; 0 where one was deleted from it
     double offset = 0;
     bool frozen = false;
     QString status; // empty outside the assembly, never saved
@@ -961,6 +971,7 @@ struct PartModel {
     std::vector<kernel::SheetBend> bends; // the current sheet body, after all cuts and moves
     std::shared_ptr<const kernel::FlatPattern> flat;
     int rollback = -1;                   // features from this index on are rolled back (-1: none)
+    bool stored = false;                 // what the features made came with the file: rebuild() takes it as it is
     Units units;
     Material material;
     Scan scan; // measured points, shared by undo steps and excluded from the solid

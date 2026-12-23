@@ -18,7 +18,8 @@ NamedShape extrudedSurface(const Section& profile, const gp_Dir& normal, double 
 NamedShape revolvedSurface(const Section& profile, const gp_Ax1& axis, double degrees, const std::string& key);
 NamedShape sweptSurface(const Section& profile, const TopoDS_Wire& path, const std::optional<gp_Ax2>& fixed,
                         const std::string& key);
-NamedShape loftedSurface(const std::vector<Section>& sections, bool ruled, const std::string& key);
+NamedShape loftedSurface(const std::vector<Section>& sections, bool ruled, const std::string& key,
+                         const std::vector<TopoDS_Wire>& rails = {});
 NamedShape offsetSurface(const TopoDS_Face& face, double distance, const std::string& key);
 // Whether the face, moved by `distance` to the side it faces, gets as far as its centre of curvature somewhere:
 // it would fold over there.

@@ -393,7 +393,8 @@ TEST(Features, ExtrudeUpToAPoint) {
     EXPECT_EQ(b.extrude().state, doc::FeatureState::Error);
     b.extrude().extrude.reverse = true;
     doc::rebuild(b.m);
-    EXPECT_EQ(b.extrude().state, doc::FeatureState::Ok) << b.extrude().message.toStdString();
+    EXPECT_EQ(b.extrude().state, doc::FeatureState::Warning);
+    EXPECT_TRUE(b.extrude().message.contains(QStringLiteral("changes nothing"))) << b.extrude().message.toStdString();
     EXPECT_NEAR(volumeOf(b.m), 12000.0, 1e-6);
 }
 

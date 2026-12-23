@@ -46,6 +46,8 @@ QString componentText(const assembly::Component& c) {
         text += QObject::tr(" (missing)");
     } else if (c.state == assembly::ComponentState::Failed) {
         text += QObject::tr(" (cannot open)");
+    } else if (!c.suppressed && !c.message.isEmpty()) {
+        text += QObject::tr(" (error in it)");
     }
     return text;
 }
@@ -63,6 +65,9 @@ QString componentTip(const assembly::Component& c) {
     } else if (c.part && !c.suppressed) {
         lines << (c.freedom > 0 ? QObject::tr("%n degree(s) of freedom left.", nullptr, c.freedom)
                                 : QObject::tr("Fully defined by its mates."));
+    }
+    if (c.flexible) {
+        lines << QObject::tr("Flexible: its parts move here as its own mates let them.");
     }
     return lines.join(QLatin1Char('\n'));
 }
@@ -402,6 +407,8 @@ void AssemblyTreePanel::addComponentActions(QMenu& menu, const QList<QUuid>& ids
     if (c->isCopy()) {
         // Made again from what it copies: changed through its pattern.
         add({}, tr("Edit Pattern"), [this, pattern = c->pattern] { emit patternEditRequested(pattern); });
+        add(icon(QStringLiteral("delete")), tr("Leave Out"), [this, ids] { emit componentDeleteRequested(ids); })
+            ->setToolTip(tr("The pattern makes the others without this one"));
         add({}, tr("Isolate"), [this, ids] { emit isolateRequested(ids); })->setToolTip(tr("Hide the other components"));
         add({}, tr("Show All"), [this] { emit isolateRequested({}); });
         return;
@@ -438,15 +445,26 @@ void AssemblyTreePanel::addComponentActions(QMenu& menu, const QList<QUuid>& ids
                                  [](const assembly::Component& other) { return other.hidden; }));
     add({}, c->suppressed ? tr("Unsuppress") : tr("Suppress"),
         [this, ids, suppress = !c->suppressed] { emit suppressRequested(ids, suppress); });
+    if (c->assembly) {
+        QAction* flexible = add({}, tr("Flexible"), [this, ids, on = !c->flexible] { emit flexibleRequested(ids, on); });
+        flexible->setCheckable(true);
+        flexible->setChecked(c->flexible);
+        flexible->setToolTip(tr("Its own mates let its parts move here too, instead of holding them where its file has them"));
+    }
     QAction* transparent = add({}, tr("Transparent"), [this, ids, on = !c->transparent] { emit transparencyRequested(ids, on); });
     transparent->setCheckable(true);
     transparent->setChecked(c->transparent);
     menu.addSeparator();
     add({}, tr("Rename…"), [this, main, old = c->name] {
         bool ok = false;
-        const QString name = QInputDialog::getText(this, tr("Rename Component"), tr("Name:"), QLineEdit::Normal, old, &ok);
-        if (ok && !name.trimmed().isEmpty()) {
-            emit componentRenameRequested(main, name.trimmed());
+        QString name = QInputDialog::getText(this, tr("Rename Component"), tr("Name:"), QLineEdit::Normal, old, &ok).trimmed();
+        while (ok && m_document && assembly::nameTaken(m_document->model(), name, main)) {
+            name = QInputDialog::getText(this, tr("Rename Component"), tr("There is another component called %1. Name:").arg(name),
+                                         QLineEdit::Normal, name, &ok)
+                       .trimmed();
+        }
+        if (ok && !name.isEmpty()) {
+            emit componentRenameRequested(main, name);
         }
     })->setEnabled(ids.size() == 1);
     add(icon(QStringLiteral("delete")), tr("Delete"), [this, ids] { emit componentDeleteRequested(ids); });
@@ -482,12 +500,15 @@ void AssemblyTreePanel::showContextMenu(const QPoint& pos) {
         }
         QAction* edit = menu.addAction(icon(QStringLiteral("linear-pattern")), tr("Edit Pattern"));
         QAction* suppress = menu.addAction(p->suppressed ? tr("Unsuppress") : tr("Suppress"));
+        QAction* fill = p->skip.empty() ? nullptr : menu.addAction(tr("Bring Back the Copies Left Out"));
         menu.addSeparator();
         QAction* rename = menu.addAction(tr("Rename…"));
         QAction* remove = menu.addAction(icon(QStringLiteral("delete")), tr("Delete"));
         QAction* chosen = menu.exec(where);
         if (chosen == edit) {
             emit patternEditRequested(p->id);
+        } else if (chosen && chosen == fill) {
+            emit patternFillRequested(p->id);
         } else if (chosen == suppress) {
             emit patternSuppressRequested(p->id, !p->suppressed);
         } else if (chosen == rename) {

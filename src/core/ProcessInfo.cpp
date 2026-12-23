@@ -4,6 +4,8 @@
 #include <windows.h>
 // psapi.h must follow windows.h
 #include <psapi.h>
+#else
+#include <ctime>
 #endif
 
 namespace bl::process {
@@ -21,6 +23,26 @@ double secondsSinceStart() {
     return static_cast<double>(ticks(now) - ticks(created)) * 1e-7;
 #else
     return 0.0;
+#endif
+}
+
+std::wstring fromUserCodePage(const std::string& bytes) {
+#ifdef _WIN32
+    // Not CP_ACP: the program itself may run with UTF-8 for one.
+    DWORD page = 0;
+    GetLocaleInfoEx(LOCALE_NAME_USER_DEFAULT, LOCALE_IDEFAULTANSICODEPAGE | LOCALE_RETURN_NUMBER, reinterpret_cast<LPWSTR>(&page),
+                    sizeof page / sizeof(wchar_t));
+    page = page == 0 || page == CP_UTF8 ? 1252 : page;
+    const int size = static_cast<int>(bytes.size());
+    std::wstring wide(static_cast<std::size_t>(MultiByteToWideChar(page, 0, bytes.data(), size, nullptr, 0)), L'\0');
+    MultiByteToWideChar(page, 0, bytes.data(), size, wide.data(), static_cast<int>(wide.size()));
+    return wide;
+#else
+    std::wstring wide;
+    for (const unsigned char c : bytes) { // Latin-1
+        wide += static_cast<wchar_t>(c);
+    }
+    return wide;
 #endif
 }
 
@@ -63,6 +85,21 @@ void setShutdownReason(std::uintptr_t window, const wchar_t* reason) {
 #else
     (void)window;
     (void)reason;
+#endif
+}
+
+double threadSeconds(std::thread::native_handle_type thread) {
+#ifdef _WIN32
+    FILETIME created{}, exited{}, kernel{}, user{};
+    if (!GetThreadTimes(thread, &created, &exited, &kernel, &user)) {
+        return 0.0;
+    }
+    const auto ticks = [](const FILETIME& t) { return static_cast<double>((static_cast<unsigned long long>(t.dwHighDateTime) << 32) | t.dwLowDateTime); };
+    return (ticks(kernel) + ticks(user)) * 1e-7;
+#else
+    clockid_t clock{};
+    timespec t{};
+    return pthread_getcpuclockid(thread, &clock) == 0 && clock_gettime(clock, &t) == 0 ? static_cast<double>(t.tv_sec) + 1e-9 * static_cast<double>(t.tv_nsec) : 0.0;
 #endif
 }
 

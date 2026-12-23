@@ -15,6 +15,7 @@
 #include <AIS_InteractiveContext.hxx>
 #include <AIS_ColoredShape.hxx>
 #include <AIS_Shape.hxx>
+#include <AIS_TextLabel.hxx>
 #include <AIS_Trihedron.hxx>
 #include <Geom_Axis2Placement.hxx>
 #include <BRepBndLib.hxx>
@@ -30,6 +31,7 @@
 #include <Prs3d_Drawer.hxx>
 #include <Prs3d_LineAspect.hxx>
 
+#include <QApplication>
 #include <QVBoxLayout>
 
 #include <algorithm>
@@ -313,7 +315,7 @@ void DocumentView::showAssembly(const assembly::AssemblyModel& model) {
         return c && !c->suppressed && c->part;
     };
     for (auto it = m_objects.begin(); it != m_objects.end();) {
-        if (!shown(it->first) || it->second.part != model.component(it->first)->part) {
+        if (!shown(it->first) || it->second.part != model.component(it->first)->shownPart()) {
             m_viewer->remove(it->second.object);
             it = m_objects.erase(it);
         } else {
@@ -329,11 +331,11 @@ void DocumentView::showAssembly(const assembly::AssemblyModel& model) {
         auto it = m_objects.find(c.id);
         if (it == m_objects.end()) {
             Entry entry;
-            entry.part = c.part;
+            entry.part = c.shownPart();
             entry.placement = placement;
             entry.visible = visible;
             entry.transparent = c.transparent;
-            Handle(AIS_ColoredShape) prs = partPresentation(*c.part, ctx);
+            Handle(AIS_ColoredShape) prs = partPresentation(*c.shownPart(), ctx);
             entry.shape = prs->Shape();
             prs->SetLocalTransformation(placement);
             entry.object = prs;
@@ -579,7 +581,7 @@ void DocumentView::sync() {
         const Quantity_Color edge(0.25, 0.42, 0.70, Quantity_TOC_sRGB);
         for (const doc::BuiltPlane& p : model.planes) {
             Handle(AIS_Shape) prs = planeSquare(p.axes, box, fill, edge);
-            m_viewer->showOverlay(prs, false);
+            m_viewer->showOverlay(prs, false, false);
             m_viewer->context()->SetDisplayMode(prs, AIS_Shaded, false);
             m_viewer->context()->SetTransparency(prs, 0.85, false);
             m_planes.push_back(prs);
@@ -588,17 +590,17 @@ void DocumentView::sync() {
         // centre of mass): drawn over it, so they never get lost.
         for (const doc::BuiltAxis& a : model.axes) {
             Handle(AIS_Shape) prs = axisLine(a.axis, box, edge);
-            m_viewer->showOverlay(prs, true);
+            m_viewer->showOverlay(prs, true, false);
             m_planes.push_back(prs);
         }
         for (const doc::BuiltPoint& p : model.points) {
             Handle(AIS_Shape) prs = pointMarker(p.point, edge);
-            m_viewer->showOverlay(prs, true);
+            m_viewer->showOverlay(prs, true, false);
             m_planes.push_back(prs);
         }
         for (const doc::BuiltCsys& c : model.csystems) {
             Handle(AIS_InteractiveObject) prs = csysMarker(c.axes, box);
-            m_viewer->showOverlay(prs, true);
+            m_viewer->showOverlay(prs, true, false);
             m_planes.push_back(prs);
         }
     }
@@ -636,6 +638,65 @@ void DocumentView::setEditingSketch(const QUuid& id) {
         m_editingSketch = id;
         sync();
     }
+}
+
+void DocumentView::showDefaultPlanes(bool on) {
+    for (const Handle(AIS_InteractiveObject)& prs : m_defaultPlanes) {
+        m_viewer->remove(prs);
+    }
+    m_defaultPlanes.clear();
+    if (!on || !m_document) {
+        return;
+    }
+    Bnd_Box box;
+    const bool empty = !bounds(box);
+    const Quantity_Color fill(0.47, 0.63, 0.86, Quantity_TOC_sRGB);
+    const Quantity_Color edge(0.25, 0.42, 0.70, Quantity_TOC_sRGB);
+    for (int i = 0; i < 3; ++i) {
+        const gp_Ax3 axes = referencePlane(i);
+        Handle(AIS_Shape) prs = planeSquare(axes, box, fill, edge);
+        m_viewer->display(prs, false);
+        m_viewer->context()->SetDisplayMode(prs, AIS_Shaded, false);
+        prs->Attributes()->SetFaceBoundaryDraw(true);
+        m_viewer->context()->SetTransparency(prs, 0.85, false);
+        // Behind the model, so that its faces stay the first to be picked.
+        m_viewer->context()->SetZLayer(prs, Graphic3d_ZLayerId_BotOSD);
+        m_viewer->context()->Redisplay(prs, false);
+        m_defaultPlanes.push_back(prs);
+    }
+    for (int i = 0; i < 3; ++i) { // the names, at a corner of each
+        double x0 = -50, y0 = -50, z0 = -50, x1 = 50, y1 = 50, z1 = 50;
+        TopoDS_Shape square = Handle(AIS_Shape)::DownCast(m_defaultPlanes[static_cast<size_t>(i)])->Shape();
+        Bnd_Box around;
+        BRepBndLib::Add(square, around);
+        around.Get(x0, y0, z0, x1, y1, z1);
+        const gp_Ax3 axes = referencePlane(i);
+        const gp_Vec x(axes.XDirection()), y(axes.YDirection());
+        const gp_Pnt middle((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2);
+        const double half = std::sqrt(around.SquareExtent() / 8.0) * 0.97;
+        Handle(AIS_TextLabel) name = new AIS_TextLabel();
+        const QByteArray utf8 = referencePlaneName(i).toUtf8();
+        name->SetText(TCollection_ExtendedString(utf8.constData(), true));
+        name->SetPosition(middle.Translated(-x * half + y * half));
+        name->SetFont(QApplication::font().family().toUtf8().constData());
+        name->SetHeight(14);
+        name->SetVJustification(Graphic3d_VTA_TOP);
+        name->SetColor(currentTheme() == ThemeKind::Dark ? Quantity_Color(0.75, 0.85, 1.0, Quantity_TOC_sRGB) : edge);
+        m_viewer->showOverlay(name, true, false);
+        m_defaultPlanes.push_back(name);
+    }
+    if (empty && m_document->model().sketches.empty() && !m_document->model().scan) {
+        m_viewer->setStandardView(render::StandardView::Isometric);
+    }
+}
+
+int DocumentView::defaultPlaneOf(const Handle(AIS_InteractiveObject)& object) const {
+    for (size_t i = 0; i < std::min<size_t>(3, m_defaultPlanes.size()); ++i) {
+        if (m_defaultPlanes[i] == object) {
+            return static_cast<int>(i);
+        }
+    }
+    return -1;
 }
 
 QUuid DocumentView::bodyOf(const Handle(AIS_InteractiveObject)& object) const {

@@ -30,6 +30,25 @@ def case_what_is_refused_cannot_be_redone():
     assert [v.name for v in a.exploded_views] == [view.name]
 
 
+def case_a_component_says_what_is_wrong_in_its_part():
+    part = bl.new_part()
+    part.box(10, 10, 10)
+    part.equations = {"wall": "2", "Box1.Width": "wall * 5"}
+    path = FOLDER + "sick.blpart"
+    part.save(path, text=True)
+    a = bl.new_assembly()
+    assert not a.insert(path).message
+    with open(path, encoding="utf-8") as f:
+        text = f.read()
+    assert "wall * 5" in text
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(text.replace("wall * 5", "wal * 5"))
+    assert "wal" in bl.open(path).errors[0]
+    b = bl.new_assembly()
+    message = b.insert(path).message
+    assert "wal" in message, message
+
+
 def case_exploded_views_have_their_own_names():
     a, _, second = pair()
     a.exploded_view([(second, "Right", 10)], name="A")
@@ -37,6 +56,30 @@ def case_exploded_views_have_their_own_names():
     other = a.exploded_view([(second, "Top", 20)], name="B")
     refused(setattr, other, "name", "A")
     refused(setattr, other, "name", "")
+
+
+def case_exploded_views_move_parts_inside_sub_assemblies():
+    inner, _, moved = pair()
+    inner.save(FOLDER + "two cubes.blasm")
+    a = bl.new_assembly()
+    sub = a.insert(FOLDER + "two cubes.blasm", at=(100, 0, 0), fixed=True)
+    sub.rotate("Z", 90, about=(100, 0, 0))  # its X is the assembly's Y
+    loose = a.insert(FOLDER + "cube.blpart", at=(0, 0, 50))
+    first, second = sub.components
+    same(second.position, (100, 30, 0))
+    view = a.exploded_view([(second, "Top", 40)])
+    view.add_step([loose, second], "Front", 7)
+    same(second.shown_at, (100, 70, 7)), same(first.shown_at, (100, 0, 0)), same(second.position, (100, 30, 0))
+    assert len(a.explode_lines) == 3
+    assert [len(c) for c, _ in view.steps] == [1, 2] and second in view.steps[1][0]
+    again = bl.open(saved(a, "pulled.blasm"))
+    same(again.components[0].components[1].shown_at, (100, 70, 7))
+    other = a.exploded_view([(loose, "Top", 5)], name="Other")
+    view.collapse()
+    assert other.shown
+    same(second.shown_at, second.position)
+    other.collapse()
+    assert not other.shown
 
 
 def case_component_patterns_have_a_most_copies():

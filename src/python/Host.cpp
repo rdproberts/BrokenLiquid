@@ -94,7 +94,7 @@ std::unique_ptr<doc::DocumentBase> loadDocument(const QString& path, const Units
     }
     if (doc::isImportFile(path) || doc::isOutlineFile(path)) { // STEP, IGES, BREP, meshes; a DXF or SVG file as a sketch
         std::optional<doc::PartModel> model =
-            doc::isOutlineFile(path) ? doc::partOfOutline(path, stepUnits, error) : partFromFile(path, stepUnits, error);
+            doc::isOutlineFile(path) ? doc::partOfOutline(path, stepUnits, error, nullptr, error) : partFromFile(path, stepUnits, error);
         if (!model) {
             return nullptr;
         }
@@ -234,7 +234,19 @@ doc::DocumentBase* HeadlessHost::open(const QString& path, QString* error) {
 }
 
 bool HeadlessHost::save(doc::DocumentBase& document, const QString& path, QString* error) {
-    return writeDocument(document, path, error);
+    if (!writeDocument(document, path, error)) {
+        return false;
+    }
+    for (const auto& other : m_documents) {
+        if (other.get() != &document && !other->filePath().isEmpty() && QFileInfo(other->filePath()) == QFileInfo(path)) {
+            // The file is this document's now: the other one's next save() must not write over it.
+            other->setFilePath({});
+            if (!other->isModified()) {
+                other->markRecovered();
+            }
+        }
+    }
+    return true;
 }
 
 void HeadlessHost::close(doc::DocumentBase& document) {

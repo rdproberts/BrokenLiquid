@@ -83,7 +83,7 @@ TEST(SketchSvg, ShapesAndUnits) {
     EXPECT_EQ(r.lines, 4 + 2 + 3 + 2 + 1); // the slot's straight sides only: its ends are half its height
     EXPECT_EQ(r.arcs, 1 + 4 + 1); // the circle, the slot's rounded corners, the namespaced circle
     EXPECT_EQ(r.ellipses, 1);
-    EXPECT_EQ(r.skipped, 1); // the text
+    EXPECT_EQ(r.leftOut.count(), 1); // the text
     // y turned up, in millimetres: the plate from (10, -10) to (40, -30).
     const Curve& top = s.curves().front();
     EXPECT_NEAR(pointOf(s, top.p1).x, 10.0, 1e-12);
@@ -195,7 +195,7 @@ TEST(SketchSvg, CopiesOfElements) {
     EXPECT_TRUE(r.error.empty()) << r.error;
     EXPECT_EQ(r.lines, 2);
     EXPECT_EQ(r.arcs, 1);
-    EXPECT_GE(r.skipped, 1);
+    EXPECT_GE(r.leftOut.count(), 1);
     std::vector<P2> starts;
     for (const Curve& c : s.curves()) {
         if (c.type == CurveType::Line) {

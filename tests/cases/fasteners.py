@@ -129,3 +129,53 @@ def case_parts_of_one_sub_assembly_are_compared():
     a.insert(saved(inner, "inner.blasm"))
     (_, _, volume), = a.interferences()
     same(volume, 500, 1e-3)
+
+
+def case_a_screw_is_as_long_as_the_stack():
+    def plate(name, z, d=None, tapped=False):
+        part = bl.new_part()
+        part.box(40, 40, z)
+        top = part.faces(normal="+Z")[0]
+        if tapped:
+            part.hole(face=top, positions=[(0, 0)], kind="tapped", size=d)
+        elif d:
+            part.hole(face=top, positions=[(0, 0)], diameter=d)
+        return saved(part, name)
+
+    def stack(*files):
+        asm = bl.new_assembly()
+        asm.save(FOLDER + "stack.blasm")
+        z, placed = 0, []
+        for path, height in files:
+            c = asm.insert(path, at=(0, 0, z), fixed=True)
+            placed.append(c)
+            z += height
+        top = placed[-1]
+        hole = [f for f in top.faces(type="cylinder")][0]
+        return asm, hole, z
+
+    base, middle, cover = plate("base.blpart", 10, 6.6), plate("middle.blpart", 8, 6.6), plate("cover.blpart", 5, 6.6)
+    asm, hole, z = stack((base, 10), (middle, 8), (cover, 5))
+    screw = asm.insert_standard("ISO 4762", hole=hole, near=(0, 0, 100))
+    assert "M6x30" in screw.name, screw.name  # 23 and room for a nut
+    # Solid below: never longer than the way that is open.
+    blind = plate("blind.blpart", 20)
+    asm, hole, z = stack((blind, 20), (cover, 5))
+    screw = asm.insert_standard("ISO 4762", hole=hole, near=(0, 0, 100))
+    assert "M6x5" in screw.name, screw.name
+    # Tapped below: the thread's screw, one and a half diameters into it.
+    tapped = plate("tapped.blpart", 20, "M6", tapped=True)
+    asm, hole, z = stack((tapped, 20), (middle, 8), (cover, 5))
+    screw = asm.insert_standard("ISO 4762", hole=hole, near=(0, 0, 100))
+    assert "M6x25" in screw.name, screw.name  # 13 + 9
+    # Alone, as before.
+    asm, hole, z = stack((cover, 5))
+    assert "M6x12" in asm.insert_standard("ISO 4762", hole=hole, near=(0, 0, 100)).name
+    # Longer than any there is: said, not kept quiet.
+    import warnings
+    thick = plate("thick.blpart", 90, 6.6)
+    asm, hole, z = stack((thick, 90), (cover, 5))
+    with warnings.catch_warnings(record=True) as told:
+        warnings.simplefilter("always")
+        asm.insert_standard("ISO 4762", hole=hole, near=(0, 0, 100))
+    assert any("does not reach" in str(w.message) for w in told), [str(w.message) for w in told]

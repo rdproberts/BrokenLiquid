@@ -40,6 +40,7 @@ private:
     void load(const QUuid& id);
     void editMotor(int index);
     void showMotors();
+    void showOutcome();
     void timeline();
     void plot();
     void exportFrames();

@@ -94,6 +94,9 @@ struct HoleFit {
     double tapped = 0.0;         // mm: its thread's major diameter, when it is tapped
     double depth = 0.0;          // mm: from end to end, a chamfer or countersink included
     double room = 0.0;           // mm a screw can go in from the entry before it meets material; infinite if none
+    double stack = 0.0;          // mm: from the entry to the far end of all the holes in line, of other components too
+    double threadAt = 0.0;       // mm: from the entry to a thread further on in the stack ...
+    double thread = 0.0;         // ... and its major diameter; 0 when none of the others is tapped
     double sinkDiameter = 0.0;   // mm: a countersink's at the entry, if it has one ...
     double sinkSlope = 0.0;      // ... and how much its radius grows per mm
     bool shoulder = false;       // `axis` is at the shoulder at the far end instead: a bearing's seat
@@ -110,8 +113,8 @@ std::optional<HoleFit> holeAt(const AssemblyModel& model, const MateRef& picked,
                               const std::optional<gp_Pnt>& near, QString* error = nullptr, bool bearing = false);
 
 // The size (or the one `given`) and length (for screws and pins) of `family` for `hole`: a screw
-// through a plain hole long enough for a nut; into a tapped one, one and a half times its diameter;
-// never longer than the hole has room for.
+// through plain holes long enough for all that is stacked there and a nut; into a tapped one, there or
+// further on, one and a half times its diameter; never longer than there is room for.
 std::optional<StandardPart> partForHole(const StandardFamily& family, const HoleFit& hole, const QString& given = {});
 
 // Puts `component` (a standard part of `family`, built in `part`) in `hole`: placed there, with a

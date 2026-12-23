@@ -87,8 +87,21 @@ json studyJson(const MotionStudy& s) {
     if (s.result) {
         auto& result = j["recording"];
         result["stopped"] = str(s.result->stopped);
+        if (!s.result->notes.isEmpty()) {
+            result["notes"] = str(s.result->notes);
+        }
+        if (!s.result->made.isEmpty()) {
+            result["made"] = s.result->made.toHex().toStdString();
+            for (const Placement& p : s.result->stood) {
+                result["stood"].push_back(placementJson(p));
+            }
+            result["parts"] = s.result->parts;
+        }
         for (const auto& id : s.result->components) {
             result["components"].push_back(idOf(id));
+        }
+        for (const auto& [id, inner] : s.result->inside) {
+            result["inside"].push_back({idOf(id), idOf(inner)});
         }
         // How far they turned is kept only where the placements do not tell it: more than about half a turn a frame.
         const auto& frames = s.result->frames;
@@ -105,6 +118,9 @@ json studyJson(const MotionStudy& s) {
             }
             auto& row = result["frames"].emplace_back(
                 json{{"time", frame.time}, {"contact", frame.contact}, {"poses", std::move(poses)}});
+            for (const Placement& p : frame.inside) {
+                row["inside"].push_back(placementJson(p));
+            }
             if (fast) {
                 for (const gp_XYZ& t : frame.turned) {
                     row["turned"].push_back({t.X(), t.Y(), t.Z()});
@@ -137,8 +153,20 @@ MotionStudy studyFrom(const json& j) {
         auto result = std::make_shared<Recording>();
         const auto& r = j.at("recording");
         result->stopped = qstr(r, "stopped");
+        result->notes = qstr(r, "notes");
+        result->made = QByteArray::fromHex(QByteArray::fromStdString(r.value("made", std::string())));
+        for (const auto& p : r.value("stood", json::array())) {
+            result->stood.push_back(placementFrom(p));
+        }
+        if (r.contains("parts")) {
+            r.at("parts").get_to(result->parts);
+        }
         for (const auto& id : r.value("components", json::array())) {
             result->components.push_back(QUuid::fromString(QString::fromStdString(id.get<std::string>())));
+        }
+        for (const auto& pair : r.value("inside", json::array())) {
+            result->inside.emplace_back(QUuid::fromString(QString::fromStdString(pair.at(0).get<std::string>())),
+                                        QUuid::fromString(QString::fromStdString(pair.at(1).get<std::string>())));
         }
         if (r.contains("frames")) {
             for (const auto& item : r.at("frames")) {
@@ -148,10 +176,13 @@ MotionStudy studyFrom(const json& j) {
                 for (const auto& pose : item.at("poses")) {
                     frame.poses.push_back(placementFrom(pose));
                 }
+                for (const auto& p : item.value("inside", json::array())) {
+                    frame.inside.push_back(placementFrom(p));
+                }
                 for (const auto& t : item.value("turned", json::array())) {
                     frame.turned.emplace_back(t.at(0).get<double>(), t.at(1).get<double>(), t.at(2).get<double>());
                 }
-                if (frame.poses.size() != result->components.size() ||
+                if (frame.poses.size() != result->components.size() || frame.inside.size() != result->inside.size() ||
                     (!frame.turned.empty() && frame.turned.size() != frame.poses.size())) {
                     throw std::runtime_error("A motion frame has the wrong number of placements.");
                 }
@@ -245,6 +276,12 @@ bool saveAssembly(const AssemblyModel& m, const QString& path, QString* error, c
         if (c.transparent) {
             j["transparent"] = true;
         }
+        if (c.flexible) {
+            j["flexible"] = true;
+            for (const auto& [id, at] : c.inside) {
+                j["inside"].push_back({{"id", idOf(id)}, {"placement", placementJson(at)}});
+            }
+        }
         components.push_back(std::move(j));
     }
     model["components"] = std::move(components);
@@ -271,6 +308,13 @@ bool saveAssembly(const AssemblyModel& m, const QString& path, QString* error, c
             if (p.suppressed) {
                 j["suppressed"] = true;
             }
+            for (const ComponentPattern::Skip& s : p.skip) {
+                json left{{"copy", s.copy}};
+                if (!s.seed.isNull()) {
+                    left["of"] = idOf(s.seed);
+                }
+                j["skip"].push_back(std::move(left));
+            }
             patterns.push_back(std::move(j));
         }
         model["patterns"] = std::move(patterns);
@@ -287,6 +331,9 @@ bool saveAssembly(const AssemblyModel& m, const QString& path, QString* error, c
                 json j{{"components", std::move(ids)}, {"direction", refJson(s.direction)}, {"distance", s.distance}};
                 if (s.reverse) {
                     j["reverse"] = true;
+                }
+                for (const auto& [c, inner] : s.inside) {
+                    j["inside"].push_back({idOf(c), idOf(inner)});
                 }
                 steps.push_back(std::move(j));
             }
@@ -427,6 +474,10 @@ LoadedAssembly loadAssembly(const QString& path) {
             c.hidden = j.value("hidden", false);
             c.suppressed = j.value("suppressed", false);
             c.transparent = j.value("transparent", false);
+            c.flexible = j.value("flexible", false);
+            for (const json& i : j.value("inside", json::array())) {
+                c.inside[uuid(i, "id")] = placementFrom(i.at("placement"));
+            }
             m.components.push_back(std::move(c));
         }
         for (const json& j : model.value("patterns", json::array())) {
@@ -448,6 +499,9 @@ LoadedAssembly loadAssembly(const QString& path) {
             p.spacing = j.value("spacing", 20.0);
             p.reverse = j.value("reverse", false);
             p.suppressed = j.value("suppressed", false);
+            for (const json& s : j.value("skip", json::array())) {
+                p.skip.push_back({s.at("copy").get<int>(), uuid(s, "of")});
+            }
             m.patterns.push_back(std::move(p));
         }
         for (const json& j : model.value("explodedViews", json::array())) {
@@ -462,6 +516,10 @@ LoadedAssembly loadAssembly(const QString& path) {
                 ExplodeStep step;
                 for (const json& c : s.value("components", json::array())) {
                     step.components.push_back(QUuid::fromString(QString::fromStdString(c.get<std::string>())));
+                }
+                for (const json& pair : s.value("inside", json::array())) {
+                    step.inside.emplace_back(QUuid::fromString(QString::fromStdString(pair.at(0).get<std::string>())),
+                                             QUuid::fromString(QString::fromStdString(pair.at(1).get<std::string>())));
                 }
                 step.direction = refFrom(s.at("direction"));
                 step.distance = s.value("distance", 50.0);

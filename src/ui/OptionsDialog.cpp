@@ -188,6 +188,15 @@ QWidget* OptionsDialog::makeAppSettings() {
     m_meshQuality->addItem(tr("Normal"), QStringLiteral("normal"));
     m_meshQuality->addItem(tr("Fine (smooth curves)"), QStringLiteral("fine"));
     exporting->addRow(tr("Mesh quality"), m_meshQuality);
+    m_meshTolerance = new QDoubleSpinBox(paged.widget);
+    m_meshTolerance->setRange(0.0, 100.0);
+    m_meshTolerance->setDecimals(4);
+    m_meshTolerance->setSingleStep(0.01);
+    m_meshTolerance->setSuffix(tr(" mm"));
+    m_meshTolerance->setSpecialValueText(tr("As the quality has it"));
+    m_meshTolerance->setToolTip(tr("How far the triangles may be from the shape. The quality goes with the size of the part: "
+                                   "on a large one that is more than on a small one."));
+    exporting->addRow(tr("Largest deviation"), m_meshTolerance);
     m_stlFormat = new QComboBox(paged.widget);
     m_stlFormat->addItem(tr("Binary"), false);
     m_stlFormat->addItem(tr("Text (ASCII)"), true);
@@ -274,6 +283,7 @@ void OptionsDialog::load(const Settings& s, Page page) {
     case Export: {
         const int quality = m_meshQuality->findData(QString::fromStdString(s.get<std::string>("export.meshQuality", "normal")));
         m_meshQuality->setCurrentIndex(quality < 0 ? 1 : quality);
+        m_meshTolerance->setValue(s.get<double>("export.meshTolerance", 0.0));
         m_stlFormat->setCurrentIndex(s.get<bool>("export.stlAscii", false) ? 1 : 0);
         break;
     }
@@ -321,6 +331,7 @@ void OptionsDialog::accept() {
     s.set("files.recentMax", m_recentMax->value());
     s.set("files.autosaveMinutes", m_autosaveMinutes->value());
     s.set("export.meshQuality", m_meshQuality->currentData().toString().toStdString());
+    s.set("export.meshTolerance", m_meshTolerance->value());
     s.set("export.stlAscii", m_stlFormat->currentData().toBool());
     s.save();
 

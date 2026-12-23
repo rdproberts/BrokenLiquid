@@ -119,10 +119,36 @@ double unitsToMm(int insunits) {
     case 8: return 2.54e-5;   // microinches
     case 9: return 0.0254;    // mils
     case 10: return 914.4;    // yards
+    case 11: return 1e-7;     // angstroms
+    case 12: return 1e-6;     // nanometres
     case 13: return 1e-3;     // microns
     case 14: return 100.0;    // decimetres
+    case 15: return 1e4;      // decametres
+    case 16: return 1e5;      // hectometres
+    case 17: return 1e12;     // gigametres
+    case 18: return 1.495978707e14;           // astronomical units
+    case 19: return 9.4607304725808e18;       // light years
+    case 20: return 3.0856775814913673e19;    // parsecs
+    case 21: return 1200000.0 / 3937.0;       // US survey feet
+    case 22: return 100000.0 / 3937.0;        // US survey inches
+    case 23: return 3600000.0 / 3937.0;       // US survey yards
+    case 24: return 5280.0 * 1200000.0 / 3937.0; // US survey miles
     default: return 1.0;      // millimetres, or not said
     }
+}
+
+// What an entity that has no curves for a sketch is, in words.
+std::string kindOf(const std::string& type) {
+    static const std::map<std::string, std::string> kinds = {
+        {"TEXT", "text"},        {"MTEXT", "text"},           {"ATTRIB", "text"},     {"ATTDEF", "text"},
+        {"HATCH", "hatch"},      {"MPOLYGON", "hatch"},       {"DIMENSION", "dimension"}, {"ARC_DIMENSION", "dimension"},
+        {"LEADER", "leader"},    {"MULTILEADER", "leader"},   {"TOLERANCE", "tolerance"}, {"POINT", "point"},
+        {"SOLID", "filled area"}, {"TRACE", "filled area"},   {"WIPEOUT", "filled area"}, {"IMAGE", "picture"},
+        {"OLE2FRAME", "picture"}, {"3DFACE", "3D surface"},   {"MESH", "3D surface"}, {"SURFACE", "3D surface"},
+        {"3DSOLID", "3D body"},  {"BODY", "3D body"},         {"REGION", "region"},   {"ACAD_TABLE", "table"},
+        {"RAY", "endless line"}, {"XLINE", "endless line"},   {"VIEWPORT", "viewport"}};
+    const auto it = kinds.find(type);
+    return it == kinds.end() ? "other item" : it->second;
 }
 
 struct P {
@@ -183,7 +209,7 @@ private:
         if (std::isfinite(p.x) && std::isfinite(p.y) && std::abs(p.x) <= kFar && std::abs(p.y) <= kFar) {
             return true;
         }
-        ++m_result.skipped;
+        m_result.leftOut.add("too far away or damaged");
         return false;
     }
 
@@ -312,7 +338,7 @@ private:
             span = 2 * kPi;
         }
         if (!std::isfinite(span) || !std::isfinite(t0)) {
-            ++m_result.skipped;
+            m_result.leftOut.add("damaged curve");
             return;
         }
         t0 = std::fmod(t0, 2 * kPi);
@@ -341,7 +367,7 @@ private:
         const Id id = addEllipseThrough(m_sketch, {o.x, o.y}, {tu.x - o.x, tu.y - o.y}, {tv.x - o.x, tv.y - o.y}, s0, s1);
         const Curve* k = m_sketch.curve(id);
         if (!k) {
-            ++m_result.skipped; // flattened into a line
+            m_result.leftOut.add("flat ellipse");
             return;
         }
         if (hasEnds(*k)) {
@@ -373,7 +399,7 @@ private:
         }
         const Id id = m_sketch.addSpline(pts, fit, degree, closed);
         if (!id) {
-            ++m_result.skipped;
+            m_result.leftOut.add("damaged curve");
             return;
         }
         Curve* c = m_sketch.curve(id);
@@ -412,7 +438,7 @@ private:
             } else if (control.size() >= 2) {
                 addSpline(control, false, std::clamp(degree, 1, 5), false, {}, t);
             } else {
-                ++m_result.skipped;
+                m_result.leftOut.add("damaged curve");
             }
             return;
         }
@@ -520,7 +546,7 @@ private:
         } else if (r.type == "POLYLINE") {
             const int flags = r.integer(70);
             if (flags & (16 | 64)) { // a mesh of faces
-                ++m_result.skipped;
+                m_result.leftOut.add("3D surface");
                 return;
             }
             std::vector<Vertex> vertices;
@@ -539,7 +565,7 @@ private:
             const std::string* name = r.text(2);
             const auto block = name ? m_blocks.find(*name) : m_blocks.end();
             if (block == m_blocks.end() || depth >= kMaxDepth) {
-                ++m_result.skipped;
+                m_result.leftOut.add("block that is not in the file");
                 return;
             }
             const double sx = r.number(41, 1.0), sy = r.number(42, 1.0);
@@ -563,7 +589,7 @@ private:
                 }
             }
         } else {
-            ++m_result.skipped; // text, hatches, dimensions, points, ...
+            m_result.leftOut.add(kindOf(r.type));
         }
     }
 
@@ -602,6 +628,7 @@ DxfImport addDxf(Sketch& sketch, std::string_view dxf) {
                         const std::string& v = r.groups[i + 1].value;
                         std::from_chars(v.data(), v.data() + v.size(), units);
                         scale = unitsToMm(units);
+                        result.unitSaid = units > 0;
                     }
                 }
             }
@@ -659,10 +686,11 @@ DxfImport addDxf(Sketch& sketch, std::string_view dxf) {
         return result;
     }
     if (result.curves() == 0) {
-        const int skipped = result.skipped;
+        const LeftOut other = result.leftOut;
         result = {};
-        result.skipped = skipped;
-        result.error = "The DXF file has no lines, arcs, circles or splines in its model.";
+        result.leftOut = other;
+        result.error = "The DXF file has no lines, arcs, circles or splines in its model" +
+                       (other.empty() ? std::string(".") : ", only: " + other.text() + ".");
         return result;
     }
     // A thousandth of the drawing's unit, but nothing that can be seen: a drawing in metres has gaps

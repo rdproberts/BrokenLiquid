@@ -9,6 +9,7 @@
 //   GLB   binary glTF 2.0: one mesh and material per body, metres, Y up (as the format requires)
 //   3MF   for 3D printing: one closed mesh per body (vertices shared, as slicers want), with its
 //         name and colour, millimetres
+// GLB and 3MF hold a shape that is there several times once, with its places.
 
 #include <TopoDS_Face.hxx>
 #include <TopoDS_Shape.hxx>
@@ -40,10 +41,12 @@ struct ExportBody {
     TopoDS_Shape shape;
     std::array<double, 3> color{0.72, 0.76, 0.81};   // sRGB, 0..1
     std::vector<std::pair<TopoDS_Face, std::array<double, 3>>> faces{}; // of another colour (STEP and IGES)
+    std::string part{}; // whose copy this is, where `name` is the copy's own; may be empty
 };
 
 struct ExportOptions {
     MeshQuality quality = MeshQuality::Normal;
+    double tolerance = 0.0; // mm between a mesh and the shape at the most; 0: as the quality has it
     bool stlAscii = false;
 };
 
@@ -73,5 +76,6 @@ struct MeshTolerance {
     double angular = 0.5; // radians
 };
 MeshTolerance meshTolerance(const TopoDS_Shape& shape, MeshQuality quality);
+MeshTolerance meshTolerance(const TopoDS_Shape& shape, const ExportOptions& options);
 
 } // namespace bl::kernel

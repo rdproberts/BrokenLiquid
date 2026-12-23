@@ -3,6 +3,7 @@
 #include "ui/Icons.h"
 #include "ui/Theme.h"
 
+#include <QAbstractSpinBox>
 #include <QCheckBox>
 #include <QComboBox>
 #include <QContextMenuEvent>
@@ -12,6 +13,7 @@
 #include <QMenu>
 #include <QPainter>
 #include <QScrollArea>
+#include <QTimer>
 #include <QToolButton>
 #include <QVBoxLayout>
 #include <QWheelEvent>
@@ -246,8 +248,34 @@ QLabel* PanelGroup::addText(const QString& text) {
     return label;
 }
 
+namespace {
+// A number that is typed counts when it is complete: half a second after the last key, or when the box is left.
+// Every digit of "1000" would otherwise be worked out as a number of its own.
+void waitForTyping(QAbstractSpinBox* box) {
+    auto* edit = box->findChild<QLineEdit*>();
+    if (!edit) {
+        return;
+    }
+    box->setKeyboardTracking(false);
+    auto* pause = new QTimer(box);
+    pause->setSingleShot(true);
+    pause->setInterval(500);
+    QObject::connect(edit, &QLineEdit::textEdited, pause, qOverload<>(&QTimer::start));
+    QObject::connect(pause, &QTimer::timeout, box, [box, edit] {
+        if (box->hasAcceptableInput()) {
+            const int at = edit->cursorPosition();
+            box->interpretText();
+            edit->setCursorPosition(at);
+        }
+    });
+}
+} // namespace
+
 void PanelGroup::addRow(const QString& label, QWidget* widget) {
     widget->setParent(m_body);
+    if (auto* number = qobject_cast<QAbstractSpinBox*>(widget)) {
+        waitForTyping(number);
+    }
     if (label.isEmpty()) {
         m_form->addRow(widget);
     } else {

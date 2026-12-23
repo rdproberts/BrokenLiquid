@@ -41,6 +41,7 @@ void ViewHud::addCommand(const QString& id) {
     }
     QToolButton* b = hudButton(this);
     b->setDefaultAction(a);
+    b->setAccessibleName(a->text());
     layout()->addWidget(b);
     adjustSize();
     reposition();
@@ -50,6 +51,7 @@ void ViewHud::addFlyout(const QString& iconName, const QString& tooltip, const Q
     QToolButton* b = hudButton(this);
     b->setIcon(icon(iconName, tooltip));
     b->setToolTip(tooltip);
+    b->setAccessibleName(tooltip);
     b->setPopupMode(QToolButton::InstantPopup);
     auto* menu = new QMenu(b);
     for (const QString& id : ids) {

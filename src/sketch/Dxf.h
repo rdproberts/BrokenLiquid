@@ -8,6 +8,8 @@
 
 #include "sketch/Sketch.h"
 
+#include "sketch/LeftOut.h"
+
 #include <string>
 #include <string_view>
 
@@ -19,7 +21,8 @@ struct DxfImport {
     int splines = 0;
     int ellipses = 0;     // whole and partial
     int approximated = 0; // weighted splines (through points along them)
-    int skipped = 0;      // entities that are no 2D geometry
+    LeftOut leftOut;      // entities that are no 2D geometry
+    bool unitSaid = false; // the file gives its unit; millimetres otherwise
     std::string error;    // empty when the file could be read
 
     int curves() const { return lines + arcs + splines + ellipses; }

@@ -18,9 +18,13 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <initializer_list>
+#include <mutex>
 #include <numbers>
 #include <stdexcept>
 #include <tuple>
+#include <unordered_map>
+#include <utility>
 
 namespace bl::kernel {
 namespace {
@@ -41,6 +45,42 @@ void loop(Sketch& s, const std::vector<P2>& points) {
         s.addLine(from.x, from.y, p.x, p.y);
         from = p;
     }
+}
+
+struct Corner {
+    P2 at;
+    double radius = 0;
+};
+
+// A closed line with rounded corners, round by the left.
+void roundedLoop(Sketch& s, const std::vector<Corner>& corners) {
+    const size_t n = corners.size();
+    std::vector<std::array<P2, 2>> cut(n); // where a corner's round begins and ends
+    for (size_t i = 0; i < n; ++i) {
+        const P2 p = corners[i].at, a = corners[(i + n - 1) % n].at, b = corners[(i + 1) % n].at;
+        const double r = corners[i].radius, la = std::hypot(a.x - p.x, a.y - p.y), lb = std::hypot(b.x - p.x, b.y - p.y);
+        cut[i] = {P2{p.x + (a.x - p.x) / la * r, p.y + (a.y - p.y) / la * r}, P2{p.x + (b.x - p.x) / lb * r, p.y + (b.y - p.y) / lb * r}};
+    }
+    for (size_t i = 0; i < n; ++i) {
+        const P2 from = cut[(i + n - 1) % n][1], to = cut[i][0], p = corners[i].at;
+        if (std::hypot(to.x - from.x, to.y - from.y) > eps) {
+            s.addLine(from.x, from.y, to.x, to.y);
+        }
+        if (corners[i].radius > eps) { // all corners are square ones
+            const P2 next = cut[i][1];
+            const P2 centre{to.x + next.x - p.x, to.y + next.y - p.y};
+            const double turn = (p.x - to.x) * (next.y - p.y) - (p.y - to.y) * (next.x - p.x);
+            if (turn > 0) {
+                s.addArc(centre.x, centre.y, to.x, to.y, next.x, next.y);
+            } else {
+                s.addArc(centre.x, centre.y, next.x, next.y, to.x, to.y);
+            }
+        }
+    }
+}
+
+void roundedBox(Sketch& s, double x, double y, double r) {
+    roundedLoop(s, {{{-x, -y}, r}, {{x, -y}, r}, {{x, y}, r}, {{-x, y}, r}});
 }
 
 void rectangle(Sketch& s, double x, double y, double c = 0) {
@@ -87,7 +127,7 @@ double extent(const Stock& m, const gp_Dir& n) {
     // A sketch origin need not be its centre, and an angle can have an
     // empty corner. Measure their support in the actual cutting direction.
     if (s.shape == "sketch" || s.shape == "angle" || s.shape == "channel" ||
-        s.shape == "i" || s.shape == "h") {
+        s.shape == "i" || s.shape == "h" || (s.shape == "tube" && s.corner > 0 && std::abs(x) > eps && std::abs(y) > eps)) {
         const auto scale = std::hypot(x, y);
         if (scale < eps) {
             return 0;
@@ -155,21 +195,45 @@ Sketch sectionSketch(const StockSection& section) {
         return s;
     }
     check(w > eps && w < std::min(x, y), "The wall must be thinner than half the section.");
+    const double corner = section.corner, root = section.root, toe = section.toe;
+    check(corner >= 0 && root >= 0 && toe >= 0, "The corner radii of the section must not be negative.");
     if (kind == "tube") {
-        rectangle(s, x, y);
-        rectangle(s, x-w, y-w);
+        if (corner > eps) {
+            check(corner < std::min(x, y), "The corner radius must be less than half the section.");
+            roundedBox(s, x, y, corner);
+            if (corner - w > eps) {
+                roundedBox(s, x-w, y-w, corner-w);
+            } else {
+                rectangle(s, x-w, y-w);
+            }
+        } else {
+            rectangle(s, x, y);
+            rectangle(s, x-w, y-w);
+        }
     } else if (kind == "round" || kind == "pipe") {
         s.addCircle(0, 0, x);
         s.addCircle(0, 0, x-w);
+    } else if (kind == "angle" && section.rounded()) {
+        check(toe < w && root + toe < 2*std::min(x, y) - w, "The radii of the section are too large.");
+        roundedLoop(s, {{{-x,-y}}, {{x,-y}}, {{x,-y+w}, toe}, {{-x+w,-y+w}, root}, {{-x+w,y}, toe}, {{-x,y}}});
     } else if (kind == "angle") {
         loop(s, {{-x,-y}, {x,-y}, {x,-y+w}, {-x+w,-y+w}, {-x+w,y}, {-x,y}});
     } else {
         check(t > eps && t < y, "The flanges must fit within the section.");
-        if (kind == "channel") {
+        if (kind == "channel" && section.rounded()) {
+            check(corner + root < 2*x && root < y - t && corner < y, "The radii of the section are too large.");
+            roundedLoop(s, {{{-x,-y}, corner}, {{x,-y}}, {{x,-y+t}}, {{-x+w,-y+t}, root}, {{-x+w,y-t}, root}, {{x,y-t}}, {{x,y}}, {{-x,y}, corner}});
+        } else if (kind == "channel") {
             loop(s, {{-x,-y}, {x,-y}, {x,-y+t}, {-x+w,-y+t}, {-x+w,y-t}, {x,y-t}, {x,y}, {-x,y}});
         } else {
             check(kind == "i" || kind == "h", "Choose a section from the profile library.");
             const double a = w / 2;
+            if (section.rounded()) {
+                check(root < x - a && root < y - t, "The radii of the section are too large.");
+                roundedLoop(s, {{{-x,-y}}, {{x,-y}}, {{x,-y+t}}, {{a,-y+t}, root}, {{a,y-t}, root}, {{x,y-t}},
+                                            {{x,y}}, {{-x,y}}, {{-x,y-t}}, {{-a,y-t}, root}, {{-a,-y+t}, root}, {{-x,-y+t}}});
+                return s;
+            }
             loop(s, {{-x,-y}, {x,-y}, {x,-y+t}, {a,-y+t}, {a,y-t}, {x,y-t},
                      {x,y}, {-x,y}, {-x,y-t}, {-a,y-t}, {-a,-y+t}, {-x,-y+t}});
         }
@@ -267,7 +331,76 @@ double middleRadius(const Stock& m) {
 }
 } // namespace
 
+namespace {
+// What makes a member the shape it is, as a key.
+std::string recipe(const Stock& m) {
+    std::string key = m.key + '\n' + m.section.shape + '\n' + m.section.sketch + '\n';
+    const auto put = [&key](std::initializer_list<double> values) {
+        for (const double v : values) {
+            key.append(reinterpret_cast<const char*>(&v), sizeof v);
+        }
+    };
+    const auto place = [&put](const gp_XYZ& p) { put({p.X(), p.Y(), p.Z()}); };
+    const auto& s = m.section;
+    put({s.width, s.height, s.wall, s.flange, s.corner, s.root, s.toe, m.x, m.y, m.sweep});
+    for (const gp_Dir& d : {m.frame.Direction(), m.frame.XDirection(), m.frame.YDirection(), m.bend.Direction()}) {
+        place(d.XYZ());
+    }
+    place(m.frame.Location().XYZ());
+    place(m.end.XYZ());
+    place(m.bend.Location().XYZ());
+    for (int i : {0, 1}) {
+        put({double(m.more[i].size())});
+        for (size_t k = 0; k <= m.more[i].size(); ++k) {
+            const gp_Pln& plane = k == 0 ? m.ends[i] : m.more[i][k - 1];
+            place(plane.Location().XYZ());
+            place(plane.Axis().Direction().XYZ());
+            place(plane.XAxis().Direction().XYZ());
+        }
+    }
+    return key;
+}
+
+NamedShape makeAnew(Stock& m);
+} // namespace
+
+// A change to one line of a frame leaves most members as they were: those are not made again.
 NamedShape makeStock(Stock& m) {
+    struct Made {
+        Stock stock;
+        NamedShape shape;
+    };
+    static std::mutex lock;
+    static std::unordered_map<std::string, Made> made, older;
+    const std::string key = recipe(m);
+    {
+        const std::scoped_lock guard(lock);
+        auto at = made.find(key);
+        if (at == made.end()) {
+            if (const auto was = older.find(key); was != older.end()) {
+                at = made.insert(older.extract(was)).position;
+            }
+        }
+        if (at != made.end()) {
+            StockSection section = std::move(m.section); // with the name it goes by here
+            const bool turned = m.turned;
+            m = at->second.stock;
+            m.section = std::move(section);
+            m.turned = turned;
+            return at->second.shape;
+        }
+    }
+    NamedShape shape = makeAnew(m);
+    const std::scoped_lock guard(lock);
+    if (made.size() >= 1000) {
+        older = std::exchange(made, {});
+    }
+    made.insert_or_assign(key, Made{m, shape});
+    return shape;
+}
+
+namespace {
+NamedShape makeAnew(Stock& m) {
     auto frame = m.frame;
     m.flat[0] = m.flat[1] = true;
     const auto section = sectionSketch(m.section);
@@ -329,6 +462,212 @@ NamedShape makeStock(Stock& m) {
     return shape;
 }
 
+using Slopes = std::array<gp_XY, 2>;
+
+// How the planes of the two ends rise along the width and the height of the section. In a frame that turns
+// to the right: a mirrored member is looked at from its other end, which makes its section the drawn one.
+Slopes slopesOf(const Stock& m) {
+    Slopes s;
+    if (m.sweep) {
+        return s;
+    }
+    for (int i : {0, 1}) {
+        const gp_Dir n = m.ends[i].Axis().Direction();
+        const double d = n.Dot(m.frame.Direction());
+        if (std::abs(d) > eps) {
+            s[i] = gp_XY(-n.Dot(m.frame.XDirection()) / d, -n.Dot(m.frame.YDirection()) / d);
+        }
+    }
+    if (!m.frame.Direct()) {
+        return {s[1].Reversed(), s[0].Reversed()};
+    }
+    return s;
+}
+
+// The body between the sides of the section's box and the end planes: its corners and planes.
+struct Hull {
+    std::vector<gp_Pln> planes;
+    std::vector<gp_Pnt> corners;
+    std::vector<gp_Vec> edges;
+};
+
+Hull hullOf(const Stock& m) {
+    Hull h;
+    const gp_Vec x(m.frame.XDirection()), y(m.frame.YDirection());
+    const gp_Pnt middle = m.frame.Location().Translated(-m.x * x - m.y * y);
+    const double w = 0.5 * m.section.width, t = 0.5 * m.section.height;
+    h.planes = {gp_Pln(middle.Translated(w * x), gp_Dir(x)), gp_Pln(middle.Translated(-w * x), gp_Dir(-x)),
+                gp_Pln(middle.Translated(t * y), gp_Dir(y)), gp_Pln(middle.Translated(-t * y), gp_Dir(-y)), m.ends[0], m.ends[1]};
+    for (const auto& more : m.more) {
+        h.planes.insert(h.planes.end(), more.begin(), more.end());
+    }
+    const auto normal = [&h](size_t i) { return gp_Vec(h.planes[i].Axis().Direction()); };
+    const auto height = [&](size_t i, const gp_Pnt& p) { return gp_Vec(h.planes[i].Location(), p).Dot(normal(i)); };
+    for (size_t i = 0; i < h.planes.size(); ++i) {
+        for (size_t j = i + 1; j < h.planes.size(); ++j) {
+            const gp_Vec edge = normal(i).Crossed(normal(j));
+            if (edge.Magnitude() < eps) {
+                continue;
+            }
+            h.edges.push_back(edge.Normalized());
+            for (size_t k = j + 1; k < h.planes.size(); ++k) {
+                const double det = edge.Dot(normal(k));
+                if (std::abs(det) < eps) {
+                    continue;
+                }
+                const gp_Vec at = (height(i, gp_Pnt()) * normal(j).Crossed(normal(k)) + height(j, gp_Pnt()) * normal(k).Crossed(normal(i)) +
+                                   height(k, gp_Pnt()) * edge) / -det;
+                const gp_Pnt p(at.XYZ());
+                bool within = true;
+                for (size_t o = 0; o < h.planes.size() && within; ++o) {
+                    within = height(o, p) < 1e-5;
+                }
+                if (within) {
+                    h.corners.push_back(p);
+                }
+            }
+        }
+    }
+    return h;
+}
+
+// Whether a plane fits between two convex bodies.
+bool apart(const Hull& a, const Hull& b) {
+    const auto between = [&](const gp_Vec& n) {
+        double lowA = 1e300, highA = -1e300, lowB = 1e300, highB = -1e300;
+        for (const gp_Pnt& p : a.corners) {
+            const double at = n.Dot(gp_Vec(p.XYZ()));
+            lowA = std::min(lowA, at);
+            highA = std::max(highA, at);
+        }
+        for (const gp_Pnt& p : b.corners) {
+            const double at = n.Dot(gp_Vec(p.XYZ()));
+            lowB = std::min(lowB, at);
+            highB = std::max(highB, at);
+        }
+        return highA < lowB + 1e-4 || highB < lowA + 1e-4;
+    };
+    for (const gp_Vec& axis : {gp_Vec(1, 0, 0), gp_Vec(0, 1, 0), gp_Vec(0, 0, 1)}) {
+        if (between(axis)) {
+            return true;
+        }
+    }
+    for (const Hull* h : {&a, &b}) {
+        for (const gp_Pln& plane : h->planes) {
+            if (between(gp_Vec(plane.Axis().Direction()))) {
+                return true;
+            }
+        }
+    }
+    for (const gp_Vec& u : a.edges) {
+        for (const gp_Vec& v : b.edges) {
+            const gp_Vec n = u.Crossed(v);
+            if (n.Magnitude() > 1e-3 && between(n.Normalized())) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+} // namespace
+
+bool stockOverlaps(const Stock& a, const TopoDS_Shape& shapeA, const Stock& b, const TopoDS_Shape& shapeB) {
+    const auto simple = [](const Stock& m) { return !m.sweep && m.section.shape != "sketch"; };
+    if (simple(a) && simple(b)) {
+        const Hull one = hullOf(a), two = hullOf(b);
+        if (!one.corners.empty() && !two.corners.empty() && apart(one, two)) {
+            return false;
+        }
+    } else {
+        Bnd_Box one, two;
+        BRepBndLib::Add(shapeA, one);
+        BRepBndLib::Add(shapeB, two);
+        if (one.IsOut(two)) {
+            return false;
+        }
+    }
+    const TopoDS_Shape both = BRepAlgoAPI_Common(shapeA, shapeB).Shape();
+    if (both.IsNull() || !TopExp_Explorer(both, TopAbs_SOLID).More()) {
+        return false;
+    }
+    GProp_GProps props;
+    BRepGProp::VolumeProperties(both, props);
+    return props.Mass() > 1e-3;
+}
+
+EndCuts endCuts(const Stock& stock) {
+    using Relation = EndCuts::Relation;
+    using Across = EndCuts::Across;
+    const Slopes s = slopesOf(stock);
+    const auto none = [](const gp_XY& p) { return p.Modulus() < 1e-6; };
+    const auto same = [](const gp_XY& p, const gp_XY& q) { return (p - q).Modulus() < 1e-6 * (1.0 + p.Modulus()); };
+    EndCuts cuts;
+    if (none(s[0]) && none(s[1])) {
+        return cuts;
+    }
+    cuts.relation = none(s[0]) || none(s[1]) ? Relation::One
+                    : same(s[0], s[1])       ? Relation::Parallel
+                    : same(s[0], -s[1])      ? Relation::Opposed
+                                             : Relation::Turned;
+    const bool width = std::abs(s[0].X()) > 1e-6 || std::abs(s[1].X()) > 1e-6, height = std::abs(s[0].Y()) > 1e-6 || std::abs(s[1].Y()) > 1e-6;
+    cuts.across = width && height ? Across::Both : width ? Across::Width : Across::Height;
+    const gp_XY longer = s[1] - s[0]; // the piece gets longer that way
+    const bool angle = stock.section.shape == "angle";
+    cuts.longBack = angle && !width ? longer.Y() < 0 : longer.X() < 0; // both have their back at the left, an angle also below
+    return cuts;
+}
+
+bool sameEnds(const Stock& a, const Stock& b) {
+    if (a.more[0].size() + a.more[1].size() != b.more[0].size() + b.more[1].size()) {
+        return false;
+    }
+    const auto& kind = a.section.shape;
+    const bool round = kind == "round" || kind == "pipe";
+    const bool square = std::abs(a.section.width - a.section.height) < 1e-6;
+    const Slopes one = slopesOf(a), two = slopesOf(b);
+    const auto turned = [](const Slopes& s, double angle) {
+        const double c = std::cos(angle), n = std::sin(angle);
+        return Slopes{gp_XY(c * s[0].X() - n * s[0].Y(), n * s[0].X() + c * s[0].Y()), gp_XY(c * s[1].X() - n * s[1].Y(), n * s[1].X() + c * s[1].Y())};
+    };
+    const auto over = [](const Slopes& s) { // end over end, about the width
+        return Slopes{gp_XY(-s[1].X(), s[1].Y()), gp_XY(-s[0].X(), s[0].Y())};
+    };
+    const auto fits = [&one](const Slopes& s) {
+        return (one[0] - s[0]).Modulus() < 1e-5 * (1.0 + one[0].Modulus()) && (one[1] - s[1]).Modulus() < 1e-5 * (1.0 + one[1].Modulus());
+    };
+    if (round) { // any turn about the axis: the one that brings the first slope into place
+        for (const Slopes& s : {two, over(two)}) {
+            const int i = one[0].Modulus() > 1e-6 ? 0 : 1;
+            const double by = one[i].Modulus() > 1e-6 && s[i].Modulus() > 1e-6
+                                  ? std::atan2(one[i].Y(), one[i].X()) - std::atan2(s[i].Y(), s[i].X()) : 0.0;
+            if (fits(turned(s, by))) {
+                return true;
+            }
+        }
+        return false;
+    }
+    if (fits(two)) {
+        return true;
+    }
+    if (kind == "angle") { // equal legs: over about the line between them
+        return square && fits({gp_XY(-two[1].Y(), -two[1].X()), gp_XY(-two[0].Y(), -two[0].X())});
+    }
+    if (kind == "channel") {
+        return fits(over(two));
+    }
+    if (kind == "sketch") {
+        return false; // nothing is known of it
+    }
+    const int turns = kind == "tube" && square ? 4 : 2;
+    for (int i = 0; i < turns; ++i) {
+        const Slopes s = turned(two, 2 * std::numbers::pi * i / turns);
+        if (fits(s) || fits(over(s))) {
+            return true;
+        }
+    }
+    return false;
+}
+
 Stock movedStock(const Stock& stock, const gp_Trsf& move, const TopoDS_Shape& shape) {
     Stock m = stock;
     const double scale = std::abs(move.ScaleFactor());
@@ -346,7 +685,7 @@ Stock movedStock(const Stock& stock, const gp_Trsf& move, const TopoDS_Shape& sh
     }
     if (std::abs(scale - 1) > eps) {
         auto& s = m.section;
-        for (double* size : {&s.width, &s.height, &s.wall, &s.flange, &m.x, &m.y, &m.length}) {
+        for (double* size : {&s.width, &s.height, &s.wall, &s.flange, &s.corner, &s.root, &s.toe, &m.x, &m.y, &m.length}) {
             *size *= scale;
         }
         if (!m.sweep) {
@@ -470,6 +809,8 @@ NamedShape endCap(const Stock& m, int end, double thickness, double inset, doubl
     Sketch sCap;
     if (round) {
         sCap.addCircle(0, 0, x);
+    } else if (chamfer < eps && s.corner - inset > eps) { // the plate follows the tube
+        roundedBox(sCap, x, y, s.corner - inset);
     } else {
         rectangle(sCap, x, y, chamfer);
     }

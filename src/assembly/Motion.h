@@ -14,6 +14,9 @@ QString studyError(const AssemblyModel& model, const MotionStudy& study);
 // every frame up to it available, with a diagnostic in Recording::stopped.
 std::shared_ptr<const Recording> recordMotion(const AssemblyModel& model, const MotionStudy& study,
                                                const std::function<bool(int, int)>& progress = {});
+// Whether the assembly is not what the recording was made from any more: a part or mate added, changed or
+// deleted, or a component moved. False when the recording does not say what that was.
+bool outOfDate(const AssemblyModel& model, const Recording& recording);
 bool restoreFrame(AssemblyModel& model, const Recording& recording, int frame);
 
 enum class MotionQuantity { X, Y, Z, Angle, Speed, Distance };
@@ -25,6 +28,7 @@ struct MotionPlot {
 };
 
 std::vector<double> motionValues(const Recording& recording, const MotionPlot& plot);
-bool exportMotionCsv(const Recording& recording, const QString& file, QString* error = nullptr);
+// The columns are named after the components of `model`.
+bool exportMotionCsv(const AssemblyModel& model, const Recording& recording, const QString& file, QString* error = nullptr);
 
 } // namespace bl::assembly

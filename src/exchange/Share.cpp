@@ -82,7 +82,9 @@ struct Builder {
             }
             const int index = static_cast<int>(model.nodes.size());
             model.nodes.push_back({c.name.toStdString(), parent, -1, exploded ? c.shown() : c.placement.trsf(), c.transparent});
-            if (c.assembly) {
+            if (exploded && c.apart) {
+                append(*c.apart->assembly, index, true);
+            } else if (c.assembly) {
                 append(*c.assembly, index, false);
             } else {
                 append(*c.part, index);

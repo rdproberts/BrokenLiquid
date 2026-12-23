@@ -3,7 +3,9 @@
 #include "bl/Version.h"
 #include "doc/Archive.h"
 #include "doc/JsonRefs.h"
+#include "doc/StoredBuild.h"
 #include "drawing/Annotations.h"
+#include "drawing/DrawingRebuild.h"
 
 #include <QDateTime>
 #include <QDir>
@@ -238,6 +240,9 @@ json viewJson(const View& v, const QDir& folder) {
     if (!v.aligned) {
         j["aligned"] = false;
     }
+    if (v.kind == ViewKind::Section) {
+        j["cutAll"] = v.cutAll;
+    }
     j["hiddenLines"] = v.hiddenLines;
     j["tangentLines"] = v.tangentLines;
     if (v.flatPattern) {
@@ -285,6 +290,7 @@ View viewFrom(const json& j, const QDir& folder) {
         v.scale = scaleFrom(j, "scale");
     }
     v.aligned = j.value("aligned", true);
+    v.cutAll = j.value("cutAll", v.kind == ViewKind::Section); // drawings from before had no choice
     v.hiddenLines = j.value("hiddenLines", true);
     v.tangentLines = j.value("tangentLines", true);
     v.flatPattern = j.value("flatPattern", false);
@@ -339,6 +345,9 @@ json annotationJson(const Annotation& a) {
     }
     if (a.type == AnnotationType::Table) {
         j["bom"] = a.bom;
+        if (a.holes) {
+            j["holes"] = true;
+        }
         j["partsOnly"] = a.bomKind == assembly::BomKind::PartsOnly;
         json rows = json::array();
         for (const QStringList& row : a.cells) {
@@ -389,6 +398,7 @@ Annotation annotationFrom(const json& j) {
     a.count = j.value("count", 1);
     a.component = uuid(j, "component");
     a.bom = j.value("bom", true);
+        a.holes = j.value("holes", false);
     a.bomKind = j.value("partsOnly", false) ? assembly::BomKind::PartsOnly : assembly::BomKind::TopLevel;
     if (j.contains("cells")) {
         for (const json& row : j.at("cells")) {
@@ -443,8 +453,21 @@ SheetFormat formatFrom(const json& j) {
 json linesJson(const View& v) {
     const Projection& p = *v.projection;
     json lines = json::array(), cuts = json::array();
-    for (const ViewLine& l : p.lines) {
-        lines.push_back(json::array({static_cast<int>(l.kind), curveJson(l.curve)}));
+    // So that opening it again need not work them out; of quick ones the lines alone.
+    std::optional<StoredProjection> from;
+    if (v.part && v.made.part == v.part && !v.flatPattern && p.seconds > 0.1 && p.error.empty() && !p.stopped) {
+        ProjectionOptions options;
+        options.hidden = v.made.hidden;
+        options.section = v.made.section;
+        from = stored(p, projectionKey(visibleBodies(*v.part), v.made.axes, options));
+    }
+    for (size_t i = 0; i < p.lines.size(); ++i) {
+        const ViewLine& l = p.lines[i];
+        json line = json::array({static_cast<int>(l.kind), curveJson(l.curve)});
+        if (from) {
+            line.insert(line.end(), {l.body, from->from[i][0], from->from[i][1]});
+        }
+        lines.push_back(std::move(line));
     }
     for (const CutFace& c : p.cuts) {
         json loops = json::array();
@@ -457,16 +480,32 @@ json linesJson(const View& v) {
     if (v.mass > 0.0) {
         out["mass"] = v.mass;
     }
+    if (from && !from->key.empty()) {
+        out["of"] = {{"key", from->key}, {"code", doc::buildKey()}, {"edges", from->edges}, {"exact", p.exact}, {"seconds", p.seconds}};
+    }
     return out;
 }
 
 void readLines(View& v, const json& j) {
     auto p = std::make_shared<Projection>();
+    auto from = std::make_shared<StoredProjection>();
     for (const json& l : j.at("lines")) {
         ViewLine line;
         line.kind = static_cast<LineKind>(std::clamp(l.at(0).get<int>(), 0, static_cast<int>(LineKind::HiddenSilhouette)));
         line.curve = curveFrom(l.at(1));
+        if (l.size() > 4) {
+            line.body = l.at(2).get<int>();
+            from->from.push_back({l.at(3).get<int>(), l.at(4).get<int>()});
+        }
         p->lines.push_back(std::move(line));
+    }
+    if (j.contains("of") && j.at("of").value("code", std::string()) == doc::buildKey()) {
+        const json& of = j.at("of");
+        from->key = of.value("key", std::string());
+        from->edges = of.value("edges", std::vector<int>());
+        p->exact = of.value("exact", true);
+        p->seconds = of.value("seconds", 0.0);
+        v.kept = std::move(from);
     }
     for (const json& c : j.at("cuts")) {
         CutFace cut;

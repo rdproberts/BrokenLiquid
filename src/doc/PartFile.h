@@ -22,13 +22,15 @@ inline constexpr const char* kPartExtension = "blpart";
 
 // Writes safely: a temporary file first, then the old file becomes <name>.bak.
 // `thumbnail`: a small picture for file lists (PNG), if there is one.
+// `withBuild`: with what its features made when that took long to build (StoredBuild.h), so that it
+// opens at once.
 // `plainText` (PLAN.md 12.1): for version control, the same file as one JSON document instead of the
 // ZIP container: the manifest's fields, "model" as model.json has it and "files" with the imported
 // bodies as text B-rep, a line each. Its keys are sorted and it does not say when it was saved, so
 // saving the same part again gives the same file and a change shows as the lines it changed. It has
 // no thumbnail.
 bool savePart(const PartModel& model, const QString& path, QString* error = nullptr, const QByteArray& thumbnail = {},
-              bool plainText = false);
+              bool plainText = false, bool withBuild = true);
 
 // The entries of a part file in either form (a plain-text one as the ZIP entries it stands for), or
 // of any other native file; nullopt if it is neither, or damaged.

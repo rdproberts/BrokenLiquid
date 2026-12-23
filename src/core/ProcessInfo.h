@@ -4,6 +4,8 @@
 // PLAN.md 11.3), and whether the user wants it to stop.
 
 #include <cstdint>
+#include <string>
+#include <thread>
 
 namespace bl::process {
 
@@ -15,6 +17,13 @@ struct MemoryUse {
     double privateMB = 0.0;    // committed to this process alone
 };
 MemoryUse memoryUse();
+
+// The processor time (s) a running thread (std::thread::native_handle()) has had. Unlike the clock it does not run on
+// while others are served.
+double threadSeconds(std::thread::native_handle_type thread);
+
+// Text that is not Unicode, in the code page the user's programs write such text in.
+std::wstring fromUserCodePage(const std::string& bytes);
 
 // Whether Escape is held down while one of this process's windows is in front. From any thread, also
 // while the window's is busy: a script is stopped with it.

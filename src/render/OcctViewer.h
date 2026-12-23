@@ -93,7 +93,8 @@ public:
     void setModelPickable(bool pickable);
 
     // --- Overlays (sketch graphics): displayed above the model, never selectable -----------------
-    void showOverlay(const Handle(AIS_InteractiveObject)& object, bool alwaysOnTop);
+    // `counts` false: it does not count when the view is fitted to what is shown (planes, axes).
+    void showOverlay(const Handle(AIS_InteractiveObject)& object, bool alwaysOnTop, bool counts = true);
     void updateOverlay(const Handle(AIS_InteractiveObject)& object);
 
     // Back to the previous orientation/zoom (View HUD "Previous View"). Returns false if none.
@@ -192,6 +193,7 @@ private:
     void activateSelection(const Handle(AIS_InteractiveObject)& object);
     bool isTemporary(const Handle(AIS_InteractiveObject)& object) const;
     void applyStyle(const Handle(AIS_InteractiveObject)& object);
+    void fitView(); // to everything that counts
     void configureNavigation();
     void configureLook();
     void setLineColors(bool onDark);
@@ -208,6 +210,7 @@ private:
     std::vector<Handle(Graphic3d_Camera)> m_viewHistory;
     std::vector<Handle(AIS_InteractiveObject)> m_temporary;
     std::vector<Handle(AIS_InteractiveObject)> m_overlays;
+    std::vector<Handle(AIS_InteractiveObject)> m_uncounted; // of them, those the view is not fitted to
     ViewerInput* m_input = nullptr;
     bool m_pickable = true;
     double m_lastScale = 0.0;

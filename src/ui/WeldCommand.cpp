@@ -15,6 +15,7 @@
 #include <TopoDS.hxx>
 #include <TopoDS_Compound.hxx>
 
+#include <QCheckBox>
 #include <QComboBox>
 #include <QDoubleSpinBox>
 #include <QFileDialog>
@@ -179,11 +180,12 @@ void WeldCommand::paths(PanelGroup* group) {
         profiles->addItem(QString::fromStdString(s.name));
     }
     if (!p.section.name.empty()) {
-        if (std::find(sections.begin(), sections.end(), p.section) == sections.end()) {
+        const auto same = [&p](const auto& s) { return s.name == p.section.name && s.sameSizes(p.section); };
+        if (std::find_if(sections.begin(), sections.end(), same) == sections.end()) {
             profiles->addItem(tr("%1 (saved)").arg(QString::fromStdString(p.section.name)));
             sections.push_back(p.section);
         }
-        profiles->setCurrentIndex(int(std::find(sections.begin(), sections.end(), p.section) - sections.begin()));
+        profiles->setCurrentIndex(int(std::find_if(sections.begin(), sections.end(), same) - sections.begin()));
     }
     group->addRow(tr("Section"), profiles);
     connect(profiles, &QComboBox::activated, this, [this, sections, &p](int i) {
@@ -191,6 +193,14 @@ void WeldCommand::paths(PanelGroup* group) {
         buildPanel();
         preview();
     });
+    if (doc::withCorners(p.section, true).rounded()) {
+        auto* corners = group->addCheck(tr("Rounded corners"), p.section.rounded());
+        corners->setToolTip(tr("The corners the section has in reality; off makes them sharp"));
+        connect(corners, &QCheckBox::toggled, this, [this, &p](bool on) {
+            p.section = doc::withCorners(p.section, on);
+            preview();
+        });
+    }
     auto* save = new QPushButton(tr("Save highlighted sketch as profile…"));
     group->addRow({}, save);
     connect(save, &QPushButton::clicked, this, [this, list] {

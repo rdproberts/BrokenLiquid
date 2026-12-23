@@ -102,12 +102,12 @@ void InterferenceCommand::list() {
         const assembly::Component* a = model.component(i.first);
         const assembly::Component* b = model.component(i.second);
         auto* item = new QTreeWidgetItem(m_list);
-        const bool inside = !i.inside.first.isEmpty(); // two parts of one sub-assembly
+        const bool inside = i.first == i.second; // two parts of one sub-assembly
         const auto name = [](const assembly::Component* c, const QString& part) {
             return (c ? c->name : QString()) + (part.isEmpty() ? QString() : QLatin1Char('/') + part);
         };
         const QString names = inside ? tr("%1, %2").arg(name(a, i.inside.first), i.inside.second)
-                                     : tr("%1, %2").arg(name(a, {}), name(b, {}));
+                                     : tr("%1, %2").arg(name(a, i.inside.first), name(b, i.inside.second));
         item->setText(0, names);
         item->setToolTip(0, names);
         item->setText(1, QString::fromStdString(units::formatVolume(i.volume, m_host.units())));

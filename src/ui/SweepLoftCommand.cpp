@@ -219,6 +219,30 @@ void SweepLoftCommand::buildPanel() {
         if (m_loftChecks.size() < 2) {
             group->addText(tr("A loft needs two or more sketches with a closed contour, each on its own plane."));
         }
+        // The open sketches can guide the sides.
+        std::vector<std::pair<QUuid, QCheckBox*>>& rails = m_railChecks;
+        rails.clear();
+        PanelGroup* guides = nullptr;
+        for (const auto& [id, closed] : sketches) {
+            if (closed) {
+                continue;
+            }
+            if (!guides) {
+                guides = panel.addGroup(tr("Rails"));
+            }
+            QCheckBox* check = guides->addCheck(nameOf(id), std::ranges::find(m_loft.rails, id) != m_loft.rails.end());
+            check->setToolTip(tr("The sides of the loft follow this curve, which has to touch every profile"));
+            connect(check, &QCheckBox::toggled, this, [this] {
+                for (const auto& [sketch, box] : m_railChecks) { // a curve among the rails has no box here and stays
+                    std::erase(m_loft.rails, sketch);
+                    if (box->isChecked()) {
+                        m_loft.rails.push_back(sketch);
+                    }
+                }
+                preview();
+            });
+            rails.emplace_back(id, check);
+        }
         QCheckBox* ruled = group->addCheck(tr("Flat sides"), m_loft.ruled);
         ruled->setToolTip(tr("Join neighbouring profiles with flat sides instead of smooth ones"));
         connect(ruled, &QCheckBox::toggled, this, [this](bool on) { setRuled(on); });

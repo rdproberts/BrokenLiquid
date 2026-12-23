@@ -35,6 +35,16 @@ QString fileNameFor(const QString& name, const QString& otherwise) {
 
 } // namespace
 
+QString importFolderFor(const QString& sourceFile) {
+    const QFileInfo file(sourceFile);
+    const QString stem = file.completeBaseName();
+    QString folder = file.absoluteDir().filePath(stem);
+    for (int n = 2; QFileInfo::exists(folder); ++n) {
+        folder = file.absoluteDir().filePath(QStringLiteral("%1 (%2)").arg(stem).arg(n));
+    }
+    return folder;
+}
+
 ImportedAssembly importStepAssembly(const kernel::StepAssembly& step, const QString& sourceFile, const QString& folder,
                                     const Units& units) {
     ImportedAssembly out;

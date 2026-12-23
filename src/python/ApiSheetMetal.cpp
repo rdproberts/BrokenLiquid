@@ -95,18 +95,27 @@ void defineSheetMetal(py::class_<PyPart, PyDocument>& cls,
                       PyFeature (*add)(const PyPart&, doc::Feature, const std::string&)) {
     using namespace py::literals;
     cls.def("base_flange",
-        [add](const PyPart& part, const PySketch& profile, py::object thickness, py::object radius,
-              double k, const std::string& material, py::object depth, const std::string& side,
+        [add](const PyPart& part, const PySketch& profile, py::object thickness, const py::object& radius,
+              const std::optional<double>& k, const std::string& material, py::object depth, const std::string& side,
               const std::string& relief, py::object width, py::object reliefDepth, const std::string& name) {
             auto f = sheet(part, Kind::Base, &profile);
             auto& p = f.sheet;
-            p.rules = rule(part, thickness, radius, k, relief, width, reliefDepth);
+            const auto u = part.get().units();
+            p.rules = rule(part, thickness, radius.is_none() ? py::object(py::float_(1.0)) : radius, k.value_or(0.42),
+                           relief.empty() ? "rectangle" : relief, width, reliefDepth);
             if (!material.empty()) {
                 bool found = false;
                 for (const auto& preset : presets()) {
-                    if (preset.material == q(material) &&
+                    if (preset.material.compare(q(material), Qt::CaseInsensitive) == 0 &&
                         std::abs(preset.rules.thickness - p.rules.thickness) < 1e-7) {
+                        // What is given goes before the preset.
+                        const kernel::SheetRules given = p.rules;
                         p.rules = preset.rules;
+                        p.rules.radius = radius.is_none() ? p.rules.radius : given.radius;
+                        p.rules.kFactor = k.value_or(p.rules.kFactor);
+                        p.rules.relief = relief.empty() ? p.rules.relief : given.relief;
+                        p.rules.reliefWidth = width.is_none() ? p.rules.reliefWidth : lengthOf(width, u);
+                        p.rules.reliefDepth = reliefDepth.is_none() ? p.rules.reliefDepth : lengthOf(reliefDepth, u);
                         found = true;
                     }
                 }
@@ -119,11 +128,12 @@ void defineSheetMetal(py::class_<PyPart, PyDocument>& cls,
             p.reverse = placement == 1;
             p.centred = placement == 2;
             return add(part, f, name);
-        }, "sketch"_a, "thickness"_a = 1., "radius"_a = 1., py::kw_only(), "k_factor"_a = .42,
-        "material"_a = "", "depth"_a = 20., "side"_a = "outside", "relief"_a = "rectangle",
+        }, "sketch"_a, "thickness"_a = 1., "radius"_a = py::none(), py::kw_only(), "k_factor"_a = py::none(),
+        "material"_a = "", "depth"_a = 20., "side"_a = "outside", "relief"_a = "",
         "relief_width"_a = py::none(), "relief_depth"_a = py::none(), "name"_a = "",
         "Create the sheet from a closed outline or extrude an open profile by depth. Side is outside, "
-        "inside or centre. A material and thickness select a preset instead of the individual rules.")
+        "inside or centre. A material and thickness select a preset from sheet_rules(); a radius, K-factor or relief "
+        "given with them goes before it. Without a preset the radius is 1 mm, the K-factor 0.42 and the relief a rectangle.")
     .def("edge_flange",
         [add](const PyPart& part, const py::object& edges, py::object length, py::object angle,
               const std::string& position, py::object radius, bool reverse, py::object start,
@@ -191,17 +201,38 @@ void defineSheetMetal(py::class_<PyPart, PyDocument>& cls,
               py::object angle, py::object radius, bool reverse, py::object gap, const std::string& name) {
             auto f = sheet(part, Kind::Hem);
             auto& p = f.sheet;
+            const auto u = part.get().units();
             pickEdges(part, p, edges);
             p.hem = choice<kernel::HemType>(kind, {"closed", "open", "teardrop", "rolled"});
-            p.length = lengthOf(length, part.get().units());
-            p.gap = lengthOf(gap, part.get().units());
-            p.angle = degreesOf(angle);
-            p.radius = lengthOf(radius, part.get().units());
+            if (!angle.is_none() && p.hem != kernel::HemType::Rolled) {
+                throw Error("Only a rolled hem has an angle.");
+            }
+            if (!radius.is_none() && p.hem == kernel::HemType::Closed) {
+                throw Error("A closed hem lies flat on the sheet: it has no radius.");
+            }
+            if (!gap.is_none() && (p.hem == kernel::HemType::Closed || p.hem == kernel::HemType::Rolled)) {
+                throw Error("A gap is for an open hem or the tip of a teardrop.");
+            }
+            if (!gap.is_none() && !radius.is_none() && p.hem == kernel::HemType::Open) {
+                throw Error("The gap of an open hem is twice its radius: give one of the two.");
+            }
+            p.length = lengthOf(length, u);
+            p.gap = gap.is_none() ? .5 : lengthOf(gap, u);
+            p.angle = angle.is_none() ? 270. : degreesOf(angle);
+            p.radius = radius.is_none() ? 0. : lengthOf(radius, u);
+            if (p.hem == kernel::HemType::Open && !gap.is_none()) {
+                if (!(p.gap > 0)) {
+                    throw Error("Give the open hem a gap above zero, or make a closed one.");
+                }
+                p.radius = .5 * p.gap;
+                p.gap = .5;
+            }
             p.reverse = reverse;
             return add(part, f, name);
-        }, "edges"_a, "length"_a = 6., py::kw_only(), "kind"_a = "open", "angle"_a = 270., "radius"_a = 0.,
-        "reverse"_a = false, "gap"_a = .5, "name"_a = "",
-        "Turn back free edges. Use open, closed, teardrop with a tip gap or rolled with an angle.")
+        }, "edges"_a, "length"_a = 6., py::kw_only(), "kind"_a = "open", "angle"_a = py::none(),
+        "radius"_a = py::none(), "reverse"_a = false, "gap"_a = py::none(), "name"_a = "",
+        "Turn back free edges. An open hem leaves a gap between the two layers (twice the bend radius), a closed "
+        "one lies flat, a teardrop leaves a gap at its tip (0.5 mm) and a rolled one turns by an angle (270 degrees).")
     .def("sheet_corner",
         [add](const PyPart& part, const py::object& edges, const std::string& kind, py::object gap,
               const std::string& name) {
@@ -290,22 +321,34 @@ void defineSheetMetal(py::class_<PyPart, PyDocument>& cls,
             const char* relief[] = {"rectangle", "round", "tear"};
             result.append(py::dict("material"_a = u8(preset.material), "thickness"_a = r.thickness,
                 "radius"_a = r.radius, "k_factor"_a = r.kFactor, "relief"_a = relief[static_cast<int>(r.relief)],
-                "relief_width"_a = r.reliefWidth, "relief_depth"_a = r.reliefDepth));
+                "relief_width"_a = r.reliefWidth, "relief_depth"_a = r.reliefDepth, "user"_a = preset.user));
         }
         return result;
-    }, "Built-in and user rules by material and thickness.")
+    }, "Built-in and user rules by material and thickness; user is True for those add_sheet_rule() added.")
     .def("add_sheet_rule",
         [](const PyPart& part, const std::string& material, py::object thickness, py::object radius,
-           double k, const std::string& relief, py::object width, py::object depth) {
+           double k, const std::string& relief, py::object width, py::object depth, bool replace) {
             const auto r = rule(part, thickness, radius, k, relief, width, depth);
             try {
-                doc::saveSheetPreset({q(material), r});
+                doc::saveSheetPreset({q(material), r}, replace);
             } catch (const std::exception& e) {
                 throw Error(e.what());
             }
         }, "material"_a, "thickness"_a, "radius"_a, "k_factor"_a, py::kw_only(),
-        "relief"_a = "rectangle", "relief_width"_a = py::none(), "relief_depth"_a = py::none(),
-        "Save a local material rule with rectangle, round or tear relief for future parts.");
+        "relief"_a = "rectangle", "relief_width"_a = py::none(), "relief_depth"_a = py::none(), "replace"_a = false,
+        "Save a local material rule with rectangle, round or tear relief for future parts. replace=True changes the one "
+        "there is for that material and thickness.")
+    .def("remove_sheet_rule", [](const PyPart& part, const std::string& material, const py::object& thickness) {
+        bool gone = false;
+        try {
+            gone = doc::removeSheetPreset(q(material), lengthOf(thickness, part.get().units()));
+        } catch (const std::exception& e) {
+            throw Error(e.what());
+        }
+        if (!gone) {
+            throw Error("There is no user rule for that material and thickness. Built-in rules stay.");
+        }
+    }, "material"_a, "thickness"_a, "Remove a rule add_sheet_rule() saved. Parts made with it keep their sizes.");
 }
 
 } // namespace bl::python

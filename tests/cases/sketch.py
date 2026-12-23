@@ -142,3 +142,81 @@ def case_arabic_is_joined_and_solid():
             part.extrude(s, 1)
             all_ok(part)
             assert part.volume > 5
+
+
+def case_many_things_are_deleted_in_one_step():
+    part = bl.new_part()
+    s = part.sketch()
+    lines = [s.line((0, i), (10, i)) for i in range(6)]
+    hole = s.circle((30, 0), 4)
+    row = s.linear_pattern([hole], count=5, spacing=10)
+    circles = lambda: [c for c in s.curves if c.type == "circle"]
+    assert len(circles()) == 5
+    s.delete(lines[1:4], lines[5], circles()[1:3])
+    assert len(s.curves) == 2 + 3
+    part.undo()  # all of it is one step
+    assert len(s.curves) == 6 + 5
+    s.delete(row)
+    assert len(circles()) == 1
+    refused(s.delete)
+    refused(s.delete, "Line1")
+    refused(part.sketch().delete, lines[0])
+    assert len(s.curves) == 7
+
+
+def case_one_dimension_drives_an_offset():
+    part = bl.new_part()
+    s = part.sketch()
+    r = s.rectangle((0, 0), (40, 30))
+    s.fix(r.bottom)
+    s.fix(r.right)
+    s.offset(r.lines, 3)
+    size, = s.dimensions
+    size.value = 5
+    corners = [e.xy for c in s.curves[4:] for e in (c.start, c.end)]
+    xs, ys = zip(*corners)
+    same((min(xs), min(ys), max(xs), max(ys)), (-5, -5, 45, 35))
+
+
+def case_an_import_says_what_it_left_out():
+    import tempfile
+    import warnings
+    with tempfile.TemporaryDirectory() as folder:
+        path = os.path.join(folder, "notes.dxf")
+        with open(path, "w") as f:
+            f.write("\n".join(["0", "SECTION", "2", "ENTITIES", "0", "CIRCLE", "10", "0", "20", "0", "40", "3",
+                               "0", "TEXT", "1", "Hello", "0", "MTEXT", "1", "there", "0", "HATCH", "0", "ENDSEC", "0", "EOF", ""]))
+        with warnings.catch_warnings(record=True) as said:
+            warnings.simplefilter("always")
+            bl.new_part().sketch("Front").import_dxf(path)
+        assert len(said) == 1 and "1 hatch, 2 text" in str(said[0].message), [str(w.message) for w in said]
+        with warnings.catch_warnings(record=True) as said:
+            warnings.simplefilter("always")
+            bl.open(path)
+        assert len(said) == 1 and "2 text" in str(said[0].message), [str(w.message) for w in said]
+
+
+def case_equations_set_sketch_patterns():
+    part = bl.new_part()
+    s = part.sketch()
+    row = s.linear_pattern([s.circle((0, 0), 4)], count=3, spacing=10)
+    ring = s.circular_pattern([s.circle((0, 60), 4)], count=4, center=(0, 40))
+    circles = lambda: [c for c in s.curves if c.type == "circle"]
+    names = [f"{s.name}.{p.name}" for p in (row, ring)]
+    values = part.values
+    same(values[names[0] + ".Count"], 3)
+    same(values[names[0] + ".Spacing"], 10)
+    same(values[names[1] + ".Count"], 4)
+    part.set_value(names[0] + ".Count", 5)
+    part.set_value(names[0] + ".Spacing", 7)
+    assert len(circles()) == 5 + 4
+    same(max(c.center.xy[0] for c in circles()), 28)
+    part.set_value(names[0] + ".Count", 1)  # as an equation may come to
+    assert len(circles()) == 1 + 4
+    part.set_value(names[0] + ".Count", 2)
+    assert len(circles()) == 2 + 4
+    refused(part.set_value, names[1] + ".Count", 0)
+    refused(part.set_value, names[1] + ".Count", 1e9)
+    refused(s.linear_pattern, [s.line((0, 0), (3, 3))], count=1, spacing=10)
+    again = bl.open(saved(part, "pattern-sizes.blpart"))
+    assert len([c for c in again.sketches[0].curves if c.type == "circle"]) == 6

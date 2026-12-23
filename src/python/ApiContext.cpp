@@ -147,15 +147,25 @@ void defineContext(py::module_& m, py::class_<PyAssembly, PyDocument>& cls,
             e.add(ref);
             return PySketch{e.part, ref.feature};
         }, "on"_a, "Create a sketch that follows a component face or plane.")
-        .def("project", [](const Edit& e, const PySketch& sketch, const std::vector<PyEdge>& edges,
-                            const py::object& offset) {
-            if (sketch.part != e.part || edges.empty()) {
-                throw Error("Choose a sketch in the edited part and one or more edges from another component.");
+        .def("project", [](const Edit& e, const PySketch& sketch, const py::object& what, const py::object& offset) {
+            const bool whole = py::isinstance<PyFace>(what);
+            const auto edges = whole ? std::vector<PyEdge>{} : what.cast<std::vector<PyEdge>>();
+            if (sketch.part != e.part || (edges.empty() && !whole)) {
+                throw Error("Choose a sketch in the edited part and one or more edges, or a face, from another component.");
             }
             Link r;
             r.feature = sketch.id;
             r.kind = Link::Kind::Projection;
-            r.source = edges.front().owner;
+            if (whole) {
+                const auto face = what.cast<PyFace>();
+                if (face.document != e.assembly) {
+                    throw Error("Pick a face of a component of this assembly.");
+                }
+                r.source = face.owner;
+                r.face = face.ref;
+            } else {
+                r.source = edges.front().owner;
+            }
             for (const auto& edge : edges) {
                 if (edge.document != e.assembly || edge.owner != r.source) {
                     throw Error("Pick edges from one component of this assembly.");
@@ -169,7 +179,8 @@ void defineContext(py::module_& m, py::class_<PyAssembly, PyDocument>& cls,
                 result.push_back({sketch, id});
             }
             return result;
-        }, "sketch"_a, "edges"_a, "offset"_a = 0, "Project component edges into a sketch, optionally offset in mm.")
+        }, "sketch"_a, "edges"_a, "offset"_a = 0, "Project component edges into a sketch, optionally offset in mm. Given a face instead of edges, all its edges, as they "
+           "are from then on: a hole made in it later comes along, one that goes leaves the sketch.")
         .def("extrude", [support](const Edit& e, const PySketch& sketch, const PyFace& face, bool cut, bool reverse) {
             if (sketch.part != e.part) {
                 throw Error("Choose a sketch in the edited part.");

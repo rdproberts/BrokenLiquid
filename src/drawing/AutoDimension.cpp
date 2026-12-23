@@ -1,4 +1,5 @@
 #include "drawing/AutoDimension.h"
+#include "drawing/HoleTable.h"
 
 #include "doc/Rebuild.h"
 #include "drawing/Arrange.h"
@@ -344,6 +345,21 @@ private:
             return;
         }
         const Seen* seen = seenOf(n.view);
+        if (seen && n.holes && n.holeList) {
+            // Each hole's place both ways from the corner, and its size.
+            const SquareView& s = seen->square;
+            const Point3 zero = modelPoint(s, n.holeList->zero);
+            for (const int i : n.holeList->rounds) {
+                const Round& r = m_study.rounds[static_cast<size_t>(i)];
+                for (const int d : {0, 1}) {
+                    joinAt(s.axis[d], zero[static_cast<size_t>(s.axis[d])], r.at[static_cast<size_t>(s.axis[d])]);
+                }
+                if (const int g = groupOf(i); g >= 0) {
+                    m_groupDone[static_cast<size_t>(g)] = true;
+                }
+            }
+            return;
+        }
         if (!seen || !n.geometry[0] || !n.geometry[0]->found()) {
             return;
         }
@@ -1374,7 +1390,7 @@ private:
             }
             std::set<sketch::Id> sized;
             for (const sketch::Constraint& c : s->sketch.constraints()) {
-                if (!sketch::isDimension(c.type) || !c.driving) {
+                if (!sketch::isDimension(c.type) || !c.driving || c.with) {
                     continue;
                 }
                 if (std::optional<Annotation> n = fromConstraint(*view, *s, c)) {

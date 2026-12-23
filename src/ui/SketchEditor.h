@@ -44,6 +44,7 @@ public:
     using Chosen = std::function<void(const gp_Ax3& plane, const QString& name, std::optional<kernel::FaceRef> face,
                                       const QUuid& onPlane)>;
     SketchPlaneCommand(CommandHost& host, Chosen chosen);
+    ~SketchPlaneCommand() override;
 
     QString id() const override { return QStringLiteral("sketch.plane"); }
     QString title() const override { return tr("Sketch"); }
@@ -57,6 +58,7 @@ private:
                 const QUuid& onPlane = {});
 
     Chosen m_chosen;
+    QPointer<DocumentView> m_view; // where the default planes are shown
     bool m_done = false;
 };
 

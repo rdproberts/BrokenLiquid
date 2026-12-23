@@ -52,10 +52,28 @@ TEST(Motion, GearedCamBenchmarkAndPlayback) {
         EXPECT_EQ(opened.model.components[i].placement, r.frames[123].poses[i]);
     }
     const auto csv = folder.filePath(QStringLiteral("frames.csv"));
-    ASSERT_TRUE(exportMotionCsv(r, csv));
+    ASSERT_TRUE(exportMotionCsv(m, r, csv));
     QFile input(csv);
     ASSERT_TRUE(input.open(QIODevice::ReadOnly));
-    EXPECT_EQ(input.readAll().count('\n'), 361);
+    const QByteArray text = input.readAll();
+    EXPECT_EQ(text.count('\n'), 361);
+    EXPECT_TRUE(text.startsWith("time_s,contact," + m.components[0].name.toUtf8() + ".x_mm,")) << text.left(80).toStdString();
+
+    // The recording says when the assembly is not what it was made from any more.
+    rebuild(opened.model, cache, folder.path());
+    auto& again = *opened.model.studies.front().result;
+    AssemblyModel asMade = loadAssembly(file).model;
+    rebuild(asMade, cache, folder.path());
+    EXPECT_FALSE(outOfDate(asMade, again));
+    AssemblyModel moved = asMade;
+    moved.components.back().placement.position.SetX(moved.components.back().placement.position.X() + 0.5);
+    EXPECT_TRUE(outOfDate(moved, again));
+    AssemblyModel mated = asMade;
+    mated.mates.back().suppressed = true;
+    EXPECT_TRUE(outOfDate(mated, again));
+    AssemblyModel fewer = asMade;
+    deleteComponents(fewer, {fewer.components.back().id});
+    EXPECT_TRUE(outOfDate(fewer, again));
 }
 
 namespace {

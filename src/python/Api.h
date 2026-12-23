@@ -16,6 +16,7 @@
 #include <TopoDS_Edge.hxx>
 #include <TopoDS_Face.hxx>
 #include <gp_Dir.hxx>
+#include <gp_Mat.hxx>
 #include <gp_Pnt.hxx>
 
 #include <QPointer>
@@ -36,6 +37,7 @@ struct Error : std::runtime_error {
     using std::runtime_error::runtime_error;
 };
 [[noreturn]] void fail(const QString& why);
+void warn(const QString& what); // as a UserWarning; throws where the script makes errors of them
 
 inline QString q(const std::string& s) { return QString::fromStdString(s); }
 
@@ -65,6 +67,7 @@ double finite(double value, const char* what); // the value, or an error saying 
 gp_Dir directionOf(const py::handle& value);
 gp_Pnt pointOf(const py::handle& value);
 py::tuple tupleOf(const gp_XYZ& v);
+py::object rowsOf(const gp_Mat& m); // ((a, b, c), (d, e, f), (g, h, i))
 QString pathOf(const py::handle& value); // a str or a pathlib.Path, made absolute
 QString outputPath(const py::handle& value);
 
@@ -172,6 +175,8 @@ std::vector<doc::CustomProperty> propertiesFrom(const py::dict& values);
 void saveDocument(const PyDocument& document, const py::object& path, const py::object& text = py::none());
 
 kernel::MeshQuality qualityFrom(const std::string& name); // "coarse", "normal", "fine"
+// How to export: `quality` ("" for the usual) and `tolerance` (mm, or None); warns when the format is no mesh.
+kernel::ExportOptions exportOptions(const std::string& quality, const py::object& tolerance, bool mesh);
 
 // The parts of the module.
 void definePart(py::module_& m);

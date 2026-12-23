@@ -1,6 +1,7 @@
 #include "ui/ComponentDragger.h"
 
 #include "assembly/AssemblyDocument.h"
+#include "assembly/AssemblyRebuild.h"
 #include "assembly/Context.h"
 #include "assembly/MateGeometry.h"
 #include "ui/DocumentView.h"
@@ -25,7 +26,8 @@ bool ComponentDragger::mousePress(QMouseEvent* event) {
         return false;
     }
     const QString held = assembly::heldInPlace(a->model(), *c);
-    if (c->fixed || c->freedom == 0 || !held.isEmpty()) {
+    const assembly::Drag grip = assembly::gripOn(a->model(), c->id, pick->point.Transformed(c->shown().Inverted()), true);
+    if (assembly::freedomOf(a->model(), grip) == 0 || !held.isEmpty()) {
         if (m_refused) {
             m_refused(!held.isEmpty() ? held
                       : c->fixed ? QObject::tr("%1 is fixed: Float it in the Assembly Tree to move it.").arg(c->name)
@@ -36,7 +38,8 @@ bool ComponentDragger::mousePress(QMouseEvent* event) {
     m_component = c->id;
     m_pressed = m_last = event->position();
     m_moving = false;
-    m_grabbed = pick->point.Transformed(c->shown().Inverted()); // where it is shown, exploded or not
+    m_grabbed = grip.local; // where it is shown, exploded or not
+    m_inside = grip.inside;
     const gp_Dir towardsEye = viewer->view()->Camera()->Direction().Reversed();
     m_plane = gp_Pln(pick->point, towardsEye);
     return true;
@@ -57,7 +60,7 @@ void ComponentDragger::mouseMove(QMouseEvent* event) {
             // Moved by an exploded view, it is shown that far from where its placement puts it.
             const assembly::Component* c = a->model().component(m_component);
             const gp_Vec exploded = c ? c->exploded : gp_Vec();
-            a->drag({m_component, m_grabbed, to->Translated(-exploded), m_plane.Axis().Direction()});
+            a->drag({m_component, m_grabbed, to->Translated(-exploded), m_plane.Axis().Direction(), {}, m_inside});
         }
         return;
     }
@@ -69,14 +72,16 @@ void ComponentDragger::mouseMove(QMouseEvent* event) {
     const QPointF by = event->position() - m_last;
     m_last = event->position();
     constexpr double kPerPixel = std::numbers::pi / 400.0;
-    const assembly::Extent e = assembly::extentOf(*c->part);
-    const gp_Pnt middle = gp_Pnt(e.middle.x(), e.middle.y(), e.middle.z()).Transformed(c->placement.trsf());
+    const assembly::Component* inner = c->assembly ? c->assembly->component(m_inside) : nullptr;
+    const assembly::Extent e = assembly::extentOf(inner && inner->part ? *inner->part : *c->part);
+    const gp_Trsf at = inner ? c->placement.trsf() * inner->placement.trsf() : c->placement.trsf();
+    const gp_Pnt middle = gp_Pnt(e.middle.x(), e.middle.y(), e.middle.z()).Transformed(at);
     const gp_Dir up = viewer->view()->Camera()->OrthogonalizedUp();
     const gp_Dir right = viewer->view()->Camera()->Direction().Crossed(up);
     gp_Trsf aboutUp, aboutRight;
     aboutUp.SetRotation(gp_Ax1(middle, up), by.x() * kPerPixel);
     aboutRight.SetRotation(gp_Ax1(middle, right), by.y() * kPerPixel);
-    a->turn(m_component, aboutRight * aboutUp);
+    a->turn(m_component, aboutRight * aboutUp, m_inside);
 }
 
 bool ComponentDragger::mouseRelease(QMouseEvent* event) {

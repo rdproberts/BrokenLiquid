@@ -3,6 +3,7 @@ include(GoogleTest)
 
 add_executable(bl_tests
     test_safe_file.cpp
+    test_stored_results.cpp
     test_settings.cpp
     test_paths.cpp
     test_kernel.cpp

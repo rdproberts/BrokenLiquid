@@ -55,6 +55,8 @@ void PySketch::edit(const QString& label, const std::function<void(Sketch&)>& ch
                 names << QString::fromStdString(s.sketch.name(c));
             }
             fail(names.isEmpty() ? QStringLiteral("%1 cannot be solved this way.").arg(s.name)
+                 : names.size() == 1
+                     ? QStringLiteral("%1 cannot be solved this way: %2 contradicts the rest of it.").arg(s.name, names.front())
                                  : QStringLiteral("%1 cannot be solved this way: %2 contradict each other.")
                                        .arg(s.name, names.join(QStringLiteral(", "))));
         }
@@ -160,6 +162,26 @@ void construct(Sketch& s, Id id, bool on) {
     }
 }
 
+// What a relation takes.
+QString takes(ConstraintType type) {
+    switch (type) {
+    case ConstraintType::Parallel:
+    case ConstraintType::Perpendicular:
+    case ConstraintType::Collinear: return QStringLiteral("two lines");
+    case ConstraintType::Equal: return QStringLiteral("two lines (as long as each other), or two circles or arcs (as large)");
+    case ConstraintType::Tangent: return QStringLiteral("two curves, not both lines, that can touch");
+    case ConstraintType::Concentric: return QStringLiteral("two circles or arcs, or one and a point");
+    case ConstraintType::Curvature: return QStringLiteral("two curves with ends, at least one a spline or conic");
+    case ConstraintType::Midpoint: return QStringLiteral("a point and a line");
+    case ConstraintType::Symmetric:
+        return QStringLiteral("two points, two lines, or two circles or arcs, and then the line they are symmetric about");
+    case ConstraintType::Horizontal:
+    case ConstraintType::Vertical: return QStringLiteral("a line, or two points");
+    case ConstraintType::Coincident: return QStringLiteral("two points, or a point and a curve");
+    default: return QStringLiteral("something else");
+    }
+}
+
 // One relation for each of `sets`, all of them or, when one is refused, none.
 void relateEach(const PySketch& sketch, ConstraintType type, const std::vector<std::vector<PyEntity>>& sets) {
     std::vector<std::vector<Id>> ids;
@@ -179,7 +201,8 @@ void relateEach(const PySketch& sketch, ConstraintType type, const std::vector<s
         for (const std::vector<Id>& refs : ids) {
             const Id added = s.addRelation(type, refs);
             if (!added || !::bl::sketch::holdsAnything(s, *s.constraint(added))) {
-                fail(QStringLiteral("%1 does not fit what it was given.").arg(QLatin1String(::bl::sketch::typeName(type))));
+                fail(QStringLiteral("%1 does not fit what it was given: it takes %2.")
+                         .arg(QLatin1String(::bl::sketch::typeName(type)), takes(type)));
             }
         }
     });
@@ -334,6 +357,9 @@ std::vector<PyEntity> draw(const PySketch& sketch, const char* what, bool constr
     return out;
 }
 
+// The ids of what sketch.delete() is given: entities, texts, patterns and dimensions, and lists of them.
+void idsToDelete(const PySketch& s, const py::handle& item, std::vector<Id>& ids);
+
 PyRectangle rectangleOf(const std::vector<PyEntity>& lines) { return {lines[0], lines[1], lines[2], lines[3]}; }
 
 // A text of a sketch: its letters are curves the font gives.
@@ -424,7 +450,7 @@ void changePattern(const PyPattern& p, const std::function<void(::bl::sketch::Pa
     ::bl::sketch::Pattern wanted = patternOf(p);
     change(wanted);
     if (!::bl::sketch::countsFit(wanted)) {
-        throw Error("A pattern has 2 to " + std::to_string(::bl::sketch::kMaxPatternPlaces) + " places.");
+        throw Error("A pattern has 1 to " + std::to_string(::bl::sketch::kMaxPatternPlaces) + " places.");
     }
     p.sketch.edit(QStringLiteral("Sketch Pattern"), [&](Sketch& s) { change(*s.pattern(p.id)); });
 }
@@ -481,6 +507,33 @@ double positive(double v, const char* what) {
         throw Error(std::string(what) + " has to be more than 0.");
     }
     return v;
+}
+
+void idsToDelete(const PySketch& s, const py::handle& item, std::vector<Id>& ids) {
+    const auto add = [&](const PySketch& owner, Id id) {
+        if (!(owner.part == s.part) || owner.id != s.id) {
+            throw Error("What is deleted has to be of this sketch.");
+        }
+        ids.push_back(id);
+    };
+    if (py::isinstance<PyEntity>(item)) {
+        ids.push_back(idOf(s, item.cast<PyEntity>()));
+    } else if (py::isinstance<PyText>(item)) {
+        const auto t = item.cast<PyText>();
+        add(t.sketch, textOf(t).id);
+    } else if (py::isinstance<PyPattern>(item)) {
+        const auto p = item.cast<PyPattern>();
+        add(p.sketch, patternOf(p).id);
+    } else if (py::isinstance<PyDimension>(item)) {
+        const auto d = item.cast<PyDimension>();
+        add(d.sketch, constraintOf(d).id);
+    } else if (py::isinstance<py::iterable>(item) && !py::isinstance<py::str>(item)) {
+        for (const py::handle& each : item) {
+            idsToDelete(s, each, ids);
+        }
+    } else {
+        throw Error("Give entities, patterns, texts or dimensions of the sketch to delete.");
+    }
 }
 
 } // namespace
@@ -633,7 +686,7 @@ void defineSketch(py::module_& m) {
             const Id id = idOf(e.sketch, e);
             e.sketch.edit(QStringLiteral("Delete"), [&](Sketch& s) { s.remove(id); });
         })
-        .def("__eq__", [](const PyEntity& a, const PyEntity& b) { return a.sketch.id == b.sketch.id && a.id == b.id; })
+        .def("__eq__", [](const PyEntity& a, const PyEntity& b) { return a.sketch.id == b.sketch.id && a.id == b.id; }, py::is_operator())
         .def("__hash__", [](const PyEntity& e) { return qHash(e.sketch.id) ^ static_cast<size_t>(e.id); })
         .def("__repr__", [](const PyEntity& e) {
             return reprOf("Entity", [&] { return "<" + of(e.sketch).name(e.id) + " of " + u8(e.sketch.get().name) + ">"; });
@@ -937,12 +990,28 @@ void defineSketch(py::module_& m) {
                                [](const PySketch& s) {
                                    std::vector<PyDimension> out;
                                    for (const ::bl::sketch::Constraint& c : of(s).constraints()) {
-                                       if (::bl::sketch::isDimension(c.type)) {
+                                       if (::bl::sketch::isDimension(c.type) && !c.with) {
                                            out.push_back({s, c.id});
                                        }
                                    }
                                    return out;
                                })
+        .def(
+            "delete",
+            [](const PySketch& s, const py::args& items) {
+                std::vector<Id> ids;
+                idsToDelete(s, items, ids);
+                if (ids.empty()) {
+                    throw Error("Give what to delete: entities, patterns, texts or dimensions of the sketch.");
+                }
+                s.edit(QStringLiteral("Delete"), [&](Sketch& k) {
+                    for (const Id id : ids) {
+                        k.remove(id); // what went with one before it is gone already
+                    }
+                });
+            },
+            "Deletes entities, patterns, texts and dimensions of the sketch, or lists of them, all in one step: the part is "
+            "built again once, and undo brings all of it back.")
         // Drawing
         .def(
             "point",
@@ -1218,6 +1287,10 @@ void defineSketch(py::module_& m) {
                     if (!r.error.empty()) {
                         throw Error(r.error);
                     }
+                    if (!r.leftOut.empty()) {
+                        warn(QObject::tr("%1: left out, not being curves: %2.")
+                                 .arg(QFileInfo(pathOf(path)).fileName(), QString::fromStdString(r.leftOut.text())));
+                    }
                     std::vector<Id> ids;
                     for (const auto& c : k.curves()) {
                         if (c.id > before) {
@@ -1229,7 +1302,8 @@ void defineSketch(py::module_& m) {
             },
             py::arg("path"),
             "Adds the lines, arcs, circles, ellipses and splines of a DXF file, in millimetres, at the sketch's "
-            "origin. Ends that meet are joined. Returns the new entities.")
+            "origin. Ends that meet are joined; a warning says what was left out (text, hatches, dimensions). Returns the "
+            "new entities.")
         .def(
             "import_svg",
             [](const PySketch& s, const py::object& path) {
@@ -1244,6 +1318,10 @@ void defineSketch(py::module_& m) {
                     if (!r.error.empty()) {
                         throw Error(r.error);
                     }
+                    if (!r.leftOut.empty()) {
+                        warn(QObject::tr("%1: left out, not being curves: %2.")
+                                 .arg(QFileInfo(pathOf(path)).fileName(), QString::fromStdString(r.leftOut.text())));
+                    }
                     std::vector<Id> ids;
                     for (const auto& c : k.curves()) {
                         if (c.id > before) {
@@ -1256,7 +1334,7 @@ void defineSketch(py::module_& m) {
             py::arg("path"),
             "Adds the paths, lines, rectangles, circles, ellipses and polygons of an SVG drawing at its true size "
             "(pixels at 96 to the inch), y up, its origin at the sketch's. Arcs stay arcs, Bezier curves become "
-            "splines, and ends that meet are joined. Text and pictures are left out. Returns the new entities.")
+            "splines, and ends that meet are joined. Text and pictures are left out, with a warning. Returns the new entities.")
         .def(
             "export",
             [](const PySketch& s, const py::object& path, bool construction) {
@@ -1366,12 +1444,12 @@ void defineSketch(py::module_& m) {
                 return draw(s, "Sketch Fillet", false, [&](Sketch& k) {
                     const std::optional<Id> arc = ::bl::sketch::filletCorner(k, at, r);
                     if (!arc) {
-                        throw Error("There is no corner of two lines there that takes this radius.");
+                        throw Error("There is no corner of two lines or arcs there that takes this radius.");
                     }
                     return std::vector<Id>{*arc};
                 }).front();
             },
-            py::arg("corner"), py::arg("radius"), "Rounds the corner at a line's end point.")
+            py::arg("corner"), py::arg("radius"), "Rounds the corner of two lines, two arcs or one of each, given an end point there.")
         .def(
             "offset",
             [](const PySketch& s, const std::vector<PyEntity>& curves, const py::object& distance) {
@@ -1486,7 +1564,7 @@ void defineSketch(py::module_& m) {
              py::arg("direction") = "",
              "dimension(line, 40), dimension(circle, 10) (its diameter), dimension(a, b, 25): a distance, or the angle "
              "between two lines. Without a value it takes what is there.")
-        .def("__eq__", [](const PySketch& a, const PySketch& b) { return a.id == b.id; })
+        .def("__eq__", [](const PySketch& a, const PySketch& b) { return a.id == b.id; }, py::is_operator())
         .def("__hash__", [](const PySketch& s) { return qHash(s.id); })
         .def("__repr__", [](const PySketch& s) {
             return reprOf("Sketch", [&] { return "<Sketch " + u8(s.get().name) + ">"; });

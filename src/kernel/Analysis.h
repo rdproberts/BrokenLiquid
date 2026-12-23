@@ -38,9 +38,9 @@ struct Field {
 };
 
 Field curvatureMap(const TopoDS_Shape& shape, CurvatureKind kind);
-// One-way distances to the boundary of the target, even inside it.
+// One-way distances to the boundary of the target; with `sides`, less than zero inside it.
 // Mean and RMS are weighted by the area of the source mesh.
-Field deviation(const TopoDS_Shape& source, const TopoDS_Shape& target);
+Field deviation(const TopoDS_Shape& source, const TopoDS_Shape& target, bool sides = false);
 
 enum class DraftGroup { Positive, Negative, Insufficient, Straddling };
 using DraftFaces = std::array<std::vector<TopoDS_Face>, 4>;

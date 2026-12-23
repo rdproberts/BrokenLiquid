@@ -207,10 +207,16 @@ render::Drawing2d inactiveSketchDrawing(const sketch::Sketch& s, bool dark) {
 
 SketchPlaneCommand::SketchPlaneCommand(CommandHost& host, Chosen chosen) : InteractiveCommand(host), m_chosen(std::move(chosen)) {}
 
+SketchPlaneCommand::~SketchPlaneCommand() {
+    if (m_view) {
+        m_view->showDefaultPlanes(false);
+    }
+}
+
 void SketchPlaneCommand::start() {
     PropertyPanel& panel = m_host.panel();
-    panel.setMessage(tr("Select a plane for the sketch: one of the default planes below, or a flat face in the "
-                        "graphics area."));
+    panel.setMessage(tr("Select a plane for the sketch: one of the default planes, here or in the graphics area, or a "
+                        "flat face."));
     PanelGroup* group = panel.addGroup(tr("Plane"));
     for (int i = 0; i < 3; ++i) {
         auto* button = new QPushButton(icon(QStringLiteral("tree-plane")), referencePlaneName(i));
@@ -232,8 +238,12 @@ void SketchPlaneCommand::start() {
     }
     if (DocumentView* view = m_host.activeView()) {
         view->viewer()->setSelectionFilter(true, false, false);
+        m_view = view;
     }
     selectionChanged(); // a face may already be selected
+    if (m_view && !m_done) {
+        m_view->showDefaultPlanes(true);
+    }
 }
 
 void SketchPlaneCommand::selectionChanged() {
@@ -242,6 +252,10 @@ void SketchPlaneCommand::selectionChanged() {
         return;
     }
     for (const render::OcctViewer::Pick& pick : view->viewer()->selection()) {
+        if (const int which = view->defaultPlaneOf(pick.object); which >= 0) {
+            choose(referencePlane(which), referencePlaneName(which));
+            return;
+        }
         if (const auto plane = kernel::planeOfFace(pick.shape)) {
             const doc::Body* body = view->document()->model().body(view->bodyOf(pick.object));
             std::optional<kernel::FaceRef> ref;
@@ -578,8 +592,8 @@ void SketchEditor::toggleConstruction() {
 bool SketchEditor::insertOutline(const QString& path) {
     sketch::Sketch added = sk();
     QString error;
-    int skipped = 0;
-    const int curves = doc::addOutlineFile(added, path, &error, &skipped);
+    QString notes;
+    const int curves = doc::addOutlineFile(added, path, &error, &notes);
     if (curves < 0) {
         QMessageBox::warning(m_view, tr("Insert DXF or SVG"), error);
         return false;
@@ -588,10 +602,10 @@ bool SketchEditor::insertOutline(const QString& path) {
     sk() = std::move(added);
     commitEdit();
     QString said = tr("%n curve(s) from the file.", nullptr, curves);
-    if (skipped > 0) {
-        said += QLatin1Char(' ') + tr("%n item(s) that are not curves (text, pictures, hatches, dimensions…) were left out.", nullptr, skipped);
+    if (!notes.isEmpty()) {
+        said += QLatin1Char(' ') + notes;
     }
-    m_host.showStatus(said, 8000);
+    m_host.showStatus(said, notes.isEmpty() ? 8000 : 15000);
     return true;
 }
 
@@ -1107,7 +1121,7 @@ SketchEditor::Hit SketchEditor::hitAt(P2 at, bool annotations) const {
     }
     if (annotations) {
         for (const Constraint& c : s.constraints()) {
-            if (isDimension(c.type)) {
+            if (isDimension(c.type) && !c.with) {
                 const double halfWidth = (valueText(c).size() * 4.5 + 6.0) * m_px;
                 if (std::abs(at.x - c.labelX) < halfWidth && std::abs(at.y - c.labelY) < 10.0 * m_px) {
                     return {Hit::Dimension, c.id};
@@ -1852,7 +1866,7 @@ void SketchEditor::editPattern(Id id, const std::function<void(Pattern&)>& chang
     Pattern wanted = *sketch().pattern(id);
     change(wanted);
     if (!countsFit(wanted)) {
-        m_host.showStatus(tr("A pattern has 2 to %1 places.").arg(kMaxPatternPlaces), 6000);
+        m_host.showStatus(tr("A pattern has 1 to %1 places.").arg(kMaxPatternPlaces), 6000);
         rebuildPanel();
         return;
     }
@@ -2228,13 +2242,34 @@ void SketchEditor::closeValueEditor(bool apply) {
 
 // --- Relations ------------------------------------------------------------------------------------------
 
+namespace {
+// Of three lines, the one the other two can be symmetric about: the only construction line. -1: none.
+int symmetryAxis(const Sketch& s, const std::vector<Id>& lines) {
+    int axis = -1;
+    for (int i = 0; lines.size() == 3 && i < 3; ++i) {
+        const Curve* c = s.curve(lines[static_cast<size_t>(i)]);
+        if (c && c->construction) {
+            if (axis >= 0) {
+                return -1;
+            }
+            axis = i;
+        }
+    }
+    return axis;
+}
+} // namespace
+
 std::vector<ConstraintType> SketchEditor::applicableRelations() const {
     const Sketch& s = sketch();
     int points = 0, lines = 0, rounds = 0, splines = 0;
+    std::vector<Id> chosenLines;
     for (Id id : m_selected) {
         if (s.point(id)) {
             ++points;
         } else if (const Curve* c = s.curve(id)) {
+            if (c->type == CurveType::Line) {
+                chosenLines.push_back(id);
+            }
             ++(c->type == CurveType::Line ? lines : isFreeform(*c) ? splines : rounds);
         } else {
             return {}; // a relation or dimension is selected
@@ -2256,6 +2291,9 @@ std::vector<ConstraintType> SketchEditor::applicableRelations() const {
             out.insert(out.end(), {T::Parallel, T::Perpendicular, T::Collinear, T::Equal});
         } else if (lines > 2) {
             out.insert(out.end(), {T::Parallel, T::Equal});
+            if (symmetryAxis(s, chosenLines) >= 0) {
+                out.push_back(T::Symmetric);
+            }
         }
     } else if (points == 0 && lines == 0 && rounds >= 2) {
         out = {T::Equal};
@@ -2270,7 +2308,7 @@ std::vector<ConstraintType> SketchEditor::applicableRelations() const {
         out = {T::Midpoint, T::PointOnCurve};
     } else if (points == 1 && rounds == 1 && lines == 0) {
         out = {T::PointOnCurve};
-    } else if (points == 2 && lines == 1 && rounds == 0) {
+    } else if ((points == 2 && lines == 1 && rounds == 0) || (points == 0 && lines == 1 && rounds == 2)) {
         out = {T::Symmetric};
     }
     if (points + lines + rounds + splines >= 1) {
@@ -2362,6 +2400,11 @@ void SketchEditor::addRelation(ConstraintType type) {
     case T::Symmetric:
         if (points.size() >= 2 && !lines.empty()) {
             sets.push_back({points[0], points[1], lines[0]});
+        } else if (rounds.size() == 2 && !lines.empty()) {
+            sets.push_back({rounds[0], rounds[1], lines[0]});
+        } else if (const int axis = symmetryAxis(s, lines); axis >= 0) {
+            std::swap(lines[static_cast<size_t>(axis)], lines[2]);
+            sets.push_back(lines);
         }
         break;
     default: return;
@@ -3881,7 +3924,7 @@ void SketchEditor::redraw() {
     }
 
     for (const Constraint& c : s.constraints()) {
-        if (!isDimension(c.type)) {
+        if (!isDimension(c.type) || c.with) {
             continue;
         }
         Quantity_Color color = c.driving ? pal.dimension : pal.driven;

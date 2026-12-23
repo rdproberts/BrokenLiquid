@@ -103,7 +103,8 @@ void defineConfigurations(py::class_<PyPart, PyDocument>& cls) {
             fail(error);
         }
         replace(p, std::move(rows));
-    }, "path"_a, "Replace the table from a UTF-8 CSV file. The first column is Configuration.")
+    }, "path"_a, "Replace the table from a CSV file as spreadsheets write it, with commas, semicolons or tabs. The first column is "
+       "Configuration.")
     .def("export_configurations", [](const PyPart& p, const std::string& path) {
         QString error;
         if (!doc::writeConfigurations(p.part().model().configurations, outputPath(py::str(path)), error)) {

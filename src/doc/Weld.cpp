@@ -11,6 +11,7 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <numbers>
 #include <stdexcept>
@@ -166,8 +167,59 @@ std::vector<StockSection> sections() {
         s.height = item.at("height").get<double>() * unit;
         s.wall = item.value("wall", 0.) * unit;
         s.flange = item.value("flange", 0.) * unit;
+        s.corner = item.value("corner", 0.) * unit;
+        s.root = item.value("root", 0.) * unit;
+        s.toe = item.value("toe", 0.) * unit;
     }
     return result;
+}
+
+StockSection withCorners(StockSection section, bool rounded) {
+    section.corner = section.root = section.toe = 0;
+    if (rounded) {
+        for (const auto& item : sections()) {
+            if (item.name == section.name && item.sameSizes(section)) {
+                return item;
+            }
+        }
+    }
+    return section;
+}
+
+void warnAboutOverlaps(PartModel& model, const BuildState& state) {
+    const auto started = std::chrono::steady_clock::now();
+    const auto maker = [&model](const BuiltBody& b) {
+        const auto f = std::find_if(model.features.begin(), model.features.end(), [&b](const Feature& g) { return g.id == b.creator; });
+        return f != model.features.end() && f->type == FeatureType::Weld ? &*f : nullptr;
+    };
+    std::vector<const BuiltBody*> members;
+    for (const auto& b : state.bodies) {
+        if (b.stock && !b.isSurface()) {
+            members.push_back(&b);
+        }
+    }
+    const auto name = [&model](const BuiltBody& b) {
+        const auto* body = model.body(b.id);
+        return body ? body->name : b.pieceName;
+    };
+    for (size_t j = 1; j < members.size(); ++j) {
+        Feature* f = maker(*members[j]);
+        if (!f || f->state != FeatureState::Ok) {
+            continue;
+        }
+        for (size_t i = 0; i < j; ++i) {
+            if (std::chrono::steady_clock::now() - started > std::chrono::milliseconds(500)) {
+                return; // a frame of bent or drawn sections: no answer rather than a wait at every change
+            }
+            const auto &a = *members[i], &b = *members[j];
+            if (kernel::stockOverlaps(*a.stock, a.shape.shape, *b.stock, b.shape.shape)) {
+                f->state = FeatureState::Warning;
+                f->ofWhole = true;
+                f->message = QObject::tr("%1 and %2 run through each other. Trim one of them to the other, or change the corners.").arg(name(a), name(b));
+                break;
+            }
+        }
+    }
 }
 
 StockSection readSection(const QString& path) {
@@ -210,7 +262,7 @@ void buildWeld(const PartModel& model, Feature& f, const std::vector<const Sketc
                 s.height = s.width;
             }
             for (const auto& item : catalogue) {
-                if (item.name == s.name && item != s) {
+                if (item.name == s.name && !item.sameSizes(s)) {
                     s.name += QStringLiteral(" [%1 × %2, %3, %4 mm]")
                                   .arg(s.width).arg(s.height).arg(s.wall).arg(s.flange).toStdString();
                     break;
@@ -279,9 +331,38 @@ void buildWeld(const PartModel& model, Feature& f, const std::vector<const Sketc
     }
 }
 
+namespace {
+QString cutsText(const Stock& stock) {
+    using Relation = kernel::EndCuts::Relation;
+    using Across = kernel::EndCuts::Across;
+    const auto cuts = kernel::endCuts(stock);
+    const auto& s = stock.section;
+    QString text = cuts.relation == Relation::One        ? QObject::tr("one end")
+                   : cuts.relation == Relation::Parallel ? QObject::tr("parallel")
+                   : cuts.relation == Relation::Opposed  ? QObject::tr("opposed")
+                   : cuts.relation == Relation::Turned   ? QObject::tr("turned")
+                                                         : QString();
+    const bool round = s.shape == "round" || s.shape == "pipe";
+    if (cuts.across == Across::Both && !round) {
+        text += QObject::tr(", compound");
+    } else if (cuts.across != Across::None && !round && std::abs(s.width - s.height) > 1e-6) {
+        text += QObject::tr(", across %1").arg(cuts.across == Across::Width ? s.width : s.height, 0, 'g', 6);
+    }
+    const bool angle = s.shape == "angle", channel = s.shape == "channel" && cuts.across != Across::Height;
+    if ((angle || channel) && cuts.across != Across::Both && (cuts.relation == Relation::Opposed || cuts.relation == Relation::One)) {
+        text += cuts.longBack ? (angle ? QObject::tr(", long at the heel") : QObject::tr(", long at the web")) : QObject::tr(", long at the open side");
+    }
+    if (const size_t more = stock.more[0].size() + stock.more[1].size()) {
+        text += (text.isEmpty() ? QString() : QStringLiteral(", ")) + QObject::tr("%n more cut(s)", nullptr, int(more));
+    }
+    return text;
+}
+} // namespace
+
 std::vector<CutRow> cutList(const PartModel& model) {
     std::vector<CutRow> rows;
     std::vector<const StockSection*> kinds; // of the rows
+    std::vector<const Stock*> firsts;       // the first piece of each
     for (const auto& b : model.bodies) {
         if (!b.stock) {
             continue;
@@ -292,13 +373,25 @@ std::vector<CutRow> cutList(const PartModel& model) {
         auto row = std::find_if(rows.begin(), rows.end(), [&](const auto& r) {
             const auto& kind = *kinds[&r - rows.data()];
             return kind == stock.section && std::abs(r.length - stock.length) < 1e-5 &&
-                   std::abs(r.angle1 - a) < 1e-5 && std::abs(r.angle2 - z) < 1e-5;
+                   std::abs(r.angle1 - a) < 1e-5 && std::abs(r.angle2 - z) < 1e-5 && kernel::sameEnds(*firsts[&r - rows.data()], stock);
         });
         if (row != rows.end()) {
             ++row->count;
         } else {
-            rows.push_back({name, stock.length, a, z, 1});
+            rows.push_back({name, stock.length, a, z, 1, cutsText(stock)});
             kinds.push_back(&stock.section);
+            firsts.push_back(&stock);
+        }
+    }
+    // Rows that read the same are the two hands of one piece.
+    for (size_t j = 1; j < rows.size(); ++j) {
+        for (size_t i = 0; i < j; ++i) {
+            const auto &r = rows[i], &s = rows[j];
+            if (*kinds[i] == *kinds[j] && std::abs(r.length - s.length) < 1e-5 && std::abs(r.angle1 - s.angle1) < 1e-5 &&
+                std::abs(r.angle2 - s.angle2) < 1e-5 && r.cuts == s.cuts && !s.cuts.isEmpty()) {
+                rows[j].cuts += QObject::tr(", mirrored");
+                break;
+            }
         }
     }
     // Different sections that go by one name have their sizes added.
@@ -312,6 +405,11 @@ std::vector<CutRow> cutList(const PartModel& model) {
         }
     }
     for (const size_t i : alike) {
+        const auto same = [&](const StockSection* other) { return other->name == kinds[i]->name && other->sameSizes(*kinds[i]) && !(*other == *kinds[i]); };
+        if (std::any_of(kinds.begin(), kinds.end(), same)) { // only the corners differ
+            rows[i].profile += kinds[i]->rounded() ? QString() : QObject::tr(" (sharp corners)");
+            continue;
+        }
         rows[i].profile += QStringLiteral(" [%1 × %2 mm]").arg(kinds[i]->width, 0, 'g', 6).arg(kinds[i]->height, 0, 'g', 6);
     }
     return rows;

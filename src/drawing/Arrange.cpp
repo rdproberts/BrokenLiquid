@@ -1,4 +1,5 @@
 #include "drawing/Arrange.h"
+#include "drawing/HoleTable.h"
 
 #include "drawing/Annotations.h"
 #include "drawing/Display.h"
@@ -424,6 +425,7 @@ public:
         for (const Annotation& n : sheet.annotations) {
             if (!movable(n)) {
                 m_obstacles.add(itemsOf(model, sheet, n));
+                m_obstacles.add(tagsOf(model, sheet, n));
             }
         }
     }

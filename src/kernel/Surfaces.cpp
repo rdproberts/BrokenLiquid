@@ -1,9 +1,11 @@
 #include "kernel/Surfaces.h"
+#include "kernel/Rails.h"
 
 #include "kernel/Overlap.h"
 
 #include <BRepLProp_SLProps.hxx>
 #include <BRepTools.hxx>
+#include <BRepTools_WireExplorer.hxx>
 #include <BRepTopAdaptor_FClass2d.hxx>
 #include <Geom2d_Curve.hxx>
 #include <Precision.hxx>
@@ -214,20 +216,59 @@ NamedShape sweptSurface(const Section& profile, const TopoDS_Wire& path, const s
     return sides(op, profile, key);
 }
 
-NamedShape loftedSurface(const std::vector<Section>& sections, bool ruled, const std::string& key) {
+NamedShape loftedSurface(const std::vector<Section>& sections, bool ruled, const std::string& key,
+                         const std::vector<TopoDS_Wire>& rails) {
     if (sections.size() < 2) {
         throw std::runtime_error("Choose at least two sections for the loft.");
     }
-    BRepOffsetAPI_ThruSections op(false, ruled, 1e-6);
-    op.SetMutableInput(false);
+    if (ruled && !rails.empty()) {
+        throw std::runtime_error("Straight spans cannot follow rails.");
+    }
+    std::vector<TopoDS_Wire> wires;
     for (const auto& section : sections) {
-        op.AddWire(section.wire);
+        wires.push_back(section.wire);
     }
-    op.Build();
-    if (!op.IsDone()) {
-        throw std::runtime_error("The loft failed. Check the section order and shapes.");
+    for (int steps = 8;; steps *= 2) {
+        std::string why;
+        const auto through = rails.empty() ? wires : sectionsAlong(wires, rails, steps, &why);
+        if (through.empty()) {
+            throw std::runtime_error("The loft cannot follow the rails: " + why + ".");
+        }
+        BRepOffsetAPI_ThruSections op(false, ruled, 1e-6);
+        op.SetMutableInput(false);
+        op.CheckCompatibility(rails.empty());
+        for (const auto& wire : through) {
+            op.AddWire(wire);
+        }
+        op.Build();
+        if (!op.IsDone()) {
+            throw std::runtime_error("The loft failed. Check the section order and shapes.");
+        }
+        if (rails.empty()) {
+            return sides(op, sections.front(), key);
+        }
+        // Matching the profiles to each other may have cut or copied the first one's edges.
+        Section first;
+        first.wire = through.front();
+        std::vector<TopoDS_Edge> own;
+        for (const auto& [edge, name] : sections.front().edges) {
+            own.push_back(edge);
+        }
+        const std::vector<int> from = liesOn(first.wire, own);
+        size_t k = 0;
+        for (BRepTools_WireExplorer it(first.wire); it.More(); it.Next(), ++k) {
+            if (k < from.size() && from[k] >= 0) {
+                first.edges.emplace_back(it.Current(), sections.front().edges[static_cast<size_t>(from[k])].second);
+            }
+        }
+        const auto result = sides(op, first, key);
+        if (railGap(result.shape, wires, rails) <= 0.01) {
+            return result;
+        }
+        if (steps >= 32) {
+            throw std::runtime_error("The loft cannot follow the rails, whose bends are too tight for it.");
+        }
     }
-    return sides(op, sections.front(), key);
 }
 
 bool bendsTooMuch(const TopoDS_Face& face, double distance) {

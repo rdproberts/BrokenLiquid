@@ -50,6 +50,9 @@ public:
     // Runs a command by id (as scripts will). Returns false if unknown or disabled.
     bool trigger(const QString& id);
 
+    // The command that is being run; null: none.
+    QAction* running() const { return m_running; }
+
     // The shortcuts the user changed, by command; one without keys was taken away. Also for commands
     // that are added later (plugins).
     void setCustomShortcuts(const QHash<QString, QKeySequence>& shortcuts);
@@ -73,6 +76,7 @@ private:
     QHash<QString, QAction*> m_actions;
     QHash<QString, CommandSpec> m_specs;
     QStringList m_order;
+    QPointer<QAction> m_running;
     QStringList m_recent;
     QHash<QString, QKeySequence> m_custom;
     QList<QPointer<QWidget>> m_graphics;

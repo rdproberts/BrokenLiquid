@@ -5,13 +5,20 @@
 #include "sketch/Solver.h"
 
 #include <BRepAdaptor_Curve.hxx>
+#include <BRepBndLib.hxx>
 #include <BRep_Tool.hxx>
+#include <Bnd_Box.hxx>
 #include <GCPnts_QuasiUniformDeflection.hxx>
+#include <NCollection_IndexedMap.hxx>
+#include <TopExp.hxx>
+#include <TopTools_ShapeMapHasher.hxx>
+#include <TopoDS.hxx>
 #include <gp_Circ.hxx>
 #include <gp_Elips.hxx>
 
 #include <QObject>
 
+#include <algorithm>
 #include <cmath>
 #include <numbers>
 
@@ -148,23 +155,84 @@ bool update(Sketch& s, Id id, const Sketch& other, Id from) {
 
 } // namespace
 
-QString projectEdges(SketchFeature& target, ExternalReference& ref, const std::vector<TopoDS_Edge>& edges) {
+QString projectEdges(SketchFeature& target, ExternalReference& ref, const std::vector<TopoDS_Edge>& edges,
+                     const std::vector<kernel::EdgeRef>& now) {
+    const QString impossible = QObject::tr("The edges cannot be projected here. Check the direction and offset.");
     Sketch result = target.sketch;
-    Sketch scratch;
-    const auto ids = addProjection(ref.curves.empty() ? result : scratch, target.plane, edges, ref.offset);
-    if (ids.empty()) {
-        return QObject::tr("The edges cannot be projected here. Check the direction and offset.");
-    }
+    std::vector<int> curves;
+    const bool lost = std::ranges::any_of(edges, [](const TopoDS_Edge& e) { return e.IsNull(); });
+    const bool single = ref.offset == 0 && ref.curves.size() == ref.edges.size(); // a curve for every edge
     if (ref.curves.empty()) {
-        ref.curves = ids;
-    } else {
-        if (ref.curves.size() != ids.size()) {
-            return QObject::tr("The projection has changed its number of curves. Pick the edges again.");
+        curves = addProjection(result, target.plane, edges, ref.offset);
+        if (curves.empty()) {
+            return impossible;
         }
-        for (size_t i = 0; i < ids.size(); ++i) {
-            if (!update(result, ref.curves[i], scratch, ids[i])) {
-                return QObject::tr("A projected curve has changed or is gone. Pick the edges again.");
+    } else if (single) {
+        std::vector<bool> used(ref.edges.size(), false);
+        for (size_t i = 0; i < edges.size(); ++i) {
+            // The curve it had: that of its name, or in its place if none has it.
+            size_t old = ref.edges.size();
+            for (size_t j = 0; j < ref.edges.size() && old == ref.edges.size(); ++j) {
+                if (!used[j] && ref.edges[j] == now[i]) {
+                    old = j;
+                }
             }
+            for (size_t j = 0; j < ref.edges.size() && old == ref.edges.size(); ++j) {
+                if (!used[j] && ref.edges[j].name() == now[i].name()) {
+                    old = j;
+                }
+            }
+            if (old < used.size()) {
+                used[old] = true;
+                if (edges[i].IsNull() || !result.curve(ref.curves[old])) {
+                    curves.push_back(result.curve(ref.curves[old]) ? ref.curves[old] : 0);
+                    continue;
+                }
+            } else if (edges[i].IsNull()) {
+                continue;
+            }
+            Sketch scratch;
+            const auto made = addProjection(scratch, target.plane, {edges[i]}, 0);
+            if (made.size() != 1) {
+                return impossible;
+            }
+            if (old < used.size()) {
+                if (update(result, ref.curves[old], scratch, made.front())) {
+                    curves.push_back(ref.curves[old]);
+                    continue;
+                }
+                result.remove(ref.curves[old]); // a line that is an arc now
+            }
+            curves.push_back(addProjection(result, target.plane, {edges[i]}, 0).front());
+        }
+        for (size_t j = 0; j < used.size(); ++j) {
+            if (!used[j] && ref.curves[j]) {
+                result.remove(ref.curves[j]);
+            }
+        }
+        if (std::ranges::all_of(curves, [](int id) { return id == 0; })) {
+            return QObject::tr("The projected curves are gone from the sketch. Pick the edges again.");
+        }
+    } else {
+        if (lost) {
+            return QObject::tr("A projected edge is missing. Pick the edges again.");
+        }
+        Sketch scratch;
+        const auto ids = addProjection(scratch, target.plane, edges, ref.offset);
+        if (ids.empty()) {
+            return impossible;
+        }
+        bool same = ids.size() == ref.curves.size();
+        for (size_t i = 0; same && i < ids.size(); ++i) {
+            same = update(result, ref.curves[i], scratch, ids[i]);
+        }
+        curves = ref.curves;
+        if (!same) { // other curves than before: all of them anew
+            result = target.sketch;
+            for (const int id : ref.curves) {
+                result.remove(id);
+            }
+            curves = addProjection(result, target.plane, edges, ref.offset);
         }
     }
     const auto solved = sketch::solve(result);
@@ -173,7 +241,55 @@ QString projectEdges(SketchFeature& target, ExternalReference& ref, const std::v
     }
     target.sketch = std::move(result);
     target.status = solved.status;
-    return {};
+    ref.curves = std::move(curves);
+    ref.edges = now;
+    return lost ? QObject::tr("A projected edge is missing: its curve stays where it was. Pick the edges again.") : QString();
+}
+
+sketch::Sketch outlineOf(const TopoDS_Face& face) {
+    Sketch out;
+    const auto plane = kernel::planeOfFace(face);
+    if (!plane) {
+        return out;
+    }
+    // Seen from outside, as it is cut.
+    const gp_Dir normal = plane->Axis().Direction();
+    NCollection_IndexedMap<TopoDS_Shape, TopTools_ShapeMapHasher> edges;
+    TopExp::MapShapes(face, TopAbs_EDGE, edges);
+    gp_Ax3 axes = kernel::sketchAxesOnFace(*plane);
+    double longest = 0.0;
+    for (const TopoDS_Shape& e : edges) {
+        const BRepAdaptor_Curve c(TopoDS::Edge(e));
+        if (c.GetType() != GeomAbs_Line) {
+            continue;
+        }
+        const gp_Pnt a = c.Value(c.FirstParameter()), b = c.Value(c.LastParameter());
+        const double l = a.Distance(b);
+        // Of two as long, the one running along an axis of the part, then the first.
+        if (l > longest * (1.0 + 1e-6) + 1e-9) {
+            longest = l;
+            gp_Dir x(gp_Vec(a, b));
+            if (x.Dot(axes.XDirection()) < -1e-9 || (std::abs(x.Dot(axes.XDirection())) <= 1e-9 && x.Dot(axes.YDirection()) < 0.0)) {
+                x.Reverse();
+            }
+            axes = gp_Ax3(a, normal, x);
+        }
+    }
+    // Its lower left corner in the origin.
+    gp_Trsf flat;
+    flat.SetTransformation(axes);
+    Bnd_Box box;
+    BRepBndLib::AddOptimal(face.Moved(TopLoc_Location(flat)), box, false, false);
+    if (!box.IsVoid()) {
+        axes.SetLocation(axes.Location().Translated(gp_Vec(axes.XDirection()) * box.CornerMin().X() + gp_Vec(axes.YDirection()) * box.CornerMin().Y()));
+    }
+    for (const TopoDS_Shape& e : edges) {
+        const TopoDS_Edge edge = TopoDS::Edge(e);
+        if (!BRep_Tool::Degenerated(edge)) {
+            convertEdge(out, axes, edge, 0);
+        }
+    }
+    return out;
 }
 
 } // namespace bl::doc

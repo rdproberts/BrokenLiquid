@@ -79,6 +79,22 @@ ComponentPattern* AssemblyModel::pattern(const QUuid& id) {
     return const_cast<ComponentPattern*>(std::as_const(*this).pattern(id));
 }
 
+bool ComponentPattern::skips(const QUuid& seed, int copy) const {
+    return std::ranges::any_of(skip, [&](const Skip& s) { return s.copy == copy && (s.seed.isNull() || s.seed == seed); });
+}
+
+void ComponentPattern::leaveOut(const QUuid& seed, int copy) {
+    if (skips(seed, copy)) {
+        return;
+    }
+    skip.push_back({copy, seed});
+    if (std::ranges::all_of(seeds, [&](const QUuid& s) { return skips(s, copy); })) {
+        std::erase_if(skip, [copy](const Skip& s) { return s.copy == copy; });
+        skip.push_back({copy, {}});
+    }
+    std::ranges::stable_sort(skip, {}, &Skip::copy);
+}
+
 const ExplodedView* AssemblyModel::explodedView(const QUuid& id) const {
     for (const ExplodedView& v : explodedViews) {
         if (v.id == id) {
@@ -126,7 +142,7 @@ bool sameInput(const AssemblyModel& a, const AssemblyModel& b) {
         const Component& y = *ownB[i];
         if (x.id != y.id || x.name != y.name || x.file != y.file || x.fileId != y.fileId ||
             !(x.placement == y.placement) || x.fixed != y.fixed || x.hidden != y.hidden || x.suppressed != y.suppressed ||
-            x.transparent != y.transparent || x.configuration != y.configuration) {
+            x.transparent != y.transparent || x.configuration != y.configuration || x.flexible != y.flexible || x.inside != y.inside) {
             return false;
         }
     }
@@ -157,6 +173,10 @@ QString numberedName(const AssemblyModel& model, const QString& base) {
             return name;
         }
     }
+}
+
+bool nameTaken(const AssemblyModel& model, const QString& name, const QUuid& own) {
+    return std::ranges::any_of(model.components, [&](const Component& c) { return c.id != own && c.name == name; });
 }
 
 QString explodedViewName(const AssemblyModel& model) {
@@ -192,8 +212,9 @@ int dropComponents(AssemblyModel& model, const std::set<QUuid>& gone) {
     for (ExplodedView& v : model.explodedViews) {
         for (ExplodeStep& s : v.steps) {
             std::erase_if(s.components, [&gone](const QUuid& id) { return gone.contains(id); });
+            std::erase_if(s.inside, [&gone](const auto& part) { return gone.contains(part.first); });
         }
-        std::erase_if(v.steps, [](const ExplodeStep& s) { return s.components.empty(); });
+        std::erase_if(v.steps, [](const ExplodeStep& s) { return s.empty(); });
     }
     const auto mates = std::erase_if(model.mates, [&gone](const Mate& m) {
         return gone.contains(m.refs[0].component) || gone.contains(m.refs[1].component);
@@ -205,6 +226,9 @@ int dropComponents(AssemblyModel& model, const std::set<QUuid>& gone) {
 } // namespace
 
 bool isMated(const AssemblyModel& model, const QUuid& component) {
+    if (const Component* c = model.component(component); c && c->flexible) {
+        return true; // to what is in it
+    }
     return std::ranges::any_of(model.mates, [&component](const Mate& m) {
         return (m.state == MateState::Ok || m.state == MateState::Redundant) &&
                (m.refs[0].component == component || m.refs[1].component == component);
@@ -225,16 +249,26 @@ void deleteMates(AssemblyModel& model, const std::vector<QUuid>& ids) {
 }
 
 int deleteComponents(AssemblyModel& model, const std::vector<QUuid>& ids) {
-    std::set<QUuid> gone;
+    std::set<QUuid> gone, thinned;
     for (const QUuid& id : ids) {
-        if (const Component* c = model.component(id); c && !c->isCopy()) {
-            gone.insert(id);
+        const Component* c = model.component(id);
+        if (!c) {
+            continue;
+        }
+        gone.insert(id);
+        if (ComponentPattern* p = c->isCopy() ? model.pattern(c->pattern) : nullptr) {
+            p->leaveOut(c->seed, c->copy);
+            thinned.insert(p->id);
         }
     }
     std::set<QUuid> emptied;
     for (ComponentPattern& p : model.patterns) {
         std::erase_if(p.seeds, [&gone](const QUuid& s) { return gone.contains(s); });
-        if (p.seeds.empty()) {
+        // Nothing to copy any more, or its last copy (a mirror's only one) left out.
+        const bool lastGone = thinned.contains(p.id) && std::ranges::none_of(model.components, [&](const Component& c) {
+            return c.pattern == p.id && !gone.contains(c.id);
+        });
+        if (p.seeds.empty() || lastGone) {
             emptied.insert(p.id);
         }
     }

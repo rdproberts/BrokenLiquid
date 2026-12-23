@@ -13,13 +13,16 @@
 #include <TopoDS.hxx>
 
 #include <algorithm>
+#include <cmath>
 #include <numbers>
 
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDoubleSpinBox>
+#include <QMessageBox>
 #include <QPushButton>
 #include <QScopedValueRollback>
+#include <QSignalBlocker>
 #include <spdlog/spdlog.h>
 
 namespace bl::ui {
@@ -181,13 +184,48 @@ void SheetMetalCommand::rules() {
     });
     length(group, tr("Relief width"), r.reliefWidth);
     length(group, tr("Relief depth"), r.reliefDepth);
-    auto* material = new QLineEdit;
+    // The preset these are, or were before they were changed.
+    const auto of = [&](const doc::SheetPreset& p) { return p.rules == r; };
+    if (const auto now = std::ranges::find_if(table, of); now != table.end()) {
+        m_ruleMaterial = now->material;
+        const QSignalBlocker quiet(preset);
+        preset->setCurrentIndex(static_cast<int>(now - table.begin()) + 1);
+    }
+    auto* material = new QLineEdit(m_ruleMaterial);
     group->addRow(tr("Material"), material);
-    auto* save = new QPushButton(tr("Add to user rules"));
-    group->addRow({}, save);
-    connect(save, &QPushButton::clicked, this, [this, material, &r] {
+    connect(material, &QLineEdit::textChanged, this, [this](const QString& text) { m_ruleMaterial = text; });
+    const auto mine = [table](const QString& name, double thickness) {
+        return std::ranges::any_of(table, [&](const doc::SheetPreset& p) {
+            return p.user && p.material.compare(name.trimmed(), Qt::CaseInsensitive) == 0 && std::abs(p.rules.thickness - thickness) < 1e-6;
+        });
+    };
+    auto* remove = new QPushButton(tr("Remove user rule"));
+    remove->setEnabled(mine(m_ruleMaterial, r.thickness));
+    remove->setToolTip(tr("Takes the rule you saved for this material and thickness out of the presets."));
+    connect(material, &QLineEdit::textChanged, remove, [remove, mine, &r](const QString& text) { remove->setEnabled(mine(text, r.thickness)); });
+    connect(remove, &QPushButton::clicked, this, [this, material, &r] {
         try {
-            doc::saveSheetPreset({material->text(), r});
+            doc::removeSheetPreset(material->text(), r.thickness);
+            panel();
+            preview();
+            m_host.showStatus(tr("Removed the sheet rule."));
+        } catch (const std::exception& e) {
+            m_host.panel().setMessage(tr("Cannot remove this rule. %1").arg(QString::fromUtf8(e.what())));
+        }
+    });
+    auto* save = new QPushButton(tr("Save as user rule"));
+    group->addRow({}, save);
+    group->addRow({}, remove);
+    connect(save, &QPushButton::clicked, this, [this, material, mine, &r] {
+        try {
+            const bool known = mine(material->text(), r.thickness);
+            if (known && QMessageBox::question(m_host.panel().window(), tr("Sheet rules"),
+                                               tr("There is a rule of yours for %1, %2 mm. Replace it?")
+                                                   .arg(material->text().trimmed())
+                                                   .arg(r.thickness)) != QMessageBox::Yes) {
+                return;
+            }
+            doc::saveSheetPreset({material->text(), r}, known);
             panel();
             preview();
             m_host.showStatus(tr("Saved the sheet rule."));

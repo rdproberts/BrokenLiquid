@@ -151,7 +151,7 @@ std::vector<kernel::NamedShape> surfaceTrimPieces(const PartModel& model, const 
 }
 
 kernel::NamedShape buildSurface(const PartModel& model, Feature& f, BuildState& state,
-                                const TopoDS_Wire& curve) {
+                                const TopoDS_Wire& curve, const std::vector<TopoDS_Wire>& rails) {
     const auto& p = f.surface;
     const auto key = namingKey(f.id);
     std::vector<const kernel::NamedShape*> shapes;
@@ -284,7 +284,7 @@ kernel::NamedShape buildSurface(const PartModel& model, Feature& f, BuildState& 
         for (size_t i = 0; i < edges.size(); ++i) {
             sections.push_back(kernel::surfaceSection({edges[i]}, {names[i]}));
         }
-        parts.push_back(kernel::loftedSurface(sections, p.ruled, key));
+        parts.push_back(kernel::loftedSurface(sections, p.ruled, key, rails));
         break;
     }
     case SurfaceKind::Offset:

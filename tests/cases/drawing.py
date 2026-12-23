@@ -202,3 +202,117 @@ def case_a_balloon_points_at_what_can_be_seen():
                     tips.append(far_end)
     # The view is centred on where it was put: the lid's top edge is 10 mm above the middle of what it shows (-50 to 30).
     assert tips and all(tip[1] >= 120 + 10 - 0.5 for tip in tips), tips
+
+
+def plate_with_holes():
+    """A plate with holes at (10, 10), (50, 10) and (90, 30); its drawing with a view of it."""
+    part = bl.new_part()
+    base = part.box(100, 40, 8, at=(50, 20))
+    part.hole(face=base.end_cap, diameter=6, positions=[(10, 10), (50, 10)])
+    part.hole(face=base.end_cap, kind="tapped", size="M8", positions=[(90, 30)])
+    saved(part, "holes.blpart")
+    d = bl.new_drawing()
+    return part, d, d.view(part, "Front", at=(100, 100))
+
+
+def case_a_hole_table_says_where_the_holes_are():
+    part, d, view = plate_with_holes()
+    d.hole_table(view)
+    (table,) = [a for a in d.annotations if a.kind == "hole table"]
+    rows = table.rows
+    assert len(rows) == 4, rows
+    by_tag = {r[0]: r[1:] for r in rows[1:]}
+    places = sorted((float(r[1]), float(r[2])) for r in rows[1:])
+    assert places == [(10, 10), (50, 10), (90, 30)], rows
+    assert len({t[0] for t in by_tag}) == 2 and any("M8" in r[-1] for r in rows[1:]), rows
+    said = texts(d, "holes.svg")[0]
+    assert all(tag in said for tag in by_tag), said
+    # it follows the part, and comes back from the file
+    path = saved(d, "holes.bldraw")
+    part.hole(face=part.face_at((30, 30, 8)), diameter=5, positions=[(30, 30)])
+    part.save()
+    d.rebuild()
+    assert len(table.rows) == 5, table.rows
+    d.save()
+    d.close()
+    again = bl.open(path)
+    assert [len(a.rows) for a in again.annotations if a.kind == "hole table"] == [5]
+    side = again.view(FOLDER + "holes.blpart", "Top", at=(100, 200))
+    refused(again.hole_table, side)
+
+
+def case_views_are_made_from_views():
+    part, d, view = plate_with_holes()
+    assert (view.kind, view.parent, view.label) == ("model", None, "")
+    place = view.place_of((10, 10, 8))
+    same(place, (10, 10))
+    cut = view.section((0, 10), (100, 10))
+    assert (cut.kind, cut.parent, cut.label) == ("section", view, "A")
+    x0, y0, x1, y1 = cut.box
+    same((x1 - x0) / cut.scale, 100, 1e-3), same((y1 - y0) / cut.scale, 8, 1e-3)
+    assert y0 > view.box[3] or y1 < view.box[1]
+    look = view.detail((90, 30), 8, at=(250, 60))
+    assert (look.kind, look.label) == ("detail", "B")
+    same(look.scale, 2 * view.scale)
+    side = view.projected("right")
+    x0, y0, x1, y1 = side.box
+    same((x1 - x0) / side.scale, 8, 1e-3), same((y1 - y0) / side.scale, 40, 1e-3)
+    assert x0 > view.box[2] and side.kind == "projected"
+    refused(view.section, (5, 5), (5, 5))
+    refused(view.projected, "behind")
+    refused(view.detail, (0, 0), 0)
+    refused(look.detail, (0, 0), 1)
+    assert len(d.views) == 4
+
+
+def case_dimensions_by_hand():
+    part, d, view = plate_with_holes()
+    along = view.dimension((0, 0, 8), (100, 0, 8), at=(100, 60))
+    assert (along.kind, along.type, along.state, along.view) == ("dimension", "horizontal", "ok", view)
+    same(along.value, 100)
+    assert along.text == "100", along.text
+    hole = part.edge_at((13, 10, 8))
+    size = view.dimension(hole, tolerance=(0.1, 0), prefix="2x ")
+    assert size.type == "diameter" and size.text.startswith("2x Ø6"), size.text
+    same(size.value, 6)
+    between = view.dimension((10, 10, 8), (50, 10, 8))
+    same(between.value, 40)
+    up = view.dimension(part.edge_at((0, 20, 8)), at=(20, 100))
+    same(up.value, 40)
+    assert up.type == "vertical", up.type
+    assert len(d.dimensions) == 4 and len(view.dimensions) == 4
+    refused(view.dimension, (1, 2, 3))
+    refused(view.dimension, hole, type="long")
+    refused(view.dimension, part.edge_at((0, 0, 4)))  # seen end on
+    up.delete()
+    assert len(d.dimensions) == 3
+    refused(lambda: up.value)
+    # what it measured goes: that is told
+    for feature in [f for f in part.features if "Hole" in f.name]:
+        feature.delete()
+    part.save()
+    d.rebuild()
+    assert [m.state for m in d.dimensions].count("lost") == 2, [(m.text, m.state, m.message) for m in d.dimensions]
+    assert all(m.message for m in d.dimensions if m.state == "lost")
+
+
+def case_shafts_and_screws_are_not_cut_lengthwise():
+    asm = bl.new_assembly()
+    housing = bl.new_part()
+    base = housing.box(60, 40, 40)
+    housing.hole(face=base.end_cap, diameter=20, positions=[(0, 0)])
+    saved(housing, "housing.blpart")
+    shaft = bl.new_part()
+    shaft.cylinder(20, 120, at=(0, 0))
+    saved(shaft, "shaft.blpart")
+    asm.insert(housing)
+    asm.insert(shaft)
+    saved(asm, "shafts.blasm")
+    d = bl.new_drawing()
+    view = d.view(asm, "Front", at=(100, 150))
+    whole = view.section((0, -50), (0, 50))
+    all_cut = view.section((0, -50), (0, 50), at=(250, 150), cut_all=True)
+    same(whole.cut_area, 2 * 10 * 40, 1e-3)
+    same(all_cut.cut_area, 2 * 10 * 40 + 20 * 120, 1e-3)
+    across = all_cut.section((10, -50), (10, 50), at=(250, 60))
+    same(across.cut_area, 60 * 40, 1e-3)  # square to the shaft: it is cut

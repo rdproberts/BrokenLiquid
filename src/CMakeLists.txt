@@ -50,12 +50,15 @@ add_library(bl_kernel STATIC
     kernel/Analysis.cpp
     kernel/Analytic.cpp      kernel/Analytic.h
     kernel/Naming.cpp        kernel/Naming.h
+    kernel/Inside.cpp        kernel/Inside.h
+    kernel/Nearest.cpp       kernel/Nearest.h
     kernel/Plastic.cpp       kernel/Plastic.h
     kernel/Weld.cpp          kernel/Weld.h
     kernel/Primitives.cpp    kernel/Primitives.h
     kernel/SheetMetal.cpp    kernel/SheetMetal.h
     kernel/FaceEdit.cpp      kernel/FaceEdit.h
     kernel/Develop.cpp
+    kernel/Rails.cpp         kernel/Rails.h
     kernel/Rib.cpp           kernel/RibDome.h
     kernel/Dome.cpp
     kernel/Joints.cpp        kernel/Joints.h
@@ -111,8 +114,18 @@ add_library(bl_doc STATIC
     doc/Configurations.cpp   doc/Configurations.h
     doc/HoleTables.cpp       doc/HoleTables.h
     doc/ThreadTables.cpp     doc/ThreadTables.h
-    doc/PartModel.h          doc/PartSnapshot.h)
+    doc/PartModel.h          doc/PartSnapshot.h
+    doc/StoredBuild.cpp      doc/StoredBuild.h
+    ${CMAKE_CURRENT_BINARY_DIR}/generated/BuildKey.cpp)
 add_library(bl::doc ALIAS bl_doc)
+# Another number when the code that builds parts changes: what files keep of a build counts no longer then.
+file(GLOB building CONFIGURE_DEPENDS LIST_DIRECTORIES false kernel/*.cpp kernel/*.h doc/*.cpp doc/*.h sketch/*.cpp sketch/*.h
+     core/Expression.* drawing/Projection.* drawing/Curves.*)
+add_custom_command(OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/generated/BuildKey.cpp
+    COMMAND ${CMAKE_COMMAND} -DDIR=${CMAKE_CURRENT_SOURCE_DIR} -DOUT=${CMAKE_CURRENT_BINARY_DIR}/generated/BuildKey.cpp
+            -P ${CMAKE_SOURCE_DIR}/cmake/BuildKey.cmake
+    DEPENDS ${building} ${CMAKE_SOURCE_DIR}/cmake/BuildKey.cmake
+    COMMENT "Building the key of stored builds" VERBATIM)
 qt_add_resources(bl_doc "sheet_rules" PREFIX "/" BASE "${CMAKE_SOURCE_DIR}/resources"
     FILES "${CMAKE_SOURCE_DIR}/resources/sheet-metal.json"
           "${CMAKE_SOURCE_DIR}/resources/appearances.json"
@@ -155,6 +168,8 @@ add_library(bl_drawing STATIC
     drawing/Arrange.cpp         drawing/Arrange.h
     drawing/AutoDimension.cpp   drawing/AutoDimension.h
     drawing/AutoDrawing.cpp     drawing/AutoDrawing.h
+    drawing/HoleTable.cpp       drawing/HoleTable.h
+    drawing/WholeParts.cpp      drawing/WholeParts.h
     drawing/Curves.cpp          drawing/Curves.h
     drawing/Display.cpp         drawing/Display.h
     drawing/DrawingDocument.cpp drawing/DrawingDocument.h
@@ -255,6 +270,7 @@ add_library(bl_ui STATIC
     ui/DrawingCommands.cpp   ui/DrawingCommands.h
     ui/AnnotationCommands.cpp ui/AnnotationCommands.h
     ui/MainWindowDrawing.cpp
+    ui/Callout.cpp           ui/Callout.h
     ui/CommandRegistry.cpp   ui/CommandRegistry.h
     ui/Icons.cpp             ui/Icons.h
     ui/Theme.cpp             ui/Theme.h

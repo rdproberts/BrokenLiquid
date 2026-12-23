@@ -1,4 +1,5 @@
 #include "drawing/DrawingRebuild.h"
+#include "drawing/WholeParts.h"
 
 #include "assembly/AssemblyRebuild.h"
 #include "assembly/Mass.h"
@@ -14,6 +15,7 @@
 
 #include <spdlog/spdlog.h>
 
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <map>
@@ -146,7 +148,10 @@ void refresh(DrawingModel& model) {
         View* view;
         View::Made key;
         std::vector<kernel::NamedShape> bodies;
+        std::shared_ptr<const Projection> kept; // from the file
+        std::shared_ptr<const StoredProjection> from;
         Projection result;
+        bool again = false; // the lines from the file will do
     };
     std::vector<Task> tasks;
     for (Sheet& sheet : model.sheets) {
@@ -161,7 +166,7 @@ void refresh(DrawingModel& model) {
                 v.message = QObject::tr("Add a flat pattern to the part and save it first.");
                 continue;
             }
-            View::Made key{v.part, v.axes, std::nullopt, v.hiddenLines, v.flatPattern};
+            View::Made key{v.part, v.axes, std::nullopt, v.hiddenLines, v.flatPattern, v.kind != ViewKind::Section || !v.assembly || v.cutAll};
             if (v.kind == ViewKind::Section) {
                 const View* parent = sheet.view(v.parent);
                 if (!parent || sketch::length(v.to - v.from) < 1e-6) {
@@ -170,27 +175,41 @@ void refresh(DrawingModel& model) {
                 key.section = sectionPlane(parent->axes, v.from, v.to);
             }
             if (v.projection && v.made.part == key.part && v.made.axes.sameAs(key.axes) && v.made.hidden == key.hidden &&
-                v.made.flatPattern == key.flatPattern && samePlane(v.made.section, key.section)) {
+                v.made.flatPattern == key.flatPattern && v.made.cutAll == key.cutAll && samePlane(v.made.section, key.section)) {
                 continue;
             }
-            tasks.push_back({&v, std::move(key), visibleBodies(*v.part), {}});
+            tasks.push_back({&v, std::move(key), visibleBodies(*v.part), v.kept ? v.projection : nullptr, v.kept, {}});
         }
     }
     if (!tasks.empty()) {
         const auto started = std::chrono::steady_clock::now();
-        OSD_Parallel::For(0, static_cast<int>(tasks.size()), [&tasks](int i) {
+        std::atomic<bool> stopped = false;
+        OSD_Parallel::For(0, static_cast<int>(tasks.size()), [&tasks, &stopped](int i) {
             Task& t = tasks[i];
             ProjectionOptions options;
             options.hidden = t.key.hidden;
             options.section = t.key.section;
+            if (!t.key.cutAll && t.view->assembly) {
+                options.whole = leftWhole(*t.view->assembly, t.bodies, *t.key.section);
+            }
+            options.stopped = &stopped;
+            if (t.kept && t.from && !t.key.flatPattern && projectionKey(t.bodies, t.key.axes, options) == t.from->key) {
+                if (std::optional<Projection> known = restored(t.bodies, options, *t.kept, *t.from)) {
+                    t.result = std::move(*known);
+                    t.again = true;
+                    return;
+                }
+            }
             t.result = t.key.flatPattern ? flatProjection(t.key.part->flat->blank, t.key.axes)
                                          : project(t.bodies, t.key.axes, options);
         });
         for (Task& t : tasks) {
             t.view->projection = std::make_shared<Projection>(std::move(t.result));
             t.view->made = std::move(t.key);
+            t.view->kept.reset();
         }
-        spdlog::info("drawing: projected {} view(s) in {} ms", tasks.size(),
+        spdlog::info("drawing: projected {} view(s), took {} from the file, in {} ms",
+                     std::ranges::count(tasks, false, &Task::again), std::ranges::count(tasks, true, &Task::again),
                      std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - started).count());
     }
     for (Sheet& sheet : model.sheets) {

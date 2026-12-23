@@ -67,9 +67,7 @@ std::vector<QUuid> MirrorCommand::eligibleFeatures() const {
     for (int i = 0; i < m_index && i < static_cast<int>(m.features.size()); ++i) {
         const doc::Feature& f = m.features[static_cast<size_t>(i)];
         const bool built = f.state == doc::FeatureState::Ok || f.state == doc::FeatureState::Warning;
-        if (built && (f.type == doc::FeatureType::Extrude || f.type == doc::FeatureType::Revolve ||
-                      f.type == doc::FeatureType::Hole || f.type == doc::FeatureType::Sweep ||
-                      f.type == doc::FeatureType::Loft || f.type == doc::FeatureType::Primitive)) {
+        if (built && doc::canBeCopied(f)) {
             out.push_back(f.id);
         }
     }

@@ -1,4 +1,6 @@
 """A mitred frame and four legs cut from square tube."""
+import math
+
 import brokenliquid as bl
 
 p = bl.new_part()
@@ -28,10 +30,13 @@ def check_stock():
 
 check_stock()
 before = p.volume
-stock = (20**2 - 16**2) * (2*(800 + 500) + 4*690)
-assert abs(before - stock - 4*(30**2/2*3 + 20**2*3)) < 0.001, before
+# Rolled corners: 4 mm outside and 2 mm inside.
+section = 20**2 - 16**2 - (4 - math.pi) * (4**2 - 2**2)
+cap = 20**2 - (4 - math.pi) * 4**2
+stock = section * (2*(800 + 500) + 4*690)
+assert abs(before - stock - 4*(30**2/2*3 + cap*3)) < 0.001, (before, stock)
 p.set_value("EndCap1.Thickness", 4)
-assert abs(p.volume - before - 400) < 0.001
+assert abs(p.volume - before - cap) < 0.001
 check_stock()
 p.save(FOLDER + "frame.blpart")
 drawing = bl.new_drawing()

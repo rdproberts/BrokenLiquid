@@ -37,8 +37,11 @@ Options looked at:
      itself: points, curves and constraints with their stable ids) and the bodies' display
      properties keyed by body id.
    - `shapes/<featureId>.brep`: the shape of each **Import** feature in OCCT's binary format
-     (`BinTools`). Geometry built by features is **not stored**: opening a part rebuilds it from
-     the history, which keeps files small and guarantees the file and the model never disagree.
+     (`BinTools`). What features build is made again from the history when a part is opened, so the
+     file and the model never disagree; `built.bin` only saves the time.
+   - `built.bin` (optional): what the features made, kept for parts that take longer to build than to
+     load. It counts only when the same modelling code wrote it, for the same `model.json`; otherwise
+     the part is built from its features as if it were not there. Text files have none.
    - `thumb.png` (optional): what is in the file from the isometric direction, or a drawing's first
      sheet, at most 256 x 256 pixels, transparent around it. Drawn on the processor, so files that
      scripts write have one too. Autosaves have none.
@@ -76,16 +79,19 @@ They use the same container, writing and recovery. Both point to other files: th
 their own folder, and the `fileId` of the file meant, which finds it after a move.
 
 - **`.blasm`** (Phase 4): `model.json` has the components (file, placement, fixed, suppressed) and mates.
+  A sub-assembly that is `flexible` has, under `inside`, where each of its components that can move is, in
+  the sub-assembly's coordinates; its own file stays as it is. Steps of exploded views name parts inside a
+  sub-assembly the same way (`inside`: the component and the one in it).
 - **`.bldraw`** (Phase 5): `model.json` has the sheets with their views and annotations, and the title
   block's properties. `views.json` keeps the lines of every view and what the annotations were attached to as
-  last drawn, so a drawing whose model is missing still opens and prints; it is rebuilt from the model
-  whenever that is there. Templates (`.bldraw-t`) are the same without views, dimensions and the
+  last drawn, so a drawing whose model is missing still opens and prints. When the models are as they
+  were, these lines are shown at once and nothing is projected again; when they are not, the view is. Templates (`.bldraw-t`) are the same without views, dimensions and the
   drawing's own properties.
 
 ## Consequences
 
-- Opening a part costs one full rebuild (milliseconds for typical parts, dominated by booleans).
-  A cached result shape may be added later as an optional entry; the history stays the truth.
+- Opening a part costs one full rebuild (milliseconds for typical parts, dominated by booleans), or
+  loading `built.bin` where that is quicker; the history stays the truth.
 - Qt's private zip API has no compatibility promise between minor Qt versions. If it breaks, the
   fallback is minizip-ng from vcpkg behind the same two functions; nothing outside `Archive.cpp`
   changes. The vcpkg Qt version is pinned, so this cannot happen unnoticed.

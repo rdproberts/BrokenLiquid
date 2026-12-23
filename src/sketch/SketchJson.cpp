@@ -267,6 +267,9 @@ nlohmann::json Sketch::toJson() const {
                                {"anchor", c.anchor},
                                {"labelX", c.labelX},
                                {"labelY", c.labelY}});
+        if (c.with) {
+            constraints.back()["with"] = c.with;
+        }
     }
     j["constraints"] = constraints;
     if (!m_texts.empty()) {
@@ -412,6 +415,7 @@ bool Sketch::fromJson(const nlohmann::json& j, Sketch& out, std::string* error) 
             k.anchor = c.value("anchor", std::vector<double>{});
             k.labelX = c.value("labelX", 0.0);
             k.labelY = c.value("labelY", 0.0);
+            k.with = c.value("with", Id{0});
             s.m_constraints.push_back(k);
         }
         for (const auto& t : j.value("texts", json::array())) {

@@ -19,7 +19,8 @@ struct Interference {
     QUuid first, second; // components
     double volume = 0.0; // mm³ they share
     TopoDS_Shape shape;  // the shared volume, in assembly coordinates
-    // Of two parts of one sub-assembly (`first` and `second` are both it): what they are called there.
+    // Of parts in sub-assemblies: what each is called there ("" for a component that is a part). `first` and
+    // `second` are the same for two parts of one sub-assembly.
     std::pair<QString, QString> inside;
 };
 

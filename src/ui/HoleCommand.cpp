@@ -269,15 +269,12 @@ void HoleCommand::setStandard(doc::HoleStandard standard) {
     }
     // The nearest size of the new standard.
     QString nearest;
-    double best = 1e100;
     if (m_params.type == doc::HoleType::Tapped) {
-        for (const doc::ThreadSize& t : doc::threadSizes(standard)) {
-            if (std::abs(t.major - m_params.threadDiameter) < best) {
-                best = std::abs(t.major - m_params.threadDiameter);
-                nearest = QLatin1String(t.name);
-            }
+        if (const doc::ThreadSize* t = doc::nearestThread(standard, m_params.threadDiameter)) {
+            nearest = QLatin1String(t->name);
         }
     } else {
+        double best = 1e100;
         for (const doc::ClearanceSize& s : doc::clearanceSizes(standard)) {
             if (std::abs(s.clearance - m_params.diameter) < best) {
                 best = std::abs(s.clearance - m_params.diameter);
@@ -295,13 +292,7 @@ void HoleCommand::setType(doc::HoleType type) {
         // Drill for the thread already set (or the one nearest the bore's size).
         const doc::ThreadSize* t = doc::findThread(m_params.standard, m_params.thread);
         if (!t) {
-            double best = 1e100;
-            for (const doc::ThreadSize& s : doc::threadSizes(m_params.standard)) {
-                if (std::abs(s.major - m_params.diameter) < best) {
-                    best = std::abs(s.major - m_params.diameter);
-                    t = &s;
-                }
-            }
+            t = doc::nearestThread(m_params.standard, m_params.diameter);
         }
         if (t) {
             setSize(QLatin1String(t->name));

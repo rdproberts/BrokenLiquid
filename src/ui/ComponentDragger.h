@@ -45,7 +45,8 @@ private:
     bool m_moving = false;
     QPointF m_pressed;
     QPointF m_last;
-    gp_Pnt m_grabbed; // in the component's part coordinates
+    QUuid m_inside;   // ... and of a flexible sub-assembly that component of it, if it moves
+    gp_Pnt m_grabbed; // in the component's part coordinates, or that one's
     gp_Pln m_plane;   // through the point grabbed, facing the eye: where the pointer moves it
     std::function<void(const QString&)> m_refused;
 };

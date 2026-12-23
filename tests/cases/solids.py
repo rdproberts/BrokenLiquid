@@ -118,7 +118,8 @@ def case_cuts_that_remove_nothing_are_refused():
     same(part.volume, 48000)
     # A copy that lands on the hole it is copied from has nothing to cut either, and is no fault.
     hole = part.cylinder(6, 20, cut=True)
-    assert part.circular_pattern(hole, "Z", 6).state == "ok"
+    row = part.circular_pattern(hole, "Z", 6)
+    assert row.state == "warning" and "changes nothing" in row.message, (row.state, row.message)
 
 
 def case_scales_leave_something():
@@ -158,3 +159,67 @@ def case_circles_all_but_on_each_other_cut_one_hole():
     s.circular_pattern(s.circle((40, 0), 2), count=6, angle=359.9999999)
     part.extrude(s, 2, cut=True)
     same((80000 - part.volume) / (8 * math.pi), 5, 1e-6)
+
+
+def case_a_loft_follows_rails():
+    # Two circles, and rails at either side that bulge out as a parabola: ellipses in between.
+    part = bl.new_part()
+    top = part.plane("Front", 100)
+    a, b = part.sketch("Front"), part.sketch(top)
+    a.circle((0, 0), 10)
+    b.circle((0, 0), 10)
+    out = lambda z: 10 + 5 * (1 - ((z - 50) / 50) ** 2)
+    rails = []
+    for side in (1, -1):
+        s = part.sketch("Top")  # x is X, y is -Z
+        s.spline([(side * out(z), -z) for z in range(0, 101, 10)])
+        rails.append(s)
+    f = part.loft([a, b], rails=rails)
+    mean = sum(out((i + 0.5) / 10) for i in range(1000)) / 1000
+    same(part.volume, math.pi * 10 * mean * 100, 20)
+    low, high = part.bounds
+    same((low[0], high[0]), (-15, 15), 0.02)
+    same((low[1], high[1]), (-10, 10), 0.02)
+    assert len(part.faces()) == 3, len(part.faces())
+    names = sorted(x.name for x in part.faces())
+    assert any("Side" in n for n in names), names
+
+    # Straight sides stay straight between rails at the corners.
+    part = bl.new_part()
+    top = part.plane("Front", 60)
+    a, b = part.sketch("Front"), part.sketch(top)
+    a.rectangle((-20, -10), (20, 10))
+    b.rectangle((-20, -10), (20, 10))
+    rails = []
+    for y in (-10, 10):
+        for x in (-1, 1):
+            s = part.sketch(part.plane("Top", y))
+            s.spline([(x * (20 + 4 * math.sin(math.pi * z / 60)), -z) for z in range(0, 61, 6)])
+            rails.append(s)
+    part.loft([a, b], rails=rails)
+    same(part.volume, 20 * (40 * 60 + 8 * 60 * 2 / math.pi), 5)
+    assert len(part.faces()) == 6
+
+    # A rail has to touch every profile.
+    away = part.sketch("Top")
+    away.line((25, 0), (25, -60))
+    a2, b2 = part.sketch("Front"), part.sketch(top)
+    for s in (a2, b2):
+        s.rectangle((-20, -10), (20, 10))
+    assert "touch" in refused(part.loft, [a2, b2], rails=[away])
+    assert "flat sides" in refused(part.loft, [a2, b2], rails=[rails[0]], ruled=True).lower()
+
+
+def case_a_lofted_sheet_follows_rails():
+    part = bl.new_part()
+    end = part.plane("Front", 200)
+    a, b = part.sketch("Front"), part.sketch(end)
+    a.line((-30, 0), (30, 0))
+    b.line((-30, 0), (30, 0))
+    s = part.sketch("Top")
+    s.spline([(30 + 10 * math.sin(math.pi * z / 200), -z) for z in range(0, 201, 20)])
+    t = part.sketch("Top")
+    t.spline([(-30 - 10 * math.sin(math.pi * z / 200), -z) for z in range(0, 201, 20)])
+    part.lofted_surface([a, b], rails=[s, t])
+    area = sum(x.area for x in part.faces())
+    same(area, 60 * 200 + 20 * 200 * 2 / math.pi, 3)

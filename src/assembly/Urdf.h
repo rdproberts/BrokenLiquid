@@ -29,6 +29,6 @@ struct UrdfResult {
 // tree cannot have them. Lengths in metres, masses in kilograms from the parts' materials (1 g/cm³
 // where a part has none). The model must be rebuilt.
 UrdfResult exportUrdf(const AssemblyModel& model, const QString& name, const QString& path,
-                      kernel::MeshQuality quality = kernel::MeshQuality::Normal);
+                      const kernel::ExportOptions& options = {});
 
 } // namespace bl::assembly

@@ -105,7 +105,7 @@ bool AssemblyDocument::transact(const QString& label, const std::function<bool(A
 
 void AssemblyDocument::drag(const Drag& d) {
     const Component* c = m_model.component(d.component);
-    if (!c || c->fixed || !c->part) {
+    if (!c || (c->fixed && d.inside.isNull()) || !c->part) {
         return;
     }
     if (!m_dragStart) {
@@ -124,9 +124,10 @@ void AssemblyDocument::drag(const Drag& d) {
     setModel(std::move(next));
 }
 
-void AssemblyDocument::turn(const QUuid& component, const gp_Trsf& turn) {
+void AssemblyDocument::turn(const QUuid& component, const gp_Trsf& turn, const QUuid& inside) {
     const Component* c = m_model.component(component);
-    if (!c || c->fixed || !c->part) {
+    const Component* inner = c && c->assembly ? c->assembly->component(inside) : nullptr; // of a flexible sub-assembly
+    if (!c || (c->fixed && !inner) || !c->part || (!inside.isNull() && (!inner || !inner->part))) {
         return;
     }
     if (!m_dragStart) {
@@ -141,11 +142,11 @@ void AssemblyDocument::turn(const QUuid& component, const gp_Trsf& turn) {
         // Three points of it pulled to where the turn takes them: what the mates join to it turns
         // with it (gears, a screw), and it turns as far as they let it. Far out, so the turn counts
         // for more than a move the mates bring with it (a screw's).
-        const Extent extent = extentOf(*c->part);
+        const Extent extent = extentOf(inner ? *inner->part : *c->part);
         const gp_Pnt middle(extent.middle.x(), extent.middle.y(), extent.middle.z());
-        const gp_Trsf to = turn * c->placement.trsf();
+        const gp_Trsf to = turn * c->placement.trsf() * (inner ? inner->placement.trsf() : gp_Trsf());
         const double far = 400.0 * extent.size;
-        Drag d{component, middle.Translated(gp_Vec(far, 0, 0)), {}, std::nullopt, {}};
+        Drag d{component, middle.Translated(gp_Vec(far, 0, 0)), {}, std::nullopt, {}, inside};
         d.world = d.local.Transformed(to);
         for (const gp_Vec& offset : {gp_Vec(0, far, 0), gp_Vec(0, 0, far)}) {
             const gp_Pnt p = middle.Translated(offset);

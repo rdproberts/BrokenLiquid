@@ -81,6 +81,7 @@ struct View {
     // Section: the cutting line in the parent's coordinates (model mm); the part on the line's left
     // (looking from its start to its end) is taken away, and the view looks at the cut from there.
     P2 from, to;
+    bool cutAll = false; // of an assembly: shafts and fasteners too, which stay whole where the cut runs along them
     // Detail: the circle in the parent's coordinates.
     P2 center;
     double radius = 10.0;
@@ -106,8 +107,11 @@ struct View {
         std::optional<gp_Pln> section;
         bool hidden = false;
         bool flatPattern = false;
+        bool cutAll = false;
     };
     Made made;
+    // The lines came with the file: they count for the model they were made of (see projectionKey()).
+    std::shared_ptr<const StoredProjection> kept;
     double mass = 0.0; // Model: of the whole model in g, when the title block asks for it
 
     // View coordinates (model mm) to the sheet and back.
@@ -141,6 +145,7 @@ struct Anchor {
 };
 
 struct AnchorGeometry; // Annotations.h
+struct HoleList;       // HoleTable.h
 
 enum class AnnotationType {
     Dimension,
@@ -204,6 +209,7 @@ struct Annotation {
     QUuid component;                                  // Balloon: the assembly's component
     bool bom = true;                                  // Table: the bill of materials of `view`'s assembly
     assembly::BomKind bomKind = assembly::BomKind::TopLevel;
+    bool holes = false;                               // Table: of the holes `view` shows; `cells` follow the model
     std::vector<QStringList> cells;                   // Table: the rows of any other table
     std::vector<double> columns;                      // Table: widths in mm; empty: fitted
     std::vector<Curve2> curves; // Sketch: in the view's coordinates (model mm), or the sheet's without a view
@@ -218,6 +224,10 @@ struct Annotation {
     std::array<std::shared_ptr<const AnchorGeometry>, 2> geometry;
     std::array<Anchor, 2> found;
     std::shared_ptr<const Projection> foundIn;
+    // Table of holes: what `cells` were made from.
+    std::shared_ptr<const HoleList> holeList;
+    std::shared_ptr<const Projection> holesFrom;
+    QString holesUnits;
 };
 
 // --- Sheets ------------------------------------------------------------------------------------------

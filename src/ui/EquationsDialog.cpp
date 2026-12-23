@@ -260,13 +260,16 @@ void EquationsDialog::evaluate() {
         }
     }
     m_updating = false;
-    doc::followRenamedVariables(work, m_model);
+    const QStringList renamed = doc::followRenamedVariables(work, m_model);
     if (const QString why = errors == 0 ? doc::configurationBroken(work, m_model) : QString(); !why.isEmpty()) {
         m_status->setText(tr("A configuration will not work any more: %1").arg(why));
         m_status->setStyleSheet(QStringLiteral("color: #c0392b"));
     } else if (errors == 0) {
         m_status->setText(rows.empty() ? tr("No equations yet: Add one, or double-click a value on the right.")
-                                       : tr("All equations work out."));
+                       : renamed.isEmpty()
+                           ? tr("All equations work out.")
+                           : tr("All equations work out. The new name goes into the configurations that use it: %1.")
+                                 .arg(renamed.join(QStringLiteral(", "))));
         m_status->setStyleSheet({});
     } else {
         // The first problem in full; the others are in the Value tooltips.

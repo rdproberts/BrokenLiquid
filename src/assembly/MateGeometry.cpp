@@ -1,5 +1,7 @@
 #include "assembly/MateGeometry.h"
 
+#include "assembly/SubAssembly.h"
+
 #include "doc/Rebuild.h"
 #include "assembly/Mechanisms.h"
 #include "doc/ThreadTables.h"
@@ -307,6 +309,25 @@ std::vector<MateType> matesFor(const AssemblyModel& model, const MateRef& first,
     return types;
 }
 
+namespace {
+// The face or edge `sub` of `from` in `to`, the same bodies with some of them elsewhere; null: it is not in `from`.
+TopoDS_Shape sameIn(const doc::PartModel& from, const doc::PartModel& to, const TopoDS_Shape& sub) {
+    const auto now = shapesOf(from), then = shapesOf(to);
+    for (size_t b = 0; now.size() == then.size() && b < now.size(); ++b) {
+        if (!now[b]->shape.IsPartner(then[b]->shape)) {
+            continue;
+        }
+        TopExp_Explorer same(then[b]->shape, sub.ShapeType());
+        for (TopExp_Explorer it(now[b]->shape, sub.ShapeType()); it.More(); it.Next(), same.Next()) {
+            if (it.Current().IsSame(sub)) {
+                return same.Current();
+            }
+        }
+    }
+    return {};
+}
+} // namespace
+
 std::optional<MateRef> referenceTo(const Component& component, const TopoDS_Shape& sub) {
     if (!component.part || sub.IsNull()) {
         return std::nullopt;
@@ -315,9 +336,23 @@ std::optional<MateRef> referenceTo(const Component& component, const TopoDS_Shap
     if (type != TopAbs_FACE && type != TopAbs_EDGE) {
         return std::nullopt;
     }
-    for (const kernel::NamedShape* shape : shapesOf(*component.part)) {
+    // Of a sub-assembly the reference is to it as its file has it, wherever its parts are now and are shown.
+    TopoDS_Shape wanted = sub;
+    const doc::PartModel* part = component.part.get();
+    if (component.apart) {
+        if (const TopoDS_Shape together = sameIn(*component.apart->part, *part, wanted); !together.IsNull()) {
+            wanted = together;
+        }
+    }
+    if (component.flexible && component.opened && component.opened != component.part) {
+        if (const TopoDS_Shape then = sameIn(*part, *component.opened, wanted); !then.IsNull()) {
+            wanted = then;
+            part = component.opened.get();
+        }
+    }
+    for (const kernel::NamedShape* shape : shapesOf(*part)) {
         for (TopExp_Explorer it(shape->shape, type); it.More(); it.Next()) {
-            if (!it.Current().IsSame(sub)) {
+            if (!it.Current().IsSame(wanted)) {
                 continue;
             }
             MateRef ref;
@@ -375,23 +410,21 @@ std::optional<double> measured(const AssemblyModel& model, const Mate& mate) {
     std::array<gp_Trsf, 2> at;
     std::array<gp_Vec, 2> across; // a hinge's directions across its axes, as in the solver (world)
     for (size_t k = 0; k < 2; ++k) {
-        const Component* c = model.component(mate.refs[k].component);
-        const MateGeometry found = mateGeometry(mate.refs[k], c ? c->part.get() : nullptr);
+        const SidePlace side = placeOf(model, mate.refs[k]);
+        const MateGeometry found = mateGeometry(mate.refs[k], side.part.get());
         if (!found.primitive) {
             return std::nullopt;
         }
         g[k] = *found.primitive;
-        if (c) {
-            at[k] = c->placement.trsf();
+        if (side.part) {
+            at[k] = side.at;
             g[k].point = vec(gp_Pnt(g[k].point.x(), g[k].point.y(), g[k].point.z()).Transformed(at[k]).XYZ());
             g[k].direction = vec(gp_Vec(g[k].direction.x(), g[k].direction.y(), g[k].direction.z()).Transformed(at[k]).XYZ());
         }
     }
     if (mate.type == MateType::Hinge) {
         // From where it was made (`lock`): the first side's direction across, seen by the second.
-        const MateGeometry first = mateGeometry(mate.refs[0], model.component(mate.refs[0].component)
-                                                                   ? model.component(mate.refs[0].component)->part.get()
-                                                                   : nullptr);
+        const MateGeometry first = mateGeometry(mate.refs[0], placeOf(model, mate.refs[0]).part.get());
         const Vec3 u = first.primitive->direction.unitOrthogonal();
         across[0] = gp_Vec(u.x(), u.y(), u.z());
         across[1] = across[0].Transformed(mate.lock.trsf().Inverted()).Transformed(at[1]);
@@ -462,11 +495,7 @@ void startValues(const AssemblyModel& model, Mate& mate) {
 }
 
 void lockWhereTheyAre(const AssemblyModel& model, Mate& mate) {
-    const auto at = [&model](const MateRef& ref) {
-        const Component* c = model.component(ref.component);
-        return c ? c->placement.trsf() : gp_Trsf();
-    };
-    mate.lock = Placement::of(at(mate.refs[0]).Inverted() * at(mate.refs[1]));
+    mate.lock = Placement::of(placeOf(model, mate.refs[0]).at.Inverted() * placeOf(model, mate.refs[1]).at);
 }
 
 Extent extentOf(const doc::PartModel& part) {

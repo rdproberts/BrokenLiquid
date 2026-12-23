@@ -32,6 +32,8 @@ bool autoDrawing(DrawingModel& model, Sheet& sheet, const QString& file, assembl
 bool threeViews(DrawingModel& model, Sheet& sheet, const QString& file, assembly::PartCache& cache, QString* error = nullptr);
 
 // A bill of materials for an assembly or a cut list for a frame. Null id for other views.
+// A table of the holes the view shows end on, with a tag beside each. Null if it shows none.
+QUuid addHoleTable(DrawingModel& model, Sheet& sheet, const QUuid& view);
 QUuid addBom(DrawingModel& model, Sheet& sheet, const QUuid& view, assembly::BomKind kind = assembly::BomKind::TopLevel);
 // A balloon for each item of the bill of materials that the view shows and that has none there yet.
 std::vector<QUuid> autoBalloons(DrawingModel& model, Sheet& sheet, const QUuid& view);

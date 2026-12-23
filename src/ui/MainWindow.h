@@ -73,6 +73,7 @@ namespace bl::ui {
 class AssemblyTreePanel;
 class AssistantLink;
 class AssistantPanel;
+class Callout;
 class CommandRegistry;
 class CommandBar;
 class DocumentView;
@@ -150,6 +151,8 @@ public:
     doc::Document* activeDocument() override;
     Units units() const override;
     void showStatus(const QString& text, int ms = 4000) override;
+    // The same, and beside the button that was pressed: why its command cannot start.
+    void refuse(const QString& text, int ms = 6000);
     void setStateText(const QString& text) override;
 
 signals:
@@ -448,6 +451,7 @@ private:
 
     std::unique_ptr<CommandRegistry> m_registry;
     CommandBar* m_commandBar = nullptr;
+    Callout* m_callout = nullptr;
     QDeadlineTimer m_said; // what showStatus() said stays until then
     FeatureTreePanel* m_tree = nullptr;
     AssemblyTreePanel* m_assemblyTree = nullptr;

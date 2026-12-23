@@ -1,6 +1,7 @@
 #include "python/Api.h"
 #include "python/ApiContext.h"
 
+#include "assembly/Mass.h"
 #include "exchange/Share.h"
 
 #include "doc/Configurations.h"
@@ -448,6 +449,17 @@ QUuid pathId(const PyPart& part, const py::handle& path) {
     return {};
 }
 
+std::vector<QUuid> railIds(const PyPart& part, const py::sequence& rails) {
+    std::vector<QUuid> ids;
+    for (const py::handle rail : rails) {
+        ids.push_back(pathId(part, rail));
+        if (ids.back().isNull()) {
+            throw Error("A rail is a sketch or a curve (helix, spiral, projected or intersection curve) of this part.");
+        }
+    }
+    return ids;
+}
+
 doc::Feature editFaces(const PyPart& part, doc::FaceEditKind kind, const py::object& faces) {
     doc::Feature f;
     f.type = FeatureType::FaceEdit;
@@ -643,6 +655,12 @@ PyFeature extrude(const PyPart& part, const PySketch& sketch, const py::object& 
     p.cut = cut;
     p.reverse = reverse;
     p.merge = merge;
+    if (!upTo.is_none() && !depth.is_none()) {
+        throw Error("Give a depth or up_to, not both: up_to says how far it goes.");
+    }
+    if (midPlane && (!upTo.is_none() || !depth2.is_none())) {
+        throw Error("mid_plane spreads one depth over both sides: leave out up_to and depth2.");
+    }
     if (!upTo.is_none()) {
         p.end = doc::EndCondition::UpToSurface;
         if (py::isinstance<PyFace>(upTo)) {
@@ -699,6 +717,11 @@ PyFeature revolve(const PyPart& part, const PySketch& sketch, const py::object& 
     return add(part, std::move(f), name);
 }
 
+std::string noThread(const std::string& wanted) {
+    return "There is no thread size '" + wanted +
+           "': try \"M6\", \"M10x1.25\", \"1/4-20\", \"3/8-24 UNF\" or \"G1/4\".";
+}
+
 PyFeature hole(const PyPart& part, const py::object& face, const py::object& positions, const py::object& sketch,
                const std::string& kind, const py::object& size, const py::object& diameter, const py::object& depth, bool inch,
                const std::string& name) {
@@ -722,22 +745,23 @@ PyFeature hole(const PyPart& part, const py::object& face, const py::object& pos
     if (size.is_none() && diameter.is_none()) {
         throw py::type_error("hole() needs a size (\"M6\") or a diameter");
     }
+    if (size.is_none() && inch) {
+        throw Error("inch says which table a size is from: give a size, or leave it out.");
+    }
+    if (!sketch.is_none() && (!face.is_none() || !positions.is_none())) {
+        throw Error("Give a face and positions, or a sketch with points, not both.");
+    }
     if (!size.is_none()) {
         const std::string wanted = size.cast<std::string>();
         if (p.type == doc::HoleType::Tapped) {
-            const doc::ThreadSize* found = doc::findThread(p.standard, q(wanted));
-            if (!found) { // "M6" for "M6x1"
-                for (const doc::ThreadSize& t : doc::threadSizes(p.standard)) {
-                    const QString known = QString::fromUtf8(t.name);
-                    if (known.startsWith(q(wanted) + QLatin1Char('x')) || known.startsWith(q(wanted) + QLatin1Char('-'))) {
-                        found = &t;
-                        break;
-                    }
-                }
+            const auto named = doc::threadNamed(q(wanted));
+            if (!named) {
+                throw Error(noThread(wanted));
             }
-            if (!found) {
-                throw Error("There is no thread '" + wanted + "' in the table.");
-            }
+            const doc::ThreadSpec* found = named->spec;
+            p.standard = named->family == doc::ThreadFamily::UnifiedCoarse || named->family == doc::ThreadFamily::UnifiedFine
+                             ? doc::HoleStandard::Inch
+                             : doc::HoleStandard::Metric;
             p.thread = QString::fromUtf8(found->name);
             p.threadDiameter = found->major;
             p.threadPitch = found->pitch;
@@ -745,8 +769,15 @@ PyFeature hole(const PyPart& part, const py::object& face, const py::object& pos
             p.threadThrough = depth.is_none();
         } else {
             const doc::ClearanceSize* found = doc::findClearance(p.standard, q(wanted));
+            if (!found && !inch) { // "1/4" can only be the inch one
+                found = doc::findClearance(doc::HoleStandard::Inch, q(wanted));
+                if (found) {
+                    p.standard = doc::HoleStandard::Inch;
+                    p.countersinkAngle = doc::standardCountersinkAngle(p.standard);
+                }
+            }
             if (!found) {
-                throw Error("There is no size '" + wanted + "' in the table.");
+                throw Error("There is no size '" + wanted + "' in the table: try \"M6\" or \"1/4\", or give a diameter.");
             }
             p.diameter = found->clearance;
             p.counterboreDiameter = found->counterbore;
@@ -794,6 +825,17 @@ PyFeature hole(const PyPart& part, const py::object& face, const py::object& pos
         });
         throw;
     }
+}
+
+// The copies a pattern leaves out, checked against how many places it has.
+std::vector<int> skipped(const std::vector<int>& skip, int places) {
+    for (const int n : skip) {
+        if (n < 1 || n >= places) {
+            throw Error("skip lists copy numbers, from 1 (the original is 0) to " + std::to_string(std::max(places - 1, 1)) +
+                        "; " + std::to_string(n) + " is no copy of this pattern.");
+        }
+    }
+    return skip;
 }
 
 void patternSource(const PyPart& /*part*/, const py::object& what, doc::PatternParams& p) {
@@ -886,8 +928,10 @@ std::vector<PyEdge> partEdges(const PyPart& part, const ShapeFilter& filter) {
 py::dict massProperties(const doc::PartModel& m, const std::vector<TopoDS_Shape>& shapes) {
     double volume = 0.0, area = 0.0, mass = 0.0;
     gp_XYZ moment, volumeMoment;
+    std::vector<assembly::Weight> weights;
     for (const TopoDS_Shape& shape : shapes) {
         const kernel::MassProperties p = kernel::massProperties(shape, m.material.density);
+        weights.push_back({p.mass, p.centre, assembly::tensorOf(p)});
         volume += p.volume;
         area += p.area;
         mass += p.mass;
@@ -900,6 +944,7 @@ py::dict massProperties(const doc::PartModel& m, const std::vector<TopoDS_Shape>
     d["mass"] = m.material.isSet() ? py::object(py::float_(mass)) : py::object(py::none());
     const gp_XYZ centre = mass > 0.0 ? moment / mass : volume > 0.0 ? volumeMoment / volume : gp_XYZ();
     d["center"] = tupleOf(centre);
+    d["inertia"] = m.material.isSet() ? rowsOf(assembly::inertiaOf(weights, gp_Pnt(centre))) : py::object(py::none());
     return d;
 }
 
@@ -957,14 +1002,13 @@ std::optional<QColor> colorFrom(const py::object& value) {
 
 py::object colorTo(const std::optional<QColor>& c) { return c ? py::object(py::str(u8(c->name()))) : py::object(py::none()); }
 
-void exportPart(const PyPart& part, const py::object& path, const std::string& quality) {
+void exportPart(const PyPart& part, const py::object& path, const std::string& quality, const py::object& tolerance) {
     const QString file = outputPath(path);
     const std::optional<kernel::ExportFormat> format = kernel::exportFormatFor(file.toStdWString());
     if (!format) {
         throw Error("The file name has to end in .step, .iges, .brep, .stl, .obj, .glb or .3mf.");
     }
-    kernel::ExportOptions options;
-    options.quality = qualityFrom(quality);
+    const kernel::ExportOptions options = exportOptions(quality, tolerance, kernel::isMeshFormat(*format));
     const std::vector<kernel::ExportBody> bodies = doc::exportBodiesOf(part.part().model(), kernel::isMeshFormat(*format));
     if (bodies.empty()) {
         throw Error("The part has no visible bodies to export.");
@@ -1039,7 +1083,7 @@ void definePart(py::module_& m) {
                 return edgesOf(b.part, b.id, b.get().named, {}, filterOf(kwargs, b.part.get().units()));
             },
             "Filters as for Part.edges().")
-        .def("__eq__", [](const PyBody& a, const PyBody& b) { return a.id == b.id; })
+        .def("__eq__", [](const PyBody& a, const PyBody& b) { return a.id == b.id; }, py::is_operator())
         .def("__hash__", [](const PyBody& b) { return qHash(b.id); })
         .def("__repr__", [](const PyBody& b) {
             return reprOf("Body", [&] { return "<Body " + u8(b.get().name) + ">"; });
@@ -1153,7 +1197,7 @@ void definePart(py::module_& m) {
                 });
             },
             "Deletes it (a feature's sketches stay).")
-        .def("__eq__", [](const PyFeature& a, const PyFeature& b) { return a.id == b.id; })
+        .def("__eq__", [](const PyFeature& a, const PyFeature& b) { return a.id == b.id; }, py::is_operator())
         .def("__hash__", [](const PyFeature& f) { return qHash(f.id); })
         .def("__repr__", [](const PyFeature& f) {
             return reprOf("Feature", [&] { return "<Feature " + u8(f.part.part().model().featureName(f.get())) + ">"; });
@@ -1405,14 +1449,12 @@ void definePart(py::module_& m) {
                         }
                         p.family = doc::ThreadFamily::MetricCoarse;
                     } else {
-                        const QString wanted = q(size.cast<std::string>());
-                        const auto family = doc::familyOf(wanted);
-                        if (!family) {
-                            throw Error("There is no thread size '" + size.cast<std::string>() +
-                                        "': try \"M6x1\", \"M10x1.25\", \"1/4-20 UNC\", \"3/8-24 UNF\" or \"G1/4\".");
+                        const auto named = doc::threadNamed(q(size.cast<std::string>()));
+                        if (!named) {
+                            throw Error(noThread(size.cast<std::string>()));
                         }
-                        p.family = *family;
-                        spec = doc::findThreadSpec(*family, wanted);
+                        p.family = named->family;
+                        spec = named->spec;
                     }
                     p.size = QString::fromLatin1(spec->name);
                     p.major = spec->major;
@@ -1432,8 +1474,8 @@ void definePart(py::module_& m) {
             "face"_a, "size"_a = py::none(), py::kw_only(), "diameter"_a = py::none(), "pitch"_a = py::none(),
             "length"_a = py::none(), "offset"_a = 0.0, "clearance"_a = 0.0, "left_hand"_a = false, "flip"_a = false,
             "name"_a = "",
-            "A modelled thread on a shaft or in a hole: its cylindrical face. size is a standard one (\"M6x1\", "
-            "\"M10x1.25\", \"1/4-20 UNC\", \"3/8-24 UNF\", \"G1/4\"); without it, the metric size that suits the face, "
+            "A modelled thread on a shaft or in a hole: its cylindrical face. size is a standard one (\"M6\", "
+            "\"M10x1.25\", \"1/4-20\", \"3/8-24 UNF\", \"G1/4\"), as for hole(); without it, the metric size that suits the face, "
             "or a custom diameter and pitch. It starts at one end of the face (the other with flip=True), offset from "
             "it, and runs its whole length or length: out of an end with nothing beyond it, and up to a shoulder, the "
             "floor of a hole or its own end elsewhere. clearance adds play for 3D printing.")
@@ -1584,8 +1626,10 @@ void definePart(py::module_& m) {
             return add(part, std::move(f), name);
         }, "profile"_a, "path"_a, py::kw_only(), "keep_normal"_a = false, "name"_a = "",
            "Sweep a profile sketch along a sketch, a curve or joined model edges. keep_normal fixes its orientation.")
-        .def("lofted_surface", [](const PyPart& part, const py::sequence& profiles, bool ruled, const std::string& name) {
+        .def("lofted_surface", [](const PyPart& part, const py::sequence& profiles, const py::sequence& rails, bool ruled,
+                                 const std::string& name) {
             auto f = surface(doc::SurfaceKind::Lofted);
+            f.surface.rails = railIds(part, rails);
             for (const auto& item : profiles) {
                 if (py::isinstance<PySketch>(item) && f.surface.edges.empty()) {
                     f.surface.sketches.push_back(sketchId(part, item.cast<PySketch>()));
@@ -1597,8 +1641,9 @@ void definePart(py::module_& m) {
             }
             f.surface.ruled = ruled;
             return add(part, std::move(f), name);
-        }, "profiles"_a, py::kw_only(), "ruled"_a = false, "name"_a = "",
-           "Loft a sheet through sketches or model edges in order. Use ruled=True for straight spans.")
+        }, "profiles"_a, py::kw_only(), "rails"_a = py::tuple(), "ruled"_a = false, "name"_a = "",
+           "Loft a sheet through sketches or model edges in order. Use ruled=True for straight spans. Between the "
+           "profiles the sheet follows the rails: sketches or curves that touch every one.")
         .def("offset_surface", [](const PyPart& part, const py::object& faces, const py::object& distance,
                                   bool reverse, const std::string& name) {
             auto f = surface(doc::SurfaceKind::Offset);
@@ -1764,12 +1809,16 @@ void definePart(py::module_& m) {
                 return add(p, std::move(f), name);
             },
             "profile"_a, "path"_a, py::kw_only(), "cut"_a = false, "keep_normal"_a = false, "merge"_a = true, "name"_a = "",
-            "Sweeps the closed contours of the profile sketch along a path: a sketch, or a curve such as a helix.")
+            "Sweeps the closed contours of the profile sketch along a path: a sketch, or a curve such as a helix. The profile "
+             "turns with the path, about the axis of a helix, and meets in a mitre at corners; keep_normal=True keeps it as it "
+             "was drawn.")
         .def(
             "loft",
-            [](const PyPart& p, const std::vector<PySketch>& profiles, bool cut, bool ruled, bool merge, const std::string& name) {
+            [](const PyPart& p, const std::vector<PySketch>& profiles, const py::sequence& rails, bool cut, bool ruled, bool merge,
+               const std::string& name) {
                 doc::Feature f;
                 f.type = FeatureType::Loft;
+                f.loft.rails = railIds(p, rails);
                 for (const PySketch& s : profiles) {
                     f.loft.profiles.push_back(sketchId(p, s));
                 }
@@ -1778,7 +1827,10 @@ void definePart(py::module_& m) {
                 f.loft.merge = merge;
                 return add(p, std::move(f), name);
             },
-            "profiles"_a, py::kw_only(), "cut"_a = false, "ruled"_a = false, "merge"_a = true, "name"_a = "")
+            "profiles"_a, py::kw_only(), "rails"_a = py::tuple(), "cut"_a = false, "ruled"_a = false, "merge"_a = true,
+            "name"_a = "",
+            "A solid through the closed contours of the sketches in order, with smooth sides or, with ruled, flat ones. "
+            "Between them the sides follow the rails: sketches or curves that touch every profile.")
         .def(
             "fillet",
             [](const PyPart& p, const py::object& what, const py::object& radius, const py::object& endRadius,
@@ -1821,6 +1873,12 @@ void definePart(py::module_& m) {
                 const Units u = p.get().units();
                 doc::Feature f;
                 f.type = FeatureType::Chamfer;
+                if (!distance2.is_none() && !angle.is_none()) {
+                    throw Error("Give a chamfer a second distance or an angle, not both.");
+                }
+                if (flip && distance2.is_none() && angle.is_none()) {
+                    throw Error("flip swaps the two sides of a chamfer: give distance2 or angle with it.");
+                }
                 corners(p, what, f.chamfer);
                 f.chamfer.distance = lengthOf(distance, u);
                 f.chamfer.flip = flip;
@@ -1834,14 +1892,21 @@ void definePart(py::module_& m) {
                 return add(p, std::move(f), name);
             },
             "edges"_a, "distance"_a, "distance2"_a = py::none(), "angle"_a = py::none(), py::kw_only(), "flip"_a = false,
-            "name"_a = "")
+            "name"_a = "",
+            "Bevels edges, all edges of faces, or of what features made. With one distance both sides are cut back as "
+            "far. With distance2 the second face is cut back by it, and with angle (degrees, measured from the first "
+            "face) by what the angle makes. The first face is the flat one where the other is not, and otherwise the one "
+            "that most of the edges given run round (give a face instead of its edges to choose it); flip=True swaps "
+            "the two.")
         .def("push_pull", [](const PyPart& part, const py::object& face, const py::object& distance,
-                             const std::string& name) {
+                             bool tangent, const std::string& name) {
             auto f = editFaces(part, doc::FaceEditKind::Push, face);
+            f.faceEdit.tangent = tangent;
             f.faceEdit.distance = lengthOf(distance, part.get().units());
             return add(part, std::move(f), name);
-        }, "face"_a, "distance"_a, py::kw_only(), "name"_a = "",
-           "Move a planar face along its normal. Positive extends the solid, negative shortens it.")
+        }, "face"_a, "distance"_a, py::kw_only(), "tangent"_a = true, "name"_a = "",
+           "Move a planar face along its normal. Positive extends the solid, negative shortens it. Rounds that run "
+           "smoothly into the face go with it; tangent=False moves the face alone.")
         .def("offset_faces", [](const PyPart& part, const py::object& faces, const py::object& distance,
                                 const std::string& name) {
             auto f = editFaces(part, doc::FaceEditKind::Offset, faces);
@@ -1918,7 +1983,9 @@ void definePart(py::module_& m) {
              "kind"_a = "simple", "size"_a = py::none(), "diameter"_a = py::none(), "depth"_a = py::none(), "inch"_a = false,
              "name"_a = "",
              "Holes at positions (x, y) on a face, or at the points of a sketch. `kind`: \"simple\", \"counterbore\", "
-             "\"countersink\" or \"tapped\"; `size`: \"M6\", \"1/4\" ...; through everything without a depth.")
+             "\"countersink\" or \"tapped\"; `size`: \"M6\", \"1/4\" ..., and for a tapped hole also \"M10x1.25\", "
+             "\"3/8-24 UNF\" or \"G1/4\" (a pipe port); through everything without a depth. Circles in a sketch "
+             "that has points are not drilled.")
         .def(
             "pattern",
             [](const PyPart& part, const py::object& what, const py::object& path, const py::object& fill,
@@ -1936,6 +2003,12 @@ void definePart(py::module_& m) {
                 } catch (const py::cast_error&) {
                     throw Error("Choose a feature, a body or a list of the same kind.");
                 }
+                if (!path.is_none() && (layout != "square" || !angle.is_none() || !margin.is_none())) {
+                    throw Error("layout, angle and margin are for filling a face or sketch, not for a path.");
+                }
+                if (!fill.is_none() && (turn || reverse)) {
+                    throw Error("turn and reverse are for a path, not for filling a face or sketch.");
+                }
                 p.merge = merge;
                 p.skip = skip;
                 if (!count.is_none()) {
@@ -1947,6 +2020,12 @@ void definePart(py::module_& m) {
                 }
                 if (!spacing.is_none()) {
                     p.spacing = lengthOf(spacing, part.get().units());
+                }
+                for (const int n : skip) {
+                    if (n < 1 || (!path.is_none() && n >= p.count)) {
+                        throw Error("skip lists copy numbers, from 1 (the original is 0) to one less than the count; " +
+                                    std::to_string(n) + " is no copy of this pattern.");
+                    }
                 }
                 if (!path.is_none()) {
                     p.type = doc::PatternType::Curve;
@@ -1968,8 +2047,8 @@ void definePart(py::module_& m) {
                 } else {
                     p.type = doc::PatternType::Fill;
                     p.limitFill = !count.is_none();
-                    p.margin = lengthOf(margin, part.get().units());
-                    p.angle = degreesOf(angle);
+                    p.margin = margin.is_none() ? 0.0 : lengthOf(margin, part.get().units());
+                    p.angle = angle.is_none() ? 0.0 : degreesOf(angle);
                     if (py::isinstance<PySketch>(fill)) {
                         p.sketch = sketchId(part, fill.cast<PySketch>());
                     } else if (py::isinstance<PyFace>(fill)) {
@@ -1991,7 +2070,7 @@ void definePart(py::module_& m) {
             },
             "what"_a, py::kw_only(), "path"_a = py::none(), "fill"_a = py::none(), "count"_a = py::none(),
             "spacing"_a = py::none(), "turn"_a = false, "reverse"_a = false, "layout"_a = "square",
-            "angle"_a = 0.0, "margin"_a = 0.0, "skip"_a = std::vector<int>{}, "merge"_a = true, "name"_a = "",
+            "angle"_a = py::none(), "margin"_a = py::none(), "skip"_a = std::vector<int>{}, "merge"_a = true, "name"_a = "",
             "Copy features or bodies along a path sketch or connected model edges. The original is at "
             "station zero. Give count (default 3) and optionally spacing, otherwise use the whole path. "
             "Use turn=True to follow its tangent. Or fill a flat face or closed sketch with features on "
@@ -2001,8 +2080,11 @@ void definePart(py::module_& m) {
         .def(
             "linear_pattern",
             [](const PyPart& p, const py::object& what, const py::object& direction, const py::object& spacing, int count,
-               const py::object& direction2, const py::object& spacing2, int count2, bool reverse, bool reverse2,
-               const std::string& name) {
+               const py::object& direction2, const py::object& spacing2, const std::optional<int>& count2, bool reverse,
+               bool reverse2, const std::vector<int>& skip, const std::string& name) {
+                if (direction2.is_none() && (!spacing2.is_none() || count2 || reverse2)) {
+                    throw Error("spacing2, count2 and reverse2 are for a second direction: give direction2 as well.");
+                }
                 doc::Feature f;
                 f.type = FeatureType::Pattern;
                 patternSource(p, what, f.pattern);
@@ -2014,19 +2096,22 @@ void definePart(py::module_& m) {
                     f.pattern.useDirection2 = true;
                     f.pattern.direction2 = axisRef(p, direction2);
                     f.pattern.spacing2 = spacing2.is_none() ? f.pattern.spacing : lengthOf(spacing2, p.get().units());
-                    f.pattern.count2 = count2;
+                    f.pattern.count2 = count2.value_or(2);
                     f.pattern.reverse2 = reverse2;
                 }
+                f.pattern.skip = skipped(skip, count * (direction2.is_none() ? 1 : count2.value_or(2)));
                 return add(p, std::move(f), name);
             },
             "what"_a, "direction"_a, "spacing"_a, "count"_a, py::kw_only(), "direction2"_a = py::none(),
-            "spacing2"_a = py::none(), "count2"_a = 2, "reverse"_a = false, "reverse2"_a = false, "name"_a = "",
+            "spacing2"_a = py::none(), "count2"_a = py::none(), "reverse"_a = false, "reverse2"_a = false,
+            "skip"_a = std::vector<int>{}, "name"_a = "",
             "Copies features or bodies (None: every body) in rows. A fillet or chamfer among the features is put on "
-            "the same edges of each copy.")
+            "the same edges of each copy. count2 (default 2) rows along direction2. skip lists the numbers of copies "
+            "to leave out, counted from the original (0) along the first direction, then row by row.")
         .def(
             "circular_pattern",
             [](const PyPart& p, const py::object& what, const py::object& axis, int count, const py::object& angle,
-               const std::string& name) {
+               const std::vector<int>& skip, const std::string& name) {
                 doc::Feature f;
                 f.type = FeatureType::Pattern;
                 f.pattern.type = doc::PatternType::Circular;
@@ -2034,10 +2119,13 @@ void definePart(py::module_& m) {
                 f.pattern.direction = axisRef(p, axis);
                 f.pattern.count = count;
                 f.pattern.angle = degreesOf(angle);
+                f.pattern.skip = skipped(skip, count);
                 return add(p, std::move(f), name);
             },
-            "what"_a, "axis"_a, "count"_a, "angle"_a = 360.0, py::kw_only(), "name"_a = "",
-            "Copies round an axis. A fillet or chamfer among the features is put on the same edges of each copy.")
+            "what"_a, "axis"_a, "count"_a, "angle"_a = 360.0, py::kw_only(), "skip"_a = std::vector<int>{}, "name"_a = "",
+            "Copies round an axis, evenly all the way round, or over `angle` with the last one at its end. A fillet or "
+            "chamfer among the features is put on the same edges of each copy. skip lists the numbers of copies to "
+            "leave out; the original is 0.")
         .def(
             "mirror",
             [](const PyPart& p, const py::object& plane, const py::object& features, const py::object& bodies, bool merge,
@@ -2047,6 +2135,9 @@ void definePart(py::module_& m) {
                 f.mirror.plane = planeRef(p, plane);
                 f.mirror.features = featureIds(features);
                 f.mirror.bodies = bodyIds(bodies);
+                if (!f.mirror.features.empty() && !f.mirror.bodies.empty()) {
+                    throw Error("Mirror features or bodies, not both in one step.");
+                }
                 if ((!features.is_none() || !bodies.is_none()) && f.mirror.features.empty() && f.mirror.bodies.empty()) {
                     throw Error("Choose what to mirror."); // an empty list is not every body
                 }
@@ -2059,6 +2150,12 @@ void definePart(py::module_& m) {
             "plane",
             [](const PyPart& p, const py::object& base, const py::object& distance, const py::object& axis, const py::object& angle,
                bool flip, const std::string& name) {
+                if (!axis.is_none() && !distance.is_none() && std::abs(lengthOf(distance, p.get().units())) > 0.0) {
+                    throw Error("A plane is at a distance from another, or turned from it about an axis: give one of the two.");
+                }
+                if (axis.is_none() && !angle.is_none()) {
+                    throw Error("Give the axis the plane turns about.");
+                }
                 doc::Feature f;
                 f.type = FeatureType::Plane;
                 f.plane.base = planeRef(p, base);
@@ -2066,9 +2163,9 @@ void definePart(py::module_& m) {
                 if (!axis.is_none()) {
                     f.plane.kind = doc::PlaneKind::Angle;
                     f.plane.axis = axisRef(p, axis);
-                    f.plane.angle = degreesOf(angle);
+                    f.plane.angle = angle.is_none() ? 45.0 : degreesOf(angle);
                 } else {
-                    f.plane.distance = lengthOf(distance, p.get().units());
+                    f.plane.distance = distance.is_none() ? 0.0 : lengthOf(distance, p.get().units());
                     if (f.plane.distance < 0.0) {
                         f.plane.distance = -f.plane.distance;
                         f.plane.flip = !flip;
@@ -2076,8 +2173,8 @@ void definePart(py::module_& m) {
                 }
                 return add(p, std::move(f), name);
             },
-            "base"_a, "distance"_a = 0.0, py::kw_only(), "axis"_a = py::none(), "angle"_a = 45.0, "flip"_a = false, "name"_a = "",
-            "A plane at a distance from another, or turned from it about an axis.")
+            "base"_a, "distance"_a = py::none(), py::kw_only(), "axis"_a = py::none(), "angle"_a = py::none(), "flip"_a = false,
+            "name"_a = "", "A plane at a distance from another, or turned from it about an axis (45 degrees without an angle).")
         .def(
             "axis",
             [](const PyPart& p, const py::object& from, const py::object& other, const std::string& name) {
@@ -2271,13 +2368,7 @@ void definePart(py::module_& m) {
         .def_property_readonly("errors",
                                [](const PyPart& p) {
                                    std::vector<std::string> all;
-                                   const doc::PartModel& model = p.part().model();
-                                   for (const doc::Feature& f : model.features) {
-                                       if (f.state == doc::FeatureState::Error) {
-                                           all.push_back(u8(model.featureName(f) + QStringLiteral(": ") + f.message));
-                                       }
-                                   }
-                                   for (const QString& e : doc::equationProblems(model)) {
+                                   for (const QString& e : doc::partProblems(p.part().model())) {
                                        all.push_back(u8(e));
                                    }
                                    return all;
@@ -2353,7 +2444,18 @@ void definePart(py::module_& m) {
                     }
                 });
             },
-            "name"_a, "value"_a, "Changes one of `values`: set_value(\"Extrude1.Depth\", 25).")
+            "name"_a, "value"_a, "Changes one of `values`: set_value(\"Extrude1.Depth\", 25); or a variable of `equations`: "
+            "set_value(\"Width\", 80).")
+        .def(
+            "rename_variable",
+            [](const PyPart& p, const std::string& name, const std::string& to) {
+                change(p, QStringLiteral("Rename Variable"), [&](doc::PartModel& model) {
+                    if (const QString why = doc::renameVariable(model, q(name), q(to)); !why.isEmpty()) {
+                        fail(why);
+                    }
+                });
+            },
+            "name"_a, "to"_a, "Gives a variable of `equations` another name, in the equations and configurations that use it too.")
         .def_property(
             "equations",
             [](const PyPart& p) {
@@ -2398,16 +2500,18 @@ void definePart(py::module_& m) {
         .def_property_readonly("bounds", [](const PyPart& p) { return boundsOf(shapesOf(p)); },
                                "((xmin, ymin, zmin), (xmax, ymax, zmax)) of every body.")
         .def("mass_properties", [](const PyPart& p) { return massProperties(p.part().model(), visibleShapesOf(p)); },
-             "{\"volume\": mm³, \"area\": mm², \"mass\": g (None without a material), \"center\": (x, y, z)} of the visible "
-             "bodies, as in assemblies and parts lists.")
+             "{\"volume\": mm³, \"area\": mm², \"mass\": g (None without a material), \"center\": (x, y, z), "
+             "\"inertia\": three rows of the tensor about the center along the axes, g·mm² (None without a material)} of the "
+             "visible bodies, as in assemblies and parts lists.")
         .def("share", [](const PyPart& self, const py::object& path) {
             const auto error = exchange::share(self.part().model(), outputPath(path));
             if (!error.isEmpty()) {
                 fail(error);
             }
         }, "path"_a, "Save visible bodies and appearances in a local .blview file for the browser.")
-        .def("export", &exportPart, "path"_a, "quality"_a = "normal",
-             "Writes the visible bodies as .step, .iges, .brep, .stl, .obj, .glb or .3mf. `quality` of the mesh: \"coarse\", \"normal\", \"fine\".");
+        .def("export", &exportPart, "path"_a, "quality"_a = "", "tolerance"_a = py::none(),
+             "Writes the visible bodies as .step, .iges, .brep, .stl, .obj, .glb or .3mf. `quality` of a mesh: \"coarse\", \"normal\", "
+             "\"fine\", which go with the part's size; `tolerance` is how many mm it may be from the shape at the most.");
 
     m.def(
         "materials",

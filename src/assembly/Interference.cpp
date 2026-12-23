@@ -479,8 +479,8 @@ InterferenceResult findInterferences(const AssemblyModel& model, const QList<QUu
         }
     }
 
-    // Two components with several solids: one entry. Two parts of one sub-assembly: also by which they are.
-    using Pair = std::pair<std::pair<size_t, size_t>, std::pair<QString, QString>>;
+    // Two parts with several solids: one entry. Parts of sub-assemblies: each by itself.
+    using Pair = std::pair<std::pair<size_t, size_t>, std::pair<int, int>>;
     std::map<Pair, Interference> byPair, threadedByPair;
     for (size_t k = 0; k < near.size(); ++k) {
         const size_t w = sameAs[k];
@@ -501,15 +501,12 @@ InterferenceResult findInterferences(const AssemblyModel& model, const QList<QUu
             const Placed& compared = solids[near[work[w]].first];
             shape = shape.Moved(TopLoc_Location(solids[i].at * compared.at.Inverted()));
         }
-        Pair key{std::minmax(solids[i].component, solids[j].component), {}};
-        const bool same = solids[i].component == solids[j].component;
-        if (same) {
-            key.second = std::minmax(solids[i].inside->id, solids[j].inside->id);
-        }
-        Interference& entry = (c.threaded ? threadedByPair : byPair)[key];
-        if (same) {
-            entry.inside = {solids[i].inside->name, solids[j].inside->name};
-        }
+        const auto placeOf = [](const Placed& p) { return p.inside ? p.inside->order : -1; };
+        const auto nameOf = [](const Placed& p) { return p.inside ? p.inside->name : QString(); };
+        const bool turned = std::pair(solids[j].component, placeOf(solids[j])) < std::pair(solids[i].component, placeOf(solids[i]));
+        const Placed &one = solids[turned ? j : i], &other = solids[turned ? i : j];
+        Interference& entry = (c.threaded ? threadedByPair : byPair)[{{one.component, other.component}, {placeOf(one), placeOf(other)}}];
+        entry.inside = {nameOf(one), nameOf(other)};
         if (entry.volume > 0.0) {
             BRep_Builder builder;
             TopoDS_Compound both;

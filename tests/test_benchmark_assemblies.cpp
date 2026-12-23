@@ -133,6 +133,88 @@ TEST(Context, TenLinkedPlatesFollowAndRefuseLoops) {
     EXPECT_TRUE(first.sketches.empty());
 }
 
+TEST(Context, TheOutlinesOfAFaceFollowHolesMadeLater) {
+    QTemporaryDir dir;
+    const auto box = [](double width) {
+        doc::Feature f;
+        f.type = doc::FeatureType::Primitive;
+        f.name = QStringLiteral("Box1");
+        f.primitive.kind = doc::PrimitiveKind::Box;
+        f.primitive.width = width;
+        f.primitive.depth = 30;
+        f.primitive.height = 5;
+        return f;
+    };
+    assembly::AssemblyModel m;
+    const auto add = [&](const char* name, const std::shared_ptr<doc::PartModel>& part) {
+        assembly::Component c;
+        c.name = QString::fromLatin1(name);
+        c.file = dir.filePath(c.name + QStringLiteral(".blpart"));
+        c.fileId = part->fileId;
+        c.fixed = true;
+        c.part = part;
+        m.components.push_back(c);
+    };
+    auto body = std::make_shared<doc::PartModel>();
+    body->features.push_back(box(40));
+    doc::rebuild(*body);
+    add("Body", body);
+    // A gasket on the body's top: its sketch is that face, whatever edges it has.
+    const auto& shape = body->bodies.front().named;
+    const auto top = shape.find(doc::namingKey(body->features.back().id) + "/EndCap");
+    ASSERT_EQ(top.size(), 1u);
+    auto gasket = std::make_shared<doc::PartModel>();
+    assembly::Component owner;
+    doc::ExternalReference support;
+    support.source = m.components[0].id;
+    support.face = kernel::referenceTo(shape, top.front());
+    ASSERT_EQ(assembly::addReference(m, owner, *gasket, support).toStdString(), "");
+    doc::ExternalReference outline;
+    outline.kind = doc::ExternalReference::Kind::Projection;
+    outline.feature = support.feature;
+    outline.source = support.source;
+    outline.face = support.face;
+    ASSERT_EQ(assembly::addReference(m, owner, *gasket, outline).toStdString(), "");
+    auto& f = gasket->features.emplace_back();
+    f.type = doc::FeatureType::Extrude;
+    f.name = QStringLiteral("Extrude1");
+    f.extrude.sketch = support.feature;
+    f.extrude.depth = 2;
+    doc::rebuild(*gasket);
+    ASSERT_EQ(gasket->bodies.size(), 1u);
+    EXPECT_NEAR(kernel::computeStats(gasket->bodies.front().shape).volume, 40 * 30 * 2, 1e-6);
+    add("Gasket", gasket);
+    m.components.back().id = owner.id;
+    for (const auto& c : m.components) {
+        ASSERT_TRUE(doc::savePart(*c.part, c.file));
+    }
+    const auto gasketVolume = [&] {
+        assembly::PartCache cache;
+        assembly::rebuild(m, cache, dir.path());
+        const auto& made = m.components[1].part;
+        EXPECT_TRUE(made && made->bodies.size() == 1);
+        return made && made->bodies.size() == 1 ? kernel::computeStats(made->bodies.front().shape).volume : 0.0;
+    };
+    // A hole and another width: both arrive, and leave again.
+    doc::Feature hole;
+    hole.type = doc::FeatureType::Primitive;
+    hole.name = QStringLiteral("Cylinder1");
+    hole.primitive.kind = doc::PrimitiveKind::Cylinder;
+    hole.primitive.diameter = 10;
+    hole.primitive.height = 5;
+    hole.primitive.cut = true;
+    auto drilled = *body;
+    drilled.features.front().primitive.width = 50;
+    drilled.features.push_back(hole);
+    doc::rebuild(drilled);
+    ASSERT_TRUE(doc::savePart(drilled, m.components[0].file));
+    EXPECT_NEAR(gasketVolume(), (50 * 30 - std::numbers::pi * 25) * 2, 1e-4);
+    drilled.features.pop_back();
+    doc::rebuild(drilled);
+    ASSERT_TRUE(doc::savePart(drilled, m.components[0].file));
+    EXPECT_NEAR(gasketVolume(), 50 * 30 * 2, 1e-6);
+}
+
 TEST(Context, FreezeCatchUpBreakSaveAndUndo) {
     QTemporaryDir dir;
     auto m = bench::linkedPlates(dir.path()).model;

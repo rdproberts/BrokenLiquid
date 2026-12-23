@@ -30,6 +30,8 @@ namespace bl::kernel {
 // An operation made of many, as fuseInPairs, counts its seconds from its own start.
 using StopCheck = bool (*)(double seconds);
 void setStopCheck(StopCheck check);
+// For work of our own that takes long: whether to stop now, after `seconds` of it.
+bool stopAsked(double seconds);
 
 // A sketch's regions as faces on its plane. Every boundary edge remembers the sketch curve it came
 // from, which names the faces a feature sweeps from it.
@@ -145,9 +147,10 @@ struct LoftSection {
 };
 // The solid through the sections in order, with smooth sides (or flat ones between neighbouring
 // sections when `ruled`). Faces are named "<feature>/Side(<first sketchKey>:<curve id>)" after
-// the first section's edges, "<feature>/StartCap" and "<feature>/EndCap".
+// the first section's edges, "<feature>/StartCap" and "<feature>/EndCap". Between the sections the sides follow the
+// `rails`, curves that touch every section.
 NamedShape loft(const std::vector<LoftSection>& sections, bool ruled, const std::string& feature,
-                std::string* error = nullptr);
+                std::string* error = nullptr, const std::vector<TopoDS_Wire>& rails = {});
 
 // A drilled hole's shape: a bore, optionally widened at the top by a counterbore (a flat-bottomed
 // step) or a countersink (a cone), ending in a drill point or flat.
@@ -198,12 +201,18 @@ bool crowded(const std::vector<NamedShape>& shapes);
 // with the square of the overlaps (30 copies of a box turned about its middle: 1.1 s instead of 14 s).
 // Null, with `error`, if a union fails.
 NamedShape fuseInPairs(std::vector<NamedShape> shapes, std::string* error = nullptr);
+// `body` with the pieces of one surface that lie side by side made one face again, which a union leaves
+// apart where it could not. The body itself if that fails.
+NamedShape joinedFaces(const NamedShape& body);
 NamedShape cut(const NamedShape& body, const NamedShape& tool, std::string* error = nullptr, bool simplify = true);
 // What `a` and `b` share (null result shape when nothing).
 NamedShape common(const NamedShape& a, const NamedShape& b, std::string* error = nullptr);
 
 // Do two shapes touch or overlap?
 bool touches(const TopoDS_Shape& a, const TopoDS_Shape& b);
+// How much smaller `after` is than `before` it (mm³), from the faces that are not the same in both. `scale` gets
+// the size of what was added up, for telling a difference from rounding.
+double removedVolume(const TopoDS_Shape& before, const TopoDS_Shape& after, double* scale = nullptr);
 // Does the shape hold any solid?
 bool hasSolid(const TopoDS_Shape& shape);
 

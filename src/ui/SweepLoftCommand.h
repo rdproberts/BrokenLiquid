@@ -62,7 +62,7 @@ private:
     doc::LoftParams m_loft;
     int m_index = 0; // where the feature sits (or will) in the history
     std::vector<QUuid> m_profileChoices, m_pathChoices;
-    std::vector<std::pair<QUuid, QCheckBox*>> m_loftChecks;
+    std::vector<std::pair<QUuid, QCheckBox*>> m_loftChecks, m_railChecks;
     bool m_previewed = false;
     bool m_building = false;
     bool m_done = false;

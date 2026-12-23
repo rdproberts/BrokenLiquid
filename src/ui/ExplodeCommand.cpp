@@ -2,6 +2,7 @@
 
 #include "assembly/AssemblyDocument.h"
 #include "assembly/MateGeometry.h"
+#include "assembly/SubAssembly.h"
 #include "doc/Rebuild.h"
 #include "ui/DocumentView.h"
 #include "ui/PropertyPanel.h"
@@ -74,6 +75,23 @@ QString ExplodeCommand::iconName() const {
     return QStringLiteral("exploded-view");
 }
 
+namespace {
+// What a step moves: components, then parts of sub-assemblies.
+QStringList movedNames(const assembly::AssemblyModel& model, const assembly::ExplodeStep& step) {
+    QStringList names;
+    for (const QUuid& id : step.components) {
+        const assembly::Component* c = model.component(id);
+        names << (c ? c->name : ExplodeCommand::tr("(deleted)"));
+    }
+    for (const auto& [id, part] : step.inside) {
+        const assembly::Component* c = model.component(id);
+        const assembly::Component* inner = c && c->assembly ? c->assembly->component(part) : nullptr;
+        names << (inner ? c->name + QLatin1Char('/') + inner->name : ExplodeCommand::tr("(deleted)"));
+    }
+    return names;
+}
+} // namespace
+
 assembly::AssemblyDocument* ExplodeCommand::document() const {
     const DocumentView* view = m_host.activeView();
     return view ? view->assembly() : nullptr;
@@ -104,7 +122,7 @@ void ExplodeCommand::start() {
             }
         }
     }
-    m_directionActive = !step().components.empty() && !hasDirection();
+    m_directionActive = !step().empty() && !hasDirection();
     buildPanel();
     preview();
 }
@@ -120,7 +138,7 @@ void ExplodeCommand::buildPanel() {
     PropertyPanel& panel = m_host.panel();
     panel.clearContent();
     const assembly::AssemblyModel& model = document()->model();
-    panel.setMessage(step().components.empty() ? tr("Pick the components this step moves.")
+    panel.setMessage(step().empty() ? tr("Pick the components this step moves.")
                      : !hasDirection()
                          ? tr("Pick a straight edge, an axis or a flat face to move them along.")
                          : tr("New Step moves more components, or these further. OK keeps the "
@@ -130,18 +148,17 @@ void ExplodeCommand::buildPanel() {
     QStringList names;
     for (size_t i = 0; i < m_view.steps.size(); ++i) {
         const assembly::ExplodeStep& s = m_view.steps[i];
-        const assembly::Component* first =
-            s.components.empty() ? nullptr : model.component(s.components.front());
-        names << (first ? tr("Step %1: %2%3")
-                              .arg(i + 1)
-                              .arg(first->name, s.components.size() > 1 ? tr(" and more") : QString())
-                        : tr("Step %1").arg(i + 1));
+        const QStringList moved = movedNames(model, s);
+        names << (moved.isEmpty() ? tr("Step %1").arg(i + 1)
+                                  : tr("Step %1: %2%3")
+                                        .arg(i + 1)
+                                        .arg(moved.front(), moved.size() > 1 ? tr(" and more") : QString()));
     }
     QComboBox* which = steps->addChoice(tr("Step"), names, m_current);
     connect(which, &QComboBox::currentIndexChanged, this, [this](int i) {
         if (!m_building && i >= 0 && i < static_cast<int>(m_view.steps.size())) {
             m_current = i;
-            m_directionActive = !step().components.empty() && !hasDirection();
+            m_directionActive = !step().empty() && !hasDirection();
             buildPanel();
             showPicks();
         }
@@ -151,7 +168,7 @@ void ExplodeCommand::buildPanel() {
     row->setContentsMargins(0, 0, 0, 0);
     auto* add = new QPushButton(tr("New Step"));
     add->setToolTip(tr("Keep this step and start the next one"));
-    add->setEnabled(!step().components.empty() && hasDirection());
+    add->setEnabled(!step().empty() && hasDirection());
     auto* remove = new QPushButton(tr("Delete Step"));
     remove->setEnabled(m_view.steps.size() > 1);
     row->addWidget(add);
@@ -170,29 +187,35 @@ void ExplodeCommand::buildPanel() {
 
     PanelGroup* moved = panel.addGroup(tr("Components to Move"));
     m_componentBox = moved->addSelectionBox(tr("Components"), 4);
-    names.clear();
-    for (const QUuid& id : step().components) {
-        const assembly::Component* c = model.component(id);
-        names << (c ? c->name : tr("(deleted)"));
-    }
-    m_componentBox->setEntries(names);
+    m_componentBox->setEntries(movedNames(model, step()));
     connect(m_componentBox, &SelectionBox::activated, this, [this] {
         m_directionActive = false;
         m_componentBox->setActive(true);
         m_directionBox->setActive(false);
     });
     connect(m_componentBox, &SelectionBox::removeRequested, this, [this](int i) {
-        if (i >= 0 && i < static_cast<int>(step().components.size())) {
-            step().components.erase(step().components.begin() + i);
+        const int whole = static_cast<int>(step().components.size());
+        if (i >= 0 && i < whole + static_cast<int>(step().inside.size())) {
+            if (i < whole) {
+                step().components.erase(step().components.begin() + i);
+            } else {
+                step().inside.erase(step().inside.begin() + (i - whole));
+            }
             buildPanel();
             preview();
         }
     });
     connect(m_componentBox, &SelectionBox::clearRequested, this, [this] {
         step().components.clear();
+        step().inside.clear();
         buildPanel();
         preview();
     });
+    if (std::ranges::any_of(model.components, [](const assembly::Component& c) { return c.assembly != nullptr; })) {
+        QCheckBox* parts = moved->addCheck(tr("Pick parts inside sub-assemblies"), m_pickInside);
+        parts->setToolTip(tr("A click on a sub-assembly takes the part under the pointer instead of all of it"));
+        connect(parts, &QCheckBox::toggled, this, [this](bool on) { m_pickInside = on; });
+    }
 
     PanelGroup* along = panel.addGroup(tr("Direction"));
     m_directionBox = along->addSelectionBox(tr("A straight edge, an axis or a flat face, to move along"), 1);
@@ -254,23 +277,30 @@ void ExplodeCommand::selectionChanged() {
             continue;
         }
         if (!m_directionActive) {
-            pickComponent(c->id);
+            const auto ref = m_pickInside && c->assembly ? assembly::referenceTo(*c, p.local) : std::nullopt;
+            pickComponent(c->id, ref ? assembly::innerIdOf(*ref) : QUuid());
         } else if (const auto ref = assembly::referenceTo(*c, p.local)) {
             pickDirection(*ref);
         }
     }
 }
 
-void ExplodeCommand::pickComponent(const QUuid& id) {
+void ExplodeCommand::pickComponent(const QUuid& id, const QUuid& inner) {
     const assembly::AssemblyDocument* a = document();
     if (!a || m_done || !a->model().component(id)) {
         return;
     }
-    auto& moved = step().components;
-    if (const auto same = std::ranges::find(moved, id); same != moved.end()) {
-        moved.erase(same); // picked again: dropped
+    const auto toggle = [](auto& moved, const auto& picked) {
+        if (const auto same = std::ranges::find(moved, picked); same != moved.end()) {
+            moved.erase(same); // picked again: dropped
+        } else {
+            moved.push_back(picked);
+        }
+    };
+    if (inner.isNull()) {
+        toggle(step().components, id);
     } else {
-        moved.push_back(id);
+        toggle(step().inside, std::pair(id, inner));
     }
     buildPanel();
     preview();
@@ -301,7 +331,7 @@ void ExplodeCommand::setDistance(double mm) {
 }
 
 void ExplodeCommand::newStep() {
-    if (step().components.empty() || !hasDirection()) {
+    if (step().empty() || !hasDirection()) {
         return;
     }
     assembly::ExplodeStep next;
@@ -319,7 +349,7 @@ void ExplodeCommand::apply(assembly::AssemblyModel& model) const {
     assembly::ExplodedView v = m_view;
     v.steps.clear();
     for (size_t i = 0; i < m_view.steps.size(); ++i) {
-        if (!m_view.steps[i].components.empty() && m_directed[i]) {
+        if (!m_view.steps[i].empty() && m_directed[i]) {
             v.steps.push_back(m_view.steps[i]);
         }
     }
@@ -349,21 +379,29 @@ void ExplodeCommand::showPicks() {
     const assembly::AssemblyDocument* a = document();
     view->viewer()->clearTemporary();
     // The components of the step, tinted where they are shown.
-    for (const QUuid& id : step().components) {
-        const assembly::Component* c = a->model().component(id);
-        if (!c || !c->part) {
-            continue;
-        }
-        for (const doc::Body& b : c->part->bodies) {
+    const auto tinted = [view](const std::shared_ptr<const doc::PartModel>& part, const gp_Trsf& at) {
+        for (const doc::Body& b : part ? part->bodies : std::vector<doc::Body>()) {
             if (b.shape.IsNull() || !b.visible) {
                 continue;
             }
             Handle(AIS_Shape) tint = new AIS_Shape(b.shape);
             tint->SetColor(kAccent);
-            tint->SetLocalTransformation(c->shown());
+            tint->SetLocalTransformation(at);
             view->viewer()->showTemporary(tint);
             view->viewer()->context()->SetDisplayMode(tint, AIS_Shaded, false);
             view->viewer()->context()->SetTransparency(tint, 0.55, false);
+        }
+    };
+    for (const QUuid& id : step().components) {
+        if (const assembly::Component* c = a->model().component(id)) {
+            tinted(c->shownPart(), c->shown());
+        }
+    }
+    for (const auto& [id, part] : step().inside) {
+        const assembly::Component* c = a->model().component(id);
+        const auto& own = c && c->apart ? c->apart->assembly : c ? c->assembly : nullptr;
+        if (const assembly::Component* inner = own ? own->component(part) : nullptr) {
+            tinted(inner->part, c->shown() * (c->apart ? inner->shown() : inner->placement.trsf()));
         }
     }
     if (hasDirection()) {
@@ -396,7 +434,7 @@ bool ExplodeCommand::accept() {
         return true;
     }
     const bool any = std::ranges::any_of(
-        m_view.steps, [](const assembly::ExplodeStep& s) { return !s.components.empty(); });
+        m_view.steps, [](const assembly::ExplodeStep& s) { return !s.empty(); });
     if (!any || std::ranges::none_of(m_directed, [](bool d) { return d; })) {
         m_host.showStatus(tr("Pick the components to move and the direction they go."));
         return false;
@@ -410,7 +448,7 @@ bool ExplodeCommand::accept() {
     m_done = true;
     if (DocumentView* view = m_host.activeView()) {
         view->viewer()->clearTemporary();
-        view->viewer()->redraw();
+        view->viewer()->fitAll(); // what moved may be out of sight; Previous View goes back
     }
     return true;
 }

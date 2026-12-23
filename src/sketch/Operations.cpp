@@ -1152,11 +1152,11 @@ std::optional<Id> filletCorner(Sketch& s, Id corner, double radius, bool addDime
     }
     const double tol = tolerance(s);
     const P2 v{cp->x, cp->y};
-    // (line, its end at the corner). Construction lines meeting there (a centre rectangle's
+    // (line or arc, its end at the corner). Construction lines meeting there (a centre rectangle's
     // diagonals) stay at the sharp corner; they are rounded only where nothing else meets.
     std::vector<std::pair<Id, Id>> ends, construction;
     for (const Curve& k : s.curves()) {
-        if (k.type != CurveType::Line) {
+        if (k.type != CurveType::Line && k.type != CurveType::Arc) {
             continue;
         }
         for (Id e : {k.p1, k.p2}) {
@@ -1189,17 +1189,66 @@ std::optional<Id> filletCorner(Sketch& s, Id corner, double radius, bool addDime
         }
     }
     const Id o1 = otherEnd(*s.curve(l1), e1), o2 = otherEnd(*s.curve(l2), e2);
-    const P2 u1 = normalized(pointOf(s, o1) - v), u2 = normalized(pointOf(s, o2) - v);
-    const double phi = std::acos(std::clamp(dot(u1, u2), -1.0, 1.0));
-    if (phi < 1e-6 || phi > kPi - 1e-6) {
-        return std::nullopt; // collinear: nothing to round
+    // How each leaves the corner, and where the middle of a round of this radius can be: beside a line or
+    // round the arc's centre, on the side the other one goes.
+    const auto leaves = [&](Id curve, Id end, Id other) {
+        const Curve& k = *s.curve(curve);
+        if (k.type == CurveType::Line) {
+            return normalized(pointOf(s, other) - v);
+        }
+        const P2 out = perpendicular(normalized(v - centerOf(s, k))); // counter-clockwise, as arcs run
+        return end == k.p1 ? out : out * -1.0;
+    };
+    const P2 u1 = leaves(l1, e1, o1), u2 = leaves(l2, e2, o2);
+    if (std::abs(cross(u1, u2)) < 1e-6) {
+        return std::nullopt; // one runs on from the other: nothing to round
     }
-    const double d = radius / std::tan(0.5 * phi);
-    if (d >= length(pointOf(s, o1) - v) - tol || d >= length(pointOf(s, o2) - v) - tol) {
-        return std::nullopt; // the radius does not fit on the lines
+    const auto middles = [&](Id curve, P2 way, P2 towards) {
+        const Curve& k = *s.curve(curve);
+        P2 side = perpendicular(way);
+        if (dot(side, towards) < 0.0) {
+            side = side * -1.0;
+        }
+        Carrier c;
+        if (k.type == CurveType::Line) {
+            c.a = v + side * radius;
+            c.b = c.a + way;
+        } else {
+            c.line = false;
+            c.c = centerOf(s, k);
+            c.r = radiusOf(s, k) + (dot(side, c.c - v) > 0.0 ? -radius : radius);
+        }
+        return c;
+    };
+    const Carrier m1 = middles(l1, u1, u2), m2 = middles(l2, u2, u1);
+    if ((!m1.line && m1.r <= tol) || (!m2.line && m2.r <= tol)) {
+        return std::nullopt; // larger than the arc it would lie in
     }
-    const P2 t1 = v + u1 * d, t2 = v + u2 * d;
-    const P2 center = v + normalized(u1 + u2) * (radius / std::sin(0.5 * phi));
+    // Where the round meets each, when that is on the curve between the corner and its other end.
+    const auto touches = [&](Id curve, Id end, Id other, P2 center) -> std::optional<P2> {
+        const Curve& k = *s.curve(curve);
+        if (k.type == CurveType::Line) {
+            const P2 way = normalized(pointOf(s, other) - v);
+            const double along = dot(center - v, way);
+            return along > tol && along < length(pointOf(s, other) - v) - tol ? std::optional(v + way * along) : std::nullopt;
+        }
+        const P2 c = centerOf(s, k);
+        const double r = radiusOf(s, k), sweep = arcSweep(s, k);
+        const P2 at = c + normalized(center - c) * r;
+        const double turned = end == k.p1 ? wrap(angleOf(at - c) - angleOf(v - c)) : wrap(angleOf(v - c) - angleOf(at - c));
+        return turned * r > tol && turned * r < sweep * r - tol ? std::optional(at) : std::nullopt;
+    };
+    std::optional<P2> best, on1, on2;
+    for (const P2& p : meet(m1, m2, tol)) {
+        const std::optional<P2> a = touches(l1, e1, o1, p), b = touches(l2, e2, o2, p);
+        if (a && b && (!best || length(p - v) < length(*best - v))) {
+            best = p, on1 = a, on2 = b;
+        }
+    }
+    if (!best) {
+        return std::nullopt; // the radius does not fit between them
+    }
+    const P2 center = *best, t1 = *on1, t2 = *on2;
     const bool ccw = cross(t1 - center, t2 - center) > 0.0;
     const Id arc = ccw ? s.addArc(center.x, center.y, t1.x, t1.y, t2.x, t2.y) : s.addArc(center.x, center.y, t2.x, t2.y, t1.x, t1.y);
     const Curve a = *s.curve(arc);
@@ -1210,13 +1259,17 @@ std::optional<Id> filletCorner(Sketch& s, Id corner, double radius, bool addDime
     const Id sharp = s.addPoint(v.x, v.y);
     s.point(sharp)->construction = true;
     for (Constraint& k : s.constraints()) {
-        if (k.type == ConstraintType::Distance && k.refs.size() == 1 && (k.refs[0] == l1 || k.refs[0] == l2)) {
+        if (k.type == ConstraintType::Distance && k.refs.size() == 1 && (k.refs[0] == l1 || k.refs[0] == l2) &&
+            s.curve(k.refs[0])->type == CurveType::Line) {
             k.refs = {sharp, k.refs[0] == l1 ? o1 : o2};
         }
     }
     dropConstraints(s, [&](const Constraint& k) {
-        const bool lineRef = refersTo(k, l1) || refersTo(k, l2);
-        return (lineRef && (k.type == ConstraintType::Midpoint || k.type == ConstraintType::Equal || k.type == ConstraintType::Fix));
+        const auto shorter = [&](Id l) { // arcs stay as large as they were
+            return refersTo(k, l) && (k.type == ConstraintType::Midpoint || k.type == ConstraintType::Fix ||
+                                      (k.type == ConstraintType::Equal && s.curve(l)->type == CurveType::Line));
+        };
+        return shorter(l1) || shorter(l2);
     });
     retarget(s, e1, sharp);
     retarget(s, e2, sharp);
@@ -1634,6 +1687,183 @@ bool crosses(const std::vector<OffsetCurve>& chain, bool closed, double tol) {
     return false;
 }
 
+// The offset of those curves of a chain (`keep`, in order) that are left of it.
+struct ChainOffset {
+    std::vector<OffsetCurve> curves;
+    std::vector<bool> joined, smooth; // to the next one
+    std::vector<P2> way;              // of lines: how the source runs
+    bool possible = true;
+};
+
+ChainOffset offsetOf(const Sketch& s, const std::vector<Step>& chain, const std::vector<size_t>& keep, bool closed, double distance,
+                     double tol) {
+    ChainOffset r;
+    std::vector<P2> joints; // original joint positions, for picking among intersections
+    // Each curve moved to its right (walking direction) by `distance`.
+    for (const size_t i : keep) {
+        const Step& st = chain[i];
+        const Curve& k = *s.curve(st.curve);
+        const P2 a = pointOf(s, walkStart(k, st.reversed)), b = pointOf(s, walkEnd(k, st.reversed));
+        OffsetCurve o;
+        if (isFreeform(k)) {
+            auto made = splineOffsetPoints(*splineOf(s, k), st.reversed, distance);
+            if (!made) {
+                r.possible = false;
+                return r;
+            }
+            o.line = false;
+            o.spline = true;
+            o.pts = std::move(*made);
+            o.a = o.pts.front();
+            o.b = o.pts.back();
+        } else if (k.type == CurveType::Line) {
+            const P2 t = normalized(b - a);
+            const P2 right{t.y, -t.x};
+            o.a = a + right * distance;
+            o.b = b + right * distance;
+        } else {
+            o.line = false;
+            o.c = centerOf(s, k);
+            o.ccw = !st.reversed;
+            o.r = radiusOf(s, k) + (o.ccw ? distance : -distance);
+            o.a = o.c + normalized(a - o.c) * std::max(o.r, 0.0);
+            o.b = o.c + normalized(b - o.c) * std::max(o.r, 0.0);
+        }
+        r.curves.push_back(o);
+        r.way.push_back(b - a);
+        joints.push_back(b);
+    }
+    // Join neighbours where their offsets meet.
+    std::vector<OffsetCurve>& out = r.curves;
+    const size_t n = out.size();
+    r.joined.assign(n, false);
+    r.smooth.assign(n, false);
+    for (size_t i = 0; i < n; ++i) {
+        if (i + 1 == n && !closed) {
+            break;
+        }
+        OffsetCurve& e = out[i];
+        OffsetCurve& f = out[(i + 1) % n];
+        if (length(e.b - f.a) < tol * 100.0) {
+            f.a = e.b;
+            if (f.spline) {
+                f.pts.front() = f.a;
+            }
+            r.joined[i] = r.smooth[i] = true;
+            continue;
+        }
+        if (e.spline || f.spline) {
+            const auto x = meetOffsets(e, f, joints[i], 1e3 * scaleOf(s), tol);
+            if (!x) {
+                continue;
+            }
+            if (e.spline) {
+                endSplineAt(e, x->at, x->segE, true, tol);
+            }
+            if (f.spline) {
+                endSplineAt(f, x->at, e.spline ? x->segF : x->segE, false, tol);
+            }
+            e.b = f.a = x->at;
+            r.joined[i] = true;
+            continue;
+        }
+        Carrier g, h;
+        g.line = e.line, g.a = e.a, g.b = e.b, g.c = e.c, g.r = e.r;
+        h.line = f.line, h.a = f.a, h.b = f.b, h.c = f.c, h.r = f.r;
+        const std::vector<P2> xs = meet(g, h, tol);
+        if (xs.empty()) {
+            continue;
+        }
+        const P2 x = *std::min_element(xs.begin(), xs.end(), [&](const P2& p, const P2& q) {
+            return length(p - joints[i]) < length(q - joints[i]);
+        });
+        e.b = f.a = x;
+        r.joined[i] = true;
+    }
+    return r;
+}
+
+// The offset of a chain. Curves that shrink to nothing on the way (the rounds of a corner, a short chamfer, the
+// floor of a slot that closes) are left out, `keep` says which are in it. Nothing possible: none is left.
+ChainOffset offsetWithoutVanished(const Sketch& s, const std::vector<Step>& chain, std::vector<size_t>& keep, bool closed,
+                                  double distance, double tol) {
+    const auto measureOf = [&](const ChainOffset& o, size_t i) { // what gets to 0 when a curve vanishes
+        const OffsetCurve& c = o.curves[i];
+        return c.spline ? 1.0 : c.line ? dot(c.b - c.a, o.way[i]) / std::max(length(o.way[i]), tol) : c.r;
+    };
+    const std::vector<size_t> all = keep;
+    while (true) {
+        ChainOffset now = offsetOf(s, chain, keep, closed, distance, tol);
+        if (!now.possible) {
+            return now;
+        }
+        // Of those gone at this distance, the one that went first; the others may be there without it.
+        const ChainOffset start = offsetOf(s, chain, keep, closed, 0.0, tol);
+        size_t first = keep.size();
+        double soonest = 2.0;
+        for (size_t i = 0; i < keep.size(); ++i) {
+            const double left = measureOf(now, i);
+            if (left > tol) {
+                continue;
+            }
+            const double was = std::max(measureOf(start, i), 0.0);
+            const double when = was / std::max(was - left, 1e-300); // of the whole distance
+            if (when < soonest) {
+                soonest = when;
+                first = i;
+            }
+        }
+        const size_t least = closed ? 3 : 1;
+        if (first < keep.size()) {
+            keep.erase(keep.begin() + static_cast<std::ptrdiff_t>(first));
+        } else if (keep.size() == all.size()) {
+            return now;
+        } else {
+            // Sides that came to face each other: a slot that closed goes, and two pieces of one line become one.
+            bool changed = false;
+            for (size_t i = 0; i < keep.size() && !changed; ++i) {
+                const size_t next = (i + 1) % keep.size();
+                if (now.joined[i] && !now.smooth[i]) {
+                    continue;
+                }
+                if ((i + 1 == keep.size() && !closed) || next == i || (keep[i] + 1) % chain.size() == keep[next]) {
+                    continue; // they were neighbours from the start
+                }
+                const OffsetCurve &e = now.curves[i], &f = now.curves[next];
+                if (!e.line || !f.line || e.spline || f.spline) {
+                    if (!now.joined[i]) {
+                        now.possible = false;
+                        return now;
+                    }
+                    continue;
+                }
+                const double turn = cross(normalized(now.way[i]), normalized(now.way[next]));
+                if (std::abs(turn) > 1e-9) {
+                    continue;
+                }
+                const bool sameWay = dot(now.way[i], now.way[next]) > 0.0;
+                if (!sameWay) {
+                    keep.erase(keep.begin() + static_cast<std::ptrdiff_t>(std::max(i, next)));
+                    keep.erase(keep.begin() + static_cast<std::ptrdiff_t>(std::min(i, next)));
+                } else if (std::abs(cross(normalized(now.way[i]), f.a - e.a)) < 100.0 * tol) {
+                    keep.erase(keep.begin() + static_cast<std::ptrdiff_t>(next));
+                } else {
+                    now.possible = false; // side by side: there is a step between them
+                    return now;
+                }
+                changed = true;
+            }
+            if (!changed) {
+                return now;
+            }
+        }
+        if (keep.size() < least && !(closed && keep.size() == 2)) {
+            now.possible = false;
+            return now;
+        }
+    }
+}
+
 } // namespace
 
 std::vector<Id> offset(Sketch& s, const std::vector<Id>& curves, double distance, bool addDimensions) {
@@ -1645,6 +1875,16 @@ std::vector<Id> offset(Sketch& s, const std::vector<Id>& curves, double distance
         }
     }
     std::vector<Id> created;
+    // One distance for all of it: the first dimension, which the others go with.
+    Id lead = 0;
+    const auto addDistance = [&](Id source, Id copy) {
+        Constraint* dim = s.constraint(s.addDimension(ConstraintType::Distance, {source, copy}));
+        if (dim) {
+            dim->with = lead;
+            lead = lead ? lead : dim->id;
+        }
+        return dim;
+    };
     for (Id id : loops) { // closed splines: outwards for a positive distance
         const Curve k = *s.curve(id);
         const BSpline b = *splineOf(s, k);
@@ -1672,7 +1912,7 @@ std::vector<Id> offset(Sketch& s, const std::vector<Id>& curves, double distance
         s.curve(n)->construction = k.construction;
         s.addRelation(ConstraintType::Concentric, {id, n});
         if (addDimensions) {
-            if (Constraint* dim = s.constraint(s.addDimension(ConstraintType::Distance, {id, n}))) {
+            if (Constraint* dim = addDistance(id, n)) {
                 dim->labelX = c.x + 0.8 * r;
                 dim->labelY = c.y + 0.8 * r;
             }
@@ -1696,97 +1936,15 @@ std::vector<Id> offset(Sketch& s, const std::vector<Id>& curves, double distance
                 }
             }
         }
-        // Each curve moved to its right (walking direction) by `distance`.
-        std::vector<OffsetCurve> out;
-        std::vector<P2> joints; // original joint positions, for picking among intersections
-        for (const Step& st : chain) {
-            const Curve& k = *s.curve(st.curve);
-            const P2 a = pointOf(s, walkStart(k, st.reversed)), b = pointOf(s, walkEnd(k, st.reversed));
-            OffsetCurve o;
-            if (isFreeform(k)) {
-                auto made = splineOffsetPoints(*splineOf(s, k), st.reversed, distance);
-                if (!made) {
-                    return {};
-                }
-                o.line = false;
-                o.spline = true;
-                o.pts = std::move(*made);
-                o.a = o.pts.front();
-                o.b = o.pts.back();
-            } else if (k.type == CurveType::Line) {
-                const P2 t = normalized(b - a);
-                const P2 right{t.y, -t.x};
-                o.a = a + right * distance;
-                o.b = b + right * distance;
-            } else {
-                o.line = false;
-                o.c = centerOf(s, k);
-                o.ccw = !st.reversed;
-                o.r = radiusOf(s, k) + (o.ccw ? distance : -distance);
-                if (o.r <= tol) {
-                    return {};
-                }
-                o.a = o.c + normalized(a - o.c) * o.r;
-                o.b = o.c + normalized(b - o.c) * o.r;
-            }
-            out.push_back(o);
-            joints.push_back(b);
+        std::vector<size_t> keep(chain.size());
+        std::iota(keep.begin(), keep.end(), size_t{0});
+        ChainOffset made = offsetWithoutVanished(s, chain, keep, closed, distance, tol);
+        if (!made.possible) {
+            return {};
         }
-        // Join neighbours where their offsets meet.
+        std::vector<OffsetCurve>& out = made.curves;
+        const std::vector<bool>&joined = made.joined, &smooth = made.smooth;
         const size_t n = out.size();
-        std::vector<bool> joined(n, false), smooth(n, false); // joint after step i
-        for (size_t i = 0; i < n; ++i) {
-            if (i + 1 == n && !closed) {
-                break;
-            }
-            OffsetCurve& e = out[i];
-            OffsetCurve& f = out[(i + 1) % n];
-            if (length(e.b - f.a) < tol * 100.0) {
-                f.a = e.b;
-                if (f.spline) {
-                    f.pts.front() = f.a;
-                }
-                joined[i] = smooth[i] = true;
-                continue;
-            }
-            if (e.spline || f.spline) {
-                const auto x = meetOffsets(e, f, joints[i], 1e3 * scaleOf(s), tol);
-                if (!x) {
-                    continue;
-                }
-                if (e.spline) {
-                    endSplineAt(e, x->at, x->segE, true, tol);
-                }
-                if (f.spline) {
-                    endSplineAt(f, x->at, e.spline ? x->segF : x->segE, false, tol);
-                }
-                e.b = f.a = x->at;
-                joined[i] = true;
-                continue;
-            }
-            Carrier g, h;
-            g.line = e.line, g.a = e.a, g.b = e.b, g.c = e.c, g.r = e.r;
-            h.line = f.line, h.a = f.a, h.b = f.b, h.c = f.c, h.r = f.r;
-            const std::vector<P2> xs = meet(g, h, tol);
-            if (xs.empty()) {
-                continue;
-            }
-            const P2 x = *std::min_element(xs.begin(), xs.end(), [&](const P2& p, const P2& q) {
-                return length(p - joints[i]) < length(q - joints[i]);
-            });
-            e.b = f.a = x;
-            joined[i] = true;
-        }
-        // A line that turned round has collapsed: the distance is too big for this chain.
-        for (size_t i = 0; i < n; ++i) {
-            if (out[i].line) {
-                const Curve& k = *s.curve(chain[i].curve);
-                const P2 dir = pointOf(s, walkEnd(k, chain[i].reversed)) - pointOf(s, walkStart(k, chain[i].reversed));
-                if (dot(out[i].b - out[i].a, dir) <= 0.0) {
-                    return {};
-                }
-            }
-        }
         // Past a narrow neck the offset of one side crosses the other's: it would be several outlines.
         std::vector<OffsetCurve> before;
         for (const Step& st : chain) {
@@ -1796,6 +1954,10 @@ std::vector<Id> offset(Sketch& s, const std::vector<Id>& curves, double distance
             return {};
         }
         // Build the curves.
+        std::vector<Step> kept;
+        for (const size_t i : keep) {
+            kept.push_back(chain[i]);
+        }
         std::vector<Id> ids;
         std::vector<std::pair<Id, Id>> walkPoints; // (start, end) of each new curve
         for (size_t i = 0; i < n; ++i) {
@@ -1818,7 +1980,7 @@ std::vector<Id> offset(Sketch& s, const std::vector<Id>& curves, double distance
                 const Curve& k = *s.curve(id);
                 walkPoints.emplace_back(o.ccw ? k.p1 : k.p2, o.ccw ? k.p2 : k.p1);
             }
-            s.curve(id)->construction = s.curve(chain[i].curve)->construction;
+            s.curve(id)->construction = s.curve(kept[i].curve)->construction;
             ids.push_back(id);
         }
         for (size_t i = 0; i < n; ++i) {
@@ -1827,14 +1989,14 @@ std::vector<Id> offset(Sketch& s, const std::vector<Id>& curves, double distance
             }
         }
         for (size_t i = 0; i < n; ++i) {
-            const Id source = chain[i].curve;
+            const Id source = kept[i].curve;
             if (out[i].spline) {
                 continue; // nothing holds a stand-in for a spline's offset to it
             }
             if (out[i].line) {
                 s.addRelation(ConstraintType::Parallel, {source, ids[i]});
                 if (addDimensions) {
-                    if (Constraint* dim = s.constraint(s.addDimension(ConstraintType::Distance, {source, ids[i]}))) {
+                    if (Constraint* dim = addDistance(source, ids[i])) {
                         const P2 a = pointOf(s, s.curve(source)->p1);
                         const P2 mid = (out[i].a + out[i].b) * 0.5;
                         const P2 label = (a + mid) * 0.5;
@@ -1862,7 +2024,7 @@ std::vector<Id> offset(Sketch& s, const std::vector<Id>& curves, double distance
                 s.addRelation(ConstraintType::Tangent, {ids[(i + 1) % n], ids[i]});
             }
             if (!prevJoint && !nextJoint && addDimensions) {
-                if (Constraint* dim = s.constraint(s.addDimension(ConstraintType::Distance, {source, ids[i]}))) {
+                if (Constraint* dim = addDistance(source, ids[i])) {
                     const P2 label = out[i].c + normalized((out[i].a + out[i].b) * 0.5 - out[i].c) * (out[i].r * 1.3);
                     dim->labelX = label.x;
                     dim->labelY = label.y;

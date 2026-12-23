@@ -5,6 +5,13 @@
 namespace bl::doc {
 int convertEdge(sketch::Sketch& s, const gp_Ax3& plane, const TopoDS_Edge& edge, double pixel);
 
-// The first projection assigns curve ids. Subsequent ones move the same curves and their Fix anchors.
-QString projectEdges(SketchFeature& target, ExternalReference& ref, const std::vector<TopoDS_Edge>& edges);
+// The first projection assigns curve ids. Subsequent ones move the same curves and their Fix anchors; `now` are the
+// edges by name, which become the reference's: a curve whose edge is not among them goes, a new edge gets a new curve,
+// and one whose curve was deleted from the sketch stays out. A null edge could not be found: its curve stays put.
+QString projectEdges(SketchFeature& target, ExternalReference& ref, const std::vector<TopoDS_Edge>& edges,
+                     const std::vector<kernel::EdgeRef>& now);
+
+// The outline of a flat face, its holes included, as a sketch in the face's own axes, X along its longest straight
+// edge; empty when the face is not flat.
+sketch::Sketch outlineOf(const TopoDS_Face& face);
 } // namespace bl::doc

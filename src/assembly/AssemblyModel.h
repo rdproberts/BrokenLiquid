@@ -45,6 +45,8 @@ enum class ComponentState {
 
 struct AssemblyModel;
 
+struct Apart;
+
 struct Component {
     QUuid id = QUuid::createUuid();
     QString name; // "Bracket<1>"
@@ -56,12 +58,16 @@ struct Component {
     bool suppressed = false;  // left out: not shown, not solved, its mates are suppressed with it
     bool transparent = false;
     QString configuration; // empty follows the active row in the file
+    // A sub-assembly: its own mates let its parts move here too, instead of holding them as its file has them.
+    bool flexible = false;
+    std::map<QUuid, Placement> inside; // flexible: where those of its components are that can move, in its coordinates
 
     // Filled by the rebuild.
     std::shared_ptr<const doc::PartModel> part; // built; shared by every component of the same file
     std::shared_ptr<const doc::PartModel> opened; // as its file has it: `part` may follow other components
     // A sub-assembly's own components and mates; `part` is then all of it as one (SubAssembly.h).
     std::shared_ptr<const AssemblyModel> assembly;
+    std::shared_ptr<const AssemblyModel> rigid; // flexible: that as its file has it; `opened` is it as one part
     ComponentState state = ComponentState::Ok;
     QString message; // why it is missing or failed, or what is missing in a sub-assembly
     int freedom = 6; // degrees of freedom the mates leave (0 for fixed components)
@@ -71,6 +77,7 @@ struct Component {
     int copy = 0;     // 1, 2, ...: how many steps from the seed
     gp_Trsf turnOver; // a mirrored copy: the mirror in the part's own plane that makes its placement a turn
     gp_Vec exploded;  // how far the exploded view shown moves it (it is shown at placement + exploded)
+    std::shared_ptr<const Apart> apart; // the exploded view shown moves parts of this sub-assembly; null: none
     gp_Vec turned;    // how far the last solve turned it: radians about the assembly's axes, whole turns counted
 
     bool isCopy() const { return !pattern.isNull(); }
@@ -84,7 +91,17 @@ struct Component {
         }
         return t;
     }
+    // What is shown there: `part`, or that with its parts moved.
+    const std::shared_ptr<const doc::PartModel>& shownPart() const;
 };
+
+// A sub-assembly whose parts an exploded view has moved.
+struct Apart {
+    std::shared_ptr<const doc::PartModel> from;    // Component::part it was made for
+    std::shared_ptr<const AssemblyModel> assembly; // Component::assembly with Component::exploded of those moved
+    std::shared_ptr<const doc::PartModel> part;    // as one part
+};
+inline const std::shared_ptr<const doc::PartModel>& Component::shownPart() const { return apart ? apart->part : part; }
 
 // One side of a mate: a face or edge of a component, one of its standard planes or its origin; with
 // no component, the assembly's own planes and origin.
@@ -163,13 +180,22 @@ struct ComponentPattern {
     int count = 2;         // with the seeds (always 2 for Mirror)
     double spacing = 20.0; // Linear: mm from one copy to the next; Circular: degrees (0: evenly round)
     bool suppressed = false;
+    // Copies left out: which one (1 is the first after the seed), of one seed or (null) of all.
+    struct Skip {
+        int copy = 0;
+        QUuid seed;
+        bool operator==(const Skip&) const = default;
+    };
+    std::vector<Skip> skip;
+    bool skips(const QUuid& seed, int copy) const;
+    void leaveOut(const QUuid& seed, int copy);
 
     // Filled by the rebuild.
     QString message; // why it made no copies, or which mirrored copies are turned over instead
 
     bool sameInput(const ComponentPattern& o) const {
         return id == o.id && name == o.name && kind == o.kind && seeds == o.seeds && direction == o.direction &&
-               reverse == o.reverse && count == o.count && spacing == o.spacing && suppressed == o.suppressed;
+               reverse == o.reverse && count == o.count && spacing == o.spacing && suppressed == o.suppressed && skip == o.skip;
     }
 };
 
@@ -178,11 +204,13 @@ struct ComponentPattern {
 // collapsing it puts everything back. One exploded view of an assembly is shown at a time, or none.
 struct ExplodeStep {
     std::vector<QUuid> components;
+    std::vector<std::pair<QUuid, QUuid>> inside; // a sub-assembly, and the one of its components to move
     // Along a straight edge, an axis or a flat face's normal, of a component or the assembly's own.
     MateRef direction;
     bool reverse = false;
     double distance = 50.0; // mm
 
+    bool empty() const { return components.empty() && inside.empty(); }
     bool operator==(const ExplodeStep&) const = default;
 };
 
@@ -222,13 +250,21 @@ struct MotionFrame {
     double time = 0;
     std::vector<Placement> poses;
     bool contact = false;
+    std::vector<Placement> inside; // of Recording::inside, in the sub-assembly's coordinates
     std::vector<gp_XYZ> turned; // how far each has turned since the start: radians about the assembly's axes, turns counted
 };
 
 struct Recording {
     std::vector<QUuid> components; // column order in every frame
+    std::vector<std::pair<QUuid, QUuid>> inside; // a flexible sub-assembly and one of its components that moves
     std::vector<MotionFrame> frames;
     QString stopped; // the first unreachable frame and why
+    QString notes;   // motors that their mates' limits held back, and from when
+    // What it was made from, to tell when that has changed: the mates and components, where each component
+    // stood, and each one's volume and its centre.
+    QByteArray made; // empty: not known (recorded before this was kept)
+    std::vector<Placement> stood;
+    std::vector<std::array<double, 4>> parts;
 };
 
 struct MotionStudy {
@@ -299,8 +335,11 @@ QString patternName(const AssemblyModel& model);
 // "Exploded View1", likewise.
 QString explodedViewName(const AssemblyModel& model);
 
+// Whether another component than `own` has the name.
+bool nameTaken(const AssemblyModel& model, const QString& name, const QUuid& own = {});
+
 // Deletes the components with the mates to them and the copies patterns make of them; a pattern left
-// with nothing to copy goes too. A pattern's copies are not deleted on their own (they are skipped).
+// with nothing to copy goes too. A copy a pattern makes is left out of the pattern from then on.
 // Returns how many mates went.
 int deleteComponents(AssemblyModel& model, const std::vector<QUuid>& ids);
 // Deletes a pattern, its copies and the mates to them; how many mates went.

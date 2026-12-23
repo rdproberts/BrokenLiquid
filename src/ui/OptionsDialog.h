@@ -9,6 +9,7 @@
 class QCheckBox;
 class QComboBox;
 class QListWidget;
+class QDoubleSpinBox;
 class QSpinBox;
 class QStackedWidget;
 class QTabWidget;
@@ -70,6 +71,7 @@ private:
     QSpinBox* m_recentMax = nullptr;
     QSpinBox* m_autosaveMinutes = nullptr;
     QComboBox* m_meshQuality = nullptr;
+    QDoubleSpinBox* m_meshTolerance = nullptr;
     QComboBox* m_stlFormat = nullptr;
     // Document settings
     QComboBox* m_docUnits = nullptr;

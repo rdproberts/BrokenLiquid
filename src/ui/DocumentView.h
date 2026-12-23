@@ -84,6 +84,10 @@ public:
     QUuid bodyOf(const Handle(AIS_InteractiveObject)& object) const;
     Handle(AIS_InteractiveObject) objectOf(const QUuid& body) const;
 
+    // The three default planes, to pick one of them in the graphics area (a new part has nothing else there).
+    void showDefaultPlanes(bool on);
+    int defaultPlaneOf(const Handle(AIS_InteractiveObject)& object) const; // -1: it is none of them
+
     // Bounding box of the visible bodies (components) in mm; false when nothing is shown.
     bool bounds(Bnd_Box& box) const;
 
@@ -139,6 +143,7 @@ private:
     std::vector<doc::Finish> m_finishes;
     std::map<QUuid, Handle(render::SketchPresentation)> m_sketches;
     std::vector<Handle(AIS_InteractiveObject)> m_planes; // reference planes, axes and points
+    std::vector<Handle(AIS_InteractiveObject)> m_defaultPlanes; // the three, then their names
     Handle(AIS_InteractiveObject) m_explodeLines;        // of the exploded view an assembly shows
     std::vector<std::pair<gp_Pnt, gp_Pnt>> m_explodeShown; // what m_explodeLines draws
     QUuid m_editingSketch;
