@@ -2216,16 +2216,12 @@ void buildEmboss(PartModel& m, Feature& f, int index, BuildState& state) {
         setError(f, tr("The sketch's shapes could not be used: %1.").arg(QString::fromStdString(error)));
         return;
     }
-    const kernel::NamedShape tool = kernel::embossTool(profile, sk->plane, found.byBody.begin()->second.front(),
-                                                       p.engrave ? -p.height : p.height, namingKey(f.id), error);
-    if (tool.isNull()) {
-        setError(f, QString::fromStdString(error));
-        return;
-    }
     if (!requireSolid(f, state.bodies[static_cast<size_t>(bodyIndex)])) {
         return;
     }
     auto& body = state.bodies[static_cast<size_t>(bodyIndex)].shape;
+    const TopoDS_Face onto = found.byBody.begin()->second.front();
+    const double height = p.engrave ? -p.height : p.height;
     const auto solids = [](const TopoDS_Shape& shape) {
         int n = 0;
         for (TopExp_Explorer it(shape, TopAbs_SOLID); it.More(); it.Next()) {
@@ -2234,33 +2230,58 @@ void buildEmboss(PartModel& m, Feature& f, int index, BuildState& state) {
         return n;
     };
     const int before = solids(body.shape);
-    // Not simplified: merging the edges round letters spoils them.
-    kernel::NamedShape result = p.engrave ? kernel::cut(body, tool, &error, false) : kernel::fuse(body, tool, &error, false);
-    if (result.isNull() || !kernel::hasSolid(result.shape)) {
-        setError(f, tr("The shapes could not be joined to the body. %1").arg(QString::fromStdString(error)));
-        return;
-    }
-    if (!p.engrave && solids(result.shape) > before) {
-        setError(f, tr("Part of the sketch is off the face: move it onto the face."));
-        return;
-    }
-    // The library can lose a wall on the way and say nothing: what was added or taken must be the shape, or
-    // the part of it that meets the body.
     const auto volumeOf = [](const TopoDS_Shape& shape) { return kernel::massProperties(shape, 0).volume; };
-    const double was = volumeOf(body.shape), changed = std::abs(volumeOf(result.shape) - was);
-    const double whole = kernel::embossVolume(profile, found.byBody.begin()->second.front(), p.engrave ? -p.height : p.height);
+    const double was = volumeOf(body.shape), whole = kernel::embossVolume(profile, onto, height);
     const double slack = 2e-3 * whole + 1e-7 * std::abs(was);
-    if (std::abs(changed - whole) > slack) {
-        const kernel::NamedShape shared = kernel::common(body, tool, &error);
-        const double inBody = shared.isNull() ? 0.0 : volumeOf(shared.shape);
-        if (std::abs(changed - (p.engrave ? inBody : volumeOf(tool.shape) - inBody)) > slack) {
-            setError(f, tr("The shapes could not be joined to the body without spoiling it. Try another font or size, or "
-                           "extrude the sketch instead."));
+    // The library can lose a wall of a letter where it goes through the face and say nothing. So what was added or
+    // taken must be the shape. Where that is not so (part of it is off the face, or there is nothing under it), it is
+    // done again with a shape that stands on the face, or goes further through a round one: two must come to the same.
+    struct Attempt {
+        kernel::NamedShape result;
+        double changed;
+        QString problem;
+    };
+    std::vector<Attempt> attempts;
+    const bool flat = BRepAdaptor_Surface(onto).GetType() == GeomAbs_Plane;
+    for (const double reach : flat ? std::vector{1.0, 0.0} : std::vector{1.0, 2.5, 0.4}) {
+        const kernel::NamedShape tool = kernel::embossTool(profile, sk->plane, onto, height, namingKey(f.id), error, reach);
+        if (tool.isNull()) {
+            if (!attempts.empty()) {
+                continue; // only this far it cannot reach
+            }
+            setError(f, QString::fromStdString(error)); // the face or the sketch does not suit
             return;
         }
+        // Not simplified: merging the edges round letters spoils them.
+        Attempt now{p.engrave ? kernel::cut(body, tool, &error, false) : kernel::fuse(body, tool, &error, false), 0.0, {}};
+        const bool built = !now.result.isNull() && kernel::hasSolid(now.result.shape);
+        if (!built) {
+            now.problem = tr("The shapes could not be joined to the body. %1").arg(QString::fromStdString(error));
+        } else if (!p.engrave && solids(now.result.shape) > before) {
+            now.problem = tr("Part of the sketch is off the face: move it onto the face.");
+        } else {
+            now.changed = std::abs(volumeOf(now.result.shape) - was);
+        }
+        const bool right = now.problem.isEmpty() && std::abs(now.changed - whole) <= slack;
+        const bool same = built && std::ranges::any_of(attempts, [&](const Attempt& a) {
+            return a.problem == now.problem && std::abs(a.changed - now.changed) <= slack;
+        });
+        attempts.push_back(std::move(now));
+        if (right || same || wasStopped(error)) {
+            if (attempts.back().problem.isEmpty()) {
+                body = std::move(attempts.back().result);
+                warnAboutFaces(f, found);
+                return;
+            }
+            break;
+        }
     }
-    body = std::move(result);
-    warnAboutFaces(f, found);
+    if (const QString& problem = attempts.back().problem; !problem.isEmpty()) {
+        setError(f, problem);
+        return;
+    }
+    setError(f, tr("The shapes could not be joined to the body without spoiling it. Try another font or size, or "
+                   "extrude the sketch instead."));
 }
 
 // The faces of `refs` as they are now, in one list; false, with an error on `f`, if any are gone.

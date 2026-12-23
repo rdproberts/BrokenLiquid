@@ -270,8 +270,18 @@ TopoDS_Edge ellipseEdge(const Handle(Geom_Ellipse)& ellipse, const TopoDS_Vertex
     return make.IsDone() ? make.Edge() : TopoDS_Edge();
 }
 
-// A spline cut at its corners, as the outlines of letters have: booleans go wrong on a wall that is bent
-// within one face.
+// How sharply a spline bends just before a joint of its pieces (`side` -1) or just after it (1); 0: it is straight.
+double bendBeside(const sketch::BSpline& b, double u, double span, double side) {
+    const double t = u + side * 1e-6 * span;
+    const P2 d = b.derivative(t), dd = b.derivative(t, 2);
+    const double speed = sketch::length(d);
+    const double bend = speed > 1e-12 ? sketch::cross(d, dd) / (speed * speed * speed) : 0.0;
+    return std::abs(bend) * speed * span < 1e-6 ? 0.0 : bend; // turns by next to nothing over the piece
+}
+
+// A spline cut at its corners, as the outlines of letters have, and where it starts to bend much more sharply:
+// some fonts have small rounds instead of corners. Booleans go wrong on a wall that is bent within one face, or
+// that has such a round in it, which they step over as they follow a cut along the wall.
 std::vector<sketch::BSpline> betweenCorners(const sketch::BSpline& b) {
     std::vector<double> at{b.first()};
     const double span = b.last() - b.first();
@@ -284,7 +294,11 @@ std::vector<sketch::BSpline> betweenCorners(const sketch::BSpline& b) {
         if (static_cast<int>(next - i) >= b.degree && u > b.first() + 1e-9 * span && u < b.last() - 1e-9 * span) {
             const double h = 1e-5 * (std::min(u - at.back(), next < b.knots.size() ? b.knots[next] - u : u - at.back()));
             const P2 in = b.at(u) - b.at(u - h), out = b.at(u + h) - b.at(u);
-            if (sketch::dot(sketch::normalized(in), sketch::normalized(out)) < 1.0 - 1e-5) { // 0.25 degrees
+            const double before = bendBeside(b, u, u - b.knots[i - 1], -1.0);
+            const double after = next < b.knots.size() ? bendBeside(b, u, b.knots[next] - u, 1.0) : before;
+            const double least = std::min(std::abs(before), std::abs(after)), most = std::max(std::abs(before), std::abs(after));
+            if (sketch::dot(sketch::normalized(in), sketch::normalized(out)) < 1.0 - 1e-5 || // 0.25 degrees
+                most > 5.0 * least) {
                 at.push_back(u);
             }
         }

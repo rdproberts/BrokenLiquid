@@ -151,3 +151,33 @@ def case_circles_beside_points_are_told():
     both.point((0, 10))
     both.circle((0, 10), 3)
     assert not told(part.hole, sketch=both, diameter=4)
+
+
+def case_letters_are_put_on_a_face_whole():
+    # Each adds or takes away its area times its height, also from below the face. The font has small rounds
+    # instead of corners; where it is not installed, the nearest that is does.
+    for words, height in (("N", 12), ("3", 10), ("WARNING!", 12), ("0123456789", 10)):
+        volumes = []
+        for how in ("alone", "through", "emboss", "engrave"):
+            part, plate = (bl.new_part(), None) if how == "alone" else block(120, 30, 10)
+            s = part.sketch(part.plane("Front", 9.5) if how == "through" else plate.end_cap if plate else "Front")
+            s.text(words, at=(-40, -5), height=height, font="Calibri")
+            before = part.volume
+            if how in ("alone", "through"):
+                part.extrude(s, 1.5 if how == "through" else 1)
+            else:
+                getattr(part, how)(s, plate.end_cap, 1)
+            volumes.append(abs(part.volume - before))
+        for volume in volumes[1:]:
+            same(volume, volumes[0], 1e-3 * volumes[0])
+
+
+def case_an_engraving_half_off_the_face_cuts_its_half():
+    part, plate = block(40, 30, 10)
+    s = part.sketch(plate.end_cap)
+    s.rectangle((10, -5), (30, 5))
+    part.engrave(s, plate.end_cap, 1)
+    same(part.volume, 12000 - 100, 1e-6)
+    s = part.sketch(plate.end_cap)
+    s.rectangle((-35, -5), (-25, 5))
+    refused(part.emboss, s, plate.end_cap, 1)

@@ -16,9 +16,10 @@ double embossVolume(const Profile& profile, const TopoDS_Face& face, double heig
 // The solid an emboss adds (height > 0) or an engraving cuts (height < 0, as deep as -height): the
 // profile's faces laid on `face` (flat and parallel to the sketch, or a cylinder whose axis lies
 // along the sketch plane) and thickened out of the material or into it. It reaches a little into
-// the material (or out of it) so the boolean that follows meets no face flush. Every face is named
-// "<feature>/Emboss". Null, with `error` set, when the face or sketch does not suit.
+// the material (or out of it) so the boolean that follows meets no face flush: `reach` times as far
+// as usual, 0 only for a flat face. Every face is named "<feature>/Emboss". Null, with `error` set,
+// when the face or sketch does not suit.
 NamedShape embossTool(const Profile& profile, const gp_Ax3& sketchPlane, const TopoDS_Face& face, double height,
-                      const std::string& feature, std::string& error);
+                      const std::string& feature, std::string& error, double reach = 1.0);
 
 } // namespace bl::kernel

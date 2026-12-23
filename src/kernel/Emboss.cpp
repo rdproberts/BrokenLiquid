@@ -179,7 +179,7 @@ double embossVolume(const Profile& profile, const TopoDS_Face& face, double heig
 }
 
 NamedShape embossTool(const Profile& profile, const gp_Ax3& sketchPlane, const TopoDS_Face& face, double height,
-                      const std::string& feature, std::string& error) {
+                      const std::string& feature, std::string& error, double reach) {
     if (profile.empty()) {
         error = "The sketch has no closed shape to emboss.";
         return {};
@@ -195,7 +195,7 @@ NamedShape embossTool(const Profile& profile, const gp_Ax3& sketchPlane, const T
         const gp_Pnt o = sketchPlane.Location();
         // A little into the material for a raised shape, out of it for an engraving, so the
         // boolean meets no face flush.
-        const double overlap = std::clamp(0.05 * std::abs(height), 1e-3, 0.05);
+        const double overlap = reach * std::clamp(0.05 * std::abs(height), 1e-3, 0.05);
         const double raise = height > 0 ? 1.0 : -1.0;
         const auto [onFace, out] = normalOf(face); // out of the material
         // On a cylinder: the two radii the shape reaches, and where the sketch lands on them.
