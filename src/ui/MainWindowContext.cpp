@@ -159,7 +159,11 @@ void MainWindow::registerContextCommands() {
         if (ids.isEmpty()) {
             refuse(tr("Select what to hide first."));
         } else if (activeAssembly()) {
-            editComponents(tr("Hide Components"), ids, [](assembly::Component& c) { c.hidden = true; });
+            std::map<QUuid, bool> hidden;
+            for (const QUuid& id : ids) {
+                hidden[id] = true;
+            }
+            showComponents(tr("Hide Components"), hidden);
         } else {
             setBodiesVisible(ids, false);
         }
@@ -167,13 +171,12 @@ void MainWindow::registerContextCommands() {
     command("edit.showAll", tr("Show All"), "show", QKeySequence(), KeyScope::Window, tr("Show all hidden bodies or components"), [this] {
         QList<QUuid> ids;
         if (const assembly::AssemblyDocument* a = activeAssembly()) {
+            std::map<QUuid, bool> hidden;
             for (const assembly::Component& c : a->model().components) {
-                if (c.hidden) {
-                    ids << c.id;
-                }
+                hidden[c.id] = false;
             }
-            if (!ids.isEmpty()) {
-                editComponents(tr("Show All"), ids, [](assembly::Component& c) { c.hidden = false; });
+            if (std::ranges::any_of(a->model().components, &assembly::Component::hidden)) {
+                showComponents(tr("Show All"), hidden);
             }
         } else if (const doc::Document* d = activeDocument()) {
             for (const doc::Body& b : d->model().bodies) {

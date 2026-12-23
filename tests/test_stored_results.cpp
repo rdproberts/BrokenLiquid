@@ -135,6 +135,17 @@ TEST(StoredResults, QuickPartsAndOtherModelsAreBuilt) {
         return doc::loadPart(other);
     };
     EXPECT_TRUE(openWith(entries[model], entries[built]).model.stored);
+    // One byte that is not as it was, wherever it is: built again, and the same part.
+    const QByteArray whole = entries[built];
+    for (qsizetype at = 1; at < whole.size(); at += std::max<qsizetype>(whole.size() / 40, 1)) {
+        QByteArray harmed = whole;
+        harmed[at] = static_cast<char>(harmed[at] ^ 0x15);
+        doc::LoadedPart loaded = openWith(entries[model], harmed);
+        ASSERT_TRUE(loaded.ok) << at;
+        EXPECT_FALSE(loaded.model.stored) << at;
+        doc::rebuild(loaded.model);
+        EXPECT_NEAR(volumeOf(loaded.model), volumeOf(m), 1e-9 * volumeOf(m)) << at;
+    }
     QByteArray changed = entries[model];
     changed.replace("60.0", "50.0");
     ASSERT_NE(changed, entries[model]);

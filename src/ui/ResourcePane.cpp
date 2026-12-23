@@ -56,6 +56,7 @@ ResourcePane::ResourcePane(CommandRegistry& registry, QWidget* parent) : QTabWid
     auto addPage = [this](QWidget* page, const QString& iconName, const QString& title) {
         const int i = addTab(page, icon(iconName, title), QString());
         setTabToolTip(i, title);
+        tabBar()->setAccessibleTabName(i, title); // the tabs show only a picture
     };
     addPage(makeHomePage(registry), QStringLiteral("pane-home"), tr("Home"));
     addPage(makeFileExplorer(), QStringLiteral("pane-files"), tr("File Explorer"));

@@ -1,5 +1,6 @@
 #include "assembly/AssemblyExchange.h"
 
+#include "assembly/AssemblyFile.h"
 #include "doc/PartExchange.h"
 #include "doc/Thumbnail.h"
 #include "doc/PartFile.h"
@@ -13,6 +14,8 @@
 #include <QSet>
 
 #include <map>
+#include <optional>
+#include <set>
 
 namespace bl::assembly {
 namespace {
@@ -31,6 +34,41 @@ QString fileNameFor(const QString& name, const QString& otherwise) {
         return otherwise;
     }
     return reserved.match(s).hasMatch() ? s + QLatin1Char('_') : s;
+}
+
+// What each use in a group is called: as in the file, but no name twice; by what it is a use of where the
+// file has none, or only the number every use must have.
+QStringList namesOf(const kernel::StepGroup& group, const std::vector<QString>& parts, const std::vector<QString>& groups) {
+    static const QRegularExpression number(QStringLiteral("^(NAUO|=>\\[|#)?[0-9:\\]]*$"));
+    std::vector<QString> wanted;
+    std::map<QString, int> count;
+    for (const kernel::StepGroup::Use& use : group.uses) {
+        const QString given = QString::fromStdString(use.name).simplified();
+        wanted.push_back(number.match(given).hasMatch() ? QString() : given);
+        ++count[wanted.back()];
+    }
+    QStringList names;
+    std::set<QString> used;
+    for (const auto& [name, n] : count) {
+        if (n == 1) {
+            used.insert(name);
+        }
+    }
+    std::map<QString, int> last;
+    for (size_t i = 0; i < wanted.size(); ++i) {
+        if (!wanted[i].isEmpty() && count[wanted[i]] == 1) {
+            names << wanted[i];
+            continue;
+        }
+        const kernel::StepGroup::Use& use = group.uses[i];
+        const QString base = !wanted[i].isEmpty() ? wanted[i] : use.group ? groups[use.index] : parts[use.index];
+        QString name;
+        do {
+            name = QStringLiteral("%1<%2>").arg(base).arg(++last[base]);
+        } while (!used.insert(name).second);
+        names << name;
+    }
+    return names;
 }
 
 } // namespace
@@ -58,7 +96,26 @@ ImportedAssembly importStepAssembly(const kernel::StepAssembly& step, const QStr
         out.error = QObject::tr("The folder %1 could not be created.").arg(QDir::toNativeSeparators(folder));
         return out;
     }
-    std::vector<QUuid> ids;
+    const auto failed = [&out] {
+        for (const QString& written : out.files) {
+            QFile::remove(written); // nothing half done is left behind
+        }
+        out.files.clear();
+        return out;
+    };
+    const auto freePath = [&](const QString& name, const QString& ending) {
+        QString path = QDir(folder).filePath(name + ending);
+        for (int n = 2; QFileInfo::exists(path) || path == QDir(folder).filePath(stem + QStringLiteral(".blasm")); ++n) {
+            path = QDir(folder).filePath(QStringLiteral("%1 (%2)%3").arg(name).arg(n).arg(ending));
+        }
+        return QFileInfo(path).absoluteFilePath();
+    };
+    struct File {
+        QString path;
+        QUuid id;
+    };
+    std::vector<File> parts, groups;
+    std::vector<QString> partNames, groupNames;
     for (size_t i = 0; i < step.parts.size(); ++i) {
         const kernel::StepPart& part = step.parts[i];
         doc::PartModel model;
@@ -66,46 +123,74 @@ ImportedAssembly importStepAssembly(const kernel::StepAssembly& step, const QStr
         const QString name = fileNameFor(QString::fromStdString(part.name), QStringLiteral("%1-%2").arg(stem).arg(i + 1));
         doc::addImport(model, part.shape, name, sourceFile, part.colors);
         doc::rebuild(model);
-        QString path = QDir(folder).filePath(name + QStringLiteral(".blpart"));
-        for (int n = 2; QFileInfo::exists(path); ++n) {
-            path = QDir(folder).filePath(QStringLiteral("%1 (%2).blpart").arg(name).arg(n));
-        }
+        const QString path = freePath(name, QStringLiteral(".blpart"));
         if (!doc::savePart(model, path, &out.error)) {
-            for (const QString& written : out.files) {
-                QFile::remove(written); // nothing half done is left behind
-            }
-            out.files.clear();
-            return out;
+            return failed();
         }
-        out.files << QFileInfo(path).absoluteFilePath();
-        ids.push_back(model.fileId);
+        out.files << path;
+        parts.push_back({path, model.fileId});
+        partNames.push_back(QFileInfo(path).completeBaseName());
     }
-    for (const kernel::StepInstance& i : step.instances) {
-        Component c;
-        c.file = out.files[static_cast<qsizetype>(i.part)];
-        c.fileId = ids[i.part];
-        c.name = componentName(out.model, c.file);
-        c.placement = Placement::of(i.at);
-        c.fixed = true; // the file has no mates to hold it
-        out.model.components.push_back(std::move(c));
+    const auto fill = [&](AssemblyModel& model, const kernel::StepGroup& group) {
+        const QStringList names = namesOf(group, partNames, groupNames);
+        for (size_t i = 0; i < group.uses.size(); ++i) {
+            const kernel::StepGroup::Use& use = group.uses[i];
+            const File& file = use.group ? groups[use.index] : parts[use.index];
+            Component c;
+            c.file = file.path;
+            c.fileId = file.id;
+            c.name = names[static_cast<qsizetype>(i)];
+            c.placement = Placement::of(use.at);
+            c.fixed = true; // the file has no mates to hold it
+            model.components.push_back(std::move(c));
+        }
+    };
+    for (size_t i = 0; i + 1 < step.groups.size(); ++i) {
+        AssemblyModel model;
+        model.units = units;
+        fill(model, step.groups[i]);
+        const QString name = fileNameFor(QString::fromStdString(step.groups[i].name), QStringLiteral("%1-assembly-%2").arg(stem).arg(i + 1));
+        const QString path = freePath(name, QStringLiteral(".blasm"));
+        if (!saveAssembly(model, path, &out.error)) {
+            return failed();
+        }
+        out.files << path;
+        groups.push_back({path, model.fileId});
+        groupNames.push_back(QFileInfo(path).completeBaseName());
     }
+    fill(out.model, step.groups.back());
     out.ok = true;
     return out;
 }
 
 namespace {
 
-void addExport(const AssemblyModel& model, const gp_Trsf& at, bool detached, std::map<const doc::PartModel*, size_t>& parts, AssemblyExport& out) {
+struct Exported {
+    std::map<const doc::PartModel*, size_t> parts;
+    std::map<const AssemblyModel*, std::optional<size_t>> groups; // nothing: there is nothing in it to see
+};
+
+kernel::StepGroup addExport(const AssemblyModel& model, const gp_Trsf& at, bool detached, Exported& known, AssemblyExport& out) {
+    kernel::StepGroup group;
     for (const Component& c : model.components) {
         if (!c.part || c.suppressed || c.hidden) {
             continue;
         }
-        const gp_Trsf here = at * c.placement.trsf();
+        const gp_Trsf local = c.placement.trsf(), here = at * local;
         if (c.assembly) {
-            addExport(*c.assembly, here, detached, parts, out);
+            kernel::StepGroup inside = addExport(*c.assembly, here, detached, known, out);
+            const auto [it, fresh] = known.groups.try_emplace(c.assembly.get());
+            if (fresh && !inside.uses.empty()) {
+                inside.name = QFileInfo(c.file).completeBaseName().toStdString();
+                it->second = out.groups.size();
+                out.groups.push_back(std::move(inside));
+            }
+            if (it->second) {
+                group.uses.push_back({true, *it->second, c.name.toStdString(), local});
+            }
             continue;
         }
-        const auto [known, fresh] = parts.try_emplace(c.part.get(), out.parts.size());
+        const auto [it, fresh] = known.parts.try_emplace(c.part.get(), out.parts.size());
         if (fresh) {
             kernel::ExportPart part;
             part.name = QFileInfo(c.file).completeBaseName().toStdString();
@@ -116,20 +201,19 @@ void addExport(const AssemblyModel& model, const gp_Trsf& at, bool detached, std
             }
             out.parts.push_back(std::move(part));
         }
-        kernel::StepInstance i;
-        i.part = known->second;
-        i.name = c.name.toStdString();
-        i.at = here;
-        out.instances.push_back(std::move(i));
+        group.uses.push_back({false, it->second, c.name.toStdString(), local});
+        out.instances.push_back({it->second, c.name.toStdString(), here});
     }
+    return group;
 }
 
 } // namespace
 
 AssemblyExport exportOf(const AssemblyModel& model, bool detached) {
     AssemblyExport out;
-    std::map<const doc::PartModel*, size_t> parts;
-    addExport(model, gp_Trsf(), detached, parts, out);
+    Exported known;
+    kernel::StepGroup whole = addExport(model, gp_Trsf(), detached, known, out);
+    out.groups.push_back(std::move(whole));
     return out;
 }
 

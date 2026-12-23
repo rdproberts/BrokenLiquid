@@ -1637,6 +1637,97 @@ OffsetCurve asItIs(const Sketch& s, const Step& step) {
     return o;
 }
 
+// How far an arc runs from its start: positive counter-clockwise.
+double sweepOf(const OffsetCurve& o) {
+    double sweep = angleOf(o.b - o.c) - angleOf(o.a - o.c);
+    while (o.ccw && sweep <= 1e-12) {
+        sweep += kTwoPi;
+    }
+    while (!o.ccw && sweep >= -1e-12) {
+        sweep -= kTwoPi;
+    }
+    return sweep;
+}
+
+// Points along a curve, both ends among them.
+std::vector<P2> along(const OffsetCurve& o) {
+    std::vector<P2> pts;
+    if (o.spline) {
+        pts = o.pts;
+        pts.front() = o.a;
+        pts.back() = o.b;
+    } else if (o.line) {
+        constexpr int n = 16;
+        for (int i = 0; i <= n; ++i) {
+            pts.push_back(i == n ? o.b : o.a + (o.b - o.a) * (static_cast<double>(i) / n));
+        }
+    } else {
+        const double from = angleOf(o.a - o.c), sweep = sweepOf(o);
+        const int n = std::max(2, static_cast<int>(std::ceil(std::abs(sweep) / (kPi / 90.0))));
+        for (int i = 0; i <= n; ++i) {
+            const double a = from + sweep * i / n;
+            pts.push_back(i == 0 ? o.a : i == n ? o.b : o.c + P2{std::cos(a), std::sin(a)} * o.r);
+        }
+    }
+    return pts;
+}
+
+double distanceTo(const OffsetCurve& o, P2 p) {
+    const auto toLine = [p](P2 a, P2 b) {
+        const P2 d = b - a;
+        const double t = std::clamp(dot(p - a, d) / std::max(1e-300, dot(d, d)), 0.0, 1.0);
+        return length(p - (a + d * t));
+    };
+    if (o.spline) {
+        double least = length(p - o.pts.front());
+        for (size_t i = 0; i + 1 < o.pts.size(); ++i) {
+            least = std::min(least, toLine(o.pts[i], o.pts[i + 1]));
+        }
+        return least;
+    }
+    if (o.line) {
+        return toLine(o.a, o.b);
+    }
+    double round = angleOf(p - o.c) - angleOf(o.a - o.c); // from the start, the way the arc runs
+    round = std::fmod((o.ccw ? round : -round) + 2.0 * kTwoPi, kTwoPi);
+    return round <= std::abs(sweepOf(o)) ? std::abs(length(p - o.c) - o.r) : std::min(length(p - o.a), length(p - o.b));
+}
+
+// Whether the offset of a closed outline (which runs counter-clockwise) is one: everywhere at least as far
+// from the outline as it was moved, on its right side and running the same way round. Where a shape is
+// narrower than the offset is wide, what the sides that are left enclose can lie anywhere.
+bool isOffsetOf(const std::vector<OffsetCurve>& made, const std::vector<OffsetCurve>& source, double distance, double tol) {
+    double slack = 100.0 * tol;
+    const auto outline = [&](const std::vector<OffsetCurve>& curves) {
+        std::vector<P2> all;
+        for (const OffsetCurve& o : curves) {
+            const std::vector<P2> pts = along(o);
+            all.insert(all.end(), pts.begin(), pts.end() - 1);
+            for (size_t i = 1; o.spline && i + 1 < pts.size(); ++i) { // how far a spline is from its points' line
+                const P2 chord = pts[i + 1] - pts[i - 1];
+                const double off = std::abs(cross(chord, pts[i] - pts[i - 1])) / std::max(length(chord), 1e-300);
+                slack = std::max(slack, 0.05 * std::abs(distance) + off);
+            }
+        }
+        return all;
+    };
+    const std::vector<P2> before = outline(source), after = outline(made);
+    if (polygonArea(after) <= 0.0) {
+        return false;
+    }
+    const double least = std::abs(distance) - slack;
+    const auto clear = [least](const std::vector<P2>& pts, const std::vector<OffsetCurve>& of) {
+        return std::all_of(pts.begin(), pts.end(), [&](P2 p) {
+            return std::all_of(of.begin(), of.end(), [&](const OffsetCurve& o) { return distanceTo(o, p) >= least; });
+        });
+    };
+    if (!clear(after, source) || !clear(before, made)) {
+        return false;
+    }
+    const std::vector<P2>&inner = distance > 0.0 ? before : after, &outer = distance > 0.0 ? after : before;
+    return pointInPolygon(inner.front(), outer);
+}
+
 // Whether curves joined one after another cross (or run back over) each other away from their joints.
 bool crosses(const std::vector<OffsetCurve>& chain, bool closed, double tol) {
     struct Piece {
@@ -1653,19 +1744,7 @@ bool crosses(const std::vector<OffsetCurve>& chain, bool closed, double tol) {
         } else if (o.line) {
             p.pts = {o.a, o.b};
         } else {
-            const double from = angleOf(o.a - o.c);
-            double sweep = angleOf(o.b - o.c) - from;
-            while (o.ccw && sweep <= 1e-12) {
-                sweep += kTwoPi;
-            }
-            while (!o.ccw && sweep >= -1e-12) {
-                sweep -= kTwoPi;
-            }
-            const int n = std::max(2, static_cast<int>(std::ceil(std::abs(sweep) / (kPi / 90.0))));
-            for (int i = 0; i <= n; ++i) {
-                const double a = from + sweep * i / n;
-                p.pts.push_back(i == 0 ? o.a : i == n ? o.b : o.c + P2{std::cos(a), std::sin(a)} * o.r);
-            }
+            p.pts = along(o);
         }
         p.low = p.high = p.pts.front();
         for (const P2& q : p.pts) {
@@ -1722,8 +1801,9 @@ struct ChainOffset {
     bool possible = true;
 };
 
+// `ends`: where each of them meets the next, as far as that is known.
 ChainOffset offsetOf(const Sketch& s, const std::vector<Step>& chain, const std::vector<size_t>& keep, bool closed, double distance,
-                     double tol) {
+                     double tol, const std::vector<P2>* ends = nullptr) {
     ChainOffset r;
     std::vector<P2> joints; // original joint positions, for picking among intersections
     // Each curve moved to its right (walking direction) by `distance`.
@@ -1759,6 +1839,9 @@ ChainOffset offsetOf(const Sketch& s, const std::vector<Step>& chain, const std:
         r.curves.push_back(o);
         r.way.push_back(b - a);
         joints.push_back(b);
+    }
+    if (ends) {
+        joints = *ends;
     }
     // Join neighbours where their offsets meet.
     std::vector<OffsetCurve>& out = r.curves;
@@ -1891,6 +1974,256 @@ ChainOffset offsetWithoutVanished(const Sketch& s, const std::vector<Step>& chai
     }
 }
 
+enum class Offsets { Found, None, Unknown };
+
+// Which curves of a closed chain of lines and arcs (run counter-clockwise) its offset has, in order, and where each
+// ends. Each is moved, the corners that open are drawn on to a point, and all are cut where they cross. What is
+// left is the pieces that no other part of the outline is nearer to. None: nothing, or more than one outline.
+Offsets offsetOutline(const Sketch& s, const std::vector<Step>& chain, double distance, double tol, std::vector<size_t>& keep,
+                      std::vector<P2>& ends) {
+    const double slack = 100.0 * tol, nudge = 3.0 * slack, wide = std::abs(distance);
+    const size_t n = chain.size();
+    std::vector<OffsetCurve> source, moved;
+    std::vector<bool> gone(n, false); // arcs that shrink to nothing
+    std::vector<P2> polygon;
+    for (size_t i = 0; i < n; ++i) {
+        source.push_back(asItIs(s, chain[i]));
+        OffsetCurve o = source.back();
+        if (o.spline || length(o.b - o.a) < tol) {
+            return Offsets::Unknown;
+        }
+        const std::vector<P2> pts = along(o);
+        polygon.insert(polygon.end(), pts.begin(), pts.end() - 1);
+        if (o.line) {
+            const P2 right = perpendicular(normalized(o.b - o.a)) * -1.0;
+            o.a = o.a + right * distance;
+            o.b = o.b + right * distance;
+        } else {
+            const double r = o.r + (o.ccw ? distance : -distance);
+            gone[i] = r <= slack;
+            o.a = o.c + (o.a - o.c) * (r / o.r);
+            o.b = o.c + (o.b - o.c) * (r / o.r);
+            o.r = r;
+        }
+        moved.push_back(o);
+    }
+    const auto carrier = [](const OffsetCurve& o) {
+        Carrier g;
+        g.line = o.line, g.a = o.a, g.b = o.b, g.c = o.c, g.r = o.r;
+        return g;
+    };
+    const auto heading = [](const OffsetCurve& o, P2 at) {
+        return o.line ? normalized(o.b - o.a) : perpendicular(normalized(at - o.c)) * (o.ccw ? 1.0 : -1.0);
+    };
+    const auto placeOn = [](const OffsetCurve& o, P2 p) { // how far along it, by length; not on it: beyond its ends
+        if (o.line) {
+            return dot(p - o.a, normalized(o.b - o.a));
+        }
+        const double whole = std::abs(sweepOf(o));
+        double round = angleOf(p - o.c) - angleOf(o.a - o.c);
+        round = std::fmod((o.ccw ? round : -round) + 2.0 * kTwoPi, kTwoPi);
+        if (round > 0.5 * (whole + kTwoPi)) {
+            round -= kTwoPi; // just before its start
+        }
+        return round * o.r;
+    };
+    const auto lengthOf = [](const OffsetCurve& o) { return o.line ? length(o.b - o.a) : std::abs(sweepOf(o)) * o.r; };
+    std::vector<std::optional<double>> starts(n), stops(n); // where a side is cut by the ones before and after it
+    // The corners that open: drawn on until they meet. The point of each, with the corner it is of.
+    std::vector<std::vector<P2>> points(n);
+    std::vector<OffsetCurve> drawn = moved;
+    for (size_t i = 0; i < n; ++i) {
+        const size_t next = (i + 1) % n;
+        const P2 corner = source[i].b;
+        if (!gone[i] && !gone[next] && length(moved[i].b - moved[next].a) < slack) {
+            continue; // smooth
+        }
+        const P2 u = heading(source[i], corner), v = heading(source[next], corner);
+        const double turn = cross(u, v);
+        if (std::abs(turn) < 1e-6 && dot(u, v) < 0.0) {
+            return Offsets::Unknown; // back along itself
+        }
+        const bool opens = turn * distance > 0.0;
+        if (gone[i] || gone[next]) {
+            if (opens) {
+                return Offsets::Unknown;
+            }
+            continue;
+        }
+        const std::vector<P2> xs = meet(carrier(moved[i]), carrier(moved[next]), tol);
+        if (xs.empty()) {
+            if (opens) {
+                return Offsets::Unknown;
+            }
+            continue;
+        }
+        const P2 x = *std::min_element(xs.begin(), xs.end(), [&](P2 p, P2 q) { return length(p - corner) < length(q - corner); });
+        if (!opens) { // they cross: neither goes on past that
+            const double t = placeOn(moved[i], x), u0 = placeOn(moved[next], x);
+            if (t > slack && t < lengthOf(moved[i]) && u0 > 0.0 && u0 < lengthOf(moved[next]) - slack) {
+                stops[i] = t;
+                starts[next] = u0;
+            }
+            continue;
+        }
+        OffsetCurve on = moved[i], back = moved[next];
+        on.a = moved[i].b, on.b = x, back.b = moved[next].a, back.a = x;
+        if ((!on.line && std::abs(sweepOf(on)) > kPi) || (!back.line && std::abs(sweepOf(back)) > kPi)) {
+            return Offsets::Unknown;
+        }
+        points[i].push_back(corner);
+        for (const OffsetCurve& o : {on, back}) {
+            const std::vector<P2> pts = along(o);
+            points[i].insert(points[i].end(), pts.begin(), pts.end());
+        }
+        drawn[i].b = x;
+        drawn[next].a = x;
+    }
+    // Cut where they cross, in the order along each.
+    struct Piece {
+        size_t curve;
+        P2 from, to;
+    };
+    std::vector<Piece> pieces;
+    for (size_t i = 0; i < n; ++i) {
+        if (gone[i]) {
+            continue;
+        }
+        const OffsetCurve& o = drawn[i];
+        const double whole = lengthOf(o);
+        const double before = length(o.a - moved[i].a) < slack ? 0.0 : std::abs(placeOn(o, moved[i].a)); // drawn on by
+        // From where the side before cuts it to where the next does; what a side is without them is no part of it.
+        const double least = starts[i] ? before + *starts[i] : 0.0, most = stops[i] ? before + *stops[i] : whole;
+        std::vector<std::pair<double, P2>> cuts{{0.0, o.a}, {whole, o.b}};
+        const auto cutAt = [&](P2 p) {
+            const double t = placeOn(o, p);
+            if (t > slack && t < whole - slack) {
+                cuts.emplace_back(t, p);
+            }
+        };
+        for (size_t j = 0; j < n; ++j) {
+            if (j == i || gone[j]) {
+                continue;
+            }
+            const OffsetCurve& other = drawn[j];
+            const double itsWhole = lengthOf(other);
+            for (const P2 x : meet(carrier(o), carrier(other), tol)) {
+                if (const double t = placeOn(other, x); t > -slack && t < itsWhole + slack) {
+                    cutAt(x);
+                }
+            }
+            const bool same = o.line && other.line
+                                  ? std::abs(cross(normalized(o.b - o.a), other.a - o.a)) < slack && std::abs(cross(normalized(o.b - o.a), other.b - o.a)) < slack
+                                  : !o.line && !other.line && length(o.c - other.c) < slack && std::abs(o.r - other.r) < slack;
+            if (same) { // on one line: cut where the other one ends
+                cutAt(other.a);
+                cutAt(other.b);
+            }
+        }
+        std::sort(cuts.begin(), cuts.end(), [](const auto& p, const auto& q) { return p.first < q.first; });
+        size_t from = 0;
+        for (size_t k = 1; k < cuts.size(); ++k) {
+            if (cuts[k].first - cuts[from].first <= slack) {
+                if (k + 1 == cuts.size()) {
+                    if (!pieces.empty() && pieces.back().curve == i) {
+                        pieces.back().to = cuts[k].second;
+                    }
+                }
+                continue;
+            }
+            const double t = 0.5 * (cuts[k].first + cuts[from].first);
+            if (least < most && (t < least || t > most)) {
+                from = k;
+                continue;
+            }
+            P2 middle = o.a + normalized(o.b - o.a) * t;
+            if (!o.line) {
+                const double a = angleOf(o.a - o.c) + (o.ccw ? t : -t) / o.r;
+                middle = o.c + P2{std::cos(a), std::sin(a)} * o.r;
+            }
+            // A little further from the outline: what closes at just this distance is closed.
+            const P2 p = middle + perpendicular(heading(o, middle)) * (distance > 0.0 ? -nudge : nudge);
+            bool clear = pointInPolygon(p, polygon) == (distance < 0.0);
+            for (size_t j = 0; j < n && clear; ++j) {
+                clear = distanceTo(source[j], p) >= wide + 0.5 * nudge &&
+                        (points[j].empty() || j == i || (j + 1) % n == i || !pointInPolygon(p, points[j]));
+            }
+            const Piece piece{i, cuts[from].second, cuts[k].second};
+            const bool twice = clear && std::any_of(pieces.begin(), pieces.end(), [&](const Piece& q) { // two sides on one line
+                return length(q.from - piece.from) < 2.0 * slack && length(q.to - piece.to) < 2.0 * slack && drawn[q.curve].line == o.line &&
+                       (o.line || (length(drawn[q.curve].c - o.c) < slack && drawn[q.curve].ccw == o.ccw));
+            });
+            if (clear && !twice) {
+                pieces.push_back(piece);
+            }
+            from = k;
+        }
+    }
+    if (pieces.empty()) {
+        return Offsets::None;
+    }
+    // One behind the other.
+    std::vector<size_t> order{0};
+    std::vector<bool> used(pieces.size(), false);
+    used[0] = true;
+    const double near = 10.0 * slack;
+    while (order.size() < pieces.size()) {
+        const P2 end = pieces[order.back()].to;
+        size_t best = pieces.size();
+        for (size_t j = 0; j < pieces.size(); ++j) {
+            if (!used[j] && length(pieces[j].from - end) < near && (best == pieces.size() || length(pieces[j].from - end) < length(pieces[best].from - end))) {
+                best = j;
+            }
+        }
+        if (best == pieces.size()) {
+            break;
+        }
+        used[best] = true;
+        order.push_back(best);
+    }
+    if (length(pieces[order.back()].to - pieces[order.front()].from) > near) {
+        return Offsets::Unknown;
+    }
+    if (order.size() < pieces.size()) {
+        return Offsets::None; // another outline beside it
+    }
+    const auto goesOn = [&](size_t a, size_t b) { // two pieces of one curve, or of two that came to lie on one line
+        if (a == b) {
+            return true;
+        }
+        const OffsetCurve &e = drawn[a], &f = drawn[b];
+        return e.line && f.line && dot(e.b - e.a, f.b - f.a) > 0.0 && std::abs(cross(normalized(e.b - e.a), f.a - e.a)) < slack &&
+               std::abs(cross(normalized(e.b - e.a), f.b - e.a)) < slack && (a + 1) % n != b;
+    };
+    std::vector<std::pair<size_t, P2>> sides;
+    for (const size_t k : order) {
+        if (!sides.empty() && goesOn(sides.back().first, pieces[k].curve)) {
+            sides.back().second = pieces[k].to;
+        } else {
+            sides.emplace_back(pieces[k].curve, pieces[k].to);
+        }
+    }
+    while (sides.size() > 1 && goesOn(sides.back().first, sides.front().first)) {
+        sides.back().second = sides.front().second;
+        sides.erase(sides.begin());
+        if (sides.back().first > sides.front().first) {
+            break;
+        }
+    }
+    std::rotate(sides.begin(), std::min_element(sides.begin(), sides.end(), [](const auto& a, const auto& b) { return a.first < b.first; }),
+                sides.end());
+    keep.clear();
+    ends.clear();
+    for (const auto& [curve, end] : sides) {
+        if (std::find(keep.begin(), keep.end(), curve) != keep.end()) {
+            return Offsets::None;
+        }
+        keep.push_back(curve);
+        ends.push_back(end);
+    }
+    return keep.size() < 2 ? Offsets::None : Offsets::Found;
+}
+
 } // namespace
 
 std::vector<Id> offset(Sketch& s, const std::vector<Id>& curves, double distance, bool addDimensions) {
@@ -1965,7 +2298,18 @@ std::vector<Id> offset(Sketch& s, const std::vector<Id>& curves, double distance
         }
         std::vector<size_t> keep(chain.size());
         std::iota(keep.begin(), keep.end(), size_t{0});
-        ChainOffset made = offsetWithoutVanished(s, chain, keep, closed, distance, tol);
+        std::vector<OffsetCurve> before;
+        for (const Step& st : chain) {
+            before.push_back(asItIs(s, st));
+        }
+        const bool simple = !crosses(before, closed, tol);
+        std::vector<P2> ends;
+        const Offsets outline = closed && simple ? offsetOutline(s, chain, distance, tol, keep, ends) : Offsets::Unknown;
+        if (outline == Offsets::None) {
+            return {};
+        }
+        ChainOffset made = outline == Offsets::Found ? offsetOf(s, chain, keep, closed, distance, tol, &ends)
+                                                     : offsetWithoutVanished(s, chain, keep, closed, distance, tol);
         if (!made.possible) {
             return {};
         }
@@ -1973,11 +2317,7 @@ std::vector<Id> offset(Sketch& s, const std::vector<Id>& curves, double distance
         const std::vector<bool>&joined = made.joined, &smooth = made.smooth;
         const size_t n = out.size();
         // Past a narrow neck the offset of one side crosses the other's: it would be several outlines.
-        std::vector<OffsetCurve> before;
-        for (const Step& st : chain) {
-            before.push_back(asItIs(s, st));
-        }
-        if (crosses(out, closed, tol) && !crosses(before, closed, tol)) {
+        if (simple && (crosses(out, closed, tol) || (closed && !isOffsetOf(out, before, distance, tol)))) {
             return {};
         }
         // Build the curves.

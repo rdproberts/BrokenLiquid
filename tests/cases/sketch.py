@@ -260,3 +260,42 @@ def case_letters_that_overlap_are_one_shape():
         return part.volume
     for letters in ("MM", "ZZ", "PD", "44"):
         same(word(letters, 3, 0), word(letters, 3, 1e-4), 0.05)
+
+
+def case_an_offset_past_the_middle_is_refused():
+    waist = [(0, 0), (20, 0), (20, 8), (30, 8), (30, 0), (50, 0), (50, 20), (30, 20), (30, 12), (20, 12), (20, 20), (0, 20)]
+    ladder = [(0, 0), (10, 0), (10, 15), (30, 15), (30, 0), (40, 0), (40, 40), (30, 40), (30, 25), (10, 25), (10, 40), (0, 40)]
+    steps = [(0, 0), (45, 0), (45, 14), (38, 14), (38, 11), (25, 11), (25, 28), (17, 28), (17, 34), (0, 34)]
+    part = bl.new_part()
+    # Refused where nothing is left, or more than one outline.
+    for outline, distance in ((waist, -12), (waist, -3), (ladder, -7), (ladder, -12)):
+        s = part.sketch()
+        lines = list(s.polyline(outline, closed=True))
+        refused(s.offset, lines, distance)
+        assert len(s.curves) == len(lines)
+
+    def away(p, a, b):
+        t = ((p[0] - a[0]) * (b[0] - a[0]) + (p[1] - a[1]) * (b[1] - a[1])) / math.dist(a, b) ** 2
+        t = max(0, min(1, t))
+        return math.dist(p, (a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1])))
+
+    # And where some of it goes, what is left is as far from the shape everywhere.
+    room = [(0, 0), (40, 0), (40, -12), (60, -12), (60, 30), (40, 30), (40, 18), (24, 18), (24, 24), (0, 24)]
+    for outline, distance, count in ((waist, -1.5, 12), (ladder, -4, 12), (steps, 2, 10), (steps, -2, 10), (steps, 15, 8),
+                                     (room, -7, 10), (room, 7, 10), (room, 9, 8)):
+        s = part.sketch()
+        made = s.offset(list(s.polyline(outline, closed=True)), distance)
+        assert len(made) == count, (distance, len(made))
+        for line in made:
+            a, b = line.start.xy, line.end.xy
+            for k in range(9):
+                p = (a[0] + (b[0] - a[0]) * k / 8, a[1] + (b[1] - a[1]) * k / 8)
+                assert min(away(p, x, y) for x, y in zip(outline, outline[1:] + outline[:1])) > abs(distance) - 1e-5
+
+
+def case_a_text_has_words():
+    s = bl.new_part().sketch()
+    text = s.text("BL", at=(0, 0))
+    for nothing in ("", "  \n"):
+        refused(setattr, text, "words", nothing)
+    assert text.words == "BL"

@@ -697,6 +697,9 @@ void defineSketch(py::module_& m) {
         .def_property(
             "words", [](const PyText& t) { return textOf(t).text; },
             [](const PyText& t, const std::string& words) {
+                if (words.find_first_not_of(" \t\r\n") == std::string::npos) {
+                    throw Error("A text needs words: delete() takes it away.");
+                }
                 changeText(t, "Text", [&](::bl::sketch::Text& x) { x.text = words; });
             },
             "What it says; lines are split at \"\\n\".")

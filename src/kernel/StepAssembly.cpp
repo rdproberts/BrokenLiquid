@@ -23,6 +23,7 @@
 #include <chrono>
 #include <cmath>
 #include <map>
+#include <set>
 
 namespace bl::kernel {
 namespace {
@@ -38,25 +39,45 @@ std::string nameOf(const TDF_Label& label) {
 
 bool isRigid(const gp_Trsf& t) { return !t.IsNegative() && std::abs(t.ScaleFactor() - 1.0) < 1e-9; }
 
+// Reads the assemblies of a file into groups, each once, and the parts in them.
 class Walker {
 public:
     explicit Walker(StepAssembly& out) : m_out(out) {}
 
-    void walk(const TDF_Label& label, const TopLoc_Location& at, const std::string& name, int depth) {
-        if (depth > 64) {
-            return; // an assembly that contains itself (a damaged file)
-        }
+    // One use of a part or an assembly, which sits at `at` in `group`.
+    void walk(const TDF_Label& label, const TopLoc_Location& at, const std::string& name, StepGroup& group) {
         TDF_Label part = label;
         if (XCAFDoc_ShapeTool::IsReference(label)) {
             XCAFDoc_ShapeTool::GetReferredShape(label, part);
         }
+        TCollection_AsciiString text;
+        TDF_Tool::Entry(part, text);
+        const std::string entry = text.ToCString();
+        const gp_Trsf placed = at.Transformation();
+        const bool rigid = isRigid(placed);
         if (XCAFDoc_ShapeTool::IsAssembly(part)) {
             m_out.structured = true;
+            if (const auto known = m_groups.find(entry); rigid && known != m_groups.end()) {
+                group.uses.push_back({true, known->second, name, placed});
+                return;
+            }
+            if (!m_open.insert(entry).second) {
+                return; // an assembly that contains itself (a damaged file)
+            }
+            // A mirrored or scaled assembly cannot be placed: its parts, made that way, stand in for it.
+            StepGroup inside{nameOf(part), {}};
             NCollection_Sequence<TDF_Label> children;
             XCAFDoc_ShapeTool::GetComponents(part, children, false);
             for (int i = 1; i <= children.Length(); ++i) {
                 const TDF_Label& child = children.Value(i);
-                walk(child, at * XCAFDoc_ShapeTool::GetLocation(child), nameOf(child), depth + 1);
+                const TopLoc_Location there = XCAFDoc_ShapeTool::GetLocation(child);
+                walk(child, rigid ? there : at * there, nameOf(child), rigid ? inside : group);
+            }
+            m_open.erase(entry);
+            if (rigid && !inside.uses.empty()) {
+                m_groups.emplace(entry, m_out.groups.size());
+                group.uses.push_back({true, m_out.groups.size(), name, placed});
+                m_out.groups.push_back(std::move(inside));
             }
             return;
         }
@@ -64,40 +85,45 @@ public:
         if (shape.IsNull()) {
             return;
         }
-        const gp_Trsf placed = at.Transformation();
-        StepInstance instance;
-        instance.name = name;
-        if (isRigid(placed)) {
-            TCollection_AsciiString entry;
-            TDF_Tool::Entry(part, entry);
-            const auto [known, fresh] = m_parts.try_emplace(entry.ToCString(), m_out.parts.size());
+        if (rigid) {
+            const auto [known, fresh] = m_parts.try_emplace(entry, m_out.parts.size());
             if (fresh) {
                 m_out.parts.push_back({nameOf(part), shape, colorsAt(part)});
             }
-            instance.part = known->second;
-            instance.at = placed;
-        } else {
-            // Mirrored or scaled: a part of its own, with that built into its geometry.
-            BRepBuilderAPI_Transform moved(shape, placed, true);
-            if (!moved.IsDone()) {
-                return;
-            }
-            instance.part = m_out.parts.size();
-            ShapeColors colors = colorsAt(part);
-            for (auto& [face, color] : colors.faces) {
-                face = TopoDS::Face(moved.ModifiedShape(face));
-            }
-            m_out.parts.push_back({nameOf(part), moved.Shape(), std::move(colors)});
+            group.uses.push_back({false, known->second, name, placed});
+            return;
         }
-        m_out.instances.push_back(std::move(instance));
+        // Mirrored or scaled: a part of its own, with that built into its geometry.
+        BRepBuilderAPI_Transform moved(shape, placed, true);
+        if (!moved.IsDone()) {
+            return;
+        }
+        ShapeColors colors = colorsAt(part);
+        for (auto& [face, color] : colors.faces) {
+            face = TopoDS::Face(moved.ModifiedShape(face));
+        }
+        group.uses.push_back({false, m_out.parts.size(), name, gp_Trsf()});
+        m_out.parts.push_back({nameOf(part), moved.Shape(), std::move(colors)});
+    }
+
+    // Every part of a group and of those in it, placed on its own.
+    void place(const StepGroup& group, const gp_Trsf& at) {
+        for (const StepGroup::Use& use : group.uses) {
+            if (use.group) {
+                place(m_out.groups[use.index], at * use.at);
+            } else {
+                m_out.instances.push_back({use.index, use.name, at * use.at});
+            }
+        }
     }
 
 private:
     StepAssembly& m_out;
-    std::map<std::string, size_t> m_parts; // by label entry
+    std::map<std::string, size_t> m_parts, m_groups; // by label entry
+    std::set<std::string> m_open;                    // assemblies being read
 };
 
-void writeStep(const std::string& name, const std::vector<ExportPart>& parts, const std::vector<StepInstance>& instances,
+void writeStep(const std::string& name, const std::vector<ExportPart>& parts, const std::vector<StepGroup>& groups,
                const std::filesystem::path& file, ExportResult& result) {
     Handle(TDocStd_Document) doc;
     XCAFApp_Application::GetApplication()->NewDocument("MDTV-XCAF", doc);
@@ -146,16 +172,24 @@ void writeStep(const std::string& name, const std::vector<ExportPart>& parts, co
         }
         labels.push_back(label);
     }
-    const TDF_Label root = shapes->NewShape();
-    setName(root, name);
-    for (const StepInstance& i : instances) {
-        if (labels[i.part].IsNull()) {
-            continue;
+    std::vector<TDF_Label> assemblies;
+    for (const StepGroup& group : groups) { // those inside another come before it
+        TDF_Label root;
+        for (const StepGroup::Use& use : group.uses) {
+            const TDF_Label& what = use.group ? assemblies[use.index] : labels[use.index];
+            if (what.IsNull()) {
+                continue;
+            }
+            if (root.IsNull()) {
+                root = shapes->NewShape();
+                setName(root, assemblies.size() + 1 == groups.size() ? name : group.name);
+            }
+            const TDF_Label component = shapes->AddComponent(root, what, TopLoc_Location(use.at));
+            if (!component.IsNull()) {
+                setName(component, use.name);
+            }
         }
-        const TDF_Label component = shapes->AddComponent(root, labels[i.part], TopLoc_Location(i.at));
-        if (!component.IsNull()) {
-            setName(component, i.name);
-        }
+        assemblies.push_back(root);
     }
     shapes->UpdateAssemblies();
 
@@ -179,17 +213,28 @@ void writeStep(const std::string& name, const std::vector<ExportPart>& parts, co
 StepAssembly assemblyOf(const ImportResult& imported) {
     StepAssembly out;
     Walker walker(out);
+    StepGroup whole;
     for (const ImportedRoot& root : imported.roots) {
         if (!root.label.IsNull()) {
-            walker.walk(root.label, XCAFDoc_ShapeTool::GetLocation(root.label), root.name, 0);
+            walker.walk(root.label, XCAFDoc_ShapeTool::GetLocation(root.label), root.name, whole);
         }
     }
+    if (whole.uses.size() == 1 && whole.uses.front().group) { // the file is one assembly: that is the whole
+        const gp_Trsf at = whole.uses.front().at;
+        whole = std::move(out.groups.back());
+        out.groups.pop_back();
+        for (StepGroup::Use& use : whole.uses) {
+            use.at = at * use.at;
+        }
+    }
+    walker.place(whole, gp_Trsf());
+    out.groups.push_back(std::move(whole));
     return out;
 }
 
 ExportResult exportAssembly(const std::string& name, const std::vector<ExportPart>& parts,
                             const std::vector<StepInstance>& instances, const std::filesystem::path& file,
-                            ExportFormat format, const ExportOptions& options) {
+                            ExportFormat format, const ExportOptions& options, const std::vector<StepGroup>& groups) {
     if (format != ExportFormat::Step) {
         std::vector<ExportBody> bodies;
         for (const StepInstance& i : instances) {
@@ -218,7 +263,14 @@ ExportResult exportAssembly(const std::string& name, const std::vector<ExportPar
         return result;
     }
     try {
-        writeExport(file, result, [&](const std::filesystem::path& to) { writeStep(name, parts, instances, to, result); });
+        std::vector<StepGroup> tree = groups;
+        if (tree.empty()) {
+            tree.emplace_back();
+            for (const StepInstance& i : instances) {
+                tree.back().uses.push_back({false, i.part, i.name, i.at});
+            }
+        }
+        writeExport(file, result, [&](const std::filesystem::path& to) { writeStep(name, parts, tree, to, result); });
     } catch (const Standard_Failure& f) {
         result.ok = false;
         result.error = std::string("Geometry kernel error: ") + f.what();

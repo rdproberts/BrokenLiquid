@@ -15,6 +15,7 @@
 
 #include <spdlog/spdlog.h>
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cmath>
@@ -41,6 +42,30 @@ double massOf(const View& view) {
         }
     }
     return mass;
+}
+
+// Whether a detail view's circle has a line of its parent in it.
+bool showsLines(const View& v) {
+    return std::ranges::any_of(v.projection->lines, [&v](const ViewLine& l) {
+        return !(l.hidden() && !v.hiddenLines) && !(l.kind == LineKind::Tangent && !v.tangentLines) &&
+               !clippedToCircle(l.curve, v.center, v.radius).empty();
+    });
+}
+
+// Whether all of the view a section view cuts is on one side of the cutting line.
+bool cutsBeside(const View& v, const View* parent) {
+    if (!parent || !parent->projection || parent->projection->box.isEmpty()) {
+        return false;
+    }
+    const Box2& box = parent->projection->box;
+    const P2 along = sketch::normalized(v.to - v.from);
+    double least = 1e300, most = -1e300;
+    for (const P2 corner : {P2{box.x0, box.y0}, P2{box.x1, box.y0}, P2{box.x0, box.y1}, P2{box.x1, box.y1}}) {
+        const double side = sketch::cross(along, corner - v.from);
+        least = std::min(least, side);
+        most = std::max(most, side);
+    }
+    return least > -1e-6 || most < 1e-6;
 }
 
 // The direction, alignment, scale and model of every view, parents first.
@@ -227,6 +252,12 @@ void refresh(DrawingModel& model) {
                     v.state = ViewState::Warning;
                     v.message = v.kind == ViewKind::Section ? QObject::tr("The cutting line leaves nothing to show.")
                                                             : QObject::tr("The model has no visible bodies.");
+                } else if (v.kind == ViewKind::Detail && !showsLines(v)) {
+                    v.state = ViewState::Warning;
+                    v.message = QObject::tr("There is nothing in the circle: move it onto a line of the view, or make it larger.");
+                } else if (v.kind == ViewKind::Section && v.projection->cuts.empty() && cutsBeside(v, sheet.view(v.parent))) {
+                    v.state = ViewState::Warning;
+                    v.message = QObject::tr("The cutting line runs beside the model: nothing is cut.");
                 } else if (v.kind != ViewKind::Model && v.state != ViewState::Failed) {
                     v.state = ViewState::Ok;
                     v.message.clear();

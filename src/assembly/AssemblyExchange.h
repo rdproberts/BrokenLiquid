@@ -1,7 +1,7 @@
 #pragma once
 
-// Assemblies in and out of exchange formats (PLAN.md 9.2): a STEP assembly becomes part files and
-// the assembly that places them.
+// Assemblies in and out of exchange formats (PLAN.md 9.2): a STEP assembly becomes part files, a file for
+// each assembly in it, and the assembly that places them.
 
 #include "assembly/AssemblyModel.h"
 #include "kernel/StepAssembly.h"
@@ -16,11 +16,11 @@ struct ImportedAssembly {
     bool ok = false;
     QString error;
     AssemblyModel model; // not rebuilt; every component fixed where the file has it
-    QStringList files;   // the part files written
+    QStringList files;   // written: the parts, then the sub-assemblies
 };
 
-// Writes a part file into `folder` for each part of `step` and places them. Files that are there
-// already are never overwritten (a part gets another name). `name` is for parts without one.
+// Writes a file into `folder` for each part and each assembly inside `step` and places them. Files that are
+// there already are never overwritten (a part gets another name).
 ImportedAssembly importStepAssembly(const kernel::StepAssembly& step, const QString& sourceFile, const QString& folder,
                                     const Units& units);
 
@@ -32,6 +32,7 @@ QString importFolderFor(const QString& sourceFile);
 struct AssemblyExport {
     std::vector<kernel::ExportPart> parts;
     std::vector<kernel::StepInstance> instances;
+    std::vector<kernel::StepGroup> groups; // its sub-assemblies, each after those in it; the last is the whole
 };
 AssemblyExport exportOf(const AssemblyModel& model, bool detached);
 

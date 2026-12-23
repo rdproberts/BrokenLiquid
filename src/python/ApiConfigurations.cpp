@@ -2,6 +2,7 @@
 
 #include "doc/Configurations.h"
 #include "doc/Equations.h"
+#include "doc/Rebuild.h"
 
 namespace bl::python {
 namespace {
@@ -41,6 +42,23 @@ doc::Configuration rowOf(const PyPart& p, const std::string& name, const py::dic
     return row;
 }
 
+// Builds the row `name` aside, and says what does not build with it: a row is otherwise built when it is chosen.
+void warnOfRow(const PyPart& p, const QString& name) {
+    const doc::PartModel& m = p.part().model();
+    QStringList bad;
+    if (m.activeConfiguration == name) {
+        bad = doc::partProblems(m);
+    } else {
+        doc::PartModel trial = m;
+        trial.activeConfiguration = name;
+        doc::rebuild(trial, &m);
+        bad = doc::partProblems(trial);
+    }
+    if (!bad.isEmpty()) {
+        warn(QStringLiteral("%1 does not build. %2").arg(name, bad.join(QLatin1Char(' '))));
+    }
+}
+
 } // namespace
 
 void defineConfigurations(py::class_<PyPart, PyDocument>& cls) {
@@ -71,24 +89,32 @@ void defineConfigurations(py::class_<PyPart, PyDocument>& cls) {
                 return true;
             });
         }, "Read or switch the current configuration by name.")
-    .def("add_configuration", [](const PyPart& p, const std::string& name, const py::dict& overrides) {
+    .def("add_configuration", [](const PyPart& p, const std::string& name, const py::dict& overrides, bool check) {
         auto rows = p.part().model().configurations;
         rows.push_back(rowOf(p, name, overrides));
         replace(p, std::move(rows));
-    }, "name"_a, "overrides"_a = py::dict(),
+        if (check) {
+            warnOfRow(p, q(name));
+        }
+    }, "name"_a, "overrides"_a = py::dict(), py::kw_only(), "check"_a = true,
        "Add a row. Keys are dimensions (numeric lengths in mm), variables, suppress:Feature, material or "
-       "property:Name. For example, add_configuration('Short', {'Box1.Width': 20, 'suppress:Hole1': True}).")
-    .def("set_configuration", [](const PyPart& p, const std::string& name, const py::dict& overrides) {
+       "property:Name. For example, add_configuration('Short', {'Box1.Width': 20, 'suppress:Hole1': True}). "
+       "It is built once, with a warning if something in it fails; check=False leaves that until it is chosen.")
+    .def("set_configuration", [](const PyPart& p, const std::string& name, const py::dict& overrides, bool check) {
         auto rows = p.part().model().configurations;
         for (auto& row : rows) {
             if (row.name == q(name)) {
                 row = rowOf(p, name, overrides);
                 replace(p, std::move(rows));
+                if (check) {
+                    warnOfRow(p, q(name));
+                }
                 return;
             }
         }
         throw Error("Choose an existing configuration.");
-    }, "name"_a, "overrides"_a, "Replace the overrides of a row. Omitted cells inherit the part values.")
+    }, "name"_a, "overrides"_a, py::kw_only(), "check"_a = true,
+       "Replace the overrides of a row. Omitted cells inherit the part values. `check` as in add_configuration().")
     .def("delete_configuration", [](const PyPart& p, const std::string& name) {
         auto rows = p.part().model().configurations;
         if (!std::erase_if(rows, [&](const auto& row) { return row.name == q(name); })) {

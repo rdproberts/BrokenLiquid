@@ -287,6 +287,12 @@ QString motorError(const AssemblyModel& model, const Motor& motor) {
     return {};
 }
 
+bool studyNameTaken(const AssemblyModel& model, const QUuid& id, const QString& name) {
+    return std::ranges::any_of(model.studies, [&](const MotionStudy& s) {
+        return s.id != id && s.name.trimmed().compare(name.trimmed(), Qt::CaseInsensitive) == 0;
+    });
+}
+
 QString studyError(const AssemblyModel& model, const MotionStudy& study) {
     if (study.name.trimmed().isEmpty() || !(study.seconds > 0) || study.fps < 1 ||
         study.fps > 1000 || study.seconds * study.fps > 100000) {

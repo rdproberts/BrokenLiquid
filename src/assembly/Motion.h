@@ -7,6 +7,8 @@
 namespace bl::assembly {
 
 const MotionStudy* studyOf(const AssemblyModel& model, const QUuid& id);
+// Whether another study than `id` has this name.
+bool studyNameTaken(const AssemblyModel& model, const QUuid& id, const QString& name);
 QString motorError(const AssemblyModel& model, const Motor& motor);
 QString studyError(const AssemblyModel& model, const MotionStudy& study);
 

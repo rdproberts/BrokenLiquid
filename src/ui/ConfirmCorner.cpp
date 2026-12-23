@@ -22,6 +22,8 @@ ConfirmCorner::ConfirmCorner(QWidget* viewport)
     m_cancel->setText(QStringLiteral("✖"));
     m_ok->setToolTip(tr("OK (Enter; Ctrl+Enter while typing in a box)"));
     m_cancel->setToolTip(tr("Cancel (Esc)"));
+    m_ok->setAccessibleName(tr("OK"));
+    m_cancel->setAccessibleName(tr("Cancel"));
     for (QToolButton* b : {m_ok, m_cancel}) {
         b->setFixedSize(34, 30);
         b->setAutoRaise(true);

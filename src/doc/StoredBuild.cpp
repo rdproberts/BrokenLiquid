@@ -38,6 +38,14 @@ QByteArray keyOf(const QByteArray& modelJson) {
     return hash.result();
 }
 
+// Of what is stored: shapes read from bytes that a bad disk or a broken download changed can be anything.
+QByteArray sumOf(const QByteArray& data, const QByteArray& shapes) {
+    QCryptographicHash hash(QCryptographicHash::Sha1); // against accidents, so the quick one will do
+    hash.addData(data);
+    hash.addData(shapes);
+    return hash.result();
+}
+
 // One description of what is stored, for writing and for reading.
 class Writer {
 public:
@@ -446,7 +454,8 @@ QByteArray packed(const PartModel& model, const QByteArray& key, int first) {
     QByteArray out;
     QDataStream stream(&out, QIODevice::WriteOnly);
     stream.setVersion(QDataStream::Qt_6_5);
-    stream << key << data << QByteArray::fromStdString(shapes);
+    const QByteArray made = QByteArray::fromStdString(shapes);
+    stream << key << sumOf(data, made) << data << made;
     return out;
 }
 
@@ -491,14 +500,18 @@ bool unpackBuild(PartModel& model, const QByteArray& stored, const QByteArray& m
     const auto started = std::chrono::steady_clock::now();
     PartModel with = model;
     try {
-        QByteArray key, data, shapes;
+        QByteArray key, sum, data, shapes;
         QDataStream stream(stored);
         stream.setVersion(QDataStream::Qt_6_5);
         stream >> key;
         if (key != keyOf(modelJson)) { // built in another way, or changed by hand
             return false;
         }
-        stream >> data >> shapes;
+        stream >> sum >> data >> shapes;
+        if (stream.status() != QDataStream::Ok || sum != sumOf(data, shapes)) {
+            spdlog::warn("what the part's features made is damaged in the file: the part is built again");
+            return false;
+        }
         Reader reader(data, shapes);
         int first = 0;
         putAll(reader, with, first);

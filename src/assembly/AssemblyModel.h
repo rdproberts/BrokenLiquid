@@ -70,6 +70,8 @@ struct Component {
     std::shared_ptr<const AssemblyModel> rigid; // flexible: that as its file has it; `opened` is it as one part
     ComponentState state = ComponentState::Ok;
     QString message; // why it is missing or failed, or what is missing in a sub-assembly
+    QString instead; // its file was gone and `file` was found in its place: which, and why that one. Told until
+                     // the assembly is opened again
     int freedom = 6; // degrees of freedom the mates leave (0 for fixed components)
     // A copy a component pattern made (not stored; made again by every rebuild, with the same id).
     QUuid pattern;    // null: the user's own component
@@ -189,13 +191,23 @@ struct ComponentPattern {
     std::vector<Skip> skip;
     bool skips(const QUuid& seed, int copy) const;
     void leaveOut(const QUuid& seed, int copy);
+    // Copies hidden while what they copy is shown, or the other way round; the others go with it.
+    struct Look {
+        int copy = 0;
+        QUuid seed;
+        bool hidden = false;
+        bool operator==(const Look&) const = default;
+    };
+    std::vector<Look> looks;
+    bool hides(const Component& seed, int copy) const;
 
     // Filled by the rebuild.
     QString message; // why it made no copies, or which mirrored copies are turned over instead
 
     bool sameInput(const ComponentPattern& o) const {
         return id == o.id && name == o.name && kind == o.kind && seeds == o.seeds && direction == o.direction &&
-               reverse == o.reverse && count == o.count && spacing == o.spacing && suppressed == o.suppressed && skip == o.skip;
+               reverse == o.reverse && count == o.count && spacing == o.spacing && suppressed == o.suppressed && skip == o.skip &&
+               looks == o.looks;
     }
 };
 
@@ -337,6 +349,9 @@ QString explodedViewName(const AssemblyModel& model);
 
 // Whether another component than `own` has the name.
 bool nameTaken(const AssemblyModel& model, const QString& name, const QUuid& own = {});
+
+// Hides (true) or shows (false) components. Copies a pattern makes that are not named go with what they copy.
+void setHidden(AssemblyModel& model, const std::map<QUuid, bool>& hidden);
 
 // Deletes the components with the mates to them and the copies patterns make of them; a pattern left
 // with nothing to copy goes too. A copy a pattern makes is left out of the pattern from then on.

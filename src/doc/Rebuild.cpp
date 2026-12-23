@@ -688,6 +688,15 @@ std::vector<std::pair<sketch::Id, sketch::P2>> holeCentres(const sketch::Sketch&
     return out;
 }
 
+// The circles of a sketch with points that no point is in the middle of: holes go at the points alone.
+static int undrilledCircles(const sketch::Sketch& s) {
+    const auto centres = holeCentres(s);
+    return static_cast<int>(std::ranges::count_if(s.curves(), [&](const sketch::Curve& c) {
+        const sketch::Point* q = c.type == sketch::CurveType::Circle && !c.construction ? s.point(c.center) : nullptr;
+        return q && std::ranges::none_of(centres, [q](const auto& at) { return std::hypot(at.second.x - q->x, at.second.y - q->y) < 1e-6; });
+    }));
+}
+
 std::vector<kernel::NamedShape> holeTools(const SketchFeature& sk, const HoleParams& p, const BuildState& state,
                                           const std::string& featureKey, int* missing, QString* error,
                                           std::vector<gp_Ax1>* axes, std::vector<double>* lengths) {
@@ -2582,6 +2591,8 @@ void buildCombine(Feature& f, BuildState& state) {
     }
     if (tools.empty()) {
         setError(f, p.tools.empty() ? tr("Choose the bodies to combine with the main body.")
+                    : std::ranges::all_of(p.tools, [&p](const QUuid& id) { return id == p.target; })
+                                    ? tr("A body cannot be combined with itself. Choose another one.")
                                     : tr("The bodies to combine are gone. Edit the feature and choose them again."));
         return;
     }
@@ -3043,7 +3054,8 @@ struct CopyJob {
     QUuid seed;
     PatternMoves moves;
 };
-constexpr int kNested = 50'000; // copy k of a copied pattern, in copy n: k * this + n
+constexpr std::int64_t kNested = 50'000; // copy k of a copied pattern, in copy n: k * this + n
+constexpr int kDeepest = 3;              // copied patterns within each other: that fits in the numbers
 
 // The jobs for copying `seeds` by `moves`, in the order of the history: a fillet's copies go on the copies of
 // what it rounds. None, with `why`, if a feature is gone or not built.
@@ -3072,8 +3084,8 @@ std::optional<std::vector<CopyJob>> copyJobs(const PartModel& m, std::vector<QUu
             *why = tr("%1 copies bodies, not features. Copy its bodies instead.").arg(seed->name);
             return std::nullopt;
         }
-        if (depth >= 3) {
-            *why = tr("%1 is a pattern of a pattern of a pattern. That is as deep as they go.").arg(seed->name);
+        if (depth >= kDeepest) {
+            *why = tr("This would be a pattern of patterns five deep. Four is as deep as they go.");
             return std::nullopt;
         }
         const auto before = at > 0 ? m.features[static_cast<size_t>(at - 1)].after : nullptr;
@@ -3104,7 +3116,7 @@ std::optional<std::vector<CopyJob>> copyJobs(const PartModel& m, std::vector<QUu
             CopyJob all{job.seed, {}};
             for (const auto& [n, move] : moves) {
                 for (const auto& [k, first] : job.moves) {
-                    if (n >= kNested || k >= std::numeric_limits<int>::max() / kNested) {
+                    if (n >= kNested || k >= std::numeric_limits<std::int64_t>::max() / kNested) {
                         *why = tr("%1 has too many copies to be copied.").arg(seed->name);
                         return std::nullopt;
                     }
@@ -3189,7 +3201,7 @@ bool copyChanges(const PartModel& m, const Feature& f, const Feature& seed, cons
         return false;
     }
     const std::string key = namingKey(f.id);
-    const auto moved = [&](const kernel::NamedShape& shape, int n, const gp_Trsf& move, std::string* error) {
+    const auto moved = [&](const kernel::NamedShape& shape, std::int64_t n, const gp_Trsf& move, std::string* error) {
         return kernel::transformed(shape, move, [prefix = key + "/" + std::to_string(n) + "/"](const std::string& name) { return prefix + name; }, error);
     };
     std::string error;
@@ -3537,6 +3549,11 @@ void buildHole(PartModel& m, Feature& f, int index, BuildState& state) {
         f.state = FeatureState::Warning;
         f.message = missed == 1 ? tr("A hole misses the body and cuts nothing.")
                                 : tr("%1 holes miss the body and cut nothing.").arg(missed);
+    } else if (const int left = undrilledCircles(sk->sketch); left > 0) {
+        f.state = FeatureState::Warning;
+        f.message = left == 1 ? tr("The sketch has points, so its circle is not drilled. Put a point in its middle, or make it construction.")
+                              : tr("The sketch has points, so its %1 circles are not drilled. Put points in their middles, or make them "
+                                   "construction.").arg(left);
     }
 }
 
@@ -3688,7 +3705,7 @@ bool copyEdgeFeature(const PartModel& m, const Feature& f, const Feature& seed, 
     const std::string key = namingKey(f.id), seedKey = namingKey(seed.id);
     using ByBody = std::map<int, std::vector<kernel::ChamferEdge>>;
     // The edges of one copy, in the bodies as they are now; false when some are missing.
-    const auto edgesOfCopy = [&](int n, const gp_Trsf& move, const EdgesByPlace& places, ByBody& here) {
+    const auto edgesOfCopy = [&](std::int64_t n, const gp_Trsf& move, const EdgesByPlace& places, ByBody& here) {
         int lost = 0;
         for (const auto& [shape, edges] : found.byBody) {
             for (const kernel::ChamferEdge& e : edges) {
@@ -3756,7 +3773,7 @@ bool copyEdgeFeature(const PartModel& m, const Feature& f, const Feature& seed, 
 bool copyFeature(const PartModel& m, const Feature& f, const Feature& seed, const PatternMoves& moves, BuildState& state, int* missed, QString* why) {
     const std::string key = namingKey(f.id);
     // Instance n's faces: "<pattern>/<n>/<name in the original>".
-    const auto instanceName = [&key](int n) {
+    const auto instanceName = [&key](std::int64_t n) {
         return [prefix = key + "/" + std::to_string(n) + "/"](const std::string& name) { return prefix + name; };
     };
     if (copiedByChange(seed.type)) {
@@ -3788,7 +3805,7 @@ bool copyFeature(const PartModel& m, const Feature& f, const Feature& seed, cons
         }
         // The copies of a tapped hole are tapped too (as deep as the material where each one
         // is: measured before the cut).
-        std::map<int, std::vector<BuiltThread>> threads;
+        std::map<std::int64_t, std::vector<BuiltThread>> threads;
         for (const BuiltThread& t : threadsOf(state, seed.id)) {
             for (const auto& [n, move] : moves) {
                 threads[n].push_back(copiedThread(state, t, move, f.id));
@@ -3811,7 +3828,7 @@ bool copyFeature(const PartModel& m, const Feature& f, const Feature& seed, cons
         // "<pattern>/<n>/<seed>/...", this seed's (another seed's copy n may have cut).
         const std::string prefix = key + "/";
         const std::string seedKey = namingKey(seed.id) + "/";
-        std::set<int> cutting;
+        std::set<std::int64_t> cutting;
         for (const BuiltBody& b : state.bodies) {
             for (const auto& [face, name] : b.shape.faces) {
                 if (name.compare(0, prefix.size(), prefix) != 0) {
@@ -3819,9 +3836,9 @@ bool copyFeature(const PartModel& m, const Feature& f, const Feature& seed, cons
                 }
                 const char* number = name.c_str() + prefix.size();
                 char* end = nullptr;
-                const long n = std::strtol(number, &end, 10);
+                const long long n = std::strtoll(number, &end, 10);
                 if (end != number && *end == '/' && std::string_view(end + 1).starts_with(seedKey)) {
-                    cutting.insert(static_cast<int>(n));
+                    cutting.insert(n);
                 }
             }
         }
@@ -3855,6 +3872,20 @@ bool copyFeature(const PartModel& m, const Feature& f, const Feature& seed, cons
     return true;
 }
 
+// How many of these moves go where another one does, or nowhere.
+int sameMoves(const PatternMoves& moves) {
+    std::vector<gp_XYZ> places{gp_XYZ()};
+    for (const auto& [n, move] : moves) {
+        places.push_back(move.TranslationPart());
+    }
+    int same = 0;
+    for (size_t i = 1; i < places.size(); ++i) {
+        same += std::any_of(places.begin(), places.begin() + static_cast<std::ptrdiff_t>(i),
+                            [&](const gp_XYZ& p) { return (p - places[i]).SquareModulus() < 1e-12; }) ? 1 : 0;
+    }
+    return same;
+}
+
 void buildPattern(PartModel& m, Feature& f, int index, BuildState& state) {
     const PatternParams& p = f.pattern;
     QString why;
@@ -3869,7 +3900,7 @@ void buildPattern(PartModel& m, Feature& f, int index, BuildState& state) {
     }
     const std::string key = namingKey(f.id);
     // Instance n's faces: "<pattern>/<n>/<name in the original>".
-    const auto instanceName = [&key](int n) {
+    const auto instanceName = [&key](std::int64_t n) {
         return [prefix = key + "/" + std::to_string(n) + "/"](const std::string& name) { return prefix + name; };
     };
     int missed = 0;
@@ -3943,6 +3974,9 @@ void buildPattern(PartModel& m, Feature& f, int index, BuildState& state) {
         f.state = FeatureState::Warning;
         f.message = missed == 1 ? tr("A copy misses the body and cuts nothing.")
                                 : tr("%1 copies miss the body and cut nothing.").arg(missed);
+    } else if (const int twice = p.type == PatternType::Linear && p.useDirection2 ? sameMoves(*moves) : 0; twice > 0) {
+        f.state = FeatureState::Warning;
+        f.message = tr("%1 of the copies are where others are, or the original: the two directions are along one line.").arg(twice);
     }
 }
 
@@ -4445,7 +4479,7 @@ std::optional<gp_Pnt> pointOf(const PointParams& p, const BuildState& state, QSt
     return resolvePoint(p.ref, state, why);
 }
 
-std::optional<std::vector<std::pair<int, gp_Trsf>>> patternMoves(const PatternParams& p, const BuildState& state,
+std::optional<std::vector<std::pair<std::int64_t, gp_Trsf>>> patternMoves(const PatternParams& p, const BuildState& state,
                                                                  QString* why) {
     const auto fail = [why](const QString& text) {
         if (why) {
@@ -4458,7 +4492,7 @@ std::optional<std::vector<std::pair<int, gp_Trsf>>> patternMoves(const PatternPa
         return std::nullopt;
     }
     const auto skip = [&p](int n) { return std::find(p.skip.begin(), p.skip.end(), n) != p.skip.end(); };
-    std::vector<std::pair<int, gp_Trsf>> moves;
+    std::vector<std::pair<std::int64_t, gp_Trsf>> moves;
     if (p.type == PatternType::Circular) {
         if (p.count < 2 || p.count > 1000) {
             return fail(tr("A circular pattern needs 2 to 1000 instances."));

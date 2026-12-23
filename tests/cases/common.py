@@ -18,6 +18,15 @@ def refused(call, *args, **kw):
     raise AssertionError(f"accepted: {got!r}")
 
 
+def told(call, *args, **kw):
+    """What the call warns of, one line each."""
+    import warnings
+    with warnings.catch_warnings(record=True) as seen:
+        warnings.simplefilter("always")
+        call(*args, **kw)
+    return "\n".join(str(w.message) for w in seen)
+
+
 def same(a, b, within=1e-6):
     if isinstance(a, (tuple, list)):
         assert len(a) == len(b), (a, b)

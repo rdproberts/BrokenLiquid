@@ -324,3 +324,15 @@ def case_a_pin_through_a_plate_is_one_pin():
     part.cylinder(5, 12, reverse=True)
     said = [t for t in texts(bl.auto_drawing(saved(part, "pin.blpart")))[0] if "\u00d8" in t]
     assert len(said) == 1 and "2" not in said[0].split("\u00d8")[0], said
+
+
+def case_views_of_nothing_are_told():
+    part, _ = block(60, 40, 10)
+    sheet = bl.new_drawing()
+    front = sheet.view(saved(part, "viewed.blpart"), "Front", at=(100, 100))
+    for line in (((40, -30), (40, 30)), ((-40, -30), (-40, 30)), ((-90, 40), (90, 40)), ((-90, -40), (90, -40))):
+        assert "cutting line" in told(front.section, *line), line
+    assert not told(front.section, (0, -30), (0, 30))
+    for centre in ((100, 100), (0, 0)):
+        assert "nothing in the circle" in told(front.detail, centre, 5)
+    assert not told(front.detail, (30, 20), 5)

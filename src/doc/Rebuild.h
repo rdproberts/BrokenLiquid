@@ -105,7 +105,7 @@ std::optional<gp_Ax3> csysOf(const CsysParams& params, const BuildState& state, 
 // Where each copy of a pattern goes: instance number and the move from the original, the
 // original (number 0) and skipped instances left out. Null, with `why`, if a direction is missing
 // or the counts make no sense.
-std::optional<std::vector<std::pair<int, gp_Trsf>>> patternMoves(const PatternParams& params, const BuildState& state,
+std::optional<std::vector<std::pair<std::int64_t, gp_Trsf>>> patternMoves(const PatternParams& params, const BuildState& state,
                                                                  QString* why = nullptr);
 
 

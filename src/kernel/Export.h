@@ -77,5 +77,7 @@ struct MeshTolerance {
 };
 MeshTolerance meshTolerance(const TopoDS_Shape& shape, MeshQuality quality);
 MeshTolerance meshTolerance(const TopoDS_Shape& shape, const ExportOptions& options);
+// The least ExportOptions::tolerance for `shape`: a finer one takes gigabytes. Exports refuse less.
+double finestTolerance(const TopoDS_Shape& shape);
 
 } // namespace bl::kernel

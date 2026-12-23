@@ -104,3 +104,34 @@ def case_standard_sizes_are_read_as_written():
         return
     shank = -bl.open(bolt.path).bounds[0][2]
     assert min(abs(shank - 57.15), abs(shank - 57.15 - 6.35)) < 0.1, shank
+
+
+def case_a_file_used_in_place_of_a_missing_one_is_told():
+    part, _ = block(20, 20, 20)
+    one, two = FOLDER + "lost", FOLDER + "lost2"
+    os.makedirs(one, exist_ok=True)
+    os.makedirs(two, exist_ok=True)
+    part.save(one + "/piece.blpart")
+    a = bl.new_assembly()
+    a.insert(one + "/piece.blpart")
+    a.save(one + "/whole.blasm")
+    a.close()
+    part.close()
+    shutil.copy(one + "/piece.blpart", one + "/copy.blpart")
+    os.remove(one + "/piece.blpart")
+    a = bl.open(one + "/whole.blasm")
+    assert "copy.blpart" in a.components[0].message and a.components[0].path.endswith("copy.blpart")
+    a.rebuild()
+    assert "copy.blpart" in a.components[0].message
+
+
+def case_parts_open_with_changes_are_told_when_saving():
+    part, _ = block(20, 20, 20, name="Box1")
+    path = saved(part, "open.blpart")
+    a = bl.new_assembly()
+    a.insert(path)
+    assert not told(a.save, FOLDER + "holds.blasm")
+    part.set_value("Box1.Width", 30)
+    assert "open.blpart" in told(a.save)
+    part.save()
+    assert not told(a.save)

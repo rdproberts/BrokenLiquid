@@ -59,6 +59,7 @@ public:
         m_more->setObjectName(QStringLiteral("CommandBarMore"));
         m_more->setText(QStringLiteral("\u00BB"));
         m_more->setToolTip(CommandBar::tr("More commands (the window is too narrow for them)"));
+        m_more->setAccessibleName(CommandBar::tr("More commands"));
         m_more->setAutoRaise(true);
         m_more->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Expanding);
         m_more->setPopupMode(QToolButton::InstantPopup);

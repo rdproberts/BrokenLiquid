@@ -3006,7 +3006,7 @@ void MainWindow::exportDocument() {
     watcher->setFuture(QtConcurrent::run(
         [bodies = std::move(bodies), whole = std::move(whole), isPart = d != nullptr, assemblyName, file, f, options] {
             return isPart ? kernel::exportBodies(bodies, file, f, options)
-                          : kernel::exportAssembly(assemblyName, whole.parts, whole.instances, file, f, options);
+                          : kernel::exportAssembly(assemblyName, whole.parts, whole.instances, file, f, options, whole.groups);
         }));
 }
 

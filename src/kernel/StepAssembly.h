@@ -1,7 +1,7 @@
 #pragma once
 
-// The assembly structure of STEP files (PLAN.md 9.2): which parts there are and where each use of
-// them sits. Sub-assemblies are flattened: every part of them is placed on its own.
+// The assembly structure of STEP files (PLAN.md 9.2): which parts there are, which assemblies they make up
+// and where each use of them sits; and every part placed on its own, for what has no assemblies in it.
 
 #include "kernel/Export.h"
 #include "kernel/Import.h"
@@ -29,9 +29,22 @@ struct StepInstance {
     gp_Trsf at;       // rotation and translation
 };
 
+// An assembly in the file: the parts and the assemblies it is made of.
+struct StepGroup {
+    struct Use {
+        bool group = false; // of the assemblies, not of the parts
+        size_t index = 0;
+        std::string name;   // of this use; may be empty
+        gp_Trsf at;         // in the assembly
+    };
+    std::string name; // UTF-8; may be empty
+    std::vector<Use> uses;
+};
+
 struct StepAssembly {
     std::vector<StepPart> parts;
-    std::vector<StepInstance> instances;
+    std::vector<StepInstance> instances; // of the parts, in the whole
+    std::vector<StepGroup> groups;       // each after those in it; the last is the whole
     bool structured = false; // the file says it is an assembly (not just bodies side by side)
 };
 
@@ -44,10 +57,10 @@ struct ExportPart {
     std::vector<ExportBody> bodies;
 };
 
-// Writes an assembly: STEP keeps its structure (each part once, placed by its components); the
-// other formats get every component's bodies in place.
+// Writes an assembly: STEP keeps its structure (each part once, placed by its components, and the assemblies
+// of `groups`, if given); the other formats get every component's bodies in place.
 ExportResult exportAssembly(const std::string& name, const std::vector<ExportPart>& parts,
                             const std::vector<StepInstance>& instances, const std::filesystem::path& file,
-                            ExportFormat format, const ExportOptions& options = {});
+                            ExportFormat format, const ExportOptions& options = {}, const std::vector<StepGroup>& groups = {});
 
 } // namespace bl::kernel

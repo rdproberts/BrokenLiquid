@@ -132,3 +132,26 @@ def case_hidden_bodies_do_not_weigh():
     a = bl.new_assembly()
     a.insert(saved(part, "hidden.blpart"))
     same((part.mass_properties()["mass"], a.mass_properties()["mass"], a.bom()[0]["mass"]), (1, 1, 1))
+
+
+def case_one_copy_is_hidden():
+    a, base, other = bl.new_assembly(), None, None
+    part, _ = block(10, 10, 10)
+    seed = a.insert(saved(part, "seed.blpart"))
+    row = a.linear_pattern(seed, seed.faces(normal="+X")[0], 4, 20)
+    shown = lambda: [not c.hidden for c in a.components]
+    a.components[2].hidden = True
+    assert shown() == [True, True, False, True]
+    assert "hidden" in refused(setattr, a.components[1], "suppressed", True)
+    a.save(FOLDER + "hides.blasm")
+    a.close()
+    a = bl.open(FOLDER + "hides.blasm")
+    assert shown() == [True, True, False, True]
+    a.components[0].hidden = True
+    assert shown() == [False] * 4
+    a.components[0].hidden = False
+    assert shown() == [True, True, False, True]
+    a.components[2].hidden = False
+    assert shown() == [True] * 4
+    a.undo()
+    assert shown() == [True, True, False, True]

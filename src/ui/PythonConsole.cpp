@@ -89,6 +89,7 @@ PythonConsole::PythonConsole(QWidget* parent) : QWidget(parent) {
     m_input = new ConsoleInput(this);
     m_input->setObjectName(QStringLiteral("ConsoleInput"));
     m_input->setFont(mono);
+    m_input->setAccessibleName(tr("Python"));
     m_input->setPlaceholderText(tr("bl.active() is the document in front; Tab completes names, help(bl.Part) explains"));
 
     const auto button = [this](const char* iconName, const QString& tip, auto handler) {
@@ -96,6 +97,7 @@ PythonConsole::PythonConsole(QWidget* parent) : QWidget(parent) {
         b->setAutoRaise(true);
         b->setIcon(icon(QString::fromLatin1(iconName), tip));
         b->setToolTip(tip);
+        b->setAccessibleName(tip);
         connect(b, &QToolButton::clicked, this, handler);
         return b;
     };

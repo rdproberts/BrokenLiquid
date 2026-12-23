@@ -94,3 +94,60 @@ def case_joints_have_a_most_fingers():
     refused(part.joint, part.bodies[0], part.bodies[1], fingers=2001)
     part.joint(part.bodies[0], part.bodies[1], fingers=5)
     all_ok(part)
+
+
+def case_patterns_are_copied_four_deep():
+    part, base = block(200, 200, 10)
+    hole = part.cylinder(4, 20, at=(-90, -90), cut=True)
+    each, whole = math.pi * 4 * 10, 200 * 200 * 10
+    copied = hole
+    for k, (axis, step) in enumerate((("X", 8), ("Y", 8), ("X", 40), ("Y", 40))):
+        copied = part.linear_pattern([copied], axis, step, 2)
+        same((whole - part.volume) / each, 2 ** (k + 1), 1e-6)
+    all_ok(part)
+    assert "Four" in refused(part.linear_pattern, [copied], "X", 80, 2)
+    row, _ = block(200, 200, 10)
+    row.hole(face=row.faces(normal="+Z")[0], positions=[(-90, -90)], kind="tapped", size="M6", name="Tapped")
+    copied = row.linear_pattern([row.feature("Tapped")], "X", 12, 3)
+    copied = row.mirror("Top", [row.mirror("Right", [copied])])
+    all_ok(row)
+    assert len(row.faces(type="cylinder")) == 12
+
+
+def case_directions_along_one_line_are_told():
+    part, base = block(200, 40, 10)
+    hole = part.cylinder(4, 20, at=(-90, 0), cut=True)
+    assert "one line" in told(part.linear_pattern, [hole], "X", 10, 3, direction2="X", spacing2=10, count2=3)
+    part.undo()
+    assert not told(part.linear_pattern, [hole], "X", 10, 3, direction2="X", spacing2=50, count2=3)
+    part.undo()
+    assert not told(part.linear_pattern, [hole], "X", 10, 3, direction2="Y", spacing2=10, count2=2)
+
+
+def case_options_that_say_two_things_are_refused():
+    part, base = block(60, 40, 10)
+    top = base.end_cap
+    circle = part.sketch(top)
+    circle.circle((0, 0), 5)
+    count = len(part.features)
+    refused(part.cylinder, 5, 50, cut=True, merge=False)
+    refused(part.extrude, circle, 5, cut=True, merge=False)
+    assert "size or a diameter" in refused(part.hole, face=top, positions=[(0, 0)], size="M6", diameter=9)
+    for name in ("two.stl", "two.3mf"):
+        refused(part.export, FOLDER + name, quality="fine", tolerance=0.1)
+        assert not os.path.exists(FOLDER + name)
+    assert len(part.features) == count
+    part.hole(face=top, positions=[(0, 0)], kind="counterbore", size="M6", diameter=6.2)
+    assert "itself" in refused(part.combine, part.bodies[0], part.bodies[0])
+
+
+def case_circles_beside_points_are_told():
+    part, base = block(60, 40, 10)
+    s = part.sketch(base.end_cap)
+    s.point((-20, 0))
+    s.circle((20, 0), 3)
+    assert "circle is not drilled" in told(part.hole, sketch=s, diameter=4)
+    both = part.sketch(base.end_cap)
+    both.point((0, 10))
+    both.circle((0, 10), 3)
+    assert not told(part.hole, sketch=both, diameter=4)

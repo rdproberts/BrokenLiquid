@@ -258,8 +258,8 @@ std::map<QUuid, QStringList> partFilesIn(const QString& folder) {
 namespace {
 
 // Where a pattern's copies go, in the assembly's coordinates; nullopt (with `why`) if its direction
-// is gone or is no direction.
-std::optional<gp_Ax1> patternAxis(const AssemblyModel& model, const ComponentPattern& p, QString& why) {
+// is gone or is no direction. `step`: it is an exploded view's step.
+std::optional<gp_Ax1> patternAxis(const AssemblyModel& model, const ComponentPattern& p, QString& why, bool step = false) {
     const Component* owner = p.direction.component.isNull() ? nullptr : model.component(p.direction.component);
     if (!p.direction.component.isNull() && (!owner || !owner->part)) {
         why = QObject::tr("The component its direction is on is gone.");
@@ -277,7 +277,8 @@ std::optional<gp_Ax1> patternAxis(const AssemblyModel& model, const ComponentPat
     switch (p.kind) {
     case ComponentPattern::Kind::Linear:
         if (!axis && !plane) {
-            why = QObject::tr("A linear pattern goes along a straight edge, an axis or a flat face's normal.");
+            why = step ? QObject::tr("A step goes along a straight edge, an axis or a flat face's normal.")
+                       : QObject::tr("A linear pattern goes along a straight edge, an axis or a flat face's normal.");
             return std::nullopt;
         }
         break;
@@ -425,6 +426,7 @@ void makeCopies(AssemblyModel& model) {
                 c.pattern = p.id;
                 c.seed = seed.id;
                 c.copy = k;
+                c.hidden = p.hides(seed, k);
                 c.turnOver = over;
                 c.placement = copyPlacement(p, *axis, seed, c);
                 model.components.push_back(std::move(c));
@@ -583,9 +585,11 @@ void rebuild(AssemblyModel& model, PartCache& cache, const QString& folder, cons
             if (!byId) {
                 byId = partFilesIn(folder);
             }
-            if (const QString now = movedFile(*byId, c.fileId, c.file, c.message); !now.isEmpty()) {
+            QString note;
+            if (const QString now = movedFile(*byId, c.fileId, c.file, note); !now.isEmpty()) {
                 spdlog::info("assembly: {} moved to {}", c.file.toStdString(), now.toStdString());
                 c.file = now;
+                c.instead = note;
             }
         }
         if (!exists(c.file)) {
@@ -616,7 +620,9 @@ void rebuild(AssemblyModel& model, PartCache& cache, const QString& folder, cons
             }
             flex(c);
         }
-        c.message = known->second.problem;
+        c.message = c.instead.isEmpty() || known->second.problem.isEmpty()
+                        ? c.instead + known->second.problem
+                        : c.instead + QLatin1Char(' ') + known->second.problem;
         if (c.fileId.isNull()) {
             c.fileId = entry.part->fileId;
         }
@@ -1093,7 +1099,7 @@ void explode(AssemblyModel& model) {
         along.direction = s.direction;
         along.reverse = s.reverse;
         QString why;
-        const std::optional<gp_Ax1> axis = patternAxis(model, along, why);
+        const std::optional<gp_Ax1> axis = patternAxis(model, along, why, true);
         if (!axis) {
             problems << QObject::tr("Step %1: %2").arg(i + 1).arg(why);
             continue;

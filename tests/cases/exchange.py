@@ -267,3 +267,43 @@ def case_an_assembly_with_a_coloured_face_is_written_as_iges():
     a.insert(FOLDER + "coloured.blpart", at=(40, 0, 0))
     a.export(FOLDER + "coloured.igs")
     assert os.path.getsize(FOLDER + "coloured.igs") > 1000
+
+
+def case_a_step_assembly_keeps_its_sub_assemblies():
+    os.makedirs(FOLDER + "nested", exist_ok=True)
+    f = FOLDER + "nested/"
+    for name, sizes in (("plate", (60, 40, 5)), ("bolt", (5, 5, 20)), ("arm", (80, 10, 10))):
+        part, _ = block(*sizes)
+        part.save(f + name + ".blpart")
+    grip = bl.new_assembly()
+    grip.insert(f + "plate.blpart")
+    grip.insert(f + "bolt.blpart", at=(10, 0, 5)).name = "Left bolt"
+    grip.insert(f + "bolt.blpart", at=(-10, 0, 5))
+    grip.save(f + "Gripper.blasm")
+    whole = bl.new_assembly()
+    whole.insert(f + "arm.blpart")
+    whole.insert(f + "Gripper.blasm", at=(0, 0, 100)).name = "Gripper left"
+    right = whole.insert(f + "Gripper.blasm", at=(0, 50, 100))
+    right.name = "Gripper right"
+    right.rotate((0, 0, 1), 90, about=(0, 50, 100))
+    whole.save(f + "Robot.blasm")
+    whole.export(f + "Robot.step")
+    back = bl.import_assembly(f + "Robot.step")
+    assert [c.name for c in back.components] == [c.name for c in whole.components]
+    assert [os.path.splitext(c.path)[1] for c in back.components] == [".blpart", ".blasm", ".blasm"]
+    assert back.components[1].path == back.components[2].path
+    for one, two in zip(back.components, whole.components):
+        for row, wanted in zip(one.matrix, two.matrix):
+            same(row, wanted, 1e-6)
+    same(back.mass_properties()["volume"], whole.mass_properties()["volume"], 1e-3)
+    inner = bl.open(back.components[1].path)
+    assert "Left bolt" in [c.name for c in inner.components]
+    same([c.position for c in inner.components], [(0, 0, 0), (10, 0, 5), (-10, 0, 5)])
+
+
+def case_a_tolerance_has_a_lower_limit():
+    part = bl.new_part()
+    part.cylinder(400, 5)
+    assert "finest" in refused(part.export, FOLDER + "finer.stl", tolerance=1e-7)
+    assert not os.path.exists(FOLDER + "finer.stl")
+    part.export(FOLDER + "fine.stl", tolerance=0.002)

@@ -4,7 +4,8 @@
 
 namespace bl::doc {
 
-using PatternMoves = std::vector<std::pair<int, gp_Trsf>>;
+// The copies: a number each keeps, which its faces are named after, and how the original gets there.
+using PatternMoves = std::vector<std::pair<std::int64_t, gp_Trsf>>;
 
 std::optional<PatternMoves> layoutPattern(const PatternParams& p, const BuildState& state,
                                           const PartModel& model, QString* why, bool* repaired = nullptr);

@@ -848,20 +848,24 @@ bool passes(const Bnd_Box& box, const gp_Ax1& axis, double near) {
     return !wide.IsOut(gp_Lin(axis));
 }
 
-// What the other components have in line with a hole that goes right through its own: their holes one behind
-// the other, a thread among them, and the material that ends the way.
-void followStack(const AssemblyModel& model, const Component& own, const gp_Ax1& in, HoleFit& fit) {
-    struct Piece {
-        double from, to, radius; // along `in`
-        double thread = 0.0, threadFrom = 0.0, threadTo = 0.0;
-    };
+// A hole of another component in line with one: from where to where along the line, and what is there.
+struct Piece {
+    double from, to, radius;
+    const Component* component;
+    const doc::Body* body;
+    TopoDS_Face face;
+    double thread = 0.0, threadFrom = 0.0, threadTo = 0.0;
+};
+struct Solid {
+    TopoDS_Shape shape;
+    gp_Trsf placed;
+};
+
+// The holes the other components than `own` have on `in`, but for a screw's that is there now; and in `solids` the
+// bodies no further from it than `radius`.
+std::vector<Piece> piecesOn(const AssemblyModel& model, const Component& own, const gp_Ax1& in, double radius,
+                            std::vector<Solid>* solids = nullptr) {
     std::vector<Piece> pieces;
-    struct Solid {
-        TopoDS_Shape shape;
-        gp_Trsf placed;
-    };
-    std::vector<Solid> solids;
-    const double most = 0.5 * fit.diameter;
     const auto along = [&in](const gp_Pnt& p) { return gp_Vec(in.Location(), p).Dot(gp_Vec(in.Direction())); };
     for (const Component& c : model.components) {
         if (c.id == own.id || c.suppressed || !c.part) {
@@ -879,10 +883,12 @@ void followStack(const AssemblyModel& model, const Component& own, const gp_Ax1&
         for (const doc::Body& b : c.part->bodies) {
             Bnd_Box box;
             BRepBndLib::Add(b.shape, box);
-            if (!passes(box, line, most)) {
+            if (!passes(box, line, radius)) {
                 continue;
             }
-            solids.push_back({b.shape, placed});
+            if (solids) {
+                solids->push_back({b.shape, placed});
+            }
             for (TopExp_Explorer e(b.shape, TopAbs_FACE); e.More(); e.Next()) {
                 const TopoDS_Face face = TopoDS::Face(e.Current());
                 const BRepAdaptor_Surface s(face, false);
@@ -894,7 +900,7 @@ void followStack(const AssemblyModel& model, const Component& own, const gp_Ax1&
                 if (!bore.isHole()) {
                     continue;
                 }
-                Piece p{1e300, -1e300, bore.radius()};
+                Piece p{1e300, -1e300, bore.radius(), &c, &b, face};
                 for (const bool upper : {false, true}) {
                     const gp_Pnt at = bore.axis().Location().Translated(gp_Vec(bore.axis().Direction()) * bore.end(upper).at);
                     const double t = along(at.Transformed(placed));
@@ -915,6 +921,44 @@ void followStack(const AssemblyModel& model, const Component& own, const gp_Ax1&
             }
         }
     }
+    return pieces;
+}
+
+// The hole a screw through the one in `own` goes in from: `in` starts at the end that one is entered from, and
+// other components may lie on it there, with holes for the same screw. The last of those, or nullopt.
+std::optional<MateRef> outermost(const AssemblyModel& model, const Component& own, const gp_Ax1& in, double radius) {
+    const std::vector<Piece> pieces = piecesOn(model, own, in, radius);
+    const Piece* last = nullptr;
+    const double gap = std::max(1.0, 0.5 * radius);
+    double entry = 0.0;
+    for (bool more = true; more;) {
+        more = false;
+        for (const Piece& p : pieces) {
+            // Neither one the head goes into nor one the screw does not go through.
+            if (p.radius > 1.3 * radius || p.radius < 0.75 * radius || p.from > entry - 1e-3 || p.to < entry - gap ||
+                p.to > entry + 0.1 + 0.5 * (p.to - p.from)) {
+                continue;
+            }
+            entry = p.from;
+            last = &p;
+            more = true;
+            break;
+        }
+    }
+    if (!last) {
+        return std::nullopt;
+    }
+    return MateRef{.kind = MateRef::Kind::Face,
+                   .component = last->component->id,
+                   .face = kernel::referenceTo(last->body->named, last->face)};
+}
+
+// What the other components have in line with a hole that goes right through its own: their holes one behind
+// the other, a thread among them, and the material that ends the way.
+void followStack(const AssemblyModel& model, const Component& own, const gp_Ax1& in, HoleFit& fit) {
+    const double most = 0.5 * fit.diameter;
+    std::vector<Solid> solids;
+    const std::vector<Piece> pieces = piecesOn(model, own, in, most, &solids);
     // From the far end of the hole on: each that begins where the last ended, a gasket or a gap between them.
     double narrowest = most, threadTo = 0.0;
     const double gap = std::max(1.0, 0.5 * most);
@@ -955,10 +999,8 @@ void followStack(const AssemblyModel& model, const Component& own, const gp_Ax1&
     fit.room = std::min(fit.room, room);
 }
 
-} // namespace
-
-std::optional<HoleFit> holeAt(const AssemblyModel& model, const MateRef& picked,
-                              const std::optional<gp_Pnt>& near, QString* error, StandardKind forWhat) {
+std::optional<HoleFit> fitOf(const AssemblyModel& model, const MateRef& picked, const std::optional<gp_Pnt>& near, QString* error,
+                             StandardKind forWhat, bool alone) {
     const bool bearing = forWhat == StandardKind::BallBearing;
     const auto failed = [error](const QString& why) {
         if (error) {
@@ -1042,6 +1084,17 @@ std::optional<HoleFit> holeAt(const AssemblyModel& model, const MateRef& picked,
             }
         }
     }
+    // A screw's head goes on the outside of what is stacked there, whichever of the holes was picked.
+    const bool screw = forWhat == StandardKind::HexBolt || forWhat == StandardKind::SocketScrew || forWhat == StandardKind::CountersunkScrew;
+    if (screw && !alone) {
+        const gp_Ax1 inwards = gp_Ax1(at(in.at), out.Reversed()).Transformed(placed);
+        if (const auto outer = outermost(model, *c, inwards, 0.5 * std::max(fit.diameter, fit.tapped))) {
+            const gp_Pnt beyond = inwards.Location().Translated(gp_Vec(inwards.Direction()) * -1e4);
+            if (const auto there = fitOf(model, *outer, beyond, nullptr, forWhat, true)) {
+                return there;
+            }
+        }
+    }
     fit.stack = fit.depth;
     if (!bearing && shut[1 - entry] != 2 && fit.tapped == 0.0) {
         followStack(model, *c, gp_Ax1(at(in.at), out.Reversed()).Transformed(placed), fit);
@@ -1054,6 +1107,13 @@ std::optional<HoleFit> holeAt(const AssemblyModel& model, const MateRef& picked,
             .kind = MateRef::Kind::Face, .component = c->id, .face = kernel::referenceTo(body->named, *rest.flat)};
     }
     return fit;
+}
+
+} // namespace
+
+std::optional<HoleFit> holeAt(const AssemblyModel& model, const MateRef& picked,
+                              const std::optional<gp_Pnt>& near, QString* error, StandardKind forWhat) {
+    return fitOf(model, picked, near, error, forWhat, false);
 }
 
 std::optional<StandardPart> partForHole(const StandardFamily& family, const HoleFit& hole, const QString& given) {

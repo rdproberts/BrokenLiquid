@@ -242,7 +242,7 @@ void StandardPartCommand::fitHole() {
     if (m_hole && m_flipped) {
         // From the end the other side: the point beyond it is nearest that one.
         const gp_Pnt beyond =
-            m_hole->axis.Location().Translated(gp_Vec(m_hole->axis.Direction()) * -(m_hole->depth + 1.0));
+            m_hole->axis.Location().Translated(gp_Vec(m_hole->axis.Direction()) * -(std::max(m_hole->depth, m_hole->stack) + 1.0));
         m_hole = assembly::holeAt(document()->model(), *m_holeFace, beyond, nullptr, kind);
     }
 }

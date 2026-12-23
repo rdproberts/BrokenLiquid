@@ -120,6 +120,11 @@ std::size_t meshBodies(const std::vector<ExportBody>& bodies, const ExportOption
     for (const ExportBody& body : bodies) {
         if (meshed.insert(body.shape.TShape().get()).second) {
             const TopoDS_Shape own = body.shape.Located(TopLoc_Location());
+            if (const double finest = options.tolerance > 0.0 ? finestTolerance(own) : 0.0; options.tolerance < finest * (1.0 - 1e-9)) {
+                std::ostringstream text;
+                text << "A tolerance of " << options.tolerance << " mm is too fine for a body this large: the finest for it is " << finest << " mm.";
+                throw std::runtime_error(text.str());
+            }
             const MeshTolerance tol = meshTolerance(own, options);
             triangulate(own, tol.linear, tol.angular);
         }
@@ -731,6 +736,14 @@ MeshTolerance meshTolerance(const TopoDS_Shape& shape, const ExportOptions& opti
         t.linear = std::max(options.tolerance, 1e-4);
     }
     return t;
+}
+
+double finestTolerance(const TopoDS_Shape& shape) {
+    Bnd_Box box;
+    BRepBndLib::Add(shape, box);
+    const double finest = box.IsVoid() ? 1e-4 : std::max(1e-4, 2e-6 * std::sqrt(box.SquareExtent()));
+    const double digit = std::pow(10.0, std::floor(std::log10(finest) + 1e-9));
+    return std::ceil(finest / digit - 1e-9) * digit; // a round number, to be said
 }
 
 void writeExport(const std::filesystem::path& file, ExportResult& result,

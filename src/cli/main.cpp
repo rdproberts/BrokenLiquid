@@ -51,6 +51,8 @@ const char* const kHelp = R"(BrokenLiquid from the command line
       --param <name=value>      before the script, as often as needed: bl.params[name] in it
   --param <name=value>          convert, massprops and info: sets a value of the part first, as
                                 its equations would ("Width=40", "Extrude1.Depth=1 in")
+                                convert, massprops and info end with 3, and say what it is, when
+                                something in the file does not build
   --text                        convert to .blpart: plain text, for version control
   blcli mcp                     An MCP server on standard input and output, for AI assistants:
                                 they model, measure and look at parts through it
@@ -113,6 +115,36 @@ int failed(const QString& why) {
     return 1;
 }
 
+// What in a part or an assembly did not build or does not work out.
+QStringList problemsIn(const bl::doc::DocumentBase* d) {
+    QStringList problems;
+    if (const auto* part = qobject_cast<const bl::doc::Document*>(d)) {
+        problems = bl::doc::partProblems(part->model());
+    } else if (const auto* a = qobject_cast<const bl::assembly::AssemblyDocument*>(d)) {
+        for (const bl::assembly::Component& c : a->model().components) {
+            if (!c.suppressed && (c.state != bl::assembly::ComponentState::Ok || !c.message.isEmpty())) {
+                problems << c.name + QStringLiteral(": ") + c.message;
+            }
+        }
+        for (const bl::assembly::Mate& mate : a->model().mates) {
+            if (mate.state == bl::assembly::MateState::Conflicting || mate.state == bl::assembly::MateState::Broken ||
+                mate.state == bl::assembly::MateState::Unsupported) {
+                problems << mate.name + QStringLiteral(": ") + mate.message;
+            }
+        }
+    }
+    return problems;
+}
+
+// The end of a command that did its work: 3, with what is wrong in the file, if it is not as it was meant.
+int doneWith(const bl::doc::DocumentBase* d) {
+    const QStringList problems = problemsIn(d);
+    for (const QString& p : problems) {
+        print(QStringLiteral("problem: ") + p + QLatin1Char('\n'), true);
+    }
+    return problems.isEmpty() ? 0 : 3;
+}
+
 int wrongUse(const QString& why) {
     print(QStringLiteral("blcli: %1\nblcli --help lists what it can do.\n").arg(why), true);
     return 2;
@@ -156,6 +188,10 @@ std::optional<bl::kernel::ExportOptions> meshOptions(const QCommandLineParser& c
     }
     options.quality = *q;
     if (cli.isSet(QStringLiteral("tolerance"))) {
+        if (cli.isSet(QStringLiteral("quality"))) {
+            wrongUse(QStringLiteral("give --quality or --tolerance, not both: each says how fine the mesh is."));
+            return std::nullopt;
+        }
         bool ok = false;
         options.tolerance = cli.value(QStringLiteral("tolerance")).toDouble(&ok);
         if (!ok || !(options.tolerance > 0.0)) {
@@ -199,7 +235,7 @@ int convert(const QString& in, const QString& out, const bl::kernel::ExportOptio
             return failed(error);
         }
         print(QDir::toNativeSeparators(out) + QLatin1Char('\n'));
-        return 0;
+        return doneWith(d);
     }
     if (const auto* a = qobject_cast<bl::assembly::AssemblyDocument*>(d);
         a && QFileInfo(out).suffix().compare(QLatin1String("urdf"), Qt::CaseInsensitive) == 0) {
@@ -211,7 +247,7 @@ int convert(const QString& in, const QString& out, const bl::kernel::ExportOptio
             print(QStringLiteral("note: ") + note + QLatin1Char('\n'), true);
         }
         print(QDir::toNativeSeparators(out) + QLatin1Char('\n'));
-        return 0;
+        return doneWith(d);
     }
     const std::optional<bl::kernel::ExportFormat> format = bl::kernel::exportFormatFor(out.toStdWString());
     if (!format) {
@@ -232,13 +268,14 @@ int convert(const QString& in, const QString& out, const bl::kernel::ExportOptio
         if (whole.instances.empty()) {
             return failed(QStringLiteral("%1 has no visible components.").arg(QFileInfo(in).fileName()));
         }
-        result = bl::kernel::exportAssembly(a->title().toStdString(), whole.parts, whole.instances, out.toStdWString(), *format, options);
+        result = bl::kernel::exportAssembly(a->title().toStdString(), whole.parts, whole.instances, out.toStdWString(), *format, options,
+                                             whole.groups);
     }
     if (!result.ok) {
         return failed(QString::fromStdString(result.error));
     }
     print(QDir::toNativeSeparators(out) + QLatin1Char('\n'));
-    return 0;
+    return doneWith(d);
 }
 
 int makeDrawing(const QString& in, const QString& out, const QString& standard, const QString& sheet) {
@@ -308,7 +345,7 @@ int massProperties(const QString& in, const QString& materialName) {
         if (!s.weightless.isEmpty()) {
             line(QStringLiteral("No material"), s.weightless.join(QStringLiteral(", ")));
         }
-        return 0;
+        return doneWith(d);
     }
     const auto* part = qobject_cast<bl::doc::Document*>(d);
     if (!part) {
@@ -346,7 +383,7 @@ int massProperties(const QString& in, const QString& materialName) {
     if (mass > 0.0) {
         line(QStringLiteral("Centre"), point(gp_Pnt(moment / mass)) + QStringLiteral(" mm"));
     }
-    return 0;
+    return doneWith(d);
 }
 
 int info(const QString& in) {
@@ -356,7 +393,7 @@ int info(const QString& in) {
     if (!d || !applyParams(d, &error, true)) {
         return failed(error);
     }
-    QStringList problems, warnings; // of problems the program ends with 3
+    QStringList problems = problemsIn(d), warnings; // of problems the program ends with 3
     line(QStringLiteral("Units"), QString::fromLatin1(bl::units::systemName(d->units().system)));
     if (const auto* part = qobject_cast<bl::doc::Document*>(d)) {
         const bl::doc::PartModel& m = part->model();
@@ -366,7 +403,6 @@ int info(const QString& in) {
         if (m.material.isSet()) {
             line(QStringLiteral("Material"), m.material.name);
         }
-        problems << bl::doc::partProblems(m);
         for (const bl::doc::Feature& f : m.features) {
             if (f.state == bl::doc::FeatureState::Warning) {
                 warnings << m.featureName(f) + QStringLiteral(": ") + f.message;
@@ -376,17 +412,6 @@ int info(const QString& in) {
         line(QStringLiteral("Type"), QStringLiteral("assembly"));
         line(QStringLiteral("Components"), QString::number(a->model().components.size()));
         line(QStringLiteral("Mates"), QString::number(a->model().mates.size()));
-        for (const bl::assembly::Component& c : a->model().components) {
-            if (!c.suppressed && (c.state != bl::assembly::ComponentState::Ok || !c.message.isEmpty())) {
-                problems << c.name + QStringLiteral(": ") + c.message;
-            }
-        }
-        for (const bl::assembly::Mate& mate : a->model().mates) {
-            if (mate.state == bl::assembly::MateState::Conflicting || mate.state == bl::assembly::MateState::Broken ||
-                mate.state == bl::assembly::MateState::Unsupported) {
-                problems << mate.name + QStringLiteral(": ") + mate.message;
-            }
-        }
     } else if (const auto* drawing = qobject_cast<bl::drawing::DrawingDocument*>(d)) {
         line(QStringLiteral("Type"), QStringLiteral("drawing"));
         line(QStringLiteral("Sheets"), QString::number(drawing->model().sheets.size()));

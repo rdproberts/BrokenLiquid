@@ -124,6 +124,7 @@ void MainWindow::openAssembly(const QString& path) {
                     if (const auto it = found.find(c.file); it != found.end()) {
                         c.file = it->second;
                         c.fileId = {}; // taken from the file found
+                        c.instead.clear();
                     }
                 }
                 return true;
@@ -176,7 +177,18 @@ bool MainWindow::saveAssembly(DocumentView* view, bool saveAs) {
     }
     addRecentFile(path);
     rememberFolder(path);
-    showStatus(tr("Saved %1. Its parts are in their own files.").arg(QDir::toNativeSeparators(path)));
+    QStringList open; // parts of it with changes that no file holds yet
+    for (const DocumentView* other : views()) {
+        if (other != view && hasUnsavedWork(other) && !other->base()->filePath().isEmpty() && a->usesFile(other->base()->filePath())) {
+            open << QFileInfo(other->base()->filePath()).fileName();
+        }
+    }
+    if (open.isEmpty()) {
+        showStatus(tr("Saved %1. Its parts are in their own files.").arg(QDir::toNativeSeparators(path)));
+    } else {
+        showStatus(tr("Saved %1, but not the changes to %2: save that too.")
+                       .arg(QDir::toNativeSeparators(path), open.join(QStringLiteral(", "))), 15000);
+    }
     updateTabText(view);
     reloadAssembliesUsing(path); // where it is a sub-assembly
     return true;
@@ -468,6 +480,18 @@ void MainWindow::editComponents(const QString& label, const QList<QUuid>& ids,
                 change(c);
             }
         }
+        return true;
+    });
+}
+
+void MainWindow::showComponents(const QString& label, const std::map<QUuid, bool>& hidden) {
+    assembly::AssemblyDocument* a = activeAssembly();
+    if (!a || hidden.empty()) {
+        return;
+    }
+    finishCommand(false);
+    a->transact(label, [&hidden](assembly::AssemblyModel& m) {
+        assembly::setHidden(m, hidden);
         return true;
     });
 }
@@ -897,21 +921,20 @@ void MainWindow::connectAssemblyTree() {
         editComponents(fixed ? tr("Fix") : tr("Float"), ids, [fixed](assembly::Component& c) { c.fixed = fixed; });
     });
     connect(t, &AssemblyTreePanel::visibilityRequested, this, [this](const QList<QUuid>& ids, bool visible) {
-        editComponents(visible ? tr("Show Components") : tr("Hide Components"), ids,
-                       [visible](assembly::Component& c) { c.hidden = !visible; });
+        std::map<QUuid, bool> hidden;
+        for (const QUuid& id : ids) {
+            hidden[id] = !visible;
+        }
+        showComponents(visible ? tr("Show Components") : tr("Hide Components"), hidden);
     });
     connect(t, &AssemblyTreePanel::isolateRequested, this, [this](const QList<QUuid>& ids) {
-        QList<QUuid> all, keep = ids;
+        std::map<QUuid, bool> hidden;
         if (const assembly::AssemblyDocument* a = activeAssembly()) {
             for (const assembly::Component& c : a->model().components) {
-                all << c.id;
-                if (c.isCopy() && ids.contains(c.id)) {
-                    keep << c.seed; // a copy shows and hides with what it copies
-                }
+                hidden[c.id] = !ids.isEmpty() && !ids.contains(c.id);
             }
         }
-        editComponents(ids.isEmpty() ? tr("Show All") : tr("Isolate"), all,
-                       [&keep](assembly::Component& c) { c.hidden = !keep.isEmpty() && !keep.contains(c.id); });
+        showComponents(ids.isEmpty() ? tr("Show All") : tr("Isolate"), hidden);
     });
     connect(t, &AssemblyTreePanel::suppressRequested, this, [this](const QList<QUuid>& ids, bool suppressed) {
         editComponents(suppressed ? tr("Suppress Components") : tr("Unsuppress Components"), ids,

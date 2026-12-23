@@ -220,3 +220,20 @@ def case_parts_of_one_flexible_sub_assembly_can_be_mated():
     assert abs(places[0][0] - places[1][0]) > 1, places
     single = top.insert(made("lone.blpart", lambda p: p.box(5, 5, 5)))
     refused(setattr, single, "flexible", True)
+
+
+def case_studies_have_different_names():
+    a, disc, pivot = hinged("disc.blpart", 40, 5)
+    first, second = a.motion_study("spin"), a.motion_study("turn")
+    refused(a.motion_study, "Spin")
+    refused(setattr, second, "name", "spin")
+    second.name = "Turn"
+    assert [s.name for s in a.motion_studies] == ["spin", "Turn"]
+
+
+def case_a_step_along_a_ball_is_refused_in_its_words():
+    ball = made("ball.blpart", lambda p: p.sphere(20))
+    a = bl.new_assembly()
+    c = a.insert(ball)
+    why = refused(a.exploded_view, [(c, c.faces(type="sphere")[0], 30)])
+    assert "step" in why and "pattern" not in why, why

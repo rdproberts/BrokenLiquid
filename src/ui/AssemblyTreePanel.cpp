@@ -404,13 +404,20 @@ void AssemblyTreePanel::addComponentActions(QMenu& menu, const QList<QUuid>& ids
         [this, main] { emit openPartRequested(main); })
         ->setEnabled(c->state == assembly::ComponentState::Ok);
     menu.addSeparator();
+    const auto addVisibility = [&] {
+        add(icon(c->hidden ? QStringLiteral("show") : QStringLiteral("hide")), c->hidden ? tr("Show") : tr("Hide"),
+            [this, ids, show = c->hidden] { emit visibilityRequested(ids, show); });
+        add({}, tr("Isolate"), [this, ids] { emit isolateRequested(ids); })->setToolTip(tr("Hide the other components"));
+        add({}, tr("Show All"), [this] { emit isolateRequested({}); })
+            ->setEnabled(std::any_of(model.components.begin(), model.components.end(),
+                                     [](const assembly::Component& other) { return other.hidden; }));
+    };
     if (c->isCopy()) {
-        // Made again from what it copies: changed through its pattern.
+        // Made again from what it copies: but for whether it is shown, changed through its pattern.
         add({}, tr("Edit Pattern"), [this, pattern = c->pattern] { emit patternEditRequested(pattern); });
         add(icon(QStringLiteral("delete")), tr("Leave Out"), [this, ids] { emit componentDeleteRequested(ids); })
             ->setToolTip(tr("The pattern makes the others without this one"));
-        add({}, tr("Isolate"), [this, ids] { emit isolateRequested(ids); })->setToolTip(tr("Hide the other components"));
-        add({}, tr("Show All"), [this] { emit isolateRequested({}); });
+        addVisibility();
         return;
     }
     if (c->part && !c->assembly) {
@@ -437,12 +444,7 @@ void AssemblyTreePanel::addComponentActions(QMenu& menu, const QList<QUuid>& ids
         }
     }
     add({}, c->fixed ? tr("Float") : tr("Fix"), [this, ids, fix = !c->fixed] { emit fixRequested(ids, fix); });
-    add(icon(c->hidden ? QStringLiteral("show") : QStringLiteral("hide")), c->hidden ? tr("Show") : tr("Hide"),
-        [this, ids, show = c->hidden] { emit visibilityRequested(ids, show); });
-    add({}, tr("Isolate"), [this, ids] { emit isolateRequested(ids); })->setToolTip(tr("Hide the other components"));
-    add({}, tr("Show All"), [this] { emit isolateRequested({}); })
-        ->setEnabled(std::any_of(model.components.begin(), model.components.end(),
-                                 [](const assembly::Component& other) { return other.hidden; }));
+    addVisibility();
     add({}, c->suppressed ? tr("Unsuppress") : tr("Suppress"),
         [this, ids, suppress = !c->suppressed] { emit suppressRequested(ids, suppress); });
     if (c->assembly) {

@@ -141,6 +141,7 @@ struct AssistantPanel::Data {
             picture->setIcon(QIcon(image));
             picture->setIconSize(image.size().scaled(220, 160, Qt::KeepAspectRatio));
             picture->setToolTip(tr("Show full size"));
+            picture->setAccessibleName(tr("Picture: show full size"));
             list->addWidget(picture);
             connect(picture, &QToolButton::clicked, &panel, [this, image] {
                 auto* full = new QScrollArea(&panel);

@@ -243,7 +243,6 @@ void saveSection(const SketchFeature& sk, const QString& path) {
 void buildWeld(const PartModel& model, Feature& f, const std::vector<const SketchFeature*>& paths,
                BuildState& state) {
     const auto& p = f.weld;
-    (void)model;
     if (!(p.gap >= 0)) {
         throw std::runtime_error("Enter a gap of zero or more.");
     }
@@ -322,6 +321,18 @@ void buildWeld(const PartModel& model, Feature& f, const std::vector<const Sketc
         body.shape = kernel::makeStock(stock);
         body.stock = std::make_shared<Stock>(std::move(stock));
     } else {
+        if (p.kind == WeldKind::Cap) {
+            for (const Feature& other : model.features) {
+                if (other.id == f.id) {
+                    break;
+                }
+                if (other.type == FeatureType::Weld && other.weld.kind == WeldKind::Cap && other.weld.member == p.member &&
+                    other.weld.start == p.start && (other.state == FeatureState::Ok || other.state == FeatureState::Warning)) {
+                    throw std::runtime_error((QObject::tr("%1 is on this end of the member already. Change it, or cap the other end.")
+                                                  .arg(other.name)).toStdString());
+                }
+            }
+        }
         const auto key = namingKey(f.id);
         auto tool = p.kind == WeldKind::Cap
                         ? kernel::endCap(*body.stock, end, p.thickness, p.inset, p.chamfer, key)

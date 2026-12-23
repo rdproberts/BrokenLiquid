@@ -294,3 +294,11 @@ def case_sheets_that_come_to_nothing_say_so():
         warnings.simplefilter("always")
         box.convert_sheet(box.faces(normal="-Z")[0])
     assert any("cannot be unfolded" in str(w.message) for w in seen), [str(w.message) for w in seen]
+
+
+def case_one_cap_on_each_end():
+    part = bar([((0, 0), (300, 0))])
+    part.end_cap(part.bodies[0], 5, name="First")
+    assert "First" in refused(part.end_cap, part.bodies[0], 8)
+    part.end_cap(part.bodies[0], 5, start=True)
+    assert len(part.bodies) == 3

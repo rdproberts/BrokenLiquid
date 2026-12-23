@@ -315,6 +315,9 @@ bool saveAssembly(const AssemblyModel& m, const QString& path, QString* error, c
                 }
                 j["skip"].push_back(std::move(left));
             }
+            for (const ComponentPattern::Look& l : p.looks) {
+                j["looks"].push_back({{"copy", l.copy}, {"of", idOf(l.seed)}, {"hidden", l.hidden}});
+            }
             patterns.push_back(std::move(j));
         }
         model["patterns"] = std::move(patterns);
@@ -501,6 +504,9 @@ LoadedAssembly loadAssembly(const QString& path) {
             p.suppressed = j.value("suppressed", false);
             for (const json& s : j.value("skip", json::array())) {
                 p.skip.push_back({s.at("copy").get<int>(), uuid(s, "of")});
+            }
+            for (const json& l : j.value("looks", json::array())) {
+                p.looks.push_back({l.at("copy").get<int>(), uuid(l, "of"), l.at("hidden").get<bool>()});
             }
             m.patterns.push_back(std::move(p));
         }

@@ -272,7 +272,7 @@ with any Python: `pip install --target "%APPDATA%\BrokenLiquid\python" <package>
 - `commands() -> list`: The ids run_command() takes.
 - `documents() -> list`: Every open document.
 - `has_window() -> bool`: False in a headless run.
-- `import_assembly(path, folder=None)`: Opens a STEP file as an assembly: a part file for each part it has, in `folder` (a new one beside it if left out), and an assembly file that puts them where the STEP file does. bl.open() makes one part of it, with a body for each.
+- `import_assembly(path, folder=None)`: Opens a STEP file as an assembly: a part file for each part it has, in `folder` (a new one beside it if left out), an assembly file for each sub-assembly, and one that puts them all where the STEP file does. Components keep the names they have there. bl.open() makes one part of it, with a body for each.
 - `materials() -> dict`: The material library: {name: density in g/cm³}.
 - `new_assembly(units=None)`: A new assembly.
 - `new_drawing(standard='ISO', sheet=None) -> Drawing`: A new drawing with an empty sheet. `standard`: "ISO" or "ANSI"; `sheet`: "A3", "ANSI B" ...
@@ -320,7 +320,7 @@ A part document.
 - `sketches`
 - `values`: Every value that can be set: {"Extrude1.Depth": 20.0, "Sketch1.D1": 40.0 ...}
 - `volume`: Of every body, mm³.
-- `add_configuration(name, overrides: dict={})`: Add a row. Keys are dimensions (numeric lengths in mm), variables, suppress:Feature, material or property:Name. For example, add_configuration('Short', {'Box1.Width': 20, 'suppress:Hole1': True}).
+- `add_configuration(name, overrides: dict={}, *, check=True)`: Add a row. Keys are dimensions (numeric lengths in mm), variables, suppress:Feature, material or property:Name. For example, add_configuration('Short', {'Box1.Width': 20, 'suppress:Hole1': True}). It is built once, with a warning if something in it fails; check=False leaves that until it is chosen.
 - `add_sheet_rule(material, thickness, radius, k_factor, *, relief='rectangle', relief_width=None, relief_depth=None, replace=False)`: Save a local material rule with rectangle, round or tear relief for future parts. replace=True changes the one there is for that material and thickness.
 - `align_point_cloud(pairs: collections.abc.Iterable=(), iterations=30) -> dict`: Fit at least three (scan XYZ, part XYZ) pairs in mm and refine against visible faces. Omit pairs to refine the current pose. Use zero iterations for the picked fit alone. Returns how well it lies: rms, mean and max in mm of up to 10,000 points without the outliers (left out of the fit), and whether it settled. Warns when the sizes or the distances say that it cannot be right.
 - `appearance(target=None)`: The appearance assigned here, or None if inherited.
@@ -356,7 +356,7 @@ A part document.
 - `emboss(sketch: Sketch, face: Face, height=1.0, *, name="") -> Feature`: Raise a sketch's closed shapes and text from a face: a flat face parallel to the sketch, or a cylinder whose axis lies along the sketch plane, round which they wrap on the side the sketch's normal points to.
 - `end_cap(member: Body, thickness, *, start=False, inset=0.0, chamfer=0.0, name="") -> Feature`: Cap a tube end with a separate plate. Inset is measured from the outside edges.
 - `engrave(sketch: Sketch, face: Face, depth=0.5, *, name="") -> Feature`: Cut a sketch's closed shapes and text into a face, flat or cylindrical, as for emboss.
-- `export(path, quality="", tolerance=None)`: Writes the visible bodies as .step, .iges, .brep, .stl, .obj, .glb or .3mf. `quality` of a mesh: "coarse", "normal", "fine", which go with the part's size; `tolerance` is how many mm it may be from the shape at the most.
+- `export(path, quality="", tolerance=None)`: Writes the visible bodies as .step, .iges, .brep, .stl, .obj, .glb or .3mf. `quality` of a mesh: "coarse", "normal", "fine", which go with the part's size; or `tolerance`: how many mm it may be from the shape at the most.
 - `export_configurations(path)`: Write the configuration table to CSV. Blank cells inherit the part value.
 - `export_flat(path)`: Write a full-size DXF in mm on OUTLINE, BEND_UP, BEND_DOWN and GRAIN layers.
 - `extend_surface(edges, distance, *, linear=False, name="") -> Feature`: Extend free edges of one sheet along its surface or in straight tangent lines.
@@ -374,7 +374,7 @@ A part document.
 - `gusset(first: Body, second: Body, size, thickness, *, position=0.0, clip=0.0, name="") -> Feature`: Add a triangular gusset between two members. Clip both tips for a polygon.
 - `helix(sketch: Sketch, pitch=None, turns=None, height=None, *, taper=0.0, start_angle=0.0, clockwise=False, reverse=False, name="") -> Feature`: A helix starting on the one circle of the sketch and rising along its normal (below it with reverse=True). Give two of pitch, turns and height. taper in degrees widens it as it rises; start_angle turns its start round from the sketch's x axis; clockwise=True makes it left-handed. A path for sweeps and pipes.
 - `hem(edges, length=6.0, *, kind='open', angle=None, radius=None, reverse=False, gap=None, name="") -> Feature`: Turn back free edges. An open hem leaves a gap between the two layers (twice the bend radius), a closed one lies flat, a teardrop leaves a gap at its tip (0.5 mm) and a rolled one turns by an angle (270 degrees).
-- `hole(face=None, positions=None, *, sketch=None, kind='simple', size=None, diameter=None, depth=None, inch=False, name="") -> Feature`: Holes at positions (x, y) on a face, or at the points of a sketch. `kind`: "simple", "counterbore", "countersink" or "tapped"; `size`: "M6", "1/4" ..., and for a tapped hole also "M10x1.25", "3/8-24 UNF" or "G1/4" (a pipe port); through everything without a depth. Circles in a sketch that has points are not drilled.
+- `hole(face=None, positions=None, *, sketch=None, kind='simple', size=None, diameter=None, depth=None, inch=False, name="") -> Feature`: Holes at positions (x, y) on a face, or at the points of a sketch. `kind`: "simple", "counterbore", "countersink" or "tapped"; `size`: "M6", "1/4" ..., and for a tapped hole also "M10x1.25", "3/8-24 UNF" or "G1/4" (a pipe port); `diameter`: of a simple hole without a size, and with a size of the hole below a counterbore or countersink or before tapping, where it is not to be the table's; through everything without a depth. Circles in a sketch that has points are not drilled.
 - `import_board(outline, drills=None) -> Sketch`: Import the selected Gerber outline layer and optional Excellon drills as a front-plane sketch.
 - `import_configurations(path)`: Replace the table from a CSV file as spreadsheets write it, with commas, semicolons or tabs. The first column is Configuration.
 - `insert(path)`: Adds the bodies of a STEP, IGES, BREP, STL, OBJ or 3MF file.
@@ -417,7 +417,7 @@ A part document.
 - `section_views() -> dict`: Saved section settings keyed by name.
 - `send_to_slicer(handler="")`: Open the visible bodies as a temporary 3MF in a registered handler or the system default.
 - `set_appearance(value, target=None)`: Apply a preset name or a dict of color (#rrggbb), metalness, roughness, transparency, refraction and emission to the part, a body or a face. None clears the override.
-- `set_configuration(name, overrides: dict)`: Replace the overrides of a row. Omitted cells inherit the part values.
+- `set_configuration(name, overrides: dict, *, check=True)`: Replace the overrides of a row. Omitted cells inherit the part values. `check` as in add_configuration().
 - `set_value(name, value)`: Changes one of `values`: set_value("Extrude1.Depth", 25); or a variable of `equations`: set_value("Width", 80).
 - `share(path)`: Save visible bodies and appearances in a local .blview file for the browser.
 - `sheet_bends() -> list`: Current bend face names, axes, angles in degrees, dimensions in mm and K-factors.
@@ -615,7 +615,7 @@ An assembly document.
 - `export(path, quality="", tolerance=None)`: Writes what is visible as .step, .iges, .brep, .stl, .obj, .glb or .3mf; or as .urdf for robot simulators, with a link for each component, joints from the mates and the meshes in a folder beside it (warnings say what it could not keep).
 - `insert(source, at=None, fixed=None) -> Component`: Adds a saved part or assembly (a document or a file name). The first one is fixed. insert_many() is quicker for more than a few.
 - `insert_many(source, places, *, fixed=None) -> list[Component]`: Adds a component at each of `places` in one step: points, or three rows of four numbers as Component.matrix gives. `source` is a document or file name for all of them, or a list with one for each place. Returns them in order.
-- `insert_standard(standard, size=None, length=None, *, hole=None, near=None, at=None, fixed=None, thread=False) -> Component`: Adds a standard part ("ISO 4762", "socket head" ...: see brokenliquid.standard_parts()), made as a part file in "Standard Parts" beside the assembly. Given the round face of a hole in a component, it is sized for the hole (unless `size` and `length` say otherwise) and mated into it from the end nearest `near`, or the upper end (a countersunk screw: the end that is countersunk). thread=True models the thread instead of a plain shank.
+- `insert_standard(standard, size=None, length=None, *, hole=None, near=None, at=None, fixed=None, thread=False) -> Component`: Adds a standard part ("ISO 4762", "socket head" ...: see brokenliquid.standard_parts()), made as a part file in "Standard Parts" beside the assembly. Given the round face of a hole in a component, it is sized for the hole (unless `size` and `length` say otherwise) and mated into it from the end nearest `near`, or the upper end (a countersunk screw: the end that is countersunk). Where plates are stacked there, a screw goes in from the outside of them all, whichever hole is given. thread=True models the thread instead of a plain shank.
 - `interferences(*, threaded=False, details=False) -> list`: Where components run into each other: (component, component, mm³), the largest first. The parts of sub-assemblies are compared one by one, with each other too: two of one sub-assembly are given as that sub-assembly twice. details=True gives dictionaries that name the parts: {"components", "parts": ("arm<1>/bolt<2>", ...), "volume", "clashes": [{"volume", "center", "size"} of each place they overlap]}. A screw in a tapped hole or nut of its size shares the volume of the thread with it: such threaded fits are left out unless threaded=True.
 - `linear_pattern(components, along, count, spacing, *, reverse=False, skip=(), name="") -> ComponentPattern`: Copies of a component (or a list of them) in a row along a straight edge or a flat face's normal, `spacing` apart. The copies follow what they copy; they can be mated to, but not moved on their own. `skip` lists copies to leave out: 1 is the first after the original.
 - `mass_properties() -> dict`: {"volume": mm³, "area": mm², "mass": g (None if a part has no material), "center": (x, y, z), "inertia": three rows of the tensor about the centre of mass along the axes, g·mm² (None as the mass), "hidden": how many components are hidden}. Hidden components count, as in the parts list; suppressed ones do not.
@@ -637,7 +637,7 @@ A part or sub-assembly in an assembly.
 - `fixed` (can be set)
 - `flexible` (can be set): Of a sub-assembly: its own mates let its parts move here too, for a mechanism inside it. Otherwise it is one solid lump, as its own file has it. A sub-assembly inside a flexible one moves as one.
 - `freedom`: How many ways it can still move: 0 is fully placed, 6 is free.
-- `hidden` (can be set)
+- `hidden` (can be set): Whether it is not shown. A copy of a pattern can be hidden alone; hiding what it copies hides the copies too.
 - `matrix`: Where it sits: three rows of four numbers.
 - `message`: What is wrong, if something is: its file is gone, or a feature or an equation in it fails.
 - `name` (can be set)

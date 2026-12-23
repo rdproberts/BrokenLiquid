@@ -95,6 +95,33 @@ void ComponentPattern::leaveOut(const QUuid& seed, int copy) {
     std::ranges::stable_sort(skip, {}, &Skip::copy);
 }
 
+bool ComponentPattern::hides(const Component& seed, int copy) const {
+    const auto it = std::ranges::find_if(looks, [&](const Look& l) { return l.copy == copy && l.seed == seed.id; });
+    return it != looks.end() ? it->hidden : seed.hidden;
+}
+
+void setHidden(AssemblyModel& model, const std::map<QUuid, bool>& hidden) {
+    for (Component& c : model.components) {
+        if (const auto it = hidden.find(c.id); it != hidden.end() && !c.isCopy()) {
+            c.hidden = it->second;
+        }
+    }
+    for (Component& c : model.components) {
+        ComponentPattern* p = c.isCopy() ? model.pattern(c.pattern) : nullptr;
+        const Component* seed = p ? model.component(c.seed) : nullptr;
+        if (!seed) {
+            continue;
+        }
+        if (const auto it = hidden.find(c.id); it != hidden.end()) {
+            std::erase_if(p->looks, [&c](const ComponentPattern::Look& l) { return l.copy == c.copy && l.seed == c.seed; });
+            if (it->second != seed->hidden) {
+                p->looks.push_back({c.copy, c.seed, it->second});
+            }
+        }
+        c.hidden = p->hides(*seed, c.copy);
+    }
+}
+
 const ExplodedView* AssemblyModel::explodedView(const QUuid& id) const {
     for (const ExplodedView& v : explodedViews) {
         if (v.id == id) {

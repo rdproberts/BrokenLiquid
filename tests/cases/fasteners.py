@@ -199,3 +199,28 @@ def case_a_countersunk_screw_goes_in_at_the_countersink():
     same(screw.position[2], 0, 0.2)
     clear(a)
     same(a.insert_standard("ISO 4032", hole=bores(plate)[0]).position[2], 10)  # a nut: still the upper end
+
+
+def case_a_screw_goes_in_from_outside_the_stack():
+    def plate(name, z, d, **kw):
+        part = bl.new_part()
+        part.box(40, 40, z)
+        part.hole(face=part.faces(normal="+Z")[0], positions=[(0, 0)], **(kw or {"diameter": d}))
+        return saved(part, name)
+
+    clear_hole, tapped = plate("outer.blpart", 8, 6.6), plate("inner.blpart", 20, None, kind="tapped", size="M6")
+    lid = plate("lid.blpart", 12, None, kind="counterbore", size="M6")
+    for files, top, seat in (((clear_hole, clear_hole, clear_hole), 24, 24), ((tapped, clear_hole, clear_hole), 36, 36),
+                             ((clear_hole, lid), 20, None)):
+        a = bl.new_assembly()
+        a.save(FOLDER + "outside.blasm")
+        z, placed = 0, []
+        for file in files:
+            placed.append(a.insert(file, at=(0, 0, z), fixed=True))
+            z += 20 if file == tapped else 12 if file == lid else 8
+        for one in placed[:-1]:  # whichever is given
+            screw = a.insert_standard("ISO 4762", hole=bores(one)[0])
+            same(screw.position[2], 20 if seat is None else seat + 6, 0.7)  # the top of its head
+            length = float(screw.name.split("x")[1].split("<")[0].split()[0])
+            assert length > top - 20 or files[0] == tapped, screw.name
+            screw.delete()

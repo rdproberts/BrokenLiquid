@@ -596,6 +596,13 @@ auto wall(bool web) {
     };
 }
 
+// merge=False asks for a new body, and a cut makes none.
+void cutOrBody(bool cut, bool merge) {
+    if (cut && !merge) {
+        throw Error("merge=False makes a new body, and a cut makes none: give one of the two.");
+    }
+}
+
 PyFeature addPrimitive(const PyPart& part, doc::PrimitiveParams p, const py::object& on, const py::object& at,
                        const py::object& angle, bool reverse, bool cut, bool merge, const std::string& name) {
     if (!on.is_none()) {
@@ -611,6 +618,7 @@ PyFeature addPrimitive(const PyPart& part, doc::PrimitiveParams p, const py::obj
     }
     p.angle = degreesOf(angle);
     p.reverse = reverse;
+    cutOrBody(cut, merge);
     p.cut = cut;
     p.merge = merge;
     if (p.kind == doc::PrimitiveKind::Pipe) {
@@ -652,6 +660,7 @@ PyFeature extrude(const PyPart& part, const PySketch& sketch, const py::object& 
     doc::ExtrudeParams& p = f.extrude;
     p.thin = thinOptions(thin, thinSide, capEnds, u);
     p.sketch = sketchId(part, sketch);
+    cutOrBody(cut, merge);
     p.cut = cut;
     p.reverse = reverse;
     p.merge = merge;
@@ -710,6 +719,7 @@ PyFeature revolve(const PyPart& part, const PySketch& sketch, const py::object& 
         f.revolve.axisRef = axisRef(part, axis);
     }
     f.revolve.angle = degreesOf(angle);
+    cutOrBody(cut, merge);
     f.revolve.cut = cut;
     f.revolve.midPlane = midPlane;
     f.revolve.reverse = reverse;
@@ -744,6 +754,9 @@ PyFeature hole(const PyPart& part, const py::object& face, const py::object& pos
     }
     if (size.is_none() && diameter.is_none()) {
         throw py::type_error("hole() needs a size (\"M6\") or a diameter");
+    }
+    if (kind == "simple" && !size.is_none() && !diameter.is_none()) {
+        throw Error("A simple hole has one diameter: give a size or a diameter, not both.");
     }
     if (size.is_none() && inch) {
         throw Error("inch says which table a size is from: give a size, or leave it out.");
@@ -1782,6 +1795,9 @@ void definePart(py::module_& m) {
            "Extend free edges of one sheet along its surface or in straight tangent lines.")
         .def("thicken_surface", [](const PyPart& part, const PyBody& body, const py::object& thickness,
                                    bool reverse, bool both, bool merge, bool cut, const std::string& name) {
+            if (merge && cut) {
+                throw Error("Give merge or cut, not both.");
+            }
             auto f = surface(doc::SurfaceKind::Thicken);
             auto& p = f.surface;
             p.bodies = {surfaceBody(part, body)};
@@ -1803,6 +1819,7 @@ void definePart(py::module_& m) {
                 if (along.isNull()) {
                     throw Error("A path is a sketch or a curve (helix, spiral, projected or intersection curve) of this part.");
                 }
+                cutOrBody(cut, merge);
                 doc::Feature f;
                 f.type = FeatureType::Sweep;
                 f.sweep = {sketchId(p, profile), along, keepNormal, cut, merge};
@@ -1816,6 +1833,7 @@ void definePart(py::module_& m) {
             "loft",
             [](const PyPart& p, const std::vector<PySketch>& profiles, const py::sequence& rails, bool cut, bool ruled, bool merge,
                const std::string& name) {
+                cutOrBody(cut, merge);
                 doc::Feature f;
                 f.type = FeatureType::Loft;
                 f.loft.rails = railIds(p, rails);
@@ -1984,8 +2002,9 @@ void definePart(py::module_& m) {
              "name"_a = "",
              "Holes at positions (x, y) on a face, or at the points of a sketch. `kind`: \"simple\", \"counterbore\", "
              "\"countersink\" or \"tapped\"; `size`: \"M6\", \"1/4\" ..., and for a tapped hole also \"M10x1.25\", "
-             "\"3/8-24 UNF\" or \"G1/4\" (a pipe port); through everything without a depth. Circles in a sketch "
-             "that has points are not drilled.")
+             "\"3/8-24 UNF\" or \"G1/4\" (a pipe port); `diameter`: of a simple hole without a size, and with a size of "
+             "the hole below a counterbore or countersink or before tapping, where it is not to be the table's; through "
+             "everything without a depth. Circles in a sketch that has points are not drilled.")
         .def(
             "pattern",
             [](const PyPart& part, const py::object& what, const py::object& path, const py::object& fill,
@@ -2511,7 +2530,7 @@ void definePart(py::module_& m) {
         }, "path"_a, "Save visible bodies and appearances in a local .blview file for the browser.")
         .def("export", &exportPart, "path"_a, "quality"_a = "", "tolerance"_a = py::none(),
              "Writes the visible bodies as .step, .iges, .brep, .stl, .obj, .glb or .3mf. `quality` of a mesh: \"coarse\", \"normal\", "
-             "\"fine\", which go with the part's size; `tolerance` is how many mm it may be from the shape at the most.");
+             "\"fine\", which go with the part's size; or `tolerance`: how many mm it may be from the shape at the most.");
 
     m.def(
         "materials",

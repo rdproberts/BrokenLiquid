@@ -293,6 +293,8 @@ private:
     // Runs `change` on each of `ids` in the active assembly as one undoable step.
     void editComponents(const QString& label, const QList<QUuid>& ids,
                         const std::function<void(assembly::Component&)>& change);
+    // Hides (true) or shows (false) components, copies of patterns among them, as one undoable step.
+    void showComponents(const QString& label, const std::map<QUuid, bool>& hidden);
     void deleteComponents(const QList<QUuid>& ids);
     void editMates(const QString& label, const QList<QUuid>& ids, const std::function<void(assembly::Mate&)>& change);
     void editPattern(const QString& label, const QUuid& id, const std::function<void(assembly::ComponentPattern&)>& change);

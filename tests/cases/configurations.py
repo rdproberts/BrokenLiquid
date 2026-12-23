@@ -82,3 +82,25 @@ def case_a_variable_is_set_and_renamed():
     refused(part.rename_variable, "PlateWidth", "2 wide")
     refused(part.rename_variable, "PlateWidth", "")
     part.rename_variable("PlateWidth", "PlateWidth")
+
+
+def case_a_row_that_does_not_build_is_told():
+    part, base = block(60, 40, 20, name="Box1")
+    part.hole(face=base.end_cap, positions=[(20, 0)], diameter=5)
+    assert not told(part.add_configuration, "Wide", {"Box1.Width": 90})
+    assert "Hole" in told(part.add_configuration, "Narrow", {"Box1.Width": 20})
+    assert not told(part.add_configuration, "Narrower", {"Box1.Width": 15}, check=False)
+    assert "Hole" in told(part.set_configuration, "Wide", {"Box1.Width": 25})
+    assert not part.errors
+
+
+def case_a_table_as_spreadsheets_save_it_is_read():
+    part, base = block(60, 40, 20, name="Box1")
+    for text in ("sep=;\r\nConfiguration;Box1.Width\r\nA;12,5\r\n;\r\n;\r\n", "Configuration,Box1.Width\r\nA,12.5\r\n,\r\n\r\n",
+                 "SEP=,\nConfiguration,Box1.Width\nA,12.5\n"):
+        with open(FOLDER + "table.csv", "w", encoding="utf-8", newline="") as f:
+            f.write(text)
+        part.import_configurations(FOLDER + "table.csv")
+        assert list(part.configurations) == ["A"], part.configurations
+        part.active_configuration = "A"
+        same(part.values["Box1.Width"], 12.5)

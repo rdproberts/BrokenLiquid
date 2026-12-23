@@ -1,6 +1,7 @@
 #include "python/Api.h"
 #include "python/WriteCheck.h"
 
+#include "assembly/AssemblyDocument.h"
 #include "bl/Version.h"
 #include "doc/EdgeProjection.h"
 #include "drawing/Output.h"
@@ -220,10 +221,30 @@ kernel::ExportOptions exportOptions(const std::string& quality, const py::object
             throw Error("The tolerance is how many mm the mesh may be from the shape: more than 0.");
         }
     }
+    if (mesh && !quality.empty() && !tolerance.is_none()) {
+        throw Error("Give a quality or a tolerance, not both: each says how fine the mesh is.");
+    }
     if (!mesh && (!quality.empty() || !tolerance.is_none())) {
         warn(QStringLiteral("Quality and tolerance are for meshes: this format keeps the exact shape."));
     }
     return options;
+}
+
+// Says which of an assembly's parts are open with changes: they are not in its file, nor in their own yet.
+void warnOfOpenParts(const doc::DocumentBase& d) {
+    const auto* a = qobject_cast<const assembly::AssemblyDocument*>(&d);
+    if (!a) {
+        return;
+    }
+    QStringList names;
+    for (const doc::DocumentBase* other : host().documents()) {
+        if (other != &d && other->isModified() && !other->filePath().isEmpty() && a->usesFile(other->filePath())) {
+            names << QFileInfo(other->filePath()).fileName();
+        }
+    }
+    if (!names.isEmpty()) {
+        warn(QStringLiteral("%1 has changes that are not saved: the assembly's file does not hold them. Save it too.").arg(names.join(QStringLiteral(", "))));
+    }
 }
 
 void saveDocument(const PyDocument& document, const py::object& path, const py::object& text) {
@@ -257,6 +278,7 @@ void saveDocument(const PyDocument& document, const py::object& path, const py::
     if (!host().save(d, to, &error)) {
         fail(error);
     }
+    warnOfOpenParts(d);
 }
 
 // --- Faces and edges ------------------------------------------------------------------------------------
@@ -615,7 +637,10 @@ PYBIND11_EMBEDDED_MODULE(brokenliquid, m) {
         .def("save", &saveDocument, py::arg("path") = py::none(), py::kw_only(), py::arg("text") = py::none(),
              "Saves it, to `path` from now on if that is given. A part with text=True is written as plain text "
              "for version control (the same .blpart name); text=False goes back to the packed form.")
-        .def("close", [](const PyDocument& d) { host().close(d.get()); }, "Closes it. What was not saved is lost.")
+        .def("close", [](const PyDocument& d) {
+            warnOfOpenParts(d.get());
+            host().close(d.get());
+        }, "Closes it. What was not saved is lost.")
         .def("rebuild", [](const PyDocument& d) { d.get().regenerate(); }, "Builds everything again from scratch.")
         .def("undo", [](const PyDocument& d) { d.get().undo(); })
         .def("redo", [](const PyDocument& d) { d.get().redo(); })

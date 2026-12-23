@@ -94,7 +94,9 @@ void MotionCommand::load(const QUuid& id) {
     const auto* saved = studyOf(model, id);
     m_study = saved ? *saved : MotionStudy{};
     if (!saved) {
-        m_study.name = tr("Study %1").arg(model.studies.size() + 1);
+        for (size_t n = model.studies.size() + 1; m_study.name.isEmpty() || studyNameTaken(model, m_study.id, m_study.name); ++n) {
+            m_study.name = tr("Study %1").arg(n);
+        }
     }
     auto& panel = m_host.panel();
     panel.clearContent();
@@ -351,6 +353,10 @@ void MotionCommand::record() {
     auto* doc = m_host.activeView()->assembly();
     auto study = m_study;
     study.name = m_name->text().trimmed();
+    if (const auto* saved = studyOf(doc->model(), study.id); (!saved || saved->name != study.name) && studyNameTaken(doc->model(), study.id, study.name)) {
+        m_host.panel().setMessage(tr("There is a study called %1 already. Give this one another name.").arg(study.name));
+        return;
+    }
     study.seconds = m_seconds->value();
     // Keep a saved interval such as 359/60 exact if the field was left alone.
     if (std::abs(study.seconds - m_study.seconds) < 5.1e-7) {

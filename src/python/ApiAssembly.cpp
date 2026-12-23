@@ -112,7 +112,8 @@ void change(const PyAssembly& a, const QString& what, const std::function<void(a
 void refuseCopy(const PyComponent& c) {
     if (c.get().isCopy()) {
         const assembly::ComponentPattern* p = c.assembly.assembly().model().pattern(c.get().pattern);
-        fail(QStringLiteral("%1 is a copy that %2 makes: change that pattern or the component it copies.")
+        fail(QStringLiteral("%1 is a copy that %2 makes: change that pattern or the component it copies. A copy alone "
+                            "can be hidden, or left out with delete().")
                  .arg(c.get().name, p ? p->name : QStringLiteral("a pattern")));
     }
 }
@@ -906,7 +907,7 @@ void exportTo(const PyAssembly& a, const py::object& path, const std::string& qu
         throw Error("The assembly has no visible components to export.");
     }
     const kernel::ExportResult r =
-        kernel::exportAssembly(u8(d.title()), whole.parts, whole.instances, file.toStdWString(), *format, options);
+        kernel::exportAssembly(u8(d.title()), whole.parts, whole.instances, file.toStdWString(), *format, options, whole.groups);
     if (!r.ok) {
         throw Error(r.error);
     }
@@ -968,6 +969,12 @@ struct PyMotor {
     }
 };
 
+void nameIsFree(const PyAssembly& a, const QUuid& id, const std::string& name) {
+    if (assembly::studyNameTaken(a.assembly().model(), id, q(name))) {
+        throw Error("There is a motion study called '" + name + "' already.");
+    }
+}
+
 void settings(assembly::MotionStudy& study, const std::string& name, double seconds, int fps) {
     if (q(name).trimmed().isEmpty() || !(seconds > 0) || fps < 1 || fps > 1000 || seconds * fps > 100000) {
         throw Error("Give the study a name, positive duration and 1–1000 fps, up to 100000 intervals.");
@@ -1000,6 +1007,7 @@ void bindMotion(py::module_& m) {
         .def_property("name", [](const PyStudy& s) { return u8(s.get().name); },
                       [](const PyStudy& s, const std::string& name) {
                           auto copy = s.get();
+                          nameIsFree(s.owner, s.id, name);
                           settings(copy, name, copy.seconds, copy.fps);
                           s.save(copy, true);
                       })
@@ -1237,8 +1245,9 @@ void defineAssembly(py::module_& m) {
             return wrap(d);
         },
         "path"_a, "folder"_a = py::none(),
-        "Opens a STEP file as an assembly: a part file for each part it has, in `folder` (a new one beside it if left out), and "
-        "an assembly file that puts them where the STEP file does. bl.open() makes one part of it, with a body for each.");
+        "Opens a STEP file as an assembly: a part file for each part it has, in `folder` (a new one beside it if left out), an "
+        "assembly file for each sub-assembly, and one that puts them all where the STEP file does. Components keep the names they "
+        "have there. bl.open() makes one part of it, with a body for each.");
     m.def(
         "standard_parts",
         [] {
@@ -1376,8 +1385,11 @@ void defineAssembly(py::module_& m) {
         .def_property(
             "hidden", [](const PyComponent& c) { return c.get().hidden; },
             [](const PyComponent& c, bool on) {
-                changeComponent(c, on ? QStringLiteral("Hide") : QStringLiteral("Show"), [on](assembly::Component& x) { x.hidden = on; });
-            })
+                c.get();
+                change(c.assembly, on ? QStringLiteral("Hide") : QStringLiteral("Show"),
+                       [&](assembly::AssemblyModel& m) { assembly::setHidden(m, {{c.id, on}}); });
+            },
+            "Whether it is not shown. A copy of a pattern can be hidden alone; hiding what it copies hides the copies too.")
         .def_property(
             "suppressed", [](const PyComponent& c) { return c.get().suppressed; },
             [](const PyComponent& c, bool on) {
@@ -1794,6 +1806,7 @@ void defineAssembly(py::module_& m) {
         .def("motion_study", [](const PyAssembly& a, const std::string& name, double seconds, int fps) {
             assembly::MotionStudy study;
             settings(study, name, seconds, fps);
+            nameIsFree(a, study.id, name);
             PyStudy s{a, study.id};
             s.save(study);
             return s;
@@ -1912,7 +1925,8 @@ void defineAssembly(py::module_& m) {
              "Adds a standard part (\"ISO 4762\", \"socket head\" ...: see brokenliquid.standard_parts()), made as a part "
              "file in \"Standard Parts\" beside the assembly. Given the round face of a hole in a component, it is sized "
              "for the hole (unless `size` and `length` say otherwise) and mated into it from the end nearest `near`, or "
-             "the upper end (a countersunk screw: the end that is countersunk). thread=True models the thread instead of a plain shank.")
+             "the upper end (a countersunk screw: the end that is countersunk). Where plates are stacked there, a screw goes in "
+             "from the outside of them all, whichever hole is given. thread=True models the thread instead of a plain shank.")
         .def("mate", &addMate, "type"_a, "first"_a, "second"_a, "value"_a = py::none(), py::kw_only(), "flip"_a = py::none(),
              "aligned"_a = py::none(), "name"_a = "", "limits"_a = py::none(),
              "Joins two faces, edges or planes: \"coincident\", \"parallel\", \"perpendicular\", \"tangent\", \"concentric\", "

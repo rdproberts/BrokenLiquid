@@ -406,7 +406,10 @@ bool readConfigurations(const PartModel& model, const QString& path, std::vector
     if (csv.startsWith(QChar::ByteOrderMark)) {
         csv.remove(0, 1);
     }
-    const QChar separator = separatorOf(csv);
+    static const QRegularExpression says(QStringLiteral("^\\s*\"?sep=(.)\"?[;,\\t]*\\r?\\n"), QRegularExpression::CaseInsensitiveOption);
+    const auto told = says.match(csv); // a first line that spreadsheets read as what stands between the cells
+    csv.remove(0, told.capturedLength());
+    const QChar separator = told.hasMatch() ? told.captured(1).front() : separatorOf(csv);
     csv += QLatin1Char('\n');
     static const QRegularExpression decimalComma(QStringLiteral("^(\\s*[-+]?\\d+),(\\d+\\s*[^\\d,]*)$"));
     QStringList header, record;
@@ -433,8 +436,8 @@ bool readConfigurations(const PartModel& model, const QString& path, std::vector
             if (c == separator) {
                 continue;
             }
-            if (record.size() == 1 && record[0].isEmpty()) {
-                record.clear();
+            if (std::ranges::all_of(record, [](const QString& cell) { return cell.trimmed().isEmpty(); })) {
+                record.clear(); // an empty line, also of nothing but separators
                 continue;
             }
             if (header.empty()) {
