@@ -1,5 +1,6 @@
 // Saving: whatever goes wrong, the old file or the new one is there, complete (doc/Archive.h, core/SafeFile.h).
 
+#include "core/CheckSum.h"
 #include "core/SafeFile.h"
 #include "doc/Archive.h"
 
@@ -165,4 +166,38 @@ TEST(SafeFile, ReplaceNeedsTheNewFile) {
     std::string text;
     in >> text;
     EXPECT_EQ(text, "old");
+}
+
+TEST(CheckSum, IsThatOfZipArchives) {
+    EXPECT_EQ(crc32("", 0), 0u);
+    EXPECT_EQ(crc32("123456789", 9), 0xCBF43926u);
+    EXPECT_EQ(crc32("The quick brown fox jumps over the lazy dog", 43), 0x414FA339u);
+}
+
+// A changed bit is told from what was written; the picture, only a copy, is left out instead.
+TEST(SafeFile, ADamagedArchiveIsNotRead) {
+    QTemporaryDir dir;
+    const QString path = dir.filePath(QStringLiteral("a.blpart"));
+    const QByteArray text("what the part is"), picture("a picture of it");
+    const auto damage = [&](const QByteArray& where) {
+        ASSERT_TRUE(doc::writeArchive(path, {{QStringLiteral("a"), text}, {QString::fromLatin1(doc::kThumbnailEntry), picture}}));
+        QFile file(path);
+        ASSERT_TRUE(file.open(QIODevice::ReadWrite));
+        const qsizetype at = file.readAll().indexOf(where); // short entries are stored as they are
+        ASSERT_GT(at, 0);
+        ASSERT_TRUE(file.seek(at) && file.putChar('W'));
+    };
+    damage(text);
+    QString why;
+    EXPECT_FALSE(doc::readArchive(path, &why).has_value());
+    EXPECT_TRUE(why.contains(QStringLiteral("a.blpart")) && why.contains(QStringLiteral("damaged"))) << why.toStdString();
+    EXPECT_TRUE(doc::readArchiveEntry(path, QStringLiteral("a")).isEmpty());
+    EXPECT_EQ(doc::readArchiveEntry(path, QString::fromLatin1(doc::kThumbnailEntry)), picture);
+
+    damage(picture);
+    why.clear();
+    const auto entries = doc::readArchive(path, &why);
+    ASSERT_TRUE(entries.has_value()) << why.toStdString();
+    EXPECT_EQ(entries->at(QStringLiteral("a")), text);
+    EXPECT_FALSE(entries->contains(QString::fromLatin1(doc::kThumbnailEntry)));
 }

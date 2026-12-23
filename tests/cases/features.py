@@ -181,3 +181,71 @@ def case_an_engraving_half_off_the_face_cuts_its_half():
     s = part.sketch(plate.end_cap)
     s.rectangle((-35, -5), (-25, 5))
     refused(part.emboss, s, plate.end_cap, 1)
+
+
+def raised(words, font, height=20):
+    """A plate with raised letters, and the edges round their top."""
+    part, plate = block(60, 40, 10)
+    s = part.sketch(plate.end_cap)
+    s.text(words, at=(-20, -10), height=height, font=font)
+    part.extrude(s, 3)
+    return part, [e for e in part.edges() if abs(e.start[2] - 13) < 1e-6 and abs(e.end[2] - 13) < 1e-6]
+
+
+def case_rounds_on_letters_do_not_take_minutes():
+    # The rounds of some letters come to a point where they turn back; they were cut into thousands of pieces there.
+    import time
+    for letter, font in (("5", "Calibri"), ("N", "Segoe UI"), ("V", "Candara")):
+        part, top = raised(letter, font)
+        before, start = part.volume, time.monotonic()
+        try:
+            part.fillet(top, 0.3)
+            assert part.volume < before
+        except bl.Error:
+            same(part.volume, before)
+        assert time.monotonic() - start < 30, letter
+
+
+def case_older_files_keep_the_walls_of_their_letters():
+    # Their outlines were divided at corners only. What refers to a wall by its name needs the walls as they were;
+    # letters nothing refers to get those of today.
+    import json, zipfile
+
+    def older(part, name):
+        part.save(FOLDER + name)
+        with zipfile.ZipFile(FOLDER + name) as file:
+            model = json.loads(file.read("model.json"))
+        found = 0
+
+        def strip(x):
+            nonlocal found
+            if isinstance(x, dict):
+                found += x.pop("walls", None) is not None
+                x = list(x.values())
+            for y in x if isinstance(x, list) else ():
+                strip(y)
+
+        strip(model)
+        assert found
+        with zipfile.ZipFile(FOLDER + "older-" + name, "w") as file:
+            file.writestr("manifest.json", zipfile.ZipFile(FOLDER + name).read("manifest.json"))
+            file.writestr("model.json", json.dumps(model))
+        return bl.open(FOLDER + "older-" + name)
+
+    part, _ = raised("2", "Calibri")
+    walls = len(part.faces())
+    assert len(older(part, "plain.blpart").faces()) == walls
+    upright = [e for e in part.edges() if {round(e.start[2], 4), round(e.end[2], 4)} == {10.0, 13.0}]
+    for edge in upright:
+        try:
+            part.fillet([edge], 0.3)
+            break
+        except bl.Error:
+            pass
+    old = older(part, "rounded.blpart")
+    assert len(old.faces()) <= len(part.faces())
+    same(old.volume, part.volume, 1e-3)
+    again = older(old, "again.blpart")
+    assert len(again.faces()) == len(old.faces())
+    old.save(FOLDER + "kept.blpart")
+    assert len(bl.open(FOLDER + "kept.blpart").faces()) == len(old.faces())

@@ -11,6 +11,7 @@ add_library(bl_core STATIC
     core/ProcessInfo.cpp     core/ProcessInfo.h
     core/ProblemReport.cpp   core/ProblemReport.h
     core/SafeFile.cpp        core/SafeFile.h
+    core/CheckSum.cpp        core/CheckSum.h
     core/Units.cpp           core/Units.h
     core/Expression.cpp      core/Expression.h
     core/UndoHistory.h)
@@ -69,6 +70,7 @@ add_library(bl_kernel STATIC
     kernel/Mesher.cpp        kernel/Mesher.h
     kernel/Overlap.cpp       kernel/Overlap.h
     kernel/Features.cpp      kernel/Features.h
+    kernel/RoundMaker.cpp    kernel/RoundMaker.h
     kernel/Setback.cpp       kernel/Setback.h
     kernel/Surfaces.cpp      kernel/Surfaces.h
     kernel/SurfaceTools.cpp

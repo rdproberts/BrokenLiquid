@@ -415,9 +415,10 @@ bool saveAssembly(const AssemblyModel& m, const QString& path, QString* error, c
 LoadedAssembly loadAssembly(const QString& path) {
     LoadedAssembly out;
     const QString fileName = QFileInfo(path).fileName();
-    const std::optional<std::map<QString, QByteArray>> archive = doc::readArchive(path);
+    QString damaged;
+    const std::optional<std::map<QString, QByteArray>> archive = doc::readArchive(path, &damaged);
     if (!archive) {
-        out.error = QObject::tr("%1 is not a BrokenLiquid assembly file.").arg(fileName);
+        out.error = !damaged.isEmpty() ? damaged : QObject::tr("%1 is not a BrokenLiquid assembly file.").arg(fileName);
         return out;
     }
     const auto entry = [&archive](const QString& name) {

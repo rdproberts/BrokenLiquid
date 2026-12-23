@@ -8,12 +8,14 @@
 #include <cstdint>
 #include <cmath>
 #include <functional>
+#include <iterator>
 #include <map>
 #include <numbers>
 #include <numeric>
 #include <set>
 #include <tuple>
 #include <unordered_map>
+#include <utility>
 
 namespace bl::sketch {
 
@@ -1843,8 +1845,10 @@ ChainOffset offsetOf(const Sketch& s, const std::vector<Step>& chain, const std:
     if (ends) {
         joints = *ends;
     }
-    // Join neighbours where their offsets meet.
+    // Join neighbours where their offsets meet: the whole lines and circles they are on, as one that was cut to
+    // its first joint may have no length left.
     std::vector<OffsetCurve>& out = r.curves;
+    const std::vector<OffsetCurve> uncut = out;
     const size_t n = out.size();
     r.joined.assign(n, false);
     r.smooth.assign(n, false);
@@ -1863,7 +1867,7 @@ ChainOffset offsetOf(const Sketch& s, const std::vector<Step>& chain, const std:
             continue;
         }
         if (e.spline || f.spline) {
-            const auto x = meetOffsets(e, f, joints[i], 1e3 * scaleOf(s), tol);
+            const auto x = meetOffsets(e.spline ? e : uncut[i], f.spline ? f : uncut[(i + 1) % n], joints[i], 1e3 * scaleOf(s), tol);
             if (!x) {
                 continue;
             }
@@ -1877,9 +1881,10 @@ ChainOffset offsetOf(const Sketch& s, const std::vector<Step>& chain, const std:
             r.joined[i] = true;
             continue;
         }
+        const OffsetCurve &e0 = uncut[i], &f0 = uncut[(i + 1) % n];
         Carrier g, h;
-        g.line = e.line, g.a = e.a, g.b = e.b, g.c = e.c, g.r = e.r;
-        h.line = f.line, h.a = f.a, h.b = f.b, h.c = f.c, h.r = f.r;
+        g.line = e0.line, g.a = e0.a, g.b = e0.b, g.c = e0.c, g.r = e0.r;
+        h.line = f0.line, h.a = f0.a, h.b = f0.b, h.c = f0.c, h.r = f0.r;
         const std::vector<P2> xs = meet(g, h, tol);
         if (xs.empty()) {
             continue;
@@ -2108,7 +2113,8 @@ Offsets offsetOutline(const Sketch& s, const std::vector<Step>& chain, double di
             const OffsetCurve& other = drawn[j];
             const double itsWhole = lengthOf(other);
             for (const P2 x : meet(carrier(o), carrier(other), tol)) {
-                if (const double t = placeOn(other, x); t > -slack && t < itsWhole + slack) {
+                // Also just past its end: a strip this narrow is closed, and what it led to ends there.
+                if (const double t = placeOn(other, x); t > -2.0 * nudge && t < itsWhole + 2.0 * nudge) {
                     cutAt(x);
                 }
             }
@@ -2159,6 +2165,13 @@ Offsets offsetOutline(const Sketch& s, const std::vector<Step>& chain, double di
             from = k;
         }
     }
+    const double near = 10.0 * slack;
+    const std::vector<Piece> all = std::exchange(pieces, {});
+    std::copy_if(all.begin(), all.end(), std::back_inserter(pieces), [&](const Piece& q) { // not the end of a strip whose sides are gone
+        return length(q.to - q.from) >= 2.0 * nudge || std::any_of(all.begin(), all.end(), [&](const Piece& o) {
+                   return &o != &q && (length(o.from - q.to) < near || length(o.to - q.from) < near);
+               });
+    });
     if (pieces.empty()) {
         return Offsets::None;
     }
@@ -2166,7 +2179,6 @@ Offsets offsetOutline(const Sketch& s, const std::vector<Step>& chain, double di
     std::vector<size_t> order{0};
     std::vector<bool> used(pieces.size(), false);
     used[0] = true;
-    const double near = 10.0 * slack;
     while (order.size() < pieces.size()) {
         const P2 end = pieces[order.back()].to;
         size_t best = pieces.size();
@@ -2182,7 +2194,7 @@ Offsets offsetOutline(const Sketch& s, const std::vector<Step>& chain, double di
         order.push_back(best);
     }
     if (length(pieces[order.back()].to - pieces[order.front()].from) > near) {
-        return Offsets::Unknown;
+        return Offsets::None; // not known whole
     }
     if (order.size() < pieces.size()) {
         return Offsets::None; // another outline beside it

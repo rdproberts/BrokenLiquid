@@ -74,6 +74,9 @@ struct Curve {
     double rho = 0.5;
     // A letter's outline of this text (see Text): its points are fixed, the text places them.
     Id text = 0;
+    // Of files made before walls were also divided where a spline starts to bend more sharply: what is built on it
+    // names the walls it had then, so they stay those between its corners.
+    bool cornersOnly = false;
 
     bool operator==(const Curve&) const = default;
 };

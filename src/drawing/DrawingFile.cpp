@@ -641,7 +641,7 @@ bool saveDrawing(const DrawingModel& m, const QString& path, QString* error, con
     const json cached{{"views", std::move(cachedViews)}, {"annotations", std::move(cachedAnchors)}};
     doc::ArchiveEntries entries{{QStringLiteral("manifest.json"), QByteArray::fromStdString(manifest.dump(2))},
                                 {QStringLiteral("model.json"), QByteArray::fromStdString(model.dump(1))},
-                                {QStringLiteral("views.json"), QByteArray::fromStdString(cached.dump())}};
+                                {QString::fromLatin1(doc::kViewsEntry), QByteArray::fromStdString(cached.dump())}};
     entries.insert(entries.end(), m.addonFiles.begin(), m.addonFiles.end());
     if (!thumbnail.isEmpty()) {
         entries.emplace_back(QString::fromLatin1(doc::kThumbnailEntry), thumbnail);
@@ -657,9 +657,10 @@ bool saveDrawing(const DrawingModel& m, const QString& path, QString* error, con
 LoadedDrawing loadDrawing(const QString& path) {
     LoadedDrawing out;
     const QString fileName = QFileInfo(path).fileName();
-    const std::optional<std::map<QString, QByteArray>> archive = doc::readArchive(path);
+    QString damaged;
+    const std::optional<std::map<QString, QByteArray>> archive = doc::readArchive(path, &damaged);
     if (!archive) {
-        out.error = QObject::tr("%1 is not a BrokenLiquid drawing file.").arg(fileName);
+        out.error = !damaged.isEmpty() ? damaged : QObject::tr("%1 is not a BrokenLiquid drawing file.").arg(fileName);
         return out;
     }
     const auto entry = [&archive](const QString& name) {
@@ -738,7 +739,7 @@ LoadedDrawing loadDrawing(const QString& path) {
         return out;
     }
     try { // only a copy of what the models give: without it the views are empty until those are there
-        const json cached = json::parse(entry(QStringLiteral("views.json")).toStdString());
+        const json cached = json::parse(entry(QString::fromLatin1(doc::kViewsEntry)).toStdString());
         const json views = cached.value("views", json::object()), anchors = cached.value("annotations", json::object());
         for (Sheet& s : out.model.sheets) {
             for (View& v : s.views) {

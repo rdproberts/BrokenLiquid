@@ -102,6 +102,7 @@ void MotionCommand::load(const QUuid& id) {
     panel.clearContent();
     auto* group = panel.addGroup(tr("Study"));
     auto* choose = new QComboBox;
+    choose->setAccessibleName(tr("Study"));
     choose->addItem(tr("New study"));
     for (const auto& s : model.studies) {
         choose->addItem(s.name, s.id);
@@ -138,6 +139,7 @@ void MotionCommand::load(const QUuid& id) {
 
     auto* motors = panel.addGroup(tr("Motors"));
     m_motors = new QListWidget;
+    m_motors->setAccessibleName(tr("Motors"));
     m_motors->setFixedHeight(70);
     motors->addRow({}, m_motors);
     showMotors();
@@ -151,6 +153,7 @@ void MotionCommand::load(const QUuid& id) {
     });
     motors->addText(tr("Stop at contact between checked components"));
     m_solids = new QListWidget;
+    m_solids->setAccessibleName(tr("Stop at contact between checked components"));
     m_solids->setFixedHeight(84);
     motors->addRow({}, m_solids);
     for (const auto& c : model.components) {
@@ -420,6 +423,7 @@ void MotionCommand::timeline() {
     button(tr("Pause"), [this] { play(false); });
     button(tr("Next"), [this] { play(false); showFrame(m_scrub->value() + 1); });
     m_scrub = new QSlider(Qt::Horizontal);
+    m_scrub->setAccessibleName(tr("Time"));
     row->addWidget(m_scrub, 1);
     m_time = new QLabel;
     m_time->setMinimumWidth(125);
@@ -427,6 +431,7 @@ void MotionCommand::timeline() {
     m_loop = new QCheckBox(tr("Loop"));
     row->addWidget(m_loop);
     m_speed = new QComboBox;
+    m_speed->setAccessibleName(tr("Speed"));
     for (double speed : {0.25, 0.5, 1., 2., 4.}) {
         m_speed->addItem(tr("%1×").arg(speed), speed);
     }

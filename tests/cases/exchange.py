@@ -307,3 +307,43 @@ def case_a_tolerance_has_a_lower_limit():
     assert "finest" in refused(part.export, FOLDER + "finer.stl", tolerance=1e-7)
     assert not os.path.exists(FOLDER + "finer.stl")
     part.export(FOLDER + "fine.stl", tolerance=0.002)
+
+
+def case_a_damaged_file_is_not_opened_as_another_model():
+    """Every entry of a file has a check sum. What is only a copy (the picture, stored results) is made again."""
+    import zipfile
+    part, base = block(120, 80, 15)
+    part.save(FOLDER + "whole.blpart")
+    a = bl.new_assembly()
+    a.insert(FOLDER + "whole.blpart")
+    a.save(FOLDER + "whole.blasm")
+    drawing = bl.new_drawing()
+    drawing.view(FOLDER + "whole.blpart", "Front", at=(100, 100))
+    drawing.save(FOLDER + "whole.bldraw")
+
+    def damaged(name, entry):
+        """The file with one bit of `entry` changed, in the middle of it."""
+        with zipfile.ZipFile(FOLDER + name) as file:
+            entries = {n: file.read(n) for n in file.namelist()}
+        path = FOLDER + "damaged-" + entry.replace(".", "-") + "-" + name
+        with zipfile.ZipFile(path, "w") as file:
+            for n, data in entries.items():
+                file.writestr(n, data)
+        data = entries[entry]
+        raw = bytearray(open(path, "rb").read())
+        if entry == "model.json":
+            digits = [i for i in range(1, len(data) - 1) if data[i - 1:i + 2].isdigit()]
+            at = raw.index(data) + digits[len(digits) // 2]
+        else:
+            at = raw.index(data) + len(data) // 2
+        raw[at] ^= 1
+        open(path, "wb").write(raw)
+        return path
+
+    for name in ("whole.blpart", "whole.blasm", "whole.bldraw"):
+        assert "damaged" in refused(bl.open, damaged(name, "model.json"))
+    with zipfile.ZipFile(FOLDER + "whole.blpart") as file:
+        copies = [n for n in file.namelist() if n in ("thumb.png", "built.bin")]
+    for entry in copies:
+        same(bl.open(damaged("whole.blpart", entry)).volume, 144000)
+    assert bl.open(damaged("whole.bldraw", "views.json"))

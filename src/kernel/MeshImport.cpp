@@ -1,5 +1,6 @@
 #include "kernel/MeshImport.h"
 
+#include "core/CheckSum.h"
 #include "kernel/MeshSolid.h"
 
 #include <BRepBuilderAPI_MakeShapeOnMesh.hxx>
@@ -424,11 +425,19 @@ double unitScale(const QString& unit) {
     return 1.0; // millimeter
 }
 
-// What `path` in `zip` unpacks to, when that is not unreasonably large.
-QByteArray unpacked(const QZipReader& zip, const QString& path, qint64 most) {
+// What `path` in `zip` unpacks to, when that is not unreasonably large and is what was packed.
+QByteArray unpacked(const QZipReader& zip, const QString& path, qint64 most, bool* damaged = nullptr) {
     const QList<QZipReader::FileInfo> files = zip.fileInfoList();
     const auto it = std::find_if(files.begin(), files.end(), [&](const QZipReader::FileInfo& f) { return f.filePath == path; });
-    return it == files.end() || it->size > most ? QByteArray() : zip.fileData(path);
+    if (it == files.end() || it->size > most) {
+        return {};
+    }
+    const QByteArray bytes = zip.fileData(path);
+    const bool changed = it->crc != 0 && crc32(bytes.constData(), static_cast<size_t>(bytes.size())) != it->crc; // 0: not given
+    if (damaged) {
+        *damaged = changed;
+    }
+    return changed ? QByteArray() : bytes;
 }
 
 std::vector<MeshBody> readThreeMf(const std::filesystem::path& file, std::string& error) {
@@ -450,9 +459,10 @@ std::vector<MeshBody> readThreeMf(const std::filesystem::path& file, std::string
             }
         }
     }
-    const QByteArray data = unpacked(zip, modelPath, kMaxModelBytes);
+    bool damaged = false;
+    const QByteArray data = unpacked(zip, modelPath, kMaxModelBytes, &damaged);
     if (data.isEmpty()) {
-        error = "The 3MF file has no model, or one too large to read.";
+        error = damaged ? "The 3MF file is damaged: its model does not match its check sum." : "The 3MF file has no model, or one too large to read.";
         return {};
     }
 

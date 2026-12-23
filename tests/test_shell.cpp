@@ -253,6 +253,37 @@ TEST(Shell, StopsWhenAsked) {
     EXPECT_FALSE(kernel::cut(box, tool, &error).isNull()) << error;
 }
 
+// Also while the surface of a round is worked out: the library's own maker does not look.
+TEST(Shell, ARoundCanBeStopped) {
+    struct Reset {
+        ~Reset() { kernel::setStopCheck(nullptr); }
+    } reset;
+    const kernel::NamedShape pin = kernel::namedImport(BRepPrimAPI_MakeCylinder(10.0, 40.0).Shape(), "Pin");
+    const kernel::NamedShape arm =
+        kernel::namedImport(BRepPrimAPI_MakeCylinder(gp_Ax2(gp_Pnt(0, 0, 20), gp::DX()), 6.0, 40.0).Shape(), "Arm");
+    std::string error;
+    const kernel::NamedShape both = kernel::fuse(pin, arm, &error);
+    ASSERT_FALSE(both.isNull()) << error;
+    std::vector<TopoDS_Edge> joint;
+    for (TopExp_Explorer ex(both.shape, TopAbs_EDGE); ex.More() && joint.empty(); ex.Next()) {
+        if (kernel::edgeName(both, TopoDS::Edge(ex.Current())).find("Pin") != std::string::npos &&
+            kernel::edgeName(both, TopoDS::Edge(ex.Current())).find("Arm") != std::string::npos) {
+            joint.push_back(TopoDS::Edge(ex.Current()));
+        }
+    }
+    ASSERT_FALSE(joint.empty());
+    static int asked;
+    asked = 0;
+    kernel::setStopCheck([](double) { return ++asked < 0; });
+    EXPECT_FALSE(kernel::fillet(both, joint, 2.0, "R", &error).isNull()) << error;
+    EXPECT_GT(asked, 2);
+
+    asked = 0;
+    kernel::setStopCheck([](double) { return ++asked >= 2; });
+    EXPECT_TRUE(kernel::fillet(both, joint, 2.0, "R", &error).isNull());
+    EXPECT_EQ(error, "it was stopped (Esc)");
+}
+
 TEST(Shell, FeatureFollowsUpstreamEdits) {
     Part p = makeShelledBlock();
     ASSERT_EQ(p.m.feature(p.shell)->state, doc::FeatureState::Ok) << p.m.feature(p.shell)->message.toStdString();

@@ -1,6 +1,8 @@
 #include "doc/Archive.h"
 
+#include "core/CheckSum.h"
 #include "core/SafeFile.h"
+#include "doc/StoredBuild.h"
 
 #include <QBuffer>
 #include <QDir>
@@ -10,6 +12,7 @@
 #include <QtCore/private/qzipreader_p.h>
 #include <QtCore/private/qzipwriter_p.h>
 
+#include <algorithm>
 #include <new>
 
 namespace bl::doc {
@@ -17,6 +20,10 @@ namespace bl::doc {
 namespace {
 
 QString reason(const QFileDevice& file) { return file.errorString().trimmed(); }
+
+bool asWritten(const QByteArray& bytes, const QZipReader::FileInfo& entry) {
+    return bytes.size() == entry.size && crc32(bytes.constData(), static_cast<size_t>(bytes.size())) == entry.crc;
+}
 
 } // namespace
 
@@ -87,18 +94,33 @@ bool writeFileSafely(const QString& path, const QByteArray& content, QString* er
     return true;
 }
 
-std::optional<std::map<QString, QByteArray>> readArchive(const QString& path) {
+std::optional<std::map<QString, QByteArray>> readArchive(const QString& path, QString* damaged) {
     QZipReader zip(path);
     if (!zip.isReadable() || zip.status() != QZipReader::NoError) {
         return std::nullopt;
     }
     std::map<QString, QByteArray> out;
+    bool whole = true;
     for (const QZipReader::FileInfo& entry : zip.fileInfoList()) {
-        if (entry.isFile) {
-            out[entry.filePath] = zip.fileData(entry.filePath);
+        if (!entry.isFile) {
+            continue;
+        }
+        QByteArray bytes = zip.fileData(entry.filePath);
+        const bool copy = entry.filePath == QLatin1String(kThumbnailEntry) || entry.filePath == QLatin1String(kViewsEntry);
+        if (entry.filePath == QLatin1String(kBuiltEntry) || asWritten(bytes, entry)) { // stored results have a sum of their own
+            out[entry.filePath] = std::move(bytes);
+        } else if (!copy) {
+            whole = false;
         }
     }
-    if (zip.status() != QZipReader::NoError) {
+    if (!whole && damaged) {
+        const QString name = QFileInfo(path).fileName();
+        *damaged = QObject::tr("%1 could not be read: it is damaged (what it holds does not match its check sum).").arg(name);
+        if (QFileInfo::exists(path + QStringLiteral(".bak"))) {
+            *damaged += QLatin1Char(' ') + QObject::tr("Its version before the last save is still there as %1.bak.").arg(name);
+        }
+    }
+    if (!whole || zip.status() != QZipReader::NoError) {
         return std::nullopt;
     }
     return out;
@@ -106,7 +128,13 @@ std::optional<std::map<QString, QByteArray>> readArchive(const QString& path) {
 
 QByteArray readArchiveEntry(const QString& path, const QString& name) {
     QZipReader zip(path);
-    return zip.isReadable() ? zip.fileData(name) : QByteArray();
+    if (!zip.isReadable()) {
+        return {};
+    }
+    const QList<QZipReader::FileInfo> entries = zip.fileInfoList();
+    const auto entry = std::find_if(entries.begin(), entries.end(), [&name](const QZipReader::FileInfo& e) { return e.filePath == name; });
+    const QByteArray bytes = entry == entries.end() ? QByteArray() : zip.fileData(name);
+    return entry != entries.end() && asWritten(bytes, *entry) ? bytes : QByteArray();
 }
 
 QString readProblem(const std::exception& e) {

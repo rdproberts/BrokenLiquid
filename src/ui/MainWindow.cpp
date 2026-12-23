@@ -1222,6 +1222,7 @@ void MainWindow::buildQuickAccess() {
     m_search = new QLineEdit(bar);
     m_search->setObjectName(QStringLiteral("CommandSearch"));
     m_search->setPlaceholderText(tr("Search commands  (Ctrl+K)"));
+    m_search->setAccessibleName(tr("Search commands"));
     m_search->setClearButtonEnabled(true);
     m_search->setFixedWidth(260);
     auto* completer = new QCompleter(QStringList(), m_search);

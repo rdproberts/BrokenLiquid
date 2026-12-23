@@ -3,6 +3,7 @@
 
 #include "kernel/Inside.h"
 #include "kernel/Overlap.h"
+#include "kernel/RoundMaker.h"
 #include "kernel/Setback.h"
 
 #include "kernel/ShapeInfo.h"
@@ -34,7 +35,6 @@
 #include <BRepBuilderAPI_Transform.hxx>
 #include <BRepExtrema_DistShapeShape.hxx>
 #include <BRepFilletAPI_MakeChamfer.hxx>
-#include <BRepFilletAPI_MakeFillet.hxx>
 #include <BRepGProp.hxx>
 #include <BRepGProp_Domain.hxx>
 #include <BRepGProp_Face.hxx>
@@ -282,7 +282,7 @@ double bendBeside(const sketch::BSpline& b, double u, double span, double side) 
 // A spline cut at its corners, as the outlines of letters have, and where it starts to bend much more sharply:
 // some fonts have small rounds instead of corners. Booleans go wrong on a wall that is bent within one face, or
 // that has such a round in it, which they step over as they follow a cut along the wall.
-std::vector<sketch::BSpline> betweenCorners(const sketch::BSpline& b) {
+std::vector<sketch::BSpline> betweenCorners(const sketch::BSpline& b, bool cornersOnly) {
     std::vector<double> at{b.first()};
     const double span = b.last() - b.first();
     for (size_t i = 0; i < b.knots.size();) {
@@ -298,7 +298,7 @@ std::vector<sketch::BSpline> betweenCorners(const sketch::BSpline& b) {
             const double after = next < b.knots.size() ? bendBeside(b, u, b.knots[next] - u, 1.0) : before;
             const double least = std::min(std::abs(before), std::abs(after)), most = std::max(std::abs(before), std::abs(after));
             if (sketch::dot(sketch::normalized(in), sketch::normalized(out)) < 1.0 - 1e-5 || // 0.25 degrees
-                most > 5.0 * least) {
+                (!cornersOnly && most > 5.0 * least)) {
                 at.push_back(u);
             }
         }
@@ -376,7 +376,7 @@ TopoDS_Wire wireOf(const sketch::Sketch& s, const Loop& loop, const PlaneMap& ma
             const P2 next = loop.pieces[(i + 1) % n].start;
             part.poles.front() = reversed ? next : piece.start;
             part.poles.back() = reversed ? piece.start : next;
-            const std::vector<sketch::BSpline> stretches = betweenCorners(part);
+            const std::vector<sketch::BSpline> stretches = betweenCorners(part, c->cornersOnly);
             std::vector<TopoDS_Vertex> joints{reversed ? b : a}; // along the spline
             for (size_t j = 1; j < stretches.size(); ++j) {
                 builder.MakeVertex(joints.emplace_back(), map.at(stretches[j].poles.front()), kVertexTolerance);
@@ -1034,7 +1034,7 @@ NamedShape filletBeforeEarlier(const NamedShape& body, const std::vector<TopoDS_
     if (uprights.isNull()) {
         return {};
     }
-    BRepFilletAPI_MakeFillet rim(uprights.shape);
+    RoundMaker rim(uprights.shape);
     std::set<std::string> done;
     for (TopExp_Explorer it(uprights.shape, TopAbs_EDGE); it.More(); it.Next()) {
         const TopoDS_Edge& edge = TopoDS::Edge(it.Current());
@@ -1187,7 +1187,7 @@ NamedShape fillet(const NamedShape& body, const std::vector<TopoDS_Edge>& edges,
     }
     const bool variable = endRadius > 0.0 && std::abs(endRadius - radius) > 1e-9;
     try {
-        BRepFilletAPI_MakeFillet op(body.shape);
+        RoundMaker op(body.shape);
         for (const TopoDS_Edge& e : edges) {
             if (!variable) {
                 op.Add(radius, e);

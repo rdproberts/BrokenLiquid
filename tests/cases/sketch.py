@@ -262,6 +262,13 @@ def case_letters_that_overlap_are_one_shape():
         same(word(letters, 3, 0), word(letters, 3, 1e-4), 0.05)
 
 
+def away(p, a, b):
+    """How far a point is from a line between two others."""
+    t = ((p[0] - a[0]) * (b[0] - a[0]) + (p[1] - a[1]) * (b[1] - a[1])) / math.dist(a, b) ** 2
+    t = max(0, min(1, t))
+    return math.dist(p, (a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1])))
+
+
 def case_an_offset_past_the_middle_is_refused():
     waist = [(0, 0), (20, 0), (20, 8), (30, 8), (30, 0), (50, 0), (50, 20), (30, 20), (30, 12), (20, 12), (20, 20), (0, 20)]
     ladder = [(0, 0), (10, 0), (10, 15), (30, 15), (30, 0), (40, 0), (40, 40), (30, 40), (30, 25), (10, 25), (10, 40), (0, 40)]
@@ -273,11 +280,6 @@ def case_an_offset_past_the_middle_is_refused():
         lines = list(s.polyline(outline, closed=True))
         refused(s.offset, lines, distance)
         assert len(s.curves) == len(lines)
-
-    def away(p, a, b):
-        t = ((p[0] - a[0]) * (b[0] - a[0]) + (p[1] - a[1]) * (b[1] - a[1])) / math.dist(a, b) ** 2
-        t = max(0, min(1, t))
-        return math.dist(p, (a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1])))
 
     # And where some of it goes, what is left is as far from the shape everywhere.
     room = [(0, 0), (40, 0), (40, -12), (60, -12), (60, 30), (40, 30), (40, 18), (24, 18), (24, 24), (0, 24)]
@@ -299,3 +301,31 @@ def case_a_text_has_words():
     for nothing in ("", "  \n"):
         refused(setattr, text, "words", nothing)
     assert text.words == "BL"
+
+
+def case_an_offset_as_long_as_a_side_stays_closed():
+    # A side the offset uses up, or doubles, leaves the outline whole.
+    step = [(0, 0), (30, 0), (30, 10), (25, 10), (25, 15), (0, 15)]
+    notch = [(0, 0), (40, 0), (40, 20), (25, 20), (25, 15), (15, 15), (15, 20), (0, 20)]
+    for outline, distance in ((step, -5), (step, 5), (notch, -5), (notch, 5), (notch, 10)):
+        s = bl.new_part().sketch()
+        made = s.offset(list(s.polyline(outline, closed=True)), distance)
+        ends = [(line.start.xy, line.end.xy) for line in made]
+        for i, own in enumerate(ends):
+            for p in own:
+                assert min(math.dist(p, q) for j, other in enumerate(ends) if j != i for q in other) < 1e-6, (outline, distance)
+                assert min(away(p, a, b) for a, b in zip(outline, outline[1:] + outline[:1])) > abs(distance) - 1e-5
+
+
+def case_an_offset_keeps_the_main_part_when_a_limb_all_but_closes():
+    # The limbs on the left are 10 wide: with 5 they are gone, and just before that they are too narrow to count.
+    outline = [(0, -22), (10, -22), (10, -15), (15, -15), (15, -22), (20, -22), (20, 25), (15, 25), (15, 5), (10, 5), (10, 25), (0, 25)]
+    for distance in (-4.9995, -4.9999, -5, -5.0005):
+        part = bl.new_part()
+        s = part.sketch()
+        lines = list(s.polyline(outline, closed=True))
+        s.offset(lines, distance)
+        for line in lines:
+            line.construction = True
+        part.extrude(s, 1)
+        same(part.volume, 100, 0.05)

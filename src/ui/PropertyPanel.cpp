@@ -228,10 +228,16 @@ SelectionBox* PanelGroup::addSelectionBox(const QString& placeholder, int rows) 
     return box;
 }
 
+namespace {
+// What a screen reader says for a box with this label.
+QString plainLabel(QString label) { return label.remove(QLatin1Char('&')).trimmed(); }
+} // namespace
+
 LengthField* PanelGroup::addLength(const QString& label, double mm, const Units& units) {
     auto* field = new LengthField(m_body);
     field->setUnits(units);
     field->setValue(mm);
+    field->setAccessibleName(plainLabel(label));
     m_form->addRow(label, field);
     return field;
 }
@@ -290,6 +296,9 @@ void PanelGroup::addRow(const QString& label, QWidget* widget) {
     widget->setParent(m_body);
     if (auto* number = qobject_cast<QAbstractSpinBox*>(widget)) {
         waitForTyping(number);
+    }
+    if (widget->accessibleName().isEmpty()) {
+        widget->setAccessibleName(plainLabel(label));
     }
     if (label.isEmpty()) {
         m_form->addRow(widget);

@@ -4,6 +4,7 @@
 #include "doc/Archive.h"
 #include "doc/Configurations.h"
 #include "doc/JsonRefs.h"
+#include "doc/Rebuild.h"
 #include "doc/SheetRules.h"
 #include "doc/StoredBuild.h"
 
@@ -20,6 +21,7 @@
 #include <spdlog/spdlog.h>
 
 #include <algorithm>
+#include <set>
 #include <sstream>
 
 namespace bl::doc {
@@ -1253,6 +1255,32 @@ bool savePart(const PartModel& part, const QString& path, QString* error, const 
     return true;
 }
 
+namespace {
+
+// Files from before the outlines of letters were also divided where they bend more sharply do not say how the walls
+// of a spline are: those that something in the part refers to stay as they were, the others are made as now.
+void chooseWalls(SketchFeature& s, const nlohmann::json& saved, const QByteArray& model) {
+    std::set<sketch::Id> old;
+    for (const auto& c : saved.at("curves")) {
+        if (c.contains("knots") && !c.contains("walls")) {
+            old.insert(c.at("id").get<sketch::Id>());
+        }
+    }
+    if (old.empty()) {
+        return;
+    }
+    const QByteArray wall = QByteArray::fromStdString("/Side(" + namingKey(s.id) + ":"); // as kernel::extrude names it
+    for (qsizetype at = model.indexOf(wall); at >= 0; at = model.indexOf(wall, at + 1)) {
+        const qsizetype from = at + wall.size();
+        old.erase(model.sliced(from, std::max<qsizetype>(0, model.indexOf(')', from) - from)).toInt());
+    }
+    for (const sketch::Id id : old) {
+        s.sketch.curve(id)->cornersOnly = false;
+    }
+}
+
+} // namespace
+
 std::optional<std::map<QString, QByteArray>> readPartEntries(const QString& path) {
     try {
         if (std::optional<std::map<QString, QByteArray>> text = plainTextEntries(path)) {
@@ -1274,11 +1302,12 @@ LoadedPart loadPart(const QString& path) {
         return out;
     }
     out.plainText = archive.has_value();
+    QString damaged;
     if (!archive) {
-        archive = readArchive(path);
+        archive = readArchive(path, &damaged);
     }
     if (!archive) {
-        out.error = QObject::tr("%1 is not a BrokenLiquid part file.").arg(QFileInfo(path).fileName());
+        out.error = !damaged.isEmpty() ? damaged : QObject::tr("%1 is not a BrokenLiquid part file.").arg(QFileInfo(path).fileName());
         return out;
     }
     const auto entry = [&archive](const QString& name) {
@@ -2101,6 +2130,7 @@ LoadedPart loadPart(const QString& path) {
                 spdlog::warn("sketch {}: {}", str(s.name), error);
                 throw std::runtime_error(str(s.name) + ": " + readProblem(error).toStdString());
             }
+            chooseWalls(s, j.at("sketch"), entry(QStringLiteral("model.json")));
             m.sketches.push_back(std::move(s));
         }
         const auto bodyFrom = [](const json& j) {

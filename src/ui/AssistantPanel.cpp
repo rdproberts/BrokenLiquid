@@ -168,6 +168,7 @@ AssistantPanel::AssistantPanel(MainWindow& window, std::function<void()> configu
     m->setup = plain({});
     column->addWidget(m->setup);
     m->area = new QScrollArea;
+    m->area->setAccessibleName(tr("Conversation"));
     auto* transcript = new QWidget;
     m->list = new QVBoxLayout(transcript);
     m->list->setAlignment(Qt::AlignTop);
@@ -178,6 +179,7 @@ AssistantPanel::AssistantPanel(MainWindow& window, std::function<void()> configu
     connect(bar, &QScrollBar::rangeChanged, this, [bar](int, int high) { bar->setValue(high); });
     m->input = new QPlainTextEdit;
     m->input->setPlaceholderText(tr("Enter to send, Shift+Enter for a new line"));
+    m->input->setAccessibleName(tr("Message"));
     m->input->setMaximumHeight(100);
     column->addWidget(m->input);
     auto* row = new QHBoxLayout;

@@ -81,6 +81,7 @@ PythonConsole::PythonConsole(QWidget* parent) : QWidget(parent) {
     m_output = new QPlainTextEdit(this);
     m_output->setObjectName(QStringLiteral("ConsoleOutput"));
     m_output->setReadOnly(true);
+    m_output->setAccessibleName(tr("Python output"));
     m_output->setFont(mono);
     m_output->setFrameShape(QFrame::NoFrame);
     m_output->setMaximumBlockCount(5000);

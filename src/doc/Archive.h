@@ -15,6 +15,7 @@
 namespace bl::doc {
 
 inline constexpr const char* kThumbnailEntry = "thumb.png"; // a picture of what is in the file, for file lists
+inline constexpr const char* kViewsEntry = "views.json";    // of a drawing: the lines of its views
 
 using ArchiveEntries = std::vector<std::pair<QString, QByteArray>>;
 
@@ -27,9 +28,11 @@ bool writeArchive(const QString& path, const ArchiveEntries& entries, QString* e
 // Writes `content` to `path` in the same safe way.
 bool writeFileSafely(const QString& path, const QByteArray& content, QString* error = nullptr);
 
-// Every file entry of the archive by name; nullopt if the file is not a readable ZIP archive.
-std::optional<std::map<QString, QByteArray>> readArchive(const QString& path);
-// One entry; empty if there is none. Quick also in a large archive.
+// Every file entry of the archive by name; nullopt if the file is not a readable ZIP archive, or what it holds is
+// not what was written (a bad disk or copy): then `damaged` says so, for its user. A damaged entry that is only a
+// copy of what the rest gives (the picture, stored results, the lines of views) is left out.
+std::optional<std::map<QString, QByteArray>> readArchive(const QString& path, QString* damaged = nullptr);
+// One entry; empty if there is none or it is damaged. Quick also in a large archive.
 QByteArray readArchiveEntry(const QString& path, const QString& name);
 
 // Why a native file could not be read, for its user: damage the JSON library found in words (the
