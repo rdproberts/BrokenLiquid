@@ -696,6 +696,15 @@ int PartStudy::roundAt(int k, const std::array<double, 3>& at, double radius) co
 
 std::vector<RoundGroup> groupsOf(const PartStudy& study) {
     std::vector<RoundGroup> groups;
+    // One pin seen on both sides of a plate it goes through, unlike two steps of a shaft with a collar or a
+    // neck between them: nothing round about its axis is between the two.
+    const auto runsOn = [&study](const Round& a, const Round& b) {
+        const double from = std::min(a.to, b.to), to = std::max(a.from, b.from);
+        return std::none_of(study.rounds.begin(), study.rounds.end(), [&](const Round& r) {
+            return !r.hole && r.full() && r.k == a.k && r.from < to - study.tolerance && r.to > from + study.tolerance &&
+                   sameLine(r.axis, a.axis, 1e-9, study.tolerance);
+        });
+    };
     for (size_t i = 0; i < study.rounds.size(); ++i) {
         const Round& r = study.rounds[i];
         if (r.k < 0 || r.swept) {
@@ -715,10 +724,10 @@ std::vector<RoundGroup> groupsOf(const PartStudy& study) {
             groups.push_back({{}, r.radius, r.k, r.hole, r.full(), r.blend, r.feature, 0});
             group = &groups.back();
         }
-        // Counted once: the pieces of one drilled hole, along one axis; shoulders of a shaft each.
+        // Counted once: the pieces of one drilled hole or pin, along one axis; shoulders of a shaft each.
         const bool counted = std::any_of(group->rounds.begin(), group->rounds.end(), [&](int j) {
             const Round& o = study.rounds[j];
-            return (r.hole || group->feature >= 0) && sameLine(o.axis, r.axis, 1e-9, study.tolerance);
+            return sameLine(o.axis, r.axis, 1e-9, study.tolerance) && (r.hole || group->feature >= 0 || runsOn(o, r));
         });
         group->count += counted ? 0 : 1;
         group->radius = std::max(group->radius, r.radius); // a hole feature: its widest part

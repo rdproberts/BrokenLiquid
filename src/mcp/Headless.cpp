@@ -6,6 +6,7 @@
 
 #include <QFile>
 
+#include <algorithm>
 #include <condition_variable>
 #include <cstdio>
 #include <deque>
@@ -78,6 +79,27 @@ QString withoutWindow() {
 
 QString HeadlessBackend::where() const { return withoutWindow(); }
 
+std::optional<QByteArray> readLine(std::FILE* in) {
+    QByteArray line;
+    std::vector<char> part(1 << 16);
+    while (true) {
+        // What fgets() leaves of the filling past the end it sets says how much came: a line may hold zero
+        // bytes, though no message does.
+        std::fill(part.begin(), part.end(), '\n');
+        if (!std::fgets(part.data(), static_cast<int>(part.size()), in)) {
+            return line.isEmpty() ? std::nullopt : std::optional(line);
+        }
+        const auto end = std::find(part.begin(), part.end(), '\n');
+        if (end == part.end()) { // full, and the line goes on
+            line.append(part.data(), static_cast<qsizetype>(part.size() - 1));
+            continue;
+        }
+        const bool whole = end + 1 != part.end() && end[1] == '\0'; // else the input ends without a line end
+        line.append(part.data(), static_cast<qsizetype>(end - part.begin()) - (whole ? 0 : 1));
+        return line;
+    }
+}
+
 int serveStdio(Server& server) {
     std::fflush(stdout);
     // The input is read through a handle of its own and standard input is empty: a read that waits
@@ -125,14 +147,8 @@ int serveStdio(Server& server) {
         std::fflush(out);
     };
     std::thread reader([&] {
-        std::vector<char> part(1 << 16);
-        QByteArray line;
-        while (std::fgets(part.data(), static_cast<int>(part.size()), in)) {
-            line += part.data();
-            if (!line.endsWith('\n') && !std::feof(in)) {
-                continue; // a long one, in pieces
-            }
-            const QByteArray message = std::exchange(line, {}).trimmed();
+        while (const std::optional<QByteArray> line = readLine(in)) {
+            const QByteArray message = line->trimmed();
             if (message.isEmpty()) {
                 continue;
             }

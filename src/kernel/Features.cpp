@@ -1615,17 +1615,22 @@ NamedShape draftedCircles(const NamedShape& extrusion, const gp_Pln& neutral, co
         if (walls.empty() || !walls.front().outer || !(high - low > 1e-9)) {
             return {};
         }
+        // A hole that grows into the outline round it leaves nothing between them from there on.
+        for (const Wall& hole : walls) {
+            const Wall& rim = walls.front();
+            const double between = rim.radius - hole.radius - gp_Lin(rim.axis).Distance(hole.axis.Location());
+            if (!hole.outer && between - 2.0 * slope * (slope > 0.0 ? high : low) < 1e-6) {
+                char text[160];
+                std::snprintf(text, sizeof text, "the wall between two circles would close %.4g mm from the sketch: use a smaller depth or angle",
+                              between / (2.0 * std::abs(slope)));
+                fail(error, text);
+                return {};
+            }
+        }
         NamedShape solid;
         for (const Wall& wall : walls) {
             const double lean = wall.outer ? -slope : slope;
             const double r0 = wall.radius + lean * low, r1 = wall.radius + lean * high;
-            if (std::min(r0, r1) < 1e-6) {
-                char text[160];
-                std::snprintf(text, sizeof text, "a circle would close to a point %.4g mm from the sketch: use a smaller depth or angle",
-                              wall.radius / std::abs(slope));
-                fail(error, text);
-                return {};
-            }
             const double along = gp_Vec(neutral.Location(), wall.axis.Location()).Dot(gp_Vec(pull));
             const gp_Pnt foot = wall.axis.Location().Translated(gp_Vec(pull) * (low - along));
             NamedShape cone;
@@ -1650,6 +1655,32 @@ NamedShape draftedCircles(const NamedShape& extrusion, const gp_Pln& neutral, co
     return solids.empty() ? NamedShape() : together(std::move(solids));
 }
 
+// How far from the neutral plane the first round side of an extrusion closes to a point when it is drafted,
+// if it does within the extrusion: past it the side would open again.
+std::optional<double> closesAt(const std::vector<TopoDS_Face>& sides, const gp_Pln& neutral, const gp_Dir& pull, double slope) {
+    std::optional<double> first;
+    for (const TopoDS_Face& face : sides) {
+        const BRepAdaptor_Surface surface(face);
+        if (surface.GetType() != GeomAbs_Cylinder || !surface.Cylinder().Axis().Direction().IsParallel(pull, 1e-9)) {
+            continue;
+        }
+        const double u = surface.FirstUParameter(), radius = surface.Cylinder().Radius();
+        const double a = gp_Vec(neutral.Location(), surface.Value(u, surface.FirstVParameter())).Dot(gp_Vec(pull));
+        const double b = gp_Vec(neutral.Location(), surface.Value(u, surface.LastVParameter())).Dot(gp_Vec(pull));
+        gp_Pnt p;
+        gp_Vec du, dv;
+        surface.D1(u, surface.FirstVParameter(), p, du, dv);
+        const gp_Vec out = du.Crossed(dv) * (face.Orientation() == TopAbs_REVERSED ? -1.0 : 1.0);
+        const gp_Lin axis(surface.Cylinder().Axis());
+        const bool outer = out.Dot(gp_Vec(ElCLib::Value(ElCLib::Parameter(axis, p), axis), p)) > 0.0;
+        const double lean = outer ? -slope : slope;
+        if (radius + lean * (lean > 0.0 ? std::min(a, b) : std::max(a, b)) < 1e-6) {
+            first = std::min(first.value_or(1e300), radius / std::abs(slope));
+        }
+    }
+    return first;
+}
+
 } // namespace
 
 NamedShape draftExtrusion(const NamedShape& extrusion, const std::vector<TopoDS_Face>& sides, const gp_Pln& neutral,
@@ -1657,6 +1688,12 @@ NamedShape draftExtrusion(const NamedShape& extrusion, const std::vector<TopoDS_
     const double slope = std::tan(angleDegrees * std::numbers::pi / 180.0);
     // A cone past its point would come out as two, tip to tip.
     std::string closes;
+    if (const std::optional<double> at = closesAt(sides, neutral, pull, slope)) {
+        char text[160];
+        std::snprintf(text, sizeof text, "a round side would close to a point %.4g mm from the sketch: use a smaller depth or angle", *at);
+        fail(error, text);
+        return {};
+    }
     const NamedShape circles = draftedCircles(extrusion, neutral, pull, slope, &closes);
     if (circles.isNull() && !closes.empty()) {
         fail(error, closes);
@@ -2017,11 +2054,40 @@ std::optional<gp_Dir> startDirection(const TopoDS_Wire& path) {
 
 } // namespace
 
+// The radius of the tightest bend of a path; infinite when it is straight.
+static double tightestBend(const TopoDS_Wire& path) {
+    double most = 0.0; // curvature
+    for (TopExp_Explorer it(path, TopAbs_EDGE); it.More(); it.Next()) {
+        const BRepAdaptor_Curve curve(TopoDS::Edge(it.Current()));
+        if (curve.GetType() == GeomAbs_Line) {
+            continue;
+        }
+        const int pieces = curve.GetType() == GeomAbs_Circle ? 1 : 24 * std::max(1, curve.NbIntervals(GeomAbs_C2));
+        for (int i = 0; i <= pieces; ++i) {
+            gp_Pnt p;
+            gp_Vec d1, d2;
+            curve.D2(curve.FirstParameter() + (curve.LastParameter() - curve.FirstParameter()) * i / pieces, p, d1, d2);
+            if (const double speed = d1.Magnitude(); speed > 1e-12) {
+                most = std::max(most, d1.Crossed(d2).Magnitude() / (speed * speed * speed));
+            }
+        }
+    }
+    return most > 0.0 ? 1.0 / most : std::numeric_limits<double>::infinity();
+}
+
 NamedShape roundSweep(const TopoDS_Wire& path, double radius, const std::string& feature,
                       const std::string& side, std::string* error, bool helix) {
     const auto along = startDirection(path);
     if (!along) {
         fail(error, "the path needs a start direction");
+        return {};
+    }
+    // Round a tighter bend than its own radius it would fold into itself on the inside.
+    if (const double bend = tightestBend(path); radius >= bend) {
+        char text[160];
+        std::snprintf(text, sizeof text, "The path bends too tightly: its smallest radius is %.4g mm, and the pipe's %.4g mm. "
+                      "Use a smaller diameter or a gentler path.", bend, radius);
+        fail(error, text);
         return {};
     }
     const gp_Pnt start = BRep_Tool::Pnt(BRepTools_WireExplorer(path).CurrentVertex());

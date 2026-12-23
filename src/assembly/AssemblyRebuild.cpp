@@ -505,6 +505,15 @@ std::vector<InContext> placesInContext(const AssemblyModel& model) {
     return out;
 }
 
+// Whether a part follows another component here, be that component still there or not.
+bool followsAny(const AssemblyModel& model) {
+    return std::ranges::any_of(model.components, [&model](const Component& c) {
+        return c.part && !c.isCopy() && std::ranges::any_of(c.part->external, [&](const doc::ExternalReference& ref) {
+            return ref.assembly == model.fileId && ref.owner == c.id && !ref.frozen;
+        });
+    });
+}
+
 // The owners that do not sit on their sources as they did.
 std::vector<QUuid> movedInContext(const AssemblyModel& model, const std::vector<InContext>& sat) {
     std::vector<QUuid> out;
@@ -626,7 +635,7 @@ void rebuild(AssemblyModel& model, PartCache& cache, const QString& folder, cons
     std::vector<QUuid> running;
     for (int round = 0; round < 3; ++round) {
         const auto sat = placesInContext(model);
-        if (sat.empty() || !refreshReferences(model)) {
+        if (!followsAny(model) || !refreshReferences(model)) {
             running.clear();
             break;
         }

@@ -264,8 +264,8 @@ void EdgeFeatureCommand::buildPanel() {
     m_setback = nullptr;
     if (isFillet()) {
         auto* kind = params->addChoice(tr("Radius"), {tr("Constant"), tr("Variable")}, m_fillet.variable ? 1 : 0);
-        kind->setToolTip(tr("Variable: the radius runs evenly from the start radius at one end of each chain of "
-                            "edges to the end radius at the other."));
+        kind->setToolTip(tr("Variable: the radius goes from the start radius at one end of each chain of edges to the "
+                            "end radius at the other: slowly near the ends, faster in between."));
         m_radiusKind = kind;
         connect(kind, &QComboBox::currentIndexChanged, this, [this](int i) {
             m_fillet.variable = i == 1;

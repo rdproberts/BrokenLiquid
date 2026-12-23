@@ -96,7 +96,7 @@ void buildPlastic(Feature& f, const SketchFeature* sk, BuildState& state) {
         return false;
     });
     require(owner != state.bodies.end(), "The picked body is missing.");
-    const auto plane = kernel::planeOfFace(pick.face);
+    const auto plane = kernel::planeOfFace(pick);
     require(plane.has_value(), "Choose a flat face.");
     if (p.kind == PlasticKind::Lip) {
         using Mode = kernel::LipMode;

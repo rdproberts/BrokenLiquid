@@ -442,16 +442,11 @@ void defineShapes(py::module_& m) {
         .def(
             "edges",
             [](const PyFace& f, const py::kwargs& kwargs) {
-                std::vector<PyEdge> out;
-                for (PyEdge& e :
-                     edgesOf(f.document, f.owner, *f.body, f.placed, filterOf(kwargs, f.document.get().units()))) {
-                    for (const TopoDS_Face& face : kernel::adjacentFaces(f.body->shape, e.own)) {
-                        if (face.IsSame(f.own)) {
-                            out.push_back(std::move(e));
-                            break;
-                        }
-                    }
-                }
+                NCollection_IndexedMap<TopoDS_Shape, TopTools_ShapeMapHasher> round;
+                TopExp::MapShapes(f.own, TopAbs_EDGE, round);
+                std::vector<PyEdge> out =
+                    edgesOf(f.document, f.owner, *f.body, f.placed, filterOf(kwargs, f.document.get().units()));
+                std::erase_if(out, [&round](const PyEdge& e) { return !round.Contains(e.own); });
                 return out;
             },
             "The edges round it; the same filters as Part.edges().")

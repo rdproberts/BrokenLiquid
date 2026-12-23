@@ -154,7 +154,7 @@ void buildSketch(PartModel& m, Feature& f, const BuildState& state) {
         setError(f, tr("The face this sketch is on is gone. Edit the sketch plane or delete the sketch."));
         return;
     }
-    const std::optional<gp_Pln> plane = kernel::planeOfFace(r.face);
+    const std::optional<gp_Pln> plane = kernel::planeOfFace(r);
     if (!plane) {
         setError(f, tr("The face this sketch is on is no longer flat."));
         return;
@@ -1712,6 +1712,17 @@ void buildEdgeFeature(const PartModel& m, Feature& f, BuildState& state) {
     }
 }
 
+// Whether `face` was picked when its normal was taken the other way (kernel::Resolved::turned).
+bool tookTurned(const std::vector<kernel::FaceRef>& picked, const kernel::NamedShape& body, const TopoDS_Face& face) {
+    return std::any_of(picked.begin(), picked.end(), [&](const kernel::FaceRef& ref) {
+        if (ref.outward) {
+            return false;
+        }
+        const kernel::Resolved r = kernel::resolve({&body}, ref);
+        return r.turned && r.face.IsSame(face);
+    });
+}
+
 // A warning on a feature whose picked faces were not all found by name.
 void warnAboutFaces(Feature& f, const FoundFaces& found) {
     if (found.missing > 0) {
@@ -1942,7 +1953,7 @@ void buildDome(Feature& f, BuildState& state) {
             const auto support = kernel::referenceTo(original, face);
             const auto key = namingKey(f.id) + "/Cap(" + support.name + ")";
             std::string error;
-            const auto tool = kernel::dome(original, face, p.height, p.continuous, key, error);
+            const auto tool = kernel::dome(original, face, tookTurned(p.faces, original, face) ? -p.height : p.height, p.continuous, key, error);
             if (tool.isNull()) {
                 setError(f, tr("Cannot make the dome. %1").arg(QString::fromStdString(error)));
                 return;
@@ -2395,6 +2406,9 @@ void buildFaceEdit(const PartModel& m, Feature& f, BuildState& state) {
     const auto started = std::chrono::steady_clock::now();
     try {
         change.tangent = p.tangent;
+        if (p.kind == FaceEditKind::Push && faces.size() == 1 && tookTurned(p.faces, body.shape, faces.front())) {
+            change.distance = -change.distance;
+        }
         body.shape = kernel::editFaces(body.shape, faces, change, namingKey(f.id));
     } catch (const std::runtime_error& e) {
         const auto* blocked = dynamic_cast<const kernel::FaceInTheWay*>(&e);
@@ -2410,7 +2424,7 @@ void buildFaceEdit(const PartModel& m, Feature& f, BuildState& state) {
             const double sign = p.distance < 0 ? -1.0 : 1.0;
             const SizeHint hint = largestThatWorks(std::abs(p.distance), msSince(started), [&](double size) {
                 kernel::FaceChange less = change;
-                less.distance = sign * size;
+                less.distance = std::copysign(size, change.distance);
                 return !kernel::editFaces(body.shape, faces, less, namingKey(f.id)).isNull();
             });
             if (hint.size) {
@@ -2478,7 +2492,7 @@ void buildDraft(Feature& f, BuildState& state) {
         setError(f, tr("The neutral plane is gone. Edit the feature and pick it again."));
         return;
     }
-    const std::optional<gp_Pln> plane = kernel::planeOfFace(neutral.face);
+    const std::optional<gp_Pln> plane = kernel::planeOfFace(neutral);
     if (!plane) {
         setError(f, tr("The neutral plane must be a flat face."));
         return;
@@ -2601,12 +2615,23 @@ void buildCombine(Feature& f, BuildState& state) {
         }
         result = std::move(next);
     }
+    std::vector<int> missed; // tools that take nothing away: they stay in the part
     if (p.op == CombineOp::Subtract) {
-        const double before = std::abs(kernel::massProperties(state.bodies[static_cast<size_t>(target)].shape.shape, 1.0).volume);
-        const double after = std::abs(kernel::massProperties(result.shape, 1.0).volume);
-        if (before - after <= 1e-9 * before) {
+        const kernel::NamedShape& main = state.bodies[static_cast<size_t>(target)].shape;
+        const double before = std::abs(kernel::massProperties(main.shape, 1.0).volume);
+        const auto takesAway = [&](const TopoDS_Shape& rest) {
+            return before - std::abs(kernel::massProperties(rest, 1.0).volume) > 1e-9 * before;
+        };
+        if (!takesAway(result.shape)) {
             setError(f, tr("Nothing is subtracted: the bodies to take away do not reach into the main body."));
             return;
+        }
+        for (size_t i = 0; i < tools.size() && tools.size() > 1; ++i) {
+            const kernel::NamedShape& tool = state.bodies[static_cast<size_t>(tools[i])].shape;
+            const kernel::NamedShape rest = kernel::touches(main.shape, tool.shape) ? kernel::cut(main, tool) : main;
+            if (!rest.isNull() && !takesAway(rest.shape)) {
+                missed.push_back(tools[i]);
+            }
         }
     }
     if (!kernel::hasSolid(result.shape)) {
@@ -2628,9 +2653,13 @@ void buildCombine(Feature& f, BuildState& state) {
                solids(result.shape) > solids(state.bodies[static_cast<size_t>(target)].shape.shape)) {
         f.state = FeatureState::Warning;
         f.message = tr("Some of the bodies do not touch the main body, so it is now in pieces.");
+    } else if (!missed.empty()) {
+        f.state = FeatureState::Warning;
+        f.message = tr("Some of the bodies to take away do not reach into the main body; they were left as they are.");
     }
     state.bodies[static_cast<size_t>(target)].shape = std::move(result);
     if (p.op == CombineOp::Add || !p.keepTools) {
+        std::erase_if(tools, [&missed](int i) { return std::find(missed.begin(), missed.end(), i) != missed.end(); });
         std::sort(tools.begin(), tools.end(), std::greater<>());
         for (const int i : tools) {
             state.bodies.erase(state.bodies.begin() + i);
@@ -4140,7 +4169,7 @@ std::optional<gp_Ax1> resolveAxis(const AxisRef& ref, const BuildState& state, Q
         BRepAdaptor_Surface surface(r.face);
         switch (surface.GetType()) {
         case GeomAbs_Plane: {
-            const std::optional<gp_Pln> plane = kernel::planeOfFace(r.face);
+            const std::optional<gp_Pln> plane = kernel::planeOfFace(r);
             return plane ? std::optional<gp_Ax1>(plane->Axis()) : std::nullopt;
         }
         case GeomAbs_Cylinder: return surface.Cylinder().Axis();
@@ -4523,7 +4552,7 @@ std::optional<gp_Ax3> resolvePlane(const PlaneRef& ref, const BuildState& state,
             }
             return std::nullopt;
         }
-        const std::optional<gp_Pln> plane = kernel::planeOfFace(r.face);
+        const std::optional<gp_Pln> plane = kernel::planeOfFace(r);
         if (!plane) {
             if (why) {
                 *why = tr("The face it uses is no longer flat.");

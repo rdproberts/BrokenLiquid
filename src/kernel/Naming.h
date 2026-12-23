@@ -92,6 +92,9 @@ struct FaceRef {
     std::vector<std::string> also;   // the other names of a merged face
     std::vector<std::uint32_t> beside; // the faces it borders
     int twins = 0;                   // how many faces had the name when it was picked (0: not known)
+    // Its normal is known to point out of the material. Older files have it the wrong way round for mirrored
+    // planes: the flat ends of turned parts and faces of mirrored bodies.
+    bool outward = false;
 
     bool isNull() const { return name.empty() && signature.surface < 0; }
     bool operator==(const FaceRef& o) const { return name == o.name && signature == o.signature; }
@@ -113,6 +116,9 @@ const char* refStatusName(RefStatus status);
 struct Resolved {
     TopoDS_Face face;
     RefStatus status = RefStatus::Missing;
+    // The reference is from before normals always pointed out of the material (FaceRef::outward), and took
+    // this one the other way: what was made on it then goes that way still.
+    bool turned = false;
 };
 
 // Notes how each reference looked for on this thread was found, while one is alive: what one of them
@@ -136,6 +142,8 @@ private:
 
 // A reference to `face` (a face of `shape`) for storing in a feature.
 FaceRef referenceTo(const NamedShape& shape, const TopoDS_Face& face);
+// How different a face looks from the one a reference was made to.
+double mismatch(const FaceRef& ref, const TopoDS_Face& face, double size);
 // Finds the referenced face among `shapes` (all bodies of the part at that point of the history).
 Resolved resolve(const std::vector<const NamedShape*>& shapes, const FaceRef& ref);
 
@@ -177,6 +185,8 @@ ResolvedEdge resolveEdge(const std::vector<const NamedShape*>& shapes, const Edg
 
 // The plane of a planar face with its normal pointing out of the material (null for curved faces).
 std::optional<gp_Pln> planeOfFace(const TopoDS_Shape& face);
+// The same for a face that a reference was found as, with its normal the way the reference took it.
+std::optional<gp_Pln> planeOfFace(const Resolved& found);
 // Sketch axes on a face: origin is the model origin projected onto the face, "up" as close to +Y
 // as the face allows (like the standard views).
 gp_Ax3 sketchAxesOnFace(const gp_Pln& face);

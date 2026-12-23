@@ -402,13 +402,6 @@ void FaceEditCommand::preview() {
 
 bool FaceEditCommand::accept() {
     QScopedValueRollback guard(m_busy, true);
-    for (auto* field : m_host.panel().findChildren<LengthField*>()) {
-        if (field->isVisible() && field->property("invalid").toBool()) {
-            m_host.panel().setMessage(tr("Enter a valid length in the highlighted field."));
-            field->setFocus();
-            return false;
-        }
-    }
     QString why;
     m_host.activeDocument()->transact(m_editing ? tr("Edit %1").arg(title()) : tr("New %1").arg(title()),
         [&](doc::PartModel& m) {

@@ -218,3 +218,52 @@ def case_an_obj_keeps_its_colours():
     with open(FOLDER + "bare.obj", "w") as f:  # without its material file it still opens
         f.write("mtllib gone.mtl\nusemtl red\nv 0 0 0\nv 10 0 0\nv 0 10 0\nv 0 0 10\nf 1 3 2\nf 1 2 4\nf 2 3 4\nf 1 4 3\n")
     same(bl.open(FOLDER + "bare.obj").bodies[0].volume, 1000 / 6)
+
+
+def loose_edges(part, quality):
+    """Triangle edges of the part's STL file that no other triangle shares."""
+    import struct
+    part.export(FOLDER + "closed.stl", quality=quality)
+    with open(FOLDER + "closed.stl", "rb") as f:
+        data = f.read()
+    seen = {}
+    for i in range(struct.unpack_from("<I", data, 80)[0]):
+        v = struct.unpack_from("<12f", data, 84 + 50 * i)
+        corners = v[3:6], v[6:9], v[9:12]
+        for a, b in zip(corners, corners[1:] + corners[:1]):
+            seen[a, b] = seen.get((a, b), 0) + 1
+    return sum(seen.get((b, a), 0) != n for (a, b), n in seen.items())
+
+
+def rounded_plate():
+    part, base = block(40, 30, 20)
+    part.fillet(part.edges(parallel_to="Z"), 5)
+    return part, part.faces(normal="+Z")[0]
+
+
+def case_a_pushed_face_leaves_no_cracks():
+    for edit in (lambda p, top: p.push_pull(top, 3), lambda p, top: p.move_faces(top, by=(0, 0, 3))):
+        part, top = rounded_plate()
+        edit(part, top)
+        assert [loose_edges(part, q) for q in ("coarse", "normal", "fine")] == [0, 0, 0]
+
+
+def case_the_whole_of_a_face_from_a_mesh_is_pushed():
+    part, top = rounded_plate()
+    part.hole(face=top, positions=[(-8, 0), (8, 0)], diameter=6)
+    part.export(FOLDER + "plate.stl", quality="coarse")
+    mesh = bl.open(FOLDER + "plate.stl")
+    face = max(mesh.faces(normal="+Z"), key=lambda f: f.area)
+    before, area = mesh.volume, face.area
+    mesh.push_pull(face, 3)
+    same((mesh.volume - before) / area, 3, 0.01)
+
+
+def case_an_assembly_with_a_coloured_face_is_written_as_iges():
+    part, base = block(10, 20, 30)
+    part.set_appearance({"color": "#ff0000"}, base.end_cap)
+    a = bl.new_assembly()
+    a.insert(saved(part, "coloured.blpart"))
+    a.insert(FOLDER + "coloured.blpart", at=(40, 0, 0))
+    a.export(FOLDER + "coloured.igs")
+    assert os.path.getsize(FOLDER + "coloured.igs") > 1000

@@ -50,13 +50,14 @@ std::vector<const kernel::NamedShape*> shapesOf(const doc::PartModel& part) {
     return shapes;
 }
 
-void faceGeometry(const TopoDS_Face& face, MateGeometry& out) {
+void faceGeometry(const kernel::Resolved& found, MateGeometry& out) {
+    const TopoDS_Face& face = found.face;
     const kernel::FaceSignature signature = kernel::signatureOf(face);
     BRepAdaptor_Surface surface(face);
     Primitive p;
     switch (surface.GetType()) {
     case GeomAbs_Plane: {
-        const std::optional<gp_Pln> plane = kernel::planeOfFace(face);
+        const std::optional<gp_Pln> plane = kernel::planeOfFace(found);
         if (!plane) {
             break;
         }
@@ -184,10 +185,10 @@ MateGeometry mateGeometry(const MateRef& ref, const doc::PartModel* part) {
             return out;
         }
         if (r.status != kernel::RefStatus::Exact &&
-            kernel::mismatch(ref.face.signature, kernel::signatureOf(r.face), 1.0) < kSame) {
+            kernel::mismatch(ref.face, r.face, 1.0) < kSame) {
             out.status = kernel::RefStatus::Exact;
         }
-        faceGeometry(r.face, out);
+        faceGeometry(r, out);
         if (out.primitive && out.why.isEmpty()) {
             out.why = lost(out.status, QObject::tr("face"));
         }

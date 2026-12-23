@@ -958,7 +958,8 @@ void followStack(const AssemblyModel& model, const Component& own, const gp_Ax1&
 } // namespace
 
 std::optional<HoleFit> holeAt(const AssemblyModel& model, const MateRef& picked,
-                              const std::optional<gp_Pnt>& near, QString* error, bool bearing) {
+                              const std::optional<gp_Pnt>& near, QString* error, StandardKind forWhat) {
+    const bool bearing = forWhat == StandardKind::BallBearing;
     const auto failed = [error](const QString& why) {
         if (error) {
             *error = why;
@@ -1004,6 +1005,8 @@ std::optional<HoleFit> holeAt(const AssemblyModel& model, const MateRef& picked,
     } else if (near) {
         const double t = bore.along(near->Transformed(placed.Inverted()));
         entry = std::abs(t - ends[1].at) < std::abs(t - ends[0].at) ? 1 : 0;
+    } else if (forWhat == StandardKind::CountersunkScrew && (ends[0].mouth > 0.0) != (ends[1].mouth > 0.0)) {
+        entry = ends[0].mouth > 0.0 ? 0 : 1;
     } else if (shut[0] != shut[1]) {
         entry = shut[0] < shut[1] ? 0 : 1;
     } else {

@@ -508,7 +508,25 @@ FaceRef referenceTo(const NamedShape& shape, const TopoDS_Face& face) {
     // The signature of the face as it sits in the shape (orientation decides the plane normal).
     const int i = t->faces.FindIndex(face);
     ref.signature = signatureOf(i > 0 ? TopoDS::Face(t->faces(i)) : face);
+    ref.outward = true;
     return ref;
+}
+
+// Whether an old reference took the normal of a flat face the other way (FaceRef::outward).
+static bool tookItTurned(const FaceRef& ref, const TopoDS_Face& face, const FaceSignature& now) {
+    if (ref.outward || !ref.signature.planar || !now.planar || ref.signature.normal.Dot(now.normal) >= 0.0) {
+        return false;
+    }
+    const BRepAdaptor_Surface surface(face, false);
+    return surface.GetType() == GeomAbs_Plane && !surface.Plane().Position().Direct();
+}
+
+double mismatch(const FaceRef& ref, const TopoDS_Face& face, double size) {
+    FaceSignature now = signatureOf(face);
+    if (tookItTurned(ref, face, now)) {
+        now.normal.Reverse();
+    }
+    return mismatch(ref.signature, now, size);
 }
 
 static Resolved findFace(const std::vector<const NamedShape*>& shapes, const FaceRef& ref) {
@@ -559,7 +577,7 @@ static Resolved findFace(const std::vector<const NamedShape*>& shapes, const Fac
             c.names = static_cast<double>(n) / static_cast<double>(there.size());
             const auto t = ref.beside.empty() ? nullptr : topologyOf(*c.shape);
             c.beside = t ? sharedNear(*t, bordering(*t, c.face), ref.beside) : 0.0;
-            c.score = mismatch(ref.signature, signatureOf(c.face), size);
+            c.score = mismatch(ref, c.face, size);
         }
         const bool parted = std::none_of(named.begin(), named.end(), [](const Candidate& c) { return c.names >= 1.0; });
         if (parted) {
@@ -591,7 +609,7 @@ static Resolved findFace(const std::vector<const NamedShape*>& shapes, const Fac
         const FaceMap map = facesOf(s->shape);
         for (int i = 1; i <= map.Extent(); ++i) {
             const TopoDS_Face& f = TopoDS::Face(map(i));
-            if (const double m = mismatch(ref.signature, signatureOf(f), size); m < score) {
+            if (const double m = mismatch(ref, f, size); m < score) {
                 score = m;
                 face = f;
             }
@@ -610,7 +628,10 @@ static std::string keyOf(const std::string& name, const gp_Pnt& at) {
 }
 
 Resolved resolve(const std::vector<const NamedShape*>& shapes, const FaceRef& ref) {
-    const Resolved r = findFace(shapes, ref);
+    Resolved r = findFace(shapes, ref);
+    if (!ref.outward && ref.signature.planar && !r.face.IsNull()) {
+        r.turned = tookItTurned(ref, r.face, signatureOf(r.face));
+    }
     RefLog::note(keyOf(ref.name, ref.signature.centroid), r.status);
     return r;
 }
@@ -839,6 +860,16 @@ std::optional<gp_Pln> planeOfFace(const TopoDS_Shape& shape) {
         pos.ZReverse();
     }
     plane.SetPosition(pos);
+    return plane;
+}
+
+std::optional<gp_Pln> planeOfFace(const Resolved& found) {
+    std::optional<gp_Pln> plane = planeOfFace(TopoDS_Shape(found.face));
+    if (plane && found.turned) {
+        gp_Ax3 pos = plane->Position();
+        pos.ZReverse();
+        plane->SetPosition(pos);
+    }
     return plane;
 }
 

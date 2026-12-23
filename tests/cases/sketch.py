@@ -220,3 +220,43 @@ def case_equations_set_sketch_patterns():
     refused(s.linear_pattern, [s.line((0, 0), (3, 3))], count=1, spacing=10)
     again = bl.open(saved(part, "pattern-sizes.blpart"))
     assert len([c for c in again.sketches[0].curves if c.type == "circle"]) == 6
+
+
+def case_outlines_along_each_other_are_joined():
+    def volume(*shapes):
+        part = bl.new_part()
+        s = part.sketch()
+        for x0, y0, x1, y1 in shapes:
+            s.rectangle((x0, y0), (x1, y1))
+        part.extrude(s, 1)
+        all_ok(part)
+        return part.volume
+    same(volume((0, 0, 20, 10), (10, 0, 30, 10)), 300, 1e-6)
+    same(volume((0, 0, 20, 10), (10, 0, 30, 5)), 250, 1e-6)  # one side on one line, the others not
+    same(volume((0, 0, 20, 10), (0, 0, 20, 10)), 200, 1e-6)
+    same(volume((0, 0, 20, 10), (20, 0, 40, 10)), 400, 1e-6)  # side by side
+    for times in (2, 3):
+        part = bl.new_part()
+        s = part.sketch()
+        for _ in range(times):
+            s.circle((0, 0), 5)
+        part.extrude(s, 1)
+        same(part.volume, 25 * math.pi, 1e-6)
+        assert len(part.bodies) == 1
+
+
+def case_letters_that_overlap_are_one_shape():
+    def word(letters, step, apart):
+        part = bl.new_part()
+        s = part.sketch()
+        for i, letter in enumerate(letters):
+            if apart and i:
+                s = part.sketch()
+            s.text(letter, at=(i * step + apart * i, apart * i), height=10, font="Arial")
+            if apart:
+                part.extrude(s, 1)
+        if not apart:
+            part.extrude(s, 1)
+        return part.volume
+    for letters in ("MM", "ZZ", "PD", "44"):
+        same(word(letters, 3, 0), word(letters, 3, 1e-4), 0.05)

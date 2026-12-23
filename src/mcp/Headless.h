@@ -8,8 +8,10 @@
 #include <QUuid>
 
 #include <atomic>
+#include <cstdio>
 #include <map>
 #include <memory>
+#include <optional>
 
 namespace bl::python {
 class HeadlessHost;
@@ -45,6 +47,10 @@ QString withoutWindow();
 // writes to standard output (Python's print included) goes to standard error, which keeps the
 // messages apart. Returns the exit code.
 int serveStdio(Server& server);
+
+// The next line of `in` without its end, whatever its length and with any zero bytes in it; nullopt at
+// the end of the input.
+std::optional<QByteArray> readLine(std::FILE* in);
 
 // The Python reference the api_reference tool gives out (docs/PYTHON.md, in the program).
 QString pythonReference();

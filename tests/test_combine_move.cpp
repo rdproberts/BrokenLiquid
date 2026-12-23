@@ -134,12 +134,14 @@ TEST(Combine, SubtractUsesUpOrKeepsTheOtherBodies) {
     EXPECT_NEAR(s.volume(s.b), 6000.0, 1e-6);
     EXPECT_EQ(s.m.bodies.size(), 3u);
 
-    // Several at once, one of them missing the main body: both used up.
+    // Several at once, one of them missing the main body: that one stays, and the feature says so.
     s.m.feature(id)->combine = combineOf(doc::CombineOp::Subtract, s.a, {s.b, s.c});
     doc::rebuild(s.m);
-    ASSERT_EQ(s.feature(id).state, doc::FeatureState::Ok) << s.feature(id).message.toStdString();
+    ASSERT_EQ(s.feature(id).state, doc::FeatureState::Warning) << s.feature(id).message.toStdString();
     EXPECT_NEAR(s.volume(s.a), 6000.0, 1e-6);
-    EXPECT_EQ(s.m.bodies.size(), 1u);
+    EXPECT_FALSE(s.body(s.b));
+    EXPECT_TRUE(s.body(s.c));
+    EXPECT_EQ(s.m.bodies.size(), 2u);
 }
 
 TEST(Combine, CommonKeepsWhatTheBodiesShare) {

@@ -55,17 +55,32 @@ void LengthField::setRange(double minMm, double maxMm) {
 
 void LengthField::refresh() {
     setText(QString::fromStdString(units::formatLength(m_mm, m_units)));
-    setProperty("invalid", false);
+    setProblem({});
+}
+
+void LengthField::setProblem(const QString& problem) {
+    m_problem = problem;
+    setProperty("invalid", !problem.isEmpty()); // red border via QSS
     style()->unpolish(this);
     style()->polish(this);
 }
 
 void LengthField::commit() {
     const auto v = units::parseLength(text().toStdString(), m_units);
+    // What cannot be used keeps its text, for the user to fix, and is not turned into the nearest value that
+    // can: a radius of 0 would quietly be one too small to see.
+    const auto written = [this](double mm) { return QString::fromStdString(units::formatLength(mm, m_units)); };
     if (!v) {
-        setProperty("invalid", true); // red border via QSS; keep the text so the user can fix it
-        style()->unpolish(this);
-        style()->polish(this);
+        setProblem(tr("\"%1\" is not a length.").arg(text().trimmed()));
+        return;
+    }
+    if (*v < m_min) {
+        setProblem(m_min > 0.0 && m_min < 1e-2 ? tr("Enter a value above zero.")
+                                               : tr("Enter a value of %1 or more.").arg(written(m_min)));
+        return;
+    }
+    if (*v > m_max) {
+        setProblem(tr("Enter a value of %1 or less.").arg(written(m_max)));
         return;
     }
     setValue(*v);
@@ -389,6 +404,15 @@ void PropertyPanel::clear() {
 void PropertyPanel::setMessage(const QString& text) {
     m_message->setText(text);
     m_message->setVisible(!text.isEmpty());
+}
+
+LengthField* PropertyPanel::unusable() const {
+    for (LengthField* field : m_content->findChildren<LengthField*>()) {
+        if (!field->problem().isEmpty() && field->isEnabled() && field->isVisibleTo(m_content)) {
+            return field;
+        }
+    }
+    return nullptr;
 }
 
 PanelGroup* PropertyPanel::addGroup(const QString& title, bool checkable) {

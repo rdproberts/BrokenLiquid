@@ -208,16 +208,11 @@ struct Crossing {
     Id other = 0;
 };
 
-// Where other curves cross `k`, by parameter along `k`. `construction`: include construction curves.
-// `boxes`, if given, is boxesOf(s, tol).
-std::vector<Crossing> crossingsOn(const Sketch& s, const Curve& k, double tol, bool construction = true,
-                                  const std::vector<Box>* boxes = nullptr) {
+// Where other curves cross `k`, by parameter along `k`.
+std::vector<Crossing> crossingsOn(const Sketch& s, const Curve& k, double tol) {
     std::vector<Crossing> out;
-    const std::vector<Curve>& curves = s.curves();
-    const Box near = boxOf(s, k, 10.0 * tol);
-    for (size_t i = 0; i < curves.size(); ++i) {
-        const Curve& o = curves[i];
-        if (o.id == k.id || (!construction && o.construction) || (boxes && !near.overlaps((*boxes)[i]))) {
+    for (const Curve& o : s.curves()) {
+        if (o.id == k.id) {
             continue;
         }
         for (const P2& p : meetingPoints(s, k, o, false, tol)) {
@@ -517,8 +512,9 @@ std::optional<P2> pointInside(const Region& r, std::initializer_list<double> ste
     return std::nullopt;
 }
 
-// The closed outlines of a sketch: closed curves, and chains of curves that join end to end without a
-// branch. The contours of a text belong together: they run one way round its letters and the other way
+// The closed outlines of a sketch: closed curves, and chains of curves that join end to end. Where more than
+// two ends meet (outlines with a corner in common), a chain goes on with the one end it is joined to by a
+// relation, or stops there. The contours of a text belong together: they run one way round its letters and the other way
 // round the holes in them.
 struct Outline {
     std::vector<Id> curves;
@@ -558,6 +554,41 @@ std::vector<Outline> closedOutlines(const Sketch& s, double tol) {
         at[static_cast<size_t>(open[i].from)].push_back(i);
         at[static_cast<size_t>(open[i].to)].push_back(i);
     }
+    // Points held together by relations go by one of them.
+    std::map<Id, Id> with;
+    const auto rootOf = [&with](Id p) {
+        for (auto it = with.find(p); it != with.end(); it = with.find(p)) {
+            p = it->second;
+        }
+        return p;
+    };
+    if (std::any_of(at.begin(), at.end(), [](const auto& ends) { return ends.size() > 2; })) {
+        for (const Constraint& c : s.constraints()) {
+            if (c.type == ConstraintType::Coincident && c.refs.size() == 2 && s.point(c.refs[0]) && s.point(c.refs[1])) {
+                if (const Id a = rootOf(c.refs[0]), b = rootOf(c.refs[1]); a != b) {
+                    with[a] = b;
+                }
+            }
+        }
+    }
+    // The curve that goes on from where curve `i` ends at `node`: open.size() if that is not clear.
+    const auto nextAt = [&](size_t i, int node, bool atStart) {
+        const auto& here = at[static_cast<size_t>(node)];
+        if (here.size() == 2) {
+            return here[0] == i ? here[1] : here[0];
+        }
+        const Id end = rootOf(atStart ? open[i].curve->p1 : open[i].curve->p2);
+        size_t next = open.size();
+        for (const size_t k : here) {
+            if (k != i && (rootOf(open[k].curve->p1) == end || rootOf(open[k].curve->p2) == end)) {
+                if (next != open.size()) {
+                    return open.size();
+                }
+                next = k;
+            }
+        }
+        return next;
+    };
     for (size_t first = 0; first < open.size(); ++first) {
         if (open[first].used) {
             continue;
@@ -575,16 +606,12 @@ std::vector<Outline> closedOutlines(const Sketch& s, double tol) {
             o.curves.push_back(e.curve->id);
             o.polygon.insert(o.polygon.end(), pts.begin(), pts.end() - 1);
             node = back ? e.from : e.to;
-            if (node == open[first].from) {
-                closed = at[static_cast<size_t>(node)].size() == 2;
+            const size_t next = nextAt(i, node, back);
+            if (node == open[first].from && (next == first || i == first)) {
+                closed = i != first || at[static_cast<size_t>(node)].size() == 2;
                 break;
             }
-            const auto& here = at[static_cast<size_t>(node)];
-            if (here.size() != 2) {
-                break;
-            }
-            const size_t next = here[0] == i ? here[1] : here[0];
-            if (open[next].used) {
+            if (next == open.size() || open[next].used) {
                 break;
             }
             i = next;
@@ -723,8 +750,8 @@ std::vector<P2> splineMeetings(const Sketch& s, const Curve& a, const Curve& b, 
             }
             const P2 w = q2 - q;
             const double den = cross(r, w);
-            if (std::abs(den) < 1e-300) {
-                continue;
+            if (std::abs(den) <= 1e-8 * length(r) * length(w)) {
+                continue; // along each other: they cross nowhere, or anywhere
             }
             const double u = cross(q - p, w) / den, v = cross(q - p, r) / den;
             if (u < -1e-9 || u > 1.0 + 1e-9 || v < -1e-9 || v > 1.0 + 1e-9) {
@@ -2183,10 +2210,124 @@ std::vector<Id> mirror(Sketch& s, const std::vector<Id>& items, Id axisId) {
 
 // --- Regions -------------------------------------------------------------------------------------
 
+namespace {
+
+// Where a curve starts, ends or changes: the ends of a line or arc, and of every span of a freeform curve,
+// with its straight stretches.
+struct Marks {
+    std::vector<P2> at;
+    std::vector<std::pair<P2, P2>> straight;
+};
+
+Marks marksOf(const Sketch& s, const Curve& k, double tol) {
+    Marks out;
+    if (!isFreeform(k)) {
+        if (hasEnds(k)) {
+            out.at = {pointAt(s, k, 0.0), pointAt(s, k, parameterEnd(s, k))};
+        }
+        return out;
+    }
+    const auto b = splineOf(s, k);
+    std::vector<double> knots;
+    for (const double t : b->knots) {
+        if (t >= b->first() && t <= b->last() && (knots.empty() || t > knots.back())) {
+            knots.push_back(t);
+        }
+    }
+    for (const double t : knots) {
+        out.at.push_back(b->at(t));
+    }
+    for (size_t i = 0; i + 1 < knots.size(); ++i) {
+        const P2 from = out.at[i], to = out.at[i + 1];
+        const double len = length(to - from);
+        bool straight = len > tol;
+        for (int n = 1; n < 4 && straight; ++n) {
+            const P2 p = b->at(knots[i] + (knots[i + 1] - knots[i]) * n / 4.0);
+            straight = std::abs(cross(p - from, to - from)) <= tol * len && dot(p - from, to - from) > 0.0;
+        }
+        if (straight) {
+            out.straight.emplace_back(from, to);
+        }
+    }
+    return out;
+}
+
+bool isOnStretch(P2 p, P2 a, P2 b, double tol) {
+    const P2 d = b - a;
+    const double len = length(d);
+    return len > 0.0 && std::abs(cross(p - a, d)) <= tol * len && dot(p - a, d) >= -tol * len && dot(p - b, d) <= tol * len;
+}
+
+// Is a mark of one curve on another? Of a freeform curve only the marks and the straight stretches count:
+// two of them run together there, or all along.
+bool isOn(const Sketch& s, const Curve& k, const Marks& marks, P2 p, double tol) {
+    switch (k.type) {
+    case CurveType::Line: return isOnStretch(p, pointOf(s, k.p1), pointOf(s, k.p2), tol);
+    case CurveType::Arc:
+    case CurveType::Circle:
+        return std::abs(length(p - centerOf(s, k)) - radiusOf(s, k)) <= tol && within(s, k, p, tol);
+    case CurveType::Spline:
+    case CurveType::Ellipse:
+    case CurveType::Conic:
+        return std::any_of(marks.at.begin(), marks.at.end(), [&](P2 q) { return length(q - p) <= tol; }) ||
+               std::any_of(marks.straight.begin(), marks.straight.end(),
+                           [&](const auto& run) { return isOnStretch(p, run.first, run.second, tol); });
+    }
+    return false;
+}
+
+// Two lines that run along each other: where their directions cross says nothing.
+bool alongEachOther(const Sketch& s, const Curve& a, const Curve& b, double tol) {
+    if (a.type != CurveType::Line || b.type != CurveType::Line) {
+        return false;
+    }
+    const auto near = [&](const Curve& line, const Curve& to) {
+        const P2 o = pointOf(s, to.p1), u = normalized(pointOf(s, to.p2) - o);
+        return std::abs(cross(pointOf(s, line.p1) - o, u)) <= tol && std::abs(cross(pointOf(s, line.p2) - o, u)) <= tol;
+    };
+    return near(a, b) || near(b, a);
+}
+
+} // namespace
+
 Contours findRegions(const Sketch& s) {
     const double tol = tolerance(s);
     const std::vector<Box> boxes = boxesOf(s, tol);
     Contours result;
+    std::vector<Marks> marks;
+    marks.reserve(s.curves().size());
+    for (const Curve& k : s.curves()) {
+        marks.push_back(k.construction ? Marks{} : marksOf(s, k, tol));
+    }
+    // Where curve `n` has to be cut for the others: where they cross it, and where they start or stop to
+    // run along it.
+    const auto cutsOf = [&](size_t n) {
+        const Curve& k = s.curves()[n];
+        std::vector<double> out;
+        const auto cut = [&](P2 p) { out.push_back(normalizeArc(s, k, parameterOf(s, k, p))); };
+        for (size_t i = 0; i < s.curves().size(); ++i) {
+            const Curve& o = s.curves()[i];
+            if (i == n || o.construction || !boxes[n].overlaps(boxes[i])) {
+                continue;
+            }
+            if (!alongEachOther(s, k, o, tol)) {
+                for (const P2& p : meetingPoints(s, k, o, false, tol)) {
+                    cut(p);
+                }
+            }
+            for (const P2& p : marks[i].at) {
+                if (boxes[n].contains(p) && isOn(s, k, marks[n], p, tol)) {
+                    cut(p);
+                }
+            }
+            for (const P2& p : marks[n].at) {
+                if (isFreeform(k) && boxes[i].contains(p) && isOn(s, o, marks[i], p, tol)) {
+                    cut(p);
+                }
+            }
+        }
+        return out;
+    };
 
     struct Edge {
         Piece piece;
@@ -2203,26 +2344,24 @@ Contours findRegions(const Sketch& s) {
     std::vector<Loop> loneCircles; // circles crossing nothing: closed by themselves
     std::vector<const Curve*> circles;
 
-    for (const Curve& k : s.curves()) {
+    for (size_t n = 0; n < s.curves().size(); ++n) {
+        const Curve& k = s.curves()[n];
         if (k.construction) {
             continue;
         }
-        // A circle on top of another, but for the last digits (a pattern through 359.9999999 degrees),
-        // would leave slivers and no whole circle.
+        // A circle on top of another counts once: drawn twice, or patterned through 359.9999999 degrees,
+        // which would leave slivers and no whole circle.
         if (k.type == CurveType::Circle) {
             const P2 centre = pointOf(s, k.center);
             if (std::any_of(circles.begin(), circles.end(), [&](const Curve* o) {
                     const double off = length(pointOf(s, o->center) - centre) + std::abs(o->radius - k.radius);
-                    return off > 0.0 && off < 10.0 * tol;
+                    return off < 10.0 * tol;
                 })) {
                 continue;
             }
             circles.push_back(&k);
         }
-        std::vector<double> ts;
-        for (const Crossing& x : crossingsOn(s, k, tol, false, &boxes)) {
-            ts.push_back(x.t);
-        }
+        std::vector<double> ts = cutsOf(n);
         if (!letters.contains(k.id)) {
             const std::vector<double> own = selfCrossings(s, k, tol);
             ts.insert(ts.end(), own.begin(), own.end());
@@ -2267,6 +2406,47 @@ Contours findRegions(const Sketch& s) {
             e.to = grid.at(e.piece.end);
             edges.push_back(e);
         }
+    }
+
+    // Curves that run along each other bound what is beside them once: of two pieces between the same nodes
+    // and on top of each other one stays, rather a drawn curve's than a letter's.
+    {
+        std::map<std::pair<int, int>, std::vector<size_t>> between;
+        for (size_t i = 0; i < edges.size(); ++i) {
+            between[std::minmax(edges[i].from, edges[i].to)].push_back(i);
+        }
+        const auto pointOn = [&](const Piece& p, double part) { return pointAt(s, *s.curve(p.curve), p.t0 + (p.t1 - p.t0) * part); };
+        const auto onTop = [&](const Piece& a, const Piece& b) {
+            const Curve& k = *s.curve(b.curve);
+            const double end = parameterEnd(s, k), slack = 1e-6 * end;
+            for (const double part : {0.5, 0.21}) {
+                const P2 p = pointOn(a, part);
+                const double t = parameterOf(s, k, p);
+                if (length(pointAt(s, k, t) - p) > 10.0 * tol ||
+                    !((t > b.t0 - slack && t < b.t1 + slack) || (!hasEnds(k) && t + end > b.t0 - slack && t + end < b.t1 + slack))) {
+                    return false;
+                }
+            }
+            return true;
+        };
+        std::vector<bool> twice(edges.size(), false);
+        for (const auto& [ends, list] : between) {
+            for (size_t i = 0; i < list.size(); ++i) {
+                for (size_t j = i + 1; j < list.size() && !twice[list[i]]; ++j) {
+                    const Piece &a = edges[list[i]].piece, &b = edges[list[j]].piece;
+                    if (!twice[list[j]] && a.curve != b.curve && onTop(a, b)) {
+                        twice[letters.contains(a.curve) && !letters.contains(b.curve) ? list[i] : list[j]] = true;
+                    }
+                }
+            }
+        }
+        size_t kept = 0;
+        for (size_t i = 0; i < edges.size(); ++i) {
+            if (!twice[i]) {
+                edges[kept++] = edges[i];
+            }
+        }
+        edges.resize(kept);
     }
 
     // Dangling pieces cannot bound anything: remove them, remembering the open ends.
@@ -2441,8 +2621,11 @@ Contours findRegions(const Sketch& s) {
     std::set<Id> onOutlines;
     for (const Outline& o : outlines) {
         onOutlines.insert(o.curves.begin(), o.curves.end());
-        if (const auto it = componentOf.find(o.curves.front()); it != componentOf.end()) {
-            crossing[it->second].push_back(&o);
+        for (const Id c : o.curves) { // the first may lie along another outline's
+            if (const auto it = componentOf.find(c); it != componentOf.end()) {
+                crossing[it->second].push_back(&o);
+                break;
+            }
         }
     }
     const auto isGap = [&](const Region& r, int component) {

@@ -52,6 +52,11 @@ Numbers are from the development PC, measured at the end of Phase 8 (`bench/resu
 - **Mass of curved parts.** A face bounded by a spline of several spans is now integrated
   adaptively, which is accurate but slow: part of every volume and mass query on parts like the vice,
   whose cylinders meet in spline edges. A cheaper exact rule would speed up all of them.
+- **Other slow spots.** Refusing to shell a threaded rod takes about 45 s, a drawing view of a long
+  spring 30 to 80 s, refusing a sweep that runs through itself 6 s, and saving a part with some 2,000
+  holes 7 s.
+- **Ways to move of a straight arm.** An arm of three or four links that lies stretched out is said to
+  move in two ways instead of three; any other pose gives the right number.
 - **A beta channel** (PLAN.md §10.5, release rule 3). The update check reads only the latest stable
   release; builds between releases need their own opt-in channel, or the rule should say there is
   none in 1.0.

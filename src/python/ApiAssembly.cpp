@@ -657,7 +657,7 @@ PyComponent insertStandard(const PyAssembly& a, const std::string& standard, con
         }
         QString why;
         fit = assembly::holeAt(d.model(), mateRef(a, hole), near.is_none() ? std::nullopt : std::optional(pointOf(near)), &why,
-                               family->kind == assembly::StandardKind::BallBearing);
+                               family->kind);
         if (!fit) {
             fail(why);
         }
@@ -702,8 +702,10 @@ PyComponent insertStandard(const PyAssembly& a, const std::string& standard, con
             if (part.length == 0.0 && family->inch && m.hasMatch() && m.captured(3).toInt() > 0) {
                 part.length = 25.4 * (m.captured(1).toInt() + m.captured(2).toDouble() / m.captured(3).toInt());
             }
-            if (part.length == 0.0) {
-                part.length = lengthOf(length, d.units());
+            if (part.length == 0.0) { // without a unit it is in that of the part, whatever the assembly's is
+                Units units = d.units();
+                units.system = family->inch ? UnitSystem::Inch : UnitSystem::Millimetre;
+                part.length = lengthOf(length, units);
             }
         } else {
             part.length = lengthOf(length, d.units());
@@ -1910,7 +1912,7 @@ void defineAssembly(py::module_& m) {
              "Adds a standard part (\"ISO 4762\", \"socket head\" ...: see brokenliquid.standard_parts()), made as a part "
              "file in \"Standard Parts\" beside the assembly. Given the round face of a hole in a component, it is sized "
              "for the hole (unless `size` and `length` say otherwise) and mated into it from the end nearest `near`, or "
-             "the upper end. thread=True models the thread instead of a plain shank.")
+             "the upper end (a countersunk screw: the end that is countersunk). thread=True models the thread instead of a plain shank.")
         .def("mate", &addMate, "type"_a, "first"_a, "second"_a, "value"_a = py::none(), py::kw_only(), "flip"_a = py::none(),
              "aligned"_a = py::none(), "name"_a = "", "limits"_a = py::none(),
              "Joins two faces, edges or planes: \"coincident\", \"parallel\", \"perpendicular\", \"tangent\", \"concentric\", "

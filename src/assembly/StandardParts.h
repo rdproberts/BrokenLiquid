@@ -107,10 +107,11 @@ struct HoleFit {
 // The hole `picked` (a cylindrical face of a component) is part of, entered from the end nearest
 // `near` (in the assembly), or else from its upper end (+Y, or +Z for a hole lying down), but not
 // from a closed end; nullopt with `error` if it is not the face of a hole. A counterbore or
-// countersink stands for the hole it is for, except for a `bearing`, which goes into the cylinder
-// picked, down to its shoulder.
+// countersink stands for the hole it is for, except for a bearing (`forWhat`), which goes into the
+// cylinder picked, down to its shoulder. A countersunk screw goes in where the hole is countersunk.
 std::optional<HoleFit> holeAt(const AssemblyModel& model, const MateRef& picked,
-                              const std::optional<gp_Pnt>& near, QString* error = nullptr, bool bearing = false);
+                              const std::optional<gp_Pnt>& near, QString* error = nullptr,
+                              StandardKind forWhat = StandardKind::SocketScrew);
 
 // The size (or the one `given`) and length (for screws and pins) of `family` for `hole`: a screw
 // through plain holes long enough for all that is stacked there and a nut; into a tapped one, there or

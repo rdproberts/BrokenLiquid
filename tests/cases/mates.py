@@ -206,3 +206,37 @@ def case_loops_of_assemblies_are_refused():
     refused(a.insert, second)
     refused(a.insert, first)
     assert len(a.components) == 1
+
+
+def case_mates_of_older_files_stay_the_way_they_were():
+    """Flat ends of revolved bodies used to be taken with their normal into the material; files kept that."""
+    import json, zipfile
+    saved(block(60, 60, 10)[0], "plate.blpart")
+    pin = bl.new_part()
+    s = pin.sketch()
+    s.rectangle((0, 0), (8, 30))
+    pin.revolve(s, s.line((0, -5), (0, 40), construction=True))
+    saved(pin, "pin.blpart")
+    kept = []
+    for end in (0, 1):
+        a = bl.new_assembly()
+        plate, pin = a.insert(FOLDER + "plate.blpart"), a.insert(FOLDER + "pin.blpart", at=(0, 0, 50), fixed=False)
+        mate = a.mate("coincident", plate.faces(normal="+Z")[0], pin.faces(type="plane")[end])
+        a.save(FOLDER + "new.blasm")
+        stood = pin.matrix
+        with zipfile.ZipFile(FOLDER + "new.blasm") as file:
+            entries = {name: file.read(name) for name in file.namelist()}
+        model = json.loads(entries["model.json"])
+        for m in model["mates"]:
+            m["alignment"] = {"aligned": "antiAligned", "antiAligned": "aligned"}[m["alignment"]]
+            for ref in m["refs"]:
+                assert ref["face"].pop("outward")
+            m["refs"][1]["face"]["normal"] = [-n for n in m["refs"][1]["face"]["normal"]]
+        entries["model.json"] = json.dumps(model).encode()
+        with zipfile.ZipFile(FOLDER + f"old{end}.blasm", "w") as file:
+            for name, data in entries.items():
+                file.writestr(name, data)
+        old = bl.open(FOLDER + f"old{end}.blasm")
+        pin = old.components[1]
+        kept.append(old.mates[0].state == "ok" and max(abs(x - y) for r, q in zip(stood, pin.matrix) for x, y in zip(r, q)) < 1e-6)
+    assert any(kept), kept

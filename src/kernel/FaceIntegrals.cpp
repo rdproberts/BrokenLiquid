@@ -133,6 +133,9 @@ public:
         for (size_t i = 0; i < m_allowed.size(); ++i) {
             m_allowed[i] = most * (i == 0 ? 1.0 : i < 4 ? size : size * size);
         }
+        if (uneven(type)) {
+            refineAcross();
+        }
     }
 
     Sums run() {
@@ -205,6 +208,63 @@ public:
     }
 
 private:
+    // Surfaces that a number of points does not settle: a sharp conic or a sphere scaled flat turns most of
+    // its way within a small part of a piece.
+    bool uneven(GeomAbs_SurfaceType type) const {
+        switch (type) {
+        case GeomAbs_Plane:
+        case GeomAbs_Cylinder:
+        case GeomAbs_Cone:
+        case GeomAbs_Sphere:
+        case GeomAbs_Torus: return false;
+        case GeomAbs_BSplineSurface:
+        case GeomAbs_BezierSurface: return m_surface.IsURational() || m_surface.IsVRational();
+        case GeomAbs_SurfaceOfExtrusion: return !m_swapped; // straight the other way
+        default: return true;
+        }
+    }
+
+    // Halves the pieces across the face until halving them once more changes nothing.
+    void refineAcross() {
+        constexpr int kMostHalvings = 10;
+        const double from = m_along.front(), to = m_along.back(), width = to - from;
+        if (!(width > 0.0)) {
+            return;
+        }
+        std::vector<double> places;
+        for (const double part : {0.03, 0.27, 0.5, 0.77, 0.98}) {
+            places.push_back(from + part * width);
+        }
+        const auto sumOf = [&](double a, double b, double along) {
+            Sums sums{};
+            across(a, b, along, sums);
+            return sums;
+        };
+        std::vector<double> out{m_across.front()};
+        const auto split = [&](const auto& self, double a, double b, int depth) -> void {
+            const double middle = (a + b) / 2.0;
+            bool good = true;
+            for (size_t i = 0; i < places.size() && good && depth < kMostHalvings; ++i) {
+                const Sums whole = sumOf(a, b, places[i]);
+                Sums halves = sumOf(a, middle, places[i]);
+                addTo(halves, sumOf(middle, b, places[i]), 1.0);
+                for (size_t k = 0; k < whole.size() && good; ++k) {
+                    good = std::abs(whole[k] - halves[k]) * width <= m_allowed[k];
+                }
+            }
+            if (good) {
+                out.push_back(b);
+                return;
+            }
+            self(self, a, middle, depth + 1);
+            self(self, middle, b, depth + 1);
+        };
+        for (size_t i = 0; i + 1 < m_across.size(); ++i) {
+            split(split, m_across[i], m_across[i + 1], 0);
+        }
+        m_across = std::move(out);
+    }
+
     // As many points across a piece as its polynomials need, up to the second moments.
     int points(GeomAbs_SurfaceType type) const {
         int degree = 0;
@@ -254,25 +314,27 @@ private:
         sums[9] += second * r.Y() * r.Z();
     }
 
+    // One piece across the face, or a part of one.
+    void across(double from, double to, double b, Sums& sums) const {
+        const Rule& rule = gauss(m_points);
+        const double half = (to - from) / 2.0, middle = (from + to) / 2.0;
+        if (half == 0.0) {
+            return;
+        }
+        for (size_t k = 0; k < rule.at.size(); ++k) {
+            at(middle + half * rule.at[k], b, half * rule.weight[k], sums);
+        }
+    }
+
     // From the side of the face across it to `a`.
     void inner(double a, double b, Sums& sums) const {
-        const Rule& rule = gauss(m_points);
-        const auto piece = [&](double from, double to) {
-            const double half = (to - from) / 2.0, middle = (from + to) / 2.0;
-            if (half == 0.0) {
-                return;
-            }
-            for (size_t k = 0; k < rule.at.size(); ++k) {
-                at(middle + half * rule.at[k], b, half * rule.weight[k], sums);
-            }
-        };
         for (size_t i = 0; i + 1 < m_across.size(); ++i) {
             const bool last = i + 2 == m_across.size();
             if (a <= m_across[i + 1] || last) {
-                piece(m_across[i], a);
+                across(m_across[i], a, b, sums);
                 return;
             }
-            piece(m_across[i], m_across[i + 1]);
+            across(m_across[i], m_across[i + 1], b, sums);
         }
     }
 
@@ -335,9 +397,9 @@ private:
             if (turn == 0.0) {
                 return;
             }
-            Sums across{};
-            inner(acrossOf(p.XY()), alongOf(p.XY()), across);
-            addTo(out, across, turn);
+            Sums width{};
+            inner(acrossOf(p.XY()), alongOf(p.XY()), width);
+            addTo(out, width, turn);
         };
         for (size_t i = 0; i + 1 < stops.size(); ++i) {
             if (stops[i + 1] > stops[i]) {

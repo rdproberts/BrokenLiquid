@@ -2086,6 +2086,12 @@ void MainWindow::finishCommand(bool accept, bool force) {
     if (QWidget* focus = QApplication::focusWidget(); focus && m_panel->isAncestorOf(focus)) {
         focus->clearFocus();
     }
+    // Not with the value from before in place of one that cannot be used.
+    if (LengthField* field = accept && m_command->confirms() ? m_panel->unusable() : nullptr) {
+        showStatus(field->problem(), 8000);
+        field->setFocus();
+        return;
+    }
     {
         const QScopedValueRollback finishing(m_finishingCommand, true);
         if (accept && m_command->confirms()) {
@@ -4488,7 +4494,7 @@ void MainWindow::runDemo(const QString& demo) {
                 QTimer::singleShot(150, this, [this, demo] { runContextDemo(demo); }); // once that is drawn
             }
             if (demo.startsWith(QLatin1String("part-fillet"))) {
-                runFilletDemo(demo == QLatin1String("part-fillet"));
+                runFilletDemo(demo == QLatin1String("part-fillet") || demo == QLatin1String("part-fillet-zero"));
             }
             if (demo.startsWith(QLatin1String("part-shell"))) {
                 runShellDemo(demo == QLatin1String("part-shell-panel"));
@@ -4640,6 +4646,29 @@ void MainWindow::runDemo(const QString& demo) {
                 } else if (demo == QLatin1String("part-material-dialog")) {
                     QTimer::singleShot(0, this, [this] { editMaterial(); });
                 }
+            }
+            if (demo.startsWith(QLatin1String("part-style-"))) { // part-style-hlv and so on
+                m_registry->trigger(QStringLiteral("view.style.") + demo.mid(11));
+            }
+            if (demo == QLatin1String("part-fillet-zero")) {
+                // OK does not take a radius that cannot be: the panel stays open and says why.
+                QTimer::singleShot(100, this, [this] { // once the panel is shown
+                    for (const char* typed : {"0", "-5", "wide", "3"}) {
+                        LengthField* radius = nullptr;
+                        for (LengthField* field : m_panel->findChildren<LengthField*>()) {
+                            radius = !radius && field->isVisibleTo(m_panel) ? field : radius;
+                        }
+                        if (!m_command || !radius) {
+                            spdlog::error("demo part-fillet-zero: no radius to type {}", typed);
+                            return;
+                        }
+                        radius->setText(QLatin1String(typed));
+                        emit radius->returnPressed();
+                        finishCommand(true);
+                        spdlog::info("demo part-fillet-zero: {} open {}, {}", typed, m_command != nullptr,
+                                     m_command ? radius->problem().toStdString() : std::string("taken"));
+                    }
+                });
             }
             if (demo == QLatin1String("part-fillet-edit")) {
                 // Edit Fillet1 again: the model goes back to before it, its edges picked.

@@ -31,7 +31,10 @@
 #include <TCollection_HAsciiString.hxx>
 #include <TDataStd_Name.hxx>
 #include <TDocStd_Document.hxx>
+#include <NCollection_IndexedMap.hxx>
+#include <TopExp.hxx>
 #include <TopExp_Explorer.hxx>
+#include <TopTools_ShapeMapHasher.hxx>
 #include <TopLoc_Location.hxx>
 #include <TopoDS.hxx>
 #include <TopoDS_Compound.hxx>
@@ -185,11 +188,19 @@ std::vector<ExportBody> ownShapes(std::vector<ExportBody> bodies) {
         }
         const gp_Trsf at = body.shape.Location().Transformation();
         BRepBuilderAPI_Copy copy(body.shape.Located(TopLoc_Location()), true, false);
-        for (auto& [face, color] : body.faces) {
-            const TopoDS_Shape now = copy.ModifiedShape(face.Moved(TopLoc_Location(at.Inverted())));
-            face = TopoDS::Face(now.Moved(TopLoc_Location(at)));
+        const TopoDS_Shape own = copy.Shape().Moved(TopLoc_Location(at));
+        // The coloured faces by their number: the copy has them in the same order, under other locations.
+        NCollection_IndexedMap<TopoDS_Shape, TopTools_ShapeMapHasher> before, after;
+        TopExp::MapShapes(body.shape, TopAbs_FACE, before);
+        TopExp::MapShapes(own, TopAbs_FACE, after);
+        std::vector<std::pair<TopoDS_Face, std::array<double, 3>>> faces;
+        for (const auto& [face, color] : body.faces) {
+            if (const int i = before.FindIndex(face); i > 0 && before.Extent() == after.Extent()) {
+                faces.emplace_back(TopoDS::Face(after(i)), color);
+            }
         }
-        body.shape = copy.Shape().Moved(TopLoc_Location(at));
+        body.faces = std::move(faces);
+        body.shape = own;
     }
     return bodies;
 }

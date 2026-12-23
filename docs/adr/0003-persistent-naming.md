@@ -49,6 +49,9 @@ instead of guessing. Resolution cost is negligible (whole spike < 0.1 s).
    that divides a face, or a pattern that makes a twin of it, leaves several faces with the name:
    the one with the same neighbours is the one meant, and only when they do not tell is the
    signature asked (and the user warned).
+   The normal in a signature points **out of the material**. The first files held it the other way for
+   some flat faces (the ends of revolved bodies, mirrored ones); references made since then say
+   `outward`, and one that does not is read the way it was meant, so what was built on it stays put.
 4. Pieces of a split, a trim or a divided face have no name of their own to go by. They are marked
    when they are made (`kernel::PieceMark`: a point inside and the faces around it) and keep their
    numbers through later rebuilds, so a small edit cannot hand a name or a colour to the next piece.

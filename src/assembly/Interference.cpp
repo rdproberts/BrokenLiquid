@@ -2,13 +2,13 @@
 
 #include "assembly/StandardParts.h"
 #include "assembly/SubAssembly.h"
+#include "kernel/Inside.h"
 
 #include <BRepAdaptor_Curve.hxx>
 #include <BRepAdaptor_Surface.hxx>
 #include <BRepAlgoAPI_Common.hxx>
 #include <BRepBndLib.hxx>
 #include <BRepGProp.hxx>
-#include <BRepClass3d_SolidClassifier.hxx>
 #include <BRepClass_FaceClassifier.hxx>
 #include <BRepTools.hxx>
 #include <BRep_Builder.hxx>
@@ -33,6 +33,7 @@
 #include <cmath>
 #include <condition_variable>
 #include <cstdint>
+#include <future>
 #include <limits>
 #include <map>
 #include <mutex>
@@ -69,6 +70,7 @@ std::optional<Interference> common(const Placed& a, const Placed& b) {
         BRepAlgoAPI_Common op;
         op.SetArguments(arguments);
         op.SetTools(tools);
+        op.SetRunParallel(true);
         op.SetNonDestructive(true); // the parts are shared with the display, other components and threads
         op.Build();
         if (!op.IsDone() || op.HasErrors()) {
@@ -208,8 +210,7 @@ bool reaches(const Placed& a, const Placed& b) {
         return false; // it gets those right
     }
     for (const auto& [one, other] : {std::pair(&a, &b), std::pair(&b, &a)}) {
-        BRepClass3d_SolidClassifier inside(other->shape);
-        BRepClass3d_SolidClassifier own(one->shape);
+        kernel::Inside inside(other->shape), own(one->shape);
         int left = 300;
         for (TopExp_Explorer f(one->shape, TopAbs_FACE); f.More() && left > 0; f.Next()) {
             const TopoDS_Face& face = TopoDS::Face(f.Current());
@@ -233,12 +234,8 @@ bool reaches(const Placed& a, const Placed& b) {
                     in *= (face.Orientation() == TopAbs_REVERSED ? -kDeep : kDeep) / in.Magnitude();
                     p.Translate(in);
                     --left;
-                    inside.Perform(p, 1e-6);
-                    if (inside.State() == TopAbs_IN) {
-                        own.Perform(p, 1e-6);
-                        if (own.State() == TopAbs_IN) {
-                            return true;
-                        }
+                    if (inside.at(p, 1e-6) == TopAbs_IN && own.at(p, 1e-6) == TopAbs_IN) {
+                        return true;
                     }
                 }
             }
@@ -258,17 +255,22 @@ std::optional<Interference> shared(const Placed& a, const Placed& b) {
         if (!reaches(a, b)) {
             return found;
         }
+        // Side by side, for each can take seconds on a thread; the first that finds something counts.
         const gp_Dir ways[] = {gp_Dir(0.61, 0.52, 0.60), gp_Dir(-0.47, 0.66, -0.58), gp_Dir(0.36, -0.71, 0.60), gp_Dir(-0.68, -0.41, 0.61)};
+        std::vector<std::future<std::optional<Interference>>> tries;
         double by = 5e-4;
         for (const gp_Dir& way : ways) {
             gp_Trsf aside;
             aside.SetTranslation(gp_Vec(way) * by);
             Placed moved = b;
             moved.shape = b.shape.Moved(TopLoc_Location(aside));
-            if (auto again = common(a, moved); again && solidOverlap(*again)) {
-                return again;
-            }
+            tries.push_back(std::async(std::launch::async, [&a, moved] { return common(a, moved); }));
             by *= 2.0;
+        }
+        for (auto& one : tries) {
+            if (auto again = one.get(); again && solidOverlap(*again)) {
+                return again; // once the others are done
+            }
         }
     } catch (const Standard_Failure&) {
     }

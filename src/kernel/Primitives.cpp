@@ -2,7 +2,6 @@
 
 #include "kernel/Features.h"
 
-#include <BRepAdaptor_Curve.hxx>
 #include <BRepBuilderAPI_MakeEdge.hxx>
 #include <BRepBuilderAPI_MakeWire.hxx>
 #include <BRepLib.hxx>
@@ -207,12 +206,6 @@ NamedShape primitive(const PrimitiveSizes& p, const gp_Ax2& frame, const TopoDS_
         case PrimitiveKind::Pipe: {
             if (path.IsNull()) {
                 return fail("Choose a path sketch or connected edges.");
-            }
-            for (TopExp_Explorer it(path, TopAbs_EDGE); it.More(); it.Next()) {
-                const BRepAdaptor_Curve curve(TopoDS::Edge(it.Current()));
-                if (curve.GetType() == GeomAbs_Circle && curve.Circle().Radius() <= p.outerDiameter / 2) {
-                    return fail("The pipe is too wide for a bend. Reduce the outer diameter.");
-                }
             }
             result = roundSweep(path, p.outerDiameter / 2, feature, "Outer", error, coiled);
             if (result.isNull() || p.wall == 0) {

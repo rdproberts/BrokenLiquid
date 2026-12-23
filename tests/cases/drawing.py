@@ -316,3 +316,11 @@ def case_shafts_and_screws_are_not_cut_lengthwise():
     same(all_cut.cut_area, 2 * 10 * 40 + 20 * 120, 1e-3)
     across = all_cut.section((10, -50), (10, 50), at=(250, 60))
     same(across.cut_area, 60 * 40, 1e-3)  # square to the shaft: it is cut
+
+
+def case_a_pin_through_a_plate_is_one_pin():
+    part, _ = block(60, 30, 6)
+    part.cylinder(5, 18)
+    part.cylinder(5, 12, reverse=True)
+    said = [t for t in texts(bl.auto_drawing(saved(part, "pin.blpart")))[0] if "\u00d8" in t]
+    assert len(said) == 1 and "2" not in said[0].split("\u00d8")[0], said

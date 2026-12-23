@@ -14,6 +14,8 @@
 #include <BRepLib.hxx>
 #include <BRepOffsetAPI_MakeOffsetShape.hxx>
 #include <BRepPrimAPI_MakeHalfSpace.hxx>
+#include <BRepPrimAPI_MakePrism.hxx>
+#include <BRepTools_ReShape.hxx>
 #include <BRep_Builder.hxx>
 #include <BRep_Tool.hxx>
 #include <Bnd_Box.hxx>
@@ -25,11 +27,14 @@
 #include <NCollection_IndexedDataMap.hxx>
 #include <NCollection_IndexedMap.hxx>
 #include <NCollection_List.hxx>
+#include <NCollection_Map.hxx>
+#include <ShapeFix_ShapeTolerance.hxx>
 #include <TopExp.hxx>
 #include <TopExp_Explorer.hxx>
 #include <TopTools_ShapeMapHasher.hxx>
 #include <TopoDS.hxx>
 #include <TopoDS_Edge.hxx>
+#include <TopoDS_Iterator.hxx>
 
 #include <algorithm>
 #include <cmath>
@@ -232,6 +237,14 @@ int solidsIn(const TopoDS_Shape& shape) {
     return n;
 }
 
+// `now`, made of `before`, with the pieces of a face joined where it has more faces.
+NamedShape asWhole(const NamedShape& before, NamedShape now) {
+    NCollection_IndexedMap<TopoDS_Shape, TopTools_ShapeMapHasher> were, are;
+    TopExp::MapShapes(before.shape, TopAbs_FACE, were);
+    TopExp::MapShapes(now.shape, TopAbs_FACE, are);
+    return are.Extent() > were.Extent() ? joinedFaces(now) : now;
+}
+
 // The body with `faces` where `walls` are. The room between the two, up to the neighbours carried on past
 // their edges, is added to the body or cut from it, so that nothing else on the body is touched.
 //   `exact`: the walls end on the neighbours already, and are complete; else they are carried on too, and
@@ -285,6 +298,20 @@ NamedShape moveWalls(const NamedShape& body, const std::vector<TopoDS_Face>& fac
         }
         if (images.IsEmpty() && !op.IsDeleted(arguments[i])) {
             note(arguments[i]);
+        }
+    }
+
+    // The whole of the old faces has to be there. What is missing has no room beside it that the neighbours
+    // close, so nothing would be added or cut there.
+    if (!exact) {
+        for (size_t i = 0; i < faces.size(); ++i) {
+            double left = signatureOf(faces[i]).area;
+            const double small = 1e-6 * left;
+            for (NCollection_DataMap<TopoDS_Shape, std::vector<size_t>, TopTools_ShapeMapHasher>::Iterator it(origin); it.More(); it.Next()) {
+                const std::vector<size_t>& of = it.Value();
+                left -= std::find(of.begin(), of.end(), i) != of.end() ? signatureOf(TopoDS::Face(it.Key())).area : 0.0;
+            }
+            require(left <= small, kNotClosed);
         }
     }
 
@@ -403,12 +430,7 @@ NamedShape moveWalls(const NamedShape& body, const std::vector<TopoDS_Face>& fac
     }
     require(hasSolid(result.shape), "The edit would collapse the body or move it too far.");
     require(solidsIn(result.shape) == solidsIn(body.shape) && isValid(result.shape), kNotClosed);
-    NCollection_IndexedMap<TopoDS_Shape, TopTools_ShapeMapHasher> were, are;
-    TopExp::MapShapes(body.shape, TopAbs_FACE, were);
-    TopExp::MapShapes(result.shape, TopAbs_FACE, are);
-    if (are.Extent() > were.Extent()) {
-        result = joinedFaces(result);
-    }
+    result = asWhole(body, std::move(result));
 
     // The faces are where they should be, and the neighbours the right way round.
     NCollection_IndexedMap<TopoDS_Shape, TopTools_ShapeMapHasher> after;
@@ -498,6 +520,64 @@ NamedShape trimmedAt(const NamedShape& body, const TopoDS_Face& face, const Topo
     return result;
 }
 
+// The body without edges that only lie on a face and bound nothing: what the neighbours, carried on past
+// their ends, leave behind where they cross the new walls. A mesh of the face would follow them.
+NamedShape withoutLooseEdges(const NamedShape& body) {
+    NCollection_IndexedDataMap<TopoDS_Shape, NCollection_List<TopoDS_Shape>, TopTools_ShapeMapHasher> uses;
+    TopExp::MapShapesAndAncestors(body.shape, TopAbs_EDGE, TopAbs_FACE, uses);
+    const auto bounds = [](const TopoDS_Shape& edge) {
+        return edge.Orientation() == TopAbs_FORWARD || edge.Orientation() == TopAbs_REVERSED;
+    };
+    NCollection_Map<TopoDS_Shape, TopTools_ShapeMapHasher> edges; // the ones that bound a face
+    for (TopExp_Explorer face(body.shape, TopAbs_FACE); face.More(); face.Next()) {
+        for (TopExp_Explorer it(face.Current(), TopAbs_EDGE); it.More(); it.Next()) {
+            if (bounds(it.Current())) {
+                edges.Add(it.Current());
+            }
+        }
+    }
+    if (edges.Extent() == uses.Extent()) {
+        return body;
+    }
+    const Handle(BRepTools_ReShape) change = new BRepTools_ReShape;
+    for (TopExp_Explorer wire(body.shape, TopAbs_WIRE); wire.More(); wire.Next()) {
+        std::vector<TopoDS_Shape> loose;
+        bool all = true;
+        for (TopoDS_Iterator it(wire.Current()); it.More(); it.Next()) {
+            if (edges.Contains(it.Value())) {
+                all = false;
+            } else {
+                loose.push_back(it.Value());
+            }
+        }
+        if (all) {
+            change->Remove(wire.Current());
+        } else {
+            for (const TopoDS_Shape& edge : loose) {
+                change->Remove(edge);
+            }
+        }
+    }
+    NamedShape result;
+    result.shape = change->Apply(body.shape);
+    if (result.shape.IsNull() || !isValid(result.shape)) {
+        return body;
+    }
+    // The faces are the same ones in the same order.
+    NCollection_IndexedMap<TopoDS_Shape, TopTools_ShapeMapHasher> were, are;
+    TopExp::MapShapes(body.shape, TopAbs_FACE, were);
+    TopExp::MapShapes(result.shape, TopAbs_FACE, are);
+    if (are.Extent() != were.Extent()) {
+        return body;
+    }
+    for (const auto& [face, name] : body.faces) {
+        if (const int i = were.FindIndex(face); i > 0) {
+            result.add(TopoDS::Face(are(i)), name);
+        }
+    }
+    return result;
+}
+
 // The walls of the faces moved along the surfaces of all their neighbours, as a boss along the plate it
 // stands on: they stay complete. Empty when they leave them.
 std::vector<TopoDS_Face> alongNeighbours(const NamedShape& body, const std::vector<TopoDS_Face>& faces, const FaceChange& change) {
@@ -572,6 +652,75 @@ std::vector<TopoDS_Face> alongNeighbours(const NamedShape& body, const std::vect
         }
     }
     return walls;
+}
+
+// Whether a move that way leaves the face in its own surface, as the sides next to a face pushed along its
+// normal: they only get longer or shorter.
+bool runsAlong(const TopoDS_Face& face, const gp_Dir& way) {
+    const BRepAdaptor_Surface s(face);
+    switch (s.GetType()) {
+    case GeomAbs_Plane: return s.Plane().Axis().Direction().IsNormal(way, 1e-9);
+    case GeomAbs_Cylinder: return s.Cylinder().Axis().Direction().IsParallel(way, 1e-7);
+    case GeomAbs_SurfaceOfExtrusion: return s.Direction().IsParallel(way, 1e-7);
+    default: return false;
+    }
+}
+
+// The flat `face` pushed or pulled where all the faces round it run that way: what is added or cut off is
+// the face drawn out straight, so none of them has to be carried on and crossed with the others.
+NamedShape drawnOut(const NamedShape& body, const TopoDS_Face& face, double distance, const std::string& key) {
+    const gp_Dir way = planeOfFace(face)->Axis().Direction();
+    BRepPrimAPI_MakePrism prism(face, distance * gp_Vec(way), true); // a copy: the body's edges stay as they are
+    require(prism.IsDone(), kNotClosed);
+    NamedShape room;
+    room.shape = prism.Shape();
+    if (!isValid(room.shape)) { // the outline of a face read from a mesh meets less exactly than one made here
+        double loose = 0.0;
+        for (TopExp_Explorer it(face, TopAbs_VERTEX); it.More(); it.Next()) {
+            loose = std::max(loose, BRep_Tool::Tolerance(TopoDS::Vertex(it.Current())));
+        }
+        ShapeFix_ShapeTolerance().LimitTolerance(room.shape, 3.0 * loose);
+    }
+    for (TopExp_Explorer it(face, TopAbs_EDGE); it.More(); it.Next()) {
+        const TopoDS_Edge& edge = TopoDS::Edge(it.Current());
+        const std::vector<TopoDS_Face> sides = adjacentFaces(body.shape, edge);
+        require(sides.size() == 2, kNotClosed);
+        const TopoDS_Face& beside = sides[sides[0].IsSame(face) ? 1 : 0];
+        require(runsAlong(beside, way), kNotClosed);
+        for (const TopoDS_Shape& made : prism.Generated(edge)) {
+            for (const std::string& name : made.ShapeType() == TopAbs_FACE ? body.namesOf(beside) : std::vector<std::string>()) {
+                room.add(TopoDS::Face(made), name);
+            }
+        }
+    }
+    std::vector<std::string> names = body.namesOf(face);
+    if (!names.empty()) {
+        names.push_back(key + "/Edited(" + names.front() + ")");
+    }
+    for (const std::string& name : names) {
+        room.add(TopoDS::Face(prism.LastShape()), name);
+    }
+    std::string why;
+    NamedShape result = distance > 0.0 ? fuse(body, room, &why) : cut(body, room, &why);
+    require(!result.isNull() && hasSolid(result.shape) && solidsIn(result.shape) == solidsIn(body.shape), kNotClosed);
+    result = asWhole(body, std::move(result));
+    // The face is where it should be, all of it, and the others are still there.
+    const auto spot = spotOn(face);
+    require(spot.has_value(), kNotClosed);
+    const gp_Pln now(spot->at.Translated(distance * gp_Vec(way)), way);
+    double area = 0.0;
+    for (const TopoDS_Face& moved : names.empty() ? std::vector<TopoDS_Face>() : result.find(names.back())) {
+        const auto plane = planeOfFace(moved);
+        require(plane && plane->Axis().Direction().IsEqual(way, 1e-7) && plane->Distance(now.Location()) < 1e-6, kNotClosed);
+        area += signatureOf(moved).area;
+    }
+    require(area >= signatureOf(face).area * (1.0 - 1e-6), kNotClosed);
+    for (const auto& [other, name] : body.faces) {
+        if (result.find(name).empty()) {
+            throw FaceInTheWay("The edit would take other faces of the body away. Reduce the change or delete them first.", name);
+        }
+    }
+    return result;
 }
 
 // The flat `face` with the rounds that run smoothly into it, and those that close their corners: what has to
@@ -774,6 +923,7 @@ NamedShape editFaces(const NamedShape& body, const std::vector<TopoDS_Face>& fac
         return wall;
     };
     const auto finished = [&](NamedShape result) {
+        result = withoutLooseEdges(result);
         const auto after = computeStats(result.shape);
         require(after.volume > 0 && withinModelLimit(result.shape), "The edit would collapse the body or move it too far.");
         return result;
@@ -870,6 +1020,14 @@ NamedShape editFaces(const NamedShape& body, const std::vector<TopoDS_Face>& fac
             if (auto done = attempt([&] { return inTurn(backwards, reach); })) {
                 return *done;
             }
+        }
+    }
+
+    // Where the neighbours, carried on, do not cross cleanly: round corners that run into the sides next to
+    // them not quite smoothly, as read from a mesh.
+    if (push) {
+        if (auto done = attempt([&] { return drawnOut(body, faces.front(), change.distance, key); })) {
+            return *done;
         }
     }
 

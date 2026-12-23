@@ -321,7 +321,7 @@ PatternMoves fillRegion(const PatternParams& p, const SketchFeature* sketch, con
         }
     } else if (p.face) {
         const auto r = kernel::resolve(bodies, *p.face);
-        if (const auto flat = kernel::planeOfFace(r.face)) {
+        if (const auto flat = kernel::planeOfFace(r)) {
             repaired |= r.status != kernel::RefStatus::Exact;
             plane = kernel::sketchAxesOnFace(*flat);
             faces.push_back(withoutFootprint(r.face, bodies, p.features));

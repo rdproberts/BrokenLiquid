@@ -59,6 +59,9 @@ json faceRefJson(const kernel::FaceRef& r) {
     if (r.twins > 0) {
         j["twins"] = r.twins;
     }
+    if (r.outward) {
+        j["outward"] = true;
+    }
     return j;
 }
 kernel::FaceRef faceRefFrom(const json& j) {
@@ -72,6 +75,7 @@ kernel::FaceRef faceRefFrom(const json& j) {
     r.also = j.value("also", std::vector<std::string>());
     r.beside = j.value("beside", std::vector<std::uint32_t>());
     r.twins = j.value("twins", 0);
+    r.outward = j.value("outward", false);
     return r;
 }
 

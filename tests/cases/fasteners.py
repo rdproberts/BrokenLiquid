@@ -179,3 +179,23 @@ def case_a_screw_is_as_long_as_the_stack():
         warnings.simplefilter("always")
         asm.insert_standard("ISO 4762", hole=hole, near=(0, 0, 100))
     assert any("does not reach" in str(w.message) for w in told), [str(w.message) for w in told]
+
+
+def case_inch_lengths_are_inches_however_written():
+    a = bl.new_assembly()
+    a.save(FOLDER + "inch.blasm")
+    for text, inches in (("1-1/2", 1.5), ("1.5", 1.5), ("1.25", 1.25), ("4", 4)):
+        screw = a.insert_standard("ASME B18.3", "1/4-20", text)
+        same((-bl.open(screw.path).bounds[0][2] - 6.35) / 25.4, inches, 0.02)
+
+
+def case_a_countersunk_screw_goes_in_at_the_countersink():
+    part, base = block(40, 40, 10)
+    part.hole(face=base.start_cap, positions=[(0, 0)], kind="countersink", size="M6")
+    a = bl.new_assembly()
+    a.save(FOLDER + "under.blasm")
+    plate = a.insert(saved(part, "under.blpart"))
+    screw = a.insert_standard("ISO 10642", hole=bores(plate)[0])
+    same(screw.position[2], 0, 0.2)
+    clear(a)
+    same(a.insert_standard("ISO 4032", hole=bores(plate)[0]).position[2], 10)  # a nut: still the upper end

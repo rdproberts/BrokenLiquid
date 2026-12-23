@@ -223,3 +223,41 @@ def case_a_lofted_sheet_follows_rails():
     part.lofted_surface([a, b], rails=[s, t])
     area = sum(x.area for x in part.faces())
     same(area, 60 * 200 + 20 * 200 * 2 / math.pi, 3)
+
+
+def case_round_sides_do_not_close_on_the_way():
+    part = bl.new_part()
+    s = part.sketch()
+    s.rectangle_center((0, 0), 30, 30)
+    s.circle((0, 0), 2)
+    assert "point" in refused(part.extrude, s, 15, draft=-20)  # the hole gets narrower: shut after 5.5 mm
+    part = bl.new_part()
+    s = part.sketch()
+    s.circle((0, 0), 10)
+    s.circle((0, 0), 8.5)
+    assert "close" in refused(part.extrude, s, 10, draft=5)  # the wall of a ring
+    part.extrude(s, 5, draft=5)
+    same(part.bounds[1][2] - part.bounds[0][2], 5)
+
+
+def case_a_body_that_misses_is_not_taken_away():
+    import warnings
+    part, _ = block(10, 10, 10)
+    part.box(10, 10, 10, at=(5, 0), merge=False)
+    part.box(10, 10, 10, at=(40, 0), merge=False)
+    with warnings.catch_warnings(record=True) as said:
+        warnings.simplefilter("always")
+        part.combine(part.bodies[0], part.bodies[1:], "subtract")
+    assert any("reach" in str(w.message) for w in said), said
+    same(sorted(b.volume for b in part.bodies), [500, 1000])
+
+
+def case_a_body_with_a_sharp_conic_weighs_what_it_covers():
+    for rho in (0.5, 0.9, 0.99):
+        part = bl.new_part()
+        s = part.sketch()
+        k = s.conic((0, 0), (20, 30), (40, 0), rho=rho)
+        s.line(k.end, k.start)
+        part.extrude(s, 1)
+        area = max(f.area for f in part.faces(normal="+Z"))
+        same(part.volume / area, 1, 1e-6)

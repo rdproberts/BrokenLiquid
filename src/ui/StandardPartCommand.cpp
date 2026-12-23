@@ -237,13 +237,13 @@ void StandardPartCommand::fitHole() {
     if (!m_holeFace || !document()) {
         return;
     }
-    const bool bearing = family().kind == assembly::StandardKind::BallBearing;
-    m_hole = assembly::holeAt(document()->model(), *m_holeFace, std::nullopt, nullptr, bearing);
+    const assembly::StandardKind kind = family().kind;
+    m_hole = assembly::holeAt(document()->model(), *m_holeFace, std::nullopt, nullptr, kind);
     if (m_hole && m_flipped) {
         // From the end the other side: the point beyond it is nearest that one.
         const gp_Pnt beyond =
             m_hole->axis.Location().Translated(gp_Vec(m_hole->axis.Direction()) * -(m_hole->depth + 1.0));
-        m_hole = assembly::holeAt(document()->model(), *m_holeFace, beyond, nullptr, bearing);
+        m_hole = assembly::holeAt(document()->model(), *m_holeFace, beyond, nullptr, kind);
     }
 }
 

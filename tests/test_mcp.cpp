@@ -21,6 +21,7 @@
 #include <gtest/gtest.h>
 
 #include <atomic>
+#include <cstdio>
 #include <memory>
 #include <vector>
 
@@ -36,6 +37,27 @@ void needFonts() {
         static char* argv[] = {name, nullptr};
         static auto* app = new QGuiApplication(argc, argv);
         (void)app;
+    }
+}
+
+TEST(Mcp, LinesAreReadWhole) {
+    const std::vector<QByteArray> lines = {QByteArray("{\"id\": 1}"), QByteArray("a\0b\0", 4), QByteArray(), QByteArray(1, '\0'),
+                                           QByteArray(65534, 'x'), QByteArray(65535, 'y'), QByteArray(200000, 'z'), QByteArray("last")};
+    for (const bool ended : {true, false}) { // the last one with and without a line end
+        const std::unique_ptr<std::FILE, int (*)(std::FILE*)> file(std::tmpfile(), &std::fclose);
+        ASSERT_TRUE(file);
+        for (size_t i = 0; i < lines.size(); ++i) {
+            const QByteArray out = lines[i] + (ended || i + 1 < lines.size() ? "\n" : "");
+            std::fwrite(out.constData(), 1, static_cast<size_t>(out.size()), file.get());
+        }
+        std::rewind(file.get());
+        for (const QByteArray& line : lines) {
+            const auto read = mcp::readLine(file.get());
+            ASSERT_TRUE(read);
+            EXPECT_EQ(read->size(), line.size());
+            EXPECT_TRUE(*read == line);
+        }
+        EXPECT_FALSE(mcp::readLine(file.get()));
     }
 }
 

@@ -301,7 +301,7 @@ void buildWeld(const PartModel& model, Feature& f, const std::vector<const Sketc
                 shapes.push_back(&b.shape);
             }
             const auto ref = kernel::resolve(shapes, *p.face);
-            const auto flat = ref.face.IsNull() ? std::nullopt : kernel::planeOfFace(ref.face);
+            const auto flat = ref.face.IsNull() ? std::nullopt : kernel::planeOfFace(ref);
             if (!flat) {
                 throw std::runtime_error("Pick a flat face for the end of the member.");
             }

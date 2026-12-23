@@ -292,11 +292,6 @@ void JointCommand::preview() {
 }
 
 bool JointCommand::accept() {
-    if (m_size && m_size->property("invalid").toBool()) {
-        m_host.panel().setMessage(tr("Enter a valid length."));
-        m_size->setFocus();
-        return false;
-    }
     QScopedValueRollback guard(m_busy, true);
     auto* d = m_host.activeDocument();
     QString why;

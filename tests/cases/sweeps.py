@@ -117,3 +117,20 @@ def case_bounds_fit_revolved_curves():
     s.line((0, 0), (0, 10), construction=True)
     part.revolve(s)
     same(part.bounds[1], (55.0, 43.948, 56.131), 0.01)
+
+
+def case_a_pipe_is_thinner_than_its_bends():
+    part = bl.new_part()
+    s = part.sketch()
+    s.circle((0, 0), 10)
+    helix = part.helix(s, pitch=1, turns=1)
+    assert "bends too tightly" in refused(part.pipe, helix, 24)
+    for wide in (12, 22):
+        part = bl.new_part()
+        s = part.sketch()
+        s.arc((0, 0), (10, 0), (0, 10))
+        if wide > 20:
+            assert "bends too tightly" in refused(part.pipe, s, wide)
+        else:
+            part.pipe(s, wide)
+            all_ok(part)

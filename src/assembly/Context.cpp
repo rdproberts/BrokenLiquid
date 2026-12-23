@@ -159,7 +159,7 @@ QString resolve(const AssemblyModel& a, const Component& owner, doc::PartModel& 
             p.limitSurface = face;
             return {};
         }
-        const auto flat = kernel::planeOfFace(face);
+        const auto flat = kernel::planeOfFace(kernel::Resolved{face, match.status, match.turned});
         if (!flat) {
             return QObject::tr("Choose a flat face for the sketch.");
         }

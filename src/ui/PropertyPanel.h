@@ -30,6 +30,8 @@ public:
     void setStep(double mm) { m_step = mm; }
     // Puts back the value it has over what was typed since (Esc while typing).
     void revert() { refresh(); selectAll(); }
+    // Why what was typed cannot be used; empty when it can. The text stays, with a red border.
+    const QString& problem() const { return m_problem; }
 
 signals:
     void valueChanged(double mm);
@@ -41,7 +43,9 @@ protected:
 private:
     void commit();
     void refresh();
+    void setProblem(const QString& problem);
 
+    QString m_problem;
     double m_mm = 0.0;
     double m_min = -1e9, m_max = 1e9;
     double m_step = 1.0; // mm per wheel notch; scaled to document units
@@ -118,6 +122,8 @@ public:
 
     void setMessage(const QString& text);
     PanelGroup* addGroup(const QString& title, bool checkable = false);
+    // The first length box in use whose text cannot be used; null when there is none.
+    LengthField* unusable() const;
 
 signals:
     void okClicked();
