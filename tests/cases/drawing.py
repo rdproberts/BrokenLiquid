@@ -108,7 +108,8 @@ def case_callouts_outlive_the_model():
     assert said, "nothing said about the model that is not there"
 
 
-def case_views_side_by_side_do_not_disturb_each_other():
+# Slow, as it takes a view that is given up after its time limit and works on beside the next one.
+def slow_case_views_side_by_side_do_not_disturb_each_other():
     part = bl.new_part()
     part.cylinder(16, 40, on="Right")
     part.thread(part.face_at((20, 8, 0)), "M16x2", length=10)

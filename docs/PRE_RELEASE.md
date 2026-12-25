@@ -75,7 +75,7 @@ Numbers are from the development PC, measured at the end of Phase 8 (`bench/resu
 
 Run these on the commit that will be tagged, on an idle PC, and keep their logs:
 
-1. `scripts/check.ps1 -Bench`: every test passes and nothing is more than 20% slower than the
+1. `scripts/check.ps1 -All`: every test passes and nothing is more than 20% slower than the
    baseline.
 2. `scripts/analyze.ps1`: no findings beyond its known list.
 3. `scripts/asan.ps1`, then `scripts/monkey.ps1 -Seeds (1..20) -Build build/asan-local`.
@@ -86,3 +86,7 @@ Run these on the commit that will be tagged, on an idle PC, and keep their logs:
 ## 4. Added later
 
 <!-- New items go here until they are sorted into the sections above. -->
+
+- **Tests that are missing.** Faults put in on purpose went unnoticed by every test: a wrong gap where
+  welded members meet, a bill of materials that counts three equal parts as two, and Auto Drawing
+  taking two lines for one when only one end matches (`AutoDimension.cpp`).

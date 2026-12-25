@@ -296,7 +296,8 @@ git clone https://github.com/microsoft/vcpkg.git .toolchain\vcpkg
 $env:VCPKG_ROOT = "$PWD\.toolchain\vcpkg"
 ./scripts/build.ps1 -Test        # build and run the tests
 ./scripts/build.ps1 -Run         # build and start the app
-./scripts/check.ps1              # before a commit: tests, and benchmarks if the change needs them
+./scripts/check.ps1              # before a commit: the tests and benchmarks the changes can affect
+./scripts/check.ps1 -All         # before a merge into main: every test and every benchmark
 ./scripts/bench.ps1              # benchmarks compared with bench/baseline.json
 ./scripts/asan.ps1               # AddressSanitizer build: every test, then the app's demos
 ./scripts/package.ps1            # the installer and the portable ZIP (needs Inno Setup 6.6+)

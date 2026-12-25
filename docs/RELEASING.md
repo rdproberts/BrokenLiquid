@@ -4,7 +4,7 @@ Everything up to step 6 happens on one PC; nothing is published before step 7.
 
 1. **Version.** Set it in `CMakeLists.txt` (`project(... VERSION ...)`) and `vcpkg.json`. SemVer:
    `1.2.3`. Versions below 1.0 are betas.
-2. **Checks.** `scripts/check.ps1` (tests and benchmarks) and `scripts/asan.ps1` have to pass, and the
+2. **Checks.** `scripts/check.ps1 -All` (every test and benchmark) and `scripts/asan.ps1` have to pass, and the
    benchmarks have to have been run on the reference laptop (PLAN.md 11.5).
 3. **Files of earlier versions** still open: `tests/test_file_compat.cpp` covers one of every file
    version; add the files of this version if the format changed.

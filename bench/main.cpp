@@ -6,7 +6,7 @@
 // (the median of each metric over them, as the app's --bench mode runs several times), compares
 // them with a baseline, prints the table and appends them to a history file.
 //
-//   bl_bench [--filter text] [--repeat n] [--parts dir] [--out results.json]
+//   bl_bench [--filter text[,text...]] [--repeat n] [--parts dir] [--out results.json]
 //   bl_bench --report results.json... [--baseline baseline.json] [--threshold 0.2]
 //            [--out merged.json] [--history history.jsonl] [--label text]
 //   bl_bench --list
@@ -71,6 +71,7 @@
 #include <fstream>
 #include <functional>
 #include <map>
+#include <sstream>
 #include <string>
 #include <thread>
 #include <vector>
@@ -1315,11 +1316,24 @@ bool writeJson(const std::string& path, const json& j) {
     return static_cast<bool>(out);
 }
 
+// Whether `filter` is empty or one of its comma-separated texts is in the name.
+bool wanted(const std::string& name, const std::string& filter) {
+    std::istringstream texts(filter);
+    bool any = false;
+    for (std::string text; std::getline(texts, text, ',');) {
+        any = any || !text.empty();
+        if (!text.empty() && name.find(text) != std::string::npos) {
+            return true;
+        }
+    }
+    return !any;
+}
+
 int runScenarios(const std::string& filter, int repeat, const QString& partsDir, const std::string& outPath) {
     json metrics = json::object();
     bool failed = false;
     for (const Scenario& s : scenarios(partsDir)) {
-        if (!filter.empty() && s.name.find(filter) == std::string::npos) {
+        if (!wanted(s.name, filter)) {
             continue;
         }
         std::vector<double> ms;
@@ -1504,7 +1518,7 @@ int report(const std::vector<std::string>& inputs, const std::string& baselinePa
 
 int usage() {
     std::fprintf(stderr,
-                 "bl_bench [--filter text] [--repeat n] [--parts dir] [--out results.json]\n"
+                 "bl_bench [--filter text[,text...]] [--repeat n] [--parts dir] [--out results.json]\n"
                  "bl_bench --report results.json... [--baseline baseline.json] [--threshold 0.2]\n"
                  "         [--out merged.json] [--history history.jsonl] [--label text]\n"
                  "bl_bench --list\n");

@@ -18,6 +18,7 @@
 .EXAMPLE
     ./scripts/bench.ps1                          # build, run everything, compare
     ./scripts/bench.ps1 -NoBuild -Filter sketch  # just the sketch scenarios, no app
+    ./scripts/bench.ps1 -Filter sketch.,file. -App  # these two groups, and the app
     ./scripts/bench.ps1 -UpdateBaseline          # this run becomes bench/baseline.json
     ./scripts/bench.ps1 -Snapshot phase-3        # also keep it as bench/results/phase-3.json
 #>
@@ -25,9 +26,10 @@ param(
     [string]$Preset = '',
     [switch]$NoBuild,
     [switch]$NoApp,
+    [switch]$App,            # the app's runs too, when there is a -Filter
     [int]$AppRuns = 3,
     [int]$Repeat = 5,
-    [string]$Filter = '',
+    [string[]]$Filter = @(), # only scenarios with one of these in their name; 'none' for the app alone
     [double]$Threshold = 0.2,
     [switch]$UpdateBaseline,
     [string]$Snapshot = ''
@@ -53,19 +55,22 @@ if (-not (Test-Path $runner)) { throw "No benchmark runner at $runner (build wit
 # What is measured: the commit, and whether the working tree differs from it.
 $label = (git -C $root rev-parse --short HEAD).Trim()
 if (git -C $root status --porcelain) { $label += '+changes' }
+if ($Filter) { $label += ' (some)' }
 
 # --- The runner ---------------------------------------------------------------------------------
 $inputs = @()
-$core = Join-Path $out 'core.json'
-Remove-Item $core -ErrorAction SilentlyContinue
-$runArgs = @('--repeat', $Repeat, '--out', $core)
-if ($Filter) { $runArgs += @('--filter', $Filter) }
-& $runner @runArgs
-if ($LASTEXITCODE -ne 0) { throw "bl_bench failed ($LASTEXITCODE)" }
-$inputs += $core
+if ("$Filter" -ne 'none') {
+    $core = Join-Path $out 'core.json'
+    Remove-Item $core -ErrorAction SilentlyContinue
+    $runArgs = @('--repeat', $Repeat, '--out', $core)
+    if ($Filter) { $runArgs += @('--filter', ($Filter -join ',')) }
+    & $runner @runArgs
+    if ($LASTEXITCODE -ne 0) { throw "bl_bench failed ($LASTEXITCODE)" }
+    $inputs += $core
+}
 
 # --- The app --------------------------------------------------------------------------------------
-if (-not $NoApp -and -not $Filter) {
+if ($App -or (-not $NoApp -and -not $Filter)) {
     for ($i = 1; $i -le $AppRuns; $i++) {
         $json = Join-Path $out "app-$i.json"
         Remove-Item $json -ErrorAction SilentlyContinue

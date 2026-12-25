@@ -13,6 +13,7 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QGuiApplication>
+#include <QRegularExpression>
 #include <QTemporaryDir>
 #include <QTextStream>
 
@@ -80,14 +81,23 @@ TEST_P(PythonAcceptance, Phase8) {
 INSTANTIATE_TEST_SUITE_P(Models, PythonAcceptance, testing::ValuesIn(bench::acceptanceNames),
                          [](const auto& info) { return std::string(info.param); });
 
-// Small cases, by subject: every case_ function of the files in tests/cases, with common.py in front.
+// Small cases, by subject: every case_ function of the files in tests/cases, with common.py in front. One that takes
+// long is a slow_case_ function: a test of its own (`drawing_slow_...`), so that the others need not wait for it.
 class PythonCases : public Python, public testing::WithParamInterface<std::string> {
 public:
     static std::vector<std::string> files() {
         std::vector<std::string> names;
         for (const QString& name : QDir(QStringLiteral(BL_CASES_DIR)).entryList({QStringLiteral("*.py")}, QDir::Files, QDir::Name)) {
-            if (name != QLatin1String("common.py")) {
-                names.push_back(QFileInfo(name).baseName().toStdString());
+            if (name == QLatin1String("common.py")) {
+                continue;
+            }
+            names.push_back(QFileInfo(name).baseName().toStdString());
+            QFile file(QStringLiteral(BL_CASES_DIR "/") + name);
+            if (file.open(QIODevice::ReadOnly)) {
+                static const QRegularExpression slow(QStringLiteral("^def slow_case_(\\w+)"), QRegularExpression::MultilineOption);
+                for (auto it = slow.globalMatch(QString::fromUtf8(file.readAll())); it.hasNext();) {
+                    names.push_back(QFileInfo(name).baseName().toStdString() + "_slow_" + it.next().captured(1).toStdString());
+                }
             }
         }
         return names;
@@ -96,7 +106,11 @@ public:
 
 TEST_P(PythonCases, Pass) {
     QString script;
-    for (const std::string& name : {std::string("common"), GetParam()}) {
+    const std::string param = GetParam();
+    const std::size_t slow = param.find("_slow_");
+    const std::string subject = param.substr(0, slow);
+    const std::string only = slow == std::string::npos ? "case_" : "slow_case_" + param.substr(slow + 6);
+    for (const std::string& name : {std::string("common"), subject}) {
         QFile file(QStringLiteral(BL_CASES_DIR "/%1.py").arg(QString::fromStdString(name)));
         ASSERT_TRUE(file.open(QIODevice::ReadOnly));
         script += QString::fromUtf8(file.readAll()) + QLatin1Char('\n');
@@ -105,14 +119,14 @@ TEST_P(PythonCases, Pass) {
 import traceback
 failed = []
 for name, case in list(globals().items()):
-    if name.startswith("case_"):
+    if name.startswith("%1"):
         try:
             case()
         except Exception:
             failed.append(name)
             print(name, traceback.format_exc())
 print(len(failed) or "all", "failed" if failed else "passed")
-)"));
+)").arg(QString::fromStdString(only)));
     EXPECT_TRUE(output.endsWith(QLatin1String("all passed\n"))) << output.toStdString();
 }
 INSTANTIATE_TEST_SUITE_P(Subjects, PythonCases, testing::ValuesIn(PythonCases::files()),

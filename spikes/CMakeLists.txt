@@ -11,6 +11,7 @@ function(bl_add_spike name)
     set_target_properties(${name} PROPERTIES AUTOMOC OFF FOLDER spikes)
     if(BL_BUILD_TESTS)
         add_test(NAME ${name} COMMAND ${name})
+        set_tests_properties(${name} PROPERTIES RUN_SERIAL TRUE) # some hold a time limit
     endif()
 endfunction()
 

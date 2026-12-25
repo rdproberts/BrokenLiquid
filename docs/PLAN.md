@@ -1143,17 +1143,26 @@ limit inside a test fails on a slow machine for no real reason.
 
 1. **While working:** build only. When chasing a failure, run just the failing test
    (`bl_tests --gtest_filter=…`). Do not run the benchmarks.
-2. **Before every commit:** run `scripts/check.ps1`. It builds and runs the full test suite. It
-   also runs the benchmarks when a changed file is in code that decides speed or memory: kernel,
-   doc, sketch, assembly, drawing, render, app startup, the benchmarks themselves, dependencies or build settings.
-   `-Bench` forces the benchmarks and `-NoBench` skips them.
-3. **A regression** is either fixed before the commit or accepted on purpose. To accept it, run
+2. **Before every commit:** run `scripts/check.ps1`. It builds, and runs only the tests and the
+   benchmarks that the uncommitted changes have to do with. `scripts/check-map.psd1` says which
+   those are for each source file: a change to sheet metal runs the sheet metal tests, cases and
+   scenarios and the ten benchmark parts; a change to a dialog or to a document runs none.
+   A changed test, case or scenario runs itself, and a file the map does not know, a dependency
+   or a build setting runs everything. `-List` only says what would run, `-Since <commit>` takes in what was
+   committed since, and `-NoBench` leaves the benchmarks out.
+3. **Before a branch is merged into `main`**, and for a release: `scripts/check.ps1 -All`, on the
+   commit to be merged. It runs every test and every benchmark, the acceptance models and the app's
+   own benchmarks among them. What the choice of point 2 missed shows here, so nothing reaches
+   `main` without it. A test that only fails here also gets its line in the map.
+4. **A regression** is either fixed before the commit or accepted on purpose. To accept it, run
    `bench.ps1 -UpdateBaseline` in the same commit and give the reason in the commit message.
    The baseline never moves silently.
-4. **Each phase end:** run `bench.ps1 -Snapshot phase-N` for the long-term record.
-5. **A new baseline** comes in its own commit when the machine or the toolchain changes (OCCT,
+5. **Each phase end:** run `bench.ps1 -Snapshot phase-N` for the long-term record.
+6. **A new baseline** comes in its own commit when the machine or the toolchain changes (OCCT,
    Qt or compiler upgrade), so code changes and environment changes are never mixed.
-6. **Keep it current:**
+7. **Keep it current:**
+   - A new source file or test suite that no area of `scripts/check-map.psd1` covers gets a line there.
+     The script stops when the map names something that is gone.
    - Anything new that can be slow gets a scenario in `bench/main.cpp`, with its model in
      `bench/BenchModels`, and a loose guard in `tests/test_performance.cpp`.
    - Each new budget gets a metric when its phase lands.
