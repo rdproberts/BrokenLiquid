@@ -9,6 +9,7 @@
 # area that is there. The acceptance models, which take longest, run with -All and when they are changed themselves.
 @{
     Areas = @{
+        commandBar = @{ Tests = 'CommandBar.*' }
         core      = @{ Tests = 'Units.*', 'Expression.*', 'UndoHistory.*', 'SafeFile.*', 'CheckSum.*', 'Settings.*', 'Paths.*',
                                'ProblemReport.*', 'Release.*', 'Crash.*' }
         # Every change to the kernel or the document runs this one: ten whole parts, their files and what is kept in them,
@@ -80,6 +81,7 @@
         @{ Files = '^resources/stock-sections'; Areas = 'weld' }
         @{ Files = '^resources/appearances'; Areas = 'view' }
         @{ Files = '^resources/help/'; Areas = 'assistant' }
+        @{ Files = '^src/ui/CommandBar|^resources/themes/|^resources/icons/more\.svg$'; Areas = 'commandBar' }
         @{ Files = '^resources/'; Areas = @() }
         @{ Files = '^web/'; Areas = 'web' }
 

@@ -10,14 +10,19 @@ QToolBar#QuickAccess {
 QToolBar#CommandBarToolBar { background: #F7F9FB; border: none; border-bottom: 1px solid #C9D3DE; padding: 0; }
 
 #CommandBarPages { background: #F7F9FB; }
-QToolButton#CommandButton {
-    color: #1B2633; font-size: 11px; padding: 3px 4px 2px 4px; border: 1px solid transparent; border-radius: 4px;
+QToolButton#CommandButton, QToolButton#CommandBarMore {
+    color: #1B2633; font-size: 11px; padding: 0; border: 1px solid transparent; border-radius: 4px;
 }
-QToolButton#CommandButton:hover { background: #E3F6FB; border-color: #9EE2F2; }
-QToolButton#CommandBarMore:hover { background: #E3F6FB; border-color: #9EE2F2; }
-QToolButton#CommandBarMore { color: #1B2633; font-size: 18px; padding: 2px 5px; border: 1px solid transparent; border-radius: 4px; }
-QToolButton#CommandBarMore::menu-indicator { image: none; width: 0; }
-QToolButton#CommandButton:pressed { background: #C9EEF8; }
+QToolButton#CommandButton::menu-button {
+    subcontrol-origin: border; subcontrol-position: top right; width: 21px; height: 36px; border: none;
+}
+QToolButton#CommandButton:hover, QToolButton#CommandBarMore:hover {
+    background: #E3F6FB; border-color: #9EE2F2;
+}
+QToolButton#CommandButton:pressed, QToolButton#CommandButton:checked, QToolButton#CommandBarMore:pressed {
+    background: #C9EEF8;
+}
+QToolButton#CommandButton:focus, QToolButton#CommandBarMore:focus { border-color: #008BA9; }
 QToolButton#CommandButton:disabled { color: #8795A6; }
 QFrame#CommandBarSeparator { color: #D5DDE6; margin: 6px 3px; }
 

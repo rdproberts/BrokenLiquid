@@ -6,13 +6,19 @@ QToolBar#QuickAccess { background: #1E232A; border: none; border-bottom: 1px sol
 QToolBar#CommandBarToolBar { background: #262C34; border: none; border-bottom: 1px solid #3E4753; padding: 0; }
 
 #CommandBarPages { background: #262C34; }
-QToolButton#CommandButton {
-    color: #E6EEF5; font-size: 11px; padding: 3px 4px 2px 4px; border: 1px solid transparent; border-radius: 4px;
+QToolButton#CommandButton, QToolButton#CommandBarMore {
+    color: #E6EEF5; font-size: 11px; padding: 0; border: 1px solid transparent; border-radius: 4px;
 }
-QToolButton#CommandButton:hover { background: rgba(34, 195, 230, 35); border-color: rgba(34, 195, 230, 110); }
-QToolButton#CommandBarMore:hover { background: rgba(34, 195, 230, 35); border-color: rgba(34, 195, 230, 110); }
-QToolButton#CommandBarMore { color: #D5DEE8; font-size: 18px; padding: 2px 5px; border: 1px solid transparent; border-radius: 4px; }
-QToolButton#CommandBarMore::menu-indicator { image: none; width: 0; }
+QToolButton#CommandButton::menu-button {
+    subcontrol-origin: border; subcontrol-position: top right; width: 21px; height: 36px; border: none;
+}
+QToolButton#CommandButton:hover, QToolButton#CommandBarMore:hover {
+    background: rgba(34, 195, 230, 35); border-color: rgba(34, 195, 230, 110);
+}
+QToolButton#CommandButton:pressed, QToolButton#CommandButton:checked, QToolButton#CommandBarMore:pressed {
+    background: rgba(34, 195, 230, 60);
+}
+QToolButton#CommandButton:focus, QToolButton#CommandBarMore:focus { border-color: #22C3E6; }
 QToolButton#CommandButton:disabled { color: #7D8C9D; }
 QFrame#CommandBarSeparator { color: #3E4753; margin: 6px 3px; }
 

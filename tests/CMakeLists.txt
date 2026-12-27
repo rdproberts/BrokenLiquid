@@ -2,6 +2,7 @@ find_package(GTest CONFIG REQUIRED)
 include(GoogleTest)
 
 add_executable(bl_tests
+    test_command_bar.cpp
     test_safe_file.cpp
     test_stored_results.cpp
     test_settings.cpp

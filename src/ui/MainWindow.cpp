@@ -1346,6 +1346,11 @@ void MainWindow::buildCommandBar() {
                             "features.move-faces", "features.replace-face", "features.delete-faces"});
     m_commandBar->addGroup(features, {"features.combine", "features.equations", "features.configurations", "insert.body"});
 
+    m_commandBar->prefer(features, {"features.extrude", "features.revolve", "features.sweep", "features.loft",
+                                    "features.extrudeCut", "features.revolveCut", "features.hole", "features.thread",
+                                    "features.box", "features.fillet", "features.linearPattern", "features.shell",
+                                    "features.draft"});
+
     const int sketch = m_commandBar->addTab(tr("Sketch"));
     m_sketchTab = sketch;
     m_commandBar->addGroup(sketch, {"sketch.sketch", "sketch.dimension"});
@@ -1361,6 +1366,10 @@ void MainWindow::buildCommandBar() {
     m_commandBar->addFlyout(sketch, tr("Trim"), {"sketch.trim", "sketch.extend"});
     m_commandBar->addFlyout(sketch, tr("Relations"), {"sketch.relation", "sketch.findRelations"});
     m_commandBar->addGroup(sketch, {"sketch.construction", "sketch.doctor", "sketch.importDxf", "sketch.export"});
+
+    m_commandBar->prefer(sketch, {"sketch.sketch", "sketch.dimension", "sketch.line", "sketch.rectangle",
+                                  "sketch.slot", "sketch.circle", "sketch.arc", "sketch.spline", "sketch.ellipse",
+                                  "sketch.fillet", "sketch.offset", "sketch.trim", "sketch.relation"});
 
     const int assemblyTab = m_commandBar->addTab(tr("Assembly"));
     m_assemblyTab = assemblyTab;
@@ -4019,6 +4028,46 @@ void MainWindow::runDemo(const QString& demo) {
         return;
     }
     if (demo.isEmpty() || !m_activeView) {
+        return;
+    }
+    if (demo.startsWith(QLatin1String("part-command-bar"))) {
+        setTheme(demo.contains(QLatin1String("light")) ? ThemeKind::Light : ThemeKind::Dark);
+        m_commandBar->setCurrentTab(demo.contains(QLatin1String("sketch")) ? m_sketchTab : m_featuresTab);
+        const int width = demo.contains(QLatin1String("narrow")) ? 960
+                          : demo.contains(QLatin1String("wide")) ? 1920 : 1280;
+        resize(width, 720);
+        QTimer::singleShot(150, this, [this, demo] {
+            const QString mode = demo.section(QLatin1Char('-'), -1);
+            const QAction* target = m_registry->action(mode == QLatin1String("thread")
+                                                           ? QStringLiteral("features.thread")
+                                                           : QStringLiteral("features.box"));
+            for (auto* button : m_commandBar->findChildren<QToolButton*>()) {
+                if (!button->isVisible()) {
+                    continue;
+                }
+                if (mode == QLatin1String("more") && button->popupMode() == QToolButton::InstantPopup) {
+                    button->menu()->popup(button->mapToGlobal(QPoint(0, button->height())));
+                    return;
+                }
+                if (button->defaultAction() != target) {
+                    continue;
+                }
+                if (mode == QLatin1String("arrow")) {
+                    const QPoint at(button->width() - 10, 20);
+                    QMouseEvent press(QEvent::MouseButtonPress, at, button->mapToGlobal(at), Qt::LeftButton,
+                                      Qt::LeftButton, Qt::NoModifier);
+                    QApplication::sendEvent(button, &press);
+                } else if (mode == QLatin1String("keys")) {
+                    button->setFocus(Qt::TabFocusReason);
+                    QKeyEvent down(QEvent::KeyPress, Qt::Key_Down, Qt::NoModifier);
+                    QApplication::sendEvent(button, &down);
+                } else if (mode == QLatin1String("thread") || mode == QLatin1String("box")) {
+                    button->setAttribute(Qt::WA_UnderMouse);
+                    button->update();
+                }
+                return;
+            }
+        });
         return;
     }
     if (demo == QLatin1String("sketch-plane") || demo == QLatin1String("part-refusal")) {

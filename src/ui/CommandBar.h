@@ -24,13 +24,14 @@ public:
     // Adds one button whose arrow opens the other commands; clicking it runs the first command.
     void addFlyout(int tab, const QString& title, const QStringList& commandIds);
 
+    // These commands move into More last when space is tight.
+    void prefer(int tab, const QStringList& ids);
     void setCurrentTab(int index);
     // Shows or hides a tab (tabs for another document type); a hidden current tab gives way to the first shown one.
     void setTabVisible(int index, bool visible);
     void clearTabs();
 
 private:
-    void append(int tab, QWidget* widget);
     void addSeparatorIfNeeded(int tab);
 
     CommandRegistry& m_registry;
