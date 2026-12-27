@@ -242,6 +242,7 @@ private:
     QString m_glInfo;
     doc::Scene m_scene;
     std::vector<Handle(Graphic3d_CLight)> m_lights;
+    bool m_softLights = false; // ours in place of the viewer's: see applyScene()
     std::vector<Handle(Graphic3d_CLight)> m_suns, m_standIns; // see traceSuns()
     Handle(AIS_InteractiveObject) m_ground;
     std::optional<Graphic3d_RenderingParams> m_beforeTrace;

@@ -108,7 +108,11 @@ void OcctViewer::applyScene(const doc::Scene& scene) {
             m_view->SetImageBasedLighting(true);
         }
     }
-    if (m_scene.lights != scene.lights || m_scene.ground != scene.ground) {
+    // The viewer's own lights are meant for its usual shading. A physically based one takes in all of their
+    // light, and paint and metal come out far too bright: blue as cyan, steel as white.
+    const bool soft = plain && pbr && scene.lights.empty();
+    if (m_scene.lights != scene.lights || m_scene.ground != scene.ground || soft != m_softLights) {
+        m_softLights = soft;
         const bool tracingSuns = !m_standIns.empty();
         traceSuns(false);
         // One at a time: the viewer's SetLightOff() for all lights throws once a view exists
@@ -121,7 +125,20 @@ void OcctViewer::applyScene(const doc::Scene& scene) {
             m_viewer->DelLight(light);
         }
         m_lights.clear();
-        if (scene.lights.empty()) {
+        if (soft) {
+            Handle(Graphic3d_CLight) ambient = new Graphic3d_CLight(Graphic3d_TOLS_AMBIENT);
+            ambient->SetIntensity(0.5f);
+            Handle(Graphic3d_CLight) head = new Graphic3d_CLight(Graphic3d_TOLS_DIRECTIONAL);
+            head->SetHeadlight(true);
+            head->SetDirection(gp_Dir(0.3, -0.5, -1)); // from above the left shoulder: faces differ
+            head->SetIntensity(1.9f); // a matt face gives back a third (1 / pi): with it the top has its colour
+            for (const auto& light : {ambient, head}) {
+                light->SetColor(Quantity_NOC_WHITE);
+                m_viewer->AddLight(light);
+                m_viewer->SetLightOn(light);
+                m_lights.push_back(light);
+            }
+        } else if (scene.lights.empty()) {
             m_viewer->SetLightOn();
         } else {
             // The view scales the light it takes from the environment by the ambient light, so
