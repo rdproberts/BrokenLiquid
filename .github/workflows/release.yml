@@ -147,7 +147,9 @@ jobs:
       - name: Install what the build and the packages need
         run: |
           sudo bash scripts/linux/setup.sh
-          sudo apt-get install -y -q --no-install-recommends dpkg rpm fuse3 flatpak flatpak-builder libgl1-mesa-dri
+          # librsvg2-common: Flatpak checks the icons with it, and does not ask for it.
+          sudo apt-get install -y -q --no-install-recommends dpkg rpm fuse3 flatpak flatpak-builder librsvg2-common \
+            libgl1-mesa-dri
           # Flatpak builds in a sandbox of its own, which Ubuntu does not let programs open by default.
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
           flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
@@ -208,6 +210,10 @@ jobs:
           if-no-files-found: error
           retention-days: 90
           path: build/package-linux/*-symbols.tar.gz
+
+      # After the packages are kept: when one fails here, it can still be looked at.
+      - name: Try the packages
+        run: bash scripts/linux/try-packages.sh
 
       - name: Upload logs on failure
         if: failure()

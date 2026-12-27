@@ -38,8 +38,8 @@ step 6) or one PC does; the ARM64 packages are built on a PC.
    from an emulated x64 installation. The installer retains the application ID.
 
    **Linux.** Run `scripts/linux/package.sh --all` on Ubuntu 24.04, in a Linux filesystem.
-   For individual formats use `--deb`, `--rpm` or `--flatpak`. Install `dpkg`, `rpm`, `flatpak`
-   and `flatpak-builder` first. From a configured Flatpak remote install
+   For individual formats use `--deb`, `--rpm` or `--flatpak`. Install `dpkg`, `rpm`, `flatpak`,
+   `flatpak-builder` and `librsvg2-common` first. From a configured Flatpak remote install
    `org.freedesktop.Platform//25.08` and `org.freedesktop.Sdk//25.08` for x86-64.
    The script builds
    the `linux-release` preset, puts every library the programs need into the folder but for those every
@@ -80,7 +80,8 @@ step 6) or one PC does; the ARM64 packages are built on a PC.
 
    On Linux, a fresh Ubuntu 24.04 desktop: start the AppImage; unpack the `.tar.gz`, run `install.sh`
    and open a part from the file manager; `AppRun --cli run` a script.
-   Install the .deb with `sudo apt install ./brokenliquid_<version>-1_amd64.deb`. On Fedora use
+   The `Release` workflow does the Linux checks below with `scripts/linux/try-packages.sh`, without a
+   desktop: look at one with the packages it made. Install the .deb with `sudo apt install ./brokenliquid_<version>-1_amd64.deb`. On Fedora use
    `sudo dnf install ./brokenliquid-<version>-1.x86_64.rpm`. Check the menu, file associations,
    `blcli --version` and `blcli run example.py`. Remove with `sudo apt remove brokenliquid` or
    `sudo dnf remove brokenliquid` and check that `/opt/brokenliquid` and both launchers are gone.

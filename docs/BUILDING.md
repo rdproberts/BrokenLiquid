@@ -28,8 +28,8 @@ $env:VCPKG_ROOT = "$PWD\.toolchain\vcpkg"
 On Linux (Ubuntu 24.04 or Debian 13), `sudo scripts/linux/setup.sh` installs the compilers and
 libraries the build needs, `scripts/linux/build.sh` builds and runs the tests, and
 `scripts/linux/package.sh` makes the `.tar.gz` and, with the tools below, the AppImage.
-Add `--deb` (dpkg-deb), `--rpm` (rpmbuild), `--flatpak` (Flatpak, flatpak-builder and the
-Freedesktop 25.08 Platform and SDK) or `--all` for all three. In WSL use the Linux filesystem
+Add `--deb` (dpkg-deb), `--rpm` (rpmbuild), `--flatpak` (Flatpak, flatpak-builder,
+librsvg2-common and the Freedesktop 25.08 Platform and SDK) or `--all` for all three. In WSL use the Linux filesystem
 so Unix modes and symbolic links survive. See [Making a release](RELEASING.md) for
 installation checks and the Windows winget manifests. For the AppImage, put
 `appimagetool-x86_64.AppImage` from [AppImage/appimagetool](https://github.com/AppImage/appimagetool/releases)
