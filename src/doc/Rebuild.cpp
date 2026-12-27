@@ -1615,7 +1615,7 @@ SizeHint largestThatWorks(double wanted, double took, double step, const std::fu
         return {};
     }
     // For all the looking together. A size far too small can take a hundred times as long as the one asked for.
-    constexpr double kLookSeconds = 0.6, kMostSeconds = 0.9;
+    static constexpr double kLookSeconds = 0.6, kMostSeconds = 0.9;
     const kernel::TimeLimit limit(kMostSeconds);
     const auto started = std::chrono::steady_clock::now();
     const auto late = [&started] { return std::chrono::steady_clock::now() - started > std::chrono::duration<double>(kLookSeconds); };

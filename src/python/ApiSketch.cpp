@@ -139,8 +139,6 @@ Spot spotOf(const PySketch& sketch, const py::handle& value) {
     return {{lengthOf(v[0], units), lengthOf(v[1], units)}};
 }
 
-P2 xy(const PySketch& sketch, const py::handle& value) { return spotOf(sketch, value).at; }
-
 void join(Sketch& s, Id point, const Spot& to) {
     if (to.point) {
         s.addRelation(ConstraintType::Coincident, {point, to.point});

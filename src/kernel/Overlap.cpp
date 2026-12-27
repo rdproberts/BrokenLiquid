@@ -310,7 +310,8 @@ bool sheetsSeemToOverlap(const std::vector<TopoDS_Shape>& sheets, double deflect
                             }
                             crossings += static_cast<int>(std::any_of(to->facets.begin(), to->facets.end(), test));
                         } else {
-                            const auto [least, most] = std::minmax(s.Coord(axis), e.Coord(axis));
+                            // of a list: the values, not references to values that are gone by the next line
+                            const auto [least, most] = std::minmax({s.Coord(axis), e.Coord(axis)});
                             for (int slice = sliceOf(least); slice <= sliceOf(most); ++slice) {
                                 for (const int t : in[static_cast<size_t>(slice)]) {
                                     crossings += static_cast<int>(test(b.facets[static_cast<size_t>(t)]));
