@@ -17,6 +17,10 @@ on:
         description: What this run is for, in a few words (it is part of its name)
         required: true
         type: string
+      systems:
+        description: What to build
+        type: choice
+        options: [Windows and Linux, Windows, Linux]
 
 permissions:
   contents: read
@@ -55,6 +59,7 @@ jobs:
   windows:
     name: Windows packages
     needs: version
+    if: github.ref_type == 'tag' || inputs.systems != 'Linux'
     runs-on: windows-2022
     timeout-minutes: 350
     defaults:
@@ -133,6 +138,7 @@ jobs:
   linux:
     name: Linux packages
     needs: version
+    if: github.ref_type == 'tag' || inputs.systems != 'Windows'
     runs-on: ubuntu-24.04
     timeout-minutes: 350
     steps:
@@ -209,6 +215,7 @@ jobs:
         with:
           name: logs-linux
           if-no-files-found: ignore
+          include-hidden-files: true # .toolchain, and .local with the crash reports
           path: |
             .toolchain/vcpkg-linux/buildtrees/**/*.log
             build/linux-release/vcpkg-manifest-install.log

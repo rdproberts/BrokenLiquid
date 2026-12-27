@@ -163,6 +163,22 @@ echo "$(elves | wc -l) programs and libraries, all they need is there"
 test="$here/build/package-linux$suffix-test"
 rm -rf "$test"
 mkdir -p "$test"
+# When one of them crashes: its report, with the lines of our own code from the symbols.
+crash_reports() {
+    local code=$? report line
+    ((code)) || return 0
+    [[ ! -s "$test/window.log" ]] || tail -n 40 "$test/window.log"
+    while read -r report; do
+        echo "--- $(basename "$report")"
+        while IFS= read -r line; do
+            printf '%s\n' "$line"
+            if [[ "$line" =~ /(BrokenLiquid|blcli)\(\+(0x[0-9a-f]+)\) && -e "$out/symbols/${BASH_REMATCH[1]}" ]]; then
+                addr2line -Cfpe "$out/symbols/${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}" | sed 's/^/    /' || true
+            fi
+        done < "$report"
+    done < <(find "$test" "$stage" -name '*.crash' 2>/dev/null)
+}
+trap crash_reports EXIT
 cat > "$test/test.py" <<'EOF'
 import sys, ssl, sqlite3, ctypes
 import os
