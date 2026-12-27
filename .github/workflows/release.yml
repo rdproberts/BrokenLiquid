@@ -1,7 +1,9 @@
-name: release
+name: Release
+# "Release v0.9.0", or "Test packages · main · <why>" by hand (docs/RELEASING.md, Names).
+run-name: ${{ github.ref_type == 'tag' && format('Release {0}', github.ref_name) || format('Test packages · {0} · {1}', github.ref_name, inputs.why) }}
 
 # Builds what people download, for Windows and Linux (docs/RELEASING.md):
-#   - by hand (Actions tab > release > Run workflow): the packages, kept with the run to be tried
+#   - by hand (Actions tab > Release > Run workflow): the packages, kept with the run to be tried
 #   - for a tag v<version>: the packages, put on a draft release. Nobody sees a draft: it is published
 #     by hand, once the packages have been tried.
 # The first run builds Qt and OCCT from source, which takes a couple of hours. Run it by hand on the
@@ -10,6 +12,11 @@ on:
   push:
     tags: ["v*"]
   workflow_dispatch:
+    inputs:
+      why:
+        description: What this run is for, in a few words (it is part of its name)
+        required: true
+        type: string
 
 permissions:
   contents: read
@@ -23,6 +30,7 @@ env:
 jobs:
   # Minutes, not hours, until a wrong version is found.
   version:
+    name: Version check
     runs-on: ubuntu-24.04
     outputs:
       version: ${{ steps.read.outputs.version }}
@@ -45,6 +53,7 @@ jobs:
           echo "baseline=$(jq -r '."builtin-baseline"' vcpkg.json)" >> "$GITHUB_OUTPUT"
 
   windows:
+    name: Windows packages
     needs: version
     runs-on: windows-2022
     timeout-minutes: 350
@@ -122,6 +131,7 @@ jobs:
             build/package-test/
 
   linux:
+    name: Linux packages
     needs: version
     runs-on: ubuntu-24.04
     timeout-minutes: 350
@@ -205,6 +215,7 @@ jobs:
             build/package-linux-test/
 
   draft:
+    name: Draft release
     if: github.ref_type == 'tag'
     needs: [version, windows, linux]
     runs-on: ubuntu-24.04

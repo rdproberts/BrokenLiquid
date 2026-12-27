@@ -1,9 +1,16 @@
-name: windows
+name: Windows tests
+# "Windows tests · main · <why>" (docs/RELEASING.md, Names).
+run-name: Windows tests · ${{ github.ref_name }} · ${{ inputs.why }}
 
-# Manual only for now (Actions tab > windows > Run workflow). The first run builds Qt and OCCT
+# Manual only for now (Actions tab > Windows tests > Run workflow). The first run builds Qt and OCCT
 # from source, which takes a couple of hours on a hosted runner.
 on:
   workflow_dispatch:
+    inputs:
+      why:
+        description: What this run is for, in a few words (it is part of its name)
+        required: true
+        type: string
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -11,6 +18,7 @@ concurrency:
 
 jobs:
   build:
+    name: Build and test
     runs-on: windows-2022
     # The first run builds Qt and OCCT from source; later runs restore them from the cache.
     timeout-minutes: 360

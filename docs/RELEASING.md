@@ -1,6 +1,6 @@
 # Making a release
 
-Nothing is published before step 7. GitHub builds the x86-64 packages of step 4 (the `release` workflow,
+Nothing is published before step 7. GitHub builds the x86-64 packages of step 4 (the `Release` workflow,
 step 6) or one PC does; the ARM64 packages are built on a PC.
 
 1. **Version.** Set it in `CMakeLists.txt` (`project(... VERSION ...)`) and `vcpkg.json`. SemVer:
@@ -90,14 +90,14 @@ step 6) or one PC does; the ARM64 packages are built on a PC.
    Use `flatpak uninstall --user io.github.rdproberts.BrokenLiquid` to remove it. The bundle
    allows X11 with shared memory, graphics acceleration, home files and network access for
    the release check.
-6. **Tag** the commit `v<version>` and push the tag. The `release` workflow
+6. **Tag** the commit `v<version>` and push the tag. The `Release` workflow
    (`.github/workflows/release.yml`) checks that the tag, `CMakeLists.txt`, `vcpkg.json` and the notes
    agree, builds the Windows and Linux x86-64 packages of step 4, and puts them on a **draft** release
    with the notes and `SHA256SUMS.txt`. Nobody else sees a draft. The symbols and winget manifests stay
    with the workflow run for 90 days: download and keep them.
 
-   Run the workflow by hand on the default branch before the first tag (Actions > release > Run
-   workflow). It makes the same packages without a release, and keeps the built libraries for the tag's
+   Run the workflow by hand on the default branch before the first tag (Actions > Release > Run
+   workflow, and say what the run is for). It makes the same packages without a release, and keeps the built libraries for the tag's
    run; without them a run takes a couple of hours. The hosted Windows machine has no graphics card, so
    try the installer it built on a real one (step 5). To sign the Windows files, build them on the PC
    with the certificate and put them in the draft in place of the workflow's, with new checksums.
@@ -121,3 +121,18 @@ step 6) or one PC does; the ARM64 packages are built on a PC.
    Debian, RPM and Flatpak installs report new releases and direct the user to the system's
    package manager. Install the new local package there. Windows installations made through
    winget retain the normal installer update path.
+
+## Names
+
+What the list of runs, the tags and the releases say on GitHub:
+
+| What | Name | Example |
+|---|---|---|
+| Workflow | What it is for, as a sentence starts | `Release`, `Windows tests` |
+| Run for a tag | `Release <tag>` | `Release v0.9.0` |
+| Run by hand | `<what> · <branch> · <why>` | `Test packages · main · 0.9.0 first build` |
+| Job | What it makes or checks | `Windows packages`, `Draft release` |
+| Tag | `v<version>` | `v0.9.0` |
+| Release | `BrokenLiquid <version>` | `BrokenLiquid 0.9.0` |
+
+A new workflow gets a `run-name` in this form, and asks for the reason when it is started by hand.
