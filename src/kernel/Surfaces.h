@@ -27,9 +27,13 @@ bool bendsTooMuch(const TopoDS_Face& face, double distance);
 NamedShape ruledSurface(const TopoDS_Edge& edge, const TopoDS_Face& support, bool tangent,
                         const std::optional<gp_Dir>& direction, double length, const std::string& key);
 
+// `opposite`, for two open rails: joins the start of one to the end of the other, by the directions of their curves; or
+// (false) start to start. Without it the pairs of ends that are nearer.
 NamedShape fillSurface(std::vector<TopoDS_Edge> edges, const std::vector<TopoDS_Face>& supports,
                        const std::vector<gp_Pnt>& points, const std::vector<TopoDS_Edge>& guides,
-                       bool boundary, const std::string& key);
+                       bool boundary, const std::string& key, std::optional<bool> opposite = {});
+// How far apart the ends of two rails are in all, joined start to start and start to end; nothing for closed ones.
+std::optional<std::array<double, 2>> railSpans(const TopoDS_Edge& a, const TopoDS_Edge& b);
 // `strict`: refuses sheets that overlap or cross, or whose edges are farther apart somewhere than the tolerance.
 NamedShape knit(const std::vector<NamedShape>& sheets, double tolerance, bool solid, bool strict = false);
 NamedShape untrim(const TopoDS_Face& face, bool holesOnly, const std::string& key);

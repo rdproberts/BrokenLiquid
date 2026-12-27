@@ -202,3 +202,83 @@ def case_a_file_found_where_the_assembly_was_saved_is_told():
     a.close()
     a = bl.open(FOLDER + "release/job.blasm")
     assert not a.components[0].message and "release" in a.components[0].path
+
+
+def case_a_part_in_a_flexible_sub_assembly_is_dragged():
+    part = bl.new_part()
+    part.box(20, 10, 5)
+    rail = saved(part, "rail.blpart")
+    slide = bl.new_assembly()
+    low, high = slide.insert(rail), slide.insert(rail, at=(0, 0, 5))
+    slide.mate("coincident", low.faces(normal="+Z")[0], high.faces(normal="-Z")[0])
+    slide.mate("coincident", low.plane("Right"), high.plane("Right"))
+    slide.save(FOLDER + "slide.blasm")
+    a = bl.new_assembly()
+    moving, still = a.insert(slide), a.insert(slide, at=(100, 0, 0))
+    assert "rigid" in refused(moving.components[1].drag, (0, 20, 5))
+    moving.flexible = True
+    moving.components[1].drag((0, 20, 5))
+    same(moving.components[1].position, (0, 20, 5), 1e-5)
+    same(still.components[1].position, (100, 0, 5), 1e-9)
+    assert "did not move" in told(moving.components[1].drag, (30, 20, 5))
+    moving.components[1].drag((5, -8, 5), grab=(5, 22, 5))  # by another point of it
+    same(moving.components[1].position, (0, -10, 5), 1e-5)
+
+
+def case_directions_by_their_axis():
+    part = bl.new_part()
+    part.box(20, 10, 5)
+    a = bl.new_assembly()
+    one = a.insert(saved(part, "one.blpart"))
+    a.linear_pattern(one, "-Y", 3, 25)
+    same(sorted(c.position[1] for c in a.components), [-50, -25, 0])
+    view = a.exploded_view([(one, "X", 40)])
+    same(one.exploded, (40, 0, 0))
+    view.add_step(one, "-Z", 10)
+    same(one.exploded, (40, 0, -10))
+    assert '"X"' in refused(view.add_step, one, "up", 10)
+
+
+def case_all_files_together():
+    job, away = FOLDER + "job/", FOLDER + "library/"
+    os.makedirs(job + "parts")
+    os.makedirs(away)
+    part, pin = bl.new_part(), bl.new_part()
+    part.box(20, 10, 5)
+    part.save(job + "parts/brick.blpart")
+    pin.cylinder(6, 20)
+    pin.save(away + "pin.blpart")
+    sub = bl.new_assembly()
+    sub.insert(part)
+    sub.insert(pin, at=(0, 0, 5))
+    sub.save(job + "parts/sub.blasm")
+    top = bl.new_assembly()
+    top.insert(sub)
+    top.insert(pin, at=(50, 0, 0))
+    top.save(job + "top.blasm")
+    drawing = bl.new_drawing()
+    drawing.view(top)
+    drawing.save(job + "top.bldraw")
+    used = {os.path.basename(f["path"]): f for f in top.files()}
+    assert set(used) == {"sub.blasm", "brick.blpart", "pin.blpart"}
+    assert used["pin.blpart"]["outside"] and used["pin.blpart"]["times"] == 2 and not used["brick.blpart"]["outside"]
+    assert not any(f["missing"] or f["unsaved"] or f["instead"] for f in used.values())
+    whole = top.mass_properties()["volume"]
+    top.package(FOLDER + "copy")
+    assert "not empty" in refused(top.package, FOLDER + "copy")
+    archive = drawing.package(FOLDER + "copy.zip")
+    part.box(2, 2, 40)
+    assert [f["unsaved"] for f in top.files() if f["path"].endswith("brick.blpart")] == [True]
+    assert "not saved" in told(top.package, FOLDER + "copy2")
+    for d in (drawing, top, sub, part, pin):
+        d.close()
+    shutil.unpack_archive(archive, FOLDER + "unpacked")
+    os.rename(FOLDER + "job", FOLDER + "job gone")
+    os.rename(FOLDER + "library", FOLDER + "library gone")
+    for folder in ("copy", "copy2", "unpacked"):
+        again = bl.open(FOLDER + folder + "/top.blasm")
+        assert not any(f["missing"] or f["outside"] or f["instead"] for f in again.files()), again.files()
+        same(again.mass_properties()["volume"], whole, 1e-6)
+        again.close()
+    sheet = bl.open(FOLDER + "unpacked/top.bldraw")
+    assert not [v.message for v in sheet.views if v.message] and len(sheet.files()) == 4, sheet.files()

@@ -24,6 +24,7 @@
 #include <QTemporaryDir>
 
 #include <QSet>
+#include <algorithm>
 #include <memory>
 #include <thread>
 
@@ -51,7 +52,17 @@ QString label(IAssocHandler* handler) {
     CoTaskMemFree(value);
     return name;
 }
+
+QString program(IAssocHandler* handler) {
+    PWSTR value = nullptr;
+    if (FAILED(handler->GetName(&value))) return {};
+    const auto path = QString::fromWCharArray(value);
+    CoTaskMemFree(value);
+    return path;
+}
 #endif
+
+bool saysSlicer(const QString& text) { return text.contains(QLatin1String("slic"), Qt::CaseInsensitive); }
 
 } // namespace
 
@@ -144,13 +155,16 @@ std::vector<Handler> slicers() {
 #ifdef Q_OS_WIN
     // The shell combines registered handlers and the user's Open With list.
     Apartment apartment;
-    eachHandler([&](const QString& name, IAssocHandler*) {
-        result.push_back({name, [name](const QString& file) { return openWith(name, file); }});
+    eachHandler([&](const QString& name, IAssocHandler* handler) {
+        result.push_back({name, [name](const QString& file) { return openWith(name, file); }, saysSlicer(name) || saysSlicer(program(handler))});
         return false;
     });
+    std::ranges::stable_partition(result, &Handler::slicer);
     result.insert(result.begin(), Handler{{}, openWithDefault});
 #else
     result = desktopHandlers(QStandardPaths::standardLocations(QStandardPaths::ApplicationsLocation));
+    for (Handler& h : result) h.slicer = saysSlicer(h.name);
+    std::ranges::stable_partition(result, &Handler::slicer);
     result.insert(result.begin(), Handler{{}, [](const QString& path) {
         return QProcess::startDetached("xdg-open", {path});
     }});

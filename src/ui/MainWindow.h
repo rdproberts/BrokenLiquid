@@ -3,6 +3,7 @@
 #include "kernel/Export.h"
 #include "kernel/Import.h"
 #include "kernel/Thumbnail.h"
+#include "mcp/Picture.h"
 #include "mcp/Server.h"
 #include "python/Interpreter.h"
 #include "render/OcctViewer.h"
@@ -143,7 +144,7 @@ public:
     // a script is (one undo step for each document it changes; Esc stops it), and a picture of the
     // active document.
     mcp::Reply runForAssistant(const QString& code);
-    mcp::Reply pictureForAssistant(const QString& view, int size, bool keep = false);
+    mcp::Reply pictureForAssistant(const mcp::Shot& shot);
 
     // CommandHost
     PropertyPanel& panel() override { return *m_panel; }
@@ -521,7 +522,7 @@ private:
     QFileSystemWatcher* m_watcher = nullptr;
     QTimer* m_diskTimer = nullptr;             // a file was written: look once the writing is over
     std::map<QUuid, QDateTime> m_diskAsked;    // the file times already asked about, by document
-    std::map<QUuid, kernel::ThumbnailFrame> m_pictureFrames; // of the last picture an assistant saw, by document
+    mcp::Pictures m_pictures; // the assistant's
     bool m_checkingDisk = false;
     bool m_firstFrame = false;
 };

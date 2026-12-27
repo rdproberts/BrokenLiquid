@@ -5,6 +5,7 @@
 #include "bl/Version.h"
 #include "doc/EdgeProjection.h"
 #include "drawing/Output.h"
+#include "drawing/Package.h"
 #include "kernel/Measure.h"
 #include "python/Interpreter.h"
 
@@ -228,6 +229,28 @@ kernel::ExportOptions exportOptions(const std::string& quality, const py::object
         warn(QStringLiteral("Quality and tolerance are for meshes: this format keeps the exact shape."));
     }
     return options;
+}
+
+py::dict exported(const QString& file, const kernel::ExportResult& result, bool atOrigin) {
+    py::dict out;
+    out["path"] = u8(QDir::toNativeSeparators(file));
+    out["bodies"] = result.bodies;
+    out["shapes"] = result.shapes;
+    if (result.triangles > 0) {
+        out["triangles"] = result.triangles;
+    }
+    if (atOrigin) {
+        out["moved"] = py::make_tuple(result.moved[0], result.moved[1], result.moved[2]);
+    }
+    return out;
+}
+
+py::dict sharedDict(const QString& file, const exchange::Shared& shared) {
+    py::dict out;
+    out["path"] = u8(QDir::toNativeSeparators(file));
+    out["bodies"] = shared.bodies;
+    out["shapes"] = shared.shapes;
+    return out;
 }
 
 // Says which of an assembly's parts are open with changes: they are not in its file, nor in their own yet.
@@ -547,6 +570,33 @@ py::object created(doc::DocumentType type, const std::optional<Units>& units) {
     return wrap(d);
 }
 
+py::list filesUsed(const PyDocument& d) {
+    py::list all;
+    for (const drawing::UsedFile& f : drawing::usedFiles(d.get())) {
+        const doc::DocumentBase* open = nullptr;
+        for (const doc::DocumentBase* other : host().documents()) {
+            if (!other->filePath().isEmpty() && assembly::samePath(other->filePath(), f.path)) {
+                open = other;
+            }
+        }
+        py::dict row;
+        row["path"] = u8(QDir::toNativeSeparators(f.path));
+        py::list users;
+        for (const QString& user : f.usedBy) {
+            users.append(u8(user));
+        }
+        row["used_by"] = users;
+        row["times"] = f.times;
+        row["missing"] = f.missing;
+        row["outside"] = f.outside;
+        row["instead"] = u8(f.instead);
+        row["unsaved"] = open && open->isModified();
+        row["shown"] = open && open->isModified() && host().cache().isLive(f.path) ? "edited" : "saved";
+        all.append(row);
+    }
+    return all;
+}
+
 // pybind11's "Unable to cast Python instance of type <class 'NoneType'> to C++ type 'class
 // bl::python::PyFace'" as a script writer would say it: "A face is needed here, not None."
 std::string castProblem(const std::string& what) {
@@ -653,6 +703,38 @@ PYBIND11_EMBEDDED_MODULE(brokenliquid, m) {
             warnOfOpenParts(d.get());
             host().close(d.get());
         }, "Closes it. What was not saved is lost.")
+        .def("activate", [](const PyDocument& d) { host().activate(d.get()); },
+             "Brings it to the front: active() gives it, and the window or an assistant's picture shows it.")
+        .def("files", &filesUsed,
+             "The part and assembly files an assembly or a drawing is made of, those of its sub-assemblies too: a list of "
+             "{\"path\", \"used_by\", \"times\", \"missing\", \"outside\": not in its own folder or below, \"instead\": why another "
+             "file is used than the one it names, \"unsaved\": open here with changes that are not saved, \"shown\": \"saved\" or "
+             "\"edited\", which of the two it shows}.")
+        .def(
+            "package",
+            [](const PyDocument& d, const py::object& target) {
+                QString error;
+                QStringList open;
+                for (const bl::doc::DocumentBase* other : host().documents()) {
+                    const auto used = bl::drawing::usedFiles(d.get());
+                    if (other->isModified() && !other->filePath().isEmpty() &&
+                        (other == &d.get() || std::ranges::any_of(used, [other](const auto& u) { return QFileInfo(u.path) == QFileInfo(other->filePath()); }))) {
+                        open << QFileInfo(other->filePath()).fileName();
+                    }
+                }
+                if (!open.isEmpty()) {
+                    warn(QStringLiteral("%1 has changes that are not saved: the copy has the saved file.").arg(open.join(QStringLiteral(", "))));
+                }
+                const QString made = bl::drawing::package(d.get(), outputPath(target), &error);
+                if (made.isEmpty()) {
+                    fail(error);
+                }
+                return u8(QDir::toNativeSeparators(made));
+            },
+            py::arg("target"),
+            "Copies its saved file with every file it uses to a new folder, or into a .zip file: they use each other there and "
+            "need nothing else. Files from outside its folder go to \"Other Files\". Returns the path of the copy. A missing "
+            "file is an error.")
         .def("rebuild", [](const PyDocument& d) { d.get().regenerate(); }, "Builds everything again from scratch.")
         .def("undo", [](const PyDocument& d) { d.get().undo(); })
         .def("redo", [](const PyDocument& d) { d.get().redo(); })

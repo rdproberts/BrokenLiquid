@@ -4961,6 +4961,36 @@ bool leavesNothing(const BuildState& before, const BuildState& after) {
     });
 }
 
+// Openings of the sketch an extrusion uses that a change moved out over its outline: what is outside becomes material.
+QString openingsOutside(const PartModel& m, const Feature& f, const PartModel& previous) {
+    if (f.type != FeatureType::Extrude || f.extrude.thin.enabled) {
+        return {};
+    }
+    const Feature* before = previous.feature(f.id);
+    const SketchFeature *now = m.sketch(f.extrude.sketch), *was = previous.sketch(f.extrude.sketch);
+    if (!now || !was || !before || before->state == FeatureState::Error || before->extrude.sketch != f.extrude.sketch ||
+        now->sketch.curves().size() != was->sketch.curves().size() || now->sketch.curves().size() > 500 || !now->sketch.texts().empty() ||
+        now->sketch == was->sketch) {
+        return {};
+    }
+    const auto count = [](const sketch::Sketch& s) {
+        const sketch::Contours contours = sketch::findRegions(s);
+        std::pair<int, int> found{0, 0}; // areas, openings in them
+        for (const int i : kernel::defaultRegions(contours)) {
+            ++found.first;
+            found.second += static_cast<int>(contours.regions[static_cast<size_t>(i)].holes.size());
+        }
+        return found;
+    };
+    const auto [areas, openings] = count(now->sketch);
+    const auto [areasBefore, openingsBefore] = count(was->sketch);
+    if (areas <= areasBefore || openings >= openingsBefore) {
+        return {};
+    }
+    return QObject::tr("%n opening(s) of %1 reach outside its outline since the last change, and what is outside is built as material. "
+                       "Check the sketch.", nullptr, openingsBefore - openings).arg(now->name);
+}
+
 } // namespace
 
 void rebuild(PartModel& m, const PartModel* previous) {
@@ -5044,7 +5074,11 @@ void rebuild(PartModel& m, const PartModel* previous) {
                                 : tr("A face or edge it uses was replaced; one that looks the same was used. Check the result.");
             }
             if (f.state == FeatureState::Ok) {
-                if (const QString doubt = doubtfulResult(m, f, *state, next); !doubt.isEmpty()) {
+                QString doubt = doubtfulResult(m, f, *state, next);
+                if (doubt.isEmpty() && previous) {
+                    doubt = openingsOutside(m, f, *previous);
+                }
+                if (!doubt.isEmpty()) {
                     f.state = FeatureState::Warning;
                     f.message = doubt;
                 }

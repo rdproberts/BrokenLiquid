@@ -27,9 +27,7 @@ class WindowTools final : public mcp::Backend {
 public:
     explicit WindowTools(MainWindow& window) : m_window(window) {}
     mcp::Reply python(const QString& code) override { return m_window.runForAssistant(code); }
-    mcp::Reply picture(const QString& view, int size, bool keep) override {
-        return m_window.pictureForAssistant(view, size, keep);
-    }
+    mcp::Reply picture(const mcp::Shot& shot) override { return m_window.pictureForAssistant(shot); }
     QString where() const override { return QObject::tr("in the active window"); }
 
 private:

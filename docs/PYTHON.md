@@ -112,6 +112,17 @@ width.value = 30                        # dimensions can be changed later
 On a flat face, (0, 0) is the part's origin dropped straight onto the face, and y is up as far as the
 face allows. The positions of `part.hole()` count from there too.
 
+### How near is joined
+
+- **Ends of curves** in a sketch count as joined when they are nearer than a millionth of the sketch's size
+  (0.0001 mm in one of 100 mm), so rounding does not open an outline. `sketch.add_found_relations(within=0.05)`
+  joins ends that are further apart and keeps them together.
+- **Sheets** are knit when no gap between them is wider than `tolerance`: `part.knit_surface(sheets,
+  tolerance=0.001)` closes one of exactly 0.001 mm too. If one is wider, the error says how wide it is.
+- **Meshes** follow a shape within `tolerance` or `quality`. An STL or GLB file holds only about seven digits, so
+  far from the origin its points move visibly: a warning says so, and `part.export("far.stl", at_origin=True)` writes
+  the model at the origin. The result tells by how much it was moved.
+
 ### Values and equations
 
 ```python
@@ -177,6 +188,14 @@ of one value. A hinge's angle is how far its second face has turned from the fir
 clock when the first face's axis points at you. Gears follow a component that is turned or dragged (`component.rotate(...)`,
 `component.drag(grab, to)`): a change of position made directly sets them where they stand.
 
+`export()` and `share()` tell what they wrote: `assembly.export("pump.3mf")["bodies"]` counts the bodies in the
+file, and `hidden` and `suppressed` the components that were left out. With `exploded=True` the components are
+written where the exploded view shows them.
+
+An assembly or a drawing needs the files it uses. `assembly.files()` lists them, with what is missing, not saved
+or outside its folder, and `assembly.package("pump.zip")` copies it with all of them, ready to pass on. In the
+window that is **File > Save Copy with All Files**.
+
 ## Without the window
 
 `blcli.exe` is next to `BrokenLiquid.exe`. It never shows a window, so it also runs on a schedule or a
@@ -192,6 +211,7 @@ blcli convert arm.blasm arm.urdf
 blcli drawing part.blpart part.pdf --standard ISO --sheet A3
 blcli massprops part.blpart
 blcli info part.blpart
+blcli info pump.blasm --self-contained
 ```
 
 `--param name=value` before the script of `run` gives it `bl.params`, a dict of the values: whole numbers
@@ -212,7 +232,8 @@ line. It opens like any part, and saving keeps the form it has; in the window **
 and in Python `doc.save(path, text=True)` (or `False` to pack it again).
 
 The exit code is 0 when it worked, 1 when it did not, 2 for a command line it does not understand, and
-for `info` 3 when something in the file does not build. `BrokenLiquid.exe --headless script.py` runs a
+for `info` 3 when something in the file does not build (with `--self-contained` also when it uses a file outside
+its folder; without it such files are only listed). `BrokenLiquid.exe --headless script.py` runs a
 script the same way.
 
 `blcli mcp` is a server for AI assistants that speak the Model Context Protocol (MCP): they run Python
@@ -281,7 +302,7 @@ with any Python: `pip install --target "%APPDATA%\BrokenLiquid\python" <package>
 - `run_command(id)`: Runs a command of the window, such as "view.fit"; commands() lists them.
 - `save_appearance(name, value)`: Save a named appearance in the local preset library.
 - `selection() -> list`: The faces and edges picked in the active document.
-- `slicers() -> list[str]`: Names of registered 3MF handlers. An empty name selects the system default.
+- `slicers() -> list[str]`: Names of the programs this computer opens 3MF files with, for send_to_slicer(). Those that call themselves slicers come first; others can be viewers or anything else that was chosen for such a file once. An empty name selects the system default.
 - `standard_parts() -> list`: The standard parts Assembly.insert_standard() makes: a list of {"standard", "name", "sizes", "has_length"}.
 - `status(text)`: Shows a text in the status bar.
 
@@ -296,10 +317,13 @@ An open part, assembly or drawing.
 - `scene` (can be set): Part or assembly settings. Assign any of environment (engineering, studio, outdoor, dark), ground, lights (list of dicts with type, color, position, direction, intensity and angle), cameras (name, eye, target, up, perspective, fov and scale) and camera (active name). Angles in degrees, positions in mm.
 - `title`
 - `units`: The length unit it shows: "mm", "cm", "m" or "in".
+- `activate()`: Brings it to the front: active() gives it, and the window or an assistant's picture shows it.
 - `close()`: Closes it. What was not saved is lost.
+- `files() -> list`: The part and assembly files an assembly or a drawing is made of, those of its sub-assemblies too: a list of {"path", "used_by", "times", "missing", "outside": not in its own folder or below, "instead": why another file is used than the one it names, "unsaved": open here with changes that are not saved, "shown": "saved" or "edited", which of the two it shows}.
+- `package(target) -> str`: Copies its saved file with every file it uses to a new folder, or into a .zip file: they use each other there and need nothing else. Files from outside its folder go to "Other Files". Returns the path of the copy. A missing file is an error.
 - `rebuild()`: Builds everything again from scratch.
 - `redo()`
-- `render(path, width=1920, height=1080, samples=64, transparent=False)`: Trace the current part or assembly view to PNG. Requires an open 3D window with ray tracing.
+- `render(path, width=1920, height=1080, samples=64, transparent=False, *, fit='view')`: Trace the current part or assembly view to PNG. Requires an open 3D window with ray tracing. An image of another shape than the window has all that the window shows (fit="view"), the whole model from that side ("model"), or the window's height and what goes beside it ("crop").
 - `save(path=None, *, text=None, replace=False)`: Saves it, to `path` from now on if that is given. A part with text=True is written as plain text for version control (the same .blpart name); text=False goes back to the packed form. When the file was changed by something else since it was opened here (changed_on_disk), it is written over only with replace=True.
 - `undo()`
 
@@ -328,12 +352,12 @@ A part document.
 - `axis(ref, plane2=None, name="") -> Feature`: An axis from an edge or face, or where two planes cross.
 - `base_flange(sketch: Sketch, thickness=1.0, radius=None, *, k_factor=None, material="", depth=20.0, side='outside', relief="", relief_width=None, relief_depth=None, name="") -> Feature`: Create the sheet from a closed outline or extrude an open profile by depth. Side is outside, inside or centre. A material and thickness select a preset from sheet_rules(); a radius, K-factor or relief given with them goes before it. Without a preset the radius is 1 mm, the K-factor 0.42 and the relief a rectangle.
 - `bend_table() -> list`: Rows of the flat pattern's bend table in degrees and mm, with model-space bend lines.
-- `boundary_surface(curves: list, *, tangent=None, name="") -> Feature`: Span two rails or a loop of two to four curves from sketches or edges. Pass adjacent faces for tangency.
+- `boundary_surface(curves: list, *, tangent=None, ends='nearest', name="") -> Feature`: Span two rails or a loop of two to four curves from sketches or edges. Pass adjacent faces for tangency. Two open rails are joined at the ends that are nearest, which a change of size can swap: ends="same" joins start to start and "opposite" start to end, by the way they were drawn, whatever the sizes.
 - `box(width, depth, height, *, on='Front', at=None, angle=0.0, reverse=False, cut=False, merge=True, name="") -> Feature`: A box centred on its base. Give the centre as (x, y) on a plane or flat face. Turn by angle in degrees.
 - `break_reference(id)`: Keep the geometry and remove its link to the assembly.
 - `chamfer(edges, distance, distance2=None, angle=None, *, flip=False, name="") -> Feature`: Bevels edges, all edges of faces, or of what features made. With one distance both sides are cut back as far. With distance2 the second face is cut back by it, and with angle (degrees, measured from the first face) by what the angle makes. The first face is the flat one where the other is not, and otherwise the one that most of the edges given run round (give a face instead of its edges to choose it); flip=True swaps the two.
 - `circular_pattern(what, axis, count, angle=360.0, *, skip: list[int]=[], name="") -> Feature`: Copies round an axis, evenly all the way round, or over `angle` with the last one at its end. A fillet or chamfer among the features is put on the same edges of each copy. skip lists the numbers of copies to leave out; the original is 0.
-- `combine(target: Body, tools, op='add', *, keep_tools=False, name="") -> Feature`
+- `combine(target: Body, tools, op='add', *, keep_tools=False, name="") -> Feature`: Joins the bodies `tools` to the body `target` (op="add"), cuts them out of it ("subtract") or keeps what they have in common ("common"). The tools go, unless keep_tools=True.
 - `compare_point_cloud(*, signed=False) -> dict`: Distances to the visible faces in scan order, their max, mean and rms in mm, and the farthest point outside the part and inside it. signed=True makes the distances inside negative.
 - `cone(bottom_diameter, height, top_diameter=0.0, *, on='Front', at=None, angle=0.0, reverse=False, cut=False, merge=True, name="") -> Feature`: A cone from the base centre. Leave top_diameter at zero for a point.
 - `convert_sheet(fixed, rips=None, *, thickness=1.0, radius=1.0, k_factor=0.42, gap=0.5, name="") -> Feature`: Convert a uniform thin solid. Pick a flat base and the square wall corners to rip.
@@ -355,9 +379,9 @@ A part document.
 - `edge_flange(edges, length, angle=90.0, *, position='bend_outside', radius=0.0, reverse=False, start=0.0, end=0.0, gap=0.5, name="") -> Feature`: Bend one or more edges and add a straight length. Use inside, outside or bend_outside. Zero radius follows the base rules. Start and end offsets leave reliefs.
 - `edges(**filters) -> list[Edge]`: Edges of every body. Filters: type="line", parallel_to="Z", radius=, diameter=.
 - `emboss(sketch: Sketch, face: Face, height=1.0, *, name="") -> Feature`: Raise a sketch's closed shapes and text from a face: a flat face parallel to the sketch, or a cylinder whose axis lies along the sketch plane, round which they wrap on the side the sketch's normal points to.
-- `end_cap(member: Body, thickness, *, start=False, inset=0.0, chamfer=0.0, name="") -> Feature`: Cap a tube end with a separate plate. Inset is measured from the outside edges.
+- `end_cap(member: Body, thickness, *, start=False, inset=0.0, chamfer=0.0, name="") -> Feature`: Cap an open end of a hollow member with a separate plate: a tube, a pipe or a section drawn with an opening. `inset`, less than the wall, is measured from the outside edges; `chamfer` cuts square corners.
 - `engrave(sketch: Sketch, face: Face, depth=0.5, *, name="") -> Feature`: Cut a sketch's closed shapes and text into a face, flat or cylindrical, as for emboss.
-- `export(path, quality="", tolerance=None)`: Writes the visible bodies as .step, .iges, .brep, .stl, .obj, .glb or .3mf. `quality` of a mesh: "coarse", "normal", "fine", which go with the part's size; or `tolerance`: how many mm it may be from the shape at the most.
+- `export(path, quality="", tolerance=None, *, at_origin=False) -> dict`: Writes the visible bodies as .step, .iges, .brep, .stl, .obj, .glb or .3mf. `quality` of a mesh: "coarse", "normal", "fine", which go with the part's size; or `tolerance`: how many mm it may be from the shape at the most. at_origin=True moves it to the origin, for a mesh of a part far from it. Returns what was written: {"path", "bodies", "shapes": different ones among them, "triangles" of a mesh, "moved": (x, y, z) with at_origin}.
 - `export_configurations(path)`: Write the configuration table to CSV. Blank cells inherit the part value.
 - `export_flat(path)`: Write a full-size DXF in mm on OUTLINE, BEND_UP, BEND_DOWN and GRAIN layers.
 - `extend_surface(edges, distance, *, linear=False, name="") -> Feature`: Extend free edges of one sheet along its surface or in straight tangent lines.
@@ -420,7 +444,7 @@ A part document.
 - `set_appearance(value, target=None)`: Apply a preset name or a dict of color (#rrggbb), metalness, roughness, transparency, refraction and emission to the part, a body or a face. None clears the override.
 - `set_configuration(name, overrides: dict, *, check=True)`: Replace the overrides of a row. Omitted cells inherit the part values. `check` as in add_configuration().
 - `set_value(name, value)`: Changes one of `values`: set_value("Extrude1.Depth", 25); or a variable of `equations`: set_value("Width", 80).
-- `share(path)`: Save visible bodies and appearances in a local .blview file for the browser.
+- `share(path) -> dict`: Save visible bodies and appearances in a local .blview file for the browser. Returns what is in it: {"path", "bodies", "shapes": different ones among them}.
 - `sheet_bends() -> list`: Current bend face names, axes, angles in degrees, dimensions in mm and K-factors.
 - `sheet_corner(edges, kind='open', gap=0.5, *, name="") -> Feature`: Trim or extend two free wall ends for an open, butt_first, butt_second or overlap corner.
 - `sheet_rules() -> list`: Built-in and user rules by material and thickness; user is True for those add_sheet_rule() added.
@@ -612,21 +636,21 @@ An assembly document.
 - `collapse()`: Shows every component where its mates put it.
 - `component(name) -> Component`
 - `edit_part(component) -> PartEdit`: Edit a component in place. The returned PartEdit holds the part and its assembly.
-- `exploded_view(steps=(), *, name="") -> ExplodedView`: A new exploded view, shown: `steps` are (components, along, distance), each moving a component or a list of them along a straight edge, an axis or a flat face's normal. More can be added with add_step().
-- `export(path, quality="", tolerance=None)`: Writes what is visible as .step, .iges, .brep, .stl, .obj, .glb or .3mf; or as .urdf for robot simulators, with a link for each component, joints from the mates and the meshes in a folder beside it (warnings say what it could not keep).
+- `exploded_view(steps=(), *, name="") -> ExplodedView`: A new exploded view, shown: `steps` are (components, along, distance), each moving a component or a list of them along a straight edge, an axis, a flat face's normal or "X", "Y", "Z" ("-X": the other way), as in steps=[(lid, "Y", 40), ([screw, washer], "Y", 80)]. More can be added with add_step().
+- `export(path, quality="", tolerance=None, *, exploded=False, at_origin=False) -> dict`: Writes what is visible as .step, .iges, .brep, .stl, .obj, .glb or .3mf; or as .urdf for robot simulators, with a link for each component, joints from the mates and the meshes in a folder beside it (warnings say what it could not keep). Components are where their mates put them; with exploded=True where the exploded view shown has them. at_origin=True moves the whole to the origin, for a mesh of a model far from it. Returns what was written: {"path", "bodies", "shapes": different ones among them, "triangles" of a mesh, "positions": "assembled" or "exploded", "moved": (x, y, z) with at_origin, "components", "hidden" and "suppressed": left out}.
 - `insert(source, at=None, fixed=None) -> Component`: Adds a saved part or assembly (a document or a file name). The first one is fixed. insert_many() is quicker for more than a few.
 - `insert_many(source, places, *, fixed=None) -> list[Component]`: Adds a component at each of `places` in one step: points, or three rows of four numbers as Component.matrix gives. `source` is a document or file name for all of them, or a list with one for each place. Returns them in order.
-- `insert_standard(standard, size=None, length=None, *, hole=None, near=None, at=None, fixed=None, thread=False) -> Component`: Adds a standard part ("ISO 4762", "socket head" ...: see brokenliquid.standard_parts()), made as a part file in "Standard Parts" beside the assembly. Given the round face of a hole in a component, it is sized for the hole (unless `size` and `length` say otherwise) and mated into it from the end nearest `near`, or the upper end (a countersunk screw: the end that is countersunk). Where plates are stacked there, a screw goes in from the outside of them all, whichever hole is given. thread=True models the thread instead of a plain shank.
+- `insert_standard(standard, size=None, length=None, *, hole=None, near=None, at=None, fixed=None, thread=False, if_changed='use') -> Component`: Adds a standard part ("ISO 4762", "socket head" ...: see brokenliquid.standard_parts()), made as a part file in "Standard Parts" beside the assembly. Given the round face of a hole in a component, it is sized for the hole (unless `size` and `length` say otherwise) and mated into it from the end nearest `near`, or the upper end (a countersunk screw: the end that is countersunk). Where plates are stacked there, a screw goes in from the outside of them all, whichever hole is given. thread=True models the thread instead of a plain shank. When that file is there and was changed since it was made, it is used with a warning; if_changed="new" makes another beside it, and "replace" makes it again, for every assembly that uses it.
 - `interferences(*, threaded=False, details=False) -> list`: Where components run into each other: (component, component, mm³), the largest first. The parts of sub-assemblies are compared one by one, with each other too: two of one sub-assembly are given as that sub-assembly twice. details=True gives dictionaries that name the parts: {"components", "parts": ("arm<1>/bolt<2>", ...), "volume", "clashes": [{"volume", "center", "size"} of each place they overlap]}. A screw in a tapped hole or nut of its size shares the volume of the thread with it: such threaded fits are left out unless threaded=True.
-- `linear_pattern(components, along, count, spacing, *, reverse=False, skip=(), name="") -> ComponentPattern`: Copies of a component (or a list of them) in a row along a straight edge or a flat face's normal, `spacing` apart. The copies follow what they copy; they can be mated to, but not moved on their own. `skip` lists copies to leave out: 1 is the first after the original.
+- `linear_pattern(components, along, count, spacing, *, reverse=False, skip=(), name="") -> ComponentPattern`: Copies of a component (or a list of them) in a row along a straight edge, a flat face's normal or "X", "Y", "Z", `spacing` apart. The copies follow what they copy; they can be mated to, but not moved on their own. `skip` lists copies to leave out: 1 is the first after the original.
 - `mass_properties() -> dict`: {"volume": mm³, "area": mm², "mass": g (None if a part has no material), "center": (x, y, z), "inertia": three rows of the tensor about the centre of mass along the axes, g·mm² (None as the mass), "hidden": how many components are hidden}. Hidden components count, as in the parts list; suppressed ones do not.
-- `mate(type, first, second, value=None, *, flip=None, aligned=None, name="", limits=None) -> Mate`: Joins two faces, edges or planes: "coincident", "parallel", "perpendicular", "tangent", "concentric", "distance", "angle" or "lock"; or turns and moves them together: "gear" (value: the two pitch diameters), "rack_pinion" (the pinion's pitch diameter), "screw" (the pitch) or "hinge"; or guides one along another: "slot" (a pin and a face of a straight slot) or "cam" (a face of a cam and a follower: a point, ball, roller or round edge). Distance, angle and hinge mates can keep within `limits`, (smallest, largest). The components move the least they can.
+- `mate(type, first, second, value=None, *, flip=None, aligned=None, name="", limits=None) -> Mate`: Joins two faces, edges or planes: "coincident", "parallel", "perpendicular", "tangent", "concentric", "distance", "angle" or "lock"; or turns and moves them together: "gear" (value: the two pitch diameters), "rack_pinion" (the pinion's pitch diameter), "screw" (the pitch) or "hinge"; or guides one along another: "slot" (a pin and a face of a straight slot) or "cam" (a face of a cam and a follower: a point, ball, roller or round edge). A distance or angle mate has a value (mate("distance", a, b, 5)) or, with a hinge, keeps within `limits`, (smallest, largest). The components move the least they can.
 - `mirror(components, plane, *, name="") -> ComponentPattern`: A copy of each component on the other side of a plane (a flat face or a plane of the assembly). A part that is the same on both sides of one of its own planes becomes its mirror image; one that is not is turned over instead, and the pattern's message says so.
 - `motion_study(name, seconds=5.0, fps=30) -> MotionStudy`: Add a named motion study to this assembly.
 - `new_part(path, on) -> PartEdit`: Save and insert a new part with a sketch on a component face or plane. Return a PartEdit.
 - `plane(name) -> Reference`: The assembly's "Front", "Top" or "Right" plane, to mate.
 - `send_to_slicer(handler="")`: Open the visible components as a temporary 3MF in a registered handler or the system default.
-- `share(path)`: Save visible bodies and appearances with component placements in a local .blview file for the browser.
+- `share(path) -> dict`: Save visible bodies and appearances with component placements in a local .blview file for the browser. An exploded view shown is shared as it is. Returns what is in it: {"path", "bodies", "shapes": different ones among them, each stored once, "components", "hidden" and "suppressed": left out}.
 
 ### Component
 
@@ -639,16 +663,20 @@ A part or sub-assembly in an assembly.
 - `flexible` (can be set): Of a sub-assembly: its own mates let its parts move here too, for a mechanism inside it. Otherwise it is one solid lump, as its own file has it. A sub-assembly inside a flexible one moves as one.
 - `freedom`: How many ways it can still move: 0 is fully placed, 6 is free.
 - `hidden` (can be set): Whether it is not shown. A copy of a pattern can be hidden alone; hiding what it copies hides the copies too.
+- `mass`: Of it, or of all in a sub-assembly, in g; None if a part has no material.
+- `material`: The material of its part as it is here, with its configuration; empty if it has none, and for a sub-assembly.
 - `matrix`: Where it sits: three rows of four numbers.
 - `message`: What is wrong, if something is: its file is gone, or a feature or an equation in it fails.
 - `name` (can be set)
 - `origin`
+- `overrides`: What that configuration sets otherwise than the part: {"Height": "25.4", "material": "Brass"}.
 - `path`
 - `pattern`: The pattern that makes it, or None for a component of its own.
 - `position` (can be set): Where its part's origin is. Mates put a floating component back where it fits, as near as they allow.
+- `shown_configuration`: The configuration it has: the one set here, or the active one of its file. Empty for a sub-assembly.
 - `suppressed` (can be set)
 - `delete()`: Deletes it with its mates and the copies patterns make of it. A copy is left out of its pattern (ComponentPattern.skip brings it back).
-- `drag(grab, to)`: Pulls its point `grab` towards `to`, as a mouse would: it goes as near as its mates let it, and what they join to it moves with it.
+- `drag(grab, to)`: Pulls its point `grab` towards `to`, as a mouse would: it goes as near as its mates let it, and what they join to it moves with it. In a flexible sub-assembly that moves the part with that point, as InnerComponent.drag().
 - `edge_at(point) -> Edge`: The edge nearest to a point in the part's own coordinates; to_part() gives those of a point of the assembly.
 - `edges(**filters) -> list[Edge]`: Its edges. Filters as for Part.edges(), in the part's own directions; their start, middle and end are the assembly's, where the component is now.
 - `face_at(point) -> Face`: The face nearest to a point in the part's own coordinates; to_part() gives those of a point of the assembly.
@@ -680,7 +708,7 @@ A standard plane or the origin, to mate to.
 
 A drawing document. Places are mm from the sheet's lower left corner.
 
-- `annotations`: The dimensions, callouts, notes, marks and tables on the sheet shown.
+- `annotations`: The dimensions, callouts, notes, marks and tables on the sheet shown. The bend notes and the bend table of a flat pattern belong to its view: the part's bend_table() has what they say.
 - `dimensions`: The dimensions on the sheet shown, with their values and whether one lost what it measured.
 - `missing_dimensions`: What the sheet does not say about its part yet.
 - `off_paper`: What of the sheet lies outside its paper, wholly or in part: it would not be printed. export() warns of it.
@@ -764,7 +792,7 @@ Components moved apart step by step to show how they go together. Only where the
 - `name` (can be set)
 - `shown`: Whether it is the exploded view shown.
 - `steps`: Its steps in order, as (components, distance); a reversed step's distance is negative.
-- `add_step(components, along, distance, *, reverse=False)`: Moves a component (or a list of them) `distance` along a straight edge, an axis or a flat face's normal, after the steps before it, and shows the exploded view. Parts of a sub-assembly move alone too: give some of its `components`.
+- `add_step(components, along, distance, *, reverse=False)`: Moves a component (or a list of them) `distance` along a straight edge, an axis, a flat face's normal or "X", "Y", "Z" ("-X": the other way), after the steps before it, and shows the exploded view. Parts of a sub-assembly move alone too: give some of its `components`.
 - `collapse()`: Puts everything back where its mates put it.
 - `delete()`: Deletes it, collapsed.
 - `explode()`: Shows it.
@@ -777,6 +805,7 @@ A component inside a sub-assembly (Component.components).
 - `name`
 - `position`: Where its part's origin is in this assembly.
 - `shown_at`: The same where it is shown: moved by the exploded view shown.
+- `drag(to, grab=None)`: Pulls it, in a flexible sub-assembly, towards the point `to`, by its point `grab` or by its origin. It goes as near as the mates in the sub-assembly and those of this assembly let it; another copy of the sub-assembly stays.
 
 ### MotionStudy
 
@@ -821,7 +850,7 @@ A part being edited in assembly coordinates.
 
 - `part`: The part document. Save it to keep changes on disk.
 - `extrude(sketch: Sketch, up_to: Face, cut=False, reverse=False) -> Feature`: Extrude to a face on another component. Follow the face when it moves.
-- `finish() -> Assembly`: Finish editing and refresh the assembly.
+- `finish() -> Assembly`: Finish editing and refresh the assembly, which is the active document again. The part stays open; save it to keep its changes.
 - `project(sketch: Sketch, edges, offset=0) -> list[Entity]`: Project component edges into a sketch, optionally offset in mm. Given a face instead of edges, all its edges, as they are from then on: a hole made in it later comes along, one that goes leaves the sketch.
 - `sketch(on) -> Sketch`: Create a sketch that follows a component face or plane.
 

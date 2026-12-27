@@ -352,3 +352,20 @@ def case_older_files_keep_the_walls_of_their_letters():
     assert len(again.faces()) == len(old.faces())
     old.save(FOLDER + "kept.blpart")
     assert len(bl.open(FOLDER + "kept.blpart").faces()) == len(old.faces())
+
+
+def case_an_opening_moved_out_of_its_outline_is_told():
+    part = bl.new_part()
+    outline = part.sketch()
+    box = outline.rectangle_center((0, 0), 80, 30)
+    outline.fix(outline.circle((30, 0), 5))
+    width = outline.dimension(box.width, 80)
+    plate = part.extrude(outline, 4, name="Plate")
+    width.value = 78
+    assert plate.state == "ok"
+    for value in (64, 40):  # across the edge, then all of it outside
+        width.value = 78
+        width.value = value
+        assert plate.state == "warning" and "outside its outline" in plate.message, (value, plate.message)
+    part.undo()
+    assert plate.state == "ok" and len(part.bodies) == 1

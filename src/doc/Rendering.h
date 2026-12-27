@@ -57,9 +57,14 @@ struct Scene {
     const Camera* activeCamera() const;
 };
 
+// What an image shows that has not the shape of the window: all that the window does and more beside it, the whole
+// model from the same side, or as much as goes in with the height kept.
+enum class ImageFit { View, Model, Crop };
+
 struct ImageSettings {
     int width = 1920, height = 1080, samples = 64;
     bool transparent = false;
+    ImageFit fit = ImageFit::View;
 };
 
 QString validate(const Appearance& a);

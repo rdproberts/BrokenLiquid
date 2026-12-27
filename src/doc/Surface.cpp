@@ -210,6 +210,7 @@ kernel::NamedShape buildSurface(const PartModel& model, Feature& f, BuildState& 
         return *b;
     };
     bool edited = false;
+    QString note; // worth knowing, though it is built
     const double sign = p.reverse ? -1 : 1;
     std::vector<kernel::NamedShape> parts;
     switch (p.kind) {
@@ -340,8 +341,18 @@ kernel::NamedShape buildSurface(const PartModel& model, Feature& f, BuildState& 
                 points.push_back(*at);
             }
         }
+        std::optional<bool> opposite;
+        if (p.kind == SurfaceKind::Boundary && edges.size() == 2) {
+            const auto spans = kernel::railSpans(edges[0], edges[1]);
+            if (p.ends != RailEnds::Nearest) {
+                opposite = p.ends == RailEnds::Opposite;
+            } else if (spans && std::abs((*spans)[0] - (*spans)[1]) < 1e-3 * std::max((*spans)[0], (*spans)[1])) {
+                note = tr("The ends of the rails are as near to each other one way as the other: a small change can join "
+                                   "them crosswise. Say which ends to join.");
+            }
+        }
         parts.push_back(kernel::fillSurface(edges, faces, points, guides, p.kind == SurfaceKind::Boundary,
-                                            key + "/Fill"));
+                                            key + "/Fill", opposite));
         break;
     }
     case SurfaceKind::Knit: {
@@ -451,8 +462,11 @@ kernel::NamedShape buildSurface(const PartModel& model, Feature& f, BuildState& 
         state.bodies.push_back({f.body, f.id, std::move(body)});
     }
     if (repaired) {
+        note = tr("A surface reference was matched by shape. Check the result.") + (note.isEmpty() ? QString() : QLatin1Char(' ') + note);
+    }
+    if (!note.isEmpty()) {
         f.state = FeatureState::Warning;
-        f.message = tr("A surface reference was matched by shape. Check the result.");
+        f.message = note;
     }
     return {};
 }

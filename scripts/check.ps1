@@ -138,14 +138,18 @@ if ($chosen.Count) {
     if (-not $Groups) { $Groups = [math]::Max(1, [math]::Min(8, [math]::Floor([Environment]::ProcessorCount * 2 / 3))) }
     $Groups = [math]::Min($Groups, $chosen.Count)
     $clock = [System.Diagnostics.Stopwatch]::StartNew()
-    $running = for ($i = 0; $i -lt $Groups; $i++) {
+    # Damaged files can leave the STEP reader refusing every later file of its process: that test gets one of its own.
+    $alone = '*StepFuzz.*'
+    $filters = @("$filter-$alone") * $Groups
+    if ($chosen -clike $alone) { $filters += $alone }
+    $running = for ($i = 0; $i -lt $filters.Count; $i++) {
         $temp = Join-Path $out "tmp-$i"
         New-Item -ItemType Directory -Force $temp | Out-Null
         $env:TEMP = $env:TMP = $temp
-        $env:GTEST_TOTAL_SHARDS = $Groups
-        $env:GTEST_SHARD_INDEX = $i
+        $env:GTEST_TOTAL_SHARDS = if ($i -lt $Groups) { $Groups } else { $null }
+        $env:GTEST_SHARD_INDEX = if ($i -lt $Groups) { $i } else { $null }
         $log = Join-Path $out "tests-$i.log"
-        $p = Start-Process $program -ArgumentList "--gtest_filter=$filter" -WorkingDirectory $temp -NoNewWindow -PassThru `
+        $p = Start-Process $program -ArgumentList "--gtest_filter=$($filters[$i])" -WorkingDirectory $temp -NoNewWindow -PassThru `
             -RedirectStandardOutput $log -RedirectStandardError (Join-Path $out "tests-$i.err.log")
         [void]$p.Handle # or its exit code is lost
         [pscustomobject]@{ Process = $p; Log = $log }
@@ -169,7 +173,7 @@ if ($chosen.Count) {
         if ($hung) { Write-Host "Stopped after $Minutes minutes in $last ($($r.Log))." }
         elseif (-not $said) { Write-Host "Ended with exit code $($r.Process.ExitCode) in $last ($($r.Log))." }
     }
-    if ($bad) { throw "Tests failed in $bad of $Groups groups (build/check)." }
+    if ($bad) { throw "Tests failed in $bad of $($filters.Count) groups (build/check)." }
     Write-Host ('{0} of {1} tests passed in {2:0} s.' -f $chosen.Count, $known.Count, $clock.Elapsed.TotalSeconds)
 }
 if ($All) {

@@ -35,7 +35,7 @@ public:
     bool connected() const;
 
     Reply python(const QString& code) override;
-    Reply picture(const QString& view, int size, bool keep) override;
+    Reply picture(const Shot& shot) override;
     QString where() const override;
 
 private:
@@ -53,7 +53,7 @@ public:
 
     Reply python(const QString& code) override;
     void setInterrupted(bool on) override;
-    Reply picture(const QString& view, int size, bool keep) override;
+    Reply picture(const Shot& shot) override;
     QString where() const override;
 
     // Ends Python if it ran here (HeadlessBackend::end).

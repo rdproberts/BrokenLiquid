@@ -76,8 +76,9 @@ Reply WindowBackend::request(const QJsonObject& message) {
 
 Reply WindowBackend::python(const QString& code) { return request({{"tool", "python"}, {"code", code}}); }
 
-Reply WindowBackend::picture(const QString& view, int size, bool keep) {
-    return request({{"tool", "picture"}, {"view", view}, {"size", size}, {"keep", keep}});
+Reply WindowBackend::picture(const Shot& shot) {
+    return request({{"tool", "picture"}, {"view", shot.view}, {"size", shot.size}, {"keep", shot.keep}, {"coarse", shot.coarse},
+                    {"document", shot.document}});
 }
 
 QString WindowBackend::where() const {
@@ -122,9 +123,9 @@ void AutoBackend::setInterrupted(bool on) {
     }
 }
 
-Reply AutoBackend::picture(const QString& view, int size, bool keep) {
+Reply AutoBackend::picture(const Shot& shot) {
     Backend& used = pick();
-    Reply reply = used.picture(view, size, keep);
+    Reply reply = used.picture(shot);
     noticeClosed(used);
     return reply;
 }

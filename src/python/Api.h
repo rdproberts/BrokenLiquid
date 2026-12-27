@@ -9,6 +9,7 @@
 #include "assembly/AssemblyDocument.h"
 #include "doc/Document.h"
 #include "drawing/DrawingDocument.h"
+#include "exchange/Share.h"
 #include "kernel/Export.h"
 #include "python/Host.h"
 
@@ -177,6 +178,9 @@ void saveDocument(const PyDocument& document, const py::object& path, const py::
 kernel::MeshQuality qualityFrom(const std::string& name); // "coarse", "normal", "fine"
 // How to export: `quality` ("" for the usual) and `tolerance` (mm, or None); warns when the format is no mesh.
 kernel::ExportOptions exportOptions(const std::string& quality, const py::object& tolerance, bool mesh);
+// What export() and share() return.
+py::dict exported(const QString& file, const kernel::ExportResult& result, bool atOrigin);
+py::dict sharedDict(const QString& file, const exchange::Shared& shared);
 
 // The parts of the module.
 void definePart(py::module_& m);

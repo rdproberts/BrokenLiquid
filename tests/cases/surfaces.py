@@ -172,3 +172,70 @@ def case_a_whole_tube_is_thickened():
     part.rebuild()
     all_ok(part)
     same(part.bodies[-1].volume, 2 * math.pi * 47 * 72 * 1.2, 0.01)
+
+
+def case_a_straight_funnel_is_thickened():
+    for width, both, reverse in ((1.5, True, False), (1.5, False, True), (3, False, False)):
+        part = bl.new_part()
+        low, high = part.sketch(), part.sketch(on=part.plane("Front", 65))
+        low.rectangle_center((0, 0), 44, 34)
+        high.rectangle_center((0, 0), 110, 84)
+        part.lofted_surface([low, high], ruled=True)
+        area = part.bodies[0].area
+        part.thicken_surface(part.bodies[0], width, both=both, reverse=reverse)
+        all_ok(part)
+        same(part.volume / (area * width), 1, 0.06)
+
+
+def case_an_offset_wall_keeps_its_circles():
+    part = bl.new_part()
+    part.cylinder(90, 72)
+    part.offset_surface(part.faces(radius=45)[0], 2)
+    rims = part.bodies[-1].edges(radius=47)
+    assert len(rims) == 2, part.bodies[-1].edges()
+    same(sorted(e.center[2] for e in rims), [0, 72])
+    part.extend_surface([max(rims, key=lambda e: e.center[2])], 8)
+    same(part.bodies[-1].area, 2 * math.pi * 47 * 80, 0.01)
+
+
+def rails(part, y, z=30):
+    one, two = part.sketch(on=part.plane("Front", -z)), part.sketch(on=part.plane("Front", z))
+    one.line((-40, -y), (40, y))
+    two.line((-40, y), (40, -y))
+    return [one, two]
+
+
+def case_which_ends_of_two_rails_are_joined_is_kept():
+    def side(part):  # of the edges between the rails, from which to which side
+        edge = next(e for e in part.edges() if abs(e.start[2] - e.end[2]) > 30)
+        return round(abs(edge.start[0] - edge.end[0]))
+
+    for ends, sides in (("nearest", (0, 80)), ("same", (0, 0)), ("opposite", (80, 80))):
+        for y, want in zip((39, 41), sides):
+            part = bl.new_part()
+            part.boundary_surface(rails(part, y), ends=ends)
+            assert side(part) == want, (ends, y, side(part))
+            again = bl.open(saved(part, f"rails{ends}{y}.blpart"))
+            again.rebuild()
+            assert side(again) == want
+    part = bl.new_part()
+    assert "a small change" in told(lambda: part.boundary_surface(rails(part, 40.001)))
+    assert "nearest" in refused(part.boundary_surface, rails(part, 20), ends="far")
+
+
+def case_sheets_just_as_far_apart_as_allowed_are_knit():
+    def sheets(gap):
+        part = bl.new_part()
+        for x0, x1 in ((-25, 0), (gap, 50)):
+            outline = part.sketch()
+            outline.rectangle((x0, -20), (x1, 20))
+            part.planar_surface(outline)
+        return part
+
+    for tolerance in (0.0001, 0.001, 0.01, 0.1):
+        part = sheets(tolerance)
+        part.knit_surface(part.bodies, tolerance=tolerance)
+        assert len(part.bodies) == 1
+    part = sheets(0.03)
+    why = refused(part.knit_surface, part.bodies, tolerance=0.01)
+    assert "0.03 mm apart" in why and "0.01 mm" in why, why

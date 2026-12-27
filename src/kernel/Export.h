@@ -23,6 +23,8 @@
 #include <utility>
 #include <vector>
 
+class Bnd_Box;
+
 namespace bl::kernel {
 
 enum class ExportFormat { Step, Iges, Brep, Stl, Obj, Glb, ThreeMf };
@@ -30,6 +32,8 @@ enum class ExportFormat { Step, Iges, Brep, Stl, Obj, Glb, ThreeMf };
 // The format for a file name's extension (case-insensitive): .step/.stp, .iges/.igs, .brep/.brp, .stl,
 // .obj, .glb, .3mf.
 std::optional<ExportFormat> exportFormatFor(const std::filesystem::path& file);
+// What ExportOptions::atOrigin moves things by, given the box round them.
+std::array<double, 3> toOrigin(const Bnd_Box& box);
 // The usual extension without the dot ("step", "iges", "stl", ...).
 const char* exportExtension(ExportFormat format);
 bool isMeshFormat(ExportFormat format);
@@ -48,6 +52,7 @@ struct ExportOptions {
     MeshQuality quality = MeshQuality::Normal;
     double tolerance = 0.0; // mm between a mesh and the shape at the most; 0: as the quality has it
     bool stlAscii = false;
+    bool atOrigin = false; // everything moved together so that its middle is at the origin (ExportResult::moved)
 };
 
 struct ExportResult {
@@ -55,6 +60,9 @@ struct ExportResult {
     std::string error;
     std::string warning;       // written, but not as it should be
     std::size_t triangles = 0; // mesh formats
+    std::size_t bodies = 0;    // written, each place of a shape counted
+    std::size_t shapes = 0;    // different ones among them
+    std::array<double, 3> moved{0.0, 0.0, 0.0}; // atOrigin: by how much, in whole mm; back by the opposite
     double seconds = 0.0;
 };
 

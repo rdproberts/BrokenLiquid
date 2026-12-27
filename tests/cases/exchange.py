@@ -386,3 +386,37 @@ def case_edges_on_each_other_leave_no_gap_in_a_mesh():
     part.cylinder(6, 40, at=(30, 20))
     part.fillet([part.edge_at((-1.5, 20, 0))], 3)
     assert loose_edges(part, "fine") == 0
+
+
+def case_an_export_says_what_is_in_it():
+    part = bl.new_part()
+    part.box(20, 10, 5)
+    brick = saved(part, "brick.blpart")
+    a = bl.new_assembly()
+    low, high, away = a.insert(brick), a.insert(brick, at=(0, 30, 0)), a.insert(brick, at=(0, 60, 0))
+    away.hidden = True
+    assert "exploded view" in refused(a.export, FOLDER + "apart.step", exploded=True)
+    view = a.exploded_view([(high, "Y", 100)])
+    view.add_step(low, "-Z", 40)
+    for name in ("together.3mf", "together.step", "apart.3mf", "apart.step"):
+        apart = name.startswith("apart")
+        said = a.export(FOLDER + name, exploded=apart)
+        assert (said["bodies"], said["shapes"], said["components"], said["hidden"], said["suppressed"]) == (2, 1, 2, 1, 0), said
+        assert said["positions"] == ("exploded" if apart else "assembled") and ("triangles" in said) == name.endswith("3mf")
+        same(bl.open(FOLDER + name).bounds, ((-10, -5, -40), (10, 135, 5)) if apart else ((-10, -5, 0), (10, 35, 5)), 1e-5)
+    said = a.share(FOLDER + "view.blview")
+    assert (said["bodies"], said["shapes"], said["hidden"]) == (2, 1, 1), said
+
+
+def case_a_mesh_far_from_the_origin():
+    part = bl.new_part()
+    part.cylinder(1, 5, at=(9e5, 0))
+    assert "seven digits" in told(part.export, FOLDER + "far.stl")
+    assert not told(part.export, FOLDER + "far.3mf")
+    said = part.export(FOLDER + "near.stl", at_origin=True)
+    assert not told(part.export, FOLDER + "near.stl", at_origin=True)
+    same(said["moved"], (-9e5, 0, -2.5), 0.51)
+    same(bl.open(FOLDER + "near.stl").volume, part.volume, 0.05 * part.volume)
+    said = part.export(FOLDER + "near.step", at_origin=True)
+    box = bl.open(FOLDER + "near.step").bounds
+    same([box[0][0] - said["moved"][0], box[1][0] - said["moved"][0]], [9e5 - 0.5, 9e5 + 0.5], 1e-3)

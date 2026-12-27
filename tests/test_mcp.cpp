@@ -68,10 +68,10 @@ public:
         ran.push_back(code);
         return {QStringLiteral("printed"), code.contains(QLatin1String("fail")), {}};
     }
-    mcp::Reply picture(const QString& view, int size, bool keep) override {
-        views.push_back(view);
-        sizes.push_back(size);
-        keeps.push_back(keep);
+    mcp::Reply picture(const mcp::Shot& shot) override {
+        views.push_back(shot.view);
+        sizes.push_back(shot.size);
+        keeps.push_back(shot.keep);
         return {QStringLiteral("seen"), false, QByteArray("PNG")};
     }
     QString where() const override { return QStringLiteral("in a test"); }
@@ -231,6 +231,14 @@ TEST(Mcp, AHeadlessSession) {
         "sk.rectangle_center((0, 0), width=40, height=20)\n"
         "base = part.extrude(sk, depth=10, name='Base')\n"));
     ASSERT_FALSE(built.error) << built.text.toStdString();
+    // Wrong arguments are named, with how it is called, in place of the signature of the C++ function.
+    for (const auto& [code, reason] : {std::pair("part.extrude(sk, 5, colour=3)", "colour"),
+                                       std::pair("part.linear_pattern(base, 'X', 20, 3.5)", "'count' is a whole number, not 3.5"),
+                                       std::pair("part.box(10, 10)", "height")}) {
+        const QString text = backend.python(QString::fromLatin1(code)).text;
+        EXPECT_TRUE(text.contains(QLatin1String(reason)) && text.contains(QLatin1String("Use: part."))) << text.toStdString();
+        EXPECT_FALSE(text.contains(QLatin1String("incompatible function arguments"))) << text.toStdString();
+    }
     const QString seen = textOf(call(server, "inspect"));
     EXPECT_TRUE(seen.contains(QLatin1String("(active)"))) << seen.toStdString();
     EXPECT_TRUE(seen.contains(QLatin1String("Base (extrude): ok"))) << seen.toStdString();
@@ -239,7 +247,7 @@ TEST(Mcp, AHeadlessSession) {
     EXPECT_TRUE(seen.startsWith(QLatin1String("Working folder (where relative paths start): "))) << seen.toStdString();
     EXPECT_FALSE(backend.python(QStringLiteral("'_bl_inspect' in dir()")).text.contains(QLatin1String("True"))); // nothing left behind
 
-    const mcp::Reply front = backend.picture(QStringLiteral("front"), 300, false);
+    const mcp::Reply front = backend.picture({QStringLiteral("front"), 300});
     ASSERT_FALSE(front.error) << front.text.toStdString();
     const QImage image = QImage::fromData(front.png, "PNG");
     ASSERT_EQ(image.size(), QSize(300, 300));
@@ -265,10 +273,10 @@ TEST(Mcp, AHeadlessSession) {
         return covered;
     };
     ASSERT_FALSE(backend.python(QStringLiteral("part.box(20, 20, 20, at=(200, 0))")).error);
-    const mcp::Reply kept = backend.picture(QStringLiteral("front"), 300, true);
+    const mcp::Reply kept = backend.picture({QStringLiteral("front"), 300, true});
     ASSERT_FALSE(kept.error) << kept.text.toStdString();
     EXPECT_NEAR(heightOf(kept, 150), down, 2);
-    const mcp::Reply fitted = backend.picture(QStringLiteral("front"), 300, false);
+    const mcp::Reply fitted = backend.picture({QStringLiteral("front"), 300});
     int tallest = 0;
     for (int column = 0; column < 300; column += 5) {
         tallest = std::max(tallest, heightOf(fitted, column));
@@ -277,7 +285,7 @@ TEST(Mcp, AHeadlessSession) {
     EXPECT_LT(tallest, down / 2);
 
     EXPECT_FALSE(backend.python(QStringLiteral("part.close()")).error);
-    EXPECT_TRUE(backend.picture(QStringLiteral("iso"), 300, false).error); // nothing open
+    EXPECT_TRUE(backend.picture({QStringLiteral("iso"), 300}).error); // nothing open
 }
 
 // What the session has named does not get in the way of inspect, long lists end with what is missing, and an
@@ -304,6 +312,68 @@ TEST(Mcp, InspectIsOnItsOwn) {
     EXPECT_FALSE(backend.python(QStringLiteral("part.close()")).error);
 }
 
+// One document, a part of a list and what has a word in it; what an assembly's parts weigh, which of its files need
+// a look, and what its motion studies hold.
+TEST(Mcp, InspectAndPictureOneDocument) {
+    needFonts();
+    QTemporaryDir folder;
+    mcp::HeadlessBackend backend;
+    mcp::Server server(backend, {});
+    const mcp::Reply built = backend.python(QStringLiteral(
+        "import os\n"
+        "F = r'%1/'\n"
+        "os.makedirs(F + 'job'); os.makedirs(F + 'library')\n"
+        "plate = bl.new_part()\n"
+        "plate.box(100, 100, 10)\n"
+        "plate.material = ('Steel', 8)\n"
+        "plate.save(F + 'job/plate.blpart')\n"
+        "pin = bl.new_part()\n"
+        "pin.cylinder(5, 20)\n"
+        "pin.save(F + 'library/pin.blpart')\n"
+        "a = bl.new_assembly()\n"
+        "a.insert(plate, fixed=True)\n"
+        "for i in range(12): a.insert(pin, at=(8 * i, 0, 10))\n"
+        "study = a.motion_study('Swing')\n"
+        "a.save(F + 'job/top.blasm')\n"
+        "plate.box(10, 10, 60)\n").arg(folder.path()));
+    ASSERT_FALSE(built.error) << built.text.toStdString();
+
+    const QString whole = textOf(call(server, "inspect", {{"document", "TOP.blasm"}}));
+    EXPECT_FALSE(whole.contains(QLatin1String("Part \""))) << whole.toStdString();
+    EXPECT_TRUE(whole.contains(QLatin1String("13 components of 2 files"))) << whole.toStdString();
+    EXPECT_TRUE(whole.contains(QLatin1String("Steel"))) << whole.toStdString();
+    EXPECT_TRUE(whole.contains(QLatin1String("Swing: "))) << whole.toStdString();
+    EXPECT_TRUE(whole.contains(QLatin1String("not run yet"))) << whole.toStdString();
+    EXPECT_TRUE(whole.contains(QLatin1String("changes that are not saved"))) << whole.toStdString();
+    EXPECT_TRUE(whole.contains(QLatin1String("is outside the folder of top"))) << whole.toStdString();
+
+    const QString some = textOf(call(server, "inspect", {{"document", "top"}, {"find", "PIN"}, {"from", 3}, {"count", 4}}));
+    EXPECT_TRUE(some.contains(QLatin1String("12 of 13 have \"pin\""))) << some.toStdString();
+    EXPECT_TRUE(some.contains(QLatin1String("3 to 6 of 12"))) << some.toStdString();
+    EXPECT_TRUE(some.contains(QLatin1String("inspect with from=7"))) << some.toStdString();
+    EXPECT_EQ(some.count(QLatin1String("way")), 4) << some.toStdString();
+
+    const QJsonObject nobody = call(server, "inspect", {{"document", "nobody"}});
+    EXPECT_TRUE(nobody.value("isError").toBool());
+    EXPECT_TRUE(textOf(nobody).contains(QLatin1String("No open document is called nobody"))) << textOf(nobody).toStdString();
+    EXPECT_TRUE(call(server, "inspect", {{"count", 0}}).value("isError").toBool());
+
+    // The picture of a document that is not the active one, which stays so; a quick one is the same view.
+    ASSERT_FALSE(backend.python(QStringLiteral("a.activate()")).error);
+    const auto shot = [&](const QString& document, bool coarse) {
+        const mcp::Reply r = backend.picture({QStringLiteral("front"), 300, false, coarse, document});
+        EXPECT_FALSE(r.error) << r.text.toStdString();
+        return QImage::fromData(r.png, "PNG");
+    };
+    const QImage active = shot({}, false), pin = shot(QStringLiteral("pin"), false);
+    EXPECT_FALSE(active.isNull() || pin.isNull());
+    EXPECT_NE(active, pin);
+    EXPECT_EQ(shot(QStringLiteral("top"), false), active);
+    EXPECT_EQ(shot({}, true).size(), active.size());
+    EXPECT_EQ(backend.python(QStringLiteral("bl.active() == a")).text.trimmed(), QStringLiteral("True"));
+    EXPECT_TRUE(backend.picture({QStringLiteral("front"), 300, false, false, QStringLiteral("nobody")}).error);
+}
+
 // An assembly is pictured as the window shows it: in its exploded view, with the explode lines.
 TEST(Mcp, PicturesShowTheExplodedView) {
     needFonts();
@@ -323,7 +393,7 @@ TEST(Mcp, PicturesShowTheExplodedView) {
         "a.mate('coincident', b.faces(normal='+Y')[0], p.faces(normal='-Y')[0])\n").arg(folder.path()));
     ASSERT_FALSE(built.error) << built.text.toStdString();
     const auto picture = [&backend] {
-        const mcp::Reply r = backend.picture(QStringLiteral("front"), 400, false);
+        const mcp::Reply r = backend.picture({QStringLiteral("front"), 400});
         EXPECT_FALSE(r.error) << r.text.toStdString();
         return QImage::fromData(r.png, "PNG");
     };

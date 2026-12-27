@@ -170,16 +170,17 @@ struct Exported {
     std::map<const AssemblyModel*, std::optional<size_t>> groups; // nothing: there is nothing in it to see
 };
 
-kernel::StepGroup addExport(const AssemblyModel& model, const gp_Trsf& at, bool detached, Exported& known, AssemblyExport& out) {
+kernel::StepGroup addExport(const AssemblyModel& model, const gp_Trsf& at, bool detached, bool exploded, Exported& known, AssemblyExport& out) {
     kernel::StepGroup group;
     for (const Component& c : model.components) {
         if (!c.part || c.suppressed || c.hidden) {
             continue;
         }
-        const gp_Trsf local = c.placement.trsf(), here = at * local;
+        const gp_Trsf local = exploded ? c.shown() : c.placement.trsf(), here = at * local;
         if (c.assembly) {
-            kernel::StepGroup inside = addExport(*c.assembly, here, detached, known, out);
-            const auto [it, fresh] = known.groups.try_emplace(c.assembly.get());
+            const AssemblyModel& own = exploded && c.apart ? *c.apart->assembly : *c.assembly;
+            kernel::StepGroup inside = addExport(own, here, detached, exploded && c.apart, known, out);
+            const auto [it, fresh] = known.groups.try_emplace(&own);
             if (fresh && !inside.uses.empty()) {
                 inside.name = QFileInfo(c.file).completeBaseName().toStdString();
                 it->second = out.groups.size();
@@ -209,11 +210,32 @@ kernel::StepGroup addExport(const AssemblyModel& model, const gp_Trsf& at, bool 
 
 } // namespace
 
-AssemblyExport exportOf(const AssemblyModel& model, bool detached) {
+AssemblyExport exportOf(const AssemblyModel& model, bool detached, bool exploded) {
     AssemblyExport out;
     Exported known;
-    kernel::StepGroup whole = addExport(model, gp_Trsf(), detached, known, out);
+    kernel::StepGroup whole = addExport(model, gp_Trsf(), detached, exploded, known, out);
     out.groups.push_back(std::move(whole));
+    return out;
+}
+
+namespace {
+
+void count(const AssemblyModel& model, bool hidden, bool suppressed, PartCount& out) {
+    for (const Component& c : model.components) {
+        const bool gone = suppressed || c.suppressed, away = hidden || c.hidden;
+        if (c.assembly) {
+            count(*c.assembly, away, gone, out);
+        } else {
+            ++(gone ? out.suppressed : away ? out.hidden : out.shown);
+        }
+    }
+}
+
+} // namespace
+
+PartCount countParts(const AssemblyModel& model) {
+    PartCount out;
+    count(model, false, false, out);
     return out;
 }
 

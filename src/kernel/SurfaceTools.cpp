@@ -34,6 +34,10 @@
 #include <TopExp.hxx>
 #include <TopExp_Explorer.hxx>
 #include <TopTools_ShapeMapHasher.hxx>
+#include <GeomLProp_SLProps.hxx>
+#include <Geom_RectangularTrimmedSurface.hxx>
+#include <Geom_Plane.hxx>
+#include <TopoDS_Iterator.hxx>
 #include <TopoDS.hxx>
 #include <TopoDS_Shell.hxx>
 #include <TopoDS_Solid.hxx>
@@ -192,12 +196,11 @@ TopoDS_Face roundCap(const std::vector<TopoDS_Edge>& edges, const std::vector<To
 }
 
 // Between two rails, setting off from each the way its tangent face goes on; the sides follow from that.
-TopoDS_Face tangentBridge(const std::vector<TopoDS_Edge>& rails, const std::vector<TopoDS_Face>& supports) {
+TopoDS_Face tangentBridge(const std::vector<TopoDS_Edge>& rails, const std::vector<TopoDS_Face>& supports, bool opposite) {
     const BRepAdaptor_Curve one(rails[0]), two(rails[1]);
     const double a0 = one.FirstParameter(), a1 = one.LastParameter();
     double b0 = two.FirstParameter(), b1 = two.LastParameter();
-    if (one.Value(a0).Distance(two.Value(b0)) + one.Value(a1).Distance(two.Value(b1)) >
-        one.Value(a0).Distance(two.Value(b1)) + one.Value(a1).Distance(two.Value(b0))) {
+    if (opposite) {
         std::swap(b0, b1);
     }
     std::array<TopoDS_Face, 2> beside;
@@ -278,15 +281,17 @@ TopoDS_Face tangentBridge(const std::vector<TopoDS_Edge>& rails, const std::vect
     return {};
 }
 
-// Two rails leave the ends open. Join the nearer pair of ends at each side.
-void closeRails(std::vector<TopoDS_Edge>& edges) {
-    const auto ends = [](const TopoDS_Edge& edge) {
-        return std::pair{BRep_Tool::Pnt(TopExp::FirstVertex(edge)),
-                         BRep_Tool::Pnt(TopExp::LastVertex(edge))};
-    };
-    auto [a, b] = ends(edges[0]);
-    auto [c, d] = ends(edges[1]);
-    if (a.Distance(c) + b.Distance(d) > a.Distance(d) + b.Distance(c)) {
+// The ends of a rail, in the direction of its curve.
+std::pair<gp_Pnt, gp_Pnt> endsOf(const TopoDS_Edge& edge) {
+    const BRepAdaptor_Curve curve(edge);
+    return {curve.Value(curve.FirstParameter()), curve.Value(curve.LastParameter())};
+}
+
+// Two rails leave the ends open: joins them at each side.
+void closeRails(std::vector<TopoDS_Edge>& edges, bool opposite) {
+    const auto [a, b] = endsOf(edges[0]);
+    auto [c, d] = endsOf(edges[1]);
+    if (opposite) {
         std::swap(c, d);
     }
     if (a.Distance(c) > Precision::Confusion()) {
@@ -299,9 +304,18 @@ void closeRails(std::vector<TopoDS_Edge>& edges) {
 
 } // namespace
 
+std::optional<std::array<double, 2>> railSpans(const TopoDS_Edge& a, const TopoDS_Edge& b) {
+    if (BRep_Tool::IsClosed(a) || BRep_Tool::IsClosed(b)) {
+        return {};
+    }
+    const auto [a0, a1] = endsOf(a);
+    const auto [b0, b1] = endsOf(b);
+    return std::array{a0.Distance(b0) + a1.Distance(b1), a0.Distance(b1) + a1.Distance(b0)};
+}
+
 NamedShape fillSurface(std::vector<TopoDS_Edge> edges, const std::vector<TopoDS_Face>& supports,
                        const std::vector<gp_Pnt>& points, const std::vector<TopoDS_Edge>& guides,
-                       bool boundary, const std::string& key) {
+                       bool boundary, const std::string& key, std::optional<bool> opposite) {
     std::vector<TopoDS_Edge> rails; // two that are to be joined
     if (boundary && (edges.size() < 2 || edges.size() > 4)) {
         throw std::runtime_error("Choose two to four boundary curves.");
@@ -312,7 +326,11 @@ NamedShape fillSurface(std::vector<TopoDS_Edge> edges, const std::vector<TopoDS_
                                  false, key);
         }
         rails = edges;
-        closeRails(edges);
+        if (!opposite) {
+            const auto spans = railSpans(edges[0], edges[1]);
+            opposite = spans && (*spans)[0] > (*spans)[1];
+        }
+        closeRails(edges, *opposite);
     }
     const auto wire = pathWire(edges);
     if (wire.IsNull() || !BRep_Tool::IsClosed(wire)) {
@@ -368,7 +386,7 @@ NamedShape fillSurface(std::vector<TopoDS_Edge> edges, const std::vector<TopoDS_
     if (!fill.IsDone() || fill.G0Error() > 0.001 || (!supports.empty() && fill.G1Error() > 0.02)) {
         // Straight sides between two rails contradict the tangent faces unless these are level with them.
         if (rails.size() == 2 && !supports.empty() && points.empty() && guides.empty()) {
-            const TopoDS_Face bridge = tangentBridge(rails, supports);
+            const TopoDS_Face bridge = tangentBridge(rails, supports, *opposite);
             if (!bridge.IsNull()) {
                 return singleFace(bridge, key);
             }
@@ -437,7 +455,7 @@ NamedShape knit(const std::vector<NamedShape>& sheets, double tolerance, bool so
             throw std::runtime_error("Two of the sheets lie on each other or cross. Trim them first, so that they meet only at their edges.");
         }
     }
-    BRepBuilderAPI_Sewing sew(tolerance);
+    BRepBuilderAPI_Sewing sew(tolerance * (1.0 + 1e-6) + 1e-9); // edges just as far apart as is allowed are joined
     NamedShape result;
     for (const auto& sheet : sheets) {
         sew.Add(sheet.shape);
@@ -446,6 +464,25 @@ NamedShape knit(const std::vector<NamedShape>& sheets, double tolerance, bool so
     sew.Perform();
     result.shape = sew.SewedShape();
     if (result.isNull() || result.shape.ShapeType() != TopAbs_SHELL || sew.NbDeletedFaces()) {
+        // What would join them, if a little more does.
+        for (double more = 1.5 * tolerance; strict && sheets.size() <= 50 && more <= std::min(1.0, 1000.0 * tolerance); more *= 1.5) {
+            BRepBuilderAPI_Sewing wider(more);
+            for (const auto& sheet : sheets) {
+                wider.Add(sheet.shape);
+            }
+            wider.Perform();
+            const TopoDS_Shape joined = wider.SewedShape();
+            if (!joined.IsNull() && joined.ShapeType() == TopAbs_SHELL && !wider.NbDeletedFaces()) {
+                const double gap = widestGap(joined);
+                if (gap > tolerance) {
+                    char text[200];
+                    std::snprintf(text, sizeof text, "The edges of the sheets are up to %.4g mm apart, more than the gap tolerance of %.4g mm. "
+                                                     "Bring them closer or allow that much.", gap, tolerance);
+                    throw std::runtime_error(text);
+                }
+                break;
+            }
+        }
         throw std::runtime_error("The sheets must meet edge to edge. Check the gap tolerance.");
     }
     if (strict) {
@@ -599,7 +636,88 @@ NamedShape extend(const NamedShape& sheet, const std::vector<TopoDS_Edge>& edges
     return knit(parts, 1e-5, false);
 }
 
+namespace {
+
+// The plane a freeform face lies in, with the normal its surface has; nothing if it is not flat.
+std::optional<gp_Pln> flatFreeform(const TopoDS_Face& face) {
+    const Handle(Geom_Surface) surface = BRep_Tool::Surface(face);
+    auto spline = Handle(Geom_BSplineSurface)::DownCast(surface);
+    if (const auto part = Handle(Geom_RectangularTrimmedSurface)::DownCast(surface); !part.IsNull()) {
+        spline = Handle(Geom_BSplineSurface)::DownCast(part->BasisSurface());
+    }
+    if (spline.IsNull()) {
+        return {};
+    }
+    double u0, u1, v0, v1;
+    BRepTools::UVBounds(face, u0, u1, v0, v1);
+    GeomLProp_SLProps middle(surface, (u0 + u1) / 2.0, (v0 + v1) / 2.0, 1, 1e-9);
+    if (!middle.IsNormalDefined()) {
+        return {};
+    }
+    const gp_Pln plane(middle.Value(), middle.Normal());
+    for (int i = 1; i <= spline->NbUPoles(); ++i) { // the surface lies among its poles
+        for (int k = 1; k <= spline->NbVPoles(); ++k) {
+            if (plane.Distance(spline->Pole(i, k)) > 1e-7) {
+                return {};
+            }
+        }
+    }
+    return plane;
+}
+
+// The sheet with planes for its freeform faces that are flat, as the sides of a straight loft are: those meet when they
+// are moved, whatever the angles. Nothing when it has none.
+std::optional<NamedShape> withPlanes(const NamedShape& sheet) {
+    NamedShape out;
+    TopoDS_Shell shell;
+    BRep_Builder builder;
+    builder.MakeShell(shell);
+    bool changed = false;
+    for (TopExp_Explorer it(sheet.shape, TopAbs_FACE); it.More(); it.Next()) {
+        const TopoDS_Face old = TopoDS::Face(it.Current());
+        TopoDS_Face face = old;
+        if (const auto plane = flatFreeform(old)) {
+            builder.MakeFace(face, new Geom_Plane(*plane), Precision::Confusion());
+            for (TopoDS_Iterator wire(old.Oriented(TopAbs_FORWARD)); wire.More(); wire.Next()) {
+                builder.Add(face, wire.Value());
+            }
+            face.Orientation(old.Orientation());
+            changed = true;
+        }
+        builder.Add(shell, face);
+        for (const auto& name : sheet.namesOf(old)) {
+            out.add(face, name);
+        }
+    }
+    if (!changed) {
+        return {};
+    }
+    shell.Closed(BRep_Tool::IsClosed(shell));
+    out.shape = shell;
+    return isValid(out.shape) ? std::optional(std::move(out)) : std::nullopt;
+}
+
+NamedShape thickened(const NamedShape& sheet, double thickness, bool both, const std::string& key);
+
+} // namespace
+
 NamedShape thicken(const NamedShape& sheet, double thickness, bool both, const std::string& key) {
+    try {
+        return thickened(sheet, thickness, both, key);
+    } catch (const std::exception&) {
+        if (const auto flat = withPlanes(sheet)) {
+            try {
+                return thickened(*flat, thickness, both, key);
+            } catch (const std::exception&) { // the first reason is about the sheet as it is
+            }
+        }
+        throw;
+    }
+}
+
+namespace {
+
+NamedShape thickened(const NamedShape& sheet, double thickness, bool both, const std::string& key) {
     if (!(std::abs(thickness) > Precision::Confusion() && std::abs(thickness) <= kModelLimit)) {
         throw std::runtime_error("Enter a positive thickness.");
     }
@@ -716,5 +834,7 @@ NamedShape thicken(const NamedShape& sheet, double thickness, bool both, const s
     }
     throw std::runtime_error("The two sides did not join. Try a smaller thickness, or thicken one side.");
 }
+
+} // namespace
 
 } // namespace bl::kernel

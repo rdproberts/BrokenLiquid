@@ -123,6 +123,10 @@ public:
         m_samples = box(tr("Samples"), 64, 4096);
         m_transparent = new QCheckBox(tr("Transparent background"));
         size->addRow(m_transparent);
+        m_fit = new QComboBox;
+        m_fit->addItems({tr("All of the view"), tr("The whole model"), tr("The view, cut at the sides")});
+        m_fit->setToolTip(tr("What an image shows that is narrower or wider than the window"));
+        size->addRow(tr("Shows"), m_fit);
 
         auto* progress = new QProgressBar;
         progress->setFormat(tr("Samples %v / %m"));
@@ -155,7 +159,7 @@ public:
                 const auto path = QFileDialog::getSaveFileName(this, tr("Render Image"), {}, tr("PNG (*.png)"));
                 if (!path.isEmpty()) {
                     warn(viewer->renderImage(path, {m_width->value(), m_height->value(), m_samples->value(),
-                                                    m_transparent->isChecked()}));
+                                                    m_transparent->isChecked(), static_cast<doc::ImageFit>(m_fit->currentIndex())}));
                 }
             }
         });
@@ -346,6 +350,7 @@ private:
     doc::Finish m_target;
     QComboBox *m_environment, *m_camera;
     QCheckBox *m_enabled = nullptr, *m_ground, *m_transparent;
+    QComboBox* m_fit = nullptr;
     QSpinBox *m_width, *m_height, *m_samples;
     QDoubleSpinBox *m_metal, *m_rough, *m_trans, *m_ior, *m_emit;
     QPushButton* m_color;

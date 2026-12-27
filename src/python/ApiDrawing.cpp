@@ -916,7 +916,8 @@ void defineDrawing(py::module_& m) {
             },
             "view"_a, "Adds a balloon for each item the view shows that has none. Returns how many.")
         .def_property_readonly("annotations", [](const PyDrawing& d) { return annotationsOf(d, {}, false); },
-                               "The dimensions, callouts, notes, marks and tables on the sheet shown.")
+                               "The dimensions, callouts, notes, marks and tables on the sheet shown. The bend notes and the bend table of a "
+                               "flat pattern belong to its view: the part's bend_table() has what they say.")
         .def_property_readonly("dimensions", [](const PyDrawing& d) { return annotationsOf(d, {}, true); },
                                "The dimensions on the sheet shown, with their values and whether one lost what it measured.")
         .def_property_readonly("views",

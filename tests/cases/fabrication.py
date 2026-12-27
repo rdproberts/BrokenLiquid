@@ -302,3 +302,36 @@ def case_one_cap_on_each_end():
     assert "First" in refused(part.end_cap, part.bodies[0], 8)
     part.end_cap(part.bodies[0], 5, start=True)
     assert len(part.bodies) == 3
+
+
+def case_a_drawn_hollow_section_is_capped():
+    draft = bl.new_part()
+    outline = draft.sketch()
+    outline.rectangle_center((3, 0), 24, 18)  # not in the middle: the cap has to follow
+    outline.rectangle_center((3, 0), 20, 14)
+    draft.save_profile(outline, FOLDER + "hollow.blprofile")
+    part = bl.new_part()
+    line = part.sketch(on="Top")
+    line.line((0, 0), (300, 0))
+    part.structural_member([line], FOLDER + "hollow.blprofile")
+    tube = part.bodies[0]
+    part.end_cap(tube, 3, chamfer=2)
+    part.end_cap(tube, 3, start=True, inset=0.5)
+    all_ok(part)
+    _, far, near = part.bodies
+    same(far.volume, 3 * (24 * 18 - 4 * 2))
+    same(near.volume, 3 * 23 * 17)
+    for cap, inset in ((far, 0), (near, 0.5)):
+        for i in (1, 2):
+            same([cap.bounds[0][i], cap.bounds[1][i]], [tube.bounds[0][i] + inset, tube.bounds[1][i] - inset], 1e-5)
+    same([far.bounds[0][0], far.bounds[1][0], near.bounds[0][0], near.bounds[1][0]], [300, 303, -3, 0], 1e-5)
+    part.undo()
+    assert "smaller than the wall" in refused(part.end_cap, tube, 3, start=True, inset=2)
+    solid = bl.new_part()
+    outline = solid.sketch()
+    outline.rectangle_center((0, 0), 24, 18)
+    solid.save_profile(outline, FOLDER + "bar.blprofile")
+    line = solid.sketch(on="Top")
+    line.line((0, 0), (300, 0))
+    solid.structural_member([line], FOLDER + "bar.blprofile")
+    assert "no opening" in refused(solid.end_cap, solid.bodies[0], 3)

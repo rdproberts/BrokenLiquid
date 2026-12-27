@@ -748,6 +748,64 @@ double finestTolerance(const TopoDS_Shape& shape) {
     return std::ceil(finest / digit - 1e-9) * digit; // a round number, to be said
 }
 
+std::array<double, 3> toOrigin(const Bnd_Box& box) {
+    if (box.IsVoid()) {
+        return {0.0, 0.0, 0.0};
+    }
+    double x0, y0, z0, x1, y1, z1;
+    box.Get(x0, y0, z0, x1, y1, z1);
+    return {-std::round((x0 + x1) / 2.0), -std::round((y0 + y1) / 2.0), -std::round((z0 + z1) / 2.0)};
+}
+
+namespace {
+
+// What a format that keeps seven digits of a coordinate does to a model far from the origin: how many triangles
+// have two corners in one place then, and how far (mm) corners can move. `placed`: the file has the copies of a body
+// where they are, not its own coordinates and their places.
+struct Rounding {
+    std::size_t lost = 0;
+    double step = 0.0;
+};
+
+Rounding roundingOf(const std::vector<ExportBody>& bodies, bool placed) {
+    Rounding out;
+    double farthest = 0.0;
+    std::set<const TopoDS_TShape*> seen;
+    for (const ExportBody& body : bodies) {
+        if (!placed && !seen.insert(body.shape.TShape().get()).second) {
+            continue;
+        }
+        const TopoDS_Shape shape = placed ? body.shape : body.shape.Located(TopLoc_Location());
+        for (TopExp_Explorer ex(shape, TopAbs_FACE); ex.More(); ex.Next()) {
+            TopLoc_Location loc;
+            const Handle(Poly_Triangulation) mesh = BRep_Tool::Triangulation(TopoDS::Face(ex.Current()), loc);
+            if (mesh.IsNull()) {
+                continue;
+            }
+            const gp_Trsf at = loc.Transformation();
+            std::vector<gp_Pnt> nodes(static_cast<size_t>(mesh->NbNodes()) + 1);
+            for (int i = 1; i <= mesh->NbNodes(); ++i) {
+                const gp_Pnt p = nodes[static_cast<size_t>(i)] = mesh->Node(i).Transformed(at);
+                farthest = std::max({farthest, std::abs(p.X()), std::abs(p.Y()), std::abs(p.Z())});
+            }
+            const auto meet = [&](int i, int j) {
+                const gp_Pnt &p = nodes[static_cast<size_t>(i)], &q = nodes[static_cast<size_t>(j)];
+                return float(p.X()) == float(q.X()) && float(p.Y()) == float(q.Y()) && float(p.Z()) == float(q.Z()) && p.Distance(q) > 1e-3;
+            };
+            for (int i = 1; i <= mesh->NbTriangles(); ++i) {
+                int n[3];
+                mesh->Triangle(i).Get(n[0], n[1], n[2]);
+                out.lost += meet(n[0], n[1]) || meet(n[1], n[2]) || meet(n[2], n[0]);
+            }
+        }
+    }
+    const float edge = static_cast<float>(farthest);
+    out.step = double(std::nextafter(edge, std::numeric_limits<float>::infinity())) - double(edge);
+    return out;
+}
+
+} // namespace
+
 void writeExport(const std::filesystem::path& file, ExportResult& result,
                  const std::function<void(const std::filesystem::path&)>& write) {
     std::string error;
@@ -777,13 +835,48 @@ ExportResult exportBodies(const std::vector<ExportBody>& bodies, const std::file
         result.error = "There is nothing to export.";
         return result;
     }
+    std::set<const TopoDS_TShape*> shapes;
+    for (const ExportBody& body : valid) {
+        shapes.insert(body.shape.TShape().get());
+    }
+    result.bodies = valid.size();
+    result.shapes = shapes.size();
     try {
+        if (options.atOrigin) {
+            Bnd_Box box;
+            for (const ExportBody& body : valid) {
+                BRepBndLib::Add(body.shape, box);
+            }
+            result.moved = toOrigin(box);
+            gp_Trsf move;
+            move.SetTranslation(gp_Vec(result.moved[0], result.moved[1], result.moved[2]));
+            for (ExportBody& body : valid) {
+                body.shape.Move(TopLoc_Location(move));
+                for (auto& [face, color] : body.faces) {
+                    face.Move(TopLoc_Location(move));
+                }
+            }
+        }
         if (isMeshFormat(format)) {
             int openFaces = 0;
             result.triangles = meshBodies(valid, options, openFaces);
             if (openFaces > 0) {
                 result.warning = "The mesh has gaps: " + std::to_string(openFaces) + (openFaces == 1 ? " face" : " faces") +
                                  " could not be given triangles as far as the outline. Try another quality, or change the features there.";
+            }
+            if (format == ExportFormat::Stl || format == ExportFormat::Glb) {
+                const Rounding rounding = roundingOf(valid, format == ExportFormat::Stl);
+                if (rounding.lost > 0 || rounding.step > 0.01) {
+                    std::ostringstream text;
+                    text.precision(2);
+                    text << (result.warning.empty() ? "" : " ") << "This format keeps seven digits of a coordinate. So far from the origin that is steps of "
+                         << rounding.step << " mm";
+                    if (rounding.lost > 0) {
+                        text << ", and " << rounding.lost << (rounding.lost == 1 ? " triangle" : " triangles") << " shrank to nothing";
+                    }
+                    text << ". Put the model at the origin, or use 3MF or STEP, which keep more digits.";
+                    result.warning += text.str();
+                }
             }
         }
         writeExport(file, result, [&](const std::filesystem::path& to) {

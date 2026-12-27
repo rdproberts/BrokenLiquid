@@ -71,6 +71,11 @@ public:
         }
         return all;
     }
+    void activate(doc::DocumentBase& document) override {
+        if (DocumentView* view = viewOf(document)) {
+            m_window.m_documents->setCurrentWidget(view);
+        }
+    }
     doc::DocumentBase* create(doc::DocumentType type, const std::optional<Units>& units, QString* /*error*/) override {
         const QString title = type == doc::DocumentType::Part       ? tr("Part%1").arg(++m_window.m_partCounter)
                               : type == doc::DocumentType::Assembly ? tr("Assembly%1").arg(++m_window.m_assemblyCounter)
@@ -246,18 +251,12 @@ mcp::Reply MainWindow::runForAssistant(const QString& code) {
     return reply;
 }
 
-mcp::Reply MainWindow::pictureForAssistant(const QString& view, int size, bool keep) {
-    if (!m_activeView) {
-        return {tr("No document is open."), true, {}};
+mcp::Reply MainWindow::pictureForAssistant(const mcp::Shot& shot) {
+    std::vector<doc::DocumentBase*> open;
+    for (const DocumentView* view : views()) {
+        open.push_back(view->base());
     }
-    mcp::Reply reply;
-    const doc::DocumentBase& document = *m_activeView->base();
-    reply.png = mcp::pictureOf(document, view, size, &reply.text, &m_pictureFrames[document.id()], keep);
-    reply.error = reply.png.isEmpty();
-    if (!reply.error) {
-        reply.text = tr("%1, seen from %2.").arg(document.title(), view);
-    }
-    return reply;
+    return m_pictures.take(open, m_activeView ? m_activeView->base() : nullptr, shot);
 }
 
 void MainWindow::writeConsole(const QString& text, bool error) {
@@ -544,7 +543,7 @@ void MainWindow::runAssistantDemo() {
         const mcp::Reply made = client.python(QStringLiteral("part = bl.new_part()\nsk = part.sketch()\n"
                                                              "sk.rectangle((0, 0), (40, 20))\nbase = part.extrude(sk, 10)"));
         const mcp::Reply kept = client.python(QStringLiteral("part.fillet(base.edges(parallel_to='Z'), 2)\nround(part.volume, 1)"));
-        const mcp::Reply picture = client.picture(QStringLiteral("iso"), 300, false);
+        const mcp::Reply picture = client.picture({QStringLiteral("iso"), 300});
         QMetaObject::invokeMethod(this, [this, made, kept, picture] {
             const doc::Document* d = activeDocument();
             spdlog::info("demo assistant: made '{}' {}, kept '{}' {}, picture {} bytes {}, undo '{}', features {}",
@@ -625,6 +624,13 @@ void MainWindow::runScriptDemo(const QString& demo) {
         });
         spdlog::info("{} {} {}", demo.toStdString(), status == 0 ? "OK" : "FAILED",
                      output.simplified().toStdString());
+        return;
+    }
+    if (const QString named = QStringLiteral("python-file:"); demo.startsWith(named)) { // a script of one's own
+        const QString path = demo.sliced(named.size());
+        int status = -1;
+        runPython(tr("Run Script"), QFileInfo(path).absolutePath(), [&] { status = python::Interpreter::instance().runFile(path, {}); });
+        spdlog::info("demo python-file: {} ended with {}", path.toStdString(), status);
         return;
     }
     if (demo == QLatin1String("python-plugin")) { // the question before a new plugin runs (not answered)

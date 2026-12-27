@@ -28,13 +28,20 @@ ImportedAssembly importStepAssembly(const kernel::StepAssembly& step, const QStr
 QString importFolderFor(const QString& sourceFile);
 
 // What to export of an assembly: the parts and where its visible components put them. `detached`: copies that share nothing with what is on screen
-// (the mesh formats triangulate them).
+// (the mesh formats triangulate them). `exploded`: where the exploded view shown has them, in sub-assemblies too,
+// instead of where the mates put them.
 struct AssemblyExport {
     std::vector<kernel::ExportPart> parts;
     std::vector<kernel::StepInstance> instances;
     std::vector<kernel::StepGroup> groups; // its sub-assemblies, each after those in it; the last is the whole
 };
-AssemblyExport exportOf(const AssemblyModel& model, bool detached);
+AssemblyExport exportOf(const AssemblyModel& model, bool detached, bool exploded = false);
+
+// The parts of an assembly, those in its sub-assemblies one by one.
+struct PartCount {
+    int shown = 0, hidden = 0, suppressed = 0;
+};
+PartCount countParts(const AssemblyModel& model);
 
 // A small picture of the visible components (PNG), for the assembly's file.
 QByteArray thumbnailOf(const AssemblyModel& model);

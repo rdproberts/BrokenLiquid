@@ -401,6 +401,15 @@ void SurfaceCommand::buildPanel() {
                 });
             }
         }
+        if (kind == Kind::Boundary && p.sketches.size() + p.edges.size() <= 2) {
+            auto* ends = group->addChoice(tr("Join ends"), {tr("Nearest"), tr("Start to start"), tr("Start to end")}, static_cast<int>(p.ends));
+            ends->setToolTip(tr("Which ends of two open rails are joined. The nearest can change with their sizes; the others go by "
+                                "the direction the rails were drawn in"));
+            connect(ends, &QComboBox::currentIndexChanged, this, [this](int i) {
+                m_params.ends = static_cast<doc::RailEnds>(i);
+                preview();
+            });
+        }
         if (fill) {
             picks(group, true, tr("Optional tangent faces"));
         } else {

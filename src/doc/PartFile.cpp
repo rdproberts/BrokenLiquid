@@ -892,6 +892,10 @@ bool savePart(const PartModel& part, const QString& path, QString* error, const 
                     j["marks"] = marksJson(p.marks);
                 }
                 j["remove"] = p.remove;
+            } else if (p.kind == SurfaceKind::Boundary) {
+                if (p.ends != RailEnds::Nearest) {
+                    j["ends"] = p.ends == RailEnds::Same ? "same" : "opposite";
+                }
             } else if (p.kind == SurfaceKind::Untrim) {
                 j["holesOnly"] = p.holesOnly;
             } else if (p.kind == SurfaceKind::Extend) {
@@ -1873,6 +1877,8 @@ LoadedPart loadPart(const QString& path) {
                 p.marks = marksFrom(j);
                 p.remove = j.value("remove", false);
                 p.holesOnly = j.value("holesOnly", false);
+                const std::string ends = j.value("ends", "");
+                p.ends = ends == "same" ? RailEnds::Same : ends == "opposite" ? RailEnds::Opposite : RailEnds::Nearest;
                 p.linear = j.value("linear", false);
                 p.both = j.value("both", false);
                 p.merge = j.value("merge", false);

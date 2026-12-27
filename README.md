@@ -151,7 +151,8 @@ it before you accept it. Drag a component with the mouse and it moves as far as 
 taking along what is mated to it. The Assembly Tree shows what is fixed, what can still move and
 which mates cannot hold, and why. Interference Detection shows in red where parts run into each
 other, Bill of Materials lists the parts (and saves them as CSV), and Mass Properties and Measure
-work across the whole assembly. Assemblies save as `.blasm` files that point to the part files. A
+work across the whole assembly. Assemblies save as `.blasm` files that point to the part files;
+File > Save Copy with All Files puts one with everything it uses into a single `.zip` file. A
 STEP assembly can be opened as an assembly of part files, and an assembly can be exported to STEP
 with its structure. Change a part, save it, and every assembly that uses it follows.
 

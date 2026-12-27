@@ -198,7 +198,9 @@ doc::DocumentBase* reopen(doc::DocumentBase& document, const Units& stepUnits, a
 HeadlessHost::HeadlessHost() : m_cache(std::make_unique<assembly::PartCache>()) {}
 HeadlessHost::~HeadlessHost() { m_documents.clear(); }
 
-doc::DocumentBase* HeadlessHost::active() { return m_documents.empty() ? nullptr : m_documents.back().get(); }
+doc::DocumentBase* HeadlessHost::active() {
+    return m_active ? m_active.data() : m_documents.empty() ? nullptr : m_documents.back().get();
+}
 
 std::vector<doc::DocumentBase*> HeadlessHost::documents() {
     std::vector<doc::DocumentBase*> all;
@@ -213,12 +215,14 @@ doc::DocumentBase* HeadlessHost::create(doc::DocumentType type, const std::optio
                              : type == doc::DocumentType::Assembly ? "Assembly%1"
                                                                    : "Drawing%1";
     m_documents.push_back(newDocument(type, tr(name).arg(++m_count), units.value_or(Units{}), *m_cache));
+    m_active = m_documents.back().get();
     return m_documents.back().get();
 }
 
 doc::DocumentBase* HeadlessHost::open(const QString& path, QString* error) {
     for (const auto& d : m_documents) {
         if (!d->filePath().isEmpty() && QFileInfo(d->filePath()) == QFileInfo(path)) {
+            m_active = d.get();
             return reopen(*d, Units{}, *m_cache, error);
         }
     }
@@ -230,6 +234,7 @@ doc::DocumentBase* HeadlessHost::open(const QString& path, QString* error) {
         assembly::watchContext(d.get(), other.get());
     }
     m_documents.push_back(std::move(d));
+    m_active = m_documents.back().get();
     return m_documents.back().get();
 }
 

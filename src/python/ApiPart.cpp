@@ -1015,13 +1015,14 @@ std::optional<QColor> colorFrom(const py::object& value) {
 
 py::object colorTo(const std::optional<QColor>& c) { return c ? py::object(py::str(u8(c->name()))) : py::object(py::none()); }
 
-void exportPart(const PyPart& part, const py::object& path, const std::string& quality, const py::object& tolerance) {
+py::dict exportPart(const PyPart& part, const py::object& path, const std::string& quality, const py::object& tolerance, bool atOrigin) {
     const QString file = outputPath(path);
     const std::optional<kernel::ExportFormat> format = kernel::exportFormatFor(file.toStdWString());
     if (!format) {
         throw Error("The file name has to end in .step, .iges, .brep, .stl, .obj, .glb or .3mf.");
     }
-    const kernel::ExportOptions options = exportOptions(quality, tolerance, kernel::isMeshFormat(*format));
+    kernel::ExportOptions options = exportOptions(quality, tolerance, kernel::isMeshFormat(*format));
+    options.atOrigin = atOrigin;
     const std::vector<kernel::ExportBody> bodies = doc::exportBodiesOf(part.part().model(), kernel::isMeshFormat(*format));
     if (bodies.empty()) {
         throw Error("The part has no visible bodies to export.");
@@ -1033,6 +1034,7 @@ void exportPart(const PyPart& part, const py::object& path, const std::string& q
     if (!r.warning.empty()) {
         warn(QString::fromStdString(r.warning));
     }
+    return exported(file, r, atOrigin);
 }
 
 } // namespace
@@ -1693,8 +1695,12 @@ void definePart(py::module_& m) {
            "tangent"_a = false, "reverse"_a = false, "name"_a = "",
            "Extend edges along a direction (default Z) or normal to a face. Use tangent=True along the face.")
         .def("boundary_surface", [](const PyPart& part, const py::sequence& curves,
-                                    const py::object& tangent, const std::string& name) {
+                                    const py::object& tangent, const std::string& ends, const std::string& name) {
             auto f = surface(doc::SurfaceKind::Boundary);
+            if (ends != "nearest" && ends != "same" && ends != "opposite") {
+                throw Error("ends is \"nearest\", \"same\" or \"opposite\", not '" + ends + "'.");
+            }
+            f.surface.ends = ends == "same" ? doc::RailEnds::Same : ends == "opposite" ? doc::RailEnds::Opposite : doc::RailEnds::Nearest;
             for (const auto& item : curves) {
                 if (py::isinstance<PySketch>(item)) {
                     f.surface.sketches.push_back(sketchId(part, item.cast<PySketch>()));
@@ -1706,8 +1712,10 @@ void definePart(py::module_& m) {
                 f.surface.faces = surfaceFaces(part, tangent);
             }
             return add(part, std::move(f), name);
-        }, "curves"_a, py::kw_only(), "tangent"_a = py::none(), "name"_a = "",
-           "Span two rails or a loop of two to four curves from sketches or edges. Pass adjacent faces for tangency.")
+        }, "curves"_a, py::kw_only(), "tangent"_a = py::none(), "ends"_a = "nearest", "name"_a = "",
+           "Span two rails or a loop of two to four curves from sketches or edges. Pass adjacent faces for tangency. Two open "
+           "rails are joined at the ends that are nearest, which a change of size can swap: ends=\"same\" joins start to start and "
+           "\"opposite\" start to end, by the way they were drawn, whatever the sizes.")
         .def("patch_surface", [](const PyPart& part, const py::object& edges, const py::object& tangent,
                                  const py::sequence& points, const py::sequence& guides, const std::string& name) {
             auto f = surface(doc::SurfaceKind::Patch);
@@ -2224,14 +2232,16 @@ void definePart(py::module_& m) {
                     f.combine.op = doc::CombineOp::Add;
                 } else if (op == "subtract") {
                     f.combine.op = doc::CombineOp::Subtract;
-                } else if (op == "common") {
+                } else if (op == "common" || op == "intersect") {
                     f.combine.op = doc::CombineOp::Common;
                 } else {
                     throw Error("combine() can \"add\", \"subtract\" or \"common\", not '" + op + "'.");
                 }
                 return add(p, std::move(f), name);
             },
-            "target"_a, "tools"_a, "op"_a = "add", py::kw_only(), "keep_tools"_a = false, "name"_a = "")
+            "target"_a, "tools"_a, "op"_a = "add", py::kw_only(), "keep_tools"_a = false, "name"_a = "",
+            "Joins the bodies `tools` to the body `target` (op=\"add\"), cuts them out of it (\"subtract\") or keeps what they "
+            "have in common (\"common\"). The tools go, unless keep_tools=True.")
         .def("split_body", [](const PyPart& p, const py::object& bodies, const py::object& cutter,
                               const py::object& keep, const std::string& name) {
             auto f = splitFeature(p, cutter, FeatureType::SplitBody);
@@ -2526,14 +2536,19 @@ void definePart(py::module_& m) {
              "\"inertia\": three rows of the tensor about the center along the axes, g·mm² (None without a material)} of the "
              "visible bodies, as in assemblies and parts lists.")
         .def("share", [](const PyPart& self, const py::object& path) {
-            const auto error = exchange::share(self.part().model(), outputPath(path));
+            exchange::Shared shared;
+            const auto error = exchange::share(self.part().model(), outputPath(path), &shared);
             if (!error.isEmpty()) {
                 fail(error);
             }
-        }, "path"_a, "Save visible bodies and appearances in a local .blview file for the browser.")
-        .def("export", &exportPart, "path"_a, "quality"_a = "", "tolerance"_a = py::none(),
+            return sharedDict(outputPath(path), shared);
+        }, "path"_a, "Save visible bodies and appearances in a local .blview file for the browser. Returns what is in it: "
+           "{\"path\", \"bodies\", \"shapes\": different ones among them}.")
+        .def("export", &exportPart, "path"_a, "quality"_a = "", "tolerance"_a = py::none(), py::kw_only(), "at_origin"_a = false,
              "Writes the visible bodies as .step, .iges, .brep, .stl, .obj, .glb or .3mf. `quality` of a mesh: \"coarse\", \"normal\", "
-             "\"fine\", which go with the part's size; or `tolerance`: how many mm it may be from the shape at the most.");
+             "\"fine\", which go with the part's size; or `tolerance`: how many mm it may be from the shape at the most. "
+             "at_origin=True moves it to the origin, for a mesh of a part far from it. Returns what was written: {\"path\", "
+             "\"bodies\", \"shapes\": different ones among them, \"triangles\" of a mesh, \"moved\": (x, y, z) with at_origin}.");
 
     m.def(
         "materials",

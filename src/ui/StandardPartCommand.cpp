@@ -10,6 +10,8 @@
 #include <QCheckBox>
 #include <QComboBox>
 #include <QLabel>
+#include <QMessageBox>
+#include <QPushButton>
 #include <QScopedValueRollback>
 #include <algorithm>
 
@@ -367,7 +369,26 @@ bool StandardPartCommand::accept() {
         placement.position = besideAll(*view, *m_built).TranslationPart(); // as previewed
     }
     QString error;
-    m_inserted = assembly::insertStandardPart(*a, m_part, m_hole, placement, std::nullopt, &error);
+    assembly::IfChanged changed = assembly::IfChanged::Use;
+    if (const QString why = assembly::changedStandardPart(*a, m_part); !why.isEmpty()) {
+        QMessageBox box(QMessageBox::Question, tr("Insert Standard Part"),
+                        tr("The file of %1 was changed since it was made: %2.").arg(assembly::standardPartName(m_part), why),
+                        QMessageBox::NoButton, view);
+        const auto* use = box.addButton(tr("Use It"), QMessageBox::AcceptRole);
+        const auto* fresh = box.addButton(tr("Make a New File"), QMessageBox::AcceptRole);
+        auto* replace = box.addButton(tr("Replace It"), QMessageBox::DestructiveRole);
+        replace->setToolTip(tr("Makes the file again, for every assembly that uses it"));
+        box.addButton(QMessageBox::Cancel);
+        box.exec();
+        if (box.clickedButton() == fresh) {
+            changed = assembly::IfChanged::New;
+        } else if (box.clickedButton() == replace) {
+            changed = assembly::IfChanged::Replace;
+        } else if (box.clickedButton() != use) {
+            return false;
+        }
+    }
+    m_inserted = assembly::insertStandardPart(*a, m_part, m_hole, placement, std::nullopt, &error, changed);
     if (m_inserted.isNull()) {
         m_host.showStatus(error, 8000);
         return false;

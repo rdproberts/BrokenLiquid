@@ -207,3 +207,24 @@ def case_a_simulator_file_is_well_formed_and_keeps_its_limits():
         a.export(FOLDER + "slide.urdf")
         limit = ET.parse(FOLDER + "slide.urdf").find(".//joint[@type='prismatic']/limit")
         same(float(limit.get("upper")) - float(limit.get("lower")), most / 1000)
+
+
+def case_what_a_component_shows_and_the_active_document():
+    part, _ = block(20, 20, 20)
+    part.material = ("Steel", 8)
+    part.add_configuration("Wide", {"Box1.Width": 40})
+    path = saved(part, "shown.blpart")
+    a = bl.new_assembly()
+    plain, wide = a.insert(path), a.insert(path, at=(0, 50, 0))
+    wide.configuration = "Wide"
+    assert plain.configuration == "" and plain.shown_configuration == part.active_configuration
+    assert wide.shown_configuration == "Wide" and list(wide.overrides) == ["Box1.Width"], wide.overrides
+    assert plain.material == wide.material == "Steel"
+    same([plain.mass, wide.mass], [64, 128], 1e-6)
+    assert bl.active() == a
+    part.activate()
+    assert bl.active() == part
+    a.activate()
+    edit = a.edit_part(plain)
+    assert bl.active() == edit.part
+    assert edit.finish() == a == bl.active()

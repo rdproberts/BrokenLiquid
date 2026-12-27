@@ -104,6 +104,8 @@ struct Drag {
 // A grip on a component at `local` (its coordinates): of a flexible sub-assembly, on the part that is there.
 // `shown`: that point is where the exploded view shown has it.
 Drag gripOn(const AssemblyModel& model, const QUuid& component, const gp_Pnt& local, bool shown = false);
+// A grip on the component `inner` of a flexible sub-assembly, `local` in the sub-assembly's coordinates.
+Drag gripInside(const AssemblyModel& model, const QUuid& component, const QUuid& inner, const gp_Pnt& local);
 // How many ways what a grip holds can still move.
 int freedomOf(const AssemblyModel& model, const Drag& grip);
 

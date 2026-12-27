@@ -54,6 +54,149 @@ sys.stdout = sys.__stdout__ = _Output(False)
 sys.stderr = sys.__stderr__ = _Output(True)
 
 
+)py" // a string literal has its limits
+                             R"py(def _pieces(text, separator=","):
+    # Split where it is outside of brackets and quotes; a value may print as <...>.
+    out, depth, start, quote, i = [], 0, 0, "", 0
+    while i < len(text):
+        c = text[i]
+        if quote:
+            if c == "\\":
+                i += 1
+            elif c == quote:
+                quote = ""
+        elif c in "'\"":
+            quote = c
+        elif c in "([{<":
+            depth += 1
+        elif c in ")]}>" and text[i - 1:i + 1] != "->":
+            depth -= 1
+        elif depth <= 0 and text.startswith(separator, i):
+            out.append(text[start:i].strip())
+            start = i + len(separator)
+        i += 1
+    last = text[start:].strip()
+    return out + [last] if last else out
+
+
+def _kind(wanted):
+    # What an argument has to be, in words, and whether a value printed as `text` is.
+    if wanted == "bool":
+        return "True or False", lambda text: text in ("True", "False")
+    if "SupportsInt" in wanted or wanted == "int":
+        return "a whole number", lambda text: text.lstrip("+-").isdigit() or text in ("True", "False")
+    if "SupportsFloat" in wanted or wanted == "float":
+        def number(text):
+            try:
+                float(text)
+                return True
+            except ValueError:
+                return text in ("True", "False")
+        return "a number", number
+    if wanted == "str":
+        return "a text", lambda text: text[:1] in "'\""
+    if wanted.startswith("brokenliquid.") and "|" not in wanted and "[" not in wanted:
+        name = wanted[len("brokenliquid."):]
+        classes = {c.__name__ for c in _classes(name)}
+        return ("an " if name[0] in "AEIOU" else "a ") + name, lambda text: text.lstrip("<").split(" ")[0].rstrip(">").rsplit(".", 1)[-1] in classes
+    if wanted.startswith(("collections.abc.Sequence", "list", "tuple")):
+        return "a list", lambda text: text[:1] in "[("
+    return "", lambda text: True
+
+
+def _classes(name):
+    c = getattr(sys.modules.get("brokenliquid"), name, None)
+    if c is None:
+        return []
+    return [c] + [x for s in c.__subclasses__() for x in _classes(s.__name__)]
+
+
+def explain(message):
+    # The binding's list of signatures and values as what is wrong and how it is called; or None.
+    import difflib, re
+    head, _, rest = message.partition("(): incompatible ")
+    if not rest or "Invoked with: " not in rest:
+        return None
+    listed, _, given = rest.partition("\n\nInvoked with: ")
+    given, _, notes = given.partition("\n\n")
+    signatures = re.findall(r"^    \d+\. (.*?)(?: -> [^\n]*)?$", listed, re.M)
+    if not signatures:
+        return None
+    positional, named = given, ""
+    parts = _pieces(given, "; kwargs: ")
+    if len(parts) == 2:
+        positional, named = parts
+    elif given.startswith("kwargs: "):
+        positional, named = "", given[len("kwargs: "):]
+    values = _pieces(positional)
+    names = dict(p.split("=", 1) for p in _pieces(named) if "=" in p)
+    constructor = "constructor arguments" in rest[:40]
+    if constructor:
+        values = values[1:] if values and values[0].startswith("<") else values
+    problems, usages = [], []
+    for signature in signatures:
+        text = signature[signature.index("(") + 1:signature.rindex(")")]
+        wanted, by_name, usage, needed, own = {}, False, [], [], ""
+        any_place = any_name = False
+        places = []
+        for argument in _pieces(text):
+            if argument == "*":
+                by_name = True
+                usage.append("*")
+                continue
+            if argument.startswith("*"):
+                any_name = any_name or argument.startswith("**")
+                any_place = any_place or not argument.startswith("**")
+                usage.append(argument.split(":")[0].replace("**kwargs", "**filters"))
+                continue
+            left = _pieces(argument, " = ")
+            name, _, kind = left[0].partition(": ")
+            if name == "self" and not usage and not own:
+                own = kind.rsplit(".", 1)[-1]
+                continue
+            wanted[name] = kind
+            if not by_name:
+                places.append(name)
+            if len(left) == 1:
+                needed.append(name)
+                usage.append(name)
+            else:
+                usage.append(name + "=" + left[1].replace("'", '"'))
+        mine = values[1:] if own else values
+        problem = ""
+        for name in names:
+            if name not in wanted and not any_name:
+                close = difflib.get_close_matches(name, wanted, 1, 0.6)
+                problem = "there is no argument '%s'%s" % (name, ": did you mean '%s'?" % close[0] if close else "")
+                break
+            if name in places[:len(mine)]:
+                problem = "'%s' is given twice, by its place and by its name" % name
+                break
+        if not problem and len(mine) > len(places) and not any_place:
+            problem = "%s argument%s without a name" % ("at most %d" % len(places) if places else "no", "" if len(places) == 1 else "s")
+            if len(wanted) > len(places) or any_name:
+                problem += ": give the others by name"
+        have = dict(zip(places, mine))
+        have.update((n, v) for n, v in names.items() if n in wanted)
+        if not problem:
+            missing = [n for n in needed if n not in have]
+            if missing:
+                problem = "missing: " + ", ".join(missing)
+        if not problem:
+            for name, value in have.items():
+                what, fits = _kind(wanted[name] or "")
+                if not fits(value):
+                    problem = "'%s' is %s, not %s" % (name, what, value if len(value) < 60 else value[:57] + "...")
+                    break
+        problems.append(problem)
+        usages.append("%s%s(%s)" % (own.lower() + "." if own else "bl.", head.rpartition(".")[2], ", ".join(usage)))
+    found = [p for p in problems if p]
+    if not found:
+        return None
+    first = found[0] if len(set(problems)) == 1 or len(problems) == 1 else "these arguments fit none of its forms" if len(found) == len(problems) else found[0]
+    return "%s(): %s\nUse: %s" % (head, first if first.endswith("?") else first + ".", "\n     ".join(usages))
+
+
 def report(e):
     if isinstance(e, KeyboardInterrupt):
         print("Stopped.", file=sys.stderr)
@@ -62,6 +205,15 @@ def report(e):
     tb = e.__traceback__
     while tb is not None and tb.tb_frame.f_code.co_filename == _OWN:
         tb = tb.tb_next
+    if type(e) is TypeError and "(): incompatible " in str(e):
+        try:
+            better = explain(str(e))
+        except Exception:
+            better = None
+        if better:
+            told = TypeError(better)
+            told.__cause__, told.__context__, told.__suppress_context__ = e.__cause__, e.__context__, e.__suppress_context__
+            e = told
     traceback.print_exception(type(e), e, tb)
 
 

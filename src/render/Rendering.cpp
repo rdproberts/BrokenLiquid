@@ -306,11 +306,11 @@ QString OcctViewer::renderImage(const QString& path, const doc::ImageSettings& s
             return tr("The image is too large for the graphics driver. Try a smaller size.");
         }
         const auto before = m_view->RenderingParams();
-        const double aspect = m_view->Camera()->Aspect();
+        const Handle(Graphic3d_Camera) camera = new Graphic3d_Camera(m_view->Camera());
         const auto restore = qScopeGuard([&] {
             view->SetFBO(previous);
             view->FBORelease(target);
-            m_view->Camera()->SetAspect(aspect);
+            m_view->Camera()->Copy(camera);
             m_view->ChangeRenderingParams() = before;
             if (!m_beforeTrace) {
                 traceSuns(false);
@@ -319,6 +319,16 @@ QString OcctViewer::renderImage(const QString& path, const doc::ImageSettings& s
             redraw();
         });
         m_view->TriedronErase();
+        const gp_XYZ window = m_view->Camera()->ViewDimensions();
+        m_view->Camera()->SetAspect(double(w) / h);
+        if (settings.fit == doc::ImageFit::Model) {
+            fitView();
+        } else if (settings.fit == doc::ImageFit::View) { // all that the window shows, in an image of another shape too
+            const gp_XYZ image = m_view->Camera()->ViewDimensions();
+            if (const double wider = std::max(window.X() / image.X(), window.Y() / image.Y()); wider > 1.0) {
+                m_view->Camera()->SetScale(m_view->Camera()->Scale() * wider);
+            }
+        }
         Image_PixMap depth, pixels;
         if (settings.transparent) {
             // The background mask: depth from a plain rasterised frame of the same size.

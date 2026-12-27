@@ -6,11 +6,21 @@
 #include <BRepAdaptor_Curve.hxx>
 #include <BRepAlgoAPI_Common.hxx>
 #include <BRepBndLib.hxx>
+#include <BRepBuilderAPI_MakeFace.hxx>
+#include <BRepExtrema_DistShapeShape.hxx>
+#include <BRepFilletAPI_MakeFillet2d.hxx>
 #include <BRepGProp.hxx>
+#include <BRepOffsetAPI_MakeOffset.hxx>
 #include <BRepPrimAPI_MakeBox.hxx>
+#include <BRepTools.hxx>
+#include <BRepTools_WireExplorer.hxx>
 #include <Bnd_Box.hxx>
 #include <GProp_GProps.hxx>
+#include <NCollection_IndexedDataMap.hxx>
+#include <NCollection_List.hxx>
+#include <TopExp.hxx>
 #include <TopExp_Explorer.hxx>
+#include <TopTools_ShapeMapHasher.hxx>
 #include <TopoDS.hxx>
 #include <gp_Lin.hxx>
 #include <nlohmann/json.hpp>
@@ -788,14 +798,77 @@ gp_Pln trimPlane(const Stock& member, int end, const Stock& target) {
     return gp_Pln(target.frame.Location().Translated(-extent(target, n.Reversed()) * gp_Vec(n)), n);
 }
 
+namespace {
+
+// A plate over a section that was drawn: its outline, `inset` from it, without the openings.
+NamedShape drawnCap(const Stock& m, const gp_Pnt& p, const gp_Dir& normal, const gp_Dir& across, double thickness, double inset,
+                    double chamfer, const std::string& key) {
+    gp_Ax3 plane(p, m.frame.Direction(), across);
+    if (!m.frame.Direct()) {
+        plane.YReverse();
+    }
+    const TopoDS_Face section = profileOf(sectionSketch(m.section), plane).faces.front();
+    const TopoDS_Wire outside = BRepTools::OuterWire(section);
+    double wall = -1.0;
+    for (TopExp_Explorer it(section, TopAbs_WIRE); it.More(); it.Next()) {
+        if (!it.Current().IsSame(outside)) {
+            const BRepExtrema_DistShapeShape between(outside, it.Current());
+            wall = wall < 0.0 ? between.Value() : std::min(wall, between.Value());
+        }
+    }
+    check(wall >= 0.0, "Select a hollow member for the cap: this section has no opening.");
+    check(thickness > eps && inset >= 0 && inset < wall && chamfer >= 0, "Use a positive thickness and an inset smaller than the wall.");
+    TopoDS_Face face = BRepBuilderAPI_MakeFace(gp_Pln(plane), outside, true).Face();
+    if (inset > eps) {
+        BRepOffsetAPI_MakeOffset smaller(face, GeomAbs_Intersection);
+        smaller.Perform(-inset);
+        TopExp_Explorer wires;
+        if (smaller.IsDone()) {
+            wires.Init(smaller.Shape(), TopAbs_WIRE);
+        }
+        check(wires.More(), "The cap cannot be made smaller by that inset.");
+        const TopoDS_Wire wire = TopoDS::Wire(wires.Current());
+        wires.Next();
+        check(!wires.More(), "The cap cannot be made smaller by that inset.");
+        face = BRepBuilderAPI_MakeFace(gp_Pln(plane), wire, true).Face();
+    }
+    if (chamfer > eps) {
+        BRepFilletAPI_MakeFillet2d corners(face);
+        NCollection_IndexedDataMap<TopoDS_Shape, NCollection_List<TopoDS_Shape>, TopTools_ShapeMapHasher> meeting;
+        TopExp::MapShapesAndAncestors(face, TopAbs_VERTEX, TopAbs_EDGE, meeting);
+        const auto line = [](const TopoDS_Shape& edge) { return BRepAdaptor_Curve(TopoDS::Edge(edge)).GetType() == GeomAbs_Line; };
+        for (int i = 1; i <= meeting.Extent(); ++i) {
+            if (meeting(i).Extent() == 2 && line(meeting(i).First()) && line(meeting(i).Last())) {
+                corners.AddChamfer(TopoDS::Edge(meeting(i).First()), TopoDS::Edge(meeting(i).Last()), chamfer, chamfer);
+                check(corners.Status() == ChFi2d_IsDone, "Use a chamfer that fits the corners.");
+            }
+        }
+        check(corners.NbChamfer() > 0, "The section has no square corners to chamfer.");
+        corners.Build();
+        check(corners.IsDone(), "Use a chamfer that fits the corners.");
+        face = TopoDS::Face(corners.Shape());
+    }
+    Profile profile;
+    profile.faces.push_back(face);
+    int id = 0;
+    for (BRepTools_WireExplorer it(BRepTools::OuterWire(face), face); it.More(); it.Next()) {
+        profile.edges.emplace_back(it.Current(), ++id);
+    }
+    auto shape = extrude(profile, normal, thickness, key, "Section");
+    check(!shape.isNull(), "The cap could not be made.");
+    return shape;
+}
+
+} // namespace
+
 NamedShape endCap(const Stock& m, int end, double thickness, double inset, double chamfer,
                    const std::string& key) {
     const auto& s = m.section;
-    const bool round = s.shape == "round" || s.shape == "pipe";
-    check(round || s.shape == "tube", "Select a hollow tube or pipe for the cap.");
+    const bool round = s.shape == "round" || s.shape == "pipe", drawn = s.shape == "sketch";
+    check(round || drawn || s.shape == "tube", "Select a hollow member for the cap: a tube, a pipe or a drawn section with an opening.");
     check(m.angles[end] < eps && m.more[end].empty() && m.flat[end], "Cap an open end with a square cut.");
     const auto x = s.width/2 - inset, y = s.height/2 - inset;
-    check(thickness > eps && inset >= 0 && inset < s.wall && chamfer >= 0 && chamfer < std::min(x, y),
+    check(drawn || (thickness > eps && inset >= 0 && inset < s.wall && chamfer >= 0 && chamfer < std::min(x, y)),
           "Use a positive thickness, inset smaller than the wall and a chamfer that fits the corners.");
     auto frame = m.frame;
     if (m.sweep && end) {
@@ -806,6 +879,9 @@ NamedShape endCap(const Stock& m, int end, double thickness, double inset, doubl
     }
     const auto normal = end ? frame.Direction() : frame.Direction().Reversed();
     auto p = frame.Location().Translated(-m.x*gp_Vec(frame.XDirection()) - m.y*gp_Vec(frame.YDirection()));
+    if (drawn) {
+        return drawnCap(m, p, normal, frame.XDirection(), thickness, inset, chamfer, key);
+    }
     Sketch sCap;
     if (round) {
         sCap.addCircle(0, 0, x);

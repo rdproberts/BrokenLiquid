@@ -24,6 +24,7 @@
 #include <BRepOffsetAPI_ThruSections.hxx>
 #include <BRepPrimAPI_MakePrism.hxx>
 #include <BRepPrimAPI_MakeRevol.hxx>
+#include <BRep_Builder.hxx>
 #include <BRep_Tool.hxx>
 #include <Bnd_Box.hxx>
 #include <Convert_ParameterisationType.hxx>
@@ -33,6 +34,8 @@
 #include <Geom_TrimmedCurve.hxx>
 #include <GeomAPI_Interpolate.hxx>
 #include <Geom_BSplineCurve.hxx>
+#include <Geom_Line.hxx>
+#include <Geom_Circle.hxx>
 #include <NCollection_HArray1.hxx>
 #include <TopExp_Explorer.hxx>
 #include <TopoDS.hxx>
@@ -309,6 +312,57 @@ bool bendsTooMuch(const TopoDS_Face& face, double distance) {
     return false;
 }
 
+namespace {
+
+// Offsetting approximates every edge. Makes those that run as a circle or a line does into one again, so that they have
+// a radius or a direction. The parameters stay: each place on the edge is where it was.
+void plainEdges(const TopoDS_Shape& shape) {
+    BRep_Builder builder;
+    for (TopExp_Explorer it(shape, TopAbs_EDGE); it.More(); it.Next()) {
+        const TopoDS_Edge& edge = TopoDS::Edge(it.Current());
+        TopLoc_Location at;
+        double first = 0.0, last = 0.0;
+        const Handle(Geom_Curve) curve = BRep_Tool::Curve(edge, at, first, last);
+        if (Handle(Geom_BSplineCurve)::DownCast(curve).IsNull() || !(last - first > 1e-9)) {
+            continue;
+        }
+        const auto follows = [&](const Handle(Geom_Curve)& other) {
+            for (int i = 0; i <= 64; ++i) {
+                const double t = first + (last - first) * i / 64;
+                if (curve->Value(t).Distance(other->Value(t)) > 1e-6) {
+                    return false;
+                }
+            }
+            return true;
+        };
+        const gp_Pnt a = curve->Value(first), b = curve->Value(first + (last - first) / 3.0), c = curve->Value(first + (last - first) * 2.0 / 3.0);
+        const gp_Vec ab(a, b), ac(a, c), normal = ab.Crossed(ac);
+        Handle(Geom_Curve) plain;
+        if (normal.Magnitude() < 1e-9 * ab.Magnitude() * ac.Magnitude()) {
+            if (ab.Magnitude() > 1e-9) {
+                const gp_Dir along(ab);
+                plain = new Geom_Line(a.Translated(gp_Vec(along) * -first), along);
+            }
+        } else {
+            const double square = normal.SquareMagnitude();
+            const gp_Vec out = (normal.Crossed(ab) * ac.SquareMagnitude() + ac.Crossed(normal) * ab.SquareMagnitude()) / (2.0 * square);
+            const gp_Pnt centre = a.Translated(out);
+            // A radius that was a round number is one again.
+            const double radius = std::abs(out.Magnitude() - std::round(out.Magnitude() * 1e6) * 1e-6) < 5e-8 ? std::round(out.Magnitude() * 1e6) * 1e-6
+                                                                                                              : out.Magnitude();
+            gp_Ax2 axes(centre, gp_Dir(normal), gp_Dir(out.Reversed()));
+            axes.Rotate(gp_Ax1(centre, axes.Direction()), -first); // `a` is at the angle `first`
+            plain = new Geom_Circle(axes, radius);
+        }
+        if (!plain.IsNull() && follows(plain)) {
+            builder.UpdateEdge(edge, plain, at, BRep_Tool::Tolerance(edge));
+            builder.Range(edge, first, last);
+        }
+    }
+}
+
+} // namespace
+
 NamedShape offsetSurface(const TopoDS_Face& face, double distance, const std::string& key) {
     if (!(std::abs(distance) <= kModelLimit)) {
         throw std::runtime_error("Choose a smaller offset distance.");
@@ -322,6 +376,9 @@ NamedShape offsetSurface(const TopoDS_Face& face, double distance, const std::st
     }
     BRepOffsetAPI_MakeOffsetShape op;
     op.PerformBySimple(face, distance);
+    if (op.IsDone()) {
+        plainEdges(op.Shape());
+    }
     if (!op.IsDone()) {
         throw std::runtime_error("The offset failed. Reduce the distance or reverse the side.");
     }

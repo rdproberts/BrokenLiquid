@@ -1,7 +1,9 @@
 #include "kernel/StepAssembly.h"
 
+#include <BRepBndLib.hxx>
 #include <BRepBuilderAPI_Transform.hxx>
 #include <BRep_Builder.hxx>
+#include <Bnd_Box.hxx>
 #include <IFSelect_ReturnStatus.hxx>
 #include <NCollection_Sequence.hxx>
 #include <Quantity_Color.hxx>
@@ -255,9 +257,19 @@ ExportResult exportAssembly(const std::string& name, const std::vector<ExportPar
     ExportResult result;
     const auto t0 = std::chrono::steady_clock::now();
     bool any = false;
+    Bnd_Box box;
+    std::set<const TopoDS_TShape*> shapes;
     for (const StepInstance& i : instances) {
         any = any || !parts[i.part].bodies.empty();
+        for (const ExportBody& body : parts[i.part].bodies) {
+            ++result.bodies;
+            shapes.insert(body.shape.TShape().get());
+            if (options.atOrigin) {
+                BRepBndLib::Add(body.shape.Moved(TopLoc_Location(i.at)), box);
+            }
+        }
     }
+    result.shapes = shapes.size();
     if (!any) {
         result.error = "There is nothing to export.";
         return result;
@@ -268,6 +280,14 @@ ExportResult exportAssembly(const std::string& name, const std::vector<ExportPar
             tree.emplace_back();
             for (const StepInstance& i : instances) {
                 tree.back().uses.push_back({false, i.part, i.name, i.at});
+            }
+        }
+        if (options.atOrigin) {
+            result.moved = toOrigin(box);
+            gp_Trsf move;
+            move.SetTranslation(gp_Vec(result.moved[0], result.moved[1], result.moved[2]));
+            for (auto& use : tree.back().uses) {
+                use.at.PreMultiply(move);
             }
         }
         writeExport(file, result, [&](const std::filesystem::path& to) { writeStep(name, parts, tree, to, result); });

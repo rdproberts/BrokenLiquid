@@ -150,9 +150,14 @@ void defineRendering(py::module_& m, py::class_<PyDocument>& document) {
     }, "Part or assembly settings. Assign any of environment (engineering, studio, outdoor, dark), ground, "
        "lights (list of dicts with type, color, position, direction, intensity and angle), cameras (name, eye, "
        "target, up, perspective, fov and scale) and camera (active name). Angles in degrees, positions in mm.")
-    .def("render", [](const PyDocument& d, const py::object& path, int width, int height, int samples, bool transparent) {
+    .def("render", [](const PyDocument& d, const py::object& path, int width, int height, int samples, bool transparent,
+                      const std::string& fit) {
         scene(d);
-        const doc::ImageSettings settings{width, height, samples, transparent};
+        if (fit != "view" && fit != "model" && fit != "crop") {
+            throw Error("fit is \"view\", \"model\" or \"crop\", not '" + fit + "'.");
+        }
+        const doc::ImageSettings settings{width, height, samples, transparent,
+                                          fit == "model" ? doc::ImageFit::Model : fit == "crop" ? doc::ImageFit::Crop : doc::ImageFit::View};
         if (auto why = doc::validate(settings); !why.isEmpty()) {
             fail(why);
         }
@@ -160,7 +165,10 @@ void defineRendering(py::module_& m, py::class_<PyDocument>& document) {
             fail(why);
         }
     }, "path"_a, "width"_a = 1920, "height"_a = 1080, "samples"_a = 64, "transparent"_a = false,
-       "Trace the current part or assembly view to PNG. Requires an open 3D window with ray tracing.");
+       py::kw_only(), "fit"_a = "view",
+       "Trace the current part or assembly view to PNG. Requires an open 3D window with ray tracing. An image of another shape "
+       "than the window has all that the window shows (fit=\"view\"), the whole model from that side (\"model\"), or the "
+       "window's height and what goes beside it (\"crop\").");
 }
 
 } // namespace bl::python

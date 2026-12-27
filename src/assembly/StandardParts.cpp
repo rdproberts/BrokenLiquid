@@ -574,9 +574,12 @@ QString standardPartsFolder(const QString& assemblyFile) {
 
 namespace {
 
-QString standardPartPath(const StandardPart& part, const QString& folder) {
+QString standardPartPath(const StandardPart& part, const QString& folder, int copy = 1) {
     QString name = standardPartName(part);
     name.replace(QLatin1Char('/'), QLatin1Char('_')).replace(QLatin1Char('#'), QStringLiteral("No"));
+    if (copy > 1) {
+        name += QStringLiteral(" (%1)").arg(copy);
+    }
     return QDir(folder).filePath(name + QStringLiteral(".blpart"));
 }
 
@@ -1287,9 +1290,34 @@ void fitInHole(AssemblyModel& model, const QUuid& component, const doc::PartMode
     }
 }
 
+namespace {
+
+// How `built`, read from `path`, differs from the standard part it was made as: looked at once for each version of a file.
+QString differenceOf(const QString& path, const std::shared_ptr<const doc::PartModel>& built, const StandardPart& part) {
+    static std::map<QString, std::pair<std::weak_ptr<const doc::PartModel>, QString>> looked;
+    auto& [model, why] = looked[path];
+    if (model.lock() != built) {
+        model = built;
+        why = changedFromStandard(*built, part);
+    }
+    return why;
+}
+
+} // namespace
+
+QString changedStandardPart(AssemblyDocument& document, const StandardPart& part) {
+    const QString path = standardPartPath(part, standardPartsFolder(document.filePath()));
+    if (!QFileInfo::exists(path)) {
+        return {};
+    }
+    const PartCache::Opening own(document.cache(), document.filePath());
+    const std::shared_ptr<const doc::PartModel> built = document.cache().get(path).part;
+    return built ? differenceOf(path, built, part) : QString();
+}
+
 QUuid insertStandardPart(AssemblyDocument& document, const StandardPart& part,
                          const std::optional<HoleFit>& hole, const Placement& at, std::optional<bool> fixed,
-                         QString* error) {
+                         QString* error, IfChanged changed) {
     const StandardFamily* family = standardFamily(part.family);
     if (!family) {
         if (error) {
@@ -1297,38 +1325,81 @@ QUuid insertStandardPart(AssemblyDocument& document, const StandardPart& part,
         }
         return {};
     }
-    const QString folder = standardPartsFolder(document.filePath());
-    const bool there = QFileInfo::exists(standardPartPath(part, folder));
-    const QString path = standardPartFile(part, folder, error);
-    if (path.isEmpty()) {
-        return {};
-    }
-    const PartCache::Opening own(document.cache(), document.filePath());
-    const PartCache::Entry& entry = document.cache().get(path);
-    if (!entry.part) {
+    const auto failed = [error](const QString& why) {
         if (error) {
-            *error = entry.error;
+            *error = why;
         }
-        return {};
+        return QUuid();
+    };
+    const PartCache::Opening own(document.cache(), document.filePath());
+    const QString folder = standardPartsFolder(document.filePath());
+    QString path = standardPartPath(part, folder), difference;
+    std::shared_ptr<const doc::PartModel> built;
+    for (int copy = 1;; ++copy) {
+        if (copy > 1) {
+            path = standardPartPath(part, folder, copy);
+        }
+        const bool there = QFileInfo::exists(path);
+        if (!there) {
+            std::optional<doc::PartModel> made = standardPart(part, error);
+            if (!made) {
+                return {};
+            }
+            QString why;
+            if (!QDir().mkpath(folder) || !doc::savePart(*made, path, &why)) {
+                return failed(why.isEmpty() ? QObject::tr("%1 could not be saved.").arg(QDir::toNativeSeparators(path)) : why);
+            }
+        }
+        const PartCache::Entry& entry = document.cache().get(path);
+        built = entry.part;
+        if (!there && !built) {
+            return failed(entry.error);
+        }
+        difference = !there || !built ? QString() : differenceOf(path, built, part);
+        if (built && difference.isEmpty()) {
+            break;
+        }
+        // Damaged, or changed since it was made.
+        if (changed == IfChanged::New && copy < 1000) {
+            continue;
+        }
+        if (changed == IfChanged::Replace) {
+            if (document.cache().isLive(path)) {
+                return failed(QObject::tr("%1 is open. Close it before it is replaced.").arg(QFileInfo(path).fileName()));
+            }
+            std::optional<doc::PartModel> made = standardPart(part, error);
+            if (!made) {
+                return {};
+            }
+            if (built) {
+                made->fileId = built->fileId; // assemblies that use it find it still
+            }
+            QString why;
+            if (!doc::savePart(*made, path, &why)) {
+                return failed(why);
+            }
+            document.cache().forget(path);
+            const PartCache::Entry& again = document.cache().get(path);
+            built = again.part;
+            if (!built) {
+                return failed(again.error);
+            }
+            difference.clear();
+            break;
+        }
+        if (!built) {
+            return failed(entry.error);
+        }
+        break;
     }
     Component c;
     c.file = path;
-    c.fileId = entry.part->fileId;
+    c.fileId = built->fileId;
     c.fixed = fixed.value_or(document.model().components.empty());
     c.placement = at;
-    const std::shared_ptr<const doc::PartModel> built = entry.part;
-    if (there) {
-        // Made earlier, and perhaps changed since: once for each version of a file.
-        static std::map<QString, std::pair<std::weak_ptr<const doc::PartModel>, QString>> looked;
-        auto& [model, why] = looked[path];
-        if (model.lock() != built) {
-            model = built;
-            why = changedFromStandard(*built, part);
-        }
-        if (!why.isEmpty()) {
-            c.instead = QObject::tr("The file %1 used for it was changed since it was made: %2. Rename or delete that file to get the "
-                                    "standard's shape.").arg(QDir::toNativeSeparators(path), why);
-        }
+    if (!difference.isEmpty()) {
+        c.instead = QObject::tr("The file %1 used for it was changed since it was made: %2. Rename or delete that file to get the "
+                                "standard's shape.").arg(QDir::toNativeSeparators(path), difference);
     }
     document.transact(QObject::tr("Insert Standard Part"), [&](AssemblyModel& m) {
         c.name = numberedName(m, standardPartName(part));

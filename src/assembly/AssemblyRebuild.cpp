@@ -1060,6 +1060,17 @@ Drag gripOn(const AssemblyModel& model, const QUuid& component, const gp_Pnt& lo
     return d;
 }
 
+Drag gripInside(const AssemblyModel& model, const QUuid& component, const QUuid& inner, const gp_Pnt& local) {
+    Drag d{component, local, {}, std::nullopt, {}, {}};
+    if (const Component* c = model.component(component); c && c->flexible && c->assembly) {
+        if (const Component* held = c->assembly->component(inner)) {
+            d.inside = inner;
+            d.local.Transform(held->placement.trsf().Inverted());
+        }
+    }
+    return d;
+}
+
 int freedomOf(const AssemblyModel& model, const Drag& grip) {
     const Component* c = model.component(grip.component);
     if (!c || grip.inside.isNull() || !c->assembly) {

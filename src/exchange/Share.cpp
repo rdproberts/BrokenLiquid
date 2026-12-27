@@ -11,6 +11,7 @@
 #include <QObject>
 #include <QSaveFile>
 
+#include <algorithm>
 #include <map>
 
 namespace bl::exchange {
@@ -103,7 +104,7 @@ template <typename Document> web::Model makeSnapshot(const Document& document) {
     return std::move(builder.model);
 }
 
-template <typename Document> QString write(const Document& document, const QString& path) {
+template <typename Document> QString write(const Document& document, const QString& path, Shared* shared) {
     if (QFileInfo(path).suffix().compare(QLatin1String("blview"), Qt::CaseInsensitive) != 0) {
         return QObject::tr("Choose a file name ending in .blview.");
     }
@@ -111,6 +112,10 @@ template <typename Document> QString write(const Document& document, const QStri
         const auto model = makeSnapshot(document);
         if (model.bodies.empty()) {
             return QObject::tr("Show a body before sharing the model.");
+        }
+        if (shared) {
+            shared->shapes = model.bodies.size();
+            shared->bodies = static_cast<std::size_t>(std::count_if(model.nodes.begin(), model.nodes.end(), [](const auto& n) { return n.body >= 0; }));
         }
         const auto bytes = web::encode(model);
         QSaveFile file(path);
@@ -128,7 +133,7 @@ template <typename Document> QString write(const Document& document, const QStri
 
 web::Model snapshot(const doc::PartModel& p) { return makeSnapshot(p); }
 web::Model snapshot(const assembly::AssemblyModel& a) { return makeSnapshot(a); }
-QString share(const doc::PartModel& p, const QString& path) { return write(p, path); }
-QString share(const assembly::AssemblyModel& a, const QString& path) { return write(a, path); }
+QString share(const doc::PartModel& p, const QString& path, Shared* shared) { return write(p, path, shared); }
+QString share(const assembly::AssemblyModel& a, const QString& path, Shared* shared) { return write(a, path, shared); }
 
 } // namespace bl::exchange

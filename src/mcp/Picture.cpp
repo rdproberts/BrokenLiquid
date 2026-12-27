@@ -10,12 +10,14 @@
 #include "kernel/Thumbnail.h"
 
 #include <QBuffer>
+#include <QFileInfo>
 #include <QImage>
 #include <QPainter>
 
 #include <algorithm>
 #include <cmath>
 #include <exception>
+#include <functional>
 #include <vector>
 
 namespace bl::mcp {
@@ -61,19 +63,7 @@ std::vector<kernel::ThumbnailItem> itemsOf(const doc::DocumentBase& document) {
             }
         }
     } else if (const auto* a = qobject_cast<const assembly::AssemblyDocument*>(&document)) {
-        assembly::AssemblyModel shown = a->model(); // where the window shows them: moved by the exploded view
-        for (assembly::Component& c : shown.components) {
-            c.placement = assembly::Placement::of(c.shown());
-            if (c.apart) {
-                const auto moved = std::make_shared<assembly::AssemblyModel>(*c.apart->assembly);
-                for (assembly::Component& inner : moved->components) {
-                    inner.placement = assembly::Placement::of(inner.shown());
-                }
-                c.assembly = moved;
-                c.part = c.apart->part;
-            }
-        }
-        const assembly::AssemblyExport whole = assembly::exportOf(shown, false);
+        const assembly::AssemblyExport whole = assembly::exportOf(a->model(), false, true); // where the window shows them
         for (const kernel::StepInstance& instance : whole.instances) {
             for (const kernel::ExportBody& body : whole.parts[instance.part].bodies) {
                 items.push_back({body.shape, body.color, body.faces, instance.at});
@@ -115,8 +105,9 @@ void drawAxes(QPainter& painter, const kernel::ViewDirection& view, int size) {
 
 } // namespace
 
-QByteArray pictureOf(const doc::DocumentBase& document, const QString& view, int size, QString* error,
-                     kernel::ThumbnailFrame* frame, bool keep) {
+QByteArray pictureOf(const doc::DocumentBase& document, const Shot& shot, QString* error, kernel::ThumbnailFrame* frame,
+                     kernel::PictureMeshes* meshes) {
+    const int size = shot.size;
     const auto fail = [error](const QString& why) {
         if (error) {
             *error = why;
@@ -137,13 +128,17 @@ QByteArray pictureOf(const doc::DocumentBase& document, const QString& view, int
     if (items.empty()) {
         return fail(QStringLiteral("There is nothing to see: the document has no visible bodies."));
     }
-    const kernel::ViewDirection direction = directionOf(view);
+    const kernel::ViewDirection direction = directionOf(shot.view);
     std::vector<std::uint8_t> pixels;
     kernel::ThumbnailFrame used = frame ? *frame : kernel::ThumbnailFrame{};
     try {
-        pixels = kernel::drawThumbnail(items, size, direction, &used, keep);
+        pixels = kernel::drawThumbnail(items, size, direction, &used, shot.keep, meshes, shot.coarse);
     } catch (const std::exception& e) {
-        return fail(QStringLiteral("The picture could not be drawn: %1").arg(QString::fromUtf8(e.what())));
+        return fail(QStringLiteral("The picture (%1 pixels, %2 bodies) could not be drawn: %3. The documents are as they were. Try "
+                                   "quality \"coarse\", a smaller size, or a picture of one sub-assembly or part.")
+                        .arg(size)
+                        .arg(items.size())
+                        .arg(QString::fromUtf8(e.what())));
     }
     if (pixels.empty()) {
         return fail(QStringLiteral("There is nothing to see: the bodies have no size."));
@@ -169,6 +164,71 @@ QByteArray pictureOf(const doc::DocumentBase& document, const QString& view, int
     }
     painter.end();
     return png(picture);
+}
+
+const doc::DocumentBase* documentCalled(const std::vector<doc::DocumentBase*>& open, const doc::DocumentBase* active, const QString& name,
+                                        QString* error) {
+    const QString wanted = name.trimmed();
+    if (wanted.isEmpty()) {
+        if (!active) {
+            *error = QStringLiteral("No document is open.");
+        }
+        return active;
+    }
+    // Its path before its title, a title before a file name: the first that says which one it is.
+    const std::function<bool(const doc::DocumentBase&)> ways[] = {
+        [&](const doc::DocumentBase& d) { return !d.filePath().isEmpty() && QFileInfo(d.filePath()) == QFileInfo(wanted); },
+        [&](const doc::DocumentBase& d) { return d.title() == wanted; },
+        [&](const doc::DocumentBase& d) { return d.title().compare(wanted, Qt::CaseInsensitive) == 0; },
+        [&](const doc::DocumentBase& d) {
+            const QFileInfo file(d.filePath());
+            return !d.filePath().isEmpty() && (file.fileName().compare(wanted, Qt::CaseInsensitive) == 0 ||
+                                               file.completeBaseName().compare(wanted, Qt::CaseInsensitive) == 0);
+        },
+    };
+    for (const auto& fits : ways) {
+        const doc::DocumentBase* found = nullptr;
+        int count = 0;
+        for (const doc::DocumentBase* d : open) {
+            if (fits(*d)) {
+                found = d;
+                ++count;
+            }
+        }
+        if (count == 1) {
+            return found;
+        }
+        if (count > 1) {
+            *error = QStringLiteral("%1 documents are called %2: give the path of the file.").arg(count).arg(wanted);
+            return nullptr;
+        }
+    }
+    QStringList titles;
+    for (const doc::DocumentBase* d : open) {
+        titles << d->title();
+    }
+    *error = titles.isEmpty() ? QStringLiteral("No document is open.")
+                              : QStringLiteral("No open document is called %1. Open: %2.").arg(wanted, titles.join(QStringLiteral(", ")));
+    return nullptr;
+}
+
+Reply Pictures::take(const std::vector<doc::DocumentBase*>& open, const doc::DocumentBase* active, const Shot& shot) {
+    Reply reply;
+    const doc::DocumentBase* document = documentCalled(open, active, shot.document, &reply.text);
+    if (!document) {
+        reply.error = true;
+        return reply;
+    }
+    reply.png = pictureOf(*document, shot, &reply.text, &m_frames[document->id()], &m_meshes);
+    reply.error = reply.png.isEmpty();
+    if (!reply.error) {
+        reply.text = document->type() == doc::DocumentType::Drawing ? QStringLiteral("%1.").arg(document->title())
+                                                                     : QStringLiteral("%1, seen from %2.").arg(document->title(), shot.view);
+        if (document != active && active) {
+            reply.text += QStringLiteral(" The active document is %1.").arg(active->title());
+        }
+    }
+    return reply;
 }
 
 } // namespace bl::mcp

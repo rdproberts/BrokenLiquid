@@ -10,13 +10,16 @@ namespace bl::assembly { struct AssemblyModel; }
 namespace bl::exchange {
 
 // A program that opens 3MF files; an empty name is the system default. open() may be called on any
-// thread.
+// thread. `slicer`: it calls itself one. The others can be viewers, editors or anything else that was chosen for such
+// a file once.
 struct Handler {
     QString name;
     std::function<bool(const QString&)> open;
+    bool slicer = false;
 };
 
 std::vector<Handler> desktopHandlers(const QStringList& folders);
+// The system default, those that call themselves slicers, the others.
 std::vector<Handler> slicers();
 QString lastSlicer();
 

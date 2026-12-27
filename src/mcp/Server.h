@@ -33,6 +33,15 @@ struct Reply {
     QByteArray png; // a picture, when one was asked for
 };
 
+// What a picture is to show.
+struct Shot {
+    QString view = QStringLiteral("iso"); // or "front", "back", "top", "bottom", "left", "right"
+    int size = 800;                       // about how many pixels wide
+    bool keep = false;                    // framed as the last picture of that document was, instead of fitting the model
+    bool coarse = false;                  // a quick look
+    QString document;                     // its title or file; empty: the active one
+};
+
 class Backend {
 public:
     virtual ~Backend() = default;
@@ -41,10 +50,8 @@ public:
     // Stops the Python that is running, as Ctrl+C would (and any that starts, until it is off again).
     // From any thread.
     virtual void setInterrupted(bool /*on*/) {}
-    // A PNG of the active document seen from `view` ("iso", "front", "back", "top", "bottom", "left",
-    // "right"), about `size` pixels wide. `keep`: framed as the last picture of that document was,
-    // instead of fitting the model.
-    virtual Reply picture(const QString& view, int size, bool keep) = 0;
+    // A PNG of a document.
+    virtual Reply picture(const Shot& shot) = 0;
     // Where the work is done, for the assistant: in the window, or headless.
     virtual QString where() const = 0;
 };

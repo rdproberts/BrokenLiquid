@@ -196,8 +196,10 @@ void defineContext(py::module_& m, py::class_<PyAssembly, PyDocument>& cls,
             e.component();
             e.assembly.assembly().reloadParts();
             e.finished = true;
+            host().activate(e.assembly.assembly());
             return e.assembly;
-        }, "Finish editing and refresh the assembly.");
+        }, "Finish editing and refresh the assembly, which is the active document again. The part stays open; save it to keep "
+           "its changes.");
 }
 
 } // namespace bl::python

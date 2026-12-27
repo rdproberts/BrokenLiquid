@@ -181,6 +181,7 @@ add_library(bl_drawing STATIC
     drawing/DrawingRebuild.cpp  drawing/DrawingRebuild.h
     drawing/LineWork.cpp        drawing/LineWork.h
     drawing/Output.cpp          drawing/Output.h
+    drawing/Package.cpp         drawing/Package.h
     drawing/PartStudy.cpp       drawing/PartStudy.h
     drawing/Projection.cpp      drawing/Projection.h)
 add_library(bl::drawing ALIAS bl_drawing)

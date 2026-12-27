@@ -289,6 +289,9 @@ def case_what_would_work_works_on_every_body():
             part, _ = block(one, one, one)
             part.box(two, two, two, at=(60, 0), merge=False)
             picked = lambda: part.faces(**pick) if what == "shell" else part.edges(**pick)
-            most = re.search(r"Up to ([\d.]+)", refused(getattr(part, what), picked(), 30))
+            for _ in range(5):  # it is only looked for as long as nobody waits for it: not found on a busy computer
+                most = re.search(r"Up to ([\d.]+)", refused(getattr(part, what), picked(), 30))
+                if most:
+                    break
             getattr(part, what)(picked(), float(most[1]))
             all_ok(part)

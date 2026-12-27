@@ -600,6 +600,10 @@ inline constexpr std::array surfaceNames{"Planar", "Extruded", "Revolved", "Swep
 
 enum class Ruling { Direction, Normal, Tangent };
 
+// Which ends of two open rails a boundary surface joins, by the directions they were drawn in. Nearest: the pairs with
+// the shorter way between them, which can change with their sizes.
+enum class RailEnds { Nearest, Same, Opposite };
+
 struct SurfaceParams {
     SurfaceKind kind = SurfaceKind::Planar;
     std::vector<QUuid> sketches; // profile then path, or loft sections in order
@@ -626,6 +630,7 @@ struct SurfaceParams {
     kernel::PieceMarks marks; // filled by the rebuild: the pieces keep their numbers
     bool remove = false;
     bool holesOnly = false;
+    RailEnds ends = RailEnds::Nearest;
     bool linear = false;
     bool both = false;
     bool cut = false;

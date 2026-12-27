@@ -92,8 +92,9 @@ void AssistantLink::serve() {
         } else if (tool == QLatin1String("python")) {
             reply = m_window.runForAssistant(message.value("code").toString());
         } else if (tool == QLatin1String("picture")) {
-            reply = m_window.pictureForAssistant(message.value("view").toString(), message.value("size").toInt(800),
-                                                 message.value("keep").toBool());
+            reply = m_window.pictureForAssistant({message.value("view").toString(), message.value("size").toInt(800),
+                                                  message.value("keep").toBool(), message.value("coarse").toBool(),
+                                                  message.value("document").toString()});
         } else {
             reply = {tr("Unknown request: %1").arg(tool), true, {}};
         }

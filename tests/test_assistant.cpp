@@ -158,7 +158,7 @@ TEST_F(Assistant, ErrorsAndSetup) {
 TEST_F(Assistant, Pictures) {
     struct Image : mcp::Backend {
         mcp::Reply python(const QString&) override { return {}; }
-        mcp::Reply picture(const QString&, int, bool) override { return {"ok", false, "png"}; }
+        mcp::Reply picture(const mcp::Shot&) override { return {"ok", false, "png"}; }
         QString where() const override { return "here"; }
     } image;
     mcp::Server t(image, {});

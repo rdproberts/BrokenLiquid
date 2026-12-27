@@ -122,7 +122,8 @@ void defineWeld(py::class_<PyPart, PyDocument>& cls,
         f.weld.chamfer = lengthOf(chamfer, units);
         return add(part, std::move(f), name);
     }, "member"_a, "thickness"_a, py::kw_only(), "start"_a = false, "inset"_a = 0., "chamfer"_a = 0.,
-       "name"_a = "", "Cap a tube end with a separate plate. Inset is measured from the outside edges.")
+       "name"_a = "", "Cap an open end of a hollow member with a separate plate: a tube, a pipe or a section drawn with an "
+       "opening. `inset`, less than the wall, is measured from the outside edges; `chamfer` cuts square corners.")
     .def("gusset", [add](const PyPart& part, const PyBody& first, const PyBody& second, const py::object& size,
                          const py::object& thickness, const py::object& position, const py::object& clip,
                          const std::string& name) {

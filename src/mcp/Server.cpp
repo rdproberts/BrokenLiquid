@@ -29,43 +29,71 @@ const char* const kInstructions = R"(BrokenLiquid is a parametric 3D CAD program
 - Faces and edges are picked with filters (part.faces(normal="+Z"), feature.edges(parallel_to="Z")) or by a point (part.face_at((0, 0, 10))).
 - Save with part.save(path). Give files as absolute paths: a relative path is taken from the folder BrokenLiquid works in (`inspect` says which), and that can change when the user opens files.)";
 
-// Lists what is open, for the inspect tool.
+// Lists what is open, for the inspect tool. `asked`: the arguments.
 const char* const kInspect = R"py(
-def _bl_inspect():
+def _bl_inspect(asked):
+    import os
+    import brokenliquid as bl
+
+    first, count, find = asked.get("from", 1), asked.get("count", 200), asked.get("find", "").strip().lower()
+
     def n(v):
         return f"{v:.6g}"
+
+    def many(count, one, more=None):
+        return f"{count} {one if count == 1 else more or one + 's'}"
 
     def box(b):
         (x0, y0, z0), (x1, y1, z1) = b
         return (f"{n(x1 - x0)} x {n(y1 - y0)} x {n(z1 - z0)} mm "
                 f"(from {n(x0)}, {n(y0)}, {n(z0)} to {n(x1)}, {n(y1)}, {n(z1)})")
 
-    def section(title, make):
+    # A list: what `find` picks of it, from `first` on, with how many there are.
+    def section(title, make, note=""):
         try:
             lines = list(make())
         except Exception as e:
             lines = [f"(could not be read: {e})"]
-        if lines:
-            print(f"  {title}:")
-            for line in lines:
-                print(f"    {line}")
+        if not lines:
+            return
+        found = [line for line in lines if find in line.lower()] if find else lines
+        shown = found[first - 1:first - 1 + count]
+        notes = [note] if note else []
+        if find:
+            notes.append(f"{len(found)} of {len(lines)} have \"{find}\"")
+        if len(shown) < len(found):
+            notes.append(f"{first} to {first + len(shown) - 1} of {len(found)}" if shown else f"{len(found)}, none from {first} on")
+        if find and not found:
+            return
+        print(f"  {title}{' (' + '; '.join(notes) + ')' if notes else ''}:")
+        for line in shown:
+            print(f"    {line}")
+        if first - 1 + len(shown) < len(found):
+            print(f"    ... and {len(found) - first + 1 - len(shown)} more: inspect with from={first + len(shown)}")
 
-    # The first `most` lines, and how many more there are and where.
-    def some(lines, most, where):
-        return lines if len(lines) <= most + 1 else lines[:most] + [f"... and {len(lines) - most} more: {where}"]
+    def beside(document, path):  # as short as it can be told
+        folder = os.path.dirname(document.path) if document.path else ""
+        inside = folder and os.path.normcase(path).startswith(os.path.normcase(folder) + os.sep)
+        return path[len(folder) + 1:] if inside else path
 
-    import os
-    import brokenliquid as bl
-    print(f"Working folder (where relative paths start): {os.getcwd()}")
     documents = bl.documents()
+    print(f"Working folder (where relative paths start): {os.getcwd()}")
     if not documents:
         print("No document is open: bl.new_part(), bl.new_assembly(), bl.new_drawing() or bl.open(path) makes one.")
         return
     active = bl.active()
+    if name := asked.get("document", "").strip():
+        def called(d):
+            file = os.path.basename(d.path or "")
+            same = d.path and os.path.normcase(os.path.abspath(name)) == os.path.normcase(d.path)
+            return same or name.lower() in (d.title.lower(), file.lower(), os.path.splitext(file)[0].lower())
+        chosen = [d for d in documents if called(d)]
+        if not chosen:
+            raise SystemExit(f"No open document is called {name}. Open: {', '.join(d.title for d in documents)}.")
+        documents = chosen
     for d in documents:
         kind = type(d).__name__
-        same = active is not None and d.title == active.title and d.path == active.path
-        print(f"{kind} \"{d.title}\"{' (active)' if same else ''}: "
+        print(f"{kind} \"{d.title}\"{' (active)' if d == active else ''}: "
               f"{d.path or 'not saved yet'}{', changed since saved' if d.modified else ''}; shows {d.units}")
         if d.changed_on_disk:
             print("  Its file was changed by something else since it was opened or saved here: save() will not write over "
@@ -75,26 +103,76 @@ def _bl_inspect():
                 f"{f.name} ({f.type}): {f.state}" + (f" - {f.message}" if f.message else "") for f in d.features))
             section("Bodies", lambda: (
                 f"{b.name}: {n(b.volume)} mm3, {box(b.bounds)}" + ("" if b.visible else ", hidden") for b in d.bodies))
-            section("Values", lambda: some([f"{k} = {n(v)}" for k, v in d.values.items()], 200,
-                                           "part.values has all of them, part.values[name] one"))
+            section("Values", lambda: (f"{k} = {n(v)}" for k, v in d.values.items()))
             section("Equations", lambda: (f"{k} = {v}" for k, v in d.equations.items()))
+            if len(d.configurations) > 1:
+                section("Configurations", lambda: (
+                    name + (" (active)" if name == d.active_configuration else "") + (": " if cells else "")
+                    + ", ".join(f"{k} = {v}" for k, v in cells.items()) for name, cells in d.configurations.items()))
             section("Material", lambda: [str(d.material)] if d.material else [])
             section("Errors", lambda: d.errors)
         elif kind == "Assembly":
-            section("Components", lambda: (
-                f"{c.name}: {c.path}; " + ("fixed" if c.fixed else f"{c.freedom} ways to move")
-                + (", suppressed" if c.suppressed else "") + (f" - {c.message}" if c.message else "")
-                for c in d.components))
+            weights = {}  # of each part and configuration
+
+            def component(c):
+                key = c.path, c.shown_configuration
+                if key not in weights:
+                    weights[key] = c.mass
+                words = [f"{c.name}: {beside(d, c.path)}"]
+                overrides = c.overrides
+                if c.configuration or overrides:
+                    words.append(f"configuration {c.shown_configuration}"
+                                 + (f" ({', '.join(f'{k} = {v}' for k, v in overrides.items())})" if overrides else ""))
+                words.append(", ".join(filter(None, [c.material, f"{n(weights[key])} g" if weights[key] else ""])))
+                words.append("suppressed" if c.suppressed else "fixed" if c.fixed else many(c.freedom, "way") + " to move")
+                words.append("hidden" if c.hidden else "")
+                return "; ".join(filter(None, words)) + (f" - {c.message}" if c.message else "")
+
+            components = d.components
+            states = [many(len({c.path for c in components}), "file")]
+            for word, has in (("fixed", lambda c: c.fixed), ("hidden", lambda c: c.hidden), ("suppressed", lambda c: c.suppressed),
+                              ("with a message", lambda c: c.message)):
+                if some := sum(1 for c in components if has(c)):
+                    states.append(f"{some} {word}")
+            section(f"{many(len(components), 'component')} of {', '.join(states)}", lambda: map(component, components))
             section("Mates", lambda: (
                 f"{m.name} ({m.type}): {m.state}" + (f" - {m.message}" if m.message else "") for m in d.mates))
+
+            def study(s):
+                text = f"{s.name}: {n(s.seconds)} s, {n(s.fps)} frames a second, {many(len(s.motors), 'motor')}"
+                if not s.recorded:
+                    return text + "; not run yet"
+                contacts = len(s.contacts)
+                return (text + f"; {many(len(s.times), 'frame')} recorded"
+                        + (f", {contacts} with contact" if s.contact_components or contacts else "")
+                        + (", out of date: the assembly changed since, run it again" if s.out_of_date else "")
+                        + (f" - {s.stopped}" if s.stopped else "") + (f" - {s.notes}" if s.notes else ""))
+
+            section("Motion studies", lambda: map(study, d.motion_studies))
         elif kind == "Drawing":
             section("Sheets", lambda: [", ".join(d.sheets) + f"; showing {d.sheet} at {d.scale}"])
             section("Views", lambda: (
                 f"{v.name}: scale {n(v.scale)}" + (f" - {v.message}" if v.message else "") for v in d.views))
             section("Not dimensioned yet", lambda: d.missing_dimensions)
+        if kind != "Part":
+
+            def attention():
+                for f in d.files():
+                    if f["missing"]:
+                        yield f"{f['path']}: is not there"
+                    elif f["unsaved"]:
+                        yield (f"{f['path']}: is open here with changes that are not saved; "
+                               + ("it is shown with them, and its file is older" if f["shown"] == "edited"
+                                  else f"it is shown as it was saved: save it and {d.title} follows"))
+                    elif f["instead"]:
+                        yield f"{f['path']}: {f['instead']}"
+                    elif f["outside"]:
+                        yield f"{f['path']}: is outside the folder of {d.title} (package() makes a copy with every file in it)"
+
+            section("Files to look at", attention)
 
 
-_bl_inspect()
+_bl_inspect(asked)
 )py";
 
 QJsonObject schema(const QJsonObject& properties, const QStringList& required = {}) {
@@ -185,23 +263,35 @@ QJsonObject Server::toolList() {
         tool("inspect", "Inspect the model",
              "Lists the open documents: of a part its features with their state and what is wrong with them, its bodies "
              "with volume and size, its values and equations; of an assembly its components and mates; of a drawing its "
-             "sheets and views.",
-             schema({}), true),
+             "sheets and views. Long lists come in parts.",
+             schema(QJsonObject{
+                 {"document", QJsonObject{{"type", "string"}, {"description", "Only this one: its title, file name or path."}}},
+                 {"find", QJsonObject{{"type", "string"},
+                                      {"description", "Only lines with this text: a name, a file, a configuration, a material, "
+                                                      "\"suppressed\", \"hidden\", \"error\" ..."}}},
+                 {"from", QJsonObject{{"type", "integer"}, {"minimum", 1}, {"description", "The first line of each list (1 by default)."}}},
+                 {"count", QJsonObject{{"type", "integer"}, {"minimum", 1}, {"maximum", 1000}, {"description", "How many lines of each list (200 by default)."}}},
+             }),
+             true),
         tool("api_reference", "Python reference",
              "The reference of BrokenLiquid's Python module: what each function, class and property does. With `search`, "
              "only the sections that mention it.",
              schema(QJsonObject{{"search", QJsonObject{{"type", "string"}, {"description", "A word, such as fillet or Sketch."}}}}),
              true),
         tool("picture", "Look at the model",
-             "A picture of the active document, as a PNG. An assembly is shown as the window shows it: in its exploded "
+             "A picture of a document, the active one unless another is named, as a PNG. An assembly is shown as the window shows it: in its exploded "
              "view, when one is shown, with the explode lines.",
              schema(QJsonObject{
+                 {"document", QJsonObject{{"type", "string"}, {"description", "Which open document: its title, file name or path (the active one by default)."}}},
                  {"view", QJsonObject{{"type", "string"}, {"enum", views}, {"description", "Where it is seen from (iso by default)."}}},
                  {"size", QJsonObject{{"type", "integer"}, {"minimum", 200}, {"maximum", 1200}, {"description", "Width in pixels (800 by default)."}}},
                  {"fit", QJsonObject{{"type", "string"}, {"enum", QJsonArray{"auto", "keep"}},
                                      {"description", "auto (the default) fits the model into the picture; keep frames it as the "
                                                      "last picture of this document was, so that pictures before and after a "
                                                      "change can be compared."}}},
+                 {"quality", QJsonObject{{"type", "string"}, {"enum", QJsonArray{"fine", "coarse"}},
+                                         {"description", "coarse is a quick look at a large model (fine by default). A second "
+                                                         "picture of the same model is quick either way."}}},
              }),
              true),
     }}};
@@ -244,10 +334,32 @@ QJsonObject Server::callTool(const QString& name, const QJsonObject& arguments) 
     }
     if (name == QLatin1String("inspect")) {
         // In a namespace of its own: names of the assistant's session (type, len, ...) do not get in its way, nor its in theirs.
-        const QByteArray code = QJsonDocument(QJsonArray{QString::fromUtf8(kInspect)}).toJson(QJsonDocument::Compact);
-        return result(m_backend.python(QStringLiteral("import builtins as _bl_builtins\n"
-                                                      "_bl_builtins.exec(%1[0], {\"__name__\": \"inspect\", \"__builtins__\": _bl_builtins})\n"
-                                                      "del _bl_builtins")
+        for (const char* text : {"document", "find"}) {
+            const QJsonValue v = arguments.value(QLatin1String(text));
+            if (!v.isUndefined() && !v.isNull() && !v.isString()) {
+                return result(Reply{QStringLiteral("`document` and `find` are texts."), true, {}});
+            }
+        }
+        QJsonObject asked;
+        for (const auto& [name, most] : {std::pair("from", 1e9), std::pair("count", 1000.0)}) {
+            const QJsonValue v = arguments.value(QLatin1String(name));
+            if (v.isUndefined() || v.isNull()) {
+                continue;
+            }
+            const double number = v.toDouble(0.0);
+            if (number < 1.0 || number > most || number != std::floor(number)) {
+                return result(Reply{QStringLiteral("`from` is a whole number from 1, `count` one from 1 to 1000."), true, {}});
+            }
+            asked.insert(QLatin1String(name), number);
+        }
+        asked.insert("find", arguments.value("find").toString());
+        asked.insert("document", arguments.value("document").toString());
+        const QByteArray code = QJsonDocument(QJsonArray{QString::fromUtf8(kInspect), QString::fromUtf8(QJsonDocument(asked).toJson(QJsonDocument::Compact))})
+                                    .toJson(QJsonDocument::Compact);
+        return result(m_backend.python(QStringLiteral("import builtins as _bl_builtins, json as _bl_json\n"
+                                                      "_bl_builtins.exec(%1[0], {\"__name__\": \"inspect\", \"__builtins__\": _bl_builtins, "
+                                                      "\"asked\": _bl_json.loads(%1[1])})\n"
+                                                      "del _bl_builtins, _bl_json")
                                            .arg(QString::fromUtf8(code))));
     }
     if (name == QLatin1String("api_reference")) {
@@ -261,8 +373,9 @@ QJsonObject Server::callTool(const QString& name, const QJsonObject& arguments) 
         const QJsonValue v = arguments.value(QLatin1String(what));
         return !v.isUndefined() && !v.isNull() && v.type() != type;
     };
-    if (wrong("view", QJsonValue::String) || wrong("fit", QJsonValue::String)) {
-        return result(Reply{QStringLiteral("`view` and `fit` are texts."), true, {}});
+    if (wrong("view", QJsonValue::String) || wrong("fit", QJsonValue::String) || wrong("document", QJsonValue::String) ||
+        wrong("quality", QJsonValue::String)) {
+        return result(Reply{QStringLiteral("`document`, `view`, `fit` and `quality` are texts."), true, {}});
     }
     const double size = arguments.value("size").toDouble(800.0);
     if (wrong("size", QJsonValue::Double) || !(size >= 200.0 && size <= 1200.0) || size != std::floor(size)) {
@@ -277,7 +390,12 @@ QJsonObject Server::callTool(const QString& name, const QJsonObject& arguments) 
     if (fit != QLatin1String("auto") && fit != QLatin1String("keep")) {
         return result(Reply{QStringLiteral("`fit` is auto or keep."), true, {}});
     }
-    return result(m_backend.picture(view, static_cast<int>(size), fit == QLatin1String("keep")));
+    const QString quality = arguments.value("quality").toString(QStringLiteral("fine"));
+    if (quality != QLatin1String("fine") && quality != QLatin1String("coarse")) {
+        return result(Reply{QStringLiteral("`quality` is fine or coarse."), true, {}});
+    }
+    return result(m_backend.picture({view, static_cast<int>(size), fit == QLatin1String("keep"), quality == QLatin1String("coarse"),
+                                     arguments.value("document").toString()}));
 }
 
 QByteArray Server::handle(const QByteArray& message) {

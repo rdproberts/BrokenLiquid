@@ -280,11 +280,14 @@ void sendModel(DocumentView* view) {
     if (!view || (!view->document() && !view->assembly())) return;
     const auto handlers = exchange::slicers();
     QStringList choices;
-    for (const auto& h : handlers) choices << (h.name.isEmpty() ? QObject::tr("System default") : h.name);
+    for (const auto& h : handlers) {
+        choices << (h.name.isEmpty() ? QObject::tr("System default") : h.slicer ? h.name : QObject::tr("%1 (other program)").arg(h.name));
+    }
+    const auto last = std::ranges::find(handlers, exchange::lastSlicer(), &exchange::Handler::name);
     const auto title = QObject::tr("Send to Slicer");
     bool ok = false; // Cancel still returns the chosen item
     const auto name = QInputDialog::getItem(view, title, QObject::tr("Open the 3MF with"), choices,
-        std::max(0, int(choices.indexOf(exchange::lastSlicer()))), false, &ok);
+        last == handlers.end() ? 0 : int(last - handlers.begin()), false, &ok);
     if (!ok || name.isEmpty()) return;
     const QPointer<QWidget> parent(view);
     const auto why = exchange::sendToSlicerInBackground(view->document() ? &view->document()->model() : nullptr,

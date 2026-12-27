@@ -24,6 +24,7 @@
 #include "doc/PartFile.h"
 #include "doc/Thumbnail.h"
 #include "doc/Rebuild.h"
+#include "drawing/Package.h"
 #include "drawing/DrawingDocument.h"
 #include "drawing/DrawingFile.h"
 #include "kernel/Naming.h"
@@ -503,6 +504,36 @@ void MainWindow::registerCommands() {
             [this] { saveDocument(m_activeView, false); });
     command("file.saveAs", tr("Save As…"), "save", QKeySequence::SaveAs, tr("Save the active document under a new name"),
             [this] { saveDocument(m_activeView, true); });
+    command("file.package", tr("Save Copy with All Files…"), "save", QKeySequence(),
+            tr("Copy an assembly or a drawing with every file it uses into one .zip file or a new folder, to pass on"), [this] {
+                DocumentView* const view = m_activeView;
+                doc::DocumentBase* d = view ? view->base() : nullptr;
+                if (!d || ((d->isModified() || d->filePath().isEmpty()) && !saveDocument(view, false))) {
+                    return;
+                }
+                std::vector<DocumentView*> changed; // the copy has files: what is only on the screen would be missing
+                QStringList names;
+                const auto used = drawing::usedFiles(*d);
+                for (DocumentView* other : views()) {
+                    const doc::DocumentBase* o = other->base();
+                    if (o != d && o->isModified() && !o->filePath().isEmpty() &&
+                        std::ranges::any_of(used, [o](const drawing::UsedFile& u) { return QFileInfo(u.path) == QFileInfo(o->filePath()); })) {
+                        changed.push_back(other);
+                        names << o->title();
+                    }
+                }
+                if (!changed.empty()) {
+                    const auto answer = QMessageBox::question(
+                        this, tr("Save Copy with All Files"),
+                        tr("%1 has changes that are not saved. Save them first, so that they are in the copy?").arg(names.join(QStringLiteral(", "))),
+                        QMessageBox::Save | QMessageBox::Ignore | QMessageBox::Cancel, QMessageBox::Save);
+                    if (answer == QMessageBox::Cancel ||
+                        (answer == QMessageBox::Save && !std::ranges::all_of(changed, [this](DocumentView* v) { return saveDocument(v, false); }))) {
+                        return;
+                    }
+                }
+                packageFiles(view);
+            });
     command("file.export", tr("Export…"), "export", QKeySequence(),
             tr("Save the visible bodies as STEP, IGES, BREP, STL, OBJ, glTF or 3MF, or a drawing as PDF, DXF, SVG or PNG"),
             [this] { exportDocument(); });
@@ -1114,7 +1145,7 @@ void MainWindow::buildMenus() {
 
     QMenu* file = menuBar()->addMenu(tr("&File"));
     addAll(file, {"file.new.part", "file.new.assembly", "file.new.drawing", "file.makeDrawing", nullptr, "file.open",
-                  "file.close", "file.save", "file.saveAs", "sheet.saveTemplate", nullptr, "file.export", "file.exportFace", nullptr,
+                  "file.close", "file.save", "file.saveAs", "file.package", "sheet.saveTemplate", nullptr, "file.export", "file.exportFace", nullptr,
                   "file.share", "file.slicer", "file.scan", "file.board", nullptr,
                   "file.print", nullptr, "file.exit"});
 
@@ -1793,6 +1824,9 @@ void MainWindow::updateDocumentState() {
     }
     if (auto* a = m_registry->action(QStringLiteral("view.render"))) {
         a->setEnabled(d && !activeDrawing() && !m_command);
+    }
+    if (QAction* a = m_registry->action(QStringLiteral("file.package"))) {
+        a->setEnabled(activeAssembly() || activeDrawing());
     }
     if (QAction* a = m_registry->action(QStringLiteral("file.makeDrawing"))) {
         a->setEnabled(d != nullptr && !activeDrawing());
@@ -2976,6 +3010,17 @@ void MainWindow::exportDocument() {
         }
     }
 
+    bool exploded = false;
+    if (a && !a->model().exploded.isNull()) {
+        bool ok = false;
+        const QStringList places{tr("Together, as the mates put them"), tr("Apart, as the exploded view shows them")};
+        const QString item = QInputDialog::getItem(this, tr("Export"), tr("Write the components:"), places, 0, false, &ok);
+        if (!ok) {
+            return;
+        }
+        exploded = item == places.back();
+    }
+
     kernel::ExportOptions options = meshSettings();
     options.stlAscii = s.get<bool>("export.stlAscii", false);
     const bool mesh = kernel::isMeshFormat(*format);
@@ -2984,7 +3029,7 @@ void MainWindow::exportDocument() {
     if (d) {
         bodies = doc::exportBodiesOf(d->model(), mesh);
     } else {
-        whole = assembly::exportOf(a->model(), mesh);
+        whole = assembly::exportOf(a->model(), mesh, exploded);
     }
     if (into) {
         for (kernel::ExportBody& b : bodies) {
@@ -2996,13 +3041,17 @@ void MainWindow::exportDocument() {
         }
     }
     const int count = static_cast<int>(d ? bodies.size() : whole.instances.size());
+    QString left; // what is not in the file
+    if (const assembly::PartCount parts = a ? assembly::countParts(a->model()) : assembly::PartCount(); parts.hidden + parts.suppressed > 0) {
+        left = QLatin1Char(' ') + tr("%1 hidden and %2 suppressed were left out.").arg(parts.hidden).arg(parts.suppressed);
+    }
 
     ++m_exportsBusy;
     const QString name = QFileInfo(path).fileName();
     statusBar()->showMessage(tr("Exporting %1…").arg(name));
     QApplication::setOverrideCursor(Qt::BusyCursor);
     auto* watcher = new QFutureWatcher<kernel::ExportResult>(this);
-    connect(watcher, &QFutureWatcher<kernel::ExportResult>::finished, this, [this, watcher, path, name, mesh, count] {
+    connect(watcher, &QFutureWatcher<kernel::ExportResult>::finished, this, [this, watcher, path, name, mesh, count, left] {
         QApplication::restoreOverrideCursor();
         --m_exportsBusy;
         const kernel::ExportResult result = watcher->result();
@@ -3016,9 +3065,9 @@ void MainWindow::exportDocument() {
         if (!result.warning.empty()) {
             QMessageBox::warning(this, tr("Export"), tr("%1\n\n%2").arg(where, q(result.warning)));
         }
-        showStatus(mesh ? tr("Exported %n item(s) to %1 (%2 triangles).", nullptr, count)
+        showStatus((mesh ? tr("Exported %n item(s) to %1 (%2 triangles).", nullptr, count)
                               .arg(where, QLocale().toString(static_cast<qulonglong>(result.triangles)))
-                        : tr("Exported %n item(s) to %1.", nullptr, count).arg(where),
+                        : tr("Exported %n item(s) to %1.", nullptr, count).arg(where)) + left,
                    8000);
     });
     const std::filesystem::path file = path.toStdWString();

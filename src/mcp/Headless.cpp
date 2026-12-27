@@ -58,19 +58,7 @@ Reply HeadlessBackend::python(const QString& code) {
 
 void HeadlessBackend::setInterrupted(bool on) { m_interrupted = on; }
 
-Reply HeadlessBackend::picture(const QString& view, int size, bool keep) {
-    Reply reply;
-    const doc::DocumentBase* document = m_host->active();
-    if (!document) {
-        return Reply{QStringLiteral("No document is open."), true, {}};
-    }
-    reply.png = pictureOf(*document, view, size, &reply.text, &m_frames[document->id()], keep);
-    reply.error = reply.png.isEmpty();
-    if (!reply.error) {
-        reply.text = QStringLiteral("%1, seen from %2.").arg(document->title(), view);
-    }
-    return reply;
-}
+Reply HeadlessBackend::picture(const Shot& shot) { return m_pictures.take(m_host->documents(), m_host->active(), shot); }
 
 QString withoutWindow() {
     return QStringLiteral("without a window (BrokenLiquid is not open): documents last as long as this session, and in the "

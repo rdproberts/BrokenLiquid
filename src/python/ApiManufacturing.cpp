@@ -57,7 +57,9 @@ void defineManufacturing(py::module_& m, py::class_<PyPart, PyDocument>& part) {
             if (!h.name.isEmpty()) names.push_back(u8(h.name));
         }
         return names;
-    }, "Names of registered 3MF handlers. An empty name selects the system default.");
+    }, "Names of the programs this computer opens 3MF files with, for send_to_slicer(). Those that call themselves "
+       "slicers come first; others can be viewers or anything else that was chosen for such a file once. An empty name selects "
+       "the system default.");
     part.def("send_to_slicer", &sendToSlicer, "handler"_a = "",
              "Open the visible bodies as a temporary 3MF in a registered handler or the system default.")
         .def("insert_point_cloud", [](const PyPart& p, py::object path) {

@@ -9,6 +9,7 @@
 #include "doc/Equations.h"
 #include "doc/Materials.h"
 #include "doc/PartExchange.h"
+#include "drawing/Package.h"
 #include "drawing/AutoDrawing.h"
 #include "drawing/DrawingDocument.h"
 #include "drawing/Output.h"
@@ -47,6 +48,7 @@ const char* const kHelp = R"(BrokenLiquid from the command line
   blcli massprops <file>        Volume, area, mass and centre of mass
       --material <name>         for a part that has none
   blcli info <file>             What is in a file, and whether everything in it builds
+      --self-contained          it is a problem too when it uses a file outside its folder
   blcli run <script.py> [...]   Runs a Python script; the rest of the line is its arguments
       --param <name=value>      before the script, as often as needed: bl.params[name] in it
   --param <name=value>          convert, massprops and info: sets a value of the part first, as
@@ -389,7 +391,7 @@ int massProperties(const QString& in, const QString& materialName) {
     return doneWith(d);
 }
 
-int info(const QString& in) {
+int info(const QString& in, bool selfContained) {
     bl::python::HeadlessHost host;
     QString error;
     bl::doc::DocumentBase* d = host.open(in, &error);
@@ -433,6 +435,17 @@ int info(const QString& in) {
             if (dangling > 0) {
                 problems << QStringLiteral("%1: %2 annotation(s) lost what they were attached to").arg(s.name).arg(dangling);
             }
+        }
+    }
+    for (const bl::drawing::UsedFile& used : bl::drawing::usedFiles(*d)) {
+        if (used.missing || !(used.outside || !used.instead.isEmpty())) {
+            continue; // the component says so
+        }
+        const QString path = QDir::toNativeSeparators(used.path);
+        if (selfContained) {
+            problems << QStringLiteral("%1, used by %2, is outside its folder").arg(path, used.usedBy.join(QStringLiteral(", ")));
+        } else {
+            line(QStringLiteral("Outside"), path);
         }
     }
     for (const QString& p : std::as_const(problems)) {
@@ -501,6 +514,7 @@ int main(int argc, char* argv[]) {
     const QCommandLineOption material(QStringLiteral("material"), {}, QStringLiteral("name"));
     const QCommandLineOption param(QStringLiteral("param"), {}, QStringLiteral("name=value"));
     const QCommandLineOption text(QStringLiteral("text"));
+    const QCommandLineOption selfContained(QStringLiteral("self-contained"));
     if (verb == QLatin1String("convert")) {
         cli.addOptions({quality, tolerance, param, text});
     } else if (verb == QLatin1String("drawing")) {
@@ -508,7 +522,7 @@ int main(int argc, char* argv[]) {
     } else if (verb == QLatin1String("massprops")) {
         cli.addOptions({material, param});
     } else if (verb == QLatin1String("info")) {
-        cli.addOption(param);
+        cli.addOptions({param, selfContained});
     } else {
         return wrongUse(QStringLiteral("it has no command %1.").arg(verb));
     }
@@ -540,5 +554,5 @@ int main(int argc, char* argv[]) {
     if (verb == QLatin1String("massprops")) {
         return massProperties(files[0], cli.value(material));
     }
-    return info(files[0]);
+    return info(files[0], cli.isSet(selfContained));
 }

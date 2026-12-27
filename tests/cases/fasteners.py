@@ -224,3 +224,27 @@ def case_a_screw_goes_in_from_outside_the_stack():
             length = float(screw.name.split("x")[1].split("<")[0].split()[0])
             assert length > top - 20 or files[0] == tapped, screw.name
             screw.delete()
+
+
+def case_a_changed_standard_part_is_a_choice():
+    a = bl.new_assembly()
+    a.save(FOLDER + "changed.blasm")
+    first = a.insert_standard("ISO 4762", "M6", 20)
+    path = first.path
+    part = bl.open(path)
+    right = part.volume
+    part.box(30, 30, 30, at=(40, 0))
+    part.save()
+    part.close()
+    changed = os.path.getmtime(path)
+    assert "was changed" in told(lambda: a.insert_standard("ISO 4762", "M6", 20))
+    fresh = a.insert_standard("ISO 4762", "M6", 20, if_changed="new")
+    again = a.insert_standard("ISO 4762", "M6", 20, if_changed="new")
+    assert fresh.path == again.path != path and not fresh.message, (fresh.path, path)
+    same(bl.open(fresh.path).volume, right, 1e-3)
+    assert os.path.getmtime(path) == changed
+    made = a.insert_standard("ISO 4762", "M6", 20, if_changed="replace")
+    assert made.path == path
+    same(bl.open(path).volume, right, 1e-3)
+    assert not told(lambda: a.insert_standard("ISO 4762", "M6", 20))
+    assert "replace" in refused(a.insert_standard, "ISO 4762", "M6", 20, if_changed="keep")

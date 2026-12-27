@@ -13,6 +13,8 @@
 #include <QString>
 #include <QUuid>
 
+#include <QPointer>
+
 #include <memory>
 #include <optional>
 #include <vector>
@@ -25,6 +27,8 @@ public:
 
     virtual doc::DocumentBase* active() = 0;
     virtual std::vector<doc::DocumentBase*> documents() = 0;
+    // Brings one of them to the front.
+    virtual void activate(doc::DocumentBase& document) = 0;
     // A new document; null with `error`.
     virtual doc::DocumentBase* create(doc::DocumentType type, const std::optional<Units>& units, QString* error) = 0;
     // Opens a file, or gives the document it is open in; null with `error`.
@@ -61,6 +65,7 @@ public:
 
     doc::DocumentBase* active() override;
     std::vector<doc::DocumentBase*> documents() override;
+    void activate(doc::DocumentBase& document) override { m_active = &document; }
     doc::DocumentBase* create(doc::DocumentType type, const std::optional<Units>& units, QString* error) override;
     doc::DocumentBase* open(const QString& path, QString* error) override;
     bool save(doc::DocumentBase& document, const QString& path, QString* error) override;
@@ -70,6 +75,7 @@ public:
 private:
     std::unique_ptr<assembly::PartCache> m_cache;
     std::vector<std::unique_ptr<doc::DocumentBase>> m_documents;
+    QPointer<doc::DocumentBase> m_active; // null: the last one
     int m_count = 0;
 };
 

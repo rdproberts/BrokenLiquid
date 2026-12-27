@@ -132,8 +132,15 @@ class AssemblyDocument;
 // Adds `part` to `document` as one undo step ("Insert Standard Part"): its file made in the
 // assembly's standard parts folder, the component placed at `at`, or fitted into `hole`. Fixed if
 // `fixed` says so, or if it is the first component. The new component's id; null with `error`.
+// `changed`: what to do when that file is there and is not the standard's shape any more. It can be used as it is (the
+// component then says so in `instead`), left alone for a new file beside it ("ISO 4762 M6 x 20 (2)"), or made again, for
+// every assembly that uses it.
+enum class IfChanged { Use, New, Replace };
 QUuid insertStandardPart(AssemblyDocument& document, const StandardPart& part,
                          const std::optional<HoleFit>& hole, const Placement& at = {},
-                         std::optional<bool> fixed = std::nullopt, QString* error = nullptr);
+                         std::optional<bool> fixed = std::nullopt, QString* error = nullptr,
+                         IfChanged changed = IfChanged::Use);
+// How the file that is there for `part` differs from the standard; empty if it does not, or there is none.
+QString changedStandardPart(AssemblyDocument& document, const StandardPart& part);
 
 } // namespace bl::assembly
