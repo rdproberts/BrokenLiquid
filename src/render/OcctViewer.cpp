@@ -103,6 +103,20 @@ Aspect_Drawable currentNativeWindow(QWidget* widget) {
 #endif
 }
 
+// The OpenGL context Qt has made current, as the viewer takes it; null when there is none it can use.
+Aspect_RenderingContext currentRenderingContext() {
+#ifdef _WIN32
+    Handle(OpenGl_Context) wrapped = new OpenGl_Context();
+    return wrapped->Init(true) ? wrapped->RenderingContext() : nullptr;
+#else
+    // Not through OpenGl_Context::Init: it asks X11 about the surface that is current as if that were a window.
+    // Qt's is none at this point, and the answer is then read from memory nobody wrote: a crash, or not.
+    const QOpenGLContext* const context = QOpenGLContext::currentContext();
+    const auto* const glx = context ? context->nativeInterface<QNativeInterface::QGLXContext>() : nullptr;
+    return glx ? reinterpret_cast<Aspect_RenderingContext>(glx->nativeContext()) : nullptr;
+#endif
+}
+
 Aspect_VKeyMouse toVKeys(Qt::MouseButtons buttons) {
     Aspect_VKeyMouse keys = Aspect_VKeyMouse_NONE;
     if (buttons & Qt::LeftButton) {
@@ -265,10 +279,10 @@ void OcctViewer::initializeGL() {
     const NCollection_Vec2<int> size(static_cast<int>(width() * ratio), static_cast<int>(height() * ratio));
     const Aspect_Drawable native = currentNativeWindow(this);
 
-    Handle(OpenGl_Context) glCtx = new OpenGl_Context();
-    if (!glCtx->Init(true)) {
+    const Aspect_RenderingContext rendering = currentRenderingContext();
+    if (!rendering) {
         m_glInfo = QStringLiteral("OpenGL context could not be wrapped by the geometry kernel.");
-        spdlog::error("OpenGl_Context::Init failed");
+        spdlog::error("no OpenGL context the viewer can use");
         emit glFailed(m_glInfo);
         return;
     }
@@ -281,7 +295,7 @@ void OcctViewer::initializeGL() {
     }
     window->SetNativeHandle(native);
     window->SetSize(size.x(), size.y());
-    m_view->SetWindow(window, glCtx->RenderingContext());
+    m_view->SetWindow(window, rendering);
 
     NCollection_IndexedDataMap<TCollection_AsciiString, TCollection_AsciiString> info;
     m_view->DiagnosticInformation(info, Graphic3d_DiagnosticInfo_Basic);
