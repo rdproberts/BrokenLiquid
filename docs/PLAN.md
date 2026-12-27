@@ -1048,10 +1048,11 @@ timestamp. SmartScreen reputation builds up over downloads.
 
 ### 10.6 CI/CD (GitHub Actions or similar)
 
-1. Windows runner, restore vcpkg binary cache.
-2. Configure + build (Release and RelWithDebInfo), run unit and regression tests.
-3. Run `windeployqt`, assemble layout, build installer + zip.
-4. Sign (release tags only), upload installer, zip and PDBs as artifacts.
+- **`windows`** (by hand): restores the vcpkg binary cache, builds RelWithDebInfo, runs the tests.
+- **`release`** (for a tag `v<version>`, or by hand without a release): builds the Windows and Linux
+  x86-64 packages with the same scripts as on a PC, keeps the symbols, and puts the packages on a draft
+  release with the notes of `docs/releases/<version>.md` and checksums. A person tries them and
+  publishes the draft ([RELEASING.md](RELEASING.md)). Not there yet: signing, ARM64, macOS.
 
 ### 10.7 System requirements (target)
 

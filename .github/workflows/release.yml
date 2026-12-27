@@ -1,0 +1,232 @@
+name: release
+
+# Builds what people download, for Windows and Linux (docs/RELEASING.md):
+#   - by hand (Actions tab > release > Run workflow): the packages, kept with the run to be tried
+#   - for a tag v<version>: the packages, put on a draft release. Nobody sees a draft: it is published
+#     by hand, once the packages have been tried.
+# The first run builds Qt and OCCT from source, which takes a couple of hours. Run it by hand on the
+# default branch first: a tag can use what that run cached, but not what another tag did.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+
+env:
+  VCPKG_DISABLE_METRICS: "1"
+
+jobs:
+  # Minutes, not hours, until a wrong version is found.
+  version:
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.read.outputs.version }}
+      baseline: ${{ steps.read.outputs.baseline }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Read and compare the version
+        id: read
+        run: |
+          version="$(sed -nE 's/^\s+VERSION ([0-9][^ ]*).*/\1/p' CMakeLists.txt | head -1)"
+          manifest="$(jq -r '."version-string"' vcpkg.json)"
+          fail() { echo "::error::$1"; exit 1; }
+          [[ -n "$version" ]] || fail "CMakeLists.txt has no version"
+          [[ "$version" == "$manifest" ]] || fail "CMakeLists.txt says $version, vcpkg.json $manifest"
+          [[ -s "docs/releases/$version.md" ]] || fail "docs/releases/$version.md has to hold the release notes"
+          if [[ "$GITHUB_REF_TYPE" == tag && "$GITHUB_REF_NAME" != "v$version" ]]; then
+            fail "The tag is $GITHUB_REF_NAME, the version $version"
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "baseline=$(jq -r '."builtin-baseline"' vcpkg.json)" >> "$GITHUB_OUTPUT"
+
+  windows:
+    needs: version
+    runs-on: windows-2022
+    timeout-minutes: 350
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+
+      # Outside the checkout, under short absolute paths: Qt's build trees get long.
+      - name: Choose tool folders
+        run: |
+          "VCPKG_ROOT=$env:RUNNER_TEMP\vcpkg" >> $env:GITHUB_ENV
+          "VCPKG_DEFAULT_BINARY_CACHE=$env:RUNNER_TEMP\vcpkg-cache" >> $env:GITHUB_ENV
+          New-Item -ItemType Directory -Force "$env:RUNNER_TEMP\vcpkg-cache" | Out-Null
+
+      - name: Restore the built libraries
+        id: cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ env.VCPKG_DEFAULT_BINARY_CACHE }}
+          key: vcpkg-${{ runner.os }}-${{ needs.version.outputs.baseline }}-${{ hashFiles('vcpkg*.json', 'cmake/triplets/**', 'cmake/ports/**') }}
+          restore-keys: vcpkg-${{ runner.os }}-${{ needs.version.outputs.baseline }}-
+
+      - name: Set up vcpkg at the baseline
+        run: |
+          git clone --quiet https://github.com/microsoft/vcpkg.git $env:VCPKG_ROOT
+          git -C $env:VCPKG_ROOT checkout --quiet ${{ needs.version.outputs.baseline }}
+          & "$env:VCPKG_ROOT/bootstrap-vcpkg.bat" -disableMetrics
+
+      - name: Build
+        run: ./scripts/build.ps1 -Preset release
+
+      # Also after a failure further on: hours of work are in it.
+      - name: Keep the built libraries
+        if: always() && steps.cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ env.VCPKG_DEFAULT_BINARY_CACHE }}
+          key: ${{ steps.cache.outputs.cache-primary-key }}
+
+      # Hosted runners have no graphics card: the packaged window is started, but shows no model.
+      - name: Package
+        run: |
+          $env:BL_ISCC = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          ./scripts/package.ps1 -Preset release -NoBuild -NoGraphics
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: packages-windows
+          if-no-files-found: error
+          path: |
+            build/package/BrokenLiquid-Setup.exe
+            build/package/*-portable.zip
+
+      # Kept, not published: crash dumps are read with the symbols, winget gets its manifests by hand.
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kept-windows
+          if-no-files-found: error
+          retention-days: 90
+          path: |
+            build/package/*-symbols.zip
+            build/package/winget/
+
+      - name: Upload logs on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: logs-windows
+          if-no-files-found: ignore
+          path: |
+            ${{ env.VCPKG_ROOT }}/buildtrees/**/*.log
+            build/release/vcpkg-manifest-install.log
+            build/package-test/
+
+  linux:
+    needs: version
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install what the build and the packages need
+        run: |
+          sudo bash scripts/linux/setup.sh
+          sudo apt-get install -y -q --no-install-recommends dpkg rpm fuse3 flatpak flatpak-builder libgl1-mesa-dri
+          # Flatpak builds in a sandbox of its own, which Ubuntu does not let programs open by default.
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+          flatpak install --user --noninteractive flathub org.freedesktop.Platform//25.08 org.freedesktop.Sdk//25.08
+
+      - name: Fetch the AppImage tool
+        run: |
+          mkdir -p .toolchain/appimage
+          cd .toolchain/appimage
+          curl -fsSLO https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-x86_64.AppImage
+          curl -fsSLO https://github.com/AppImage/type2-runtime/releases/download/20251108/runtime-x86_64
+          sha256sum --check <<'SUMS'
+          ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0  appimagetool-x86_64.AppImage
+          2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d  runtime-x86_64
+          SUMS
+          chmod +x appimagetool-x86_64.AppImage
+
+      - name: Choose the library cache
+        run: |
+          echo "VCPKG_DEFAULT_BINARY_CACHE=$RUNNER_TEMP/vcpkg-cache" >> "$GITHUB_ENV"
+          mkdir -p "$RUNNER_TEMP/vcpkg-cache"
+
+      - name: Restore the built libraries
+        id: cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ env.VCPKG_DEFAULT_BINARY_CACHE }}
+          key: vcpkg-${{ runner.os }}-${{ needs.version.outputs.baseline }}-${{ hashFiles('vcpkg*.json', 'cmake/triplets/**', 'cmake/ports/**') }}
+          restore-keys: vcpkg-${{ runner.os }}-${{ needs.version.outputs.baseline }}-
+
+      - name: Build
+        run: bash scripts/linux/build.sh linux-release
+
+      - name: Keep the built libraries
+        if: always() && steps.cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ env.VCPKG_DEFAULT_BINARY_CACHE }}
+          key: ${{ steps.cache.outputs.cache-primary-key }}
+
+      - name: Package
+        run: bash scripts/linux/package.sh --no-build --all
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: packages-linux
+          if-no-files-found: error
+          path: |
+            build/package-linux/BrokenLiquid-x86_64.AppImage
+            build/package-linux/BrokenLiquid-*-linux-x86_64.tar.gz
+            build/package-linux/*.deb
+            build/package-linux/*.rpm
+            build/package-linux/*.flatpak
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kept-linux
+          if-no-files-found: error
+          retention-days: 90
+          path: build/package-linux/*-symbols.tar.gz
+
+      - name: Upload logs on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: logs-linux
+          if-no-files-found: ignore
+          path: |
+            .toolchain/vcpkg-linux/buildtrees/**/*.log
+            build/linux-release/vcpkg-manifest-install.log
+            build/package-linux-test/
+
+  draft:
+    if: github.ref_type == 'tag'
+    needs: [version, windows, linux]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: packages-*
+          merge-multiple: true
+          path: files
+      - name: Draft the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          cd files
+          # The names the update check looks for (src/core/Release.cpp).
+          test -s BrokenLiquid-Setup.exe
+          test -s BrokenLiquid-x86_64.AppImage
+          sha256sum -- * > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+          gh release create "$GITHUB_REF_NAME" --draft --verify-tag --title "BrokenLiquid $VERSION" \
+            --notes-file "../docs/releases/$VERSION.md" -- *

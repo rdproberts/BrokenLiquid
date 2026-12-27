@@ -6,6 +6,27 @@ out when it is done, and give a large one its own line in PLAN.md as well.
 
 Numbers are from the development PC, measured at the end of Phase 8 (`bench/results/phase-8.json`).
 
+## 0. The first public version, 0.9.0
+
+A beta, published as an ordinary release so that the update check finds it. It needs less than 1.0:
+
+- **The full sweep on what will be tagged** (section 3, steps 1 to 4), then `pre-release` merged into
+  `main`.
+- **First run of the release workflow** (PLAN.md §10.6, RELEASING.md step 6). It is written for
+  Windows and Linux x86-64 but has not run on GitHub yet: run it by hand, and try the packages it makes.
+- **A clean machine** (RELEASING.md step 5) for those packages.
+- **The tag, and the draft published** (RELEASING.md steps 6 to 8). The notes are in
+  `docs/releases/0.9.0.md`. Then the README and INSTALL.md lose their "coming soon", and an installed
+  copy is asked to look for updates once.
+
+It goes out unsigned, without ARM64 packages (never run on real hardware) and without a Mac version.
+
+**macOS** comes after it, once there is a Mac to try it on: a hosted runner can build it, but nobody
+would have seen it run. To do: build presets and library triplets for Apple silicon and Intel, the
+places that know only Windows and Linux (3D mouse input, the update's target, crash reports, the
+window handed to the 3D view), menus and shortcuts as a Mac has them, an app bundle in a `.dmg` with
+file types and icons, signing and notarising it, and the update of an installed copy.
+
 ## 1. Needed for 1.0
 
 - **Benchmarks on the reference laptop** (PLAN.md §11.5, RELEASING.md step 2). Every number so far
@@ -65,8 +86,6 @@ Numbers are from the development PC, measured at the end of Phase 8 (`bench/resu
 - **A beta channel** (PLAN.md §10.5, release rule 3). The update check reads only the latest stable
   release; builds between releases need their own opt-in channel, or the rule should say there is
   none in 1.0.
-- **Builds on a runner** (PLAN.md §10.6). The Windows workflow only runs by hand; decide whether
-  releases are built there, and add Linux.
 - **Send to Slicer from Python** still waits for the program to open the file, unlike the command
   in the window.
 - **Path-traced rendering** has no benchmark scenario, as it needs a window with graphics.

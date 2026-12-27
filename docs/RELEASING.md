@@ -1,9 +1,11 @@
 # Making a release
 
-Everything up to step 6 happens on one PC; nothing is published before step 7.
+Nothing is published before step 7. GitHub builds the x86-64 packages of step 4 (the `release` workflow,
+step 6) or one PC does; the ARM64 packages are built on a PC.
 
 1. **Version.** Set it in `CMakeLists.txt` (`project(... VERSION ...)`) and `vcpkg.json`. SemVer:
-   `1.2.3`. Versions below 1.0 are betas.
+   `1.2.3`. Versions below 1.0 are betas. Write what is new in `docs/releases/<version>.md`: it is the
+   text of the release, and what the app shows before it updates itself.
 2. **Checks.** `scripts/check.ps1 -All` (every test and benchmark) and `scripts/asan.ps1` have to pass, and the
    benchmarks have to have been run on the reference laptop (PLAN.md 11.5).
 3. **Files of earlier versions** still open: `tests/test_file_compat.cpp` covers one of every file
@@ -46,7 +48,7 @@ Everything up to step 6 happens on one PC; nothing is published before step 7.
 
    | File | What for |
    | --- | --- |
-   | `BrokenLiquid-x86_64.AppImage` | published, always under this name: the update of a running AppImage (needs appimagetool: see Building in the README) |
+   | `BrokenLiquid-x86_64.AppImage` | published, always under this name: the update of a running AppImage (needs appimagetool: see [Building](BUILDING.md#linux)) |
    | `BrokenLiquid-<version>-linux-x86_64.tar.gz` | published |
    | `brokenliquid_<version>-1_amd64.deb` | published for Debian and Ubuntu |
    | `brokenliquid-<version>-1.x86_64.rpm` | published for Fedora |
@@ -54,7 +56,7 @@ Everything up to step 6 happens on one PC; nothing is published before step 7.
    | `BrokenLiquid-<version>-linux-symbols.tar.gz` | kept for crash reports |
    | `SHA256SUMS.txt` | added to the release notes |
 
-   **Linux ARM64.** On x86-64 Ubuntu 24.04 run the two setup scripts in the README. Place
+   **Linux ARM64.** On x86-64 Ubuntu 24.04 run the two setup scripts named in [Building](BUILDING.md). Place
    `appimagetool-aarch64.AppImage` and `runtime-aarch64` in `.toolchain/appimage/`. Run
    `bash scripts/linux/package.sh --arm64 --deb --rpm`. The build runs headless tests with
    QEMU and uses the isolated graphics libraries in `.toolchain/arm64/sysroot`.
@@ -88,14 +90,30 @@ Everything up to step 6 happens on one PC; nothing is published before step 7.
    Use `flatpak uninstall --user io.github.rdproberts.BrokenLiquid` to remove it. The bundle
    allows X11 with shared memory, graphics acceleration, home files and network access for
    the release check.
-6. **Tag** the commit `v<version>`.
-7. **Publish** a GitHub release for the tag with the installer, portable ZIP, AppImage,
+6. **Tag** the commit `v<version>` and push the tag. The `release` workflow
+   (`.github/workflows/release.yml`) checks that the tag, `CMakeLists.txt`, `vcpkg.json` and the notes
+   agree, builds the Windows and Linux x86-64 packages of step 4, and puts them on a **draft** release
+   with the notes and `SHA256SUMS.txt`. Nobody else sees a draft. The symbols and winget manifests stay
+   with the workflow run for 90 days: download and keep them.
+
+   Run the workflow by hand on the default branch before the first tag (Actions > release > Run
+   workflow). It makes the same packages without a release, and keeps the built libraries for the tag's
+   run; without them a run takes a couple of hours. The hosted Windows machine has no graphics card, so
+   try the installer it built on a real one (step 5). To sign the Windows files, build them on the PC
+   with the certificate and put them in the draft in place of the workflow's, with new checksums.
+7. **Publish** the draft once its packages have been tried, or, without the workflow, a new GitHub
+   release for the tag with the installer, portable ZIP, AppImage,
    `.tar.gz`, `.deb`, `.rpm` and `.flatpak`, notes and checksums. Verify the versioned URL in
    the winget installer manifest against the published file. A maintainer can then submit
    the three validated manifests to the winget community repository under
    `manifests/b/BrokenLiquid/BrokenLiquid/<version>/`. Packaging never submits them.
+   With the first release, point the README's Windows button at
+   `releases/latest/download/BrokenLiquid-Setup.exe`, and take out the line under the buttons and the
+   note at the top of [INSTALL.md](INSTALL.md).
 8. **Update feed.** The app's update check (off unless the user turned it on) reads the latest GitHub
-   release: its tag is the version, its text what is shown. Where an update installs itself, the file
+   release: its tag is the version, its text what is shown. GitHub leaves drafts and releases marked as
+   pre-release out of that, so a beta that people should be told about is published as an ordinary
+   release. Where an update installs itself, the file
    it downloads is the asset named `BrokenLiquid-Setup.exe` (Windows) or `BrokenLiquid-x86_64.AppImage`
    (Linux) on x86-64. On ARM64 the corresponding names are `BrokenLiquid-arm64-Setup.exe`
    and `BrokenLiquid-aarch64.AppImage`. Windows reports the native machine even when running

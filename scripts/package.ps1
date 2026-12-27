@@ -25,11 +25,14 @@
     ./scripts/package.ps1 -Preset windows-arm64
 .EXAMPLE
     ./scripts/package.ps1 -NoBuild -NoInstaller
+.EXAMPLE
+    ./scripts/package.ps1 -NoGraphics   # without OpenGL 3.3, as on a hosted runner: the window opens no part
 #>
 param(
     [string]$Preset = '',
     [switch]$NoBuild,
-    [switch]$NoInstaller
+    [switch]$NoInstaller,
+    [switch]$NoGraphics
 )
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
@@ -186,7 +189,7 @@ print("made with", sys.version.split()[0])
         if ($env:QT_QPA_PLATFORM -eq 'offscreen') {
             # Opening a file waits for the first rendered frame. Offscreen, build a part in the window.
             $smoke += '--smoke-demo', 'part-export'
-        } else {
+        } elseif (-not $NoGraphics) {
             $smoke += "`"$(Join-Path $test 'test.blpart')`""
         }
         $app = Start-Process (Join-Path $stage 'BrokenLiquid.exe') -WindowStyle Hidden -ArgumentList $smoke -PassThru
