@@ -1,5 +1,6 @@
 #include "ui/HomePage.h"
 
+#include "assistant/Connection.h"
 #include "bl/Version.h"
 #include "core/Settings.h"
 #include "core/Units.h"
@@ -19,10 +20,12 @@
 #include <QFrame>
 #include <QGridLayout>
 #include <QHBoxLayout>
+#include <QKeyEvent>
 #include <QLabel>
 #include <QListWidget>
 #include <QMenu>
 #include <QPainter>
+#include <QPlainTextEdit>
 #include <QPointer>
 #include <QPushButton>
 #include <QScrollArea>
@@ -136,6 +139,8 @@ HomePage::HomePage(CommandRegistry& registry, QWidget* parent) : QWidget(parent)
     m_firstRun = makeFirstRun();
     column->addWidget(m_firstRun);
     column->addWidget(makeActions());
+    m_ai = makeAi();
+    column->addWidget(m_ai);
 
     auto* row = new QHBoxLayout();
     row->setSpacing(18);
@@ -169,8 +174,139 @@ QWidget* HomePage::makeActions() {
         button->setMinimumSize(132, 96);
         layout->addWidget(button);
     }
+    m_aiButton = new QToolButton(box);
+    m_aiButton->setObjectName(QStringLiteral("HomeAction"));
+    m_aiButton->setText(tr("Work with AI"));
+    m_aiButton->setToolTip(tr("Say what you want to make, and watch an AI assistant model it here"));
+    m_aiButton->setIcon(icon(QStringLiteral("ai")));
+    m_aiButton->setToolButtonStyle(Qt::ToolButtonTextUnderIcon);
+    m_aiButton->setIconSize(QSize(40, 40));
+    m_aiButton->setMinimumSize(132, 96);
+    m_aiButton->setCheckable(true);
+    connect(m_aiButton, &QToolButton::clicked, this, [this](bool open) {
+        Settings::global().set("home.ai", open);
+        showAi();
+        if (open && m_aiAsk->isVisibleTo(this)) {
+            m_prompt->setFocus();
+        }
+    });
+    layout->addWidget(m_aiButton);
     layout->addStretch(1);
     return box;
+}
+
+QWidget* HomePage::makeAi() {
+    QFrame* frame = card(tr("Work with AI"), this);
+    auto* column = static_cast<QVBoxLayout*>(frame->layout());
+    const auto words = [](const QString& text, QWidget* parent) {
+        auto* label = new QLabel(text, parent);
+        label->setObjectName(QStringLiteral("HomeTips"));
+        label->setWordWrap(true);
+        return label;
+    };
+
+    // With a model: what to make, and off it goes.
+    m_aiAsk = new QWidget(frame);
+    auto* ask = new QVBoxLayout(m_aiAsk);
+    ask->setContentsMargins(0, 0, 0, 0);
+    ask->setSpacing(8);
+    m_prompt = new QPlainTextEdit(m_aiAsk);
+    m_prompt->setObjectName(QStringLiteral("HomePrompt"));
+    m_prompt->setAccessibleName(tr("What to make"));
+    m_prompt->setPlaceholderText(tr("What should it make? For example: a 60 × 40 mm bracket, 5 mm thick, with two 6 mm holes and rounded corners"));
+    m_prompt->setTabChangesFocus(true);
+    m_prompt->setFixedHeight(m_prompt->fontMetrics().lineSpacing() * 3 + 18);
+    m_prompt->installEventFilter(this);
+    ask->addWidget(m_prompt);
+    auto* row = new QHBoxLayout();
+    m_aiModel = new QLabel(m_aiAsk);
+    m_aiModel->setObjectName(QStringLiteral("PaneHint"));
+    m_aiModel->setTextFormat(Qt::PlainText);
+    m_aiModel->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    row->addWidget(m_aiModel, 1);
+    auto* app = new QPushButton(tr("Connect an AI App…"), m_aiAsk);
+    app->setObjectName(QStringLiteral("HomeSecondary"));
+    connect(app, &QPushButton::clicked, this, [this] { m_registry.trigger(QStringLiteral("help.assistant")); });
+    row->addWidget(app);
+    auto* change = new QPushButton(tr("Change Model…"), m_aiAsk);
+    change->setObjectName(QStringLiteral("HomeSecondary"));
+    connect(change, &QPushButton::clicked, this, &HomePage::aiSetupRequested);
+    row->addWidget(change);
+    m_send = new QPushButton(tr("Start"), m_aiAsk);
+    m_send->setObjectName(QStringLiteral("HomePrimary"));
+    m_send->setEnabled(false);
+    connect(m_send, &QPushButton::clicked, this, &HomePage::sendPrompt);
+    connect(m_prompt, &QPlainTextEdit::textChanged, this, [this] { m_send->setEnabled(!m_prompt->toPlainText().trimmed().isEmpty()); });
+    row->addWidget(m_send);
+    ask->addLayout(row);
+    column->addWidget(m_aiAsk);
+
+    // Without one: the two ways there are.
+    m_aiStart = new QWidget(frame);
+    auto* start = new QGridLayout(m_aiStart);
+    start->setContentsMargins(0, 0, 0, 0);
+    start->setHorizontalSpacing(18);
+    start->setVerticalSpacing(8);
+    start->addWidget(words(tr("Say what you want in your own words, and watch it being modelled here step by step. Every step can be "
+                              "undone. BrokenLiquid brings no AI of its own: choose whose to use."), m_aiStart), 0, 0, 1, 2);
+    const auto way = [&](int at, const QString& text, const QString& about, const char* name) {
+        auto* button = new QPushButton(text, m_aiStart);
+        button->setObjectName(QString::fromLatin1(name));
+        start->addWidget(words(about, m_aiStart), 1, at, Qt::AlignTop);
+        start->addWidget(button, 2, at, Qt::AlignLeft);
+        start->setColumnStretch(at, 1);
+        return button;
+    };
+    connect(way(0, tr("Connect an AI App…"), tr("<b>An AI app you already have.</b> If it can use MCP servers, it can work in this "
+                                                 "window. You go on writing in that app."), "HomePrimary"),
+            &QPushButton::clicked, this, [this] { m_registry.trigger(QStringLiteral("help.assistant")); });
+    connect(way(1, tr("Choose a Model…"), tr("<b>A model on this PC or online.</b> Give the address of a model server, with a key if it "
+                                              "needs one, and write to it right here."), "HomeSecondary"),
+            &QPushButton::clicked, this, &HomePage::aiSetupRequested);
+    column->addWidget(m_aiStart);
+    return frame;
+}
+
+void HomePage::showAi() {
+    const bool open = Settings::global().get<bool>("home.ai", false);
+    const auto config = assistant::Config::read(Settings::global());
+    const bool ready = config.problem().isEmpty();
+    m_aiButton->setChecked(open);
+    m_ai->setVisible(open);
+    m_aiAsk->setVisible(ready);
+    m_aiStart->setVisible(!ready);
+    if (ready) {
+        m_aiModel->setText(tr("%1 · %2").arg(config.model, config.local() ? tr("on this PC") : config.base.host()));
+    }
+}
+
+void HomePage::askAi(const QString& text) {
+    Settings::global().set("home.ai", true);
+    showAi();
+    if (!text.isEmpty()) {
+        m_prompt->setPlainText(text);
+    }
+}
+
+void HomePage::sendPrompt() {
+    const QString text = m_prompt->toPlainText().trimmed();
+    if (text.isEmpty()) {
+        return;
+    }
+    m_prompt->clear();
+    emit aiPrompt(text);
+}
+
+// Enter sends, Shift+Enter begins a new line, as in the Assistant panel.
+bool HomePage::eventFilter(QObject* target, QEvent* event) {
+    if (target == m_prompt && event->type() == QEvent::KeyPress) {
+        const auto* key = static_cast<QKeyEvent*>(event);
+        if ((key->key() == Qt::Key_Return || key->key() == Qt::Key_Enter) && !key->modifiers().testFlag(Qt::ShiftModifier)) {
+            sendPrompt();
+            return true;
+        }
+    }
+    return QWidget::eventFilter(target, event);
 }
 
 QWidget* HomePage::makeRecent() {
@@ -338,6 +474,7 @@ void HomePage::settingsWereChanged() {
 
 void HomePage::refresh() {
     m_firstRun->setVisible(!Settings::global().get<bool>("app.firstRunDone", false));
+    showAi();
 
     // Pinned files first, then the others.
     const auto pinned = Settings::global().get<std::vector<std::string>>("files.pinned", {});

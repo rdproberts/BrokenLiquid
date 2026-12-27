@@ -788,6 +788,10 @@ Shown after the splash unless a file was opened from Explorer.
 
 - **Home:** large buttons for New Part, New Assembly, New Drawing, Open; a grid of recent files with
   thumbnails (read from the file's embedded `thumb.png`, in the background).
+- **Work with AI:** a fifth button opens a card below the others and closes it again. With a model chosen
+  (Options > Assistant) it is a box to write in: what is written goes to the Assistant panel, which
+  opens beside the model. Without one it offers the two ways there are: connecting an AI app that
+  speaks MCP (6.13), or choosing a model on this PC or online.
 - **Recent:** one click opens; right-click to pin, remove from the list or open the folder. Files that
   are gone are greyed.
 - **Learn:** built-in interactive tutorials (first part, first assembly, first drawing), keyboard

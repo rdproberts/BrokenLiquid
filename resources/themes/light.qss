@@ -121,6 +121,7 @@ QToolButton#HomeAction {
     background: #FFFFFF; border: 1px solid #DCE3EA; border-radius: 8px; padding: 10px; color: #1B2633; font-size: 12px;
 }
 QToolButton#HomeAction:hover { background: #E3F6FB; border-color: #22C3E6; }
+QToolButton#HomeAction:checked { background: #E3F6FB; border-color: #22C3E6; }
 QToolButton#HomeAction:disabled { color: #9AA7B6; background: #F5F7F9; }
 QListWidget#HomeRecent { background: transparent; border: none; color: #1B2633; outline: none; }
 QListWidget#HomeRecent::item { padding: 4px; border-radius: 6px; }
@@ -135,6 +136,9 @@ QPushButton#HomePrimary {
     background: #22C3E6; color: #0E1A2B; border: none; border-radius: 4px; padding: 6px 18px; font-weight: 600;
 }
 QPushButton#HomePrimary:hover { background: #4FD2EE; }
+QPushButton#HomePrimary:disabled { background: #DCE3EA; color: #7C8A9A; }
+QPushButton#HomeSecondary { color: #1F3A5A; background: #FFFFFF; border: 1px solid #C3CEDA; border-radius: 4px; padding: 5px 17px; font-weight: 600; }
+QPushButton#HomeSecondary:hover { border-color: #22C3E6; }
 QToolButton#StatusUnits { padding: 0 8px; border: none; color: #3A4A5C; }
 QToolButton#StatusUnits:hover { background: #E3F6FB; }
 

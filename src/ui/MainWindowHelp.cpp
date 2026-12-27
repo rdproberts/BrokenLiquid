@@ -649,6 +649,8 @@ void MainWindow::showAssistantSetup() {
     text->setFixedHeight(text->fontMetrics().lineSpacing() * 11);
     layout->addWidget(text);
     auto* other = new QLabel(tr("<p>Or, where an assistant takes a command line:<br><code>%1</code></p>"
+                                "<p>Then say there what you want, for example: <i>In BrokenLiquid, make a 60 × 40 mm bracket, 5 mm "
+                                "thick, with two 6 mm holes.</i></p>"
                                 "<p>While BrokenLiquid is open, the assistant works in this window and you see each step; "
                                 "BrokenLiquid asks you first. Each step is one undo step, and Esc stops it. Otherwise it "
                                 "works on its own, without a window.</p>")

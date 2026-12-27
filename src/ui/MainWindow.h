@@ -143,7 +143,8 @@ public:
     // What an assistant asks for through the MCP server (AssistantLink, PLAN.md 6.13): Python, run as
     // a script is (one undo step for each document it changes; Esc stops it), and a picture of the
     // active document.
-    mcp::Reply runForAssistant(const QString& code);
+    // `showConsole`: the console opens to show the code; the Assistant panel shows it itself.
+    mcp::Reply runForAssistant(const QString& code, bool showConsole = true);
     mcp::Reply pictureForAssistant(const mcp::Shot& shot);
 
     // CommandHost
@@ -506,6 +507,7 @@ private:
     };
     std::vector<ScriptDocument> m_scriptDocuments; // while a script runs
     int m_scriptDepth = 0;
+    bool m_consoleStaysHidden = false; // what is written does not open it
     QString m_scriptFolder; // the console's current folder
     AssistantLink* m_assistants = nullptr;
     AssistantPanel* m_assistantPanel = nullptr;

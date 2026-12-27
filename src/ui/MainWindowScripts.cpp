@@ -31,6 +31,7 @@
 #include <QPushButton>
 #include <QTemporaryDir>
 #include <QTimer>
+#include <QScopedValueRollback>
 #include <QStandardPaths>
 #include <QStringList>
 #include <QTabWidget>
@@ -216,7 +217,7 @@ void MainWindow::registerScriptCommands() {
     m_assistants->listen();
 }
 
-mcp::Reply MainWindow::runForAssistant(const QString& code) {
+mcp::Reply MainWindow::runForAssistant(const QString& code, bool showConsole) {
     if (m_scriptDepth > 0) {
         return {tr("A script is running in BrokenLiquid. Try again when it is done."), true, {}};
     }
@@ -228,6 +229,7 @@ mcp::Reply MainWindow::runForAssistant(const QString& code) {
     bool ran = false;
     python::Interpreter& python = python::Interpreter::instance();
     showStatus(tr("An assistant is working. Hold Esc to stop it."), 0);
+    const QScopedValueRollback stays(m_consoleStaysHidden, !showConsole);
     runPython(tr("Assistant"), m_scriptFolder, [&] {
         ran = true;
         QString shown; // what the assistant runs is in the console, as if typed there
@@ -260,7 +262,7 @@ mcp::Reply MainWindow::pictureForAssistant(const mcp::Shot& shot) {
 }
 
 void MainWindow::writeConsole(const QString& text, bool error) {
-    if (!m_consoleDock->isVisible()) {
+    if (!m_consoleDock->isVisible() && !m_consoleStaysHidden) {
         showConsole(true); // a script has something to say
     }
     console().write(text, error);

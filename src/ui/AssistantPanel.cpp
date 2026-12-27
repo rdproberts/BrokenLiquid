@@ -26,7 +26,7 @@ namespace {
 class WindowTools final : public mcp::Backend {
 public:
     explicit WindowTools(MainWindow& window) : m_window(window) {}
-    mcp::Reply python(const QString& code) override { return m_window.runForAssistant(code); }
+    mcp::Reply python(const QString& code) override { return m_window.runForAssistant(code, false); }
     mcp::Reply picture(const mcp::Shot& shot) override { return m_window.pictureForAssistant(shot); }
     QString where() const override { return QObject::tr("in the active window"); }
 
@@ -240,6 +240,15 @@ void AssistantPanel::refresh() {
     m->setup->setText(c.problem());
     m->setup->setVisible(!c.problem().isEmpty());
     m->busy(false);
+}
+
+void AssistantPanel::ask(const QString& text) {
+    // What was begun here is kept: the new text goes below it, and the user sends both.
+    const QString draft = m->input->toPlainText().trimmed();
+    m->input->setPlainText(draft.isEmpty() ? text : draft + QLatin1Char('\n') + text);
+    if (draft.isEmpty()) {
+        m->submit();
+    }
 }
 
 bool AssistantPanel::eventFilter(QObject* target, QEvent* event) {

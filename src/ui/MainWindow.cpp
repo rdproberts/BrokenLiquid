@@ -5,6 +5,7 @@
 #include "assembly/AssemblyExchange.h"
 #include "assembly/AssemblyFile.h"
 #include "assembly/Urdf.h"
+#include "assistant/DemoServer.h"
 #include "python/Host.h"
 #include "ui/AnalysisCommand.h"
 #include "ui/AssemblyTreePanel.h"
@@ -1438,6 +1439,11 @@ void MainWindow::buildCentral() {
     connect(m_documents, &QTabWidget::currentChanged, this,
             [this](int index) { setActiveView(qobject_cast<DocumentView*>(m_documents->widget(index))); });
 
+    connect(m_home, &HomePage::aiPrompt, this, [this](const QString& text) {
+        showAssistantPanel();
+        m_assistantPanel->ask(text);
+    });
+    connect(m_home, &HomePage::aiSetupRequested, this, [this] { showOptions(false, true); });
     m_central->addWidget(m_home);
     m_central->addWidget(m_documents);
     setCentralWidget(m_central);
@@ -3628,6 +3634,11 @@ void MainWindow::showAssistantPanel() {
     if (!m_assistantPanel) {
         m_assistantPanel = new AssistantPanel(*this, [this] { showOptions(false, true); });
         addDockWidget(Qt::RightDockWidgetArea, m_assistantPanel);
+        if (auto* resources = findChild<QDockWidget*>(QStringLiteral("ResourceDock"))) { // below it, as for a tutorial
+            splitDockWidget(m_assistantPanel, resources, Qt::Vertical);
+            resizeDocks({m_assistantPanel, resources}, {460, std::max(120, height() - 660)}, Qt::Vertical);
+        }
+        resizeDocks({m_assistantPanel}, {360}, Qt::Horizontal);
     }
     m_assistantPanel->show();
     m_assistantPanel->raise();
@@ -4025,6 +4036,24 @@ void MainWindow::runDemo(const QString& demo) {
     }
     if (demo.startsWith(QLatin1String("help"))) {
         runHelpDemo(demo);
+        return;
+    }
+    if (demo.startsWith(QLatin1String("home-ai"))) { // no model yet; -model: with one; -send: and what it makes
+        if (demo != QLatin1String("home-ai")) {
+            auto* server = new assistant::DemoServer(this);
+            server->box();
+            Settings::global().set("assistant.base", server->address().toString().toStdString());
+            Settings::global().set("assistant.model", std::string("test"));
+        }
+        m_home->askAi(demo == QLatin1String("home-ai") ? QString() : QStringLiteral("Make a 40 × 30 × 20 mm box and check its volume."));
+        if (demo == QLatin1String("home-ai-send")) {
+            QKeyEvent enter(QEvent::KeyPress, Qt::Key_Return, Qt::NoModifier);
+            QApplication::sendEvent(m_home->findChild<QWidget*>(QStringLiteral("HomePrompt")), &enter);
+            QTimer::singleShot(2000, this, [this] {
+                const doc::Document* d = activeDocument();
+                spdlog::info("demo home-ai-send: {} features", d ? d->model().features.size() : 0);
+            });
+        }
         return;
     }
     if (demo.isEmpty() || !m_activeView) {
@@ -6226,7 +6255,8 @@ void MainWindow::runSmokeTest(const QString& pngPath, const QString& demo) {
             }
             // Drawing demos click on the sheet once it is shown.
             const int work = demo == QLatin1String("part-primitives") ? 5000
-                           : demo.startsWith(QLatin1String("drawing")) || demo.startsWith(QLatin1String("assistant")) ? 3000
+                           : demo.startsWith(QLatin1String("drawing")) || demo.startsWith(QLatin1String("assistant")) ||
+                                     demo == QLatin1String("home-ai-send") ? 3000
                                                                                                             : 900;
             QTimer::singleShot(settle + work, this, [this, pngPath] {
                 QWidget* popup = QApplication::activePopupWidget();
