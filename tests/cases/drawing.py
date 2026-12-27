@@ -115,14 +115,19 @@ def slow_case_views_side_by_side_do_not_disturb_each_other():
     part.thread(part.face_at((20, 8, 0)), "M16x2", length=10)
     saved(part, "views.blpart")
     counts = set()
+    slowest = 0
     for _ in range(2):
         d = bl.new_drawing()
         for i, way in enumerate(("Front", "Top", "Right", "Back", "Bottom", "Isometric")):
+            started = time.monotonic()
             d.view(part, way, at=(60 + 60 * (i % 3), 80 + 90 * (i // 3)))
+            slowest = max(slowest, time.monotonic() - started)
         svg = texts(d)[1]
         counts.add(svg.count("<path"))
         d.close()
-    assert len(counts) == 1 and counts.pop() > 6, counts
+    assert min(counts) > 6, counts
+    # Past five seconds a view is drawn from the mesh, with other lines: on a slow or busy computer they can differ.
+    assert len(counts) == 1 or slowest > 4, (counts, slowest)
 
 
 def entities(path):

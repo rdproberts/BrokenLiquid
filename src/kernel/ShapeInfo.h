@@ -19,7 +19,7 @@ struct ShapeStats {
     int vertices = 0;
     double volume = 0.0;    // model units^3
     double area = 0.0;      // model units^2
-    double bbox[6] = {};    // xmin, ymin, zmin, xmax, ymax, zmax
+    std::array<double, 6> bbox{}; // xmin, ymin, zmin, xmax, ymax, zmax. No plain array: `auto` makes a pointer of one
     bool valid = false;     // BRepCheck_Analyzer result
 };
 

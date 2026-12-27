@@ -183,8 +183,12 @@ NamedShape bevel(NamedShape shape, const gp_Pln& plane, double span, const std::
     BRepPrimAPI_MakeBox box(gp_Ax2(origin, axes.Direction(), axes.XDirection()), 2*span, 2*span, span);
     NamedShape tool{box.Shape()};
     tool.add(box.BottomFace(), name);
-    auto out = cut(shape, tool);
-    check(!out.isNull() && (!required || !out.find(name).empty()), "The angled cut does not cross the member.");
+    std::string why;
+    auto out = cut(shape, tool, &why);
+    if (out.isNull()) {
+        throw std::runtime_error("The angled cut failed: " + why + ".");
+    }
+    check(!required || !out.find(name).empty(), "The angled cut does not cross the member.");
     return out;
 }
 

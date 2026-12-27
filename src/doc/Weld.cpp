@@ -27,7 +27,7 @@ StockSection custom(const sketch::Sketch& sketch, const QString& file) {
     if (profile.faces.size() != 1) {
         throw std::runtime_error("Draw one closed section with closed loops for any openings.");
     }
-    const auto box = kernel::computeStats(profile.faces.front()).bbox;
+    const auto box = kernel::shapeBounds(profile.faces.front());
     StockSection s;
     s.name = QFileInfo(file).completeBaseName().toStdString();
     s.shape = "sketch";

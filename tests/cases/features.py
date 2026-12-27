@@ -4,7 +4,8 @@ def case_a_round_as_wide_as_the_wall_does_not_crash():
     rim = [e for e in part.edges() if abs(e.middle[2] - 20) < 1e-6 and (abs(abs(e.middle[0]) - 30) < 1e-6 or abs(abs(e.middle[1]) - 20) < 1e-6)]
     assert len(rim) == 4
     try:
-        part.fillet(rim, 2)
+        part.fillet(rim, 2)  # the library may take it or give up on it, by the system it runs on
+        part.undo()
     except bl.Error:
         pass
     part.fillet(rim, 1)  # the program is in order still

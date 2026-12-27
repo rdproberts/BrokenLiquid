@@ -1,5 +1,7 @@
-#include "kernel/ShapeInfo.h"
+#include "kernel/Faults.h"
+#include "kernel/Features.h"
 #include "kernel/Import.h"
+#include "kernel/ShapeInfo.h"
 
 #include <BRepAlgoAPI_Cut.hxx>
 #include <BRepPrimAPI_MakeBox.hxx>
@@ -29,6 +31,42 @@ TopoDS_Shape blockWithHole() {
 }
 
 } // namespace
+
+// Reads through a reference that is not there, as the modelling library does on some shapes.
+int* volatile s_nowhere = nullptr;
+#ifdef _MSC_VER
+__declspec(noinline)
+#else
+__attribute__((noinline))
+#endif
+void fault() { *s_nowhere = 1; }
+
+TEST(Faults, AFaultIsAFailureAndLeavesNothingBehind) {
+    std::string what;
+    for (int i = 0; i < 2; ++i) { // the second as well as the first
+        what.clear();
+        EXPECT_FALSE(bl::kernel::catchingFaults(
+            [] {
+                const bl::kernel::TimeLimit none(0.0);
+                fault();
+            },
+            &what));
+        EXPECT_FALSE(what.empty());
+    }
+    // One inside another: only the inner work is lost.
+    bool wentOn = false;
+    EXPECT_TRUE(bl::kernel::catchingFaults(
+        [&] {
+            std::string inner;
+            wentOn = !bl::kernel::catchingFaults(fault, &inner);
+        },
+        &what));
+    EXPECT_TRUE(wentOn);
+    // The limit of the work that faulted, long over, does not stop what comes after it.
+    std::string error;
+    const bl::kernel::NamedShape a{BRepPrimAPI_MakeBox(10.0, 10.0, 10.0).Shape()}, b{BRepPrimAPI_MakeBox(5.0, 5.0, 20.0).Shape()};
+    EXPECT_FALSE(bl::kernel::cut(a, b, &error).isNull()) << error;
+}
 
 TEST(ShapeInfo, BoxStats) {
     const auto s = bl::kernel::computeStats(BRepPrimAPI_MakeBox(10.0, 20.0, 30.0).Shape());

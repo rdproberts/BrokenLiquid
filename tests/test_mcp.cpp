@@ -6,6 +6,7 @@
 #include "mcp/Server.h"
 #include "mcp/Window.h"
 
+#include <QDir>
 #include <QFile>
 #include <QImage>
 #include <QTemporaryDir>
@@ -209,6 +210,23 @@ TEST_P(McpAcceptance, Phase8) {
 }
 INSTANTIATE_TEST_SUITE_P(Models, McpAcceptance, testing::ValuesIn(bl::bench::acceptanceNames),
                          [](const auto& info) { return std::string(info.param); });
+
+#ifndef _WIN32
+// Where a folder can be deleted while a program works in it.
+TEST(Mcp, InspectWithoutAWorkingFolder) {
+    const QString before = QDir::currentPath();
+    {
+        QTemporaryDir gone;
+        ASSERT_TRUE(QDir::setCurrent(gone.path()));
+    }
+    mcp::HeadlessBackend backend;
+    mcp::Server server(backend, {});
+    const auto reply = call(server, "inspect");
+    QDir::setCurrent(before.isEmpty() ? QDir::rootPath() : before);
+    EXPECT_FALSE(reply.value("isError").toBool()) << textOf(reply).toStdString();
+    EXPECT_TRUE(textOf(reply).contains(QLatin1String("give whole paths"))) << textOf(reply).toStdString();
+}
+#endif
 
 TEST(Mcp, AHeadlessSession) {
     needFonts();

@@ -9,6 +9,7 @@
 
 #include <gtest/gtest.h>
 
+#include <QDateTime>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -2749,6 +2750,14 @@ TEST_F(Python, PluginsAreFoundRunAndReadAgain) {
     write(QStringLiteral("plugins/gears/sizes.py"), "TEETH = 24\n");
     EXPECT_TRUE(python.runPlugin(found[1], found[1].commands[0])) << s_errors.toStdString();
     EXPECT_EQ(s_output, QStringLiteral("teeth 12\nteeth 24\n"));
+    // An older file in place of a newer one is a change too.
+    write(QStringLiteral("plugins/gears/sizes.py"), "TEETH = 36\n");
+    QFile sizes(folder.filePath(QStringLiteral("plugins/gears/sizes.py")));
+    ASSERT_TRUE(sizes.open(QIODevice::ReadWrite));
+    ASSERT_TRUE(sizes.setFileTime(QDateTime::currentDateTime().addYears(-1), QFileDevice::FileModificationTime));
+    sizes.close();
+    EXPECT_TRUE(python.runPlugin(found[1], found[1].commands[0])) << s_errors.toStdString();
+    EXPECT_TRUE(s_output.endsWith(QStringLiteral("teeth 24\nteeth 36\n"))) << s_output.toStdString();
     write(QStringLiteral("plugins/gears/main.py"), "def other(): pass\n");
     EXPECT_FALSE(python.runPlugin(found[1], found[1].commands[0]));
     EXPECT_TRUE(s_errors.contains(QStringLiteral("AttributeError"))) << s_errors.toStdString();

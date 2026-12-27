@@ -5,6 +5,7 @@ Every function of a case file whose name starts with case_ is one test (test_pyt
 import math
 import os
 import shutil
+import time
 
 NAN, INF = float("nan"), float("inf")
 

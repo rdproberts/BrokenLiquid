@@ -217,8 +217,7 @@ static ShapeStats statsOf(const TopoDS_Shape& shape) {
     surfaceProperties(shape, sprops);
     s.area = sprops.Mass();
 
-    const std::array<double, 6> box = boxOf(shape);
-    std::copy(box.begin(), box.end(), s.bbox);
+    s.bbox = boxOf(shape);
 
     BRepCheck_Analyzer analyzer(shape, true, true); // in parallel
     s.valid = analyzer.IsValid();

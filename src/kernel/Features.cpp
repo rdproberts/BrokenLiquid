@@ -3235,6 +3235,12 @@ TimeLimit::TimeLimit(double seconds) : m_outer(t_limitEnd) {
 TimeLimit::~TimeLimit() { t_limitEnd = m_outer; }
 bool TimeLimit::ranOut() const { return std::chrono::steady_clock::now() > *t_limitEnd; }
 
+OperationClocks::OperationClocks() : m_start(t_operationStart), m_limitEnd(t_limitEnd) {}
+void OperationClocks::restore() const {
+    t_operationStart = m_start;
+    t_limitEnd = m_limitEnd;
+}
+
 namespace {
 
 // The edge two faces of a shape share, if they share exactly one.

@@ -1621,7 +1621,9 @@ SizeHint largestThatWorks(double wanted, double took, double step, const std::fu
     const auto late = [&started] { return std::chrono::steady_clock::now() - started > std::chrono::duration<double>(kLookSeconds); };
     const auto fits = [&works](double size) {
         try {
-            return works(size);
+            bool well = false;
+            std::string fault;
+            return kernel::catchingFaults([&] { well = works(size); }, &fault) && well;
         } catch (const Standard_Failure&) {
             return false;
         } catch (const std::exception&) {

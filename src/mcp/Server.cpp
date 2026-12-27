@@ -77,7 +77,11 @@ def _bl_inspect(asked):
         return path[len(folder) + 1:] if inside else path
 
     documents = bl.documents()
-    print(f"Working folder (where relative paths start): {os.getcwd()}")
+    try:
+        folder = os.getcwd()
+    except OSError:  # deleted, which some systems allow
+        folder = "none, the one there was is gone: give whole paths"
+    print(f"Working folder (where relative paths start): {folder}")
     if not documents:
         print("No document is open: bl.new_part(), bl.new_assembly(), bl.new_drawing() or bl.open(path) makes one.")
         return

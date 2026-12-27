@@ -5,7 +5,8 @@
 // the operation fails with a message instead of the program ending. On Windows the file that catches
 // it has to be built with /EHa (CMakeLists.txt); others use catchingFaults(), which is. Elsewhere the
 // geometry kernel's signal handlers jump back to the OCC_CATCH_SIGNALS of the caller, which throws an
-// OSD_Signal.
+// OSD_Signal. That jump goes past every `catch` and destructor on the way: what has to be put back after
+// a fault is put back by catchingFaults(), and whoever wants to go on after one calls that.
 
 #include <functional>
 #include <stdexcept>

@@ -1,7 +1,12 @@
+#if !defined(_WIN32) && !defined(OCC_CONVERT_SIGNALS)
+#define OCC_CONVERT_SIGNALS // as the geometry kernel is built there: without it OCC_CATCH_SIGNALS is nothing, and a fault ends the program
+#endif
 #ifdef _MSC_VER
 #define NOMINMAX
 #endif
 #include "kernel/Faults.h"
+
+#include "kernel/Features.h"
 
 #include <OSD_Signal.hxx>
 #include <Standard_ErrorHandler.hxx>
@@ -23,6 +28,7 @@ void FaultsAsExceptions::translate(unsigned int code, struct _EXCEPTION_POINTERS
 #endif
 
 bool catchingFaults(const std::function<void()>& work, std::string* what) {
+    const OperationClocks clocks;
     try {
         const FaultsAsExceptions guard;
         [&] {
@@ -35,6 +41,7 @@ bool catchingFaults(const std::function<void()>& work, std::string* what) {
     } catch (const OSD_Signal& s) {
         *what = s.what();
     }
+    clocks.restore();
 #ifdef _MSC_VER
     if (FaultsAsExceptions::overflowed()) {
         _resetstkoflw(); // the guard page again, or the next deep call ends the program

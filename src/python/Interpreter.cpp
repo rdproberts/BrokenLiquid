@@ -386,16 +386,18 @@ def run_plugin(folder, id, call):
         package.__path__ = [folder]
         sys.modules.setdefault("brokenliquid_plugins", package)
         own = "brokenliquid_plugins." + id
-        latest = 0
+        now = []  # what is in its files: their times say nothing of an older file put in place of a newer one
         for where, _, files in os.walk(os.path.join(folder, id)):
             for name in files:
                 if name.endswith(".py"):
-                    latest = max(latest, os.stat(os.path.join(where, name)).st_mtime_ns)
-        if _changed.get(id, latest) != latest:
+                    with open(os.path.join(where, name), "rb") as file:
+                        now.append((file.name, hash(file.read())))
+        now.sort()
+        if _changed.get(id, now) != now:
             for name in [n for n in sys.modules if n == own or n.startswith(own + ".")]:
                 del sys.modules[name]
             importlib.invalidate_caches()
-        _changed[id] = latest
+        _changed[id] = now
         module, _, function = call.partition(":")
         getattr(importlib.import_module(own + "." + module), function)()
         return True

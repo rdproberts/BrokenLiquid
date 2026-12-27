@@ -47,6 +47,15 @@ public:
 private:
     std::optional<std::chrono::steady_clock::time_point> m_outer;
 };
+// When this thread's operation started and when its TimeLimit ends, to put back after a fault (Faults.h).
+class OperationClocks {
+public:
+    OperationClocks();
+    void restore() const;
+
+private:
+    std::optional<std::chrono::steady_clock::time_point> m_start, m_limitEnd;
+};
 
 // A sketch's regions as faces on its plane. Every boundary edge remembers the sketch curve it came
 // from, which names the faces a feature sweeps from it.
