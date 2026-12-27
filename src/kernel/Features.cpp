@@ -95,6 +95,7 @@
 #include <map>
 #include <set>
 #include <string_view>
+#include <type_traits>
 #include <chrono>
 #include <array>
 #include <atomic>
@@ -902,12 +903,48 @@ void restoreHoles(Maker& op, const NamedShape& body, NamedShape& result) {
     orientAsInShape(result);
 }
 
+// How far an edge's curve and its trace on a face are apart at the most, wherever along them.
+double gapBetween(const TopoDS_Edge& edge, const TopoDS_Face& face) {
+    constexpr int kSamples = 100;
+    double first = 0.0, last = 0.0, from = 0.0, to = 0.0;
+    const Handle(Geom2d_Curve) flat = BRep_Tool::CurveOnSurface(edge, face, first, last);
+    const Handle(Geom_Curve) curve = BRep_Tool::Curve(edge, from, to);
+    const Handle(Geom_Surface) surface = BRep_Tool::Surface(face);
+    if (flat.IsNull() || curve.IsNull() || surface.IsNull()) {
+        return 0.0;
+    }
+    std::vector<gp_Pnt> trace, line;
+    for (int i = 0; i <= kSamples; ++i) {
+        const gp_Pnt2d at = flat->Value(first + (last - first) * i / kSamples);
+        trace.push_back(surface->Value(at.X(), at.Y()));
+        line.push_back(curve->Value(from + (to - from) * i / kSamples));
+    }
+    const auto farthest = [](const std::vector<gp_Pnt>& points, const std::vector<gp_Pnt>& path) {
+        double most = 0.0;
+        for (const gp_Pnt& p : points) {
+            double least = std::numeric_limits<double>::max();
+            for (size_t i = 0; i + 1 < path.size(); ++i) {
+                const gp_Vec along(path[i], path[i + 1]), here(path[i], p);
+                const double length = along.SquareMagnitude();
+                least = std::min(least, (here - along * (length > 0.0 ? std::clamp(here.Dot(along) / length, 0.0, 1.0) : 0.0)).SquareMagnitude());
+            }
+            most = std::max(most, least);
+        }
+        return std::sqrt(most);
+    };
+    return std::max(farthest(trace, line), farthest(line, trace));
+}
+
 // Whether a round or bevel of `size` came out wrong though the library finds nothing amiss: it takes any gap
 // between a face and its edge as long as the edge's tolerance says so, and does not look where a curve runs to.
 bool cameOutWrong(const TopoDS_Shape& body, const TopoDS_Shape& made, double size) {
-    constexpr double kMostGap = 0.25;    // sizes (0.19 was the largest seen that looks right),
-    constexpr double kMostCorner = 1.0;  // sizes, where several rounds end at a corner and do not quite meet,
-    constexpr double kLeastGap = 0.01;   // mm, or this for small ones: the library works to 1e-4
+    // The largest gaps that look right, in sizes. Small rounds have wider ones, as wide as the curves of a loft or
+    // a spline give them where a round runs out; so up to a tenth of a millimetre or so is fine for those too.
+    constexpr double kMostGap = 0.25, kMostSmallGap = 0.6, kSmallGap = 0.12;
+    constexpr double kMostCorner = 1.0, kMostSmallCorner = 1.25, kSmallCorner = 0.25; // where several rounds end and do not quite meet
+    constexpr double kLeastGap = 0.01;   // mm, for the smallest of all: the library works to 1e-4
+    constexpr double kDoubtful = 0.05;   // sizes: with no wider tolerance than this all is well
+    constexpr double kGrowth = 0.1;      // sizes: a round or bevel stays within the box round the body
     constexpr double kFarPole = 1000.0;  // lengths of the curve
     constexpr int kSamples = 16;
     NCollection_IndexedMap<TopoDS_Shape, TopTools_ShapeMapHasher> before, now;
@@ -922,14 +959,28 @@ bool cameOutWrong(const TopoDS_Shape& body, const TopoDS_Shape& made, double siz
     for (const TopoDS_Shape& s : before) {
         had = std::max(had, toleranceOf(s));
     }
-    const double most = std::max({kMostGap * size, kLeastGap, 2.0 * had}), mostAtCorner = std::max(kMostCorner * size, most);
+    const double most = std::max({kMostGap * size, std::min(kMostSmallGap * size, kSmallGap), kLeastGap, 2.0 * had});
+    const double mostAtCorner = std::max({kMostCorner * size, std::min(kMostSmallCorner * size, kSmallCorner), most});
+    double widest = 0.0;
+    for (const TopoDS_Shape& s : now) {
+        if (before.Contains(s)) {
+            continue;
+        }
+        const double tolerance = toleranceOf(s);
+        if (s.ShapeType() == TopAbs_VERTEX && tolerance > mostAtCorner) {
+            return true;
+        }
+        widest = std::max(widest, tolerance);
+    }
     Bnd_Box box;
     BRepBndLib::Add(body, box);
     box.Enlarge(size + most);
+    Bnd_Box close; // for a closer look, which takes longer
+    if (widest > std::max(kDoubtful * size, 2.0 * had)) {
+        BRepBndLib::AddOptimal(body, close, false, false);
+        close.Enlarge(kGrowth * size + kLeastGap + had);
+    }
     for (const TopoDS_Shape& s : now) {
-        if (!before.Contains(s) && toleranceOf(s) > (s.ShapeType() == TopAbs_VERTEX ? mostAtCorner : most)) {
-            return true;
-        }
         if (s.ShapeType() != TopAbs_FACE || before.Contains(s)) {
             continue;
         }
@@ -942,12 +993,17 @@ bool cameOutWrong(const TopoDS_Shape& body, const TopoDS_Shape& made, double siz
             if (flat.IsNull() || surface.IsNull()) {
                 continue;
             }
+            // The tolerance is often much wider than the gap it is for.
+            if (!before.Contains(edge) && toleranceOf(edge) > most && gapBetween(edge, face) > most) {
+                return true;
+            }
             const gp_Pnt2d start = flat->Value(first);
             double length = 0.0;
             for (int i = 0; i <= kSamples; ++i) {
                 const gp_Pnt2d at = flat->Value(first + (last - first) * i / kSamples);
                 length = std::max(length, start.Distance(at));
-                if (box.IsOut(surface->Value(at.X(), at.Y()))) {
+                const gp_Pnt on = surface->Value(at.X(), at.Y());
+                if (box.IsOut(on) || (!close.IsVoid() && close.IsOut(on))) {
                     return true;
                 }
             }
@@ -1418,7 +1474,7 @@ struct Smoothed {
     NamedShape shape;               // nothing when it did not work
     std::vector<TopoDS_Face> open;  // the open faces in it
 };
-Smoothed withoutRounds(const NamedShape& body, const std::vector<TopoDS_Face>& openFaces, double distance, bool ends);
+Smoothed withoutRounds(const NamedShape& body, const std::vector<TopoDS_Face>& openFaces, double distance, bool ends, bool& outOfTime);
 NamedShape shellByBooleans(const NamedShape& body, const Smoothed& smoothed,
                            double thickness, bool outward, const std::string& feature, bool& outOfTime, bool& stopped);
 
@@ -1491,13 +1547,18 @@ NamedShape shell(const NamedShape& body, const std::vector<TopoDS_Face>& openFac
         return std::abs(now - before) <= 1e-4 * before;
     };
     const double distance = outward ? thickness : -thickness;
+    constexpr double kMostSeconds = 30.0; // for all the tries together
+    const TimeLimit limit(kMostSeconds);
     if (!collapsingRounds(body.shape, distance).empty()) {
         // The walls close up behind a round no larger than they are thick, as if it were not there. The
         // library's offset turns it inside out instead, and calls that a body.
         bool outOfTime = false, stopped = false;
         NamedShape r;
         for (const bool ends : {false, true}) {
-            if (const Smoothed smoothed = withoutRounds(body, bodyOpen, distance, ends); r.isNull() && !stopped && !smoothed.shape.isNull()) {
+            if (outOfTime) {
+                break; // the other way takes as long
+            }
+            if (const Smoothed smoothed = withoutRounds(body, bodyOpen, distance, ends, outOfTime); r.isNull() && !stopped && !smoothed.shape.isNull()) {
                 r = shellByBooleans(body, smoothed, thickness, outward, feature, outOfTime, stopped);
             }
         }
@@ -1512,6 +1573,9 @@ NamedShape shell(const NamedShape& body, const std::vector<TopoDS_Face>& openFac
         {GeomAbs_Intersection, false}, {GeomAbs_Intersection, true}, {GeomAbs_Arc, true}, {GeomAbs_Arc, false}};
     bool outOfTime = false;
     for (const auto& [join, intersect] : attempts) {
+        if (outOfTime && join == GeomAbs_Intersection) {
+            continue; // the same again, only slower
+        }
         try {
             BRepOffsetAPI_MakeThickSolid op;
             Handle(Watch) watch = new Watch(kOffsetSeconds);
@@ -2840,7 +2904,8 @@ NamedShape onceOver(const NamedShape& a, const NamedShape& b, std::string* error
     r.shape = singleSolidOrSelf(op.Shape());
     carryNames(op, a, r);
     carryNames(op, b, r);
-    if (!isValid(r.shape)) {
+    // What two bodies share, or what is left of one, can be nothing; both together cannot.
+    if (!isValid(r.shape) || (std::is_same_v<Op, BRepAlgoAPI_Fuse> && !TopExp_Explorer(r.shape, TopAbs_FACE).More())) {
         fail(error, std::string("the ") + what + " made an invalid body");
         return {};
     }
@@ -3253,7 +3318,7 @@ std::vector<TopoDS_Face> collapsingRounds(const TopoDS_Shape& body, double dista
 
 // The body without the rounds that the offset shrinks to nothing, its other faces grown together there.
 // `ends`: with the faces that have nothing but such rounds about them, as the end of a pin has.
-Smoothed withoutRounds(const NamedShape& body, const std::vector<TopoDS_Face>& openFaces, double distance, bool ends) {
+Smoothed withoutRounds(const NamedShape& body, const std::vector<TopoDS_Face>& openFaces, double distance, bool ends, bool& outOfTime) {
     NCollection_IndexedDataMap<TopoDS_Shape, NCollection_List<TopoDS_Shape>, TopTools_ShapeMapHasher> beside;
     TopExp::MapShapesAndAncestors(body.shape, TopAbs_EDGE, TopAbs_FACE, beside);
     NCollection_IndexedMap<TopoDS_Shape, TopTools_ShapeMapHasher> faces, gone;
@@ -3294,6 +3359,7 @@ Smoothed withoutRounds(const NamedShape& body, const std::vector<TopoDS_Face>& o
         Handle(Watch) watch = new Watch(kOffsetSeconds);
         op.Build(watch->Start());
         if (!op.IsDone() || op.HasErrors()) {
+            outOfTime = outOfTime || watch->ranOut();
             return {};
         }
         Smoothed s;

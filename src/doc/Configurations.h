@@ -1,5 +1,6 @@
 #pragma once
 
+#include "core/Expression.h"
 #include "doc/PartModel.h"
 
 namespace bl::doc {
@@ -14,7 +15,7 @@ QStringList followRenamedVariables(PartModel& model, const PartModel& previous);
 QString configurationBroken(const PartModel& model, const PartModel& previous);
 void restoreBase(PartModel& model);
 void applyConfiguration(PartModel& model);
-void renameConfigurationTargets(PartModel& model, const QString& from, const QString& to);
+void renameConfigurationTargets(PartModel& model, const QString& from, const QString& to, expr::Named what);
 bool readConfigurations(const PartModel& model, const QString& path, std::vector<Configuration>& rows,
                         QString& error);
 bool writeConfigurations(const std::vector<Configuration>& rows, const QString& path, QString& error);

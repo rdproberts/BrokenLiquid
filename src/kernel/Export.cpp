@@ -1,5 +1,6 @@
 #include "kernel/Export.h"
 
+#include "kernel/MeshMender.h"
 #include "kernel/Mesher.h"
 
 #include "core/SafeFile.h"
@@ -113,8 +114,8 @@ TopoDS_Compound compoundOf(const std::vector<ExportBody>& bodies) {
     return compound;
 }
 
-// Triangulates every body; returns the number of triangles.
-std::size_t meshBodies(const std::vector<ExportBody>& bodies, const ExportOptions& options) {
+// Triangulates every body; returns the number of triangles. `openFaces`: how many faces have a mesh with a gap.
+std::size_t meshBodies(const std::vector<ExportBody>& bodies, const ExportOptions& options, int& openFaces) {
     std::size_t triangles = 0;
     std::set<const TopoDS_TShape*> meshed; // copies share their triangles
     for (const ExportBody& body : bodies) {
@@ -127,7 +128,7 @@ std::size_t meshBodies(const std::vector<ExportBody>& bodies, const ExportOption
             }
             const MeshTolerance tol = meshTolerance(own, options);
             triangulate(own, tol.linear, tol.angular);
-            closeSlivers(own, 5.0 * tol.linear);
+            openFaces += mendMesh(own, tol.linear, tol.angular);
         }
         for (TopExp_Explorer ex(body.shape, TopAbs_FACE); ex.More(); ex.Next()) {
             TopLoc_Location loc;
@@ -778,7 +779,12 @@ ExportResult exportBodies(const std::vector<ExportBody>& bodies, const std::file
     }
     try {
         if (isMeshFormat(format)) {
-            result.triangles = meshBodies(valid, options);
+            int openFaces = 0;
+            result.triangles = meshBodies(valid, options, openFaces);
+            if (openFaces > 0) {
+                result.warning = "The mesh has gaps: " + std::to_string(openFaces) + (openFaces == 1 ? " face" : " faces") +
+                                 " could not be given triangles as far as the outline. Try another quality, or change the features there.";
+            }
         }
         writeExport(file, result, [&](const std::filesystem::path& to) {
             switch (format) {
@@ -799,6 +805,9 @@ ExportResult exportBodies(const std::vector<ExportBody>& bodies, const std::file
         result.error = e.what();
     }
     result.seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+    if (!result.warning.empty()) {
+        spdlog::warn("export to {}: {}", toUtf8(file), result.warning);
+    }
     if (result.ok) {
         spdlog::info("exported {} body(s) to {} ({} triangles) in {:.2f}s", valid.size(), toUtf8(file),
                      result.triangles, result.seconds);

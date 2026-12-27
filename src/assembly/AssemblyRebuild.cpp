@@ -372,7 +372,12 @@ gp_Trsf turnOver(const Component& seed, const Symmetry& symmetry, const gp_Dir& 
 void makeCopies(AssemblyModel& model) {
     std::erase_if(model.components, [](const Component& c) { return c.isCopy(); });
     std::map<const doc::PartModel*, Symmetry> symmetries; // each part worked out once
-    for (ComponentPattern& p : model.patterns) {
+    std::set<QString> names;
+    for (const Component& c : model.components) {
+        names.insert(c.name);
+    }
+    for (size_t index = 0; index < model.patterns.size(); ++index) {
+        ComponentPattern& p = model.patterns[index];
         p.message.clear();
         if (p.suppressed) {
             continue;
@@ -401,6 +406,11 @@ void makeCopies(AssemblyModel& model) {
             }
             ++seeds;
             const Component seed = *found; // the vector grows below
+            // A second pattern of the same component says which one it is in its copies' names: a name is for one
+            // component. The first one's stay as they were, also while it is suppressed.
+            const bool another = std::any_of(model.patterns.begin(), model.patterns.begin() + static_cast<std::ptrdiff_t>(index), [&](const ComponentPattern& q) {
+                return (q.kind == ComponentPattern::Kind::Mirror) == (p.kind == ComponentPattern::Kind::Mirror) && std::ranges::find(q.seeds, id) != q.seeds.end();
+            });
             gp_Trsf over;
             if (p.kind == ComponentPattern::Kind::Mirror && seed.part) {
                 bool symmetric = true;
@@ -421,6 +431,13 @@ void makeCopies(AssemblyModel& model) {
                 c.id = QUuid::createUuidV5(p.id, seed.id.toByteArray() + QByteArray::number(k));
                 c.name = p.kind == ComponentPattern::Kind::Mirror ? QStringLiteral("%1 (mirrored)").arg(seed.name)
                                                                  : QStringLiteral("%1 #%2").arg(seed.name).arg(k + 1);
+                if (another) {
+                    c.name += QStringLiteral(" (%1)").arg(p.name);
+                }
+                const QString name = c.name;
+                for (int again = 2; !names.insert(c.name).second; ++again) {
+                    c.name = QStringLiteral("%1 (%2)").arg(name).arg(again);
+                }
                 c.fixed = true;
                 c.freedom = 0;
                 c.pattern = p.id;

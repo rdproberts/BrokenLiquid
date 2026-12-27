@@ -1227,12 +1227,216 @@ struct Analysis {
 // with the dense pivoted QR, which is the more robust and, at that size, takes microseconds.
 constexpr Eigen::Index kSparseAnalysisFrom = 256;
 
-// A large block (a big sketch joined into one system), sparse. J P = Q R with R = [R11 R12; 0 0]:
-// the rank is R11's, and a value is free if it has a component in the null space
-// P [-R11^-1 R12; I] (to first order it moves without changing any equation). A fully defined
-// block has no null space, so it costs one sparse factorisation. When there are more equations
-// than the rank, the redundant ones come from a second factorisation, of J^T (rows of J scaled to
-// length 1) in creation order without reordering: a column that adds nothing to those before it
+// Which values can move without changing any equation, to first order: those that the span of the independent
+// equations does not reach all of. `qr` is that of J^T, J^T P = Q R; the part of value k in the span is as long
+// as row k of Q's first columns, which is R11^-T times column k of J (`entries`, scaled as `qr` had them).
+template <class Factors>
+std::vector<bool> freeValues(const Factors& qr, const Eigen::SparseMatrix<double, Eigen::RowMajor>& transposed) {
+    const Eigen::Index rank = qr.rank();
+    const Eigen::SparseMatrix<double, Eigen::RowMajor> whole = qr.matrixR(); // its entries come unsorted
+    const Eigen::SparseMatrix<double, Eigen::RowMajor> r = whole.topLeftCorner(rank, rank); // the diagonal first in each row
+    std::vector<Eigen::Index> placeOf(static_cast<size_t>(transposed.cols()));
+    const auto& order = qr.colsPermutation().indices();
+    for (Eigen::Index k = 0; k < transposed.cols(); ++k) {
+        placeOf[static_cast<size_t>(order(k))] = k;
+    }
+    std::vector<bool> free(static_cast<size_t>(transposed.rows()), true);
+    std::vector<double> rest(static_cast<size_t>(rank), 0.0);
+    for (Eigen::Index k = 0; k < transposed.rows(); ++k) {
+        Eigen::Index first = rank;
+        for (Eigen::SparseMatrix<double, Eigen::RowMajor>::InnerIterator it(transposed, k); it; ++it) {
+            if (const Eigen::Index at = placeOf[static_cast<size_t>(it.col())]; at < rank) {
+                rest[static_cast<size_t>(at)] = it.value();
+                first = std::min(first, at);
+            }
+        }
+        double reached = 0.0;
+        for (Eigen::Index i = first; i < rank; ++i) {
+            double& value = rest[static_cast<size_t>(i)];
+            if (value == 0.0) {
+                continue;
+            }
+            Eigen::SparseMatrix<double, Eigen::RowMajor>::InnerIterator it(r, i);
+            const double part = value / it.value();
+            value = 0.0;
+            reached += part * part;
+            for (++it; it; ++it) {
+                rest[static_cast<size_t>(it.col())] -= it.value() * part;
+            }
+        }
+        free[static_cast<size_t>(k)] = 1.0 - reached > 1e-7;
+    }
+    return free;
+}
+
+// The same, and which equations repeat earlier ones, by factorisations of J J^T: these take a hundredth of the
+// time in a long outline. Nothing where that is not certain: J J^T is no longer sparse (a value read by very many
+// equations), many equations are repeated, or one nearly is.
+struct Quick {
+    std::vector<bool> free;     // per value
+    std::vector<int> dependent; // equations that the ones before them imply, in order
+};
+class QuickAnalysis {
+public:
+    using Sparse = Eigen::SparseMatrix<double>;
+    // `transposed` is J^T, its columns of length 1, in creation order.
+    explicit QuickAnalysis(const Sparse& transposed) : m_all(transposed) {}
+
+    std::optional<Quick> run() {
+        constexpr int kMostReaders = 64;
+        const Eigen::SparseMatrix<double, Eigen::RowMajor> readers = m_all;
+        for (Eigen::Index k = 0; k < readers.rows(); ++k) {
+            if (readers.outerIndexPtr()[k + 1] - readers.outerIndexPtr()[k] > kMostReaders) {
+                return std::nullopt;
+            }
+        }
+        Quick out;
+        if (!findDependent(out.dependent) || !blameNewest(out.dependent)) {
+            return std::nullopt;
+        }
+        out.free = freeValues();
+        return out;
+    }
+
+private:
+    static constexpr double kClearly = 1e-11; // squared distance of an equation from the span of the others
+    static constexpr double kRepeated = 1e-6; // distance, as the dense analysis's independence test
+
+    // Factorises with the equations that are not in `without`; false if these are not independent either.
+    bool factorise(const std::vector<int>& without) {
+        m_kept.clear();
+        std::vector<Eigen::Triplet<double>> entries;
+        for (int c = 0; c < static_cast<int>(m_all.cols()); ++c) {
+            if (std::find(without.begin(), without.end(), c) != without.end()) {
+                continue;
+            }
+            for (Sparse::InnerIterator it(m_all, c); it; ++it) {
+                entries.emplace_back(static_cast<int>(it.row()), static_cast<int>(m_kept.size()), it.value());
+            }
+            m_kept.push_back(c);
+        }
+        if (static_cast<Eigen::Index>(m_kept.size()) > m_all.rows()) {
+            return false;
+        }
+        m_rows.resize(m_all.rows(), static_cast<Eigen::Index>(m_kept.size()));
+        m_rows.setFromTriplets(entries.begin(), entries.end());
+        const Sparse square = m_rows.transpose() * m_rows;
+        m_factors.setShift(0.0);
+        m_factors.compute(square);
+        return m_factors.info() == Eigen::Success && m_factors.vectorD().minCoeff() > kClearly;
+    }
+
+    // Some equations that the rest imply, such that the rest are independent.
+    bool findDependent(std::vector<int>& dependent) {
+        if (factorise({})) {
+            return true;
+        }
+        // With a little added to its diagonal the factorisation gets past an equation that is a sum of others;
+        // it has no more than that little left there.
+        constexpr double kLittle = 1e-14;
+        constexpr size_t kMost = 32;
+        const Sparse square = m_all.transpose() * m_all;
+        m_factors.setShift(kLittle);
+        m_factors.compute(square);
+        if (m_factors.info() != Eigen::Success) {
+            return false;
+        }
+        const Eigen::VectorXd pivots = m_factors.vectorD();
+        for (int c = 0; c < static_cast<int>(m_all.cols()); ++c) {
+            if (!(pivots[m_factors.permutationP().indices()(c)] > kClearly)) {
+                dependent.push_back(c);
+            }
+        }
+        return !dependent.empty() && dependent.size() <= kMost && factorise(dependent);
+    }
+
+    // The newest of those that make up a sum is the one that is too many.
+    bool blameNewest(std::vector<int>& dependent) {
+        constexpr int kMostSwaps = 200;
+        int swaps = 0;
+        for (size_t i = 0; i < dependent.size();) {
+            const Eigen::VectorXd one = m_all.col(dependent[i]);
+            Eigen::VectorXd shares = m_factors.solve(m_rows.transpose() * one);
+            shares += m_factors.solve(m_rows.transpose() * (one - m_rows * shares));
+            if ((one - m_rows * shares).norm() > kRepeated) {
+                return false;
+            }
+            int newest = dependent[i];
+            for (size_t k = 0; k < m_kept.size(); ++k) {
+                if (std::abs(shares[static_cast<Eigen::Index>(k)]) > kRepeated) {
+                    newest = std::max(newest, m_kept[k]);
+                }
+            }
+            if (newest == dependent[i]) {
+                ++i;
+                continue;
+            }
+            dependent[i] = newest;
+            if (++swaps > kMostSwaps || !factorise(dependent)) {
+                return false;
+            }
+            i = 0;
+        }
+        std::sort(dependent.begin(), dependent.end());
+        return true;
+    }
+
+    std::vector<bool> freeValues() const {
+        constexpr double kFree = 1e-7;                       // squared length of what is free of a value
+        constexpr double kSurely = 1e-5, kSurelyNot = 1e-11; // between these it is worked out more exactly
+        const Eigen::Index n = m_rows.rows(), m = m_rows.cols();
+        std::vector<bool> free(static_cast<size_t>(n), false);
+        if (n == m) {
+            return free;
+        }
+        const Eigen::SparseMatrix<double, Eigen::RowMajor> readers = m_rows;
+        const Sparse lower = m_factors.matrixL().nestedExpression(); // without its diagonal of ones
+        const Eigen::VectorXd pivots = m_factors.vectorD();
+        const auto& placeOf = m_factors.permutationP().indices();
+        std::vector<double> rest(static_cast<size_t>(m), 0.0);
+        for (Eigen::Index k = 0; k < n; ++k) {
+            Eigen::Index first = m;
+            for (Eigen::SparseMatrix<double, Eigen::RowMajor>::InnerIterator it(readers, k); it; ++it) {
+                const Eigen::Index at = placeOf(it.col());
+                rest[static_cast<size_t>(at)] = it.value();
+                first = std::min(first, at);
+            }
+            double reached = 0.0;
+            for (Eigen::Index i = first; i < m; ++i) {
+                const double part = rest[static_cast<size_t>(i)];
+                if (part == 0.0) {
+                    continue;
+                }
+                rest[static_cast<size_t>(i)] = 0.0;
+                reached += part * part / pivots[i];
+                for (Sparse::InnerIterator it(lower, i); it; ++it) {
+                    if (it.row() > i) {
+                        rest[static_cast<size_t>(it.row())] -= it.value() * part;
+                    }
+                }
+            }
+            double left = 1.0 - reached;
+            if (left < kSurely && left > kSurelyNot) {
+                Eigen::VectorXd off = Eigen::VectorXd::Unit(n, k);
+                for (int pass = 0; pass < 3; ++pass) { // each takes out what is left of the span
+                    off -= m_rows * m_factors.solve(m_rows.transpose() * off);
+                }
+                left = off.squaredNorm();
+            }
+            free[static_cast<size_t>(k)] = left > kFree;
+        }
+        return free;
+    }
+
+    Sparse m_all, m_rows;    // all equations; the independent ones
+    std::vector<int> m_kept; // which these are
+    Eigen::SimplicialLDLT<Sparse> m_factors;
+};
+
+// A large block (a big sketch joined into one system), sparse. A fully defined block costs one sparse
+// factorisation, which gives its rank. Which values are free in another, and which equations are redundant when
+// there are more than the rank, comes from a second one, of J^T (rows of J scaled to length 1). With redundant
+// equations that is done in creation order without reordering: a column that adds nothing to those before it
 // is an equation the earlier ones already imply, so the newest relation gets the blame, as in the
 // dense analysis. Returns false if a factorisation fails (the caller then goes dense).
 bool analyseLargeBlock(const RowMajorJacobian& j, const std::vector<int>& columns, const std::vector<Eigen::Index>& rows,
@@ -1246,6 +1450,27 @@ bool analyseLargeBlock(const RowMajorJacobian& j, const std::vector<int>& column
             entries.emplace_back(static_cast<int>(r), local[static_cast<size_t>(it.col())], it.value());
             rowLength[static_cast<size_t>(r)] += it.value() * it.value();
         }
+    }
+    std::vector<Eigen::Triplet<double>> transposed;
+    transposed.reserve(entries.size());
+    for (const Eigen::Triplet<double>& e : entries) {
+        transposed.emplace_back(e.col(), e.row(), e.value() / std::sqrt(std::max(rowLength[static_cast<size_t>(e.row())], 1e-300)));
+    }
+    Eigen::SparseMatrix<double> jt(bn, bm);
+    jt.setFromTriplets(transposed.begin(), transposed.end());
+    jt.makeCompressed();
+    const auto take = [&](Eigen::Index rank, const std::vector<bool>& free) {
+        out.rank += static_cast<int>(rank);
+        for (Eigen::Index k = 0; k < bn; ++k) {
+            out.free[static_cast<size_t>(columns[static_cast<size_t>(k)])] = free[static_cast<size_t>(k)];
+        }
+    };
+    if (const auto quick = QuickAnalysis(jt).run()) {
+        take(bm - static_cast<Eigen::Index>(quick->dependent.size()), quick->free);
+        for (const int r : quick->dependent) {
+            redundantRows.push_back(rows[static_cast<size_t>(r)]);
+        }
+        return true;
     }
     Eigen::SparseMatrix<double> jb(bm, bn);
     jb.setFromTriplets(entries.begin(), entries.end());
@@ -1261,53 +1486,35 @@ bool analyseLargeBlock(const RowMajorJacobian& j, const std::vector<int>& column
         return false;
     }
     const Eigen::Index rank = qr.rank();
-    const Eigen::Index nullity = bn - rank;
     std::vector<bool> free(static_cast<size_t>(bn), false);
-    if (nullity > 0) {
-        const Eigen::SparseMatrix<double, Eigen::RowMajor> sorted = qr.matrixR(); // its entries come unsorted
-        const Eigen::SparseMatrix<double> r = sorted;
-        const Eigen::SparseMatrix<double> r11 = r.topLeftCorner(rank, rank);
-        const Eigen::MatrixXd r12 = Eigen::MatrixXd(r.block(0, rank, rank, nullity));
-        Eigen::MatrixXd y(bn, nullity);
-        y.topRows(rank) = -r11.triangularView<Eigen::Upper>().solve(r12);
-        y.bottomRows(nullity).setIdentity();
-        Eigen::MatrixXd z(bn, nullity); // the null space, back in the block's own order
-        const auto& order = qr.colsPermutation().indices();
-        for (Eigen::Index k = 0; k < bn; ++k) {
-            z.row(order(k)) = y.row(k);
-        }
-        // An orthonormal basis of it: a value's squared length there is how much of it is free.
-        const Eigen::HouseholderQR<Eigen::MatrixXd> h(z);
-        const Eigen::MatrixXd basis = h.householderQ() * Eigen::MatrixXd::Identity(bn, nullity);
-        for (Eigen::Index k = 0; k < bn; ++k) {
-            free[static_cast<size_t>(k)] = basis.row(k).squaredNorm() > 1e-7;
-        }
-    }
     std::vector<Eigen::Index> dependent;
-    if (rank < bm) {
-        std::vector<Eigen::Triplet<double>> transposed;
-        transposed.reserve(entries.size());
-        for (const Eigen::Triplet<double>& e : entries) {
-            transposed.emplace_back(e.col(), e.row(), e.value() / std::sqrt(rowLength[static_cast<size_t>(e.row())]));
-        }
-        Eigen::SparseMatrix<double> jt(bn, bm);
-        jt.setFromTriplets(transposed.begin(), transposed.end());
-        jt.makeCompressed();
-        Eigen::SparseQR<Eigen::SparseMatrix<double>, Eigen::NaturalOrdering<int>> inOrder;
-        inOrder.setPivotThreshold(1e-6); // as the dense analysis's independence test
-        inOrder.compute(jt);
-        if (inOrder.info() != Eigen::Success) {
-            return false;
-        }
-        const auto& order = inOrder.colsPermutation().indices();
-        for (Eigen::Index k = inOrder.rank(); k < bm; ++k) {
-            dependent.push_back(rows[static_cast<size_t>(order(k))]);
+    if (rank < bm || rank < bn) {
+        constexpr double kIndependent = 1e-6; // as the dense analysis's independence test
+        if (rank < bm) {
+            Eigen::SparseQR<Eigen::SparseMatrix<double>, Eigen::NaturalOrdering<int>> inOrder;
+            inOrder.setPivotThreshold(kIndependent);
+            inOrder.compute(jt);
+            if (inOrder.info() != Eigen::Success) {
+                return false;
+            }
+            const auto& order = inOrder.colsPermutation().indices();
+            for (Eigen::Index k = inOrder.rank(); k < bm; ++k) {
+                dependent.push_back(rows[static_cast<size_t>(order(k))]);
+            }
+            if (rank < bn) {
+                free = freeValues(inOrder, jt);
+            }
+        } else {
+            Eigen::SparseQR<Eigen::SparseMatrix<double>, Eigen::COLAMDOrdering<int>> across;
+            across.setPivotThreshold(kIndependent);
+            across.compute(jt);
+            if (across.info() != Eigen::Success) {
+                return false;
+            }
+            free = freeValues(across, jt);
         }
     }
-    out.rank += static_cast<int>(rank);
-    for (Eigen::Index k = 0; k < bn; ++k) {
-        out.free[static_cast<size_t>(columns[static_cast<size_t>(k)])] = free[static_cast<size_t>(k)];
-    }
+    take(rank, free);
     redundantRows.insert(redundantRows.end(), dependent.begin(), dependent.end());
     return true;
 }

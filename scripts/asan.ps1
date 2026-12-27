@@ -30,7 +30,7 @@ param(
     [switch]$NoTests,
     [string[]]$Demos = @('', 'sketch-edit', 'part-fillet', 'part-shell', 'part-draft', 'revolve', 'sweep', 'loft',
                          'sketch-convert', 'learn-part', 'learn-assembly', 'learn-drawing', 'part-ui-mouse',
-                         'part-ui-menu', 'save-changed', 'save-elsewhere', 'recover-signout', 'recover', 'python',
+                         'part-ui-menu', 'save-changed', 'save-elsewhere', 'changed-on-disk', 'recover-signout', 'recover', 'python',
                          'assembly-ui-menu', 'assembly-mate', 'assembly-move', 'assembly-interference',
                          'assembly-step', 'assembly-measure', 'assembly-nested', 'assembly-mass', 'assembly-isolate',
                          'drawing', 'drawing-assembly-balloon', 'drawing-dimension-edit', 'drawing-section',

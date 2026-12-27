@@ -4,6 +4,8 @@
 #include "drawing/Annotations.h"
 #include "drawing/Display.h"
 
+#include <QObject>
+
 #include <algorithm>
 #include <cmath>
 #include <map>
@@ -773,6 +775,39 @@ void arrangeBalloons(const DrawingModel& model, Sheet& sheet, const QUuid& id, c
         leaders.emplace_back(where.middle(), tip);
         b.n->place = where.middle() - tip;
     }
+}
+
+QStringList offPaper(const DrawingModel& model, const Sheet& sheet) {
+    constexpr double kLeast = 1.0; // mm: how wide a text is drawn is not known better than that
+    Box2 paper;
+    paper.add(P2{-kLeast, -kLeast});
+    paper.add(P2{sheet.width() + kLeast, sheet.height() + kLeast});
+    QStringList off;
+    for (const View& v : sheet.views) {
+        if (const Box2 box = v.box(); !box.isEmpty() && !paper.contains(box)) {
+            off << v.name;
+        }
+    }
+    for (const Annotation& n : sheet.annotations) {
+        Box2 box;
+        for (const Item& item : itemsOf(model, sheet, n)) {
+            box.add(item.box());
+        }
+        if (box.isEmpty() || paper.contains(box)) {
+            continue;
+        }
+        QString text = textOf(model, sheet, n).simplified();
+        if (text.size() > 40) {
+            text = text.left(39) + QChar(0x2026);
+        }
+        switch (n.type) {
+        case AnnotationType::Note: off << QObject::tr("the note \"%1\"").arg(text); break;
+        case AnnotationType::Table: off << QObject::tr("a table"); break;
+        case AnnotationType::Dimension: off << QObject::tr("the dimension %1").arg(text); break;
+        default: off << (text.isEmpty() ? QObject::tr("an annotation") : QObject::tr("the annotation \"%1\"").arg(text)); break;
+        }
+    }
+    return off;
 }
 
 Box2 takenBy(const DrawingModel& model, const Sheet& sheet, const View& view) {

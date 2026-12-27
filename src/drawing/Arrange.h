@@ -5,6 +5,8 @@
 
 #include "drawing/DrawingModel.h"
 
+#include <QStringList>
+
 #include <vector>
 
 namespace bl::drawing {
@@ -24,5 +26,8 @@ void arrangeBalloons(const DrawingModel& model, Sheet& sheet, const QUuid& view,
 
 // What a view and its annotations take up on the sheet, its caption and section arrows included.
 Box2 takenBy(const DrawingModel& model, const Sheet& sheet, const View& view);
+
+// What lies outside the paper, wholly or in part, as it is told to the user: "the note \"INSPECT FIRST\"".
+QStringList offPaper(const DrawingModel& model, const Sheet& sheet);
 
 } // namespace bl::drawing

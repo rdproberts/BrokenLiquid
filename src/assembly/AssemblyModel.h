@@ -277,6 +277,7 @@ struct Recording {
     QByteArray made; // empty: not known (recorded before this was kept)
     std::vector<Placement> stood;
     std::vector<std::array<double, 4>> parts;
+    std::vector<std::array<double, 2>> shapes; // a measure of where each one's edges run; empty: not known
 };
 
 struct MotionStudy {

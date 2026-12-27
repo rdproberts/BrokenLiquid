@@ -155,3 +155,55 @@ def case_one_copy_is_hidden():
     assert shown() == [True] * 4
     a.undo()
     assert shown() == [True, True, False, True]
+
+
+def case_a_row_is_named_after_its_configuration():
+    part, _ = block(10, 10, 4)
+    part.add_configuration("Plus", {"Box1.Width": 30})
+    part.active_configuration = "Plus"
+    saved(part, "rail.blpart")
+    names = set()
+    for i in (0, 1):
+        a = bl.new_assembly()
+        both = a.insert_many(part, [(0, 0, 0), (0, 50, 0)], fixed=True)
+        both[i].configuration = "Plus"
+        row, = a.bom(True)
+        assert row["quantity"] == 2 and row["configuration"] == "Plus", row
+        names.add(row["part_number"])
+    assert len(names) == 1, names
+
+
+def case_copies_of_two_patterns_have_their_own_names():
+    part, _ = block(10, 10, 5)
+    saved(part, "peg.blpart")
+    a = bl.new_assembly()
+    one = a.insert(part)
+    a.linear_pattern([one], one.faces(normal="+X")[0], 4, 30)
+    a.linear_pattern([one], one.faces(normal="+Y")[0], 4, 40)
+    saved(a, "pair.blasm")
+    a = bl.open(FOLDER + "pair.blasm")
+    copies = [c for p in a.patterns for c in p.copies]
+    assert len({c.name for c in copies}) == len(copies)
+    for c in copies:
+        same(a.component(c.name).position, c.position)
+
+
+def case_a_simulator_file_is_well_formed_and_keeps_its_limits():
+    import xml.etree.ElementTree as ET
+    way, _ = block(180, 56, 6)
+    way.material = "Plain carbon steel"
+    saved(way, "way.blpart")
+    head, _ = block(34, 40, 18)
+    head.material = "Brass"
+    saved(head, "head.blpart")
+    a = bl.new_assembly()
+    rail, slide = a.insert(way), a.insert(head, at=(5, 0, 6))
+    a.mate("coincident", rail.faces(normal="+Z")[0], slide.faces(normal="-Z")[0])
+    a.mate("coincident", rail.plane("Top"), slide.plane("Top"))
+    travel = a.mate("distance", rail.plane("Right"), slide.plane("Right"), limits=(0, 49))
+    saved(a, "East--West-.blasm")
+    for most in (49, 20):
+        travel.limits = (0, most)
+        a.export(FOLDER + "slide.urdf")
+        limit = ET.parse(FOLDER + "slide.urdf").find(".//joint[@type='prismatic']/limit")
+        same(float(limit.get("upper")) - float(limit.get("lower")), most / 1000)

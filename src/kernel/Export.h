@@ -53,6 +53,7 @@ struct ExportOptions {
 struct ExportResult {
     bool ok = false;
     std::string error;
+    std::string warning;       // written, but not as it should be
     std::size_t triangles = 0; // mesh formats
     double seconds = 0.0;
 };

@@ -53,3 +53,25 @@ def case_equations_of_deleted_dimensions_go():
     part.undo()
     part.undo()
     assert len(part.equations) == 3
+
+
+def case_a_file_changed_elsewhere_is_not_written_over():
+    part, _ = block(100, 60, 6)
+    path = saved(part, "trial.blpart")
+    other, _ = block(100, 60, 9)
+    saved(other, "supplier.blpart")
+    assert not part.changed_on_disk
+    part.set_value("Box1.Width", 144)
+    shutil.copyfile(FOLDER + "supplier.blpart", path)
+    later = os.path.getmtime(path) + 5
+    os.utime(path, (later, later))
+    assert part.changed_on_disk and "trial.blpart" in refused(part.save)
+    same(bl.open(FOLDER + "supplier.blpart").volume, 54000)
+    part.save(FOLDER + "mine.blpart")
+    same(bl.open(FOLDER + "mine.blpart").volume, 144 * 60 * 6)
+    first = bl.open(path)
+    same(first.volume, 54000)
+    first.set_value("Box1.Height", 5)
+    os.utime(path, (later + 5, later + 5))
+    first.save(replace=True)
+    assert not first.changed_on_disk

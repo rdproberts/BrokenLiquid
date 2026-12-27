@@ -96,6 +96,9 @@ json studyJson(const MotionStudy& s) {
                 result["stood"].push_back(placementJson(p));
             }
             result["parts"] = s.result->parts;
+            if (!s.result->shapes.empty()) {
+                result["shapes"] = s.result->shapes;
+            }
         }
         for (const auto& id : s.result->components) {
             result["components"].push_back(idOf(id));
@@ -160,6 +163,9 @@ MotionStudy studyFrom(const json& j) {
         }
         if (r.contains("parts")) {
             r.at("parts").get_to(result->parts);
+        }
+        if (r.contains("shapes")) {
+            r.at("shapes").get_to(result->shapes);
         }
         for (const auto& id : r.value("components", json::array())) {
             result->components.push_back(QUuid::fromString(QString::fromStdString(id.get<std::string>())));
@@ -470,7 +476,13 @@ LoadedAssembly loadAssembly(const QString& path) {
             // The path next to the assembly first (the folder moved together), then where it was.
             const QString relative = QDir::cleanPath(folder.absoluteFilePath(qstr(j, "file")));
             const QString absolute = qstr(j, "absolute");
-            c.file = QFileInfo::exists(relative) || absolute.isEmpty() || !QFileInfo::exists(absolute) ? relative : absolute;
+            const bool elsewhere = !absolute.isEmpty() && !QFileInfo::exists(relative) && QFileInfo::exists(absolute);
+            c.file = elsewhere ? absolute : relative;
+            if (elsewhere) {
+                c.instead = QObject::tr("%1 is not there, so the file it was saved with is used: %2. Put the missing file there "
+                                        "and open the assembly again, or save the assembly to go on with this one.")
+                                .arg(QDir::toNativeSeparators(relative), QDir::toNativeSeparators(absolute));
+            }
             c.fileId = uuid(j, "fileId");
             c.configuration = qstr(j, "configuration");
             c.placement = placementFrom(j.at("placement"));

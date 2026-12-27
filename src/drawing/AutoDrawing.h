@@ -15,7 +15,8 @@
 namespace bl::drawing {
 
 struct AutoDrawingOptions {
-    std::optional<Paper> paper;        // unset: the smallest that shows the model well
+    // Unset: the smallest that shows the model well, or the sheet's own when it has a border or annotations already.
+    std::optional<Paper> paper;
     std::optional<Orientation> front;  // unset: the direction that shows the most
     bool section = true;
     bool isometric = true;

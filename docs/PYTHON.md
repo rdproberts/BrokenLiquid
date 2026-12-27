@@ -289,6 +289,7 @@ with any Python: `pip install --target "%APPDATA%\BrokenLiquid\python" <package>
 
 An open part, assembly or drawing.
 
+- `changed_on_disk`: Whether its file was written by something else since it was opened or saved here. save() then needs another name, or replace=True.
 - `modified`
 - `open`
 - `path`: Its file; None before the first save.
@@ -299,7 +300,7 @@ An open part, assembly or drawing.
 - `rebuild()`: Builds everything again from scratch.
 - `redo()`
 - `render(path, width=1920, height=1080, samples=64, transparent=False)`: Trace the current part or assembly view to PNG. Requires an open 3D window with ray tracing.
-- `save(path=None, *, text=None)`: Saves it, to `path` from now on if that is given. A part with text=True is written as plain text for version control (the same .blpart name); text=False goes back to the packed form.
+- `save(path=None, *, text=None, replace=False)`: Saves it, to `path` from now on if that is given. A part with text=True is written as plain text for version control (the same .blpart name); text=False goes back to the packed form. When the file was changed by something else since it was opened here (changed_on_disk), it is written over only with replace=True.
 - `undo()`
 
 ### Part (also everything of Document)
@@ -682,13 +683,14 @@ A drawing document. Places are mm from the sheet's lower left corner.
 - `annotations`: The dimensions, callouts, notes, marks and tables on the sheet shown.
 - `dimensions`: The dimensions on the sheet shown, with their values and whether one lost what it measured.
 - `missing_dimensions`: What the sheet does not say about its part yet.
+- `off_paper`: What of the sheet lies outside its paper, wholly or in part: it would not be printed. export() warns of it.
 - `properties` (can be set): The title block's: {"Title": ..., "DrawnBy": ...}. Set a whole new one to change them.
 - `scale` (can be set): Of the sheet shown: 0.5 or "1:2".
 - `sheet` (can be set): The sheet shown, which everything else works on.
 - `sheets`: The names of the sheets.
 - `views`: The views on the sheet shown.
 - `add_sheet(name="", paper=None)`: Adds an empty sheet and shows it.
-- `auto(source, *, sheet=None, front=None, section=True, isometric=True, dimensions=True, notes=True) -> Drawing`: Fills the empty sheet with a finished drawing of a saved part or assembly.
+- `auto(source, *, sheet=None, front=None, section=True, isometric=True, dimensions=True, notes=True) -> Drawing`: Fills the empty sheet with a finished drawing of a saved part or assembly. Without `sheet` it takes the smallest paper that shows it well, or keeps the sheet's own when that has a border or something is written on it already; the views leave room for that.
 - `balloons(view: View) -> int`: Adds a balloon for each item the view shows that has none. Returns how many.
 - `bom(view: View, parts_only=False)`: Add an assembly bill of materials or a structural cut list for a part view.
 - `dimension() -> int`: Adds the dimensions, centre marks and notes that are missing. Returns how many.

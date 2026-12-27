@@ -195,9 +195,6 @@ void MainWindow::registerDrawingCommands() {
                         old.push_back(v.id);
                     }
                     drawing::removeItems(m, old);
-                    if (s.format) {
-                        options.paper = s.paper; // its border is made for that size
-                    }
                     return drawing::autoDrawing(m, s, file, d->cache(), options, &error);
                 });
                 if (!done) {
@@ -742,6 +739,7 @@ void MainWindow::openDrawing(const QString& path) {
                         if (const auto it = found.find(v.file); it != found.end() && v.kind == ViewKind::Model) {
                             v.file = it->second;
                             v.fileId = {}; // taken from the file found
+                            v.instead.clear();
                         }
                     }
                 }
@@ -876,10 +874,17 @@ void MainWindow::exportDrawing(const QString& wanted) {
         QApplication::setOverrideCursor(Qt::BusyCursor);
         return;
     }
-    showStatus(written.size() == 1 ? tr("Exported %1.").arg(QDir::toNativeSeparators(written.front()))
-                                   : tr("Exported %n files, one for each sheet, to %1.", nullptr, static_cast<int>(written.size()))
-                                         .arg(QDir::toNativeSeparators(QFileInfo(path).absolutePath())),
-               8000);
+    QStringList off;
+    for (const Sheet& sheet : d->model().sheets) {
+        if (const QStringList here = drawing::offPaper(d->model(), sheet); !here.isEmpty()) {
+            off << tr("%1: %2").arg(sheet.name, here.join(QStringLiteral(", ")));
+        }
+    }
+    showStatus((written.size() == 1 ? tr("Exported %1.").arg(QDir::toNativeSeparators(written.front()))
+                                    : tr("Exported %n files, one for each sheet, to %1.", nullptr, static_cast<int>(written.size()))
+                                          .arg(QDir::toNativeSeparators(QFileInfo(path).absolutePath()))) +
+                   (off.isEmpty() ? QString() : QLatin1Char(' ') + tr("Off the paper, wholly or in part: %1.").arg(off.join(QStringLiteral("; ")))),
+               off.isEmpty() ? 8000 : 20000);
 }
 
 void MainWindow::printDrawing() {

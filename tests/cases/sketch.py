@@ -375,3 +375,31 @@ def case_an_offset_keeps_the_main_part_when_a_limb_all_but_closes():
             line.construction = True
         part.extrude(s, 1)
         same(part.volume, 100, 0.05)
+
+
+def case_a_curve_that_was_undone_deletes_no_other():
+    part = bl.new_part()
+    s = part.sketch()
+    old = s.circle((-20, 0), 15)
+    part.undo()
+    new = s.circle((20, 0), 4)
+    refused(s.delete, old)
+    assert len(s.curves) == 1 and new.radius == 4
+    part.undo()
+    part.redo()
+    assert len(s.curves) == 1
+    s.delete(s.curves[0])
+    assert not s.curves
+
+
+def case_long_loose_outlines_are_offset():
+    import time
+    part = bl.new_part()
+    s = part.sketch()
+    outline = s.polyline([((100 + 4 * math.sin(5 * a)) * math.cos(a), (100 + 4 * math.sin(5 * a)) * math.sin(a))
+                          for a in (2 * math.pi * i / 400 for i in range(400))], closed=True)
+    began = time.time()
+    assert len(s.offset(outline, 1)) == 400 and len(s.offset(outline, -1)) == 400
+    s.dimension(outline[0])
+    assert s.status == "under defined"
+    assert time.time() - began < 6, time.time() - began  # took 20 s and more

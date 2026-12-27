@@ -103,6 +103,13 @@ void Document::redo() {
 void Document::restore(const PartModel& step) {
     PartModel model = step;
     model.fileId = m_model.fileId; // of the file it is saved to now
+    for (const SketchFeature& s : m_model.sketches) {
+        sketch::Id& next = m_nextIds[s.id];
+        next = std::max(next, s.sketch.nextId());
+    }
+    for (SketchFeature& s : model.sketches) {
+        s.sketch.goOnFrom(m_nextIds.value(s.id));
+    }
     if (!hasBuildResults(model)) {
         rebuild(model, &m_model);
     }

@@ -261,3 +261,34 @@ def case_a_body_with_a_sharp_conic_weighs_what_it_covers():
         part.extrude(s, 1)
         area = max(f.area for f in part.faces(normal="+Z"))
         same(part.volume / area, 1, 1e-6)
+
+
+def case_small_rounds_on_loose_edges_are_made():
+    # Rounds this small miss their faces by up to half their size where a curve runs out, and are right.
+    for r in (.2, .3, .5, 1):
+        part = bl.new_part()
+        foot, end = part.sketch(), part.sketch(on=part.plane("Front", 30))
+        foot.rectangle((-20, -15), (20, 15))
+        end.circle((0, 0), 20)
+        part.loft([foot, end])
+        before, edge = part.volume, part.edge_at((-20, 0, 30))
+        length = edge.length
+        part.fillet([edge], r)
+        assert .1 < (before - part.volume) / (r * r * length) < .35, (r, before - part.volume)
+    part, _ = block(48, 59, 25)
+    part.cylinder(12, 23, at=(29, 15))
+    before = part.volume
+    part.fillet(part.faces(normal="+Z"), .5, end_radius=1)
+    assert 20 < before - part.volume < 40
+
+
+def case_what_would_work_works_on_every_body():
+    import re
+    for one, two in ((40, 20), (20, 40)):
+        for what, pick in (("fillet", dict(parallel_to="Z")), ("chamfer", dict(parallel_to="Z")), ("shell", dict(normal="+Z"))):
+            part, _ = block(one, one, one)
+            part.box(two, two, two, at=(60, 0), merge=False)
+            picked = lambda: part.faces(**pick) if what == "shell" else part.edges(**pick)
+            most = re.search(r"Up to ([\d.]+)", refused(getattr(part, what), picked(), 30))
+            getattr(part, what)(picked(), float(most[1]))
+            all_ok(part)

@@ -16,11 +16,14 @@
 #include <QDir>
 #include <QFileInfo>
 #include <QObject>
+#include <QRegularExpression>
 #include <QXmlStreamWriter>
 
 #include <algorithm>
 #include <cmath>
+#include <array>
 #include <deque>
+#include <limits>
 #include <map>
 #include <numbers>
 #include <optional>
@@ -72,7 +75,8 @@ struct Joint {
     Kind kind = Kind::Fixed;
     gp_Pnt origin; // where the child's link frame is, in its part's coordinates
     gp_Dir axis;   // in the same
-    double lower = 0.0, upper = 0.0; // Revolute: radians from where it is now, round `axis`
+    // From where it is now. Revolute: radians round `axis`; Prismatic: mm along it, infinite where nothing stops it.
+    double lower = 0.0, upper = 0.0;
 };
 
 const char* typeName(Joint::Kind kind) {
@@ -93,6 +97,146 @@ bool holds(const Mate& m) {
 }
 
 gp_Dir dirOf(const solver::Vec3& v) { return gp_Dir(v.x(), v.y(), v.z()); }
+
+constexpr double kFree = std::numeric_limits<double>::infinity();
+
+struct Room {
+    double lower = -kFree, upper = kFree;
+    void stop(double at) { at > 0.0 ? upper = std::min(upper, at) : lower = std::max(lower, at); }
+    void between(double a, double b) {
+        lower = std::max(lower, std::min(a, b));
+        upper = std::min(upper, std::max(a, b));
+    }
+};
+
+// `pair` with its last component moved by `move` (in the assembly's coordinates).
+AssemblyModel movedBy(const AssemblyModel& pair, const gp_Trsf& move) {
+    AssemblyModel out = pair;
+    Placement& p = out.components.back().placement;
+    const gp_Trsf now = move * p.trsf();
+    p.position = now.TranslationPart();
+    p.rotation = now.GetRotation();
+    return out;
+}
+
+// How far (mm) the child, the last of `pair`, can go along `axis` before the limits of a distance mate stop it.
+Room slideRoom(AssemblyModel& pair, const gp_Dir& axis) {
+    Room room;
+    const auto at = [&](double s) {
+        gp_Trsf move;
+        move.SetTranslation(gp_Vec(axis) * s);
+        return movedBy(pair, move);
+    };
+    for (size_t i = 0; i < pair.mates.size(); ++i) {
+        Mate& m = pair.mates[i];
+        if (!holds(m) || !m.limited || m.type != MateType::Distance) {
+            continue;
+        }
+        const double low = std::min(m.minimum, m.maximum), high = std::max(m.minimum, m.maximum);
+        const auto isPlane = [&](size_t side) {
+            const Component* c = pair.component(m.refs[side].component);
+            const MateGeometry& g = resolvedGeometry(m, side, c ? c->part : nullptr);
+            return g.primitive && g.primitive->kind == solver::Primitive::Kind::Plane;
+        };
+        if (isPlane(0) || isPlane(1)) {
+            // In step with the slide, on the side of the plane the mate keeps: where the mates put it at either end.
+            const auto where = [&](double value) -> std::optional<double> {
+                AssemblyModel trial = pair;
+                for (Mate& other : trial.mates) {
+                    if (other.limited && other.type == MateType::Distance) { // the others' stops are looked at by themselves
+                        other.minimum = -1e7;
+                        other.maximum = 1e7;
+                    }
+                }
+                trial.mates[i].limited = false;
+                trial.mates[i].value = value;
+                solve(trial);
+                if (!holds(trial.mates[i])) {
+                    return std::nullopt;
+                }
+                return (trial.components.back().placement.position - pair.components.back().placement.position).Dot(axis.XYZ());
+            };
+            const auto a = where(low), b = where(high);
+            if (a && b) {
+                room.between(*a, *b);
+            }
+            continue;
+        }
+        // Between points and lines: the square of the distance is a parabola along the slide.
+        constexpr double kStep = 100.0;
+        const auto f0 = measured(pair, m), f1 = measured(at(kStep), m), f2 = measured(at(-kStep), m);
+        if (!f0 || !f1 || !f2) {
+            continue;
+        }
+        const double c = *f0 * *f0, a = (0.5 * (*f1 * *f1 + *f2 * *f2) - c) / (kStep * kStep), b = (*f1 * *f1 - *f2 * *f2) / (2 * kStep);
+        if (a < 1e-9) {
+            continue; // as far off all along
+        }
+        const auto roots = [&](double distance) -> std::optional<std::pair<double, double>> {
+            const double under = b * b - 4 * a * (c - distance * distance);
+            if (under < 0.0) {
+                return std::nullopt;
+            }
+            return std::pair((-b - std::sqrt(under)) / (2 * a), (-b + std::sqrt(under)) / (2 * a));
+        };
+        if (const auto ends = roots(high)) {
+            room.between(ends->first, ends->second);
+        }
+        if (const auto ends = low > 0.0 ? roots(low) : std::nullopt) {
+            const bool before = 0.5 * (ends->first + ends->second) > 0.0; // it is on this side of the part too near
+            room.stop(before ? std::max(ends->first, 1e-12) : std::min(ends->second, 0.0));
+        }
+    }
+    room.lower = std::min(room.lower, 0.0); // it is there now
+    room.upper = std::max(room.upper, 0.0);
+    return room;
+}
+
+// How far (radians) the child can turn round `axis` (in the assembly's coordinates) before the limits of an angle mate
+// stop it.
+Room turnRoom(const AssemblyModel& pair, const gp_Ax1& axis) {
+    Room room;
+    for (const Mate& m : pair.mates) {
+        if (!holds(m) || !m.limited || m.type != MateType::Angle) {
+            continue;
+        }
+        const double low = std::min(m.minimum, m.maximum), high = std::max(m.minimum, m.maximum);
+        // The cosine of the angle is a wave: three places tell all of it.
+        std::array<double, 3> cosine{};
+        bool known = true;
+        for (int k = 0; k < 3; ++k) {
+            gp_Trsf move;
+            move.SetRotation(axis, k * std::numbers::pi / 2);
+            const auto degrees = measured(movedBy(pair, move), m);
+            known = known && degrees;
+            cosine[static_cast<size_t>(k)] = std::cos(degrees.value_or(0.0) * std::numbers::pi / 180.0);
+        }
+        if (!known) {
+            continue;
+        }
+        const double middle = 0.5 * (cosine[0] + cosine[2]), a = 0.5 * (cosine[0] - cosine[2]), b = cosine[1] - middle;
+        const auto allowed = [&](double turn) {
+            const double degrees = std::acos(std::clamp(middle + a * std::cos(turn) + b * std::sin(turn), -1.0, 1.0)) * 180.0 / std::numbers::pi;
+            return degrees >= low - 1e-4 && degrees <= high + 1e-4;
+        };
+        for (const double way : {-1.0, 1.0}) {
+            constexpr double kStep = std::numbers::pi / 720.0;
+            for (int k = 1; k <= 1440; ++k) {
+                if (allowed(way * k * kStep)) {
+                    continue;
+                }
+                double in = (k - 1) * kStep, out = k * kStep;
+                for (int half = 0; half < 40; ++half) {
+                    const double mid = 0.5 * (in + out);
+                    (allowed(way * mid) ? in : out) = mid;
+                }
+                way > 0.0 ? room.upper = std::min(room.upper, in) : room.lower = std::max(room.lower, -in);
+                break;
+            }
+        }
+    }
+    return room;
+}
 
 // What the mates between `parent` (null: the assembly) and `child` leave the child free to do while
 // the parent holds still.
@@ -156,7 +300,19 @@ Joint jointFor(const AssemblyModel& model, const Component* parent, const Compon
         if (!turningStopped) {
             j.origin = axis->Location(); // a turn is about the link frame's origin
         }
-        if (!turningStopped && hinge) {
+        const gp_Ax1 inWorld = gp_Ax1(axis->Location(), axis->Direction()).Transformed(pair.components.back().placement.trsf());
+        if (turningStopped) {
+            const Room room = slideRoom(pair, inWorld.Direction());
+            j.lower = room.lower;
+            j.upper = room.upper;
+            return j;
+        }
+        if (const Room room = turnRoom(pair, inWorld); !hinge && room.lower > -kFree && room.upper < kFree) {
+            j.kind = Joint::Kind::Revolute;
+            j.lower = room.lower;
+            j.upper = room.upper;
+        }
+        if (hinge) {
             // The hinge counts its angle round its first side's axis: the child turning round its
             // own axis by a counts as +a (it is that side, its axis the other way) or -a.
             const std::optional<double> now = measured(pair, *hinge);
@@ -183,6 +339,9 @@ Joint jointFor(const AssemblyModel& model, const Component* parent, const Compon
                 if (!normals[a].IsParallel(normals[b], 1e-6)) {
                     j.kind = Joint::Kind::Prismatic;
                     j.axis = gp_Dir(normals[a].XYZ().Crossed(normals[b].XYZ()));
+                    const Room room = slideRoom(pair, j.axis.Transformed(pair.components.back().placement.trsf()));
+                    j.lower = room.lower;
+                    j.upper = room.upper;
                     return j;
                 }
             }
@@ -192,6 +351,11 @@ Joint jointFor(const AssemblyModel& model, const Component* parent, const Compon
         std::all_of(normals.begin(), normals.end(), [&](const gp_Dir& n) { return n.IsParallel(normals.front(), 1e-6); })) {
         j.kind = Joint::Kind::Planar;
         j.axis = normals.front();
+        for (const Mate& m : pair.mates) {
+            if (holds(m) && m.limited) {
+                notes << QObject::tr("The limits of %1 are left out: a joint that slides both ways has none in this format.").arg(m.name);
+            }
+        }
         return j;
     }
     if (freedom == 6) {
@@ -454,8 +618,9 @@ UrdfResult exportUrdf(const AssemblyModel& model, const QString& name, const QSt
     xml.setAutoFormatting(true);
     xml.setAutoFormattingIndent(2);
     xml.writeStartDocument();
+    static const QRegularExpression dashes(QStringLiteral("-(?=-)")); // two in a row end a comment
     xml.writeComment(QStringLiteral(" Written by BrokenLiquid %1 from %2. Lengths in metres, masses in kilograms. ")
-                         .arg(QLatin1String(kVersion), name));
+                         .arg(QLatin1String(kVersion), QString(name).replace(dashes, QStringLiteral("- "))));
     xml.writeStartElement(QStringLiteral("robot"));
     xml.writeAttribute(QStringLiteral("name"), urdfName(name));
     xml.writeEmptyElement(QStringLiteral("link"));
@@ -526,10 +691,17 @@ UrdfResult exportUrdf(const AssemblyModel& model, const QString& name, const QSt
         }
         if (j.kind == Joint::Kind::Prismatic) {
             const double reach = partData.at(parts[i]->part.get()).inertia.size;
-            xml.writeComment(QStringLiteral(" The assembly does not limit this slide: set lower and upper. "));
+            const bool below = j.lower > -kFree, above = j.upper < kFree;
+            if (!below || !above) {
+                xml.writeComment(QStringLiteral(" The assembly does not limit this slide: set lower and upper. "));
+                out.notes << QObject::tr("%1 slides without limits, which this format needs: it is given %2 mm each way. Give a distance "
+                                         "mate limits, or set them in the file.")
+                                 .arg(parts[i]->name)
+                                 .arg(reach * 1000.0, 0, 'f', 1);
+            }
             xml.writeEmptyElement(QStringLiteral("limit"));
-            xml.writeAttribute(QStringLiteral("lower"), number(-reach));
-            xml.writeAttribute(QStringLiteral("upper"), number(reach));
+            xml.writeAttribute(QStringLiteral("lower"), number(below ? j.lower / 1000.0 : -reach));
+            xml.writeAttribute(QStringLiteral("upper"), number(above ? j.upper / 1000.0 : reach));
             xml.writeAttribute(QStringLiteral("effort"), QStringLiteral("100"));
             xml.writeAttribute(QStringLiteral("velocity"), QStringLiteral("1"));
         }

@@ -51,6 +51,8 @@ int countOf(const TopoDS_Shape& shape, TopAbs_ShapeEnum type) {
     return map.Extent();
 }
 
+constexpr double kLoose = 1.1e-4; // an edge or a corner with a wider tolerance may show in the volume
+
 // Whether the fixed rule of the modelling library will do for a face: a plain surface with an outline of
 // straight lines and conics.
 bool isPlain(const TopoDS_Face& face) {
@@ -63,6 +65,11 @@ bool isPlain(const TopoDS_Face& face) {
     default: return false;
     }
     for (TopExp_Explorer it(face, TopAbs_EDGE); it.More(); it.Next()) {
+        for (TopExp_Explorer corner(it.Current(), TopAbs_VERTEX); corner.More(); corner.Next()) {
+            if (BRep_Tool::Tolerance(TopoDS::Vertex(corner.Current())) > kLoose) {
+                return false; // the outline may be open there
+            }
+        }
         double first = 0, last = 0;
         const Handle(Geom2d_Curve) curve = BRep_Tool::CurveOnSurface(TopoDS::Edge(it.Current()), face, first, last);
         if (curve.IsNull()) {
@@ -91,7 +98,7 @@ void byFaces(const TopoDS_Shape& shape, GProp_GProps& props, bool volume) {
     // Does an edge lie so far off its faces that it shows in the volume?
     const auto loose = [&shape] {
         for (TopExp_Explorer it(shape, TopAbs_EDGE); it.More(); it.Next()) {
-            if (BRep_Tool::Tolerance(TopoDS::Edge(it.Current())) > 1.1e-4) {
+            if (BRep_Tool::Tolerance(TopoDS::Edge(it.Current())) > kLoose) {
                 return true;
             }
         }

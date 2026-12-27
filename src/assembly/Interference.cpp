@@ -3,6 +3,7 @@
 #include "assembly/StandardParts.h"
 #include "assembly/SubAssembly.h"
 #include "kernel/Inside.h"
+#include "kernel/ShapeInfo.h"
 
 #include <BRepAdaptor_Curve.hxx>
 #include <BRepAdaptor_Surface.hxx>
@@ -79,9 +80,7 @@ std::optional<Interference> common(const Placed& a, const Placed& b) {
         Interference out;
         out.shape = op.Shape();
         if (!out.shape.IsNull()) {
-            GProp_GProps volume;
-            BRepGProp::VolumeProperties(out.shape, volume);
-            out.volume = std::abs(volume.Mass());
+            out.volume = std::abs(kernel::shapeVolume(out.shape)); // as a part's own volume is worked out
         }
         return out;
     } catch (const Standard_Failure& f) {

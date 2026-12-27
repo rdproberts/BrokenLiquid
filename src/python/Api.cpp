@@ -247,7 +247,7 @@ void warnOfOpenParts(const doc::DocumentBase& d) {
     }
 }
 
-void saveDocument(const PyDocument& document, const py::object& path, const py::object& text) {
+void saveDocument(const PyDocument& document, const py::object& path, const py::object& text, bool replace) {
     doc::DocumentBase& d = document.get();
     if (!text.is_none()) {
         auto* part = qobject_cast<doc::Document*>(&d);
@@ -269,6 +269,12 @@ void saveDocument(const PyDocument& document, const py::object& path, const py::
             throw Error(std::string("Give save() a file name that ends in ") + extension + ".");
         }
         to += QLatin1String(extension);
+    }
+    if (!replace && changedOnDisk(d) && QFileInfo(to) == QFileInfo(d.filePath())) {
+        fail(QStringLiteral("%1 was changed outside this session since it was opened or saved here, so it was not written over. "
+                            "Save this version under another name, or give save() replace=True to write over the other one "
+                            "(it is kept as %1.bak).")
+                 .arg(QFileInfo(to).fileName()));
     }
     QString error;
     WriteCheck::confirm(QObject::tr("Save document\n%1").arg(to));
@@ -633,10 +639,16 @@ PYBIND11_EMBEDDED_MODULE(brokenliquid, m) {
         .def_property_readonly("units", [](const PyDocument& d) { return std::string(bl::units::systemName(d.get().units().system)); },
                                "The length unit it shows: \"mm\", \"cm\", \"m\" or \"in\".")
         .def_property_readonly("modified", [](const PyDocument& d) { return d.get().isModified(); })
+        .def_property_readonly("changed_on_disk", [](const PyDocument& d) { return changedOnDisk(d.get()); },
+                               "Whether its file was written by something else since it was opened or saved here. save() then needs "
+                               "another name, or replace=True.")
         .def_property_readonly("open", [](const PyDocument& d) { return !d.base.isNull(); })
         .def("save", &saveDocument, py::arg("path") = py::none(), py::kw_only(), py::arg("text") = py::none(),
+             py::arg("replace") = false,
              "Saves it, to `path` from now on if that is given. A part with text=True is written as plain text "
-             "for version control (the same .blpart name); text=False goes back to the packed form.")
+             "for version control (the same .blpart name); text=False goes back to the packed form. When the file was "
+             "changed by something else since it was opened here (changed_on_disk), it is written over only with "
+             "replace=True.")
         .def("close", [](const PyDocument& d) {
             warnOfOpenParts(d.get());
             host().close(d.get());

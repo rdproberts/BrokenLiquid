@@ -347,3 +347,42 @@ def case_a_damaged_file_is_not_opened_as_another_model():
     for entry in copies:
         same(bl.open(damaged("whole.blpart", entry)).volume, 144000)
     assert bl.open(damaged("whole.bldraw", "views.json"))
+
+
+def stl_volume(path):
+    import struct
+    with open(path, "rb") as f:
+        data = f.read()
+    six = 0
+    for i in range(struct.unpack_from("<I", data, 80)[0]):
+        ax, ay, az, bx, by, bz, cx, cy, cz = struct.unpack_from("<9f", data, 96 + 50 * i)
+        six += ax * (by * cz - bz * cy) - ay * (bx * cz - bz * cx) + az * (bx * cy - by * cx)
+    return six / 6
+
+
+def funnel(w, h, radius, z):
+    """From a rectangle to a circle; the arcs of its round end."""
+    part = bl.new_part()
+    foot, end = part.sketch(), part.sketch(on=part.plane("Front", z))
+    foot.rectangle((-w / 2, -h / 2), (w / 2, h / 2))
+    end.circle((0, 0), radius)
+    part.loft([foot, end])
+    return part, [e for e in part.edges() if abs(e.start[2] - z) < 1e-6 and abs(e.end[2] - z) < 1e-6]
+
+
+def case_a_rounded_transition_has_a_closed_mesh():
+    for *size, radius in ((21, 28, 24, 31, 1), (36, 20, 24, 52, 1.5), (40, 30, 25, 55, 2)):
+        part, rim = funnel(*size)
+        part.fillet(rim[-1:], radius)
+        for quality in ("normal", "fine"):
+            assert not told(part.export, FOLDER + "told.stl", quality=quality)
+            assert loose_edges(part, quality) == 0, (size, quality)
+        same(stl_volume(FOLDER + "closed.stl") / part.volume, 1, 1e-3)
+
+
+def case_edges_on_each_other_leave_no_gap_in_a_mesh():
+    # The round runs into a pin at the corner.
+    part, _ = block(60, 40, 20)
+    part.cylinder(6, 40, at=(30, 20))
+    part.fillet([part.edge_at((-1.5, 20, 0))], 3)
+    assert loose_edges(part, "fine") == 0

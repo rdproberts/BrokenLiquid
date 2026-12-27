@@ -12,6 +12,7 @@
 
 #include <nlohmann/json_fwd.hpp>
 
+#include <algorithm>
 #include <map>
 #include <optional>
 #include <string>
@@ -331,7 +332,16 @@ public:
     // (dimensions), "Coincident4". Deleting an entity does not renumber the others.
     std::string name(Id id) const;
 
-    bool operator==(const Sketch&) const = default;
+    // The id the next thing drawn gets. Undo gives a sketch back as it was, and what is drawn then must not get
+    // the id of something undone, which a script may still hold: the ids go on from the highest one given.
+    Id nextId() const { return m_next; }
+    void goOnFrom(Id next) { m_next = std::max(m_next, next); }
+
+    // The same things in it; the id the next one gets does not count.
+    bool operator==(const Sketch& o) const {
+        return m_origin == o.m_origin && m_counters == o.m_counters && m_points == o.m_points && m_curves == o.m_curves &&
+               m_constraints == o.m_constraints && m_texts == o.m_texts && m_patterns == o.m_patterns;
+    }
 
     // Everything, ids and numbering included (the .blpart file). fromJson leaves `out` untouched
     // and fills `error` when the data does not fit.

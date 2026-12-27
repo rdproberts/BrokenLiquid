@@ -61,9 +61,13 @@ bool isVariableName(std::string_view name);
 // followed by ".Value" parts, quoted ("Sketch 2".D1) otherwise.
 std::string quoteName(std::string_view owner, std::string_view rest = {});
 
-// `text` with every reference to `oldName` (the name itself or "oldName.Something") renamed to
-// `newName`. Text that does not parse comes back unchanged.
-std::string renameReferences(std::string_view text, std::string_view oldName, std::string_view newName);
+// What has another name: a variable, which is referred to by the name itself, or a feature or sketch, whose
+// values are ("oldName.Something"). One of each may have the same name.
+enum class Named { Variable, Feature };
+
+// `text` with every reference to `oldName` renamed to `newName`. Text that does not parse comes back
+// unchanged.
+std::string renameReferences(std::string_view text, std::string_view oldName, std::string_view newName, Named what);
 
 // A result as the value it sets. Lengths: mm (plain numbers in the document unit); angles:
 // radians (plain numbers in degrees); numbers: plain only. nullopt with `error` if the dimensions

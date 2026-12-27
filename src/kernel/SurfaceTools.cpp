@@ -14,6 +14,7 @@
 #include <BRepOffsetAPI_MakeFilling.hxx>
 #include <BRepOffset_MakeOffset.hxx>
 #include <BRepTools.hxx>
+#include <BRep_Builder.hxx>
 #include <BRep_Tool.hxx>
 #include <GProp_GProps.hxx>
 #include <GeomAPI_Interpolate.hxx>
@@ -27,12 +28,14 @@
 #include <NCollection_Array2.hxx>
 #include <NCollection_HArray1.hxx>
 #include <NCollection_IndexedDataMap.hxx>
+#include <NCollection_IndexedMap.hxx>
 #include <NCollection_List.hxx>
 #include <Standard_Failure.hxx>
 #include <TopExp.hxx>
 #include <TopExp_Explorer.hxx>
 #include <TopTools_ShapeMapHasher.hxx>
 #include <TopoDS.hxx>
+#include <TopoDS_Shell.hxx>
 #include <TopoDS_Solid.hxx>
 #include <gp_Circ.hxx>
 #include <gp_Sphere.hxx>
@@ -672,11 +675,46 @@ NamedShape thicken(const NamedShape& sheet, double thickness, bool both, const s
     }
     auto front = side(thickness / 2, key + "/Front");
     auto back = side(-thickness / 2, key + "/Back");
+    // They share the sheet and nothing else.
+    const double whole = std::abs(shapeVolume(front.shape)) + std::abs(shapeVolume(back.shape));
+    const auto right = [whole](const NamedShape& s) {
+        return !s.isNull() && TopExp_Explorer(s.shape, TopAbs_FACE).More() && std::abs(std::abs(shapeVolume(s.shape)) - whole) <= 1e-4 * whole;
+    };
     auto solid = fuse(front, back);
-    if (solid.isNull()) {
-        throw std::runtime_error("The two sides did not join. Try a smaller thickness.");
+    if (right(solid)) {
+        return solid;
     }
-    return solid;
+    // A sheet that closes on itself, such as a tube, can get lost in the union: the faces of both but the sheet's
+    // enclose the same.
+    NCollection_IndexedMap<TopoDS_Shape, TopTools_ShapeMapHasher> middle;
+    TopExp::MapShapes(sheet.shape, TopAbs_FACE, middle);
+    BRep_Builder builder;
+    TopoDS_Shell shell;
+    builder.MakeShell(shell);
+    NamedShape joined;
+    for (const NamedShape* half : {&front, &back}) {
+        for (TopExp_Explorer it(half->shape, TopAbs_FACE); it.More(); it.Next()) {
+            const auto face = TopoDS::Face(it.Current());
+            if (middle.Contains(face)) {
+                continue;
+            }
+            builder.Add(shell, face);
+            for (const auto& name : half->namesOf(face)) {
+                joined.add(face, name);
+            }
+        }
+    }
+    shell.Closed(BRep_Tool::IsClosed(shell));
+    TopoDS_Solid body;
+    builder.MakeSolid(body);
+    builder.Add(body, shell);
+    if (shell.Closed() && BRepLib::OrientClosedSolid(body)) {
+        joined.shape = body;
+        if (isValid(joined.shape) && right(joined)) {
+            return joined;
+        }
+    }
+    throw std::runtime_error("The two sides did not join. Try a smaller thickness, or thicken one side.");
 }
 
 } // namespace bl::kernel

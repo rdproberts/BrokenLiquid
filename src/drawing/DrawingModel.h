@@ -87,6 +87,8 @@ struct View {
     double radius = 10.0;
     QString label; // Section, Detail: "A"
 
+    QString instead; // `file` was found somewhere else than beside the drawing: which. Told until the drawing is opened again
+
     // Filled by the rebuild.
     ViewState state = ViewState::Ok;
     QString message;

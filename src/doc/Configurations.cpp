@@ -21,6 +21,9 @@ QString tr(const char* text) { return QCoreApplication::translate("Configuration
 
 const auto suppress = QStringLiteral("suppress:");
 const auto property = QStringLiteral("property:");
+// In a table file only: a variable called like the first column, which has the configurations' names.
+const auto variable = QStringLiteral("variable:");
+const auto nameColumn = QStringLiteral("Configuration");
 const auto material = QStringLiteral("material");
 
 QStringList columns(const std::vector<Configuration>& rows) {
@@ -137,7 +140,7 @@ QStringList followRenamedVariables(PartModel& m, const PartModel& previous) {
         const QString from = previous.equations[i].target.trimmed(), to = m.equations[i].target.trimmed();
         if (from != to && expr::isVariableName(from.toStdString()) && expr::isVariableName(to.toStdString()) && !has(m, from) &&
             !has(previous, to)) {
-            renameConfigurationTargets(m, from, to);
+            renameConfigurationTargets(m, from, to, expr::Named::Variable);
         }
     }
     QStringList renamed;
@@ -327,19 +330,22 @@ QString validateConfigurations(const PartModel& model, const std::vector<Configu
     return {};
 }
 
-void renameConfigurationTargets(PartModel& m, const QString& from, const QString& to) {
+void renameConfigurationTargets(PartModel& m, const QString& from, const QString& to, expr::Named what) {
     const auto rename = [&](const QString& key) {
+        if (what == expr::Named::Variable) {
+            return key == from && key != material ? to : key;
+        }
         if (key == suppress + from) {
             return suppress + to;
         }
-        return key == from || key.startsWith(from + QLatin1Char('.')) ? to + key.mid(from.size()) : key;
+        return key.startsWith(from + QLatin1Char('.')) ? to + key.mid(from.size()) : key;
     };
     for (auto& row : m.configurations) {
         QMap<QString, QString> next;
         for (auto it = row.cells.cbegin(); it != row.cells.cend(); ++it) {
             QString value = it.value();
             if (it.key() != material && !it.key().startsWith(suppress) && !it.key().startsWith(property)) {
-                value = QString::fromStdString(expr::renameReferences(value.toStdString(), from.toStdString(), to.toStdString()));
+                value = QString::fromStdString(expr::renameReferences(value.toStdString(), from.toStdString(), to.toStdString(), what));
             }
             next.insert(rename(it.key()), value);
         }
@@ -354,9 +360,9 @@ void renameConfigurationTargets(PartModel& m, const QString& from, const QString
 
 bool writeConfigurations(const std::vector<Configuration>& rows, const QString& path, QString& error) {
     const auto keys = columns(rows);
-    QString csv = QStringLiteral("Configuration");
+    QString csv = nameColumn;
     for (const auto& key : keys) {
-        csv += QLatin1Char(',') + quoted(key);
+        csv += QLatin1Char(',') + quoted(key == nameColumn ? variable + key : key);
     }
     for (const auto& row : rows) {
         csv += QStringLiteral("\r\n") + quoted(row.name);
@@ -442,11 +448,17 @@ bool readConfigurations(const PartModel& model, const QString& path, std::vector
             }
             if (header.empty()) {
                 header = record;
-                if (header.front() != QStringLiteral("Configuration") || header.contains(QString()) ||
-                    header.removeDuplicates()) {
+                const bool named = header.takeFirst() == nameColumn;
+                for (QString& column : header) {
+                    if (column.startsWith(variable)) {
+                        column.remove(0, variable.size());
+                    }
+                }
+                if (!named || header.contains(QString()) || header.removeDuplicates()) {
                     error = tr("Start with Configuration and give each column a unique name.");
                     return false;
                 }
+                header.prepend(nameColumn);
             } else {
                 if (record.size() != header.size()) {
                     return false;

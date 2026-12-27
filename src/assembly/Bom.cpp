@@ -30,6 +30,10 @@ QString quoted(const QString& text) {
 // Adds the model's components to `items`; `top` is the top-level component they are in.
 void addItems(const AssemblyModel& model, BomKind kind, bool weigh, const std::vector<QUuid>& inside, std::vector<BomItem>& items,
               QMap<QString, size_t>& byFile) {
+    const auto fallback = [](const QString& file, const QString& configuration) {
+        const QString name = QFileInfo(file).completeBaseName();
+        return configuration.isEmpty() ? name : QStringLiteral("%1 (%2)").arg(name, configuration);
+    };
     for (const Component& c : model.components) {
         if (c.suppressed) {
             continue;
@@ -47,6 +51,10 @@ void addItems(const AssemblyModel& model, BomKind kind, bool weigh, const std::v
         if (const auto known = byFile.constFind(key); known != byFile.constEnd()) {
             BomItem& item = items[*known];
             ++item.quantity;
+            // One of them set to the configuration names it, whichever comes first.
+            if (!c.configuration.isEmpty() && !configuration.isEmpty() && item.partNumber == fallback(c.file, {}) && !item.numbered) {
+                item.partNumber = fallback(c.file, configuration);
+            }
             if (item.components.back() != component) {
                 item.components.push_back(component);
             }
@@ -59,10 +67,7 @@ void addItems(const AssemblyModel& model, BomKind kind, bool weigh, const std::v
         item.file = c.file;
         item.configuration = configuration;
         item.assembly = c.assembly != nullptr;
-        item.partNumber = QFileInfo(c.file).completeBaseName();
-        if (!c.configuration.isEmpty() && !configuration.isEmpty()) {
-            item.partNumber += QStringLiteral(" (%1)").arg(configuration);
-        }
+        item.partNumber = fallback(c.file, c.configuration.isEmpty() ? QString() : configuration);
         item.components.push_back(component);
         item.paths.push_back(std::move(path));
         if (c.part) {
@@ -70,6 +75,7 @@ void addItems(const AssemblyModel& model, BomKind kind, bool weigh, const std::v
                 if (plain(p.name) == QLatin1String("partnumber")) {
                     if (!p.value.trimmed().isEmpty()) {
                         item.partNumber = p.value;
+                        item.numbered = true;
                     }
                 } else if (plain(p.name) == QLatin1String("description")) {
                     item.description = p.value;

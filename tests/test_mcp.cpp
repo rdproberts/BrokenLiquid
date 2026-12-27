@@ -280,6 +280,30 @@ TEST(Mcp, AHeadlessSession) {
     EXPECT_TRUE(backend.picture(QStringLiteral("iso"), 300, false).error); // nothing open
 }
 
+// What the session has named does not get in the way of inspect, long lists end with what is missing, and an
+// answer cut short says by how much once.
+TEST(Mcp, InspectIsOnItsOwn) {
+    mcp::HeadlessBackend backend;
+    mcp::Server server(backend, {});
+    ASSERT_FALSE(backend.python(QStringLiteral("type = 'counterbore'\nprint = len = None\n"
+                                               "part = bl.new_part()\npart.box(200, 24, 6)\n"
+                                               "for i in range(17):\n"
+                                               "    part.cylinder(5, 6, cut=True, at=(10 * i - 80, 0), name='Valve' + str(i))\n"
+                                               "part.set_value('Valve16.Diameter', 7)\n"))
+                     .error);
+    const QJsonObject reply = call(server, "inspect");
+    EXPECT_FALSE(reply.value("isError").toBool()) << textOf(reply).toStdString();
+    EXPECT_TRUE(textOf(reply).contains(QLatin1String("Valve16.Diameter = 7"))) << textOf(reply).toStdString();
+    EXPECT_EQ(backend.python(QStringLiteral("type")).text.trimmed(), QStringLiteral("'counterbore'"));
+
+    ASSERT_FALSE(backend.python(QStringLiteral("del print, len")).error);
+    const QString cut = textOf(call(server, "python", {{"code", "print('#' * 90000, end='')"}}));
+    EXPECT_EQ(cut.count(QLatin1String("characters left out")), 1);
+    EXPECT_TRUE(cut.contains(QStringLiteral("(%1 characters left out").arg(90000 - cut.count(QLatin1Char('#')))))
+        << cut.mid(cut.indexOf(QLatin1String("\n...")), 120).toStdString();
+    EXPECT_FALSE(backend.python(QStringLiteral("part.close()")).error);
+}
+
 // An assembly is pictured as the window shows it: in its exploded view, with the explode lines.
 TEST(Mcp, PicturesShowTheExplodedView) {
     needFonts();

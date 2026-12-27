@@ -161,3 +161,14 @@ def case_ellipses_are_exact():
     outline.line((0, 12), (0, -12))
     half.extrude(outline, 10)
     same(half.volume, math.pi * 20 * 12 * 5, 1e-6)
+
+
+def case_a_whole_tube_is_thickened():
+    part = bl.new_part()
+    part.cylinder(90, 72)
+    part.offset_surface(part.faces(radius=45)[0], 2)
+    part.thicken_surface(part.bodies[-1], 1.2, both=True)
+    part = bl.open(saved(part, "tube.blpart"))
+    part.rebuild()
+    all_ok(part)
+    same(part.bodies[-1].volume, 2 * math.pi * 47 * 72 * 1.2, 0.01)

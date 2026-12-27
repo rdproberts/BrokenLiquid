@@ -172,7 +172,7 @@ py::object wrap(doc::DocumentBase* document);
 py::dict propertiesOf(const std::vector<doc::CustomProperty>& properties);
 std::vector<doc::CustomProperty> propertiesFrom(const py::dict& values);
 
-void saveDocument(const PyDocument& document, const py::object& path, const py::object& text = py::none());
+void saveDocument(const PyDocument& document, const py::object& path, const py::object& text = py::none(), bool replace = false);
 
 kernel::MeshQuality qualityFrom(const std::string& name); // "coarse", "normal", "fine"
 // How to export: `quality` ("" for the usual) and `tolerance` (mm, or None); warns when the format is no mesh.

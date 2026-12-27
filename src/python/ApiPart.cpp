@@ -1030,6 +1030,9 @@ void exportPart(const PyPart& part, const py::object& path, const std::string& q
     if (!r.ok) {
         throw Error(r.error);
     }
+    if (!r.warning.empty()) {
+        warn(QString::fromStdString(r.warning));
+    }
 }
 
 } // namespace

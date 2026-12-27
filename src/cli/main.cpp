@@ -274,6 +274,9 @@ int convert(const QString& in, const QString& out, const bl::kernel::ExportOptio
     if (!result.ok) {
         return failed(QString::fromStdString(result.error));
     }
+    if (!result.warning.empty()) {
+        print(QStringLiteral("blcli: %1\n").arg(QString::fromStdString(result.warning)), true);
+    }
     print(QDir::toNativeSeparators(out) + QLatin1Char('\n'));
     return doneWith(d);
 }

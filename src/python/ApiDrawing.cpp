@@ -173,6 +173,12 @@ drawing::Sheet& current(const PyDrawing& d, drawing::DrawingModel& m) {
     return m.sheets[static_cast<size_t>(d.drawing().sheetIndex())];
 }
 
+void warnOffPaper(const drawing::DrawingModel& model, const drawing::Sheet& sheet) {
+    if (const QStringList off = drawing::offPaper(model, sheet); !off.isEmpty()) {
+        warn(QStringLiteral("%1: off the paper, wholly or in part: %2.").arg(sheet.name, off.join(QStringLiteral(", "))));
+    }
+}
+
 PyDrawing autoDrawing(const PyDrawing& d, const py::object& source, const py::object& sheet, const py::object& front, bool section,
                       bool isometric, bool dimensions, bool notes) {
     const QString file = modelFile(source);
@@ -192,15 +198,12 @@ PyDrawing autoDrawing(const PyDrawing& d, const py::object& source, const py::ob
     }
     QString error;
     const bool done = d.drawing().transact(QStringLiteral("Auto Drawing"), [&](drawing::DrawingModel& m) {
-        drawing::Sheet& s = current(d, m);
-        if (!options.paper && s.format) {
-            options.paper = s.paper; // its border is made for that size
-        }
-        return drawing::autoDrawing(m, s, file, d.drawing().cache(), options, &error);
+        return drawing::autoDrawing(m, current(d, m), file, d.drawing().cache(), options, &error);
     });
     if (!done) {
         fail(error.isEmpty() ? QStringLiteral("The drawing could not be made.") : error);
     }
+    warnOffPaper(d.drawing().model(), d.drawing().sheet());
     return d;
 }
 
@@ -596,6 +599,7 @@ std::vector<std::string> exportTo(const PyDrawing& d, const py::object& path) {
         if (lost > 0) {
             warn(QStringLiteral("%1: %2 annotation(s) lost what they were attached to; they say what they last did, in red.").arg(s.name).arg(lost));
         }
+        warnOffPaper(doc.model(), s);
     }
     std::vector<std::string> files;
     for (const QString& f : written) {
@@ -806,7 +810,9 @@ void defineDrawing(py::module_& m) {
     py::class_<PyDrawing, PyDocument>(m, "Drawing", "A drawing document. Places are mm from the sheet's lower left corner.")
         .def("auto", &autoDrawing, "source"_a, py::kw_only(), "sheet"_a = py::none(), "front"_a = py::none(), "section"_a = true,
              "isometric"_a = true, "dimensions"_a = true, "notes"_a = true,
-             "Fills the empty sheet with a finished drawing of a saved part or assembly.")
+             "Fills the empty sheet with a finished drawing of a saved part or assembly. Without `sheet` it takes the "
+             "smallest paper that shows it well, or keeps the sheet's own when that has a border or something is written on it "
+             "already; the views leave room for that.")
         .def(
             "three_views",
             [](const PyDrawing& d, const py::object& source) {
@@ -844,6 +850,16 @@ void defineDrawing(py::module_& m) {
                 return all;
             },
             "What the sheet does not say about its part yet.")
+        .def_property_readonly(
+            "off_paper",
+            [](const PyDrawing& d) {
+                std::vector<std::string> all;
+                for (const QString& text : drawing::offPaper(d.drawing().model(), d.drawing().sheet())) {
+                    all.push_back(u8(text));
+                }
+                return all;
+            },
+            "What of the sheet lies outside its paper, wholly or in part: it would not be printed. export() warns of it.")
         .def(
             "note",
             [](const PyDrawing& d, const std::string& text, const std::pair<double, double>& at, double height) {

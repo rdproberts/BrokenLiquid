@@ -135,3 +135,70 @@ def case_parts_open_with_changes_are_told_when_saving():
     assert "open.blpart" in told(a.save)
     part.save()
     assert not told(a.save)
+
+
+def case_a_clash_with_a_dome_weighs_what_it_covers():
+    cap = bl.new_part()
+    cap.cylinder(69.8, 8)
+    cap.dome(cap.faces(normal="+Z")[0], 16)
+    saved(cap, "cap.blpart")
+    slab, _ = block(100, 100, 25)
+    saved(slab, "slab.blpart")
+    a = bl.new_assembly()
+    a.insert(cap)
+    a.insert(slab, at=(0, 0, 8))
+    hit, = a.interferences(details=True)
+    for volume in (hit["volume"], sum(c["volume"] for c in hit["clashes"])):
+        same(volume, 2 * math.pi * 34.9**2 * 16 / 3, 0.05)
+
+
+def case_a_placement_is_a_whole_matrix():
+    part, _ = block(10, 10, 5)
+    saved(part, "peg.blpart")
+    a = bl.new_assembly()
+    turned = [(0, -1, 0, 30), (1, 0, 0, 20), (0, 0, 1, 0)]
+    for matrix in (turned, turned + [(0, 0, 0, 1)]):
+        c, = a.insert_many(part, [matrix])
+        same(c.position, (30, 20, 0))
+    across = [(1, 0, 0, 0), (0, 1, 0, 0), (0, 0, 1, 0), (50, 20, 0, 1)]
+    assert "row" in refused(a.insert_many, part, [across])
+    refused(a.insert_many, part, [turned + [(0, 0, 0, 2)]])
+    assert len(a.components) == 2
+
+
+def case_a_changed_standard_part_is_told():
+    a = bl.new_assembly()
+    saved(a, "bench.blasm")
+    c = a.insert_standard("ISO 4762", "M6", 20)
+    assert not c.message
+    part = bl.open(c.path)
+    part.scale(part.bodies[0], (1, 1, .5))
+    part.save()
+    part.close()
+    a = bl.new_assembly()
+    saved(a, "repeat.blasm")
+    assert "ISO 4762" in told(a.insert_standard, "ISO 4762", "M6", 20)
+    assert a.components[0].message
+
+
+def case_a_file_found_where_the_assembly_was_saved_is_told():
+    for name in ("current", "release"):
+        os.makedirs(FOLDER + name)
+    part, _ = block(100, 60, 6)
+    saved(part, "current/plate.blpart")
+    a = bl.new_assembly()
+    a.insert(part)
+    saved(a, "current/job.blasm")
+    d = bl.new_drawing()
+    d.auto(part)
+    saved(d, "current/plate.bldraw")
+    for name in ("job.blasm", "plate.bldraw"):
+        shutil.copy2(FOLDER + "current/" + name, FOLDER + "release")
+    a = bl.open(FOLDER + "release/job.blasm")
+    assert "plate.blpart" in a.components[0].message, a.components[0].message
+    d = bl.open(FOLDER + "release/plate.bldraw")
+    assert any("plate.blpart" in v.message for v in d.views), [v.message for v in d.views]
+    shutil.copy2(FOLDER + "current/plate.blpart", FOLDER + "release")
+    a.close()
+    a = bl.open(FOLDER + "release/job.blasm")
+    assert not a.components[0].message and "release" in a.components[0].path

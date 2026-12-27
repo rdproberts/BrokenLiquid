@@ -28,7 +28,7 @@ private:
 
 // What a tool gives back.
 struct Reply {
-    QString text; // what it printed, or why it failed
+    QString text; // what it printed (Printed::text, when that can be long), or why it failed
     bool error = false;
     QByteArray png; // a picture, when one was asked for
 };

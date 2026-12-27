@@ -237,3 +237,30 @@ def case_a_step_along_a_ball_is_refused_in_its_words():
     c = a.insert(ball)
     why = refused(a.exploded_view, [(c, c.faces(type="sphere")[0], 30)])
     assert "step" in why and "pattern" not in why, why
+
+
+def case_a_study_is_out_of_date_when_a_part_has_changed():
+    stop, ram = made("stop.blpart", lambda p: p.box(10, 48, 10)), made("ram.blpart", lambda p: p.box(12, 10, 10))
+    a = bl.new_assembly()
+    post, slide = a.insert(stop, at=(60, 0, 0)), a.insert(ram, at=(10, 0, 0))
+    for plane in ("Front", "Top"):
+        a.mate("coincident", a.plane(plane), slide.plane(plane))
+    way = a.mate("distance", a.plane("Right"), slide.plane("Right"), limits=(0, 45))
+    study = a.motion_study("Stroke", seconds=1, fps=10)
+    study.motor(way, start=10, speed=20)
+    study.run()
+    path = saved(a, "rig.blasm")
+    a.close()
+    a = bl.open(path)
+    assert not a.motion_studies[0].out_of_date
+    a.close()
+    part = bl.open(FOLDER + "stop.blpart")
+    part.set_value("Box1.Width", 48)
+    part.save()
+    part.close()
+    a = bl.open(path)
+    assert a.motion_studies[0].out_of_date
+    a.motion_studies[0].run()
+    a.save()
+    a.close()
+    assert not bl.open(path).motion_studies[0].out_of_date

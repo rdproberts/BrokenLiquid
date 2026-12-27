@@ -6,10 +6,12 @@
 #include <BRep_Tool.hxx>
 #include <Geom2dAdaptor_Curve.hxx>
 #include <Geom2d_Curve.hxx>
+#include <Geom2d_Line.hxx>
 #include <NCollection_Array1.hxx>
 #include <TopExp_Explorer.hxx>
 #include <TopoDS.hxx>
 #include <TopoDS_Edge.hxx>
+#include <gp_Dir2d.hxx>
 #include <gp_Lin2d.hxx>
 #include <gp_Mat.hxx>
 #include <gp_Vec.hxx>
@@ -141,6 +143,7 @@ public:
     Sums run() {
         Sums sums{};
         bool outlined = false;
+        std::vector<gp_XY> starts, ends;
         for (TopExp_Explorer it(m_face, TopAbs_EDGE); it.More(); it.Next()) {
             const TopoDS_Edge& edge = TopoDS::Edge(it.Current());
             if (edge.Orientation() != TopAbs_FORWARD && edge.Orientation() != TopAbs_REVERSED) {
@@ -150,9 +153,13 @@ public:
             double first = 0.0, last = 0.0;
             const Handle(Geom2d_Curve) curve = BRep_Tool::CurveOnSurface(edge, m_face, first, last);
             if (!curve.IsNull()) {
-                alongEdge(Geom2dAdaptor_Curve(curve, first, last), edge.Orientation() == TopAbs_REVERSED ? -1.0 : 1.0, sums);
+                const bool back = edge.Orientation() == TopAbs_REVERSED;
+                alongEdge(Geom2dAdaptor_Curve(curve, first, last), back ? -1.0 : 1.0, sums);
+                starts.push_back(curve->Value(back ? last : first).XY());
+                ends.push_back(curve->Value(back ? first : last).XY());
             }
         }
+        closeCorners(starts, ends, sums);
         if (!outlined) { // the whole surface
             for (size_t i = 0; i + 1 < m_along.size(); ++i) {
                 adaptive([this](double b, Sums& value) { inner(m_across.back(), b, value); }, m_along[i], m_along[i + 1], 0, sums);
@@ -366,6 +373,24 @@ private:
         }
         adaptive(f, from, middle, depth + 1, sums);
         adaptive(f, middle, to, depth + 1, sums);
+    }
+
+    // Where rounds meet, one edge can end a hundredth of a millimetre from where the next begins. The outline
+    // goes straight across there: left open, the whole width of the face would count for that hundredth.
+    void closeCorners(std::vector<gp_XY>& starts, const std::vector<gp_XY>& ends, Sums& sums) const {
+        const auto placeOf = [this](const gp_XY& p) { return m_surface.Value(p.X(), p.Y()); };
+        for (const gp_XY& end : ends) {
+            const auto next = std::min_element(starts.begin(), starts.end(), [&end](const gp_XY& a, const gp_XY& b) {
+                return (a - end).SquareModulus() < (b - end).SquareModulus();
+            });
+            const gp_XY start = *next;
+            *next = starts.back();
+            starts.pop_back();
+            const double by = (start - end).Modulus();
+            if (by > 1e-9 && placeOf(end).Distance(placeOf(start)) < m_widest) {
+                alongEdge(Geom2dAdaptor_Curve(new Geom2d_Line(end, gp_Dir2d(start - end)), 0.0, by), 1.0, sums);
+            }
+        }
     }
 
     void alongEdge(const Geom2dAdaptor_Curve& curve, double sign, Sums& sums) const {

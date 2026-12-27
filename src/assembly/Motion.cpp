@@ -7,8 +7,16 @@
 #include "assembly/SubAssembly.h"
 #include "core/Expression.h"
 
+#include <BRepAdaptor_Curve.hxx>
 #include <BRepBndLib.hxx>
+#include <BRep_Tool.hxx>
 #include <Bnd_Box.hxx>
+#include <NCollection_IndexedMap.hxx>
+#include <Standard_Failure.hxx>
+#include <TopExp.hxx>
+#include <TopTools_ShapeMapHasher.hxx>
+#include <TopoDS.hxx>
+#include <TopoDS_Edge.hxx>
 #include <QCryptographicHash>
 #include <QDataStream>
 #include <QObject>
@@ -17,6 +25,7 @@
 #include <QTextStream>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <map>
 #include <numbers>
@@ -188,8 +197,10 @@ private:
     std::vector<Solid> m_solids;
 };
 
-// The mates and which components there are, for telling when they have changed.
-QByteArray makingOf(const AssemblyModel& model) {
+// The mates and which components there are, for telling when they have changed: of each mate what its file keeps, so
+// that it is the same once saved and opened again. `all`: with values the mate does not use, as earlier versions
+// recorded it.
+QByteArray makingOf(const AssemblyModel& model, bool all = false) {
     QByteArray text;
     QDataStream out(&text, QIODevice::WriteOnly);
     const auto side = [&out](const MateRef& r) {
@@ -202,7 +213,11 @@ QByteArray makingOf(const AssemblyModel& model) {
         }
     }
     for (const Mate& m : model.mates) {
-        out << m.id << int(m.type) << int(m.alignment) << m.flip << m.value << m.value2 << m.limited << m.minimum << m.maximum << m.suppressed;
+        const bool valued = all || m.type == MateType::Distance || m.type == MateType::Angle || m.type == MateType::Gear ||
+                            m.type == MateType::RackPinion || m.type == MateType::Screw;
+        const bool limited = m.limited && (all || hasLimits(m.type));
+        out << m.id << int(m.type) << int(m.alignment) << m.flip << (valued ? m.value : 0.0) << (all || m.type == MateType::Gear ? m.value2 : 0.0)
+            << limited << (all || limited ? m.minimum : 0.0) << (all || limited ? m.maximum : 0.0) << m.suppressed;
         side(m.refs[0]);
         side(m.refs[1]);
     }
@@ -223,13 +238,77 @@ std::vector<std::array<double, 4>> partsOf(const AssemblyModel& model) {
     return out;
 }
 
+// Where the edges of each component's part run, as two numbers: the integral along all of them of a wave through space.
+// Volume and centre can stay the same while a part changes: a block turned a quarter, holes moved round a circle.
+std::array<double, 2> edgesOf(const doc::PartModel& part) {
+    constexpr std::array<std::array<double, 4>, 2> waves{{{0.0713, 0.0531, 0.0917, 0.3}, {-0.0419, 0.0877, 0.0623, 1.9}}}; // per mm, radians
+    constexpr std::array<double, 5> at{-0.9061798459386640, -0.5384693101056831, 0.0, 0.5384693101056831, 0.9061798459386640};
+    constexpr std::array<double, 5> weight{0.2369268850561891, 0.4786286704993665, 0.5688888888888889, 0.4786286704993665, 0.2369268850561891};
+    std::array<double, 2> sum{};
+    for (const doc::Body& b : part.bodies) {
+        if (!b.visible || b.shape.IsNull()) {
+            continue;
+        }
+        NCollection_IndexedMap<TopoDS_Shape, TopTools_ShapeMapHasher> edges;
+        TopExp::MapShapes(b.shape, TopAbs_EDGE, edges);
+        for (int i = 1; i <= edges.Extent(); ++i) {
+            const TopoDS_Edge& edge = TopoDS::Edge(edges(i));
+            if (BRep_Tool::Degenerated(edge) || !BRep_Tool::IsGeometric(edge)) {
+                continue;
+            }
+            const BRepAdaptor_Curve curve(edge);
+            const double half = (curve.LastParameter() - curve.FirstParameter()) / 2, middle = (curve.LastParameter() + curve.FirstParameter()) / 2;
+            for (size_t k = 0; k < at.size(); ++k) {
+                gp_Pnt p;
+                gp_Vec along;
+                curve.D1(middle + half * at[k], p, along);
+                for (size_t w = 0; w < waves.size(); ++w) {
+                    sum[w] += weight[k] * half * along.Magnitude() * std::cos(waves[w][0] * p.X() + waves[w][1] * p.Y() + waves[w][2] * p.Z() + waves[w][3]);
+                }
+            }
+        }
+    }
+    return sum;
+}
+
+std::vector<std::array<double, 2>> shapesOf(const AssemblyModel& model) {
+    std::map<const doc::PartModel*, std::array<double, 2>> known;
+    const auto of = [&known](const doc::PartModel* part) {
+        const auto [it, fresh] = known.try_emplace(part);
+        if (fresh && part) {
+            try {
+                it->second = edgesOf(*part);
+            } catch (const Standard_Failure&) {
+                it->second = {}; // a damaged curve: told by volume and centre alone
+            }
+        }
+        return it->second;
+    };
+    std::vector<std::array<double, 2>> out;
+    for (const Component& c : model.components) {
+        if (!c.assembly) {
+            out.push_back(of(c.part.get()));
+            continue;
+        }
+        std::array<double, 2> sum{}; // of its parts, each where it is by itself: its mates may place them a hair apart
+        double factor = 1.0;
+        for (const Component& inner : c.assembly->components) {
+            const auto one = inner.suppressed ? std::array<double, 2>{} : of(inner.part.get());
+            sum = {sum[0] + factor * one[0], sum[1] + factor * one[1]};
+            factor += 1.0;
+        }
+        out.push_back(sum);
+    }
+    return out;
+}
+
 } // namespace
 
 bool outOfDate(const AssemblyModel& model, const Recording& recording) {
     if (recording.made.isEmpty()) {
         return false;
     }
-    if (recording.made != makingOf(model) || recording.stood.size() != model.components.size()) {
+    if ((recording.made != makingOf(model) && recording.made != makingOf(model, true)) || recording.stood.size() != model.components.size()) {
         return true;
     }
     for (size_t i = 0; i < model.components.size(); ++i) {
@@ -239,6 +318,12 @@ bool outOfDate(const AssemblyModel& model, const Recording& recording) {
         }
     }
     const auto parts = partsOf(model);
+    if (!recording.shapes.empty() && !std::ranges::equal(shapesOf(model), recording.shapes, [](const auto& a, const auto& b) {
+            const auto near = [](double x, double y) { return std::abs(x - y) <= 1e-4 + 1e-7 * std::abs(y); };
+            return near(a[0], b[0]) && near(a[1], b[1]);
+        })) {
+        return true;
+    }
     return !std::ranges::equal(parts, recording.parts, [](const auto& a, const auto& b) {
         return std::abs(a[0] - b[0]) <= 1e-6 * std::max(1.0, std::abs(b[0])) && std::abs(a[1] - b[1]) < 1e-4 && std::abs(a[2] - b[2]) < 1e-4 &&
                std::abs(a[3] - b[3]) < 1e-4;
@@ -337,6 +422,7 @@ std::shared_ptr<const Recording> recordMotion(const AssemblyModel& model, const 
     }
     out->made = makingOf(model);
     out->parts = partsOf(model);
+    out->shapes = shapesOf(model);
     std::vector<double> heldFrom(study.motors.size(), -1); // when a motor first asked for more than its mate's limits
     std::vector<double> previous;
     for (const auto& motor : study.motors) {

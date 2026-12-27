@@ -29,8 +29,7 @@ const char* const kInstructions = R"(BrokenLiquid is a parametric 3D CAD program
 - Faces and edges are picked with filters (part.faces(normal="+Z"), feature.edges(parallel_to="Z")) or by a point (part.face_at((0, 0, 10))).
 - Save with part.save(path). Give files as absolute paths: a relative path is taken from the folder BrokenLiquid works in (`inspect` says which), and that can change when the user opens files.)";
 
-// Lists what is open, for the inspect tool. In a function, so that it leaves no names behind in the
-// assistant's session.
+// Lists what is open, for the inspect tool.
 const char* const kInspect = R"py(
 def _bl_inspect():
     def n(v):
@@ -51,6 +50,10 @@ def _bl_inspect():
             for line in lines:
                 print(f"    {line}")
 
+    # The first `most` lines, and how many more there are and where.
+    def some(lines, most, where):
+        return lines if len(lines) <= most + 1 else lines[:most] + [f"... and {len(lines) - most} more: {where}"]
+
     import os
     import brokenliquid as bl
     print(f"Working folder (where relative paths start): {os.getcwd()}")
@@ -64,12 +67,16 @@ def _bl_inspect():
         same = active is not None and d.title == active.title and d.path == active.path
         print(f"{kind} \"{d.title}\"{' (active)' if same else ''}: "
               f"{d.path or 'not saved yet'}{', changed since saved' if d.modified else ''}; shows {d.units}")
+        if d.changed_on_disk:
+            print("  Its file was changed by something else since it was opened or saved here: save() will not write over "
+                  "it. Save under another name, compare the two (bl.open() of a copy), or save(replace=True).")
         if kind == "Part":
             section("Features", lambda: (
                 f"{f.name} ({f.type}): {f.state}" + (f" - {f.message}" if f.message else "") for f in d.features))
             section("Bodies", lambda: (
                 f"{b.name}: {n(b.volume)} mm3, {box(b.bounds)}" + ("" if b.visible else ", hidden") for b in d.bodies))
-            section("Values", lambda: (f"{k} = {n(v)}" for k, v in list(d.values.items())[:80]))
+            section("Values", lambda: some([f"{k} = {n(v)}" for k, v in d.values.items()], 200,
+                                           "part.values has all of them, part.values[name] one"))
             section("Equations", lambda: (f"{k} = {v}" for k, v in d.equations.items()))
             section("Material", lambda: [str(d.material)] if d.material else [])
             section("Errors", lambda: d.errors)
@@ -88,7 +95,6 @@ def _bl_inspect():
 
 
 _bl_inspect()
-del _bl_inspect
 )py";
 
 QJsonObject schema(const QJsonObject& properties, const QStringList& required = {}) {
@@ -119,7 +125,12 @@ QByteArray failure(const QJsonValue& id, int code, const QString& message) {
     return line(QJsonObject{{"jsonrpc", "2.0"}, {"id", id}, {"error", QJsonObject{{"code", code}, {"message", message}}}});
 }
 
+constexpr qsizetype kLeftOutRoom = 120; // for the line that says so
+
 QString shortened(const QString& text) {
+    if (text.size() <= kLongestText + kLeftOutRoom) {
+        return text; // also one shortened already, which says how much is missing
+    }
     Printed kept;
     kept.add(text);
     return kept.text();
@@ -157,7 +168,7 @@ QString Printed::text() const {
     constexpr qsizetype half = kLongestText / 2;
     const qsizetype left = m_left + std::max<qsizetype>(0, m_end.size() - half);
     return left == 0 ? m_start + m_end
-                     : m_start + QStringLiteral("\n... (%1 characters left out) ...\n").arg(left) + m_end.right(half);
+                     : m_start + QStringLiteral("\n... (%1 characters left out; print less at a time to see them) ...\n").arg(left) + m_end.right(half);
 }
 
 Server::Server(Backend& backend, QString reference) : m_backend(backend), m_reference(std::move(reference)) {}
@@ -232,7 +243,12 @@ QJsonObject Server::callTool(const QString& name, const QJsonObject& arguments) 
         return result(m_backend.python(code.toString()));
     }
     if (name == QLatin1String("inspect")) {
-        return result(m_backend.python(QString::fromUtf8(kInspect)));
+        // In a namespace of its own: names of the assistant's session (type, len, ...) do not get in its way, nor its in theirs.
+        const QByteArray code = QJsonDocument(QJsonArray{QString::fromUtf8(kInspect)}).toJson(QJsonDocument::Compact);
+        return result(m_backend.python(QStringLiteral("import builtins as _bl_builtins\n"
+                                                      "_bl_builtins.exec(%1[0], {\"__name__\": \"inspect\", \"__builtins__\": _bl_builtins})\n"
+                                                      "del _bl_builtins")
+                                           .arg(QString::fromUtf8(code))));
     }
     if (name == QLatin1String("api_reference")) {
         if (m_reference.isEmpty()) {

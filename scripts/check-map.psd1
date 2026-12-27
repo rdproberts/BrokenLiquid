@@ -100,7 +100,7 @@
         @{ Files = '^src/kernel/Plastic\.'; Areas = 'model', 'plastic' }
         @{ Files = '^src/kernel/Weld\.'; Areas = 'model', 'weld' }
         @{ Files = '^src/kernel/Joints\.'; Areas = 'model', 'joints' }
-        @{ Files = '^src/kernel/(Mesher|Export|MeshImport|MeshSolid|Thumbnail)\.'; Areas = 'model', 'meshes', 'web' }
+        @{ Files = '^src/kernel/(Mesher|MeshMender|Export|MeshImport|MeshSolid|Thumbnail)\.'; Areas = 'model', 'meshes', 'web' }
         @{ Files = '^src/kernel/(Import|Analytic|StepAssembly)\.'; Areas = 'model', 'exchange', 'meshes', 'faces' }
         @{ Files = '^src/kernel/(Analysis|Measure|Nearest)\.'; Areas = 'measure', 'making' }
         @{ Files = '^src/kernel/(ShapeInfo|FaceIntegrals|Inside|Overlap)\.'; Areas = 'modelling', 'measure' }

@@ -331,6 +331,10 @@ void rebuild(DrawingModel& model, assembly::PartCache& cache, const QString& fol
                 v.message = entry.error;
                 continue;
             }
+            if (v.message.isEmpty() && !v.instead.isEmpty()) {
+                v.state = ViewState::Warning;
+                v.message = v.instead;
+            }
             const bool changed = (v.exploded.isNull() ? v.part : v.explodedFrom) != entry.part;
             v.assembly = entry.assembly;
             if (!showExploded(v, entry.part)) {

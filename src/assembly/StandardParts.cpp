@@ -8,6 +8,7 @@
 #include "doc/PartFile.h"
 #include "doc/Rebuild.h"
 #include "kernel/Naming.h"
+#include "kernel/ShapeInfo.h"
 
 #include <BRepAdaptor_Curve.hxx>
 #include <BRepAdaptor_Surface.hxx>
@@ -34,6 +35,8 @@
 #include <gp_Lin.hxx>
 #include <gp_Quaternion.hxx>
 #include <limits>
+#include <map>
+#include <memory>
 #include <numbers>
 #include <span>
 
@@ -569,10 +572,54 @@ QString standardPartsFolder(const QString& assemblyFile) {
         .filePath(QStringLiteral("standard-parts"));
 }
 
-QString standardPartFile(const StandardPart& part, const QString& folder, QString* error) {
+namespace {
+
+QString standardPartPath(const StandardPart& part, const QString& folder) {
     QString name = standardPartName(part);
     name.replace(QLatin1Char('/'), QLatin1Char('_')).replace(QLatin1Char('#'), QStringLiteral("No"));
-    const QString path = QDir(folder).filePath(name + QStringLiteral(".blpart"));
+    return QDir(folder).filePath(name + QStringLiteral(".blpart"));
+}
+
+// How a part that should be `part` differs from it, for the user; empty if its shape is the same.
+QString changedFromStandard(const doc::PartModel& found, const StandardPart& part) {
+    const auto measure = [](const doc::PartModel& m) {
+        double volume = 0.0;
+        Bnd_Box box;
+        for (const doc::Body& b : m.bodies) {
+            volume += kernel::shapeVolume(b.shape);
+            BRepBndLib::AddOptimal(b.shape, box, false, false);
+        }
+        std::array<double, 3> size{};
+        if (!box.IsVoid()) {
+            const gp_Pnt low = box.CornerMin(), high = box.CornerMax();
+            size = {high.X() - low.X(), high.Y() - low.Y(), high.Z() - low.Z()};
+        }
+        return std::pair(volume, size);
+    };
+    const std::optional<doc::PartModel> made = standardPart(part);
+    if (!made) {
+        return {};
+    }
+    const auto [volume, size] = measure(found);
+    const auto [wanted, wantedSize] = measure(*made);
+    const auto text = [](const std::array<double, 3>& s) {
+        return QStringLiteral("%1 \u00d7 %2 \u00d7 %3 mm").arg(s[0], 0, 'g', 5).arg(s[1], 0, 'g', 5).arg(s[2], 0, 'g', 5);
+    };
+    for (size_t i = 0; i < 3; ++i) {
+        if (std::abs(size[i] - wantedSize[i]) > 0.005) {
+            return QObject::tr("it is %1, the standard's %2").arg(text(size), text(wantedSize));
+        }
+    }
+    if (std::abs(volume - wanted) > 1e-3 * wanted) {
+        return QObject::tr("its volume is %1 mm\u00b3, the standard's %2 mm\u00b3").arg(volume, 0, 'g', 6).arg(wanted, 0, 'g', 6);
+    }
+    return {};
+}
+
+} // namespace
+
+QString standardPartFile(const StandardPart& part, const QString& folder, QString* error) {
+    const QString path = standardPartPath(part, folder);
     if (QFileInfo::exists(path)) {
         return path;
     }
@@ -1250,7 +1297,9 @@ QUuid insertStandardPart(AssemblyDocument& document, const StandardPart& part,
         }
         return {};
     }
-    const QString path = standardPartFile(part, standardPartsFolder(document.filePath()), error);
+    const QString folder = standardPartsFolder(document.filePath());
+    const bool there = QFileInfo::exists(standardPartPath(part, folder));
+    const QString path = standardPartFile(part, folder, error);
     if (path.isEmpty()) {
         return {};
     }
@@ -1268,6 +1317,19 @@ QUuid insertStandardPart(AssemblyDocument& document, const StandardPart& part,
     c.fixed = fixed.value_or(document.model().components.empty());
     c.placement = at;
     const std::shared_ptr<const doc::PartModel> built = entry.part;
+    if (there) {
+        // Made earlier, and perhaps changed since: once for each version of a file.
+        static std::map<QString, std::pair<std::weak_ptr<const doc::PartModel>, QString>> looked;
+        auto& [model, why] = looked[path];
+        if (model.lock() != built) {
+            model = built;
+            why = changedFromStandard(*built, part);
+        }
+        if (!why.isEmpty()) {
+            c.instead = QObject::tr("The file %1 used for it was changed since it was made: %2. Rename or delete that file to get the "
+                                    "standard's shape.").arg(QDir::toNativeSeparators(path), why);
+        }
+    }
     document.transact(QObject::tr("Insert Standard Part"), [&](AssemblyModel& m) {
         c.name = numberedName(m, standardPartName(part));
         m.components.push_back(c);

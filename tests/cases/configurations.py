@@ -104,3 +104,26 @@ def case_a_table_as_spreadsheets_save_it_is_read():
         assert list(part.configurations) == ["A"], part.configurations
         part.active_configuration = "A"
         same(part.values["Box1.Width"], 12.5)
+
+
+def case_a_variable_named_like_a_feature_is_renamed_alone():
+    part = bl.new_part()
+    part.box(80, 40, 5, name="Stock")
+    part.equations = {"Stock": "5mm", "Stock.Height": "Stock"}
+    part.add_configuration("Plus", {"Stock.Width": 105, "Stock": "6mm"})
+    part.active_configuration = "Plus"
+    part.rename_variable("Stock", "Thickness")
+    again = bl.open(saved(part, "renamed.blpart"))
+    assert not again.errors and set(again.equations) == {"Thickness", "Stock.Height"}, (again.errors, again.equations)
+    same(again.volume, 105 * 40 * 6)
+
+
+def case_a_variable_named_configuration_goes_through_a_table():
+    part = bl.new_part()
+    part.box(10, 10, 4)
+    part.equations = {"Configuration": "12mm", "Box1.Width": "Configuration"}
+    part.add_configuration("XL", {"Configuration": "30mm"})
+    part.export_configurations(FOLDER + "own.csv")
+    part.import_configurations(FOLDER + "own.csv")
+    part.active_configuration = "XL"
+    same(part.volume, 30 * 10 * 4)

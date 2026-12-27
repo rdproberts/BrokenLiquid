@@ -1,6 +1,7 @@
 #include "SketchFixtures.h"
 #include "bench/BenchModels.h"
 #include "sketch/Geometry.h"
+#include "sketch/Operations.h"
 #include "sketch/Sketch.h"
 #include "sketch/Solver.h"
 
@@ -313,6 +314,40 @@ TEST(SketchGeometry, LineHelpers) {
     ASSERT_TRUE(x);
     EXPECT_NEAR(x->x, 3.0, kTol);
     EXPECT_NEAR(x->y, 0.0, kTol);
+}
+
+// A long outline that nothing holds, with its offset: every end can move. With a side given twice the newer one is
+// too many, wherever it stands in the outline.
+TEST(SketchSolver, NothingIsHeldInALooseOutline) {
+    for (const int sides : {12, 240}) {
+        Sketch s;
+        std::vector<Id> lines;
+        const auto at = [sides](int i) {
+            const double angle = 2.0 * std::numbers::pi * i / sides, r = 100.0 + 4.0 * std::sin(5.0 * angle);
+            return P2{r * std::cos(angle), r * std::sin(angle)};
+        };
+        for (int i = 0; i < sides; ++i) {
+            const P2 a = at(i), b = at(i + 1);
+            lines.push_back(s.addLine(a.x, a.y, b.x, b.y));
+            if (i > 0) {
+                s.addRelation(ConstraintType::Coincident, {s.curve(lines[lines.size() - 2])->p2, s.curve(lines.back())->p1});
+            }
+        }
+        s.addRelation(ConstraintType::Coincident, {s.curve(lines.back())->p2, s.curve(lines.front())->p1});
+        ASSERT_EQ(bl::sketch::offset(s, lines, 1.0, true).size(), lines.size());
+        SolveResult r = solve(s);
+        ASSERT_TRUE(r.converged) << sides;
+        EXPECT_EQ(r.status, SketchStatus::UnderDefined) << sides;
+        EXPECT_EQ(r.defined.size(), 1u) << sides; // the origin
+        EXPECT_EQ(r.dof, 2 * sides) << sides;     // the corners of the first outline
+
+        s.addDimension(ConstraintType::Distance, {lines[1]});
+        const Id again = s.addDimension(ConstraintType::Distance, {lines[1]});
+        r = solve(s);
+        ASSERT_TRUE(r.converged) << sides;
+        EXPECT_EQ(r.status, SketchStatus::OverDefined) << sides;
+        EXPECT_EQ(r.redundant, std::vector<Id>{again}) << sides;
+    }
 }
 
 TEST(SketchSolver, LargeSketchesAreAnalysedLikeSmallOnes) {

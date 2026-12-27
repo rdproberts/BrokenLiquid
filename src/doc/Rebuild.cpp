@@ -1668,6 +1668,15 @@ SizeHint largestThatWorks(double wanted, double took, double step, const std::fu
     return say(low);
 }
 
+// Whether `make` works on every body that has something picked, the one that failed (`first`) before the others.
+template <class Picked, class Make>
+bool worksOnAll(const BuildState& state, const std::map<int, Picked>& byBody, int first, const Make& make) {
+    const auto works = [&](int index, const Picked& picked) { return !make(state.bodies[static_cast<size_t>(index)].shape, picked).isNull(); };
+    return works(first, byBody.at(first)) && std::all_of(byBody.begin(), byBody.end(), [&](const auto& one) {
+               return one.first == first || works(one.first, one.second);
+           });
+}
+
 double msSince(std::chrono::steady_clock::time_point start) {
     return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
 }
@@ -1686,6 +1695,7 @@ void buildEdgeFeature(const PartModel& m, Feature& f, BuildState& state) {
         setError(f, found.error);
         return;
     }
+    std::vector<std::pair<BuiltBody*, kernel::NamedShape>> made; // put in place when all of them are
     for (const auto& [index, edges] : found.byBody) {
         if (!requireSolid(f, state.bodies[static_cast<size_t>(index)])) {
             return;
@@ -1710,7 +1720,9 @@ void buildEdgeFeature(const PartModel& m, Feature& f, BuildState& state) {
                 Feature smaller = f;
                 hint = largestThatWorks(wanted, msSince(started), lengthStep(m), [&](double size) {
                     (isFillet ? smaller.fillet.radius : smaller.chamfer.distance) = size;
-                    return !edgeFeatureOn(smaller, body.shape, edges, namingKey(f.id), nullptr).isNull();
+                    return worksOnAll(state, found.byBody, index, [&](const kernel::NamedShape& shape, const auto& picked) {
+                        return edgeFeatureOn(smaller, shape, picked, namingKey(f.id), nullptr);
+                    });
                 });
             }
             if (hint.size) {
@@ -1727,7 +1739,10 @@ void buildEdgeFeature(const PartModel& m, Feature& f, BuildState& state) {
             }
             return;
         }
-        body.shape = std::move(result);
+        made.emplace_back(&body, std::move(result));
+    }
+    for (auto& [body, shape] : made) {
+        body->shape = std::move(shape);
     }
     if (found.missing > 0) {
         f.state = FeatureState::Warning;
@@ -2504,6 +2519,7 @@ void buildShell(const PartModel& m, Feature& f, BuildState& state) {
         setError(f, tr("The picked faces are gone. Edit the feature and pick them again."));
         return;
     }
+    std::vector<std::pair<BuiltBody*, kernel::NamedShape>> made; // put in place when all of them are
     for (const auto& [index, faces] : found.byBody) {
         if (!requireSolid(f, state.bodies[static_cast<size_t>(index)])) {
             return;
@@ -2516,7 +2532,9 @@ void buildShell(const PartModel& m, Feature& f, BuildState& state) {
             SizeHint hint;
             if (!wasStopped(error)) {
                 hint = largestThatWorks(p.thickness, msSince(started), lengthStep(m), [&](double size) {
-                    return !kernel::shell(body.shape, faces, size, p.outward, namingKey(f.id), nullptr).isNull();
+                    return worksOnAll(state, found.byBody, index, [&](const kernel::NamedShape& shape, const auto& picked) {
+                        return kernel::shell(shape, picked, size, p.outward, namingKey(f.id), nullptr);
+                    });
                 });
             }
             setError(f, hint.size   ? tr("Walls of %1 do not fit this body. Up to %2 works.").arg(lengthText(p.thickness, m), lengthText(*hint.size, m))
@@ -2525,7 +2543,10 @@ void buildShell(const PartModel& m, Feature& f, BuildState& state) {
                                     : tr("The shell failed: %1.").arg(QString::fromStdString(error)));
             return;
         }
-        body.shape = std::move(result);
+        made.emplace_back(&body, std::move(result));
+    }
+    for (auto& [body, shape] : made) {
+        body->shape = std::move(shape);
     }
     warnAboutFaces(f, found);
 }
@@ -2559,6 +2580,7 @@ void buildDraft(Feature& f, BuildState& state) {
     }
     // The faces lean in going away from the neutral face into the material.
     const gp_Dir pull = plane->Axis().Direction().Reversed();
+    std::vector<std::pair<BuiltBody*, kernel::NamedShape>> made; // put in place when all of them are
     for (const auto& [index, faces] : found.byBody) {
         if (!requireSolid(f, state.bodies[static_cast<size_t>(index)])) {
             return;
@@ -2573,7 +2595,9 @@ void buildDraft(Feature& f, BuildState& state) {
             if (!wasStopped(error)) {
                 hint = largestThatWorks(std::abs(p.angle), msSince(started), 0.0, [&](double size) {
                     const double angle = std::copysign(size, p.angle);
-                    return !kernel::draft(body.shape, faces, *plane, pull, p.reverse ? -angle : angle, namingKey(f.id), nullptr).isNull();
+                    return worksOnAll(state, found.byBody, index, [&](const kernel::NamedShape& shape, const auto& picked) {
+                        return kernel::draft(shape, picked, *plane, pull, p.reverse ? -angle : angle, namingKey(f.id), nullptr);
+                    });
                 });
             }
             // A round along the edge has to be made after the draft: it cannot lean over with the face.
@@ -2592,7 +2616,10 @@ void buildDraft(Feature& f, BuildState& state) {
                                   : tr("The draft failed: %1.").arg(QString::fromStdString(error)));
             return;
         }
-        body.shape = std::move(result);
+        made.emplace_back(&body, std::move(result));
+    }
+    for (auto& [body, shape] : made) {
+        body->shape = std::move(shape);
     }
     warnAboutFaces(f, found);
     if (f.state == FeatureState::Ok && neutral.status != kernel::RefStatus::Exact) {
@@ -4925,6 +4952,15 @@ std::shared_ptr<const kernel::FlatPattern> currentFlat(PartModel& m, const Build
     return flat;
 }
 
+// Whether a body the feature made or changed has no face: there is nothing of it, whatever the library says.
+bool leavesNothing(const BuildState& before, const BuildState& after) {
+    return std::ranges::any_of(after.bodies, [&](const auto& body) {
+        return !TopExp_Explorer(body.shape.shape, TopAbs_FACE).More() && std::ranges::none_of(before.bodies, [&](const auto& b) {
+            return b.id == body.id && b.shape.shape.IsSame(body.shape.shape);
+        });
+    });
+}
+
 } // namespace
 
 void rebuild(PartModel& m, const PartModel* previous) {
@@ -5021,6 +5057,9 @@ void rebuild(PartModel& m, const PartModel* previous) {
         }
         if (f.state != FeatureState::Error && f.type != FeatureType::Import && reachesTooFar(*state, next)) {
             setError(f, tr("The result reaches more than 1 km from the origin, beyond the largest model."));
+        }
+        if (f.state != FeatureState::Error && f.type != FeatureType::Import && leavesNothing(*state, next)) {
+            setError(f, tr("Nothing came out of it: the body has no faces. Try other sizes."));
         }
         f.buildTime = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - began).count();
         if (f.buildTime > 500.0) {

@@ -68,6 +68,7 @@ add_library(bl_kernel STATIC
     kernel/Emboss.cpp        kernel/Emboss.h
     kernel/FaceIntegrals.cpp kernel/FaceIntegrals.h
     kernel/Mesher.cpp        kernel/Mesher.h
+    kernel/MeshMender.cpp    kernel/MeshMender.h
     kernel/Overlap.cpp       kernel/Overlap.h
     kernel/Features.cpp      kernel/Features.h
     kernel/RoundMaker.cpp    kernel/RoundMaker.h
@@ -122,7 +123,7 @@ add_library(bl_doc STATIC
 add_library(bl::doc ALIAS bl_doc)
 # Another number when the code that builds parts changes: what files keep of a build counts no longer then.
 file(GLOB building CONFIGURE_DEPENDS LIST_DIRECTORIES false kernel/*.cpp kernel/*.h doc/*.cpp doc/*.h sketch/*.cpp sketch/*.h
-     core/Expression.* drawing/Projection.* drawing/Curves.*)
+     core/Expression.* drawing/Projection.* drawing/Curves.* ${CMAKE_SOURCE_DIR}/cmake/ports/opencascade/*)
 add_custom_command(OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/generated/BuildKey.cpp
     COMMAND ${CMAKE_COMMAND} -DDIR=${CMAKE_CURRENT_SOURCE_DIR} -DOUT=${CMAKE_CURRENT_BINARY_DIR}/generated/BuildKey.cpp
             -P ${CMAKE_SOURCE_DIR}/cmake/BuildKey.cmake

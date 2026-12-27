@@ -814,16 +814,14 @@ void renameInEquations(PartModel& model, const QString& oldName, const QString& 
         return;
     }
     const std::string from = oldName.toStdString();
-    renameConfigurationTargets(model, oldName, newName);
+    renameConfigurationTargets(model, oldName, newName, expr::Named::Feature);
     const std::string to = newName.toStdString();
     for (Equation& eq : model.equations) {
         const QString target = eq.target.trimmed();
-        if (target == oldName) {
-            eq.target = newName;
-        } else if (target.startsWith(oldName + QLatin1Char('.'))) {
+        if (target.startsWith(oldName + QLatin1Char('.'))) {
             eq.target = newName + target.mid(oldName.size());
         }
-        eq.expression = q(expr::renameReferences(eq.expression.toStdString(), from, to));
+        eq.expression = q(expr::renameReferences(eq.expression.toStdString(), from, to, expr::Named::Feature));
     }
 }
 
@@ -851,7 +849,11 @@ QString renameVariable(PartModel& model, const QString& oldName, const QString& 
         return to.isEmpty() ? tr("A variable needs a name.") : trial.equations.front().error;
     }
     it->target = to;
-    renameInEquations(model, oldName, to);
+    // Only the variable: a feature may have the same name, and its values start with it (Stock, Stock.Height).
+    renameConfigurationTargets(model, oldName, to, expr::Named::Variable);
+    for (Equation& eq : model.equations) {
+        eq.expression = q(expr::renameReferences(eq.expression.toStdString(), oldName.toStdString(), to.toStdString(), expr::Named::Variable));
+    }
     return {};
 }
 

@@ -15,6 +15,7 @@ namespace bl::assembly {
 struct BomItem {
     int number = 0; // item number, from 1
     QString partNumber;  // the part's "Part Number" property; without one, the file's name
+    bool numbered = false; // it is the property
     QString description; // the "Description" property
     QString material;
     double mass = 0.0; // of one, in grams; 0 without a material (of every part, for a sub-assembly)

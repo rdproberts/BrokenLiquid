@@ -4,6 +4,7 @@
 #include "doc/DocumentBase.h"
 #include "doc/PartModel.h"
 
+#include <QHash>
 #include <QString>
 
 #include <functional>
@@ -64,6 +65,7 @@ private:
 
     PartModel m_model;
     UndoHistory<PartModel> m_history;
+    QHash<QUuid, sketch::Id> m_nextIds; // the highest each sketch had before an undo or redo
     bool m_plainText = false;
 };
 

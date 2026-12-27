@@ -679,7 +679,7 @@ std::string quoteName(std::string_view owner, std::string_view rest) {
     return s;
 }
 
-std::string renameReferences(std::string_view text, std::string_view oldName, std::string_view newName) {
+std::string renameReferences(std::string_view text, std::string_view oldName, std::string_view newName, Named what) {
     std::vector<Token> tokens;
     std::string error;
     Lexer lexer(text);
@@ -695,7 +695,10 @@ std::string renameReferences(std::string_view text, std::string_view oldName, st
         }
         const bool isCall = i + 1 < tokens.size() && tokens[i + 1].kind == Token::Kind::LParen;
         std::string replacement;
-        if (t.name == oldName && !isCall) {
+        if (what == Named::Variable) {
+            if (t.name != oldName || isCall) {
+                continue;
+            }
             replacement = quoteName(newName);
         } else if (t.name.size() > oldName.size() && t.name.compare(0, oldName.size(), oldName) == 0 &&
                    t.name[oldName.size()] == '.') {

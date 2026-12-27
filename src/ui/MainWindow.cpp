@@ -72,6 +72,7 @@
 #include "ui/PrimitiveCommand.h"
 #include "ui/SheetMetalCommand.h"
 #include "ui/PlasticCommand.h"
+#include "ui/PythonConsole.h"
 #include "ui/WeldCommand.h"
 #include "ui/CurveCommand.h"
 #include "ui/RibDomeCommand.h"
@@ -2789,7 +2790,15 @@ void MainWindow::checkFilesOnDisk(DocumentView* only) {
         return;
     }
     const QScopedValueRollback busy(m_checkingDisk, true);
+    std::vector<QPointer<DocumentView>> all;
     for (DocumentView* view : views()) {
+        all.emplace_back(view);
+    }
+    for (size_t i = 0; i < all.size(); ++i) {
+        DocumentView* view = all[i];
+        if (!view) {
+            continue; // closed by a script while a question was open
+        }
         doc::DocumentBase* d = view->base();
         if ((only && view != only) || !python::changedOnDisk(*d)) {
             continue;
@@ -2811,6 +2820,14 @@ void MainWindow::checkFilesOnDisk(DocumentView* only) {
                    "Read the file again and lose the changes here?")
                     .arg(name),
                 QMessageBox::Yes | QMessageBox::No, QMessageBox::No);
+            // Scripts go on while the question is open: the answer is for the file and the document as they were.
+            if (!all[i] || !python::changedOnDisk(*d)) {
+                continue;
+            }
+            if (QFileInfo(d->filePath()).lastModified() != written) {
+                --i; // changed once more: asked again
+                continue;
+            }
             if (answer != QMessageBox::Yes) {
                 m_diskAsked[d->id()] = written; // saving later still asks before writing over it
                 continue;
@@ -2996,6 +3013,9 @@ void MainWindow::exportDocument() {
             return;
         }
         const QString where = QDir::toNativeSeparators(path);
+        if (!result.warning.empty()) {
+            QMessageBox::warning(this, tr("Export"), tr("%1\n\n%2").arg(where, q(result.warning)));
+        }
         showStatus(mesh ? tr("Exported %n item(s) to %1 (%2 triangles).", nullptr, count)
                               .arg(where, QLocale().toString(static_cast<qulonglong>(result.triangles)))
                         : tr("Exported %n item(s) to %1.", nullptr, count).arg(where),
@@ -3913,6 +3933,9 @@ void MainWindow::restoreLayout() {
 }
 
 void MainWindow::saveLayout() {
+    if (m_testing) {
+        return; // a demo opens panels the user has not asked for
+    }
     Settings::global().set("ui.mainWindow.geometry", saveGeometry().toBase64().toStdString());
     Settings::global().set("ui.mainWindow.state", saveState().toBase64().toStdString());
 }
@@ -4225,6 +4248,29 @@ void MainWindow::runDemo(const QString& demo) {
             newPart();
             QTimer::singleShot(0, this, [this, path] { mayWrite(m_activeView, path.toUpper()); });
         }
+    } else if (demo == QLatin1String("changed-on-disk")) {
+        // Another program wrote the file, there are changes here, and a script saves while that is being asked.
+        static QTemporaryDir dir;
+        const QString path = dir.filePath(QStringLiteral("bracket.blpart"));
+        doc::Document* first = m_activeView->document();
+        QString error;
+        if (!doc::savePart(first->model(), path, &error, {})) {
+            spdlog::error("demo changed-on-disk: {}", error.toStdString());
+            return;
+        }
+        first->setFilePath(path);
+        emit console().lineEntered(QStringLiteral("bl.active().color = '#3070c0'"));
+        QFile file(path);
+        (void)file.open(QIODevice::ReadWrite);
+        const QDateTime written = QDateTime::currentDateTime().addSecs(60);
+        file.setFileTime(written, QFileDevice::FileModificationTime);
+        file.close();
+        QTimer::singleShot(0, this, [this] { checkFilesOnDisk(nullptr); });
+        QTimer::singleShot(500, this, [this, path, written] {
+            emit console().lineEntered(QStringLiteral("bl.documents()[0].save()"));
+            spdlog::info("demo changed-on-disk: asked {}, the other file is kept: {}", m_checkingDisk,
+                         std::abs(QFileInfo(path).lastModified().secsTo(written)) < 2);
+        });
     } else if (demo == QLatin1String("sketch-convert")) {
         // Sketch on the largest flat face of the first body and convert that face's edges.
         const doc::Document* d = activeDocument();

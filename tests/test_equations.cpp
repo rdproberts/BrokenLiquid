@@ -223,11 +223,16 @@ TEST(Expression, NamesAndRenaming) {
     EXPECT_FALSE(expr::isVariableName("pi"));
     EXPECT_EQ(expr::quoteName("Sketch1", "D1"), "Sketch1.D1");
     EXPECT_EQ(expr::quoteName("Base sketch", "D1"), "\"Base sketch\".D1");
-    EXPECT_EQ(expr::renameReferences("Sketch1.D1 * 2 + Sketch10.D1 + Sketch1", "Sketch1", "Base"),
-              "Base.D1 * 2 + Sketch10.D1 + Base");
-    EXPECT_EQ(expr::renameReferences("Sketch1.D1/2", "Sketch1", "Base sketch"), "\"Base sketch\".D1/2");
-    EXPECT_EQ(expr::renameReferences("\"Base sketch\".D1 + 1", "Base sketch", "Sketch1"), "Sketch1.D1 + 1");
-    EXPECT_EQ(expr::renameReferences("sin(30) + 2 (", "sin", "cos"), "sin(30) + 2 (");
+    using expr::Named;
+    // A sketch and a variable with the same name: each is renamed without the other.
+    EXPECT_EQ(expr::renameReferences("Sketch1.D1 * 2 + Sketch10.D1 + Sketch1", "Sketch1", "Base", Named::Feature),
+              "Base.D1 * 2 + Sketch10.D1 + Sketch1");
+    EXPECT_EQ(expr::renameReferences("Sketch1.D1 * 2 + Sketch10.D1 + Sketch1", "Sketch1", "Base", Named::Variable),
+              "Sketch1.D1 * 2 + Sketch10.D1 + Base");
+    EXPECT_EQ(expr::renameReferences("Sketch1.D1/2", "Sketch1", "Base sketch", Named::Feature), "\"Base sketch\".D1/2");
+    EXPECT_EQ(expr::renameReferences("\"Base sketch\".D1 + 1", "Base sketch", "Sketch1", Named::Feature), "Sketch1.D1 + 1");
+    EXPECT_EQ(expr::renameReferences("sin(30) + 2 (", "sin", "cos", Named::Variable), "sin(30) + 2 (");
+    EXPECT_EQ(expr::renameReferences("sin(30) + sin", "sin", "cos", Named::Variable), "sin(30) + cos");
 }
 
 TEST(Equations, DriveDimensionsAndFeatures) {

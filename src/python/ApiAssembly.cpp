@@ -732,6 +732,9 @@ PyComponent insertStandard(const PyAssembly& a, const std::string& standard, con
     if (id.isNull()) {
         fail(error);
     }
+    if (const assembly::Component* c = d.model().component(id); c && !c->instead.isEmpty()) {
+        warn(c->name + QStringLiteral(": ") + c->instead);
+    }
     return {a, id};
 }
 
@@ -785,15 +788,25 @@ assembly::Placement placementOf(const py::handle& value) {
         p.position = pointOf(value).XYZ();
         return p;
     }
-    double m[3][4];
-    for (size_t i = 0; i < 3; ++i) {
+    constexpr const char* kForm = " A place is a point (x, y, z) or a matrix: three rows of four numbers, each row's last one how far it "
+                                  "moves, like ((1, 0, 0, 50), (0, 1, 0, 20), (0, 0, 1, 0)). A fourth row can only be (0, 0, 0, 1).";
+    double m[4][4]{};
+    if (rows.size() > 4) {
+        throw Error("This matrix has " + std::to_string(rows.size()) + " rows." + kForm);
+    }
+    for (size_t i = 0; i < rows.size(); ++i) {
         const auto row = rows[i].cast<std::vector<double>>();
         if (row.size() != 4) {
-            throw Error("A place is a point, or three rows of four numbers.");
+            throw Error("A row of this matrix has " + std::to_string(row.size()) + " numbers." + kForm);
         }
         for (size_t k = 0; k < 4; ++k) {
             m[i][k] = finite(row[k], "A place");
         }
+    }
+    if (rows.size() == 4 && !(std::abs(m[3][0]) + std::abs(m[3][1]) + std::abs(m[3][2]) < 1e-9 && std::abs(m[3][3] - 1.0) < 1e-9)) {
+        const bool other = std::abs(m[0][3]) + std::abs(m[1][3]) + std::abs(m[2][3]) < 1e-9 && std::abs(m[3][3] - 1.0) < 1e-9;
+        throw Error(std::string(other ? "This matrix is the other way round, with the move in its last row: swap its rows and columns."
+                                      : "The fourth row of this matrix is not (0, 0, 0, 1).") + kForm);
     }
     const gp_XYZ x(m[0][0], m[1][0], m[2][0]), y(m[0][1], m[1][1], m[2][1]), z(m[0][2], m[1][2], m[2][2]);
     if (std::abs(x.Modulus() - 1.0) > 1e-6 || std::abs(y.Modulus() - 1.0) > 1e-6 || std::abs(x.Dot(y)) > 1e-6 || !x.Crossed(y).IsEqual(z, 1e-6)) {
@@ -910,6 +923,9 @@ void exportTo(const PyAssembly& a, const py::object& path, const std::string& qu
         kernel::exportAssembly(u8(d.title()), whole.parts, whole.instances, file.toStdWString(), *format, options, whole.groups);
     if (!r.ok) {
         throw Error(r.error);
+    }
+    if (!r.warning.empty()) {
+        warn(QString::fromStdString(r.warning));
     }
 }
 

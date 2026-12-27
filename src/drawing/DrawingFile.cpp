@@ -274,7 +274,13 @@ View viewFrom(const json& j, const QDir& folder) {
         // The path next to the drawing first (the folder moved together), then where it was.
         const QString relative = QDir::cleanPath(folder.absoluteFilePath(qstr(j, "file")));
         const QString absolute = qstr(j, "absolute");
-        v.file = QFileInfo::exists(relative) || absolute.isEmpty() || !QFileInfo::exists(absolute) ? relative : absolute;
+        const bool elsewhere = !absolute.isEmpty() && !QFileInfo::exists(relative) && QFileInfo::exists(absolute);
+        v.file = elsewhere ? absolute : relative;
+        if (elsewhere) {
+            v.instead = QObject::tr("%1 is not there, so the file it was saved with is used: %2. Put the missing file there "
+                                    "and open the drawing again, or save the drawing to go on with this one.")
+                            .arg(QDir::toNativeSeparators(relative), QDir::toNativeSeparators(absolute));
+        }
         v.fileId = uuid(j, "fileId");
         v.configuration = qstr(j, "configuration");
         v.orientation = valueOf(j, "orientation", kOrientationNames, Orientation::Front);

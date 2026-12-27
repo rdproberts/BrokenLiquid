@@ -296,6 +296,7 @@ Box2 usable(const DrawingModel& model, const Sheet& sheet) {
 
 struct Layout {
     QUuid front, across, beside, iso; // across: above or below the front view; null: there is none
+    std::vector<QUuid> kept;          // notes and the like that were on the sheet before: the views leave them room
     bool below = true;                // where `across` goes
 };
 
@@ -304,7 +305,7 @@ bool place(DrawingModel& model, Sheet& sheet, const Layout& l, const std::functi
     const Box2 area = usable(model, sheet);
     std::vector<Box2> taken{formatOf(model, sheet).title};
     for (const Annotation& n : sheet.annotations) {
-        if (n.type == AnnotationType::Table) {
+        if (n.type == AnnotationType::Table || std::ranges::find(l.kept, n.id) != l.kept.end()) {
             taken.emplace_back();
             for (const Item& item : itemsOf(model, sheet, n)) {
                 taken.back().add(item.box());
@@ -710,6 +711,9 @@ bool autoDrawing(DrawingModel& model, Sheet& sheet, const QString& file, assembl
     }
     Layout layout;
     layout.below = model.firstAngle;
+    for (const Annotation& n : sheet.annotations) {
+        layout.kept.push_back(n.id);
+    }
     View base = modelView(file, front.orientation);
     base.turns = front.turns;
     base.tangentLines = false;
@@ -811,6 +815,8 @@ bool autoDrawing(DrawingModel& model, Sheet& sheet, const QString& file, assembl
     std::vector<Paper> papers;
     if (options.paper) {
         papers = {*options.paper};
+    } else if (sheet.format || !layout.kept.empty()) {
+        papers = {sheet.paper}; // its border and what is written on it already are placed for that size
     } else if (model.standard == DraftingStandard::Iso) {
         papers = {Paper::A4, Paper::A3, Paper::A2};
     } else {
@@ -867,13 +873,20 @@ bool autoDrawing(DrawingModel& model, Sheet& sheet, const QString& file, assembl
             }
         }
     };
-    for (const Paper paper : papers) {
-        attempt(paper);
-        // Parts are shown full size or larger where a common sheet allows it.
-        const bool good = best && best->trouble < 250.0 && best->scale >= (paper == Paper::A4 || paper == Paper::AnsiA ? 1.0 : 0.2);
-        if (good) {
-            break;
+    const auto attemptAll = [&] {
+        for (const Paper paper : papers) {
+            attempt(paper);
+            // Parts are shown full size or larger where a common sheet allows it.
+            const bool good = best && best->trouble < 250.0 && best->scale >= (paper == Paper::A4 || paper == Paper::AnsiA ? 1.0 : 0.2);
+            if (good) {
+                break;
+            }
         }
+    };
+    attemptAll();
+    if (!best && !layout.kept.empty()) { // no room beside what was there
+        layout.kept.clear();
+        attemptAll();
     }
     if (best) {
         const QUuid id = sheet.id;

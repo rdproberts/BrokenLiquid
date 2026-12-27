@@ -337,3 +337,22 @@ def case_views_of_nothing_are_told():
     for centre in ((100, 100), (0, 0)):
         assert "nothing in the circle" in told(front.detail, centre, 5)
     assert not told(front.detail, (30, 20), 5)
+
+
+def case_filling_a_sheet_keeps_what_is_on_it():
+    part, _ = block(125, 70, 7)
+    part.cylinder(22, 7, cut=True)
+    saved(part, "filled.blpart")
+    for note, at in (("INSPECT FIRST", (590, 525)), ("AT THE SIDE", (300, 300))):
+        d = bl.new_drawing(sheet="A1")
+        d.note(note, at, height=5)
+        assert not d.off_paper
+        assert not told(d.auto, part)
+        assert not d.off_paper and d.views, d.off_paper
+
+
+def case_what_is_off_the_paper_is_told():
+    d = bl.new_drawing(sheet="A4")
+    d.note("FAR OUT", (590, 525), height=5)
+    assert any("FAR OUT" in name for name in d.off_paper), d.off_paper
+    assert "FAR OUT" in told(d.export, FOLDER + "far.svg")
