@@ -30,10 +30,13 @@ ROOT = Path(__file__).resolve().parent.parent
 
 # The repository "About" box. Set the same text on GitHub (Settings or `gh repo edit`).
 ABOUT = (
-    "Free 3D CAD for Windows that runs on your own machine. Sketch, model parts, build assemblies "
-    "and make drawings, with no account and no subscription."
+    "Proper 3D CAD, free for good. Design parts, build machines and make the drawings on your own "
+    "computer. Windows and Linux, no account, no subscription."
 )
-TOPICS = ["cad", "3d-cad", "parametric-cad", "opencascade", "qt", "cpp"]
+TOPICS = [
+    "cad", "3d-cad", "parametric-cad", "3d-modeling", "mechanical-engineering", "sheet-metal", "technical-drawing",
+    "3d-printing", "opencascade", "qt6", "cpp20", "python", "windows", "linux",
+]
 
 # --------------------------------------------------------------------------------------------
 # Helpers

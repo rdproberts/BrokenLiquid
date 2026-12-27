@@ -516,6 +516,7 @@ void DocumentView::sync() {
                 Handle(AIS_Shape) shape = new AIS_Shape(body.shape);
                 if (color) {
                     shape->SetColor(toOcct(*color));
+                    keepEdgeColor(shape->Attributes(), ctx);
                 }
                 entry.object = shape;
             } else {

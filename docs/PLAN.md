@@ -998,9 +998,9 @@ Documents\BrokenLiquid\        default save location, user templates
     the app icon by `scripts/wizard-images.ps1`.
 - **Portable ZIP** build (settings stored next to the exe when a `portable.flag` file exists).
 - **One download for everyone** (ADR 0009): the release's installer is always named
-  `BrokenLiquid-Setup.exe`, so the README links to `releases/latest/download/BrokenLiquid-Setup.exe`
-  and the link never changes. It carries every add-on packed under `addons/`; the README's
-  download section is written for someone who has never used GitHub.
+  `BrokenLiquid-Setup.exe`, so INSTALL.md (and the README, once there is a release) links to
+  `releases/latest/download/BrokenLiquid-Setup.exe` and the link never changes. It carries every
+  add-on packed under `addons/`; INSTALL.md is written for someone who has never used GitHub.
 - **Explorer thumbnails:** `BrokenLiquidThumbnails.dll`, a small `IThumbnailProvider` COM DLL
   (`src/shell`) that reads `thumb.png` from the ZIP. It has nothing in it but Windows and the
   statically linked C++ runtime (no Qt, no zlib: it has its own ZIP reader and inflater), because
