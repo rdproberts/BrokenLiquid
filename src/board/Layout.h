@@ -1,0 +1,157 @@
+#pragma once
+
+// The layout of a board: its layers, where the parts stand, and the copper between them. Whole nanometres, Y up, seen from
+// above. What follows from it and the circuit together (pads and their nets, what is still open) is worked out elsewhere:
+// see Parts and Continuity. Copies share what has not changed.
+
+#include "board/Circuit.h"
+#include "board/Footprint.h"
+#include "core/SharedMap.h"
+
+namespace bl::board {
+
+// The furthest anything may be from the origin. It leaves room for the parts that stand there: areas end at planar::kLimit.
+inline constexpr Length kBoardLimit = 800 * planar::kPerMm;
+
+// --- layers --------------------------------------------------------------------------------------------
+
+struct Sheet { // of what the board is made of
+    QString material;
+    Length thickness = 0;
+
+    bool operator==(const Sheet&) const = default;
+};
+
+// From the top down, as the finished board has them.
+struct Stack {
+    QList<Length> copper; // thickness of each layer: one to kMostCopper
+    QList<Sheet> between; // under each layer of copper but the last; with one layer, the board itself
+    Length topMask = 0, bottomMask = 0; // thickness; 0: left bare
+    bool onlyBottom = false;            // a single layer of copper is the bottom one
+
+    Length thickness() const;
+    bool operator==(const Stack&) const = default;
+};
+// A usual board of 1.6 mm. Two and four layers are close to what most makers have on offer; the others only share the
+// thickness out. A maker's own numbers go in their place.
+Stack stackOf(int copperLayers);
+
+QList<Layer> copperLayers(const Stack& stack); // from the top
+QList<Layer> allLayers(const Stack& stack);    // as one goes through the board from above, and the outline
+int copperIndex(const Stack& stack, Layer layer); // among copperLayers(); -1: this board has none of that kind
+
+// --- parts ---------------------------------------------------------------------------------------------
+
+// Where a footprint stands. On the bottom it is first mirrored left to right, then turned, then moved.
+struct Place {
+    Point at;
+    double angle = 0.0; // degrees, 0 to 360, counter-clockwise as seen from above, on both sides
+    bool bottom = false;
+
+    // Something of a footprint as it is on the board. Texts on a bottom layer are drawn mirrored, for those who look at it
+    // from below; their angle is that of the mirrored text.
+    Point apply(Point p) const;
+    Pad apply(const Pad& pad) const;
+    Print apply(const Print& print, int copperLayers) const;
+
+    bool operator==(const Place&) const = default;
+};
+double turnOf(double degrees); // from 0 up to 360
+
+struct Placement {
+    QUuid id;
+    Path path; // with `component`: one real part, see usesOf()
+    QUuid component;
+    Place place;
+    bool locked = false;
+
+    bool operator==(const Placement&) const = default;
+};
+
+// --- copper --------------------------------------------------------------------------------------------
+// Each piece belongs to a net of the circuit. Without one it is joined to nothing, and everything keeps away from it.
+
+struct Track { // round at both ends
+    QUuid id, net;
+    Layer layer;
+    Length width = 200'000;
+    Point from, to;
+    std::optional<Point> over; // a point on the way, for an arc
+    bool locked = false;
+
+    bool operator==(const Track&) const = default;
+};
+struct Via { // through the whole board
+    QUuid id, net;
+    Point at;
+    Length size = 600'000, hole = 300'000;
+    bool locked = false;
+
+    bool operator==(const Via&) const = default;
+};
+
+enum class PadJoin { Spokes, Solid, None };
+struct CopperArea { // filled round everything that is not of its net
+    QUuid id, net;
+    Layer layer;
+    QList<Point> outline;
+    Length distance = 0;         // at least, from what is not of its net; the rules may ask for more
+    Length narrowest = 200'000;  // of the copper that may be left
+    PadJoin pads = PadJoin::Spokes;
+    // Our own start values, for each area to be changed: wide enough for the current of a signal, thin enough to solder.
+    int spokes = 4;
+    Length spokeWidth = 300'000, spokeGap = 300'000;
+    double spokeAngle = 0.0;     // of the first, degrees
+    Length smallestIsland = 0;   // square root of the area in which nothing is joined and which still stays; 0: none does
+    int order = 0;               // where two meet, the higher one is filled first
+    bool locked = false;
+
+    bool operator==(const CopperArea&) const = default;
+};
+
+// Where copper is: the points a track goes through, straight from one to the next. An arc is never further than half a
+// micrometre from them.
+std::vector<Point> along(const Track& track);
+bool isOnBoard(const Track& track); // all the way within kBoardLimit
+planar::Area copperOf(const Track& track);
+planar::Area copperOf(const Via& via);
+
+// --- the rest ------------------------------------------------------------------------------------------
+
+struct Drawing { // a text, a line, an arc or an area on any layer; on copper it is joined to nothing
+    QUuid id;
+    Print print;
+    bool locked = false;
+
+    bool operator==(const Drawing&) const = default;
+};
+
+struct KeepOut {
+    QUuid id;
+    QString name;
+    QList<Point> outline;
+    QList<Layer> layers; // of copper; those outside also stand for their side of the board. None: all
+    bool tracks = true, vias = true, areas = true, parts = true;
+    Length height = 0;   // parts up to this height may stand there after all
+    bool locked = false;
+
+    bool operator==(const KeepOut&) const = default;
+};
+
+struct Layout {
+    Stack stack = stackOf(2);
+    SharedMap<Placement> placements;
+    SharedMap<Track> tracks;
+    SharedMap<Via> vias;
+    SharedMap<CopperArea> areas;
+    SharedMap<Drawing> drawings;
+    SharedMap<KeepOut> keepOuts;
+
+    bool operator==(const Layout&) const = default;
+};
+
+inline constexpr int kLayoutSchema = 1;
+nlohmann::json toJson(const Layout& layout);
+Layout layoutFrom(const nlohmann::json& j); // throws std::runtime_error with the reason
+
+} // namespace bl::board

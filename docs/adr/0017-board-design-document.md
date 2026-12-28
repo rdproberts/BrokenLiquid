@@ -59,9 +59,19 @@ be made in the context of an assembly (ADR 0015) and then has the same links as 
 whose sixth decimal is the nanometre, and are read back exactly.
 
 **Undo** keeps whole designs, not a list of what was done. What has not changed is shared: pages and pins in Qt's
-containers, whose copies are the same memory until one is changed, and the long lists (components and nets, later tracks)
-in blocks of 64 of which a step holds only its own (`core/SharedBlocks.h`). A hundred changes to a circuit of 2,000 parts
-take a few megabytes.
+containers, whose copies are the same memory until one is changed, and the long lists (components and nets) in blocks of
+64 of which a step holds only its own (`core/SharedBlocks.h`). A hundred changes to a circuit of 2,000 parts take a few
+megabytes.
+
+**What lies on the board** (parts, tracks, vias, areas, drawings, keep-outs) is found by its id, in one of 512 groups that
+copies share until something in one changes (`core/SharedMap.h`). With 50,000 tracks a copy of the design costs nothing, a
+step of the history about 20 KB, and what differs between two designs is found by looking at the groups they do not share.
+That difference (`board::changesBetween`) is what the document tells its listeners, and what those that work things out
+from the layout go by. Files list these things in the order of their ids: one more track is one more entry, wherever it is.
+
+**What is joined on the board** is worked out, like the nets. Pieces of copper of one net touch when they share a layer and
+have no gap between them; the shortest lines that would join the rest are kept net by net and found again only for the nets
+an edit touches (`board::Continuity`).
 
 **A preview until boards are released.** New boards are only offered to those who turn that on in Options, and are marked as
 a preview. A file somebody has always opens. Until then the format may change without older files being carried over.

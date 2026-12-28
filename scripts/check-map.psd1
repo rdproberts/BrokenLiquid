@@ -59,11 +59,11 @@
         drawing   = @{ Tests = 'Drawing*', 'Configuration.*'; Cases = 'drawing'; Bench = 'drawing.' }
 
         # Electrical design and circuit boards (docs/ELECTRICAL.md): suites are named after the folder of src they test.
-        planar     = @{ Tests = 'Planar*.*' }
+        planar     = @{ Tests = 'Planar*.*'; Bench = 'planar.' }
         electrical = @{ Tests = 'Electrical*.*' }
         route      = @{ Tests = 'Route*.*'; Bench = 'route.' }
-        board      = @{ Tests = 'Board*.*' }
-        fabrication = @{ Tests = 'Fabrication*.*' }
+        board      = @{ Tests = 'Board*.*'; Bench = 'board.' }
+        fabrication = @{ Tests = 'Fabrication*.*'; Bench = 'fabrication.' }
 
         python    = @{ Tests = 'Python.*'; Cases = 'scripting' }
         assistant = @{ Tests = 'Mcp.*', 'Assistant.*' }
@@ -94,7 +94,7 @@
         @{ Files = '^web/'; Areas = 'web' }
 
         @{ Files = '^src/core/(Units|Expression)\.'; Areas = 'core', 'model', 'equations', 'measure', 'drawing', 'web' }
-        @{ Files = '^src/core/SharedBlocks\.'; Areas = 'board' }
+        @{ Files = '^src/core/Shared(Blocks|Map)\.'; Areas = 'board' }
         @{ Files = '^src/core/'; Areas = 'core', 'files' }
 
         @{ Files = '^src/sketch/(Svg|Dxf|SketchJson|LeftOut)\.'; Areas = 'sketch', 'files', 'making' }
@@ -163,7 +163,7 @@
         @{ Files = '^src/python/ApiAnalysis\.'; Areas = 'python', 'measure' }
         @{ Files = '^src/python/ApiRendering\.'; Areas = 'python', 'view' }
         @{ Files = '^src/python/ApiConnection\.'; Areas = 'python', 'electrical' }
-        @{ Files = '^src/python/ApiBoard\.'; Areas = 'python', 'board' }
+        @{ Files = '^src/python/Api(Board|Layout)\.'; Areas = 'python', 'board' }
         @{ Files = '^src/python/ApiPart\.'; Areas = 'python', 'solids', 'rounds', 'sweeps', 'patterns', 'holes', 'surfaces', 'faces' }
         @{ Files = '^src/(python|cli)/'; Areas = 'python', 'assistant' }
         @{ Files = '^src/(mcp|assistant)/'; Areas = 'assistant' }

@@ -346,6 +346,53 @@ assert "resistor" in bl.standard_symbols()
 )"));
 }
 
+TEST_F(Python, CircuitBoardsLaidOut) {
+    run(QStringLiteral(R"(
+b = bl.new_board()
+page = b.page(1)
+r1 = page.place("resistor", at=(50, 80), footprint="0603")
+r2 = page.place("resistor", at=(90, 80), footprint="0603")
+page.wire(r1.pins["2"], r2.pins["1"])
+page.label("MID", at=r1.pins["2"])
+assert b.waiting == ["R1", "R2"] and b.copper_layers == ["top-copper", "bottom-copper"] and abs(b.thickness - 1.6) < 1e-9
+b.add_footprint({"name": "0603", "pads": [
+    {"number": "1", "shape": "rectangle", "at": [-0.8, 0], "size": [0.8, 0.9]},
+    {"number": "2", "shape": "rectangle", "at": [0.8, 0], "size": [0.8, 0.9]}]})
+assert b.footprints == ["0603"]
+p1 = b.place("R1", at=(10, 10))
+p2 = b.place("R2", at=(20, 10), side="bottom", angle=90)
+assert b.waiting == [] and [p.reference for p in b.placements] == ["R1", "R2"]
+assert p1.pads[1].at == (10.8, 10) and p1.pads[1].net == "MID" and p2.pads[0].side == "bottom"
+end = p2.pads[0].at
+line, = b.open_connections
+assert line.net == "MID" and abs(line.length - ((end[0] - 10.8)**2 + (end[1] - 10)**2)**0.5) < 1e-6
+b.track("MID", [(10.8, 10), (15, 10), end], width=0.3)     # on the other side than R2
+assert len(b.tracks) == 2 and b.open_connections[0].length == 0
+b.via("MID", end)
+assert b.open_connections == []
+b.track("MID", [(0, 0), (5, 5)], over=(4, 1), layer="bottom-copper")
+b.area("MID", [(0, 0), (30, 0), (30, 20)], layer="bottom-copper")
+assert len(b.areas) == 1 and len(b.vias) == 1
+b.undo()
+assert b.areas == []
+b.redo()
+for wrong in (lambda: b.track("X", [(0, 0), (1, 1)]), lambda: b.track("MID", [(0, 0), (1, 1)], layer="inner-1"), lambda: b.via("MID", (0, 0), hole=0.7),
+              lambda: b.place("R9", (0, 0)), lambda: b.place("R1", (900, 0)), lambda: b.area("MID", [(0, 0)]),
+              lambda: b.add_footprint({"name": "x", "pads": [{"shape": "star", "at": [0, 0]}]})):
+    try:
+        wrong()
+        assert False
+    except bl.Error:
+        pass
+b.save(FOLDER + "laid.blpcb")
+b.close()
+b = bl.open(FOLDER + "laid.blpcb")
+assert len(b.areas) == 1 and len(b.tracks) == 3 and b.open_connections == [] and b.placement("R2").angle == 90
+b.component("R2").remove()
+assert [p.reference for p in b.placements] == ["R1"]       # off the board as well
+)"));
+}
+
 TEST_F(Python, Configurations) {
     run(QStringLiteral(R"(
 p = bl.new_part()

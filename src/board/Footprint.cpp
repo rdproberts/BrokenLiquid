@@ -9,7 +9,6 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
-#include <numbers>
 
 namespace bl::board {
 namespace {
@@ -18,25 +17,10 @@ using namespace electrical::files;
 using planar::Area;
 using planar::Bounds;
 using planar::Ring;
+using planar::turned;
 
 constexpr Length kSideLimit = 500 * planar::kPerMm; // of anything in a footprint, from its middle
 constexpr Length kMaskGrowth = 50'000;              // to look for print on pads, when the pad does not say
-
-// Quarter turns stay exact.
-Point turned(Point p, double angle) {
-    const double quarters = angle / 90.0;
-    if (quarters == std::floor(quarters)) {
-        switch (static_cast<int>(std::fmod(quarters, 4.0) + 4.0) % 4) {
-        case 0: return p;
-        case 1: return {-p.y, p.x};
-        case 2: return {-p.x, -p.y};
-        default: return {p.y, -p.x};
-        }
-    }
-    const double a = angle * std::numbers::pi / 180.0, c = std::cos(a), s = std::sin(a);
-    const auto x = static_cast<double>(p.x), y = static_cast<double>(p.y);
-    return {std::llround(x * c - y * s), std::llround(x * s + y * c)};
-}
 
 Area placed(const Area& area, Point at, double angle) {
     std::vector<Ring> rings = area.rings();
@@ -254,9 +238,9 @@ json places(const QList<Point>& points) {
     }
     return j;
 }
-QList<Point> placesFrom(const json& j, const char* key) {
+QList<Point> placesFrom(const json& j, const char* key, Length limit) {
     QList<Point> points;
-    each(j, key, [&](const json& p) { points << point(p, kSideLimit); });
+    each(j, key, [&](const json& p) { points << point(p, limit); });
     if (points.size() < 3) {
         refuse(std::string("\"") + key + "\" has fewer than three corners");
     }
@@ -323,7 +307,7 @@ Pad padFrom(const json& o) {
     pad.shape = static_cast<PadShape>(shape - kShapes.begin());
     pad.at = point(need(o, "at"), kSideLimit);
     if (pad.shape == PadShape::Polygon) {
-        pad.outline = placesFrom(o, "outline");
+        pad.outline = placesFrom(o, "outline", kSideLimit);
     } else if (pad.shape == PadShape::Circle) {
         pad.size.x = pad.size.y = sizeFrom(o, "size");
     } else {
@@ -360,6 +344,8 @@ Pad padFrom(const json& o) {
     return pad;
 }
 
+} // namespace
+
 json toJson(const Print& print) {
     json o{{"layer", keyOf(print.layer)}};
     if (const auto* l = std::get_if<PrintLine>(&print.shape)) {
@@ -388,7 +374,7 @@ json toJson(const Print& print) {
     return o;
 }
 
-Print printFrom(const json& o) {
+Print printFrom(const json& o, Length limit) {
     const auto word = value<std::string>(o, "layer", {});
     const auto on = layer(word);
     if (!on) {
@@ -400,26 +386,24 @@ Print printFrom(const json& o) {
         if (!ends.is_array() || ends.size() != 2) {
             refuse("a line does not have two ends");
         }
-        print.shape = PrintLine{point(ends[0], kSideLimit), point(ends[1], kSideLimit), sizeFrom(o, "width")};
+        print.shape = PrintLine{point(ends[0], limit), point(ends[1], limit), sizeFrom(o, "width")};
     } else if (o.contains("arc")) {
-        PrintArc arc{point(o.at("arc"), kSideLimit), sizeFrom(o, "radius"), sizeFrom(o, "width"), number(o, "from", 0.0, 360.0),
+        PrintArc arc{point(o.at("arc"), limit), sizeFrom(o, "radius"), sizeFrom(o, "width"), number(o, "from", 0.0, 360.0),
                      number(o, "sweep", 360.0, 360.0)};
         if (arc.sweep <= 0.0) {
             refuse("an arc has no size");
         }
         print.shape = arc;
     } else if (o.contains("area")) {
-        print.shape = PrintArea{placesFrom(o, "area")};
+        print.shape = PrintArea{placesFrom(o, "area", limit)};
     } else if (o.contains("text")) {
-        print.shape = PrintText{point(need(o, "at"), kSideLimit), string(o, "text"), sizeFrom(o, "height"), sizeFrom(o, "width"),
+        print.shape = PrintText{point(need(o, "at"), limit), string(o, "text"), sizeFrom(o, "height"), sizeFrom(o, "width"),
                                 number(o, "angle", 0.0, 360.0)};
     } else {
         refuse("something is drawn that is no line, arc, area or text");
     }
     return print;
 }
-
-} // namespace
 
 json toJson(const Footprint& footprint) {
     json j{{"schema", kFootprintSchema}, {"name", text(footprint.name)}, {"pads", json::array()}};
@@ -461,9 +445,9 @@ Footprint footprintFrom(const json& j) {
         }
         footprint.shared << QString::fromStdString(o.get<std::string>());
     });
-    each(j, "prints", [&](const json& o) { footprint.prints << printFrom(o); });
+    each(j, "prints", [&](const json& o) { footprint.prints << printFrom(o, kSideLimit); });
     if (j.contains("courtyard")) {
-        footprint.courtyard = placesFrom(j, "courtyard");
+        footprint.courtyard = placesFrom(j, "courtyard", kSideLimit);
     }
     if (j.contains("pinOne")) {
         footprint.pinOne = point(j.at("pinOne"), kSideLimit);

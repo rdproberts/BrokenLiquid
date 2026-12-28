@@ -3,9 +3,10 @@
 // Board design files (.blpcb): the same ZIP container as parts (ADR 0008) with
 //   manifest.json    format, document type "board", schema version, app version
 //   circuit.json     components, blocks, pages, nets
+//   layout.json      layers, where the parts stand, copper, drawings, keep-outs
 //   parts.json       the copies of symbols and footprints the design uses
 //   settings.json    the file's id and units
-// or all of it as one text file, for version control. Layout and rules get entries of their own (ADR 0017).
+// or all of it as one text file, for version control. Rules get an entry of their own (ADR 0017).
 
 #include "board/Design.h"
 

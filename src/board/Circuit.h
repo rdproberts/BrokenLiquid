@@ -106,6 +106,13 @@ struct Connections {
 Connections connect(const Circuit& circuit, const PinSource& pins); // of the symbols the design keeps
 
 const Component* component(const Circuit& circuit, const QUuid& id);
+// Every real part: one in a block is there once for each use of the block. In the order they are drawn, those that are on
+// no page after them.
+struct PartUse {
+    Path path;
+    const Component* component = nullptr;
+};
+std::vector<PartUse> usesOf(const Circuit& circuit);
 // "R1", or "Left/R1" in a block without a reference of its own.
 QString referenceOf(const Circuit& circuit, const Component& component, const Path& path);
 // Whether the block is `inner`, or has it inside: then it cannot be drawn in `inner`.

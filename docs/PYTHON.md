@@ -236,6 +236,26 @@ board.save("divider.blpcb")
 Places are millimetres from the page's lower left corner and are rounded to the grid of 2.54 mm that symbols stand on.
 `bl.standard_symbols()` lists the symbols.
 
+The same board has a layout. A component needs a footprint before it can be placed; tracks, vias and areas belong to a net.
+Nothing checks distances yet, and areas are not filled yet.
+
+```python
+board.add_footprint({"name": "0603", "pads": [
+    {"number": "1", "shape": "rectangle", "at": [-0.8, 0], "size": [0.8, 0.9]},
+    {"number": "2", "shape": "rectangle", "at": [0.8, 0], "size": [0.8, 0.9]}]})
+for part in board.components:
+    part.footprint = "0603"
+one = board.place("R1", at=(10, 10))
+two = board.place("R2", at=(20, 10), angle=90, side="bottom")
+print([(o.net, o.length) for o in board.open_connections])     # what still has to be joined
+start, end = one.pads[1].at, two.pads[0].at
+board.track("MID", [start, (15, 10), end], width=0.3)
+board.via("MID", at=end)                                       # to the other side, where R2 is
+print(len(board.open_connections))
+```
+
+Places on the board are millimetres from an origin of your choice, X to the right and Y up, seen from above on both sides.
+
 ## Without the window
 
 `blcli.exe` is next to `BrokenLiquid.exe`. It never shows a window, so it also runs on a schedule or a
@@ -824,15 +844,41 @@ A dimension, callout, note, table or mark on a sheet.
 
 A circuit board document. A preview: its file format may still change.
 
+- `areas`
 - `components`
+- `copper_layers`: From the top: "top-copper", "inner-1", ..., "bottom-copper".
+- `footprints`: The names of the footprints this board has copies of.
 - `nets`: What is connected with what, by name.
+- `open_connections`: What still has to be joined: the shortest lines that would close every net, between placed components.
 - `open_pins`: Pins with nothing on them that are not marked with no_connect(): a list of (reference, pin number).
 - `pages`: The pages in their order, those of blocks among them.
+- `placements`: The components that are on the board, in the order they are drawn.
 - `problems`: What is drawn but cannot mean anything, in words.
+- `thickness`: Of the finished board in mm, with copper and solder mask.
+- `tracks`
+- `vias`
+- `waiting`: The components that are not on the board yet, by reference.
+- `add_footprint(footprint: dict) -> str`: Takes a footprint into the board, in place of one with its name, and returns the name. footprint: a dictionary like a footprint file, with "name" and "pads"; each pad has a "number", a "shape" (circle, rectangle, rounded, obround or polygon), "at" and "size" in mm (of a circle one number, its diameter), and may have "angle", "hole" and "corner".
 - `add_page(name="") -> BoardPage`
+- `area(net, outline: list[object], *, layer='top-copper', distance=0.0, narrowest=0.2, pads='spokes', order=0) -> BoardArea`: Adds an area of copper with its corners and settings. It is not filled yet, so it joins nothing. distance: at least, from other nets; narrowest: of copper that may be left; pads: joined with "spokes", "solid" or "none"; of two areas that meet the one with the higher order goes first.
 - `component(reference) -> BoardComponent`
 - `net(name) -> Net`
 - `page(which) -> BoardPage`: A page by its number, from 1, or by its name.
+- `place(reference, at, *, angle=0.0, side='top') -> PlacedPart`: Puts a component on the board, or moves it there. angle: degrees, counter-clockwise as seen from above. On the bottom it is mirrored left to right before it is turned.
+- `placement(reference) -> PlacedPart`
+- `set_copper_layers(count)`: Gives the board that many layers, with usual thicknesses that add up to 1.6 mm.
+- `track(net, points: list[object], *, layer='top-copper', width=0.2, over=None) -> list[BoardTrack]`: Draws a track through the places given, straight from each to the next, and returns its pieces. With two places and over, a third place on the way, it is an arc. It is drawn as it is asked for: nothing checks distances yet.
+- `via(net, at, *, size=0.6, hole=0.3) -> BoardVia`
+
+### BoardArea
+
+An area of copper.
+
+- `layer`
+- `locked` (can be set): Whether it stays where it is when others make room.
+- `net`
+- `outline`
+- `remove()`: Takes it out.
 
 ### BoardComponent
 
@@ -848,6 +894,15 @@ A part of a board's circuit.
 - `value` (can be set)
 - `remove()`: Takes it out of the circuit and off its page. Wires stay.
 
+### BoardPad
+
+A pad of a placed component, as it was when asked for.
+
+- `at`: Its middle: (x, y) in mm.
+- `net`: The name of its net; "" for none.
+- `number`
+- `side`: "top", "bottom", or "both" with a hole.
+
 ### BoardPage
 
 A page of a board's circuit. Places are (x, y) in mm from the lower left corner, rounded to the grid of 2.54 mm that all symbols and wires stand on.
@@ -859,6 +914,30 @@ A page of a board's circuit. Places are (x, y) in mm from the lower left corner,
 - `place(symbol, at, *, reference="", value="", footprint="", turns=0, mirrored=False, unit=1) -> BoardComponent`: Places a new component and returns it. symbol is a name from standard_symbols(); without a reference it gets the next free one (R1, R2, ...). turns: quarter turns counter-clockwise. component.pins says where its pins are then.
 - `supply(name, at, *, symbol='supply', turns=0)`: Puts a supply or ground there: everything of its name is one net, all over the design.
 - `wire(*args)`: Draws a wire through the places given, straight from each to the next. It joins what stands at its ends or on it; wires that only cross are not joined, see junction().
+
+### BoardTrack
+
+A piece of a track, round at both ends.
+
+- `end`
+- `layer`
+- `locked` (can be set): Whether it stays where it is when others make room.
+- `net`
+- `over`: A place on the way when it is an arc, otherwise None.
+- `start`
+- `width`
+- `remove()`: Takes it out.
+
+### BoardVia
+
+A hole with copper in it that joins all layers.
+
+- `at`
+- `hole`
+- `locked` (can be set): Whether it stays where it is when others make room.
+- `net`
+- `size`
+- `remove()`: Takes it out.
 
 ### ComponentPattern
 
@@ -957,6 +1036,15 @@ Pins that are connected, as they were when asked for.
 - `name`
 - `pins`: A list of (reference, pin number).
 
+### OpenConnection
+
+Two places that belong together and are not joined yet, as they were when asked for.
+
+- `end`
+- `length`: In mm, straight. 0: copper on two layers that only lacks a via.
+- `net`
+- `start`
+
 ### PartEdit
 
 A part being edited in assembly coordinates.
@@ -995,6 +1083,18 @@ One pin of a connection point.
 - `number`
 - `position`: (x, y, z) in mm.
 - `signal`
+
+### PlacedPart
+
+A component on the board.
+
+- `angle`: Degrees, counter-clockwise as seen from above.
+- `at`
+- `locked` (can be set): Whether it stays where it is when others make room.
+- `pads`
+- `reference`
+- `side`
+- `remove()`: Takes it off the board. It stays in the circuit.
 
 ### Text
 

@@ -18,7 +18,7 @@ namespace {
 
 using namespace electrical::files;
 
-constexpr std::array<const char*, 3> kEntries{"circuit", "parts", "settings"};
+constexpr std::array<const char*, 4> kEntries{"circuit", "layout", "parts", "settings"};
 
 json partsJson(const Design& design) {
     json symbols = json::array(), footprints = json::array();
@@ -69,7 +69,7 @@ void readSettings(const json& j, Design& design) {
 
 bool saveDesign(const Design& design, const QString& path, QString* error, const QByteArray& thumbnail, bool plainText) {
     json manifest{{"format", "BrokenLiquid"}, {"type", "board"}, {"schema", kDesignSchema}, {"app", kVersion}};
-    const std::array<json, 3> parts{toJson(design.circuit), partsJson(design), settingsJson(design)};
+    const std::array<json, kEntries.size()> parts{toJson(design.circuit), toJson(design.layout), partsJson(design), settingsJson(design)};
     if (plainText) {
         // Nothing about when it was saved: the same design is the same file, and a change shows as the lines it changed.
         for (std::size_t i = 0; i < kEntries.size(); ++i) {
@@ -124,7 +124,9 @@ LoadedDesign loadDesign(const QString& path) {
             all = entry(QStringLiteral("manifest"));
             if (all.is_object() && value<std::string>(all, "type", {}) == "board") { // or it is said below what it is
                 for (const char* name : kEntries) {
-                    all[name] = entry(QLatin1String(name));
+                    if (name != std::string_view("layout") || archive->contains(QStringLiteral("layout.json"))) {
+                        all[name] = entry(QLatin1String(name));
+                    }
                 }
             }
         }
@@ -138,6 +140,9 @@ LoadedDesign loadDesign(const QString& path) {
             return out;
         }
         out.design.circuit = circuitFrom(need(all, "circuit"));
+        if (all.contains("layout")) { // the first previews had none
+            out.design.layout = layoutFrom(all.at("layout"));
+        }
         readParts(need(all, "parts"), out.design);
         readSettings(need(all, "settings"), out.design);
     } catch (const std::exception& e) {

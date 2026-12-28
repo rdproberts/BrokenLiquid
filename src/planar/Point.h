@@ -19,5 +19,7 @@ struct Point {
 // To the nearest nanometre, halves away from zero.
 std::int64_t fromMm(double mm);
 double toMm(std::int64_t length);
+// Counter-clockwise round (0, 0), to the nearest nanometre. Quarter turns are exact.
+Point turned(Point p, double degrees);
 
 } // namespace bl::planar

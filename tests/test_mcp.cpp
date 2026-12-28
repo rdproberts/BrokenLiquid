@@ -356,6 +356,23 @@ TEST(Mcp, InspectTellsOfCircuitBoards) {
         EXPECT_TRUE(seen.contains(QLatin1String(words))) << words << "\n" << seen.toStdString();
     }
     EXPECT_FALSE(backend.picture({QStringLiteral("iso"), 400}).png.isEmpty());
+
+    const mcp::Reply laid = backend.python(QStringLiteral(
+        "s = page.place('resistor', at=(50, 120), footprint='one')\n"
+        "page.label('SDA', at=s.pins['1'])\n"
+        "board.add_footprint({'name': 'one', 'pads': [{'number': '1', 'shape': 'circle', 'at': [0, 0], 'size': 1}]})\n"
+        "r.footprint = 'one'\n"
+        "board.place('R1', at=(5, 6), angle=30)"));
+    ASSERT_FALSE(laid.error) << laid.text.toStdString();
+    const QString half = textOf(call(server, "inspect"));
+    for (const char* words : {"R1: at (5, 6), 30 degrees, top", "Not on the board yet", "1.6 mm thick; 0 tracks, 0 vias, 0 areas"}) {
+        EXPECT_TRUE(half.contains(QLatin1String(words))) << words << "\n" << half.toStdString();
+    }
+    ASSERT_FALSE(backend.python(QStringLiteral("board.place('R2', at=(9, 6))")).error);
+    const QString open = textOf(call(server, "inspect"));
+    EXPECT_TRUE(open.contains(QLatin1String("SDA: (5, 6) to (9, 6)")) || open.contains(QLatin1String("SDA: (9, 6) to (5, 6)")))
+        << open.toStdString();
+    EXPECT_FALSE(open.contains(QLatin1String("Not on the board yet")));
     EXPECT_FALSE(backend.python(QStringLiteral("board.close()")).error);
 }
 

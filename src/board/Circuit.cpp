@@ -449,6 +449,65 @@ const Component* component(const Circuit& circuit, const QUuid& id) {
     return it == circuit.components.end() ? nullptr : &*it;
 }
 
+std::vector<PartUse> usesOf(const Circuit& circuit) {
+    QHash<QUuid, const Component*> components;
+    for (const Component& c : circuit.components) {
+        components.insert(c.id, &c);
+    }
+    struct Drawn {
+        std::vector<const Component*> parts;
+        std::vector<const BlockUse*> uses;
+    };
+    QHash<QUuid, Drawn> blocks{{QUuid(), {}}};
+    for (const Block& b : circuit.blocks) {
+        blocks.insert(b.id, {});
+    }
+    QSet<std::pair<QUuid, QUuid>> seen; // a part of several units is drawn several times
+    QSet<QUuid> drawn;
+    for (const Page& page : circuit.pages) {
+        const auto here = blocks.find(page.block);
+        for (const PlacedSymbol& s : page.symbols) {
+            const Component* c = components.value(s.part);
+            if (c) {
+                drawn.insert(c->id);
+            }
+            if (c && here != blocks.end() && !seen.contains({page.block, c->id})) {
+                seen.insert({page.block, c->id});
+                here->parts.push_back(c);
+            }
+        }
+        if (here != blocks.end()) {
+            for (const BlockUse& use : page.uses) {
+                here->uses.push_back(&use);
+            }
+        }
+    }
+    std::vector<PartUse> all;
+    struct Open {
+        Path path;
+        QList<QUuid> blocks; // one is in, from the outside
+    };
+    std::vector<Open> open{{{}, {QUuid()}}};
+    for (std::size_t i = 0; i < open.size(); ++i) {
+        const Open at = open[i];
+        const auto here = blocks.constFind(at.blocks.last());
+        for (const Component* c : here->parts) {
+            all.push_back({at.path, c});
+        }
+        for (const BlockUse* use : here->uses) { // the same are left out as for the nets
+            if (blocks.contains(use->block) && !at.blocks.contains(use->block) && open.size() < kMostInstances) {
+                open.push_back({at.path + Path{use->id}, at.blocks + QList<QUuid>{use->block}});
+            }
+        }
+    }
+    for (const Component& c : circuit.components) {
+        if (!drawn.contains(c.id)) {
+            all.push_back({{}, &c});
+        }
+    }
+    return all;
+}
+
 QString referenceOf(const Circuit& circuit, const Component& component, const Path& path) {
     for (const Reference& own : component.references) {
         if (own.path == path) {
