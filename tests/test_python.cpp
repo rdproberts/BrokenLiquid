@@ -298,6 +298,54 @@ assert abs(standalone.volume - 62*32*9) < 1e-5, standalone.volume
 )"));
 }
 
+TEST_F(Python, CircuitBoards) {
+    run(QStringLiteral(R"(
+b = bl.new_board()
+assert isinstance(b, bl.Board) and [p.name for p in b.pages] == ["Page 1"] and b.components == []
+page = b.page(1)
+r1 = page.place("resistor", at=(50, 80), value="10k", footprint="0603")
+r2 = page.place("resistor", at=(90, 80), value="4k7", turns=1)
+c1 = page.place("capacitor", at=(130, 80), reference="C7")
+assert [c.reference for c in b.components] == ["R1", "R2", "C7"] and r1.footprint == "0603"
+page.wire(r1.pins["2"], (r2.pins["1"][0], r1.pins["2"][1]), r2.pins["1"])
+page.label("MID", at=r1.pins["2"])
+page.supply("GND", at=r2.pins["2"], symbol="ground")
+assert sorted(b.net("MID").pins) == [("R1", "2"), ("R2", "1")]
+assert ("C7", "1") in b.open_pins and ("R1", "1") in b.open_pins
+page.no_connect(c1.pins["1"])
+assert ("C7", "1") not in b.open_pins
+
+more = b.add_page("Supply")
+r3 = more.place("resistor", at=(20.1, 40.2))          # rounded to the grid
+more.supply("GND", at=r3.pins["1"], symbol="ground")
+assert sorted(b.net("GND").pins) == [("R2", "2"), ("R3", "1")]
+r3.value = "0"
+assert b.component("R3").value == "0" and b.page("Supply").name == "Supply"
+b.undo()
+assert r3.value == ""
+r3.remove()
+assert len(b.components) == 3 and len(b.net("GND").pins) == 1
+
+for wrong in (lambda: page.place("no such thing", at=(0, 0)), lambda: page.wire((0, 0)), lambda: page.supply("X", (0, 0), symbol="resistor"),
+              lambda: page.place("ground", (0, 0)), lambda: page.place("resistor", (1e9, 0)), lambda: b.page(7), lambda: b.net("?"),
+              lambda: page.place("resistor", (0, 0), unit=2), lambda: r3.value):
+    try:
+        wrong()
+        assert False
+    except bl.Error:
+        pass
+nets = [(n.name, n.pins) for n in b.nets]
+b.save(FOLDER + "one.blpcb")
+b.save(FOLDER + "text", text=True)
+assert open(FOLDER + "text.blpcb").read(1) == "{"
+for name in "one.blpcb", "text.blpcb":
+    again = bl.open(FOLDER + name)
+    assert [(n.name, n.pins) for n in again.nets] == nets
+    assert [c.value for c in again.components] == ["10k", "4k7", ""]
+assert "resistor" in bl.standard_symbols()
+)"));
+}
+
 TEST_F(Python, Configurations) {
     run(QStringLiteral(R"(
 p = bl.new_part()

@@ -51,6 +51,11 @@ public:
     // The file's own id: assemblies and drawings find it by this after it moved.
     virtual QUuid fileId() const = 0;
     virtual void setFileId(const QUuid& id) = 0;
+    // Whether it is saved as plain text, for version control (kinds that can be: DocumentKind::text): as its file was, or
+    // as chosen in Save As.
+    bool plainText() const { return m_plainText; }
+    void setPlainText(bool on) { m_plainText = on; }
+
     // Whether a copy saved under another name must keep it.
     virtual bool keepsFileId() const { return false; }
 
@@ -91,6 +96,7 @@ private:
     QString m_filePath;
     QDateTime m_fileTime;
     quint64 m_revision = 0;
+    bool m_plainText = false;
 };
 
 // While a document is saved to `path`: beside the file it came from, that is another file, with an id

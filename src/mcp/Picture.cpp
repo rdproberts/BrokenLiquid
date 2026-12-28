@@ -5,6 +5,7 @@
 #include "doc/Document.h"
 #include "doc/PartExchange.h"
 #include "drawing/Display.h"
+#include "board/BoardDocument.h"
 #include "drawing/DrawingDocument.h"
 #include "drawing/Output.h"
 #include "kernel/Thumbnail.h"
@@ -124,6 +125,10 @@ QByteArray pictureOf(const doc::DocumentBase& document, const Shot& shot, QStrin
         const QImage image = drawing::imageOf(drawing::displayOf(model, sheet), size * 25.4 / std::max(sheet.width(), 1.0));
         return image.isNull() ? fail(QStringLiteral("The sheet could not be drawn.")) : png(image);
     }
+    if (const auto* b = qobject_cast<const board::BoardDocument*>(&document)) {
+        const QImage image = board::pictureOf(b->design(), size);
+        return image.isNull() ? fail(QStringLiteral("There is nothing to see: the circuit has nothing on its pages.")) : png(image);
+    }
     const std::vector<kernel::ThumbnailItem> items = itemsOf(document);
     if (items.empty()) {
         return fail(QStringLiteral("There is nothing to see: the document has no visible bodies."));
@@ -222,7 +227,7 @@ Reply Pictures::take(const std::vector<doc::DocumentBase*>& open, const doc::Doc
     reply.png = pictureOf(*document, shot, &reply.text, &m_frames[document->id()], &m_meshes);
     reply.error = reply.png.isEmpty();
     if (!reply.error) {
-        reply.text = qobject_cast<const drawing::DrawingDocument*>(document)
+        reply.text = qobject_cast<const drawing::DrawingDocument*>(document) || qobject_cast<const board::BoardDocument*>(document)
                          ? QStringLiteral("%1.").arg(document->title())
                          : QStringLiteral("%1, seen from %2.").arg(document->title(), shot.view);
         if (document != active && active) {

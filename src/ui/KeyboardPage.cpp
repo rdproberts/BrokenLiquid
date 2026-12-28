@@ -54,6 +54,9 @@ KeyboardPage::KeyboardPage(CommandRegistry& registry, QWidget* parent)
             continue;
         }
         const QAction* action = registry.action(id);
+        if (!action->isVisible()) {
+            continue; // a preview that is not turned on
+        }
         auto* item = new QTreeWidgetItem(m_list);
         item->setText(Name, spec->label);
         item->setIcon(Name, action->icon());

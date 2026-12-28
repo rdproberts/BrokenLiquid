@@ -177,6 +177,8 @@ QWidget* HomePage::makeActions() {
         button->setIconSize(QSize(40, 40));
         button->setMinimumSize(132, 96);
         layout->addWidget(button);
+        button->setVisible(action->isVisible()); // previews are there only when they are turned on
+        connect(action, &QAction::changed, button, [button, action] { button->setVisible(action->isVisible()); });
     }
     m_aiButton = new QToolButton(box);
     m_aiButton->setObjectName(QStringLiteral("HomeAction"));

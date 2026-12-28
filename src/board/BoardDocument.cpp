@@ -1,0 +1,120 @@
+#include "board/BoardDocument.h"
+
+#include <spdlog/spdlog.h>
+
+namespace bl::board {
+
+BoardDocument::BoardDocument(QString title, Design initial, QObject* parent)
+    : DocumentBase(kBoardType, std::move(title), parent), m_design(std::move(initial)) {
+    m_drawn = settle(m_design);
+}
+
+void BoardDocument::show(Design design) {
+    m_design = std::move(design);
+    modelReplaced();
+}
+
+bool BoardDocument::transact(const QString& label, const std::function<bool(Design&)>& change,
+                             const std::function<bool(const Design&, const Drawn&)>& accept) {
+    cancelPreview();
+    Design next = m_design;
+    if (!change(next) || sameInput(next, m_design)) {
+        return false;
+    }
+    Drawn drawn = settle(next);
+    if (accept && !accept(next, drawn)) {
+        return false;
+    }
+    spdlog::debug("transaction '{}' on {}", label.toStdString(), title().toStdString());
+    m_history.push(label.toStdString(), m_design, next);
+    m_drawn = std::move(drawn);
+    show(std::move(next));
+    emit historyChanged();
+    return true;
+}
+
+void BoardDocument::preview(const std::function<void(Design&)>& change) {
+    if (!m_before) {
+        m_before = m_design;
+    }
+    Design next = *m_before;
+    change(next);
+    show(std::move(next));
+}
+
+void BoardDocument::endPreview(const QString& label) {
+    if (!m_before) {
+        return;
+    }
+    const Design last = m_design;
+    cancelPreview();
+    transact(label, [&](Design& design) {
+        design = last;
+        return true;
+    });
+}
+
+void BoardDocument::cancelPreview() {
+    if (m_before) {
+        Design before = std::move(*m_before);
+        m_before.reset();
+        show(std::move(before));
+    }
+}
+
+void BoardDocument::setFileId(const QUuid& id) {
+    m_design.fileId = id;
+    if (m_before) {
+        m_before->fileId = id;
+    }
+}
+
+void BoardDocument::undo() {
+    cancelPreview();
+    if (canUndo()) {
+        Design step = m_history.undo();
+        step.fileId = m_design.fileId; // of the file it is saved to now
+        m_drawn = settle(step);
+        show(std::move(step));
+        emit historyChanged();
+    }
+}
+
+void BoardDocument::redo() {
+    cancelPreview();
+    if (canRedo()) {
+        Design step = m_history.redo();
+        step.fileId = m_design.fileId;
+        m_drawn = settle(step);
+        show(std::move(step));
+        emit historyChanged();
+    }
+}
+
+void BoardDocument::joinUndo(size_t mark, const QString& label) {
+    m_history.join(mark, label.toStdString());
+    emit historyChanged();
+}
+
+void BoardDocument::regenerate() {
+    cancelPreview();
+    Design again = m_design;
+    m_drawn = settle(again);
+    show(std::move(again));
+}
+
+void BoardDocument::markSaved() {
+    m_history.setClean();
+    emit historyChanged();
+}
+
+void BoardDocument::markRecovered() {
+    m_history.setDirty();
+    emit historyChanged();
+}
+
+bool BoardDocument::isPristine() const {
+    return !canUndo() && !canRedo() && filePath().isEmpty() && circuit().components.isEmpty() && circuit().pages.size() <= 1;
+}
+
+} // namespace bl::board

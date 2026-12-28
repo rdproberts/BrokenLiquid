@@ -4,6 +4,8 @@
 #include "assembly/Context.h"
 #include "assembly/AssemblyExchange.h"
 #include "assembly/AssemblyFile.h"
+#include "board/BoardDocument.h"
+#include "board/DesignFile.h"
 #include "doc/Document.h"
 #include "doc/PartExchange.h"
 #include "doc/PartFile.h"
@@ -82,7 +84,7 @@ doc::DocumentTypes& documentTypes() {
                 });
                 p.setPlainText(read.plainText());
             },
-            [](const DocumentBase& d) { return d.revision() << 32; }});
+            [](const DocumentBase& d) { return d.revision() << 32; }, true});
         result.add({
             doc::DocumentType::Assembly, tr("Assembly"), QLatin1String(assembly::kAssemblyExtension),
             QStringLiteral("tree-assembly"), tr("BrokenLiquid assemblies"),
@@ -150,6 +152,44 @@ doc::DocumentTypes& documentTypes() {
             [](const DocumentBase& d) {
                 return d.revision() * 2 + static_cast<const drawing::DrawingDocument&>(d).previewing();
             }});
+        result.add({
+            board::kBoardType, tr("Circuit Board"), QLatin1String(board::kDesignExtension), QStringLiteral("tree-board"),
+            tr("BrokenLiquid circuit boards"),
+            [](const QString& title, const Units& units, PartCache&) {
+                board::Design design;
+                design.units = units;
+                design.circuit.pages.append(board::Page{.id = QUuid::createUuid(), .name = tr("Page 1")});
+                return std::make_unique<board::BoardDocument>(title, std::move(design));
+            },
+            [](const DocumentSource& src, PartCache&, QString* error) -> doc::DocumentKind::Owned {
+                auto loaded = board::loadDesign(src.file);
+                if (!loaded.ok) {
+                    *error = loaded.error;
+                    return {};
+                }
+                auto d = std::make_unique<board::BoardDocument>(src.title, std::move(loaded.design));
+                d->setFilePath(src.originalPath);
+                d->setPlainText(loaded.plainText);
+                return d;
+            },
+            [](DocumentBase& d, const QString& path, QString* error) {
+                const auto& design = static_cast<board::BoardDocument&>(d).committed();
+                return board::saveDesign(design, path, error, d.plainText() ? QByteArray() : board::thumbnailOf(design), d.plainText());
+            },
+            [](const DocumentBase& d, const QString& path, QString* error) {
+                return board::saveDesign(static_cast<const board::BoardDocument&>(d).committed(), path, error, {}, d.plainText());
+            },
+            [](DocumentBase& d, const DocumentBase& fresh, const QString& label) {
+                static_cast<board::BoardDocument&>(d).transact(label, [&](board::Design& design) {
+                    design = static_cast<const board::BoardDocument&>(fresh).design();
+                    return true;
+                });
+                d.setPlainText(fresh.plainText());
+            },
+            [](const DocumentBase& d) {
+                return d.revision() * 2 + static_cast<const board::BoardDocument&>(d).previewing();
+            },
+            true, true});
         return result;
     }();
     return types;

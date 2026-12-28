@@ -63,6 +63,9 @@ struct Component;
 struct ComponentPattern;
 struct Mate;
 }
+namespace bl::board {
+class BoardDocument;
+}
 namespace bl::drawing {
 class DrawingDocument;
 enum class Orientation;
@@ -79,6 +82,7 @@ class Callout;
 class CommandRegistry;
 class CommandBar;
 class DocumentView;
+class BoardTreePanel;
 class DrawingTreePanel;
 class FeatureTreePanel;
 class HelpWindow;
@@ -120,6 +124,9 @@ public:
     assembly::AssemblyDocument* activeAssembly();
     // The active drawing; null when something else is active.
     drawing::DrawingDocument* activeDrawing();
+    // Circuit boards (ui/board/BoardWindow.cpp). The active one; null when something else is active.
+    board::BoardDocument* activeBoard();
+    board::BoardDocument* newBoard();
     // Starts autosaving modified documents and, if an earlier session crashed, offers to recover
     // its documents (`ask` false: recovers them without asking, for the smoke test).
     void startAutosave(bool ask = true);
@@ -344,6 +351,10 @@ private:
     void showDrawingIssues();
     void openViewModel(const QUuid& view);
     void runDrawingDemo(const QString& demo);
+    void makeBoardTree();
+    void addBoardPage();
+    void offerPreviews(); // or not, as chosen in Options
+    void runBoardDemo();
     void runScriptDemo(const QString& demo);
     void runAssistantDemo(); // an assistant's client on a thread, through AssistantLink
     void runSheetDemo(const QString& demo, drawing::DrawingDocument& document);
@@ -472,6 +483,7 @@ private:
     FeatureTreePanel* m_tree = nullptr;
     AssemblyTreePanel* m_assemblyTree = nullptr;
     DrawingTreePanel* m_drawingTree = nullptr;
+    BoardTreePanel* m_boardTree = nullptr;
     QStackedWidget* m_treeStack = nullptr; // the tree for the active document
     PropertyPanel* m_panel = nullptr;
     ResourcePane* m_resources = nullptr;
@@ -496,6 +508,7 @@ private:
     int m_sketchTab = -1;
     int m_assemblyTab = -1;
     int m_evaluateTab = -1;
+    int m_boardTab = -1;
     std::vector<int> m_drawingTabs;
     std::map<QString, int> m_documentCounts;
     std::map<QString, DocumentUi> m_documentUi;

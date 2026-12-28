@@ -55,7 +55,7 @@ const char* const kHelp = R"(BrokenLiquid from the command line
                                 its equations would ("Width=40", "Extrude1.Depth=1 in")
                                 convert, massprops and info end with 3, and say what it is, when
                                 something in the file does not build
-  --text                        convert to .blpart: plain text, for version control
+  --text                        convert to .blpart or .blpcb: plain text, for version control
   blcli mcp                     An MCP server on standard input and output, for AI assistants:
                                 they model, measure and look at parts through it
 
@@ -213,8 +213,9 @@ bool optionsFit(const QCommandLineParser& cli, const QString& out) {
         wrongUse(QStringLiteral("--quality and --tolerance are for meshes: .stl, .obj, .glb, .3mf and .urdf."));
         return false;
     }
-    if (suffix != QLatin1String("blpart") && cli.isSet(QStringLiteral("text"))) {
-        wrongUse(QStringLiteral("--text is for .blpart files."));
+    const auto* kind = bl::python::documentTypes().forFile(out);
+    if (cli.isSet(QStringLiteral("text")) && !(kind && kind->text)) {
+        wrongUse(QStringLiteral("--text is for .blpart and .blpcb files."));
         return false;
     }
     return true;
@@ -233,9 +234,7 @@ int convert(const QString& in, const QString& out, const bl::kernel::ExportOptio
     auto* part = qobject_cast<bl::doc::Document*>(d);
     const auto* target = bl::python::documentTypes().forFile(out);
     if (target && target->type == d->type() && !qobject_cast<bl::assembly::AssemblyDocument*>(d)) {
-        if (part) {
-            part->setPlainText(text);
-        }
+        d->setPlainText(text && target->text);
         if (!host.save(*d, out, &error)) {
             return failed(error);
         }

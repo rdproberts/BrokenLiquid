@@ -1,0 +1,67 @@
+#pragma once
+
+// An open board design: named, undoable changes, and its nets worked out after each.
+
+#include "board/Design.h"
+#include "doc/DocumentBase.h"
+
+#include <functional>
+#include <optional>
+
+namespace bl::board {
+
+inline const doc::DocumentType kBoardType{QStringLiteral("board")};
+
+class BoardDocument : public doc::DocumentBase {
+    Q_OBJECT
+public:
+    BoardDocument(QString title, Design initial, QObject* parent = nullptr);
+
+    const Design& design() const { return m_design; }
+    const Circuit& circuit() const { return m_design.circuit; }
+    // What came out with the nets: pins with nothing on them, and what is drawn but cannot mean anything.
+    const Drawn& drawn() const { return m_drawn; }
+
+    // Runs `change` on a copy. If it returns true and changed what the design is made of, the nets are worked out and the
+    // copy becomes current, with an undo entry named `label`. Returns whether it applied.
+    // `accept` looks at the finished copy first: when it returns false nothing is changed or recorded.
+    bool transact(const QString& label, const std::function<bool(Design&)>& change,
+                  const std::function<bool(const Design&, const Drawn&)>& accept = {});
+
+    // Dragging: the design as it was with `change` made, without an undo step and with the nets of before. Each call
+    // starts again from that design; endPreview() records the last one as one step, cancelPreview() puts all back.
+    void preview(const std::function<void(Design&)>& change);
+    void endPreview(const QString& label);
+    void cancelPreview();
+    bool previewing() const { return m_before.has_value(); }
+    const Design& committed() const { return m_before ? *m_before : m_design; } // without the preview
+
+    Units units() const override { return m_design.units; }
+    QUuid fileId() const override { return m_design.fileId; }
+    void setFileId(const QUuid& id) override;
+
+    bool canUndo() const override { return m_history.canUndo(); }
+    bool canRedo() const override { return m_history.canRedo(); }
+    QString undoLabel() const override { return QString::fromStdString(m_history.undoLabel()); }
+    QString redoLabel() const override { return QString::fromStdString(m_history.redoLabel()); }
+    void undo() override;
+    void redo() override;
+    size_t undoMark() override { return m_history.mark(); }
+    void joinUndo(size_t mark, const QString& label) override;
+
+    bool isModified() const override { return !m_history.isClean(); }
+    void regenerate() override;
+    void markSaved() override;
+    void markRecovered() override;
+    bool isPristine() const override;
+
+private:
+    void show(Design design);
+
+    Design m_design;
+    Drawn m_drawn;
+    UndoHistory<Design> m_history;
+    std::optional<Design> m_before;
+};
+
+} // namespace bl::board

@@ -1,0 +1,32 @@
+#pragma once
+
+// Board design files (.blpcb): the same ZIP container as parts (ADR 0008) with
+//   manifest.json    format, document type "board", schema version, app version
+//   circuit.json     components, blocks, pages, nets
+//   parts.json       the copies of symbols and footprints the design uses
+//   settings.json    the file's id and units
+// or all of it as one text file, for version control. Layout and rules get entries of their own (ADR 0017).
+
+#include "board/Design.h"
+
+#include <QByteArray>
+
+namespace bl::board {
+
+inline constexpr int kDesignSchema = 1; // while boards are a preview the format may change without a migration
+inline constexpr const char* kDesignExtension = "blpcb";
+
+// Writes safely (see doc::writeArchive).
+// `thumbnail`: a small picture for file lists (PNG), if there is one; not in a text file.
+bool saveDesign(const Design& design, const QString& path, QString* error = nullptr, const QByteArray& thumbnail = {},
+                bool plainText = false);
+
+struct LoadedDesign {
+    bool ok = false;
+    bool plainText = false;
+    QString error;
+    Design design; // its nets are those of the file: settle() works them out
+};
+LoadedDesign loadDesign(const QString& path);
+
+} // namespace bl::board

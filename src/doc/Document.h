@@ -49,10 +49,6 @@ public:
     void markSaved() override;
     void markRecovered() override;
 
-    // Whether it is saved as plain text (PartFile.h): as its file was, or as chosen in Save As.
-    bool plainText() const { return m_plainText; }
-    void setPlainText(bool on) { m_plainText = on; }
-
     // A fresh, unchanged document (no bodies, no history): opening a file may reuse it.
     bool isPristine() const override {
         return m_model.features.empty() && m_model.sketches.empty() && !canUndo() && !canRedo();
@@ -66,7 +62,6 @@ private:
     PartModel m_model;
     UndoHistory<PartModel> m_history;
     QHash<QUuid, sketch::Id> m_nextIds; // the highest each sketch had before an undo or redo
-    bool m_plainText = false;
 };
 
 } // namespace bl::doc

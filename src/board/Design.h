@@ -1,0 +1,90 @@
+#pragma once
+
+// All of a board design as its document and its file have it: the circuit, and copies of the symbols and footprints it uses, so
+// that it opens the same in ten years and on another computer (ADR 0017). Copies of a design share what has not
+// changed. Layout, rules and bodies join it here.
+
+#include "board/Circuit.h"
+#include "board/Footprint.h"
+#include "core/SharedBlocks.h"
+#include "core/Units.h"
+#include "core/UndoHistory.h"
+#include "electrical/Symbol.h"
+
+#include <QImage>
+#include <QMap>
+
+#include <memory>
+
+namespace bl::board {
+
+struct Design {
+    Units units;
+    QUuid fileId = QUuid::createUuid();
+    Circuit circuit;
+    std::shared_ptr<const electrical::SymbolSet> symbols = std::make_shared<const electrical::SymbolSet>();
+    QMap<QString, std::shared_ptr<const Footprint>> footprints; // by name
+
+    void keep(electrical::Symbol symbol); // in place of one with its name
+    void keep(Footprint footprint);
+};
+// Whether they are the same but for the nets, which follow from the rest, and the file's id.
+bool sameInput(const Design& a, const Design& b);
+
+struct Drawn {
+    QList<OpenPin> open;
+    QHash<QUuid, QUuid> replaced;
+    QList<Finding> findings;
+};
+// Works out the nets of a changed design (see connect()) and takes them into its circuit.
+Drawn settle(Design& design);
+
+// Takes a page out, with the components that are drawn nowhere else. False when it is not there, or the last one.
+bool deletePage(Circuit& circuit, const QUuid& page);
+
+// The next free one: "R3" after R1 and R2.
+QString nextReference(const Circuit& circuit, const QString& prefix);
+
+struct NamedNet {
+    QString name;
+    int pins = 0;
+    QUuid id;
+};
+QList<NamedNet> netsByName(const Circuit& circuit); // as people sort them: D2 before D10
+
+// What is drawn on a page, in millimetres.
+std::vector<drawing::Item> itemsOf(const Design& design, const Page& page, electrical::SymbolStyle style);
+// The first page that has something on it, as large as that, its longer side `pixels` long. Null if none has.
+QImage pictureOf(const Design& design, int pixels);
+QByteArray thumbnailOf(const Design& design); // the same as a small PNG; empty if there is nothing
+
+} // namespace bl::board
+
+namespace bl {
+
+// A step of a board's undo history: it shares the long lists with the step next to it, block by block. Pages are Qt lists, whose
+// copies share what was not touched.
+template <>
+class Snapshot<board::Design> {
+public:
+    Snapshot(board::Design design, const Snapshot* like)
+        : m_components(design.circuit.components, like ? &like->m_components : nullptr),
+          m_nets(design.circuit.nets, like ? &like->m_nets : nullptr) {
+        design.circuit.components = QList<board::Component>(); // not `= {}`: that empties the list and keeps its memory
+        design.circuit.nets = QList<board::Net>();
+        m_rest = std::move(design);
+    }
+    board::Design model() const {
+        board::Design design = m_rest;
+        design.circuit.components = m_components.list();
+        design.circuit.nets = m_nets.list();
+        return design;
+    }
+
+private:
+    SharedBlocks<QList<board::Component>> m_components;
+    SharedBlocks<QList<board::Net>> m_nets;
+    board::Design m_rest;
+};
+
+} // namespace bl

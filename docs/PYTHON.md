@@ -216,6 +216,26 @@ An assembly or a drawing needs the files it uses. `assembly.files()` lists them,
 or outside its folder, and `assembly.package("pump.zip")` copies it with all of them, ready to pass on. In the
 window that is **File > Save Copy with All Files**.
 
+### Circuit boards (preview)
+
+`bl.new_board()` makes a circuit board: pages with symbols, and the nets that follow from what is drawn. It is a preview, and
+later versions may not open its files.
+
+```python
+board = bl.new_board()
+page = board.page(1)
+r1 = page.place("resistor", at=(50, 80), value="10k")          # R1
+r2 = page.place("resistor", at=(90, 80), value="4k7")          # R2
+page.wire(r1.pins["2"], r2.pins["1"])
+page.label("MID", at=r1.pins["2"])
+page.supply("GND", at=r2.pins["2"], symbol="ground")
+print(board.net("MID").pins, board.open_pins)
+board.save("divider.blpcb")
+```
+
+Places are millimetres from the page's lower left corner and are rounded to the grid of 2.54 mm that symbols stand on.
+`bl.standard_symbols()` lists the symbols.
+
 ## Without the window
 
 `blcli.exe` is next to `BrokenLiquid.exe`. It never shows a window, so it also runs on a schedule or a
@@ -247,8 +267,8 @@ about a concentric axis, a slide, a plane to slide on, nothing (fixed), or anyth
 mate holds. What URDF cannot say is printed as a note; in Python, `assembly.export("arm.urdf")` gives
 the notes as warnings. **File > Export** offers it for assemblies too.
 
-`--text` writes a `.blpart` as plain text: one JSON document that version control can compare line by
-line. It opens like any part, and saving keeps the form it has; in the window **Save As** offers both,
+`--text` writes a `.blpart` or `.blpcb` as plain text: one JSON document that version control can compare line by
+line. It opens like any other, and saving keeps the form it has; in the window **Save As** offers both,
 and in Python `doc.save(path, text=True)` (or `False` to pack it again).
 
 The exit code is 0 when it worked, 1 when it did not, 2 for a command line it does not understand, and
@@ -316,19 +336,21 @@ with any Python: `pip install --target "%APPDATA%\BrokenLiquid\python" <package>
 - `import_assembly(path, folder=None)`: Opens a STEP file as an assembly: a part file for each part it has, in `folder` (a new one beside it if left out), an assembly file for each sub-assembly, and one that puts them all where the STEP file does. Components keep the names they have there. bl.open() makes one part of it, with a body for each.
 - `materials() -> dict`: The material library: {name: density in g/cm³}.
 - `new_assembly(units=None)`: A new assembly.
+- `new_board(units=None)`: A new circuit board (a preview: its file format may still change).
 - `new_drawing(standard='ISO', sheet=None) -> Drawing`: A new drawing with an empty sheet. `standard`: "ISO" or "ANSI"; `sheet`: "A3", "ANSI B" ...
 - `new_part(units=None)`: A new part. `units`: "mm", "cm", "m" or "in" (what it shows; scripts always use mm).
-- `open(path)`: Opens a .blpart, .blasm, .bldraw, STEP, IGES, BREP, STL, OBJ or 3MF file; a DXF file as a part with the drawing in Sketch1 on the Front plane. A STEP assembly comes in as one part with a body for each component; see import_assembly().
+- `open(path)`: Opens a .blpart, .blasm, .bldraw, .blpcb, STEP, IGES, BREP, STL, OBJ or 3MF file; a DXF file as a part with the drawing in Sketch1 on the Front plane. A STEP assembly comes in as one part with a body for each component; see import_assembly().
 - `run_command(id)`: Runs a command of the window, such as "view.fit"; commands() lists them.
 - `save_appearance(name, value)`: Save a named appearance in the local preset library.
 - `selection() -> list`: The faces and edges picked in the active document.
 - `slicers() -> list[str]`: Names of the programs this computer opens 3MF files with, for send_to_slicer(). Those that call themselves slicers come first; others can be viewers or anything else that was chosen for such a file once. An empty name selects the system default.
 - `standard_parts() -> list`: The standard parts Assembly.insert_standard() makes: a list of {"standard", "name", "sizes", "has_length"}.
+- `standard_symbols() -> dict`: The symbols for circuits that come with the program: their names and titles.
 - `status(text)`: Shows a text in the status bar.
 
 ### Document
 
-An open part, assembly or drawing.
+An open part, assembly, drawing or circuit board.
 
 - `changed_on_disk`: Whether its file was written by something else since it was opened or saved here. save() then needs another name, or replace=True.
 - `modified`
@@ -344,7 +366,7 @@ An open part, assembly or drawing.
 - `rebuild()`: Builds everything again from scratch.
 - `redo()`
 - `render(path, width=1920, height=1080, samples=64, transparent=False, *, fit='view')`: Trace the current part or assembly view to PNG. Requires an open 3D window with ray tracing. An image of another shape than the window has all that the window shows (fit="view"), the whole model from that side ("model"), or the window's height and what goes beside it ("crop").
-- `save(path=None, *, text=None, replace=False)`: Saves it, to `path` from now on if that is given. A part with text=True is written as plain text for version control (the same .blpart name); text=False goes back to the packed form. When the file was changed by something else since it was opened here (changed_on_disk), it is written over only with replace=True.
+- `save(path=None, *, text=None, replace=False)`: Saves it, to `path` from now on if that is given. A part or circuit board with text=True is written as plain text for version control (under the same kind of name); text=False goes back to the packed form. When the file was changed by something else since it was opened here (changed_on_disk), it is written over only with replace=True.
 - `undo()`
 
 ### Part (also everything of Document)
@@ -798,6 +820,46 @@ A dimension, callout, note, table or mark on a sheet.
 - `view`: The view it belongs to, or None.
 - `delete()`
 
+### Board (also everything of Document)
+
+A circuit board document. A preview: its file format may still change.
+
+- `components`
+- `nets`: What is connected with what, by name.
+- `open_pins`: Pins with nothing on them that are not marked with no_connect(): a list of (reference, pin number).
+- `pages`: The pages in their order, those of blocks among them.
+- `problems`: What is drawn but cannot mean anything, in words.
+- `add_page(name="") -> BoardPage`
+- `component(reference) -> BoardComponent`
+- `net(name) -> Net`
+- `page(which) -> BoardPage`: A page by its number, from 1, or by its name.
+
+### BoardComponent
+
+A part of a board's circuit.
+
+- `do_not_fit` (can be set): Whether it is left off the finished board.
+- `fields`: What else is known of it, by name.
+- `footprint` (can be set)
+- `part_number` (can be set)
+- `pins`: Where wires meet its pins, by number: (x, y) on the page it is drawn on.
+- `reference` (can be set)
+- `symbol`
+- `value` (can be set)
+- `remove()`: Takes it out of the circuit and off its page. Wires stay.
+
+### BoardPage
+
+A page of a board's circuit. Places are (x, y) in mm from the lower left corner, rounded to the grid of 2.54 mm that all symbols and wires stand on.
+
+- `name` (can be set)
+- `junction(at)`: Joins the wires that cross there.
+- `label(text, at)`: Names the wire there. Wires of one name are one net, on other pages too.
+- `no_connect(at)`: Marks the pin there as open on purpose.
+- `place(symbol, at, *, reference="", value="", footprint="", turns=0, mirrored=False, unit=1) -> BoardComponent`: Places a new component and returns it. symbol is a name from standard_symbols(); without a reference it gets the next free one (R1, R2, ...). turns: quarter turns counter-clockwise. component.pins says where its pins are then.
+- `supply(name, at, *, symbol='supply', turns=0)`: Puts a supply or ground there: everything of its name is one net, all over the design.
+- `wire(*args)`: Draws a wire through the places given, straight from each to the next. It joins what stands at its ends or on it; wires that only cross are not joined, see junction().
+
 ### ComponentPattern
 
 Copies of components in a row, round an axis or mirrored.
@@ -887,6 +949,13 @@ What drives a mate in a motion study. MotionStudy.motor() with the same mate cha
 - `speed`: mm or degrees a second.
 - `start`: mm or degrees at time zero.
 - `remove()`: Remove it from the study.
+
+### Net
+
+Pins that are connected, as they were when asked for.
+
+- `name`
+- `pins`: A list of (reference, pin number).
 
 ### PartEdit
 
