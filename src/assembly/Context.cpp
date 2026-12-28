@@ -1,6 +1,7 @@
 #include "assembly/Context.h"
 #include "assembly/AssemblyDocument.h"
 #include "assembly/AssemblyRebuild.h"
+#include "assembly/MateGeometry.h"
 #include "doc/PartFile.h"
 
 #include "doc/EdgeProjection.h"
@@ -35,6 +36,12 @@ QString referenceState(const Link& link) {
 }
 
 QString geometryName(const Link& link) {
+    if (!link.datum.feature.isNull()) {
+        const auto element = QString::fromStdString(link.datum.element).toUpper();
+        return element.size() == 2   ? QObject::tr("Sketch on the %1 plane of %2").arg(element, link.datumName)
+               : element.size() == 1 ? QObject::tr("Sketch across the %1 axis of %2").arg(element, link.datumName)
+                                     : QObject::tr("Sketch on %1").arg(link.datumName);
+    }
     if (link.kind == Link::Kind::Projection && !link.face.isNull()) {
         return (link.offset ? QObject::tr("Offset %1 mm").arg(link.offset) : QObject::tr("Projection")) +
                QStringLiteral(" — ") + QObject::tr("all edges of %1").arg(QString::fromStdString(link.face.name));
@@ -80,16 +87,82 @@ bool dependsOn(const AssemblyModel& a, const Component& source, const QUuid& tar
     return false;
 }
 
+// A component can still have the saved id after a different file was put at the same path.
+bool matchesFile(const Component* c, const QUuid& expected) {
+    return c && !c->suppressed && c->part && c->fileId == expected && c->part->fileId == expected;
+}
+
+// asPart prefixes every face name by its occurrence ids. Record the files too, so a
+// replacement cannot inherit the reference just because it has similar faces.
+QString recordPath(const Component& source, Link& link) {
+    if (!source.assembly || (!link.inside.empty() && !link.datum.feature.isNull())) {
+        return {};
+    }
+    const auto missing = QObject::tr("Pick geometry of one part inside the sub-assembly.");
+    std::vector<Link::Step> path;
+    const auto follow = [&](const std::string& name) {
+        std::vector<Link::Step> steps;
+        const Component* c = &source;
+        size_t start = 0;
+        while (c->assembly) {
+            const auto bar = name.find('|', start);
+            if (bar == std::string::npos) {
+                return false;
+            }
+            const auto id = QUuid::fromString(QString::fromStdString(name.substr(start, bar - start)));
+            c = c->assembly->component(id);
+            if (!c || c->fileId.isNull() || !matchesFile(c, c->fileId)) {
+                return false;
+            }
+            steps.push_back({id, c->fileId});
+            start = bar + 1;
+        }
+        if (!path.empty() && path != steps) {
+            return false;
+        }
+        path = std::move(steps);
+        return true;
+    };
+    if (!link.face.isNull() && !follow(link.face.name)) {
+        return missing;
+    }
+    for (const auto& edge : link.edges) {
+        if (!follow(edge.face1.empty() ? edge.face2 : edge.face1)) {
+            return missing;
+        }
+    }
+    link.inside = std::move(path);
+    return {};
+}
+
 QString resolve(const AssemblyModel& a, const Component& owner, doc::PartModel& part, Link& r) {
     const auto* source = a.component(r.source);
-    if (!source || !source->part || source->suppressed || source->fileId != r.sourceFile) {
+    if (!matchesFile(source, r.sourceFile)) {
         return QObject::tr("The source component is missing, suppressed or replaced.");
     }
-    const auto transform = relativePlacement(owner, *source);
+    auto transform = relativePlacement(owner, *source);
     r.component = source->name;
+    const Component* leaf = source;
+    std::string prefix;
+    for (const auto& step : r.inside) {
+        leaf = leaf->assembly ? leaf->assembly->component(step.component) : nullptr;
+        if (!matchesFile(leaf, step.file)) {
+            return QObject::tr("A component inside %1 is missing, suppressed or replaced. Pick it again.")
+                .arg(r.component);
+        }
+        prefix += step.component.toString(QUuid::WithoutBraces).toStdString() + "|";
+        r.component += QLatin1Char('/') + leaf->name;
+        if (!r.datum.feature.isNull()) {
+            transform = transform * leaf->placement.trsf();
+        }
+    }
+    // The flattened bodies already include all the inner placements. Keep shape searches
+    // within that occurrence even if another copy of the same part is closer.
     std::vector<const kernel::NamedShape*> shapes;
     for (const auto& b : source->part->bodies) {
-        shapes.push_back(&b.named);
+        if (prefix.empty() || (!b.named.faces.empty() && b.named.faces.front().second.starts_with(prefix))) {
+            shapes.push_back(&b.named);
+        }
     }
     r.status = QObject::tr("Up to date");
     const auto note = [&](kernel::RefStatus status) {
@@ -164,6 +237,15 @@ QString resolve(const AssemblyModel& a, const Component& owner, doc::PartModel& 
             return QObject::tr("Choose a flat face for the sketch.");
         }
         plane = kernel::sketchAxesOnFace(*flat);
+    } else if (!r.datum.feature.isNull()) {
+        const auto axes = datumAxes(*leaf->part, r.datum);
+        if (!axes) {
+            return QObject::tr("The point or coordinate system is gone. Pick another reference.");
+        }
+        plane = axes->Transformed(transform);
+        if (const auto* feature = leaf->part->feature(r.datum.feature)) {
+            r.datumName = leaf->part->featureName(*feature);
+        }
     } else if (r.standard >= 0 && r.standard < 3) {
         plane = doc::standardPlane(r.standard).Transformed(transform);
     } else {
@@ -187,7 +269,7 @@ QString resolve(const AssemblyModel& a, const Component& owner, doc::PartModel& 
     }
     sketch->face.reset();
     sketch->onPlane = {};
-    sketch->planeName = source->name;
+    sketch->planeName = r.component;
     sketch->plane = plane;
     return {};
 }
@@ -205,6 +287,12 @@ QString addReference(const AssemblyModel& a, const Component& owner, doc::PartMo
     r.assembly = a.fileId;
     r.owner = owner.id;
     r.sourceFile = source->fileId;
+    if (const auto why = recordPath(*source, r); !why.isEmpty()) {
+        return why;
+    }
+    if (!r.inside.empty() && r.inside.back().file == part.fileId) {
+        return loopMessage();
+    }
     const auto error = resolve(a, owner, part, r);
     if (!error.isEmpty()) {
         return error;
@@ -361,8 +449,14 @@ bool refreshReferences(AssemblyModel& a) {
         for (const auto& ref : original->external) {
             if (ref.assembly == a.fileId && ref.owner == c.id && !ref.frozen) {
                 const auto* source = a.component(ref.source);
-                made.sources.push_back({ref.source, source ? source->part : nullptr,
-                                        source ? Placement::of(relativePlacement(c, *source)) : Placement(), source ? source->name : QString()});
+                made.sources.push_back({ref.source, matchesFile(source, ref.sourceFile) ? source->part : nullptr,
+                                        source ? Placement::of(relativePlacement(c, *source)) : Placement(),
+                                        source ? source->name : QString()});
+                for (const auto& step : ref.inside) {
+                    source = source && source->assembly ? source->assembly->component(step.component) : nullptr;
+                    made.sources.push_back({step.component, matchesFile(source, step.file) ? source->part : nullptr,
+                                            source ? source->placement : Placement(), source ? source->name : QString()});
+                }
             }
         }
         const auto use = [&](const std::shared_ptr<const doc::PartModel>& part) {

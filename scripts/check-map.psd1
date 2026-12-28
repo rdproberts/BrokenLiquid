@@ -165,6 +165,7 @@
         @{ Files = '^src/ui/'; Areas = @() }
 
         # Tests and benchmarks: check.ps1 also adds the suites, cases and scenarios that were changed.
+        @{ Files = '^tests/electrical/test_mate_targets\.'; Areas = 'electrical' }
         @{ Files = '^tests/cases/common\.py$'; Areas = 'cases' }
         @{ Files = '^tests/golden/'; Areas = 'drawing' }
         @{ Files = '^tests/(SketchFixtures|TimeLimits)\.h$'; Areas = 'sketch', 'guards' }

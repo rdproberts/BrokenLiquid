@@ -43,6 +43,7 @@ const char* kindName(Primitive::Kind kind) {
     case Primitive::Kind::Plane: return "plane";
     case Primitive::Kind::Line: return "straight edge";
     case Primitive::Kind::Point: return "point";
+    case Primitive::Kind::Frame: return "coordinate system";
     case Primitive::Kind::Circle: return "circular edge";
     case Primitive::Kind::Cylinder: return "cylinder";
     case Primitive::Kind::Cone: return "cone";
@@ -262,6 +263,18 @@ public:
         const Kind a = m_mate.geometry[i].kind;
         const Kind b = m_mate.geometry[j].kind;
         const double v = m_mate.value;
+        if (a == Kind::Frame || b == Kind::Frame) {
+            if (a != b || m_mate.type != MateType::Coincident) {
+                return refuse(why, "Join two whole coordinate systems with Coincident, or pick an axis or plane");
+            }
+            samePoint(i, j);
+            parallel(i, j);
+            Term x = role(TermKind::Parallel, i, j);
+            x.direction = {m_mate.geometry[i].xAxis, m_mate.geometry[j].xAxis};
+            x.sign = 1.0;
+            m_out.push_back(x);
+            return true;
+        }
         switch (m_mate.type) {
         case MateType::Coincident:
             if (a == Kind::Plane && b == Kind::Plane) {

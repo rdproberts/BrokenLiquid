@@ -75,6 +75,7 @@ void MateCommand::start() {
     }
     if (m_editing.isNull()) {
         buildPanel();
+        showPicks();
         // What was selected before the command started, when it is the two sides of a mate.
         if (selected.size() <= 2) {
             for (const auto& p : selected) {
@@ -104,6 +105,18 @@ QString MateCommand::nameOf(const MateRef& ref) const {
     case MateRef::Kind::Plane: what = ref.plane == 0 ? tr("Front Plane") : ref.plane == 1 ? tr("Top Plane") : tr("Right Plane"); break;
     case MateRef::Kind::Origin: what = tr("Origin"); break;
     case MateRef::Kind::Component: what = tr("Component"); break;
+    case MateRef::Kind::Datum: {
+        const auto* owner = document()->model().component(ref.component);
+        const auto* feature = owner && owner->part ? owner->part->feature(ref.datum.feature) : nullptr;
+        what = feature ? owner->part->featureName(*feature) : tr("Missing reference");
+        const auto choices = frameChoices();
+        for (qsizetype i = 1; i < choices.size(); ++i) {
+            if (ref.datum.element == frameElements[i]) {
+                what += QStringLiteral(" — ") + choices[i];
+            }
+        }
+        break;
+    }
     }
     const assembly::Component* c = document()->model().component(ref.component);
     return tr("%1 of %2").arg(what, c ? c->name : tr("the assembly"));
@@ -119,12 +132,12 @@ void MateCommand::buildPanel() {
     m_flip = nullptr;
     m_state = nullptr;
     panel.setMessage(m_picks.size() < 2
-                         ? tr("Pick a face or edge on each of two components. The planes and origins in the Assembly "
-                              "Tree can be picked too.")
+                         ? tr("Pick a face, edge, point or coordinate system on each component. You can also "
+                              "pick references in the Assembly Tree.")
                      : m_editing.isNull() ? tr("OK adds this mate; then pick the next two, or press OK again to finish.")
                                           : tr("Change the mate, or pick another face or edge."));
     PanelGroup* picks = panel.addGroup(tr("Mate Selections"));
-    m_box = picks->addSelectionBox(tr("Two faces, edges or planes"), 2);
+    m_box = picks->addSelectionBox(tr("Two references"), 2);
     m_box->setActive(true);
     QStringList entries;
     for (const MateRef& ref : m_picks) {
@@ -270,6 +283,17 @@ void MateCommand::selectionChanged() {
         view->viewer()->clearSelection();
     }
     for (const auto& p : selected) {
+        const auto marker = std::ranges::find(m_datums, p.object, &DatumPick::object);
+        if (marker != m_datums.end()) {
+            MateRef ref;
+            ref.kind = MateRef::Kind::Datum;
+            ref.component = marker->component;
+            ref.datum = marker->datum;
+            if (chooseElement(ref.datum, view)) {
+                pick(ref);
+            }
+            continue;
+        }
         const assembly::Component* c = document()->model().component(view->bodyOf(p.object));
         if (const auto ref = c ? assembly::referenceTo(*c, p.local) : std::nullopt) {
             pick(*ref);
@@ -414,6 +438,14 @@ void MateCommand::showPicks() {
     view->viewer()->clearTemporary();
     Bnd_Box box;
     view->bounds(box);
+    m_datums.clear();
+    for (const auto& c : a->model().components) {
+        appendDatums(m_datums, c, c.shown(), box);
+    }
+    for (const auto& marker : m_datums) {
+        view->viewer()->showTemporary(marker.object);
+        view->viewer()->context()->Activate(marker.object, 0);
+    }
     for (const MateRef& ref : m_picks) {
         const assembly::Component* c = a->model().component(ref.component);
         const gp_Trsf at = c ? c->shown() : gp_Trsf();
@@ -422,6 +454,21 @@ void MateCommand::showPicks() {
             view->viewer()->showTemporary(square);
             view->viewer()->context()->SetDisplayMode(square, AIS_Shaded, false);
             view->viewer()->context()->SetTransparency(square, 0.8, false);
+            continue;
+        }
+        if (ref.kind == MateRef::Kind::Datum && c && c->part) {
+            if (const auto axes = assembly::datumAxes(*c->part, ref.datum)) {
+                const auto placed = axes->Transformed(at);
+                if (ref.datum.element == "frame") {
+                    view->viewer()->showTemporary(csysMarker(placed, box, kAccent));
+                } else if (ref.datum.element.size() == 1) {
+                    view->viewer()->showTemporary(axisLine(placed.Axis(), box, kAccent));
+                } else if (ref.datum.element.size() == 2) {
+                    view->viewer()->showTemporary(planeSquare(placed, box, kAccent, kAccent));
+                } else {
+                    view->viewer()->showTemporary(pointMarker(placed.Location(), kAccent));
+                }
+            }
             continue;
         }
         if (ref.kind == MateRef::Kind::Origin) {

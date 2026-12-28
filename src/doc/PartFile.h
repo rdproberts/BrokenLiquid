@@ -17,7 +17,7 @@
 
 namespace bl::doc {
 
-inline constexpr int kPartSchema = 1; // bump with a migration in PartFile.cpp when model.json changes
+inline constexpr int kPartSchema = 2; // bump with a migration in PartFile.cpp when model.json changes
 inline constexpr const char* kPartExtension = "blpart";
 
 // Writes safely: a temporary file first, then the old file becomes <name>.bak.

@@ -338,7 +338,7 @@ A part document.
 - `configurations`: A copy of the table, keyed by configuration name, with cell values as text.
 - `equations` (can be set): Variables and equations: {"Width": "40mm", "Sketch1.D1": "Width / 2"}. Set a whole new one to change them.
 - `errors`: What did not build, and the equations and the configuration that do not work out, as texts.
-- `external_references`: Links to other components, each with id, feature, component, geometry, state and frozen.
+- `external_references`: Links to components with id, feature, component, path of occurrence ids, geometry, state and frozen.
 - `features`: The history, in order.
 - `material` (can be set): A name from materials(), or (name, density in g/cm³).
 - `properties` (can be set): The part's properties as a dictionary. Set a whole new one to change them. Set 'BOM Length' to a length with units or 'cut list' to count stock by length.
@@ -361,6 +361,7 @@ A part document.
 - `compare_point_cloud(*, signed=False) -> dict`: Distances to the visible faces in scan order, their max, mean and rms in mm, and the farthest point outside the part and inside it. signed=True makes the distances inside negative.
 - `cone(bottom_diameter, height, top_diameter=0.0, *, on='Front', at=None, angle=0.0, reverse=False, cut=False, merge=True, name="") -> Feature`: A cone from the base centre. Leave top_diameter at zero for a point.
 - `convert_sheet(fixed, rips=None, *, thickness=1.0, radius=1.0, k_factor=0.42, gap=0.5, name="") -> Feature`: Convert a uniform thin solid. Pick a flat base and the square wall corners to rip.
+- `coordinate_system(origin=None, x='X', z='Z', name="") -> Feature`: A coordinate system at a reference point or the part origin, with X and Z given by axes.
 - `curvature(face: Face, u, v) -> dict`: Principal, mean and Gaussian curvature at surface parameters u and v. Convex is positive.
 - `curvature_comb(edge: Edge, samples=32) -> list`: Pairs of points (mm) and curvature vectors (1/mm) at equal distances along an edge.
 - `curvature_map(shape, kind='mean') -> dict`: Sample mean, gaussian, minimum or maximum curvature on a face or body. Returns min, max, mean and rms.
@@ -429,6 +430,7 @@ A part document.
 - `profiles() -> list[str]`: Names of the built-in metric and inch structural sections.
 - `project_curve(sketch: Sketch, faces, *, name="") -> Feature`: The sketch's curves projected along its normal (both ways) onto a face or faces: curves lying on them.
 - `push_pull(face, distance, *, tangent=True, name="") -> Feature`: Move a planar face along its normal. Positive extends the solid, negative shortens it. Rounds that run smoothly into the face go with it; tangent=False moves the face alone.
+- `reference_point(at, name="") -> Feature`: A reference point at (x, y, z) in mm, independent of imported faces.
 - `remove_sheet_rule(material, thickness)`: Remove a rule add_sheet_rule() saved. Parts made with it keep their sizes.
 - `rename_variable(name, to)`: Gives a variable of `equations` another name, in the equations and configurations that use it too.
 - `replace_face(faces, target, *, name="") -> Feature`: Extend or trim the neighbouring faces to another face, plane or single-face surface body.
@@ -678,6 +680,7 @@ A part or sub-assembly in an assembly.
 - `position` (can be set): Where its part's origin is. Mates put a floating component back where it fits, as near as they allow.
 - `shown_configuration`: The configuration it has: the one set here, or the active one of its file. Empty for a sub-assembly.
 - `suppressed` (can be set)
+- `coordinate_system(name, element='frame') -> Reference`: A coordinate system by feature name. Mate whole frames with coincident, or choose origin, x, y, z, xy, yz or zx. A linked sketch uses the selected axis as its normal.
 - `delete()`: Deletes it with its mates and the copies patterns make of it. A copy is left out of its pattern (ComponentPattern.skip brings it back).
 - `drag(grab, to)`: Pulls its point `grab` towards `to`, as a mouse would: it goes as near as its mates let it, and what they join to it moves with it. In a flexible sub-assembly that moves the part with that point, as InnerComponent.drag().
 - `edge_at(point) -> Edge`: The edge nearest to a point in the part's own coordinates; to_part() gives those of a point of the assembly.
@@ -685,6 +688,7 @@ A part or sub-assembly in an assembly.
 - `face_at(point) -> Face`: The face nearest to a point in the part's own coordinates; to_part() gives those of a point of the assembly.
 - `faces(**filters) -> list[Face]`: Its faces. Filters as for Part.faces(), in the part's own directions; the center, normal and axis of the faces it gives are the assembly's, where the component is now.
 - `plane(name) -> Reference`: Its "Front", "Top" or "Right" plane, to mate.
+- `reference_point(name) -> Reference`: A reference point by feature name for a mate or the origin of a linked sketch.
 - `rotate(axis, angle, about=None)`: Turns it about a direction through its origin (or the point `about`). A mated component turns as far as its mates let it, and what they join to it (gears, a screw) turns with it.
 - `to_assembly(point, *, direction=False) -> tuple`: A point of its part in the assembly's coordinates, where the component is now; direction=True for a direction.
 - `to_part(point, *, direction=False) -> tuple`: A point of the assembly in its part's own coordinates, for face_at() and filters; direction=True for a direction.
@@ -704,7 +708,7 @@ A part or sub-assembly in an assembly.
 
 ### Reference
 
-A standard plane or the origin, to mate to.
+A component or assembly reference for mates and linked sketches.
 
 
 ### Drawing (also everything of Document)
@@ -855,7 +859,7 @@ A part being edited in assembly coordinates.
 - `extrude(sketch: Sketch, up_to: Face, cut=False, reverse=False) -> Feature`: Extrude to a face on another component. Follow the face when it moves.
 - `finish() -> Assembly`: Finish editing and refresh the assembly, which is the active document again. The part stays open; save it to keep its changes.
 - `project(sketch: Sketch, edges, offset=0) -> list[Entity]`: Project component edges into a sketch, optionally offset in mm. Given a face instead of edges, all its edges, as they are from then on: a hole made in it later comes along, one that goes leaves the sketch.
-- `sketch(on) -> Sketch`: Create a sketch that follows a component face or plane.
+- `sketch(on) -> Sketch`: Follow a component face, plane, reference point or coordinate system with a sketch.
 
 ### Pattern
 

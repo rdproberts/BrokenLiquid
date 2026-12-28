@@ -2207,6 +2207,40 @@ void definePart(py::module_& m) {
             "base"_a, "distance"_a = py::none(), py::kw_only(), "axis"_a = py::none(), "angle"_a = py::none(), "flip"_a = false,
             "name"_a = "", "A plane at a distance from another, or turned from it about an axis (45 degrees without an angle).")
         .def(
+            "reference_point",
+            [](const PyPart& p, const py::object& at, const std::string& name) {
+                const auto location = pointOf(at);
+                doc::Feature f;
+                f.type = FeatureType::Point;
+                f.point.x = location.X();
+                f.point.y = location.Y();
+                f.point.z = location.Z();
+                return add(p, std::move(f), name);
+            },
+            "at"_a, "name"_a = "", "A reference point at (x, y, z) in mm, independent of imported faces.")
+        .def(
+            "coordinate_system",
+            [](const PyPart& p, const py::object& origin, const py::object& x, const py::object& z,
+               const std::string& name) {
+                doc::Feature f;
+                f.type = FeatureType::Csys;
+                if (!origin.is_none()) {
+                    if (!py::isinstance<PyFeature>(origin)) {
+                        throw Error("Choose a reference point for the origin.");
+                    }
+                    const auto point = origin.cast<PyFeature>();
+                    if (!(point.part == p) || point.get().type != FeatureType::Point) {
+                        throw Error("Choose a reference point of this part.");
+                    }
+                    f.csys.origin.feature = point.id;
+                }
+                f.csys.xAxis = axisRef(p, x);
+                f.csys.zAxis = axisRef(p, z);
+                return add(p, std::move(f), name);
+            },
+            "origin"_a = py::none(), "x"_a = "X", "z"_a = "Z", "name"_a = "",
+            "A coordinate system at a reference point or the part origin, with X and Z given by axes.")
+        .def(
             "axis",
             [](const PyPart& p, const py::object& from, const py::object& other, const std::string& name) {
                 doc::Feature f;
