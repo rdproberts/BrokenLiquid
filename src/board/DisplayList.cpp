@@ -37,11 +37,11 @@ Instance Instance::disc(Point centre, std::int64_t diameter) {
     return line(centre, centre, diameter);
 }
 
-Instance Instance::box(Point centre, Point size, std::int64_t corner) {
+Instance Instance::box(Point centre, Point size, std::int64_t corner, double radians) {
     if (corner < 0 || size.x <= 0 || size.y <= 0 || corner > std::min(size.x, size.y) / 2) {
         throw std::invalid_argument("Check the pad size and corner radius.");
     }
-    return {anchor(centre), {mm(size.x) / 2, mm(size.y) / 2}, Box, mm(corner), 0, 0};
+    return {anchor(centre), {mm(size.x) / 2, mm(size.y) / 2}, Box, mm(corner), static_cast<float>(radians), 0};
 }
 
 Instance Instance::arc(Point centre, Point start, double radians, std::int64_t width) {
@@ -51,40 +51,76 @@ Instance Instance::arc(Point centre, Point start, double radians, std::int64_t w
     Instance item = line(centre, start, width);
     item.shape = Arc;
     constexpr double turn = 2 * std::numbers::pi;
-    item.sweep = static_cast<float>(std::clamp(radians, -turn, turn));
+    item.turn = static_cast<float>(std::clamp(radians, -turn, turn));
     return item;
 }
 
-size_t DisplayList::add(Instance item) {
-    m_items.push_back(item);
-    return m_items.size() - 1;
+Instance Instance::nothing() { return triangle({}, {}, {}); }
+
+void Edits::touch(size_t place) {
+    constexpr size_t kMost = 1 << 17;
+    if (m_places.size() >= kMost) { // the older half: whoever has not asked since gets everything
+        m_places.erase(m_places.begin(), m_places.begin() + kMost / 2);
+        m_first += kMost / 2;
+    }
+    m_places.push_back(static_cast<std::uint32_t>(place));
 }
 
-void DisplayList::replace(size_t index, Instance item) {
-    m_items.at(index) = item;
-    if (index < m_sent) m_changed.push_back(index);
-}
-
-std::vector<Upload> DisplayList::takeChanges(bool newBuffer) {
+std::vector<Upload> Edits::since(Seen& seen, size_t size) const {
     std::vector<Upload> out;
-    if (newBuffer) m_sent = 0;
-    if (m_sent) {
-        std::sort(m_changed.begin(), m_changed.end());
-        for (const size_t index : m_changed) {
-            if (out.empty() || out.back().first + out.back().count < index) {
-                out.push_back({index, 1});
+    const size_t had = seen.edits < m_first ? 0 : std::min(seen.size, size);
+    if (had) {
+        std::vector<std::uint32_t> places(m_places.begin() + static_cast<std::ptrdiff_t>(seen.edits - m_first), m_places.end());
+        std::sort(places.begin(), places.end());
+        for (const size_t place : places) {
+            if (place >= had) break;
+            if (out.empty() || out.back().first + out.back().count < place) {
+                out.push_back({place, 1});
             } else {
-                out.back().count = index + 1 - out.back().first;
+                out.back().count = place + 1 - out.back().first;
             }
         }
+        constexpr size_t kManyCalls = 256; // more of them take longer than sending what lies between
+        if (out.size() > kManyCalls) {
+            out = {{out.front().first, out.back().first + out.back().count - out.front().first}};
+        }
     }
-    if (m_sent < m_items.size()) out.push_back({m_sent, m_items.size() - m_sent});
-    m_sent = m_items.size();
-    m_changed.clear();
+    if (had < size) out.push_back({had, size - had});
+    seen = {m_first + m_places.size(), size};
     return out;
 }
 
+size_t DisplayList::add(const Instance& item, int marks) {
+    m_items.push_back(item);
+    m_marks.push_back(static_cast<float>(marks));
+    return m_items.size() - 1;
+}
+
+void DisplayList::replace(size_t index, const Instance& item) {
+    m_items.at(index) = item;
+    m_itemEdits.touch(index);
+}
+
+void DisplayList::mark(size_t index, int marks) {
+    if (auto& now = m_marks.at(index); now != static_cast<float>(marks)) {
+        now = static_cast<float>(marks);
+        m_markEdits.touch(index);
+    }
+}
+
+void DisplayList::clear() {
+    m_items.clear();
+    m_marks.clear();
+    m_itemEdits.all();
+    m_markEdits.all();
+}
+
 void DisplayList::fill(std::span<const std::vector<Point>> contours) {
+    board::fill(m_items, contours);
+    m_marks.resize(m_items.size());
+}
+
+void fill(std::vector<Instance>& out, std::span<const std::vector<Point>> contours) {
     // Between vertex heights the order of edges is fixed. Pair them at each
     // strip to leave holes empty. Only real boundaries get a hairline fringe.
     // A piece grows upwards for as long as the same two edges bound it: a copper
@@ -102,7 +138,7 @@ void DisplayList::fill(std::span<const std::vector<Point>> contours) {
         if (ring.size() < 3) continue;
         Point a = ring.back();
         for (const auto b : ring) {
-            if (a != b) add(Instance::line(a, b, 0));
+            if (a != b) out.push_back(Instance::line(a, b, 0));
             if (a.y != b.y) {
                 edges.push_back(a.y < b.y ? Edge{a, b} : Edge{b, a});
                 heights.push_back(a.y);
@@ -126,8 +162,8 @@ void DisplayList::fill(std::span<const std::vector<Point>> contours) {
             const auto& left = edges[sides.first];
             const auto& right = edges[sides.second];
             const auto l = left.x(y), r = right.x(y), u = left.x(top), v = right.x(top);
-            if (r > l) add(triangle({l, y}, {r, y}, {v, top}));
-            if (v > u) add(triangle({l, y}, {v, top}, {u, top}));
+            if (r > l) out.push_back(triangle({l, y}, {r, y}, {v, top}));
+            if (v > u) out.push_back(triangle({l, y}, {v, top}, {u, top}));
         }
     };
     std::vector<size_t> active;

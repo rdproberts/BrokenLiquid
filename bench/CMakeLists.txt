@@ -19,6 +19,7 @@ if(BL_BUILD_BENCH)
         BL_BENCH_BUILD_TYPE="$<CONFIG>")
     set_target_properties(bl_bench PROPERTIES AUTOMOC OFF)
     if(MSVC)
+        target_compile_options(bl_bench PRIVATE /bigobj) # all scenarios are in one file
         # Incremental links leave jump thunks and scattered code behind, so the same sources time
         # differently depending on how often the program was relinked.
         target_link_options(bl_bench PRIVATE /INCREMENTAL:NO)

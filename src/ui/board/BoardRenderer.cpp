@@ -24,38 +24,45 @@ bool program(QOpenGLShaderProgram& out, const char* vertex, const char* fragment
            out.addShaderFromSourceCode(QOpenGLShader::Fragment, fragment) && out.link();
 }
 
+// A list on the card.
 struct Buffer {
     QOpenGLBuffer data;
     size_t capacity = 0;
+    board::Seen seen;
 
-    size_t upload(board::DisplayList& list) {
-        const auto& items = list.items();
+    template <class T, class Changes> size_t upload(const std::vector<T>& items, Changes&& changes) {
         const bool grow = items.size() > capacity;
         if (!data.isCreated() && !data.create()) throw std::runtime_error("Cannot create a board buffer.");
         data.bind();
-        constexpr size_t stride = sizeof(board::Instance);
-        static_assert(stride == 12 * sizeof(float));
         if (grow) {
             capacity = std::max(items.size(), 2 * capacity);
             data.setUsagePattern(QOpenGLBuffer::DynamicDraw);
-            data.allocate(static_cast<int>(capacity * stride));
+            data.allocate(static_cast<int>(capacity * sizeof(T)));
+            seen = {};
         }
         size_t bytes = 0;
-        for (const auto [first, count] : list.takeChanges(grow)) {
-            data.write(static_cast<int>(first * stride), items.data() + first, static_cast<int>(count * stride));
-            bytes += count * stride;
+        for (const auto [first, count] : changes(seen)) {
+            data.write(static_cast<int>(first * sizeof(T)), items.data() + first, static_cast<int>(count * sizeof(T)));
+            bytes += count * sizeof(T);
         }
         return bytes;
     }
 };
 
+struct Buffers {
+    Buffer items, marks;
+};
+
+QVector4D values(const QColor& c) { return {c.redF(), c.greenF(), c.blueF(), c.alphaF()}; }
+
 } // namespace
 
 struct BoardRenderer::State {
-    QOpenGLShaderProgram geometry, paint;
+    QOpenGLShaderProgram geometry, paint, grid;
     QOpenGLVertexArrayObject vao;
     std::unique_ptr<QOpenGLFramebufferObject> mask;
-    std::map<board::Layer, Buffer> buffers;
+    std::map<int, Buffers> buffers;
+    std::uint64_t scene = 0; // whose copies they are
 };
 
 BoardRenderer::BoardRenderer() : m_state(std::make_unique<State>()) {}
@@ -76,36 +83,38 @@ bool BoardRenderer::supported(const QSurfaceFormat& f) {
 QString BoardRenderer::initialise() {
     const auto* context = QOpenGLContext::currentContext();
     if (!context || !supported(context->format()) || !m_state->vao.create()) {
-        return QCoreApplication::translate("BoardRenderer", "Board Preview needs desktop OpenGL 3.3 or newer."
+        return QCoreApplication::translate("BoardRenderer", "The board view needs desktop OpenGL 3.3 or newer."
                                                            " Check the graphics driver.");
     }
     auto& s = *m_state;
     if (!program(s.geometry, shaders::vertex, shaders::fragment)) return s.geometry.log();
     if (!program(s.paint, shaders::screen, shaders::paint)) return s.paint.log();
+    if (!program(s.grid, shaders::screen, shaders::grid)) return s.grid.log();
     return {};
 }
 
-void BoardRenderer::text(board::DisplayList& list, planar::Point baseline, const QString& label,
-                         QFont font, std::int64_t height) {
-    // Build outlines once at high resolution so glyphs need no texture when zoomed.
+board::Filled BoardRenderer::text(planar::Point baseline, const QString& label, QFont font, planar::Length height) {
     font.setPixelSize(1024);
     QPainterPath path;
     path.addText(QPointF(), font, label);
-    const double scale = height / QFontMetricsF(font).capHeight();
-    std::vector<std::vector<planar::Point>> rings;
+    const double scale = static_cast<double>(height) / QFontMetricsF(font).capHeight();
+    board::Filled out;
     for (const auto& polygon : path.toSubpathPolygons()) {
-        auto& ring = rings.emplace_back();
+        auto& ring = out.rings.emplace_back();
         for (const auto& p : polygon) {
             ring.push_back(baseline + planar::Point{std::llround(p.x() * scale), -std::llround(p.y() * scale)});
         }
     }
-    list.fill(rings);
+    return out;
 }
 
-size_t BoardRenderer::draw(board::DisplayLayers& lists, std::span<const LayerPaint> order,
-                           BoardCamera camera, QSize pixels, QColor background) {
+size_t BoardRenderer::draw(const board::Scene& scene, const board::Look& look, const board::Camera& camera, QSize pixels, double grid) {
     if (pixels.isEmpty()) return 0;
     auto& s = *m_state;
+    if (s.scene != scene.serial()) {
+        s.buffers.clear();
+        s.scene = scene.serial();
+    }
     auto* gl = QOpenGLContext::currentContext()->extraFunctions();
     GLint target = 0;
     gl->glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &target);
@@ -118,7 +127,7 @@ size_t BoardRenderer::draw(board::DisplayLayers& lists, std::span<const LayerPai
     gl->glDisable(GL_DEPTH_TEST);
     gl->glDisable(GL_CULL_FACE);
     gl->glDisable(GL_SCISSOR_TEST);
-    gl->glClearColor(background.redF(), background.greenF(), background.blueF(), 1);
+    gl->glClearColor(look.background.redF(), look.background.greenF(), look.background.blueF(), 1);
     gl->glClear(GL_COLOR_BUFFER_BIT);
     gl->glEnable(GL_BLEND);
     gl->glActiveTexture(GL_TEXTURE0);
@@ -129,38 +138,61 @@ size_t BoardRenderer::draw(board::DisplayLayers& lists, std::span<const LayerPai
                                                    y - std::trunc(y)));
     s.geometry.setUniformValue("viewport", float(pixels.width()), float(pixels.height()));
     s.geometry.setUniformValue("zoom", static_cast<float>(camera.pixelsPerMm));
+    s.geometry.setUniformValue("side", camera.mirrored ? -1.0f : 1.0f);
+    s.paint.bind();
+    s.paint.setUniformValue("layerMask", 0);
+    s.paint.setUniformValue("lit", values(look.lit));
+    s.paint.setUniformValue("pointed", values(look.pointed));
+    s.paint.setUniformValue("selected", values(look.selected));
     size_t bytes = 0;
-    for (const auto& paint : order) {
-        auto it = lists.find(paint.layer);
-        if (it == lists.end() || paint.opacity <= 0 || it->second.items().empty()) continue;
-        auto& list = it->second;
-        auto& buffer = s.buffers[paint.layer];
+    for (const auto& paint : scene.backToFront(look)) {
+        const auto it = scene.lists().find(paint.layer);
+        if (it == scene.lists().end() || it->second.items().empty()) continue;
+        const auto& list = it->second;
+        auto& buffers = s.buffers[paint.layer];
         s.mask->bind();
         gl->glClearColor(0, 0, 0, 0);
         gl->glClear(GL_COLOR_BUFFER_BIT);
         gl->glBlendEquation(GL_MAX);
         s.geometry.bind();
-        bytes += buffer.upload(list);
+        bytes += buffers.items.upload(list.items(), [&](auto& seen) { return list.changedItems(seen); });
+        constexpr int stride = sizeof(board::Instance);
+        static_assert(stride == 12 * sizeof(float));
         for (int i = 0; i < 3; ++i) {
             s.geometry.enableAttributeArray(i);
-            s.geometry.setAttributeBuffer(i, GL_FLOAT, i * 4 * sizeof(float), 4, sizeof(board::Instance));
+            s.geometry.setAttributeBuffer(i, GL_FLOAT, i * 4 * sizeof(float), 4, stride);
             gl->glVertexAttribDivisor(i, 1);
         }
+        bytes += buffers.marks.upload(list.marks(), [&](auto& seen) { return list.changedMarks(seen); });
+        s.geometry.enableAttributeArray(3);
+        s.geometry.setAttributeBuffer(3, GL_FLOAT, 0, 1, sizeof(float));
+        gl->glVertexAttribDivisor(3, 1);
         gl->glDrawArraysInstanced(GL_TRIANGLE_STRIP, 0, 4, static_cast<GLsizei>(list.items().size()));
-        buffer.data.release();
+        buffers.marks.data.release();
 
         gl->glBindFramebuffer(GL_FRAMEBUFFER, target);
         gl->glBlendEquation(GL_FUNC_ADD);
         gl->glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
         gl->glBindTexture(GL_TEXTURE_2D, s.mask->texture());
         s.paint.bind();
-        s.paint.setUniformValue("layerMask", 0);
         const auto& c = paint.colour;
-        s.paint.setUniformValue("colour", c.redF(), c.greenF(), c.blueF(), c.alphaF() * paint.opacity);
+        s.paint.setUniformValue("colour", c.redF(), c.greenF(), c.blueF(), static_cast<float>(paint.opacity));
         gl->glDrawArrays(GL_TRIANGLES, 0, 3);
         gl->glBindTexture(GL_TEXTURE_2D, 0);
     }
-    s.geometry.release();
+    if (grid > 0.0) {
+        const auto part = [grid](double at) { return static_cast<float>(at / grid - std::round(at / grid)); };
+        gl->glBlendEquation(GL_FUNC_ADD);
+        gl->glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+        s.grid.bind();
+        s.grid.setUniformValue("colour", values(look.grid));
+        s.grid.setUniformValue("centre", 0.5f * float(pixels.width()), 0.5f * float(pixels.height()));
+        s.grid.setUniformValue("start", part(x), part(y));
+        s.grid.setUniformValue("pitch", static_cast<float>(grid * camera.pixelsPerMm));
+        s.grid.setUniformValue("side", camera.mirrored ? -1.0f : 1.0f);
+        gl->glDrawArrays(GL_TRIANGLES, 0, 3);
+    }
+    s.paint.release();
     s.vao.release();
     gl->glDisable(GL_BLEND);
     return bytes;

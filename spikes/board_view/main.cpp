@@ -23,10 +23,10 @@ int main(int argc, char** argv) {
     using Clock = std::chrono::steady_clock;
     QApplication app(argc, argv);
     if (app.arguments().contains(QStringLiteral("--preview"))) {
-        std::unique_ptr<QWidget> window(ui::boardPreview(nullptr));
-        window->setWindowTitle(QCoreApplication::translate("BoardPreview", "Board Preview"));
-        window->resize(1080, 640);
-        window->show();
+        ui::BoardPreview window(nullptr);
+        window.setWindowTitle(QCoreApplication::translate("BoardPreview", "Board Preview"));
+        window.resize(1080, 640);
+        window.show();
         return app.exec();
     }
     QOpenGLContext context;
@@ -52,19 +52,19 @@ int main(int argc, char** argv) {
     const QSize size(1920, 1080);
     QOpenGLFramebufferObject target(size);
     if (!target.bind()) return 2;
-    auto layers = model();
-    std::array order{ui::LayerPaint{bottom, QColor(60, 190, 230), 0.8f},
-                     ui::LayerPaint{top, QColor(255, 155, 90)}};
-    const auto draw = [&](ui::BoardCamera camera) {
-        const auto bytes = renderer.draw(layers, order, camera, size, Qt::black);
+    board::Scene scene;
+    fill(scene);
+    auto shown = look();
+    const auto draw = [&](board::Camera camera) {
+        const auto bytes = renderer.draw(scene, shown, camera, size);
         gl->glFinish();
         return bytes;
     };
-    if (draw({{}, 4}) != count * sizeof(board::Instance)) return 3;
+    if (draw({{}, 4}) != count * (sizeof(board::Instance) + sizeof(float))) return 3;
     std::array<double, 180> frames;
     for (size_t i = 0; i < frames.size(); ++i) {
         const double t = i * 2 * std::numbers::pi / frames.size();
-        const ui::BoardCamera camera{{40 * std::sin(t), 25 * std::cos(t)}, 8 - 4 * std::cos(t)};
+        const board::Camera camera{{40 * std::sin(t), 25 * std::cos(t)}, 8 - 4 * std::cos(t)};
         const auto start = Clock::now();
         const auto sent = draw(camera);
         const auto stop = Clock::now();
@@ -78,11 +78,15 @@ int main(int argc, char** argv) {
               << " ms, geometry uploaded while navigating 0 bytes" << std::endl;
 
     // Verify visible output, a colour-only edit and a single track update outside timing.
-    order[1].colour = Qt::red;
+    shown.layers[0].colour = Qt::red;
     if (draw({{}, 10})) return 5;
     const auto pad = target.toImage().pixelColor(960, 540);
     if (pad.red() < 240 || pad.blue() > 5 || !target.bind()) return 6;
-    layers.at(top).replace(0, board::Instance::line({}, {1'000'000, 0}, 100'000));
+    auto track = scene.shape(400);
+    track.figure = board::Stroke{{}, {1'000'000, 0}, 100'000};
+    scene.replace(400, track);
     if (draw({{}, 10}) != sizeof(board::Instance)) return 7;
-    std::cout << "Colour and single-track updates verified.\n";
+    scene.mark(board::Lit, {track.group});
+    if (draw({{}, 10}) != 400 * sizeof(float)) return 8;
+    std::cout << "Colour, single-track and lit-up net updates verified.\n";
 }

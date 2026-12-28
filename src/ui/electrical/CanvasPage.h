@@ -1,6 +1,7 @@
 #pragma once
 
 // The canvas keeps just the displayed page. The owner supplies its contents and owns all edits.
+#include "board/Scene.h"
 #include "drawing/Output.h"
 #include "sketch/Geometry.h"
 
@@ -52,6 +53,12 @@ struct SheetPage {
     std::vector<std::pair<QUuid, drawing::Box2>> interiors, frames;
 };
 
+// A board under the items of a page. Both stay with the owner, and outlive the canvas.
+struct BoardUnder {
+    board::Scene* scene = nullptr; // none: a sheet of paper
+    const board::Look* look = nullptr;
+};
+
 struct SheetOwner {
     virtual ~SheetOwner() = default;
     virtual bool available() const { return true; }
@@ -59,6 +66,8 @@ struct SheetOwner {
     virtual int pageIndex() const = 0;
     virtual void activatePage(int index) = 0;
     virtual SheetPage page() const = 0;
+    // With one, the page has no paper. The graphics card draws the board where it can, and the items come on top.
+    virtual BoardUnder board() { return {}; }
     virtual void refineHit(SheetHit&, const QUuid&, double, const SheetTool&) const {}
     virtual void previewMove(const QList<QUuid>& ids, const SheetHit& pressed, drawing::P2 delta) = 0;
     virtual void finishMove(const QList<QUuid>& ids, const SheetHit& pressed, bool keep) = 0;
@@ -99,7 +108,10 @@ public:
             }
             m_boxes.push_back(item.box());
         }
-        m_selection.removeIf([this](const QUuid& id) { return !m_indices.contains(id); });
+        m_board = m_owner.board();
+        auto left = m_selection;
+        left.removeIf([this](const QUuid& id) { return !m_indices.contains(id) && !(m_board.scene && m_board.scene->contains(id)); });
+        select(left);
         return resized;
     }
 
@@ -108,7 +120,8 @@ public:
             return;
         }
         finish(false);
-        m_selection.clear();
+        select({});
+        point({});
         m_owner.activatePage(index);
         reload();
     }
@@ -155,6 +168,13 @@ public:
             } else if (d <= nearestNote) {
                 nearestNote = d;
                 hit.annotation = item.owner;
+            }
+        }
+        if (hit.annotation.isNull() && m_board.scene) {
+            const auto under = m_board.scene->at(pointOf(at), planar::fromMm(reach), m_board.look->frontToBack());
+            const auto found = std::ranges::find_if(under, [&](int n) { return !(tool && tool->ignores(m_board.scene->shape(n).id)); });
+            if (found != under.end()) {
+                hit.annotation = m_board.scene->shape(*found).id;
             }
         }
         if (hit.annotation.isNull()) {
@@ -205,11 +225,44 @@ public:
         for (const auto& [index, id] : found) {
             result.append(id);
         }
+        if (m_board.scene) {
+            planar::Bounds box;
+            box.add(pointOf({area.x0, area.y0}));
+            box.add(pointOf({area.x1, area.y1}));
+            for (const QUuid& id : m_board.scene->inside(box, m_board.look->frontToBack())) {
+                result.append(id);
+            }
+        }
         return result;
     }
 
-    void select(const QList<QUuid>& ids) { m_selection = ids; }
+    void select(const QList<QUuid>& ids) {
+        m_selection = ids;
+        if (m_board.scene) {
+            m_board.scene->mark(board::Selected, {ids.begin(), ids.end()});
+        }
+    }
     const QList<QUuid>& selected() const { return m_selection; }
+    // Shows what is under the pointer on a board. The canvas does it for the items of the page.
+    void point(const QUuid& id) {
+        if (m_board.scene) {
+            m_board.scene->mark(board::Pointed, id.isNull() ? QSet<QUuid>() : QSet<QUuid>{id});
+        }
+    }
+
+    const BoardUnder& board() const { return m_board; }
+    bool mirrored() const { return m_board.look && m_board.look->fromBelow; }
+    drawing::Box2 extent() const { // of the paper, or of what is on the board
+        drawing::Box2 box;
+        if (!m_board.scene) {
+            box.add(drawing::P2{0, 0});
+            box.add(drawing::P2{m_display.width, m_display.height});
+        } else if (const auto all = m_board.scene->bounds(); !all.empty()) {
+            box.add(drawing::P2{planar::toMm(all.low.x), planar::toMm(all.low.y)});
+            box.add(drawing::P2{planar::toMm(all.high.x), planar::toMm(all.high.y)});
+        }
+        return box;
+    }
 
     void preview(const SheetHit& pressed, drawing::P2 at) {
         if (!m_moving) {
@@ -252,29 +305,34 @@ public:
     }
 
     // Paint a complete page, or a clipped repair on the existing backing store. Return strokes painted.
+    // The board under it has been painted before, and the points of its grid where `points` is false.
     size_t paintPage(QPainter& p, const QRectF& area, const QColor& background, QPointF origin, double scale,
-                     const QRect& patch = {}) const {
+                     const QRect& patch = {}, bool points = true) const {
         p.save();
         if (!patch.isEmpty()) {
             p.setClipRect(patch, Qt::IntersectClip);
         }
         p.setRenderHint(QPainter::Antialiasing);
-        p.fillRect(area, background);
-        const QRectF paper(origin - QPointF(0, m_display.height * scale),
-                           origin + QPointF(m_display.width * scale, 0));
-        p.fillRect(paper.translated(3, 3), QColor(0, 0, 0, 60));
-        p.fillRect(paper, Qt::white);
+        if (!m_board.scene) {
+            p.fillRect(area, background);
+            const QRectF paper(origin - QPointF(0, m_display.height * scale),
+                               origin + QPointF(m_display.width * scale, 0));
+            p.fillRect(paper.translated(3, 3), QColor(0, 0, 0, 60));
+            p.fillRect(paper, Qt::white);
+        }
         p.translate(origin);
-        p.scale(scale, -scale);
+        p.scale(mirrored() ? -scale : scale, -scale);
         const auto exposed = p.transform().inverted().mapRect(patch.isEmpty() ? area : QRectF(patch));
-        if (m_pitch * scale >= 6) {
-            p.setPen(QPen(QColor(170, 180, 190), 0));
-            const auto region = exposed.intersected(QRectF(0, 0, m_display.width, m_display.height));
-            for (double y = std::ceil(region.top() / m_pitch) * m_pitch; y <= region.bottom(); y += m_pitch) {
-                for (double x = std::ceil(region.left() / m_pitch) * m_pitch; x <= region.right(); x += m_pitch) {
-                    p.drawPoint(QPointF(x, y));
+        if (const double pitch = gridShown(scale); points && pitch > 0) {
+            p.setPen(QPen(m_board.scene ? m_board.look->grid : QColor(170, 180, 190), 0));
+            const auto region = m_board.scene ? exposed : exposed.intersected(QRectF(0, 0, m_display.width, m_display.height));
+            QList<QPointF> all;
+            for (double y = std::ceil(region.top() / pitch) * pitch; y <= region.bottom(); y += pitch) {
+                for (double x = std::ceil(region.left() / pitch) * pitch; x <= region.right(); x += pitch) {
+                    all.append({x, y});
                 }
             }
+            p.drawPoints(all.constData(), static_cast<int>(all.size()));
         }
         drawing::PaintOptions options;
         options.minWidth = 1.0 / scale;
@@ -301,6 +359,14 @@ public:
     }
 
 protected:
+    double gridShown(double scale) const { // mm from point to point; 0: they would be too close together
+        double pitch = m_pitch;
+        while (m_board.scene && pitch > 0 && pitch * scale < 12) { // on a board every tenth point stays
+            pitch *= 10;
+        }
+        return pitch * scale >= 6 ? pitch : 0;
+    }
+
     const drawing::Box2* frame(const QUuid& id) const {
         for (const auto& [key, box] : m_frames) {
             if (key == id) {
@@ -310,7 +376,10 @@ protected:
         return nullptr;
     }
 
+    static planar::Point pointOf(drawing::P2 p) { return {planar::fromMm(p.x), planar::fromMm(p.y)}; }
+
     SheetOwner& m_owner;
+    BoardUnder m_board;
     drawing::Display m_display;
     std::vector<drawing::Box2> m_boxes;
     QHash<QUuid, std::vector<size_t>> m_indices;

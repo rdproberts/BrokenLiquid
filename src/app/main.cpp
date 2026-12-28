@@ -25,6 +25,7 @@
 #include <QElapsedTimer>
 #include <QFileInfo>
 #include <QIcon>
+#include <QPointer>
 #include <QTimer>
 
 #include <algorithm>
@@ -242,7 +243,9 @@ int main(int argc, char* argv[]) {
                      bl::process::secondsSinceStart(), loaded, begun, *splashSeconds);
     });
 
+    const QPointer<bl::ui::MainWindow> open(window);
     const int rc = app.exec();
+    delete open; // not closed: Windows signs out, or a test ends. The graphics card is let go while Qt is still there.
     settings.save();
     bl::log::shutdown();
     return rc;

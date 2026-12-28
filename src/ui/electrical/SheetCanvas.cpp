@@ -1,6 +1,8 @@
 #include "ui/electrical/SheetCanvas.h"
 
+#include "board/ScenePicture.h"
 #include "ui/Theme.h"
+#include "ui/board/BoardSurface.h"
 
 #include <QElapsedTimer>
 #include <QKeyEvent>
@@ -39,24 +41,33 @@ SheetCanvas::SheetCanvas(SheetOwner& owner, QWidget* parent)
     m_sharpen->setSingleShot(true);
     connect(m_sharpen, &QTimer::timeout, this, [this] {
         m_stale = true;
-        update();
+        redraw();
     });
 }
 
 QRectF SheetCanvas::area() const { return QRectF(0, 0, width(), height() - m_tabs->height()); }
 
+void SheetCanvas::redraw() {
+    if (m_surface) {
+        m_surface->update();
+    } else {
+        update();
+    }
+}
+
 void SheetCanvas::pageChanged() {
     endDrag(false);
     m_previous.clear();
-    m_selection.clear();
+    select({});
     m_scale = 0.0;
-    m_hover = {};
+    setHover({});
     m_stale = true;
     if (!m_switching && m_owner.available()) {
         reload();
     }
+    placeSurface();
     updateTabs();
-    update();
+    redraw();
     emit selectionChanged();
 }
 
@@ -66,15 +77,76 @@ void SheetCanvas::rebuild() {
     }
     const qsizetype before = m_selection.size();
     const bool otherSize = reload();
-    m_hover = {};
+    setHover({});
     if (otherSize) {
         m_scale = 0.0;
     }
     m_stale = true;
+    placeSurface();
     updateTabs();
-    update();
+    redraw();
     if (m_selection.size() != before) {
         emit selectionChanged();
+    }
+}
+
+// Makes or removes the surface for the graphics card, and turns the view round when the board is now seen from the other
+// side.
+void SheetCanvas::placeSurface() {
+    const bool wanted = board().scene && m_useCard && BoardSurface::possible();
+    if (wanted && !m_surface) {
+        m_surface = new BoardSurface([this] {
+                                         if (m_scale <= 0.0) {
+                                             fit();
+                                         }
+                                         return BoardSurface::Frame{board().scene, board().look, camera(), gridShown(m_scale)};
+                                     },
+                                     [this](QPainter& p) {
+                                         paintPage(p, area(), m_background, m_origin, m_scale, {}, false);
+                                         paintOver(p);
+                                     }, this);
+        connect(m_surface, &BoardSurface::failed, this, [this] { useCard(false); });
+        m_surface->setGeometry(area().toRect());
+        m_surface->show();
+        m_pixmap = {};
+    } else if (!wanted && m_surface) {
+        delete std::exchange(m_surface, nullptr);
+        m_stale = true;
+    }
+    if (board().scene && !wanted && !m_saidSlow) {
+        m_saidSlow = true;
+        emit paintsSlowly(tr("The board is drawn without the graphics card, which is slower. It needs OpenGL 3.3: check its driver."));
+    }
+    if (const double side = mirrored() ? -1.0 : 1.0; side != m_side) {
+        const QPointF middle = area().center();
+        const P2 there = toSheet(middle);
+        m_side = side;
+        m_previous.clear();
+        m_origin = originFor(middle, there, m_scale);
+    }
+}
+
+void SheetCanvas::boardChanged() {
+    m_stale = true;
+    placeSurface();
+    redraw();
+}
+
+void SheetCanvas::useCard(bool use) {
+    m_useCard = use;
+    boardChanged();
+}
+
+board::Camera SheetCanvas::camera() const {
+    const P2 middle = toSheet(area().center());
+    return {{middle.x, middle.y}, m_scale * devicePixelRatioF(), m_side < 0.0};
+}
+
+void SheetCanvas::setHover(const SheetHit& hit) {
+    m_hover = hit;
+    if (m_surface) { // without it the board would be painted again at every step
+        const int wanted = m_tool ? m_tool->wanted() : SheetTool::Annotations;
+        point(wanted & SheetTool::Annotations ? hit.annotation : QUuid());
     }
 }
 
@@ -97,10 +169,18 @@ void SheetCanvas::updateTabs() {
 void SheetCanvas::setGrid(double pitch) {
     grid(pitch);
     m_stale = true;
-    update();
+    redraw();
 }
 
 void SheetCanvas::updateItems(std::span<const SheetChange> changes) {
+    if (board().scene) {
+        if (replace(changes)) {
+            boardChanged();
+        } else {
+            rebuild();
+        }
+        return;
+    }
     const auto dirty = replace(changes);
     if (!dirty) {
         rebuild();
@@ -111,7 +191,7 @@ void SheetCanvas::updateItems(std::span<const SheetChange> changes) {
     }
     if (m_stale || m_drawn.scale != m_scale || m_drawn.origin != m_origin || m_scale <= 0) {
         m_stale = true;
-        update();
+        redraw();
         return;
     }
     const auto patch = patchRect(*dirty, m_origin, m_scale).intersected(area().toAlignedRect());
@@ -125,15 +205,19 @@ void SheetCanvas::updateItems(std::span<const SheetChange> changes) {
 // --- Zoom and pan -------------------------------------------------------------------------------------------
 
 P2 SheetCanvas::toSheet(QPointF pixel) const {
-    return m_scale > 0.0 ? P2{(pixel.x() - m_origin.x()) / m_scale, (m_origin.y() - pixel.y()) / m_scale} : P2{};
+    return m_scale > 0.0 ? P2{m_side * (pixel.x() - m_origin.x()) / m_scale, (m_origin.y() - pixel.y()) / m_scale} : P2{};
 }
 
-QPointF SheetCanvas::toPixel(P2 p) const { return {m_origin.x() + p.x * m_scale, m_origin.y() - p.y * m_scale}; }
+QPointF SheetCanvas::toPixel(P2 p) const { return {m_origin.x() + m_side * p.x * m_scale, m_origin.y() - p.y * m_scale}; }
+
+QPointF SheetCanvas::originFor(QPointF pixel, P2 p, double scale) const { return {pixel.x() - m_side * p.x * scale, pixel.y() + p.y * scale}; }
+
+double SheetCanvas::inRange(double scale) const { return std::clamp(scale, 0.05, board().scene ? 20'000.0 : 400.0); }
 
 void SheetCanvas::setPlacement(double scale, QPointF origin) {
-    m_scale = std::clamp(scale, 0.05, 400.0);
+    m_scale = inRange(scale);
     m_origin = origin;
-    update();
+    redraw();
 }
 
 void SheetCanvas::rememberPlacement() {
@@ -157,29 +241,30 @@ bool SheetCanvas::previousView() {
 
 void SheetCanvas::fit() {
     const QRectF room = area().adjusted(16, 16, -16, -16);
-    if (room.width() < 10.0 || room.height() < 10.0 || m_display.width <= 0.0) {
+    const Box2 all = extent();
+    if (room.width() < 10.0 || room.height() < 10.0 || all.width() <= 0.0) {
         return;
     }
     if (m_scale > 0.0) {
         rememberPlacement();
     }
-    const double scale = std::min(room.width() / m_display.width, room.height() / m_display.height);
-    setPlacement(scale, {room.center().x() - 0.5 * m_display.width * scale, room.center().y() + 0.5 * m_display.height * scale});
+    const double scale = inRange(std::min(room.width() / all.width(), room.height() / all.height()));
+    setPlacement(scale, originFor(room.center(), all.middle(), scale));
 }
 
 void SheetCanvas::zoomBy(double factor) {
     rememberPlacement();
     const QPointF middle = area().center();
     const P2 fixed = toSheet(middle);
-    const double scale = std::clamp(m_scale * factor, 0.05, 400.0);
-    setPlacement(scale, {middle.x() - fixed.x * scale, middle.y() + fixed.y * scale});
+    const double scale = inRange(m_scale * factor);
+    setPlacement(scale, originFor(middle, fixed, scale));
 }
 
 void SheetCanvas::navigate(const sixaxis::Motion& step, bool first) {
     if (m_scale <= 0) return;
     if (first) rememberPlacement();
     const QPointF middle = area().center();
-    const double scale = std::clamp(m_scale * std::exp(step.zoom), 0.05, 400.);
+    const double scale = inRange(m_scale * std::exp(step.zoom));
     const QPointF pan = QPointF(step.x, -step.y) * area().height();
     setPlacement(scale, middle + (m_origin - middle) * (scale / m_scale) + pan);
 }
@@ -192,7 +277,7 @@ void SheetCanvas::armZoomArea() {
 void SheetCanvas::setBackground(const QColor& color) {
     m_background = color;
     m_stale = true;
-    update();
+    redraw();
 }
 
 void SheetCanvas::wheelEvent(QWheelEvent* event) {
@@ -205,8 +290,8 @@ void SheetCanvas::wheelEvent(QWheelEvent* event) {
     }
     const QPointF at = event->position();
     const P2 fixed = toSheet(at);
-    const double scale = std::clamp(m_scale * std::pow(1.2, steps), 0.05, 400.0);
-    setPlacement(scale, {at.x() - fixed.x * scale, at.y() + fixed.y * scale});
+    const double scale = inRange(m_scale * std::pow(1.2, steps));
+    setPlacement(scale, originFor(at, fixed, scale));
     m_sharpen->start(120);
     event->accept();
 }
@@ -215,6 +300,9 @@ void SheetCanvas::resizeEvent(QResizeEvent* event) {
     QWidget::resizeEvent(event);
     const int tall = m_tabs->sizeHint().height();
     m_tabs->setGeometry(0, height() - tall, width(), tall);
+    if (m_surface) {
+        m_surface->setGeometry(area().toRect());
+    }
     const QSize old = event->oldSize();
     if (m_scale > 0.0 && old.isValid()) { // the same part of the sheet stays in the middle
         m_origin += QPointF(0.5 * (width() - old.width()), 0.5 * (height() - old.height()));
@@ -232,6 +320,11 @@ void SheetCanvas::renderSheet() {
     }
     m_pixmap.setDevicePixelRatio(ratio);
     QPainter p(&m_pixmap);
+    if (board().scene) {
+        QImage picture = board::pictureOf(*board().scene, *board().look, camera(), size);
+        picture.setDevicePixelRatio(ratio);
+        p.drawImage(0, 0, picture);
+    }
     paintPage(p, area(), m_background, m_origin, m_scale);
     m_drawn = {m_scale, m_origin};
     m_stale = false;
@@ -256,6 +349,10 @@ void SheetCanvas::paintEvent(QPaintEvent*) {
         fit();
         m_stale = true;
     }
+    if (m_surface) { // it covers everything but the row of the tabs
+        QPainter(this).fillRect(rect(), m_background);
+        return;
+    }
     const bool moved = m_drawn.scale != m_scale || m_drawn.origin != m_origin;
     // During zoom, reuse the picture of a slow sheet until the mouse rests.
     if (m_stale || (moved && (m_lastPaintMs < 15.0 || !m_sharpen->isActive()))) {
@@ -277,13 +374,16 @@ void SheetCanvas::paintEvent(QPaintEvent*) {
         p.drawPixmap(QPointF(0, 0), m_pixmap);
         p.restore();
     }
+    paintOver(p);
+}
 
+void SheetCanvas::paintOver(QPainter& p) {
     p.setRenderHint(QPainter::Antialiasing);
-    const ThemeColors colors = themeColors(ThemeKind::Light); // on white paper
+    const ThemeColors colors = themeColors(board().scene ? ThemeKind::Dark : ThemeKind::Light); // Light: on white paper
     const auto onSheet = [&](const QColor& color, const std::vector<Item>& items) {
         p.save();
         p.translate(m_origin);
-        p.scale(m_scale, -m_scale);
+        p.scale(m_side * m_scale, -m_scale);
         drawing::PaintOptions options;
         options.minWidth = 1.0 / m_scale;
         options.extraWidth = 1.0 / m_scale;
@@ -333,11 +433,13 @@ void SheetCanvas::paintEvent(QPaintEvent*) {
             show(m_hover.view, colors.warning, Qt::DashLine);
         }
     }
-    for (const QUuid& id : m_selection) {
-        show(id, colors.selection, Qt::SolidLine);
+    if (!m_indices.isEmpty()) { // what is selected on a board shows there
+        for (const QUuid& id : m_selection) {
+            show(id, colors.selection, Qt::SolidLine);
+        }
     }
     if (m_tool) {
-        onSheet(colors.accent.darker(120), m_tool->overlay());
+        onSheet(board().scene ? colors.accent : colors.accent.darker(120), m_tool->overlay());
     }
     if (m_drag == Drag::ZoomArea || m_drag == Drag::Rectangle) {
         p.setPen(QPen(colors.selection, 1.0, Qt::DashLine));
@@ -364,20 +466,21 @@ void SheetCanvas::setSelection(const QList<QUuid>& ids) {
     if (ids == m_selection) {
         return;
     }
-    m_selection = ids;
-    update();
+    select(ids);
+    m_stale = m_stale || board().scene;
+    redraw();
     emit selectionChanged();
 }
 
 void SheetCanvas::setTool(SheetTool* tool) {
     endDrag(false);
     m_tool = tool;
-    m_hover = {};
+    setHover({});
     if (tool) {
         setSelection({});
     }
     setCursor(tool ? Qt::CrossCursor : Qt::ArrowCursor);
-    update();
+    redraw();
 }
 
 void SheetCanvas::mousePressEvent(QMouseEvent* event) {
@@ -413,7 +516,7 @@ void SheetCanvas::mousePressEvent(QMouseEvent* event) {
     }
     if (m_tool) {
         m_tool->sheetClicked(hitAt(event->position()));
-        update();
+        redraw();
         return;
     }
     m_pressedHit = hitAt(event->position());
@@ -447,14 +550,14 @@ void SheetCanvas::mouseMoveEvent(QMouseEvent* event) {
     case Drag::Rectangle:
     case Drag::ZoomArea:
         m_last = at;
-        update();
+        redraw();
         return;
     case Drag::Pending:
         if ((at - m_pressed).manhattanLength() > 5.0) {
             m_drag = ownerAt(m_pressedHit).isNull() ? Drag::Rectangle : Drag::Items;
             if (m_drag == Drag::Rectangle) {
                 m_last = at;
-                update();
+                redraw();
             }
         }
         if (m_drag != Drag::Items) {
@@ -482,13 +585,13 @@ void SheetCanvas::mouseMoveEvent(QMouseEvent* event) {
 void SheetCanvas::move(QPointF pixel) {
     const SheetHit before = m_hover;
     const SheetHit hit = hitAt(pixel);
-    m_hover = hit;
+    setHover(hit);
     if (m_tool) {
         m_tool->sheetMoved(hit); // may change the model, which forgets what was under the mouse
-        m_hover = hit;
-        update();
+        setHover(hit);
+        redraw();
     } else if (before.view != m_hover.view || before.annotation != m_hover.annotation || before.cutting != m_hover.cutting) {
-        update();
+        redraw();
     }
     if (!m_tool) {
         const bool over = !m_hover.empty();
@@ -514,7 +617,7 @@ void SheetCanvas::mouseReleaseEvent(QMouseEvent* event) {
         m_drag = Drag::None;
         setCursor(m_tool ? Qt::CrossCursor : Qt::ArrowCursor);
         m_stale = true;
-        update();
+        redraw();
         return;
     }
     if (event->button() != Qt::LeftButton) {
@@ -527,7 +630,7 @@ void SheetCanvas::mouseReleaseEvent(QMouseEvent* event) {
         box.add(toSheet(event->position()));
         setSelection(inRectangle(box));
         move(event->position());
-        update();
+        redraw();
         return;
     }
     if (m_drag == Drag::ZoomArea) {
@@ -539,10 +642,10 @@ void SheetCanvas::mouseReleaseEvent(QMouseEvent* event) {
             rememberPlacement();
             const P2 middle = toSheet(chosen.center());
             const QRectF room = area();
-            const double scale = std::clamp(m_scale * std::min(room.width() / chosen.width(), room.height() / chosen.height()), 0.05, 400.0);
-            setPlacement(scale, {room.center().x() - middle.x * scale, room.center().y() + middle.y * scale});
+            const double scale = inRange(m_scale * std::min(room.width() / chosen.width(), room.height() / chosen.height()));
+            setPlacement(scale, originFor(room.center(), middle, scale));
         }
-        update();
+        redraw();
         return;
     }
     if (m_drag == Drag::Items) {
@@ -563,7 +666,7 @@ void SheetCanvas::mouseDoubleClickEvent(QMouseEvent* event) {
     }
     if (m_tool) { // a second quick click is a click
         m_tool->sheetClicked(hitAt(event->position()));
-        update();
+        redraw();
         return;
     }
     endDrag(false);
@@ -577,11 +680,11 @@ void SheetCanvas::mouseDoubleClickEvent(QMouseEvent* event) {
 
 void SheetCanvas::leaveEvent(QEvent* event) {
     QWidget::leaveEvent(event);
-    m_hover = {};
+    setHover({});
     if (m_tool) {
         m_tool->sheetLeft();
     }
-    update();
+    redraw();
 }
 
 void SheetCanvas::keyPressEvent(QKeyEvent* event) {
@@ -597,7 +700,7 @@ void SheetCanvas::keyPressEvent(QKeyEvent* event) {
             endDrag(false);
             m_zoomArea = false;
             unsetCursor();
-            update();
+            redraw();
         } else {
             m_zoomArea = false;
             clearSelection();
