@@ -169,16 +169,21 @@ doc::Document& PyPart::part() const { return static_cast<doc::Document&>(get());
 assembly::AssemblyDocument& PyAssembly::assembly() const { return static_cast<assembly::AssemblyDocument&>(get()); }
 drawing::DrawingDocument& PyDrawing::drawing() const { return static_cast<drawing::DrawingDocument&>(get()); }
 
+static std::map<QString, DocumentWrapper>& wrappers() {
+    static std::map<QString, DocumentWrapper> all;
+    return all;
+}
+
+void registerWrapper(const doc::DocumentType& type, DocumentWrapper wrap) {
+    wrappers()[type.key] = wrap;
+}
+
 py::object wrap(doc::DocumentBase* document) {
     if (!document) {
         return py::none();
     }
-    switch (document->type()) {
-    case doc::DocumentType::Part: return py::cast(PyPart{{document}});
-    case doc::DocumentType::Assembly: return py::cast(PyAssembly{{document}});
-    case doc::DocumentType::Drawing: return py::cast(PyDrawing{{document}});
-    }
-    return py::none();
+    const auto it = wrappers().find(document->type().key);
+    return it == wrappers().end() ? py::cast(PyDocument{document}) : it->second(document);
 }
 
 py::dict propertiesOf(const std::vector<doc::CustomProperty>& properties) {
@@ -280,18 +285,20 @@ void saveDocument(const PyDocument& document, const py::object& path, const py::
             }
         }
     }
-    const char* const extension = d.type() == doc::DocumentType::Part       ? ".blpart"
-                                  : d.type() == doc::DocumentType::Assembly ? ".blasm"
-                                                                            : ".bldraw";
+    const auto* kind = documentTypes().find(d.type());
+    if (!kind) {
+        throw Error("This document type is not registered.");
+    }
+    const QString extension = kind->suffix();
     QString to = path.is_none() ? d.filePath() : pathOf(path);
     if (to.isEmpty()) {
         throw Error("It has no file yet: give save() a file name.");
     }
-    if (!to.endsWith(QLatin1String(extension), Qt::CaseInsensitive)) {
+    if (!to.endsWith(extension, Qt::CaseInsensitive)) {
         if (path.is_none()) { // opened from a STEP file: that is not overwritten
-            throw Error(std::string("Give save() a file name that ends in ") + extension + ".");
+            throw Error("Give save() a file name that ends in " + u8(extension) + ".");
         }
-        to += QLatin1String(extension);
+        to += extension;
     }
     if (!replace && changedOnDisk(d) && QFileInfo(to) == QFileInfo(d.filePath())) {
         fail(QStringLiteral("%1 was changed outside this session since it was opened or saved here, so it was not written over. "
@@ -688,6 +695,10 @@ PYBIND11_EMBEDDED_MODULE(brokenliquid, m) {
             "Its file; None before the first save.")
         .def_property_readonly("units", [](const PyDocument& d) { return std::string(bl::units::systemName(d.get().units().system)); },
                                "The length unit it shows: \"mm\", \"cm\", \"m\" or \"in\".")
+        .def_property_readonly("_type_name", [](const PyDocument& d) {
+            const auto* kind = documentTypes().find(d.get().type());
+            return u8(kind ? kind->name : d.get().type().key);
+        })
         .def_property_readonly("modified", [](const PyDocument& d) { return d.get().isModified(); })
         .def_property_readonly("changed_on_disk", [](const PyDocument& d) { return changedOnDisk(d.get()); },
                                "Whether its file was written by something else since it was opened or saved here. save() then needs "
@@ -744,10 +755,8 @@ PYBIND11_EMBEDDED_MODULE(brokenliquid, m) {
             if (!d.base) {
                 return std::string("<closed document>");
             }
-            const char* const type = d.base->type() == bl::doc::DocumentType::Part       ? "Part"
-                                     : d.base->type() == bl::doc::DocumentType::Assembly ? "Assembly"
-                                                                                         : "Drawing";
-            return "<" + std::string(type) + " " + u8(d.base->title()) + ">";
+            const auto* kind = documentTypes().find(d.base->type());
+            return "<" + u8(kind ? kind->name : d.base->type().key) + " " + u8(d.base->title()) + ">";
         });
 
     defineShapes(m);
@@ -755,6 +764,9 @@ PYBIND11_EMBEDDED_MODULE(brokenliquid, m) {
     definePart(m);
     defineAssembly(m);
     defineDrawing(m);
+    registerWrapper(bl::doc::DocumentType::Part, [](bl::doc::DocumentBase* d) { return py::cast(PyPart{{d}}); });
+    registerWrapper(bl::doc::DocumentType::Assembly, [](bl::doc::DocumentBase* d) { return py::cast(PyAssembly{{d}}); });
+    registerWrapper(bl::doc::DocumentType::Drawing, [](bl::doc::DocumentBase* d) { return py::cast(PyDrawing{{d}}); });
 
     m.def("new_part", [](const py::object& units) { return created(bl::doc::DocumentType::Part, unitsFrom(units)); },
           py::arg("units") = py::none(), "A new part. `units`: \"mm\", \"cm\", \"m\" or \"in\" (what it shows; scripts always use mm).");

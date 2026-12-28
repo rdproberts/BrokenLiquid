@@ -311,7 +311,7 @@ void MainWindow::runBenchmark(const QString& jsonPath, double splashSeconds) {
             return;
         }
         const auto start = std::chrono::steady_clock::now();
-        openAssembly(path);
+        openFile(path);
         assembly::AssemblyDocument* a = activeAssembly();
         if (!a || !m_activeView || a->model().components.size() < 200) {
             spdlog::error("benchmark: the assembly did not open");

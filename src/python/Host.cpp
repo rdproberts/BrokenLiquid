@@ -37,60 +37,136 @@ std::optional<doc::PartModel> partFromFile(const QString& path, const Units& uni
     return model;
 }
 
+// The host is the first layer that can see every built-in model. Both the window and
+// headless clients use this catalogue. No model library needs to link back to its users.
+doc::DocumentTypes& documentTypes() {
+    static doc::DocumentTypes types = [] {
+        doc::DocumentTypes result;
+        using doc::DocumentBase;
+        using doc::DocumentSource;
+        using assembly::PartCache;
+        result.add({
+            doc::DocumentType::Part, tr("Part"), QLatin1String(doc::kPartExtension), QStringLiteral("tree-part"),
+            tr("BrokenLiquid parts"),
+            [](const QString& title, const Units& units, PartCache&) {
+                doc::PartModel model;
+                model.units = units;
+                return std::make_unique<doc::Document>(doc::DocumentType::Part, title, std::move(model));
+            },
+            [](const DocumentSource& src, PartCache&, QString* error) -> doc::DocumentKind::Owned {
+                auto loaded = doc::loadPart(src.file);
+                if (!loaded.ok) {
+                    *error = loaded.error;
+                    return {};
+                }
+                auto d = std::make_unique<doc::Document>(doc::DocumentType::Part, src.title, std::move(loaded.model));
+                d->setFilePath(src.originalPath);
+                d->setPlainText(loaded.plainText);
+                return d;
+            },
+            [](DocumentBase& d, const QString& path, QString* error) {
+                auto& p = static_cast<doc::Document&>(d);
+                return doc::savePart(p.model(), path, error, p.plainText() ? QByteArray() : doc::thumbnailOf(p.model()),
+                                     p.plainText());
+            },
+            [](const DocumentBase& d, const QString& path, QString* error) {
+                auto& p = static_cast<const doc::Document&>(d);
+                return doc::savePart(p.model(), path, error, {}, p.plainText(), false);
+            },
+            [](DocumentBase& d, const DocumentBase& fresh, const QString& label) {
+                auto& p = static_cast<doc::Document&>(d);
+                auto& read = static_cast<const doc::Document&>(fresh);
+                p.transact(label, [&](doc::PartModel& m) {
+                    m = read.model();
+                    return true;
+                });
+                p.setPlainText(read.plainText());
+            },
+            [](const DocumentBase& d) { return d.revision() << 32; }});
+        result.add({
+            doc::DocumentType::Assembly, tr("Assembly"), QLatin1String(assembly::kAssemblyExtension),
+            QStringLiteral("tree-assembly"), tr("BrokenLiquid assemblies"),
+            [](const QString& title, const Units& units, PartCache& cache) {
+                assembly::AssemblyModel model;
+                model.units = units;
+                return std::make_unique<assembly::AssemblyDocument>(title, std::move(model), cache);
+            },
+            [](const DocumentSource& src, PartCache& cache, QString* error) -> doc::DocumentKind::Owned {
+                auto loaded = assembly::loadAssembly(src.file);
+                if (!loaded.ok) {
+                    *error = loaded.error;
+                    return {};
+                }
+                return std::make_unique<assembly::AssemblyDocument>(src.title, std::move(loaded.model), cache,
+                                                                    src.originalPath);
+            },
+            [](DocumentBase& d, const QString& path, QString* error) {
+                const auto& model = static_cast<assembly::AssemblyDocument&>(d).committed();
+                return assembly::saveAssembly(model, path, error, assembly::thumbnailOf(model));
+            },
+            [](const DocumentBase& d, const QString& path, QString* error) {
+                return assembly::saveAssembly(static_cast<const assembly::AssemblyDocument&>(d).committed(), path, error);
+            },
+            [](DocumentBase& d, const DocumentBase& fresh, const QString& label) {
+                static_cast<assembly::AssemblyDocument&>(d).transact(label, [&](assembly::AssemblyModel& m) {
+                    m = static_cast<const assembly::AssemblyDocument&>(fresh).committed();
+                    return true;
+                });
+            },
+            [](const DocumentBase& d) {
+                return d.revision() * 2 + static_cast<const assembly::AssemblyDocument&>(d).dragging();
+            }});
+        result.add({
+            doc::DocumentType::Drawing, tr("Drawing"), QLatin1String(drawing::kDrawingExtension),
+            QStringLiteral("tree-drawing"), tr("BrokenLiquid drawings"),
+            [](const QString& title, const Units& units, PartCache& cache) {
+                drawing::DrawingModel model;
+                model.units = units;
+                model.sheets.front().name = tr("Sheet1");
+                return std::make_unique<drawing::DrawingDocument>(title, std::move(model), cache);
+            },
+            [](const DocumentSource& src, PartCache& cache, QString* error) -> doc::DocumentKind::Owned {
+                auto loaded = drawing::loadDrawing(src.file);
+                if (!loaded.ok) {
+                    *error = loaded.error;
+                    return {};
+                }
+                return std::make_unique<drawing::DrawingDocument>(src.title, std::move(loaded.model), cache,
+                                                                    src.originalPath);
+            },
+            [](DocumentBase& d, const QString& path, QString* error) {
+                const auto& model = static_cast<drawing::DrawingDocument&>(d).committed();
+                return drawing::saveDrawing(model, path, error, drawing::thumbnailOf(model));
+            },
+            [](const DocumentBase& d, const QString& path, QString* error) {
+                return drawing::saveDrawing(static_cast<const drawing::DrawingDocument&>(d).committed(), path, error);
+            },
+            [](DocumentBase& d, const DocumentBase& fresh, const QString& label) {
+                static_cast<drawing::DrawingDocument&>(d).transact(label, [&](drawing::DrawingModel& m) {
+                    m = static_cast<const drawing::DrawingDocument&>(fresh).committed();
+                    return true;
+                });
+            },
+            [](const DocumentBase& d) {
+                return d.revision() * 2 + static_cast<const drawing::DrawingDocument&>(d).previewing();
+            }});
+        return result;
+    }();
+    return types;
+}
+
 std::unique_ptr<doc::DocumentBase> newDocument(doc::DocumentType type, const QString& title, const Units& units,
                                                assembly::PartCache& cache) {
-    switch (type) {
-    case doc::DocumentType::Part: {
-        doc::PartModel model;
-        model.units = units;
-        return std::make_unique<doc::Document>(type, title, std::move(model));
-    }
-    case doc::DocumentType::Assembly: {
-        assembly::AssemblyModel model;
-        model.units = units;
-        return std::make_unique<assembly::AssemblyDocument>(title, std::move(model), cache);
-    }
-    case doc::DocumentType::Drawing: {
-        drawing::DrawingModel model;
-        model.units = units;
-        model.sheets.front().name = tr("Sheet1");
-        return std::make_unique<drawing::DrawingDocument>(title, std::move(model), cache);
-    }
-    }
-    return nullptr;
+    const auto* kind = documentTypes().find(type);
+    return kind ? kind->create(title, units, cache) : nullptr;
 }
 
 std::unique_ptr<doc::DocumentBase> loadDocument(const QString& path, const Units& stepUnits, assembly::PartCache& cache,
                                                 QString* error) {
     const QFileInfo info(path);
-    const QString extension = info.suffix().toLower();
     const QString title = info.completeBaseName();
-    if (extension == QLatin1String("blpart")) {
-        doc::LoadedPart loaded = doc::loadPart(path);
-        if (!loaded.ok) {
-            *error = loaded.error;
-            return nullptr;
-        }
-        auto d = std::make_unique<doc::Document>(doc::DocumentType::Part, title, std::move(loaded.model));
-        d->setFilePath(path);
-        d->setPlainText(loaded.plainText);
-        return d;
-    }
-    if (extension == QLatin1String("blasm")) {
-        assembly::LoadedAssembly loaded = assembly::loadAssembly(path);
-        if (!loaded.ok) {
-            *error = loaded.error;
-            return nullptr;
-        }
-        return std::make_unique<assembly::AssemblyDocument>(title, std::move(loaded.model), cache, path);
-    }
-    if (extension == QLatin1String("bldraw")) {
-        drawing::LoadedDrawing loaded = drawing::loadDrawing(path);
-        if (!loaded.ok) {
-            *error = loaded.error;
-            return nullptr;
-        }
-        return std::make_unique<drawing::DrawingDocument>(title, std::move(loaded.model), cache, path);
+    if (documentTypes().forFile(path)) {
+        return documentTypes().open({path, title, path}, cache, error);
     }
     if (doc::isImportFile(path) || doc::isOutlineFile(path)) { // STEP, IGES, BREP, meshes; a DXF or SVG file as a sketch
         std::optional<doc::PartModel> model =
@@ -102,25 +178,22 @@ std::unique_ptr<doc::DocumentBase> loadDocument(const QString& path, const Units
         d->setFilePath(path);
         return d;
     }
-    *error = tr("BrokenLiquid cannot open %1.").arg(info.fileName());
+    *error = doc::DocumentTypes::unknownFile(path);
     return nullptr;
 }
 
 bool writeDocument(doc::DocumentBase& document, const QString& path, QString* error) {
-    bool ok = false;
+    const auto* kind = documentTypes().find(document.type());
+    if (!kind) {
+        *error = doc::DocumentTypes::unknownFile(path);
+        return false;
+    }
     if (auto* assembly = qobject_cast<assembly::AssemblyDocument*>(&document); assembly && assembly->usesFile(path)) {
         *error = tr("%1 is used in this assembly: save it under another name.").arg(QFileInfo(path).fileName());
         return false;
     }
     doc::SavingAs as(document, path);
-    if (auto* part = qobject_cast<doc::Document*>(&document)) {
-        ok = doc::savePart(part->model(), path, error,
-                           part->plainText() ? QByteArray() : doc::thumbnailOf(part->model()), part->plainText());
-    } else if (auto* assembly = qobject_cast<assembly::AssemblyDocument*>(&document)) {
-        ok = assembly::saveAssembly(assembly->committed(), path, error, assembly::thumbnailOf(assembly->committed()));
-    } else if (auto* drawing = qobject_cast<drawing::DrawingDocument*>(&document)) {
-        ok = drawing::saveDrawing(drawing->committed(), path, error, drawing::thumbnailOf(drawing->committed()));
-    }
+    const bool ok = kind->write(document, path, error);
     if (ok) {
         as.saved();
         document.setFilePath(path);
@@ -144,39 +217,12 @@ bool reloadDocument(doc::DocumentBase& document, const Units& stepUnits, assembl
     if (!fresh) {
         return false;
     }
-    const QString label = tr("Reload");
-    if (auto* part = qobject_cast<doc::Document*>(&document)) {
-        const auto* read = qobject_cast<const doc::Document*>(fresh.get());
-        if (!read) {
-            *error = tr("%1 is not a part any more.").arg(QFileInfo(path).fileName());
-            return false;
-        }
-        part->transact(label, [&](doc::PartModel& m) {
-            m = read->model();
-            return true;
-        });
-        part->setPlainText(read->plainText());
-    } else if (auto* assembly = qobject_cast<assembly::AssemblyDocument*>(&document)) {
-        const auto* read = qobject_cast<const assembly::AssemblyDocument*>(fresh.get());
-        if (!read) {
-            *error = tr("%1 is not an assembly any more.").arg(QFileInfo(path).fileName());
-            return false;
-        }
-        assembly->transact(label, [&](assembly::AssemblyModel& m) {
-            m = read->committed();
-            return true;
-        });
-    } else if (auto* drawing = qobject_cast<drawing::DrawingDocument*>(&document)) {
-        const auto* read = qobject_cast<const drawing::DrawingDocument*>(fresh.get());
-        if (!read) {
-            *error = tr("%1 is not a drawing any more.").arg(QFileInfo(path).fileName());
-            return false;
-        }
-        drawing->transact(label, [&](drawing::DrawingModel& m) {
-            m = read->committed();
-            return true;
-        });
+    const auto* kind = documentTypes().find(document.type());
+    if (!kind || fresh->type() != document.type() || !kind->replace) {
+        *error = tr("%1 cannot be reloaded into this document.").arg(QFileInfo(path).fileName());
+        return false;
     }
+    kind->replace(document, *fresh, tr("Reload"));
     document.setFilePath(path); // the file's time as now read
     document.markSaved();
     return true;
@@ -210,11 +256,13 @@ std::vector<doc::DocumentBase*> HeadlessHost::documents() {
     return all;
 }
 
-doc::DocumentBase* HeadlessHost::create(doc::DocumentType type, const std::optional<Units>& units, QString* /*error*/) {
-    const char* const name = type == doc::DocumentType::Part       ? "Part%1"
-                             : type == doc::DocumentType::Assembly ? "Assembly%1"
-                                                                   : "Drawing%1";
-    m_documents.push_back(newDocument(type, tr(name).arg(++m_count), units.value_or(Units{}), *m_cache));
+doc::DocumentBase* HeadlessHost::create(doc::DocumentType type, const std::optional<Units>& units, QString* error) {
+    const auto* kind = documentTypes().find(type);
+    if (!kind) {
+        *error = tr("This document type is not registered.");
+        return nullptr;
+    }
+    m_documents.push_back(kind->create(kind->name + QString::number(++m_count), units.value_or(Units{}), *m_cache));
     m_active = m_documents.back().get();
     return m_documents.back().get();
 }

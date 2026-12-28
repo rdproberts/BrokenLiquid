@@ -96,13 +96,13 @@ def _bl_inspect(asked):
             raise SystemExit(f"No open document is called {name}. Open: {', '.join(d.title for d in documents)}.")
         documents = chosen
     for d in documents:
-        kind = type(d).__name__
+        kind = d._type_name
         print(f"{kind} \"{d.title}\"{' (active)' if d == active else ''}: "
               f"{d.path or 'not saved yet'}{', changed since saved' if d.modified else ''}; shows {d.units}")
         if d.changed_on_disk:
             print("  Its file was changed by something else since it was opened or saved here: save() will not write over "
                   "it. Save under another name, compare the two (bl.open() of a copy), or save(replace=True).")
-        if kind == "Part":
+        if isinstance(d, bl.Part):
             section("Features", lambda: (
                 f"{f.name} ({f.type}): {f.state}" + (f" - {f.message}" if f.message else "") for f in d.features))
             section("Bodies", lambda: (
@@ -115,7 +115,7 @@ def _bl_inspect(asked):
                     + ", ".join(f"{k} = {v}" for k, v in cells.items()) for name, cells in d.configurations.items()))
             section("Material", lambda: [str(d.material)] if d.material else [])
             section("Errors", lambda: d.errors)
-        elif kind == "Assembly":
+        elif isinstance(d, bl.Assembly):
             weights = {}  # of each part and configuration
 
             def component(c):
@@ -153,12 +153,12 @@ def _bl_inspect(asked):
                         + (f" - {s.stopped}" if s.stopped else "") + (f" - {s.notes}" if s.notes else ""))
 
             section("Motion studies", lambda: map(study, d.motion_studies))
-        elif kind == "Drawing":
+        elif isinstance(d, bl.Drawing):
             section("Sheets", lambda: [", ".join(d.sheets) + f"; showing {d.sheet} at {d.scale}"])
             section("Views", lambda: (
                 f"{v.name}: scale {n(v.scale)}" + (f" - {v.message}" if v.message else "") for v in d.views))
             section("Not dimensioned yet", lambda: d.missing_dimensions)
-        if kind != "Part":
+        if hasattr(d, "files"):
 
             def attention():
                 for f in d.files():

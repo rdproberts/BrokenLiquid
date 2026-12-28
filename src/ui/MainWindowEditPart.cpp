@@ -291,7 +291,7 @@ void MainWindow::editComponent(QUuid id, bool create) {
         return;
     }
     const QString file = c->file;
-    openPart(file);
+    openFile(file);
     auto* part = activeDocument();
     if (!part || QFileInfo(part->filePath()) != QFileInfo(file)) {
         return;

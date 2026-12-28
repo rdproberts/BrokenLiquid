@@ -654,7 +654,7 @@ DrawingDocument* MainWindow::createDrawing(const NewDrawingChoice& choice) {
             model.units = part->units;
         }
     }
-    const QString title = file.isEmpty() ? tr("Drawing%1").arg(++m_drawingCounter) : QFileInfo(file).completeBaseName();
+    const QString title = file.isEmpty() ? nextTitle(doc::DocumentType::Drawing) : QFileInfo(file).completeBaseName();
     auto document = std::make_unique<DrawingDocument>(title, std::move(model), *m_partCache);
     DrawingDocument* d = document.get();
     QString error;
@@ -683,31 +683,8 @@ DrawingDocument* MainWindow::createDrawing(const NewDrawingChoice& choice) {
     return d;
 }
 
-void MainWindow::openDrawing(const QString& path) {
-    const QString absolute = QFileInfo(path).absoluteFilePath();
-    if (DocumentView* view = viewOfFile(absolute)) {
-        m_documents->setCurrentWidget(view); // already open
-        checkFilesOnDisk(view);
-        return;
-    }
-    DrawingDocument* d = nullptr;
-    {
-        const Busy busy;
-        drawing::LoadedDrawing loaded = drawing::loadDrawing(absolute);
-        if (!loaded.ok) {
-            QApplication::restoreOverrideCursor();
-            QMessageBox::warning(this, tr("Open"), loaded.error);
-            QApplication::setOverrideCursor(Qt::BusyCursor);
-            return;
-        }
-        closePristine();
-        auto document = std::make_unique<DrawingDocument>(QFileInfo(path).completeBaseName(), std::move(loaded.model),
-                                                          *m_partCache, absolute);
-        d = document.get();
-        addDocument(std::move(document));
-    }
-    addRecentFile(absolute);
-    rememberFolder(path);
+void MainWindow::drawingOpened(DocumentView* view, const QString& path) {
+    auto* d = view->drawing();
 
     // Models that are not there: the views show their last lines. Offer to point at them.
     QStringList missing;
@@ -726,7 +703,7 @@ void MainWindow::openDrawing(const QString& path) {
         std::map<QString, QString> found;
         for (const QString& file : missing) {
             const QString chosen = QFileDialog::getOpenFileName(this, tr("Locate %1").arg(QFileInfo(file).fileName()),
-                                                                QFileInfo(absolute).absolutePath(),
+                                                                QFileInfo(path).absolutePath(),
                                                                 tr("Parts and assemblies (*.blpart *.blasm)"));
             if (!chosen.isEmpty()) {
                 found.emplace(file, QFileInfo(chosen).absoluteFilePath());
@@ -759,44 +736,9 @@ void MainWindow::openDrawing(const QString& path) {
                6000);
 }
 
-bool MainWindow::saveDrawing(DocumentView* view, bool saveAs) {
-    DrawingDocument* d = view->drawing();
-    QString path = d->filePath();
-    if (saveAs || !drawing::isDrawingFile(path)) {
-        const QString model = modelOf(*d); // beside the model, by default
-        const QString dir = !path.isEmpty()    ? QFileInfo(path).absolutePath()
-                            : !model.isEmpty() ? QFileInfo(model).absolutePath()
-                                               : QString::fromStdString(Settings::global().get<std::string>("files.lastDir", ""));
-        path = QFileDialog::getSaveFileName(this, tr("Save As"), QDir(dir).filePath(d->title() + QStringLiteral(".bldraw")),
-                                            tr("BrokenLiquid drawings (*.bldraw)"));
-        if (path.isEmpty()) {
-            return false;
-        }
-        if (!drawing::isDrawingFile(path)) {
-            path += QStringLiteral(".bldraw");
-        }
-    }
-    if (!mayWrite(view, path)) {
-        return false;
-    }
-    QString error;
-    doc::SavingAs as(*d, path);
-    if (!drawing::saveDrawing(d->committed(), path, &error, drawing::thumbnailOf(d->committed()))) {
-        QMessageBox::warning(this, tr("Save"), error);
-        return false;
-    }
-    as.saved();
-    d->setFilePath(QFileInfo(path).absoluteFilePath());
-    d->setTitle(QFileInfo(path).completeBaseName());
-    d->markSaved();
-    if (m_autosave) {
-        m_autosave->remove(d->id());
-    }
-    addRecentFile(path);
-    rememberFolder(path);
-    showStatus(tr("Saved %1. The models it shows are in their own files.").arg(QDir::toNativeSeparators(path)));
-    updateTabText(view);
-    return true;
+QString MainWindow::drawingFolder(DocumentView* view) {
+    const QString model = modelOf(*view->drawing());
+    return model.isEmpty() ? QString() : QFileInfo(model).absolutePath();
 }
 
 void MainWindow::saveDrawingTemplate() {

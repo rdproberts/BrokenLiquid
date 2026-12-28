@@ -167,6 +167,8 @@ template <class T>
 T nearest(const std::vector<T>& all, const gp_Pnt& at);
 
 // The right kind of Python object for a document.
+using DocumentWrapper = py::object (*)(doc::DocumentBase*);
+void registerWrapper(const doc::DocumentType& type, DocumentWrapper wrap);
 py::object wrap(doc::DocumentBase* document);
 
 // Properties of a document as a dictionary.

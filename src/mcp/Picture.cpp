@@ -222,8 +222,9 @@ Reply Pictures::take(const std::vector<doc::DocumentBase*>& open, const doc::Doc
     reply.png = pictureOf(*document, shot, &reply.text, &m_frames[document->id()], &m_meshes);
     reply.error = reply.png.isEmpty();
     if (!reply.error) {
-        reply.text = document->type() == doc::DocumentType::Drawing ? QStringLiteral("%1.").arg(document->title())
-                                                                     : QStringLiteral("%1, seen from %2.").arg(document->title(), shot.view);
+        reply.text = qobject_cast<const drawing::DrawingDocument*>(document)
+                         ? QStringLiteral("%1.").arg(document->title())
+                         : QStringLiteral("%1, seen from %2.").arg(document->title(), shot.view);
         if (document != active && active) {
             reply.text += QStringLiteral(" The active document is %1.").arg(active->title());
         }

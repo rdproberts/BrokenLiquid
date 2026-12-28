@@ -74,7 +74,7 @@ foreach ($file in $changed) {
 
     $path = Join-Path $root $file
     if (-not (Test-Path $path)) { continue } # deleted
-    if ($file -match '^tests/test_\w+\.cpp$') {
+    if ($file -match '^tests/(electrical/)?test_\w+\.cpp$') {
         foreach ($m in Select-String -Path $path -Pattern '^TEST(_F|_P)?\(\s*(\w+)' ) {
             $suite = $m.Matches[0].Groups[2].Value
             $pattern = if ($m.Matches[0].Groups[1].Value -eq '_P') { "*$suite.*" } else { "$suite.*" }
@@ -86,9 +86,11 @@ foreach ($file in $changed) {
     } elseif ($file -match '^tests/acceptance/(\w+)\.py$') {
         [void]$tests.Add("*Acceptance.Phase8/$($Matches[1])")
         [void]$bench.Add("acceptance.$($Matches[1])")
-    } elseif ($file -match '^bench/(main|Acceptance)\.cpp$') {
-        # The scenarios whose names are in the changed lines.
-        $lines = git -C $root diff -U0 $Since -- $file | Where-Object { $_ -match '^\+[^+]' }
+    } elseif ($file -match '^bench/(main|Acceptance|Electrical)\.cpp$') {
+        # The scenarios whose names are in the changed lines: every line of a file git does not know yet.
+        $lines = if (git -C $root ls-files -- $file) {
+            git -C $root diff -U0 $Since -- $file | Where-Object { $_ -match '^\+[^+]' }
+        } else { Get-Content $path }
         foreach ($m in [regex]::Matches(($lines -join "`n"), '"([a-z]+\.[a-z0-9][\w.-]*)')) { [void]$bench.Add($m.Groups[1].Value) }
     }
 }

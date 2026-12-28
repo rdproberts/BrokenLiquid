@@ -66,7 +66,8 @@ Handle(AIS_InteractiveObject) csysMarker(const gp_Ax3& axes, const Bnd_Box& arou
 class DocumentView : public QWidget {
     Q_OBJECT
 public:
-    DocumentView(doc::DocumentBase* document, CommandRegistry& registry, QWidget* parent = nullptr);
+    using Factory = QWidget* (*)(doc::DocumentBase*, QWidget*);
+    DocumentView(doc::DocumentBase* document, CommandRegistry& registry, Factory create, QWidget* parent);
     ~DocumentView() override;
 
     doc::DocumentBase* base() const { return m_base; }

@@ -1,5 +1,7 @@
 #include "ui/ResourcePane.h"
 
+#include "python/Host.h"
+
 #include "doc/PartExchange.h"
 #include "ui/CommandRegistry.h"
 #include "ui/Icons.h"
@@ -112,8 +114,7 @@ QWidget* ResourcePane::makeFileExplorer() {
     const QString documents = QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation);
     auto* model = new QFileSystemModel(page);
     model->setRootPath(documents);
-    model->setNameFilters(QStringList{QStringLiteral("*.blpart"), QStringLiteral("*.blasm"), QStringLiteral("*.bldraw")} +
-                          doc::importPatterns().split(QLatin1Char(' ')));
+    model->setNameFilters(python::documentTypes().patterns() + doc::importPatterns().split(QLatin1Char(' ')));
     model->setNameFilterDisables(false);
 
     auto* view = new QTreeView(page);

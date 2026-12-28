@@ -178,16 +178,8 @@ bool isSameFile(const QString& a, const QString& b) {
            QFileInfo(a).absoluteFilePath().compare(QFileInfo(b).absoluteFilePath(), Qt::CaseInsensitive) == 0;
 }
 
-bool isPartFile(const QString& path) {
-    return QFileInfo(path).suffix().compare(QLatin1String(doc::kPartExtension), Qt::CaseInsensitive) == 0;
-}
-
-bool isAssemblyFile(const QString& path) {
-    return QFileInfo(path).suffix().compare(QLatin1String(assembly::kAssemblyExtension), Qt::CaseInsensitive) == 0;
-}
-
 bool isOpenable(const QString& path) {
-    return doc::isImportFile(path) || isPartFile(path) || isAssemblyFile(path) || drawing::isDrawingFile(path) || doc::isOutlineFile(path);
+    return python::documentTypes().forFile(path) || doc::isImportFile(path) || doc::isOutlineFile(path);
 }
 
 QString q(const std::string& s) { return QString::fromStdString(s); }
@@ -304,6 +296,24 @@ MainWindow::MainWindow(QWidget* parent)
     setDockOptions(QMainWindow::AnimatedDocks | QMainWindow::AllowTabbedDocks);
     resize(1500, 920);
 
+    const auto modelView = [](doc::DocumentBase*, QWidget* parent) -> QWidget* {
+        return new render::OcctViewer(parent);
+    };
+    registerDocumentView(doc::DocumentType::Part,
+                         {modelView, [this](auto* v, const auto& p) { partOpened(v, p); }, {}, {}});
+    registerDocumentView(doc::DocumentType::Assembly,
+                         {modelView, [this](auto* v, const auto& p) { assemblyOpened(v, p); },
+                          [this](auto* v, const auto& p) { assemblySaved(v, p); }, {}});
+    registerDocumentView(doc::DocumentType::Drawing,
+                         {[](doc::DocumentBase* d, QWidget* parent) -> QWidget* {
+                              return new SheetView(static_cast<drawing::DrawingDocument*>(d), parent);
+                          },
+                          [this](auto* v, const auto& p) { drawingOpened(v, p); },
+                          [this](auto*, const auto& p) {
+                              showStatus(tr("Saved %1. The models it shows are in their own files.")
+                                             .arg(QDir::toNativeSeparators(p)));
+                          },
+                          drawingFolder});
     registerCommands();
     loadShortcuts();
     watchLongOperations(this);
@@ -490,13 +500,16 @@ void MainWindow::registerCommands() {
             tr("Open a part, an assembly or a drawing, a STEP, IGES, BREP, STL, OBJ or 3MF file as a new part, or a DXF or SVG "
                "file as a sketch"), [this] {
         const QString startDir = q(Settings::global().get<std::string>("files.lastDir", ""));
+        const auto& types = python::documentTypes();
+        QStringList filters;
+        for (const auto& kind : types.all()) {
+            filters << kind.filter();
+        }
         const QStringList paths = QFileDialog::getOpenFileNames(
             this, tr("Open"), startDir,
-            tr("All supported (*.blpart *.blasm *.bldraw %1 *.dxf *.svg);;BrokenLiquid parts (*.blpart);;"
-               "BrokenLiquid assemblies (*.blasm);;BrokenLiquid drawings (*.bldraw);;STEP, IGES, BREP and mesh files (%1);;"
-               "DXF and SVG files (*.dxf *.svg);;"
-               "All files (*)")
-                .arg(doc::importPatterns()));
+            tr("All supported (%1 %2 *.dxf *.svg);;%3;;STEP, IGES, BREP and mesh files (%2);;"
+               "DXF and SVG files (*.dxf *.svg);;All files (*)")
+                .arg(types.patterns().join(QLatin1Char(' ')), doc::importPatterns(), filters.join(QStringLiteral(";;"))));
         openFiles(paths);
     });
     command("file.close", tr("Close"), "exit", QKeySequence(Qt::CTRL | Qt::Key_W), tr("Close the active document"),
@@ -1145,7 +1158,12 @@ void MainWindow::buildMenus() {
     };
 
     QMenu* file = menuBar()->addMenu(tr("&File"));
-    addAll(file, {"file.new.part", "file.new.assembly", "file.new.drawing", "file.makeDrawing", nullptr, "file.open",
+    for (const auto& kind : python::documentTypes().all()) {
+        if (QAction* action = r.action(QStringLiteral("file.new.") + kind.type.key)) {
+            file->addAction(action);
+        }
+    }
+    addAll(file, {"file.makeDrawing", nullptr, "file.open",
                   "file.close", "file.save", "file.saveAs", "file.package", "sheet.saveTemplate", nullptr, "file.export", "file.exportFace", nullptr,
                   "file.share", "file.slicer", "file.scan", "file.board", nullptr,
                   "file.print", nullptr, "file.exit"});
@@ -1611,8 +1629,10 @@ void MainWindow::setTheme(ThemeKind kind) {
             view->sheets()->setBackground(c.viewportBottom);
             continue;
         }
-        view->viewer()->setBackgroundGradient(c.viewportTop, c.viewportBottom);
-        view->refreshSketches();
+        if (view->viewer()) {
+            view->viewer()->setBackgroundGradient(c.viewportTop, c.viewportBottom);
+            view->refreshSketches();
+        }
     }
     if (m_command) {
         m_command->unitsChanged(); // redraws sketch graphics in the new colours
@@ -1633,6 +1653,9 @@ void MainWindow::applyViewerSettings(DocumentView* view) {
         return;
     }
     render::OcctViewer* viewer = view->viewer();
+    if (!viewer) {
+        return;
+    }
     viewer->setBackgroundGradient(c.viewportTop, c.viewportBottom);
     viewer->setReverseWheelZoom(reverse);
     viewer->setNavigation(render::schemeFromKey(Settings::global().get<std::string>("view.mouse.navigation", "middle")));
@@ -1640,11 +1663,17 @@ void MainWindow::applyViewerSettings(DocumentView* view) {
 
 // --- Documents -------------------------------------------------------------------------------------
 
+void MainWindow::registerDocumentView(const doc::DocumentType& type, DocumentUi ui) {
+    m_documentUi[type.key] = std::move(ui);
+}
+
+QString MainWindow::nextTitle(const doc::DocumentType& type) {
+    return python::documentTypes().find(type)->name + QString::number(++m_documentCounts[type.key]);
+}
+
 doc::Document* MainWindow::newPart() {
-    doc::PartModel model;
-    model.units = defaultUnits();
-    auto document = std::make_unique<doc::Document>(doc::DocumentType::Part, tr("Part%1").arg(++m_partCounter),
-                                                    std::move(model));
+    const auto type = doc::DocumentType::Part;
+    auto document = python::newDocument(type, nextTitle(type), defaultUnits(), *m_partCache);
     DocumentView* view = addDocument(std::move(document));
     showStatus(tr("New part. Sketch on a plane to begin, or Insert > Imported Body for a STEP, IGES, BREP or mesh file."));
     return view->document();
@@ -1652,7 +1681,7 @@ doc::Document* MainWindow::newPart() {
 
 DocumentView* MainWindow::addDocument(std::unique_ptr<doc::DocumentBase> document) {
     doc::DocumentBase* d = document.release();
-    auto* view = new DocumentView(d, *m_registry, m_documents);
+    auto* view = new DocumentView(d, *m_registry, m_documentUi.at(d->type().key).view, m_documents);
     d->setParent(view); // the document lives as long as its tab
     applyViewerSettings(view);
 
@@ -1665,7 +1694,7 @@ DocumentView* MainWindow::addDocument(std::unique_ptr<doc::DocumentBase> documen
     if (view->sheets()) {
         connect(view->sheets(), &SheetView::firstPaint, this, shown);
         connectSheets(view);
-    } else {
+    } else if (view->viewer()) {
         connect(view->viewer(), &render::OcctViewer::firstFrame, this, shown);
         connect(view->viewer(), &render::OcctViewer::glFailed, this, [this](const QString& error) {
             QMessageBox::critical(this, tr("Graphics problem"),
@@ -1679,15 +1708,15 @@ DocumentView* MainWindow::addDocument(std::unique_ptr<doc::DocumentBase> documen
                               : tr("The view turns about the middle of the model."));
         });
         m_registry->attachGraphics(view->viewer());
+    } else {
+        QTimer::singleShot(0, this, shown);
     }
     connect(view->corner(), &ConfirmCorner::accepted, this, [this] { finishCommand(true); });
     connect(view->corner(), &ConfirmCorner::cancelled, this, [this] { finishCommand(false); });
     connect(d, &doc::DocumentBase::historyChanged, this, [this, view] { updateTabText(view); });
     connect(d, &doc::DocumentBase::titleChanged, this, [this, view] { updateTabText(view); });
 
-    const QString iconName = view->assembly()  ? QStringLiteral("tree-assembly")
-                             : view->drawing() ? QStringLiteral("tree-drawing")
-                                               : QStringLiteral("tree-part");
+    const QString iconName = python::documentTypes().find(d->type())->icon;
     const int index = m_documents->addTab(view, icon(iconName, d->title()), d->title());
     for (auto* other : views()) {
         assembly::watchContext(d, other->base());
@@ -1756,7 +1785,7 @@ void MainWindow::setActiveView(DocumentView* view) {
         if (view->viewer()) {
             m_activeConnections.push_back(connect(view->viewer(), &render::OcctViewer::selectionChanged, this,
                                                   &MainWindow::onViewerSelection));
-        } else {
+        } else if (view->sheets()) {
             m_activeConnections.push_back(
                 connect(view->sheets(), &SheetView::selectionChanged, this, &MainWindow::onViewerSelection));
         }
@@ -1822,7 +1851,7 @@ void MainWindow::updateDocumentState() {
         if (QAction* a = m_registry->action(QString::fromLatin1(id))) {
             const bool any = std::any_of(std::begin(kAnyDocumentCommands), std::end(kAnyDocumentCommands),
                                          [id](const char* other) { return std::strcmp(id, other) == 0; });
-            a->setEnabled(part || (d != nullptr && any && !activeDrawing()));
+            a->setEnabled(part || (activeAssembly() && any));
         }
     }
     for (const char* id : kDrawingCommands) {
@@ -1837,14 +1866,19 @@ void MainWindow::updateDocumentState() {
             }
         }
     }
+    if (d && !part && !activeAssembly() && !activeDrawing()) {
+        for (const char* id : {"file.close", "file.save", "file.saveAs", "window.next", "edit.rebuild"}) {
+            m_registry->action(QString::fromLatin1(id))->setEnabled(true);
+        }
+    }
     if (auto* a = m_registry->action(QStringLiteral("view.render"))) {
-        a->setEnabled(d && !activeDrawing() && !m_command);
+        a->setEnabled((part || activeAssembly()) && !m_command);
     }
     if (QAction* a = m_registry->action(QStringLiteral("file.package"))) {
         a->setEnabled(activeAssembly() || activeDrawing());
     }
     if (QAction* a = m_registry->action(QStringLiteral("file.makeDrawing"))) {
-        a->setEnabled(d != nullptr && !activeDrawing());
+        a->setEnabled(part || activeAssembly());
     }
     for (const char* id : kAssemblyCommands) {
         if (QAction* a = m_registry->action(QString::fromLatin1(id))) {
@@ -1922,12 +1956,14 @@ void MainWindow::updateDocumentState() {
                     warnings += n.state == drawing::AnnotationState::Warning ? 1 : 0;
                 }
             }
-        } else {
+        } else if (m_activeView->document()) {
             const int bodies = static_cast<int>(m_activeView->document()->model().bodies.size());
             m_statusState->setText(m_stateText.isEmpty() ? tr("%n body(s)", nullptr, bodies) : m_stateText);
             const std::vector<RebuildIssue> issues = rebuildIssues(m_activeView->document()->model());
             errors = std::count_if(issues.begin(), issues.end(), [](const RebuildIssue& i) { return i.error; });
             warnings = static_cast<long>(issues.size()) - errors;
+        } else {
+            m_statusState->setText(python::documentTypes().find(d->type())->name);
         }
         m_statusIssues->setText(errors > 0 ? tr("%n error(s)", nullptr, static_cast<int>(errors))
                                            : tr("%n warning(s)", nullptr, static_cast<int>(warnings)));
@@ -1951,16 +1987,8 @@ void MainWindow::openFile(const QString& path) {
     if (path.isEmpty()) {
         return;
     }
-    if (isPartFile(path)) {
-        openPart(path);
-        return;
-    }
-    if (isAssemblyFile(path)) {
-        openAssembly(path);
-        return;
-    }
-    if (drawing::isDrawingFile(path)) {
-        openDrawing(path);
+    if (python::documentTypes().forFile(path)) {
+        openNative(path);
         return;
     }
     if (doc::isOutlineFile(path)) {
@@ -1970,9 +1998,10 @@ void MainWindow::openFile(const QString& path) {
     if (!doc::isImportFile(path)) {
         QMessageBox::information(
             this, tr("Open"),
-            tr("BrokenLiquid opens parts (.blpart), assemblies (.blasm), drawings (.bldraw), STEP, IGES and BREP "
-               "files (.step, .stp, .iges, .igs, .brep, .brp), meshes (.stl, .obj, .3mf) and DXF or SVG files.\n\n%1")
-                .arg(path));
+            doc::DocumentTypes::unknownFile(path) + QStringLiteral("\n\n") +
+                tr("It opens its own files (%1), STEP, IGES and BREP files (.step, .stp, .iges, .igs, .brep, .brp), meshes "
+                   "(.stl, .obj, .3mf) and DXF or SVG files.")
+                    .arg(python::documentTypes().suffixes().join(QStringLiteral(", "))));
         return;
     }
     importAsync(path, false);
@@ -2168,8 +2197,10 @@ void MainWindow::finishCommand(bool accept, bool force) {
             view->sheets()->setTool(nullptr);
             continue;
         }
-        view->viewer()->clearTemporary();
-        view->viewer()->setSelectionFilter(true, true, true);
+        if (view->viewer()) {
+            view->viewer()->clearTemporary();
+            view->viewer()->setSelectionFilter(true, true, true);
+        }
     }
     updateDocumentState();
     updateSelectionStatus();
@@ -2624,52 +2655,63 @@ bool MainWindow::saveDocument(DocumentView* view, bool saveAs) {
     if (m_command && view == m_activeView) {
         finishCommand(m_command->keepOnInterrupt()); // an open sketch is kept and saved
     }
-    if (view->assembly()) {
-        return saveAssembly(view, saveAs);
-    }
-    if (view->drawing()) {
-        return saveDrawing(view, saveAs);
-    }
-    doc::Document* d = view->document();
+    auto* d = view->base();
+    const auto& types = python::documentTypes();
+    const auto* kind = types.find(d->type());
+    const auto& ui = m_documentUi.at(d->type().key);
     QString path = d->filePath();
-    if (saveAs || !isPartFile(path)) {
-        const QString dir = path.isEmpty() ? q(Settings::global().get<std::string>("files.lastDir", ""))
-                                           : QFileInfo(path).absolutePath();
-        const QString suggestion = QDir(dir).filePath(d->title() + QStringLiteral(".blpart"));
-        const QString packed = tr("BrokenLiquid parts (*.blpart)");
+    if (saveAs || types.forFile(path) != kind) {
+        QString dir = path.isEmpty() ? QString() : QFileInfo(path).absolutePath();
+        if (dir.isEmpty() && ui.suggestedFolder) {
+            dir = ui.suggestedFolder(view);
+        }
+        if (dir.isEmpty()) {
+            dir = q(Settings::global().get<std::string>("files.lastDir", ""));
+        }
+        const QString suggestion = QDir(dir).filePath(d->title() + kind->suffix());
+        QString filters = kind->filter();
         const QString text = tr("BrokenLiquid parts as plain text, for version control (*.blpart)");
-        QString chosen = d->plainText() ? text : packed;
-        path = QFileDialog::getSaveFileName(this, tr("Save As"), suggestion, packed + QStringLiteral(";;") + text, &chosen);
+        auto* part = view->document();
+        QString chosen = filters;
+        if (part) {
+            filters += QStringLiteral(";;") + text;
+            if (part->plainText()) {
+                chosen = text;
+            }
+        }
+        path = QFileDialog::getSaveFileName(this, tr("Save As"), suggestion, filters, &chosen);
         if (path.isEmpty()) {
             return false;
         }
-        d->setPlainText(chosen == text);
-        if (!isPartFile(path)) {
-            path += QStringLiteral(".blpart");
+        if (part) {
+            part->setPlainText(chosen == text);
+        }
+        if (types.forFile(path) != kind) {
+            path += kind->suffix();
         }
     }
     if (!mayWrite(view, path)) {
         return false;
     }
     QString error;
-    doc::SavingAs as(*d, path);
-    if (!doc::savePart(d->model(), path, &error, d->plainText() ? QByteArray() : doc::thumbnailOf(d->model()),
-                       d->plainText())) {
+    if (!python::writeDocument(*d, path, &error)) {
         QMessageBox::warning(this, tr("Save"), error);
         return false;
     }
-    as.saved();
-    d->setFilePath(path);
-    d->setTitle(QFileInfo(path).completeBaseName());
-    d->markSaved();
     if (m_autosave) {
         m_autosave->remove(d->id());
     }
     addRecentFile(path);
     rememberFolder(path);
-    showStatus(tr("Saved %1.").arg(QDir::toNativeSeparators(path)));
+    if (ui.saved) {
+        ui.saved(view, path);
+    } else {
+        showStatus(tr("Saved %1.").arg(QDir::toNativeSeparators(path)));
+    }
     updateTabText(view);
-    reloadAssembliesUsing(path);
+    if (!view->drawing()) {
+        reloadAssembliesUsing(path);
+    }
     watchFiles();
     return true;
 }
@@ -2891,7 +2933,7 @@ void MainWindow::checkFilesOnDisk(DocumentView* only) {
     watchFiles();
 }
 
-void MainWindow::openPart(const QString& path) {
+void MainWindow::openNative(const QString& path) {
     const QString absolute = QFileInfo(path).absoluteFilePath();
     if (DocumentView* view = viewOfFile(absolute)) {
         m_documents->setCurrentWidget(view); // already open
@@ -2899,25 +2941,32 @@ void MainWindow::openPart(const QString& path) {
         return;
     }
     QApplication::setOverrideCursor(Qt::BusyCursor);
-    doc::LoadedPart loaded = doc::loadPart(path);
-    if (!loaded.ok) {
+    QString error;
+    auto document = python::loadDocument(absolute, defaultUnits(), *m_partCache, &error);
+    if (!document || !m_documentUi.contains(document->type().key)) {
         QApplication::restoreOverrideCursor();
-        QMessageBox::warning(this, tr("Open"), loaded.error);
+        QMessageBox::warning(this, tr("Open"), document ? doc::DocumentTypes::unknownFile(path) : error);
         return;
     }
     closePristine();
-    auto document = std::make_unique<doc::Document>(doc::DocumentType::Part, QFileInfo(path).completeBaseName(),
-                                                    std::move(loaded.model));
-    document->setFilePath(absolute);
-    document->setPlainText(loaded.plainText);
+    auto* view = addDocument(std::move(document));
+    QApplication::restoreOverrideCursor();
+    addRecentFile(absolute);
+    rememberFolder(path);
+    const auto& ui = m_documentUi.at(view->base()->type().key);
+    if (ui.opened) {
+        ui.opened(view, absolute);
+    } else {
+        showStatus(tr("Opened %1.").arg(QFileInfo(path).fileName()), 6000);
+    }
+}
+
+void MainWindow::partOpened(DocumentView* view, const QString& path) {
+    const auto* document = view->document();
     int errors = 0;
     for (const doc::Feature& f : document->model().features) {
         errors += f.state == doc::FeatureState::Error ? 1 : 0;
     }
-    addDocument(std::move(document));
-    QApplication::restoreOverrideCursor();
-    addRecentFile(absolute);
-    rememberFolder(path);
     showStatus(errors ? tr("Opened %1: %n feature(s) did not rebuild (red in the Feature Tree).", nullptr, errors)
                             .arg(QFileInfo(path).fileName())
                       : tr("Opened %1.").arg(QFileInfo(path).fileName()),
@@ -3117,7 +3166,8 @@ void MainWindow::exportUrdf(const assembly::AssemblyDocument& a, const QString& 
 
 void MainWindow::startAutosave(bool ask) {
     if (!m_autosave) {
-        m_autosave = std::make_unique<doc::AutosaveSession>(QString::fromStdWString(paths::autosaveDir().wstring()));
+        m_autosave = std::make_unique<doc::AutosaveSession>(
+            QString::fromStdWString(paths::autosaveDir().wstring()), python::documentTypes().suffixes());
         if (!m_autosave->isValid()) {
             m_autosave.reset();
             return;
@@ -3191,37 +3241,20 @@ void MainWindow::autosaveNow() {
             continue;
         }
         QString error;
-        bool written = false;
-        if (const assembly::AssemblyDocument* a = view->assembly()) {
-            // During a drag this writes the state before it, and ending the drag does not change the
-            // revision: the two must not count as the same content.
-            const auto content = a->revision() * 2 + (a->dragging() ? 1 : 0);
-            written = m_autosave->write(
-                a->id(), QLatin1String(assembly::kAssemblyExtension),
-                [a](const QString& path, QString* why) { return assembly::saveAssembly(a->committed(), path, why); },
-                a->title(), a->filePath(), content, &error);
-        } else if (const drawing::DrawingDocument* s = view->drawing()) {
-            const auto content = s->revision() * 2 + (s->previewing() ? 1 : 0);
-            written = m_autosave->write(
-                s->id(), QLatin1String(drawing::kDrawingExtension),
-                [s](const QString& path, QString* why) { return drawing::saveDrawing(s->committed(), path, why); },
-                s->title(), s->filePath(), content, &error);
-        } else if (const doc::Document* part = view->document()) {
-            // With the open sketch as it is so far.
-            const SketchEditor* editor = view == m_activeView ? sketchEditor() : nullptr;
-            const bool sketching = editor && editor->hasChanges();
-            const auto content = (part->revision() << 32) + (sketching ? editor->edits() + 1 : 0);
-            const auto save = [part, editor, sketching](const QString& path, QString* why) {
-                // In the form of its file, which recovering it keeps.
-                if (!sketching) {
-                    return doc::savePart(part->model(), path, why, {}, part->plainText(), false);
-                }
+        const SketchEditor* editor = view == m_activeView ? sketchEditor() : nullptr;
+        bool written;
+        if (const auto* part = view->document(); part && editor && editor->hasChanges()) {
+            // The uncommitted sketch belongs to the editor until the command finishes.
+            const auto save = [part, editor](const QString& path, QString* why) {
                 doc::PartModel with = part->model();
                 editor->putInto(with);
                 return doc::savePart(with, path, why, {}, part->plainText(), false);
             };
-            written = m_autosave->write(part->id(), QLatin1String(doc::kPartExtension), save, part->title(), part->filePath(),
-                                        content, &error);
+            const auto content = (part->revision() << 32) + editor->edits() + 1;
+            written = m_autosave->write(part->id(), QLatin1String(doc::kPartExtension), save, part->title(),
+                                        part->filePath(), content, &error);
+        } else {
+            written = python::documentTypes().autosave(*m_autosave, *d, &error);
         }
         if (!written) {
             spdlog::warn("autosave of {} failed: {}", d->title().toStdString(), error.toStdString());
@@ -3284,31 +3317,11 @@ void MainWindow::recoverDocuments(bool ask) {
 
     std::vector<std::pair<QUuid, doc::RecoverableDocument>> recovered;
     for (const doc::RecoverableDocument& r : found) {
-        std::unique_ptr<doc::DocumentBase> document;
         QString error;
-        if (QFileInfo(r.file).fileName().contains(QStringLiteral(".blasm"))) { // or .blasm.bak
-            assembly::LoadedAssembly loaded = assembly::loadAssembly(r.file);
-            error = loaded.error;
-            if (loaded.ok) {
-                document = std::make_unique<assembly::AssemblyDocument>(r.title, std::move(loaded.model), *m_partCache,
-                                                                        r.originalPath);
-            }
-        } else if (QFileInfo(r.file).fileName().contains(QStringLiteral(".bldraw"))) {
-            drawing::LoadedDrawing loaded = drawing::loadDrawing(r.file);
-            error = loaded.error;
-            if (loaded.ok) {
-                document = std::make_unique<drawing::DrawingDocument>(r.title, std::move(loaded.model), *m_partCache,
-                                                                      r.originalPath);
-            }
-        } else {
-            doc::LoadedPart loaded = doc::loadPart(r.file);
-            error = loaded.error;
-            if (loaded.ok) {
-                auto part = std::make_unique<doc::Document>(doc::DocumentType::Part, r.title, std::move(loaded.model));
-                part->setFilePath(r.originalPath);
-                part->setPlainText(loaded.plainText);
-                document = std::move(part);
-            }
+        auto document = python::documentTypes().recover(r, *m_partCache, &error);
+        if (document && !m_documentUi.contains(document->type().key)) {
+            error = doc::DocumentTypes::unknownFile(r.file);
+            document.reset();
         }
         if (!document) {
             QMessageBox::warning(this, tr("Recover"), tr("%1 could not be recovered.\n\n%2").arg(r.title, error));
@@ -3318,7 +3331,6 @@ void MainWindow::recoverDocuments(bool ask) {
             continue;
         }
         closePristine();
-        document->markRecovered();
         const QUuid id = document->id();
         addDocument(std::move(document));
         recovered.emplace_back(id, r);
@@ -3569,7 +3581,7 @@ void MainWindow::updateSelectionStatus() {
         if (const qsizetype n = m_activeView->sheets()->selection().size(); n > 1) {
             text = tr("%n selected", nullptr, static_cast<int>(n));
         }
-    } else if (m_activeView && !m_command) {
+    } else if (m_activeView && m_activeView->viewer() && !m_command) {
         const Units u = units();
         std::vector<TopoDS_Shape> shapes;
         for (const auto& pick : m_activeView->viewer()->selection()) {
