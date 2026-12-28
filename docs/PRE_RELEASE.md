@@ -63,6 +63,9 @@ file types and icons, signing and notarising it, and the update of an installed 
 
 ## 2. Worth doing before 1.0
 
+- **Closing during the start is lost.** The window shows before its first document is open, and the first
+  3D view then makes Qt create the native window anew: it is gone for a moment, and a click on its X before
+  that does nothing. A 3D view in the window before it is first shown avoids both.
 - **Rebuilds on a worker thread** with progress and Cancel (PLAN.md §11.5). A slow modelling step
   still holds up the window; for now Esc stops one that has run a second.
 - **The slowest acceptance models.** The threaded bolt and nut take about 5.1 s
