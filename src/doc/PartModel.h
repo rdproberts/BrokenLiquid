@@ -118,6 +118,7 @@ enum class FeatureType {
     Joint,
     Dogbone,
     Surface,
+    Connection,
     Unknown, // a feature this version cannot build (UnknownParams)
 };
 
@@ -552,6 +553,47 @@ struct PointParams {
     bool operator==(const PointParams&) const = default;
 };
 
+// Connection Point (docs/adr/0019-connection-points.md): where wires go into a connector, at one pin or at rows of
+// them, or where they pass through a clip. The functions are in doc/Connection.h.
+enum class ConnectionKind { Pins, Clip };
+
+// How pins in several rows are counted, from the first pin:
+//   AlongRows  5 6 7 8    Zigzag  2 4 6 8    Around  8 7 6 5
+//              1 2 3 4            1 3 5 7            1 2 3 4
+enum class PinOrder { AlongRows, Zigzag, Around };
+
+// A direction: what it is taken from, or with nothing set, `along`.
+struct Heading {
+    std::optional<AxisRef> ref;
+    std::array<double, 3> along{0.0, 0.0, 1.0};
+    bool flip = false;
+
+    bool operator==(const Heading&) const = default;
+};
+
+struct PinData {
+    QString number; // its own, where the count does not fit
+    QString name, signal;
+
+    bool operator==(const PinData&) const = default;
+};
+
+struct ConnectionParams {
+    ConnectionKind kind = ConnectionKind::Pins;
+    PointParams at;                      // the first pin; the middle of a clip
+    Heading out;                         // the way wires leave
+    Heading up{{}, {0.0, 1.0, 0.0}};     // squared up to `out`; rows lie across it
+    double straight = 5.0;               // mm that a wire runs straight, in a clip to both sides (our choice: set it)
+    int perRow = 1, rows = 1;
+    PointParams corner;                  // with more than one pin: the one furthest from the first, in the last row
+    PinOrder order = PinOrder::AlongRows;
+    int firstNumber = 1;
+    std::vector<PinData> pins;           // in the order they are counted; there may be fewer than there are pins
+    double largest = 0.0;                // Clip: mm, the thickest bundle it holds (0: not known)
+
+    bool operator==(const ConnectionParams&) const = default;
+};
+
 // A null sketch means the cutter is a plane or the plane of a face.
 struct SplitParams {
     PlaneRef plane;
@@ -765,6 +807,18 @@ struct BuiltCsys {
     QUuid id;
     gp_Ax3 axes;
 };
+struct BuiltPin {
+    QString number, name, signal;
+    gp_Pnt at;
+    int row = 0, column = 0;
+};
+struct BuiltConnection {
+    QUuid id;
+    ConnectionKind kind = ConnectionKind::Pins;
+    gp_Ax3 axes; // at the first pin: Z the way wires leave, Y up, X along the rows
+    double straight = 0.0, largest = 0.0;
+    std::vector<BuiltPin> pins; // none in a clip
+};
 // A thread of a tapped hole or shaft: from `axis`'s location `length` along it.
 struct BuiltThread {
     QUuid feature;
@@ -792,6 +846,7 @@ struct BuildState {
     std::vector<BuiltAxis> axes;
     std::vector<BuiltPoint> points;
     std::vector<BuiltCsys> csystems;
+    std::vector<BuiltConnection> connections;
     std::vector<BuiltThread> threads;
     std::vector<BuiltCurve> curves;
     QUuid sheetBody;
@@ -857,6 +912,7 @@ struct Feature : FeatureResult {
     SplitParams split;
     ScaleParams scale;
     CsysParams csys;
+    ConnectionParams connection;
     UnknownParams unknown;
 
     // Every member above is input; the results of the last rebuild live in the FeatureResult base, which
@@ -984,6 +1040,7 @@ struct PartModel {
     std::vector<BuiltAxis> axes;         // ... the reference axes
     std::vector<BuiltPoint> points;      // ... the reference points
     std::vector<BuiltCsys> csystems;     // ... and the coordinate systems
+    std::vector<BuiltConnection> connections; // ... the connection points
     std::vector<BuiltThread> threads;    // ... and the cosmetic threads of tapped holes
     std::vector<BuiltCurve> curves;      // ... and the curves in space
     std::vector<kernel::SheetBend> bends; // the current sheet body, after all cuts and moves
@@ -1027,6 +1084,7 @@ struct PartModel {
     int combineCount = 0;         // "Combine1", ...
     int moveCount = 0;            // "Move1", "Copy2", ...
     int csysCount = 0;            // "Coordinate System1", ...
+    int connectionCount = 0, clipCount = 0; // "Connection1", "Clip1", ...
     std::array<int, primitiveNames.size()> primitiveCounts{};
     std::array<int, sheetNames.size()> sheetCounts{};
     std::array<int, faceEditNames.size()> faceEditCounts{};

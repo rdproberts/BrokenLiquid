@@ -47,6 +47,9 @@ inline void appendDatums(std::vector<DatumPick>& picks, const assembly::Componen
     for (const auto& frame : c.part->csystems) {
         picks.push_back({csysMarker(frame.axes.Transformed(at), box), c.id, {frame.id, "frame"}});
     }
+    for (const auto& connection : c.part->connections) {
+        picks.push_back({csysMarker(connection.axes.Transformed(at), box), c.id, {connection.id, "frame"}});
+    }
 }
 
 } // namespace bl::ui

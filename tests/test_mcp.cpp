@@ -330,6 +330,20 @@ TEST(Mcp, InspectIsOnItsOwn) {
     EXPECT_FALSE(backend.python(QStringLiteral("part.close()")).error);
 }
 
+TEST(Mcp, InspectTellsOfConnectionPoints) {
+    mcp::HeadlessBackend backend;
+    mcp::Server server(backend, {});
+    ASSERT_FALSE(backend.python(QStringLiteral("part = bl.new_part()\npart.box(30, 10, 8)\n"
+                                               "part.connection_point((0, 0, 8), 'Z', last=(10, 0, 8), per_row=5, name='J1', pins=['GND'])\n"
+                                               "part.clip_point((0, 20, 0), 'X', largest=6)")).error);
+    const QString seen = textOf(call(server, "inspect"));
+    for (const char* words : {"J1: at (0, 0, 8), wires leave along (0, 0, 1), 5 pins 1 to 5, 1=GND",
+                              "Clip1: at (0, 20, 0), wires both ways along (1, 0, 0), holds 6 mm"}) {
+        EXPECT_TRUE(seen.contains(QLatin1String(words))) << words << "\n" << seen.toStdString();
+    }
+    EXPECT_FALSE(backend.python(QStringLiteral("part.close()")).error);
+}
+
 // One document, a part of a list and what has a word in it; what an assembly's parts weigh, which of its files need
 // a look, and what its motion studies hold.
 TEST(Mcp, InspectAndPictureOneDocument) {

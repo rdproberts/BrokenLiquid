@@ -61,6 +61,8 @@
 #include "ui/SplitScaleCommand.h"
 #include "ui/FaceEditCommand.h"
 #include "ui/CsysCommand.h"
+#include "ui/electrical/ConnectionCommand.h"
+#include "ui/electrical/ConnectionMarker.h"
 #include "ui/EquationsDialog.h"
 #include "ui/ConfigurationsDialog.h"
 #include "ui/SweepLoftCommand.h"
@@ -196,7 +198,7 @@ const char* const kDocumentCommands[] = {
     "view.trimetric", "view.normalTo", "view.style.shadedEdges", "view.style.shaded", "view.style.hlr",
     "view.style.hlv", "view.style.wireframe", "evaluate.measure", "evaluate.massProps", "evaluate.check",
     "evaluate.analysis",
-    "part.material", "features.equations", "evaluate.issues", "features.axis", "features.point", "features.combine", "features.moveCopy", "features.csys", "window.next", "sketch.sketch", "file.save", "file.saveAs", "file.export", "file.exportFace", "features.extrude", "features.extrudeCut", "edit.rebuild",
+    "part.material", "features.equations", "evaluate.issues", "features.axis", "features.point", "features.combine", "features.moveCopy", "features.csys", "features.connection-point", "features.clip-point", "view.pinNumbers", "window.next", "sketch.sketch", "file.save", "file.saveAs", "file.export", "file.exportFace", "features.extrude", "features.extrudeCut", "edit.rebuild",
     "features.revolve", "features.revolveCut", "features.fillet", "features.chamfer", "features.shell", "features.draft", "features.plane",
     "features.mirror", "features.linearPattern", "features.circularPattern", "features.curvePattern",
     "features.planar-surface", "features.extruded-surface", "features.revolved-surface", "features.swept-surface",
@@ -691,6 +693,17 @@ void MainWindow::registerCommands() {
     QAction* section = command("view.section", tr("Section View"), "view-section", QKeySequence(),
                                tr("Cut the model open with a plane to see inside"), [this] { toggleSection(); });
     section->setCheckable(true);
+    QAction* numbers = command("view.pinNumbers", tr("Pin Numbers"), "", QKeySequence(),
+                               tr("Show the numbers of the pins at connection points"), [this] {
+                                   showPinNumbers(!pinNumbersShown());
+                                   for (DocumentView* view : views()) {
+                                       if (view->viewer()) {
+                                           view->refreshSketches();
+                                       }
+                                   }
+                               });
+    numbers->setCheckable(true);
+    numbers->setChecked(pinNumbersShown());
 
     struct ViewDef {
         const char* id;
@@ -941,6 +954,12 @@ void MainWindow::registerCommands() {
     command("features.csys", tr("Coordinate System"), "csys", QKeySequence(),
             tr("Add a coordinate system: an origin with X and Z directions, for mass properties and exports"),
             [this] { startCommand(std::make_unique<CsysCommand>(*this)); });
+    command("features.connection-point", tr("Connection Point"), "connection-point", QKeySequence(),
+            tr("Say where wires go into a connector: one pin, or rows of them from two clicks and a count"),
+            [this] { startCommand(std::make_unique<ConnectionCommand>(*this, doc::ConnectionKind::Pins)); });
+    command("features.clip-point", tr("Clip Point"), "clip-point", QKeySequence(),
+            tr("Say where wires pass through a clip, and how thick a bundle it holds"),
+            [this] { startCommand(std::make_unique<ConnectionCommand>(*this, doc::ConnectionKind::Clip)); });
     command("features.mirror", tr("Mirror"), "mirror", QKeySequence(),
             tr("Mirror bodies about a plane or a flat face"), [this] { startMirror(); });
     command("features.linearPattern", tr("Linear Pattern"), "linear-pattern", QKeySequence(),
@@ -1185,7 +1204,7 @@ void MainWindow::buildMenus() {
     QMenu* style = view->addMenu(icon(QStringLiteral("view-style"), tr("Display Style")), tr("Display Style"));
     addAll(style, {"view.style.shadedEdges", "view.style.shaded", "view.style.hlr", "view.style.hlv",
                    "view.style.wireframe"});
-    addAll(view, {"view.section", "view.render", "assembly.collapse", nullptr});
+    addAll(view, {"view.section", "view.render", "view.pinNumbers", "assembly.collapse", nullptr});
     QMenu* theme = view->addMenu(tr("Theme"));
     addAll(theme, {"view.theme.light", "view.theme.dark"});
     addAll(view, {nullptr, "view.quickBar", nullptr, "window.next"});
@@ -1220,7 +1239,8 @@ void MainWindow::buildMenus() {
     addAll(pattern, {"features.linearPattern", "features.circularPattern", "features.curvePattern",
                      "features.fillPattern", "features.mirror"});
     QMenu* ref = insert->addMenu(tr("Reference Geometry"));
-    addAll(ref, {"features.plane", "features.axis", "features.point", "features.csys"});
+    addAll(ref, {"features.plane", "features.axis", "features.point", "features.csys", nullptr, "features.connection-point",
+                 "features.clip-point"});
     addAll(insert->addMenu(tr("Curves")), {"features.helix", "features.spiral", "features.projected-curve",
                                           "features.intersection-curve"});
     addAll(insert, {nullptr, "insert.body", nullptr, "assembly.insert", "assembly.standard", "assembly.mate", "assembly.pattern", "assembly.mirror", "assembly.explode", nullptr, "sketch.sketch",
@@ -1358,7 +1378,8 @@ void MainWindow::buildCommandBar() {
                                                   "features.engrave"});
     m_commandBar->addFlyout(features, tr("Plate Joint"), {"features.joint", "features.dogbone"});
     m_commandBar->addFlyout(features, tr("Reference"),
-                            {"features.plane", "features.axis", "features.point", "features.csys"});
+                            {"features.plane", "features.axis", "features.point", "features.csys",
+                             "features.connection-point", "features.clip-point"});
     m_commandBar->addFlyout(features, tr("Curves"), {"features.helix", "features.spiral", "features.projected-curve",
                                                      "features.intersection-curve"});
     m_commandBar->addFlyout(features, tr("Split"), {"features.split-body", "features.split-face", "features.scale-body"});
@@ -2563,6 +2584,8 @@ void MainWindow::editFeature(const QUuid& id) {
         startCommand(std::make_unique<MirrorCommand>(*this, id));
     } else if (f->type == doc::FeatureType::Csys) {
         startCommand(std::make_unique<CsysCommand>(*this, id));
+    } else if (f->type == doc::FeatureType::Connection) {
+        startCommand(std::make_unique<ConnectionCommand>(*this, f->connection.kind, id));
     } else if (f->type == doc::FeatureType::SplitBody || f->type == doc::FeatureType::SplitFace ||
                f->type == doc::FeatureType::Scale) {
         startCommand(std::make_unique<SplitScaleCommand>(*this, f->type, id));
@@ -4054,6 +4077,10 @@ void MainWindow::runDemo(const QString& demo) {
     }
     if (demo.startsWith(QLatin1String("help"))) {
         runHelpDemo(demo);
+        return;
+    }
+    if (demo.startsWith(QLatin1String("connection-points"))) {
+        runConnectionDemo(demo == QLatin1String("connection-points-panel"));
         return;
     }
     if (demo.startsWith(QLatin1String("home-ai"))) { // no model yet; -model: with one; -send: and what it makes
@@ -6257,7 +6284,7 @@ void MainWindow::runSmokeTest(const QString& pngPath, const QString& requested) 
                                demo.startsWith(QLatin1String("sweep")) || demo.startsWith(QLatin1String("loft")) ||
                                demo.startsWith(QLatin1String("assembly")) || demo.startsWith(QLatin1String("drawing")) ||
                                demo.startsWith(QLatin1String("python")) || demo.startsWith(QLatin1String("save")) ||
-                               demo.startsWith(QLatin1String("assistant"));
+                               demo.startsWith(QLatin1String("assistant")) || demo.startsWith(QLatin1String("connection"));
             const bool assembly = demo.startsWith(QLatin1String("assembly")) || demo.startsWith(QLatin1String("drawing-assembly"));
             if (assembly && !m_activeView) {
                 openDemoAssembly(demo == QLatin1String("assembly-motion"));

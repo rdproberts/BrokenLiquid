@@ -201,7 +201,7 @@ PySide datumSide(const PyComponent& component, const std::string& name, const st
             }
         }
     }
-    throw Error("Choose an existing point or coordinate system and a valid element.");
+    throw Error("Choose an existing point, coordinate system or connection point and a valid element.");
 }
 
 PySide planeSide(const PyAssembly& a, const QUuid& component, const std::string& name) {

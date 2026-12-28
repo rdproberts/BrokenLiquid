@@ -1,0 +1,254 @@
+#include "python/Api.h"
+
+#include "doc/Connection.h"
+#include "doc/Rebuild.h"
+
+#include <BRepAdaptor_Curve.hxx>
+#include <BRepAdaptor_Surface.hxx>
+
+#include <algorithm>
+
+namespace bl::python {
+namespace {
+
+// A connection point as it was built, for reading.
+struct PyConnection {
+    std::string name;
+    doc::BuiltConnection built;
+};
+
+// What a new feature starts from.
+const doc::BuildState& stateFor(const doc::PartModel& m) {
+    static const doc::BuildState empty;
+    const size_t index = m.rollback >= 0 ? static_cast<size_t>(m.rollback) : m.features.size();
+    return index > 0 && index <= m.features.size() && m.features[index - 1].after ? *m.features[index - 1].after : empty;
+}
+
+template <class T>
+T ofPart(const PyPart& part, const py::handle& value) {
+    T item = value.cast<T>();
+    if (!(static_cast<const PyDocument&>(part) == item.document)) {
+        throw Error("That belongs to another document.");
+    }
+    return item;
+}
+
+// Follows what was given, but numbers on a body that was read from a file (docs/adr/0019-connection-points.md).
+doc::PointParams placeOf(const PyPart& part, const py::handle& value, const std::optional<bool>& follow, doc::PointRef* picked = nullptr) {
+    const doc::PartModel& m = part.part().model();
+    doc::PointParams place;
+    if (py::isinstance<PyFace>(value)) {
+        place.ref.face = ofPart<PyFace>(part, value).ref;
+    } else if (py::isinstance<PyEdge>(value)) {
+        const auto edge = ofPart<PyEdge>(part, value);
+        const auto type = BRepAdaptor_Curve(edge.shape).GetType();
+        place.ref.edge = edge.ref();
+        place.ref.at = type == GeomAbs_Circle || type == GeomAbs_Ellipse ? doc::PointAt::Centre : doc::PointAt::Middle;
+    } else if (py::isinstance<PyFeature>(value)) {
+        const auto f = value.cast<PyFeature>();
+        if (!(f.part == part) || f.get().type != doc::FeatureType::Point) {
+            throw Error("That feature is not a reference point of this part.");
+        }
+        place.ref.feature = f.id;
+    } else {
+        const gp_Pnt p = pointOf(value);
+        place.x = p.X(), place.y = p.Y(), place.z = p.Z();
+        return place;
+    }
+    if (picked) {
+        *picked = place.ref;
+    }
+    place.kind = doc::PointKind::Reference;
+    if (!follow.value_or(!doc::namedByFile(m, place.ref)) && !doc::fix(place, stateFor(m))) {
+        throw Error("That gives no point: use a face, an edge, a reference point or (x, y, z).");
+    }
+    return place;
+}
+
+doc::Heading headingOf(const PyPart& part, const py::handle& value, const std::optional<bool>& follow) {
+    const doc::PartModel& m = part.part().model();
+    doc::Heading h;
+    if (py::isinstance<PyFace>(value)) {
+        h.ref.emplace().face = ofPart<PyFace>(part, value).ref;
+    } else if (py::isinstance<PyEdge>(value)) {
+        h.ref.emplace().edge = ofPart<PyEdge>(part, value).ref();
+    } else if (py::isinstance<PyFeature>(value)) {
+        const auto f = value.cast<PyFeature>();
+        if (!(f.part == part) || f.get().type != doc::FeatureType::Axis) {
+            throw Error("That feature is not an axis of this part.");
+        }
+        h.ref.emplace().feature = f.id;
+    } else {
+        const gp_Dir d = directionOf(value);
+        h.along = {d.X(), d.Y(), d.Z()};
+        return h;
+    }
+    if (!follow.value_or(!doc::namedByFile(m, *h.ref)) && !doc::fix(h, stateFor(m))) {
+        throw Error("That gives no direction: use a flat or round face, a straight or round edge, an axis, \"X\" or three numbers.");
+    }
+    return h;
+}
+
+std::vector<doc::PinData> pinsOf(const py::handle& value) {
+    std::vector<doc::PinData> pins;
+    if (value.is_none()) {
+        return pins;
+    }
+    for (const py::handle& item : value.cast<py::sequence>()) {
+        doc::PinData pin;
+        if (py::isinstance<py::dict>(item)) {
+            for (const auto& [key, text] : item.cast<py::dict>()) {
+                const std::string what = key.cast<std::string>();
+                QString* const to = what == "number" ? &pin.number : what == "name" ? &pin.name : what == "signal" ? &pin.signal : nullptr;
+                if (!to) {
+                    throw Error("A pin has a number, a name and a signal, not '" + what + "'.");
+                }
+                *to = q(py::str(text).cast<std::string>()).trimmed();
+            }
+        } else if (!item.is_none()) {
+            pin.name = q(py::str(item).cast<std::string>()).trimmed();
+        }
+        pins.push_back(std::move(pin));
+    }
+    return pins;
+}
+
+// The directions that were not given, from the places.
+void direct(const PyPart& part, doc::ConnectionParams& p, const py::object& direction, const py::object& up,
+            const std::optional<doc::PointRef>& picked, const std::optional<bool>& follow) {
+    const doc::BuildState& state = stateFor(part.part().model());
+    if (!direction.is_none()) {
+        p.out = headingOf(part, direction, follow);
+    } else if (picked && picked->isSet()) {
+        if (std::optional<doc::Heading> out = doc::outOf(*picked, state)) {
+            if (p.at.kind == doc::PointKind::Coordinates) {
+                doc::fix(*out, state);
+            }
+            p.out = *out;
+        } else {
+            throw Error("Say which way the wires leave: direction=\"Z\", three numbers, a face or an edge.");
+        }
+    }
+    p.up = up.is_none() ? doc::upFor(p, state) : headingOf(part, up, follow);
+}
+
+double roundness(const py::handle& value) {
+    if (py::isinstance<PyEdge>(value)) {
+        const BRepAdaptor_Curve c(value.cast<PyEdge>().shape);
+        return c.GetType() == GeomAbs_Circle ? 2.0 * c.Circle().Radius() : 0.0;
+    }
+    if (py::isinstance<PyFace>(value)) {
+        const BRepAdaptor_Surface s(value.cast<PyFace>().shape);
+        return s.GetType() == GeomAbs_Cylinder ? 2.0 * s.Cylinder().Radius() : 0.0;
+    }
+    return 0.0;
+}
+
+} // namespace
+
+void defineConnections(py::module_& m, py::class_<PyPart, PyDocument>& cls,
+                       PyFeature (*add)(const PyPart&, doc::Feature, const std::string&)) {
+    using namespace py::literals;
+    using doc::BuiltPin;
+    py::class_<BuiltPin>(m, "Pin", "One pin of a connection point.")
+        .def_property_readonly("number", [](const BuiltPin& p) { return u8(p.number); })
+        .def_property_readonly("name", [](const BuiltPin& p) { return u8(p.name); })
+        .def_property_readonly("signal", [](const BuiltPin& p) { return u8(p.signal); })
+        .def_property_readonly("position", [](const BuiltPin& p) { return tupleOf(p.at.XYZ()); }, "(x, y, z) in mm.")
+        .def("__repr__", [](const BuiltPin& p) { return "<Pin " + u8(p.number) + (p.name.isEmpty() ? "" : " " + u8(p.name)) + ">"; });
+    py::class_<PyConnection>(m, "Connection", "A connection point or a clip of a part, as it was when asked for.")
+        .def_readonly("name", &PyConnection::name)
+        .def_property_readonly("kind", [](const PyConnection& c) { return c.built.kind == doc::ConnectionKind::Clip ? "clip" : "pins"; }, "\"pins\" or \"clip\".")
+        .def_property_readonly("position", [](const PyConnection& c) { return tupleOf(c.built.axes.Location().XYZ()); }, "The first pin, or the middle of the clip: (x, y, z) in mm.")
+        .def_property_readonly("direction", [](const PyConnection& c) { return tupleOf(c.built.axes.Direction().XYZ()); }, "The way wires leave.")
+        .def_property_readonly("up", [](const PyConnection& c) { return tupleOf(c.built.axes.YDirection().XYZ()); })
+        .def_property_readonly("straight", [](const PyConnection& c) { return c.built.straight; }, "How far a wire runs straight, in mm.")
+        .def_property_readonly("largest", [](const PyConnection& c) -> py::object {
+            return c.built.largest > 0.0 ? py::object(py::float_(c.built.largest)) : py::object(py::none());
+        }, "The thickest bundle a clip holds, in mm, or None.")
+        .def_property_readonly("pins", [](const PyConnection& c) { return c.built.pins; }, "The pins in the order they are counted; none in a clip.")
+        .def("__repr__", [](const PyConnection& c) {
+            return "<Connection '" + c.name + "'" + (c.built.pins.empty() ? "" : ", " + std::to_string(c.built.pins.size()) + " pins") + ">";
+        });
+
+    cls.def("connection_point", [add](const PyPart& part, const py::object& at, const py::object& direction, const py::object& up,
+                                      const py::object& last, std::optional<int> perRow, int rows, const std::string& numbering,
+                                      int firstNumber, const py::object& pins, const py::object& straight, std::optional<bool> follow,
+                                      const std::string& name) {
+        doc::Feature f;
+        f.type = doc::FeatureType::Connection;
+        doc::ConnectionParams& p = f.connection;
+        std::optional<doc::PointRef> picked(std::in_place);
+        p.at = placeOf(part, at, follow, &*picked);
+        p.pins = pinsOf(pins);
+        p.rows = rows;
+        p.perRow = perRow ? *perRow : !last.is_none() && rows > 0 ? static_cast<int>((p.pins.size() + static_cast<size_t>(rows) - 1) / static_cast<size_t>(rows)) : 1;
+        if (!last.is_none()) {
+            if (doc::pinCount(p) < 2) {
+                throw Error("Say how many pins there are: per_row=8, and rows=2 if there is more than one row.");
+            }
+            p.corner = placeOf(part, last, follow);
+        } else if (doc::pinCount(p) > 1) {
+            throw Error("Give the pin in the far corner as well: last=(x, y, z), a face or an edge.");
+        }
+        const auto order = std::ranges::find(doc::pinOrderNames, numbering);
+        if (order == doc::pinOrderNames.end()) {
+            throw Error("Pins are numbered by \"rows\", \"zigzag\" or \"around\", not '" + numbering + "'.");
+        }
+        p.order = static_cast<doc::PinOrder>(order - doc::pinOrderNames.begin());
+        p.firstNumber = firstNumber;
+        p.straight = lengthOf(straight, part.get().units());
+        direct(part, p, direction, up, picked, follow);
+        return add(part, std::move(f), name);
+    }, "at"_a, "direction"_a = py::none(), py::kw_only(), "up"_a = py::none(), "last"_a = py::none(), "per_row"_a = py::none(),
+       "rows"_a = 1, "numbering"_a = "rows", "first_number"_a = 1, "pins"_a = py::none(), "straight"_a = 5.0,
+       "follow"_a = py::none(), "name"_a = "",
+       "Says where wires go into a connector, at a face, an edge, a reference point or (x, y, z). direction is the way they "
+       "leave (from the face or edge if not given), up squares the pins up. For more pins give the one in the far corner as "
+       "last, how many a row has and how many rows: numbering=\"rows\" counts row by row, \"zigzag\" from row to row, "
+       "\"around\" there and back like a chip. pins is a list with the name of each, or dicts with number, name and signal. "
+       "straight is how far a wire runs straight before it bends. follow=False keeps the numbers when the model changes; "
+       "that is what happens on a body from a file unless follow=True.")
+    .def("clip_point", [add](const PyPart& part, const py::object& at, const py::object& direction, const py::object& up,
+                             const py::object& largest, const py::object& straight, std::optional<bool> follow, const std::string& name) {
+        doc::Feature f;
+        f.type = doc::FeatureType::Connection;
+        doc::ConnectionParams& p = f.connection;
+        p.kind = doc::ConnectionKind::Clip;
+        std::optional<doc::PointRef> picked(std::in_place);
+        p.at = placeOf(part, at, follow, &*picked);
+        p.straight = lengthOf(straight, part.get().units());
+        p.largest = largest.is_none() ? roundness(at) : lengthOf(largest, part.get().units());
+        direct(part, p, direction, up, picked, follow);
+        return add(part, std::move(f), name);
+    }, "at"_a, "direction"_a = py::none(), py::kw_only(), "up"_a = py::none(), "largest"_a = py::none(), "straight"_a = 5.0,
+       "follow"_a = py::none(), "name"_a = "",
+       "Says where wires pass through a clip. largest is the thickest bundle it holds: the diameter of the round face or edge "
+       "given, unless you say another.")
+    .def("set_pins", [](const PyPart& part, const PyFeature& feature, const py::object& pins) {
+        if (!(feature.part == part) || feature.get().type != doc::FeatureType::Connection ||
+            feature.get().connection.kind == doc::ConnectionKind::Clip) {
+            throw Error("Choose a connection point of this part.");
+        }
+        const std::vector<doc::PinData> data = pinsOf(pins);
+        if (static_cast<int>(data.size()) > doc::pinCount(feature.get().connection)) {
+            throw Error("There are more names than pins.");
+        }
+        part.part().transact(QObject::tr("Pins of %1").arg(feature.get().name), [&](doc::PartModel& model) {
+            model.feature(feature.id)->connection.pins = data;
+            return true;
+        });
+    }, "connection"_a, "pins"_a, "Names the pins of a connection point again, as pins does in connection_point().")
+    .def_property_readonly("connections", [](const PyPart& part) {
+        const doc::PartModel& model = part.part().model();
+        std::vector<PyConnection> all;
+        for (const doc::BuiltConnection& c : model.connections) {
+            if (const doc::Feature* f = model.feature(c.id)) {
+                all.push_back({u8(f->name), c});
+            }
+        }
+        return all;
+    }, "The connection points and clips, with their pins worked out.");
+}
+
+} // namespace bl::python

@@ -116,6 +116,7 @@ add_library(bl_doc STATIC
     doc/Document.cpp         doc/Document.h
     doc/DocumentBase.cpp     doc/DocumentBase.h
     doc/JsonRefs.cpp         doc/JsonRefs.h
+    doc/Connection.cpp       doc/Connection.h
     doc/Rebuild.cpp          doc/Rebuild.h
     doc/EdgeProjection.cpp   doc/EdgeProjection.h
     doc/Surface.cpp          doc/Surface.h
@@ -227,6 +228,7 @@ add_library(bl_python STATIC
     python/ApiManufacturing.cpp
     python/ApiAnalysis.cpp
     python/ApiSheetMetal.cpp
+    python/ApiConnection.cpp
     python/ApiWeld.cpp
     python/ApiPlastic.cpp
     python/ApiSketch.cpp

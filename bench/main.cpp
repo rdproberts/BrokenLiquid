@@ -24,6 +24,7 @@
 #include "bench/BundleFixture.h"
 #include "bench/CanvasFixture.h"
 #include "bench/CircuitFixture.h"
+#include "bench/ConnectorFixture.h"
 #include "assembly/Urdf.h"
 #include "bench/BenchAssemblies.h"
 #include "spikes/copper/Fixture.h"

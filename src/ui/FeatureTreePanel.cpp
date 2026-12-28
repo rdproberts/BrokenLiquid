@@ -63,6 +63,8 @@ QString iconFor(const doc::Feature& f) {
     case doc::FeatureType::Scale: return QStringLiteral("scale-body");
     case doc::FeatureType::FaceEdit: return FaceEditCommand::icon(f.faceEdit.kind);
     case doc::FeatureType::Csys: return QStringLiteral("csys");
+    case doc::FeatureType::Connection:
+        return f.connection.kind == doc::ConnectionKind::Clip ? QStringLiteral("clip-point") : QStringLiteral("connection-point");
     case doc::FeatureType::Mirror: return QStringLiteral("mirror");
     case doc::FeatureType::Hole: return QStringLiteral("hole");
     case doc::FeatureType::Surface:

@@ -146,6 +146,16 @@ QString lost(kernel::RefStatus status, const QString& what) {
     }
 }
 
+// The axes of a coordinate system or a connection point.
+std::optional<gp_Ax3> frameOf(const doc::PartModel& part, const QUuid& feature) {
+    const auto find = [&](const auto& list) -> std::optional<gp_Ax3> {
+        const auto at = std::ranges::find(list, feature, [](const auto& item) { return item.id; });
+        return at == list.end() ? std::nullopt : std::optional(at->axes);
+    };
+    const auto axes = find(part.csystems);
+    return axes ? axes : find(part.connections);
+}
+
 } // namespace
 
 std::optional<gp_Ax3> datumAxes(const doc::PartModel& part, const doc::DatumRef& ref) {
@@ -157,11 +167,8 @@ std::optional<gp_Ax3> datumAxes(const doc::PartModel& part, const doc::DatumRef&
         }
         return {};
     }
-    for (const auto& system : part.csystems) {
-        if (system.id != ref.feature) {
-            continue;
-        }
-        const auto& a = system.axes;
+    if (const auto axes = frameOf(part, ref.feature)) {
+        const gp_Ax3& a = *axes;
         if (ref.element == "frame" || ref.element == "origin" || ref.element == "z" || ref.element == "xy") {
             return a;
         }
