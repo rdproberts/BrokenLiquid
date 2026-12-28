@@ -10,13 +10,13 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/rdproberts/BrokenLiquid/releases"><img src="docs/images/download-windows.svg" alt="Download for Windows" height="48"></a>
+  <a href="https://github.com/rdproberts/BrokenLiquid/releases/latest/download/BrokenLiquid-Setup.exe"><img src="docs/images/download-windows.svg" alt="Download for Windows" height="48"></a>
   &nbsp;
-  <a href="https://github.com/rdproberts/BrokenLiquid/releases"><img src="docs/images/download-linux.svg" alt="Download for Linux" height="48"></a>
+  <a href="https://github.com/rdproberts/BrokenLiquid/releases/latest"><img src="docs/images/download-linux.svg" alt="Download for Linux" height="48"></a>
 </p>
 
 <p align="center">
-  <sub>The first release is coming soon. Windows 10 and 11, Ubuntu, Debian and Fedora.</sub>
+  <sub>Windows 10 and 11, Ubuntu, Debian and Fedora. <a href="docs/INSTALL.md">How to install it</a></sub>
 </p>
 
 <p align="center">

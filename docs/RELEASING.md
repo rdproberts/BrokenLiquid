@@ -109,9 +109,8 @@ step 6) or one PC does; the ARM64 packages are built on a PC.
    the winget installer manifest against the published file. A maintainer can then submit
    the three validated manifests to the winget community repository under
    `manifests/b/BrokenLiquid/BrokenLiquid/<version>/`. Packaging never submits them.
-   With the first release, point the README's Windows button at
-   `releases/latest/download/BrokenLiquid-Setup.exe`, and take out the line under the buttons and the
-   note at the top of [INSTALL.md](INSTALL.md).
+   The README's Windows button and INSTALL.md download `BrokenLiquid-Setup.exe` of the latest release:
+   check both links from a browser that is not signed in.
 8. **Update feed.** The app's update check (off unless the user turned it on) reads the latest GitHub
    release: its tag is the version, its text what is shown. GitHub leaves drafts and releases marked as
    pre-release out of that, so a beta that people should be told about is published as an ordinary

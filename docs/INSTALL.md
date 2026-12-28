@@ -1,8 +1,5 @@
 # Installing BrokenLiquid
 
-> The first release is being prepared. The links and commands below work from then on; until then you
-> can [build it yourself](BUILDING.md).
-
 ## Windows
 
 **1. [Download BrokenLiquid-Setup.exe](https://github.com/rdproberts/BrokenLiquid/releases/latest/download/BrokenLiquid-Setup.exe)**
