@@ -230,6 +230,22 @@ Appearances appearanceLibrary(const QString& path) {
     return out;
 }
 
+std::array<Appearance, kernel::kPackageMaterials> packageAppearances() {
+    const Appearances all = appearanceLibrary();
+    std::array<Appearance, kernel::kPackageMaterials> out;
+    std::size_t i = 0;
+    for (const char* name : {"Rubber", "Maple", "Polished steel", "Aluminium"}) { // mould, ceramic, metal, marks
+        out[i++] = all.value(QLatin1String(name));
+    }
+    return out;
+}
+
+std::array<kernel::Rgb, kernel::kPackageMaterials> packageColors() {
+    std::array<kernel::Rgb, kernel::kPackageMaterials> out;
+    std::ranges::transform(packageAppearances(), out.begin(), [](const Appearance& a) { return kernel::Rgb{a.color.redF(), a.color.greenF(), a.color.blueF()}; });
+    return out;
+}
+
 QString saveAppearance(const QString& name, const Appearance& a, const QString& path) {
     if (name.trimmed().isEmpty()) {
         return QObject::tr("Give the appearance a name.");

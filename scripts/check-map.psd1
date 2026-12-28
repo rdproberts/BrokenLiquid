@@ -100,6 +100,7 @@
         @{ Files = '^src/sketch/(Svg|Dxf|SketchJson|LeftOut)\.'; Areas = 'sketch', 'files', 'making' }
         @{ Files = '^src/sketch/'; Areas = 'sketch', 'letters', 'model' }
 
+        @{ Files = '^src/kernel/PackageBody\.'; Areas = 'board' }
         @{ Files = '^src/kernel/(RoundMaker|Setback)\.'; Areas = 'model', 'rounds', 'letters', 'plastic' }
         @{ Files = '^src/kernel/(Emboss|Fonts|TextOrder)\.'; Areas = 'model', 'letters', 'drawing' }
         @{ Files = '^src/kernel/(Primitives|Dome|Rib|RibDome|SplitScale)\.'; Areas = 'model', 'solids' }

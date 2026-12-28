@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <numbers>
 
 namespace bl::board {
 namespace {
@@ -29,6 +30,7 @@ bool hasRows(PackageKind kind) { // leads on the sides, soldered to the surface
 bool isRound(PackageKind kind) { return kind == PackageKind::Quad || kind == PackageKind::NoLeadFour; } // on all four
 bool isNoLead(PackageKind kind) { return kind == PackageKind::NoLeadTwo || kind == PackageKind::NoLeadFour; }
 bool isTwoLead(PackageKind kind) { return kind == PackageKind::Chip || kind == PackageKind::Moulded; }
+bool isCylinder(PackageKind kind) { return kind == PackageKind::Upright || kind == PackageKind::Lying; }
 
 // The sizes of a pad and of the rows they are in, from the slides named in the header.
 struct Land {
@@ -50,6 +52,7 @@ public:
     Maker(const Package& package, Density density, const LandRules& rules)
         : p(package), m_density(static_cast<std::size_t>(density)), r(rules) {}
 
+    std::vector<LeadPlace> leads() && { return std::move(m_leads); }
     Footprint run() {
         check();
         m_out.name = p.name;
@@ -59,7 +62,9 @@ public:
         case PackageKind::Moulded: placeTwo(); break;
         case PackageKind::BallGrid: placeBalls(); break;
         case PackageKind::DualInLine:
-        case PackageKind::Header: placeHoles(); break;
+        case PackageKind::Header:
+        case PackageKind::Upright:
+        case PackageKind::Lying: placeHoles(); break;
         default: placeRows(); break;
         }
         for (const QString& place : p.without) {
@@ -102,7 +107,7 @@ private:
         if (p.pins < 1 || p.pins > kMostPins || p.pinsAcross < 0) {
             say(QObject::tr("The number of pins must be from 1 to %1.").arg(kMostPins));
         }
-        if (isTwoLead(p.kind)) {
+        if (isTwoLead(p.kind) || isCylinder(p.kind)) {
             if (p.pins != 2) {
                 say(QObject::tr("A package of this kind has two pins."));
             }
@@ -116,6 +121,12 @@ private:
         }
         if ((p.kind == PackageKind::SmallOutline || p.kind == PackageKind::Quad) && p.span.most <= p.bodyAcross.least) {
             say(QObject::tr("The leads end inside the body. Give the span from the end of one lead to the end of the lead opposite."));
+        }
+        if (p.kind == PackageKind::Upright && p.span.most + p.leadWidth.most > p.bodyAcross.most) {
+            say(QObject::tr("The leads come out beside the body. Check its diameter, and the distance of the holes."));
+        }
+        if (p.kind == PackageKind::Lying && 0.5 * (p.span.middle() - p.bodyAcross.most) < p.leadWidth.most) {
+            say(QObject::tr("The holes are too close to the body for leads that are bent down. Put them further apart."));
         }
         if (p.thermalAcross.given() != p.thermalAlong.given()) {
             say(QObject::tr("The thermal pad needs both sizes."));
@@ -135,6 +146,8 @@ private:
             const int columns = std::max(1, p.pinsAcross);
             across = across.given() ? across : Range((columns - 1) * headerAcross() + p.pitch);
             along = along.given() ? along : Range(p.pins / columns * p.pitch);
+        } else if (p.kind == PackageKind::Upright) {
+            along = across;
         }
         m_bodyX = 0.5 * across.middle();
         m_bodyY = 0.5 * along.middle();
@@ -145,7 +158,8 @@ private:
     double headerAcross() const { return p.span.given() ? p.span.middle() : p.pitch; }
 
     // Places are kept as they are, because a row that is rounded no longer has the pitch.
-    void addPad(QString number, double x, double y, double width, double height) {
+    void addPad(QString number, double x, double y, double width, double height, double angle, LeadPlace::Role role = LeadPlace::Role::Lead) {
+        m_leads.push_back({number, x, y, angle, role});
         Pad pad;
         pad.number = std::move(number);
         pad.at = {planar::fromMm(x), planar::fromMm(y)};
@@ -167,17 +181,23 @@ private:
 
     void placeTwo() {
         const bool small = p.kind == PackageKind::Chip && p.span.middle() < r.smallChip;
-        m_goals = goals(p.kind == PackageKind::Moulded ? LandRules::Inward : small ? LandRules::SmallChipEnd : LandRules::ChipEnd);
+        m_goals = goals(p.kind == PackageKind::Moulded ? (p.lead == LeadForm::Flat ? LandRules::FlatOut : LandRules::Inward)
+                        : small                        ? LandRules::SmallChipEnd
+                                                       : LandRules::ChipEnd);
         Land land = landOf(p.span, p.foot, p.leadWidth, m_goals, r);
         land.inner = std::max(land.inner, r.gap);
         for (int side : {-1, 1}) {
-            addPad(numberOf(side < 0 ? 1 : 2), side * middleOf(land), 0.0, 0.5 * (land.outer - land.inner), land.width);
+            addPad(numberOf(side < 0 ? 1 : 2), side * middleOf(land), 0.0, 0.5 * (land.outer - land.inner), land.width, side < 0 ? 180.0 : 0.0);
         }
     }
 
     void placeRows() {
         const bool round = isRound(p.kind), tab = p.tab.given();
-        const auto lead = isNoLead(p.kind) ? LandRules::Bottom : p.pitch <= r.finePitch ? LandRules::FineGull : LandRules::Gull;
+        const auto lead = isNoLead(p.kind)              ? LandRules::Bottom
+                          : p.lead == LeadForm::J       ? LandRules::Rolled
+                          : p.lead == LeadForm::Flat    ? LandRules::FlatOut
+                          : p.pitch <= r.finePitch      ? LandRules::FineGull
+                                                        : LandRules::Gull;
         m_goals = goals(lead);
         // Left, below, right, above: the way the numbers go.
         std::array<int, 4> counts{};
@@ -226,10 +246,13 @@ private:
                 }
                 const double along = (i - 0.5 * (counts[side] - 1)) * p.pitch;
                 switch (side) {
-                case 0: addPad(number, -middle, -along, length, width); break;
-                case 1: addPad(number, along, -middle, width, length); break;
-                case 2: addPad(number, middle, along, length, tab ? landOf(p.span, p.foot, p.tab, m_goals, r).width : width); break;
-                default: addPad(number, -along, middle, width, length); break;
+                case 0: addPad(number, -middle, -along, length, width, 180.0); break;
+                case 1: addPad(number, along, -middle, width, length, 270.0); break;
+                case 2:
+                    addPad(number, middle, along, length, tab ? landOf(p.span, p.foot, p.tab, m_goals, r).width : width, 0.0,
+                           tab ? LeadPlace::Role::Tab : LeadPlace::Role::Lead);
+                    break;
+                default: addPad(number, -along, middle, width, length, 90.0); break;
                 }
             }
         }
@@ -253,7 +276,7 @@ private:
                     m_leftOut << number;
                     continue;
                 }
-                addPad(number, (column - 0.5 * (columns - 1)) * p.pitch, (0.5 * (rows - 1) - row) * p.pitch, width, width);
+                addPad(number, (column - 0.5 * (columns - 1)) * p.pitch, (0.5 * (rows - 1) - row) * p.pitch, width, width, 0.0);
                 m_out.pads.back().shape = PadShape::Circle;
                 m_out.pads.back().corner = 0;
             }
@@ -270,10 +293,10 @@ private:
         if ((rows - 1) * p.pitch > 2.0 * m_mostY) {
             say(QObject::tr("The pins do not fit along the body. Check the pitch, and which side of the body is the longer one."));
         }
-        const double across = header ? headerAcross() : p.span.middle();
+        const double across = header ? headerAcross() : p.span.middle(), pitch = isCylinder(p.kind) ? across : p.pitch;
         const double other = p.leadThickness.given() ? p.leadThickness.most : header ? p.leadWidth.most : 0.0;
         const Length hole = outwards(std::hypot(p.leadWidth.most, other) + r.holeRoom[m_density]);
-        const double wanted = planar::toMm(hole) + 2.0 * r.ring[m_density], most = std::min(p.pitch, columns > 1 ? across : p.pitch) - r.gap;
+        const double wanted = planar::toMm(hole) + 2.0 * r.ring[m_density], most = std::min(pitch, columns > 1 ? across : pitch) - r.gap;
         const double width = std::min(wanted, most);
         if (width < planar::toMm(hole) + 0.1) {
             say(QObject::tr("The holes are too close to each other for pads round them."));
@@ -286,7 +309,7 @@ private:
             // A header is numbered row by row, a package down on the left and up on the right.
             const int i = place - 1, column = header ? i % columns : i / rows;
             const int row = header ? i / columns : column ? 2 * rows - 1 - i : i;
-            addPad(number, (column - 0.5 * (columns - 1)) * across, (0.5 * (rows - 1) - row) * p.pitch, width, width);
+            addPad(number, (column - 0.5 * (columns - 1)) * across, (0.5 * (rows - 1) - row) * p.pitch, width, width, header || column ? 0.0 : 180.0);
             Pad& pad = m_out.pads.back();
             pad.shape = m_out.pads.size() == 1 ? PadShape::Rectangle : PadShape::Circle;
             pad.corner = 0;
@@ -305,6 +328,7 @@ private:
         pad.size = {fine(w), fine(h)};
         pad.hasPaste = false; // but these windows
         m_out.pads << pad;
+        m_leads.push_back({pad.number, 0.0, 0.0, 0.0, LeadPlace::Role::Thermal});
         const auto windows = [&](double size) { return std::max(1, static_cast<int>(std::ceil(size / r.pasteWindow - 1e-6))); };
         const int across = windows(w), along = windows(h);
         const Length halfW = fine(0.5 * w / across * std::sqrt(r.pasteShare)), halfH = fine(0.5 * h / along * std::sqrt(r.pasteShare));
@@ -379,8 +403,32 @@ private:
             for (double way : {y, -y}) {
                 line(LayerKind::Silkscreen, {fine(-end), fine(way)}, {fine(x), fine(way)}, r.printWidth);
             }
+        } else if (p.kind == PackageKind::Upright) {
+            // Round the body, with a gap where a pad is too near.
+            const double at = -planar::toMm(one.at.x), away = padX * std::sqrt(2.0) + r.printGap + half; // pad 1 is square
+            const double turn = (square(x) + square(at) - square(away)) / (2.0 * x * at);
+            const double open = turn >= 1.0 ? 0.0 : std::acos(std::max(turn, 0.0)) * 180.0 / std::numbers::pi;
+            const auto arc = [&](double from, double sweep) {
+                m_out.prints << Print{{LayerKind::Silkscreen}, PrintArc{{}, fine(x), planar::fromMm(r.printWidth), from, sweep}};
+            };
+            if (open > 0.0) {
+                arc(open, 180.0 - 2.0 * open);
+                arc(180.0 + open, 180.0 - 2.0 * open);
+            } else {
+                arc(0.0, 360.0);
+            }
+            if (p.polarised) {
+                m_dot = Point{fine(-std::max(x + half, at + padX) - r.printGap - 0.5 * kDot), 0};
+                m_out.pinOne = m_dot;
+                line(LayerKind::Silkscreen, *m_dot, *m_dot, kDot);
+            }
         } else {
-            if (!isTwoLead(p.kind)) { // a dot above pin 1, where the body does not hide it
+            if (p.kind == PackageKind::Lying && p.polarised) { // the ring on the body
+                const Length ring = fine(-0.6 * m_bodyX);
+                m_out.pinOne = Point{ring, 0};
+                line(LayerKind::Silkscreen, {ring, fine(-y)}, {ring, fine(y)}, r.printWidth);
+            }
+            if (!isTwoLead(p.kind) && !isCylinder(p.kind)) { // a dot above pin 1, where the body does not hide it
                 const double at = planar::toMm(one.at.x), above = planar::toMm(one.at.y) + padY + r.printGap + 0.5 * kDot;
                 const bool beside = std::abs(at) - 0.5 * kDot >= x + half + 0.1;
                 m_dot = Point{one.at.x, fine(beside ? above : std::max(above, y + half + 0.1 + 0.5 * kDot))};
@@ -395,10 +443,14 @@ private:
         }
 
         // The body as it is, with a corner cut at pin 1, for people who put the parts on.
-        const Length bx = fine(m_bodyX), by = fine(m_bodyY), cut = isTwoLead(p.kind) && !mark ? 0 : fine(std::min(1.0, 0.5 * std::min(m_bodyX, m_bodyY)));
+        const Length bx = fine(m_bodyX), by = fine(m_bodyY), cut = (isTwoLead(p.kind) || isCylinder(p.kind)) && !mark ? 0 : fine(std::min(1.0, 0.5 * std::min(m_bodyX, m_bodyY)));
         QList<Point> body{{bx, by}, {bx, -by}, {-bx, -by}, {-bx, by - cut}, {-bx + cut, by}};
         if (!cut) {
             body.pop_back();
+        }
+        if (p.kind == PackageKind::Upright) {
+            m_out.prints << Print{{LayerKind::Notes}, PrintArc{{}, bx, planar::fromMm(kNoteWidth)}};
+            body.clear();
         }
         for (qsizetype i = 0; i < body.size(); ++i) {
             line(LayerKind::Notes, body[i], body[(i + 1) % body.size()], kNoteWidth);
@@ -416,9 +468,9 @@ private:
 
     void describe() {
         m_out.body.name = p.name;
-        m_out.body.height = p.height.most;
+        m_out.body.height = p.kind == PackageKind::Lying ? p.bodyAlong.most : p.height.most;
         const auto mm = [](double x) { return QString::number(x, 'f', 2); };
-        m_out.description = isTwoLead(p.kind)
+        m_out.description = isTwoLead(p.kind) || isCylinder(p.kind)
                                 ? QObject::tr("Body %1 × %2 mm").arg(mm(2.0 * m_bodyX), mm(2.0 * m_bodyY))
                                 : QObject::tr("%1 pins, pitch %2 mm, body %3 × %4 mm").arg(m_out.pads.size() - (p.thermalAcross.given() ? 1 : 0)).arg(mm(p.pitch), mm(2.0 * m_bodyX), mm(2.0 * m_bodyY));
     }
@@ -431,10 +483,11 @@ private:
     int m_last = 0;
     QStringList m_leftOut;
     std::optional<Point> m_dot;
+    std::vector<LeadPlace> m_leads;
     Footprint m_out;
 };
 
-constexpr std::array<const char*, LandRules::kLeads> kLeadNames{"gull-wing", "fine-gull-wing", "chip", "small-chip", "bottom", "inward", "ball", "hole"};
+constexpr std::array<const char*, LandRules::kLeads> kLeadNames{"gull-wing", "fine-gull-wing", "chip", "small-chip", "bottom", "inward", "ball", "hole", "j", "flat"};
 constexpr std::array<const char*, 3> kDensityNames{"compact", "normal", "generous"};
 
 struct RuleNumber {
@@ -492,6 +545,11 @@ QList<PackageField> fieldsOf(PackageKind kind) {
     case PackageKind::Header:
         return {width, {&P::leadThickness, QObject::tr("Lead thickness"), false}, {&P::span, QObject::tr("From row to row"), false},
                 {&P::bodyAcross, across.name, false}, {&P::bodyAlong, along.name, false}, height};
+    case PackageKind::Upright:
+        return {{&P::span, QObject::tr("From hole to hole"), true}, {&P::leadWidth, QObject::tr("Lead diameter"), true}, {&P::bodyAcross, QObject::tr("Body diameter"), true}, height};
+    case PackageKind::Lying:
+        return {{&P::span, QObject::tr("From hole to hole"), true}, {&P::leadWidth, QObject::tr("Lead diameter"), true}, {&P::bodyAcross, QObject::tr("Length of the body"), true},
+                {&P::bodyAlong, QObject::tr("Body diameter"), true}};
     }
     return {};
 }
@@ -554,6 +612,13 @@ LandRules landRulesFrom(const json& j) {
 }
 
 Footprint footprintOf(const Package& package, Density density, const LandRules& rules) { return Maker(package, density, rules).run(); }
+
+std::vector<LeadPlace> leadsOf(const Package& package) {
+    const LandRules rules;
+    Maker maker(package, Density::Normal, rules);
+    maker.run();
+    return std::move(maker).leads();
+}
 
 QString ballRow(int row) {
     static constexpr QLatin1StringView letters("ABCDEFGHJKLMNPRTUVWY");

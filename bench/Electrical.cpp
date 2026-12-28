@@ -162,6 +162,25 @@ add("board.layout-file", "Write and read a board with 50,000 tracks", [](Run& r)
     r.check(back.ok && back.design.layout == design.layout, "The file does not hold the same board");
 });
 
+add("board.package-bodies", "3D bodies of 30 kinds of packages, on 500 places", [](Run& r) {
+    const auto packages = bench::thirtyPackages();
+    std::vector<TopoDS_Shape> placed;
+    r.time([&] {
+        std::vector<kernel::PackageBody> kinds;
+        for (const board::Package& p : packages) {
+            kinds.push_back(kernel::packageBody(board::formOf(p)));
+            kernel::triangulate(kinds.back().shape.shape, 0.05, 0.5);
+        }
+        placed.clear();
+        for (std::size_t i = 0; i < 500; ++i) {
+            gp_Trsf at;
+            at.SetTranslation(gp_Vec(20.0 * static_cast<double>(i % 25), 20.0 * static_cast<double>(i / 25), 0.0));
+            placed.push_back(kinds[i % kinds.size()].shape.shape.Moved(TopLoc_Location(at)));
+        }
+    });
+    r.check(placed.size() == 500 && placed[0].IsPartner(placed[30]), "The bodies are not shared");
+});
+
 add("route.bundles", "Size 100 different bundles of up to 12 wires", [](Run& r) {
     const auto bundles = bench::bundles();
     double sum = 0;
