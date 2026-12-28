@@ -1,0 +1,54 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 780 616">
+  <title>One channel, three proposals</title>
+  <desc>Eight tracks connect fixed terminals. Two vias travel with their tracks.
+    When the sixth track is locked the entire proposal is discarded.</desc>
+  <defs>
+    <g id="terminals" fill="#15385a">
+      <circle cx="24" cy="0" r="3"/><circle cx="24" cy="480" r="3"/>
+      <circle cx="34" cy="0" r="3"/><circle cx="34" cy="480" r="3"/>
+      <circle cx="44" cy="0" r="3"/><circle cx="44" cy="480" r="3"/>
+      <circle cx="55" cy="0" r="3"/><circle cx="55" cy="480" r="3"/>
+      <circle cx="65" cy="0" r="3"/><circle cx="65" cy="480" r="3"/>
+      <circle cx="75" cy="0" r="3"/><circle cx="75" cy="480" r="3"/>
+      <circle cx="85" cy="0" r="3"/><circle cx="85" cy="480" r="3"/>
+      <circle cx="95" cy="0" r="3"/><circle cx="95" cy="480" r="3"/>
+    </g>
+    <g id="original">
+      <path d="M24 0V480 M34 0V480 M44 0V480 M55 0V480 M65 0V480 M75 0V480 M85 0V480 M95 0V480" fill="none" stroke="currentColor" stroke-width="2.4"/>
+      <g fill="currentColor"><circle cx="44" cy="240" r="4"/><circle cx="85" cy="240" r="4"/></g>
+    </g>
+    <path id="advance" d="M0 240l22 -22H115" stroke-width="3" fill="none"/>
+  </defs>
+  <rect width="780" height="616" rx="12" fill="#f4f8fc"/>
+  <g font-family="sans-serif" fill="#15385a" font-size="18" font-weight="bold">
+    <text x="32" y="37">At rest</text>
+    <text x="272" y="37">Preview</text>
+    <text x="534" y="37">Blocked</text>
+  </g>
+  <path d="M236 24V590M505 24V590" stroke="#c3d5e2"/>
+  <g transform="translate(62 70)">
+    <use xlink:href="#original" color="#087f93"/>
+    <use xlink:href="#terminals"/>
+  </g>
+  <g transform="translate(281 70)">
+    <use xlink:href="#original" color="#cedce7"/>
+    <path stroke="#087f93" stroke-width="2.4" fill="none" stroke-linejoin="round"
+          d="M24 0l96 96V384L24 480 M34 0l91 91V389L34 480 M44 0l88 88V392L44 480 M55 0l84 84V396L55 480 M65 0l79 79V401L65 480 M75 0l74 74V406L75 480 M85 0l71 71V409L85 480 M95 0l68 68V412L95 480"/>
+    <g fill="#087f93"><circle cx="132" cy="240" r="4"/><circle cx="156" cy="240" r="4"/></g>
+    <use xlink:href="#terminals"/>
+    <use xlink:href="#advance" stroke="#c55215"/>
+    <circle cx="115" cy="218" r="3.5" fill="#c55215"/>
+  </g>
+  <g transform="translate(559 70)">
+    <use xlink:href="#original" color="#087f93"/>
+    <path d="M75 0V480" stroke="#b03a35" stroke-width="3.2"/>
+    <use xlink:href="#terminals"/>
+    <use xlink:href="#advance" stroke="#c55215" stroke-dasharray="5 5"/>
+    <path d="M110 213l10 10m0 -10l-10 10" stroke="#b03a35" stroke-width="3"/>
+  </g>
+  <g font-family="sans-serif" fill="#15385a" font-size="14">
+    <text x="32" y="587">Fixed ends and two vias</text>
+    <text x="272" y="587">All eight move to the right</text>
+    <text x="534" y="587">Sixth track locked. No change.</text>
+  </g>
+</svg>
