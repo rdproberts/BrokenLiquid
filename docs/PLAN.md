@@ -1422,6 +1422,7 @@ from PCB (Gerber) files as sketches. **M**
 | 5 | Installer technology | Inno Setup for v1 |
 | 6 | Code-signing route and budget | Azure Artifact Signing if eligible, else OV certificate |
 | 7 | Distribution channel | Own website / GitHub Releases for v1 |
+| 8 | Circuit boards: our own design tools, or exchange with other programs? | **Decided 2026-12-22: our own, built from the ground up**, after 1.0. The plan is [ELECTRICAL.md](ELECTRICAL.md). It adds the file types `.blpcb` and `.blelec` (check for clashes, as in 3) |
 
 ---
 

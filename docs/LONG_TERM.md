@@ -42,8 +42,8 @@ A few patterns stand out:
 - Simulation is the most common add-on. The basic level is a guided stress check on a single part.
   Higher levels add vibration, buckling, heat, drop tests and fatigue, then nonlinear materials
   and dynamics. Flow and plastic moulding are usually separate products.
-- Electrical work splits three ways: schematics, cables and harnesses routed through the 3D
-  assembly, and exchanging board outlines with PCB software.
+- Electrical work splits four ways: schematics, circuit board layout, cables and harnesses routed
+  through the 3D assembly, and fitting boards into their housings.
 - Pipes, tubes, ducts and cables are really the same problem: a path through an assembly, filled
   with standard parts, with rules for bends and drawings generated from it.
 - A lot of work is still done in 2D (layouts, schematics, floor plans, shop drawings), with
@@ -51,7 +51,7 @@ A few patterns stand out:
 - Newer tools stand out more for workflow than for any single feature: branching and merging
   designs, writing your own features, and having CAM or electronics in the same program.
 
-Almost all the heavy engines (meshing, FEA, CFD, dynamics, toolpaths, PCB design, rendering)
+Almost all the heavy engines (meshing, FEA, CFD, dynamics, toolpaths, rendering)
 already exist as open-source projects. What's missing is a friendly, local desktop that connects
 them to a parametric model, and that's where BrokenLiquid could help.
 
@@ -61,8 +61,10 @@ These sit on top of the v1 principles in PLAN.md §1.
 
 1. **Modules, not a monolith.** Each track is its own workspace that plugs its commands, document
    types and panels into the existing command registry. If one track stalls, the rest carry on.
-2. **Work with good tools rather than rebuild them.** For PCB layout, 3D-printing slicers and
-   film-quality rendering, we exchange files cleanly with existing open-source programs.
+2. **Work with good tools rather than rebuild them.** For 3D-printing slicers and film-quality
+   rendering, we exchange files cleanly with existing open-source programs. Circuit boards are the
+   exception, decided on 22 December 2026: we build that ourselves (T2), because the board and its
+   housing should share one outline instead of exchanging copies.
 3. **Heavy engines run as separate programs.** Solvers and meshers talk to BrokenLiquid through
    files or pipes. That keeps GPL code out of our own executable (PLAN.md §5.5), and a solver crash
    can't take your model down with it.
@@ -83,7 +85,7 @@ L = 1 to 3 months, XL = more than 3 months for one developer).
 | # | Track | First useful step | Needs | Tier | Size |
 |---|---|---|---|---|---|
 | T1 | Simulation | Stress check on a single part, results shown on the model | Parts, materials, mass properties | C | XL |
-| T2 | Electrical and electronics | Bring in a PCB as a component and keep its outline in sync | Assemblies, STEP | C | L to XL |
+| T2 | Electrical and electronics | Bring in a PCB as a component and keep its outline in sync | Assemblies, STEP | B to C | XL |
 | T3 | Pipes, tubes, ducts and cables | Tube along a 3D sketch with fittings and a cut list | Assemblies, 3D sketch, standard parts | C | XL |
 | T4 | 2D drafting | A `.bldraft` document with layers, blocks, dimensions and DXF/DWG | Drawing code, 2D solver | C | XL |
 | T5 | Manufacturing | 2.5D milling from model faces with a toolpath preview | Parts, face naming | C | XL |
@@ -131,19 +133,27 @@ cabinet layouts and reports. A 3D side that routes wires and harnesses through t
 sends the lengths back to the schematic and flattens the harness for a drawing. Board outlines,
 keep-outs and component heights going back and forth with PCB software (STEP, IDF, IDX).
 
-| Step | What | Size |
+**The plan is [ELECTRICAL.md](ELECTRICAL.md)**, approved on 22 December 2026 and not started. It covers the
+housing, our own circuit board design, wiring, machine schematics and control panels, with 235 features in 21
+steps. In outline:
+
+| Steps | What | Size |
 |---|---|---|
-| E1 | Bring in a PCB as a special component (STEP plus outline and holes), reload it when the board changes, and export the outline and keep-outs back as DXF/IDF | L |
-| E2 | Simple cable and wire routing with clips, lengths in the BOM | L |
-| E3 | A schematic document: symbols, wires, automatic numbering, terminals, reports | XL |
-| E4 | Link the schematic to 3D: route harnesses from the connections and make flattened harness drawings | XL |
-| No | Our own PCB layout or circuit simulator. Dedicated open-source PCB tools already do this well | - |
+| EL0, EL1 | Groundwork, and boards from any program fitted into their housing | L |
+| BD0 to BD4 | Our own circuit boards: schematic, components, layout, 3D view and files for the factory | XL |
+| EL2 to EL4 | Cables, connection list, harnesses, harness drawings and the wiring diagram | XL |
+| BD5 | Push-and-shove routing, pairs and matched lengths | XL |
+| EL5 to EL7 | Machine schematics, linked to 3D, and control panels | XL |
+| BD6 to BD9, EL8 to EL10 | More kinds of board, exchange formats, autorouter, simulation, more for harnesses and panels, buildings | XL each, or close to it |
 
-**Formats:** STEP, IDF 3.0 and IDX (check its terms). Circuit simulation, if needed, through
-ngspice inside the PCB tool.
+Earlier versions of this file had four steps: E1 is now EL1, E2 is EL2, E3 is BD1 and EL5, and E4 is split over
+EL3, EL4 and EL6.
 
-**Watch out for:** electrical standards (IEC 81346, IEC 60617, NFPA 79) and symbol libraries are
-big jobs. Start with E1 and E2, which are mechanical problems.
+**Formats:** Gerber and drill files out; STEP, IDF, IDX and documented board files in. The circuit simulator is
+our own (BD9).
+
+**Watch out for:** electrical standards (IEC 81346, IEC 60617, NFPA 79) and symbol libraries are big jobs, and
+GPL routing code must stay out of an MIT program. ELECTRICAL.md has the full list of risks.
 
 ### T3 Pipes, tubes, ducts and cables
 
@@ -157,7 +167,7 @@ add P&ID diagrams linked to the 3D model.
 | R1 | Tube along a 3D sketch with a bend radius check, a cut list with lengths and angles, and a bend table for a tube bender | L |
 | R2 | Pipe routes with fittings from a library, connection points on parts, automatic elbows | XL |
 | R3 | Isometric piping drawings and spool sheets | L |
-| R4 | A P&ID or schematic that drives the 3D route (shares the editor from E3) | XL |
+| R4 | A P&ID or schematic that drives the 3D route (shares the schematic editor from BD1) | XL |
 
 **Needs:** 3D sketches, the standard parts library and assembly features from FUTURE_FEATURES.md.
 Weldment profiles use the same "profile along a path" code.
@@ -283,7 +293,8 @@ open-source included.
 
 **Our position:** not a goal. We'll make sure parts and assemblies export cleanly to IFC (through
 IfcOpenShell) so equipment can be dropped into building models, and the 2D workspace (T4) should
-be fine for simple floor and site plans. We can revisit this if people ask for it.
+be fine for simple floor and site plans. The electrics of a building on its floor plan are step EL10
+of T2. We can revisit the rest if people ask for it.
 
 ## 5. Rough order
 
@@ -291,13 +302,16 @@ This carries on from the order at the end of FUTURE_FEATURES.md (v1.1 to v2.x).
 
 | Version | Focus | Steps |
 |---|---|---|
+| After 1.0 | Boards, housings and wiring | EL0-EL1 (boards in their housing, can be a 1.x release), then BD0-BD4 (our own boards) and EL2-EL4 (cables and harnesses) |
 | v3 | Checking and automating designs | S1-S2 (stress, vibration, heat), A1-A3 (rules, custom features, first calculators), C1 (viewer), M1-M2 (3D printing, inspection balloons) |
-| v4 | Things that run through assemblies | R1-R3 (tube, pipe, isometrics), E1-E2 (PCB in the enclosure, cables), S3-S4 (assembly contact, motion), V1-V2 (history, branches) |
+| v4 | Things that run through assemblies | R1-R3 (tube, pipe, isometrics; R1 shares its code with EL2 and can follow it), BD5 (faster board routing), EL5-EL7 (machine schematics, panels), S3-S4 (assembly contact, motion), V1-V2 (history, branches) |
 | v5 | Making and showing | M3-M4 (2.5D CAM and simulation), C2-C3 (instructions, rendering), D1-D3 (2D drafting), N1-N2 (direct editing, mesh bodies) |
-| Someday | Long shots | S5-S7 (fatigue, flow, optimisation), E3-E4 (schematics, harnesses), N3-N5 (freeform, scans, generative), V3-V4, AI features |
+| Someday | Long shots | S5-S7 (fatigue, flow, optimisation), BD6-BD9 and EL8-EL10 (the later electrical steps), N3-N5 (freeform, scans, generative), V3-V4, AI features |
 
 The order favours tracks that build on what BrokenLiquid will already have (the Python API, face
-naming, assemblies and drawings) and that existing open-source engines make realistic.
+naming, assemblies and drawings) and that existing open-source engines make realistic. The electrical
+track is large enough to compete with the others and with v1.x and v2 for the same time; how they share
+it is decided when 1.0 is out.
 
 ## 6. Open-source tools we could use
 
@@ -324,7 +338,6 @@ programs (PLAN.md §5.4 and §5.5).
 | Freeform | OpenSubdiv | Apache-2.0 | Subdivision surfaces |
 | Geometry | CGAL | GPL / LGPL per module | Mesh processing |
 | Point clouds | Open3D | MIT | Working with scans |
-| Circuits | ngspice | BSD-3 | Circuit simulation, through PCB tools |
 | Buildings | IfcOpenShell | LGPL-3 | IFC export |
 | 2D | LibreDWG | GPL-3 | DWG, separate process (or the commercial ODA SDK) |
 | Rendering | Embree, OSPRay, Cycles | Apache-2.0 | Path tracing |
