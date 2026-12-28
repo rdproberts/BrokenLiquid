@@ -27,6 +27,12 @@ add("board.idf", "Write and read an IDF pair with 500 placements", [](Run& r) {
     r.time([&] { result = board::idf::read(board::idf::write(original)); });
     r.check(result == original, "IDF records changed during exchange");
 });
+add("fabrication.gerber", "Write a layer of 50,000 strokes", [](Run& r) {
+    const auto layer = bench::strokeLayer();
+    std::string text;
+    r.time([&] { text = fabrication::gerber::write(layer); });
+    r.check(bench::allStrokes(text), "Missing Gerber strokes or extra apertures");
+});
 add("assembly.bom-length", "Group 1,000 cuts of ten kinds of stock", [](Run& r) {
     std::vector<assembly::BomLength> cuts;
     for (int i = 0; i < 1000; ++i) {

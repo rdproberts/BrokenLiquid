@@ -36,6 +36,7 @@
 #include "doc/Board.h"
 #include "bench/BoardRead.h"
 #include "bench/IdfModel.h"
+#include "bench/GerberModel.h"
 #include "doc/PartFile.h"
 #include "drawing/AutoDrawing.h"
 #include "drawing/DrawingRebuild.h"

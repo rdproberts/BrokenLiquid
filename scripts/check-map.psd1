@@ -63,6 +63,7 @@
         electrical = @{ Tests = 'Electrical*.*' }
         route      = @{ Tests = 'Route*.*'; Bench = 'route.' }
         board      = @{ Tests = 'Board*.*' }
+        fabrication = @{ Tests = 'Fabrication*.*' }
 
         python    = @{ Tests = 'Python.*'; Cases = 'scripting' }
         assistant = @{ Tests = 'Mcp.*', 'Assistant.*' }
@@ -145,7 +146,8 @@
         @{ Files = '^src/planar/'; Areas = 'planar', 'board' }
         @{ Files = '^src/electrical/'; Areas = 'electrical', 'board' }
         @{ Files = '^src/route/'; Areas = 'route', 'electrical' }
-        @{ Files = '^src/(board|fabrication)/'; Areas = 'board' }
+        @{ Files = '^src/board/'; Areas = 'board' }
+        @{ Files = '^src/fabrication/'; Areas = 'fabrication', 'board' }
         @{ Files = '^src/exchange/'; Areas = 'exchange', 'web' }
         @{ Files = '^src/shell/'; Areas = 'files' }
 
