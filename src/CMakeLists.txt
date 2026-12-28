@@ -90,6 +90,25 @@ target_link_libraries(bl_kernel PUBLIC bl::core bl::occt bl::sketch
             Freetype::Freetype) # letter outlines (Fonts.cpp)
 set_target_properties(bl_kernel PROPERTIES AUTOMOC OFF)
 
+# --- electrical design and circuit boards (docs/ELECTRICAL.md 5.12) ------------------------------------
+# A folder of these takes in every file it holds, so that work on several parts of it at once does not
+# meet in this list. A folder with no sources yet is a library with nothing in it.
+function(bl_add_folder name)
+    file(GLOB_RECURSE sources CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/${name}/*.cpp ${CMAKE_CURRENT_SOURCE_DIR}/${name}/*.h)
+    if(sources)
+        add_library(bl_${name} STATIC ${sources})
+        target_link_libraries(bl_${name} PUBLIC ${ARGN})
+    else()
+        add_library(bl_${name} INTERFACE)
+        target_link_libraries(bl_${name} INTERFACE ${ARGN})
+    endif()
+    add_library(bl::${name} ALIAS bl_${name})
+endfunction()
+bl_add_folder(planar bl::core)                    # copper geometry in whole nanometres
+bl_add_folder(route bl::core Eigen3::Eigen)       # paths, bundles, lengths, flattening
+bl_add_folder(fabrication bl::planar Qt6::Core)   # files for the board factory: writers, and readers in read/
+set_target_properties(bl_planar bl_route bl_fabrication PROPERTIES AUTOMOC OFF)
+
 # --- doc: documents, their models and undo history ---------------------------------------------------
 add_library(bl_doc STATIC
     doc/Archive.cpp          doc/Archive.h
@@ -187,6 +206,9 @@ add_library(bl_drawing STATIC
 add_library(bl::drawing ALIAS bl_drawing)
 target_link_libraries(bl_drawing PUBLIC bl::assembly)
 
+bl_add_folder(electrical bl::drawing bl::route)                       # wiring projects, symbols, schematic pages
+bl_add_folder(board bl::electrical bl::planar bl::fabrication)        # board designs: circuit, parts, layout, rules
+
 # --- python: scripts, headless runs --------------------------------------------------------------------
 add_library(bl_python STATIC
     python/Api.cpp           python/Api.h
@@ -207,7 +229,7 @@ add_library(bl_python STATIC
     python/Host.cpp          python/Host.h
     python/Interpreter.cpp   python/Interpreter.h)
 add_library(bl::python ALIAS bl_python)
-target_link_libraries(bl_python PUBLIC bl::drawing PRIVATE pybind11::embed)
+target_link_libraries(bl_python PUBLIC bl::drawing bl::board PRIVATE pybind11::embed)
 if(NOT MSVC)
     set_target_properties(bl_python PROPERTIES CXX_VISIBILITY_PRESET hidden) # as pybind11's own types are
 endif()
@@ -353,6 +375,9 @@ add_library(bl_ui STATIC
     ui/AssistantPanel.cpp    ui/AssistantPanel.h
     ui/PythonConsole.cpp     ui/PythonConsole.h)
 add_library(bl::ui ALIAS bl_ui)
+file(GLOB_RECURSE electrical_ui CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/ui/electrical/*.cpp ${CMAKE_CURRENT_SOURCE_DIR}/ui/electrical/*.h
+     ${CMAKE_CURRENT_SOURCE_DIR}/ui/board/*.cpp ${CMAKE_CURRENT_SOURCE_DIR}/ui/board/*.h)
+target_sources(bl_ui PRIVATE ${electrical_ui})
 target_link_libraries(bl_ui PUBLIC bl::render bl::drawing bl::python bl::mcp Qt6::Widgets Qt6::Svg Qt6::Concurrent
     PRIVATE Qt6::PrintSupport Qt6::Network bl::bench_models)
 if(MSVC)

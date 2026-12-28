@@ -58,6 +58,11 @@
         views     = @{ Tests = 'DrawingViews.*', 'DrawingCurves.*'; Cases = 'drawing_slow_*' } # how lines are found
         drawing   = @{ Tests = 'Drawing*', 'Configuration.*'; Cases = 'drawing'; Bench = 'drawing.' }
 
+        # Electrical design and circuit boards (docs/ELECTRICAL.md): suites are named after the folder of src they test.
+        planar     = @{ Tests = 'Planar*.*' }
+        electrical = @{ Tests = 'Electrical*.*' }
+        board      = @{ Tests = 'Board*.*' }
+
         python    = @{ Tests = 'Python.*'; Cases = 'scripting' }
         assistant = @{ Tests = 'Mcp.*', 'Assistant.*' }
         view      = @{ Tests = 'Rendering.*', 'Navigation.*', 'Controller.*'; Bench = 'render.'; App = $true }
@@ -131,6 +136,10 @@
         @{ Files = '^src/assembly/'; Areas = 'assembly', 'motion' }
         @{ Files = '^src/drawing/(Projection|Curves|LineWork)\.'; Areas = 'drawing', 'views' }
         @{ Files = '^src/drawing/'; Areas = 'drawing' }
+        @{ Files = '^src/planar/'; Areas = 'planar', 'board' }
+        @{ Files = '^src/electrical/'; Areas = 'electrical', 'board' }
+        @{ Files = '^src/route/'; Areas = 'electrical' }
+        @{ Files = '^src/(board|fabrication)/'; Areas = 'board' }
         @{ Files = '^src/exchange/'; Areas = 'exchange', 'web' }
         @{ Files = '^src/shell/'; Areas = 'files' }
 
