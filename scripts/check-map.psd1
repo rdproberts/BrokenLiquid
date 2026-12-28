@@ -61,6 +61,7 @@
         # Electrical design and circuit boards (docs/ELECTRICAL.md): suites are named after the folder of src they test.
         planar     = @{ Tests = 'Planar*.*' }
         electrical = @{ Tests = 'Electrical*.*' }
+        route      = @{ Tests = 'Route*.*'; Bench = 'route.' }
         board      = @{ Tests = 'Board*.*' }
 
         python    = @{ Tests = 'Python.*'; Cases = 'scripting' }
@@ -86,6 +87,7 @@
         @{ Files = '^resources/stock-sections'; Areas = 'weld' }
         @{ Files = '^resources/appearances'; Areas = 'view' }
         @{ Files = '^resources/help/'; Areas = 'assistant' }
+        @{ Files = '^resources/electrical/'; Areas = 'electrical' }
         @{ Files = '^src/ui/CommandBar|^resources/themes/|^resources/icons/more\.svg$'; Areas = 'commandBar' }
         @{ Files = '^resources/'; Areas = @() }
         @{ Files = '^web/'; Areas = 'web' }
@@ -124,6 +126,7 @@
         @{ Files = '^src/doc/PatternLayout\.'; Areas = 'model', 'patterns', 'assembly' }
         @{ Files = '^src/doc/(HoleTables|ThreadTables)\.'; Areas = 'model', 'holes', 'standard' }
         @{ Files = '^src/doc/(Configurations|Equations)\.'; Areas = 'model', 'equations', 'files' }
+        @{ Files = '^src/doc/Csv\.'; Areas = 'equations', 'electrical' }
         @{ Files = '^src/doc/(Archive|Autosave|PartFile|JsonRefs|StoredBuild|Thumbnail|PartSnapshot)\.'; Areas = 'model', 'files', 'equations', 'assembly' }
         @{ Files = '^src/doc/PartExchange\.'; Areas = 'model', 'exchange', 'meshes' }
         @{ Files = '^src/doc/EdgeProjection\.'; Areas = 'model', 'sketch', 'naming' }
@@ -139,7 +142,7 @@
         @{ Files = '^src/drawing/'; Areas = 'drawing' }
         @{ Files = '^src/planar/'; Areas = 'planar', 'board' }
         @{ Files = '^src/electrical/'; Areas = 'electrical', 'board' }
-        @{ Files = '^src/route/'; Areas = 'electrical' }
+        @{ Files = '^src/route/'; Areas = 'route', 'electrical' }
         @{ Files = '^src/(board|fabrication)/'; Areas = 'board' }
         @{ Files = '^src/exchange/'; Areas = 'exchange', 'web' }
         @{ Files = '^src/shell/'; Areas = 'files' }

@@ -1165,7 +1165,12 @@ value as a setting.
 **Methods**
 
 - [Bend radius, fixed and moving](https://www.telewiretech.com/blogs/technical-resources/the-ultimate-guide-to-calculating-cable-bend-radius-static-vs-dynamic-limitations)
-- [Bundle diameter by packing circles (patent US 7,480,594; read before choosing a method)](https://patents.justia.com/patent/7480594)
+- Bundles of few wires: H. Wang, W. Huang, Q. Zhang, D. Xu, "An improved algorithm for the packing of unequal circles within a
+  larger containing circle", European Journal of Operational Research 141 (2002), 440-453; [the same method for equal
+  circles, free to read](https://arxiv.org/abs/1611.02323). It lets overlapping circles push each other apart.
+  [US 7,480,594](https://patents.google.com/patent/US7480594B2/en) takes a circle out and puts it into a gap, which is not
+  what we do
+- [Bundles of many wires: a maker's table of factors](https://draft.glenair.com/circular-connector-backshells-and-accessories/reference-guide/wire-bundle-diameter-calculator.pdf)
 
 **Board making**
 

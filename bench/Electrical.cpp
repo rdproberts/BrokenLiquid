@@ -85,3 +85,14 @@ add("board.nets", "Nets of a circuit with 2,000 parts after one edit", [](Run& r
     r.check(result.findings.isEmpty() && result.nets.size() > 1000 && result.nets.size() <= circuit.nets.size() + 1,
             "The nets are not what they were");
 });
+
+add("route.bundles", "Size 100 different bundles of up to 12 wires", [](Run& r) {
+    const auto bundles = bench::bundles();
+    double sum = 0;
+    r.time([&] {
+        for (const auto& wires : bundles) {
+            sum += route::bundleDiameter(wires);
+        }
+    });
+    r.check(sum > 100 * 2.0 && sum < 100 * 30.0, "The bundles are not what they were");
+});

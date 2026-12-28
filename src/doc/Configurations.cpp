@@ -1,7 +1,7 @@
 #include "doc/Configurations.h"
 
 #include "core/Expression.h"
-#include "core/ProcessInfo.h"
+#include "doc/Csv.h"
 #include "doc/Equations.h"
 #include "doc/Materials.h"
 
@@ -11,7 +11,6 @@
 #include <QRegularExpression>
 #include <QSaveFile>
 #include <QSet>
-#include <QStringDecoder>
 
 #include <algorithm>
 
@@ -379,28 +378,6 @@ bool writeConfigurations(const std::vector<Configuration>& rows, const QString& 
     return true;
 }
 
-namespace {
-
-// The text of a CSV file: UTF-8 or UTF-16, or what spreadsheets write without saying so, the computer's own code page.
-QString decoded(const QByteArray& bytes) {
-    if (bytes.startsWith("\xFF\xFE") || bytes.startsWith("\xFE\xFF")) {
-        QStringDecoder utf16(QStringDecoder::Utf16);
-        return utf16.decode(bytes);
-    }
-    QStringDecoder utf8(QStringDecoder::Utf8);
-    const QString text = utf8.decode(bytes);
-    return utf8.hasError() ? QString::fromStdWString(process::fromUserCodePage(bytes.toStdString())) : text;
-}
-
-// Between the cells: a comma, or the semicolon or tab spreadsheets use where a comma is the decimal sign.
-QChar separatorOf(const QString& csv) {
-    static const QRegularExpression first(QStringLiteral("^\\s*\"?Configuration\"?\\s*([;\\t,])"));
-    const auto m = first.match(csv);
-    return m.hasMatch() ? m.captured(1).front() : QLatin1Char(',');
-}
-
-} // namespace
-
 bool readConfigurations(const PartModel& model, const QString& path, std::vector<Configuration>& rows,
                         QString& error) {
     QFile file(path);
@@ -408,85 +385,41 @@ bool readConfigurations(const PartModel& model, const QString& path, std::vector
         error = file.errorString();
         return false;
     }
-    auto csv = decoded(file.readAll());
-    if (csv.startsWith(QChar::ByteOrderMark)) {
-        csv.remove(0, 1);
-    }
-    static const QRegularExpression says(QStringLiteral("^\\s*\"?sep=(.)\"?[;,\\t]*\\r?\\n"), QRegularExpression::CaseInsensitiveOption);
-    const auto told = says.match(csv); // a first line that spreadsheets read as what stands between the cells
-    csv.remove(0, told.capturedLength());
-    const QChar separator = told.hasMatch() ? told.captured(1).front() : separatorOf(csv);
-    csv += QLatin1Char('\n');
-    static const QRegularExpression decimalComma(QStringLiteral("^(\\s*[-+]?\\d+),(\\d+\\s*[^\\d,]*)$"));
-    QStringList header, record;
-    std::vector<Configuration> table;
-    QString text;
-    bool inside = false, closed = false;
+    const auto csv = csv::read(file.readAll());
     error = tr("Check the quotes and columns in the configuration CSV.");
-    for (qsizetype i = 0; i < csv.size(); ++i) {
-        const auto c = csv.at(i);
-        if (inside) {
-            if (c != '"') {
-                text += c;
-            } else if (i + 1 < csv.size() && csv.at(i + 1) == '"') {
-                text += c;
-                ++i;
-            } else {
-                inside = false;
-                closed = true;
-            }
-        } else if (c == separator || c == '\n' || c == '\r') {
-            record << text;
-            text.clear();
-            closed = false;
-            if (c == separator) {
-                continue;
-            }
-            if (std::ranges::all_of(record, [](const QString& cell) { return cell.trimmed().isEmpty(); })) {
-                record.clear(); // an empty line, also of nothing but separators
-                continue;
-            }
-            if (header.empty()) {
-                header = record;
-                const bool named = header.takeFirst() == nameColumn;
-                for (QString& column : header) {
-                    if (column.startsWith(variable)) {
-                        column.remove(0, variable.size());
-                    }
-                }
-                if (!named || header.contains(QString()) || header.removeDuplicates()) {
-                    error = tr("Start with Configuration and give each column a unique name.");
-                    return false;
-                }
-                header.prepend(nameColumn);
-            } else {
-                if (record.size() != header.size()) {
-                    return false;
-                }
-                auto& row = table.emplace_back();
-                row.name = record[0];
-                for (qsizetype j = 1; j < record.size(); ++j) {
-                    if (record[j].isEmpty()) {
-                        continue;
-                    }
-                    const bool text = header[j].startsWith(QStringLiteral("property:")) || header[j] == QStringLiteral("material");
-                    if (separator != QLatin1Char(',') && !text) {
-                        record[j].replace(decimalComma, QStringLiteral("\\1.\\2"));
-                    }
-                    row.cells.insert(header[j], record[j]);
-                }
-            }
-            record.clear();
-        } else if (closed || (c == '"' && !text.isEmpty())) {
-            return false;
-        } else if (c == '"') {
-            inside = true;
-        } else {
-            text += c;
+    if (!csv || csv->rows.isEmpty()) {
+        return false;
+    }
+    QStringList header = csv->rows.front();
+    const bool named = header.takeFirst() == nameColumn;
+    for (QString& column : header) {
+        if (column.startsWith(variable)) {
+            column.remove(0, variable.size());
         }
     }
-    if (inside) {
+    if (!named || header.contains(QString()) || header.removeDuplicates()) {
+        error = tr("Start with Configuration and give each column a unique name.");
         return false;
+    }
+    header.prepend(nameColumn);
+    static const QRegularExpression decimalComma(QStringLiteral("^(\\s*[-+]?\\d+),(\\d+\\s*[^\\d,]*)$"));
+    std::vector<Configuration> table;
+    for (QStringList record : csv->rows.sliced(1)) {
+        if (record.size() != header.size()) {
+            return false;
+        }
+        auto& row = table.emplace_back();
+        row.name = record[0];
+        for (qsizetype j = 1; j < record.size(); ++j) {
+            if (record[j].isEmpty()) {
+                continue;
+            }
+            const bool text = header[j].startsWith(property) || header[j] == material;
+            if (csv->separator != QLatin1Char(',') && !text) {
+                record[j].replace(decimalComma, QStringLiteral("\\1.\\2"));
+            }
+            row.cells.insert(header[j], record[j]);
+        }
     }
     error = validateConfigurations(model, table);
     if (!error.isEmpty()) {

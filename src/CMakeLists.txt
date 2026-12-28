@@ -134,6 +134,7 @@ add_library(bl_doc STATIC
     doc/Materials.cpp        doc/Materials.h
     doc/Equations.cpp        doc/Equations.h
     doc/Configurations.cpp   doc/Configurations.h
+    doc/Csv.cpp              doc/Csv.h
     doc/HoleTables.cpp       doc/HoleTables.h
     doc/ThreadTables.cpp     doc/ThreadTables.h
     doc/PartModel.h          doc/PartSnapshot.h
@@ -209,6 +210,8 @@ target_link_libraries(bl_drawing PUBLIC bl::assembly)
 bl_add_folder(electrical bl::drawing bl::route)                       # wiring projects, symbols, schematic pages
 file(GLOB symbols CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/resources/electrical/symbols/*.json)
 qt_add_resources(bl_electrical "symbols" PREFIX "/" BASE "${CMAKE_SOURCE_DIR}/resources" FILES ${symbols})
+qt_add_resources(bl_electrical "wires" PREFIX "/" BASE "${CMAKE_SOURCE_DIR}/resources"
+    FILES "${CMAKE_SOURCE_DIR}/resources/electrical/wires.csv" "${CMAKE_SOURCE_DIR}/resources/electrical/cables.csv")
 bl_add_folder(board bl::electrical bl::planar bl::fabrication)        # board designs: circuit, parts, layout, rules
 
 # --- python: scripts, headless runs --------------------------------------------------------------------
