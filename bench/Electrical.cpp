@@ -15,6 +15,12 @@ for (const auto scene : shove::scenes) {
         r.check(shove::checked(scene, base, tips, frames), "Wrong motion, clearance or connection");
     });
 }
+add("board.read-text", "Read a board with 500 parts and 1,000 pads", [](Run& r) {
+    const auto text = bench::boardText(500);
+    board::read::BoardFile file;
+    r.time([&] { file = board::read::readBoard(text); });
+    r.check(bench::allPartsRead(file), "Missing parts or pads in the board file");
+});
 add("assembly.bom-length", "Group 1,000 cuts of ten kinds of stock", [](Run& r) {
     std::vector<assembly::BomLength> cuts;
     for (int i = 0; i < 1000; ++i) {
