@@ -38,6 +38,8 @@ struct DocumentKind {
     std::function<void(DocumentBase&, const DocumentBase&, const QString&)> replace;
     // A drag can end without advancing the revision. Its committed copy then needs writing again.
     std::function<quint64(const DocumentBase&)> content;
+    bool text = false;    // can be saved as one readable text file as well
+    bool preview = false; // unfinished: offered only to those who turned it on in Options; its files always open
     QString suffix() const { return QLatin1Char('.') + extension; }
     QString pattern() const { return QLatin1Char('*') + suffix(); }
     QString filter() const { return filterName + QStringLiteral(" (") + pattern() + QLatin1Char(')'); }

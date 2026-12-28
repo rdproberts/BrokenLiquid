@@ -10,6 +10,9 @@
 #include "python/Host.h"
 #include "ui/AnalysisCommand.h"
 #include "ui/AssemblyTreePanel.h"
+#include "ui/board/BoardPage.h"
+#include "ui/board/BoardTreePanel.h"
+#include "board/BoardDocument.h"
 #include "ui/AssistantLink.h"
 #include "ui/AssistantPanel.h"
 
@@ -317,6 +320,7 @@ MainWindow::MainWindow(QWidget* parent)
                                              .arg(QDir::toNativeSeparators(p)));
                           },
                           drawingFolder});
+    registerDocumentView(board::kBoardType, {boardPage, {}, {}, {}});
     registerCommands();
     loadShortcuts();
     watchLongOperations(this);
@@ -341,6 +345,7 @@ MainWindow::MainWindow(QWidget* parent)
     buildQuickAccess();
     buildCommandBar();
     buildStatusBar();
+    offerPreviews();
     restoreLayout();
 
     const QString theme = q(Settings::global().get<std::string>("ui.theme", "light"));
@@ -497,6 +502,10 @@ void MainWindow::registerCommands() {
             tr("Start a new assembly of parts"), [this] { newAssembly(); });
     command("file.new.drawing", tr("New Drawing"), "new-drawing", QKeySequence(),
             tr("Start a drawing of a part or an assembly"), [this] { newDrawing(); });
+    command("file.new.board", tr("New Circuit Board (Preview)"), "new-board", QKeySequence(),
+            tr("Start a circuit board. Not finished yet: its files may not open in later versions"), [this] { newBoard(); });
+    command("board.page.add", tr("New Page"), "board-page-add", QKeySequence(), tr("Add a page to this circuit"),
+            [this] { addBoardPage(); });
     command("file.makeDrawing", tr("Make Drawing"), "make-drawing", QKeySequence(),
             tr("Make a drawing of this part or assembly"), [this] { makeDrawing(); });
     command("file.open", tr("Open…"), "open", QKeySequence::Open,
@@ -505,14 +514,19 @@ void MainWindow::registerCommands() {
         const QString startDir = q(Settings::global().get<std::string>("files.lastDir", ""));
         const auto& types = python::documentTypes();
         QStringList filters;
+        QStringList patterns;
+        const bool previews = Settings::global().get<bool>("ui.previewBoards", false);
         for (const auto& kind : types.all()) {
-            filters << kind.filter();
+            if (previews || !kind.preview) {
+                filters << kind.filter();
+                patterns << kind.pattern();
+            }
         }
         const QStringList paths = QFileDialog::getOpenFileNames(
             this, tr("Open"), startDir,
             tr("All supported (%1 %2 *.dxf *.svg);;%3;;STEP, IGES, BREP and mesh files (%2);;"
                "DXF and SVG files (*.dxf *.svg);;All files (*)")
-                .arg(types.patterns().join(QLatin1Char(' ')), doc::importPatterns(), filters.join(QStringLiteral(";;"))));
+                .arg(patterns.join(QLatin1Char(' ')), doc::importPatterns(), filters.join(QStringLiteral(";;"))));
         openFiles(paths);
     });
     command("file.close", tr("Close"), "exit", QKeySequence(Qt::CTRL | Qt::Key_W), tr("Close the active document"),
@@ -1443,6 +1457,10 @@ void MainWindow::buildCommandBar() {
         m_commandBar->setTabVisible(tab, false);
     }
 
+    m_boardTab = m_commandBar->addTab(tr("Board (Preview)"));
+    m_commandBar->addGroup(m_boardTab, {"board.page.add"});
+    m_commandBar->setTabVisible(m_boardTab, false);
+
     const int evaluate = m_commandBar->addTab(tr("Evaluate"));
     m_evaluateTab = evaluate;
     m_commandBar->addGroup(evaluate, {"evaluate.measure", "evaluate.analysis", "evaluate.massProps", "view.section"});
@@ -1498,6 +1516,8 @@ void MainWindow::buildDocks() {
     m_treeStack->addWidget(m_tree);
     m_treeStack->addWidget(m_assemblyTree);
     m_treeStack->addWidget(m_drawingTree);
+    makeBoardTree();
+    m_treeStack->addWidget(m_boardTree);
     m_panel = new PropertyPanel(this);
     m_managerTabs = new QTabWidget(this);
     m_managerTabs->setObjectName(QStringLiteral("ManagerTabs"));
@@ -1840,26 +1860,33 @@ void MainWindow::setActiveView(DocumentView* view) {
     m_tree->setDocument(view ? view->document() : nullptr);
     m_assemblyTree->setDocument(view ? view->assembly() : nullptr);
     m_drawingTree->setDocument(view ? view->drawing() : nullptr);
+    m_boardTree->setDocument(activeBoard());
     const bool assemblyActive = view && view->assembly();
     const bool drawingActive = view && view->drawing();
+    const bool boardActive = activeBoard() != nullptr;
     m_treeStack->setCurrentWidget(assemblyActive  ? static_cast<QWidget*>(m_assemblyTree)
                                   : drawingActive ? static_cast<QWidget*>(m_drawingTree)
+                                  : boardActive   ? static_cast<QWidget*>(m_boardTree)
                                                   : m_tree);
     m_managerTabs->setTabToolTip(0, assemblyActive  ? tr("Assembly Tree")
                                     : drawingActive ? tr("Drawing Tree")
+                                    : boardActive   ? tr("Circuit Board Tree")
                                                     : tr("Feature Tree"));
     // The tabs to show come first: there is always one to switch to.
     m_commandBar->setTabVisible(m_assemblyTab, assemblyActive);
+    m_commandBar->setTabVisible(m_boardTab, boardActive);
     for (int tab : m_drawingTabs) {
         m_commandBar->setTabVisible(tab, drawingActive);
     }
-    m_commandBar->setTabVisible(m_featuresTab, !assemblyActive && !drawingActive);
-    m_commandBar->setTabVisible(m_sketchTab, !assemblyActive && !drawingActive);
-    m_commandBar->setTabVisible(m_evaluateTab, !drawingActive);
+    m_commandBar->setTabVisible(m_featuresTab, !assemblyActive && !drawingActive && !boardActive);
+    m_commandBar->setTabVisible(m_sketchTab, !assemblyActive && !drawingActive && !boardActive);
+    m_commandBar->setTabVisible(m_evaluateTab, !drawingActive && !boardActive);
     if (assemblyActive) {
         m_commandBar->setCurrentTab(m_assemblyTab);
     } else if (drawingActive) {
         m_commandBar->setCurrentTab(m_drawingTabs.front());
+    } else if (boardActive) {
+        m_commandBar->setCurrentTab(m_boardTab);
     }
     m_managerTabs->setCurrentWidget(m_treeStack);
     showProperties();
@@ -1893,6 +1920,7 @@ void MainWindow::updateDocumentState() {
             }
         }
     }
+    m_registry->action(QStringLiteral("board.page.add"))->setEnabled(activeBoard() != nullptr);
     if (d && !part && !activeAssembly() && !activeDrawing()) {
         for (const char* id : {"file.close", "file.save", "file.saveAs", "window.next", "edit.rebuild"}) {
             m_registry->action(QString::fromLatin1(id))->setEnabled(true);
@@ -2699,12 +2727,11 @@ bool MainWindow::saveDocument(DocumentView* view, bool saveAs) {
         }
         const QString suggestion = QDir(dir).filePath(d->title() + kind->suffix());
         QString filters = kind->filter();
-        const QString text = tr("BrokenLiquid parts as plain text, for version control (*.blpart)");
-        auto* part = view->document();
+        const QString text = tr("%1 as plain text, for version control (%2)").arg(kind->filterName, kind->pattern());
         QString chosen = filters;
-        if (part) {
+        if (kind->text) {
             filters += QStringLiteral(";;") + text;
-            if (part->plainText()) {
+            if (d->plainText()) {
                 chosen = text;
             }
         }
@@ -2712,8 +2739,8 @@ bool MainWindow::saveDocument(DocumentView* view, bool saveAs) {
         if (path.isEmpty()) {
             return false;
         }
-        if (part) {
-            part->setPlainText(chosen == text);
+        if (kind->text) {
+            d->setPlainText(chosen == text);
         }
         if (types.forFile(path) != kind) {
             path += kind->suffix();
@@ -3582,6 +3609,11 @@ void MainWindow::setDocumentUnits(const Units& u) {
             m.units = u;
             return true;
         });
+    } else if (board::BoardDocument* b = activeBoard()) {
+        b->transact(tr("Change Units"), [&](board::Design& design) {
+            design.units = u;
+            return true;
+        });
     }
 }
 
@@ -3710,6 +3742,7 @@ void MainWindow::showOptions(bool documentPage, bool assistantPage) {
     }
     applyAutosaveInterval();
     m_home->settingsWereChanged();
+    offerPreviews();
 }
 
 // --- Evaluate / help -------------------------------------------------------------------------------
@@ -4077,6 +4110,10 @@ void MainWindow::runDemo(const QString& demo) {
     }
     if (demo.startsWith(QLatin1String("help"))) {
         runHelpDemo(demo);
+        return;
+    }
+    if (demo == QLatin1String("board")) {
+        runBoardDemo();
         return;
     }
     if (demo.startsWith(QLatin1String("connection-points"))) {

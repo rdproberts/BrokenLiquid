@@ -19,7 +19,8 @@ class DocumentBase;
 
 namespace bl::mcp {
 
-// A PNG of `document`: a part or assembly seen from the shot's view, a drawing as its sheet shown. An assembly is shown as
+// A PNG of `document`: a part or assembly seen from the shot's view, a drawing as its sheet shown, a circuit board as its
+// first page with something on it. An assembly is shown as
 // it is shown in the window: in the exploded view shown, with its explode lines. Empty, with
 // `error`, when there is nothing to see. `frame` and `keep` as for kernel::drawThumbnail: what the
 // picture shows, and showing that again instead of fitting the model.

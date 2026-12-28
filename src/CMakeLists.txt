@@ -219,6 +219,7 @@ bl_add_folder(board bl::electrical bl::planar bl::fabrication)        # board de
 add_library(bl_python STATIC
     python/Api.cpp           python/Api.h
     python/ApiAssembly.cpp
+    python/ApiBoard.cpp
     python/ApiContext.cpp
     python/ApiDrawing.cpp
     python/ApiPart.cpp

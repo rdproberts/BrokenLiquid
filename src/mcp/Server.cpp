@@ -86,7 +86,7 @@ def _bl_inspect(asked):
         folder = "none, the one there was is gone: give whole paths"
     print(f"Working folder (where relative paths start): {folder}")
     if not documents:
-        print("No document is open: bl.new_part(), bl.new_assembly(), bl.new_drawing() or bl.open(path) makes one.")
+        print("No document is open: bl.new_part(), bl.new_assembly(), bl.new_drawing(), bl.new_board() or bl.open(path) makes one.")
         return
     active = bl.active()
     if name := asked.get("document", "").strip():
@@ -183,6 +183,15 @@ def _bl_inspect(asked):
             section("Views", lambda: (
                 f"{v.name}: scale {n(v.scale)}" + (f" - {v.message}" if v.message else "") for v in d.views))
             section("Not dimensioned yet", lambda: d.missing_dimensions)
+        elif isinstance(d, bl.Board):
+            section("Pages", lambda: (p.name for p in d.pages))
+            section("Components", lambda: (
+                f"{c.reference}: " + ", ".join(filter(None, [c.value, c.part_number, f"symbol {c.symbol}",
+                                                              f"footprint {c.footprint}" if c.footprint else "",
+                                                              "not fitted" if c.do_not_fit else ""])) for c in d.components))
+            section("Nets", lambda: (f"{net.name}: " + ", ".join(f"{part} pin {pin}" for part, pin in net.pins) for net in d.nets))
+            section("Pins with nothing on them", lambda: (f"{part} pin {pin}" for part, pin in d.open_pins))
+            section("Problems", lambda: d.problems)
         if hasattr(d, "files"):
 
             def attention():

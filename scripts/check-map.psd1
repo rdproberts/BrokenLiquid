@@ -93,6 +93,7 @@
         @{ Files = '^web/'; Areas = 'web' }
 
         @{ Files = '^src/core/(Units|Expression)\.'; Areas = 'core', 'model', 'equations', 'measure', 'drawing', 'web' }
+        @{ Files = '^src/core/SharedBlocks\.'; Areas = 'board' }
         @{ Files = '^src/core/'; Areas = 'core', 'files' }
 
         @{ Files = '^src/sketch/(Svg|Dxf|SketchJson|LeftOut)\.'; Areas = 'sketch', 'files', 'making' }
@@ -160,6 +161,7 @@
         @{ Files = '^src/python/ApiAnalysis\.'; Areas = 'python', 'measure' }
         @{ Files = '^src/python/ApiRendering\.'; Areas = 'python', 'view' }
         @{ Files = '^src/python/ApiConnection\.'; Areas = 'python', 'electrical' }
+        @{ Files = '^src/python/ApiBoard\.'; Areas = 'python', 'board' }
         @{ Files = '^src/python/ApiPart\.'; Areas = 'python', 'solids', 'rounds', 'sweeps', 'patterns', 'holes', 'surfaces', 'faces' }
         @{ Files = '^src/(python|cli)/'; Areas = 'python', 'assistant' }
         @{ Files = '^src/(mcp|assistant)/'; Areas = 'assistant' }

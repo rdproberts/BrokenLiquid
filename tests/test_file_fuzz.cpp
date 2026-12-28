@@ -9,6 +9,9 @@
 #include "assembly/AssemblyRebuild.h"
 #include "assembly/Bom.h"
 #include "bench/BenchAssemblies.h"
+#include "bench/CircuitFixture.h"
+#include "board/BoardDocument.h"
+#include "board/DesignFile.h"
 #include "doc/PartFile.h"
 #include "doc/Rebuild.h"
 #include "drawing/AutoDrawing.h"
@@ -263,30 +266,24 @@ void openDrawing(const QString& path, const QString& again) {
     drawing::saveDrawing(loaded.model, again, &error);
 }
 
-// Damages the model.json of `original` in many seeded ways and has `use` open each damaged copy
+// Damages `good` in many seeded ways; `fuzz` does that to the model.json of `original` and has `use` open each copy
 // (beside the original, so files it names by relative path are found). BL_FUZZ_ROUNDS and
 // BL_FUZZ_SEED run a longer or different search locally.
-void fuzz(const QString& original, int defaultRounds, const std::function<void(const QString&, const QString&)>& use) {
-    const Container c = read(original);
-    ASSERT_TRUE(c.model.is_object());
-    const QFileInfo info(original);
-    const QString damaged = info.dir().filePath(QStringLiteral("damaged.") + info.suffix());
-    const QString again = info.dir().filePath(QStringLiteral("again.") + info.suffix());
+void damageAll(const json& good, int defaultRounds, const std::function<void(const QByteArray&)>& use) {
     const QByteArray roundsEnv = qgetenv("BL_FUZZ_ROUNDS");
     const QByteArray seedEnv = qgetenv("BL_FUZZ_SEED");
     const int rounds = roundsEnv.isEmpty() ? defaultRounds : roundsEnv.toInt();
     std::mt19937 rng(seedEnv.isEmpty() ? 20261202u : seedEnv.toUInt());
     for (int round = 0; round < rounds; ++round) {
-        json model = c.model;
+        json model = good;
         const int changes = 1 + static_cast<int>(rng() % 3);
         for (int k = 0; k < changes; ++k) {
             damage(model, rng);
         }
-        write(damaged, c, QByteArray::fromStdString(model.dump()));
         SCOPED_TRACE("structural round " + std::to_string(round));
-        use(damaged, again);
+        use(QByteArray::fromStdString(model.dump()));
     }
-    const std::string text = c.model.dump();
+    const std::string text = good.dump();
     for (int round = 0; round < rounds / 4; ++round) {
         std::string bytes = text;
         if (round % 2 == 0) {
@@ -296,10 +293,36 @@ void fuzz(const QString& original, int defaultRounds, const std::function<void(c
                 bytes[rng() % bytes.size()] = static_cast<char>(rng() % 256); // flipped
             }
         }
-        write(damaged, c, QByteArray::fromStdString(bytes));
         SCOPED_TRACE("byte round " + std::to_string(round));
-        use(damaged, again);
+        use(QByteArray::fromStdString(bytes));
     }
+}
+
+void fuzz(const QString& original, int defaultRounds, const std::function<void(const QString&, const QString&)>& use) {
+    const Container c = read(original);
+    ASSERT_TRUE(c.model.is_object());
+    const QFileInfo info(original);
+    const QString damaged = info.dir().filePath(QStringLiteral("damaged.") + info.suffix());
+    const QString again = info.dir().filePath(QStringLiteral("again.") + info.suffix());
+    damageAll(c.model, defaultRounds, [&](const QByteArray& model) {
+        write(damaged, c, model);
+        use(damaged, again);
+    });
+}
+
+// A board: its nets worked out, its pages drawn, saved both ways.
+void openBoard(const QString& path, const QString& again) {
+    board::LoadedDesign loaded = board::loadDesign(path);
+    if (!loaded.ok) {
+        EXPECT_FALSE(loaded.error.isEmpty());
+        EXPECT_FALSE(loaded.error.contains(QLatin1String("json.exception"))) << loaded.error.toStdString();
+        return;
+    }
+    const board::BoardDocument opened(QStringLiteral("damaged"), std::move(loaded.design));
+    board::thumbnailOf(opened.design());
+    QString error;
+    EXPECT_TRUE(board::saveDesign(opened.design(), again, &error)) << error.toStdString();
+    EXPECT_TRUE(board::loadDesign(again).ok) << board::loadDesign(again).error.toStdString(); // what opens can be opened again
 }
 
 } // namespace
@@ -367,4 +390,44 @@ TEST(FileFuzz, DamagedDrawingsFailCleanly) {
     const QString original = dir.filePath(QStringLiteral("drawing.bldraw"));
     ASSERT_TRUE(drawing::saveDrawing(m, original));
     fuzz(original, 60, openDrawing);
+}
+
+// The text form of a board of 21 parts: circuit, symbols and footprints are all in it.
+TEST(FileFuzz, DamagedBoardsFailCleanly) {
+    needFonts();
+    QTemporaryDir dir;
+    ASSERT_TRUE(dir.isValid());
+    board::Design design;
+    design.circuit = bench::circuitOf(21);
+    for (const char* name : {"resistor", "connector-16"}) {
+        design.keep(*electrical::standardSymbols().find(QLatin1String(name)));
+    }
+    for (board::Component& c : design.circuit.components) {
+        c.symbol = c.symbol == QLatin1String("two") ? QStringLiteral("resistor") : QStringLiteral("connector-16");
+    }
+    design.circuit.blocks.append({QUuid::createUuid(), QStringLiteral("Amplifier")});
+    design.circuit.pages.append(board::Page{.id = QUuid::createUuid(), .name = QStringLiteral("Inside"), .block = design.circuit.blocks[0].id});
+    design.circuit.pages[0].uses.append({.id = QUuid::createUuid(), .block = design.circuit.blocks[0].id, .name = QStringLiteral("Left"),
+                                         .at = {0, 0}, .size = {25'400'000, 25'400'000}, .pins = {{QStringLiteral("IN"), {0, 2'540'000}}}});
+    board::Footprint footprint;
+    footprint.name = QStringLiteral("0603");
+    footprint.pads = {{.number = QStringLiteral("1"), .at = {-800'000, 0}, .size = {800'000, 900'000}}};
+    design.keep(footprint);
+    board::settle(design);
+    const QString original = dir.filePath(QStringLiteral("board.blpcb")), damaged = dir.filePath(QStringLiteral("damaged.blpcb"));
+    QString error;
+    ASSERT_TRUE(board::saveDesign(design, original, &error, {}, true)) << error.toStdString();
+    ASSERT_TRUE(board::loadDesign(original).ok) << board::loadDesign(original).error.toStdString();
+    QFile file(original);
+    ASSERT_TRUE(file.open(QIODevice::ReadOnly));
+    int opened = 0;
+    damageAll(json::parse(file.readAll().toStdString()), 400, [&](const QByteArray& bytes) {
+        QFile out(damaged);
+        ASSERT_TRUE(out.open(QIODevice::WriteOnly));
+        out.write(bytes);
+        out.close();
+        opened += board::loadDesign(damaged).ok;
+        openBoard(damaged, dir.filePath(QStringLiteral("again.blpcb")));
+    });
+    EXPECT_GT(opened, 20); // some damage makes another board, whose nets have to come out as well
 }

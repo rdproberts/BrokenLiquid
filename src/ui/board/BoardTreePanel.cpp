@@ -1,0 +1,230 @@
+#include "ui/board/BoardTreePanel.h"
+
+#include "ui/Icons.h"
+
+#include <QInputDialog>
+#include <QLabel>
+#include <QMenu>
+#include <QTreeWidget>
+#include <QTreeWidgetItemIterator>
+#include <QVBoxLayout>
+
+#include <algorithm>
+#include <set>
+
+namespace bl::ui {
+namespace {
+
+constexpr int kKindRole = Qt::UserRole + 1;
+constexpr int kIdRole = Qt::UserRole + 2;
+enum Kind { Other = 0, Pages, Components, Nets, PageItem, ComponentItem, NetItem };
+constexpr int kMostPins = 40; // of a net shown below the tree: a ground has hundreds
+
+// The group's own place in the list of what is open, where the others have their id.
+QString keyOf(const QTreeWidgetItem* item) {
+    return item->data(0, kKindRole).toString() + QLatin1Char(' ') + item->data(0, kIdRole).toUuid().toString();
+}
+
+QString rowsOf(const QList<std::pair<QString, QString>>& rows) {
+    QString html = QStringLiteral("<table cellspacing='0' cellpadding='2'>");
+    for (const auto& [name, value] : rows) {
+        if (!value.isEmpty()) {
+            html += QStringLiteral("<tr><td>%1&nbsp;&nbsp;</td><td><b>%2</b></td></tr>").arg(name.toHtmlEscaped(), value.toHtmlEscaped());
+        }
+    }
+    return html + QStringLiteral("</table>");
+}
+
+} // namespace
+
+BoardTreePanel::BoardTreePanel(QWidget* parent)
+    : QWidget(parent), m_tree(new QTreeWidget(this)), m_properties(new QLabel(this)), m_empty(new QLabel(this)) {
+    setObjectName(QStringLiteral("BoardTreePanel"));
+    auto* layout = new QVBoxLayout(this);
+    layout->setContentsMargins(4, 4, 4, 4);
+    layout->setSpacing(4);
+
+    m_tree->setHeaderHidden(true);
+    m_tree->setAccessibleName(tr("Circuit board tree"));
+    m_tree->setObjectName(QStringLiteral("BoardTree"));
+    m_tree->setIconSize(QSize(18, 18));
+    m_tree->setIndentation(16);
+    m_tree->setUniformRowHeights(true);
+    m_tree->setContextMenuPolicy(Qt::CustomContextMenu);
+    layout->addWidget(m_tree, 1);
+
+    m_properties->setObjectName(QStringLiteral("PaneHint"));
+    m_properties->setTextFormat(Qt::RichText);
+    m_properties->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    m_properties->setWordWrap(true);
+    m_properties->setAlignment(Qt::AlignTop | Qt::AlignLeft);
+    m_properties->setMargin(6);
+    layout->addWidget(m_properties);
+
+    m_empty->setObjectName(QStringLiteral("PaneHint"));
+    m_empty->setMargin(8);
+    m_empty->setAlignment(Qt::AlignTop | Qt::AlignLeft);
+    m_empty->setText(tr("No circuit board is open."));
+    layout->addWidget(m_empty, 1);
+
+    connect(m_tree, &QTreeWidget::itemSelectionChanged, this, &BoardTreePanel::showSelected);
+    connect(m_tree, &QWidget::customContextMenuRequested, this, &BoardTreePanel::showContextMenu);
+    setDocument(nullptr);
+}
+
+void BoardTreePanel::setDocument(board::BoardDocument* document) {
+    if (m_document) {
+        disconnect(m_document, nullptr, this, nullptr);
+    }
+    m_document = document;
+    if (m_document) {
+        connect(m_document, &doc::DocumentBase::modelChanged, this, [this] {
+            if (!m_document->previewing()) {
+                rebuild();
+            }
+        });
+        connect(m_document, &doc::DocumentBase::titleChanged, this, &BoardTreePanel::rebuild);
+    }
+    m_tree->setVisible(m_document != nullptr);
+    m_empty->setVisible(m_document == nullptr);
+    rebuild();
+}
+
+void BoardTreePanel::select(const QUuid& id) {
+    for (QTreeWidgetItemIterator it(m_tree); *it; ++it) {
+        if ((*it)->data(0, kIdRole).toUuid() == id) {
+            m_tree->setCurrentItem(*it);
+            return;
+        }
+    }
+}
+
+void BoardTreePanel::rebuild() {
+    std::set<QString> open{QString::number(Pages) + QStringLiteral(" ") + QUuid().toString()};
+    if (m_tree->topLevelItemCount() > 0) {
+        open.clear();
+        for (QTreeWidgetItemIterator it(m_tree); *it; ++it) {
+            if ((*it)->isExpanded()) {
+                open.insert(keyOf(*it));
+            }
+        }
+    }
+    const QString selected = m_tree->currentItem() ? keyOf(m_tree->currentItem()) : QString();
+    const QSignalBlocker quiet(m_tree);
+    m_tree->clear();
+    if (m_document) {
+        const board::Circuit& circuit = m_document->circuit();
+        const auto node = [this](QTreeWidgetItem* parent, Kind kind, const QUuid& id, const QString& text, const char* picture) {
+            auto* item = parent ? new QTreeWidgetItem(parent) : new QTreeWidgetItem(m_tree);
+            item->setText(0, text);
+            item->setIcon(0, icon(QString::fromLatin1(picture)));
+            item->setData(0, kKindRole, kind);
+            item->setData(0, kIdRole, id);
+            return item;
+        };
+        QTreeWidgetItem* root = node(nullptr, Other, {}, m_document->title(), "tree-board");
+        QTreeWidgetItem* pages = node(root, Pages, {}, tr("Pages (%1)").arg(circuit.pages.size()), "tree-sheet");
+        for (const board::Page& page : circuit.pages) {
+            const auto block = std::ranges::find(circuit.blocks, page.block, &board::Block::id);
+            node(pages, PageItem, page.id, block == circuit.blocks.end() ? page.name : tr("%1 (block %2)").arg(page.name, block->name), "tree-sheet");
+        }
+        QTreeWidgetItem* parts = node(root, Components, {}, tr("Components (%1)").arg(circuit.components.size()), "tree-component");
+        for (const board::Component& c : circuit.components) {
+            node(parts, ComponentItem, c.id, c.value.isEmpty() ? c.reference : tr("%1: %2").arg(c.reference, c.value), "tree-component");
+        }
+        QTreeWidgetItem* nets = node(root, Nets, {}, tr("Nets (%1)").arg(circuit.nets.size()), "tree-net");
+        for (const board::NamedNet& net : board::netsByName(circuit)) {
+            node(nets, NetItem, net.id, net.name, "tree-net")->setToolTip(0, tr("%n pin(s)", nullptr, net.pins));
+        }
+        root->setExpanded(true);
+        for (QTreeWidgetItemIterator it(m_tree); *it; ++it) {
+            const QString key = keyOf(*it);
+            if ((*it)->childCount() > 0 && open.contains(key)) {
+                (*it)->setExpanded(true);
+            }
+            if (key == selected) {
+                m_tree->setCurrentItem(*it);
+            }
+        }
+    }
+    showSelected();
+}
+
+void BoardTreePanel::showSelected() {
+    const QTreeWidgetItem* item = m_document ? m_tree->currentItem() : nullptr;
+    QString text;
+    if (item) {
+        const board::Circuit& circuit = m_document->circuit();
+        const QUuid id = item->data(0, kIdRole).toUuid();
+        switch (item->data(0, kKindRole).toInt()) {
+        case PageItem:
+            if (const auto page = std::ranges::find(circuit.pages, id, &board::Page::id); page != circuit.pages.end()) {
+                text = rowsOf({{tr("Page"), page->name}, {tr("Symbols"), QString::number(page->symbols.size())},
+                               {tr("Wires"), QString::number(page->lines.size())}, {tr("Labels"), QString::number(page->labels.size())}});
+            }
+            break;
+        case ComponentItem:
+            if (const board::Component* c = board::component(circuit, id)) {
+                QList<std::pair<QString, QString>> rows{{tr("Reference"), c->reference}, {tr("Value"), c->value},
+                                                       {tr("Part number"), c->partNumber}, {tr("Symbol"), c->symbol},
+                                                       {tr("Footprint"), c->footprint},
+                                                       {tr("Fitted"), c->doNotFit ? tr("No") : tr("Yes")}};
+                for (const board::Field& f : c->fields) {
+                    rows.append({f.name, f.value});
+                }
+                text = rowsOf(rows);
+            }
+            break;
+        case NetItem:
+            if (const auto net = std::ranges::find(circuit.nets, id, &board::Net::id); net != circuit.nets.end()) {
+                QStringList pins;
+                for (const board::PinRef& pin : net->pins.first(std::min<qsizetype>(net->pins.size(), kMostPins))) {
+                    if (const board::Component* c = board::component(circuit, pin.component)) {
+                        pins << tr("%1 pin %2").arg(board::referenceOf(circuit, *c, pin.path), pin.number);
+                    }
+                }
+                if (net->pins.size() > kMostPins) {
+                    pins << tr("and %1 more").arg(net->pins.size() - kMostPins);
+                }
+                text = rowsOf({{tr("Net"), net->name}, {tr("Pins"), pins.join(QStringLiteral(", "))}});
+            }
+            break;
+        default: break;
+        }
+    }
+    m_properties->setText(text);
+    m_properties->setVisible(!text.isEmpty());
+}
+
+void BoardTreePanel::showContextMenu(const QPoint& pos) {
+    QTreeWidgetItem* item = m_tree->itemAt(pos);
+    if (!item || !m_document) {
+        return;
+    }
+    QMenu menu(this);
+    const int kind = item->data(0, kKindRole).toInt();
+    if (kind == Pages) {
+        menu.addAction(icon(QStringLiteral("board-page-add")), tr("New Page"), this, &BoardTreePanel::pageAddRequested);
+    } else if (kind == PageItem) {
+        const QUuid id = item->data(0, kIdRole).toUuid();
+        menu.addAction(tr("Rename…"), this, [this, id] {
+            const auto& pages = m_document->circuit().pages;
+            const auto page = std::ranges::find(pages, id, &board::Page::id);
+            if (page == pages.end()) {
+                return;
+            }
+            bool ok = false;
+            const QString name = QInputDialog::getText(this, tr("Rename"), tr("Name"), QLineEdit::Normal, page->name, &ok).trimmed();
+            if (ok && !name.isEmpty()) {
+                emit renameRequested(id, name);
+            }
+        });
+        menu.addAction(icon(QStringLiteral("delete")), tr("Delete"), this, [this, id] { emit deleteRequested(id); })
+            ->setEnabled(m_document->circuit().pages.size() > 1);
+    } else {
+        return;
+    }
+    menu.exec(m_tree->viewport()->mapToGlobal(pos));
+}
+
+} // namespace bl::ui

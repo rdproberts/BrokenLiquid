@@ -8,6 +8,7 @@
 
 #include "assembly/AssemblyDocument.h"
 #include "doc/Document.h"
+#include "board/BoardDocument.h"
 #include "drawing/DrawingDocument.h"
 #include "exchange/Share.h"
 #include "kernel/Export.h"
@@ -92,6 +93,9 @@ struct PyAssembly : PyDocument {
 
 struct PyDrawing : PyDocument {
     drawing::DrawingDocument& drawing() const;
+};
+struct PyBoard : PyDocument {
+    board::BoardDocument& board() const;
 };
 
 struct PySketch {
@@ -193,5 +197,6 @@ void sendToSlicer(const PyDocument& document, const std::string& handler);
 void defineSketch(py::module_& m);
 void defineAssembly(py::module_& m);
 void defineDrawing(py::module_& m);
+void defineBoard(py::module_& m);
 
 } // namespace bl::python

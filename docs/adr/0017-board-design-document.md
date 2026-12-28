@@ -1,6 +1,6 @@
 # 0017. The board design: one file for circuit, layout and components
 
-- **Status** Proposed
+- **Status** Accepted
 - **Date** 2026-12-28
 
 ## Context
@@ -58,8 +58,13 @@ be made in the context of an assembly (ADR 0015) and then has the same links as 
 **Places are whole nanometres** (ADR 0016), on pages as well, so that two ends meet or do not. Files give millimetres,
 whose sixth decimal is the nanometre, and are read back exactly.
 
-**Undo** keeps whole circuits, not a list of what was done. Their lists share what has not changed between copies
-(Qt's containers), so a step costs the lists it touched.
+**Undo** keeps whole designs, not a list of what was done. What has not changed is shared: pages and pins in Qt's
+containers, whose copies are the same memory until one is changed, and the long lists (components and nets, later tracks)
+in blocks of 64 of which a step holds only its own (`core/SharedBlocks.h`). A hundred changes to a circuit of 2,000 parts
+take a few megabytes.
+
+**A preview until boards are released.** New boards are only offered to those who turn that on in Options, and are marked as
+a preview. A file somebody has always opens. Until then the format may change without older files being carried over.
 
 ## Consequences
 

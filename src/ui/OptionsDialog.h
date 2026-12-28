@@ -58,6 +58,7 @@ private:
     QComboBox* m_theme = nullptr;
     QCheckBox* m_splash = nullptr;
     QCheckBox* m_updates = nullptr;
+    QCheckBox* m_boards = nullptr;
     QComboBox* m_scale = nullptr;
     QComboBox* m_navigation = nullptr;
     QCheckBox* m_reverseZoom = nullptr;

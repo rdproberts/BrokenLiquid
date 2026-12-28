@@ -138,6 +138,9 @@ QWidget* OptionsDialog::makeAppSettings() {
     m_updates = new QCheckBox(tr("Look for a new version once a day"), paged.widget);
     m_updates->setToolTip(tr("Asks GitHub for the number of the latest version. Nothing about you or your work is sent."));
     general->addRow(QString(), m_updates);
+    m_boards = new QCheckBox(tr("Offer circuit boards (preview)"), paged.widget);
+    m_boards->setToolTip(tr("Adds New Circuit Board. It is not finished: files made now may not open in later versions."));
+    general->addRow(QString(), m_boards);
 
     QFormLayout* view = paged.addPage(tr("View"));
     m_navigation = new QComboBox(paged.widget);
@@ -262,6 +265,7 @@ void OptionsDialog::load(const Settings& s, Page page) {
         m_scale->setCurrentIndex(std::max(0, m_scale->findData(s.get<int>("ui.scale", 100))));
         m_splash->setChecked(s.get<bool>("app.showSplash", true));
         m_updates->setChecked(s.get<bool>("updates.check", false));
+        m_boards->setChecked(s.get<bool>("ui.previewBoards", false));
         break;
     case View:
         m_navigation->setCurrentIndex(std::max(0, m_navigation->findData(QString::fromStdString(s.get<std::string>("view.mouse.navigation", "middle")))));
@@ -319,6 +323,7 @@ void OptionsDialog::accept() {
     s.set("ui.scale", m_scale->currentData().toInt());
     s.set("app.showSplash", m_splash->isChecked());
     s.set("updates.check", m_updates->isChecked());
+    s.set("ui.previewBoards", m_boards->isChecked());
     m_controller->options().write(s);
     s.set("view.mouse.navigation", m_navigation->currentData().toString().toStdString());
     s.set("view.mouse.reverseZoom", m_reverseZoom->isChecked());
