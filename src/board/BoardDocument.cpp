@@ -10,8 +10,27 @@ BoardDocument::BoardDocument(QString title, Design initial, QObject* parent)
 }
 
 void BoardDocument::show(Design design) {
+    const LayoutChange change = changesBetween(m_design, design);
     m_design = std::move(design);
     modelReplaced();
+    if (!change.isEmpty()) {
+        emit layoutChanged(change);
+    }
+}
+
+const Continuity& BoardDocument::continuity() const {
+    m_continuity.follow(m_design);
+    return m_continuity;
+}
+
+// The nets of a large circuit take a while: with only the layout changed they are what they were.
+Drawn BoardDocument::settled(Design& next) const {
+    if (!sameCircuit(next, m_design)) {
+        return settle(next);
+    }
+    Drawn drawn = m_drawn;
+    drawn.replaced.clear();
+    return drawn;
 }
 
 bool BoardDocument::transact(const QString& label, const std::function<bool(Design&)>& change,
@@ -21,7 +40,7 @@ bool BoardDocument::transact(const QString& label, const std::function<bool(Desi
     if (!change(next) || sameInput(next, m_design)) {
         return false;
     }
-    Drawn drawn = settle(next);
+    Drawn drawn = settled(next);
     if (accept && !accept(next, drawn)) {
         return false;
     }
@@ -74,7 +93,7 @@ void BoardDocument::undo() {
     if (canUndo()) {
         Design step = m_history.undo();
         step.fileId = m_design.fileId; // of the file it is saved to now
-        m_drawn = settle(step);
+        m_drawn = settled(step);
         show(std::move(step));
         emit historyChanged();
     }
@@ -85,7 +104,7 @@ void BoardDocument::redo() {
     if (canRedo()) {
         Design step = m_history.redo();
         step.fileId = m_design.fileId;
-        m_drawn = settle(step);
+        m_drawn = settled(step);
         show(std::move(step));
         emit historyChanged();
     }

@@ -327,6 +327,8 @@ void defineBoard(py::module_& m) {
             return all;
         }, "What is drawn but cannot mean anything, in words.");
 
+    defineLayout(m, cls);
+
     m.def("standard_symbols", [] {
         py::dict all;
         for (const QString& name : electrical::standardSymbols().names()) {

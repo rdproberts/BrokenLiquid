@@ -1,6 +1,6 @@
 // Board documents and their files (docs/adr/0017-board-design-document.md).
 
-#include "bench/CircuitFixture.h"
+#include "bench/LayoutFixture.h"
 #include "board/BoardDocument.h"
 #include "board/DesignFile.h"
 #include "core/NameOrder.h"
@@ -23,33 +23,14 @@
 namespace bl::board {
 namespace {
 
-// The bench's symbols as symbols a design can keep.
-electrical::Symbol symbolOf(const QString& name, int units) {
-    static const bench::Symbols source;
-    electrical::Symbol s;
-    s.name = s.title = name;
-    s.prefix = QStringLiteral("X");
-    for (int u = 1; u <= units; ++u) {
-        electrical::SymbolUnit unit;
-        for (const Pin& pin : source.pins(name, u)) {
-            unit.pins.append(pin);
-        }
-        unit.iec.push_back({drawing::Curve2::line({-1, 0}, {1, 0})});
-        s.units.append(unit);
-    }
-    return s;
-}
+using bench::symbolOf;
 
 Design designOf(int parts) {
     Design d;
     d.circuit = bench::circuitOf(parts);
     d.keep(symbolOf(QStringLiteral("two"), 1));
     d.keep(symbolOf(QStringLiteral("chip"), 1));
-    Footprint f;
-    f.name = QStringLiteral("0603");
-    f.pads = {{.number = QStringLiteral("1"), .at = {-800'000, 0}, .size = {800'000, 900'000}},
-              {.number = QStringLiteral("2"), .at = {800'000, 0}, .size = {800'000, 900'000}}};
-    d.keep(f);
+    d.keep(bench::twoPads());
     settle(d);
     return d;
 }

@@ -1,11 +1,11 @@
 #pragma once
 
-// All of a board design as its document and its file have it: the circuit, and copies of the symbols and footprints it uses, so
-// that it opens the same in ten years and on another computer (ADR 0017). Copies of a design share what has not
-// changed. Layout, rules and bodies join it here.
+// All of a board design as its document and its file have it: the circuit, the layout, and copies of the symbols and
+// footprints it uses, so that it opens the same in ten years and on another computer (ADR 0017). Copies of a design share
+// what has not changed. Rules and bodies join it here.
 
 #include "board/Circuit.h"
-#include "board/Footprint.h"
+#include "board/Layout.h"
 #include "core/SharedBlocks.h"
 #include "core/Units.h"
 #include "core/UndoHistory.h"
@@ -22,6 +22,7 @@ struct Design {
     Units units;
     QUuid fileId = QUuid::createUuid();
     Circuit circuit;
+    Layout layout;
     std::shared_ptr<const electrical::SymbolSet> symbols = std::make_shared<const electrical::SymbolSet>();
     QMap<QString, std::shared_ptr<const Footprint>> footprints; // by name
 
@@ -30,13 +31,15 @@ struct Design {
 };
 // Whether they are the same but for the nets, which follow from the rest, and the file's id.
 bool sameInput(const Design& a, const Design& b);
+bool sameCircuit(const Design& a, const Design& b); // of that, only what the nets follow from
 
 struct Drawn {
     QList<OpenPin> open;
     QHash<QUuid, QUuid> replaced;
     QList<Finding> findings;
 };
-// Works out the nets of a changed design (see connect()) and takes them into its circuit.
+// Works out the nets of a changed design (see connect()) and takes them into its circuit. The layout goes along: a part that is
+// gone leaves the board, and the copper of a net that was replaced gets the one that replaces it.
 Drawn settle(Design& design);
 
 // Takes a page out, with the components that are drawn nowhere else. False when it is not there, or the last one.
@@ -63,7 +66,7 @@ QByteArray thumbnailOf(const Design& design); // the same as a small PNG; empty 
 namespace bl {
 
 // A step of a board's undo history: it shares the long lists with the step next to it, block by block. Pages are Qt lists, whose
-// copies share what was not touched.
+// copies share what was not touched, and the layout's lists share by themselves.
 template <>
 class Snapshot<board::Design> {
 public:

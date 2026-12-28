@@ -120,6 +120,48 @@ add("board.nets", "Nets of a circuit with 2,000 parts after one edit", [](Run& r
             "The nets are not what they were");
 });
 
+add("board.layout-edit", "One track added to a board with 50,000, and what is still open", [](Run& r) {
+    board::Design start = bench::boardOf(2000);
+    bench::route(start, 50'000);
+    const QUuid net = start.layout.tracks.begin()->net;
+    board::BoardDocument document(QStringLiteral("Board"), std::move(start));
+    const std::size_t before = document.continuity().open().size();
+    std::size_t open = 1;
+    r.time([&] {
+        document.transact(QStringLiteral("Track"), [&](board::Design& d) {
+            d.layout.tracks.put({.id = QUuid::createUuid(), .net = net, .from = {0, 0}, .to = {5'000'000, 5'000'000}});
+            return true;
+        });
+        open = document.continuity().open().size();
+    });
+    r.check(before == 0 && open == 0 && document.design().layout.tracks.size() > 40'000, "Something is open that was joined");
+});
+
+add("board.layout-open", "What is joined on a board with 2,000 parts and 50,000 tracks, from nothing", [](Run& r) {
+    board::Design design = bench::boardOf(2000);
+    bench::route(design, 50'000);
+    std::size_t open = 1;
+    r.time([&] {
+        board::Continuity continuity;
+        continuity.follow(design);
+        open = continuity.open().size();
+    });
+    r.check(open == 0, "Something is open that was joined");
+});
+
+add("board.layout-file", "Write and read a board with 50,000 tracks", [](Run& r) {
+    board::Design design = bench::boardOf(2000);
+    bench::route(design, 50'000);
+    QTemporaryDir folder;
+    const QString path = folder.filePath(QStringLiteral("board.blpcb"));
+    board::LoadedDesign back;
+    r.time([&] {
+        board::saveDesign(design, path);
+        back = board::loadDesign(path);
+    });
+    r.check(back.ok && back.design.layout == design.layout, "The file does not hold the same board");
+});
+
 add("route.bundles", "Size 100 different bundles of up to 12 wires", [](Run& r) {
     const auto bundles = bench::bundles();
     double sum = 0;

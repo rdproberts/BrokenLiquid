@@ -110,6 +110,8 @@ struct Footprint {
 QStringList faultsOf(const Footprint& footprint, Length gap = 100'000);
 
 inline constexpr int kFootprintSchema = 1;
+nlohmann::json toJson(const Print& print);
+Print printFrom(const nlohmann::json& j, Length limit); // of its places; throws like footprintFrom
 nlohmann::json toJson(const Footprint& footprint);
 Footprint footprintFrom(const nlohmann::json& j); // throws std::runtime_error with the reason
 

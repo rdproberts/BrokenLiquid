@@ -25,7 +25,7 @@ void Design::keep(Footprint footprint) {
     footprints.insert(name, std::make_shared<const Footprint>(std::move(footprint)));
 }
 
-bool sameInput(const Design& a, const Design& b) {
+bool sameCircuit(const Design& a, const Design& b) {
     const auto symbols = [&] {
         const QStringList names = a.symbols->names();
         return names == b.symbols->names() && std::ranges::all_of(names, [&](const QString& name) {
@@ -33,15 +33,40 @@ bool sameInput(const Design& a, const Design& b) {
                    return one == other || electrical::fileOf(*one) == electrical::fileOf(*other);
                });
     };
+    return a.circuit.components == b.circuit.components && a.circuit.blocks == b.circuit.blocks && a.circuit.pages == b.circuit.pages &&
+           (a.symbols == b.symbols || symbols());
+}
+
+bool sameInput(const Design& a, const Design& b) {
     const auto footprints = [&] {
         return a.footprints.keys() == b.footprints.keys() && std::ranges::all_of(a.footprints.keys(), [&](const QString& name) {
                    const auto one = a.footprints[name], other = b.footprints[name];
                    return one == other || *one == *other;
                });
     };
-    return a.units == b.units && a.circuit.components == b.circuit.components && a.circuit.blocks == b.circuit.blocks &&
-           a.circuit.pages == b.circuit.pages && (a.symbols == b.symbols || symbols()) && footprints();
+    return a.units == b.units && a.layout == b.layout && sameCircuit(a, b) && (a.footprints == b.footprints || footprints());
 }
+
+namespace {
+
+void takeAlong(Layout& layout, const Circuit& circuit, const QHash<QUuid, QUuid>& replaced) {
+    if (!layout.placements.isEmpty()) {
+        QSet<PinRef> there; // without a number
+        for (const PartUse& use : usesOf(circuit)) {
+            there.insert({use.path, use.component->id, {}});
+        }
+        layout.placements.removeIf([&](const Placement& p) { return !there.contains({p.path, p.component, {}}); });
+    }
+    if (!replaced.isEmpty()) {
+        const auto of = [&](const auto& copper) { return !copper.net.isNull() && replaced.contains(copper.net); };
+        const auto follow = [&](auto& copper) { copper.net = replaced.value(copper.net); };
+        layout.tracks.editIf(of, follow);
+        layout.vias.editIf(of, follow);
+        layout.areas.editIf(of, follow);
+    }
+}
+
+} // namespace
 
 Drawn settle(Design& design) {
     Connections made = connect(design.circuit, *design.symbols);
@@ -58,6 +83,7 @@ Drawn settle(Design& design) {
     if (made.nets != design.circuit.nets) {
         design.circuit.nets = std::move(made.nets);
     }
+    takeAlong(design.layout, design.circuit, made.replaced);
     return {std::move(made.open), std::move(made.replaced), std::move(made.findings)};
 }
 

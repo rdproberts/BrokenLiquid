@@ -190,6 +190,13 @@ def _bl_inspect(asked):
                                                               f"footprint {c.footprint}" if c.footprint else "",
                                                               "not fitted" if c.do_not_fit else ""])) for c in d.components))
             section("Nets", lambda: (f"{net.name}: " + ", ".join(f"{part} pin {pin}" for part, pin in net.pins) for net in d.nets))
+            section("On the board", lambda: (
+                f"{p.reference}: at ({n(p.at[0])}, {n(p.at[1])}), {n(p.angle)} degrees, {p.side}" for p in d.placements))
+            section("Not on the board yet", lambda: d.waiting)
+            section("Copper", lambda: [", ".join(d.copper_layers) + f"; {n(d.thickness)} mm thick; "
+                                       f"{len(d.tracks)} tracks, {len(d.vias)} vias, {len(d.areas)} areas"])
+            section("Not joined yet", lambda: (
+                f"{o.net}: ({n(o.start[0])}, {n(o.start[1])}) to ({n(o.end[0])}, {n(o.end[1])})" for o in d.open_connections))
             section("Pins with nothing on them", lambda: (f"{part} pin {pin}" for part, pin in d.open_pins))
             section("Problems", lambda: d.problems)
         if hasattr(d, "files"):
