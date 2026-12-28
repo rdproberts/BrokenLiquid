@@ -1,4 +1,10 @@
 // Included by scenarios() so all runners use the same timing and checks.
+// The frame trial needs a graphics context. Measure its preparation here on every machine.
+add("board.view-data", "Prepare 100,000 tracks and pads for the board view", [](Run& r) {
+    board::DisplayLayers layers;
+    r.time([&] { layers = view_trial::model(); });
+    r.check(view_trial::valid(layers), "Wrong instance count or unnecessary upload");
+});
 add("assembly.bom-length", "Group 1,000 cuts of ten kinds of stock", [](Run& r) {
     std::vector<assembly::BomLength> cuts;
     for (int i = 0; i < 1000; ++i) {
