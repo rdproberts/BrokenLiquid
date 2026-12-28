@@ -1436,7 +1436,7 @@ void MainWindow::runSheetDemo(const QString& demo, DrawingDocument& d) {
         QApplication::sendEvent(sheets, &over);
         QDropEvent drop(sheets->toPixel(free), Qt::CopyAction, mime.get(), Qt::LeftButton, Qt::NoModifier);
         QApplication::sendEvent(sheets, &drop);
-    } else if (demo == QLatin1String("drawing-drag")) { // the front view, then a dimension of it
+    } else if (demo == QLatin1String("drawing-drag") || demo == QLatin1String("drawing-sheet-canvas")) {
         const auto mouse = [sheets](QEvent::Type type, P2 p) {
             const QPointF at = sheets->toPixel(p);
             QMouseEvent e(type, at, sheets->mapToGlobal(at), type == QEvent::MouseMove ? Qt::NoButton : Qt::LeftButton,
@@ -1450,6 +1450,26 @@ void MainWindow::runSheetDemo(const QString& demo, DrawingDocument& d) {
             }
             mouse(QEvent::MouseButtonRelease, from + by);
         };
+        if (demo == QLatin1String("drawing-sheet-canvas")) {
+            sheets->fit();
+            const auto before = sheets->toPixel(front.at);
+            sheets->navigate({0.05, 0.03}, true);
+            const auto panned = sheets->toPixel(front.at);
+            sheets->zoomBy(1.2);
+            for (int i = 1; i < 10; ++i) {
+                const P2 start{box.x0 + i * box.width() / 10, box.middle().y};
+                const auto hit = hitAt(start);
+                if (hit.view == front.id && hit.annotation.isNull() && !hit.cutting) {
+                    drag(start, {5, 2});
+                    break;
+                }
+            }
+            const auto* after = d.sheet().view(front.id);
+            const bool moved = after && sketch::length(after->at - front.at - P2{5, 2}) < 1e-6;
+            spdlog::info("demo sheet-canvas: pan {}, zoom {}, selected {}, dragged {}", before != panned,
+                         sheets->toPixel(front.at) != panned, sheets->selection().contains(front.id), moved);
+            return;
+        }
         if (const auto line = middleOf(front, [](const drawing::ViewLine&) { return true; })) {
             drag(*line, {-25.0, 15.0});
         }
