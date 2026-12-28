@@ -126,6 +126,7 @@
         @{ Files = '^src/doc/PatternLayout\.'; Areas = 'model', 'patterns', 'assembly' }
         @{ Files = '^src/doc/(HoleTables|ThreadTables)\.'; Areas = 'model', 'holes', 'standard' }
         @{ Files = '^src/doc/(Configurations|Equations)\.'; Areas = 'model', 'equations', 'files' }
+        @{ Files = '^src/doc/Connection\.'; Areas = 'model', 'electrical' }
         @{ Files = '^src/doc/Csv\.'; Areas = 'equations', 'electrical' }
         @{ Files = '^src/doc/(Archive|Autosave|PartFile|JsonRefs|StoredBuild|Thumbnail|PartSnapshot)\.'; Areas = 'model', 'files', 'equations', 'assembly' }
         @{ Files = '^src/doc/PartExchange\.'; Areas = 'model', 'exchange', 'meshes' }
@@ -158,6 +159,7 @@
         @{ Files = '^src/python/ApiManufacturing\.'; Areas = 'python', 'making' }
         @{ Files = '^src/python/ApiAnalysis\.'; Areas = 'python', 'measure' }
         @{ Files = '^src/python/ApiRendering\.'; Areas = 'python', 'view' }
+        @{ Files = '^src/python/ApiConnection\.'; Areas = 'python', 'electrical' }
         @{ Files = '^src/python/ApiPart\.'; Areas = 'python', 'solids', 'rounds', 'sweeps', 'patterns', 'holes', 'surfaces', 'faces' }
         @{ Files = '^src/(python|cli)/'; Areas = 'python', 'assistant' }
         @{ Files = '^src/(mcp|assistant)/'; Areas = 'assistant' }

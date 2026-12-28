@@ -189,6 +189,56 @@ nested.finish()
     EXPECT_EQ(loaded.model.mates.front().refs[0].datum.element, "frame");
 }
 
+TEST_F(Python, ConnectionPoints) {
+    run(QStringLiteral(R"(
+p = bl.new_part()
+p.box(30, 10, 8)
+top = p.faces(normal="+Z")[0]
+c = p.connection_point((-8.89, -1.27, 8), "Z", last=(8.89, 1.27, 8), per_row=8, rows=2, numbering="zigzag",
+                       pins=["GND", {"name": "5V", "signal": "SUPPLY"}], name="J1")
+assert c.type == "connection" and c.state == "ok"
+j1, = p.connections
+assert j1.name == "J1" and j1.kind == "pins" and j1.direction == (0, 0, 1) and j1.up == (0, 1, 0)
+assert [pin.number for pin in j1.pins] == [str(i) for i in range(1, 17)]
+assert max(abs(a - b) for a, b in zip(j1.pins[1].position, (-8.89, 1.27, 8))) < 1e-6
+assert max(abs(a - b) for a, b in zip(j1.pins[2].position, (-6.35, -1.27, 8))) < 1e-6
+assert j1.pins[0].name == "GND" and j1.pins[1].signal == "SUPPLY"
+p.set_pins(c, ["A", "B"])
+assert p.connections[0].pins[1].name == "B" and p.connections[0].pins[1].signal == ""
+p.undo()
+assert p.connections[0].pins[1].name == "5V"
+p.set_value("J1.PinsPerRow", 4)
+assert len(p.connections[0].pins) == 8
+
+one = p.connection_point(top)               # follows the face, out of it
+assert p.connections[1].direction == (0, 0, 1) and one.name == "Connection2"
+hole = p.sketch(top)
+hole.circle((10, 0), 2)
+p.cut(hole, reverse=True)
+rim = [e for e in p.edges() if abs(e.length - 2 * 3.14159265 * 2) < 1e-3][0]
+clip = p.clip_point(rim, name="P-clip")
+k = p.connections[2]
+assert k.kind == "clip" and abs(k.largest - 4) < 1e-6 and k.pins == [] and clip.state == "ok"
+for bad in (dict(at=(0, 0, 0), last=(1, 0, 0)), dict(at=(0, 0, 0), per_row=3), dict(at=(0, 0, 0), numbering="odd"),
+            dict(at=(0, 0, 0), direction="Z", up="Z"), dict(at=(0, 0, 0), pins=[{"colour": "red"}])):
+    try:
+        p.connection_point(**bad)
+        assert False, bad
+    except bl.Error:
+        pass
+assert len(p.connections) == 3
+p.save(FOLDER + "plug.blpart")
+again = bl.open(FOLDER + "plug.blpart")
+assert [x.name for x in again.connections] == ["J1", "Connection2", "P-clip"]
+
+a = bl.new_assembly()
+x = a.insert(p, fixed=True)
+y = a.insert(p, at=(50, 0, 0))
+a.mate("coincident", x.coordinate_system("J1"), y.coordinate_system("P-clip"))
+assert y.freedom == 0
+)"));
+}
+
 TEST_F(Python, EditInContext) {
     run(QStringLiteral(R"(
 p = bl.new_part()

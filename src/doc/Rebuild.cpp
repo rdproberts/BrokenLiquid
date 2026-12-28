@@ -2,6 +2,7 @@
 #include "doc/Surface.h"
 
 #include "doc/Configurations.h"
+#include "doc/Connection.h"
 #include "doc/Equations.h"
 #include "doc/PatternLayout.h"
 #include "doc/Plastic.h"
@@ -3082,6 +3083,21 @@ void buildCsys(Feature& f, BuildState& state) {
     state.csystems.push_back({f.id, *axes});
 }
 
+void buildConnection(Feature& f, BuildState& state) {
+    QString why;
+    std::optional<BuiltConnection> built = connectionOf(f.connection, state, &why);
+    if (!built) {
+        setError(f, why);
+        return;
+    }
+    if (const QString twice = numberedTwice(*built); !twice.isEmpty()) {
+        f.state = FeatureState::Warning;
+        f.message = tr("More than one pin has the number %1.").arg(twice);
+    }
+    built->id = f.id;
+    state.connections.push_back(std::move(*built));
+}
+
 // Pattern: the features' solids (or the bodies) again at each instance.
 // Three points of an edge: its ends and its middle.
 std::array<gp_Pnt, 3> edgePoints(const TopoDS_Edge& edge) {
@@ -4752,6 +4768,7 @@ QString doubtfulResult(const PartModel& m, const Feature& f, const BuildState& b
     case FeatureType::Axis:
     case FeatureType::Point:
     case FeatureType::Csys:
+    case FeatureType::Connection:
     case FeatureType::Curve:
     case FeatureType::Move: // says so itself
     case FeatureType::SplitBody:
@@ -4901,6 +4918,7 @@ void buildOne(PartModel& m, Feature& f, int index, BuildState& next) {
     case FeatureType::SplitFace: buildSplit(m, f, index, next); break;
     case FeatureType::Scale: buildScale(f, next); break;
     case FeatureType::Csys: buildCsys(f, next); break;
+    case FeatureType::Connection: buildConnection(f, next); break;
     case FeatureType::Unknown:
         setError(f, f.unknown.addon.isEmpty()
                         ? tr("This version of BrokenLiquid does not know this feature (\"%1\"): it was made "
@@ -5114,6 +5132,7 @@ void rebuild(PartModel& m, const PartModel* previous) {
     m.axes = state->axes;
     m.points = state->points;
     m.csystems = state->csystems;
+    m.connections = state->connections;
     m.threads = state->threads;
     m.curves = state->curves;
     m.flat = currentFlat(m, *state, previous);

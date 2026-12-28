@@ -419,6 +419,7 @@ private:
     void runWholeFilletDemo(bool stopInPanel);  // after the part demo: a whole face and a whole feature rounded
     void runFaceFilletDemo(bool stopInPanel);   // after the part demo: where faces meet, the radius growing
     void runFeatureMirrorDemo(bool stopInPanel); // after the part demo: its hole mirrored, picked by its wall
+    void runConnectionDemo(bool stopInPanel); // a 2 x 8 connector: its pins from two picks and a count
     void runCsysDemo(bool stopInPanel);       // after the part demo: a coordinate system on the hole
     void runAxisDemo(bool stopInPanel);       // after the part demo: an axis through the hole, a point on a corner
     void runBodyDemo(bool combine, bool stopInPanel); // after the part demo: copy the bracket, cut it out

@@ -306,15 +306,22 @@ void AssemblyTreePanel::rebuild() {
                     addDatum(item, p.id, "point", c.part->featureName(*f), QStringLiteral("point"));
                 }
             }
-            for (const auto& system : c.part->csystems) {
-                if (const auto* f = c.part->feature(system.id)) {
-                    auto* frame = addDatum(item, f->id, "frame", c.part->featureName(*f), QStringLiteral("csys"));
+            const auto addFrame = [&](const QUuid& id, const QString& iconName) {
+                if (const auto* f = c.part->feature(id)) {
+                    auto* frame = addDatum(item, f->id, "frame", c.part->featureName(*f), iconName);
                     const auto labels = frameChoices();
                     for (qsizetype i = 1; i < labels.size(); ++i) {
                         addDatum(frame, f->id, frameElements[i], labels[i], i == 1 ? QStringLiteral("tree-origin")
                                  : i < 5 ? QStringLiteral("axis") : QStringLiteral("tree-plane"));
                     }
                 }
+            };
+            for (const auto& system : c.part->csystems) {
+                addFrame(system.id, QStringLiteral("csys"));
+            }
+            for (const auto& connection : c.part->connections) {
+                addFrame(connection.id, connection.kind == doc::ConnectionKind::Clip ? QStringLiteral("clip-point")
+                                                                                     : QStringLiteral("connection-point"));
             }
         }
         if (c.assembly) {

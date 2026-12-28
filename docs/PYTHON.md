@@ -146,6 +146,26 @@ for width in (40, 60, 80):
 part.close()
 ```
 
+### Connection points
+
+Where wires go into a connector, and which pin is which. Give the first pin, the pin in the far corner and how many there
+are:
+
+```python
+plug = bl.new_part()
+plug.box(20.32, 5.08, 8.5)
+plug.connection_point((-8.89, -1.27, 8.5), "Z", last=(8.89, 1.27, 8.5), per_row=8, rows=2, numbering="zigzag",
+                      pins=["GND", "5V"], name="J1")
+for pin in plug.connections[0].pins:
+    print(pin.number, pin.name, pin.position)
+```
+
+A place can also be a face, an edge or a reference point; the direction in which wires leave then comes from the face or
+edge. `numbering` is `"rows"` (row by row), `"zigzag"` (from row to row)
+or `"around"` (there and back, like a chip). On a body that was read from a file the places are kept as numbers, so the
+maker's next version does not lose them; `follow=True` ties them to the faces. `clip_point()` says where wires pass
+through a clip. In an assembly `component.coordinate_system("J1")` gives a connection point to `mate()`.
+
 ### Assemblies
 
 ```python
@@ -336,6 +356,7 @@ A part document.
 - `bounds`: ((xmin, ymin, zmin), (xmax, ymax, zmax)) of every body.
 - `color` (can be set)
 - `configurations`: A copy of the table, keyed by configuration name, with cell values as text.
+- `connections`: The connection points and clips, with their pins worked out.
 - `equations` (can be set): Variables and equations: {"Width": "40mm", "Sketch1.D1": "Width / 2"}. Set a whole new one to change them.
 - `errors`: What did not build, and the equations and the configuration that do not work out, as texts.
 - `external_references`: Links to components with id, feature, component, path of occurrence ids, geometry, state and frozen.
@@ -357,9 +378,11 @@ A part document.
 - `break_reference(id)`: Keep the geometry and remove its link to the assembly.
 - `chamfer(edges, distance, distance2=None, angle=None, *, flip=False, name="") -> Feature`: Bevels edges, all edges of faces, or of what features made. With one distance both sides are cut back as far. With distance2 the second face is cut back by it, and with angle (degrees, measured from the first face) by what the angle makes. The first face is the flat one where the other is not, and otherwise the one that most of the edges given run round (give a face instead of its edges to choose it); flip=True swaps the two.
 - `circular_pattern(what, axis, count, angle=360.0, *, skip: list[int]=[], name="") -> Feature`: Copies round an axis, evenly all the way round, or over `angle` with the last one at its end. A fillet or chamfer among the features is put on the same edges of each copy. skip lists the numbers of copies to leave out; the original is 0.
+- `clip_point(at, direction=None, *, up=None, largest=None, straight=5.0, follow=None, name="") -> Feature`: Says where wires pass through a clip. largest is the thickest bundle it holds: the diameter of the round face or edge given, unless you say another.
 - `combine(target: Body, tools, op='add', *, keep_tools=False, name="") -> Feature`: Joins the bodies `tools` to the body `target` (op="add"), cuts them out of it ("subtract") or keeps what they have in common ("common"). The tools go, unless keep_tools=True.
 - `compare_point_cloud(*, signed=False) -> dict`: Distances to the visible faces in scan order, their max, mean and rms in mm, and the farthest point outside the part and inside it. signed=True makes the distances inside negative.
 - `cone(bottom_diameter, height, top_diameter=0.0, *, on='Front', at=None, angle=0.0, reverse=False, cut=False, merge=True, name="") -> Feature`: A cone from the base centre. Leave top_diameter at zero for a point.
+- `connection_point(at, direction=None, *, up=None, last=None, per_row=None, rows=1, numbering='rows', first_number=1, pins=None, straight=5.0, follow=None, name="") -> Feature`: Says where wires go into a connector, at a face, an edge, a reference point or (x, y, z). direction is the way they leave (from the face or edge if not given), up squares the pins up. For more pins give the one in the far corner as last, how many a row has and how many rows: numbering="rows" counts row by row, "zigzag" from row to row, "around" there and back like a chip. pins is a list with the name of each, or dicts with number, name and signal. straight is how far a wire runs straight before it bends. follow=False keeps the numbers when the model changes; that is what happens on a body from a file unless follow=True.
 - `convert_sheet(fixed, rips=None, *, thickness=1.0, radius=1.0, k_factor=0.42, gap=0.5, name="") -> Feature`: Convert a uniform thin solid. Pick a flat base and the square wall corners to rip.
 - `coordinate_system(origin=None, x='X', z='Z', name="") -> Feature`: A coordinate system at a reference point or the part origin, with X and Z given by axes.
 - `curvature(face: Face, u, v) -> dict`: Principal, mean and Gaussian curvature at surface parameters u and v. Convex is positive.
@@ -445,6 +468,7 @@ A part document.
 - `send_to_slicer(handler="")`: Open the visible bodies as a temporary 3MF in a registered handler or the system default.
 - `set_appearance(value, target=None)`: Apply a preset name or a dict of color (#rrggbb), metalness, roughness, transparency, refraction and emission to the part, a body or a face. None clears the override.
 - `set_configuration(name, overrides: dict, *, check=True)`: Replace the overrides of a row. Omitted cells inherit the part values. `check` as in add_configuration().
+- `set_pins(connection: Feature, pins)`: Names the pins of a connection point again, as pins does in connection_point().
 - `set_value(name, value)`: Changes one of `values`: set_value("Extrude1.Depth", 25); or a variable of `equations`: set_value("Width", 80).
 - `share(path) -> dict`: Save visible bodies and appearances in a local .blview file for the browser. Returns what is in it: {"path", "bodies", "shapes": different ones among them}.
 - `sheet_bends() -> list`: Current bend face names, axes, angles in degrees, dimensions in mm and K-factors.
@@ -790,6 +814,19 @@ Copies of components in a row, round an axis or mirrored.
 - `suppressed` (can be set)
 - `delete()`: Deletes it, its copies and the mates to them.
 
+### Connection
+
+A connection point or a clip of a part, as it was when asked for.
+
+- `direction`: The way wires leave.
+- `kind`: "pins" or "clip".
+- `largest`: The thickest bundle a clip holds, in mm, or None.
+- `name`
+- `pins`: The pins in the order they are counted; none in a clip.
+- `position`: The first pin, or the middle of the clip: (x, y, z) in mm.
+- `straight`: How far a wire runs straight, in mm.
+- `up`
+
 ### ExplodedView
 
 Components moved apart step by step to show how they go together. Only where they are shown changes: placements and mates stay. One exploded view is shown at a time.
@@ -880,6 +917,15 @@ Copies of curves and points in rows or round a centre. Each copy follows its see
 - `spacing2` (can be set): How far apart the rows are.
 - `delete()`: Removes the copies; the seeds stay.
 - `restore()`: Brings back the copies that were deleted.
+
+### Pin
+
+One pin of a connection point.
+
+- `name`
+- `number`
+- `position`: (x, y, z) in mm.
+- `signal`
 
 ### Text
 

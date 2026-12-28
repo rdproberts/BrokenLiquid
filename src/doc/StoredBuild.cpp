@@ -415,6 +415,10 @@ void put(A& a, In<A, BuildState>& s) {
     list(a, s.axes, [&](auto& x) { a(x.id), put(a, x.axis); });
     list(a, s.points, [&](auto& p) { a(p.id), put(a, p.point); });
     list(a, s.csystems, [&](auto& c) { a(c.id), put(a, c.axes); });
+    list(a, s.connections, [&](auto& c) {
+        a(c.id), put(a, c.kind), put(a, c.axes), a(c.straight), a(c.largest);
+        list(a, c.pins, [&](auto& p) { a(p.number), a(p.name), a(p.signal), put(a, p.at), a(p.row), a(p.column); });
+    });
     list(a, s.threads, [&](auto& t) {
         a(t.feature), put(a, t.axis), a(t.diameter), a(t.length), a(t.throughAll), a(t.depth), a(t.cosmetic), a(t.external), a(t.minor);
     });

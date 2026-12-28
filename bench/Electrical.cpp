@@ -96,3 +96,17 @@ add("route.bundles", "Size 100 different bundles of up to 12 wires", [](Run& r) 
     });
     r.check(sum > 100 * 2.0 && sum < 100 * 30.0, "The bundles are not what they were");
 });
+
+add("rebuild.connector-200", "Rebuild a connector of 200 pins after its numbering changed", [](Run& r) {
+    bench::Header header;
+    header.perRow = 100;
+    doc::PartModel model;
+    doc::addImport(model, header.shape(), QStringLiteral("Header"), {}, {});
+    model.features.push_back(header.connection());
+    doc::rebuild(model);
+    const doc::PartModel before = model;
+    model.features.back().connection.order = doc::PinOrder::Zigzag;
+    r.time([&] { doc::rebuild(model, &before); });
+    r.check(model.connections.size() == 1 && model.connections[0].pins.size() == 200 &&
+                model.connections[0].pins.back().at.Distance(header.end(1, 99)) < 1e-6, "The pins are not where they were");
+});

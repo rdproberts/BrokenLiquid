@@ -3,6 +3,7 @@
 #include "bl/Version.h"
 #include "doc/Archive.h"
 #include "doc/Configurations.h"
+#include "doc/Connection.h"
 #include "doc/JsonRefs.h"
 #include "doc/Rebuild.h"
 #include "doc/SheetRules.h"
@@ -202,6 +203,89 @@ PointRef pointRefFrom(const json& j) {
     }
     r.feature = uuid(j, "point");
     return r;
+}
+
+void putPlace(json& j, const PointParams& p) {
+    j["kind"] = p.kind == PointKind::Reference ? "reference" : "coordinates";
+    j["ref"] = pointRefJson(p.ref);
+    j["xyz"] = json::array({p.x, p.y, p.z});
+}
+PointParams placeFrom(const json& j) {
+    PointParams p;
+    p.kind = j.value("kind", std::string("coordinates")) == "reference" ? PointKind::Reference : PointKind::Coordinates;
+    p.ref = pointRefFrom(j.value("ref", json::object()));
+    const json xyz = j.value("xyz", json::array({0.0, 0.0, 0.0}));
+    p.x = xyz.at(0).get<double>();
+    p.y = xyz.at(1).get<double>();
+    p.z = xyz.at(2).get<double>();
+    return p;
+}
+
+json headingJson(const Heading& h) {
+    json j{{"along", h.along}, {"flip", h.flip}};
+    if (h.ref) {
+        j["ref"] = axisRefJson(*h.ref);
+    }
+    return j;
+}
+Heading headingFrom(const json& j) {
+    Heading h;
+    h.along = j.at("along").get<std::array<double, 3>>();
+    h.flip = j.value("flip", false);
+    if (j.contains("ref")) {
+        h.ref = axisRefFrom(j.at("ref"));
+    }
+    return h;
+}
+
+void connectionJson(json& j, const ConnectionParams& p) {
+    j["type"] = "connection";
+    j["kind"] = p.kind == ConnectionKind::Clip ? "clip" : "pins";
+    putPlace(j["at"], p.at);
+    j["out"] = headingJson(p.out);
+    j["up"] = headingJson(p.up);
+    j["straight"] = p.straight;
+    if (p.kind == ConnectionKind::Clip) {
+        j["largest"] = p.largest;
+        return;
+    }
+    j["perRow"] = p.perRow;
+    j["rows"] = p.rows;
+    putPlace(j["corner"], p.corner);
+    j["order"] = pinOrderNames[static_cast<size_t>(p.order)];
+    j["first"] = p.firstNumber;
+    j["pins"] = json::array();
+    for (const PinData& pin : p.pins) {
+        json one = json::object();
+        const auto put = [&one](const char* key, const QString& text) {
+            if (!text.isEmpty()) {
+                one[key] = str(text);
+            }
+        };
+        put("number", pin.number);
+        put("name", pin.name);
+        put("signal", pin.signal);
+        j["pins"].push_back(std::move(one));
+    }
+}
+ConnectionParams connectionFrom(const json& j) {
+    ConnectionParams p;
+    p.kind = j.value("kind", std::string("pins")) == "clip" ? ConnectionKind::Clip : ConnectionKind::Pins;
+    p.at = placeFrom(j.at("at"));
+    p.out = headingFrom(j.at("out"));
+    p.up = headingFrom(j.at("up"));
+    p.straight = j.value("straight", p.straight);
+    p.largest = j.value("largest", 0.0);
+    p.perRow = j.value("perRow", 1);
+    p.rows = j.value("rows", 1);
+    p.corner = placeFrom(j.value("corner", json::object()));
+    const auto order = std::ranges::find(pinOrderNames, j.value("order", std::string(pinOrderNames[0])));
+    p.order = order == pinOrderNames.end() ? PinOrder::AlongRows : static_cast<PinOrder>(order - pinOrderNames.begin());
+    p.firstNumber = j.value("first", 1);
+    for (const json& pin : j.value("pins", json::array())) {
+        p.pins.push_back({qstr(pin, "number"), qstr(pin, "name"), qstr(pin, "signal")});
+    }
+    return p;
 }
 
 json idsJson(const std::vector<QUuid>& ids) {
@@ -429,7 +513,8 @@ bool savePart(const PartModel& part, const QString& path, QString* error, const 
                          {"hole", m.holeCount}, {"sweep", m.sweepCount}, {"sweepCut", m.sweepCutCount},
                          {"loft", m.loftCount}, {"loftCut", m.loftCutCount},
                          {"axis", m.axisCount}, {"point", m.pointCount},
-                         {"combine", m.combineCount}, {"move", m.moveCount}, {"csys", m.csysCount}};
+                         {"combine", m.combineCount}, {"move", m.moveCount}, {"csys", m.csysCount},
+                         {"connection", m.connectionCount}, {"clip", m.clipCount}};
     for (size_t i = 0; i < primitiveNames.size(); ++i) {
         model["counters"][primitiveKey(i)] = m.primitiveCounts[i];
     }
@@ -1094,14 +1179,11 @@ bool savePart(const PartModel& part, const QString& path, QString* error, const 
             j["flipZ"] = p.flipZ;
             break;
         }
-        case FeatureType::Point: {
-            const PointParams& p = f.point;
+        case FeatureType::Connection: connectionJson(j, f.connection); break;
+        case FeatureType::Point:
             j["type"] = "point";
-            j["kind"] = p.kind == PointKind::Reference ? "reference" : "coordinates";
-            j["ref"] = pointRefJson(p.ref);
-            j["xyz"] = json::array({p.x, p.y, p.z});
+            putPlace(j, f.point);
             break;
-        }
         case FeatureType::Unknown: {
             // Written back as read; only what any feature has (name, suppression) can have changed.
             json stored = json::parse(f.unknown.data, nullptr, false);
@@ -1473,6 +1555,8 @@ LoadedPart loadPart(const QString& path) {
         m.combineCount = c.value("combine", 0);
         m.moveCount = c.value("move", 0);
         m.csysCount = c.value("csys", 0);
+        m.connectionCount = c.value("connection", 0);
+        m.clipCount = c.value("clip", 0);
         for (size_t i = 0; i < primitiveNames.size(); ++i) {
             m.primitiveCounts[i] = c.value(primitiveKey(i), 0);
         }
@@ -2080,14 +2164,10 @@ LoadedPart loadPart(const QString& path) {
                 p.flipZ = j.value("flipZ", false);
             } else if (type == "point") {
                 f.type = FeatureType::Point;
-                PointParams& p = f.point;
-                p.kind = j.value("kind", std::string("coordinates")) == "reference" ? PointKind::Reference
-                                                                                    : PointKind::Coordinates;
-                p.ref = pointRefFrom(j.value("ref", json::object()));
-                const json xyz = j.value("xyz", json::array({0.0, 0.0, 0.0}));
-                p.x = xyz.at(0).get<double>();
-                p.y = xyz.at(1).get<double>();
-                p.z = xyz.at(2).get<double>();
+                f.point = placeFrom(j);
+            } else if (type == "connection") {
+                f.type = FeatureType::Connection;
+                f.connection = connectionFrom(j);
             } else if (type == "draft") {
                 f.type = FeatureType::Draft;
                 DraftParams& p = f.draft;

@@ -11,6 +11,7 @@
 #include "ui/SketchEditor.h"
 #include "ui/Theme.h"
 #include "ui/ViewHud.h"
+#include "ui/electrical/ConnectionMarker.h"
 
 #include <AIS_InteractiveContext.hxx>
 #include <AIS_ColoredShape.hxx>
@@ -579,7 +580,8 @@ void DocumentView::sync() {
         m_viewer->remove(prs);
     }
     m_planes.clear();
-    if (!model.planes.empty() || !model.axes.empty() || !model.points.empty() || !model.csystems.empty()) {
+    if (!model.planes.empty() || !model.axes.empty() || !model.points.empty() || !model.csystems.empty() ||
+        !model.connections.empty()) {
         Bnd_Box box;
         bounds(box);
         const Quantity_Color fill(0.47, 0.63, 0.86, Quantity_TOC_sRGB);
@@ -605,6 +607,11 @@ void DocumentView::sync() {
         }
         for (const doc::BuiltCsys& c : model.csystems) {
             Handle(AIS_InteractiveObject) prs = csysMarker(c.axes, box);
+            m_viewer->showOverlay(prs, true, false);
+            m_planes.push_back(prs);
+        }
+        for (const doc::BuiltConnection& c : model.connections) {
+            Handle(AIS_InteractiveObject) prs = new ConnectionMarker(c, box, ConnectionMarker::standardColor(), pinNumbersShown());
             m_viewer->showOverlay(prs, true, false);
             m_planes.push_back(prs);
         }

@@ -43,6 +43,9 @@ def _bl_inspect(asked):
     def many(count, one, more=None):
         return f"{count} {one if count == 1 else more or one + 's'}"
 
+    def at(p):
+        return "(" + ", ".join(n(round(v, 9)) for v in p) + ")"
+
     def box(b):
         (x0, y0, z0), (x1, y1, z1) = b
         return (f"{n(x1 - x0)} x {n(y1 - y0)} x {n(z1 - z0)} mm "
@@ -107,6 +110,11 @@ def _bl_inspect(asked):
                 f"{f.name} ({f.type}): {f.state}" + (f" - {f.message}" if f.message else "") for f in d.features))
             section("Bodies", lambda: (
                 f"{b.name}: {n(b.volume)} mm3, {box(b.bounds)}" + ("" if b.visible else ", hidden") for b in d.bodies))
+            section("Connection points", lambda: (
+                f"{c.name}: at {at(c.position)}, wires {'both ways along' if c.kind == 'clip' else 'leave along'} {at(c.direction)}"
+                + (f", {many(len(c.pins), 'pin')} {c.pins[0].number} to {c.pins[-1].number}" if len(c.pins) > 1 else "")
+                + (f", holds {n(c.largest)} mm" if c.largest else "")
+                + "".join(f", {p.number}={p.name or p.signal}" for p in c.pins if p.name or p.signal) for c in d.connections))
             section("Values", lambda: (f"{k} = {n(v)}" for k, v in d.values.items()))
             section("Equations", lambda: (f"{k} = {v}" for k, v in d.equations.items()))
             if len(d.configurations) > 1:

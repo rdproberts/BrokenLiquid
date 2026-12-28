@@ -144,6 +144,9 @@ Link pickSupport(const assembly::Component& c, const TopoDS_Shape& shape, QWidge
         for (const auto& frame : at.part->csystems) {
             add(frame.id, "frame");
         }
+        for (const auto& connection : at.part->connections) {
+            add(connection.id, "frame");
+        }
         if (!at.assembly) {
             return;
         }

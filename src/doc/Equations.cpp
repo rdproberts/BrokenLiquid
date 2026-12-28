@@ -1,5 +1,6 @@
 #include "doc/Equations.h"
 #include "doc/Configurations.h"
+#include "doc/Connection.h"
 
 #include "core/Expression.h"
 #include "core/Units.h"
@@ -410,6 +411,30 @@ std::vector<Slot> slotsOf(PartModel& m) {
                 add("Length", Kind::Length, &f.surface.length);
             }
             break;
+        case FeatureType::Connection: {
+            ConnectionParams& p = f.connection;
+            const auto place = [&](const char* x, const char* y, const char* z, PointParams& at) {
+                if (at.kind == PointKind::Coordinates) {
+                    add(x, Kind::Length, &at.x, Slot::Range::Any);
+                    add(y, Kind::Length, &at.y, Slot::Range::Any);
+                    add(z, Kind::Length, &at.z, Slot::Range::Any);
+                }
+            };
+            place("X", "Y", "Z", p.at);
+            add("Straight", Kind::Length, &p.straight, Slot::Range::NonNegative);
+            if (p.kind == ConnectionKind::Clip) {
+                add("LargestBundle", Kind::Length, &p.largest, Slot::Range::NonNegative);
+                break;
+            }
+            count("PinsPerRow", &p.perRow);
+            count("Rows", &p.rows);
+            count("FirstNumber", &p.firstNumber);
+            out.back().range = Slot::Range::NonNegative;
+            if (pinCount(p) > 1) {
+                place("LastX", "LastY", "LastZ", p.corner);
+            }
+            break;
+        }
         case FeatureType::Sweep:
         case FeatureType::Loft:
         case FeatureType::Csys:
