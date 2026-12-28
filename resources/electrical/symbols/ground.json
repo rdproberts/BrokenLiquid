@@ -1,0 +1,25 @@
+{
+  "schema": 1,
+  "name": "ground",
+  "title": "Ground",
+  "prefix": "",
+  "supply": true,
+  "words": ["gnd","zero","volt","0v"],
+  "units": [
+    {
+      "pinNumbers": false,
+      "pinNames": false,
+      "pins": [
+        {"at":[0,0],"kind":"ground","length":1.27,"number":"1","side":"top"}
+      ],
+      "iec": [
+        {"line":[[-1.524,-1.27],[1.524,-1.27]]},
+        {"line":[[-0.9652,-1.8288],[0.9652,-1.8288]]},
+        {"line":[[-0.4064,-2.3876],[0.4064,-2.3876]]}
+      ],
+      "fields": [
+        {"align":"centre","at":[0.0,-4.71],"height":1.8,"name":"value"}
+      ]
+    }
+  ]
+}

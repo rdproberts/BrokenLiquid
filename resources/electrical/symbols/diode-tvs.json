@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "name": "diode-tvs",
+  "title": "Suppressor diode, both ways",
+  "prefix": "D",
+  "words": ["tvs","surge","esd","protection","transient"],
+  "units": [
+    {
+      "pinNumbers": false,
+      "pinNames": false,
+      "pins": [
+        {"at":[-5.08,0],"kind":"passive","length":2.794,"number":"1","side":"left"},
+        {"at":[5.08,0],"kind":"passive","length":2.794,"number":"2","side":"right"}
+      ],
+      "iec": [
+        {"line":[[-2.286,-1.397],[-2.286,1.397],[0.0,0.0],[-2.286,-1.397]]},
+        {"line":[[2.286,-1.397],[2.286,1.397],[0.0,0.0],[2.286,-1.397]]},
+        {"line":[[-2.286,0.0],[2.286,0.0]]},
+        {"line":[[0.762,1.524],[0.0,1.524],[0.0,-1.524],[-0.762,-1.524]]}
+      ],
+      "ansi": [
+        {"fill":[[-2.286,-1.397],[-2.286,1.397],[0.0,0.0]]},
+        {"fill":[[2.286,-1.397],[2.286,1.397],[0.0,0.0]]},
+        {"line":[[0.762,1.524],[0.0,1.524],[0.0,-1.524],[-0.762,-1.524]]}
+      ],
+      "fields": [
+        {"align":"centre","at":[0.0,2.021],"height":1.8,"name":"reference"},
+        {"align":"centre","at":[0.0,-3.821],"height":1.8,"name":"value"}
+      ]
+    }
+  ]
+}

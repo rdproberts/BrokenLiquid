@@ -1,0 +1,25 @@
+{
+  "schema": 1,
+  "name": "fuse-resettable",
+  "title": "Fuse, resettable",
+  "prefix": "F",
+  "words": ["ptc","polyfuse","protection","overcurrent"],
+  "units": [
+    {
+      "pinNumbers": false,
+      "pinNames": false,
+      "pins": [
+        {"at":[-5.08,0],"kind":"passive","length":2.54,"number":"1","side":"left"},
+        {"at":[5.08,0],"kind":"passive","length":2.54,"number":"2","side":"right"}
+      ],
+      "iec": [
+        {"line":[[-2.54,-1.016],[2.54,-1.016],[2.54,1.016],[-2.54,1.016],[-2.54,-1.016]]},
+        {"line":[[-3.048,-2.032],[-1.905,-2.032],[1.905,2.032]]}
+      ],
+      "fields": [
+        {"align":"centre","at":[0.0,2.529],"height":1.8,"name":"reference"},
+        {"align":"centre","at":[0.0,-4.329],"height":1.8,"name":"value"}
+      ]
+    }
+  ]
+}

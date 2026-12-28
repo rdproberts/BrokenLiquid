@@ -1,0 +1,23 @@
+{
+  "schema": 1,
+  "name": "regulator",
+  "title": "Voltage regulator, three pins",
+  "prefix": "U",
+  "words": ["ldo","linear","supply"],
+  "units": [
+    {
+      "pins": [
+        {"at":[-10.16,0],"kind":"power-input","length":2.54,"name":"IN","number":"1","side":"left"},
+        {"at":[0,-5.08],"kind":"ground","length":2.54,"name":"GND","number":"2","side":"bottom"},
+        {"at":[10.16,0],"kind":"power-output","length":2.54,"name":"OUT","number":"3","side":"right"}
+      ],
+      "iec": [
+        {"line":[[-7.62,-2.54],[7.62,-2.54],[7.62,2.54],[-7.62,2.54],[-7.62,-2.54]]}
+      ],
+      "fields": [
+        {"align":"centre","at":[0.0,3.037],"height":1.8,"name":"reference"},
+        {"align":"left","at":[1.016,-4.837],"height":1.8,"name":"value"}
+      ]
+    }
+  ]
+}

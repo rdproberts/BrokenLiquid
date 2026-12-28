@@ -207,6 +207,8 @@ add_library(bl::drawing ALIAS bl_drawing)
 target_link_libraries(bl_drawing PUBLIC bl::assembly)
 
 bl_add_folder(electrical bl::drawing bl::route)                       # wiring projects, symbols, schematic pages
+file(GLOB symbols CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/resources/electrical/symbols/*.json)
+qt_add_resources(bl_electrical "symbols" PREFIX "/" BASE "${CMAKE_SOURCE_DIR}/resources" FILES ${symbols})
 bl_add_folder(board bl::electrical bl::planar bl::fabrication)        # board designs: circuit, parts, layout, rules
 
 # --- python: scripts, headless runs --------------------------------------------------------------------

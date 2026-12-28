@@ -1,0 +1,26 @@
+{
+  "schema": 1,
+  "name": "ground-chassis",
+  "title": "Ground, chassis",
+  "prefix": "",
+  "supply": true,
+  "words": ["frame","case","shield"],
+  "units": [
+    {
+      "pinNumbers": false,
+      "pinNames": false,
+      "pins": [
+        {"at":[0,0],"kind":"ground","length":1.27,"number":"1","side":"top"}
+      ],
+      "iec": [
+        {"line":[[-1.524,-1.27],[1.524,-1.27]]},
+        {"line":[[-1.524,-1.27],[-2.413,-2.413]]},
+        {"line":[[0.0,-1.27],[-0.889,-2.413]]},
+        {"line":[[1.524,-1.27],[0.635,-2.413]]}
+      ],
+      "fields": [
+        {"align":"centre","at":[0.0,-4.71],"height":1.8,"name":"value"}
+      ]
+    }
+  ]
+}

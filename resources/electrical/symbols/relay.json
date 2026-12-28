@@ -1,0 +1,52 @@
+{
+  "schema": 1,
+  "name": "relay",
+  "title": "Relay, one changeover contact",
+  "prefix": "K",
+  "words": ["coil","contact","spdt","switch"],
+  "units": [
+    {
+      "name": "Coil",
+      "pinNames": false,
+      "pins": [
+        {"at":[0,5.08],"kind":"passive","length":3.556,"number":"A1","side":"top"},
+        {"at":[0,-5.08],"kind":"passive","length":3.556,"number":"A2","side":"bottom"}
+      ],
+      "iec": [
+        {"line":[[-2.54,-1.524],[2.54,-1.524],[2.54,1.524],[-2.54,1.524],[-2.54,-1.524]]}
+      ],
+      "ansi": [
+        {"line":[[-2.54,-1.524],[2.54,-1.524],[2.54,1.524],[-2.54,1.524],[-2.54,-1.524]]},
+        {"line":[[-1.27,-1.524],[1.27,1.524]]}
+      ],
+      "fields": [
+        {"align":"left","at":[3.556,0.37],"height":1.8,"name":"reference"},
+        {"align":"left","at":[3.556,-2.17],"height":1.8,"name":"value"}
+      ]
+    },
+    {
+      "name": "Contact",
+      "pinNames": false,
+      "pins": [
+        {"at":[0,-5.08],"kind":"passive","length":2.54,"number":"11","side":"bottom"},
+        {"at":[-2.54,5.08],"kind":"passive","length":2.54,"number":"12","side":"top"},
+        {"at":[2.54,5.08],"kind":"passive","length":2.54,"number":"14","side":"top"}
+      ],
+      "iec": [
+        {"line":[[0.0,-2.54],[-1.905,2.159]]},
+        {"line":[[-2.54,2.54],[-2.54,1.905],[-1.524,1.905]]},
+        {"line":[[2.54,2.54],[2.54,1.905],[1.524,1.905]]}
+      ],
+      "ansi": [
+        {"circle":[0.0,-2.2352],"radius":0.3048},
+        {"circle":[-2.54,2.2352],"radius":0.3048},
+        {"circle":[2.54,2.2352],"radius":0.3048},
+        {"line":[[-0.127,-1.9558],[-2.3622,1.9304]]}
+      ],
+      "fields": [
+        {"align":"left","at":[3.81,0.37],"height":1.8,"name":"reference"},
+        {"align":"left","at":[3.81,-2.17],"height":1.8,"name":"value"}
+      ]
+    }
+  ]
+}

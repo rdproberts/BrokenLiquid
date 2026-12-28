@@ -1,0 +1,27 @@
+{
+  "schema": 1,
+  "name": "inductor",
+  "title": "Inductor",
+  "prefix": "L",
+  "words": ["coil","choke","henry"],
+  "units": [
+    {
+      "pinNumbers": false,
+      "pinNames": false,
+      "pins": [
+        {"at":[-5.08,0],"kind":"passive","length":2.54,"number":"1","side":"left"},
+        {"at":[5.08,0],"kind":"passive","length":2.54,"number":"2","side":"right"}
+      ],
+      "iec": [
+        {"arc":[-1.905,0.0],"from":0.0,"radius":0.635,"sweep":180.0},
+        {"arc":[-0.635,0.0],"from":0.0,"radius":0.635,"sweep":180.0},
+        {"arc":[0.635,0.0],"from":0.0,"radius":0.635,"sweep":180.0},
+        {"arc":[1.905,0.0],"from":0.0,"radius":0.635,"sweep":180.0}
+      ],
+      "fields": [
+        {"align":"centre","at":[0.0,1.259],"height":1.8,"name":"reference"},
+        {"align":"centre","at":[0.0,-2.297],"height":1.8,"name":"value"}
+      ]
+    }
+  ]
+}

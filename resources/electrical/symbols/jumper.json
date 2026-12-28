@@ -1,0 +1,26 @@
+{
+  "schema": 1,
+  "name": "jumper",
+  "title": "Jumper, two pins",
+  "prefix": "JP",
+  "words": ["link","bridge","header"],
+  "units": [
+    {
+      "pinNumbers": false,
+      "pinNames": false,
+      "pins": [
+        {"at":[-5.08,0],"kind":"passive","length":3.556,"number":"1","side":"left"},
+        {"at":[5.08,0],"kind":"passive","length":3.556,"number":"2","side":"right"}
+      ],
+      "iec": [
+        {"circle":[-1.143,0.0],"radius":0.381},
+        {"circle":[1.143,0.0],"radius":0.381},
+        {"arc":[0.0,-0.889],"from":40.0,"radius":1.651,"sweep":100.0}
+      ],
+      "fields": [
+        {"align":"centre","at":[0.0,1.513],"height":1.8,"name":"reference"},
+        {"align":"centre","at":[0.0,-2.932],"height":1.8,"name":"value"}
+      ]
+    }
+  ]
+}

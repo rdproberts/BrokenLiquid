@@ -1,0 +1,30 @@
+{
+  "schema": 1,
+  "name": "switch",
+  "title": "Switch, one pole",
+  "prefix": "S",
+  "words": ["spst","on","off","toggle"],
+  "units": [
+    {
+      "pinNumbers": false,
+      "pinNames": false,
+      "pins": [
+        {"at":[-5.08,0],"kind":"passive","length":2.54,"number":"1","side":"left"},
+        {"at":[5.08,0],"kind":"passive","length":2.54,"number":"2","side":"right"}
+      ],
+      "iec": [
+        {"line":[[-2.54,0.0],[2.413,1.651]]},
+        {"line":[[2.54,0.0],[1.905,0.0]]}
+      ],
+      "ansi": [
+        {"circle":[-2.2352,0.0],"radius":0.3048},
+        {"circle":[2.2352,0.0],"radius":0.3048},
+        {"line":[[-1.9812,0.1778],[2.159,1.905]]}
+      ],
+      "fields": [
+        {"align":"centre","at":[0.0,2.783],"height":1.8,"name":"reference"},
+        {"align":"centre","at":[0.0,-2.805],"height":1.8,"name":"value"}
+      ]
+    }
+  ]
+}

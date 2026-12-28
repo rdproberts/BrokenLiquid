@@ -1,0 +1,26 @@
+{
+  "schema": 1,
+  "name": "lamp",
+  "title": "Lamp",
+  "prefix": "E",
+  "words": ["bulb","light","indicator"],
+  "units": [
+    {
+      "pinNumbers": false,
+      "pinNames": false,
+      "pins": [
+        {"at":[-5.08,0],"kind":"passive","length":3.048,"number":"1","side":"left"},
+        {"at":[5.08,0],"kind":"passive","length":3.048,"number":"2","side":"right"}
+      ],
+      "iec": [
+        {"circle":[0.0,0.0],"radius":2.032},
+        {"line":[[-1.4368,-1.4368],[1.4368,1.4368]]},
+        {"line":[[-1.4368,1.4368],[1.4368,-1.4368]]}
+      ],
+      "fields": [
+        {"align":"centre","at":[0.0,2.529],"height":1.8,"name":"reference"},
+        {"align":"centre","at":[0.0,-4.329],"height":1.8,"name":"value"}
+      ]
+    }
+  ]
+}

@@ -1,0 +1,30 @@
+{
+  "schema": 1,
+  "name": "motor",
+  "title": "Motor, direct current",
+  "prefix": "M",
+  "words": ["dc","drive","fan"],
+  "units": [
+    {
+      "pinNumbers": false,
+      "pinNames": false,
+      "pins": [
+        {"at":[-5.08,0],"kind":"passive","length":2.54,"name":"+","number":"1","side":"left"},
+        {"at":[5.08,0],"kind":"passive","length":2.54,"name":"-","number":"2","side":"right"}
+      ],
+      "iec": [
+        {"circle":[0.0,0.0],"radius":2.54},
+        {"at":[0.0,-0.7952],"height":2.2,"text":"M"},
+        {"line":[[-0.889,-1.27],[0.889,-1.27]]}
+      ],
+      "ansi": [
+        {"circle":[0.0,0.0],"radius":2.54},
+        {"at":[0.0,-1.1],"height":2.2,"text":"M"}
+      ],
+      "fields": [
+        {"align":"centre","at":[0.0,3.037],"height":1.8,"name":"reference"},
+        {"align":"centre","at":[0.0,-4.837],"height":1.8,"name":"value"}
+      ]
+    }
+  ]
+}

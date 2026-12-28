@@ -1,0 +1,103 @@
+{
+  "schema": 1,
+  "name": "gate-nand-quad",
+  "title": "NAND gate, four in one",
+  "prefix": "U",
+  "words": ["logic","digital","7400"],
+  "units": [
+    {
+      "pinNames": false,
+      "pins": [
+        {"at":[-7.62,2.54],"kind":"input","length":2.54,"number":"1","side":"left"},
+        {"at":[-7.62,-2.54],"kind":"input","length":2.54,"number":"2","side":"left"},
+        {"at":[10.16,0],"kind":"output","length":5.08,"number":"3","shape":"inverted","side":"right"}
+      ],
+      "iec": [
+        {"line":[[-5.08,-3.81],[5.08,-3.81],[5.08,3.81],[-5.08,3.81],[-5.08,-3.81]]},
+        {"at":[0.0,1.032],"height":2.0,"text":"&"}
+      ],
+      "ansi": [
+        {"line":[[1.27,3.81],[-5.08,3.81],[-5.08,-3.81],[1.27,-3.81]]},
+        {"arc":[1.27,0.0],"from":270.0,"radius":3.81,"sweep":180.0}
+      ],
+      "fields": [
+        {"align":"centre","at":[0.0,4.307],"height":1.8,"name":"reference"},
+        {"align":"centre","at":[0.0,-6.107],"height":1.8,"name":"value"}
+      ]
+    },
+    {
+      "pinNames": false,
+      "pins": [
+        {"at":[-7.62,2.54],"kind":"input","length":2.54,"number":"4","side":"left"},
+        {"at":[-7.62,-2.54],"kind":"input","length":2.54,"number":"5","side":"left"},
+        {"at":[10.16,0],"kind":"output","length":5.08,"number":"6","shape":"inverted","side":"right"}
+      ],
+      "iec": [
+        {"line":[[-5.08,-3.81],[5.08,-3.81],[5.08,3.81],[-5.08,3.81],[-5.08,-3.81]]},
+        {"at":[0.0,1.032],"height":2.0,"text":"&"}
+      ],
+      "ansi": [
+        {"line":[[1.27,3.81],[-5.08,3.81],[-5.08,-3.81],[1.27,-3.81]]},
+        {"arc":[1.27,0.0],"from":270.0,"radius":3.81,"sweep":180.0}
+      ],
+      "fields": [
+        {"align":"centre","at":[0.0,4.307],"height":1.8,"name":"reference"},
+        {"align":"centre","at":[0.0,-6.107],"height":1.8,"name":"value"}
+      ]
+    },
+    {
+      "pinNames": false,
+      "pins": [
+        {"at":[-7.62,2.54],"kind":"input","length":2.54,"number":"9","side":"left"},
+        {"at":[-7.62,-2.54],"kind":"input","length":2.54,"number":"10","side":"left"},
+        {"at":[10.16,0],"kind":"output","length":5.08,"number":"8","shape":"inverted","side":"right"}
+      ],
+      "iec": [
+        {"line":[[-5.08,-3.81],[5.08,-3.81],[5.08,3.81],[-5.08,3.81],[-5.08,-3.81]]},
+        {"at":[0.0,1.032],"height":2.0,"text":"&"}
+      ],
+      "ansi": [
+        {"line":[[1.27,3.81],[-5.08,3.81],[-5.08,-3.81],[1.27,-3.81]]},
+        {"arc":[1.27,0.0],"from":270.0,"radius":3.81,"sweep":180.0}
+      ],
+      "fields": [
+        {"align":"centre","at":[0.0,4.307],"height":1.8,"name":"reference"},
+        {"align":"centre","at":[0.0,-6.107],"height":1.8,"name":"value"}
+      ]
+    },
+    {
+      "pinNames": false,
+      "pins": [
+        {"at":[-7.62,2.54],"kind":"input","length":2.54,"number":"12","side":"left"},
+        {"at":[-7.62,-2.54],"kind":"input","length":2.54,"number":"13","side":"left"},
+        {"at":[10.16,0],"kind":"output","length":5.08,"number":"11","shape":"inverted","side":"right"}
+      ],
+      "iec": [
+        {"line":[[-5.08,-3.81],[5.08,-3.81],[5.08,3.81],[-5.08,3.81],[-5.08,-3.81]]},
+        {"at":[0.0,1.032],"height":2.0,"text":"&"}
+      ],
+      "ansi": [
+        {"line":[[1.27,3.81],[-5.08,3.81],[-5.08,-3.81],[1.27,-3.81]]},
+        {"arc":[1.27,0.0],"from":270.0,"radius":3.81,"sweep":180.0}
+      ],
+      "fields": [
+        {"align":"centre","at":[0.0,4.307],"height":1.8,"name":"reference"},
+        {"align":"centre","at":[0.0,-6.107],"height":1.8,"name":"value"}
+      ]
+    },
+    {
+      "name": "Supply",
+      "pins": [
+        {"at":[0,7.62],"kind":"power-input","length":2.54,"name":"VCC","number":"14","side":"top"},
+        {"at":[0,-7.62],"kind":"ground","length":2.54,"name":"GND","number":"7","side":"bottom"}
+      ],
+      "iec": [
+        {"line":[[-2.54,-5.08],[2.54,-5.08],[2.54,5.08],[-2.54,5.08],[-2.54,-5.08]]}
+      ],
+      "fields": [
+        {"align":"left","at":[3.302,0.37],"height":1.8,"name":"reference"},
+        {"align":"left","at":[3.302,-2.17],"height":1.8,"name":"value"}
+      ]
+    }
+  ]
+}

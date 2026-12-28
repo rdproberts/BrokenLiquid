@@ -1,0 +1,21 @@
+{
+  "schema": 1,
+  "name": "mounting-hole",
+  "title": "Mounting hole",
+  "prefix": "H",
+  "words": ["screw","fixing","mechanical"],
+  "units": [
+    {
+      "pinNumbers": false,
+      "pinNames": false,
+      "iec": [
+        {"circle":[0.0,0.0],"radius":1.778},
+        {"circle":[0.0,0.0],"radius":0.889}
+      ],
+      "fields": [
+        {"align":"centre","at":[0.0,2.275],"height":1.8,"name":"reference"},
+        {"align":"centre","at":[0.0,-4.075],"height":1.8,"name":"value"}
+      ]
+    }
+  ]
+}

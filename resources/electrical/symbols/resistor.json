@@ -1,0 +1,27 @@
+{
+  "schema": 1,
+  "name": "resistor",
+  "title": "Resistor",
+  "prefix": "R",
+  "words": ["resistance","ohm"],
+  "units": [
+    {
+      "pinNumbers": false,
+      "pinNames": false,
+      "pins": [
+        {"at":[-5.08,0],"kind":"passive","length":2.54,"number":"1","side":"left"},
+        {"at":[5.08,0],"kind":"passive","length":2.54,"number":"2","side":"right"}
+      ],
+      "iec": [
+        {"line":[[-2.54,-1.016],[2.54,-1.016],[2.54,1.016],[-2.54,1.016],[-2.54,-1.016]]}
+      ],
+      "ansi": [
+        {"line":[[-2.54,0.0],[-2.1167,1.016],[-1.27,-1.016],[-0.4233,1.016],[0.4233,-1.016],[1.27,1.016],[2.1167,-1.016],[2.54,0.0]]}
+      ],
+      "fields": [
+        {"align":"centre","at":[0.0,1.513],"height":1.8,"name":"reference"},
+        {"align":"centre","at":[0.0,-3.313],"height":1.8,"name":"value"}
+      ]
+    }
+  ]
+}

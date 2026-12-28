@@ -1,0 +1,30 @@
+{
+  "schema": 1,
+  "name": "supercapacitor",
+  "title": "Supercapacitor",
+  "prefix": "C",
+  "words": ["double","layer","backup","storage"],
+  "units": [
+    {
+      "pinNumbers": false,
+      "pinNames": false,
+      "pins": [
+        {"at":[-5.08,0],"kind":"passive","length":3.81,"name":"+","number":"1","side":"left"},
+        {"at":[5.08,0],"kind":"passive","length":3.81,"name":"-","number":"2","side":"right"}
+      ],
+      "iec": [
+        {"line":[[-1.27,-2.032],[-1.27,2.032]]},
+        {"line":[[1.27,-2.032],[1.27,2.032]]},
+        {"line":[[-0.381,-2.032],[-0.381,2.032]]},
+        {"line":[[0.381,-2.032],[0.381,2.032]]},
+        {"line":[[-2.667,1.27],[-1.651,1.27]]},
+        {"line":[[-2.159,0.762],[-2.159,1.778]]},
+        {"line":[[-0.381,0.0],[0.381,0.0]]}
+      ],
+      "fields": [
+        {"align":"centre","at":[0.0,2.529],"height":1.8,"name":"reference"},
+        {"align":"centre","at":[0.0,-4.329],"height":1.8,"name":"value"}
+      ]
+    }
+  ]
+}

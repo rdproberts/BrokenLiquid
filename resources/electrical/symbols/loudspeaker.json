@@ -1,0 +1,25 @@
+{
+  "schema": 1,
+  "name": "loudspeaker",
+  "title": "Loudspeaker",
+  "prefix": "LS",
+  "words": ["speaker","audio","sound"],
+  "units": [
+    {
+      "pinNumbers": false,
+      "pinNames": false,
+      "pins": [
+        {"at":[-5.08,0],"kind":"passive","length":3.81,"number":"1","side":"left"},
+        {"at":[-5.08,-2.54],"kind":"passive","length":3.81,"number":"2","side":"left"}
+      ],
+      "iec": [
+        {"line":[[-1.27,-3.048],[0.0,-3.048],[0.0,0.508],[-1.27,0.508],[-1.27,-3.048]]},
+        {"line":[[0.0,0.508],[1.778,2.286],[1.778,-4.826],[0.0,-3.048]]}
+      ],
+      "fields": [
+        {"align":"left","at":[2.794,-0.9],"height":1.8,"name":"reference"},
+        {"align":"left","at":[2.794,-3.44],"height":1.8,"name":"value"}
+      ]
+    }
+  ]
+}

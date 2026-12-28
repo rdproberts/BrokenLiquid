@@ -1,0 +1,27 @@
+{
+  "schema": 1,
+  "name": "solder-bridge",
+  "title": "Solder bridge",
+  "prefix": "JP",
+  "words": ["link","jumper","open","closed"],
+  "units": [
+    {
+      "pinNumbers": false,
+      "pinNames": false,
+      "pins": [
+        {"at":[-5.08,0],"kind":"passive","length":3.683,"number":"1","side":"left"},
+        {"at":[5.08,0],"kind":"passive","length":3.683,"number":"2","side":"right"}
+      ],
+      "iec": [
+        {"line":[[-0.254,-1.143],[-0.254,1.143]]},
+        {"arc":[-0.254,0.0],"from":90.0,"radius":1.143,"sweep":180.0},
+        {"line":[[0.254,-1.143],[0.254,1.143]]},
+        {"arc":[0.254,0.0],"from":270.0,"radius":1.143,"sweep":180.0}
+      ],
+      "fields": [
+        {"align":"centre","at":[0.0,1.64],"height":1.8,"name":"reference"},
+        {"align":"centre","at":[0.0,-3.44],"height":1.8,"name":"value"}
+      ]
+    }
+  ]
+}

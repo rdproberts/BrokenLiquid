@@ -1,0 +1,33 @@
+{
+  "schema": 1,
+  "name": "switch-changeover",
+  "title": "Switch, changeover",
+  "prefix": "S",
+  "words": ["spdt","toggle"],
+  "units": [
+    {
+      "pinNumbers": false,
+      "pinNames": false,
+      "pins": [
+        {"at":[-5.08,0],"kind":"passive","length":2.54,"number":"2","side":"left"},
+        {"at":[5.08,2.54],"kind":"passive","length":2.54,"number":"1","side":"right"},
+        {"at":[5.08,-2.54],"kind":"passive","length":2.54,"number":"3","side":"right"}
+      ],
+      "iec": [
+        {"line":[[-2.54,0.0],[2.159,1.905]]},
+        {"line":[[2.54,2.54],[1.905,2.54],[1.905,1.524]]},
+        {"line":[[2.54,-2.54],[1.905,-2.54],[1.905,-1.524]]}
+      ],
+      "ansi": [
+        {"circle":[-2.2352,0.0],"radius":0.3048},
+        {"circle":[2.2352,2.54],"radius":0.3048},
+        {"circle":[2.2352,-2.54],"radius":0.3048},
+        {"line":[[-1.9812,0.1778],[1.9304,2.3622]]}
+      ],
+      "fields": [
+        {"align":"centre","at":[0.0,3.545],"height":1.8,"name":"reference"},
+        {"align":"centre","at":[0.0,-5.345],"height":1.8,"name":"value"}
+      ]
+    }
+  ]
+}

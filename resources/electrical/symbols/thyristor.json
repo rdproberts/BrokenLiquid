@@ -1,0 +1,33 @@
+{
+  "schema": 1,
+  "name": "thyristor",
+  "title": "Thyristor",
+  "prefix": "Q",
+  "words": ["scr","controlled","rectifier"],
+  "units": [
+    {
+      "pinNumbers": false,
+      "pinNames": false,
+      "pins": [
+        {"at":[-5.08,0],"kind":"passive","length":3.81,"name":"A","number":"1","side":"left"},
+        {"at":[5.08,0],"kind":"passive","length":3.81,"name":"K","number":"2","side":"right"},
+        {"at":[2.54,-5.08],"kind":"input","length":2.54,"name":"G","number":"3","side":"bottom"}
+      ],
+      "iec": [
+        {"line":[[-1.27,1.524],[-1.27,-1.524],[1.27,0.0],[-1.27,1.524]]},
+        {"line":[[-1.27,0.0],[1.27,0.0]]},
+        {"line":[[1.27,-1.524],[1.27,1.524]]},
+        {"line":[[1.27,0.0],[2.54,-1.27],[2.54,-2.54]]}
+      ],
+      "ansi": [
+        {"fill":[[-1.27,1.524],[-1.27,-1.524],[1.27,0.0]]},
+        {"line":[[1.27,-1.524],[1.27,1.524]]},
+        {"line":[[1.27,0.0],[2.54,-1.27],[2.54,-2.54]]}
+      ],
+      "fields": [
+        {"align":"centre","at":[0.0,2.275],"height":1.8,"name":"reference"},
+        {"align":"right","at":[0.0,-4.075],"height":1.8,"name":"value"}
+      ]
+    }
+  ]
+}

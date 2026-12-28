@@ -1,0 +1,29 @@
+{
+  "schema": 1,
+  "name": "crystal-4",
+  "title": "Crystal with grounded case",
+  "prefix": "Y",
+  "words": ["quartz","oscillator","resonator","clock","smd"],
+  "units": [
+    {
+      "pinNumbers": false,
+      "pinNames": false,
+      "pins": [
+        {"at":[-5.08,0],"kind":"passive","length":3.81,"number":"1","side":"left"},
+        {"at":[5.08,0],"kind":"passive","length":3.81,"number":"3","side":"right"},
+        {"at":[0,-5.08],"kind":"passive","length":2.286,"name":"GND","number":"2","side":"bottom"}
+      ],
+      "iec": [
+        {"line":[[-0.635,-2.032],[0.635,-2.032],[0.635,2.032],[-0.635,2.032],[-0.635,-2.032]]},
+        {"line":[[-1.27,-1.524],[-1.27,1.524]]},
+        {"line":[[1.27,-1.524],[1.27,1.524]]},
+        {"line":[[-2.032,-2.032],[-2.032,-2.794],[2.032,-2.794],[2.032,-2.032]]},
+        {"line":[[-2.032,2.032],[-2.032,2.794],[2.032,2.794],[2.032,2.032]]}
+      ],
+      "fields": [
+        {"align":"centre","at":[0.0,3.291],"height":1.8,"name":"reference"},
+        {"align":"left","at":[1.016,-5.091],"height":1.8,"name":"value"}
+      ]
+    }
+  ]
+}
