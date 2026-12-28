@@ -25,3 +25,8 @@ target_link_libraries(spike_sketch_solver PRIVATE bl::sketch)
 add_executable(spike_copper copper/main.cpp)
 target_link_libraries(spike_copper PRIVATE bl::planar)
 set_target_properties(spike_copper PROPERTIES AUTOMOC OFF FOLDER spikes)
+
+# Requires a desktop OpenGL context. Run explicitly on the trial machine.
+add_executable(spike_board_view board_view/main.cpp)
+target_link_libraries(spike_board_view PRIVATE bl::ui)
+set_target_properties(spike_board_view PROPERTIES AUTOMOC OFF FOLDER spikes)

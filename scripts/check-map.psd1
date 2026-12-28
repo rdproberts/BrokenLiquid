@@ -169,6 +169,7 @@
         # The window: no test links it. That it builds is checked here, how it looks and works in the app itself.
         @{ Files = '^src/(render|app)/'; Areas = 'view' }
         @{ Files = '^src/ui/(DocumentView|MainWindowBench)\.'; Areas = 'app' }
+        @{ Files = '^src/ui/board/'; Areas = 'board' }
         @{ Files = '^src/ui/'; Areas = @() }
 
         # Tests and benchmarks: check.ps1 also adds the suites, cases and scenarios that were changed.

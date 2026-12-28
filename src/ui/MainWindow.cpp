@@ -11,6 +11,7 @@
 #include "ui/AnalysisCommand.h"
 #include "ui/AssemblyTreePanel.h"
 #include "ui/board/BoardPage.h"
+#include "ui/board/BoardPreview.h"
 #include "ui/board/BoardTreePanel.h"
 #include "board/BoardDocument.h"
 #include "ui/AssistantLink.h"
@@ -4101,6 +4102,10 @@ void MainWindow::closeEvent(QCloseEvent* event) {
 // --- Smoke test ------------------------------------------------------------------------------------
 
 void MainWindow::runDemo(const QString& demo) {
+    if (demo == QLatin1String("board-renderer")) {
+        m_central->setCurrentIndex(m_central->addWidget(boardPreview(m_central)));
+        return;
+    }
     if (demo.startsWith(QLatin1String("crash-"))) { // crash-access, crash-throw, crash-abort, crash-stack, crash-virtual
         crash::crashOnPurpose(demo.sliced(6).toLatin1().constData());
     }

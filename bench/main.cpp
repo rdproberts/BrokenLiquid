@@ -16,6 +16,7 @@
 // 11.5); 2 on bad arguments or a failed scenario.
 
 #include "assembly/AssemblyFile.h"
+#include "spikes/board_view/Model.h"
 #include "assembly/AssemblyRebuild.h"
 #include "assembly/Bom.h"
 #include "assembly/Motion.h"
