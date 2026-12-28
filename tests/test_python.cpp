@@ -146,6 +146,49 @@ part.hole(face=base.end_cap, kind="counterbore", size="M6",
 
 } // namespace
 
+TEST_F(Python, MateTargets) {
+    run(QStringLiteral(R"(
+p = bl.new_part()
+p.box(10, 10, 10)
+pin = p.reference_point((2, 3, 4), name="Pin")
+p.coordinate_system(pin, name="Plug")
+p.coordinate_system(x="Y", name="Socket")
+p.save(FOLDER + "plug.blpart")
+a = bl.new_assembly()
+x = a.insert(p, fixed=True)
+y = a.insert(p, at=(20, 0, 0))
+a.mate("coincident", x.coordinate_system("Socket"), y.coordinate_system("Plug"))
+assert y.freedom == 0
+assert max(map(abs, y.to_assembly((2, 3, 4)))) < 1e-5
+a.undo()
+assert y.freedom == 6
+a.redo()
+assert y.freedom == 0
+for name in ("origin", "x", "y", "z", "xy", "yz", "zx"):
+    x.coordinate_system("Plug", name)
+try:
+    x.coordinate_system("Plug", "bad")
+    assert False
+except bl.Error:
+    pass
+a.save(FOLDER + "pair.blasm")
+edit = a.new_part(FOLDER + "board.blpart", on=x.coordinate_system("Socket", "yz"))
+edit.sketch(x.reference_point("Pin"))
+assert len(edit.part.external_references) == 2
+assert len(edit.part.external_references[0]["path"]) == 1
+edit.finish()
+job = bl.new_assembly()
+pair = job.insert(FOLDER + "pair.blasm", fixed=True)
+nested = job.new_part(FOLDER + "nested.blpart", on=pair.faces()[0])
+assert len(nested.part.external_references[0]["path"]) == 2
+nested.finish()
+)"));
+    const auto loaded = assembly::loadAssembly(folder.filePath(QStringLiteral("pair.blasm")));
+    ASSERT_TRUE(loaded.ok);
+    ASSERT_EQ(loaded.model.mates.size(), 1u);
+    EXPECT_EQ(loaded.model.mates.front().refs[0].datum.element, "frame");
+}
+
 TEST_F(Python, EditInContext) {
     run(QStringLiteral(R"(
 p = bl.new_part()

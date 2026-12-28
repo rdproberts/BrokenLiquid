@@ -43,6 +43,7 @@ constexpr std::pair<MateType, const char*> kTypes[] = {
 constexpr std::pair<MateRef::Kind, const char*> kKinds[] = {
     {MateRef::Kind::Face, "face"},     {MateRef::Kind::Edge, "edge"},           {MateRef::Kind::Plane, "plane"},
     {MateRef::Kind::Origin, "origin"}, {MateRef::Kind::Component, "component"},
+    {MateRef::Kind::Datum, "datum"},
 };
 
 template <typename E, size_t N>
@@ -212,6 +213,10 @@ json refJson(const MateRef& r) {
     case MateRef::Kind::Face: j["face"] = doc::faceRefJson(r.face); break;
     case MateRef::Kind::Edge: j["edge"] = doc::edgeRefJson(r.edge); break;
     case MateRef::Kind::Plane: j["plane"] = r.plane; break;
+    case MateRef::Kind::Datum:
+        j["feature"] = idOf(r.datum.feature);
+        j["element"] = r.datum.element;
+        break;
     case MateRef::Kind::Origin:
     case MateRef::Kind::Component: break;
     }
@@ -230,10 +235,23 @@ MateRef refFrom(const json& j) {
     case MateRef::Kind::Face: r.face = doc::faceRefFrom(j.at("face")); break;
     case MateRef::Kind::Edge: r.edge = doc::edgeRefFrom(j.at("edge")); break;
     case MateRef::Kind::Plane: r.plane = std::clamp(j.value("plane", 0), 0, 2); break;
+    case MateRef::Kind::Datum:
+        r.datum = {uuid(j, "feature"), j.at("element").get<std::string>()};
+        break;
     case MateRef::Kind::Origin:
     case MateRef::Kind::Component: break;
     }
     return r;
+}
+
+// Whether anything holds on to a coordinate system or a point, which programs before schema 2 cannot read.
+bool usesDatums(const AssemblyModel& m) {
+    const auto datum = [](const MateRef& r) { return r.kind == MateRef::Kind::Datum; };
+    return std::ranges::any_of(m.mates, [&](const Mate& mate) { return std::ranges::any_of(mate.refs, datum); }) ||
+           std::ranges::any_of(m.patterns, [&](const ComponentPattern& p) { return datum(p.direction); }) ||
+           std::ranges::any_of(m.explodedViews, [&](const ExplodedView& v) {
+               return std::ranges::any_of(v.steps, [&](const ExplodeStep& s) { return datum(s.direction); });
+           });
 }
 
 void migrate(json& model, int schema) {
@@ -425,7 +443,7 @@ bool saveAssembly(const AssemblyModel& m, const QString& path, QString* error, c
     }
     const json manifest{{"format", "BrokenLiquid"},
                         {"type", "assembly"},
-                        {"schema", m.supplies.empty() ? 1 : kAssemblySchema},
+                        {"schema", m.supplies.empty() && !usesDatums(m) ? 1 : kAssemblySchema},
                         {"app", kVersion},
                         {"build", kBuildId},
                         {"saved", str(QDateTime::currentDateTimeUtc().toString(Qt::ISODate))}};

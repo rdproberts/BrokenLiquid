@@ -923,13 +923,26 @@ struct Equation {
     bool sameInput(const Equation& o) const { return target == o.target && expression == o.expression; }
 };
 
+// A point or a coordinate system feature, independent of the faces of the body.
+struct DatumRef {
+    QUuid feature;
+    std::string element; // point, frame, origin, x/y/z or xy/yz/zx
+    bool operator==(const DatumRef&) const = default;
+};
+
 struct ExternalReference {
     enum class Kind { Support, Projection, Limit };
     Kind kind = Kind::Support;
     QUuid id = QUuid::createUuid();
     QUuid feature;
-    QUuid assembly, owner, source, sourceFile; // occurrence path through the owning assembly
-    QString component;
+    QUuid assembly, owner, source, sourceFile; // first occurrence in the owning assembly
+    struct Step {
+        QUuid component, file;
+        bool operator==(const Step&) const = default;
+    };
+    std::vector<Step> inside; // further occurrences inside the source, outside in
+    DatumRef datum;
+    QString component, datumName; // what the source and the feature `datum` names are called, as last seen
     kernel::FaceRef face;
     std::vector<kernel::EdgeRef> edges; // Projection: these, or with a `face` all of its edges as they are now
     int standard = -1;

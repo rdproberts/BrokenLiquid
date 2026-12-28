@@ -107,13 +107,19 @@ void definePartReferences(py::class_<PyPart, PyDocument>& cls) {
             item["id"] = u8(ref.id.toString(QUuid::WithoutBraces));
             item["feature"] = f ? u8(part.featureName(*f)) : std::string();
             item["component"] = u8(ref.component);
+            py::list path;
+            path.append(u8(ref.source.toString(QUuid::WithoutBraces)));
+            for (const auto& step : ref.inside) {
+                path.append(u8(step.component.toString(QUuid::WithoutBraces)));
+            }
+            item["path"] = path;
             item["geometry"] = u8(assembly::geometryName(ref));
             item["state"] = u8(assembly::referenceState(ref));
             item["frozen"] = ref.frozen;
             result.append(item);
         }
         return result;
-    }, "Links to other components, each with id, feature, component, geometry, state and frozen.")
+    }, "Links to components with id, feature, component, path of occurrence ids, geometry, state and frozen.")
     .def("freeze_reference", [](const PyPart& p, const std::string& id, bool freeze) {
         alter(p, id, freeze, false);
     }, "id"_a, "freeze"_a = true, "Hold one link at its last geometry. Pass False to update again.")
@@ -146,7 +152,7 @@ void defineContext(py::module_& m, py::class_<PyAssembly, PyDocument>& cls,
             auto ref = support(e.assembly, on);
             e.add(ref);
             return PySketch{e.part, ref.feature};
-        }, "on"_a, "Create a sketch that follows a component face or plane.")
+        }, "on"_a, "Follow a component face, plane, reference point or coordinate system with a sketch.")
         .def("project", [](const Edit& e, const PySketch& sketch, const py::object& what, const py::object& offset) {
             const bool whole = py::isinstance<PyFace>(what);
             const auto edges = whole ? std::vector<PyEdge>{} : what.cast<std::vector<PyEdge>>();

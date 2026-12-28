@@ -82,6 +82,7 @@ struct Primitive {
         Plane,    // point on it, unit normal
         Line,     // a straight edge: point on it, unit direction
         Point,    // a vertex
+        Frame,    // origin, Z direction and X direction
         Circle,   // a circular edge: centre, unit normal, radius
         Cylinder, // a cylindrical face: point on the axis, unit axis direction, radius
         Cone,     // a conical face: point on the axis, unit axis direction
@@ -95,6 +96,7 @@ struct Primitive {
     double radius = 0.0;
     Vec3 end = Vec3::Zero();                // Slot: the centre of its other end
     std::shared_ptr<const Profile> profile; // Cam
+    Vec3 xAxis = Vec3::UnitX();             // Frame
 };
 
 const char* kindName(Primitive::Kind kind); // "plane", "straight edge", ...

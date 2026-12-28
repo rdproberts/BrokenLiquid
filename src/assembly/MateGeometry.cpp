@@ -148,6 +148,33 @@ QString lost(kernel::RefStatus status, const QString& what) {
 
 } // namespace
 
+std::optional<gp_Ax3> datumAxes(const doc::PartModel& part, const doc::DatumRef& ref) {
+    if (ref.element == "point") {
+        for (const auto& p : part.points) {
+            if (p.id == ref.feature) {
+                return gp_Ax3(p.point, gp::DZ(), gp::DX());
+            }
+        }
+        return {};
+    }
+    for (const auto& system : part.csystems) {
+        if (system.id != ref.feature) {
+            continue;
+        }
+        const auto& a = system.axes;
+        if (ref.element == "frame" || ref.element == "origin" || ref.element == "z" || ref.element == "xy") {
+            return a;
+        }
+        if (ref.element == "x" || ref.element == "yz") {
+            return gp_Ax3(a.Location(), a.XDirection(), a.YDirection());
+        }
+        if (ref.element == "y" || ref.element == "zx") {
+            return gp_Ax3(a.Location(), a.YDirection(), a.Direction());
+        }
+    }
+    return {};
+}
+
 MateGeometry mateGeometry(const MateRef& ref, const doc::PartModel* part) {
     MateGeometry out;
     switch (ref.kind) {
@@ -164,6 +191,28 @@ MateGeometry mateGeometry(const MateRef& ref, const doc::PartModel* part) {
     case MateRef::Kind::Component: {
         Primitive p;
         p.kind = Primitive::Kind::Point;
+        out.primitive = p;
+        return out;
+    }
+    case MateRef::Kind::Datum: {
+        const auto axes = part ? datumAxes(*part, ref.datum) : std::nullopt;
+        if (!axes) {
+            out.status = kernel::RefStatus::Missing;
+            out.why = QObject::tr("The point or coordinate system is missing. Pick another reference.");
+            return out;
+        }
+        Primitive p;
+        p.point = vec(axes->Location().XYZ());
+        p.direction = vec(axes->Direction().XYZ());
+        p.xAxis = vec(axes->XDirection().XYZ());
+        const auto& element = ref.datum.element;
+        if (element == "frame") {
+            p.kind = Primitive::Kind::Frame;
+        } else if (element == "point" || element == "origin") {
+            p.kind = Primitive::Kind::Point;
+        } else {
+            p.kind = element.size() == 1 ? Primitive::Kind::Line : Primitive::Kind::Plane;
+        }
         out.primitive = p;
         return out;
     }

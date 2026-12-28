@@ -26,6 +26,8 @@ struct MateGeometry {
 
 // `part` is the component's built part; null for the assembly's own planes and origin.
 MateGeometry mateGeometry(const MateRef& ref, const doc::PartModel* part);
+// An axis is the normal of the sketch plane. A point keeps the component's orientation.
+std::optional<gp_Ax3> datumAxes(const doc::PartModel& part, const doc::DatumRef& ref);
 
 // A side of a mate as it was found in a part.
 struct ResolvedRef {

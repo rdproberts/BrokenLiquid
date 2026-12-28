@@ -109,12 +109,13 @@ inline const std::shared_ptr<const doc::PartModel>& Component::shownPart() const
 // One side of a mate: a face or edge of a component, one of its standard planes or its origin; with
 // no component, the assembly's own planes and origin.
 struct MateRef {
-    enum class Kind { Face, Edge, Plane, Origin, Component };
+    enum class Kind { Face, Edge, Plane, Origin, Component, Datum };
     Kind kind = Kind::Face;
     QUuid component; // null: the assembly itself
     kernel::FaceRef face;
     kernel::EdgeRef edge;
     int plane = 0; // Plane: 0 Front, 1 Top, 2 Right
+    doc::DatumRef datum;
 
     bool operator==(const MateRef&) const = default;
 };

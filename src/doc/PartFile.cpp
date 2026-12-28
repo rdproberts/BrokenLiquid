@@ -329,7 +329,8 @@ std::optional<std::map<QString, QByteArray>> plainTextEntries(const QString& pat
     return entries;
 }
 
-// Brings model.json up to the current schema (one step per version). Nothing to do yet.
+// Brings model.json up to the current schema (one step per version). Links gained places inside sub-assemblies and
+// coordinate systems in schema 2, which older files simply do not have.
 void migrate(json& /*model*/, int /*fromSchema*/) {}
 
 // The pieces a split or trim made, which keep their numbers by it.
@@ -1119,6 +1120,14 @@ bool savePart(const PartModel& part, const QString& path, QString* error, const 
         json item{{"id", idOf(r.id)}, {"feature", idOf(r.feature)}, {"assembly", idOf(r.assembly)},
                   {"owner", idOf(r.owner)}, {"source", idOf(r.source)}, {"sourceFile", idOf(r.sourceFile)},
                   {"component", str(r.component)}, {"frozen", r.frozen}};
+        for (const auto& step : r.inside) {
+            item["inside"].push_back({{"component", idOf(step.component)}, {"file", idOf(step.file)}});
+        }
+        if (!r.datum.feature.isNull()) {
+            item["datum"] = idOf(r.datum.feature);
+            item["element"] = r.datum.element;
+            item["datumName"] = str(r.datumName);
+        }
         if (r.kind == ExternalReference::Kind::Projection) {
             item["edges"] = edgesJson(r.edges);
             item["curves"] = r.curves;
@@ -1194,7 +1203,9 @@ bool savePart(const PartModel& part, const QString& path, QString* error, const 
 
     const json manifest{{"format", "BrokenLiquid"},
                         {"type", "part"},
-                        {"schema", kPartSchema},
+                        {"schema", std::ranges::any_of(m.external, [](const auto& link) {
+                             return !link.inside.empty() || !link.datum.feature.isNull();
+                         }) ? kPartSchema : 1},
                         {"app", kVersion},
                         {"build", kBuildId},
                         {"saved", str(QDateTime::currentDateTimeUtc().toString(Qt::ISODate))}};
@@ -1384,6 +1395,13 @@ LoadedPart loadPart(const QString& path) {
             r.owner = uuid(j, "owner");
             r.source = uuid(j, "source");
             r.sourceFile = uuid(j, "sourceFile");
+            for (const auto& step : j.value("inside", json::array())) {
+                r.inside.push_back({uuid(step, "component"), uuid(step, "file")});
+            }
+            if (j.contains("datum")) {
+                r.datum = {uuid(j, "datum"), j.at("element").get<std::string>()};
+                r.datumName = qstr(j, "datumName");
+            }
             r.component = qstr(j, "component");
             r.frozen = j.value("frozen", false);
             if (j.contains("edges")) {

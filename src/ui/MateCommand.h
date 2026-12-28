@@ -2,6 +2,7 @@
 
 #include "assembly/AssemblyModel.h"
 #include "ui/InteractiveCommand.h"
+#include "ui/electrical/DatumPicks.h"
 
 #include <QUuid>
 
@@ -61,6 +62,7 @@ private:
     QUuid m_editing;
     assembly::Mate m_mate;
     std::vector<assembly::MateRef> m_picks;
+    std::vector<DatumPick> m_datums;
     std::vector<assembly::MateType> m_types; // what the type list offers
     SelectionBox* m_box = nullptr;
     QComboBox* m_type = nullptr;

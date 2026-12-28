@@ -6,11 +6,13 @@
 #include "doc/Document.h"
 #include "render/OcctViewer.h"
 #include "ui/DocumentView.h"
+#include "ui/electrical/DatumPicks.h"
 #include "ui/FeatureTreePanel.h"
 #include "ui/InteractiveCommand.h"
 
 #include <AIS_InteractiveContext.hxx>
 #include <AIS_Shape.hxx>
+#include <BRepBndLib.hxx>
 #include <TopExp_Explorer.hxx>
 #include <TopoDS.hxx>
 
@@ -127,13 +129,45 @@ Link pickSupport(const assembly::Component& c, const TopoDS_Shape& shape, QWidge
     for (const auto& p : c.part->planes) {
         names << c.part->feature(p.id)->name;
     }
+    // The points and coordinate systems of the component, and of what is inside a sub-assembly.
+    std::vector<std::pair<std::vector<Link::Step>, doc::DatumRef>> datums;
+    const auto list = [&](const assembly::Component& at, const std::vector<Link::Step>& path, const QString& prefix,
+                          const auto& again) -> void {
+        const auto add = [&](const QUuid& id, const char* element) {
+            const auto* feature = at.part->feature(id);
+            names << prefix + (feature ? at.part->featureName(*feature) : QString());
+            datums.push_back({path, {id, element}});
+        };
+        for (const auto& point : at.part->points) {
+            add(point.id, "point");
+        }
+        for (const auto& frame : at.part->csystems) {
+            add(frame.id, "frame");
+        }
+        if (!at.assembly) {
+            return;
+        }
+        for (const auto& inner : at.assembly->components) {
+            if (inner.part && !inner.suppressed) {
+                auto next = path;
+                next.push_back({inner.id, inner.fileId});
+                again(inner, next, prefix + inner.name + QLatin1Char('/'), again);
+            }
+        }
+    };
+    list(c, {}, {}, list);
     bool ok = false; // Cancel still returns the first item
-    const int i = names.indexOf(QInputDialog::getItem(parent, QObject::tr("Sketch Plane"),
-                                                      QObject::tr("Plane of %1").arg(c.name), names, 0, false, &ok));
+    const int i = static_cast<int>(names.indexOf(QInputDialog::getItem(parent, QObject::tr("Sketch Plane"),
+                                                      QObject::tr("Plane of %1").arg(c.name), names, 0, false, &ok)));
     if (ok && i >= 0) {
         link.source = c.id;
         if (i < 3) {
             link.standard = i;
+        } else if (i - 3 >= static_cast<int>(c.part->planes.size())) {
+            std::tie(link.inside, link.datum) = datums.at(i - 3 - c.part->planes.size());
+            if (!chooseElement(link.datum, parent)) {
+                return {};
+            }
         } else {
             link.plane = c.part->planes[i - 3].id;
         }
@@ -157,7 +191,11 @@ public:
             for (const auto& ghost : objects) {
                 viewer->remove(ghost.object);
             }
+            for (const auto& marker : datums) {
+                viewer->remove(marker.object);
+            }
         }
+        datums.clear();
         objects.clear();
     }
 
@@ -175,6 +213,13 @@ public:
             if (c.id == owner || c.hidden || !c.part || c.suppressed) {
                 continue;
             }
+            Bnd_Box bounds;
+            for (const auto& b : c.part->bodies) {
+                if (!b.shape.IsNull()) {
+                    BRepBndLib::Add(b.shape, bounds);
+                }
+            }
+            appendDatums(datums, c, assembly::relativePlacement(*edited, c), bounds);
             for (const auto& b : c.part->bodies) {
                 if (b.visible && !b.shape.IsNull()) {
                     Handle(AIS_Shape) shape = new AIS_Shape(b.shape);
@@ -185,6 +230,10 @@ public:
                 }
             }
         }
+        for (const auto& marker : datums) {
+            viewer->showOverlay(marker.object, true, false);
+            viewer->context()->Activate(marker.object, 0);
+        }
         viewer->redraw();
     }
 
@@ -193,6 +242,15 @@ public:
             return tr("The assembly has closed.");
         }
         for (const auto& pick : viewer->selection()) {
+            if (link.kind == Link::Kind::Support) {
+                for (const auto& marker : datums) {
+                    if (marker.object == pick.object) {
+                        link.source = marker.component;
+                        link.datum = marker.datum;
+                        return chooseElement(link.datum, viewer) ? QString() : tr("Choose a sketch reference.");
+                    }
+                }
+            }
             for (const auto& g : objects) {
                 if (g.object != pick.object || pick.local.IsNull()) {
                     continue;
@@ -235,6 +293,7 @@ public:
         QUuid component, body;
     };
     std::vector<Ghost> objects;
+    std::vector<DatumPick> datums;
 };
 
 } // namespace
@@ -384,7 +443,7 @@ void MainWindow::editComponent(QUuid id, bool create) {
         });
         showStatus(why.isEmpty() ? tr("External reference added.") : why, 8000);
     };
-    bar->addAction(tr("Sketch on Face"), bar, [apply] { apply(Link::Kind::Support, false); });
+    bar->addAction(tr("Sketch on Reference"), bar, [apply] { apply(Link::Kind::Support, false); });
     bar->addAction(tr("Project Edges"), bar, [apply] { apply(Link::Kind::Projection, false); });
     bar->addAction(tr("Offset Edges"), bar, [apply] { apply(Link::Kind::Projection, true); });
     bar->addAction(tr("Extrude to Face"), bar, [apply] { apply(Link::Kind::Limit, false); });

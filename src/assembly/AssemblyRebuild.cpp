@@ -757,6 +757,7 @@ void bring(solver::Mate& mate, size_t k, const solver::Pose& at) {
     solver::Primitive& g = mate.geometry[k];
     g.point = at.point(g.point);
     g.direction = at.direction(g.direction);
+    g.xAxis = at.direction(g.xAxis);
     g.end = at.point(g.end);
     if (g.profile) {
         auto profile = std::make_shared<solver::Profile>(*g.profile);
@@ -964,6 +965,10 @@ std::vector<solver::Mate> innerMates(AssemblyModel& model, const SolverParts& in
 
 void orient(const AssemblyModel& model, Mate& mate, std::optional<bool> flip) {
     const SolverParts in = solverParts(model);
+    if (mate.refs[0].datum.element == "frame" && mate.refs[1].datum.element == "frame") {
+        mate.alignment = Alignment::Aligned;
+        return;
+    }
     Mate probe = mate;
     if (const std::optional<solver::Mate> s = solverMate(model, in, probe)) {
         const solver::Orientation o = solver::closestOrientation(*s, in.parts, flip);

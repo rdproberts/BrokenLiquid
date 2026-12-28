@@ -188,6 +188,22 @@ void changePattern(const PyPattern& p, const QString& what, const std::function<
     change(p.assembly, what, [&](assembly::AssemblyModel& m) { edit(*m.pattern(p.id)); });
 }
 
+PySide datumSide(const PyComponent& component, const std::string& name, const std::string& element) {
+    const auto& part = component.part();
+    for (const auto& f : part.features) {
+        if (part.featureName(f) == q(name)) {
+            PySide side{component.assembly, {}};
+            side.ref.kind = assembly::MateRef::Kind::Datum;
+            side.ref.component = component.id;
+            side.ref.datum = {f.id, q(element).toLower().toStdString()};
+            if (assembly::datumAxes(part, side.ref.datum)) {
+                return side;
+            }
+        }
+    }
+    throw Error("Choose an existing point or coordinate system and a valid element.");
+}
+
 PySide planeSide(const PyAssembly& a, const QUuid& component, const std::string& name) {
     PySide side{a, {}};
     side.ref.kind = assembly::MateRef::Kind::Plane;
@@ -1368,7 +1384,7 @@ void defineAssembly(py::module_& m) {
         "The standard parts Assembly.insert_standard() makes: a list of {\"standard\", \"name\", \"sizes\", "
         "\"has_length\"}.");
 
-    py::class_<PySide>(m, "Reference", "A standard plane or the origin, to mate to.");
+    py::class_<PySide>(m, "Reference", "A component or assembly reference for mates and linked sketches.");
 
     py::class_<PyComponent>(m, "Component", "A part or sub-assembly in an assembly.")
         .def_property(
@@ -1534,6 +1550,17 @@ void defineAssembly(py::module_& m) {
         .def("plane", [](const PyComponent& c, const std::string& name) { return planeSide(c.assembly, c.get().id, name); }, "name"_a,
              "Its \"Front\", \"Top\" or \"Right\" plane, to mate.")
         .def_property_readonly("origin", [](const PyComponent& c) { return originSide(c.assembly, c.get().id); })
+        .def("coordinate_system", [](const PyComponent& c, const std::string& name, const std::string& element) {
+            if (q(element).toLower() == QLatin1String("point")) {
+                throw Error("Use reference_point for a point feature.");
+            }
+            return datumSide(c, name, element);
+        }, "name"_a, "element"_a = "frame",
+        "A coordinate system by feature name. Mate whole frames with coincident, or choose origin, x, y, z, xy, "
+        "yz or zx. A linked sketch uses the selected axis as its normal.")
+        .def("reference_point", [](const PyComponent& c, const std::string& name) {
+            return datumSide(c, name, "point");
+        }, "name"_a, "A reference point by feature name for a mate or the origin of a linked sketch.")
         .def(
             "to_part",
             [](const PyComponent& c, const py::object& point, bool direction) {
@@ -1913,13 +1940,18 @@ void defineAssembly(py::module_& m) {
             }
         } else if (py::isinstance<PySide>(on)) {
             const auto side = on.cast<PySide>();
+            if (side.assembly == a && side.ref.kind == assembly::MateRef::Kind::Datum) {
+                ref.source = side.ref.component;
+                ref.datum = side.ref.datum;
+                return ref;
+            }
             if (side.assembly == a && side.ref.kind == assembly::MateRef::Kind::Plane) {
                 ref.source = side.ref.component;
                 ref.standard = side.ref.plane;
                 return ref;
             }
         }
-        throw Error("Choose a face or plane of a component in this assembly.");
+        throw Error("Choose a face, plane, point or coordinate system of a component in this assembly.");
     });
     cls
         .def("send_to_slicer", &sendToSlicer, "handler"_a = "",

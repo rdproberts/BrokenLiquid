@@ -4,6 +4,7 @@
 #include "assembly/AssemblyRebuild.h"
 #include "assembly/SubAssembly.h"
 #include "ui/Icons.h"
+#include "ui/electrical/DatumPicks.h"
 
 #include <QAction>
 #include <QInputDialog>
@@ -24,7 +25,7 @@ namespace {
 constexpr int kKindRole = Qt::UserRole + 1;
 constexpr int kIdRole = Qt::UserRole + 2;
 
-enum Kind { Other = 0, ComponentItem, MateItem, PlaneItem, OriginItem, PatternItem, ExplodedItem };
+enum Kind { Other = 0, ComponentItem, MateItem, DatumItem, PlaneItem, OriginItem, PatternItem, ExplodedItem };
 
 QUuid idOf(const QTreeWidgetItem* item) { return QUuid::fromString(item->data(0, kIdRole).toString()); }
 int kindOf(const QTreeWidgetItem* item) { return item->data(0, kKindRole).toInt(); }
@@ -291,6 +292,30 @@ void AssemblyTreePanel::rebuild() {
         }
         if (c.part) {
             addReferences(item);
+            const auto addDatum = [&](QTreeWidgetItem* parent, const QUuid& id, const char* element,
+                                      const QString& name, const QString& iconName) {
+                const QString key = c.id.toString() + id.toString() + QLatin1String(element);
+                auto* row = addNode(parent, DatumItem, key, name, iconName);
+                row->setData(0, kIdRole + 1, c.id);
+                row->setData(0, kIdRole + 2, id);
+                row->setData(0, kIdRole + 3, QString::fromLatin1(element));
+                return row;
+            };
+            for (const auto& p : c.part->points) {
+                if (const auto* f = c.part->feature(p.id)) {
+                    addDatum(item, p.id, "point", c.part->featureName(*f), QStringLiteral("point"));
+                }
+            }
+            for (const auto& system : c.part->csystems) {
+                if (const auto* f = c.part->feature(system.id)) {
+                    auto* frame = addDatum(item, f->id, "frame", c.part->featureName(*f), QStringLiteral("csys"));
+                    const auto labels = frameChoices();
+                    for (qsizetype i = 1; i < labels.size(); ++i) {
+                        addDatum(frame, f->id, frameElements[i], labels[i], i == 1 ? QStringLiteral("tree-origin")
+                                 : i < 5 ? QStringLiteral("axis") : QStringLiteral("tree-plane"));
+                    }
+                }
+            }
         }
         if (c.assembly) {
             addInside(item, *c.assembly, addInside);
@@ -363,6 +388,13 @@ QList<QUuid> AssemblyTreePanel::selectedMates() const {
 
 std::optional<assembly::MateRef> AssemblyTreePanel::selectedReference() const {
     for (const QTreeWidgetItem* item : m_tree->selectedItems()) {
+        if (kindOf(item) == DatumItem) {
+            assembly::MateRef ref;
+            ref.kind = assembly::MateRef::Kind::Datum;
+            ref.component = item->data(0, kIdRole + 1).toUuid();
+            ref.datum = {item->data(0, kIdRole + 2).toUuid(), item->data(0, kIdRole + 3).toString().toStdString()};
+            return ref;
+        }
         if (kindOf(item) != PlaneItem && kindOf(item) != OriginItem) {
             continue;
         }
