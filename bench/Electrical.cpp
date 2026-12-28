@@ -1,9 +1,38 @@
 // Included by scenarios() so all runners use the same timing and checks.
 // The frame trial needs a graphics context. Measure its preparation here on every machine.
 add("board.view-data", "Prepare 100,000 tracks and pads for the board view", [](Run& r) {
-    board::DisplayLayers layers;
-    r.time([&] { layers = view_trial::model(); });
-    r.check(view_trial::valid(layers), "Wrong instance count or unnecessary upload");
+    std::optional<board::Scene> scene;
+    r.time([&] {
+        scene.emplace();
+        view_trial::fill(*scene);
+    });
+    r.check(view_trial::valid(*scene), "Wrong instance count or unnecessary upload");
+});
+add("board.view-pick", "Find what lies at 1,000 places of a board view with 100,000 shapes", [](Run& r) {
+    board::Scene scene;
+    view_trial::fill(scene);
+    const auto order = view_trial::look().frontToBack();
+    size_t found = 0;
+    r.time([&] {
+        found = 0;
+        for (int i = 0; i < 1000; ++i) {
+            found += !scene.at(view_trial::padAt(i * 49), 50'000, order).empty();
+        }
+    });
+    r.check(found == 1000, "A pad was not found under the pointer");
+});
+add("board.view-change", "Change one of 100,000 shapes, light up another net, and list what the card is sent", [](Run& r) {
+    board::Scene scene;
+    view_trial::fill(scene);
+    view_trial::Follower card;
+    card.follow(scene);
+    size_t sent = 0;
+    int step = 0;
+    r.time([&] {
+        view_trial::change(scene, ++step);
+        sent = card.follow(scene);
+    });
+    r.check(sent > 0 && sent < 10'000, "More was sent than what changed"); // of 5.2 million bytes
 });
 for (const auto scene : shove::scenes) {
     add(std::string("board.shove.") + shove::name(scene), "Advance and retract a track in 121 steps", [scene](Run& r) {

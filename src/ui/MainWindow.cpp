@@ -11,7 +11,6 @@
 #include "ui/AnalysisCommand.h"
 #include "ui/AssemblyTreePanel.h"
 #include "ui/board/BoardPage.h"
-#include "ui/board/BoardPreview.h"
 #include "ui/board/BoardTreePanel.h"
 #include "board/BoardDocument.h"
 #include "ui/AssistantLink.h"
@@ -4102,8 +4101,8 @@ void MainWindow::closeEvent(QCloseEvent* event) {
 // --- Smoke test ------------------------------------------------------------------------------------
 
 void MainWindow::runDemo(const QString& demo) {
-    if (demo == QLatin1String("board-renderer")) {
-        m_central->setCurrentIndex(m_central->addWidget(boardPreview(m_central)));
+    if (demo.startsWith(QLatin1String("board-canvas"))) {
+        runBoardCanvasDemo(demo);
         return;
     }
     if (demo.startsWith(QLatin1String("crash-"))) { // crash-access, crash-throw, crash-abort, crash-stack, crash-virtual
@@ -6348,7 +6347,7 @@ void MainWindow::runSmokeTest(const QString& pngPath, const QString& requested) 
             // Drawing demos click on the sheet once it is shown.
             const int work = demo == QLatin1String("part-primitives") ? 5000
                            : demo.startsWith(QLatin1String("drawing")) || demo.startsWith(QLatin1String("assistant")) ||
-                                     demo == QLatin1String("home-ai-send") ? 3000
+                                     demo.startsWith(QLatin1String("board-canvas-beside")) || demo == QLatin1String("home-ai-send") ? 3000
                                                                                                             : 900;
             QTimer::singleShot(settle + work, this, [this, pngPath] {
                 QWidget* popup = QApplication::activePopupWidget();

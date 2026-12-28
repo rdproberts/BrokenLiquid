@@ -33,19 +33,26 @@ end-to-end display rate. Requesting software OpenGL reported a missing
 opengl32sw module and fell back to the same card, so there is no independent
 software result.
 
-## Compatibility
+## What became of it
 
-The renderer uses Qt's current desktop OpenGL context and framebuffer. It
-doesn't assume the surface has a native window handle. The preview probes
-for desktop OpenGL 3.3 before creating a widget. With an older driver, a
-failed context or only OpenGL ES it shows a message to check the driver.
-A shader or framebuffer error is logged and the view shows a message. No
-other editor needs to change context. The trial exits with a diagnostic if
-it cannot create or initialise its context.
+The renderer of this trial now draws under the canvas of schematics and
+drawings (`ui/electrical/SheetCanvas.h`), from a `board::Scene`. The trial
+fills such a scene and so measures what the editors use. Marks (lit up, under
+the pointer, selected) have a buffer of their own, so lighting up a net sends
+four bytes for each of its shapes and leaves the shapes alone. With that the
+same frames took 0.27 ms, and 1.1 ms at worst.
 
-For visual inspection run the board-renderer smoke demo. Check round joins,
-the four open mounting holes, lettering, corners, layer crossings and the
-thin lines at the bottom. The smoke run saves its own picture and exits
-automatically. To inspect the same scene interactively, run
-`build/dev-local/bin/spike_board_view.exe --preview`. Drag to pan and
-use the wheel to zoom at the pointer.
+## Without the card
+
+The canvas asks for desktop OpenGL 3.3 before it makes the surface. Where it
+is missing, or a shader or the context fails later, the same scene is painted
+by the processor, and the status bar says that it is slower. Shapes, order,
+colours and picking are the same. A 3D view beside the board and the board
+itself have separate contexts.
+
+For visual inspection run the smoke demos: `board-canvas`, `-below` for the
+other side, `-slow` for the painted way, `-beside` with a 3D view next to it,
+and `-beside-alone` and `-beside-left` where one of the two is closed. The log
+says how many pixels differ between the two ways. To move about in a scene,
+run `build/dev-local/bin/spike_board_view.exe --preview`. Drag to pan and use
+the wheel to zoom at the pointer.

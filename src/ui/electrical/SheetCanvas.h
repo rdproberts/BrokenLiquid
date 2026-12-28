@@ -11,6 +11,8 @@ class QTimer;
 
 namespace bl::ui {
 
+class BoardSurface;
+
 // The owner outlives the canvas. Call rebuild after loading the first page and on structural edits.
 class SheetCanvas : public QWidget, protected CanvasPage {
     Q_OBJECT
@@ -21,6 +23,8 @@ public:
     void pageChanged();
     void setGrid(double pitch);
     void updateItems(std::span<const SheetChange> changes);
+    void boardChanged(); // shapes of the owner's board, or how it is shown
+    void useCard(bool use); // false: a board is painted without the graphics card, as where there is no good one
     void fit();
     void zoomBy(double factor); // about the middle
     void navigate(const sixaxis::Motion& step, bool first);
@@ -49,6 +53,7 @@ signals:
     void contextMenuRequested(const QPoint& global, const SheetHit& hit);
     void sheetMenuRequested(const QPoint& global, int sheet);
     void firstPaint();
+    void paintsSlowly(const QString& why); // a line for the status bar: this computer's graphics card cannot draw the board
 
 protected:
     bool switchingPage() const { return m_switching; }
@@ -68,6 +73,13 @@ private:
         QPointF origin; // the sheet's lower left corner, in pixels
     };
     QRectF area() const; // above the tabs
+    void redraw();
+    void placeSurface();
+    board::Camera camera() const;
+    void paintOver(QPainter& p); // what comes over the page
+    void setHover(const SheetHit& hit);
+    double inRange(double scale) const;
+    QPointF originFor(QPointF pixel, drawing::P2 p, double scale) const; // so that this place is at that pixel
     void updateTabs();
     void setPlacement(double scale, QPointF origin);
     void rememberPlacement();
@@ -79,6 +91,8 @@ private:
     std::vector<drawing::Item> itemsFor(const QUuid& owner) const;
 
     QTabBar* m_tabs;
+    BoardSurface* m_surface = nullptr; // null: all is painted into m_pixmap
+    bool m_useCard = true, m_saidSlow = false;
     QTimer* m_sharpen; // draws the sheet again at the new scale once zooming pauses
     QPixmap m_pixmap;                   // the sheet, as the widget shows it at m_drawn
     Placement m_drawn;
@@ -86,6 +100,7 @@ private:
     double m_lastPaintMs = 0.0;
 
     double m_scale = 0.0; // pixels per mm; 0: to be fitted
+    double m_side = 1.0;  // -1: a board seen from below, mirrored
     QPointF m_origin;
     std::vector<Placement> m_previous;
     bool m_reverseWheel = false;

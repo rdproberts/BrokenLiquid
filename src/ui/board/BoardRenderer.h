@@ -1,10 +1,8 @@
 #pragma once
 
-#include "board/DisplayList.h"
+#include "board/Scene.h"
 
-#include <QColor>
 #include <QFont>
-#include <QPointF>
 #include <QSize>
 #include <QString>
 #include <QSurfaceFormat>
@@ -13,32 +11,22 @@
 
 namespace bl::ui {
 
-struct LayerPaint {
-    board::Layer layer;
-    QColor colour;
-    float opacity = 1;
-};
-
-struct BoardCamera {
-    QPointF centre; // mm
-    double pixelsPerMm = 1; // device pixels
-};
-
-// One renderer per current Qt context. Keep the lists when the context changes.
+// One renderer per current Qt context. Its copies of the lists follow what changes; when the context changes, a new one
+// starts from the same lists.
 // Destroy the renderer while the context is current, before destroying the surface.
 class BoardRenderer {
 public:
     static QSurfaceFormat format();
     static bool supported(const QSurfaceFormat& format);
-    static void text(board::DisplayList& list, planar::Point baseline, const QString& label,
-                     QFont font, std::int64_t height);
+    // The outlines of a text, whose capitals are that high. It needs no texture and stays sharp at any zoom.
+    static board::Filled text(planar::Point baseline, const QString& label, QFont font, planar::Length height);
 
     BoardRenderer();
     ~BoardRenderer();
     QString initialise();
-    // Draw into the current framebuffer, back to front. Return bytes uploaded.
-    size_t draw(board::DisplayLayers& lists, std::span<const LayerPaint> order, BoardCamera camera,
-                QSize pixels, QColor background);
+    // Draw into the current framebuffer, back to front, with a point every `grid` mm over all if it is not 0. Return bytes
+    // uploaded.
+    size_t draw(const board::Scene& scene, const board::Look& look, const board::Camera& camera, QSize pixels, double grid = 0.0);
 
 private:
     struct State;

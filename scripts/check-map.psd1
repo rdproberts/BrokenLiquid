@@ -173,6 +173,7 @@
         @{ Files = '^src/(render|app)/'; Areas = 'view' }
         @{ Files = '^src/ui/(DocumentView|MainWindowBench)\.'; Areas = 'app' }
         @{ Files = '^src/ui/board/'; Areas = 'board' }
+        @{ Files = '^src/ui/electrical/CanvasPage\.'; Areas = 'electrical' }
         @{ Files = '^src/ui/'; Areas = @() }
 
         # Tests and benchmarks: check.ps1 also adds the suites, cases and scenarios that were changed.
