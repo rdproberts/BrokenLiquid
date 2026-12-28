@@ -39,12 +39,12 @@ for kind in "$@"; do
         cp "$out/brokenliquid_$version-1_amd64.deb" "$work/try.deb"
         "${sudo[@]}" apt-get install -y -q "$work/try.deb"
         blcli --version | grep -F "BrokenLiquid $version"
-        QT_QPA_PLATFORM=offscreen blcli run "$work/try.py"
+        env -u DISPLAY -u WAYLAND_DISPLAY blcli run "$work/try.py" # as on a server
         "${sudo[@]}" apt-get remove -y -q brokenliquid
         [[ ! -e /opt/brokenliquid && ! -e /usr/bin/brokenliquid ]]
         ;;
     rpm)
-        docker run --rm -v "$out:/packages:ro" -v "$work:/work:ro" -e QT_QPA_PLATFORM=offscreen fedora:latest sh -euc "
+        docker run --rm -v "$out:/packages:ro" -v "$work:/work:ro" fedora:latest sh -euc "
             dnf install -y -q /packages/brokenliquid-$version-1.x86_64.rpm
             blcli --version | grep -F 'BrokenLiquid $version'
             blcli run /work/try.py
@@ -54,7 +54,7 @@ for kind in "$@"; do
     flatpak)
         flatpak install --user --noninteractive "$out/BrokenLiquid-$version-x86_64.flatpak"
         in_flatpak=(flatpak run --user --env=TRY_FOLDER="$work")
-        "${in_flatpak[@]}" --env=QT_QPA_PLATFORM=offscreen --command=blcli "$id" run "$work/try.py"
+        env -u DISPLAY -u WAYLAND_DISPLAY "${in_flatpak[@]}" --command=blcli "$id" run "$work/try.py"
         xvfb-run -a -s '-screen 0 1600x1000x24' "${in_flatpak[@]}" "$id" --new-instance --nosplash \
             --smoke-test "$work/window.png" "$work/try.blpart"
         [[ -s "$work/window.png" ]]
