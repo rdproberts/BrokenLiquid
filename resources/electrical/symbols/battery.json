@@ -1,0 +1,30 @@
+{
+  "schema": 1,
+  "name": "battery",
+  "title": "Battery",
+  "prefix": "B",
+  "words": ["power","source","pack","cells"],
+  "units": [
+    {
+      "pinNumbers": false,
+      "pinNames": false,
+      "pins": [
+        {"at":[-5.08,0],"kind":"power-output","length":3.429,"name":"+","number":"1","side":"left"},
+        {"at":[5.08,0],"kind":"ground","length":3.556,"name":"-","number":"2","side":"right"}
+      ],
+      "iec": [
+        {"line":[[-1.651,-2.032],[-1.651,2.032]]},
+        {"fill":[[-1.016,-1.016],[-0.762,-1.016],[-0.762,1.016],[-1.016,1.016]]},
+        {"line":[[0.889,-2.032],[0.889,2.032]]},
+        {"fill":[[1.524,-1.016],[1.778,-1.016],[1.778,1.016],[1.524,1.016]]},
+        {"dashed":true,"line":[[-0.762,0.0],[0.889,0.0]]},
+        {"line":[[-3.302,1.27],[-2.286,1.27]]},
+        {"line":[[-2.794,0.762],[-2.794,1.778]]}
+      ],
+      "fields": [
+        {"align":"centre","at":[0.0,2.529],"height":1.8,"name":"reference"},
+        {"align":"centre","at":[0.0,-4.329],"height":1.8,"name":"value"}
+      ]
+    }
+  ]
+}

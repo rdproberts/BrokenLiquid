@@ -1,0 +1,31 @@
+{
+  "schema": 1,
+  "name": "thermistor",
+  "title": "Thermistor",
+  "prefix": "R",
+  "words": ["ntc","ptc","temperature","sensor"],
+  "units": [
+    {
+      "pinNumbers": false,
+      "pinNames": false,
+      "pins": [
+        {"at":[-5.08,0],"kind":"passive","length":2.54,"number":"1","side":"left"},
+        {"at":[5.08,0],"kind":"passive","length":2.54,"number":"2","side":"right"}
+      ],
+      "iec": [
+        {"line":[[-2.54,-1.016],[2.54,-1.016],[2.54,1.016],[-2.54,1.016],[-2.54,-1.016]]},
+        {"line":[[-3.048,-2.032],[-1.905,-2.032],[1.905,2.032]]},
+        {"at":[-3.429,-1.893],"height":1.5,"text":"ϑ"}
+      ],
+      "ansi": [
+        {"line":[[-2.54,0.0],[-2.1167,1.016],[-1.27,-1.016],[-0.4233,1.016],[0.4233,-1.016],[1.27,1.016],[2.1167,-1.016],[2.54,0.0]]},
+        {"line":[[-3.048,-2.032],[-1.905,-2.032],[1.905,2.032]]},
+        {"at":[-3.429,-1.893],"height":1.5,"text":"t°"}
+      ],
+      "fields": [
+        {"align":"centre","at":[0.0,2.529],"height":1.8,"name":"reference"},
+        {"align":"centre","at":[0.0,-4.329],"height":1.8,"name":"value"}
+      ]
+    }
+  ]
+}

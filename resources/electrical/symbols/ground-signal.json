@@ -1,0 +1,23 @@
+{
+  "schema": 1,
+  "name": "ground-signal",
+  "title": "Ground, signal",
+  "prefix": "",
+  "supply": true,
+  "words": ["gnd","analogue","agnd","reference"],
+  "units": [
+    {
+      "pinNumbers": false,
+      "pinNames": false,
+      "pins": [
+        {"at":[0,0],"kind":"ground","length":1.27,"number":"1","side":"top"}
+      ],
+      "iec": [
+        {"line":[[-1.27,-1.27],[1.27,-1.27],[0.0,-2.667],[-1.27,-1.27]]}
+      ],
+      "fields": [
+        {"align":"centre","at":[0.0,-4.964],"height":1.8,"name":"value"}
+      ]
+    }
+  ]
+}

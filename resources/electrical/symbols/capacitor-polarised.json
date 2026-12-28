@@ -1,0 +1,33 @@
+{
+  "schema": 1,
+  "name": "capacitor-polarised",
+  "title": "Capacitor, polarised",
+  "prefix": "C",
+  "words": ["electrolytic","tantalum","farad","polarized"],
+  "units": [
+    {
+      "pinNumbers": false,
+      "pinNames": false,
+      "pins": [
+        {"at":[-5.08,0],"kind":"passive","length":4.572,"name":"+","number":"1","side":"left"},
+        {"at":[5.08,0],"kind":"passive","length":4.572,"name":"-","number":"2","side":"right"}
+      ],
+      "iec": [
+        {"line":[[-0.508,-2.032],[-0.508,2.032]]},
+        {"line":[[0.508,-2.032],[0.508,2.032]]},
+        {"line":[[-2.032,1.27],[-1.016,1.27]]},
+        {"line":[[-1.524,0.762],[-1.524,1.778]]}
+      ],
+      "ansi": [
+        {"line":[[-0.508,-2.032],[-0.508,2.032]]},
+        {"arc":[3.556,0.0],"from":138.2,"radius":3.048,"sweep":83.6},
+        {"line":[[-2.032,1.27],[-1.016,1.27]]},
+        {"line":[[-1.524,0.762],[-1.524,1.778]]}
+      ],
+      "fields": [
+        {"align":"centre","at":[0.0,2.529],"height":1.8,"name":"reference"},
+        {"align":"centre","at":[0.0,-4.329],"height":1.8,"name":"value"}
+      ]
+    }
+  ]
+}

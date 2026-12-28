@@ -1,0 +1,31 @@
+{
+  "schema": 1,
+  "name": "voltage-reference",
+  "title": "Voltage reference, adjustable",
+  "prefix": "U",
+  "words": ["shunt","regulator","zener"],
+  "units": [
+    {
+      "pinNumbers": false,
+      "pinNames": false,
+      "pins": [
+        {"at":[-5.08,0],"kind":"passive","length":3.81,"name":"A","number":"1","side":"left"},
+        {"at":[5.08,0],"kind":"passive","length":3.81,"name":"K","number":"2","side":"right"},
+        {"at":[0,5.08],"kind":"input","length":4.318,"name":"REF","number":"3","side":"top"}
+      ],
+      "iec": [
+        {"line":[[-1.27,-1.524],[-1.27,1.524],[1.27,0.0],[-1.27,-1.524]]},
+        {"line":[[-1.27,0.0],[1.27,0.0]]},
+        {"line":[[0.508,1.524],[1.27,1.524],[1.27,-1.524]]}
+      ],
+      "ansi": [
+        {"fill":[[-1.27,-1.524],[-1.27,1.524],[1.27,0.0]]},
+        {"line":[[0.508,1.524],[1.27,1.524],[1.27,-1.524]]}
+      ],
+      "fields": [
+        {"align":"left","at":[0.889,2.656],"height":1.8,"name":"reference"},
+        {"align":"centre","at":[0.0,-3.948],"height":1.8,"name":"value"}
+      ]
+    }
+  ]
+}

@@ -297,6 +297,9 @@ const LayerStyle& styleOf(Layer layer) {
         {"Dimension", 0.25, {}},
         {"Table", 0.25, {}},
         {"Lost", 0.25, {}},
+        {"Symbol", 0.25, {}},
+        {"Wire", 0.25, {}},
+        {"Bus", 0.7, {}},
     }};
     return styles[static_cast<size_t>(layer)];
 }

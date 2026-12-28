@@ -1,0 +1,27 @@
+{
+  "schema": 1,
+  "name": "battery-cell",
+  "title": "Battery cell",
+  "prefix": "B",
+  "words": ["power","source","coin"],
+  "units": [
+    {
+      "pinNumbers": false,
+      "pinNames": false,
+      "pins": [
+        {"at":[-5.08,0],"kind":"power-output","length":4.699,"name":"+","number":"1","side":"left"},
+        {"at":[5.08,0],"kind":"ground","length":4.826,"name":"-","number":"2","side":"right"}
+      ],
+      "iec": [
+        {"line":[[-0.381,-2.032],[-0.381,2.032]]},
+        {"fill":[[0.254,-1.016],[0.508,-1.016],[0.508,1.016],[0.254,1.016]]},
+        {"line":[[-2.032,1.27],[-1.016,1.27]]},
+        {"line":[[-1.524,0.762],[-1.524,1.778]]}
+      ],
+      "fields": [
+        {"align":"centre","at":[0.0,2.529],"height":1.8,"name":"reference"},
+        {"align":"centre","at":[0.0,-4.329],"height":1.8,"name":"value"}
+      ]
+    }
+  ]
+}

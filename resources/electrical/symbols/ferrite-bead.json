@@ -1,0 +1,25 @@
+{
+  "schema": 1,
+  "name": "ferrite-bead",
+  "title": "Ferrite bead",
+  "prefix": "L",
+  "words": ["filter","emi","noise"],
+  "units": [
+    {
+      "pinNumbers": false,
+      "pinNames": false,
+      "pins": [
+        {"at":[-5.08,0],"kind":"passive","length":2.54,"number":"1","side":"left"},
+        {"at":[5.08,0],"kind":"passive","length":2.54,"number":"2","side":"right"}
+      ],
+      "iec": [
+        {"line":[[-2.54,0.0],[2.54,0.0]]},
+        {"line":[[-1.905,0.127],[-0.635,1.524],[1.905,-0.127],[0.635,-1.524],[-1.905,0.127]]}
+      ],
+      "fields": [
+        {"align":"centre","at":[0.0,2.021],"height":1.8,"name":"reference"},
+        {"align":"centre","at":[0.0,-3.821],"height":1.8,"name":"value"}
+      ]
+    }
+  ]
+}

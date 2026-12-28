@@ -1,0 +1,29 @@
+{
+  "schema": 1,
+  "name": "fuse",
+  "title": "Fuse",
+  "prefix": "F",
+  "words": ["protection","overcurrent"],
+  "units": [
+    {
+      "pinNumbers": false,
+      "pinNames": false,
+      "pins": [
+        {"at":[-5.08,0],"kind":"passive","length":2.54,"number":"1","side":"left"},
+        {"at":[5.08,0],"kind":"passive","length":2.54,"number":"2","side":"right"}
+      ],
+      "iec": [
+        {"line":[[-2.54,-1.016],[2.54,-1.016],[2.54,1.016],[-2.54,1.016],[-2.54,-1.016]]},
+        {"line":[[-2.54,0.0],[2.54,0.0]]}
+      ],
+      "ansi": [
+        {"arc":[-1.27,0.0],"from":0.0,"radius":1.27,"sweep":180.0},
+        {"arc":[1.27,0.0],"from":180.0,"radius":1.27,"sweep":180.0}
+      ],
+      "fields": [
+        {"align":"centre","at":[0.0,1.767],"height":1.8,"name":"reference"},
+        {"align":"centre","at":[0.0,-3.567],"height":1.8,"name":"value"}
+      ]
+    }
+  ]
+}

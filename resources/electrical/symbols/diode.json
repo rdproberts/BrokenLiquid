@@ -1,0 +1,30 @@
+{
+  "schema": 1,
+  "name": "diode",
+  "title": "Diode",
+  "prefix": "D",
+  "words": ["rectifier","signal"],
+  "units": [
+    {
+      "pinNumbers": false,
+      "pinNames": false,
+      "pins": [
+        {"at":[-5.08,0],"kind":"passive","length":3.81,"name":"A","number":"2","side":"left"},
+        {"at":[5.08,0],"kind":"passive","length":3.81,"name":"K","number":"1","side":"right"}
+      ],
+      "iec": [
+        {"line":[[-1.27,-1.524],[-1.27,1.524],[1.27,0.0],[-1.27,-1.524]]},
+        {"line":[[-1.27,0.0],[1.27,0.0]]},
+        {"line":[[1.27,-1.524],[1.27,1.524]]}
+      ],
+      "ansi": [
+        {"fill":[[-1.27,-1.524],[-1.27,1.524],[1.27,0.0]]},
+        {"line":[[1.27,-1.524],[1.27,1.524]]}
+      ],
+      "fields": [
+        {"align":"centre","at":[0.0,2.275],"height":1.8,"name":"reference"},
+        {"align":"centre","at":[0.0,-4.075],"height":1.8,"name":"value"}
+      ]
+    }
+  ]
+}

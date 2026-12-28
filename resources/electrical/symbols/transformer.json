@@ -1,0 +1,46 @@
+{
+  "schema": 1,
+  "name": "transformer",
+  "title": "Transformer",
+  "prefix": "T",
+  "words": ["isolation","winding","mains","coupled"],
+  "units": [
+    {
+      "pinNumbers": false,
+      "pinNames": false,
+      "pins": [
+        {"at":[-5.08,2.54],"kind":"passive","length":2.54,"number":"1","side":"left"},
+        {"at":[-5.08,-2.54],"kind":"passive","length":2.54,"number":"2","side":"left"},
+        {"at":[5.08,2.54],"kind":"passive","length":2.54,"number":"3","side":"right"},
+        {"at":[5.08,-2.54],"kind":"passive","length":2.54,"number":"4","side":"right"}
+      ],
+      "iec": [
+        {"arc":[-2.54,-1.905],"from":270.0,"radius":0.635,"sweep":180.0},
+        {"arc":[-2.54,-0.635],"from":270.0,"radius":0.635,"sweep":180.0},
+        {"arc":[-2.54,0.635],"from":270.0,"radius":0.635,"sweep":180.0},
+        {"arc":[-2.54,1.905],"from":270.0,"radius":0.635,"sweep":180.0},
+        {"arc":[2.54,-1.905],"from":90.0,"radius":0.635,"sweep":180.0},
+        {"arc":[2.54,-0.635],"from":90.0,"radius":0.635,"sweep":180.0},
+        {"arc":[2.54,0.635],"from":90.0,"radius":0.635,"sweep":180.0},
+        {"arc":[2.54,1.905],"from":90.0,"radius":0.635,"sweep":180.0},
+        {"line":[[0.0,-2.54],[0.0,2.54]]}
+      ],
+      "ansi": [
+        {"arc":[-2.54,-1.905],"from":270.0,"radius":0.635,"sweep":180.0},
+        {"arc":[-2.54,-0.635],"from":270.0,"radius":0.635,"sweep":180.0},
+        {"arc":[-2.54,0.635],"from":270.0,"radius":0.635,"sweep":180.0},
+        {"arc":[-2.54,1.905],"from":270.0,"radius":0.635,"sweep":180.0},
+        {"arc":[2.54,-1.905],"from":90.0,"radius":0.635,"sweep":180.0},
+        {"arc":[2.54,-0.635],"from":90.0,"radius":0.635,"sweep":180.0},
+        {"arc":[2.54,0.635],"from":90.0,"radius":0.635,"sweep":180.0},
+        {"arc":[2.54,1.905],"from":90.0,"radius":0.635,"sweep":180.0},
+        {"line":[[-0.3048,-2.54],[-0.3048,2.54]]},
+        {"line":[[0.3048,-2.54],[0.3048,2.54]]}
+      ],
+      "fields": [
+        {"align":"centre","at":[0.0,3.037],"height":1.8,"name":"reference"},
+        {"align":"centre","at":[0.0,-4.837],"height":1.8,"name":"value"}
+      ]
+    }
+  ]
+}

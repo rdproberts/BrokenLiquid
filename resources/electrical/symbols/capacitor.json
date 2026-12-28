@@ -1,0 +1,29 @@
+{
+  "schema": 1,
+  "name": "capacitor",
+  "title": "Capacitor",
+  "prefix": "C",
+  "words": ["farad","ceramic","film"],
+  "units": [
+    {
+      "pinNumbers": false,
+      "pinNames": false,
+      "pins": [
+        {"at":[-5.08,0],"kind":"passive","length":4.572,"number":"1","side":"left"},
+        {"at":[5.08,0],"kind":"passive","length":4.572,"number":"2","side":"right"}
+      ],
+      "iec": [
+        {"line":[[-0.508,-2.032],[-0.508,2.032]]},
+        {"line":[[0.508,-2.032],[0.508,2.032]]}
+      ],
+      "ansi": [
+        {"line":[[-0.508,-2.032],[-0.508,2.032]]},
+        {"arc":[3.556,0.0],"from":138.2,"radius":3.048,"sweep":83.6}
+      ],
+      "fields": [
+        {"align":"centre","at":[0.0,2.529],"height":1.8,"name":"reference"},
+        {"align":"centre","at":[0.0,-4.329],"height":1.8,"name":"value"}
+      ]
+    }
+  ]
+}

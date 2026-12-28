@@ -1,0 +1,33 @@
+{
+  "schema": 1,
+  "name": "capacitor-variable",
+  "title": "Capacitor, variable",
+  "prefix": "C",
+  "words": ["trimmer","tuning","adjustable"],
+  "units": [
+    {
+      "pinNumbers": false,
+      "pinNames": false,
+      "pins": [
+        {"at":[-5.08,0],"kind":"passive","length":4.572,"number":"1","side":"left"},
+        {"at":[5.08,0],"kind":"passive","length":4.572,"number":"2","side":"right"}
+      ],
+      "iec": [
+        {"line":[[-0.508,-2.032],[-0.508,2.032]]},
+        {"line":[[0.508,-2.032],[0.508,2.032]]},
+        {"line":[[-2.032,-2.54],[1.5242,1.9053]]},
+        {"fill":[[2.032,2.54],[1.2664,2.1116],[1.7821,1.699]]}
+      ],
+      "ansi": [
+        {"line":[[-0.508,-2.032],[-0.508,2.032]]},
+        {"arc":[3.556,0.0],"from":138.2,"radius":3.048,"sweep":83.6},
+        {"line":[[-2.032,-2.54],[1.5242,1.9053]]},
+        {"fill":[[2.032,2.54],[1.2664,2.1116],[1.7821,1.699]]}
+      ],
+      "fields": [
+        {"align":"centre","at":[0.0,3.037],"height":1.8,"name":"reference"},
+        {"align":"centre","at":[0.0,-4.837],"height":1.8,"name":"value"}
+      ]
+    }
+  ]
+}

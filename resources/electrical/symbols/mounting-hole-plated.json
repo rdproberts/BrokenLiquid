@@ -1,0 +1,24 @@
+{
+  "schema": 1,
+  "name": "mounting-hole-plated",
+  "title": "Mounting hole, connected",
+  "prefix": "H",
+  "words": ["screw","fixing","mechanical","chassis"],
+  "units": [
+    {
+      "pinNumbers": false,
+      "pinNames": false,
+      "pins": [
+        {"at":[0,0],"kind":"passive","length":2.032,"number":"1","side":"bottom"}
+      ],
+      "iec": [
+        {"circle":[0.0,3.81],"radius":1.778},
+        {"circle":[0.0,3.81],"radius":0.889}
+      ],
+      "fields": [
+        {"align":"left","at":[2.54,3.926],"height":1.8,"name":"reference"},
+        {"align":"left","at":[2.54,1.894],"height":1.8,"name":"value"}
+      ]
+    }
+  ]
+}

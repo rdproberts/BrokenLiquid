@@ -1,0 +1,26 @@
+{
+  "schema": 1,
+  "name": "ground-protective",
+  "title": "Protective earth",
+  "prefix": "",
+  "supply": true,
+  "words": ["pe","safety","earth","mains"],
+  "units": [
+    {
+      "pinNumbers": false,
+      "pinNames": false,
+      "pins": [
+        {"at":[0,0],"kind":"ground","length":1.27,"number":"1","side":"top"}
+      ],
+      "iec": [
+        {"line":[[-1.27,-1.27],[1.27,-1.27]]},
+        {"line":[[-0.8128,-1.778],[0.8128,-1.778]]},
+        {"line":[[-0.3556,-2.286],[0.3556,-2.286]]},
+        {"circle":[0.0,-1.8288],"radius":1.778}
+      ],
+      "fields": [
+        {"align":"centre","at":[0.0,-5.726],"height":1.8,"name":"value"}
+      ]
+    }
+  ]
+}

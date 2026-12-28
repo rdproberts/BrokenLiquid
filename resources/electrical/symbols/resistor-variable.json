@@ -1,0 +1,31 @@
+{
+  "schema": 1,
+  "name": "resistor-variable",
+  "title": "Variable resistor",
+  "prefix": "R",
+  "words": ["rheostat","adjustable","trimmer"],
+  "units": [
+    {
+      "pinNumbers": false,
+      "pinNames": false,
+      "pins": [
+        {"at":[-5.08,0],"kind":"passive","length":2.54,"number":"1","side":"left"},
+        {"at":[5.08,0],"kind":"passive","length":2.54,"number":"2","side":"right"}
+      ],
+      "iec": [
+        {"line":[[-2.54,-1.016],[2.54,-1.016],[2.54,1.016],[-2.54,1.016],[-2.54,-1.016]]},
+        {"line":[[-2.286,-2.286],[1.7113,1.7113]]},
+        {"fill":[[2.286,2.286],[1.4778,1.9448],[1.9448,1.4778]]}
+      ],
+      "ansi": [
+        {"line":[[-2.54,0.0],[-2.1167,1.016],[-1.27,-1.016],[-0.4233,1.016],[0.4233,-1.016],[1.27,1.016],[2.1167,-1.016],[2.54,0.0]]},
+        {"line":[[-2.286,-2.286],[1.7113,1.7113]]},
+        {"fill":[[2.286,2.286],[1.4778,1.9448],[1.9448,1.4778]]}
+      ],
+      "fields": [
+        {"align":"centre","at":[0.0,2.783],"height":1.8,"name":"reference"},
+        {"align":"centre","at":[0.0,-4.583],"height":1.8,"name":"value"}
+      ]
+    }
+  ]
+}

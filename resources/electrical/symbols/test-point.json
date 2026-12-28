@@ -1,0 +1,22 @@
+{
+  "schema": 1,
+  "name": "test-point",
+  "title": "Test point",
+  "prefix": "TP",
+  "words": ["measure","probe"],
+  "units": [
+    {
+      "pinNumbers": false,
+      "pinNames": false,
+      "pins": [
+        {"at":[0,0],"kind":"passive","length":1.778,"number":"1","side":"bottom"}
+      ],
+      "iec": [
+        {"circle":[0.0,2.54],"radius":0.762}
+      ],
+      "fields": [
+        {"align":"centre","at":[0.0,3.799],"height":1.8,"name":"reference"}
+      ]
+    }
+  ]
+}

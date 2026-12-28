@@ -1,0 +1,27 @@
+{
+  "schema": 1,
+  "name": "supply",
+  "title": "Supply",
+  "prefix": "",
+  "supply": true,
+  "words": ["power","vcc","vdd","rail","voltage"],
+  "units": [
+    {
+      "pinNumbers": false,
+      "pinNames": false,
+      "pins": [
+        {"at":[0,0],"kind":"power-input","length":1.524,"number":"1","side":"bottom"}
+      ],
+      "iec": [
+        {"line":[[-1.27,1.524],[1.27,1.524]]}
+      ],
+      "ansi": [
+        {"line":[[0.0,1.524],[0.0,2.286]]},
+        {"line":[[-0.762,1.524],[0.0,2.413],[0.762,1.524]]}
+      ],
+      "fields": [
+        {"align":"centre","at":[0.0,2.91],"height":1.8,"name":"value"}
+      ]
+    }
+  ]
+}

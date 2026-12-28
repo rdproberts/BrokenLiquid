@@ -1,0 +1,41 @@
+{
+  "schema": 1,
+  "name": "gate-buffer",
+  "title": "Buffer",
+  "prefix": "U",
+  "words": ["logic","digital","driver"],
+  "units": [
+    {
+      "pinNames": false,
+      "pins": [
+        {"at":[-7.62,0],"kind":"input","length":2.54,"number":"2","side":"left"},
+        {"at":[7.62,0],"kind":"output","length":2.54,"number":"4","side":"right"}
+      ],
+      "iec": [
+        {"line":[[-5.08,-3.81],[5.08,-3.81],[5.08,3.81],[-5.08,3.81],[-5.08,-3.81]]},
+        {"at":[0.0,1.286],"height":2.0,"text":"1"}
+      ],
+      "ansi": [
+        {"line":[[-5.08,-3.81],[-5.08,3.81],[5.08,0.0],[-5.08,-3.81]]}
+      ],
+      "fields": [
+        {"align":"centre","at":[0.0,4.307],"height":1.8,"name":"reference"},
+        {"align":"centre","at":[0.0,-6.107],"height":1.8,"name":"value"}
+      ]
+    },
+    {
+      "name": "Supply",
+      "pins": [
+        {"at":[0,7.62],"kind":"power-input","length":2.54,"name":"VCC","number":"5","side":"top"},
+        {"at":[0,-7.62],"kind":"ground","length":2.54,"name":"GND","number":"3","side":"bottom"}
+      ],
+      "iec": [
+        {"line":[[-2.54,-5.08],[2.54,-5.08],[2.54,5.08],[-2.54,5.08],[-2.54,-5.08]]}
+      ],
+      "fields": [
+        {"align":"left","at":[3.302,0.37],"height":1.8,"name":"reference"},
+        {"align":"left","at":[3.302,-2.17],"height":1.8,"name":"value"}
+      ]
+    }
+  ]
+}

@@ -1,0 +1,25 @@
+{
+  "schema": 1,
+  "name": "microphone",
+  "title": "Microphone",
+  "prefix": "MK",
+  "words": ["audio","sound","electret"],
+  "units": [
+    {
+      "pinNumbers": false,
+      "pinNames": false,
+      "pins": [
+        {"at":[5.08,0],"kind":"passive","length":3.048,"name":"+","number":"1","side":"right"},
+        {"at":[5.08,-2.54],"kind":"passive","length":3.048,"name":"-","number":"2","side":"right"}
+      ],
+      "iec": [
+        {"circle":[0.0,-1.27],"radius":2.3962},
+        {"line":[[-2.3962,-3.556],[-2.3962,1.016]]}
+      ],
+      "fields": [
+        {"align":"centre","at":[0.0,1.64],"height":1.8,"name":"reference"},
+        {"align":"centre","at":[0.0,-5.98],"height":1.8,"name":"value"}
+      ]
+    }
+  ]
+}

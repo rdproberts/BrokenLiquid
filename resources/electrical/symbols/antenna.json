@@ -1,0 +1,25 @@
+{
+  "schema": 1,
+  "name": "antenna",
+  "title": "Antenna",
+  "prefix": "AE",
+  "words": ["radio","rf","aerial","wireless"],
+  "units": [
+    {
+      "pinNumbers": false,
+      "pinNames": false,
+      "pins": [
+        {"at":[0,-5.08],"kind":"passive","length":3.81,"number":"1","side":"bottom"}
+      ],
+      "iec": [
+        {"line":[[0.0,-1.27],[0.0,2.286]]},
+        {"line":[[0.0,0.0],[-2.032,2.286]]},
+        {"line":[[0.0,0.0],[2.032,2.286]]}
+      ],
+      "fields": [
+        {"align":"left","at":[2.794,1.386],"height":1.8,"name":"reference"},
+        {"align":"left","at":[2.794,-1.154],"height":1.8,"name":"value"}
+      ]
+    }
+  ]
+}

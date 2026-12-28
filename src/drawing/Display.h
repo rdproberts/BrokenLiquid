@@ -28,8 +28,11 @@ enum class Layer {
     Dimension, // dimensions, notes, callouts, balloons
     Table,
     Lost,      // annotations whose geometry is gone, in red
+    Symbol,    // schematics: what is drawn for a part, with its texts
+    Wire,
+    Bus,
 };
-inline constexpr int kLayers = 12;
+inline constexpr int kLayers = 15;
 
 struct LayerStyle {
     const char* name; // the DXF layer

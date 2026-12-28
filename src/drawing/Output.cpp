@@ -21,6 +21,7 @@
 #include <memory>
 #include <numbers>
 #include <optional>
+#include <set>
 #include <tuple>
 
 namespace bl::drawing {
@@ -516,7 +517,7 @@ namespace {
 // A whole DXF file (R2000, millimetres) whose model space holds what `entities` writes, `area`
 // being its extents: the tables, blocks and objects other programs expect round them.
 QByteArray dxfDocument(const Box2& area, const std::function<void(Dxf&)>& entities,
-                       bool flatPattern = false) {
+                       bool flatPattern = false, const std::set<Layer>& schematic = {}) {
     Dxf body; // written first: the header needs to know the last handle
     const QByteArray vports = "8", linetypes = "5", layers = "2", styles = "3", views = "6", ucs = "7", apps = "9",
                      dimstyles = "A", records = "1", named = "C", groups = "D", layout = "E", continuous = "16";
@@ -571,7 +572,15 @@ QByteArray dxfDocument(const Box2& area, const std::function<void(Dxf&)>& entiti
     linetype("BL_CENTRE", "Centre", styleOf(Layer::Centre).dashes);
     body.group(0, "ENDTAB");
 
-    body.table("LAYER", layers, kLayers + 1 + (flatPattern ? 4 : 0));
+    // Drawings of parts are written without the layers of schematics.
+    std::vector<Layer> used;
+    for (int i = 0; i < kLayers; ++i) {
+        const Layer l = static_cast<Layer>(i);
+        if (l < Layer::Symbol || schematic.contains(l)) {
+            used.push_back(l);
+        }
+    }
+    body.table("LAYER", layers, static_cast<int>(used.size()) + 1 + (flatPattern ? 4 : 0));
     const auto layer = [&](const char* name, const char* type, int width, const QByteArray& handle = {}, int color = 7) {
         body.record("LAYER", layers, "AcDbLayerTableRecord", handle);
         body.group(2, name);
@@ -588,8 +597,7 @@ QByteArray dxfDocument(const Box2& area, const std::function<void(Dxf&)>& entiti
         layer("BEND_DOWN", "BL_HIDDEN", 25);
         layer("GRAIN", "Continuous", 18);
     }
-    for (int i = 0; i < kLayers; ++i) {
-        const Layer l = static_cast<Layer>(i);
+    for (const Layer l : used) {
         const LayerStyle& style = styleOf(l);
         layer(style.name, l == Layer::Hidden ? "BL_HIDDEN" : l == Layer::Centre ? "BL_CENTRE" : "Continuous",
               static_cast<int>(std::lround(100.0 * style.width)), {}, l == Layer::Lost ? 1 : 7);
@@ -799,6 +807,10 @@ QByteArray dxfOf(const Display& sheet) {
     Box2 area;
     area.add(P2{0.0, 0.0});
     area.add(P2{sheet.width, sheet.height});
+    std::set<Layer> layers;
+    for (const Item& item : sheet.items) {
+        layers.insert(item.layer);
+    }
     return dxfDocument(area, [&sheet](Dxf& body) {
         for (const Item& item : sheet.items) {
             const char* name = styleOf(item.layer).name;
@@ -818,7 +830,7 @@ QByteArray dxfOf(const Display& sheet) {
                 }
             }
         }
-    });
+    }, false, layers);
 }
 
 // --- Sketches ----------------------------------------------------------------------------------------------

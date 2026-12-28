@@ -1,0 +1,36 @@
+{
+  "schema": 1,
+  "name": "inductor-core",
+  "title": "Inductor with core",
+  "prefix": "L",
+  "words": ["coil","choke","henry","ferrite","iron"],
+  "units": [
+    {
+      "pinNumbers": false,
+      "pinNames": false,
+      "pins": [
+        {"at":[-5.08,0],"kind":"passive","length":2.54,"number":"1","side":"left"},
+        {"at":[5.08,0],"kind":"passive","length":2.54,"number":"2","side":"right"}
+      ],
+      "iec": [
+        {"arc":[-1.905,0.0],"from":0.0,"radius":0.635,"sweep":180.0},
+        {"arc":[-0.635,0.0],"from":0.0,"radius":0.635,"sweep":180.0},
+        {"arc":[0.635,0.0],"from":0.0,"radius":0.635,"sweep":180.0},
+        {"arc":[1.905,0.0],"from":0.0,"radius":0.635,"sweep":180.0},
+        {"line":[[-2.54,1.27],[2.54,1.27]]}
+      ],
+      "ansi": [
+        {"arc":[-1.905,0.0],"from":0.0,"radius":0.635,"sweep":180.0},
+        {"arc":[-0.635,0.0],"from":0.0,"radius":0.635,"sweep":180.0},
+        {"arc":[0.635,0.0],"from":0.0,"radius":0.635,"sweep":180.0},
+        {"arc":[1.905,0.0],"from":0.0,"radius":0.635,"sweep":180.0},
+        {"line":[[-2.54,1.143],[2.54,1.143]]},
+        {"line":[[-2.54,1.651],[2.54,1.651]]}
+      ],
+      "fields": [
+        {"align":"centre","at":[0.0,2.148],"height":1.8,"name":"reference"},
+        {"align":"centre","at":[0.0,-2.297],"height":1.8,"name":"value"}
+      ]
+    }
+  ]
+}

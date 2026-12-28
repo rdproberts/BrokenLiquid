@@ -1,0 +1,25 @@
+{
+  "schema": 1,
+  "name": "buzzer",
+  "title": "Buzzer",
+  "prefix": "LS",
+  "words": ["piezo","sounder","audio","beep"],
+  "units": [
+    {
+      "pinNumbers": false,
+      "pinNames": false,
+      "pins": [
+        {"at":[-5.08,0],"kind":"passive","length":3.302,"name":"+","number":"1","side":"left"},
+        {"at":[-5.08,-2.54],"kind":"passive","length":3.302,"name":"-","number":"2","side":"left"}
+      ],
+      "iec": [
+        {"line":[[-1.778,-3.302],[-1.778,0.762]]},
+        {"arc":[-1.778,-1.27],"from":270.0,"radius":2.032,"sweep":180.0}
+      ],
+      "fields": [
+        {"align":"left","at":[1.524,-0.9],"height":1.8,"name":"reference"},
+        {"align":"left","at":[1.524,-3.44],"height":1.8,"name":"value"}
+      ]
+    }
+  ]
+}
