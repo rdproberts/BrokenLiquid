@@ -23,6 +23,7 @@
 #include <memory>
 #include <string>
 #include <utility>
+#include <variant>
 #include <vector>
 
 namespace bl::assembly {
@@ -306,6 +307,15 @@ struct ContextBuild {
     std::vector<Source> sources;
 };
 
+// A purchase without a component file. A length is one cut in millimetres.
+struct BomSupply {
+    QUuid id = QUuid::createUuid();
+    QString name, partNumber, note;
+    std::variant<int, double> amount = 1; // pieces or millimetres
+
+    bool operator==(const BomSupply&) const = default;
+};
+
 struct AssemblyModel {
     doc::Scene scene;
     QUuid fileId = QUuid::createUuid();
@@ -314,6 +324,7 @@ struct AssemblyModel {
     std::vector<ComponentPattern> patterns;
     std::vector<ExplodedView> explodedViews;
     std::vector<MotionStudy> studies;
+    std::vector<BomSupply> supplies;
     QUuid exploded; // the exploded view shown; null: none (everything where its mates put it)
     // Filled by the rebuild: the explode lines of the exploded view shown, when it has them.
     std::vector<ExplodeLine> explodeLines;

@@ -13,7 +13,7 @@
 
 namespace bl::assembly {
 
-inline constexpr int kAssemblySchema = 1; // bump with a migration in AssemblyFile.cpp when model.json changes
+inline constexpr int kAssemblySchema = 2; // bump with a migration in AssemblyFile.cpp when model.json changes
 inline constexpr const char* kAssemblyExtension = "blasm";
 
 // Writes safely (see doc::writeArchive).

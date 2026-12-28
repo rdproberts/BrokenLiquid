@@ -139,6 +139,23 @@ def _bl_inspect(asked):
                 if some := sum(1 for c in components if has(c)):
                     states.append(f"{some} {word}")
             section(f"{many(len(components), 'component')} of {', '.join(states)}", lambda: map(component, components))
+
+            def supplies():
+                for row in d.bom(weigh=False):
+                    if row["unit"] == "mm":
+                        same = {}
+                        for value in map(n, row["cuts"]):
+                            same[value] = same.get(value, 0) + 1
+                        cuts = ", ".join(f"{k} x {value}" if k > 1 else value for value, k in same.items())
+                        amount = f"{n(row['quantity'])} mm (cuts in mm: {cuts})"
+                    elif not row["path"]:
+                        amount = many(row["quantity"], "piece")
+                    else:
+                        continue
+                    name = " ".join(dict.fromkeys(filter(None, [row["part_number"], row["description"]])))
+                    yield f"{name}: {amount}" + (f" - {row['note']}" if row["note"] else "")
+
+            section("Stock and supplies", supplies)
             section("Mates", lambda: (
                 f"{m.name} ({m.type}): {m.state}" + (f" - {m.message}" if m.message else "") for m in d.mates))
 

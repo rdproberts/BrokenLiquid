@@ -12,6 +12,15 @@
 
 namespace bl::assembly {
 
+// Producers supply one record per cut. The key identifies interchangeable stock, not a file.
+struct BomLength {
+    QString key, description;
+    double length; // mm
+};
+
+QString supplyError(const BomSupply& supply);
+QString lengthPropertyError(const std::vector<doc::CustomProperty>& properties, const Units& units);
+
 struct BomItem {
     int number = 0; // item number, from 1
     QString partNumber;  // the part's "Part Number" property; without one, the file's name
@@ -19,7 +28,16 @@ struct BomItem {
     QString description; // the "Description" property
     QString material;
     double mass = 0.0; // of one, in grams; 0 without a material (of every part, for a sub-assembly)
-    int quantity = 0;
+    qint64 quantity = 0; // pieces only
+    std::vector<double> cuts; // for items ordered by length, in mm
+    QString note;
+    std::shared_ptr<const kernel::Stock> stock; // one member, for its section and the drawing's balloons
+    bool rest = false; // what a part has besides its stock, which has rows of its own (plates in a frame)
+
+    bool byLength() const { return !cuts.empty(); }
+    double length() const;
+    QString quantityText(const Units& units) const;
+    QString cutText(const Units& units) const; // "2 × 420.00 mm, 80.00 mm"
     QString file;
     QString configuration; // of a part with several
     bool assembly = false; // a sub-assembly
@@ -36,7 +54,8 @@ enum class BomKind {
 // One item per file and configuration, in the order the assembly first uses them. Suppressed components are not
 // counted; hidden ones are. Without `weigh` every mass is 0: weighing integrates each part's volume,
 // which takes long on curved parts and which a drawing's balloons and tables do not need.
-std::vector<BomItem> billOfMaterials(const AssemblyModel& model, BomKind kind = BomKind::TopLevel, bool weigh = true);
+std::vector<BomItem> billOfMaterials(const AssemblyModel& model, BomKind kind = BomKind::TopLevel,
+                                     bool weigh = true, const std::vector<BomLength>& lengths = {});
 
 // As a CSV table (comma, quotes where needed), with a column for every other property a part has.
 QString bomCsv(const std::vector<BomItem>& items, const Units& units);

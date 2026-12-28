@@ -352,6 +352,8 @@ TEST(Mcp, InspectAndPictureOneDocument) {
         "a.insert(plate, fixed=True)\n"
         "for i in range(12): a.insert(pin, at=(8 * i, 0, 10))\n"
         "study = a.motion_study('Swing')\n"
+        "a.set_bom_item('Tape', 30, unit='mm')\n"
+        "a.set_bom_item('Glue', 2)\n"
         "a.save(F + 'job/top.blasm')\n"
         "plate.box(10, 10, 60)\n").arg(folder.path()));
     ASSERT_FALSE(built.error) << built.text.toStdString();
@@ -359,6 +361,8 @@ TEST(Mcp, InspectAndPictureOneDocument) {
     const QString whole = textOf(call(server, "inspect", {{"document", "TOP.blasm"}}));
     EXPECT_FALSE(whole.contains(QLatin1String("Part \""))) << whole.toStdString();
     EXPECT_TRUE(whole.contains(QLatin1String("13 components of 2 files"))) << whole.toStdString();
+    EXPECT_TRUE(whole.contains(QLatin1String("Tape: 30 mm (cuts in mm: 30)"))) << whole.toStdString();
+    EXPECT_TRUE(whole.contains(QLatin1String("Glue: 2 pieces"))) << whole.toStdString();
     EXPECT_TRUE(whole.contains(QLatin1String("Steel"))) << whole.toStdString();
     EXPECT_TRUE(whole.contains(QLatin1String("Swing: "))) << whole.toStdString();
     EXPECT_TRUE(whole.contains(QLatin1String("not run yet"))) << whole.toStdString();

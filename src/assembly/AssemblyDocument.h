@@ -82,7 +82,9 @@ public:
     void regenerate() override; // every part file read and built again
     void markSaved() override;
     void markRecovered() override;
-    bool isPristine() const override { return m_model.components.empty() && !canUndo() && !canRedo(); }
+    bool isPristine() const override {
+        return m_model.components.empty() && m_model.supplies.empty() && !canUndo() && !canRedo();
+    }
 
 private:
     QString folder() const;

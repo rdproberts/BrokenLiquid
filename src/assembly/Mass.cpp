@@ -33,7 +33,7 @@ gp_Mat inertiaOf(const std::vector<Weight>& weights, const gp_Pnt& centre) {
     return sum;
 }
 
-MassSummary massOf(const Component& component) {
+MassSummary massOf(const Component& component, bool stock) {
     if (component.assembly) {
         return massOf(*component.assembly);
     }
@@ -46,7 +46,7 @@ MassSummary massOf(const Component& component) {
     TopoDS_Compound all;
     builder.MakeCompound(all);
     for (const doc::Body& b : component.part->bodies) {
-        if (b.visible && !b.shape.IsNull()) {
+        if (b.visible && !b.shape.IsNull() && (stock || !b.stock)) {
             builder.Add(all, b.shape);
         }
     }

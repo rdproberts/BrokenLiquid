@@ -17,6 +17,7 @@
 
 #include "assembly/AssemblyFile.h"
 #include "assembly/AssemblyRebuild.h"
+#include "assembly/Bom.h"
 #include "assembly/Motion.h"
 #include "assembly/Interference.h"
 #include "assembly/StandardParts.h"
@@ -148,6 +149,8 @@ std::vector<Scenario> scenarios(const QString& partsDir) {
     auto add = [&all](std::string name, std::string what, std::function<void(Run&)> run, double budgetMs = 0.0) {
         all.push_back({std::move(name), std::move(what), std::move(run), budgetMs});
     };
+
+#include "Electrical.cpp"
 
     add("manufacturing.scan", "Align and compare 100,000 measured points", [](Run& r) {
         auto m = bench::scannedBlock();

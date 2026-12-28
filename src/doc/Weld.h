@@ -9,6 +9,7 @@ struct CutRow {
     double length, angle1, angle2;
     int count;
     QString cuts; // how the two ends lie to each other; empty where both are square
+    size_t firstBody; // the member that gives this row its section
 };
 
 std::vector<CutRow> cutList(const PartModel& model);

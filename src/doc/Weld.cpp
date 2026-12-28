@@ -389,7 +389,7 @@ std::vector<CutRow> cutList(const PartModel& model) {
         if (row != rows.end()) {
             ++row->count;
         } else {
-            rows.push_back({name, stock.length, a, z, 1, cutsText(stock)});
+            rows.push_back({name, stock.length, a, z, 1, cutsText(stock), static_cast<size_t>(&b - model.bodies.data())});
             kinds.push_back(&stock.section);
             firsts.push_back(&stock);
         }

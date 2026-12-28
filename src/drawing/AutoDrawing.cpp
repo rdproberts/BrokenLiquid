@@ -638,8 +638,12 @@ std::vector<QUuid> autoBalloons(DrawingModel& model, Sheet& sheet, const QUuid& 
     }
     const Projection& p = *view->projection;
     std::vector<std::vector<QUuid>> paths;
+    std::vector<const kernel::Stock*> stocks(p.bodies.size());
     for (int b = 0; b < static_cast<int>(p.bodies.size()); ++b) {
         paths.push_back(componentPathOf(*view, b));
+        if (!p.bodies[b].faces.empty()) {
+            stocks[b] = stockAt(*view, paths.back(), p.bodies[b].faces.front().second);
+        }
     }
     for (const assembly::BomItem& item : assembly::billOfMaterials(*view->assembly, kind, false)) {
         if (done.contains(item.number)) {
@@ -651,7 +655,7 @@ std::vector<QUuid> autoBalloons(DrawingModel& model, Sheet& sheet, const QUuid& 
         for (int i = 0; i < static_cast<int>(p.lines.size()); ++i) {
             const ViewLine& l = p.lines[i];
             if (l.hidden() || (l.edge.IsNull() && l.face.IsNull()) || l.body < 0 || l.kind == LineKind::Tangent ||
-                !isItemAt(item, paths[l.body])) {
+                !isItemAt(item, paths[l.body], stocks[l.body])) {
                 continue;
             }
             const double d = sketch::length(l.curve.at(0.5) - p.box.middle()) + 0.2 * l.curve.length();

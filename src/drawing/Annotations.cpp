@@ -737,7 +737,11 @@ QString textOf(const DrawingModel& model, const Sheet& sheet, const Annotation& 
             return n.text;
         }
         const View* view = sheet.view(n.view);
-        const int number = view ? itemNumber(model, sheet, *view, n.component, &n.anchors[0]) : 0;
+        QString length;
+        const int number = view ? itemNumber(model, sheet, *view, n.component, &n.anchors[0], &length) : 0;
+        if (!length.isEmpty()) {
+            return QString::number(number) + QLatin1Char('\n') + length;
+        }
         return number > 0 ? QString::number(number) : QStringLiteral("?");
     }
     default: return n.text;
@@ -824,10 +828,41 @@ QUuid componentOf(const View& view, int body) {
     return path.empty() ? QUuid() : path.front();
 }
 
-bool isItemAt(const assembly::BomItem& item, const std::vector<QUuid>& path) {
+const kernel::Stock* stockAt(const View& view, const std::vector<QUuid>& path, const std::string& face) {
+    const auto* model = view.assembly.get();
+    const assembly::Component* component = nullptr;
+    size_t start = 0;
+    for (const auto& id : path) {
+        component = model ? model->component(id) : nullptr;
+        const auto bar = face.find('|', start);
+        if (!component || bar == std::string::npos) {
+            return nullptr;
+        }
+        start = bar + 1;
+        model = component->assembly.get();
+    }
+    if (component && component->part) {
+        const auto name = face.substr(start);
+        for (const auto& body : component->part->bodies) {
+            if (body.stock && std::ranges::any_of(body.named.faces, [&](const auto& f) { return f.second == name; })) {
+                return body.stock.get();
+            }
+        }
+    }
+    return nullptr;
+}
+
+bool isItemAt(const assembly::BomItem& item, const std::vector<QUuid>& path, const kernel::Stock* stock) {
+    if (item.stock ? !stock || item.stock->section != stock->section : item.rest && stock) {
+        return false;
+    }
     return std::any_of(item.paths.begin(), item.paths.end(), [&path](const std::vector<QUuid>& p) {
         return p.size() <= path.size() && std::equal(p.begin(), p.end(), path.begin());
     });
+}
+
+P2 balloonLengthAt(P2 centre, double radius, P2 tip, double height) {
+    return centre + P2{0.0, tip.y < centre.y ? radius + 0.4 * height : -(radius + 1.4 * height)};
 }
 
 assembly::BomKind bomKindOn(const DrawingModel& model, const Sheet& sheet, const View& view) {
@@ -851,28 +886,40 @@ assembly::BomKind bomKindOn(const DrawingModel& model, const Sheet& sheet, const
     return assembly::BomKind::TopLevel;
 }
 
-int itemNumber(const DrawingModel& model, const Sheet& sheet, const View& view, const QUuid& component, const Anchor* on) {
+int itemNumber(const DrawingModel& model, const Sheet& sheet, const View& view, const QUuid& component,
+               const Anchor* on, QString* length) {
+    if (length) {
+        length->clear();
+    }
     if (!view.assembly) {
         return 0;
     }
     std::vector<QUuid> path{component};
+    const kernel::Stock* stock = nullptr;
     if (on) {
         for (const std::string& name : namesOf(*on)) {
             if (std::vector<QUuid> named = pathOf(name); !named.empty() && named.front() == component) {
                 path = std::move(named);
+                stock = stockAt(view, path, name);
                 break;
             }
         }
     }
     const std::vector<assembly::BomItem> items = assembly::billOfMaterials(*view.assembly, bomKindOn(model, sheet, view), false);
-    for (const assembly::BomItem& item : items) {
-        if (isItemAt(item, path)) {
-            return item.number;
+    const auto number = [&](const assembly::BomItem& item) {
+        if (length && item.byLength()) {
+            *length = item.quantityText(model.units);
+        }
+        return item.number;
+    };
+    for (const auto& item : items) {
+        if (isItemAt(item, path, stock)) {
+            return number(item);
         }
     }
-    for (const assembly::BomItem& item : items) {
+    for (const auto& item : items) {
         if (std::find(item.components.begin(), item.components.end(), component) != item.components.end()) {
-            return item.number;
+            return number(item);
         }
     }
     return 0;
@@ -905,10 +952,18 @@ std::vector<QStringList> tableRows(const DrawingModel& model, const Sheet& sheet
         return rows;
     }
     if (view && view->assembly) {
-        for (const assembly::BomItem& item : assembly::billOfMaterials(*view->assembly, table.bomKind, false)) {
+        const auto items = assembly::billOfMaterials(*view->assembly, table.bomKind, false);
+        const bool lengths = std::ranges::any_of(items, &assembly::BomItem::byLength);
+        if (lengths) {
+            rows.front() << QObject::tr("CUT LENGTHS");
+        }
+        for (const auto& item : items) {
             rows.push_back({QString::number(item.number),
                             item.partNumber.isEmpty() ? QFileInfo(item.file).completeBaseName() : item.partNumber,
-                            item.description, item.material, QString::number(item.quantity)});
+                            item.description, item.material, item.quantityText(model.units)});
+            if (lengths) {
+                rows.back() << item.cutText(model.units);
+            }
         }
     }
     // Columns nobody filled in take no room.
@@ -920,7 +975,6 @@ std::vector<QStringList> tableRows(const DrawingModel& model, const Sheet& sheet
             }
         }
     }
-    (void)model;
     return rows;
 }
 
@@ -1336,11 +1390,18 @@ void drawNote(Pen& pen, const Style& style, const View* view, const AnchorGeomet
 }
 
 void drawBalloon(Pen& pen, const Style& style, const View* view, const AnchorGeometry* g, P2 text, const QString& words, double height) {
-    const double r = std::max(1.5 * height, 0.5 * textWidth(words, height) + 1.0);
+    const QString number = words.section(QLatin1Char('\n'), 0, 0);
+    const double r = std::max(1.5 * height, 0.5 * textWidth(number, height) + 1.0);
     pen.curve(Curve2::circle(text, r));
-    pen.text(text - P2{0.0, 0.5 * height}, words, height, 0.0, TextAlign::Centre);
+    pen.text(text - P2{0.0, 0.5 * height}, number, height, 0.0, TextAlign::Centre);
+    P2 tip = text;
     if (g && view) {
-        const P2 tip = g->curve && !g->point ? tipOn(*view, *g, text) : view->toSheet(g->nearest(view->fromSheet(text)));
+        tip = g->curve && !g->point ? tipOn(*view, *g, text) : view->toSheet(g->nearest(view->fromSheet(text)));
+    }
+    if (words.contains(QLatin1Char('\n'))) {
+        pen.text(balloonLengthAt(text, r, tip, height), words.section(QLatin1Char('\n'), 1), height, 0.0, TextAlign::Centre);
+    }
+    if (g && view) {
         const P2 d = tip - text;
         if (sketch::length(d) > r) {
             pen.line(text + sketch::normalized(d) * r, tip);

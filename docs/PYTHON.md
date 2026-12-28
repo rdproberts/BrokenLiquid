@@ -341,7 +341,7 @@ A part document.
 - `external_references`: Links to other components, each with id, feature, component, geometry, state and frozen.
 - `features`: The history, in order.
 - `material` (can be set): A name from materials(), or (name, density in g/cm³).
-- `properties` (can be set): The part's properties as a dictionary. Set a whole new one to change them.
+- `properties` (can be set): The part's properties as a dictionary. Set a whole new one to change them. Set 'BOM Length' to a length with units or 'cut list' to count stock by length.
 - `sketches`
 - `values`: Every value that can be set: {"Extrude1.Depth": 20.0, "Sketch1.D1": 40.0 ...}
 - `volume`: Of every body, mm³.
@@ -622,6 +622,7 @@ An edge of a body. Give it to fillet(), chamfer(), a pattern ...
 
 An assembly document.
 
+- `bom_items`: The items entered without a component file, before grouping. Lengths are in mm.
 - `components`
 - `explode_lines`: The explode lines of the exploded view shown, as (from, to) points.
 - `exploded`: The exploded view shown, or None.
@@ -631,7 +632,7 @@ An assembly document.
 - `origin`
 - `patterns`: Its component patterns and mirrors. Their copies are in `components` too, after the others.
 - `properties` (can be set)
-- `bom(parts_only=False) -> list`: The bill of materials: a list of dictionaries (the mass of one in g, None without a material). Each configuration of a part has its own row.
+- `bom(parts_only=False, weigh=True) -> list`: The bill of materials: a list of dictionaries (the mass of one in g, None without a material or with weigh=False). Each configuration of a part has its own row. Quantity is in pieces or mm as given by unit. Cuts are individual lengths in mm.
 - `circular_pattern(components, axis, count, angle=None, *, reverse=False, skip=(), name="") -> ComponentPattern`: Copies round an axis (a cylindrical face, a circular edge or a straight edge), `angle` degrees apart; evenly all the way round without one. `skip` as in linear_pattern().
 - `collapse()`: Shows every component where its mates put it.
 - `component(name) -> Component`
@@ -649,7 +650,9 @@ An assembly document.
 - `motion_study(name, seconds=5.0, fps=30) -> MotionStudy`: Add a named motion study to this assembly.
 - `new_part(path, on) -> PartEdit`: Save and insert a new part with a sketch on a component face or plane. Return a PartEdit.
 - `plane(name) -> Reference`: The assembly's "Front", "Top" or "Right" plane, to mate.
+- `remove_bom_item(id)`: Remove an item without a file by its id in bom_items.
 - `send_to_slicer(handler="")`: Open the visible components as a temporary 3MF in a registered handler or the system default.
+- `set_bom_item(name, quantity=1, *, unit='pieces', part_number="", note="", id="") -> str`: Add an item without a file and return its id. Give an id from bom_items to replace it. Use unit='mm' for a single cut or 'pieces' for a whole number.
 - `share(path) -> dict`: Save visible bodies and appearances with component placements in a local .blview file for the browser. An exploded view shown is shared as it is. Returns what is in it: {"path", "bodies", "shapes": different ones among them, each stored once, "components", "hidden" and "suppressed": left out}.
 
 ### Component

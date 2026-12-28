@@ -4,8 +4,13 @@
 
 #include <QDialog>
 
+class QComboBox;
 class QLabel;
 class QTableWidget;
+
+namespace bl::assembly {
+class AssemblyDocument;
+}
 
 namespace bl::ui {
 
@@ -15,14 +20,18 @@ namespace bl::ui {
 class BomDialog : public QDialog {
     Q_OBJECT
 public:
-    BomDialog(const QString& assemblyName, const assembly::AssemblyModel& model, const QString& folder,
-              QWidget* parent = nullptr);
+    BomDialog(assembly::AssemblyDocument& document, const QString& folder, QWidget* parent = nullptr);
 
 private:
-    void fill(const assembly::AssemblyModel& model, assembly::BomKind kind);
+    void fill();
+    void editSupply(bool add);
+    void removeSupply();
     void saveCsv();
     void copy();
 
+    assembly::AssemblyDocument& m_document;
+    assembly::BomKind m_kind = assembly::BomKind::TopLevel;
+    QComboBox* m_supplies;
     QString m_name;
     std::vector<assembly::BomItem> m_items;
     Units m_units;

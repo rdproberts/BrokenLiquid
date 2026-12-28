@@ -1,6 +1,7 @@
 #include "python/Api.h"
 #include "python/ApiContext.h"
 
+#include "assembly/Bom.h"
 #include "assembly/Mass.h"
 #include "exchange/Share.h"
 
@@ -2437,9 +2438,13 @@ void definePart(py::module_& m) {
             "properties", [](const PyPart& p) { return propertiesOf(p.part().model().properties); },
             [](const PyPart& p, const py::dict& values) {
                 const std::vector<doc::CustomProperty> all = propertiesFrom(values);
+                if (const QString why = assembly::lengthPropertyError(all, p.part().units()); !why.isEmpty()) {
+                    fail(why);
+                }
                 change(p, QStringLiteral("Properties"), [&](doc::PartModel& model) { model.properties = all; });
             },
-            "The part's properties as a dictionary. Set a whole new one to change them.")
+            "The part's properties as a dictionary. Set a whole new one to change them. "
+            "Set 'BOM Length' to a length with units or 'cut list' to count stock by length.")
         .def_property_readonly("values",
                                [](const PyPart& p) {
                                    py::dict d;

@@ -1,5 +1,7 @@
 #include "assembly/AssemblyFile.h"
 
+#include "assembly/Bom.h"
+
 #include "bl/Version.h"
 #include "doc/Archive.h"
 #include "doc/JsonRefs.h"
@@ -14,7 +16,9 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <optional>
+#include <set>
 #include <stdexcept>
 
 namespace bl::assembly {
@@ -232,8 +236,11 @@ MateRef refFrom(const json& j) {
     return r;
 }
 
-// Brings model.json up to the current schema (one step per version). Nothing to do yet.
-void migrate(json& /*model*/, int /*schema*/) {}
+void migrate(json& model, int schema) {
+    if (schema < 2) {
+        model["supplies"] = json::array();
+    }
+}
 
 } // namespace
 
@@ -252,6 +259,23 @@ bool saveAssembly(const AssemblyModel& m, const QString& path, QString* error, c
         properties.push_back({{"name", str(p.name)}, {"value", str(p.value)}});
     }
     model["properties"] = std::move(properties);
+    std::set<QUuid> supplyIds;
+    for (const auto& s : m.supplies) {
+        const QString reason = supplyError(s);
+        if (!reason.isEmpty() || !supplyIds.insert(s.id).second) {
+            if (error) {
+                *error = reason.isEmpty() ? QObject::tr("Two parts list items have the same id.") : reason;
+            }
+            return false;
+        }
+        json item{{"id", idOf(s.id)}, {"name", str(s.name)}, {"partNumber", str(s.partNumber)}, {"note", str(s.note)}};
+        if (const auto* pieces = std::get_if<int>(&s.amount)) {
+            item["pieces"] = *pieces;
+        } else {
+            item["length"] = std::get<double>(s.amount);
+        }
+        model["supplies"].push_back(std::move(item));
+    }
 
     json components = json::array();
     for (const Component& c : m.components) {
@@ -401,7 +425,7 @@ bool saveAssembly(const AssemblyModel& m, const QString& path, QString* error, c
     }
     const json manifest{{"format", "BrokenLiquid"},
                         {"type", "assembly"},
-                        {"schema", kAssemblySchema},
+                        {"schema", m.supplies.empty() ? 1 : kAssemblySchema},
                         {"app", kVersion},
                         {"build", kBuildId},
                         {"saved", str(QDateTime::currentDateTimeUtc().toString(Qt::ISODate))}};
@@ -463,6 +487,30 @@ LoadedAssembly loadAssembly(const QString& path) {
         }
         for (const json& j : model.value("properties", json::array())) {
             m.properties.push_back({qstr(j, "name"), qstr(j, "value")});
+        }
+        std::set<QUuid> supplyIds;
+        for (const auto& item : model.value("supplies", json::array())) {
+            BomSupply s;
+            s.id = uuid(item, "id");
+            s.name = qstr(item, "name");
+            s.partNumber = qstr(item, "partNumber");
+            s.note = qstr(item, "note");
+            if (item.contains("pieces") == item.contains("length") || !supplyIds.insert(s.id).second) {
+                throw std::runtime_error("Invalid parts list item.");
+            }
+            if (item.contains("pieces")) {
+                const auto& count = item.at("pieces");
+                if (!count.is_number_integer() || count < 1 || count > std::numeric_limits<int>::max()) {
+                    throw std::runtime_error("Invalid parts list quantity.");
+                }
+                s.amount = count.get<int>();
+            } else {
+                s.amount = item.at("length").get<double>();
+            }
+            if (const QString why = supplyError(s); !why.isEmpty()) {
+                throw std::runtime_error(why.toStdString());
+            }
+            m.supplies.push_back(std::move(s));
         }
 
         const QDir folder = QFileInfo(path).absoluteDir();
