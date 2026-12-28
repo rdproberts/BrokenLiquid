@@ -1,0 +1,71 @@
+# 0017. The board design: one file for circuit, layout and components
+
+- **Status** Proposed
+- **Date** 2026-12-28
+
+## Context
+
+A board is drawn twice: as a circuit, and as copper. Where these are two files, somebody has to carry changes from one
+to the other, and forgets. The parts used on the board come from libraries that change, and the board has to fit a
+housing that is designed at the same time.
+
+## Decision
+
+**One file, `.blpcb`**: a ZIP of small JSON files, like our other documents (ADR 0008), or the same as one text file for
+those who keep designs in version control. It holds
+
+| Part | Contents |
+|---|---|
+| Circuit | Components, blocks, pages with what is drawn on them, and the nets' ids and names |
+| Layout | Outline, layers, where components stand, tracks, vias, areas |
+| Parts used | A copy of every symbol, footprint and body, each under a name that is unique in the design |
+| Rules | Distances and widths, net classes |
+
+**It is no part of `.blelec`.** The same board goes into several products and has revisions of its own. The electrical
+project sees it from outside, as a device with connectors, and the assembly as a component.
+
+**Stored and worked out.** What is drawn is stored. What is connected is worked out from it after every edit, from
+nothing: pieces of wire first, page by page, then names, blocks and pins. A circuit of 2,000 parts takes about
+ten milliseconds, so nothing is kept that could be out of date. The rules are written at `electrical::jointsOf` and
+`board::connect`. In short: lines join where something stands, not where they cross; a label holds within its
+block, a supply everywhere; no pin is connected to anything that is not drawn.
+
+**Nets keep their ids.** Copper, classes and rules refer to nets, so a net has to stay the same net while the drawing round it
+changes. The ids and names are therefore stored, with the pins each net had. After an edit a net of before lives on in
+the one that has pins of it and its given name, otherwise in the one with most of its pins, and only without a pin in
+common in one that is called the same. Of two nets that are joined, one id is left, and the result says which one
+replaces the other. When a net is split, the part with its name keeps the id. A name moved from one wire to another
+leaves the ids where they were, because the copper on those pads has not moved either. Names nobody gave are numbers
+(`N12`), kept like ids.
+
+**From the circuit to the layout.** Both are changed in one step of the undo history. After an edit of the circuit the
+layout looks at what is different: a new component waits beside the board, one that is gone takes its footprint along,
+copper of a net that was replaced goes to its successor. Copper stays where it was drawn; where it now joins two nets,
+the rule check says so.
+
+**Blocks used several times.** A block is drawn once, on pages of its own, and placed as a box any number of times. A
+part in it is there once for each use: it is named by the boxes one goes through and its own id. It has one symbol and
+one value, and a reference for each use.
+
+**Copies of what is used.** A design opens the same in ten years and on another computer, so it keeps its symbols,
+footprints and bodies. "Update from library" compares, and changes only what is chosen. A component names its symbol and
+footprint; what the two drawings of a symbol (IEC and ANSI) share is its pins, so the style is a setting of the view.
+
+**The outline is one of our sketches**, stored as a part stores its sketches, with dimensions and relations. It can
+be made in the context of an assembly (ADR 0015) and then has the same links as a part's sketch, ordered by feature
+(ADR 0022). The layout shows and edits this sketch. The 3D board is built from it.
+
+**Places are whole nanometres** (ADR 0016), on pages as well, so that two ends meet or do not. Files give millimetres,
+whose sixth decimal is the nanometre, and are read back exactly.
+
+**Undo** keeps whole circuits, not a list of what was done. Their lists share what has not changed between copies
+(Qt's containers), so a step costs the lists it touched.
+
+## Consequences
+
+- There is no "update the board from the schematic" to run or forget.
+- The pins of nets stand in the file although they could be worked out. They are only read to find ids again. Someone who
+  edits the text by hand can leave them out, and gets new ids.
+- Reviewing a change in version control shows drawing and layout together; ids make it wordy.
+- A block's parts share one value. A second value needs a second block.
+- The format may change until boards are released.

@@ -74,3 +74,14 @@ add("planar.tracks", "Join 10,000 track outlines into 100 rows", [](Run& r) {
     r.time([&] { result = planar::Area::join(tracks); });
     r.check(copper::correctTracks(result), "Expected 100 continuous tracks");
 });
+
+add("board.nets", "Nets of a circuit with 2,000 parts after one edit", [](Run& r) {
+    const bench::Symbols symbols;
+    auto circuit = bench::circuitOf(2000);
+    circuit.nets = board::connect(circuit, symbols).nets;
+    circuit.pages[0].lines.removeFirst();
+    board::Connections result;
+    r.time([&] { result = board::connect(circuit, symbols); });
+    r.check(result.findings.isEmpty() && result.nets.size() > 1000 && result.nets.size() <= circuit.nets.size() + 1,
+            "The nets are not what they were");
+});
