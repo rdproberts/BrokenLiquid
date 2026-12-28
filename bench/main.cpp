@@ -21,6 +21,7 @@
 #include "assembly/Motion.h"
 #include "assembly/Interference.h"
 #include "assembly/StandardParts.h"
+#include "bench/CanvasFixture.h"
 #include "assembly/Urdf.h"
 #include "bench/BenchAssemblies.h"
 #include "bench/Acceptance.h"

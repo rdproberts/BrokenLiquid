@@ -6241,7 +6241,8 @@ void MainWindow::runRevolveDemo(bool stopInPanel, bool twoWays) {
     spdlog::info("demo revolve: volume {:.2f}", props.Mass());
 }
 
-void MainWindow::runSmokeTest(const QString& pngPath, const QString& demo) {
+void MainWindow::runSmokeTest(const QString& pngPath, const QString& requested) {
+    const auto demo = requested == QLatin1String("sheet-canvas") ? QStringLiteral("drawing-sheet-canvas") : requested;
     m_smokeOut = pngPath;
     startTesting();
     auto finished = std::make_shared<bool>(false);
