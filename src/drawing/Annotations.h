@@ -65,13 +65,20 @@ const doc::Feature* threadOf(const View& view, const Anchor& anchor);
 assembly::BomKind bomKindOn(const DrawingModel& model, const Sheet& sheet, const View& view);
 // An assembly item's number in that bill of materials (0: not in it). `on`: where in the component, which
 // decides between the parts of a sub-assembly when they are listed.
-int itemNumber(const DrawingModel& model, const Sheet& sheet, const View& view, const QUuid& component, const Anchor* on = nullptr);
+int itemNumber(const DrawingModel& model, const Sheet& sheet, const View& view, const QUuid& component,
+               const Anchor* on = nullptr, QString* length = nullptr);
+// Where the length of a balloon's item starts (the middle of its base line): under the circle, or above it when
+// the leader goes down from there.
+P2 balloonLengthAt(P2 centre, double radius, P2 tip, double height);
 // The component of the view's assembly a drawn body belongs to; null for parts.
 QUuid componentOf(const View& view, int body);
 // The same, followed by the components inside it down to the part.
 std::vector<QUuid> componentPathOf(const View& view, int body);
-// Whether `item` stands for the component at `path`, or for one it is inside.
-bool isItemAt(const assembly::BomItem& item, const std::vector<QUuid>& path);
+// A component can supply several profiles. A named face tells them apart.
+const kernel::Stock* stockAt(const View& view, const std::vector<QUuid>& path, const std::string& face);
+// Whether `item` stands for the component at `path`, or for one it is inside. `stock`: what the body there is
+// cut from; null: nothing.
+bool isItemAt(const assembly::BomItem& item, const std::vector<QUuid>& path, const kernel::Stock* stock);
 
 // A linear dimension (or a diameter seen from the side) with its text at `text`, on the sheet: the
 // points it runs between, its direction and the width of its text. Nullopt for others.

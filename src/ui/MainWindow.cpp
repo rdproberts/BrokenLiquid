@@ -4,6 +4,7 @@
 #include "assembly/Context.h"
 #include "assembly/AssemblyExchange.h"
 #include "assembly/AssemblyFile.h"
+#include "assembly/Bom.h"
 #include "assembly/Urdf.h"
 #include "assistant/DemoServer.h"
 #include "python/Host.h"
@@ -1559,6 +1560,11 @@ void MainWindow::buildDocks() {
         }
         doc::Document* d = activeDocument();
         if (!d) {
+            return;
+        }
+        if (const auto why = assembly::lengthPropertyError(properties, d->units()); !why.isEmpty()) {
+            QMessageBox::warning(this, tr("Edit Properties"), why);
+            showProperties();
             return;
         }
         d->transact(tr("Edit Properties"), [&properties](doc::PartModel& m) {

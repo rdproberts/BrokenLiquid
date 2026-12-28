@@ -38,7 +38,8 @@ struct MassSummary {
 
 // One component's part, in its own coordinates; for a sub-assembly, everything in it. A part's hidden bodies
 // are left out: they are tools and leftovers. Hidden components are parts that are only not looked at.
-MassSummary massOf(const Component& component);
+// Without `stock`, members cut from stock are left out as well.
+MassSummary massOf(const Component& component, bool stock = true);
 // The assembly. Suppressed components are left out.
 MassSummary massOf(const AssemblyModel& model);
 

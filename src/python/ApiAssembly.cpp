@@ -31,6 +31,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <limits>
 #include <map>
 #include <numbers>
 #include <set>
@@ -2096,27 +2097,91 @@ void defineAssembly(py::module_& m) {
                 const std::vector<doc::CustomProperty> all = propertiesFrom(values);
                 change(a, QStringLiteral("Properties"), [&](assembly::AssemblyModel& model) { model.properties = all; });
             })
+        .def_property_readonly("bom_items", [](const PyAssembly& a) {
+            py::list rows;
+            for (const auto& item : a.assembly().model().supplies) {
+                py::dict row;
+                row["id"] = u8(item.id.toString(QUuid::WithoutBraces));
+                row["name"] = u8(item.name);
+                row["part_number"] = u8(item.partNumber);
+                row["note"] = u8(item.note);
+                row["quantity"] = py::cast(item.amount);
+                row["unit"] = std::holds_alternative<int>(item.amount) ? "pieces" : "mm";
+                rows.append(row);
+            }
+            return rows;
+        }, "The items entered without a component file, before grouping. Lengths are in mm.")
+        .def("set_bom_item",
+            [](const PyAssembly& a, const std::string& name, double quantity, const std::string& unit,
+               const std::string& partNumber, const std::string& note, const std::string& id) {
+                assembly::BomSupply item;
+                item.name = q(name).trimmed();
+                item.partNumber = q(partNumber).trimmed();
+                item.note = q(note);
+                if (unit == "pieces") {
+                    if (!(quantity >= 1 && quantity <= std::numeric_limits<int>::max()) ||
+                        std::trunc(quantity) != quantity) {
+                        throw Error("Enter a whole number of pieces greater than zero.");
+                    }
+                    item.amount = static_cast<int>(quantity);
+                } else if (unit == "mm") {
+                    item.amount = quantity;
+                } else {
+                    throw Error("Use 'pieces' or 'mm' for the quantity unit.");
+                }
+                if (const QString why = assembly::supplyError(item); !why.isEmpty()) {
+                    fail(why);
+                }
+                change(a, QStringLiteral("Edit Bill of Materials"), [&](assembly::AssemblyModel& model) {
+                    if (id.empty()) {
+                        model.supplies.push_back(item);
+                    } else {
+                        item.id = QUuid::fromString(q(id));
+                        const auto it = std::ranges::find(model.supplies, item.id, &assembly::BomSupply::id);
+                        if (it == model.supplies.end()) {
+                            throw Error("This parts list item no longer exists.");
+                        }
+                        *it = item;
+                    }
+                });
+                return u8(item.id.toString(QUuid::WithoutBraces));
+            },
+            "name"_a, "quantity"_a = 1, py::kw_only(), "unit"_a = "pieces", "part_number"_a = "", "note"_a = "",
+            "id"_a = "", "Add an item without a file and return its id. Give an id from bom_items to replace it. "
+            "Use unit='mm' for a single cut or 'pieces' for a whole number.")
+        .def("remove_bom_item", [](const PyAssembly& a, const std::string& id) {
+            const auto key = QUuid::fromString(q(id));
+            change(a, QStringLiteral("Remove Parts List Item"), [&](assembly::AssemblyModel& model) {
+                if (!std::erase_if(model.supplies, [key](const auto& s) { return s.id == key; })) {
+                    throw Error("This parts list item no longer exists.");
+                }
+            });
+        }, "id"_a, "Remove an item without a file by its id in bom_items.")
         .def(
             "bom",
-            [](const PyAssembly& a, bool partsOnly) {
+            [](const PyAssembly& a, bool partsOnly, bool weigh) {
                 py::list rows;
                 for (const assembly::BomItem& item : assembly::billOfMaterials(
-                         a.assembly().model(), partsOnly ? assembly::BomKind::PartsOnly : assembly::BomKind::TopLevel)) {
+                         a.assembly().model(), partsOnly ? assembly::BomKind::PartsOnly : assembly::BomKind::TopLevel, weigh)) {
                     py::dict row;
                     row["number"] = item.number;
                     row["part_number"] = u8(item.partNumber);
                     row["description"] = u8(item.description);
                     row["material"] = u8(item.material);
                     row["mass"] = item.mass > 0.0 ? py::object(py::float_(item.mass)) : py::object(py::none());
-                    row["quantity"] = item.quantity;
+                    row["unit"] = item.byLength() ? "mm" : "pieces";
+                    row["quantity"] = item.byLength() ? py::cast(item.length()) : py::cast(item.quantity);
+                    row["cuts"] = item.cuts;
+                    row["note"] = u8(item.note);
                     row["configuration"] = u8(item.configuration);
                     row["path"] = u8(QDir::toNativeSeparators(item.file));
                     rows.append(row);
                 }
                 return rows;
             },
-            "parts_only"_a = false, "The bill of materials: a list of dictionaries (the mass of one in g, None without a material). Each "
-             "configuration of a part has its own row.")
+            "parts_only"_a = false, "weigh"_a = true, "The bill of materials: a list of dictionaries (the mass of one in g, None without a material or with weigh=False). Each "
+             "configuration of a part has its own row. Quantity is in pieces or mm as given by unit. "
+             "Cuts are individual lengths in mm.")
         .def(
             "interferences",
             [](const PyAssembly& a, bool threaded, bool details) {

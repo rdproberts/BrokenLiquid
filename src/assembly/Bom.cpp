@@ -1,12 +1,18 @@
 #include "assembly/Bom.h"
 
 #include "assembly/Mass.h"
+#include "doc/Weld.h"
 
 #include <QDir>
 #include <QFileInfo>
 #include <QMap>
 #include <QObject>
 #include <QStringList>
+
+#include <algorithm>
+#include <cmath>
+#include <numeric>
+#include <stdexcept>
 
 namespace bl::assembly {
 namespace {
@@ -27,7 +33,103 @@ QString quoted(const QString& text) {
     return QLatin1Char('"') + s + QLatin1Char('"');
 }
 
-// Adds the model's components to `items`; `top` is the top-level component they are in.
+QString property(const std::vector<doc::CustomProperty>& properties, const QString& name) {
+    for (const auto& p : properties) {
+        if (plain(p.name) == name) {
+            return p.value.trimmed();
+        }
+    }
+    return {};
+}
+
+void addLength(const BomLength& cut, std::vector<BomItem>& items, QMap<QString, size_t>& index,
+               const std::vector<QUuid>& path = {}, const QString& material = {}, const QString& note = {},
+               const std::shared_ptr<const kernel::Stock>& stock = {}) {
+    if (cut.key.trimmed().isEmpty() || !(cut.length > 0) || !std::isfinite(cut.length)) {
+        throw std::invalid_argument("A cut needs a stock key and a positive length.");
+    }
+    // Separate catalogues may use the same name for different sections.
+    const QString base = QStringLiteral("length:%1:%2:").arg(cut.key.size()).arg(material.size()) + cut.key + material;
+    QString key = base;
+    for (int variant = 1; index.contains(key); ++variant) {
+        const auto& known = items[index.value(key)].stock;
+        if ((!known && !stock) || (known && stock && known->section == stock->section)) {
+            break;
+        }
+        key = base + QString::number(variant);
+    }
+    if (!index.contains(key)) {
+        index.insert(key, items.size());
+        auto& item = items.emplace_back();
+        item.number = static_cast<int>(items.size());
+        item.partNumber = cut.key;
+        item.description = cut.description;
+        item.material = material;
+        item.stock = stock;
+    }
+    auto& item = items[index.value(key)];
+    item.cuts.push_back(cut.length);
+    if (!note.isEmpty() && !item.note.split(QLatin1Char('\n')).contains(note)) {
+        if (!item.note.isEmpty()) {
+            item.note += QLatin1Char('\n');
+        }
+        item.note += note;
+    }
+    if (!path.empty() && (item.paths.empty() || item.paths.back() != path)) {
+        item.paths.push_back(path);
+        if (item.components.empty() || item.components.back() != path.front()) {
+            item.components.push_back(path.front());
+        }
+    }
+}
+
+// How much of a part is counted by length.
+enum class ByLength { Nothing, Stock, Everything };
+
+ByLength addPartLengths(const Component& c, const std::vector<QUuid>& path, std::vector<BomItem>& items,
+                        QMap<QString, size_t>& index) {
+    const auto& part = *c.part;
+    const auto text = property(part.properties, QStringLiteral("bomlength"));
+    if (text.isEmpty()) {
+        return ByLength::Nothing;
+    }
+    if (text.compare(QLatin1String("cut list"), Qt::CaseInsensitive) == 0) {
+        const auto rows = doc::cutList(part);
+        for (const auto& row : rows) {
+            const auto& section = part.bodies[row.firstBody].stock->section;
+            if (QString::fromStdString(section.name).trimmed().isEmpty() || !(row.length > 0) ||
+                !std::isfinite(row.length)) {
+                return ByLength::Nothing;
+            }
+        }
+        for (const auto& row : rows) {
+            const auto& stock = part.bodies[row.firstBody].stock;
+            const QString name = QString::fromStdString(stock->section.name);
+            for (int i = 0; i < row.count; ++i) {
+                addLength({name, {}, row.length}, items, index, path, part.material.name, {}, stock);
+            }
+        }
+        const bool rest = std::ranges::any_of(
+            part.bodies, [](const doc::Body& b) { return !b.stock && b.visible && !b.shape.IsNull(); });
+        return rows.empty() ? ByLength::Nothing : rest ? ByLength::Stock : ByLength::Everything;
+    }
+    const auto length = units::parseLength(text.toStdString(), part.units);
+    if (!length || !(*length > 0) || !std::isfinite(*length)) {
+        return ByLength::Nothing;
+    }
+    auto key = property(part.properties, QStringLiteral("partnumber"));
+    if (key.isEmpty()) {
+        key = QFileInfo(c.file).completeBaseName();
+    }
+    if (key.trimmed().isEmpty()) {
+        return ByLength::Nothing;
+    }
+    addLength({key, property(part.properties, QStringLiteral("description")), *length}, items, index, path,
+              part.material.name);
+    return ByLength::Everything;
+}
+
+// The path starts at the component in the top assembly, even for a nested parts-only list.
 void addItems(const AssemblyModel& model, BomKind kind, bool weigh, const std::vector<QUuid>& inside, std::vector<BomItem>& items,
               QMap<QString, size_t>& byFile) {
     const auto fallback = [](const QString& file, const QString& configuration) {
@@ -45,9 +147,13 @@ void addItems(const AssemblyModel& model, BomKind kind, bool weigh, const std::v
             addItems(*c.assembly, kind, weigh, path, items, byFile);
             continue;
         }
+        const ByLength listed = c.part && !c.assembly ? addPartLengths(c, path, items, byFile) : ByLength::Nothing;
+        if (listed == ByLength::Everything) {
+            continue;
+        }
         // A configuration is another part: another number, mass and material.
         const QString configuration = c.assembly || !c.part || c.part->configurations.size() < 2 ? QString() : c.part->activeConfiguration;
-        const QString key = QDir::cleanPath(c.file).toLower() + QLatin1Char('|') + configuration;
+        const QString key = QStringLiteral("file:") + QDir::cleanPath(c.file).toLower() + QLatin1Char('|') + configuration;
         if (const auto known = byFile.constFind(key); known != byFile.constEnd()) {
             BomItem& item = items[*known];
             ++item.quantity;
@@ -67,6 +173,10 @@ void addItems(const AssemblyModel& model, BomKind kind, bool weigh, const std::v
         item.file = c.file;
         item.configuration = configuration;
         item.assembly = c.assembly != nullptr;
+        item.rest = listed == ByLength::Stock;
+        if (item.rest) {
+            item.note = QObject::tr("Without its stock, which is listed by length");
+        }
         item.partNumber = fallback(c.file, c.configuration.isEmpty() ? QString() : configuration);
         item.components.push_back(component);
         item.paths.push_back(std::move(path));
@@ -85,25 +195,101 @@ void addItems(const AssemblyModel& model, BomKind kind, bool weigh, const std::v
             }
             item.material = c.part->material.name;
             if (weigh) {
-                const MassSummary mass = massOf(c);
+                const MassSummary mass = massOf(c, !item.rest);
                 item.mass = mass.weighed() ? mass.mass : 0.0;
             }
         }
         byFile.insert(key, items.size());
         items.push_back(std::move(item));
     }
+    for (const auto& supply : model.supplies) {
+        if (const auto* length = std::get_if<double>(&supply.amount)) {
+            const QString key = supply.partNumber.trimmed().isEmpty() ? supply.name : supply.partNumber;
+            addLength({key, supply.name, *length}, items, byFile, {}, {}, supply.note);
+            continue;
+        }
+        const QString key = QStringLiteral("supply:") + supply.id.toString();
+        if (!byFile.contains(key)) {
+            byFile.insert(key, items.size());
+            auto& item = items.emplace_back();
+            item.number = static_cast<int>(items.size());
+            item.partNumber = supply.partNumber;
+            item.description = supply.name;
+            item.note = supply.note;
+        }
+        items[byFile.value(key)].quantity += std::get<int>(supply.amount);
+    }
 }
 
 } // namespace
 
-std::vector<BomItem> billOfMaterials(const AssemblyModel& model, BomKind kind, bool weigh) {
+QString supplyError(const BomSupply& supply) {
+    if (supply.id.isNull() || supply.name.trimmed().isEmpty()) {
+        return QObject::tr("Give the parts list item a name.");
+    }
+    if (const auto* pieces = std::get_if<int>(&supply.amount)) {
+        if (*pieces <= 0) {
+            return QObject::tr("Enter a whole number of pieces greater than zero.");
+        }
+    } else {
+        const double length = std::get<double>(supply.amount);
+        if (!(length > 0) || !std::isfinite(length)) {
+            return QObject::tr("Enter a length greater than zero.");
+        }
+    }
+    return {};
+}
+
+QString lengthPropertyError(const std::vector<doc::CustomProperty>& properties, const Units& units) {
+    const auto text = property(properties, QStringLiteral("bomlength"));
+    if (text.isEmpty() || text.compare(QLatin1String("cut list"), Qt::CaseInsensitive) == 0) {
+        return {};
+    }
+    const auto value = units::parseLength(text.toStdString(), units);
+    if (!value || !std::isfinite(*value) || *value <= 0) {
+        return QObject::tr("For BOM Length enter a positive length, such as 250 mm, or write 'cut list'.");
+    }
+    return {};
+}
+
+double BomItem::length() const { return std::accumulate(cuts.begin(), cuts.end(), 0.0); }
+
+QString BomItem::quantityText(const Units& units) const {
+    return byLength() ? QString::fromStdString(units::formatLength(length(), units)) : QString::number(quantity);
+}
+
+QString BomItem::cutText(const Units& units) const {
+    std::vector<std::pair<QString, int>> pieces; // what reads the same is written once, with how many
+    for (const double cut : cuts) {
+        const QString length = QString::fromStdString(units::formatLength(cut, units));
+        const auto known = std::ranges::find(pieces, length, &std::pair<QString, int>::first);
+        if (known == pieces.end()) {
+            pieces.emplace_back(length, 1);
+        } else {
+            ++known->second;
+        }
+    }
+    QStringList parts;
+    for (const auto& [length, count] : pieces) {
+        parts << (count > 1 ? QStringLiteral("%1 × %2").arg(QString::number(count), length) : length);
+    }
+    return parts.join(QStringLiteral(", "));
+}
+
+std::vector<BomItem> billOfMaterials(const AssemblyModel& model, BomKind kind, bool weigh,
+                                     const std::vector<BomLength>& lengths) {
     std::vector<BomItem> items;
     QMap<QString, size_t> byFile;
     addItems(model, kind, weigh, {}, items, byFile);
+    for (const auto& cut : lengths) {
+        addLength(cut, items, byFile);
+    }
     return items;
 }
 
 QString bomCsv(const std::vector<BomItem>& items, const Units& units) {
+    const bool cuts = std::ranges::any_of(items, &BomItem::byLength);
+    const bool notes = std::ranges::any_of(items, [](const auto& i) { return !i.note.isEmpty(); });
     QStringList extra;
     for (const BomItem& item : items) {
         for (const doc::CustomProperty& p : item.properties) {
@@ -116,6 +302,12 @@ QString bomCsv(const std::vector<BomItem>& items, const Units& units) {
     QStringList header{QObject::tr("Item"),     QObject::tr("Part Number"), QObject::tr("Description"),
                        QObject::tr("Material"), QObject::tr("Quantity"),
                        QObject::tr("Mass (%1)").arg(QLatin1String(units::massSymbol(units.system)))};
+    if (cuts) {
+        header << QObject::tr("Cut lengths");
+    }
+    if (notes) {
+        header << QObject::tr("Note");
+    }
     header += extra;
     QStringList lines;
     const auto addLine = [&lines](const QStringList& cells) {
@@ -128,8 +320,14 @@ QString bomCsv(const std::vector<BomItem>& items, const Units& units) {
     addLine(header);
     for (const BomItem& item : items) {
         QStringList cells{QString::number(item.number), item.partNumber, item.description, item.material,
-                          QString::number(item.quantity),
+                          item.quantityText(units),
                           item.mass > 0.0 ? QString::number(item.mass / factor, 'g', 6) : QString()};
+        if (cuts) {
+            cells << item.cutText(units);
+        }
+        if (notes) {
+            cells << item.note;
+        }
         for (const QString& name : extra) {
             QString value;
             for (const doc::CustomProperty& p : item.properties) {

@@ -2187,6 +2187,34 @@ assert math.isclose(two["inertia"][1][1], 2 * (diagonal[1] + m * 50**2), rel_tol
 )"));
 }
 
+TEST_F(Python, PartsListLengths) {
+    const QString out = run(QString::fromLatin1(kPlate) + QStringLiteral(R"(
+part.properties = {"Part Number": "A", "BOM Length": "2 in"}
+part.save(FOLDER + "stock.blpart")
+a = bl.new_assembly()
+a.insert(part)
+key = a.set_bom_item("Tape", 100, unit="mm", part_number="B", note="red")
+a.set_bom_item("Tape", 150, unit="mm", part_number="B", id=key)
+a.set_bom_item("Tape", 75, unit="mm", part_number="B")
+a.set_bom_item("Glue", 2)
+stock, tape, glue = a.bom(weigh=False)
+assert stock["quantity"] == 50.8 and stock["unit"] == "mm"
+assert tape["cuts"] == [150, 75] and tape["quantity"] == 225
+assert glue["unit"] == "pieces" and glue["quantity"] == 2
+for bad in (lambda: a.set_bom_item("Tape", -1, unit="mm"), lambda: a.set_bom_item("Glue", 1.5),
+            lambda: a.remove_bom_item("bad"), lambda: setattr(part, "properties", {"BOM Length": "0 mm"})):
+    try:
+        bad()
+        assert False
+    except bl.Error:
+        pass
+assert len(a.bom_items) == 3 and part.properties["BOM Length"] == "2 in"
+a.remove_bom_item(key)
+print(a.bom()[1]["quantity"], len(a.bom_items))
+)"));
+    EXPECT_EQ(out.trimmed(), QStringLiteral("75.0 2"));
+}
+
 TEST_F(Python, AssemblyWithMatesAndBom) {
     const QString out = run(QString::fromLatin1(kPlate) + QStringLiteral(R"(
 try:

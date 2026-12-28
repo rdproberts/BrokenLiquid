@@ -288,11 +288,11 @@ void MainWindow::startInterference() {
 }
 
 void MainWindow::showBom() {
-    const assembly::AssemblyDocument* a = activeAssembly();
+    auto* a = activeAssembly();
     if (!a) {
         return;
     }
-    BomDialog dialog(a->title(), a->model(), startFolder(a), this);
+    BomDialog dialog(*a, startFolder(a), this);
     dialog.exec();
 }
 
@@ -646,6 +646,20 @@ void MainWindow::runAssemblyDemo(const QString& demo) {
             }
         }
         spdlog::info("demo assembly: {} shape(s) picked to measure", viewer->selection().size());
+    } else if (demo == QLatin1String("assembly-bom-length")) {
+        a->transact(tr("Add Items"), [](assembly::AssemblyModel& m) {
+            for (double length : {120.0, 80.0}) {
+                auto& s = m.supplies.emplace_back();
+                s.name = tr("Tube");
+                s.partNumber = QStringLiteral("T1");
+                s.amount = length;
+            }
+            return true;
+        });
+        const auto items = assembly::billOfMaterials(a->model(), assembly::BomKind::TopLevel, false);
+        spdlog::info("demo assembly-bom-length: {} cuts, {}", items.back().cuts.size(),
+                     items.back().quantityText(a->units()).toStdString());
+        QTimer::singleShot(0, this, [this] { showBom(); });
     } else if (demo == QLatin1String("assembly-bom")) {
         QTimer::singleShot(0, this, [this] { showBom(); });
     } else if (demo == QLatin1String("assembly-pattern") || demo == QLatin1String("assembly-mirror")) {

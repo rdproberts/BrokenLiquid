@@ -743,8 +743,13 @@ void arrangeBalloons(const DrawingModel& model, Sheet& sheet, const QUuid& id, c
     std::vector<std::pair<P2, P2>> leaders;
     for (const Placed& b : balloons) {
         const P2 tip = originOf(sheet, *b.n);
+        // An item counted by length has it written beside the circle.
+        const QString length = textOf(model, sheet, *b.n).section(QLatin1Char('\n'), 1);
+        const double text = b.n->textHeight > 0.0 ? b.n->textHeight : styleFor(model.standard).text;
+        const double half = 0.5 * textWidth(length, text);
         double least = 1e300;
         Box2 where;
+        P2 centre;
         for (const double out : {0.0, -5.0, 6.0, 12.0}) {
             for (int turn = -12; turn <= 12; ++turn) {
                 const P2 u = unit(b.angle + turn * kPi / 24.0);
@@ -753,6 +758,11 @@ void arrangeBalloons(const DrawingModel& model, Sheet& sheet, const QUuid& id, c
                 Box2 own;
                 own.add(at);
                 own = own.grown(radius);
+                if (!length.isEmpty()) {
+                    const P2 base = balloonLengthAt(at, radius, tip, text);
+                    own.add(base - P2{half, 0.0});
+                    own.add(base + P2{half, text});
+                }
                 double cost = std::abs(turn) + 0.3 * std::abs(out);
                 if (!format.area.isEmpty() && !format.area.contains(own)) {
                     cost += 1000.0;
@@ -768,12 +778,13 @@ void arrangeBalloons(const DrawingModel& model, Sheet& sheet, const QUuid& id, c
                 if (cost < least) {
                     least = cost;
                     where = own;
+                    centre = at;
                 }
             }
         }
         taken.push_back(where);
-        leaders.emplace_back(where.middle(), tip);
-        b.n->place = where.middle() - tip;
+        leaders.emplace_back(centre, tip);
+        b.n->place = centre - tip;
     }
 }
 
