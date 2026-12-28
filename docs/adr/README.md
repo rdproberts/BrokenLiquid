@@ -17,4 +17,4 @@ Status. New ADRs copy [`0000-template.md`](0000-template.md) and take the next n
 | [0010](0010-embedded-python.md) | Python ships with the app; scripts work on the open documents | Accepted |
 | [0011](0011-v1-breadth-and-kernel.md) | v1 widened by Phase 8; the kernel stays Open CASCADE | Accepted |
 | [0012](0012-surface-bodies.md) | Surface bodies follow the topology of the built shape | Proposed |
-| [0016](0016-copper-geometry.md) | Copper areas on the nanometre grid | Proposed |
+| [0016](0016-copper-geometry.md) | Copper areas on the nanometre grid | Accepted (trial passed) |

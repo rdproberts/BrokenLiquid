@@ -1,6 +1,6 @@
 # 0016. Copper areas on the nanometre grid
 
-- **Status** Proposed
+- **Status** Accepted (trial passed)
 
 ## Decision
 
