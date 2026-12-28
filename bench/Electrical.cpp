@@ -5,6 +5,16 @@ add("board.view-data", "Prepare 100,000 tracks and pads for the board view", [](
     r.time([&] { layers = view_trial::model(); });
     r.check(view_trial::valid(layers), "Wrong instance count or unnecessary upload");
 });
+for (const auto scene : shove::scenes) {
+    add(std::string("board.shove.") + shove::name(scene), "Advance and retract a track in 121 steps", [scene](Run& r) {
+        const auto base = shove::fixture(scene);
+        const shove::Stroke stroke(base);
+        const auto tips = shove::motion();
+        std::vector<shove::Frame> frames;
+        r.time([&] { frames = shove::sweep(stroke, tips); });
+        r.check(shove::checked(scene, base, tips, frames), "Wrong motion, clearance or connection");
+    });
+}
 add("assembly.bom-length", "Group 1,000 cuts of ten kinds of stock", [](Run& r) {
     std::vector<assembly::BomLength> cuts;
     for (int i = 0; i < 1000; ++i) {

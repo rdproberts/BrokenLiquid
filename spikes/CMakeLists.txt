@@ -19,6 +19,7 @@ bl_add_spike(spike_hlr_svg     hlr_svg/main.cpp)
 bl_add_spike(spike_mate_solver mate_solver/main.cpp)
 target_link_libraries(spike_mate_solver PRIVATE Eigen3::Eigen)
 bl_add_spike(spike_naming      naming/main.cpp)
+bl_add_spike(spike_shove       shove/main.cpp)
 bl_add_spike(spike_sketch_solver sketch_solver/main.cpp)
 target_link_libraries(spike_sketch_solver PRIVATE bl::sketch)
 
