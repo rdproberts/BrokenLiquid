@@ -34,7 +34,7 @@ struct RecoverableDocument {
 
 class AutosaveSession {
 public:
-    explicit AutosaveSession(const QString& rootDir);
+    explicit AutosaveSession(const QString& rootDir, QStringList suffixes = {});
     ~AutosaveSession(); // a normal exit: removes the session folder and its lock
     AutosaveSession(const AutosaveSession&) = delete;
     AutosaveSession& operator=(const AutosaveSession&) = delete;
@@ -68,6 +68,7 @@ public:
 private:
     QString pathFor(const QUuid& id, const QString& suffix) const;
 
+    QStringList m_suffixes;
     QString m_root;
     QString m_dir;
     std::unique_ptr<QLockFile> m_lock;

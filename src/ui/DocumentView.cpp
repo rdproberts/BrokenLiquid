@@ -234,25 +234,29 @@ Handle(AIS_InteractiveObject) csysMarker(const gp_Ax3& axes, const Bnd_Box& arou
 }
 
 
-DocumentView::DocumentView(doc::DocumentBase* document, CommandRegistry& registry, QWidget* parent)
+DocumentView::DocumentView(doc::DocumentBase* document, CommandRegistry& registry, Factory create, QWidget* parent)
     : QWidget(parent), m_base(document), m_document(qobject_cast<doc::Document*>(document)),
       m_assembly(qobject_cast<assembly::AssemblyDocument*>(document)),
       m_drawing(qobject_cast<drawing::DrawingDocument*>(document)) {
     setObjectName(QStringLiteral("GraphicsArea"));
     auto* layout = new QVBoxLayout(this);
     layout->setContentsMargins(0, 0, 0, 0);
-    if (m_drawing) {
-        m_sheets = new SheetView(m_drawing, this);
-        layout->addWidget(m_sheets);
+    QWidget* canvas = create(document, this);
+    layout->addWidget(canvas);
+    m_sheets = qobject_cast<SheetView*>(canvas);
+    m_viewer = qobject_cast<render::OcctViewer*>(canvas);
+    if (!m_viewer) {
         m_hud = new ViewHud(registry, this);
-        m_hud->addCommand(QStringLiteral("view.fit"));
-        m_hud->addCommand(QStringLiteral("view.zoomArea"));
-        m_hud->addCommand(QStringLiteral("view.previous"));
+        if (m_sheets) {
+            m_hud->addCommand(QStringLiteral("view.fit"));
+            m_hud->addCommand(QStringLiteral("view.zoomArea"));
+            m_hud->addCommand(QStringLiteral("view.previous"));
+        } else {
+            m_hud->hide();
+        }
         m_corner = new ConfirmCorner(this);
         return;
     }
-    m_viewer = new render::OcctViewer(this);
-    layout->addWidget(m_viewer);
 
     m_hud = new ViewHud(registry, this);
     m_hud->addCommand(QStringLiteral("view.fit"));

@@ -231,9 +231,12 @@ int convert(const QString& in, const QString& out, const bl::kernel::ExportOptio
         return writeSheets(drawing->model(), drawing->title(), out);
     }
     auto* part = qobject_cast<bl::doc::Document*>(d);
-    if (part && QFileInfo(out).suffix().compare(QLatin1String("blpart"), Qt::CaseInsensitive) == 0) {
-        part->setPlainText(text);
-        if (!host.save(*part, out, &error)) {
+    const auto* target = bl::python::documentTypes().forFile(out);
+    if (target && target->type == d->type() && !qobject_cast<bl::assembly::AssemblyDocument*>(d)) {
+        if (part) {
+            part->setPlainText(text);
+        }
+        if (!host.save(*d, out, &error)) {
             return failed(error);
         }
         print(QDir::toNativeSeparators(out) + QLatin1Char('\n'));
@@ -265,6 +268,9 @@ int convert(const QString& in, const QString& out, const bl::kernel::ExportOptio
         result = bl::kernel::exportBodies(bodies, out.toStdWString(), *format, options);
     } else {
         const auto* a = qobject_cast<bl::assembly::AssemblyDocument*>(d);
+        if (!a) {
+            return failed(QStringLiteral("This document has no 3D model to export."));
+        }
         const bl::assembly::AssemblyExport whole =
             bl::assembly::exportOf(a->model(), mesh);
         if (whole.instances.empty()) {
@@ -354,7 +360,9 @@ int massProperties(const QString& in, const QString& materialName) {
     }
     const auto* part = qobject_cast<bl::doc::Document*>(d);
     if (!part) {
-        return failed(QStringLiteral("a drawing has no mass."));
+        return failed(qobject_cast<bl::drawing::DrawingDocument*>(d)
+                          ? QStringLiteral("a drawing has no mass.")
+                          : QStringLiteral("This document has no mass."));
     }
     bl::doc::Material material = part->model().material;
     if (!materialName.isEmpty()) {
@@ -400,9 +408,9 @@ int info(const QString& in, bool selfContained) {
     }
     QStringList problems = problemsIn(d), warnings; // of problems the program ends with 3
     line(QStringLiteral("Units"), QString::fromLatin1(bl::units::systemName(d->units().system)));
+    line(QStringLiteral("Type"), d->type().key);
     if (const auto* part = qobject_cast<bl::doc::Document*>(d)) {
         const bl::doc::PartModel& m = part->model();
-        line(QStringLiteral("Type"), QStringLiteral("part"));
         line(QStringLiteral("Bodies"), QString::number(m.bodies.size()));
         line(QStringLiteral("Features"), QString::number(m.features.size()));
         if (m.material.isSet()) {
@@ -414,11 +422,9 @@ int info(const QString& in, bool selfContained) {
             }
         }
     } else if (const auto* a = qobject_cast<bl::assembly::AssemblyDocument*>(d)) {
-        line(QStringLiteral("Type"), QStringLiteral("assembly"));
         line(QStringLiteral("Components"), QString::number(a->model().components.size()));
         line(QStringLiteral("Mates"), QString::number(a->model().mates.size()));
     } else if (const auto* drawing = qobject_cast<bl::drawing::DrawingDocument*>(d)) {
-        line(QStringLiteral("Type"), QStringLiteral("drawing"));
         line(QStringLiteral("Sheets"), QString::number(drawing->model().sheets.size()));
         for (const bl::drawing::Sheet& s : drawing->model().sheets) {
             line(s.name, QStringLiteral("%1, %2, %3 view(s)")

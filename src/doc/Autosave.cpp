@@ -23,14 +23,25 @@ std::unique_ptr<QLockFile> makeLock(const QString& path) {
     return lock;
 }
 
-// The documents' file types.
-constexpr const char* kTypes[] = {".blpart", ".blasm", ".bldraw"};
+// A session can also be used directly by a file writer, without a window's catalogue.
+// Only accept a simple extension from a sidecar, never a path.
+bool rememberExtension(QStringList& suffixes, const QString& extension) {
+    if (extension.isEmpty() || extension.compare(QLatin1String("json"), Qt::CaseInsensitive) == 0 ||
+        !std::all_of(extension.begin(), extension.end(), [](QChar c) { return c.isLetterOrNumber(); })) {
+        return false;
+    }
+    const QString suffix = QLatin1Char('.') + extension;
+    if (!suffixes.contains(suffix)) {
+        suffixes << suffix;
+    }
+    return true;
+}
 
 // Everything that belongs to one autosaved document, given the path without the extension.
-void removeEntry(const QString& base) {
-    for (const char* type : kTypes) {
+void removeEntry(const QString& base, const QStringList& suffixes) {
+    for (const auto& type : suffixes) {
         for (const char* suffix : {"", ".bak", ".saving"}) {
-            QFile::remove(base + QLatin1String(type) + QLatin1String(suffix));
+            QFile::remove(base + type + QLatin1String(suffix));
         }
     }
     QFile::remove(base + QStringLiteral(".json"));
@@ -38,10 +49,10 @@ void removeEntry(const QString& base) {
 
 // The autosaved copy of a document, given the path without the extension. A crash in the middle of
 // an autosave leaves the previous copy as .bak. Empty when there is none.
-QString copyOf(const QString& base) {
+QString copyOf(const QString& base, const QStringList& suffixes) {
     for (const char* suffix : {"", ".bak"}) {
-        for (const char* type : kTypes) {
-            if (const QString path = base + QLatin1String(type) + QLatin1String(suffix); QFileInfo::exists(path)) {
+        for (const auto& type : suffixes) {
+            if (const QString path = base + type + QLatin1String(suffix); QFileInfo::exists(path)) {
                 return path;
             }
         }
@@ -55,7 +66,11 @@ bool hasEntries(const QString& dir) {
 
 } // namespace
 
-AutosaveSession::AutosaveSession(const QString& rootDir) : m_root(QDir(rootDir).absolutePath()) {
+AutosaveSession::AutosaveSession(const QString& rootDir, QStringList suffixes)
+    : m_suffixes(std::move(suffixes)), m_root(QDir(rootDir).absolutePath()) {
+    if (m_suffixes.isEmpty()) {
+        m_suffixes << QLatin1Char('.') + QLatin1String(kPartExtension);
+    }
     const QString name = QUuid::createUuid().toString(QUuid::WithoutBraces);
     m_dir = QDir(m_root).filePath(name);
     if (!QDir().mkpath(m_root)) {
@@ -97,11 +112,18 @@ bool AutosaveSession::write(const QUuid& id, const QString& extension, const Sav
     if (auto it = m_written.find(id); it != m_written.end() && it->second == revision) {
         return true;
     }
+    if (!rememberExtension(m_suffixes, extension)) {
+        if (error) {
+            *error = QObject::tr("This file ending cannot be used for autosave.");
+        }
+        return false;
+    }
     if (!save(pathFor(id, QLatin1Char('.') + extension), error)) {
         return false;
     }
     // The sidecar is written last: when it exists, the copy beside it is complete.
     const QJsonObject info{{QStringLiteral("title"), title},
+                           {QStringLiteral("extension"), extension},
                            {QStringLiteral("originalPath"), originalPath},
                            {QStringLiteral("saved"), QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs)}};
     QSaveFile file(pathFor(id, QStringLiteral(".json")));
@@ -118,7 +140,7 @@ bool AutosaveSession::write(const QUuid& id, const QString& extension, const Sav
 
 void AutosaveSession::remove(const QUuid& id) {
     if (m_written.erase(id) > 0 || QFileInfo::exists(pathFor(id, QStringLiteral(".json")))) {
-        removeEntry(pathFor(id, {}));
+        removeEntry(pathFor(id, {}), m_suffixes);
     }
 }
 
@@ -155,10 +177,12 @@ std::vector<RecoverableDocument> AutosaveSession::findRecoverable() {
                 continue;
             }
             const QJsonObject json = QJsonDocument::fromJson(file.readAll()).object();
+            // Older sessions have no extension in the sidecar. Try the registered endings as before.
+            rememberExtension(m_suffixes, json.value(QStringLiteral("extension")).toString());
             const QString base = QDir(dir).filePath(entry.completeBaseName());
             RecoverableDocument doc;
             doc.sessionDir = dir;
-            doc.file = copyOf(base);
+            doc.file = copyOf(base, m_suffixes);
             if (doc.file.isEmpty()) {
                 continue;
             }
@@ -184,15 +208,8 @@ std::vector<RecoverableDocument> AutosaveSession::findRecoverable() {
 }
 
 void AutosaveSession::discard(const RecoverableDocument& document) {
-    QString base = document.file;
-    for (const char* type : kTypes) {
-        for (const char* suffix : {".bak", ""}) {
-            if (const QString end = QLatin1String(type) + QString(QLatin1String(suffix)); base.endsWith(end)) {
-                base.chop(end.size());
-            }
-        }
-    }
-    removeEntry(base);
+    const QFileInfo file(document.file);
+    removeEntry(file.dir().filePath(file.baseName()), m_suffixes);
     if (!hasEntries(document.sessionDir)) {
         QDir(document.sessionDir).removeRecursively();
         m_dead.erase(document.sessionDir); // unlocks: the lock file goes too

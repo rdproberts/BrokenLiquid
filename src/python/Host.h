@@ -4,7 +4,7 @@
 // headless run. Free of Python, so the window can implement it.
 
 #include "assembly/AssemblyRebuild.h"
-#include "doc/DocumentBase.h"
+#include "doc/DocumentTypes.h"
 #include "doc/Section.h"
 #include "doc/Rendering.h"
 
@@ -20,6 +20,8 @@
 #include <vector>
 
 namespace bl::python {
+
+doc::DocumentTypes& documentTypes();
 
 class Host {
 public:

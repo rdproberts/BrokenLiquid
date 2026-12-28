@@ -127,6 +127,7 @@
         @{ Files = '^src/doc/(Archive|Autosave|PartFile|JsonRefs|StoredBuild|Thumbnail|PartSnapshot)\.'; Areas = 'model', 'files', 'equations', 'assembly' }
         @{ Files = '^src/doc/PartExchange\.'; Areas = 'model', 'exchange', 'meshes' }
         @{ Files = '^src/doc/EdgeProjection\.'; Areas = 'model', 'sketch', 'naming' }
+        @{ Files = '^src/doc/DocumentTypes\.'; Areas = 'electrical', 'files' }
         @{ Files = '^src/doc/'; Areas = 'modelling', 'files' } # Rebuild, PartModel, Document and what is new
 
         @{ Files = '^src/assembly/(Motion|Mechanisms)\.'; Areas = 'assembly', 'motion' }

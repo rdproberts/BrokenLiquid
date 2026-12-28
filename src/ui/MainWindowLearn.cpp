@@ -3,6 +3,8 @@
 
 #include "ui/MainWindow.h"
 
+#include "python/Host.h"
+
 #include "assembly/AssemblyDocument.h"
 #include "assembly/MateGeometry.h"
 #include "bench/BenchAssemblies.h"
@@ -265,7 +267,7 @@ void MainWindow::startDrawingTutorial() {
         QMessageBox::warning(this, tr("Tutorial"), tr("The parts for the tutorial cannot be written to %1.").arg(QDir::toNativeSeparators(folder)));
         return;
     }
-    openPart(parts.front());
+    openFile(parts.front());
     const auto sheet = [this]() -> const drawing::Sheet* {
         const drawing::DrawingDocument* d = activeDrawing();
         return d && !d->model().sheets.empty() ? &d->model().sheets.front() : nullptr;
@@ -360,7 +362,7 @@ void MainWindow::runLearnDemo(const QString& demo) {
     };
     const auto save = [this] {
         doc::DocumentBase* d = m_activeView->base();
-        const QString suffix = activeAssembly() ? QStringLiteral(".blasm") : activeDrawing() ? QStringLiteral(".bldraw") : QStringLiteral(".blpart");
+        const QString suffix = python::documentTypes().find(d->type())->suffix();
         d->setFilePath(QDir(tutorialFolder()).filePath(QStringLiteral("tutorial") + suffix));
         QDir().mkpath(tutorialFolder());
         saveDocument(m_activeView, false);

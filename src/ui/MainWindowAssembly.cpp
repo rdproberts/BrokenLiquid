@@ -3,6 +3,8 @@
 
 #include "ui/MainWindow.h"
 
+#include "python/Host.h"
+
 #include "assembly/AssemblyDocument.h"
 #include "assembly/AssemblyExchange.h"
 #include "assembly/AssemblyFile.h"
@@ -65,37 +67,15 @@ QString startFolder(const assembly::AssemblyDocument* a) {
 } // namespace
 
 assembly::AssemblyDocument* MainWindow::newAssembly() {
-    assembly::AssemblyModel model;
-    model.units = newDocumentUnits();
-    auto document = std::make_unique<assembly::AssemblyDocument>(tr("Assembly%1").arg(++m_assemblyCounter),
-                                                                 std::move(model), *m_partCache);
+    const auto type = doc::DocumentType::Assembly;
+    auto document = python::newDocument(type, nextTitle(type), newDocumentUnits(), *m_partCache);
     DocumentView* view = addDocument(std::move(document));
     showStatus(tr("New assembly. Insert Component adds parts to it; the first one is fixed in place."), 8000);
     return view->assembly();
 }
 
-void MainWindow::openAssembly(const QString& path) {
-    const QString absolute = QFileInfo(path).absoluteFilePath();
-    if (DocumentView* view = viewOfFile(absolute)) {
-        m_documents->setCurrentWidget(view); // already open
-        checkFilesOnDisk(view);
-        return;
-    }
-    QApplication::setOverrideCursor(Qt::BusyCursor);
-    assembly::LoadedAssembly loaded = assembly::loadAssembly(absolute);
-    if (!loaded.ok) {
-        QApplication::restoreOverrideCursor();
-        QMessageBox::warning(this, tr("Open"), loaded.error);
-        return;
-    }
-    closePristine();
-    auto document = std::make_unique<assembly::AssemblyDocument>(QFileInfo(path).completeBaseName(),
-                                                                 std::move(loaded.model), *m_partCache, absolute);
-    assembly::AssemblyDocument* a = document.get();
-    addDocument(std::move(document));
-    QApplication::restoreOverrideCursor();
-    addRecentFile(absolute);
-    rememberFolder(path);
+void MainWindow::assemblyOpened(DocumentView* view, const QString& path) {
+    auto* a = view->assembly();
 
     // Part files that are not there: offer to point at them (each file once, for all its components).
     std::map<QString, QString> missing; // file -> component name, for the dialog title
@@ -112,7 +92,7 @@ void MainWindow::openAssembly(const QString& path) {
         std::map<QString, QString> found;
         for (const auto& [file, name] : missing) {
             const QString chosen = QFileDialog::getOpenFileName(
-                this, tr("Locate %1").arg(QFileInfo(file).fileName()), QFileInfo(absolute).absolutePath(),
+                this, tr("Locate %1").arg(QFileInfo(file).fileName()), QFileInfo(path).absolutePath(),
                 assembly::isAssemblyFile(file) ? tr("BrokenLiquid assemblies (*.blasm)") : tr("BrokenLiquid parts (*.blpart)"));
             if (!chosen.isEmpty()) {
                 found.emplace(file, QFileInfo(chosen).absoluteFilePath());
@@ -141,42 +121,8 @@ void MainWindow::openAssembly(const QString& path) {
                6000);
 }
 
-bool MainWindow::saveAssembly(DocumentView* view, bool saveAs) {
-    assembly::AssemblyDocument* a = view->assembly();
-    QString path = a->filePath();
-    if (saveAs || !assembly::isAssemblyFile(path)) {
-        const QString dir = startFolder(a);
-        const QString suggestion = QDir(dir).filePath(a->title() + QStringLiteral(".blasm"));
-        path = QFileDialog::getSaveFileName(this, tr("Save As"), suggestion, tr("BrokenLiquid assemblies (*.blasm)"));
-        if (path.isEmpty()) {
-            return false;
-        }
-        if (!assembly::isAssemblyFile(path)) {
-            path += QStringLiteral(".blasm");
-        }
-    }
-    if (a->usesFile(path)) {
-        QMessageBox::warning(this, tr("Save"), tr("%1 is used in this assembly: save it under another name.").arg(QFileInfo(path).fileName()));
-        return false;
-    }
-    if (!mayWrite(view, path)) {
-        return false;
-    }
-    QString error;
-    doc::SavingAs as(*a, path);
-    if (!assembly::saveAssembly(a->committed(), path, &error, assembly::thumbnailOf(a->committed()))) {
-        QMessageBox::warning(this, tr("Save"), error);
-        return false;
-    }
-    as.saved();
-    a->setFilePath(QFileInfo(path).absoluteFilePath());
-    a->setTitle(QFileInfo(path).completeBaseName());
-    a->markSaved();
-    if (m_autosave) {
-        m_autosave->remove(a->id());
-    }
-    addRecentFile(path);
-    rememberFolder(path);
+void MainWindow::assemblySaved(DocumentView* view, const QString& path) {
+    auto* a = view->assembly();
     QStringList open; // parts of it with changes that no file holds yet
     for (const DocumentView* other : views()) {
         if (other != view && hasUnsavedWork(other) && !other->base()->filePath().isEmpty() && a->usesFile(other->base()->filePath())) {
@@ -189,9 +135,6 @@ bool MainWindow::saveAssembly(DocumentView* view, bool saveAs) {
         showStatus(tr("Saved %1, but not the changes to %2: save that too.")
                        .arg(QDir::toNativeSeparators(path), open.join(QStringLiteral(", "))), 15000);
     }
-    updateTabText(view);
-    reloadAssembliesUsing(path); // where it is a sub-assembly
-    return true;
 }
 
 void MainWindow::insertComponent(const QString& chosen) {
@@ -445,7 +388,7 @@ bool MainWindow::openStepAssembly(const kernel::StepAssembly& step, const QStrin
     const bool saved = made.ok && assembly::saveAssembly(made.model, target, error);
     QApplication::restoreOverrideCursor();
     if (saved) {
-        openAssembly(target);
+        openFile(target);
     }
     return saved;
 }
@@ -460,11 +403,7 @@ void MainWindow::openComponentPart(const QUuid& component) {
         showStatus(c->message, 8000);
         return;
     }
-    if (assembly::isAssemblyFile(c->file)) {
-        openAssembly(c->file);
-    } else {
-        openPart(c->file);
-    }
+    openFile(c->file);
 }
 
 void MainWindow::editComponents(const QString& label, const QList<QUuid>& ids,
@@ -602,7 +541,7 @@ void MainWindow::openDemoAssembly(bool motion) {
         spdlog::error("demo assembly: {}", vice.problems.empty() ? "cannot be saved" : vice.problems.front());
         return;
     }
-    openAssembly(path);
+    openFile(path);
 }
 
 void MainWindow::runAssemblyDemo(const QString& demo) {

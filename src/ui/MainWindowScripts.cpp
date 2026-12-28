@@ -77,11 +77,13 @@ public:
             m_window.m_documents->setCurrentWidget(view);
         }
     }
-    doc::DocumentBase* create(doc::DocumentType type, const std::optional<Units>& units, QString* /*error*/) override {
-        const QString title = type == doc::DocumentType::Part       ? tr("Part%1").arg(++m_window.m_partCounter)
-                              : type == doc::DocumentType::Assembly ? tr("Assembly%1").arg(++m_window.m_assemblyCounter)
-                                                                    : tr("Drawing%1").arg(++m_window.m_drawingCounter);
-        return show(python::newDocument(type, title, units.value_or(newDocumentUnits()), *m_window.m_partCache));
+    doc::DocumentBase* create(doc::DocumentType type, const std::optional<Units>& units, QString* error) override {
+        if (!python::documentTypes().find(type) || !m_window.m_documentUi.contains(type.key)) {
+            *error = tr("This document type is not registered.");
+            return nullptr;
+        }
+        return show(python::newDocument(type, m_window.nextTitle(type), units.value_or(newDocumentUnits()),
+                                        *m_window.m_partCache));
     }
     doc::DocumentBase* open(const QString& path, QString* error) override {
         for (DocumentView* view : m_window.views()) {
@@ -92,6 +94,10 @@ public:
         }
         std::unique_ptr<doc::DocumentBase> document = python::loadDocument(path, newDocumentUnits(), *m_window.m_partCache, error);
         if (!document) {
+            return nullptr;
+        }
+        if (!m_window.m_documentUi.contains(document->type().key)) {
+            *error = doc::DocumentTypes::unknownFile(path);
             return nullptr;
         }
         m_window.addRecentFile(path);

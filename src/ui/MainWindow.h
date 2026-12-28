@@ -49,6 +49,7 @@ namespace bl::doc {
 class AutosaveSession;
 class Document;
 class DocumentBase;
+struct DocumentType;
 struct Feature;
 }
 namespace bl::kernel {
@@ -99,6 +100,14 @@ public:
     ~MainWindow() override;
 
     CommandRegistry& commands() { return *m_registry; }
+
+    struct DocumentUi {
+        DocumentView::Factory view;
+        std::function<void(DocumentView*, const QString&)> opened;
+        std::function<void(DocumentView*, const QString&)> saved;
+        std::function<QString(DocumentView*)> suggestedFolder;
+    };
+    void registerDocumentView(const doc::DocumentType& type, DocumentUi ui);
 
     // Opens a part, an assembly, a drawing, or a STEP file as a new part document (imported on a worker thread).
     void openFile(const QString& path);
@@ -266,12 +275,14 @@ private:
     QWidget* typingIn() const;
     // Enter or Esc about to reach the running command while such a box has the focus: the box gets it.
     bool typingKey(QObject* to, QEvent* event);
-    void openPart(const QString& path);
+    void openNative(const QString& path);
+    QString nextTitle(const doc::DocumentType& type);
+    void partOpened(DocumentView* view, const QString& path);
     void openOutline(const QString& path); // a new part with the DXF or SVG file as a sketch on the Front plane
     static Units newDocumentUnits(); // from the Options
     // Assemblies (MainWindowAssembly.cpp)
-    void openAssembly(const QString& path);
-    bool saveAssembly(DocumentView* view, bool saveAs);
+    void assemblyOpened(DocumentView* view, const QString& path);
+    void assemblySaved(DocumentView* view, const QString& path);
     void startMate(const QUuid& editing = {});
     void startComponentPattern(int kind, const QUuid& editing = {}); // assembly::ComponentPattern::Kind
     void startStandardPart();
@@ -314,8 +325,8 @@ private:
     void newDrawing(const QString& file = {});
     drawing::DrawingDocument* createDrawing(const NewDrawingChoice& choice);
     void makeDrawing(); // of the active part or assembly, which is saved first
-    void openDrawing(const QString& path);
-    bool saveDrawing(DocumentView* view, bool saveAs);
+    void drawingOpened(DocumentView* view, const QString& path);
+    static QString drawingFolder(DocumentView* view);
     void saveDrawingTemplate();
     void exportDrawing(const QString& format = {}); // "pdf", "svg", "dxf", "png"; empty: as chosen last
     void printDrawing();
@@ -485,9 +496,8 @@ private:
     int m_assemblyTab = -1;
     int m_evaluateTab = -1;
     std::vector<int> m_drawingTabs;
-    int m_partCounter = 0;
-    int m_assemblyCounter = 0;
-    int m_drawingCounter = 0;
+    std::map<QString, int> m_documentCounts;
+    std::map<QString, DocumentUi> m_documentUi;
     std::unique_ptr<assembly::PartCache> m_partCache; // built parts for all open assemblies and drawings
     QDockWidget* m_consoleDock = nullptr;
     QDockWidget* m_tutorialDock = nullptr; // from the first tutorial on

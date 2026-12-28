@@ -1,5 +1,7 @@
 #include "ui/HomePage.h"
 
+#include "python/Host.h"
+
 #include "assistant/Connection.h"
 #include "bl/Version.h"
 #include "core/Settings.h"
@@ -46,8 +48,7 @@ const QSize kPicture(128, 96);
 enum Role { kPath = Qt::UserRole, kPinned };
 
 bool isNative(const QString& path) {
-    const QString suffix = QFileInfo(path).suffix().toLower();
-    return suffix == QLatin1String("blpart") || suffix == QLatin1String("blasm") || suffix == QLatin1String("bldraw");
+    return python::documentTypes().forFile(path) != nullptr;
 }
 
 // As high as its rows: the page scrolls, not the list in it.
@@ -75,14 +76,12 @@ QPixmap tile(const QImage& picture, const QFileInfo& info, bool pinned, double r
     p.setRenderHint(QPainter::Antialiasing);
     p.setRenderHint(QPainter::SmoothPixmapTransform);
     const bool dark = currentTheme() == ThemeKind::Dark;
-    const QString suffix = info.suffix().toLower();
+    const auto* type = python::documentTypes().forFile(info.fileName());
     const QRectF all(QPointF(0, 0), QSizeF(kPicture));
     p.setPen(QPen(dark ? QColor(255, 255, 255, 40) : QColor(31, 58, 90, 40), 1));
     p.setBrush(dark ? QColor(0x2A, 0x32, 0x3C) : QColor(0xEE, 0xF3, 0xF8));
     p.drawRoundedRect(all.adjusted(0.5, 0.5, -0.5, -0.5), 6, 6);
-    const QString kind = suffix == QLatin1String("blasm")    ? QStringLiteral("tree-assembly")
-                         : suffix == QLatin1String("bldraw") ? QStringLiteral("tree-drawing")
-                                                             : QStringLiteral("tree-part");
+    const QString kind = type ? type->icon : QStringLiteral("tree-part");
     if (picture.isNull()) {
         icon(kind).paint(&p, QRect(44, 28, 40, 40));
     } else {
@@ -161,8 +160,13 @@ QWidget* HomePage::makeActions() {
     auto* layout = new QHBoxLayout(box);
     layout->setContentsMargins(0, 0, 0, 0);
     layout->setSpacing(12);
-    for (const char* id : {"file.new.part", "file.new.assembly", "file.new.drawing", "file.open"}) {
-        QAction* action = m_registry.action(QString::fromLatin1(id));
+    QStringList ids;
+    for (const auto& kind : python::documentTypes().all()) {
+        ids << QStringLiteral("file.new.") + kind.type.key;
+    }
+    ids << QStringLiteral("file.open");
+    for (const auto& id : ids) {
+        QAction* action = m_registry.action(id);
         if (!action) {
             continue;
         }

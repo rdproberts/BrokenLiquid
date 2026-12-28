@@ -10,7 +10,17 @@
 
 namespace bl::doc {
 
-enum class DocumentType { Part, Assembly, Drawing };
+// Stable keys are independent of translated names and file endings.
+struct DocumentType {
+    QString key;
+    bool operator==(const DocumentType&) const = default;
+
+    static const DocumentType Part, Assembly, Drawing;
+};
+
+inline const DocumentType DocumentType::Part{QStringLiteral("part")};
+inline const DocumentType DocumentType::Assembly{QStringLiteral("assembly")};
+inline const DocumentType DocumentType::Drawing{QStringLiteral("drawing")};
 
 // What every open document has, whatever its type (parts: Document; assemblies:
 // assembly::AssemblyDocument): a title and file, named undoable changes, a saved state. The window
