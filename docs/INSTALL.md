@@ -18,6 +18,10 @@ later.
 If Windows shows a blue box saying *Windows protected your PC*: it does that for programs few people
 have downloaded yet. Click **More info**, then **Run anyway**.
 
+If the message comes from *Smart App Control* instead, there is no such button. That Windows 11 setting stops
+every program that is not signed and not widely known yet, and BrokenLiquid is neither: it does not run on that PC
+while the setting is on.
+
 It needs Windows 10 (version 1809 or newer) or Windows 11, 64-bit, and a graphics card from the last ten years
 or so (OpenGL 3.3). To remove it again: Windows Settings > Apps > BrokenLiquid > Uninstall. Your parts,
 assemblies and drawings stay.

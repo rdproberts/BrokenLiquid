@@ -33,9 +33,9 @@ file types and icons, signing and notarising it, and the update of an installed 
   comes from the development desktop, and the budgets of §11.2 are for a mid-range laptop with
   integrated graphics. Run `scripts/bench.ps1` there, keep the result as
   `bench/results/reference-laptop.json`, and fix what misses a budget.
-- **Code signing** (PLAN.md §10.4, open decision 6). Choose the route, then sign the programs, the
-  DLLs and the installers through `BL_SIGN_COMMAND`. Every package built so far is unsigned, so
-  Windows warns before it runs.
+- **Code signing** (PLAN.md §10.4): decided on 28 December 2026 to leave the packages unsigned. Windows
+  warns before it runs them, and INSTALL.md says what to do. Should that change, `BL_SIGN_COMMAND` signs the
+  programs, the DLLs and the installers.
 - **Old files keep working** (release rule 1). There is no corpus of saved files yet. Save the
   benchmark parts, assemblies and drawings with 1.0, with their expected volume, face and edge
   counts, mate results and drawing views, and have `scripts/check.ps1` rebuild and compare them, so
