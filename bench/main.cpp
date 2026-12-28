@@ -34,6 +34,7 @@
 #include "bench/BenchModels.h"
 #include "exchange/Share.h"
 #include "doc/Board.h"
+#include "bench/BoardRead.h"
 #include "doc/PartFile.h"
 #include "drawing/AutoDrawing.h"
 #include "drawing/DrawingRebuild.h"
