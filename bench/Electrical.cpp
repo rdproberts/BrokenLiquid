@@ -21,6 +21,12 @@ add("board.read-text", "Read a board with 500 parts and 1,000 pads", [](Run& r) 
     r.time([&] { file = board::read::readBoard(text); });
     r.check(bench::allPartsRead(file), "Missing parts or pads in the board file");
 });
+add("board.idf", "Write and read an IDF pair with 500 placements", [](Run& r) {
+    const auto original = bench::idfModel(109, 500);
+    board::idf::Design result;
+    r.time([&] { result = board::idf::read(board::idf::write(original)); });
+    r.check(result == original, "IDF records changed during exchange");
+});
 add("assembly.bom-length", "Group 1,000 cuts of ten kinds of stock", [](Run& r) {
     std::vector<assembly::BomLength> cuts;
     for (int i = 0; i < 1000; ++i) {

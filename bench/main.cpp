@@ -35,6 +35,7 @@
 #include "exchange/Share.h"
 #include "doc/Board.h"
 #include "bench/BoardRead.h"
+#include "bench/IdfModel.h"
 #include "doc/PartFile.h"
 #include "drawing/AutoDrawing.h"
 #include "drawing/DrawingRebuild.h"
