@@ -460,6 +460,7 @@ int info(const QString& in, bool selfContained) {
 } // namespace
 
 int main(int argc, char* argv[]) {
+    bl::python::allowNoDisplay();
     QGuiApplication app(argc, argv); // not only Core: drawings are painted
     QCoreApplication::setApplicationName(QString::fromLatin1(bl::kAppName));
     QCoreApplication::setOrganizationName(QString::fromLatin1(bl::kOrgName));

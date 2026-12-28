@@ -1,4 +1,4 @@
-# Before the first release
+# Before 1.0
 
 The initial scope (PLAN.md §12, Phases 0 to 8) is built, and Phase 8 met its exit criteria on
 2026-12-22. This is what is left before 1.0 is published. Add to it as things come up; take an item
@@ -8,18 +8,11 @@ Numbers are from the development PC, measured at the end of Phase 8 (`bench/resu
 
 ## 0. The first public version, 0.9.0
 
-A beta, published as an ordinary release so that the update check finds it. It needs less than 1.0:
+Published on 28 December 2026: a beta, as an ordinary release so that the update check finds it. It is
+unsigned, without ARM64 packages (never run on real hardware) and without a Mac version.
 
-- **The full sweep on what will be tagged** (section 3, steps 1 to 4), then `pre-release` merged into
-  `main`.
-- **First run of the release workflow** (PLAN.md §10.6, RELEASING.md step 6). It is written for
-  Windows and Linux x86-64 but has not run on GitHub yet: run it by hand, and try the packages it makes.
-- **A clean machine** (RELEASING.md step 5) for those packages.
-- **The tag, and the draft published** (RELEASING.md steps 6 to 8). The notes are in
-  `docs/releases/0.9.0.md`. Then the README and INSTALL.md lose their "coming soon", and an installed
-  copy is asked to look for updates once.
-
-It goes out unsigned, without ARM64 packages (never run on real hardware) and without a Mac version.
+- **A clean machine** (RELEASING.md step 5). Its packages were tried on the development PC, in Ubuntu
+  under WSL and on GitHub's machines, not on a Windows PC or a Linux desktop that never had BrokenLiquid.
 
 **macOS** comes after it, once there is a Mac to try it on: a hosted runner can build it, but nobody
 would have seen it run. To do: build presets and library triplets for Apple silicon and Intel, the
@@ -33,9 +26,9 @@ file types and icons, signing and notarising it, and the update of an installed 
   comes from the development desktop, and the budgets of §11.2 are for a mid-range laptop with
   integrated graphics. Run `scripts/bench.ps1` there, keep the result as
   `bench/results/reference-laptop.json`, and fix what misses a budget.
-- **Code signing** (PLAN.md §10.4, open decision 6). Choose the route, then sign the programs, the
-  DLLs and the installers through `BL_SIGN_COMMAND`. Every package built so far is unsigned, so
-  Windows warns before it runs.
+- **Code signing** (PLAN.md §10.4): decided on 28 December 2026 to leave the packages unsigned. Windows
+  warns before it runs them, and INSTALL.md says what to do. Should that change, `BL_SIGN_COMMAND` signs the
+  programs, the DLLs and the installers.
 - **Old files keep working** (release rule 1). There is no corpus of saved files yet. Save the
   benchmark parts, assemblies and drawings with 1.0, with their expected volume, face and edge
   counts, mate results and drawing views, and have `scripts/check.ps1` rebuild and compare them, so
@@ -63,6 +56,9 @@ file types and icons, signing and notarising it, and the update of an installed 
 
 ## 2. Worth doing before 1.0
 
+- **Closing during the start is lost.** The window shows before its first document is open, and the first
+  3D view then makes Qt create the native window anew: it is gone for a moment, and a click on its X before
+  that does nothing. A 3D view in the window before it is first shown avoids both.
 - **Rebuilds on a worker thread** with progress and Cancel (PLAN.md §11.5). A slow modelling step
   still holds up the window; for now Esc stops one that has run a second.
 - **The slowest acceptance models.** The threaded bolt and nut take about 5.1 s

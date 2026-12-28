@@ -79,6 +79,7 @@ public:
 
 int main(int argc, char* argv[]) {
     if (argc > 1 && std::strcmp(argv[1], "--headless") == 0) { // the rest of the line is the script's
+        bl::python::allowNoDisplay();
         QGuiApplication app(argc, argv);
         QCoreApplication::setApplicationName(QString::fromLatin1(bl::kAppName));
         QCoreApplication::setOrganizationName(QString::fromLatin1(bl::kOrgName));

@@ -5,7 +5,8 @@ step 6) or one PC does; the ARM64 packages are built on a PC.
 
 1. **Version.** Set it in `CMakeLists.txt` (`project(... VERSION ...)`) and `vcpkg.json`. SemVer:
    `1.2.3`. Versions below 1.0 are betas. Write what is new in `docs/releases/<version>.md`: it is the
-   text of the release, and what the app shows before it updates itself.
+   text of the release, and what the app shows before it updates itself. One line per paragraph:
+   GitHub shows every line break in it.
 2. **Checks.** `scripts/check.ps1 -All` (every test and benchmark) and `scripts/asan.ps1` have to pass, and the
    benchmarks have to have been run on the reference laptop (PLAN.md 11.5).
 3. **Files of earlier versions** still open: `tests/test_file_compat.cpp` covers one of every file
@@ -108,9 +109,8 @@ step 6) or one PC does; the ARM64 packages are built on a PC.
    the winget installer manifest against the published file. A maintainer can then submit
    the three validated manifests to the winget community repository under
    `manifests/b/BrokenLiquid/BrokenLiquid/<version>/`. Packaging never submits them.
-   With the first release, point the README's Windows button at
-   `releases/latest/download/BrokenLiquid-Setup.exe`, and take out the line under the buttons and the
-   note at the top of [INSTALL.md](INSTALL.md).
+   The README's Windows button and INSTALL.md download `BrokenLiquid-Setup.exe` of the latest release:
+   check both links from a browser that is not signed in.
 8. **Update feed.** The app's update check (off unless the user turned it on) reads the latest GitHub
    release: its tag is the version, its text what is shown. GitHub leaves drafts and releases marked as
    pre-release out of that, so a beta that people should be told about is published as an ordinary

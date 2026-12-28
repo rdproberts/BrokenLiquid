@@ -11,6 +11,10 @@ namespace bl::python {
 // in files. A window program that was started from a console writes there too.
 void print(const QString& text, bool error = false);
 
+// Before the application object: a Linux without a display (a server, a container) is no reason not to start, as
+// nothing is shown. Leaves QT_QPA_PLATFORM alone where it is set.
+void allowNoDisplay();
+
 // The part all programs without a window do first: the log, crash reports, no kernel chatter.
 void prepareHeadless();
 

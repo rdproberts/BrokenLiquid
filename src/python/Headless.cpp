@@ -56,6 +56,15 @@ void print(const QString& text, bool error) {
 #endif
 }
 
+void allowNoDisplay() {
+#ifdef Q_OS_LINUX
+    if (qEnvironmentVariableIsEmpty("QT_QPA_PLATFORM") && qEnvironmentVariableIsEmpty("DISPLAY") &&
+        qEnvironmentVariableIsEmpty("WAYLAND_DISPLAY")) {
+        qputenv("QT_QPA_PLATFORM", "offscreen");
+    }
+#endif
+}
+
 void prepareHeadless() {
     crash::install(paths::crashDumpDir());
     // Standard output belongs to the program's results.
