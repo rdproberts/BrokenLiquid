@@ -24,6 +24,7 @@
 #include "bench/CanvasFixture.h"
 #include "assembly/Urdf.h"
 #include "bench/BenchAssemblies.h"
+#include "spikes/copper/Fixture.h"
 #include "bench/Acceptance.h"
 #include "bench/BenchModels.h"
 #include "exchange/Share.h"

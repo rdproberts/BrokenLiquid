@@ -60,3 +60,17 @@ add("drawing.canvas-patch", "Move and repaint one of 5,000 items", [](Run& r) {
     r.time([&] { count = owner.repair(page, image); });
     r.check(count > 0 && count < 100 && image == owner.full(page), "Partial repaint differs from full page");
 });
+
+add("planar.copper", "Fill a 100 mm square around 2,000 pads of all shapes", [](Run& r) {
+    const copper::Pour trial(true);
+    planar::Area result;
+    r.time([&] { result = trial.fill(); });
+    r.check(result.area() > 0.5 * trial.board.area() && result.rings().size() > 100, "The copper is not what it was");
+});
+
+add("planar.tracks", "Join 10,000 track outlines into 100 rows", [](Run& r) {
+    const auto tracks = copper::tracks();
+    planar::Area result;
+    r.time([&] { result = planar::Area::join(tracks); });
+    r.check(copper::correctTracks(result), "Expected 100 continuous tracks");
+});

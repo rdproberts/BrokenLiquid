@@ -21,3 +21,7 @@ target_link_libraries(spike_mate_solver PRIVATE Eigen3::Eigen)
 bl_add_spike(spike_naming      naming/main.cpp)
 bl_add_spike(spike_sketch_solver sketch_solver/main.cpp)
 target_link_libraries(spike_sketch_solver PRIVATE bl::sketch)
+
+add_executable(spike_copper copper/main.cpp)
+target_link_libraries(spike_copper PRIVATE bl::planar)
+set_target_properties(spike_copper PROPERTIES AUTOMOC OFF FOLDER spikes)
