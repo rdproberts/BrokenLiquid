@@ -1,6 +1,7 @@
 #pragma once
 
 #include "kernel/Naming.h"
+#include "kernel/PackageBody.h"
 
 #include <QColor>
 #include <QMap>
@@ -76,6 +77,9 @@ nlohmann::json sceneJson(const Scene& scene);
 Scene sceneFrom(const nlohmann::json& j);
 using Appearances = QMap<QString, Appearance>;
 Appearances appearanceLibrary(const QString& path = {});
+// Of what the bodies of electronic parts are made, by kernel::PackageMaterial, and the colours of these.
+std::array<Appearance, kernel::kPackageMaterials> packageAppearances();
+std::array<kernel::Rgb, kernel::kPackageMaterials> packageColors();
 QString saveAppearance(const QString& name, const Appearance& a, const QString& path = {});
 
 } // namespace bl::doc

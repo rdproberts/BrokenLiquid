@@ -4121,6 +4121,10 @@ void MainWindow::runDemo(const QString& demo) {
         runBoardDemo();
         return;
     }
+    if (demo == QLatin1String("package-bodies")) {
+        runPackageDemo();
+        return;
+    }
     if (demo.startsWith(QLatin1String("connection-points"))) {
         runConnectionDemo(demo == QLatin1String("connection-points-panel"));
         return;

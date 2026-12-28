@@ -1,6 +1,6 @@
 // Footprints: worked out from package dimensions, checked, written and read.
 
-#include "board/Packages.h"
+#include "bench/PackageFixture.h"
 #include "drawing/Output.h"
 
 #include <QCoreApplication>
@@ -14,56 +14,13 @@
 
 using namespace bl;
 using namespace bl::board;
+using namespace bl::bench;
 using nlohmann::json;
 using planar::Area;
 
 namespace {
 
 constexpr Length operator""_mm(long double mm) { return static_cast<Length>(mm * 1e6L + (mm < 0 ? -0.5L : 0.5L)); }
-
-// Dimensions from the makers' drawings: CRCW chip resistors (Vishay 28773), DO-214AC (Vishay 88746), SOT-23, TSSOP-8 and
-// DFN 3x3 (Alpha & Omega PO-00001, PO-00003, PO-00136), M8.15, M16.3, Q48.7x7A, L32.5x5B, BJG100 and E8.3 (Renesas).
-Package chip(const char* name, Range length, Range width, Range ends, Range height) {
-    Package p;
-    p.name = name;
-    p.span = length, p.leadWidth = width, p.foot = ends, p.height = height;
-    return p;
-}
-Package leaded(PackageKind kind, const char* name, int pins, double pitch, Range span, Range foot, Range width, Range across, Range along, Range height) {
-    Package p;
-    p.name = name;
-    p.kind = kind, p.pins = pins, p.pitch = pitch;
-    p.span = span, p.foot = foot, p.leadWidth = width, p.bodyAcross = across, p.bodyAlong = along, p.height = height;
-    return p;
-}
-
-Package sma() { return leaded(PackageKind::Moulded, "SMA", 2, 0, {4.93, 5.28}, {0.76, 1.52}, {1.25, 1.65}, {3.99, 4.5}, {2.54, 2.79}, {1.98, 2.29}); }
-Package sot23() {
-    Package p = leaded(PackageKind::SmallOutline, "SOT-23", 6, 0.95, {2.6, 3.0}, {0.3, 0.6}, {0.3, 0.5}, {1.4, 1.8}, {2.8, 3.1}, {0.9, 1.25});
-    p.without = {"2", "4", "6"};
-    return p;
-}
-Package soic8() { return leaded(PackageKind::SmallOutline, "SOIC-8", 8, 1.27, {5.8, 6.2}, {0.4, 1.27}, {0.33, 0.51}, {3.8, 4.0}, {4.8, 5.0}, {1.35, 1.75}); }
-Package soic16() { return leaded(PackageKind::SmallOutline, "SOIC-16W", 16, 1.27, {10.0, 10.65}, {0.4, 1.27}, {0.33, 0.51}, {7.4, 7.6}, {10.1, 10.5}, {2.35, 2.65}); }
-Package tssop8() { return leaded(PackageKind::SmallOutline, "TSSOP-8", 8, 0.65, 6.4, {0.45, 0.75}, {0.19, 0.3}, {4.3, 4.5}, {2.9, 3.1}, 1.2); }
-Package lqfp48() { return leaded(PackageKind::Quad, "LQFP-48", 48, 0.5, 9.0, {0.45, 0.75}, {0.17, 0.27}, 7.0, 7.0, 1.6); }
-Package qfn32() {
-    Package p = leaded(PackageKind::NoLeadFour, "QFN-32", 32, 0.5, {4.95, 5.05}, {0.3, 0.5}, {0.18, 0.3}, {}, {}, {0.8, 1.0});
-    p.thermalAcross = p.thermalAlong = {3.15, 3.45};
-    return p;
-}
-Package dfn8() { return leaded(PackageKind::NoLeadTwo, "DFN-8", 8, 0.65, {2.9, 3.1}, {0.27, 0.37}, {0.35, 0.45}, {}, {2.9, 3.1}, {0.7, 0.8}); }
-Package bga100() { return leaded(PackageKind::BallGrid, "BGA-100", 100, 0.8, {}, {}, {0.419, 0.519}, {8.9, 9.1}, {8.9, 9.1}, {0.99, 1.19}); }
-Package dip8() {
-    Package p = leaded(PackageKind::DualInLine, "DIP-8", 8, 2.54, 7.62, {}, {0.356, 0.558}, {6.1, 7.11}, {9.01, 10.16}, 5.33);
-    p.leadThickness = {0.204, 0.355};
-    return p;
-}
-Package header(int pins, int columns = 1) {
-    Package p = leaded(PackageKind::Header, "Header", pins, 2.54, {}, {}, {0.62, 0.66}, {}, {}, 8.5);
-    p.pinsAcross = columns;
-    return p;
-}
 
 struct Case {
     Package package;
@@ -73,10 +30,10 @@ struct Case {
 };
 std::vector<Case> cases() {
     return {
-        {chip("0402", {0.9, 1.1}, {0.45, 0.55}, {0.1, 0.3}, {0.25, 0.35}), 0.573, 0.623, -0.486, 0, 1.50, 0.40, 0.60},
-        {chip("0603", {1.5, 1.7}, {0.7, 0.9}, {0.1, 0.5}, {0.35, 0.55}), 0.931, 0.945, -0.807, 0, 2.50, 0.70, 1.00},
-        {chip("0805", {1.9, 2.1}, {1.1, 1.4}, {0.15, 0.55}, {0.4, 0.6}), 0.981, 1.432, -0.982, 0, 2.80, 1.00, 1.45},
-        {chip("1206", {2.95, 3.15}, {1.45, 1.65}, {0.25, 0.65}, {0.5, 0.65}), 1.081, 1.695, -1.457, 0, 4.05, 1.75, 1.80},
+        {resistor0402(), 0.573, 0.623, -0.486, 0, 1.50, 0.40, 0.60},
+        {resistor0603(), 0.931, 0.945, -0.807, 0, 2.50, 0.70, 1.00},
+        {resistor0805(), 0.981, 1.432, -0.982, 0, 2.80, 1.00, 1.45},
+        {resistor1206(), 1.081, 1.695, -1.457, 0, 4.05, 1.75, 1.80},
         {sma(), 2.128, 1.874, -1.690, 0, 4.92, 1.88, 1.68, "the maker gives the least length of a pad and the greatest gap"},
         {sot23(), 1.566, 0.645, -1.229, 0.95, 3.20, 1.60, 0.80, "the maker's pads barely reach past the feet, for the closest boards"},
         {soic8(), 2.124, 0.659, -2.550, 1.905, 7.40, 3.00, 0.60},
@@ -85,6 +42,7 @@ std::vector<Case> cases() {
         {lqfp48(), 1.488, 0.300, -4.327, 2.75, 9.80, 6.60, 0.30, "the maker gives the heel more and the toe less"},
         {qfn32(), 0.620, 0.300, -2.352, 1.75, 5.40, 4.20, 0.23},
         {dfn8(), 0.673, 0.450, -1.336, 0.975, 3.21, 2.31, 0.45, "ours reach further under the body, for the shortest contacts"},
+        {smf(), 1.421, 1.324, -1.751, 0, 4.20, 1.60, 1.40, "the maker leaves no room for a fillet at the toe of the longest leads"},
     };
 }
 
@@ -108,43 +66,12 @@ template <class F> std::string reason(F&& f) {
 
 std::string faults(const Footprint& f) { return faultsOf(f).join("; ").toStdString(); }
 
-// Packages of all kinds and sizes, more than anybody has a drawing for here.
-std::vector<Package> many() {
-    std::vector<Package> all{sma(), sot23(), soic8(), soic16(), tssop8(), lqfp48(), qfn32(), dfn8(), bga100(), dip8(), header(1), header(2), header(5), header(40, 2), header(12, 3)};
-    for (const Case& c : cases()) {
-        all.push_back(c.package);
-    }
-    all.push_back(chip("0201", {0.57, 0.63}, {0.27, 0.33}, {0.1, 0.2}, 0.3));
-    all.push_back(chip("2512", {6.2, 6.5}, {3.0, 3.3}, {0.4, 0.8}, 0.7));
-    all.push_back(chip("LED", {1.5, 1.7}, {0.7, 0.9}, {0.2, 0.4}, 0.7));
-    all.back().polarised = true;
-    for (int pins = 4; pins <= 56; pins += 4) {
-        for (const auto& [pitch, width] : {std::pair(1.27, Range(0.33, 0.51)), std::pair(0.65, Range(0.19, 0.3)), std::pair(0.5, Range(0.17, 0.27)), std::pair(0.4, Range(0.13, 0.23))}) {
-            const double along = pins / 2 * pitch + 0.4;
-            all.push_back(leaded(PackageKind::SmallOutline, "SO", pins, pitch, {6.2, 6.6}, {0.45, 0.75}, width, {4.3, 4.5}, {along - 0.1, along + 0.1}, 1.2));
-        }
-        for (const auto& [pitch, width] : {std::pair(0.65, Range(0.25, 0.35)), std::pair(0.5, Range(0.18, 0.3)), std::pair(0.4, Range(0.15, 0.25))}) {
-            const double size = (pins / 4 - 1) * pitch + 1.5, pad = size - 1.7;
-            all.push_back(leaded(PackageKind::NoLeadFour, "QFN", pins, pitch, {size - 0.1, size + 0.1}, {0.3, 0.5}, width, {}, {}, 0.9));
-            if (pad > 0.3) {
-                all.back().thermalAcross = all.back().thermalAlong = {pad - 0.1, pad + 0.1};
-            }
-            const double body = (pins / 4 - 1) * pitch + 1.6;
-            all.push_back(leaded(PackageKind::Quad, "QFP", pins, pitch, {body + 1.8, body + 2.2}, {0.45, 0.75}, width, body, body, 1.6));
-        }
-    }
-    all.push_back(leaded(PackageKind::BallGrid, "BGA", 1156, 1.0, {}, {}, {0.5, 0.7}, 35.0, 35.0, 2.4));
-    all.push_back(leaded(PackageKind::BallGrid, "WLCSP", 8, 0.5, {}, {}, {0.23, 0.29}, 1.0, 2.0, 0.6));
-    all.back().pinsAcross = 2;
-    return all;
-}
-
 drawing::P2 mmOf(Point p) { return {planar::toMm(p.x), planar::toMm(p.y)}; }
 
 // The footprints of the cases in a row of cells, ten times as large.
 drawing::Display sheetOf(const std::vector<Package>& packages) {
-    drawing::Display sheet{420, 297, {}};
-    double x = 6, y = 291, row = 0;
+    drawing::Display sheet{420, 440, {}};
+    double x = 6, y = 434, row = 0;
     const auto outline = [&](const Area& area, Point at, drawing::Layer on, double scale, drawing::P2 to) {
         for (const auto& ring : area.rings()) {
             std::vector<drawing::P2> points;
@@ -189,6 +116,12 @@ TEST(BoardFootprints, PadsAreAsWorkedOutByHand) {
         near(one.at.x, c.x, "x");
         near(one.at.y, c.y, "y");
     }
+    // J leads: 0.6 mm outside, where they bend, and 0.2 mm inside.
+    const Pad rolled = pad(footprintOf(plcc44()), "1");
+    near(rolled.size.x, 2.475, "length");
+    near(rolled.size.y, 0.675, "width");
+    near(rolled.at.x, -8.206, "x");
+    near(rolled.at.y, 6.35, "y");
     // Balls of 0.469 mm less a fifth; the maker gives 0.365.
     const Pad ball = pad(footprintOf(bga100()), "A1");
     near(ball.size.x, 0.375, "ball");
@@ -261,13 +194,11 @@ TEST(BoardFootprints, NumbersGoRoundThePackage) {
     EXPECT_EQ(so7.pads.size(), 7);
     EXPECT_NEAR(at(so7, "7").y, 0.635, 1e-9);
     EXPECT_THROW(pad(so7, "6"), std::runtime_error);
-    Package tab = leaded(PackageKind::SmallOutline, "SOT-223", 4, 2.3, {6.7, 7.3}, {0.75, 1.15}, {0.6, 0.84}, {3.3, 3.7}, {6.3, 6.7}, 1.8);
-    tab.tab = {2.9, 3.15};
-    const auto sot223 = footprintOf(tab);
-    ASSERT_EQ(sot223.pads.size(), 4);
-    EXPECT_TRUE(at(sot223, "4").x > 0 && at(sot223, "4").y == 0.0 && pad(sot223, "4").size.y > 3.0_mm);
-    EXPECT_NEAR(at(sot223, "3").y, -2.3, 1e-9);
-    EXPECT_EQ(faults(sot223), "");
+    const auto tab = footprintOf(sot223());
+    ASSERT_EQ(tab.pads.size(), 4);
+    EXPECT_TRUE(at(tab, "4").x > 0 && at(tab, "4").y == 0.0 && pad(tab, "4").size.y > 3.0_mm);
+    EXPECT_NEAR(at(tab, "3").y, -2.3, 1e-9);
+    EXPECT_EQ(faults(tab), "");
 
     const auto bga = footprintOf(bga100());
     EXPECT_EQ(bga.pads.size(), 100);
@@ -340,7 +271,7 @@ class BoardFootprintDensity : public testing::TestWithParam<Density> {};
 INSTANTIATE_TEST_SUITE_P(All, BoardFootprintDensity, testing::Values(Density::Compact, Density::Normal, Density::Generous));
 
 TEST_P(BoardFootprintDensity, EveryFootprintPassesItsCheck) {
-    for (const Package& p : many()) {
+    for (const Package& p : manyPackages()) {
         const Footprint f = footprintOf(p, GetParam());
         ASSERT_EQ(faults(f), "") << p.name.toStdString() << " with " << p.pins << " pins, pitch " << p.pitch;
         ASSERT_EQ(footprintFrom(json::parse(toJson(f).dump())), f) << p.name.toStdString();
@@ -512,7 +443,7 @@ TEST(BoardFootprints, TheSheetLooksAsApproved) {
     for (const Case& c : cases()) {
         packages.push_back(c.package);
     }
-    packages.insert(packages.end(), {bga100(), dip8(), header(10, 2)});
+    packages.insert(packages.end(), {bga100(), dip8(), header(10, 2), plcc44(), do41(), film0207(), upright(6.3, 11.0, 2.5, 0.5)});
     const auto sheet = sheetOf(packages);
     for (const auto& item : sheet.items) {
         ASSERT_GT(item.box().y0, 2.0) << "the sheet is too small";

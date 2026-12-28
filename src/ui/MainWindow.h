@@ -355,6 +355,7 @@ private:
     void addBoardPage();
     void offerPreviews(); // or not, as chosen in Options
     void runBoardDemo();
+    void runPackageDemo(); // the 3D bodies of all kinds of packages, on their pads
     void runScriptDemo(const QString& demo);
     void runAssistantDemo(); // an assistant's client on a thread, through AssistantLink
     void runSheetDemo(const QString& demo, drawing::DrawingDocument& document);

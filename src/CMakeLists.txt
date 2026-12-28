@@ -68,6 +68,7 @@ add_library(bl_kernel STATIC
     kernel/Emboss.cpp        kernel/Emboss.h
     kernel/FaceIntegrals.cpp kernel/FaceIntegrals.h
     kernel/Mesher.cpp        kernel/Mesher.h
+    kernel/PackageBody.cpp   kernel/PackageBody.h
     kernel/MeshMender.cpp    kernel/MeshMender.h
     kernel/Overlap.cpp       kernel/Overlap.h
     kernel/Features.cpp      kernel/Features.h
