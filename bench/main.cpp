@@ -22,6 +22,7 @@
 #include "assembly/Interference.h"
 #include "assembly/StandardParts.h"
 #include "bench/CanvasFixture.h"
+#include "bench/CircuitFixture.h"
 #include "assembly/Urdf.h"
 #include "bench/BenchAssemblies.h"
 #include "spikes/copper/Fixture.h"
