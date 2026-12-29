@@ -1,6 +1,7 @@
 #include "kernel/ShapeInfo.h"
 
 #include "kernel/FaceIntegrals.h"
+#include "kernel/Faults.h"
 
 #include <BRepAdaptor_Curve.hxx>
 #include <BRepAdaptor_Surface.hxx>
@@ -18,6 +19,7 @@
 #include <NCollection_IndexedDataMap.hxx>
 #include <NCollection_List.hxx>
 #include <Standard_Failure.hxx>
+#include <Standard_ProgramError.hxx>
 #include <TopoDS.hxx>
 #include <BRepGProp.hxx>
 #include <BRepGProp_Vinert.hxx>
@@ -368,11 +370,26 @@ static MassProperties massOf(const TopoDS_Shape& shape, double densityGPerCm3) {
     return out;
 }
 
+// What `query` gives. On a Mac a fault in the modelling library is an exception too, as the other failures are.
+template <class Query>
+static auto faultsAsFailures(const Query& query) {
+#ifdef __APPLE__
+    decltype(query()) result{};
+    std::string what;
+    if (!catchingFaults([&] { result = query(); }, &what)) {
+        throw Standard_ProgramError(what.c_str());
+    }
+    return result;
+#else
+    return query();
+#endif
+}
+
 // The modelling library can throw on a badly damaged shape (an imported one, say): the shape is
 // then reported as not valid instead of the program ending.
 ShapeStats computeStats(const TopoDS_Shape& shape) {
     try {
-        return statsOf(shape);
+        return faultsAsFailures([&] { return statsOf(shape); });
     } catch (const Standard_Failure&) {
         ShapeStats s;
         s.valid = false;
@@ -382,11 +399,13 @@ ShapeStats computeStats(const TopoDS_Shape& shape) {
 
 double shapeVolume(const TopoDS_Shape& shape) {
     try {
-        GProp_GProps props;
-        if (!shape.IsNull()) {
-            volumeProperties(shape, props);
-        }
-        return props.Mass();
+        return faultsAsFailures([&] {
+            GProp_GProps props;
+            if (!shape.IsNull()) {
+                volumeProperties(shape, props);
+            }
+            return props.Mass();
+        });
     } catch (const Standard_Failure&) {
         return 0.0;
     }
@@ -394,11 +413,13 @@ double shapeVolume(const TopoDS_Shape& shape) {
 
 double shapeArea(const TopoDS_Shape& shape) {
     try {
-        GProp_GProps props;
-        if (!shape.IsNull()) {
-            surfaceProperties(shape, props);
-        }
-        return props.Mass();
+        return faultsAsFailures([&] {
+            GProp_GProps props;
+            if (!shape.IsNull()) {
+                surfaceProperties(shape, props);
+            }
+            return props.Mass();
+        });
     } catch (const Standard_Failure&) {
         return 0.0;
     }
@@ -406,7 +427,7 @@ double shapeArea(const TopoDS_Shape& shape) {
 
 std::array<double, 6> shapeBounds(const TopoDS_Shape& shape) {
     try {
-        return shape.IsNull() ? std::array<double, 6>{} : boxOf(shape);
+        return shape.IsNull() ? std::array<double, 6>{} : faultsAsFailures([&] { return boxOf(shape); });
     } catch (const Standard_Failure&) {
         return {};
     }
@@ -414,7 +435,7 @@ std::array<double, 6> shapeBounds(const TopoDS_Shape& shape) {
 
 GeometryCheck checkGeometry(const TopoDS_Shape& shape, double smallEdge) {
     try {
-        return checkOf(shape, smallEdge);
+        return faultsAsFailures([&] { return checkOf(shape, smallEdge); });
     } catch (const Standard_Failure& e) {
         GeometryCheck out;
         out.valid = false;

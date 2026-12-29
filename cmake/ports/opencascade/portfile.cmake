@@ -1,4 +1,12 @@
 string(REPLACE "." "_" VERSION_STR "V${VERSION}")
+
+# A shape number in a damaged BREP file led outside of the list of shapes, and whatever was there was written to.
+# The fault is in the readers of every system, but the patch has only been tried on a Mac so far.
+set(MAC_PATCHES "")
+if(VCPKG_TARGET_IS_OSX)
+    set(MAC_PATCHES 0008-check-shape-numbers-in-brep-files.patch)
+endif()
+
 vcpkg_from_github(
     OUT_SOURCE_PATH SOURCE_PATH
     REPO Open-Cascade-SAS/OCCT
@@ -13,6 +21,7 @@ vcpkg_from_github(
         0005-drop-bin-letter.patch
         0006-rounds-at-corners.patch
         0007-wide-lines-in-core-profile.patch
+        ${MAC_PATCHES}
 )
 
 if (VCPKG_LIBRARY_LINKAGE STREQUAL "dynamic")

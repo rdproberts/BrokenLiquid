@@ -1,0 +1,43 @@
+diff --git a/src/ModelingData/TKBRep/BRepTools/BRepTools_ShapeSet.cxx b/src/ModelingData/TKBRep/BRepTools/BRepTools_ShapeSet.cxx
+index a6b067e..5a2a247 100644
+--- a/src/ModelingData/TKBRep/BRepTools/BRepTools_ShapeSet.cxx
++++ b/src/ModelingData/TKBRep/BRepTools/BRepTools_ShapeSet.cxx
+@@ -1176,7 +1176,10 @@ void BRepTools_ShapeSet::ReadGeometry(const TopAbs_ShapeEnum T,
+       {
+         // only triangulation
+         IS >> s;
+-        myBuilder.UpdateFace(TopoDS::Face(S), myTriangulations.FindKey(s));
++        if (s > 0 && s <= myTriangulations.Extent())
++        {
++          myBuilder.UpdateFace(TopoDS::Face(S), myTriangulations.FindKey(s));
++        }
+       }
+       //    else pos = IS.tellg();
+ 
+diff --git a/src/ModelingData/TKBRep/TopTools/TopTools_ShapeSet.cxx b/src/ModelingData/TKBRep/TopTools/TopTools_ShapeSet.cxx
+index 3bc065b..b166d2e 100644
+--- a/src/ModelingData/TKBRep/TopTools/TopTools_ShapeSet.cxx
++++ b/src/ModelingData/TKBRep/TopTools/TopTools_ShapeSet.cxx
+@@ -28,6 +28,7 @@
+ #include <TopoDS_Shape.hxx>
+ #include <TopTools_ShapeSet.hxx>
+ #include <Standard_Assert.hxx>
++#include <Standard_OutOfRange.hxx>
+ 
+ #include <BRep_TFace.hxx>
+ 
+@@ -858,7 +859,13 @@ void TopTools_ShapeSet::Read(TopoDS_Shape& S, Standard_IStream& IS, const int nb
+   }
+   else
+   {
+-    S = myShapes(nbshapes - atoi(buffer + 1) + 1);
++    // Read from the file: in a damaged one it may lead outside of the shapes read so far.
++    const int anIndex = nbshapes - atoi(buffer + 1) + 1;
++    if (anIndex < 1 || anIndex > myShapes.Extent())
++    {
++      throw Standard_OutOfRange("TopTools_ShapeSet::Read() - no shape of this number");
++    }
++    S = myShapes(anIndex);
+     switch (buffer[0])
+     {
+ 

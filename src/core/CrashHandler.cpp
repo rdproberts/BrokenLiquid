@@ -185,6 +185,11 @@ void onFault(int signal, siginfo_t* info, void*) {
         }
     }
     g_crashing = 1;
+#ifdef __APPLE__
+    // SA_RESETHAND is lost once the handler has been saved and put back (kernel/Faults.h): macOS leaves it out of
+    // what sigaction() tells. The fault would come back here and wait above for ever.
+    std::signal(signal, SIG_DFL);
+#endif
     const std::time_t now = std::time(nullptr);
     std::tm t{};
     localtime_r(&now, &t);
