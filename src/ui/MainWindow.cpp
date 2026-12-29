@@ -4173,8 +4173,8 @@ void MainWindow::runDemo(const QString& demo) {
         runPackageDemo();
         return;
     }
-    if (demo.startsWith(QLatin1String("connection-points"))) {
-        runConnectionDemo(demo == QLatin1String("connection-points-panel"));
+    if (demo.startsWith(QLatin1String("connection-points")) || demo.startsWith(QLatin1String("find-pins"))) {
+        runConnectionDemo(demo);
         return;
     }
     if (demo.startsWith(QLatin1String("home-ai"))) { // no model yet; -model: with one; -send: and what it makes
@@ -6378,7 +6378,8 @@ void MainWindow::runSmokeTest(const QString& pngPath, const QString& requested) 
                                demo.startsWith(QLatin1String("sweep")) || demo.startsWith(QLatin1String("loft")) ||
                                demo.startsWith(QLatin1String("assembly")) || demo.startsWith(QLatin1String("drawing")) ||
                                demo.startsWith(QLatin1String("python")) || demo.startsWith(QLatin1String("save")) ||
-                               demo.startsWith(QLatin1String("assistant")) || demo.startsWith(QLatin1String("connection"));
+                               demo.startsWith(QLatin1String("assistant")) || demo.startsWith(QLatin1String("connection")) ||
+                               demo.startsWith(QLatin1String("find-pins"));
             const bool assembly = demo.startsWith(QLatin1String("assembly")) || demo.startsWith(QLatin1String("drawing-assembly"));
             if (assembly && !m_activeView) {
                 openDemoAssembly(demo == QLatin1String("assembly-motion"));

@@ -36,6 +36,7 @@ public:
     // For the smoke test / scripting.
     enum Box { First, Last, Out, Up, BoxCount };
     void setActiveBox(Box box);
+    void findPins(bool demo = false);
     // Picks a sub-shape of a body for the active box, as if clicked.
     bool pickShape(const QUuid& body, const TopoDS_Shape& shape);
     void setPins(int perRow, int rows, doc::PinOrder order = doc::PinOrder::AlongRows);
@@ -49,6 +50,7 @@ private:
     void addPins();
     void updateBoxes();
     void changed(); // works out what was not chosen by hand, and previews
+    doc::ConnectionParams resolvedPins() const;
     void preview();
     void finish();
     doc::PartModel applied(QUuid* featureId) const;

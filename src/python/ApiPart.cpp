@@ -184,6 +184,7 @@ PyFeature add(const PyPart& part, doc::Feature f, const std::string& name) {
             }
             return true;
         });
+    if (!part.part().editError().isEmpty()) fail(part.part().editError());
     return {part, f.id};
 }
 

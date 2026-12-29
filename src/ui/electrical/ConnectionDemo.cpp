@@ -13,13 +13,16 @@
 #include <TopoDS.hxx>
 #include <TopoDS_Compound.hxx>
 
+#include <QTimer>
+
 #include <spdlog/spdlog.h>
 
 namespace bl::ui {
 
 // A header of 2 x 8 pins as a supplier's file gives it, with a ring beside it: the pins from two clicks and a count, and
 // the ring as a clip.
-void MainWindow::runConnectionDemo(bool stopInPanel) {
+void MainWindow::runConnectionDemo(const QString& demo) {
+    const bool stopInPanel = demo == QLatin1String("connection-points-panel"), find = demo.startsWith(QLatin1String("find-pins"));
     constexpr double kPitch = 2.54, kWide = 0.64;
     TopoDS_Compound header;
     BRep_Builder builder;
@@ -34,6 +37,10 @@ void MainWindow::runConnectionDemo(bool stopInPanel) {
     }
     const TopoDS_Shape ring = BRepPrimAPI_MakeTorus(gp_Ax2(gp_Pnt(28, 5, kPitch), gp::DX()), 4.0, 1.0).Shape();
     doc::Document* d = activeDocument();
+    if (!d || !m_activeView) {
+        spdlog::error("Connector demo needs a part");
+        return;
+    }
     d->transact(tr("Import"), [&](doc::PartModel& m) {
         doc::addImport(m, header, tr("Header"), QStringLiteral("header-2x8.step"), {});
         doc::addImport(m, ring, tr("Ring"), QStringLiteral("ring.step"), {});
@@ -53,6 +60,21 @@ void MainWindow::runConnectionDemo(bool stopInPanel) {
     };
     startCommand(std::make_unique<ConnectionCommand>(*this, doc::ConnectionKind::Pins));
     auto* command = dynamic_cast<ConnectionCommand*>(m_command.get());
+    if (find && command) {
+        if (demo == QLatin1String("find-pins-list")) {
+            QTimer::singleShot(0, this, [this] {
+                if (auto* running = dynamic_cast<ConnectionCommand*>(m_command.get())) running->findPins();
+            });
+            return;
+        }
+        command->findPins(true);
+        finishCommand(true);
+        const auto& found = d->model().connections;
+        spdlog::info("demo find-pins: {} connections, {} pins", found.size(),
+                     found.empty() ? 0 : found.front().pins.size());
+        m_activeView->viewer()->fitAll();
+        return;
+    }
     if (!command || !command->pickShape(body.id, endOf(pin(0, 0))) || !command->pickShape(body.id, endOf(pin(7, 1)))) {
         spdlog::error("demo connection-points: picks refused");
         return;

@@ -1,4 +1,5 @@
 #include "doc/PartFile.h"
+#include "doc/PointFile.h"
 
 #include "bl/Version.h"
 #include "doc/Archive.h"
@@ -256,6 +257,8 @@ void connectionJson(json& j, const ConnectionParams& p) {
     putPlace(j["corner"], p.corner);
     j["order"] = pinOrderNames[static_cast<size_t>(p.order)];
     j["first"] = p.firstNumber;
+    for (const auto& s : p.seats) j["seats"].push_back({s.row, s.column, s.offset});
+    if (p.onEnds) j["onEnds"] = true;
     j["pins"] = json::array();
     for (const PinData& pin : p.pins) {
         json one = json::object();
@@ -284,6 +287,9 @@ ConnectionParams connectionFrom(const json& j) {
     const auto order = std::ranges::find(pinOrderNames, j.value("order", std::string(pinOrderNames[0])));
     p.order = order == pinOrderNames.end() ? PinOrder::AlongRows : static_cast<PinOrder>(order - pinOrderNames.begin());
     p.firstNumber = j.value("first", 1);
+    for (const auto& s : j.value("seats", json::array()))
+        p.seats.push_back({s.at(0).get<int>(), s.at(1).get<int>(), s.at(2).get<std::array<double, 3>>()});
+    p.onEnds = j.value("onEnds", false);
     for (const json& pin : j.value("pins", json::array())) {
         p.pins.push_back({qstr(pin, "number"), qstr(pin, "name"), qstr(pin, "signal")});
     }
@@ -447,6 +453,14 @@ kernel::PieceMarks marksFrom(const json& feature) {
 
 } // namespace
 
+nlohmann::json pointRecord(const ConnectionParams& params) {
+    nlohmann::json j;
+    connectionJson(j, params);
+    return j;
+}
+
+ConnectionParams readPointRecord(const nlohmann::json& record) { return connectionFrom(record); }
+
 bool savePart(const PartModel& part, const QString& path, QString* error, const QByteArray& thumbnail, bool plainText, bool withBuild) {
     std::optional<PartModel> base;
     if (const auto* row = configuration(part, part.activeConfiguration); row && !row->cells.empty()) {
@@ -454,6 +468,12 @@ bool savePart(const PartModel& part, const QString& path, QString* error, const 
         restoreBase(*base);
     }
     const auto& m = base ? *base : part;
+    // Points kept beside this very file are not in it, nor counted.
+    const auto isSeparateHere = [&path](const Feature& f) { return isSeparate(f, path); };
+    const auto counted = [&](int count, ConnectionKind kind) {
+        const auto separate = std::ranges::count_if(m.features, [&](const Feature& f) { return isSeparateHere(f) && f.connection.kind == kind; });
+        return std::max(0, count - static_cast<int>(separate));
+    };
     json model;
     if (m.configurations.size() != 1 || m.activeConfiguration != QStringLiteral("Default") ||
         !m.configurations.front().cells.empty()) {
@@ -516,7 +536,7 @@ bool savePart(const PartModel& part, const QString& path, QString* error, const 
                          {"loft", m.loftCount}, {"loftCut", m.loftCutCount},
                          {"axis", m.axisCount}, {"point", m.pointCount},
                          {"combine", m.combineCount}, {"move", m.moveCount}, {"csys", m.csysCount},
-                         {"connection", m.connectionCount}, {"clip", m.clipCount}};
+                         {"connection", counted(m.connectionCount, ConnectionKind::Pins)}, {"clip", counted(m.clipCount, ConnectionKind::Clip)}};
     for (size_t i = 0; i < primitiveNames.size(); ++i) {
         model["counters"][primitiveKey(i)] = m.primitiveCounts[i];
     }
@@ -562,11 +582,13 @@ bool savePart(const PartModel& part, const QString& path, QString* error, const 
     }
     if (m.boardCount) model["counters"]["board"] = m.boardCount;
     if (m.routeCount) model["counters"]["route"] = m.routeCount;
-    model["rollback"] = m.rollback;
+    const auto bar = m.features.begin() + std::clamp(m.rollback, 0, static_cast<int>(m.features.size()));
+    model["rollback"] = m.rollback - static_cast<int>(std::count_if(m.features.begin(), bar, isSeparateHere));
 
     std::vector<std::pair<QString, QByteArray>> shapes;
     json features = json::array();
     for (const Feature& f : m.features) {
+        if (isSeparateHere(f)) continue;
         json j{{"id", idOf(f.id)}, {"name", str(f.name)}, {"suppressed", f.suppressed}};
         if (!f.body.isNull()) {
             j["body"] = idOf(f.body);
@@ -1384,7 +1406,7 @@ bool savePart(const PartModel& part, const QString& path, QString* error, const 
             return false;
         }
         spdlog::info("saved part {} as text ({} features)", path.toStdString(), m.features.size());
-        return true;
+        return savePoints(m, path, error);
     }
     ArchiveEntries entries{{QStringLiteral("manifest.json"), QByteArray::fromStdString(manifest.dump(2))},
                            {QStringLiteral("model.json"), QByteArray::fromStdString(model.dump(1))}};
@@ -1393,7 +1415,8 @@ bool savePart(const PartModel& part, const QString& path, QString* error, const 
     if (!thumbnail.isEmpty()) {
         entries.emplace_back(QString::fromLatin1(kThumbnailEntry), thumbnail);
     }
-    if (withBuild && !base) { // a configuration's sizes are not those the file has
+    // The cache must describe exactly the features stored in this file.
+    if (withBuild && !base && features.size() == m.features.size()) {
         if (const QByteArray built = packBuild(part, entries[1].second); !built.isEmpty()) {
             entries.emplace_back(QString::fromLatin1(kBuiltEntry), built);
         }
@@ -1402,7 +1425,7 @@ bool savePart(const PartModel& part, const QString& path, QString* error, const 
         return false;
     }
     spdlog::info("saved part {} ({} features)", path.toStdString(), m.features.size());
-    return true;
+    return savePoints(m, path, error);
 }
 
 std::optional<std::map<QString, QByteArray>> readPartEntries(const QString& path) {
@@ -2322,6 +2345,7 @@ LoadedPart loadPart(const QString& path) {
             }
         }
         unpackBuild(m, entry(QString::fromLatin1(kBuiltEntry)), entry(QStringLiteral("model.json")));
+        loadPoints(m, path);
         out.ok = true;
     } catch (const std::exception& e) {
         spdlog::warn("cannot read part {}: {}", path.toStdString(), e.what());

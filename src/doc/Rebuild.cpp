@@ -4,6 +4,7 @@
 #include "doc/Configurations.h"
 #include "doc/BoardShape.h"
 #include "doc/Connection.h"
+#include "doc/FindPins.h"
 #include "doc/Route.h"
 #include "doc/Fitting.h"
 #include "doc/Equations.h"
@@ -3096,6 +3097,13 @@ void buildConnection(Feature& f, BuildState& state) {
     if (const QString twice = numberedTwice(*built); !twice.isEmpty()) {
         f.state = FeatureState::Warning;
         f.message = tr("More than one pin has the number %1.").arg(twice);
+    }
+    if (f.connection.onEnds) { // the model may be another version of a bought part by now
+        if (auto missing = missingPins(*built, state); !missing.isEmpty()) {
+            f.state = FeatureState::Warning;
+            if (!f.message.isEmpty()) f.message += '\n';
+            f.message += missing;
+        }
     }
     built->id = f.id;
     state.connections.push_back(std::move(*built));

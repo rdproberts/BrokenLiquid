@@ -1,6 +1,8 @@
 #include "python/Api.h"
 
 #include "doc/Connection.h"
+#include "doc/FindPins.h"
+#include "doc/PointFile.h"
 #include "doc/Rebuild.h"
 
 #include <BRepAdaptor_Curve.hxx>
@@ -22,6 +24,15 @@ const doc::BuildState& stateFor(const doc::PartModel& m) {
     static const doc::BuildState empty;
     const size_t index = m.rollback >= 0 ? static_cast<size_t>(m.rollback) : m.features.size();
     return index > 0 && index <= m.features.size() && m.features[index - 1].after ? *m.features[index - 1].after : empty;
+}
+
+void beside(const PyPart& part, doc::ConnectionParams& p) {
+    const auto& state = stateFor(part.part().model());
+    p.beside = part.part().filePath();
+    if (!doc::pointSource(p.beside)) throw Error("Open a saved part or a STEP file to store points separately.");
+    if (!doc::fix(p.at, state) || !doc::fix(p.corner, state) || !doc::fix(p.out, state) || !doc::fix(p.up, state))
+        throw Error("The positions or directions could not be found.");
+    p.onEnds = doc::onPinEnds(p, state);
 }
 
 template <class T>
@@ -171,10 +182,44 @@ void defineConnections(py::module_& m, py::class_<PyPart, PyDocument>& cls,
             return "<Connection '" + c.name + "'" + (c.built.pins.empty() ? "" : ", " + std::to_string(c.built.pins.size()) + " pins") + ">";
         });
 
+    cls.def("find_pins", [](const PyPart& part) {
+        py::list result;
+        for (const auto& group : doc::findPins(stateFor(part.part().model()))) {
+            py::list positions;
+            for (auto& end : group.ends) positions.append(tupleOf(end.at.XYZ()));
+            result.append(py::dict("index"_a = py::len(result), "count"_a = group.ends.size(),
+                "rows"_a = group.rows, "columns"_a = group.columns, "pitch"_a = group.pitch,
+                "size"_a = group.size, "round"_a = group.round, "hole"_a = group.hole, "ring"_a = group.ring,
+                "direction"_a = tupleOf(group.out.XYZ()), "positions"_a = positions));
+        }
+        return result;
+    }, "Suggest groups of pin faces or holes. Each dictionary gives the index, positions, direction, size and pitch in mm. "
+       "Does not add points. Ask again after changing the shape.")
+    .def("use_pin_group", [add](const PyPart& part, int index, const std::vector<int>& omit, bool reverse,
+                                 const std::string& numbering, int first, bool separate, const std::string& name) {
+        auto groups = doc::findPins(stateFor(part.part().model()));
+        if (index < 0 || size_t(index) >= groups.size()) throw Error("Choose a group from find_pins().");
+        const auto order = std::ranges::find(doc::pinOrderNames, numbering);
+        if (order == doc::pinOrderNames.end()) throw Error("Choose rows, zigzag or around for numbering.");
+        doc::Feature f;
+        f.type = doc::FeatureType::Connection;
+        try {
+            f.connection = groups[size_t(index)].take(omit, reverse, doc::PinOrder(order - doc::pinOrderNames.begin()));
+        } catch (const std::invalid_argument& e) {
+            throw Error(e.what());
+        }
+        f.connection.firstNumber = first;
+        if (separate) beside(part, f.connection);
+        return add(part, std::move(f), name);
+    }, "index"_a, py::kw_only(), "omit"_a = std::vector<int>{}, "reverse"_a = false,
+       "numbering"_a = "rows", "first_number"_a = 1, "separate"_a = false, "name"_a = "",
+       "Accept a find_pins() group. omit lists zero-based indices in positions. reverse flips the wire direction. "
+       "Use separate=True to keep the points beside the source part or STEP file, or in your folder if read-only.");
+
     cls.def("connection_point", [add](const PyPart& part, const py::object& at, const py::object& direction, const py::object& up,
                                       const py::object& last, std::optional<int> perRow, int rows, const std::string& numbering,
                                       int firstNumber, const py::object& pins, const py::object& straight, std::optional<bool> follow,
-                                      const std::string& name) {
+                                      const std::string& name, bool separate) {
         doc::Feature f;
         f.type = doc::FeatureType::Connection;
         doc::ConnectionParams& p = f.connection;
@@ -199,18 +244,22 @@ void defineConnections(py::module_& m, py::class_<PyPart, PyDocument>& cls,
         p.firstNumber = firstNumber;
         p.straight = lengthOf(straight, part.get().units());
         direct(part, p, direction, up, picked, follow);
+        if (separate) beside(part, p);
+        if (!last.is_none() && p.at.kind == doc::PointKind::Coordinates &&
+            p.corner.kind == doc::PointKind::Coordinates && (picked->isSet() || separate))
+            doc::measurePins(p, stateFor(part.part().model()));
         return add(part, std::move(f), name);
     }, "at"_a, "direction"_a = py::none(), py::kw_only(), "up"_a = py::none(), "last"_a = py::none(), "per_row"_a = py::none(),
        "rows"_a = 1, "numbering"_a = "rows", "first_number"_a = 1, "pins"_a = py::none(), "straight"_a = 5.0,
-       "follow"_a = py::none(), "name"_a = "",
+       "follow"_a = py::none(), "name"_a = "", "separate"_a = false,
        "Says where wires go into a connector, at a face, an edge, a reference point or (x, y, z). direction is the way they "
        "leave (from the face or edge if not given), up squares the pins up. For more pins give the one in the far corner as "
        "last, how many a row has and how many rows: numbering=\"rows\" counts row by row, \"zigzag\" from row to row, "
        "\"around\" there and back like a chip. pins is a list with the name of each, or dicts with number, name and signal. "
        "straight is how far a wire runs straight before it bends. follow=False keeps the numbers when the model changes; "
-       "that is what happens on a body from a file unless follow=True.")
+       "that is what happens on a body from a file unless follow=True. separate=True saves the points outside the source file.")
     .def("clip_point", [add](const PyPart& part, const py::object& at, const py::object& direction, const py::object& up,
-                             const py::object& largest, const py::object& straight, std::optional<bool> follow, const std::string& name) {
+                             const py::object& largest, const py::object& straight, std::optional<bool> follow, const std::string& name, bool separate) {
         doc::Feature f;
         f.type = doc::FeatureType::Connection;
         doc::ConnectionParams& p = f.connection;
@@ -220,11 +269,12 @@ void defineConnections(py::module_& m, py::class_<PyPart, PyDocument>& cls,
         p.straight = lengthOf(straight, part.get().units());
         p.largest = largest.is_none() ? roundness(at) : lengthOf(largest, part.get().units());
         direct(part, p, direction, up, picked, follow);
+        if (separate) beside(part, p);
         return add(part, std::move(f), name);
     }, "at"_a, "direction"_a = py::none(), py::kw_only(), "up"_a = py::none(), "largest"_a = py::none(), "straight"_a = 5.0,
-       "follow"_a = py::none(), "name"_a = "",
+       "follow"_a = py::none(), "name"_a = "", "separate"_a = false,
        "Says where wires pass through a clip. largest is the thickest bundle it holds: the diameter of the round face or edge "
-       "given, unless you say another.")
+       "given, unless you say another. separate=True saves the clip outside the source file.")
     .def("set_pins", [](const PyPart& part, const PyFeature& feature, const py::object& pins) {
         if (!(feature.part == part) || feature.get().type != doc::FeatureType::Connection ||
             feature.get().connection.kind == doc::ConnectionKind::Clip) {
@@ -234,10 +284,10 @@ void defineConnections(py::module_& m, py::class_<PyPart, PyDocument>& cls,
         if (static_cast<int>(data.size()) > doc::pinCount(feature.get().connection)) {
             throw Error("There are more names than pins.");
         }
-        part.part().transact(QObject::tr("Pins of %1").arg(feature.get().name), [&](doc::PartModel& model) {
+        if (!part.part().transact(QObject::tr("Pins of %1").arg(feature.get().name), [&](doc::PartModel& model) {
             model.feature(feature.id)->connection.pins = data;
             return true;
-        });
+        }) && !part.part().editError().isEmpty()) fail(part.part().editError());
     }, "connection"_a, "pins"_a, "Names the pins of a connection point again, as pins does in connection_point().")
     .def_property_readonly("connections", [](const PyPart& part) {
         const doc::PartModel& model = part.part().model();

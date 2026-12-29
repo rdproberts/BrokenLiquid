@@ -2,6 +2,7 @@
 
 #include "doc/Configurations.h"
 #include "doc/Equations.h"
+#include "doc/PointFile.h"
 #include "doc/Rebuild.h"
 
 #include <spdlog/spdlog.h>
@@ -51,6 +52,20 @@ bool sameModel(const PartModel& a, const PartModel& b) {
     return true;
 }
 
+// A separate save must never dismiss a pending change to the part itself.
+bool onlySeparate(const PartModel& before, const PartModel& after, const QString& path) {
+    if (path.isEmpty()) return false;
+    auto separate = [&](const Feature& f) {
+        return isSeparate(f, path);
+    };
+    if (!std::ranges::any_of(before.features, separate) && !std::ranges::any_of(after.features, separate))
+        return false;
+    auto a = before, b = after;
+    std::erase_if(a.features, separate);
+    std::erase_if(b.features, separate);
+    return sameModel(a, b);
+}
+
 } // namespace
 
 // Undo steps further back than this keep only what the part is made from; going back to one
@@ -79,12 +94,14 @@ bool Document::transact(const QString& label, const std::function<bool(PartModel
         return false;
     }
     emit checkingEdit(next, m_editError);
-    if (!m_editError.isEmpty()) {
+    if (!m_editError.isEmpty() || !syncPoints(m_model, next, filePath(), m_editError)) {
         emit editRefused(m_editError);
         return false;
     }
     spdlog::debug("transaction '{}' on {}", label.toStdString(), title().toStdString());
+    const bool saved = m_history.isClean() && onlySeparate(m_model, next, filePath());
     m_history.push(label.toStdString(), m_model, next);
+    if (saved) m_history.setClean();
     setModel(std::move(next));
     emit historyChanged();
     return true;
@@ -94,7 +111,16 @@ void Document::undo() {
     if (!canUndo()) {
         return;
     }
-    restore(m_history.undo());
+    const bool clean = m_history.isClean();
+    const auto& step = m_history.undo();
+    if (syncPoints(m_model, step, filePath(), m_editError)) {
+        const bool saved = clean && onlySeparate(m_model, step, filePath());
+        restore(step);
+        if (saved) m_history.setClean();
+    } else {
+        m_history.redo();
+        emit editRefused(m_editError);
+    }
     emit historyChanged();
 }
 
@@ -102,7 +128,16 @@ void Document::redo() {
     if (!canRedo()) {
         return;
     }
-    restore(m_history.redo());
+    const bool clean = m_history.isClean();
+    const auto& step = m_history.redo();
+    if (syncPoints(m_model, step, filePath(), m_editError)) {
+        const bool saved = clean && onlySeparate(m_model, step, filePath());
+        restore(step);
+        if (saved) m_history.setClean();
+    } else {
+        m_history.undo();
+        emit editRefused(m_editError);
+    }
     emit historyChanged();
 }
 
