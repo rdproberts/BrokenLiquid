@@ -351,6 +351,16 @@ add("electrical.open", "Open a wiring project with 5,000 wires", [](Run& r) {
     r.check(d && d->project().wires.size() == 5000 && d->connections().groups.size() == 100,
             "The wiring project lost wires or signals");
 });
+add("electrical.symbol", "Arrange and check a 100-pin symbol", [](Run& r) {
+    bool ok = false;
+    r.time([&] {
+        auto table = electrical::pinTable("Number,Name,Kind\n1-50,D,in\n51-100,Q,out");
+        auto symbol = electrical::fromPins("Register", table);
+        ok = symbol.units.size() == 1 && symbol.units[0].pins.size() == 100 && electrical::faultsOf(symbol).isEmpty();
+    });
+    r.check(ok, "The pin table lost a pin or failed the symbol check");
+});
+
 add("electrical.signals", "Move one end and find signals for 5,000 wires", [](Run& r) {
     const auto project = bench::wiringProject();
     electrical::Connections result;

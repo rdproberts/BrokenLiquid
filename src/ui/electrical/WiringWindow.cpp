@@ -218,10 +218,12 @@ void MainWindow::showElectrical() {
         a->setVisible(offer);
         a->setEnabled(d != nullptr);
     }
+    offerSymbolEditor();
     if (changed) refreshCommandSearch();
     if (offer && m_electricalTab < 0) {
         m_electricalTab = m_commandBar->addTab(tr("Electrical"));
         m_commandBar->addGroup(m_electricalTab, {"file.new.electrical", "electrical.device", "electrical.link"});
+        m_commandBar->addGroup(m_electricalTab, {"electrical.symbol"});
     }
     m_commandBar->setTabVisible(m_electricalTab, offer);
     if (d && !m_wiringTree) {

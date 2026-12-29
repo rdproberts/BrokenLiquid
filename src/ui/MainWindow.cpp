@@ -515,6 +515,7 @@ void MainWindow::registerCommands() {
     command("file.new.board", tr("New Circuit Board (Preview)"), "new-board", QKeySequence(),
             tr("Start a circuit board. Not finished yet: its files may not open in later versions"), [this] { newBoard(); });
     registerSchematic();
+    registerSymbolEditor();
     command("file.makeDrawing", tr("Make Drawing"), "make-drawing", QKeySequence(),
             tr("Make a drawing of this part or assembly"), [this] { makeDrawing(); });
     command("file.open", tr("Open…"), "open", QKeySequence::Open,
@@ -1284,7 +1285,7 @@ void MainWindow::buildMenus() {
                    "tools.console", "tools.runScript", "tools.runAgain"});
     m_pluginMenu = tools->addMenu(icon(QStringLiteral("addon"), tr("Plugins")), tr("Plugins"));
     addAll(m_pluginMenu, {"tools.pluginFolder", "tools.pluginsAgain"});
-    addAll(tools, {nullptr, "tools.options"});
+    addAll(tools, {"electrical.symbol", nullptr, "tools.options"});
 
     QMenu* help = menuBar()->addMenu(tr("&Help"));
     QMenu* tutorials = new QMenu(tr("Tutorials"), help);
@@ -1468,7 +1469,7 @@ void MainWindow::buildCommandBar() {
 
     m_boardTab = m_commandBar->addTab(tr("Circuit (Preview)"));
     m_commandBar->addGroup(m_boardTab, {"board.layout"});
-    m_commandBar->addGroup(m_boardTab, {"board.place"});
+    m_commandBar->addGroup(m_boardTab, {"board.place", "electrical.symbol"});
     m_commandBar->addGroup(m_boardTab, {"board.turn", "board.mirror", "board.edit"});
     m_commandBar->addGroup(m_boardTab, {"board.copy", "board.cut", "board.paste", "board.delete"});
     m_commandBar->addGroup(m_boardTab, {"board.page.add", "board.page.properties", "board.titleBlock", "board.ansi"});
@@ -4123,6 +4124,10 @@ void MainWindow::closeEvent(QCloseEvent* event) {
             return;
         }
     }
+    if (!mayCloseSymbolEditors()) {
+        event->ignore();
+        return;
+    }
     finishCommand(false, true);
     stopAutosave(); // a normal exit: nothing to recover
     saveLayout();
@@ -4151,6 +4156,10 @@ void MainWindow::runDemo(const QString& demo) {
     }
     if (demo == QLatin1String("insert-board")) {
         runInsertBoardDemo();
+        return;
+    }
+    if (demo.startsWith(QLatin1String("symbol-"))) {
+        openSymbolEditor(demo);
         return;
     }
     if (demo == QLatin1String("board")) {
@@ -6404,6 +6413,11 @@ void MainWindow::runSmokeTest(const QString& pngPath, const QString& requested) 
             QTimer::singleShot(settle + work, this, [this, pngPath] {
                 QWidget* popup = QApplication::activePopupWidget();
                 QWidget* target = popup ? popup : QApplication::activeModalWidget() ? QApplication::activeModalWidget() : this;
+                for (QDialog* open : findChildren<QDialog*>(Qt::FindDirectChildrenOnly)) { // one that lets the window go on working
+                    if (target == this && open->isVisible() && open->isWindow()) {
+                        target = open;
+                    }
+                }
                 const QImage image = grab().toImage();
                 bool ok = !image.isNull() && image.save(pngPath);
                 if (target != this) {

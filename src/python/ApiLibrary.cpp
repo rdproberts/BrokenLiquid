@@ -103,11 +103,7 @@ void setSymbol(WholePart& whole, const py::handle& symbol) {
                 whole.symbol = std::make_shared<const electrical::Symbol>(*standard);
             }
         } else {
-            nlohmann::json j = jsonOf(symbol);
-            if (j.is_object() && !j.contains("schema")) {
-                j["schema"] = electrical::kSymbolSchema;
-            }
-            whole.symbol = std::make_shared<const electrical::Symbol>(electrical::symbolFrom(j));
+            whole.symbol = std::make_shared<const electrical::Symbol>(symbolGiven(symbol));
         }
         whole.part.symbol = whole.symbol->name;
     });
@@ -190,6 +186,16 @@ template <class C> void defineText(C& c, const char* name, QString LibraryPart::
 }
 
 } // namespace
+
+electrical::Symbol symbolGiven(const py::handle& dict) {
+    return said([&] {
+        nlohmann::json j = jsonOf(dict);
+        if (j.is_object() && !j.contains("schema")) {
+            j["schema"] = electrical::kSymbolSchema;
+        }
+        return electrical::symbolFrom(j);
+    });
+}
 
 // For page.place(): what a script gave as the component, if it is one of a library.
 const WholePart* libraryPart(const py::handle& given, std::string* value) {

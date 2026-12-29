@@ -247,6 +247,7 @@ add_library(bl_python STATIC
     python/ApiSheetMetal.cpp
     python/ApiConnection.cpp
     python/ApiRoute.cpp
+    python/ApiSymbol.cpp
     python/ApiWeld.cpp
     python/ApiPlastic.cpp
     python/ApiSketch.cpp

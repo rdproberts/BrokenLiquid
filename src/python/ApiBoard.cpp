@@ -232,6 +232,17 @@ PyBoardComponent place(const PyBoardPage& page, const py::object& what, const py
     if (const board::WholePart* whole = libraryPart(what, &found)) {
         return placeWhole(page, *whole, reference, value.empty() ? found : value, footprint, poseOf(at, turns, mirrored), unit);
     }
+    if (py::isinstance<py::dict>(what)) {
+        const auto symbol = std::make_shared<const electrical::Symbol>(symbolGiven(what));
+        if (symbol->supply) {
+            throw Error("That is a supply symbol: use supply().");
+        }
+        const board::LibraryPart own{.name = symbol->name, .symbol = symbol->name, .words = symbol->words};
+        return placeWhole(page, {own, symbol}, reference, value, footprint, poseOf(at, turns, mirrored), unit);
+    }
+    if (!py::isinstance<py::str>(what)) {
+        throw Error("part is a component of a library, the name of a symbol, or a symbol as a dictionary.");
+    }
     const auto symbol = what.cast<std::string>();
     board::Component part;
     part.id = QUuid::createUuid();
@@ -361,8 +372,8 @@ void defineBoard(py::module_& m) {
                       [](const PyBoardPage& p, const std::string& name) { draw(p, QStringLiteral("Rename Page"), [&](auto&, auto& on) { on.name = q(name); }); })
         .def("place", &place, "part"_a, "at"_a, py::kw_only(), "reference"_a = "", "value"_a = "", "footprint"_a = "",
              "turns"_a = 0, "mirrored"_a = false, "unit"_a = 1,
-             "Places a new component and returns it. part is one of a library, from find_parts() or library_part(), or the name of a "
-             "symbol from standard_symbols(). The board gets a copy of everything the part is made of. Without a reference it gets the "
+             "Places a new component and returns it. part is one of a library, from find_parts() or library_part(), the name of a "
+             "symbol from standard_symbols(), or a symbol as a dictionary, as symbol_from_pins() makes. The board gets a copy of everything the part is made of. Without a reference it gets the "
              "next free one (R1, R2, ...). turns: quarter turns counter-clockwise. component.pins says where its pins are then. "
              "A component drawn in several units: give the one placed before as part, with the next unit.")
         .def("copy", &copyTo, "components"_a, "by"_a,

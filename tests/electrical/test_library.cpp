@@ -330,6 +330,57 @@ TEST(BoardLibrary, SharedPiecesStayAsOthersNeedThem) {
     EXPECT_THROW(savePart(":/electrical/library", resistorFamily()), std::runtime_error);
 }
 
+// As the symbol editor saves them.
+TEST(BoardLibrary, SymbolsOnTheirOwn) {
+    Folder folder;
+    Settings settings;
+    Libraries libraries(settings, folder / "own");
+    libraries.wait();
+    electrical::Symbol symbol = *electrical::standardSymbols().find("resistor");
+    symbol.name = "port";
+    symbol.title = "Port";
+    const QUuid own = libraries.save(symbol);
+    const auto found = libraries.find("Port");
+    ASSERT_TRUE(found);
+    EXPECT_EQ(found->part->library, QUuid()); // it is the library's own
+    EXPECT_EQ(electrical::fileOf(*found->library->whole(*found->part).symbol), electrical::fileOf(symbol));
+
+    // Saved again, those that use it have the new one, with all else they are made of. No other component is made.
+    WholePart whole = resistorFamily();
+    whole.part.name = "Port with a footprint";
+    whole.symbol = std::make_shared<const electrical::Symbol>(symbol);
+    libraries.save(whole);
+    symbol.words = {"harbour"};
+    EXPECT_EQ(libraries.save(symbol, own), own);
+    const auto library = libraries.entry(own)->library;
+    EXPECT_EQ(library->parts().size(), 2);
+    for (const char* name : {"Port", "Port with a footprint"}) {
+        EXPECT_EQ(library->whole(*library->find(name)).symbol->words, symbol.words) << name;
+    }
+    EXPECT_EQ(library->find("Port with a footprint")->footprints.size(), 1);
+
+    // Another symbol with this title gets a component of its own; one for a supply needs none.
+    symbol.name = "port-2";
+    libraries.save(symbol);
+    EXPECT_EQ(libraries.find("Port (2)")->part->symbol, "port-2");
+    symbol.name = "rail";
+    symbol.supply = true;
+    libraries.save(symbol);
+    EXPECT_EQ(libraries.entry(own)->library->parts().size(), 3);
+    EXPECT_TRUE(QFileInfo::exists(symbolFile(folder / "own", "rail")));
+
+    symbol.name = "PORT"; // Windows cannot tell the two files apart
+    if (QFileInfo::exists(symbolFile(folder / "own", "PORT"))) {
+        EXPECT_THROW(libraries.save(symbol), std::runtime_error);
+    }
+    symbol.name = "../../up";
+    libraries.save(symbol);
+    EXPECT_FALSE(QFileInfo::exists(folder / "up.json"));
+    symbol.name.clear();
+    EXPECT_THROW(libraries.save(symbol), std::runtime_error);
+    EXPECT_THROW(saveSymbol(":/electrical/library", *electrical::standardSymbols().find("resistor")), std::runtime_error);
+}
+
 TEST(BoardLibrary, SeveralLibrariesAndFoldersThatMove) {
     Folder folder;
     Settings settings;

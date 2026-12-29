@@ -14,6 +14,7 @@
 #include <QObject>
 #include <QSet>
 
+#include <functional>
 #include <future>
 #include <map>
 
@@ -76,6 +77,10 @@ QUuid makeLibrary(const QString& folder, const QString& name);
 // Throws std::runtime_error with the reason.
 void savePart(const QString& folder, const WholePart& whole);
 void removePart(const QString& folder, const QString& name); // its symbol, footprints and models stay
+// Writes a symbol alone into a library folder, in place of one with its name, for all components that use it. When none does, one
+// that can only be drawn is made of it, so that it is found and can be placed. Throws std::runtime_error with the reason.
+void saveSymbol(const QString& folder, const electrical::Symbol& symbol);
+QString symbolFile(const QString& folder, const QString& name);
 QString fileNameOf(const QString& name); // "LM358/N" cannot be a file's name: "LM358%2FN"
 
 // Where a component is.
@@ -132,6 +137,7 @@ public:
     std::optional<FoundPart> find(const QString& name) const; // the first library that has it, the user's own before the program's
 
     QUuid save(const WholePart& whole, const QUuid& library = {}); // null: the user's own. Throws
+    QUuid save(const electrical::Symbol& symbol, const QUuid& library = {});
     void remove(const PartKey& key);
 
     // What was placed last, the latest first, and what has a star.
@@ -145,6 +151,7 @@ signals:
 
 private:
     void read(const Entry& entry);
+    QUuid change(const QUuid& library, const std::function<void(const QString& folder)>& what);
     bool collect(const QString& folder);
     void keepList();
     void watch();
