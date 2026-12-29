@@ -2215,6 +2215,66 @@ void defineAssembly(py::module_& m) {
              "configuration of a part has its own row. Quantity is in pieces or mm as given by unit. "
              "Cuts are individual lengths in mm.")
         .def(
+            "interference",
+            [](const PyAssembly& a, const py::object& clearance, const py::object& components,
+               bool showIgnored, bool threaded) {
+                assembly::InterferenceOptions options;
+                options.clearance = lengthOf(clearance, a.assembly().units());
+                if (options.clearance < 0) throw Error("Clearance cannot be negative.");
+                QList<QUuid> selected;
+                if (!components.is_none()) {
+                    const auto ids = componentIds(a, components, "Choose one or more components of this assembly.");
+                    if (ids.empty()) throw Error("Choose at least one component or omit components.");
+                    selected = QList<QUuid>(ids.begin(), ids.end());
+                    options.againstRest = true;
+                }
+                const auto result = assembly::findInterferences(a.assembly().model(), selected,
+                    [](int, int) { return PyErr_CheckSignals() == 0; }, true, options);
+                if (PyErr_Occurred()) throw py::error_already_set();
+                if (result.failed) warn(QStringLiteral("%1 pair(s) could not be compared.").arg(result.failed));
+                py::list rows;
+                const auto append = [&](const assembly::Interference& i) {
+                    py::dict row("components"_a = py::make_tuple(PyComponent{a, i.first}, PyComponent{a, i.second}),
+                                 "parts"_a = py::make_tuple(u8(i.inside.first), u8(i.inside.second)),
+                                 "paths"_a = py::make_tuple(u8(i.paths.first), u8(i.paths.second)),
+                                 "volume"_a = i.volume, "distance"_a = (i.gap ? i.gap->distance : 0.),
+                                 "points"_a = py::none(), "reason"_a = u8(i.reason));
+                    if (i.gap) row["points"] = py::make_tuple(tupleOf(i.gap->first.XYZ()), tupleOf(i.gap->second.XYZ()));
+                    rows.append(row);
+                };
+                for (const auto& i : result.found) append(i);
+                if (threaded) for (const auto& i : result.threaded) append(i);
+                if (showIgnored) for (const auto& i : result.ignored) append(i);
+                return rows;
+            },
+            py::kw_only(), "clearance"_a = 0., "components"_a = py::none(), "show_ignored"_a = false, "threaded"_a = false,
+            "Find overlaps and, for a positive clearance, contacts and smaller gaps. Give components to compare them "
+            "against the rest of the visible assembly. Each result gives components, inner parts and paths, volume "
+            "in mm³, distance in mm, closest points in assembly coordinates (None for overlaps) and any ignored reason.")
+        .def(
+            "ignore_interference",
+            [](const PyAssembly& a, const PyComponent& first, const PyComponent& second,
+               const std::optional<std::string>& reason, const std::pair<std::string, std::string>& paths, bool overlap) {
+                if (first.assembly.base != a.base || second.assembly.base != a.base) {
+                    throw Error("Choose two components of this assembly.");
+                }
+                first.get();
+                second.get();
+                const auto key = assembly::fitPair({first.id, q(paths.first)}, {second.id, q(paths.second)});
+                if (key.first == key.second) throw Error("Choose two different parts.");
+                const auto why = reason ? q(*reason).trimmed() : QString();
+                if (reason && why.isEmpty()) throw Error("Give a reason for ignoring this pair.");
+                change(a, QStringLiteral("Interference exception"), [&](assembly::AssemblyModel& m) {
+                    if (reason) m.ignoredFits[key] = {why, overlap};
+                    else m.ignoredFits.erase(key);
+                });
+            },
+            "first"_a, "second"_a, "reason"_a, py::kw_only(), "paths"_a = std::pair<std::string, std::string>{},
+            "overlap"_a = false,
+            "Ignore for the given reason that two parts are close, or restore the pair with None. They are found again "
+            "when they overlap, unless overlap=True says that is meant too. For sub-assemblies pass paths from the "
+            "interference result. This does not change motion checks.")
+        .def(
             "interferences",
             [](const PyAssembly& a, bool threaded, bool details) {
                 const assembly::InterferenceResult r =

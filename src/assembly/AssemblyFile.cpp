@@ -258,6 +258,9 @@ void migrate(json& model, int schema) {
     if (schema < 2) {
         model["supplies"] = json::array();
     }
+    if (schema < 3) {
+        model["ignoredFits"] = json::array();
+    }
 }
 
 } // namespace
@@ -277,6 +280,12 @@ bool saveAssembly(const AssemblyModel& m, const QString& path, QString* error, c
         properties.push_back({{"name", str(p.name)}, {"value", str(p.value)}});
     }
     model["properties"] = std::move(properties);
+    for (const auto& [pair, meant] : m.ignoredFits) {
+        const auto& [a, b] = pair;
+        model["ignoredFits"].push_back({{"first", idOf(a.first)}, {"insideFirst", str(a.second)},
+                                        {"second", idOf(b.first)}, {"insideSecond", str(b.second)},
+                                        {"reason", str(meant.reason)}, {"overlap", meant.overlap}});
+    }
     std::set<QUuid> supplyIds;
     for (const auto& s : m.supplies) {
         const QString reason = supplyError(s);
@@ -443,7 +452,7 @@ bool saveAssembly(const AssemblyModel& m, const QString& path, QString* error, c
     }
     const json manifest{{"format", "BrokenLiquid"},
                         {"type", "assembly"},
-                        {"schema", m.supplies.empty() && !usesDatums(m) ? 1 : kAssemblySchema},
+                        {"schema", !m.ignoredFits.empty() ? kAssemblySchema : m.supplies.empty() && !usesDatums(m) ? 1 : 2},
                         {"app", kVersion},
                         {"build", kBuildId},
                         {"saved", str(QDateTime::currentDateTimeUtc().toString(Qt::ISODate))}};
@@ -507,6 +516,15 @@ LoadedAssembly loadAssembly(const QString& path) {
             m.properties.push_back({qstr(j, "name"), qstr(j, "value")});
         }
         std::set<QUuid> supplyIds;
+        for (const auto& item : model.at("ignoredFits")) {
+            const auto key = fitPair({uuid(item, "first"), qstr(item, "insideFirst")},
+                                     {uuid(item, "second"), qstr(item, "insideSecond")});
+            const QString reason = qstr(item, "reason").trimmed();
+            if (key.first.first.isNull() || key.second.first.isNull() || key.first == key.second ||
+                reason.isEmpty() || !m.ignoredFits.emplace(key, FitException{reason, item.at("overlap").get<bool>()}).second) {
+                throw std::runtime_error("Invalid ignored pair or missing reason.");
+            }
+        }
         for (const auto& item : model.value("supplies", json::array())) {
             BomSupply s;
             s.id = uuid(item, "id");

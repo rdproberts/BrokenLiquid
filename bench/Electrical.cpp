@@ -1,4 +1,11 @@
 // Included by scenarios() so all runners use the same timing and checks.
+add("assembly.clearance", "Check clearance along a row of 100 components", [](Run& r) {
+    const auto model = bench::clearanceRow();
+    assembly::InterferenceResult result;
+    r.time([&] { result = assembly::findInterferences(model, {}, {}, true, {.clearance = 0.5}); });
+    r.check(bench::gapsCorrect(result), "The gaps or their closest points changed");
+});
+
 // The frame trial needs a graphics context. Measure its preparation here on every machine.
 add("board.view-data", "Prepare 100,000 tracks and pads for the board view", [](Run& r) {
     std::optional<board::Scene> scene;

@@ -38,6 +38,7 @@
 #include "kernel/Mesher.h"
 #include "assembly/Urdf.h"
 #include "bench/BenchAssemblies.h"
+#include "bench/ClearanceFixture.h"
 #include "spikes/copper/Fixture.h"
 #include "spikes/shove/Verify.h"
 #include "bench/Acceptance.h"
