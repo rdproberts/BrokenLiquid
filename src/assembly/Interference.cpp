@@ -3,6 +3,7 @@
 #include "assembly/StandardParts.h"
 #include "assembly/SubAssembly.h"
 #include "kernel/Inside.h"
+#include "kernel/Measure.h"
 #include "kernel/ShapeInfo.h"
 
 #include <BRepAdaptor_Curve.hxx>
@@ -30,6 +31,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <bit>
 #include <chrono>
 #include <cmath>
 #include <condition_variable>
@@ -39,6 +41,7 @@
 #include <map>
 #include <mutex>
 #include <optional>
+#include <stdexcept>
 #include <thread>
 
 namespace bl::assembly {
@@ -279,7 +282,7 @@ std::optional<Interference> shared(const Placed& a, const Placed& b) {
 // Pairs that sit the same way: the same two solids with the same placement of one against the other.
 using PairKey = std::array<long long, 14>;
 
-PairKey keyOf(const Placed& a, const Placed& b) {
+PairKey keyOf(const Placed& a, const Placed& b, bool exact) {
     PairKey key{};
     key[0] = static_cast<long long>(reinterpret_cast<std::uintptr_t>(a.solid));
     key[1] = static_cast<long long>(reinterpret_cast<std::uintptr_t>(b.solid));
@@ -288,7 +291,9 @@ PairKey keyOf(const Placed& a, const Placed& b) {
     for (int row = 1; row <= 3; ++row) {
         for (int column = 1; column <= 4; ++column) {
             const double scale = column == 4 ? 1e5 : 1e8; // 10 nm along, 1e-8 turning
-            key[static_cast<size_t>(k++)] = std::llround(relative.Value(row, column) * scale);
+            // Rounding can put two nearly equal gaps on the same side of a strict limit.
+            const double value = relative.Value(row, column);
+            key[static_cast<size_t>(k++)] = exact ? std::bit_cast<long long>(value) : std::llround(value * scale);
         }
     }
     return key;
@@ -364,14 +369,21 @@ double thinnest(const doc::PartModel& part) {
 }
 
 InterferenceResult findInterferences(const AssemblyModel& model, const QList<QUuid>& components,
-                                     const std::function<bool(int, int)>& progress, bool within) {
+                                     const std::function<bool(int, int)>& progress, bool within,
+                                     const InterferenceOptions& options) {
+    if (!std::isfinite(options.clearance) || options.clearance < 0) {
+        throw std::invalid_argument("Give a non-negative clearance.");
+    }
+    const bool across = options.againstRest && !components.isEmpty();
     InterferenceResult result;
     std::map<const AssemblyModel*, std::vector<BodyOwner>> owners; // of the bodies of each sub-assembly
     std::vector<Placed> solids;
+    std::vector<bool> selected(model.components.size());
     std::map<size_t, std::vector<Thread>> threads; // by component
     for (size_t i = 0; i < model.components.size(); ++i) {
         const Component& c = model.components[i];
-        if (!c.part || c.suppressed || (components.isEmpty() ? c.hidden : !components.contains(c.id))) {
+        selected[i] = components.contains(c.id);
+        if (!c.part || c.suppressed || (components.isEmpty() || across ? c.hidden : !selected[i])) {
             continue;
         }
         const gp_Trsf placement = c.placement.trsf();
@@ -402,7 +414,9 @@ InterferenceResult findInterferences(const AssemblyModel& model, const QList<QUu
     for (size_t i = 0; i < solids.size(); ++i) {
         for (size_t j = i + 1; j < solids.size(); ++j) {
             const Placed &a = solids[i], &b = solids[j];
-            if ((a.component != b.component || (a.inside && b.inside && a.inside->id != b.inside->id)) && !a.box.IsOut(b.box)) {
+            if (a.component == b.component && !(a.inside && b.inside && a.inside->id != b.inside->id)) continue;
+            if (across && selected[a.component] == selected[b.component]) continue;
+            if (!a.box.IsOut(b.box) || (options.clearance > 0 && a.box.Distance(b.box) < options.clearance)) {
                 near.emplace_back(i, j);
             }
         }
@@ -414,7 +428,8 @@ InterferenceResult findInterferences(const AssemblyModel& model, const QList<QUu
     std::vector<size_t> sameAs(near.size()); // the comparison that answers each pair
     std::vector<size_t> work;                // the pairs compared (indices into near)
     for (size_t k = 0; k < near.size(); ++k) {
-        const auto [it, fresh] = firstOf.try_emplace(keyOf(solids[near[k].first], solids[near[k].second]), work.size());
+        const auto key = keyOf(solids[near[k].first], solids[near[k].second], options.clearance > 0);
+        const auto [it, fresh] = firstOf.try_emplace(key, work.size());
         if (fresh) {
             work.push_back(k);
         }
@@ -426,7 +441,8 @@ InterferenceResult findInterferences(const AssemblyModel& model, const QList<QUu
     const auto compare = [&](size_t w) {
         const auto [i, j] = near[work[w]];
         Compared& c = answers[w];
-        c.shared = shared(solids[i], solids[j]);
+        // Separated boxes rule out a boolean, even when they are in clearance range.
+        c.shared = solids[i].box.IsOut(solids[j].box) ? Interference{} : shared(solids[i], solids[j]);
         if (c.shared && solidOverlap(*c.shared)) {
             c.overlap = true;
             try {
@@ -434,6 +450,14 @@ InterferenceResult findInterferences(const AssemblyModel& model, const QList<QUu
                                          threadsOfComponent.at(solids[j].component));
             } catch (const Standard_Failure&) {
                 c.threaded = false;
+            }
+        } else if (c.shared && options.clearance > 0) {
+            try {
+                const auto gap = kernel::measurePair(solids[i].shape, solids[j].shape);
+                if (!gap.valid) c.shared.reset();
+                else if (gap.distance < options.clearance) c.shared->gap = Gap{gap.distance, gap.p1, gap.p2};
+            } catch (const Standard_Failure&) {
+                c.shared.reset();
             }
         }
     };
@@ -482,7 +506,7 @@ InterferenceResult findInterferences(const AssemblyModel& model, const QList<QUu
 
     // Two parts with several solids: one entry. Parts of sub-assemblies: each by itself.
     using Pair = std::pair<std::pair<size_t, size_t>, std::pair<int, int>>;
-    std::map<Pair, Interference> byPair, threadedByPair;
+    std::map<Pair, Interference> byPair, threadedByPair, gaps;
     for (size_t k = 0; k < near.size(); ++k) {
         const size_t w = sameAs[k];
         if (!answered[w]) {
@@ -493,21 +517,33 @@ InterferenceResult findInterferences(const AssemblyModel& model, const QList<QUu
             ++result.failed;
             continue;
         }
-        if (!c.overlap) {
-            continue;
-        }
+        if (!c.overlap && !c.shared->gap) continue;
         const auto [i, j] = near[k];
         TopoDS_Shape shape = c.shared->shape;
+        auto gap = c.shared->gap;
         if (work[w] != k) { // a copy: the answer moved from where the compared pair is to here
             const Placed& compared = solids[near[work[w]].first];
-            shape = shape.Moved(TopLoc_Location(solids[i].at * compared.at.Inverted()));
+            const auto move = solids[i].at * compared.at.Inverted();
+            if (gap) {
+                gap->first.Transform(move);
+                gap->second.Transform(move);
+            } else {
+                shape = shape.Moved(TopLoc_Location(move));
+            }
         }
         const auto placeOf = [](const Placed& p) { return p.inside ? p.inside->order : -1; };
         const auto nameOf = [](const Placed& p) { return p.inside ? p.inside->name : QString(); };
         const bool turned = std::pair(solids[j].component, placeOf(solids[j])) < std::pair(solids[i].component, placeOf(solids[i]));
         const Placed &one = solids[turned ? j : i], &other = solids[turned ? i : j];
-        Interference& entry = (c.threaded ? threadedByPair : byPair)[{{one.component, other.component}, {placeOf(one), placeOf(other)}}];
+        const Pair key{{one.component, other.component}, {placeOf(one), placeOf(other)}};
+        Interference& entry = (gap ? gaps : c.threaded ? threadedByPair : byPair)[key];
         entry.inside = {nameOf(one), nameOf(other)};
+        entry.paths = {one.inside ? one.inside->id : QString(), other.inside ? other.inside->id : QString()};
+        if (gap) {
+            if (turned) std::swap(gap->first, gap->second);
+            if (!entry.gap || entry.gap->distance > gap->distance) entry.gap = gap;
+            continue;
+        }
         if (entry.volume > 0.0) {
             BRep_Builder builder;
             TopoDS_Compound both;
@@ -520,13 +556,25 @@ InterferenceResult findInterferences(const AssemblyModel& model, const QList<QUu
         }
         entry.volume += c.shared->volume;
     }
-    const auto take = [&model](std::map<Pair, Interference>& from, std::vector<Interference>& to) {
+    for (auto& [pair, entry] : gaps) {
+        if (!threadedByPair.contains(pair)) byPair.try_emplace(pair, std::move(entry));
+    }
+    const auto take = [&](std::map<Pair, Interference>& from, std::vector<Interference>& to) {
         for (auto& [pair, entry] : from) {
             entry.first = model.components[pair.first.first].id;
             entry.second = model.components[pair.first.second].id;
-            to.push_back(std::move(entry));
+            if (const auto it = model.ignoredFits.find(entry.key());
+                options.respectIgnored && it != model.ignoredFits.end() && (entry.gap || it->second.overlap)) {
+                entry.reason = it->second.reason;
+                result.ignored.push_back(std::move(entry));
+            } else {
+                to.push_back(std::move(entry));
+            }
         }
-        std::stable_sort(to.begin(), to.end(), [](const Interference& a, const Interference& b) { return a.volume > b.volume; });
+        std::stable_sort(to.begin(), to.end(), [](const Interference& a, const Interference& b) {
+            if (a.gap && b.gap) return a.gap->distance < b.gap->distance;
+            return a.volume > b.volume;
+        });
     };
     take(byPair, result.found);
     take(threadedByPair, result.threaded);

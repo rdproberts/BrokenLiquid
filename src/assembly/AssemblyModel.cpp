@@ -150,7 +150,7 @@ bool sameInput(const AssemblyModel& a, const AssemblyModel& b) {
     };
     const std::vector<const Component*> ownA = own(a), ownB = own(b);
     if (a.fileId != b.fileId || a.units != b.units || a.properties != b.properties || a.addonData != b.addonData ||
-        a.supplies != b.supplies ||
+        a.supplies != b.supplies || a.ignoredFits != b.ignoredFits ||
         ownA.size() != ownB.size() || a.mates.size() != b.mates.size() || a.patterns.size() != b.patterns.size() ||
         a.explodedViews.size() != b.explodedViews.size() || a.exploded != b.exploded || a.studies != b.studies) {
         return false;
@@ -237,6 +237,9 @@ namespace {
 
 int dropComponents(AssemblyModel& model, const std::set<QUuid>& gone) {
     std::erase_if(model.components, [&gone](const Component& c) { return gone.contains(c.id); });
+    std::erase_if(model.ignoredFits, [&gone](const auto& entry) {
+        return gone.contains(entry.first.first.first) || gone.contains(entry.first.second.first);
+    });
     for (ExplodedView& v : model.explodedViews) {
         for (ExplodeStep& s : v.steps) {
             std::erase_if(s.components, [&gone](const QUuid& id) { return gone.contains(id); });

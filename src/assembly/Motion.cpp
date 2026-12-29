@@ -449,7 +449,7 @@ std::shared_ptr<const Recording> recordMotion(const AssemblyModel& model, const 
     std::optional<Solids> walls;
     if (solids.size() > 1) {
         walls.emplace(current, study.solids);
-        auto check = findInterferences(current, solids, {}, false);
+        auto check = findInterferences(current, solids, {}, false, {.respectIgnored = false});
         if (check.failed || !check.found.empty()) {
             out->stopped = QObject::tr("Check the solid components. They already overlap or cannot be compared.");
             return out;
@@ -565,7 +565,7 @@ std::shared_ptr<const Recording> recordMotion(const AssemblyModel& model, const 
                                 return error;
                             }
                         }
-                        const auto check = findInterferences(next, solids, {}, false);
+                        const auto check = findInterferences(next, solids, {}, false, {.respectIgnored = false});
                         if (check.failed) {
                             return QObject::tr("Could not check the solids for overlap.");
                         }

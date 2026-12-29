@@ -317,6 +317,18 @@ struct BomSupply {
     bool operator==(const BomSupply&) const = default;
 };
 
+// Id of a top-level component and, for a part in a sub-assembly, its occurrence path.
+using FitTarget = std::pair<QUuid, QString>;
+using FitPair = std::pair<FitTarget, FitTarget>;
+inline FitPair fitPair(FitTarget a, FitTarget b) { return a < b ? FitPair{a, b} : FitPair{b, a}; }
+// Two parts that are meant to be close. When they run into each other it is found all the same,
+// unless that is meant as well (a press fit).
+struct FitException {
+    QString reason;
+    bool overlap = false;
+    bool operator==(const FitException&) const = default;
+};
+
 struct AssemblyModel {
     doc::Scene scene;
     QUuid fileId = QUuid::createUuid();
@@ -326,6 +338,7 @@ struct AssemblyModel {
     std::vector<ExplodedView> explodedViews;
     std::vector<MotionStudy> studies;
     std::vector<BomSupply> supplies;
+    std::map<FitPair, FitException> ignoredFits; // independent of component names
     QUuid exploded; // the exploded view shown; null: none (everything where its mates put it)
     // Filled by the rebuild: the explode lines of the exploded view shown, when it has them.
     std::vector<ExplodeLine> explodeLines;
