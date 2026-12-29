@@ -48,7 +48,7 @@ bool sameInput(const Design& a, const Design& b) {
             return one.first == other.first && (one.second == other.second || *one.second == *other.second);
         });
     };
-    return a.units == b.units && a.layout == b.layout && a.rules == b.rules && a.circuit.classes == b.circuit.classes &&
+    return a.units == b.units && a.drafting == b.drafting && a.layout == b.layout && a.rules == b.rules && a.circuit.classes == b.circuit.classes &&
            sameCircuit(a, b) && same(a.footprints, b.footprints) && same(a.parts, b.parts) && a.models == b.models;
 }
 
@@ -160,7 +160,7 @@ std::vector<drawing::Item> itemsOf(const Design& design, const Page& page, elect
         for (const Field& f : part->fields) {
             texts.insert(f.name, f.value);
         }
-        for (drawing::Item& item : electrical::itemsOf(*symbol, s.unit, style, s.pose, texts, s.id)) {
+        for (drawing::Item& item : electrical::itemsOf(*symbol, s.unit, style, s.pose, texts, s.id, &s.texts)) {
             out.push_back(std::move(item));
         }
     }
@@ -203,9 +203,16 @@ std::vector<drawing::Item> itemsOf(const Design& design, const Page& page, elect
     return out;
 }
 
+drawing::Display displayOf(const Design& design, int page, const QString& fileName) {
+    drawing::Display display = electrical::paperOf(design.circuit.pages, page, design.drafting, design.units, fileName);
+    std::vector<drawing::Item> items = itemsOf(design, design.circuit.pages.at(page), design.drafting.symbols);
+    display.items.insert(display.items.end(), std::make_move_iterator(items.begin()), std::make_move_iterator(items.end()));
+    return display;
+}
+
 QImage pictureOf(const Design& design, int pixels) {
     for (const Page& page : design.circuit.pages) {
-        std::vector<drawing::Item> items = itemsOf(design, page, electrical::SymbolStyle::Iec);
+        std::vector<drawing::Item> items = itemsOf(design, page, design.drafting.symbols);
         if (items.empty()) {
             continue;
         }

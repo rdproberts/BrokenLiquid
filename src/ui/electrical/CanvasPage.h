@@ -68,6 +68,10 @@ struct SheetOwner {
     virtual SheetPage page() const = 0;
     // With one, the page has no paper. The graphics card draws the board where it can, and the items come on top.
     virtual BoardUnder board() { return {}; }
+    // What a rectangle around all of these selects.
+    virtual QList<QUuid> chosen(const QList<QUuid>& ids) const { return ids; }
+    // Whether these are moved from one point of the grid to another.
+    virtual bool onGrid(const QList<QUuid>& /*ids*/) const { return true; }
     virtual void refineHit(SheetHit&, const QUuid&, double, const SheetTool&) const {}
     virtual void previewMove(const QList<QUuid>& ids, const SheetHit& pressed, drawing::P2 delta) = 0;
     virtual void finishMove(const QList<QUuid>& ids, const SheetHit& pressed, bool keep) = 0;
@@ -269,7 +273,8 @@ public:
             m_moving = pressed;
             m_movedIds = m_selection;
         }
-        m_owner.previewMove(m_movedIds, *m_moving, snapped(at) - snapped(m_moving->at));
+        const bool steps = m_owner.onGrid(m_movedIds);
+        m_owner.previewMove(m_movedIds, *m_moving, steps ? snapped(at) - snapped(m_moving->at) : at - m_moving->at);
     }
 
     void finish(bool keep) {
@@ -278,6 +283,16 @@ public:
             m_moving.reset();
             m_owner.finishMove(m_movedIds, pressed, keep);
         }
+    }
+
+    std::vector<SheetChange> itemsOf(const QSet<QUuid>& ids) const { // as they are shown now
+        std::vector<SheetChange> items;
+        for (const QUuid& id : ids) {
+            for (const size_t i : m_indices.value(id)) {
+                items.push_back({i, m_display.items[i]});
+            }
+        }
+        return items;
     }
 
     // Dirty both the old and new bounds. An unchanged stroke crossing either needs painting too.
@@ -327,9 +342,10 @@ public:
             p.setPen(QPen(m_board.scene ? m_board.look->grid : QColor(170, 180, 190), 0));
             const auto region = m_board.scene ? exposed : exposed.intersected(QRectF(0, 0, m_display.width, m_display.height));
             QList<QPointF> all;
-            for (double y = std::ceil(region.top() / pitch) * pitch; y <= region.bottom(); y += pitch) {
-                for (double x = std::ceil(region.left() / pitch) * pitch; x <= region.right(); x += pitch) {
-                    all.append({x, y});
+            // By their numbers, not by adding up: a repair puts each on the pixel it was on.
+            for (double row = std::ceil(region.top() / pitch); row * pitch <= region.bottom(); ++row) {
+                for (double column = std::ceil(region.left() / pitch); column * pitch <= region.right(); ++column) {
+                    all.append({column * pitch, row * pitch});
                 }
             }
             p.drawPoints(all.constData(), static_cast<int>(all.size()));

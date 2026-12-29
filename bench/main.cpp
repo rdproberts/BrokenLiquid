@@ -40,6 +40,7 @@
 #include "board/PackageForm.h"
 #include "bench/PackageFixture.h"
 #include "bench/LibraryFixture.h"
+#include "bench/SchematicFixture.h"
 #include "kernel/Mesher.h"
 #include "assembly/Urdf.h"
 #include "bench/BenchAssemblies.h"

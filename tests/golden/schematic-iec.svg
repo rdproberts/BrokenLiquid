@@ -1,0 +1,55 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="297mm" height="210mm" viewBox="0 0 297 210">
+<title>Page 1</title>
+<rect width="100%" height="100%" fill="white"/>
+<path class="Border" fill="none" stroke="black" stroke-width="0.7" stroke-linejoin="round" stroke-linecap="round" d="M20 200L287 200 M287 200L287 10 M287 10L20 10 M20 10L20 200 M148.5 10L148.5 5 M148.5 200L148.5 205 M20 105L15 105 M287 105L292 105 M107 200L287 200 M287 200L287 155 M287 155L107 155 M107 155L107 200"/>
+<path class="Format" fill="none" stroke="black" stroke-width="0.25" stroke-linejoin="round" stroke-linecap="round" d="M177 170L177 155 M147 185L147 170 M107 170L147 170 M177 185L177 170 M147 170L177 170 M262 185L262 170 M177 170L262 170 M262 170L287 170 M177 200L177 185 M107 185L177 185 M199 200L199 185 M177 185L199 185 M222 200L222 185 M199 185L222 185 M222 185L287 185"/>
+<text font-family="Arial, Helvetica, sans-serif" xml:space="preserve" font-size="2.514" textLength="10.757" lengthAdjust="spacingAndGlyphs" x="108.2" y="158">Company</text>
+<text font-family="Arial, Helvetica, sans-serif" xml:space="preserve" font-size="2.514" textLength="4.749" lengthAdjust="spacingAndGlyphs" x="178.2" y="158">Title</text>
+<text font-family="Arial, Helvetica, sans-serif" xml:space="preserve" font-size="6.983" textLength="23.673" lengthAdjust="spacingAndGlyphs" x="178.5" y="167">Sample</text>
+<text font-family="Arial, Helvetica, sans-serif" xml:space="preserve" font-size="2.514" textLength="10.616" lengthAdjust="spacingAndGlyphs" x="108.2" y="173">Drawn by</text>
+<text font-family="Arial, Helvetica, sans-serif" xml:space="preserve" font-size="4.19" textLength="15.603" lengthAdjust="spacingAndGlyphs" x="108.5" y="181">Contoso</text>
+<text font-family="Arial, Helvetica, sans-serif" xml:space="preserve" font-size="2.514" textLength="5.309" lengthAdjust="spacingAndGlyphs" x="148.2" y="173">Date</text>
+<text font-family="Arial, Helvetica, sans-serif" xml:space="preserve" font-size="2.514" textLength="13.832" lengthAdjust="spacingAndGlyphs" x="178.2" y="173">Part number</text>
+<text font-family="Arial, Helvetica, sans-serif" xml:space="preserve" font-size="2.514" textLength="9.639" lengthAdjust="spacingAndGlyphs" x="263.2" y="173">Revision</text>
+<text font-family="Arial, Helvetica, sans-serif" xml:space="preserve" font-size="2.514" textLength="5.87" lengthAdjust="spacingAndGlyphs" x="108.2" y="188">Page</text>
+<text font-family="Arial, Helvetica, sans-serif" xml:space="preserve" font-size="4.888" textLength="15.491" lengthAdjust="spacingAndGlyphs" x="108.5" y="196.25">Page 1</text>
+<text font-family="Arial, Helvetica, sans-serif" xml:space="preserve" font-size="2.514" textLength="4.89" lengthAdjust="spacingAndGlyphs" x="178.2" y="188">Size</text>
+<text font-family="Arial, Helvetica, sans-serif" xml:space="preserve" font-size="4.888" textLength="5.978" lengthAdjust="spacingAndGlyphs" x="178.5" y="196.25">A4</text>
+<text font-family="Arial, Helvetica, sans-serif" xml:space="preserve" font-size="2.514" textLength="6.569" lengthAdjust="spacingAndGlyphs" x="200.2" y="188">Sheet</text>
+<text font-family="Arial, Helvetica, sans-serif" xml:space="preserve" font-size="4.888" textLength="9.513" lengthAdjust="spacingAndGlyphs" x="200.5" y="196.25">1 / 2</text>
+<text font-family="Arial, Helvetica, sans-serif" xml:space="preserve" font-size="2.514" textLength="4.05" lengthAdjust="spacingAndGlyphs" x="223.2" y="188">File</text>
+<text font-family="Arial, Helvetica, sans-serif" xml:space="preserve" font-size="4.19" textLength="13.504" lengthAdjust="spacingAndGlyphs" x="223.5" y="196">sample</text>
+<path class="Symbol" fill="none" stroke="black" stroke-width="0.25" stroke-linejoin="round" stroke-linecap="round" d="M48.26 134.816L53.34 134.816L53.34 132.784L48.26 132.784L48.26 134.816 M45.72 133.8L48.26 133.8 M55.88 133.8L53.34 133.8"/>
+<text font-family="Arial, Helvetica, sans-serif" xml:space="preserve" font-size="2.514" textLength="4.053" lengthAdjust="spacingAndGlyphs" x="40.774" y="135.113">10k</text>
+<text font-family="Arial, Helvetica, sans-serif" xml:space="preserve" font-size="2.514" textLength="3.213" lengthAdjust="spacingAndGlyphs" x="49.194" y="132.287">R1</text>
+<path class="Symbol" fill="none" stroke="black" stroke-width="0.25" stroke-linejoin="round" stroke-linecap="round" d="M77.216 136.34L77.216 131.26L75.184 131.26L75.184 136.34L77.216 136.34 M76.2 138.88L76.2 136.34 M76.2 128.72L76.2 131.26"/>
+<text font-family="Arial, Helvetica, sans-serif" xml:space="preserve" font-size="2.514" textLength="3.213" lengthAdjust="spacingAndGlyphs" x="78.266" y="133.53">R2</text>
+<text font-family="Arial, Helvetica, sans-serif" xml:space="preserve" font-size="2.514" textLength="4.053" lengthAdjust="spacingAndGlyphs" x="78.266" y="135.87">10k</text>
+<path class="Symbol" fill="none" stroke="black" stroke-width="0.25" stroke-linejoin="round" stroke-linecap="round" d="M45.72 88.08L55.88 88.08L55.88 77.92L45.72 77.92L45.72 88.08 M48.387 80.841L48.387 79.063L50.165 79.952L48.387 80.841"/>
+<text font-family="Arial, Helvetica, sans-serif" xml:space="preserve" font-size="2.514" textLength="1.508" lengthAdjust="spacingAndGlyphs" x="50.935" y="80.852">∞</text>
+<path class="Symbol" fill="none" stroke="black" stroke-width="0.25" stroke-linejoin="round" stroke-linecap="round" d="M46.355 80.46L47.625 80.46 M46.99 81.095L46.99 79.825 M46.355 85.54L47.625 85.54 M53.975 83L55.245 83 M54.61 83.635L54.61 82.365 M43.18 80.46L45.72 80.46"/>
+<text font-family="Arial, Helvetica, sans-serif" xml:space="preserve" font-size="1.774" textLength="0.986" lengthAdjust="spacingAndGlyphs" x="43.957" y="80.11">3</text>
+<path class="Symbol" fill="none" stroke="black" stroke-width="0.25" stroke-linejoin="round" stroke-linecap="round" d="M43.18 85.54L45.72 85.54"/>
+<text font-family="Arial, Helvetica, sans-serif" xml:space="preserve" font-size="1.774" textLength="0.986" lengthAdjust="spacingAndGlyphs" x="43.957" y="85.19">2</text>
+<path class="Symbol" fill="none" stroke="black" stroke-width="0.25" stroke-linejoin="round" stroke-linecap="round" d="M58.42 83L55.88 83"/>
+<text font-family="Arial, Helvetica, sans-serif" xml:space="preserve" font-size="1.774" textLength="0.986" lengthAdjust="spacingAndGlyphs" x="56.657" y="82.65">1</text>
+<text font-family="Arial, Helvetica, sans-serif" xml:space="preserve" font-size="2.514" textLength="4.89" lengthAdjust="spacingAndGlyphs" x="48.355" y="77.423">U1A</text>
+<text font-family="Arial, Helvetica, sans-serif" xml:space="preserve" font-size="2.514" textLength="4.053" lengthAdjust="spacingAndGlyphs" x="48.774" y="90.377">10k</text>
+<path class="Symbol" fill="none" stroke="black" stroke-width="0.25" stroke-linejoin="round" stroke-linecap="round" d="M106.68 88.08L96.52 88.08L96.52 77.92L106.68 77.92L106.68 88.08 M104.013 80.841L104.013 79.063L102.235 79.952L104.013 80.841"/>
+<text font-family="Arial, Helvetica, sans-serif" xml:space="preserve" font-size="2.514" textLength="1.508" lengthAdjust="spacingAndGlyphs" x="99.957" y="80.852">∞</text>
+<path class="Symbol" fill="none" stroke="black" stroke-width="0.25" stroke-linejoin="round" stroke-linecap="round" d="M106.045 80.46L104.775 80.46 M105.41 81.095L105.41 79.825 M106.045 85.54L104.775 85.54 M98.425 83L97.155 83 M97.79 83.635L97.79 82.365 M109.22 80.46L106.68 80.46"/>
+<text font-family="Arial, Helvetica, sans-serif" xml:space="preserve" font-size="1.774" textLength="0.986" lengthAdjust="spacingAndGlyphs" x="107.457" y="80.11">5</text>
+<path class="Symbol" fill="none" stroke="black" stroke-width="0.25" stroke-linejoin="round" stroke-linecap="round" d="M109.22 85.54L106.68 85.54"/>
+<text font-family="Arial, Helvetica, sans-serif" xml:space="preserve" font-size="1.774" textLength="0.986" lengthAdjust="spacingAndGlyphs" x="107.457" y="85.19">6</text>
+<path class="Symbol" fill="none" stroke="black" stroke-width="0.25" stroke-linejoin="round" stroke-linecap="round" d="M93.98 83L96.52 83"/>
+<text font-family="Arial, Helvetica, sans-serif" xml:space="preserve" font-size="1.774" textLength="0.986" lengthAdjust="spacingAndGlyphs" x="94.757" y="82.65">7</text>
+<text font-family="Arial, Helvetica, sans-serif" xml:space="preserve" font-size="2.514" textLength="4.89" lengthAdjust="spacingAndGlyphs" x="99.155" y="77.423">U1B</text>
+<text font-family="Arial, Helvetica, sans-serif" xml:space="preserve" font-size="2.514" textLength="4.053" lengthAdjust="spacingAndGlyphs" x="99.574" y="90.377">10k</text>
+<path class="Wire" fill="none" stroke="black" stroke-width="0.25" stroke-linejoin="round" stroke-linecap="round" d="M55.88 133.8L71.12 133.8"/>
+<text font-family="Arial, Helvetica, sans-serif" xml:space="preserve" font-size="2.514" textLength="5.307" lengthAdjust="spacingAndGlyphs" x="56.28" y="133.4">OUT</text>
+<path class="Symbol" fill="none" stroke="black" stroke-width="0.25" stroke-linejoin="round" stroke-linecap="round" d="M44.196 160.47L47.244 160.47 M44.755 161.029L46.685 161.029 M45.314 161.588L46.126 161.588 M45.72 159.2L45.72 160.47"/>
+<text font-family="Arial, Helvetica, sans-serif" xml:space="preserve" font-size="2.514" textLength="5.586" lengthAdjust="spacingAndGlyphs" x="42.927" y="163.91">GND</text>
+<path class="Symbol" fill="none" stroke="black" stroke-width="0.25" stroke-linejoin="round" stroke-linecap="round" d="M126.2 83.8L127.8 82.2 M126.2 82.2L127.8 83.8 M152.4 133.8L177.8 133.8L177.8 113.48L152.4 113.48L152.4 133.8"/>
+<text font-family="Arial, Helvetica, sans-serif" xml:space="preserve" font-size="2.514" textLength="4.193" lengthAdjust="spacingAndGlyphs" x="153.2" y="116.08">Left</text>
+</svg>

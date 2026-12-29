@@ -85,6 +85,9 @@ QString keep(Design& design, const WholePart& whole);
 // The same, and a new part of the circuit made from it, with the next free reference. It is not on a page yet.
 // `value` empty: the component's own. `footprint`: by its name in the library; empty: the usual one.
 Component take(Design& design, const WholePart& whole, const QString& value = {}, const QString& footprint = {});
+// The same for a symbol or a footprint alone: its name in the design.
+QString keepOwn(Design& design, electrical::Symbol symbol);
+QString keepOwn(Design& design, Footprint footprint);
 // The component again as a library has it, from the design's copies; its name is the design's.
 WholePart wholePart(const Design& design, const LibraryPart& part);
 

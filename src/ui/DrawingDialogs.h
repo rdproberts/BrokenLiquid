@@ -66,7 +66,8 @@ private:
 class SheetPropertiesDialog : public QDialog {
     Q_OBJECT
 public:
-    SheetPropertiesDialog(const drawing::DrawingModel& model, int sheet, QWidget* parent);
+    // `circuit`: a page of a schematic, which has no scale and no projection.
+    SheetPropertiesDialog(const drawing::DrawingModel& model, int sheet, QWidget* parent, bool circuit = false);
 
     // Puts what was chosen into the model.
     void apply(drawing::DrawingModel& model, int sheet) const;
@@ -85,7 +86,8 @@ private:
 class TitleBlockDialog : public QDialog {
     Q_OBJECT
 public:
-    TitleBlockDialog(const drawing::DrawingModel& model, const drawing::Sheet& sheet, const QString& fileName, QWidget* parent);
+    TitleBlockDialog(const drawing::DrawingModel& model, const drawing::Sheet& sheet, const QString& fileName, QWidget* parent,
+                     bool circuit = false);
 
     std::vector<doc::CustomProperty> properties() const; // the drawing's, with the changes
 

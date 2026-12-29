@@ -275,8 +275,28 @@ Box2 boxOf(const SymbolUnit& unit, SymbolStyle style) {
     return box;
 }
 
+QUuid textId(const QUuid& symbol, const QString& field) { return QUuid::createUuidV5(symbol, field); }
+
+MovedText movedText(const SymbolUnit& unit, SymbolStyle style, const Pose& pose, const QString& field, const Text& now) {
+    const Placer place(pose);
+    const Box2 own = boxOf(unit.drawing(style)), text = now.box();
+    Box2 body;
+    body.add(place({own.x0, own.y0}));
+    body.add(place({own.x1, own.y1}));
+    P2 at{text.middle().x, now.at.y + 0.5 * now.height};
+    Point way{0, at.y < body.middle().y ? -1 : 1};
+    if (constexpr double little = 1e-6; text.x0 >= body.x1 - little) {
+        at.x = text.x0, way = {1, 0};
+    } else if (text.x1 <= body.x0 + little) {
+        at.x = text.x1, way = {-1, 0};
+    }
+    way = Pose{{}, pose.turns, pose.mirrored}.back(way);
+    return {field, pose.back({planar::fromMm(at.x), planar::fromMm(at.y)}),
+            way.x > 0 ? Side::Right : way.x < 0 ? Side::Left : way.y > 0 ? Side::Top : Side::Bottom};
+}
+
 std::vector<Item> itemsOf(const Symbol& symbol, int number, SymbolStyle style, const Pose& pose,
-                          const QHash<QString, QString>& texts, const QUuid& owner) {
+                          const QHash<QString, QString>& texts, const QUuid& owner, const QList<MovedText>* moved) {
     std::vector<Item> out;
     if (number < 1 || number > symbol.units.size()) {
         return out;
@@ -320,18 +340,33 @@ std::vector<Item> itemsOf(const Symbol& symbol, int number, SymbolStyle style, c
         }
     }
     std::vector<Text> fields; // where they are when nothing is turned
+    std::vector<QUuid> ids;
+    const auto idOf = [&](const QString& field) { return moved ? textId(owner, field) : owner; };
     for (const SymbolField& field : unit.fields) {
         QString text = texts.value(field.name);
         if (field.name == QLatin1String("reference") && !text.isEmpty() && symbol.units.size() > 1) {
             text += unitLetters(number);
         }
-        if (!text.isEmpty()) {
+        if (text.isEmpty()) {
+            continue;
+        }
+        const MovedText* elsewhere = nullptr;
+        if (moved) {
+            const auto it = std::ranges::find(*moved, field.name, &MovedText::field);
+            elsewhere = it == moved->end() ? nullptr : &*it;
+        }
+        if (elsewhere) {
+            const P2 at = place(toMm(elsewhere->at)), way = place.turned(inward(elsewhere->side)); // towards the symbol
+            const TextAlign align = way.x < -0.5 ? TextAlign::Left : way.x > 0.5 ? TextAlign::Right : TextAlign::Centre;
+            out.push_back({Layer::Symbol, idOf(field.name), -1, Text{{at.x, at.y - 0.5 * field.height}, text, field.height, 0.0, align}});
+        } else {
             fields.push_back({place.at + field.at, text, field.height, 0.0, field.align});
+            ids.push_back(idOf(field.name));
         }
     }
     arrange(fields, unit, boxOf(drawing), place, out);
-    for (Text& field : fields) {
-        put(std::move(field));
+    for (std::size_t i = 0; i < fields.size(); ++i) {
+        out.push_back({Layer::Symbol, ids[i], -1, std::move(fields[i])});
     }
     return out;
 }

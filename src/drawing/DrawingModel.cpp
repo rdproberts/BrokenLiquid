@@ -136,7 +136,7 @@ const Annotation* Sheet::annotation(const QUuid& wanted) const {
     return const_cast<Sheet*>(this)->annotation(wanted);
 }
 
-SheetFormat standardFormat(DraftingStandard standard, double width, double height) {
+SheetFormat standardFormat(DraftingStandard standard, double width, double height, bool circuit) {
     SheetFormat f;
     // ISO 5457: 20 mm on the binding side, 10 mm elsewhere. ANSI: half an inch all round.
     const double left = standard == DraftingStandard::Iso ? 20.0 : 12.7, other = standard == DraftingStandard::Iso ? 10.0 : 12.7;
@@ -219,6 +219,13 @@ SheetFormat standardFormat(DraftingStandard standard, double width, double heigh
     cell(40, 15, 70, 30, QObject::tr("Date"), QStringLiteral("{Date}"));
     cell(70, 15, 155, 30, QObject::tr("Part number"), QStringLiteral("{PartNumber}"), 5.0);
     cell(155, 15, 180, 30, QObject::tr("Revision"), QStringLiteral("{Revision}"), 3.5);
+    if (circuit) {
+        cell(0, 0, 70, 15, QObject::tr("Page"), QStringLiteral("{SheetName}"), 3.5);
+        cell(70, 0, 92, 15, QObject::tr("Size"), QStringLiteral("{Size}"), 3.5);
+        cell(92, 0, 115, 15, QObject::tr("Sheet"), QStringLiteral("{Sheet} / {Sheets}"), 3.5);
+        cell(115, 0, 180, 15, QObject::tr("File"), QStringLiteral("{FileName}"));
+        return f;
+    }
     cell(0, 0, 40, 15, QObject::tr("Material"), QStringLiteral("{Material}"));
     cell(40, 0, 70, 15, QObject::tr("Mass"), QStringLiteral("{Mass}"));
     cell(70, 0, 92, 15, QObject::tr("Scale"), QStringLiteral("{Scale}"), 3.5);
@@ -386,6 +393,9 @@ QString withFields(const QString& text, const DrawingModel& model, const Sheet& 
         }
         if (name == QLatin1String("FileName")) {
             return fileName;
+        }
+        if (name == QLatin1String("SheetName")) {
+            return sheet.name;
         }
         if (name == QLatin1String("Sheets")) {
             return QString::number(model.sheets.size());

@@ -61,6 +61,8 @@ struct Item {
     Box2 box() const;
 };
 
+Item moved(Item item, P2 by);
+
 struct Display {
     double width = 0.0, height = 0.0;
     std::vector<Item> items;

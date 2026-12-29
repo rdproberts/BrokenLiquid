@@ -57,7 +57,7 @@ QWidget* graphicsOf(DocumentView* view) {
     if (view->viewer()) {
         return view->viewer();
     }
-    return view->sheets();
+    return view->canvas();
 }
 
 void mouse(QWidget* target, QEvent::Type type, const QPoint& at, Qt::MouseButton button, Qt::KeyboardModifiers keys) {

@@ -1,6 +1,11 @@
 #include "python/Api.h"
 
 #include "board/Component.h"
+#include "board/PageEdit.h"
+#include "drawing/Output.h"
+
+#include <QFileInfo>
+#include <QSaveFile>
 
 #include <algorithm>
 
@@ -117,8 +122,112 @@ PyBoardComponent placeWhole(const PyBoardPage& page, const board::WholePart& who
     return {page.board, id};
 }
 
+// Another unit of a component that is on a page already.
+PyBoardComponent placeUnit(const PyBoardPage& page, const PyBoardComponent& c, int unit, const electrical::Pose& pose) {
+    if (!(c.board == page.board)) {
+        throw Error("That component is on another board.");
+    }
+    const board::Circuit& circuit = page.board.board().circuit();
+    const electrical::Symbol* symbol = page.board.board().design().symbols->find(c.get().symbol);
+    if (!symbol || unit < 1 || unit > symbol->units.size()) {
+        fail(QStringLiteral("%1 has %2 units.").arg(c.get().reference).arg(symbol ? symbol->units.size() : 0));
+    }
+    for (const electrical::Page& on : circuit.pages) {
+        if (std::ranges::any_of(on.symbols, [&](const auto& s) { return s.part == c.id && s.unit == unit; })) {
+            fail(QStringLiteral("Unit %1 of %2 is on %3 already.").arg(unit).arg(c.get().reference, on.name));
+        }
+    }
+    draw(page, QStringLiteral("Place %1").arg(c.get().reference),
+         [&](board::Design&, electrical::Page& on) { on.symbols.append({QUuid::createUuid(), c.id, unit, pose}); });
+    return c;
+}
+
+// The symbols of a component, by page.
+QHash<QUuid, QSet<QUuid>> symbolsOf(const PyBoardComponent& c, int unit) {
+    QHash<QUuid, QSet<QUuid>> all;
+    for (const electrical::Page& on : c.board.board().circuit().pages) {
+        for (const electrical::PlacedSymbol& s : on.symbols) {
+            if (s.part == c.id && (unit == 0 || s.unit == unit)) {
+                all[on.id].insert(s.id);
+            }
+        }
+    }
+    return all;
+}
+
+const electrical::PlacedSymbol& symbolOf(const PyBoardComponent& c, int unit) {
+    c.get();
+    for (const electrical::Page& on : c.board.board().circuit().pages) {
+        for (const electrical::PlacedSymbol& s : on.symbols) {
+            if (s.part == c.id && s.unit == unit) {
+                return s;
+            }
+        }
+    }
+    fail(unit == 1 ? QStringLiteral("%1 is on no page.").arg(c.get().reference)
+                   : QStringLiteral("Unit %1 of %2 is on no page.").arg(unit).arg(c.get().reference));
+}
+
+// Turns, mirrors or moves units of a component, each about its own place.
+void pose(const PyBoardComponent& c, const QString& label, int unit, const std::function<electrical::Pose(const electrical::Pose&)>& by) {
+    symbolOf(c, unit == 0 ? 1 : unit);
+    c.board.board().transact(label, [&](board::Design& design) {
+        bool any = false;
+        for (const auto& [page, ids] : symbolsOf(c, unit).asKeyValueRange()) {
+            for (const QUuid& id : ids) {
+                const auto& on = design.circuit.pages.at(board::pageAt(design.circuit, page)).symbols;
+                any |= board::transform(design, page, {id}, by(std::ranges::find(on, id, &electrical::PlacedSymbol::id)->pose));
+            }
+        }
+        return any;
+    });
+}
+
+// Puts copies of components on a page, everything between them in the same arrangement.
+std::vector<PyBoardComponent> copyTo(const PyBoardPage& page, const std::vector<PyBoardComponent>& what, const py::object& by) {
+    const Point way = onGrid(by);
+    if (what.empty()) {
+        return {};
+    }
+    QSet<QUuid> ids;
+    QUuid from;
+    for (const PyBoardComponent& c : what) {
+        if (!(c.board == what.front().board)) {
+            throw Error("The components to copy are on different boards.");
+        }
+        for (const auto& [on, symbols] : symbolsOf(c, 0).asKeyValueRange()) {
+            if (!from.isNull() && on != from) {
+                throw Error("The components to copy are on different pages.");
+            }
+            from = on;
+            ids += symbols;
+        }
+    }
+    if (ids.isEmpty()) {
+        throw Error("The components to copy are on no page.");
+    }
+    const board::Design copied = board::excerpt(what.front().board.board().design(), from, ids);
+    page.get();
+    std::vector<PyBoardComponent> made;
+    page.board.board().transact(QStringLiteral("Copy"), [&](board::Design& design) {
+        const qsizetype before = design.circuit.components.size();
+        board::paste(design, page.id, copied, {way});
+        for (qsizetype i = before; i < design.circuit.components.size(); ++i) {
+            made.push_back({page.board, design.circuit.components.at(i).id});
+        }
+        return true;
+    });
+    return made;
+}
+
 PyBoardComponent place(const PyBoardPage& page, const py::object& what, const py::object& at, const std::string& reference,
                        const std::string& value, const std::string& footprint, int turns, bool mirrored, int unit) {
+    if (py::isinstance<PyBoardComponent>(what)) {
+        if (!reference.empty() || !value.empty() || !footprint.empty()) {
+            throw Error("A component that is placed already keeps its reference, value and footprint.");
+        }
+        return placeUnit(page, what.cast<PyBoardComponent>(), unit, poseOf(at, turns, mirrored));
+    }
     std::string found;
     if (const board::WholePart* whole = libraryPart(what, &found)) {
         return placeWhole(page, *whole, reference, value.empty() ? found : value, footprint, poseOf(at, turns, mirrored), unit);
@@ -216,6 +325,19 @@ void defineBoard(py::module_& m) {
             }
             return all;
         }, "Where wires meet its pins, by number: (x, y) on the page it is drawn on.")
+        .def_property_readonly("at", [](const PyBoardComponent& c) { return mm(symbolOf(c, 1).pose.at); }, "Where it is on its page: (x, y). Set it with move().")
+        .def_property_readonly("turns", [](const PyBoardComponent& c) { return symbolOf(c, 1).pose.turns; }, "Quarter turns counter-clockwise.")
+        .def_property_readonly("mirrored", [](const PyBoardComponent& c) { return symbolOf(c, 1).pose.mirrored; })
+        .def("move", [](const PyBoardComponent& c, const py::object& at, int unit) {
+            const Point to = onGrid(at);
+            pose(c, QStringLiteral("Move"), unit, [&](const electrical::Pose& now) { return electrical::Pose{to - now.at}; });
+        }, "at"_a, py::kw_only(), "unit"_a = 1, "Moves it to another place on its page. Wires stay where they are.")
+        .def("turn", [](const PyBoardComponent& c, int turns, int unit) {
+            pose(c, QStringLiteral("Turn"), unit, [&](const electrical::Pose& now) { return electrical::about(now.at, ((turns % 4) + 4) % 4, false); });
+        }, "turns"_a = 1, py::kw_only(), "unit"_a = 1, "Turns it where it is, by quarter turns counter-clockwise.")
+        .def("mirror", [](const PyBoardComponent& c, int unit) {
+            pose(c, QStringLiteral("Mirror"), unit, [](const electrical::Pose& now) { return electrical::about(now.at, 0, true); });
+        }, py::kw_only(), "unit"_a = 1, "Mirrors it left to right where it is.")
         .def("remove", [](const PyBoardComponent& c) {
             c.get();
             c.board.board().transact(QStringLiteral("Delete"), [&](board::Design& design) {
@@ -241,7 +363,45 @@ void defineBoard(py::module_& m) {
              "turns"_a = 0, "mirrored"_a = false, "unit"_a = 1,
              "Places a new component and returns it. part is one of a library, from find_parts() or library_part(), or the name of a "
              "symbol from standard_symbols(). The board gets a copy of everything the part is made of. Without a reference it gets the "
-             "next free one (R1, R2, ...). turns: quarter turns counter-clockwise. component.pins says where its pins are then.")
+             "next free one (R1, R2, ...). turns: quarter turns counter-clockwise. component.pins says where its pins are then. "
+             "A component drawn in several units: give the one placed before as part, with the next unit.")
+        .def("copy", &copyTo, "components"_a, "by"_a,
+             "Copies components of one page, of this board or another, to this page, moved by (x, y). They get the next free references.")
+        .def_property("number", [](const PyBoardPage& p) { return board::pageAt(p.board.board().circuit(), p.get().id) + 1; },
+                      [](const PyBoardPage& p, int number) {
+                          p.get();
+                          const auto count = p.board.board().circuit().pages.size();
+                          if (number < 1 || number > count) {
+                              fail(QStringLiteral("There are %1 pages.").arg(count));
+                          }
+                          p.board.board().transact(QStringLiteral("Move Page"), [&](board::Design& design) { return board::movePage(design.circuit, p.id, number - 1); });
+                      }, "Its place among the pages, from 1. Set it to move the page there.")
+        .def_property("paper", [](const PyBoardPage& p) { return std::string(drawing::sizeOf(p.get().paper).name); },
+                      [](const PyBoardPage& p, const std::string& name) {
+                          const drawing::Paper paper = paperFrom(name);
+                          draw(p, QStringLiteral("Page Properties"), [&](auto&, electrical::Page& on) { on.paper = paper; on.format = {}; });
+                      }, "\"A3\", \"ANSI B\" ...")
+        .def_property("portrait", [](const PyBoardPage& p) { return p.get().portrait; },
+                      [](const PyBoardPage& p, bool on) { draw(p, QStringLiteral("Page Properties"), [&](auto&, electrical::Page& page) { page.portrait = on; page.format = {}; }); })
+        .def("remove", [](const PyBoardPage& p) {
+            p.get();
+            if (p.board.board().circuit().pages.size() < 2) {
+                throw Error("A circuit needs a page.");
+            }
+            p.board.board().transact(QStringLiteral("Delete Page"), [&](board::Design& design) { return board::deletePage(design.circuit, p.id); });
+        }, "Takes the page out of the circuit, and the components that are drawn on it alone.")
+        .def("export", [](const PyBoardPage& p, const py::object& path) {
+            const QString to = outputPath(path);
+            if (QFileInfo(to).suffix().compare(QLatin1String("svg"), Qt::CaseInsensitive) != 0) {
+                throw Error("A page of a circuit is exported as an .svg file.");
+            }
+            const board::BoardDocument& d = p.board.board();
+            const QByteArray data = drawing::svgOf(board::displayOf(d.design(), board::pageAt(d.circuit(), p.get().id), d.title()), p.get().name);
+            QSaveFile file(to);
+            if (!file.open(QIODevice::WriteOnly) || file.write(data) != data.size() || !file.commit()) {
+                fail(QStringLiteral("Cannot write %1: %2").arg(to, file.errorString()));
+            }
+        }, "path"_a, "Saves the page with its border and title block as an .svg file.")
         .def("wire", [](const PyBoardPage& p, const py::args& points) {
             if (points.size() < 2) {
                 throw Error("A wire needs two places or more.");
@@ -312,14 +472,34 @@ void defineBoard(py::module_& m) {
             return {b, it->id};
         }, "which"_a, "A page by its number, from 1, or by its name.")
         .def("add_page", [](const PyBoard& b, const std::string& name) -> PyBoardPage {
-            const QUuid id = QUuid::createUuid();
+            QUuid id;
             b.board().transact(QStringLiteral("New Page"), [&](board::Design& design) {
-                auto& pages = design.circuit.pages;
-                pages.append(electrical::Page{.id = id, .name = name.empty() ? QStringLiteral("Page %1").arg(pages.size() + 1) : q(name)});
+                id = board::addPage(design, name.empty() ? QStringLiteral("Page %1").arg(design.circuit.pages.size() + 1) : q(name));
                 return true;
             });
             return {b, id};
-        }, "name"_a = "")
+        }, "name"_a = "", "Adds an empty page at the end, with the paper of the one before it.")
+        .def_property("symbol_style", [](const PyBoard& b) { return b.board().design().drafting.symbols == electrical::SymbolStyle::Ansi ? "ANSI" : "IEC"; },
+                      [](const PyBoard& b, const std::string& name) {
+                          const QString style = q(name).toUpper();
+                          if (style != QLatin1String("IEC") && style != QLatin1String("ANSI")) {
+                              throw Error("The symbols are \"IEC\", the international ones, or \"ANSI\", the American ones.");
+                          }
+                          b.board().transact(QStringLiteral("Symbols"), [&](board::Design& design) {
+                              design.drafting.symbols = style == QLatin1String("ANSI") ? electrical::SymbolStyle::Ansi : electrical::SymbolStyle::Iec;
+                              return true;
+                          });
+                      }, "How all symbols are drawn: \"IEC\" or \"ANSI\".")
+        .def_property("sheet_standard", [](const PyBoard& b) { return b.board().design().drafting.standard == drawing::DraftingStandard::Ansi ? "ANSI" : "ISO"; },
+                      [](const PyBoard& b, const std::string& name) {
+                          const drawing::DraftingStandard standard = standardFrom(name);
+                          b.board().transact(QStringLiteral("Page Properties"), [&](board::Design& design) { design.drafting.standard = standard; return true; });
+                      }, "Of the borders and title blocks of all pages: \"ISO\" or \"ANSI\".")
+        .def_property("title_block", [](const PyBoard& b) { return propertiesOf(b.board().design().drafting.title); },
+                      [](const PyBoard& b, const py::dict& values) {
+                          const std::vector<doc::CustomProperty> title = propertiesFrom(values);
+                          b.board().transact(QStringLiteral("Edit Title Block"), [&](board::Design& design) { design.drafting.title = title; return true; });
+                      }, "What the title blocks of all pages say: {\"Title\": ..., \"DrawnBy\": ...}. Set a whole new one to change them.")
         .def_property_readonly("components", [](const PyBoard& b) {
             std::vector<PyBoardComponent> all;
             for (const board::Component& c : b.board().circuit().components) {

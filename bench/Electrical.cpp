@@ -370,6 +370,23 @@ add("rebuild.connector-200", "Rebuild a connector of 200 pins after its numberin
     r.check(model.connections.size() == 1 && model.connections[0].pins.size() == 200 &&
                 model.connections[0].pins.back().at.Distance(header.end(1, 99)) < 1e-6, "The pins are not where they were");
 });
+add("board.page-drag", "Drag one symbol over a page with 200, 100 steps", [](Run& r) {
+    bench::needFonts();
+    board::BoardDocument document("Page", bench::schematicOf(200));
+    bench::SchematicFixture canvas(document);
+    const planar::Point at = document.circuit().pages.front().symbols.at(77).pose.at;
+    const drawing::P2 from{planar::toMm(at.x), planar::toMm(at.y)};
+    canvas.press(from);
+    r.time([&] {
+        for (int i = 1; i <= 100; ++i) {
+            canvas.dragTo({from.x + 2.54 * (i % 40), from.y - 2.54 * (i % 23)});
+        }
+    });
+    const QImage dragged = canvas.image;
+    canvas.drop();
+    r.check(dragged == canvas.full(), "What is seen while dragging is not what comes out");
+}, 400);
+
 add("board.library-search", "Search 10,000 components, a letter at a time (10 letters)", [](Run& r) {
     const auto library = board::Library::of(QStringLiteral("Many"), bench::manyParts(10'000));
     const QString text = QStringLiteral("10k 0603 r");

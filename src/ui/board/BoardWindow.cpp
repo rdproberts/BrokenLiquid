@@ -1,16 +1,15 @@
 // What the main window does for circuit boards.
 
 #include "board/BoardDocument.h"
+#include "board/PageEdit.h"
 #include "core/Settings.h"
-#include "python/Host.h"
 #include "ui/CommandRegistry.h"
 #include "ui/DocumentView.h"
 #include "ui/HomePage.h"
 #include "ui/MainWindow.h"
-#include "ui/board/BoardPage.h"
 #include "ui/board/BoardTreePanel.h"
 
-#include <QLabel>
+#include <QDate>
 
 #include <spdlog/spdlog.h>
 
@@ -18,72 +17,29 @@
 
 namespace bl::ui {
 
-// There until the schematic can be drawn.
-QWidget* boardPage(doc::DocumentBase*, QWidget* parent) {
-    auto* page = new QLabel(MainWindow::tr("Circuit boards are a preview. This board's pages, components and nets are in the tree on the left; "
-                                           "scripts and AI assistants can change them. Drawing the circuit here comes next."),
-                            parent);
-    page->setObjectName(QStringLiteral("BoardPage"));
-    page->setAlignment(Qt::AlignCenter);
-    page->setWordWrap(true);
-    page->setMargin(60);
-    page->setFocusPolicy(Qt::StrongFocus);
-    return page;
-}
-
 board::BoardDocument* MainWindow::activeBoard() {
     return m_activeView ? qobject_cast<board::BoardDocument*>(m_activeView->base()) : nullptr;
 }
 
 board::BoardDocument* MainWindow::newBoard() {
-    auto document = python::newDocument(board::kBoardType, nextTitle(board::kBoardType), newDocumentUnits(), *m_partCache);
-    auto* d = static_cast<board::BoardDocument*>(document.get());
+    const bool ansi = Settings::global().get<std::string>("drawing.standard", "ISO") == "ANSI";
+    board::Design design = board::newDesign(newDocumentUnits(), ansi ? drawing::DraftingStandard::Ansi : drawing::DraftingStandard::Iso);
+    if (const auto by = QString::fromStdString(Settings::global().get<std::string>("drawing.drawnBy", "")); !by.isEmpty()) {
+        design.drafting.title.push_back({QStringLiteral("DrawnBy"), by});
+    }
+    design.drafting.title.push_back({QStringLiteral("Date"), QDate::currentDate().toString(Qt::ISODate)});
+    auto document = std::make_unique<board::BoardDocument>(nextTitle(board::kBoardType), std::move(design));
+    board::BoardDocument* d = document.get();
     addDocument(std::move(document));
     showStatus(tr("New circuit board. This is a preview: its files may not open in later versions."));
     return d;
-}
-
-void MainWindow::addBoardPage() {
-    if (board::BoardDocument* d = activeBoard()) {
-        const QUuid id = QUuid::createUuid();
-        d->transact(tr("New Page"), [&](board::Design& design) {
-            auto& pages = design.circuit.pages;
-            pages.append(board::Page{.id = id, .name = tr("Page %1").arg(pages.size() + 1)});
-            return true;
-        });
-        m_boardTree->select(id);
-    }
-}
-
-void MainWindow::makeBoardTree() {
-    m_boardTree = new BoardTreePanel(this);
-    connect(m_boardTree, &BoardTreePanel::pageAddRequested, this, &MainWindow::addBoardPage);
-    connect(m_boardTree, &BoardTreePanel::renameRequested, this, [this](const QUuid& page, const QString& name) {
-        if (board::BoardDocument* d = activeBoard()) {
-            d->transact(tr("Rename Page"), [&](board::Design& design) {
-                for (board::Page& p : design.circuit.pages) {
-                    if (p.id == page) {
-                        p.name = name;
-                    }
-                }
-                return true;
-            });
-        }
-    });
-    connect(m_boardTree, &BoardTreePanel::deleteRequested, this, [this](const QUuid& page) {
-        board::BoardDocument* d = activeBoard();
-        if (!d) {
-            return;
-        }
-        d->transact(tr("Delete Page"), [&](board::Design& design) { return deletePage(design.circuit, page); });
-        showStatus(tr("Deleted the page and the components drawn on it alone. Ctrl+Z brings them back."));
-    });
 }
 
 // Offers circuit boards, or does not, as chosen in Options.
 void MainWindow::offerPreviews() {
     const bool on = Settings::global().get<bool>("ui.previewBoards", false);
     m_registry->action(QStringLiteral("file.new.board"))->setVisible(on);
+    updateBoardCommands();
     updateBoardImport();
     showElectrical();
     refreshCommandSearch();

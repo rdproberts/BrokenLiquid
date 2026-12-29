@@ -39,9 +39,11 @@ class DrawingDocument;
 
 namespace bl::ui {
 
+class BoardPage;
 class CommandRegistry;
 class ComponentDragger;
 class ConfirmCorner;
+class SheetCanvas;
 class SheetView;
 class ViewHud;
 
@@ -76,6 +78,8 @@ public:
     drawing::DrawingDocument* drawing() const { return m_drawing; }     // null unless it is a drawing
     render::OcctViewer* viewer() const { return m_viewer; }             // null for drawings
     SheetView* sheets() const { return m_sheets; }                      // null unless it is a drawing
+    BoardPage* board() const { return m_board; }                        // null unless it is a circuit board
+    SheetCanvas* canvas() const; // the one shown of a drawing or a circuit board; null for others
     ConfirmCorner* corner() const { return m_corner; }
     ViewHud* hud() const { return m_hud; }
     ComponentDragger* dragger() const { return m_dragger.get(); } // null unless it is an assembly
@@ -138,6 +142,7 @@ private:
     std::unique_ptr<ComponentDragger> m_dragger;
     render::OcctViewer* m_viewer = nullptr;
     SheetView* m_sheets = nullptr;
+    BoardPage* m_board = nullptr;
     ViewHud* m_hud;
     ConfirmCorner* m_corner;
     std::map<QUuid, Entry> m_objects;

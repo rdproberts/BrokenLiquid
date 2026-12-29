@@ -67,7 +67,22 @@ BoardTreePanel::BoardTreePanel(QWidget* parent)
     m_empty->setText(tr("No circuit board is open."));
     layout->addWidget(m_empty, 1);
 
-    connect(m_tree, &QTreeWidget::itemSelectionChanged, this, &BoardTreePanel::showSelected);
+    connect(m_tree, &QTreeWidget::itemSelectionChanged, this, [this] {
+        showSelected();
+        const QTreeWidgetItem* item = m_tree->currentItem();
+        const int kind = item && item->isSelected() ? item->data(0, kKindRole).toInt() : Other;
+        if (kind == PageItem) {
+            emit pagePicked(item->data(0, kIdRole).toUuid());
+        } else if (kind == ComponentItem) {
+            emit componentPicked(item->data(0, kIdRole).toUuid());
+        }
+    });
+    connect(m_tree, &QTreeWidget::itemDoubleClicked, this, [this](const QTreeWidgetItem* item) {
+        const QUuid id = item->data(0, kIdRole).toUuid();
+        if (item->data(0, kKindRole).toInt() == ComponentItem) {
+            QMetaObject::invokeMethod(this, [this, id] { emit componentEditRequested(id); }, Qt::QueuedConnection); // the item may go
+        }
+    });
     connect(m_tree, &QWidget::customContextMenuRequested, this, &BoardTreePanel::showContextMenu);
     setDocument(nullptr);
 }
@@ -91,9 +106,16 @@ void BoardTreePanel::setDocument(board::BoardDocument* document) {
 }
 
 void BoardTreePanel::select(const QUuid& id) {
+    const QSignalBlocker quiet(m_tree);
+    if (id.isNull()) {
+        m_tree->setCurrentItem(nullptr);
+        showSelected();
+        return;
+    }
     for (QTreeWidgetItemIterator it(m_tree); *it; ++it) {
         if ((*it)->data(0, kIdRole).toUuid() == id) {
             m_tree->setCurrentItem(*it);
+            showSelected();
             return;
         }
     }
@@ -219,8 +241,17 @@ void BoardTreePanel::showContextMenu(const QPoint& pos) {
                 emit renameRequested(id, name);
             }
         });
+        menu.addAction(icon(QStringLiteral("sheet-properties")), tr("Page Properties…"), this, [this, id] { emit pageEditRequested(id); });
+        const auto& all = m_document->circuit().pages;
+        const auto place = std::ranges::find(all, id, &board::Page::id) - all.begin();
+        menu.addAction(tr("Move Up"), this, [this, id] { emit pageMoveRequested(id, -1); })->setEnabled(place > 0);
+        menu.addAction(tr("Move Down"), this, [this, id] { emit pageMoveRequested(id, 1); })->setEnabled(place + 1 < all.size());
+        menu.addSeparator();
         menu.addAction(icon(QStringLiteral("delete")), tr("Delete"), this, [this, id] { emit deleteRequested(id); })
             ->setEnabled(m_document->circuit().pages.size() > 1);
+    } else if (kind == ComponentItem) {
+        const QUuid id = item->data(0, kIdRole).toUuid();
+        menu.addAction(icon(QStringLiteral("edit-component")), tr("Edit Component…"), this, [this, id] { emit componentEditRequested(id); });
     } else {
         return;
     }

@@ -176,6 +176,8 @@ void registerWrapper(const doc::DocumentType& type, DocumentWrapper wrap);
 py::object wrap(doc::DocumentBase* document);
 
 // Properties of a document as a dictionary.
+drawing::DraftingStandard standardFrom(const std::string& name); // "ISO" or "ANSI"
+drawing::Paper paperFrom(const std::string& name);       // "A3", "ANSI B"
 py::dict propertiesOf(const std::vector<doc::CustomProperty>& properties);
 std::vector<doc::CustomProperty> propertiesFrom(const py::dict& values);
 

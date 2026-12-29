@@ -270,30 +270,38 @@ QString nameFor(const QString& wanted, const Same& same) {
 }
 } // namespace
 
+QString keepOwn(Design& design, electrical::Symbol symbol) {
+    const QString name = nameFor(QString(symbol.name), [&](const QString& name) {
+        const electrical::Symbol* there = design.symbols->find(name);
+        symbol.name = name;
+        return !there ? 0 : electrical::fileOf(*there) == electrical::fileOf(symbol) ? 1 : -1;
+    });
+    if (!design.symbols->find(name)) {
+        design.keep(std::move(symbol));
+    }
+    return name;
+}
+
+QString keepOwn(Design& design, Footprint footprint) {
+    const QString name = nameFor(QString(footprint.name), [&](const QString& name) {
+        const auto there = design.footprints.value(name);
+        footprint.name = name;
+        return !there ? 0 : *there == footprint ? 1 : -1;
+    });
+    if (!design.footprints.contains(name)) {
+        design.keep(std::move(footprint));
+    }
+    return name;
+}
+
 QString keep(Design& design, const WholePart& whole) {
     LibraryPart part = whole.part;
     if (whole.symbol) {
-        electrical::Symbol symbol = *whole.symbol;
-        part.symbol = nameFor(symbol.name, [&](const QString& name) {
-            const electrical::Symbol* there = design.symbols->find(name);
-            symbol.name = name;
-            return !there ? 0 : electrical::fileOf(*there) == electrical::fileOf(symbol) ? 1 : -1;
-        });
-        if (!design.symbols->find(part.symbol)) {
-            design.keep(std::move(symbol));
-        }
+        part.symbol = keepOwn(design, *whole.symbol);
     }
     for (FootprintChoice& c : part.footprints) {
         if (const auto found = whole.footprints.value(c.footprint)) {
-            Footprint footprint = *found;
-            c.footprint = nameFor(footprint.name, [&](const QString& name) {
-                const auto there = design.footprints.value(name);
-                footprint.name = name;
-                return !there ? 0 : *there == footprint ? 1 : -1;
-            });
-            if (!design.footprints.contains(c.footprint)) {
-                design.keep(std::move(footprint));
-            }
+            c.footprint = keepOwn(design, *found);
         }
         if (const auto model = whole.models.constFind(c.model); model != whole.models.cend()) {
             c.model = nameFor(c.model, [&](const QString& name) {

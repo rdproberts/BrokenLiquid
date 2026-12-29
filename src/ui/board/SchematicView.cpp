@@ -1,0 +1,52 @@
+#include "ui/board/SchematicView.h"
+
+namespace bl::ui {
+
+SchematicView::Owner::Owner(SchematicView& v, board::BoardDocument* document)
+    : SchematicPage(document, v, [&v](std::span<const SheetChange> changes) { v.updateItems(changes); }), view(v) {}
+
+void SchematicView::Owner::activatePage(int index) { // by its tab
+    SchematicPage::activatePage(index);
+    emit view.pageShown(shown());
+}
+
+SchematicView::SchematicView(board::BoardDocument* document, QWidget* parent) : SheetCanvas(m_owner, parent), m_owner(*this, document) {
+    setObjectName(QStringLiteral("SchematicView"));
+    setGrid(planar::toMm(electrical::kGrid));
+    connect(document, &doc::DocumentBase::modelChanged, this, [this] {
+        if (m_owner.find()) {
+            rebuild();
+        } else { // deleted, or not made any more
+            pageChanged();
+            emit pageShown(page());
+        }
+    });
+    connect(document, &doc::DocumentBase::titleChanged, this, &SheetCanvas::rebuild);
+    rebuild();
+}
+
+void SchematicView::showPage(const QUuid& page) {
+    if (page != m_owner.shown() && board::pageAt(document()->circuit(), page) >= 0) {
+        m_owner.show(page);
+        pageChanged();
+        emit pageShown(page);
+    }
+}
+
+void SchematicView::reveal(const QUuid& component) {
+    for (const board::Page& p : document()->circuit().pages) {
+        QList<QUuid> symbols;
+        for (const electrical::PlacedSymbol& s : p.symbols) {
+            if (s.part == component) {
+                symbols << s.id;
+            }
+        }
+        if (!symbols.isEmpty()) {
+            showPage(p.id);
+            setSelection(symbols);
+            return;
+        }
+    }
+}
+
+} // namespace bl::ui

@@ -1,8 +1,10 @@
 #include "electrical/Page.h"
 
+#include "drawing/DrawingFile.h"
 #include "electrical/Json.h"
 
 #include <algorithm>
+#include <array>
 #include <numeric>
 
 namespace bl::electrical {
@@ -139,6 +141,22 @@ Point Pose::apply(Point p) const {
     return at + p;
 }
 
+Point Pose::back(Point p) const {
+    p = Pose{{}, 4 - (turns & 3), false}.apply(p - at);
+    if (mirrored) {
+        p.x = -p.x;
+    }
+    return p;
+}
+
+Pose Pose::apply(const Pose& pose) const {
+    return {apply(pose.at), (turns + (mirrored ? 4 - (pose.turns & 3) : pose.turns)) & 3, mirrored != pose.mirrored};
+}
+
+Pose about(Point middle, int turns, bool mirrored) {
+    return {middle - Pose{{}, turns & 3, mirrored}.apply(middle), turns & 3, mirrored};
+}
+
 QStringList signalsOf(const QString& name) {
     QStringList all;
     for (const QString& part : name.split(QLatin1Char(','))) {
@@ -273,12 +291,39 @@ Pose poseFrom(const json& j) {
     return {point(need(j, "at"), kPageLimit), turnsFrom(j), value(j, "mirrored", false)};
 }
 
+constexpr std::array<std::pair<Side, const char*>, 4> kSides{
+    {{Side::Left, "left"}, {Side::Right, "right"}, {Side::Top, "top"}, {Side::Bottom, "bottom"}}};
+
+const char* nameOf(Side side) { return std::ranges::find(kSides, side, &std::pair<Side, const char*>::first)->second; }
+Side sideFrom(const json& j) {
+    const auto word = value<std::string>(j, "side", "right");
+    const auto it = std::ranges::find_if(kSides, [&](const auto& s) { return word == s.second; });
+    return it == kSides.end() ? Side::Right : it->first;
+}
+
+drawing::Paper paperFrom(const json& j) {
+    const auto word = value<std::string>(j, "paper", "A3");
+    for (const drawing::PaperSize& size : drawing::paperSizes()) {
+        if (word == size.name) {
+            return size.paper;
+        }
+    }
+    refuse("\"" + word + "\" is no size of paper");
+}
+
 } // namespace
 
 json toJson(const Page& page) {
     json j{{"id", text(page.id)}, {"name", text(page.name)}};
     if (!page.block.isNull()) {
         j["block"] = text(page.block);
+    }
+    j["paper"] = drawing::sizeOf(page.paper).name;
+    if (page.portrait) {
+        j["portrait"] = true;
+    }
+    if (page.format.it) {
+        j["format"] = drawing::toJson(*page.format.it);
     }
     const auto put = [&](const char* key, json list) {
         if (!list.empty()) {
@@ -291,6 +336,9 @@ json toJson(const Page& page) {
                 o["unit"] = s.unit;
             }
             writePose(o, s.pose);
+            for (const MovedText& t : s.texts) {
+                o["texts"].push_back({{"field", text(t.field)}, {"at", mm(t.at)}, {"side", nameOf(t.side)}});
+            }
             return o;
         }));
     put("lines", listOf(page.lines, [](const Line& l) {
@@ -334,8 +382,16 @@ Page pageFrom(const json& j) {
     if (j.contains("block")) {
         page.block = id(j, "block");
     }
+    page.paper = paperFrom(j);
+    page.portrait = value(j, "portrait", false);
+    if (j.contains("format")) {
+        page.format.it = std::make_shared<const drawing::SheetFormat>(drawing::formatFrom(j.at("format")));
+    }
     each(j, "symbols", [&](const json& o) {
         page.symbols.append({id(o, "id"), id(o, "part"), value(o, "unit", 1), poseFrom(o)});
+        each(o, "texts", [&](const json& t) {
+            page.symbols.back().texts.append({string(t, "field"), point(need(t, "at"), kPageLimit), sideFrom(t)});
+        });
         if (page.symbols.constLast().unit < 1) {
             refuse("a unit of a part is below 1");
         }
