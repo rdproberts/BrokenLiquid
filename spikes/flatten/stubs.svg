@@ -1,0 +1,24 @@
+<svg xmlns='http://www.w3.org/2000/svg' width='652.000000mm' height='259.000000mm' viewBox='0 0 652.000000 259.000000'>
+<title>Short drops</title>
+<style>text{font-family:sans-serif;fill:#17324c} .label{font-weight:bold;font-size:5px}</style>
+<rect width='100%' height='100%' fill='#f6fafc'/>
+<text x='14' y='18' font-size='9' font-weight='bold'>Short drops</text>
+<text x='638.000000' y='18' text-anchor='end' font-size='5'>HARNESS   /   02</text>
+<path stroke='#8fa8b9' stroke-width='0.4' d='M14 24H638.000000'/>
+<polyline fill='none' stroke='#305579' stroke-linejoin='round' stroke-width='6.000000' points='30.000000,122.000000 92.000000,122.000000 '><title>T1 · 62.0 mm</title></polyline>
+<polyline fill='none' stroke='#305579' stroke-linejoin='round' stroke-width='6.000000' points='92.000000,122.000000 542.000000,122.000000 '><title>T2 · 450.0 mm</title></polyline>
+<polyline fill='none' stroke='#305579' stroke-linejoin='round' stroke-width='5.000000' points='542.000000,122.000000 622.000000,122.000000 '><title>tail · 80.0 mm</title></polyline>
+<polyline fill='none' stroke='#305579' stroke-linejoin='round' stroke-width='3.000000' points='92.000000,122.000000 92.000000,104.000000 '><title>P2 · 18.0 mm</title></polyline>
+<polyline fill='none' stroke='#305579' stroke-linejoin='round' stroke-width='3.000000' points='92.000000,122.000000 92.000000,145.000000 '><title>P3 · 23.0 mm</title></polyline>
+<polyline fill='none' stroke='#305579' stroke-linejoin='round' stroke-width='3.000000' points='542.000000,122.000000 542.000000,45.000000 '><title>P4 · 77.0 mm</title></polyline>
+<polyline fill='none' stroke='#305579' stroke-linejoin='round' stroke-width='3.000000' points='542.000000,122.000000 542.000000,220.000000 '><title>P5 · 98.0 mm</title></polyline>
+<g transform='translate(30.000000 122.000000)'><rect x='-15.700000' y='-8.700000' width='31.400000' height='17.400000' rx='1.5' fill='white' stroke='#126566' stroke-width='0.6'/><text text-anchor='middle' y='-1.4' class='label'>P1</text><path d='M-16.000000 1h32.000000' stroke='#81adab' stroke-width='0.4'/><text text-anchor='middle' y='6' font-size='3.4'>Pins 1–4</text></g>
+<g transform='translate(92.000000 104.000000)'><rect x='-13.700000' y='-8.700000' width='27.400000' height='17.400000' rx='1.5' fill='white' stroke='#126566' stroke-width='0.6'/><text text-anchor='middle' y='-1.4' class='label'>P2</text><path d='M-14.000000 1h28.000000' stroke='#81adab' stroke-width='0.4'/><text text-anchor='middle' y='6' font-size='3.4'>Pins 1–4</text></g>
+<g transform='translate(92.000000 145.000000)'><rect x='-13.700000' y='-8.700000' width='27.400000' height='17.400000' rx='1.5' fill='white' stroke='#126566' stroke-width='0.6'/><text text-anchor='middle' y='-1.4' class='label'>P3</text><path d='M-14.000000 1h28.000000' stroke='#81adab' stroke-width='0.4'/><text text-anchor='middle' y='6' font-size='3.4'>Pins 1–4</text></g>
+<g transform='translate(542.000000 45.000000)'><rect x='-15.200000' y='-8.700000' width='30.400000' height='17.400000' rx='1.5' fill='white' stroke='#126566' stroke-width='0.6'/><text text-anchor='middle' y='-1.4' class='label'>P4</text><path d='M-15.500000 1h31.000000' stroke='#81adab' stroke-width='0.4'/><text text-anchor='middle' y='6' font-size='3.4'>Pins 1–4</text></g>
+<g transform='translate(542.000000 220.000000)'><rect x='-15.200000' y='-8.700000' width='30.400000' height='17.400000' rx='1.5' fill='white' stroke='#126566' stroke-width='0.6'/><text text-anchor='middle' y='-1.4' class='label'>P5</text><path d='M-15.500000 1h31.000000' stroke='#81adab' stroke-width='0.4'/><text text-anchor='middle' y='6' font-size='3.4'>Pins 1–4</text></g>
+<g transform='translate(622.000000 122.000000)'><rect x='-15.700000' y='-8.700000' width='31.400000' height='17.400000' rx='1.5' fill='white' stroke='#126566' stroke-width='0.6'/><text text-anchor='middle' y='-1.4' class='label'>P6</text><path d='M-16.000000 1h32.000000' stroke='#81adab' stroke-width='0.4'/><text text-anchor='middle' y='6' font-size='3.4'>Pins 1–4</text></g>
+<circle cx='92.000000' cy='122.000000' r='3.000000' fill='#147276'/>
+<circle cx='542.000000' cy='122.000000' r='3.000000' fill='#147276'/>
+<text x='14' y='249.000000' font-size='5'>6 connectors · full size · mm</text>
+</svg>

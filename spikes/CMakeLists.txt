@@ -23,6 +23,10 @@ bl_add_spike(spike_shove       shove/main.cpp)
 bl_add_spike(spike_sketch_solver sketch_solver/main.cpp)
 target_link_libraries(spike_sketch_solver PRIVATE bl::sketch)
 
+add_executable(spike_flatten flatten/main.cpp)
+target_link_libraries(spike_flatten PRIVATE bl::route)
+set_target_properties(spike_flatten PROPERTIES AUTOMOC OFF FOLDER spikes)
+
 add_executable(spike_copper copper/main.cpp)
 target_link_libraries(spike_copper PRIVATE bl::planar)
 set_target_properties(spike_copper PROPERTIES AUTOMOC OFF FOLDER spikes)
