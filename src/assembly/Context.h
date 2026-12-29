@@ -20,6 +20,8 @@ QString changeReference(doc::PartModel& part, const QUuid& id, bool freeze, bool
                         const AssemblyModel* assembly = nullptr);
 QString geometryName(const doc::ExternalReference& link);
 QString referenceState(const doc::ExternalReference& link);
+// Why this change of a part would make a circle of features. Empty if it would not, or there is one already.
+QString checkHistory(const AssemblyModel& assembly, const doc::PartModel& candidate);
 bool refreshReferences(AssemblyModel& model);
 // Why `component` cannot be moved: its first sketch lies on another component, so all of it stays
 // there wherever the component is. Empty if it can.

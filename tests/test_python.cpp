@@ -265,8 +265,11 @@ assert abs(lid.volume - 52*32*9) < 1e-5, lid.volume
 lid.save(FOLDER + 'lid.blpart')
 edit.finish()
 other = a.edit_part(base)
+other.sketch(a.components[-1].plane('Front'))
+assert len(p.external_references) == 1
+p.undo()
 try:
-    other.sketch(a.components[-1].plane('Front'))
+    other.sketch(stop.plane('Front'))
     assert False
 except bl.Error as exc:
     assert 'circular' in str(exc)

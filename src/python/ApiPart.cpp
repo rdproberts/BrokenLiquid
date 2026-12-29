@@ -185,10 +185,13 @@ PyFeature add(const PyPart& part, doc::Feature f, const std::string& name) {
 
 // Changes the model as one undo step; `what` for the undo list.
 void change(const PyPart& part, const QString& what, const std::function<void(doc::PartModel&)>& edit) {
-    part.part().transact(what, [&edit](doc::PartModel& m) {
-        edit(m);
-        return true;
-    });
+    auto& document = part.part();
+    if (!document.transact(what, [&edit](doc::PartModel& m) {
+            edit(m);
+            return true;
+        }) && !document.editError().isEmpty()) {
+        fail(document.editError());
+    }
 }
 
 // A change to one size can make another impossible, for instance a pipe narrower than its wall.

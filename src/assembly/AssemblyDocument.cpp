@@ -206,6 +206,11 @@ void AssemblyDocument::watchPart(doc::Document& part) {
         return;
     }
     m_openParts.emplace_back(&part);
+    connect(&part, &doc::Document::checkingEdit, this, [this, &part, path](const doc::PartModel& next, QString& reason) {
+        if (reason.isEmpty() && part.filePath() == path && usesFile(path)) {
+            reason = checkHistory(m_model, next);
+        }
+    });
     connect(this, &QObject::destroyed, &part, [&part, id = m_model.fileId] {
         auto detached = part.model();
         for (auto& link : detached.external) {

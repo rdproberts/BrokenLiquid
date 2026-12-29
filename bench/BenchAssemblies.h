@@ -23,6 +23,8 @@ struct BenchAssembly {
 
 // A stack of ten plates. Each sketch is projected from the plate immediately below it.
 BenchAssembly linkedPlates(const QString& folder);
+BenchAssembly returningPlates(const QString& folder, int count);
+bool raiseStack(assembly::AssemblyModel& model, assembly::PartCache& cache);
 bool changeFirstPlate(assembly::AssemblyModel& m, assembly::PartCache& cache, double width);
 
 // Two leaves (one part file, used twice) turning on a pin: each moving part keeps one freedom.
