@@ -1,5 +1,6 @@
 #include "ui/FeatureTreePanel.h"
 
+#include "doc/BoardShape.h"
 #include "doc/Document.h"
 #include "doc/Equations.h"
 #include "drawing/Output.h"
@@ -34,6 +35,7 @@ constexpr int kFeatureRole = Qt::UserRole + 4;
 
 QString iconFor(const doc::Feature& f) {
     switch (f.type) {
+    case doc::FeatureType::Board: return QStringLiteral("tree-board");
     case doc::FeatureType::Import: return QStringLiteral("tree-body");
     case doc::FeatureType::Sketch: return QStringLiteral("sketch");
     case doc::FeatureType::Extrude: return f.extrude.cut ? QStringLiteral("extrude-cut") : QStringLiteral("extrude");
@@ -416,6 +418,24 @@ QTreeWidgetItem* FeatureTreePanel::historyItem(const doc::Feature& f, QTreeWidge
         tip = f.type == doc::FeatureType::Import ? tr("%1\nImported from %2").arg(name, f.import.sourceFile)
                                                  : tr("%1\nDouble-click to edit.").arg(name);
     }
+    if (f.type == doc::FeatureType::Board && f.board) {
+        tip = tr("%1\nBoard snapshot with %n part(s)", nullptr, int(f.board->placements.size())).arg(name);
+        for (const auto& p : f.board->placements) {
+            auto* child = new QTreeWidgetItem(item);
+            const auto id = doc::boardPartId(f.id, p.reference);
+            const auto ref = QString::fromStdString(p.reference);
+            child->setText(0, p.value.empty() ? ref : tr("%1 · %2").arg(ref, QString::fromStdString(p.value)));
+            child->setIcon(0, icon(QStringLiteral("tree-body"), ref));
+            child->setToolTip(0, p.bottom ? tr("Bottom of the board") : tr("Top of the board"));
+            if (const auto* body = model.body(id)) {
+                child->setData(0, kIdRole, QStringLiteral("body"));
+                child->setData(0, kBodyRole, id);
+                if (!body->visible) child->setForeground(0, disabled);
+            } else {
+                child->setDisabled(true);
+            }
+        }
+    }
     item->setIcon(0, icon(iconFor(f), name));
     item->setFlags(item->flags() | Qt::ItemIsEditable);
     switch (f.state) {
@@ -458,7 +478,7 @@ void FeatureTreePanel::showFeatureMenu(QTreeWidgetItem* item, const QPoint& glob
         exportFlat = menu.addAction(tr("Export flat DXF…"));
     }
     QAction* edit = nullptr;
-    if (f->type != doc::FeatureType::Import && f->type != doc::FeatureType::Sketch) {
+    if (f->type != doc::FeatureType::Import && f->type != doc::FeatureType::Sketch && f->type != doc::FeatureType::Board) {
         edit = menu.addAction(icon(iconFor(*f)), tr("Edit Feature"));
     }
     QAction* rename = menu.addAction(tr("Rename"));

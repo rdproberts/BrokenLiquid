@@ -2,6 +2,7 @@
 
 #include "bl/Version.h"
 #include "doc/Archive.h"
+#include "doc/BoardShapeFile.h"
 #include "doc/Configurations.h"
 #include "doc/Connection.h"
 #include "doc/JsonRefs.h"
@@ -558,6 +559,7 @@ bool savePart(const PartModel& part, const QString& path, QString* error, const 
             model["counters"][faceEditKeys[i]] = m.faceEditCounts[i];
         }
     }
+    if (m.boardCount) model["counters"]["board"] = m.boardCount;
     model["rollback"] = m.rollback;
 
     std::vector<std::pair<QString, QByteArray>> shapes;
@@ -568,6 +570,25 @@ bool savePart(const PartModel& part, const QString& path, QString* error, const 
             j["body"] = idOf(f.body);
         }
         switch (f.type) {
+        case FeatureType::Board: {
+            if (!f.board) {
+                if (error) *error = QObject::tr("The board has no data.");
+                return false;
+            }
+            j["type"] = "board";
+            j["snapshot"] = *f.board;
+            size_t index = 0;
+            for (const auto& [name, shape] : f.board->models) {
+                const auto file = boardModelFile(f.id, index++);
+                shapes.emplace_back(file, shapeBytes(shape));
+                if (shapes.back().second.isEmpty()) {
+                    if (error) *error = QObject::tr("The board model %1 could not be written.").arg(QString::fromStdString(name));
+                    return false;
+                }
+                j["models"][name] = str(file);
+            }
+            break;
+        }
         case FeatureType::Import: {
             const QString file = QStringLiteral("shapes/%1.brep").arg(f.id.toString(QUuid::WithoutBraces));
             shapes.emplace_back(file, shapeBytes(f.import.shape));
@@ -1319,6 +1340,11 @@ bool savePart(const PartModel& part, const QString& path, QString* error, const 
             if (f.type == FeatureType::Import) {
                 files[QStringLiteral("shapes/%1.brep").arg(f.id.toString(QUuid::WithoutBraces)).toStdString()] =
                     shapeLines(f.import.shape);
+            } else if (f.type == FeatureType::Board && f.board) {
+                size_t index = 0;
+                for (const auto& solid : f.board->models) {
+                    files[str(boardModelFile(f.id, index++))] = shapeLines(solid.second);
+                }
             }
         }
         for (const auto& [name, bytes] : m.addonFiles) {
@@ -1557,6 +1583,7 @@ LoadedPart loadPart(const QString& path) {
         m.csysCount = c.value("csys", 0);
         m.connectionCount = c.value("connection", 0);
         m.clipCount = c.value("clip", 0);
+        m.boardCount = c.value("board", 0);
         for (size_t i = 0; i < primitiveNames.size(); ++i) {
             m.primitiveCounts[i] = c.value(primitiveKey(i), 0);
         }
@@ -1581,6 +1608,17 @@ LoadedPart loadPart(const QString& path) {
                 if (f.import.shape.IsNull()) {
                     throw std::runtime_error("the shape of " + j.value("name", std::string()) + " is missing");
                 }
+            } else if (type == "board") {
+                f.type = FeatureType::Board;
+                auto board = std::make_shared<BoardShape>(j.at("snapshot").get<BoardShape>());
+                if (j.contains("models")) {
+                    for (const auto& [name, file] : j.at("models").items()) {
+                        auto shape = shapeFrom(entry(QString::fromStdString(file.get<std::string>())));
+                        if (shape.IsNull()) throw std::runtime_error("missing board model " + name);
+                        board->models.emplace(name, shape);
+                    }
+                }
+                f.board = std::move(board);
             } else if (type == "sketch") {
                 f.type = FeatureType::Sketch;
             } else if (type == "extrude") {

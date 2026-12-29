@@ -389,6 +389,7 @@ std::vector<Slot> slotsOf(PartModel& m) {
             break;
         case FeatureType::Combine:
         case FeatureType::Axis:
+        case FeatureType::Board:
         case FeatureType::Import:
         case FeatureType::Mirror: break;
         case FeatureType::Surface:

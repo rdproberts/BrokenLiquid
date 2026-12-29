@@ -34,6 +34,8 @@
 
 namespace bl::doc {
 
+struct BoardShape;
+
 // One solid body of a part, as the last rebuild left it (PLAN.md 6.4). Bodies are made by
 // features; their name, visibility and colour are the user's and survive rebuilds. Copying a Body
 // is cheap: shapes are reference counted.
@@ -119,6 +121,7 @@ enum class FeatureType {
     Dogbone,
     Surface,
     Connection,
+    Board,
     Unknown, // a feature this version cannot build (UnknownParams)
 };
 
@@ -913,6 +916,7 @@ struct Feature : FeatureResult {
     ScaleParams scale;
     CsysParams csys;
     ConnectionParams connection;
+    std::shared_ptr<const BoardShape> board;
     UnknownParams unknown;
 
     // Every member above is input; the results of the last rebuild live in the FeatureResult base, which
@@ -1084,6 +1088,7 @@ struct PartModel {
     int combineCount = 0;         // "Combine1", ...
     int moveCount = 0;            // "Move1", "Copy2", ...
     int csysCount = 0;            // "Coordinate System1", ...
+    int boardCount = 0;
     int connectionCount = 0, clipCount = 0; // "Connection1", "Clip1", ...
     std::array<int, primitiveNames.size()> primitiveCounts{};
     std::array<int, sheetNames.size()> sheetCounts{};

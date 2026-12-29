@@ -19,6 +19,7 @@
 #include <map>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -35,6 +36,15 @@ struct NamedShape {
     std::vector<std::string> namesOf(const TopoDS_Shape& face) const;
     void add(const TopoDS_Face& face, const std::string& name) { faces.emplace_back(face, name); }
 };
+
+// What a Board feature calls a face ("top", "H3", "J1"), empty for any other face. Such a name is an
+// identity of its own: another part standing in the same place is not taken for it (ADR 0020).
+inline std::string boardRole(const std::string& name) {
+    constexpr std::string_view marker = "/Board/";
+    const auto at = name.find('/'); // the feature's key comes first
+    return at == std::string::npos || name.compare(at, marker.size(), marker) != 0 ? std::string{}
+                                                                                   : name.substr(at + marker.size());
+}
 
 // A sheet has faces and no solid, including a shell read from a file (ADR 0012).
 bool isSurface(const TopoDS_Shape& shape);

@@ -237,7 +237,10 @@ MateGeometry mateGeometry(const MateRef& ref, const doc::PartModel* part) {
         out.status = r.status;
         if (r.status == kernel::RefStatus::Missing || r.face.IsNull()) {
             out.status = kernel::RefStatus::Missing;
-            out.why = QObject::tr("The face it is mated to is gone from the part.");
+            const auto role = kernel::boardRole(ref.face.name);
+            out.why = role.empty() ? QObject::tr("The face it is mated to is gone from the part.")
+                                   : QObject::tr("The board no longer has the face %1. Pick a new face.")
+                                         .arg(QString::fromStdString(role));
             return out;
         }
         if (r.status != kernel::RefStatus::Exact &&
@@ -254,7 +257,10 @@ MateGeometry mateGeometry(const MateRef& ref, const doc::PartModel* part) {
     out.status = r.status;
     if (r.status == kernel::RefStatus::Missing || r.edge.IsNull()) {
         out.status = kernel::RefStatus::Missing;
-        out.why = QObject::tr("The edge it is mated to is gone from the part.");
+        const auto a = kernel::boardRole(ref.edge.face1), b = kernel::boardRole(ref.edge.face2);
+        out.why = a.empty() && b.empty() ? QObject::tr("The edge it is mated to is gone from the part.")
+                                         : QObject::tr("The board edge between %1 and %2 is gone. Pick a new edge.")
+                                               .arg(QString::fromStdString(a), QString::fromStdString(b));
         return out;
     }
     if (r.status != kernel::RefStatus::Exact &&
