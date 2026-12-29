@@ -1,0 +1,97 @@
+name: Mac packages
+# "Mac packages · mac-version · <why>" (docs/RELEASING.md, Names): what was typed, or the pushed commit.
+run-name: Mac packages · ${{ github.ref_name }} · ${{ inputs.why || github.event.head_commit.message }}
+
+# Builds BrokenLiquid for Macs with Apple silicon, runs its tests, and keeps the disk image with the run
+# to be tried. By hand, or for every push to mac-version while the Mac version is being made.
+# The first run builds Qt and OCCT from source, which takes an hour or two.
+on:
+  push:
+    branches: [mac-version]
+  workflow_dispatch:
+    inputs:
+      why:
+        description: What this run is for, in a few words (it is part of its name)
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+
+env:
+  VCPKG_DISABLE_METRICS: "1"
+
+jobs:
+  mac:
+    name: Mac packages
+    runs-on: macos-15 # Apple silicon
+    timeout-minutes: 350
+    env:
+      PRESET: mac-release
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install the build tools
+        run: bash scripts/mac/setup.sh
+
+      # Outside the checkout, under short absolute paths.
+      - name: Choose tool folders
+        id: tools
+        run: |
+          echo "VCPKG_ROOT=$RUNNER_TEMP/vcpkg" >> "$GITHUB_ENV"
+          echo "VCPKG_DEFAULT_BINARY_CACHE=$RUNNER_TEMP/vcpkg-cache" >> "$GITHUB_ENV"
+          echo "CCACHE_DIR=$RUNNER_TEMP/ccache" >> "$GITHUB_ENV"
+          echo "CCACHE_MAXSIZE=600M" >> "$GITHUB_ENV"
+          mkdir -p "$RUNNER_TEMP/vcpkg-cache" "$RUNNER_TEMP/ccache"
+          echo "baseline=$(jq -r '."builtin-baseline"' vcpkg.json)" >> "$GITHUB_OUTPUT"
+
+      - name: Restore the built libraries
+        id: cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ env.VCPKG_DEFAULT_BINARY_CACHE }}
+          key: vcpkg-${{ runner.os }}-${{ steps.tools.outputs.baseline }}-${{ hashFiles('vcpkg*.json', 'cmake/triplets/**', 'cmake/ports/**') }}
+          restore-keys: vcpkg-${{ runner.os }}-${{ steps.tools.outputs.baseline }}-
+
+      - name: Build the libraries
+        run: bash scripts/mac/build.sh --libraries "$PRESET"
+
+      # Also after a failure: hours of work are in it.
+      - name: Keep the built libraries
+        if: always() && steps.cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ env.VCPKG_DEFAULT_BINARY_CACHE }}
+          key: ${{ steps.cache.outputs.cache-primary-key }}
+
+      - name: Restore the compiled files
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ env.CCACHE_DIR }}
+          key: ccache-${{ runner.os }}-${{ github.run_id }}
+          restore-keys: ccache-${{ runner.os }}-
+
+      - name: Build
+        env:
+          BL_BUILD_OPTIONS: -- -k 0
+        run: bash scripts/mac/build.sh --no-tests "$PRESET"
+
+      - name: Keep the compiled files
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ env.CCACHE_DIR }}
+          key: ccache-${{ runner.os }}-${{ github.run_id }}
+
+      - name: Upload logs on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: logs-mac
+          if-no-files-found: ignore
+          path: |
+            ${{ env.VCPKG_ROOT }}/buildtrees/**/*.log
+            build/mac-release/vcpkg-manifest-install.log

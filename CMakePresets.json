@@ -61,6 +61,33 @@
       }
     },
     {
+      "name": "mac-base",
+      "hidden": true,
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/${presetName}",
+      "toolchainFile": "$env{VCPKG_ROOT}/scripts/buildsystems/vcpkg.cmake",
+      "cacheVariables": {
+        "VCPKG_TARGET_TRIPLET": "arm64-osx-rel",
+        "VCPKG_HOST_TRIPLET": "arm64-osx-rel",
+        "VCPKG_OVERLAY_TRIPLETS": "${sourceDir}/cmake/triplets",
+        "CMAKE_OSX_ARCHITECTURES": "arm64",
+        "CMAKE_OSX_DEPLOYMENT_TARGET": "14.0"
+      },
+      "condition": { "type": "equals", "lhs": "${hostSystemName}", "rhs": "Darwin" }
+    },
+    {
+      "name": "mac-dev",
+      "inherits": "mac-base",
+      "displayName": "macOS dev (RelWithDebInfo, tests; scripts/mac/build.sh)",
+      "cacheVariables": { "CMAKE_BUILD_TYPE": "RelWithDebInfo", "BL_BUILD_SPIKES": "OFF" }
+    },
+    {
+      "name": "mac-release",
+      "inherits": "mac-base",
+      "displayName": "macOS release (optimised, programs and tests)",
+      "cacheVariables": { "CMAKE_BUILD_TYPE": "Release", "BL_BUILD_SPIKES": "OFF", "BL_BUILD_BENCH": "OFF" }
+    },
+    {
       "name": "windows-arm64",
       "inherits": "release",
       "displayName": "Windows ARM64 release",
@@ -107,7 +134,9 @@
     { "name": "windows-arm64", "configurePreset": "windows-arm64" },
     { "name": "linux-arm64", "configurePreset": "linux-arm64" },
     { "name": "linux-dev", "configurePreset": "linux-dev" },
-    { "name": "linux-release", "configurePreset": "linux-release" }
+    { "name": "linux-release", "configurePreset": "linux-release" },
+    { "name": "mac-dev", "configurePreset": "mac-dev" },
+    { "name": "mac-release", "configurePreset": "mac-release" }
   ],
   "testPresets": [
     {
