@@ -68,24 +68,233 @@ QString loopMessage() {
     return QObject::tr("This would make a circular reference. Pick a part that does not depend on this one.");
 }
 
-// Test files as well as occurrences. Another instance of this part cannot be its own source.
-bool dependsOn(const AssemblyModel& a, const Component& source, const QUuid& target, QSet<QUuid>& seen) {
-    if (source.fileId == target) {
-        return true;
+// The history through the last named input. An edge needs both faces. For a whole
+// face the remembered list of projected edges is an output, not another input.
+int maker(const doc::PartModel& part, const Link& r) {
+    if (!r.datum.feature.isNull() || !r.plane.isNull()) {
+        return part.featureIndex(r.datum.feature.isNull() ? r.plane : r.datum.feature);
     }
-    if (!source.part || seen.contains(source.id)) {
-        return false;
-    }
-    seen.insert(source.id);
-    for (const auto& r : source.part->external) {
-        if (!r.frozen && r.assembly == a.fileId) {
-            if (const auto* c = a.component(r.source); c && dependsOn(a, *c, target, seen)) {
-                return true;
+    const auto origin = [&](const std::string& name) {
+        for (size_t i = 0; i < part.features.size(); ++i) {
+            if (name.starts_with(doc::namingKey(part.features[i].id) + "/")) {
+                return static_cast<int>(i);
             }
         }
+        return -1;
+    };
+    if (!r.face.isNull()) {
+        return origin(r.face.name);
     }
-    return false;
+    int last = -1;
+    for (const auto& edge : r.edges) {
+        const int first = origin(edge.face1), second = origin(edge.face2);
+        if ((!edge.face1.empty() && first < 0) || (!edge.face2.empty() && second < 0) ||
+            (first < 0 && second < 0)) {
+            return -1;
+        }
+        last = std::max({first, second, last});
+    }
+    return last;
 }
+
+// One run starts at each feature with external inputs. Its predecessors supply
+// those inputs and the history before it. See decision 0022.
+struct Run {
+    struct Input {
+        size_t link;
+        int maker;
+        Run* source;
+        bool built = true; // false: a standard plane, which is there before any feature
+    };
+    const Component* owner = nullptr;
+    const doc::PartModel* part = nullptr;
+    int first = 0, end = 0;
+    Run* previous = nullptr;
+    std::vector<Input> inputs;
+    bool needed = false;
+    bool visited = false;
+    qsizetype pathStart = -1;
+    QString circle;
+
+    QString label(int index) const {
+        return owner->name + QLatin1Char('/') + part->featureName(part->features[static_cast<size_t>(index)]);
+    }
+};
+
+struct Order {
+    std::map<QUuid, std::map<int, Run>> histories;
+    std::vector<Run*> steps;
+
+    explicit Order(const AssemblyModel& a, const doc::PartModel* edit = nullptr) {
+        std::map<std::pair<QUuid, QString>, QUuid> owners;
+        for (const auto& c : a.components) {
+            if (!c.part || c.suppressed || c.isCopy()) {
+                continue;
+            }
+            const auto& part = edit && c.fileId == edit->fileId ? *edit : *c.part;
+            for (size_t i = 0; i < part.external.size(); ++i) {
+                const auto& r = part.external[i];
+                if (r.frozen || r.owner != c.id || r.assembly != a.fileId) {
+                    continue;
+                }
+                const int at = part.featureIndex(r.feature);
+                if (at < 0) {
+                    continue;
+                }
+                auto& run = histories[c.id][at];
+                run.owner = &c;
+                run.part = &part;
+                run.first = at;
+                run.inputs.push_back({i, -1, nullptr});
+                owners[{c.fileId, c.configuration}] = c.id;
+            }
+        }
+        // Other occurrences of the file see the result in their own configuration.
+        for (const auto& c : a.components) {
+            if (const auto it = owners.find({c.fileId, c.configuration}); it != owners.end()) {
+                suppliers[c.id] = it->second;
+            }
+        }
+        for (auto& [id, history] : histories) {
+            Run* previous = nullptr;
+            for (auto& [at, run] : history) {
+                run.previous = previous;
+                if (previous) {
+                    previous->end = at;
+                }
+                previous = &run;
+                run.end = static_cast<int>(run.part->features.size());
+                for (auto& input : run.inputs) {
+                    const auto& link = run.part->external[input.link];
+                    const auto* c = a.component(link.source);
+                    if (!c || !c->part || c->fileId != link.sourceFile || c->assembly) {
+                        continue;
+                    }
+                    input.built = link.kind == Link::Kind::Projection || link.standard < 0 || !link.face.isNull() ||
+                                  !link.datum.feature.isNull();
+                    if (!input.built) {
+                        continue;
+                    }
+                    const auto* part = edit && c->fileId == edit->fileId ? edit : c->part.get();
+                    input.maker = maker(*part, link);
+                    if (auto* source = supplier(link)) {
+                        auto it = input.maker < 0 ? source->end() : source->upper_bound(input.maker);
+                        if (it != source->begin()) {
+                            input.source = &std::prev(it)->second;
+                        }
+                    }
+                }
+            }
+            previous->needed = true;
+        }
+
+        // Retain later details (holes in a projected face, for example) wherever
+        // the finished source does not need this run. Choose in stable id order.
+        for (auto& [id, history] : histories) {
+            for (auto& [at, run] : history) {
+                for (auto& input : run.inputs) {
+                    if (auto* source = input.built ? supplier(run.part->external[input.link]) : nullptr) {
+                        auto& last = source->rbegin()->second;
+                        if (&last != input.source && !needs(last, run)) {
+                            input.source = &last;
+                        }
+                        if (input.source) {
+                            input.source->needed = true;
+                        }
+                    }
+                }
+            }
+        }
+        for (auto& [id, history] : histories) {
+            visit(history.rbegin()->second);
+        }
+    }
+
+    // The circle features of this file are in, named. Empty if they are in none.
+    QString circleOf(const QUuid& file) const {
+        for (const auto& [id, history] : histories) {
+            for (const auto& [at, run] : history) {
+                if (run.part->fileId == file && !run.circle.isEmpty()) {
+                    return run.circle;
+                }
+            }
+        }
+        return {};
+    }
+
+    // A source before its first link already has a built prefix.
+    int limit(const Run::Input& input, const Link& link) {
+        if (input.source) {
+            return input.source->end;
+        }
+        const auto* history = supplier(link);
+        return history ? history->begin()->first : -1;
+    }
+
+private:
+    std::map<QUuid, QUuid> suppliers;
+    QStringList path;
+    std::vector<Run*> stack;
+
+    std::map<int, Run>* supplier(const Link& link) {
+        auto it = suppliers.find(link.source);
+        return it == suppliers.end() ? nullptr : &histories.at(it->second);
+    }
+
+    static bool needs(Run& start, Run& target) {
+        QSet<Run*> seen;
+        const std::function<bool(Run*)> walk = [&](Run* r) {
+            if (!r || seen.contains(r)) {
+                return false;
+            }
+            seen.insert(r);
+            return r == &target || walk(r->previous) ||
+                   std::ranges::any_of(r->inputs, [&](auto input) { return walk(input.source); });
+        };
+        return walk(&start);
+    }
+
+    void visit(Run& run) {
+        if (run.visited) {
+            return;
+        }
+        path << run.label(run.first);
+        if (run.pathStart >= 0) {
+            const auto why = QObject::tr("These features make a circular reference: %1. Pick an earlier feature or freeze a link.")
+                                 .arg(path.mid(run.pathStart).join(QStringLiteral(" → ")));
+            for (auto it = stack.rbegin(); it != stack.rend(); ++it) {
+                (*it)->circle = why;
+                if (*it == &run) {
+                    break;
+                }
+            }
+            path.removeLast();
+            return;
+        }
+        stack.push_back(&run);
+        run.pathStart = path.size() - 1;
+        if (run.previous) {
+            visit(*run.previous);
+        }
+        for (auto input : run.inputs) {
+            if (input.source) {
+                const bool show = input.maker >= 0 && input.maker != input.source->first;
+                if (show) {
+                    path << input.source->label(input.maker);
+                }
+                visit(*input.source);
+                if (show) {
+                    path.removeLast();
+                }
+            }
+        }
+        path.removeLast();
+        stack.pop_back();
+        run.pathStart = -1;
+        run.visited = true;
+        steps.push_back(&run);
+    }
+};
 
 // A component can still have the saved id after a different file was put at the same path.
 bool matchesFile(const Component* c, const QUuid& expected) {
@@ -135,7 +344,8 @@ QString recordPath(const Component& source, Link& link) {
     return {};
 }
 
-QString resolve(const AssemblyModel& a, const Component& owner, doc::PartModel& part, Link& r) {
+QString resolve(const AssemblyModel& a, const Component& owner, doc::PartModel& part, Link& r,
+                int limit = -1) {
     const auto* source = a.component(r.source);
     if (!matchesFile(source, r.sourceFile)) {
         return QObject::tr("The source component is missing, suppressed or replaced.");
@@ -159,9 +369,28 @@ QString resolve(const AssemblyModel& a, const Component& owner, doc::PartModel& 
     // The flattened bodies already include all the inner placements. Keep shape searches
     // within that occurrence even if another copy of the same part is closer.
     std::vector<const kernel::NamedShape*> shapes;
-    for (const auto& b : source->part->bodies) {
-        if (prefix.empty() || (!b.named.faces.empty() && b.named.faces.front().second.starts_with(prefix))) {
-            shapes.push_back(&b.named);
+    const auto& history = source->part->features;
+    if (!source->assembly) {
+        const int index = maker(*source->part, r);
+        if (index >= 0) {
+            const auto& f = history[static_cast<size_t>(index)];
+            if (f.suppressed || f.state == doc::FeatureState::RolledBack || f.state == doc::FeatureState::Error) {
+                return QObject::tr("%1 cannot supply this reference. Restore %2 or pick another feature.")
+                    .arg(source->name, source->part->featureName(f));
+            }
+        }
+    }
+    if (limit >= 0 && limit < static_cast<int>(history.size())) {
+        if (limit > 0 && history[static_cast<size_t>(limit - 1)].after) {
+            for (const auto& b : history[static_cast<size_t>(limit - 1)].after->bodies) {
+                shapes.push_back(&b.shape);
+            }
+        }
+    } else {
+        for (const auto& b : source->part->bodies) {
+            if (prefix.empty() || (!b.named.faces.empty() && b.named.faces.front().second.starts_with(prefix))) {
+                shapes.push_back(&b.named);
+            }
         }
     }
     r.status = QObject::tr("Up to date");
@@ -256,16 +485,8 @@ QString resolve(const AssemblyModel& a, const Component& owner, doc::PartModel& 
         }
         plane = p->axes.Transformed(transform);
     }
-    if (!sketch && part.feature(r.feature)) {
-        return QObject::tr("Choose a sketch for the reference.");
-    }
     if (!sketch) {
-        auto& entry = part.features.emplace_back();
-        entry.type = doc::FeatureType::Sketch;
-        r.feature = entry.id;
-        sketch = &part.sketches.emplace_back();
-        sketch->id = entry.id;
-        sketch->name = QStringLiteral("Sketch%1").arg(++part.sketchCount);
+        return QObject::tr("Choose a sketch for the reference.");
     }
     sketch->face.reset();
     sketch->onPlane = {};
@@ -275,13 +496,18 @@ QString resolve(const AssemblyModel& a, const Component& owner, doc::PartModel& 
 }
 } // namespace
 
+QString checkHistory(const AssemblyModel& assembly, const doc::PartModel& candidate) {
+    const auto why = Order(assembly, &candidate).circleOf(candidate.fileId);
+    // Files edited apart can bring a circle with them. An edit may be what mends it.
+    return why.isEmpty() || !Order(assembly).circleOf(candidate.fileId).isEmpty() ? QString() : why;
+}
+
 QString addReference(const AssemblyModel& a, const Component& owner, doc::PartModel& part, Link& r) {
     const auto* source = a.component(r.source);
     if (!source || !source->part || owner.isCopy() || owner.assembly) {
         return QObject::tr("Choose a part to edit and another component to refer to.");
     }
-    QSet<QUuid> seen;
-    if (source->id == owner.id || dependsOn(a, *source, part.fileId, seen)) {
+    if (source->id == owner.id || source->fileId == part.fileId) {
         return loopMessage();
     }
     r.assembly = a.fileId;
@@ -293,15 +519,35 @@ QString addReference(const AssemblyModel& a, const Component& owner, doc::PartMo
     if (!r.inside.empty() && r.inside.back().file == part.fileId) {
         return loopMessage();
     }
-    const auto error = resolve(a, owner, part, r);
-    if (!error.isEmpty()) {
-        return error;
-    }
+    auto next = part;
     if (r.kind != Link::Kind::Projection) {
-        std::erase_if(part.external, [&](const Link& old) { return old.feature == r.feature && old.kind == r.kind; });
+        std::erase_if(next.external, [&](const Link& old) { return old.feature == r.feature && old.kind == r.kind; });
     }
-    part.external.push_back(r);
-    return {};
+    if (r.kind == Link::Kind::Support && !next.feature(r.feature)) {
+        auto& entry = next.features.emplace_back();
+        entry.type = doc::FeatureType::Sketch;
+        r.feature = entry.id;
+        auto& sketch = next.sketches.emplace_back();
+        sketch.id = entry.id;
+        sketch.name = QStringLiteral("Sketch%1").arg(++next.sketchCount);
+    }
+    next.external.push_back(r);
+    Order order(a, &next);
+    if (auto why = order.circleOf(part.fileId); !why.isEmpty()) {
+        return why;
+    }
+    int limit = -1;
+    for (const auto* run : order.steps) {
+        if (run->owner->id == owner.id && run->first == next.featureIndex(r.feature)) {
+            limit = order.limit(run->inputs.back(), r);
+        }
+    }
+    const auto error = resolve(a, owner, next, r, limit);
+    if (error.isEmpty()) {
+        next.external.back() = r;
+        part = std::move(next);
+    }
+    return error;
 }
 
 void watchContext(doc::DocumentBase* opened, doc::DocumentBase* other) {
@@ -351,22 +597,23 @@ QString newContextPart(AssemblyDocument& a, const QString& path, Link support, Q
 }
 
 QString changeReference(doc::PartModel& part, const QUuid& id, bool freeze, bool remove, const AssemblyModel* a) {
+    auto before = part.external;
     bool found = false;
     for (auto& r : part.external) {
         if (id.isNull() || r.id == id) {
             found = true;
-            if (!remove && !freeze && a && a->fileId == r.assembly) {
-                QSet<QUuid> seen;
-                if (const auto* c = a->component(r.source); c && dependsOn(*a, *c, part.fileId, seen)) {
-                    return loopMessage();
-                }
-            }
             r.frozen = freeze;
+            r.failed = false;
             r.status.clear();
         }
     }
     if (remove) {
         std::erase_if(part.external, [&](const Link& r) { return id.isNull() || id == r.id; });
+    } else if (!freeze && a) {
+        if (const auto why = checkHistory(*a, part); !why.isEmpty()) {
+            part.external = std::move(before);
+            return why;
+        }
     }
     return found || id.isNull() ? QString() : QObject::tr("This reference no longer exists.");
 }
@@ -405,9 +652,7 @@ bool markOrphans(doc::PartModel& part, const AssemblyModel& model) {
 }
 
 // Each file has one design context, even if it is used more than once.
-// Refresh a source before evaluating any of its consumers.
 bool refreshReferences(AssemblyModel& a) {
-    QSet<QUuid> visited;
     bool changed = false;
     // Links of a component that is gone hold nothing.
     std::map<std::shared_ptr<const doc::PartModel>, std::shared_ptr<const doc::PartModel>> orphans;
@@ -424,84 +669,138 @@ bool refreshReferences(AssemblyModel& a) {
         }
         c.part = now->second;
     }
-    const std::function<void(Component&)> visit = [&](Component& c) {
-        if (!c.part || c.part->external.empty() || visited.contains(c.id)) {
-            return;
-        }
-        visited.insert(c.id);
-        const auto original = c.part;
+    Order order(a);
+    struct Work {
+        Component* owner;
+        std::shared_ptr<const doc::PartModel> original;
         std::shared_ptr<doc::PartModel> next;
-        for (const auto& ref : original->external) {
-            if (ref.assembly == a.fileId && ref.owner == c.id && !ref.frozen) {
-                if (auto* source = a.component(ref.source)) {
-                    visit(*source);
-                }
-                if (!next) {
-                    next = std::make_shared<doc::PartModel>(*original);
-                }
+        bool dirty;
+        QString circle;
+    };
+    std::map<QUuid, Work> parts;
+    const auto use = [&](Component& c, const std::shared_ptr<const doc::PartModel>& part) {
+        const auto original = c.part;
+        for (auto& instance : a.components) {
+            if (instance.part == original || (instance.part && instance.fileId == c.fileId &&
+                                              instance.configuration == c.configuration && samePath(instance.file, c.file))) {
+                instance.part = part;
             }
         }
-        if (!next) {
-            return;
+    };
+    // A reload can start from the file or the last result in the open document.
+    // Compare all the cached results together before following links in either direction.
+    for (const auto& [id, history] : order.histories) {
+        auto& c = *a.component(id);
+        const auto known = a.contextBuilds.find(id);
+        const bool reuse = known != a.contextBuilds.end() && known->second->made &&
+                           (known->second->from == c.part || known->second->made == c.part);
+        QString circle;
+        for (const auto& [at, run] : history) {
+            if (!run.circle.isEmpty()) {
+                circle = run.circle;
+                break;
+            }
         }
-        // Nothing it is made from has changed or moved since it was last made.
-        ContextBuild made{original, {}, {}};
-        for (const auto& ref : original->external) {
+        parts.emplace(id, Work{&c, c.part, {}, !reuse, circle});
+        if (reuse) {
+            use(c, known->second->made);
+        }
+    }
+    const auto sources = [&](const Component& c) {
+        std::vector<ContextBuild::Source> inputs;
+        for (const auto& ref : c.part->external) {
             if (ref.assembly == a.fileId && ref.owner == c.id && !ref.frozen) {
                 const auto* source = a.component(ref.source);
-                made.sources.push_back({ref.source, matchesFile(source, ref.sourceFile) ? source->part : nullptr,
-                                        source ? Placement::of(relativePlacement(c, *source)) : Placement(),
-                                        source ? source->name : QString()});
+                inputs.push_back({ref.source, matchesFile(source, ref.sourceFile) ? source->part : nullptr,
+                                  source ? Placement::of(relativePlacement(c, *source)) : Placement(),
+                                  source ? source->name : QString()});
                 for (const auto& step : ref.inside) {
                     source = source && source->assembly ? source->assembly->component(step.component) : nullptr;
-                    made.sources.push_back({step.component, matchesFile(source, step.file) ? source->part : nullptr,
-                                            source ? source->placement : Placement(), source ? source->name : QString()});
+                    inputs.push_back({step.component, matchesFile(source, step.file) ? source->part : nullptr,
+                                      source ? source->placement : Placement(), source ? source->name : QString()});
                 }
             }
         }
-        const auto use = [&](const std::shared_ptr<const doc::PartModel>& part) {
-            for (auto& instance : a.components) { // the others of the file, in this configuration, are the same part
-                if (instance.part == original ||
-                    (instance.part && samePath(instance.file, c.file) && instance.configuration == c.configuration)) {
-                    instance.part = part;
-                }
+        return inputs;
+    };
+    // Follow changed inputs once in each direction, even when a file occurs several times.
+    std::map<const doc::PartModel*, std::vector<Work*>> consumers;
+    std::vector<Work*> changedParts;
+    for (auto& [id, work] : parts) {
+        if (!work.dirty) {
+            const auto& inputs = a.contextBuilds.at(id)->sources;
+            work.dirty = inputs != sources(*work.owner);
+            for (const auto& input : inputs) {
+                consumers[input.part.get()].push_back(&work);
             }
-            changed = true;
-        };
-        if (const auto known = a.contextBuilds.find(c.id); known != a.contextBuilds.end() && known->second->made &&
-                                                           (known->second->from == original || known->second->made == original) &&
-                                                           known->second->sources == made.sources) {
-            if (known->second->made != original) {
-                use(known->second->made);
-            }
-            for (const auto& ref : known->second->made->external) {
-                if (ref.assembly == a.fileId && ref.owner == c.id && !ref.frozen && ref.failed) {
-                    c.message = ref.status;
-                }
-            }
-            return;
         }
-        for (auto& ref : next->external) {
-            if (ref.assembly != a.fileId || ref.owner != c.id || ref.frozen) {
-                continue;
+        if (work.dirty) {
+            changedParts.push_back(&work);
+        }
+    }
+    while (!changedParts.empty()) {
+        auto* source = changedParts.back();
+        changedParts.pop_back();
+        for (auto* consumer : consumers[source->owner->part.get()]) {
+            if (!consumer->dirty) {
+                consumer->dirty = true;
+                changedParts.push_back(consumer);
             }
-            QSet<QUuid> seen;
-            const auto* source = a.component(ref.source);
-            const auto error = source && dependsOn(a, *source, c.fileId, seen) ? loopMessage()
-                                                                               : resolve(a, c, *next, ref);
+        }
+    }
+
+    // Parts edited apart can form a circle on reopening. Keep their saved
+    // geometry intact. Other parts can still follow their own inputs.
+    for (auto& [id, work] : parts) {
+        if (work.dirty && !work.circle.isEmpty()) {
+            auto saved = std::make_shared<doc::PartModel>(*work.original);
+            for (auto& ref : saved->external) {
+                if (ref.assembly == a.fileId && ref.owner == id && !ref.frozen) {
+                    ref.failed = true;
+                    ref.status = work.circle;
+                }
+            }
+            use(*work.owner, saved);
+        }
+    }
+    for (auto* run : order.steps) {
+        auto& work = parts.at(run->owner->id);
+        if (!work.dirty || !work.circle.isEmpty()) {
+            continue;
+        }
+        auto& c = *work.owner;
+        if (!work.next) {
+            work.next = std::make_shared<doc::PartModel>(*c.part);
+        }
+        auto& next = *work.next;
+        for (const auto& input : run->inputs) {
+            auto& ref = next.external[input.link];
+            const auto error = resolve(a, c, next, ref, order.limit(input, ref));
             ref.failed = !error.isEmpty();
             if (ref.failed) {
                 ref.status = error;
-                c.message = error;
             }
         }
-        doc::rebuild(*next, original.get());
-        use(next);
-        made.made = std::move(next);
-        a.contextBuilds[c.id] = std::make_shared<const ContextBuild>(std::move(made));
-    };
-    for (auto& component : a.components) {
-        visit(component);
+        if (run->needed) {
+            const int rollback = work.original->rollback;
+            next.rollback = run->end < static_cast<int>(next.features.size()) && (rollback < 0 || rollback > run->end)
+                                ? run->end : rollback;
+            doc::rebuild(next, c.part.get());
+            use(c, work.next);
+            work.next.reset();
+        }
+    }
+    for (const auto& [id, work] : parts) {
+        auto& c = *work.owner;
+        if (work.dirty) {
+            a.contextBuilds[id] = std::make_shared<ContextBuild>(ContextBuild{work.original, c.part, sources(c)});
+        }
+        changed |= work.original != c.part;
+        for (const auto& ref : c.part->external) {
+            if (ref.assembly == a.fileId && ref.owner == c.id && !ref.frozen && ref.failed) {
+                c.message = ref.status;
+            }
+        }
     }
     return changed;
 }

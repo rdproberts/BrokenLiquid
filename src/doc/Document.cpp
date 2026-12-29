@@ -65,6 +65,7 @@ Document::Document(DocumentType type, QString title, PartModel initial, QObject*
 
 bool Document::transact(const QString& label, const std::function<bool(PartModel&)>& change,
                         const std::function<bool(const PartModel&)>& accept) {
+    m_editError.clear();
     PartModel next = m_model;
     if (!change(next)) {
         return false;
@@ -75,6 +76,11 @@ bool Document::transact(const QString& label, const std::function<bool(PartModel
     recordConfigurationEdits(next, m_model);
     rebuild(next, &m_model);
     if (sameModel(next, m_model) || (accept && !accept(next))) {
+        return false;
+    }
+    emit checkingEdit(next, m_editError);
+    if (!m_editError.isEmpty()) {
+        emit editRefused(m_editError);
         return false;
     }
     spdlog::debug("transaction '{}' on {}", label.toStdString(), title().toStdString());

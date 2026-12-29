@@ -128,9 +128,13 @@ TEST(Context, TenLinkedPlatesFollowAndRefuseLoops) {
     doc::ExternalReference r;
     r.source = m.components.back().id;
     r.standard = 0;
-    EXPECT_TRUE(assembly::addReference(m, m.components.front(), first, r).contains("circular"));
-    EXPECT_TRUE(first.external.empty());
-    EXPECT_TRUE(first.sketches.empty());
+    // A new sketch after the base can follow the last plate. Its own support cannot.
+    EXPECT_TRUE(assembly::addReference(m, m.components.front(), first, r).isEmpty());
+    auto last = *m.components.back().part;
+    r.feature = last.sketches.front().id;
+    r.source = m.components.back().id;
+    EXPECT_TRUE(assembly::addReference(m, m.components.back(), last, r).contains("circular"));
+    EXPECT_EQ(last.external, m.components.back().part->external);
 }
 
 TEST(Context, TheOutlinesOfAFaceFollowHolesMadeLater) {

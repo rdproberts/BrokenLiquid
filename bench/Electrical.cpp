@@ -6,6 +6,15 @@ add("assembly.clearance", "Check clearance along a row of 100 components", [](Ru
     r.check(bench::gapsCorrect(result), "The gaps or their closest points changed");
 });
 
+add("assembly.context.return", "Raise the first of ten plates linked out and back", [](Run& r) {
+    QTemporaryDir dir;
+    auto stack = bench::returningPlates(dir.path(), 10);
+    assembly::PartCache cache;
+    assembly::rebuild(stack.model, cache, dir.path());
+    bool ok = false;
+    r.time([&] { ok = bench::raiseStack(stack.model, cache); });
+    r.check(stack.problems.empty() && ok, "The last layer did not move with the first");
+});
 // The frame trial needs a graphics context. Measure its preparation here on every machine.
 add("board.view-data", "Prepare 100,000 tracks and pads for the board view", [](Run& r) {
     std::optional<board::Scene> scene;

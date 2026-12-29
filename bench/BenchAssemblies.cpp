@@ -332,6 +332,65 @@ bool changeFirstPlate(assembly::AssemblyModel& m, assembly::PartCache& cache, do
            std::abs(kernel::computeStats(lid->bodies.front().shape).volume - width * 30 * 5) < 1e-5;
 }
 
+// The plates grow upwards. Each except the last then adds one more layer on the
+// way back, on the return layer of its neighbour.
+BenchAssembly returningPlates(const QString& folder, int count) {
+    auto out = linkedPlates(folder);
+    auto& stack = out.model.components;
+    if (count < 2 || count > static_cast<int>(stack.size())) {
+        out.problems.emplace_back("Missing plates");
+        return out;
+    }
+    stack.resize(static_cast<size_t>(count));
+    for (size_t i = stack.size() - 1; i > 0; --i) {
+        auto& owner = stack[i - 1];
+        const auto& source = stack[i];
+        const auto& shape = source.part->bodies.back().named;
+        const auto top = shape.find(doc::namingKey(source.part->features.back().id) + "/EndCap");
+        if (top.size() != 1) {
+            out.problems.emplace_back("Missing top of return layer");
+            break;
+        }
+        auto part = std::make_shared<doc::PartModel>(*owner.part);
+        doc::ExternalReference support;
+        support.source = source.id;
+        support.face = kernel::referenceTo(shape, top.front());
+        QString why = assembly::addReference(out.model, owner, *part, support);
+        if (!why.isEmpty()) {
+            out.problems.push_back(why.toStdString());
+            break;
+        }
+        part->sketch(support.feature)->sketch.addCircle(0, 0, 2);
+        auto& layer = part->features.emplace_back();
+        layer.type = doc::FeatureType::Extrude;
+        layer.name = QStringLiteral("Return");
+        layer.extrude.sketch = support.feature;
+        layer.extrude.merge = false;
+        layer.extrude.depth = 1;
+        doc::rebuild(*part);
+        if (part->bodies.size() != 2 || !doc::savePart(*part, owner.file, &why)) {
+            out.problems.push_back("Bad return layer " + why.toStdString());
+            break;
+        }
+        owner.part = part;
+    }
+    return out;
+}
+
+bool raiseStack(assembly::AssemblyModel& model, assembly::PartCache& cache) {
+    if (model.components.size() != 10 || !model.components.front().part) {
+        return false;
+    }
+    const auto& first = model.components.front();
+    auto part = std::make_shared<doc::PartModel>(*first.part);
+    part->features.front().primitive.height = 8;
+    doc::rebuild(*part, first.part.get());
+    cache.put(first.file, part);
+    assembly::rebuild(model, cache);
+    return first.part && first.part->bodies.size() == 2 &&
+           std::abs(kernel::computeStats(first.part->bodies.back().shape).bbox[5] - (8 + 9 * 5 + 9)) < 1e-5;
+}
+
 BenchAssembly shaftAssembly(const QString& folder) {
     AssemblyBuilder a(folder);
 

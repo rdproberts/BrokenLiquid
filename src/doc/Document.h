@@ -54,7 +54,15 @@ public:
         return m_model.features.empty() && m_model.sketches.empty() && !canUndo() && !canRedo();
     }
 
+    const QString& editError() const { return m_editError; }
+
+signals:
+    // Open assemblies can refuse a change of history before it enters the undo list.
+    void checkingEdit(const PartModel& next, QString& reason);
+    void editRefused(const QString& reason);
+
 private:
+    QString m_editError;
     void setModel(PartModel model);
     // Makes an undo or redo step current, rebuilding it if it is an old one without its shapes.
     void restore(const PartModel& step);

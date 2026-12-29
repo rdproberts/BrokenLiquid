@@ -408,6 +408,13 @@ MainWindow::~MainWindow() {
     python::Interpreter::instance().setHost(nullptr);
     m_command.reset();
     m_activeConnections.clear();
+    // Assemblies detach open parts and release their cache entries on destruction.
+    // Once the window's members go, it is too late for its child tabs to do that.
+    disconnect(m_documents, nullptr, this, nullptr);
+    for (auto* view : views()) {
+        view->base()->blockSignals(true);
+    }
+    delete m_documents;
 }
 
 doc::Document* MainWindow::activeDocument() { return m_activeView ? m_activeView->document() : nullptr; }
@@ -1761,6 +1768,9 @@ DocumentView* MainWindow::addDocument(std::unique_ptr<doc::DocumentBase> documen
     connect(view->corner(), &ConfirmCorner::accepted, this, [this] { finishCommand(true); });
     connect(view->corner(), &ConfirmCorner::cancelled, this, [this] { finishCommand(false); });
     connect(d, &doc::DocumentBase::historyChanged, this, [this, view] { updateTabText(view); });
+    if (auto* part = qobject_cast<doc::Document*>(d)) {
+        connect(part, &doc::Document::editRefused, this, [this](const QString& why) { showStatus(why); });
+    }
     connect(d, &doc::DocumentBase::titleChanged, this, [this, view] { updateTabText(view); });
 
     const QString iconName = python::documentTypes().find(d->type())->icon;
