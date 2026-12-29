@@ -192,6 +192,25 @@ add("board.rules", "Look up clearances for 100,000 pairs on two layers", [](Run&
     r.check(sum == 30'000'000'000LL, "Wrong clearance for a pair of classes");
 });
 
+add("board.check", "Draw a track across 500 parts and 20,000 tracks with the rules checked, 200 frames", [](Run& r) {
+    const bench::CheckBoard board;
+    board::Check check;
+    check.follow(board.design);
+    bench::CheckBoard::Result result;
+    r.time([&] { result = board.draw(check); });
+    r.check(board.right(result), "The tracks do not stop where they have to");
+});
+add("board.check-follow", "The rule check of that board after one more track", [](Run& r) {
+    bench::CheckBoard board;
+    board::Check check;
+    check.follow(board.design);
+    board::Track track = *board.design.layout.tracks.begin();
+    track.id = QUuid::createUuid();
+    track.net = {}; // on another one, so it is in the way
+    board.design.layout.tracks.put(track);
+    r.time([&] { check.follow(board.design); });
+    r.check(!check.at(track.id).empty(), "The new track is not known");
+});
 add("board.nets", "Nets of a circuit with 2,000 parts after one edit", [](Run& r) {
     const bench::Symbols symbols;
     auto circuit = bench::circuitOf(2000);

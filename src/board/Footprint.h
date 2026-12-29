@@ -45,6 +45,7 @@ struct Pad {
 
     bool operator==(const Pad&) const = default;
 };
+inline constexpr Length kMaskGrowth = 50'000; // of an opening beyond its pad, when the pad does not say. Our own choice
 planar::Area copperOf(const Pad& pad); // empty when the hole takes all of it
 planar::Area holeOf(const Pad& pad);   // empty without one
 

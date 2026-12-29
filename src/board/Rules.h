@@ -41,6 +41,8 @@ enum class Rule {
 };
 
 const char* keyOf(Rule rule);
+bool isMost(Rule rule);        // a largest size; the others are smallest ones, or what is drawn with
+bool isBetweenNets(Rule rule); // a distance between two nets; the others are for one net, or the board
 Rule ruleFrom(std::string_view key);
 
 struct Scope {

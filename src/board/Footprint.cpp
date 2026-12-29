@@ -20,7 +20,6 @@ using planar::Ring;
 using planar::turned;
 
 constexpr Length kSideLimit = 500 * planar::kPerMm; // of anything in a footprint, from its middle
-constexpr Length kMaskGrowth = 50'000;              // to look for print on pads, when the pad does not say
 
 Area placed(const Area& area, Point at, double angle) {
     std::vector<Ring> rings = area.rings();

@@ -43,6 +43,9 @@ public:
 
     void put(int key, Shape shape); // use the same number to move it
     void remove(int key);
+    const Shape& at(int key) const { return m_shapes.at(key); }
+    // Those whose boxes are that near, by number: for a caller that knows which of them matter before it measures.
+    std::vector<int> about(const Bounds& box, Length limit) const;
     std::vector<Hit> within(const Shape& shape, Length limit) const;
     std::vector<Hit> within(Bounds box, Length limit) const;
 
