@@ -29,6 +29,13 @@ vcpkg_check_features(OUT_FEATURE_OPTIONS FEATURE_OPTIONS
         vtk         USE_VTK
 )
 
+# Apple's compiler joins a * b + c into one step, which rounds differently from the x86-64 builds: the same
+# model then gave other numbers, and small fillets failed.
+if(VCPKG_TARGET_IS_OSX)
+    string(APPEND VCPKG_C_FLAGS " -ffp-contract=off")
+    string(APPEND VCPKG_CXX_FLAGS " -ffp-contract=off")
+endif()
+
 # We turn off BUILD_MODULE_Draw as it requires TCL 8.6 and TK 8.6 specifically which conflicts with vcpkg only having TCL 9.0
 # And pre-built ActiveTCL binaries are behind a marketing wall :(
 # We use the Unix install layout for Windows as it matches vcpkg

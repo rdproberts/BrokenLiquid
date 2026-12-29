@@ -73,6 +73,11 @@ if(MSVC)
 else()
     # Aggregates are made with some of their members named: the rest keep their defaults.
     target_compile_options(bl_options INTERFACE -Wall -Wextra -Wpedantic -Wno-missing-field-initializers)
+    if(APPLE)
+        # Apple's compiler joins a * b + c into one step, which rounds differently from the PC builds
+        # (as cmake/ports/opencascade): the same model has to give the same numbers and drawings.
+        target_compile_options(bl_options INTERFACE -ffp-contract=off)
+    endif()
     # The headers of the libraries vcpkg built are theirs: no warnings from them (/external:anglebrackets
     # on Windows). A folder given with -isystem as well as -I is searched as a system one.
     if(DEFINED VCPKG_INSTALLED_DIR AND DEFINED VCPKG_TARGET_TRIPLET)
