@@ -155,7 +155,7 @@ qt_add_resources(bl_doc "sheet_rules" PREFIX "/" BASE "${CMAKE_SOURCE_DIR}/resou
     FILES "${CMAKE_SOURCE_DIR}/resources/sheet-metal.json"
           "${CMAKE_SOURCE_DIR}/resources/appearances.json"
           "${CMAKE_SOURCE_DIR}/resources/stock-sections.json")
-target_link_libraries(bl_doc PUBLIC bl::kernel bl::sketch Qt6::Core Qt6::Gui PRIVATE Qt6::CorePrivate)
+target_link_libraries(bl_doc PUBLIC bl::kernel bl::sketch Qt6::Core Qt6::Gui PRIVATE bl::fabrication Qt6::CorePrivate)
 
 # The same Qt-free reader and measurements build in the browser.
 add_library(bl_web STATIC ../web/Model.cpp ../web/Model.h)

@@ -148,7 +148,7 @@
         @{ Files = '^src/electrical/'; Areas = 'electrical', 'board' }
         @{ Files = '^src/route/'; Areas = 'route', 'electrical' }
         @{ Files = '^src/board/'; Areas = 'board' }
-        @{ Files = '^src/fabrication/'; Areas = 'fabrication', 'board' }
+        @{ Files = '^src/fabrication/'; Areas = 'fabrication', 'board', 'making' }
         @{ Files = '^src/exchange/'; Areas = 'exchange', 'web' }
         @{ Files = '^src/shell/'; Areas = 'files' }
 
