@@ -53,6 +53,7 @@ struct StandardPart {
     QString size;
     double length = 0.0;         // mm, for screws and pins: one of the family's lengths or any other
     bool modelledThread = false; // a thread in the shape; otherwise plain at the major diameter
+    std::optional<doc::Fitting> fitting;
 
     bool operator==(const StandardPart&) const = default;
 };

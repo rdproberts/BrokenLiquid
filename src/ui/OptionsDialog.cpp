@@ -141,8 +141,9 @@ QWidget* OptionsDialog::makeAppSettings() {
     m_boards = new QCheckBox(tr("Offer circuit boards (preview)"), paged.widget);
     m_boards->setToolTip(tr("Adds New Circuit Board. It is not finished: files made now may not open in later versions."));
     general->addRow(QString(), m_boards);
-    m_electrical = new QCheckBox(tr("Offer wiring projects (preview)"), paged.widget);
-    m_electrical->setToolTip(tr("Show the Electrical tab and New Wiring Project. The file format may still change."));
+    m_electrical = new QCheckBox(tr("Offer electrical work (preview)"), paged.widget);
+    m_electrical->setToolTip(tr("Adds the Electrical tab, New Wiring Project and electrical standard parts. "
+                                "It is not finished: files made now may not open in later versions."));
     general->addRow(QString(), m_electrical);
 
     QFormLayout* view = paged.addPage(tr("View"));

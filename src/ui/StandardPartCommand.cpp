@@ -111,6 +111,8 @@ void StandardPartCommand::buildPanel() {
     const QScopedValueRollback building(m_building, true);
     PropertyPanel& panel = m_host.panel();
     panel.clearContent();
+    m_holeBox = nullptr;
+    if (electricalPanel()) return;
     panel.setMessage(m_hole
                          ? tr("Sized for the hole. OK puts it in, mated on its axis and seated on its end.")
                          : tr("Pick the round face of a hole to size the part for it and mate it in, or OK "
@@ -195,7 +197,7 @@ void StandardPartCommand::buildPanel() {
 
 void StandardPartCommand::selectionChanged() {
     DocumentView* view = m_host.activeView();
-    if (m_selecting || m_done || !view || !document()) {
+    if (m_part.fitting || m_selecting || m_done || !view || !document()) {
         return;
     }
     const std::vector<render::OcctViewer::Pick> selected = view->viewer()->selection();
@@ -217,7 +219,7 @@ void StandardPartCommand::selectionChanged() {
 
 bool StandardPartCommand::pickHole(const assembly::MateRef& face) {
     const assembly::AssemblyDocument* a = document();
-    if (!a || m_done) {
+    if (!a || m_done || m_part.fitting) {
         return false;
     }
     QString why;
@@ -315,7 +317,7 @@ void StandardPartCommand::preview() {
     }
     const QString name = assembly::standardPartName(m_part);
     QString error;
-    if (name != m_builtName) {
+    if (!m_built || name != m_builtName) {
         m_builtName = name;
         std::optional<doc::PartModel> built = assembly::standardPart(m_part, &error);
         m_built = built ? std::make_shared<const doc::PartModel>(std::move(*built)) : nullptr;

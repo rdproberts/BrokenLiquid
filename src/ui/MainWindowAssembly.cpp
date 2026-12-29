@@ -15,6 +15,7 @@
 #include "assembly/SubAssembly.h"
 #include "bench/BenchAssemblies.h"
 #include "core/Settings.h"
+#include "doc/Fitting.h"
 #include "doc/Autosave.h"
 #include "doc/Document.h"
 #include "doc/PartFile.h"
@@ -764,6 +765,12 @@ void MainWindow::runAssemblyDemo(const QString& demo) {
             }
         }
         spdlog::info("demo assembly: {} inserted as {}, mates:{}", name.toStdString(), added.name.toStdString(), states);
+    } else if (demo.startsWith(QLatin1String("assembly-fitting-"))) { // and its kind; the panel stays open
+        const auto* family = doc::fittingFamily(demo.mid(17));
+        startStandardPart();
+        if (auto* standard = dynamic_cast<StandardPartCommand*>(m_command.get()); standard && family) {
+            standard->setFitting(family->choices.back());
+        }
     } else if (demo == QLatin1String("assembly-urdf")) {
         static const QTemporaryDir out; // removed when the app closes
         exportUrdf(*a, out.filePath(QStringLiteral("vice.urdf")));

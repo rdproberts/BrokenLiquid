@@ -5,6 +5,7 @@
 #include "doc/BoardShape.h"
 #include "doc/Connection.h"
 #include "doc/Route.h"
+#include "doc/Fitting.h"
 #include "doc/Equations.h"
 #include "doc/PatternLayout.h"
 #include "doc/Plastic.h"
@@ -4862,6 +4863,7 @@ void buildOne(PartModel& m, Feature& f, int index, BuildState& next) {
     switch (f.type) {
     case FeatureType::Board: buildBoard(f, next); break;
     case FeatureType::Route: buildRoute(f, next); break;
+    case FeatureType::Fitting: buildFitting(f, next); break;
     case FeatureType::Import: buildImport(f, next); break;
     case FeatureType::Sketch: buildSketch(m, f, next); break;
     case FeatureType::Primitive: buildPrimitive(m, f, index, next); break;
@@ -5146,6 +5148,9 @@ void rebuild(PartModel& m, const PartModel* previous) {
         state = f.after;
     }
     publishBodies(m, *state, previous);
+    if (!m.features.empty() && m.features.front().state == FeatureState::Ok) {
+        updateFittingProperties(m, m.features.front(), previous);
+    }
     m.planes = state->planes;
     m.axes = state->axes;
     m.points = state->points;

@@ -580,6 +580,21 @@ bool savePart(const PartModel& part, const QString& path, QString* error, const 
             j["type"] = "route";
             j["graph"] = routeJson(*f.route);
             break;
+        case FeatureType::Fitting: {
+            if (!f.fitting) {
+                if (error) *error = QObject::tr("The electrical part has no dimensions.");
+                return false;
+            }
+            const auto& p = *f.fitting;
+            j["type"] = "fitting";
+            j["kind"] = str(p.kind);
+            j["source"] = str(p.source);
+            j["rows"] = p.rows;
+            j["count"] = p.count;
+            j["angled"] = p.angled;
+            for (auto it = p.sizes.begin(); it != p.sizes.end(); ++it) j["sizes"][str(it.key())] = it.value();
+            break;
+        }
         case FeatureType::Board: {
             if (!f.board) {
                 if (error) *error = QObject::tr("The board has no data.");
@@ -1626,6 +1641,15 @@ LoadedPart loadPart(const QString& path) {
             } else if (type == "route") {
                 f.type = FeatureType::Route;
                 f.route = readRoute(j.at("graph"));
+            } else if (type == "fitting") {
+                f.type = FeatureType::Fitting;
+                auto& p = f.fitting.emplace();
+                p.kind = qstr(j, "kind");
+                p.source = qstr(j, "source");
+                p.rows = j.at("rows");
+                p.count = j.at("count");
+                p.angled = j.at("angled");
+                for (const auto& [k, v] : j.at("sizes").items()) p.sizes[QString::fromStdString(k)] = v.get<double>();
             } else if (type == "board") {
                 f.type = FeatureType::Board;
                 auto board = std::make_shared<BoardShape>(j.at("snapshot").get<BoardShape>());

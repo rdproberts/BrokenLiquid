@@ -1,4 +1,5 @@
 #include "assembly/StandardParts.h"
+#include "doc/Fitting.h"
 
 #include "assembly/AssemblyDocument.h"
 #include "assembly/AssemblyRebuild.h"
@@ -381,6 +382,7 @@ const StandardFamily* standardFamily(const QString& idOrName) {
 }
 
 QString standardPartName(const StandardPart& part) {
+    if (part.fitting) return doc::fittingName(*part.fitting);
     const StandardFamily* f = standardFamily(part.family);
     if (!f) {
         return part.family + QLatin1Char(' ') + part.size;
@@ -396,6 +398,7 @@ QString standardPartName(const StandardPart& part) {
 }
 
 std::optional<doc::PartModel> standardPart(const StandardPart& part, QString* error) {
+    if (part.fitting) return doc::fittingPart(*part.fitting, error);
     const auto failed = [error](const QString& why) {
         if (error) {
             *error = why;
@@ -1319,7 +1322,7 @@ QUuid insertStandardPart(AssemblyDocument& document, const StandardPart& part,
                          const std::optional<HoleFit>& hole, const Placement& at, std::optional<bool> fixed,
                          QString* error, IfChanged changed) {
     const StandardFamily* family = standardFamily(part.family);
-    if (!family) {
+    if (part.fitting ? hole.has_value() : !family) {
         if (error) {
             *error = QObject::tr("There is no standard part '%1'.").arg(part.family);
         }

@@ -13,6 +13,7 @@
 #include "assembly/MateGeometry.h"
 #include "assembly/Motion.h"
 #include "assembly/StandardParts.h"
+#include "doc/Fitting.h"
 #include "assembly/SubAssembly.h"
 #include "assembly/Urdf.h"
 #include "doc/Configurations.h"
@@ -1336,6 +1337,22 @@ std::optional<std::pair<PyAssembly, QUuid>> routeComponent(const py::handle& val
 }
 
 void defineAssembly(py::module_& m) {
+    m.def("electrical_parts", [] {
+        using namespace py::literals;
+        py::list result;
+        for (const auto& family : doc::fittingFamilies()) {
+            py::list choices;
+            for (const auto& p : family.choices) {
+                py::dict values;
+                for (auto it = p.sizes.begin(); it != p.sizes.end(); ++it) values[py::str(u8(it.key()))] = it.value();
+                choices.append(py::dict("name"_a = u8(doc::fittingDescription(p)), "sizes"_a = values,
+                                        "rows"_a = p.rows, "count"_a = p.count, "source"_a = u8(p.source)));
+            }
+            result.append(py::dict("kind"_a = u8(family.kind), "name"_a = u8(family.name), "choices"_a = choices));
+        }
+        return result;
+    }, "Electrical standard parts and their presets in order. Sizes are in mm and wire areas in mm². "
+       "The source names the catalogue dimensions. Other values are estimates for layout.");
     m.def(
         "import_assembly",
         [](const py::object& path, const py::object& folder) {
@@ -2116,6 +2133,34 @@ void defineAssembly(py::module_& m) {
         .def("insert_many", &insertMany, "source"_a, "places"_a, py::kw_only(), "fixed"_a = py::none(),
              "Adds a component at each of `places` in one step: points, or three rows of four numbers as Component.matrix gives. "
              "`source` is a document or file name for all of them, or a list with one for each place. Returns them in order.")
+        .def("insert_electrical", [](const PyAssembly& a, std::string kind, size_t preset,
+                                     std::optional<int> rows, std::optional<int> count, bool angled, py::dict sizes,
+                                     py::object at, std::optional<bool> fixed) {
+            const auto* family = doc::fittingFamily(q(kind));
+            if (!family || preset >= family->choices.size()) throw Error("Choose a kind and preset from electrical_parts().");
+            auto p = family->choices.at(preset);
+            p.rows = rows.value_or(p.rows);
+            p.count = count.value_or(p.count);
+            p.angled = angled;
+            auto& d = a.assembly();
+            for (auto item : sizes) {
+                auto key = q(item.first.cast<std::string>());
+                if (!p.sizes.contains(key)) fail(QStringLiteral("Unknown size %1. Check electrical_parts().").arg(key));
+                p.sizes[key] = key.startsWith("Wire") ? item.second.cast<double>() : lengthOf(item.second, d.units());
+            }
+            assembly::StandardPart part;
+            part.fitting = p;
+            assembly::Placement place;
+            if (!at.is_none()) place.position = pointOf(at).XYZ();
+            QString error;
+            const auto id = assembly::insertStandardPart(d, part, {}, place, fixed, &error, assembly::IfChanged::New);
+            if (id.isNull()) fail(error);
+            return PyComponent{a, id};
+        }, "kind"_a, "preset"_a = 0, py::kw_only(), "rows"_a = py::none(), "count"_a = py::none(),
+           "angled"_a = false, "sizes"_a = py::dict(), "at"_a = py::none(), "fixed"_a = py::none(),
+           "Insert an editable electrical standard part. Pick a kind and zero-based preset from electrical_parts(). "
+           "Override dimensions with sizes, e.g. {'Pitch': 2.54}. Count is pins per row. Headers and sockets "
+           "also take rows and angled. The generated part has Fitting dimensions and a connection or clip point.")
         .def("insert_standard", &insertStandard, "standard"_a, "size"_a = py::none(), "length"_a = py::none(), py::kw_only(),
              "hole"_a = py::none(), "near"_a = py::none(), "at"_a = py::none(), "fixed"_a = py::none(), "thread"_a = false,
              "if_changed"_a = "use",

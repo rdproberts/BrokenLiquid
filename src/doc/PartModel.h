@@ -125,6 +125,7 @@ enum class FeatureType {
     Connection,
     Board,
     Route,
+    Fitting,
     Unknown, // a feature this version cannot build (UnknownParams)
 };
 
@@ -880,6 +881,16 @@ struct FeatureResult {
     bool operator==(const FeatureResult&) const { return true; }
 };
 
+// A self-contained electrical standard part. The same dimensions place the pins and make the body.
+struct Fitting {
+    QString kind, source;
+    int rows = 1, count = 1;
+    bool angled = false;
+    QMap<QString, double> sizes;
+
+    bool operator==(const Fitting&) const = default;
+};
+
 struct Feature : FeatureResult {
     QUuid id = QUuid::createUuid();
     FeatureType type = FeatureType::Extrude;
@@ -921,6 +932,7 @@ struct Feature : FeatureResult {
     ScaleParams scale;
     CsysParams csys;
     ConnectionParams connection;
+    std::optional<Fitting> fitting;
     std::shared_ptr<const BoardShape> board;
     std::shared_ptr<const RouteGraph> route;
     UnknownParams unknown;

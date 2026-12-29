@@ -31,6 +31,7 @@
 #include "bench/CircuitFixture.h"
 #include "bench/ConnectorFixture.h"
 #include "bench/RouteFixture.h"
+#include "doc/Fitting.h"
 #include "bench/LayoutFixture.h"
 #include "bench/RuleFixture.h"
 #include "board/BoardDocument.h"
