@@ -91,6 +91,12 @@ add("board.idf", "Write and read an IDF pair with 500 placements", [](Run& r) {
     r.time([&] { result = board::idf::read(board::idf::write(original)); });
     r.check(result == original, "IDF records changed during exchange");
 });
+add("fabrication.drills", "Write 10,000 plated and unplated holes", [](Run& r) {
+    const auto hits = bench::drillGrid();
+    fabrication::DrillFiles files;
+    r.time([&] { files = fabrication::writeDrills(hits, 4); });
+    r.check(bench::allHoles(files), "Incomplete drill files");
+});
 add("fabrication.gerber", "Write a layer of 50,000 strokes", [](Run& r) {
     const auto layer = bench::strokeLayer();
     std::string text;

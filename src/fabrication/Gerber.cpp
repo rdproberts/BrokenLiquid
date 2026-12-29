@@ -1,5 +1,7 @@
 #include "fabrication/Gerber.h"
 
+#include "bl/Version.h"
+
 #include <QByteArrayView>
 #include <QDateTime>
 #include <nlohmann/json.hpp>
@@ -263,7 +265,8 @@ void Writer::object(const Region& region) {
 
 string Writer::layer(const Layer& layer) {
     static constexpr std::array parts{"Single", "Array", "FabricationPanel", "Coupon"};
-    string header = "%TF.Part," + string(parts.at(size_t(layer.part))) + "*%\n" +
+    string header = "%TF.GenerationSoftware," + string(kOrgName) + "," + kAppName + "," + kVersion + "*%\n" +
+                    "%TF.Part," + string(parts.at(size_t(layer.part))) + "*%\n" +
                     "%TF.FileFunction," + function(layer.file) + "*%\n" +
                     "%TF.FilePolarity," + polarity(layer.file) + "*%\n%TF.SameCoordinates*%\n";
     if (!layer.creationDate.empty()) {
@@ -304,6 +307,7 @@ std::string write(const Layer& layer) { return Writer{}.layer(layer); }
 std::string writeJob(const Job& job) {
     require(job.size.x > 0 && job.size.y > 0 && job.thickness > 0, "Check board size and thickness.");
     Json result;
+    result["Header"]["GenerationSoftware"] = {{"Vendor", kOrgName}, {"Application", kAppName}, {"Version", kVersion}};
     if (!job.creationDate.empty()) {
         date(job.creationDate);
         result["Header"]["CreationDate"] = job.creationDate;

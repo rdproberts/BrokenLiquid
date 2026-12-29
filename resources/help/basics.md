@@ -52,6 +52,30 @@ export it as PDF, DXF or SVG, or print it.
 - A DXF file opens as a sketch on the Front plane, ready to extrude. In a sketch,
   [Insert DXF](command:sketch.importDxf) adds one to what is there.
 
+## Placement files and bottom angles
+
+The placement table gives each component centre in millimetres from the chosen origin.
+X runs right and Y runs up when you look down on the top of the board. The same coordinates
+are used on both sides. Choose the columns and headings your assembler asks for.
+
+For the angle, imagine a mark pointing from the centre of the package towards its first pin.
+Here the mark points right at zero on the component face. Flip the board like a book to see
+the underside. The left and right edges trade places. The centre coordinates in the file stay put.
+
+```text
+Bottom part       From top             Face on
+                  (through board)      (looking up)
+Zero                ←    0°              →    0°
+Quarter turn        ↓   90°              ↓  270°
+Eighth turn         ↙   45°              ↘  315°
+Half turn           →  180°              ←  180°
+```
+
+**From top** uses the board rotation on both sides. **Face on** counts anticlockwise
+looking straight at the component side. On the bottom, subtract the board rotation from
+360° and write 0° for a full turn. Check the machine's zero direction against the footprint
+before sending the file.
+
 ## When something goes wrong
 
 - A red mark in the tree is a feature that did not build. Point at it to read why, or use
