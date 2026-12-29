@@ -19,6 +19,7 @@ Status. New ADRs copy [`0000-template.md`](0000-template.md) and take the next n
 | [0012](0012-surface-bodies.md) | Surface bodies follow the topology of the built shape | Proposed |
 | [0016](0016-copper-geometry.md) | Copper areas on the nanometre grid | Accepted (trial passed) |
 | [0017](0017-board-design-document.md) | One file for a board: circuit, layout and the components used | Accepted |
+| [0018](0018-electrical-project.md) | The wiring project owns connections between devices | Accepted |
 | [0019](0019-connection-points.md) | Connection points: a feature of the part, with numbers on bodies from files | Accepted |
 | [0020](0020-board-feature.md) | One Board feature with stable placement identities | Accepted (fixture trial passed) |
 | [0021](0021-harness-as-a-part.md) | A harness is a part made in place | Accepted (trial passed) |
