@@ -1,0 +1,286 @@
+#include "ui/MainWindow.h"
+
+#include "board/BoardImport.h"
+#include "board/read/BoardFile.h"
+#include "core/Settings.h"
+#include "ui/AssemblyTreePanel.h"
+#include "ui/CommandRegistry.h"
+#include "ui/FeatureTreePanel.h"
+
+#include <QCheckBox>
+#include <QDialogButtonBox>
+#include <QDoubleSpinBox>
+#include <QFileDialog>
+#include <QFileSystemWatcher>
+#include <QFormLayout>
+#include <QHeaderView>
+#include <QLabel>
+#include <QLineEdit>
+#include <QListWidget>
+#include <QMessageBox>
+#include <QProgressDialog>
+#include <QPushButton>
+#include <QTableWidget>
+#include <QTabWidget>
+#include <QDir>
+#include <QVBoxLayout>
+
+#include <spdlog/spdlog.h>
+
+namespace bl::ui {
+namespace {
+
+bool optionsFor(QWidget* parent, const QString& file, doc::BoardOptions& options) {
+    auto& settings = Settings::global();
+    const auto remembered = settings.get<std::map<std::string, int64_t>>("boards.heights", {});
+    QDialog window(parent);
+    window.setWindowTitle(MainWindow::tr("Board from File"));
+    auto* form = new QFormLayout(&window);
+    auto* parts = new QCheckBox(MainWindow::tr("Include parts"), &window);
+    parts->setChecked(true);
+    auto* flip = new QCheckBox(MainWindow::tr("Bottom side up"), &window);
+    auto* vias = new QCheckBox(MainWindow::tr("Drill the vias"), &window);
+    vias->setToolTip(MainWindow::tr("Hundreds of small holes make the board slow to turn. Leave them out for a housing."));
+    form->addRow(parts, flip);
+    form->addRow(vias);
+    const auto height = [&](int64_t nm, double minimum) {
+        auto* field = new QDoubleSpinBox(&window);
+        field->setDecimals(3);
+        field->setRange(minimum, 1000.);
+        field->setSuffix(MainWindow::tr(" mm"));
+        field->setValue(planar::toMm(nm));
+        QObject::connect(parts, &QCheckBox::toggled, field, &QWidget::setEnabled);
+        return field;
+    };
+    auto* minimum = height(0, 0);
+    form->addRow(MainWindow::tr("Leave out parts below"), minimum);
+    auto* folder = new QLineEdit(QString::fromStdString(settings.get<std::string>("boards.models", "")));
+    auto* choose = new QPushButton(MainWindow::tr("Browse…"));
+    auto* browse = new QHBoxLayout;
+    browse->addWidget(folder);
+    browse->addWidget(choose);
+    form->addRow(MainWindow::tr("STEP model folder"), browse);
+    QObject::connect(parts, &QCheckBox::toggled, folder, &QWidget::setEnabled);
+    QObject::connect(parts, &QCheckBox::toggled, choose, &QWidget::setEnabled);
+    QObject::connect(choose, &QPushButton::clicked, &window, [&] {
+        const auto path = QFileDialog::getExistingDirectory(&window, MainWindow::tr("STEP model folder"), folder->text());
+        if (!path.isEmpty()) folder->setText(path);
+    });
+    std::map<std::string, QDoubleSpinBox*> fields;
+    for (const auto& part : board::read::openBoard(file.toStdWString()).parts) {
+        if (part.library.find("MountingHole") == std::string::npos) fields.try_emplace(part.library);
+    }
+    auto* table = new QTableWidget(int(fields.size()), 2);
+    table->setHorizontalHeaderLabels({MainWindow::tr("Footprint"), MainWindow::tr("Estimated height")});
+    table->horizontalHeader()->setSectionResizeMode(0, QHeaderView::Stretch);
+    table->horizontalHeader()->resizeSection(1, 155);
+    table->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    table->verticalHeader()->hide();
+    int row = 0;
+    for (auto& [name, field] : fields) {
+        field = height(remembered.contains(name) ? remembered.at(name) : options.defaultHeight, .001);
+        table->setItem(row, 0, new QTableWidgetItem(QString::fromStdString(name)));
+        table->setCellWidget(row++, 1, field);
+    }
+    form->addRow(new QLabel(MainWindow::tr("A part without a STEP model is a box around its pads, as high as given here.")));
+    form->addRow(table);
+    auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
+    QObject::connect(buttons, &QDialogButtonBox::accepted, &window, &QDialog::accept);
+    QObject::connect(buttons, &QDialogButtonBox::rejected, &window, &QDialog::reject);
+    form->addRow(buttons);
+    window.resize(520, 400);
+    if (window.exec() != QDialog::Accepted) return false;
+    options.withParts = parts->isChecked();
+    options.bottomUp = flip->isChecked();
+    options.vias = vias->isChecked();
+    options.minimumHeight = planar::fromMm(minimum->value());
+    options.modelFolder = folder->text().trimmed().toStdString();
+    for (const auto& [name, field] : fields) options.heights[name] = planar::fromMm(field->value());
+    return true;
+}
+
+void remember(const doc::BoardOptions& options) {
+    auto& settings = Settings::global();
+    auto all = settings.get<std::map<std::string, int64_t>>("boards.heights", {});
+    for (const auto& [key, value] : options.heights) all[key] = value;
+    settings.set("boards.heights", all);
+    settings.set("boards.models", options.modelFolder);
+}
+
+board::Progress progressFor(QProgressDialog& dialog) {
+    dialog.setMinimumDuration(250);
+    dialog.setCancelButton(nullptr);
+    dialog.setLabelText(MainWindow::tr("Reading board parts…"));
+    return [&dialog](int done, int count) {
+        if (!done) dialog.setRange(0, count + 1);
+        if (done % 10 == 0 || done == count) dialog.setValue(done);
+    };
+}
+
+bool review(QWidget* parent, const doc::BoardShape& board) {
+    QDialog window(parent);
+    window.setWindowTitle(MainWindow::tr("Reload Board"));
+    auto* layout = new QVBoxLayout(&window);
+    auto* changes = new QListWidget;
+    changes->addItems(board::messages(board));
+    if (!changes->count()) changes->addItem(MainWindow::tr("No mechanical changes found."));
+    layout->addWidget(new QLabel(MainWindow::tr("Review the changes before replacing the saved copy.")));
+    layout->addWidget(changes);
+    auto* buttons = new QDialogButtonBox(QDialogButtonBox::Apply | QDialogButtonBox::Cancel);
+    QObject::connect(buttons->button(QDialogButtonBox::Apply), &QPushButton::clicked, &window, &QDialog::accept);
+    QObject::connect(buttons, &QDialogButtonBox::rejected, &window, &QDialog::reject);
+    layout->addWidget(buttons);
+    window.resize(500, 340);
+    return window.exec() == QDialog::Accepted;
+}
+} // namespace
+
+void MainWindow::registerBoardImport() {
+    m_registry->add({"board.fromFile", tr("Board from File…"), tr("Add a linked board to this part"), "tree-board"},
+                    [this] { boardFromFile(false); });
+    m_registry->add({"board.insert", tr("Insert Board…"), tr("Add a linked board component"), "tree-board"},
+                    [this] { boardFromFile(true); });
+    m_registry->add({"board.reload", tr("Reload Board…"), tr("Review changes to a linked board"), "rebuild"},
+                    [this] { reloadBoard(); });
+}
+
+void MainWindow::updateBoardImport() {
+    auto* part = activeDocument();
+    auto* assembly = activeAssembly();
+    QStringList paths;
+    const auto collect = [&](const doc::PartModel& model) {
+        if (!model.boardCount) return;
+        for (const auto& f : model.features) {
+            if (f.board && f.board->link) paths << QString::fromStdString(f.board->link->path);
+        }
+    };
+    if (part) collect(part->model());
+    if (assembly) {
+        for (const auto& c : assembly->model().components) {
+            if (c.part && !c.isCopy()) collect(*c.part);
+        }
+    }
+    paths.removeDuplicates();
+    const bool offer = !paths.isEmpty() || Settings::global().get<bool>("ui.previewBoards", false);
+    const bool changed = m_registry->action("board.insert")->isVisible() != offer;
+    const auto show = [&](const QString& key, bool enabled) {
+        auto* action = m_registry->action(key);
+        action->setVisible(offer);
+        action->setEnabled(enabled);
+    };
+    show("board.fromFile", part != nullptr);
+    show("board.insert", assembly != nullptr);
+    show("board.reload", !paths.isEmpty());
+    if (changed && m_search) refreshCommandSearch();
+    if (!paths.isEmpty() && !m_boardFiles) {
+        m_boardFiles = new QFileSystemWatcher(this);
+        connect(m_boardFiles, &QFileSystemWatcher::fileChanged, this, [this](const QString& file) {
+            if (QFileInfo::exists(file) && !m_boardFiles->files().contains(file)) m_boardFiles->addPath(file);
+            if (activeDocument()) m_tree->refresh();
+            if (activeAssembly()) m_assemblyTree->refresh();
+            showStatus(tr("Board source changed. Choose Insert > Reload Board to review it."), 10000);
+        });
+    }
+    if (m_boardFiles) {
+        const auto watched = m_boardFiles->files();
+        for (const auto& path : watched) if (!paths.contains(path)) m_boardFiles->removePath(path);
+        for (const auto& path : paths) if (!watched.contains(path) && QFileInfo::exists(path)) m_boardFiles->addPath(path);
+    }
+}
+
+void MainWindow::boardFromFile(bool insert) {
+    if (insert ? !activeAssembly() : !activeDocument()) return;
+    finishCommand(false);
+    const auto file = QFileDialog::getOpenFileName(this, tr("Board from File"), {},
+                                                  tr("Board files (*_pcb);;All files (*)"));
+    if (file.isEmpty()) return;
+    try {
+        doc::BoardOptions options;
+        if (!optionsFor(this, file, options)) return;
+        QString target;
+        if (insert) {
+            target = QFileDialog::getSaveFileName(this, tr("New board part"), board::newBoardFile(file),
+                                                  tr("BrokenLiquid parts (*.blpart)"));
+            if (target.isEmpty()) return;
+        }
+        QProgressDialog progress(this);
+        auto snapshot = board::fromFile(file, options, progressFor(progress));
+        progress.setLabelText(tr("Building board…"));
+        if (insert) {
+            board::saveBoardPart(snapshot, target);
+            progress.close();
+            insertComponent(target);
+        } else {
+            board::applyBoard(*activeDocument(), snapshot);
+            progress.close();
+            m_registry->trigger("view.fit");
+        }
+        remember(options);
+    } catch (const std::exception& e) {
+        QMessageBox::warning(this, tr("Board from File"), QString::fromUtf8(e.what()));
+    }
+}
+
+void MainWindow::reloadBoard() {
+    finishCommand(false);
+    try {
+        auto* part = activeDocument();
+        auto* assembly = activeAssembly();
+        const doc::PartModel* model = part ? &part->model() : nullptr;
+        QUuid id;
+        QString path;
+        if (assembly) {
+            const auto selection = m_assemblyTree->selectedComponents();
+            for (const auto& c : assembly->model().components) {
+                if (!c.part || c.isCopy() || (!selection.empty() && !selection.contains(c.id))) continue;
+                for (const auto& f : c.part->features) {
+                    if (!f.board || !f.board->link) continue;
+                    if (model) throw std::runtime_error(tr("Select one linked board component.").toStdString());
+                    path = c.file;
+                    model = c.part.get();
+                    id = f.id;
+                }
+            }
+        } else if (part) {
+            id = m_tree->selectedFeature();
+            if (id.isNull() && model->boardCount > 1)
+                throw std::runtime_error(tr("Select the Board feature to reload.").toStdString());
+        }
+        if (!model) throw std::runtime_error(tr("Select a linked board.").toStdString());
+        id = board::linkedBoard(*model, id).id;
+        const auto sourceId = model->fileId;
+        board::Assemblies open;
+        for (auto* v : views()) if (v->assembly()) open.push_back(&v->assembly()->model());
+        QProgressDialog progress(this);
+        const auto snapshot = board::previewReload(*model, id, open, progressFor(progress));
+        progress.close();
+        if (!review(this, *snapshot)) return;
+        if (assembly) {
+            if (!viewOfFile(path)) openFile(path);
+            auto* view = viewOfFile(path);
+            if (!view || !view->document()) return;
+            m_documents->setCurrentWidget(view);
+            part = view->document();
+            assembly->watchPart(*part);
+        }
+        if (part->fileId() != sourceId) throw std::runtime_error(tr("The part changed. Review it again.").toStdString());
+        board::applyBoard(*part, snapshot, id);
+        showStatus(tr("Board reloaded. Save the part to keep the changes. Ctrl+Z restores the previous board."));
+    } catch (const std::exception& e) {
+        QMessageBox::warning(this, tr("Reload Board"), QString::fromUtf8(e.what()));
+    }
+}
+
+void MainWindow::runInsertBoardDemo() {
+    const QFileInfo sample("tests/electrical/data/board-30-a.board_pcb");
+    const auto output = board::newBoardFile(QFileInfo(m_smokeOut).absoluteDir().filePath("demo.board_pcb"));
+    auto snapshot = board::fromFile(sample.absoluteFilePath());
+    board::saveBoardPart(snapshot, output);
+    auto* a = newAssembly();
+    insertComponent(output);
+    m_registry->trigger("view.fit");
+    spdlog::info("demo insert-board: {} component, {} placements, {} holes", a->model().components.size(),
+                 snapshot->placements.size(), snapshot->holes.size());
+}
+
+} // namespace bl::ui

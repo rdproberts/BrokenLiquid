@@ -13,6 +13,22 @@
 
 namespace bl::doc {
 
+// Settings needed to repeat an import. The fallback height is an estimate in nm.
+struct BoardOptions {
+    bool withParts = true, bottomUp = false;
+    bool vias = false; // their holes make a plate heavy, and nothing mechanical goes through them
+    int64_t minimumHeight = 0, defaultHeight = 2'000'000;
+    std::map<std::string, int64_t> heights;
+    std::string modelFolder;
+};
+
+struct BoardLink {
+    std::string path, checksum;
+    int64_t modified = 0;
+    BoardOptions options;
+    std::vector<std::string> messages;
+};
+
 // Snapshot of the mechanical data supplied by a board reader or a design (ADR 0020).
 // All lengths are whole nanometres. The plate starts at Z = 0.
 struct BoardShape {
@@ -28,6 +44,8 @@ struct BoardShape {
         Point at;
         int64_t diameter = 0;
         bool plated = false;
+        std::string sourceId, reference; // name stays fixed if the reference changes
+        std::string owner; // the part it belongs to, by its id in the file or its reference; "via"; empty: a fixing hole
     };
     struct Pin {
         std::string number, signal;
@@ -42,6 +60,8 @@ struct BoardShape {
         Point low, high; // corners of the local footprint box
         std::string body;
         std::vector<Pin> pins;
+        std::string sourceId, kind, key;
+        const std::string& identity() const { return key.empty() ? reference : key; }
     };
     struct Area {
         Loop boundary;
@@ -56,6 +76,7 @@ struct BoardShape {
     std::vector<Placement> placements;
     std::vector<Area> areas;
     std::map<std::string, TopoDS_Shape> models; // optional solids in local millimetres, by body name
+    std::optional<BoardLink> link;
 };
 
 struct Feature;

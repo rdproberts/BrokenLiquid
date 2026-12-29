@@ -791,6 +791,7 @@ struct BuiltBody {
     QString pieceName = {}; // initial name for a body made by a split
     std::shared_ptr<const kernel::Stock> stock = {};
     int piece = 0; // its number, for a body made by a split
+    std::optional<QColor> color = {}; // when it is new
     bool isSurface() const { return kernel::isSurface(shape.shape); }
 };
 // A reference plane as built: its axes (X and Y in the plane, Z its normal).

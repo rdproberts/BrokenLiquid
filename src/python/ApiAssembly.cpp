@@ -1,5 +1,6 @@
 #include "python/Api.h"
 #include "python/ApiContext.h"
+#include "python/ApiBoardShape.h"
 
 #include "exchange/Share.h"
 
@@ -1387,6 +1388,19 @@ void defineAssembly(py::module_& m) {
     py::class_<PySide>(m, "Reference", "A component or assembly reference for mates and linked sketches.");
 
     py::class_<PyComponent>(m, "Component", "A part or sub-assembly in an assembly.")
+        .def_property_readonly("board_parts", [](const PyComponent& c) {
+            return c.get().part ? boardParts(c.part()) : py::list();
+        }, "Board placements, including pin numbers and nets.")
+        .def_property_readonly("board_part", [](const PyComponent& c) {
+            return boardDocument(c.assembly, c.id);
+        }, "Open the linked board part to undo, redo or save its edits.")
+        .def("changes", [](const PyComponent& c) { return boardChanges(c.part(), {}); },
+             "List board changes and affected references without applying them.")
+        .def("reload", [](const PyComponent& c) {
+            return boardChanges(c.part(), {}, [&]() -> doc::Document& {
+                return boardDocument(c.assembly, c.id).part();
+            });
+        }, "Reload the linked board. Undo or save on board_part. Returns the list of changes.")
         .def_property(
             "configuration", [](const PyComponent& c) { return u8(c.get().configuration); },
             [](const PyComponent& c, const std::string& name) {
@@ -2069,6 +2083,26 @@ void defineAssembly(py::module_& m) {
                 return all;
             },
             "The explode lines of the exploded view shown, as (from, to) points.")
+        .def("insert_board", [](const PyAssembly& a, const py::object& path, const py::object& at,
+                                const py::object& fixed, bool parts, double minimum, bool bottom,
+                                const py::dict& heights, const py::object& models, double height,
+                                bool vias, const py::object& output) {
+            a.assembly();
+            if (!at.is_none()) pointOf(at);
+            if (!fixed.is_none()) fixed.cast<bool>();
+            const auto snapshot = importBoard(path, parts, minimum, bottom, heights, models, height, vias);
+            const auto file = output.is_none() ? board::newBoardFile(pathOf(path)) : pathOf(output);
+            try {
+                board::saveBoardPart(snapshot, file);
+            } catch (const std::exception& e) {
+                throw Error(e.what());
+            }
+            return insert(a, py::str(u8(file)), at, fixed);
+        }, "path"_a, "at"_a=py::none(), "fixed"_a=py::none(), py::kw_only(), "parts"_a=true,
+           "minimum_height"_a=0., "bottom_up"_a=false, "heights"_a=py::dict(), "models"_a=py::none(),
+           "height"_a=2., "vias"_a=false, "output"_a=py::none(),
+           "Insert a linked board as a component. Writes a new .blpart beside the board or at output. "
+           "Placement and fixing follow insert(). Other options follow Part.board_from_file().")
         .def("insert", &insert, "source"_a, "at"_a = py::none(), "fixed"_a = py::none(),
              "Adds a saved part or assembly (a document or a file name). The first one is fixed. insert_many() is quicker for "
              "more than a few.")

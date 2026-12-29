@@ -226,7 +226,7 @@ kernel::NamedShape placed(const kernel::NamedShape& local, const BoardShape::Pla
     kernel::NamedShape result;
     result.shape = local.shape.Moved(location);
     for (const auto& [face, name] : local.faces) {
-        result.add(TopoDS::Face(face.Moved(location)), key + p.reference + name);
+        result.add(TopoDS::Face(face.Moved(location)), key + p.identity() + name);
     }
     return result;
 }
@@ -249,11 +249,13 @@ void buildBoard(Feature& f, BuildState& state) {
     }
     Profile profile;
     state.bodies.push_back({f.body, f.id, profile.plate(board, key)});
+    state.bodies.back().color = QColor(0x2f, 0x7d, 0x55);
     std::map<std::tuple<planar::Point, planar::Point, int64_t>, kernel::NamedShape> boxes;
     std::map<std::string, kernel::NamedShape> models;
     for (const auto& p : board.placements) {
-        profile.reserve(p.reference);
+        profile.reserve(p.identity());
         const kernel::NamedShape* local;
+        std::optional<QColor> color;
         if (auto model = board.models.find(p.body); model != board.models.end()) {
             auto& shape = models[p.body];
             if (shape.isNull()) {
@@ -264,9 +266,11 @@ void buildBoard(Feature& f, BuildState& state) {
             auto& shape = boxes[{p.low, p.high, p.height}];
             if (shape.isNull()) shape = box(p);
             local = &shape;
+            color = QColor(0x3c, 0x41, 0x49);
         }
-        state.bodies.push_back({boardPartId(f.id, p.reference), f.id, placed(*local, p, toMm(board.thickness), key),
+        state.bodies.push_back({boardPartId(f.id, p.identity()), f.id, placed(*local, p, toMm(board.thickness), key),
                                 QString::fromStdString(p.reference)});
+        state.bodies.back().color = color;
     }
 }
 

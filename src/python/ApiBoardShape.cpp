@@ -1,4 +1,4 @@
-#include "python/Api.h"
+#include "python/ApiBoardShape.h"
 
 #include "doc/BoardShape.h"
 
@@ -70,9 +70,119 @@ struct Input {
 
 } // namespace
 
+board::Snapshot importBoard(const py::object& path, bool parts, double minimum, bool bottomUp,
+                            const py::dict& heights, const py::object& models, double height, bool vias) {
+    try {
+        doc::BoardOptions options;
+        options.withParts = parts;
+        options.minimumHeight = planar::fromMm(finite(minimum, "Minimum height"));
+        options.defaultHeight = planar::fromMm(finite(height, "Part height"));
+        options.bottomUp = bottomUp;
+        options.vias = vias;
+        if (!models.is_none()) options.modelFolder = u8(pathOf(models));
+        for (auto entry : heights) {
+            options.heights[entry.first.cast<std::string>()] =
+                planar::fromMm(finite(entry.second.cast<double>(), "Part height"));
+        }
+        return board::fromFile(pathOf(path), options);
+    } catch (const std::exception& e) {
+        throw Error(e.what());
+    }
+}
+
+py::list boardParts(const doc::PartModel& model, const QUuid& id) {
+    using namespace py::literals;
+    py::list result;
+    for (const auto& f : model.features) {
+        if (!f.board || (!id.isNull() && id != f.id)) continue;
+        for (const auto& p : f.board->placements) {
+            py::list pins;
+            for (const auto& pin : p.pins) pins.append(py::make_tuple(pin.number, pin.signal));
+            result.append(py::dict("reference"_a = p.reference, "value"_a = p.value, "kind"_a = p.kind,
+                                   "at"_a = py::make_tuple(planar::toMm(p.at.x), planar::toMm(p.at.y)),
+                                   "angle"_a = p.angle, "bottom"_a = p.bottom, "height"_a = planar::toMm(p.height),
+                                   "pins"_a = pins, "model"_a = !p.body.empty()));
+        }
+    }
+    return result;
+}
+
+std::vector<std::string> boardChanges(const doc::PartModel& model, const QUuid& id,
+                                      const std::function<doc::Document&()>& edit) {
+    try {
+        board::Assemblies open;
+        for (auto* d : host().documents()) {
+            if (auto* a = qobject_cast<assembly::AssemblyDocument*>(d)) open.push_back(&a->model());
+        }
+        const auto feature = board::linkedBoard(model, id).id;
+        const auto next = board::previewReload(model, feature, open);
+        if (edit) {
+            const auto file = model.fileId;
+            auto& document = edit();
+            if (document.fileId() != file) throw Error("The board part changed on disk. Rebuild the assembly first.");
+            board::applyBoard(document, next, feature);
+        }
+        return next->link->messages;
+    } catch (const std::exception& e) {
+        throw Error(e.what());
+    }
+}
+
+PyPart boardDocument(const PyAssembly& a, const QUuid& component) {
+    auto& assembly = a.assembly();
+    const auto* c = assembly.model().component(component);
+    if (!c || !c->part || c->assembly) throw Error("Choose a board component.");
+    try {
+        board::linkedBoard(*c->part);
+    } catch (const std::exception& e) {
+        throw Error(e.what());
+    }
+    const auto path = c->file;
+    QString error;
+    auto* part = qobject_cast<doc::Document*>(host().open(path, &error));
+    if (!part) fail(error);
+    assembly.watchPart(*part);
+    return PyPart{{part}};
+}
+
+void defineBoardReload(py::class_<PyFeature>& feature) {
+    feature.def("changes", [](const PyFeature& f) {
+        f.get();
+        return boardChanges(f.part.part().model(), f.id);
+    }, "Review a linked board's changes and lost references without changing the part.")
+    .def("reload", [](const PyFeature& f) {
+        f.get();
+        return boardChanges(f.part.part().model(), f.id, [&]() -> doc::Document& { return f.part.part(); });
+    }, "Read the board file again as one undoable part edit and return the changes.")
+    .def_property_readonly("board_parts", [](const PyFeature& f) {
+        f.get();
+        return boardParts(f.part.part().model(), f.id);
+    }, "Board placements with reference, value, kind, at, angle, bottom, height, model and (number, net) pins.")
+    .def_property_readonly("board_status", [](const PyFeature& f) {
+        const auto& entry = f.get();
+        return entry.board ? u8(board::sourceStatus(*entry.board)) : std::string{};
+    }, "A missing or newer board file, empty if there is no warning.")
+    .def_property_readonly("board_messages", [](const PyFeature& f) {
+        const auto& board = f.get().board;
+        return board && board->link ? board->link->messages : std::vector<std::string>{};
+    }, "The most recent board reload's list of changes.");
+}
+
 void defineBoardShape(py::class_<PyPart, PyDocument>& cls,
                       PyFeature (*add)(const PyPart&, doc::Feature, const std::string&)) {
     using namespace py::literals;
+    cls.def("board_from_file", [add](const PyPart& part, const py::object& path, bool parts, double minimum,
+                                    bool bottom, const py::dict& heights, const py::object& models, double height,
+                                    bool vias) {
+        doc::Feature f;
+        f.type = doc::FeatureType::Board;
+        f.board = importBoard(path, parts, minimum, bottom, heights, models, height, vias);
+        return add(part, std::move(f), "");
+    }, "path"_a, py::kw_only(), "parts"_a=true, "minimum_height"_a=0., "bottom_up"_a=false,
+       "heights"_a=py::dict(), "models"_a=py::none(), "height"_a=2., "vias"_a=false,
+       "Read a board into a linked feature. Set parts=False for the plate alone. Give a STEP models folder "
+       "and estimated box heights in mm by footprint kind. height is the fallback estimate. "
+       "vias=True drills them too.");
     cls.def("board", [add](const PyPart& part, const py::sequence& outline, py::object thickness,
                            const py::sequence& holes, const py::sequence& placements, const py::sequence& cutouts,
                            const py::sequence& areas, const py::dict& models, const std::optional<PyFeature>& replace,

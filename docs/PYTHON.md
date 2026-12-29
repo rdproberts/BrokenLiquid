@@ -417,6 +417,7 @@ A part document.
 - `base_flange(sketch: Sketch, thickness=1.0, radius=None, *, k_factor=None, material="", depth=20.0, side='outside', relief="", relief_width=None, relief_depth=None, name="") -> Feature`: Create the sheet from a closed outline or extrude an open profile by depth. Side is outside, inside or centre. A material and thickness select a preset from sheet_rules(); a radius, K-factor or relief given with them goes before it. Without a preset the radius is 1 mm, the K-factor 0.42 and the relief a rectangle.
 - `bend_table() -> list`: Rows of the flat pattern's bend table in degrees and mm, with model-space bend lines.
 - `board(outline: list, thickness, *, holes: list=(), placements: list=(), cutouts: list=(), areas: list=(), models: dict={}, replace: Feature | None=None, name="") -> Feature`: Make a Board feature in millimetres, or update one with replace=feature. Give the outline and each cut-out as a closed walk of (edge_id, x, y) starts. Append a point (x, y) on an arc to its start. Keep edge ids unique across walks. Holes are (name, x, y, diameter[, plated]). Each placement is a dict with reference, at=(x,y), box=((xmin,ymin),(xmax,ymax)) and height. Optional keys are value, angle in degrees, bottom, pins=[(number, signal, (x,y))] and body, a key in models mapping names to local solid bodies in place of boxes. An area has a boundary walk, optional bottom and optional height for a height limit. Omit height for a keep-out.
+- `board_from_file(path, *, parts=True, minimum_height=0.0, bottom_up=False, heights: dict={}, models=None, height=2.0) -> Feature`: Read a board into a linked feature. Set parts=False for the plate alone. Give a STEP models folder and estimated box heights in mm by footprint kind. height is the fallback estimate.
 - `boundary_surface(curves: list, *, tangent=None, ends='nearest', name="") -> Feature`: Span two rails or a loop of two to four curves from sketches or edges. Pass adjacent faces for tangency. Two open rails are joined at the ends that are nearest, which a change of size can swap: ends="same" joins start to start and "opposite" start to end, by the way they were drawn, whatever the sizes.
 - `box(width, depth, height, *, on='Front', at=None, angle=0.0, reverse=False, cut=False, merge=True, name="") -> Feature`: A box centred on its base. Give the centre as (x, y) on a plane or flat face. Turn by angle in degrees.
 - `break_reference(id)`: Keep the geometry and remove its link to the assembly.
@@ -634,6 +635,9 @@ The four lines of a rectangle.
 
 An entry of a part's history.
 
+- `board_messages`: The most recent board reload's list of changes.
+- `board_parts`: Board placements with reference, value, kind, at, angle, bottom, height, model and (number, net) pins.
+- `board_status`: A missing or newer board file, empty if there is no warning.
 - `end_cap`: The face at the far end of an extrude.
 - `message`: What is wrong, if something is.
 - `name` (can be set)
@@ -641,9 +645,11 @@ An entry of a part's history.
 - `state`: "ok", "warning", "error", "suppressed" or "rolled back".
 - `suppressed` (can be set)
 - `type`
+- `changes() -> list[str]`: Review a linked board's changes and lost references without changing the part.
 - `delete()`: Deletes it (a feature's sketches stay).
 - `edges(**filters) -> list[Edge]`: The edges of the faces it made; filters as for Part.edges().
 - `faces(**filters) -> list[Face]`: The faces it made; filters as for Part.faces().
+- `reload() -> list[str]`: Read the board file again as one undoable part edit and return the changes.
 
 ### Body
 
@@ -711,6 +717,7 @@ An assembly document.
 - `export(path, quality="", tolerance=None, *, exploded=False, at_origin=False) -> dict`: Writes what is visible as .step, .iges, .brep, .stl, .obj, .glb or .3mf; or as .urdf for robot simulators, with a link for each component, joints from the mates and the meshes in a folder beside it (warnings say what it could not keep). Components are where their mates put them; with exploded=True where the exploded view shown has them. at_origin=True moves the whole to the origin, for a mesh of a model far from it. Returns what was written: {"path", "bodies", "shapes": different ones among them, "triangles" of a mesh, "positions": "assembled" or "exploded", "moved": (x, y, z) with at_origin, "components", "hidden" and "suppressed": left out}.
 - `ignore_interference(first: Component, second: Component, reason | None, *, paths: tuple[str, str]=('', ''), overlap=False)`: Ignore for the given reason that two parts are close, or restore the pair with None. They are found again when they overlap, unless overlap=True says that is meant too. For sub-assemblies pass paths from the interference result. This does not change motion checks.
 - `insert(source, at=None, fixed=None) -> Component`: Adds a saved part or assembly (a document or a file name). The first one is fixed. insert_many() is quicker for more than a few.
+- `insert_board(path, at=None, fixed=None, *, parts=True, minimum_height=0.0, bottom_up=False, heights: dict={}, models=None, height=2.0, output=None) -> Component`: Insert a linked board as a component. Writes a new .blpart beside the board or at output. Placement and fixing follow insert(). Other options follow Part.board_from_file().
 - `insert_many(source, places, *, fixed=None) -> list[Component]`: Adds a component at each of `places` in one step: points, or three rows of four numbers as Component.matrix gives. `source` is a document or file name for all of them, or a list with one for each place. Returns them in order.
 - `insert_standard(standard, size=None, length=None, *, hole=None, near=None, at=None, fixed=None, thread=False, if_changed='use') -> Component`: Adds a standard part ("ISO 4762", "socket head" ...: see brokenliquid.standard_parts()), made as a part file in "Standard Parts" beside the assembly. Given the round face of a hole in a component, it is sized for the hole (unless `size` and `length` say otherwise) and mated into it from the end nearest `near`, or the upper end (a countersunk screw: the end that is countersunk). Where plates are stacked there, a screw goes in from the outside of them all, whichever hole is given. thread=True models the thread instead of a plain shank. When that file is there and was changed since it was made, it is used with a warning; if_changed="new" makes another beside it, and "replace" makes it again, for every assembly that uses it.
 - `interference(*, clearance=0.0, components=None, show_ignored=False, threaded=False) -> list`: Find overlaps and, for a positive clearance, contacts and smaller gaps. Give components to compare them against the rest of the visible assembly. Each result gives components, inner parts and paths, volume in mm³, distance in mm, closest points in assembly coordinates (None for overlaps) and any ignored reason.
@@ -731,6 +738,8 @@ An assembly document.
 
 A part or sub-assembly in an assembly.
 
+- `board_part`: Open the linked board part to undo, redo or save its edits.
+- `board_parts`: Board placements, including pin numbers and nets.
 - `components`: Of a sub-assembly: the components in it, for exploded views and to see where a flexible one has them.
 - `configuration` (can be set): Part configuration name. An empty string follows the part's active configuration.
 - `exploded`: How far the exploded view shown moves it from its position; (0, 0, 0) when it does not.
@@ -750,6 +759,7 @@ A part or sub-assembly in an assembly.
 - `position` (can be set): Where its part's origin is. Mates put a floating component back where it fits, as near as they allow.
 - `shown_configuration`: The configuration it has: the one set here, or the active one of its file. Empty for a sub-assembly.
 - `suppressed` (can be set)
+- `changes() -> list[str]`: List board changes and affected references without applying them.
 - `coordinate_system(name, element='frame') -> Reference`: A coordinate system by feature name. Mate whole frames with coincident, or choose origin, x, y, z, xy, yz or zx. A linked sketch uses the selected axis as its normal.
 - `delete()`: Deletes it with its mates and the copies patterns make of it. A copy is left out of its pattern (ComponentPattern.skip brings it back).
 - `drag(grab, to)`: Pulls its point `grab` towards `to`, as a mouse would: it goes as near as its mates let it, and what they join to it moves with it. In a flexible sub-assembly that moves the part with that point, as InnerComponent.drag().
@@ -759,6 +769,7 @@ A part or sub-assembly in an assembly.
 - `faces(**filters) -> list[Face]`: Its faces. Filters as for Part.faces(), in the part's own directions; the center, normal and axis of the faces it gives are the assembly's, where the component is now.
 - `plane(name) -> Reference`: Its "Front", "Top" or "Right" plane, to mate.
 - `reference_point(name) -> Reference`: A reference point by feature name for a mate or the origin of a linked sketch.
+- `reload() -> list[str]`: Reload the linked board. Undo or save on board_part. Returns the list of changes.
 - `rotate(axis, angle, about=None)`: Turns it about a direction through its origin (or the point `about`). A mated component turns as far as its mates let it, and what they join to it (gears, a screw) turns with it.
 - `to_assembly(point, *, direction=False) -> tuple`: A point of its part in the assembly's coordinates, where the component is now; direction=True for a direction.
 - `to_part(point, *, direction=False) -> tuple`: A point of the assembly in its part's own coordinates, for face_at() and filters; direction=True for a direction.

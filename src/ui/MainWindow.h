@@ -361,6 +361,12 @@ private:
     void addBoardPage();
     void offerPreviews(); // or not, as chosen in Options
     void runBoardDemo();
+    void registerBoardImport();
+    void updateBoardImport();
+    void boardFromFile(bool insert);
+    void reloadBoard();
+    void runInsertBoardDemo();
+    QFileSystemWatcher* m_boardFiles = nullptr;
     void runPackageDemo(); // the 3D bodies of all kinds of packages, on their pads
     void runBoardCanvasDemo(const QString& demo);
     void runScriptDemo(const QString& demo);

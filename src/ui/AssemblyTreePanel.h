@@ -28,6 +28,7 @@ public:
 
     void setDocument(assembly::AssemblyDocument* document); // null: empty panel
     assembly::AssemblyDocument* document() const { return m_document; }
+    void refresh() { rebuild(); }
 
     QList<QUuid> selectedComponents() const;
     void setSelectedComponents(const QList<QUuid>& ids); // from the graphics area; emits nothing
