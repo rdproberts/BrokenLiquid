@@ -26,6 +26,7 @@
 #include <QFileInfo>
 #include <QFileOpenEvent>
 #include <QIcon>
+#include <QSurfaceFormat>
 #include <QTimer>
 
 #include <algorithm>
@@ -116,6 +117,16 @@ int main(int argc, char* argv[]) {
 
     const double loaded = bl::process::secondsSinceStart(); // the programs and libraries
     QCoreApplication::setAttribute(Qt::AA_UseDesktopOpenGL);
+#ifdef Q_OS_MACOS
+    // As in OcctViewer, and before the application is there: the window puts the 3D view's picture on the screen in a
+    // context of this format, and macOS shares textures only between contexts of the same profile.
+    QSurfaceFormat format;
+    format.setDepthBufferSize(24);
+    format.setStencilBufferSize(8);
+    format.setVersion(4, 1);
+    format.setProfile(QSurfaceFormat::CoreProfile);
+    QSurfaceFormat::setDefaultFormat(format);
+#endif
     bl::Settings& settings = bl::Settings::global();
     settings.load(bl::paths::settingsFile()); // first: it decides how large everything is and whether the splash shows
     if (const int percent = std::clamp(settings.get<int>("ui.scale", 100), 100, 200); percent != 100 && !qEnvironmentVariableIsSet("QT_SCALE_FACTOR")) {
