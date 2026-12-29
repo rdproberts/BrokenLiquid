@@ -4,7 +4,8 @@
 //   manifest.json    format, document type "board", schema version, app version
 //   circuit.json     components, blocks, pages, nets
 //   layout.json      layers, where the parts stand, copper, drawings, keep-outs
-//   parts.json       the copies of symbols and footprints the design uses
+//   parts.json       the copies of components, symbols and footprints the design uses
+//   bodies/...       and of their 3D models, each as its own file
 //   settings.json    the file's id and units
 //   rules.json       distances and widths, by class and layer
 // or all of it as one text file, for version control (ADR 0017).

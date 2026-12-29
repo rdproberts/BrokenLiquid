@@ -39,6 +39,7 @@ struct Component {
     QList<Field> fields;
     bool doNotFit = false;
     QString symbol, footprint; // names of the copies the design keeps
+    QString part; // the library's component it was placed as, by the name of the design's copy; empty: by hand
     QList<Reference> references; // inside a block: one for each use of it, as far as they are given
 
     // Which units of it are drawn is on the pages.

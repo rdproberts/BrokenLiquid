@@ -370,3 +370,21 @@ add("rebuild.connector-200", "Rebuild a connector of 200 pins after its numberin
     r.check(model.connections.size() == 1 && model.connections[0].pins.size() == 200 &&
                 model.connections[0].pins.back().at.Distance(header.end(1, 99)) < 1e-6, "The pins are not where they were");
 });
+add("board.library-search", "Search 10,000 components, a letter at a time (10 letters)", [](Run& r) {
+    const auto library = board::Library::of(QStringLiteral("Many"), bench::manyParts(10'000));
+    const QString text = QStringLiteral("10k 0603 r");
+    std::vector<board::FoundPart> found;
+    r.time([&] {
+        for (int i = 1; i <= text.size(); ++i) {
+            found = board::PartSearch::in({library}, text.first(i));
+        }
+    });
+    r.check(!found.empty() && found.front().value == u"10k" && found.front().part->name.contains(u"0603"), "The resistor is not found");
+}, 300.0);
+add("board.library-read", "Read a library with 10,000 components", [](Run& r) {
+    QTemporaryDir dir;
+    bench::writeParts(dir.path(), bench::manyParts(10'000));
+    std::shared_ptr<const board::Library> library;
+    r.time([&] { library = board::Library::read(dir.path()); });
+    r.check(library->parts().size() == 10'001 && library->faults().isEmpty(), "Components are missing");
+});

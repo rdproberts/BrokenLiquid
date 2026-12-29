@@ -1,6 +1,7 @@
 #include "board/DesignFile.h"
 
 #include "bl/Version.h"
+#include "board/Component.h"
 #include "doc/Archive.h"
 #include "electrical/Json.h"
 
@@ -19,6 +20,7 @@ namespace {
 using namespace electrical::files;
 
 constexpr std::array<const char*, 5> kEntries{"circuit", "layout", "parts", "settings", "rules"};
+const QString kModels = QStringLiteral("bodies/");
 
 json partsJson(const Design& design) {
     json symbols = json::array(), footprints = json::array();
@@ -28,7 +30,11 @@ json partsJson(const Design& design) {
     for (const auto& footprint : design.footprints) {
         footprints.push_back(toJson(*footprint));
     }
-    return {{"symbols", std::move(symbols)}, {"footprints", std::move(footprints)}};
+    json j{{"symbols", std::move(symbols)}, {"footprints", std::move(footprints)}};
+    for (const auto& part : design.parts) {
+        j["components"].push_back(toJson(*part));
+    }
+    return j;
 }
 
 void readParts(const json& j, Design& design) {
@@ -47,6 +53,14 @@ void readParts(const json& j, Design& design) {
             refuse("a footprint has no name of its own");
         }
         design.keep(std::move(footprint));
+    });
+    each(j, "components", [&](const json& c) {
+        LibraryPart part = partFrom(c);
+        const QString name = part.name;
+        if (design.parts.contains(name)) {
+            refuse("a component has no name of its own");
+        }
+        design.parts.insert(name, std::make_shared<const LibraryPart>(std::move(part)));
     });
 }
 
@@ -76,6 +90,9 @@ bool saveDesign(const Design& design, const QString& path, QString* error, const
         for (std::size_t i = 0; i < kEntries.size(); ++i) {
             manifest[kEntries[i]] = parts[i];
         }
+        for (const auto& [name, model] : design.models.asKeyValueRange()) {
+            manifest["bodies"][text(name)] = model.toBase64().toStdString();
+        }
         if (!doc::writeFileSafely(path, QByteArray::fromStdString(manifest.dump(1) + "\n"), error)) {
             return false;
         }
@@ -85,6 +102,9 @@ bool saveDesign(const Design& design, const QString& path, QString* error, const
         doc::ArchiveEntries entries{{QStringLiteral("manifest.json"), QByteArray::fromStdString(manifest.dump(2))}};
         for (std::size_t i = 0; i < kEntries.size(); ++i) {
             entries.emplace_back(QLatin1String(kEntries[i]) + QStringLiteral(".json"), QByteArray::fromStdString(parts[i].dump()));
+        }
+        for (const auto& [name, model] : design.models.asKeyValueRange()) {
+            entries.emplace_back(kModels + name, model);
         }
         if (!thumbnail.isEmpty()) {
             entries.emplace_back(QString::fromLatin1(doc::kThumbnailEntry), thumbnail);
@@ -130,6 +150,11 @@ LoadedDesign loadDesign(const QString& path) {
                         all[name] = entry(QLatin1String(name));
                     }
                 }
+                for (const auto& [name, content] : *archive) {
+                    if (name.startsWith(kModels) && name.size() > kModels.size()) {
+                        out.design.models.insert(name.sliced(kModels.size()), content);
+                    }
+                }
             }
         }
         if (!all.is_object() || value<std::string>(all, "format", {}) != "BrokenLiquid" || value<std::string>(all, "type", {}) != "board") {
@@ -146,6 +171,14 @@ LoadedDesign loadDesign(const QString& path) {
             out.design.layout = layoutFrom(all.at("layout"));
         }
         readParts(need(all, "parts"), out.design);
+        if (all.contains("bodies")) {
+            for (const auto& [name, model] : all.at("bodies").items()) {
+                if (!model.is_string()) {
+                    refuse("a 3D model cannot be read");
+                }
+                out.design.models.insert(QString::fromStdString(name), QByteArray::fromBase64(QByteArray::fromStdString(model.get<std::string>())));
+            }
+        }
         readSettings(need(all, "settings"), out.design);
         if (all.contains("rules")) {
             out.design.rules = rulesFrom(all.at("rules"));

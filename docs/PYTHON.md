@@ -348,13 +348,17 @@ with any Python: `pip install --target "%APPDATA%\BrokenLiquid\python" <package>
 ### Functions of the module
 
 - `active()`: The document in front; None if there is none.
+- `add_library(folder, name="") -> Library`: Adds a folder of components to the list, and returns it. A folder that is none yet becomes an empty one with this name. It is found again when it is moved nearby.
 - `appearance_presets() -> dict`: Built-in and user appearances by name.
 - `auto_drawing(source, standard='ISO', sheet=None) -> Drawing`: A finished drawing of a saved part or assembly.
 - `commands() -> list`: The ids run_command() takes.
 - `documents() -> list`: Every open document.
 - `electrical_parts() -> list`: Electrical standard parts and their presets in order. Sizes are in mm and wire areas in mm². The source names the catalogue dimensions. Other values are estimates for layout.
+- `find_parts(text, most=20) -> list[LibraryPart]`: Components in which every word is found, the best first. Words are parts of names, makers' numbers, sizes and values: "10k 0603" finds resistors of that size, and placing one gives it the value 10k.
 - `has_window() -> bool`: False in a headless run.
 - `import_assembly(path, folder=None)`: Opens a STEP file as an assembly: a part file for each part it has, in `folder` (a new one beside it if left out), an assembly file for each sub-assembly, and one that puts them all where the STEP file does. Components keep the names they have there. bl.open() makes one part of it, with a body for each.
+- `libraries() -> list[Library]`: The libraries of components: the program's own, yours, and those that were added.
+- `library_part(name) -> LibraryPart`: A copy of the component with this name, from the first library that has it: yours, those that were added, the program's.
 - `materials() -> dict`: The material library: {name: density in g/cm³}.
 - `new_assembly(units=None)`: A new assembly.
 - `new_board(units=None)`: A new circuit board (a preview: its file format may still change).
@@ -909,6 +913,7 @@ A part of a board's circuit.
 - `do_not_fit` (can be set): Whether it is left off the finished board.
 - `fields`: What else is known of it, by name.
 - `footprint` (can be set)
+- `part`: The library's component it was placed as, by the name of the board's copy; "" for a symbol alone.
 - `part_number` (can be set)
 - `pins`: Where wires meet its pins, by number: (x, y) on the page it is drawn on.
 - `reference` (can be set)
@@ -933,7 +938,7 @@ A page of a board's circuit. Places are (x, y) in mm from the lower left corner,
 - `junction(at)`: Joins the wires that cross there.
 - `label(text, at)`: Names the wire there. Wires of one name are one net, on other pages too.
 - `no_connect(at)`: Marks the pin there as open on purpose.
-- `place(symbol, at, *, reference="", value="", footprint="", turns=0, mirrored=False, unit=1) -> BoardComponent`: Places a new component and returns it. symbol is a name from standard_symbols(); without a reference it gets the next free one (R1, R2, ...). turns: quarter turns counter-clockwise. component.pins says where its pins are then.
+- `place(part, at, *, reference="", value="", footprint="", turns=0, mirrored=False, unit=1) -> BoardComponent`: Places a new component and returns it. part is one of a library, from find_parts() or library_part(), or the name of a symbol from standard_symbols(). The board gets a copy of everything the part is made of. Without a reference it gets the next free one (R1, R2, ...). turns: quarter turns counter-clockwise. component.pins says where its pins are then.
 - `supply(name, at, *, symbol='supply', turns=0)`: Puts a supply or ground there: everything of its name is one net, all over the design.
 - `wire(*args)`: Draws a wire through the places given, straight from each to the next. It joins what stands at its ends or on it; wires that only cross are not joined, see junction().
 
@@ -1051,6 +1056,38 @@ A component inside a sub-assembly (Component.components).
 - `position`: Where its part's origin is in this assembly.
 - `shown_at`: The same where it is shown: moved by the exploded view shown.
 - `drag(to, grab=None)`: Pulls it, in a flexible sub-assembly, towards the point `to`, by its point `grab` or by its origin. It goes as near as the mates in the sub-assembly and those of this assembly let it; another copy of the sub-assembly stays.
+
+### Library
+
+A folder of components: small JSON files that can be shared, or kept in version control.
+
+- `folder`
+- `name`
+- `parts`: The names of its components.
+- `problems`: Why it cannot be read, or which files in it cannot be used.
+- `read_only`: The one that comes with the program cannot be changed.
+- `delete(name)`: Deletes a component's file. Its symbol and footprints stay, for others that use them.
+- `part(name) -> LibraryPart`: A copy of a component.
+- `remove()`: Takes the library off the list. The folder stays as it is.
+
+### LibraryPart
+
+A component as a library has it: a symbol, footprints with their 3D bodies, and which pin is which pad. It is a copy: changing it changes no library until it is saved.
+
+- `built` (can be set): Who has built a board with it, and when. "": nobody that we know of.
+- `data_sheet` (can be set): A web address.
+- `description` (can be set): One line for people.
+- `family` (can be set)
+- `fields` (can be set): What else is known of it, by name. A copy: set it again to change it.
+- `footprints`: The names of its footprints. The first is the usual one.
+- `name` (can be set): Unique in its library.
+- `numbers` (can be set): A list of (maker, part number), the preferred one first.
+- `problems`: What is missing, or does not fit together, in words. Empty: it can be used as it is.
+- `symbol` (can be set): The name of its symbol. Takes a dictionary like a symbol file as well.
+- `value` (can be set): What a placed one gets as its value.
+- `words` (can be set): To find it by, besides its name and what else it says.
+- `add_footprint(footprint=None, *, package=None, density='normal', pins: dict={}, alone=[], model="") -> str`: Adds a footprint, in place of one with its name, and returns the name. package: the dimensions from the data sheet, in mm, such as {"name": "0603", "kind": "chip", "span": [1.5, 1.7], "foot": [0.1, 0.5], "leadWidth": [0.7, 0.9], "height": [0.35, 0.55]}; the footprint and the 3D body are worked out from them. kind: chip, moulded, small-outline, quad, no-lead-two, no-lead-four, ball-grid, dual-in-line, header, upright or lying. density: how much room for solder: "compact", "normal" or "generous". Or footprint: a dictionary like a footprint file. pins: which pads a pin has where its number is not that of the pad, such as {"3": ["3", "5"]}; alone: pads that belong to no pin; model: a file with the 3D body.
+- `save(library=None) -> bl::python::`anonymous namespace'::PyLibrary`: Saves it in a library, in place of one with its name, and returns the library. None: your own.
 
 ### MotionStudy
 

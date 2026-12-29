@@ -580,6 +580,7 @@ json toJson(const Circuit& circuit) {
         put("partNumber", c.partNumber);
         put("symbol", c.symbol);
         put("footprint", c.footprint);
+        put("part", c.part);
         if (c.doNotFit) {
             o["doNotFit"] = true;
         }
@@ -638,6 +639,7 @@ Circuit circuitFrom(const json& j) {
         c.partNumber = string(o, "partNumber");
         c.symbol = string(o, "symbol");
         c.footprint = string(o, "footprint");
+        c.part = string(o, "part");
         c.doNotFit = value(o, "doNotFit", false);
         each(o, "fields", [&](const json& f) { c.fields.append({string(f, "name"), string(f, "value")}); });
         each(o, "references", [&](const json& r) { c.references.append({pathFrom(r, "path"), string(r, "text")}); });

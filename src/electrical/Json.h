@@ -6,12 +6,15 @@
 #include "planar/Point.h"
 
 #include <QString>
+#include <QStringList>
 #include <QUuid>
 #include <nlohmann/json.hpp>
 
+#include <algorithm>
 #include <cmath>
 #include <stdexcept>
 #include <string>
+#include <vector>
 
 namespace bl::electrical::files {
 
@@ -86,6 +89,44 @@ template <class F> void each(const json& j, const char* key, F&& read) {
     for (const json& item : j.at(key)) {
         read(item);
     }
+}
+inline QStringList strings(const json& j, const char* key) {
+    QStringList out;
+    each(j, key, [&](const json& item) {
+        if (!item.is_string()) {
+            refuse(std::string("\"") + key + "\" is not a list of texts");
+        }
+        out << QString::fromStdString(item.get<std::string>());
+    });
+    return out;
+}
+
+// As people would write it, and as version control shows it best: a line for each entry, and for each item of its lists.
+// The keys named come first.
+inline std::string inLines(const json& j, std::initializer_list<const char*> first) {
+    std::vector<std::string> keys(first.begin(), first.end());
+    for (const auto& [key, item] : j.items()) {
+        if (std::find(keys.begin(), keys.end(), key) == keys.end()) {
+            keys.push_back(key);
+        }
+    }
+    std::erase_if(keys, [&](const std::string& key) { return !j.contains(key); });
+    std::string out = "{\n";
+    for (const std::string& key : keys) {
+        const json& item = j.at(key);
+        out += "  " + json(key).dump() + ": ";
+        if (item.is_array() && !item.empty() && item.front().is_object()) {
+            out += "[\n";
+            for (const json& one : item) {
+                out += "    " + one.dump() + (&one == &item.back() ? "\n" : ",\n");
+            }
+            out += "  ]";
+        } else {
+            out += item.dump();
+        }
+        out += key == keys.back() ? "\n" : ",\n";
+    }
+    return out + "}\n";
 }
 
 } // namespace bl::electrical::files

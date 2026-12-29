@@ -1,5 +1,7 @@
 #include "board/Parts.h"
 
+#include "board/Component.h"
+
 #include <QSet>
 
 #include <algorithm>
@@ -41,10 +43,11 @@ std::vector<PlacedPad> Parts::pads(const Placement& placement) const {
     if (const Footprint* f = footprint(placement)) {
         all.reserve(static_cast<std::size_t>(f->pads.size()));
         PinRef pin{placement.path, placement.component, {}};
+        const FootprintChoice* table = m_design.choiceOf(*component(placement.component));
         for (int i = 0; i < f->pads.size(); ++i) {
             const Pad& pad = f->pads[i];
-            pin.number = pad.number;
-            all.push_back({placement.place.apply(pad), pad.number.isEmpty() ? QUuid() : net(pin), i});
+            pin.number = table ? table->pinOf(pad.number) : pad.number;
+            all.push_back({placement.place.apply(pad), pin.number.isEmpty() ? QUuid() : net(pin), i});
         }
     }
     return all;
@@ -112,7 +115,8 @@ LayoutChange changesBetween(const Design& before, const Design& now) {
         }
         for (const Component& c : made.components) {
             const Component* o = known.value(c.id);
-            if (o && (o->footprint != c.footprint || o->reference != c.reference || o->value != c.value || o->references != c.references)) {
+            if (o && (o->footprint != c.footprint || o->reference != c.reference || o->value != c.value || o->references != c.references ||
+                      o->part != c.part)) {
                 components.insert(c.id);
             }
         }
@@ -121,6 +125,14 @@ LayoutChange changesBetween(const Design& before, const Design& now) {
         for (const Component& c : made.components) {
             const auto one = before.footprints.value(c.footprint), other = now.footprints.value(c.footprint);
             if (one != other && !(one && other && *one == *other)) {
+                components.insert(c.id);
+            }
+        }
+    }
+    if (before.parts != now.parts) {
+        for (const Component& c : made.components) {
+            const FootprintChoice *one = before.choiceOf(c), *other = now.choiceOf(c);
+            if (one != other && !(one && other && one->pins == other->pins && one->alone == other->alone)) {
                 components.insert(c.id);
             }
         }

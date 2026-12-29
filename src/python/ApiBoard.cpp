@@ -1,9 +1,12 @@
 #include "python/Api.h"
 
+#include "board/Component.h"
+
 #include <algorithm>
 
 namespace bl::python {
 void defineRules(py::module_& m, py::class_<PyBoard, PyDocument>& board);
+const board::WholePart* libraryPart(const py::handle& given, std::string* value);
 namespace {
 
 using namespace py::literals;
@@ -91,8 +94,36 @@ electrical::Pose poseOf(const py::handle& at, int turns, bool mirrored) {
     return {onGrid(at), ((turns % 4) + 4) % 4, mirrored};
 }
 
-PyBoardComponent place(const PyBoardPage& page, const std::string& symbol, const py::object& at, const std::string& reference,
+// One of a library's, with everything it is made of.
+PyBoardComponent placeWhole(const PyBoardPage& page, const board::WholePart& whole, const std::string& reference,
+                            const std::string& value, const std::string& footprint, const electrical::Pose& pose, int unit) {
+    if (!whole.symbol) {
+        fail(QStringLiteral("%1 has no symbol, so it cannot be drawn.").arg(whole.part.name));
+    }
+    if (unit < 1 || unit > whole.symbol->units.size()) {
+        fail(QStringLiteral("%1 has %2 units.").arg(whole.part.name).arg(whole.symbol->units.size()));
+    }
+    if (!footprint.empty() && !whole.part.choice(q(footprint))) {
+        fail(QStringLiteral("%1 has no footprint called %2.").arg(whole.part.name, q(footprint)));
+    }
+    QUuid id;
+    draw(page, QStringLiteral("Place %1").arg(whole.part.name), [&](board::Design& design, electrical::Page& on) {
+        id = board::take(design, whole, q(value), q(footprint)).id;
+        if (!reference.empty()) {
+            design.circuit.components.back().reference = q(reference);
+        }
+        on.symbols.append({QUuid::createUuid(), id, unit, pose});
+    });
+    return {page.board, id};
+}
+
+PyBoardComponent place(const PyBoardPage& page, const py::object& what, const py::object& at, const std::string& reference,
                        const std::string& value, const std::string& footprint, int turns, bool mirrored, int unit) {
+    std::string found;
+    if (const board::WholePart* whole = libraryPart(what, &found)) {
+        return placeWhole(page, *whole, reference, value.empty() ? found : value, footprint, poseOf(at, turns, mirrored), unit);
+    }
+    const auto symbol = what.cast<std::string>();
     board::Component part;
     part.id = QUuid::createUuid();
     draw(page, QStringLiteral("Place %1").arg(q(symbol)), [&](board::Design& design, electrical::Page& on) {
@@ -161,6 +192,8 @@ void defineBoard(py::module_& m) {
                       [](const PyBoardComponent& c, bool on) { c.edit(QStringLiteral("Do Not Fit"), [&](auto& x) { x.doNotFit = on; }); },
                       "Whether it is left off the finished board.")
         .def_property_readonly("symbol", [](const PyBoardComponent& c) { return u8(c.get().symbol); })
+        .def_property_readonly("part", [](const PyBoardComponent& c) { return u8(c.get().part); },
+                               "The library's component it was placed as, by the name of the board's copy; \"\" for a symbol alone.")
         .def_property_readonly("fields", [](const PyBoardComponent& c) {
             py::dict all;
             for (const board::Field& f : c.get().fields) {
@@ -204,9 +237,10 @@ void defineBoard(py::module_& m) {
 
     page.def_property("name", [](const PyBoardPage& p) { return u8(p.get().name); },
                       [](const PyBoardPage& p, const std::string& name) { draw(p, QStringLiteral("Rename Page"), [&](auto&, auto& on) { on.name = q(name); }); })
-        .def("place", &place, "symbol"_a, "at"_a, py::kw_only(), "reference"_a = "", "value"_a = "", "footprint"_a = "",
+        .def("place", &place, "part"_a, "at"_a, py::kw_only(), "reference"_a = "", "value"_a = "", "footprint"_a = "",
              "turns"_a = 0, "mirrored"_a = false, "unit"_a = 1,
-             "Places a new component and returns it. symbol is a name from standard_symbols(); without a reference it gets the "
+             "Places a new component and returns it. part is one of a library, from find_parts() or library_part(), or the name of a "
+             "symbol from standard_symbols(). The board gets a copy of everything the part is made of. Without a reference it gets the "
              "next free one (R1, R2, ...). turns: quarter turns counter-clockwise. component.pins says where its pins are then.")
         .def("wire", [](const PyBoardPage& p, const py::args& points) {
             if (points.size() < 2) {
@@ -330,6 +364,7 @@ void defineBoard(py::module_& m) {
 
     defineLayout(m, cls);
     defineRules(m, cls);
+    defineLibrary(m);
 
     m.def("standard_symbols", [] {
         py::dict all;

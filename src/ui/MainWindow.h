@@ -361,6 +361,7 @@ private:
     void addBoardPage();
     void offerPreviews(); // or not, as chosen in Options
     void runBoardDemo();
+    void runPartPickerDemo(const QString& search);
     void registerBoardImport();
     void updateBoardImport();
     void boardFromFile(bool insert);

@@ -1,4 +1,4 @@
-#include "board/Design.h"
+#include "board/Component.h"
 
 #include "core/NameOrder.h"
 #include "doc/Thumbnail.h"
@@ -25,6 +25,11 @@ void Design::keep(Footprint footprint) {
     footprints.insert(name, std::make_shared<const Footprint>(std::move(footprint)));
 }
 
+const FootprintChoice* Design::choiceOf(const Component& component) const {
+    const auto part = component.part.isEmpty() ? parts.cend() : parts.constFind(component.part);
+    return part == parts.cend() ? nullptr : (*part)->choice(component.footprint);
+}
+
 bool sameCircuit(const Design& a, const Design& b) {
     const auto symbols = [&] {
         const QStringList names = a.symbols->names();
@@ -38,14 +43,13 @@ bool sameCircuit(const Design& a, const Design& b) {
 }
 
 bool sameInput(const Design& a, const Design& b) {
-    const auto footprints = [&] {
-        return a.footprints.keys() == b.footprints.keys() && std::ranges::all_of(a.footprints.keys(), [&](const QString& name) {
-                   const auto one = a.footprints[name], other = b.footprints[name];
-                   return one == other || *one == *other;
-               });
+    const auto same = [](const auto& all, const auto& others) {
+        return std::equal(all.keyValueBegin(), all.keyValueEnd(), others.keyValueBegin(), others.keyValueEnd(), [](const auto& one, const auto& other) {
+            return one.first == other.first && (one.second == other.second || *one.second == *other.second);
+        });
     };
     return a.units == b.units && a.layout == b.layout && a.rules == b.rules && a.circuit.classes == b.circuit.classes &&
-           sameCircuit(a, b) && (a.footprints == b.footprints || footprints());
+           sameCircuit(a, b) && same(a.footprints, b.footprints) && same(a.parts, b.parts) && a.models == b.models;
 }
 
 namespace {

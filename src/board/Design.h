@@ -1,8 +1,8 @@
 #pragma once
 
-// All of a board design as its document and its file have it: the circuit, the layout, and copies of the symbols and
-// footprints it uses, so that it opens the same in ten years and on another computer (ADR 0017). Copies of a design share
-// what has not changed. Rules and bodies join it here.
+// All of a board design as its document and its file have it: the circuit, the layout, and copies of the components, symbols,
+// footprints and models it uses, so that it opens the same in ten years and on another computer (ADR 0017). Copies of a design
+// share what has not changed.
 
 #include "board/Circuit.h"
 #include "board/Layout.h"
@@ -11,12 +11,16 @@
 #include "core/UndoHistory.h"
 #include "electrical/Symbol.h"
 
+#include <QByteArray>
 #include <QImage>
 #include <QMap>
 
 #include <memory>
 
 namespace bl::board {
+
+struct FootprintChoice;
+struct LibraryPart; // Component.h
 
 struct Design {
     Units units;
@@ -26,9 +30,13 @@ struct Design {
     Rules rules = startingRules();
     std::shared_ptr<const electrical::SymbolSet> symbols = std::make_shared<const electrical::SymbolSet>();
     QMap<QString, std::shared_ptr<const Footprint>> footprints; // by name
+    QMap<QString, std::shared_ptr<const LibraryPart>> parts;
+    QMap<QString, QByteArray> models; // files with 3D bodies: parts or STEP
 
     void keep(electrical::Symbol symbol); // in place of one with its name
     void keep(Footprint footprint);
+    // Which pin is which pad, for the footprint the part has; null: the numbers are the same.
+    const FootprintChoice* choiceOf(const Component& component) const;
 };
 // Whether they are the same but for the nets, which follow from the rest, and the file's id.
 bool sameInput(const Design& a, const Design& b);
