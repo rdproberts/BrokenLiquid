@@ -1,4 +1,5 @@
 #include "bench/GerberModel.h"
+#include "bl/Version.h"
 #include "fabrication/Gerber.h"
 
 #include <gtest/gtest.h>
@@ -10,7 +11,8 @@
 namespace bl::fabrication::gerber {
 namespace {
 
-const std::string header =
+const auto software = std::string("%TF.GenerationSoftware,BrokenLiquid,BrokenLiquid,") + kVersion + "*%\n";
+const std::string header = software +
     "%TF.Part,Single*%\n%TF.FileFunction,Copper,L1,Top*%\n%TF.FilePolarity,Positive*%\n%TF.SameCoordinates*%\n"
     "%FSLAX46Y46*%\n%MOMM*%\n";
 
@@ -42,7 +44,7 @@ TEST(FabricationGerber, RotationPolarityAndToolSharing) {
     l.objects.emplace_back(Flash{Circle{600'000}, {0, 40}, 0, {Use::ComponentPad}});
     l.objects.emplace_back(Flash{Circle{600'000}, {0, 60}, 0, {Use::ViaPad}});
     const auto file = write(l);
-    EXPECT_EQ(file,
+    EXPECT_EQ(file, software +
         "%TF.Part,Array*%\n%TF.FileFunction,Copper,L2,Inr*%\n%TF.FilePolarity,Positive*%\n%TF.SameCoordinates*%\n"
         "%TF.CreationDate,2026-06-01T14:15:16+01:00*%\n%FSLAX46Y46*%\n%MOMM*%\n"
         "%TA.AperFunction,ViaPad*%\n%ADD10C,0.600000*%\n%TD*%\n"
@@ -91,7 +93,7 @@ TEST(FabricationGerber, ArcsInEachQuadrantAndWholeTurns) {
     }
     l.objects.emplace_back(Stroke{n, n, 0, c, true, {Use::Profile}});
     l.objects.emplace_back(Stroke{n, e, 0, {}, false, {Use::Profile}});
-    EXPECT_EQ(write(l),
+    EXPECT_EQ(write(l), software +
         "%TF.Part,Single*%\n%TF.FileFunction,Profile,NP*%\n%TF.FilePolarity,Positive*%\n%TF.SameCoordinates*%\n"
         "%FSLAX46Y46*%\n%MOMM*%\n%TA.AperFunction,Profile*%\n%ADD10C,0.000000*%\n%TD*%\n"
         "G75*\nD10*\nX30Y10D02*\nG03*\nX20Y20I-10J0D01*\n"
@@ -153,6 +155,8 @@ TEST(FabricationGerber, JobMetadata) {
     const auto data = writeJob(job);
     EXPECT_EQ(data, writeJob(job));
     const auto j = nlohmann::json::parse(data);
+    EXPECT_EQ(j.at("Header").at("GenerationSoftware").at("Application"), "BrokenLiquid");
+    EXPECT_EQ(j.at("Header").at("GenerationSoftware").at("Version"), kVersion);
     EXPECT_EQ(j.at("GeneralSpecs").at("Size").at("Y"), 37.5);
     EXPECT_EQ(j.at("GeneralSpecs").at("LayerNumber"), 2);
     EXPECT_EQ(j.at("GeneralSpecs").at("BoardThickness"), 1.6);
