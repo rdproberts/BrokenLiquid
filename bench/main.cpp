@@ -40,6 +40,7 @@
 #include "bench/BenchAssemblies.h"
 #include "bench/ClearanceFixture.h"
 #include "spikes/copper/Fixture.h"
+#include "bench/FillBoard.h"
 #include "spikes/shove/Verify.h"
 #include "bench/Acceptance.h"
 #include "bench/BenchModels.h"

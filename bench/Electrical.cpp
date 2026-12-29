@@ -15,6 +15,25 @@ add("assembly.context.return", "Raise the first of ten plates linked out and bac
     r.time([&] { ok = bench::raiseStack(stack.model, cache); });
     r.check(stack.problems.empty() && ok, "The last layer did not move with the first");
 });
+add("planar.fill", "Fill four copper layers around 500 parts", [](Run& r) {
+    bench::FillBoard board;
+    bench::FillBoard::Layers result;
+    r.time([&] {
+        board.prepare();
+        result = board.calculate();
+    });
+    r.check(board.correct(result, false), "Copper is missing or covers a via");
+}, 1000.0);
+add("planar.refill", "Move one via and refill four copper layers", [](Run& r) {
+    bench::FillBoard board;
+    board.prepare();
+    auto result = board.calculate();
+    r.time([&] {
+        board.moveVia();
+        result = board.calculate();
+    });
+    r.check(board.correct(result, true), "The clearance did not follow the via");
+});
 // The frame trial needs a graphics context. Measure its preparation here on every machine.
 add("board.view-data", "Prepare 100,000 tracks and pads for the board view", [](Run& r) {
     std::optional<board::Scene> scene;

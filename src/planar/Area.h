@@ -48,6 +48,7 @@ public:
     Area offset(Length distance, Corner corner = Corner::Round) const;
 
 private:
+    friend class Fill;
     enum class Op { EvenOdd, Union, Subtract, Intersection, Xor, Positive };
     static Area combine(std::span<const Ring> first, std::span<const Ring> second, Op op);
     std::vector<Ring> m_rings;
