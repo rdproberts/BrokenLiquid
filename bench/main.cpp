@@ -23,6 +23,7 @@
 #include "assembly/Interference.h"
 #include "assembly/StandardParts.h"
 #include "bench/BundleFixture.h"
+#include "spikes/route-shape/Trial.h"
 #include "bench/CanvasFixture.h"
 #include "bench/CircuitFixture.h"
 #include "bench/ConnectorFixture.h"

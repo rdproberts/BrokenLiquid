@@ -21,4 +21,5 @@ Status. New ADRs copy [`0000-template.md`](0000-template.md) and take the next n
 | [0017](0017-board-design-document.md) | One file for a board: circuit, layout and the components used | Accepted |
 | [0019](0019-connection-points.md) | Connection points: a feature of the part, with numbers on bodies from files | Accepted |
 | [0020](0020-board-feature.md) | One Board feature with stable placement identities | Accepted (fixture trial passed) |
+| [0021](0021-harness-as-a-part.md) | A harness is a part made in place | Accepted (trial passed) |
 | [0023](0023-routing-clean-room.md) | Routing in a clean room | Accepted |
