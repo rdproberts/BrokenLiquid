@@ -295,11 +295,15 @@ void Neighbours::remove(int key) {
     m_shapes.erase(key);
 }
 
+std::vector<int> Neighbours::about(const Bounds& box, Length limit) const {
+    return box.empty() ? std::vector<int>() : m_boxes.meeting(expanded(box, limit));
+}
+
 std::vector<Neighbours::Hit> Neighbours::within(const Shape& shape, Length limit) const {
     std::vector<Hit> hits;
     const auto box = bounds(shape);
     if (box.empty()) return hits;
-    for (int id : m_boxes.meeting(expanded(box, limit))) {
+    for (int id : about(box, limit)) {
         const auto gap = distance(shape, m_shapes.at(id));
         if (gap.nm <= static_cast<double>(limit)) hits.push_back({id, gap});
     }

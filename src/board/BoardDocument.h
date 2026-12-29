@@ -2,7 +2,7 @@
 
 // An open board design: named, undoable changes, and its nets worked out after each.
 
-#include "board/Continuity.h"
+#include "board/Check.h"
 #include "board/Parts.h"
 #include "doc/DocumentBase.h"
 
@@ -24,6 +24,7 @@ public:
     const Drawn& drawn() const { return m_drawn; }
     // Which copper of the layout touches, and what is still open. Brought up to date when it is asked for.
     const Continuity& continuity() const;
+    const Check& check() const; // what may lie where, likewise
 
     // Runs `change` on a copy. If it returns true and changed what the design is made of, the nets are worked out and the
     // copy becomes current, with an undo entry named `label`. Returns whether it applied.
@@ -71,6 +72,7 @@ private:
     UndoHistory<Design> m_history;
     std::optional<Design> m_before;
     mutable Continuity m_continuity;
+    mutable Check m_check;
 };
 
 } // namespace bl::board

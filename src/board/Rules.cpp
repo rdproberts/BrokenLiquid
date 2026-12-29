@@ -25,13 +25,7 @@ constexpr std::array keys{
     "mask_bridge", "silk_width", "silk_to_pad"};
 static_assert(keys.size() == static_cast<size_t>(Rule::Count));
 
-bool maximum(Rule r) { return r == Rule::TrackMax || r == Rule::HoleMax; }
 bool usual(Rule r) { return r == Rule::TrackWidth || r == Rule::ViaHole || r == Rule::ViaDiameter; }
-// The distances between two nets. Everything else is a size of one net's copper, or of the board.
-bool between(Rule r) {
-    return r == Rule::Clearance || r == Rule::PadClearance || r == Rule::PadTrack || r == Rule::HoleClearance ||
-           r == Rule::HoleSpacing || r == Rule::ViaSpacing;
-}
 
 bool matches(const QString& name, const QString& pattern) {
     qsizetype i = 0, j = 0, star = -1, at = 0;
@@ -90,6 +84,12 @@ template <class Visit> void combinations(const Rules& a, const Rules& b, Visit v
 }
 
 } // namespace
+
+bool isMost(Rule r) { return r == Rule::TrackMax || r == Rule::HoleMax; }
+bool isBetweenNets(Rule r) {
+    return r == Rule::Clearance || r == Rule::PadClearance || r == Rule::PadTrack || r == Rule::HoleClearance ||
+           r == Rule::HoleSpacing || r == Rule::ViaSpacing;
+}
 
 const char* keyOf(Rule rule) {
     if (static_cast<size_t>(rule) >= keys.size()) refuse("choose an existing rule");
@@ -157,7 +157,7 @@ std::optional<Limit> Rules::find(Rule rule, Scope scope) const {
     if (scope.first == scope.second) return one;
     const auto two = own(scope.second);
     if (!one || !two) return one ? one : two;
-    return (maximum(rule) ? two->value < one->value : two->value > one->value) ? two : one;
+    return (isMost(rule) ? two->value < one->value : two->value > one->value) ? two : one;
 }
 
 RuleLookup::RuleLookup(const Rules& rules, const Circuit& circuit) : m_rules(rules) {
@@ -187,12 +187,12 @@ void Rules::check(const NetClasses* classes) const {
         for (auto field = it.value().cbegin(); field != it.value().cend(); ++field) {
             const auto r = field.key();
             const auto v = field.value();
-            if (!scope.second.isEmpty() && !between(r)) {
+            if (!scope.second.isEmpty() && !isBetweenNets(r)) {
                 refuse(std::string(keyOf(r)) + " is not a distance between two nets: set it for one class, not for " + where(scope));
             }
             if (v < 0 || v > kBoardLimit) refuse(std::string(keyOf(r)) + " must be between 0 and 800 mm");
             if (usual(r) && v < 2) refuse(std::string(keyOf(r)) + " must be at least two nanometres");
-            if (!v && (maximum(r) || r == Rule::TrackMin || r == Rule::HoleMin ||
+            if (!v && (isMost(r) || r == Rule::TrackMin || r == Rule::HoleMin ||
                        r == Rule::ViaHoleMin || r == Rule::ViaDiameterMin || r == Rule::UnplatedMin ||
                        r == Rule::SilkWidth)) {
                 refuse(std::string(keyOf(r)) + " must be greater than zero");
@@ -245,7 +245,7 @@ QList<Difference> compare(const Rules& design, const Rules& factory) {
     combinations(design, factory, [&](const Scope& scope) {
         for (size_t i = 0; i < keys.size(); ++i) {
             const auto r = static_cast<Rule>(i);
-            if (usual(r) || (!scope.second.isEmpty() && !between(r))) continue;
+            if (usual(r) || (!scope.second.isEmpty() && !isBetweenNets(r))) continue;
             const auto a = design.find(r, scope), b = factory.find(r, scope);
             if (!a && !b) continue;
             if (a && b && a->value == b->value) continue;
@@ -260,7 +260,7 @@ QList<Difference> compare(const Rules& design, const Rules& factory) {
                 if (x) return x->value;
                 return {};
             };
-            const bool stricter = a && (!b || (maximum(r) ? a->value < b->value : a->value > b->value));
+            const bool stricter = a && (!b || (isMost(r) ? a->value < b->value : a->value > b->value));
             out.push_back({scope, r, number(a), number(b), stricter});
         }
     });

@@ -23,6 +23,11 @@ const Continuity& BoardDocument::continuity() const {
     return m_continuity;
 }
 
+const Check& BoardDocument::check() const {
+    m_check.follow(m_design);
+    return m_check;
+}
+
 // The nets of a large circuit take a while: with only the layout changed they are what they were.
 Drawn BoardDocument::settled(Design& next) const {
     if (!sameCircuit(next, m_design)) {
