@@ -216,6 +216,8 @@ qt_add_resources(bl_electrical "symbols" PREFIX "/" BASE "${CMAKE_SOURCE_DIR}/re
 qt_add_resources(bl_electrical "wires" PREFIX "/" BASE "${CMAKE_SOURCE_DIR}/resources"
     FILES "${CMAKE_SOURCE_DIR}/resources/electrical/wires.csv" "${CMAKE_SOURCE_DIR}/resources/electrical/cables.csv")
 bl_add_folder(board bl::electrical bl::planar bl::fabrication)        # board designs: circuit, parts, layout, rules
+file(GLOB board_rules CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/resources/electrical/rules/*.json)
+qt_add_resources(bl_board "board_rules" PREFIX "/" BASE "${CMAKE_SOURCE_DIR}/resources" FILES ${board_rules})
 
 # --- python: scripts, headless runs --------------------------------------------------------------------
 add_library(bl_python STATIC
@@ -223,6 +225,7 @@ add_library(bl_python STATIC
     python/ApiAssembly.cpp
     python/ApiBoard.cpp
     python/ApiBoardShape.cpp
+    python/ApiRules.cpp
     python/ApiContext.cpp
     python/ApiDrawing.cpp
     python/ApiLayout.cpp

@@ -6,7 +6,8 @@
 //   layout.json      layers, where the parts stand, copper, drawings, keep-outs
 //   parts.json       the copies of symbols and footprints the design uses
 //   settings.json    the file's id and units
-// or all of it as one text file, for version control. Rules get an entry of their own (ADR 0017).
+//   rules.json       distances and widths, by class and layer
+// or all of it as one text file, for version control (ADR 0017).
 
 #include "board/Design.h"
 

@@ -2,6 +2,7 @@
 
 // The circuit of a board: its parts, the pages they are drawn on, and the nets worked out from them. See ADR 0017.
 
+#include "board/Rules.h"
 #include "electrical/Page.h"
 
 #include <QHash>
@@ -77,6 +78,7 @@ struct Circuit {
     QList<Block> blocks;
     QList<Page> pages; // in their order
     QList<Net> nets;   // as last worked out, for their ids and names: see connect()
+    NetClasses classes;
 
     bool operator==(const Circuit&) const = default;
 };

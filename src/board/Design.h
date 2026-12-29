@@ -23,6 +23,7 @@ struct Design {
     QUuid fileId = QUuid::createUuid();
     Circuit circuit;
     Layout layout;
+    Rules rules = startingRules();
     std::shared_ptr<const electrical::SymbolSet> symbols = std::make_shared<const electrical::SymbolSet>();
     QMap<QString, std::shared_ptr<const Footprint>> footprints; // by name
 

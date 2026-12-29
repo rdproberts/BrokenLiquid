@@ -857,6 +857,7 @@ A circuit board document. A preview: its file format may still change.
 - `pages`: The pages in their order, those of blocks among them.
 - `placements`: The components that are on the board, in the order they are drawn.
 - `problems`: What is drawn but cannot mean anything, in words.
+- `rules`: The rules and net classes of this design.
 - `thickness`: Of the finished board in mm, with copper and solder mask.
 - `tracks`
 - `vias`
@@ -870,8 +871,8 @@ A circuit board document. A preview: its file format may still change.
 - `place(reference, at, *, angle=0.0, side='top') -> PlacedPart`: Puts a component on the board, or moves it there. angle: degrees, counter-clockwise as seen from above. On the bottom it is mirrored left to right before it is turned.
 - `placement(reference) -> PlacedPart`
 - `set_copper_layers(count)`: Gives the board that many layers, with usual thicknesses that add up to 1.6 mm.
-- `track(net, points: list[object], *, layer='top-copper', width=0.2, over=None) -> list[BoardTrack]`: Draws a track through the places given, straight from each to the next, and returns its pieces. With two places and over, a third place on the way, it is an arc. It is drawn as it is asked for: nothing checks distances yet.
-- `via(net, at, *, size=0.6, hole=0.3) -> BoardVia`
+- `track(net, points: list[object], *, layer='top-copper', width=None, over=None) -> list[BoardTrack]`: An omitted width follows the net class and layer. Draws a track through the places given, straight from each to the next, and returns its pieces. With two places and over, a third place on the way, it is an arc. It is drawn as it is asked for: nothing checks distances yet.
+- `via(net, at, *, size=None, hole=None) -> BoardVia`: Place a through via. Omitted diameter and hole follow the top copper rules for its net.
 
 ### BoardArea
 
@@ -917,6 +918,22 @@ A page of a board's circuit. Places are (x, y) in mm from the lower left corner,
 - `place(symbol, at, *, reference="", value="", footprint="", turns=0, mirrored=False, unit=1) -> BoardComponent`: Places a new component and returns it. symbol is a name from standard_symbols(); without a reference it gets the next free one (R1, R2, ...). turns: quarter turns counter-clockwise. component.pins says where its pins are then.
 - `supply(name, at, *, symbol='supply', turns=0)`: Puts a supply or ground there: everything of its name is one net, all over the design.
 - `wire(*args)`: Draws a wire through the places given, straight from each to the next. It joins what stands at its ends or on it; wires that only cross are not joined, see junction().
+
+### BoardRules
+
+Board rules in mm. A pair overrides a class, then the board. Within each scope a layer overrides all layers. Between single classes the stricter limit wins. Preview. Check the offer before ordering.
+
+- `classes`: Class names and patterns in matching order.
+- `origin`: Source, date and scope of the starting offer. The design can differ from it.
+- `rows`: The values set explicitly in each scope.
+- `assign(net, name="")`: Choose a class by hand. Omit name to follow the patterns again.
+- `class_of(net) -> str`: The class of the named net now.
+- `compare(file) -> list`: List stricter and looser limits than an offer or file, without changing the board. Usual drawing sizes are choices rather than limits.
+- `define_class(name, patterns: list[str]=[])`: Add a class or replace its patterns. The first matching pattern wins. * matches any text, ? one character. Matching is case sensitive over the whole name. The fallback is signal.
+- `get(key, net="", other="", layer="") -> dict`: Look up a rule for zero, one or two net names. Returns value (None if unset), net_class, other_class and layer of the winning rule. An empty layer asks for all-layer rules.
+- `load(file)`: Replace the rule values from two-layer, four-layer or a rule file. Keeps the circuit's classes.
+- `save(file)`: Write the design's rule values and their origin as a JSON file.
+- `set(values: dict, *, net_class="", other_class="", layer="")`: Change a dictionary of sizes together. Use None to remove an override. Keys are clearance, track_min, track_width, track_max, pad_clearance, pad_track, via_hole_min, via_diameter_min, via_hole, via_diameter, via_ring, hole_min, hole_max, unplated_min, ring, edge, hole_spacing, via_spacing, mask_bridge, silk_width and silk_to_pad.
 
 ### BoardTrack
 

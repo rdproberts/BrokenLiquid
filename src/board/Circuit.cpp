@@ -567,7 +567,7 @@ Path pathFrom(const json& j, const char* key) {
 } // namespace
 
 json toJson(const Circuit& circuit) {
-    json j{{"schema", kCircuitSchema}};
+    json j{{"schema", kCircuitSchema}, {"classes", toJson(circuit.classes)}};
     auto& components = j["components"] = json::array();
     for (const Component& c : circuit.components) {
         json& o = components.emplace_back(json{{"id", text(c.id)}, {"reference", text(c.reference)}});
@@ -688,6 +688,14 @@ Circuit circuitFrom(const json& j) {
         each(o, "pins", [&](const json& p) { net.pins.append({pathFrom(p, "path"), id(p, "part"), string(p, "pin")}); });
         circuit.nets.append(std::move(net));
     });
+    if (j.contains("classes")) {
+        circuit.classes = classesFrom(j.at("classes"));
+        QSet<QUuid> nets;
+        for (const auto& net : std::as_const(circuit.nets)) nets.insert(net.id);
+        for (const auto& key : circuit.classes.assigned.keys()) {
+            if (!nets.contains(key)) circuit.classes.assigned.remove(key); // merged by hand, for example
+        }
+    }
     return circuit;
 }
 

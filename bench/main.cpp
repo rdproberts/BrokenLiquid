@@ -30,6 +30,7 @@
 #include "bench/CircuitFixture.h"
 #include "bench/ConnectorFixture.h"
 #include "bench/LayoutFixture.h"
+#include "bench/RuleFixture.h"
 #include "board/BoardDocument.h"
 #include "board/Continuity.h"
 #include "board/DesignFile.h"

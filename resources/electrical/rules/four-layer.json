@@ -1,0 +1,30 @@
+{
+    "schema": 1,
+    "source": "https://jlcpcb.com/capabilities/pcb-capabilities",
+    "date": "2026-12-29",
+    "offer": "4 layers, FR4, 1 oz copper, green mask, routed outline, mechanical through holes. Track gaps apply between tracks. Special processes excluded.",
+    "rules": [
+        {
+            "values": {
+                "clearance": 0.09,
+                "track_min": 0.09,
+                "pad_clearance": 0.15,
+                "pad_track": 0.1,
+                "hole_clearance": 0.2,
+                "via_hole_min": 0.15,
+                "via_diameter_min": 0.25,
+                "via_ring": 0.05,
+                "hole_min": 0.15,
+                "hole_max": 6.3,
+                "unplated_min": 0.5,
+                "ring": 0.15,
+                "edge": 0.2,
+                "hole_spacing": 0.45,
+                "via_spacing": 0.2,
+                "mask_bridge": 0.1,
+                "silk_width": 0.15,
+                "silk_to_pad": 0.15
+            }
+        }
+    ]
+}

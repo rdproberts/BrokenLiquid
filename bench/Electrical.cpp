@@ -179,6 +179,13 @@ add("planar.tracks", "Join 10,000 track outlines into 100 rows", [](Run& r) {
     r.check(copper::correctTracks(result), "Expected 100 continuous tracks");
 });
 
+add("board.rules", "Look up clearances for 100,000 pairs on two layers", [](Run& r) {
+    const bench::RuleFixture board;
+    planar::Length sum = 0;
+    r.time([&] { sum = board.pairs(); });
+    r.check(sum == 30'000'000'000LL, "Wrong clearance for a pair of classes");
+});
+
 add("board.nets", "Nets of a circuit with 2,000 parts after one edit", [](Run& r) {
     const bench::Symbols symbols;
     auto circuit = bench::circuitOf(2000);

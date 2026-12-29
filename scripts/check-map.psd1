@@ -88,6 +88,7 @@
         @{ Files = '^resources/stock-sections'; Areas = 'weld' }
         @{ Files = '^resources/appearances'; Areas = 'view' }
         @{ Files = '^resources/help/'; Areas = 'assistant' }
+        @{ Files = '^resources/electrical/rules/'; Areas = 'board' }
         @{ Files = '^resources/electrical/'; Areas = 'electrical' }
         @{ Files = '^src/ui/CommandBar|^resources/themes/|^resources/icons/more\.svg$'; Areas = 'commandBar' }
         @{ Files = '^resources/'; Areas = @() }
@@ -165,7 +166,7 @@
         @{ Files = '^src/python/ApiAnalysis\.'; Areas = 'python', 'measure' }
         @{ Files = '^src/python/ApiRendering\.'; Areas = 'python', 'view' }
         @{ Files = '^src/python/ApiConnection\.'; Areas = 'python', 'electrical' }
-        @{ Files = '^src/python/Api(Board|BoardShape|Layout)\.'; Areas = 'python', 'board' }
+        @{ Files = '^src/python/Api(Board|BoardShape|Layout|Rules)\.'; Areas = 'python', 'board' }
         @{ Files = '^src/python/ApiPart\.'; Areas = 'python', 'solids', 'rounds', 'sweeps', 'patterns', 'holes', 'surfaces', 'faces' }
         @{ Files = '^src/(python|cli)/'; Areas = 'python', 'assistant' }
         @{ Files = '^src/(mcp|assistant)/'; Areas = 'assistant' }
