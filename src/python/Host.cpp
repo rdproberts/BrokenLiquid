@@ -13,6 +13,7 @@
 #include "drawing/DrawingDocument.h"
 #include "drawing/DrawingFile.h"
 #include "drawing/Output.h"
+#include "electrical/WiringDocument.h"
 #include "kernel/Import.h"
 
 #include <QCoreApplication>
@@ -190,6 +191,7 @@ doc::DocumentTypes& documentTypes() {
                 return d.revision() * 2 + static_cast<const board::BoardDocument&>(d).previewing();
             },
             true, true});
+        result.add(electrical::wiringKind());
         return result;
     }();
     return types;

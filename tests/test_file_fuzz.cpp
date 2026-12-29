@@ -19,6 +19,7 @@
 #include "drawing/DrawingFile.h"
 #include "drawing/DrawingRebuild.h"
 #include "drawing/Output.h"
+#include "electrical/WiringDocument.h"
 #include "kernel/Naming.h"
 #include "sketch/Geometry.h"
 
@@ -390,6 +391,46 @@ TEST(FileFuzz, DamagedDrawingsFailCleanly) {
     const QString original = dir.filePath(QStringLiteral("drawing.bldraw"));
     ASSERT_TRUE(drawing::saveDrawing(m, original));
     fuzz(original, 60, openDrawing);
+}
+
+TEST(FileFuzz, DamagedWiringProjectsFailCleanly) {
+    QTemporaryDir dir;
+    ASSERT_TRUE(dir.isValid());
+    const auto path = dir.filePath("damaged.blelec"), again = dir.filePath("again.blelec");
+    const auto kind = electrical::wiringKind();
+    assembly::PartCache cache;
+    electrical::Project p;
+    auto& device = p.devices.emplaceBack();
+    device.tag = "J1";
+    auto& pin = device.pins.emplaceBack();
+    pin.number = "1";
+    auto& wire = p.wires.emplaceBack();
+    wire.number = "24";
+    wire.from = pin.id;
+    electrical::WiringDocument source("Panel", p);
+    source.setPlainText(true);
+    QString error;
+    ASSERT_TRUE(kind.write(source, path, &error)) << error.toStdString();
+    QFile file(path);
+    ASSERT_TRUE(file.open(QIODevice::ReadOnly));
+    const auto original = json::parse(file.readAll().toStdString());
+    file.close();
+    damageAll(original, 200, [&](const QByteArray& bytes) {
+        QFile out(path);
+        ASSERT_TRUE(out.open(QIODevice::WriteOnly));
+        out.write(bytes);
+        out.close();
+        error.clear();
+        auto d = kind.read({path, "Project", path}, cache, &error);
+        if (!d) {
+            EXPECT_FALSE(error.isEmpty());
+            return;
+        }
+        d->regenerate();
+        d->setPlainText(false);
+        ASSERT_TRUE(kind.write(*d, again, &error)) << error.toStdString();
+        ASSERT_TRUE(kind.read({again, "Opened", again}, cache, &error)) << error.toStdString();
+    });
 }
 
 // The text form of a board of 21 parts: circuit, symbols and footprints are all in it.

@@ -138,7 +138,11 @@ public:
         m_window.showScriptChanges();
         return !id.startsWith(QLatin1String("tools.run")) && m_window.m_registry->trigger(id);
     }
-    QStringList commands() const override { return m_window.m_registry->ids(); }
+    QStringList commands() const override {
+        auto ids = m_window.m_registry->ids();
+        ids.removeIf([this](const QString& id) { return !m_window.m_registry->action(id)->isVisible(); });
+        return ids;
+    }
     void showStatus(const QString& text) override {
         m_window.showStatus(text);
         m_window.keepAlive();

@@ -183,6 +183,19 @@ def _bl_inspect(asked):
             section("Views", lambda: (
                 f"{v.name}: scale {n(v.scale)}" + (f" - {v.message}" if v.message else "") for v in d.views))
             section("Not dimensioned yet", lambda: d.missing_dimensions)
+        elif isinstance(d, bl.Electrical):
+            if d.assembly_path:
+                section("Assembly", lambda: [d.assembly_problem or d.assembly_path])
+            tags = {x["id"]: x["tag"] for x in d.devices}
+            pins = {p["id"]: tags[p["device"]] + " pin " + p["number"] for p in d.pins}
+            splices = {s["id"]: "splice " + s["tag"] for s in d.splices}
+            def terminal(key):
+                return pins.get(key) or splices.get(key, key) if key else "open"
+            section("Devices", lambda: (x["tag"] + " " + x["part_number"] for x in d.devices))
+            section("Pins", lambda: (pins[p["id"]] + " " + p["name"] + " " + p["kind"] for p in d.pins))
+            section("Wires", lambda: (w["number"] + ": " + terminal(w["from"]) + " to " + terminal(w["to"]) for w in d.wires))
+            section("Signals", lambda: (s["name"] + ": " + ", ".join(terminal(k) for k in s["pins"] + s["splices"])
+                                        for s in d.signals))
         elif isinstance(d, bl.Board):
             section("Pages", lambda: (p.name for p in d.pages))
             section("Components", lambda: (

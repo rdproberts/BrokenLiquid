@@ -344,6 +344,19 @@ TEST(Mcp, InspectTellsOfConnectionPoints) {
     EXPECT_FALSE(backend.python(QStringLiteral("part.close()")).error);
 }
 
+TEST(Mcp, InspectTellsOfWiringProjects) {
+    mcp::HeadlessBackend backend;
+    mcp::Server server(backend, {});
+    ASSERT_FALSE(backend.python(QStringLiteral("d = bl.new_electrical()\nj = d.add_device('J1', 'Plug')\n"
+                                               "p = d.add_pin(j, '1', 'Supply', 'input')\n"
+                                               "d.add_wire(p, '', 'W12')\nd.name_signal(p, 'Feed')")).error);
+    const QString seen = textOf(call(server, "inspect"));
+    for (const char* words : {"Wiring Project", "J1 Plug", "J1 pin 1 Supply input", "W12: J1 pin 1 to open", "Feed: J1 pin 1"}) {
+        EXPECT_TRUE(seen.contains(QLatin1String(words))) << words << "\n" << seen.toStdString();
+    }
+    EXPECT_FALSE(backend.python(QStringLiteral("d.close()")).error);
+}
+
 TEST(Mcp, InspectTellsOfCircuitBoards) {
     needFonts();
     mcp::HeadlessBackend backend;

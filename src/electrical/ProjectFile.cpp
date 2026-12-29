@@ -2,6 +2,7 @@
 
 #include "electrical/Json.h"
 
+#include <algorithm>
 #include <limits>
 
 namespace bl::electrical {
@@ -167,6 +168,8 @@ nlohmann::json toJson(const Project& p) {
     checkProject(p);
     json j{{"schema", schema}, {"id", text(p.id)}, {"assembly", link(p.assembly)},
            {"tagCounters", counters(p.tagCounters)}, {"numberCounters", counters(p.numberCounters)}};
+    j["units"] = {{"system", units::systemName(p.units.system)}, {"decimals", p.units.decimals},
+                  {"angleDecimals", p.units.angleDecimals}};
     j["symbols"] = list(p.symbols, [](const Symbol& s) { return toJson(s); });
     j["wireTypes"] = list(p.types.wires, wireType);
     j["cableTypes"] = list(p.types.cables, cableType);
@@ -204,6 +207,12 @@ nlohmann::json toJson(const Project& p) {
 Project projectFrom(const nlohmann::json& j) {
     if (integer(need(j, "schema")) != schema) refuse("This wiring project uses an unknown schema.");
     Project p;
+    if (j.contains("units")) {
+        const auto& u = j.at("units");
+        p.units.system = units::systemFromName(value<std::string>(u, "system", "mm")).value_or(UnitSystem::Millimetre);
+        p.units.decimals = std::clamp(value(u, "decimals", 2), 0, 8);
+        p.units.angleDecimals = std::clamp(value(u, "angleDecimals", 2), 0, 6);
+    }
     p.id = id(j, "id");
     p.assembly = file(need(j, "assembly"));
     p.tagCounters = counts(need(j, "tagCounters"));

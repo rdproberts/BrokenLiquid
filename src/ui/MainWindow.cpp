@@ -321,6 +321,7 @@ MainWindow::MainWindow(QWidget* parent)
                           },
                           drawingFolder});
     registerDocumentView(board::kBoardType, {boardPage, {}, {}, {}});
+    registerElectrical();
     registerCommands();
     loadShortcuts();
     watchLongOperations(this);
@@ -522,9 +523,9 @@ void MainWindow::registerCommands() {
         const auto& types = python::documentTypes();
         QStringList filters;
         QStringList patterns;
-        const bool previews = Settings::global().get<bool>("ui.previewBoards", false);
         for (const auto& kind : types.all()) {
-            if (previews || !kind.preview) {
+            const auto* create = m_registry->action(QStringLiteral("file.new.") + kind.type.key);
+            if (!kind.preview || (create && create->isVisible())) {
                 filters << kind.filter();
                 patterns << kind.pattern();
             }
@@ -1327,7 +1328,7 @@ void MainWindow::buildQuickAccess() {
         // Sketches and drawings have commands of the same name: the one that can run now is meant.
         QAction* found = nullptr;
         for (QAction* a : m_registry->actions()) {
-            if (a->text() == text && (!found || (a->isEnabled() && !found->isEnabled()))) {
+            if (a->isVisible() && a->text() == text && (!found || (a->isEnabled() && !found->isEnabled()))) {
                 found = a;
             }
         }
@@ -1360,10 +1361,10 @@ void MainWindow::buildQuickAccess() {
 void MainWindow::refreshCommandSearch() {
     QStringList labels;
     for (const QString& id : m_registry->recent()) {
-        labels << m_registry->action(id)->text();
+        if (const auto* a = m_registry->action(id); a && a->isVisible()) labels << a->text();
     }
     for (const QAction* a : m_registry->actions()) {
-        labels << a->text();
+        if (a->isVisible()) labels << a->text();
     }
     labels.removeDuplicates();
     static_cast<QStringListModel*>(m_search->completer()->model())->setStringList(labels);
@@ -1898,6 +1899,7 @@ void MainWindow::setActiveView(DocumentView* view) {
     } else if (boardActive) {
         m_commandBar->setCurrentTab(m_boardTab);
     }
+    showElectrical();
     m_managerTabs->setCurrentWidget(m_treeStack);
     showProperties();
     updateDocumentState();
@@ -3624,6 +3626,8 @@ void MainWindow::setDocumentUnits(const Units& u) {
             design.units = u;
             return true;
         });
+    } else {
+        setElectricalUnits(u);
     }
 }
 

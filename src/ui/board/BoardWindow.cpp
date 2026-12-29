@@ -83,11 +83,9 @@ void MainWindow::makeBoardTree() {
 // Offers circuit boards, or does not, as chosen in Options.
 void MainWindow::offerPreviews() {
     const bool on = Settings::global().get<bool>("ui.previewBoards", false);
-    for (const auto& kind : python::documentTypes().all()) {
-        if (QAction* a = kind.preview ? m_registry->action(QStringLiteral("file.new.") + kind.type.key) : nullptr) {
-            a->setVisible(on);
-        }
-    }
+    m_registry->action(QStringLiteral("file.new.board"))->setVisible(on);
+    showElectrical();
+    refreshCommandSearch();
     m_home->refresh();
 }
 

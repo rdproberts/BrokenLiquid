@@ -1,5 +1,6 @@
 #pragma once
 
+#include "core/Units.h"
 #include "electrical/Symbol.h"
 #include "electrical/WireTypes.h"
 
@@ -84,6 +85,7 @@ struct Project {
     QList<Symbol> symbols;
     WireLibrary types;
     QMap<QString, int> tagCounters, numberCounters;
+    Units units;
 };
 
 struct Signal {
