@@ -222,6 +222,12 @@ add("route.shape", "Refit 200 smooth wires through ten clips after a clip moves"
     r.time([&] { paths = trial::harness(true); });
     r.check(trial::movedCleanly(paths, before), "A wire missed the moved clip or bent too tightly");
 });
+add("route.flatten", "Lay out a harness with 200 connectors and their tables", [](Run& r) {
+    const auto harness = trial::row(99);
+    route::flat::Layout layout;
+    r.time([&] { layout = route::flat::flatten(harness); });
+    r.check(trial::fullRow(layout), "The flattened harness lost a connector or changed a length");
+});
 
 add("route.bundles", "Size 100 different bundles of up to 12 wires", [](Run& r) {
     const auto bundles = bench::bundles();
