@@ -3,6 +3,7 @@
 #include <algorithm>
 
 namespace bl::python {
+void defineRules(py::module_& m, py::class_<PyBoard, PyDocument>& board);
 namespace {
 
 using namespace py::literals;
@@ -328,6 +329,7 @@ void defineBoard(py::module_& m) {
         }, "What is drawn but cannot mean anything, in words.");
 
     defineLayout(m, cls);
+    defineRules(m, cls);
 
     m.def("standard_symbols", [] {
         py::dict all;

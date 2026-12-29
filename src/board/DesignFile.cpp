@@ -18,7 +18,7 @@ namespace {
 
 using namespace electrical::files;
 
-constexpr std::array<const char*, 4> kEntries{"circuit", "layout", "parts", "settings"};
+constexpr std::array<const char*, 5> kEntries{"circuit", "layout", "parts", "settings", "rules"};
 
 json partsJson(const Design& design) {
     json symbols = json::array(), footprints = json::array();
@@ -69,7 +69,8 @@ void readSettings(const json& j, Design& design) {
 
 bool saveDesign(const Design& design, const QString& path, QString* error, const QByteArray& thumbnail, bool plainText) {
     json manifest{{"format", "BrokenLiquid"}, {"type", "board"}, {"schema", kDesignSchema}, {"app", kVersion}};
-    const std::array<json, kEntries.size()> parts{toJson(design.circuit), toJson(design.layout), partsJson(design), settingsJson(design)};
+    const std::array<json, kEntries.size()> parts{toJson(design.circuit), toJson(design.layout), partsJson(design),
+                                                 settingsJson(design), toJson(design.rules)};
     if (plainText) {
         // Nothing about when it was saved: the same design is the same file, and a change shows as the lines it changed.
         for (std::size_t i = 0; i < kEntries.size(); ++i) {
@@ -124,6 +125,7 @@ LoadedDesign loadDesign(const QString& path) {
             all = entry(QStringLiteral("manifest"));
             if (all.is_object() && value<std::string>(all, "type", {}) == "board") { // or it is said below what it is
                 for (const char* name : kEntries) {
+                    if (name == std::string_view("rules") && !archive->contains(QStringLiteral("rules.json"))) continue;
                     if (name != std::string_view("layout") || archive->contains(QStringLiteral("layout.json"))) {
                         all[name] = entry(QLatin1String(name));
                     }
@@ -145,6 +147,10 @@ LoadedDesign loadDesign(const QString& path) {
         }
         readParts(need(all, "parts"), out.design);
         readSettings(need(all, "settings"), out.design);
+        if (all.contains("rules")) {
+            out.design.rules = rulesFrom(all.at("rules"));
+            out.design.rules.check(&out.design.circuit.classes);
+        }
     } catch (const std::exception& e) {
         out.error = QObject::tr("%1 could not be read: %2").arg(fileName, doc::readProblem(e));
         return out;

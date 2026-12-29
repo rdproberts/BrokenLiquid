@@ -44,7 +44,8 @@ bool sameInput(const Design& a, const Design& b) {
                    return one == other || *one == *other;
                });
     };
-    return a.units == b.units && a.layout == b.layout && sameCircuit(a, b) && (a.footprints == b.footprints || footprints());
+    return a.units == b.units && a.layout == b.layout && a.rules == b.rules && a.circuit.classes == b.circuit.classes &&
+           sameCircuit(a, b) && (a.footprints == b.footprints || footprints());
 }
 
 namespace {
@@ -83,6 +84,7 @@ Drawn settle(Design& design) {
     if (made.nets != design.circuit.nets) {
         design.circuit.nets = std::move(made.nets);
     }
+    design.circuit.classes.follow(made.replaced);
     takeAlong(design.layout, design.circuit, made.replaced);
     return {std::move(made.open), std::move(made.replaced), std::move(made.findings)};
 }

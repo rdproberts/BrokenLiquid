@@ -79,13 +79,13 @@ planar::Length sizeOf(double mm, const char* what, double least = 0.001) {
     return planar::fromMm(mm);
 }
 
-QUuid netCalled(const PyBoard& b, const std::string& name) {
+const board::Net& netCalled(const PyBoard& b, const std::string& name) {
     const auto& nets = b.board().circuit().nets;
     const auto it = std::ranges::find(nets, q(name), &board::Net::name);
     if (it == nets.end()) {
         fail(QStringLiteral("There is no net called %1.").arg(q(name)));
     }
-    return it->id;
+    return *it;
 }
 std::string netName(const PyBoard& b, const QUuid& id) { // "" for none
     const auto& nets = b.board().circuit().nets;
@@ -159,11 +159,15 @@ PyPlacement place(const PyBoard& b, const std::string& reference, const py::obje
 }
 
 std::vector<PyTrack> track(const PyBoard& b, const std::string& net, const std::vector<py::object>& points, const std::string& layer,
-                           double width, const py::object& over) {
+                           std::optional<double> width, const py::object& over) {
     if (points.size() < 2) {
         throw Error("A track needs two places or more.");
     }
-    board::Track piece{.net = netCalled(b, net), .layer = copperCalled(b, layer), .width = sizeOf(width, "The width")};
+    const auto& wire = netCalled(b, net);
+    board::Track piece{.net = wire.id, .layer = copperCalled(b, layer)};
+    const auto& design = b.board().design();
+    const board::Scope scope{design.circuit.classes.of(wire), {}, piece.layer};
+    piece.width = width ? sizeOf(*width, "The width") : design.rules.find(board::Rule::TrackWidth, scope)->value;
     if (!over.is_none()) {
         if (points.size() != 2) {
             throw Error("An arc has two ends: give two places, and the third on its way as over.");
@@ -195,8 +199,14 @@ std::vector<PyTrack> track(const PyBoard& b, const std::string& net, const std::
     return all;
 }
 
-PyVia via(const PyBoard& b, const std::string& net, const py::object& at, double size, double hole) {
-    board::Via v{.id = QUuid::createUuid(), .net = netCalled(b, net), .at = onBoard(at), .size = sizeOf(size, "The size"), .hole = sizeOf(hole, "The hole")};
+PyVia via(const PyBoard& b, const std::string& net, const py::object& at, std::optional<double> size,
+          std::optional<double> hole) {
+    const auto& wire = netCalled(b, net);
+    board::Via v{.id = QUuid::createUuid(), .net = wire.id, .at = onBoard(at)};
+    const auto& design = b.board().design();
+    const board::Scope scope{design.circuit.classes.of(wire), {}, board::Layer{}};
+    v.size = size ? sizeOf(*size, "The size") : design.rules.find(board::Rule::ViaDiameter, scope)->value;
+    v.hole = hole ? sizeOf(*hole, "The hole") : design.rules.find(board::Rule::ViaHole, scope)->value;
     if (v.hole >= v.size) {
         throw Error("The hole leaves no copper: it has to be smaller than the size.");
     }
@@ -209,7 +219,7 @@ PyVia via(const PyBoard& b, const std::string& net, const py::object& at, double
 
 PyArea area(const PyBoard& b, const std::string& net, const std::vector<py::object>& outline, const std::string& layer, double distance,
             double narrowest, const std::string& pads, int order) {
-    board::CopperArea a{.id = QUuid::createUuid(), .net = netCalled(b, net), .layer = copperCalled(b, layer)};
+    board::CopperArea a{.id = QUuid::createUuid(), .net = netCalled(b, net).id, .layer = copperCalled(b, layer)};
     for (const py::object& p : outline) {
         a.outline << onBoard(p);
     }
@@ -386,10 +396,12 @@ void defineLayout(py::module_& m, py::class_<PyBoard, PyDocument>& board) {
             }
             return names;
         }, "The components that are not on the board yet, by reference.")
-        .def("track", &track, "net"_a, "points"_a, py::kw_only(), "layer"_a = "top-copper", "width"_a = 0.2, "over"_a = py::none(),
+        .def("track", &track, "net"_a, "points"_a, py::kw_only(), "layer"_a = "top-copper", "width"_a = py::none(), "over"_a = py::none(),
              "Draws a track through the places given, straight from each to the next, and returns its pieces. With two places and "
-             "over, a third place on the way, it is an arc. It is drawn as it is asked for: nothing checks distances yet.")
-        .def("via", &via, "net"_a, "at"_a, py::kw_only(), "size"_a = 0.6, "hole"_a = 0.3)
+             "over, a third place on the way, it is an arc. Without a width it has the usual one of its net's class on the layer. "
+             "It is drawn as it is asked for: nothing checks distances yet.")
+        .def("via", &via, "net"_a, "at"_a, py::kw_only(), "size"_a = py::none(), "hole"_a = py::none(),
+             "Place a through via. Omitted diameter and hole follow the top copper rules for its net.")
         .def("area", &area, "net"_a, "outline"_a, py::kw_only(), "layer"_a = "top-copper", "distance"_a = 0.0, "narrowest"_a = 0.2,
              "pads"_a = "spokes", "order"_a = 0,
              "Adds an area of copper with its corners and settings. It is not filled yet, so it joins nothing. distance: at least, "
