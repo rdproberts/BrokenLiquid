@@ -585,6 +585,14 @@ struct PinData {
     bool operator==(const PinData&) const = default;
 };
 
+// The measured centre relative to the first pin. A grid can have empty places.
+// Where a measured pin sits, from the first one.
+struct PinSeat {
+    int row = 0, column = 0;
+    std::array<double, 3> offset{};
+    bool operator==(const PinSeat&) const = default;
+};
+
 struct ConnectionParams {
     ConnectionKind kind = ConnectionKind::Pins;
     PointParams at;                      // the first pin; the middle of a clip
@@ -597,6 +605,10 @@ struct ConnectionParams {
     int firstNumber = 1;
     std::vector<PinData> pins;           // in the order they are counted; there may be fewer than there are pins
     double largest = 0.0;                // Clip: mm, the thickest bundle it holds (0: not known)
+
+    std::vector<PinSeat> seats; // empty for evenly spaced pins
+    bool onEnds = false;       // each pin was put on an end or a hole of the model: one that has none now is missing
+    QString beside;             // open document only, source whose points are kept separately
 
     bool operator==(const ConnectionParams&) const = default;
 };

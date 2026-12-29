@@ -2,6 +2,8 @@
 
 #include "doc/Connection.h"
 #include "doc/Document.h"
+#include "doc/FindPins.h"
+#include "doc/PointFile.h"
 #include "doc/Rebuild.h"
 #include "ui/AxisPointCommand.h"
 #include "ui/DocumentView.h"
@@ -16,6 +18,13 @@
 #include <QCheckBox>
 #include <QComboBox>
 #include <QHeaderView>
+#include <QDialog>
+#include <QDialogButtonBox>
+#include <QFileInfo>
+#include <QLabel>
+#include <QListWidget>
+#include <QPushButton>
+#include <QVBoxLayout>
 #include <QSpinBox>
 #include <QTableWidget>
 
@@ -119,6 +128,26 @@ void ConnectionCommand::buildPanel() {
                               : tr("Click the end of the first pin or the edge of its hole. For more pins, click the one "
                                    "in the far corner and say how many there are."));
 
+    const auto source = m_host.activeDocument()->filePath();
+    const bool canStore = doc::pointSource(source) && (m_editing.isNull() || !m_params.beside.isEmpty());
+    if (!isClip() || canStore) {
+        auto* group = panel.addGroup(tr("Connector"));
+        if (!isClip()) {
+            auto* find = new QPushButton(tr("Find pins…"));
+            group->addRow({}, find);
+            connect(find, &QPushButton::clicked, this, [this] { findPins(); });
+        }
+        if (canStore) {
+            auto* keep = group->addCheck(tr("Save points separately"), !m_params.beside.isEmpty() && QFileInfo(m_params.beside) == QFileInfo(source));
+            keep->setToolTip(tr("Save on OK beside the source, or in your points folder if it is read-only. "
+                                "Keep positions as numbers and leave the source file alone."));
+            keep->setEnabled(m_editing.isNull());
+            connect(keep, &QCheckBox::toggled, this, [this, source](bool on) {
+                m_params.beside = on ? source : QString();
+                preview();
+            });
+        }
+    }
     addPlace(panel.addGroup(isClip() ? tr("Place") : tr("First Pin")), First, tr("Face, edge or corner"), m_params.at);
     if (!isClip()) {
         addPins();
@@ -210,10 +239,94 @@ void ConnectionCommand::addPlace(PanelGroup* group, Box box, const QString& hint
     connect(m_box[box], &SelectionBox::removeRequested, this, drop);
 }
 
+// Keep the candidate visible in the part until it is accepted or cancelled.
+void ConnectionCommand::findPins(bool demo) {
+    const auto groups = doc::findPins(*m_before);
+    if (groups.empty()) {
+        m_host.showStatus(tr("No repeated round or square ends found. Pick the first and last pins instead."), 7000);
+        return;
+    }
+    const auto saved = m_params;
+    const auto use = [&](int i, const std::vector<int>& omit, bool flip) {
+        m_params = groups[size_t(i)].take(omit, flip, saved.order);
+        m_params.straight = saved.straight;
+        m_params.firstNumber = saved.firstNumber;
+        m_params.beside = saved.beside;
+        m_params.pins = saved.pins; // names and signals go by the count
+        preview();
+    };
+    if (demo) {
+        use(0, {}, false);
+    } else {
+        QDialog dialog(&m_host.panel());
+        dialog.setWindowTitle(tr("Find pins"));
+        auto* form = new QVBoxLayout(&dialog);
+        auto* list = new QListWidget;
+        for (const auto& g : groups) {
+            auto kind = g.hole ? g.round ? tr("round holes") : tr("square holes")
+                               : g.round ? tr("round ends") : tr("square ends");
+            auto layout = g.ring ? tr("ring") : tr("%1 × %2").arg(g.rows).arg(g.columns);
+            const auto& first = g.ends.front().at;
+            list->addItem(tr("%1 %2, %3, pitch %4 mm\nFirst at (%5, %6, %7) mm")
+                              .arg(g.ends.size()).arg(kind, layout).arg(g.pitch, 0, 'g', 5)
+                              .arg(first.X()).arg(first.Y()).arg(first.Z()));
+        }
+        form->addWidget(list);
+        auto* reverse = new QCheckBox(tr("Reverse the wire direction"));
+        form->addWidget(reverse);
+        form->addWidget(new QLabel(tr("Clear pins to leave them out. The remaining pins are counted in order.")));
+        auto* pins = new QListWidget;
+        form->addWidget(pins);
+        auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
+        form->addWidget(buttons);
+        auto show = [&] {
+            std::vector<int> omit;
+            for (int i = 0; i < pins->count(); ++i)
+                if (pins->item(i)->checkState() != Qt::Checked) omit.push_back(i);
+            bool any = int(omit.size()) < pins->count();
+            buttons->button(QDialogButtonBox::Ok)->setEnabled(any);
+            if (any) use(list->currentRow(), omit, reverse->isChecked());
+        };
+        connect(list, &QListWidget::currentRowChanged, &dialog, [&](int i) {
+            if (i < 0) return;
+            QSignalBlocker block(pins);
+            pins->clear();
+            const auto& group = groups[size_t(i)];
+            for (const auto& end : group.ends) {
+                auto label = tr("Row %1, column %2     (%3, %4, %5) mm")
+                    .arg(end.row + 1).arg(end.column + 1).arg(end.at.X()).arg(end.at.Y()).arg(end.at.Z());
+                auto* item = new QListWidgetItem(label, pins);
+                item->setCheckState(Qt::Checked);
+            }
+            show();
+        });
+        connect(pins, &QListWidget::itemChanged, &dialog, show);
+        connect(reverse, &QCheckBox::toggled, &dialog, show);
+        connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+        connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+        list->setCurrentRow(0);
+        dialog.move(m_host.panel().mapToGlobal(QPoint(0, 0)));
+        if (!dialog.exec()) {
+            m_params = saved;
+            preview();
+            return;
+        }
+    }
+    m_outByHand = m_upByHand = true;
+    m_activeBox = First;
+    buildPanel();
+    preview();
+}
+
 void ConnectionCommand::addPins() {
     PanelGroup* group = m_host.panel().addGroup(tr("Pins"));
     QSpinBox* perRow = addCount(group, tr("In a row"), m_params.perRow);
     QSpinBox* rows = addCount(group, tr("Rows"), m_params.rows);
+    if (!m_params.seats.empty()) {
+        perRow->setEnabled(false);
+        rows->setEnabled(false);
+        group->addText(tr("%1 measured pins. Find pins again to change the group.").arg(m_params.seats.size()));
+    }
     // The table and the box of the far corner come and go with the number of pins; the box typed in stays.
     const auto counted = [this](int doc::ConnectionParams::*what, int value) {
         const int before = doc::pinCount(m_params);
@@ -235,7 +348,7 @@ void ConnectionCommand::addPins() {
         }
     });
     const int count = doc::pinCount(m_params);
-    if (count > 1) {
+    if (count > 1 && m_params.seats.empty()) {
         addPlace(group, Last, m_params.rows > 1 ? tr("The pin in the far corner") : tr("The last pin"), m_params.corner);
     }
     if (m_params.rows > 1) {
@@ -382,6 +495,7 @@ bool ConnectionCommand::pickShape(const QUuid& bodyId, const TopoDS_Shape& shape
             m_host.showStatus(why.isEmpty() ? tr("That gives no point: pick a face, an edge or a corner.") : why, 6000);
             return false;
         }
+        m_params.seats.clear();
         place.x = at->X(), place.y = at->Y(), place.z = at->Z();
         if (doc::namedByFile(model, *r)) {
             place.kind = doc::PointKind::Coordinates;
@@ -457,11 +571,31 @@ void ConnectionCommand::changed() {
     preview();
 }
 
+doc::ConnectionParams ConnectionCommand::resolvedPins() const {
+    auto params = m_params;
+    if (!params.beside.isEmpty()) {
+        doc::fix(params.at, *m_before);
+        doc::fix(params.corner, *m_before);
+        doc::fix(params.out, *m_before);
+        doc::fix(params.up, *m_before);
+    }
+    if (m_params.at.ref.isSet() && m_params.corner.ref.isSet() && params.at.kind == doc::PointKind::Coordinates &&
+        params.corner.kind == doc::PointKind::Coordinates) doc::measurePins(params, *m_before);
+    if (!params.beside.isEmpty()) {
+        // What was on pins and has not been moved still belongs there, although they are gone.
+        const doc::Feature* f = m_editing.isNull() ? nullptr : m_host.activeDocument()->model().feature(m_editing);
+        const bool there = f && f->connection.onEnds && f->connection.at == params.at && f->connection.corner == params.corner &&
+                           f->connection.seats == params.seats;
+        params.onEnds = there || doc::onPinEnds(params, *m_before);
+    }
+    return params;
+}
+
 doc::PartModel ConnectionCommand::applied(QUuid* featureId) const {
     const doc::Document* d = m_host.activeDocument();
     doc::PartModel next = d->model();
     *featureId = {};
-    doc::ConnectionParams params = m_params;
+    auto params = resolvedPins();
     for (doc::PointParams* place : {&params.at, &params.corner}) {
         if (place->kind == doc::PointKind::Coordinates) {
             place->ref = {}; // only the numbers count
@@ -499,7 +633,7 @@ void ConnectionCommand::preview() {
     }
     view->viewer()->clearTemporary();
     QString why;
-    const std::optional<doc::BuiltConnection> built = doc::connectionOf(m_params, *m_before, &why);
+    const auto built = doc::connectionOf(resolvedPins(), *m_before, &why);
     showPreviewMessage(why);
     if (built) {
         Bnd_Box box;
@@ -536,12 +670,15 @@ bool ConnectionCommand::accept() {
         m_host.showStatus(f->message, 8000);
         return false;
     }
-    finish();
     const QString name = f->name;
-    d->transact(m_editing.isNull() ? tr("New %1").arg(name) : tr("Edit %1").arg(name), [&next](doc::PartModel& m) {
-        m = next;
-        return true;
-    });
+    if (!d->transact(m_editing.isNull() ? tr("New %1").arg(name) : tr("Edit %1").arg(name), [&next](doc::PartModel& m) {
+            m = next;
+            return true;
+        }) && !d->editError().isEmpty()) {
+        m_host.showStatus(d->editError(), 8000);
+        return false;
+    }
+    finish();
     m_host.showStatus(m_editing.isNull() ? tr("%1 added.").arg(name) : tr("%1 changed.").arg(name));
     return true;
 }

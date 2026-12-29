@@ -3,6 +3,7 @@
 #include "kernel/StepAssembly.h"
 
 #include "doc/Rebuild.h"
+#include "doc/PointFile.h"
 #include "sketch/Dxf.h"
 #include "sketch/Solver.h"
 #include "sketch/Svg.h"
@@ -100,6 +101,11 @@ std::optional<PartModel> partOfOutline(const QString& path, const Units& units, 
 int addImported(PartModel& model, const kernel::ImportResult& result, const QString& path) {
     const QString stem = QFileInfo(path).completeBaseName();
     const auto before = model.features.size();
+    const auto finish = [&] {
+        int added = int(model.features.size() - before);
+        if (added && !before) loadPoints(model, path);
+        return added;
+    };
     // An assembly: a body for each component, by its name. A great many stay together, as features of their own
     // would only be in the way.
     constexpr size_t kMostComponents = 500;
@@ -115,7 +121,7 @@ int addImported(PartModel& model, const kernel::ImportResult& result, const QStr
             const QString name = QString::fromStdString(i.name.empty() ? part.name : i.name).trimmed();
             addImport(model, part.shape.Moved(at), name.isEmpty() ? stem : name, path, std::move(colors));
         }
-        return static_cast<int>(model.features.size() - before);
+        return finish();
     }
     int index = 0;
     for (const kernel::ImportedRoot& root : result.roots) {
@@ -148,7 +154,7 @@ int addImported(PartModel& model, const kernel::ImportResult& result, const QStr
             addImport(model, root.shape, name, path, root.colors);
         }
     }
-    return static_cast<int>(model.features.size() - before);
+    return finish();
 }
 
 std::array<double, 3> exportColor(const Body& body, const PartModel& part) {

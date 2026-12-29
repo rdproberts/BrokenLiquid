@@ -396,6 +396,15 @@ add("electrical.header", "Make a two-row header with twenty pins per row", [](Ru
                 model->connections[0].pins.size() == 40, "The header lost pins or its body");
 });
 
+add("electrical.find-pins", "Find pins among 5,000 faces", [](Run& r) {
+    doc::BuildState state;
+    state.bodies.emplace_back().shape.shape = bench::largeHeader();
+    std::vector<doc::PinGroup> groups;
+    r.time([&] { groups = doc::findPins(state); });
+    r.check(!groups.empty() && groups.front().ends.size() == 832 && groups.front().columns == 32 &&
+                groups.front().rows == 26, "The grid of pin ends was lost");
+});
+
 add("rebuild.connector-200", "Rebuild a connector of 200 pins after its numbering changed", [](Run& r) {
     bench::Header header;
     header.perRow = 100;

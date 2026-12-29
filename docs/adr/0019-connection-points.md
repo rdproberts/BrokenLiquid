@@ -42,5 +42,6 @@ as the feature, and is found by the part's file id or the STEP file's check sum 
 
 Routes, mates, wire lists and mating pairs refer to a point by the part, the feature and the number of the pin, so
 renumbering is a change they have to follow. A connector whose origin moved in a new file needs its points moved once,
-which is typing three numbers. Pins that are not on a regular grid need more than one feature, or places of their own
-found from their faces, which can be added to each pin without changing what is stored now.
+which is typing three numbers. Pins that are not on a regular grid have places of their own, measured from their faces by
+**Find pins** or from the first pin and the last. Such a feature remembers that every pin was on an end or a hole, and says
+which ones are gone when the file behind it is replaced. A point that somebody put in the air says nothing.

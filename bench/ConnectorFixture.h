@@ -5,6 +5,7 @@
 #include "doc/Connection.h"
 
 #include <BRepPrimAPI_MakeBox.hxx>
+#include <BRepPrimAPI_MakeSphere.hxx>
 #include <BRep_Builder.hxx>
 #include <TopoDS_Compound.hxx>
 
@@ -45,5 +46,17 @@ struct Header {
         return f;
     }
 };
+
+// 832 square pins, one rectangular block and two round locating bumps, 5,000 faces.
+inline TopoDS_Shape largeHeader() {
+    Header h{32, 26};
+    TopoDS_Compound shape;
+    BRep_Builder builder;
+    builder.MakeCompound(shape);
+    builder.Add(shape, h.shape());
+    for (double x : {1.0, 10.0})
+        builder.Add(shape, BRepPrimAPI_MakeSphere(gp_Pnt(x, 2, -5.5), 0.5).Shape());
+    return shape;
+}
 
 } // namespace bl::bench

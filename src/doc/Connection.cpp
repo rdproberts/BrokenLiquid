@@ -44,6 +44,8 @@ gp_Vec across(const gp_Vec& v, const gp_Dir& n) { return v - gp_Vec(n) * v.Dot(g
 } // namespace
 
 int pinCount(const ConnectionParams& p) {
+    if (p.kind == ConnectionKind::Pins && !p.seats.empty())
+        return int(std::min(p.seats.size(), size_t(kMostPins + 1)));
     return p.kind == ConnectionKind::Clip ? 0 : static_cast<int>(std::min<long long>(1LL * p.perRow * p.rows, kMostPins + 1));
 }
 
@@ -108,7 +110,19 @@ std::optional<BuiltConnection> connectionOf(const ConnectionParams& p, const Bui
     // What lies between one pin of a row and the next, and between one row and the next.
     gp_Vec along(0, 0, 0), between(0, 0, 0);
     const int n = pinCount(p);
-    if (n > 1) {
+    auto seats = p.seats;
+    if (!seats.empty()) {
+        const auto rank = [&](const PinSeat& s) {
+            if (p.order == PinOrder::Zigzag) return std::pair{s.column, s.row};
+            return std::pair{s.row, p.order == PinOrder::Around && s.row % 2 ? -s.column : s.column};
+        };
+        for (const auto& s : seats) {
+            if (s.row < 0 || s.row >= p.rows || s.column < 0 || s.column >= p.perRow ||
+                !std::ranges::all_of(s.offset, [](double v) { return std::isfinite(v); }))
+                return fail(tr("A measured pin is outside the grid. Find the pins again."));
+        }
+        std::ranges::sort(seats, {}, rank);
+    } else if (n > 1) {
         const std::optional<gp_Pnt> corner = pointOf(p.corner, state, &reason);
         if (!corner) {
             return fail(tr("The pin in the far corner: %1").arg(reason));
@@ -144,6 +158,12 @@ std::optional<BuiltConnection> connectionOf(const ConnectionParams& p, const Bui
         }
         pin.at = first->Translated(along * at.column + between * at.row);
         pin.row = at.row, pin.column = at.column;
+        if (!seats.empty()) {
+            const auto& s = seats[size_t(i)];
+            pin.at = first->Translated(gp_Vec(s.offset[0], s.offset[1], s.offset[2]));
+            pin.row = s.row;
+            pin.column = s.column;
+        }
         built.pins.push_back(std::move(pin));
     }
     return built;

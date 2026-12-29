@@ -118,6 +118,8 @@ add_library(bl_doc STATIC
     doc/DocumentBase.cpp     doc/DocumentBase.h
     doc/JsonRefs.cpp         doc/JsonRefs.h
     doc/Connection.cpp       doc/Connection.h
+    doc/FindPins.cpp         doc/FindPins.h
+    doc/PointFile.cpp        doc/PointFile.h
     doc/Route.cpp            doc/Route.h
     doc/RouteFile.cpp        doc/RouteFile.h
     doc/Fitting.cpp          doc/Fitting.h
