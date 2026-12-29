@@ -62,6 +62,12 @@ add("fabrication.gerber", "Write a layer of 50,000 strokes", [](Run& r) {
     r.time([&] { text = fabrication::gerber::write(layer); });
     r.check(bench::allStrokes(text), "Missing Gerber strokes or extra apertures");
 });
+add("fabrication.read-layer", "Read 50,000 flashed shapes", [](Run& r) {
+    const auto file = bench::layerSample();
+    fabrication::read::Plot plot;
+    r.time([&] { plot = fabrication::read::gerber(file); });
+    r.check(bench::completeLayer(plot), "Incomplete layer");
+});
 add("assembly.bom-length", "Group 1,000 cuts of ten kinds of stock", [](Run& r) {
     std::vector<assembly::BomLength> cuts;
     for (int i = 0; i < 1000; ++i) {

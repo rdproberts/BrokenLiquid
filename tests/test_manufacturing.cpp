@@ -3,6 +3,7 @@
 #include "doc/Board.h"
 #include "doc/PartFile.h"
 #include "exchange/Slicer.h"
+#include "sketch/Operations.h"
 
 #include <BRepPrimAPI_MakeBox.hxx>
 #include <BRepPrimAPI_MakeCylinder.hxx>
@@ -15,6 +16,7 @@
 #include <QTemporaryDir>
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <future>
@@ -153,6 +155,24 @@ TEST_F(Manufacturing, BoardUnitsAndArcs) {
         EXPECT_NEAR(s.point(c.back().center)->y, unit, 1e-7);
         EXPECT_NEAR(c.back().radius, 0.05 * unit, 1e-7);
     }
+}
+
+TEST_F(Manufacturing, BoardSlotsAndHarmlessCommands) {
+    const auto outline = file("edge.gbr", "%FSLAX24Y24*%%MOMM*%%ADD10C,0.1*%D10*G01*X0Y0D02*X300000D01*Y200000D01*X0D01*Y0D01*"
+                                          "Y0D01*X50000Y50000D03*M02*");
+    const auto drill = file("slots.drl", "M48\nFMAT,2\nMETRIC\nT1C2\n%\nT1\nX5.0Y5.0G85X9.0Y5.0\nX5.0Y12.0\n"
+                                         "G00X15.0Y5.0\nM15\nG01X20.0Y5.0\nG01X20.0Y10.0\nM16\nM30\n");
+    const auto s = doc::readBoard(outline, drill);
+    const auto count = [&](sketch::CurveType type) {
+        return std::ranges::count(s.curves(), type, &sketch::Curve::type);
+    };
+    EXPECT_EQ(count(sketch::CurveType::Arc), 2);
+    EXPECT_EQ(count(sketch::CurveType::Circle), 1);
+    const auto regions = sketch::findRegions(s).regions;
+    ASSERT_EQ(regions.size(), 4); // the board and its three openings
+    const auto board = std::ranges::max(regions, {}, [](const auto& r) { return r.outer.area; });
+    EXPECT_EQ(board.holes.size(), 3);
+    EXPECT_NEAR(board.outer.area, 600, 1e-6);
 }
 
 TEST_F(Manufacturing, Registration) {
