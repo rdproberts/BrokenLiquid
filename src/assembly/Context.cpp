@@ -6,6 +6,7 @@
 
 #include "doc/EdgeProjection.h"
 #include "doc/Rebuild.h"
+#include "doc/Route.h"
 
 #include <BRep_Tool.hxx>
 #include <NCollection_IndexedMap.hxx>
@@ -36,6 +37,7 @@ QString referenceState(const Link& link) {
 }
 
 QString geometryName(const Link& link) {
+    if (link.kind == Link::Kind::Route) return QObject::tr("Route through %1").arg(link.datumName);
     if (!link.datum.feature.isNull()) {
         const auto element = QString::fromStdString(link.datum.element).toUpper();
         return element.size() == 2   ? QObject::tr("Sketch on the %1 plane of %2").arg(element, link.datumName)
@@ -400,6 +402,26 @@ QString resolve(const AssemblyModel& a, const Component& owner, doc::PartModel& 
         }
     };
     auto* sketch = part.sketch(r.feature);
+    if (r.kind == Link::Kind::Route) {
+        auto* feature = part.feature(r.feature);
+        if (!feature || !feature->route) return QObject::tr("The route is missing.");
+        const auto& nodes = feature->route->nodes;
+        auto it = std::ranges::find(nodes, r.id, &doc::RouteNode::link);
+        if (it == nodes.end()) return QObject::tr("The guide is missing from the route.");
+        const auto* sourceFeature = leaf->part->feature(r.datum.feature);
+        if (!sourceFeature) return QObject::tr("Choose another connection point for the route.");
+        r.datumName = leaf->part->featureName(*sourceFeature);
+        auto updated = *it;
+        const auto& connections = sourceFeature->after ? sourceFeature->after->connections : leaf->part->connections;
+        if (auto why = doc::locateRouteNode(updated, connections, transform); !why.isEmpty()) return why;
+        if (!it->at.IsEqual(updated.at, 1e-9) || !it->direction ||
+            !it->direction->IsEqual(*updated.direction, 1e-10) || it->straight != updated.straight) {
+            auto copy = std::make_shared<doc::RouteGraph>(*feature->route);
+            copy->nodes[it - nodes.begin()] = updated;
+            feature->route = std::move(copy);
+        }
+        return {};
+    }
     if (r.kind == Link::Kind::Projection) {
         if (!sketch) {
             return QObject::tr("Choose a sketch for the projected edges.");
@@ -520,7 +542,7 @@ QString addReference(const AssemblyModel& a, const Component& owner, doc::PartMo
         return loopMessage();
     }
     auto next = part;
-    if (r.kind != Link::Kind::Projection) {
+    if (r.kind != Link::Kind::Projection && r.kind != Link::Kind::Route) {
         std::erase_if(next.external, [&](const Link& old) { return old.feature == r.feature && old.kind == r.kind; });
     }
     if (r.kind == Link::Kind::Support && !next.feature(r.feature)) {

@@ -33,6 +33,7 @@ void defineSheetMetal(py::class_<PyPart, PyDocument>& cls,
                       PyFeature (*add)(const PyPart&, doc::Feature, const std::string&));
 void defineWeld(py::class_<PyPart, PyDocument>& cls,
                 PyFeature (*add)(const PyPart&, doc::Feature, const std::string&));
+void defineRoutes(py::class_<PyPart, PyDocument>& cls, py::class_<PyFeature>& features);
 void defineBoardShape(py::class_<PyPart, PyDocument>& cls,
                       PyFeature (*add)(const PyPart&, doc::Feature, const std::string&));
 void defineConnections(py::module_& m, py::class_<PyPart, PyDocument>& cls,
@@ -131,6 +132,7 @@ QString nextName(doc::PartModel& m, const doc::Feature& f) {
     case FeatureType::Scale: return numbered("Scale", m.scaleCount);
     case FeatureType::Csys: return numbered("Coordinate System", m.csysCount);
     case FeatureType::Board: return numbered("Board", m.boardCount);
+    case FeatureType::Route: return numbered("Route", m.routeCount);
     case FeatureType::Connection:
         return f.connection.kind == doc::ConnectionKind::Clip ? numbered("Clip", m.clipCount) : numbered("Connection", m.connectionCount);
     default: return QStringLiteral("Feature");
@@ -918,6 +920,7 @@ const char* typeName(FeatureType type) {
     case FeatureType::Scale: return "scale";
     case FeatureType::Csys: return "coordinate system";
     case FeatureType::Board: return "board";
+    case FeatureType::Route: return "route";
     case FeatureType::Connection: return "connection";
     case FeatureType::Unknown: return "unknown";
     }
@@ -1248,6 +1251,7 @@ void definePart(py::module_& m) {
     definePlastic(partClass, &add);
     defineConnections(m, partClass, &add);
     defineBoardShape(partClass, &add);
+    defineRoutes(partClass, featureClass);
     defineManufacturing(m, partClass);
     partClass
         .def("sketch", &newSketch, "on"_a = "Front", "name"_a = "",

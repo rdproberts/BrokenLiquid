@@ -14,7 +14,15 @@ constexpr double tiny = 1e-9;
 struct Knot {
     Vector p;
     std::optional<Vector> tangent;
+    size_t guide;
 };
+
+void bound(Path& path, size_t first, size_t from, size_t to) {
+    for (size_t i = first; i < path.spans.size(); ++i) {
+        path.spans[i].from = from;
+        path.spans[i].to = to;
+    }
+}
 
 void line(Path& path, const Vector& a, const Vector& b) {
     if ((a - b).norm() > tiny) path.spans.push_back({Span::Line, a, b});
@@ -244,7 +252,9 @@ void smooth(Path& path, std::vector<Knot> knots, double radius) {
     for (size_t i = 1; i < knots.size(); ++i) {
         const auto& a = knots[i - 1];
         const auto& b = knots[i];
+        const auto first = path.spans.size();
         smoothSpan(path, a.p, b.p, *a.tangent, *b.tangent, radius);
+        bound(path, first, a.guide, b.guide);
     }
 }
 
@@ -252,11 +262,17 @@ void rounded(Path& path, const std::vector<Knot>& knots, double radius) {
     // Directed guides need a run on their axis. Construct its two corners
     // far enough out that rounding them still leaves the guide on the run.
     std::vector<Vector> points;
+    std::vector<size_t> guides;
+    size_t guide = 0;
     const auto push = [&](const Vector& p) {
-        if (points.empty() || (points.back() - p).norm() > tiny) points.push_back(p);
+        if (points.empty() || (points.back() - p).norm() > tiny) {
+            points.push_back(p);
+            guides.push_back(guide);
+        }
     };
     for (size_t i = 0; i < knots.size(); ++i) {
         const auto& k = knots[i];
+        guide = k.guide;
         const auto lead = [&](const Knot& other, double sign) {
             std::vector<Vector> corners;
             const Vector axis = sign * *k.tangent, d = other.p - k.p;
@@ -297,8 +313,10 @@ void rounded(Path& path, const std::vector<Knot>& knots, double radius) {
     for (size_t i = 1; i + 1 < points.size(); ++i) {
         const auto& point = points[i];
         const Vector u = (point - points[i - 1]).normalized(), v = (points[i + 1] - point).normalized();
+        const auto first = path.spans.size();
         if (trims[i] < tiny) {
             line(path, last, point);
+            bound(path, first, guides[i - 1], guides[i]);
             last = point;
             continue;
         }
@@ -306,10 +324,14 @@ void rounded(Path& path, const std::vector<Knot>& knots, double radius) {
         const Vector normal = u.cross(v).normalized();
         const double angle = turn(u, v), r = trims[i] / std::tan(angle / 2);
         line(path, last, a);
+        bound(path, first, guides[i - 1], guides[i]);
         arc(path, a, b, a + r * normal.cross(u), normal, angle);
+        bound(path, path.spans.size() - 1, guides[i], guides[i]);
         last = b;
     }
+    const auto first = path.spans.size();
     line(path, last, points.back());
+    bound(path, first, guides[points.size() - 2], guides.back());
 }
 
 } // namespace
@@ -343,7 +365,7 @@ Path fit(std::span<const Guide> guides, Style style, double radius) {
                 if (tangent) previous = tangent;
                 return;
             }
-            knots.push_back({point, tangent});
+            knots.push_back({point, tangent, i});
         };
         if (g.straight > 0 && i) add(g.point - g.straight * *tangent);
         add(g.point);

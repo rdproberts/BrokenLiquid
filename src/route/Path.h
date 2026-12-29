@@ -35,6 +35,7 @@ struct Span {
     Vector centre = Vector::Zero(), normal = Vector::Zero(); // arc
     double angle = 0; // radians about normal
     double offset = 0, length = 0;
+    size_t from = 0, to = 0; // bounding guides, independent of drawing subdivisions
 
     Sample at(double t) const;
 };

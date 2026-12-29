@@ -37,6 +37,7 @@ constexpr int kFeatureRole = Qt::UserRole + 4;
 QString iconFor(const doc::Feature& f) {
     switch (f.type) {
     case doc::FeatureType::Board: return QStringLiteral("tree-board");
+    case doc::FeatureType::Route: return QStringLiteral("sweep");
     case doc::FeatureType::Import: return QStringLiteral("tree-body");
     case doc::FeatureType::Sketch: return QStringLiteral("sketch");
     case doc::FeatureType::Extrude: return f.extrude.cut ? QStringLiteral("extrude-cut") : QStringLiteral("extrude");
@@ -488,7 +489,8 @@ void FeatureTreePanel::showFeatureMenu(QTreeWidgetItem* item, const QPoint& glob
         exportFlat = menu.addAction(tr("Export flat DXF…"));
     }
     QAction* edit = nullptr;
-    if (f->type != doc::FeatureType::Import && f->type != doc::FeatureType::Sketch && f->type != doc::FeatureType::Board) {
+    if (f->type != doc::FeatureType::Import && f->type != doc::FeatureType::Sketch && f->type != doc::FeatureType::Board &&
+        f->type != doc::FeatureType::Route) {
         edit = menu.addAction(icon(iconFor(*f)), tr("Edit Feature"));
     }
     QAction* rename = menu.addAction(tr("Rename"));

@@ -505,6 +505,7 @@ A part document.
 - `revolve(sketch: Sketch, axis=None, angle=360.0, *, cut=False, mid_plane=False, reverse=False, merge=True, thin=None, thin_side='both', cap_ends=False, name="") -> Feature`: Turns a sketch about a line, axis or edge. Defaults to the first construction line. Use thin and thin_side as in extrude. cap_ends closes both ends of a partial turn of a closed loop.
 - `revolved_surface(sketch: Sketch, axis=None, angle=360.0, *, reverse=False, name="") -> Feature`: Revolve a sketch about a line or axis, by default the sketch centreline. The angle is in degrees.
 - `rib(sketch: Sketch, thickness, *, side='both', normal=False, reverse=False, draft=0.0, name="") -> Feature`: Grow an open chain of lines or arcs to the body. Growth is to the right of the chord from start to end, or along the sketch normal with normal=True. Reverse flips growth. Use side='first', 'second' or 'both' (centred). Draft widens both sides towards the body in degrees.
+- `route(from_, to, wire, through: collections.abc.Iterable=(), smooth=True, bend_radius=0.0, *, individual=False, colour="", replace: Feature | None=None, name="") -> Feature`: Sweep a wire or cable between connection points. Give a feature or name, (feature, pin number), or (component, name, pin number) for another part in the assembly. Through points are clips or (component, clip name). Free (x, y, z) points work anywhere. Give a library name such as 'UL 1007 24 AWG' or a list for a bundle. individual=True draws separate wires. colour can be RD or GNYE, for example. smooth=False rounds straight runs. bend_radius in mm can increase the fixed bend from the data sheet. Tight bends give a warning. Pass replace=feature to edit.
 - `ruled_surface(edges, length, *, direction=None, face=None, tangent=False, reverse=False, name="") -> Feature`: Extend edges along a direction (default Z) or normal to a face. Use tangent=True along the face.
 - `save_profile(sketch: Sketch, file)`: Save a closed section sketch as a .blprofile file. Its origin locates the section.
 - `save_section(name, on='Front', offset=0.0, *, flip=False, cap=True)`: Save or update a named section at a plane or flat face with a signed offset in mm.
@@ -641,6 +642,9 @@ An entry of a part's history.
 - `end_cap`: The face at the far end of an extrude.
 - `message`: What is wrong, if something is.
 - `name` (can be set)
+- `route_length`: Total centreline length in mm, or None without a built route.
+- `route_stale`: True if a saved wire size, fixed bend or source differs from the library.
+- `route_wires`: Wire and cable names saved with the route.
 - `start_cap`: The face an extrude starts with.
 - `state`: "ok", "warning", "error", "suppressed" or "rolled back".
 - `suppressed` (can be set)
