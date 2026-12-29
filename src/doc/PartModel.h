@@ -35,6 +35,8 @@
 namespace bl::doc {
 
 struct BoardShape;
+struct RouteGraph;
+struct BuiltRoute;
 
 // One solid body of a part, as the last rebuild left it (PLAN.md 6.4). Bodies are made by
 // features; their name, visibility and colour are the user's and survive rebuilds. Copying a Body
@@ -122,6 +124,7 @@ enum class FeatureType {
     Surface,
     Connection,
     Board,
+    Route,
     Unknown, // a feature this version cannot build (UnknownParams)
 };
 
@@ -870,6 +873,7 @@ struct FeatureResult {
     FeatureState state = FeatureState::Ok;
     QString message;
     std::shared_ptr<const BuildState> after; // bodies after this feature, reused while unchanged
+    std::shared_ptr<const BuiltRoute> routed;
     bool ofWhole = false; // the warning was found on the finished part, not on what this feature made
     double buildTime = 0.0; // ms it took
 
@@ -918,6 +922,7 @@ struct Feature : FeatureResult {
     CsysParams csys;
     ConnectionParams connection;
     std::shared_ptr<const BoardShape> board;
+    std::shared_ptr<const RouteGraph> route;
     UnknownParams unknown;
 
     // Every member above is input; the results of the last rebuild live in the FeatureResult base, which
@@ -992,7 +997,7 @@ struct DatumRef {
 };
 
 struct ExternalReference {
-    enum class Kind { Support, Projection, Limit };
+    enum class Kind { Support, Projection, Limit, Route };
     Kind kind = Kind::Support;
     QUuid id = QUuid::createUuid();
     QUuid feature;
@@ -1090,6 +1095,7 @@ struct PartModel {
     int moveCount = 0;            // "Move1", "Copy2", ...
     int csysCount = 0;            // "Coordinate System1", ...
     int boardCount = 0;
+    int routeCount = 0;
     int connectionCount = 0, clipCount = 0; // "Connection1", "Clip1", ...
     std::array<int, primitiveNames.size()> primitiveCounts{};
     std::array<int, sheetNames.size()> sheetCounts{};

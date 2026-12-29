@@ -300,6 +300,12 @@ add("electrical.signals", "Move one end and find signals for 5,000 wires", [](Ru
     r.check(bench::runsJoined(project, result), "The two runs did not join or the spare pin stayed connected");
 });
 
+add("route.leads", "Move one clip among 50 routes with five clips each", [](Run& r) {
+    auto m = bench::leads();
+    r.time([&] { bench::shiftClip(m); });
+    r.check(bench::leadsFollowed(m), "The routes lost a solid or missed a clip");
+});
+
 add("route.bundles", "Size 100 different bundles of up to 12 wires", [](Run& r) {
     const auto bundles = bench::bundles();
     double sum = 0;

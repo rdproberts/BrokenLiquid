@@ -4,6 +4,7 @@
 #include "doc/Configurations.h"
 #include "doc/BoardShape.h"
 #include "doc/Connection.h"
+#include "doc/Route.h"
 #include "doc/Equations.h"
 #include "doc/PatternLayout.h"
 #include "doc/Plastic.h"
@@ -4096,7 +4097,7 @@ void takeColors(Body& body, const ImportParams& import, const std::string& key) 
 }
 
 // Bodies for display from the final state, keeping what the user set on them.
-void publishBodies(PartModel& m, const BuildState& state) {
+void publishBodies(PartModel& m, const BuildState& state, const PartModel* previous) {
     std::vector<Body> out;
     out.reserve(state.bodies.size());
     for (const BuiltBody& b : state.bodies) {
@@ -4128,6 +4129,16 @@ void publishBodies(PartModel& m, const BuildState& state) {
             if (creator->type == FeatureType::Import) {
                 takeColors(body, creator->import, namingKey(creator->id));
             }
+        }
+        if (creator && creator->routed && creator->routed->finishes.contains(b.id)) {
+            const auto finish = creator->routed->finishes.value(b.id);
+            const auto* prior = previous ? previous->feature(b.creator) : nullptr;
+            if (!old || (prior && prior->routed && body.color == prior->routed->finishes.value(b.id).colour)) {
+                body.color = finish.colour;
+            }
+            // Refresh only the stripes the sweep owns. Keep colours set on the other faces.
+            std::erase_if(body.faceColors, [](const auto& face) { return face.first.name.ends_with("/Stripe"); });
+            body.faceColors.insert(body.faceColors.end(), finish.stripes.begin(), finish.stripes.end());
         }
         if (creator && creator->type == FeatureType::Import) {
             body.sourceFile = creator->import.sourceFile;
@@ -4850,6 +4861,7 @@ QString doubtfulResult(const PartModel& m, const Feature& f, const BuildState& b
 void buildOne(PartModel& m, Feature& f, int index, BuildState& next) {
     switch (f.type) {
     case FeatureType::Board: buildBoard(f, next); break;
+    case FeatureType::Route: buildRoute(f, next); break;
     case FeatureType::Import: buildImport(f, next); break;
     case FeatureType::Sketch: buildSketch(m, f, next); break;
     case FeatureType::Primitive: buildPrimitive(m, f, index, next); break;
@@ -5038,6 +5050,7 @@ void rebuild(PartModel& m, const PartModel* previous) {
                 break;
             }
             m.features[k].after = b.after;
+            m.features[k].routed = b.routed;
             m.features[k].state = b.state;
             m.features[k].message = b.message;
             m.features[k].buildTime = b.buildTime;
@@ -5067,6 +5080,7 @@ void rebuild(PartModel& m, const PartModel* previous) {
         f.state = FeatureState::Ok;
         f.ofWhole = false;
         f.buildTime = 0.0;
+        f.routed.reset();
         if (static_cast<int>(i) >= rollback) {
             f.state = FeatureState::RolledBack;
             f.after = state;
@@ -5131,7 +5145,7 @@ void rebuild(PartModel& m, const PartModel* previous) {
         f.after = std::make_shared<const BuildState>(std::move(next));
         state = f.after;
     }
-    publishBodies(m, *state);
+    publishBodies(m, *state, previous);
     m.planes = state->planes;
     m.axes = state->axes;
     m.points = state->points;
@@ -5163,6 +5177,7 @@ void dropBuildResults(PartModel& model) {
     model.bends.clear();
     for (Feature& f : model.features) {
         f.after.reset();
+        f.routed.reset();
     }
     for (Body& b : model.bodies) {
         b.shape.Nullify();

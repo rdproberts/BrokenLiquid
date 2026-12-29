@@ -3,6 +3,7 @@
 #include "bl/Version.h"
 #include "doc/Archive.h"
 #include "doc/BoardShapeFile.h"
+#include "doc/RouteFile.h"
 #include "doc/Configurations.h"
 #include "doc/Connection.h"
 #include "doc/JsonRefs.h"
@@ -560,6 +561,7 @@ bool savePart(const PartModel& part, const QString& path, QString* error, const 
         }
     }
     if (m.boardCount) model["counters"]["board"] = m.boardCount;
+    if (m.routeCount) model["counters"]["route"] = m.routeCount;
     model["rollback"] = m.rollback;
 
     std::vector<std::pair<QString, QByteArray>> shapes;
@@ -570,6 +572,14 @@ bool savePart(const PartModel& part, const QString& path, QString* error, const 
             j["body"] = idOf(f.body);
         }
         switch (f.type) {
+        case FeatureType::Route:
+            if (!f.route) {
+                if (error) *error = QObject::tr("The route has no data.");
+                return false;
+            }
+            j["type"] = "route";
+            j["graph"] = routeJson(*f.route);
+            break;
         case FeatureType::Board: {
             if (!f.board) {
                 if (error) *error = QObject::tr("The board has no data.");
@@ -1231,7 +1241,9 @@ bool savePart(const PartModel& part, const QString& path, QString* error, const 
             item["element"] = r.datum.element;
             item["datumName"] = str(r.datumName);
         }
-        if (r.kind == ExternalReference::Kind::Projection) {
+        if (r.kind == ExternalReference::Kind::Route) {
+            item["route"] = true;
+        } else if (r.kind == ExternalReference::Kind::Projection) {
             item["edges"] = edgesJson(r.edges);
             item["curves"] = r.curves;
             item["offset"] = r.offset;
@@ -1512,7 +1524,9 @@ LoadedPart loadPart(const QString& path) {
             }
             r.component = qstr(j, "component");
             r.frozen = j.value("frozen", false);
-            if (j.contains("edges")) {
+            if (j.value("route", false)) {
+                r.kind = ExternalReference::Kind::Route;
+            } else if (j.contains("edges")) {
                 r.kind = ExternalReference::Kind::Projection;
                 r.edges = edgesFrom(j);
                 r.curves = j.at("curves").get<std::vector<int>>();
@@ -1584,6 +1598,7 @@ LoadedPart loadPart(const QString& path) {
         m.connectionCount = c.value("connection", 0);
         m.clipCount = c.value("clip", 0);
         m.boardCount = c.value("board", 0);
+        m.routeCount = c.value("route", 0);
         for (size_t i = 0; i < primitiveNames.size(); ++i) {
             m.primitiveCounts[i] = c.value(primitiveKey(i), 0);
         }
@@ -1608,6 +1623,9 @@ LoadedPart loadPart(const QString& path) {
                 if (f.import.shape.IsNull()) {
                     throw std::runtime_error("the shape of " + j.value("name", std::string()) + " is missing");
                 }
+            } else if (type == "route") {
+                f.type = FeatureType::Route;
+                f.route = readRoute(j.at("graph"));
             } else if (type == "board") {
                 f.type = FeatureType::Board;
                 auto board = std::make_shared<BoardShape>(j.at("snapshot").get<BoardShape>());

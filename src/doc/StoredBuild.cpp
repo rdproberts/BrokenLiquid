@@ -14,6 +14,7 @@
 
 #include <spdlog/spdlog.h>
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <sstream>
@@ -476,6 +477,8 @@ double buildTime(const PartModel& model) {
 }
 
 QByteArray packBuild(const PartModel& model, const QByteArray& modelJson) {
+    // A route also needs its exact paths and guide positions, which the shape cache does not store.
+    if (std::ranges::any_of(model.features, [](const Feature& f) { return bool(f.route); })) return {};
     if (buildTime(model) < kWorthStoring || !hasBuildResults(model)) {
         return {};
     }

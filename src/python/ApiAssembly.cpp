@@ -1328,6 +1328,13 @@ void bindMotion(py::module_& m) {
 
 } // namespace
 
+std::optional<std::pair<PyAssembly, QUuid>> routeComponent(const py::handle& value) {
+    if (!py::isinstance<PyComponent>(value)) return {};
+    auto c = value.cast<PyComponent>();
+    c.get();
+    return std::pair{c.assembly, c.id};
+}
+
 void defineAssembly(py::module_& m) {
     m.def(
         "import_assembly",

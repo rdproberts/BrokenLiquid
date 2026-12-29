@@ -118,6 +118,8 @@ add_library(bl_doc STATIC
     doc/DocumentBase.cpp     doc/DocumentBase.h
     doc/JsonRefs.cpp         doc/JsonRefs.h
     doc/Connection.cpp       doc/Connection.h
+    doc/Route.cpp            doc/Route.h
+    doc/RouteFile.cpp        doc/RouteFile.h
     doc/Rebuild.cpp          doc/Rebuild.h
     doc/EdgeProjection.cpp   doc/EdgeProjection.h
     doc/Surface.cpp          doc/Surface.h
@@ -156,7 +158,7 @@ qt_add_resources(bl_doc "sheet_rules" PREFIX "/" BASE "${CMAKE_SOURCE_DIR}/resou
     FILES "${CMAKE_SOURCE_DIR}/resources/sheet-metal.json"
           "${CMAKE_SOURCE_DIR}/resources/appearances.json"
           "${CMAKE_SOURCE_DIR}/resources/stock-sections.json")
-target_link_libraries(bl_doc PUBLIC bl::kernel bl::sketch Qt6::Core Qt6::Gui PRIVATE bl::fabrication bl::planar Qt6::CorePrivate)
+target_link_libraries(bl_doc PUBLIC bl::kernel bl::sketch bl::route Qt6::Core Qt6::Gui PRIVATE bl::fabrication bl::planar Qt6::CorePrivate)
 
 # The same Qt-free reader and measurements build in the browser.
 add_library(bl_web STATIC ../web/Model.cpp ../web/Model.h)
@@ -238,6 +240,7 @@ add_library(bl_python STATIC
     python/ApiAnalysis.cpp
     python/ApiSheetMetal.cpp
     python/ApiConnection.cpp
+    python/ApiRoute.cpp
     python/ApiWeld.cpp
     python/ApiPlastic.cpp
     python/ApiSketch.cpp

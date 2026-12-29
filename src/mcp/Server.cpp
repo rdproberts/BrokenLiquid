@@ -113,6 +113,10 @@ def _bl_inspect(asked):
                                                    for p in f.board_parts))
             section("Features", lambda: (
                 f"{f.name} ({f.type}): {f.state}" + (f" - {f.message}" if f.message else "") for f in d.features))
+            section("Routes", lambda: (
+                f"{f.name}: {n(f.route_length)} mm, {', '.join(f.route_wires)}"
+                + (", wire data out of date" if f.route_stale else "")
+                for f in d.features if f.type == "route" and f.route_length is not None))
             section("Bodies", lambda: (
                 f"{b.name}: {n(b.volume)} mm3, {box(b.bounds)}" + ("" if b.visible else ", hidden") for b in d.bodies))
             section("Connection points", lambda: (

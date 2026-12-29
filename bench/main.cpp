@@ -30,6 +30,7 @@
 #include "bench/CanvasFixture.h"
 #include "bench/CircuitFixture.h"
 #include "bench/ConnectorFixture.h"
+#include "bench/RouteFixture.h"
 #include "bench/LayoutFixture.h"
 #include "bench/RuleFixture.h"
 #include "board/BoardDocument.h"
