@@ -7,6 +7,7 @@
 #include "core/ProcessInfo.h"
 #include "core/SharedBlocks.h"
 #include "doc/Archive.h"
+#include "electrical/WiringDocument.h"
 #include "python/Host.h"
 
 #include <QFile>
@@ -266,7 +267,8 @@ TEST(BoardDesign, TheHostMakesSavesOpensAndRecovers) {
     ASSERT_TRUE(kind);
     EXPECT_TRUE(kind->preview); // the window offers it only when that is turned on
     for (const auto& other : types.all()) {
-        EXPECT_EQ(other.preview, other.type == kBoardType) << other.type.key.toStdString();
+        EXPECT_EQ(other.preview, other.type == kBoardType || other.type == electrical::kElectricalType)
+            << other.type.key.toStdString();
     }
     QTemporaryDir dir;
     python::HeadlessHost host;

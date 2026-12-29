@@ -165,8 +165,8 @@
         @{ Files = '^src/python/ApiManufacturing\.'; Areas = 'python', 'making' }
         @{ Files = '^src/python/ApiAnalysis\.'; Areas = 'python', 'measure' }
         @{ Files = '^src/python/ApiRendering\.'; Areas = 'python', 'view' }
-        @{ Files = '^src/python/ApiConnection\.'; Areas = 'python', 'electrical' }
         @{ Files = '^src/python/Api(Board|BoardShape|Layout|Rules)\.'; Areas = 'python', 'board' }
+        @{ Files = '^src/python/Api(Connection|Electrical)\.'; Areas = 'python', 'electrical' }
         @{ Files = '^src/python/ApiPart\.'; Areas = 'python', 'solids', 'rounds', 'sweeps', 'patterns', 'holes', 'surfaces', 'faces' }
         @{ Files = '^src/(python|cli)/'; Areas = 'python', 'assistant' }
         @{ Files = '^src/(mcp|assistant)/'; Areas = 'assistant' }
@@ -175,7 +175,7 @@
         @{ Files = '^src/(render|app)/'; Areas = 'view' }
         @{ Files = '^src/ui/(DocumentView|MainWindowBench)\.'; Areas = 'app' }
         @{ Files = '^src/ui/board/'; Areas = 'board' }
-        @{ Files = '^src/ui/electrical/CanvasPage\.'; Areas = 'electrical' }
+        @{ Files = '^src/ui/electrical/(CanvasPage|WiringWindow)\.'; Areas = 'electrical' }
         @{ Files = '^src/ui/'; Areas = @() }
 
         # Tests and benchmarks: check.ps1 also adds the suites, cases and scenarios that were changed.

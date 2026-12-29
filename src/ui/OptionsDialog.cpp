@@ -141,6 +141,9 @@ QWidget* OptionsDialog::makeAppSettings() {
     m_boards = new QCheckBox(tr("Offer circuit boards (preview)"), paged.widget);
     m_boards->setToolTip(tr("Adds New Circuit Board. It is not finished: files made now may not open in later versions."));
     general->addRow(QString(), m_boards);
+    m_electrical = new QCheckBox(tr("Offer wiring projects (preview)"), paged.widget);
+    m_electrical->setToolTip(tr("Show the Electrical tab and New Wiring Project. The file format may still change."));
+    general->addRow(QString(), m_electrical);
 
     QFormLayout* view = paged.addPage(tr("View"));
     m_navigation = new QComboBox(paged.widget);
@@ -266,6 +269,7 @@ void OptionsDialog::load(const Settings& s, Page page) {
         m_splash->setChecked(s.get<bool>("app.showSplash", true));
         m_updates->setChecked(s.get<bool>("updates.check", false));
         m_boards->setChecked(s.get<bool>("ui.previewBoards", false));
+        m_electrical->setChecked(s.get<bool>("ui.previewElectrical", false));
         break;
     case View:
         m_navigation->setCurrentIndex(std::max(0, m_navigation->findData(QString::fromStdString(s.get<std::string>("view.mouse.navigation", "middle")))));
@@ -324,6 +328,7 @@ void OptionsDialog::accept() {
     s.set("app.showSplash", m_splash->isChecked());
     s.set("updates.check", m_updates->isChecked());
     s.set("ui.previewBoards", m_boards->isChecked());
+    s.set("ui.previewElectrical", m_electrical->isChecked());
     m_controller->options().write(s);
     s.set("view.mouse.navigation", m_navigation->currentData().toString().toStdString());
     s.set("view.mouse.reverseZoom", m_reverseZoom->isChecked());

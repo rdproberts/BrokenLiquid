@@ -284,7 +284,7 @@ void saveDocument(const PyDocument& document, const py::object& path, const py::
     }
     const bool asText = !text.is_none() && text.cast<bool>();
     if (asText && !kind->text) {
-        throw Error("Only parts and circuit boards can be saved as plain text.");
+        throw Error("Only parts, circuit boards and wiring projects can be saved as plain text.");
     }
     const QString extension = kind->suffix();
     QString to = path.is_none() ? d.filePath() : pathOf(path);
@@ -679,7 +679,7 @@ PYBIND11_EMBEDDED_MODULE(brokenliquid, m) {
         }
     });
 
-    py::class_<PyDocument> document(m, "Document", "An open part, assembly, drawing or circuit board.");
+    py::class_<PyDocument> document(m, "Document", "An open part, assembly, drawing, circuit board or wiring project.");
     defineRendering(m, document);
     document
         .def_property_readonly("title", [](const PyDocument& d) { return u8(d.get().title()); })
@@ -703,7 +703,7 @@ PYBIND11_EMBEDDED_MODULE(brokenliquid, m) {
         .def_property_readonly("open", [](const PyDocument& d) { return !d.base.isNull(); })
         .def("save", &saveDocument, py::arg("path") = py::none(), py::kw_only(), py::arg("text") = py::none(),
              py::arg("replace") = false,
-             "Saves it, to `path` from now on if that is given. A part or circuit board with text=True is written as plain text "
+             "Saves it, to `path` from now on if that is given. A part, circuit board or wiring project with text=True is written as plain text "
              "for version control (under the same kind of name); text=False goes back to the packed form. When the file was "
              "changed by something else since it was opened here (changed_on_disk), it is written over only with "
              "replace=True.")
@@ -762,6 +762,7 @@ PYBIND11_EMBEDDED_MODULE(brokenliquid, m) {
     defineAssembly(m);
     defineDrawing(m);
     defineBoard(m);
+    defineElectrical(m);
     registerWrapper(bl::doc::DocumentType::Part, [](bl::doc::DocumentBase* d) { return py::cast(PyPart{{d}}); });
     registerWrapper(bl::doc::DocumentType::Assembly, [](bl::doc::DocumentBase* d) { return py::cast(PyAssembly{{d}}); });
     registerWrapper(bl::doc::DocumentType::Drawing, [](bl::doc::DocumentBase* d) { return py::cast(PyDrawing{{d}}); });
@@ -791,7 +792,7 @@ PYBIND11_EMBEDDED_MODULE(brokenliquid, m) {
             }
             return wrap(d);
         },
-        py::arg("path"), "Opens a .blpart, .blasm, .bldraw, .blpcb, STEP, IGES, BREP, STL, OBJ or 3MF file; a DXF file as a part with "
+        py::arg("path"), "Opens a .blpart, .blasm, .bldraw, .blpcb, .blelec, STEP, IGES, BREP, STL, OBJ or 3MF file; a DXF file as a part with "
         "the drawing in Sketch1 on the Front plane. A STEP assembly comes in as one part with a body for each component; "
         "see import_assembly().");
     m.def("active", [] { return wrap(host().active()); }, "The document in front; None if there is none.");

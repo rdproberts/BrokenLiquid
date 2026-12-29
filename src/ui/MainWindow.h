@@ -351,6 +351,12 @@ private:
     void showDrawingIssues();
     void openViewModel(const QUuid& view);
     void runDrawingDemo(const QString& demo);
+    void registerElectrical();
+    void showElectrical();
+    void setElectricalUnits(const Units& units);
+    int m_electricalTab = -1;
+    QWidget* m_wiringTree = nullptr;
+
     void makeBoardTree();
     void addBoardPage();
     void offerPreviews(); // or not, as chosen in Options

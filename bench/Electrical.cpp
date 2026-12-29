@@ -276,6 +276,23 @@ add("route.flatten", "Lay out a harness with 200 connectors and their tables", [
     r.time([&] { layout = route::flat::flatten(harness); });
     r.check(trial::fullRow(layout), "The flattened harness lost a connector or changed a length");
 });
+add("electrical.open", "Open a wiring project with 5,000 wires", [](Run& r) {
+    QTemporaryDir dir;
+    const auto path = dir.filePath("panel.blelec");
+    const auto kind = electrical::wiringKind();
+    electrical::WiringDocument source("Panel", bench::wiringProject());
+    QString error;
+    if (!kind.write(source, path, &error)) {
+        r.check(false, error.toStdString());
+        return;
+    }
+    assembly::PartCache cache;
+    doc::DocumentKind::Owned loaded;
+    r.time([&] { loaded = kind.read({path, "Panel", path}, cache, &error); });
+    const auto* d = qobject_cast<const electrical::WiringDocument*>(loaded.get());
+    r.check(d && d->project().wires.size() == 5000 && d->connections().groups.size() == 100,
+            "The wiring project lost wires or signals");
+});
 add("electrical.signals", "Move one end and find signals for 5,000 wires", [](Run& r) {
     const auto project = bench::wiringProject();
     electrical::Connections result;

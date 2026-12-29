@@ -224,6 +224,7 @@ add_library(bl_python STATIC
     python/Api.cpp           python/Api.h
     python/ApiAssembly.cpp
     python/ApiBoard.cpp
+    python/ApiElectrical.cpp
     python/ApiBoardShape.cpp
     python/ApiRules.cpp
     python/ApiContext.cpp

@@ -358,8 +358,9 @@ with any Python: `pip install --target "%APPDATA%\BrokenLiquid\python" <package>
 - `new_assembly(units=None)`: A new assembly.
 - `new_board(units=None)`: A new circuit board (a preview: its file format may still change).
 - `new_drawing(standard='ISO', sheet=None) -> Drawing`: A new drawing with an empty sheet. `standard`: "ISO" or "ANSI"; `sheet`: "A3", "ANSI B" ...
+- `new_electrical(assembly=None) -> Electrical`: A new wiring project, optionally linked to a saved assembly or its file path.
 - `new_part(units=None)`: A new part. `units`: "mm", "cm", "m" or "in" (what it shows; scripts always use mm).
-- `open(path)`: Opens a .blpart, .blasm, .bldraw, .blpcb, STEP, IGES, BREP, STL, OBJ or 3MF file; a DXF file as a part with the drawing in Sketch1 on the Front plane. A STEP assembly comes in as one part with a body for each component; see import_assembly().
+- `open(path)`: Opens a .blpart, .blasm, .bldraw, .blpcb, .blelec, STEP, IGES, BREP, STL, OBJ or 3MF file; a DXF file as a part with the drawing in Sketch1 on the Front plane. A STEP assembly comes in as one part with a body for each component; see import_assembly().
 - `run_command(id)`: Runs a command of the window, such as "view.fit"; commands() lists them.
 - `save_appearance(name, value)`: Save a named appearance in the local preset library.
 - `selection() -> list`: The faces and edges picked in the active document.
@@ -370,7 +371,7 @@ with any Python: `pip install --target "%APPDATA%\BrokenLiquid\python" <package>
 
 ### Document
 
-An open part, assembly, drawing or circuit board.
+An open part, assembly, drawing, circuit board or wiring project.
 
 - `changed_on_disk`: Whether its file was written by something else since it was opened or saved here. save() then needs another name, or replace=True.
 - `modified`
@@ -386,7 +387,7 @@ An open part, assembly, drawing or circuit board.
 - `rebuild()`: Builds everything again from scratch.
 - `redo()`
 - `render(path, width=1920, height=1080, samples=64, transparent=False, *, fit='view')`: Trace the current part or assembly view to PNG. Requires an open 3D window with ray tracing. An image of another shape than the window has all that the window shows (fit="view"), the whole model from that side ("model"), or the window's height and what goes beside it ("crop").
-- `save(path=None, *, text=None, replace=False)`: Saves it, to `path` from now on if that is given. A part or circuit board with text=True is written as plain text for version control (under the same kind of name); text=False goes back to the packed form. When the file was changed by something else since it was opened here (changed_on_disk), it is written over only with replace=True.
+- `save(path=None, *, text=None, replace=False)`: Saves it, to `path` from now on if that is given. A part, circuit board or wiring project with text=True is written as plain text for version control (under the same kind of name); text=False goes back to the packed form. When the file was changed by something else since it was opened here (changed_on_disk), it is written over only with replace=True.
 - `undo()`
 
 ### Part (also everything of Document)
@@ -987,6 +988,25 @@ A connection point or a clip of a part, as it was when asked for.
 - `position`: The first pin, or the middle of the clip: (x, y, z) in mm.
 - `straight`: How far a wire runs straight, in mm.
 - `up`
+
+### Electrical (also everything of Document)
+
+A wiring project. Lists are snapshots with stable string ids.
+
+- `assembly_path`: The linked assembly path, empty for a standalone project.
+- `assembly_problem`: Why the assembly could not be found, empty if all is well.
+- `devices`: Devices as dictionaries of id, tag and part_number.
+- `pins`: Pins as dictionaries of id, device id, number, name and kind.
+- `signals`: Connected groups with name and lists of pin, wire and splice ids, worked out from the wiring.
+- `wires`: Wires with number, from and to terminal ids (empty for an open end), type and note.
+- `add_cable(tag, cores: list[str]) -> str`: Group wire ids in core order and return the cable id.
+- `add_device(tag="", part_number="") -> str`: Add a device and return its id. An empty tag takes the next free D number.
+- `add_harness(name, wires: list[str]) -> str`: Group wire ids in a harness and return its id.
+- `add_pin(device, number, name="", kind='unspecified') -> str`: Add a pin to a device by id and return the pin id.
+- `add_splice(tag) -> str`: Add a splice and return its terminal id.
+- `add_wire(start, end, number="", note="") -> str`: Join two pin or splice ids and return the wire id. An empty string leaves that end open.
+- `link_assembly(assembly)`: Link a saved assembly or its path. Pass None to unlink.
+- `name_signal(anchor, name)`: Name a signal at a pin or splice id. An empty name clears the label.
 
 ### ExplodedView
 
