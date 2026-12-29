@@ -130,6 +130,7 @@ add_library(bl_doc STATIC
     doc/PointCloud.cpp       doc/PointCloud.h
     doc/CloudAlignment.cpp
     doc/Board.cpp            doc/Board.h
+    doc/BoardShape.cpp       doc/BoardShape.h
     doc/PartFile.cpp         doc/PartFile.h
     doc/Thumbnail.cpp        doc/Thumbnail.h
     doc/Autosave.cpp         doc/Autosave.h
@@ -155,7 +156,7 @@ qt_add_resources(bl_doc "sheet_rules" PREFIX "/" BASE "${CMAKE_SOURCE_DIR}/resou
     FILES "${CMAKE_SOURCE_DIR}/resources/sheet-metal.json"
           "${CMAKE_SOURCE_DIR}/resources/appearances.json"
           "${CMAKE_SOURCE_DIR}/resources/stock-sections.json")
-target_link_libraries(bl_doc PUBLIC bl::kernel bl::sketch Qt6::Core Qt6::Gui PRIVATE bl::fabrication Qt6::CorePrivate)
+target_link_libraries(bl_doc PUBLIC bl::kernel bl::sketch Qt6::Core Qt6::Gui PRIVATE bl::fabrication bl::planar Qt6::CorePrivate)
 
 # The same Qt-free reader and measurements build in the browser.
 add_library(bl_web STATIC ../web/Model.cpp ../web/Model.h)
@@ -221,6 +222,7 @@ add_library(bl_python STATIC
     python/Api.cpp           python/Api.h
     python/ApiAssembly.cpp
     python/ApiBoard.cpp
+    python/ApiBoardShape.cpp
     python/ApiContext.cpp
     python/ApiDrawing.cpp
     python/ApiLayout.cpp

@@ -602,6 +602,8 @@ static Resolved findFace(const std::vector<const NamedShape*>& shapes, const Fac
     if (ref.signature.surface < 0) {
         return r; // nothing is known of its looks
     }
+    // A different board part can sit exactly where a deleted one was (ADR 0020).
+    if (!boardRole(ref.name).empty()) return r;
     // The name is gone: accept only a face that looks the same.
     TopoDS_Face face;
     double score = std::numeric_limits<double>::infinity();
@@ -807,6 +809,7 @@ static ResolvedEdge findEdge(const std::vector<const NamedShape*>& shapes, const
             return r;
         }
     }
+    if (!boardRole(ref.face1).empty() || !boardRole(ref.face2).empty()) return r;
     const Candidate* closest = nullptr;
     for (Candidate& c : all) {
         c.score = mismatch(ref.signature, edgeSignatureOf(c.edge), size);

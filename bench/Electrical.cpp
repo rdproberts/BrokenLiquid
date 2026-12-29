@@ -227,6 +227,12 @@ add("route.bundles", "Size 100 different bundles of up to 12 wires", [](Run& r) 
     r.check(sum > 100 * 2.0 && sum < 100 * 30.0, "The bundles are not what they were");
 });
 
+add("rebuild.board-500", "Build a board with 500 parts and move one part", [](Run& r) {
+    auto model = bench::boardArray();
+    r.time([&] { bench::buildAndMove(model); });
+    r.check(bench::boardMoved(model), "The last board part did not move or the parts lost their shared shape");
+});
+
 add("rebuild.connector-200", "Rebuild a connector of 200 pins after its numbering changed", [](Run& r) {
     bench::Header header;
     header.perRow = 100;

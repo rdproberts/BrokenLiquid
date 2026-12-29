@@ -1,0 +1,66 @@
+#pragma once
+
+#include "planar/Point.h"
+
+#include <TopoDS_Shape.hxx>
+#include <QUuid>
+
+#include <cstdint>
+#include <map>
+#include <optional>
+#include <string>
+#include <vector>
+
+namespace bl::doc {
+
+// Snapshot of the mechanical data supplied by a board reader or a design (ADR 0020).
+// All lengths are whole nanometres. The plate starts at Z = 0.
+struct BoardShape {
+    using Point = planar::Point;
+    struct Edge {
+        std::string id;
+        Point start, end;
+        std::optional<Point> via; // a point on the arc, absent for a line
+    };
+    using Loop = std::vector<Edge>;
+    struct Hole {
+        std::string name;
+        Point at;
+        int64_t diameter = 0;
+        bool plated = false;
+    };
+    struct Pin {
+        std::string number, signal;
+        Point at; // local to the placement
+    };
+    struct Placement {
+        std::string reference, value;
+        Point at;
+        double angle = 0; // degrees about +Z, after turning over
+        bool bottom = false;
+        int64_t height = 0;
+        Point low, high; // corners of the local footprint box
+        std::string body;
+        std::vector<Pin> pins;
+    };
+    struct Area {
+        Loop boundary;
+        bool bottom = false;
+        std::optional<int64_t> height; // absent for a keep-out
+    };
+
+    Loop outline;
+    std::vector<Loop> cutouts;
+    int64_t thickness = 0;
+    std::vector<Hole> holes;
+    std::vector<Placement> placements;
+    std::vector<Area> areas;
+    std::map<std::string, TopoDS_Shape> models; // optional solids in local millimetres, by body name
+};
+
+struct Feature;
+struct BuildState;
+QUuid boardPartId(const QUuid& feature, const std::string& reference);
+void buildBoard(Feature& feature, BuildState& state);
+
+} // namespace bl::doc

@@ -2,6 +2,7 @@
 #include "doc/Surface.h"
 
 #include "doc/Configurations.h"
+#include "doc/BoardShape.h"
 #include "doc/Connection.h"
 #include "doc/Equations.h"
 #include "doc/PatternLayout.h"
@@ -4846,6 +4847,7 @@ QString doubtfulResult(const PartModel& m, const Feature& f, const BuildState& b
 // Builds feature `f`, the one at `index`, on `next`.
 void buildOne(PartModel& m, Feature& f, int index, BuildState& next) {
     switch (f.type) {
+    case FeatureType::Board: buildBoard(f, next); break;
     case FeatureType::Import: buildImport(f, next); break;
     case FeatureType::Sketch: buildSketch(m, f, next); break;
     case FeatureType::Primitive: buildPrimitive(m, f, index, next); break;
