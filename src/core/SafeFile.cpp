@@ -15,10 +15,12 @@
 namespace bl::safefile {
 namespace stdfs = std::filesystem;
 
+#ifdef _WIN32
 namespace {
 constexpr int kBusyRetries = 10;
 constexpr unsigned kBusyRetryMs = 100;
 } // namespace
+#endif
 
 bool syncToDisk(int descriptor) {
 #ifdef _WIN32

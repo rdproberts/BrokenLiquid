@@ -2,8 +2,8 @@ name: Mac packages
 # "Mac packages · mac-version · <why>" (docs/RELEASING.md, Names): what was typed, or the pushed commit.
 run-name: Mac packages · ${{ github.ref_name }} · ${{ inputs.why || github.event.head_commit.message }}
 
-# Builds BrokenLiquid for Macs with Apple silicon, runs its tests, and keeps the disk image with the run
-# to be tried. By hand, or for every push to mac-version while the Mac version is being made.
+# Builds BrokenLiquid for Macs with Apple silicon, runs its tests, and keeps pictures of the app with the
+# run. No disk image yet (docs/MAC.md). By hand, or for every push to mac-version while the Mac version is being made.
 # The first run builds Qt and OCCT from source, which takes an hour or two.
 on:
   push:
@@ -75,6 +75,7 @@ jobs:
           restore-keys: ccache-${{ runner.os }}-
 
       - name: Build
+        id: build
         env:
           BL_BUILD_OPTIONS: -- -k 0
         run: bash scripts/mac/build.sh --no-tests "$PRESET"
@@ -85,6 +86,30 @@ jobs:
         with:
           path: ${{ env.CCACHE_DIR }}
           key: ccache-${{ runner.os }}-${{ github.run_id }}
+
+      - name: Run the tests
+        id: tests
+        timeout-minutes: 40
+        run: |
+          set -o pipefail
+          "build/$PRESET/bin/bl_tests" --gtest_brief=1 2>&1 | tee "build/$PRESET/tests.txt" | grep -v "\[info\]"
+
+      # The app's window on the runner's own screen: whether the 3D view works on a Mac at all.
+      - name: Take pictures of the demos
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        timeout-minutes: 30
+        run: bash scripts/mac/pictures.sh "$PRESET"
+
+      - name: Upload the pictures and the tests' output
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: pictures-mac
+          if-no-files-found: ignore
+          path: |
+            build/mac-release/pictures/*.png
+            build/mac-release/pictures/*.txt
+            build/mac-release/tests.txt
 
       - name: Upload logs on failure
         if: failure()

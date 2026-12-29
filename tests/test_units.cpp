@@ -32,7 +32,9 @@ TEST(ReadNumber, StrtodAnswersAsFromChars) {
         const auto own = readNumberByStrtod(text.data(), text.data() + text.size(), read);
         EXPECT_EQ(own.ec, plain.ec) << text;
         EXPECT_EQ(own.ptr - text.data(), plain.ptr - text.data()) << text;
-        if (std::isnan(expected)) {
+        if (own.ec == std::errc::result_out_of_range) {
+            EXPECT_EQ(read, 7.0) << text; // left as it was, as the standard has it; Microsoft's library writes one
+        } else if (std::isnan(expected)) {
             EXPECT_TRUE(std::isnan(read)) << text;
         } else {
             EXPECT_EQ(read, expected) << text;

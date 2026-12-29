@@ -31,7 +31,8 @@ Git).
 
 GitHub builds every push to `mac-version` on a Mac of its own too: the workflow *Mac packages* under
 [Actions](https://github.com/rdproberts/BrokenLiquid/actions/workflows/mac.yml). It goes on past errors, so
-one run lists all the files that do not compile.
+one run lists all the files that do not compile, then runs the tests and takes the pictures (`pictures-mac`, at
+the end of the run's page).
 
 ## Test it
 
@@ -86,7 +87,9 @@ a report the next time it starts; it stays on your Mac until you send it.
 | Send to Slicer finds programs in `/Applications` | `src/exchange/Slicer.cpp` | not yet |
 | The Python library is packed with `otool`, `install_name_tool` and `codesign` | `scripts/pack_python.py` | not yet |
 
-On Windows and Linux `BL_GL_CORE=1` starts the app in the same OpenGL profile as on a Mac, to compare.
+On Windows and Linux `BL_GL_CORE=1` starts the app in the same OpenGL profile as on a Mac, to compare. On
+Windows eleven of the demos were compared this way on 29 December 2026: the pictures match those of the usual
+profile but for the smoothing at the edges of slanted lines. A Mac's graphics driver has not drawn them yet.
 
 ## Still to do
 
@@ -100,7 +103,7 @@ On Windows and Linux `BL_GL_CORE=1` starts the app in the same OpenGL profile as
     `.bldraw`, so that Finder opens them
   - every library found inside the bundle, a signature made on the spot (`codesign --sign -`), and the packaged
     programs run once from a folder that is not the build's
-- **Tests, pictures and the disk image in the workflow** `.github/workflows/mac.yml`.
+- **The disk image in the workflow** `.github/workflows/mac.yml`.
 - **Signing and notarising.** Without them macOS stops the app the first time, and it has to be allowed in
   System Settings > Privacy & Security. This needs a paid developer account, and is not planned for now.
 - **3D mice.** `src/render/ControllerInput.cpp` has no part for macOS; the app runs without.
