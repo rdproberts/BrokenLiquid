@@ -373,6 +373,7 @@ with any Python: `pip install --target "%APPDATA%\BrokenLiquid\python" <package>
 - `standard_parts() -> list`: The standard parts Assembly.insert_standard() makes: a list of {"standard", "name", "sizes", "has_length"}.
 - `standard_symbols() -> dict`: The symbols for circuits that come with the program: their names and titles.
 - `status(text)`: Shows a text in the status bar.
+- `symbol_from_pins(name, pins: collections.abc.Iterable, *, prefix='U')`: Makes a symbol from the pins of a data sheet, and returns it as a dictionary like a symbol file. Each pin is (number, name, kind, unit) or a dictionary with these keys; kind and unit may be left out, and a number may be a range such as "1-8". Supplies go to the top, grounds to the bottom, inputs to the left and outputs to the right, buses together. page.place() takes it, and LibraryPart(name, symbol=...).save() keeps it in a library.
 
 ### Document
 
@@ -955,7 +956,7 @@ A page of a board's circuit. Places are (x, y) in mm from the lower left corner,
 - `junction(at)`: Joins the wires that cross there.
 - `label(text, at)`: Names the wire there. Wires of one name are one net, on other pages too.
 - `no_connect(at)`: Marks the pin there as open on purpose.
-- `place(part, at, *, reference="", value="", footprint="", turns=0, mirrored=False, unit=1) -> BoardComponent`: Places a new component and returns it. part is one of a library, from find_parts() or library_part(), or the name of a symbol from standard_symbols(). The board gets a copy of everything the part is made of. Without a reference it gets the next free one (R1, R2, ...). turns: quarter turns counter-clockwise. component.pins says where its pins are then. A component drawn in several units: give the one placed before as part, with the next unit.
+- `place(part, at, *, reference="", value="", footprint="", turns=0, mirrored=False, unit=1) -> BoardComponent`: Places a new component and returns it. part is one of a library, from find_parts() or library_part(), the name of a symbol from standard_symbols(), or a symbol as a dictionary, as symbol_from_pins() makes. The board gets a copy of everything the part is made of. Without a reference it gets the next free one (R1, R2, ...). turns: quarter turns counter-clockwise. component.pins says where its pins are then. A component drawn in several units: give the one placed before as part, with the next unit.
 - `remove()`: Takes the page out of the circuit, and the components that are drawn on it alone.
 - `supply(name, at, *, symbol='supply', turns=0)`: Puts a supply or ground there: everything of its name is one net, all over the design.
 - `wire(*args)`: Draws a wire through the places given, straight from each to the next. It joins what stands at its ends or on it; wires that only cross are not joined, see junction().

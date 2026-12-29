@@ -412,20 +412,30 @@ QUuid makeLibrary(const QString& folder, const QString& name) {
     return id;
 }
 
+namespace {
+
+// The library in a folder that is to be written to. One that is none yet becomes one.
+std::shared_ptr<const Library> toWrite(const QString& folder) {
+    if (folder.startsWith(u':')) {
+        say(QObject::tr("The program's own library cannot be changed: save it in one of yours."));
+    }
+    makeLibrary(folder, {});
+    auto library = Library::read(folder);
+    if (!library->problem().isEmpty()) {
+        say(library->problem());
+    }
+    return library;
+}
+
+} // namespace
+
 void savePart(const QString& folder, const WholePart& whole) {
     LibraryPart part = whole.part;
     part.name = part.name.trimmed();
     if (part.name.isEmpty()) {
         say(QObject::tr("The component has no name."));
     }
-    if (folder.startsWith(u':')) {
-        say(QObject::tr("The program's own library cannot be changed: save it in one of yours."));
-    }
-    makeLibrary(folder, {});
-    const auto library = Library::read(folder);
-    if (!library->problem().isEmpty()) {
-        say(library->problem());
-    }
+    const auto library = toWrite(folder);
     const QString path = fileIn(folder, "components", part.name);
     for (const auto& other : library->parts()) { // Windows sees no difference between the two files
         if (other->name != part.name && fileNameOf(other->name).compare(fileNameOf(part.name), Qt::CaseInsensitive) == 0) {
@@ -495,6 +505,39 @@ void savePart(const QString& folder, const WholePart& whole) {
     part.library = {};
     part.original.clear();
     write(path, fileOf(part)); // last: whoever reads the folder meanwhile finds what it names
+}
+
+QString symbolFile(const QString& folder, const QString& name) { return fileIn(folder, "symbols", name); }
+
+void saveSymbol(const QString& folder, const electrical::Symbol& symbol) {
+    electrical::symbolFrom(electrical::toJson(symbol)); // refuses what could not be read again
+    const auto library = toWrite(folder);
+    const QString path = symbolFile(folder, symbol.name);
+    if (QFileInfo::exists(path)) { // Windows sees no difference between "Port" and "port"
+        QString there;
+        try {
+            there = electrical::symbolFrom(jsonIn(path)).name;
+        } catch (const std::exception&) { // one that cannot be read may be replaced
+        }
+        if (!there.isEmpty() && there != symbol.name) {
+            say(QObject::tr("There is a symbol called %1 already.").arg(there));
+        }
+    }
+    write(path, electrical::fileOf(symbol));
+    if (symbol.supply || std::ranges::any_of(library->parts(), [&](const auto& p) { return p->symbol == symbol.name; })) {
+        return;
+    }
+    LibraryPart part{.symbol = symbol.name, .words = symbol.words};
+    const QString title = symbol.title.trimmed().isEmpty() ? symbol.name : symbol.title.trimmed();
+    for (int i = 1;; ++i) {
+        part.name = i == 1 ? title : QStringLiteral("%1 (%2)").arg(title).arg(i);
+        if (std::ranges::none_of(library->parts(), [&](const auto& p) {
+                return fileNameOf(p->name).compare(fileNameOf(part.name), Qt::CaseInsensitive) == 0;
+            })) {
+            break;
+        }
+    }
+    write(fileIn(folder, "components", part.name), fileOf(part));
 }
 
 void removePart(const QString& folder, const QString& name) {
@@ -817,6 +860,14 @@ std::optional<FoundPart> Libraries::find(const QString& name) const {
 }
 
 QUuid Libraries::save(const WholePart& whole, const QUuid& library) {
+    return change(library, [&](const QString& folder) { savePart(folder, whole); });
+}
+
+QUuid Libraries::save(const electrical::Symbol& symbol, const QUuid& library) {
+    return change(library, [&](const QString& folder) { saveSymbol(folder, symbol); });
+}
+
+QUuid Libraries::change(const QUuid& library, const std::function<void(const QString& folder)>& what) {
     const Entry* e = library.isNull() ? &m_entries[1] : entry(library);
     if (!e) {
         say(QObject::tr("This library is not in the list."));
@@ -825,7 +876,7 @@ QUuid Libraries::save(const WholePart& whole, const QUuid& library) {
     if (folder == m_own) {
         makeLibrary(folder, tr("My components"));
     }
-    savePart(folder, whole);
+    what(folder);
     wait();
     read(*std::ranges::find(m_entries, folder, &Entry::folder));
     wait();

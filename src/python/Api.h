@@ -203,5 +203,6 @@ void defineBoard(py::module_& m);
 void defineElectrical(py::module_& m);
 void defineLayout(py::module_& m, py::class_<PyBoard, PyDocument>& board);
 void defineLibrary(py::module_& m);
+electrical::Symbol symbolGiven(const py::handle& dict); // like a symbol file. Raises Error with the reason
 
 } // namespace bl::python

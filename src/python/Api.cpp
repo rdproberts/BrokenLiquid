@@ -34,6 +34,7 @@
 #include <regex>
 
 namespace bl::python {
+void defineSymbol(py::module_& m);
 
 void useModule() {} // makes the linker take this file, and the module with it
 
@@ -763,6 +764,7 @@ PYBIND11_EMBEDDED_MODULE(brokenliquid, m) {
     defineDrawing(m);
     defineBoard(m);
     defineElectrical(m);
+    defineSymbol(m);
     registerWrapper(bl::doc::DocumentType::Part, [](bl::doc::DocumentBase* d) { return py::cast(PyPart{{d}}); });
     registerWrapper(bl::doc::DocumentType::Assembly, [](bl::doc::DocumentBase* d) { return py::cast(PyAssembly{{d}}); });
     registerWrapper(bl::doc::DocumentType::Drawing, [](bl::doc::DocumentBase* d) { return py::cast(PyDrawing{{d}}); });

@@ -187,6 +187,10 @@ protected:
 
 private:
     void registerCommands();
+    void registerSymbolEditor();
+    void openSymbolEditor(const QString& demo = {});
+    void offerSymbolEditor();
+    bool mayCloseSymbolEditors(); // asks about what is not saved
     // At the pointer (MainWindowContext.cpp)
     void registerContextCommands();
     void loadShortcuts();
