@@ -42,6 +42,7 @@ public:
     void setFamily(const QString& idOrName);
     void setSize(const QString& size);
     void setFlipped(bool other);
+    void setFitting(const doc::Fitting& fitting);
     const assembly::StandardPart& part() const { return m_part; }
     QUuid inserted() const { return m_inserted; }
 
@@ -49,6 +50,8 @@ private:
     assembly::AssemblyDocument* document() const;
     const assembly::StandardFamily& family() const;
     void buildPanel();
+    bool electricalPanel();
+    int m_preset = 0;
     void fitHole();
     void sizeForHole();
     void preview();

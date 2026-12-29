@@ -132,6 +132,7 @@
         @{ Files = '^src/doc/(Configurations|Equations)\.'; Areas = 'model', 'equations', 'files' }
         @{ Files = '^src/doc/Connection\.'; Areas = 'model', 'electrical' }
         @{ Files = '^src/doc/Route(File)?\.'; Areas = 'model', 'route', 'files', 'assembly' }
+        @{ Files = '^src/doc/Fitting(Table)?\.'; Areas = 'model', 'standard', 'files', 'electrical' }
         @{ Files = '^src/doc/BoardShape(File)?\.'; Areas = 'model', 'board', 'files', 'assembly' }
         @{ Files = '^src/doc/Csv\.'; Areas = 'equations', 'electrical' }
         @{ Files = '^src/doc/(Archive|Autosave|PartFile|JsonRefs|StoredBuild|Thumbnail|PartSnapshot)\.'; Areas = 'model', 'files', 'equations', 'assembly' }
@@ -178,6 +179,7 @@
         @{ Files = '^src/ui/(DocumentView|MainWindowBench)\.'; Areas = 'app' }
         @{ Files = '^src/ui/board/'; Areas = 'board' }
         @{ Files = '^src/ui/electrical/(CanvasPage|WiringWindow)\.'; Areas = 'electrical' }
+        @{ Files = '^src/ui/(electrical/FittingPanel|StandardPartCommand)\.'; Areas = 'standard', 'electrical' }
         @{ Files = '^src/ui/'; Areas = @() }
 
         # Tests and benchmarks: check.ps1 also adds the suites, cases and scenarios that were changed.

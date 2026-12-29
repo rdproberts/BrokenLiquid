@@ -1,4 +1,4 @@
-"""Window smoke test with Offer wiring projects off and no other open documents."""
+"""Window smoke test with Offer electrical work off and no other open documents."""
 import brokenliquid as bl
 
 commands = {"file.new.electrical", "electrical.device", "electrical.link"}

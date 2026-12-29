@@ -3,6 +3,7 @@
 #include "ui/Icons.h"
 #include "ui/Theme.h"
 
+#include <QAbstractItemView>
 #include <QAbstractSpinBox>
 #include <QCheckBox>
 #include <QComboBox>
@@ -254,6 +255,9 @@ QComboBox* PanelGroup::addChoice(const QString& label, const QStringList& items,
     auto* combo = new QComboBox(m_body);
     combo->addItems(items);
     combo->setCurrentIndex(current);
+    // As wide as the panel, not as its longest entry; the open list shows that whole.
+    combo->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+    combo->view()->setMinimumWidth(combo->view()->sizeHintForColumn(0) + 24);
     if (label.isEmpty()) {
         m_form->addRow(combo);
     } else {

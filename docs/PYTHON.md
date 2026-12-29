@@ -352,6 +352,7 @@ with any Python: `pip install --target "%APPDATA%\BrokenLiquid\python" <package>
 - `auto_drawing(source, standard='ISO', sheet=None) -> Drawing`: A finished drawing of a saved part or assembly.
 - `commands() -> list`: The ids run_command() takes.
 - `documents() -> list`: Every open document.
+- `electrical_parts() -> list`: Electrical standard parts and their presets in order. Sizes are in mm and wire areas in mm². The source names the catalogue dimensions. Other values are estimates for layout.
 - `has_window() -> bool`: False in a headless run.
 - `import_assembly(path, folder=None)`: Opens a STEP file as an assembly: a part file for each part it has, in `folder` (a new one beside it if left out), an assembly file for each sub-assembly, and one that puts them all where the STEP file does. Components keep the names they have there. bl.open() makes one part of it, with a body for each.
 - `materials() -> dict`: The material library: {name: density in g/cm³}.
@@ -417,7 +418,7 @@ A part document.
 - `base_flange(sketch: Sketch, thickness=1.0, radius=None, *, k_factor=None, material="", depth=20.0, side='outside', relief="", relief_width=None, relief_depth=None, name="") -> Feature`: Create the sheet from a closed outline or extrude an open profile by depth. Side is outside, inside or centre. A material and thickness select a preset from sheet_rules(); a radius, K-factor or relief given with them goes before it. Without a preset the radius is 1 mm, the K-factor 0.42 and the relief a rectangle.
 - `bend_table() -> list`: Rows of the flat pattern's bend table in degrees and mm, with model-space bend lines.
 - `board(outline: list, thickness, *, holes: list=(), placements: list=(), cutouts: list=(), areas: list=(), models: dict={}, replace: Feature | None=None, name="") -> Feature`: Make a Board feature in millimetres, or update one with replace=feature. Give the outline and each cut-out as a closed walk of (edge_id, x, y) starts. Append a point (x, y) on an arc to its start. Keep edge ids unique across walks. Holes are (name, x, y, diameter[, plated]). Each placement is a dict with reference, at=(x,y), box=((xmin,ymin),(xmax,ymax)) and height. Optional keys are value, angle in degrees, bottom, pins=[(number, signal, (x,y))] and body, a key in models mapping names to local solid bodies in place of boxes. An area has a boundary walk, optional bottom and optional height for a height limit. Omit height for a keep-out.
-- `board_from_file(path, *, parts=True, minimum_height=0.0, bottom_up=False, heights: dict={}, models=None, height=2.0) -> Feature`: Read a board into a linked feature. Set parts=False for the plate alone. Give a STEP models folder and estimated box heights in mm by footprint kind. height is the fallback estimate.
+- `board_from_file(path, *, parts=True, minimum_height=0.0, bottom_up=False, heights: dict={}, models=None, height=2.0, vias=False) -> Feature`: Read a board into a linked feature. Set parts=False for the plate alone. Give a STEP models folder and estimated box heights in mm by footprint kind. height is the fallback estimate. vias=True drills them too.
 - `boundary_surface(curves: list, *, tangent=None, ends='nearest', name="") -> Feature`: Span two rails or a loop of two to four curves from sketches or edges. Pass adjacent faces for tangency. Two open rails are joined at the ends that are nearest, which a change of size can swap: ends="same" joins start to start and "opposite" start to end, by the way they were drawn, whatever the sizes.
 - `box(width, depth, height, *, on='Front', at=None, angle=0.0, reverse=False, cut=False, merge=True, name="") -> Feature`: A box centred on its base. Give the centre as (x, y) on a plane or flat face. Turn by angle in degrees.
 - `break_reference(id)`: Keep the geometry and remove its link to the assembly.
@@ -721,7 +722,8 @@ An assembly document.
 - `export(path, quality="", tolerance=None, *, exploded=False, at_origin=False) -> dict`: Writes what is visible as .step, .iges, .brep, .stl, .obj, .glb or .3mf; or as .urdf for robot simulators, with a link for each component, joints from the mates and the meshes in a folder beside it (warnings say what it could not keep). Components are where their mates put them; with exploded=True where the exploded view shown has them. at_origin=True moves the whole to the origin, for a mesh of a model far from it. Returns what was written: {"path", "bodies", "shapes": different ones among them, "triangles" of a mesh, "positions": "assembled" or "exploded", "moved": (x, y, z) with at_origin, "components", "hidden" and "suppressed": left out}.
 - `ignore_interference(first: Component, second: Component, reason | None, *, paths: tuple[str, str]=('', ''), overlap=False)`: Ignore for the given reason that two parts are close, or restore the pair with None. They are found again when they overlap, unless overlap=True says that is meant too. For sub-assemblies pass paths from the interference result. This does not change motion checks.
 - `insert(source, at=None, fixed=None) -> Component`: Adds a saved part or assembly (a document or a file name). The first one is fixed. insert_many() is quicker for more than a few.
-- `insert_board(path, at=None, fixed=None, *, parts=True, minimum_height=0.0, bottom_up=False, heights: dict={}, models=None, height=2.0, output=None) -> Component`: Insert a linked board as a component. Writes a new .blpart beside the board or at output. Placement and fixing follow insert(). Other options follow Part.board_from_file().
+- `insert_board(path, at=None, fixed=None, *, parts=True, minimum_height=0.0, bottom_up=False, heights: dict={}, models=None, height=2.0, vias=False, output=None) -> Component`: Insert a linked board as a component. Writes a new .blpart beside the board or at output. Placement and fixing follow insert(). Other options follow Part.board_from_file().
+- `insert_electrical(kind, preset=0, *, rows=None, count=None, angled=False, sizes: dict={}, at=None, fixed=None) -> Component`: Insert an editable electrical standard part. Pick a kind and zero-based preset from electrical_parts(). Override dimensions with sizes, e.g. {'Pitch': 2.54}. Count is pins per row. Headers and sockets also take rows and angled. The generated part has Fitting dimensions and a connection or clip point.
 - `insert_many(source, places, *, fixed=None) -> list[Component]`: Adds a component at each of `places` in one step: points, or three rows of four numbers as Component.matrix gives. `source` is a document or file name for all of them, or a list with one for each place. Returns them in order.
 - `insert_standard(standard, size=None, length=None, *, hole=None, near=None, at=None, fixed=None, thread=False, if_changed='use') -> Component`: Adds a standard part ("ISO 4762", "socket head" ...: see brokenliquid.standard_parts()), made as a part file in "Standard Parts" beside the assembly. Given the round face of a hole in a component, it is sized for the hole (unless `size` and `length` say otherwise) and mated into it from the end nearest `near`, or the upper end (a countersunk screw: the end that is countersunk). Where plates are stacked there, a screw goes in from the outside of them all, whichever hole is given. thread=True models the thread instead of a plain shank. When that file is there and was changed since it was made, it is used with a warning; if_changed="new" makes another beside it, and "replace" makes it again, for every assembly that uses it.
 - `interference(*, clearance=0.0, components=None, show_ignored=False, threaded=False) -> list`: Find overlaps and, for a positive clearance, contacts and smaller gaps. Give components to compare them against the rest of the visible assembly. Each result gives components, inner parts and paths, volume in mm³, distance in mm, closest points in assembly coordinates (None for overlaps) and any ignored reason.
@@ -887,7 +889,7 @@ A circuit board document. A preview: its file format may still change.
 - `place(reference, at, *, angle=0.0, side='top') -> PlacedPart`: Puts a component on the board, or moves it there. angle: degrees, counter-clockwise as seen from above. On the bottom it is mirrored left to right before it is turned.
 - `placement(reference) -> PlacedPart`
 - `set_copper_layers(count)`: Gives the board that many layers, with usual thicknesses that add up to 1.6 mm.
-- `track(net, points: list[object], *, layer='top-copper', width=None, over=None) -> list[BoardTrack]`: An omitted width follows the net class and layer. Draws a track through the places given, straight from each to the next, and returns its pieces. With two places and over, a third place on the way, it is an arc. It is drawn as it is asked for: nothing checks distances yet.
+- `track(net, points: list[object], *, layer='top-copper', width=None, over=None) -> list[BoardTrack]`: Draws a track through the places given, straight from each to the next, and returns its pieces. With two places and over, a third place on the way, it is an arc. Without a width it has the usual one of its net's class on the layer. It is drawn as it is asked for: nothing checks distances yet.
 - `via(net, at, *, size=None, hole=None) -> BoardVia`: Place a through via. Omitted diameter and hole follow the top copper rules for its net.
 
 ### BoardArea
@@ -937,7 +939,7 @@ A page of a board's circuit. Places are (x, y) in mm from the lower left corner,
 
 ### BoardRules
 
-Board rules in mm. A pair overrides a class, then the board. Within each scope a layer overrides all layers. Between single classes the stricter limit wins. Preview. Check the offer before ordering.
+Board rules in mm. A net has the rule of its class, else the board's; in each, a rule for the layer comes before the one for all layers. Between two nets a rule for the pair of classes comes first, else the stricter of the two nets' own. Preview. Check the offer before ordering.
 
 - `classes`: Class names and patterns in matching order.
 - `origin`: Source, date and scope of the starting offer. The design can differ from it.
@@ -949,7 +951,7 @@ Board rules in mm. A pair overrides a class, then the board. Within each scope a
 - `get(key, net="", other="", layer="") -> dict`: Look up a rule for zero, one or two net names. Returns value (None if unset), net_class, other_class and layer of the winning rule. An empty layer asks for all-layer rules.
 - `load(file)`: Replace the rule values from two-layer, four-layer or a rule file. Keeps the circuit's classes.
 - `save(file)`: Write the design's rule values and their origin as a JSON file.
-- `set(values: dict, *, net_class="", other_class="", layer="")`: Change a dictionary of sizes together. Use None to remove an override. Keys are clearance, track_min, track_width, track_max, pad_clearance, pad_track, via_hole_min, via_diameter_min, via_hole, via_diameter, via_ring, hole_min, hole_max, unplated_min, ring, edge, hole_spacing, via_spacing, mask_bridge, silk_width and silk_to_pad.
+- `set(values: dict, *, net_class="", other_class="", layer="")`: Change a dictionary of sizes together. Use None to remove an override. Keys are clearance, track_min, track_width, track_max, pad_clearance, pad_track, hole_clearance, via_hole_min, via_diameter_min, via_hole, via_diameter, via_ring, hole_min, hole_max, unplated_min, ring, edge, hole_spacing, via_spacing, mask_bridge, silk_width and silk_to_pad. A pair of classes has distances only: clearance, pad_clearance, pad_track, hole_clearance, hole_spacing and via_spacing.
 
 ### BoardTrack
 
@@ -1010,9 +1012,12 @@ A wiring project. Lists are snapshots with stable string ids.
 
 - `assembly_path`: The linked assembly path, empty for a standalone project.
 - `assembly_problem`: Why the assembly could not be found, empty if all is well.
+- `cables`: Cables with tag, type and the ids of their wires in core order.
 - `devices`: Devices as dictionaries of id, tag and part_number.
+- `harnesses`: Harnesses with name and the ids of their wires.
 - `pins`: Pins as dictionaries of id, device id, number, name and kind.
 - `signals`: Connected groups with name and lists of pin, wire and splice ids, worked out from the wiring.
+- `splices`: Splices as dictionaries of id and tag.
 - `wires`: Wires with number, from and to terminal ids (empty for an open end), type and note.
 - `add_cable(tag, cores: list[str]) -> str`: Group wire ids in core order and return the cable id.
 - `add_device(tag="", part_number="") -> str`: Add a device and return its id. An empty tag takes the next free D number.

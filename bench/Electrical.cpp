@@ -330,6 +330,14 @@ add("rebuild.board-500", "Build a board with 500 parts and move one part", [](Ru
     r.check(bench::boardMoved(model), "The last board part did not move or the parts lost their shared shape");
 });
 
+add("electrical.header", "Make a two-row header with twenty pins per row", [](Run& r) {
+    const auto& header = doc::fittingFamily(QStringLiteral("header"))->choices.back();
+    std::optional<doc::PartModel> model;
+    r.time([&] { model = doc::fittingPart(header, nullptr); });
+    r.check(model && model->bodies.size() == 1 && model->connections.size() == 1 &&
+                model->connections[0].pins.size() == 40, "The header lost pins or its body");
+});
+
 add("rebuild.connector-200", "Rebuild a connector of 200 pins after its numbering changed", [](Run& r) {
     bench::Header header;
     header.perRow = 100;

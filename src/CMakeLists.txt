@@ -120,6 +120,8 @@ add_library(bl_doc STATIC
     doc/Connection.cpp       doc/Connection.h
     doc/Route.cpp            doc/Route.h
     doc/RouteFile.cpp        doc/RouteFile.h
+    doc/Fitting.cpp          doc/Fitting.h
+    doc/FittingTable.cpp
     doc/Rebuild.cpp          doc/Rebuild.h
     doc/EdgeProjection.cpp   doc/EdgeProjection.h
     doc/Surface.cpp          doc/Surface.h

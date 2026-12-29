@@ -393,6 +393,17 @@ std::vector<Slot> slotsOf(PartModel& m) {
         case FeatureType::Board:
         case FeatureType::Import:
         case FeatureType::Mirror: break;
+        case FeatureType::Fitting:
+            if (f.fitting) {
+                auto& p = *f.fitting;
+                if (p.kind == "header" || p.kind == "socket") count("Rows", &p.rows);
+                if (p.sizes.contains("Pitch")) count("Count", &p.count);
+                for (auto it = p.sizes.begin(); it != p.sizes.end(); ++it) {
+                    const bool area = it.key().startsWith("Wire");
+                    add(it.key().toLatin1().constData(), area ? Kind::Number : Kind::Length, &it.value());
+                }
+            }
+            break;
         case FeatureType::Surface:
             if (f.surface.kind == SurfaceKind::Extruded) {
                 if (f.surface.faces.empty()) {
