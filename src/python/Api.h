@@ -200,5 +200,6 @@ void defineDrawing(py::module_& m);
 void defineBoard(py::module_& m);
 void defineElectrical(py::module_& m);
 void defineLayout(py::module_& m, py::class_<PyBoard, PyDocument>& board);
+void defineLibrary(py::module_& m);
 
 } // namespace bl::python

@@ -48,7 +48,8 @@ part in it is there once for each use: it is named by the boxes one goes through
 one value, and a reference for each use.
 
 **Copies of what is used.** A design opens the same in ten years and on another computer, so it keeps its symbols,
-footprints and bodies. "Update from library" compares, and changes only what is chosen. A component names its symbol and
+footprints and bodies, each with the library it came from and what it was called there. "Update from library" compares,
+and changes only what is chosen. A component names its symbol and
 footprint; what the two drawings of a symbol (IEC and ANSI) share is its pins, so the style is a setting of the view.
 
 **The outline is one of our sketches**, stored as a part stores its sketches, with dimensions and relations. It can

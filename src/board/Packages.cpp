@@ -517,7 +517,93 @@ double within(const json& j, double least, double most, const char* key) {
     return n;
 }
 
+constexpr std::array<const char*, kPackageKinds> kKindNames{"chip",          "moulded",   "small-outline", "quad",   "no-lead-two", "no-lead-four",
+                                                            "ball-grid", "dual-in-line", "header",        "upright", "lying"};
+constexpr std::array<const char*, 3> kFormNames{"bent", "flat", "j"};
+constexpr std::array<std::pair<const char*, Range Package::*>, 11> kPackageSizes{{{"span", &Package::span},
+                                                                                  {"spanAlong", &Package::spanAlong},
+                                                                                  {"foot", &Package::foot},
+                                                                                  {"leadWidth", &Package::leadWidth},
+                                                                                  {"leadThickness", &Package::leadThickness},
+                                                                                  {"bodyAcross", &Package::bodyAcross},
+                                                                                  {"bodyAlong", &Package::bodyAlong},
+                                                                                  {"height", &Package::height},
+                                                                                  {"thermalAcross", &Package::thermalAcross},
+                                                                                  {"thermalAlong", &Package::thermalAlong},
+                                                                                  {"tab", &Package::tab}}};
+
 } // namespace
+
+json toJson(const Package& package) {
+    json j{{"name", text(package.name)}, {"kind", kKindNames[static_cast<std::size_t>(package.kind)]}, {"pins", package.pins}};
+    if (package.lead != LeadForm::Bent) {
+        j["lead"] = kFormNames[static_cast<std::size_t>(package.lead)];
+    }
+    if (package.pinsAcross) {
+        j["pinsAcross"] = package.pinsAcross;
+    }
+    if (package.pitch != 0.0) {
+        j["pitch"] = package.pitch;
+    }
+    for (const auto& [key, size] : kPackageSizes) {
+        if (const Range& r = package.*size; r.given()) {
+            j[key] = r.least == r.most ? json(r.least) : json::array({r.least, r.most});
+        }
+    }
+    for (const QString& place : package.without) {
+        j["without"].push_back(text(place));
+    }
+    if (!package.closeUp) {
+        j["closeUp"] = false;
+    }
+    if (package.polarised) {
+        j["polarised"] = true;
+    }
+    return j;
+}
+
+Package packageFrom(const json& j) {
+    Package p;
+    const auto word = [&](const char* key, const auto& names, const char* otherwise) {
+        const auto given = value<std::string>(j, key, otherwise);
+        const auto it = std::ranges::find(names, given);
+        if (it == names.end()) {
+            refuse("\"" + given + "\" is no " + key + " of a package");
+        }
+        return it - names.begin();
+    };
+    need(j, "kind");
+    p.name = string(j, "name");
+    p.kind = static_cast<PackageKind>(word("kind", kKindNames, ""));
+    p.lead = static_cast<LeadForm>(word("lead", kFormNames, "bent"));
+    p.pins = value(j, "pins", 2);
+    p.pinsAcross = value(j, "pinsAcross", 0);
+    p.pitch = j.contains("pitch") ? within(j.at("pitch"), 0.0, kMostSize, "pitch") : 0.0;
+    for (const auto& [key, size] : kPackageSizes) {
+        if (!j.contains(key)) {
+            continue;
+        }
+        const json& given = j.at(key);
+        if (given.is_array() && given.size() != 2) {
+            refuse(std::string("\"") + key + "\" is neither a number nor the least and the most");
+        }
+        const Range r = given.is_array() ? Range{within(given[0], 0.0, kMostSize, key), within(given[1], 0.0, kMostSize, key)}
+                                         : Range{within(given, 0.0, kMostSize, key)};
+        if (r.most < r.least) {
+            refuse(std::string("\"") + key + "\": the least is more than the most");
+        }
+        p.*size = r;
+    }
+    each(j, "without", [&](const json& place) {
+        if (!place.is_string()) {
+            refuse("\"without\" is not a list of pin numbers in quotes");
+        }
+        p.without << QString::fromStdString(place.get<std::string>());
+    });
+    p.closeUp = value(j, "closeUp", true);
+    p.polarised = value(j, "polarised", false);
+    return p;
+}
 
 QList<PackageField> fieldsOf(PackageKind kind) {
     using P = Package;

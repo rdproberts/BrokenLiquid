@@ -4142,6 +4142,10 @@ void MainWindow::runDemo(const QString& demo) {
         runBoardDemo();
         return;
     }
+    if (demo.startsWith(QLatin1String("component-picker"))) {
+        runPartPickerDemo(demo.sliced(qMin(demo.size(), qsizetype(17))).replace(u'-', u' '));
+        return;
+    }
     if (demo == QLatin1String("package-bodies")) {
         runPackageDemo();
         return;

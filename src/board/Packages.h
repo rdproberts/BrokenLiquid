@@ -68,7 +68,11 @@ struct Package {
     QStringList without;     // places with no lead or ball, by the number they would have
     bool closeUp = true;     // whether the leads after such a place move up a number. Balls never do
     bool polarised = false;  // a chip or cylinder that needs a mark; two moulded leads always get one
+
+    bool operator==(const Package&) const = default;
 };
+nlohmann::json toJson(const Package& package); // only what is not as usual
+Package packageFrom(const nlohmann::json& j);  // throws std::runtime_error with the reason
 
 struct PackageField {
     Range Package::*range;
