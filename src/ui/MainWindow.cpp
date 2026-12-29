@@ -4295,6 +4295,8 @@ void MainWindow::runDemo(const QString& demo) {
     } else if (demo == QLatin1String("section-keys")) {
         // Enter in the offset box confirms what was typed and the section stays open; Esc puts back
         // what was typed over; the arrow on the plane drags the offset.
+        // The command before is closed, not yet deleted: without this the box found below is one of its own.
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
         startCommand(std::make_unique<SectionCommand>(*this));
         auto* field = m_panel->findChild<LengthField*>();
         auto press = [](int key) { // as typed: the focus widget, else the shortcut, gets it

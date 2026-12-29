@@ -20,6 +20,7 @@ failed=0
 for demo in "${demos[@]}"; do
     options=(--smoke-test "$out/$demo.png")
     [[ "$demo" == home ]] || options+=(--smoke-demo "$demo")
+    case "$demo" in measure|section*) options+=("$out/part.blpart") ;; esac # on the bracket the part demo saves
     "$here/build/$preset/bin/BrokenLiquid" "${options[@]}" > "$out/$demo.txt" 2>&1 &
     pid=$!
     waited=0

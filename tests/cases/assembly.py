@@ -43,6 +43,8 @@ def case_a_component_says_what_is_wrong_in_its_part():
     assert "wall * 5" in text
     with open(path, "w", encoding="utf-8") as f:
         f.write(text.replace("wall * 5", "wal * 5"))
+    later = time.time() + 5  # saved and written within a millisecond, both have the same time
+    os.utime(path, (later, later))
     assert "wal" in bl.open(path).errors[0]
     b = bl.new_assembly()
     message = b.insert(path).message
