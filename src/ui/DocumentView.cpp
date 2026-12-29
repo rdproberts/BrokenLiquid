@@ -8,6 +8,7 @@
 #include "ui/ComponentDragger.h"
 #include "ui/ConfirmCorner.h"
 #include "ui/SheetView.h"
+#include "ui/board/BoardPage.h"
 #include "ui/SketchEditor.h"
 #include "ui/Theme.h"
 #include "ui/ViewHud.h"
@@ -235,6 +236,8 @@ Handle(AIS_InteractiveObject) csysMarker(const gp_Ax3& axes, const Bnd_Box& arou
 }
 
 
+SheetCanvas* DocumentView::canvas() const { return m_board ? m_board->canvas() : m_sheets; }
+
 DocumentView::DocumentView(doc::DocumentBase* document, CommandRegistry& registry, Factory create, QWidget* parent)
     : QWidget(parent), m_base(document), m_document(qobject_cast<doc::Document*>(document)),
       m_assembly(qobject_cast<assembly::AssemblyDocument*>(document)),
@@ -245,10 +248,11 @@ DocumentView::DocumentView(doc::DocumentBase* document, CommandRegistry& registr
     QWidget* canvas = create(document, this);
     layout->addWidget(canvas);
     m_sheets = qobject_cast<SheetView*>(canvas);
+    m_board = qobject_cast<BoardPage*>(canvas);
     m_viewer = qobject_cast<render::OcctViewer*>(canvas);
     if (!m_viewer) {
         m_hud = new ViewHud(registry, this);
-        if (m_sheets) {
+        if (m_sheets || m_board) {
             m_hud->addCommand(QStringLiteral("view.fit"));
             m_hud->addCommand(QStringLiteral("view.zoomArea"));
             m_hud->addCommand(QStringLiteral("view.previous"));

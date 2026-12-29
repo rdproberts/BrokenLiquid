@@ -5,6 +5,7 @@
 #include "assembly/AssemblyExchange.h"
 #include "assembly/AssemblyFile.h"
 #include "board/BoardDocument.h"
+#include "board/PageEdit.h"
 #include "board/DesignFile.h"
 #include "doc/Document.h"
 #include "doc/PartExchange.h"
@@ -157,10 +158,9 @@ doc::DocumentTypes& documentTypes() {
             board::kBoardType, tr("Circuit Board"), QLatin1String(board::kDesignExtension), QStringLiteral("tree-board"),
             tr("BrokenLiquid circuit boards"),
             [](const QString& title, const Units& units, PartCache&) {
-                board::Design design;
-                design.units = units;
-                design.circuit.pages.append(board::Page{.id = QUuid::createUuid(), .name = tr("Page 1")});
-                return std::make_unique<board::BoardDocument>(title, std::move(design));
+                const bool inches = units.system == UnitSystem::Inch;
+                return std::make_unique<board::BoardDocument>(
+                    title, board::newDesign(units, inches ? drawing::DraftingStandard::Ansi : drawing::DraftingStandard::Iso));
             },
             [](const DocumentSource& src, PartCache&, QString* error) -> doc::DocumentKind::Owned {
                 auto loaded = board::loadDesign(src.file);

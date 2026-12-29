@@ -76,7 +76,7 @@ private:
         }
         auto* view = m_active();
         m_axes = state.axes;
-        if (!view || sixaxis::motion(m_axes, m_options, 1, view->sheets() != nullptr) == sixaxis::Motion{}) {
+        if (!view || sixaxis::motion(m_axes, m_options, 1, view->canvas() != nullptr) == sixaxis::Motion{}) {
             m_timer.stop();
             return;
         }
@@ -99,7 +99,7 @@ private:
         m_elapsed.restart();
         while (m_remainder >= interval) {
             m_remainder -= interval;
-            auto* sheet = m_view->sheets();
+            auto* sheet = m_view->canvas();
             const auto delta = sixaxis::motion(m_axes, m_options, interval, sheet != nullptr);
             if (sheet) sheet->navigate(delta, m_first);
             else if (auto* viewer = m_view->viewer()) viewer->navigate(delta, m_first);

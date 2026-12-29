@@ -521,6 +521,19 @@ QStringList captionOf(const Sheet& sheet, const View& view) {
     return out;
 }
 
+Item moved(Item item, P2 by) {
+    if (auto* curve = std::get_if<Curve2>(&item.shape)) {
+        *curve = curve->placed(1.0, by);
+    } else if (auto* label = std::get_if<Label>(&item.shape)) {
+        label->at = label->at + by;
+    } else {
+        for (P2& p : std::get<std::vector<P2>>(item.shape)) {
+            p = p + by;
+        }
+    }
+    return item;
+}
+
 Display displayOf(const DrawingModel& model, const Sheet& sheet, const QString& fileName, bool format) {
     Display d;
     d.width = sheet.width();

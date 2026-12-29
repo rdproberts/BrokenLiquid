@@ -12,6 +12,7 @@
 
 #include <QByteArray>
 #include <QString>
+#include <nlohmann/json_fwd.hpp>
 
 namespace bl::drawing {
 
@@ -37,5 +38,9 @@ LoadedDrawing loadDrawing(const QString& path);
 DrawingModel templateOf(const DrawingModel& model);
 // A new drawing made from a template.
 DrawingModel fromTemplate(const DrawingModel& model);
+
+// A border and title block, as the files have them. What cannot be read throws a json exception.
+nlohmann::json toJson(const SheetFormat& format);
+SheetFormat formatFrom(const nlohmann::json& j);
 
 } // namespace bl::drawing

@@ -425,7 +425,9 @@ Annotation annotationFrom(const json& j) {
     return a;
 }
 
-json formatJson(const SheetFormat& f) {
+} // namespace
+
+json toJson(const SheetFormat& f) {
     json lines = json::array(), texts = json::array();
     for (const FormatLine& l : f.lines) {
         lines.push_back({{"line", json::array({l.a.x, l.a.y, l.b.x, l.b.y})}, {"thick", l.thick}});
@@ -454,6 +456,8 @@ SheetFormat formatFrom(const json& j) {
     f.title = boxFrom(j.at("title"));
     return f;
 }
+
+namespace {
 
 // What is drawn of a view, for when its model is not there.
 json linesJson(const View& v) {
@@ -607,7 +611,7 @@ bool saveDrawing(const DrawingModel& m, const QString& path, QString* error, con
             j["portrait"] = true;
         }
         if (s.format) {
-            j["format"] = formatJson(*s.format);
+            j["format"] = toJson(*s.format);
         }
         json viewList = json::array(), annotationList = json::array();
         for (const View& v : s.views) {

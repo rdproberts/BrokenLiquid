@@ -80,6 +80,8 @@ const char* kindOf(const drawing::Annotation& a) {
     return "annotation";
 }
 
+} // namespace
+
 drawing::DraftingStandard standardFrom(const std::string& name) {
     const QString text = q(name).trimmed().toLower();
     if (text == QLatin1String("iso")) {
@@ -100,6 +102,8 @@ drawing::Paper paperFrom(const std::string& name) {
     }
     throw Error("There is no paper '" + name + "': \"A4\" to \"A0\", \"ANSI A\" to \"ANSI E\".");
 }
+
+namespace {
 
 drawing::Orientation orientationFrom(const std::string& name) {
     for (int i = 0; i < drawing::kOrientations; ++i) {

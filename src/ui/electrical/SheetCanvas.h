@@ -34,6 +34,7 @@ public:
     void setBackground(const QColor& color);
 
     QList<QUuid> selection() const { return m_selection; } // views and annotations of the sheet shown
+    QSet<QUuid> selected() const { return {m_selection.begin(), m_selection.end()}; } // the same, to look things up in
     void setSelection(const QList<QUuid>& ids);
     void clearSelection() { setSelection({}); }
 

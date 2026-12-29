@@ -11,6 +11,7 @@
 #include "ui/AnalysisCommand.h"
 #include "ui/AssemblyTreePanel.h"
 #include "ui/board/BoardPage.h"
+#include "ui/electrical/SheetCanvas.h"
 #include "ui/board/BoardTreePanel.h"
 #include "board/BoardDocument.h"
 #include "ui/AssistantLink.h"
@@ -494,12 +495,12 @@ void MainWindow::registerCommands() {
         };
     };
     // Zoom commands work on sheets too.
-    auto onEither = [this](std::function<void(render::OcctViewer&)> viewer, std::function<void(SheetView&)> sheets) {
+    auto onEither = [this](std::function<void(render::OcctViewer&)> viewer, std::function<void(SheetCanvas&)> sheets) {
         return [this, viewer = std::move(viewer), sheets = std::move(sheets)] {
             if (m_activeView && m_activeView->viewer()) {
                 viewer(*m_activeView->viewer());
-            } else if (m_activeView && m_activeView->sheets()) {
-                sheets(*m_activeView->sheets());
+            } else if (m_activeView && m_activeView->canvas()) {
+                sheets(*m_activeView->canvas());
             }
         };
     };
@@ -513,8 +514,7 @@ void MainWindow::registerCommands() {
             tr("Start a drawing of a part or an assembly"), [this] { newDrawing(); });
     command("file.new.board", tr("New Circuit Board (Preview)"), "new-board", QKeySequence(),
             tr("Start a circuit board. Not finished yet: its files may not open in later versions"), [this] { newBoard(); });
-    command("board.page.add", tr("New Page"), "board-page-add", QKeySequence(), tr("Add a page to this circuit"),
-            [this] { addBoardPage(); });
+    registerSchematic();
     command("file.makeDrawing", tr("Make Drawing"), "make-drawing", QKeySequence(),
             tr("Make a drawing of this part or assembly"), [this] { makeDrawing(); });
     command("file.open", tr("Open…"), "open", QKeySequence::Open,
@@ -686,7 +686,7 @@ void MainWindow::registerCommands() {
     command("view.assistant", tr("Assistant"), "assistant-panel", QKeySequence(),
             tr("Open a conversation in the Assistant panel"), [this] { showAssistantPanel(); });
     command("view.fit", tr("Zoom to Fit"), "view-fit", QKeySequence(Qt::Key_F), tr("Fit the model in the window"),
-            onEither([](render::OcctViewer& v) { v.fitAll(); }, [](SheetView& s) { s.fit(); }));
+            onEither([](render::OcctViewer& v) { v.fitAll(); }, [](SheetCanvas& s) { s.fit(); }));
     command("view.zoomArea", tr("Zoom to Area"), "view-zoom-area", QKeySequence(),
             tr("Drag a rectangle to zoom into"),
             onEither(
@@ -694,7 +694,7 @@ void MainWindow::registerCommands() {
                     v.armZoomArea();
                     showStatus(tr("Drag a rectangle around the area to zoom into."));
                 },
-                [this](SheetView& s) {
+                [this](SheetCanvas& s) {
                     s.armZoomArea();
                     showStatus(tr("Drag a rectangle around the area to zoom into."));
                 }));
@@ -706,7 +706,7 @@ void MainWindow::registerCommands() {
                         showStatus(tr("No previous view."));
                     }
                 },
-                [this](SheetView& s) {
+                [this](SheetCanvas& s) {
                     if (!s.previousView()) {
                         showStatus(tr("No previous view."));
                     }
@@ -1212,7 +1212,7 @@ void MainWindow::buildMenus() {
                   "file.print", nullptr, "file.exit"});
 
     QMenu* edit = menuBar()->addMenu(tr("&Edit"));
-    addAll(edit, {"edit.undo", "edit.redo", "edit.repeat", nullptr, "edit.feature", "edit.featureSketch", nullptr, "edit.hide",
+    addAll(edit, {"edit.undo", "edit.redo", "edit.repeat", nullptr, "board.cut", "board.copy", "board.paste", "board.delete", "board.selectAll", nullptr, "edit.feature", "edit.featureSketch", nullptr, "edit.hide",
                   "edit.showAll", "edit.appearance", nullptr, "edit.rebuild"});
 
     QMenu* view = menuBar()->addMenu(tr("&View"));
@@ -1467,7 +1467,10 @@ void MainWindow::buildCommandBar() {
     }
 
     m_boardTab = m_commandBar->addTab(tr("Board (Preview)"));
-    m_commandBar->addGroup(m_boardTab, {"board.page.add"});
+    m_commandBar->addGroup(m_boardTab, {"board.place"});
+    m_commandBar->addGroup(m_boardTab, {"board.turn", "board.mirror", "board.edit"});
+    m_commandBar->addGroup(m_boardTab, {"board.copy", "board.cut", "board.paste", "board.delete"});
+    m_commandBar->addGroup(m_boardTab, {"board.page.add", "board.page.properties", "board.titleBlock", "board.ansi"});
     m_commandBar->setTabVisible(m_boardTab, false);
 
     const int evaluate = m_commandBar->addTab(tr("Evaluate"));
@@ -1681,8 +1684,8 @@ void MainWindow::setTheme(ThemeKind kind) {
     const ThemeColors c = themeColors(kind);
     for (DocumentView* view : views()) {
         view->hud()->update();
-        if (view->sheets()) {
-            view->sheets()->setBackground(c.viewportBottom);
+        if (SheetCanvas* canvas = view->canvas()) {
+            canvas->setBackground(c.viewportBottom);
             continue;
         }
         if (view->viewer()) {
@@ -1703,9 +1706,9 @@ void MainWindow::setTheme(ThemeKind kind) {
 void MainWindow::applyViewerSettings(DocumentView* view) {
     const ThemeColors c = themeColors(currentTheme());
     const bool reverse = Settings::global().get<bool>("view.mouse.reverseZoom", false);
-    if (SheetView* sheets = view->sheets()) {
-        sheets->setBackground(c.viewportBottom);
-        sheets->setReverseWheelZoom(reverse);
+    if (SheetCanvas* canvas = view->canvas()) {
+        canvas->setBackground(c.viewportBottom);
+        canvas->setReverseWheelZoom(reverse);
         return;
     }
     render::OcctViewer* viewer = view->viewer();
@@ -1750,6 +1753,9 @@ DocumentView* MainWindow::addDocument(std::unique_ptr<doc::DocumentBase> documen
     if (view->sheets()) {
         connect(view->sheets(), &SheetView::firstPaint, this, shown);
         connectSheets(view);
+    } else if (view->board()) {
+        connect(view->canvas(), &SheetCanvas::firstPaint, this, shown);
+        connectBoard(view);
     } else if (view->viewer()) {
         connect(view->viewer(), &render::OcctViewer::firstFrame, this, shown);
         connect(view->viewer(), &render::OcctViewer::glFailed, this, [this](const QString& error) {
@@ -1844,9 +1850,9 @@ void MainWindow::setActiveView(DocumentView* view) {
         if (view->viewer()) {
             m_activeConnections.push_back(connect(view->viewer(), &render::OcctViewer::selectionChanged, this,
                                                   &MainWindow::onViewerSelection));
-        } else if (view->sheets()) {
+        } else if (view->canvas()) {
             m_activeConnections.push_back(
-                connect(view->sheets(), &SheetView::selectionChanged, this, &MainWindow::onViewerSelection));
+                connect(view->canvas(), &SheetCanvas::selectionChanged, this, &MainWindow::onViewerSelection));
         }
         m_activeConnections.push_back(connect(d, &doc::DocumentBase::historyChanged, this, &MainWindow::updateDocumentState));
         m_activeConnections.push_back(connect(d, &doc::DocumentBase::modelChanged, this, [this] {
@@ -1859,6 +1865,7 @@ void MainWindow::setActiveView(DocumentView* view) {
             if (const drawing::DrawingDocument* s = activeDrawing(); s && s->previewing()) {
                 return;
             }
+            updateBoardCommands(); // what is selected may be gone
             updateUnitsStatus();
             updateSelectionStatus();
             showProperties();
@@ -1926,14 +1933,14 @@ void MainWindow::updateDocumentState() {
             a->setEnabled(activeDrawing() != nullptr);
         }
     }
-    if (activeDrawing()) {
+    if (activeDrawing() || activeBoard()) {
         for (const char* id : kSheetDocumentCommands) {
             if (QAction* a = m_registry->action(QString::fromLatin1(id))) {
                 a->setEnabled(true);
             }
         }
     }
-    m_registry->action(QStringLiteral("board.page.add"))->setEnabled(activeBoard() != nullptr);
+    updateBoardCommands();
     updateBoardImport();
     if (d && !part && !activeAssembly() && !activeDrawing()) {
         for (const char* id : {"file.close", "file.save", "file.saveAs", "window.next", "edit.rebuild"}) {
@@ -2262,8 +2269,8 @@ void MainWindow::finishCommand(bool accept, bool force) {
     }
     for (DocumentView* view : views()) {
         view->corner()->hide();
-        if (view->sheets()) {
-            view->sheets()->setTool(nullptr);
+        if (SheetCanvas* canvas = view->canvas()) {
+            canvas->setTool(nullptr);
             continue;
         }
         if (view->viewer()) {
@@ -3644,6 +3651,8 @@ void MainWindow::onViewerSelection() {
         m_assemblyTree->setSelectedComponents(m_activeView->selectedBodies());
     } else if (m_activeView && m_activeView->sheets()) {
         m_drawingTree->setSelectedItems(m_activeView->sheets()->selection());
+    } else if (m_activeView && m_activeView->board()) {
+        boardSelectionChanged();
     } else if (m_activeView) {
         m_tree->setSelectedBodies(m_activeView->selectedBodies());
     }
@@ -3656,8 +3665,8 @@ void MainWindow::onViewerSelection() {
 void MainWindow::updateSelectionStatus() {
     // Quick measure in the status bar (PLAN.md 6.9): length / area / distance of the selection.
     QString text;
-    if (m_activeView && m_activeView->sheets()) {
-        if (const qsizetype n = m_activeView->sheets()->selection().size(); n > 1) {
+    if (m_activeView && m_activeView->canvas()) {
+        if (const qsizetype n = m_activeView->canvas()->selection().size(); n > 1) {
             text = tr("%n selected", nullptr, static_cast<int>(n));
         }
     } else if (m_activeView && m_activeView->viewer() && !m_command) {
@@ -4140,6 +4149,10 @@ void MainWindow::runDemo(const QString& demo) {
     }
     if (demo == QLatin1String("board")) {
         runBoardDemo();
+        return;
+    }
+    if (demo.startsWith(QLatin1String("schematic-"))) {
+        runSchematicDemo(demo);
         return;
     }
     if (demo.startsWith(QLatin1String("component-picker"))) {
@@ -6373,7 +6386,8 @@ void MainWindow::runSmokeTest(const QString& pngPath, const QString& requested) 
             // Drawing demos click on the sheet once it is shown.
             const int work = demo == QLatin1String("part-primitives") ? 5000
                            : demo.startsWith(QLatin1String("drawing")) || demo.startsWith(QLatin1String("assistant")) ||
-                                     demo.startsWith(QLatin1String("board-canvas-beside")) || demo == QLatin1String("home-ai-send") ? 3000
+                                     demo.startsWith(QLatin1String("board-canvas-beside")) || demo == QLatin1String("schematic-place-many") ||
+                                     demo == QLatin1String("home-ai-send") ? 3000
                                                                                                             : 900;
             QTimer::singleShot(settle + work, this, [this, pngPath] {
                 QWidget* popup = QApplication::activePopupWidget();

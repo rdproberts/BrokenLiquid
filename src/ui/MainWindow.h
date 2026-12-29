@@ -359,6 +359,23 @@ private:
 
     void makeBoardTree();
     void addBoardPage();
+    void registerSchematic(); // these are in board/SchematicWindow.cpp; called by registerCommands
+    void connectBoard(DocumentView* view);
+    void updateBoardCommands();
+    void boardSelectionChanged();
+    void placeComponent();
+    void editOnBoard(const QUuid& id); // a component, its symbol or one of its texts
+    void editBoardPage(int page = -1); // -1: the one shown
+    void editBoardTitle();
+    void copyFromBoard(bool cut);
+    void pasteOnBoard();
+    void turnOnBoard(bool mirror);
+    void eraseOnBoard();
+    void deleteBoardPage(const QUuid& page);
+    void renameBoardPage(const QUuid& page, const QString& name);
+    void showBoardMenu(const QPoint& global);
+    void showBoardTabMenu(const QPoint& global, int page);
+    void runSchematicDemo(const QString& demo);
     void offerPreviews(); // or not, as chosen in Options
     void runBoardDemo();
     void runPartPickerDemo(const QString& search);
@@ -524,6 +541,7 @@ private:
     int m_assemblyTab = -1;
     int m_evaluateTab = -1;
     int m_boardTab = -1;
+    QStringList m_boardCommands; // that only somebody with a circuit board finds
     std::vector<int> m_drawingTabs;
     std::map<QString, int> m_documentCounts;
     std::map<QString, DocumentUi> m_documentUi;

@@ -55,9 +55,14 @@ inline constexpr double kPinText = 1.27;                     // height of number
 inline constexpr std::int64_t kSymbolLimit = 200 * planar::kPerMm; // the furthest anything is from the origin
 
 // One unit as it is drawn on a page. `texts`: what stands for "reference", "value" and other fields; parts with
-// several units get the unit's letter after the reference.
+// several units get the unit's letter after the reference. With `moved` these texts are things of their own on the page
+// (see textId), and those named in it are where it says.
 std::vector<drawing::Item> itemsOf(const Symbol& symbol, int unit, SymbolStyle style, const Pose& pose,
-                                   const QHash<QString, QString>& texts, const QUuid& owner = {});
+                                   const QHash<QString, QString>& texts, const QUuid& owner = {},
+                                   const QList<MovedText>* moved = nullptr);
+QUuid textId(const QUuid& symbol, const QString& field); // the same every time, so that nobody has to store it
+// How to keep a text of a unit where it is shown now.
+MovedText movedText(const SymbolUnit& unit, SymbolStyle style, const Pose& pose, const QString& field, const drawing::Label& now);
 // What the drawing and the pins of a unit take up, texts left out.
 drawing::Box2 boxOf(const SymbolUnit& unit, SymbolStyle style);
 QString unitLetters(int unit); // A, B, ..., Z, AA, ...

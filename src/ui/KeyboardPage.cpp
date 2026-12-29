@@ -132,7 +132,7 @@ void KeyboardPage::assign(const QKeySequence& keys) {
     if (!item) {
         return;
     }
-    if (isReserved(keys)) {
+    if (isReserved(keys) && keys != m_registry.spec(item->data(Name, kId).toString())->shortcut) {
         showCurrent();
         m_note->setText(tr("%1 is used by text fields or the command that is running.").arg(keys.toString(QKeySequence::NativeText)));
         return;

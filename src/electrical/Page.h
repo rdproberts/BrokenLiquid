@@ -5,6 +5,7 @@
 // Y up, so that two things either meet or do not. Lists are Qt's, whose copies share what has not changed: a
 // step of the undo history costs what it changed.
 
+#include "drawing/SheetFormat.h"
 #include "electrical/PinKind.h"
 #include "planar/Point.h"
 
@@ -15,6 +16,7 @@
 #include <nlohmann/json_fwd.hpp>
 
 #include <functional>
+#include <memory>
 #include <span>
 #include <vector>
 
@@ -34,8 +36,12 @@ struct Pose {
     bool mirrored = false;
 
     Point apply(Point p) const;
+    Point back(Point p) const; // the place that apply() takes there
+    Pose apply(const Pose& pose) const; // that one first, then this
     bool operator==(const Pose&) const = default;
 };
+// Turns and mirrors about `middle`, which stays where it is.
+Pose about(Point middle, int turns, bool mirrored = false);
 
 enum class Side { Left, Right, Top, Bottom };
 enum class PinShape { Line, Inverted, Clock, InvertedClock };
@@ -61,11 +67,23 @@ public:
     virtual std::span<const Pin> pins(const QString& symbol, int unit) const = 0;
 };
 
+// A text of a symbol ("reference", "value" or another field) that somebody put elsewhere. It turns with the symbol, but
+// stays level. `at` is its end next to the symbol, or its middle when it stands above or below, and halfway up its
+// letters, in the symbol's own coordinates: a longer value grows away from the symbol.
+struct MovedText {
+    QString field;
+    Point at;
+    Side side = Side::Right; // of the symbol, where it stands
+
+    bool operator==(const MovedText&) const = default;
+};
+
 // One unit of a part (one of four gates, say) on the page.
 struct PlacedSymbol {
     QUuid id, part;
     int unit = 1;
     Pose pose;
+    QList<MovedText> texts; // the others are where the symbol has them, or beside it when that is taken
 
     bool operator==(const PlacedSymbol&) const = default;
 };
@@ -132,10 +150,20 @@ struct BlockUse {
     bool operator==(const BlockUse&) const = default;
 };
 
+// A border and title block of a page's own, from a template. Pages made together share it.
+struct OwnFormat {
+    std::shared_ptr<const drawing::SheetFormat> it; // null: the standard's
+
+    bool operator==(const OwnFormat& o) const { return it == o.it || (it && o.it && *it == *o.it); }
+};
+
 struct Page {
     QUuid id;
     QString name;
     QUuid block; // the block it belongs to; null: the circuit itself
+    drawing::Paper paper = drawing::Paper::A3;
+    bool portrait = false;
+    OwnFormat format;
     QList<PlacedSymbol> symbols;
     QList<Line> lines;
     QList<Junction> junctions;

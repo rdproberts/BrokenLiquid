@@ -880,12 +880,15 @@ A circuit board document. A preview: its file format may still change.
 - `placements`: The components that are on the board, in the order they are drawn.
 - `problems`: What is drawn but cannot mean anything, in words.
 - `rules`: The rules and net classes of this design.
+- `sheet_standard` (can be set): Of the borders and title blocks of all pages: "ISO" or "ANSI".
+- `symbol_style` (can be set): How all symbols are drawn: "IEC" or "ANSI".
 - `thickness`: Of the finished board in mm, with copper and solder mask.
+- `title_block` (can be set): What the title blocks of all pages say: {"Title": ..., "DrawnBy": ...}. Set a whole new one to change them.
 - `tracks`
 - `vias`
 - `waiting`: The components that are not on the board yet, by reference.
 - `add_footprint(footprint: dict) -> str`: Takes a footprint into the board, in place of one with its name, and returns the name. footprint: a dictionary like a footprint file, with "name" and "pads"; each pad has a "number", a "shape" (circle, rectangle, rounded, obround or polygon), "at" and "size" in mm (of a circle one number, its diameter), and may have "angle", "hole" and "corner".
-- `add_page(name="") -> BoardPage`
+- `add_page(name="") -> BoardPage`: Adds an empty page at the end, with the paper of the one before it.
 - `area(net, outline: list[object], *, layer='top-copper', distance=0.0, narrowest=0.2, pads='spokes', order=0) -> BoardArea`: Adds an area of copper with its corners and settings. It is not filled yet, so it joins nothing. distance: at least, from other nets; narrowest: of copper that may be left; pads: joined with "spokes", "solid" or "none"; of two areas that meet the one with the higher order goes first.
 - `component(reference) -> BoardComponent`
 - `net(name) -> Net`
@@ -910,16 +913,22 @@ An area of copper.
 
 A part of a board's circuit.
 
+- `at`: Where it is on its page: (x, y). Set it with move().
 - `do_not_fit` (can be set): Whether it is left off the finished board.
 - `fields`: What else is known of it, by name.
 - `footprint` (can be set)
+- `mirrored`
 - `part`: The library's component it was placed as, by the name of the board's copy; "" for a symbol alone.
 - `part_number` (can be set)
 - `pins`: Where wires meet its pins, by number: (x, y) on the page it is drawn on.
 - `reference` (can be set)
 - `symbol`
+- `turns`: Quarter turns counter-clockwise.
 - `value` (can be set)
+- `mirror(*, unit=1)`: Mirrors it left to right where it is.
+- `move(at, *, unit=1)`: Moves it to another place on its page. Wires stay where they are.
 - `remove()`: Takes it out of the circuit and off its page. Wires stay.
+- `turn(turns=1, *, unit=1)`: Turns it where it is, by quarter turns counter-clockwise.
 
 ### BoardPad
 
@@ -935,10 +944,16 @@ A pad of a placed component, as it was when asked for.
 A page of a board's circuit. Places are (x, y) in mm from the lower left corner, rounded to the grid of 2.54 mm that all symbols and wires stand on.
 
 - `name` (can be set)
+- `number` (can be set): Its place among the pages, from 1. Set it to move the page there.
+- `paper` (can be set): "A3", "ANSI B" ...
+- `portrait` (can be set)
+- `copy(components: list[BoardComponent], by) -> list[BoardComponent]`: Copies components of one page, of this board or another, to this page, moved by (x, y). They get the next free references.
+- `export(path)`: Saves the page with its border and title block as an .svg file.
 - `junction(at)`: Joins the wires that cross there.
 - `label(text, at)`: Names the wire there. Wires of one name are one net, on other pages too.
 - `no_connect(at)`: Marks the pin there as open on purpose.
-- `place(part, at, *, reference="", value="", footprint="", turns=0, mirrored=False, unit=1) -> BoardComponent`: Places a new component and returns it. part is one of a library, from find_parts() or library_part(), or the name of a symbol from standard_symbols(). The board gets a copy of everything the part is made of. Without a reference it gets the next free one (R1, R2, ...). turns: quarter turns counter-clockwise. component.pins says where its pins are then.
+- `place(part, at, *, reference="", value="", footprint="", turns=0, mirrored=False, unit=1) -> BoardComponent`: Places a new component and returns it. part is one of a library, from find_parts() or library_part(), or the name of a symbol from standard_symbols(). The board gets a copy of everything the part is made of. Without a reference it gets the next free one (R1, R2, ...). turns: quarter turns counter-clockwise. component.pins says where its pins are then. A component drawn in several units: give the one placed before as part, with the next unit.
+- `remove()`: Takes the page out of the circuit, and the components that are drawn on it alone.
 - `supply(name, at, *, symbol='supply', turns=0)`: Puts a supply or ground there: everything of its name is one net, all over the design.
 - `wire(*args)`: Draws a wire through the places given, straight from each to the next. It joins what stands at its ends or on it; wires that only cross are not joined, see junction().
 

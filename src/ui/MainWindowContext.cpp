@@ -85,15 +85,15 @@ void MainWindow::registerContextCommands() {
     command("view.zoomIn", tr("Zoom In"), "zoom-in", QKeySequence(Qt::SHIFT | Qt::Key_Z), KeyScope::Window, tr("Bring the view closer"), [this] {
         if (m_activeView && m_activeView->viewer()) {
             m_activeView->viewer()->zoomBy(1.25);
-        } else if (m_activeView && m_activeView->sheets()) {
-            m_activeView->sheets()->zoomBy(1.25);
+        } else if (m_activeView && m_activeView->canvas()) {
+            m_activeView->canvas()->zoomBy(1.25);
         }
     });
     command("view.zoomOut", tr("Zoom Out"), "zoom-out", QKeySequence(Qt::Key_Z), KeyScope::Window, tr("Take the view further away"), [this] {
         if (m_activeView && m_activeView->viewer()) {
             m_activeView->viewer()->zoomBy(0.8);
-        } else if (m_activeView && m_activeView->sheets()) {
-            m_activeView->sheets()->zoomBy(0.8);
+        } else if (m_activeView && m_activeView->canvas()) {
+            m_activeView->canvas()->zoomBy(0.8);
         }
     });
     command("view.orientation", tr("View Orientation"), "view-orientation", QKeySequence(Qt::Key_Space), KeyScope::Graphics,

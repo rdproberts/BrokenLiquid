@@ -1,0 +1,32 @@
+#pragma once
+
+// The pages of a circuit on a sheet canvas: it shows them, and moves what is dragged. Everything else is asked for with signals.
+
+#include "ui/board/SchematicPage.h"
+#include "ui/electrical/SheetCanvas.h"
+
+namespace bl::ui {
+
+class SchematicView : public SheetCanvas {
+    Q_OBJECT
+public:
+    explicit SchematicView(board::BoardDocument* document, QWidget* parent = nullptr);
+
+    board::BoardDocument* document() const { return m_owner.document(); }
+    QUuid page() const { return m_owner.shown(); }
+    void showPage(const QUuid& page);
+    void reveal(const QUuid& component); // the first page it is drawn on, with its symbols selected
+
+signals:
+    void pageShown(const QUuid& page);
+
+private:
+    struct Owner : SchematicPage {
+        Owner(SchematicView& view, board::BoardDocument* document);
+        void activatePage(int index) override;
+        SchematicView& view;
+    };
+    Owner m_owner;
+};
+
+} // namespace bl::ui

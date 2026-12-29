@@ -50,7 +50,12 @@ one value, and a reference for each use.
 **Copies of what is used.** A design opens the same in ten years and on another computer, so it keeps its symbols,
 footprints and bodies, each with the library it came from and what it was called there. "Update from library" compares,
 and changes only what is chosen. A component names its symbol and
-footprint; what the two drawings of a symbol (IEC and ANSI) share is its pins, so the style is a setting of the view.
+footprint; what the two drawings of a symbol (IEC and ANSI) share is its pins, so the style is one setting of the design, for
+all its pages.
+
+**Pages are sheets.** A page has a size, a border and a title block as a sheet of a drawing has, from the same templates
+(`electrical/PageSheet.h`). What the title blocks say is kept once. What is copied from a page is a small design of one page,
+with the parts, symbols and footprints it needs, so that pasting into another board is the same as into this one.
 
 **The outline is one of our sketches**, stored as a part stores its sketches, with dimensions and relations. It can
 be made in the context of an assembly (ADR 0015) and then has the same links as a part's sketch, ordered by feature

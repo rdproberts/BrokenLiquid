@@ -206,16 +206,16 @@ NewDrawingChoice NewDrawingDialog::choice() const {
 
 // --- Sheet Properties -------------------------------------------------------------------------------
 
-SheetPropertiesDialog::SheetPropertiesDialog(const drawing::DrawingModel& model, int sheet, QWidget* parent)
+SheetPropertiesDialog::SheetPropertiesDialog(const drawing::DrawingModel& model, int sheet, QWidget* parent, bool circuit)
     : QDialog(parent), m_name(new QLineEdit(this)), m_paper(new QComboBox(this)), m_portrait(new QComboBox(this)),
       m_scale(new QComboBox(this)), m_format(new QComboBox(this)), m_standard(new QComboBox(this)),
       m_angle(new QComboBox(this)) {
     const drawing::Sheet& s = model.sheets[static_cast<size_t>(sheet)];
-    setWindowTitle(tr("Sheet Properties"));
+    setWindowTitle(circuit ? tr("Page Properties") : tr("Sheet Properties"));
     setMinimumWidth(420);
     auto* layout = new QVBoxLayout(this);
 
-    auto* page = new QGroupBox(tr("This sheet"), this);
+    auto* page = new QGroupBox(circuit ? tr("This page") : tr("This sheet"), this);
     auto* form = new QFormLayout(page);
     m_name->setText(s.name);
     form->addRow(tr("Name"), m_name);
@@ -230,6 +230,7 @@ SheetPropertiesDialog::SheetPropertiesDialog(const drawing::DrawingModel& model,
     fillScales(m_scale, model.standard, s.scale);
     m_scale->setToolTip(tr("For the views without a scale of their own"));
     form->addRow(tr("Scale"), m_scale);
+    form->setRowVisible(m_scale, !circuit);
     m_format->addItem(tr("The standard's"), QString());
     if (s.format) {
         m_format->addItem(tr("Its own"), QStringLiteral("own"));
@@ -241,7 +242,7 @@ SheetPropertiesDialog::SheetPropertiesDialog(const drawing::DrawingModel& model,
     form->addRow(tr("Border and title block"), m_format);
     layout->addWidget(page);
 
-    auto* all = new QGroupBox(tr("The whole drawing"), this);
+    auto* all = new QGroupBox(circuit ? tr("All pages") : tr("The whole drawing"), this);
     auto* allForm = new QFormLayout(all);
     m_standard->addItems({tr("ISO"), tr("ANSI")});
     m_standard->setCurrentIndex(model.standard == DraftingStandard::Ansi ? 1 : 0);
@@ -249,6 +250,7 @@ SheetPropertiesDialog::SheetPropertiesDialog(const drawing::DrawingModel& model,
     m_angle->addItems({tr("First angle"), tr("Third angle")});
     m_angle->setCurrentIndex(model.firstAngle ? 0 : 1);
     allForm->addRow(tr("Projection"), m_angle);
+    allForm->setRowVisible(m_angle, !circuit);
     layout->addWidget(all);
     layout->addWidget(okCancel(this));
 }
@@ -301,7 +303,7 @@ QString keyOf(QString name) { return name.remove(QLatin1Char(' ')).toLower(); }
 } // namespace
 
 TitleBlockDialog::TitleBlockDialog(const drawing::DrawingModel& model, const drawing::Sheet& sheet, const QString& fileName,
-                                   QWidget* parent)
+                                   QWidget* parent, bool circuit)
     : QDialog(parent), m_old(model.properties) {
     setWindowTitle(tr("Edit Title Block"));
     setMinimumWidth(420);
@@ -311,6 +313,9 @@ TitleBlockDialog::TitleBlockDialog(const drawing::DrawingModel& model, const dra
     drawing::DrawingModel bare = model; // what the fields show by themselves
     bare.properties.clear();
     for (const QString& field : drawing::titleFields()) {
+        if (circuit && field == QLatin1String("Material")) {
+            continue;
+        }
         auto* edit = new QLineEdit(this);
         for (const doc::CustomProperty& p : m_old) {
             if (keyOf(p.name) == keyOf(field)) {
@@ -321,8 +326,10 @@ TitleBlockDialog::TitleBlockDialog(const drawing::DrawingModel& model, const dra
         form->addRow(fieldLabel(field), edit);
         m_fields.emplace_back(field, edit);
     }
-    auto* hint = new QLabel(tr("A field left empty shows what the model's own properties say. The rest of the title block "
-                               "(scale, size, sheet number, projection) fills itself in."),
+    auto* hint = new QLabel(circuit ? tr("All pages have the same title block. The page's name, size and number and the name of the file "
+                                         "fill themselves in.")
+                                    : tr("A field left empty shows what the model's own properties say. The rest of the title block "
+                                         "(scale, size, sheet number, projection) fills itself in."),
                             this);
     hint->setObjectName(QStringLiteral("PaneHint"));
     hint->setWordWrap(true);

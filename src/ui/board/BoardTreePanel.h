@@ -19,10 +19,15 @@ public:
     explicit BoardTreePanel(QWidget* parent = nullptr);
 
     void setDocument(board::BoardDocument* document); // null: empty panel
-    void select(const QUuid& id); // a page, a component or a net
+    void select(const QUuid& id); // a page, a component or a net; picked() is not sent. Null: nothing
 
 signals:
+    void pagePicked(const QUuid& page);
+    void componentPicked(const QUuid& component);
+    void componentEditRequested(const QUuid& component);
     void pageAddRequested();
+    void pageEditRequested(const QUuid& page);
+    void pageMoveRequested(const QUuid& page, int by); // so many places down
     void renameRequested(const QUuid& page, const QString& name);
     void deleteRequested(const QUuid& page);
 

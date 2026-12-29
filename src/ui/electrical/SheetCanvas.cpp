@@ -628,7 +628,7 @@ void SheetCanvas::mouseReleaseEvent(QMouseEvent* event) {
         Box2 box;
         box.add(toSheet(m_pressed));
         box.add(toSheet(event->position()));
-        setSelection(inRectangle(box));
+        setSelection(m_owner.chosen(inRectangle(box)));
         move(event->position());
         redraw();
         return;

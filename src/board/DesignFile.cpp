@@ -68,7 +68,8 @@ json settingsJson(const Design& design) {
     return {{"fileId", text(design.fileId)},
             {"units", {{"system", units::systemName(design.units.system)},
                        {"decimals", design.units.decimals},
-                       {"angleDecimals", design.units.angleDecimals}}}};
+                       {"angleDecimals", design.units.angleDecimals}}},
+            {"pages", electrical::toJson(design.drafting)}};
 }
 
 void readSettings(const json& j, Design& design) {
@@ -77,26 +78,81 @@ void readSettings(const json& j, Design& design) {
     design.units.system = units::systemFromName(value<std::string>(u, "system", "mm")).value_or(UnitSystem::Millimetre);
     design.units.decimals = std::clamp(value(u, "decimals", 2), 0, 8);
     design.units.angleDecimals = std::clamp(value(u, "angleDecimals", 2), 0, 6);
+    if (j.contains("pages")) { // the first previews had none
+        design.drafting = electrical::draftingFrom(j.at("pages"));
+    }
+}
+
+json manifestOf() { return {{"format", "BrokenLiquid"}, {"type", "board"}, {"schema", kDesignSchema}, {"app", kVersion}}; }
+
+std::array<json, kEntries.size()> entriesOf(const Design& design) {
+    return {toJson(design.circuit), toJson(design.layout), partsJson(design), settingsJson(design), toJson(design.rules)};
+}
+
+// Nothing about when it was saved: the same design is the same file, and a change shows as the lines it changed.
+json wholeOf(const Design& design) {
+    json all = manifestOf();
+    const auto parts = entriesOf(design);
+    for (std::size_t i = 0; i < kEntries.size(); ++i) {
+        all[kEntries[i]] = parts[i];
+    }
+    for (const auto& [name, model] : design.models.asKeyValueRange()) {
+        all["bodies"][text(name)] = model.toBase64().toStdString();
+    }
+    return all;
+}
+
+bool isBoard(const json& all) {
+    return all.is_object() && value<std::string>(all, "format", {}) == "BrokenLiquid" && value<std::string>(all, "type", {}) == "board";
+}
+
+void read(const json& all, Design& design) {
+    design.circuit = circuitFrom(need(all, "circuit"));
+    if (all.contains("layout")) { // the first previews had none
+        design.layout = layoutFrom(all.at("layout"));
+    }
+    readParts(need(all, "parts"), design);
+    if (all.contains("bodies")) {
+        for (const auto& [name, model] : all.at("bodies").items()) {
+            if (!model.is_string()) {
+                refuse("a 3D model cannot be read");
+            }
+            design.models.insert(QString::fromStdString(name), QByteArray::fromBase64(QByteArray::fromStdString(model.get<std::string>())));
+        }
+    }
+    readSettings(need(all, "settings"), design);
+    if (all.contains("rules")) {
+        design.rules = rulesFrom(all.at("rules"));
+        design.rules.check(&design.circuit.classes);
+    }
 }
 
 } // namespace
 
+QByteArray plainTextOf(const Design& design) { return QByteArray::fromStdString(wholeOf(design).dump(1) + "\n"); }
+
+std::optional<Design> designFrom(const QByteArray& text) {
+    try {
+        const json all = json::parse(text.toStdString());
+        if (isBoard(all) && value(all, "schema", 0) == kDesignSchema) {
+            Design design;
+            read(all, design);
+            return design;
+        }
+    } catch (const std::exception& e) {
+        spdlog::warn("not a circuit to paste: {}", e.what());
+    }
+    return {};
+}
+
 bool saveDesign(const Design& design, const QString& path, QString* error, const QByteArray& thumbnail, bool plainText) {
-    json manifest{{"format", "BrokenLiquid"}, {"type", "board"}, {"schema", kDesignSchema}, {"app", kVersion}};
-    const std::array<json, kEntries.size()> parts{toJson(design.circuit), toJson(design.layout), partsJson(design),
-                                                 settingsJson(design), toJson(design.rules)};
     if (plainText) {
-        // Nothing about when it was saved: the same design is the same file, and a change shows as the lines it changed.
-        for (std::size_t i = 0; i < kEntries.size(); ++i) {
-            manifest[kEntries[i]] = parts[i];
-        }
-        for (const auto& [name, model] : design.models.asKeyValueRange()) {
-            manifest["bodies"][text(name)] = model.toBase64().toStdString();
-        }
-        if (!doc::writeFileSafely(path, QByteArray::fromStdString(manifest.dump(1) + "\n"), error)) {
+        if (!doc::writeFileSafely(path, plainTextOf(design), error)) {
             return false;
         }
     } else {
+        json manifest = manifestOf();
+        const auto parts = entriesOf(design);
         manifest["build"] = kBuildId;
         manifest["saved"] = text(QDateTime::currentDateTimeUtc().toString(Qt::ISODate));
         doc::ArchiveEntries entries{{QStringLiteral("manifest.json"), QByteArray::fromStdString(manifest.dump(2))}};
@@ -157,7 +213,7 @@ LoadedDesign loadDesign(const QString& path) {
                 }
             }
         }
-        if (!all.is_object() || value<std::string>(all, "format", {}) != "BrokenLiquid" || value<std::string>(all, "type", {}) != "board") {
+        if (!isBoard(all)) {
             out.error = other;
             return out;
         }
@@ -166,24 +222,7 @@ LoadedDesign loadDesign(const QString& path) {
                             .arg(fileName, string(all, "app"));
             return out;
         }
-        out.design.circuit = circuitFrom(need(all, "circuit"));
-        if (all.contains("layout")) { // the first previews had none
-            out.design.layout = layoutFrom(all.at("layout"));
-        }
-        readParts(need(all, "parts"), out.design);
-        if (all.contains("bodies")) {
-            for (const auto& [name, model] : all.at("bodies").items()) {
-                if (!model.is_string()) {
-                    refuse("a 3D model cannot be read");
-                }
-                out.design.models.insert(QString::fromStdString(name), QByteArray::fromBase64(QByteArray::fromStdString(model.get<std::string>())));
-            }
-        }
-        readSettings(need(all, "settings"), out.design);
-        if (all.contains("rules")) {
-            out.design.rules = rulesFrom(all.at("rules"));
-            out.design.rules.check(&out.design.circuit.classes);
-        }
+        read(all, out.design);
     } catch (const std::exception& e) {
         out.error = QObject::tr("%1 could not be read: %2").arg(fileName, doc::readProblem(e));
         return out;

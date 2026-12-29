@@ -9,7 +9,7 @@
 #include "core/SharedBlocks.h"
 #include "core/Units.h"
 #include "core/UndoHistory.h"
-#include "electrical/Symbol.h"
+#include "electrical/PageSheet.h"
 
 #include <QByteArray>
 #include <QImage>
@@ -25,6 +25,7 @@ struct LibraryPart; // Component.h
 struct Design {
     Units units;
     QUuid fileId = QUuid::createUuid();
+    electrical::Drafting drafting; // of all pages
     Circuit circuit;
     Layout layout;
     Rules rules = startingRules();
@@ -64,8 +65,10 @@ struct NamedNet {
 };
 QList<NamedNet> netsByName(const Circuit& circuit); // as people sort them: D2 before D10
 
-// What is drawn on a page, in millimetres.
+// What is drawn on a page, in millimetres. The texts of symbols are things of their own: see electrical::textId.
 std::vector<drawing::Item> itemsOf(const Design& design, const Page& page, electrical::SymbolStyle style);
+// The same on its paper, with border and title block. `page` counts from 0.
+drawing::Display displayOf(const Design& design, int page, const QString& fileName);
 // The first page that has something on it, as large as that, its longer side `pixels` long. Null if none has.
 QImage pictureOf(const Design& design, int pixels);
 QByteArray thumbnailOf(const Design& design); // the same as a small PNG; empty if there is nothing

@@ -6,13 +6,15 @@
 //   layout.json      layers, where the parts stand, copper, drawings, keep-outs
 //   parts.json       the copies of components, symbols and footprints the design uses
 //   bodies/...       and of their 3D models, each as its own file
-//   settings.json    the file's id and units
+//   settings.json    the file's id, its units, and how its pages are drawn
 //   rules.json       distances and widths, by class and layer
 // or all of it as one text file, for version control (ADR 0017).
 
 #include "board/Design.h"
 
 #include <QByteArray>
+
+#include <optional>
 
 namespace bl::board {
 
@@ -31,5 +33,9 @@ struct LoadedDesign {
     Design design; // its nets are those of the file: settle() works them out
 };
 LoadedDesign loadDesign(const QString& path);
+
+// The design as a text file has it, for the clipboard.
+QByteArray plainTextOf(const Design& design);
+std::optional<Design> designFrom(const QByteArray& text); // nothing: this is no design
 
 } // namespace bl::board
