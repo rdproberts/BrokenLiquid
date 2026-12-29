@@ -2,8 +2,8 @@ name: Mac packages
 # "Mac packages · mac-version · <why>" (docs/RELEASING.md, Names): what was typed, or the pushed commit.
 run-name: Mac packages · ${{ github.ref_name }} · ${{ inputs.why || github.event.head_commit.message }}
 
-# Builds BrokenLiquid for Macs with Apple silicon, runs its tests, and keeps pictures of the app with the
-# run. No disk image yet (docs/MAC.md). By hand, or for every push to mac-version while the Mac version is being made.
+# Builds BrokenLiquid for Macs with Apple silicon, runs its tests, and keeps the disk image and pictures of the
+# app with the run. By hand, or for every push to mac-version while the Mac version is being made.
 # The first run builds Qt and OCCT from source, which takes an hour or two.
 on:
   push:
@@ -110,6 +110,25 @@ jobs:
             build/mac-release/pictures/*.png
             build/mac-release/pictures/*.txt
             build/mac-release/tests.txt
+
+      # Also runs the packaged programs from the disk image.
+      - name: Make the app and the disk image
+        id: package
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        timeout-minutes: 20
+        run: bash scripts/mac/package.sh --no-build "$PRESET"
+
+      - name: Upload the disk image
+        if: ${{ !cancelled() && steps.package.outcome == 'success' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: packages-mac
+          if-no-files-found: error
+          path: |
+            build/package-mac/BrokenLiquid-arm64.dmg
+            build/package-mac/SHA256SUMS.txt
+            build/package-mac/window.png
+            build/package-mac/symbols/
 
       - name: Upload logs on failure
         if: failure()
