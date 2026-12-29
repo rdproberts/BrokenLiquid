@@ -535,7 +535,7 @@ bool Interpreter::start(QString* error) {
         return false;
     }
     useModule();
-    const std::filesystem::path home = paths::executableDir() / "python";
+    const std::filesystem::path home = paths::resourcesDir() / "python";
     const std::filesystem::path library = home / ("python" + std::to_string(PY_MAJOR_VERSION) + std::to_string(PY_MINOR_VERSION) + ".zip");
     if (!std::filesystem::exists(library)) {
         *error = QStringLiteral("Python's library is missing: %1").arg(QString::fromStdWString(library.wstring()));

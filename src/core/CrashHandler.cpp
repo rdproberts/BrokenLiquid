@@ -151,13 +151,21 @@ void onPureCall() { reportHere("a pure virtual function was called"); }
 #ifndef _WIN32
 namespace {
 
-// Linux: a crash writes BrokenLiquid-<timestamp>.crash, the signal and where it happened (the stack),
+// Linux and macOS: a crash writes BrokenLiquid-<timestamp>.crash, the signal and where it happened (the stack),
 // and then ends as it would have (with a core dump, where those are kept). Only what may be done in a
 // signal handler is done there: what it needs is ready before.
 char g_dumpDir[4096] = {};
 char g_what[512] = {};          // why terminate() was called
 volatile std::sig_atomic_t g_crashing = 0;
 constexpr int kFaults[] = {SIGSEGV, SIGBUS, SIGILL, SIGFPE, SIGABRT};
+
+const char* nameOf(int signal) { // "SEGV"
+#ifdef __APPLE__
+    return sys_signame[signal];
+#else
+    return sigabbrev_np(signal);
+#endif
+}
 
 void put(int fd, const char* text) {
     for (std::size_t left = std::strlen(text); left > 0;) {
@@ -185,7 +193,7 @@ void onFault(int signal, siginfo_t* info, void*) {
                   t.tm_mday, t.tm_hour, t.tm_min, t.tm_sec);
     if (const int fd = ::open(file, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644); fd >= 0) {
         char line[256];
-        std::snprintf(line, sizeof line, "BrokenLiquid crashed: signal %d (%s), address %p\n", signal, sigabbrev_np(signal),
+        std::snprintf(line, sizeof line, "BrokenLiquid crashed: signal %d (%s), address %p\n", signal, nameOf(signal),
                       info ? info->si_addr : nullptr);
         put(fd, line);
         if (g_what[0]) {

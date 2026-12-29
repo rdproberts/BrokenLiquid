@@ -106,7 +106,7 @@ occ::handle<Font_FTFont> fontWith(char32_t ch, bool bold, bool italic) {
         }
     }
     static const std::set<std::string> installed = installedFamilies();
-    for (const char* family : {"Segoe UI", "Segoe UI Symbol", "Segoe UI Historic", "Segoe UI Emoji", "Arial Unicode MS", "DejaVu Sans",
+    for (const char* family : {"Segoe UI", "Segoe UI Symbol", "Segoe UI Historic", "Segoe UI Emoji", "Arial Unicode MS", "Apple Symbols", "DejaVu Sans",
                                "Noto Sans", "Noto Sans Symbols", "Noto Sans Symbols2", "Noto Emoji", "FreeSans"}) {
         if (!installed.contains(family)) {
             continue;

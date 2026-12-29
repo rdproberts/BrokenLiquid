@@ -5,6 +5,7 @@
 #include "drawing/Output.h"
 #include "ui/CurveCommand.h"
 #include "ui/Icons.h"
+#include "ui/KeyNames.h"
 #include "ui/PrimitiveCommand.h"
 #include "ui/SheetMetalCommand.h"
 #include "ui/FaceEditCommand.h"
@@ -469,7 +470,7 @@ void FeatureTreePanel::showFeatureMenu(QTreeWidgetItem* item, const QPoint& glob
     rollEnd->setEnabled(model.rollback >= 0);
     menu.addSeparator();
     QAction* remove = menu.addAction(tr("Delete"));
-    remove->setShortcut(QKeySequence::Delete);
+    remove->setShortcut(kDeleteKey);
     const bool suppressed = f->suppressed;
     QAction* chosen = menu.exec(globalPos);
     if (!chosen) {
@@ -568,7 +569,7 @@ void FeatureTreePanel::showContextMenu(const QPoint& pos) {
         QAction* toggle = menu.addAction(sketch->visible ? tr("Hide") : tr("Show"));
         menu.addSeparator();
         QAction* remove = menu.addAction(tr("Delete"));
-        remove->setShortcut(QKeySequence::Delete);
+        remove->setShortcut(kDeleteKey);
         const bool visible = sketch->visible;
         QAction* chosen = menu.exec(m_tree->viewport()->mapToGlobal(pos));
         if (chosen == edit) {
@@ -603,7 +604,7 @@ void FeatureTreePanel::showContextMenu(const QPoint& pos) {
     QAction* color = menu.addAction(tr("Appearance…"));
     menu.addSeparator();
     QAction* remove = menu.addAction(tr("Delete"));
-    remove->setShortcut(QKeySequence::Delete);
+    remove->setShortcut(kDeleteKey);
 
     QAction* chosen = menu.exec(m_tree->viewport()->mapToGlobal(pos));
     if (chosen == rename) {
@@ -621,15 +622,15 @@ bool FeatureTreePanel::eventFilter(QObject* watched, QEvent* event) {
     if (watched == m_tree && event->type() == QEvent::KeyPress) { // the inline editor gets its own keys
         const auto* key = static_cast<QKeyEvent*>(event);
         const QList<QUuid> ids = selectedBodies();
-        if (!ids.isEmpty() && key->key() == Qt::Key_Delete) {
+        if (!ids.isEmpty() && deletes(*key)) {
             emit deleteRequested(ids);
             return true;
         }
-        if (const QUuid sid = selectedSketch(); !sid.isNull() && key->key() == Qt::Key_Delete) {
+        if (const QUuid sid = selectedSketch(); !sid.isNull() && deletes(*key)) {
             emit sketchDeleteRequested(sid);
             return true;
         }
-        if (const QUuid fid = selectedFeature(); !fid.isNull() && key->key() == Qt::Key_Delete) {
+        if (const QUuid fid = selectedFeature(); !fid.isNull() && deletes(*key)) {
             emit featureDeleteRequested(fid);
             return true;
         }

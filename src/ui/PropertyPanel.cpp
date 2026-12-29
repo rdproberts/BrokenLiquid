@@ -1,6 +1,7 @@
 #include "ui/PropertyPanel.h"
 
 #include "ui/Icons.h"
+#include "ui/KeyNames.h"
 #include "ui/Theme.h"
 
 #include <QAbstractSpinBox>
@@ -26,8 +27,8 @@ namespace bl::ui {
 
 LengthField::LengthField(QWidget* parent) : QLineEdit(parent) {
     setObjectName(QStringLiteral("LengthField"));
-    setToolTip(tr("Type a value with or without units (20, 20mm, 1in, =40/2).\n"
-                  "Mouse wheel steps the value; hold Ctrl for fine steps."));
+    setToolTip(keyNames(tr("Type a value with or without units (20, 20mm, 1in, =40/2).\n"
+                  "Mouse wheel steps the value; hold Ctrl for fine steps.")));
     connect(this, &QLineEdit::returnPressed, this, &LengthField::commit);
     refresh();
 }
@@ -327,7 +328,7 @@ PropertyPanel::PropertyPanel(QWidget* parent)
     m_cancel->setObjectName(QStringLiteral("PanelCancel"));
     m_ok->setText(QStringLiteral("✔"));
     m_cancel->setText(QStringLiteral("✖"));
-    m_ok->setToolTip(tr("OK (Enter; Ctrl+Enter while typing in a box)"));
+    m_ok->setToolTip(keyNames(tr("OK (Enter; Ctrl+Enter while typing in a box)")));
     m_cancel->setToolTip(tr("Cancel (Esc)"));
     m_ok->setAccessibleName(tr("OK"));
     m_cancel->setAccessibleName(tr("Cancel"));

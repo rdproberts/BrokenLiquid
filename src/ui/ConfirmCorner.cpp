@@ -1,5 +1,7 @@
 #include "ui/ConfirmCorner.h"
 
+#include "ui/KeyNames.h"
+
 #include <QCursor>
 #include <QEvent>
 #include <QHBoxLayout>
@@ -20,7 +22,7 @@ ConfirmCorner::ConfirmCorner(QWidget* viewport)
     m_cancel->setObjectName(QStringLiteral("CornerCancel"));
     m_ok->setText(QStringLiteral("✔"));
     m_cancel->setText(QStringLiteral("✖"));
-    m_ok->setToolTip(tr("OK (Enter; Ctrl+Enter while typing in a box)"));
+    m_ok->setToolTip(keyNames(tr("OK (Enter; Ctrl+Enter while typing in a box)")));
     m_cancel->setToolTip(tr("Cancel (Esc)"));
     m_ok->setAccessibleName(tr("OK"));
     m_cancel->setAccessibleName(tr("Cancel"));

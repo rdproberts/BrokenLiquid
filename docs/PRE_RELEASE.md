@@ -14,11 +14,10 @@ unsigned, without ARM64 packages (never run on real hardware) and without a Mac 
 - **A clean machine** (RELEASING.md step 5). Its packages were tried on the development PC, in Ubuntu
   under WSL and on GitHub's machines, not on a Windows PC or a Linux desktop that never had BrokenLiquid.
 
-**macOS** comes after it, once there is a Mac to try it on: a hosted runner can build it, but nobody
-would have seen it run. To do: build presets and library triplets for Apple silicon and Intel, the
-places that know only Windows and Linux (3D mouse input, the update's target, crash reports, the
-window handed to the 3D view), menus and shortcuts as a Mac has them, an app bundle in a `.dmg` with
-file types and icons, signing and notarising it, and the update of an installed copy.
+**macOS** comes after it. The version for Apple silicon is being made on the branch `mac-version`, and tried on
+a real Mac there before it goes any further. [MAC.md](MAC.md) has what is done, what to test and what is
+missing: an app bundle in a `.dmg` with file types and icons, 3D mice, signing and notarising, and the
+update of an installed copy.
 
 ## 1. Needed for 1.0
 

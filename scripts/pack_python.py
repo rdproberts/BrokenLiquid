@@ -3,7 +3,7 @@
     python pack_python.py <tools/python3 of vcpkg> <folder>
 
 <folder>/python3xx.zip  the standard library, compiled, without its tests, IDLE, Tk and installers
-<folder>/DLLs           its binary modules and the libraries they use (on Linux the lib-dynload modules)
+<folder>/DLLs           its binary modules and the libraries they use (on Linux and macOS the lib-dynload modules)
 <folder>/LICENSE.txt    Python's licence
 """
 
@@ -22,6 +22,8 @@ LEFT_OUT = {
 }
 FILES_LEFT_OUT = {"antigravity.py", "pty.py", "this.py", "tty.py", "turtle.py", "_aix_support.py",
                   "_android_support.py", "_apple_support.py", "_ios_support.py", "_osx_support.py"}
+if sys.platform == "darwin":
+    FILES_LEFT_OUT.remove("_osx_support.py")  # sysconfig reads it there
 
 
 def main(source, target):
@@ -30,7 +32,7 @@ def main(source, target):
         library = os.path.join(source, "Lib")
         binaries = os.path.join(source, "DLLs")
         kinds = (".pyd", ".dll")
-    else:  # Linux: <prefix>/tools/python3 next to <prefix>/lib/python3.x and its lib-dynload
+    else:  # Linux and macOS: <prefix>/tools/python3 next to <prefix>/lib/python3.x and its lib-dynload
         library = os.path.join(source, "..", "..", "lib", "python" + version)
         binaries = os.path.join(library, "lib-dynload")
         kinds = (".so",)
@@ -57,7 +59,9 @@ def main(source, target):
     for file in sorted(os.listdir(binaries)):
         if file.lower().endswith(kinds):
             shutil.copyfile(os.path.join(binaries, file), os.path.join(target, "DLLs", file))
-    if kinds == (".so",):
+    if sys.platform == "darwin":
+        bundle_mac_libraries(os.path.join(library, "..", ".."), os.path.join(target, "DLLs"))
+    elif kinds == (".so",):
         bundle_libraries(os.path.join(library, "..", ".."), os.path.join(target, "DLLs"))
     licence = os.path.join(source, "..", "..", "share", "python3", "copyright")
     if os.path.isfile(licence):
@@ -86,6 +90,34 @@ def bundle_libraries(prefix, folder):
             todo.append(name)
     for name in sorted(os.listdir(folder)):
         subprocess.run([patchelf, "--set-rpath", "$ORIGIN", os.path.join(folder, name)], check=True)
+
+
+def bundle_mac_libraries(prefix, folder):
+    """macOS: the same with its own tools. What is found by a full path outside `prefix` is the system's.
+    Changing a file breaks its signature, and Apple silicon runs nothing unsigned: each is signed again,
+    for this machine only ("-"), as the linker does."""
+    libraries = os.path.join(prefix, "lib")
+    todo = sorted(os.listdir(folder))
+    seen = set(todo)
+    while todo:
+        name = todo.pop()
+        file = os.path.join(folder, name)
+        os.chmod(file, 0o755)
+        lines = subprocess.run(["otool", "-L", file], check=True, capture_output=True, text=True).stdout.splitlines()[1:]
+        changes = ["-id", "@loader_path/" + name] if name.endswith(".dylib") else []
+        for needed in (line.split(" (")[0].strip() for line in lines):
+            base = os.path.basename(needed)
+            source = os.path.join(libraries, base)
+            if base == name or not os.path.exists(source):
+                continue
+            changes += ["-change", needed, "@loader_path/" + base]
+            if base not in seen:
+                seen.add(base)
+                shutil.copyfile(os.path.realpath(source), os.path.join(folder, base))
+                todo.append(base)
+        if changes:
+            subprocess.run(["install_name_tool", *changes, file], check=True, stderr=subprocess.DEVNULL)
+        subprocess.run(["codesign", "--force", "--sign", "-", file], check=True, stderr=subprocess.DEVNULL)
 
 
 if __name__ == "__main__":

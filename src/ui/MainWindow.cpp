@@ -79,6 +79,7 @@
 #include "ui/CurveCommand.h"
 #include "ui/RibDomeCommand.h"
 #include "ui/JointCommand.h"
+#include "ui/KeyNames.h"
 #include "ui/ThreadCommand.h"
 #include "ui/EmbossCommand.h"
 #include "ui/ShellCommand.h"
@@ -371,7 +372,7 @@ MainWindow::MainWindow(QWidget* parent)
             m_activeView->corner()->moveToCursor();
         }
     });
-    key(QKeySequence(QKeySequence::Delete), [this] {
+    key(QKeySequence(kDeleteKey), [this] {
         if (m_command) {
             m_command->deletePressed();
         }
@@ -402,7 +403,7 @@ Units MainWindow::units() const { return m_activeView ? m_activeView->base()->un
 
 void MainWindow::showStatus(const QString& text, int ms) {
     m_said.setRemainingTime(text.isEmpty() ? 0 : ms);
-    statusBar()->showMessage(text, ms);
+    statusBar()->showMessage(keyNames(text), ms);
 }
 
 void MainWindow::refuse(const QString& text, int ms) {
@@ -600,7 +601,12 @@ void MainWindow::registerCommands() {
             showStatus(tr("Undo: %1").arg(label));
         }
     });
-    command("edit.redo", tr("Redo"), "redo", QKeySequence(Qt::CTRL | Qt::Key_Y), tr("Redo the last undone change"),
+#ifdef Q_OS_MACOS // what redoes there, and keys the system does not take for itself
+    const QKeySequence redoKeys(Qt::CTRL | Qt::SHIFT | Qt::Key_Z), previousKeys(Qt::CTRL | Qt::ALT | Qt::Key_Z), nextKeys(Qt::META | Qt::Key_Tab);
+#else
+    const QKeySequence redoKeys(Qt::CTRL | Qt::Key_Y), previousKeys(Qt::CTRL | Qt::SHIFT | Qt::Key_Z), nextKeys(Qt::CTRL | Qt::Key_Tab);
+#endif
+    command("edit.redo", tr("Redo"), "redo", redoKeys, tr("Redo the last undone change"),
             [this] {
                 if (m_command && m_command->handlesUndo()) {
                     m_command->redo();
@@ -636,7 +642,7 @@ void MainWindow::registerCommands() {
             });
     command("tools.options", tr("Options…"), "options", QKeySequence(), tr("Application and document settings"),
             [this] { showOptions(); });
-    command("window.next", tr("Next Document"), "pane-files", QKeySequence(Qt::CTRL | Qt::Key_Tab),
+    command("window.next", tr("Next Document"), "pane-files", nextKeys,
             tr("Switch to the next open document"), [this] {
                 if (m_documents->count() > 1) {
                     m_documents->setCurrentIndex((m_documents->currentIndex() + 1) % m_documents->count());
@@ -659,7 +665,7 @@ void MainWindow::registerCommands() {
                     s.armZoomArea();
                     showStatus(tr("Drag a rectangle around the area to zoom into."));
                 }));
-    command("view.previous", tr("Previous View"), "view-previous", QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_Z),
+    command("view.previous", tr("Previous View"), "view-previous", previousKeys,
             tr("Go back to the previous view orientation and zoom"),
             onEither(
                 [this](render::OcctViewer& v) {
@@ -1232,6 +1238,14 @@ void MainWindow::buildMenus() {
     help->addMenu(tutorials);
     addAll(help, {"help.keys", "help.python", "help.assistant", nullptr, "help.graphics", "help.logs", "help.report", nullptr, "help.updates",
                   "help.about"});
+
+    // On a Mac these three are in the menu with the program's name; nothing moves elsewhere.
+    for (const QMenu* menu : menuBar()->findChildren<QMenu*>()) {
+        menu->menuAction()->setMenuRole(QAction::NoRole); // "Cut" is no Edit > Cut
+    }
+    r.action(QStringLiteral("help.about"))->setMenuRole(QAction::AboutRole);
+    r.action(QStringLiteral("tools.options"))->setMenuRole(QAction::PreferencesRole);
+    r.action(QStringLiteral("file.exit"))->setMenuRole(QAction::QuitRole);
 }
 
 void MainWindow::buildQuickAccess() {
@@ -1254,7 +1268,7 @@ void MainWindow::buildQuickAccess() {
     // Command search (PLAN.md 7.6: Ctrl+K)
     m_search = new QLineEdit(bar);
     m_search->setObjectName(QStringLiteral("CommandSearch"));
-    m_search->setPlaceholderText(tr("Search commands  (Ctrl+K)"));
+    m_search->setPlaceholderText(keyNames(tr("Search commands  (Ctrl+K)")));
     m_search->setAccessibleName(tr("Search commands"));
     m_search->setClearButtonEnabled(true);
     m_search->setFixedWidth(260);

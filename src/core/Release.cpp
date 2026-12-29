@@ -25,6 +25,8 @@ UpdateTarget nativeUpdateTarget() {
     }
     return UpdateTarget::WindowsX64;
 #endif
+#elif defined(__APPLE__)
+    return UpdateTarget::MacArm64;
 #elif defined(__aarch64__)
     return UpdateTarget::LinuxArm64;
 #else
@@ -42,6 +44,8 @@ const char* installerName(UpdateTarget target) {
             return "BrokenLiquid-x86_64.AppImage";
         case UpdateTarget::LinuxArm64:
             return "BrokenLiquid-aarch64.AppImage";
+        case UpdateTarget::MacArm64:
+            return "BrokenLiquid-arm64.dmg";
     }
     return "";
 }

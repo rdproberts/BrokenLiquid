@@ -1,6 +1,7 @@
 #include "kernel/MeshImport.h"
 
 #include "core/CheckSum.h"
+#include "core/ReadNumber.h"
 #include "kernel/MeshSolid.h"
 
 #include <BRepBuilderAPI_MakeShapeOnMesh.hxx>
@@ -181,7 +182,7 @@ bool parseDouble(std::string_view text, double& value) {
     if (!text.empty() && text.front() == '+') {
         text.remove_prefix(1);
     }
-    const auto [end, ec] = std::from_chars(text.data(), text.data() + text.size(), value);
+    const auto [end, ec] = readNumber(text.data(), text.data() + text.size(), value);
     return ec == std::errc() && end != text.data();
 }
 

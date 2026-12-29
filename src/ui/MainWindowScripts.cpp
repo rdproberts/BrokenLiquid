@@ -194,7 +194,12 @@ void MainWindow::registerScriptCommands() {
         s.tooltip = tip;
         m_registry->add(s, std::move(fn));
     };
-    command("tools.console", tr("Python Console"), "console", QKeySequence(Qt::CTRL | Qt::Key_QuoteLeft),
+#ifdef Q_OS_MACOS // Cmd+` goes through the windows there
+    const QKeySequence consoleKeys(Qt::META | Qt::Key_QuoteLeft);
+#else
+    const QKeySequence consoleKeys(Qt::CTRL | Qt::Key_QuoteLeft);
+#endif
+    command("tools.console", tr("Python Console"), "console", consoleKeys,
             tr("Type Python statements that work on the open documents"), [this] { showConsole(!m_consoleDock->isVisible()); });
     command("tools.runScript", tr("Run Script…"), "run-script", QKeySequence(), tr("Run a Python script file"), [this] { runScript(); });
     command("tools.runAgain", tr("Run Script Again"), "run-script", QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_R),

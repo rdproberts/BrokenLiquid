@@ -6,6 +6,13 @@
 #include <psapi.h>
 #else
 #include <ctime>
+#ifdef __APPLE__
+#include <mach/mach.h>
+#include <pthread.h>
+#include <sys/sysctl.h>
+#include <sys/time.h>
+#include <unistd.h>
+#endif
 #endif
 
 namespace bl::process {
@@ -21,6 +28,16 @@ double secondsSinceStart() {
         return (static_cast<unsigned long long>(t.dwHighDateTime) << 32) | t.dwLowDateTime;
     };
     return static_cast<double>(ticks(now) - ticks(created)) * 1e-7;
+#elif defined(__APPLE__)
+    kinfo_proc process{};
+    size_t size = sizeof process;
+    int which[] = {CTL_KERN, KERN_PROC, KERN_PROC_PID, getpid()};
+    timeval now{};
+    if (sysctl(which, 4, &process, &size, nullptr, 0) != 0 || size == 0 || gettimeofday(&now, nullptr) != 0) {
+        return 0.0;
+    }
+    const timeval& start = process.kp_proc.p_starttime;
+    return static_cast<double>(now.tv_sec - start.tv_sec) + 1e-6 * static_cast<double>(now.tv_usec - start.tv_usec);
 #else
     return 0.0;
 #endif
@@ -55,6 +72,13 @@ MemoryUse memoryUse() {
                              sizeof counters)) {
         use.workingSetMB = static_cast<double>(counters.WorkingSetSize) / (1024.0 * 1024.0);
         use.privateMB = static_cast<double>(counters.PrivateUsage) / (1024.0 * 1024.0);
+    }
+#elif defined(__APPLE__)
+    task_vm_info_data_t info{};
+    mach_msg_type_number_t count = TASK_VM_INFO_COUNT;
+    if (task_info(mach_task_self(), TASK_VM_INFO, reinterpret_cast<task_info_t>(&info), &count) == KERN_SUCCESS) {
+        use.workingSetMB = static_cast<double>(info.resident_size) / (1024.0 * 1024.0);
+        use.privateMB = static_cast<double>(info.phys_footprint) / (1024.0 * 1024.0); // what Activity Monitor shows
     }
 #endif
     return use;
@@ -96,6 +120,14 @@ double threadSeconds(std::thread::native_handle_type thread) {
     }
     const auto ticks = [](const FILETIME& t) { return static_cast<double>((static_cast<unsigned long long>(t.dwHighDateTime) << 32) | t.dwLowDateTime); };
     return (ticks(kernel) + ticks(user)) * 1e-7;
+#elif defined(__APPLE__)
+    thread_basic_info_data_t info{};
+    mach_msg_type_number_t count = THREAD_BASIC_INFO_COUNT;
+    if (thread_info(pthread_mach_thread_np(thread), THREAD_BASIC_INFO, reinterpret_cast<thread_info_t>(&info), &count) != KERN_SUCCESS) {
+        return 0.0;
+    }
+    const auto seconds = [](const time_value_t& t) { return static_cast<double>(t.seconds) + 1e-6 * static_cast<double>(t.microseconds); };
+    return seconds(info.user_time) + seconds(info.system_time);
 #else
     clockid_t clock{};
     timespec t{};

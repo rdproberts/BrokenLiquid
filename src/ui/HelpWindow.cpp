@@ -1,5 +1,6 @@
 #include "ui/HelpWindow.h"
 
+#include "ui/KeyNames.h"
 #include "ui/Theme.h"
 
 #include <QAbstractTextDocumentLayout>
@@ -132,7 +133,7 @@ HelpWindow::HelpWindow(std::vector<Page> pages, QWidget* parent) : QWidget(paren
     column->setSpacing(0);
     m_find = new QLineEdit(right);
     m_find->setObjectName(QStringLiteral("HelpFind"));
-    m_find->setPlaceholderText(tr("Find in this page (Ctrl+F)"));
+    m_find->setPlaceholderText(keyNames(tr("Find in this page (Ctrl+F)")));
     m_find->setClearButtonEnabled(true);
     m_text = new QTextBrowser(right);
     m_text->setObjectName(QStringLiteral("HelpText"));
@@ -181,7 +182,7 @@ void HelpWindow::load(int page) {
         return;
     }
     m_shown = page;
-    m_text->setMarkdown(m_pages[page].markdown());
+    m_text->setMarkdown(keyNames(m_pages[page].markdown()));
     decorate(*m_text->document());
     m_text->moveCursor(QTextCursor::Start);
     m_text->verticalScrollBar()->setValue(0);

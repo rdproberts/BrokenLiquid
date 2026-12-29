@@ -117,6 +117,7 @@ private:
     void updateTabs();
     void setPlacement(double scale, QPointF origin);
     void rememberPlacement();
+    void zoomAt(const QPointF& at, double factor); // what is there stays there
     void renderSheet();
     void move(QPointF pixel);
     void drag(QPointF pixel);

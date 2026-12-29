@@ -161,6 +161,20 @@ std::vector<Handler> slicers() {
     });
     std::ranges::stable_partition(result, &Handler::slicer);
     result.insert(result.begin(), Handler{{}, openWithDefault});
+#elif defined(Q_OS_MACOS)
+    // Finder does not say which programs open a file type without its own API: those whose name says so.
+    for (const QString& folder : {QStringLiteral("/Applications"), QDir::home().filePath(QStringLiteral("Applications"))}) {
+        for (const QString& program : QDir(folder).entryList({QStringLiteral("*.app")}, QDir::Dirs | QDir::NoDotAndDotDot, QDir::Name)) {
+            if (const QString name = program.chopped(4); saysSlicer(name)) {
+                result.push_back({name, [path = QDir(folder).filePath(program)](const QString& file) {
+                    return QProcess::startDetached(QStringLiteral("/usr/bin/open"), {QStringLiteral("-a"), path, file});
+                }, true});
+            }
+        }
+    }
+    result.insert(result.begin(), Handler{{}, [](const QString& path) {
+        return QProcess::startDetached(QStringLiteral("/usr/bin/open"), {path});
+    }});
 #else
     result = desktopHandlers(QStandardPaths::standardLocations(QStandardPaths::ApplicationsLocation));
     for (Handler& h : result) h.slicer = saysSlicer(h.name);

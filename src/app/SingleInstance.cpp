@@ -15,7 +15,7 @@ constexpr char kEnd = '\x04'; // after the last file
 }
 
 SingleInstance::SingleInstance(QObject* parent) : QObject(parent) {
-    m_name = QStringLiteral("BrokenLiquid-%1").arg(qEnvironmentVariable("USERNAME", QStringLiteral("user")));
+    m_name = QStringLiteral("BrokenLiquid-%1").arg(qEnvironmentVariable("USERNAME", qEnvironmentVariable("USER", QStringLiteral("user"))));
 }
 
 bool SingleInstance::forwardToRunningInstance(const QStringList& files, int waitMs) {

@@ -31,6 +31,7 @@
 
 #include <QApplication>
 #include <QMouseEvent>
+#include <QNativeGestureEvent>
 #include <QOpenGLContext>
 #include <QOpenGLFunctions>
 #include <QSurfaceFormat>
@@ -105,7 +106,7 @@ Aspect_Drawable currentNativeWindow(QWidget* widget) {
 
 // The OpenGL context Qt has made current, as the viewer takes it; null when there is none it can use.
 Aspect_RenderingContext currentRenderingContext() {
-#ifdef _WIN32
+#if defined(_WIN32) || defined(__APPLE__)
     Handle(OpenGl_Context) wrapped = new OpenGl_Context();
     return wrapped->Init(true) ? wrapped->RenderingContext() : nullptr;
 #else
@@ -114,6 +115,16 @@ Aspect_RenderingContext currentRenderingContext() {
     const QOpenGLContext* const context = QOpenGLContext::currentContext();
     const auto* const glx = context ? context->nativeInterface<QNativeInterface::QGLXContext>() : nullptr;
     return glx ? reinterpret_cast<Aspect_RenderingContext>(glx->nativeContext()) : nullptr;
+#endif
+}
+
+// macOS has OpenGL up to 4.1, and past 2.1 the core profile only, without wide lines: there the patched
+// library draws them as strips (cmake/ports/opencascade). BL_GL_CORE=1 is for trying that elsewhere.
+bool usesCoreProfile() {
+#ifdef __APPLE__
+    return true;
+#else
+    return qEnvironmentVariableIntValue("BL_GL_CORE") != 0;
 #endif
 }
 
@@ -186,10 +197,15 @@ OcctViewer::OcctViewer(QWidget* parent) : QOpenGLWidget(parent) {
     QSurfaceFormat format;
     format.setDepthBufferSize(24);
     format.setStencilBufferSize(8);
-    format.setVersion(4, 5);
-    // Compatibility, not core: core profiles reject line widths above 1 px, and sketch geometry
-    // and highlighted edges need thicker lines.
-    format.setProfile(QSurfaceFormat::CompatibilityProfile);
+    if (usesCoreProfile()) {
+        format.setVersion(4, 1);
+        format.setProfile(QSurfaceFormat::CoreProfile);
+    } else {
+        // Compatibility, not core: core profiles reject line widths above 1 px, and sketch geometry
+        // and highlighted edges need thicker lines.
+        format.setVersion(4, 5);
+        format.setProfile(QSurfaceFormat::CompatibilityProfile);
+    }
     setFormat(format);
 }
 
@@ -295,6 +311,10 @@ void OcctViewer::initializeGL() {
     }
     window->SetNativeHandle(native);
     window->SetSize(size.x(), size.y());
+#ifdef __APPLE__
+    // Lines and texts as thick and large as elsewhere on a screen with two pixels to the point.
+    m_view->ChangeRenderingParams().Resolution = static_cast<unsigned int>(std::lround(Graphic3d_RenderingParams::THE_DEFAULT_RESOLUTION * ratio));
+#endif
     m_view->SetWindow(window, rendering);
 
     NCollection_IndexedDataMap<TCollection_AsciiString, TCollection_AsciiString> info;
@@ -578,13 +598,69 @@ void OcctViewer::mouseMoveEvent(QMouseEvent* event) {
     }
 }
 
-void OcctViewer::wheelEvent(QWheelEvent* event) {
-    QOpenGLWidget::wheelEvent(event);
-    // One history entry per burst of wheel steps.
+void OcctViewer::rememberBurst() {
     if (!m_wheelTimer.isValid() || m_wheelTimer.elapsed() > 700) {
         pushViewState();
     }
     m_wheelTimer.restart();
+}
+
+void OcctViewer::slide(const QPointF& by, const QPointF& at, Qt::KeyboardModifiers modifiers) {
+    if (by.isNull()) {
+        return;
+    }
+    rememberBurst();
+    switch (trackpadGesture(m_scheme, modifiers)) {
+    case ViewGesture::Move: {
+        const NCollection_Vec2<int> pixels = toPixels(by);
+        m_view->Pan(pixels.x(), -pixels.y()); // the kernel counts upwards
+        redraw();
+        break;
+    }
+    case ViewGesture::Zoom:
+        // Shift turns a slide up or down into one sideways in some programs' settings: the larger counts.
+        if (UpdateZoom(Aspect_ScrollDelta(toPixels(at), 0.5 * (std::abs(by.y()) >= std::abs(by.x()) ? -by.y() : by.x())))) {
+            updateView();
+        }
+        break;
+    default: turnCamera(0.4 * by.x(), -0.4 * by.y()); break; // degrees for each point the fingers move
+    }
+}
+
+bool OcctViewer::event(QEvent* event) {
+    if (event->type() == QEvent::NativeGesture && m_glReady) {
+        const auto* gesture = static_cast<QNativeGestureEvent*>(event);
+        if (gesture->gestureType() == Qt::ZoomNativeGesture) {
+            rememberBurst();
+            // The kernel reads a delta as "larger by so many per cent", a negative one as smaller by as much.
+            const double factor = std::clamp(1.0 + gesture->value(), 0.2, 5.0);
+            const double delta = factor >= 1.0 ? 100.0 * (factor - 1.0) : -100.0 * (1.0 / factor - 1.0);
+            if (UpdateZoom(Aspect_ScrollDelta(toPixels(gesture->position()), delta))) {
+                updateView();
+            }
+            return true;
+        }
+        if (gesture->gestureType() == Qt::SmartZoomNativeGesture) {
+            fitAll();
+            return true;
+        }
+    }
+    return QOpenGLWidget::event(event);
+}
+
+void OcctViewer::wheelEvent(QWheelEvent* event) {
+    QOpenGLWidget::wheelEvent(event);
+#ifdef Q_OS_MACOS
+    if (event->phase() != Qt::NoScrollPhase) { // fingers, not a wheel
+        if (m_glReady && event->phase() != Qt::ScrollMomentum) { // the view stops where the fingers do
+            const QPointF by(event->pixelDelta());
+            slide(event->inverted() ? by : -by, event->position(), event->modifiers());
+        }
+        event->accept();
+        return;
+    }
+#endif
+    rememberBurst();
     double delta = event->angleDelta().y() / 8.0;
     if (m_reverseWheel) {
         delta = -delta;
@@ -736,6 +812,10 @@ void OcctViewer::zoomBy(double factor) {
 
 void OcctViewer::turn(double rightDeg, double upDeg) {
     pushViewState();
+    turnCamera(rightDeg, upDeg);
+}
+
+void OcctViewer::turnCamera(double rightDeg, double upDeg) {
     // About the middle of what is shown, so that it stays where it is on the screen.
     const gp_Pnt middle = GravityPoint(m_context, m_view);
     const Handle(Graphic3d_Camera)& camera = m_view->Camera();

@@ -13,6 +13,7 @@
 #include "ui/CommandRegistry.h"
 #include "ui/DocumentView.h"
 #include "ui/HelpWindow.h"
+#include "ui/KeyNames.h"
 
 #include <spdlog/spdlog.h>
 
@@ -90,7 +91,7 @@ QString keyboardPage(const CommandRegistry& registry) {
     text += keyRow(QObject::tr("D"), QObject::tr("Bring OK and Cancel to the pointer"));
     text += keyRow(QObject::tr("Delete"), QObject::tr("Delete what is selected"));
     text += keyRow(QObject::tr("F2"), QObject::tr("Rename what is selected in the tree"));
-    text += keyRow(QObject::tr("Ctrl+K"), QObject::tr("Search the commands"));
+    text += keyRow(keyNames(QObject::tr("Ctrl+K")), QObject::tr("Search the commands"));
 
     const std::pair<QString, QStringList> groups[] = {
         {QObject::tr("Files and editing"), {QStringLiteral("file."), QStringLiteral("edit."), QStringLiteral("window.")}},

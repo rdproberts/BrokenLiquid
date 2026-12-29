@@ -1,5 +1,6 @@
 #include "sketch/Dxf.h"
 
+#include "core/ReadNumber.h"
 #include "sketch/Geometry.h"
 
 #include "sketch/Spline.h"
@@ -28,7 +29,7 @@ constexpr double kFar = 1e12;       // mm from the origin: further is a damaged 
 // A number of the file; `fallback` when it is none, or not finite.
 double finiteOr(const std::string& text, double fallback) {
     double v = fallback;
-    const auto [end, ec] = std::from_chars(text.data(), text.data() + text.size(), v);
+    const auto [end, ec] = readNumber(text.data(), text.data() + text.size(), v);
     return ec == std::errc() && std::isfinite(v) ? v : fallback;
 }
 
@@ -533,7 +534,7 @@ private:
             std::vector<Vertex> vertices;
             for (const Group& g : r.groups) {
                 double v = 0.0;
-                std::from_chars(g.value.data(), g.value.data() + g.value.size(), v);
+                readNumber(g.value.data(), g.value.data() + g.value.size(), v);
                 if (g.code == 10) {
                     vertices.push_back({{v, 0.0}, 0.0});
                 } else if (g.code == 20 && !vertices.empty()) {

@@ -31,6 +31,9 @@ std::vector<NavigationBinding> bindingsOf(NavigationScheme scheme);
 // What pressing `button` with exactly `modifiers` does to the view (None: it is not navigation).
 // Keypad and group-switch modifiers do not count.
 ViewGesture gestureFor(NavigationScheme scheme, Qt::MouseButton button, Qt::KeyboardModifiers modifiers);
+// Two fingers sliding on a trackpad (macOS): what a drag of the middle button does, and in the schemes
+// that use the other buttons what it does in the default one. Zoom too for anything else held down.
+ViewGesture trackpadGesture(NavigationScheme scheme, Qt::KeyboardModifiers modifiers);
 
 // For settings ("middle", "middle-moves", "right-turns", "alt-buttons"); unknown names are the default.
 const char* schemeKey(NavigationScheme scheme);

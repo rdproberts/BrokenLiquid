@@ -40,6 +40,12 @@ ViewGesture gestureFor(NavigationScheme scheme, Qt::MouseButton button, Qt::Keyb
     return ViewGesture::None;
 }
 
+ViewGesture trackpadGesture(NavigationScheme scheme, Qt::KeyboardModifiers modifiers) {
+    const NavigationScheme by = scheme == NavigationScheme::MiddleMoves ? scheme : NavigationScheme::Middle;
+    const ViewGesture gesture = gestureFor(by, Qt::MiddleButton, modifiers);
+    return gesture == ViewGesture::None ? ViewGesture::Zoom : gesture;
+}
+
 const char* schemeKey(NavigationScheme scheme) {
     switch (scheme) {
     case NavigationScheme::Middle: return "middle";
@@ -74,13 +80,21 @@ QString bindingText(const NavigationBinding& binding) {
     const auto tr = [](const char* text) { return QCoreApplication::translate("Navigation", text); };
     QString out;
     if (binding.modifiers & Qt::ControlModifier) {
+#ifdef Q_OS_MACOS
+        out += tr("Cmd + ");
+#else
         out += tr("Ctrl + ");
+#endif
     }
     if (binding.modifiers & Qt::ShiftModifier) {
         out += tr("Shift + ");
     }
     if (binding.modifiers & Qt::AltModifier) {
+#ifdef Q_OS_MACOS
+        out += tr("Option + ");
+#else
         out += tr("Alt + ");
+#endif
     }
     out += binding.button == Qt::LeftButton    ? tr("left drag")
            : binding.button == Qt::RightButton ? tr("right drag")

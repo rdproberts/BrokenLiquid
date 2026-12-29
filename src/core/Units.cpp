@@ -1,8 +1,9 @@
 #include "core/Units.h"
 
+#include "core/ReadNumber.h"
+
 #include <algorithm>
 #include <cctype>
-#include <charconv>
 #include <cmath>
 #include <cstdio>
 #include <numbers>
@@ -245,7 +246,7 @@ private:
         double value = 0.0;
         const char* first = m_s.data() + start;
         const char* last = m_s.data() + m_i;
-        const auto [end, status] = std::from_chars(first, last, value);
+        const auto [end, status] = readNumber(first, last, value);
         if (status != std::errc() || end != last) {
             return std::nullopt;
         }

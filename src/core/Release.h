@@ -27,7 +27,7 @@ inline constexpr const char* kReleasePages = "https://github.com/rdproberts/Brok
 // And every installer it may download (`downloads` of parseRelease).
 inline constexpr const char* kReleaseDownloads = "https://github.com/rdproberts/BrokenLiquid/releases/download/";
 
-enum class UpdateTarget { WindowsX64, WindowsArm64, LinuxX64, LinuxArm64 };
+enum class UpdateTarget { WindowsX64, WindowsArm64, LinuxX64, LinuxArm64, MacArm64 };
 UpdateTarget nativeUpdateTarget();
 const char* installerName(UpdateTarget target);
 inline const char* const kInstallerName = installerName(nativeUpdateTarget());

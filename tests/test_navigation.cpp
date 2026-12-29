@@ -44,6 +44,22 @@ TEST(Navigation, TheDefaultIsTheMiddleButton) {
     EXPECT_EQ(gestureFor(NavigationScheme::RightTurns, Qt::RightButton, Qt::NoModifier), ViewGesture::Turn);
     EXPECT_EQ(gestureFor(NavigationScheme::AltButtons, Qt::LeftButton, Qt::AltModifier), ViewGesture::Turn);
     EXPECT_EQ(gestureFor(NavigationScheme::MiddleMoves, Qt::MiddleButton, Qt::NoModifier), ViewGesture::Move);
+#ifdef __APPLE__
+    EXPECT_EQ(bindingText({Qt::MiddleButton, Qt::ControlModifier, ViewGesture::Move}), QStringLiteral("Cmd + middle drag"));
+#else
     EXPECT_EQ(bindingText({Qt::MiddleButton, Qt::ControlModifier, ViewGesture::Move}), QStringLiteral("Ctrl + middle drag"));
+#endif
     EXPECT_EQ(bindingText({Qt::RightButton, Qt::NoModifier, ViewGesture::Turn}), QStringLiteral("Right drag"));
+}
+
+TEST(Navigation, TwoFingersOnATrackpadReachEveryGestureInEveryScheme) {
+    for (const NavigationScheme scheme : navigationSchemes()) {
+        const std::set<ViewGesture> reached{trackpadGesture(scheme, Qt::NoModifier), trackpadGesture(scheme, Qt::ControlModifier),
+                                            trackpadGesture(scheme, Qt::ShiftModifier)};
+        EXPECT_EQ(reached, (std::set<ViewGesture>{ViewGesture::Turn, ViewGesture::Move, ViewGesture::Zoom})) << schemeKey(scheme);
+    }
+    EXPECT_EQ(trackpadGesture(NavigationScheme::Middle, Qt::NoModifier), ViewGesture::Turn);
+    EXPECT_EQ(trackpadGesture(NavigationScheme::AltButtons, Qt::NoModifier), ViewGesture::Turn);
+    EXPECT_EQ(trackpadGesture(NavigationScheme::MiddleMoves, Qt::NoModifier), ViewGesture::Move);
+    EXPECT_EQ(trackpadGesture(NavigationScheme::MiddleMoves, Qt::AltModifier), ViewGesture::Zoom);
 }

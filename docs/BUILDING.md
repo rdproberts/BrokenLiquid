@@ -36,6 +36,11 @@ installation checks and the Windows winget manifests. For the AppImage, put
 and `runtime-x86_64` from [AppImage/type2-runtime](https://github.com/AppImage/type2-runtime/releases)
 into `.toolchain/appimage/` (or name the tool in `BL_APPIMAGETOOL`).
 
+## macOS
+
+A Mac version is being made on the branch `mac-version`, for Apple silicon. [The Mac version](MAC.md) says how to
+build it, what to test and what is still missing.
+
 ## ARM64, built on x86-64
 
 On Windows install the MSVC ARM64 build tools alongside
@@ -92,5 +97,6 @@ resources/   icons, app icon, themes
 docs/        plans, decisions, the Python guide and images
 installer/   the Windows installer (scripts/package.ps1 builds it)
 scripts/linux  building and packaging on Linux, the AppImage's AppRun and menu entry
+scripts/mac    building on macOS, and pictures of the app's demos
 tools/       small programs run by hand, such as the icon maker
 ```

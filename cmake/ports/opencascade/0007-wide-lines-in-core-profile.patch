@@ -1,0 +1,268 @@
+diff --git a/src/Visualization/TKOpenGl/OpenGl/OpenGl_Context.cxx b/src/Visualization/TKOpenGl/OpenGl/OpenGl_Context.cxx
+index 4692b75..06fd276 100644
+--- a/src/Visualization/TKOpenGl/OpenGl/OpenGl_Context.cxx
++++ b/src/Visualization/TKOpenGl/OpenGl/OpenGl_Context.cxx
+@@ -2518,6 +2518,15 @@ void OpenGl_Context::SetLineWidth(const float theWidth)
+     // glLineWidth() is still defined within Core Profile, but has no effect with values != 1.0f
+     core11fwd->glLineWidth(theWidth * myLineWidthScale);
+   }
++  else if (!myActiveProgram.IsNull())
++  {
++    // read by the geometry shader of wide lines, see ToWidenLines()
++    if (const OpenGl_ShaderUniformLocation aLocLineWidth =
++          myActiveProgram->GetStateLocation(OpenGl_OCCT_LINE_WIDTH))
++    {
++      myActiveProgram->SetUniform(this, aLocLineWidth, theWidth * myLineWidthScale);
++    }
++  }
+ }
+ 
+ //=================================================================================================
+diff --git a/src/Visualization/TKOpenGl/OpenGl/OpenGl_Context.hxx b/src/Visualization/TKOpenGl/OpenGl/OpenGl_Context.hxx
+index 3c5ef71..49b84df 100644
+--- a/src/Visualization/TKOpenGl/OpenGl/OpenGl_Context.hxx
++++ b/src/Visualization/TKOpenGl/OpenGl/OpenGl_Context.hxx
+@@ -903,6 +903,14 @@ public: //! @name methods to alter or retrieve current state
+   //! Setup width of line.
+   Standard_EXPORT void SetLineWidth(const float theWidth);
+ 
++  //! Return TRUE if lines of this width have to be drawn as quads:
++  //! glLineWidth() is still defined within Core Profile, but has no effect with values != 1.0f.
++  bool ToWidenLines(const float theWidth) const
++  {
++    return myGapi == Aspect_GraphicsLibrary_OpenGL && core11ffp == nullptr
++           && hasGeometryStage != OpenGl_FeatureNotAvailable && theWidth * myLineWidthScale > 1.01f;
++  }
++
+   //! Setup point size.
+   Standard_EXPORT void SetPointSize(const float theSize);
+ 
+diff --git a/src/Visualization/TKOpenGl/OpenGl/OpenGl_PrimitiveArray.cxx b/src/Visualization/TKOpenGl/OpenGl/OpenGl_PrimitiveArray.cxx
+index a8d512f..aafabbc 100644
+--- a/src/Visualization/TKOpenGl/OpenGl/OpenGl_PrimitiveArray.cxx
++++ b/src/Visualization/TKOpenGl/OpenGl/OpenGl_PrimitiveArray.cxx
+@@ -965,6 +965,7 @@ void OpenGl_PrimitiveArray::Render(const occ::handle<OpenGl_Workspace>& theWorks
+   const occ::handle<OpenGl_TextureSet>& aTextureSet = theWorkspace->TextureSet();
+   const bool                            toEnableEnvMap =
+     !aTextureSet.IsNull() && aTextureSet == theWorkspace->EnvironmentTexture();
++  bool toWidenLines = false;
+   if (toDrawArray)
+   {
+     const bool hasColorAttrib = !myVboAttribs.IsNull() && myVboAttribs->HasColorAttribute();
+@@ -988,12 +989,16 @@ void OpenGl_PrimitiveArray::Render(const occ::handle<OpenGl_Workspace>& theWorks
+       case GL_LINE_STRIP: {
+         aShadingModel =
+           aCtx->ShaderManager()->ChooseLineShadingModel(anAspectFace->ShadingModel(), hasVertNorm);
++        toWidenLines = aShadingModel == Graphic3d_TypeOfShadingModel_Unlit
++                       && anAspectFace->ShaderProgramRes(aCtx).IsNull()
++                       && aCtx->ToWidenLines(anAspectFace->Aspect()->LineWidth());
+         aCtx->ShaderManager()->BindLineProgram(occ::handle<OpenGl_TextureSet>(),
+                                                anAspectFace->Aspect()->LineType(),
+                                                aShadingModel,
+                                                Graphic3d_AlphaMode_Opaque,
+                                                hasVertColor,
+-                                               anAspectFace->ShaderProgramRes(aCtx));
++                                               anAspectFace->ShaderProgramRes(aCtx),
++                                               toWidenLines);
+         break;
+       }
+       default: {
+@@ -1058,11 +1063,26 @@ void OpenGl_PrimitiveArray::Render(const occ::handle<OpenGl_Workspace>& theWorks
+         aCtx->SetLineWidth(anAspectFace->Aspect()->LineWidth());
+       }
+ 
++      // what applies to faces only, and not to the quads of lines
++      const Graphic3d_PolygonOffset         anOldOffset  = aCtx->PolygonOffset();
++      const Graphic3d_TypeOfBackfacingModel anOldCulling = aCtx->FaceCulling();
++      if (toWidenLines)
++      {
++        Graphic3d_PolygonOffset aNoOffset = anOldOffset;
++        aNoOffset.Mode                    = Aspect_POM_Off;
++        aCtx->SetPolygonOffset(aNoOffset);
++        aCtx->SetFaceCulling(Graphic3d_TypeOfBackfacingModel_DoubleSided);
++      }
+       drawArray(theWorkspace,
+                 aFaceColors,
+                 aBackInteriorColor,
+                 hasColorAttrib,
+                 anAspectFace->Aspect()->ToUseVertexColorForBackFaces());
++      if (toWidenLines)
++      {
++        aCtx->SetPolygonOffset(anOldOffset);
++        aCtx->SetFaceCulling(anOldCulling);
++      }
+       if (isForcedBlend)
+       {
+         aCtx->core11fwd->glDisable(GL_BLEND);
+diff --git a/src/Visualization/TKOpenGl/OpenGl/OpenGl_ShaderManager.hxx b/src/Visualization/TKOpenGl/OpenGl/OpenGl_ShaderManager.hxx
+index 5ced685..3ba9820 100644
+--- a/src/Visualization/TKOpenGl/OpenGl/OpenGl_ShaderManager.hxx
++++ b/src/Visualization/TKOpenGl/OpenGl/OpenGl_ShaderManager.hxx
+@@ -146,12 +146,14 @@ public:
+   }
+ 
+   //! Bind program for line rendering
++  //! @param[in] theToWiden  draw segments as quads, see OpenGl_Context::ToWidenLines()
+   bool BindLineProgram(const occ::handle<OpenGl_TextureSet>&    theTextures,
+                        const Aspect_TypeOfLine                  theLineType,
+                        const Graphic3d_TypeOfShadingModel       theShadingModel,
+                        const Graphic3d_AlphaMode                theAlphaMode,
+                        const bool                               theHasVertColor,
+-                       const occ::handle<OpenGl_ShaderProgram>& theCustomProgram)
++                       const occ::handle<OpenGl_ShaderProgram>& theCustomProgram,
++                       const bool                               theToWiden = false)
+   {
+     if (!theCustomProgram.IsNull() || myContext->caps->ffpEnable)
+     {
+@@ -169,6 +171,10 @@ public:
+     {
+       aBits |= Graphic3d_ShaderFlags_StippleLine;
+     }
++    if (theToWiden && theShadingModel == Graphic3d_TypeOfShadingModel_Unlit)
++    {
++      aBits |= Graphic3d_ShaderFlags_WideLine;
++    }
+ 
+     occ::handle<OpenGl_ShaderProgram>& aProgram = getStdProgram(theShadingModel, aBits);
+     return bindProgramWithState(aProgram, theShadingModel);
+diff --git a/src/Visualization/TKService/Graphic3d/Graphic3d_ShaderFlags.hxx b/src/Visualization/TKService/Graphic3d/Graphic3d_ShaderFlags.hxx
+index 884d240..82ca683 100644
+--- a/src/Visualization/TKService/Graphic3d/Graphic3d_ShaderFlags.hxx
++++ b/src/Visualization/TKService/Graphic3d/Graphic3d_ShaderFlags.hxx
+@@ -45,14 +45,17 @@ enum Graphic3d_ShaderFlags
+   Graphic3d_ShaderFlags_OitDepthPeeling = 0x1000, //!< handle Depth Peeling OIT
+   Graphic3d_ShaderFlags_VertColorFrontOnly =
+     0x2000, //!< apply per-vertex color only to front-facing fragments
++  Graphic3d_ShaderFlags_WideLine =
++    0x4000, //!< widen lines within geometry shader (Core Profile has only lines 1 pixel wide)
+   //
+-  Graphic3d_ShaderFlags_NB      = 0x4000, //!< overall number of combinations
++  Graphic3d_ShaderFlags_NB      = 0x8000, //!< overall number of combinations
+   Graphic3d_ShaderFlags_IsPoint = Graphic3d_ShaderFlags_PointSimple
+                                   | Graphic3d_ShaderFlags_PointSprite
+                                   | Graphic3d_ShaderFlags_PointSpriteA,
+   Graphic3d_ShaderFlags_HasTextures =
+     Graphic3d_ShaderFlags_TextureRGB | Graphic3d_ShaderFlags_TextureEnv,
+-  Graphic3d_ShaderFlags_NeedsGeomShader = Graphic3d_ShaderFlags_MeshEdges,
++  Graphic3d_ShaderFlags_NeedsGeomShader =
++    Graphic3d_ShaderFlags_MeshEdges | Graphic3d_ShaderFlags_WideLine,
+ };
+ 
+ #endif // _Graphic3d_ShaderFlags_HeaderFile
+diff --git a/src/Visualization/TKService/Graphic3d/Graphic3d_ShaderManager.cxx b/src/Visualization/TKService/Graphic3d/Graphic3d_ShaderManager.cxx
+index ed87c7f..802dda4 100644
+--- a/src/Visualization/TKService/Graphic3d/Graphic3d_ShaderManager.cxx
++++ b/src/Visualization/TKService/Graphic3d/Graphic3d_ShaderManager.cxx
+@@ -762,6 +762,69 @@ TCollection_AsciiString Graphic3d_ShaderManager::pointSpriteShadingSrc(
+   return aSrcFragGetColor;
+ }
+ 
++//! Prepare GLSL source for geometry shader turning a segment into a quad as wide as the line.
++static TCollection_AsciiString prepareGeomWideLineSrc(
++  Graphic3d_ShaderObject::ShaderVariableList&       theUnifoms,
++  const Graphic3d_ShaderObject::ShaderVariableList& theStageInOuts)
++{
++  theUnifoms.Append(
++    Graphic3d_ShaderObject::ShaderVariable("float occLineWidth", Graphic3d_TOS_GEOMETRY));
++  bool hasViewport = false;
++  for (Graphic3d_ShaderObject::ShaderVariableList::Iterator aUniIter(theUnifoms); aUniIter.More();
++       aUniIter.Next())
++  {
++    if (aUniIter.Value().Name == "vec4 occViewport")
++    {
++      aUniIter.ChangeValue().Stages |= Graphic3d_TOS_GEOMETRY;
++      hasViewport = true;
++    }
++  }
++  if (!hasViewport)
++  {
++    theUnifoms.Append(
++      Graphic3d_ShaderObject::ShaderVariable("vec4 occViewport", Graphic3d_TOS_GEOMETRY));
++  }
++
++  // variables from Vertex shader to Fragment shader, at a point along the segment
++  TCollection_AsciiString aSrcVars;
++  for (Graphic3d_ShaderObject::ShaderVariableList::Iterator aVarListIter(theStageInOuts);
++       aVarListIter.More();
++       aVarListIter.Next())
++  {
++    if (aVarListIter.Value().Stages == (Graphic3d_TOS_VERTEX | Graphic3d_TOS_FRAGMENT))
++    {
++      const TCollection_AsciiString aVarName = aVarListIter.Value().Name.Token(" ", 2);
++      aSrcVars += TCollection_AsciiString() + EOL "  geomOut." + aVarName + " = mix (geomIn[0]."
++                  + aVarName + ", geomIn[1]." + aVarName + ", theParam);";
++    }
++  }
++
++  return TCollection_AsciiString()
++         + EOL "void emitSides (in vec4 thePos, in vec2 theSide, in float theParam)" EOL "{"
++         + aSrcVars
++         + EOL "  gl_Position = vec4 (thePos.xy + theSide * thePos.w, thePos.zw);" EOL
++               "  EmitVertex();"
++         + aSrcVars
++         + EOL "  gl_Position = vec4 (thePos.xy - theSide * thePos.w, thePos.zw);" EOL
++               "  EmitVertex();" EOL "}" EOL "void main()" EOL "{" EOL
++               "  vec4 aPos0 = gl_in[0].gl_Position;" EOL
++               "  vec4 aPos1 = gl_in[1].gl_Position;"
++           // the part behind the eye has no place on the screen: cut at the near plane
++           EOL "  float aNear0 = aPos0.z + aPos0.w;" EOL "  float aNear1 = aPos1.z + aPos1.w;" EOL
++               "  if (aNear0 < 0.0 && aNear1 < 0.0) { return; }" EOL
++               "  float aParam0 = aNear0 < 0.0 ? aNear0 / (aNear0 - aNear1) : 0.0;" EOL
++               "  float aParam1 = aNear1 < 0.0 ? aNear0 / (aNear0 - aNear1) : 1.0;" EOL
++               "  vec4 aCut0 = mix (aPos0, aPos1, aParam0);" EOL
++               "  vec4 aCut1 = mix (aPos0, aPos1, aParam1);" EOL
++               "  vec2 aHalfView = max (occViewport.zw * 0.5, vec2 (1.0));" EOL
++               "  vec2 aDir = (aCut1.xy / aCut1.w - aCut0.xy / aCut0.w) * aHalfView;" EOL
++               "  float aLen = length (aDir);" EOL
++               "  if (!(aLen > 1.0e-5)) { return; }" // seen from its end
++           EOL "  vec2 aSide = vec2 (-aDir.y, aDir.x) * (0.5 * occLineWidth / aLen) / aHalfView;" EOL
++               "  emitSides (aCut0, aSide, aParam0);" EOL "  emitSides (aCut1, aSide, aParam1);" EOL
++               "  EndPrimitive();" EOL "}";
++}
++
+ //! Prepare GLSL source for geometry shader according to parameters.
+ static TCollection_AsciiString prepareGeomMainSrc(
+   Graphic3d_ShaderObject::ShaderVariableList& theUnifoms,
+@@ -772,6 +835,10 @@ static TCollection_AsciiString prepareGeomMainSrc(
+   {
+     return TCollection_AsciiString();
+   }
++  else if ((theBits & Graphic3d_ShaderFlags_WideLine) != 0)
++  {
++    return prepareGeomWideLineSrc(theUnifoms, theStageInOuts);
++  }
+ 
+   TCollection_AsciiString aSrcMainGeom = EOL "void main()" EOL "{";
+ 
+@@ -1100,7 +1167,8 @@ occ::handle<Graphic3d_ShaderProgram> Graphic3d_ShaderManager::getStdProgramUnlit
+   aProgramSrc->SetNbShadowMaps(0);
+   aProgramSrc->SetNbClipPlanesMax(aNbClipPlanes);
+   aProgramSrc->SetAlphaTest((theBits & Graphic3d_ShaderFlags_AlphaTest) != 0);
+-  const int aNbGeomInputVerts = !aSrcGeom.IsEmpty() ? 3 : 0;
++  const int aNbGeomInputVerts =
++    aSrcGeom.IsEmpty() ? 0 : ((theBits & Graphic3d_ShaderFlags_WideLine) != 0 ? 2 : 3);
+   aProgramSrc->AttachShader(Graphic3d_ShaderObject::CreateFromSource(aSrcVert,
+                                                                      Graphic3d_TOS_VERTEX,
+                                                                      aUniforms,
+diff --git a/src/Visualization/TKService/Graphic3d/Graphic3d_ShaderObject.cxx b/src/Visualization/TKService/Graphic3d/Graphic3d_ShaderObject.cxx
+index 1ad92ac..7f1cc3a 100644
+--- a/src/Visualization/TKService/Graphic3d/Graphic3d_ShaderObject.cxx
++++ b/src/Visualization/TKService/Graphic3d/Graphic3d_ShaderObject.cxx
+@@ -186,10 +186,13 @@ occ::handle<Graphic3d_ShaderObject> Graphic3d_ShaderObject::CreateFromSource(
+ 
+   if (theType == Graphic3d_TOS_GEOMETRY)
+   {
+-    aSrcUniforms.Prepend(TCollection_AsciiString()
+-                         + "\nlayout (triangles) in;"
+-                           "\nlayout (triangle_strip, max_vertices = "
+-                         + theNbGeomInputVerts + ") out;");
++    // two vertexes are a segment, which becomes a quad
++    aSrcUniforms.Prepend(theNbGeomInputVerts == 2
++                           ? TCollection_AsciiString("\nlayout (lines) in;"
++                                                     "\nlayout (triangle_strip, max_vertices = 4) out;")
++                           : TCollection_AsciiString("\nlayout (triangles) in;"
++                                                     "\nlayout (triangle_strip, max_vertices = ")
++                               + theNbGeomInputVerts + ") out;");
+   }
+   if (!aSrcInStructs.IsEmpty() && theType == Graphic3d_TOS_GEOMETRY)
+   {

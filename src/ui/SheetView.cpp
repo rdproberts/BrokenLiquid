@@ -11,6 +11,7 @@
 #include <QKeyEvent>
 #include <QMimeData>
 #include <QMouseEvent>
+#include <QNativeGestureEvent>
 #include <QPainter>
 #include <QTabBar>
 #include <QTimer>
@@ -189,19 +190,43 @@ void SheetView::setBackground(const QColor& color) {
     update();
 }
 
-void SheetView::wheelEvent(QWheelEvent* event) {
-    const double steps = (m_reverseWheel ? -1.0 : 1.0) * event->angleDelta().y() / 120.0;
-    if (steps == 0.0 || m_scale <= 0.0) {
+void SheetView::zoomAt(const QPointF& at, double factor) {
+    if (m_scale <= 0.0) {
         return;
     }
     if (!m_sharpen->isActive()) { // one entry per burst of steps
         rememberPlacement();
     }
-    const QPointF at = event->position();
     const P2 fixed = toSheet(at);
-    const double scale = std::clamp(m_scale * std::pow(1.2, steps), 0.05, 400.0);
+    const double scale = std::clamp(m_scale * factor, 0.05, 400.0);
     setPlacement(scale, {at.x() - fixed.x * scale, at.y() + fixed.y * scale});
     m_sharpen->start(120);
+}
+
+void SheetView::wheelEvent(QWheelEvent* event) {
+#ifdef Q_OS_MACOS
+    if (event->phase() != Qt::NoScrollPhase) { // two fingers on a trackpad move the sheet, with Cmd they zoom
+        const QPointF by = (event->inverted() ? 1.0 : -1.0) * QPointF(event->pixelDelta());
+        if (event->phase() != Qt::ScrollMomentum && m_scale > 0.0 && !by.isNull()) {
+            if (event->modifiers() & Qt::ControlModifier) {
+                zoomAt(event->position(), std::exp(-0.005 * by.y()));
+            } else {
+                if (!m_sharpen->isActive()) {
+                    rememberPlacement();
+                }
+                setPlacement(m_scale, m_origin + by);
+                m_sharpen->start(120);
+            }
+        }
+        event->accept();
+        return;
+    }
+#endif
+    const double steps = (m_reverseWheel ? -1.0 : 1.0) * event->angleDelta().y() / 120.0;
+    if (steps == 0.0 || m_scale <= 0.0) {
+        return;
+    }
+    zoomAt(event->position(), std::pow(1.2, steps));
     event->accept();
 }
 
@@ -787,6 +812,9 @@ void SheetView::keyPressEvent(QKeyEvent* event) {
             clearSelection();
         }
         return;
+#ifdef Q_OS_MACOS
+    case Qt::Key_Backspace: // the Delete key there
+#endif
     case Qt::Key_Delete:
         if (!m_selection.isEmpty()) {
             emit deleteRequested(m_selection);
@@ -832,6 +860,17 @@ bool SheetView::event(QEvent* event) {
             QToolTip::showText(help->globalPos(), text, this);
         }
         return true;
+    }
+    if (event->type() == QEvent::NativeGesture) { // a trackpad's: a pinch, a double tap with two fingers
+        const auto* gesture = static_cast<QNativeGestureEvent*>(event);
+        if (gesture->gestureType() == Qt::ZoomNativeGesture) {
+            zoomAt(gesture->position(), std::clamp(1.0 + gesture->value(), 0.2, 5.0));
+            return true;
+        }
+        if (gesture->gestureType() == Qt::SmartZoomNativeGesture) {
+            fit();
+            return true;
+        }
     }
     return QWidget::event(event);
 }

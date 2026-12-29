@@ -101,7 +101,8 @@ TEST(Release, SelectsOnlyTheNativeInstaller) {
         {UpdateTarget::WindowsX64, "BrokenLiquid-Setup.exe"},
         {UpdateTarget::WindowsArm64, "BrokenLiquid-arm64-Setup.exe"},
         {UpdateTarget::LinuxX64, "BrokenLiquid-x86_64.AppImage"},
-        {UpdateTarget::LinuxArm64, "BrokenLiquid-aarch64.AppImage"}};
+        {UpdateTarget::LinuxArm64, "BrokenLiquid-aarch64.AppImage"},
+        {UpdateTarget::MacArm64, "BrokenLiquid-arm64.dmg"}};
     const std::string prefix = std::string(kReleaseDownloads) + "v1.2.0/";
     const std::string start = R"({"tag_name":"1.2.0","html_url":")" + std::string(kReleasePages) +
                               R"(releases/tag/v1.2.0","assets":[)";

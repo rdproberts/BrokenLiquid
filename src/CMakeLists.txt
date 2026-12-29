@@ -14,7 +14,7 @@ add_library(bl_core STATIC
     core/CheckSum.cpp        core/CheckSum.h
     core/Units.cpp           core/Units.h
     core/Expression.cpp      core/Expression.h
-    core/UndoHistory.h)
+    core/ReadNumber.h        core/UndoHistory.h)
 add_library(bl::core ALIAS bl_core)
 target_include_directories(bl_core PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}
@@ -281,6 +281,7 @@ add_library(bl_ui STATIC
     ui/CommandBar.cpp        ui/CommandBar.h
     ui/CommandPopup.cpp      ui/CommandPopup.h
     ui/KeyboardPage.cpp      ui/KeyboardPage.h
+    ui/KeyNames.h
     ui/MainWindowContext.cpp
     ui/FeatureTreePanel.cpp  ui/FeatureTreePanel.h
     ui/ResourcePane.cpp      ui/ResourcePane.h

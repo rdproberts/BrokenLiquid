@@ -7,6 +7,7 @@
 #include "doc/Thumbnail.h"
 #include "ui/CommandRegistry.h"
 #include "ui/Icons.h"
+#include "ui/KeyNames.h"
 #include "ui/Theme.h"
 
 #include <QAction>
@@ -390,16 +391,23 @@ QWidget* HomePage::makeTips() {
     text->setObjectName(QStringLiteral("HomeTips"));
     text->setWordWrap(true);
     text->setTextFormat(Qt::RichText);
-    text->setText(tr("<table cellspacing='3'>"
-                     "<tr><td><b>Middle drag</b></td><td>&nbsp; turn</td></tr>"
-                     "<tr><td><b>Ctrl + middle drag</b></td><td>&nbsp; move</td></tr>"
-                     "<tr><td><b>Wheel</b></td><td>&nbsp; zoom at the pointer</td></tr>"
+#ifdef Q_OS_MACOS // with a trackpad, or with a mouse of three buttons
+    const QString view = tr("<tr><td><b>Two fingers, or middle drag</b></td><td>&nbsp; turn</td></tr>"
+                            "<tr><td><b>The same with Cmd</b></td><td>&nbsp; move</td></tr>"
+                            "<tr><td><b>Pinch, or wheel</b></td><td>&nbsp; zoom at the pointer</td></tr>");
+#else
+    const QString view = tr("<tr><td><b>Middle drag</b></td><td>&nbsp; turn</td></tr>"
+                            "<tr><td><b>Ctrl + middle drag</b></td><td>&nbsp; move</td></tr>"
+                            "<tr><td><b>Wheel</b></td><td>&nbsp; zoom at the pointer</td></tr>");
+#endif
+    text->setText(QStringLiteral("<table cellspacing='3'>") + view +
+                  keyNames(tr(
                      "<tr><td><b>F</b></td><td>&nbsp; zoom to fit</td></tr>"
                      "<tr><td><b>S</b></td><td>&nbsp; the commands you need most</td></tr>"
                      "<tr><td><b>Space</b></td><td>&nbsp; view directions</td></tr>"
                      "<tr><td><b>Ctrl+K</b></td><td>&nbsp; search commands</td></tr>"
-                     "<tr><td><b>Enter / Esc</b></td><td>&nbsp; OK / Cancel a command</td></tr>"
-                     "</table>"));
+                     "<tr><td><b>Enter / Esc</b></td><td>&nbsp; OK / Cancel a command</td></tr>")) +
+                  QStringLiteral("</table>"));
     tips->layout()->addWidget(text);
     static_cast<QVBoxLayout*>(tips->layout())->addStretch(1);
     return tips;

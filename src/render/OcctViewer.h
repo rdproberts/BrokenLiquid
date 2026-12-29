@@ -56,6 +56,8 @@ enum class StandardView { Front, Back, Left, Right, Top, Bottom, Isometric, Dime
 //   shift + middle drag    zoom            wheel                zoom at cursor
 //   left click / drag      select / box select (ctrl toggles): to the right what is inside, to the left
 //                          also what it crosses
+// Trackpad (macOS): two fingers turn, with Cmd move and with Shift zoom the view (trackpadGesture() in
+// Navigation.h), a pinch zooms, a double tap with two fingers fits the view.
 class OcctViewer : public QOpenGLWidget, public AIS_ViewController {
     Q_OBJECT
 public:
@@ -171,6 +173,7 @@ signals:
     void contextMenuRequested(const QPoint& global, const QPointF& pos); // a right click, not a drag
 
 protected:
+    bool event(QEvent* event) override;
     void initializeGL() override;
     void paintGL() override;
 
@@ -189,6 +192,9 @@ protected:
 
 private:
     void updateView();
+    void rememberBurst(); // one entry of the view history for a run of wheel or trackpad steps
+    void turnCamera(double rightDeg, double upDeg);
+    void slide(const QPointF& by, const QPointF& at, Qt::KeyboardModifiers modifiers); // two fingers on a trackpad
     void pushViewState();
     void activateSelection(const Handle(AIS_InteractiveObject)& object);
     bool isTemporary(const Handle(AIS_InteractiveObject)& object) const;

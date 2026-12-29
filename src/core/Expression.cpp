@@ -1,8 +1,9 @@
 #include "core/Expression.h"
 
+#include "core/ReadNumber.h"
+
 #include <algorithm>
 #include <cctype>
-#include <charconv>
 #include <cmath>
 #include <numbers>
 
@@ -145,7 +146,7 @@ private:
         }
         const std::string text(m_s.substr(start, m_i - start));
         // Locale-independent, and all of it ("1.2.3" is not a number).
-        const auto [end, status] = std::from_chars(text.data(), text.data() + text.size(), t.q.value);
+        const auto [end, status] = readNumber(text.data(), text.data() + text.size(), t.q.value);
         if (status != std::errc() || end != text.data() + text.size()) {
             error = "Not a number: " + quoted(text);
             return false;

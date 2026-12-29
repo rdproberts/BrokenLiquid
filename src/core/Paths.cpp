@@ -5,6 +5,9 @@
 
 #ifdef _WIN32
 #include <windows.h>
+#elif defined(__APPLE__)
+#include <mach-o/dyld.h>
+#include <string>
 #endif
 
 namespace fs = std::filesystem;
@@ -35,6 +38,11 @@ fs::path envPath(const char* name) {
 // default under the home folder). Empty if there is none.
 fs::path userFolder([[maybe_unused]] const char* windowsName, [[maybe_unused]] const char* xdgName,
                     [[maybe_unused]] const char* xdgDefault) {
+#ifdef __APPLE__
+    const char* const macDefault = "Library/Application Support";
+#elif !defined(_WIN32)
+    const char* const macDefault = nullptr;
+#endif
 #ifdef _WIN32
     return envPath(windowsName);
 #else
@@ -42,7 +50,7 @@ fs::path userFolder([[maybe_unused]] const char* windowsName, [[maybe_unused]] c
         return base; // a relative one is to be ignored (XDG Base Directory specification)
     }
     const fs::path home = envPath("HOME");
-    return home.empty() ? fs::path() : home / xdgDefault;
+    return home.empty() ? fs::path() : home / (macDefault ? macDefault : xdgDefault);
 #endif
 }
 
@@ -65,11 +73,31 @@ fs::path executableDir() {
         buffer.resize(buffer.size() * 2);
     }
     return fs::path(buffer).parent_path();
+#elif defined(__APPLE__)
+    std::uint32_t size = 0;
+    _NSGetExecutablePath(nullptr, &size);
+    std::string buffer(size, '\0');
+    std::error_code ec;
+    if (_NSGetExecutablePath(buffer.data(), &size) != 0) {
+        return fs::current_path();
+    }
+    const fs::path program = fs::canonical(buffer.c_str(), ec);
+    return ec ? fs::current_path() : program.parent_path();
 #else
     std::error_code ec;
     const fs::path program = fs::read_symlink("/proc/self/exe", ec);
     return ec ? fs::current_path() : program.parent_path();
 #endif
+}
+
+fs::path resourcesDir() {
+    const fs::path programs = executableDir();
+#ifdef __APPLE__
+    if (programs.filename() == "MacOS" && programs.parent_path().filename() == "Contents") {
+        return programs.parent_path() / "Resources";
+    }
+#endif
+    return programs;
 }
 
 bool isPortable() {
@@ -96,6 +124,11 @@ fs::path localDataDir() {
     if (base.empty()) {
         base = fs::temp_directory_path();
     }
+#ifdef __APPLE__
+    if (envPath("XDG_DATA_HOME").empty()) {
+        return base / kFolderName / "Local"; // the settings are in the folder above
+    }
+#endif
     return base / kFolderName;
 }
 

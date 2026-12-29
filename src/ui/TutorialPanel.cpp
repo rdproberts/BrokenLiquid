@@ -1,6 +1,7 @@
 #include "ui/TutorialPanel.h"
 
 #include "ui/Icons.h"
+#include "ui/KeyNames.h"
 
 #include <QHBoxLayout>
 #include <QLabel>
@@ -114,7 +115,7 @@ void TutorialPanel::show(int step) {
     }
     const TutorialStep& s = m_tutorial.steps[static_cast<size_t>(m_step)];
     m_stepTitle->setText(QStringLiteral("<b>%1. %2</b>").arg(m_step + 1).arg(s.title.toHtmlEscaped()));
-    m_text->setText(s.text);
+    m_text->setText(keyNames(s.text));
     m_next->setText(s.done ? tr("Skip") : tr("Next"));
     QTimer::singleShot(0, this, &TutorialPanel::check); // it may have been done already
 }

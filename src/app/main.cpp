@@ -24,6 +24,7 @@
 #include <QCommandLineParser>
 #include <QElapsedTimer>
 #include <QFileInfo>
+#include <QFileOpenEvent>
 #include <QIcon>
 #include <QTimer>
 
@@ -33,6 +34,7 @@
 #include <filesystem>
 #include <memory>
 #include <new>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -57,6 +59,24 @@ protected:
 class Application : public QApplication {
 public:
     using QApplication::QApplication;
+
+    // Finder gives the files to open in events, also those the app is started with.
+    bool event(QEvent* event) override {
+        if (event->type() != QEvent::FileOpen) {
+            return QApplication::event(event);
+        }
+        const QString file = static_cast<QFileOpenEvent*>(event)->file();
+        if (file.isEmpty()) {
+            return false;
+        }
+        if (window && ready) {
+            window->openFiles({file});
+        } else {
+            waiting << file;
+        }
+        return true;
+    }
+
     bool notify(QObject* receiver, QEvent* event) override {
         QString what;
         try {
@@ -75,6 +95,8 @@ public:
     }
 
     QPointer<bl::ui::MainWindow> window;
+    bool ready = false;  // the window can open files
+    QStringList waiting; // until it is
 };
 
 int main(int argc, char* argv[]) {
@@ -224,7 +246,7 @@ int main(int argc, char* argv[]) {
     // 6. Show the window; keep the splash up at least ~700 ms so it never just flashes.
     const qint64 minimumMs = 700;
     const qint64 wait = splash ? std::max<qint64>(0, minimumMs - startup.elapsed()) : 0;
-    QTimer::singleShot(wait, window, [window, splash, files, status, smokeTest, crashes, loaded, begun, splashSeconds, &instance] {
+    QTimer::singleShot(wait, window, [window, splash, files, status, smokeTest, crashes, loaded, begun, splashSeconds, &instance, &app] {
         status(QStringLiteral("Ready"), 1.0);
         window->show();
         if (splash) {
@@ -237,7 +259,8 @@ int main(int argc, char* argv[]) {
             window->offerCrashReports(crashes);
             window->checkForUpdatesDaily();
         }
-        window->openFiles(files);
+        window->openFiles(files + std::exchange(app.waiting, {}));
+        app.ready = true;
         spdlog::info("main window shown {:.2f} s after the start (libraries {:.2f} s, Qt {:.2f} s, splash screen {:.2f} s)",
                      bl::process::secondsSinceStart(), loaded, begun, *splashSeconds);
     });

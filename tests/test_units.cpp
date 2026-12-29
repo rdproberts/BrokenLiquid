@@ -1,3 +1,4 @@
+#include "core/ReadNumber.h"
 #include "core/Units.h"
 
 #include <gtest/gtest.h>
@@ -20,6 +21,28 @@ Units cgs() {
     return u;
 }
 } // namespace
+
+// macOS reads numbers with the second one: it has to give the first one's answers.
+TEST(ReadNumber, StrtodAnswersAsFromChars) {
+    for (const std::string text : {"0", "-0", "1", "20", "-3.5", ".5", "5.", "-.25", "1e2", "1E-3", "1e+4", "1e", "1e+", "1.2.3", "12abc", "0x10",
+                                   " 1", "+1", "", "-", ".", "-.", "e5", "abc", "1,5", "inf", "-inf", "infinity", "nan", "1e400", "-1e400", "1e-400",
+                                   "0e5", "0.0", "0.1", "123456789.123456789", "2.2250738585072014e-308", "1.7976931348623157e308", "9007199254740993"}) {
+        double expected = 7.0, read = 7.0;
+        const auto plain = std::from_chars(text.data(), text.data() + text.size(), expected);
+        const auto own = readNumberByStrtod(text.data(), text.data() + text.size(), read);
+        EXPECT_EQ(own.ec, plain.ec) << text;
+        EXPECT_EQ(own.ptr - text.data(), plain.ptr - text.data()) << text;
+        if (std::isnan(expected)) {
+            EXPECT_TRUE(std::isnan(read)) << text;
+        } else {
+            EXPECT_EQ(read, expected) << text;
+        }
+    }
+    const std::string_view cut("12345", 3); // no more is read than was given
+    double value = 0.0;
+    EXPECT_EQ(readNumberByStrtod(cut.data(), cut.data() + cut.size(), value).ptr, cut.data() + 3);
+    EXPECT_EQ(value, 123.0);
+}
 
 TEST(Units, FormatsInDocumentUnits) {
     EXPECT_EQ(units::formatLength(25.4, mm()), "25.40 mm");

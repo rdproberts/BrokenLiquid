@@ -1,6 +1,7 @@
 #include "ui/CommandRegistry.h"
 
 #include "ui/Icons.h"
+#include "ui/KeyNames.h"
 
 #include <spdlog/spdlog.h>
 
@@ -15,12 +16,13 @@ QAction* CommandRegistry::add(const CommandSpec& spec, std::function<void()> han
     }
     auto* action = new QAction(icon(spec.icon.isEmpty() ? spec.id : spec.icon, spec.label), spec.label, m_owner);
     action->setObjectName(spec.id);
+    action->setMenuRole(QAction::NoRole); // a Mac's own menu takes what is meant for it (buildMenus), not what sounds like it
     action->setCheckable(spec.checkable);
     action->setShortcutContext(spec.scope == KeyScope::Graphics ? Qt::WidgetShortcut : Qt::WindowShortcut);
     if (!spec.plannedFor.isEmpty()) {
         action->setEnabled(false);
     }
-    action->setStatusTip(spec.tooltip.isEmpty() ? spec.label : spec.tooltip);
+    action->setStatusTip(keyNames(spec.tooltip.isEmpty() ? spec.label : spec.tooltip));
 
     const QString id = spec.id;
     connect(action, &QAction::triggered, this, [this, id, action, handler] {
@@ -55,7 +57,7 @@ void CommandRegistry::applyShortcut(const QString& id) {
     const auto custom = m_custom.constFind(id);
     const QKeySequence keys = custom != m_custom.constEnd() ? custom.value() : spec.shortcut;
     action->setShortcut(keys);
-    QString tip = spec.tooltip.isEmpty() ? spec.label : spec.tooltip;
+    QString tip = keyNames(spec.tooltip.isEmpty() ? spec.label : spec.tooltip);
     if (!keys.isEmpty()) {
         tip += QStringLiteral("  (%1)").arg(keys.toString(QKeySequence::NativeText));
     }

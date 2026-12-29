@@ -1,5 +1,6 @@
 #include "sketch/Svg.h"
 
+#include "core/ReadNumber.h"
 #include "sketch/Geometry.h"
 
 #include <algorithm>
@@ -103,7 +104,7 @@ struct Numbers {
             text.remove_prefix(1);
         }
         double v = 0.0;
-        const auto r = std::from_chars(text.data(), text.data() + text.size(), v);
+        const auto r = readNumber(text.data(), text.data() + text.size(), v);
         if (r.ec != std::errc() || !std::isfinite(v)) {
             return std::nullopt;
         }
