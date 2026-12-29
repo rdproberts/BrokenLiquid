@@ -73,7 +73,7 @@ struct PyMate {
     }
 };
 
-struct PyPattern {
+struct PyComponentPattern {
     PyAssembly assembly;
     QUuid id;
 
@@ -182,7 +182,7 @@ void changeComponent(const PyComponent& c, const QString& what, const std::funct
     change(c.assembly, what, [&](assembly::AssemblyModel& m) { edit(*m.component(c.id)); });
 }
 
-void changePattern(const PyPattern& p, const QString& what, const std::function<void(assembly::ComponentPattern&)>& edit) {
+void changePattern(const PyComponentPattern& p, const QString& what, const std::function<void(assembly::ComponentPattern&)>& edit) {
     p.get();
     change(p.assembly, what, [&](assembly::AssemblyModel& m) { edit(*m.pattern(p.id)); });
 }
@@ -629,9 +629,9 @@ std::vector<assembly::ComponentPattern::Skip> skipFrom(const assembly::Component
     return out.skip;
 }
 
-PyPattern addPattern(const PyAssembly& a, assembly::ComponentPattern::Kind kind, const py::object& components,
-                     const py::object& direction, int count, double spacing, bool reverse, const std::string& name,
-                     const py::object& skip = py::tuple()) {
+PyComponentPattern addPattern(const PyAssembly& a, assembly::ComponentPattern::Kind kind, const py::object& components,
+                              const py::object& direction, int count, double spacing, bool reverse, const std::string& name,
+                              const py::object& skip = py::tuple()) {
     assembly::ComponentPattern p;
     p.kind = kind;
     const auto seed = [&](const py::handle& h) {
@@ -1570,7 +1570,7 @@ void defineAssembly(py::module_& m) {
         .def_property_readonly(
             "pattern",
             [](const PyComponent& c) {
-                return c.get().isCopy() ? py::cast(PyPattern{c.assembly, c.get().pattern}) : py::object(py::none());
+                return c.get().isCopy() ? py::cast(PyComponentPattern{c.assembly, c.get().pattern}) : py::object(py::none());
             },
             "The pattern that makes it, or None for a component of its own.")
         .def_property_readonly(
@@ -1664,14 +1664,14 @@ void defineAssembly(py::module_& m) {
             return reprOf("Mate", [&] { return "<Mate " + u8(m.get().name) + ">"; });
         });
 
-    py::class_<PyPattern>(m, "ComponentPattern", "Copies of components in a row, round an axis or mirrored.")
+    py::class_<PyComponentPattern>(m, "ComponentPattern", "Copies of components in a row, round an axis or mirrored.")
         .def_property(
-            "name", [](const PyPattern& p) { return u8(p.get().name); },
-            [](const PyPattern& p, const std::string& name) {
+            "name", [](const PyComponentPattern& p) { return u8(p.get().name); },
+            [](const PyComponentPattern& p, const std::string& name) {
                 changePattern(p, QStringLiteral("Rename"), [&](assembly::ComponentPattern& x) { x.name = q(name); });
             })
         .def_property_readonly("kind",
-                               [](const PyPattern& p) {
+                               [](const PyComponentPattern& p) {
                                    switch (p.get().kind) {
                                    case assembly::ComponentPattern::Kind::Linear: return "linear";
                                    case assembly::ComponentPattern::Kind::Circular: return "circular";
@@ -1681,8 +1681,8 @@ void defineAssembly(py::module_& m) {
                                },
                                "\"linear\", \"circular\" or \"mirror\".")
         .def_property(
-            "count", [](const PyPattern& p) { return p.get().count; },
-            [](const PyPattern& p, int n) {
+            "count", [](const PyComponentPattern& p) { return p.get().count; },
+            [](const PyComponentPattern& p, int n) {
                 if (n < 2) {
                     throw Error("A pattern has at least 2 of each component: the one there is and a copy.");
                 }
@@ -1690,21 +1690,21 @@ void defineAssembly(py::module_& m) {
             },
             "How many of each component, with the one copied.")
         .def_property(
-            "spacing", [](const PyPattern& p) { return p.get().spacing; },
-            [](const PyPattern& p, const py::object& value) {
+            "spacing", [](const PyComponentPattern& p) { return p.get().spacing; },
+            [](const PyComponentPattern& p, const py::object& value) {
                 const bool circular = p.get().kind == assembly::ComponentPattern::Kind::Circular;
                 const double v = circular ? degreesOf(value) : lengthOf(value, p.assembly.assembly().units());
                 changePattern(p, QStringLiteral("Edit Pattern"), [v](assembly::ComponentPattern& x) { x.spacing = v; });
             },
             "mm from one copy to the next in a row; degrees round an axis (0: evenly all the way round).")
         .def_property(
-            "reverse", [](const PyPattern& p) { return p.get().reverse; },
-            [](const PyPattern& p, bool on) {
+            "reverse", [](const PyComponentPattern& p) { return p.get().reverse; },
+            [](const PyComponentPattern& p, bool on) {
                 changePattern(p, QStringLiteral("Edit Pattern"), [on](assembly::ComponentPattern& x) { x.reverse = on; });
             })
         .def_property(
             "skip",
-            [](const PyPattern& p) {
+            [](const PyComponentPattern& p) {
                 py::list all;
                 for (const assembly::ComponentPattern::Skip& s : p.get().skip) {
                     if (s.seed.isNull()) {
@@ -1715,22 +1715,22 @@ void defineAssembly(py::module_& m) {
                 }
                 return all;
             },
-            [](const PyPattern& p, const py::object& skip) {
+            [](const PyComponentPattern& p, const py::object& skip) {
                 const auto wanted = skipFrom(p.get(), skip);
                 changePattern(p, QStringLiteral("Edit Pattern"), [&wanted](assembly::ComponentPattern& x) { x.skip = wanted; });
             },
             "Copies left out: numbers (1 is the first after the original), or (component, number) for one of several "
             "components it copies.")
         .def_property(
-            "suppressed", [](const PyPattern& p) { return p.get().suppressed; },
-            [](const PyPattern& p, bool on) {
+            "suppressed", [](const PyComponentPattern& p) { return p.get().suppressed; },
+            [](const PyComponentPattern& p, bool on) {
                 changePattern(p, on ? QStringLiteral("Suppress") : QStringLiteral("Unsuppress"),
                               [on](assembly::ComponentPattern& x) { x.suppressed = on; });
             })
-        .def_property_readonly("message", [](const PyPattern& p) { return u8(p.get().message); },
+        .def_property_readonly("message", [](const PyComponentPattern& p) { return u8(p.get().message); },
                                "Why it makes no copies, or what is not quite as asked; empty when all is well.")
         .def_property_readonly("seeds",
-                               [](const PyPattern& p) {
+                               [](const PyComponentPattern& p) {
                                    std::vector<PyComponent> all;
                                    for (const QUuid& id : p.get().seeds) {
                                        all.push_back({p.assembly, id});
@@ -1739,7 +1739,7 @@ void defineAssembly(py::module_& m) {
                                },
                                "The components it copies.")
         .def_property_readonly("copies",
-                               [](const PyPattern& p) {
+                               [](const PyComponentPattern& p) {
                                    p.get();
                                    std::vector<PyComponent> all;
                                    for (const assembly::Component& c : p.assembly.assembly().model().components) {
@@ -1751,14 +1751,14 @@ void defineAssembly(py::module_& m) {
                                },
                                "The components it makes.")
         .def("delete",
-             [](const PyPattern& p) {
+             [](const PyComponentPattern& p) {
                  p.get();
                  change(p.assembly, QStringLiteral("Delete"), [&](assembly::AssemblyModel& model) { assembly::deletePattern(model, p.id); });
              },
              "Deletes it, its copies and the mates to them.")
-        .def("__eq__", [](const PyPattern& a, const PyPattern& b) { return a.id == b.id; }, py::is_operator())
-        .def("__hash__", [](const PyPattern& p) { return qHash(p.id); })
-        .def("__repr__", [](const PyPattern& p) {
+        .def("__eq__", [](const PyComponentPattern& a, const PyComponentPattern& b) { return a.id == b.id; }, py::is_operator())
+        .def("__hash__", [](const PyComponentPattern& p) { return qHash(p.id); })
+        .def("__repr__", [](const PyComponentPattern& p) {
             return reprOf("ComponentPattern", [&] { return "<ComponentPattern " + u8(p.get().name) + ">"; });
         });
 
@@ -1973,7 +1973,7 @@ void defineAssembly(py::module_& m) {
         .def_property_readonly(
             "patterns",
             [](const PyAssembly& a) {
-                std::vector<PyPattern> all;
+                std::vector<PyComponentPattern> all;
                 for (const assembly::ComponentPattern& p : a.assembly().model().patterns) {
                     all.push_back({a, p.id});
                 }

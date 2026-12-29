@@ -1,3 +1,11 @@
+#ifdef __APPLE__
+// Qt includes Apple's gl3.h, which declares functions the library's own header declares too, two of them
+// with other types. Nothing here needs it: the library's goes first, and gl3.h is taken as included.
+#include <OpenGl_GlFunctions.hxx>
+#define __gl3_h_
+#define GL_DO_NOT_WARN_IF_MULTI_GL_VERSION_HEADERS_INCLUDED
+#endif
+
 #include "render/OcctViewer.h"
 
 #include <AIS_RubberBand.hxx>
