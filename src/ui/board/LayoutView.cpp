@@ -1,0 +1,159 @@
+#include "ui/board/LayoutView.h"
+
+#include "core/Settings.h"
+
+#include <QMouseEvent>
+
+namespace bl::ui {
+
+QStringList LayoutView::Owner::pageNames() const {
+    QStringList names;
+    for (const board::Page& page : document()->circuit().pages) {
+        names << page.name;
+    }
+    return names + LayoutPage::pageNames();
+}
+
+int LayoutView::Owner::pageIndex() const { return static_cast<int>(document()->circuit().pages.size()); }
+
+bool LayoutView::Owner::goElsewhere(int index) {
+    if (index < pageIndex()) {
+        emit view.pageRequested(document()->circuit().pages.at(index).id);
+    }
+    return true;
+}
+
+void LayoutView::Owner::clicked(const SheetHit& hit, double reach) {
+    LayoutPage::clicked(hit, reach);
+    view.boardChanged();
+}
+
+LayoutView::LayoutView(board::BoardDocument* document, QWidget* parent) : SheetCanvas(m_owner, parent), m_owner(*this, document) {
+    setObjectName(QStringLiteral("LayoutView"));
+    const Settings& settings = Settings::global();
+    m_owner.changeLook([&](board::Look& look) { board::readLook(settings.get("board.layers", nlohmann::json::object()), look); });
+    const auto flag = [&](const char* key, bool& value) { value = settings.get<bool>(key, value); };
+    flag("board.take.tracks", m_owner.filter.tracks), flag("board.take.vias", m_owner.filter.vias), flag("board.take.parts", m_owner.filter.parts);
+    flag("board.take.areas", m_owner.filter.areas), flag("board.take.texts", m_owner.filter.texts);
+    flag("board.snap.grid", m_owner.snapping.grid), flag("board.snap.pads", m_owner.snapping.pads), flag("board.snap.ends", m_owner.snapping.ends);
+    flag("board.snap.centres", m_owner.snapping.centres);
+    m_owner.snapping.pitch = std::clamp<planar::Length>(settings.get<planar::Length>("board.snap.pitch", m_owner.snapping.pitch), 1'000, 100 * planar::kPerMm);
+    connect(document, &doc::DocumentBase::modelChanged, this, [this] {
+        m_behind = true;
+        if (isVisible()) {
+            follow();
+        }
+    });
+    connect(this, &SheetCanvas::selectionChanged, this, [this] {
+        m_owner.light(selection());
+        boardChanged();
+    });
+}
+
+void LayoutView::follow() {
+    m_behind = false;
+    m_owner.follow();
+    setGrid(m_owner.snapping.grid ? planar::toMm(m_owner.snapping.pitch) : 0.0);
+    rebuild();
+    emit contentsChanged();
+}
+
+void LayoutView::keep() {
+    Settings& settings = Settings::global();
+    settings.set("board.layers", board::toJson(m_owner.look()));
+    settings.set("board.take.tracks", m_owner.filter.tracks);
+    settings.set("board.take.vias", m_owner.filter.vias);
+    settings.set("board.take.parts", m_owner.filter.parts);
+    settings.set("board.take.areas", m_owner.filter.areas);
+    settings.set("board.take.texts", m_owner.filter.texts);
+    settings.set("board.snap.grid", m_owner.snapping.grid);
+    settings.set("board.snap.pads", m_owner.snapping.pads);
+    settings.set("board.snap.ends", m_owner.snapping.ends);
+    settings.set("board.snap.centres", m_owner.snapping.centres);
+    settings.set("board.snap.pitch", m_owner.snapping.pitch);
+}
+
+void LayoutView::changeLook(const std::function<void(board::Look&)>& change) {
+    m_owner.changeLook(change);
+    keep();
+    boardChanged();
+    emit lookChanged();
+}
+
+void LayoutView::setFilter(const board::LayoutFilter& filter) {
+    m_owner.filter = filter;
+    keep();
+    emit lookChanged();
+}
+
+void LayoutView::setSnapping(const board::SnapTo& to) {
+    m_owner.snapping = to;
+    m_owner.snapping.origin = document()->design().layout.origin;
+    keep();
+    setGrid(to.grid ? planar::toMm(to.pitch) : 0.0);
+    boardChanged();
+    emit lookChanged();
+}
+
+void LayoutView::setMeasure(std::optional<LayoutPage::Measure> measure) {
+    m_owner.measure = measure;
+    boardChanged();
+}
+
+void LayoutView::selectAll() {
+    const std::vector<QUuid> all = m_owner.layout().scene().inside(m_owner.layout().scene().bounds(), m_owner.look().frontToBack());
+    setSelection(m_owner.chosen({all.begin(), all.end()}));
+}
+
+void LayoutView::light(const QUuid& net) {
+    clearSelection();
+    m_owner.light({}, net);
+    boardChanged();
+}
+
+bool LayoutView::reveal(const QUuid& component) {
+    QList<QUuid> parts;
+    for (const board::Placement& p : document()->design().layout.placements) {
+        if (p.component == component) {
+            parts << p.id;
+        }
+    }
+    if (!parts.isEmpty()) {
+        setSelection(parts);
+    }
+    return !parts.isEmpty();
+}
+
+void LayoutView::setProperty(const board::Property& property, const QVariant& value) {
+    QString why;
+    document()->transact(tr("Change %1").arg(property.label), [&](board::Design& design) { return board::setProperty(design, selected(), property.key, value, &why); });
+    if (!why.isEmpty()) {
+        emit said(why);
+        emit contentsChanged(); // the box shows again what it is
+    }
+}
+
+void LayoutView::showEvent(QShowEvent* event) {
+    SheetCanvas::showEvent(event);
+    if (m_behind) {
+        follow();
+    }
+}
+
+void LayoutView::mouseMoveEvent(QMouseEvent* event) {
+    SheetCanvas::mouseMoveEvent(event);
+    const double scale = toPixel({0, 1}).y() - toPixel({0, 0}).y();
+    const board::Snapped at = m_owner.snappedAt(LayoutPage::pointOf(toSheet(event->position())), 6.0 / std::max(std::abs(scale), 1e-6));
+    const QString to = at.to == board::SnapKind::Pad      ? tr("pad")
+                       : at.to == board::SnapKind::End    ? tr("end")
+                       : at.to == board::SnapKind::Centre ? tr("centre")
+                                                          : QString();
+    emit pointedAt(to.isEmpty() ? m_owner.placeText(at.at) : tr("%1   (%2)").arg(m_owner.placeText(at.at), to));
+}
+
+void LayoutView::leaveEvent(QEvent* event) {
+    SheetCanvas::leaveEvent(event);
+    emit pointedAt({});
+}
+
+} // namespace bl::ui

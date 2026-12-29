@@ -9,6 +9,8 @@
 #include "ui/ConfirmCorner.h"
 #include "ui/SheetView.h"
 #include "ui/board/BoardPage.h"
+#include "ui/board/LayoutView.h"
+#include "ui/board/SchematicView.h"
 #include "ui/SketchEditor.h"
 #include "ui/Theme.h"
 #include "ui/ViewHud.h"
@@ -238,6 +240,10 @@ Handle(AIS_InteractiveObject) csysMarker(const gp_Ax3& axes, const Bnd_Box& arou
 
 SheetCanvas* DocumentView::canvas() const { return m_board ? m_board->canvas() : m_sheets; }
 
+QList<SheetCanvas*> DocumentView::canvases() const {
+    return m_board ? QList<SheetCanvas*>{m_board->schematic(), m_board->layout()} : m_sheets ? QList<SheetCanvas*>{m_sheets} : QList<SheetCanvas*>{};
+}
+
 DocumentView::DocumentView(doc::DocumentBase* document, CommandRegistry& registry, Factory create, QWidget* parent)
     : QWidget(parent), m_base(document), m_document(qobject_cast<doc::Document*>(document)),
       m_assembly(qobject_cast<assembly::AssemblyDocument*>(document)),
@@ -260,6 +266,9 @@ DocumentView::DocumentView(doc::DocumentBase* document, CommandRegistry& registr
             m_hud->hide();
         }
         m_corner = new ConfirmCorner(this);
+        if (m_board) {
+            connect(m_board, &BoardPage::switched, this, [this] { m_corner->within(m_board->canvas()); });
+        }
         return;
     }
 

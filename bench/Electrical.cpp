@@ -251,6 +251,45 @@ add("board.layout-open", "What is joined on a board with 2,000 parts and 50,000 
     r.check(open == 0, "Something is open that was joined");
 });
 
+add("board.layout-view", "The layout of a board with 50,000 tracks, shown for the first time", [](Run& r) {
+    bench::needFonts();
+    board::Design design = bench::boardOf(2000);
+    bench::route(design, 50'000);
+    bench::dress(design);
+    board::BoardDocument document(QStringLiteral("Board"), std::move(design));
+    std::size_t shapes = 0;
+    r.time([&] {
+        ui::LayoutPage page(&document);
+        shapes = page.follow();
+    });
+    r.check(shapes > 100'000, "Something of the board is not shown");
+});
+
+add("board.layout-look", "What a view of 50,000 tracks asks for in five steps: what is under the pointer, where it snaps to, and the names", [](Run& r) {
+    bench::needFonts();
+    board::Design design = bench::boardOf(2000);
+    bench::route(design, 50'000);
+    bench::dress(design);
+    board::BoardDocument document(QStringLiteral("Board"), std::move(design));
+    ui::LayoutPage page(&document);
+    page.follow();
+    const board::LayoutScene& layout = page.layout();
+    const planar::Bounds all = layout.scene().bounds();
+    const planar::Point middle{(all.low.x + all.high.x) / 2, (all.low.y + all.high.y) / 2};
+    std::size_t names = 0, under = 0;
+    r.time([&] { // from the whole board in 2,000 pixels to a few parts
+        names = under = 0;
+        for (const double part : {1.0, 0.5, 0.2, 0.05, 0.02}) {
+            const planar::Point half{std::llround(part * static_cast<double>(all.high.x - middle.x)), std::llround(part * static_cast<double>(all.high.y - middle.y))};
+            const double scale = 1000.0 / planar::toMm(half.x);
+            names += layout.names({middle - half, middle + half}, page.look(), scale).size();
+            under += layout.scene().at(middle, planar::fromMm(6.0 / scale), page.look().frontToBack()).size();
+            layout.snap(middle, planar::fromMm(6.0 / scale), page.look(), page.snapping);
+        }
+    });
+    r.check(names > 20 && under > 0, "Nothing is written on the copper");
+});
+
 add("board.layout-file", "Write and read a board with 50,000 tracks", [](Run& r) {
     board::Design design = bench::boardOf(2000);
     bench::route(design, 50'000);

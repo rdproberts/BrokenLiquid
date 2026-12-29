@@ -14,6 +14,7 @@
 #include "ui/board/BoardPage.h"
 #include "ui/board/BoardTreePanel.h"
 #include "ui/board/ComponentDialog.h"
+#include "ui/board/LayoutView.h"
 #include "ui/board/PlaceCommand.h"
 
 #include <QClipboard>
@@ -52,7 +53,11 @@ void MainWindow::registerSchematic() {
     command("board.place", tr("Place Component"), "place-component", QKeySequence(Qt::Key_P),
             tr("Find a component and put it on this page"), [this] { placeComponent(); });
     command("board.edit", tr("Edit Component"), "edit-component", QKeySequence(), tr("Change the reference, value and footprint of the selected component"),
-            [this] { editOnBoard(m_activeView->board()->schematic()->selection().value(0)); });
+            [this] {
+                const QUuid id = m_activeView->canvas()->selection().value(0);
+                const board::Placement* part = activeBoard()->design().layout.placements.find(id);
+                editOnBoard(part ? part->component : id);
+            });
     command("board.turn", tr("Turn"), "turn-component", QKeySequence(Qt::Key_R), tr("Turn what is selected, or being placed, by 90° anticlockwise"),
             [this] { turnOnBoard(false); });
     command("board.mirror", tr("Mirror"), "mirror", QKeySequence(Qt::Key_X), tr("Mirror what is selected, or being placed, left to right"),
@@ -62,7 +67,11 @@ void MainWindow::registerSchematic() {
     command("board.paste", tr("Paste"), "paste", QKeySequence::Paste, tr("Put down what was copied. Components get the next free references"),
             [this] { pasteOnBoard(); });
     command("board.delete", tr("Delete"), "delete", QKeySequence(), tr("Take away what is selected"), [this] { eraseOnBoard(); });
-    command("board.selectAll", tr("Select All"), "select-all", QKeySequence::SelectAll, tr("Select everything on this page"), [this] {
+    command("board.selectAll", tr("Select All"), "select-all", QKeySequence::SelectAll, tr("Select everything on this page, or on the layers that are shown"), [this] {
+        if (LayoutView* layout = activeLayout()) {
+            layout->selectAll();
+            return;
+        }
         SchematicView* view = m_activeView->board()->schematic();
         const QSet<QUuid> all = electrical::idsOn(view->document()->circuit().pages.at(board::pageAt(view->document()->circuit(), view->page())));
         view->setSelection({all.begin(), all.end()});
@@ -82,23 +91,30 @@ void MainWindow::registerSchematic() {
                 });
             },
             true);
+    registerLayout();
 }
 
 void MainWindow::updateBoardCommands() {
     const board::BoardDocument* d = activeBoard();
-    const SchematicView* view = d ? m_activeView->board()->schematic() : nullptr;
+    const SchematicView* view = d && !activeLayout() ? m_activeView->board()->schematic() : nullptr; // null: no page is shown
     const bool placing = dynamic_cast<const PlaceCommand*>(m_command.get()) != nullptr;
     const bool some = view && !m_command && !view->selection().isEmpty();
     const auto enable = [this](const char* id, bool on) { m_registry->action(QString::fromLatin1(id))->setEnabled(on); };
-    for (const char* id : {"board.place", "board.paste", "board.page.add", "board.page.properties", "board.titleBlock", "board.ansi", "board.selectAll"}) {
+    for (const char* id : {"board.page.add", "board.selectAll"}) {
         enable(id, d != nullptr);
+    }
+    for (const char* id : {"board.place", "board.paste", "board.page.properties", "board.titleBlock", "board.ansi"}) {
+        enable(id, view != nullptr);
     }
     for (const char* id : kSelectionCommands) {
         enable(id, some);
     }
     enable("board.turn", some || placing);
     enable("board.mirror", some || placing);
-    enable("board.edit", some && view->selection().size() == 1);
+    const LayoutView* layout = activeLayout();
+    const QUuid one = layout && layout->selection().size() == 1 ? layout->selection().front() : QUuid();
+    enable("board.edit", (some && view->selection().size() == 1) || (!m_command && layout && d->design().layout.placements.contains(one)));
+    updateLayoutCommands();
     // Only somebody who has turned the preview on, or has a board, finds them.
     const bool offered = d || m_registry->action(QStringLiteral("file.new.board"))->isVisible();
     for (const QString& id : std::as_const(m_boardCommands)) {
@@ -117,20 +133,26 @@ void MainWindow::connectBoard(DocumentView* view) {
     connect(schematic, &SheetCanvas::contextMenuRequested, this, &MainWindow::showBoardMenu);
     connect(schematic, &SheetCanvas::sheetMenuRequested, this, &MainWindow::showBoardTabMenu);
     connect(schematic, &SchematicView::pageShown, m_boardTree, &BoardTreePanel::select);
+    connectLayout(view);
 }
 
 void MainWindow::makeBoardTree() {
     m_boardTree = new BoardTreePanel(this);
-    const auto schematic = [this] { return m_activeView && m_activeView->board() ? m_activeView->board()->schematic() : nullptr; };
-    connect(m_boardTree, &BoardTreePanel::pagePicked, this, [schematic](const QUuid& page) {
-        if (SchematicView* view = schematic()) {
-            view->showPage(page);
+    const auto shown = [this] { return m_activeView ? m_activeView->board() : nullptr; };
+    connect(m_boardTree, &BoardTreePanel::pagePicked, this, [shown](const QUuid& page) {
+        if (BoardPage* board = shown()) {
+            board->showPage(page);
         }
     });
-    connect(m_boardTree, &BoardTreePanel::componentPicked, this, [this, schematic](const QUuid& id) {
-        if (SchematicView* view = schematic(); view && !m_command) {
-            view->reveal(id);
+    connect(m_boardTree, &BoardTreePanel::componentPicked, this, [this, shown](const QUuid& id) {
+        if (BoardPage* board = shown(); board && !m_command) {
+            board->reveal(id);
             m_boardTree->select(id); // the page that came up is not what was picked
+        }
+    });
+    connect(m_boardTree, &BoardTreePanel::netPicked, this, [this](const QUuid& net) {
+        if (LayoutView* layout = activeLayout(); layout && !m_command) {
+            layout->light(net);
         }
     });
     connect(m_boardTree, &BoardTreePanel::componentEditRequested, this, &MainWindow::editOnBoard);
@@ -151,6 +173,10 @@ void MainWindow::makeBoardTree() {
 
 void MainWindow::boardSelectionChanged() {
     updateBoardCommands();
+    if (activeLayout()) {
+        layoutSelectionChanged();
+        return;
+    }
     const SchematicView* view = m_activeView->board()->schematic();
     const board::Design& design = view->document()->design();
     const int number = board::pageAt(design.circuit, view->page());
@@ -289,7 +315,7 @@ void MainWindow::addBoardPage() {
             id = board::addPage(design, tr("Page %1").arg(design.circuit.pages.size() + 1));
             return true;
         });
-        m_activeView->board()->schematic()->showPage(id);
+        m_activeView->board()->showPage(id);
     }
 }
 

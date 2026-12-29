@@ -75,6 +75,7 @@
 #include "sketch/Operations.h"
 #include "sketch/Solver.h"
 #include "sketch/Svg.h"
+#include "ui/board/LayoutPage.h"
 
 #include <BRepAdaptor_Surface.hxx>
 #include <BRepMesh_IncrementalMesh.hxx>

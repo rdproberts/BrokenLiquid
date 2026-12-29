@@ -80,6 +80,7 @@ public:
     SheetView* sheets() const { return m_sheets; }                      // null unless it is a drawing
     BoardPage* board() const { return m_board; }                        // null unless it is a circuit board
     SheetCanvas* canvas() const; // the one shown of a drawing or a circuit board; null for others
+    QList<SheetCanvas*> canvases() const; // all of them: a circuit board has two
     ConfirmCorner* corner() const { return m_corner; }
     ViewHud* hud() const { return m_hud; }
     ComponentDragger* dragger() const { return m_dragger.get(); } // null unless it is an assembly

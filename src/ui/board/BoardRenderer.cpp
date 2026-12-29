@@ -187,7 +187,7 @@ size_t BoardRenderer::draw(const board::Scene& scene, const board::Look& look, c
         s.grid.bind();
         s.grid.setUniformValue("colour", values(look.grid));
         s.grid.setUniformValue("centre", 0.5f * float(pixels.width()), 0.5f * float(pixels.height()));
-        s.grid.setUniformValue("start", part(x), part(y));
+        s.grid.setUniformValue("start", part(x - planar::toMm(look.gridAt.x)), part(y - planar::toMm(look.gridAt.y)));
         s.grid.setUniformValue("pitch", static_cast<float>(grid * camera.pixelsPerMm));
         s.grid.setUniformValue("side", camera.mirrored ? -1.0f : 1.0f);
         gl->glDrawArrays(GL_TRIANGLES, 0, 3);

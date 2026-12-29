@@ -80,6 +80,7 @@ struct Look {
     double unlit = 0.25;       // of the opacity of what is not lit up, while something is
     bool fromBelow = false;    // the board mirrored, and its layers the other way round
     QColor background{18, 24, 33}, grid{120, 135, 150, 150};
+    Point gridAt; // one of the points of the grid
     // Mixed into the colour of the layer, as much as they are opaque. What has a mark is never see-through.
     QColor lit{255, 255, 255, 110}, pointed{255, 255, 255, 90}, selected{255, 225, 90, 235};
 

@@ -83,6 +83,7 @@ class CommandRegistry;
 class CommandBar;
 class DocumentView;
 class BoardTreePanel;
+class LayoutView;
 class DrawingTreePanel;
 class FeatureTreePanel;
 class HelpWindow;
@@ -376,6 +377,14 @@ private:
     void showBoardMenu(const QPoint& global);
     void showBoardTabMenu(const QPoint& global, int page);
     void runSchematicDemo(const QString& demo);
+    LayoutView* activeLayout(); // these are in board/LayoutWindow.cpp. Null: no layout is shown
+    void registerLayout();
+    void connectLayout(DocumentView* view);
+    void updateLayoutCommands();
+    void layoutSelectionChanged();
+    void startLayoutTool(bool measure); // or place the origin
+    void showLayoutMenu(const QPoint& global);
+    void runLayoutDemo(const QString& demo);
     void offerPreviews(); // or not, as chosen in Options
     void runBoardDemo();
     void runPartPickerDemo(const QString& search);
@@ -540,7 +549,7 @@ private:
     int m_sketchTab = -1;
     int m_assemblyTab = -1;
     int m_evaluateTab = -1;
-    int m_boardTab = -1;
+    int m_boardTab = -1, m_layoutTab = -1; // of the circuit of a board, and of its layout
     QStringList m_boardCommands; // that only somebody with a circuit board finds
     std::vector<int> m_drawingTabs;
     std::map<QString, int> m_documentCounts;

@@ -24,6 +24,7 @@ public:
 signals:
     void pagePicked(const QUuid& page);
     void componentPicked(const QUuid& component);
+    void netPicked(const QUuid& net);
     void componentEditRequested(const QUuid& component);
     void pageAddRequested();
     void pageEditRequested(const QUuid& page);

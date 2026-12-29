@@ -82,6 +82,7 @@ private:
     double inRange(double scale) const;
     QPointF originFor(QPointF pixel, drawing::P2 p, double scale) const; // so that this place is at that pixel
     void updateTabs();
+    void placeTabs();
     void setPlacement(double scale, QPointF origin);
     void rememberPlacement();
     void renderSheet();
@@ -116,6 +117,8 @@ private:
     bool m_zoomArea = false;
     bool m_painted = false;
     QPointF m_pressed, m_last;
+    bool m_again = false;              // pressed on something of a board that is selected already
+    std::optional<QPointF> m_lastClick; // on a board
     SheetHit m_pressedHit;
     QPointF m_wantedDrag; // where the mouse got to since the last step
     bool m_dragWaiting = false;

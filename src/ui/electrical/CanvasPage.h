@@ -11,6 +11,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <functional>
 #include <optional>
 #include <span>
 
@@ -59,6 +60,12 @@ struct BoardUnder {
     const board::Look* look = nullptr;
 };
 
+struct SheetWindow { // what can be seen of it
+    drawing::Box2 seen;
+    double scale = 1.0; // pixels per mm
+    std::function<QPointF(drawing::P2)> pixel;
+};
+
 struct SheetOwner {
     virtual ~SheetOwner() = default;
     virtual bool available() const { return true; }
@@ -72,6 +79,17 @@ struct SheetOwner {
     virtual QList<QUuid> chosen(const QList<QUuid>& ids) const { return ids; }
     // Whether these are moved from one point of the grid to another.
     virtual bool onGrid(const QList<QUuid>& /*ids*/) const { return true; }
+    // False: a drag draws a rectangle, wherever it starts.
+    virtual bool movable() const { return true; }
+    // True: another canvas shows this page, and has been brought up.
+    virtual bool goElsewhere(int /*page*/) { return false; }
+    // Of the things on a board, those a click takes; and where a tool finds a place, if not on the canvas's own grid.
+    virtual bool pickable(const QUuid& /*id*/) const { return true; }
+    virtual std::optional<drawing::P2> snap(drawing::P2 /*at*/, double /*reach*/) const { return std::nullopt; }
+    // After a click has selected what is there, or nothing.
+    virtual void clicked(const SheetHit&, double /*reach*/) {}
+    // Over everything else, in the pixels of the canvas.
+    virtual void paintOver(QPainter&, const SheetWindow&) const {}
     virtual void refineHit(SheetHit&, const QUuid&, double, const SheetTool&) const {}
     virtual void previewMove(const QList<QUuid>& ids, const SheetHit& pressed, drawing::P2 delta) = 0;
     virtual void finishMove(const QList<QUuid>& ids, const SheetHit& pressed, bool keep) = 0;
@@ -175,11 +193,8 @@ public:
             }
         }
         if (hit.annotation.isNull() && m_board.scene) {
-            const auto under = m_board.scene->at(pointOf(at), planar::fromMm(reach), m_board.look->frontToBack());
-            const auto found = std::ranges::find_if(under, [&](int n) { return !(tool && tool->ignores(m_board.scene->shape(n).id)); });
-            if (found != under.end()) {
-                hit.annotation = m_board.scene->shape(*found).id;
-            }
+            const QList<QUuid> there = under(at, reach, tool);
+            hit.annotation = there.isEmpty() ? QUuid() : there.front();
         }
         if (hit.annotation.isNull()) {
             for (const auto& [id, box] : m_interiors) {
@@ -203,10 +218,33 @@ public:
             hit.view = cuttingView;
             hit.cutting = true;
         }
+        if (!hit.snap) {
+            hit.snap = m_owner.snap(at, reach);
+        }
         if (m_pitch && !hit.snap) {
             hit.snap = snapped(at);
         }
         return hit;
+    }
+
+    // Everything on the board that can be picked at this place, in the order one gets at it.
+    QList<QUuid> under(drawing::P2 at, double reach, const SheetTool* tool = nullptr) const {
+        QList<QUuid> ids;
+        if (m_board.scene) {
+            for (const int n : m_board.scene->at(pointOf(at), planar::fromMm(reach), m_board.look->frontToBack())) {
+                const QUuid& id = m_board.scene->shape(n).id;
+                if (!ids.contains(id) && !(tool && tool->ignores(id)) && m_owner.pickable(id)) {
+                    ids << id;
+                }
+            }
+        }
+        return ids;
+    }
+    // What one more click at the same place takes: what lies below the thing that is selected, and after the last the first.
+    QUuid below(drawing::P2 at, double reach) const {
+        const QList<QUuid> all = under(at, reach);
+        const qsizetype now = m_selection.size() == 1 ? all.indexOf(m_selection.front()) : -1;
+        return all.isEmpty() ? QUuid() : all[(now + 1) % all.size()];
     }
 
     QList<QUuid> inRectangle(const drawing::Box2& area) const {
@@ -341,11 +379,12 @@ public:
         if (const double pitch = gridShown(scale); points && pitch > 0) {
             p.setPen(QPen(m_board.scene ? m_board.look->grid : QColor(170, 180, 190), 0));
             const auto region = m_board.scene ? exposed : exposed.intersected(QRectF(0, 0, m_display.width, m_display.height));
+            const QPointF from = m_board.scene ? QPointF(planar::toMm(m_board.look->gridAt.x), planar::toMm(m_board.look->gridAt.y)) : QPointF();
             QList<QPointF> all;
             // By their numbers, not by adding up: a repair puts each on the pixel it was on.
-            for (double row = std::ceil(region.top() / pitch); row * pitch <= region.bottom(); ++row) {
-                for (double column = std::ceil(region.left() / pitch); column * pitch <= region.right(); ++column) {
-                    all.append({column * pitch, row * pitch});
+            for (double row = std::ceil((region.top() - from.y()) / pitch); from.y() + row * pitch <= region.bottom(); ++row) {
+                for (double column = std::ceil((region.left() - from.x()) / pitch); from.x() + column * pitch <= region.right(); ++column) {
+                    all.append({from.x() + column * pitch, from.y() + row * pitch});
                 }
             }
             p.drawPoints(all.constData(), static_cast<int>(all.size()));
