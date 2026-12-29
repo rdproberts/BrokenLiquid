@@ -185,6 +185,11 @@ void go(std::vector<Point>& points, const Track& track, const Arc& arc, double r
 
 } // namespace
 
+std::optional<TrackArc> bendOf(const Track& track) {
+    const auto arc = arcOf(track);
+    return arc ? std::optional(TrackArc{track.from + Point{std::llround(arc->x), std::llround(arc->y)}, arc->sweep}) : std::nullopt;
+}
+
 std::vector<Point> along(const Track& track) {
     std::vector<Point> points;
     if (const auto arc = arcOf(track)) {
@@ -348,6 +353,9 @@ template <class T, class F> void read(const json& j, const char* key, SharedMap<
 
 json toJson(const Layout& layout) {
     json j{{"schema", kLayoutSchema}, {"stack", stackJson(layout.stack)}};
+    if (layout.origin != Point{}) {
+        j["origin"] = mm(layout.origin);
+    }
     write(j, "placements", layout.placements, [](const Placement& p) {
         json o = owned(p.id, {}, p.locked);
         for (const QUuid& id : p.path) {
@@ -432,6 +440,9 @@ Layout layoutFrom(const json& j) {
     }
     Layout layout;
     layout.stack = stackFrom(need(j, "stack"));
+    if (j.contains("origin")) {
+        layout.origin = placeFrom(j, "origin");
+    }
     QSet<PinRef> placed; // without a number
     read(j, "placements", layout.placements, [&](const json& o) {
         Placement p;

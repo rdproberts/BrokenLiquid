@@ -876,6 +876,7 @@ A circuit board document. A preview: its file format may still change.
 - `nets`: What is connected with what, by name.
 - `open_connections`: What still has to be joined: the shortest lines that would close every net, between placed components.
 - `open_pins`: Pins with nothing on them that are not marked with no_connect(): a list of (reference, pin number).
+- `origin` (can be set): Where the coordinates and the grid shown in the window begin, (x, y) in mm. Places in scripts are not counted from it.
 - `pages`: The pages in their order, those of blocks among them.
 - `placements`: The components that are on the board, in the order they are drawn.
 - `problems`: What is drawn but cannot mean anything, in words.

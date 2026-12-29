@@ -362,6 +362,9 @@ b.add_footprint({"name": "0603", "pads": [
     {"number": "1", "shape": "rectangle", "at": [-0.8, 0], "size": [0.8, 0.9]},
     {"number": "2", "shape": "rectangle", "at": [0.8, 0], "size": [0.8, 0.9]}]})
 assert b.footprints == ["0603"]
+assert b.origin == (0, 0)
+b.origin = (5, 2.5)
+assert b.origin == (5, 2.5)
 p1 = b.place("R1", at=(10, 10))
 p2 = b.place("R2", at=(20, 10), side="bottom", angle=90)
 assert b.waiting == [] and [p.reference for p in b.placements] == ["R1", "R2"]

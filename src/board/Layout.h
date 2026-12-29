@@ -112,6 +112,11 @@ struct CopperArea { // filled round everything that is not of its net
 // Where copper is: the points a track goes through, straight from one to the next. An arc is never further than half a
 // micrometre from them.
 std::vector<Point> along(const Track& track);
+struct TrackArc { // round `centre` from the start of the track
+    Point centre;
+    double sweep = 0.0; // radians, counter-clockwise
+};
+std::optional<TrackArc> bendOf(const Track& track); // none: it is straight
 bool isOnBoard(const Track& track); // all the way within kBoardLimit
 planar::Area copperOf(const Track& track);
 planar::Area copperOf(const Via& via);
@@ -140,6 +145,7 @@ struct KeepOut {
 
 struct Layout {
     Stack stack = stackOf(2);
+    Point origin; // places are told from here, and the grid goes through it
     SharedMap<Placement> placements;
     SharedMap<Track> tracks;
     SharedMap<Via> vias;

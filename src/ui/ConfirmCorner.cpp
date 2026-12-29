@@ -35,6 +35,15 @@ ConfirmCorner::ConfirmCorner(QWidget* viewport)
     hide();
 }
 
+void ConfirmCorner::within(QWidget* area) {
+    if (m_area) {
+        m_area->removeEventFilter(this);
+    }
+    m_area = area;
+    area->installEventFilter(this);
+    placeInCorner();
+}
+
 void ConfirmCorner::showFor(bool confirm) {
     m_ok->setVisible(confirm);
     m_cancel->setToolTip(confirm ? tr("Cancel (Esc)") : tr("Close (Esc)"));
@@ -55,11 +64,12 @@ void ConfirmCorner::moveToCursor() {
 }
 
 void ConfirmCorner::placeInCorner() {
-    move(m_viewport->width() - width() - 10, 10);
+    const int right = m_area && m_area->isVisible() ? m_area->mapTo(m_viewport, QPoint(m_area->width(), 0)).x() : m_viewport->width();
+    move(right - width() - 10, 10);
 }
 
 bool ConfirmCorner::eventFilter(QObject* watched, QEvent* event) {
-    if (watched == m_viewport && event->type() == QEvent::Resize && !m_pinnedToCursor) {
+    if ((watched == m_viewport || watched == m_area) && event->type() == QEvent::Resize && !m_pinnedToCursor) {
         placeInCorner();
     }
     return QWidget::eventFilter(watched, event);

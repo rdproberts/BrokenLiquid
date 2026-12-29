@@ -1,9 +1,21 @@
 #include "ui/board/SchematicView.h"
 
+#include "ui/board/LayoutPage.h"
+
 namespace bl::ui {
 
 SchematicView::Owner::Owner(SchematicView& v, board::BoardDocument* document)
     : SchematicPage(document, v, [&v](std::span<const SheetChange> changes) { v.updateItems(changes); }), view(v) {}
+
+QStringList SchematicView::Owner::pageNames() const { return SchematicPage::pageNames() << LayoutPage::tr("Layout"); }
+
+bool SchematicView::Owner::goElsewhere(int index) {
+    if (index < SchematicPage::pageNames().size()) {
+        return false;
+    }
+    emit view.layoutRequested();
+    return true;
+}
 
 void SchematicView::Owner::activatePage(int index) { // by its tab
     SchematicPage::activatePage(index);

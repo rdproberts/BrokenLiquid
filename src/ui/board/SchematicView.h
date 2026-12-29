@@ -19,11 +19,14 @@ public:
 
 signals:
     void pageShown(const QUuid& page);
+    void layoutRequested(); // its tab stands behind those of the pages
 
 private:
     struct Owner : SchematicPage {
         Owner(SchematicView& view, board::BoardDocument* document);
+        QStringList pageNames() const override;
         void activatePage(int index) override;
+        bool goElsewhere(int index) override;
         SchematicView& view;
     };
     Owner m_owner;

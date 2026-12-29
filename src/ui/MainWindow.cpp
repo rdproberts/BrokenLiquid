@@ -1466,12 +1466,20 @@ void MainWindow::buildCommandBar() {
         m_commandBar->setTabVisible(tab, false);
     }
 
-    m_boardTab = m_commandBar->addTab(tr("Board (Preview)"));
+    m_boardTab = m_commandBar->addTab(tr("Circuit (Preview)"));
+    m_commandBar->addGroup(m_boardTab, {"board.layout"});
     m_commandBar->addGroup(m_boardTab, {"board.place"});
     m_commandBar->addGroup(m_boardTab, {"board.turn", "board.mirror", "board.edit"});
     m_commandBar->addGroup(m_boardTab, {"board.copy", "board.cut", "board.paste", "board.delete"});
     m_commandBar->addGroup(m_boardTab, {"board.page.add", "board.page.properties", "board.titleBlock", "board.ansi"});
     m_commandBar->setTabVisible(m_boardTab, false);
+    m_layoutTab = m_commandBar->addTab(tr("Layout (Preview)"));
+    m_commandBar->addGroup(m_layoutTab, {"board.layout"});
+    m_commandBar->addGroup(m_layoutTab, {"board.layer.next", "board.layer.previous"});
+    m_commandBar->addGroup(m_layoutTab, {"board.layers.all", "board.layers.top", "board.layers.bottom", "board.layers.copper", "board.below"});
+    m_commandBar->addGroup(m_layoutTab, {"board.measure", "board.origin", "board.units"});
+    m_commandBar->addGroup(m_layoutTab, {"board.edit"});
+    m_commandBar->setTabVisible(m_layoutTab, false);
 
     const int evaluate = m_commandBar->addTab(tr("Evaluate"));
     m_evaluateTab = evaluate;
@@ -1684,9 +1692,8 @@ void MainWindow::setTheme(ThemeKind kind) {
     const ThemeColors c = themeColors(kind);
     for (DocumentView* view : views()) {
         view->hud()->update();
-        if (SheetCanvas* canvas = view->canvas()) {
+        for (SheetCanvas* canvas : view->canvases()) {
             canvas->setBackground(c.viewportBottom);
-            continue;
         }
         if (view->viewer()) {
             view->viewer()->setBackgroundGradient(c.viewportTop, c.viewportBottom);
@@ -1706,10 +1713,9 @@ void MainWindow::setTheme(ThemeKind kind) {
 void MainWindow::applyViewerSettings(DocumentView* view) {
     const ThemeColors c = themeColors(currentTheme());
     const bool reverse = Settings::global().get<bool>("view.mouse.reverseZoom", false);
-    if (SheetCanvas* canvas = view->canvas()) {
+    for (SheetCanvas* canvas : view->canvases()) {
         canvas->setBackground(c.viewportBottom);
         canvas->setReverseWheelZoom(reverse);
-        return;
     }
     render::OcctViewer* viewer = view->viewer();
     if (!viewer) {
@@ -1850,9 +1856,9 @@ void MainWindow::setActiveView(DocumentView* view) {
         if (view->viewer()) {
             m_activeConnections.push_back(connect(view->viewer(), &render::OcctViewer::selectionChanged, this,
                                                   &MainWindow::onViewerSelection));
-        } else if (view->canvas()) {
-            m_activeConnections.push_back(
-                connect(view->canvas(), &SheetCanvas::selectionChanged, this, &MainWindow::onViewerSelection));
+        }
+        for (SheetCanvas* canvas : view->canvases()) {
+            m_activeConnections.push_back(connect(canvas, &SheetCanvas::selectionChanged, this, &MainWindow::onViewerSelection));
         }
         m_activeConnections.push_back(connect(d, &doc::DocumentBase::historyChanged, this, &MainWindow::updateDocumentState));
         m_activeConnections.push_back(connect(d, &doc::DocumentBase::modelChanged, this, [this] {
@@ -1894,6 +1900,7 @@ void MainWindow::setActiveView(DocumentView* view) {
     // The tabs to show come first: there is always one to switch to.
     m_commandBar->setTabVisible(m_assemblyTab, assemblyActive);
     m_commandBar->setTabVisible(m_boardTab, boardActive);
+    m_commandBar->setTabVisible(m_layoutTab, boardActive);
     for (int tab : m_drawingTabs) {
         m_commandBar->setTabVisible(tab, drawingActive);
     }
@@ -1905,7 +1912,7 @@ void MainWindow::setActiveView(DocumentView* view) {
     } else if (drawingActive) {
         m_commandBar->setCurrentTab(m_drawingTabs.front());
     } else if (boardActive) {
-        m_commandBar->setCurrentTab(m_boardTab);
+        m_commandBar->setCurrentTab(activeLayout() ? m_layoutTab : m_boardTab);
     }
     showElectrical();
     m_managerTabs->setCurrentWidget(m_treeStack);
@@ -2269,9 +2276,8 @@ void MainWindow::finishCommand(bool accept, bool force) {
     }
     for (DocumentView* view : views()) {
         view->corner()->hide();
-        if (SheetCanvas* canvas = view->canvas()) {
+        for (SheetCanvas* canvas : view->canvases()) {
             canvas->setTool(nullptr);
-            continue;
         }
         if (view->viewer()) {
             view->viewer()->clearTemporary();
@@ -4153,6 +4159,10 @@ void MainWindow::runDemo(const QString& demo) {
     }
     if (demo.startsWith(QLatin1String("schematic-"))) {
         runSchematicDemo(demo);
+        return;
+    }
+    if (demo.startsWith(QLatin1String("layout-view"))) {
+        runLayoutDemo(demo);
         return;
     }
     if (demo.startsWith(QLatin1String("component-picker"))) {
@@ -6387,6 +6397,7 @@ void MainWindow::runSmokeTest(const QString& pngPath, const QString& requested) 
             const int work = demo == QLatin1String("part-primitives") ? 5000
                            : demo.startsWith(QLatin1String("drawing")) || demo.startsWith(QLatin1String("assistant")) ||
                                      demo.startsWith(QLatin1String("board-canvas-beside")) || demo == QLatin1String("schematic-place-many") ||
+                                     demo.startsWith(QLatin1String("layout-view")) ||
                                      demo == QLatin1String("home-ai-send") ? 3000
                                                                                                             : 900;
             QTimer::singleShot(settle + work, this, [this, pngPath] {

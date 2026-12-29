@@ -73,6 +73,9 @@ QLabel#PanelMessage {
 }
 QFrame#PanelGroup { background: #23282F; border: 1px solid #333B46; border-radius: 5px; }
 QToolButton#PanelGroupHeader { font-weight: 600; color: #E6EEF5; border: none; padding: 4px 2px; background: transparent; }
+QPushButton#LayerName { text-align: left; border: none; border-radius: 3px; padding: 3px 4px; color: #E6EEF5; background: transparent; }
+QPushButton#LayerName:hover { background: rgba(255, 255, 255, 18); }
+QPushButton#LayerName:checked { background: rgba(34, 195, 230, 60); font-weight: 600; }
 QListWidget#SelectionBox { border: 1px solid #3E4753; border-radius: 3px; background: #1B1F25; color: #E6EEF5; }
 QListWidget#SelectionBox[active="true"] { border: 2px solid #22C3E6; background: #18303A; }
 QListWidget#SelectionBox::item:selected { background: #1E4F8F; color: #FFFFFF; }

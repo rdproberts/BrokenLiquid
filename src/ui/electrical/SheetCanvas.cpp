@@ -31,6 +31,10 @@ SheetCanvas::SheetCanvas(SheetOwner& owner, QWidget* parent)
     m_tabs->setFocusPolicy(Qt::NoFocus);
     connect(m_tabs, &QTabBar::currentChanged, this, [this](int index) {
         if (m_owner.available() && index >= 0 && index != m_owner.pageIndex()) {
+            if (m_owner.goElsewhere(index)) {
+                updateTabs(); // here the page stays the same
+                return;
+            }
             const QScopedValueRollback guard(m_switching, true);
             switchPage(index);
             pageChanged();
@@ -164,6 +168,17 @@ void SheetCanvas::updateTabs() {
         }
     }
     m_tabs->setCurrentIndex(m_owner.pageIndex());
+    if (m_tabs->height() != m_tabs->sizeHint().height()) { // without any it had none
+        placeTabs();
+    }
+}
+
+void SheetCanvas::placeTabs() {
+    const int tall = m_tabs->sizeHint().height();
+    m_tabs->setGeometry(0, height() - tall, width(), tall);
+    if (m_surface) {
+        m_surface->setGeometry(area().toRect());
+    }
 }
 
 void SheetCanvas::setGrid(double pitch) {
@@ -298,11 +313,7 @@ void SheetCanvas::wheelEvent(QWheelEvent* event) {
 
 void SheetCanvas::resizeEvent(QResizeEvent* event) {
     QWidget::resizeEvent(event);
-    const int tall = m_tabs->sizeHint().height();
-    m_tabs->setGeometry(0, height() - tall, width(), tall);
-    if (m_surface) {
-        m_surface->setGeometry(area().toRect());
-    }
+    placeTabs();
     const QSize old = event->oldSize();
     if (m_scale > 0.0 && old.isValid()) { // the same part of the sheet stays in the middle
         m_origin += QPointF(0.5 * (width() - old.width()), 0.5 * (height() - old.height()));
@@ -441,6 +452,10 @@ void SheetCanvas::paintOver(QPainter& p) {
     if (m_tool) {
         onSheet(board().scene ? colors.accent : colors.accent.darker(120), m_tool->overlay());
     }
+    drawing::Box2 seen;
+    seen.add(toSheet(area().topLeft()));
+    seen.add(toSheet(area().bottomRight()));
+    m_owner.paintOver(p, {seen, m_scale, [this](P2 at) { return toPixel(at); }});
     if (m_drag == Drag::ZoomArea || m_drag == Drag::Rectangle) {
         p.setPen(QPen(colors.selection, 1.0, Qt::DashLine));
         p.setBrush(QColor(colors.selection.red(), colors.selection.green(), colors.selection.blue(), 24));
@@ -521,6 +536,7 @@ void SheetCanvas::mousePressEvent(QMouseEvent* event) {
     }
     m_pressedHit = hitAt(event->position());
     const QUuid owner = ownerAt(m_pressedHit);
+    m_again = false;
     if (event->modifiers() & (Qt::ControlModifier | Qt::ShiftModifier)) {
         if (!owner.isNull()) {
             QList<QUuid> ids = m_selection;
@@ -529,9 +545,13 @@ void SheetCanvas::mousePressEvent(QMouseEvent* event) {
             }
             setSelection(ids);
         }
+        m_owner.clicked(m_pressedHit, 6.0 / m_scale);
         return;
     }
-    if (owner.isNull()) {
+    const QList<QUuid> there = under(m_pressedHit.at, 6.0 / m_scale);
+    if (std::ranges::any_of(there, [this](const QUuid& id) { return m_selection.contains(id); })) {
+        m_again = true; // it may be moved, even from below others; let go at once, another is taken
+    } else if (owner.isNull()) {
         clearSelection();
     } else if (!m_selection.contains(owner)) {
         setSelection({owner});
@@ -554,7 +574,8 @@ void SheetCanvas::mouseMoveEvent(QMouseEvent* event) {
         return;
     case Drag::Pending:
         if ((at - m_pressed).manhattanLength() > 5.0) {
-            m_drag = ownerAt(m_pressedHit).isNull() ? Drag::Rectangle : Drag::Items;
+            m_drag = ownerAt(m_pressedHit).isNull() || !m_owner.movable() ? Drag::Rectangle : Drag::Items;
+            m_lastClick.reset();
             if (m_drag == Drag::Rectangle) {
                 m_last = at;
                 redraw();
@@ -595,7 +616,7 @@ void SheetCanvas::move(QPointF pixel) {
     }
     if (!m_tool) {
         const bool over = !m_hover.empty();
-        setCursor(m_zoomArea ? Qt::CrossCursor : over ? Qt::SizeAllCursor : Qt::ArrowCursor);
+        setCursor(m_zoomArea ? Qt::CrossCursor : over && m_owner.movable() ? Qt::SizeAllCursor : Qt::ArrowCursor);
     }
 }
 
@@ -650,6 +671,13 @@ void SheetCanvas::mouseReleaseEvent(QMouseEvent* event) {
     }
     if (m_drag == Drag::Items) {
         drag(event->position());
+    } else if (m_drag == Drag::Pending) {
+        if (m_again) {
+            const bool same = m_lastClick && (*m_lastClick - m_pressed).manhattanLength() <= 4.0;
+            setSelection({same ? below(m_pressedHit.at, 6.0 / m_scale) : ownerAt(m_pressedHit)});
+        }
+        m_lastClick = m_pressed;
+        m_owner.clicked(m_pressedHit, 6.0 / m_scale);
     }
     endDrag(true);
     move(event->position());

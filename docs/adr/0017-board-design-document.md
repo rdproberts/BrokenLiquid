@@ -62,7 +62,8 @@ be made in the context of an assembly (ADR 0015) and then has the same links as 
 (ADR 0022). The layout shows and edits this sketch. The 3D board is built from it.
 
 **Places are whole nanometres** (ADR 0016), on pages as well, so that two ends meet or do not. Files give millimetres,
-whose sixth decimal is the nanometre, and are read back exactly.
+whose sixth decimal is the nanometre, and are read back exactly. A layout has an origin that the window counts from and
+draws its grid through. It is a setting: moving it changes no place.
 
 **Undo** keeps whole designs, not a list of what was done. What has not changed is shared: pages and pins in Qt's
 containers, whose copies are the same memory until one is changed, and the long lists (components and nets) in blocks of

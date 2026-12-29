@@ -103,4 +103,48 @@ inline void route(Design& d, int tracks) {
     }
 }
 
+// Makes it look like a board somebody would order: print on the parts, an outline with round corners, holes in them, a name, a
+// copper area for the net with the most pins, and a keep-out.
+inline void dress(Design& d) {
+    constexpr Length mm = planar::kPerMm;
+    const Layer silk{LayerKind::Silkscreen};
+    for (const auto& [name, x, y] : {std::tuple(QStringLiteral("0603"), 1'500'000, 750'000), {QStringLiteral("SO-16"), 3'700'000, 5'100'000}}) {
+        Footprint f = *d.footprints.value(name);
+        const Point corners[]{{-x, -y}, {x, -y}, {x, y}, {-x, y}};
+        for (int i = 0; i < 4; ++i) {
+            f.prints.append({silk, PrintLine{corners[i], corners[(i + 1) % 4], 120'000}});
+            f.courtyard << Point{corners[i].x * 11 / 10, corners[i].y * 11 / 10};
+        }
+        f.prints.append({silk, PrintText{{0, y + 700'000}, QStringLiteral("{reference}"), 800'000, 120'000}});
+        d.keep(std::move(f));
+    }
+    planar::Bounds all;
+    for (const Placement& p : d.layout.placements) {
+        all.add(p.place.at);
+    }
+    const Point low = all.low - Point{10 * mm, 10 * mm}, high = all.high + Point{10 * mm, 10 * mm};
+    const Length round = 3 * mm;
+    QRandomGenerator random(7);
+    const auto draw = [&](Print print) { d.layout.drawings.put({.id = idOf(random), .print = std::move(print)}); };
+    const Point corners[]{low, {high.x, low.y}, high, {low.x, high.y}};
+    const Layer edge{LayerKind::Outline};
+    for (int i = 0; i < 4; ++i) {
+        const Point a = corners[i], b = corners[(i + 1) % 4], in = planar::turned({round, 0}, 90.0 * i), up = planar::turned({0, round}, 90.0 * i);
+        draw({edge, PrintLine{a + in, b - in, 100'000}});
+        draw({edge, PrintArc{a + in + up, round, 100'000, 90.0 * ((i + 2) % 4), 90.0}});
+    }
+    draw({silk, PrintText{{(low.x + high.x) / 2, high.y - 4 * mm}, QStringLiteral("EXAMPLE BOARD"), 3 * mm, 400'000}});
+    draw({Layer{LayerKind::Silkscreen, true}, PrintText{{(low.x + high.x) / 2, low.y + 4 * mm}, QStringLiteral("BOTTOM SIDE"), 2 * mm, 300'000}});
+    const Net* most = &d.circuit.nets.front();
+    for (const Net& net : std::as_const(d.circuit.nets)) {
+        most = net.pins.size() > most->pins.size() ? &net : most;
+    }
+    const Point edgeGap{mm, mm};
+    d.layout.areas.put({.id = idOf(random), .net = most->id, .layer = {LayerKind::Copper, true},
+                        .outline = {low + edgeGap, {high.x - mm, low.y + mm}, high - edgeGap, {low.x + mm, high.y - mm}}});
+    d.layout.keepOuts.put({.id = idOf(random), .name = QStringLiteral("Aerial"),
+                           .outline = {high - Point{18 * mm, 9 * mm}, high - Point{4 * mm, 9 * mm}, high - Point{4 * mm, 2 * mm}, high - Point{18 * mm, 2 * mm}}});
+    d.layout.origin = low;
+}
+
 } // namespace bl::bench

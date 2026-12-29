@@ -75,6 +75,8 @@ BoardTreePanel::BoardTreePanel(QWidget* parent)
             emit pagePicked(item->data(0, kIdRole).toUuid());
         } else if (kind == ComponentItem) {
             emit componentPicked(item->data(0, kIdRole).toUuid());
+        } else if (kind == NetItem) {
+            emit netPicked(item->data(0, kIdRole).toUuid());
         }
     });
     connect(m_tree, &QTreeWidget::itemDoubleClicked, this, [this](const QTreeWidgetItem* item) {
@@ -116,6 +118,8 @@ void BoardTreePanel::select(const QUuid& id) {
         if ((*it)->data(0, kIdRole).toUuid() == id) {
             m_tree->setCurrentItem(*it);
             showSelected();
+            layout()->activate(); // what is told about it takes room from the tree
+            m_tree->scrollToItem(*it);
             return;
         }
     }

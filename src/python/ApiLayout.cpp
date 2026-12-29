@@ -370,6 +370,16 @@ void defineLayout(py::module_& m, py::class_<PyBoard, PyDocument>& board) {
         }, "count"_a, "Gives the board that many layers, with usual thicknesses that add up to 1.6 mm.")
         .def_property_readonly("thickness", [](const PyBoard& b) { return planar::toMm(b.board().design().layout.stack.thickness()); },
                                "Of the finished board in mm, with copper and solder mask.")
+        .def_property("origin", [](const PyBoard& b) { return mm(b.board().design().layout.origin); },
+                      [](const PyBoard& b, const py::handle& at) {
+                          const Point origin = onBoard(at);
+                          b.board().transact(QStringLiteral("Place Origin"), [&](board::Design& design) {
+                              const bool other = design.layout.origin != origin;
+                              design.layout.origin = origin;
+                              return other;
+                          });
+                      },
+                      "Where the coordinates and the grid shown in the window begin, (x, y) in mm. Places in scripts are not counted from it.")
         .def("place", &place, "reference"_a, "at"_a, py::kw_only(), "angle"_a = 0.0, "side"_a = "top",
              "Puts a component on the board, or moves it there. angle: degrees, counter-clockwise as seen from above. On the bottom "
              "it is mirrored left to right before it is turned.")
