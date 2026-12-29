@@ -22,10 +22,12 @@
 
 #include <QApplication>
 #include <QCommandLineParser>
+#include <QDir>
 #include <QElapsedTimer>
 #include <QFileInfo>
 #include <QFileOpenEvent>
 #include <QIcon>
+#include <QStandardPaths>
 #include <QSurfaceFormat>
 #include <QTimer>
 
@@ -172,6 +174,13 @@ int main(int argc, char* argv[]) {
     for (const QString& f : cli.positionalArguments()) {
         files << QFileInfo(f).absoluteFilePath();
     }
+#ifdef Q_OS_MACOS
+    // Finder starts programs in "/", where nobody can save. File dialogs open in the current folder until
+    // the settings know a better one.
+    if (QDir::current().isRoot()) {
+        QDir::setCurrent(QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation));
+    }
+#endif
     const bool benchmark = cli.isSet(bench);
     const bool smokeTest = cli.isSet(smoke) || benchmark || cli.isSet(monkey); // neither hands off, autosaves nor recovers
 
