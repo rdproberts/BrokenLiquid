@@ -228,6 +228,12 @@ add("route.flatten", "Lay out a harness with 200 connectors and their tables", [
     r.time([&] { layout = route::flat::flatten(harness); });
     r.check(trial::fullRow(layout), "The flattened harness lost a connector or changed a length");
 });
+add("electrical.signals", "Move one end and find signals for 5,000 wires", [](Run& r) {
+    const auto project = bench::wiringProject();
+    electrical::Connections result;
+    r.time([&] { result = bench::joinRuns(project); });
+    r.check(bench::runsJoined(project, result), "The two runs did not join or the spare pin stayed connected");
+});
 
 add("route.bundles", "Size 100 different bundles of up to 12 wires", [](Run& r) {
     const auto bundles = bench::bundles();
