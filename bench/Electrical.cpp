@@ -216,6 +216,13 @@ add("board.package-bodies", "3D bodies of 30 kinds of packages, on 500 places", 
     r.check(placed.size() == 500 && placed[0].IsPartner(placed[30]), "The bodies are not shared");
 });
 
+add("route.shape", "Refit 200 smooth wires through ten clips after a clip moves", [](Run& r) {
+    auto paths = trial::harness(false);
+    const double before = paths.front().length;
+    r.time([&] { paths = trial::harness(true); });
+    r.check(trial::movedCleanly(paths, before), "A wire missed the moved clip or bent too tightly");
+});
+
 add("route.bundles", "Size 100 different bundles of up to 12 wires", [](Run& r) {
     const auto bundles = bench::bundles();
     double sum = 0;
