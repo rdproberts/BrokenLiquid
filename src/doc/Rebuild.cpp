@@ -4119,7 +4119,9 @@ void publishBodies(PartModel& m, const BuildState& state) {
             body.faceColors = old->faceColors;
         } else if (!b.pieceName.isEmpty()) {
             body.name = b.pieceName;
+            body.color = b.color;
         } else if (creator) {
+            body.color = b.color;
             body.name = creator->type == FeatureType::Import && !creator->import.bodyName.isEmpty()
                             ? creator->import.bodyName
                             : creator->name;

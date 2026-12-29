@@ -1,6 +1,7 @@
 #include "ui/FeatureTreePanel.h"
 
 #include "doc/BoardShape.h"
+#include "board/BoardImport.h"
 #include "doc/Document.h"
 #include "doc/Equations.h"
 #include "drawing/Output.h"
@@ -420,9 +421,18 @@ QTreeWidgetItem* FeatureTreePanel::historyItem(const doc::Feature& f, QTreeWidge
     }
     if (f.type == doc::FeatureType::Board && f.board) {
         tip = tr("%1\nBoard snapshot with %n part(s)", nullptr, int(f.board->placements.size())).arg(name);
+        if (f.board->link) {
+            tip += "\n" + QString::fromStdString(f.board->link->path);
+            const auto status = board::sourceStatus(*f.board);
+            if (!status.isEmpty()) {
+                item->setText(0, tr("%1 (check source)").arg(name));
+                tip += "\n" + status;
+            }
+            for (const auto& line : board::messages(*f.board)) tip += "\n" + line;
+        }
         for (const auto& p : f.board->placements) {
             auto* child = new QTreeWidgetItem(item);
-            const auto id = doc::boardPartId(f.id, p.reference);
+            const auto id = doc::boardPartId(f.id, p.identity());
             const auto ref = QString::fromStdString(p.reference);
             child->setText(0, p.value.empty() ? ref : tr("%1 · %2").arg(ref, QString::fromStdString(p.value)));
             child->setIcon(0, icon(QStringLiteral("tree-body"), ref));

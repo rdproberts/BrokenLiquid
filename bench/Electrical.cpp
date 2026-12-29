@@ -311,6 +311,13 @@ add("route.bundles", "Size 100 different bundles of up to 12 wires", [](Run& r) 
     r.check(sum > 100 * 2.0 && sum < 100 * 30.0, "The bundles are not what they were");
 });
 
+add("board.reload", "Read, compare and reload a linked board with 500 parts", [](Run& r) {
+    QTemporaryDir dir;
+    bench::LinkedBoard board(dir.filePath("parts.board_pcb"));
+    r.time([&] { board.reload(); });
+    r.check(board.correct(), "The board did not report progress or move the last part");
+}, 5000.0);
+
 add("rebuild.board-500", "Build a board with 500 parts and move one part", [](Run& r) {
     auto model = bench::boardArray();
     r.time([&] { bench::buildAndMove(model); });

@@ -3,6 +3,7 @@
 #include "assembly/AssemblyDocument.h"
 #include "assembly/AssemblyRebuild.h"
 #include "assembly/SubAssembly.h"
+#include "board/BoardImport.h"
 #include "ui/Icons.h"
 #include "ui/electrical/DatumPicks.h"
 
@@ -43,6 +44,14 @@ QString componentText(const assembly::Component& c) {
         prefix = QStringLiteral("(-) ");
     }
     QString text = prefix + c.name;
+    if (c.part && c.part->boardCount) {
+        for (const auto& f : c.part->features) {
+            if (f.board && !board::sourceStatus(*f.board).isEmpty()) {
+                text += QObject::tr(" (check source)");
+                break;
+            }
+        }
+    }
     if (c.state == assembly::ComponentState::Missing) {
         text += QObject::tr(" (missing)");
     } else if (c.state == assembly::ComponentState::Failed) {
@@ -55,6 +64,15 @@ QString componentText(const assembly::Component& c) {
 
 QString componentTip(const assembly::Component& c) {
     QStringList lines{c.file};
+    if (c.part && c.part->boardCount) {
+        for (const auto& f : c.part->features) {
+            if (!f.board || !f.board->link) continue;
+            lines << QString::fromStdString(f.board->link->path);
+            const auto status = board::sourceStatus(*f.board);
+            if (!status.isEmpty()) lines << status;
+            lines << board::messages(*f.board);
+        }
+    }
     if (!c.message.isEmpty()) {
         lines << c.message;
     }

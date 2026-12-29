@@ -1,5 +1,6 @@
 #include "python/Api.h"
 #include "python/ApiContext.h"
+#include "python/ApiBoardShape.h"
 
 #include "assembly/Bom.h"
 #include "assembly/Mass.h"
@@ -1132,7 +1133,9 @@ void definePart(py::module_& m) {
             fail(QStringLiteral("%1 has no such face (any more).").arg(f.get().name));
         };
     };
-    py::class_<PyFeature>(m, "Feature", "An entry of a part's history.")
+    py::class_<PyFeature> featureClass(m, "Feature", "An entry of a part's history.");
+    defineBoardReload(featureClass);
+    featureClass
         .def_property(
             "name", [](const PyFeature& f) { return u8(f.part.part().model().featureName(f.get())); },
             [](const PyFeature& f, const std::string& name) {

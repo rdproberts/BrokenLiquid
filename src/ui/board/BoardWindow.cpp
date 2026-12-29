@@ -84,6 +84,7 @@ void MainWindow::makeBoardTree() {
 void MainWindow::offerPreviews() {
     const bool on = Settings::global().get<bool>("ui.previewBoards", false);
     m_registry->action(QStringLiteral("file.new.board"))->setVisible(on);
+    updateBoardImport();
     showElectrical();
     refreshCommandSearch();
     m_home->refresh();

@@ -357,6 +357,19 @@ TEST(Mcp, InspectTellsOfWiringProjects) {
     EXPECT_FALSE(backend.python(QStringLiteral("d.close()")).error);
 }
 
+TEST(Mcp, InspectListsBoardPartsAndPinNets) {
+    mcp::HeadlessBackend backend;
+    mcp::Server server(backend, {});
+    ASSERT_FALSE(backend.python(QStringLiteral(
+        "p = bl.new_part()\n"
+        "p.board([(1,0,0),(2,30,0),(3,30,20),(4,0,20)], 1.6, placements=[dict("
+        "reference='J1',value='Header',at=(5,6),box=((-1,-2),(1,2)),height=5,pins=[('1','Sense',(0,0))])])")).error);
+    const QString seen = textOf(call(server, "inspect"));
+    EXPECT_TRUE(seen.contains("J1 Header")) << seen.toStdString();
+    EXPECT_TRUE(seen.contains("1=Sense")) << seen.toStdString();
+    EXPECT_FALSE(backend.python(QStringLiteral("p.close()")).error);
+}
+
 TEST(Mcp, InspectTellsOfCircuitBoards) {
     needFonts();
     mcp::HeadlessBackend backend;

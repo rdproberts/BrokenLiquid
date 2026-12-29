@@ -36,11 +36,28 @@ inline void from_json(const nlohmann::json& j, BoardShape::Area& a) {
     if (j.contains("height")) a.height = j.at("height").get<int64_t>();
 }
 
-NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(BoardShape::Hole, name, at, diameter, plated)
+NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(BoardOptions, withParts, bottomUp, vias, minimumHeight, defaultHeight, heights, modelFolder)
+NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(BoardLink, path, checksum, modified, options, messages)
+NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(BoardShape::Hole, name, at, diameter, plated, sourceId, reference, owner)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(BoardShape::Pin, number, signal, at)
-NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(BoardShape::Placement, reference, value, at, angle, bottom, height,
-                                  low, high, body, pins)
-NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(BoardShape, outline, cutouts, thickness, holes, placements, areas)
+NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(BoardShape::Placement, reference, value, at, angle, bottom,
+                                               height, low, high, body, pins, sourceId, kind, key)
+
+inline void to_json(nlohmann::json& j, const BoardShape& board) {
+    j = {{"outline", board.outline}, {"cutouts", board.cutouts}, {"thickness", board.thickness},
+         {"holes", board.holes}, {"placements", board.placements}, {"areas", board.areas}};
+    if (board.link) j["link"] = *board.link;
+}
+
+inline void from_json(const nlohmann::json& j, BoardShape& board) {
+    j.at("outline").get_to(board.outline);
+    j.at("cutouts").get_to(board.cutouts);
+    j.at("thickness").get_to(board.thickness);
+    j.at("holes").get_to(board.holes);
+    j.at("placements").get_to(board.placements);
+    j.at("areas").get_to(board.areas);
+    if (j.contains("link")) board.link = j.at("link").get<BoardLink>();
+}
 
 inline QString boardModelFile(const QUuid& feature, size_t index) {
     return QStringLiteral("shapes/%1-%2.brep").arg(feature.toString(QUuid::WithoutBraces)).arg(index);

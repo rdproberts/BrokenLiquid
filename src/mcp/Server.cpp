@@ -105,7 +105,12 @@ def _bl_inspect(asked):
         if d.changed_on_disk:
             print("  Its file was changed by something else since it was opened or saved here: save() will not write over "
                   "it. Save under another name, compare the two (bl.open() of a copy), or save(replace=True).")
+        def on_board(owner, p):
+            pins = ", ".join(f"{number}={net}" for number, net in p["pins"] if net)
+            return f"{owner} / {p['reference']} {p['value']} ({p['kind']})" + (f": {pins}" if pins else "")
         if isinstance(d, bl.Part):
+            section("Board parts and nets", lambda: (on_board(f.name, p) for f in d.features if f.type == "board"
+                                                   for p in f.board_parts))
             section("Features", lambda: (
                 f"{f.name} ({f.type}): {f.state}" + (f" - {f.message}" if f.message else "") for f in d.features))
             section("Bodies", lambda: (
@@ -147,6 +152,8 @@ def _bl_inspect(asked):
                 if some := sum(1 for c in components if has(c)):
                     states.append(f"{some} {word}")
             section(f"{many(len(components), 'component')} of {', '.join(states)}", lambda: map(component, components))
+
+            section("Board parts and nets", lambda: (on_board(c.name, p) for c in components for p in c.board_parts))
 
             def supplies():
                 for row in d.bom(weigh=False):
