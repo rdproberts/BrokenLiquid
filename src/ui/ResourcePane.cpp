@@ -3,6 +3,7 @@
 #include "doc/PartExchange.h"
 #include "ui/CommandRegistry.h"
 #include "ui/Icons.h"
+#include "ui/KeyNames.h"
 #include "ui/SheetView.h"
 
 #include <QColorDialog>
@@ -87,10 +88,10 @@ QWidget* ResourcePane::makeHomePage(CommandRegistry& registry) {
             layout->addWidget(b);
         }
     }
-    auto* hint = new QLabel(tr("Tip: drop a part, STEP, IGES, BREP, STL, OBJ, 3MF or DXF file anywhere on the window "
-                               "to open it.\n\n"
-                               "Middle-drag rotates, Ctrl+middle-drag pans, the wheel zooms, F fits. S has the commands you "
-                               "need most, Space the view directions."),
+    auto* hint = new QLabel(keyNames(tr("Tip: drop a part, STEP, IGES, BREP, STL, OBJ, 3MF or DXF file anywhere on the window "
+                                        "to open it.\n\n"
+                                        "Middle-drag rotates, Ctrl+middle-drag pans, the wheel zooms, F fits. S has the commands you "
+                                        "need most, Space the view directions.")),
                             page);
     hint->setWordWrap(true);
     hint->setObjectName(QStringLiteral("PaneHint"));
