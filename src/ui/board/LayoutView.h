@@ -6,6 +6,8 @@
 #include "ui/board/LayoutPage.h"
 #include "ui/electrical/SheetCanvas.h"
 
+class QTimer;
+
 namespace bl::ui {
 
 class LayoutView : public SheetCanvas {
@@ -20,6 +22,11 @@ public:
     void setFilter(const board::LayoutFilter& filter);
     void setSnapping(const board::SnapTo& to);
     void setMeasure(std::optional<LayoutPage::Measure> measure);
+    void setDraft(std::optional<board::AreaDraft> draft); // the boundary a tool is at
+    // Whether copper areas are filled again after each change, on all boards.
+    void setFillsByItself(bool on);
+    bool isSlowFill() const { return m_owner.copper.filling; } // it takes so long that it is told
+    void centreOn(planar::Point at);
 
     void selectAll(); // that is visible and that a click would take
     void light(const QUuid& net);
@@ -51,8 +58,11 @@ private:
     void follow();
     void keep(); // in the settings
 
+    void copperChanged();
+
     Owner m_owner;
     bool m_behind = true;
+    QTimer* m_slowFill;
 };
 
 } // namespace bl::ui

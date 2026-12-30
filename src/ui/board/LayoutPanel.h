@@ -15,6 +15,7 @@ class QToolButton;
 namespace bl::ui {
 
 class PanelGroup;
+class PropertyRows;
 
 class LayoutPanel : public QWidget {
     Q_OBJECT
@@ -33,8 +34,6 @@ private:
     void makeLayers();     // a row for each layer there is
     void showLook();       // the rows, the filter and the grid as they are now
     void showProperties(); // of what is selected
-    QWidget* editorFor(const board::Property& property);
-    void fill(QWidget* editor, const board::Property& property);
 
     LayoutView* m_view;
     QGridLayout* m_layers;
@@ -43,8 +42,7 @@ private:
     QComboBox* m_pitch;
     PanelGroup* m_propertyGroup;
     QLabel *m_title, *m_place;
-    QList<board::Property> m_shown;
-    std::vector<QWidget*> m_editors; // of m_shown
+    PropertyRows* m_properties;
 };
 
 } // namespace bl::ui

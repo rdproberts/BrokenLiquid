@@ -410,6 +410,11 @@ private:
     void layoutSelectionChanged();
     void startLayoutTool(bool measure); // or place the origin
     void showLayoutMenu(const QPoint& global);
+    void registerCopper(); // these are in board/CopperWindow.cpp
+    void updateCopperCommands();
+    void addCopperTo(QMenu& menu);
+    bool eraseOnLayout(); // false: no layout is shown
+    void runCopperDemo(const QString& demo);
     void runLayoutDemo(const QString& demo);
     void registerOutline(); // these are in board/OutlineWindow.cpp
     void updateOutlineCommands();
@@ -419,7 +424,7 @@ private:
     void editForm(const QUuid& id); // the sketch of the outline or of a keep-out, also by one of its holes
     void newKeepOut(bool height); // or a limit for the height of parts
     void sketchForm(doc::SketchFeature sketch, bool isNew, std::optional<board::KeepOut> keepOut);
-    void eraseForm(); // what is selected of it
+    QSet<QUuid> selectedForm(); // what is selected of the outline and the keep-outs
     bool autosaveForm(const DocumentView* view, const SketchEditor& editor, QString* error);
     void runOutlineDemo(const QString& demo);
     void offerPreviews(); // or not, as chosen in Options

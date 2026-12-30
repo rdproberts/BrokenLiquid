@@ -91,6 +91,13 @@ from the layout go by. Files list these things in the order of their ids: one mo
 have no gap between them; the shortest lines that would join the rest are kept net by net and found again only for the nets
 an edit touches (`board::Continuity`).
 
+**Copper areas** are the one exception to storing nothing that is worked out, because filling them takes longer than opening a
+file should. What is stored of an area is its boundary, or that it goes along with the edge of the board, and how it is
+filled. The copper is kept beside that, in a file of its own within the ZIP, together with a number for everything it was
+worked out from (`board::Filling`). When a file is opened, that number is worked out anew, and copper that has another one
+is out of date and filled again. Files are only written with copper that is as it should be; a design in one text file goes
+without. The copper is no step of the undo history either. How areas are filled is written at `board/Filling.h`.
+
 **A preview until boards are released.** New boards are only offered to those who turn that on in Options, and are marked as
 a preview. A file somebody has always opens. Until then the format may change without older files being carried over.
 

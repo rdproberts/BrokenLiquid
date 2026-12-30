@@ -2,6 +2,7 @@
 
 #include "bl/Version.h"
 #include "board/Component.h"
+#include "board/Filling.h"
 #include "doc/Archive.h"
 #include "electrical/Json.h"
 
@@ -20,7 +21,7 @@ namespace {
 using namespace electrical::files;
 
 constexpr std::array<const char*, 6> kEntries{"circuit", "layout", "parts", "settings", "rules", "form"};
-const QString kModels = QStringLiteral("bodies/");
+const QString kModels = QStringLiteral("bodies/"), kCopper = QStringLiteral("copper.json");
 
 json partsJson(const Design& design) {
     json symbols = json::array(), footprints = json::array();
@@ -170,6 +171,9 @@ bool saveDesign(const Design& design, const QString& path, QString* error, const
         for (const auto& [name, model] : design.models.asKeyValueRange()) {
             entries.emplace_back(kModels + name, model);
         }
+        if (!design.fillings.isEmpty()) {
+            entries.emplace_back(kCopper, QByteArray::fromStdString(toJson(design.fillings, design.layout).dump()));
+        }
         if (!thumbnail.isEmpty()) {
             entries.emplace_back(QString::fromLatin1(doc::kThumbnailEntry), thumbnail);
         }
@@ -186,7 +190,7 @@ LoadedDesign loadDesign(const QString& path) {
     const QString fileName = QFileInfo(path).fileName();
     const QString other = QObject::tr("%1 is not a BrokenLiquid circuit board file.").arg(fileName);
     try {
-        json all;
+        json all, copper;
         QFile file(path);
         if (file.open(QIODevice::ReadOnly) && file.peek(64).trimmed().startsWith('{')) {
             out.plainText = true;
@@ -215,6 +219,9 @@ LoadedDesign loadDesign(const QString& path) {
                         all[name] = entry(QLatin1String(name));
                     }
                 }
+                if (const auto it = archive->find(kCopper); it != archive->end()) {
+                    copper = json::parse(it->second.toStdString(), nullptr, false); // it can be worked out again
+                }
                 for (const auto& [name, content] : *archive) {
                     if (name.startsWith(kModels) && name.size() > kModels.size()) {
                         out.design.models.insert(name.sliced(kModels.size()), content);
@@ -233,6 +240,9 @@ LoadedDesign loadDesign(const QString& path) {
         }
         read(all, out.design);
         followForm(out.design);
+        if (copper.is_object()) {
+            out.design.fillings = fillingsFrom(copper, out.design.layout);
+        }
     } catch (const std::exception& e) {
         out.error = QObject::tr("%1 could not be read: %2").arg(fileName, doc::readProblem(e));
         return out;

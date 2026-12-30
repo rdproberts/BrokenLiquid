@@ -8,6 +8,10 @@
 #include "board/Footprint.h"
 #include "core/SharedMap.h"
 
+#include <QMap>
+
+#include <algorithm>
+
 namespace bl::board {
 
 // The furthest anything may be from the origin. It leaves room for the parts that stand there: areas end at planar::kLimit.
@@ -90,20 +94,36 @@ struct Via { // through the whole board
     bool operator==(const Via&) const = default;
 };
 
+// A closed outline of straight sides and arcs, by its corners.
+struct Contour : QList<Point> {
+    QMap<int, Point> bends; // a point on the way of an arc, by the number of the corner the side begins at
+
+    Contour() = default;
+    Contour(QList<Point> corners) : QList<Point>(std::move(corners)) {}
+    Contour(std::initializer_list<Point> corners) : QList<Point>(corners) {}
+    bool operator==(const Contour& o) const { return std::ranges::equal(*this, o) && bends == o.bends; }
+};
+std::vector<Point> along(const Contour& contour); // all the way round: arcs as those of tracks
+planar::Area areaOf(const Contour& contour);
+
 enum class PadJoin { Spokes, Solid, None };
-struct CopperArea { // filled round everything that is not of its net
+inline constexpr Length kEveryIsland = 1; // the smallest there is
+struct CopperArea { // filled round everything that is not of its net: see Filling.h
     QUuid id, net;
     Layer layer;
-    QList<Point> outline;
-    Length distance = 0;         // at least, from what is not of its net; the rules may ask for more
-    Length narrowest = 200'000;  // of the copper that may be left
-    PadJoin pads = PadJoin::Spokes;
+    Contour outline;                // the only thing that says where it is; or, instead of it:
+    std::optional<Length> fromEdge; // this far inside the edge of the board, whatever shape the board gets later
+    QList<Contour> cuts;            // pieces cut out of it
+    Length distance = 0;            // at least, from copper and holes that are not of its net; the rules may ask for more
+    Length narrowest = 200'000;     // of the copper that may be left
+    PadJoin pads = PadJoin::Spokes, holes = PadJoin::Spokes, vias = PadJoin::Solid; // small parts, pads with a hole, vias
     // Our own start values, for each area to be changed: wide enough for the current of a signal, thin enough to solder.
     int spokes = 4;
     Length spokeWidth = 300'000, spokeGap = 300'000;
-    double spokeAngle = 0.0;     // of the first, degrees
+    double spokeAngle = 0.0;     // of the first, degrees, as the pad is turned
+    int fewestSpokes = 2;        // a pad with fewer is told
     Length smallestIsland = 0;   // square root of the area in which nothing is joined and which still stays; 0: none does
-    int order = 0;               // where two meet, the higher one is filled first
+    int order = 0;               // where two meet, the lower one keeps away; of equal ones, the larger
     bool locked = false;
 
     bool operator==(const CopperArea&) const = default;

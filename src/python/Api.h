@@ -97,6 +97,7 @@ struct PyDrawing : PyDocument {
 struct PyBoard : PyDocument {
     board::BoardDocument& board() const;
 };
+py::tuple mm(planar::Point p); // (x, y), of a place on a page or a board
 
 struct PySketch {
     PyPart part;
@@ -203,6 +204,7 @@ void defineBoard(py::module_& m);
 void defineElectrical(py::module_& m);
 void defineLayout(py::module_& m, py::class_<PyBoard, PyDocument>& board);
 void defineBoardForm(py::module_& m, py::class_<PyBoard, PyDocument>& board);
+void defineCopper(py::module_& m, py::class_<PyBoard, PyDocument>& board);
 void defineLibrary(py::module_& m);
 electrical::Symbol symbolGiven(const py::handle& dict); // like a symbol file. Raises Error with the reason
 

@@ -58,6 +58,7 @@ signals:
 
 protected:
     bool switchingPage() const { return m_switching; }
+    void redraw(); // what is over the page
     void paintEvent(QPaintEvent* event) override;
     void resizeEvent(QResizeEvent* event) override;
     void wheelEvent(QWheelEvent* event) override;
@@ -74,7 +75,6 @@ private:
         QPointF origin; // the sheet's lower left corner, in pixels
     };
     QRectF area() const; // above the tabs
-    void redraw();
     void placeSurface();
     board::Camera camera() const;
     void paintOver(QPainter& p); // what comes over the page

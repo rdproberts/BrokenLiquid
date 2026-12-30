@@ -243,7 +243,8 @@ add_library(bl_python STATIC
     python/ApiRules.cpp
     python/ApiContext.cpp
     python/ApiDrawing.cpp
-    python/ApiLayout.cpp
+    python/ApiCopper.cpp
+    python/ApiLayout.cpp     python/ApiLayout.h
     python/ApiLibrary.cpp
     python/ApiPart.cpp
     python/WriteCheck.cpp    python/WriteCheck.h

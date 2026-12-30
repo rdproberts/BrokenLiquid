@@ -1,13 +1,16 @@
 #include "board/BoardDocument.h"
 
+#include "board/CopperFill.h"
+
 #include <spdlog/spdlog.h>
 
 namespace bl::board {
 
 BoardDocument::BoardDocument(QString title, Design initial, QObject* parent)
-    : DocumentBase(kBoardType, std::move(title), parent), m_design(std::move(initial)) {
+    : DocumentBase(kBoardType, std::move(title), parent), m_design(std::move(initial)), m_copper(std::make_unique<CopperFill>(*this)) {
     m_drawn = settle(m_design);
 }
+BoardDocument::~BoardDocument() = default;
 
 void BoardDocument::show(Design design) {
     const LayoutChange change = changesBetween(m_design, design);
@@ -19,6 +22,7 @@ void BoardDocument::show(Design design) {
     if (!change.isEmpty()) {
         emit layoutChanged(change);
     }
+    m_copper->designChanged();
 }
 
 FormDocument& BoardDocument::form() {
@@ -34,11 +38,13 @@ QList<Finding> BoardDocument::problems() const { return m_drawn.findings + formF
 
 const Continuity& BoardDocument::continuity() const {
     m_continuity.follow(m_design);
+    m_copper->feed(m_continuity);
     return m_continuity;
 }
 
 const Check& BoardDocument::check() const {
     m_check.follow(m_design);
+    m_copper->feed(m_check);
     return m_check;
 }
 
@@ -113,6 +119,7 @@ void BoardDocument::undo() {
     if (canUndo()) {
         Design step = m_history.undo();
         step.fileId = m_design.fileId; // of the file it is saved to now
+        step.fillings = m_design.fillings;
         m_drawn = settled(step);
         show(std::move(step));
         emit historyChanged();
@@ -124,6 +131,7 @@ void BoardDocument::redo() {
     if (canRedo()) {
         Design step = m_history.redo();
         step.fileId = m_design.fileId;
+        step.fillings = m_design.fillings;
         m_drawn = settled(step);
         show(std::move(step));
         emit historyChanged();

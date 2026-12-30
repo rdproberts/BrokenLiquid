@@ -1,5 +1,6 @@
 #include "bench/FillBoard.h"
 #include "planar/Fill.h"
+#include "planar/Pieces.h"
 
 #include <gtest/gtest.h>
 
@@ -202,6 +203,94 @@ TEST(PlanarFill, RandomBoardsAgainstRollingDisks) {
             }
         }
     }
+}
+
+// Each tile takes only its part of what runs through many of them. Place by place it has to be right all the same, and
+// the seams must not show.
+TEST(PlanarFill, LongTracksThroughManyTiles) {
+    for (unsigned seed = 0; seed < 6; ++seed) {
+        std::mt19937 gen(seed);
+        const auto place = [&] { return Point{static_cast<Length>(gen() % (100 * mm)) - 5 * mm, static_cast<Length>(gen() % (80 * mm)) - 5 * mm}; };
+        const Point corner{90 * mm, 70 * mm};
+        const auto region = Area::rectangle({}, corner);
+        std::vector<Obstacle> all;
+        for (int i = 0; i < 25; ++i) all.push_back({Line{place(), place(), 50'000 + static_cast<Length>(gen() % 200'000)}, 100'000 + static_cast<Length>(gen() % 200'000)});
+        const Point middle = place();
+        all.push_back({Arc{middle, middle + Point{12 * mm, 0}, middle + Point{0, 12 * mm}, seed % 2 == 1, 200'000}, 150'000});
+        const auto frame = Area::rectangle({20 * mm, 20 * mm}, {55 * mm, 50 * mm}).subtract(Area::rectangle({21 * mm, 21 * mm}, {54 * mm, 49 * mm}));
+        all.push_back({frame, 200'000});
+        const Length width = 150'000 + static_cast<Length>(gen() % 200'000);
+        const auto copper = fill(region, all, {width}, 3);
+        for (const Obstacle& o : all) EXPECT_GE(distance(o.shape, copper).nm, static_cast<double>(o.clearance));
+        int in = 0, out = 0;
+        for (int i = 0; i < 4000; ++i) {
+            const Point p = place();
+            auto room = static_cast<double>(std::min({p.x, p.y, corner.x - p.x, corner.y - p.y}));
+            for (const Obstacle& o : all) room = std::min(room, distance(o.shape, Circle{p, 0}).nm - static_cast<double>(o.clearance));
+            if (room < 0.0) {
+                EXPECT_FALSE(copper.contains(p)) << p.x << " " << p.y;
+                ++out;
+            } else if (room > static_cast<double>(width) / 2.0 + 1'600.0) { // and what chords lose
+                EXPECT_TRUE(copper.contains(p)) << p.x << " " << p.y;
+                ++in;
+            }
+        }
+        EXPECT_GT(in, 1000);
+        EXPECT_GT(out, 500);
+        for (const Ring& ring : copper.rings()) {
+            Point last = ring.back();
+            for (const Point p : ring) {
+                const Point way = p - last;
+                const bool onSeam = p.x % (16 * mm) == 0 || p.y % (16 * mm) == 0 || last.x % (16 * mm) == 0 || last.y % (16 * mm) == 0;
+                if (onSeam) {
+                    EXPECT_GT(std::max(std::abs(way.x), std::abs(way.y)), 3) << "a step at " << p.x << " " << p.y;
+                }
+                last = p;
+            }
+        }
+    }
+}
+
+TEST(PlanarPieces, WhatTouchesThemAgainstEachAlone) {
+    std::mt19937 gen(12);
+    const auto below = [&](Length n) { return static_cast<Length>(gen() % static_cast<unsigned long>(n)); };
+    std::vector<Area> squares; // some with a hole, and some of those with an island in it
+    for (Length x = 0; x < 20; ++x) {
+        for (Length y = 0; y < 20; ++y) {
+            const Point low{x * 2 * mm + below(400'000), y * 2 * mm + below(400'000)}, high = low + Point{300'000 + below(1'200'000), 300'000 + below(1'200'000)}, in{100'000, 100'000};
+            Area square = Area::rectangle(low, high);
+            if (below(2) == 0) square = square.subtract(Area::rectangle(low + in, high - in));
+            if (below(2) == 0) square = square.joined(Area::circle({(low.x + high.x) / 2, (low.y + high.y) / 2}, 40'000));
+            squares.push_back(square);
+        }
+    }
+    const Pieces pieces(Area::join(squares));
+    std::vector<Area> alone;
+    for (std::size_t i = 0; i < pieces.all().size(); ++i) {
+        std::vector<char> one(pieces.all().size());
+        one[i] = 1;
+        alone.push_back(pieces.only(one));
+    }
+    EXPECT_GT(alone.size(), 420u);
+    std::size_t found = 0;
+    for (int i = 0; i < 150; ++i) {
+        const Point a{below(42 * mm) - mm, below(42 * mm) - mm}, b = i % 3 ? Point{below(42 * mm) - mm, below(42 * mm) - mm} : a + Point{below(mm), below(mm)};
+        const Area track = Area::track(a, b, 20'000 + below(i % 5 ? 200'000 : 2 * mm));
+        std::vector<int> slow;
+        for (std::size_t k = 0; k < alone.size(); ++k) {
+            const Bounds one = alone[k].bounds(), other = track.bounds();
+            const bool isApart = one.high.x < other.low.x || other.high.x < one.low.x || one.high.y < other.low.y || other.high.y < one.low.y;
+            if (!isApart && distance(alone[k], track).nm <= 0.0) slow.push_back(static_cast<int>(k));
+        }
+        EXPECT_EQ(pieces.touching(track), slow) << i;
+        std::vector<int> single;
+        for (int k = 0; k < static_cast<int>(alone.size()); ++k) {
+            if (pieces.isTouching(k, track)) single.push_back(k);
+        }
+        EXPECT_EQ(single, slow) << i;
+        found += slow.size();
+    }
+    EXPECT_GT(found, 1000u);
 }
 
 } // namespace

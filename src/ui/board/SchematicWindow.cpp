@@ -303,6 +303,9 @@ void MainWindow::turnOnBoard(bool mirror) {
 }
 
 void MainWindow::eraseOnBoard() {
+    if (eraseOnLayout()) {
+        return;
+    }
     if (board::BoardDocument* d = activeBoard()) {
         const SchematicView* view = m_activeView->board()->schematic();
         const QSet<QUuid> ids = view->selected();

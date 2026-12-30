@@ -322,6 +322,23 @@ add("board.layout-file", "Write and read a board with 50,000 tracks", [](Run& r)
     });
     r.check(back.ok && back.design.layout == design.layout, "The file does not hold the same board");
 });
+add("board.copper-fill", "Fill the five copper areas of a four-layer board with 500 parts, from nothing", [](Run& r) {
+    bench::CopperBoard board;
+    r.time([&] { board::fillAll(board.design); });
+    r.check(bench::CopperBoard::wrong(board.design).isEmpty(), "An area is empty, or covers what is not of its net");
+}, 1000.0);
+add("board.copper-refill", "The same areas after one via has moved", [](Run& r) {
+    bench::CopperBoard board;
+    board::Filler filler;
+    filler.follow(board.design);
+    filler.fill(board.design.fillings);
+    r.time([&] {
+        board.moveVia();
+        filler.follow(board.design);
+        filler.fill(board.design.fillings);
+    });
+    r.check(bench::CopperBoard::wrong(board.design).isEmpty() && board.isJoined(), "The copper did not follow the via");
+});
 
 add("board.outline-edge", "A dimension moves the edge of a board with 2,000 parts and 50,000 tracks, and what is outside now", [](Run& r) {
     bench::OutlineBoard board(2000, 50'000);

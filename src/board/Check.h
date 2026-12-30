@@ -64,6 +64,20 @@ public:
     };
     Stop reach(const Track& track, const Ids& without = {}) const;
 
+    // What the copper of an area is filled round: all that is on its layer or goes through it, and is no further from `box`
+    // than anything has to be.
+    struct Near {
+        Piece piece;
+        const planar::Shape* shape = nullptr; // until the next follow()
+        bool isHole = false;                  // the hole itself, not the copper round it
+        bool isOwn = false;                   // copper of its net: it may touch that
+        bool isDrilled = false;               // a pad with a hole
+        double angle = 0.0;                   // of a pad
+        Length distance = 0;                  // to keep from it; from its own, if it were another's
+    };
+    std::vector<Near> round(const CopperArea& area, const planar::Bounds& box) const;
+    Length distance(const CopperArea& one, const CopperArea& other) const; // that their copper keeps; 0: it is one net's
+
 private:
     struct State;
     std::unique_ptr<State> m;

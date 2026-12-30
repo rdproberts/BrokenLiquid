@@ -8,16 +8,20 @@
 #include "doc/DocumentBase.h"
 
 #include <functional>
+#include <memory>
 #include <optional>
 
 namespace bl::board {
 
 inline const doc::DocumentType kBoardType{QStringLiteral("board")};
 
+class CopperFill;
+
 class BoardDocument : public doc::DocumentBase {
     Q_OBJECT
 public:
     BoardDocument(QString title, Design initial, QObject* parent = nullptr);
+    ~BoardDocument() override;
 
     const Design& design() const { return m_design; }
     const Circuit& circuit() const { return m_design.circuit; }
@@ -28,6 +32,8 @@ public:
     const Check& check() const; // what may lie where, likewise
     const QSet<QUuid>& outside() const; // what is not wholly on the board, likewise: see Outside
     QList<Finding> problems() const; // what is drawn but cannot be, in the circuit and in the outline, and what is outside
+    CopperFill& copper() { return *m_copper; } // keeps the areas filled
+    const CopperFill& copper() const { return *m_copper; }
 
     // The outline and the keep-outs as a document of sketches. It is there as long as this one.
     FormDocument& form();
@@ -70,6 +76,7 @@ signals:
     void layoutChanged(const bl::board::LayoutChange& change);
 
 private:
+    friend class CopperFill; // puts what it has filled into the design
     void show(Design design);
     Drawn settled(Design& next) const;
 
@@ -81,6 +88,7 @@ private:
     mutable Check m_check;
     mutable Outside m_outside;
     FormDocument* m_form = nullptr; // a child, once somebody asks for it
+    std::unique_ptr<CopperFill> m_copper; // the last one, as it works with the rest
 };
 
 } // namespace bl::board

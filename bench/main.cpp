@@ -37,6 +37,7 @@
 #include "bench/HarnessFixture.h"
 #include "doc/Fitting.h"
 #include "electrical/SymbolEdit.h"
+#include "bench/CopperBoard.h"
 #include "bench/LayoutFixture.h"
 #include "bench/OutlineFixture.h"
 #include "bench/RuleFixture.h"

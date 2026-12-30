@@ -1,5 +1,7 @@
 #include "board/Continuity.h"
 
+#include "planar/Pieces.h"
+
 #include <QSet>
 
 #include <algorithm>
@@ -57,46 +59,6 @@ Bounds grown(Bounds b, Length by) {
     b.low = b.low - Point{by, by};
     b.high = b.high + Point{by, by};
     return b;
-}
-
-// An outer ring with the holes in it: one connected piece of copper.
-std::vector<std::vector<Ring>> piecesOf(const Area& area) {
-    const auto sizeOf = [](const Ring& ring) { // twice the area, positive for material on the left
-        double sum = 0.0;
-        for (std::size_t i = 0; i < ring.size(); ++i) {
-            const Point a = ring[i] - ring[0], b = ring[(i + 1) % ring.size()] - ring[0];
-            sum += static_cast<double>(a.x) * static_cast<double>(b.y) - static_cast<double>(a.y) * static_cast<double>(b.x);
-        }
-        return sum;
-    };
-    struct Outer {
-        Area shape;
-        double size;
-    };
-    std::vector<Outer> outers;
-    std::vector<std::vector<Ring>> pieces;
-    std::vector<const Ring*> holes;
-    for (const Ring& ring : area.rings()) {
-        if (const double size = sizeOf(ring); size > 0.0) {
-            outers.push_back({Area(ring), size});
-            pieces.push_back({ring});
-        } else {
-            holes.push_back(&ring);
-        }
-    }
-    for (const Ring* hole : holes) {
-        std::size_t best = outers.size(); // the smallest round it
-        for (std::size_t i = 0; i < outers.size(); ++i) {
-            if ((best == outers.size() || outers[i].size < outers[best].size) &&
-                std::ranges::all_of(*hole, [&](Point p) { return outers[i].shape.contains(p); })) {
-                best = i;
-            }
-        }
-        if (best < pieces.size()) {
-            pieces[best].push_back(*hole);
-        }
-    }
-    return pieces;
 }
 
 // Finds the nearest place of another group. Each part of the tree knows whether all in it is of one group.
@@ -205,6 +167,7 @@ struct Continuity::Copper {
     Edge line;               // of a straight track; for a via, both ends are the same
     std::vector<Point> path; // of an arc, instead of the line
     std::vector<Ring> rings; // of pads and areas, instead of both
+    std::shared_ptr<const planar::Edges> edges; // of the rings, where these are many
     double half = 0.0;       // the line's width
     std::vector<int> touching;
 
@@ -223,17 +186,25 @@ struct Continuity::Copper {
             f(line);
         }
     }
+    // Those that may reach into the box; others may come along.
+    template <class F> void eachEdge(const Bounds& room, F&& f) const {
+        if (edges) {
+            edges->near(room, [&](const planar::Edges::Edge& e) { f(Edge{e.a, e.b}); });
+        } else {
+            eachEdge(f);
+        }
+    }
     Point first() const { return rings.empty() ? line.a : rings[0][0]; }
     bool covers(Point p) const { // by rings; on the edge it may say either
         bool in = false;
-        for (const Ring& ring : rings) {
-            for (std::size_t i = 0, k = ring.size() - 1; i < ring.size(); k = i++) {
-                const Point a = ring[i], b = ring[k];
+        if (!rings.empty()) {
+            eachEdge(Bounds{p, {planar::kLimit, p.y}}, [&](const Edge& e) {
+                const Point a = e.b, b = e.a;
                 if ((a.y > p.y) != (b.y > p.y)) {
                     const double x = static_cast<double>(b.x - a.x) * (static_cast<double>(p.y - a.y) / static_cast<double>(b.y - a.y));
                     in ^= static_cast<double>(p.x - a.x) < x;
                 }
-            }
+            });
         }
         return in;
     }
@@ -245,13 +216,13 @@ struct Continuity::Copper {
         static thread_local std::vector<Edge> near;
         near.clear();
         const Bounds room = grown(o.box, 1), own = grown(box, 1);
-        eachEdge([&](const Edge& e) {
+        eachEdge(grown(room, static_cast<Length>(half)), [&](const Edge& e) {
             if (meet(grown(boundsOf(e), static_cast<Length>(half)), room)) {
                 near.push_back(e);
             }
         });
         bool touch = false;
-        o.eachEdge([&](const Edge& e) {
+        o.eachEdge(grown(own, static_cast<Length>(o.half)), [&](const Edge& e) {
             if (!touch && meet(grown(boundsOf(e), static_cast<Length>(o.half)), own)) {
                 touch = std::ranges::any_of(near, [&](const Edge& mine) { return gapOf(mine, e) <= reach; });
             }
@@ -546,11 +517,17 @@ struct Continuity::State {
             return;
         }
         int index = 0;
-        for (std::vector<Ring>& rings : piecesOf(*it)) {
+        const planar::Pieces pieces(*it);
+        for (const planar::Pieces::Piece& piece : pieces.all()) {
             Copper c;
             c.piece = {Piece::Kind::Area, a.id, index++};
             c.layers = layer;
-            c.rings = std::move(rings);
+            std::size_t corners = 0;
+            for (const int ring : piece.rings) {
+                c.rings.push_back(it->rings()[static_cast<std::size_t>(ring)]);
+                corners += c.rings.back().size();
+            }
+            if (corners > 64) c.edges = std::make_shared<const planar::Edges>(c.rings);
             c.box = {};
             for (Point p : c.rings[0]) {
                 c.box.add(p);

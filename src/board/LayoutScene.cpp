@@ -1,5 +1,6 @@
 #include "board/LayoutScene.h"
 
+#include "board/Filling.h"
 #include "drawing/Curves.h"
 
 #include <QFont>
@@ -107,20 +108,31 @@ Figure figureOf(const Track& track) {
     return Stroke{track.from, track.to, track.width};
 }
 
-// The outline of an area as thin lines, and thin lines across it.
-void addOutline(const QList<Point>& outline, bool closed, double spacing, const std::function<void(Figure)>& add) {
-    std::vector<std::vector<drawing::P2>> loop(1);
-    for (qsizetype i = 0; i < outline.size(); ++i) {
-        const Point a = outline[i], b = outline[(i + 1) % outline.size()];
-        if (closed || i + 1 < outline.size()) {
-            add(Stroke{a, b, 0});
+void addHatch(const std::vector<planar::Ring>& rings, double spacing, const std::function<void(Figure)>& add) {
+    std::vector<std::vector<drawing::P2>> loops;
+    for (const planar::Ring& ring : rings) {
+        auto& loop = loops.emplace_back();
+        for (const Point p : ring) {
+            loop.push_back({planar::toMm(p.x), planar::toMm(p.y)});
         }
-        loop.front().push_back({planar::toMm(a.x), planar::toMm(a.y)});
     }
-    if (spacing > 0.0 && outline.size() > 2) {
-        for (const drawing::Curve2& c : drawing::hatch(loop, std::numbers::pi / 4, spacing)) {
-            add(Stroke{{planar::fromMm(c.a.x), planar::fromMm(c.a.y)}, {planar::fromMm(c.b.x), planar::fromMm(c.b.y)}, 0});
-        }
+    for (const drawing::Curve2& c : drawing::hatch(loops, std::numbers::pi / 4, spacing)) {
+        add(Stroke{{planar::fromMm(c.a.x), planar::fromMm(c.a.y)}, {planar::fromMm(c.b.x), planar::fromMm(c.b.y)}, 0});
+    }
+}
+
+// The same for sides of which some are arcs.
+void addContour(const Contour& contour, const std::function<void(Figure)>& add) {
+    for (int i = 0, count = static_cast<int>(contour.size()); i < count; ++i) {
+        const auto over = contour.bends.constFind(i);
+        add(figureOf(Track{.width = 0, .from = contour[i], .to = contour[(i + 1) % count],
+                           .over = over == contour.bends.cend() ? std::nullopt : std::optional(*over)}));
+    }
+}
+
+void addRing(std::span<const Point> ring, const std::function<void(Figure)>& add) { // as thin lines
+    for (std::size_t i = 0; i < ring.size(); ++i) {
+        add(Stroke{ring[i], ring[(i + 1) % ring.size()], 0});
     }
 }
 
@@ -221,7 +233,7 @@ std::vector<LayoutScene::Tagged> LayoutScene::shapesOf(LayoutKind kind, const QU
             for (const Print& print : m_parts.prints(*p)) {
                 addPrint(print);
             }
-            addOutline(m_parts.courtyard(*p), true, 0.0, [&](Figure f) { add(sceneLayer(Layer{LayerKind::Courtyard, p->place.bottom}), std::move(f)); });
+            addRing(m_parts.courtyard(*p), [&](Figure f) { add(sceneLayer(Layer{LayerKind::Courtyard, p->place.bottom}), std::move(f)); });
         }
         break;
     case LayoutKind::Area:
@@ -230,12 +242,26 @@ std::vector<LayoutScene::Tagged> LayoutScene::shapesOf(LayoutKind kind, const QU
             if (!filled.empty()) {
                 add(sceneLayer(a->layer), Filled{filled.rings()}, a->net);
             }
-            Bounds box;
-            for (const Point p : a->outline) {
-                box.add(p);
+            std::vector<planar::Ring> rings;
+            const auto side = [&](Figure f) { add(sceneLayer(a->layer), std::move(f), a->net); };
+            if (a->fromEdge) {
+                rings = boundaryOf(*a, boardOf(design())).rings();
+                for (const planar::Ring& ring : rings) {
+                    addRing(ring, side);
+                }
+            } else {
+                for (const Contour& contour : QList<Contour>{a->outline} + a->cuts) {
+                    addContour(contour, side);
+                    rings.push_back(along(contour));
+                }
             }
-            const double spacing = a->outline.isEmpty() ? 1.0 : std::clamp(planar::toMm(std::min(box.high.x - box.low.x, box.high.y - box.low.y)) / 25.0, 1.0, 5.0);
-            addOutline(a->outline, true, filled.empty() ? spacing : 0.0, [&](Figure f) { add(sceneLayer(a->layer), std::move(f), a->net); });
+            if (filled.empty() && !rings.empty()) {
+                Bounds box;
+                for (const Point p : rings.front()) {
+                    box.add(p);
+                }
+                addHatch(rings, std::clamp(planar::toMm(std::min(box.high.x - box.low.x, box.high.y - box.low.y)) / 25.0, 1.0, 5.0), side);
+            }
         }
         break;
     case LayoutKind::Drawing:
@@ -247,22 +273,14 @@ std::vector<LayoutScene::Tagged> LayoutScene::shapesOf(LayoutKind kind, const QU
         if (const KeepOut* k = layout.keepOuts.find(id)) {
             // Ring by ring: `outline` also has the way from one to the next (see oneOutline()).
             const planar::Ring all = ringOf(k->outline);
-            std::vector<std::vector<drawing::P2>> loops;
-            Bounds box;
-            if (all.size() > 2) {
-                const planar::Area area(all);
-                for (const planar::Ring& ring : area.rings()) {
-                    addOutline({ring.begin(), ring.end()}, true, 0.0, [&](Figure f) { add(sceneLayer(Extra::KeepOuts), std::move(f)); });
-                    auto& loop = loops.emplace_back();
-                    for (const Point p : ring) {
-                        loop.push_back({planar::toMm(p.x), planar::toMm(p.y)});
-                        box.add(p);
-                    }
-                }
+            const planar::Area area = all.size() > 2 ? planar::Area(all) : planar::Area();
+            const auto line = [&](Figure f) { add(sceneLayer(Extra::KeepOuts), std::move(f)); };
+            for (const planar::Ring& ring : area.rings()) {
+                addRing(ring, line);
             }
-            const double spacing = box.empty() ? 1.0 : std::max(1.0, planar::toMm(std::max(box.high.x - box.low.x, box.high.y - box.low.y)) / 100.0);
-            for (const drawing::Curve2& c : drawing::hatch(loops, std::numbers::pi / 4, spacing)) {
-                add(sceneLayer(Extra::KeepOuts), Stroke{{planar::fromMm(c.a.x), planar::fromMm(c.a.y)}, {planar::fromMm(c.b.x), planar::fromMm(c.b.y)}, 0});
+            if (!area.empty()) {
+                const Bounds box = area.bounds();
+                addHatch(area.rings(), std::max(1.0, planar::toMm(std::max(box.high.x - box.low.x, box.high.y - box.low.y)) / 100.0), line);
             }
         }
         break;
@@ -393,6 +411,17 @@ std::size_t LayoutScene::follow(const Design& now) {
             }
         }
     }
+    for (const CopperArea& area : next.areas) { // some go along with the edge
+        if (change.form && area.fromEdge) change.areas.push_back(area.id);
+    }
+    std::ranges::sort(change.areas);
+    change.areas.erase(std::ranges::unique(change.areas).begin(), change.areas.end());
+    for (const QUuid& id : change.areas) { // the copper stays until there is newer one, if it can stand for the area at all
+        const CopperArea *was = design().layout.areas.find(id), *is = next.areas.find(id);
+        if (!was || !is || was->layer != is->layer || was->net != is->net) {
+            m_copper.remove(id);
+        }
+    }
     m_parts.follow(now);
     m_empty = false;
     std::size_t count = outlines.isEmpty() ? 0 : putBase();
@@ -407,9 +436,6 @@ std::size_t LayoutScene::follow(const Design& now) {
             count += put(kind, id);
         }
     };
-    for (const QUuid& id : change.areas) {
-        m_copper.remove(id); // until it is filled again
-    }
     each(LayoutKind::Track, change.tracks), each(LayoutKind::Via, change.vias), each(LayoutKind::Part, change.placements);
     each(LayoutKind::Area, change.areas), each(LayoutKind::Drawing, change.drawings), each(LayoutKind::KeepOut, change.keepOuts);
     return count;
@@ -443,11 +469,12 @@ std::size_t LayoutScene::setOpen(const std::vector<OpenLine>& lines) {
     return count;
 }
 
-void LayoutScene::setCopper(const QUuid& area, const planar::Area& copper) {
-    if (design().layout.areas.contains(area)) {
-        m_copper.insert(area, copper);
-        put(LayoutKind::Area, area);
+std::size_t LayoutScene::setCopper(const QUuid& area, const planar::Area& copper) {
+    if (!design().layout.areas.contains(area) || m_copper.value(area) == copper) {
+        return 0;
     }
+    m_copper.insert(area, copper);
+    return put(LayoutKind::Area, area);
 }
 
 // --- finding things ------------------------------------------------------------------------------------
@@ -619,7 +646,7 @@ Snapped LayoutScene::snap(Point at, Length reach, const Look& look, const SnapTo
 bool LayoutScene::isCorner(const QUuid& id, Point p) const {
     const Layout& layout = design().layout;
     if (const CopperArea* a = layout.areas.find(id)) {
-        return a->outline.contains(p);
+        return a->outline.contains(p) || std::ranges::any_of(a->cuts, [&](const Contour& cut) { return cut.contains(p); });
     }
     const KeepOut* k = layout.keepOuts.find(id);
     return k && k->outline.contains(p);

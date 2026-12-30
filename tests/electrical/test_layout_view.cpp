@@ -148,7 +148,7 @@ TEST(BoardLayoutView, OnlyWhatHasChangedIsSentAgain) {
     same("redone");
 }
 
-TEST(BoardLayoutView, AnAreaShowsItsCopperUntilItChanges) {
+TEST(BoardLayoutView, AnAreaKeepsTheCopperOfBeforeWhileThatCanStandForIt) {
     Canvas c(sample(7, 40));
     LayoutScene scene;
     scene.follow(c.document.design());
@@ -163,7 +163,55 @@ TEST(BoardLayoutView, AnAreaShowsItsCopperUntilItChanges) {
     Design changed = c.document.design();
     changed.layout.areas.edit(area, [](CopperArea& a) { a.distance += 1000; });
     scene.follow(changed);
-    EXPECT_FALSE(filled());
+    EXPECT_TRUE(filled());
+    changed.layout.areas.edit(area, [](CopperArea& a) { a.layer.bottom = !a.layer.bottom; });
+    scene.follow(changed);
+    EXPECT_FALSE(filled()) << "that is copper of the other side";
+}
+
+TEST(BoardLayoutView, AnAreaIsShownWithItsArcsAndCutsAndMarkedWhenItIsOutOfDate) {
+    Canvas c(sample(7, 40));
+    const QUuid area = c.layout().areas.begin()->id;
+    c.change([&](Design& d) {
+        d.layout.areas.edit(area, [](CopperArea& a) {
+            a.outline.bends.insert(0, {(a.outline[0].x + a.outline[1].x) / 2, a.outline[0].y - 3 * kPerMm});
+            a.cuts = {Contour({mm(2, 2), mm(6, 2), mm(6, 6)})};
+        });
+    });
+    const Scene& scene = c.page.layout().scene();
+    int arcs = 0;
+    for (const int n : scene.of(area)) arcs += std::holds_alternative<Bend>(scene.shape(n).figure);
+    EXPECT_EQ(arcs, 1);
+    c.page.changeLook([](Look& look) { show(LayoutPreset::All, look); });
+    const auto amber = [&] { // pixels of the marks
+        QImage image(800, 800, QImage::Format_RGB32);
+        image.fill(Qt::black);
+        QPainter p(&image);
+        const auto pixel = [](drawing::P2 at) { return QPointF(300 + 8 * at.x, 500 - 8 * at.y); };
+        c.page.paintOver(p, {{-300 / 8.0, -300 / 8.0, 500 / 8.0, 500 / 8.0}, 8.0, pixel});
+        p.end();
+        int count = 0;
+        for (int y = 0; y < image.height(); ++y) {
+            for (int x = 0; x < image.width(); ++x) count += image.pixelColor(x, y) == QColor(255, 206, 84);
+        }
+        return count;
+    };
+    EXPECT_GT(amber(), 100) << "it is not filled";
+    EXPECT_EQ(troubleOf(c.document, *c.layout().areas.find(area), false), "not filled");
+    c.document.copper().fill();
+    c.follow();
+    EXPECT_EQ(troubleOf(c.document, *c.layout().areas.find(area), false), QString());
+    const int rings = amber(); // round pads with too few spokes, if there are any
+    EXPECT_LT(rings, 1500);
+    c.change([&](Design& d) { d.layout.vias.edit(d.layout.vias.sorted().front()->id, [](Via& v) { v.at.x += 500'000; }); });
+    c.document.copper().look();
+    if (c.document.copper().stateOf(area) == CopperFill::State::OutOfDate) {
+        EXPECT_EQ(troubleOf(c.document, *c.layout().areas.find(area), false), "out of date");
+        EXPECT_GT(amber(), 100);
+    }
+    // With its layer hidden nothing of it is marked.
+    c.page.changeLook([](Look& look) { for (LayerLook& l : look.layers) l.visible = false; });
+    EXPECT_EQ(amber(), 0);
 }
 
 // --- selecting ------------------------------------------------------------------------------------------
