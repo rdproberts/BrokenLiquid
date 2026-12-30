@@ -180,6 +180,12 @@ Snapshot previewReload(const doc::PartModel& part, const QUuid& id, const Assemb
     auto after = std::make_shared<BoardShape>(*fromFile(q(before.link->path), options, progress));
     QStringList lines, parts, holes;
     if (!after->plateFaces.empty()) matchStepBoard(before, *after, lines);
+    auto imported = before.areas;
+    std::erase_if(imported, [](const auto& a) { return !a.sketch.isNull(); });
+    if (imported != after->areas) lines << QObject::tr("Keep-outs or height limits changed");
+    for (const auto& area : before.areas)
+        if (!area.sketch.isNull()) after->areas.push_back(area);
+    after->showAreas = before.showAreas;
     Lost lost;
     std::set<string> used{"top", "bottom"};
     for (const auto& hole : before.holes) used.insert(hole.name);
@@ -208,11 +214,12 @@ Snapshot previewReload(const doc::PartModel& part, const QUuid& id, const Assemb
                   parts << QObject::tr("%1 value changed from %2 to %3").arg(name, q(a.value), q(b.value));
               if (a.kind != b.kind)
                   parts << QObject::tr("%1 kind changed from %2 to %3").arg(name, q(a.kind), q(b.kind));
-              if (a.body != b.body) lost[a.identity()] = a.reference;
+              const bool shape = a.profile != b.profile || (a.profile.empty() && a.body != b.body);
+              if (shape) lost[a.identity()] = a.reference;
               if (!std::ranges::equal(a.pins, b.pins, [](const auto& x, const auto& y) {
                       return x.number == y.number && x.signal == y.signal && x.at == y.at;
                   })) parts << QObject::tr("%1 pins or nets changed").arg(name);
-              if (a.body != b.body || a.low != b.low || a.high != b.high || a.height != b.height)
+              if (shape || a.low != b.low || a.high != b.high || a.height != b.height || a.offset != b.offset)
                   parts << QObject::tr("%1 shape changed").arg(name);
           },
           [&](Change change, const auto& a, const auto& b) {

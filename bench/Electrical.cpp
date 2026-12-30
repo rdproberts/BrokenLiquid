@@ -85,6 +85,12 @@ add("board.read-text", "Read a board with 500 parts and 1,000 pads", [](Run& r) 
     r.time([&] { file = board::read::readBoard(text); });
     r.check(bench::allPartsRead(file), "Missing parts or pads in the board file");
 });
+add("board.outline", "Write a layered board DXF with 500 drills", [](Run& r) {
+    const auto card = bench::exchangeOutline();
+    QByteArray data;
+    r.time([&] { data = board::outlineDxf(card); });
+    r.check(bench::outlineWritten(data), "Board outline layers, holes or arcs are missing");
+});
 add("board.idf", "Write and read an IDF pair with 500 placements", [](Run& r) {
     const auto original = bench::idfModel(109, 500);
     board::idf::Design result;

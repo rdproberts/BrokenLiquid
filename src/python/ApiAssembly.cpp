@@ -2169,11 +2169,11 @@ void defineAssembly(py::module_& m) {
         .def("insert_board", [](const PyAssembly& a, const py::object& path, const py::object& at,
                                 const py::object& fixed, bool parts, double minimum, bool bottom,
                                 const py::dict& heights, const py::object& models, double height,
-                                bool vias, const py::object& output, int plate) {
+                                bool vias, const py::object& output, int plate, const py::object& library) {
             a.assembly();
             if (!at.is_none()) pointOf(at);
             if (!fixed.is_none()) fixed.cast<bool>();
-            const auto snapshot = importBoard(path, parts, minimum, bottom, heights, models, height, vias, plate);
+            const auto snapshot = importBoard(path, parts, minimum, bottom, heights, models, height, vias, plate, library);
             const auto file = output.is_none() ? board::newBoardFile(pathOf(path)) : pathOf(output);
             try {
                 board::saveBoardPart(snapshot, file);
@@ -2183,7 +2183,7 @@ void defineAssembly(py::module_& m) {
             return insert(a, py::str(u8(file)), at, fixed);
         }, "path"_a, "at"_a=py::none(), "fixed"_a=py::none(), py::kw_only(), "parts"_a=true,
            "minimum_height"_a=0., "bottom_up"_a=false, "heights"_a=py::dict(), "models"_a=py::none(),
-           "height"_a=2., "vias"_a=false, "output"_a=py::none(), "plate"_a=0,
+           "height"_a=2., "vias"_a=false, "output"_a=py::none(), "plate"_a=0, "library"_a=py::none(),
            "Insert a linked board as a component. Writes a new .blpart beside the board or at output. "
            "Placement and fixing follow insert(). Other options follow Part.board_from_file().")
         .def("insert", &insert, "source"_a, "at"_a = py::none(), "fixed"_a = py::none(),

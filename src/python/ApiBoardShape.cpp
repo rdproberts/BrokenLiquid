@@ -1,7 +1,9 @@
 #include "python/ApiBoardShape.h"
 
+#include "board/BoardExchange.h"
 #include "board/BoardHousing.h"
 #include "doc/BoardShape.h"
+#include "doc/EdgeProjection.h"
 #include "python/ApiContext.h"
 
 #include <cmath>
@@ -73,7 +75,8 @@ struct Input {
 } // namespace
 
 board::Snapshot importBoard(const py::object& path, bool parts, double minimum, bool bottomUp,
-                            const py::dict& heights, const py::object& models, double height, bool vias, int plate) {
+                            const py::dict& heights, const py::object& models, double height, bool vias, int plate,
+                            const py::object& library) {
     try {
         doc::BoardOptions options;
         options.withParts = parts;
@@ -82,6 +85,7 @@ board::Snapshot importBoard(const py::object& path, bool parts, double minimum, 
         options.bottomUp = bottomUp;
         options.vias = vias;
         options.plate = plate;
+        if (!library.is_none()) options.idfLibrary = u8(pathOf(library));
         if (!models.is_none()) options.modelFolder = u8(pathOf(models));
         for (auto entry : heights) {
             options.heights[entry.first.cast<std::string>()] =
@@ -149,6 +153,68 @@ PyPart boardDocument(const PyAssembly& a, const QUuid& component) {
 }
 
 void defineBoardReload(py::class_<PyFeature>& feature) {
+    using namespace py::literals;
+    feature.def("export_idf", [](const PyFeature& f, const py::object& path, bool thou) {
+        try {
+            board::exportIdf(board::resolvedBoard(f.part.part().model(), f.id), outputPath(path), thou);
+        } catch (const std::exception& e) { throw Error(e.what()); }
+    }, "path"_a, py::kw_only(), "thou"_a=false,
+       "Save a board and its companion library as .emn/.emp or .bdf/.ldf. Set thou=True for thousandths of an inch.")
+    .def("add_board_area", [](const PyFeature& f, const PySketch& sketch, const std::string& kind,
+                              bool bottom, const py::object& height) {
+        auto& part = f.part.part();
+        if (&part != &sketch.part.part() || !f.get().board) throw Error("Choose a board and sketch in this part.");
+        auto areas = f.get().board->areas;
+        auto& a = areas.emplace_back();
+        a.sketch = sketch.id;
+        a.bottom = bottom;
+        using Kind = BoardShape::Area::Kind;
+        if (kind == "no_copper") a.kind = Kind::Copper;
+        else if (kind == "no_holes") a.kind = Kind::Holes;
+        else if (kind == "height") {
+            if (height.is_none()) throw Error("Give the maximum height.");
+            a.height = Input{part.units()}.length(height);
+        } else if (kind != "no_parts") throw Error("Use no_parts, no_copper, no_holes or height.");
+        if (kind != "height" && !height.is_none()) throw Error("Only a height limit takes a height.");
+        try {
+            board::editAreas(part, f.id, std::move(areas), true);
+        } catch (const std::exception& e) { throw Error(e.what()); }
+    }, "sketch"_a, "kind"_a="no_parts", py::kw_only(), "bottom"_a=false, "height"_a=py::none(),
+       "Use a closed sketch parallel to the board. Choose no_parts, no_copper, no_holes (through both sides) "
+       "or height with height=the maximum in mm. Set bottom=True for the underside.")
+    .def_property_readonly("board_areas", [](const PyFeature& f) {
+        const auto& b = f.get().board;
+        if (!b) throw Error("Choose a Board feature.");
+        py::list out;
+        using Kind = BoardShape::Area::Kind;
+        for (const auto& a : b->areas) {
+            auto kind = a.height ? "height" : a.kind == Kind::Copper ? "no_copper" :
+                        a.kind == Kind::Holes ? "no_holes" : "no_parts";
+            out.append(py::dict("kind"_a=kind, "bottom"_a=a.bottom, "both"_a=a.both,
+                                "height"_a=(a.height ? py::cast(planar::toMm(*a.height)) : py::none()),
+                                "local"_a=!a.sketch.isNull()));
+        }
+        return out;
+    }, "Area kind, side, maximum height in mm and whether the area follows a local sketch.")
+    .def("remove_board_area", [](const PyFeature& f, size_t index) {
+        const auto& b = f.get().board;
+        if (!b || index >= b->areas.size() || b->areas[index].sketch.isNull())
+            throw Error("Choose a local sketch area by index.");
+        auto areas = b->areas;
+        areas.erase(areas.begin() + index);
+        try {
+            board::editAreas(f.part.part(), f.id, std::move(areas), b->showAreas);
+        } catch (const std::exception& e) { throw Error(e.what()); }
+    }, "index"_a, "Remove a local area by its zero-based index in board_areas. Keep its sketch.")
+    .def_property("show_board_areas", [](const PyFeature& f) {
+        return f.get().board && f.get().board->showAreas;
+    }, [](const PyFeature& f, bool show) {
+        const auto& b = f.get().board;
+        if (!b) throw Error("Choose a Board feature.");
+        try {
+            board::editAreas(f.part.part(), f.id, b->areas, show);
+        } catch (const std::exception& e) { throw Error(e.what()); }
+    }, "Show area blocks in 3D. Hidden areas still export.");
     feature.def("changes", [](const PyFeature& f) {
         f.get();
         return boardChanges(f.part.part().model(), f.id);
@@ -216,6 +282,37 @@ static PyFeature housingFit(const PyPart& part, py::object board, const std::vec
 void defineBoardShape(py::class_<PyPart, PyDocument>& cls,
                       PyFeature (*add)(const PyPart&, doc::Feature, const std::string&)) {
     using namespace py::literals;
+    cls.def("export_board_outline", [](const PyPart& part, const py::object& source, const py::object& path,
+                                       const py::object& origin, const py::object& layers) {
+        try {
+            std::optional<sketch::Sketch> drawing;
+            BoardShape shape;
+            if (py::isinstance<PyFeature>(source)) {
+                const auto f = source.cast<PyFeature>();
+                if (&part.part() != &f.part.part()) throw Error("Choose a board in this part.");
+                shape = board::resolvedBoard(part.part().model(), f.id);
+            } else if (py::isinstance<PySketch>(source)) {
+                const auto s = source.cast<PySketch>();
+                if (&part.part() != &s.part.part()) throw Error("Choose a sketch in this part.");
+                drawing = s.get().sketch;
+            } else if (py::isinstance<PyFace>(source)) {
+                const auto face = source.cast<PyFace>();
+                if (!(face.document == part)) throw Error("Choose a face in this part.");
+                drawing = doc::outlineOf(face.shape);
+            } else throw Error("Choose a sketch, flat face or Board feature.");
+            board::OutlineOptions options;
+            if (!origin.is_none()) options.origin = Input{part.get().units()}.point(origin);
+            if (!layers.is_none()) {
+                options.layers.clear();
+                for (auto name : layers.cast<py::sequence>()) options.layers << QString::fromStdString(name.cast<std::string>());
+            }
+            const auto data = drawing ? board::outlineDxf(std::move(*drawing), options) :
+                                        board::outlineDxf(shape, options);
+            board::saveOutline(data, outputPath(path));
+        } catch (const std::exception& e) { throw Error(e.what()); }
+    }, "source"_a, "path"_a, py::kw_only(), "origin"_a=py::none(), "layers"_a=py::none(),
+       "Export a sketch, flat face or board as true-size DXF. Set origin=(x,y) in mm from the sketch or board "
+       "origin or the projected face's lower left. layers names the outline, cut-outs, holes and keep-outs in order.");
     cls.def("openings", [](const PyPart& p, py::object source, std::vector<std::string> connectors,
                             const PyFace& wall, py::object clearance, std::string shape, py::object radius,
                             py::object step, py::object chamfer, std::string direction, bool keep,
@@ -261,16 +358,17 @@ void defineBoardShape(py::class_<PyPart, PyDocument>& cls,
        "Omit base for the nearest parallel support below the first hole. Check the trial diameter and screw size.");
     cls.def("board_from_file", [add](const PyPart& part, const py::object& path, bool parts, double minimum,
                                     bool bottom, const py::dict& heights, const py::object& models, double height,
-                                    bool vias, int plate) {
+                                    bool vias, int plate, const py::object& library) {
         doc::Feature f;
         f.type = doc::FeatureType::Board;
-        f.board = importBoard(path, parts, minimum, bottom, heights, models, height, vias, plate);
+        f.board = importBoard(path, parts, minimum, bottom, heights, models, height, vias, plate, library);
         return add(part, std::move(f), "");
     }, "path"_a, py::kw_only(), "parts"_a=true, "minimum_height"_a=0., "bottom_up"_a=false,
        "heights"_a=py::dict(), "models"_a=py::none(), "height"_a=2., "vias"_a=false,
-       "plate"_a=0,
-       "Read an open board file or STEP board into a linked feature. For STEP, plate=0 detects the plate or "
+       "plate"_a=0, "library"_a=py::none(),
+       "Read an open board file, a STEP board or a pair of IDF files into a linked feature. For STEP, plate=0 detects the plate or "
        "reports the candidate solid numbers. Pass one to choose it. Check board_parts for guessed references. "
+       "For IDF give the .emn or .bdf, and library=the .emp or .ldf if it lies elsewhere. "
        "Set parts=False for the plate alone. For an open board file give a STEP models folder "
        "and estimated box heights in mm by footprint kind. height is the fallback estimate. "
        "vias=True drills them too.");

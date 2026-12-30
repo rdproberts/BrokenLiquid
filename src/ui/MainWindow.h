@@ -399,6 +399,8 @@ private:
     void boardFromFile(bool insert);
     void reloadBoard();
     void runInsertBoardDemo();
+    void boardExchange(const QString& action);
+    void runBoardAreasDemo();
     QFileSystemWatcher* m_boardFiles = nullptr;
     void runPackageDemo(); // the 3D bodies of all kinds of packages, on their pads
     void runBoardCanvasDemo(const QString& demo);
