@@ -57,7 +57,7 @@
 <path class="Symbol" fill="none" stroke="black" stroke-width="0.25" stroke-linejoin="round" stroke-linecap="round" d="M137.16 267.536L142.24 267.536L142.24 265.504L137.16 265.504L137.16 267.536 M134.62 266.52L137.16 266.52 M144.78 266.52L142.24 266.52"/>
 <text font-family="Arial, Helvetica, sans-serif" xml:space="preserve" font-size="2.514" textLength="3.213" lengthAdjust="spacingAndGlyphs" x="138.094" y="265.007">R4</text>
 <path class="Wire" fill="none" stroke="black" stroke-width="0.25" stroke-linejoin="round" stroke-linecap="round" d="M30.48 266.52L45.72 266.52 M45.72 266.52L58.42 266.52 M106.68 266.52L134.62 266.52 M45.72 266.52L45.72 236.04 M45.72 236.04L101.6 236.04 M50.8 246.2L50.8 220.8"/>
-<path fill="black" d="M36.06 266.52L35.993 266.27L35.81 266.087L35.56 266.02L35.31 266.087L35.127 266.27L35.06 266.52L35.127 266.77L35.31 266.953L35.56 267.02L35.81 266.953L35.993 266.77Z"/>
 <path fill="black" d="M46.22 266.52L46.153 266.27L45.97 266.087L45.72 266.02L45.47 266.087L45.287 266.27L45.22 266.52L45.287 266.77L45.47 266.953L45.72 267.02L45.97 266.953L46.153 266.77Z"/>
-<text font-family="Arial, Helvetica, sans-serif" xml:space="preserve" font-size="2.514" textLength="5.307" lengthAdjust="spacingAndGlyphs" x="35.96" y="266.12">OUT</text>
+<path class="Symbol" fill="none" stroke="black" stroke-width="0.25" stroke-linejoin="round" stroke-linecap="round" d="M35.56 266.52L35.56 263.12L42.267 263.12L42.267 265.62L36.26 265.62L35.56 266.52"/>
+<text font-family="Arial, Helvetica, sans-serif" xml:space="preserve" font-size="2.514" textLength="5.307" lengthAdjust="spacingAndGlyphs" x="36.26" y="265.27">OUT</text>
 </svg>

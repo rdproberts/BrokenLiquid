@@ -16,6 +16,8 @@ public:
     QUuid page() const { return m_owner.shown(); }
     void showPage(const QUuid& page);
     void reveal(const QUuid& component); // the first page it is drawn on, with its symbols selected
+    void revealItem(const QUuid& item);  // anything on a page
+    void say(const QString& text, bool warns = false); // at the top of the page, while a tool is at work
 
 signals:
     void pageShown(const QUuid& page);

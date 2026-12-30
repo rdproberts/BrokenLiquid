@@ -181,12 +181,12 @@ TEST(BoardCircuit, BusesTieSignalsInTheirOrder) {
     s.part("R3", "two", on(17, 5));
     s.wire(on(16, 5), on(16, 0)); // without a name it belongs to no signal
     EXPECT_LIST(s, {"-: R3.1", "D1: R1.1 R2.1"});
-    EXPECT_TRUE(s.update().findings.isEmpty());
+    EXPECT_EQ(s.update().findings.size(), 2); // the two names, and the wire without one
     s.label("A[0..3]", on(15, 0));
     const auto found = s.update().findings;
-    ASSERT_EQ(found.size(), 1);
-    EXPECT_EQ(found.first().item, s.now().labels.last().id);
-    EXPECT_EQ(found.first().text.toStdString(), "4 signals meet a bus of 8");
+    const auto it = std::ranges::find(found, "4 signals meet a bus of 8", &Finding::text);
+    ASSERT_NE(it, found.end());
+    EXPECT_EQ(it->item, s.now().labels.last().id);
 }
 
 TEST(BoardCircuit, ABlockUsedTwice) {
@@ -272,7 +272,7 @@ TEST(BoardCircuit, UnitsAndOpenPins) {
         EXPECT_EQ(open.marked, open.pin.number == "1") << open.pin.number.toStdString();
     }
     s.circuit.components.last().symbol = "nothing";
-    EXPECT_EQ(s.update().findings.size(), 5); // four drawn units of it, and the label that was on one
+    EXPECT_EQ(s.update().findings.size(), 6); // four drawn units of it, and the label and the mark that were on one
 }
 
 TEST(BoardCircuit, AnOpenMarkJoinsNothing) {
@@ -444,20 +444,28 @@ struct Slow {
     int name(const QString& prefix, const QUuid& block, const QString& text) {
         return global(supplies.contains(text) && !ports.contains({block, text}) ? "=" + text : prefix + "/" + text);
     }
+    // A label for its page alone, and all others of that name on the page: these are what joins it with other pages.
+    int nameOn(int page, const QString& prefix, const QUuid& block, const QString& text, bool onPage) {
+        const int wide = name(prefix, block, text), own = global(QString::number(page) + "|" + text);
+        if (!onPage || (supplies.contains(text) && !ports.contains({block, text}))) {
+            things[own].also.push_back(wide);
+        }
+        return onPage ? own : wide;
+    }
     int global(const QString& key) {
         const auto it = named.find(key);
         return it != named.end() ? it->second : named[key] = put({-1, false, {}, {}, {}, {}, false});
     }
-    void call(int page, Point at, const QString& text, const QString& prefix, const QUuid& block) {
+    void call(int page, Point at, const QString& text, const QString& prefix, const QUuid& block, auto&& named) {
         const int thing = put({page, isBus(text), at, at, {}, {}});
         if (!isBus(text)) {
-            const int other = name(prefix, block, text);
+            const int other = named(prefix, block, text);
             things[thing].also.push_back(other);
             return;
         }
         std::vector<int> all;
         for (const QString& signal : signalsOf(text)) {
-            all.push_back(name(prefix, block, signal));
+            all.push_back(named(prefix, block, signal));
         }
         busThing.push_back(thing);
         busNames.push_back(all);
@@ -487,7 +495,9 @@ struct Slow {
                 }
             }
             for (const auto& l : page.labels) {
-                call(at, l.at, l.text, prefix, block);
+                call(at, l.at, l.text, prefix, block, [&](const QString& before, const QUuid& in, const QString& text) {
+                    return nameOn(at, before, in, text, l.onPage && !(l.port && !in.isNull()));
+                });
             }
             for (const auto& s : page.supplies) {
                 const int thing = put({at, false, s.pose.at, s.pose.at, {}, {}});
@@ -496,7 +506,8 @@ struct Slow {
             }
             for (const BlockUse& use : page.uses) {
                 for (const auto& pin : use.pins) {
-                    call(at, use.at + pin.at, pin.name, prefix + use.name + "/", use.block);
+                    call(at, use.at + pin.at, pin.name, prefix + use.name + "/", use.block,
+                         [&](const QString& before, const QUuid& in, const QString& text) { return name(before, in, text); });
                 }
             }
             for (const BlockUse& use : page.uses) { // after all of this page
@@ -616,8 +627,10 @@ public:
         case 4: some(page.junctions, 3, [&] { return electrical::Junction{QUuid::createUuid(), spot()}; }); break;
         case 5: case 6: some(page.labels, 8, [&] {
                 const bool bus = below(3) == 0;
-                return Label{QUuid::createUuid(), spot(), bus ? (below(2) ? "A[0..3]" : "B[3..0]") : signal("AB"), 0,
-                             !page.block.isNull() && below(2) == 0};
+                Label label{QUuid::createUuid(), spot(), bus ? (below(2) ? "A[0..3]" : "B[3..0]") : signal("AB"), 0,
+                            !page.block.isNull() && below(2) == 0};
+                label.onPage = below(3) == 0;
+                return label;
             }); break;
         case 7: some(page.supplies, 3, [&] {
                 return electrical::Supply{QUuid::createUuid(), below(4) ? "GND" : "A1", "supply", {spot()}};

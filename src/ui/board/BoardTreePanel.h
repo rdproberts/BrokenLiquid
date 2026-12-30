@@ -20,11 +20,14 @@ public:
 
     void setDocument(board::BoardDocument* document); // null: empty panel
     void select(const QUuid& id); // a page, a component or a net; picked() is not sent. Null: nothing
+    QUuid net() const;            // that is selected; null: none
 
 signals:
     void pagePicked(const QUuid& page);
     void componentPicked(const QUuid& component);
     void netPicked(const QUuid& net);
+    void netEditRequested(const QUuid& net);
+    void problemPicked(const QUuid& page, const QUuid& item);
     void componentEditRequested(const QUuid& component);
     void pieceRequested(const QUuid& component, int unit); // to be placed
     void pageAddRequested();

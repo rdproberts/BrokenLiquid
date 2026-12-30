@@ -234,6 +234,14 @@ add("board.nets", "Nets of a circuit with 2,000 parts after one edit", [](Run& r
             "The nets are not what they were");
 });
 
+add("board.rename-net", "Another name for a signal of a circuit with 2,000 parts, its places and what it joins", [](Run& r) {
+    const bench::RenameTrial trial(2000);
+    board::Design next = trial.before;
+    board::Renaming done;
+    r.time([&] { done = trial.run(next); });
+    r.check(trial.right(done, next), "The nets are not what they were, or a place kept the old name");
+});
+
 add("board.layout-edit", "One track added to a board with 50,000, and what is still open", [](Run& r) {
     board::Design start = bench::boardOf(2000);
     bench::route(start, 50'000);

@@ -4,8 +4,8 @@
 // (electrical::textId). What only concerns the page is in electrical/PageEdit.h.
 
 #include "board/Design.h"
+#include "electrical/PageBuses.h"
 #include "electrical/PageEdit.h"
-#include "electrical/PageWires.h"
 
 #include <optional>
 
@@ -23,6 +23,8 @@ QSet<QUuid> withTexts(const Design& design, const Page& page, QSet<QUuid> ids); 
 
 // Turns, mirrors and moves them. A text goes along with its symbol; one without it is only moved, and stays there from then on.
 bool transform(Design& design, const QUuid& page, const QSet<QUuid>& ids, const electrical::Pose& by);
+// Labels and "not connected" marks alone: these are moved off their wires and pins, and leave the wires as they are.
+bool onlyNames(const Page& page, const QSet<QUuid>& ids);
 // A live edit also stretches attached wires. A refused edit leaves the design alone, and `how` says why.
 bool moveWired(Design& design, const QUuid& page, const QSet<QUuid>& ids, const electrical::Pose& by,
                electrical::Stretched& how, std::optional<Point> grip = {});

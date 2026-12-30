@@ -1,6 +1,7 @@
 #include "ui/board/BoardTreePanel.h"
 
 #include "board/Numbering.h"
+#include "board/PageEdit.h"
 #include "board/Pieces.h"
 #include "ui/Icons.h"
 
@@ -20,7 +21,8 @@ namespace {
 constexpr int kKindRole = Qt::UserRole + 1;
 constexpr int kIdRole = Qt::UserRole + 2;
 constexpr int kUnitRole = Qt::UserRole + 3; // of a piece that is not placed yet
-enum Kind { Other = 0, Pages, Components, Nets, PageItem, ComponentItem, NetItem, PieceItem };
+constexpr int kPageRole = Qt::UserRole + 4; // of a problem
+enum Kind { Other = 0, Pages, Components, Nets, PageItem, ComponentItem, NetItem, PieceItem, Problems, ProblemItem };
 constexpr int kMostPins = 40; // of a net shown below the tree: a ground has hundreds
 
 // The group's own place in the list of what is open, where the others have their id.
@@ -80,14 +82,18 @@ BoardTreePanel::BoardTreePanel(QWidget* parent)
             emit componentPicked(item->data(0, kIdRole).toUuid());
         } else if (kind == NetItem) {
             emit netPicked(item->data(0, kIdRole).toUuid());
+        } else if (kind == ProblemItem) {
+            emit problemPicked(item->data(0, kPageRole).toUuid(), item->data(0, kIdRole).toUuid());
         }
     });
     connect(m_tree, &QTreeWidget::itemDoubleClicked, this, [this](const QTreeWidgetItem* item) {
         const QUuid id = item->data(0, kIdRole).toUuid();
-        if (const int unit = item->data(0, kUnitRole).toInt(); unit > 0) {
+        const int kind = item->data(0, kKindRole).toInt();
+        if (const int unit = item->data(0, kUnitRole).toInt(); unit > 0) { // the item may go
             QMetaObject::invokeMethod(this, [this, id, unit] { emit pieceRequested(id, unit); }, Qt::QueuedConnection);
-        } else if (item->data(0, kKindRole).toInt() == ComponentItem) {
-            QMetaObject::invokeMethod(this, [this, id] { emit componentEditRequested(id); }, Qt::QueuedConnection); // the item may go
+        } else if (kind == ComponentItem || kind == NetItem) {
+            const auto edit = [this, id, kind] { kind == NetItem ? emit netEditRequested(id) : emit componentEditRequested(id); };
+            QMetaObject::invokeMethod(this, edit, Qt::QueuedConnection);
         }
     });
     connect(m_tree, &QWidget::customContextMenuRequested, this, &BoardTreePanel::showContextMenu);
@@ -128,6 +134,11 @@ void BoardTreePanel::select(const QUuid& id) {
             return;
         }
     }
+}
+
+QUuid BoardTreePanel::net() const {
+    const QTreeWidgetItem* item = m_tree->currentItem();
+    return item && item->isSelected() && item->data(0, kKindRole).toInt() == NetItem ? item->data(0, kIdRole).toUuid() : QUuid();
 }
 
 void BoardTreePanel::rebuild() {
@@ -192,6 +203,20 @@ void BoardTreePanel::rebuild() {
         for (const board::NamedNet& net : board::netsByName(circuit)) {
             node(nets, NetItem, net.id, net.name, "tree-net")->setToolTip(0, tr("%n pin(s)", nullptr, net.pins));
         }
+        if (const QList<board::Finding>& findings = m_document->drawn().findings; !findings.isEmpty()) {
+            QHash<QUuid, QUuid> where; // the page of each thing
+            for (const board::Page& page : circuit.pages) {
+                for (const QUuid& id : electrical::idsOn(page)) {
+                    where.insert(id, page.id);
+                }
+            }
+            QTreeWidgetItem* problems = node(root, Problems, {}, tr("Problems (%1)").arg(findings.size()), "tree-problem");
+            for (const board::Finding& finding : findings) {
+                QTreeWidgetItem* item = node(problems, ProblemItem, finding.item, finding.text, "tree-problem");
+                item->setToolTip(0, finding.text);
+                item->setData(0, kPageRole, where.value(finding.item));
+            }
+        }
         root->setExpanded(true);
         for (QTreeWidgetItemIterator it(m_tree); *it; ++it) {
             const QString key = keyOf(*it);
@@ -246,6 +271,7 @@ void BoardTreePanel::showSelected() {
                 text = rowsOf({{tr("Net"), net->name}, {tr("Pins"), pins.join(QStringLiteral(", "))}});
             }
             break;
+        case ProblemItem: text = item->text(0).toHtmlEscaped(); break;
         default: break;
         }
     }
@@ -290,6 +316,9 @@ void BoardTreePanel::showContextMenu(const QPoint& pos) {
             menu.addAction(icon(QStringLiteral("piece-next")), tr("Place This Piece"), this, [this, id, unit] { emit pieceRequested(id, unit); });
         }
         menu.addAction(icon(QStringLiteral("edit-component")), tr("Edit Component…"), this, [this, id] { emit componentEditRequested(id); });
+    } else if (kind == NetItem) {
+        const QUuid id = item->data(0, kIdRole).toUuid();
+        menu.addAction(icon(QStringLiteral("rename-net")), tr("Rename…"), this, [this, id] { emit netEditRequested(id); });
     } else {
         return;
     }

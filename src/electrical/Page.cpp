@@ -157,37 +157,6 @@ Pose about(Point middle, int turns, bool mirrored) {
     return {middle - Pose{{}, turns & 3, mirrored}.apply(middle), turns & 3, mirrored};
 }
 
-QStringList signalsOf(const QString& name) {
-    QStringList all;
-    for (const QString& part : name.split(QLatin1Char(','))) {
-        const QString one = part.trimmed();
-        const auto open = one.indexOf(QLatin1Char('[')), dots = one.indexOf(QLatin1String(".."), open + 1),
-                   close = one.indexOf(QLatin1Char(']'), dots + 2);
-        bool isFirst = false, isLast = false;
-        int first = 0, last = 0;
-        if (open >= 0 && dots > open && close > dots) {
-            first = one.mid(open + 1, dots - open - 1).toInt(&isFirst);
-            last = one.mid(dots + 2, close - dots - 2).toInt(&isLast);
-        }
-        if (isFirst && isLast && first >= 0 && last >= 0 && std::abs(last - first) < kMostSignals) {
-            const QString before = one.left(open), after = one.mid(close + 1);
-            for (int i = first; all.size() < kMostSignals; i += first < last ? 1 : -1) {
-                all << before + QString::number(i) + after;
-                if (i == last) {
-                    break;
-                }
-            }
-        } else if (!one.isEmpty()) {
-            all << one;
-        }
-    }
-    return all.mid(0, kMostSignals);
-}
-
-bool isBus(const QString& name) {
-    return (name.contains(QLatin1Char('[')) || name.contains(QLatin1Char(','))) && signalsOf(name) != QStringList{name.trimmed()};
-}
-
 Joints jointsOf(const Page& page, const PinsOf& pinsOf) {
     Pieces pieces;
     Net wires, buses;
@@ -358,6 +327,9 @@ json toJson(const Page& page) {
             if (l.port) {
                 o["port"] = keyOf(l.kind);
             }
+            if (l.onPage) {
+                o["onPage"] = true;
+            }
             return o;
         }));
     put("supplies", listOf(page.supplies, [](const Supply& s) {
@@ -411,6 +383,7 @@ Page pageFrom(const json& j) {
             }
             label.kind = *kind;
         }
+        label.onPage = value(o, "onPage", false);
         page.labels.append(std::move(label));
     });
     each(j, "supplies",

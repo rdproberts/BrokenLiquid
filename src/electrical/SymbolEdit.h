@@ -26,6 +26,10 @@ struct Pick { // the shape, pin or field with this number in its list
 };
 enum class Edit { Move, Copy, Turn, Mirror, AlignX, AlignY, Delete };
 
+// A supply or ground symbol, or not any more. One needs a pin at the origin, where its wire ends, and a field that shows the name of
+// its net: what is missing is added, and a pin that is elsewhere is brought there with all that is drawn.
+Symbol asSupply(Symbol symbol, bool on);
+
 // The lines of a DXF or SVG file, brought to the grid. Throws std::invalid_argument.
 std::vector<SymbolShape> outlines(const QByteArray& data, bool svg);
 

@@ -47,7 +47,8 @@
 <text font-family="Arial, Helvetica, sans-serif" xml:space="preserve" font-size="2.514" textLength="4.89" lengthAdjust="spacingAndGlyphs" x="99.155" y="77.423">U1B</text>
 <text font-family="Arial, Helvetica, sans-serif" xml:space="preserve" font-size="2.514" textLength="4.053" lengthAdjust="spacingAndGlyphs" x="99.574" y="90.377">10k</text>
 <path class="Wire" fill="none" stroke="black" stroke-width="0.25" stroke-linejoin="round" stroke-linecap="round" d="M55.88 133.8L71.12 133.8"/>
-<text font-family="Arial, Helvetica, sans-serif" xml:space="preserve" font-size="2.514" textLength="5.307" lengthAdjust="spacingAndGlyphs" x="56.28" y="133.4">OUT</text>
+<path class="Symbol" fill="none" stroke="black" stroke-width="0.25" stroke-linejoin="round" stroke-linecap="round" d="M55.88 133.8L55.88 130.4L62.587 130.4L62.587 132.9L56.58 132.9L55.88 133.8"/>
+<text font-family="Arial, Helvetica, sans-serif" xml:space="preserve" font-size="2.514" textLength="5.307" lengthAdjust="spacingAndGlyphs" x="56.58" y="132.55">OUT</text>
 <path class="Symbol" fill="none" stroke="black" stroke-width="0.25" stroke-linejoin="round" stroke-linecap="round" d="M44.196 160.47L47.244 160.47 M44.755 161.029L46.685 161.029 M45.314 161.588L46.126 161.588 M45.72 159.2L45.72 160.47"/>
 <text font-family="Arial, Helvetica, sans-serif" xml:space="preserve" font-size="2.514" textLength="5.586" lengthAdjust="spacingAndGlyphs" x="42.927" y="163.91">GND</text>
 <path class="Symbol" fill="none" stroke="black" stroke-width="0.25" stroke-linejoin="round" stroke-linecap="round" d="M126.2 83.8L127.8 82.2 M126.2 82.2L127.8 83.8 M152.4 133.8L177.8 133.8L177.8 113.48L152.4 113.48L152.4 133.8"/>
