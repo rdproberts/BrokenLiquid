@@ -1,6 +1,7 @@
 #pragma once
 
 #include "board/read/BoardFile.h"
+#include "board/read/Parts.h"
 
 namespace bl::bench {
 
@@ -23,6 +24,19 @@ inline bool allPartsRead(const board::read::BoardFile& file) {
     return file.outline.size() == 1 && file.skippedCount() == 0 && file.parts.size() == 500 &&
            file.parts.back().reference == "R500" && file.parts.back().pads.size() == 2 &&
            file.parts.back().pads.front().net.name == "Sense";
+}
+
+inline std::string symbolLibraryText() {
+    std::string text = "(board_symbol_lib (version 20231120)";
+    for (int i = 0; i < 5000; ++i) {
+        text += "(symbol Port" + std::to_string(i) + " (property Reference J)"
+                " (pin passive line (at 0 0 0) (length 2.54) (name Out) (number 1)))";
+    }
+    return text + ")";
+}
+
+inline bool allSymbolsListed(const QStringList& names) {
+    return names.size() == 5000 && names.front() == "Port0" && names.back() == "Port4999";
 }
 
 } // namespace bl::bench

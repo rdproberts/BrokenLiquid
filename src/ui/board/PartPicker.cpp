@@ -152,56 +152,42 @@ public:
 };
 
 // The symbol, the footprint and the body beside each other.
-class PartPicker::Pictures : public QWidget {
-public:
-    explicit Pictures(QWidget* parent) : QWidget(parent) { setMinimumSize(420, 190); }
-
-    std::shared_ptr<const electrical::Symbol> symbol;
-    std::shared_ptr<const Footprint> footprint;
-    electrical::SymbolStyle style = electrical::SymbolStyle::Iec;
-    QImage body;
-    bool drawing = false; // the body, just now
-
-    int bodySize() const { return static_cast<int>(std::min(width() / 3 - 12, height() - 28) * devicePixelRatioF()); }
-
-protected:
-    void paintEvent(QPaintEvent*) override {
-        QPainter painter(this);
-        painter.setRenderHint(QPainter::Antialiasing);
-        const ThemeColors colors = themeColors(currentTheme());
-        const QStringList names{tr("Symbol"), tr("Footprint, from above"), tr("3D body")};
-        for (int i = 0; i < 3; ++i) {
-            const double w = width() / 3.0;
-            const QRectF box(i * w + 4, 0, w - 8, height() - 24);
-            QColor edge = colors.textMuted;
-            edge.setAlphaF(0.35f);
-            painter.setPen(QPen(edge, 1.0));
-            painter.setBrush(palette().color(QPalette::Base));
-            painter.drawRoundedRect(box.adjusted(0.5, 0.5, -0.5, -0.5), 6, 6);
-            const QRectF inside = box.adjusted(2, 2, -2, -2);
-            const bool there = i == 0 ? symbol != nullptr : i == 1 ? footprint != nullptr : !body.isNull();
-            if (!there) {
-                painter.setPen(colors.textMuted);
-                painter.drawText(inside, Qt::AlignCenter, i == 2 && drawing ? tr("Drawing…") : tr("None"));
-            } else if (i == 0) {
-                paintSymbol(painter, inside, *symbol, style, colors.text);
-            } else if (i == 1) {
-                paintFootprint(painter, inside, *footprint);
-            } else {
-                const double side = std::min(inside.width(), inside.height());
-                painter.setRenderHint(QPainter::SmoothPixmapTransform);
-                painter.drawImage(QRectF(inside.center().x() - 0.5 * side, inside.center().y() - 0.5 * side, side, side), body);
-            }
+void PartPictures::paintEvent(QPaintEvent*) {
+    QPainter painter(this);
+    painter.setRenderHint(QPainter::Antialiasing);
+    const ThemeColors colors = themeColors(currentTheme());
+    const QStringList names{tr("Symbol"), tr("Footprint, from above"), tr("3D body")};
+    for (int i = 0; i < 3; ++i) {
+        const double w = width() / 3.0;
+        const QRectF box(i * w + 4, 0, w - 8, height() - 24);
+        QColor edge = colors.textMuted;
+        edge.setAlphaF(0.35f);
+        painter.setPen(QPen(edge, 1.0));
+        painter.setBrush(palette().color(QPalette::Base));
+        painter.drawRoundedRect(box.adjusted(0.5, 0.5, -0.5, -0.5), 6, 6);
+        const QRectF inside = box.adjusted(2, 2, -2, -2);
+        const bool there = i == 0 ? symbol != nullptr : i == 1 ? footprint != nullptr : !body.isNull();
+        if (!there) {
             painter.setPen(colors.textMuted);
-            painter.drawText(QRectF(box.left(), box.bottom() + 2, box.width(), 22), Qt::AlignCenter, names[i]);
+            painter.drawText(inside, Qt::AlignCenter, i == 2 && drawing ? tr("Drawing…") : tr("None"));
+        } else if (i == 0) {
+            paintSymbol(painter, inside, *symbol, style, colors.text);
+        } else if (i == 1) {
+            paintFootprint(painter, inside, *footprint);
+        } else {
+            const double side = std::min(inside.width(), inside.height());
+            painter.setRenderHint(QPainter::SmoothPixmapTransform);
+            painter.drawImage(QRectF(inside.center().x() - 0.5 * side, inside.center().y() - 0.5 * side, side, side), body);
         }
+        painter.setPen(colors.textMuted);
+        painter.drawText(QRectF(box.left(), box.bottom() + 2, box.width(), 22), Qt::AlignCenter, names[i]);
     }
-};
+}
 
 PartPicker::PartPicker(Libraries& libraries, QWidget* parent)
     : QWidget(parent), m_libraries(libraries), m_found(new Found(this)), m_find(new QLineEdit(this)), m_scope(new QComboBox(this)),
       m_list(new QListView(this)), m_note(new QLabel(this)), m_menu(new QMenu(this)), m_name(new QLabel(this)), m_star(new QToolButton(this)),
-      m_description(new QLabel(this)), m_pictures(new Pictures(this)), m_footprintLabel(new QLabel(tr("&Footprint"), this)),
+      m_description(new QLabel(this)), m_pictures(new PartPictures(this)), m_footprintLabel(new QLabel(tr("&Footprint"), this)),
       m_footprint(new QComboBox(this)), m_valueLabel(new QLabel(tr("&Value"), this)), m_value(new QLineEdit(this)), m_facts(new QLabel(this)),
       m_faults(new QLabel(this)) {
     auto* split = new QSplitter(this);

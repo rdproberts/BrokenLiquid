@@ -67,6 +67,25 @@ def case_library():
     said(lambda: bl.library_part("no such part"), "no such part")
     program = [x for x in bl.libraries() if x.read_only][0]
     said(lambda: r.save(program), "own library")
+    # Import is a preview. Only save writes to a library.
+    symbol = FOLDER + "probe.board_sym"
+    foot = FOLDER + "probe.board_mod"
+    with open(symbol, "w") as f:
+        f.write('(symbol Probe (property Reference TP) (property Source "Drawn here") '
+                '(property Footprint Pad) (pin passive line (at 0 0 90) (length 2.54) (name Test) (number 1)))')
+    with open(foot, "w") as f:
+        f.write('(footprint Pad (pad 1 smd circle (at 0 0) (size 2 2) (layers F.Cu F.Mask)))')
+    probe, = bl.import_parts([symbol, foot])
+    assert probe.fields["Source"] == "Drawn here" and probe.omitted == []
+    assert probe.library_checks and "Probe" not in team.parts
+    probe.save(team)
+    placed = page.place(team.part("Probe"), at=(120, 80))
+    assert placed.reference == "TP1" and placed.footprint == "Pad"
+    assert bl.import_parts(symbol)[0].omitted
+    with open(foot, "w") as f:
+        f.write("(footprint")
+    said(lambda: bl.import_parts(foot), "bracket")
+
     team.remove()
     assert team not in bl.libraries() and os.path.exists(FOLDER + "team/library.json")
     said(lambda: team.parts, "list")

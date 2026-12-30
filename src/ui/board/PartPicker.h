@@ -19,6 +19,8 @@ class QToolButton;
 
 namespace bl::ui {
 
+class PartPictures;
+
 // What somebody picked, with the value it gets.
 struct PickedPart {
     board::PartKey key;
@@ -48,7 +50,6 @@ protected:
 
 private:
     class Found;
-    class Pictures;
 
     void search();
     void show();
@@ -73,7 +74,7 @@ private:
     QLabel* m_name;
     QToolButton* m_star;
     QLabel* m_description;
-    Pictures* m_pictures;
+    PartPictures* m_pictures;
     QLabel* m_footprintLabel;
     QComboBox* m_footprint;
     QLabel* m_valueLabel;

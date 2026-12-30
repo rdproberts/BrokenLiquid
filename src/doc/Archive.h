@@ -5,6 +5,7 @@
 
 #include <QByteArray>
 #include <QString>
+#include <QStringList>
 
 #include <exception>
 #include <map>
@@ -33,6 +34,7 @@ bool writeFileSafely(const QString& path, const QByteArray& content, QString* er
 // copy of what the rest gives (the picture, stored results, the lines of views) is left out.
 std::optional<std::map<QString, QByteArray>> readArchive(const QString& path, QString* damaged = nullptr,
                                                        qint64 byteLimit = -1);
+QStringList archiveNames(const QString& path); // of its files, without unpacking them; empty if it is no ZIP archive
 // One entry; empty if there is none or it is damaged. Quick also in a large archive.
 QByteArray readArchiveEntry(const QString& path, const QString& name);
 

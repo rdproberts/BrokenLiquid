@@ -15,6 +15,7 @@
 #include "ui/board/BoardPage.h"
 #include "ui/board/BoardTreePanel.h"
 #include "ui/board/ComponentDialog.h"
+#include "ui/board/ImportParts.h"
 #include "ui/board/LayoutView.h"
 #include "ui/board/NetCommands.h"
 #include "ui/board/PlaceCommand.h"
@@ -53,6 +54,8 @@ void MainWindow::registerSchematic() {
         m_boardCommands << s.id;
         return m_registry->add(s, std::move(fn));
     };
+    command("board.importParts", tr("Import Components…"), "open", {}, tr("Check symbols and footprints before adding them to your library"),
+            [this] { importParts(this); });
     command("board.place", tr("Place Component"), "place-component", QKeySequence(Qt::Key_P),
             tr("Find a component and put it on this page"), [this] { placeComponent(); });
     command("board.edit", tr("Edit Component"), "edit-component", QKeySequence(), tr("Change the reference, value and footprint of the selected component"),

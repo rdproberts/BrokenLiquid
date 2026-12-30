@@ -149,6 +149,8 @@ struct BoardFile {
     size_t skippedCount() const;
 };
 
+Part readFootprint(const Expression& root);
+Curve readCurve(const Expression& item);
 // The default allows a micrometre of rounding between independently drawn ends.
 // It is a reading tolerance only. An open contour raises Error at its loose end.
 BoardFile readBoard(std::string_view input, Length tolerance = 1000);
