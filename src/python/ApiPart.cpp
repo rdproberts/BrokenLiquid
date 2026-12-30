@@ -132,6 +132,7 @@ QString nextName(doc::PartModel& m, const doc::Feature& f) {
     case FeatureType::Scale: return numbered("Scale", m.scaleCount);
     case FeatureType::Csys: return numbered("Coordinate System", m.csysCount);
     case FeatureType::Board: return numbered("Board", m.boardCount);
+    case FeatureType::Openings: return numbered("ConnectorOpenings", m.openingsCount);
     case FeatureType::Route: return numbered("Route", m.routeCount);
     case FeatureType::Fitting: return QStringLiteral("Fitting");
     case FeatureType::Connection:
@@ -922,6 +923,7 @@ const char* typeName(FeatureType type) {
     case FeatureType::Scale: return "scale";
     case FeatureType::Csys: return "coordinate system";
     case FeatureType::Board: return "board";
+    case FeatureType::Openings: return "openings";
     case FeatureType::Route: return "route";
     case FeatureType::Fitting: return "fitting";
     case FeatureType::Connection: return "connection";

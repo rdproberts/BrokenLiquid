@@ -35,6 +35,7 @@
 namespace bl::doc {
 
 struct BoardShape;
+struct BoardFit;
 struct RouteGraph;
 struct BuiltRoute;
 
@@ -124,6 +125,7 @@ enum class FeatureType {
     Surface,
     Connection,
     Board,
+    Openings,
     Route,
     Fitting,
     Unknown, // a feature this version cannot build (UnknownParams)
@@ -946,6 +948,7 @@ struct Feature : FeatureResult {
     ConnectionParams connection;
     std::optional<Fitting> fitting;
     std::shared_ptr<const BoardShape> board;
+    std::shared_ptr<const BoardFit> boardFit; // connector openings or a board-driven mounting boss
     std::shared_ptr<const RouteGraph> route;
     UnknownParams unknown;
 
@@ -1021,7 +1024,7 @@ struct DatumRef {
 };
 
 struct ExternalReference {
-    enum class Kind { Support, Projection, Limit, Route };
+    enum class Kind { Support, Projection, Limit, Route, BoardFit };
     Kind kind = Kind::Support;
     QUuid id = QUuid::createUuid();
     QUuid feature;
@@ -1119,6 +1122,7 @@ struct PartModel {
     int moveCount = 0;            // "Move1", "Copy2", ...
     int csysCount = 0;            // "Coordinate System1", ...
     int boardCount = 0;
+    int openingsCount = 0;
     int routeCount = 0;
     int connectionCount = 0, clipCount = 0; // "Connection1", "Clip1", ...
     std::array<int, primitiveNames.size()> primitiveCounts{};

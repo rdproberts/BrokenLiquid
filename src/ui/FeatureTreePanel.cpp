@@ -37,6 +37,7 @@ constexpr int kFeatureRole = Qt::UserRole + 4;
 QString iconFor(const doc::Feature& f) {
     switch (f.type) {
     case doc::FeatureType::Board: return QStringLiteral("tree-board");
+    case doc::FeatureType::Openings: return QStringLiteral("extrude-cut");
     case doc::FeatureType::Route: return QStringLiteral("sweep");
     case doc::FeatureType::Fitting: return QStringLiteral("connection-point");
     case doc::FeatureType::Import: return QStringLiteral("tree-body");

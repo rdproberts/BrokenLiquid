@@ -133,7 +133,7 @@
         @{ Files = '^src/doc/(Connection|FindPins|PointFile)\.'; Areas = 'model', 'electrical' }
         @{ Files = '^src/doc/Route(File)?\.'; Areas = 'model', 'route', 'files', 'assembly' }
         @{ Files = '^src/doc/Fitting(Table)?\.'; Areas = 'model', 'standard', 'files', 'electrical' }
-        @{ Files = '^src/doc/BoardShape(File)?\.'; Areas = 'model', 'board', 'files', 'assembly' }
+        @{ Files = '^src/doc/Board(Shape(File)?|Fit)\.'; Areas = 'model', 'board', 'files', 'assembly' }
         @{ Files = '^src/doc/Csv\.'; Areas = 'equations', 'electrical' }
         @{ Files = '^src/doc/(Archive|Autosave|PartFile|JsonRefs|StoredBuild|Thumbnail|PartSnapshot)\.'; Areas = 'model', 'files', 'equations', 'assembly' }
         @{ Files = '^src/doc/PartExchange\.'; Areas = 'model', 'exchange', 'meshes' }

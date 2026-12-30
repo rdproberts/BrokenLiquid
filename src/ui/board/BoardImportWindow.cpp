@@ -136,6 +136,10 @@ bool review(QWidget* parent, const doc::BoardShape& board) {
 } // namespace
 
 void MainWindow::registerBoardImport() {
+    m_registry->add({"board.openings", tr("Connector Openings…"), tr("Cut the selected outside wall for connectors"), "extrude-cut"},
+                    [this] { housingFeature(false); });
+    m_registry->add({"board.bosses", tr("Bosses on Board Holes…"), tr("Support the board at its fixing holes"), "mounting-boss"},
+                    [this] { housingFeature(true); });
     m_registry->add({"board.fromFile", tr("Board from File…"), tr("Add a linked board to this part"), "tree-board"},
                     [this] { boardFromFile(false); });
     m_registry->add({"board.insert", tr("Insert Board…"), tr("Add a linked board component"), "tree-board"},
@@ -161,13 +165,26 @@ void MainWindow::updateBoardImport() {
         }
     }
     paths.removeDuplicates();
-    const bool offer = !paths.isEmpty() || Settings::global().get<bool>("ui.previewBoards", false);
+    bool housing = false;
+    if (part) {
+        for (auto* view : views()) {
+            if (auto* a = view->assembly(); a && a->usesFile(part->filePath())) {
+                housing = std::ranges::any_of(a->model().components, [](const auto& c) {
+                    return c.part && c.part->boardCount;
+                });
+                if (housing) break;
+            }
+        }
+    }
+    const bool offer = housing || !paths.isEmpty() || Settings::global().get<bool>("ui.previewBoards", false);
     const bool changed = m_registry->action("board.insert")->isVisible() != offer;
     const auto show = [&](const QString& key, bool enabled) {
         auto* action = m_registry->action(key);
         action->setVisible(offer);
         action->setEnabled(enabled);
     };
+    show("board.openings", housing);
+    show("board.bosses", housing);
     show("board.fromFile", part != nullptr);
     show("board.insert", assembly != nullptr);
     show("board.reload", !paths.isEmpty());

@@ -1,6 +1,8 @@
 #include "python/ApiBoardShape.h"
 
+#include "board/BoardHousing.h"
 #include "doc/BoardShape.h"
+#include "python/ApiContext.h"
 
 #include <cmath>
 #include <limits>
@@ -165,12 +167,97 @@ void defineBoardReload(py::class_<PyFeature>& feature) {
     .def_property_readonly("board_messages", [](const PyFeature& f) {
         const auto& board = f.get().board;
         return board && board->link ? board->link->messages : std::vector<std::string>{};
-    }, "The most recent board reload's list of changes.");
+    }, "The most recent board reload's list of changes.")
+    .def_property_readonly("board_places", [](const PyFeature& f) {
+        py::list out;
+        if (auto fit = f.get().boardFit) {
+            for (const auto& p : fit->places) {
+                py::dict row;
+                row["name"] = p.label;
+                row["at"] = py::make_tuple(p.at[0], p.at[1], p.at[2]);
+                row["missing"] = p.missing;
+                out.append(row);
+            }
+        }
+        return out;
+    }, "Connector centres or boss tops in housing coordinates (mm), including missing references.");
+}
+
+static PyFeature housingFit(const PyPart& part, py::object board, const std::vector<std::string>& places,
+                            doc::BoardFit fit, const std::optional<PyFace>& wall, std::optional<PyFeature> replace,
+                            std::optional<doc::PlasticParams> sizes = {}) {
+    std::vector<doc::ExternalReference::Step> inside;
+    auto source = routeComponent(board, inside);
+    if (!source || !inside.empty()) throw Error("Choose a board component of the assembly itself.");
+    auto& assembly = source->first.assembly();
+    doc::Feature f;
+    f.type = sizes ? doc::FeatureType::Plastic : doc::FeatureType::Openings;
+    if (sizes) f.plastic = *sizes;
+    if (replace) {
+        if (!(replace->part == part) || !replace->get().boardFit || replace->get().type != f.type)
+            throw Error("Choose a matching feature of this housing.");
+        f.id = replace->id;
+        f.plastic.face = replace->get().plastic.face;
+    }
+    if (wall) {
+        if (!(wall->document == part)) throw Error("Pick a wall of the housing part.");
+        f.plastic.face = wall->ref;
+    }
+    for (const auto& name : places) fit.places.emplace_back().label = name;
+    f.boardFit = std::make_shared<doc::BoardFit>(std::move(fit));
+    auto& d = part.part();
+    assembly.watchPart(d);
+    const auto why = board::fitHousing(d, assembly.model(), source->second, {}, f, bool(replace));
+    if (!why.isEmpty()) fail(why);
+    return {part, f.id};
 }
 
 void defineBoardShape(py::class_<PyPart, PyDocument>& cls,
                       PyFeature (*add)(const PyPart&, doc::Feature, const std::string&)) {
     using namespace py::literals;
+    cls.def("openings", [](const PyPart& p, py::object source, std::vector<std::string> connectors,
+                            const PyFace& wall, py::object clearance, std::string shape, py::object radius,
+                            py::object step, py::object chamfer, std::string direction, bool keep,
+                            std::optional<PyFeature> replace) {
+        doc::BoardFit fit;
+        auto units = p.part().units();
+        fit.clearance = lengthOf(clearance, units);
+        fit.radius = lengthOf(radius, units);
+        fit.step = lengthOf(step, units);
+        fit.chamfer = lengthOf(chamfer, units);
+        fit.keepMissing = keep;
+        if (shape == "round") fit.profile = doc::BoardFit::Profile::Round;
+        else if (shape == "outline") fit.profile = doc::BoardFit::Profile::Outline;
+        else if (shape != "rectangle") throw Error("Choose rectangle, round or outline.");
+        if (direction != "auto") {
+            auto axis = q(direction).toUpper();
+            int sign = axis.startsWith('-') ? -1 : 1;
+            if (axis.startsWith('-') || axis.startsWith('+')) axis.remove(0, 1);
+            if (axis.size() != 1 || !QStringLiteral("XYZ").contains(axis))
+                throw Error("Choose auto or a signed connector axis X, Y or Z.");
+            fit.direction = sign * (int(QStringLiteral("XYZ").indexOf(axis)) + 1);
+        }
+        return housingFit(p, source, connectors, fit, wall, replace);
+    }, "board"_a, "connectors"_a, py::kw_only(), "wall"_a, "clearance"_a = 0.3, "shape"_a = "rectangle",
+       "radius"_a = 0., "step"_a = 0., "chamfer"_a = 0., "direction"_a = "auto", "keep_missing"_a = true,
+       "replace"_a = py::none(),
+       "Cut a housing wall for board component references. Pick the outside face. Use rectangle, round "
+       "(around the projected profile) or outline. Auto uses the local axis nearest the wall normal. "
+       "Give the corner radius for rectangles and an optional equal-width outside step or chamfer. "
+       "Pass replace to revise the list. Check feature.message for missing or short connectors.")
+    .def("bosses_on", [](const PyPart& p, py::object source, std::vector<std::string> holes, std::optional<PyFace> base,
+                           py::object diameter, std::string size, bool keep, std::optional<PyFeature> replace) {
+        doc::PlasticParams boss;
+        boss.kind = doc::PlasticKind::Boss;
+        boss.diameter = lengthOf(diameter, p.part().units());
+        boss.size = q(size);
+        doc::BoardFit fit;
+        fit.keepMissing = keep;
+        return housingFit(p, source, holes, fit, base, replace, boss);
+    }, "board"_a, "holes"_a = py::tuple(), py::kw_only(), "base"_a = py::none(), "diameter"_a = 8.,
+       "size"_a = "M3", "keep_missing"_a = false, "replace"_a = py::none(),
+       "Add mounting bosses up to the board underside at named holes (default all fixing holes). "
+       "Omit base for the nearest parallel support below the first hole. Check the trial diameter and screw size.");
     cls.def("board_from_file", [add](const PyPart& part, const py::object& path, bool parts, double minimum,
                                     bool bottom, const py::dict& heights, const py::object& models, double height,
                                     bool vias) {

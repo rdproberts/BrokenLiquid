@@ -2,6 +2,7 @@
 #include "doc/Surface.h"
 
 #include "doc/Configurations.h"
+#include "doc/BoardFit.h"
 #include "doc/BoardShape.h"
 #include "doc/Connection.h"
 #include "doc/FindPins.h"
@@ -3247,6 +3248,7 @@ struct BodyChange {
 // Features that are no one solid joined or cut.
 bool copiedByChange(FeatureType type) {
     switch (type) {
+    case FeatureType::Openings:
     case FeatureType::Plastic:
     case FeatureType::Joint:
     case FeatureType::Dogbone:
@@ -4870,6 +4872,7 @@ QString doubtfulResult(const PartModel& m, const Feature& f, const BuildState& b
 void buildOne(PartModel& m, Feature& f, int index, BuildState& next) {
     switch (f.type) {
     case FeatureType::Board: buildBoard(f, next); break;
+    case FeatureType::Openings: buildOpenings(f, next); break;
     case FeatureType::Route: buildRoute(f, next); break;
     case FeatureType::Fitting: buildFitting(f, next); break;
     case FeatureType::Import: buildImport(f, next); break;

@@ -6,6 +6,7 @@
 
 #include "doc/EdgeProjection.h"
 #include "doc/Rebuild.h"
+#include "doc/BoardFit.h"
 #include "doc/Route.h"
 
 #include <BRep_Tool.hxx>
@@ -37,6 +38,7 @@ QString referenceState(const Link& link) {
 }
 
 QString geometryName(const Link& link) {
+    if (link.kind == Link::Kind::BoardFit) return QObject::tr("Places on %1").arg(link.datumName);
     if (link.kind == Link::Kind::Route) return QObject::tr("Route through %1").arg(link.datumName);
     if (!link.datum.feature.isNull()) {
         const auto element = QString::fromStdString(link.datum.element).toUpper();
@@ -495,6 +497,13 @@ QString resolve(const AssemblyModel& a, const Component& owner, doc::PartModel& 
             r.status = QObject::tr("Check this reference. The geometry was matched by shape.");
         }
     };
+    if (r.kind == Link::Kind::BoardFit) {
+        auto* f = part.feature(r.feature);
+        const auto* board = leaf->part->feature(r.datum.feature);
+        if (!f || !board || !board->board) return QObject::tr("Choose the board again.");
+        r.datumName = leaf->part->featureName(*board);
+        return doc::updateBoardFit(*f, *board, transform, part);
+    }
     auto* sketch = part.sketch(r.feature);
     if (r.kind == Link::Kind::Projection) {
         if (!sketch) {

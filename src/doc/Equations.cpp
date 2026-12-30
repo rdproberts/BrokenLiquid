@@ -238,7 +238,7 @@ std::vector<Slot> slotsOf(PartModel& m) {
             if (p.kind == PlasticKind::Lip || p.kind == PlasticKind::Groove) {
                 add("Clearance", Kind::Length, &p.clearance, Slot::Range::NonNegative);
             }
-            if (p.kind == PlasticKind::Lip || p.kind == PlasticKind::Boss) {
+            if (p.kind == PlasticKind::Lip || (p.kind == PlasticKind::Boss && !f.boardFit)) {
                 add("Height", Kind::Length, &p.height);
             }
             if (p.kind == PlasticKind::Hook || p.kind == PlasticKind::Boss) {
@@ -389,6 +389,7 @@ std::vector<Slot> slotsOf(PartModel& m) {
             break;
         case FeatureType::Combine:
         case FeatureType::Axis:
+        case FeatureType::Openings:
         case FeatureType::Route:
         case FeatureType::Board:
         case FeatureType::Import:

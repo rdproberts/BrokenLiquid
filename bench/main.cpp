@@ -58,6 +58,7 @@
 #include "doc/Board.h"
 #include "bench/BoardRead.h"
 #include "bench/BoardReload.h"
+#include "bench/BoardHousing.h"
 #include "bench/IdfModel.h"
 #include "bench/DrillModel.h"
 #include "bench/GerberModel.h"
