@@ -355,6 +355,7 @@ with any Python: `pip install --target "%APPDATA%\BrokenLiquid\python" <package>
 - `documents() -> list`: Every open document.
 - `electrical_parts() -> list`: Electrical standard parts and their presets in order. Sizes are in mm and wire areas in mm². The source names the catalogue dimensions. Other values are estimates for layout.
 - `find_parts(text, most=20) -> list[LibraryPart]`: Components in which every word is found, the best first. Words are parts of names, makers' numbers, sizes and values: "10k 0603" finds resistors of that size, and placing one gives it the value 10k.
+- `gerber(paths) -> GerberView`: Read a file, folder, ZIP or list of Gerber and drill files as a GerberView.
 - `has_window() -> bool`: False in a headless run.
 - `import_assembly(path, folder=None)`: Opens a STEP file as an assembly: a part file for each part it has, in `folder` (a new one beside it if left out), an assembly file for each sub-assembly, and one that puts them all where the STEP file does. Components keep the names they have there. bl.open() makes one part of it, with a body for each.
 - `libraries() -> list[Library]`: The libraries of components: the program's own, yours, and those that were added.
@@ -1080,6 +1081,20 @@ Components moved apart step by step to show how they go together. Only where the
 - `delete()`: Deletes it, collapsed.
 - `explode()`: Shows it.
 - `remove_step(index)`: Takes a step out.
+
+### GerberView
+
+Read-only Gerber and drill artwork.
+
+- `from_below` (can be set): Look from below and reverse the order.
+- `layers`: Layers from the top with their stable indices and filled areas in square mm.
+- `warnings`: Unknown commands, older commands and file problems.
+- `compare(other: GerberView) -> GerberView`: A new view of additions in green and removals in red.
+- `highlight(net="")`: Light a named net or clear the highlight.
+- `inspect(at: tuple[float, float]) -> list`: Visible shapes at (x,y) in mm, from nearest to farthest.
+- `layer(index, *, role=None, visible=None, opacity=None, colour=None)`: Correct a function such as Copper,Top or change how a layer is shown.
+- `measure(first: tuple[float, float], second: tuple[float, float], *, centres=False) -> float`: Distance in mm between the nearest edges at two picks, or between centres.
+- `picture(path, *, pixels_per_mm=20.0)`: Save a true-size SVG or PNG of the visible layers.
 
 ### InnerComponent
 

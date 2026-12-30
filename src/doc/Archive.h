@@ -31,7 +31,8 @@ bool writeFileSafely(const QString& path, const QByteArray& content, QString* er
 // Every file entry of the archive by name; nullopt if the file is not a readable ZIP archive, or what it holds is
 // not what was written (a bad disk or copy): then `damaged` says so, for its user. A damaged entry that is only a
 // copy of what the rest gives (the picture, stored results, the lines of views) is left out.
-std::optional<std::map<QString, QByteArray>> readArchive(const QString& path, QString* damaged = nullptr);
+std::optional<std::map<QString, QByteArray>> readArchive(const QString& path, QString* damaged = nullptr,
+                                                       qint64 byteLimit = -1);
 // One entry; empty if there is none or it is damaged. Quick also in a large archive.
 QByteArray readArchiveEntry(const QString& path, const QString& name);
 

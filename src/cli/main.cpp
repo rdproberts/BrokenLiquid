@@ -5,6 +5,7 @@
 #include "assembly/Mass.h"
 #include "assembly/Urdf.h"
 #include "bl/Version.h"
+#include "board/GerberView.h"
 #include "doc/Document.h"
 #include "doc/Equations.h"
 #include "doc/Materials.h"
@@ -45,6 +46,8 @@ const char* const kHelp = R"(BrokenLiquid from the command line
   blcli drawing <model> <out>   Makes a drawing of a part or assembly: .pdf, .dxf, .svg, .png or .bldraw
       --standard <s>            ISO (default) or ANSI
       --sheet <paper>           A4 to A0, "ANSI A" to "ANSI E"; without it, the one that fits
+  blcli gerber <files> [--picture out.png]
+                                List Gerber and drill layers. Save a true-size PNG or SVG.
   blcli massprops <file>        Volume, area, mass and centre of mass
       --material <name>         for a part that has none
   blcli info <file>             What is in a file, and whether everything in it builds
@@ -483,6 +486,21 @@ int main(int argc, char* argv[]) {
         return 0;
     }
     const QString verb = arguments.takeFirst();
+    if (verb == QLatin1String("gerber")) {
+        QCommandLineParser parser;
+        parser.addOption({QStringLiteral("picture"), QStringLiteral("Save the visible layers."), QStringLiteral("path")});
+        if (!parser.parse(QStringList{"blcli"} + arguments)) return wrongUse(parser.errorText());
+        if (parser.positionalArguments().isEmpty()) return wrongUse(QStringLiteral("gerber needs at least one file."));
+        try {
+            const auto view = bl::board::openGerber(parser.positionalArguments());
+            print(view->summary() + '\n');
+            if (parser.isSet("picture")) view->picture(parser.value("picture"));
+            return 0;
+        } catch (const std::exception& e) {
+            print(QString::fromUtf8(e.what()) + '\n', true);
+            return 1;
+        }
+    }
     if (verb == QLatin1String("run")) {
         if (arguments.isEmpty()) {
             return wrongUse(QStringLiteral("run needs a script."));

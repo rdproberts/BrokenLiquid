@@ -1,5 +1,6 @@
 #include "python/Api.h"
 
+#include "board/GerberView.h"
 #include "doc/Board.h"
 #include "exchange/Slicer.h"
 
@@ -34,6 +35,90 @@ gp_Pnt pick(const py::handle& obj) {
     return p;
 }
 
+void defineGerber(py::module_& m) {
+    using namespace py::literals;
+    using View = board::GerberView;
+    using planar::toMm;
+    const auto point = [](const std::pair<double, double>& xy) {
+        if (!std::isfinite(xy.first) || !std::isfinite(xy.second) || std::abs(xy.first) > 1000 || std::abs(xy.second) > 1000)
+            throw Error("Give a point on the board in millimetres.");
+        return planar::Point{planar::fromMm(xy.first), planar::fromMm(xy.second)};
+    };
+    py::class_<View, std::shared_ptr<View>>(m, "GerberView", "Read-only Gerber and drill artwork.")
+        .def_property_readonly("layers", [](const View& view) {
+            py::list layers;
+            for (const auto& l : view.look.layers) {
+                const auto& f = view.files[l.layer];
+                layers.append(py::dict("index"_a=l.layer, "file"_a=u8(f.name), "role"_a=u8(f.role),
+                                       "identified_by"_a=u8(f.identifiedBy), "area"_a=f.image.area() / 1e12,
+                                       "visible"_a=l.visible, "opacity"_a=l.opacity, "colour"_a=u8(l.colour.name())));
+            }
+            return layers;
+        }, "Layers from the top with their stable indices and filled areas in square mm.")
+        .def_property_readonly("warnings", [](const View& view) {
+            std::vector<std::string> lines;
+            for (const auto& warning : view.warnings) lines.push_back(u8(warning));
+            return lines;
+        }, "Unknown commands, older commands and file problems.")
+        .def_property("from_below", [](const View& v) { return v.look.fromBelow; },
+                      [](View& v, bool below) { v.look.fromBelow = below; }, "Look from below and reverse the order.")
+        .def("layer", [](View& view, int index, std::optional<std::string> role, std::optional<bool> visible,
+                         std::optional<double> opacity, std::optional<std::string> colour) {
+            if (index < 0 || index >= int(view.files.size())) throw Error("Choose a layer by its index.");
+            if (opacity && !(*opacity >= 0 && *opacity <= 1)) throw Error("Give an opacity from 0 to 1.");
+            QColor tint;
+            if (colour) {
+                tint = QColor::fromString(q(*colour));
+                if (!tint.isValid()) throw Error("Give a colour such as #f07135.");
+            }
+            if (role) checked([&] { view.assign(index, q(*role)); });
+            for (auto& l : view.look.layers) {
+                if (l.layer != index) continue;
+                if (visible) l.visible = *visible;
+                if (opacity) l.opacity = *opacity;
+                if (colour) l.colour = tint;
+            }
+        }, "index"_a, py::kw_only(), "role"_a=py::none(), "visible"_a=py::none(), "opacity"_a=py::none(),
+           "colour"_a=py::none(), "Correct a function such as Copper,Top or change how a layer is shown.")
+        .def("inspect", [point](const View& view, std::pair<double, double> xy) {
+            py::list hits;
+            for (const auto& id : view.hits(point(xy), 0)) {
+                const auto item = view.items.value(id);
+                const auto size = item.bounds.high - item.bounds.low;
+                hits.append(py::dict("layer"_a=item.layer, "shape"_a=u8(item.shape), "net"_a=u8(item.net),
+                                     "part"_a=u8(item.part), "pin"_a=u8(item.pin),
+                                     "centre"_a=py::make_tuple(toMm(item.centre.x), toMm(item.centre.y)),
+                                     "size"_a=py::make_tuple(toMm(size.x), toMm(size.y))));
+            }
+            return hits;
+        }, "at"_a, "Visible shapes at (x,y) in mm, from nearest to farthest.")
+        .def("measure", [point](const View& view, std::pair<double, double> a, std::pair<double, double> b, bool centres) {
+            const auto snap = [&](planar::Point p) {
+                auto hits = view.hits(p, 0);
+                if (hits.empty()) throw Error("Choose two places on visible shapes.");
+                return view.snap(hits.front(), p, centres);
+            };
+            const auto d = snap(point(a)) - snap(point(b));
+            return std::hypot(toMm(d.x), toMm(d.y));
+        }, "first"_a, "second"_a, py::kw_only(), "centres"_a=false,
+           "Distance in mm between the nearest edges at two picks, or between centres.")
+        .def("highlight", [](View& v, const std::string& name) { checked([&] { v.light(q(name)); }); },
+             "net"_a="", "Light a named net or clear the highlight.")
+        .def("compare", [](const View& v, const View& other) {
+            return checked([&] { return board::compareGerber(v, other); });
+        }, "other"_a, "A new view of additions in green, removals in red and what both have in grey.")
+        .def("picture", [](const View& v, const py::object& path, double scale) {
+            checked([&] { v.picture(outputPath(path), scale); });
+        }, "path"_a, py::kw_only(), "pixels_per_mm"_a=20., "Save a true-size SVG or PNG of the visible layers.");
+    m.def("gerber", [](const py::object& paths) {
+        QStringList names;
+        if (py::isinstance<py::list>(paths) || py::isinstance<py::tuple>(paths)) {
+            for (auto path : paths) names << pathOf(path);
+        } else names << pathOf(paths);
+        return checked([&] { return board::openGerber(names); });
+    }, "paths"_a, "Read a file, folder, ZIP or list of Gerber and drill files as a GerberView.");
+}
+
 } // namespace
 
 void sendToSlicer(const PyDocument& document, const std::string& handler) {
@@ -50,6 +135,7 @@ void sendToSlicer(const PyDocument& document, const std::string& handler) {
 }
 
 void defineManufacturing(py::module_& m, py::class_<PyPart, PyDocument>& part) {
+    defineGerber(m);
     using namespace py::literals;
     m.def("slicers", [] {
         std::vector<std::string> names;

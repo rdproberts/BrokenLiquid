@@ -39,6 +39,7 @@ board::BoardDocument* MainWindow::newBoard() {
 void MainWindow::offerPreviews() {
     const bool on = Settings::global().get<bool>("ui.previewBoards", false);
     m_registry->action(QStringLiteral("file.new.board"))->setVisible(on);
+    m_registry->action(QStringLiteral("file.gerberFolder"))->setVisible(on);
     updateBoardCommands();
     updateBoardImport();
     showElectrical();
