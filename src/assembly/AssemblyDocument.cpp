@@ -180,6 +180,7 @@ void AssemblyDocument::endDrag(const QString& label) {
     AssemblyModel before = std::move(*m_dragStart);
     m_dragStart.reset();
     if (sameInput(before, m_model)) {
+        modelReplaced();
         return;
     }
     if (std::any_of(m_model.components.begin(), m_model.components.end(), [](const auto& c) {

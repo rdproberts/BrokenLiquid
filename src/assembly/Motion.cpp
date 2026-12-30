@@ -1,6 +1,7 @@
 #include "assembly/Motion.h"
 
 #include "assembly/AssemblyRebuild.h"
+#include "assembly/Context.h"
 #include "assembly/Interference.h"
 #include "assembly/Mass.h"
 #include "assembly/MateGeometry.h"
@@ -100,6 +101,7 @@ QString advance(AssemblyModel& next, const MotionStudy& study, const std::vector
         }
     }
     const auto solved = solve(next);
+    if (solved.solved) refreshMovingRoutes(next);
     for (const auto& mate : next.mates) {
         if (!holds(mate) && mate.state != MateState::Suppressed) {
             return QObject::tr("%1 could not follow the motor. %2").arg(mate.name, mate.message);
@@ -644,6 +646,7 @@ bool restoreFrame(AssemblyModel& model, const Recording& recording, int frame) {
             flex(c);
         }
     }
+    refreshMovingRoutes(model);
     model.exploded = {};
     explode(model);
     return true;

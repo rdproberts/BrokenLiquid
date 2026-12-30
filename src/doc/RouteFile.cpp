@@ -40,6 +40,7 @@ json routeJson(const RouteGraph& graph) {
         if (!n.connection.isNull()) item["connection"] = key(n.connection);
         if (!n.link.isNull()) item["link"] = key(n.link);
         if (!n.pin.isEmpty()) item["pin"] = n.pin.toStdString();
+        if (!n.link.isNull() && !n.pinName.isEmpty()) item["pinName"] = n.pinName.toStdString();
         // A local connection owns its position. Only links and independent points need coordinates.
         if (n.connection.isNull() || !n.link.isNull()) {
             item["at"] = {n.at.X(), n.at.Y(), n.at.Z()};
@@ -86,6 +87,7 @@ std::shared_ptr<const RouteGraph> readRoute(const json& data) {
         if (item.contains("connection")) n.connection = uuid(item.at("connection"));
         if (item.contains("link")) n.link = uuid(item.at("link"));
         if (item.contains("pin")) n.pin = text(item.at("pin"));
+        if (item.contains("pinName")) n.pinName = text(item.at("pinName"));
         if (n.connection.isNull() || !n.link.isNull()) {
             const auto xyz = [](const json& v) { return gp_XYZ(v.at(0), v.at(1), v.at(2)); };
             n.at = gp_Pnt(xyz(item.at("at")));

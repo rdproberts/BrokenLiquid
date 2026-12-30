@@ -346,8 +346,102 @@ QString recordPath(const Component& source, Link& link) {
     return {};
 }
 
+// A replacement may renumber its pins. Keep the occurrence path, and require an
+// unambiguous connection and pin before changing either end of the saved link.
+QString routeGuide(const AssemblyModel& a, const Component& owner, Link& link, doc::RouteNode& node) {
+    const bool clip = node.kind == doc::RouteNode::Kind::Clip;
+    const auto missing = [&] {
+        return clip ? QObject::tr("Cannot find clip %1 on %2. Restore it or edit the route.")
+                          .arg(link.datumName, link.component)
+                    : QObject::tr("Cannot find pin %1 of %2 on %3. Restore it or edit the route.")
+                          .arg(node.pin, link.datumName, link.component);
+    };
+    const auto* c = a.component(link.source);
+    if (!c || !matchesFile(c, c->fileId)) return missing();
+    auto placement = relativePlacement(owner, *c);
+    auto name = c->name;
+    bool replaced = c->fileId != link.sourceFile;
+    auto path = link.inside;
+    for (auto& step : path) {
+        c = c->assembly ? c->assembly->component(step.component) : nullptr;
+        if (!c || !matchesFile(c, c->fileId)) return missing();
+        replaced |= step.file != c->fileId;
+        step.file = c->fileId;
+        placement = placement * c->placement.trsf();
+        name += QLatin1Char('/') + c->name;
+    }
+    const auto& part = *c->part;
+    const auto* feature = part.feature(node.connection);
+    auto number = node.pin;
+    if (replaced) {
+        const doc::BuiltConnection* candidate = nullptr;
+        int best = 0;
+        for (const auto& connection : part.connections) {
+            if ((connection.kind == doc::ConnectionKind::Clip) != clip) continue;
+            const auto* f = part.feature(connection.id);
+            if (!f) continue;
+            int score = connection.id == node.connection ? 3 : part.featureName(*f) == link.datumName ? 2 : 1;
+            if (score >= best) {
+                candidate = score == best ? nullptr : &connection;
+                best = score;
+            }
+        }
+        if (!candidate) return missing();
+        feature = part.feature(candidate->id);
+        if (!clip && std::ranges::find(candidate->pins, number, &doc::BuiltPin::number) == candidate->pins.end()) {
+            if (node.pinName.isEmpty() ||
+                std::ranges::count(candidate->pins, node.pinName, &doc::BuiltPin::name) != 1) return missing();
+            number = std::ranges::find(candidate->pins, node.pinName, &doc::BuiltPin::name)->number;
+        }
+    }
+    if (!feature || feature->suppressed || feature->state == doc::FeatureState::Error ||
+        feature->state == doc::FeatureState::RolledBack) return missing();
+    auto updated = node;
+    updated.connection = feature->id;
+    updated.pin = number;
+    const auto& connections = feature->after ? feature->after->connections : part.connections;
+    if (!doc::locateRouteNode(updated, connections, placement).isEmpty()) return missing();
+    if (replaced && !clip) {
+        link.status = number == node.pin ? QObject::tr("Matched pin %1 by number.").arg(number)
+                                        : QObject::tr("Matched pin %1 to %2 by name (%3).")
+                                              .arg(node.pin, number, node.pinName);
+    } else if (link.failed || link.status.isEmpty()) {
+        link.status = QObject::tr("Up to date");
+    }
+    link.component = name;
+    link.sourceFile = a.component(link.source)->fileId;
+    link.inside = std::move(path);
+    link.datumName = part.featureName(*feature);
+    link.datum.feature = feature->id;
+    node = std::move(updated);
+    return {};
+}
+
+QString resolveRoute(const AssemblyModel& a, const Component& owner, doc::PartModel& part, Link& r,
+                     std::shared_ptr<doc::RouteGraph>& edit) {
+    auto* feature = part.feature(r.feature);
+    if (!feature || !feature->route) return QObject::tr("The route is missing.");
+    const auto& nodes = feature->route->nodes;
+    auto it = std::ranges::find(nodes, r.id, &doc::RouteNode::link);
+    if (it == nodes.end()) return QObject::tr("The guide is missing from the route.");
+    auto updated = *it;
+    if (auto why = routeGuide(a, owner, r, updated); !why.isEmpty()) return why;
+    if (!it->at.IsEqual(updated.at, 1e-9) || !it->direction ||
+        !it->direction->IsEqual(*updated.direction, 1e-10) || it->straight != updated.straight ||
+        it->connection != updated.connection || it->pin != updated.pin || it->pinName != updated.pinName) {
+        if (!edit) edit = std::make_shared<doc::RouteGraph>(*feature->route);
+        edit->nodes[it - nodes.begin()] = updated;
+        feature->route = edit;
+    }
+    return {};
+}
+
 QString resolve(const AssemblyModel& a, const Component& owner, doc::PartModel& part, Link& r,
                 int limit = -1) {
+    if (r.kind == Link::Kind::Route) {
+        std::shared_ptr<doc::RouteGraph> edit;
+        return resolveRoute(a, owner, part, r, edit);
+    }
     const auto* source = a.component(r.source);
     if (!matchesFile(source, r.sourceFile)) {
         return QObject::tr("The source component is missing, suppressed or replaced.");
@@ -402,26 +496,6 @@ QString resolve(const AssemblyModel& a, const Component& owner, doc::PartModel& 
         }
     };
     auto* sketch = part.sketch(r.feature);
-    if (r.kind == Link::Kind::Route) {
-        auto* feature = part.feature(r.feature);
-        if (!feature || !feature->route) return QObject::tr("The route is missing.");
-        const auto& nodes = feature->route->nodes;
-        auto it = std::ranges::find(nodes, r.id, &doc::RouteNode::link);
-        if (it == nodes.end()) return QObject::tr("The guide is missing from the route.");
-        const auto* sourceFeature = leaf->part->feature(r.datum.feature);
-        if (!sourceFeature) return QObject::tr("Choose another connection point for the route.");
-        r.datumName = leaf->part->featureName(*sourceFeature);
-        auto updated = *it;
-        const auto& connections = sourceFeature->after ? sourceFeature->after->connections : leaf->part->connections;
-        if (auto why = doc::locateRouteNode(updated, connections, transform); !why.isEmpty()) return why;
-        if (!it->at.IsEqual(updated.at, 1e-9) || !it->direction ||
-            !it->direction->IsEqual(*updated.direction, 1e-10) || it->straight != updated.straight) {
-            auto copy = std::make_shared<doc::RouteGraph>(*feature->route);
-            copy->nodes[it - nodes.begin()] = updated;
-            feature->route = std::move(copy);
-        }
-        return {};
-    }
     if (r.kind == Link::Kind::Projection) {
         if (!sketch) {
             return QObject::tr("Choose a sketch for the projected edges.");
@@ -517,6 +591,50 @@ QString resolve(const AssemblyModel& a, const Component& owner, doc::PartModel& 
     return {};
 }
 } // namespace
+
+static bool followsRoute(const AssemblyModel& a, const Component& c) {
+    return c.part && !c.suppressed && std::ranges::any_of(c.part->external, [&](const Link& r) {
+        return r.kind == Link::Kind::Route && r.owner == c.id && r.assembly == a.fileId && !r.frozen;
+    });
+}
+
+void refreshMovingRoutes(AssemblyModel& model) {
+    if (std::ranges::any_of(model.components, [&](const auto& c) { return followsRoute(model, c); }))
+        refreshReferences(model);
+}
+
+// For dragging only. Replace the affected tubes in a display copy by straight
+// lines through their guides. No path fitting or solid sweeps between frames.
+void previewRoutes(AssemblyModel& display) {
+    for (auto& c : display.components) {
+        if (c.hidden || !followsRoute(display, c)) continue;
+        auto part = std::make_shared<doc::PartModel>(*c.part);
+        std::map<QUuid, std::shared_ptr<doc::RouteGraph>> edits;
+        QSet<QUuid> missing;
+        for (auto& ref : part->external) {
+            if (ref.kind != Link::Kind::Route || ref.frozen || ref.owner != c.id ||
+                ref.assembly != display.fileId) continue;
+            if (!resolveRoute(display, c, *part, ref, edits[ref.feature]).isEmpty()) missing.insert(ref.feature);
+        }
+        for (const auto& [id, graph] : edits) {
+            if (!graph || missing.contains(id)) continue;
+            const auto* f = part->feature(id);
+            if (!f->routed) continue;
+            const auto at = c.shown();
+            auto nodes = f->routed->nodes;
+            for (const auto& n : f->route->nodes)
+                if (!n.link.isNull()) nodes[n.id] = n;
+            for (const auto& segment : f->route->segments) {
+                for (size_t i = 1; i < segment.nodes.size(); ++i) {
+                    display.explodeLines.push_back({nodes.value(segment.nodes[i - 1]).at.Transformed(at),
+                                                    nodes.value(segment.nodes[i]).at.Transformed(at), c.id});
+                }
+            }
+            std::erase_if(part->bodies, [&](const auto& b) { return f->routed->finishes.contains(b.id); });
+        }
+        if (part->bodies.size() != c.part->bodies.size()) c.part = std::move(part);
+    }
+}
 
 QString checkHistory(const AssemblyModel& assembly, const doc::PartModel& candidate) {
     const auto why = Order(assembly, &candidate).circleOf(candidate.fileId);
@@ -615,6 +733,37 @@ QString newContextPart(AssemblyDocument& a, const QString& path, Link support, Q
         return true;
     });
     component = c.id;
+    return {};
+}
+
+QString replaceConnector(AssemblyDocument& document, const QUuid& component, const QString& file,
+                         QStringList& matches) {
+    const auto* old = document.model().component(component);
+    if (!old || old->isCopy() || old->assembly || old->suppressed || !old->part || old->part->connections.empty())
+        return QObject::tr("Choose a connector in this assembly.");
+    const auto& entry = document.cache().get(file);
+    if (entry.assembly || !entry.part || entry.part->connections.empty())
+        return QObject::tr("Choose a part with a connection point or clip.");
+    const auto id = entry.part->fileId;
+    const auto changed = document.transact(QObject::tr("Replace Connector"), [&](AssemblyModel& a) {
+        auto* c = a.component(component);
+        c->file = file;
+        c->fileId = id;
+        c->instead.clear();
+        c->configuration.clear();
+        return true;
+    });
+    if (!changed) return QObject::tr("Choose a different connector file.");
+    for (const auto& c : document.model().components) {
+        if (!c.part) continue;
+        for (const auto& r : c.part->external) {
+            if (r.assembly != document.model().fileId || r.owner != c.id ||
+                r.kind != Link::Kind::Route || r.source != component) continue;
+            const auto* f = c.part->feature(r.feature);
+            matches << QObject::tr("%1 / %2 — %3").arg(c.name, f ? c.part->featureName(*f) : r.datumName,
+                                                       referenceState(r));
+        }
+    }
     return {};
 }
 
@@ -733,12 +882,17 @@ bool refreshReferences(AssemblyModel& a) {
         for (const auto& ref : c.part->external) {
             if (ref.assembly == a.fileId && ref.owner == c.id && !ref.frozen) {
                 const auto* source = a.component(ref.source);
-                inputs.push_back({ref.source, matchesFile(source, ref.sourceFile) ? source->part : nullptr,
+                // A replacement with a missing pin can be repaired without moving it.
+                const auto inputPart = [&](const QUuid& expected) {
+                    return matchesFile(source, source && ref.kind == Link::Kind::Route ? source->fileId : expected)
+                               ? source->part : nullptr;
+                };
+                inputs.push_back({ref.source, inputPart(ref.sourceFile),
                                   source ? Placement::of(relativePlacement(c, *source)) : Placement(),
                                   source ? source->name : QString()});
                 for (const auto& step : ref.inside) {
                     source = source && source->assembly ? source->assembly->component(step.component) : nullptr;
-                    inputs.push_back({step.component, matchesFile(source, step.file) ? source->part : nullptr,
+                    inputs.push_back({step.component, inputPart(step.file),
                                       source ? source->placement : Placement(), source ? source->name : QString()});
                 }
             }
@@ -795,12 +949,26 @@ bool refreshReferences(AssemblyModel& a) {
             work.next = std::make_shared<doc::PartModel>(*c.part);
         }
         auto& next = *work.next;
+        std::shared_ptr<doc::RouteGraph> edit;
         for (const auto& input : run->inputs) {
             auto& ref = next.external[input.link];
-            const auto error = resolve(a, c, next, ref, order.limit(input, ref));
+            const auto error = ref.kind == Link::Kind::Route ? resolveRoute(a, c, next, ref, edit)
+                                                             : resolve(a, c, next, ref, order.limit(input, ref));
             ref.failed = !error.isEmpty();
             if (ref.failed) {
                 ref.status = error;
+            }
+        }
+        // All the guides of one route belong to the same run. If one is gone,
+        // keep the whole previous path, including its original pin identities.
+        auto& feature = next.features[run->first];
+        if (feature.route && std::ranges::any_of(run->inputs, [&](const auto& input) {
+                return next.external[input.link].failed;
+            })) {
+            feature.route = c.part->features[run->first].route;
+            for (const auto& input : run->inputs) {
+                auto& ref = next.external[input.link];
+                if (!ref.failed) ref = c.part->external[input.link];
             }
         }
         if (run->needed) {
@@ -808,6 +976,22 @@ bool refreshReferences(AssemblyModel& a) {
             next.rollback = run->end < static_cast<int>(next.features.size()) && (rollback < 0 || rollback > run->end)
                                 ? run->end : rollback;
             doc::rebuild(next, c.part.get());
+            for (const auto& ref : next.external) {
+                if (ref.kind != Link::Kind::Route || ref.frozen) continue;
+                auto* f = next.feature(ref.feature);
+                if (!f || !f->routed) continue;
+                if (ref.failed) {
+                    f->state = doc::FeatureState::Warning;
+                    f->message = ref.status;
+                } else if (const auto* old = c.part->feature(ref.feature);
+                           old && old->state == doc::FeatureState::Warning && f->message == old->message &&
+                           std::ranges::any_of(c.part->external, [&](const Link& prev) {
+                               return prev.id == ref.id && prev.failed && prev.status == f->message;
+                           })) {
+                    f->state = doc::FeatureState::Ok;
+                    f->message.clear();
+                }
+            }
             use(c, work.next);
             work.next.reset();
         }

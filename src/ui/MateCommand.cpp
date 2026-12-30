@@ -107,8 +107,13 @@ QString MateCommand::nameOf(const MateRef& ref) const {
     case MateRef::Kind::Component: what = tr("Component"); break;
     case MateRef::Kind::Datum: {
         const auto* owner = document()->model().component(ref.component);
+        QString path;
+        for (const auto& step : ref.inside) {
+            owner = owner && owner->assembly ? owner->assembly->component(step.component) : nullptr;
+            if (owner) path += owner->name + QLatin1Char('/');
+        }
         const auto* feature = owner && owner->part ? owner->part->feature(ref.datum.feature) : nullptr;
-        what = feature ? owner->part->featureName(*feature) : tr("Missing reference");
+        what = path + (feature ? owner->part->featureName(*feature) : tr("Missing reference"));
         const auto choices = frameChoices();
         for (qsizetype i = 1; i < choices.size(); ++i) {
             if (ref.datum.element == frameElements[i]) {
@@ -289,6 +294,7 @@ void MateCommand::selectionChanged() {
             ref.kind = MateRef::Kind::Datum;
             ref.component = marker->component;
             ref.datum = marker->datum;
+            ref.inside = marker->inside;
             if (chooseElement(ref.datum, view)) {
                 pick(ref);
             }
@@ -457,7 +463,7 @@ void MateCommand::showPicks() {
             continue;
         }
         if (ref.kind == MateRef::Kind::Datum && c && c->part) {
-            if (const auto axes = assembly::datumAxes(*c->part, ref.datum)) {
+            if (const auto axes = assembly::datumAxes(*c->part, assembly::flatDatum(ref))) {
                 const auto placed = axes->Transformed(at);
                 if (ref.datum.element == "frame") {
                     view->viewer()->showTemporary(csysMarker(placed, box, kAccent));

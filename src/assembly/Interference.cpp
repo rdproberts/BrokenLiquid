@@ -2,6 +2,7 @@
 
 #include "assembly/StandardParts.h"
 #include "assembly/SubAssembly.h"
+#include "doc/Route.h"
 #include "kernel/Inside.h"
 #include "kernel/Measure.h"
 #include "kernel/ShapeInfo.h"
@@ -47,6 +48,37 @@
 namespace bl::assembly {
 namespace {
 
+// A plug or clip is intentional contact only for the wire that uses it.
+// Identify the occurrence right down to the leaf, even for repeated assemblies.
+using Contacts = std::map<QUuid, QStringList>;
+
+Contacts contacts(const Component& c, const QString& parent = {}) {
+    Contacts out;
+    if (!c.part || c.suppressed) return out;
+    if (c.assembly) {
+        const auto prefix = parent + c.id.toString(QUuid::WithoutBraces) + QLatin1Char('/');
+        for (const auto& child : c.assembly->components) {
+            for (const auto& [id, guides] : contacts(child, prefix))
+                out.emplace(QUuid::createUuidV5(child.id, id.toString()), guides);
+        }
+        return out;
+    }
+    for (const auto& f : c.part->features) {
+        if (!f.routed) continue;
+        QStringList guides;
+        for (const auto& ref : c.part->external) {
+            if (ref.feature != f.id || ref.kind != doc::ExternalReference::Kind::Route ||
+                ref.owner != c.id || ref.failed) continue;
+            auto key = parent + ref.source.toString(QUuid::WithoutBraces);
+            for (const auto& step : ref.inside) key += QLatin1Char('/') + step.component.toString(QUuid::WithoutBraces);
+            guides.push_back(key);
+        }
+        for (auto it = f.routed->finishes.begin(); it != f.routed->finishes.end(); ++it)
+            out.emplace(it.key(), guides);
+    }
+    return out;
+}
+
 // A solid where its component puts it.
 struct Placed {
     size_t component;
@@ -55,6 +87,8 @@ struct Placed {
     const TopoDS_TShape* solid; // the same for every copy of a part's solid
     gp_Trsf at;                 // where this copy of it is
     const BodyOwner* inside = nullptr; // the part it is in a sub-assembly
+    QString occurrence;
+    std::optional<QStringList> guides;
 };
 
 // A thread where its component puts it: from the axis's location `length` along it.
@@ -368,6 +402,12 @@ double thinnest(const doc::PartModel& part) {
     return least;
 }
 
+bool hasHarness(const AssemblyModel& model) {
+    return std::ranges::any_of(model.components, [](const Component& c) {
+        return !contacts(c).empty();
+    });
+}
+
 InterferenceResult findInterferences(const AssemblyModel& model, const QList<QUuid>& components,
                                      const std::function<bool(int, int)>& progress, bool within,
                                      const InterferenceOptions& options) {
@@ -396,6 +436,8 @@ InterferenceResult findInterferences(const AssemblyModel& model, const QList<QUu
             }
             inside = it->second.size() == c.part->bodies.size() ? &it->second : nullptr;
         }
+        const auto connections = contacts(c);
+        const auto key = c.id.toString(QUuid::WithoutBraces);
         for (size_t b = 0; b < c.part->bodies.size(); ++b) {
             const doc::Body& body = c.part->bodies[b];
             if (!body.visible || body.shape.IsNull()) {
@@ -404,6 +446,8 @@ InterferenceResult findInterferences(const AssemblyModel& model, const QList<QUu
             for (TopExp_Explorer it(body.shape, TopAbs_SOLID); it.More(); it.Next()) {
                 Placed p{i, it.Current().Moved(at), {}, it.Current().TShape().get(),
                          placement * it.Current().Location().Transformation(), inside ? &(*inside)[b] : nullptr};
+                p.occurrence = p.inside ? key + QLatin1Char('/') + p.inside->id : key;
+                if (auto g = connections.find(body.id); g != connections.end()) p.guides = g->second;
                 BRepBndLib::AddOptimal(p.shape, p.box, false, false);
                 solids.push_back(std::move(p));
             }
@@ -416,7 +460,9 @@ InterferenceResult findInterferences(const AssemblyModel& model, const QList<QUu
             const Placed &a = solids[i], &b = solids[j];
             if (a.component == b.component && !(a.inside && b.inside && a.inside->id != b.inside->id)) continue;
             if (across && selected[a.component] == selected[b.component]) continue;
+            if (options.harnessesOnly && !a.guides && !b.guides) continue;
             if (!a.box.IsOut(b.box) || (options.clearance > 0 && a.box.Distance(b.box) < options.clearance)) {
+                if ((a.guides && a.guides->contains(b.occurrence)) || (b.guides && b.guides->contains(a.occurrence))) continue;
                 near.emplace_back(i, j);
             }
         }

@@ -506,6 +506,18 @@ bool samePlace(const Placement& a, const Placement& b) {
 struct InContext {
     QUuid owner, source;
     Placement seen;
+    std::vector<doc::ExternalReference::Step> inside;
+
+    Placement current(const AssemblyModel& model) const {
+        auto* c = model.component(source);
+        auto relative = relativePlacement(*model.component(owner), *c);
+        for (const auto& step : inside) {
+            c = c->assembly ? c->assembly->component(step.component) : nullptr;
+            if (!c) break;
+            relative = relative * c->placement.trsf();
+        }
+        return Placement::of(relative);
+    }
 };
 
 std::vector<InContext> placesInContext(const AssemblyModel& model) {
@@ -517,7 +529,8 @@ std::vector<InContext> placesInContext(const AssemblyModel& model) {
         for (const doc::ExternalReference& ref : c.part->external) {
             const Component* source = ref.assembly == model.fileId && ref.owner == c.id && !ref.frozen ? model.component(ref.source) : nullptr;
             if (source) {
-                out.push_back({c.id, source->id, Placement::of(relativePlacement(c, *source))});
+                auto& place = out.emplace_back(InContext{c.id, source->id, {}, ref.inside});
+                place.seen = place.current(model);
             }
         }
     }
@@ -537,7 +550,7 @@ bool followsAny(const AssemblyModel& model) {
 std::vector<QUuid> movedInContext(const AssemblyModel& model, const std::vector<InContext>& sat) {
     std::vector<QUuid> out;
     for (const InContext& i : sat) {
-        if (!samePlace(i.seen, Placement::of(relativePlacement(*model.component(i.owner), *model.component(i.source)))) &&
+        if (!samePlace(i.seen, i.current(model)) &&
             std::ranges::find(out, i.owner) == out.end()) {
             out.push_back(i.owner);
         }

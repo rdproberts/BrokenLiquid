@@ -202,7 +202,7 @@ MateGeometry mateGeometry(const MateRef& ref, const doc::PartModel* part) {
         return out;
     }
     case MateRef::Kind::Datum: {
-        const auto axes = part ? datumAxes(*part, ref.datum) : std::nullopt;
+        const auto axes = part ? datumAxes(*part, flatDatum(ref)) : std::nullopt;
         if (!axes) {
             out.status = kernel::RefStatus::Missing;
             out.why = QObject::tr("The point or coordinate system is missing. Pick another reference.");

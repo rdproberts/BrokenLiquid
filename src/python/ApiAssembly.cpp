@@ -190,14 +190,15 @@ void changePattern(const PyPattern& p, const QString& what, const std::function<
     change(p.assembly, what, [&](assembly::AssemblyModel& m) { edit(*m.pattern(p.id)); });
 }
 
-PySide datumSide(const PyComponent& component, const std::string& name, const std::string& element) {
-    const auto& part = component.part();
+PySide datumSide(const PyComponent& component, const std::string& name, const std::string& element,
+                 const doc::PartModel& part, const std::vector<doc::ExternalReference::Step>& inside = {}) {
     for (const auto& f : part.features) {
         if (part.featureName(f) == q(name)) {
             PySide side{component.assembly, {}};
             side.ref.kind = assembly::MateRef::Kind::Datum;
             side.ref.component = component.id;
             side.ref.datum = {f.id, q(element).toLower().toStdString()};
+            side.ref.inside = inside;
             if (assembly::datumAxes(part, side.ref.datum)) {
                 return side;
             }
@@ -526,13 +527,37 @@ struct PyInner {
     PyComponent owner;
     QUuid id;
 
-    const assembly::Component& get() const {
-        const auto& own = owner.get().assembly;
-        const assembly::Component* c = own ? own->component(id) : nullptr;
+    std::vector<doc::ExternalReference::Step> parents;
+
+    const assembly::Component& get(gp_Trsf* placement = nullptr, bool shown = false) const {
+        const auto* c = &owner.get();
+        if (placement) *placement = shown ? c->shown() : c->placement.trsf();
+        const auto descend = [&](QUuid child) {
+            const auto& children = shown && c->apart ? c->apart->assembly : c->assembly;
+            c = children ? children->component(child) : nullptr;
+            if (placement && c) *placement = *placement * (shown ? c->shown() : c->placement.trsf());
+        };
+        for (auto step : parents) {
+            descend(step.component);
+            if (!c || c->fileId != step.file) throw Error("The sub-assembly has been replaced.");
+        }
+        descend(id);
         if (!c) {
             throw Error("That component is not in the sub-assembly any more.");
         }
         return *c;
+    }
+
+    auto path() const {
+        auto result = parents;
+        result.push_back({id, get().fileId});
+        return result;
+    }
+
+    PySide datum(const std::string& name, const std::string& element) const {
+        const auto& c = get();
+        if (!c.part || c.suppressed) throw Error("Choose a loaded part.");
+        return datumSide(owner, name, element, *c.part, path());
     }
 };
 
@@ -546,6 +571,7 @@ assembly::ExplodeStep explodeStep(const PyAssembly& a, const py::object& compone
             return;
         }
         const auto inner = h.cast<PyInner>();
+        if (!inner.parents.empty()) throw Error("Choose a direct child of the sub-assembly to move.");
         if (inner.owner.assembly.base != a.base) {
             throw Error("That belongs to another document: a step moves components of the assembly.");
         }
@@ -1329,7 +1355,13 @@ void bindMotion(py::module_& m) {
 
 } // namespace
 
-std::optional<std::pair<PyAssembly, QUuid>> routeComponent(const py::handle& value) {
+std::optional<std::pair<PyAssembly, QUuid>> routeComponent(
+    const py::handle& value, std::vector<doc::ExternalReference::Step>& inside) {
+    if (py::isinstance<PyInner>(value)) {
+        auto c = value.cast<PyInner>();
+        inside = c.path();
+        return std::pair{c.owner.assembly, c.owner.id};
+    }
     if (!py::isinstance<PyComponent>(value)) return {};
     auto c = value.cast<PyComponent>();
     c.get();
@@ -1412,6 +1444,16 @@ void defineAssembly(py::module_& m) {
     py::class_<PySide>(m, "Reference", "A component or assembly reference for mates and linked sketches.");
 
     py::class_<PyComponent>(m, "Component", "A part or sub-assembly in an assembly.")
+        .def("replace_connector", [](const PyComponent& c, const py::object& source) {
+            const auto part = componentOf(c.assembly, source);
+            QStringList matches;
+            auto why = assembly::replaceConnector(c.assembly.assembly(), c.id, part.file, matches);
+            if (!why.isEmpty()) fail(why);
+            std::vector<std::string> result;
+            for (const auto& line : matches) result.push_back(u8(line));
+            return result;
+        }, "part"_a, "Swap this connector for a saved part. Return the matches and missing pins by route. "
+           "Pins match by number first, then by unique name. Undo restores the old connector.")
         .def_property_readonly("board_parts", [](const PyComponent& c) {
             return c.get().part ? boardParts(c.part()) : py::list();
         }, "Board placements, including pin numbers and nets.")
@@ -1592,12 +1634,12 @@ void defineAssembly(py::module_& m) {
             if (q(element).toLower() == QLatin1String("point")) {
                 throw Error("Use reference_point for a point feature.");
             }
-            return datumSide(c, name, element);
+            return datumSide(c, name, element, c.part());
         }, "name"_a, "element"_a = "frame",
         "A coordinate system by feature name. Mate whole frames with coincident, or choose origin, x, y, z, xy, "
         "yz or zx. A linked sketch uses the selected axis as its normal.")
         .def("reference_point", [](const PyComponent& c, const std::string& name) {
-            return datumSide(c, name, "point");
+            return datumSide(c, name, "point", c.part());
         }, "name"_a, "A reference point by feature name for a mate or the origin of a linked sketch.")
         .def(
             "to_part",
@@ -1830,23 +1872,37 @@ void defineAssembly(py::module_& m) {
 
     py::class_<PyInner>(m, "InnerComponent", "A component inside a sub-assembly (Component.components).")
         .def_property_readonly("name", [](const PyInner& i) { return u8(i.get().name); })
+        .def_property_readonly("components", [](const PyInner& i) {
+            std::vector<PyInner> result;
+            if (auto children = i.get().assembly)
+                for (const auto& child : children->components) result.push_back({i.owner, child.id, i.path()});
+            return result;
+        }, "Components one level deeper, for mates, sketches and route guides.")
+        .def("coordinate_system", &PyInner::datum, "name"_a, "element"_a = "frame",
+             "A frame, connection or element on this occurrence, as for Component.coordinate_system.")
+        .def("reference_point", [](const PyInner& i, const std::string& name) {
+            return i.datum(name, "point");
+        }, "name"_a, "A point on this occurrence for a mate or linked sketch.")
         .def_property_readonly(
             "position",
             [](const PyInner& i) {
-                return tupleOf((i.owner.get().placement.trsf() * i.get().placement.trsf()).TranslationPart());
+                gp_Trsf at;
+                i.get(&at);
+                return tupleOf(at.TranslationPart());
             },
             "Where its part's origin is in this assembly.")
         .def_property_readonly(
             "shown_at",
             [](const PyInner& i) {
-                const assembly::Component& c = i.owner.get();
-                const assembly::Component* apart = c.apart ? c.apart->assembly->component(i.id) : nullptr;
-                return tupleOf((c.shown() * (apart ? apart->shown() : i.get().placement.trsf())).TranslationPart());
+                gp_Trsf at;
+                i.get(&at, true);
+                return tupleOf(at.TranslationPart());
             },
             "The same where it is shown: moved by the exploded view shown.")
         .def(
             "drag",
             [](const PyInner& i, const py::object& to, const py::object& grab) {
+                if (!i.parents.empty()) throw Error("Choose a direct child of the flexible sub-assembly.");
                 const assembly::Component& c = i.owner.get();
                 if (!c.flexible) {
                     throw Error(u8(c.name) + " is rigid: what is in it does not move on its own. Set component.flexible = True first.");
@@ -1857,7 +1913,9 @@ void defineAssembly(py::module_& m) {
             "to"_a, "grab"_a = py::none(),
             "Pulls it, in a flexible sub-assembly, towards the point `to`, by its point `grab` or by its origin. It goes as near "
             "as the mates in the sub-assembly and those of this assembly let it; another copy of the sub-assembly stays.")
-        .def("__eq__", [](const PyInner& a, const PyInner& b) { return a.id == b.id && a.owner.id == b.owner.id; }, py::is_operator())
+        .def("__eq__", [](const PyInner& a, const PyInner& b) {
+            return a.id == b.id && a.owner.id == b.owner.id && a.parents == b.parents;
+        }, py::is_operator())
         .def("__hash__", [](const PyInner& i) { return qHash(i.id) ^ qHash(i.owner.id); })
         .def("__repr__", [](const PyInner& i) {
             return reprOf("InnerComponent", [&] { return "<InnerComponent " + u8(i.owner.get().name + QLatin1Char('/') + i.get().name) + ">"; });
@@ -1981,6 +2039,7 @@ void defineAssembly(py::module_& m) {
             if (side.assembly == a && side.ref.kind == assembly::MateRef::Kind::Datum) {
                 ref.source = side.ref.component;
                 ref.datum = side.ref.datum;
+                ref.inside = side.ref.inside;
                 return ref;
             }
             if (side.assembly == a && side.ref.kind == assembly::MateRef::Kind::Plane) {
@@ -2303,8 +2362,9 @@ void defineAssembly(py::module_& m) {
         .def(
             "interference",
             [](const PyAssembly& a, const py::object& clearance, const py::object& components,
-               bool showIgnored, bool threaded) {
+               bool showIgnored, bool threaded, bool harnessesOnly) {
                 assembly::InterferenceOptions options;
+                options.harnessesOnly = harnessesOnly;
                 options.clearance = lengthOf(clearance, a.assembly().units());
                 if (options.clearance < 0) throw Error("Clearance cannot be negative.");
                 QList<QUuid> selected;
@@ -2334,6 +2394,8 @@ void defineAssembly(py::module_& m) {
                 return rows;
             },
             py::kw_only(), "clearance"_a = 0., "components"_a = py::none(), "show_ignored"_a = false, "threaded"_a = false,
+            "harnesses_only"_a = false,
+            "With harnesses_only, compare only pairs involving a route, excluding its connections and clips. "
             "Find overlaps and, for a positive clearance, contacts and smaller gaps. Give components to compare them "
             "against the rest of the visible assembly. Each result gives components, inner parts and paths, volume "
             "in mm³, distance in mm, closest points in assembly coordinates (None for overlaps) and any ignored reason.")
@@ -2362,9 +2424,11 @@ void defineAssembly(py::module_& m) {
             "interference result. This does not change motion checks.")
         .def(
             "interferences",
-            [](const PyAssembly& a, bool threaded, bool details) {
-                const assembly::InterferenceResult r =
-                    assembly::findInterferences(a.assembly().model(), {}, [](int, int) { return PyErr_CheckSignals() == 0; });
+            [](const PyAssembly& a, bool threaded, bool details, bool harnessesOnly) {
+                assembly::InterferenceOptions options;
+                options.harnessesOnly = harnessesOnly;
+                const auto r = assembly::findInterferences(a.assembly().model(), {},
+                    [](int, int) { return PyErr_CheckSignals() == 0; }, true, options);
                 if (PyErr_Occurred()) {
                     throw py::error_already_set();
                 }
@@ -2402,7 +2466,8 @@ void defineAssembly(py::module_& m) {
                 }
                 return all;
             },
-            py::kw_only(), "threaded"_a = false, "details"_a = false,
+            py::kw_only(), "threaded"_a = false, "details"_a = false, "harnesses_only"_a = false,
+            "Use harnesses_only to check routes against other parts, excluding their connections and clips. "
             "Where components run into each other: (component, component, mm³), the largest first. The parts of sub-assemblies "
             "are compared one by one, with each other too: two of one sub-assembly are given as that sub-assembly twice. "
             "details=True gives dictionaries that name the parts: {\"components\", \"parts\": (\"arm<1>/bolt<2>\", ...), "

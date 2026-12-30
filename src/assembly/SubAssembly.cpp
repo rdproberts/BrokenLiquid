@@ -73,6 +73,17 @@ bool isAssemblyFile(const QString& path) {
     return QFileInfo(path).suffix().compare(QLatin1String(kAssemblyExtension), Qt::CaseInsensitive) == 0;
 }
 
+static QUuid innerDatum(const QUuid& occurrence, const QUuid& file, const QUuid& feature) {
+    return QUuid::createUuidV5(occurrence, file.toRfc4122() + feature.toRfc4122());
+}
+
+doc::DatumRef flatDatum(const MateRef& ref) {
+    auto datum = ref.datum;
+    for (auto it = ref.inside.rbegin(); it != ref.inside.rend(); ++it)
+        datum.feature = innerDatum(it->component, it->file, datum.feature);
+    return datum;
+}
+
 doc::PartModel asPart(const AssemblyModel& model, bool shown) {
     doc::PartModel out;
     out.fileId = model.fileId;
@@ -85,6 +96,14 @@ doc::PartModel asPart(const AssemblyModel& model, bool shown) {
         const TopLoc_Location at(shown ? c.shown() : c.placement.trsf());
         const std::string prefix = c.id.toString(QUuid::WithoutBraces).toStdString() + "|";
         const doc::PartModel& part = shown ? *c.shownPart() : *c.part;
+        auto key = [&](const QUuid& id) { return innerDatum(c.id, c.fileId, id); };
+        for (const auto& p : part.points)
+            out.points.push_back({key(p.id), p.point.Transformed(at.Transformation())});
+        const auto frame = [&](const auto& f) {
+            out.csystems.push_back({key(f.id), f.axes.Transformed(at.Transformation())});
+        };
+        for (const auto& f : part.csystems) frame(f);
+        for (const auto& f : part.connections) frame(f);
         for (const doc::Body& b : part.bodies) {
             if (b.shape.IsNull()) {
                 continue;
@@ -160,6 +179,7 @@ const Component* innerOf(const Component& c, const MateRef& ref) {
 }
 
 QUuid innerIdOf(const MateRef& ref) {
+    if (!ref.inside.empty()) return ref.inside.front().component;
     if (ref.kind != MateRef::Kind::Face && ref.kind != MateRef::Kind::Edge) {
         return {};
     }
