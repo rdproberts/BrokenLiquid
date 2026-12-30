@@ -19,7 +19,7 @@ namespace {
 
 using namespace electrical::files;
 
-constexpr std::array<const char*, 5> kEntries{"circuit", "layout", "parts", "settings", "rules"};
+constexpr std::array<const char*, 6> kEntries{"circuit", "layout", "parts", "settings", "rules", "form"};
 const QString kModels = QStringLiteral("bodies/");
 
 json partsJson(const Design& design) {
@@ -89,8 +89,9 @@ void readSettings(const json& j, Design& design) {
 
 json manifestOf() { return {{"format", "BrokenLiquid"}, {"type", "board"}, {"schema", kDesignSchema}, {"app", kVersion}}; }
 
-std::array<json, kEntries.size()> entriesOf(const Design& design) {
-    return {toJson(design.circuit), toJson(design.layout), partsJson(design), settingsJson(design), toJson(design.rules)};
+std::array<json, kEntries.size()> entriesOf(Design design) {
+    followForm(design); // what is only in points so far would be lost
+    return {toJson(design.circuit), toJson(design.layout), partsJson(design), settingsJson(design), toJson(design.rules), toJson(design.form)};
 }
 
 // Nothing about when it was saved: the same design is the same file, and a change shows as the lines it changed.
@@ -125,6 +126,9 @@ void read(const json& all, Design& design) {
         }
     }
     readSettings(need(all, "settings"), design);
+    if (all.contains("form")) {
+        design.form = formFrom(all.at("form"));
+    }
     if (all.contains("rules")) {
         design.rules = rulesFrom(all.at("rules"));
         design.rules.check(&design.circuit.classes);
@@ -206,6 +210,7 @@ LoadedDesign loadDesign(const QString& path) {
             if (all.is_object() && value<std::string>(all, "type", {}) == "board") { // or it is said below what it is
                 for (const char* name : kEntries) {
                     if (name == std::string_view("rules") && !archive->contains(QStringLiteral("rules.json"))) continue;
+                    if (name == std::string_view("form") && !archive->contains(QStringLiteral("form.json"))) continue;
                     if (name != std::string_view("layout") || archive->contains(QStringLiteral("layout.json"))) {
                         all[name] = entry(QLatin1String(name));
                     }
@@ -227,6 +232,7 @@ LoadedDesign loadDesign(const QString& path) {
             return out;
         }
         read(all, out.design);
+        followForm(out.design);
     } catch (const std::exception& e) {
         out.error = QObject::tr("%1 could not be read: %2").arg(fileName, doc::readProblem(e));
         return out;

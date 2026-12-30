@@ -413,11 +413,7 @@ json toJson(const Layout& layout) {
         return o;
     });
     write(j, "keepOuts", layout.keepOuts, [](const KeepOut& k) {
-        json o = owned(k.id, {}, k.locked);
-        if (!k.name.isEmpty()) {
-            o["name"] = text(k.name);
-        }
-        o["outline"] = places(k.outline);
+        json o = owned(k.id, {}, k.locked); // its sketch has the name and the lines
         for (const Layer& l : k.layers) {
             o["layers"].push_back(keyOf(l));
         }
@@ -512,8 +508,8 @@ Layout layoutFrom(const json& j) {
     });
     read(j, "keepOuts", layout.keepOuts, [](const json& o) {
         KeepOut k;
-        k.name = string(o, "name");
-        k.outline = outlineFrom(o);
+        k.name = string(o, "name"); // these two of files from before there were sketches
+        k.outline = o.contains("outline") ? outlineFrom(o) : QList<Point>();
         each(o, "layers", [&](const json& l) { k.layers << copperFrom(l); });
         k.tracks = value(o, "tracks", true);
         k.vias = value(o, "vias", true);

@@ -40,7 +40,8 @@ public:
     Check& operator=(Check&&) noexcept;
 
     void follow(const Design& now); // looks again only at what differs from the last time
-    // The board without its cut-outs. Until it is given nothing is outside or too near to the edge.
+    // The board without its cut-outs, for a design that has no outline of its own: that of the design counts for more. Without
+    // either nothing is outside or too near to the edge.
     void setBoard(planar::Area inside);
     void setCopper(const QUuid& area, planar::Area copper); // what an area has been filled with; empty: nothing
 
@@ -50,6 +51,7 @@ public:
     std::vector<Breach> of(const Via& via, const Ids& without = {}) const;
     std::vector<Breach> of(const Placement& part, const Ids& without = {}) const; // its pads, print and the room it takes
     std::vector<Breach> of(const Drawing& drawing, const Ids& without = {}) const;
+    std::vector<Breach> of(const BoardHole& hole, const Ids& without = {}) const; // one of the outline
     std::vector<Breach> of(const CopperArea& area, const planar::Area& copper, const Ids& without = {}) const;
     // The same for something of the design where it is, with what is wrong inside a part.
     std::vector<Breach> at(const QUuid& id) const;

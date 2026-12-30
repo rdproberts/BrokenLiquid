@@ -12,11 +12,25 @@ BoardDocument::BoardDocument(QString title, Design initial, QObject* parent)
 void BoardDocument::show(Design design) {
     const LayoutChange change = changesBetween(m_design, design);
     m_design = std::move(design);
+    if (m_form) {
+        m_form->follow();
+    }
     modelReplaced();
     if (!change.isEmpty()) {
         emit layoutChanged(change);
     }
 }
+
+FormDocument& BoardDocument::form() {
+    if (!m_form) {
+        m_form = new FormDocument(*this);
+    }
+    return *m_form;
+}
+
+const QSet<QUuid>& BoardDocument::outside() const { return m_outside.follow(m_design); }
+
+QList<Finding> BoardDocument::problems() const { return m_drawn.findings + formFindings(m_design) + outsideFindings(m_design, outside()); }
 
 const Continuity& BoardDocument::continuity() const {
     m_continuity.follow(m_design);
@@ -30,6 +44,7 @@ const Check& BoardDocument::check() const {
 
 // The nets of a large circuit take a while: with only the layout changed they are what they were.
 Drawn BoardDocument::settled(Design& next) const {
+    followForm(next, &m_design);
     if (!sameCircuit(next, m_design)) {
         return settle(next);
     }
@@ -123,6 +138,8 @@ void BoardDocument::joinUndo(size_t mark, const QString& label) {
 void BoardDocument::regenerate() {
     cancelPreview();
     Design again = m_design;
+    again.form.shape.reset();
+    again.form.worked.reset();
     m_drawn = settle(again);
     show(std::move(again));
 }

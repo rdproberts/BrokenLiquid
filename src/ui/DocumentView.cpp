@@ -241,7 +241,9 @@ Handle(AIS_InteractiveObject) csysMarker(const gp_Ax3& axes, const Bnd_Box& arou
 }
 
 
-SheetCanvas* DocumentView::canvas() const { return m_board ? m_board->canvas() : m_sheets; }
+render::OcctViewer* DocumentView::viewer() const { return m_board && m_board->sketching() ? m_board->sketchView()->viewer() : m_viewer; }
+
+SheetCanvas* DocumentView::canvas() const { return !m_board ? m_sheets : m_board->sketching() ? nullptr : m_board->canvas(); }
 
 QList<SheetCanvas*> DocumentView::canvases() const {
     return m_board ? QList<SheetCanvas*>{m_board->schematic(), m_board->layout()} : m_sheets ? QList<SheetCanvas*>{m_sheets} : QList<SheetCanvas*>{};
@@ -270,7 +272,7 @@ DocumentView::DocumentView(doc::DocumentBase* document, CommandRegistry& registr
         }
         m_corner = new ConfirmCorner(this);
         if (m_board) {
-            connect(m_board, &BoardPage::switched, this, [this] { m_corner->within(m_board->canvas()); });
+            connect(m_board, &BoardPage::switched, this, [this] { m_corner->within(m_board->shown()); });
         }
         return;
     }

@@ -12,6 +12,8 @@
 #include <QByteArray>
 #include <QString>
 
+#include <nlohmann/json_fwd.hpp>
+
 #include <map>
 #include <optional>
 
@@ -43,5 +45,10 @@ struct LoadedPart {
     bool plainText = false; // the file is the plain-text form
 };
 LoadedPart loadPart(const QString& path);
+
+// The plain-text form without a file, for what keeps sketches as a part does: the outline of a circuit board is in the
+// board's file. partText() throws std::runtime_error with the reason.
+nlohmann::json partText(const PartModel& model);
+LoadedPart partFrom(const nlohmann::json& text);
 
 } // namespace bl::doc

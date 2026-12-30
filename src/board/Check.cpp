@@ -455,6 +455,26 @@ struct Check::State {
             classOf.push_back(fallback);
         }
     }
+    std::vector<Item> itemsOf(const BoardHole& h) const {
+        std::vector<Item> all;
+        Item item{.piece = {Piece::Kind::Hole, h.id}, .role = Role::Hole, .layers = allLayers()};
+        item.plated = h.plated;
+        item.shape = h.isSlot() ? planar::Shape(planar::Line{h.from, h.to, h.size / 2}) : planar::Shape(planar::Circle{h.from, h.size / 2});
+        add(all, std::move(item));
+        return all;
+    }
+    std::vector<QUuid> holes;
+    void takeForm(const Form& form) {
+        board = form.shape && !form.shape->board.empty() ? std::optional(form.shape->board) : std::nullopt;
+        for (const QUuid& id : std::exchange(holes, {})) drop(id);
+        if (form.shape) {
+            for (const BoardHole& hole : form.shape->holes) {
+                keep(hole.id, itemsOf(hole));
+                holes.push_back(hole.id);
+            }
+        }
+        setEdge();
+    }
     void setEdge() {
         drop({});
         if (!board) {
@@ -643,6 +663,11 @@ struct Check::State {
             size(found, piece, Rule::TrackMin, bitOf(print.layer), kNoNet, width, at);
         }
     }
+    void sizes(Found& found, const BoardHole& h) const {
+        const auto ask = [&](Rule rule) { size(found, {Piece::Kind::Hole, h.id}, rule, allLayers(), kNoNet, static_cast<double>(h.size), h.from); };
+        ask(h.plated ? Rule::HoleMin : Rule::UnplatedMin);
+        if (h.plated) ask(Rule::HoleMax); // a larger one without plating is milled, as the edge is
+    }
     void sizes(Found& found, const Drawing& d) const { sizes(found, d.print, {Piece::Kind::Drawing, d.id}); }
     void sizes(Found& found, const Placement& p) const {
         for (const PlacedPad& placed : parts.pads(p)) {
@@ -812,6 +837,7 @@ Check& Check::operator=(Check&&) noexcept = default;
 
 void Check::follow(const Design& now) {
     const Design& before = m->parts.design();
+    const bool form = before.form.shape != now.form.shape;
     const bool all = !m->made || !(before.layout.stack == now.layout.stack);
     const bool rules = all || before.circuit.nets.constData() != now.circuit.nets.constData() ||
                        !(before.circuit.classes == now.circuit.classes) || !(before.rules == now.rules);
@@ -853,6 +879,11 @@ void Check::follow(const Design& now) {
     }
     if (all) {
         for (const CopperArea& area : layout.areas) m->know(area.net);
+        m->holes.clear();
+    }
+    if (form || (all && now.form.shape)) {
+        m->takeForm(now.form);
+    } else if (all) {
         m->setEdge();
     }
 }
@@ -874,6 +905,7 @@ std::vector<Breach> Check::of(const Track& track, const Ids& without) const { re
 std::vector<Breach> Check::of(const Via& via, const Ids& without) const { return inOrder(m->breaches(via, without, false)); }
 std::vector<Breach> Check::of(const Placement& part, const Ids& without) const { return inOrder(m->breaches(part, without, false)); }
 std::vector<Breach> Check::of(const Drawing& drawing, const Ids& without) const { return inOrder(m->breaches(drawing, without, false)); }
+std::vector<Breach> Check::of(const BoardHole& hole, const Ids& without) const { return inOrder(m->breaches(hole, without, false)); }
 std::vector<Breach> Check::of(const CopperArea& area, const Area& copper, const Ids& without) const {
     return inOrder(m->breaches(area, copper, without));
 }
@@ -885,6 +917,9 @@ std::vector<Breach> Check::at(const QUuid& id) const {
     if (const auto* part = layout.placements.find(id)) return inOrder(m->breaches(*part, {}, true));
     if (const auto* drawing = layout.drawings.find(id)) return inOrder(m->breaches(*drawing, {}, true));
     if (const auto* area = layout.areas.find(id)) return inOrder(m->breaches(*area, m->filled.value(id), {}));
+    if (const auto shape = m->parts.design().form.shape) {
+        if (const auto* hole = shape->hole(id)) return inOrder(m->breaches(*hole, {}, true));
+    }
     return {};
 }
 

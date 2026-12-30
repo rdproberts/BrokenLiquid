@@ -227,13 +227,17 @@ qt_add_resources(bl_electrical "wires" PREFIX "/" BASE "${CMAKE_SOURCE_DIR}/reso
 bl_add_folder(board bl::electrical bl::planar bl::fabrication)        # board designs: circuit, parts, layout, rules
 file(GLOB board_rules CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/resources/electrical/rules/*.json)
 qt_add_resources(bl_board "board_rules" PREFIX "/" BASE "${CMAKE_SOURCE_DIR}/resources" FILES ${board_rules})
+if(NOT MSVC) # arcs become the same points on every computer: each product and sum is rounded by itself (docs/adr/0017)
+    target_compile_options(bl_board PRIVATE -ffp-contract=off)
+endif()
 
 # --- python: scripts, headless runs --------------------------------------------------------------------
 add_library(bl_python STATIC
     python/Api.cpp           python/Api.h
     python/ApiAssembly.cpp
     python/ApiBoard.cpp      python/ApiBoardPage.h
-    python/ApiBoardNets.cpp  python/ApiParts.cpp
+    python/ApiBoardForm.cpp  python/ApiBoardNets.cpp
+    python/ApiParts.cpp
     python/ApiElectrical.cpp
     python/ApiBoardShape.cpp
     python/ApiRules.cpp

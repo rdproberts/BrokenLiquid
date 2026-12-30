@@ -3,6 +3,7 @@
 #include "board/Numbering.h"
 #include "board/PageEdit.h"
 #include "board/Pieces.h"
+#include "doc/PartModel.h"
 #include "ui/Icons.h"
 
 #include <QInputDialog>
@@ -21,9 +22,10 @@ namespace {
 constexpr int kKindRole = Qt::UserRole + 1;
 constexpr int kIdRole = Qt::UserRole + 2;
 constexpr int kUnitRole = Qt::UserRole + 3; // of a piece that is not placed yet
-constexpr int kPageRole = Qt::UserRole + 4; // of a problem
-enum Kind { Other = 0, Pages, Components, Nets, PageItem, ComponentItem, NetItem, PieceItem, Problems, ProblemItem };
+constexpr int kPageRole = Qt::UserRole + 4; // of a problem; null: it is on none
+enum Kind { Other = 0, Pages, Components, Nets, PageItem, ComponentItem, NetItem, PieceItem, Shape, FormItem, Problems, ProblemItem };
 constexpr int kMostPins = 40; // of a net shown below the tree: a ground has hundreds
+constexpr int kMostProblems = 200;
 
 // The group's own place in the list of what is open, where the others have their id.
 QString keyOf(const QTreeWidgetItem* item) {
@@ -82,8 +84,10 @@ BoardTreePanel::BoardTreePanel(QWidget* parent)
             emit componentPicked(item->data(0, kIdRole).toUuid());
         } else if (kind == NetItem) {
             emit netPicked(item->data(0, kIdRole).toUuid());
-        } else if (kind == ProblemItem) {
+        } else if (kind == ProblemItem && !item->data(0, kPageRole).toUuid().isNull()) {
             emit problemPicked(item->data(0, kPageRole).toUuid(), item->data(0, kIdRole).toUuid());
+        } else if (kind == FormItem || kind == ProblemItem) {
+            emit formPicked(item->data(0, kIdRole).toUuid());
         }
     });
     connect(m_tree, &QTreeWidget::itemDoubleClicked, this, [this](const QTreeWidgetItem* item) {
@@ -91,8 +95,8 @@ BoardTreePanel::BoardTreePanel(QWidget* parent)
         const int kind = item->data(0, kKindRole).toInt();
         if (const int unit = item->data(0, kUnitRole).toInt(); unit > 0) { // the item may go
             QMetaObject::invokeMethod(this, [this, id, unit] { emit pieceRequested(id, unit); }, Qt::QueuedConnection);
-        } else if (kind == ComponentItem || kind == NetItem) {
-            const auto edit = [this, id, kind] { kind == NetItem ? emit netEditRequested(id) : emit componentEditRequested(id); };
+        } else if (kind == ComponentItem || kind == NetItem || kind == FormItem) {
+            const auto edit = [this, id, kind] { kind == NetItem ? emit netEditRequested(id) : kind == FormItem ? emit formEditRequested(id) : emit componentEditRequested(id); };
             QMetaObject::invokeMethod(this, edit, Qt::QueuedConnection);
         }
     });
@@ -116,6 +120,17 @@ void BoardTreePanel::setDocument(board::BoardDocument* document) {
     m_tree->setVisible(m_document != nullptr);
     m_empty->setVisible(m_document == nullptr);
     rebuild();
+}
+
+void BoardTreePanel::showProblems() {
+    for (QTreeWidgetItemIterator it(m_tree); *it; ++it) {
+        if ((*it)->data(0, kKindRole).toInt() == Problems) {
+            (*it)->setExpanded(true);
+            m_tree->setCurrentItem((*it)->child(0));
+            m_tree->scrollToItem((*it)->child(0));
+            return;
+        }
+    }
 }
 
 void BoardTreePanel::select(const QUuid& id) {
@@ -203,18 +218,28 @@ void BoardTreePanel::rebuild() {
         for (const board::NamedNet& net : board::netsByName(circuit)) {
             node(nets, NetItem, net.id, net.name, "tree-net")->setToolTip(0, tr("%n pin(s)", nullptr, net.pins));
         }
-        if (const QList<board::Finding>& findings = m_document->drawn().findings; !findings.isEmpty()) {
+        const board::Design& design = m_document->design();
+        if (design.form.sketches && !design.form.sketches->sketches.empty()) {
+            QTreeWidgetItem* shape = node(root, Shape, {}, tr("Outline and Keep-outs"), "board-outline");
+            for (const doc::SketchFeature& s : design.form.sketches->sketches) {
+                node(shape, FormItem, s.id, s.name, s.id == design.form.outline ? "board-outline" : "board-keep-out");
+            }
+        }
+        if (const QList<board::Finding> found = m_document->problems(); !found.isEmpty()) {
             QHash<QUuid, QUuid> where; // the page of each thing
             for (const board::Page& page : circuit.pages) {
                 for (const QUuid& id : electrical::idsOn(page)) {
                     where.insert(id, page.id);
                 }
             }
-            QTreeWidgetItem* problems = node(root, Problems, {}, tr("Problems (%1)").arg(findings.size()), "tree-problem");
-            for (const board::Finding& finding : findings) {
-                QTreeWidgetItem* item = node(problems, ProblemItem, finding.item, finding.text, "tree-problem");
-                item->setToolTip(0, finding.text);
-                item->setData(0, kPageRole, where.value(finding.item));
+            QTreeWidgetItem* problems = node(root, Problems, {}, tr("Problems (%1)").arg(found.size()), "tree-problem");
+            for (const board::Finding& f : found.first(std::min<qsizetype>(found.size(), kMostProblems))) {
+                QTreeWidgetItem* item = node(problems, ProblemItem, f.item, f.text, "tree-problem");
+                item->setToolTip(0, f.text);
+                item->setData(0, kPageRole, where.value(f.item));
+            }
+            if (found.size() > kMostProblems) {
+                node(problems, Other, {}, tr("and %1 more").arg(found.size() - kMostProblems), "tree-problem");
             }
         }
         root->setExpanded(true);
@@ -319,6 +344,11 @@ void BoardTreePanel::showContextMenu(const QPoint& pos) {
     } else if (kind == NetItem) {
         const QUuid id = item->data(0, kIdRole).toUuid();
         menu.addAction(icon(QStringLiteral("rename-net")), tr("Rename…"), this, [this, id] { emit netEditRequested(id); });
+    } else if (kind == FormItem) {
+        const QUuid id = item->data(0, kIdRole).toUuid();
+        menu.addAction(icon(QStringLiteral("edit-sketch")), tr("Edit Sketch"), this, [this, id] { emit formEditRequested(id); });
+        menu.addSeparator();
+        menu.addAction(icon(QStringLiteral("delete")), tr("Delete"), this, [this, id] { emit formDeleteRequested(id); });
     } else {
         return;
     }

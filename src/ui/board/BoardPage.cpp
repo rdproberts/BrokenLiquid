@@ -1,5 +1,8 @@
 #include "ui/board/BoardPage.h"
 
+#include "render/OcctViewer.h"
+#include "ui/DocumentView.h"
+#include "ui/ViewHud.h"
 #include "ui/board/LayoutPanel.h"
 #include "ui/board/SchematicView.h"
 
@@ -31,10 +34,34 @@ BoardPage::BoardPage(board::BoardDocument* document, QWidget* parent)
 
 bool BoardPage::showsLayout() const { return m_stack->currentIndex() == 1; }
 
+bool BoardPage::sketching() const { return m_sketches && m_stack->currentWidget() == m_sketches; }
+
+QWidget* BoardPage::shown() const { return sketching() ? static_cast<QWidget*>(m_sketches) : canvas(); }
+
+DocumentView* BoardPage::makeSketchView(CommandRegistry& registry) {
+    if (!m_sketches) {
+        const auto view = [](doc::DocumentBase*, QWidget* parent) -> QWidget* { return new render::OcctViewer(parent); };
+        m_sketches = new DocumentView(&m_layout->document()->form(), registry, view, m_stack);
+        m_sketches->hud()->hide(); // that of the board is there
+        m_stack->addWidget(m_sketches);
+    }
+    return m_sketches;
+}
+
+void BoardPage::showSketches(bool on) {
+    if (on == sketching() || (on && !m_sketches)) {
+        return;
+    }
+    m_stack->setCurrentIndex(on ? m_stack->indexOf(m_sketches) : 1);
+    setFocusProxy(on ? static_cast<QWidget*>(m_sketches->viewer()) : canvas());
+    focusProxy()->setFocus();
+    emit switched();
+}
+
 SheetCanvas* BoardPage::canvas() const { return showsLayout() ? static_cast<SheetCanvas*>(m_layout) : m_schematic; }
 
 void BoardPage::showLayout(bool layout) {
-    if (layout == showsLayout()) {
+    if (layout == showsLayout() && !sketching()) {
         return;
     }
     m_stack->setCurrentIndex(layout ? 1 : 0);

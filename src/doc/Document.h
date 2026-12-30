@@ -61,11 +61,14 @@ signals:
     void checkingEdit(const PartModel& next, QString& reason);
     void editRefused(const QString& reason);
 
+protected:
+    // Makes an undo or redo step current, rebuilding it if it is an old one without its shapes.
+    void restore(const PartModel& step);
+    void forgetSteps() { m_history = UndoHistory<PartModel>(); } // for a document whose history somebody else has
+
 private:
     QString m_editError;
     void setModel(PartModel model);
-    // Makes an undo or redo step current, rebuilding it if it is an old one without its shapes.
-    void restore(const PartModel& step);
 
     PartModel m_model;
     UndoHistory<PartModel> m_history;

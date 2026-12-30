@@ -39,7 +39,7 @@ private:
     LayoutView* m_view;
     QGridLayout* m_layers;
     std::vector<LayerRow> m_rows;
-    QCheckBox *m_below, *m_tracks, *m_vias, *m_parts, *m_areas, *m_texts, *m_grid, *m_pads, *m_ends, *m_centres;
+    QCheckBox *m_below, *m_tracks, *m_vias, *m_parts, *m_areas, *m_texts, *m_board, *m_grid, *m_pads, *m_ends, *m_centres;
     QComboBox* m_pitch;
     PanelGroup* m_propertyGroup;
     QLabel *m_title, *m_place;

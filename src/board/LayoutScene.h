@@ -1,21 +1,22 @@
 #pragma once
 
 // The layout of a design, filled into a scene. It follows the design's changes and touches only the shapes that differ. In the
-// scene, tracks, vias, areas, drawings and keep-outs have their own id, and everything a part has on the board has the id of
-// its placement. Copper is in the group of its net.
+// scene, tracks, vias, areas, drawings, keep-outs and the holes of the board have their own id, its edge and cut-outs that of
+// their sketch, and everything a part has on the board has the id of its placement. Copper is in the group of its net.
 
 #include "board/Continuity.h"
 #include "board/LayoutLook.h"
 
 namespace bl::board {
 
-enum class LayoutKind { Track, Via, Part, Area, Drawing, KeepOut };
+enum class LayoutKind { Track, Via, Part, Area, Drawing, KeepOut, Outline, Hole }; // the last two of the board itself
 
 // What clicks and rectangles take.
 struct LayoutFilter {
     bool tracks = true, vias = true, parts = true;
     bool areas = true; // of copper, and keep-outs
     bool texts = true; // and lines
+    bool board = true; // its outline and its holes
 
     bool allows(LayoutKind kind) const;
     bool operator==(const LayoutFilter&) const = default;

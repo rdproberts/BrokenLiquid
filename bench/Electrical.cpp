@@ -323,6 +323,14 @@ add("board.layout-file", "Write and read a board with 50,000 tracks", [](Run& r)
     r.check(back.ok && back.design.layout == design.layout, "The file does not hold the same board");
 });
 
+add("board.outline-edge", "A dimension moves the edge of a board with 2,000 parts and 50,000 tracks, and what is outside now", [](Run& r) {
+    bench::OutlineBoard board(2000, 50'000);
+    const bool before = board.right() && board.document.outside().isEmpty();
+    bool moved = false;
+    r.time([&] { moved = board.moveEdge(-40.0); });
+    r.check(before && moved && board.document.outside().size() > 100 && board.right(), "What is marked as outside is not");
+});
+
 add("board.package-bodies", "3D bodies of 30 kinds of packages, on 500 places", [](Run& r) {
     const auto packages = bench::thirtyPackages();
     std::vector<TopoDS_Shape> placed;

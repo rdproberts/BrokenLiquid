@@ -101,6 +101,7 @@ LayoutChange changesBetween(const Design& before, const Design& now) {
     };
     const Layout &was = before.layout, &is = now.layout;
     change.stack = !(was.stack == is.stack);
+    change.form = before.form.shape != now.form.shape;
     look(was.placements, is.placements, change.placements);
     look(was.tracks, is.tracks, change.tracks);
     look(was.vias, is.vias, change.vias);

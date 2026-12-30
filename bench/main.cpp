@@ -38,6 +38,7 @@
 #include "doc/Fitting.h"
 #include "electrical/SymbolEdit.h"
 #include "bench/LayoutFixture.h"
+#include "bench/OutlineFixture.h"
 #include "bench/RuleFixture.h"
 #include "board/BoardDocument.h"
 #include "board/Continuity.h"

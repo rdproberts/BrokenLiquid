@@ -73,6 +73,7 @@ void MainWindow::registerLayout() {
                 u.system = u.system == UnitSystem::Inch ? UnitSystem::Millimetre : UnitSystem::Inch;
                 setDocumentUnits(u);
             });
+    registerOutline();
 }
 
 void MainWindow::startLayoutTool(bool measure) {
@@ -88,7 +89,9 @@ void MainWindow::updateLayoutCommands() {
                            "board.below", "board.measure", "board.origin", "board.units"}) {
         action(id)->setEnabled(view != nullptr);
     }
-    action("board.layout")->setEnabled(activeBoard() != nullptr);
+    const bool sketching = activeBoard() && m_activeView->board()->sketching();
+    action("board.layout")->setEnabled(activeBoard() && !sketching);
+    updateOutlineCommands();
     action("board.layout")->setChecked(view != nullptr);
     action("board.below")->setChecked(view && view->layout().look().fromBelow);
 }
@@ -98,8 +101,12 @@ void MainWindow::connectLayout(DocumentView* view) {
     LayoutView* layout = page->layout();
     connect(page, &BoardPage::switched, this, [this, view] {
         if (view == m_activeView) {
-            finishCommand(false);
-            m_commandBar->setCurrentTab(activeLayout() ? m_layoutTab : m_boardTab);
+            if (m_command && !m_finishingCommand) { // a sketch that is finished goes back to the layout itself
+                finishCommand(m_command->keepOnInterrupt(), true);
+            }
+            const bool sketching = view->board()->sketching();
+            m_commandBar->setTabVisible(m_sketchTab, sketching);
+            m_commandBar->setCurrentTab(sketching ? m_sketchTab : activeLayout() ? m_layoutTab : m_boardTab);
             updateBoardCommands();
             updateSelectionStatus();
         }
@@ -118,8 +125,11 @@ void MainWindow::connectLayout(DocumentView* view) {
     connect(layout, &SheetCanvas::editRequested, this, [this, layout](const QUuid& id) {
         if (const board::Placement* part = layout->document()->design().layout.placements.find(id)) {
             editOnBoard(part->component);
+        } else {
+            editForm(id);
         }
     });
+    connect(layout, &SheetCanvas::deleteRequested, this, &MainWindow::eraseForm);
 }
 
 void MainWindow::layoutSelectionChanged() {
@@ -151,6 +161,7 @@ void MainWindow::showLayoutMenu(const QPoint& global) {
     if (view->selection().size() == 1 && view->layout().layout().kindOf(view->selection().front()) == board::LayoutKind::Part) {
         add({"board.edit"});
     }
+    addOutlineMenu(menu);
     add({"view.fit", "view.zoomArea"});
     add({"board.layers.all", "board.layers.top", "board.layers.bottom", "board.layers.copper", "board.below"});
     add({"board.measure", "board.origin", "board.units"});

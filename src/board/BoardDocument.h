@@ -3,6 +3,7 @@
 // An open board design: named, undoable changes, and its nets worked out after each.
 
 #include "board/Check.h"
+#include "board/FormDocument.h"
 #include "board/Parts.h"
 #include "doc/DocumentBase.h"
 
@@ -25,6 +26,11 @@ public:
     // Which copper of the layout touches, and what is still open. Brought up to date when it is asked for.
     const Continuity& continuity() const;
     const Check& check() const; // what may lie where, likewise
+    const QSet<QUuid>& outside() const; // what is not wholly on the board, likewise: see Outside
+    QList<Finding> problems() const; // what is drawn but cannot be, in the circuit and in the outline, and what is outside
+
+    // The outline and the keep-outs as a document of sketches. It is there as long as this one.
+    FormDocument& form();
 
     // Runs `change` on a copy. If it returns true and changed what the design is made of, the nets are worked out and the
     // copy becomes current, with an undo entry named `label`. Returns whether it applied.
@@ -73,6 +79,8 @@ private:
     std::optional<Design> m_before;
     mutable Continuity m_continuity;
     mutable Check m_check;
+    mutable Outside m_outside;
+    FormDocument* m_form = nullptr; // a child, once somebody asks for it
 };
 
 } // namespace bl::board

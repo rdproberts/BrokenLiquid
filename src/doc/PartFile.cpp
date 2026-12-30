@@ -390,6 +390,7 @@ TopoDS_Shape shapeFrom(const QByteArray& bytes) {
 
 // A plain-text part file as the entries its ZIP form would have; nullopt if `path` is not one (it
 // does not start with "{"). Throws when it starts like one but is damaged.
+std::map<QString, QByteArray> entriesOfText(const json& text);
 std::optional<std::map<QString, QByteArray>> plainTextEntries(const QString& path) {
     QFile file(path);
     if (!file.open(QIODevice::ReadOnly)) {
@@ -399,7 +400,9 @@ std::optional<std::map<QString, QByteArray>> plainTextEntries(const QString& pat
     if (!start.startsWith('{')) {
         return std::nullopt;
     }
-    const json text = json::parse(file.readAll().toStdString());
+    return entriesOfText(json::parse(file.readAll().toStdString()));
+}
+std::map<QString, QByteArray> entriesOfText(const json& text) {
     std::map<QString, QByteArray> entries;
     json manifest = json::object();
     for (const char* key : {"format", "type", "schema", "app", "build"}) {
@@ -454,6 +457,10 @@ kernel::PieceMarks marksFrom(const json& feature) {
     return marks;
 }
 
+// With `written` the plain text goes there, and nothing to a file.
+bool write(const PartModel& part, const QString& path, QString* error, const QByteArray& thumbnail, bool plainText, bool withBuild,
+           json* written);
+
 } // namespace
 
 nlohmann::json pointRecord(const ConnectionParams& params) {
@@ -465,6 +472,22 @@ nlohmann::json pointRecord(const ConnectionParams& params) {
 ConnectionParams readPointRecord(const nlohmann::json& record) { return connectionFrom(record); }
 
 bool savePart(const PartModel& part, const QString& path, QString* error, const QByteArray& thumbnail, bool plainText, bool withBuild) {
+    return write(part, path, error, thumbnail, plainText, withBuild, nullptr);
+}
+
+nlohmann::json partText(const PartModel& part) {
+    json text;
+    QString error;
+    if (!write(part, {}, &error, {}, true, false, &text)) {
+        throw std::runtime_error(error.toStdString());
+    }
+    return text;
+}
+
+namespace {
+
+bool write(const PartModel& part, const QString& path, QString* error, const QByteArray& thumbnail, bool plainText, bool withBuild,
+           json* written) {
     std::optional<PartModel> base;
     if (const auto* row = configuration(part, part.activeConfiguration); row && !row->cells.empty()) {
         base.emplace(part);
@@ -1419,6 +1442,10 @@ bool savePart(const PartModel& part, const QString& path, QString* error, const 
         if (!files.empty()) {
             text["files"] = files;
         }
+        if (written) {
+            *written = std::move(text);
+            return true;
+        }
         if (!writeFileSafely(path, QByteArray::fromStdString(text.dump(2) + "\n"), error)) {
             return false;
         }
@@ -1445,6 +1472,10 @@ bool savePart(const PartModel& part, const QString& path, QString* error, const 
     return savePoints(m, path, error);
 }
 
+LoadedPart read(std::map<QString, QByteArray> archive, const QString& path, bool plainText);
+
+} // namespace
+
 std::optional<std::map<QString, QByteArray>> readPartEntries(const QString& path) {
     try {
         if (std::optional<std::map<QString, QByteArray>> text = plainTextEntries(path)) {
@@ -1465,7 +1496,7 @@ LoadedPart loadPart(const QString& path) {
         out.error = QObject::tr("%1 could not be read: %2").arg(QFileInfo(path).fileName(), readProblem(e));
         return out;
     }
-    out.plainText = archive.has_value();
+    const bool plainText = archive.has_value();
     QString damaged;
     if (!archive) {
         archive = readArchive(path, &damaged);
@@ -1474,9 +1505,19 @@ LoadedPart loadPart(const QString& path) {
         out.error = !damaged.isEmpty() ? damaged : QObject::tr("%1 is not a BrokenLiquid part file.").arg(QFileInfo(path).fileName());
         return out;
     }
+    return read(std::move(*archive), path, plainText);
+}
+
+LoadedPart partFrom(const nlohmann::json& text) { return read(entriesOfText(text), {}, true); }
+
+namespace {
+
+LoadedPart read(std::map<QString, QByteArray> archive, const QString& path, bool plainText) {
+    LoadedPart out;
+    out.plainText = plainText;
     const auto entry = [&archive](const QString& name) {
-        const auto it = archive->find(name);
-        return it == archive->end() ? QByteArray() : it->second;
+        const auto it = archive.find(name);
+        return it == archive.end() ? QByteArray() : it->second;
     };
     try {
         const json manifest = json::parse(entry(QStringLiteral("manifest.json")).toStdString());
@@ -2371,7 +2412,7 @@ LoadedPart loadPart(const QString& path) {
         if (model.contains("addons")) {
             m.addonData = model.at("addons").dump();
         }
-        for (const auto& [name, bytes] : *archive) {
+        for (const auto& [name, bytes] : archive) {
             if (name.startsWith(QLatin1String("addons/"))) {
                 m.addonFiles.emplace_back(name, bytes);
             }
@@ -2386,5 +2427,7 @@ LoadedPart loadPart(const QString& path) {
     }
     return out;
 }
+
+} // namespace
 
 } // namespace bl::doc

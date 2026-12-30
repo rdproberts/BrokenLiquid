@@ -1,6 +1,8 @@
 #include "ui/board/LayoutView.h"
 
+#include "board/FormEdit.h"
 #include "core/Settings.h"
+#include "ui/Theme.h"
 
 #include <QMouseEvent>
 
@@ -34,7 +36,7 @@ LayoutView::LayoutView(board::BoardDocument* document, QWidget* parent) : SheetC
     m_owner.changeLook([&](board::Look& look) { board::readLook(settings.get("board.layers", nlohmann::json::object()), look); });
     const auto flag = [&](const char* key, bool& value) { value = settings.get<bool>(key, value); };
     flag("board.take.tracks", m_owner.filter.tracks), flag("board.take.vias", m_owner.filter.vias), flag("board.take.parts", m_owner.filter.parts);
-    flag("board.take.areas", m_owner.filter.areas), flag("board.take.texts", m_owner.filter.texts);
+    flag("board.take.areas", m_owner.filter.areas), flag("board.take.texts", m_owner.filter.texts), flag("board.take.outline", m_owner.filter.board);
     flag("board.snap.grid", m_owner.snapping.grid), flag("board.snap.pads", m_owner.snapping.pads), flag("board.snap.ends", m_owner.snapping.ends);
     flag("board.snap.centres", m_owner.snapping.centres);
     m_owner.snapping.pitch = std::clamp<planar::Length>(settings.get<planar::Length>("board.snap.pitch", m_owner.snapping.pitch), 1'000, 100 * planar::kPerMm);
@@ -52,6 +54,7 @@ LayoutView::LayoutView(board::BoardDocument* document, QWidget* parent) : SheetC
 
 void LayoutView::follow() {
     m_behind = false;
+    m_owner.alarm = colorBlindSafe() ? QColor(230, 159, 0) : QColor(255, 92, 72);
     m_owner.follow();
     setGrid(m_owner.snapping.grid ? planar::toMm(m_owner.snapping.pitch) : 0.0);
     rebuild();
@@ -66,6 +69,7 @@ void LayoutView::keep() {
     settings.set("board.take.parts", m_owner.filter.parts);
     settings.set("board.take.areas", m_owner.filter.areas);
     settings.set("board.take.texts", m_owner.filter.texts);
+    settings.set("board.take.outline", m_owner.filter.board);
     settings.set("board.snap.grid", m_owner.snapping.grid);
     settings.set("board.snap.pads", m_owner.snapping.pads);
     settings.set("board.snap.ends", m_owner.snapping.ends);
@@ -126,7 +130,11 @@ bool LayoutView::reveal(const QUuid& component) {
 
 void LayoutView::setProperty(const board::Property& property, const QVariant& value) {
     QString why;
-    document()->transact(tr("Change %1").arg(property.label), [&](board::Design& design) { return board::setProperty(design, selected(), property.key, value, &why); });
+    if (board::isFormProperty(property.key)) {
+        board::setFormProperty(*document(), selected(), property.key, value, &why);
+    } else {
+        document()->transact(tr("Change %1").arg(property.label), [&](board::Design& design) { return board::setProperty(design, selected(), property.key, value, &why); });
+    }
     if (!why.isEmpty()) {
         emit said(why);
         emit contentsChanged(); // the box shows again what it is

@@ -8,7 +8,6 @@
 
 #include <algorithm>
 #include <cmath>
-#include <map>
 #include <numbers>
 
 namespace bl::board {
@@ -125,70 +124,19 @@ void addOutline(const QList<Point>& outline, bool closed, double spacing, const 
     }
 }
 
-// What the lines of the outline go round, when all of them join.
-planar::Area boardWithin(const Layout& layout) {
-    std::vector<std::vector<Point>> ways;
-    std::vector<planar::Ring> rings;
-    for (const Drawing& d : layout.drawings) {
-        if (d.print.layer.kind != LayerKind::Outline) {
-            continue;
-        }
-        if (const auto* line = std::get_if<PrintLine>(&d.print.shape)) {
-            ways.push_back({line->from, line->to});
-        } else if (const auto* area = std::get_if<PrintArea>(&d.print.shape)) {
-            rings.push_back(ringOf(area->outline));
-        } else if (const auto* arc = std::get_if<PrintArc>(&d.print.shape)) {
-            const int steps = std::max(2, static_cast<int>(std::ceil(std::abs(arc->sweep) / 5.0)));
-            std::vector<Point> way;
-            for (int i = 0; i <= steps; ++i) {
-                way.push_back(arc->centre + planar::turned({arc->radius, 0}, arc->from + arc->sweep * i / steps));
-            }
-            if (std::abs(arc->sweep) >= 360.0) {
-                way.pop_back();
-                rings.push_back(std::move(way));
-            } else {
-                ways.push_back(std::move(way));
-            }
-        }
+Figure figureOf(const FormLine& line) {
+    if (!line.centre) {
+        return Stroke{line.from, line.to, 0};
     }
-    std::multimap<Point, std::size_t> ends;
-    for (std::size_t i = 0; i < ways.size(); ++i) {
-        ends.emplace(ways[i].front(), i);
-        ends.emplace(ways[i].back(), i);
+    // The whole turn, or the way from one end to the other.
+    const Point a = line.from - *line.centre, b = line.to - *line.centre;
+    double sweep = std::atan2(static_cast<double>(b.y), static_cast<double>(b.x)) - std::atan2(static_cast<double>(a.y), static_cast<double>(a.x));
+    if (line.clockwise) {
+        sweep = sweep >= 0.0 ? sweep - 2.0 * std::numbers::pi : sweep;
+    } else {
+        sweep = sweep <= 0.0 ? sweep + 2.0 * std::numbers::pi : sweep;
     }
-    std::vector<bool> used(ways.size());
-    const auto near = [&](Point p) { // ends of arcs are rounded
-        for (auto it = ends.lower_bound({p.x - 1000, -planar::kLimit}); it != ends.end() && it->first.x <= p.x + 1000; ++it) {
-            if (!used[it->second] && std::abs(it->first.y - p.y) <= 1000) {
-                return static_cast<int>(it->second);
-            }
-        }
-        return -1;
-    };
-    for (std::size_t i = 0; i < ways.size(); ++i) {
-        if (used[i]) {
-            continue;
-        }
-        used[i] = true;
-        planar::Ring ring(ways[i].begin(), ways[i].end() - 1);
-        Point end = ways[i].back();
-        for (int next = near(end); next >= 0; next = near(end)) {
-            std::vector<Point>& way = ways[static_cast<std::size_t>(next)];
-            used[static_cast<std::size_t>(next)] = true;
-            const Point front = way.front() - end;
-            if (std::max(std::abs(front.x), std::abs(front.y)) > 1000) {
-                std::ranges::reverse(way);
-            }
-            ring.insert(ring.end(), way.begin(), way.end() - 1);
-            end = way.back();
-        }
-        const Point gap = end - ring.front();
-        if (std::max(std::abs(gap.x), std::abs(gap.y)) > 1000) {
-            return {}; // open: nobody knows what is board
-        }
-        rings.push_back(std::move(ring));
-    }
-    return rings.empty() ? planar::Area() : planar::Area::clean(rings);
+    return Bend{*line.centre, line.from, sweep, 0};
 }
 
 double lengthOf(Point way) { return std::hypot(static_cast<double>(way.x), static_cast<double>(way.y)); }
@@ -203,6 +151,8 @@ bool LayoutFilter::allows(LayoutKind kind) const {
     case LayoutKind::Area:
     case LayoutKind::KeepOut: return areas;
     case LayoutKind::Drawing: return texts;
+    case LayoutKind::Outline:
+    case LayoutKind::Hole: return board;
     }
     return false;
 }
@@ -295,7 +245,64 @@ std::vector<LayoutScene::Tagged> LayoutScene::shapesOf(LayoutKind kind, const QU
         break;
     case LayoutKind::KeepOut:
         if (const KeepOut* k = layout.keepOuts.find(id)) {
-            addOutline(k->outline, true, 1.0, [&](Figure f) { add(sceneLayer(Extra::KeepOuts), std::move(f)); });
+            // Ring by ring: `outline` also has the way from one to the next (see oneOutline()).
+            const planar::Ring all = ringOf(k->outline);
+            std::vector<std::vector<drawing::P2>> loops;
+            Bounds box;
+            if (all.size() > 2) {
+                const planar::Area area(all);
+                for (const planar::Ring& ring : area.rings()) {
+                    addOutline({ring.begin(), ring.end()}, true, 0.0, [&](Figure f) { add(sceneLayer(Extra::KeepOuts), std::move(f)); });
+                    auto& loop = loops.emplace_back();
+                    for (const Point p : ring) {
+                        loop.push_back({planar::toMm(p.x), planar::toMm(p.y)});
+                        box.add(p);
+                    }
+                }
+            }
+            const double spacing = box.empty() ? 1.0 : std::max(1.0, planar::toMm(std::max(box.high.x - box.low.x, box.high.y - box.low.y)) / 100.0);
+            for (const drawing::Curve2& c : drawing::hatch(loops, std::numbers::pi / 4, spacing)) {
+                add(sceneLayer(Extra::KeepOuts), Stroke{{planar::fromMm(c.a.x), planar::fromMm(c.a.y)}, {planar::fromMm(c.b.x), planar::fromMm(c.b.y)}, 0});
+            }
+        }
+        break;
+    case LayoutKind::Outline: // in thin lines, whether it closes or not; its holes have ids of their own
+        if (const auto shape = design().form.shape; shape && shape->sketch == id) {
+            for (const FormLoop& loop : shape->loops) {
+                if (loop.kind != FormLoop::Kind::Hole) {
+                    for (const FormLine& line : loop.lines) {
+                        add(sceneLayer(Layer{LayerKind::Outline}), figureOf(line));
+                    }
+                }
+            }
+            for (const FormLine& line : shape->loose) {
+                add(sceneLayer(Layer{LayerKind::Outline}), figureOf(line));
+            }
+        }
+        break;
+    case LayoutKind::Hole:
+        if (const auto shape = design().form.shape) {
+            if (const BoardHole* hole = shape->hole(id)) {
+                add(sceneLayer(Extra::Holes), Stroke{hole->from, hole->to, hole->size});
+                const auto rim = [&](Length grown) {
+                    const Length half = hole->size / 2 + grown;
+                    if (!hole->isSlot()) {
+                        add(sceneLayer(Layer{LayerKind::Outline}), Bend{hole->from, hole->from + Point{half, 0}, 2.0 * std::numbers::pi, 0});
+                        return;
+                    }
+                    const Point way = hole->to - hole->from;
+                    const double scale = static_cast<double>(half) / lengthOf(way);
+                    const Point side{std::llround(-static_cast<double>(way.y) * scale), std::llround(static_cast<double>(way.x) * scale)};
+                    add(sceneLayer(Layer{LayerKind::Outline}), Bend{hole->from, hole->from + side, std::numbers::pi, 0});
+                    add(sceneLayer(Layer{LayerKind::Outline}), Bend{hole->to, hole->to - side, std::numbers::pi, 0});
+                    add(sceneLayer(Layer{LayerKind::Outline}), Stroke{hole->from + side, hole->to + side, 0});
+                    add(sceneLayer(Layer{LayerKind::Outline}), Stroke{hole->from - side, hole->to - side, 0});
+                };
+                rim(0);
+                if (hole->plated) { // a second line for the copper in it
+                    rim(-std::min<Length>(150'000, hole->size / 6));
+                }
+            }
         }
         break;
     }
@@ -343,8 +350,8 @@ std::size_t LayoutScene::put(LayoutKind kind, const QUuid& id) {
 
 std::size_t LayoutScene::putBase() {
     std::vector<Tagged> shapes;
-    if (const planar::Area board = boardWithin(design().layout); !board.empty()) {
-        shapes.push_back({Shape{{}, {}, sceneLayer(Extra::Base), Filled{board.rings()}}, {}});
+    if (const auto shape = design().form.shape; shape && !shape->board.empty()) {
+        shapes.push_back({Shape{{}, {}, sceneLayer(Extra::Base), Filled{shape->board.rings()}}, {}});
     }
     return put(m_base, std::move(shapes));
 }
@@ -375,16 +382,26 @@ std::size_t LayoutScene::follow(const Design& now) {
             }
         }
     }
-    bool edge = m_empty;
-    for (const QUuid& id : change.drawings) {
-        for (const Layout* layout : {&design().layout, &next}) {
-            const Drawing* d = layout->drawings.find(id);
-            edge = edge || (d && d->print.layer.kind == LayerKind::Outline);
+    QSet<QUuid> outlines, holes; // before and now
+    if (m_empty || change.form) {
+        for (const auto& shape : {design().form.shape, now.form.shape}) {
+            if (shape) {
+                outlines.insert(shape->sketch);
+                for (const BoardHole& hole : shape->holes) {
+                    holes.insert(hole.id);
+                }
+            }
         }
     }
     m_parts.follow(now);
     m_empty = false;
-    std::size_t count = edge ? putBase() : 0;
+    std::size_t count = outlines.isEmpty() ? 0 : putBase();
+    for (const QUuid& id : outlines) {
+        count += put(LayoutKind::Outline, id);
+    }
+    for (const QUuid& id : holes) {
+        count += put(LayoutKind::Hole, id);
+    }
     const auto each = [&](LayoutKind kind, const std::vector<QUuid>& ids) {
         for (const QUuid& id : ids) {
             count += put(kind, id);
