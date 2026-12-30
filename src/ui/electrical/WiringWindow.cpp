@@ -1,4 +1,6 @@
 #include "assembly/AssemblyRebuild.h"
+#include "assembly/AssemblyDocument.h"
+#include <algorithm>
 #include "core/Settings.h"
 #include "electrical/WiringDocument.h"
 #include "electrical/ConnectionTable.h"
@@ -193,6 +195,7 @@ void MainWindow::runConnectionTableDemo() {
 
 void MainWindow::registerElectrical() {
     registerRouteCuts();
+    registerRouteCable();
     registerDocumentView(kElectricalType, {wiringPage, {}, {}, {}});
     m_registry->add({"file.new.electrical", tr("New Wiring Project"), tr("Start a wiring project (preview)"), "new-electrical"},
                     [this] {
@@ -234,7 +237,16 @@ void MainWindow::registerElectrical() {
 
 void MainWindow::showElectrical() {
     auto* d = wiring(activeView());
-    const bool offer = d || Settings::global().get<bool>("ui.previewElectrical", false);
+    auto* part = activeDocument();
+    const bool harness = part && (part->model().routeCount || !part->model().connections.empty());
+    const auto* assembly = activeAssembly();
+    const bool connections = assembly && std::ranges::any_of(assembly->model().components, [](const auto& c) {
+        return c.part && !c.suppressed && (!c.part->connections.empty() || c.part->routeCount);
+    });
+    const bool offer = d || harness || connections || Settings::global().get<bool>("ui.previewElectrical", false);
+    auto* route = m_registry->action("electrical.route");
+    route->setVisible(offer);
+    route->setEnabled(part || activeAssembly());
     auto* create = m_registry->action(QStringLiteral("file.new.electrical"));
     const bool changed = create->isVisible() != offer;
     create->setVisible(offer);
@@ -248,7 +260,7 @@ void MainWindow::showElectrical() {
     if (offer && m_electricalTab < 0) {
         m_electricalTab = m_commandBar->addTab(tr("Electrical"));
         m_commandBar->addGroup(m_electricalTab, {"file.new.electrical", "electrical.device", "electrical.link"});
-        m_commandBar->addGroup(m_electricalTab, {"electrical.symbol"});
+        m_commandBar->addGroup(m_electricalTab, {"electrical.route", "electrical.symbol"});
     }
     m_commandBar->setTabVisible(m_electricalTab, offer);
     if (d && !m_wiringTree) {

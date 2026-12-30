@@ -3,6 +3,7 @@
 #include "assembly/Context.h"
 #include "doc/Rebuild.h"
 #include "doc/Route.h"
+#include "electrical/RouteDraft.h"
 #include "route/Path.h"
 
 namespace bl::bench {
@@ -231,6 +232,22 @@ inline bool rebuildHarness(assembly::AssemblyModel& a) {
     const auto& f = m.features.front();
     return m.bodies.size() == 1 && f.routed && f.routed->ways.size() == 40 &&
            f.routed->paths.value(f.route->segments.front().id)->length > 100;
+}
+
+inline electrical::RouteDraft cableDraft() {
+    electrical::RouteDraft d;
+    d.choose(QStringLiteral("UL 1007 24 AWG"), 40);
+    for (int i = 0; i <= 10; ++i) d.points.emplace_back().node.at.SetX(40. * i);
+    return d;
+}
+
+inline bool moveCablePoint(electrical::RouteDraft& d) {
+    for (int frame = 1; frame <= 30; ++frame) {
+        if (!d.drag(5, {200, .5 * frame, 0})) return false;
+        const auto path = d.preview();
+        if (!(path.length > 400) || path.polyline(.1).size() < 3) return false;
+    }
+    return d.wires.size() == 40 && d.points[5].node.at.Y() == 15;
 }
 
 } // namespace bl::bench

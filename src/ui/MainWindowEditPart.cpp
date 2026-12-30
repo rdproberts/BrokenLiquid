@@ -370,9 +370,11 @@ void MainWindow::editComponent(QUuid id, bool create) {
     bar->setObjectName(QStringLiteral("PartInAssembly"));
     bar->setMovable(false);
     auto* scene = new Surroundings(m_activeView, a, id, bar);
-    auto* current = m_activeView.data();
+    m_activeView->setProperty("harnessOwner", id);
+    QPointer<DocumentView> current = m_activeView;
     connect(m_documents, &QTabWidget::currentChanged, bar, [this, current, scene, bar] {
         if (m_documents->currentWidget() != current) {
+            if (current) current->setProperty("harnessOwner", QVariant{});
             scene->clear();
             bar->hide();
             bar->deleteLater();

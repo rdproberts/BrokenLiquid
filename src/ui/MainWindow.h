@@ -360,6 +360,9 @@ private:
     void registerRouteCuts();
     void updateRouteCuts();
     void editRouteCuts();
+    void registerRouteCable();
+    void startRouteCable(QUuid edit = {});
+    void runRouteCableDemo(bool bare);
     void runConnectionTableDemo();
     void showElectrical();
     void setElectricalUnits(const Units& units);

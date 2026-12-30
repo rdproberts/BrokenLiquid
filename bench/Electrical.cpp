@@ -431,6 +431,13 @@ add("route.cut-list", "Group 50 routed wire cuts into the assembly parts list", 
             "Expected 50 cuts of 306 mm");
 });
 
+add("route.cable-drag", "Move a guide and fit 30 previews of a 40-wire bundle", [](Run& r) {
+    auto draft = bench::cableDraft();
+    bool followed = false;
+    r.time([&] { followed = bench::moveCablePoint(draft); });
+    r.check(followed, "The draft did not follow the point");
+}, 1000.0);
+
 add("route.leads", "Move one clip among 50 routes with five clips each", [](Run& r) {
     auto m = bench::leads();
     r.time([&] { bench::shiftClip(m); });

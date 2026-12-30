@@ -180,6 +180,7 @@
         @{ Files = '^src/ui/board/'; Areas = 'board' }
         @{ Files = '^src/ui/electrical/RouteBranchesWindow\.'; Areas = 'route' }
         @{ Files = '^src/ui/electrical/RouteCutWindow\.'; Areas = 'route', 'electrical' }
+        @{ Files = '^src/ui/electrical/RouteCommand\.'; Areas = 'route', 'electrical', 'assembly' }
         @{ Files = '^src/ui/electrical/(CanvasPage|WiringWindow|Connection(Grid|Import)|SymbolEditor|SymbolCanvas|PinTableDialog)\.'; Areas = 'electrical' }
         @{ Files = '^src/ui/(electrical/FittingPanel|StandardPartCommand)\.'; Areas = 'standard', 'electrical' }
         @{ Files = '^src/ui/'; Areas = @() }

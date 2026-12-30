@@ -1283,7 +1283,7 @@ void MainWindow::buildMenus() {
                  "features.clip-point"});
     addAll(insert->addMenu(tr("Curves")), {"features.helix", "features.spiral", "features.projected-curve",
                                           "features.intersection-curve"});
-    addAll(insert, {nullptr, "insert.body", "route.branches", nullptr, "board.fromFile", "board.insert", "board.reload",
+    addAll(insert, {nullptr, "insert.body", "electrical.route", "route.branches", nullptr, "board.fromFile", "board.insert", "board.reload",
                     "board.openings", "board.bosses", "board.areas", "board.outline", "board.idf", nullptr, "assembly.insert", "assembly.standard", "assembly.mate", "assembly.pattern", "assembly.mirror", "assembly.explode", nullptr, "sketch.sketch",
                     "features.equations", "features.references", nullptr});
     QMenu* sheetViews = insert->addMenu(tr("Drawing View"));
@@ -2681,6 +2681,8 @@ void MainWindow::editFeature(const QUuid& id) {
         startCommand(std::make_unique<CsysCommand>(*this, id));
     } else if (f->type == doc::FeatureType::Connection) {
         startCommand(std::make_unique<ConnectionCommand>(*this, f->connection.kind, id));
+    } else if (f->type == doc::FeatureType::Route) {
+        startRouteCable(id);
     } else if (f->type == doc::FeatureType::SplitBody || f->type == doc::FeatureType::SplitFace ||
                f->type == doc::FeatureType::Scale) {
         startCommand(std::make_unique<SplitScaleCommand>(*this, f->type, id));
@@ -4209,6 +4211,10 @@ void MainWindow::runDemo(const QString& demo) {
     }
     if (demo == QLatin1String("wire-cuts")) {
         runScriptDemo(QStringLiteral("python-file:") + QFileInfo("tests/electrical/wire_cuts.py").absoluteFilePath());
+        return;
+    }
+    if (demo == QLatin1String("route-cable") || demo == QLatin1String("route-bare")) {
+        runRouteCableDemo(demo == QLatin1String("route-bare"));
         return;
     }
     if (demo == QLatin1String("board-openings")) {
