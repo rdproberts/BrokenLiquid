@@ -1,3 +1,39 @@
+def case_step_board():
+    folder = FOLDER
+    plate = bl.new_part()
+    plate.box(60, 40, 1.6)
+    plate.save(folder + "plate.blpart")
+    plug = bl.new_part()
+    plug.cylinder(6, 8)
+    plug.save(folder + "socket.blpart")
+    source = bl.new_assembly()
+    source.insert(plate)
+    contact = source.insert(plug, at=(12, 8, 1.6))
+    contact.name = "J1"
+    path = folder + "sample.step"
+    source.export(path)
+    a = bl.new_assembly()
+    c = a.insert_board(path)
+    row, = c.board_parts
+    assert row["model"] and not row["guessed"] and row["reference"] == "J1", row
+    assert row["at"] == (12, 8), row
+    assert c.changes() == []
+    contact.position = (15, 8, 1.6)
+    contact.rotate("Z", 90)
+    source.export(path)
+    changes = c.reload()
+    assert changes == ["J1 moved 3 mm", "J1 turned 90°"], changes
+    contact.name = "Socket"
+    source.export(path)
+    assert any("Guessed match" in line for line in c.reload())
+    assert c.board_parts[0]["guessed"]
+    part = bl.new_part()
+    refused(part.board_from_file, path, plate=99)
+    assert not part.bodies
+    part.board_from_file(path, plate=1, parts=False)
+    assert len(part.bodies) == 1
+
+
 def case_linked_board():
     path = FOLDER + "input.board_pcb"
     text = """(board_pcb (version 20240108) (general (thickness 1.6))

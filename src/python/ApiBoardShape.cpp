@@ -73,7 +73,7 @@ struct Input {
 } // namespace
 
 board::Snapshot importBoard(const py::object& path, bool parts, double minimum, bool bottomUp,
-                            const py::dict& heights, const py::object& models, double height, bool vias) {
+                            const py::dict& heights, const py::object& models, double height, bool vias, int plate) {
     try {
         doc::BoardOptions options;
         options.withParts = parts;
@@ -81,6 +81,7 @@ board::Snapshot importBoard(const py::object& path, bool parts, double minimum, 
         options.defaultHeight = planar::fromMm(finite(height, "Part height"));
         options.bottomUp = bottomUp;
         options.vias = vias;
+        options.plate = plate;
         if (!models.is_none()) options.modelFolder = u8(pathOf(models));
         for (auto entry : heights) {
             options.heights[entry.first.cast<std::string>()] =
@@ -103,7 +104,7 @@ py::list boardParts(const doc::PartModel& model, const QUuid& id) {
             result.append(py::dict("reference"_a = p.reference, "value"_a = p.value, "kind"_a = p.kind,
                                    "at"_a = py::make_tuple(planar::toMm(p.at.x), planar::toMm(p.at.y)),
                                    "angle"_a = p.angle, "bottom"_a = p.bottom, "height"_a = planar::toMm(p.height),
-                                   "pins"_a = pins, "model"_a = !p.body.empty()));
+                                   "pins"_a = pins, "model"_a = !p.body.empty(), "guessed"_a = p.guessed));
         }
     }
     return result;
@@ -159,7 +160,7 @@ void defineBoardReload(py::class_<PyFeature>& feature) {
     .def_property_readonly("board_parts", [](const PyFeature& f) {
         f.get();
         return boardParts(f.part.part().model(), f.id);
-    }, "Board placements with reference, value, kind, at, angle, bottom, height, model and (number, net) pins.")
+    }, "Board placements with reference, guessed, value, kind, at, angle, bottom, height, model and (number, net) pins.")
     .def_property_readonly("board_status", [](const PyFeature& f) {
         const auto& entry = f.get();
         return entry.board ? u8(board::sourceStatus(*entry.board)) : std::string{};
@@ -260,14 +261,17 @@ void defineBoardShape(py::class_<PyPart, PyDocument>& cls,
        "Omit base for the nearest parallel support below the first hole. Check the trial diameter and screw size.");
     cls.def("board_from_file", [add](const PyPart& part, const py::object& path, bool parts, double minimum,
                                     bool bottom, const py::dict& heights, const py::object& models, double height,
-                                    bool vias) {
+                                    bool vias, int plate) {
         doc::Feature f;
         f.type = doc::FeatureType::Board;
-        f.board = importBoard(path, parts, minimum, bottom, heights, models, height, vias);
+        f.board = importBoard(path, parts, minimum, bottom, heights, models, height, vias, plate);
         return add(part, std::move(f), "");
     }, "path"_a, py::kw_only(), "parts"_a=true, "minimum_height"_a=0., "bottom_up"_a=false,
        "heights"_a=py::dict(), "models"_a=py::none(), "height"_a=2., "vias"_a=false,
-       "Read a board into a linked feature. Set parts=False for the plate alone. Give a STEP models folder "
+       "plate"_a=0,
+       "Read an open board file or STEP board into a linked feature. For STEP, plate=0 detects the plate or "
+       "reports the candidate solid numbers. Pass one to choose it. Check board_parts for guessed references. "
+       "Set parts=False for the plate alone. For an open board file give a STEP models folder "
        "and estimated box heights in mm by footprint kind. height is the fallback estimate. "
        "vias=True drills them too.");
     cls.def("board", [add](const PyPart& part, const py::sequence& outline, py::object thickness,
