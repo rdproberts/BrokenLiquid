@@ -1,6 +1,7 @@
 #include "ui/MainWindow.h"
 
 #include "board/BoardImport.h"
+#include "board/StepBoard.h"
 #include "board/read/BoardFile.h"
 #include "core/Settings.h"
 #include "ui/AssemblyTreePanel.h"
@@ -14,6 +15,7 @@
 #include <QFileSystemWatcher>
 #include <QFormLayout>
 #include <QHeaderView>
+#include <QInputDialog>
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
@@ -42,7 +44,9 @@ bool optionsFor(QWidget* parent, const QString& file, doc::BoardOptions& options
     auto* vias = new QCheckBox(MainWindow::tr("Drill the vias"), &window);
     vias->setToolTip(MainWindow::tr("Hundreds of small holes make the board slow to turn. Leave them out for a housing."));
     form->addRow(parts, flip);
-    form->addRow(vias);
+    const bool step = board::isStepBoard(file);
+    if (!step) form->addRow(vias);
+    else vias->hide();
     const auto height = [&](int64_t nm, double minimum) {
         auto* field = new QDoubleSpinBox(&window);
         field->setDecimals(3);
@@ -54,6 +58,23 @@ bool optionsFor(QWidget* parent, const QString& file, doc::BoardOptions& options
     };
     auto* minimum = height(0, 0);
     form->addRow(MainWindow::tr("Leave out parts below"), minimum);
+    const auto confirm = [&] {
+        auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
+        QObject::connect(buttons, &QDialogButtonBox::accepted, &window, &QDialog::accept);
+        QObject::connect(buttons, &QDialogButtonBox::rejected, &window, &QDialog::reject);
+        form->addRow(buttons);
+        if (window.exec() != QDialog::Accepted) return false;
+        options.withParts = parts->isChecked();
+        options.bottomUp = flip->isChecked();
+        options.minimumHeight = planar::fromMm(minimum->value());
+        return true;
+    };
+    if (step) {
+        auto* note = new QLabel(MainWindow::tr("STEP solids keep their shapes. Check the parts marked as guessed."));
+        note->setWordWrap(true);
+        form->addRow(note);
+        return confirm();
+    }
     auto* folder = new QLineEdit(QString::fromStdString(settings.get<std::string>("boards.models", "")));
     auto* choose = new QPushButton(MainWindow::tr("Browse…"));
     auto* browse = new QHBoxLayout;
@@ -84,16 +105,9 @@ bool optionsFor(QWidget* parent, const QString& file, doc::BoardOptions& options
     }
     form->addRow(new QLabel(MainWindow::tr("A part without a STEP model is a box around its pads, as high as given here.")));
     form->addRow(table);
-    auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
-    QObject::connect(buttons, &QDialogButtonBox::accepted, &window, &QDialog::accept);
-    QObject::connect(buttons, &QDialogButtonBox::rejected, &window, &QDialog::reject);
-    form->addRow(buttons);
     window.resize(520, 400);
-    if (window.exec() != QDialog::Accepted) return false;
-    options.withParts = parts->isChecked();
-    options.bottomUp = flip->isChecked();
+    if (!confirm()) return false;
     options.vias = vias->isChecked();
-    options.minimumHeight = planar::fromMm(minimum->value());
     options.modelFolder = folder->text().trimmed().toStdString();
     for (const auto& [name, field] : fields) options.heights[name] = planar::fromMm(field->value());
     return true;
@@ -115,6 +129,19 @@ board::Progress progressFor(QProgressDialog& dialog) {
         if (!done) dialog.setRange(0, count + 1);
         if (done % 10 == 0 || done == count) dialog.setValue(done);
     };
+}
+
+board::Snapshot withPlate(QWidget* parent, QProgressDialog& progress, const auto& read) {
+    try {
+        return read(0);
+    } catch (const board::ChoosePlate& choice) {
+        progress.reset();
+        const auto label = QInputDialog::getItem(parent, MainWindow::tr("Choose Board Plate"),
+                                                 MainWindow::tr("Which solid is the plate?"),
+                                                 choice.choices, 0, false);
+        if (label.isEmpty()) return {};
+        return read(label.section('.', 0, 0).toInt());
+    }
 }
 
 bool review(QWidget* parent, const doc::BoardShape& board) {
@@ -209,7 +236,7 @@ void MainWindow::boardFromFile(bool insert) {
     if (insert ? !activeAssembly() : !activeDocument()) return;
     finishCommand(false);
     const auto file = QFileDialog::getOpenFileName(this, tr("Board from File"), {},
-                                                  tr("Board files (*_pcb);;All files (*)"));
+                                                  tr("Board files (*_pcb *.step *.stp);;STEP (*.step *.stp);;All files (*)"));
     if (file.isEmpty()) return;
     try {
         doc::BoardOptions options;
@@ -221,7 +248,11 @@ void MainWindow::boardFromFile(bool insert) {
             if (target.isEmpty()) return;
         }
         QProgressDialog progress(this);
-        auto snapshot = board::fromFile(file, options, progressFor(progress));
+        auto snapshot = withPlate(this, progress, [&](int plate) {
+            options.plate = plate;
+            return board::fromFile(file, options, progressFor(progress));
+        });
+        if (!snapshot) return;
         progress.setLabelText(tr("Building board…"));
         if (insert) {
             board::saveBoardPart(snapshot, target);
@@ -232,7 +263,8 @@ void MainWindow::boardFromFile(bool insert) {
             progress.close();
             m_registry->trigger("view.fit");
         }
-        remember(options);
+        if (!board::isStepBoard(file)) remember(options);
+        else if (!board::messages(*snapshot).empty()) showStatus(board::messages(*snapshot).join(' '), 15000);
     } catch (const std::exception& e) {
         QMessageBox::warning(this, tr("Board from File"), QString::fromUtf8(e.what()));
     }
@@ -269,7 +301,10 @@ void MainWindow::reloadBoard() {
         board::Assemblies open;
         for (auto* v : views()) if (v->assembly()) open.push_back(&v->assembly()->model());
         QProgressDialog progress(this);
-        const auto snapshot = board::previewReload(*model, id, open, progressFor(progress));
+        const auto snapshot = withPlate(this, progress, [&](int plate) {
+            return board::previewReload(*model, id, open, progressFor(progress), plate);
+        });
+        if (!snapshot) return;
         progress.close();
         if (!review(this, *snapshot)) return;
         if (assembly) {

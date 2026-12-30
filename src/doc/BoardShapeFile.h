@@ -36,17 +36,19 @@ inline void from_json(const nlohmann::json& j, BoardShape::Area& a) {
     if (j.contains("height")) a.height = j.at("height").get<int64_t>();
 }
 
-NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(BoardOptions, withParts, bottomUp, vias, minimumHeight, defaultHeight, heights, modelFolder)
+NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(BoardOptions, withParts, bottomUp, vias, minimumHeight,
+                                                defaultHeight, heights, modelFolder, plate)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(BoardLink, path, checksum, modified, options, messages)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(BoardShape::Hole, name, at, diameter, plated, sourceId, reference, owner)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(BoardShape::Pin, number, signal, at)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(BoardShape::Placement, reference, value, at, angle, bottom,
-                                               height, low, high, body, pins, sourceId, kind, key)
+                                               height, low, high, body, pins, sourceId, kind, key, guessed)
 
 inline void to_json(nlohmann::json& j, const BoardShape& board) {
     j = {{"outline", board.outline}, {"cutouts", board.cutouts}, {"thickness", board.thickness},
          {"holes", board.holes}, {"placements", board.placements}, {"areas", board.areas}};
     if (board.link) j["link"] = *board.link;
+    if (!board.plateFaces.empty()) j["plateFaces"] = board.plateFaces;
 }
 
 inline void from_json(const nlohmann::json& j, BoardShape& board) {
@@ -57,6 +59,7 @@ inline void from_json(const nlohmann::json& j, BoardShape& board) {
     j.at("placements").get_to(board.placements);
     j.at("areas").get_to(board.areas);
     if (j.contains("link")) board.link = j.at("link").get<BoardLink>();
+    if (j.contains("plateFaces")) j.at("plateFaces").get_to(board.plateFaces);
 }
 
 inline QString boardModelFile(const QUuid& feature, size_t index) {

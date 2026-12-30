@@ -1,4 +1,5 @@
 #include "board/BoardImport.h"
+#include "board/StepBoard.h"
 
 #include "assembly/AssemblyModel.h"
 #include "doc/BoardFit.h"
@@ -171,11 +172,14 @@ const doc::Feature& linkedBoard(const doc::PartModel& part, const QUuid& id) {
     refuse(QObject::tr("Choose a Board feature made from a file."));
 }
 
-Snapshot previewReload(const doc::PartModel& part, const QUuid& id, const Assemblies& open, Progress progress) {
+Snapshot previewReload(const doc::PartModel& part, const QUuid& id, const Assemblies& open, Progress progress, int plate) {
     const auto& f = linkedBoard(part, id);
     const auto& before = *f.board;
-    auto after = std::make_shared<BoardShape>(*fromFile(q(before.link->path), before.link->options, progress));
+    auto options = before.link->options;
+    if (plate) options.plate = plate;
+    auto after = std::make_shared<BoardShape>(*fromFile(q(before.link->path), options, progress));
     QStringList lines, parts, holes;
+    if (!after->plateFaces.empty()) matchStepBoard(before, *after, lines);
     Lost lost;
     std::set<string> used{"top", "bottom"};
     for (const auto& hole : before.holes) used.insert(hole.name);

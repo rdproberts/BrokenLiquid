@@ -436,7 +436,8 @@ QTreeWidgetItem* FeatureTreePanel::historyItem(const doc::Feature& f, QTreeWidge
         for (const auto& p : f.board->placements) {
             auto* child = new QTreeWidgetItem(item);
             const auto id = doc::boardPartId(f.id, p.identity());
-            const auto ref = QString::fromStdString(p.reference);
+            auto ref = QString::fromStdString(p.reference);
+            if (p.guessed) ref = tr("%1 (guessed)").arg(ref);
             child->setText(0, p.value.empty() ? ref : tr("%1 · %2").arg(ref, QString::fromStdString(p.value)));
             child->setIcon(0, icon(QStringLiteral("tree-body"), ref));
             child->setToolTip(0, p.bottom ? tr("Bottom of the board") : tr("Top of the board"));

@@ -20,6 +20,7 @@ struct BoardOptions {
     int64_t minimumHeight = 0, defaultHeight = 2'000'000;
     std::map<std::string, int64_t> heights;
     std::string modelFolder;
+    int plate = 0; // STEP solid number, starting at one. Zero chooses by supports.
 };
 
 struct BoardLink {
@@ -61,6 +62,7 @@ struct BoardShape {
         std::string body;
         std::vector<Pin> pins;
         std::string sourceId, kind, key;
+        bool guessed = false;
         const std::string& identity() const { return key.empty() ? reference : key; }
     };
     struct Area {
@@ -77,6 +79,9 @@ struct BoardShape {
     std::vector<Area> areas;
     std::map<std::string, TopoDS_Shape> models; // optional solids in local millimetres, by body name
     std::optional<BoardLink> link;
+    // A STEP plate retains the supplied solid, including rebates and any fused parts.
+    // Its face roles are in traversal order. Hole indices take their names after matching.
+    std::vector<std::string> plateFaces;
 };
 
 struct Feature;

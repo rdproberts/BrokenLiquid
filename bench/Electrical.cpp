@@ -423,6 +423,15 @@ add("board.housing", "Move a board with a linked opening and two mounting bosses
     r.check(model.followed(), "The opening and fixing bosses must follow the board");
 });
 
+add("board.step", "Read and build a STEP board with 300 parts", [](Run& r) {
+    QTemporaryDir dir;
+    const auto file = dir.filePath("panel.step");
+    bench::writeStepBoard(file);
+    doc::Document part(doc::DocumentType::Part, "Card");
+    r.time([&] { board::applyBoard(part, board::fromFile(file)); });
+    r.check(bench::stepBoardCorrect(part.model()), "The STEP plate or its 300 placements were lost");
+});
+
 add("board.reload", "Read, compare and reload a linked board with 500 parts", [](Run& r) {
     QTemporaryDir dir;
     bench::LinkedBoard board(dir.filePath("parts.board_pcb"));

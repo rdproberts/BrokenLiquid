@@ -1,4 +1,5 @@
 #include "board/BoardImport.h"
+#include "board/StepBoard.h"
 
 #include "board/read/BoardFile.h"
 #include "kernel/Import.h"
@@ -201,8 +202,6 @@ Snapshot fromFile(const QString& path, const doc::BoardOptions& options, Progres
     if (!file.open(QIODevice::ReadOnly)) refuse(QObject::tr("Cannot read %1. %2").arg(path, file.errorString()));
     if (file.size() > kLargest) refuse(QObject::tr("The board file is larger than 128 MiB."));
     const auto bytes = file.readAll();
-    const auto source = read::readBoard({bytes.constData(), size_t(bytes.size())});
-    if (!source.thickness || *source.thickness <= 0) refuse(QObject::tr("Give the board a thickness in its file."));
     if (options.defaultHeight <= 0 || options.minimumHeight < 0 ||
         std::ranges::any_of(options.heights, [](const auto& v) { return v.second <= 0; })) {
         refuse(QObject::tr("Check the part heights and the minimum height."));
@@ -211,6 +210,12 @@ Snapshot fromFile(const QString& path, const doc::BoardOptions& options, Progres
     const QFileInfo info(file);
     result->link = doc::BoardLink{info.absoluteFilePath().toStdString(), digest(bytes),
                                   info.lastModified().toMSecsSinceEpoch(), options};
+    if (isStepBoard(path)) {
+        readStepBoard(*result, progress);
+        return result;
+    }
+    const auto source = read::readBoard({bytes.constData(), size_t(bytes.size())});
+    if (!source.thickness || *source.thickness <= 0) refuse(QObject::tr("Give the board a thickness in its file."));
     result->thickness = *source.thickness;
     std::set<string> edges, names{"top", "bottom"}; // of holes and parts together
     int index = 0;

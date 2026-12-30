@@ -248,7 +248,20 @@ void buildBoard(Feature& f, BuildState& state) {
                 QObject::tr("Give each board model a name without ^ and a solid body."));
     }
     Profile profile;
-    state.bodies.push_back({f.body, f.id, profile.plate(board, key)});
+    if (board.plateFaces.empty()) {
+        state.bodies.push_back({f.body, f.id, profile.plate(board, key)});
+    } else {
+        kernel::NamedShape plate;
+        plate.shape = board.models.at("plate");
+        size_t index = 0;
+        for (TopExp_Explorer it(plate.shape, TopAbs_FACE); it.More(); it.Next()) {
+            auto role = board.plateFaces.at(index++);
+            if (role.starts_with("hole:")) role = board.holes.at(std::stoul(role.substr(5))).name;
+            plate.add(TopoDS::Face(it.Current()), key + role);
+        }
+        require(index == board.plateFaces.size(), QObject::tr("Check the stored faces of the board plate."));
+        state.bodies.push_back({f.body, f.id, std::move(plate)});
+    }
     state.bodies.back().color = QColor(0x2f, 0x7d, 0x55);
     std::map<std::tuple<planar::Point, planar::Point, int64_t>, kernel::NamedShape> boxes;
     std::map<std::string, kernel::NamedShape> models;
