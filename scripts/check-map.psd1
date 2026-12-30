@@ -131,7 +131,7 @@
         @{ Files = '^src/doc/(HoleTables|ThreadTables)\.'; Areas = 'model', 'holes', 'standard' }
         @{ Files = '^src/doc/(Configurations|Equations)\.'; Areas = 'model', 'equations', 'files' }
         @{ Files = '^src/doc/(Connection|FindPins|PointFile)\.'; Areas = 'model', 'electrical' }
-        @{ Files = '^src/doc/Route(File)?\.'; Areas = 'model', 'route', 'files', 'assembly' }
+        @{ Files = '^src/doc/Route(File|Branches)?\.'; Areas = 'model', 'route', 'files', 'assembly' }
         @{ Files = '^src/doc/Fitting(Table)?\.'; Areas = 'model', 'standard', 'files', 'electrical' }
         @{ Files = '^src/doc/Board(Shape(File)?|Fit)\.'; Areas = 'model', 'board', 'files', 'assembly' }
         @{ Files = '^src/doc/Csv\.'; Areas = 'equations', 'electrical' }
@@ -178,6 +178,7 @@
         @{ Files = '^src/(render|app)/'; Areas = 'view' }
         @{ Files = '^src/ui/(DocumentView|MainWindowBench)\.'; Areas = 'app' }
         @{ Files = '^src/ui/board/'; Areas = 'board' }
+        @{ Files = '^src/ui/electrical/RouteBranchesWindow\.'; Areas = 'route' }
         @{ Files = '^src/ui/electrical/(CanvasPage|WiringWindow|Connection(Grid|Import)|SymbolEditor|SymbolCanvas|PinTableDialog)\.'; Areas = 'electrical' }
         @{ Files = '^src/ui/(electrical/FittingPanel|StandardPartCommand)\.'; Areas = 'standard', 'electrical' }
         @{ Files = '^src/ui/'; Areas = @() }

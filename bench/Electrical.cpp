@@ -405,6 +405,18 @@ add("electrical.signals", "Move one end and find signals for 5,000 wires", [](Ru
     r.check(bench::runsJoined(project, result), "The two runs did not join or the spare pin stayed connected");
 });
 
+add("route.branches-drag", "Move the clip of a 40-wire harness for 30 frames", [](Run& r) {
+    const auto a = bench::branchedHarness();
+    bool ok = false;
+    r.time([&] { ok = bench::dragHarness(a); });
+    r.check(ok, "A branch vanished while dragging");
+}, 1000.0);
+add("route.branches-build", "Refit a 40-wire harness on releasing a clip", [](Run& r) {
+    auto a = bench::branchedHarness();
+    bool ok = false;
+    r.time([&] { ok = bench::rebuildHarness(a); });
+    r.check(ok, "The harness did not follow the clip");
+});
 add("route.lid", "Refit 200 wires after a terminal strip moves", [](Run& r) {
     auto a = bench::wiredLid();
     r.time([&] { bench::openLid(a); });

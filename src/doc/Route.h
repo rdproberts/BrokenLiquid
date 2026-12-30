@@ -18,6 +18,9 @@ struct RouteNode {
     std::optional<gp_Dir> direction;
     double straight = 0;
     QString pinName; // last known, to match a renumbered replacement
+    QString spliceKind;
+    double spliceLength = 0;
+    std::vector<std::pair<QUuid, QUuid>> pairs; // original continuations for removing a splice
 };
 
 struct RouteWire {
@@ -44,6 +47,12 @@ struct RouteGraph {
 struct BuiltRoute {
     QMap<QUuid, std::shared_ptr<const route::Path>> paths;
     QMap<QUuid, RouteNode> nodes;
+    struct Way {
+        std::vector<QUuid> segments, ends; // one more end than segments, in travel order
+        double length = 0, offsetError = 0;
+    };
+    QMap<QUuid, Way> ways;
+    QMap<QUuid, double> diameters;
     struct Finish {
         std::optional<QColor> colour;
         std::vector<std::pair<kernel::FaceRef, QColor>> stripes;

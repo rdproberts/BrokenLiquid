@@ -1,6 +1,38 @@
 w = "UL 1007 24 AWG"
 
 
+def case_route_branches():
+    p = bl.new_part()
+    run = p.route((0, 0, 0), (200, 0, 0), [w, w], bend_radius=8, smooth=False)
+    ids = [a["id"] for a in run.wire_paths]
+    run.route_branch(0, .5, 0, (145, 75, 0))
+    assert [s["wires"] for s in run.route_segments] == [[0, 1], [1], [0]]
+    assert run.route_nodes[2]["kind"] == "junction"
+    run.slide_junction(2, 0, .2)
+    same(run.route_nodes[2]["point"][0], 80)
+    p.undo()
+    same(run.route_nodes[2]["point"][0], 100)
+    refused(run.route_splice, 0, .5, "Crimp", 120)
+    refused(run.route_branch, 0, .25, 8, (30, 40, 0))
+    assert len(run.route_nodes) == 4
+    run.route_splice(0, .5, "Crimp", 12)
+    assert len(run.wire_paths) == 4
+    refused(run.add_route_wire, w, 0, 1)
+    assert len(run.wire_paths) == 4
+    run.remove_splice(4)
+    assert [a["id"] for a in run.wire_paths] == ids
+    run.add_route_wire(w, 0, 1)
+    assert run.wire_paths[2]["segments"] == [0, 1]
+    run.separate_run(0, 2, (50, 18, 0))
+    assert run.wire_paths[2]["segments"] == [3, 1]
+    run.join_runs(0, 3)
+    assert run.wire_paths[2]["segments"] == [0, 1]
+    run.change_route_wire(2, "YSLY-OZ 2 x 0.5 mm²")
+    assert run.route_segments[1]["diameter"] > 4.8
+    run.route_junction(1, .5)
+    assert len(run.route_segments) == 4
+
+
 def case_route_edit():
     p = bl.new_part()
     a = p.connection_point((0, 0, 0), "X", last=(0, 0, -2), per_row=2)
