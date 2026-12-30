@@ -174,6 +174,14 @@ void ConnectionCommand::buildPanel() {
             m_params.largest = mm;
             preview();
         });
+    } else {
+        auto* allowance = wires->addLength(tr("Insertion allowance"), m_params.allowance, units);
+        allowance->setRange(0, 1e5);
+        allowance->setToolTip(tr("Extra wire inside this connector, beyond the pin position"));
+        connect(allowance, &LengthField::valueChanged, this, [this](double mm) {
+            m_params.allowance = mm;
+            preview();
+        });
     }
     m_building = false;
     updateBoxes();
@@ -250,6 +258,7 @@ void ConnectionCommand::findPins(bool demo) {
     const auto use = [&](int i, const std::vector<int>& omit, bool flip) {
         m_params = groups[size_t(i)].take(omit, flip, saved.order);
         m_params.straight = saved.straight;
+        m_params.allowance = saved.allowance;
         m_params.firstNumber = saved.firstNumber;
         m_params.beside = saved.beside;
         m_params.pins = saved.pins; // names and signals go by the count

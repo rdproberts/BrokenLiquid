@@ -46,6 +46,10 @@ MassSummary massOf(const Component& component, bool stock) {
     TopoDS_Compound all;
     builder.MakeCompound(all);
     for (const doc::Body& b : component.part->bodies) {
+        if (!stock) {
+            const auto* maker = component.part->feature(b.feature);
+            if (maker && maker->routed) continue;
+        }
         if (b.visible && !b.shape.IsNull() && (stock || !b.stock)) {
             builder.Add(all, b.shape);
         }

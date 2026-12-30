@@ -357,6 +357,9 @@ private:
     void openViewModel(const QUuid& view);
     void runDrawingDemo(const QString& demo);
     void registerElectrical();
+    void registerRouteCuts();
+    void updateRouteCuts();
+    void editRouteCuts();
     void runConnectionTableDemo();
     void showElectrical();
     void setElectricalUnits(const Units& units);

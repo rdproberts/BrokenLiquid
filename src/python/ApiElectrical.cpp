@@ -1,4 +1,5 @@
 #include "python/Api.h"
+#include "python/ApiCuts.h"
 
 #include "assembly/AssemblyRebuild.h"
 #include "electrical/WiringDocument.h"
@@ -259,6 +260,20 @@ void defineElectrical(py::module_& m) {
             d.edit(QStringLiteral("Add Cable"), [&](Project& p) { p.cables.append(c); });
             return key(c.id);
         }, "tag"_a, "cores"_a, "Group wire ids in core order and return the cable id.")
+        .def("set_cut_defaults", [](const PyElectrical& d, const py::kwargs& args) {
+            auto options = cutOptions(d.project().cuts, args, d.get().units());
+            d.edit(QStringLiteral("Cut defaults"), [&](Project& p) { p.cuts = options; });
+        }, "Set project defaults for start and end insertion lengths, slack percent, step and moving. None clears a field.")
+        .def("apply_cut_defaults", [](const PyElectrical& d, const PyPart& harness) {
+            auto options = defaultsOf(harness);
+            options.project = d.project().id;
+            options.snapshot = d.project().cuts;
+            useCuts(harness, options);
+        }, "harness"_a, "Apply or refresh this project's cut settings in a harness part. Local overrides are kept.")
+        .def("cuts_current", [](const PyElectrical& d, const PyPart& harness) {
+            const auto options = defaultsOf(harness);
+            return options.project == d.project().id && options.snapshot == d.project().cuts;
+        }, "harness"_a, "Whether the harness has this project's latest cut settings.")
         .def("add_harness", [](const PyElectrical& d, const std::string& name, const std::vector<std::string>& wires) {
             Harness h;
             h.name = q(name);

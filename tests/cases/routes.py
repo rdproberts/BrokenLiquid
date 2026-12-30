@@ -33,6 +33,39 @@ def case_route_branches():
     assert len(run.route_segments) == 4
 
 
+def case_wire_cuts():
+    project = bl.new_electrical()
+    project.set_cut_defaults(slack=10, step="0.25 in")
+    part = bl.new_part("in")
+    a = part.connection_point((0, 0, 0), "X", allowance="0.25 in")
+    run = part.route(a, (101.6, 0, 0), [w, w])
+    same(run.length, 203.2)
+    assert run.tightest is None
+    project.apply_cut_defaults(part)
+    assert project.cuts_current(part)
+    same(run.cut_length, 2 * 120.65)
+    part.set_cut_defaults(slack=0)
+    same(run.cut_length, 2 * 107.95)
+    run.set_cut(1, start=0, end=2, step=.1)
+    same(run.cuts[1]["cut_length"], 103.6)
+    refused(run.set_cut, step=0)
+    refused(run.set_cut, end=-1)
+    refused(run.set_cut, wire=2, moving=True)
+    refused(project.set_cut_defaults, slack=-5)
+    part.undo()
+    same(run.cut_length, 2 * 107.95)
+    part.set_cut_defaults(slack=None)
+    same(run.cut_length, 2 * 120.65)
+    project.set_cut_defaults(slack=5)
+    assert not project.cuts_current(part)
+    project.apply_cut_defaults(part)
+    same(run.cut_length, 2 * 114.3)
+    cable = part.route((0, 30, 0), (200, 30, 0), "YSLY-OZ 2 x 0.5 mm²")
+    same(cable.cuts[0]["required"], 28.8)
+    cable.set_cut(moving=True)
+    same(cable.cuts[0]["required"], 72)
+
+
 def case_route_edit():
     p = bl.new_part()
     a = p.connection_point((0, 0, 0), "X", last=(0, 0, -2), per_row=2)

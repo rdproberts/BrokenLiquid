@@ -2,6 +2,7 @@
 
 #include "assembly/Mass.h"
 #include "doc/Weld.h"
+#include "doc/Route.h"
 
 #include <QDir>
 #include <QFileInfo>
@@ -89,7 +90,29 @@ enum class ByLength { Nothing, Stock, Everything };
 ByLength addPartLengths(const Component& c, const std::vector<QUuid>& path, std::vector<BomItem>& items,
                         QMap<QString, size_t>& index) {
     const auto& part = *c.part;
+    bool routed = false;
+    for (const auto& f : part.features) {
+        if (!f.routed || !f.route) continue;
+        for (const auto& wire : f.route->wires) {
+            auto type = wire.name.isEmpty() ? QObject::tr("Wire") : wire.name;
+            if (wire.colour) type += " " + wire.colour->name();
+            if (wire.stripe) type += "/" + wire.stripe->name();
+            addLength({type, QObject::tr("Cut wire or cable"), f.routed->cuts.value(wire.id).cutLength},
+                      items, index, path);
+            routed = true;
+        }
+    }
+    const auto rest = [&](bool welds) {
+        for (const auto& b : part.bodies) {
+            if (!b.visible || b.shape.IsNull() || (welds && b.stock)) continue;
+            const auto* maker = part.feature(b.feature);
+            if (!maker || !maker->routed) return ByLength::Stock;
+        }
+        return ByLength::Everything;
+    };
     const auto text = property(part.properties, QStringLiteral("bomlength"));
+    if (routed && text.compare(QLatin1String("cut list"), Qt::CaseInsensitive) != 0)
+        return rest(false);
     if (text.isEmpty()) {
         return ByLength::Nothing;
     }
@@ -109,9 +132,7 @@ ByLength addPartLengths(const Component& c, const std::vector<QUuid>& path, std:
                 addLength({name, {}, row.length}, items, index, path, part.material.name, {}, stock);
             }
         }
-        const bool rest = std::ranges::any_of(
-            part.bodies, [](const doc::Body& b) { return !b.stock && b.visible && !b.shape.IsNull(); });
-        return rows.empty() ? ByLength::Nothing : rest ? ByLength::Stock : ByLength::Everything;
+        return rows.empty() && !routed ? ByLength::Nothing : rest(true);
     }
     const auto length = units::parseLength(text.toStdString(), part.units);
     if (!length || !(*length > 0) || !std::isfinite(*length)) {

@@ -1,4 +1,5 @@
 #include "electrical/Project.h"
+#include "doc/RouteFile.h"
 
 #include "electrical/Json.h"
 
@@ -170,6 +171,7 @@ nlohmann::json toJson(const Project& p) {
            {"tagCounters", counters(p.tagCounters)}, {"numberCounters", counters(p.numberCounters)}};
     j["units"] = {{"system", units::systemName(p.units.system)}, {"decimals", p.units.decimals},
                   {"angleDecimals", p.units.angleDecimals}};
+    if (p.cuts != route::CutOptions{}) j["cuts"] = doc::cutJson(p.cuts);
     j["symbols"] = list(p.symbols, [](const Symbol& s) { return toJson(s); });
     j["wireTypes"] = list(p.types.wires, wireType);
     j["cableTypes"] = list(p.types.cables, cableType);
@@ -209,6 +211,7 @@ nlohmann::json toJson(const Project& p) {
 Project projectFrom(const nlohmann::json& j) {
     if (integer(need(j, "schema")) != schema) refuse("This wiring project uses an unknown schema.");
     Project p;
+    if (j.contains("cuts")) p.cuts = doc::readCut(j.at("cuts"));
     if (j.contains("units")) {
         const auto& u = j.at("units");
         p.units.system = units::systemFromName(value<std::string>(u, "system", "mm")).value_or(UnitSystem::Millimetre);

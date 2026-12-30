@@ -192,6 +192,7 @@ void MainWindow::runConnectionTableDemo() {
 }
 
 void MainWindow::registerElectrical() {
+    registerRouteCuts();
     registerDocumentView(kElectricalType, {wiringPage, {}, {}, {}});
     m_registry->add({"file.new.electrical", tr("New Wiring Project"), tr("Start a wiring project (preview)"), "new-electrical"},
                     [this] {

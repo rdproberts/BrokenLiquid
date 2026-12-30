@@ -14,7 +14,7 @@ namespace {
 bool sameModel(const PartModel& a, const PartModel& b) {
     if (a.external != b.external || a.configurations != b.configurations ||
         a.activeConfiguration != b.activeConfiguration || a.scene != b.scene ||
-        a.scan != b.scan) {
+        a.scan != b.scan || a.routeDefaults != b.routeDefaults) {
         return false;
     }
     if (a.units != b.units || a.material != b.material || a.color != b.color || a.properties != b.properties || a.importCount != b.importCount || a.bodies.size() != b.bodies.size() ||

@@ -76,7 +76,7 @@ std::optional<BuiltConnection> connectionOf(const ConnectionParams& p, const Bui
         return std::nullopt;
     };
     const bool clip = p.kind == ConnectionKind::Clip;
-    if (!(p.straight >= 0.0) || !(p.largest >= 0.0)) {
+    if (!(p.straight >= 0.0) || !(p.largest >= 0.0) || !(p.allowance >= 0.0 && std::isfinite(p.allowance))) {
         return fail(tr("Lengths cannot be negative."));
     }
     QString reason;
@@ -100,6 +100,7 @@ std::optional<BuiltConnection> connectionOf(const ConnectionParams& p, const Bui
     built.kind = p.kind;
     built.axes = gp_Ax3(*first, *out, gp_Dir(y.Crossed(gp_Vec(*out))));
     built.straight = p.straight;
+    built.allowance = p.allowance;
     if (clip) {
         built.largest = p.largest;
         return built;

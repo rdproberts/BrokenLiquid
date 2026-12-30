@@ -14,6 +14,7 @@ inline doc::PartModel leads(int count = 50) {
         auto graph = std::make_shared<doc::RouteGraph>();
         auto& wire = graph->wires.emplace_back();
         wire.diameter = 2;
+        wire.name = QStringLiteral("Lead");
         auto& segment = graph->segments.emplace_back();
         segment.wires.push_back(wire.id);
         segment.radius = 5;
@@ -44,6 +45,12 @@ inline doc::PartModel leads(int count = 50) {
     }
     doc::rebuild(m);
     return m;
+}
+
+inline assembly::AssemblyModel cutHarness() {
+    assembly::AssemblyModel model;
+    model.components.emplace_back().part = std::make_shared<doc::PartModel>(leads());
+    return model;
 }
 
 inline void shiftClip(doc::PartModel& m) {

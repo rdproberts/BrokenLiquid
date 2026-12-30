@@ -4873,7 +4873,7 @@ void buildOne(PartModel& m, Feature& f, int index, BuildState& next) {
     switch (f.type) {
     case FeatureType::Board: buildBoard(f, next); break;
     case FeatureType::Openings: buildOpenings(f, next); break;
-    case FeatureType::Route: buildRoute(f, next); break;
+    case FeatureType::Route: buildRoute(f, next, m.routeDefaults.get()); break;
     case FeatureType::Fitting: buildFitting(f, next); break;
     case FeatureType::Import: buildImport(f, next); break;
     case FeatureType::Sketch: buildSketch(m, f, next); break;
@@ -5058,7 +5058,7 @@ void rebuild(PartModel& m, const PartModel* previous) {
         while (k < n && k < previous->features.size() && k < limit) {
             const Feature& a = m.features[k];
             const Feature& b = previous->features[k];
-            if (!a.sameInput(b) || !b.after ||
+            if (!a.sameInput(b) || !b.after || (a.route && m.routeDefaults != previous->routeDefaults) ||
                 (a.type == FeatureType::Sketch && !sameSketchInput(m.sketch(a.id), previous->sketch(b.id)))) {
                 break;
             }

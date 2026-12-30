@@ -169,7 +169,7 @@
         @{ Files = '^src/python/ApiRendering\.'; Areas = 'python', 'view' }
         @{ Files = '^src/python/Api(Board|BoardShape|Layout|Library|Rules)\.'; Areas = 'python', 'board' }
         @{ Files = '^src/python/Api(Connection|Electrical|Symbol)\.'; Areas = 'python', 'electrical' }
-        @{ Files = '^src/python/ApiRoute\.'; Areas = 'python', 'route', 'assembly' }
+        @{ Files = '^src/python/Api(Route|Cuts)\.'; Areas = 'python', 'route', 'assembly' }
         @{ Files = '^src/python/ApiPart\.'; Areas = 'python', 'solids', 'rounds', 'sweeps', 'patterns', 'holes', 'surfaces', 'faces' }
         @{ Files = '^src/(python|cli)/'; Areas = 'python', 'assistant' }
         @{ Files = '^src/(mcp|assistant)/'; Areas = 'assistant' }
@@ -179,6 +179,7 @@
         @{ Files = '^src/ui/(DocumentView|MainWindowBench)\.'; Areas = 'app' }
         @{ Files = '^src/ui/board/'; Areas = 'board' }
         @{ Files = '^src/ui/electrical/RouteBranchesWindow\.'; Areas = 'route' }
+        @{ Files = '^src/ui/electrical/RouteCutWindow\.'; Areas = 'route', 'electrical' }
         @{ Files = '^src/ui/electrical/(CanvasPage|WiringWindow|Connection(Grid|Import)|SymbolEditor|SymbolCanvas|PinTableDialog)\.'; Areas = 'electrical' }
         @{ Files = '^src/ui/(electrical/FittingPanel|StandardPartCommand)\.'; Areas = 'standard', 'electrical' }
         @{ Files = '^src/ui/'; Areas = @() }

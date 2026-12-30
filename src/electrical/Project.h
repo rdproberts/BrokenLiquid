@@ -3,6 +3,7 @@
 #include "core/Units.h"
 #include "electrical/Symbol.h"
 #include "electrical/WireTypes.h"
+#include "route/Cut.h"
 
 #include <QHash>
 #include <QMap>
@@ -88,6 +89,7 @@ struct Project {
     WireLibrary types;
     QMap<QString, int> tagCounters, numberCounters;
     Units units;
+    route::CutOptions cuts;
 };
 
 struct Signal {

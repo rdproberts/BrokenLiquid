@@ -1,4 +1,5 @@
 #include "ui/RebuildIssuesDialog.h"
+#include "doc/Route.h"
 
 #include "ui/FeatureTreePanel.h"
 #include "ui/Icons.h"
@@ -23,6 +24,17 @@ std::vector<RebuildIssue> rebuildIssues(const doc::PartModel& m) {
         issue.name = f.name;
         if (const doc::SketchFeature* s = f.type == doc::FeatureType::Sketch ? m.sketch(f.id) : nullptr) {
             issue.name = s->name;
+        }
+        if (f.routed && !f.routed->bends.empty() && f.state == doc::FeatureState::Warning) {
+            const auto length = [&](double mm) { return QString::fromStdString(units::formatLength(mm, m.units)); };
+            for (const auto& b : f.routed->bends) {
+                issue.bend = b.at;
+                issue.radius = b.radius;
+                issue.message = QObject::tr("Bend radius %1, needs %2. Move a guide farther away.")
+                                    .arg(length(b.radius), length(b.required));
+                warnings.push_back(issue);
+            }
+            continue;
         }
         issue.message = f.message;
         issue.error = f.state == doc::FeatureState::Error;
@@ -57,7 +69,7 @@ RebuildIssuesDialog::RebuildIssuesDialog(const doc::PartModel& model, QWidget* p
                      : errors > 0                 ? tr("%n error(s)", nullptr, errors)
                                                   : tr("%n warning(s)", nullptr, warnings);
     auto* summary = new QLabel(m_issues.empty() ? tr("Every feature built without a problem.")
-                                                : tr("%1. Double-click one to edit it.").arg(counts));
+                                                : tr("%1. Double-click one to open it.").arg(counts));
     summary->setWordWrap(true);
     layout->addWidget(summary);
 
@@ -93,6 +105,7 @@ RebuildIssuesDialog::RebuildIssuesDialog(const doc::PartModel& model, QWidget* p
     connect(m_list, &QTreeWidget::currentItemChanged, this, [this, edit](QTreeWidgetItem* item) {
         m_chosen = item ? m_list->indexOfTopLevelItem(item) : -1;
         edit->setEnabled(m_chosen >= 0);
+        edit->setText(chosen() && chosen()->bend ? tr("Go to") : tr("Edit"));
     });
     connect(edit, &QPushButton::clicked, this, [this] {
         if (m_chosen >= 0) {

@@ -2,6 +2,7 @@
 #include "doc/RouteBranches.h"
 
 #include "doc/Rebuild.h"
+#include "doc/Document.h"
 #include "kernel/Features.h"
 #include "kernel/ShapeInfo.h"
 #include "route/Bundle.h"
@@ -96,6 +97,11 @@ kernel::NamedShape tube(const std::string& prefix, const RouteSegment& segment, 
     return result;
 }
 
+// The wire beyond what the path shows: into the connector, or to the middle of the splice where the next one meets it.
+double insertion(const RouteNode& node) {
+    return node.kind == RouteNode::Kind::Splice ? node.spliceLength / 2 : node.allowance;
+}
+
 } // namespace
 
 QString locateRouteNode(RouteNode& node, const std::vector<BuiltConnection>& connections,
@@ -114,10 +120,11 @@ QString locateRouteNode(RouteNode& node, const std::vector<BuiltConnection>& con
     node.at = at.Transformed(placement);
     node.direction = c->axes.Direction().Transformed(placement);
     node.straight = c->straight;
+    node.allowance = c->allowance;
     return {};
 }
 
-void buildRoute(Feature& f, BuildState& state) {
+void buildRoute(Feature& f, BuildState& state, const RouteDefaults* defaults) {
     const auto error = [&](const QString& why) {
         f.state = FeatureState::Error;
         f.message = why;
@@ -135,6 +142,18 @@ void buildRoute(Feature& f, BuildState& state) {
     const bool branched = !axes.isEmpty();
     std::vector<kernel::NamedShape> tubes;
     QMap<QUuid, double> sleeves;
+    for (const auto& wire : graph.wires) {
+        const auto& ends = built->ways[wire.id].ends;
+        auto& cut = built->cuts[wire.id];
+        cut.settings.start = insertion(built->nodes.value(ends.front()));
+        cut.settings.end = insertion(built->nodes.value(ends.back()));
+        if (defaults) {
+            cut.settings.apply(defaults->snapshot);
+            cut.settings.apply(defaults->harness);
+        }
+        cut.settings.apply(wire.cut);
+        cut.required = cut.settings.moving ? wire.movingBend : wire.fixedBend;
+    }
     for (const auto& segment : graph.segments) {
         std::vector<route::Guide> guides;
         for (auto id : segment.nodes) {
@@ -170,7 +189,7 @@ void buildRoute(Feature& f, BuildState& state) {
             }
             wires.push_back(&*w);
             diameters.push_back(w->diameter);
-            radius = std::max(radius, w->fixedBend);
+            radius = std::max(radius, built->cuts[id].required);
         }
         const double diameter = route::bundleDiameter(diameters);
         built->diameters.insert(segment.id, diameter);
@@ -181,9 +200,14 @@ void buildRoute(Feature& f, BuildState& state) {
         const auto style = segment.smooth ? route::Style::Smooth : route::Style::Straight;
         auto path = std::make_shared<route::Path>(route::fit(guides, style, radius));
         built->paths.insert(segment.id, path);
+        for (const auto& id : segment.wires) {
+            auto& cut = built->cuts[id];
+            cut.tightest = std::min(cut.tightest, path->tightest.radius);
+            cut.tight |= path->tightest.radius + 1e-9 < std::max(cut.required, segment.radius);
+        }
+        for (const auto& sample : path->tight)
+            built->bends.push_back({segment.id, point(sample.point), sample.radius, radius});
         if (!path->tight.empty()) {
-            if (branched && path->tightest.radius + 1e-6 < radius)
-                return error(QObject::tr("The branch needs a bend radius of %1 mm. Move its guides farther apart.").arg(radius));
             f.state = FeatureState::Warning;
             f.message = QObject::tr("A bend reaches %1 mm where %2 mm was requested. Move a guide farther away.")
                             .arg(path->tightest.radius).arg(radius);
@@ -215,6 +239,10 @@ void buildRoute(Feature& f, BuildState& state) {
         }
     }
     measureBranches(graph, *built);
+    for (auto it = built->cuts.begin(); it != built->cuts.end(); ++it) {
+        it->length = built->ways.value(it.key()).length;
+        it->cutLength = it->settings.length(it->length);
+    }
     if (branched) {
         for (auto it = sleeves.cbegin(); it != sleeves.cend(); ++it) {
             const auto node = built->nodes.value(it.key());
@@ -238,6 +266,43 @@ void buildRoute(Feature& f, BuildState& state) {
         state.bodies.push_back({body, f.id, std::move(solid)});
     }
     f.routed = std::move(built);
+}
+
+namespace {
+void changeCuts(Document& document, const std::function<void(PartModel&)>& change) {
+    document.transact(QObject::tr("Wire cut lengths"), [&](PartModel& m) {
+        change(m);
+        return true;
+    }, [&](const PartModel& m) {
+        for (const auto& f : m.features) {
+            if (f.route && !f.routed && document.model().feature(f.id)->routed)
+                throw std::invalid_argument(f.message.toStdString());
+        }
+        return true;
+    });
+    if (!document.editError().isEmpty()) throw std::invalid_argument(document.editError().toStdString());
+}
+} // namespace
+
+void setRouteCuts(Document& document, const RouteDefaults& defaults) {
+    route::Cut{}.apply(defaults.snapshot);
+    route::Cut{}.apply(defaults.harness);
+    if (auto d = document.model().routeDefaults; d && *d == defaults) return;
+    changeCuts(document, [&](PartModel& m) { m.routeDefaults = std::make_shared<RouteDefaults>(defaults); });
+}
+
+void setWireCut(Document& document, QUuid feature, QUuid wire, const route::CutOptions& options) {
+    route::Cut{}.apply(options);
+    changeCuts(document, [&](PartModel& m) {
+        auto* f = m.feature(feature);
+        if (!f || !f->route) throw std::invalid_argument("Choose a route.");
+        auto g = std::make_shared<RouteGraph>(*f->route);
+        const auto w = std::ranges::find(g->wires, wire, &RouteWire::id);
+        if (w == g->wires.end()) throw std::invalid_argument("Choose a wire on this route.");
+        if (w->cut == options) return;
+        w->cut = options;
+        f->route = std::move(g);
+    });
 }
 
 } // namespace bl::doc

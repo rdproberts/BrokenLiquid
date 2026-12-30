@@ -1,6 +1,7 @@
 #include "ui/FeatureTreePanel.h"
 
 #include "doc/BoardShape.h"
+#include "doc/Route.h"
 #include "board/BoardImport.h"
 #include "doc/Document.h"
 #include "doc/Equations.h"
@@ -421,6 +422,16 @@ QTreeWidgetItem* FeatureTreePanel::historyItem(const doc::Feature& f, QTreeWidge
         item->setData(0, kFeatureRole, f.id);
         tip = f.type == doc::FeatureType::Import ? tr("%1\nImported from %2").arg(name, f.import.sourceFile)
                                                  : tr("%1\nDouble-click to edit.").arg(name);
+    }
+    if (f.route && f.routed) {
+        const auto length = [&](double mm) { return QString::fromStdString(units::formatLength(mm, model.units)); };
+        tip = tr("%1 — Tools > Wire Cut Lengths").arg(name);
+        for (const auto& w : f.route->wires) {
+            const auto c = f.routed->cuts.value(w.id);
+            tip += tr("\n%1   %2 + %3 + %4, slack %5%, step %6 → cut %7")
+                       .arg(w.name, length(c.length), length(c.settings.start), length(c.settings.end),
+                            QString::number(c.settings.slack), length(c.settings.step), length(c.cutLength));
+        }
     }
     if (f.type == doc::FeatureType::Board && f.board) {
         tip = tr("%1\nBoard snapshot with %n part(s)", nullptr, int(f.board->placements.size())).arg(name);
