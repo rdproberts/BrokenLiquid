@@ -49,11 +49,33 @@ struct RouteSegment {
     double radius = 0;
 };
 
+// The last table entries used by a harness. The project owns the editable
+// records. This copy also gives the parts list when the part is opened alone.
+struct HarnessEnd {
+    QUuid device, pin;
+    QString tag, partNumber, number;
+    QList<QUuid> component;
+    bool operator==(const HarnessEnd&) const = default;
+};
+struct HarnessRow {
+    QString number, cable, cableType;
+    HarnessEnd from, to;
+    bool operator==(const HarnessRow&) const = default;
+};
+struct HarnessSnapshot {
+    QUuid project, harness;
+    QString name;
+    double fallbackDiameter = 0;
+    QMap<QUuid, HarnessRow> rows;
+    bool operator==(const HarnessSnapshot&) const = default;
+};
+
 struct RouteGraph {
     std::vector<RouteNode> nodes;
     std::vector<RouteSegment> segments;
     std::vector<RouteWire> wires;
     bool individual = false;
+    std::shared_ptr<const HarnessSnapshot> snapshot;
 };
 
 struct WireCut {

@@ -3,6 +3,7 @@
 
 #include "assembly/AssemblyRebuild.h"
 #include "electrical/WiringDocument.h"
+#include "electrical/Harness.h"
 #include "electrical/ConnectionTable.h"
 
 #include <QFile>
@@ -56,6 +57,18 @@ FileLink linkTo(const py::object& value) {
     return {id, file};
 }
 
+assembly::AssemblyDocument& linked(const PyElectrical& d) {
+    const auto link = d.project().assembly;
+    for (auto* other : host().documents())
+        if (auto* a = qobject_cast<assembly::AssemblyDocument*>(other); a && a->fileId() == link.id) return *a;
+    if (link.id.isNull() || !d.wiring().assemblyProblem().isEmpty())
+        throw Error("Link this project to a saved assembly first.");
+    QString why;
+    auto* a = qobject_cast<assembly::AssemblyDocument*>(host().open(link.path, &why));
+    if (!a || a->fileId() != link.id) throw Error("Open the linked assembly first.");
+    return *a;
+}
+
 void linkProject(const PyElectrical& d, const FileLink& link) {
     d.edit(QStringLiteral("Link Assembly"), [&](Project& p) { p.assembly = link; });
 }
@@ -81,6 +94,53 @@ void defineElectrical(py::module_& m) {
                                "Why the assembly could not be found, empty if all is well.")
         .def("link_assembly", [](const PyElectrical& d, const py::object& assembly) { linkProject(d, linkTo(assembly)); },
              "assembly"_a, "Link a saved assembly or its path. Pass None to unlink.")
+        .def("bind_device", [](const PyElectrical& d, const std::string& device, const std::string& component) {
+            try { bindDevice(d.wiring(), q(device), linked(d).model(), q(component)); }
+            catch (const std::exception& e) { throw Error(e.what()); }
+        }, "device"_a, "component"_a="", "Match a device tag to an assembly component name or slash-separated path. "
+           "Omit the component to use a unique name or part number match.")
+        .def("bind_devices", [](const PyElectrical& d) {
+            try {
+                std::vector<std::string> left;
+                for (const auto& tag : bindDevices(d.wiring(), linked(d).model())) left.push_back(u8(tag));
+                return left;
+            } catch (const std::exception& e) { throw Error(e.what()); }
+        }, "Match every device without a component whose name or part number fits just one. Returns the tags still without.")
+        .def("harness", [](const PyElectrical& d, const std::string& name, const std::vector<std::string>& wires,
+                           const py::object& path, double diameter) {
+            auto& a = linked(d);
+            QStringList numbers;
+            for (const auto& w : wires) numbers << q(w);
+            if (path.is_none() && (q(name).contains('/') || q(name).contains('\\')))
+                throw Error("Give a harness name and a separate path.");
+            const auto file = path.is_none() ? QFileInfo(a.filePath()).absolutePath() + "/" + q(name) + ".blpart" : pathOf(path);
+            try {
+                const auto saved = makeHarness(d.wiring(), a, q(name), numbers, file, diameter);
+                QString why;
+                auto* part = qobject_cast<doc::Document*>(host().open(saved, &why));
+                if (!part) fail(why);
+                a.watchPart(*part);
+                return PyPart{{part}};
+            } catch (const std::exception& e) { throw Error(e.what()); }
+        }, "name"_a, "wires"_a=std::vector<std::string>{}, "path"_a=py::none(), "diameter"_a=0.,
+           "Make a fixed harness part beside the assembly or at a new .blpart path. Return the open part. "
+           "Use the table group of this name, adding any wire numbers given. Supply an outside diameter in mm for untyped wires.")
+        .def_property_readonly("unrouted", [](const PyElectrical& d) {
+            std::vector<std::string> numbers;
+            if (d.project().assembly.id.isNull()) {
+                for (const auto& w : d.project().wires) numbers.push_back(u8(w.number));
+            } else {
+                for (const auto& n : harnessView(d.project(), linked(d).model()).unrouted) numbers.push_back(u8(n));
+            }
+            return numbers;
+        }, "Wire numbers without a route in the linked assembly, including unmatched ends.")
+        .def("harness_current", [](const PyElectrical& d, const PyPart& part) {
+            return !harnessStale(d.project(), part.part().model());
+        }, "part"_a, "Whether the part holds this project's current harness data.")
+        .def("update_harness", [](const PyElectrical& d, const PyPart& part) {
+            try { refreshHarness(d.project(), linked(d), part.part()); }
+            catch (const std::exception& e) { throw Error(e.what()); }
+        }, "part"_a, "Refresh the open harness from the table as one undoable part edit. Save the part to keep the change.")
         .def_property_readonly("devices", [](const PyElectrical& d) {
             py::list rows;
             for (const auto& item : d.project().devices) {
@@ -199,7 +259,7 @@ void defineElectrical(py::module_& m) {
         .def_property_readonly("harnesses", [](const PyElectrical& d) {
             py::list rows;
             for (const auto& h : d.project().harnesses) {
-                rows.append(py::dict("id"_a=key(h.id), "name"_a=u8(h.name), "wires"_a=keys(h.wires)));
+                rows.append(py::dict("id"_a=key(h.id), "name"_a=u8(h.name), "wires"_a=keys(h.wires), "part"_a=u8(h.part.path)));
             }
             return rows;
         }, "Harnesses with name and the ids of their wires.")

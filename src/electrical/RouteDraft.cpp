@@ -35,6 +35,13 @@ doc::RouteWire routeWire(const QString& name, std::optional<electrical::WireColo
     }
     if (!sheet || !sheet->diameter)
         refuse(QObject::tr("Choose a wire or cable with an outside diameter instead of %1.").arg(name));
+    return routeWire(*sheet, colour);
+}
+
+doc::RouteWire routeWire(const SheetData& data, std::optional<WireColour> colour) {
+    const auto* sheet = &data;
+    if (!sheet->diameter || !(*sheet->diameter > 0))
+        refuse(QObject::tr("Give %1 an outside diameter.").arg(sheet->name));
     doc::RouteWire wire;
     wire.name = sheet->name;
     wire.source = sheet->source;
@@ -230,6 +237,7 @@ QUuid RouteDraft::apply(doc::PartModel& part, const assembly::AssemblyModel* con
         f->type = doc::FeatureType::Route;
         f->name = QStringLiteral("Route%1").arg(++part.routeCount);
     }
+    if (f->route) graph->snapshot = f->route->snapshot;
     f->route = graph;
     f->body = s.id;
     const auto id = f->id;

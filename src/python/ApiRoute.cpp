@@ -4,6 +4,7 @@
 #include "assembly/Context.h"
 #include "doc/RouteBranches.h"
 #include "electrical/RouteDraft.h"
+#include "electrical/Harness.h"
 #include "route/Path.h"
 
 #include <QSet>
@@ -256,6 +257,12 @@ RouteNode newGuide(Run& run, py::handle value, bool end) {
 } // namespace
 
 void defineRoutes(py::class_<PyPart, PyDocument>& cls, py::class_<PyFeature>& features) {
+    cls.def_property_readonly("harness_items", [](const PyPart& p) {
+        py::list rows;
+        for (const auto& item : electrical::harnessItems(p.part().model()))
+            rows.append(py::dict("kind"_a=u8(item.kind), "name"_a=u8(item.name), "count"_a=item.count, "length_mm"_a=item.length));
+        return rows;
+    }, "Parts inside this harness, from its saved table snapshot. Cable length uses the longest core.");
     features.def_property_readonly("route_segments", [](const PyFeature& f) {
         const auto& r = routeOf(f);
         py::list result;

@@ -346,6 +346,14 @@ add("route.flatten", "Lay out a harness with 200 connectors and their tables", [
     r.time([&] { layout = route::flat::flatten(harness); });
     r.check(trial::fullRow(layout), "The flattened harness lost a connector or changed a length");
 });
+add("electrical.harness-highlight", "Highlight each of 200 wires in a harness", [](Run& r) {
+    bench::HarnessFixture fixture;
+    fixture.make("Loom", 1, 200);
+    const auto scene = fixture.view();
+    size_t hits = 0;
+    r.time([&] { hits = fixture.highlight(scene); });
+    r.check(hits == 200 && scene.unrouted.isEmpty() && scene.lines.size() == 1, "A wire lost its bundle");
+});
 add("electrical.import-connections", "Import a table of 5,000 wires", [](Run& r) {
     const auto csv = electrical::table::csvOf(bench::wiringProject());
     electrical::table::Preview result;

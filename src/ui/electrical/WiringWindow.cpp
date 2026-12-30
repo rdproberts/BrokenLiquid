@@ -4,6 +4,7 @@
 #include "core/Settings.h"
 #include "electrical/WiringDocument.h"
 #include "electrical/ConnectionTable.h"
+#include "electrical/Harness.h"
 #include "ui/electrical/ConnectionGrid.h"
 
 #include <QTimer>
@@ -196,6 +197,8 @@ void MainWindow::runConnectionTableDemo() {
 void MainWindow::registerElectrical() {
     registerRouteCuts();
     registerRouteCable();
+    m_registry->add({"electrical.harness", tr("Harness"), tr("Match devices and show wires in the assembly (Preview)"), "route-cable"},
+                    [this] { showHarnessPanel(); });
     registerDocumentView(kElectricalType, {wiringPage, {}, {}, {}});
     m_registry->add({"file.new.electrical", tr("New Wiring Project"), tr("Start a wiring project (preview)"), "new-electrical"},
                     [this] {
@@ -243,7 +246,18 @@ void MainWindow::showElectrical() {
     const bool connections = assembly && std::ranges::any_of(assembly->model().components, [](const auto& c) {
         return c.part && !c.suppressed && (!c.part->connections.empty() || c.part->routeCount);
     });
+    const auto* saved = part ? harnessFeature(part->model()) : nullptr;
+    bool stale = false;
+    if (saved) {
+        for (auto* view : views())
+            if (const auto* project = wiring(view); project && project->fileId() == saved->route->snapshot->project)
+                stale = harnessStale(project->project(), part->model());
+    }
     const bool offer = d || Settings::global().get<bool>("ui.previewElectrical", false);
+    auto* panel = m_registry->action("electrical.harness");
+    panel->setVisible(offer || saved);
+    panel->setEnabled(d || saved || assembly);
+    panel->setText(stale ? tr("Harness out of date") : tr("Harness"));
     auto* route = m_registry->action("electrical.route");
     route->setVisible(offer || harness || connections); // the tab itself stays as chosen in Options
     route->setEnabled(part || activeAssembly());
@@ -260,7 +274,7 @@ void MainWindow::showElectrical() {
     if (offer && m_electricalTab < 0) {
         m_electricalTab = m_commandBar->addTab(tr("Electrical"));
         m_commandBar->addGroup(m_electricalTab, {"file.new.electrical", "electrical.device", "electrical.link"});
-        m_commandBar->addGroup(m_electricalTab, {"electrical.route", "electrical.symbol"});
+        m_commandBar->addGroup(m_electricalTab, {"electrical.harness", "electrical.route", "electrical.symbol"});
     }
     m_commandBar->setTabVisible(m_electricalTab, offer);
     if (d && !m_wiringTree) {

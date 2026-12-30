@@ -90,6 +90,9 @@ enum class ByLength { Nothing, Stock, Everything };
 ByLength addPartLengths(const Component& c, const std::vector<QUuid>& path, std::vector<BomItem>& items,
                         QMap<QString, size_t>& index) {
     const auto& part = *c.part;
+    // A project harness has its own parts list, including its cut lengths.
+    for (const auto& f : part.features)
+        if (f.route && f.route->snapshot) return ByLength::Nothing;
     bool routed = false;
     for (const auto& f : part.features) {
         if (!f.routed || !f.route) continue;

@@ -1283,7 +1283,7 @@ void MainWindow::buildMenus() {
                  "features.clip-point"});
     addAll(insert->addMenu(tr("Curves")), {"features.helix", "features.spiral", "features.projected-curve",
                                           "features.intersection-curve"});
-    addAll(insert, {nullptr, "insert.body", "electrical.route", "route.branches", nullptr, "board.fromFile", "board.insert", "board.reload",
+    addAll(insert, {nullptr, "insert.body", "electrical.route", "route.branches", "electrical.harness", nullptr, "board.fromFile", "board.insert", "board.reload",
                     "board.openings", "board.bosses", "board.areas", "board.outline", "board.idf", nullptr, "assembly.insert", "assembly.standard", "assembly.mate", "assembly.pattern", "assembly.mirror", "assembly.explode", nullptr, "sketch.sketch",
                     "features.equations", "features.references", nullptr});
     QMenu* sheetViews = insert->addMenu(tr("Drawing View"));
@@ -4190,6 +4190,10 @@ void MainWindow::closeEvent(QCloseEvent* event) {
 // --- Smoke test ------------------------------------------------------------------------------------
 
 void MainWindow::runDemo(const QString& demo) {
+    if (demo == QLatin1String("harness-from-table")) {
+        runScriptDemo(QStringLiteral("python-file:") + QFileInfo("tests/electrical/harness_from_table.py").absoluteFilePath());
+        return;
+    }
     if (demo == QLatin1String("connection-table")) {
         runConnectionTableDemo();
         return;
@@ -6477,7 +6481,7 @@ void MainWindow::runSmokeTest(const QString& pngPath, const QString& requested) 
             }
             const int settle = fresh ? 700 : 0;
             // A script can process events during a long rebuild. Start its capture timer when it returns.
-            if (demo.startsWith(QLatin1String("python-accept-"))) {
+            if (demo.startsWith(QLatin1String("python-accept-")) || demo == QLatin1String("harness-from-table")) {
                 runDemo(demo);
             } else {
                 QTimer::singleShot(settle, this, [this, demo] { runDemo(demo); });
