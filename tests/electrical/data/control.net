@@ -1,0 +1,9 @@
+(export (version D)
+ (components
+   (comp (ref "J1") (value "Jack"))
+   (comp (ref "J2") (value "Plug"))
+   (comp (ref "R1") (value "Load")))
+ (nets
+   (net (code 1) (name "Data") (node (ref "J1") (pin "1")) (node (ref "J2") (pin "2")))
+   (net (code 2) (name "Return") (node (ref "J1") (pin "2"))
+        (node (ref "R1") (pin "1")) (node (ref "J2") (pin "1")))))

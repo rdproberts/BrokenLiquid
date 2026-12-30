@@ -52,6 +52,39 @@ export it as PDF, DXF or SVG, or print it.
 - A DXF file opens as a sketch on the Front plane, ready to extrude. In a sketch,
   [Insert DXF](command:sketch.importDxf) adds one to what is there.
 
+## Wiring files (Preview)
+
+In a wiring project, choose **Wiring Files** under the connection table. Import recognises
+a netlist by its contents. Select the parts to use as devices and the nets to wire. For a
+net with three or more selected pins, check the suggested splice. Review the changes before
+choosing **Import**. A repeated import matches wire numbers or, for a netlist, pairs of ends.
+It leaves unrelated wires alone. **Undo** takes the whole import back.
+
+Use **Export Wiring** to share a line harness (`.harness`) or harness YAML (`.yaml`). A netlist
+(`.net`, `.signals` or `.blocks`) describes connectivity only. Keep the wiring project for
+assembly links, locked wires, library data and routing. From a terminal use, for example,
+`blcli convert lead.yaml lead.harness`. Conversion includes all parts and nets.
+
+The line harness uses UTF-8. Start with `harness 1`. Each following line has a word and
+a list of quoted strings. Use an empty string for an unknown value and `\n` inside a note
+for a line break. A small lead might read
+
+```text
+harness 1
+connector ["J1","Plug"]
+pin ["J1","1","Out","","output"]
+connector ["J2","Socket"]
+pin ["J2","A","In","","input"]
+wire ["W1","J1","1","J2","A","","BU","0.5 mm²","Data","","","",""]
+```
+
+A connector gives the tag and part number. A pin gives the tag, pin number, name, signal
+and function. Declare splices and cables before their wires, as in `splice ["S1"]` and
+`cable ["C1"]`. The wire fields in order are number, first tag and pin, second tag and pin,
+type, colour, size, signal, cable, core mark, harness and note. Use `@S1` with an empty pin
+for a splice. Leave both fields empty for an open end. For a cable use `core` in place of
+`wire`, give the cable tag, and list the cores in order.
+
 ## Placement files and bottom angles
 
 The placement table gives each component centre in millimetres from the chosen origin.

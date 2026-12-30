@@ -167,10 +167,11 @@ private:
 };
 } // namespace
 
-void MainWindow::runConnectionTableDemo() {
+void MainWindow::runConnectionTableDemo(bool previewImport) {
     addDocument(python::newDocument(kElectricalType, nextTitle(kElectricalType), newDocumentUnits(), *m_partCache));
     auto* d = wiring(activeView());
     if (!d) return;
+    if (previewImport) return showWiringImport(*d, this);
     auto sheet = table::read("Wire,From,To,Colour,Size,Signal,Cable,Core,Harness,Note\n"
                              "W1,J1.1,M1.U,RD,0.75,Drive,C1,1,Motor,Phase U\n"
                              "W2,J1.2,M1.V,BU,0.75,Return,C1,2,Motor,Phase V\n"

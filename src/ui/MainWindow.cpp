@@ -4221,8 +4221,8 @@ void MainWindow::runDemo(const QString& demo) {
         runScriptDemo(QStringLiteral("python-file:") + QFileInfo("tests/electrical/harness_from_table.py").absoluteFilePath());
         return;
     }
-    if (demo == QLatin1String("connection-table")) {
-        runConnectionTableDemo();
+    if (demo == QLatin1String("connection-table") || demo == QLatin1String("wiring-import")) {
+        runConnectionTableDemo(demo == QLatin1String("wiring-import"));
         return;
     }
     if (demo.startsWith(QLatin1String("board-canvas"))) {

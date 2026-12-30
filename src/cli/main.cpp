@@ -6,6 +6,8 @@
 #include "assembly/Urdf.h"
 #include "bl/Version.h"
 #include "board/GerberView.h"
+#include "board/read/WiringFiles.h"
+#include "electrical/WiringDocument.h"
 #include "doc/Document.h"
 #include "doc/Equations.h"
 #include "doc/Materials.h"
@@ -41,6 +43,8 @@ const char* const kHelp = R"(BrokenLiquid from the command line
                                 .step, .iges, .brep, .stl, .obj, .glb, .3mf or .blpart; drawings
                                 to .pdf, .dxf, .svg or .png; assemblies also to .urdf for robot
                                 simulators (meshes in a folder beside it)
+                                wiring projects, netlists and text harnesses to .blelec,
+                                .harness, .yaml, .net, .signals or .blocks (all parts and nets)
       --quality <q>             of meshes: coarse, normal (default), fine
       --tolerance <mm>          of meshes: how far they may be from the shape
   blcli drawing <model> <out>   Makes a drawing of a part or assembly: .pdf, .dxf, .svg, .png or .bldraw
@@ -227,9 +231,28 @@ bool optionsFit(const QCommandLineParser& cli, const QString& out) {
 int convert(const QString& in, const QString& out, const bl::kernel::ExportOptions& options, bool text) {
     bl::python::HeadlessHost host;
     QString error;
-    bl::doc::DocumentBase* d = host.open(in, &error);
+    const auto wireFormat = bl::board::read::wiringFormat(out);
+    const bool wiring = QStringList{"blelec", "harness", "yaml", "export", "signals", "blocks"}.contains(wireFormat);
+    bl::doc::DocumentBase* d = nullptr;
+    if (wiring && !in.endsWith(".blelec", Qt::CaseInsensitive)) {
+        try {
+            auto changes = bl::electrical::exchange::preview({}, bl::board::read::openWiring(in));
+            for (const auto& note : changes.notes) print(note + QLatin1Char('\n'), true);
+            d = host.create(bl::electrical::kElectricalType, std::nullopt, &error);
+            if (d) static_cast<bl::electrical::WiringDocument*>(d)->transact(QStringLiteral("Import Wiring"),
+                [&](auto& p) { p = std::move(changes.table.project); return true; });
+        } catch (const std::exception& e) { return failed(QString::fromUtf8(e.what())); }
+    } else {
+        d = host.open(in, &error);
+    }
     if (!d || !applyParams(d, &error)) {
         return failed(error);
+    }
+    if (auto* project = qobject_cast<bl::electrical::WiringDocument*>(d); project && wireFormat != "blelec") {
+        try { bl::board::read::writeWiring(project->project(), out, wireFormat); }
+        catch (const std::exception& e) { return failed(QString::fromUtf8(e.what())); }
+        print(QDir::toNativeSeparators(out) + QLatin1Char('\n'));
+        return 0;
     }
     if (const auto* drawing = qobject_cast<bl::drawing::DrawingDocument*>(d)) {
         return writeSheets(drawing->model(), drawing->title(), out);

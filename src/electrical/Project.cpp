@@ -37,7 +37,7 @@ void remember(QMap<QString, int>& counters, const QString& name) {
         bool ok;
         const int n = QStringView(value).mid(i).toInt(&ok);
         if (!ok) continue;
-        auto& count = counters[value.left(i)];
+        auto& count = counters[value.left(i).trimmed()];
         count = std::max(count, n);
     }
 }

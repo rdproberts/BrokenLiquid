@@ -1,0 +1,11 @@
+*PART*
+J1 Jack
+J2 Plug
+R1 Load
+*NET*
+*SIGNAL* Data
+J1.1 J2.2
+*SIGNAL* Return
+J1.2 R1.1
+J2.1
+*END*

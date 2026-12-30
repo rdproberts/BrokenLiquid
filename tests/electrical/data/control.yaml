@@ -1,0 +1,22 @@
+# A two-core lead and a single wire
+connectors:
+  'J 1':
+    pins: [A, B]
+    pinlabels: [Send, Receive]
+    mpn: "端子 1"
+  J2: {pincount: 2}
+  S: {type: splice, style: simple}
+cables:
+  Pair:
+    colors: [RD, BU]
+    gauge: 0.5 mm2
+    wirelabels: [a, b]
+  Tap: {wirecount: 1}
+connections:
+  - - 'J 1': [Send, Receive]
+    - Pair: [1-2]
+    - J2: [2-1]
+  -
+    - J2: 2
+    - Tap: 1
+    - S
