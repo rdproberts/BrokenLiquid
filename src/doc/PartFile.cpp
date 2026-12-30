@@ -249,6 +249,7 @@ void connectionJson(json& j, const ConnectionParams& p) {
     j["out"] = headingJson(p.out);
     j["up"] = headingJson(p.up);
     j["straight"] = p.straight;
+    if (p.allowance) j["allowance"] = p.allowance;
     if (p.kind == ConnectionKind::Clip) {
         j["largest"] = p.largest;
         return;
@@ -281,6 +282,7 @@ ConnectionParams connectionFrom(const json& j) {
     p.out = headingFrom(j.at("out"));
     p.up = headingFrom(j.at("up"));
     p.straight = j.value("straight", p.straight);
+    p.allowance = j.value("allowance", 0.);
     p.largest = j.value("largest", 0.0);
     p.perRow = j.value("perRow", 1);
     p.rows = j.value("rows", 1);
@@ -583,6 +585,10 @@ bool savePart(const PartModel& part, const QString& path, QString* error, const 
     }
     if (m.boardCount) model["counters"]["board"] = m.boardCount;
     if (m.routeCount) model["counters"]["route"] = m.routeCount;
+    if (const auto& d = m.routeDefaults) {
+        model["routeDefaults"] = {{"project", d->project.toString().toStdString()},
+                                  {"snapshot", cutJson(d->snapshot)}, {"harness", cutJson(d->harness)}};
+    }
     if (m.openingsCount) model["counters"]["openings"] = m.openingsCount;
     const auto bar = m.features.begin() + std::clamp(m.rollback, 0, static_cast<int>(m.features.size()));
     model["rollback"] = m.rollback - static_cast<int>(std::count_if(m.features.begin(), bar, isSeparateHere));
@@ -1650,6 +1656,14 @@ LoadedPart loadPart(const QString& path) {
         m.clipCount = c.value("clip", 0);
         m.boardCount = c.value("board", 0);
         m.routeCount = c.value("route", 0);
+        if (model.contains("routeDefaults")) {
+            const auto& d = model.at("routeDefaults");
+            auto defaults = std::make_shared<RouteDefaults>();
+            defaults->project = QUuid(QString::fromStdString(d.at("project").get<std::string>()));
+            defaults->snapshot = readCut(d.at("snapshot"));
+            defaults->harness = readCut(d.at("harness"));
+            m.routeDefaults = defaults;
+        }
         m.openingsCount = c.value("openings", 0);
         for (size_t i = 0; i < primitiveNames.size(); ++i) {
             m.primitiveCounts[i] = c.value(primitiveKey(i), 0);

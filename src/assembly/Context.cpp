@@ -430,6 +430,7 @@ QString resolveRoute(const AssemblyModel& a, const Component& owner, doc::PartMo
     if (auto why = routeGuide(a, owner, r, updated); !why.isEmpty()) return why;
     if (!it->at.IsEqual(updated.at, 1e-9) || !it->direction ||
         !it->direction->IsEqual(*updated.direction, 1e-10) || it->straight != updated.straight ||
+        it->allowance != updated.allowance ||
         it->connection != updated.connection || it->pin != updated.pin || it->pinName != updated.pinName) {
         if (!edit) edit = std::make_shared<doc::RouteGraph>(*feature->route);
         edit->nodes[it - nodes.begin()] = updated;

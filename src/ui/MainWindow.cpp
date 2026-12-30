@@ -1302,7 +1302,7 @@ void MainWindow::buildMenus() {
                    "tools.console", "tools.runScript", "tools.runAgain"});
     m_pluginMenu = tools->addMenu(icon(QStringLiteral("addon"), tr("Plugins")), tr("Plugins"));
     addAll(m_pluginMenu, {"tools.pluginFolder", "tools.pluginsAgain"});
-    addAll(tools, {"electrical.symbol", nullptr, "tools.options"});
+    addAll(tools, {"electrical.symbol", "route.cuts", nullptr, "tools.options"});
 
     QMenu* help = menuBar()->addMenu(tr("&Help"));
     QMenu* tutorials = new QMenu(tr("Tutorials"), help);
@@ -1979,6 +1979,7 @@ void MainWindow::updateDocumentState() {
         m_registry->action("window.next")->setEnabled(true);
     }
     updateRouteBranches();
+    updateRouteCuts();
     if (d && !part && !activeAssembly() && !activeDrawing()) {
         for (const char* id : {"file.close", "file.save", "file.saveAs", "window.next", "edit.rebuild"}) {
             m_registry->action(QString::fromLatin1(id))->setEnabled(true);
@@ -4053,6 +4054,16 @@ void MainWindow::showRebuildIssues() {
     if (m_command) {
         return; // still busy: the user said no to leaving it
     }
+    if (issue.bend) {
+        auto* viewer = m_activeView->viewer();
+        if (viewer && viewer->isGlReady()) {
+            Bnd_Box box;
+            box.Add(*issue.bend);
+            box.Enlarge(std::max(5., issue.radius * 2));
+            viewer->view()->FitAll(box, .1, true);
+        }
+        return;
+    }
     editFeature(issue.feature);
 }
 
@@ -4194,6 +4205,10 @@ void MainWindow::runDemo(const QString& demo) {
     }
     if (demo.startsWith(QLatin1String("help"))) {
         runHelpDemo(demo);
+        return;
+    }
+    if (demo == QLatin1String("wire-cuts")) {
+        runScriptDemo(QStringLiteral("python-file:") + QFileInfo("tests/electrical/wire_cuts.py").absoluteFilePath());
         return;
     }
     if (demo == QLatin1String("board-openings")) {

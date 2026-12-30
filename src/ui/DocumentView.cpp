@@ -4,6 +4,7 @@
 #include "assembly/AssemblyDocument.h"
 #include "assembly/Context.h"
 #include "doc/Document.h"
+#include "doc/Route.h"
 #include "doc/PartExchange.h"
 #include "drawing/DrawingDocument.h"
 #include "kernel/ShapeInfo.h"
@@ -328,6 +329,21 @@ bool DocumentView::hasGeometry() const {
     return m_document && (!m_document->model().bodies.empty() || m_document->model().scan);
 }
 
+static std::vector<Handle(AIS_InteractiveObject)> bendMarkers(const doc::PartModel& model) {
+    std::vector<Handle(AIS_InteractiveObject)> marks;
+    for (const auto& f : model.features) {
+        if (!f.routed || f.routed->bends.empty()) continue;
+        if (std::ranges::none_of(model.bodies, [&](const auto& b) { return b.feature == f.id && b.visible; }))
+            continue;
+        for (const auto& bend : f.routed->bends) {
+            auto mark = pointMarker(bend.at, Quantity_Color(1., .23, .04, Quantity_TOC_sRGB));
+            mark->SetZLayer(Graphic3d_ZLayerId_Topmost);
+            marks.push_back(mark);
+        }
+    }
+    return marks;
+}
+
 void DocumentView::showAssembly(const assembly::AssemblyModel& model) {
     const Handle(AIS_InteractiveContext)& ctx = m_viewer->context();
     auto shown = [&model](const QUuid& id) {
@@ -354,6 +370,8 @@ void DocumentView::showAssembly(const assembly::AssemblyModel& model) {
             Entry entry;
             entry.part = c.shownPart();
             entry.areas = boardAreaBlocks(*entry.part);
+            const auto marks = bendMarkers(*entry.part);
+            entry.areas.insert(entry.areas.end(), marks.begin(), marks.end());
             for (const auto& block : entry.areas) {
                 block->SetLocalTransformation(placement);
                 if (visible) ctx->Display(block, AIS_Shaded, -1, false);
@@ -616,6 +634,10 @@ void DocumentView::sync() {
         m_viewer->remove(prs);
     }
     m_planes.clear();
+    for (const auto& mark : bendMarkers(model)) {
+        m_viewer->showOverlay(mark, true, false);
+        m_planes.push_back(mark);
+    }
     if (!model.planes.empty() || !model.axes.empty() || !model.points.empty() || !model.csystems.empty() ||
         !model.connections.empty()) {
         Bnd_Box box;

@@ -17,6 +17,8 @@ struct RebuildIssue {
     QString name;    // what the tree calls it, or the equation's target
     QString message; // why
     bool error = false; // false: a warning (built, but needs a look)
+    std::optional<gp_Pnt> bend;
+    double radius = 0;
 };
 
 // The errors first, then the warnings, each in history order.

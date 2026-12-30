@@ -174,6 +174,7 @@ void defineConnections(py::module_& m, py::class_<PyPart, PyDocument>& cls,
         .def_property_readonly("direction", [](const PyConnection& c) { return tupleOf(c.built.axes.Direction().XYZ()); }, "The way wires leave.")
         .def_property_readonly("up", [](const PyConnection& c) { return tupleOf(c.built.axes.YDirection().XYZ()); })
         .def_property_readonly("straight", [](const PyConnection& c) { return c.built.straight; }, "How far a wire runs straight, in mm.")
+        .def_property_readonly("allowance", [](const PyConnection& c) { return c.built.allowance; }, "Extra insertion length in mm.")
         .def_property_readonly("largest", [](const PyConnection& c) -> py::object {
             return c.built.largest > 0.0 ? py::object(py::float_(c.built.largest)) : py::object(py::none());
         }, "The thickest bundle a clip holds, in mm, or None.")
@@ -219,7 +220,7 @@ void defineConnections(py::module_& m, py::class_<PyPart, PyDocument>& cls,
     cls.def("connection_point", [add](const PyPart& part, const py::object& at, const py::object& direction, const py::object& up,
                                       const py::object& last, std::optional<int> perRow, int rows, const std::string& numbering,
                                       int firstNumber, const py::object& pins, const py::object& straight, std::optional<bool> follow,
-                                      const std::string& name, bool separate) {
+                                      const std::string& name, bool separate, const py::object& allowance) {
         doc::Feature f;
         f.type = doc::FeatureType::Connection;
         doc::ConnectionParams& p = f.connection;
@@ -242,6 +243,8 @@ void defineConnections(py::module_& m, py::class_<PyPart, PyDocument>& cls,
         }
         p.order = static_cast<doc::PinOrder>(order - doc::pinOrderNames.begin());
         p.firstNumber = firstNumber;
+        p.allowance = lengthOf(allowance, part.get().units());
+        if (!(p.allowance >= 0)) throw Error("Use a non-negative insertion allowance.");
         p.straight = lengthOf(straight, part.get().units());
         direct(part, p, direction, up, picked, follow);
         if (separate) beside(part, p);
@@ -251,7 +254,8 @@ void defineConnections(py::module_& m, py::class_<PyPart, PyDocument>& cls,
         return add(part, std::move(f), name);
     }, "at"_a, "direction"_a = py::none(), py::kw_only(), "up"_a = py::none(), "last"_a = py::none(), "per_row"_a = py::none(),
        "rows"_a = 1, "numbering"_a = "rows", "first_number"_a = 1, "pins"_a = py::none(), "straight"_a = 5.0,
-       "follow"_a = py::none(), "name"_a = "", "separate"_a = false,
+       "follow"_a = py::none(), "name"_a = "", "separate"_a = false, "allowance"_a = 0.,
+       "The allowance adds insertion length beyond the pin. "
        "Says where wires go into a connector, at a face, an edge, a reference point or (x, y, z). direction is the way they "
        "leave (from the face or edge if not given), up squares the pins up. For more pins give the one in the far corner as "
        "last, how many a row has and how many rows: numbering=\"rows\" counts row by row, \"zigzag\" from row to row, "

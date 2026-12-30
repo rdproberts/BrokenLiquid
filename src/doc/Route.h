@@ -1,12 +1,21 @@
 #pragma once
 
 #include "doc/PartModel.h"
+#include "route/Cut.h"
+
+#include <limits>
 
 namespace bl::route {
 struct Path;
 }
 
 namespace bl::doc {
+
+struct RouteDefaults {
+    QUuid project;
+    route::CutOptions snapshot, harness;
+    bool operator==(const RouteDefaults&) const = default;
+};
 
 struct RouteNode {
     enum class Kind { Free, Pin, Clip, Junction, Splice };
@@ -16,7 +25,7 @@ struct RouteNode {
     QString pin;
     gp_Pnt at; // last known in part coordinates for a linked connection
     std::optional<gp_Dir> direction;
-    double straight = 0;
+    double straight = 0, allowance = 0;
     QString pinName; // last known, to match a renumbered replacement
     QString spliceKind;
     double spliceLength = 0;
@@ -28,6 +37,8 @@ struct RouteWire {
     QString name, source; // snapshot of the library entry
     double diameter = 0, fixedBend = 0;
     std::optional<QColor> colour, stripe;
+    route::CutOptions cut;
+    double movingBend = 0;
 };
 
 struct RouteSegment {
@@ -44,7 +55,22 @@ struct RouteGraph {
     bool individual = false;
 };
 
+struct WireCut {
+    route::Cut settings;
+    double length = 0, cutLength = 0;
+    double tightest = std::numeric_limits<double>::infinity(), required = 0; // required: by the wire's data, 0 unknown
+    bool tight = false; // some bend is under that, or under the radius asked of its run
+};
+
+struct TightBend {
+    QUuid segment;
+    gp_Pnt at;
+    double radius, required;
+};
+
 struct BuiltRoute {
+    QMap<QUuid, WireCut> cuts;
+    std::vector<TightBend> bends;
     QMap<QUuid, std::shared_ptr<const route::Path>> paths;
     QMap<QUuid, RouteNode> nodes;
     struct Way {
@@ -63,6 +89,10 @@ struct BuiltRoute {
 // The same lookup for a local rebuild and for a link in context.
 QString locateRouteNode(RouteNode& node, const std::vector<BuiltConnection>& connections,
                         const gp_Trsf& placement = {});
-void buildRoute(Feature& feature, BuildState& state);
+void buildRoute(Feature& feature, BuildState& state, const RouteDefaults* defaults = nullptr);
+
+class Document;
+void setRouteCuts(Document& document, const RouteDefaults& defaults);
+void setWireCut(Document& document, QUuid feature, QUuid wire, const route::CutOptions& options);
 
 } // namespace bl::doc

@@ -25,12 +25,36 @@ QString text(const json& value) { return QString::fromStdString(value.get<std::s
 
 } // namespace
 
+json cutJson(const route::CutOptions& cut) {
+    auto j = json::object();
+    if (cut.start) j["start"] = *cut.start;
+    if (cut.end) j["end"] = *cut.end;
+    if (cut.slack) j["slack"] = *cut.slack;
+    if (cut.step) j["step"] = *cut.step;
+    if (cut.moving) j["moving"] = *cut.moving;
+    return j;
+}
+
+route::CutOptions readCut(const json& j) {
+    if (!j.is_object()) throw std::invalid_argument("Check the wire length settings.");
+    route::CutOptions cut;
+    if (j.contains("start")) cut.start = j.at("start").get<double>();
+    if (j.contains("end")) cut.end = j.at("end").get<double>();
+    if (j.contains("slack")) cut.slack = j.at("slack").get<double>();
+    if (j.contains("step")) cut.step = j.at("step").get<double>();
+    if (j.contains("moving")) cut.moving = j.at("moving").get<bool>();
+    route::Cut{}.apply(cut);
+    return cut;
+}
+
 json routeJson(const RouteGraph& graph) {
     json data{{"individual", graph.individual}, {"wires", json::array()}, {"nodes", json::array()},
               {"segments", json::array()}};
     for (const auto& w : graph.wires) {
         json item{{"id", key(w.id)}, {"name", w.name.toStdString()}, {"source", w.source.toStdString()},
                   {"diameter", w.diameter}, {"fixedBend", w.fixedBend}};
+        if (w.movingBend) item["movingBend"] = w.movingBend;
+        if (w.cut != route::CutOptions{}) item["cut"] = cutJson(w.cut);
         if (w.colour) item["colour"] = w.colour->name().toStdString();
         if (w.stripe) item["stripe"] = w.stripe->name().toStdString();
         data["wires"].push_back(item);
@@ -51,6 +75,7 @@ json routeJson(const RouteGraph& graph) {
             item["at"] = {n.at.X(), n.at.Y(), n.at.Z()};
             if (const auto& d = n.direction) item["direction"] = {d->X(), d->Y(), d->Z()};
             item["straight"] = n.straight;
+            if (n.allowance) item["allowance"] = n.allowance;
         }
         data["nodes"].push_back(item);
     }
@@ -80,6 +105,8 @@ std::shared_ptr<const RouteGraph> readRoute(const json& data) {
         w.source = text(item.at("source"));
         w.diameter = item.at("diameter");
         w.fixedBend = item.at("fixedBend");
+        w.movingBend = item.value("movingBend", 0.);
+        if (item.contains("cut")) w.cut = readCut(item.at("cut"));
         if (item.contains("colour")) w.colour = QColor(text(item.at("colour")));
         if (item.contains("stripe")) w.stripe = QColor(text(item.at("stripe")));
     }
@@ -104,6 +131,7 @@ std::shared_ptr<const RouteGraph> readRoute(const json& data) {
             n.at = gp_Pnt(xyz(item.at("at")));
             if (item.contains("direction")) n.direction = gp_Dir(xyz(item.at("direction")));
             n.straight = item.at("straight");
+            n.allowance = item.value("allowance", 0.);
         }
     }
     for (const auto& item : data.at("segments")) {

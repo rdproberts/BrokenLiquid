@@ -37,6 +37,7 @@ namespace bl::doc {
 struct BoardShape;
 struct BoardFit;
 struct RouteGraph;
+struct RouteDefaults;
 struct BuiltRoute;
 
 // One solid body of a part, as the last rebuild left it (PLAN.md 6.4). Bodies are made by
@@ -612,6 +613,7 @@ struct ConnectionParams {
     bool onEnds = false;       // each pin was put on an end or a hole of the model: one that has none now is missing
     QString beside;             // open document only, source whose points are kept separately
 
+    double allowance = 0; // insertion beyond the pin, independent of the straight exit
     bool operator==(const ConnectionParams&) const = default;
 };
 
@@ -840,6 +842,7 @@ struct BuiltConnection {
     gp_Ax3 axes; // at the first pin: Z the way wires leave, Y up, X along the rows
     double straight = 0.0, largest = 0.0;
     std::vector<BuiltPin> pins; // none in a clip
+    double allowance = 0;
 };
 // A thread of a tapped hole or shaft: from `axis`'s location `length` along it.
 struct BuiltThread {
@@ -1124,6 +1127,7 @@ struct PartModel {
     int boardCount = 0;
     int openingsCount = 0;
     int routeCount = 0;
+    std::shared_ptr<const RouteDefaults> routeDefaults;
     int connectionCount = 0, clipCount = 0; // "Connection1", "Clip1", ...
     std::array<int, primitiveNames.size()> primitiveCounts{};
     std::array<int, sheetNames.size()> sheetCounts{};

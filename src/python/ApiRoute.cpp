@@ -1,4 +1,5 @@
 #include "python/ApiContext.h"
+#include "python/ApiCuts.h"
 
 #include "assembly/Context.h"
 #include "doc/RouteBranches.h"
@@ -32,6 +33,7 @@ doc::RouteWire snapshot(const QString& name, std::optional<electrical::WireColou
     wire.source = sheet->source;
     wire.diameter = *sheet->diameter;
     if (sheet->fixedBend) wire.fixedBend = sheet->fixedBend->mm(wire.diameter);
+    if (sheet->movingBend) wire.movingBend = sheet->movingBend->mm(wire.diameter);
     if (colour) {
         wire.colour = QColor::fromRgb(electrical::rgbOf(colour->main));
         if (colour->second) wire.stripe = QColor::fromRgb(electrical::rgbOf(*colour->second));
@@ -178,6 +180,7 @@ PyFeature makeRoute(const PyPart& part, py::object from, py::object to, py::obje
             for (const auto& prev : run.old->wires) {
                 if (prev.name == w.name && !run.taken.contains(prev.id)) {
                     w.id = prev.id;
+                    w.cut = prev.cut;
                     run.taken.insert(w.id);
                     break;
                 }
@@ -371,7 +374,56 @@ void defineRoutes(py::class_<PyPart, PyDocument>& cls, py::class_<PyFeature>& fe
             "'UL 1007 24 AWG' or a list for a bundle. individual=True draws separate wires. colour can be "
             "RD or GNYE, for example. smooth=False rounds straight runs. bend_radius in mm can increase "
             "the fixed bend from the data sheet. Tight bends give a warning. Pass replace=feature to edit.");
-    features.def_property_readonly("route_length", [](const PyFeature& f) -> std::optional<double> {
+    cls.def("set_cut_defaults", [](const PyPart& p, const py::kwargs& args) {
+        auto d = defaultsOf(p);
+        d.harness = cutOptions(d.harness, args, p.get().units());
+        useCuts(p, d);
+    }, "Set harness overrides for start, end, slack percent, step or moving. None restores inheritance.");
+    features.def("set_cut", [](const PyFeature& f, int wire, const py::kwargs& args) {
+        auto graph = f.get().route;
+        if (!graph || wire < 0 || size_t(wire) >= graph->wires.size()) throw Error("Choose a wire index on this route.");
+        const auto& w = graph->wires[wire];
+        try {
+            doc::setWireCut(f.part.part(), f.id, w.id, cutOptions(w.cut, args, f.part.get().units()));
+        } catch (const std::invalid_argument& e) {
+            throw Error(e.what());
+        }
+    }, "wire"_a = 0, "Set start and end allowances, slack percent, step and moving on one wire (zero-based). "
+       "None clears an override. Add both ends, then slack, then round up.")
+    .def_property_readonly("cuts", [](const PyFeature& f) {
+        py::list result;
+        if (auto built = f.get().routed) {
+            for (const auto& w : f.get().route->wires) {
+                auto c = built->cuts.value(w.id);
+                result.append(py::dict("name"_a = u8(w.name), "length"_a = c.length, "start"_a = c.settings.start,
+                                       "end"_a = c.settings.end, "slack"_a = c.settings.slack, "step"_a = c.settings.step,
+                                       "moving"_a = c.settings.moving, "required"_a = c.required, "cut_length"_a = c.cutLength,
+                                       "tightest"_a = std::isfinite(c.tightest) ? py::cast(c.tightest) : py::none(),
+                                       "tight"_a = c.tight));
+            }
+        }
+        return result;
+    }, "Per-wire lengths, effective allowances, slack, rounding and bend checks in mm. Zero required means unknown; tight says whether a bend is under it or under the bend radius of the run.")
+    .def_property_readonly("length", [](const PyFeature& f) -> std::optional<double> {
+        if (!f.get().routed) return {};
+        double total = 0;
+        for (const auto& cut : f.get().routed->cuts) total += cut.length;
+        return total;
+    }, "Total wire length along the curves in mm, counting every wire in a bundle.")
+    .def_property_readonly("cut_length", [](const PyFeature& f) -> std::optional<double> {
+        if (!f.get().routed) return {};
+        double total = 0;
+        for (const auto& cut : f.get().routed->cuts) total += cut.cutLength;
+        return total;
+    }, "Sum of individually rounded cut lengths in mm.")
+    .def_property_readonly("tightest", [](const PyFeature& f) -> std::optional<double> {
+        if (!f.get().routed) return {};
+        double r = std::numeric_limits<double>::infinity();
+        for (const auto& cut : f.get().routed->cuts) r = std::min(r, cut.tightest);
+        if (!std::isfinite(r)) return {};
+        return r;
+    }, "Smallest bend radius in mm, or None for a straight run or missing route.")
+    .def_property_readonly("route_length", [](const PyFeature& f) -> std::optional<double> {
         if (!f.get().routed) return {};
         double total = 0;
         for (const auto& path : f.get().routed->paths) total += path->length;
@@ -389,7 +441,8 @@ void defineRoutes(py::class_<PyPart, PyDocument>& cls, py::class_<PyFeature>& fe
             for (const auto& w : graph->wires) {
                 try {
                     auto current = snapshot(w.name);
-                    if (w.diameter != current.diameter || w.fixedBend != current.fixedBend || w.source != current.source) return true;
+                    if (w.diameter != current.diameter || w.fixedBend != current.fixedBend ||
+                        w.movingBend != current.movingBend || w.source != current.source) return true;
                 } catch (const Error&) {
                     return true;
                 }

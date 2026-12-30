@@ -423,6 +423,14 @@ add("route.lid", "Refit 200 wires after a terminal strip moves", [](Run& r) {
     r.check(bench::lidFollowed(a), "The 200 wires did not all reach the lid");
 });
 
+add("route.cut-list", "Group 50 routed wire cuts into the assembly parts list", [](Run& r) {
+    const auto harness = bench::cutHarness();
+    std::vector<assembly::BomItem> rows;
+    r.time([&] { rows = assembly::billOfMaterials(harness); });
+    r.check(rows.size() == 1 && rows.front().cuts.size() == 50 && rows.front().length() == 15300,
+            "Expected 50 cuts of 306 mm");
+});
+
 add("route.leads", "Move one clip among 50 routes with five clips each", [](Run& r) {
     auto m = bench::leads();
     r.time([&] { bench::shiftClip(m); });

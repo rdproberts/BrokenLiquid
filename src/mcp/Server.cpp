@@ -115,6 +115,8 @@ def _bl_inspect(asked):
                 f"{f.name} ({f.type}): {f.state}" + (f" - {f.message}" if f.message else "") for f in d.features))
             section("Routes", lambda: (
                 f"{f.name}: {n(f.route_length)} mm, {', '.join(f.route_wires)}"
+                + f", wire {n(f.length)} mm, cut {n(f.cut_length)} mm"
+                + (f", tightest {n(f.tightest)} mm" if f.tightest is not None else ", straight")
                 + (", wire data out of date" if f.route_stale else "")
                 for f in d.features if f.type == "route" and f.route_length is not None))
             def branches():
