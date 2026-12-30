@@ -514,6 +514,17 @@ add("rebuild.connector-200", "Rebuild a connector of 200 pins after its numberin
     r.check(model.connections.size() == 1 && model.connections[0].pins.size() == 200 &&
                 model.connections[0].pins.back().at.Distance(header.end(1, 99)) < 1e-6, "The pins are not where they were");
 });
+add("board.wire-drag", "Drag 50 wired symbols on a page of 200, 60 steps", [](Run& r) {
+    bench::needFonts();
+    board::BoardDocument document("Wires", bench::wiredPage());
+    bench::SchematicFixture canvas(document);
+    canvas.takeFifty(document.circuit().pages.front());
+    r.time([&] { canvas.dragFifty(); });
+    canvas.drop();
+    r.check(document.circuit().nets.size() == 100 && document.circuit().pages.front().symbols[98].pose.at.y == 59 * electrical::kGrid &&
+                document.circuit().pages.front().lines.size() == 150, "A wire did not follow the group");
+}, 1000);
+
 add("board.page-drag", "Drag one symbol over a page with 200, 100 steps", [](Run& r) {
     bench::needFonts();
     board::BoardDocument document("Page", bench::schematicOf(200));

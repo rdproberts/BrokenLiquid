@@ -8,6 +8,7 @@
 #include "ui/MainWindow.h"
 #include "ui/board/BoardPage.h"
 #include "ui/board/PlaceCommand.h"
+#include "ui/board/WireCommand.h"
 
 #include <QApplication>
 #include <QElapsedTimer>
@@ -46,6 +47,27 @@ void MainWindow::runSchematicDemo(const QString& demo) {
         }
         return running;
     };
+    if (demo == QLatin1String("schematic-wires")) {
+        place("resistor", "10k", {{70, 180}, {210, 145}, {140, 90}});
+        finishCommand(true);
+        auto tool = std::make_unique<WireCommand>(*this);
+        auto* wire = tool.get();
+        startCommand(std::move(tool));
+        const auto symbols = d->circuit().pages.front().symbols;
+        const auto pins = d->design().symbols->pins(QStringLiteral("resistor"), 1);
+        const auto click = [&](int i, int j) {
+            const auto p = symbols[i].pose.apply(pins[j].at);
+            wire->sheetClicked({.at = {planar::toMm(p.x), planar::toMm(p.y)}});
+        };
+        click(0, 1);
+        click(1, 0);
+        click(2, 0);
+        wire->sheetClicked({.at = {120, planar::toMm(symbols.front().pose.at.y)}});
+        view->fit();
+        spdlog::info("demo schematic-wires: {} pieces, {} nets, {} connected pins", d->circuit().pages.front().lines.size(),
+                     d->circuit().nets.size(), d->circuit().nets.value(0).pins.size());
+        return;
+    }
     if (demo.endsWith(QLatin1String("-many"))) {
         PlaceCommand* running = place("resistor", "10k", {});
         for (int i = 0; i < 200; ++i) {

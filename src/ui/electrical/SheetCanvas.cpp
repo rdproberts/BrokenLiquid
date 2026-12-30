@@ -692,8 +692,8 @@ void SheetCanvas::mouseDoubleClickEvent(QMouseEvent* event) {
     if (event->button() != Qt::LeftButton) {
         return;
     }
-    if (m_tool) { // a second quick click is a click
-        m_tool->sheetClicked(hitAt(event->position()));
+    if (m_tool) {
+        m_tool->sheetDoubleClicked(hitAt(event->position()));
         redraw();
         return;
     }

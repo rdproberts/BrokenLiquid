@@ -29,6 +29,11 @@ public:
     // After a change of the design. False: the page is gone, and another one is shown.
     bool find() {
         m_moving.clear();
+        m_group.clear();
+        m_preview.reset();
+        m_lit.clear();
+        m_pinned.clear();
+        m_how = {};
         const auto& pages = m_document->circuit().pages;
         if (board::pageAt(m_document->circuit(), m_page) >= 0) {
             return true;
@@ -106,31 +111,114 @@ public:
         return !std::ranges::all_of(ids, [&](const QUuid& id) { return board::textOf(m_document->design(), here(), id).has_value(); });
     }
 
-    void previewMove(const QList<QUuid>& ids, const SheetHit&, drawing::P2 by) override {
-        if (m_moving.empty()) {
-            m_moving = m_canvas.itemsOf(board::withTexts(m_document->design(), here(), {ids.begin(), ids.end()}));
+    // Clicking holds the highlight while moving to another page tab.
+    bool light(const QUuid& line, bool pin = false) {
+        const bool said = !m_how.problem.isEmpty(); // of a move with the keys
+        m_how = {};
+        auto nets = m_document->drawn().wireNets.values(line);
+        if (pin) m_pinned = nets;
+        if (nets.isEmpty()) nets = m_pinned;
+        if (nets == m_lit) return said;
+        m_lit = nets;
+        return true;
+    }
+
+    void paintOver(QPainter& p, const SheetWindow& window) const override {
+        if (!m_preview && m_how.problem.isEmpty() && m_lit.isEmpty()) return;
+        p.save();
+        p.setRenderHint(QPainter::Antialiasing);
+        const auto pixel = [&](planar::Point at) { return window.pixel(mm(at)); };
+        p.setPen(QPen(QColor(0, 143, 190), m_preview ? 2 : 3));
+        QStringList names;
+        if (m_preview) {
+            if (!m_group.empty()) {
+                p.save();
+                p.translate(pixel(m_by));
+                p.scale(window.scale, -window.scale);
+                drawing::PaintOptions options;
+                options.minWidth = 1.0/window.scale;
+                options.color = [](const drawing::Item&) { return QColor(0, 113, 160); };
+                drawing::paint(p, m_group, options);
+                p.restore();
+            }
+            for (const auto& l : m_preview->lines)
+                if (!l.bus) p.drawLine(pixel(l.from), pixel(l.to));
+            p.setBrush(p.pen().color());
+            for (const auto& [at, id] : m_dots) p.drawEllipse(pixel(at), 2., 2.);
+        } else if (!m_lit.isEmpty()) {
+            const auto& map = m_document->drawn().wireNets;
+            for (const auto& l : here().lines)
+                if (std::ranges::any_of(m_lit, [&](QUuid id) { return map.contains(l.id, id); }))
+                    p.drawLine(pixel(l.from), pixel(l.to));
+            for (const auto& net : m_document->circuit().nets)
+                if (m_lit.contains(net.id)) names << net.name;
         }
+        const bool refused = !m_how.problem.isEmpty();
+        const auto text = refused ? m_how.problem : m_preview && m_how.joins ? tr("Connects here") : names.join(QStringLiteral(", "));
+        if (!text.isEmpty()) {
+            const auto box = p.fontMetrics().boundingRect(text).adjusted(-9,-5,9,5);
+            const auto at = QRect(QPoint(12,12), box.size());
+            p.fillRect(at, refused ? QColor(156,59,25) : QColor(18,71,101));
+            p.setPen(Qt::white);
+            p.drawText(at, Qt::AlignCenter, text);
+        }
+        p.restore();
+    }
+
+    void previewMove(const QList<QUuid>& ids, const SheetHit& hit, drawing::P2 by) override {
         const planar::Point to{planar::fromMm(by.x), planar::fromMm(by.y)};
-        if (to == m_by) {
-            return; // still at the same point of the grid
+        if (to == m_by) return;
+        const QSet<QUuid> moving(ids.begin(), ids.end());
+        const auto& design = m_document->design();
+        if (m_moving.empty()) {
+            auto all = board::withTexts(design, here(), moving);
+            for (const auto& l : here().lines) if (!l.bus) all.insert(l.id);
+            for (const auto& j : here().junctions) all.insert(j.id);
+            m_moving = m_canvas.itemsOf(all);
+            m_grip = {planar::fromMm(hit.at.x), planar::fromMm(hit.at.y)};
         }
+        const bool starting = m_by == planar::Point{};
         m_by = to;
-        std::vector<SheetChange> now = m_moving;
-        for (SheetChange& change : now) {
-            change.item = drawing::moved(std::move(change.item), by);
+        m_how = {};
+        m_preview.reset();
+        if (to != planar::Point{} && onGrid(ids)) {
+            auto draft = design;
+            board::moveWired(draft, m_page, moving, {to}, m_how, m_grip);
+            m_preview = draft.circuit.pages.at(pageIndex());
+            m_dots = electrical::wireDots(*m_preview, board::wireSpace(draft, *m_preview).pins);
+        }
+        // Repair the background once, then paint the moving group above
+        // it. Repainting every stationary symbol between them costs more.
+        if (m_preview && !here().lines.isEmpty()) {
+            if (starting) {
+                auto blank = m_moving;
+                for (auto& change : blank) {
+                    if (change.item.layer != drawing::Layer::Wire) m_group.push_back(change.item);
+                    change.item.shape = std::vector<drawing::P2>{};
+                }
+                m_update(blank);
+            } else {
+                m_update({});
+            }
+            return;
+        }
+        m_group.clear();
+        auto now = m_moving;
+        for (auto& change : now) {
+            if (change.item.layer != drawing::Layer::Wire)
+                change.item = drawing::moved(std::move(change.item), by);
         }
         m_update(now);
     }
 
     void finishMove(const QList<QUuid>& ids, const SheetHit&, bool keep) override {
-        const std::vector<SheetChange> before = std::exchange(m_moving, {});
-        const planar::Point by = std::exchange(m_by, planar::Point{});
-        if (by == planar::Point{}) {
-            return;
-        }
-        if (!keep || !move(ids, by)) {
-            m_update(before);
-        }
+        const auto before = std::exchange(m_moving, {});
+        m_group.clear();
+        const auto by = std::exchange(m_by, planar::Point{});
+        m_preview.reset();
+        const bool allowed = m_how.problem.isEmpty();
+        m_how = {};
+        if (by != planar::Point{} && (!keep || !allowed || !move(ids, by, m_grip))) m_update(before);
     }
 
     // The canvas asks for a millimetre, or for ten with Shift.
@@ -144,10 +232,10 @@ private:
     static drawing::P2 mm(planar::Point p) { return {planar::toMm(p.x), planar::toMm(p.y)}; }
     const board::Page& here() const { return m_document->circuit().pages.at(pageIndex()); }
 
-    bool move(const QList<QUuid>& ids, planar::Point by) {
+    bool move(const QList<QUuid>& ids, planar::Point by, std::optional<planar::Point> grip = {}) {
         const QUuid page = m_page; // a change of the design may end with another one shown
         return m_document->transact(tr("Move"), [&](board::Design& design) {
-            return board::transform(design, page, {ids.begin(), ids.end()}, {by});
+            return board::moveWired(design, page, {ids.begin(), ids.end()}, {by}, m_how, grip);
         });
     }
 
@@ -156,7 +244,12 @@ private:
     std::function<void(std::span<const SheetChange>)> m_update;
     QUuid m_page;
     std::vector<SheetChange> m_moving; // while things are dragged: as they were
-    planar::Point m_by;
+    planar::Point m_by, m_grip;
+    std::optional<board::Page> m_preview;
+    std::vector<drawing::Item> m_group;
+    std::map<planar::Point, QUuid> m_dots;
+    QList<QUuid> m_lit, m_pinned;
+    electrical::Stretched m_how; // the last move
 };
 
 } // namespace bl::ui

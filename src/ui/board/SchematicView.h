@@ -22,6 +22,8 @@ signals:
     void layoutRequested(); // its tab stands behind those of the pages
 
 private:
+    void mousePressEvent(QMouseEvent* event) override;
+    void mouseMoveEvent(QMouseEvent* event) override;
     struct Owner : SchematicPage {
         Owner(SchematicView& view, board::BoardDocument* document);
         QStringList pageNames() const override;

@@ -2,10 +2,15 @@
 
 #include "ui/board/LayoutPage.h"
 
+#include <QMouseEvent>
+
 namespace bl::ui {
 
 SchematicView::Owner::Owner(SchematicView& v, board::BoardDocument* document)
-    : SchematicPage(document, v, [&v](std::span<const SheetChange> changes) { v.updateItems(changes); }), view(v) {}
+    : SchematicPage(document, v, [&v](std::span<const SheetChange> changes) {
+          v.updateItems(changes);
+          v.update(); // the new wire path can lie outside the old strokes
+      }), view(v) {}
 
 QStringList SchematicView::Owner::pageNames() const { return SchematicPage::pageNames() << LayoutPage::tr("Layout"); }
 
@@ -35,6 +40,17 @@ SchematicView::SchematicView(board::BoardDocument* document, QWidget* parent) : 
     });
     connect(document, &doc::DocumentBase::titleChanged, this, &SheetCanvas::rebuild);
     rebuild();
+}
+
+void SchematicView::mousePressEvent(QMouseEvent* event) {
+    if (event->button() == Qt::LeftButton && !tool() && document() && m_owner.light(hitAt(event->position()).annotation, true))
+        update();
+    SheetCanvas::mousePressEvent(event);
+}
+
+void SchematicView::mouseMoveEvent(QMouseEvent* event) {
+    SheetCanvas::mouseMoveEvent(event);
+    if (!event->buttons() && !tool() && document() && m_owner.light(hitAt(event->position()).annotation)) update();
 }
 
 void SchematicView::showPage(const QUuid& page) {

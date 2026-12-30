@@ -47,6 +47,7 @@ struct Drawn {
     QList<OpenPin> open;
     QHash<QUuid, QUuid> replaced;
     QList<Finding> findings;
+    QMultiHash<QUuid, QUuid> wireNets;
 };
 // Works out the nets of a changed design (see connect()) and takes them into its circuit. The layout goes along: a part that is
 // gone leaves the board, and the copper of a net that was replaced gets the one that replaces it.
