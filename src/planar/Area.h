@@ -49,6 +49,7 @@ public:
 
 private:
     friend class Fill;
+    friend class Pieces;
     enum class Op { EvenOdd, Union, Subtract, Intersection, Xor, Positive };
     static Area combine(std::span<const Ring> first, std::span<const Ring> second, Op op);
     std::vector<Ring> m_rings;

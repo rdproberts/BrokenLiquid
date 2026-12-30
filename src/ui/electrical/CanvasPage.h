@@ -40,6 +40,7 @@ public:
     virtual void sheetMoved(const SheetHit&) {}
     virtual void sheetClicked(const SheetHit&) {}
     virtual void sheetDoubleClicked(const SheetHit& hit) { sheetClicked(hit); }
+    virtual void sheetReleased(const SheetHit&) {} // the button that clicked, wherever the mouse is now
     virtual void sheetLeft() {}
     // Not found under the mouse: what the command is placing follows it.
     virtual bool ignores(const QUuid& /*viewOrAnnotation*/) const { return false; }

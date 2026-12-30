@@ -916,7 +916,7 @@ A circuit board document. A preview: its file format may still change.
 - `keep_outs`
 - `list_not_fitted` (can be set): Whether the parts list has the parts that are not fitted, in rows of their own at the end.
 - `nets`: What is connected with what, by name.
-- `open_connections`: What still has to be joined: the shortest lines that would close every net, between placed components.
+- `open_connections`: What still has to be joined: the shortest lines that would close every net, between placed components. Copper areas that are not filled, or out of date, join nothing: see fill_copper().
 - `open_pins`: Pins with nothing on them that are not marked with no_connect(): a list of (reference, pin number).
 - `origin` (can be set): Where the coordinates and the grid shown in the window begin, (x, y) in mm. Places in scripts are not counted from it.
 - `outline`: The sketch with the edge of the board, its cut-outs and its holes, or None. Draw and dimension it with the functions of a sketch: the outer closed line is the edge, circles and slots in it are holes, other closed lines cut-outs.
@@ -937,9 +937,10 @@ A circuit board document. A preview: its file format may still change.
 - `add_footprint(footprint: dict) -> str`: Takes a footprint into the board, in place of one with its name, and returns the name. footprint: a dictionary like a footprint file, with "name" and "pads"; each pad has a "number", a "shape" (circle, rectangle, rounded, obround or polygon), "at" and "size" in mm (of a circle one number, its diameter), and may have "angle", "hole" and "corner".
 - `add_keep_out(outline=None, *, name="", tracks=True, vias=True, areas=True, parts=True, side='both', layers: list[str] | None=None, height=0.0) -> BoardKeepOut`: Adds a keep-out with its lines from anything set_outline() takes, and what it keeps out there. With height, parts up to that many mm may stand there: for a height limit alone give tracks=False, vias=False, areas=False. layers: for only some of copper_layers.
 - `add_page(name="") -> BoardPage`: Adds an empty page at the end, with the paper of the one before it.
-- `area(net, outline: list[object], *, layer='top-copper', distance=0.0, narrowest=0.2, pads='spokes', order=0) -> BoardArea`: Adds an area of copper with its corners and settings. It is not filled yet, so it joins nothing. distance: at least, from other nets; narrowest: of copper that may be left; pads: joined with "spokes", "solid" or "none"; of two areas that meet the one with the higher order goes first.
+- `area(net | None, outline=None, *, layer='top-copper', from_edge=None, cuts: list[object]=[], distance=0.0, narrowest=0.2, pads='spokes', holes='spokes', vias='solid', spokes=4, spoke_width=0.3, spoke_gap=0.3, spoke_angle=0.0, fewest_spokes=2, islands='remove', order=0) -> BoardArea`: Adds an area of copper to a layer. Either outline: its corners (x, y) in mm, where a corner given as ((x, y), (x, y)) begins an arc that goes through the second place; or from_edge: it goes along with the edge of the board, that far inside it. cuts: outlines of pieces to leave free. The rest are the properties of BoardArea with these names. Call fill_copper() when the board is as you want it: until then the area joins nothing.
 - `component(reference) -> BoardComponent`
 - `export_parts_list(path, columns: list[str] | None=None)`: Saves the parts list as a CSV file for spreadsheets, with the columns of parts_columns or these.
+- `fill_copper()`: Fills all copper areas that are not filled or out of date, and waits for it.
 - `hole(name) -> BoardHole`
 - `net(name) -> Net`
 - `number_components(new_only=False, *, order=None, first=None, page_starts=None, preview=False) -> list[tuple[BoardComponent, str, str]]`: Gives the components their references again by where they stand, and returns what changed: a list of (component, before, after). Connections and the layout stay. Locked ones and names such as "MAINS" are kept. new_only: only those placed since the last time, without a number, or doubled. order: "rows" or "columns". page_starts: {page: first number}, or True for 101, 201 and so on. The board remembers these. preview: changes nothing.
@@ -959,13 +960,34 @@ A circuit board document. A preview: its file format may still change.
 
 ### BoardArea
 
-An area of copper.
+An area of copper, filled round everything that is not of its net.
 
-- `layer`
+- `copper_size`: Of its copper, in square mm.
+- `cuts`: The pieces cut out of it.
+- `distance` (can be set): At least, from copper and holes of other nets, in mm. The rules may ask for more.
+- `fewest_spokes` (can be set): Pads with fewer are in weak_pads.
+- `filled`: Whether its copper is there and as it should be now.
+- `from_edge` (can be set): How far inside the edge of the board it ends, in mm, whatever edge that gets later. None when it has an outline.
+- `holes` (can be set): How it joins pads with a hole.
+- `islands` (can be set): Pieces that touch nothing of the net: "remove", "keep", or the side in mm of a square: larger ones stay.
+- `layer` (can be set)
 - `locked` (can be set): Whether it stays where it is when others make room.
-- `net`
-- `outline`
+- `narrowest` (can be set): Nothing narrower is left of it, in mm.
+- `net` (can be set): The name of its net; None gives it none.
+- `order` (can be set): Where two areas of different nets meet, the lower one keeps away. Of equal ones that is the larger.
+- `outline` (can be set): Its corners as for area(). None when it goes along with the edge of the board.
+- `pads` (can be set): How it joins pads without a hole: "spokes", "solid" or "none".
+- `spoke_angle` (can be set): Of the first one, in degrees, as the pad is turned.
+- `spoke_gap` (can be set): In mm: what the spokes go across.
+- `spoke_width` (can be set): In mm.
+- `spokes` (can be set): How many join a pad.
+- `vias` (can be set): How it joins vias.
+- `weak_pads`: Pads and vias of its net that have fewer spokes left than fewest_spokes. They are joined badly, or not at all.
+- `copy_to(layer) -> BoardArea`: The same area on another layer of copper.
+- `covers(at) -> bool`: Whether its copper lies at a place (x, y).
+- `cut(outline)`: Cuts a piece out of it, with corners as for area().
 - `remove()`: Takes it out.
+- `remove_cut(index)`: Fills that piece again: one of cuts, from 0.
 
 ### BoardComponent
 
@@ -1367,3 +1389,12 @@ Words in a sketch, their letters closed curves from an installed font.
 - `name`
 - `words` (can be set): What it says; lines are split at "\n".
 - `delete()`
+
+### WeakPad
+
+A pad with fewer spokes left than its copper area asks for, as it was when asked for.
+
+- `at`: Its middle: (x, y) in mm.
+- `number`
+- `reference`: Of its component; "" for a via.
+- `spokes`: Those that are left.

@@ -224,6 +224,25 @@ Area copperOf(const Track& track) {
     return Area::join(std::array{Area(std::move(ring)), Area::circle(track.from, half), Area::circle(track.to, half)});
 }
 
+std::vector<Point> along(const Contour& contour) {
+    std::vector<Point> points;
+    for (int i = 0, count = static_cast<int>(contour.size()); i < count; ++i) {
+        const auto over = contour.bends.constFind(i);
+        if (over == contour.bends.cend()) {
+            points.push_back(contour[i]);
+        } else {
+            const std::vector<Point> arc = along(Track{.from = contour[i], .to = contour[(i + 1) % count], .over = *over});
+            points.insert(points.end(), arc.begin(), arc.end() - 1);
+        }
+    }
+    return points;
+}
+
+Area areaOf(const Contour& contour) {
+    const planar::Ring ring = along(contour);
+    return ring.size() < 3 ? Area() : Area::clean(std::span(&ring, 1));
+}
+
 Area copperOf(const Via& via) { return via.size > 1 ? Area::circle(via.at, via.size / 2) : Area(); }
 
 // --- files ---------------------------------------------------------------------------------------------
@@ -248,6 +267,43 @@ QList<Point> outlineFrom(const json& j) {
         refuse("an outline has fewer than three corners");
     }
     return points;
+}
+json contourJson(const Contour& contour) {
+    json j = places(contour);
+    for (const auto& [corner, over] : contour.bends.asKeyValueRange()) {
+        j[static_cast<std::size_t>(corner)] = {{"at", mm(contour[corner])}, {"over", mm(over)}}; // on the way to the next one
+    }
+    return j;
+}
+Contour contourFrom(const json& j) {
+    Contour contour;
+    if (!j.is_array()) {
+        refuse("an outline is no list of corners");
+    }
+    for (const json& corner : j) {
+        if (corner.is_object()) {
+            contour.bends.insert(static_cast<int>(contour.size()), point(need(corner, "over"), kBoardLimit));
+            contour << point(need(corner, "at"), kBoardLimit);
+        } else {
+            contour << point(corner, kBoardLimit);
+        }
+    }
+    if (contour.size() < (contour.bends.isEmpty() ? 3 : 2)) {
+        refuse("an outline has fewer than three corners");
+    }
+    const std::vector<Point> way = along(contour);
+    if (std::ranges::any_of(way, [](Point p) { return std::max(std::abs(p.x), std::abs(p.y)) > kBoardLimit; })) {
+        refuse("an arc goes too far out");
+    }
+    return contour;
+}
+PadJoin joinFrom(const json& j, const char* key, PadJoin otherwise) {
+    const auto word = value<std::string>(j, key, kPadJoins[static_cast<std::size_t>(otherwise)]);
+    const auto join = std::ranges::find(kPadJoins, word);
+    if (join == kPadJoins.end()) {
+        refuse("\"" + word + "\" is no way to join pads");
+    }
+    return static_cast<PadJoin>(join - kPadJoins.begin());
 }
 Point placeFrom(const json& j, const char* key) { return point(need(j, key), kBoardLimit); }
 Length sizeFrom(const json& j, const char* key, Length least = 1) {
@@ -392,13 +448,20 @@ json toJson(const Layout& layout) {
     write(j, "areas", layout.areas, [](const CopperArea& a) {
         json o = owned(a.id, a.net, a.locked);
         o["layer"] = keyOf(a.layer);
-        o["outline"] = places(a.outline);
+        if (a.fromEdge) {
+            o["fromEdge"] = mm(*a.fromEdge);
+        } else {
+            o["outline"] = contourJson(a.outline);
+        }
+        for (const Contour& cut : a.cuts) {
+            o["cuts"].push_back(contourJson(cut));
+        }
         o["distance"] = mm(a.distance);
         o["narrowest"] = mm(a.narrowest);
         o["pads"] = kPadJoins[static_cast<std::size_t>(a.pads)];
-        if (a.pads == PadJoin::Spokes) {
-            o["spokes"] = {{"count", a.spokes}, {"width", mm(a.spokeWidth)}, {"gap", mm(a.spokeGap)}, {"angle", a.spokeAngle}};
-        }
+        o["holes"] = kPadJoins[static_cast<std::size_t>(a.holes)];
+        o["vias"] = kPadJoins[static_cast<std::size_t>(a.vias)];
+        o["spokes"] = {{"count", a.spokes}, {"width", mm(a.spokeWidth)}, {"gap", mm(a.spokeGap)}, {"angle", a.spokeAngle}, {"fewest", a.fewestSpokes}};
         if (a.smallestIsland != 0) {
             o["smallestIsland"] = mm(a.smallestIsland);
         }
@@ -478,15 +541,17 @@ Layout layoutFrom(const json& j) {
         CopperArea a;
         a.net = netFrom(o);
         a.layer = copperFrom(need(o, "layer"));
-        a.outline = outlineFrom(o);
+        if (o.contains("fromEdge")) {
+            a.fromEdge = sizeFrom(o, "fromEdge", 0);
+        } else {
+            a.outline = contourFrom(need(o, "outline"));
+        }
+        each(o, "cuts", [&](const json& cut) { a.cuts << contourFrom(cut); });
         a.distance = sizeFrom(o, "distance", 0);
         a.narrowest = sizeFrom(o, "narrowest", 0);
-        const auto word = value<std::string>(o, "pads", kPadJoins[0]);
-        const auto join = std::ranges::find(kPadJoins, word);
-        if (join == kPadJoins.end()) {
-            refuse("\"" + word + "\" is no way to join pads");
-        }
-        a.pads = static_cast<PadJoin>(join - kPadJoins.begin());
+        a.pads = joinFrom(o, "pads", a.pads);
+        a.holes = joinFrom(o, "holes", a.holes);
+        a.vias = joinFrom(o, "vias", a.vias);
         if (o.contains("spokes")) {
             const json& s = o.at("spokes");
             a.spokes = value(s, "count", a.spokes);
@@ -496,6 +561,10 @@ Layout layoutFrom(const json& j) {
             a.spokeWidth = sizeFrom(s, "width");
             a.spokeGap = sizeFrom(s, "gap", 0);
             a.spokeAngle = angleFrom(s, "angle");
+            a.fewestSpokes = value(s, "fewest", a.fewestSpokes);
+            if (a.fewestSpokes < 0 || a.fewestSpokes > a.spokes) {
+                refuse("an area asks for more spokes than it has");
+            }
         }
         a.smallestIsland = o.contains("smallestIsland") ? sizeFrom(o, "smallestIsland", 0) : 0;
         a.order = value(o, "order", 0);

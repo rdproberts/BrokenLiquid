@@ -134,30 +134,19 @@ void MainWindow::addOutlineMenu(QMenu& menu) {
         connect(menu.addAction(icon(QStringLiteral("edit-sketch")), id == design.form.outline ? tr("Edit Outline") : tr("Edit Sketch")), &QAction::triggered, this,
                 [this, id] { editForm(id); });
     }
-    connect(menu.addAction(icon(QStringLiteral("delete")), tr("Delete")), &QAction::triggered, this, &MainWindow::eraseForm);
     menu.addSeparator();
 }
 
-void MainWindow::eraseForm() {
-    LayoutView* view = activeLayout();
-    if (!view || m_command) {
-        return;
-    }
+QSet<QUuid> MainWindow::selectedForm() {
     QSet<QUuid> ids;
-    for (const QUuid& id : view->selected()) {
-        if (!sketchOf(view->document()->design(), id).isNull()) {
-            ids.insert(id);
+    if (const LayoutView* view = activeLayout()) {
+        for (const QUuid& id : view->selected()) {
+            if (!sketchOf(view->document()->design(), id).isNull()) {
+                ids.insert(id);
+            }
         }
     }
-    if (ids.isEmpty()) {
-        return;
-    }
-    QString why;
-    if (board::removeFromForm(*view->document(), ids, &why)) {
-        view->clearSelection();
-    } else if (!why.isEmpty()) {
-        showStatus(why, 6000);
-    }
+    return ids;
 }
 
 void MainWindow::newOutline() {
@@ -286,7 +275,7 @@ bool MainWindow::autosaveForm(const DocumentView* view, const SketchEditor& edit
     const board::BoardDocument* d = view->board()->layout()->document();
     const auto* sketch = dynamic_cast<const FormSketch*>(&editor);
     const auto save = [d, sketch](const QString& path, QString* why) {
-        board::Design with = d->design();
+        board::Design with = d->copper().forRecovery();
         if (sketch) {
             sketch->putInto(with);
         }

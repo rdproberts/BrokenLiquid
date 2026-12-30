@@ -74,6 +74,7 @@ void MainWindow::registerLayout() {
                 setDocumentUnits(u);
             });
     registerOutline();
+    registerCopper();
 }
 
 void MainWindow::startLayoutTool(bool measure) {
@@ -94,6 +95,7 @@ void MainWindow::updateLayoutCommands() {
     updateOutlineCommands();
     action("board.layout")->setChecked(view != nullptr);
     action("board.below")->setChecked(view && view->layout().look().fromBelow);
+    updateCopperCommands();
 }
 
 void MainWindow::connectLayout(DocumentView* view) {
@@ -118,6 +120,8 @@ void MainWindow::connectLayout(DocumentView* view) {
         }
     }
     connect(layout, &LayoutView::lookChanged, this, &MainWindow::updateLayoutCommands);
+    connect(layout, &LayoutView::contentsChanged, this, &MainWindow::updateCopperCommands);
+    connect(layout, &SheetCanvas::deleteRequested, this, &MainWindow::eraseOnBoard);
     connect(layout, &LayoutView::said, this, [this](const QString& text) { showStatus(text); });
     connect(layout, &SheetCanvas::paintsSlowly, this, [this](const QString& text) { showStatus(text, 12000); });
     connect(layout, &SheetCanvas::contextMenuRequested, this, &MainWindow::showLayoutMenu);
@@ -129,7 +133,6 @@ void MainWindow::connectLayout(DocumentView* view) {
             editForm(id);
         }
     });
-    connect(layout, &SheetCanvas::deleteRequested, this, &MainWindow::eraseForm);
 }
 
 void MainWindow::layoutSelectionChanged() {
@@ -162,6 +165,10 @@ void MainWindow::showLayoutMenu(const QPoint& global) {
         add({"board.edit"});
     }
     addOutlineMenu(menu);
+    addCopperTo(menu);
+    if (m_registry->action(QStringLiteral("board.delete"))->isEnabled()) {
+        add({"board.delete"});
+    }
     add({"view.fit", "view.zoomArea"});
     add({"board.layers.all", "board.layers.top", "board.layers.bottom", "board.layers.copper", "board.below"});
     add({"board.measure", "board.origin", "board.units"});

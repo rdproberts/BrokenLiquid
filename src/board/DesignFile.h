@@ -8,7 +8,9 @@
 //   bodies/...       and of their 3D models, each as its own file
 //   settings.json    the file's id, its units, and how its pages are drawn
 //   rules.json       distances and widths, by class and layer
-// or all of it as one text file, for version control (ADR 0017).
+//   copper.json      what the copper areas are filled with, and what that was worked out from (Filling.h)
+// or all of it as one text file, for version control (ADR 0017). That one goes without the copper, which can be worked out: it
+// would be another long list after every edit.
 
 #include "board/Design.h"
 

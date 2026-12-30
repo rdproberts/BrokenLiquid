@@ -51,7 +51,8 @@ public:
     // Takes over how the design is now. The number of shapes that were made, changed or taken away.
     std::size_t follow(const Design& now);
     std::size_t setOpen(const std::vector<OpenLine>& lines); // the open connections, likewise
-    void setCopper(const QUuid& area, const planar::Area& copper); // what an area has been filled with; until then its outline is shown
+    // What an area has been filled with. Until then its outline is shown, and after an edit the copper of before.
+    std::size_t setCopper(const QUuid& area, const planar::Area& copper);
 
     std::optional<LayoutKind> kindOf(const QUuid& id) const; // nothing: it is not on the board, or shows nothing
 

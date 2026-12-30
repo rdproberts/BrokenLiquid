@@ -16,6 +16,7 @@ public:
     void remove(int key);
     void clear();
 
+    const Bounds& box(int key) const { return m_entries[static_cast<std::size_t>(key)].box; } // of one that has been put
     std::vector<int> meeting(const Bounds& room) const; // all that share a point with it, by number
 
 private:

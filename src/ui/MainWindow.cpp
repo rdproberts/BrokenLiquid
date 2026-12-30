@@ -1499,8 +1499,9 @@ void MainWindow::buildCommandBar() {
     m_commandBar->addGroup(m_layoutTab, {"board.outline.edit", "board.outline.new", "board.keepOut", "board.heightLimit", "board.equations"});
     m_commandBar->addGroup(m_layoutTab, {"board.layer.next", "board.layer.previous"});
     m_commandBar->addGroup(m_layoutTab, {"board.layers.all", "board.layers.top", "board.layers.bottom", "board.layers.copper", "board.below"});
+    m_commandBar->addGroup(m_layoutTab, {"board.copper", "board.copper.edit", "board.copper.cut", "board.copper.copy", "board.copper.fill", "board.copper.auto"});
     m_commandBar->addGroup(m_layoutTab, {"board.measure", "board.origin", "board.units"});
-    m_commandBar->addGroup(m_layoutTab, {"board.edit"});
+    m_commandBar->addGroup(m_layoutTab, {"board.edit", "board.delete"});
     m_commandBar->setTabVisible(m_layoutTab, false);
 
     const int evaluate = m_commandBar->addTab(tr("Evaluate"));
@@ -4276,6 +4277,10 @@ void MainWindow::runDemo(const QString& demo) {
         runOutlineDemo(demo);
         return;
     }
+    if (demo.startsWith(QLatin1String("copper-areas"))) {
+        runCopperDemo(demo);
+        return;
+    }
     if (demo.startsWith(QLatin1String("component-picker"))) {
         runPartPickerDemo(demo.sliced(qMin(demo.size(), qsizetype(17))).replace(u'-', u' '));
         return;
@@ -6509,7 +6514,7 @@ void MainWindow::runSmokeTest(const QString& pngPath, const QString& requested) 
             const int work = demo == QLatin1String("part-primitives") ? 5000
                            : demo.startsWith(QLatin1String("drawing")) || demo.startsWith(QLatin1String("assistant")) ||
                                      demo.startsWith(QLatin1String("board-canvas-beside")) || demo == QLatin1String("schematic-place-many") ||
-                                     demo.startsWith(QLatin1String("layout-view")) || demo.startsWith(QLatin1String("board-outline")) ||
+                                     demo.startsWith(QLatin1String("layout-view")) || demo.startsWith(QLatin1String("board-outline")) || demo.startsWith(QLatin1String("copper-areas")) ||
                                      demo.startsWith(QLatin1String("parts-list")) || demo.startsWith(QLatin1String("number-parts")) ||
                                      demo == QLatin1String("home-ai-send") ? 3000
                                                                                                             : 900;

@@ -14,8 +14,6 @@ namespace {
 using namespace py::literals;
 using planar::Point;
 
-py::tuple mm(Point p) { return py::make_tuple(planar::toMm(p.x), planar::toMm(p.y)); }
-
 planar::Length lengthFrom(double mm, const char* what) {
     if (!(std::abs(finite(mm, what)) <= planar::toMm(planar::kLimit))) {
         fail(QStringLiteral("%1 is too large.").arg(QLatin1String(what)));

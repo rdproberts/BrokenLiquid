@@ -102,15 +102,46 @@ public:
         return out;
     }
     std::vector<Row<CopperArea>> rows(const CopperArea*) const {
-        std::vector<Row<CopperArea>> out{net<CopperArea>(), layerRow<CopperArea>(m_copper)};
-        out.push_back({"distance", QObject::tr("Distance"), Kind::Length, [](const CopperArea& a) { return QVariant::fromValue<qint64>(a.distance); },
-                       [](CopperArea& a, const QVariant& to) { a.distance = lengthIn(to, 0, kWidest); }, {}});
-        out.push_back({"narrowest", QObject::tr("Narrowest copper"), Kind::Length, [](const CopperArea& a) { return QVariant::fromValue<qint64>(a.narrowest); },
-                       [](CopperArea& a, const QVariant& to) { a.narrowest = lengthIn(to, kThinnest, kWidest); }, {}});
+        std::vector<Row<CopperArea>> out{areaNet(), layerRow<CopperArea>(m_copper)};
+        const auto length = [&](const char* key, const QString& label, Length CopperArea::* what, Length least, std::function<bool(const CopperArea&)> has = {}) {
+            out.push_back({key, label, Kind::Length,
+                           [=](const CopperArea& a) { return !has || has(a) ? QVariant::fromValue<qint64>(a.*what) : QVariant(); },
+                           [=](CopperArea& a, const QVariant& to) { a.*what = lengthIn(to, least, kWidest); }, {}});
+        };
+        const auto count = [&](const char* key, const QString& label, int CopperArea::* what, std::function<std::pair<int, int>(const CopperArea&)> range, std::function<bool(const CopperArea&)> has) {
+            out.push_back({key, label, Kind::Count, [=](const CopperArea& a) { return !has || has(a) ? QVariant(a.*what) : QVariant(); },
+                           [=](CopperArea& a, const QVariant& to) {
+                               const auto [least, most] = range(a);
+                               if (to.toInt() < least || to.toInt() > most) {
+                                   throw Refused{QObject::tr("It has to be between %1 and %2.").arg(least).arg(most)};
+                               }
+                               a.*what = to.toInt();
+                           }, {}});
+        };
+        const auto hasSpokes = [](const CopperArea& a) { return a.pads == PadJoin::Spokes || a.holes == PadJoin::Spokes || a.vias == PadJoin::Spokes; };
+        out.push_back({"fromEdge", QObject::tr("Inside the edge by"), Kind::Length,
+                       [](const CopperArea& a) { return a.fromEdge ? QVariant::fromValue<qint64>(*a.fromEdge) : QVariant(); },
+                       [](CopperArea& a, const QVariant& to) { a.fromEdge = lengthIn(to, 0, kWidest); }, {}});
+        length("distance", QObject::tr("Least distance"), &CopperArea::distance, 0);
+        length("narrowest", QObject::tr("Narrowest copper"), &CopperArea::narrowest, kThinnest);
         static const QStringList joins{"spokes", "solid", "none"}; // as PadJoin has them
-        out.push_back({"pads", QObject::tr("Joins pads"), Kind::Choice, [](const CopperArea& a) { return QVariant(joins[static_cast<int>(a.pads)]); },
-                       [](CopperArea& a, const QVariant& to) { a.pads = static_cast<PadJoin>(std::max<qsizetype>(0, joins.indexOf(to.toString()))); },
-                       {{joins[0], QObject::tr("With spokes")}, {joins[1], QObject::tr("All round")}, {joins[2], QObject::tr("Not at all")}}});
+        for (const auto& [key, label, what] : {std::tuple("pads", QObject::tr("Joins small parts"), &CopperArea::pads), {"holes", QObject::tr("Joins pads with holes"), &CopperArea::holes},
+                                               {"vias", QObject::tr("Joins vias"), &CopperArea::vias}}) {
+            out.push_back({key, label, Kind::Choice, [what = what](const CopperArea& a) { return QVariant(joins[static_cast<int>(a.*what)]); },
+                           [what = what](CopperArea& a, const QVariant& to) { a.*what = static_cast<PadJoin>(std::max<qsizetype>(0, joins.indexOf(to.toString()))); },
+                           {{joins[0], QObject::tr("With spokes")}, {joins[1], QObject::tr("All round")}, {joins[2], QObject::tr("Not at all")}}});
+        }
+        count("spokes", QObject::tr("Spokes"), &CopperArea::spokes, [](const CopperArea& a) { return std::pair(std::max(1, a.fewestSpokes), 16); }, hasSpokes);
+        length("spokeWidth", QObject::tr("Width of a spoke"), &CopperArea::spokeWidth, kThinnest, hasSpokes);
+        length("spokeGap", QObject::tr("Gap round the pad"), &CopperArea::spokeGap, 0, hasSpokes);
+        out.push_back({"spokeAngle", QObject::tr("Angle of first spoke"), Kind::Angle, [=](const CopperArea& a) { return hasSpokes(a) ? QVariant(a.spokeAngle) : QVariant(); },
+                       [](CopperArea& a, const QVariant& to) { a.spokeAngle = angle(to); }, {}});
+        count("fewestSpokes", QObject::tr("Fewest spokes allowed"), &CopperArea::fewestSpokes, [](const CopperArea& a) { return std::pair(0, a.spokes); }, hasSpokes);
+        out.push_back({"islands", QObject::tr("Loose islands"), Kind::Choice,
+                       [](const CopperArea& a) { return QVariant(a.smallestIsland == 0 ? "remove" : a.smallestIsland == kEveryIsland ? "keep" : "large"); },
+                       [](CopperArea& a, const QVariant& to) { a.smallestIsland = to.toString() == QLatin1String("keep") ? kEveryIsland : to.toString() == QLatin1String("large") ? 3 * planar::kPerMm : 0; },
+                       {{"remove", QObject::tr("Take them away")}, {"large", QObject::tr("Keep large ones")}, {"keep", QObject::tr("Keep them")}}});
+        length("smallestIsland", QObject::tr("Large from (side)"), &CopperArea::smallestIsland, kThinnest, [](const CopperArea& a) { return a.smallestIsland > kEveryIsland; });
         out.push_back({"order", QObject::tr("Order"), Kind::Count, [](const CopperArea& a) { return QVariant(a.order); },
                        [](CopperArea& a, const QVariant& to) { a.order = to.toInt(); }, {}});
         out.push_back(locked<CopperArea>());
@@ -179,6 +210,14 @@ private:
     }
     template <class T> Row<T> net() const {
         return {"net", QObject::tr("Net"), Kind::Text, [this](const T& t) { return QVariant(t.net.isNull() ? QObject::tr("None") : m_nets.value(t.net)); }, {}, {}};
+    }
+    Row<CopperArea> areaNet() const { // the one thing whose net somebody chooses
+        Row<CopperArea> row{"net", QObject::tr("Net"), Kind::Choice, [](const CopperArea& a) { return QVariant(a.net.isNull() ? QString() : a.net.toString()); },
+                            [](CopperArea& a, const QVariant& to) { a.net = QUuid(to.toString()); }, {{QString(), QObject::tr("None")}}};
+        for (const NamedNet& net : netsByName(m_design.circuit)) {
+            row.choices.emplaceBack(net.id.toString(), net.name);
+        }
+        return row;
     }
     template <class T> static Row<T> layerRow(const QList<std::pair<QString, QString>>& choices) {
         return {"layer", QObject::tr("Layer"), Kind::Choice, [](const T& t) { return QVariant(QString::fromStdString(keyOf(t.layer))); },
@@ -294,6 +333,14 @@ QList<Property> propertiesOf(const Design& design, const QSet<QUuid>& ids) {
     QList<Property> out = kinds.front();
     for (std::size_t i = 1; i < kinds.size(); ++i) { // only what all kinds have, and mean the same by
         QList<Property> common;
+        for (QList<Property>* list : {&out, &kinds[i]}) { // of things of several kinds the net is only told
+            for (Property& p : *list) {
+                if (p.key == QLatin1String("net") && p.kind == Kind::Choice) {
+                    const auto choice = std::ranges::find(p.choices, p.value.toString(), &std::pair<QString, QString>::first);
+                    p = {p.key, p.label, Kind::Text, p.value.isValid() && choice != p.choices.end() ? QVariant(choice->second) : QVariant(), {}, true};
+                }
+            }
+        }
         for (Property& p : out) {
             const auto other = std::ranges::find(kinds[i], p.key, &Property::key);
             if (other != kinds[i].end() && other->kind == p.kind && other->choices == p.choices) {

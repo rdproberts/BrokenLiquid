@@ -25,7 +25,6 @@ struct PyBoardComponent {
 
 planar::Point onGrid(const py::handle& at); // (x, y) in mm, to the grid all pages have
 planar::Point placeOn(const PyBoardPage& page, const py::handle& at); // that, or a pin such as "R1.2"
-py::tuple mm(planar::Point p);
 electrical::Pose poseOf(const py::handle& at, int turns, bool mirrored);
 
 // Names, supplies, marks and buses.

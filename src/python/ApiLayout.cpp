@@ -1,8 +1,8 @@
-#include "python/Api.h"
+#include "python/ApiLayout.h"
+
+#include "board/CopperFill.h"
 
 #include <nlohmann/json.hpp>
-
-#include <algorithm>
 
 // The layout of a circuit board: where its parts stand, and the copper between them.
 namespace bl::python {
@@ -12,40 +12,9 @@ using namespace py::literals;
 using board::Layout;
 using planar::Point;
 
-// Something of the layout: the board and its id, looked up at every use.
-template <class T, SharedMap<T> Layout::*List> struct PyItem {
-    PyBoard board;
-    QUuid id;
-
-    const T& get() const {
-        const T* item = (board.board().design().layout.*List).find(id);
-        if (!item) {
-            throw Error("It has been deleted.");
-        }
-        return *item;
-    }
-    void edit(const QString& label, const std::function<void(T&)>& change) const {
-        get();
-        board.board().transact(label, [&](board::Design& design) { return (design.layout.*List).edit(id, change); });
-    }
-    void remove() const {
-        get();
-        board.board().transact(QStringLiteral("Delete"), [&](board::Design& design) { return (design.layout.*List).remove(id); });
-    }
-    bool operator==(const PyItem& o) const { return board == o.board && id == o.id; }
-
-    static std::vector<PyItem> all(const PyBoard& b) {
-        std::vector<PyItem> items;
-        for (const T* item : (b.board().design().layout.*List).sorted()) {
-            items.push_back({b, item->id});
-        }
-        return items;
-    }
-};
 using PyPlacement = PyItem<board::Placement, &Layout::placements>;
 using PyTrack = PyItem<board::Track, &Layout::tracks>;
 using PyVia = PyItem<board::Via, &Layout::vias>;
-using PyArea = PyItem<board::CopperArea, &Layout::areas>;
 
 struct PyPad { // as it was when asked for
     std::string number, net;
@@ -57,54 +26,6 @@ struct PyOpenLine {
     py::tuple start, end;
     double length = 0.0;
 };
-
-py::tuple mm(Point p) { return py::make_tuple(planar::toMm(p.x), planar::toMm(p.y)); }
-
-Point onBoard(const py::handle& at) {
-    const auto v = at.cast<std::vector<double>>();
-    if (v.size() != 2) {
-        throw Error("A place on a board needs two numbers: (x, y) in mm.");
-    }
-    for (double x : v) {
-        if (!(std::abs(finite(x, "A coordinate")) <= planar::toMm(board::kBoardLimit))) {
-            throw Error("A place on a board is at most 800 mm from the origin.");
-        }
-    }
-    return {planar::fromMm(v[0]), planar::fromMm(v[1])};
-}
-planar::Length sizeOf(double mm, const char* what, double least = 0.001) {
-    if (!(finite(mm, what) >= least && mm <= 100.0)) {
-        fail(QStringLiteral("%1 has to be from %2 to 100 mm.").arg(QLatin1String(what)).arg(least));
-    }
-    return planar::fromMm(mm);
-}
-
-const board::Net& netCalled(const PyBoard& b, const std::string& name) {
-    const auto& nets = b.board().circuit().nets;
-    const auto it = std::ranges::find(nets, q(name), &board::Net::name);
-    if (it == nets.end()) {
-        fail(QStringLiteral("There is no net called %1.").arg(q(name)));
-    }
-    return *it;
-}
-std::string netName(const PyBoard& b, const QUuid& id) { // "" for none
-    const auto& nets = b.board().circuit().nets;
-    const auto it = std::ranges::find(nets, id, &board::Net::id);
-    return it == nets.end() ? std::string() : u8(it->name);
-}
-
-board::Layer copperCalled(const PyBoard& b, const std::string& name) {
-    const board::Stack& stack = b.board().design().layout.stack;
-    const auto layer = board::layer(name);
-    if (!layer || board::copperIndex(stack, *layer) < 0) {
-        QStringList names;
-        for (const board::Layer& l : board::copperLayers(stack)) {
-            names << QString::fromStdString(board::keyOf(l));
-        }
-        fail(QStringLiteral("This board has no copper called %1. It has %2.").arg(q(name), names.join(QStringLiteral(", "))));
-    }
-    return *layer;
-}
 
 bool bottomFrom(const std::string& side) {
     if (side != "top" && side != "bottom") {
@@ -217,32 +138,6 @@ PyVia via(const PyBoard& b, const std::string& net, const py::object& at, std::o
     return {b, v.id};
 }
 
-PyArea area(const PyBoard& b, const std::string& net, const std::vector<py::object>& outline, const std::string& layer, double distance,
-            double narrowest, const std::string& pads, int order) {
-    board::CopperArea a{.id = QUuid::createUuid(), .net = netCalled(b, net).id, .layer = copperCalled(b, layer)};
-    for (const py::object& p : outline) {
-        a.outline << onBoard(p);
-    }
-    if (a.outline.size() < 3) {
-        throw Error("An area needs three corners or more.");
-    }
-    a.distance = sizeOf(distance, "The distance", 0.0);
-    a.narrowest = sizeOf(narrowest, "The narrowest copper", 0.0);
-    a.order = order;
-    if (pads == "solid") {
-        a.pads = board::PadJoin::Solid;
-    } else if (pads == "none") {
-        a.pads = board::PadJoin::None;
-    } else if (pads != "spokes") {
-        throw Error("pads is \"spokes\", \"solid\" or \"none\".");
-    }
-    b.board().transact(QStringLiteral("Area"), [&](board::Design& design) {
-        design.layout.areas.put(a);
-        return true;
-    });
-    return {b, a.id};
-}
-
 std::string addFootprint(const PyBoard& b, const py::dict& data) {
     board::Footprint footprint;
     try {
@@ -264,23 +159,12 @@ std::string addFootprint(const PyBoard& b, const py::dict& data) {
     return name;
 }
 
-template <class C> void defineItem(C& c, const char* gone) {
-    using Item = typename C::type;
-    c.def_property("locked", [](const Item& i) { return i.get().locked; },
-                   [](const Item& i, bool on) { i.edit(QStringLiteral("Lock"), [&](auto& x) { x.locked = on; }); },
-                   "Whether it stays where it is when others make room.")
-        .def("remove", &Item::remove, gone)
-        .def("__eq__", [](const Item& a, const Item& b) { return a == b; }, py::is_operator())
-        .def("__hash__", [](const Item& i) { return qHash(i.id); });
-}
-
 } // namespace
 
 void defineLayout(py::module_& m, py::class_<PyBoard, PyDocument>& board) {
     py::class_<PyPlacement> placement(m, "PlacedPart", "A component on the board.");
     py::class_<PyTrack> trackClass(m, "BoardTrack", "A piece of a track, round at both ends.");
     py::class_<PyVia> viaClass(m, "BoardVia", "A hole with copper in it that joins all layers.");
-    py::class_<PyArea> areaClass(m, "BoardArea", "An area of copper.");
 
     py::class_<PyPad>(m, "BoardPad", "A pad of a placed component, as it was when asked for.")
         .def_readonly("number", &PyPad::number)
@@ -328,17 +212,7 @@ void defineLayout(py::module_& m, py::class_<PyBoard, PyDocument>& board) {
         .def("__repr__", [](const PyVia& v) { return "<BoardVia " + netName(v.board, v.get().net) + ">"; });
     defineItem(viaClass, "Takes it out.");
 
-    areaClass.def_property_readonly("net", [](const PyArea& a) { return netName(a.board, a.get().net); })
-        .def_property_readonly("layer", [](const PyArea& a) { return board::keyOf(a.get().layer); })
-        .def_property_readonly("outline", [](const PyArea& a) {
-            std::vector<py::tuple> corners;
-            for (const Point& p : a.get().outline) {
-                corners.push_back(mm(p));
-            }
-            return corners;
-        })
-        .def("__repr__", [](const PyArea& a) { return "<BoardArea " + netName(a.board, a.get().net) + ">"; });
-    defineItem(areaClass, "Takes it out.");
+    defineCopper(m, board);
 
     board.def_property_readonly("footprints", [](const PyBoard& b) {
              std::vector<std::string> names;
@@ -412,22 +286,17 @@ void defineLayout(py::module_& m, py::class_<PyBoard, PyDocument>& board) {
              "It is drawn as it is asked for: nothing checks distances yet.")
         .def("via", &via, "net"_a, "at"_a, py::kw_only(), "size"_a = py::none(), "hole"_a = py::none(),
              "Place a through via. Omitted diameter and hole follow the top copper rules for its net.")
-        .def("area", &area, "net"_a, "outline"_a, py::kw_only(), "layer"_a = "top-copper", "distance"_a = 0.0, "narrowest"_a = 0.2,
-             "pads"_a = "spokes", "order"_a = 0,
-             "Adds an area of copper with its corners and settings. It is not filled yet, so it joins nothing. distance: at least, "
-             "from other nets; narrowest: of copper that may be left; pads: joined with \"spokes\", \"solid\" or \"none\"; of two "
-             "areas that meet the one with the higher order goes first.")
         .def_property_readonly("tracks", &PyTrack::all)
         .def_property_readonly("vias", &PyVia::all)
-        .def_property_readonly("areas", &PyArea::all)
         .def_property_readonly("open_connections", [](const PyBoard& b) {
             std::vector<PyOpenLine> all;
-            for (const board::OpenLine& l : b.board().continuity().open()) {
+            for (const board::OpenLine& l : b.board().copper().provenOpen()) {
                 const Point d = l.to - l.from;
                 all.push_back({netName(b, l.net), mm(l.from), mm(l.to), std::hypot(planar::toMm(d.x), planar::toMm(d.y))});
             }
             return all;
-        }, "What still has to be joined: the shortest lines that would close every net, between placed components.");
+        }, "What still has to be joined: the shortest lines that would close every net, between placed components. Copper areas that "
+           "are not filled, or out of date, join nothing: see fill_copper().");
 }
 
 } // namespace bl::python

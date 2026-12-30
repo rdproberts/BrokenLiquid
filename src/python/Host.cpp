@@ -5,6 +5,7 @@
 #include "assembly/AssemblyExchange.h"
 #include "assembly/AssemblyFile.h"
 #include "board/BoardDocument.h"
+#include "board/CopperFill.h"
 #include "board/PageEdit.h"
 #include "board/DesignFile.h"
 #include "doc/Document.h"
@@ -174,11 +175,11 @@ doc::DocumentTypes& documentTypes() {
                 return d;
             },
             [](DocumentBase& d, const QString& path, QString* error) {
-                const auto& design = static_cast<board::BoardDocument&>(d).committed();
+                const board::Design design = static_cast<board::BoardDocument&>(d).copper().forFile();
                 return board::saveDesign(design, path, error, d.plainText() ? QByteArray() : board::thumbnailOf(design), d.plainText());
             },
             [](const DocumentBase& d, const QString& path, QString* error) {
-                return board::saveDesign(static_cast<const board::BoardDocument&>(d).committed(), path, error, {}, d.plainText());
+                return board::saveDesign(static_cast<const board::BoardDocument&>(d).copper().forRecovery(), path, error, {}, d.plainText());
             },
             [](DocumentBase& d, const DocumentBase& fresh, const QString& label) {
                 static_cast<board::BoardDocument&>(d).transact(label, [&](board::Design& design) {

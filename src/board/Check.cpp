@@ -31,6 +31,8 @@ struct Item {
     unsigned sides = 0;  // where a pad is open, print is, or a part stands
     int net = kNoNet;
     bool plated = true;
+    bool isDrilled = false; // copper of a pad with a hole
+    double angle = 0.0;     // of a pad
     Length opening = 0;   // how far the opening of a pad goes beyond it
     double height = 0.0;  // of a part in mm; 0: unknown
     unsigned forbids = 0; // of a keep-out
@@ -357,7 +359,7 @@ struct Check::State {
             const Piece piece{Piece::Kind::Pad, p.id, placed.index};
             try {
                 const bool drilled = pad.hole && !pad.hole->plated && copperOf(pad).empty(); // nothing but a hole
-                Item item{.piece = piece, .net = netOf(placed.net)};
+                Item item{.piece = piece, .net = netOf(placed.net), .isDrilled = pad.hole.has_value(), .angle = pad.angle};
                 item.layers = pad.hole ? allLayers() : bitOf({LayerKind::Copper, pad.bottom});
                 if (!drilled && item.layers != 0) {
                     item.shape = shapeOf(pad);
@@ -921,6 +923,44 @@ std::vector<Breach> Check::at(const QUuid& id) const {
         if (const auto* hole = shape->hole(id)) return inOrder(m->breaches(*hole, {}, true));
     }
     return {};
+}
+
+std::vector<Check::Near> Check::round(const CopperArea& area, const Bounds& box) const {
+    std::vector<Near> all;
+    Item mine{.piece = {Piece::Kind::Area, area.id}, .layers = m->bitOf(area.layer), .net = m->netOf(area.net)};
+    if (mine.layers == 0 || box.empty()) {
+        return all;
+    }
+    const auto own = m->limit(Rule::Clearance, mine.layers, mine.net, mine.net);
+    for (const int at : m->index.about(box, std::max(m->roomOf(mine), area.distance))) {
+        const Item& item = m->items[static_cast<std::size_t>(at)];
+        Near near{item.piece, &m->index.at(at), item.role == Role::Hole, false, item.isDrilled, item.angle};
+        if (item.role == Role::Copper && (item.layers & mine.layers) != 0 && mine.net != kNoNet && item.net == mine.net) {
+            near.isOwn = true;
+            near.distance = std::max(own ? own->limit : 0, area.distance);
+            all.push_back(near);
+            continue;
+        }
+        bool isNear = false;
+        m->needs(mine, item, [&](const Need& need) {
+            isNear = true;
+            near.distance = std::max(near.distance, need.enter ? 0 : need.limit);
+        });
+        // Without a rule for it there is still no copper where a hole is.
+        isNear = isNear || (near.isHole && (item.layers & mine.layers) != 0 && (!item.plated || item.net == kNoNet || item.net != mine.net));
+        if (item.role == Role::Copper || near.isHole) near.distance = std::max(near.distance, area.distance);
+        if (isNear) all.push_back(near);
+    }
+    return all;
+}
+
+Length Check::distance(const CopperArea& one, const CopperArea& other) const {
+    const unsigned layer = m->bitOf(one.layer);
+    if (one.net == other.net && !one.net.isNull()) {
+        return 0;
+    }
+    const auto rule = m->limit(Rule::Clearance, layer, m->netOf(one.net), m->netOf(other.net));
+    return std::max({rule ? rule->limit : 1, one.distance, other.distance});
 }
 
 Check::Stop Check::reach(const Track& track, const Ids& without) const {

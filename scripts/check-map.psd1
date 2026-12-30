@@ -167,7 +167,7 @@
         @{ Files = '^src/python/ApiManufacturing\.'; Areas = 'python', 'making' }
         @{ Files = '^src/python/ApiAnalysis\.'; Areas = 'python', 'measure' }
         @{ Files = '^src/python/ApiRendering\.'; Areas = 'python', 'view' }
-        @{ Files = '^src/python/Api(Board|BoardForm|BoardNets|BoardPage|BoardShape|Layout|Library|Parts|Rules)\.'; Areas = 'python', 'board' }
+        @{ Files = '^src/python/Api(Board|BoardForm|BoardNets|BoardPage|BoardShape|Copper|Layout|Library|Parts|Rules)\.'; Areas = 'python', 'board' }
         @{ Files = '^src/python/Api(Connection|Electrical|Symbol)\.'; Areas = 'python', 'electrical' }
         @{ Files = '^src/python/Api(Route|Cuts)\.'; Areas = 'python', 'route', 'assembly' }
         @{ Files = '^src/python/ApiPart\.'; Areas = 'python', 'solids', 'rounds', 'sweeps', 'patterns', 'holes', 'surfaces', 'faces' }

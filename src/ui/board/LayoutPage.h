@@ -4,6 +4,8 @@
 // window.
 
 #include "board/BoardDocument.h"
+#include "board/CopperFill.h"
+#include "board/CopperMarks.h"
 #include "board/LayoutEdit.h"
 #include "board/LayoutScene.h"
 #include "board/Lengths.h"
@@ -32,12 +34,19 @@ public:
     std::size_t follow() {
         const board::Design& now = m_document->design();
         const bool layers = m_layout.design().layout.stack != now.layout.stack;
-        const std::size_t count = m_layout.follow(now) + m_layout.setOpen(m_document->continuity().open());
+        std::size_t count = m_layout.follow(now);
+        for (const board::CopperArea& area : now.layout.areas) {
+            if (const board::Filling* filling = m_document->copper().fillingOf(area.id)) {
+                count += m_layout.setCopper(area.id, filling->copper);
+            }
+        }
+        count += m_layout.setOpen(m_document->continuity().open());
         if (layers) {
             m_look = board::lookOf(now.layout.stack, m_look);
         }
         m_look.gridAt = snapping.origin = now.layout.origin;
         m_marks.follow(*m_document, m_layout.parts());
+        copper.follow(now);
         return count;
     }
     template <class F> void changeLook(F&& change) { change(m_look); }
@@ -46,7 +55,9 @@ public:
         planar::Point from, to;
     };
     std::optional<Measure> measure; // drawn with its length
-    QColor alarm{255, 92, 72};      // round what is wrong or not on the board
+    std::optional<board::AreaDraft> draft; // likewise
+    board::CopperMarks copper;             // which areas are out of date
+    QColor alarm{255, 92, 72};             // round what is wrong or not on the board
 
     // Lights up the nets of what is selected, or this one. Nothing is lit when they have none.
     void light(const QList<QUuid>& selected, const QUuid& net = {}) {
@@ -127,6 +138,11 @@ public:
         p.drawEllipse(origin, 5.0, 5.0);
         p.drawLine(origin - QPointF(10, 0), origin + QPointF(10, 0));
         p.drawLine(origin - QPointF(0, 10), origin + QPointF(0, 10));
+        const board::Window whole{QRectF(window.pixel({window.seen.x0, window.seen.y0}), window.pixel({window.seen.x1, window.seen.y1})).normalized(), pixel};
+        copper.paint(p, whole, *m_document, m_look);
+        if (draft) {
+            board::paint(p, whole, *draft);
+        }
         if (measure) {
             const QPointF a = pixel(measure->from), b = pixel(measure->to);
             const QColor colour(255, 206, 84);
@@ -135,21 +151,7 @@ public:
             for (const QPointF end : {a, b}) {
                 p.drawEllipse(end, 4.0, 4.0);
             }
-            const QString text = lengthText(*measure);
-            font.setPixelSize(13);
-            p.setFont(font);
-            const QFontMetricsF size(font);
-            QRectF box(0, 0, size.horizontalAdvance(text) + 12, size.height() + 6);
-            const QPointF one = window.pixel({window.seen.x0, window.seen.y0}), other = window.pixel({window.seen.x1, window.seen.y1});
-            const QRectF view = QRectF(one, other).normalized().adjusted(8, 8, -8, -8);
-            box.moveCenter(0.5 * (a + b) - QPointF(0, 0.5 * box.height() + 8));
-            box.moveLeft(std::clamp(box.left(), view.left(), std::max(view.left(), view.right() - box.width()))); // where it can be read
-            box.moveTop(std::clamp(box.top(), view.top(), std::max(view.top(), view.bottom() - box.height())));
-            p.setPen(Qt::NoPen);
-            p.setBrush(QColor(20, 26, 34, 225));
-            p.drawRoundedRect(box, 4, 4);
-            p.setPen(colour);
-            p.drawText(box, Qt::AlignCenter, text);
+            board::paintTag(p, whole, 0.5 * (a + b), lengthText(*measure), colour);
         }
         p.restore();
     }

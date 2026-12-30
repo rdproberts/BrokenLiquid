@@ -235,6 +235,8 @@ def _bl_inspect(asked):
             section("Not on the board yet", lambda: d.waiting)
             section("Copper", lambda: [", ".join(d.copper_layers) + f"; {n(d.thickness)} mm thick; "
                                        f"{len(d.tracks)} tracks, {len(d.vias)} vias, {len(d.areas)} areas"])
+            section("Copper areas to be filled with fill_copper()", lambda: (
+                f"{a.net or 'no net'} on {a.layer}" for a in d.areas if not a.filled))
             section("Not joined yet", lambda: (
                 f"{o.net}: ({n(o.start[0])}, {n(o.start[1])}) to ({n(o.end[0])}, {n(o.end[1])})" for o in d.open_connections))
             section("Pins with nothing on them", lambda: (f"{part} pin {pin}" for part, pin in d.open_pins))

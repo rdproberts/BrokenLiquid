@@ -669,6 +669,9 @@ void SheetCanvas::mouseReleaseEvent(QMouseEvent* event) {
         redraw();
         return;
     }
+    if (m_tool) {
+        m_tool->sheetReleased(hitAt(event->position()));
+    }
     if (m_drag == Drag::Items) {
         drag(event->position());
     } else if (m_drag == Drag::Pending) {

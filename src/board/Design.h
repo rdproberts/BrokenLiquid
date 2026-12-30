@@ -23,6 +23,8 @@ namespace bl::board {
 
 struct FootprintChoice;
 struct LibraryPart; // Component.h
+struct Filling;     // Filling.h
+using Fillings = QHash<QUuid, std::shared_ptr<const Filling>>; // by the copper area
 
 struct Design {
     Units units;
@@ -37,6 +39,7 @@ struct Design {
     QMap<QString, std::shared_ptr<const Footprint>> footprints; // by name
     QMap<QString, std::shared_ptr<const LibraryPart>> parts;
     QMap<QString, QByteArray> models; // files with 3D bodies: parts or STEP
+    Fillings fillings; // what the copper areas were last filled with: worked out, and no input
 
     void keep(electrical::Symbol symbol); // in place of one with its name
     void keep(Footprint footprint);
@@ -92,6 +95,7 @@ public:
           m_nets(design.circuit.nets, like ? &like->m_nets : nullptr) {
         design.circuit.components = QList<board::Component>(); // not `= {}`: that empties the list and keeps its memory
         design.circuit.nets = QList<board::Net>();
+        design.fillings = {};
         m_rest = std::move(design);
     }
     board::Design model() const {

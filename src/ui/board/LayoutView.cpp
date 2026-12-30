@@ -4,7 +4,9 @@
 #include "core/Settings.h"
 #include "ui/Theme.h"
 
+#include <QApplication>
 #include <QMouseEvent>
+#include <QTimer>
 
 namespace bl::ui {
 
@@ -40,12 +42,24 @@ LayoutView::LayoutView(board::BoardDocument* document, QWidget* parent) : SheetC
     flag("board.snap.grid", m_owner.snapping.grid), flag("board.snap.pads", m_owner.snapping.pads), flag("board.snap.ends", m_owner.snapping.ends);
     flag("board.snap.centres", m_owner.snapping.centres);
     m_owner.snapping.pitch = std::clamp<planar::Length>(settings.get<planar::Length>("board.snap.pitch", m_owner.snapping.pitch), 1'000, 100 * planar::kPerMm);
+    m_slowFill = new QTimer(this);
+    m_slowFill->setSingleShot(true);
+    m_slowFill->setInterval(300);
+    connect(m_slowFill, &QTimer::timeout, this, [this] {
+        if (this->document() && this->document()->copper().isBusy()) {
+            m_owner.copper.filling = true;
+            boardChanged();
+            emit contentsChanged();
+        }
+    });
     connect(document, &doc::DocumentBase::modelChanged, this, [this] {
         m_behind = true;
         if (isVisible()) {
             follow();
         }
     });
+    document->copper().setMode(settings.get<bool>("board.fill.auto", true) ? board::CopperFill::Mode::Fill : board::CopperFill::Mode::Look);
+    connect(&document->copper(), &board::CopperFill::changed, this, &LayoutView::copperChanged);
     connect(this, &SheetCanvas::selectionChanged, this, [this] {
         m_owner.light(selection());
         boardChanged();
@@ -58,7 +72,19 @@ void LayoutView::follow() {
     m_owner.follow();
     setGrid(m_owner.snapping.grid ? planar::toMm(m_owner.snapping.pitch) : 0.0);
     rebuild();
+    if (!m_owner.copper.filling && document()->copper().isBusy()) {
+        m_slowFill->start();
+    }
     emit contentsChanged();
+}
+
+void LayoutView::copperChanged() {
+    m_slowFill->stop();
+    m_owner.copper.filling = false;
+    m_behind = true;
+    if (isVisible()) {
+        follow();
+    }
 }
 
 void LayoutView::keep() {
@@ -102,6 +128,26 @@ void LayoutView::setSnapping(const board::SnapTo& to) {
 void LayoutView::setMeasure(std::optional<LayoutPage::Measure> measure) {
     m_owner.measure = measure;
     boardChanged();
+}
+
+void LayoutView::setDraft(std::optional<board::AreaDraft> draft) {
+    m_owner.draft = std::move(draft);
+    redraw();
+}
+
+void LayoutView::setFillsByItself(bool on) {
+    Settings::global().set("board.fill.auto", on);
+    for (QWidget* widget : QApplication::allWidgets()) {
+        if (auto* view = qobject_cast<LayoutView*>(widget); view && view->document()) {
+            view->document()->copper().setMode(on ? board::CopperFill::Mode::Fill : board::CopperFill::Mode::Look);
+            emit view->lookChanged();
+        }
+    }
+}
+
+void LayoutView::centreOn(planar::Point at) {
+    const QPointF off = toPixel({planar::toMm(at.x), planar::toMm(at.y)}) - QRectF(rect()).center();
+    navigate({.x = -off.x() / height(), .y = off.y() / height()}, true);
 }
 
 void LayoutView::selectAll() {
