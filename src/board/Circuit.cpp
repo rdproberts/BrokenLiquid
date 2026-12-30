@@ -65,6 +65,10 @@ public:
         collect();
         nameNets();
         keepIds();
+        for (const auto& [line, piece] : m_lines) {
+            const int net = m_group[root(piece)];
+            if (net >= 0) m_out.wireNets.insert(line, m_out.nets[net].id);
+        }
         return std::move(m_out);
     }
 
@@ -164,6 +168,9 @@ private:
         for (int size : joints.wires) {
             m_drawn.resize(node() + 1);
             m_drawn.back() = size;
+        }
+        for (int i = 0; i < page.lines.size(); ++i) {
+            if (!page.lines[i].bus) m_lines.emplace_back(page.lines[i].id, base + joints.lines[i]);
         }
 
         for (int s = 0; s < page.symbols.size(); ++s) {
@@ -415,6 +422,7 @@ private:
     const Circuit& m_circuit;
     const PinSource& m_source;
     Connections m_out;
+    std::vector<std::pair<QUuid, int>> m_lines;
 
     QHash<QUuid, int> m_component;
     QHash<QUuid, QString> m_blockName;

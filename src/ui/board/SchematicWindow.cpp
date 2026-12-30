@@ -16,6 +16,7 @@
 #include "ui/board/ComponentDialog.h"
 #include "ui/board/LayoutView.h"
 #include "ui/board/PlaceCommand.h"
+#include "ui/board/WireCommand.h"
 
 #include <QClipboard>
 #include <QGuiApplication>
@@ -91,6 +92,22 @@ void MainWindow::registerSchematic() {
                 });
             },
             true);
+    command("board.wire", tr("Wire"), "schematic-wire", QKeySequence(Qt::Key_W), tr("Connect pins on this page"),
+            [this] { startCommand(std::make_unique<WireCommand>(*this)); });
+    const auto changeWire = [this](bool split) {
+        const auto* view = m_activeView->board()->schematic();
+        const auto ids = view->selected();
+        const bool changed = activeBoard()->transact(split ? tr("Split Wire") : tr("Join Wires"), [&](Design& design) {
+            auto& page = design.circuit.pages[board::pageAt(design.circuit, view->page())];
+            if (!split) return electrical::joinWires(page, ids);
+            for (const QUuid& id : ids)
+                if (const auto at = electrical::middleOfWire(page, id)) return electrical::splitWireAt(page, id, *at);
+            return false;
+        });
+        if (!changed) showStatus(split ? tr("Select a wire that is long enough to split.") : tr("Select two straight pieces with no branch between them."));
+    };
+    command("board.splitWire", tr("Split Wire"), "split-body", {}, tr("Split the selected wire at its middle"), [=] { changeWire(true); });
+    command("board.joinWires", tr("Join Wires"), "schematic-wire", {}, tr("Join two pieces into one straight wire"), [=] { changeWire(false); });
     registerLayout();
 }
 
@@ -109,6 +126,9 @@ void MainWindow::updateBoardCommands() {
     for (const char* id : kSelectionCommands) {
         enable(id, some);
     }
+    enable("board.wire", view && !m_command);
+    enable("board.splitWire", some && view->selection().size() == 1);
+    enable("board.joinWires", some && view->selection().size() == 2);
     enable("board.turn", some || placing);
     enable("board.mirror", some || placing);
     const LayoutView* layout = activeLayout();
@@ -254,9 +274,11 @@ void MainWindow::turnOnBoard(bool mirror) {
         const SchematicView* view = m_activeView->board()->schematic();
         const QSet<QUuid> ids = view->selected();
         const QUuid page = view->page();
+        electrical::Stretched how;
         d->transact(mirror ? tr("Mirror") : tr("Turn"), [&](Design& design) {
-            return board::transform(design, page, ids, electrical::about(board::middleOf(design, page, ids), mirror ? 0 : 1, mirror));
+            return board::moveWired(design, page, ids, electrical::about(board::middleOf(design, page, ids), mirror ? 0 : 1, mirror), how);
         });
+        if (!how.problem.isEmpty()) showStatus(how.problem);
     }
 }
 

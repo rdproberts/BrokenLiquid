@@ -97,6 +97,7 @@ struct Connections {
     QList<OpenPin> open; // pins with nothing on them, which are no nets
     QHash<QUuid, QUuid> replaced; // nets that are gone, and the one that has most of their pins now (null: none has)
     QList<Finding> findings;
+    QMultiHash<QUuid, QUuid> wireNets; // a line may stand for several instances of one block
 };
 
 // Works out what is connected with what: the same for the same drawing, whatever was there before. Only ids and the

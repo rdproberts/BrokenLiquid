@@ -1486,7 +1486,7 @@ void MainWindow::buildCommandBar() {
 
     m_boardTab = m_commandBar->addTab(tr("Circuit (Preview)"));
     m_commandBar->addGroup(m_boardTab, {"board.layout"});
-    m_commandBar->addGroup(m_boardTab, {"board.place", "electrical.symbol"});
+    m_commandBar->addGroup(m_boardTab, {"board.place", "board.wire", "board.splitWire", "board.joinWires", "electrical.symbol"});
     m_commandBar->addGroup(m_boardTab, {"board.turn", "board.mirror", "board.edit"});
     m_commandBar->addGroup(m_boardTab, {"board.copy", "board.cut", "board.paste", "board.delete"});
     m_commandBar->addGroup(m_boardTab, {"board.page.add", "board.page.properties", "board.titleBlock", "board.ansi"});

@@ -7,7 +7,6 @@
 #include <algorithm>
 
 namespace bl::board {
-namespace {
 
 electrical::PinsOf pinsIn(const Design& design) {
     return [&design](const electrical::PlacedSymbol& s) {
@@ -15,6 +14,8 @@ electrical::PinsOf pinsIn(const Design& design) {
         return c ? design.symbols->pins(c->symbol, s.unit) : std::span<const Pin>();
     };
 }
+
+namespace {
 
 QSet<QUuid> partsOn(const Page& page) {
     QSet<QUuid> parts;
@@ -89,6 +90,45 @@ QSet<QUuid> withTexts(const Design& design, const Page& page, QSet<QUuid> ids) {
         }
     }
     return ids;
+}
+
+electrical::WireSpace wireSpace(const Design& design, const Page& page) {
+    electrical::WireSpace space;
+    QHash<QUuid, const Component*> parts;
+    for (const auto& c : design.circuit.components) parts.insert(c.id, &c);
+    for (const auto& s : page.symbols) {
+        const auto* c = parts.value(s.part);
+        const auto* symbol = c ? design.symbols->find(c->symbol) : nullptr;
+        if (!symbol || s.unit < 1 || s.unit > symbol->units.size()) continue;
+        const auto& unit = symbol->units[s.unit - 1];
+        for (const auto& p : unit.pins) space.pins.insert(s.pose.apply(p.at));
+        const auto box = electrical::boxOf(unit, design.drafting.symbols);
+        const auto a = s.pose.apply(Point{planar::fromMm(box.x0), planar::fromMm(box.y0)});
+        const auto b = s.pose.apply(Point{planar::fromMm(box.x1), planar::fromMm(box.y1)});
+        space.boxes.push_back({{std::min(a.x,b.x), std::min(a.y,b.y)}, {std::max(a.x,b.x), std::max(a.y,b.y)}});
+    }
+    for (const auto& l : page.labels) if (!electrical::isBus(l.text)) space.pins.insert(l.at);
+    for (const auto& s : page.supplies) space.pins.insert(s.pose.at);
+    for (const auto& j : page.junctions) space.pins.insert(j.at);
+    for (const auto& b : page.uses) {
+        space.boxes.push_back({b.at,b.at+b.size});
+        for (const auto& p : b.pins) space.pins.insert(b.at+p.at);
+    }
+    return space;
+}
+
+bool moveWired(Design& design, const QUuid& page, const QSet<QUuid>& ids, const electrical::Pose& by,
+               electrical::Stretched& how, std::optional<Point> grip) {
+    how = {};
+    const int number = pageAt(design.circuit, page);
+    if (number < 0) return false;
+    const Page before = design.circuit.pages.at(number);
+    if (!transform(design, page, ids, by)) return false;
+    Page& on = design.circuit.pages[number];
+    how = electrical::stretchWires(on, before, pinsIn(design), wireSpace(design, on), ids, by, grip);
+    if (how.problem.isEmpty()) return true;
+    on = before;
+    return false;
 }
 
 bool transform(Design& design, const QUuid& page, const QSet<QUuid>& ids, const electrical::Pose& by) {

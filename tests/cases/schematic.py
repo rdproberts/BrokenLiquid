@@ -71,3 +71,26 @@ def case_schematic_pages():
     said(lambda: b.page(1).remove(), "needs a page")
     b.component("U1").remove()
     b.close()
+
+
+def case_schematic_wires():
+    b = bl.new_board()
+    page = b.page(1)
+    a = page.place("resistor", at=(40, 60))
+    c = page.place("resistor", at=(130, 90))
+    said(lambda: page.wire("R1.3", "R2.1"), "No pin")
+    assert not b.nets
+    page.wire("R1.2", "R2.1")
+    assert len(b.nets) == 1 and sorted(b.nets[0].pins) == [("R1", "2"), ("R2", "1")]
+    name = b.nets[0].name
+    c.move((140, 100))
+    assert len(b.net(name).pins) == 2
+    b.undo()
+    assert c.at == (129.54, 88.9)
+    b.undo()
+    assert not b.nets
+    page.wire("R1.2", (80, 60), (80, 90), "R2.1")
+    assert len(b.nets) == 1 and len(b.nets[0].pins) == 2
+    refused(lambda: c.move(a.at))
+    assert c.at == (129.54, 88.9)
+    b.close()

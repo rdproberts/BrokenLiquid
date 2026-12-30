@@ -988,7 +988,7 @@ A page of a board's circuit. Places are (x, y) in mm from the lower left corner,
 - `place(part, at, *, reference="", value="", footprint="", turns=0, mirrored=False, unit=1) -> BoardComponent`: Places a new component and returns it. part is one of a library, from find_parts() or library_part(), the name of a symbol from standard_symbols(), or a symbol as a dictionary, as symbol_from_pins() makes. The board gets a copy of everything the part is made of. Without a reference it gets the next free one (R1, R2, ...). turns: quarter turns counter-clockwise. component.pins says where its pins are then. A component drawn in several units: give the one placed before as part, with the next unit.
 - `remove()`: Takes the page out of the circuit, and the components that are drawn on it alone.
 - `supply(name, at, *, symbol='supply', turns=0)`: Puts a supply or ground there: everything of its name is one net, all over the design.
-- `wire(*args)`: Draws a wire through the places given, straight from each to the next. It joins what stands at its ends or on it; wires that only cross are not joined, see junction().
+- `wire(*args)`: Draws a wire between pins, e.g. page.wire('R1.2', 'U1.7'), with square corners around symbols. Give (x, y) places in mm for explicit corners or ends. Pure coordinate paths use straight segments. A crossing needs junction() to join.
 
 ### BoardRules
 

@@ -27,6 +27,23 @@ inline board::Design schematicOf(int count) {
     return design;
 }
 
+// Ten symbols per row, wired in pairs. Move one end of the first fifty pairs.
+inline board::Design wiredPage() {
+    auto design = board::newDesign({}, drawing::DraftingStandard::Iso);
+    const auto& r = *electrical::standardSymbols().find(QStringLiteral("resistor"));
+    design.keep(r);
+    auto& page = design.circuit.pages.front();
+    const auto pins = design.symbols->pins(r.name, 1);
+    for (int i = 0; i < 200; ++i) {
+        board::Component c{.id = QUuid::createUuid(), .reference = QStringLiteral("R%1").arg(i + 1), .symbol = r.name};
+        const planar::Point at{(10 + 15 * (i % 10)) * electrical::kGrid, (12 + 5 * (i / 10)) * electrical::kGrid};
+        page.symbols.append({QUuid::createUuid(), c.id, 1, {at}});
+        design.circuit.components.append(c);
+        if (i % 2) page.lines.append({QUuid::createUuid(), page.symbols[i-1].pose.apply(pins.back().at), at + pins.front().at});
+    }
+    return design;
+}
+
 struct SchematicFixture : private ui::CanvasPage { // as SheetCanvas has it, with an image for the window
     static constexpr double scale = 4.0;
 
@@ -47,6 +64,20 @@ struct SchematicFixture : private ui::CanvasPage { // as SheetCanvas has it, wit
         select(pressed.annotation.isNull() ? QList<QUuid>() : QList<QUuid>{pressed.annotation});
     }
     void dragTo(drawing::P2 at) { preview(pressed, at); }
+    void takeFifty(const electrical::Page& page) {
+        QList<QUuid> ids;
+        for (int i = 0; i < 100; i += 2) ids.append(page.symbols[i].id);
+        select(ids);
+        pressed = {};
+    }
+    void dragFifty() {
+        for (int i = 0; i < 60; ++i) {
+            dragTo({2.54 * (i % 3), 2.54 * (1 + i % 2)});
+            auto frame = image.copy();
+            QPainter painter(&frame);
+            owner.paintOver(painter, {{}, scale, [&](drawing::P2 p) { return QPointF(p.x*scale, image.height()-p.y*scale); }});
+        }
+    }
     void drop(bool keep = true) { finish(keep); }
     QImage full() const {
         QImage out(QSize(static_cast<int>(m_display.width * scale), static_cast<int>(m_display.height * scale)), QImage::Format_ARGB32_Premultiplied);

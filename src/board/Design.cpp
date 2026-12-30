@@ -1,4 +1,5 @@
 #include "board/Component.h"
+#include "board/PageEdit.h"
 
 #include "core/NameOrder.h"
 #include "doc/Thumbnail.h"
@@ -90,7 +91,7 @@ Drawn settle(Design& design) {
     }
     design.circuit.classes.follow(made.replaced);
     takeAlong(design.layout, design.circuit, made.replaced);
-    return {std::move(made.open), std::move(made.replaced), std::move(made.findings)};
+    return {std::move(made.open), std::move(made.replaced), std::move(made.findings), std::move(made.wireNets)};
 }
 
 bool deletePage(Circuit& circuit, const QUuid& page) {
@@ -167,13 +168,13 @@ std::vector<drawing::Item> itemsOf(const Design& design, const Page& page, elect
     for (const electrical::Line& l : page.lines) {
         put(l.bus ? Layer::Bus : Layer::Wire, l.id, Curve2::line(mm(l.from), mm(l.to)));
     }
-    for (const electrical::Junction& j : page.junctions) {
+    for (const auto& [at, id] : electrical::wireDots(page, wireSpace(design, page).pins)) {
         std::vector<P2> dot;
         for (int i = 0; i < 12; ++i) {
             const double angle = i * 0.5235987755982988;
-            dot.push_back(mm(j.at) + P2{std::cos(angle), std::sin(angle)} * 0.5);
+            dot.push_back(mm(at) + P2{std::cos(angle), std::sin(angle)} * 0.5);
         }
-        put(Layer::Wire, j.id, std::move(dot));
+        put(Layer::Wire, id, std::move(dot));
     }
     for (const electrical::Label& l : page.labels) {
         text(l.id, mm(l.at) + P2{0.4, 0.4}, l.text);

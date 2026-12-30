@@ -39,6 +39,7 @@ public:
     virtual int wanted() const { return Nothing; } // what lights up under the mouse
     virtual void sheetMoved(const SheetHit&) {}
     virtual void sheetClicked(const SheetHit&) {}
+    virtual void sheetDoubleClicked(const SheetHit& hit) { sheetClicked(hit); }
     virtual void sheetLeft() {}
     // Not found under the mouse: what the command is placing follows it.
     virtual bool ignores(const QUuid& /*viewOrAnnotation*/) const { return false; }

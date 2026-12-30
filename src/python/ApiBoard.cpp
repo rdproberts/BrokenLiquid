@@ -176,7 +176,9 @@ void pose(const PyBoardComponent& c, const QString& label, int unit, const std::
         for (const auto& [page, ids] : symbolsOf(c, unit).asKeyValueRange()) {
             for (const QUuid& id : ids) {
                 const auto& on = design.circuit.pages.at(board::pageAt(design.circuit, page)).symbols;
-                any |= board::transform(design, page, {id}, by(std::ranges::find(on, id, &electrical::PlacedSymbol::id)->pose));
+                electrical::Stretched how;
+                any |= board::moveWired(design, page, {id}, by(std::ranges::find(on, id, &electrical::PlacedSymbol::id)->pose), how);
+                if (!how.problem.isEmpty()) fail(how.problem);
             }
         }
         return any;
@@ -418,18 +420,38 @@ void defineBoard(py::module_& m) {
                 throw Error("A wire needs two places or more.");
             }
             std::vector<Point> at;
+            const auto& design = p.board.board().design();
+            bool named = false;
             for (const py::handle& point : points) {
-                at.push_back(onGrid(point));
-            }
-            draw(p, QStringLiteral("Wire"), [&](auto&, electrical::Page& on) {
-                for (size_t i = 1; i < at.size(); ++i) {
-                    if (at[i] != at[i - 1]) {
-                        on.lines.append({QUuid::createUuid(), at[i - 1], at[i]});
+                if (!py::isinstance<py::str>(point)) {
+                    at.push_back(onGrid(point));
+                    continue;
+                }
+                named = true;
+                const QString name = q(point.cast<std::string>());
+                std::optional<Point> found;
+                for (const auto& s : p.get().symbols) {
+                    const auto* c = board::component(design.circuit, s.part);
+                    if (!c) continue;
+                    for (const auto& pin : design.symbols->pins(c->symbol, s.unit)) {
+                        if (c->reference + '.' + pin.number != name) continue;
+                        if (found) fail(QStringLiteral("Pin %1 occurs twice. Give its position.").arg(name));
+                        found = s.pose.apply(pin.at);
                     }
                 }
-            });
-        }, "Draws a wire through the places given, straight from each to the next. It joins what stands at its ends or on it; "
-           "wires that only cross are not joined, see junction().")
+                if (!found) fail(QStringLiteral("No pin %1 on this page. Give a pin such as R1.2.").arg(name));
+                at.push_back(*found);
+            }
+            if (named && at.size() == 2) {
+                auto space = board::wireSpace(design, p.get());
+                electrical::avoidOthers(space, p.get(), board::pinsIn(design), at.front(), at.back());
+                at = electrical::wirePath(at.front(), at.back(), space);
+                if (at.size() < 2) throw Error("No clear wire path. Give the corners or move a symbol.");
+            }
+            draw(p, QStringLiteral("Wire"), [&](auto&, electrical::Page& on) { electrical::addWire(on, at); });
+        }, "Draws a wire between pins, e.g. page.wire('R1.2', 'U1.7'), with square corners around symbols. "
+           "Give (x, y) places in mm for explicit corners or ends. Pure coordinate paths use straight segments. "
+           "A crossing needs junction() to join.")
         .def("junction", [](const PyBoardPage& p, const py::object& at) {
             const Point point = onGrid(at);
             draw(p, QStringLiteral("Junction"), [&](auto&, electrical::Page& on) { on.junctions.append({QUuid::createUuid(), point}); });
