@@ -411,6 +411,7 @@ A part document.
 - `errors`: What did not build, and the equations and the configuration that do not work out, as texts.
 - `external_references`: Links to components with id, feature, component, path of occurrence ids, geometry, state and frozen.
 - `features`: The history, in order.
+- `harness_items`: Parts inside this harness, from its saved table snapshot. Cable length uses the longest core.
 - `material` (can be set): A name from materials(), or (name, density in g/cm³).
 - `properties` (can be set): The part's properties as a dictionary. Set a whole new one to change them. Set 'BOM Length' to a length with units or 'cut list' to count stock by length.
 - `sketches`
@@ -1072,6 +1073,7 @@ A wiring project. Lists are snapshots with stable string ids.
 - `pins`: Pins as dictionaries of id, device id, number, name and kind.
 - `signals`: Connected groups with name and lists of pin, wire and splice ids, worked out from the wiring.
 - `splices`: Splices as dictionaries of id and tag.
+- `unrouted`: Wire numbers without a route in the linked assembly, including unmatched ends.
 - `wires`: Connection table rows with stable wire and terminal ids. Empty from or to means an open end.
 - `add_cable(tag, cores: list[str]) -> str`: Group wire ids in core order and return the cable id.
 - `add_device(tag="", part_number="") -> str`: Add a device and return its id. An empty tag takes the next free D number.
@@ -1080,14 +1082,19 @@ A wiring project. Lists are snapshots with stable string ids.
 - `add_splice(tag) -> str`: Add a splice and return its terminal id.
 - `add_wire(start, end, number="", note="") -> str`: Join two pin or splice ids and return the wire id. An empty string leaves that end open.
 - `apply_cut_defaults(harness: Part)`: Apply or refresh this project's cut settings in a harness part. Local overrides are kept.
+- `bind_device(device, component="")`: Match a device tag to an assembly component name or slash-separated path. Omit the component to use a unique name or part number match.
+- `bind_devices() -> list[str]`: Match every device without a component whose name or part number fits just one. Returns the tags still without.
 - `connect(start, end, *, wire="", colour="", type="", size="", signal="", cable="", core="", harness="", note="") -> str`: Connect 'J1.3' to 'M1.U', creating devices and pins as needed. wire is the new wire number. Use @S1 for a splice or an empty string for an open end. Return the wire id.
 - `cuts_current(harness: Part) -> bool`: Whether the harness has this project's latest cut settings.
 - `delete_wires(numbers: list[str])`: Delete wires by number, out of their cable and harness too. Their numbers are not given again.
 - `export_connections(path)`: Write the connection table as UTF-8 CSV, including explicit signal names and cable core marks.
+- `harness(name, wires: list[str]=[], path=None, diameter=0.0) -> Part`: Make a fixed harness part beside the assembly or at a new .blpart path. Return the open part. Use the table group of this name, adding any wire numbers given. Supply an outside diameter in mm for untyped wires.
+- `harness_current(part: Part) -> bool`: Whether the part holds this project's current harness data.
 - `import_connections(path, *, preview=False) -> dict`: Import a connection CSV in one undo step, matching by wire number or by both ends. Return added, changed and unchanged wire numbers, new devices and new pins of known devices. preview=True leaves the project alone.
 - `link_assembly(assembly)`: Link a saved assembly or its path. Pass None to unlink.
 - `name_signal(anchor, name)`: Name a signal at a pin or splice id. An empty name clears the label.
 - `set_cut_defaults(**filters)`: Set project defaults for start and end insertion lengths, slack percent, step and moving. None clears a field.
+- `update_harness(part: Part)`: Refresh the open harness from the table as one undoable part edit. Save the part to keep the change.
 
 ### ExplodedView
 

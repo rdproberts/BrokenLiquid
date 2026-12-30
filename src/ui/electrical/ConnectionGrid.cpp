@@ -49,6 +49,8 @@ public:
     }
     QVariant data(const QModelIndex& i, int role) const override {
         if (!i.isValid()) return {};
+        if (role == Qt::UserRole && i.row() < document.project().wires.size())
+            return document.project().wires[i.row()].id;
         if (role == Qt::ToolTipRole || role == Qt::BackgroundRole) {
             auto it = issues.constFind({i.row(), i.column()});
             if (it != issues.cend()) return role == Qt::ToolTipRole ? QVariant(*it) : QVariant(QColor(230, 75, 55, 115));

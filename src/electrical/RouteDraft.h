@@ -7,6 +7,7 @@
 
 namespace bl::electrical {
 doc::RouteWire routeWire(const QString& name, std::optional<WireColour> colour = {});
+doc::RouteWire routeWire(const SheetData& sheet, std::optional<WireColour> colour);
 
 // The picked guides are in the edited part's coordinates. Keep the
 // occurrence alongside the pick until OK, when the link gets an owner.

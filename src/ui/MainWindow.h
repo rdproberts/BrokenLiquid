@@ -361,6 +361,7 @@ private:
     void updateRouteCuts();
     void editRouteCuts();
     void registerRouteCable();
+    void showHarnessPanel();
     void startRouteCable(QUuid edit = {});
     void runRouteCableDemo(bool bare);
     void runConnectionTableDemo();

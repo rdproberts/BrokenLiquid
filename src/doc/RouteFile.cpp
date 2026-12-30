@@ -86,6 +86,21 @@ json routeJson(const RouteGraph& graph) {
         for (auto wire : s.wires) item["wires"].push_back(key(wire));
         data["segments"].push_back(item);
     }
+    if (const auto& snap = graph.snapshot) {
+        const auto end = [](const HarnessEnd& e) {
+            json path = json::array();
+            for (const auto& id : e.component) path.push_back(key(id));
+            return json{{"device",key(e.device)}, {"pin",key(e.pin)}, {"tag",e.tag.toStdString()},
+                        {"part",e.partNumber.toStdString()}, {"number",e.number.toStdString()}, {"component",path}};
+        };
+        auto& copy = data["snapshot"];
+        copy = {{"project",key(snap->project)}, {"harness",key(snap->harness)}, {"name",snap->name.toStdString()},
+                {"diameter",snap->fallbackDiameter}, {"rows",json::array()}};
+        for (const auto& [wire, row] : snap->rows.asKeyValueRange())
+            copy["rows"].push_back({{"wire",key(wire)}, {"number",row.number.toStdString()},
+                                    {"cable",row.cable.toStdString()}, {"type",row.cableType.toStdString()},
+                                    {"from",end(row.from)}, {"to",end(row.to)}});
+    }
     return data;
 }
 
@@ -143,6 +158,23 @@ std::shared_ptr<const RouteGraph> readRoute(const json& data) {
         s.radius = item.at("radius");
         for (const auto& node : item.at("nodes")) s.nodes.push_back(uuid(node));
         for (const auto& wire : item.at("wires")) s.wires.push_back(uuid(wire));
+    }
+    if (data.contains("snapshot")) {
+        const auto& copy = data.at("snapshot");
+        auto snap = std::make_shared<HarnessSnapshot>();
+        snap->project = uuid(copy.at("project"));
+        snap->harness = uuid(copy.at("harness"));
+        snap->name = text(copy.at("name"));
+        snap->fallbackDiameter = copy.at("diameter");
+        const auto end = [](const json& e) {
+            HarnessEnd out{uuid(e.at("device")), uuid(e.at("pin")), text(e.at("tag")), text(e.at("part")), text(e.at("number"))};
+            for (const auto& id : e.at("component")) out.component.append(uuid(id));
+            return out;
+        };
+        for (const auto& r : copy.at("rows"))
+            snap->rows.insert(uuid(r.at("wire")), {text(r.at("number")), text(r.at("cable")), text(r.at("type")),
+                                                   end(r.at("from")), end(r.at("to"))});
+        graph->snapshot = std::move(snap);
     }
     return graph;
 }
