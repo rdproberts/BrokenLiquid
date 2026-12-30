@@ -6,6 +6,7 @@
 #include "ui/MainWindow.h"
 
 #include <QApplication>
+#include <QCheckBox>
 #include <QComboBox>
 #include <QDialogButtonBox>
 #include <QDoubleSpinBox>
@@ -101,6 +102,10 @@ SymbolEditor::SymbolEditor(QWidget* parent) : QDialog(parent) {
     title = field(tr("Title"));
     prefix = field(tr("Prefix"));
     prefix->setMaximumWidth(64);
+    supply = new QCheckBox(tr("Supply symbol"));
+    supply->setToolTip(tr("Its value is the name of the net it stands on, on all pages, as with +3V3 or GND"));
+    names->addWidget(supply);
+    connect(supply, &QCheckBox::toggled, this, [this](bool on) { setSupply(on); });
     units = new QComboBox;
     names->addWidget(new QLabel(tr("Unit")));
     names->addWidget(units);
@@ -191,6 +196,15 @@ void SymbolEditor::run(const QString& demo) {
         });
         return;
     }
+    if (demo == QLatin1String("symbol-supply")) { // a bar that becomes a supply symbol: it gets its pin and shows its name
+        Symbol bar{.name = "rail", .title = "Rail", .units = {SymbolUnit{}}};
+        for (const double y : {2.54, 3.3}) bar.units.front().iec.push_back({drawing::Curve2::line({-2.54, y}, {2.54, y})});
+        apply(std::move(bar), true);
+        supply->setChecked(true);
+        first->fitPage();
+        second->fitPage();
+        return;
+    }
     apply(fromPins("Latch", pinTable(text)), true);
     QApplication::processEvents(); // painted once, or no place has a pixel
     const auto mouse = [](SymbolPane* pane, QEvent::Type type, drawing::P2 at, Qt::MouseButton button, Qt::MouseButtons down) {
@@ -253,6 +267,8 @@ void SymbolEditor::refresh(bool fit) {
     name->setText(model.value.name);
     title->setText(model.value.title);
     prefix->setText(model.value.prefix);
+    const QSignalBlocker quiet(supply);
+    supply->setChecked(model.value.supply);
     const QSignalBlocker block(units);
     units->clear();
     int index = 0;
@@ -291,6 +307,12 @@ void SymbolEditor::metadata() {
     next.title = title->text().trimmed();
     next.prefix = prefix->text().trimmed();
     apply(std::move(next));
+}
+
+void SymbolEditor::setSupply(bool on) {
+    if (model.value.supply == on) return;
+    apply(electrical::asSupply(model.value, on));
+    if (on) hint->setText(tr("A supply has one pin, where its wire ends, and shows its name in the field \"value\"."));
 }
 
 bool SymbolEditor::editPin(electrical::Pin& p) {
@@ -421,7 +443,9 @@ void SymbolEditor::save() {
         library = all.save(symbol, entry ? library : QUuid());
         savedName = symbol.name;
         saved = fileOf(symbol);
-        hint->setText(tr("Saved. Place Component finds it in %1.").arg(all.entry(library)->library->name()));
+        hint->setText(symbol.supply ? tr("Saved in %1. Your Supplies in the circuit's tools offers it for the names you choose.")
+                                          .arg(all.entry(library)->library->name())
+                                    : tr("Saved. Place Component finds it in %1.").arg(all.entry(library)->library->name()));
     } catch (const std::exception& e) {
         QMessageBox::warning(this, tr("Save symbol"), QString::fromUtf8(e.what()));
     }

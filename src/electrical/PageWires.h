@@ -17,6 +17,7 @@ struct WireSpace {
     std::vector<WireBox> boxes;
     std::set<Point> pins; // and everything else that joins a wire passing over it
     std::vector<Line> lines;
+    std::set<Point> names; // of the pins: where only a name stands
 };
 
 // Try both corners before searching for a short way round symbol bodies.
@@ -30,7 +31,7 @@ bool splitWireAt(Page& page, QUuid id, Point at);
 // The point of the grid nearest to the middle where nothing else meets the wire.
 std::optional<Point> middleOfWire(const Page& page, QUuid id);
 bool joinWires(Page& page, const QSet<QUuid>& ids);
-std::map<Point, QUuid> wireDots(const Page& page, const std::set<Point>& pins);
+std::map<Point, QUuid> wireDots(const Page& page, const WireSpace& space);
 
 struct Stretched {
     QString problem; // why the move is refused, and the page is to be put back
@@ -38,7 +39,9 @@ struct Stretched {
 };
 // The page already has the moved symbols. Recover the attached wires
 // from their previous meeting places, then check the connections.
-// Wires keep their corners as long as there is room for them.
+// Wires keep their corners as long as there is room for them, and labels go along with them.
+// `pulled`: ends of wires that go elsewhere as well.
 Stretched stretchWires(Page& page, const Page& before, const PinsOf& pins, const WireSpace& space,
-                       const QSet<QUuid>& ids, const Pose& by, std::optional<Point> grip = {});
+                       const QSet<QUuid>& ids, const Pose& by, std::optional<Point> grip = {},
+                       const std::map<Point, Point>& pulled = {});
 } // namespace bl::electrical

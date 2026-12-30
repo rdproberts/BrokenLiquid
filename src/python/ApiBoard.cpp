@@ -1,4 +1,4 @@
-#include "python/ApiBoardParts.h"
+#include "python/ApiBoardPage.h"
 
 #include "board/Component.h"
 #include "board/Numbering.h"
@@ -24,9 +24,73 @@ using planar::Point;
 struct PyNet {
     std::string name;
     std::vector<std::pair<std::string, std::string>> pins; // reference and number
+    std::string id;
 };
 
+} // namespace
+
+const electrical::Page& PyBoardPage::get() const {
+    const auto& pages = board.board().circuit().pages;
+    const auto it = std::ranges::find(pages, id, &electrical::Page::id);
+    if (it == pages.end()) {
+        throw Error("The page has been deleted.");
+    }
+    return *it;
+}
+const board::Component& PyBoardComponent::get() const {
+    const board::Component* c = board::component(board.board().circuit(), id);
+    if (!c) {
+        throw Error("The component has been deleted.");
+    }
+    return *c;
+}
+void PyBoardComponent::edit(const QString& label, const std::function<void(board::Component&)>& change) const {
+    get();
+    board.board().transact(label, [&](board::Design& design) {
+        change(*std::ranges::find(design.circuit.components, id, &board::Component::id));
+        return true;
+    });
+}
+
+// Everything on a page stands on the grid, so that two things there meet or are well apart.
+Point onGrid(const py::handle& at) {
+    const auto v = at.cast<std::vector<double>>();
+    if (v.size() != 2) {
+        throw Error("A place on a page needs two numbers: (x, y) in mm.");
+    }
+    const auto snap = [](double mm) {
+        if (!(std::abs(finite(mm, "A coordinate")) <= planar::toMm(electrical::kPageLimit))) {
+            throw Error("A place on a page is at most 1500 mm from its lower left corner.");
+        }
+        return static_cast<std::int64_t>(std::llround(planar::fromMm(mm) / static_cast<double>(kGrid))) * kGrid;
+    };
+    return {snap(v[0]), snap(v[1])};
+}
 py::tuple mm(Point p) { return py::make_tuple(planar::toMm(p.x), planar::toMm(p.y)); }
+Point placeOn(const PyBoardPage& p, const py::handle& point) {
+    if (!py::isinstance<py::str>(point)) {
+        return onGrid(point);
+    }
+    const auto& design = p.board.board().design();
+    const QString name = q(point.cast<std::string>());
+    std::optional<Point> found;
+    for (const auto& s : p.get().symbols) {
+        const auto* c = board::component(design.circuit, s.part);
+        if (!c) continue;
+        for (const auto& pin : design.symbols->pins(c->symbol, s.unit)) {
+            if (c->reference + '.' + pin.number != name) continue;
+            if (found) fail(QStringLiteral("Pin %1 occurs twice. Give its position.").arg(name));
+            found = s.pose.apply(pin.at);
+        }
+    }
+    if (!found) fail(QStringLiteral("No pin %1 on this page. Give a pin such as R1.2.").arg(name));
+    return *found;
+}
+electrical::Pose poseOf(const py::handle& at, int turns, bool mirrored) {
+    return {onGrid(at), ((turns % 4) + 4) % 4, mirrored};
+}
+
+namespace {
 
 // Changes the page as one undo step.
 void draw(const PyBoardPage& page, const QString& label, const std::function<void(board::Design&, electrical::Page&)>& change) {
@@ -47,10 +111,6 @@ const electrical::Symbol& symbolIn(board::Design& design, const QString& name) {
         design.keep(*standard);
     }
     return *design.symbols->find(name);
-}
-
-electrical::Pose poseOf(const py::handle& at, int turns, bool mirrored) {
-    return {onGrid(at), ((turns % 4) + 4) % 4, mirrored};
 }
 
 // One of a library's, with everything it is made of.
@@ -242,7 +302,7 @@ std::vector<PyNet> netsOf(const PyBoard& b) {
     }
     std::vector<PyNet> all;
     for (const board::NamedNet& named : board::netsByName(circuit)) {
-        PyNet& net = all.emplace_back(PyNet{u8(named.name), {}});
+        PyNet& net = all.emplace_back(PyNet{u8(named.name), {}, u8(named.id.toString(QUuid::WithoutBraces))});
         for (const board::PinRef& pin : byId[named.id]->pins) {
             if (const board::Component* c = parts.value(pin.component)) {
                 net.pins.emplace_back(u8(board::referenceOf(circuit, *c, pin.path)), u8(pin.number));
@@ -263,6 +323,7 @@ void defineBoard(py::module_& m) {
     py::class_<PyNet>(m, "Net", "Pins that are connected, as they were when asked for.")
         .def_readonly("name", &PyNet::name)
         .def_readonly("pins", &PyNet::pins, "A list of (reference, pin number).")
+        .def_readonly("id", &PyNet::id, "Stays the same as long as it is the same net, under another name too.")
         .def("__repr__", [](const PyNet& n) { return "<Net " + n.name + ", " + std::to_string(n.pins.size()) + " pins>"; });
 
     component
@@ -380,70 +441,10 @@ void defineBoard(py::module_& m) {
                 fail(QStringLiteral("Cannot write %1: %2").arg(to, file.errorString()));
             }
         }, "path"_a, "Saves the page with its border and title block as an .svg file.")
-        .def("wire", [](const PyBoardPage& p, const py::args& points) {
-            if (points.size() < 2) {
-                throw Error("A wire needs two places or more.");
-            }
-            std::vector<Point> at;
-            const auto& design = p.board.board().design();
-            bool named = false;
-            for (const py::handle& point : points) {
-                if (!py::isinstance<py::str>(point)) {
-                    at.push_back(onGrid(point));
-                    continue;
-                }
-                named = true;
-                const QString name = q(point.cast<std::string>());
-                std::optional<Point> found;
-                for (const auto& s : p.get().symbols) {
-                    const auto* c = board::component(design.circuit, s.part);
-                    if (!c) continue;
-                    for (const auto& pin : design.symbols->pins(c->symbol, s.unit)) {
-                        if (c->reference + '.' + pin.number != name) continue;
-                        if (found) fail(QStringLiteral("Pin %1 occurs twice. Give its position.").arg(name));
-                        found = s.pose.apply(pin.at);
-                    }
-                }
-                if (!found) fail(QStringLiteral("No pin %1 on this page. Give a pin such as R1.2.").arg(name));
-                at.push_back(*found);
-            }
-            if (named && at.size() == 2) {
-                auto space = board::wireSpace(design, p.get());
-                electrical::avoidOthers(space, p.get(), board::pinsIn(design), at.front(), at.back());
-                at = electrical::wirePath(at.front(), at.back(), space);
-                if (at.size() < 2) throw Error("No clear wire path. Give the corners or move a symbol.");
-            }
-            draw(p, QStringLiteral("Wire"), [&](auto&, electrical::Page& on) { electrical::addWire(on, at); });
-        }, "Draws a wire between pins, e.g. page.wire('R1.2', 'U1.7'), with square corners around symbols. "
-           "Give (x, y) places in mm for explicit corners or ends. Pure coordinate paths use straight segments. "
-           "A crossing needs junction() to join.")
         .def("junction", [](const PyBoardPage& p, const py::object& at) {
             const Point point = onGrid(at);
             draw(p, QStringLiteral("Junction"), [&](auto&, electrical::Page& on) { on.junctions.append({QUuid::createUuid(), point}); });
         }, "at"_a, "Joins the wires that cross there.")
-        .def("label", [](const PyBoardPage& p, const std::string& text, const py::object& at) {
-            const Point point = onGrid(at);
-            if (q(text).trimmed().isEmpty()) {
-                throw Error("A label needs a name.");
-            }
-            draw(p, QStringLiteral("Label"), [&](auto&, electrical::Page& on) { on.labels.append({.id = QUuid::createUuid(), .at = point, .text = q(text).trimmed()}); });
-        }, "text"_a, "at"_a, "Names the wire there. Wires of one name are one net, on other pages too.")
-        .def("supply", [](const PyBoardPage& p, const std::string& name, const py::object& at, const std::string& symbol, int turns) {
-            if (q(name).trimmed().isEmpty()) {
-                throw Error("A supply needs a name.");
-            }
-            draw(p, QStringLiteral("Supply"), [&](board::Design& design, electrical::Page& on) {
-                if (!symbolIn(design, q(symbol)).supply) {
-                    fail(QStringLiteral("%1 is no supply symbol.").arg(q(symbol)));
-                }
-                on.supplies.append({QUuid::createUuid(), q(name).trimmed(), q(symbol), poseOf(at, turns, false)});
-            });
-        }, "name"_a, "at"_a, py::kw_only(), "symbol"_a = "supply", "turns"_a = 0,
-           "Puts a supply or ground there: everything of its name is one net, all over the design.")
-        .def("no_connect", [](const PyBoardPage& p, const py::object& at) {
-            const Point point = onGrid(at);
-            draw(p, QStringLiteral("Not Connected"), [&](auto&, electrical::Page& on) { on.openMarks.append({QUuid::createUuid(), point}); });
-        }, "at"_a, "Marks the pin there as open on purpose.")
         .def("__repr__", [](const PyBoardPage& p) { return "<BoardPage '" + u8(p.get().name) + "'>"; });
 
     cls.def_property_readonly("pages", [](const PyBoard& b) {
@@ -541,6 +542,7 @@ void defineBoard(py::module_& m) {
         }, "What is drawn but cannot mean anything, in words.");
 
     defineParts(cls, page, component);
+    defineNets(m, cls, page);
     defineLayout(m, cls);
     defineRules(m, cls);
     defineLibrary(m);

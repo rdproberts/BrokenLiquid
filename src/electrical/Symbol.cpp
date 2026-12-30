@@ -402,6 +402,17 @@ QStringList faultsOf(const Symbol& symbol) {
     if (symbol.units.isEmpty()) {
         out << QObject::tr("The symbol has no drawing");
     }
+    if (symbol.supply && !symbol.units.isEmpty()) {
+        const SymbolUnit& unit = symbol.units.front();
+        if (symbol.units.size() > 1 || unit.pins.size() != 1) {
+            out << QObject::tr("A supply symbol has one unit with one pin");
+        } else if (unit.pins.front().at != Point{}) {
+            out << QObject::tr("The pin of a supply symbol belongs at the origin, where its wire ends");
+        }
+        if (std::ranges::none_of(unit.fields, [](const SymbolField& field) { return field.name == QLatin1String("value"); })) {
+            out << QObject::tr("The supply symbol does not show its name: it has no field \"value\"");
+        }
+    }
     QStringList numbers;
     for (int u = 1; u <= symbol.units.size(); ++u) {
         const SymbolUnit& unit = symbol.units[u - 1];

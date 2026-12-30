@@ -61,6 +61,22 @@ void SchematicView::showPage(const QUuid& page) {
     }
 }
 
+void SchematicView::revealItem(const QUuid& item) {
+    for (const board::Page& p : document()->circuit().pages) {
+        if (electrical::idsOn(p).contains(item)) {
+            showPage(p.id);
+            setSelection({item});
+            return;
+        }
+    }
+}
+
+void SchematicView::say(const QString& text, bool warns) {
+    if (m_owner.say(text, warns)) {
+        update();
+    }
+}
+
 void SchematicView::reveal(const QUuid& component) {
     for (const board::Page& p : document()->circuit().pages) {
         QList<QUuid> symbols;

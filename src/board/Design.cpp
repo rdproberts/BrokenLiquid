@@ -1,5 +1,6 @@
 #include "board/Component.h"
 #include "board/PageEdit.h"
+#include "board/PageLook.h"
 #include "board/PartsTable.h"
 
 #include "core/NameOrder.h"
@@ -156,7 +157,7 @@ std::vector<drawing::Item> itemsOf(const Design& design, const Page& page, elect
     for (const electrical::Line& l : page.lines) {
         put(l.bus ? Layer::Bus : Layer::Wire, l.id, Curve2::line(mm(l.from), mm(l.to)));
     }
-    for (const auto& [at, id] : electrical::wireDots(page, wireSpace(design, page).pins)) {
+    for (const auto& [at, id] : electrical::wireDots(page, wireSpace(design, page))) {
         std::vector<P2> dot;
         for (int i = 0; i < 12; ++i) {
             const double angle = i * 0.5235987755982988;
@@ -164,8 +165,8 @@ std::vector<drawing::Item> itemsOf(const Design& design, const Page& page, elect
         }
         put(Layer::Wire, id, std::move(dot));
     }
-    for (const electrical::Label& l : page.labels) {
-        text(l.id, mm(l.at) + P2{0.4, 0.4}, l.text);
+    for (drawing::Item& item : labelsOf(page)) {
+        out.push_back(std::move(item));
     }
     for (const electrical::Supply& s : page.supplies) {
         if (const electrical::Symbol* symbol = design.symbols->find(s.symbol)) {

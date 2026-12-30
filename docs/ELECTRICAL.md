@@ -661,6 +661,44 @@ of the same kind. Dragging a connector in 3D changes its placement in the layout
 context have to be ordered by feature and not by file. This is a change to a central part of the program, and it is
 useful for any two parts that fit each other.
 
+**Names join, and nothing joins in silence.** A net gets its name from what stands on its wires and pins:
+
+| On the page | Looks like | Joins |
+|---|---|---|
+| Label for all pages | a flag at the end of a wire, or on a pole above one that goes on | everything of its name, on all pages of the circuit or of the block it is in |
+| Label for one page | the plain name along the wire | everything of its name on that page |
+| Supply or ground symbol | the symbol with its name | everything of its name in the whole design, blocks too |
+| Port of a block | a flag with a point at both ends | the pin of the block's box |
+
+A label for one page keeps to itself even where other pages have labels of the same name for all pages. On one page,
+though, one name is always one net: a label for all pages beside it takes it along. A net named for one page alone is
+called by that page, `Page 1/SDA`. When a net has several names, one wins and the others are told as a problem: a
+supply wins over a label, a name outside a block over one inside, one for all pages over one for its page alone, and
+then the first in the alphabet.
+
+A net keeps its id whatever it is called, so its copper, its class and the places of its parts stay. Every tool says
+what it would join or part before the click, and Rename Net lists every place first.
+
+A bus is a thick line with a name that stands for several signals. We write it our own way:
+
+| Name | Signals, in this order |
+|---|---|
+| `D[0..7]` | D0, D1, ... D7 |
+| `D[7..0]` | D7, D6, ... D0 |
+| `D[0..3]_N` | D0_N, D1_N, D2_N, D3_N |
+| `SDA,SCL` or `{SDA SCL}` | SDA, SCL |
+| `I2C{SDA SCL}` | I2C.SDA, I2C.SCL |
+| `MEM{A[0..15] WE}` | MEM.A0 ... MEM.A15, MEM.WE |
+
+- The line itself connects nothing by touching. A wire that ends on it belongs to it by its own name, which has to be one of the
+  signals; a wire without one is told as a problem.
+- Two names on one bus join their signals one by one, the first with the first. With a different count the ones left over stay by
+  themselves, and that is told too.
+- A signal nobody uses is no net: it becomes one with its first pin or wire. The rename window lists them.
+- Join Bus to Pins finds the pins that go with the first one by name, then by number, then by place. With fewer pins than signals the
+  signals left over are listed; with more pins, it takes as many as there are signals, from the chosen one on. A pin that is in use
+  or marked as not connected keeps what it has.
+
 ### 5.9 From the ground up
 
 Decided on 22 December 2026: we build it ourselves, as far as that is sensible. In practice:

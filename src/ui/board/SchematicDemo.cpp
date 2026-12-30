@@ -33,6 +33,10 @@ PickedPart picked(const char* symbol, const char* value) {
 } // namespace
 
 void MainWindow::runSchematicDemo(const QString& demo) {
+    if (demo.startsWith(QLatin1String("schematic-nets"))) {
+        runNetDemo(demo);
+        return;
+    }
     Settings::global().set("ui.previewBoards", true);
     offerPreviews();
     board::BoardDocument* d = newBoard();

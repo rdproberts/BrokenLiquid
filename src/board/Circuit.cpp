@@ -1,11 +1,13 @@
-#include "board/Circuit.h"
+#include "board/NameScope.h"
 
 #include "electrical/Json.h"
+#include "electrical/PageBuses.h"
 
 #include <QObject>
 #include <QSet>
 
 #include <algorithm>
+#include <map>
 #include <numeric>
 #include <unordered_map>
 
@@ -28,8 +30,22 @@ struct Instance {
 
 // What a piece of wire is called by, or a signal that only buses know.
 struct Name {
-    int node = 0, depth = -1; // -1: a supply, which wins
-    QString text;
+    int node = 0, depth = -1; // -1: a supply, which wins; then all pages before one, and what is outside before what is in a block
+    QString text; // with the boxes one goes through, or its page
+    int instance = 0;
+    NameScope scope;
+    QString signal, drawn; // as it stands on the page; `drawn` can be the name of a bus
+    QUuid item; // where it was met first
+};
+
+struct FoundMark {
+    int node = 0;
+    QUuid item;
+    int pin = -1; // in the list of those found; -1: it stands on none
+};
+struct Tap { // the end of a wire on a bus
+    int node = 0, bus = 0;
+    QUuid item;
 };
 
 struct FoundPin {
@@ -38,11 +54,11 @@ struct FoundPin {
 };
 
 struct Key { // a name in one instance; -1: everywhere
-    int instance = 0;
+    int instance = 0, page = -1; // -1: all pages
     QString text;
     bool operator==(const Key&) const = default;
 };
-size_t qHash(const Key& key, size_t seed) { return qHashMulti(seed, key.instance, key.text); }
+size_t qHash(const Key& key, size_t seed) { return qHashMulti(seed, key.instance, key.page, key.text); }
 
 struct PinKey {
     int instance = 0, component = 0;
@@ -53,9 +69,9 @@ size_t qHash(const PinKey& key, size_t seed) { return qHashMulti(seed, key.insta
 
 class Connector {
 public:
-    Connector(const Circuit& circuit, const PinSource& source) : m_circuit(circuit), m_source(source) {}
+    Connector(const Circuit& circuit, const PinSource& source) : m_circuit(circuit), m_source(source), m_scopes(circuit) {}
 
-    Connections run() {
+    Connections run(QList<NetName>* names = nullptr) {
         prepare();
         for (int i = 0; i < static_cast<int>(m_instances.size()); ++i) { // grows while blocks are found
             for (int page : m_pagesOf.value(m_blocks[i])) {
@@ -64,10 +80,17 @@ public:
         }
         collect();
         nameNets();
+        findFaults();
         keepIds();
         for (const auto& [line, piece] : m_lines) {
             const int net = m_group[root(piece)];
             if (net >= 0) m_out.wireNets.insert(line, m_out.nets[net].id);
+        }
+        for (const Name& name : m_names) {
+            if (const int net = names ? netAt(name.node) : -1; net >= 0) {
+                names->append({m_out.nets[net].id, name.instance < 0 ? Path() : m_instances[name.instance].path, name.scope, name.signal,
+                               name.text, name.instance > 0 && m_scopes.isPort(m_blocks[name.instance], name.signal), name.depth});
+            }
         }
         return std::move(m_out);
     }
@@ -88,6 +111,7 @@ private:
         m_up[std::max(a, b)] = std::min(a, b);
     }
     void find(const QUuid& item, const QString& text) { m_out.findings.append({item, text}); }
+    int netAt(int node) { return m_group[root(node)]; } // once they are collected: its place in the list, or -1
 
     void prepare() {
         for (int i = 0; i < m_circuit.components.size(); ++i) {
@@ -104,33 +128,23 @@ private:
             const Page& page = m_circuit.pages[i];
             m_pagesOf[page.block].push_back(i);
             m_joints.push_back(electrical::jointsOf(page, pinsOf));
-            for (const Label& label : page.labels) {
-                if (label.port && !page.block.isNull()) {
-                    for (const QString& signal : electrical::signalsOf(label.text)) {
-                        m_ports[page.block].insert(signal);
-                    }
-                }
-            }
-            for (const electrical::Supply& supply : page.supplies) {
-                m_supplies.insert(supply.name);
-            }
         }
         m_instances.push_back({});
         m_blocks.push_back({});
     }
 
-    // The signal of that name in an instance: everything called so there is one net. The name of a supply means the
-    // supply, except where a block has a port of that name, which can be fed with another.
-    int named(int instance, const QString& text) {
-        if (instance >= 0 && m_supplies.contains(text) && !m_ports.value(m_blocks[instance]).contains(text)) {
-            instance = -1;
-        }
-        const auto [it, isNew] = m_named.tryEmplace(Key{instance, text}, 0);
+    // The signal of that name in an instance: everything called so there is one net.
+    int named(int instance, const NameScope& scope, const QString& signal, const QUuid& item, const QString& drawn) {
+        const int in = scope.supply ? -1 : instance;
+        const auto [it, isNew] = m_named.tryEmplace(Key{in, scope.supply ? -1 : scope.page, signal}, 0);
         if (isNew) {
             *it = node();
-            const bool everywhere = instance < 0;
-            m_names.push_back({*it, everywhere ? -1 : static_cast<int>(m_instances[instance].path.size()),
-                               everywhere ? text : m_instances[instance].name + text});
+            Name name{*it, -1, signal, in, scope, signal, drawn, item};
+            if (!scope.supply) {
+                name.depth = 2 * static_cast<int>(m_instances[in].path.size()) + (scope.page >= 0);
+                name.text = m_instances[in].name + (scope.page < 0 ? QString() : m_scopes.pageName(scope.page) + QLatin1Char('/')) + signal;
+            }
+            m_names.push_back(std::move(name));
         }
         return *it;
     }
@@ -197,14 +211,14 @@ private:
         }
 
         std::vector<std::vector<std::pair<QUuid, std::vector<int>>>> onBus(joints.buses.size()); // what each item calls its signals
-        const auto call = [&](const QUuid& item, const QString& text, int piece, int scope) {
+        const auto call = [&](const QUuid& item, const QString& text, int piece, int scope, auto&& scopeOf) {
             if (!electrical::isBus(text)) {
-                join(named(scope, text), base + piece);
+                join(named(scope, scopeOf(text), text, item, text), base + piece);
                 return;
             }
             auto& own = onBus[piece].emplace_back(item, std::vector<int>()).second;
             for (const QString& signal : electrical::signalsOf(text)) {
-                own.push_back(named(scope, signal));
+                own.push_back(named(scope, scopeOf(signal), signal, item, text));
             }
         };
         for (int i = 0; i < page.labels.size(); ++i) {
@@ -217,7 +231,7 @@ private:
                 }
                 continue;
             }
-            call(label.id, label.text, piece, instance);
+            call(label.id, label.text, piece, instance, [&](const QString& signal) { return m_scopes.of(index, label, signal); });
             if (!bus) {
                 m_called.push_back(base + piece);
             }
@@ -228,10 +242,14 @@ private:
         }
         for (int i = 0; i < page.supplies.size(); ++i) {
             m_called.push_back(base + joints.supplies[i]);
-            join(named(-1, page.supplies[i].name), m_called.back());
+            const electrical::Supply& supply = page.supplies[i];
+            join(named(-1, {.supply = true}, supply.name, supply.id, supply.name), m_called.back());
         }
         for (int piece : joints.openMarks) {
             m_marks.push_back(base + piece);
+        }
+        if (first && !page.openMarks.isEmpty()) {
+            findMarks(page, joints, base, instance);
         }
         for (int i = 0; i < page.uses.size(); ++i) {
             const BlockUse& use = page.uses[i];
@@ -239,7 +257,7 @@ private:
             if (inner < 0) {
                 continue;
             }
-            const auto& ports = m_ports[use.block];
+            const auto& ports = m_scopes.ports(use.block);
             for (int p = 0; p < use.pins.size(); ++p) {
                 const QString& name = use.pins[p].name;
                 const QStringList signalNames = electrical::signalsOf(name);
@@ -247,7 +265,7 @@ private:
                     find(use.id, QObject::tr("The block %1 has no port %2").arg(m_blockName.value(use.block), name));
                 }
                 if (!name.isEmpty()) {
-                    call(use.id, name, joints.blockPins[i][p], inner);
+                    call(use.id, name, joints.blockPins[i][p], inner, [&](const QString& signal) { return m_scopes.inside(use.block, signal); });
                 }
             }
         }
@@ -261,6 +279,56 @@ private:
                     find(items[i].first, QObject::tr("%1 signals meet a bus of %2").arg(b.size()).arg(a.size()));
                 }
             }
+        }
+        if (first && !onBus.empty()) {
+            findTaps(page, joints, base, onBus);
+        }
+    }
+
+    // Which pin each "not connected" mark stands on.
+    void findMarks(const Page& page, const Joints& joints, int base, int instance) {
+        std::map<planar::Point, int> pinAt;
+        for (const electrical::OpenMark& mark : page.openMarks) {
+            pinAt[mark.at] = -1;
+        }
+        QHash<PinKey, int> found;
+        for (int i = 0; i < static_cast<int>(m_found.size()); ++i) {
+            if (m_found[i].instance == instance) {
+                found.insert(PinKey{instance, m_found[i].component, m_found[i].number}, i);
+            }
+        }
+        for (const PlacedSymbol& s : page.symbols) {
+            const int c = m_component.value(s.part, -1);
+            for (const Pin& pin : c < 0 ? std::span<const Pin>() : m_source.pins(m_circuit.components[c].symbol, s.unit)) {
+                if (const auto at = pinAt.find(s.pose.apply(pin.at)); at != pinAt.end()) {
+                    at->second = found.value(PinKey{instance, c, pin.number}, -1);
+                }
+            }
+        }
+        for (int i = 0; i < page.openMarks.size(); ++i) {
+            m_openMarks.push_back({base + joints.openMarks[i], page.openMarks[i].id, pinAt.at(page.openMarks[i].at)});
+        }
+    }
+
+    // A wire that ends on a bus is not joined to it: it belongs to the bus by its name. So one without a name looks connected and
+    // is not.
+    void findTaps(const Page& page, const Joints& joints, int base,
+                  const std::vector<std::vector<std::pair<QUuid, std::vector<int>>>>& onBus) {
+        std::vector<int> number(joints.buses.size(), -1); // of the bus in m_buses
+        for (int i = 0; i < page.lines.size(); ++i) {
+            if (const int piece = joints.lines[i]; page.lines[i].bus && number[piece] < 0) {
+                number[piece] = static_cast<int>(m_buses.size());
+                auto& own = m_buses.emplace_back();
+                for (const auto& [item, nodes] : onBus[piece]) {
+                    own.insert(own.end(), nodes.begin(), nodes.end());
+                }
+                if (own.empty()) {
+                    find(page.lines[i].id, QObject::tr("A bus has no name, so it stands for no signals"));
+                }
+            }
+        }
+        for (const auto& [wire, bus] : electrical::tapsOf(page)) {
+            m_taps.push_back({base + joints.lines[wire], number[joints.lines[bus]], page.lines[wire].id});
         }
     }
 
@@ -305,19 +373,96 @@ private:
         m_group = std::move(group);
     }
 
-    // Of several names the supply's wins, then the outermost, then the first in the alphabet.
+    // Of several names the supply's wins, then the outermost, then one for all pages, then the first in the alphabet.
     void nameNets() {
-        std::vector<const Name*> best(m_out.nets.size());
+        auto& best = m_best;
+        best.resize(m_out.nets.size());
         for (const Name& name : m_names) {
-            const int at = m_group[root(name.node)];
+            const int at = netAt(name.node);
             if (at >= 0 && (!best[at] || std::tie(name.depth, name.text) < std::tie(best[at]->depth, best[at]->text))) {
                 best[at] = &name;
             }
         }
+        QSet<QString> taken;
         for (std::size_t i = 0; i < best.size(); ++i) {
             if (best[i]) {
-                m_out.nets[i].name = best[i]->text;
+                // A label can read like the way to a name in a block or on a page, and still be another net.
+                QString name = best[i]->text;
+                for (int n = 2; taken.contains(name); ++n) {
+                    name = QStringLiteral("%1 (%2)").arg(best[i]->text).arg(n);
+                }
+                taken.insert(name);
+                m_out.nets[i].name = name;
                 m_out.nets[i].given = true;
+            }
+        }
+    }
+
+    // What can only be told once all is joined.
+    void findFaults() {
+        for (const FoundMark& mark : m_openMarks) {
+            if (mark.pin < 0) {
+                find(mark.item, QObject::tr("A \"not connected\" mark stands on no pin"));
+            } else if (const int net = netAt(mark.node); net >= 0) {
+                const FoundPin& pin = m_found[mark.pin];
+                const QString name = m_out.nets[net].given ? QObject::tr("to %1").arg(m_out.nets[net].name) : QObject::tr("to a wire");
+                find(mark.item, QObject::tr("Pin %1 of %2 is marked as not connected, and is connected %3")
+                                    .arg(pin.number, m_circuit.components[pin.component].reference, name));
+            }
+        }
+        for (const Tap& tap : m_taps) {
+            const auto& own = m_buses[tap.bus];
+            if (!own.empty() && std::ranges::none_of(own, [&](int node) { return root(node) == root(tap.node); })) {
+                find(tap.item, QObject::tr("A wire ends on a bus and has the name of none of its signals, so it is not connected to it"));
+            }
+        }
+        findNames();
+    }
+
+    // Nets with several names. A block's port has one inside and one outside: that is what ports are for.
+    void findNames() {
+        QHash<int, std::vector<const Name*>> all;
+        for (const Name& name : m_names) {
+            if (const int net = netAt(name.node); net >= 0 && !(name.instance > 0 && m_scopes.isPort(m_blocks[name.instance], name.signal))) {
+                all[net].push_back(&name);
+            }
+        }
+        struct Pair {
+            const Name *first, *other;
+            int nets = 0;
+        };
+        std::vector<Pair> pairs; // said once for a bus with many signals, and for a block used twice
+        QHash<std::pair<QUuid, QUuid>, int> known;
+        for (int net = 0; net < m_out.nets.size(); ++net) {
+            const auto names = all.constFind(net);
+            if (names == all.cend() || names->size() < 2) {
+                continue;
+            }
+            for (const Name* other : *names) {
+                // The one that wins among those beside it: names further out or in are met through ports.
+                const Name* first = other;
+                for (const Name* name : *names) {
+                    if ((name->instance == other->instance || name->depth < 0) &&
+                        std::tie(name->depth, name->text) < std::tie(first->depth, first->text)) {
+                        first = name;
+                    }
+                }
+                if (first->signal != other->signal) {
+                    const auto [it, isNew] = known.tryEmplace(std::minmax(first->item, other->item), static_cast<int>(pairs.size()));
+                    if (isNew) {
+                        pairs.push_back({first, other});
+                    }
+                    ++pairs[*it].nets;
+                }
+            }
+        }
+        for (const auto& [first, other, nets] : pairs) {
+            if (nets > 1 && first->drawn != first->signal && other->drawn != other->signal) {
+                find(other->item, QObject::tr("One bus has two names, %1 and %2. Its nets are called as in %1").arg(first->drawn, other->drawn));
+            } else if (first->depth < 0 && other->depth < 0) {
+                find(other->item, QObject::tr("The supplies %1 and %2 are connected. The net is called %1").arg(first->signal, other->signal));
+            } else {
+                find(other->item, QObject::tr("One net has two names, %1 and %2. It is called %1").arg(first->signal, other->signal));
             }
         }
     }
@@ -417,6 +562,13 @@ private:
             }
         }
         now = std::move(nets);
+        std::vector<int> moved(order.size()); // whoever asks for a net by its pieces finds it in its new place
+        for (std::size_t i = 0; i < order.size(); ++i) {
+            moved[order[i]] = static_cast<int>(i);
+        }
+        for (int& net : m_group) {
+            net = net < 0 ? net : moved[net];
+        }
     }
 
     const Circuit& m_circuit;
@@ -427,8 +579,7 @@ private:
     QHash<QUuid, int> m_component;
     QHash<QUuid, QString> m_blockName;
     QHash<QUuid, std::vector<int>> m_pagesOf;
-    QHash<QUuid, QSet<QString>> m_ports; // by block
-    QSet<QString> m_supplies;
+    const NameScopes m_scopes;
     std::vector<Joints> m_joints; // by page
     QSet<int> m_seen;
 
@@ -441,7 +592,11 @@ private:
     std::vector<int> m_called; // pieces with a label or a supply
     std::vector<int> m_marks, m_group;
     std::vector<Name> m_names;
+    std::vector<const Name*> m_best; // by net: the name it has
     std::vector<FoundPin> m_found;
+    std::vector<FoundMark> m_openMarks;
+    std::vector<std::vector<int>> m_buses; // the signals of each
+    std::vector<Tap> m_taps;
     QHash<Key, int> m_named;
     QHash<PinKey, int> m_pins;
 };
@@ -451,6 +606,13 @@ private:
 size_t qHash(const PinRef& pin, size_t seed) { return qHashMulti(seed, pin.path, pin.component, pin.number); }
 
 Connections connect(const Circuit& circuit, const PinSource& pins) { return Connector(circuit, pins).run(); }
+
+QList<NetName> namesOf(const Circuit& circuit, const PinSource& pins) {
+    QList<NetName> names;
+    Connector(circuit, pins).run(&names);
+    std::ranges::stable_sort(names, [](const NetName& a, const NetName& b) { return std::tie(a.depth, a.full) < std::tie(b.depth, b.full); });
+    return names;
+}
 
 const Component* component(const Circuit& circuit, const QUuid& id) {
     const auto it = std::ranges::find(circuit.components, id, &Component::id);

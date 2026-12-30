@@ -107,14 +107,26 @@ electrical::WireSpace wireSpace(const Design& design, const Page& page) {
         const auto b = s.pose.apply(Point{planar::fromMm(box.x1), planar::fromMm(box.y1)});
         space.boxes.push_back({{std::min(a.x,b.x), std::min(a.y,b.y)}, {std::max(a.x,b.x), std::max(a.y,b.y)}});
     }
-    for (const auto& l : page.labels) if (!electrical::isBus(l.text)) space.pins.insert(l.at);
     for (const auto& s : page.supplies) space.pins.insert(s.pose.at);
     for (const auto& j : page.junctions) space.pins.insert(j.at);
     for (const auto& b : page.uses) {
         space.boxes.push_back({b.at,b.at+b.size});
         for (const auto& p : b.pins) space.pins.insert(b.at+p.at);
     }
+    for (const auto& l : page.labels)
+        if (!electrical::isBus(l.text) && space.pins.insert(l.at).second) space.names.insert(l.at);
     return space;
+}
+
+bool onlyNames(const Page& page, const QSet<QUuid>& ids) {
+    qsizetype count = 0;
+    for (const electrical::Label& l : page.labels) {
+        count += ids.contains(l.id);
+    }
+    for (const electrical::OpenMark& m : page.openMarks) {
+        count += ids.contains(m.id);
+    }
+    return count > 0 && count == ids.size();
 }
 
 bool moveWired(Design& design, const QUuid& page, const QSet<QUuid>& ids, const electrical::Pose& by,
@@ -125,7 +137,10 @@ bool moveWired(Design& design, const QUuid& page, const QSet<QUuid>& ids, const 
     const Page before = design.circuit.pages.at(number);
     if (!transform(design, page, ids, by)) return false;
     Page& on = design.circuit.pages[number];
-    how = electrical::stretchWires(on, before, pinsIn(design), wireSpace(design, on), ids, by, grip);
+    if (onlyNames(before, ids)) { // taken off their wires, or to another place on them
+        return true;
+    }
+    how = electrical::stretchLines(on, before, pinsIn(design), wireSpace(design, on), ids, by, grip);
     if (how.problem.isEmpty()) return true;
     on = before;
     return false;

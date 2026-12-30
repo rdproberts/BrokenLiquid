@@ -30,6 +30,7 @@
 #include "electrical/ConnectionTable.h"
 #include "bench/CanvasFixture.h"
 #include "bench/CircuitFixture.h"
+#include "bench/NetFixture.h"
 #include "bench/ConnectorFixture.h"
 #include "doc/FindPins.h"
 #include "bench/RouteFixture.h"

@@ -151,6 +151,35 @@ void SymbolEdit::transform(const QList<Pick>& picks, Edit edit, Point by) {
     if (!picks.empty()) apply(changed(picks, edit, by));
 }
 
+Symbol asSupply(Symbol symbol, bool on) {
+    symbol.supply = on;
+    if (!on || symbol.units.isEmpty()) return symbol;
+    auto& u = symbol.units.front();
+    if (u.pins.isEmpty()) {
+        const drawing::Box2 box = boxOf(u, SymbolStyle::Iec);
+        const bool hangs = !box.isEmpty() && box.y0 + box.y1 < 0; // as a ground does
+        Pin pin{.number = QStringLiteral("1"), .kind = hangs ? PinKind::Ground : PinKind::PowerInput, .side = hangs ? Side::Top : Side::Bottom};
+        const double gap = box.isEmpty() ? 0.0 : hangs ? -box.y1 : box.y0;
+        pin.length = std::max<std::int64_t>(0, planar::fromMm(gap));
+        u.pins.append(pin);
+        u.pinNumbers = u.pinNames = false;
+    } else if (const Point off = u.pins.front().at; off != Point{}) {
+        const Change change{Edit::Move, {}, mm(Point{-off.x, -off.y})};
+        for (auto* drawing : {&u.iec, &u.ansi}) {
+            for (SymbolShape& shape : *drawing) change.shape(shape);
+        }
+        for (Pin& pin : u.pins) pin.at = pin.at - off;
+        for (SymbolField& field : u.fields) field.at = change(field.at);
+    }
+    if (std::ranges::none_of(u.fields, [](const SymbolField& f) { return f.name == QLatin1String("value"); })) {
+        drawing::Box2 box = boxOf(u, SymbolStyle::Iec);
+        box.add(P2{0, 0});
+        const bool hangs = u.pins.front().side == Side::Top;
+        u.fields.append({QStringLiteral("value"), {0.0, hangs ? box.y0 - 2.3 : box.y1 + 0.5}});
+    }
+    return symbol;
+}
+
 std::vector<SymbolShape> outlines(const QByteArray& data, bool svg) {
     sketch::Sketch s;
     auto bytes = std::string_view(data.constData(), data.size());

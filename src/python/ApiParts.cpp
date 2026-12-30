@@ -1,6 +1,6 @@
 // The references of a board's components, their pieces, and its parts list.
 
-#include "python/ApiBoardParts.h"
+#include "python/ApiBoardPage.h"
 
 #include "board/Numbering.h"
 #include "board/PartsTable.h"

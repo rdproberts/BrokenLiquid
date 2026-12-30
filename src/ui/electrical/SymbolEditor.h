@@ -5,6 +5,7 @@
 
 #include <QDialog>
 
+class QCheckBox;
 class QComboBox;
 class QLineEdit;
 class QLabel;
@@ -39,6 +40,7 @@ private:
     SymbolPane* active = nullptr;
     QLineEdit *name, *title, *prefix;
     QComboBox *units, *tools;
+    QCheckBox* supply;
     QLabel* hint;
     QListWidget* faults;
     QByteArray saved;
@@ -47,6 +49,7 @@ private:
 
     void step(bool done);
     void metadata();
+    void setSupply(bool on);
     void load(bool copy);
     void save();
     void importDrawing();

@@ -16,6 +16,7 @@
 #include "ui/board/BoardTreePanel.h"
 #include "ui/board/ComponentDialog.h"
 #include "ui/board/LayoutView.h"
+#include "ui/board/NetCommands.h"
 #include "ui/board/PlaceCommand.h"
 #include "ui/board/WireCommand.h"
 
@@ -110,13 +111,15 @@ void MainWindow::registerSchematic() {
     command("board.splitWire", tr("Split Wire"), "split-body", {}, tr("Split the selected wire at its middle"), [=] { changeWire(true); });
     command("board.joinWires", tr("Join Wires"), "schematic-wire", {}, tr("Join two pieces into one straight wire"), [=] { changeWire(false); });
     registerParts();
+    registerNets();
     registerLayout();
 }
 
 void MainWindow::updateBoardCommands() {
     const board::BoardDocument* d = activeBoard();
     const SchematicView* view = d && !activeLayout() ? m_activeView->board()->schematic() : nullptr; // null: no page is shown
-    const bool placing = dynamic_cast<const PlaceCommand*>(m_command.get()) != nullptr;
+    const auto* naming = dynamic_cast<const NameCommand*>(m_command.get());
+    const bool placing = dynamic_cast<const PlaceCommand*>(m_command.get()) || (naming && naming->turns());
     const bool some = view && !m_command && !view->selection().isEmpty();
     const auto enable = [this](const char* id, bool on) { m_registry->action(QString::fromLatin1(id))->setEnabled(on); };
     for (const char* id : {"board.page.add", "board.selectAll"}) {
@@ -138,6 +141,7 @@ void MainWindow::updateBoardCommands() {
     enable("board.edit", (some && view->selection().size() == 1) || (!m_command && layout && d->design().layout.placements.contains(one)));
     updatePartsCommands();
     updateLayoutCommands();
+    updateNetCommands();
     // Only somebody who has turned the preview on, or has a board, finds them.
     const bool offered = d || m_registry->action(QStringLiteral("file.new.board"))->isVisible();
     for (const QString& id : std::as_const(m_boardCommands)) {
@@ -180,6 +184,13 @@ void MainWindow::makeBoardTree() {
     });
     connect(m_boardTree, &BoardTreePanel::componentEditRequested, this, &MainWindow::editOnBoard);
     connect(m_boardTree, &BoardTreePanel::pieceRequested, this, [this](const QUuid& id, int unit) { placeNextPiece(id, unit); });
+    connect(m_boardTree, &BoardTreePanel::netEditRequested, this, [this](const QUuid& net) { editNetName({}, net); });
+    connect(m_boardTree, &BoardTreePanel::problemPicked, this, [this, shown](const QUuid& page, const QUuid& item) {
+        if (BoardPage* board = shown(); board && !m_command) {
+            board->showPage(page);
+            board->schematic()->revealItem(item);
+        }
+    });
     connect(m_boardTree, &BoardTreePanel::pageAddRequested, this, &MainWindow::addBoardPage);
     connect(m_boardTree, &BoardTreePanel::pageEditRequested, this, [this](const QUuid& page) {
         if (const board::BoardDocument* d = activeBoard()) {
@@ -274,6 +285,10 @@ void MainWindow::turnOnBoard(bool mirror) {
         mirror ? placing->mirror() : placing->turn();
         return;
     }
+    if (auto* naming = dynamic_cast<NameCommand*>(m_command.get())) {
+        naming->turn();
+        return;
+    }
     if (board::BoardDocument* d = activeBoard()) {
         const SchematicView* view = m_activeView->board()->schematic();
         const QSet<QUuid> ids = view->selected();
@@ -317,6 +332,7 @@ void MainWindow::editOnBoard(const QUuid& id) {
     }
     const board::Component* found = board::component(d->circuit(), part);
     if (!found) {
+        editNetName(id); // or it is a wire, a label or a supply
         return;
     }
     board::Component changed = *found;
@@ -430,7 +446,7 @@ void MainWindow::showBoardMenu(const QPoint& global) {
         add({"view.fit", "view.zoomArea"});
         add({"board.titleBlock", "board.page.properties", "board.page.add"});
     } else {
-        add({"board.edit"});
+        add({"board.edit", "board.renameNet", "board.joinBus"});
         if (m_registry->action(QStringLiteral("board.unit.swap"))->isEnabled()) {
             add({"board.unit.next", "board.unit.swap"});
         }

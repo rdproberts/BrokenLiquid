@@ -3,6 +3,7 @@
 // One page of a circuit at a time, for the canvas. Usable without a window.
 
 #include "board/BoardDocument.h"
+#include "board/NetEdit.h"
 #include "board/Numbering.h"
 #include "board/PageEdit.h"
 #include "board/PartsTable.h"
@@ -139,7 +140,7 @@ public:
     }
 
     void paintOver(QPainter& p, const SheetWindow& window) const override {
-        if (!m_preview && m_how.problem.isEmpty() && m_lit.isEmpty()) return;
+        if (!m_preview && m_how.problem.isEmpty() && m_lit.isEmpty() && m_said.isEmpty()) return;
         p.save();
         p.setRenderHint(QPainter::Antialiasing);
         const auto pixel = [&](planar::Point at) { return window.pixel(mm(at)); };
@@ -156,8 +157,11 @@ public:
                 drawing::paint(p, m_group, options);
                 p.restore();
             }
-            for (const auto& l : m_preview->lines)
-                if (!l.bus) p.drawLine(pixel(l.from), pixel(l.to));
+            for (const bool bus : {true, false}) {
+                p.setPen(QPen(QColor(0, 143, 190), bus ? std::max(3.0, 0.7 * window.scale) : 2.0));
+                for (const auto& l : m_preview->lines)
+                    if (l.bus == bus) p.drawLine(pixel(l.from), pixel(l.to));
+            }
             p.setBrush(p.pen().color());
             for (const auto& [at, id] : m_dots) p.drawEllipse(pixel(at), 2., 2.);
         } else if (!m_lit.isEmpty()) {
@@ -168,8 +172,9 @@ public:
             for (const auto& net : m_document->circuit().nets)
                 if (m_lit.contains(net.id)) names << net.name;
         }
-        const bool refused = !m_how.problem.isEmpty();
-        const auto text = refused ? m_how.problem : m_preview && m_how.joins ? tr("Connects here") : names.join(QStringLiteral(", "));
+        const bool refused = !m_how.problem.isEmpty() || (!m_said.isEmpty() && m_warns);
+        const auto text = !m_how.problem.isEmpty() ? m_how.problem : !m_said.isEmpty() ? m_said
+                          : m_preview && m_how.joins ? tr("Connects here") : names.join(QStringLiteral(", "));
         if (!text.isEmpty()) {
             const auto box = p.fontMetrics().boundingRect(text).adjusted(-9,-5,9,5);
             const auto at = QRect(QPoint(12,12), box.size());
@@ -180,6 +185,14 @@ public:
         p.restore();
     }
 
+    // A line at the top of the page: what a tool would do there, or a name that is dragged. True: it is another one.
+    bool say(const QString& text, bool warns = false) {
+        const bool other = text != m_said || warns != m_warns;
+        m_said = text;
+        m_warns = warns;
+        return other;
+    }
+
     void previewMove(const QList<QUuid>& ids, const SheetHit& hit, drawing::P2 by) override {
         const planar::Point to{planar::fromMm(by.x), planar::fromMm(by.y)};
         if (to == m_by) return;
@@ -187,7 +200,7 @@ public:
         const auto& design = m_document->design();
         if (m_moving.empty()) {
             auto all = board::withTexts(design, here(), moving);
-            for (const auto& l : here().lines) if (!l.bus) all.insert(l.id);
+            for (const auto& l : here().lines) all.insert(l.id);
             for (const auto& j : here().junctions) all.insert(j.id);
             m_moving = m_canvas.itemsOf(all);
             m_grip = {planar::fromMm(hit.at.x), planar::fromMm(hit.at.y)};
@@ -200,7 +213,8 @@ public:
             auto draft = design;
             board::moveWired(draft, m_page, moving, {to}, m_how, m_grip);
             m_preview = draft.circuit.pages.at(pageIndex());
-            m_dots = electrical::wireDots(*m_preview, board::wireSpace(draft, *m_preview).pins);
+            m_dots = electrical::wireDots(*m_preview, board::wireSpace(draft, *m_preview));
+            if (board::onlyNames(here(), moving)) tell(draft, moving);
         }
         // Repair the background once, then paint the moving group above
         // it. Repainting every stationary symbol between them costs more.
@@ -208,7 +222,7 @@ public:
             if (starting) {
                 auto blank = m_moving;
                 for (auto& change : blank) {
-                    if (change.item.layer != drawing::Layer::Wire) m_group.push_back(change.item);
+                    if (!isLine(change.item)) m_group.push_back(change.item);
                     change.item.shape = std::vector<drawing::P2>{};
                 }
                 m_update(blank);
@@ -220,7 +234,7 @@ public:
         m_group.clear();
         auto now = m_moving;
         for (auto& change : now) {
-            if (change.item.layer != drawing::Layer::Wire)
+            if (!isLine(change.item))
                 change.item = drawing::moved(std::move(change.item), by);
         }
         m_update(now);
@@ -233,6 +247,8 @@ public:
         m_preview.reset();
         const bool allowed = m_how.problem.isEmpty();
         m_how = {};
+        m_known.clear();
+        say({});
         if (by != planar::Point{} && (!keep || !allowed || !move(ids, by, m_grip))) m_update(before);
     }
 
@@ -244,6 +260,7 @@ public:
     }
 
 private:
+    static bool isLine(const drawing::Item& item) { return item.layer == drawing::Layer::Wire || item.layer == drawing::Layer::Bus; }
     static drawing::P2 mm(planar::Point p) { return {planar::toMm(p.x), planar::toMm(p.y)}; }
     const board::Page& here() const { return m_document->circuit().pages.at(pageIndex()); }
 
@@ -252,6 +269,28 @@ private:
         return m_document->transact(tr("Move"), [&](board::Design& design) {
             return board::moveWired(design, page, {ids.begin(), ids.end()}, {by}, m_how, grip);
         });
+    }
+
+    // What becomes of the nets when names are put there. Only worked out anew where they come to something else.
+    void tell(const board::Design& draft, const QSet<QUuid>& moving) {
+        QStringList places;
+        const board::Page& page = draft.circuit.pages.at(pageIndex());
+        const auto meet = [&](planar::Point at) {
+            const auto there = board::meetingAt(m_document->design(), m_document->drawn(), m_page, at);
+            places << there.line.toString() + there.pin;
+            return there;
+        };
+        board::Meeting last;
+        for (const auto& l : page.labels) if (moving.contains(l.id)) last = meet(l.at);
+        for (const auto& m : page.openMarks) if (moving.contains(m.id)) last = meet(m.at);
+        const QString key = places.join(QLatin1Char('|')) + QLatin1Char('.');
+        if (key == m_known) return;
+        m_known = key;
+        auto next = draft;
+        settle(next);
+        const auto effect = board::effectOf(m_document->circuit(), next.circuit);
+        say(!effect.empty() ? effect.text() : last.empty() ? tr("On nothing here") : last.name.isEmpty() ? QString() : tr("On %1").arg(last.name),
+            !effect.empty());
     }
 
     QPointer<board::BoardDocument> m_document;
@@ -265,6 +304,8 @@ private:
     std::map<planar::Point, QUuid> m_dots;
     QList<QUuid> m_lit, m_pinned;
     electrical::Stretched m_how; // the last move
+    QString m_said, m_known;
+    bool m_warns = false;
 };
 
 } // namespace bl::ui

@@ -105,7 +105,8 @@ struct Junction {
     bool operator==(const Junction&) const = default;
 };
 
-// A name on a wire or a bus. A port is a name that the block's box shows outside.
+// A name on a wire or a bus. It holds on all pages of the circuit, or of the block it is in; one for its page alone names the
+// same net as the others only where such a name stands on that page too. A port is a name that the block's box shows outside.
 struct Label {
     QUuid id;
     Point at;
@@ -113,6 +114,7 @@ struct Label {
     int turns = 0;
     bool port = false;
     PinKind kind = PinKind::Unspecified; // of a port, for the checks
+    bool onPage = false; // for this page alone; means nothing for a port
 
     bool operator==(const Label&) const = default;
 };
@@ -185,7 +187,7 @@ struct Page {
 };
 
 // The signals a name stands for: "D[0..7]" is D0 to D7, "D[7..0]" the same from the other end, "SDA,SCL" both,
-// "D[0..3],CS" five; anything else is itself. At most kMostSignals.
+// "D[0..3],CS" five, "I2C{SDA SCL}" I2C.SDA and I2C.SCL; anything else is itself. At most kMostSignals. See BusName.h.
 inline constexpr int kMostSignals = 1024;
 QStringList signalsOf(const QString& name);
 bool isBus(const QString& name); // stands for several, so it belongs on a bus

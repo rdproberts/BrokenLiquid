@@ -232,8 +232,8 @@ qt_add_resources(bl_board "board_rules" PREFIX "/" BASE "${CMAKE_SOURCE_DIR}/res
 add_library(bl_python STATIC
     python/Api.cpp           python/Api.h
     python/ApiAssembly.cpp
-    python/ApiBoard.cpp
-    python/ApiParts.cpp      python/ApiBoardParts.h
+    python/ApiBoard.cpp      python/ApiBoardPage.h
+    python/ApiBoardNets.cpp  python/ApiParts.cpp
     python/ApiElectrical.cpp
     python/ApiBoardShape.cpp
     python/ApiRules.cpp

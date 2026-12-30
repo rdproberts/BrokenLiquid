@@ -68,6 +68,20 @@ TEST(ElectricalWires, CrossingsBranchesAndOverlap) {
     EXPECT_TRUE(wireDots(page, {}).empty());
 }
 
+// A dot says that wires meet. A name on one wire is no such place, one where two cross is.
+TEST(ElectricalWires, NamesAreNoJoints) {
+    Page page;
+    addWire(page, {at(0, 3), at(8, 3)});
+    WireSpace space{.pins = {at(2, 3)}, .names = {at(2, 3)}};
+    EXPECT_TRUE(wireDots(page, space).empty());
+    addWire(page, {at(4, 0), at(4, 6)});
+    EXPECT_TRUE(wireDots(page, space).empty());
+    space = {.pins = {at(4, 3)}, .names = {at(4, 3)}};
+    EXPECT_EQ(wireDots(page, space).count(at(4, 3)), 1u);
+    space = {.pins = {at(2, 3)}}; // a pin in the middle of a wire
+    EXPECT_EQ(wireDots(page, space).count(at(2, 3)), 1u);
+}
+
 TEST(BoardWires, MoveSegmentCornerEndAndUndo) {
     board::BoardDocument doc("Pairs", pairs());
     const auto before = doc.circuit();

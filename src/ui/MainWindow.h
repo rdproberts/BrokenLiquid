@@ -397,6 +397,11 @@ private:
     void swapPieces();
     void runPartsDemo(const QString& demo);
     void checkPartsWindow();
+    void registerNets(); // these are in board/NetWindow.cpp
+    void updateNetCommands();
+    void renameSelectedNet();
+    bool editNetName(const QUuid& item, QUuid net = {});
+    void runNetDemo(const QString& demo);
     LayoutView* activeLayout(); // these are in board/LayoutWindow.cpp. Null: no layout is shown
     void registerLayout();
     void connectLayout(DocumentView* view);

@@ -1,5 +1,7 @@
 #include "electrical/PageWires.h"
 
+#include "electrical/LineIndex.h"
+
 #include <QObject>
 #include <algorithm>
 #include <cmath>
@@ -259,14 +261,12 @@ QList<Line> pieces(const Page& page, const std::set<Point>& more, bool retainOwn
     return result;
 }
 
+// All that holds a wire but labels: these go with it.
 std::set<Point> terminals(const Page& page, const PinsOf& pins) {
     std::set<Point> all;
     for (const auto& s : page.symbols)
         for (const auto& p : pins(s))
             all.insert(s.pose.apply(p.at));
-    for (const auto& l : page.labels)
-        if (!isBus(l.text))
-            all.insert(l.at);
     for (const auto& s : page.supplies)
         all.insert(s.pose.at);
     for (const auto& box : page.uses)
@@ -459,23 +459,25 @@ bool joinWires(Page& page, const QSet<QUuid>& ids) {
     return false;
 }
 
-std::map<Point, QUuid> wireDots(const Page& page, const std::set<Point>& pins) {
+// A name joins what crosses under it. On one wire it joins nothing, and a dot there would say so.
+std::map<Point, QUuid> wireDots(const Page& page, const WireSpace& space) {
     std::map<Point, QUuid> dots;
     std::map<Point, int> degree;
     for (auto& j : page.junctions)
         dots[j.at] = j.id;
-    for (const auto& l : pieces(page, pins, true)) {
+    for (const auto& l : pieces(page, space.pins, true)) {
         if (l.bus)
             continue;
         for (auto p : {l.from, l.to})
-            if (++degree[p] + int(pins.contains(p)) >= 3 && !dots.contains(p))
+            if (++degree[p] + int(space.pins.contains(p) && !space.names.contains(p)) >= 3 && !dots.contains(p))
                 dots[p] = l.id;
     }
     return dots;
 }
 
 Stretched stretchWires(Page& page, const Page& before, const PinsOf& pins, const WireSpace& space,
-                       const QSet<QUuid>& ids, const Pose& by, std::optional<Point> grip) {
+                       const QSet<QUuid>& ids, const Pose& by, std::optional<Point> grip,
+                       const std::map<Point, Point>& pulled) {
     std::map<Point, Point> moved;
     std::set<Point> fixed;
     const auto track = [&](Point p, QUuid id) {
@@ -487,16 +489,36 @@ Stretched stretchWires(Page& page, const Page& before, const PinsOf& pins, const
     for (const auto& s : before.symbols)
         for (const auto& pin : pins(s))
             track(s.pose.apply(pin.at), s.id);
-    for (const auto& l : before.labels)
-        if (!isBus(l.text))
-            track(l.at, l.id);
-    for (const auto& s : before.supplies)
-        track(s.pose.at, s.id);
     for (const auto& j : before.junctions)
         track(j.at, j.id);
     for (const auto& b : before.uses)
         for (const auto& p : b.pins)
             track(b.at + p.at, b.id);
+    // A supply right on a pin that moves goes with it. On a wire it stays.
+    for (int i = 0; i < before.supplies.size(); ++i) {
+        const auto& s = before.supplies[i];
+        if (!ids.contains(s.id) && moved.contains(s.pose.at) && !fixed.contains(s.pose.at))
+            page.supplies[i].pose.at = moved.at(s.pose.at);
+        else
+            track(s.pose.at, s.id);
+    }
+    // A label goes with its wire or its pin. It only holds wires where it is what joins two that cross.
+    auto held = terminals(before, pins);
+    std::vector<int> riders;
+    const LineIndex wires(before.lines, false);
+    for (int i = 0; i < before.labels.size(); ++i) {
+        const auto& l = before.labels[i];
+        if (isBus(l.text))
+            continue;
+        int across = 0;
+        wires.through(l.at, [&](int n) { across += before.lines[n].from != l.at && before.lines[n].to != l.at; });
+        if (ids.contains(l.id) || across > 1) {
+            track(l.at, l.id);
+            held.insert(l.at);
+        } else {
+            riders.push_back(i);
+        }
+    }
     // "Not connected" stays on its pin.
     for (auto& mark : page.openMarks)
         if (const auto it = moved.find(mark.at); it != moved.end() && !ids.contains(mark.id) && !fixed.contains(mark.at))
@@ -504,6 +526,16 @@ Stretched stretchWires(Page& page, const Page& before, const PinsOf& pins, const
 
     std::set<Point> dragged; // points that go along with a line, not with a pin
     bool end = false;        // only the end of one wire is dragged
+    const auto shifted = [&](const Line& l, Point p) {
+        auto q = by.apply(p);
+        if (grip && ids.size() == 1) { // sideways only
+            if (l.from.x == l.to.x)
+                q.y = p.y;
+            if (l.from.y == l.to.y)
+                q.x = p.x;
+        }
+        return q;
+    };
     for (const auto& l : before.lines) {
         if (l.bus || !ids.contains(l.id))
             continue;
@@ -515,17 +547,13 @@ Stretched stretchWires(Page& page, const Page& before, const PinsOf& pins, const
             continue;
         }
         for (const auto p : {l.from, l.to}) {
-            auto q = by.apply(p);
-            if (grip && ids.size() == 1) { // sideways only
-                if (l.from.x == l.to.x)
-                    q.y = p.y;
-                if (l.from.y == l.to.y)
-                    q.x = p.x;
-            }
             dragged.insert(p);
-            moved[p] = q;
+            moved[p] = shifted(l, p);
         }
     }
+    for (const auto& [p, q] : pulled)
+        if (!fixed.contains(p) && moved.try_emplace(p, q).second)
+            dragged.insert(p);
     if (moved.empty())
         return {};
     const auto target = [&](Point p) {
@@ -537,10 +565,21 @@ Stretched stretchWires(Page& page, const Page& before, const PinsOf& pins, const
     const auto place = [&](Point p) { return fixed.contains(p) ? p : target(p); };
     const auto joints = jointsOf(before, pins);
     std::vector<int> origin;
-    const auto old = pieces(before, terminals(before, pins), false, &origin);
+    const auto old = pieces(before, held, false, &origin);
     const auto net = [&](int i) { return joints.lines[origin[i]]; };
-    Room room(space);
-    const Room bare(space);
+    for (int i = 0; i < old.size(); ++i) // what stands in the middle of a wire that is moved
+        if (const auto& l = before.lines[origin[i]]; !end && !l.bus && ids.contains(l.id))
+            for (const auto p : {old[i].from, old[i].to})
+                if (dragged.insert(p).second)
+                    moved.try_emplace(p, shifted(l, p));
+    // The way each old piece goes now, for the labels on it.
+    struct Way {
+        std::vector<Point> path;
+        bool rigid = false; // moved as it was
+    };
+    std::vector<Way> ways(1);
+    std::vector<int> way(old.size()); // 0: where it was
+    std::vector<std::pair<Line, int>> standing;
     QList<Line> lines;
     std::map<Point, std::vector<int>> ends;
     std::set<Point> stops;
@@ -555,7 +594,11 @@ Stretched stretchWires(Page& page, const Page& before, const PinsOf& pins, const
             const Line now{l.id, target(l.from), target(l.to)};
             if (now.from != now.to) {
                 lines.append(now);
-                room.add(now, net(i));
+                standing.emplace_back(now, net(i));
+            }
+            if (now.from != l.from || now.to != l.to) {
+                way[i] = int(ways.size());
+                ways.push_back({{now.from, now.to}, now.from == by.apply(l.from) && now.to == by.apply(l.to)});
             }
             stops.insert({l.from, l.to});
             done[i] = true;
@@ -571,8 +614,13 @@ Stretched stretchWires(Page& page, const Page& before, const PinsOf& pins, const
         std::vector<Point> path;
         int first;
         bool whole; // its other end goes the same way
+        bool loose = false; // its other end is in the air, with a name on it
+        std::vector<int> over{}; // old pieces
     };
     std::vector<Run> runs;
+    std::set<Point> named;
+    for (const int i : riders)
+        named.insert(before.labels[i].at);
     for (const auto& [p, q] : moved) {
         if (p == q || !ends.contains(p))
             continue;
@@ -583,6 +631,7 @@ Stretched stretchWires(Page& page, const Page& before, const PinsOf& pins, const
             Run run{{p}, first, false};
             for (int i = first; !done[i];) {
                 done[i] = true;
+                run.over.push_back(i);
                 const auto& l = old[i];
                 const auto at = l.from == run.path.back() ? l.to : l.from;
                 run.path.push_back(at);
@@ -593,14 +642,33 @@ Stretched stretchWires(Page& page, const Page& before, const PinsOf& pins, const
             }
             const auto last = run.path.back();
             run.whole = q == by.apply(p) && !fixed.contains(last) && moved.contains(last) && target(last) == by.apply(last);
+            run.loose = !run.whole && q == by.apply(p) && !dragged.contains(p) && !fixed.contains(last) && !moved.contains(last) &&
+                        !stops.contains(last) && ends.at(last).size() == 1 && named.contains(last);
             runs.push_back(std::move(run));
         }
     }
     for (int i = 0; i < old.size(); ++i)
         if (!done[i]) {
             lines.append(old[i]);
-            room.add(old[i], net(i));
+            standing.emplace_back(old[i], net(i));
         }
+    // Labels that go along are not in the way of their own wires.
+    const LineIndex index(old, false);
+    std::vector<int> under;
+    auto free = space;
+    for (const int i : riders) {
+        const auto at = before.labels[i].at;
+        under.push_back(index.at(at));
+        if (!fixed.contains(at) && (moved.contains(at) || (under.back() >= 0 && done[under.back()])))
+            free.pins.erase(at);
+    }
+    for (int i = 0; i < before.supplies.size(); ++i)
+        if (page.supplies[i].pose != before.supplies[i].pose)
+            free.pins.erase(before.supplies[i].pose.at);
+    Room room(free);
+    const Room bare(free);
+    for (const auto& [line, of] : standing)
+        room.add(line, of);
     const auto find = [&](Point a, Point b, int own, bool verticalFirst) {
         auto path = pathIn(room, a, b, own, verticalFirst);
         // Better through another wire than nowhere: what comes of it is looked at below.
@@ -612,11 +680,18 @@ Stretched stretchWires(Page& page, const Page& before, const PinsOf& pins, const
         const auto& was = run.path;
         const auto from = was.front(), q = target(from), e = place(was.back());
         const bool hangs = dragged.contains(from); // on a line
-        std::vector<Point> path;
-        if (run.whole) {
-            for (const auto p : was)
-                append(path, by.apply(p));
+        std::vector<Point> path, along;
+        for (const auto p : was)
+            append(along, by.apply(p));
+        for (const int i : run.over)
+            way[i] = int(ways.size());
+        // One that ends in the air goes along as a whole, if there is room.
+        const bool rigid = run.whole || (run.loose && room.clear(along, net(run.first)) && room.corner(along.back(), net(run.first)) &&
+                                         !free.pins.contains(along.back()));
+        if (rigid) {
+            path = along;
         } else if (q == e) {
+            ways.push_back({{q}});
             continue; // what stood at its ends touches now
         } else if (hangs && !end) {
             append(path, q);
@@ -637,10 +712,12 @@ Stretched stretchWires(Page& page, const Page& before, const PinsOf& pins, const
                 append(path, p);
         }
         const bool square = std::ranges::adjacent_find(path, [](Point a, Point b) { return a.x != b.x && a.y != b.y; }) == path.end();
-        if (!square || !room.clear(path, net(run.first)))
+        const bool kept = square && room.clear(path, net(run.first));
+        if (!kept)
             path = find(q, e, net(run.first), upright(old[run.first]) != hangs);
         if (path.empty())
             return {blocked};
+        ways.push_back({path, rigid && kept});
         lay(lines, path, old[run.first].id);
         room.add(path, net(run.first));
     }
@@ -652,6 +729,38 @@ Stretched stretchWires(Page& page, const Page& before, const PinsOf& pins, const
             return {blocked};
         lay(lines, path);
         room.add(path, -1);
+    }
+    // Each label to the place on its wire that is nearest to where it was, but never where another wire crosses: a name there
+    // would join the two.
+    for (size_t n = 0; n < riders.size(); ++n) {
+        auto& label = page.labels[riders[n]];
+        const auto at = before.labels[riders[n]].at;
+        const int piece = under[n];
+        if (moved.contains(at)) {
+            label.at = place(at);
+            continue;
+        }
+        if (piece < 0 || way[piece] == 0)
+            continue;
+        const auto& [path, rigid] = ways[way[piece]];
+        const auto wanted = rigid ? by.apply(at) : at;
+        std::optional<Point> best;
+        const auto test = [&](Point p) {
+            if ((!best || distance(p, wanted) < distance(*best, wanted)) && room.corner(p, net(piece)))
+                best = p;
+        };
+        for (size_t i = 0; i < path.size(); ++i) {
+            test(path[i]);
+            if (i == 0 || slanted({{}, path[i - 1], path[i]}))
+                continue;
+            const auto step = path[i].x > path[i - 1].x ? Point{kGrid, 0} : path[i].x < path[i - 1].x ? Point{-kGrid, 0}
+                              : path[i].y > path[i - 1].y ? Point{0, kGrid} : Point{0, -kGrid};
+            for (auto p = path[i - 1] + step; onWire({{}, path[i - 1], path[i]}, p); p = p + step)
+                test(p);
+        }
+        label.at = best.value_or(path.front());
+        if (rigid)
+            label.turns = by.apply(Pose{{}, label.turns}).turns;
     }
     page.lines = std::move(lines);
     page.lines = pieces(page, {});
