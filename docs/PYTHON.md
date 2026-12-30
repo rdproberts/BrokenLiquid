@@ -359,6 +359,7 @@ with any Python: `pip install --target "%APPDATA%\BrokenLiquid\python" <package>
 - `gerber(paths) -> GerberView`: Read a file, folder, ZIP or list of Gerber and drill files as a GerberView.
 - `has_window() -> bool`: False in a headless run.
 - `import_assembly(path, folder=None)`: Opens a STEP file as an assembly: a part file for each part it has, in `folder` (a new one beside it if left out), an assembly file for each sub-assembly, and one that puts them all where the STEP file does. Components keep the names they have there. bl.open() makes one part of it, with a body for each.
+- `import_parts(files) -> list[bl::python::`anonymous namespace'::PyLibraryPart]`: Read symbols, footprints and accompanying STEP files from one path, a list of paths or a ZIP. Returns unsaved LibraryPart objects. Check omitted and library_checks before saving. Files keep their owners' terms.
 - `libraries() -> list[Library]`: The libraries of components: the program's own, yours, and those that were added.
 - `library_part(name) -> LibraryPart`: A copy of the component with this name, from the first library that has it: yours, those that were added, the program's.
 - `materials() -> dict`: The material library: {name: density in g/cm³}.
@@ -1244,8 +1245,10 @@ A component as a library has it: a symbol, footprints with their 3D bodies, and 
 - `family` (can be set)
 - `fields` (can be set): What else is known of it, by name. A copy: set it again to change it.
 - `footprints`: The names of its footprints. The first is the usual one.
+- `library_checks`: The checks of the component, its symbol and its footprints together.
 - `name` (can be set): Unique in its library.
 - `numbers` (can be set): A list of (maker, part number), the preferred one first.
+- `omitted`: What could not be brought in when reading files.
 - `problems`: What is missing, or does not fit together, in words. Empty: it can be used as it is.
 - `symbol` (can be set): The name of its symbol. Takes a dictionary like a symbol file as well.
 - `value` (can be set): What a placed one gets as its value.

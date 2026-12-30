@@ -15,6 +15,8 @@
 #include "ui/board/BoardTreePanel.h"
 #include "board/BoardDocument.h"
 #include "board/GerberView.h"
+#include "board/read/Parts.h"
+#include "ui/board/ImportParts.h"
 #include "ui/AssistantLink.h"
 #include "ui/AssistantPanel.h"
 
@@ -186,13 +188,18 @@ bool isSameFile(const QString& a, const QString& b) {
            QFileInfo(a).absoluteFilePath().compare(QFileInfo(b).absoluteFilePath(), Qt::CaseInsensitive) == 0;
 }
 
-// Gerber and drill files, once circuit boards are turned on.
+// Symbols and footprints, once circuit boards are turned on.
+bool isPartFile(const QString& path) {
+    return Settings::global().get<bool>("ui.previewBoards", false) && board::read::libraryFile(path);
+}
+
+// Gerber and drill files, likewise.
 bool isArtwork(const QString& path) {
     return Settings::global().get<bool>("ui.previewBoards", false) && board::gerberFile(path);
 }
 
 bool isOpenable(const QString& path) {
-    return python::documentTypes().forFile(path) || doc::isImportFile(path) || doc::isOutlineFile(path) || isArtwork(path);
+    return python::documentTypes().forFile(path) || doc::isImportFile(path) || doc::isOutlineFile(path) || isArtwork(path) || isPartFile(path);
 }
 
 QString q(const std::string& s) { return QString::fromStdString(s); }
@@ -1302,7 +1309,7 @@ void MainWindow::buildMenus() {
                    "tools.console", "tools.runScript", "tools.runAgain"});
     m_pluginMenu = tools->addMenu(icon(QStringLiteral("addon"), tr("Plugins")), tr("Plugins"));
     addAll(m_pluginMenu, {"tools.pluginFolder", "tools.pluginsAgain"});
-    addAll(tools, {"electrical.symbol", "route.cuts", nullptr, "tools.options"});
+    addAll(tools, {"electrical.symbol", "board.importParts", "route.cuts", nullptr, "tools.options"});
 
     QMenu* help = menuBar()->addMenu(tr("&Help"));
     QMenu* tutorials = new QMenu(tr("Tutorials"), help);
@@ -1486,7 +1493,7 @@ void MainWindow::buildCommandBar() {
 
     m_boardTab = m_commandBar->addTab(tr("Circuit (Preview)"));
     m_commandBar->addGroup(m_boardTab, {"board.layout"});
-    m_commandBar->addGroup(m_boardTab, {"board.place", "board.wire", "board.splitWire", "board.joinWires", "electrical.symbol"});
+    m_commandBar->addGroup(m_boardTab, {"board.place", "board.wire", "board.splitWire", "board.joinWires", "electrical.symbol", "board.importParts"});
     m_commandBar->addGroup(m_boardTab, {"board.label", "board.supply", "board.ground", "board.noConnect", "board.renameNet", "board.supplies"});
     m_commandBar->addGroup(m_boardTab, {"board.bus", "board.joinBus"});
     m_commandBar->addGroup(m_boardTab, {"board.turn", "board.mirror", "board.edit"});
@@ -2098,6 +2105,10 @@ void MainWindow::updateDocumentState() {
 }
 
 void MainWindow::openFiles(const QStringList& paths) {
+    if (Settings::global().get<bool>("ui.previewBoards", false) && partFiles(paths)) {
+        importParts(this, paths);
+        return;
+    }
     QStringList artwork;
     for (const QString& path : paths) {
         if (isArtwork(path)) artwork << path;
@@ -2107,6 +2118,10 @@ void MainWindow::openFiles(const QStringList& paths) {
 }
 
 void MainWindow::openFile(const QString& path) {
+    if (isPartFile(path)) {
+        importParts(this, {path});
+        return;
+    }
     if (isArtwork(path)) {
         openGerberFiles({path});
         return;
@@ -4279,6 +4294,10 @@ void MainWindow::runDemo(const QString& demo) {
     }
     if (demo.startsWith(QLatin1String("copper-areas"))) {
         runCopperDemo(demo);
+        return;
+    }
+    if (demo == QLatin1String("import-components")) {
+        importParts(this, {}, true);
         return;
     }
     if (demo.startsWith(QLatin1String("component-picker"))) {

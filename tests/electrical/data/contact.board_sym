@@ -1,0 +1,14 @@
+; Source: test parts drawn here
+(board_symbol_lib (version 20231120)
+ (symbol "Contact"
+  (property "Reference" "S" (at 0 4 0))
+  (property "Value" "Normally open" (at 0 -4 0))
+  (property "Footprint" "Parts:Pair")
+  (property "Licence" "For the reading test")
+  (symbol "Contact_0_1"
+    (polyline (pts (xy -2.54 0) (xy 1.8 1.6)))
+    (circle (center 2.54 0) (radius 0.3)))
+  (symbol "Contact_1_1"
+    (pin passive line (at -5.08 0 0) (length 2.54) (name "In") (number "1"))
+    (pin passive line (at 5.08 0 180) (length 2.54) (name "Out") (number "2"))))
+ (symbol "Second" (extends "Contact") (property "Value" "Test contact")))

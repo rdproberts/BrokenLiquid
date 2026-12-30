@@ -1,6 +1,7 @@
 #include "python/Api.h"
 
 #include "board/Library.h"
+#include "board/read/Parts.h"
 
 #include <nlohmann/json.hpp>
 
@@ -20,6 +21,7 @@ using board::WholePart;
 struct PyLibraryPart {
     WholePart whole;
     std::string foundValue; // "10k", when it was searched for and the component is a family
+    std::vector<std::string> omitted;
 };
 
 struct PyLibrary {
@@ -211,6 +213,7 @@ void defineLibrary(py::module_& m) {
     py::class_<PyLibraryPart> part(m, "LibraryPart",
                                    "A component as a library has it: a symbol, footprints with their 3D bodies, and which pin is which pad. "
                                    "It is a copy: changing it changes no library until it is saved.");
+    py::class_<PyLibrary> library(m, "Library", "A folder of components: small JSON files that can be shared, or kept in version control.");
     part.def(py::init(&make), "name"_a, py::kw_only(), "symbol"_a = py::none(), "description"_a = "", "value"_a = "", "family"_a = "",
              "words"_a = py::list(), "fields"_a = py::dict(), "numbers"_a = std::vector<std::pair<std::string, std::string>>(), "data_sheet"_a = "",
              "symbol: a name from standard_symbols(), or a dictionary like a symbol file. family: \"resistance\", \"capacitance\" and so on "
@@ -262,6 +265,14 @@ void defineLibrary(py::module_& m) {
              "ball-grid, dual-in-line, header, upright or lying. density: how much room for solder: \"compact\", \"normal\" or \"generous\". "
              "Or footprint: a dictionary like a footprint file. pins: which pads a pin has where its number is not that of the pad, such as "
              "{\"3\": [\"3\", \"5\"]}; alone: pads that belong to no pin; model: a file with the 3D body.")
+        .def_readonly("omitted", &PyLibraryPart::omitted, "What could not be brought in when reading files.")
+        .def_property_readonly("library_checks", [](const PyLibraryPart& p) {
+            return said([&] {
+                std::vector<std::string> all;
+                for (const auto& fault : board::read::Imported{p.whole, {}}.problems()) all.push_back(u8(fault));
+                return all;
+            });
+        }, "The checks of the component, its symbol and its footprints together.")
         .def_property_readonly("problems", [](const PyLibraryPart& p) {
             std::vector<std::string> all;
             for (const QString& fault : board::faultsOf(p.whole)) {
@@ -277,7 +288,6 @@ void defineLibrary(py::module_& m) {
         }, "library"_a = py::none(), "Saves it in a library, in place of one with its name, and returns the library. None: your own.")
         .def("__repr__", [](const PyLibraryPart& p) { return "<LibraryPart " + u8(p.whole.part.name) + ">"; });
 
-    py::class_<PyLibrary> library(m, "Library", "A folder of components: small JSON files that can be shared, or kept in version control.");
     library.def_property_readonly("name", [](const PyLibrary& l) { return u8(l.get().name()); })
         .def_property_readonly("folder", [](const PyLibrary& l) { return u8(l.get().folder()); })
         .def_property_readonly("read_only", [](const PyLibrary& l) { return l.get().readOnly(); }, "The one that comes with the program cannot be changed.")
@@ -317,6 +327,22 @@ void defineLibrary(py::module_& m) {
         .def("__hash__", [](const PyLibrary& l) { return qHash(l.id); })
         .def("__repr__", [](const PyLibrary& l) { return reprOf("Library", [&] { return "<Library '" + u8(l.get().name()) + "'>"; }); });
 
+    m.def("import_parts", [](const py::object& files) {
+        return said([&] {
+            QStringList paths;
+            if (py::isinstance<py::list>(files) || py::isinstance<py::tuple>(files)) {
+                for (const auto& file : files) paths << pathOf(file);
+            } else paths << pathOf(files);
+            std::vector<PyLibraryPart> all;
+            for (auto& p : board::read::importParts(paths)) {
+                auto& part = all.emplace_back();
+                part.whole = std::move(p.whole);
+                for (const auto& note : p.omitted) part.omitted.push_back(u8(note));
+            }
+            return all;
+        });
+    }, "files"_a, "Read symbols, footprints and accompanying STEP files from one path, a list of paths or a ZIP. "
+       "Returns unsaved LibraryPart objects. Check omitted and library_checks before saving. Files keep their owners' terms.");
     m.def("libraries", [] {
         std::vector<PyLibrary> all;
         for (const Libraries::Entry& e : libraries().entries()) {

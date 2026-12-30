@@ -79,6 +79,12 @@ for (const auto scene : shove::scenes) {
         r.check(shove::checked(scene, base, tips, frames), "Wrong motion, clearance or connection");
     });
 }
+add("board.list-symbols", "List 5,000 symbols in a library", [](Run& r) {
+    const auto text = bench::symbolLibraryText();
+    QStringList names;
+    r.time([&] { names = board::read::symbolNames(text); });
+    r.check(bench::allSymbolsListed(names), "Missing library symbols");
+});
 add("board.read-text", "Read a board with 500 parts and 1,000 pads", [](Run& r) {
     const auto text = bench::boardText(500);
     board::read::BoardFile file;

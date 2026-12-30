@@ -90,6 +90,8 @@ bool harmless(std::string_view word) {
 class Reader {
 public:
     BoardFile read(const E& root, Length tolerance);
+    Part part(const E& e);
+    Curve curve(const E& e);
 
 private:
     BoardFile board;
@@ -151,13 +153,11 @@ private:
         return result;
     }
 
-    Curve curve(const E& e);
     Polygon polygon(const E& e);
     void outline(const E& e, Placement place = {});
     Text text(const E& e);
     Pad pad(const E& e);
     Model model(const E& e);
-    Part part(const E& e);
     Zone zone(const E& e);
 };
 
@@ -456,6 +456,13 @@ BoardFile Reader::read(const E& root, Length tolerance) {
 }
 
 } // namespace
+
+Part readFootprint(const Expression& root) {
+    if (root.value != "footprint" && root.value != "module") throw Error(root.where, "Expected a footprint.");
+    return Reader{}.part(root);
+}
+
+Curve readCurve(const Expression& item) { return Reader{}.curve(item); }
 
 size_t BoardFile::skippedCount() const {
     size_t count = 0;

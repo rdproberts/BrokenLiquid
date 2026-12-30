@@ -133,6 +133,19 @@ std::optional<std::map<QString, QByteArray>> readArchive(const QString& path, QS
     return out;
 }
 
+QStringList archiveNames(const QString& path) {
+    QZipReader zip(path);
+    QStringList names;
+    if (zip.isReadable()) {
+        for (const QZipReader::FileInfo& entry : zip.fileInfoList()) {
+            if (entry.isFile) {
+                names << entry.filePath;
+            }
+        }
+    }
+    return names;
+}
+
 QByteArray readArchiveEntry(const QString& path, const QString& name) {
     QZipReader zip(path);
     if (!zip.isReadable()) {
