@@ -221,7 +221,8 @@ kernel::NamedShape placed(const kernel::NamedShape& local, const BoardShape::Pla
         flip.SetRotation(gp::OX(), std::numbers::pi);
         pose.Multiply(flip);
     }
-    pose.SetTranslationPart(gp_Vec(toMm(p.at.x), toMm(p.at.y), p.bottom ? 0 : thickness));
+    pose.SetTranslationPart(gp_Vec(toMm(p.at.x), toMm(p.at.y),
+                                   p.bottom ? -toMm(p.offset) : thickness + toMm(p.offset)));
     const TopLoc_Location location(pose);
     kernel::NamedShape result;
     result.shape = local.shape.Moved(location);
@@ -235,6 +236,13 @@ kernel::NamedShape placed(const kernel::NamedShape& local, const BoardShape::Pla
 
 QUuid boardPartId(const QUuid& feature, const std::string& reference) {
     return QUuid::createUuidV5(feature, QByteArray::fromStdString(reference));
+}
+
+TopoDS_Shape boardPrism(const BoardShape::Loop& boundary, int64_t height) {
+    BoardShape blank;
+    blank.outline = boundary;
+    blank.thickness = height;
+    return Profile{}.plate(blank, "").shape;
 }
 
 void buildBoard(Feature& f, BuildState& state) {
@@ -269,7 +277,11 @@ void buildBoard(Feature& f, BuildState& state) {
         profile.reserve(p.identity());
         const kernel::NamedShape* local;
         std::optional<QColor> color;
-        if (auto model = board.models.find(p.body); model != board.models.end()) {
+        if (!p.profile.empty()) {
+            auto& shape = models[p.body];
+            if (shape.isNull()) shape = kernel::namedImport(boardPrism(p.profile, p.height - p.offset), "/package");
+            local = &shape;
+        } else if (auto model = board.models.find(p.body); model != board.models.end()) {
             auto& shape = models[p.body];
             if (shape.isNull()) {
                 shape = kernel::namedImport(model->second, "/model/" + p.body);

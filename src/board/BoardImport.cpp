@@ -1,5 +1,6 @@
 #include "board/BoardImport.h"
 #include "board/StepBoard.h"
+#include "board/BoardExchange.h"
 
 #include "board/read/BoardFile.h"
 #include "kernel/Import.h"
@@ -214,6 +215,18 @@ Snapshot fromFile(const QString& path, const doc::BoardOptions& options, Progres
         readStepBoard(*result, progress);
         return result;
     }
+    if (isIdf(path)) {
+        auto& link = *result->link;
+        const auto library = options.idfLibrary.empty() ? pairedLibrary(path) : QString::fromStdString(options.idfLibrary);
+        QFile pair(library);
+        if (!pair.open(QIODevice::ReadOnly) || pair.size() > kLargest)
+            refuse(QObject::tr("Choose the matching IDF library. Cannot read %1.").arg(library));
+        const auto components = pair.readAll();
+        link.options.idfLibrary = QFileInfo(pair).absoluteFilePath().toStdString();
+        link.libraryChecksum = digest(components);
+        readIdf(*result, {bytes.toStdString(), components.toStdString()}, progress);
+        return result;
+    }
     const auto source = read::readBoard({bytes.constData(), size_t(bytes.size())});
     if (!source.thickness || *source.thickness <= 0) refuse(QObject::tr("Give the board a thickness in its file."));
     result->thickness = *source.thickness;
@@ -288,6 +301,12 @@ Snapshot fromFile(const QString& path, const doc::BoardOptions& options, Progres
 
 QString sourceStatus(const BoardShape& board) {
     if (!board.link) return {};
+    if (!board.link->libraryChecksum.empty()) {
+        QFileInfo library(QString::fromStdString(board.link->options.idfLibrary));
+        if (!library.isFile()) return QObject::tr("IDF library missing. The saved copy is shown.");
+        if (digestOf(library) != board.link->libraryChecksum)
+            return QObject::tr("IDF library changed. Use Reload Board to review the changes.");
+    }
     const auto path = QString::fromStdString(board.link->path);
     const QFileInfo info(path);
     if (!info.isFile()) return QObject::tr("Board file missing. The saved copy is shown.");

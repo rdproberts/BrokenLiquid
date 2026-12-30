@@ -1,4 +1,5 @@
 #include "ui/DocumentView.h"
+#include "ui/board/BoardAreas.h"
 
 #include "assembly/AssemblyDocument.h"
 #include "assembly/Context.h"
@@ -335,6 +336,7 @@ void DocumentView::showAssembly(const assembly::AssemblyModel& model) {
     };
     for (auto it = m_objects.begin(); it != m_objects.end();) {
         if (!shown(it->first) || it->second.part != model.component(it->first)->shownPart()) {
+            for (const auto& block : it->second.areas) ctx->Remove(block, false);
             m_viewer->remove(it->second.object);
             it = m_objects.erase(it);
         } else {
@@ -351,6 +353,11 @@ void DocumentView::showAssembly(const assembly::AssemblyModel& model) {
         if (it == m_objects.end()) {
             Entry entry;
             entry.part = c.shownPart();
+            entry.areas = boardAreaBlocks(*entry.part);
+            for (const auto& block : entry.areas) {
+                block->SetLocalTransformation(placement);
+                if (visible) ctx->Display(block, AIS_Shaded, -1, false);
+            }
             entry.placement = placement;
             entry.visible = visible;
             entry.transparent = c.transparent;
@@ -371,8 +378,13 @@ void DocumentView::showAssembly(const assembly::AssemblyModel& model) {
         if (!sameTrsf(entry.placement, placement)) {
             entry.placement = placement;
             ctx->SetLocation(entry.object, TopLoc_Location(placement));
+            for (const auto& block : entry.areas) ctx->SetLocation(block, TopLoc_Location(placement));
         }
         if (entry.visible != visible) {
+            for (const auto& block : entry.areas) {
+                if (visible) ctx->Display(block, AIS_Shaded, -1, false);
+                else ctx->Erase(block, false);
+            }
             entry.visible = visible;
             if (visible) {
                 m_viewer->display(entry.object, false);
@@ -578,6 +590,10 @@ void DocumentView::sync() {
             }
         }
     }
+
+    for (const auto& block : m_areas) ctx->Remove(block, false);
+    m_areas = boardAreaBlocks(model);
+    for (const auto& block : m_areas) ctx->Display(block, AIS_Shaded, -1, false);
 
     // Finished sketches: rebuilt each time (cheap), the one being edited is left to the editor.
     for (auto& [id, prs] : m_sketches) {

@@ -51,6 +51,12 @@ QStringList exportSheets(const DrawingModel& model, const QString& title, const 
 void paintPage(QPainter& painter, const Display& sheet, double dotsPerInch, QSizeF paper, bool shrink);
 
 // ASCII DXF (R2000), millimetres, one layer per line type with its line width.
+struct DxfLayer {
+    QByteArray name;
+    std::vector<Curve2> curves;
+    std::vector<sketch::Id> sketchCurves;
+};
+QByteArray layeredDxf(const std::vector<DxfLayer>& layers, const sketch::Sketch* source = nullptr);
 QByteArray dxfOf(const Display& sheet);
 QByteArray dxfOf(const kernel::FlatPattern& flat);
 

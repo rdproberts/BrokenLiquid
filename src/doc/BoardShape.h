@@ -21,6 +21,7 @@ struct BoardOptions {
     std::map<std::string, int64_t> heights;
     std::string modelFolder;
     int plate = 0; // STEP solid number, starting at one. Zero chooses by supports.
+    std::string idfLibrary; // absolute path of the paired component library
 };
 
 struct BoardLink {
@@ -28,6 +29,7 @@ struct BoardLink {
     int64_t modified = 0;
     BoardOptions options;
     std::vector<std::string> messages;
+    std::string libraryChecksum;
 };
 
 // Snapshot of the mechanical data supplied by a board reader or a design (ADR 0020).
@@ -38,6 +40,7 @@ struct BoardShape {
         std::string id;
         Point start, end;
         std::optional<Point> via; // a point on the arc, absent for a line
+        bool operator==(const Edge&) const = default;
     };
     using Loop = std::vector<Edge>;
     struct Hole {
@@ -63,12 +66,19 @@ struct BoardShape {
         std::vector<Pin> pins;
         std::string sourceId, kind, key;
         bool guessed = false;
+        Loop profile; // IDF package outline, in local coordinates
+        int64_t offset = 0; // from the plate to the base of the package
         const std::string& identity() const { return key.empty() ? reference : key; }
     };
     struct Area {
         Loop boundary;
         bool bottom = false;
         std::optional<int64_t> height; // absent for a keep-out
+        enum class Kind { Parts, Copper, Holes };
+        Kind kind = Kind::Parts;
+        bool both = false;
+        QUuid sketch; // local areas use the live sketch instead of a copied boundary
+        bool operator==(const Area&) const = default;
     };
 
     Loop outline;
@@ -82,11 +92,13 @@ struct BoardShape {
     // A STEP plate retains the supplied solid, including rebates and any fused parts.
     // Its face roles are in traversal order. Hole indices take their names after matching.
     std::vector<std::string> plateFaces;
+    bool showAreas = true;
 };
 
 struct Feature;
 struct BuildState;
 QUuid boardPartId(const QUuid& feature, const std::string& reference);
 void buildBoard(Feature& feature, BuildState& state);
+TopoDS_Shape boardPrism(const BoardShape::Loop& boundary, int64_t height);
 
 } // namespace bl::doc

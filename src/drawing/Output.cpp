@@ -517,7 +517,8 @@ namespace {
 // A whole DXF file (R2000, millimetres) whose model space holds what `entities` writes, `area`
 // being its extents: the tables, blocks and objects other programs expect round them.
 QByteArray dxfDocument(const Box2& area, const std::function<void(Dxf&)>& entities,
-                       bool flatPattern = false, const std::set<Layer>& schematic = {}) {
+                       bool flatPattern = false, const std::set<Layer>& schematic = {},
+                       const std::vector<DxfLayer>& custom = {}) {
     Dxf body; // written first: the header needs to know the last handle
     const QByteArray vports = "8", linetypes = "5", layers = "2", styles = "3", views = "6", ucs = "7", apps = "9",
                      dimstyles = "A", records = "1", named = "C", groups = "D", layout = "E", continuous = "16";
@@ -580,7 +581,8 @@ QByteArray dxfDocument(const Box2& area, const std::function<void(Dxf&)>& entiti
             used.push_back(l);
         }
     }
-    body.table("LAYER", layers, static_cast<int>(used.size()) + 1 + (flatPattern ? 4 : 0));
+    if (!custom.empty()) used.clear();
+    body.table("LAYER", layers, static_cast<int>(used.size() + custom.size()) + 1 + (flatPattern ? 4 : 0));
     const auto layer = [&](const char* name, const char* type, int width, const QByteArray& handle = {}, int color = 7) {
         body.record("LAYER", layers, "AcDbLayerTableRecord", handle);
         body.group(2, name);
@@ -591,6 +593,7 @@ QByteArray dxfDocument(const Box2& area, const std::function<void(Dxf&)>& entiti
         body.group(390, "F");
     };
     layer("0", "Continuous", -3, "10");
+    for (const auto& entry : custom) layer(entry.name.constData(), "Continuous", 25);
     if (flatPattern) {
         layer("OUTLINE", "Continuous", 50);
         layer("BEND_UP", "BL_CENTRE", 25);
@@ -1056,6 +1059,23 @@ QByteArray svgElement(const sketch::Sketch& s, const sketch::Curve& c) {
 }
 
 } // namespace
+
+QByteArray layeredDxf(const std::vector<DxfLayer>& layers, const sketch::Sketch* source) {
+    Box2 box;
+    if (source) box = boxOf(*source, curvesToWrite(*source, false));
+    for (const auto& layer : layers)
+        for (const auto& curve : layer.curves) box.add(curve.box());
+    if (box.isEmpty()) return {};
+    return dxfDocument(box, [&](Dxf& body) {
+        for (const auto& layer : layers) {
+            for (const auto& curve : layer.curves) dxfCurve(body, curve, layer.name.constData());
+            if (source) {
+                for (const auto id : layer.sketchCurves)
+                    dxfSketchCurve(body, *source, *source->curve(id), layer.name.constData());
+            }
+        }
+    }, false, {}, layers);
+}
 
 QByteArray dxfOf(const sketch::Sketch& sketch, bool construction) {
     const std::vector<const sketch::Curve*> curves = curvesToWrite(sketch, construction);

@@ -423,7 +423,7 @@ A part document.
 - `base_flange(sketch: Sketch, thickness=1.0, radius=None, *, k_factor=None, material="", depth=20.0, side='outside', relief="", relief_width=None, relief_depth=None, name="") -> Feature`: Create the sheet from a closed outline or extrude an open profile by depth. Side is outside, inside or centre. A material and thickness select a preset from sheet_rules(); a radius, K-factor or relief given with them goes before it. Without a preset the radius is 1 mm, the K-factor 0.42 and the relief a rectangle.
 - `bend_table() -> list`: Rows of the flat pattern's bend table in degrees and mm, with model-space bend lines.
 - `board(outline: list, thickness, *, holes: list=(), placements: list=(), cutouts: list=(), areas: list=(), models: dict={}, replace: Feature | None=None, name="") -> Feature`: Make a Board feature in millimetres, or update one with replace=feature. Give the outline and each cut-out as a closed walk of (edge_id, x, y) starts. Append a point (x, y) on an arc to its start. Keep edge ids unique across walks. Holes are (name, x, y, diameter[, plated]). Each placement is a dict with reference, at=(x,y), box=((xmin,ymin),(xmax,ymax)) and height. Optional keys are value, angle in degrees, bottom, pins=[(number, signal, (x,y))] and body, a key in models mapping names to local solid bodies in place of boxes. An area has a boundary walk, optional bottom and optional height for a height limit. Omit height for a keep-out.
-- `board_from_file(path, *, parts=True, minimum_height=0.0, bottom_up=False, heights: dict={}, models=None, height=2.0, vias=False) -> Feature`: Read a board into a linked feature. Set parts=False for the plate alone. Give a STEP models folder and estimated box heights in mm by footprint kind. height is the fallback estimate. vias=True drills them too.
+- `board_from_file(path, *, parts=True, minimum_height=0.0, bottom_up=False, heights: dict={}, models=None, height=2.0, vias=False, plate=0, library=None) -> Feature`: Read an open board file, a STEP board or a pair of IDF files into a linked feature. For STEP, plate=0 detects the plate or reports the candidate solid numbers. Pass one to choose it. Check board_parts for guessed references. For IDF give the .emn or .bdf, and library=the .emp or .ldf if it lies elsewhere. Set parts=False for the plate alone. For an open board file give a STEP models folder and estimated box heights in mm by footprint kind. height is the fallback estimate. vias=True drills them too.
 - `bosses_on(board, holes: list[str]=(), *, base: Face | None=None, diameter=8.0, size='M3', keep_missing=False, replace: Feature | None=None) -> Feature`: Add mounting bosses up to the board underside at named holes (default all fixing holes). Omit base for the nearest parallel support below the first hole. Check the trial diameter and screw size.
 - `boundary_surface(curves: list, *, tangent=None, ends='nearest', name="") -> Feature`: Span two rails or a loop of two to four curves from sketches or edges. Pass adjacent faces for tangency. Two open rails are joined at the ends that are nearest, which a change of size can swap: ends="same" joins start to start and "opposite" start to end, by the way they were drawn, whatever the sizes.
 - `box(width, depth, height, *, on='Front', at=None, angle=0.0, reverse=False, cut=False, merge=True, name="") -> Feature`: A box centred on its base. Give the centre as (x, y) on a plane or flat face. Turn by angle in degrees.
@@ -458,6 +458,7 @@ A part document.
 - `end_cap(member: Body, thickness, *, start=False, inset=0.0, chamfer=0.0, name="") -> Feature`: Cap an open end of a hollow member with a separate plate: a tube, a pipe or a section drawn with an opening. `inset`, less than the wall, is measured from the outside edges; `chamfer` cuts square corners.
 - `engrave(sketch: Sketch, face: Face, depth=0.5, *, name="") -> Feature`: Cut a sketch's closed shapes and text into a face, flat or cylindrical, as for emboss.
 - `export(path, quality="", tolerance=None, *, at_origin=False) -> dict`: Writes the visible bodies as .step, .iges, .brep, .stl, .obj, .glb or .3mf. `quality` of a mesh: "coarse", "normal", "fine", which go with the part's size; or `tolerance`: how many mm it may be from the shape at the most. at_origin=True moves it to the origin, for a mesh of a part far from it. Returns what was written: {"path", "bodies", "shapes": different ones among them, "triangles" of a mesh, "moved": (x, y, z) with at_origin}.
+- `export_board_outline(source, path, *, origin=None, layers=None)`: Export a sketch, flat face or board as true-size DXF. Set origin=(x,y) in mm from the sketch or board origin or the projected face's lower left. layers names the outline, cut-outs, holes and keep-outs in order.
 - `export_configurations(path)`: Write the configuration table to CSV. Blank cells inherit the part value.
 - `export_flat(path)`: Write a full-size DXF in mm on OUTLINE, BEND_UP, BEND_DOWN and GRAIN layers.
 - `extend_surface(edges, distance, *, linear=False, name="") -> Feature`: Extend free edges of one sheet along its surface or in straight tangent lines.
@@ -646,8 +647,9 @@ The four lines of a rectangle.
 
 An entry of a part's history.
 
+- `board_areas`: Area kind, side, maximum height in mm and whether the area follows a local sketch.
 - `board_messages`: The most recent board reload's list of changes.
-- `board_parts`: Board placements with reference, value, kind, at, angle, bottom, height, model and (number, net) pins.
+- `board_parts`: Board placements with reference, guessed, value, kind, at, angle, bottom, height, model and (number, net) pins.
 - `board_places`: Connector centres or boss tops in housing coordinates (mm), including missing references.
 - `board_status`: A missing or newer board file, empty if there is no warning.
 - `end_cap`: The face at the far end of an extrude.
@@ -656,15 +658,19 @@ An entry of a part's history.
 - `route_length`: Total centreline length in mm, or None without a built route.
 - `route_stale`: True if a saved wire size, fixed bend or source differs from the library.
 - `route_wires`: Wire and cable names saved with the route.
+- `show_board_areas` (can be set): Show area blocks in 3D. Hidden areas still export.
 - `start_cap`: The face an extrude starts with.
 - `state`: "ok", "warning", "error", "suppressed" or "rolled back".
 - `suppressed` (can be set)
 - `type`
+- `add_board_area(sketch: Sketch, kind='no_parts', *, bottom=False, height=None)`: Use a closed sketch parallel to the board. Choose no_parts, no_copper, no_holes (through both sides) or height with height=the maximum in mm. Set bottom=True for the underside.
 - `changes() -> list[str]`: Review a linked board's changes and lost references without changing the part.
 - `delete()`: Deletes it (a feature's sketches stay).
 - `edges(**filters) -> list[Edge]`: The edges of the faces it made; filters as for Part.edges().
+- `export_idf(path, *, thou=False)`: Save a board and its companion library as .emn/.emp or .bdf/.ldf. Set thou=True for thousandths of an inch.
 - `faces(**filters) -> list[Face]`: The faces it made; filters as for Part.faces().
 - `reload() -> list[str]`: Read the board file again as one undoable part edit and return the changes.
+- `remove_board_area(index)`: Remove a local area by its zero-based index in board_areas. Keep its sketch.
 
 ### Body
 
@@ -732,7 +738,7 @@ An assembly document.
 - `export(path, quality="", tolerance=None, *, exploded=False, at_origin=False) -> dict`: Writes what is visible as .step, .iges, .brep, .stl, .obj, .glb or .3mf; or as .urdf for robot simulators, with a link for each component, joints from the mates and the meshes in a folder beside it (warnings say what it could not keep). Components are where their mates put them; with exploded=True where the exploded view shown has them. at_origin=True moves the whole to the origin, for a mesh of a model far from it. Returns what was written: {"path", "bodies", "shapes": different ones among them, "triangles" of a mesh, "positions": "assembled" or "exploded", "moved": (x, y, z) with at_origin, "components", "hidden" and "suppressed": left out}.
 - `ignore_interference(first: Component, second: Component, reason | None, *, paths: tuple[str, str]=('', ''), overlap=False)`: Ignore for the given reason that two parts are close, or restore the pair with None. They are found again when they overlap, unless overlap=True says that is meant too. For sub-assemblies pass paths from the interference result. This does not change motion checks.
 - `insert(source, at=None, fixed=None) -> Component`: Adds a saved part or assembly (a document or a file name). The first one is fixed. insert_many() is quicker for more than a few.
-- `insert_board(path, at=None, fixed=None, *, parts=True, minimum_height=0.0, bottom_up=False, heights: dict={}, models=None, height=2.0, vias=False, output=None) -> Component`: Insert a linked board as a component. Writes a new .blpart beside the board or at output. Placement and fixing follow insert(). Other options follow Part.board_from_file().
+- `insert_board(path, at=None, fixed=None, *, parts=True, minimum_height=0.0, bottom_up=False, heights: dict={}, models=None, height=2.0, vias=False, output=None, plate=0, library=None) -> Component`: Insert a linked board as a component. Writes a new .blpart beside the board or at output. Placement and fixing follow insert(). Other options follow Part.board_from_file().
 - `insert_electrical(kind, preset=0, *, rows=None, count=None, angled=False, sizes: dict={}, at=None, fixed=None) -> Component`: Insert an editable electrical standard part. Pick a kind and zero-based preset from electrical_parts(). Override dimensions with sizes, e.g. {'Pitch': 2.54}. Count is pins per row. Headers and sockets also take rows and angled. The generated part has Fitting dimensions and a connection or clip point.
 - `insert_many(source, places, *, fixed=None) -> list[Component]`: Adds a component at each of `places` in one step: points, or three rows of four numbers as Component.matrix gives. `source` is a document or file name for all of them, or a list with one for each place. Returns them in order.
 - `insert_standard(standard, size=None, length=None, *, hole=None, near=None, at=None, fixed=None, thread=False, if_changed='use') -> Component`: Adds a standard part ("ISO 4762", "socket head" ...: see brokenliquid.standard_parts()), made as a part file in "Standard Parts" beside the assembly. Given the round face of a hole in a component, it is sized for the hole (unless `size` and `length` say otherwise) and mated into it from the end nearest `near`, or the upper end (a countersunk screw: the end that is countersunk). Where plates are stacked there, a screw goes in from the outside of them all, whichever hole is given. thread=True models the thread instead of a plain shank. When that file is there and was changed since it was made, it is used with a warning; if_changed="new" makes another beside it, and "replace" makes it again, for every assembly that uses it.
@@ -1054,8 +1060,9 @@ A wiring project. Lists are snapshots with stable string ids.
 - `add_splice(tag) -> str`: Add a splice and return its terminal id.
 - `add_wire(start, end, number="", note="") -> str`: Join two pin or splice ids and return the wire id. An empty string leaves that end open.
 - `connect(start, end, *, wire="", colour="", type="", size="", signal="", cable="", core="", harness="", note="") -> str`: Connect 'J1.3' to 'M1.U', creating devices and pins as needed. wire is the new wire number. Use @S1 for a splice or an empty string for an open end. Return the wire id.
+- `delete_wires(numbers: list[str])`: Delete wires by number, out of their cable and harness too. Their numbers are not given again.
 - `export_connections(path)`: Write the connection table as UTF-8 CSV, including explicit signal names and cable core marks.
-- `import_connections(path, *, preview=False) -> dict`: Import a connection CSV in one undo step, matching by wire number or by both ends. Return added, changed and unchanged wire numbers and new devices. preview=True leaves the project alone.
+- `import_connections(path, *, preview=False) -> dict`: Import a connection CSV in one undo step, matching by wire number or by both ends. Return added, changed and unchanged wire numbers, new devices and new pins of known devices. preview=True leaves the project alone.
 - `link_assembly(assembly)`: Link a saved assembly or its path. Pass None to unlink.
 - `name_signal(anchor, name)`: Name a signal at a pin or splice id. An empty name clears the label.
 

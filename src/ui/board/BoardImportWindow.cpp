@@ -1,6 +1,7 @@
 #include "ui/MainWindow.h"
 
 #include "board/BoardImport.h"
+#include "board/BoardExchange.h"
 #include "board/StepBoard.h"
 #include "board/read/BoardFile.h"
 #include "core/Settings.h"
@@ -44,9 +45,9 @@ bool optionsFor(QWidget* parent, const QString& file, doc::BoardOptions& options
     auto* vias = new QCheckBox(MainWindow::tr("Drill the vias"), &window);
     vias->setToolTip(MainWindow::tr("Hundreds of small holes make the board slow to turn. Leave them out for a housing."));
     form->addRow(parts, flip);
-    const bool step = board::isStepBoard(file);
-    if (!step) form->addRow(vias);
-    else vias->hide();
+    const bool step = board::isStepBoard(file), pair = board::isIdf(file);
+    if (step || pair) vias->hide();
+    else form->addRow(vias);
     const auto height = [&](int64_t nm, double minimum) {
         auto* field = new QDoubleSpinBox(&window);
         field->setDecimals(3);
@@ -75,11 +76,23 @@ bool optionsFor(QWidget* parent, const QString& file, doc::BoardOptions& options
         form->addRow(note);
         return confirm();
     }
-    auto* folder = new QLineEdit(QString::fromStdString(settings.get<std::string>("boards.models", "")));
+    auto* folder = new QLineEdit(pair ? board::pairedLibrary(file)
+                                     : QString::fromStdString(settings.get<std::string>("boards.models", "")));
     auto* choose = new QPushButton(MainWindow::tr("Browse…"));
     auto* browse = new QHBoxLayout;
     browse->addWidget(folder);
     browse->addWidget(choose);
+    if (pair) {
+        form->addRow(MainWindow::tr("IDF library"), browse);
+        QObject::connect(choose, &QPushButton::clicked, &window, [&] {
+            const auto path = QFileDialog::getOpenFileName(&window, MainWindow::tr("IDF library"),
+                                                            folder->text(), MainWindow::tr("Library (*.emp *.ldf)"));
+            if (!path.isEmpty()) folder->setText(path);
+        });
+        if (!confirm()) return false;
+        options.idfLibrary = folder->text().trimmed().toStdString();
+        return true;
+    }
     form->addRow(MainWindow::tr("STEP model folder"), browse);
     QObject::connect(parts, &QCheckBox::toggled, folder, &QWidget::setEnabled);
     QObject::connect(parts, &QCheckBox::toggled, choose, &QWidget::setEnabled);
@@ -173,6 +186,12 @@ void MainWindow::registerBoardImport() {
                     [this] { boardFromFile(true); });
     m_registry->add({"board.reload", tr("Reload Board…"), tr("Review changes to a linked board"), "rebuild"},
                     [this] { reloadBoard(); });
+    m_registry->add({"board.outline", tr("Export Board Outline…"), tr("Write the outline as DXF"), "export-dxf"},
+                    [this] { boardExchange("outline"); });
+    m_registry->add({"board.areas", tr("Board Keep-outs…"), tr("Set area and height limits"), "tree-board"},
+                    [this] { boardExchange("areas"); });
+    m_registry->add({"board.idf", tr("Export Board as IDF…"), tr("Write the board and library"), "tree-board"},
+                    [this] { boardExchange("idf"); });
 }
 
 void MainWindow::updateBoardImport() {
@@ -182,7 +201,10 @@ void MainWindow::updateBoardImport() {
     const auto collect = [&](const doc::PartModel& model) {
         if (!model.boardCount) return;
         for (const auto& f : model.features) {
-            if (f.board && f.board->link) paths << QString::fromStdString(f.board->link->path);
+            if (!f.board || !f.board->link) continue;
+            paths << QString::fromStdString(f.board->link->path);
+            const auto& library = f.board->link->options.idfLibrary;
+            if (!library.empty()) paths << QString::fromStdString(library);
         }
     };
     if (part) collect(part->model());
@@ -203,7 +225,8 @@ void MainWindow::updateBoardImport() {
             }
         }
     }
-    const bool offer = housing || !paths.isEmpty() || Settings::global().get<bool>("ui.previewBoards", false);
+    const bool hasBoard = part && std::ranges::any_of(part->model().features, [](const auto& f) { return bool(f.board); });
+    const bool offer = housing || hasBoard || !paths.isEmpty() || Settings::global().get<bool>("ui.previewBoards", false);
     const bool changed = m_registry->action("board.insert")->isVisible() != offer;
     const auto show = [&](const QString& key, bool enabled) {
         auto* action = m_registry->action(key);
@@ -215,6 +238,9 @@ void MainWindow::updateBoardImport() {
     show("board.fromFile", part != nullptr);
     show("board.insert", assembly != nullptr);
     show("board.reload", !paths.isEmpty());
+    show("board.outline", part != nullptr);
+    show("board.areas", hasBoard);
+    show("board.idf", hasBoard);
     if (changed && m_search) refreshCommandSearch();
     if (!paths.isEmpty() && !m_boardFiles) {
         m_boardFiles = new QFileSystemWatcher(this);
@@ -236,7 +262,8 @@ void MainWindow::boardFromFile(bool insert) {
     if (insert ? !activeAssembly() : !activeDocument()) return;
     finishCommand(false);
     const auto file = QFileDialog::getOpenFileName(this, tr("Board from File"), {},
-                                                  tr("Board files (*_pcb *.step *.stp);;STEP (*.step *.stp);;All files (*)"));
+                                                  tr("Board files (*_pcb *.step *.stp *.emn *.bdf);;STEP (*.step *.stp);;"
+                                                     "IDF (*.emn *.bdf);;All files (*)"));
     if (file.isEmpty()) return;
     try {
         doc::BoardOptions options;
@@ -263,8 +290,8 @@ void MainWindow::boardFromFile(bool insert) {
             progress.close();
             m_registry->trigger("view.fit");
         }
-        if (!board::isStepBoard(file)) remember(options);
-        else if (!board::messages(*snapshot).empty()) showStatus(board::messages(*snapshot).join(' '), 15000);
+        if (!board::isStepBoard(file) && !board::isIdf(file)) remember(options);
+        if (!board::messages(*snapshot).empty()) showStatus(board::messages(*snapshot).join(' '), 15000);
     } catch (const std::exception& e) {
         QMessageBox::warning(this, tr("Board from File"), QString::fromUtf8(e.what()));
     }

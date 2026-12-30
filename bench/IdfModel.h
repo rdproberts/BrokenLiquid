@@ -1,5 +1,6 @@
 #pragma once
 
+#include "board/BoardExchange.h"
 #include "board/read/Idf.h"
 
 #include <random>
@@ -43,6 +44,18 @@ inline board::idf::Design idfModel(unsigned seed, int count) {
         b.holes.push_back({length(), p, true, ref, "PIN", Owner::Electrical});
     }
     return d;
+}
+
+inline doc::BoardShape exchangeOutline() {
+    doc::BoardShape result;
+    result.link.emplace();
+    board::readIdf(result, board::idf::write(idfModel(140, 500)), {});
+    return result;
+}
+
+inline bool outlineWritten(const QByteArray& data) {
+    return data.count("\nCIRCLE\r\n") == 500 && data.count("\nARC\r\n") == 4 &&
+           data.contains("CUTOUTS") && data.contains("KEEP_OUTS");
 }
 
 } // namespace bl::bench
