@@ -160,14 +160,17 @@ Symbol fromPins(const QString& name, const PinTable& t, const QString& prefix) {
     if (t.number < 0 || t.name < 0 || t.number == t.name || t.number == t.kind || t.name == t.kind ||
         (t.unit >= 0 && (t.unit == t.number || t.unit == t.name || t.unit == t.kind)))
         fail(QObject::tr("Choose a different column for each field."));
+    const QString apart = QObject::tr("Supply");
     int total = 0;
     for (int i = t.heading ? 1 : 0; i < t.rows.size(); ++i) {
         const auto& row = t.rows[i];
         auto cell = [&](int col) { return row.value(col).trimmed(); };
-        const auto number = cell(t.number), label = cell(t.name), unit = cell(t.unit);
+        const auto number = cell(t.number), label = cell(t.name);
+        auto unit = cell(t.unit);
         if (number.isEmpty() && label.isEmpty() && cell(t.kind).isEmpty()) continue;
         const auto kind = tableKind(cell(t.kind));
         if (!kind) fail(QObject::tr("Row %1 has an unknown pin kind, %2.").arg(i + 1).arg(cell(t.kind)));
+        if (t.supplyApart && unit.isEmpty() && (*kind == PinKind::PowerInput || *kind == PinKind::Ground)) unit = apart;
         auto it = std::ranges::find(s.units, unit, &SymbolUnit::name);
         if (it == s.units.end()) {
             s.units.append(SymbolUnit{unit});
@@ -191,6 +194,8 @@ Symbol fromPins(const QString& name, const PinTable& t, const QString& prefix) {
         }
     }
     if (s.units.isEmpty()) fail(QObject::tr("Give at least one pin."));
+    if (const auto it = std::ranges::find(s.units, apart, &SymbolUnit::name); t.supplyApart && it != s.units.end())
+        std::rotate(it, it + 1, s.units.end()); // after what it feeds
     for (auto& u : s.units) arrange(u);
     return s;
 }

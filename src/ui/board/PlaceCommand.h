@@ -12,6 +12,7 @@
 #include <functional>
 #include <optional>
 
+class QComboBox;
 class QLabel;
 
 namespace bl::ui {
@@ -21,12 +22,14 @@ class PlaceCommand : public InteractiveCommand, public SheetTool {
 public:
     // A component from a library, again and again until Esc. `another`: asks for a different one.
     PlaceCommand(CommandHost& host, PickedPart part, std::function<void()> another);
+    // The pieces of a component that is in the circuit, until all are placed. `unit`: the first; 0: the first that is missing.
+    PlaceCommand(CommandHost& host, const board::Design& design, const QUuid& component, int unit = 0);
     // What was copied, once.
     PlaceCommand(CommandHost& host, board::Design copied);
 
-    QString id() const override { return m_part ? QStringLiteral("board.place") : QStringLiteral("board.paste"); }
-    QString title() const override { return m_part ? tr("Place Component") : tr("Paste"); }
-    QString iconName() const override { return m_part ? QStringLiteral("place-component") : QStringLiteral("paste"); }
+    QString id() const override { return m_symbol ? QStringLiteral("board.place") : QStringLiteral("board.paste"); }
+    QString title() const override { return m_part ? tr("Place Component") : m_symbol ? tr("Place Next Piece") : tr("Paste"); }
+    QString iconName() const override { return m_symbol ? QStringLiteral("place-component") : QStringLiteral("paste"); }
     bool confirms() const override { return false; }
     void start() override;
     void unitsChanged() override; // the design has changed
@@ -44,6 +47,8 @@ public:
 private:
     void stamp(); // makes what is put down from the part and the panel's values
     void show();
+    void choosePiece(); // that is there and goes on, or a new component
+    void showPieces();
     board::Design& putDown(board::Design& design, const electrical::Pose& pose);
 
     QPointer<SchematicView> m_view;
@@ -53,8 +58,11 @@ private:
     electrical::Pose m_pose;           // turned and mirrored so
     std::optional<planar::Point> m_at; // the pointer
     std::vector<drawing::Item> m_items; // the stamp as it is drawn, at the origin
-    QUuid m_placed; // of a component drawn in several pieces: the one whose next piece comes now
+    std::shared_ptr<const electrical::Symbol> m_symbol; // of what is placed; null: something copied
+    QUuid m_placed; // of a component drawn in several pieces: the one whose next piece comes now. Null: a new one
     int m_unit = 1;
+    bool m_onlyThis = false; // no new ones
+    QComboBox* m_pieces = nullptr;
     QList<QUuid> m_made;
     QLabel* m_next = nullptr;
 };

@@ -6,10 +6,11 @@ namespace bl::python {
 
 void defineSymbol(py::module_& m) {
     using namespace py::literals;
-    m.def("symbol_from_pins", [](const std::string& name, py::iterable pins, const std::string& prefix) {
+    m.def("symbol_from_pins", [](const std::string& name, py::iterable pins, const std::string& prefix, bool supplyApart) {
         electrical::PinTable table;
         table.kind = 2;
         table.unit = 3;
+        table.supplyApart = supplyApart;
         for (auto pin : pins) {
             QStringList row;
             if (py::isinstance<py::dict>(pin)) {
@@ -32,11 +33,12 @@ void defineSymbol(py::module_& m) {
         } catch (const std::exception& e) {
             throw Error(e.what());
         }
-    }, "name"_a, "pins"_a, py::kw_only(), "prefix"_a = "U",
+    }, "name"_a, "pins"_a, py::kw_only(), "prefix"_a = "U", "supply_apart"_a = false,
        "Makes a symbol from the pins of a data sheet, and returns it as a dictionary like a symbol file. Each pin is (number, name, "
        "kind, unit) or a dictionary with these keys; kind and unit may be left out, and a number may be a range such as \"1-8\". Supplies "
        "go to the top, grounds to the bottom, inputs to the left and outputs to the right, buses together. page.place() takes it, and "
-       "LibraryPart(name, symbol=...).save() keeps it in a library.");
+       "LibraryPart(name, symbol=...).save() keeps it in a library. supply_apart: the supply and ground pins become a unit of their own, "
+       "to be placed apart from the others.");
 }
 
 } // namespace bl::python

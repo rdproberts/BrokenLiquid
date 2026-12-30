@@ -1,5 +1,6 @@
 #include "board/Component.h"
 #include "board/PageEdit.h"
+#include "board/PartsTable.h"
 
 #include "core/NameOrder.h"
 #include "doc/Thumbnail.h"
@@ -50,6 +51,7 @@ bool sameInput(const Design& a, const Design& b) {
         });
     };
     return a.units == b.units && a.drafting == b.drafting && a.layout == b.layout && a.rules == b.rules && a.circuit.classes == b.circuit.classes &&
+           a.circuit.numbering == b.circuit.numbering && a.list == b.list &&
            sameCircuit(a, b) && same(a.footprints, b.footprints) && same(a.parts, b.parts) && a.models == b.models;
 }
 
@@ -106,22 +108,8 @@ bool deletePage(Circuit& circuit, const QUuid& page) {
     }
     here -= elsewhere;
     circuit.components.removeIf([&](const Component& c) { return here.contains(c.id); });
+    circuit.numbering.pages.remove(page);
     return circuit.pages.removeIf([&](const Page& p) { return p.id == page; }) > 0;
-}
-
-QString nextReference(const Circuit& circuit, const QString& prefix) {
-    QSet<QString> taken;
-    for (const Component& c : circuit.components) {
-        taken.insert(c.reference);
-        for (const Reference& r : c.references) {
-            taken.insert(r.text);
-        }
-    }
-    for (int i = 1;; ++i) {
-        if (const QString name = prefix + QString::number(i); !taken.contains(name)) {
-            return name;
-        }
-    }
 }
 
 QList<NamedNet> netsByName(const Circuit& circuit) {
@@ -199,6 +187,13 @@ std::vector<drawing::Item> itemsOf(const Design& design, const Page& page, elect
         text(u.id, low + P2{0.8, size.y - 2.6}, u.name);
         for (const electrical::BlockPin& pin : u.pins) {
             text(u.id, low + mm(pin.at) + P2{0.4, 0.4}, pin.name, electrical::kPinText);
+        }
+    }
+    if (!page.tables.isEmpty()) {
+        for (LaidTable& table : partsTables(design, &page)) {
+            if (std::ranges::find(page.tables, table.id, &electrical::PageTable::id) != page.tables.end()) {
+                out.insert(out.end(), std::make_move_iterator(table.items.begin()), std::make_move_iterator(table.items.end()));
+            }
         }
     }
     return out;

@@ -1,7 +1,7 @@
 #pragma once
 
-// What is done with things on a page, named by their ids: symbols, lines, junctions, labels, supplies, "not connected" marks and
-// the boxes of blocks. Ids that are not there are passed over.
+// What is done with things on a page, named by their ids: symbols, lines, junctions, labels, supplies, "not connected" marks, the
+// boxes of blocks and tables. Ids that are not there are passed over.
 
 #include "electrical/Page.h"
 

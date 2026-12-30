@@ -16,12 +16,14 @@ template <class P, class F> void forLists(P& page, F&& visit) {
     visit(page.supplies);
     visit(page.openMarks);
     visit(page.uses);
+    visit(page.tables);
 }
 
 void put(PlacedSymbol& s, const Pose& by) { s.pose = by.apply(s.pose); }
 void put(Supply& s, const Pose& by) { s.pose = by.apply(s.pose); }
 void put(Line& l, const Pose& by) { l.from = by.apply(l.from), l.to = by.apply(l.to); }
 void put(Junction& j, const Pose& by) { j.at = by.apply(j.at); }
+void put(PageTable& t, const Pose& by) { t.at = by.apply(t.at); }
 void put(OpenMark& m, const Pose& by) { m.at = by.apply(m.at); }
 void put(Label& l, const Pose& by) {
     const Pose turned = by.apply(Pose{l.at, l.turns});
@@ -116,6 +118,9 @@ Point middleOf(const Page& page, const QSet<QUuid>& ids, const PinsOf& pinsOf) {
     }
     for (const BlockUse& u : part.uses) {
         add(u.at), add(u.at + u.size);
+    }
+    for (const PageTable& t : part.tables) {
+        add(t.at);
     }
     if (all.empty()) {
         return {};

@@ -1,5 +1,7 @@
 #include "ui/board/BoardTreePanel.h"
 
+#include "board/Numbering.h"
+#include "board/Pieces.h"
 #include "ui/Icons.h"
 
 #include <QInputDialog>
@@ -17,7 +19,8 @@ namespace {
 
 constexpr int kKindRole = Qt::UserRole + 1;
 constexpr int kIdRole = Qt::UserRole + 2;
-enum Kind { Other = 0, Pages, Components, Nets, PageItem, ComponentItem, NetItem };
+constexpr int kUnitRole = Qt::UserRole + 3; // of a piece that is not placed yet
+enum Kind { Other = 0, Pages, Components, Nets, PageItem, ComponentItem, NetItem, PieceItem };
 constexpr int kMostPins = 40; // of a net shown below the tree: a ground has hundreds
 
 // The group's own place in the list of what is open, where the others have their id.
@@ -73,7 +76,7 @@ BoardTreePanel::BoardTreePanel(QWidget* parent)
         const int kind = item && item->isSelected() ? item->data(0, kKindRole).toInt() : Other;
         if (kind == PageItem) {
             emit pagePicked(item->data(0, kIdRole).toUuid());
-        } else if (kind == ComponentItem) {
+        } else if (kind == ComponentItem || kind == PieceItem) {
             emit componentPicked(item->data(0, kIdRole).toUuid());
         } else if (kind == NetItem) {
             emit netPicked(item->data(0, kIdRole).toUuid());
@@ -81,7 +84,9 @@ BoardTreePanel::BoardTreePanel(QWidget* parent)
     });
     connect(m_tree, &QTreeWidget::itemDoubleClicked, this, [this](const QTreeWidgetItem* item) {
         const QUuid id = item->data(0, kIdRole).toUuid();
-        if (item->data(0, kKindRole).toInt() == ComponentItem) {
+        if (const int unit = item->data(0, kUnitRole).toInt(); unit > 0) {
+            QMetaObject::invokeMethod(this, [this, id, unit] { emit pieceRequested(id, unit); }, Qt::QueuedConnection);
+        } else if (item->data(0, kKindRole).toInt() == ComponentItem) {
             QMetaObject::invokeMethod(this, [this, id] { emit componentEditRequested(id); }, Qt::QueuedConnection); // the item may go
         }
     });
@@ -155,8 +160,33 @@ void BoardTreePanel::rebuild() {
             node(pages, PageItem, page.id, block == circuit.blocks.end() ? page.name : tr("%1 (block %2)").arg(page.name, block->name), "tree-sheet");
         }
         QTreeWidgetItem* parts = node(root, Components, {}, tr("Components (%1)").arg(circuit.components.size()), "tree-component");
+        const QHash<QUuid, QString> wrong = board::referenceProblems(circuit);
         for (const board::Component& c : circuit.components) {
-            node(parts, ComponentItem, c.id, c.value.isEmpty() ? c.reference : tr("%1: %2").arg(c.reference, c.value), "tree-component");
+            auto* item = node(parts, ComponentItem, c.id, c.value.isEmpty() ? c.reference : tr("%1: %2").arg(c.reference, c.value), "tree-component");
+            if (const auto it = wrong.constFind(c.id); it != wrong.cend()) {
+                item->setForeground(0, QColor(214, 58, 42));
+                item->setToolTip(0, *it);
+            }
+            const electrical::Symbol* symbol = m_document->design().symbols->find(c.symbol);
+            if (!symbol || symbol->units.size() < 2) {
+                continue;
+            }
+            int waiting = 0;
+            for (const board::SymbolPiece& piece : board::piecesOf(m_document->design(), c.id)) {
+                const QString name = board::nameOf(m_document->design(), c, piece.unit);
+                const int page = piece.isPlaced() ? static_cast<int>(std::ranges::find(circuit.pages, piece.page, &board::Page::id) - circuit.pages.begin()) : -1;
+                auto* own = node(item, PieceItem, c.id, page < 0 ? tr("%1: not placed yet").arg(name) : tr("%1: %2").arg(name, circuit.pages.at(page).name),
+                                 "tree-component");
+                if (page < 0) {
+                    ++waiting;
+                    own->setData(0, kUnitRole, piece.unit);
+                    own->setForeground(0, QColor(194, 112, 26));
+                    own->setToolTip(0, tr("Double-click to place it"));
+                }
+            }
+            if (waiting > 0) {
+                item->setText(0, tr("%1 (%2 not placed)").arg(item->text(0)).arg(waiting));
+            }
         }
         QTreeWidgetItem* nets = node(root, Nets, {}, tr("Nets (%1)").arg(circuit.nets.size()), "tree-net");
         for (const board::NamedNet& net : board::netsByName(circuit)) {
@@ -190,6 +220,7 @@ void BoardTreePanel::showSelected() {
             }
             break;
         case ComponentItem:
+        case PieceItem:
             if (const board::Component* c = board::component(circuit, id)) {
                 QList<std::pair<QString, QString>> rows{{tr("Reference"), c->reference}, {tr("Value"), c->value},
                                                        {tr("Part number"), c->partNumber}, {tr("Symbol"), c->symbol},
@@ -253,8 +284,11 @@ void BoardTreePanel::showContextMenu(const QPoint& pos) {
         menu.addSeparator();
         menu.addAction(icon(QStringLiteral("delete")), tr("Delete"), this, [this, id] { emit deleteRequested(id); })
             ->setEnabled(m_document->circuit().pages.size() > 1);
-    } else if (kind == ComponentItem) {
+    } else if (kind == ComponentItem || kind == PieceItem) {
         const QUuid id = item->data(0, kIdRole).toUuid();
+        if (const int unit = item->data(0, kUnitRole).toInt(); unit > 0) {
+            menu.addAction(icon(QStringLiteral("piece-next")), tr("Place This Piece"), this, [this, id, unit] { emit pieceRequested(id, unit); });
+        }
         menu.addAction(icon(QStringLiteral("edit-component")), tr("Edit Component…"), this, [this, id] { emit componentEditRequested(id); });
     } else {
         return;

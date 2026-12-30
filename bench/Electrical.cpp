@@ -550,6 +550,27 @@ add("board.page-drag", "Drag one symbol over a page with 200, 100 steps", [](Run
     r.check(dragged == canvas.full(), "What is seen while dragging is not what comes out");
 }, 400);
 
+add("board.parts-list", "Number 2,000 parts again, group them and lay out their list as tables", [](Run& r) {
+    bench::needFonts();
+    const board::Design before = bench::partsDesign(2000, 1);
+    board::Design design;
+    std::vector<board::PartsRow> rows;
+    std::vector<board::LaidTable> tables;
+    r.time([&] {
+        design = before;
+        board::renumber(design.circuit, board::renumbered(design, board::Renumber::All));
+        rows = board::partsOf(design);
+        board::addTablePages(design);
+        tables = board::partsTables(design);
+    });
+    std::size_t parts = 0;
+    for (const board::PartsRow& row : rows) parts += row.uses.size();
+    int shown = 0;
+    for (const board::LaidTable& table : tables) shown += table.rows;
+    r.check(parts == board::usesOf(before.circuit).size() && shown == static_cast<int>(rows.size()) && design.layout == before.layout,
+            "The list does not have every part once");
+}, 400);
+
 add("board.library-search", "Search 10,000 components, a letter at a time (10 letters)", [](Run& r) {
     const auto library = board::Library::of(QStringLiteral("Many"), bench::manyParts(10'000));
     const QString text = QStringLiteral("10k 0603 r");

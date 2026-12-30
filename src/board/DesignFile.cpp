@@ -69,7 +69,8 @@ json settingsJson(const Design& design) {
             {"units", {{"system", units::systemName(design.units.system)},
                        {"decimals", design.units.decimals},
                        {"angleDecimals", design.units.angleDecimals}}},
-            {"pages", electrical::toJson(design.drafting)}};
+            {"pages", electrical::toJson(design.drafting)},
+            {"list", toJson(design.list)}};
 }
 
 void readSettings(const json& j, Design& design) {
@@ -80,6 +81,9 @@ void readSettings(const json& j, Design& design) {
     design.units.angleDecimals = std::clamp(value(u, "angleDecimals", 2), 0, 6);
     if (j.contains("pages")) { // the first previews had none
         design.drafting = electrical::draftingFrom(j.at("pages"));
+    }
+    if (j.contains("list")) {
+        design.list = partsSetupFrom(j.at("list"));
     }
 }
 

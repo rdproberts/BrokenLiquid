@@ -26,6 +26,7 @@ signals:
     void componentPicked(const QUuid& component);
     void netPicked(const QUuid& net);
     void componentEditRequested(const QUuid& component);
+    void pieceRequested(const QUuid& component, int unit); // to be placed
     void pageAddRequested();
     void pageEditRequested(const QUuid& page);
     void pageMoveRequested(const QUuid& page, int by); // so many places down

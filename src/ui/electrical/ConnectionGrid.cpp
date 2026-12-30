@@ -2,20 +2,17 @@
 
 #include "doc/Csv.h"
 #include "electrical/ConnectionTable.h"
+#include "ui/electrical/TableGrid.h"
 
 #include <QApplication>
 #include <QClipboard>
 #include <QCompleter>
 #include <QFileDialog>
-#include <QHeaderView>
-#include <QKeyEvent>
 #include <QLabel>
 #include <QLineEdit>
 #include <QPushButton>
 #include <QSaveFile>
-#include <QSortFilterProxyModel>
 #include <QStyledItemDelegate>
-#include <QTableView>
 #include <QVBoxLayout>
 
 #include <algorithm>
@@ -27,10 +24,10 @@ using electrical::WiringDocument;
 
 using Edits = QMap<int, tab::Cells>;
 
-class Rows : public QAbstractTableModel {
+class Rows : public TableRows {
 public:
     Rows(WiringDocument& d, QLabel* message, QObject* parent)
-        : QAbstractTableModel(parent), document(d), status(message) {
+        : TableRows(message, parent), document(d) {
         reload();
         connect(&d, &doc::DocumentBase::modelChanged, this, [this] { reload(); });
     }
@@ -70,21 +67,18 @@ public:
         return rows[i.row()][i.column()];
     }
 
-    bool setData(const QModelIndex& i, const QVariant& value, int role) override {
-        if (role != Qt::EditRole || !i.isValid()) return false;
-        Edits edits;
-        edits[i.row()][i.column()] = nonNull(value.toString());
-        if (selection) {
-            for (const auto& other : selection(i))
-                edits[other.row()][other.column()] = nonNull(value.toString());
+    int spare() const override { return 1; }
+    QString tooWide() const override { return tr("The block is too wide. Start further left or use Import clipboard."); }
+
+    void apply(const CellEdits& edits) override {
+        Edits rows;
+        for (auto it = edits.cbegin(); it != edits.cend(); ++it) {
+            for (auto cell = it->cbegin(); cell != it->cend(); ++cell) rows[it.key()][cell.key()] = cell.value();
         }
-        apply(edits);
-        return true;
+        take(rows);
     }
 
-    static QString nonNull(const QString& s) { return s.isNull() ? QStringLiteral("") : s; }
-
-    void apply(const Edits& edits) {
+    void take(const Edits& edits) {
         if (edits.empty()) return;
         auto pending = draft;
         for (auto it = edits.cbegin(); it != edits.cend(); ++it) {
@@ -153,11 +147,11 @@ public:
                 p = std::move(update.project);
                 return true;
             })) return false;
-        apply(left);
+        take(left);
         return true;
     }
 
-    void remove(const QSet<int>& chosen) {
+    void remove(const QSet<int>& chosen) override {
         QSet<QUuid> ids;
         for (int row : chosen) {
             if (row < rows.size()) ids.insert(document.project().wires.at(row).id);
@@ -189,10 +183,9 @@ public:
                             ? tr("%1 wires   ·   Type in the last row to add a wire. New tags create devices.").arg(rows.size())
                             : document.assemblyProblem());
     }
-    bool pending() const { return !draft.empty(); }
-    std::function<QModelIndexList(QModelIndex)> selection;
+    bool pending() const override { return !draft.empty(); }
+    void discard() override { reload(); }
     WiringDocument& document;
-    QLabel* status;
 
 private:
     QStringList fields = tab::headings();
@@ -276,159 +269,6 @@ private:
     Rows& rows;
 };
 
-class Filter : public QSortFilterProxyModel {
-public:
-    using QSortFilterProxyModel::QSortFilterProxyModel;
-    bool filterAcceptsRow(int row, const QModelIndex& parent) const override {
-        return row == sourceModel()->rowCount() - 1 || QSortFilterProxyModel::filterAcceptsRow(row, parent);
-    }
-    bool lessThan(const QModelIndex& a, const QModelIndex& b) const override {
-        int last = sourceModel()->rowCount() - 1;
-        if (a.row() == last || b.row() == last)
-            return a.row() != b.row() && (sortOrder() == Qt::AscendingOrder ? b.row() == last : a.row() == last);
-        return QSortFilterProxyModel::lessThan(a, b);
-    }
-};
-
-// Work in visible row order, translating back to project rows only when applying a whole block.
-class Grid : public QTableView {
-public:
-    Grid(WiringDocument& d, QLabel* message, QWidget* parent)
-        : QTableView(parent), rows(new Rows(d, message, this)), filter(new Filter(this)) {
-        filter->setSourceModel(rows);
-        filter->setFilterKeyColumn(-1);
-        filter->setFilterCaseSensitivity(Qt::CaseInsensitive);
-        filter->setSortCaseSensitivity(Qt::CaseInsensitive);
-        filter->setDynamicSortFilter(false);
-        setModel(filter);
-        setItemDelegate(new Completion(*rows, this));
-        setAlternatingRowColors(true);
-        setSelectionMode(ExtendedSelection);
-        setEditTriggers(DoubleClicked | SelectedClicked | EditKeyPressed | AnyKeyPressed);
-        setWordWrap(false);
-        verticalHeader()->setDefaultSectionSize(26);
-        horizontalHeader()->setDefaultSectionSize(96);
-        setColumnWidth(tab::Note, 240);
-        sortByColumn(-1, Qt::AscendingOrder);
-        setSortingEnabled(true);
-        rows->selection = [this](QModelIndex at) {
-            QModelIndexList others;
-            auto visible = filter->mapFromSource(at);
-            if (selectionModel()->isSelected(visible)) {
-                for (const auto& i : selectedIndexes())
-                    if (i.column() == at.column()) others << filter->mapToSource(i);
-            }
-            return others;
-        };
-    }
-
-    void copy() {
-        auto selection = selectionModel()->selection();
-        if (selection.isEmpty()) return;
-        int top = rowCount(), bottom = 0, left = tab::Count, right = 0;
-        for (auto& s : selection) {
-            top = std::min(top, s.top());
-            left = std::min(left, s.left());
-            bottom = std::max(bottom, s.bottom());
-            right = std::max(right, s.right());
-        }
-        QStringList lines;
-        for (int r = top; r <= bottom; ++r) {
-            QStringList cells;
-            for (int c = left; c <= right; ++c) {
-                auto i = filter->index(r, c);
-                cells << (selectionModel()->isSelected(i) ? doc::csv::line({i.data().toString()}) : QString());
-            }
-            lines << cells.join('\t');
-        }
-        QApplication::clipboard()->setText(lines.join('\n'));
-    }
-
-    void paste() {
-        auto block = doc::csv::read("sep=\t\n" + QApplication::clipboard()->text().toUtf8());
-        if (!block || block->rows.empty()) {
-            rows->status->setText(tr("Copy a rectangular block of cells first."));
-            return;
-        }
-        int r = currentIndex().isValid() ? currentIndex().row() : rowCount() - 1;
-        int c = std::max(0, currentIndex().column());
-        Edits edits;
-        int next = rows->rowCount() - 1;
-        for (const auto& line : std::as_const(block->rows)) {
-            if (line.size() + c > tab::Count) {
-                rows->status->setText(tr("The block is too wide. Start further left or use Import clipboard."));
-                return;
-            }
-            const auto dest = filter->mapToSource(filter->index(r++, 0));
-            int row = dest.isValid() && dest.row() < rows->rowCount() - 1 ? dest.row() : next++;
-            for (int j = 0; j < line.size(); ++j) edits[row][c + j] = Rows::nonNull(line[j]);
-        }
-        rows->apply(edits);
-    }
-
-    void fill(bool clear) {
-        Edits edits;
-        for (const auto& range : selectionModel()->selection()) {
-            for (int r = range.top() + (clear ? 0 : 1); r <= range.bottom(); ++r) {
-                int row = filter->mapToSource(filter->index(r, 0)).row();
-                for (int c = range.left(); c <= range.right(); ++c)
-                    edits[row][c] = clear ? QStringLiteral("") : Rows::nonNull(filter->index(range.top(), c).data().toString());
-            }
-        }
-        rows->apply(edits);
-    }
-
-    void removeRows() {
-        QSet<int> chosen;
-        for (const auto& i : selectedIndexes()) chosen.insert(filter->mapToSource(i).row());
-        rows->remove(chosen);
-    }
-
-    void find(const QString& query) {
-        if (query.isEmpty()) return;
-        int start = currentIndex().row() * tab::Count + currentIndex().column();
-        int cells = rowCount() * tab::Count;
-        for (int i = 1; i <= cells; ++i) {
-            int at = (std::max(-1, start) + i) % cells;
-            auto index = filter->index(at / tab::Count, at % tab::Count);
-            if (index.data().toString().contains(query, Qt::CaseInsensitive)) {
-                setCurrentIndex(index);
-                scrollTo(index);
-                return;
-            }
-        }
-        rows->status->setText(tr("No matching cell."));
-    }
-
-    Rows* rows;
-    Filter* filter;
-    QLineEdit* search = nullptr;
-
-protected:
-    bool event(QEvent* e) override {
-        if (e->type() == QEvent::ShortcutOverride || e->type() == QEvent::KeyPress) {
-            auto* k = static_cast<QKeyEvent*>(e);
-            bool run = e->type() == QEvent::KeyPress;
-            if (k->matches(QKeySequence::Copy)) { if (run) copy(); }
-            else if (k->matches(QKeySequence::Paste)) { if (run) paste(); }
-            else if (k->matches(QKeySequence::Find)) { if (run) search->setFocus(); }
-            else if (k->key() == Qt::Key_D && k->modifiers() == Qt::ControlModifier) { if (run) fill(false); }
-            else if (k->key() == Qt::Key_Delete && k->modifiers() == Qt::ControlModifier) {
-                if (run && !rows->pending()) removeRows();
-            } else if (k->key() == Qt::Key_Delete) { if (run) fill(true); }
-            else if (rows->pending() && (k->matches(QKeySequence::Undo) || k->key() == Qt::Key_Escape)) {
-                if (run) rows->reload();
-            } else return QTableView::event(e);
-            e->accept();
-            return true;
-        }
-        return QTableView::event(e);
-    }
-
-private:
-    int rowCount() const { return filter->rowCount(); }
-};
-
 } // namespace
 
 QWidget* connectionGrid(WiringDocument& d, QWidget* parent) {
@@ -438,23 +278,16 @@ QWidget* connectionGrid(WiringDocument& d, QWidget* parent) {
     auto* status = new QLabel;
     status->setTextFormat(Qt::PlainText);
     status->setWordWrap(true);
-    auto* grid = new Grid(d, status, page);
+    auto* rows = new Rows(d, status, page);
+    auto* grid = new TableGrid(rows, page);
+    grid->setItemDelegate(new Completion(*rows, grid));
+    grid->setColumnWidth(tab::Note, 240);
+    addTableTools(grid, bar, QObject::tr("Filter rows"));
     const auto button = [&](const QString& name, auto action) {
         auto* b = new QPushButton(name);
         bar->addWidget(b);
         QObject::connect(b, &QPushButton::clicked, grid, action);
     };
-    auto* filter = new QLineEdit;
-    filter->setPlaceholderText(QObject::tr("Filter rows"));
-    bar->addWidget(filter);
-    QObject::connect(filter, &QLineEdit::textChanged, grid->filter, &Filter::setFilterFixedString);
-    grid->search = new QLineEdit;
-    grid->search->setPlaceholderText(QObject::tr("Find text"));
-    bar->addWidget(grid->search);
-    const auto find = [grid] { grid->find(grid->search->text()); };
-    QObject::connect(grid->search, &QLineEdit::returnPressed, grid, find);
-    button(QObject::tr("Find next"), find);
-    button(QObject::tr("Fill down"), [grid] { grid->fill(false); });
     auto* files = new QHBoxLayout;
     layout->addLayout(bar);
     layout->addWidget(grid, 1);
@@ -465,7 +298,7 @@ QWidget* connectionGrid(WiringDocument& d, QWidget* parent) {
         status->setText(QObject::tr("Correct the highlighted cells or press Esc in the table first."));
         return false;
     };
-    button(QObject::tr("Delete wires"), [grid, ready] { if (ready()) grid->removeRows(); });
+    button(QObject::tr("Delete Wires"), [grid, ready] { if (ready()) grid->removeRows(); });
     button(QObject::tr("Import CSV…"), [page, &d, status, ready] {
         if (!ready()) return;
         auto path = QFileDialog::getOpenFileName(page, QObject::tr("Import connections"), {},
@@ -475,7 +308,7 @@ QWidget* connectionGrid(WiringDocument& d, QWidget* parent) {
         if (!file.open(QIODevice::ReadOnly)) status->setText(file.errorString());
         else importConnections(d, file.readAll(), page);
     });
-    button(QObject::tr("Import clipboard…"), [page, &d, ready] {
+    button(QObject::tr("Import Clipboard…"), [page, &d, ready] {
         if (ready()) importConnections(d, QApplication::clipboard()->text().toUtf8(), page);
     });
     button(QObject::tr("Export CSV…"), [page, &d, status, ready] {

@@ -3,7 +3,9 @@
 // One page of a circuit at a time, for the canvas. Usable without a window.
 
 #include "board/BoardDocument.h"
+#include "board/Numbering.h"
 #include "board/PageEdit.h"
+#include "board/PartsTable.h"
 #include "ui/electrical/CanvasPage.h"
 
 #include <QCoreApplication>
@@ -77,6 +79,19 @@ public:
         QHash<QUuid, const board::Component*> parts;
         for (const board::Component& c : design.circuit.components) {
             parts.insert(c.id, &c);
+        }
+        const QHash<QUuid, QString> wrong = board::referenceProblems(design.circuit);
+        for (const electrical::PlacedSymbol& s : page.symbols) {
+            if (wrong.contains(s.part)) { // another part is called the same
+                out.marked.insert(electrical::textId(s.id, QStringLiteral("reference")), QColor(214, 58, 42));
+            }
+        }
+        if (!page.tables.isEmpty()) {
+            for (const board::LaidTable& table : board::partsTables(design, &page)) {
+                if (table.page == pageIndex()) {
+                    out.interiors.emplace_back(table.id, table.box);
+                }
+            }
         }
         for (const electrical::BlockUse& u : page.uses) {
             drawing::Box2 box;

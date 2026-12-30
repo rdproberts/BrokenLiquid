@@ -1,6 +1,7 @@
 #include "ui/board/PlaceCommand.h"
 
 #include "board/PageEdit.h"
+#include "board/Pieces.h"
 #include "ui/DocumentView.h"
 #include "ui/PropertyPanel.h"
 #include "ui/board/BoardPage.h"
@@ -29,7 +30,23 @@ Point toGrid(drawing::P2 at) {
 
 PlaceCommand::PlaceCommand(CommandHost& host, PickedPart part, std::function<void()> another)
     : InteractiveCommand(host), m_part(std::move(part)), m_another(std::move(another)) {
+    m_symbol = m_part->whole.symbol;
     stamp();
+}
+
+PlaceCommand::PlaceCommand(CommandHost& host, const board::Design& design, const QUuid& component, int unit)
+    : InteractiveCommand(host), m_placed(component), m_unit(unit), m_onlyThis(true) {
+    const board::Component* c = board::component(design.circuit, component);
+    const electrical::Symbol* symbol = c ? design.symbols->find(c->symbol) : nullptr;
+    if (!symbol) {
+        return; // nothing to place: start() ends it
+    }
+    m_symbol = std::make_shared<const electrical::Symbol>(*symbol);
+    m_stamp.keep(*symbol);
+    m_stamp.circuit.components.append(*c);
+    electrical::Page page{.id = QUuid::createUuid()};
+    page.symbols.append({QUuid::createUuid(), component, 1});
+    m_stamp.circuit.pages.append(page);
 }
 
 PlaceCommand::PlaceCommand(CommandHost& host, board::Design copied) : InteractiveCommand(host), m_stamp(std::move(copied)) {
@@ -52,8 +69,18 @@ void PlaceCommand::start() {
     if (!view || !view->board()) {
         return;
     }
+    if (m_stamp.circuit.pages.isEmpty()) {
+        emit finishRequested();
+        return;
+    }
     m_view = view->board()->schematic();
-    PanelGroup* group = m_host.panel().addGroup(m_part ? m_part->whole.part.name : tr("What was copied"));
+    if (m_part) {
+        choosePiece();
+    }
+    PanelGroup* group = m_host.panel().addGroup(m_part ? m_part->whole.part.name : m_symbol ? m_symbol->title : tr("What was copied"));
+    if (m_symbol && !m_part) {
+        m_next = group->addText();
+    }
     if (m_part) {
         m_next = group->addText();
         if (m_part->whole.part.family != electrical::Quantity::None || !m_part->whole.part.value.isEmpty()) {
@@ -77,6 +104,15 @@ void PlaceCommand::start() {
             });
         }
     }
+    if (m_symbol && m_symbol->units.size() > 1) {
+        m_pieces = group->addChoice(tr("Piece"), {});
+        connect(m_pieces, &QComboBox::activated, this, [this](int at) {
+            const auto chosen = m_pieces->itemData(at).value<std::pair<QUuid, int>>();
+            m_placed = chosen.first, m_unit = chosen.second;
+            show();
+            m_view->setFocus();
+        });
+    }
     auto* row = new QWidget;
     auto* buttons = new QHBoxLayout(row);
     buttons->setContentsMargins(0, 0, 0, 0);
@@ -94,7 +130,7 @@ void PlaceCommand::start() {
         group->addRow({}, other);
         connect(other, &QPushButton::clicked, this, [this] { m_another(); }, Qt::QueuedConnection); // this command ends with it
     }
-    m_host.panel().setMessage(m_part ? tr("Click where it goes. Esc ends.") : tr("Click where it goes. Esc leaves it away."));
+    m_host.panel().setMessage(m_symbol ? tr("Click where it goes. Esc ends.") : tr("Click where it goes. Esc leaves it away."));
     m_view->setTool(this);
     m_view->setFocus();
     show();
@@ -103,7 +139,7 @@ void PlaceCommand::start() {
 void PlaceCommand::unitsChanged() { show(); }
 
 void PlaceCommand::cancel() {
-    if (m_view && !m_part && !m_made.isEmpty()) {
+    if (m_view && !m_symbol && !m_made.isEmpty()) {
         m_view->setTool(nullptr);
         m_view->setSelection(m_made); // to move it on at once
     }
@@ -114,24 +150,79 @@ void PlaceCommand::show() {
         return;
     }
     const board::Design& design = m_view->document()->design();
-    if (m_part) {
+    if (m_symbol) {
         const board::Component* placed = board::component(design.circuit, m_placed);
-        if (!placed) { // none yet, or it was undone
-            m_unit = 1;
+        const QList<int> free = placed ? board::freePieces(design, m_placed) : QList<int>();
+        if (free.isEmpty()) { // all of it is there now, or it was undone
+            if (m_onlyThis) {
+                QMetaObject::invokeMethod(this, &PlaceCommand::finishRequested, Qt::QueuedConnection);
+                return;
+            }
+            m_unit = m_placed.isNull() ? std::clamp(m_unit, 1, static_cast<int>(m_symbol->units.size())) : 1;
+            m_placed = {};
+        } else if (!free.contains(m_unit)) {
+            m_unit = free.front();
         }
         board::Component& c = m_stamp.circuit.components.front();
-        const QString prefix = m_part->whole.symbol->prefix;
-        c.reference = m_unit > 1 ? placed->reference : board::nextReference(design.circuit, prefix.isEmpty() ? QStringLiteral("U") : prefix);
+        const QString prefix = m_symbol->prefix.isEmpty() ? QStringLiteral("U") : m_symbol->prefix;
+        c.reference = !m_placed.isNull() ? placed->reference : board::nextReference(design.circuit, prefix, m_view->page());
         m_stamp.circuit.pages.front().symbols.front().unit = m_unit;
         if (m_next) {
-            const int units = static_cast<int>(m_part->whole.symbol->units.size());
-            m_next->setText(units > 1 ? tr("Next: %1, piece %2 of %3").arg(c.reference).arg(m_unit).arg(units) : tr("Next: %1").arg(c.reference));
+            const int units = static_cast<int>(m_symbol->units.size());
+            m_next->setText(units > 1 ? tr("Next: %1, piece %2 of %3").arg(board::nameOf(m_stamp, c, m_unit)).arg(m_unit).arg(units)
+                                      : tr("Next: %1").arg(c.reference));
         }
+        showPieces();
     }
     electrical::Page page = m_stamp.circuit.pages.front();
     electrical::transform(page, electrical::idsOn(page), m_pose);
     m_items = board::itemsOf(m_stamp, page, design.drafting.symbols);
     m_view->update();
+}
+
+// A component of this kind that is not drawn whole goes on, if it is of the block of this page.
+void PlaceCommand::choosePiece() {
+    const board::Design& design = m_view->document()->design();
+    const QUuid block = design.circuit.pages.at(std::max(0, board::pageAt(design.circuit, m_view->page()))).block;
+    for (const auto& [id, free] : board::waitingPieces(design)) {
+        if (board::sameKind(*board::component(design.circuit, id), m_stamp.circuit.components.front()) && board::blockOf(design, id) == block) {
+            m_placed = id, m_unit = free.front();
+            return;
+        }
+    }
+}
+
+void PlaceCommand::showPieces() {
+    if (!m_pieces) {
+        return;
+    }
+    const board::Design& design = m_view->document()->design();
+    const QUuid block = design.circuit.pages.at(std::max(0, board::pageAt(design.circuit, m_view->page()))).block;
+    const board::Component& own = m_stamp.circuit.components.front();
+    m_pieces->clear();
+    const auto add = [&](const QString& text, const QUuid& id, int unit) {
+        m_pieces->addItem(text, QVariant::fromValue(std::pair(id, unit)));
+        if (id == m_placed && unit == m_unit) {
+            m_pieces->setCurrentIndex(m_pieces->count() - 1);
+        }
+    };
+    for (const auto& [id, free] : board::waitingPieces(design)) {
+        const board::Component& c = *board::component(design.circuit, id);
+        if (id != m_placed && (m_onlyThis || !board::sameKind(c, own) || board::blockOf(design, id) != block)) {
+            continue;
+        }
+        for (const int unit : free) {
+            add(board::nameOf(design, c, unit), id, unit);
+        }
+    }
+    if (!m_onlyThis) {
+        const QString prefix = m_symbol->prefix.isEmpty() ? QStringLiteral("U") : m_symbol->prefix;
+        board::Component next = own;
+        next.reference = board::nextReference(design.circuit, prefix, m_view->page());
+        for (int unit = 1; unit <= m_symbol->units.size(); ++unit) {
+            add(tr("New: %1").arg(board::nameOf(m_stamp, next, unit)), {}, unit);
+        }
+    }
 }
 
 void PlaceCommand::turn(int quarters) {
@@ -152,9 +243,14 @@ bool PlaceCommand::put(drawing::P2 at) {
     const QUuid page = m_view->page();
     electrical::Pose pose = m_pose;
     pose.at = toGrid(at);
-    const bool next = m_part && m_unit > 1; // the next piece of one that is there
+    const bool next = m_symbol && !m_placed.isNull(); // the next piece of one that is there
+    if (const int on = board::pageAt(document.circuit(), page);
+        next && on >= 0 && board::blockOf(document.design(), m_placed) != document.circuit().pages.at(on).block) {
+        m_host.showStatus(tr("%1 is drawn in another block. All pieces of a component belong to one.").arg(m_stamp.circuit.components.front().reference), 6000);
+        return false;
+    }
     QUuid part;
-    const QString label = m_part ? tr("Place %1").arg(m_stamp.circuit.components.front().reference) : tr("Paste");
+    const QString label = m_symbol ? tr("Place %1").arg(board::nameOf(m_stamp, m_stamp.circuit.components.front(), m_unit)) : tr("Paste");
     const bool done = document.transact(label, [&](board::Design& design) {
         const int number = board::pageAt(design.circuit, page);
         if (number < 0) {
@@ -176,12 +272,14 @@ bool PlaceCommand::put(drawing::P2 at) {
         m_host.showStatus(tr("Nothing of it can go on this page."), 6000);
         return false;
     }
-    if (!m_part) {
+    if (!m_symbol) {
         emit finishRequested();
         return true;
     }
     m_placed = next ? m_placed : part;
-    m_unit = m_unit < m_part->whole.symbol->units.size() ? m_unit + 1 : 1;
+    const QList<int> free = board::freePieces(document.design(), m_placed); // those after it first
+    const auto after = std::ranges::find_if(free, [&](int unit) { return unit > m_unit; });
+    m_unit = after != free.end() ? *after : free.value(0, 1);
     show();
     return true;
 }

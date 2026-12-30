@@ -62,6 +62,11 @@ std::vector<Print> Parts::prints(const Placement& placement) const {
             if (auto* words = std::get_if<PrintText>(&on.shape); words && words->text.contains(QLatin1Char('{'))) {
                 words->text.replace(QLatin1String("{reference}"), referenceOf(m_design.circuit, c, placement.path));
                 words->text.replace(QLatin1String("{value}"), c.value);
+                // Turned about its middle where it would stand on its head, for those who look at its side of the board.
+                const double seen = turnOf(placement.place.bottom ? -words->angle : words->angle);
+                if (seen > 90.0 + 1e-6 && seen < 270.0 + 1e-6) {
+                    words->angle = turnOf(words->angle + 180.0);
+                }
             }
             all.push_back(std::move(on));
         }

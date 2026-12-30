@@ -24,13 +24,13 @@ public:
 private:
     void check();
 
-    QString m_reference; // as it was
     QStringList m_taken; // by others
     QLineEdit* m_name;
     QLineEdit* m_value;
     QLineEdit* m_number;
     QComboBox* m_footprint;
     QCheckBox* m_leftOut;
+    QCheckBox* m_locked;
     std::vector<std::pair<QString, QLineEdit*>> m_fields;
     QLabel* m_problem;
     QDialogButtonBox* m_buttons;
