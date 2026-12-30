@@ -4139,6 +4139,10 @@ void MainWindow::closeEvent(QCloseEvent* event) {
 // --- Smoke test ------------------------------------------------------------------------------------
 
 void MainWindow::runDemo(const QString& demo) {
+    if (demo == QLatin1String("connection-table")) {
+        runConnectionTableDemo();
+        return;
+    }
     if (demo.startsWith(QLatin1String("board-canvas"))) {
         runBoardCanvasDemo(demo);
         return;

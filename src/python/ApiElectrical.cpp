@@ -2,6 +2,10 @@
 
 #include "assembly/AssemblyRebuild.h"
 #include "electrical/WiringDocument.h"
+#include "electrical/ConnectionTable.h"
+
+#include <QFile>
+#include <QSaveFile>
 
 #include <algorithm>
 
@@ -93,14 +97,92 @@ void defineElectrical(py::module_& m) {
             }
             return rows;
         }, "Pins as dictionaries of id, device id, number, name and kind.")
+        .def("connect", [](const PyElectrical& d, const std::string& from, const std::string& to,
+                           py::object number, const std::string& colour, const std::string& type, py::object size,
+                           const std::string& signal, const std::string& cable, const std::string& core,
+                           const std::string& harness, const std::string& note) {
+            table::Row row;
+            row.create = true;
+            auto& c = row.cells;
+            table::splitEnd(c, table::From, q(from));
+            table::splitEnd(c, table::To, q(to));
+            c[table::Number] = q(py::str(number).cast<std::string>());
+            c[table::Type] = q(type);
+            c[table::Colour] = q(colour);
+            c[table::Size] = q(py::str(size).cast<std::string>());
+            c[table::Signal] = q(signal);
+            c[table::CableTag] = q(cable);
+            c[table::CoreMark] = q(core);
+            c[table::Loom] = q(harness);
+            c[table::Note] = q(note);
+            QUuid id;
+            d.edit(QStringLiteral("Connect pins"), [&](Project& p) {
+                auto change = table::preview(p, {row});
+                change.requireValid();
+                id = change.ids.front();
+                p = std::move(change.project);
+            });
+            return key(id);
+        }, "start"_a, "end"_a, py::kw_only(), "wire"_a="", "colour"_a="", "type"_a="", "size"_a="",
+           "signal"_a="", "cable"_a="", "core"_a="", "harness"_a="", "note"_a="",
+           "Connect 'J1.3' to 'M1.U', creating devices and pins as needed. wire is the new wire number. "
+           "Use @S1 for a splice or an empty string for an open end. Return the wire id.")
+        .def("delete_wires", [](const PyElectrical& d, const std::vector<std::string>& numbers) {
+            QSet<QUuid> ids;
+            for (const auto& number : numbers) {
+                const auto& wires = d.project().wires;
+                const auto it = std::ranges::find_if(wires, [&](const Wire& w) {
+                    return w.number.compare(q(number), Qt::CaseInsensitive) == 0;
+                });
+                if (it == wires.end()) throw Error("There is no wire " + number + ".");
+                ids.insert(it->id);
+            }
+            d.edit(QStringLiteral("Delete wires"), [&](Project& p) { p = deleteWires(p, ids); });
+        }, "numbers"_a, "Delete wires by number, out of their cable and harness too. Their numbers are not given again.")
+        .def("import_connections", [](const PyElectrical& d, const std::string& path, bool preview) {
+            QFile file(q(path));
+            if (!file.open(QIODevice::ReadOnly)) fail(file.errorString());
+            try {
+                auto change = table::preview(d.project(), table::read(file.readAll()).mapped());
+                change.requireValid();
+                if (!preview && change.different()) {
+                    d.edit(QStringLiteral("Import connections"), [&](Project& p) { p = std::move(change.project); });
+                }
+                const auto names = [](const QStringList& values) {
+                    py::list list;
+                    for (const auto& name : values) list.append(u8(name));
+                    return list;
+                };
+                return py::dict("added"_a=names(change.added), "changed"_a=names(change.changed),
+                                "unchanged"_a=names(change.same), "devices"_a=names(change.devices),
+                                "pins"_a=names(change.pins));
+            } catch (const std::runtime_error& e) {
+                throw Error(e.what());
+            }
+        }, "path"_a, py::kw_only(), "preview"_a=false,
+           "Import a connection CSV in one undo step, matching by wire number or by both ends. "
+           "Return added, changed and unchanged wire numbers, new devices and new pins of known devices. preview=True leaves the project alone.")
+        .def("export_connections", [](const PyElectrical& d, const std::string& path) {
+            const auto bytes = table::csvOf(d.project());
+            QSaveFile output(q(path));
+            if (!output.open(QIODevice::WriteOnly) || output.write(bytes) != bytes.size() || !output.commit())
+                fail(output.errorString());
+        }, "path"_a, "Write the connection table as UTF-8 CSV, including explicit signal names and cable core marks.")
         .def_property_readonly("wires", [](const PyElectrical& d) {
             py::list rows;
+            const auto cells = table::rowsOf(d.project());
+            int i = 0;
             for (const auto& w : d.project().wires) {
+                const auto& c = cells[i++];
                 rows.append(py::dict("id"_a=key(w.id), "number"_a=u8(w.number), "from"_a=key(w.from),
-                                     "to"_a=key(w.to), "type"_a=u8(w.type), "note"_a=u8(w.note)));
+                       "to"_a=key(w.to), "type"_a=u8(w.type), "note"_a=u8(w.note),
+                       "from_device"_a=u8(c[table::From]), "from_pin"_a=u8(c[table::FromPin]),
+                       "to_device"_a=u8(c[table::To]), "to_pin"_a=u8(c[table::ToPin]),
+                       "colour"_a=u8(c[table::Colour]), "size"_a=u8(c[table::Size]), "signal"_a=u8(c[table::Signal]),
+                       "cable"_a=u8(c[table::CableTag]), "core"_a=u8(w.core), "harness"_a=u8(c[table::Loom])));
             }
             return rows;
-        }, "Wires with number, from and to terminal ids (empty for an open end), type and note.")
+        }, "Connection table rows with stable wire and terminal ids. Empty from or to means an open end.")
         .def_property_readonly("splices", [](const PyElectrical& d) {
             py::list rows;
             for (const auto& s : d.project().splices) rows.append(py::dict("id"_a=key(s.id), "tag"_a=u8(s.tag)));

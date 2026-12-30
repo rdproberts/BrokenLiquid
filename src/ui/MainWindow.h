@@ -357,6 +357,7 @@ private:
     void openViewModel(const QUuid& view);
     void runDrawingDemo(const QString& demo);
     void registerElectrical();
+    void runConnectionTableDemo();
     void showElectrical();
     void setElectricalUnits(const Units& units);
     int m_electricalTab = -1;

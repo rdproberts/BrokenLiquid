@@ -1042,13 +1042,16 @@ A wiring project. Lists are snapshots with stable string ids.
 - `pins`: Pins as dictionaries of id, device id, number, name and kind.
 - `signals`: Connected groups with name and lists of pin, wire and splice ids, worked out from the wiring.
 - `splices`: Splices as dictionaries of id and tag.
-- `wires`: Wires with number, from and to terminal ids (empty for an open end), type and note.
+- `wires`: Connection table rows with stable wire and terminal ids. Empty from or to means an open end.
 - `add_cable(tag, cores: list[str]) -> str`: Group wire ids in core order and return the cable id.
 - `add_device(tag="", part_number="") -> str`: Add a device and return its id. An empty tag takes the next free D number.
 - `add_harness(name, wires: list[str]) -> str`: Group wire ids in a harness and return its id.
 - `add_pin(device, number, name="", kind='unspecified') -> str`: Add a pin to a device by id and return the pin id.
 - `add_splice(tag) -> str`: Add a splice and return its terminal id.
 - `add_wire(start, end, number="", note="") -> str`: Join two pin or splice ids and return the wire id. An empty string leaves that end open.
+- `connect(start, end, *, wire="", colour="", type="", size="", signal="", cable="", core="", harness="", note="") -> str`: Connect 'J1.3' to 'M1.U', creating devices and pins as needed. wire is the new wire number. Use @S1 for a splice or an empty string for an open end. Return the wire id.
+- `export_connections(path)`: Write the connection table as UTF-8 CSV, including explicit signal names and cable core marks.
+- `import_connections(path, *, preview=False) -> dict`: Import a connection CSV in one undo step, matching by wire number or by both ends. Return added, changed and unchanged wire numbers and new devices. preview=True leaves the project alone.
 - `link_assembly(assembly)`: Link a saved assembly or its path. Pass None to unlink.
 - `name_signal(anchor, name)`: Name a signal at a pin or splice id. An empty name clears the label.
 

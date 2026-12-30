@@ -27,6 +27,7 @@
 #include "spikes/flatten/Fixtures.h"
 #include "bench/ProjectFixture.h"
 #include "electrical/WiringDocument.h"
+#include "electrical/ConnectionTable.h"
 #include "bench/CanvasFixture.h"
 #include "bench/CircuitFixture.h"
 #include "bench/ConnectorFixture.h"

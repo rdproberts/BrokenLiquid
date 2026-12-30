@@ -334,6 +334,31 @@ add("route.flatten", "Lay out a harness with 200 connectors and their tables", [
     r.time([&] { layout = route::flat::flatten(harness); });
     r.check(trial::fullRow(layout), "The flattened harness lost a connector or changed a length");
 });
+add("electrical.import-connections", "Import a table of 5,000 wires", [](Run& r) {
+    const auto csv = electrical::table::csvOf(bench::wiringProject());
+    electrical::table::Preview result;
+    r.time([&] { result = electrical::table::preview({}, electrical::table::read(csv).mapped()); });
+    r.check(result.issues.isEmpty() && result.added.size() == 5000 &&
+                electrical::signalsOf(result.project).groups.size() == 100, "The imported wiring has lost connections");
+});
+
+add("electrical.edit-connection", "Change one cell in a table of 5,000 wires", [](Run& r) {
+    electrical::WiringDocument document("Panel", bench::wiringProject());
+    electrical::table::Row row;
+    row.id = document.project().wires.last().id;
+    row.cells[electrical::table::Colour] = "GY";
+    QList<electrical::table::Cells> shown;
+    r.time([&] {
+        auto change = electrical::table::preview(document.project(), {row});
+        document.transact("Edit connections", [&](electrical::Project& p) {
+            p = std::move(change.project);
+            return true;
+        });
+        shown = electrical::table::rowsOf(document.project());
+    });
+    r.check(shown.size() == 5000 && shown.last()[electrical::table::Colour] == "GY", "The edit was lost");
+});
+
 add("electrical.open", "Open a wiring project with 5,000 wires", [](Run& r) {
     QTemporaryDir dir;
     const auto path = dir.filePath("panel.blelec");
