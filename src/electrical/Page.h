@@ -150,6 +150,14 @@ struct BlockUse {
     bool operator==(const BlockUse&) const = default;
 };
 
+// The parts list of the circuit as a table. What it says and how large it is follows from the parts: see board/PartsTable.h.
+struct PageTable {
+    QUuid id;
+    Point at; // its upper left corner
+
+    bool operator==(const PageTable&) const = default;
+};
+
 // A border and title block of a page's own, from a template. Pages made together share it.
 struct OwnFormat {
     std::shared_ptr<const drawing::SheetFormat> it; // null: the standard's
@@ -171,6 +179,7 @@ struct Page {
     QList<Supply> supplies;
     QList<OpenMark> openMarks;
     QList<BlockUse> uses;
+    QList<PageTable> tables;
 
     bool operator==(const Page&) const = default;
 };

@@ -59,7 +59,7 @@ struct Sample {
         const Block block{.id = QUuid::createUuid(), .name = "Filter"};
         design.circuit.blocks.append(block);
         design.circuit.pages.append({.id = QUuid::createUuid(), .name = "Filter", .block = block.id});
-        on.uses.append({.id = box = QUuid::createUuid(), .block = block.id, .name = "Left", .at = at(60, 30), .size = at(10, 8)});
+        design.circuit.pages.front().uses.append({.id = box = QUuid::createUuid(), .block = block.id, .name = "Left", .at = at(60, 30), .size = at(10, 8)});
     }
     Page& on() { return design.circuit.pages.front(); }
     const PlacedSymbol& symbol(const QUuid& id) { return *std::ranges::find(on().symbols, id, &PlacedSymbol::id); }

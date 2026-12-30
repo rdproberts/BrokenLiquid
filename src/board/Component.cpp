@@ -335,6 +335,7 @@ Component take(Design& design, const WholePart& whole, const QString& value, con
     c.id = QUuid::createUuid();
     c.part = name;
     c.reference = nextReference(design.circuit, whole.symbol && !whole.symbol->prefix.isEmpty() ? whole.symbol->prefix : QStringLiteral("U"));
+    c.fresh = true;
     c.value = value.isEmpty() ? own.value : value;
     c.symbol = part.symbol;
     c.fields = own.fields;

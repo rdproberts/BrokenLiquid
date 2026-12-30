@@ -95,4 +95,11 @@ QString line(const QStringList& cells) {
     return out.join(QLatin1Char(','));
 }
 
+QString inert(const QString& cell) {
+    // Some spreadsheets take the wide forms of the signs for the signs, and look past spaces at the beginning.
+    static const QRegularExpression formula(QStringLiteral("^\\s*[=+\\-@\\x{ff1d}\\x{ff0b}\\x{ff0d}\\x{ff20}]|^[\\t\\r\\n]"));
+    static const QRegularExpression number(QStringLiteral("^[+-]?\\d+([.,]\\d+)?$"));
+    return formula.match(cell).hasMatch() && !number.match(cell).hasMatch() ? QLatin1Char('\'') + cell : cell;
+}
+
 } // namespace bl::doc::csv

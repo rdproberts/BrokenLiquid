@@ -1,7 +1,9 @@
-#include "python/Api.h"
+#include "python/ApiBoardParts.h"
 
 #include "board/Component.h"
+#include "board/Numbering.h"
 #include "board/PageEdit.h"
+#include "board/Pieces.h"
 #include "drawing/Output.h"
 
 #include <QFileInfo>
@@ -18,60 +20,12 @@ using namespace py::literals;
 using electrical::kGrid;
 using planar::Point;
 
-struct PyBoardPage {
-    PyBoard board;
-    QUuid id;
-
-    const electrical::Page& get() const {
-        const auto& pages = board.board().circuit().pages;
-        const auto it = std::ranges::find(pages, id, &electrical::Page::id);
-        if (it == pages.end()) {
-            throw Error("The page has been deleted.");
-        }
-        return *it;
-    }
-};
-
-struct PyBoardComponent {
-    PyBoard board;
-    QUuid id;
-
-    const board::Component& get() const {
-        const board::Component* c = board::component(board.board().circuit(), id);
-        if (!c) {
-            throw Error("The component has been deleted.");
-        }
-        return *c;
-    }
-    void edit(const QString& label, const std::function<void(board::Component&)>& change) const {
-        get();
-        board.board().transact(label, [&](board::Design& design) {
-            change(*std::ranges::find(design.circuit.components, id, &board::Component::id));
-            return true;
-        });
-    }
-};
-
 // A net as it is now: nets are worked out again after every change.
 struct PyNet {
     std::string name;
     std::vector<std::pair<std::string, std::string>> pins; // reference and number
 };
 
-// Everything on a page stands on the grid, so that two things there meet or are well apart.
-Point onGrid(const py::handle& at) {
-    const auto v = at.cast<std::vector<double>>();
-    if (v.size() != 2) {
-        throw Error("A place on a page needs two numbers: (x, y) in mm.");
-    }
-    const auto snap = [](double mm) {
-        if (!(std::abs(finite(mm, "A coordinate")) <= planar::toMm(electrical::kPageLimit))) {
-            throw Error("A place on a page is at most 1500 mm from its lower left corner.");
-        }
-        return static_cast<std::int64_t>(std::llround(planar::fromMm(mm) / static_cast<double>(kGrid))) * kGrid;
-    };
-    return {snap(v[0]), snap(v[1])};
-}
 py::tuple mm(Point p) { return py::make_tuple(planar::toMm(p.x), planar::toMm(p.y)); }
 
 // Changes the page as one undo step.
@@ -113,10 +67,12 @@ PyBoardComponent placeWhole(const PyBoardPage& page, const board::WholePart& who
     }
     QUuid id;
     draw(page, QStringLiteral("Place %1").arg(whole.part.name), [&](board::Design& design, electrical::Page& on) {
+        const QString& prefix = whole.symbol->prefix;
+        const QString next = board::nextReference(design.circuit, prefix.isEmpty() ? QStringLiteral("U") : prefix, page.id);
         id = board::take(design, whole, q(value), q(footprint)).id;
-        if (!reference.empty()) {
-            design.circuit.components.back().reference = q(reference);
-        }
+        board::Component& part = design.circuit.components.back();
+        part.reference = reference.empty() ? next : q(reference);
+        part.fresh = reference.empty();
         on.symbols.append({QUuid::createUuid(), id, unit, pose});
     });
     return {page.board, id};
@@ -129,6 +85,12 @@ PyBoardComponent placeUnit(const PyBoardPage& page, const PyBoardComponent& c, i
     }
     const board::Circuit& circuit = page.board.board().circuit();
     const electrical::Symbol* symbol = page.board.board().design().symbols->find(c.get().symbol);
+    if (unit == 0) {
+        unit = board::freePieces(page.board.board().design(), c.id).value(0);
+        if (unit == 0) {
+            fail(QStringLiteral("All pieces of %1 are placed.").arg(c.get().reference));
+        }
+    }
     if (!symbol || unit < 1 || unit > symbol->units.size()) {
         fail(QStringLiteral("%1 has %2 units.").arg(c.get().reference).arg(symbol ? symbol->units.size() : 0));
     }
@@ -230,6 +192,7 @@ PyBoardComponent place(const PyBoardPage& page, const py::object& what, const py
         }
         return placeUnit(page, what.cast<PyBoardComponent>(), unit, poseOf(at, turns, mirrored));
     }
+    unit = unit == 0 ? 1 : unit;
     std::string found;
     if (const board::WholePart* whole = libraryPart(what, &found)) {
         return placeWhole(page, *whole, reference, value.empty() ? found : value, footprint, poseOf(at, turns, mirrored), unit);
@@ -257,7 +220,8 @@ PyBoardComponent place(const PyBoardPage& page, const py::object& what, const py
             fail(QStringLiteral("%1 has %2 units.").arg(s.name).arg(s.units.size()));
         }
         part.symbol = s.name;
-        part.reference = reference.empty() ? board::nextReference(design.circuit, s.prefix) : q(reference);
+        part.reference = reference.empty() ? board::nextReference(design.circuit, s.prefix, page.id) : q(reference);
+        part.fresh = reference.empty();
         part.value = q(value);
         part.footprint = q(footprint);
         design.circuit.components.append(part);
@@ -303,7 +267,8 @@ void defineBoard(py::module_& m) {
 
     component
         .def_property("reference", [](const PyBoardComponent& c) { return u8(c.get().reference); },
-                      [](const PyBoardComponent& c, const std::string& v) { c.edit(QStringLiteral("Reference"), [&](auto& x) { x.reference = q(v); }); })
+                      [](const PyBoardComponent& c, const std::string& v) { c.get();
+                          c.board.board().transact(QStringLiteral("Reference"), [&](auto& d) { board::rename(d.circuit, c.id, q(v)); return true; }); })
         .def_property("value", [](const PyBoardComponent& c) { return u8(c.get().value); },
                       [](const PyBoardComponent& c, const std::string& v) { c.edit(QStringLiteral("Value"), [&](auto& x) { x.value = q(v); }); })
         .def_property("part_number", [](const PyBoardComponent& c) { return u8(c.get().partNumber); },
@@ -373,11 +338,11 @@ void defineBoard(py::module_& m) {
     page.def_property("name", [](const PyBoardPage& p) { return u8(p.get().name); },
                       [](const PyBoardPage& p, const std::string& name) { draw(p, QStringLiteral("Rename Page"), [&](auto&, auto& on) { on.name = q(name); }); })
         .def("place", &place, "part"_a, "at"_a, py::kw_only(), "reference"_a = "", "value"_a = "", "footprint"_a = "",
-             "turns"_a = 0, "mirrored"_a = false, "unit"_a = 1,
+             "turns"_a = 0, "mirrored"_a = false, "unit"_a = 0,
              "Places a new component and returns it. part is one of a library, from find_parts() or library_part(), the name of a "
              "symbol from standard_symbols(), or a symbol as a dictionary, as symbol_from_pins() makes. The board gets a copy of everything the part is made of. Without a reference it gets the "
              "next free one (R1, R2, ...). turns: quarter turns counter-clockwise. component.pins says where its pins are then. "
-             "A component drawn in several units: give the one placed before as part, with the next unit.")
+             "A component drawn in several units: give the one placed before as part, for the next unit that is missing or this one.")
         .def("copy", &copyTo, "components"_a, "by"_a,
              "Copies components of one page, of this board or another, to this page, moved by (x, y). They get the next free references.")
         .def_property("number", [](const PyBoardPage& p) { return board::pageAt(p.board.board().circuit(), p.get().id) + 1; },
@@ -575,6 +540,7 @@ void defineBoard(py::module_& m) {
             return all;
         }, "What is drawn but cannot mean anything, in words.");
 
+    defineParts(cls, page, component);
     defineLayout(m, cls);
     defineRules(m, cls);
     defineLibrary(m);

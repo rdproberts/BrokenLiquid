@@ -374,7 +374,7 @@ with any Python: `pip install --target "%APPDATA%\BrokenLiquid\python" <package>
 - `standard_parts() -> list`: The standard parts Assembly.insert_standard() makes: a list of {"standard", "name", "sizes", "has_length"}.
 - `standard_symbols() -> dict`: The symbols for circuits that come with the program: their names and titles.
 - `status(text)`: Shows a text in the status bar.
-- `symbol_from_pins(name, pins: collections.abc.Iterable, *, prefix='U')`: Makes a symbol from the pins of a data sheet, and returns it as a dictionary like a symbol file. Each pin is (number, name, kind, unit) or a dictionary with these keys; kind and unit may be left out, and a number may be a range such as "1-8". Supplies go to the top, grounds to the bottom, inputs to the left and outputs to the right, buses together. page.place() takes it, and LibraryPart(name, symbol=...).save() keeps it in a library.
+- `symbol_from_pins(name, pins: collections.abc.Iterable, *, prefix='U', supply_apart=False)`: Makes a symbol from the pins of a data sheet, and returns it as a dictionary like a symbol file. Each pin is (number, name, kind, unit) or a dictionary with these keys; kind and unit may be left out, and a number may be a range such as "1-8". Supplies go to the top, grounds to the bottom, inputs to the left and outputs to the right, buses together. page.place() takes it, and LibraryPart(name, symbol=...).save() keeps it in a library. supply_apart: the supply and ground pins become a unit of their own, to be placed apart from the others.
 
 ### Document
 
@@ -905,12 +905,15 @@ A circuit board document. A preview: its file format may still change.
 - `areas`
 - `components`
 - `copper_layers`: From the top: "top-copper", "inner-1", ..., "bottom-copper".
+- `doubled_references`: References that several components have.
 - `footprints`: The names of the footprints this board has copies of.
+- `list_not_fitted` (can be set): Whether the parts list has the parts that are not fitted, in rows of their own at the end.
 - `nets`: What is connected with what, by name.
 - `open_connections`: What still has to be joined: the shortest lines that would close every net, between placed components.
 - `open_pins`: Pins with nothing on them that are not marked with no_connect(): a list of (reference, pin number).
 - `origin` (can be set): Where the coordinates and the grid shown in the window begin, (x, y) in mm. Places in scripts are not counted from it.
 - `pages`: The pages in their order, those of blocks among them.
+- `parts_columns` (can be set): What tables on pages and exported files show, in this order: the words of parts_list(), "page", or the name of a field such as "Tolerance".
 - `placements`: The components that are on the board, in the order they are drawn.
 - `problems`: What is drawn but cannot mean anything, in words.
 - `rules`: The rules and net classes of this design.
@@ -925,11 +928,16 @@ A circuit board document. A preview: its file format may still change.
 - `add_page(name="") -> BoardPage`: Adds an empty page at the end, with the paper of the one before it.
 - `area(net, outline: list[object], *, layer='top-copper', distance=0.0, narrowest=0.2, pads='spokes', order=0) -> BoardArea`: Adds an area of copper with its corners and settings. It is not filled yet, so it joins nothing. distance: at least, from other nets; narrowest: of copper that may be left; pads: joined with "spokes", "solid" or "none"; of two areas that meet the one with the higher order goes first.
 - `component(reference) -> BoardComponent`
+- `export_parts_list(path, columns: list[str] | None=None)`: Saves the parts list as a CSV file for spreadsheets, with the columns of parts_columns or these.
 - `net(name) -> Net`
+- `number_components(new_only=False, *, order=None, first=None, page_starts=None, preview=False) -> list[tuple[BoardComponent, str, str]]`: Gives the components their references again by where they stand, and returns what changed: a list of (component, before, after). Connections and the layout stay. Locked ones and names such as "MAINS" are kept. new_only: only those placed since the last time, without a number, or doubled. order: "rows" or "columns". page_starts: {page: first number}, or True for 101, 201 and so on. The board remembers these. preview: changes nothing.
 - `page(which) -> BoardPage`: A page by its number, from 1, or by its name.
+- `parts_list(*, grouped=True) -> list`: The rows of the parts list as dictionaries: "references", "quantity", "value", "part_number", "maker", "alternatives", "footprint", "description", "component", "do_not_fit", and "components", which can be given to set_parts(). Parts that are the same stand in one row: "100n" and "0.1 µF" are. They are sorted by kind and size. grouped=False: a row for each component.
+- `parts_list_problems() -> list[str]`: What to look at before parts are bought, in words: one part number for different things, or rows that look the same.
 - `place(reference, at, *, angle=0.0, side='top') -> PlacedPart`: Puts a component on the board, or moves it there. angle: degrees, counter-clockwise as seen from above. On the bottom it is mirrored left to right before it is turned.
 - `placement(reference) -> PlacedPart`
 - `set_copper_layers(count)`: Gives the board that many layers, with usual thicknesses that add up to 1.6 mm.
+- `set_parts(components, **filters)`: Changes several components at once, as one undo step: set_parts(row["components"], part_number="CT-100N", maker="Contoso"). Takes value, part_number, maker, alternatives, footprint, do_not_fit, locked, and fields={"Tolerance": "1%"}.
 - `track(net, points: list[object], *, layer='top-copper', width=None, over=None) -> list[BoardTrack]`: Draws a track through the places given, straight from each to the next, and returns its pieces. With two places and over, a third place on the way, it is an arc. Without a width it has the usual one of its net's class on the layer. It is drawn as it is asked for: nothing checks distances yet.
 - `via(net, at, *, size=None, hole=None) -> BoardVia`: Place a through via. Omitted diameter and hole follow the top copper rules for its net.
 
@@ -947,10 +955,12 @@ An area of copper.
 
 A part of a board's circuit.
 
+- `alternatives` (can be set): What can be fitted instead: a list of (part number, maker). Without any of its own, the other numbers of its library component.
 - `at`: Where it is on its page: (x, y). Set it with move().
 - `do_not_fit` (can be set): Whether it is left off the finished board.
 - `fields`: What else is known of it, by name.
 - `footprint` (can be set)
+- `locked` (can be set): Whether it keeps its reference when the components are numbered again.
 - `mirrored`
 - `part`: The library's component it was placed as, by the name of the board's copy; "" for a symbol alone.
 - `part_number` (can be set)
@@ -958,10 +968,13 @@ A part of a board's circuit.
 - `reference` (can be set)
 - `symbol`
 - `turns`: Quarter turns counter-clockwise.
+- `units`: The pieces it is drawn in: a list of (unit, name, page), such as (2, "U1B", <BoardPage>). page is None for one that is not placed yet.
 - `value` (can be set)
 - `mirror(*, unit=1)`: Mirrors it left to right where it is.
 - `move(at, *, unit=1)`: Moves it to another place on its page. Wires stay where they are.
 - `remove()`: Takes it out of the circuit and off its page. Wires stay.
+- `set_field(name, value)`: Sets what is known of it under this name, or takes it away with None.
+- `swap(unit, other: BoardComponent, other_unit)`: Lets two pieces with the same pins change places: two gates of one component, or of two of a kind. The wires stay where they are. One that is not placed yet takes the other's place.
 - `turn(turns=1, *, unit=1)`: Turns it where it is, by quarter turns counter-clockwise.
 
 ### BoardPad
@@ -986,8 +999,10 @@ A page of a board's circuit. Places are (x, y) in mm from the lower left corner,
 - `junction(at)`: Joins the wires that cross there.
 - `label(text, at)`: Names the wire there. Wires of one name are one net, on other pages too.
 - `no_connect(at)`: Marks the pin there as open on purpose.
-- `place(part, at, *, reference="", value="", footprint="", turns=0, mirrored=False, unit=1) -> BoardComponent`: Places a new component and returns it. part is one of a library, from find_parts() or library_part(), the name of a symbol from standard_symbols(), or a symbol as a dictionary, as symbol_from_pins() makes. The board gets a copy of everything the part is made of. Without a reference it gets the next free one (R1, R2, ...). turns: quarter turns counter-clockwise. component.pins says where its pins are then. A component drawn in several units: give the one placed before as part, with the next unit.
+- `place(part, at, *, reference="", value="", footprint="", turns=0, mirrored=False, unit=0) -> BoardComponent`: Places a new component and returns it. part is one of a library, from find_parts() or library_part(), the name of a symbol from standard_symbols(), or a symbol as a dictionary, as symbol_from_pins() makes. The board gets a copy of everything the part is made of. Without a reference it gets the next free one (R1, R2, ...). turns: quarter turns counter-clockwise. component.pins says where its pins are then. A component drawn in several units: give the one placed before as part, for the next unit that is missing or this one.
+- `place_parts_list(at=None) -> int`: Puts the parts list on the page as a table, with its upper left corner there. It goes on in the next one of the board where it does not fit; returns how many rows are on none.
 - `remove()`: Takes the page out of the circuit, and the components that are drawn on it alone.
+- `remove_parts_list()`: Takes the tables with the parts list off the page.
 - `supply(name, at, *, symbol='supply', turns=0)`: Puts a supply or ground there: everything of its name is one net, all over the design.
 - `wire(*args)`: Draws a wire between pins, e.g. page.wire('R1.2', 'U1.7'), with square corners around symbols. Give (x, y) places in mm for explicit corners or ends. Pure coordinate paths use straight segments. A crossing needs junction() to join.
 

@@ -256,7 +256,8 @@ QList<QUuid> paste(Design& design, const QUuid& page, const Design& from, const 
                 prefix.chop(1);
             }
             const electrical::Symbol* symbol = design.symbols->find(own.symbol);
-            own.reference = nextReference(design.circuit, !prefix.isEmpty() ? prefix : symbol && !symbol->prefix.isEmpty() ? symbol->prefix : QStringLiteral("U"));
+            own.reference = nextReference(design.circuit, !prefix.isEmpty() ? prefix : symbol && !symbol->prefix.isEmpty() ? symbol->prefix : QStringLiteral("U"), page);
+            own.fresh = true, own.locked = false; // it is not the one somebody named
         }
         design.circuit.components.append(std::move(own));
     }
@@ -298,6 +299,7 @@ QList<QUuid> paste(Design& design, const QUuid& page, const Design& from, const 
     add(on.labels, part.labels);
     add(on.supplies, part.supplies);
     add(on.openMarks, part.openMarks);
+    add(on.tables, part.tables);
     return made;
 }
 

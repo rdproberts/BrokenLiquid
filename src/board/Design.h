@@ -6,6 +6,7 @@
 
 #include "board/Circuit.h"
 #include "board/Layout.h"
+#include "board/PartsSetup.h"
 #include "core/SharedBlocks.h"
 #include "core/Units.h"
 #include "core/UndoHistory.h"
@@ -29,6 +30,7 @@ struct Design {
     Circuit circuit;
     Layout layout;
     Rules rules = startingRules();
+    PartsSetup list; // what the parts list shows
     std::shared_ptr<const electrical::SymbolSet> symbols = std::make_shared<const electrical::SymbolSet>();
     QMap<QString, std::shared_ptr<const Footprint>> footprints; // by name
     QMap<QString, std::shared_ptr<const LibraryPart>> parts;
@@ -56,8 +58,8 @@ Drawn settle(Design& design);
 // Takes a page out, with the components that are drawn nowhere else. False when it is not there, or the last one.
 bool deletePage(Circuit& circuit, const QUuid& page);
 
-// The next free one: "R3" after R1 and R2.
-QString nextReference(const Circuit& circuit, const QString& prefix);
+// The next free one: "R3" after R1 and R2. On a page whose references start with 201, "R203". See Numbering.h.
+QString nextReference(const Circuit& circuit, const QString& prefix, const QUuid& page = {});
 
 struct NamedNet {
     QString name;

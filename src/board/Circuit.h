@@ -2,6 +2,7 @@
 
 // The circuit of a board: its parts, the pages they are drawn on, and the nets worked out from them. See ADR 0017.
 
+#include "board/NumberingRule.h"
 #include "board/Rules.h"
 #include "electrical/Page.h"
 
@@ -33,6 +34,12 @@ struct Reference {
     bool operator==(const Reference&) const = default;
 };
 
+struct MakerNumber {
+    QString maker, number;
+
+    bool operator==(const MakerNumber&) const = default;
+};
+
 struct Component {
     QUuid id;
     QString reference, value, partNumber; // "R1", "10k", the maker's or one's own number
@@ -41,6 +48,9 @@ struct Component {
     QString symbol, footprint; // names of the copies the design keeps
     QString part; // the library's component it was placed as, by the name of the design's copy; empty: by hand
     QList<Reference> references; // inside a block: one for each use of it, as far as they are given
+    bool fresh = false;  // its reference was given when it was placed, and nobody has numbered or typed it since
+    bool locked = false; // it keeps its reference when the parts are numbered again
+    std::optional<QList<MakerNumber>> alternatives; // what can be fitted instead; none: what the library says
 
     // Which units of it are drawn is on the pages.
     bool operator==(const Component&) const = default;
@@ -80,6 +90,7 @@ struct Circuit {
     QList<Page> pages; // in their order
     QList<Net> nets;   // as last worked out, for their ids and names: see connect()
     NetClasses classes;
+    NumberingRule numbering;
 
     bool operator==(const Circuit&) const = default;
 };

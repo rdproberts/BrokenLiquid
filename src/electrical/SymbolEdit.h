@@ -9,6 +9,7 @@ struct PinTable {
     QList<QStringList> rows;
     int number = 0, name = 1, kind = -1, unit = -1;
     bool heading = false;
+    bool supplyApart = false; // supply and ground pins get a unit of their own, unless the table names one
 };
 
 PinTable pinTable(const QString& text);                // guesses the columns. Throws std::invalid_argument with the reason

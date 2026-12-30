@@ -2,6 +2,7 @@
 
 #include "board/BoardDocument.h"
 #include "board/DesignFile.h"
+#include "board/Numbering.h"
 #include "board/PageEdit.h"
 #include "core/Settings.h"
 #include "electrical/PageSheet.h"
@@ -108,6 +109,7 @@ void MainWindow::registerSchematic() {
     };
     command("board.splitWire", tr("Split Wire"), "split-body", {}, tr("Split the selected wire at its middle"), [=] { changeWire(true); });
     command("board.joinWires", tr("Join Wires"), "schematic-wire", {}, tr("Join two pieces into one straight wire"), [=] { changeWire(false); });
+    registerParts();
     registerLayout();
 }
 
@@ -134,6 +136,7 @@ void MainWindow::updateBoardCommands() {
     const LayoutView* layout = activeLayout();
     const QUuid one = layout && layout->selection().size() == 1 ? layout->selection().front() : QUuid();
     enable("board.edit", (some && view->selection().size() == 1) || (!m_command && layout && d->design().layout.placements.contains(one)));
+    updatePartsCommands();
     updateLayoutCommands();
     // Only somebody who has turned the preview on, or has a board, finds them.
     const bool offered = d || m_registry->action(QStringLiteral("file.new.board"))->isVisible();
@@ -176,6 +179,7 @@ void MainWindow::makeBoardTree() {
         }
     });
     connect(m_boardTree, &BoardTreePanel::componentEditRequested, this, &MainWindow::editOnBoard);
+    connect(m_boardTree, &BoardTreePanel::pieceRequested, this, [this](const QUuid& id, int unit) { placeNextPiece(id, unit); });
     connect(m_boardTree, &BoardTreePanel::pageAddRequested, this, &MainWindow::addBoardPage);
     connect(m_boardTree, &BoardTreePanel::pageEditRequested, this, [this](const QUuid& page) {
         if (const board::BoardDocument* d = activeBoard()) {
@@ -297,6 +301,10 @@ void MainWindow::editOnBoard(const QUuid& id) {
         return;
     }
     finishCommand(false);
+    if (std::ranges::any_of(d->circuit().pages, [&](const board::Page& p) { return std::ranges::find(p.tables, id, &electrical::PageTable::id) != p.tables.end(); })) {
+        showPartsList();
+        return;
+    }
     QUuid part = id;
     QString field;
     const SchematicView* view = m_activeView->board()->schematic();
@@ -317,13 +325,15 @@ void MainWindow::editOnBoard(const QUuid& id) {
         return;
     }
     dialog.apply(changed);
-    d->transact(tr("Edit %1").arg(changed.reference), [&](Design& design) {
+    const QString reference = std::exchange(changed.reference, found->reference); // it may have others in the uses of a block
+    d->transact(tr("Edit %1").arg(reference), [&](Design& design) {
         const auto& all = std::as_const(design.circuit).components;
         const auto c = std::ranges::find(all, part, &board::Component::id);
-        if (c == all.end() || *c == changed) {
+        if (c == all.end()) {
             return false;
         }
         design.circuit.components[c - all.begin()] = changed;
+        board::rename(design.circuit, part, reference);
         return true;
     });
 }
@@ -421,6 +431,9 @@ void MainWindow::showBoardMenu(const QPoint& global) {
         add({"board.titleBlock", "board.page.properties", "board.page.add"});
     } else {
         add({"board.edit"});
+        if (m_registry->action(QStringLiteral("board.unit.swap"))->isEnabled()) {
+            add({"board.unit.next", "board.unit.swap"});
+        }
         add({"board.turn", "board.mirror"});
         add({"board.copy", "board.cut", "board.paste", "board.delete"});
     }

@@ -1229,7 +1229,7 @@ void MainWindow::buildMenus() {
                   "file.print", nullptr, "file.exit"});
 
     QMenu* edit = menuBar()->addMenu(tr("&Edit"));
-    addAll(edit, {"edit.undo", "edit.redo", "edit.repeat", nullptr, "board.cut", "board.copy", "board.paste", "board.delete", "board.selectAll", nullptr, "edit.feature", "edit.featureSketch", nullptr, "edit.hide",
+    addAll(edit, {"edit.undo", "edit.redo", "edit.repeat", nullptr, "board.cut", "board.copy", "board.paste", "board.delete", "board.selectAll", "board.parts", "board.numbers", nullptr, "edit.feature", "edit.featureSketch", nullptr, "edit.hide",
                   "edit.showAll", "edit.appearance", nullptr, "edit.rebuild"});
 
     QMenu* view = menuBar()->addMenu(tr("&View"));
@@ -1488,6 +1488,7 @@ void MainWindow::buildCommandBar() {
     m_commandBar->addGroup(m_boardTab, {"board.layout"});
     m_commandBar->addGroup(m_boardTab, {"board.place", "board.wire", "board.splitWire", "board.joinWires", "electrical.symbol"});
     m_commandBar->addGroup(m_boardTab, {"board.turn", "board.mirror", "board.edit"});
+    m_commandBar->addGroup(m_boardTab, {"board.parts", "board.numbers", "board.unit.next", "board.unit.swap", "board.parts.place"});
     m_commandBar->addGroup(m_boardTab, {"board.copy", "board.cut", "board.paste", "board.delete"});
     m_commandBar->addGroup(m_boardTab, {"board.page.add", "board.page.properties", "board.titleBlock", "board.ansi"});
     m_commandBar->setTabVisible(m_boardTab, false);
@@ -4249,6 +4250,10 @@ void MainWindow::runDemo(const QString& demo) {
         runBoardDemo();
         return;
     }
+    if (demo.startsWith(QLatin1String("parts-list")) || demo.startsWith(QLatin1String("number-parts"))) {
+        runPartsDemo(demo);
+        return;
+    }
     if (demo.startsWith(QLatin1String("schematic-"))) {
         runSchematicDemo(demo);
         return;
@@ -6491,6 +6496,7 @@ void MainWindow::runSmokeTest(const QString& pngPath, const QString& requested) 
                            : demo.startsWith(QLatin1String("drawing")) || demo.startsWith(QLatin1String("assistant")) ||
                                      demo.startsWith(QLatin1String("board-canvas-beside")) || demo == QLatin1String("schematic-place-many") ||
                                      demo.startsWith(QLatin1String("layout-view")) ||
+                                     demo.startsWith(QLatin1String("parts-list")) || demo.startsWith(QLatin1String("number-parts")) ||
                                      demo == QLatin1String("home-ai-send") ? 3000
                                                                                                             : 900;
             QTimer::singleShot(settle + work, this, [this, pngPath] {

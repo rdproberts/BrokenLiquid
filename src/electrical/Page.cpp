@@ -372,6 +372,7 @@ json toJson(const Page& page) {
             o["pins"] = listOf(u.pins, [](const BlockPin& p) { return json{{"name", text(p.name)}, {"at", mm(p.at)}}; });
             return o;
         }));
+    put("tables", listOf(page.tables, [](const PageTable& t) { return json{{"id", text(t.id)}, {"at", mm(t.at)}}; }));
     return j;
 }
 
@@ -421,6 +422,7 @@ Page pageFrom(const json& j) {
         each(o, "pins", [&](const json& p) { use.pins.append({string(p, "name"), point(need(p, "at"), kPageLimit)}); });
         page.uses.append(std::move(use));
     });
+    each(j, "tables", [&](const json& o) { page.tables.append({id(o, "id"), point(need(o, "at"), kPageLimit)}); });
     return page;
 }
 

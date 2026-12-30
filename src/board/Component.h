@@ -34,12 +34,6 @@ struct FootprintChoice {
     bool operator==(const FootprintChoice&) const = default;
 };
 
-struct MakerNumber {
-    QString maker, number;
-
-    bool operator==(const MakerNumber&) const = default;
-};
-
 struct LibraryPart {
     QString name; // unique in its library
     QString description;

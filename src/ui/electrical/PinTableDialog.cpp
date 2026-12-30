@@ -28,6 +28,8 @@ std::optional<electrical::Symbol> pastePins(QWidget* parent, const QString& name
     layout->addRow(QObject::tr("Pin name"), &label);
     layout->addRow(QObject::tr("Electrical kind"), &kind);
     layout->addRow(QObject::tr("Unit"), &unit);
+    auto* apart = new QCheckBox(QObject::tr("Supply pins in a piece of their own"));
+    layout->addRow(apart);
     auto* status = new QLabel;
     status->setWordWrap(true);
     layout->addRow(status);
@@ -69,6 +71,7 @@ std::optional<electrical::Symbol> pastePins(QWidget* parent, const QString& name
         table.name = label.currentIndex() - 1;
         table.kind = kind.currentIndex() - 1;
         table.unit = unit.currentIndex() - 1;
+        table.supplyApart = apart->isChecked();
         try {
             result = electrical::fromPins(name, table, prefix);
             dialog.accept();

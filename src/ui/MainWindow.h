@@ -389,6 +389,14 @@ private:
     void showBoardMenu(const QPoint& global);
     void showBoardTabMenu(const QPoint& global, int page);
     void runSchematicDemo(const QString& demo);
+    void registerParts(); // these are in board/PartsWindow.cpp
+    void updatePartsCommands();
+    void showPartsList();
+    void numberParts();
+    void placeNextPiece(QUuid component = {}, int unit = 0); // null: of what is selected, or else a list to choose from
+    void swapPieces();
+    void runPartsDemo(const QString& demo);
+    void checkPartsWindow();
     LayoutView* activeLayout(); // these are in board/LayoutWindow.cpp. Null: no layout is shown
     void registerLayout();
     void connectLayout(DocumentView* view);

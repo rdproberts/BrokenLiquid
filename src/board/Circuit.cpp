@@ -576,6 +576,9 @@ Path pathFrom(const json& j, const char* key) {
 
 json toJson(const Circuit& circuit) {
     json j{{"schema", kCircuitSchema}, {"classes", toJson(circuit.classes)}};
+    if (circuit.numbering != NumberingRule()) {
+        j["numbering"] = toJson(circuit.numbering);
+    }
     auto& components = j["components"] = json::array();
     for (const Component& c : circuit.components) {
         json& o = components.emplace_back(json{{"id", text(c.id)}, {"reference", text(c.reference)}});
@@ -597,6 +600,18 @@ json toJson(const Circuit& circuit) {
         }
         for (const Reference& r : c.references) {
             o["references"].push_back({{"path", pathJson(r.path)}, {"text", text(r.text)}});
+        }
+        if (c.fresh) {
+            o["fresh"] = true;
+        }
+        if (c.locked) {
+            o["locked"] = true;
+        }
+        if (c.alternatives) {
+            json& all = o["alternatives"] = json::array();
+            for (const MakerNumber& n : *c.alternatives) {
+                all.push_back({{"maker", text(n.maker)}, {"number", text(n.number)}});
+            }
         }
     }
     auto& blocks = j["blocks"] = json::array();
@@ -651,6 +666,12 @@ Circuit circuitFrom(const json& j) {
         c.doNotFit = value(o, "doNotFit", false);
         each(o, "fields", [&](const json& f) { c.fields.append({string(f, "name"), string(f, "value")}); });
         each(o, "references", [&](const json& r) { c.references.append({pathFrom(r, "path"), string(r, "text")}); });
+        c.fresh = value(o, "fresh", false);
+        c.locked = value(o, "locked", false);
+        if (o.contains("alternatives")) {
+            c.alternatives.emplace();
+            each(o, "alternatives", [&](const json& n) { c.alternatives->append({string(n, "maker"), string(n, "number")}); });
+        }
         circuit.components.append(std::move(c));
     });
     const QSet<QUuid> components = ids;
@@ -668,7 +689,7 @@ Circuit circuitFrom(const json& j) {
         };
         once(page.id);
         check(page.symbols), check(page.lines), check(page.junctions), check(page.labels), check(page.supplies);
-        check(page.openMarks), check(page.uses);
+        check(page.openMarks), check(page.uses), check(page.tables);
         for (const PlacedSymbol& s : page.symbols) {
             if (!components.contains(s.part)) {
                 refuse("a symbol on the page " + text(page.name) + " belongs to no part");
@@ -698,6 +719,9 @@ Circuit circuitFrom(const json& j) {
         each(o, "pins", [&](const json& p) { net.pins.append({pathFrom(p, "path"), id(p, "part"), string(p, "pin")}); });
         circuit.nets.append(std::move(net));
     });
+    if (j.contains("numbering")) {
+        circuit.numbering = numberingFrom(j.at("numbering"));
+    }
     if (j.contains("classes")) {
         circuit.classes = classesFrom(j.at("classes"));
         QSet<QUuid> nets;
