@@ -1,0 +1,4 @@
+Start;End;Wire Label;Notes
+J1.1;@S1;L1;Left
+@S1;J2.1;L2;Inside
+@S1;J3.1;L3;Right

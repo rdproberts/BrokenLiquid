@@ -127,6 +127,12 @@ void checkProject(const Project& p) {
             require(end.isNull() || ends.contains(end), "A wire refers to a missing pin or splice.");
         }
         require(wire.type.isEmpty() || p.types.wire(wire.type), "A wire refers to a missing wire type.");
+        if (wire.size) {
+            WireType type;
+            type.name = wire.number;
+            type.size = *wire.size;
+            require(wire.type.isEmpty() && faultsOf(type).isEmpty(), "Check the wire size or use its type's size.");
+        }
     }
     for (const auto& cable : p.cables) {
         claim(cable.id);
@@ -290,6 +296,7 @@ Project splitWire(Project p, const QUuid& id, Splice splice) {
     unlocked(first);
     Wire second = first;
     second.id = QUuid::createUuid();
+    second.core.clear();
     QString prefix = first.number.trimmed(); // W12 is followed by the next W
     while (!prefix.isEmpty() && prefix.back().isDigit()) prefix.chop(1);
     second.number = nextNumber(p, prefix);
@@ -319,6 +326,21 @@ AfterDeletion deleteDevice(Project p, const QUuid& id) {
     p.devices.removeIf([&](const Device& d) { return d.id == id; });
     checkProject(p);
     return {std::move(p), std::move(opened)};
+}
+
+Project deleteWires(Project p, const QSet<QUuid>& ids) {
+    for (const auto& w : p.wires) {
+        if (!ids.contains(w.id)) continue;
+        unlocked(w);
+        remember(p.numberCounters, w.number);
+    }
+    const auto gone = [&](const QUuid& id) { return ids.contains(id); };
+    for (auto& cable : p.cables) cable.cores.removeIf(gone);
+    for (auto& harness : p.harnesses) harness.wires.removeIf(gone);
+    p.labels.removeIf([&](const SignalName& label) { return ids.contains(label.anchor); });
+    p.wires.removeIf([&](const Wire& w) { return ids.contains(w.id); });
+    checkProject(p);
+    return p;
 }
 
 Project nameSignal(Project p, const QUuid& anchor, const QString& name) {

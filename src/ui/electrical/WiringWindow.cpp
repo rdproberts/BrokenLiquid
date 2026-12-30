@@ -1,6 +1,12 @@
 #include "assembly/AssemblyRebuild.h"
 #include "core/Settings.h"
 #include "electrical/WiringDocument.h"
+#include "electrical/ConnectionTable.h"
+#include "ui/electrical/ConnectionGrid.h"
+
+#include <QTimer>
+#include <QTableView>
+#include <spdlog/spdlog.h>
 #include "python/Host.h"
 #include "ui/CommandBar.h"
 #include "ui/CommandRegistry.h"
@@ -28,28 +34,14 @@ WiringDocument* wiring(DocumentView* view) {
 }
 
 QWidget* wiringPage(doc::DocumentBase* base, QWidget* parent) {
-    auto* page = new QLabel(parent);
-    page->setTextFormat(Qt::PlainText);
-    page->setAlignment(Qt::AlignCenter);
-    page->setWordWrap(true);
-    page->setMargin(44);
-    page->setFocusPolicy(Qt::StrongFocus);
-    auto* d = static_cast<WiringDocument*>(base);
-    const auto update = [page, d] {
-        QString text = d->project().devices.empty()
-                           ? MainWindow::tr("Choose Add Device on the Electrical tab to start your wiring project.")
-                           : MainWindow::tr("Select an item in the wiring tree to see its properties.");
-        if (!d->assemblyProblem().isEmpty()) text.prepend(d->assemblyProblem() + QStringLiteral("\n\n"));
-        page->setText(text);
-    };
-    QObject::connect(d, &doc::DocumentBase::modelChanged, page, update);
-    update();
-    return page;
+    return connectionGrid(*static_cast<WiringDocument*>(base), parent);
 }
 
 class WiringTree : public QSplitter {
 public:
     WiringTree() : QSplitter(Qt::Vertical), tree(new QTreeWidget), properties(new QPlainTextEdit) {
+        deferred.setSingleShot(true);
+        connect(&deferred, &QTimer::timeout, this, [this] { refresh(); });
         tree->setHeaderHidden(true);
         properties->setReadOnly(true);
         addWidget(tree);
@@ -67,7 +59,11 @@ public:
         disconnect(titleConnection);
         document = d;
         if (d) {
-            connection = connect(d, &doc::DocumentBase::modelChanged, this, [this] { refresh(); });
+            connection = connect(d, &doc::DocumentBase::modelChanged, this, [this] {
+                // Do not rebuild thousands of tree items between keystrokes in the table.
+                if (document->project().wires.size() > 500) deferred.start(300);
+                else refresh();
+            });
             titleConnection = connect(d, &doc::DocumentBase::titleChanged, this, [this] { refresh(); });
         }
         refresh();
@@ -159,6 +155,7 @@ private:
         if (same) tree->verticalScrollBar()->setValue(scrolled);
     }
 
+    QTimer deferred;
     QPointer<WiringDocument> document;
     QUuid shown; // whose items are in the tree
     QMetaObject::Connection connection, titleConnection;
@@ -166,6 +163,33 @@ private:
     QPlainTextEdit* properties;
 };
 } // namespace
+
+void MainWindow::runConnectionTableDemo() {
+    addDocument(python::newDocument(kElectricalType, nextTitle(kElectricalType), newDocumentUnits(), *m_partCache));
+    auto* d = wiring(activeView());
+    if (!d) return;
+    auto sheet = table::read("Wire,From,To,Colour,Size,Signal,Cable,Core,Harness,Note\n"
+                             "W1,J1.1,M1.U,RD,0.75,Drive,C1,1,Motor,Phase U\n"
+                             "W2,J1.2,M1.V,BU,0.75,Return,C1,2,Motor,Phase V\n"
+                             "W3,J1.1,J2.1,RD,0.5,Drive,,,Motor,Monitor\n");
+    auto result = table::preview(d->project(), sheet.mapped());
+    if (!result.issues.empty()) {
+        spdlog::error("demo connection-table: {}", result.issues.front().reason.toStdString());
+        return;
+    }
+    d->transact(tr("Import connections"), [&](Project& p) { p = result.project; return true; });
+    auto* view = activeView()->findChild<QTableView*>();
+    if (view && view->model()) {
+        auto* grid = view->model();
+        grid->setData(grid->index(0, table::Colour), QStringLiteral("bad colour"));
+        const bool marked = grid->index(0, table::Colour).data(Qt::BackgroundRole).isValid();
+        grid->setData(grid->index(0, table::Colour), QStringLiteral("GN"));
+        d->undo();
+        spdlog::info("demo connection-table: {} wires, {} devices, {} signals, error marked {}, undo {}",
+                     d->project().wires.size(), d->project().devices.size(), d->connections().groups.size(),
+                     marked, grid->index(0, table::Colour).data().toString().toStdString());
+    }
+}
 
 void MainWindow::registerElectrical() {
     registerDocumentView(kElectricalType, {wiringPage, {}, {}, {}});

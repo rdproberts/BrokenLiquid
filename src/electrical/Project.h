@@ -46,6 +46,8 @@ struct Wire {
     std::optional<WireColour> colour;
     bool locked = false;
     QString note;
+    std::optional<WireSize> size; // for a wire without a library type
+    QString core; // the printed core mark, independent of its order in a cable
 };
 
 struct Cable {
@@ -120,6 +122,8 @@ Project moveEnd(Project project, const QUuid& wire, WireEnd end, const QUuid& te
 // The second length gets the next number with the same letters in front.
 Project splitWire(Project project, const QUuid& wire, Splice splice = {});
 AfterDeletion deleteDevice(Project project, const QUuid& id);
+// Out of its cable and harness too. The number is not given again.
+Project deleteWires(Project project, const QSet<QUuid>& ids);
 Project nameSignal(Project project, const QUuid& anchor, const QString& name);
 
 nlohmann::json toJson(const Project& project);

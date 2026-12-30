@@ -178,7 +178,7 @@
         @{ Files = '^src/(render|app)/'; Areas = 'view' }
         @{ Files = '^src/ui/(DocumentView|MainWindowBench)\.'; Areas = 'app' }
         @{ Files = '^src/ui/board/'; Areas = 'board' }
-        @{ Files = '^src/ui/electrical/(CanvasPage|WiringWindow|SymbolEditor|SymbolCanvas|PinTableDialog)\.'; Areas = 'electrical' }
+        @{ Files = '^src/ui/electrical/(CanvasPage|WiringWindow|Connection(Grid|Import)|SymbolEditor|SymbolCanvas|PinTableDialog)\.'; Areas = 'electrical' }
         @{ Files = '^src/ui/(electrical/FittingPanel|StandardPartCommand)\.'; Areas = 'standard', 'electrical' }
         @{ Files = '^src/ui/'; Areas = @() }
 

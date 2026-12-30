@@ -187,6 +187,8 @@ nlohmann::json toJson(const Project& p) {
         json row{{"id", text(w.id)}, {"number", text(w.number)}, {"from", reference(w.from)}, {"to", reference(w.to)},
                  {"type", text(w.type)}, {"locked", w.locked}, {"note", text(w.note)}};
         if (w.colour) row["colour"] = text(codeOf(*w.colour));
+        if (w.size) row["size"] = sizeOf(*w.size);
+        if (!w.core.isEmpty()) row["core"] = text(w.core);
         return row;
     });
     j["cables"] = list(p.cables, [](const Cable& c) {
@@ -241,6 +243,8 @@ Project projectFrom(const nlohmann::json& j) {
     each(j, "wires", [&](const json& w) {
         p.wires.push_back(Wire{id(w, "id"), string(w, "number"), optionalId(w, "from"), optionalId(w, "to"),
                                string(w, "type"), colour(w, "colour"), value(w, "locked", false), string(w, "note")});
+        if (w.contains("size")) p.wires.back().size = readSize(w.at("size"));
+        p.wires.back().core = string(w, "core");
     });
     each(j, "cables", [&](const json& c) {
         p.cables.push_back(Cable{id(c, "id"), string(c, "tag"), string(c, "type"), idsFrom(c, "cores")});
