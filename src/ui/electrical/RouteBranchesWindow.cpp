@@ -2,8 +2,10 @@
 #include "doc/RouteBranches.h"
 #include "route/Path.h"
 #include "ui/CommandRegistry.h"
+#include "ui/DocumentView.h"
 #include "ui/FeatureTreePanel.h"
 #include "ui/MainWindow.h"
+#include "ui/electrical/RouteStrokes.h"
 
 #include <QComboBox>
 #include <QDialog>
@@ -14,7 +16,10 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QMessageBox>
+#include <QScopeGuard>
+#include <QSignalBlocker>
 #include <algorithm>
+#include <cmath>
 
 namespace bl::ui {
 
@@ -36,12 +41,12 @@ void MainWindow::updateRouteBranches() {
         refreshCommandSearch();
 }
 
-void MainWindow::editRouteBranches() {
+void MainWindow::editRouteBranches(QUuid edit) {
     auto* part = activeDocument();
     if (!part)
         return;
     const auto title = tr("Branches and Splices (Preview)");
-    const auto selected = m_tree->selectedFeature();
+    const auto selected = edit.isNull() ? m_tree->selectedFeature() : edit;
     QStringList names;
     QList<QUuid> ids;
     for (const auto& f : part->model().features) {
@@ -141,6 +146,81 @@ void MainWindow::editRouteBranches() {
     auto* note = new QLabel;
     note->setWordWrap(true);
     form->addRow(note);
+    // Where the chosen place is along its segment: from the junction when that slides.
+    const auto along = [&]() -> std::optional<route::Sample> {
+        const auto& s = source->segments.at(segment->currentIndex());
+        const auto path = built->paths.value(s.id);
+        const int op = action->currentIndex();
+        if (!path || (op != Pull && op != Divide && op != Slide && op != Splice))
+            return {};
+        const double part = position->value() / 100;
+        const bool back = op == Slide && s.nodes.back() == joint->currentData().toUuid();
+        return path->at((back ? 1 - part : part) * path->length);
+    };
+    bool placed = false; // the new point was typed in
+    auto* viewer = m_activeView->viewer();
+    const auto clear = qScopeGuard([viewer = QPointer(viewer)] {
+        if (viewer)
+            viewer->clearTemporary();
+    });
+    const auto pnt = [](const route::Vector& v) { return gp_Pnt(v.x(), v.y(), v.z()); };
+    // The chosen runs and places over the model, as their numbers alone say little.
+    const auto show = [&] {
+        const int op = action->currentIndex();
+        const auto at = along();
+        if (!placed && (op == Pull || op == Split)) {
+            const auto path = built->paths.value(source->segments.at(segment->currentIndex()).id);
+            const auto from = at ? *at : path->at(path->length / 2);
+            const auto up = std::abs(from.tangent.y()) < .9 ? route::Vector::UnitY() : route::Vector::UnitX();
+            const route::Vector away = (up - from.tangent * up.dot(from.tangent)).normalized();
+            const route::Vector to = from.point + away * (op == Pull ? 40. : 15.) +
+                                     (op == Pull ? route::Vector(from.tangent * 40) : route::Vector::Zero());
+            for (auto [field, value] : {std::pair{x, to.x()}, {y, to.y()}, {z, to.z()}}) {
+                const QSignalBlocker quiet(field);
+                field->setValue(value);
+            }
+        }
+        if (!viewer->isGlReady())
+            return;
+        const double unit = viewer->pixelSize();
+        Handle(RouteStrokes) draw = new RouteStrokes;
+        draw->strokes.reserve(3);
+        const auto run = [&](RouteStrokes::Stroke& stroke, QUuid id) {
+            const auto line = built->paths.value(id)->polyline(std::max(.01, unit * .35));
+            for (size_t i = 1; i < line.size(); ++i)
+                stroke.line(pnt(line[i - 1]), pnt(line[i]));
+        };
+        auto& chosen = draw->strokes.emplace_back(QColor(250, 187, 44), 5.f);
+        if (op != Remove && op != Add)
+            run(chosen, segment->currentData().toUuid());
+        if (op == Join)
+            run(draw->strokes.emplace_back(QColor(255, 90, 16), 5.f), other->currentData().toUuid());
+        auto& marks = draw->strokes.emplace_back(QColor(57, 206, 248), 3.f);
+        const auto mark = [&](QUuid node) {
+            if (built->nodes.contains(node))
+                marks.cross(built->nodes.value(node).at, 9 * unit);
+        };
+        if (op == Slide || op == Remove)
+            mark(joint->currentData().toUuid());
+        if (op == Add) {
+            mark(start->currentData().toUuid());
+            mark(end->currentData().toUuid());
+        }
+        if (at)
+            marks.cross(pnt(at->point), 6 * unit);
+        if (op == Pull || op == Split) {
+            const gp_Pnt to(x->value(), y->value(), z->value());
+            marks.cross(to, 9 * unit);
+            const auto& nodes = source->segments.at(segment->currentIndex()).nodes;
+            if (at)
+                marks.line(pnt(at->point), to);
+            else
+                for (auto tip : {nodes.front(), nodes.back()})
+                    marks.line(built->nodes.value(tip).at, to);
+        }
+        viewer->clearTemporary();
+        viewer->showTemporary(draw, false);
+    };
     const auto refresh = [&] {
         const int op = action->currentIndex();
         form->setRowVisible(joint, op == Slide || op == Remove);
@@ -176,14 +256,25 @@ void MainWindow::editRouteBranches() {
                                     : tr("Wire lengths follow the centreline. The estimate allows for a "
                                          "fixed offset in each bundle only."));
         dialog.adjustSize();
+        show();
     };
     connect(action, &QComboBox::currentIndexChanged, &dialog, refresh);
     connect(segment, &QComboBox::currentIndexChanged, &dialog, refresh);
+    for (auto* box : {other, joint, start, end})
+        connect(box, &QComboBox::currentIndexChanged, &dialog, show);
+    connect(position, &QDoubleSpinBox::valueChanged, &dialog, show);
+    for (auto* axis : {x, y, z})
+        connect(axis, &QDoubleSpinBox::valueChanged, &dialog, [&] {
+            placed = true;
+            show();
+        });
     auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
     form->addRow(buttons);
     connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
     connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
     refresh();
+    // Beside what it changes, not over it.
+    dialog.move(m_activeView->mapToGlobal(QPoint(std::max(0, m_activeView->width() - dialog.width() - 24), 24)));
     while (dialog.exec() == QDialog::Accepted) {
         auto g = *source;
         const auto s = segment->currentData().toUuid(), w = wire->currentData().toUuid();

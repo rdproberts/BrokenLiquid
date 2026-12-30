@@ -23,6 +23,7 @@ struct RouteDraft {
     doc::RouteSegment run;
     bool individual = false;
     QUuid editing;
+    std::shared_ptr<const doc::RouteDefaults> defaults; // of the part, which say whether the cable moves
 
     void open(const doc::PartModel& part, const doc::Feature& feature);
     void choose(const QString& type, int count = 1);

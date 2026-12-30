@@ -57,6 +57,7 @@ json routeJson(const RouteGraph& graph) {
         if (w.cut != route::CutOptions{}) item["cut"] = cutJson(w.cut);
         if (w.colour) item["colour"] = w.colour->name().toStdString();
         if (w.stripe) item["stripe"] = w.stripe->name().toStdString();
+        if (!w.colourCode.isEmpty()) item["colourCode"] = w.colourCode.toStdString();
         data["wires"].push_back(item);
     }
     for (const auto& n : graph.nodes) {
@@ -109,6 +110,7 @@ std::shared_ptr<const RouteGraph> readRoute(const json& data) {
         if (item.contains("cut")) w.cut = readCut(item.at("cut"));
         if (item.contains("colour")) w.colour = QColor(text(item.at("colour")));
         if (item.contains("stripe")) w.stripe = QColor(text(item.at("stripe")));
+        if (item.contains("colourCode")) w.colourCode = text(item.at("colourCode"));
     }
     for (const auto& item : data.at("nodes")) {
         auto& n = graph->nodes.emplace_back();

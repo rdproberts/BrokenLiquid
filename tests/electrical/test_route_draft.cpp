@@ -123,6 +123,22 @@ TEST(RouteDraft, NewHarnessFollowsItsConnector) {
     EXPECT_EQ(doc.model().components.size(), 1u);
 }
 
+TEST(RouteDraft, KeepsCutsAndBendsAsAMovingCable) {
+    RouteDraft d;
+    d.choose("UL 1007 24 AWG", 2);
+    d.wires[1].cut.end = 12;
+    d.choose("YSLY-OZ 2 x 0.5 mm²", 3);
+    EXPECT_EQ(d.wires[1].cut.end, 12);
+    EXPECT_FALSE(d.wires[2].cut.end);
+    const auto still = d.radius();
+    auto moving = std::make_shared<doc::RouteDefaults>();
+    moving->harness.moving = true;
+    d.defaults = moving;
+    d.measureBundle();
+    EXPECT_GT(d.radius(), still);
+    EXPECT_NEAR(d.radius(), d.wires.front().movingBend, 1e-9);
+}
+
 TEST(RouteDraft, ThirtyPreviews) {
     auto d = bench::cableDraft();
     EXPECT_TRUE(bench::moveCablePoint(d));

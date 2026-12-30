@@ -41,7 +41,10 @@ doc::RouteWire routeWire(const QString& name, std::optional<electrical::WireColo
     wire.diameter = *sheet->diameter;
     if (sheet->fixedBend)
         wire.fixedBend = sheet->fixedBend->mm(wire.diameter);
+    if (sheet->movingBend)
+        wire.movingBend = sheet->movingBend->mm(wire.diameter);
     if (colour) {
+        wire.colourCode = electrical::codeOf(*colour);
         wire.colour = QColor::fromRgb(electrical::rgbOf(colour->main));
         if (colour->second)
             wire.stripe = QColor::fromRgb(electrical::rgbOf(*colour->second));
@@ -54,6 +57,7 @@ void RouteDraft::open(const doc::PartModel& part, const doc::Feature& feature) {
         refuse(QObject::tr("Choose a single run to edit."));
     const auto& graph = *feature.route;
     editing = feature.id;
+    defaults = part.routeDefaults;
     individual = graph.individual;
     wires = graph.wires;
     run = graph.segments.front();
@@ -81,7 +85,7 @@ void RouteDraft::measureBundle() {
     m_minimum = 0;
     for (const auto& w : wires) {
         diameters.push_back(w.diameter);
-        m_minimum = std::max(m_minimum, w.fixedBend);
+        m_minimum = std::max(m_minimum, doc::requiredBend(w, doc::cutOf(w, defaults.get())));
     }
     m_diameter = route::bundleDiameter(diameters);
 }
@@ -91,8 +95,11 @@ void RouteDraft::choose(const QString& type, int count) {
         refuse(QObject::tr("Choose at least one wire."));
     const auto wire = routeWire(type);
     std::vector<doc::RouteWire> selected(count, wire);
-    for (size_t i = 0; i < selected.size(); ++i)
+    for (size_t i = 0; i < selected.size(); ++i) {
         selected[i].id = i < wires.size() ? wires[i].id : QUuid::createUuid();
+        if (i < wires.size())
+            selected[i].cut = wires[i].cut;
+    }
     wires = std::move(selected);
     measureBundle();
 }
@@ -105,6 +112,7 @@ void RouteDraft::colour(const QString& code) {
         const auto choice = routeWire(w.name, colour);
         w.colour = choice.colour;
         w.stripe = choice.stripe;
+        w.colourCode = choice.colourCode;
     }
 }
 

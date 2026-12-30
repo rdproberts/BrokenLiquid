@@ -95,8 +95,8 @@ ByLength addPartLengths(const Component& c, const std::vector<QUuid>& path, std:
         if (!f.routed || !f.route) continue;
         for (const auto& wire : f.route->wires) {
             auto type = wire.name.isEmpty() ? QObject::tr("Wire") : wire.name;
-            if (wire.colour) type += " " + wire.colour->name();
-            if (wire.stripe) type += "/" + wire.stripe->name();
+            if (!wire.colourCode.isEmpty()) type += " " + wire.colourCode;
+            else if (wire.colour) type += " " + wire.colour->name() + (wire.stripe ? "/" + wire.stripe->name() : QString());
             addLength({type, QObject::tr("Cut wire or cable"), f.routed->cuts.value(wire.id).cutLength},
                       items, index, path);
             routed = true;

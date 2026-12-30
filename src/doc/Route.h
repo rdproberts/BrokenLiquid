@@ -37,6 +37,7 @@ struct RouteWire {
     QString name, source; // snapshot of the library entry
     double diameter = 0, fixedBend = 0;
     std::optional<QColor> colour, stripe;
+    QString colourCode; // "GNYE", for lists
     route::CutOptions cut;
     double movingBend = 0;
 };
@@ -91,8 +92,17 @@ QString locateRouteNode(RouteNode& node, const std::vector<BuiltConnection>& con
                         const gp_Trsf& placement = {});
 void buildRoute(Feature& feature, BuildState& state, const RouteDefaults* defaults = nullptr);
 
+// The settings that hold for a wire, whose two ends add `start` and `end` where nothing else is said.
+route::Cut cutOf(const RouteWire& wire, const RouteDefaults* defaults, double start = 0, double end = 0);
+// The least radius by the wire's data, 0 unknown.
+double requiredBend(const RouteWire& wire, const route::Cut& cut);
+
 class Document;
-void setRouteCuts(Document& document, const RouteDefaults& defaults);
+struct WireCutEdit {
+    QUuid feature, wire;
+    route::CutOptions options;
+};
+void setRouteCuts(Document& document, const RouteDefaults& defaults, const std::vector<WireCutEdit>& wires = {});
 void setWireCut(Document& document, QUuid feature, QUuid wire, const route::CutOptions& options);
 
 } // namespace bl::doc

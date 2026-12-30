@@ -80,9 +80,10 @@ void MainWindow::editRouteCuts() {
 
     struct Row {
         QUuid feature, wire;
-        route::CutOptions options;
+        route::CutOptions options, saved;
     };
-    std::vector<Row> rows{{{}, {}, project ? project->project().cuts : defaults.harness}};
+    std::vector<Row> rows{{{}, {}, project ? project->project().cuts : defaults.harness, {}}};
+    rows.front().saved = rows.front().options;
     auto* table = new QTableWidget(1, 10);
     layout->addWidget(table);
     table->setEditTriggers(QAbstractItemView::NoEditTriggers);
@@ -95,7 +96,7 @@ void MainWindow::editRouteCuts() {
     };
     cell(0, 0, project ? tr("Project") : tr("Harness"));
     int selected = 0;
-    const auto length = [&](double mm) { return QString::number(mm / factor, 'g', 8) + " " + symbol; };
+    const auto length = [&](double mm) { return QString::fromStdString(units::formatLength(mm, units)); };
     if (part) {
         for (const auto& f : part->model().features) {
             if (!f.routed)
@@ -106,7 +107,7 @@ void MainWindow::editRouteCuts() {
                 const int i = table->rowCount();
                 table->insertRow(i);
                 const auto c = f.routed->cuts.value(w.id);
-                rows.push_back({f.id, w.id, w.cut});
+                rows.push_back({f.id, w.id, w.cut, w.cut});
                 cell(i, 0, f.name);
                 cell(i, 1, w.name);
                 cell(i, 2, length(c.length));
@@ -138,7 +139,7 @@ void MainWindow::editRouteCuts() {
     if (project)
         table->setFixedHeight(table->horizontalHeader()->height() + table->rowHeight(0) + 30);
     auto* note =
-        new QLabel(tr("Select one row. Tick a box to override the inherited value. Both ends are added "
+        new QLabel(tr("Tick a box to override the inherited value of the selected row. Changed rows turn bold. Both ends are added "
                       "before slack, then each cut rounds up. The initial 2% for handling and 1 mm step "
                       "are estimates. Check the pin allowances and bend data before cutting."));
     note->setWordWrap(true);
@@ -151,7 +152,7 @@ void MainWindow::editRouteCuts() {
     for (int i = 0; i < 4; ++i) {
         checks[i] = new QCheckBox(labels[i]);
         auto* size = sizes[i] = new QDoubleSpinBox;
-        size->setDecimals(8);
+        size->setDecimals(4);
         size->setRange(0, 1e7);
         size->setSuffix(i == 2 ? tr(" %") : " " + symbol);
         form->addRow(checks[i], size);
@@ -161,7 +162,36 @@ void MainWindow::editRouteCuts() {
     mode->addItems({tr("Inherit"), tr("Fixed"), tr("Moving")});
     form->addRow(tr("Bend check"), mode);
     const auto gain = [&](int i) { return i == 2 ? 1. : factor; };
-    connect(table, &QTableWidget::currentCellChanged, &dialog, [&](int row) {
+    // What the fields say belongs to the row they were filled from.
+    const auto take = [&](int row) {
+        if (row < 0)
+            return;
+        route::CutOptions o;
+        std::optional<double>* fields[] = {&o.start, &o.end, &o.slack, &o.step};
+        const std::optional<double> before[] = {rows[row].options.start, rows[row].options.end, rows[row].options.slack,
+                                                rows[row].options.step};
+        for (int i = 0; i < 4; ++i) {
+            if (!checks[i]->isChecked())
+                continue;
+            *fields[i] = sizes[i]->value() * gain(i);
+            // The field rounds: an untouched value stays as it was.
+            if (before[i] && std::abs(*before[i] - **fields[i]) < 6e-5 * gain(i))
+                *fields[i] = before[i];
+        }
+        if (mode->currentIndex())
+            o.moving = mode->currentIndex() == 2;
+        rows[row].options = o;
+        for (int i = 0; i < 2; ++i)
+            if (auto* item = table->item(row, i)) {
+                auto font = item->font();
+                font.setBold(o != rows[row].saved);
+                item->setFont(font);
+            }
+    };
+    connect(table, &QTableWidget::currentCellChanged, &dialog, [&](int row, int, int from) {
+        if (row == from)
+            return;
+        take(from);
         if (row < 0)
             return;
         const auto& r = rows[row];
@@ -169,15 +199,14 @@ void MainWindow::editRouteCuts() {
         const auto c =
             row ? part->model().feature(r.feature)->routed->cuts.value(r.wire).settings : inherited;
         const bool set[] = {bool(o.start), bool(o.end), bool(o.slack), bool(o.step)};
-        const double values[] = {c.start, c.end, c.slack, c.step};
+        const double values[] = {o.start.value_or(c.start), o.end.value_or(c.end), o.slack.value_or(c.slack),
+                                 o.step.value_or(c.step)};
         for (int i = 0; i < 4; ++i) {
             checks[i]->setChecked(set[i]);
             sizes[i]->setEnabled(set[i]);
             sizes[i]->setValue(values[i] / gain(i));
         }
         mode->setCurrentIndex(o.moving ? (*o.moving ? 2 : 1) : 0);
-        if (part)
-            source->setEnabled(!row);
     });
     table->setCurrentCell(selected, 0);
     auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
@@ -186,32 +215,27 @@ void MainWindow::editRouteCuts() {
     connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
     dialog.resize(920, project ? 360 : 510);
     while (dialog.exec() == QDialog::Accepted) {
-        const auto& row = rows.at(table->currentRow());
-        route::CutOptions o;
-        std::optional<double>* fields[] = {&o.start, &o.end, &o.slack, &o.step};
-        for (int i = 0; i < 4; ++i) {
-            if (checks[i]->isChecked())
-                *fields[i] = sizes[i]->value() * gain(i);
-        }
-        if (mode->currentIndex())
-            o.moving = mode->currentIndex() == 2;
+        take(table->currentRow());
         try {
-            route::Cut{}.apply(o);
+            for (const auto& row : rows)
+                route::Cut{}.apply(row.options);
             if (project) {
                 project->transact(tr("Wire cut defaults"), [&](electrical::Project& p) {
-                    p.cuts = o;
+                    p.cuts = rows.front().options;
                     return true;
                 });
-            } else if (!row.wire.isNull()) {
-                doc::setWireCut(*part, row.feature, row.wire, o);
             } else {
-                defaults.harness = o;
+                defaults.harness = rows.front().options;
                 if (source->currentIndex()) {
                     auto* d = source->currentData().value<WiringDocument*>();
                     defaults.project = d ? d->project().id : QUuid{};
                     defaults.snapshot = d ? d->project().cuts : route::CutOptions{};
                 }
-                doc::setRouteCuts(*part, defaults);
+                std::vector<doc::WireCutEdit> edits;
+                for (const auto& row : rows)
+                    if (!row.wire.isNull() && row.options != row.saved)
+                        edits.push_back({row.feature, row.wire, row.options});
+                doc::setRouteCuts(*part, defaults, edits);
             }
             return;
         } catch (const std::exception& e) {

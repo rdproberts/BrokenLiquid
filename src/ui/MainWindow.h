@@ -403,7 +403,7 @@ private:
     void registerBoardImport();
     void registerRouteBranches();
     void updateRouteBranches();
-    void editRouteBranches();
+    void editRouteBranches(QUuid edit = {});
     void housingFeature(bool bosses, QUuid edit = {});
     void updateBoardImport();
     void boardFromFile(bool insert);

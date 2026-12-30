@@ -1,14 +1,11 @@
 #include "ui/electrical/RouteCommand.h"
+#include "ui/electrical/RouteStrokes.h"
 
 #include "ui/CommandRegistry.h"
 #include "ui/DocumentView.h"
 #include "ui/MainWindow.h"
 #include "ui/PropertyPanel.h"
 
-#include <Graphic3d_ArrayOfSegments.hxx>
-#include <Graphic3d_AspectLine3d.hxx>
-#include <Graphic3d_Group.hxx>
-#include <Prs3d_Presentation.hxx>
 #include <QApplication>
 #include <QCheckBox>
 #include <QComboBox>
@@ -29,51 +26,9 @@
 namespace bl::ui {
 namespace {
 using Kind = doc::RouteNode::Kind;
-const gp_Dir axes[] = {gp::DX(), gp::DY(), gp::DZ()};
 gp_Pnt point(const route::Vector& p) {
     return {p.x(), p.y(), p.z()};
 }
-Quantity_Color ink(QColor c) {
-    return {c.redF(), c.greenF(), c.blueF(), Quantity_TOC_sRGB};
-}
-
-// A single temporary presentation. Never make or tessellate a solid while dragging.
-class CablePreview : public AIS_InteractiveObject {
-    DEFINE_STANDARD_RTTI_INLINE(CablePreview, AIS_InteractiveObject)
-public:
-    struct Stroke {
-        QColor colour;
-        float width;
-        std::vector<gp_Pnt> lines;
-        void line(gp_Pnt a, gp_Pnt b) {
-            lines.push_back(a);
-            lines.push_back(b);
-        }
-        void cross(gp_Pnt p, double r) {
-            for (const auto& axis : axes)
-                line(p.Translated(gp_Vec(axis) * r), p.Translated(gp_Vec(axis) * -r));
-        }
-    };
-    std::vector<Stroke> strokes;
-    bool AcceptDisplayMode(int mode) const override { return mode == 0; }
-
-private:
-    void Compute(const Handle(PrsMgr_PresentationManager) &, const Handle(Prs3d_Presentation) & prs,
-                 int) override {
-        for (const auto& s : strokes) {
-            if (s.lines.empty())
-                continue;
-            Handle(Graphic3d_ArrayOfSegments) lines = new Graphic3d_ArrayOfSegments(int(s.lines.size()));
-            for (const auto& p : s.lines)
-                lines->AddVertex(p);
-            auto group = prs->NewGroup();
-            group->SetGroupPrimitivesAspect(
-                new Graphic3d_AspectLine3d(ink(s.colour), Aspect_TOL_SOLID, s.width));
-            group->AddPrimitiveArray(lines);
-        }
-    }
-    void ComputeSelection(const Handle(SelectMgr_Selection) &, int) override {}
-};
 } // namespace
 
 RouteCommand::RouteCommand(CommandHost& host, QUuid edit, assembly::AssemblyDocument* assembly, QUuid owner)
@@ -85,6 +40,8 @@ const assembly::Component* RouteCommand::owner() const {
 
 void RouteCommand::start() {
     auto* d = m_host.activeDocument();
+    if (d)
+        m_draft.defaults = d->model().routeDefaults;
     if (!m_edit.isNull())
         m_draft.open(d->model(), *d->model().feature(m_edit));
     else
@@ -149,6 +106,7 @@ void RouteCommand::buildPanel() {
                 for (size_t i = 0; i < std::min(saved.size(), m_draft.wires.size()); ++i) {
                     m_draft.wires[i].colour = saved[i].colour;
                     m_draft.wires[i].stripe = saved[i].stripe;
+                    m_draft.wires[i].colourCode = saved[i].colourCode;
                 }
             } else {
                 const int supplied = m_edit.isNull() ? 0 : 1;
@@ -288,7 +246,7 @@ void RouteCommand::preview(const Pick* hover) {
         return;
     const double unit = m_viewer->pixelSize();
     m_viewer->clearTemporary();
-    Handle(CablePreview) draw = new CablePreview;
+    Handle(RouteStrokes) draw = new RouteStrokes;
     auto& lines = draw->strokes;
     lines.reserve(10);
     auto& targets = lines.emplace_back(QColor(197, 77, 164), 2.f);
@@ -337,7 +295,7 @@ void RouteCommand::preview(const Pick* hover) {
         const auto centre = m_draft.points[row].node.at;
         const QColor colours[] = {QColor(238, 72, 68), QColor(68, 202, 88), QColor(68, 130, 248)};
         for (int i = 0; i < 3; ++i) {
-            const auto axis = gp_Vec(axes[i]);
+            const auto axis = gp_Vec(routeAxes[i]);
             const auto tip = centre.Translated(axis * unit * 45);
             m_arrows.push_back(tip);
             auto& arrow = lines.emplace_back(colours[i], 2.5f);
@@ -345,7 +303,7 @@ void RouteCommand::preview(const Pick* hover) {
             for (int j = 0; j < 3; ++j)
                 if (j != i) {
                     for (int sign : {-1, 1})
-                        arrow.line(tip, tip.Translated((axis * -9 + gp_Vec(axes[j]) * 4 * sign) * unit));
+                        arrow.line(tip, tip.Translated((axis * -9 + gp_Vec(routeAxes[j]) * 4 * sign) * unit));
                 }
         }
     }
@@ -463,7 +421,7 @@ void RouteCommand::mouseMove(QMouseEvent* e) {
     m_dragging = true;
     auto at = m_origin;
     if (m_axis >= 0) {
-        const gp_Vec axis(axes[m_axis]);
+        const gp_Vec axis(routeAxes[m_axis]);
         const auto step = m_viewer->toWidget(m_origin.Translated(axis)) - m_viewer->toWidget(m_origin);
         const double norm = QPointF::dotProduct(step, step);
         if (norm < 1e-12)
@@ -589,8 +547,12 @@ void MainWindow::startRouteCable(QUuid edit) {
         return;
     if (!edit.isNull()) {
         auto* f = activeDocument()->model().feature(edit);
-        if (!f || !f->route || f->route->wires.empty() || f->route->segments.size() != 1) {
-            refuse(tr("Choose one cable run to edit."));
+        if (!f || !f->route || f->route->wires.empty() || f->route->segments.empty()) {
+            refuse(tr("Choose a route to edit."));
+            return;
+        }
+        if (f->route->segments.size() > 1) {
+            editRouteBranches(edit);
             return;
         }
     }

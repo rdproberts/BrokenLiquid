@@ -243,9 +243,9 @@ void MainWindow::showElectrical() {
     const bool connections = assembly && std::ranges::any_of(assembly->model().components, [](const auto& c) {
         return c.part && !c.suppressed && (!c.part->connections.empty() || c.part->routeCount);
     });
-    const bool offer = d || harness || connections || Settings::global().get<bool>("ui.previewElectrical", false);
+    const bool offer = d || Settings::global().get<bool>("ui.previewElectrical", false);
     auto* route = m_registry->action("electrical.route");
-    route->setVisible(offer);
+    route->setVisible(offer || harness || connections); // the tab itself stays as chosen in Options
     route->setEnabled(part || activeAssembly());
     auto* create = m_registry->action(QStringLiteral("file.new.electrical"));
     const bool changed = create->isVisible() != offer;

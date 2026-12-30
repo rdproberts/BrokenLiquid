@@ -250,6 +250,7 @@ void addRouteWire(RouteGraph& graph, RouteWire wire, QUuid from, QUuid to, const
         auto& segment = graph.segments.emplace_back();
         segment.nodes = {from, to};
         segment.smooth = false;
+        graph.individual = false;
         path.push_back(segment.id);
     }
     auto at = from;
