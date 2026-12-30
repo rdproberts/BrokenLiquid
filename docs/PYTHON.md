@@ -351,6 +351,7 @@ with any Python: `pip install --target "%APPDATA%\BrokenLiquid\python" <package>
 - `add_library(folder, name="") -> Library`: Adds a folder of components to the list, and returns it. A folder that is none yet becomes an empty one with this name. It is found again when it is moved nearby.
 - `appearance_presets() -> dict`: Built-in and user appearances by name.
 - `auto_drawing(source, standard='ISO', sheet=None) -> Drawing`: A finished drawing of a saved part or assembly.
+- `bus_signals(name) -> list[str]`: The signals a bus's name stands for: D[0..7] is D0 to D7, D[7..0] the same from the other end, I2C{SDA SCL} is I2C.SDA and I2C.SCL, and commas put several together. Any other name stands for itself.
 - `commands() -> list`: The ids run_command() takes.
 - `documents() -> list`: Every open document.
 - `electrical_parts() -> list`: Electrical standard parts and their presets in order. Sizes are in mm and wire areas in mm². The source names the catalogue dimensions. Other values are estimates for layout.
@@ -370,10 +371,13 @@ with any Python: `pip install --target "%APPDATA%\BrokenLiquid\python" <package>
 - `run_command(id)`: Runs a command of the window, such as "view.fit"; commands() lists them.
 - `save_appearance(name, value)`: Save a named appearance in the local preset library.
 - `selection() -> list`: The faces and edges picked in the active document.
+- `set_supplies(supplies: list[tuple[str, str]] | None)`: Keeps another list of supplies: (name, symbol) for each, in this order. None: the usual ones again.
 - `slicers() -> list[str]`: Names of the programs this computer opens 3MF files with, for send_to_slicer(). Those that call themselves slicers come first; others can be viewers or anything else that was chosen for such a file once. An empty name selects the system default.
 - `standard_parts() -> list`: The standard parts Assembly.insert_standard() makes: a list of {"standard", "name", "sizes", "has_length"}.
 - `standard_symbols() -> dict`: The symbols for circuits that come with the program: their names and titles.
 - `status(text)`: Shows a text in the status bar.
+- `supplies() -> list[tuple[str, str]]`: Your list of supplies to place: (name, symbol).
+- `supply_symbols() -> dict`: The symbols a supply can have, those of your libraries among them: their names and titles.
 - `symbol_from_pins(name, pins: collections.abc.Iterable, *, prefix='U', supply_apart=False)`: Makes a symbol from the pins of a data sheet, and returns it as a dictionary like a symbol file. Each pin is (number, name, kind, unit) or a dictionary with these keys; kind and unit may be left out, and a number may be a range such as "1-8". Supplies go to the top, grounds to the bottom, inputs to the left and outputs to the right, buses together. page.place() takes it, and LibraryPart(name, symbol=...).save() keeps it in a library. supply_apart: the supply and ground pins become a unit of their own, to be placed apart from the others.
 
 ### Document
@@ -907,15 +911,21 @@ A circuit board document. A preview: its file format may still change.
 - `copper_layers`: From the top: "top-copper", "inner-1", ..., "bottom-copper".
 - `doubled_references`: References that several components have.
 - `footprints`: The names of the footprints this board has copies of.
+- `form`: The sketches of the board as a part, for its equations, dimensions and links: board.form.set_value("Outline.D1", 60), board.form.equations = {...}. It takes no solids.
+- `holes`: The holes in the outline, in the order they were drawn.
+- `keep_outs`
 - `list_not_fitted` (can be set): Whether the parts list has the parts that are not fitted, in rows of their own at the end.
 - `nets`: What is connected with what, by name.
 - `open_connections`: What still has to be joined: the shortest lines that would close every net, between placed components.
 - `open_pins`: Pins with nothing on them that are not marked with no_connect(): a list of (reference, pin number).
 - `origin` (can be set): Where the coordinates and the grid shown in the window begin, (x, y) in mm. Places in scripts are not counted from it.
+- `outline`: The sketch with the edge of the board, its cut-outs and its holes, or None. Draw and dimension it with the functions of a sketch: the outer closed line is the edge, circles and slots in it are holes, other closed lines cut-outs.
+- `outline_points`: The edge of the board and then its cut-outs, as lists of corners (x, y) in mm to the nanometre: arcs as short straight pieces within half a micrometre, the same on every computer. Empty while the edge does not close.
+- `outside`: What is not wholly on the board any more, in words: parts by their pads, tracks and vias.
 - `pages`: The pages in their order, those of blocks among them.
 - `parts_columns` (can be set): What tables on pages and exported files show, in this order: the words of parts_list(), "page", or the name of a field such as "Tolerance".
 - `placements`: The components that are on the board, in the order they are drawn.
-- `problems`: What is drawn but cannot mean anything, in words.
+- `problems`: What is drawn but cannot mean anything, in the circuit and in the outline, and what is not on the board, in words.
 - `rules`: The rules and net classes of this design.
 - `sheet_standard` (can be set): Of the borders and title blocks of all pages: "ISO" or "ANSI".
 - `symbol_style` (can be set): How all symbols are drawn: "IEC" or "ANSI".
@@ -925,10 +935,12 @@ A circuit board document. A preview: its file format may still change.
 - `vias`
 - `waiting`: The components that are not on the board yet, by reference.
 - `add_footprint(footprint: dict) -> str`: Takes a footprint into the board, in place of one with its name, and returns the name. footprint: a dictionary like a footprint file, with "name" and "pads"; each pad has a "number", a "shape" (circle, rectangle, rounded, obround or polygon), "at" and "size" in mm (of a circle one number, its diameter), and may have "angle", "hole" and "corner".
+- `add_keep_out(outline=None, *, name="", tracks=True, vias=True, areas=True, parts=True, side='both', layers: list[str] | None=None, height=0.0) -> BoardKeepOut`: Adds a keep-out with its lines from anything set_outline() takes, and what it keeps out there. With height, parts up to that many mm may stand there: for a height limit alone give tracks=False, vias=False, areas=False. layers: for only some of copper_layers.
 - `add_page(name="") -> BoardPage`: Adds an empty page at the end, with the paper of the one before it.
 - `area(net, outline: list[object], *, layer='top-copper', distance=0.0, narrowest=0.2, pads='spokes', order=0) -> BoardArea`: Adds an area of copper with its corners and settings. It is not filled yet, so it joins nothing. distance: at least, from other nets; narrowest: of copper that may be left; pads: joined with "spokes", "solid" or "none"; of two areas that meet the one with the higher order goes first.
 - `component(reference) -> BoardComponent`
 - `export_parts_list(path, columns: list[str] | None=None)`: Saves the parts list as a CSV file for spreadsheets, with the columns of parts_columns or these.
+- `hole(name) -> BoardHole`
 - `net(name) -> Net`
 - `number_components(new_only=False, *, order=None, first=None, page_starts=None, preview=False) -> list[tuple[BoardComponent, str, str]]`: Gives the components their references again by where they stand, and returns what changed: a list of (component, before, after). Connections and the layout stay. Locked ones and names such as "MAINS" are kept. new_only: only those placed since the last time, without a number, or doubled. order: "rows" or "columns". page_starts: {page: first number}, or True for 101, 201 and so on. The board remembers these. preview: changes nothing.
 - `page(which) -> BoardPage`: A page by its number, from 1, or by its name.
@@ -936,8 +948,12 @@ A circuit board document. A preview: its file format may still change.
 - `parts_list_problems() -> list[str]`: What to look at before parts are bought, in words: one part number for different things, or rows that look the same.
 - `place(reference, at, *, angle=0.0, side='top') -> PlacedPart`: Puts a component on the board, or moves it there. angle: degrees, counter-clockwise as seen from above. On the bottom it is mirrored left to right before it is turned.
 - `placement(reference) -> PlacedPart`
+- `rename_bus(name, to, *, join=False, preview=False) -> list`: The same for all signals of a bus: to is a name with as many signals, or another stem ("Q" for D[0..7]).
+- `rename_net(name, to, *, join=False, preview=False) -> list`: Gives a net another name wherever it is written, and returns these places: (page, kind, before, now). It stays the same net, with its tracks and its class. A net without a name of its own gets a label. Raises an error when another net has that name, unless join=True. preview: only says what would change.
 - `set_copper_layers(count)`: Gives the board that many layers, with usual thicknesses that add up to 1.6 mm.
+- `set_outline(source=None) -> Sketch`: Gives the board another outline and returns its sketch. source: a sketch or a flat face of a part, a list of corners (x, y) in mm, the path of a DXF file or of a board file, whose keep-outs come along; None: an empty sketch to draw in. Holes at the same place keep their names.
 - `set_parts(components, **filters)`: Changes several components at once, as one undo step: set_parts(row["components"], part_number="CT-100N", maker="Contoso"). Takes value, part_number, maker, alternatives, footprint, do_not_fit, locked, and fields={"Tolerance": "1%"}.
+- `set_rectangle(width, height, *, radius=0.0, hole=0.0, inset=None) -> Sketch`: Gives the board a rectangle as its outline, its lower left corner at (0, 0), and returns the sketch, all dimensioned. radius: of the corners; hole: the diameter of a hole in each corner, inset mm from both edges.
 - `track(net, points: list[object], *, layer='top-copper', width=None, over=None) -> list[BoardTrack]`: Draws a track through the places given, straight from each to the next, and returns its pieces. With two places and over, a third place on the way, it is an arc. Without a width it has the usual one of its net's class on the layer. It is drawn as it is asked for: nothing checks distances yet.
 - `via(net, at, *, size=None, hole=None) -> BoardVia`: Place a through via. Omitted diameter and hole follow the top copper rules for its net.
 
@@ -977,6 +993,34 @@ A part of a board's circuit.
 - `swap(unit, other: BoardComponent, other_unit)`: Lets two pieces with the same pins change places: two gates of one component, or of two of a kind. The wires stay where they are. One that is not placed yet takes the other's place.
 - `turn(turns=1, *, unit=1)`: Turns it where it is, by quarter turns counter-clockwise.
 
+### BoardHole
+
+A hole of the board itself, such as one for a screw: a circle or a slot in the outline.
+
+- `at`: Its middle: (x, y) in mm.
+- `ends`: Between which places the tool goes for a slot. For a round hole both are its middle.
+- `name` (can be set)
+- `plated` (can be set): Whether there is copper on its wall.
+- `size` (can be set): Its diameter in mm, or how wide a slot is. A dimension in the outline that sets it changes with it.
+- `remove()`: Takes its lines out of the outline.
+
+### BoardKeepOut
+
+A part of the board where some things may not be, or parts only up to a height.
+
+- `areas` (can be set): Whether copper areas are kept out.
+- `height` (can be set): Parts up to this height in mm may stand there after all. 0: none.
+- `layers` (can be set): The copper it is for; the outer layers also stand for their side of the board. An empty list: all of it.
+- `locked` (can be set): Whether the window leaves it as it is.
+- `name` (can be set): Also the name of its sketch. When another sketch has it, it gets a number.
+- `outline`: Its corners as worked out from the sketch, with arcs in short straight pieces. Empty while the sketch does not close.
+- `parts` (can be set): Whether parts are kept out. See `height`.
+- `side` (can be set): "top", "bottom" or "both"; "inner" when it is only for layers inside the board.
+- `sketch`: Its lines, to be drawn and dimensioned with the functions of a sketch.
+- `tracks` (can be set): Whether tracks are kept out.
+- `vias` (can be set): Whether vias are kept out.
+- `remove()`: Takes it and its sketch off the board.
+
 ### BoardPad
 
 A pad of a placed component, as it was when asked for.
@@ -990,21 +1034,24 @@ A pad of a placed component, as it was when asked for.
 
 A page of a board's circuit. Places are (x, y) in mm from the lower left corner, rounded to the grid of 2.54 mm that all symbols and wires stand on.
 
+- `marks`: The labels, supplies and "not connected" marks on it.
 - `name` (can be set)
 - `number` (can be set): Its place among the pages, from 1. Set it to move the page there.
 - `paper` (can be set): "A3", "ANSI B" ...
 - `portrait` (can be set)
+- `bus(*args, name="", everywhere=True) -> PageMark | None`: Draws a bus, a thick line for several signals, through these places, e.g. page.bus((50, 20), (50, 60), name='D[0..7]'), and returns the PageMark of its name. Wires are not joined to it by touching it: they get the name of a signal, as join_bus() does.
 - `copy(components: list[BoardComponent], by) -> list[BoardComponent]`: Copies components of one page, of this board or another, to this page, moved by (x, y). They get the next free references.
 - `export(path)`: Saves the page with its border and title block as an .svg file.
+- `join_bus(bus, component: BoardComponent, start=None, *, pins=None, signals: list[str]=[], reverse=False) -> list`: Joins a bus to the pins of a component, each by a wire with the name of its signal. bus: its name, or the PageMark. start: one of the pins; the others are found by name (SDA with I2C.SDA), by number (D0 to D7 with A8 to A15) or by their place. pins: all of them, in the order of the signals. reverse: the other way round. signals: only these. Pins in use are left alone. Returns a list of (signal, pin, why it was left alone or "").
 - `junction(at)`: Joins the wires that cross there.
-- `label(text, at)`: Names the wire there. Wires of one name are one net, on other pages too.
-- `no_connect(at)`: Marks the pin there as open on purpose.
+- `label(text, at, *, everywhere=True, turns=None, join=False) -> PageMark`: Names the wire or pin there: at is (x, y) or a pin such as "R1.2". Wires of one name are one net, on other pages too; with everywhere=False on this page alone, and the net is called "Page 1/SDA" then. A name with several signals, such as D[0..7] or I2C{SDA SCL}, belongs on a bus. turns: the way it is written, in quarter turns; without it away from the wire's end. Raises an error when it would join two nets that have names already, unless join=True. Returns the PageMark.
+- `no_connect(at) -> PageMark`: Marks a pin as open on purpose: (x, y), or "U1.4". One that is connected raises an error.
 - `place(part, at, *, reference="", value="", footprint="", turns=0, mirrored=False, unit=0) -> BoardComponent`: Places a new component and returns it. part is one of a library, from find_parts() or library_part(), the name of a symbol from standard_symbols(), or a symbol as a dictionary, as symbol_from_pins() makes. The board gets a copy of everything the part is made of. Without a reference it gets the next free one (R1, R2, ...). turns: quarter turns counter-clockwise. component.pins says where its pins are then. A component drawn in several units: give the one placed before as part, for the next unit that is missing or this one.
 - `place_parts_list(at=None) -> int`: Puts the parts list on the page as a table, with its upper left corner there. It goes on in the next one of the board where it does not fit; returns how many rows are on none.
 - `remove()`: Takes the page out of the circuit, and the components that are drawn on it alone.
 - `remove_parts_list()`: Takes the tables with the parts list off the page.
-- `supply(name, at, *, symbol='supply', turns=0)`: Puts a supply or ground there: everything of its name is one net, all over the design.
-- `wire(*args)`: Draws a wire between pins, e.g. page.wire('R1.2', 'U1.7'), with square corners around symbols. Give (x, y) places in mm for explicit corners or ends. Pure coordinate paths use straight segments. A crossing needs junction() to join.
+- `supply(name, at, *, symbol=None, turns=0, join=False) -> PageMark`: Puts a supply or ground there, on (x, y) or a pin: everything of its name is one net, all over the design. symbol: one of supply_symbols(), or a symbol as a dictionary with "supply": True; without it the one that supplies() has for the name.
+- `wire(*args, label="", everywhere=True, join=False)`: Draws a wire between pins, e.g. page.wire('R1.2', 'U1.7'), with square corners around symbols. Give (x, y) places in mm for explicit corners or ends. Pure coordinate paths use straight segments. A crossing needs junction() to join. label: a name for it, as label() gives one.
 
 ### BoardRules
 
@@ -1225,6 +1272,7 @@ What drives a mate in a motion study. MotionStudy.motor() with the same mate cha
 
 Pins that are connected, as they were when asked for.
 
+- `id`: Stays the same as long as it is the same net, under another name too.
 - `name`
 - `pins`: A list of (reference, pin number).
 
@@ -1236,6 +1284,20 @@ Two places that belong together and are not joined yet, as they were when asked 
 - `length`: In mm, straight. 0: copper on two layers that only lacks a via.
 - `net`
 - `start`
+
+### PageMark
+
+A name, a supply or a "not connected" mark on a page of a circuit.
+
+- `at`: (x, y) on its page.
+- `everywhere` (can be set): Whether a label holds on all pages, or on its own alone.
+- `kind`: "label", "bus" (the name of one), "port", "supply" or "not connected".
+- `net`: The name of the net it stands on; None when it is on nothing, or on a bus.
+- `page`
+- `text`: The name as it is written. Board.rename_net() changes it everywhere, rename() here alone.
+- `move(at, *, join=False)`: Puts it elsewhere: (x, y) or a pin. Wires stay with a label or a mark that is taken away; a supply takes them along.
+- `remove()`
+- `rename(text, *, join=False)`: Another name for this one alone: what is on it leaves its net.
 
 ### PartEdit
 

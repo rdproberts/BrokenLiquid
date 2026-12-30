@@ -76,10 +76,10 @@ public:
     doc::Document* document() const { return m_document; }              // null unless it is a part
     assembly::AssemblyDocument* assembly() const { return m_assembly; } // null unless it is an assembly
     drawing::DrawingDocument* drawing() const { return m_drawing; }     // null unless it is a drawing
-    render::OcctViewer* viewer() const { return m_viewer; }             // null for drawings
+    render::OcctViewer* viewer() const; // null for drawings, and for a circuit board unless its outline is being sketched
     SheetView* sheets() const { return m_sheets; }                      // null unless it is a drawing
     BoardPage* board() const { return m_board; }                        // null unless it is a circuit board
-    SheetCanvas* canvas() const; // the one shown of a drawing or a circuit board; null for others
+    SheetCanvas* canvas() const; // the one shown of a drawing or a circuit board; null while its outline is being sketched, and for others
     QList<SheetCanvas*> canvases() const; // all of them: a circuit board has two
     ConfirmCorner* corner() const { return m_corner; }
     ViewHud* hud() const { return m_hud; }

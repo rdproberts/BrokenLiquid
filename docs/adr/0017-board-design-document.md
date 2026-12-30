@@ -59,7 +59,18 @@ with the parts, symbols and footprints it needs, so that pasting into another bo
 
 **The outline is one of our sketches**, stored as a part stores its sketches, with dimensions and relations. It can
 be made in the context of an assembly (ADR 0015) and then has the same links as a part's sketch, ordered by feature
-(ADR 0022). The layout shows and edits this sketch. The 3D board is built from it.
+(ADR 0022). The layout shows and edits this sketch. The 3D board is built from it. In it the outermost closed line is the
+edge, circles and slots are holes, and other closed lines are cut-outs. A name, a size or a plating that a hole has is kept
+with its curve. Keep-outs and height limits are sketches of the same kind, one each, with what they forbid beside them.
+Everything else (`board::FormShape`, the corners of a keep-out) is worked out from the sketches and never stored. What an
+older file or an import has as bare lines on the outline layer becomes a sketch when it comes in.
+
+**Lines of a sketch in whole nanometres** have to be the same on every computer, or two people would order different boards.
+A coordinate is rounded in two steps, first to a thousandth of a nanometre and then to a whole one, halves upwards, so that
+the last digits a solver leaves behind decide nothing. An arc is halved, and halved again, until each straight piece is
+within 490 nm of it, and only then are the places in between rounded. That takes sums, products, quotients and square roots,
+which IEEE 754 defines to the last bit, and no sine, which every library rounds its own way. The compiler may not join a
+product and a sum (`-ffp-contract=off`). Tests compare the points with numbers that were written down once.
 
 **Places are whole nanometres** (ADR 0016), on pages as well, so that two ends meet or do not. Files give millimetres,
 whose sixth decimal is the nanometre, and are read back exactly. A layout has an origin that the window counts from and

@@ -7,6 +7,7 @@
 #include "board/LayoutEdit.h"
 #include "board/LayoutScene.h"
 #include "board/Lengths.h"
+#include "ui/board/LayoutMarks.h"
 #include "ui/electrical/CanvasPage.h"
 
 #include <QCoreApplication>
@@ -36,6 +37,7 @@ public:
             m_look = board::lookOf(now.layout.stack, m_look);
         }
         m_look.gridAt = snapping.origin = now.layout.origin;
+        m_marks.follow(*m_document, m_layout.parts());
         return count;
     }
     template <class F> void changeLook(F&& change) { change(m_look); }
@@ -44,6 +46,7 @@ public:
         planar::Point from, to;
     };
     std::optional<Measure> measure; // drawn with its length
+    QColor alarm{255, 92, 72};      // round what is wrong or not on the board
 
     // Lights up the nets of what is selected, or this one. Nothing is lit when they have none.
     void light(const QList<QUuid>& selected, const QUuid& net = {}) {
@@ -116,6 +119,7 @@ public:
             p.drawText(QPointF(-0.5 * size.horizontalAdvance(name.text), 0.5 * size.capHeight()), name.text);
             p.restore();
         }
+        m_marks.paint(p, window, alarm);
         // Where the coordinates begin.
         const QPointF origin = pixel(m_document->design().layout.origin);
         p.setPen(QPen(QColor(120, 220, 235), 1.2));
@@ -159,6 +163,7 @@ private:
     QPointer<board::BoardDocument> m_document;
     board::LayoutScene m_layout;
     board::Look m_look;
+    LayoutMarks m_marks;
 };
 
 } // namespace bl::ui

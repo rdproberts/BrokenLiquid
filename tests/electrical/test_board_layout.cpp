@@ -681,6 +681,7 @@ TEST(BoardLayout, FilesHoldAllOfIt) {
     l.keepOuts.put({.id = idOf(ids), .name = "Under the display", .outline = {mm(0, 0), mm(9, 0), mm(9, 9)}, .layers = {kTop}, .tracks = false, .vias = false,
                     .areas = false, .height = 2'500'000, .locked = true});
     l.placements.edit(l.placements.begin()->id, [](Placement& p) { p.locked = true; p.place.angle = 12.345; });
+    followForm(d); // the keep-out gets its sketch, as it does in a document and in the file
     QTemporaryDir dir;
     for (const bool text : {false, true}) {
         const QString path = dir.filePath("x.blpcb");

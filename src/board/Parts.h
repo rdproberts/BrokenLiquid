@@ -42,10 +42,11 @@ private:
 // What is new, gone or different on the board. A placement also when its footprint, its texts or the nets of its pads are.
 struct LayoutChange {
     bool stack = false;
+    bool form = false; // the edge, the cut-outs or the holes
     std::vector<QUuid> placements, tracks, vias, areas, drawings, keepOuts;
 
     bool isEmpty() const {
-        return !stack && placements.empty() && tracks.empty() && vias.empty() && areas.empty() && drawings.empty() && keepOuts.empty();
+        return !stack && !form && placements.empty() && tracks.empty() && vias.empty() && areas.empty() && drawings.empty() && keepOuts.empty();
     }
 };
 // Quick when one design was made from the other, however long the board's lists are.

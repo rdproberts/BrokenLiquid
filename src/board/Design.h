@@ -5,6 +5,7 @@
 // share what has not changed.
 
 #include "board/Circuit.h"
+#include "board/Form.h"
 #include "board/Layout.h"
 #include "board/PartsSetup.h"
 #include "core/SharedBlocks.h"
@@ -29,6 +30,7 @@ struct Design {
     electrical::Drafting drafting; // of all pages
     Circuit circuit;
     Layout layout;
+    Form form; // the outline and the keep-outs, as sketches
     Rules rules = startingRules();
     PartsSetup list; // what the parts list shows
     std::shared_ptr<const electrical::SymbolSet> symbols = std::make_shared<const electrical::SymbolSet>();
@@ -52,7 +54,7 @@ struct Drawn {
     QMultiHash<QUuid, QUuid> wireNets;
 };
 // Works out the nets of a changed design (see connect()) and takes them into its circuit. The layout goes along: a part that is
-// gone leaves the board, and the copper of a net that was replaced gets the one that replaces it.
+// gone leaves the board, and the copper of a net that was replaced gets the one that replaces it. The form is worked out too.
 Drawn settle(Design& design);
 
 // Takes a page out, with the components that are drawn nowhere else. False when it is not there, or the last one.

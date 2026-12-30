@@ -11,9 +11,9 @@ namespace bl::board {
 
 // Something on a board as the layout names it. The first four are what copper of a net can be.
 struct Piece {
-    enum class Kind { Pad, Track, Via, Area, Print, Room, Drawing, KeepOut, Edge }; // Room: what a part takes
+    enum class Kind { Pad, Track, Via, Area, Print, Room, Drawing, KeepOut, Edge, Hole }; // Room: what a part takes; Hole: of the board
     Kind kind = Kind::Pad;
-    QUuid id;      // of the placement, track, via, area, drawing or keep-out; the edge has none
+    QUuid id;      // of the placement, track, via, area, drawing, keep-out or hole; the edge has none
     int index = 0; // of the pad or the print in its footprint; of the piece an area is in
 
     auto operator<=>(const Piece&) const = default;

@@ -115,9 +115,10 @@ LayoutPanel::LayoutPanel(LayoutView* view, QWidget* parent) : QWidget(parent), m
     m_parts = filter->addCheck(tr("Parts"), true);
     m_areas = filter->addCheck(tr("Areas and keep-outs"), true);
     m_texts = filter->addCheck(tr("Texts and lines"), true);
-    for (const QCheckBox* box : {m_tracks, m_vias, m_parts, m_areas, m_texts}) {
+    m_board = filter->addCheck(tr("Outline and holes"), true);
+    for (const QCheckBox* box : {m_tracks, m_vias, m_parts, m_areas, m_texts, m_board}) {
         connect(box, &QCheckBox::clicked, this, [this] {
-            m_view->setFilter({m_tracks->isChecked(), m_vias->isChecked(), m_parts->isChecked(), m_areas->isChecked(), m_texts->isChecked()});
+            m_view->setFilter({m_tracks->isChecked(), m_vias->isChecked(), m_parts->isChecked(), m_areas->isChecked(), m_texts->isChecked(), m_board->isChecked()});
         });
     }
     settingRows->addWidget(filter);
@@ -268,7 +269,7 @@ void LayoutPanel::showLook() {
     }
     m_below->setChecked(look.fromBelow);
     for (const auto& [box, on] : {std::pair(m_tracks, page.filter.tracks), {m_vias, page.filter.vias}, {m_parts, page.filter.parts}, {m_areas, page.filter.areas},
-                                  {m_texts, page.filter.texts}, {m_grid, page.snapping.grid}, {m_pads, page.snapping.pads}, {m_ends, page.snapping.ends},
+                                  {m_texts, page.filter.texts}, {m_board, page.filter.board}, {m_grid, page.snapping.grid}, {m_pads, page.snapping.pads}, {m_ends, page.snapping.ends},
                                   {m_centres, page.snapping.centres}}) {
         box->setChecked(on);
     }

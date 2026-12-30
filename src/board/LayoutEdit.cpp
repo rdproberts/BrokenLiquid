@@ -1,5 +1,6 @@
 #include "board/LayoutEdit.h"
 
+#include "board/FormEdit.h"
 #include "board/LayoutLook.h"
 
 #include <QObject>
@@ -153,6 +154,8 @@ public:
                                                {"areas", QObject::tr("Keeps out copper areas"), &KeepOut::areas}, {"parts", QObject::tr("Keeps out parts"), &KeepOut::parts}}) {
             out.push_back({key, label, Kind::Flag, [flag = flag](const KeepOut& k) { return QVariant(k.*flag); }, [flag = flag](KeepOut& k, const QVariant& to) { k.*flag = to.toBool(); }, {}});
         }
+        out.push_back({"side", QObject::tr("Side"), Kind::Choice, [](const KeepOut& k) { return QVariant(sideOf(k)); }, [](KeepOut& k, const QVariant& to) { setSide(k, to.toString()); },
+                       {{"both", QObject::tr("Both")}, {"top", QObject::tr("Top")}, {"bottom", QObject::tr("Bottom")}}});
         out.push_back({"height", QObject::tr("Parts allowed up to"), Kind::Length, [](const KeepOut& k) { return QVariant::fromValue<qint64>(k.height); },
                        [](KeepOut& k, const QVariant& to) { k.height = lengthIn(to, 0, planar::kLimit); }, {}});
         out.push_back(locked<KeepOut>());
@@ -239,6 +242,18 @@ QString titleOf(const Design& design, const QSet<QUuid>& ids) {
     count(l.areas, QObject::tr("Copper area"), QT_TRANSLATE_NOOP("QObject", "%1 copper areas"), none);
     count(l.drawings, QObject::tr("Text or line"), QT_TRANSLATE_NOOP("QObject", "%1 texts and lines"), none);
     count(l.keepOuts, QObject::tr("Keep-out"), QT_TRANSLATE_NOOP("QObject", "%1 keep-outs"), [](const KeepOut& k) { return k.name; });
+    if (const auto& form = design.form; form.shape) {
+        QList<BoardHole> holes;
+        std::ranges::copy_if(form.shape->holes, std::back_inserter(holes), [&](const BoardHole& h) { return ids.contains(h.id); });
+        if (!holes.isEmpty()) {
+            ++kinds, all += holes.size();
+            title = holes.size() > 1 ? QObject::tr("%1 holes").arg(holes.size()) : QObject::tr("Hole %1").arg(holes[0].name);
+        }
+        if (ids.contains(form.outline)) {
+            ++kinds, ++all;
+            title = QObject::tr("Outline of the board");
+        }
+    }
     return kinds > 1 ? QObject::tr("%1 things").arg(all) : title;
 }
 
@@ -272,6 +287,7 @@ QList<Property> propertiesOf(const Design& design, const QSet<QUuid>& ids) {
             }
         }
     });
+    std::ranges::move(formProperties(design, ids), std::back_inserter(kinds));
     if (kinds.empty()) {
         return {};
     }

@@ -1496,6 +1496,7 @@ void MainWindow::buildCommandBar() {
     m_commandBar->setTabVisible(m_boardTab, false);
     m_layoutTab = m_commandBar->addTab(tr("Layout (Preview)"));
     m_commandBar->addGroup(m_layoutTab, {"board.layout"});
+    m_commandBar->addGroup(m_layoutTab, {"board.outline.edit", "board.outline.new", "board.keepOut", "board.heightLimit", "board.equations"});
     m_commandBar->addGroup(m_layoutTab, {"board.layer.next", "board.layer.previous"});
     m_commandBar->addGroup(m_layoutTab, {"board.layers.all", "board.layers.top", "board.layers.bottom", "board.layers.copper", "board.below"});
     m_commandBar->addGroup(m_layoutTab, {"board.measure", "board.origin", "board.units"});
@@ -2080,7 +2081,8 @@ void MainWindow::updateDocumentState() {
             errors = std::count_if(issues.begin(), issues.end(), [](const RebuildIssue& i) { return i.error; });
             warnings = static_cast<long>(issues.size()) - errors;
         } else {
-            m_statusState->setText(python::documentTypes().find(d->type())->name);
+            m_statusState->setText(m_stateText.isEmpty() ? python::documentTypes().find(d->type())->name : m_stateText);
+            warnings = activeBoard() ? static_cast<long>(activeBoard()->problems().size()) : 0;
         }
         m_statusIssues->setText(errors > 0 ? tr("%n error(s)", nullptr, static_cast<int>(errors))
                                            : tr("%n warning(s)", nullptr, static_cast<int>(warnings)));
@@ -3383,6 +3385,8 @@ void MainWindow::autosaveNow() {
             const auto content = (part->revision() << 32) + editor->edits() + 1;
             written = m_autosave->write(part->id(), QLatin1String(doc::kPartExtension), save, part->title(),
                                         part->filePath(), content, &error);
+        } else if (view->board() && editor && editor->hasChanges()) {
+            written = autosaveForm(view, *editor, &error);
         } else {
             written = python::documentTypes().autosave(*m_autosave, *d, &error);
         }
@@ -4040,6 +4044,10 @@ void MainWindow::showRebuildIssues() {
         showDrawingIssues();
         return;
     }
+    if (activeBoard()) {
+        m_boardTree->showProblems();
+        return;
+    }
     doc::Document* d = activeDocument();
     if (!d) {
         return;
@@ -4262,6 +4270,10 @@ void MainWindow::runDemo(const QString& demo) {
     }
     if (demo.startsWith(QLatin1String("layout-view"))) {
         runLayoutDemo(demo);
+        return;
+    }
+    if (demo.startsWith(QLatin1String("board-outline"))) {
+        runOutlineDemo(demo);
         return;
     }
     if (demo.startsWith(QLatin1String("component-picker"))) {
@@ -6497,7 +6509,7 @@ void MainWindow::runSmokeTest(const QString& pngPath, const QString& requested) 
             const int work = demo == QLatin1String("part-primitives") ? 5000
                            : demo.startsWith(QLatin1String("drawing")) || demo.startsWith(QLatin1String("assistant")) ||
                                      demo.startsWith(QLatin1String("board-canvas-beside")) || demo == QLatin1String("schematic-place-many") ||
-                                     demo.startsWith(QLatin1String("layout-view")) ||
+                                     demo.startsWith(QLatin1String("layout-view")) || demo.startsWith(QLatin1String("board-outline")) ||
                                      demo.startsWith(QLatin1String("parts-list")) || demo.startsWith(QLatin1String("number-parts")) ||
                                      demo == QLatin1String("home-ai-send") ? 3000
                                                                                                             : 900;

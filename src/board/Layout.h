@@ -131,10 +131,10 @@ struct Drawing { // a text, a line, an arc or an area on any layer; on copper it
     bool operator==(const Drawing&) const = default;
 };
 
-struct KeepOut {
+struct KeepOut { // drawn in a sketch of its own, with the same id: see Form.h
     QUuid id;
-    QString name;
-    QList<Point> outline;
+    QString name;         // of the sketch
+    QList<Point> outline; // worked out from the sketch
     QList<Layer> layers; // of copper; those outside also stand for their side of the board. None: all
     bool tracks = true, vias = true, areas = true, parts = true;
     Length height = 0;   // parts up to this height may stand there after all

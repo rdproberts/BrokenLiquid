@@ -19,6 +19,7 @@ public:
     explicit BoardTreePanel(QWidget* parent = nullptr);
 
     void setDocument(board::BoardDocument* document); // null: empty panel
+    void showProblems(); // the first of them, with all of them open
     void select(const QUuid& id); // a page, a component or a net; picked() is not sent. Null: nothing
     QUuid net() const;            // that is selected; null: none
 
@@ -30,6 +31,9 @@ signals:
     void problemPicked(const QUuid& page, const QUuid& item);
     void componentEditRequested(const QUuid& component);
     void pieceRequested(const QUuid& component, int unit); // to be placed
+    void formPicked(const QUuid& sketch); // the outline or a keep-out, or what a problem is with
+    void formEditRequested(const QUuid& sketch);
+    void formDeleteRequested(const QUuid& sketch);
     void pageAddRequested();
     void pageEditRequested(const QUuid& page);
     void pageMoveRequested(const QUuid& page, int by); // so many places down

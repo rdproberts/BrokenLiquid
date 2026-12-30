@@ -117,7 +117,7 @@ void MainWindow::registerSchematic() {
 
 void MainWindow::updateBoardCommands() {
     const board::BoardDocument* d = activeBoard();
-    const SchematicView* view = d && !activeLayout() ? m_activeView->board()->schematic() : nullptr; // null: no page is shown
+    const SchematicView* view = d && !activeLayout() && !m_activeView->board()->sketching() ? m_activeView->board()->schematic() : nullptr; // null: no page is shown
     const auto* naming = dynamic_cast<const NameCommand*>(m_command.get());
     const bool placing = dynamic_cast<const PlaceCommand*>(m_command.get()) || (naming && naming->turns());
     const bool some = view && !m_command && !view->selection().isEmpty();
@@ -202,6 +202,7 @@ void MainWindow::makeBoardTree() {
             d->transact(tr("Move Page"), [&](Design& design) { return movePage(design.circuit, page, board::pageAt(design.circuit, page) + by); });
         }
     });
+    connectOutlineTree();
     connect(m_boardTree, &BoardTreePanel::renameRequested, this, &MainWindow::renameBoardPage);
     connect(m_boardTree, &BoardTreePanel::deleteRequested, this, &MainWindow::deleteBoardPage);
 }

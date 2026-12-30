@@ -535,15 +535,16 @@ void defineBoard(py::module_& m) {
         }, "Pins with nothing on them that are not marked with no_connect(): a list of (reference, pin number).")
         .def_property_readonly("problems", [](const PyBoard& b) {
             std::vector<std::string> all;
-            for (const board::Finding& f : b.board().drawn().findings) {
+            for (const board::Finding& f : b.board().problems()) {
                 all.push_back(u8(f.text));
             }
             return all;
-        }, "What is drawn but cannot mean anything, in words.");
+        }, "What is drawn but cannot mean anything, in the circuit and in the outline, and what is not on the board, in words.");
 
     defineParts(cls, page, component);
     defineNets(m, cls, page);
     defineLayout(m, cls);
+    defineBoardForm(m, cls);
     defineRules(m, cls);
     defineLibrary(m);
 

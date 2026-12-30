@@ -51,7 +51,7 @@ bool sameInput(const Design& a, const Design& b) {
             return one.first == other.first && (one.second == other.second || *one.second == *other.second);
         });
     };
-    return a.units == b.units && a.drafting == b.drafting && a.layout == b.layout && a.rules == b.rules && a.circuit.classes == b.circuit.classes &&
+    return a.units == b.units && a.drafting == b.drafting && a.layout == b.layout && a.form == b.form && a.rules == b.rules && a.circuit.classes == b.circuit.classes &&
            a.circuit.numbering == b.circuit.numbering && a.list == b.list &&
            sameCircuit(a, b) && same(a.footprints, b.footprints) && same(a.parts, b.parts) && a.models == b.models;
 }
@@ -94,6 +94,7 @@ Drawn settle(Design& design) {
     }
     design.circuit.classes.follow(made.replaced);
     takeAlong(design.layout, design.circuit, made.replaced);
+    followForm(design);
     return {std::move(made.open), std::move(made.replaced), std::move(made.findings), std::move(made.wireNets)};
 }
 

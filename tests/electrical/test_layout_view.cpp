@@ -125,28 +125,27 @@ TEST(BoardLayoutView, OnlyWhatHasChangedIsSentAgain) {
     same("four layers");
     EXPECT_EQ(c.page.look().layers.size(), lookOf(stackOf(4)).layers.size());
     // An outline that is open shows no board, and closed again it does.
-    const auto edges = [&](Design& d) {
-        for (const Drawing* e : d.layout.drawings.sorted()) {
-            if (e->print.layer.kind == LayerKind::Outline) {
-                return *e;
-            }
-        }
-        return Drawing();
-    };
     const auto boards = [&] {
         const auto numbers = c.page.layout().scene().meeting({mm(-1000, -1000), mm(1000, 1000)});
         return std::ranges::count_if(numbers, [&](int n) { return c.page.layout().scene().shape(n).layer == sceneLayer(Extra::Base); });
     };
     EXPECT_EQ(boards(), 1);
-    Drawing taken;
-    c.change([&](Design& d) { taken = edges(d), d.layout.drawings.remove(taken.id); });
+    ASSERT_TRUE(c.document.form().transact("Edit Outline", [&](doc::PartModel& m) {
+        sketch::Sketch& s = m.sketch(c.document.design().form.outline)->sketch;
+        s.remove(s.curves().front().id);
+        return true;
+    }));
+    c.follow();
     EXPECT_EQ(boards(), 0);
-    c.change([&](Design& d) { d.layout.drawings.put(taken); });
-    EXPECT_EQ(boards(), 1);
-    same("the outline closed again");
+    same("the outline open");
     c.document.undo();
     c.follow();
-    same("undone");
+    EXPECT_EQ(boards(), 1);
+    same("the outline closed again");
+    c.document.redo();
+    c.follow();
+    EXPECT_EQ(boards(), 0);
+    same("redone");
 }
 
 TEST(BoardLayoutView, AnAreaShowsItsCopperUntilItChanges) {
@@ -547,6 +546,7 @@ TEST(BoardLayoutView, LengthsAreReadAndWritten) {
 TEST(BoardLayoutView, TheOriginIsKeptInTheFile) {
     Design d = sample(2, 0);
     d.layout.origin = mm(12.5, -3);
+    d.layout.keepOuts = {}; // whose lines are not in the layout's part of the file: they are sketches
     const Layout back = layoutFrom(nlohmann::json::parse(toJson(d.layout).dump()));
     EXPECT_EQ(back.origin, d.layout.origin);
     EXPECT_EQ(back, d.layout);
