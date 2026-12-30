@@ -14,6 +14,7 @@
 #include "ui/electrical/SheetCanvas.h"
 #include "ui/board/BoardTreePanel.h"
 #include "board/BoardDocument.h"
+#include "board/GerberView.h"
 #include "ui/AssistantLink.h"
 #include "ui/AssistantPanel.h"
 
@@ -185,8 +186,13 @@ bool isSameFile(const QString& a, const QString& b) {
            QFileInfo(a).absoluteFilePath().compare(QFileInfo(b).absoluteFilePath(), Qt::CaseInsensitive) == 0;
 }
 
+// Gerber and drill files, once circuit boards are turned on.
+bool isArtwork(const QString& path) {
+    return Settings::global().get<bool>("ui.previewBoards", false) && board::gerberFile(path);
+}
+
 bool isOpenable(const QString& path) {
-    return python::documentTypes().forFile(path) || doc::isImportFile(path) || doc::isOutlineFile(path);
+    return python::documentTypes().forFile(path) || doc::isImportFile(path) || doc::isOutlineFile(path) || isArtwork(path);
 }
 
 QString q(const std::string& s) { return QString::fromStdString(s); }
@@ -532,12 +538,21 @@ void MainWindow::registerCommands() {
                 patterns << kind.pattern();
             }
         }
+        if (m_registry->action("file.new.board")->isVisible()) {
+            filters << tr("Gerber and drill files (%1)").arg(board::gerberPatterns());
+            patterns << board::gerberPatterns();
+        }
         const QStringList paths = QFileDialog::getOpenFileNames(
             this, tr("Open"), startDir,
             tr("All supported (%1 %2 *.dxf *.svg);;%3;;STEP, IGES, BREP and mesh files (%2);;"
                "DXF and SVG files (*.dxf *.svg);;All files (*)")
                 .arg(patterns.join(QLatin1Char(' ')), doc::importPatterns(), filters.join(QStringLiteral(";;"))));
         openFiles(paths);
+    });
+    command("file.gerberFolder", tr("Open Gerber Folder…"), "open", QKeySequence(),
+            tr("View Gerber and drill layers together"), [this] {
+        const auto dir = QFileDialog::getExistingDirectory(this, tr("Open Gerber Folder"));
+        if (!dir.isEmpty()) openGerberFiles({dir});
     });
     command("file.close", tr("Close"), "exit", QKeySequence(Qt::CTRL | Qt::Key_W), tr("Close the active document"),
             [this] { closeDocument(m_documents->currentIndex()); });
@@ -1207,7 +1222,7 @@ void MainWindow::buildMenus() {
             file->addAction(action);
         }
     }
-    addAll(file, {"file.makeDrawing", nullptr, "file.open",
+    addAll(file, {"file.makeDrawing", nullptr, "file.open", "file.gerberFolder",
                   "file.close", "file.save", "file.saveAs", "file.package", "sheet.saveTemplate", nullptr, "file.export", "file.exportFace", nullptr,
                   "file.share", "file.slicer", "file.scan", "file.board", nullptr,
                   "file.print", nullptr, "file.exit"});
@@ -1816,6 +1831,11 @@ void MainWindow::updateTabText(DocumentView* view) {
 }
 
 bool MainWindow::closeDocument(int index) {
+    if (auto* tab = m_documents->widget(index); tab && tab->property("gerberView").toBool()) {
+        m_documents->removeTab(index);
+        tab->deleteLater();
+        return true;
+    }
     auto* view = qobject_cast<DocumentView*>(m_documents->widget(index));
     if (!view) {
         return false;
@@ -1879,6 +1899,8 @@ void MainWindow::setActiveView(DocumentView* view) {
             showProperties();
         }));
         m_activeConnections.push_back(connect(d, &doc::DocumentBase::titleChanged, this, &MainWindow::updateDocumentState));
+        m_central->setCurrentWidget(m_documents);
+    } else if (m_documents->currentWidget() && m_documents->currentWidget()->property("gerberView").toBool()) {
         m_central->setCurrentWidget(m_documents);
     } else {
         m_central->setCurrentWidget(m_home);
@@ -1951,6 +1973,10 @@ void MainWindow::updateDocumentState() {
     }
     updateBoardCommands();
     updateBoardImport();
+    if (!d && m_documents->currentWidget() && m_documents->currentWidget()->property("gerberView").toBool()) {
+        m_registry->action("file.close")->setEnabled(true);
+        m_registry->action("window.next")->setEnabled(true);
+    }
     if (d && !part && !activeAssembly() && !activeDrawing()) {
         for (const char* id : {"file.close", "file.save", "file.saveAs", "window.next", "edit.rebuild"}) {
             m_registry->action(QString::fromLatin1(id))->setEnabled(true);
@@ -2063,12 +2089,19 @@ void MainWindow::updateDocumentState() {
 }
 
 void MainWindow::openFiles(const QStringList& paths) {
+    QStringList artwork;
     for (const QString& path : paths) {
-        openFile(path);
+        if (isArtwork(path)) artwork << path;
+        else openFile(path);
     }
+    if (!artwork.isEmpty()) openGerberFiles(artwork);
 }
 
 void MainWindow::openFile(const QString& path) {
+    if (isArtwork(path)) {
+        openGerberFiles({path});
+        return;
+    }
     if (path.isEmpty()) {
         return;
     }
@@ -4175,6 +4208,10 @@ void MainWindow::runDemo(const QString& demo) {
     }
     if (demo.startsWith(QLatin1String("symbol-"))) {
         openSymbolEditor(demo);
+        return;
+    }
+    if (demo == QLatin1String("gerber-viewer")) {
+        openGerberFiles({"tests/electrical/data/plots"}, true);
         return;
     }
     if (demo == QLatin1String("board")) {

@@ -94,7 +94,7 @@ bool writeFileSafely(const QString& path, const QByteArray& content, QString* er
     return true;
 }
 
-std::optional<std::map<QString, QByteArray>> readArchive(const QString& path, QString* damaged) {
+std::optional<std::map<QString, QByteArray>> readArchive(const QString& path, QString* damaged, qint64 byteLimit) {
     QZipReader zip(path);
     if (!zip.isReadable() || zip.status() != QZipReader::NoError) {
         return std::nullopt;
@@ -104,6 +104,13 @@ std::optional<std::map<QString, QByteArray>> readArchive(const QString& path, QS
     for (const QZipReader::FileInfo& entry : zip.fileInfoList()) {
         if (!entry.isFile) {
             continue;
+        }
+        if (byteLimit >= 0) {
+            if (entry.size < 0 || entry.size > byteLimit || out.size() >= 4096) {
+                if (damaged) *damaged = QObject::tr("The archive is too large. Open individual files instead.");
+                return std::nullopt;
+            }
+            byteLimit -= entry.size;
         }
         QByteArray bytes = zip.fileData(entry.filePath);
         const bool copy = entry.filePath == QLatin1String(kThumbnailEntry) || entry.filePath == QLatin1String(kViewsEntry);

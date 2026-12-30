@@ -103,6 +103,12 @@ add("fabrication.drills", "Write 10,000 plated and unplated holes", [](Run& r) {
     r.time([&] { files = fabrication::writeDrills(hits, 4); });
     r.check(bench::allHoles(files), "Incomplete drill files");
 });
+add("board.gerber-view", "Prepare 2,000 attributed flashes on the board canvas", [](Run& r) {
+    board::GerberView view;
+    bench::viewerSample(view);
+    r.time([&] { view.build(); });
+    r.check(bench::viewerReady(view), "A flash or its net was lost");
+});
 add("fabrication.gerber", "Write a layer of 50,000 strokes", [](Run& r) {
     const auto layer = bench::strokeLayer();
     std::string text;

@@ -392,6 +392,7 @@ private:
     void runLayoutDemo(const QString& demo);
     void offerPreviews(); // or not, as chosen in Options
     void runBoardDemo();
+    void openGerberFiles(const QStringList& paths, bool demo = false);
     void runPartPickerDemo(const QString& search);
     void registerBoardImport();
     void housingFeature(bool bosses, QUuid edit = {});
