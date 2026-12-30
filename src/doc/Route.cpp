@@ -48,7 +48,8 @@ TopoDS_Edge edgeOf(const route::Span& span) {
 std::string key(const QUuid& id) { return id.toString(QUuid::WithoutBraces).toStdString(); }
 
 kernel::NamedShape tube(const std::string& prefix, const RouteSegment& segment, const route::Path& path,
-                        route::Place offset, double diameter, const RouteWire& wire, BuiltRoute::Finish& finish) {
+                        route::Place offset, double diameter, const RouteWire& wire, BuiltRoute::Finish& finish,
+                        double seam = 0) {
     BRepBuilderAPI_MakeWire spine;
     std::vector<std::pair<TopoDS_Edge, std::string>> walls;
     std::map<std::string, int> repeats;
@@ -64,6 +65,7 @@ kernel::NamedShape tube(const std::string& prefix, const RouteSegment& segment, 
     auto start = path.at(0);
     gp_Ax2 frame(point(start.point), direction(start.tangent));
     frame.Translate(gp_Vec(frame.XDirection()) * offset.x + gp_Vec(frame.YDirection()) * offset.y);
+    if (seam != 0) frame.Rotate(frame.Axis(), seam);
     const gp_Circ circle(frame, diameter / 2);
     BRepBuilderAPI_MakeWire profile;
     std::vector<TopoDS_Edge> arcs;
@@ -97,6 +99,92 @@ kernel::NamedShape tube(const std::string& prefix, const RouteSegment& segment, 
     return result;
 }
 
+// A run or a sleeve of a harness, with the nodes where it meets others.
+struct Piece {
+    kernel::NamedShape solid;
+    std::vector<QUuid> ends;
+    std::string name;
+};
+
+// One solid of all, each piece added to what it touches. A union can drop a part of what it was given and still
+// make a valid solid (it did with pieces that lay apart), so what comes out is held against what went in.
+kernel::NamedShape joined(std::vector<Piece> pieces, std::string& why) {
+    std::vector<std::string> names;
+    for (const auto& piece : pieces) names.push_back(piece.name);
+    auto solid = std::move(pieces.front().solid);
+    std::vector<QUuid> reached = pieces.front().ends;
+    pieces.erase(pieces.begin());
+    double volume = kernel::shapeVolume(solid.shape);
+    while (!pieces.empty()) {
+        const auto next = std::ranges::find_if(pieces, [&](const Piece& piece) {
+            return std::ranges::any_of(piece.ends, [&](QUuid id) { return std::ranges::find(reached, id) != reached.end(); });
+        });
+        if (next == pieces.end()) {
+            why = "Join all the runs into one harness.";
+            return {};
+        }
+        const double least = std::max(volume, kernel::shapeVolume(next->solid.shape)) * (1 - 1e-6);
+        kernel::NamedShape both;
+        for (const bool simplify : {false, true}) {
+            both = kernel::fuse(solid, next->solid, &why, simplify);
+            volume = both.isNull() ? 0 : kernel::shapeVolume(both.shape);
+            if (volume >= least) break;
+        }
+        if (volume < least) {
+            if (why.empty()) why = "The runs could not be joined.";
+            return {};
+        }
+        solid = std::move(both);
+        reached.insert(reached.end(), next->ends.begin(), next->ends.end());
+        pieces.erase(next);
+    }
+    TopExp_Explorer solids(solid.shape, TopAbs_SOLID);
+    if (solids.More()) solids.Next();
+    const bool whole = std::ranges::all_of(names, [&](const std::string& name) {
+        return std::ranges::any_of(solid.faces, [&](const auto& face) { return face.second.starts_with(name); });
+    });
+    if (solids.More() || !whole || !kernel::isValid(solid.shape)) {
+        why = "The runs could not be joined into one solid.";
+        return {};
+    }
+    return solid;
+}
+
+// The runs and the sleeves of a harness as one solid.
+kernel::NamedShape harness(const std::string& prefix, const RouteGraph& graph, const BuiltRoute& built, const RouteAxes& axes,
+                           const QMap<QUuid, double>& sleeves, std::string& why) {
+    // Two equal wires leave a junction as one and the same cylinder before they part. The union of those fails for
+    // one harness in a hundred, and then does not with the seams of the tubes elsewhere.
+    for (const double turn : {0., .7, 1.9, 2.6}) {
+        std::vector<Piece> pieces;
+        for (const auto& segment : graph.segments) {
+            const auto name = prefix + key(segment.id);
+            BuiltRoute::Finish finish;
+            auto run = tube(name, segment, *built.paths.value(segment.id), {}, built.diameters.value(segment.id), {}, finish,
+                            turn * double(pieces.size() + 1));
+            if (run.isNull()) {
+                why = "Spread the guides apart to fit the bend.";
+                return {};
+            }
+            pieces.push_back({std::move(run), {segment.nodes.front(), segment.nodes.back()}, name});
+        }
+        for (auto it = sleeves.cbegin(); it != sleeves.cend(); ++it) {
+            const auto node = built.nodes.value(it.key());
+            const auto axis = axes.lowerBound({node.id, QUuid()}).value();
+            const auto start = node.at.Translated(gp_Vec(axis) * (-node.spliceLength / 2));
+            BRepPrimAPI_MakeCylinder sleeve(gp_Ax2(start, axis), it.value() / 2, node.spliceLength);
+            const auto name = prefix + "Splice/" + key(node.id);
+            // In front of the runs it joins: those do not touch each other.
+            pieces.insert(pieces.begin(), {kernel::namedImport(sleeve.Shape(), name), {node.id}, name});
+        }
+        std::string fault;
+        auto solid = joined(std::move(pieces), fault);
+        if (!solid.isNull()) return solid;
+        if (why.empty()) why = fault;
+    }
+    return {};
+}
+
 // The wire beyond what the path shows: into the connector, or to the middle of the splice where the next one meets it.
 double insertion(const RouteNode& node) {
     return node.kind == RouteNode::Kind::Splice ? node.spliceLength / 2 : node.allowance;
@@ -124,6 +212,18 @@ QString locateRouteNode(RouteNode& node, const std::vector<BuiltConnection>& con
     return {};
 }
 
+route::Cut cutOf(const RouteWire& wire, const RouteDefaults* defaults, double start, double end) {
+    route::Cut cut{.start = start, .end = end};
+    if (defaults) {
+        cut.apply(defaults->snapshot);
+        cut.apply(defaults->harness);
+    }
+    cut.apply(wire.cut);
+    return cut;
+}
+
+double requiredBend(const RouteWire& wire, const route::Cut& cut) { return cut.moving ? wire.movingBend : wire.fixedBend; }
+
 void buildRoute(Feature& f, BuildState& state, const RouteDefaults* defaults) {
     const auto error = [&](const QString& why) {
         f.state = FeatureState::Error;
@@ -140,19 +240,12 @@ void buildRoute(Feature& f, BuildState& state, const RouteDefaults* defaults) {
     }
     const auto axes = traceBranches(graph, *built);
     const bool branched = !axes.isEmpty();
-    std::vector<kernel::NamedShape> tubes;
     QMap<QUuid, double> sleeves;
     for (const auto& wire : graph.wires) {
         const auto& ends = built->ways[wire.id].ends;
         auto& cut = built->cuts[wire.id];
-        cut.settings.start = insertion(built->nodes.value(ends.front()));
-        cut.settings.end = insertion(built->nodes.value(ends.back()));
-        if (defaults) {
-            cut.settings.apply(defaults->snapshot);
-            cut.settings.apply(defaults->harness);
-        }
-        cut.settings.apply(wire.cut);
-        cut.required = cut.settings.moving ? wire.movingBend : wire.fixedBend;
+        cut.settings = cutOf(wire, defaults, insertion(built->nodes.value(ends.front())), insertion(built->nodes.value(ends.back())));
+        cut.required = requiredBend(wire, cut.settings);
     }
     for (const auto& segment : graph.segments) {
         std::vector<route::Guide> guides;
@@ -214,14 +307,7 @@ void buildRoute(Feature& f, BuildState& state, const RouteDefaults* defaults) {
         }
         if (branched) {
             if (graph.individual) return error(QObject::tr("Show the trunk as a bundle before adding branches."));
-            const auto name = namingKey(f.id) + "/Route/" + key(segment.id);
-            auto wire = *wires.front();
-            wire.stripe.reset();
-            BuiltRoute::Finish finish;
-            auto solid = tube(name, segment, *path, {}, diameter, wire, finish);
-            if (solid.isNull()) return error(QObject::tr("Spread the branch guides apart to fit the bend."));
-            tubes.push_back(std::move(solid));
-            continue;
+            continue; // built below, all together
         }
         const auto packing = graph.individual ? route::packed(diameters) : route::Packing{};
         for (size_t i = 0; i < (graph.individual ? wires.size() : 1); ++i) {
@@ -244,23 +330,9 @@ void buildRoute(Feature& f, BuildState& state, const RouteDefaults* defaults) {
         it->cutLength = it->settings.length(it->length);
     }
     if (branched) {
-        for (auto it = sleeves.cbegin(); it != sleeves.cend(); ++it) {
-            const auto node = built->nodes.value(it.key());
-            const auto axis = axes.lowerBound({node.id, QUuid()}).value();
-            const auto start = node.at.Translated(gp_Vec(axis) * (-node.spliceLength / 2));
-            BRepPrimAPI_MakeCylinder sleeve(gp_Ax2(start, axis), it.value() / 2, node.spliceLength);
-            tubes.push_back(kernel::namedImport(sleeve.Shape(), namingKey(f.id) + "/Route/Splice/" + key(node.id)));
-        }
         std::string why;
-        auto solid = std::move(tubes.front());
-        for (size_t i = 1; i < tubes.size(); ++i) {
-            solid = kernel::fuse(solid, tubes[i], &why, false);
-            if (solid.isNull()) return error(QObject::tr("Move the branch or its guides. %1").arg(QString::fromStdString(why)));
-        }
-        TopExp_Explorer pieces(solid.shape, TopAbs_SOLID);
-        if (pieces.More()) pieces.Next();
-        if (pieces.More() || !kernel::hasSolid(solid.shape) || !kernel::isValid(solid.shape))
-            return error(QObject::tr("Join the runs at a common junction and check their bends."));
+        auto solid = harness(namingKey(f.id) + "/Route/", graph, *built, axes, sleeves, why);
+        if (solid.isNull()) return error(QObject::tr("Move the branch or its guides. %1").arg(QString::fromStdString(why)));
         const auto body = graph.segments.front().id;
         built->finishes[body].colour = graph.wires.front().colour;
         state.bodies.push_back({body, f.id, std::move(solid)});
@@ -284,25 +356,29 @@ void changeCuts(Document& document, const std::function<void(PartModel&)>& chang
 }
 } // namespace
 
-void setRouteCuts(Document& document, const RouteDefaults& defaults) {
+void setRouteCuts(Document& document, const RouteDefaults& defaults, const std::vector<WireCutEdit>& wires) {
     route::Cut{}.apply(defaults.snapshot);
     route::Cut{}.apply(defaults.harness);
-    if (auto d = document.model().routeDefaults; d && *d == defaults) return;
-    changeCuts(document, [&](PartModel& m) { m.routeDefaults = std::make_shared<RouteDefaults>(defaults); });
+    for (const auto& edit : wires) route::Cut{}.apply(edit.options);
+    changeCuts(document, [&](PartModel& m) {
+        if (!(m.routeDefaults ? *m.routeDefaults == defaults : defaults == RouteDefaults{}))
+            m.routeDefaults = std::make_shared<RouteDefaults>(defaults);
+        for (const auto& edit : wires) {
+            auto* f = m.feature(edit.feature);
+            if (!f || !f->route) throw std::invalid_argument("Choose a route.");
+            auto g = std::make_shared<RouteGraph>(*f->route);
+            const auto w = std::ranges::find(g->wires, edit.wire, &RouteWire::id);
+            if (w == g->wires.end()) throw std::invalid_argument("Choose a wire on this route.");
+            if (w->cut == edit.options) continue;
+            w->cut = edit.options;
+            f->route = std::move(g);
+        }
+    });
 }
 
 void setWireCut(Document& document, QUuid feature, QUuid wire, const route::CutOptions& options) {
-    route::Cut{}.apply(options);
-    changeCuts(document, [&](PartModel& m) {
-        auto* f = m.feature(feature);
-        if (!f || !f->route) throw std::invalid_argument("Choose a route.");
-        auto g = std::make_shared<RouteGraph>(*f->route);
-        const auto w = std::ranges::find(g->wires, wire, &RouteWire::id);
-        if (w == g->wires.end()) throw std::invalid_argument("Choose a wire on this route.");
-        if (w->cut == options) return;
-        w->cut = options;
-        f->route = std::move(g);
-    });
+    const auto d = document.model().routeDefaults;
+    setRouteCuts(document, d ? *d : RouteDefaults{}, {{feature, wire, options}});
 }
 
 } // namespace bl::doc

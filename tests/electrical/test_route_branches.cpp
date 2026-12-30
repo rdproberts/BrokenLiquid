@@ -73,11 +73,14 @@ TEST(RouteBranches, InsertSaveRemoveSplice) {
     auto m = build(g);
     auto& f = m.features.front();
     ASSERT_TRUE(f.routed) << f.message.toStdString();
+    const double volume = kernel::shapeVolume(m.bodies.front().shape);
     const auto id = divideRoute(g, *f.routed, g.segments.front().id, .5, "Crimp", 10);
     f.route = std::make_shared<RouteGraph>(g);
     rebuild(m);
     ASSERT_TRUE(f.routed) << f.message.toStdString();
     EXPECT_EQ(f.routed->ways.size(), 8);
+    ASSERT_EQ(m.bodies.size(), 1u);
+    EXPECT_NEAR(kernel::shapeVolume(m.bodies.front().shape), volume, volume * 1e-6); // nothing is lost beyond the sleeve
     EXPECT_NEAR(f.routed->ways.value(g.wires[3].id).length, 45, 1e-6);
     EXPECT_NEAR(f.routed->ways.value(g.wires[7].id).length, 345, 1e-6);
     QTemporaryDir dir;
@@ -174,6 +177,15 @@ TEST(RouteBranches, TwoHundredTrees) {
         ASSERT_TRUE(f.routed) << f.message.toStdString();
         ASSERT_EQ(m.bodies.size(), 1u);
         ASSERT_TRUE(kernel::isValid(m.bodies.front().shape));
+        if (trial % 4)
+            continue;
+        const double volume = kernel::shapeVolume(m.bodies.front().shape);
+        const auto built = f.routed;
+        divideRoute(g, *built, g.segments.front().id, .5, "Crimp", 8);
+        m = build(g);
+        ASSERT_TRUE(m.features.front().routed) << m.features.front().message.toStdString();
+        ASSERT_EQ(m.bodies.size(), 1u);
+        ASSERT_NEAR(kernel::shapeVolume(m.bodies.front().shape), volume, volume * .001);
     }
 }
 

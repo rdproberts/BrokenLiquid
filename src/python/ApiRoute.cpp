@@ -3,7 +3,7 @@
 
 #include "assembly/Context.h"
 #include "doc/RouteBranches.h"
-#include "electrical/WireTypes.h"
+#include "electrical/RouteDraft.h"
 #include "route/Path.h"
 
 #include <QSet>
@@ -18,27 +18,11 @@ using doc::RouteNode;
 using Link = doc::ExternalReference;
 
 doc::RouteWire snapshot(const QString& name, std::optional<electrical::WireColour> colour = {}) {
-    const auto& table = electrical::standardWires();
-    const electrical::SheetData* sheet = nullptr;
-    if (auto* w = table.wire(name)) {
-        sheet = w;
-        if (!colour) colour = w->colour;
-    } else if (auto* c = table.cable(name)) {
-        sheet = c;
-        if (!colour) colour = c->jacket;
+    try {
+        return electrical::routeWire(name, colour);
+    } catch (const std::invalid_argument& e) {
+        throw Error(e.what());
     }
-    if (!sheet || !sheet->diameter) fail(QStringLiteral("Choose a wire or cable with an outside diameter instead of %1.").arg(name));
-    doc::RouteWire wire;
-    wire.name = sheet->name;
-    wire.source = sheet->source;
-    wire.diameter = *sheet->diameter;
-    if (sheet->fixedBend) wire.fixedBend = sheet->fixedBend->mm(wire.diameter);
-    if (sheet->movingBend) wire.movingBend = sheet->movingBend->mm(wire.diameter);
-    if (colour) {
-        wire.colour = QColor::fromRgb(electrical::rgbOf(colour->main));
-        if (colour->second) wire.stripe = QColor::fromRgb(electrical::rgbOf(*colour->second));
-    }
-    return wire;
 }
 
 struct Run {

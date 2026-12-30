@@ -1,6 +1,8 @@
 #include "assembly/Bom.h"
 #include "bench/RouteFixture.h"
 #include "doc/PartFile.h"
+#include "doc/RouteBranches.h"
+#include "electrical/RouteDraft.h"
 #include "electrical/Project.h"
 
 #include <QTemporaryDir>
@@ -108,6 +110,77 @@ TEST(RouteCuts, MovingLimitAndClip) {
     ASSERT_TRUE(f.routed);
     EXPECT_EQ(f.state, FeatureState::Ok);
     EXPECT_TRUE(f.routed->bends.empty());
+}
+
+PartModel harness(const RouteGraph& g, std::shared_ptr<const RouteDefaults> defaults = {}) {
+    PartModel m;
+    m.routeDefaults = std::move(defaults);
+    auto& f = m.features.emplace_back();
+    f.type = FeatureType::Route;
+    f.route = std::make_shared<RouteGraph>(g);
+    f.body = g.segments.front().id;
+    rebuild(m);
+    return m;
+}
+
+TEST(RouteCuts, EveryWireAlongItsOwnBranch) {
+    auto g = bench::branches();
+    auto plain = std::make_shared<RouteDefaults>();
+    plain->harness = {.slack = 0, .step = .001};
+    auto m = harness(g, plain);
+    const auto* f = &m.features.front();
+    ASSERT_TRUE(f->routed) << f->message.toStdString();
+    for (const auto& w : g.wires) {
+        const auto cut = f->routed->cuts.value(w.id);
+        EXPECT_EQ(cut.length, f->routed->ways.value(w.id).length);
+        EXPECT_NEAR(cut.cutLength, cut.length, .0011);
+    }
+    // Both pieces reach the middle of the splice: together they are as long as the wire was.
+    const double whole = f->routed->cuts.value(g.wires[3].id).cutLength;
+    divideRoute(g, *f->routed, g.segments.front().id, .5, "Crimp", 10);
+    m = harness(g, plain);
+    f = &m.features.front();
+    ASSERT_TRUE(f->routed) << f->message.toStdString();
+    ASSERT_EQ(f->routed->cuts.size(), 8);
+    const auto first = f->routed->cuts.value(g.wires[3].id), second = f->routed->cuts.value(g.wires[7].id);
+    EXPECT_EQ(first.settings.end, 5);
+    EXPECT_NEAR(first.cutLength + second.cutLength, whole, .0021);
+}
+
+TEST(RouteCuts, TightBranchIsBuiltAndPointedOut) {
+    auto g = bench::branches();
+    g.wires.front().fixedBend = 60; // only this one leaves at the first junction
+    const auto m = harness(g);
+    const auto& f = m.features.front();
+    ASSERT_TRUE(f.routed) << f.message.toStdString();
+    EXPECT_EQ(m.bodies.size(), 1u);
+    EXPECT_EQ(f.state, FeatureState::Warning);
+    ASSERT_FALSE(f.routed->bends.empty());
+    EXPECT_EQ(f.routed->bends.front().segment, g.segments[4].id);
+    EXPECT_TRUE(f.routed->cuts.value(g.wires[0].id).tight);
+    EXPECT_FALSE(f.routed->cuts.value(g.wires[1].id).tight);
+}
+
+TEST(RouteCuts, ColourCodesInThePartsList) {
+    electrical::RouteDraft d;
+    d.choose("UL 1007 24 AWG", 2);
+    d.colour("GNYE");
+    d.points.resize(2);
+    d.points.back().node.at.SetX(100);
+    PartModel m;
+    d.apply(m);
+    rebuild(m);
+    QTemporaryDir dir;
+    ASSERT_TRUE(savePart(m, dir.filePath("lead.blpart")));
+    auto read = loadPart(dir.filePath("lead.blpart"));
+    ASSERT_TRUE(read.ok) << read.error.toStdString();
+    rebuild(read.model);
+    assembly::AssemblyModel a;
+    a.components.emplace_back().part = std::make_shared<PartModel>(read.model);
+    const auto rows = assembly::billOfMaterials(a);
+    ASSERT_EQ(rows.size(), 1u);
+    EXPECT_EQ(rows.front().partNumber, "UL 1007 24 AWG GNYE");
+    EXPECT_EQ(rows.front().cuts.size(), 2u);
 }
 
 TEST(RouteCuts, PartsListByTypeAndColour) {

@@ -435,7 +435,7 @@ A part document.
 - `combine(target: Body, tools, op='add', *, keep_tools=False, name="") -> Feature`: Joins the bodies `tools` to the body `target` (op="add"), cuts them out of it ("subtract") or keeps what they have in common ("common"). The tools go, unless keep_tools=True.
 - `compare_point_cloud(*, signed=False) -> dict`: Distances to the visible faces in scan order, their max, mean and rms in mm, and the farthest point outside the part and inside it. signed=True makes the distances inside negative.
 - `cone(bottom_diameter, height, top_diameter=0.0, *, on='Front', at=None, angle=0.0, reverse=False, cut=False, merge=True, name="") -> Feature`: A cone from the base centre. Leave top_diameter at zero for a point.
-- `connection_point(at, direction=None, *, up=None, last=None, per_row=None, rows=1, numbering='rows', first_number=1, pins=None, straight=5.0, follow=None, name="", separate=False) -> Feature`: Says where wires go into a connector, at a face, an edge, a reference point or (x, y, z). direction is the way they leave (from the face or edge if not given), up squares the pins up. For more pins give the one in the far corner as last, how many a row has and how many rows: numbering="rows" counts row by row, "zigzag" from row to row, "around" there and back like a chip. pins is a list with the name of each, or dicts with number, name and signal. straight is how far a wire runs straight before it bends. follow=False keeps the numbers when the model changes; that is what happens on a body from a file unless follow=True. separate=True saves the points outside the source file.
+- `connection_point(at, direction=None, *, up=None, last=None, per_row=None, rows=1, numbering='rows', first_number=1, pins=None, straight=5.0, follow=None, name="", separate=False, allowance=0.0) -> Feature`: The allowance adds insertion length beyond the pin. Says where wires go into a connector, at a face, an edge, a reference point or (x, y, z). direction is the way they leave (from the face or edge if not given), up squares the pins up. For more pins give the one in the far corner as last, how many a row has and how many rows: numbering="rows" counts row by row, "zigzag" from row to row, "around" there and back like a chip. pins is a list with the name of each, or dicts with number, name and signal. straight is how far a wire runs straight before it bends. follow=False keeps the numbers when the model changes; that is what happens on a body from a file unless follow=True. separate=True saves the points outside the source file.
 - `convert_sheet(fixed, rips=None, *, thickness=1.0, radius=1.0, k_factor=0.42, gap=0.5, name="") -> Feature`: Convert a uniform thin solid. Pick a flat base and the square wall corners to rip.
 - `coordinate_system(origin=None, x='X', z='Z', name="") -> Feature`: A coordinate system at a reference point or the part origin, with X and Z given by axes.
 - `curvature(face: Face, u, v) -> dict`: Principal, mean and Gaussian curvature at surface parameters u and v. Convex is positive.
@@ -525,6 +525,7 @@ A part document.
 - `send_to_slicer(handler="")`: Open the visible bodies as a temporary 3MF in a registered handler or the system default.
 - `set_appearance(value, target=None)`: Apply a preset name or a dict of color (#rrggbb), metalness, roughness, transparency, refraction and emission to the part, a body or a face. None clears the override.
 - `set_configuration(name, overrides: dict, *, check=True)`: Replace the overrides of a row. Omitted cells inherit the part values. `check` as in add_configuration().
+- `set_cut_defaults(**filters)`: Set harness overrides for start, end, slack percent, step or moving. None restores inheritance.
 - `set_pins(connection: Feature, pins)`: Names the pins of a connection point again, as pins does in connection_point().
 - `set_value(name, value)`: Changes one of `values`: set_value("Extrude1.Depth", 25); or a variable of `equations`: set_value("Width", 80).
 - `share(path) -> dict`: Save visible bodies and appearances in a local .blview file for the browser. Returns what is in it: {"path", "bodies", "shapes": different ones among them}.
@@ -653,7 +654,10 @@ An entry of a part's history.
 - `board_parts`: Board placements with reference, guessed, value, kind, at, angle, bottom, height, model and (number, net) pins.
 - `board_places`: Connector centres or boss tops in housing coordinates (mm), including missing references.
 - `board_status`: A missing or newer board file, empty if there is no warning.
+- `cut_length`: Sum of individually rounded cut lengths in mm.
+- `cuts`: Per-wire lengths, effective allowances, slack, rounding and bend checks in mm. Zero required means unknown; tight says whether a bend is under it or under the bend radius of the run.
 - `end_cap`: The face at the far end of an extrude.
+- `length`: Total wire length along the curves in mm, counting every wire in a bundle.
 - `message`: What is wrong, if something is.
 - `name` (can be set)
 - `route_length`: Total centreline length in mm, or None without a built route.
@@ -665,6 +669,7 @@ An entry of a part's history.
 - `start_cap`: The face an extrude starts with.
 - `state`: "ok", "warning", "error", "suppressed" or "rolled back".
 - `suppressed` (can be set)
+- `tightest`: Smallest bend radius in mm, or None for a straight run or missing route.
 - `type`
 - `wire_paths`: Each wire's ordered path, centreline length and estimated maximum error in mm for a fixed offset within each bundle. Excludes twisting, slack and changes of place.
 - `add_board_area(sketch: Sketch, kind='no_parts', *, bottom=False, height=None)`: Use a closed sketch parallel to the board. Choose no_parts, no_copper, no_holes (through both sides) or height with height=the maximum in mm. Set bottom=True for the underside.
@@ -683,6 +688,7 @@ An entry of a part's history.
 - `route_junction(segment, fraction)`: Split a segment at a fraction of its length, keeping the wires continuous.
 - `route_splice(segment, fraction, kind, length)`: End the wires and start new ones across a splice of length in mm.
 - `separate_run(segment, wire, via)`: Take a wire out of a shared run via a point or clip.
+- `set_cut(wire=0, **filters)`: Set start and end allowances, slack percent, step and moving on one wire (zero-based). None clears an override. Add both ends, then slack, then round up.
 - `slide_junction(node, segment, fraction)`: Move a junction a fraction of the way along an adjoining segment.
 
 ### Body
@@ -1044,6 +1050,7 @@ Copies of components in a row, round an axis or mirrored.
 
 A connection point or a clip of a part, as it was when asked for.
 
+- `allowance`: Extra insertion length in mm.
 - `direction`: The way wires leave.
 - `kind`: "pins" or "clip".
 - `largest`: The thickest bundle a clip holds, in mm, or None.
@@ -1072,12 +1079,15 @@ A wiring project. Lists are snapshots with stable string ids.
 - `add_pin(device, number, name="", kind='unspecified') -> str`: Add a pin to a device by id and return the pin id.
 - `add_splice(tag) -> str`: Add a splice and return its terminal id.
 - `add_wire(start, end, number="", note="") -> str`: Join two pin or splice ids and return the wire id. An empty string leaves that end open.
+- `apply_cut_defaults(harness: Part)`: Apply or refresh this project's cut settings in a harness part. Local overrides are kept.
 - `connect(start, end, *, wire="", colour="", type="", size="", signal="", cable="", core="", harness="", note="") -> str`: Connect 'J1.3' to 'M1.U', creating devices and pins as needed. wire is the new wire number. Use @S1 for a splice or an empty string for an open end. Return the wire id.
+- `cuts_current(harness: Part) -> bool`: Whether the harness has this project's latest cut settings.
 - `delete_wires(numbers: list[str])`: Delete wires by number, out of their cable and harness too. Their numbers are not given again.
 - `export_connections(path)`: Write the connection table as UTF-8 CSV, including explicit signal names and cable core marks.
 - `import_connections(path, *, preview=False) -> dict`: Import a connection CSV in one undo step, matching by wire number or by both ends. Return added, changed and unchanged wire numbers, new devices and new pins of known devices. preview=True leaves the project alone.
 - `link_assembly(assembly)`: Link a saved assembly or its path. Pass None to unlink.
 - `name_signal(anchor, name)`: Name a signal at a pin or splice id. An empty name clears the label.
+- `set_cut_defaults(**filters)`: Set project defaults for start and end insertion lengths, slack percent, step and moving. None clears a field.
 
 ### ExplodedView
 
@@ -1101,7 +1111,7 @@ Read-only Gerber and drill artwork.
 - `from_below` (can be set): Look from below and reverse the order.
 - `layers`: Layers from the top with their stable indices and filled areas in square mm.
 - `warnings`: Unknown commands, older commands and file problems.
-- `compare(other: GerberView) -> GerberView`: A new view of additions in green and removals in red.
+- `compare(other: GerberView) -> GerberView`: A new view of additions in green, removals in red and what both have in grey.
 - `highlight(net="")`: Light a named net or clear the highlight.
 - `inspect(at: tuple[float, float]) -> list`: Visible shapes at (x,y) in mm, from nearest to farthest.
 - `layer(index, *, role=None, visible=None, opacity=None, colour=None)`: Correct a function such as Copper,Top or change how a layer is shown.

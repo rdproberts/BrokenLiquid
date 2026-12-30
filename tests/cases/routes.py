@@ -64,6 +64,7 @@ def case_wire_cuts():
     same(cable.cuts[0]["required"], 28.8)
     cable.set_cut(moving=True)
     same(cable.cuts[0]["required"], 72)
+    assert not cable.cuts[0]["tight"]
 
 
 def case_route_edit():

@@ -7,6 +7,7 @@
 
 #include <QEventLoop>
 #include <QGuiApplication>
+#include <QThread>
 #include <QTemporaryDir>
 #include <QTimer>
 
@@ -14,6 +15,16 @@
 
 namespace bl::board {
 namespace {
+
+// Windows holds a folder for a moment after the last one who watched it is gone.
+bool moved(const QString& from, const QString& to) {
+    for (int wait = 0; wait < 40; ++wait) {
+        if (QDir().rename(from, to)) return true;
+        QThread::msleep(50);
+    }
+    return false;
+}
+
 
 using bench::partOf;
 using bench::resistorFamily;
@@ -409,7 +420,7 @@ TEST(BoardLibrary, SeveralLibrariesAndFoldersThatMove) {
     }
     // Moved while nobody looked: found again by its id, and remembered.
     ASSERT_TRUE(QDir().mkpath(folder / "server/archive/2027"));
-    ASSERT_TRUE(QDir().rename(folder / "server/parts/team", folder / "server/archive/2027/team parts"));
+    ASSERT_TRUE(moved(folder / "server/parts/team", folder / "server/archive/2027/team parts"));
     {
         Libraries libraries(settings, folder / "own");
         libraries.wait();
@@ -421,7 +432,7 @@ TEST(BoardLibrary, SeveralLibrariesAndFoldersThatMove) {
         EXPECT_THROW(libraries.moveTo(team, folder / "own"), std::runtime_error);
     }
     // Gone: said, and the rest goes on. It stays in the list until it is there again.
-    ASSERT_TRUE(QDir().rename(folder / "server", folder / "elsewhere"));
+    ASSERT_TRUE(moved(folder / "server", folder / "elsewhere"));
     Libraries libraries(settings, folder / "own");
     libraries.wait();
     ASSERT_TRUE(libraries.entry(team));
