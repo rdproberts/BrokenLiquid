@@ -1060,12 +1060,15 @@ private:
                     if (!ends[0] || !ends[1]) {
                         continue;
                     }
+                    // Costs this close are equal, and the first stays: which is lower by the last digit is a matter of
+                    // rounding, and not the same on every system.
+                    constexpr double kEqual = 1e-12;
                     // For equally close, separate vertical edges prefer the upper one,
                     // leaving the lower side for the overall width.
                     const bool upper = high && d == 0 && best.seen == &seen && best.d == d &&
                                        ends[1]->lo > best.b->hi + tolerance() && best.b->hi > best.b->lo &&
                                        ends[1]->hi > ends[1]->lo;
-                    if (cost < best.cost || (upper && std::abs(cost - best.cost) <= 1e-12)) {
+                    if (cost < best.cost - kEqual || (upper && std::abs(cost - best.cost) <= kEqual)) {
                         best = {&seen, d, ends[0], ends[1], cost};
                     }
                 }
