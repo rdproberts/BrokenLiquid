@@ -1,7 +1,7 @@
 #include "python/ApiContext.h"
 
 #include "assembly/Context.h"
-#include "doc/Route.h"
+#include "doc/RouteBranches.h"
 #include "electrical/WireTypes.h"
 #include "route/Path.h"
 
@@ -222,9 +222,146 @@ PyFeature makeRoute(const PyPart& part, py::object from, py::object to, py::obje
     return {part, f.id};
 }
 
+const doc::Feature& routeOf(const PyFeature& f) {
+    const auto& feature = f.get();
+    if (!feature.routed || !feature.route) throw Error("Choose a built Route feature.");
+    return feature;
+}
+
+template<class T>
+QUuid idAt(const std::vector<T>& items, int i) {
+    if (i < 0 || size_t(i) >= items.size()) throw Error("Choose an existing route index.");
+    return items[i].id;
+}
+
+template<class T>
+py::list indices(const std::vector<T>& items, const std::vector<QUuid>& ids) {
+    py::list result;
+    for (auto id : ids) result.append(std::ranges::find(items, id, &T::id) - items.begin());
+    return result;
+}
+
+void change(const PyFeature& f, const std::function<void(Run&, const doc::BuiltRoute&)>& edit) {
+    auto& document = f.part.part();
+    const auto& feature = routeOf(f);
+    Run run{document.model(), nullptr};
+    run.graph = *feature.route;
+    try {
+        edit(run, *feature.routed);
+        doc::editRoute(document, f.id, std::move(run.graph), [&](doc::PartModel& m) {
+            for (auto& link : run.links) {
+                link.feature = f.id;
+                if (auto why = assembly::addReference(*run.context, *run.owner, m, link); !why.isEmpty()) fail(why);
+            }
+        });
+    } catch (const std::invalid_argument& e) {
+        throw Error(e.what());
+    }
+}
+
+RouteNode newGuide(Run& run, py::handle value, bool end) {
+    run.guide(value, end);
+    auto node = run.graph.nodes.back();
+    run.graph.nodes.pop_back();
+    return node;
+}
+
 } // namespace
 
 void defineRoutes(py::class_<PyPart, PyDocument>& cls, py::class_<PyFeature>& features) {
+    features.def_property_readonly("route_segments", [](const PyFeature& f) {
+        const auto& r = routeOf(f);
+        py::list result;
+        for (const auto& s : r.route->segments)
+            result.append(py::dict("id"_a = u8(s.id.toString()), "nodes"_a = indices(r.route->nodes, s.nodes),
+                                   "wires"_a = indices(r.route->wires, s.wires),
+                                   "diameter"_a = r.routed->diameters.value(s.id),
+                                   "length"_a = r.routed->paths.value(s.id)->length));
+        return result;
+    }, "Segments with persistent IDs, zero-based node and wire indices, diameter and centreline length in mm.")
+    .def_property_readonly("route_nodes", [](const PyFeature& f) {
+        const auto& r = routeOf(f);
+        py::list result;
+        const char* kinds[] = {"free", "pin", "clip", "junction", "splice"};
+        for (const auto& saved : r.route->nodes) {
+            const auto n = r.routed->nodes.value(saved.id);
+            result.append(py::dict("id"_a = u8(n.id.toString()), "kind"_a = kinds[int(n.kind)],
+                                   "point"_a = py::make_tuple(n.at.X(), n.at.Y(), n.at.Z()),
+                                   "pin"_a = u8(n.pin), "splice"_a = u8(n.spliceKind), "length"_a = n.spliceLength));
+        }
+        return result;
+    }, "Guides in index order, with persistent IDs, positions in mm and splice details.")
+    .def_property_readonly("wire_paths", [](const PyFeature& f) {
+        const auto& r = routeOf(f);
+        py::list result;
+        for (const auto& w : r.route->wires) {
+            const auto path = r.routed->ways.value(w.id);
+            result.append(py::dict("id"_a = u8(w.id.toString()), "name"_a = u8(w.name),
+                                   "segments"_a = indices(r.route->segments, path.segments),
+                                   "nodes"_a = indices(r.route->nodes, path.ends), "length"_a = path.length,
+                                   "offset_error"_a = path.offsetError));
+        }
+        return result;
+    }, "Each wire's ordered path, centreline length and estimated maximum error in mm for a fixed offset "
+       "within each bundle. Excludes twisting, slack and changes of place.")
+    .def("route_branch", [](const PyFeature& f, int segment, double fraction, int wire, py::object to) {
+        change(f, [&](Run& run, const auto& built) {
+            auto& g = run.graph;
+            doc::pullBranch(g, built, idAt(g.segments, segment), fraction, newGuide(run, to, true), idAt(g.wires, wire));
+        });
+    }, "segment"_a, "fraction"_a, "wire"_a, "to"_a,
+       "Divert a bundled wire to a new pin or point from a fraction of the segment. Indices start at zero.")
+    .def("route_junction", [](const PyFeature& f, int segment, double fraction) {
+        change(f, [&](Run& run, const auto& built) {
+            doc::divideRoute(run.graph, built, idAt(run.graph.segments, segment), fraction);
+        });
+    }, "segment"_a, "fraction"_a, "Split a segment at a fraction of its length, keeping the wires continuous.")
+    .def("route_splice", [](const PyFeature& f, int segment, double fraction, std::string kind, double length) {
+        if (q(kind).trimmed().isEmpty()) throw Error("Give the splice a kind.");
+        change(f, [&](Run& run, const auto& built) {
+            doc::divideRoute(run.graph, built, idAt(run.graph.segments, segment), fraction, q(kind), length);
+        });
+    }, "segment"_a, "fraction"_a, "kind"_a, "length"_a, "End the wires and start new ones across a splice of length in mm.")
+    .def("remove_splice", [](const PyFeature& f, int node) {
+        change(f, [&](Run& run, const auto&) { doc::removeSplice(run.graph, idAt(run.graph.nodes, node)); });
+    }, "node"_a, "Remove a splice and restore the through wires.")
+    .def("slide_junction", [](const PyFeature& f, int node, int segment, double fraction) {
+        change(f, [&](Run& run, const auto& built) {
+            doc::slideJunction(run.graph, built, idAt(run.graph.nodes, node), idAt(run.graph.segments, segment), fraction);
+        });
+    }, "node"_a, "segment"_a, "fraction"_a, "Move a junction a fraction of the way along an adjoining segment.")
+    .def("separate_run", [](const PyFeature& f, int segment, int wire, py::object via) {
+        change(f, [&](Run& run, const auto&) {
+            auto& g = run.graph;
+            doc::separateRun(g, idAt(g.segments, segment), idAt(g.wires, wire), newGuide(run, via, false));
+        });
+    }, "segment"_a, "wire"_a, "via"_a, "Take a wire out of a shared run via a point or clip.")
+    .def("join_runs", [](const PyFeature& f, int keep, int remove) {
+        change(f, [&](Run& run, const auto&) {
+            doc::joinRuns(run.graph, idAt(run.graph.segments, keep), idAt(run.graph.segments, remove));
+        });
+    }, "keep"_a, "remove"_a, "Combine runs with the same ends, retaining the first path.")
+    .def("add_route_wire", [](const PyFeature& f, std::string name, int start, py::object end, std::vector<int> via) {
+        change(f, [&](Run& run, const auto&) {
+            auto& g = run.graph;
+            const auto from = idAt(g.nodes, start);
+            std::vector<QUuid> path;
+            for (int i : via) path.push_back(idAt(g.segments, i));
+            if (!py::isinstance<py::int_>(end)) {
+                run.guide(end, true);
+                doc::addRouteWire(g, snapshot(q(name)), from, g.nodes.back().id, path);
+            } else doc::addRouteWire(g, snapshot(q(name)), from, idAt(g.nodes, end.cast<int>()), path);
+        });
+    }, "name"_a, "start"_a, "end"_a, "via"_a = std::vector<int>{},
+       "Add a library wire between node indices along existing segments, optionally choosing the segment "
+       "indices in order. A new point or pin as end creates a branch.")
+    .def("change_route_wire", [](const PyFeature& f, int wire, std::string name) {
+        change(f, [&](Run& run, const auto&) {
+            auto w = snapshot(q(name));
+            w.id = idAt(run.graph.wires, wire);
+            run.graph.wires[wire] = w;
+        });
+    }, "wire"_a, "name"_a, "Change a wire from the library, keeping its identity and path.");
     cls.def("route", &makeRoute, "from_"_a, "to"_a, "wire"_a, "through"_a = py::tuple(), "smooth"_a = true,
             "bend_radius"_a = 0.0, py::kw_only(), "individual"_a = false, "colour"_a = "", "replace"_a = py::none(),
             "name"_a = "",

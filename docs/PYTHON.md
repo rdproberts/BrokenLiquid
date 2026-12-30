@@ -657,6 +657,8 @@ An entry of a part's history.
 - `message`: What is wrong, if something is.
 - `name` (can be set)
 - `route_length`: Total centreline length in mm, or None without a built route.
+- `route_nodes`: Guides in index order, with persistent IDs, positions in mm and splice details.
+- `route_segments`: Segments with persistent IDs, zero-based node and wire indices, diameter and centreline length in mm.
 - `route_stale`: True if a saved wire size, fixed bend or source differs from the library.
 - `route_wires`: Wire and cable names saved with the route.
 - `show_board_areas` (can be set): Show area blocks in 3D. Hidden areas still export.
@@ -664,14 +666,24 @@ An entry of a part's history.
 - `state`: "ok", "warning", "error", "suppressed" or "rolled back".
 - `suppressed` (can be set)
 - `type`
+- `wire_paths`: Each wire's ordered path, centreline length and estimated maximum error in mm for a fixed offset within each bundle. Excludes twisting, slack and changes of place.
 - `add_board_area(sketch: Sketch, kind='no_parts', *, bottom=False, height=None)`: Use a closed sketch parallel to the board. Choose no_parts, no_copper, no_holes (through both sides) or height with height=the maximum in mm. Set bottom=True for the underside.
+- `add_route_wire(name, start, end, via: list[int]=[])`: Add a library wire between node indices along existing segments, optionally choosing the segment indices in order. A new point or pin as end creates a branch.
+- `change_route_wire(wire, name)`: Change a wire from the library, keeping its identity and path.
 - `changes() -> list[str]`: Review a linked board's changes and lost references without changing the part.
 - `delete()`: Deletes it (a feature's sketches stay).
 - `edges(**filters) -> list[Edge]`: The edges of the faces it made; filters as for Part.edges().
 - `export_idf(path, *, thou=False)`: Save a board and its companion library as .emn/.emp or .bdf/.ldf. Set thou=True for thousandths of an inch.
 - `faces(**filters) -> list[Face]`: The faces it made; filters as for Part.faces().
+- `join_runs(keep, remove)`: Combine runs with the same ends, retaining the first path.
 - `reload() -> list[str]`: Read the board file again as one undoable part edit and return the changes.
 - `remove_board_area(index)`: Remove a local area by its zero-based index in board_areas. Keep its sketch.
+- `remove_splice(node)`: Remove a splice and restore the through wires.
+- `route_branch(segment, fraction, wire, to)`: Divert a bundled wire to a new pin or point from a fraction of the segment. Indices start at zero.
+- `route_junction(segment, fraction)`: Split a segment at a fraction of its length, keeping the wires continuous.
+- `route_splice(segment, fraction, kind, length)`: End the wires and start new ones across a splice of length in mm.
+- `separate_run(segment, wire, via)`: Take a wire out of a shared run via a point or clip.
+- `slide_junction(node, segment, fraction)`: Move a junction a fraction of the way along an adjoining segment.
 
 ### Body
 

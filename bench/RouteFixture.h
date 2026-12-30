@@ -135,4 +135,95 @@ inline bool lidFollowed(const assembly::AssemblyModel& a) {
     return true;
 }
 
+// Four groups of wires leave the same plug. Each pass along the trunk
+// carries one group fewer. Dimensions here are synthetic test inputs.
+inline doc::RouteGraph branches(int group = 1) {
+    doc::RouteGraph g;
+    for (int i = 0; i < 4 * group; ++i) {
+        auto& w = g.wires.emplace_back();
+        w.name = QStringLiteral("W%1").arg(i + 1);
+        w.diameter = 2;
+        w.fixedBend = 10;
+    }
+    for (int i = 0; i < 5; ++i) {
+        auto& n = g.nodes.emplace_back();
+        n.at = {100. * i, 0, 0};
+        if (i && i < 4) n.kind = doc::RouteNode::Kind::Junction;
+    }
+    const auto run = [&](int a, int b, int first, int last) {
+        auto& s = g.segments.emplace_back();
+        s.smooth = false;
+        s.nodes = {g.nodes[a].id, g.nodes[b].id};
+        for (int i = first; i < last; ++i) s.wires.push_back(g.wires[i].id);
+    };
+    for (int i = 0; i < 4; ++i) run(i, i + 1, i * group, 4 * group);
+    for (int i = 0; i < 3; ++i) {
+        g.nodes.emplace_back().at = {100. * (i + 1) + 50., i == 1 ? -80. : 80., 0};
+        run(i + 1, i + 5, i * group, (i + 1) * group);
+    }
+    return g;
+}
+
+inline assembly::AssemblyModel branchedHarness() {
+    assembly::AssemblyModel a;
+    a.components.resize(2);
+    auto& holder = a.components.front();
+    holder.name = "Clip";
+    auto part = std::make_shared<doc::PartModel>();
+    auto& clip = part->features.emplace_back();
+    clip.type = doc::FeatureType::Connection;
+    clip.connection.kind = doc::ConnectionKind::Clip;
+    clip.connection.out.along = {1, 0, 0};
+    doc::rebuild(*part);
+    holder.part = part;
+    holder.fileId = part->fileId;
+    holder.placement.position.SetX(50);
+    auto& owner = a.components.back();
+    owner.name = "Harness";
+    auto harness = std::make_shared<doc::PartModel>();
+    owner.part = harness;
+    owner.fileId = harness->fileId;
+    auto& f = harness->features.emplace_back();
+    f.type = doc::FeatureType::Route;
+    f.name = "Route1";
+    auto& r = harness->external.emplace_back();
+    r.kind = doc::ExternalReference::Kind::Route;
+    r.assembly = a.fileId;
+    r.feature = f.id;
+    r.owner = owner.id;
+    r.source = holder.id;
+    r.sourceFile = holder.fileId;
+    r.datum.feature = clip.id;
+    auto graph = std::make_shared<doc::RouteGraph>(branches(10));
+    auto& guide = graph->nodes.emplace_back();
+    guide.link = r.id;
+    guide.kind = doc::RouteNode::Kind::Clip;
+    guide.connection = clip.id;
+    auto& s = graph->segments.front();
+    s.nodes.insert(s.nodes.begin() + 1, guide.id);
+    f.body = s.id;
+    f.route = graph;
+    assembly::refreshReferences(a);
+    return a;
+}
+
+inline bool dragHarness(const assembly::AssemblyModel& a) {
+    for (int i = 1; i <= 30; ++i) {
+        auto frame = a;
+        frame.components.front().placement.position.SetZ(i * .2);
+        assembly::previewRoutes(frame);
+        if (frame.explodeLines.size() != 8 || !frame.components.back().part->bodies.empty()) return false;
+    }
+    return true;
+}
+
+inline bool rebuildHarness(assembly::AssemblyModel& a) {
+    a.components.front().placement.position.SetZ(6);
+    assembly::refreshMovingRoutes(a);
+    const auto& m = *a.components.back().part;
+    const auto& f = m.features.front();
+    return m.bodies.size() == 1 && f.routed && f.routed->ways.size() == 40 &&
+           f.routed->paths.value(f.route->segments.front().id)->length > 100;
+}
+
 } // namespace bl::bench

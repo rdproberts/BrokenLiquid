@@ -331,6 +331,7 @@ MainWindow::MainWindow(QWidget* parent)
     registerElectrical();
     registerCommands();
     registerBoardImport();
+    registerRouteBranches();
     loadShortcuts();
     watchLongOperations(this);
     m_contextTimer = new QTimer(this);
@@ -1282,7 +1283,7 @@ void MainWindow::buildMenus() {
                  "features.clip-point"});
     addAll(insert->addMenu(tr("Curves")), {"features.helix", "features.spiral", "features.projected-curve",
                                           "features.intersection-curve"});
-    addAll(insert, {nullptr, "insert.body", nullptr, "board.fromFile", "board.insert", "board.reload",
+    addAll(insert, {nullptr, "insert.body", "route.branches", nullptr, "board.fromFile", "board.insert", "board.reload",
                     "board.openings", "board.bosses", "board.areas", "board.outline", "board.idf", nullptr, "assembly.insert", "assembly.standard", "assembly.mate", "assembly.pattern", "assembly.mirror", "assembly.explode", nullptr, "sketch.sketch",
                     "features.equations", "features.references", nullptr});
     QMenu* sheetViews = insert->addMenu(tr("Drawing View"));
@@ -1977,6 +1978,7 @@ void MainWindow::updateDocumentState() {
         m_registry->action("file.close")->setEnabled(true);
         m_registry->action("window.next")->setEnabled(true);
     }
+    updateRouteBranches();
     if (d && !part && !activeAssembly() && !activeDrawing()) {
         for (const char* id : {"file.close", "file.save", "file.saveAs", "window.next", "edit.rebuild"}) {
             m_registry->action(QString::fromLatin1(id))->setEnabled(true);
@@ -4200,6 +4202,10 @@ void MainWindow::runDemo(const QString& demo) {
     }
     if (demo == QLatin1String("board-keep-outs")) {
         runBoardAreasDemo();
+        return;
+    }
+    if (demo == QLatin1String("harness-branches")) {
+        runScriptDemo(QStringLiteral("python-file:") + QFileInfo("tests/electrical/harness_branches.py").absoluteFilePath());
         return;
     }
     if (demo == QLatin1String("insert-board")) {

@@ -395,6 +395,9 @@ private:
     void openGerberFiles(const QStringList& paths, bool demo = false);
     void runPartPickerDemo(const QString& search);
     void registerBoardImport();
+    void registerRouteBranches();
+    void updateRouteBranches();
+    void editRouteBranches();
     void housingFeature(bool bosses, QUuid edit = {});
     void updateBoardImport();
     void boardFromFile(bool insert);

@@ -1,4 +1,5 @@
 #include "doc/Route.h"
+#include "doc/RouteBranches.h"
 
 #include "doc/Rebuild.h"
 #include "kernel/Features.h"
@@ -10,7 +11,9 @@
 #include <BRepBuilderAPI_MakeFace.hxx>
 #include <BRepBuilderAPI_MakeWire.hxx>
 #include <BRepOffsetAPI_MakePipe.hxx>
+#include <BRepPrimAPI_MakeCylinder.hxx>
 #include <Geom_BezierCurve.hxx>
+#include <TopExp_Explorer.hxx>
 #include <TopoDS.hxx>
 #include <gp_Circ.hxx>
 
@@ -128,6 +131,10 @@ void buildRoute(Feature& f, BuildState& state) {
         }
         built->nodes.insert(node.id, node);
     }
+    const auto axes = traceBranches(graph, *built);
+    const bool branched = !axes.isEmpty();
+    std::vector<kernel::NamedShape> tubes;
+    QMap<QUuid, double> sleeves;
     for (const auto& segment : graph.segments) {
         std::vector<route::Guide> guides;
         for (auto id : segment.nodes) {
@@ -136,6 +143,14 @@ void buildRoute(Feature& f, BuildState& state) {
             const auto& p = it->at;
             route::Guide g{{p.X(), p.Y(), p.Z()}, {}, it->straight};
             if (const auto& d = it->direction) g.direction = route::Vector(d->X(), d->Y(), d->Z());
+            const auto axis = axes.constFind({id, segment.id});
+            if (axis != axes.cend()) {
+                g.direction = route::Vector(axis->X(), axis->Y(), axis->Z());
+                if (it->kind == RouteNode::Kind::Splice) {
+                    g.point += *g.direction * (it->spliceLength / 2);
+                    sleeves[id] = std::max(sleeves.value(id), 0.);
+                }
+            }
             guides.push_back(g);
         }
         // A wire may go through a clip either way: along its axis, towards the next guide.
@@ -158,15 +173,31 @@ void buildRoute(Feature& f, BuildState& state) {
             radius = std::max(radius, w->fixedBend);
         }
         const double diameter = route::bundleDiameter(diameters);
+        built->diameters.insert(segment.id, diameter);
+        for (auto end : {segment.nodes.front(), segment.nodes.back()})
+            if (sleeves.contains(end)) sleeves[end] = std::max(sleeves[end], diameter);
         // Even without a data sheet a regular tube needs its radius inside the bend.
         radius = std::max(radius, diameter / 2 + 1e-4);
         const auto style = segment.smooth ? route::Style::Smooth : route::Style::Straight;
         auto path = std::make_shared<route::Path>(route::fit(guides, style, radius));
         built->paths.insert(segment.id, path);
         if (!path->tight.empty()) {
+            if (branched && path->tightest.radius + 1e-6 < radius)
+                return error(QObject::tr("The branch needs a bend radius of %1 mm. Move its guides farther apart.").arg(radius));
             f.state = FeatureState::Warning;
             f.message = QObject::tr("A bend reaches %1 mm where %2 mm was requested. Move a guide farther away.")
                             .arg(path->tightest.radius).arg(radius);
+        }
+        if (branched) {
+            if (graph.individual) return error(QObject::tr("Show the trunk as a bundle before adding branches."));
+            const auto name = namingKey(f.id) + "/Route/" + key(segment.id);
+            auto wire = *wires.front();
+            wire.stripe.reset();
+            BuiltRoute::Finish finish;
+            auto solid = tube(name, segment, *path, {}, diameter, wire, finish);
+            if (solid.isNull()) return error(QObject::tr("Spread the branch guides apart to fit the bend."));
+            tubes.push_back(std::move(solid));
+            continue;
         }
         const auto packing = graph.individual ? route::packed(diameters) : route::Packing{};
         for (size_t i = 0; i < (graph.individual ? wires.size() : 1); ++i) {
@@ -182,6 +213,29 @@ void buildRoute(Feature& f, BuildState& state) {
             if (shape.isNull()) return error(QObject::tr("The tube cannot follow this path. Spread the guides apart."));
             state.bodies.push_back({id, f.id, std::move(shape)});
         }
+    }
+    measureBranches(graph, *built);
+    if (branched) {
+        for (auto it = sleeves.cbegin(); it != sleeves.cend(); ++it) {
+            const auto node = built->nodes.value(it.key());
+            const auto axis = axes.lowerBound({node.id, QUuid()}).value();
+            const auto start = node.at.Translated(gp_Vec(axis) * (-node.spliceLength / 2));
+            BRepPrimAPI_MakeCylinder sleeve(gp_Ax2(start, axis), it.value() / 2, node.spliceLength);
+            tubes.push_back(kernel::namedImport(sleeve.Shape(), namingKey(f.id) + "/Route/Splice/" + key(node.id)));
+        }
+        std::string why;
+        auto solid = std::move(tubes.front());
+        for (size_t i = 1; i < tubes.size(); ++i) {
+            solid = kernel::fuse(solid, tubes[i], &why, false);
+            if (solid.isNull()) return error(QObject::tr("Move the branch or its guides. %1").arg(QString::fromStdString(why)));
+        }
+        TopExp_Explorer pieces(solid.shape, TopAbs_SOLID);
+        if (pieces.More()) pieces.Next();
+        if (pieces.More() || !kernel::hasSolid(solid.shape) || !kernel::isValid(solid.shape))
+            return error(QObject::tr("Join the runs at a common junction and check their bends."));
+        const auto body = graph.segments.front().id;
+        built->finishes[body].colour = graph.wires.front().colour;
+        state.bodies.push_back({body, f.id, std::move(solid)});
     }
     f.routed = std::move(built);
 }

@@ -117,6 +117,20 @@ def _bl_inspect(asked):
                 f"{f.name}: {n(f.route_length)} mm, {', '.join(f.route_wires)}"
                 + (", wire data out of date" if f.route_stale else "")
                 for f in d.features if f.type == "route" and f.route_length is not None))
+            def branches():
+                return (f for f in d.features if f.type == "route" and f.route_length is not None
+                        and len(f.route_segments) > 1)
+            section("Harness segments", lambda: (
+                f"{f.name} S{i+1}: {n(s['diameter'])} mm diameter, {n(s['length'])} mm long, "
+                + ", ".join(f"W{j+1}" for j in s["wires"])
+                for f in branches() for i, s in enumerate(f.route_segments)))
+            section("Harness paths", lambda: (
+                f"{f.name} W{i+1} {w['name']}: {n(w['length'])} mm, offset up to {n(w['offset_error'])} mm, "
+                + " / ".join(f"S{j+1}" for j in w["segments"])
+                for f in branches() for i, w in enumerate(f.wire_paths)))
+            section("Splices", lambda: (
+                f"{f.name} {p['splice']} at {at(p['point'])}, {n(p['length'])} mm"
+                for f in branches() for p in f.route_nodes if p["kind"] == "splice"))
             section("Bodies", lambda: (
                 f"{b.name}: {n(b.volume)} mm3, {box(b.bounds)}" + ("" if b.visible else ", hidden") for b in d.bodies))
             section("Connection points", lambda: (

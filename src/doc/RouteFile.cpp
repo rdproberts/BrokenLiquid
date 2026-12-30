@@ -37,6 +37,11 @@ json routeJson(const RouteGraph& graph) {
     }
     for (const auto& n : graph.nodes) {
         json item{{"id", key(n.id)}, {"kind", kinds[static_cast<int>(n.kind)]}};
+        if (n.kind == Kind::Splice) {
+            item["spliceKind"] = n.spliceKind.toStdString();
+            item["length"] = n.spliceLength;
+            for (const auto& [a, b] : n.pairs) item["pairs"].push_back({key(a), key(b)});
+        }
         if (!n.connection.isNull()) item["connection"] = key(n.connection);
         if (!n.link.isNull()) item["link"] = key(n.link);
         if (!n.pin.isEmpty()) item["pin"] = n.pin.toStdString();
@@ -84,6 +89,12 @@ std::shared_ptr<const RouteGraph> readRoute(const json& data) {
         auto k = std::ranges::find(kinds, item.at("kind").get<std::string>());
         if (k == std::end(kinds)) throw std::runtime_error("Unknown route guide.");
         n.kind = static_cast<Kind>(k - kinds);
+        if (n.kind == Kind::Splice) {
+            n.spliceKind = text(item.at("spliceKind"));
+            n.spliceLength = item.at("length");
+            if (item.contains("pairs"))
+                for (const auto& pair : item.at("pairs")) n.pairs.emplace_back(uuid(pair.at(0)), uuid(pair.at(1)));
+        }
         if (item.contains("connection")) n.connection = uuid(item.at("connection"));
         if (item.contains("link")) n.link = uuid(item.at("link"));
         if (item.contains("pin")) n.pin = text(item.at("pin"));
