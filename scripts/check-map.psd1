@@ -178,6 +178,7 @@
         @{ Files = '^src/(render|app)/'; Areas = 'view' }
         @{ Files = '^src/ui/(DocumentView|MainWindowBench)\.'; Areas = 'app' }
         @{ Files = '^src/ui/board/'; Areas = 'board' }
+        @{ Files = '^src/ui/electrical/WiringExchange\.'; Areas = 'electrical', 'board' }
         @{ Files = '^src/ui/electrical/RouteBranchesWindow\.'; Areas = 'route' }
         @{ Files = '^src/ui/electrical/RouteCutWindow\.'; Areas = 'route', 'electrical' }
         @{ Files = '^src/ui/electrical/(Route(Command|Strokes)|HarnessPanel)\.'; Areas = 'route', 'electrical', 'assembly' }

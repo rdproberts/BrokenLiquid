@@ -28,6 +28,7 @@
 #include "bench/ProjectFixture.h"
 #include "electrical/WiringDocument.h"
 #include "electrical/ConnectionTable.h"
+#include "electrical/HarnessText.h"
 #include "bench/CanvasFixture.h"
 #include "bench/CircuitFixture.h"
 #include "bench/NetFixture.h"

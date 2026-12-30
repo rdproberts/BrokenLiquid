@@ -365,7 +365,7 @@ private:
     void showHarnessPanel();
     void startRouteCable(QUuid edit = {});
     void runRouteCableDemo(bool bare);
-    void runConnectionTableDemo();
+    void runConnectionTableDemo(bool previewImport);
     void showElectrical();
     void setElectricalUnits(const Units& units);
     int m_electricalTab = -1;

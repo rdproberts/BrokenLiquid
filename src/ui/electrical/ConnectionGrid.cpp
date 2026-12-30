@@ -322,6 +322,7 @@ QWidget* connectionGrid(WiringDocument& d, QWidget* parent) {
             status->setText(output.errorString());
         else status->setText(QObject::tr("Saved %1").arg(path));
     });
+    files->addWidget(wiringFiles(d, page, ready));
     files->addWidget(status, 1);
     page->setFocusProxy(grid);
     return page;

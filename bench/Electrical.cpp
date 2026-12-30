@@ -393,6 +393,14 @@ add("electrical.harness-highlight", "Highlight each of 200 wires in a harness", 
     r.time([&] { hits = fixture.highlight(scene); });
     r.check(hits == 200 && scene.unrouted.isEmpty() && scene.lines.size() == 1, "A wire lost its bundle");
 });
+add("electrical.read-harness", "Read the text of 5,000 connections", [](Run& r) {
+    const auto text = QString::fromUtf8(electrical::exchange::harnessText(bench::wiringProject()));
+    electrical::exchange::Changes change;
+    r.time([&] { change = electrical::exchange::preview({}, electrical::exchange::textInput(text)); });
+    r.check(change.table.added.size() == 5000 && electrical::signalsOf(change.table.project).groups.size() == 100,
+            "The harness has lost connections");
+});
+
 add("electrical.import-connections", "Import a table of 5,000 wires", [](Run& r) {
     const auto csv = electrical::table::csvOf(bench::wiringProject());
     electrical::table::Preview result;

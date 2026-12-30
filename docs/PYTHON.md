@@ -359,7 +359,7 @@ with any Python: `pip install --target "%APPDATA%\BrokenLiquid\python" <package>
 - `gerber(paths) -> GerberView`: Read a file, folder, ZIP or list of Gerber and drill files as a GerberView.
 - `has_window() -> bool`: False in a headless run.
 - `import_assembly(path, folder=None)`: Opens a STEP file as an assembly: a part file for each part it has, in `folder` (a new one beside it if left out), an assembly file for each sub-assembly, and one that puts them all where the STEP file does. Components keep the names they have there. bl.open() makes one part of it, with a body for each.
-- `import_parts(files) -> list[bl::python::`anonymous namespace'::PyLibraryPart]`: Read symbols, footprints and accompanying STEP files from one path, a list of paths or a ZIP. Returns unsaved LibraryPart objects. Check omitted and library_checks before saving. Files keep their owners' terms.
+- `import_parts(files) -> list[LibraryPart]`: Read symbols, footprints and accompanying STEP files from one path, a list of paths or a ZIP. Returns unsaved LibraryPart objects. Check omitted and library_checks before saving. Files keep their owners' terms.
 - `libraries() -> list[Library]`: The libraries of components: the program's own, yours, and those that were added.
 - `library_part(name) -> LibraryPart`: A copy of the component with this name, from the first library that has it: yours, those that were added, the program's.
 - `materials() -> dict`: The material library: {name: density in g/cm³}.
@@ -1173,9 +1173,11 @@ A wiring project. Lists are snapshots with stable string ids.
 - `cuts_current(harness: Part) -> bool`: Whether the harness has this project's latest cut settings.
 - `delete_wires(numbers: list[str])`: Delete wires by number, out of their cable and harness too. Their numbers are not given again.
 - `export_connections(path)`: Write the connection table as UTF-8 CSV, including explicit signal names and cable core marks.
+- `export_wiring(path, format="")`: Write harness, yaml, export, signals or blocks. By default the extension chooses the format (.harness, .yaml, .net, .signals, .blocks). Netlists keep connectivity only.
 - `harness(name, wires: list[str]=[], path=None, diameter=0.0) -> Part`: Make a fixed harness part beside the assembly or at a new .blpart path. Return the open part. Use the table group of this name, adding any wire numbers given. Supply an outside diameter in mm for untyped wires.
 - `harness_current(part: Part) -> bool`: Whether the part holds this project's current harness data.
 - `import_connections(path, *, preview=False) -> dict`: Import a connection CSV in one undo step, matching by wire number or by both ends. Return added, changed and unchanged wire numbers, new devices and new pins of known devices. preview=True leaves the project alone.
+- `import_wiring(path, *, devices=None, nets=None, preview=False) -> dict`: Read a netlist, line harness or harness YAML by content. Returns the format, available devices and nets, changes and notes. For netlists, select devices and nets by name (default all). Three or more selected pins on one net meet at a splice. preview=True leaves the project alone.
 - `link_assembly(assembly)`: Link a saved assembly or its path. Pass None to unlink.
 - `name_signal(anchor, name)`: Name a signal at a pin or splice id. An empty name clears the label.
 - `set_cut_defaults(**filters)`: Set project defaults for start and end insertion lengths, slack percent, step and moving. None clears a field.
@@ -1254,7 +1256,7 @@ A component as a library has it: a symbol, footprints with their 3D bodies, and 
 - `value` (can be set): What a placed one gets as its value.
 - `words` (can be set): To find it by, besides its name and what else it says.
 - `add_footprint(footprint=None, *, package=None, density='normal', pins: dict={}, alone=[], model="") -> str`: Adds a footprint, in place of one with its name, and returns the name. package: the dimensions from the data sheet, in mm, such as {"name": "0603", "kind": "chip", "span": [1.5, 1.7], "foot": [0.1, 0.5], "leadWidth": [0.7, 0.9], "height": [0.35, 0.55]}; the footprint and the 3D body are worked out from them. kind: chip, moulded, small-outline, quad, no-lead-two, no-lead-four, ball-grid, dual-in-line, header, upright or lying. density: how much room for solder: "compact", "normal" or "generous". Or footprint: a dictionary like a footprint file. pins: which pads a pin has where its number is not that of the pad, such as {"3": ["3", "5"]}; alone: pads that belong to no pin; model: a file with the 3D body.
-- `save(library=None) -> bl::python::`anonymous namespace'::PyLibrary`: Saves it in a library, in place of one with its name, and returns the library. None: your own.
+- `save(library=None) -> Library`: Saves it in a library, in place of one with its name, and returns the library. None: your own.
 
 ### MotionStudy
 

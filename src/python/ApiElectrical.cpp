@@ -2,6 +2,7 @@
 #include "python/ApiCuts.h"
 
 #include "assembly/AssemblyRebuild.h"
+#include "board/read/WiringFiles.h"
 #include "electrical/WiringDocument.h"
 #include "electrical/Harness.h"
 #include "electrical/ConnectionTable.h"
@@ -200,6 +201,41 @@ void defineElectrical(py::module_& m) {
             }
             d.edit(QStringLiteral("Delete wires"), [&](Project& p) { p = deleteWires(p, ids); });
         }, "numbers"_a, "Delete wires by number, out of their cable and harness too. Their numbers are not given again.")
+        .def("import_wiring", [](const PyElectrical& d, const py::object& path, const py::object& devices,
+                                 const py::object& nets, bool preview) {
+            try {
+                const auto file = board::read::openWiring(pathOf(path));
+                const auto selection = [](const py::object& names) -> std::optional<QStringList> {
+                    if (names.is_none()) return {};
+                    if (py::isinstance<py::str>(names)) throw Error("Use a list of names.");
+                    QStringList values;
+                    for (const auto& item : names.cast<std::vector<std::string>>()) values << q(item);
+                    return values;
+                };
+                auto change = electrical::exchange::preview(d.project(), file, {selection(devices), selection(nets)});
+                const auto names = [](const QStringList& values) {
+                    py::list list;
+                    for (const auto& name : values) list.append(u8(name));
+                    return list;
+                };
+                auto result = py::dict("format"_a=u8(file.format), "devices"_a=names(file.devices.keys()),
+                                       "nets"_a=names(file.nets.keys()), "items"_a=names(change.items),
+                                       "added"_a=names(change.table.added), "changed"_a=names(change.table.changed),
+                                       "unchanged"_a=names(change.table.same), "notes"_a=names(change.notes));
+                if (!preview && change.different()) {
+                    d.edit(QStringLiteral("Import Wiring"), [&](Project& p) { p = std::move(change.table.project); });
+                }
+                return result;
+            } catch (const std::exception& e) { throw Error(e.what()); }
+        }, "path"_a, py::kw_only(), "devices"_a=py::none(), "nets"_a=py::none(), "preview"_a=false,
+           "Read a netlist, line harness or harness YAML by content. Returns the format, available devices and nets, "
+           "changes and notes. For netlists, select devices and nets by name (default all). Three or more selected "
+           "pins on one net meet at a splice. preview=True leaves the project alone.")
+        .def("export_wiring", [](const PyElectrical& d, const py::object& path, const std::string& format) {
+            try { board::read::writeWiring(d.project(), pathOf(path), q(format)); }
+            catch (const std::exception& e) { throw Error(e.what()); }
+        }, "path"_a, "format"_a="", "Write harness, yaml, export, signals or blocks. By default the extension chooses "
+           "the format (.harness, .yaml, .net, .signals, .blocks). Netlists keep connectivity only.")
         .def("import_connections", [](const PyElectrical& d, const std::string& path, bool preview) {
             QFile file(q(path));
             if (!file.open(QIODevice::ReadOnly)) fail(file.errorString());
