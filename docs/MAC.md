@@ -92,6 +92,7 @@ presses the keys:
 | The program's menu | About, Preferences, Quit. Quit asks for each unsaved document. The entry was chosen with the pointer, the keys Cmd+Q were not pressed |
 | Trackpad gestures | tried by a person on a MacBook: they seem to work, no fault noticed. Not gone through one by one |
 | Middle drag, another screen, closing the lid | no result yet |
+| Cmd+Q while the assistant answers or a script runs | no result yet. In a demo on GitHub's Mac, an end asked for while the program let events through in the middle of its work was lost, and the program stayed |
 
 ## What differs on a Mac
 
@@ -110,7 +111,8 @@ presses the keys:
 | The profile is set as the default for the whole program before the application is made. Contexts share textures only within one profile here: without it the 3D view showed a flipped copy of the window on the screen, and rendering came out black. The pictures of the demos do not show the first of these, as they are read from the 3D view itself | `src/app/main.cpp` | M1 Max, by hand and `part-render` |
 | File dialogs start in Documents until a file was saved or opened. Finder starts programs in `/`, where nobody can save | `src/app/main.cpp` | M1 Max, by hand |
 | No joining of a multiplication and an addition into one step (`-ffp-contract=off`), so that numbers come out as on x86-64 | `CMakeLists.txt`, `cmake/ports/opencascade/portfile.cmake` | M1 Max (tests `Python.ValuesEquationsAndUnits`, `PythonCases.Pass/solids`) |
-| A shape number in a damaged BREP file is checked before it is used | `cmake/ports/opencascade/0008-check-shape-numbers-in-brep-files.patch` | M1 Max, see below |
+| A shape number in a damaged BREP file is checked before it is used. First made for the Mac, now on every system | `cmake/ports/opencascade/0008-check-shape-numbers-in-brep-files.patch` | M1 Max: the test's damaged file ended 3 of 53 runs before, none of 120 since. Windows: of 300 damaged files the reader stumbled over 75 before, over 1 since |
+| Equally good places for a dimension: the first one is taken, whatever the last digit says. On every system; three approved drawings changed with it | `pairFor()` in `src/drawing/AutoDimension.cpp` | Windows |
 | A fault while a shape is measured or checked counts as a shape that is not valid | `src/kernel/ShapeInfo.cpp` | M1 Max (test `StepFuzz`) |
 
 On Windows and Linux `BL_GL_CORE=1` starts the app in the same OpenGL profile as on a Mac, to compare. On
@@ -119,15 +121,6 @@ profile but for the smoothing at the edges of slanted lines. On a Mac all of the
 
 ## Known faults
 
-- **The test `Drawing.GoldenDrawings` fails** for one of ten drawings, `shelled-enclosure-with-draft-and-bosses`.
-  The part is symmetrical, so two places for a dimension are equally good, and `pairFor()` in
-  `src/drawing/AutoDimension.cpp` takes the one whose cost is lower by 0.0000000000000001. Which one that is depends
-  on rounding, on every system. The drawing made here is a good one as well. A rule for equal costs would settle
-  it, but it is shared code, and approved drawings may change with it. Neither the test nor the drawing was touched.
-- **Damaged BREP files, on every system.** The reader of Open CASCADE took a shape number from the file without
-  checking it, and changed whatever memory it led to. The program then crashed later, somewhere else. With
-  the test's damaged file that was 3 of 53 runs; since the patch, none of 120. The patch is only used for the
-  Mac so far. The code is the same elsewhere, so it is worth using there too (`MAC_PATCHES` in the port).
 - **Some badly damaged files never finish loading.** With `BL_FUZZ_ROUNDS=300`, 8 of 24 seeds ran into a
   limit of 45 seconds. Those looked at were calculating inside Open CASCADE without an end.
 - **A slow start now and then.** The packaged app shows its window after 1.5 seconds, but after more than 8 in
@@ -146,7 +139,8 @@ profile but for the smoothing at the edges of slanted lines. On a Mac all of the
   `BrokenLiquid-arm64.dmg` (that is the name the update check looks for) in `build/package-mac`, and runs both
   programs from the disk image. Still to be tried: a double click on a file in Finder, and a Mac that never had
   the build.
-- **The workflow** `.github/workflows/mac.yml` makes the disk image too. That part has not run on GitHub yet.
+- **The workflow** `.github/workflows/mac.yml` makes the disk image too, and runs the packaged programs from it there. The disk
+  image it keeps with the run (`packages-mac`) has not been tried on another Mac yet.
 - **Signing and notarising.** Without them macOS stops the app the first time, and it has to be allowed in
   System Settings > Privacy & Security. This needs a paid developer account, and is not planned for now.
 - **3D mice.** `src/render/ControllerInput.cpp` has no part for macOS; the app runs without.

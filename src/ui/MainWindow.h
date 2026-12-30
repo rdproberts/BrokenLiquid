@@ -480,6 +480,8 @@ private:
     bool m_finishingCommand = false; // in the command's accept/cancel: model changes are its own doing
     QString m_stateText;
     QString m_smokeOut; // smoke test screenshot path (demos save next to it)
+    bool m_demoRuns = false;
+    void finishSmokeTest(); // saves the picture and ends the program, once the demo is through
     int m_featuresTab = -1;
     int m_sketchTab = -1;
     int m_assemblyTab = -1;

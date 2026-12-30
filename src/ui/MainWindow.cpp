@@ -6243,12 +6243,12 @@ void MainWindow::runSmokeTest(const QString& pngPath, const QString& demo) {
     m_smokeOut = pngPath;
     startTesting();
     auto finished = std::make_shared<bool>(false);
-    auto finish = [this, pngPath, demo, finished] {
+    auto finish = [this, demo, finished] {
         if (*finished) {
             return;
         }
         *finished = true;
-        QTimer::singleShot(400, this, [this, pngPath, demo] {
+        QTimer::singleShot(400, this, [this, demo] {
             const bool fresh = demo.startsWith(QLatin1String("sketch")) || demo.startsWith(QLatin1String("part")) ||
                                demo.startsWith(QLatin1String("revolve")) || demo.startsWith(QLatin1String("recover")) ||
                                demo.startsWith(QLatin1String("sweep")) || demo.startsWith(QLatin1String("loft")) ||
@@ -6264,29 +6264,22 @@ void MainWindow::runSmokeTest(const QString& pngPath, const QString& demo) {
             }
             const int settle = fresh ? 700 : 0;
             // A script can process events during a long rebuild. Start its capture timer when it returns.
-            if (demo.startsWith(QLatin1String("python-accept-"))) {
+            const auto run = [this, demo] {
+                m_demoRuns = true;
                 runDemo(demo);
+                m_demoRuns = false;
+            };
+            if (demo.startsWith(QLatin1String("python-accept-"))) {
+                run();
             } else {
-                QTimer::singleShot(settle, this, [this, demo] { runDemo(demo); });
+                QTimer::singleShot(settle, this, run);
             }
             // Drawing demos click on the sheet once it is shown.
             const int work = demo == QLatin1String("part-primitives") ? 5000
                            : demo.startsWith(QLatin1String("drawing")) || demo.startsWith(QLatin1String("assistant")) ||
                                      demo == QLatin1String("home-ai-send") ? 3000
                                                                                                             : 900;
-            QTimer::singleShot(settle + work, this, [this, pngPath] {
-                QWidget* popup = QApplication::activePopupWidget();
-                QWidget* target = popup ? popup : QApplication::activeModalWidget() ? QApplication::activeModalWidget() : this;
-                const QImage image = grab().toImage();
-                bool ok = !image.isNull() && image.save(pngPath);
-                if (target != this) {
-                    // A dialog demo: save the dialog next to the window shot.
-                    const QString dialogPng = QString(pngPath).replace(QLatin1String(".png"), QLatin1String("-dialog.png"));
-                    ok = target->grab().save(dialogPng) && ok;
-                }
-                spdlog::info("smoke test screenshot {} -> {}", pngPath.toStdString(), ok ? "saved" : "FAILED");
-                QApplication::exit(ok ? 0 : 2);
-            });
+            QTimer::singleShot(settle + work, this, &MainWindow::finishSmokeTest);
         });
     };
     auto check = [this, finish] {
@@ -6302,6 +6295,26 @@ void MainWindow::runSmokeTest(const QString& pngPath, const QString& demo) {
         spdlog::default_logger()->flush();
         std::_Exit(3); // a dialog of Windows may be open, which would not let the event loop end
     });
+}
+
+void MainWindow::finishSmokeTest() {
+    QWidget* popup = QApplication::activePopupWidget();
+    QWidget* target = popup ? popup : QApplication::activeModalWidget() ? QApplication::activeModalWidget() : this;
+    if (m_demoRuns && target == this) {
+        // The demo lets events through and is not done: a slow machine takes seconds to activate a window.
+        // The picture would show half of it, and on macOS the program does not end from in there.
+        QTimer::singleShot(200, this, &MainWindow::finishSmokeTest);
+        return;
+    }
+    const QImage image = grab().toImage();
+    bool ok = !image.isNull() && image.save(m_smokeOut);
+    if (target != this) {
+        // A dialog demo: save the dialog next to the window shot.
+        const QString dialogPng = QString(m_smokeOut).replace(QLatin1String(".png"), QLatin1String("-dialog.png"));
+        ok = target->grab().save(dialogPng) && ok;
+    }
+    spdlog::info("smoke test screenshot {} -> {}", m_smokeOut.toStdString(), ok ? "saved" : "FAILED");
+    QApplication::exit(ok ? 0 : 2);
 }
 
 } // namespace bl::ui

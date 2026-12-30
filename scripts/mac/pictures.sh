@@ -29,10 +29,13 @@ for demo in "${demos[@]}"; do
         sleep 1
         waited=$((waited + 1))
     done
-    if wait "$pid" && [[ -s "$out/$demo.png" ]]; then
+    code=0
+    wait "$pid" || code=$?
+    if ((code == 0)) && [[ -s "$out/$demo.png" ]]; then
         echo "ok      $demo"
     else
-        echo "FAILED  $demo (see $out/$demo.txt)"
+        echo "FAILED  $demo (exit code $code, see $out/$demo.txt)"
+        tail -n 40 "$out/$demo.txt" | sed 's/^/        /'
         failed=$((failed + 1))
     fi
 done
