@@ -1,5 +1,6 @@
 #include "doc/Plastic.h"
 
+#include "doc/BoardFit.h"
 #include "doc/HoleTables.h"
 #include "doc/Rebuild.h"
 #include "kernel/Features.h"
@@ -140,7 +141,30 @@ void buildPlastic(Feature& f, const SketchFeature* sk, BuildState& state) {
     const auto boss = [&](const gp_Ax3& axes, const std::string& id) {
         owner->shape = kernel::mountingBoss(owner->shape, axes, p, diameter, key + "/Boss(" + id + ")");
     };
-    if (sk) {
+    if (f.boardFit) {
+        QStringList notes;
+        for (const auto& place : f.boardFit->places) {
+            if (place.missing) {
+                notes << (f.boardFit->keepMissing ? QObject::tr("%1 is missing. Boss kept.")
+                                                  : QObject::tr("%1 is missing. Boss left out."))
+                             .arg(QString::fromStdString(place.label));
+                if (!f.boardFit->keepMissing) continue;
+            }
+            const gp_Dir up(place.axis[0], place.axis[1], place.axis[2]);
+            require(up.Dot(frame.Direction()) > 1 - 1e-8, "Choose a base facing the underside of the board.");
+            const gp_Pnt top(place.at[0], place.at[1], place.at[2]);
+            const auto offset = gp_Vec(frame.Location(), top);
+            auto sizes = p;
+            sizes.height = offset.Dot(gp_Vec(up));
+            require(sizes.height > 1e-6, "Move the board above the base.");
+            auto axes = locate(frame, offset.Dot(gp_Vec(frame.XDirection())), offset.Dot(gp_Vec(frame.YDirection())));
+            owner->shape = kernel::mountingBoss(owner->shape, axes, sizes, diameter, key + "/Boss(" + place.key + ")");
+        }
+        if (!notes.empty()) {
+            f.state = FeatureState::Warning;
+            f.message = notes.join(QLatin1Char(' '));
+        }
+    } else if (sk) {
         const auto centres = holeCentres(sk->sketch);
         require(!centres.empty(), "Put a point or circle at each boss centre.");
         for (const auto& [id, at] : centres) {

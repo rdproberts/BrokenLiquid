@@ -5,6 +5,7 @@
 #include "doc/Archive.h"
 #include "doc/BoardShapeFile.h"
 #include "doc/RouteFile.h"
+#include "doc/BoardFit.h"
 #include "doc/Configurations.h"
 #include "doc/Connection.h"
 #include "doc/JsonRefs.h"
@@ -582,6 +583,7 @@ bool savePart(const PartModel& part, const QString& path, QString* error, const 
     }
     if (m.boardCount) model["counters"]["board"] = m.boardCount;
     if (m.routeCount) model["counters"]["route"] = m.routeCount;
+    if (m.openingsCount) model["counters"]["openings"] = m.openingsCount;
     const auto bar = m.features.begin() + std::clamp(m.rollback, 0, static_cast<int>(m.features.size()));
     model["rollback"] = m.rollback - static_cast<int>(std::count_if(m.features.begin(), bar, isSeparateHere));
 
@@ -593,7 +595,12 @@ bool savePart(const PartModel& part, const QString& path, QString* error, const 
         if (!f.body.isNull()) {
             j["body"] = idOf(f.body);
         }
+        if (f.boardFit) j["boardFit"] = boardFitJson(*f.boardFit);
         switch (f.type) {
+        case FeatureType::Openings:
+            j["type"] = "openings";
+            j["wall"] = faceRefJson(f.plastic.face);
+            break;
         case FeatureType::Route:
             if (!f.route) {
                 if (error) *error = QObject::tr("The route has no data.");
@@ -1278,7 +1285,9 @@ bool savePart(const PartModel& part, const QString& path, QString* error, const 
             item["element"] = r.datum.element;
             item["datumName"] = str(r.datumName);
         }
-        if (r.kind == ExternalReference::Kind::Route) {
+        if (r.kind == ExternalReference::Kind::BoardFit) {
+            item["boardFit"] = true;
+        } else if (r.kind == ExternalReference::Kind::Route) {
             item["route"] = true;
         } else if (r.kind == ExternalReference::Kind::Projection) {
             item["edges"] = edgesJson(r.edges);
@@ -1356,7 +1365,9 @@ bool savePart(const PartModel& part, const QString& path, QString* error, const 
     const json manifest{{"format", "BrokenLiquid"},
                         {"type", "part"},
                         {"schema", std::ranges::any_of(m.external, [](const auto& link) {
-                             return !link.inside.empty() || !link.datum.feature.isNull();
+                             return !link.inside.empty() || !link.datum.feature.isNull() ||
+                                    link.kind == ExternalReference::Kind::Route ||
+                                    link.kind == ExternalReference::Kind::BoardFit; // schema 1 would take it for a plane
                          }) ? kPartSchema : 1},
                         {"app", kVersion},
                         {"build", kBuildId},
@@ -1562,7 +1573,9 @@ LoadedPart loadPart(const QString& path) {
             }
             r.component = qstr(j, "component");
             r.frozen = j.value("frozen", false);
-            if (j.value("route", false)) {
+            if (j.value("boardFit", false)) {
+                r.kind = ExternalReference::Kind::BoardFit;
+            } else if (j.value("route", false)) {
                 r.kind = ExternalReference::Kind::Route;
             } else if (j.contains("edges")) {
                 r.kind = ExternalReference::Kind::Projection;
@@ -1637,6 +1650,7 @@ LoadedPart loadPart(const QString& path) {
         m.clipCount = c.value("clip", 0);
         m.boardCount = c.value("board", 0);
         m.routeCount = c.value("route", 0);
+        m.openingsCount = c.value("openings", 0);
         for (size_t i = 0; i < primitiveNames.size(); ++i) {
             m.primitiveCounts[i] = c.value(primitiveKey(i), 0);
         }
@@ -1652,6 +1666,7 @@ LoadedPart loadPart(const QString& path) {
             f.name = qstr(j, "name");
             f.suppressed = j.value("suppressed", false);
             f.body = uuid(j, "body");
+            if (j.contains("boardFit")) f.boardFit = readBoardFit(j.at("boardFit"));
             const std::string type = j.at("type").get<std::string>();
             if (type == "import") {
                 f.type = FeatureType::Import;
@@ -1661,6 +1676,9 @@ LoadedPart loadPart(const QString& path) {
                 if (f.import.shape.IsNull()) {
                     throw std::runtime_error("the shape of " + j.value("name", std::string()) + " is missing");
                 }
+            } else if (type == "openings") {
+                f.type = FeatureType::Openings;
+                f.plastic.face = faceRefFrom(j.at("wall"));
             } else if (type == "route") {
                 f.type = FeatureType::Route;
                 f.route = readRoute(j.at("graph"));

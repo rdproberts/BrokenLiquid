@@ -1,6 +1,7 @@
 #include "board/BoardImport.h"
 
 #include "assembly/AssemblyModel.h"
+#include "doc/BoardFit.h"
 #include "doc/PartFile.h"
 #include "doc/Rebuild.h"
 
@@ -99,7 +100,7 @@ Contours contours(const BoardShape& board) {
 }
 
 void affected(const doc::PartModel& part, const QUuid& feature, const Assemblies& open, const Lost& lost,
-              QStringList& lines) {
+              const BoardShape& after, QStringList& lines) {
     if (lost.empty()) return;
     const auto prefix = doc::namingKey(feature) + "/Board/";
     const auto removed = [&](const string& face) -> QString {
@@ -133,6 +134,20 @@ void affected(const doc::PartModel& part, const QUuid& feature, const Assemblies
             if (!c.part) continue;
             for (const auto& link : c.part->external) {
                 if (link.frozen || link.sourceFile != part.fileId) continue;
+                if (link.kind == doc::ExternalReference::Kind::BoardFit && link.datum.feature == feature) {
+                    const auto* f = c.part->feature(link.feature);
+                    if (!f || !f->boardFit) continue;
+                    for (const auto& p : f->boardFit->places) {
+                        if (!lost.contains(p.key)) continue;
+                        if (std::ranges::any_of(after.placements, [&](const auto& item) {
+                                return item.identity() == p.key;
+                            })) continue;
+                        lines << (f->boardFit->keepMissing ? QObject::tr("%1 in %2 keeps the shape for %3")
+                                                           : QObject::tr("%1 in %2 leaves out %3"))
+                                     .arg(c.part->featureName(*f), c.name, q(p.label));
+                    }
+                    continue;
+                }
                 auto name = removed(link.face.name);
                 for (const auto& edge : link.edges) {
                     if (!name.isEmpty()) break;
@@ -242,7 +257,7 @@ Snapshot previewReload(const doc::PartModel& part, const QUuid& id, const Assemb
     for (const auto& slot : longHoles) holes << QObject::tr("Slot %1 changed").arg(q(slot));
     if (outline) lines.prepend(QObject::tr("Outline changed"));
     lines << holes << parts;
-    affected(part, f.id, open, lost, lines);
+    affected(part, f.id, open, lost, *after, lines);
     for (const auto& line : lines) after->link->messages.push_back(line.toStdString());
     return after;
 }

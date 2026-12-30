@@ -394,6 +394,7 @@ private:
     void runBoardDemo();
     void runPartPickerDemo(const QString& search);
     void registerBoardImport();
+    void housingFeature(bool bosses, QUuid edit = {});
     void updateBoardImport();
     void boardFromFile(bool insert);
     void reloadBoard();

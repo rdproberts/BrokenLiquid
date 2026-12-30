@@ -137,6 +137,7 @@ add_library(bl_doc STATIC
     doc/CloudAlignment.cpp
     doc/Board.cpp            doc/Board.h
     doc/BoardShape.cpp       doc/BoardShape.h
+    doc/BoardFit.cpp         doc/BoardFit.h
     doc/PartFile.cpp         doc/PartFile.h
     doc/Thumbnail.cpp        doc/Thumbnail.h
     doc/Autosave.cpp         doc/Autosave.h

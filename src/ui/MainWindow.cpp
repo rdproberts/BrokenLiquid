@@ -1267,7 +1267,8 @@ void MainWindow::buildMenus() {
                  "features.clip-point"});
     addAll(insert->addMenu(tr("Curves")), {"features.helix", "features.spiral", "features.projected-curve",
                                           "features.intersection-curve"});
-    addAll(insert, {nullptr, "insert.body", nullptr, "board.fromFile", "board.insert", "board.reload", nullptr, "assembly.insert", "assembly.standard", "assembly.mate", "assembly.pattern", "assembly.mirror", "assembly.explode", nullptr, "sketch.sketch",
+    addAll(insert, {nullptr, "insert.body", nullptr, "board.fromFile", "board.insert", "board.reload",
+                    "board.openings", "board.bosses", nullptr, "assembly.insert", "assembly.standard", "assembly.mate", "assembly.pattern", "assembly.mirror", "assembly.explode", nullptr, "sketch.sketch",
                     "features.equations", "features.references", nullptr});
     QMenu* sheetViews = insert->addMenu(tr("Drawing View"));
     addAll(sheetViews, {"drawing.auto", "drawing.threeViews", nullptr, "drawing.modelView", "drawing.projected",
@@ -2622,6 +2623,8 @@ void MainWindow::editFeature(const QUuid& id) {
         startCommand(std::make_unique<CurveCommand>(*this, f->curve.kind, QUuid(), id));
     } else if (f->type == doc::FeatureType::SheetMetal) {
         startCommand(std::make_unique<SheetMetalCommand>(*this, f->sheet.kind, QUuid(), id));
+    } else if (f->boardFit) {
+        housingFeature(f->type == doc::FeatureType::Plastic, id);
     } else if (f->type == doc::FeatureType::Plastic) {
         startCommand(std::make_unique<PlasticCommand>(*this, f->plastic.kind, id));
     } else if (f->type == doc::FeatureType::Weld) {
@@ -4156,6 +4159,10 @@ void MainWindow::runDemo(const QString& demo) {
     }
     if (demo.startsWith(QLatin1String("help"))) {
         runHelpDemo(demo);
+        return;
+    }
+    if (demo == QLatin1String("board-openings")) {
+        runScriptDemo(QStringLiteral("python-file:") + QFileInfo("tests/electrical/board_openings.py").absoluteFilePath());
         return;
     }
     if (demo == QLatin1String("insert-board")) {
