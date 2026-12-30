@@ -13,6 +13,7 @@ struct DatumPick {
     Handle(AIS_InteractiveObject) object;
     QUuid component;
     doc::DatumRef datum;
+    std::vector<doc::ExternalReference::Step> inside;
 };
 
 inline QStringList frameChoices() {
@@ -37,18 +38,28 @@ inline bool chooseElement(doc::DatumRef& ref, QWidget* parent) {
 }
 
 inline void appendDatums(std::vector<DatumPick>& picks, const assembly::Component& c, const gp_Trsf& at,
-                         const Bnd_Box& box) {
+                         const Bnd_Box& box, QUuid outer = {},
+                         const std::vector<doc::ExternalReference::Step>& path = {}) {
     if (!c.part || c.hidden || c.suppressed) {
         return;
     }
+    if (outer.isNull()) outer = c.id;
+    if (c.assembly) {
+        for (const auto& child : c.assembly->components) {
+            auto inside = path;
+            inside.push_back({child.id, child.fileId});
+            appendDatums(picks, child, at * child.shown(), box, outer, inside);
+        }
+        return;
+    }
     for (const auto& p : c.part->points) {
-        picks.push_back({pointMarker(p.point.Transformed(at), Quantity_NOC_ORANGE), c.id, {p.id, "point"}});
+        picks.push_back({pointMarker(p.point.Transformed(at), Quantity_NOC_ORANGE), outer, {p.id, "point"}, path});
     }
     for (const auto& frame : c.part->csystems) {
-        picks.push_back({csysMarker(frame.axes.Transformed(at), box), c.id, {frame.id, "frame"}});
+        picks.push_back({csysMarker(frame.axes.Transformed(at), box), outer, {frame.id, "frame"}, path});
     }
     for (const auto& connection : c.part->connections) {
-        picks.push_back({csysMarker(connection.axes.Transformed(at), box), c.id, {connection.id, "frame"}});
+        picks.push_back({csysMarker(connection.axes.Transformed(at), box), outer, {connection.id, "frame"}, path});
     }
 }
 

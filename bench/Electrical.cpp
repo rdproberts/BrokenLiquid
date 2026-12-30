@@ -393,6 +393,12 @@ add("electrical.signals", "Move one end and find signals for 5,000 wires", [](Ru
     r.check(bench::runsJoined(project, result), "The two runs did not join or the spare pin stayed connected");
 });
 
+add("route.lid", "Refit 200 wires after a terminal strip moves", [](Run& r) {
+    auto a = bench::wiredLid();
+    r.time([&] { bench::openLid(a); });
+    r.check(bench::lidFollowed(a), "The 200 wires did not all reach the lid");
+});
+
 add("route.leads", "Move one clip among 50 routes with five clips each", [](Run& r) {
     auto m = bench::leads();
     r.time([&] { bench::shiftClip(m); });

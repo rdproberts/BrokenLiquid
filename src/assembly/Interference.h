@@ -15,10 +15,13 @@
 
 namespace bl::assembly {
 
+bool hasHarness(const AssemblyModel& model);
+
 struct InterferenceOptions {
     double clearance = 0; // mm, zero checks only shared volume
     bool againstRest = false; // selected components against the other visible ones
     bool respectIgnored = true;
+    bool harnessesOnly = false;
 };
 
 struct Gap {

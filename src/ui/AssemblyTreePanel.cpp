@@ -2,13 +2,17 @@
 
 #include "assembly/AssemblyDocument.h"
 #include "assembly/AssemblyRebuild.h"
+#include "assembly/Context.h"
 #include "assembly/SubAssembly.h"
 #include "board/BoardImport.h"
 #include "ui/Icons.h"
 #include "ui/electrical/DatumPicks.h"
 
 #include <QAction>
+#include <QFileDialog>
+#include <QFileInfo>
 #include <QInputDialog>
+#include <QMessageBox>
 #include <QKeyEvent>
 #include <QLabel>
 #include <QMenu>
@@ -243,14 +247,62 @@ void AssemblyTreePanel::rebuild() {
         item->setToolTip(0, m.message);
     };
 
+    using Path = std::vector<doc::ExternalReference::Step>;
+    const auto addDatums = [&](QTreeWidgetItem* item, const assembly::Component& c, const QUuid& outer,
+                               const Path& path) {
+        if (!c.part || c.assembly) return;
+        QVariantList steps;
+        QString prefix = outer.toString();
+        for (const auto& step : path) {
+            steps << step.component << step.file;
+            prefix += step.component.toString();
+        }
+        const auto addDatum = [&](QTreeWidgetItem* parent, const QUuid& id, const char* element,
+                                  const QString& name, const QString& iconName) {
+            const QString key = prefix + id.toString() + QLatin1String(element);
+            auto* row = addNode(parent, DatumItem, key, name, iconName);
+            row->setData(0, kIdRole + 1, outer);
+            row->setData(0, kIdRole + 4, steps);
+            row->setData(0, kIdRole + 2, id);
+            row->setData(0, kIdRole + 3, QString::fromLatin1(element));
+            return row;
+        };
+        for (const auto& p : c.part->points) {
+            if (const auto* f = c.part->feature(p.id)) {
+                addDatum(item, p.id, "point", c.part->featureName(*f), QStringLiteral("point"));
+            }
+        }
+        const auto addFrame = [&](const QUuid& id, const QString& iconName) {
+            if (const auto* f = c.part->feature(id)) {
+                auto* frame = addDatum(item, f->id, "frame", c.part->featureName(*f), iconName);
+                const auto labels = frameChoices();
+                for (qsizetype i = 1; i < labels.size(); ++i) {
+                    addDatum(frame, f->id, frameElements[i], labels[i], i == 1 ? QStringLiteral("tree-origin")
+                             : i < 5 ? QStringLiteral("axis") : QStringLiteral("tree-plane"));
+                }
+            }
+        };
+        for (const auto& system : c.part->csystems) {
+            addFrame(system.id, QStringLiteral("csys"));
+        }
+        for (const auto& connection : c.part->connections) {
+            addFrame(connection.id, connection.kind == doc::ConnectionKind::Clip ? QStringLiteral("clip-point")
+                                                                                 : QStringLiteral("connection-point"));
+        }
+    };
+
     // What a sub-assembly is made of, to look at: it is changed in its own document.
-    const auto addInside = [this](QTreeWidgetItem* parent, const assembly::AssemblyModel& inside, const auto& again) -> void {
+    const auto addInside = [this, &addDatums](QTreeWidgetItem* parent, const assembly::AssemblyModel& inside,
+                             const QUuid& outer, const Path& path, const auto& again) -> void {
         for (const assembly::Component& c : inside.components) {
             QTreeWidgetItem* item = addNode(parent, Other, c.id.toString(QUuid::WithoutBraces), c.name, componentIcon(c));
             item->setToolTip(0, c.message.isEmpty() ? c.file : c.file + QLatin1Char('\n') + c.message);
             item->setForeground(0, c.state == assembly::ComponentState::Ok ? quietColor() : errorColor());
+            auto nested = path;
+            nested.push_back({c.id, c.fileId});
+            addDatums(item, c, outer, nested);
             if (c.assembly) {
-                again(item, *c.assembly, again);
+                again(item, *c.assembly, outer, nested, again);
             }
         }
     };
@@ -310,40 +362,10 @@ void AssemblyTreePanel::rebuild() {
         }
         if (c.part) {
             addReferences(item);
-            const auto addDatum = [&](QTreeWidgetItem* parent, const QUuid& id, const char* element,
-                                      const QString& name, const QString& iconName) {
-                const QString key = c.id.toString() + id.toString() + QLatin1String(element);
-                auto* row = addNode(parent, DatumItem, key, name, iconName);
-                row->setData(0, kIdRole + 1, c.id);
-                row->setData(0, kIdRole + 2, id);
-                row->setData(0, kIdRole + 3, QString::fromLatin1(element));
-                return row;
-            };
-            for (const auto& p : c.part->points) {
-                if (const auto* f = c.part->feature(p.id)) {
-                    addDatum(item, p.id, "point", c.part->featureName(*f), QStringLiteral("point"));
-                }
-            }
-            const auto addFrame = [&](const QUuid& id, const QString& iconName) {
-                if (const auto* f = c.part->feature(id)) {
-                    auto* frame = addDatum(item, f->id, "frame", c.part->featureName(*f), iconName);
-                    const auto labels = frameChoices();
-                    for (qsizetype i = 1; i < labels.size(); ++i) {
-                        addDatum(frame, f->id, frameElements[i], labels[i], i == 1 ? QStringLiteral("tree-origin")
-                                 : i < 5 ? QStringLiteral("axis") : QStringLiteral("tree-plane"));
-                    }
-                }
-            };
-            for (const auto& system : c.part->csystems) {
-                addFrame(system.id, QStringLiteral("csys"));
-            }
-            for (const auto& connection : c.part->connections) {
-                addFrame(connection.id, connection.kind == doc::ConnectionKind::Clip ? QStringLiteral("clip-point")
-                                                                                     : QStringLiteral("connection-point"));
-            }
+            addDatums(item, c, c.id, {});
         }
         if (c.assembly) {
-            addInside(item, *c.assembly, addInside);
+            addInside(item, *c.assembly, c.id, {}, addInside);
         }
     }
     for (const assembly::ComponentPattern& p : model.patterns) {
@@ -416,6 +438,9 @@ std::optional<assembly::MateRef> AssemblyTreePanel::selectedReference() const {
         if (kindOf(item) == DatumItem) {
             assembly::MateRef ref;
             ref.kind = assembly::MateRef::Kind::Datum;
+            const auto steps = item->data(0, kIdRole + 4).toList();
+            for (qsizetype i = 1; i < steps.size(); i += 2)
+                ref.inside.push_back({steps[i - 1].toUuid(), steps[i].toUuid()});
             ref.component = item->data(0, kIdRole + 1).toUuid();
             ref.datum = {item->data(0, kIdRole + 2).toUuid(), item->data(0, kIdRole + 3).toString().toStdString()};
             return ref;
@@ -479,6 +504,23 @@ void AssemblyTreePanel::addComponentActions(QMenu& menu, const QList<QUuid>& ids
         return;
     }
     if (c->part && !c->assembly) {
+        if (!c->part->connections.empty() && ids.size() == 1) {
+            add({}, tr("Replace Connector…"), [this, main, folder = QFileInfo(c->file).absolutePath()] {
+                const auto title = tr("Replace Connector");
+                auto file = QFileDialog::getOpenFileName(this, title, folder, tr("BrokenLiquid parts (*.blpart)"));
+                if (file.isEmpty() || !m_document) return;
+                QStringList matches;
+                auto why = assembly::replaceConnector(*m_document, main, file, matches);
+                if (!why.isEmpty()) QMessageBox::warning(this, title, why);
+                else if (!matches.empty()) {
+                    QMessageBox result(QMessageBox::Information, title, tr("Check the route connections below."),
+                                       QMessageBox::Ok, this);
+                    if (matches.size() <= 10) result.setInformativeText(matches.join(QLatin1Char('\n')));
+                    else result.setDetailedText(matches.join(QLatin1Char('\n')));
+                    result.exec();
+                }
+            });
+        }
         add({}, tr("Edit Part in Assembly"), [this, main] { emit editComponentRequested(main, false); });
         add({}, tr("New Part on Face or Plane…"), [this, main] { emit editComponentRequested(main, true); });
         menu.addSeparator();

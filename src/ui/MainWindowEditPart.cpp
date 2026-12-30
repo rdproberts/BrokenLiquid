@@ -250,6 +250,7 @@ public:
                     if (marker.object == pick.object) {
                         link.source = marker.component;
                         link.datum = marker.datum;
+                        link.inside = marker.inside;
                         return chooseElement(link.datum, viewer) ? QString() : tr("Choose a sketch reference.");
                     }
                 }

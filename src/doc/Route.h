@@ -17,6 +17,7 @@ struct RouteNode {
     gp_Pnt at; // last known in part coordinates for a linked connection
     std::optional<gp_Dir> direction;
     double straight = 0;
+    QString pinName; // last known, to match a renumbered replacement
 };
 
 struct RouteWire {

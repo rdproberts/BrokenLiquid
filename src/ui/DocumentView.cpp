@@ -1,6 +1,7 @@
 #include "ui/DocumentView.h"
 
 #include "assembly/AssemblyDocument.h"
+#include "assembly/Context.h"
 #include "doc/Document.h"
 #include "doc/PartExchange.h"
 #include "drawing/DrawingDocument.h"
@@ -488,7 +489,13 @@ void DocumentView::setBodiesOverride(std::optional<std::vector<doc::Body>> bodie
 
 void DocumentView::sync() {
     if (m_assembly) {
-        showAssembly(m_assembly->model());
+        if (m_assembly->dragging() && !m_assembly->model().contextBuilds.empty()) {
+            auto preview = m_assembly->model();
+            assembly::previewRoutes(preview);
+            showAssembly(preview);
+        } else {
+            showAssembly(m_assembly->model());
+        }
         return;
     }
     const doc::PartModel& model = m_document->model();

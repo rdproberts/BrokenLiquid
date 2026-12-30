@@ -216,6 +216,8 @@ json refJson(const MateRef& r) {
     case MateRef::Kind::Datum:
         j["feature"] = idOf(r.datum.feature);
         j["element"] = r.datum.element;
+        for (const auto& step : r.inside)
+            j["inside"].push_back({{"component", idOf(step.component)}, {"file", idOf(step.file)}});
         break;
     case MateRef::Kind::Origin:
     case MateRef::Kind::Component: break;
@@ -237,6 +239,8 @@ MateRef refFrom(const json& j) {
     case MateRef::Kind::Plane: r.plane = std::clamp(j.value("plane", 0), 0, 2); break;
     case MateRef::Kind::Datum:
         r.datum = {uuid(j, "feature"), j.at("element").get<std::string>()};
+        for (const auto& step : j.value("inside", json::array()))
+            r.inside.push_back({uuid(step, "component"), uuid(step, "file")});
         break;
     case MateRef::Kind::Origin:
     case MateRef::Kind::Component: break;

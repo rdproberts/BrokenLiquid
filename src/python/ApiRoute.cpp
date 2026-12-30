@@ -48,7 +48,7 @@ struct Run {
     const assembly::Component* owner = nullptr;
     QSet<QUuid> taken;
 
-    const doc::PartModel& source(const PyAssembly& assembly, QUuid component) {
+    const doc::PartModel& source(const PyAssembly& assembly, QUuid component, const std::vector<Link::Step>& inside) {
         auto& a = assembly.assembly();
         if (context && context != &a.model()) throw Error("Choose connections in one assembly.");
         if (!context) {
@@ -61,6 +61,10 @@ struct Run {
             if (!owner) throw Error("Insert the harness part in the assembly before routing.");
         }
         auto* c = context->component(component);
+        for (const auto& step : inside) {
+            c = c && !c->suppressed && c->assembly ? c->assembly->component(step.component) : nullptr;
+            if (!c || c->fileId != step.file) throw Error("Choose an existing component inside the assembly.");
+        }
         if (!c || !c->part || c->assembly) throw Error("Choose a part component with a connection point.");
         return *c->part;
     }
@@ -72,9 +76,11 @@ struct Run {
         if (py::isinstance<py::sequence>(value) && !py::isinstance<py::str>(value)) {
             auto args = py::reinterpret_borrow<py::sequence>(value);
             if (args.size() < 2 || args.size() > 3) throw Error("Give a connection and pin or a point (x, y, z).");
-            if (auto component = routeComponent(args[0])) {
-                doc = &source(component->first, component->second);
+            std::vector<Link::Step> inside;
+            if (auto component = routeComponent(args[0], inside)) {
+                doc = &source(component->first, component->second, inside);
                 link = &links.emplace_back();
+                link->inside = std::move(inside);
                 link->kind = Link::Kind::Route;
                 link->source = component->second;
                 if (args.size() == 3) node.pin = q(py::str(args[2]).cast<std::string>());
@@ -117,7 +123,7 @@ struct Run {
                     n.pin != node.pin || n.link.isNull() != node.link.isNull()) continue;
                 if (link) {
                     const auto it = std::ranges::find(model.external, n.link, &Link::id);
-                    if (it == model.external.end() || it->source != link->source) continue;
+                    if (it == model.external.end() || it->source != link->source || it->inside != link->inside) continue;
                     node.link = link->id = n.link;
                 } else if (node.connection.isNull() && !node.at.IsEqual(n.at, 1e-9)) continue;
                 node.id = n.id;

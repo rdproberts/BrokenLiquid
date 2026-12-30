@@ -116,6 +116,7 @@ struct MateRef {
     kernel::EdgeRef edge;
     int plane = 0; // Plane: 0 Front, 1 Top, 2 Right
     doc::DatumRef datum;
+    std::vector<doc::ExternalReference::Step> inside; // from the outermost sub-assembly to the part
 
     bool operator==(const MateRef&) const = default;
 };

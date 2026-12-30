@@ -21,6 +21,9 @@ bool isAssemblyFile(const QString& path); // by its extension
 // where the exploded view shown moves them (a drawing of it), not where their placements are.
 doc::PartModel asPart(const AssemblyModel& model, bool shown = false);
 
+// The same occurrence key as the point or frame in asPart.
+doc::DatumRef flatDatum(const MateRef& ref);
+
 // The part each body of asPart(`model`) comes from, through assemblies inside it: "arm<1>/bolt<2>".
 struct BodyOwner {
     QString id, name;

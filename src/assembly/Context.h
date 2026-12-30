@@ -23,6 +23,10 @@ QString referenceState(const doc::ExternalReference& link);
 // Why this change of a part would make a circle of features. Empty if it would not, or there is one already.
 QString checkHistory(const AssemblyModel& assembly, const doc::PartModel& candidate);
 bool refreshReferences(AssemblyModel& model);
+void refreshMovingRoutes(AssemblyModel& model);
+void previewRoutes(AssemblyModel& display);
+QString replaceConnector(AssemblyDocument& document, const QUuid& component, const QString& file,
+                         QStringList& matches);
 // Why `component` cannot be moved: its first sketch lies on another component, so all of it stays
 // there wherever the component is. Empty if it can.
 QString heldInPlace(const AssemblyModel& model, const Component& component);

@@ -43,6 +43,7 @@ void InterferenceCommand::start() {
     if (!m_components.empty()) m_scope->addItem(tr("Selection against the rest"));
     if (m_components.size() > 1) m_scope->addItem(tr("Within selection"));
     m_scope->setCurrentIndex(m_scope->count() - 1);
+    if (assembly::hasHarness(view->assembly()->model())) m_scope->addItem(tr("Harnesses only"), true);
     settings->addRow(tr("Scope"), m_scope);
     PanelGroup* group = panel.addGroup(tr("Results"));
     m_summary = group->addText();
@@ -110,8 +111,10 @@ void InterferenceCommand::calculate() {
         m_summary->setText(m_clearance->problem());
         return;
     }
-    const auto selected = m_scope->currentIndex() ? m_components : QList<QUuid>{};
-    const assembly::InterferenceOptions options{m_clearance->value(), m_scope->currentIndex() == 1};
+    const bool harnesses = m_scope->currentData().toBool();
+    const auto selected = !harnesses && m_scope->currentIndex() ? m_components : QList<QUuid>{};
+    assembly::InterferenceOptions options{m_clearance->value(), m_scope->currentIndex() == 1};
+    options.harnessesOnly = harnesses;
     QProgressDialog progress(tr("Comparing components…"), tr("Cancel"), 0, 0, view->window());
     progress.setWindowModality(Qt::WindowModal);
     progress.setMinimumDuration(700);

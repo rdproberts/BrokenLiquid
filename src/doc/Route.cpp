@@ -106,6 +106,7 @@ QString locateRouteNode(RouteNode& node, const std::vector<BuiltConnection>& con
         const auto pin = std::ranges::find(c->pins, node.pin, &BuiltPin::number);
         if (pin == c->pins.end()) return QObject::tr("Choose an existing pin instead of %1.").arg(node.pin);
         at = pin->at;
+        node.pinName = pin->name;
     }
     node.at = at.Transformed(placement);
     node.direction = c->axes.Direction().Transformed(placement);

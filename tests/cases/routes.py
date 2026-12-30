@@ -69,3 +69,175 @@ def case_route_in_context():
     same(h.features[-1].route_length, 120)
     same(h.bodies[-1].bounds[0][0], 5)
     assert len(h.external_references) == 3
+
+
+def case_follow_lid():
+    plug = bl.new_part()
+    plug.box(4, 4, 4)
+    plug.connection_point((0, 0, 0), "-X", name="Plug")
+    saved(plug, "plug.blpart")
+    harness = bl.new_part()
+    saved(harness, "loom.blpart")
+    a = bl.new_assembly()
+    base = a.insert(plug, fixed=True)
+    lid = a.insert(plug, at=(100, 0, 0))
+    own = a.insert(harness, fixed=True)
+    a.mate("coincident", base.plane("Front"), lid.plane("Front"))
+    a.mate("coincident", base.plane("Top"), lid.plane("Top"))
+    lift = a.mate("distance", base.plane("Right"), lid.plane("Right"), 100)
+    editor = a.edit_part(own)
+    lead = editor.part.route((0, 0, 0), (lid, "Plug"), w)
+    editor.finish()
+    lift.value = 130
+    a.rebuild()
+    same(lead.route_length, 130)
+    harness.freeze_all_references()
+    lift.value = 150
+    a.rebuild()
+    same(lead.route_length, 130)
+    harness.freeze_all_references(False)
+    a.rebuild()
+    same(lead.route_length, 150)
+    lid.delete()
+    a.rebuild()
+    same(lead.route_length, 150)
+    assert "Plug" in harness.external_references[0]["state"], harness.external_references
+    assert lead.state == "warning", lead.state
+    a.undo()
+    a.rebuild()
+    assert lead.state == "ok", lead.message
+    same(lead.route_length, 150)
+    study = a.motion_study("lid", seconds=1, fps=4)
+    study.motor(lift, start=150, speed=20)
+    assert study.run() == 5, study.stopped
+    same(study.values(lid, "x")[-1], 170, 1e-4)
+    same(lead.route_length, 150)
+
+
+def case_inner_clip_and_wall():
+    block = bl.new_part()
+    block.box(4, 8, 8)
+    block.clip_point((0, 0, 4), "X", name="Guide")
+    block.reference_point((0, 0, 4), name="Centre")
+    saved(block, "holder.blpart")
+    rail = bl.new_assembly()
+    rail.insert(block, at=(20, 0, 0), fixed=True)
+    rail.insert(block, at=(40, 0, 0), fixed=True)
+    saved(rail, "rail.blasm")
+    harness = bl.new_part()
+    saved(harness, "cable.blpart")
+    a = bl.new_assembly()
+    holder = a.insert(rail, at=(10, 0, 0), fixed=True)
+    own = a.insert(harness, fixed=True)
+    clip, wall = holder.components
+    clip_name = clip.name
+    editor = a.edit_part(own)
+    lead = editor.part.route((0, 0, 4), (100, 0, 4), w, through=[(clip, "Guide")])
+    editor.finish()
+    a.rebuild()
+    same(lead.route_length, 100)
+    assert len(harness.external_references[0]["path"]) == 2
+    hits = a.interference(harnesses_only=True)
+    assert len(hits) == 1 and wall.name in str(hits[0]), hits
+    copy = a.insert(block, at=(50, 0, 0))
+    assert len(a.interferences()) > len(a.interferences(harnesses_only=True)) == 2
+    copy.position = (90, 0, 0)
+    a.mate("coincident", clip.reference_point("Centre"), copy.reference_point("Centre"))
+    same(copy.position, clip.position, 1e-4)
+    holder.delete()
+    a.rebuild()
+    assert "Guide" in lead.message and clip_name in lead.message, lead.message
+    a.undo()
+    a.rebuild()
+    assert lead.state == "ok", lead.message
+
+
+def case_inner_frame():
+    import json
+    import zipfile
+    p = bl.new_part()
+    p.box(2, 2, 2)
+    p.coordinate_system(p.reference_point((0, 0, 0)), name="Mount")
+    saved(p, "fitting.blpart")
+    rail = bl.new_assembly()
+    rail.insert(p, fixed=True)
+    rail.insert(p, at=(20, 0, 0))
+    saved(rail, "rail.blasm")
+    a = bl.new_assembly()
+    movable = a.insert(rail, at=(10, 0, 0), fixed=True)
+    movable.flexible = True
+    stop = a.insert(p, at=(60, 0, 0), fixed=True)
+    target = movable.components[1]
+    a.mate("coincident", target.coordinate_system("Mount"), stop.coordinate_system("Mount"))
+    same(target.position, stop.position, 1e-4)
+    path = saved(a, "travel.blasm")
+    a.close()
+    reopened = bl.open(path)
+    same(reopened.components[0].components[1].position, (60, 0, 0), 1e-4)
+    assert reopened.mates[0].state == "ok", reopened.mates[0].message
+    with zipfile.ZipFile(path) as archive:
+        side = json.loads(archive.read("model.json"))["mates"][0]
+        assert "inside" in str(side), side
+
+
+def case_rail_moves_with_nested_clip():
+    clip = bl.new_part()
+    clip.box(4, 4, 4)
+    clip.clip_point((0, 0, 2), "X", name="Support")
+    saved(clip, "inner-clip.blpart")
+    rail = bl.new_assembly()
+    rail.insert(clip, at=(10, 0, 0), fixed=True)
+    saved(rail, "inner-rail.blasm")
+    frame = bl.new_assembly()
+    frame.insert(rail, at=(10, 0, 0), fixed=True)
+    saved(frame, "inner-frame.blasm")
+    h = bl.new_part()
+    saved(h, "inner-wire.blpart")
+    a = bl.new_assembly()
+    holder = a.insert(frame, at=(30, 0, 0), fixed=False)
+    inner = holder.components[0].components[0]
+    same(inner.position, (50, 0, 0))
+    editor = a.edit_part(a.insert(h, fixed=True))
+    cable = editor.part.route((0, 0, 2), (100, 0, 2), w, through=[(inner, "Support")])
+    editor.finish()
+    a.rebuild()
+    assert len(h.external_references[0]["path"]) == 3
+    same(cable.route_length, 100)
+    holder.position = (30, 12, 0)
+    a.rebuild()
+    assert cable.route_length > 100
+    assert not a.interference(harnesses_only=True)
+    h.save()
+    a.close()
+    h.close()
+    alone = bl.open(FOLDER + "inner-wire.blpart")
+    assert alone.features[-1].route_length > 100
+
+
+def case_swap_plug():
+    def connector(file, pin, x):
+        p = bl.new_part()
+        p.box(4, 4, 4)
+        p.connection_point((x, 0, 2), "-X", pins=[dict(number=pin, name="Return")], name="Plug")
+        saved(p, file)
+        return p
+
+    first = connector("socket.blpart", "1", 0)
+    second = connector("new-socket.blpart", "7", -5)
+    h = bl.new_part()
+    saved(h, "lead.blpart")
+    a = bl.new_assembly()
+    lid = a.insert(first, at=(100, 0, 0), fixed=True)
+    editor = a.edit_part(a.insert(h, fixed=True))
+    lead = editor.part.route((0, 0, 2), (lid, "Plug"), w)
+    editor.finish()
+    a.rebuild()
+    same(lead.route_length, 100)
+    refused(lid.replace_connector, h)
+    matches = lid.replace_connector(second)
+    assert len(matches) == 1 and "Return" in matches[0] and "7" in matches[0], matches
+    same(lead.route_length, 95)
+    a.undo()
+    same(lead.route_length, 100)
+    a.redo()
+    same(lead.route_length, 95)
