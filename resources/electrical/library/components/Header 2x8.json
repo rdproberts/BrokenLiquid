@@ -1,0 +1,11 @@
+{
+  "schema": 1,
+  "name": "Header 2x8",
+  "description": "Straight pin header, 2.54 mm pitch",
+  "symbol": "connector-16",
+  "footprints": [
+    {"name":"Pin-2x8","package":{"height":8.5,"kind":"header","leadWidth":0.64,"name":"Pin-2x8","pins":16,"pinsAcross":2,"pitch":2.54}}
+  ],
+  "dataSheet": "https://suddendocs.samtec.com/prints/tsw-xxx-xx-x-x-xx-xxx-footprint.pdf",
+  "words": ["connector","through","hole","male"]
+}

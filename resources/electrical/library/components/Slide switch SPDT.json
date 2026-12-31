@@ -1,0 +1,11 @@
+{
+  "schema": 1,
+  "name": "Slide switch SPDT",
+  "description": "Changeover, common on pad 2",
+  "symbol": "switch-changeover",
+  "footprints": [
+    {"model":"Slide-3.brep","name":"Slide-3"}
+  ],
+  "dataSheet": "https://www.ckswitches.com/media/1422/js.pdf",
+  "words": ["through","hole"]
+}

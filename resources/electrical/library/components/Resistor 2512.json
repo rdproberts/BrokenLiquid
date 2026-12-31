@@ -1,0 +1,12 @@
+{
+  "schema": 1,
+  "name": "Resistor 2512",
+  "description": "Chip resistor",
+  "family": "resistance",
+  "symbol": "resistor",
+  "footprints": [
+    {"name":"R2512","package":{"foot":[0.4,0.8],"height":[0.5,0.7],"kind":"chip","leadWidth":[3.0,3.3],"name":"R2512","pins":2,"span":[6.1,6.5]}}
+  ],
+  "dataSheet": "https://www.vishay.com/docs/20035/dcrcwe3.pdf",
+  "words": ["smd","thick","film","ohm"]
+}

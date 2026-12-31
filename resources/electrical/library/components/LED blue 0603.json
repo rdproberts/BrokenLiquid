@@ -1,0 +1,12 @@
+{
+  "schema": 1,
+  "name": "LED blue 0603",
+  "description": "Indicator, cathode on pad 1",
+  "value": "blue",
+  "symbol": "led",
+  "footprints": [
+    {"name":"LED0603","package":{"foot":[0.2,0.4],"height":[0.6,0.8],"kind":"chip","leadWidth":[0.7,0.9],"name":"LED0603","pins":2,"polarised":true,"span":[1.5,1.7]}}
+  ],
+  "dataSheet": "https://www.we-online.com/components/products/datasheet/150060BS75000.pdf",
+  "words": ["smd","light","diode"]
+}

@@ -1,0 +1,11 @@
+{
+  "schema": 1,
+  "name": "Header 1x3",
+  "description": "Straight pin header, 2.54 mm pitch",
+  "symbol": "connector-03",
+  "footprints": [
+    {"name":"Pin-1x3","package":{"height":8.5,"kind":"header","leadWidth":0.64,"name":"Pin-1x3","pins":3,"pinsAcross":1,"pitch":2.54}}
+  ],
+  "dataSheet": "https://suddendocs.samtec.com/prints/tsw-xxx-xx-x-x-xx-xxx-footprint.pdf",
+  "words": ["connector","through","hole","male"]
+}

@@ -1,0 +1,11 @@
+{
+  "schema": 1,
+  "name": "Header 2x10",
+  "description": "Straight pin header, 2.54 mm pitch",
+  "symbol": "connector-20",
+  "footprints": [
+    {"name":"Pin-2x10","package":{"height":8.5,"kind":"header","leadWidth":0.64,"name":"Pin-2x10","pins":20,"pinsAcross":2,"pitch":2.54}}
+  ],
+  "dataSheet": "https://suddendocs.samtec.com/prints/tsw-xxx-xx-x-x-xx-xxx-footprint.pdf",
+  "words": ["connector","through","hole","male"]
+}

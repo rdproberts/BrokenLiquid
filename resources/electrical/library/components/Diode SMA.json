@@ -1,0 +1,11 @@
+{
+  "schema": 1,
+  "name": "Diode SMA",
+  "description": "Rectifier, cathode on pad 1",
+  "symbol": "diode",
+  "footprints": [
+    {"name":"SMA","package":{"bodyAcross":[3.99,4.5],"bodyAlong":[2.54,2.79],"foot":[0.76,1.52],"height":[1.98,2.29],"kind":"moulded","leadWidth":[1.25,1.65],"name":"SMA","pins":2,"span":[4.93,5.28]}}
+  ],
+  "dataSheet": "https://www.vishay.com/docs/88746/ss12.pdf",
+  "words": ["smd","DO-214AC"]
+}

@@ -1,0 +1,20 @@
+{
+  "schema": 1,
+  "name": "FB0603",
+  "description": "Body 1.60 × 0.80 mm",
+  "pads": [
+    {"at":[-0.82,0],"corner":0.2475,"number":"1","shape":"rounded","size":[0.99,1.02]},
+    {"at":[0.82,0],"corner":0.2475,"number":"2","shape":"rounded","size":[0.99,1.02]}
+  ],
+  "prints": [
+    {"layer":"top-notes","line":[[0.8,0.4],[0.8,-0.4]],"width":0.1},
+    {"layer":"top-notes","line":[[0.8,-0.4],[-0.8,-0.4]],"width":0.1},
+    {"layer":"top-notes","line":[[-0.8,-0.4],[-0.8,0.4]],"width":0.1},
+    {"layer":"top-notes","line":[[-0.8,0.4],[0.8,0.4]],"width":0.1},
+    {"at":[0,1.58],"height":1,"layer":"top-silkscreen","text":"{reference}","width":0.15},
+    {"at":[0,0],"height":0.2,"layer":"top-notes","text":"{reference}","width":0.03},
+    {"at":[0,-1.58],"height":1,"layer":"top-notes","text":"{value}","width":0.15}
+  ],
+  "body": {"height":1.0,"name":"FB0603","offset":[0.0,0.0,0.0],"turn":[0.0,0.0,0.0]},
+  "courtyard": [[-1.6,-0.8],[1.6,-0.8],[1.6,0.8],[-1.6,0.8]]
+}

@@ -1,0 +1,12 @@
+{
+  "schema": 1,
+  "name": "Resistor 1210",
+  "description": "Chip resistor",
+  "family": "resistance",
+  "symbol": "resistor",
+  "footprints": [
+    {"name":"R1210","package":{"foot":[0.2,0.6],"height":[0.5,0.6],"kind":"chip","leadWidth":[2.3,2.7],"name":"R1210","pins":2,"span":[3.0,3.4]}}
+  ],
+  "dataSheet": "https://www.vishay.com/docs/20035/dcrcwe3.pdf",
+  "words": ["smd","thick","film","ohm"]
+}

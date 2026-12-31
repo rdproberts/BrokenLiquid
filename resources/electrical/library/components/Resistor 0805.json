@@ -1,0 +1,12 @@
+{
+  "schema": 1,
+  "name": "Resistor 0805",
+  "description": "Chip resistor",
+  "family": "resistance",
+  "symbol": "resistor",
+  "footprints": [
+    {"name":"R0805","package":{"foot":[0.1,0.5],"height":[0.4,0.6],"kind":"chip","leadWidth":[1.1,1.4],"name":"R0805","pins":2,"span":[1.9,2.2]}}
+  ],
+  "dataSheet": "https://www.vishay.com/docs/20035/dcrcwe3.pdf",
+  "words": ["smd","thick","film","ohm"]
+}

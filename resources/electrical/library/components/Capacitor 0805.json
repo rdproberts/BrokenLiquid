@@ -1,0 +1,12 @@
+{
+  "schema": 1,
+  "name": "Capacitor 0805",
+  "description": "Ceramic capacitor, check height for the chosen rating",
+  "family": "capacitance",
+  "symbol": "capacitor",
+  "footprints": [
+    {"name":"C0805","package":{"foot":[0.25,0.75],"height":1.25,"kind":"chip","leadWidth":[1.05,1.45],"name":"C0805","pins":2,"span":[1.8,2.2]}}
+  ],
+  "dataSheet": "https://content.kemet.com/datasheets/KEM_C1023_X7R_AUTO_SMD.pdf",
+  "words": ["smd","mlcc","x7r"]
+}

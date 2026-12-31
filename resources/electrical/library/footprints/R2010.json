@@ -1,0 +1,22 @@
+{
+  "schema": 1,
+  "name": "R2010",
+  "description": "Body 5.00 × 2.50 mm",
+  "pads": [
+    {"at":[-2.36,0],"corner":0.25,"number":"1","shape":"rounded","size":[1.26,2.68]},
+    {"at":[2.36,0],"corner":0.25,"number":"2","shape":"rounded","size":[1.26,2.68]}
+  ],
+  "prints": [
+    {"layer":"top-silkscreen","line":[[-1.47,1.39],[1.47,1.39]],"width":0.12},
+    {"layer":"top-silkscreen","line":[[-1.47,-1.39],[1.47,-1.39]],"width":0.12},
+    {"layer":"top-notes","line":[[2.5,1.25],[2.5,-1.25]],"width":0.1},
+    {"layer":"top-notes","line":[[2.5,-1.25],[-2.5,-1.25]],"width":0.1},
+    {"layer":"top-notes","line":[[-2.5,-1.25],[-2.5,1.25]],"width":0.1},
+    {"layer":"top-notes","line":[[-2.5,1.25],[2.5,1.25]],"width":0.1},
+    {"at":[0,2.38],"height":1,"layer":"top-silkscreen","text":"{reference}","width":0.15},
+    {"at":[0,0],"height":0.63,"layer":"top-notes","text":"{reference}","width":0.09375},
+    {"at":[0,-2.38],"height":1,"layer":"top-notes","text":"{value}","width":0.15}
+  ],
+  "body": {"height":0.7,"name":"R2010","offset":[0.0,0.0,0.0],"turn":[0.0,0.0,0.0]},
+  "courtyard": [[-3.25,-1.6],[3.25,-1.6],[3.25,1.6],[-3.25,1.6]]
+}

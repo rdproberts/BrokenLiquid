@@ -1,0 +1,22 @@
+{
+  "schema": 1,
+  "name": "L0805",
+  "description": "Body 2.00 × 1.20 mm",
+  "pads": [
+    {"at":[-1.02,0],"corner":0.2475,"number":"1","shape":"rounded","size":[0.99,1.42]},
+    {"at":[1.02,0],"corner":0.2475,"number":"2","shape":"rounded","size":[0.99,1.42]}
+  ],
+  "prints": [
+    {"layer":"top-silkscreen","line":[[-0.265,0.76],[0.265,0.76]],"width":0.12},
+    {"layer":"top-silkscreen","line":[[-0.265,-0.76],[0.265,-0.76]],"width":0.12},
+    {"layer":"top-notes","line":[[1,0.6],[1,-0.6]],"width":0.1},
+    {"layer":"top-notes","line":[[1,-0.6],[-1,-0.6]],"width":0.1},
+    {"layer":"top-notes","line":[[-1,-0.6],[-1,0.6]],"width":0.1},
+    {"layer":"top-notes","line":[[-1,0.6],[1,0.6]],"width":0.1},
+    {"at":[0,1.78],"height":1,"layer":"top-silkscreen","text":"{reference}","width":0.15},
+    {"at":[0,0],"height":0.3,"layer":"top-notes","text":"{reference}","width":0.045},
+    {"at":[0,-1.78],"height":1,"layer":"top-notes","text":"{value}","width":0.15}
+  ],
+  "body": {"height":1.45,"name":"L0805","offset":[0.0,0.0,0.0],"turn":[0.0,0.0,0.0]},
+  "courtyard": [[-1.8,-1],[1.8,-1],[1.8,1],[-1.8,1]]
+}

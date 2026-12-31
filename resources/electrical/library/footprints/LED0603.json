@@ -1,0 +1,25 @@
+{
+  "schema": 1,
+  "name": "LED0603",
+  "description": "Body 1.60 × 0.80 mm",
+  "pads": [
+    {"at":[-0.84,0],"corner":0.2175,"number":"1","shape":"rounded","size":[0.87,0.94]},
+    {"at":[0.84,0],"corner":0.2175,"number":"2","shape":"rounded","size":[0.87,0.94]}
+  ],
+  "prints": [
+    {"layer":"top-silkscreen","line":[[-1.54,-0.73],[-1.54,0.73]],"width":0.12},
+    {"layer":"top-silkscreen","line":[[-1.54,0.73],[0.91,0.73]],"width":0.12},
+    {"layer":"top-silkscreen","line":[[-1.54,-0.73],[0.91,-0.73]],"width":0.12},
+    {"layer":"top-notes","line":[[0.8,0.4],[0.8,-0.4]],"width":0.1},
+    {"layer":"top-notes","line":[[0.8,-0.4],[-0.8,-0.4]],"width":0.1},
+    {"layer":"top-notes","line":[[-0.8,-0.4],[-0.8,0.2]],"width":0.1},
+    {"layer":"top-notes","line":[[-0.8,0.2],[-0.6,0.4]],"width":0.1},
+    {"layer":"top-notes","line":[[-0.6,0.4],[0.8,0.4]],"width":0.1},
+    {"at":[0,1.53],"height":1,"layer":"top-silkscreen","text":"{reference}","width":0.15},
+    {"at":[0,0],"height":0.2,"layer":"top-notes","text":"{reference}","width":0.03},
+    {"at":[0,-1.53],"height":1,"layer":"top-notes","text":"{value}","width":0.15}
+  ],
+  "body": {"height":0.8,"name":"LED0603","offset":[0.0,0.0,0.0],"turn":[0.0,0.0,0.0]},
+  "courtyard": [[-1.55,-0.75],[1.55,-0.75],[1.55,0.75],[-1.55,0.75]],
+  "pinOne": [-1.54,0]
+}

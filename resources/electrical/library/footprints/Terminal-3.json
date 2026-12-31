@@ -1,0 +1,29 @@
+{
+  "schema": 1,
+  "name": "Terminal-3",
+  "description": "3 pins, pitch 5.00 mm, body 7.50 × 15.00 mm",
+  "pads": [
+    {"at":[0,5],"hole":1.3,"number":"1","paste":false,"shape":"rectangle","size":[1.9,1.9]},
+    {"at":[0,0],"hole":1.3,"number":"2","paste":false,"shape":"circle","size":1.9},
+    {"at":[0,-5],"hole":1.3,"number":"3","paste":false,"shape":"circle","size":1.9}
+  ],
+  "prints": [
+    {"layer":"top-silkscreen","line":[[0,7.87],[0,7.87]],"width":0.3},
+    {"layer":"top-silkscreen","line":[[-3.81,7.56],[-0.41,7.56]],"width":0.12},
+    {"layer":"top-silkscreen","line":[[0.41,7.56],[3.81,7.56]],"width":0.12},
+    {"layer":"top-silkscreen","line":[[3.81,-7.56],[3.81,7.56]],"width":0.12},
+    {"layer":"top-silkscreen","line":[[-3.81,-7.56],[3.81,-7.56]],"width":0.12},
+    {"layer":"top-silkscreen","line":[[-3.81,-7.56],[-3.81,7.56]],"width":0.12},
+    {"layer":"top-notes","line":[[3.75,7.5],[3.75,-7.5]],"width":0.1},
+    {"layer":"top-notes","line":[[3.75,-7.5],[-3.75,-7.5]],"width":0.1},
+    {"layer":"top-notes","line":[[-3.75,-7.5],[-3.75,6.5]],"width":0.1},
+    {"layer":"top-notes","line":[[-3.75,6.5],[-2.75,7.5]],"width":0.1},
+    {"layer":"top-notes","line":[[-2.75,7.5],[3.75,7.5]],"width":0.1},
+    {"at":[0,8.8],"height":1,"layer":"top-silkscreen","text":"{reference}","width":0.15},
+    {"at":[0,0],"height":1,"layer":"top-notes","text":"{reference}","width":0.15},
+    {"at":[0,-8.53],"height":1,"layer":"top-notes","text":"{value}","width":0.15}
+  ],
+  "body": {"height":9.9,"name":"Terminal-3","offset":[0.0,0.0,0.0],"turn":[0.0,0.0,0.0]},
+  "courtyard": [[-4,-7.75],[4,-7.75],[4,7.75],[-4,7.75]],
+  "pinOne": [0,7.87]
+}

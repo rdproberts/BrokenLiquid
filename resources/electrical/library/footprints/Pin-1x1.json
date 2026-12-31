@@ -1,0 +1,27 @@
+{
+  "schema": 1,
+  "name": "Pin-1x1",
+  "description": "1 pins, pitch 2.54 mm, body 2.54 × 2.54 mm",
+  "pads": [
+    {"at":[0,0],"hole":1.15,"number":"1","paste":false,"shape":"rectangle","size":[1.75,1.75]}
+  ],
+  "prints": [
+    {"layer":"top-silkscreen","line":[[0,1.64],[0,1.64]],"width":0.3},
+    {"layer":"top-silkscreen","line":[[-1.33,1.33],[-0.41,1.33]],"width":0.12},
+    {"layer":"top-silkscreen","line":[[0.41,1.33],[1.33,1.33]],"width":0.12},
+    {"layer":"top-silkscreen","line":[[1.33,-1.33],[1.33,1.33]],"width":0.12},
+    {"layer":"top-silkscreen","line":[[-1.33,-1.33],[1.33,-1.33]],"width":0.12},
+    {"layer":"top-silkscreen","line":[[-1.33,-1.33],[-1.33,1.33]],"width":0.12},
+    {"layer":"top-notes","line":[[1.27,1.27],[1.27,-1.27]],"width":0.1},
+    {"layer":"top-notes","line":[[1.27,-1.27],[-1.27,-1.27]],"width":0.1},
+    {"layer":"top-notes","line":[[-1.27,-1.27],[-1.27,0.63]],"width":0.1},
+    {"layer":"top-notes","line":[[-1.27,0.63],[-0.63,1.27]],"width":0.1},
+    {"layer":"top-notes","line":[[-0.63,1.27],[1.27,1.27]],"width":0.1},
+    {"at":[0,2.56],"height":1,"layer":"top-silkscreen","text":"{reference}","width":0.15},
+    {"at":[0,0],"height":0.64,"layer":"top-notes","text":"{reference}","width":0.09525},
+    {"at":[0,-2.33],"height":1,"layer":"top-notes","text":"{value}","width":0.15}
+  ],
+  "body": {"height":8.5,"name":"Pin-1x1","offset":[0.0,0.0,0.0],"turn":[0.0,0.0,0.0]},
+  "courtyard": [[-1.55,-1.55],[1.55,-1.55],[1.55,1.55],[-1.55,1.55]],
+  "pinOne": [0,1.64]
+}
