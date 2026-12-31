@@ -71,6 +71,7 @@
 #include "ui/CsysCommand.h"
 #include "ui/electrical/ConnectionCommand.h"
 #include "ui/electrical/ConnectionMarker.h"
+#include "ui/electrical/ConnectorTools.h"
 #include "ui/EquationsDialog.h"
 #include "ui/ConfigurationsDialog.h"
 #include "ui/SweepLoftCommand.h"
@@ -1917,6 +1918,9 @@ void MainWindow::setActiveView(DocumentView* view) {
                 return;
             }
             updateBoardCommands(); // what is selected may be gone
+            if (offersConnectors() != m_registry->action("electrical.plug")->isVisible()) {
+                showElectrical(); // the first connector, or the last one gone
+            }
             updateUnitsStatus();
             updateSelectionStatus();
             showProperties();
@@ -4233,6 +4237,13 @@ void MainWindow::closeEvent(QCloseEvent* event) {
 // --- Smoke test ------------------------------------------------------------------------------------
 
 void MainWindow::runDemo(const QString& demo) {
+    if (demo.startsWith(QLatin1String("mating-pair"))) {
+        runScriptDemo(QStringLiteral("python-file:") + QFileInfo("tests/electrical/mating_pair.py").absoluteFilePath());
+        if (demo.endsWith(QLatin1String("-drag")) && activeAssembly()) {
+            runPlugDemo(*m_activeView);
+        }
+        return;
+    }
     if (demo == QLatin1String("harness-from-table")) {
         runScriptDemo(QStringLiteral("python-file:") + QFileInfo("tests/electrical/harness_from_table.py").absoluteFilePath());
         return;

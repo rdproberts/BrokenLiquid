@@ -35,7 +35,7 @@ namespace {
 
 using namespace board;
 
-enum Scope { All, Recent, Favourites, One };
+enum Scope { All, Recent, Favourites, One, Connectors, Terminals, Cables };
 
 QString valueHint(Quantity quantity) {
     switch (quantity) {
@@ -283,7 +283,13 @@ PartPicker::PartPicker(Libraries& libraries, QWidget* parent)
         m_star->setToolTip(on ? tr("Remove from the favourites") : tr("Add to the favourites"));
         m_list->viewport()->update();
     });
-    connect(m_facts, &QLabel::linkActivated, this, [](const QString& link) {
+    connect(m_facts, &QLabel::linkActivated, this, [this](const QString& link) {
+        if (link == "other-half") {
+            const auto number = m_whole.part.electrical.matingNumber;
+            m_scope->setCurrentIndex(0);
+            setText(number);
+            return;
+        }
         // Libraries come from anywhere: only a web page is opened.
         if (const QUrl url(link); url.scheme() == QLatin1String("https") || url.scheme() == QLatin1String("http")) {
             QDesktopServices::openUrl(url);
@@ -338,7 +344,10 @@ void PartPicker::fillScopes() {
     m_scope->addItem(tr("All libraries"), All);
     m_scope->addItem(tr("Recently used"), Recent);
     m_scope->addItem(tr("Favourites"), Favourites);
-    m_scope->insertSeparator(3);
+    m_scope->addItem(tr("Connectors"), Connectors);
+    m_scope->addItem(tr("Terminals"), Terminals);
+    m_scope->addItem(tr("Cables"), Cables);
+    m_scope->insertSeparator(6);
     for (const Libraries::Entry& e : m_libraries.entries()) {
         if (e.library && !(e.library->parts().empty() && e.folder == m_libraries.ownFolder())) {
             m_scope->addItem(e.library->name(), One);
@@ -350,6 +359,12 @@ void PartPicker::fillScopes() {
             m_scope->setCurrentIndex(i);
         }
     }
+}
+
+void PartPicker::electricalOnly() {
+    m_electrical = true;
+    search();
+    emit changed();
 }
 
 void PartPicker::search() {
@@ -370,7 +385,19 @@ void PartPicker::search() {
             std::ranges::stable_sort(found, {}, [&](const FoundPart& f) { return recent.indexOf(Found::keyOf(f)); });
         }
     }
+    std::erase_if(found, [&](const FoundPart& f) {
+        const auto& kind = f.part->electrical.kind;
+        if (scope == Connectors) return kind != "plug" && kind != "socket";
+        if (scope == Terminals) return kind != "terminal";
+        if (scope == Cables) return kind != "cable";
+        return m_electrical && kind.isEmpty();
+    });
     const std::optional<PartKey> before = text.trimmed().isEmpty() ? m_shown : std::nullopt;
+    if (!text.isEmpty()) {
+        std::stable_partition(found.begin(), found.end(), [&](const auto& f) {
+            return std::ranges::any_of(f.part->numbers, [&](const auto& n) { return n.number == text; });
+        });
+    }
     m_found->set(std::move(found));
     int row = m_found->all.empty() ? -1 : 0;
     if (before) { // looking at the same one still, when it is there
@@ -459,7 +486,7 @@ void PartPicker::show() {
     drawBody();
 
     QStringList faults = found ? faultsOf(m_whole) : QStringList();
-    if (found && part.built.isEmpty()) {
+    if (found && part.built.isEmpty() && !m_electrical) {
         faults << tr("Nobody has built a board with this one yet: compare it with its data sheet first.");
     }
     m_faults->setText(faults.join(u'\n'));
@@ -474,6 +501,14 @@ void PartPicker::show() {
     };
     if (!part.value.isEmpty()) {
         line(tr("Value"), part.value.toHtmlEscaped());
+    }
+    if (!part.electrical.kind.isEmpty()) {
+        const auto& e = part.electrical;
+        line(tr("Kind"), (e.kind + " " + e.series).toHtmlEscaped());
+        if (!e.matingNumber.isEmpty()) line(tr("Other half"), QStringLiteral("<a href='other-half'>%1</a>").arg(e.matingNumber.toHtmlEscaped()));
+        if (!e.wireSizes.isEmpty()) line(tr("Wire sizes"), e.wireSizes.join(", ").toHtmlEscaped());
+        if (!e.terminals.isEmpty()) line(tr("Terminals"), e.terminals.join(", ").toHtmlEscaped());
+        if (!e.accessories.isEmpty()) line(tr("Accessories"), e.accessories.join(", ").toHtmlEscaped());
     }
     for (const Field& field : part.fields) {
         line(field.name, field.value.toHtmlEscaped());
@@ -513,6 +548,7 @@ QString PartPicker::missing() const {
     if (!m_shown) {
         return tr("Pick a component.");
     }
+    if (m_electrical) return {};
     if (!m_whole.symbol) {
         return tr("This component has no symbol, so it cannot be drawn.");
     }

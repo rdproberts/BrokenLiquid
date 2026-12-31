@@ -27,7 +27,8 @@ using namespace electrical;
 QString listOf(const doc::PartModel& part) {
     QStringList lines;
     for (const auto& item : harnessItems(part)) {
-        lines << QObject::tr("%1   %2 × %3").arg(item.kind).arg(item.count).arg(item.name) +
+        const auto name = item.maker.isEmpty() ? item.name : item.maker + " " + item.name;
+        lines << QObject::tr("%1   %2 × %3").arg(item.kind).arg(item.count).arg(name) +
                      (item.length ? QObject::tr("   %1 mm").arg(item.length) : QString{});
     }
     return lines.join('\n');

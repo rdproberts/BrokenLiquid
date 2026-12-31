@@ -26,7 +26,8 @@ struct BomItem {
     int number = 0; // item number, from 1
     QString partNumber;  // the part's "Part Number" property; without one, the file's name
     bool numbered = false; // it is the property
-    QString description; // the "Description" property
+    QString description; // the "Description" property, or what a connector's data say
+    QString maker;       // of a connector or a component of a board; also among the properties
     QString material;
     double mass = 0.0; // of one, in grams; 0 without a material (of every part, for a sub-assembly)
     qint64 quantity = 0; // pieces only

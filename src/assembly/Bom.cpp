@@ -207,6 +207,7 @@ void addBoardParts(const Component& c, const QUuid& component, std::vector<BomIt
                 if (item.description.isEmpty()) {
                     item.description = QStringList{value, kind}.filter(QRegularExpression(QStringLiteral("."))).join(QStringLiteral(", "));
                 }
+                item.maker = maker;
                 for (const auto& [name, says] : {std::pair(QObject::tr("Value"), value), {QObject::tr("Footprint"), kind}, {QObject::tr("Manufacturer"), maker}}) {
                     if (!says.isEmpty()) {
                         item.properties.push_back({name, says});
@@ -296,6 +297,18 @@ void addItems(const AssemblyModel& model, BomKind kind, bool weigh, const std::v
                 } else {
                     item.properties.push_back(p);
                 }
+            }
+            const auto& data = c.part->electrical;
+            if (!data.number.isEmpty()) {
+                item.partNumber = data.number;
+                item.numbered = true;
+            }
+            if (!data.description.isEmpty()) {
+                item.description = data.description;
+            }
+            if (item.maker = data.maker; !item.maker.isEmpty()) {
+                std::erase_if(item.properties, [](const auto& p) { return plain(p.name) == QLatin1String("maker") || plain(p.name) == QLatin1String("manufacturer"); });
+                item.properties.push_back({QObject::tr("Manufacturer"), data.maker});
             }
             item.material = c.part->material.name;
             if (weigh) {

@@ -537,6 +537,9 @@ bool write(const PartModel& part, const QString& path, QString* error, const QBy
                                      {"normal", xyz(s.face.Axis().Direction().XYZ())},
                                      {"offset", s.offset}, {"flip", s.flip}, {"cap", s.cap}});
     }
+    if (m.electrical != ElectricalData{} && !keptBeside(m.electrical, path)) {
+        model["electrical"] = electricalJson(m.electrical);
+    }
     if (!m.properties.empty()) {
         json properties = json::array();
         for (const CustomProperty& p : m.properties) {
@@ -1570,6 +1573,7 @@ LoadedPart read(std::map<QString, QByteArray> archive, const QString& path, bool
             s.cap = item.value("cap", true);
             m.sections.insert(qstr(item, "name"), s);
         }
+        if (model.contains("electrical")) m.electrical = electricalFrom(model.at("electrical"));
         for (const json& j : model.value("properties", json::array())) {
             m.properties.push_back({qstr(j, "name"), qstr(j, "value")});
         }

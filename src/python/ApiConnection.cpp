@@ -5,6 +5,8 @@
 #include "doc/PointFile.h"
 #include "doc/Rebuild.h"
 
+#include <nlohmann/json.hpp>
+
 #include <BRepAdaptor_Curve.hxx>
 #include <BRepAdaptor_Surface.hxx>
 
@@ -124,6 +126,69 @@ std::vector<doc::PinData> pinsOf(const py::handle& value) {
     return pins;
 }
 
+const doc::BuiltConnection* pinGroup(const doc::PartModel& m, const QUuid& id) {
+    const doc::BuiltConnection* found = nullptr;
+    for (const auto& c : m.connections) {
+        if (c.kind != doc::ConnectionKind::Pins || (!id.isNull() && c.id != id)) continue;
+        if (found) return nullptr;
+        found = &c;
+    }
+    return found;
+}
+
+py::dict electricalOf(const PyPart& part) {
+    using namespace py::literals;
+    const auto& model = part.part().model();
+    const auto& data = model.electrical;
+    auto result = py::module_::import("json").attr("loads")(doc::electricalJson(data).dump()).cast<py::dict>();
+    result["separate"] = doc::keptBeside(data, part.part().filePath());
+    py::list pins;
+    if (const auto* group = pinGroup(model, data.point)) {
+        for (const auto& p : group->pins)
+            pins.append(py::dict("number"_a = u8(p.number), "name"_a = u8(p.name), "signal"_a = u8(p.signal)));
+    }
+    result["pins"] = pins;
+    return result;
+}
+
+void setElectrical(const PyPart& part, const py::dict& values) {
+    auto& d = part.part();
+    const auto& m = d.model();
+    doc::ElectricalData data;
+    try {
+        auto copy = values.attr("copy")().cast<py::dict>();
+        if (copy.contains("point") && py::isinstance<PyFeature>(copy["point"])) {
+            const auto f = copy["point"].cast<PyFeature>();
+            if (!(part == f.part)) throw Error("Choose a connection on this part.");
+            copy["point"] = u8(f.id.toString());
+        }
+        data = doc::electricalFrom(nlohmann::json::parse(py::module_::import("json").attr("dumps")(copy).cast<std::string>()));
+    } catch (const std::exception& e) {
+        throw Error(e.what());
+    }
+    const auto* group = pinGroup(m, data.point);
+    if (!data.point.isNull() && !group) throw Error("Choose a connection with pins on this part.");
+    const bool separate = values.contains("separate") ? values["separate"].cast<bool>() : doc::keptBeside(m.electrical, d.filePath());
+    if (separate) {
+        if (!doc::pointSource(d.filePath())) throw Error("Save or open the source part before keeping data beside it.");
+        data.beside = d.filePath();
+    }
+    std::optional<std::vector<doc::PinData>> pins;
+    if (values.contains("pins")) {
+        pins = pinsOf(values["pins"]);
+        if (pins->empty() && !group) pins.reset();
+        if (pins && (!group || pins->size() > group->pins.size())) throw Error("Choose a connection with enough pins.");
+        if (pins && values["pins"].equal(electricalOf(part)["pins"]) && m.electrical.point == data.point) pins.reset();
+        if (pins && separate && !doc::isSeparate(*m.feature(group->id), d.filePath()))
+            throw Error("Choose a separately saved connection to keep its pin labels outside the part.");
+    }
+    if (!d.transact(QObject::tr("Electrical data"), [&](doc::PartModel& next) {
+        next.electrical = data;
+        if (pins) next.feature(group->id)->connection.pins = *pins;
+        return true;
+    }) && !d.editError().isEmpty()) fail(d.editError());
+}
+
 // The directions that were not given, from the places.
 void direct(const PyPart& part, doc::ConnectionParams& p, const py::object& direction, const py::object& up,
             const std::optional<doc::PointRef>& picked, const std::optional<bool>& follow) {
@@ -161,6 +226,10 @@ void defineConnections(py::module_& m, py::class_<PyPart, PyDocument>& cls,
                        PyFeature (*add)(const PyPart&, doc::Feature, const std::string&)) {
     using namespace py::literals;
     using doc::BuiltPin;
+    cls.def_property("electrical", &electricalOf, &setElectrical,
+        "Electrical data as a dictionary. Assign a copy with maker, number, description, kind (plug, socket, terminal or cable), "
+        "series, mating_number, wire_sizes, terminals and accessories (lists of strings). point selects a connection feature. "
+        "pins uses the same labels as set_pins. separate=True writes beside a saved part or STEP file.");
     py::class_<BuiltPin>(m, "Pin", "One pin of a connection point.")
         .def_property_readonly("number", [](const BuiltPin& p) { return u8(p.number); })
         .def_property_readonly("name", [](const BuiltPin& p) { return u8(p.name); })

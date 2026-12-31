@@ -5,6 +5,7 @@
 
 #include "board/Design.h"
 #include "board/Packages.h"
+#include "doc/ElectricalData.h"
 #include "electrical/Quantity.h"
 
 #include <functional>
@@ -51,6 +52,8 @@ struct LibraryPart {
     // Where a design's copy comes from. A library's own have neither.
     QUuid library;
     QString original; // its name there
+    doc::ElectricalSpec electrical; // also a harness item when it has a kind
+    QString partFile; // mechanical part, relative to the library or absolute
 
     const FootprintChoice* choice(const QString& footprint) const;
     bool operator==(const LibraryPart&) const = default;

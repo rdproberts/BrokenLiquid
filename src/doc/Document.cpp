@@ -12,7 +12,7 @@ namespace {
 
 // Cheap structural comparison: did the transaction change anything?
 bool sameModel(const PartModel& a, const PartModel& b) {
-    if (a.external != b.external || a.configurations != b.configurations ||
+    if (a.external != b.external || a.configurations != b.configurations || a.electrical != b.electrical ||
         a.activeConfiguration != b.activeConfiguration || a.scene != b.scene ||
         a.scan != b.scan || a.routeDefaults != b.routeDefaults) {
         return false;
@@ -58,9 +58,13 @@ bool onlySeparate(const PartModel& before, const PartModel& after, const QString
     auto separate = [&](const Feature& f) {
         return isSeparate(f, path);
     };
-    if (!std::ranges::any_of(before.features, separate) && !std::ranges::any_of(after.features, separate))
+    const bool had = keptBeside(before.electrical, path), has = keptBeside(after.electrical, path);
+    if (!had && !has && !std::ranges::any_of(before.features, separate) && !std::ranges::any_of(after.features, separate))
         return false;
     auto a = before, b = after;
+    if (had) a.electrical = {};
+    if (has) b.electrical = {};
+    if (a.electrical != b.electrical) return false;
     std::erase_if(a.features, separate);
     std::erase_if(b.features, separate);
     return sameModel(a, b);

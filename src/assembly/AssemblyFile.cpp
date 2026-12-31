@@ -438,6 +438,7 @@ bool saveAssembly(const AssemblyModel& m, const QString& path, QString* error, c
         }
         if (mate.type == MateType::Lock || mate.type == MateType::Hinge) {
             j["lock"] = placementJson(mate.lock);
+            for (const auto& [a, b] : mate.contacts) j["contacts"].push_back(json::array({str(a), str(b)}));
         }
         if (mate.suppressed) {
             j["suppressed"] = true;
@@ -671,6 +672,10 @@ LoadedAssembly loadAssembly(const QString& path) {
             }
             if (j.contains("lock")) {
                 mate.lock = placementFrom(j.at("lock"));
+                for (const auto& pair : j.value("contacts", json::array())) {
+                    mate.contacts.emplace_back(QString::fromStdString(pair.at(0).get<std::string>()),
+                                               QString::fromStdString(pair.at(1).get<std::string>()));
+                }
             }
             mate.suppressed = j.value("suppressed", false);
             m.mates.push_back(std::move(mate));

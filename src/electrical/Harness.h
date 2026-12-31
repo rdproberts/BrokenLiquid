@@ -7,7 +7,7 @@ namespace bl::electrical {
 
 struct ConnectorChoice {
     QList<QUuid> path;
-    QString name, partNumber;
+    QString name, partNumber, maker;
 };
 
 QList<ConnectorChoice> connectors(const assembly::AssemblyModel& assembly);
@@ -21,6 +21,7 @@ struct HarnessItem {
     QString kind, name;
     int count = 0;
     double length = 0;
+    QString maker;
 };
 const doc::Feature* harnessFeature(const doc::PartModel& part);
 QList<HarnessItem> harnessItems(const doc::PartModel& part);

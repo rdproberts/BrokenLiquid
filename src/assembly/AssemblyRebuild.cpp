@@ -1,4 +1,5 @@
 #include "assembly/AssemblyRebuild.h"
+#include "assembly/Plug.h"
 
 #include "assembly/AssemblyFile.h"
 #include "assembly/Context.h"
@@ -821,6 +822,12 @@ std::optional<solver::Mate> solverMate(const AssemblyModel& model, const SolverP
     if (m.suppressed) {
         m.state = MateState::Suppressed;
         return std::nullopt;
+    }
+    if (!m.contacts.empty()) {
+        if (const auto problem = plugProblem(model, m); !problem.isEmpty()) {
+            setState(m, MateState::Broken, problem);
+            return std::nullopt;
+        }
     }
     if (!m.fights.isEmpty()) {
         setState(m, MateState::Conflicting, m.fights);

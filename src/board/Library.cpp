@@ -155,6 +155,9 @@ Library::File Library::entryOf(std::shared_ptr<const LibraryPart> part) {
     for (const QString& s : {part->description, part->value, part->symbol}) {
         addWords(all, s);
     }
+    const auto& spec = part->electrical;
+    for (const auto& s : {spec.kind, spec.series, spec.matingNumber}) addWords(all, s);
+    for (const auto& s : spec.wireSizes + spec.terminals + spec.accessories) addWords(all, s);
     for (const QString& s : part->words) {
         addWords(all, s);
     }

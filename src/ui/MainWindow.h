@@ -368,6 +368,7 @@ private:
     void runRouteCableDemo(bool bare);
     void runConnectionTableDemo(bool previewImport);
     void showElectrical();
+    bool offersConnectors(); // the preview is on, or the document has a connector
     void setElectricalUnits(const Units& units);
     int m_electricalTab = -1;
     QWidget* m_wiringTree = nullptr;

@@ -92,6 +92,8 @@ json toJson(const LibraryPart& part) {
     }
     put("dataSheet", part.dataSheet);
     put("built", part.built);
+    put("partFile", part.partFile);
+    if (!part.electrical.kind.isEmpty()) j["electrical"] = doc::electricalJson({part.electrical});
     if (!part.library.isNull()) {
         j["library"] = text(part.library);
     }
@@ -149,6 +151,8 @@ LibraryPart partFrom(const json& j) {
     part.words = strings(j, "words");
     part.dataSheet = string(j, "dataSheet");
     part.built = string(j, "built");
+    part.partFile = string(j, "partFile");
+    if (j.contains("electrical")) part.electrical = doc::electricalFrom(j.at("electrical")).spec;
     if (j.contains("library")) {
         part.library = id(j, "library");
     }
@@ -178,6 +182,8 @@ QStringList faultsOf(const WholePart& whole) {
     QStringList out;
     const LibraryPart& part = whole.part;
     QStringList pins;
+    // A wire or terminal can be stocked without a circuit representation.
+    if (!part.electrical.kind.isEmpty() && part.symbol.isEmpty() && part.footprints.empty()) return out;
     if (part.symbol.isEmpty()) {
         out << QObject::tr("It has no symbol.");
     } else if (!whole.symbol) {

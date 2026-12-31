@@ -55,6 +55,7 @@ struct HarnessEnd {
     QUuid device, pin;
     QString tag, partNumber, number;
     QList<QUuid> component;
+    QString maker;
     bool operator==(const HarnessEnd&) const = default;
 };
 struct HarnessRow {

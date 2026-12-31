@@ -118,6 +118,7 @@ add_library(bl_doc STATIC
     doc/DocumentBase.cpp     doc/DocumentBase.h
     doc/JsonRefs.cpp         doc/JsonRefs.h
     doc/Connection.cpp       doc/Connection.h
+    doc/ElectricalData.cpp   doc/ElectricalData.h
     doc/FindPins.cpp         doc/FindPins.h
     doc/PointFile.cpp        doc/PointFile.h
     doc/Route.cpp            doc/Route.h
@@ -188,6 +189,7 @@ add_library(bl_assembly STATIC
     assembly/Interference.cpp     assembly/Interference.h
     assembly/Mass.cpp             assembly/Mass.h
     assembly/MateGeometry.cpp     assembly/MateGeometry.h
+    assembly/Plug.cpp             assembly/Plug.h
     assembly/MateSolver.cpp       assembly/MateSolver.h
     assembly/Mechanisms.cpp       assembly/Mechanisms.h
     assembly/SubAssembly.cpp      assembly/SubAssembly.h
