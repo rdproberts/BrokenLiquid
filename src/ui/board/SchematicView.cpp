@@ -2,7 +2,10 @@
 
 #include "ui/board/LayoutPage.h"
 
+#include <QHelpEvent>
+#include <QMenu>
 #include <QMouseEvent>
+#include <QToolTip>
 
 namespace bl::ui {
 
@@ -51,6 +54,57 @@ void SchematicView::mousePressEvent(QMouseEvent* event) {
 void SchematicView::mouseMoveEvent(QMouseEvent* event) {
     SheetCanvas::mouseMoveEvent(event);
     if (!event->buttons() && !tool() && document() && m_owner.light(hitAt(event->position()).annotation)) update();
+    if (!event->buttons() && !tool() && m_owner.jumps.markAt(toSheet(event->position()))) {
+        setCursor(Qt::PointingHandCursor);
+    }
+}
+
+void SchematicView::mouseDoubleClickEvent(QMouseEvent* event) {
+    if (event->button() == Qt::LeftButton && !tool() && m_owner.available()) {
+        if (const auto jump = m_owner.jumps.at(document()->design(), m_owner.pageIndex(), toSheet(event->position()))) {
+            if (jump->to) {
+                go(*jump);
+            } else {
+                QMenu menu(this);
+                addPlaces(menu, jump->from);
+                menu.exec(event->globalPosition().toPoint());
+            }
+            return;
+        }
+    }
+    SheetCanvas::mouseDoubleClickEvent(event);
+}
+
+bool SchematicView::event(QEvent* event) {
+    if (event->type() == QEvent::ToolTip && !tool() && m_owner.available()) {
+        const auto* help = static_cast<QHelpEvent*>(event);
+        if (const board::PageMark* mark = m_owner.jumps.markAt(toSheet(help->pos()))) {
+            QToolTip::showText(help->globalPos(), mark->to ? tr("The signal goes on: %1. Double-click to go there.").arg(PageJumps::nameOf(document()->design(), *mark->to))
+                                                           : tr("The signal is on more pages. Double-click to see them."), this);
+        } else {
+            QToolTip::hideText();
+        }
+        return true;
+    }
+    return SheetCanvas::event(event);
+}
+
+void SchematicView::go(const PageJumps::Jump& jump) {
+    const board::SignalPlace to = *jump.to;
+    m_owner.jumps.went(page(), jump);
+    const double scale = zoom();
+    showPage(document()->circuit().pages.at(to.page).id);
+    if (!to.item.isNull()) {
+        setSelection({to.item});
+        lookAt({planar::toMm(to.at.x), planar::toMm(to.at.y)}, scale);
+    }
+}
+
+void SchematicView::addPlaces(QMenu& menu, const QUuid& name) {
+    const board::Design& design = document()->design();
+    for (const board::SignalPlace& place : PageJumps::all(design, m_owner.pageIndex(), name)) {
+        connect(menu.addAction(tr("Go to %1").arg(PageJumps::nameOf(design, place))), &QAction::triggered, this, [this, name, place] { go({name, place}); });
+    }
 }
 
 void SchematicView::showPage(const QUuid& page) {

@@ -63,9 +63,8 @@ QFont sheetFont() {
 
 constexpr char kLost[] = "#d03030"; // annotations whose geometry is gone, as in the window
 
-void paintLabel(QPainter& painter, const Label& label, const QColor& color) {
+void paintLabel(QPainter& painter, const Label& label, const QColor& color, const QFont& font) {
     const TextRuns runs = runsOf(label);
-    static const QFont font = sheetFont();
     const double size = label.height / 0.716 / 100.0;
     painter.setFont(font);
     painter.setPen(color);
@@ -114,6 +113,7 @@ QPen penOf(Layer layer, const QColor& color, double width) {
 // --- Painting --------------------------------------------------------------------------------------------
 
 void paint(QPainter& painter, const std::vector<Item>& items, const PaintOptions& options) {
+    const QFont font = sheetFont(); // not one for all: sheets are exported in the background while others are on the screen
     QPainterPath path; // neighbouring lines of one kind are drawn at once
     std::optional<std::pair<Layer, QColor>> kind;
     const auto flush = [&] {
@@ -141,7 +141,7 @@ void paint(QPainter& painter, const std::vector<Item>& items, const PaintOptions
         }
         flush();
         if (const Label* l = std::get_if<Label>(&item.shape)) {
-            paintLabel(painter, *l, color);
+            paintLabel(painter, *l, color, font);
         } else {
             QPolygonF polygon;
             for (const P2 p : std::get<std::vector<P2>>(item.shape)) {
@@ -158,6 +158,12 @@ void paint(QPainter& painter, const std::vector<Item>& items, const PaintOptions
 void paint(QPainter& painter, const Display& display, const PaintOptions& options) { paint(painter, display.items, options); }
 
 bool writePdf(const std::vector<Display>& sheets, const QString& path, const QString& title, QString* error) {
+    SheetSet set{.title = title, .sheet = [&](int i) { return sheets[static_cast<size_t>(i)]; }};
+    set.names.resize(static_cast<qsizetype>(sheets.size()));
+    return writePdf(set, path, error);
+}
+
+bool writePdf(const SheetSet& sheets, const QString& path, QString* error) {
     const auto fail = [&](const QString& why) {
         if (error) {
             *error = why;
@@ -168,14 +174,21 @@ bool writePdf(const std::vector<Display>& sheets, const QString& path, const QSt
     if (!file.open(QIODevice::WriteOnly)) {
         return fail(QObject::tr("Cannot write %1: %2").arg(path, file.errorString()));
     }
+    const bool more = static_cast<bool>(sheets.extras);
+    QBuffer buffer; // what Qt writes, when something is to go behind it
+    buffer.open(QIODevice::WriteOnly);
+    std::vector<double> heights;
     {
-        QPdfWriter writer(&file);
-        writer.setTitle(title);
+        QPdfWriter writer(more ? static_cast<QIODevice*>(&buffer) : &file);
+        writer.setTitle(sheets.title);
         writer.setCreator(QStringLiteral("BrokenLiquid"));
         writer.setResolution(1200);
         QPainter painter;
-        for (size_t i = 0; i < sheets.size(); ++i) {
-            const Display& s = sheets[i];
+        PaintOptions options;
+        options.color = sheets.color;
+        for (int i = 0; i < sheets.names.size(); ++i) {
+            const Display s = sheets.sheet(i);
+            heights.push_back(s.height);
             // The page's size goes with it to the printer, which must not "fit" it to anything.
             writer.setPageSize(QPageSize(QSizeF(s.width, s.height), QPageSize::Millimeter, QString(), QPageSize::ExactMatch));
             writer.setPageMargins(QMarginsF(0, 0, 0, 0));
@@ -190,10 +203,22 @@ bool writePdf(const std::vector<Display>& sheets, const QString& path, const QSt
             const double k = 1200.0 / 25.4;
             painter.translate(0.0, s.height * k);
             painter.scale(k, -k);
-            paint(painter, s);
+            paint(painter, s, options);
             painter.restore();
+            if (sheets.done && !sheets.done(i + 1)) {
+                painter.end();
+                return false;
+            }
         }
         painter.end();
+    }
+    if (more) {
+        try {
+            file.write(buffer.data());
+            file.write(appendixOf(buffer.data(), sheets.extras(), heights));
+        } catch (const std::exception& e) {
+            return fail(QString::fromUtf8(e.what()));
+        }
     }
     if (!file.commit()) {
         return fail(QObject::tr("Cannot write %1: %2").arg(path, file.errorString()));
@@ -201,10 +226,10 @@ bool writePdf(const std::vector<Display>& sheets, const QString& path, const QSt
     return true;
 }
 
-QImage imageOf(const Display& sheet, double dotsPerInch) {
+QImage imageOf(const Display& sheet, double dotsPerInch, const ColorOf& color, bool plainLetters) {
     const double k = dotsPerInch / 25.4;
     QImage image(static_cast<int>(std::lround(sheet.width * k)), static_cast<int>(std::lround(sheet.height * k)),
-                 QImage::Format_RGB32);
+                 plainLetters ? QImage::Format_RGB888 : QImage::Format_RGB32); // letters get coloured edges on 32 bits only
     if (image.isNull()) {
         return image;
     }
@@ -217,6 +242,7 @@ QImage imageOf(const Display& sheet, double dotsPerInch) {
     painter.scale(k, -k);
     PaintOptions options;
     options.minWidth = 1.0 / k;
+    options.color = color;
     paint(painter, sheet, options);
     return image;
 }
@@ -230,7 +256,7 @@ QByteArray thumbnailOf(const DrawingModel& model) {
     return doc::thumbnailOf(imageOf(displayOf(model, first, {}), 2.0 * doc::kThumbnailSize * 25.4 / large)); // twice as large, for smooth lines
 }
 
-void paintPage(QPainter& painter, const Display& sheet, double dotsPerInch, QSizeF paper, bool shrink) {
+void paintPage(QPainter& painter, const Display& sheet, double dotsPerInch, QSizeF paper, bool shrink, const PaintOptions& options) {
     const double fit = std::min(paper.width() / sheet.width, paper.height() / sheet.height);
     const double size = shrink ? std::min(1.0, fit) : 1.0;
     const double k = dotsPerInch / 25.4;
@@ -238,7 +264,7 @@ void paintPage(QPainter& painter, const Display& sheet, double dotsPerInch, QSiz
     painter.scale(k, k);
     painter.translate(0.5 * (paper.width() - size * sheet.width), 0.5 * (paper.height() + size * sheet.height));
     painter.scale(size, -size);
-    paint(painter, sheet);
+    paint(painter, sheet, options);
     painter.restore();
 }
 
@@ -262,7 +288,7 @@ QByteArray number(double v, int places = 3) {
 
 } // namespace
 
-QByteArray svgOf(const Display& sheet, const QString& title) {
+QByteArray svgOf(const Display& sheet, const QString& title, const ColorOf& color) {
     QByteArray out;
     const double h = sheet.height;
     const auto point = [h](P2 p) { return number(p.x) + ' ' + number(h - p.y); };
@@ -273,22 +299,26 @@ QByteArray svgOf(const Display& sheet, const QString& title) {
         out += "<title>" + title.toHtmlEscaped().toUtf8() + "</title>\n";
     }
     out += "<rect width=\"100%\" height=\"100%\" fill=\"white\"/>\n";
-    const auto ink = [](Layer layer) -> QByteArray { return layer == Layer::Lost ? kLost : "black"; };
-    std::optional<Layer> open; // the group of lines being written
+    const auto ink = [&color](const Item& item) -> QByteArray {
+        const QColor own = color ? color(item) : QColor();
+        return own.isValid() ? own.name().toLatin1() : item.layer == Layer::Lost ? QByteArray(kLost) : QByteArray("black");
+    };
+    std::optional<std::pair<Layer, QByteArray>> open; // the group of lines being written
     const auto close = [&] {
         if (open) {
             out += "\"/>\n";
             open.reset();
         }
     };
-    const auto path = [&](Layer layer) {
-        if (open == layer) {
+    const auto path = [&](const Item& item) {
+        const std::pair<Layer, QByteArray> group{item.layer, ink(item)};
+        if (open == group) {
             out += ' ';
             return;
         }
         close();
-        const LayerStyle& style = styleOf(layer);
-        out += "<path class=\"" + QByteArray(style.name) + "\" fill=\"none\" stroke=\"" + ink(layer) + "\" stroke-width=\"" +
+        const LayerStyle& style = styleOf(item.layer);
+        out += "<path class=\"" + QByteArray(style.name) + "\" fill=\"none\" stroke=\"" + group.second + "\" stroke-width=\"" +
                number(style.width) + "\" stroke-linejoin=\"round\" stroke-linecap=\"";
         out += style.dashes.empty() ? "round\"" : "butt\"";
         if (!style.dashes.empty()) {
@@ -299,11 +329,11 @@ QByteArray svgOf(const Display& sheet, const QString& title) {
             out += '"';
         }
         out += " d=\"";
-        open = layer;
+        open = group;
     };
     for (const Item& item : sheet.items) {
         if (const Curve2* c = std::get_if<Curve2>(&item.shape)) {
-            path(item.layer);
+            path(item);
             if (c->type == Curve2::Type::Line) {
                 out += 'M' + point(c->a) + 'L' + point(c->b);
             } else if (c->type == Curve2::Type::Polyline) {
@@ -321,6 +351,7 @@ QByteArray svgOf(const Display& sheet, const QString& title) {
             continue;
         }
         close();
+        const QByteArray own = ink(item);
         if (const Label* l = std::get_if<Label>(&item.shape)) {
             const TextRuns runs = runsOf(*l);
             for (const TextRun& r : runs.texts) {
@@ -328,8 +359,8 @@ QByteArray svgOf(const Display& sheet, const QString& title) {
                 out += "<text font-family=\"Arial, Helvetica, sans-serif\" xml:space=\"preserve\" font-size=\"" +
                        number(l->height / 0.716) + "\" textLength=\"" + number(r.width) +
                        "\" lengthAdjust=\"spacingAndGlyphs\" x=\"" + number(r.at.x) + "\" y=\"" + number(h - r.at.y) + '"';
-                if (item.layer == Layer::Lost) {
-                    out += " fill=\"" + ink(item.layer) + '"';
+                if (own != "black") {
+                    out += " fill=\"" + own + '"';
                 }
                 if (turned) {
                     out += " transform=\"rotate(" + number(-l->angle * kDegrees) + ' ' + point(r.at) + ")\"";
@@ -337,7 +368,7 @@ QByteArray svgOf(const Display& sheet, const QString& title) {
                 out += '>' + r.text.toHtmlEscaped().toUtf8() + "</text>\n";
             }
             for (const std::vector<P2>& s : runs.strokes) {
-                out += "<path fill=\"none\" stroke=\"" + ink(item.layer) + "\" stroke-linecap=\"round\" stroke-linejoin=\"round\" stroke-width=\"" +
+                out += "<path fill=\"none\" stroke=\"" + own + "\" stroke-linecap=\"round\" stroke-linejoin=\"round\" stroke-width=\"" +
                        number(kSymbolStroke * l->height) + "\" d=\"";
                 for (size_t i = 0; i < s.size(); ++i) {
                     out += (i ? 'L' : 'M') + point(s[i]);
@@ -345,7 +376,7 @@ QByteArray svgOf(const Display& sheet, const QString& title) {
                 out += "\"/>\n";
             }
         } else {
-            out += "<path fill=\"" + ink(item.layer) + "\" d=\"";
+            out += "<path fill=\"" + own + "\" d=\"";
             const std::vector<P2>& polygon = std::get<std::vector<P2>>(item.shape);
             for (size_t i = 0; i < polygon.size(); ++i) {
                 out += (i ? 'L' : 'M') + point(polygon[i]);
@@ -405,12 +436,16 @@ public:
         group(100, subclass);
         return own;
     }
+    void ink(int color) { m_color = color; } // of the entities from here on, by its number in DXF; 0: their layer's
     void entity(const char* type, const QByteArray& owner, const char* layer, const char* subclass) {
         group(0, type);
         group(5, next());
         group(330, owner);
         group(100, "AcDbEntity");
         group(8, layer);
+        if (m_color > 0) {
+            group(62, m_color);
+        }
         if (subclass) {
             group(100, subclass);
         }
@@ -419,7 +454,31 @@ public:
 private:
     QByteArray m_out;
     int m_handle = 0x100; // below: the fixed ones
+    int m_color = 0;
 };
+
+// The nearest of the colours that DXF has numbers for: 1 to 6 are the plain ones, from 10 on every ten numbers are one hue, of
+// which each second one is darker than the last.
+int dxfColor(const QColor& color) {
+    if (!color.isValid()) {
+        return 0;
+    }
+    static constexpr int kLight[] = {255, 189, 129, 104, 79};
+    int best = 7, off = 3 * 255 * 255;
+    const auto look = [&](int number, const QColor& c) {
+        const int r = c.red() - color.red(), g = c.green() - color.green(), b = c.blue() - color.blue();
+        if (const int now = r * r + g * g + b * b; now < off) {
+            best = number, off = now;
+        }
+    };
+    look(7, Qt::black);
+    for (int hue = 0; hue < 24; ++hue) {
+        for (int k = 0; k < 5; ++k) {
+            look(10 + 10 * hue + 2 * k, QColor::fromHsv(15 * hue, 255, kLight[k]));
+        }
+    }
+    return best;
+}
 
 // DXF text: ASCII, with codes for the drafting signs and \U+XXXX for the rest. Symbols no DXF font
 // has become words.
@@ -806,7 +865,7 @@ QByteArray dxfOf(const kernel::FlatPattern& flat) {
     }, true);
 }
 
-QByteArray dxfOf(const Display& sheet) {
+QByteArray dxfOf(const Display& sheet, const ColorOf& color) {
     Box2 area;
     area.add(P2{0.0, 0.0});
     area.add(P2{sheet.width, sheet.height});
@@ -814,9 +873,10 @@ QByteArray dxfOf(const Display& sheet) {
     for (const Item& item : sheet.items) {
         layers.insert(item.layer);
     }
-    return dxfDocument(area, [&sheet](Dxf& body) {
+    return dxfDocument(area, [&](Dxf& body) {
         for (const Item& item : sheet.items) {
             const char* name = styleOf(item.layer).name;
+            body.ink(color ? dxfColor(color(item)) : 0);
             if (const Curve2* c = std::get_if<Curve2>(&item.shape)) {
                 dxfCurve(body, *c, name);
             } else if (const Label* l = std::get_if<Label>(&item.shape)) {
@@ -1115,6 +1175,33 @@ QByteArray svgOf(const sketch::Sketch& sketch, bool construction) {
 // --- Files -------------------------------------------------------------------------------------------------
 
 QStringList exportSheets(const DrawingModel& model, const QString& title, const QString& path, QString* error) {
+    SheetSet set{.title = title, .sheet = [&](int i) { return displayOf(model, model.sheets[static_cast<size_t>(i)], title); }};
+    for (const Sheet& s : model.sheets) {
+        set.names << s.name;
+    }
+    return exportSheets(set, path, error);
+}
+
+QStringList filesFor(const QStringList& sheets, const QString& path) {
+    const QFileInfo info(path);
+    const QString format = info.suffix().toLower();
+    if (format == QLatin1String("pdf") || sheets.size() == 1) {
+        return {path};
+    }
+    QStringList files;
+    for (QString name : sheets) {
+        static const QRegularExpression notInNames(QStringLiteral(R"([<>:"/\\|?*\x00-\x1f])"));
+        name.replace(notInNames, QStringLiteral("_"));
+        QString to = info.absoluteDir().filePath(info.completeBaseName() + QLatin1Char('-') + name);
+        for (int i = 2; files.contains(to + QLatin1Char('.') + format, Qt::CaseInsensitive); ++i) { // two of one name
+            to = info.absoluteDir().filePath(QStringLiteral("%1-%2 (%3)").arg(info.completeBaseName(), name).arg(i));
+        }
+        files << to + QLatin1Char('.') + format;
+    }
+    return files;
+}
+
+QStringList exportSheets(const SheetSet& sheets, const QString& path, QString* error) {
     const QFileInfo info(path);
     const QString format = info.suffix().toLower();
     QStringList written;
@@ -1124,11 +1211,7 @@ QStringList exportSheets(const DrawingModel& model, const QString& title, const 
         }
     };
     if (format == QLatin1String("pdf")) {
-        std::vector<Display> sheets;
-        for (const Sheet& s : model.sheets) {
-            sheets.push_back(displayOf(model, s, title));
-        }
-        if (writePdf(sheets, path, title, error)) {
+        if (writePdf(sheets, path, error)) {
             written << path;
         }
         return written;
@@ -1137,30 +1220,19 @@ QStringList exportSheets(const DrawingModel& model, const QString& title, const 
         fail(QObject::tr("Drawings are exported as PDF, DXF, SVG or PNG."));
         return written;
     }
-    for (const Sheet& s : model.sheets) {
-        QString to = path;
-        if (model.sheets.size() > 1) {
-            QString name = s.name;
-            static const QRegularExpression notInNames(QStringLiteral(R"([<>:"/\\|?*\x00-\x1f])"));
-            name.replace(notInNames, QStringLiteral("_"));
-            to = info.absoluteDir().filePath(info.completeBaseName() + QLatin1Char('-') + name);
-            for (int i = 2; written.contains(to + QLatin1Char('.') + format, Qt::CaseInsensitive); ++i) { // two of one name
-                to = info.absoluteDir().filePath(QStringLiteral("%1-%2 (%3)").arg(info.completeBaseName(), name).arg(i));
-            }
-            to += QLatin1Char('.') + format;
-        }
-        const Display sheet = displayOf(model, s, title);
+    for (const QString& to : filesFor(sheets.names, path)) {
+        const Display sheet = sheets.sheet(static_cast<int>(written.size()));
         QByteArray data;
         if (format == QLatin1String("dxf")) {
-            data = dxfOf(sheet);
+            data = dxfOf(sheet, sheets.color);
         } else if (format == QLatin1String("svg")) {
-            data = svgOf(sheet, title);
+            data = svgOf(sheet, sheets.title, sheets.color);
         } else {
             // 300 dpi; large sheets a little less, to stay below 80 million pixels.
             const double dpi = std::min(300.0, 25.4 * std::sqrt(8e7 / (sheet.width * sheet.height)));
             QBuffer buffer(&data);
             buffer.open(QIODevice::WriteOnly);
-            imageOf(sheet, dpi).save(&buffer, "PNG");
+            imageOf(sheet, dpi, sheets.color, sheets.plainLetters).save(&buffer, "PNG");
         }
         QSaveFile file(to);
         if (data.isEmpty() || !file.open(QIODevice::WriteOnly) || file.write(data) != data.size() || !file.commit()) {
@@ -1168,6 +1240,9 @@ QStringList exportSheets(const DrawingModel& model, const QString& title, const 
             return written;
         }
         written << to;
+        if (sheets.done && !sheets.done(static_cast<int>(written.size()))) {
+            break;
+        }
     }
     return written;
 }

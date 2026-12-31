@@ -29,6 +29,8 @@ electrical::Pose poseOf(const py::handle& at, int turns, bool mirrored);
 
 // Names, supplies, marks and buses.
 void defineNets(py::module_& m, py::class_<PyBoard, PyDocument>& board, py::class_<PyBoardPage>& page);
+// Page marks, copying circuits and pages as files (ApiBoardOutput.cpp).
+void defineOutput(py::module_& m, py::class_<PyBoard, PyDocument>& board, py::class_<PyBoardPage>& page);
 // Numbers, pieces and the parts list (ApiParts.cpp).
 void defineParts(py::class_<PyBoard, PyDocument>& board, py::class_<PyBoardPage>& page, py::class_<PyBoardComponent>& component);
 

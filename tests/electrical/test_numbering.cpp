@@ -2,6 +2,7 @@
 
 #include "bench/PartsFixture.h"
 #include "board/BoardDocument.h"
+#include "board/CircuitCopy.h"
 #include "board/DesignFile.h"
 #include "board/Numbering.h"
 #include "board/Parts.h"

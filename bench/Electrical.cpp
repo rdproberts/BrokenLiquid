@@ -597,6 +597,17 @@ add("board.page-drag", "Drag one symbol over a page with 200, 100 steps", [](Run
     r.check(dragged == canvas.full(), "What is seen while dragging is not what comes out");
 }, 400);
 
+add("board.pages-pdf", "Write a circuit of 100 pages as a PDF with links and bookmarks", [](Run& r) {
+    bench::needFonts();
+    const board::Design design = bench::pagesDesign(100);
+    QTemporaryDir folder;
+    const QString path = folder.filePath(QStringLiteral("pages.pdf"));
+    QStringList files;
+    QString error;
+    r.time([&] { files = board::exportPages(design, QStringLiteral("Pages"), path, {}, &error); });
+    r.check(files.size() == 1 && error.isEmpty() && QFileInfo(path).size() > 100'000, "The PDF was not written");
+}, 4000);
+
 add("board.parts-list", "Number 2,000 parts again, group them and lay out their list as tables", [](Run& r) {
     bench::needFonts();
     const board::Design before = bench::partsDesign(2000, 1);

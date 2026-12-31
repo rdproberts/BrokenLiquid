@@ -14,6 +14,7 @@ struct LaidTable {
     std::vector<drawing::Item> items; // each belongs to the table
     int first = 0, rows = 0; // of the list
     int left = 0;            // that no table shows: the table says so
+    std::vector<std::size_t> references; // of the items: the lines of references, "C1, C2, C5,"
 };
 struct TextTable; // the list as texts
 std::shared_ptr<const TextTable> textsOf(const Design& design);

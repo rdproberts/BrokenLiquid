@@ -214,8 +214,10 @@ add_library(bl_drawing STATIC
     drawing/LineWork.cpp        drawing/LineWork.h
     drawing/Output.cpp          drawing/Output.h
     drawing/Package.cpp         drawing/Package.h
+    drawing/PdfLinks.cpp        drawing/PdfLinks.h
     drawing/PartStudy.cpp       drawing/PartStudy.h
-    drawing/Projection.cpp      drawing/Projection.h)
+    drawing/Projection.cpp      drawing/Projection.h
+    drawing/Zones.cpp           drawing/Zones.h)
 add_library(bl::drawing ALIAS bl_drawing)
 target_link_libraries(bl_drawing PUBLIC bl::assembly)
 
@@ -238,6 +240,7 @@ add_library(bl_python STATIC
     python/ApiBoard.cpp      python/ApiBoardPage.h
     python/ApiBoardForm.cpp  python/ApiBoardNets.cpp
     python/ApiParts.cpp
+    python/ApiBoardOutput.cpp
     python/ApiElectrical.cpp
     python/ApiBoardShape.cpp
     python/ApiRules.cpp
@@ -330,6 +333,7 @@ add_library(bl_ui STATIC
     ui/DrawingCommands.cpp   ui/DrawingCommands.h
     ui/AnnotationCommands.cpp ui/AnnotationCommands.h
     ui/MainWindowDrawing.cpp
+    ui/PrintSheets.cpp ui/PrintSheets.h
     ui/Callout.cpp           ui/Callout.h
     ui/CommandRegistry.cpp   ui/CommandRegistry.h
     ui/Icons.cpp             ui/Icons.h

@@ -18,6 +18,7 @@ struct Drafting {
 };
 Drafting draftingBy(drawing::DraftingStandard standard); // with the symbols that go with it
 drawing::Paper usualPaper(drawing::DraftingStandard standard); // of a new page
+drawing::SheetFormat formatOf(const Page& page, drawing::DraftingStandard standard); // its own border and title block, or the standard's
 
 // The page as a sheet of a drawing with nothing on it, one of `pages`: what drawing's dialogs and templates work on.
 drawing::DrawingModel sheetsOf(const QList<Page>& pages, const Drafting& drafting, const Units& units);

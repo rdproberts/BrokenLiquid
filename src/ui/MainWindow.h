@@ -72,6 +72,7 @@ class DrawingDocument;
 enum class Orientation;
 struct DrawingModel;
 struct Sheet;
+struct SheetSet;
 }
 
 namespace bl::ui {
@@ -383,6 +384,10 @@ private:
     void editBoardTitle();
     void copyFromBoard(bool cut);
     void pasteOnBoard();
+    void exportPages(); // these are in board/OutputWindow.cpp
+    void writeBoardPages(const drawing::SheetSet& sheets, const QString& path); // in the background, with a way to stop it
+    void printPages();
+    void runOutputDemo(const QString& demo);
     void turnOnBoard(bool mirror);
     void eraseOnBoard();
     void deleteBoardPage(const QUuid& page);

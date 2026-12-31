@@ -940,6 +940,7 @@ A circuit board document. A preview: its file format may still change.
 - `add_page(name="") -> BoardPage`: Adds an empty page at the end, with the paper of the one before it.
 - `area(net | None, outline=None, *, layer='top-copper', from_edge=None, cuts: list[object]=[], distance=0.0, narrowest=0.2, pads='spokes', holes='spokes', vias='solid', spokes=4, spoke_width=0.3, spoke_gap=0.3, spoke_angle=0.0, fewest_spokes=2, islands='remove', order=0) -> BoardArea`: Adds an area of copper to a layer. Either outline: its corners (x, y) in mm, where a corner given as ((x, y), (x, y)) begins an arc that goes through the second place; or from_edge: it goes along with the edge of the board, that far inside it. cuts: outlines of pieces to leave free. The rest are the properties of BoardArea with these names. Call fill_copper() when the board is as you want it: until then the area joins nothing.
 - `component(reference) -> BoardComponent`
+- `export_pages(path, pages=None, *, colour=False) -> list[str]`: Saves pages of the circuit and returns the files: one .pdf with links, bookmarks and texts that can be searched, or an .svg, .dxf or .png for each page. pages: "1-3, 5", a number, a page, or a list of them. All without it.
 - `export_parts_list(path, columns: list[str] | None=None)`: Saves the parts list as a CSV file for spreadsheets, with the columns of parts_columns or these.
 - `fill_copper()`: Fills all copper areas that are not filled or out of date, and waits for it.
 - `hole(name) -> BoardHole`
@@ -1060,15 +1061,18 @@ A page of a board's circuit. Places are (x, y) in mm from the lower left corner,
 - `marks`: The labels, supplies and "not connected" marks on it.
 - `name` (can be set)
 - `number` (can be set): Its place among the pages, from 1. Set it to move the page there.
+- `page_marks`: Where signals go on, as the page shows it: a list of dicts with name, text ("/3.B4"), page, field and at. page is None where the text only says how many more pages have the signal.
 - `paper` (can be set): "A3", "ANSI B" ...
 - `portrait` (can be set)
 - `bus(*args, name="", everywhere=True) -> PageMark | None`: Draws a bus, a thick line for several signals, through these places, e.g. page.bus((50, 20), (50, 60), name='D[0..7]'), and returns the PageMark of its name. Wires are not joined to it by touching it: they get the name of a signal, as join_bus() does.
+- `copied(components=None) -> CircuitCopy`: Takes along what is on the page, or these components with the wires, names and supplies between them, to paste() it anywhere: on this page, on another one or in another board.
 - `copy(components: list[BoardComponent], by) -> list[BoardComponent]`: Copies components of one page, of this board or another, to this page, moved by (x, y). They get the next free references.
-- `export(path)`: Saves the page with its border and title block as an .svg file.
+- `export(path, *, colour=False)`: Saves the page with its border and title block as a .pdf, .svg, .dxf or .png file.
 - `join_bus(bus, component: BoardComponent, start=None, *, pins=None, signals: list[str]=[], reverse=False) -> list`: Joins a bus to the pins of a component, each by a wire with the name of its signal. bus: its name, or the PageMark. start: one of the pins; the others are found by name (SDA with I2C.SDA), by number (D0 to D7 with A8 to A15) or by their place. pins: all of them, in the order of the signals. reverse: the other way round. signals: only these. Pins in use are left alone. Returns a list of (signal, pin, why it was left alone or "").
 - `junction(at)`: Joins the wires that cross there.
 - `label(text, at, *, everywhere=True, turns=None, join=False) -> PageMark`: Names the wire or pin there: at is (x, y) or a pin such as "R1.2". Wires of one name are one net, on other pages too; with everywhere=False on this page alone, and the net is called "Page 1/SDA" then. A name with several signals, such as D[0..7] or I2C{SDA SCL}, belongs on a bus. turns: the way it is written, in quarter turns; without it away from the wire's end. Raises an error when it would join two nets that have names already, unless join=True. Returns the PageMark.
 - `no_connect(at) -> PageMark`: Marks a pin as open on purpose: (x, y), or "U1.4". One that is connected raises an error.
+- `paste(copied: CircuitCopy, by, *, turns=0, mirrored=False, names='same') -> PastedCircuit`: Puts down a circuit that was copied(), moved by (x, y) and turned about its middle. Components get the next free references. With names="same" its signals join those with the same names here. With "new" it stands for itself: SDA becomes SDA_2. Supplies are the same either way. What the board has already is not brought twice.
 - `place(part, at, *, reference="", value="", footprint="", turns=0, mirrored=False, unit=0) -> BoardComponent`: Places a new component and returns it. part is one of a library, from find_parts() or library_part(), the name of a symbol from standard_symbols(), or a symbol as a dictionary, as symbol_from_pins() makes. The board gets a copy of everything the part is made of. Without a reference it gets the next free one (R1, R2, ...). turns: quarter turns counter-clockwise. component.pins says where its pins are then. A component drawn in several units: give the one placed before as part, for the next unit that is missing or this one.
 - `place_parts_list(at=None) -> int`: Puts the parts list on the page as a table, with its upper left corner there. It goes on in the next one of the board where it does not fit; returns how many rows are on none.
 - `remove()`: Takes the page out of the circuit, and the components that are drawn on it alone.
@@ -1115,6 +1119,11 @@ A hole with copper in it that joins all layers.
 - `net`
 - `size`
 - `remove()`: Takes it out.
+
+### CircuitCopy
+
+A circuit taken from a page with BoardPage.copied(), complete with symbols, footprints and the pages of its blocks.
+
 
 ### ComponentPattern
 
@@ -1335,6 +1344,14 @@ A part being edited in assembly coordinates.
 - `finish() -> Assembly`: Finish editing and refresh the assembly, which is the active document again. The part stays open; save it to keep its changes.
 - `project(sketch: Sketch, edges, offset=0) -> list[Entity]`: Project component edges into a sketch, optionally offset in mm. Given a face instead of edges, all its edges, as they are from then on: a hole made in it later comes along, one that goes leaves the sketch.
 - `sketch(on) -> Sketch`: Follow a component face, plane, reference point or coordinate system with a sketch.
+
+### PastedCircuit
+
+What BoardPage.paste() put down.
+
+- `components`: The new components, those in blocks that came along among them.
+- `notes`: In words: nets it joined, and names that something else has in this design.
+- `renamed`: The signals that have a new name: {"SDA": "SDA_2"}.
 
 ### Pattern
 

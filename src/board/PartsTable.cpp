@@ -31,6 +31,7 @@ struct TextTable {
     std::vector<QStringList> rows;
     std::vector<bool> middle; // columns of numbers
     std::vector<double> widths; // of the columns, in mm, as far as they are not too wide
+    qsizetype references = -1;  // which column has them
 };
 
 std::shared_ptr<const TextTable> textsOf(const Design& design) {
@@ -54,6 +55,7 @@ std::shared_ptr<const TextTable> textsOf(const Design& design) {
         }
     }
     TextTable sheet;
+    sheet.references = shown.indexOf(column::kReferences);
     for (const QString& key : std::as_const(shown)) {
         sheet.middle.push_back(key == column::kQuantity);
     }
@@ -127,9 +129,7 @@ struct Paper {
     Box2 area, title;
 };
 Paper paperOf(const Design& design, const Page& page) {
-    const drawing::PaperSize& size = drawing::sizeOf(page.paper);
-    const double width = page.portrait ? size.height : size.width, height = page.portrait ? size.width : size.height;
-    const drawing::SheetFormat format = page.format.it ? *page.format.it : drawing::standardFormat(design.drafting.standard, width, height, true);
+    const drawing::SheetFormat format = electrical::formatOf(page, design.drafting.standard);
     return {format.area, format.title};
 }
 
@@ -176,6 +176,9 @@ LaidTable laid(const TextTable& sheet, const Paper& paper, const electrical::Pag
             const bool middle = r == 0 || sheet.middle[c];
             double y = at.y - kAir - 0.5 * (kLine + kText);
             for (const QString& line : cells[r][c]) {
+                if (r > 0 && static_cast<qsizetype>(c) == sheet.references && !line.isEmpty()) {
+                    out.references.push_back(out.items.size());
+                }
                 pen.text({middle ? x + 0.5 * widths[c] : x + kSide, y}, line, middle ? TextAlign::Centre : TextAlign::Left);
                 y -= kLine;
             }

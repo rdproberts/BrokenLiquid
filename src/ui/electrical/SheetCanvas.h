@@ -30,6 +30,8 @@ public:
     void navigate(const sixaxis::Motion& step, bool first);
     void armZoomArea();         // the next drag zooms into a rectangle
     bool previousView();
+    double zoom() const { return m_scale; } // pixels per mm
+    void lookAt(drawing::P2 at, double zoom); // this place in the middle, unless all of the sheet is to be seen at that zoom
     void setReverseWheelZoom(bool reverse) { m_reverseWheel = reverse; }
     void setBackground(const QColor& color);
 

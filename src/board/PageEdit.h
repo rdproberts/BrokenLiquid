@@ -34,12 +34,6 @@ Point middleOf(const Design& design, const QUuid& page, const QSet<QUuid>& ids);
 // Takes them away, and the components that are drawn nowhere then. Texts go back to where their symbol has them.
 bool erase(Design& design, const QUuid& page, const QSet<QUuid>& ids);
 
-// A design of one page with these things on it, and all they are made of: what is copied, and what is put down.
-Design excerpt(const Design& design, const QUuid& page, const QSet<QUuid>& ids);
-// Puts an excerpt on a page, with new ids. Its components get their own reference again where that is free, otherwise the next
-// free one. The box of a block this design does not have, or that would hold itself, stays away. The ids it has now.
-QList<QUuid> paste(Design& design, const QUuid& page, const Design& from, const electrical::Pose& by);
-
 Design newDesign(const Units& units, drawing::DraftingStandard standard); // with one empty page
 QUuid addPage(Design& design, const QString& name); // like the last one, at the end
 bool movePage(Circuit& circuit, const QUuid& page, int to); // to this place

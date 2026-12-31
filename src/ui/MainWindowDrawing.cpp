@@ -25,6 +25,7 @@
 #include "ui/DrawingDialogs.h"
 #include "ui/DrawingTreePanel.h"
 #include "ui/Icons.h"
+#include "ui/PrintSheets.h"
 #include "ui/PropertyPanel.h"
 #include "ui/ResourcePane.h"
 #include "ui/SheetView.h"
@@ -42,7 +43,6 @@
 #include <QMessageBox>
 #include <QMimeData>
 #include <QMouseEvent>
-#include <QPainter>
 #include <QPlainTextEdit>
 #include <QPrintDialog>
 #include <QPrinter>
@@ -839,14 +839,6 @@ void MainWindow::printDrawing() {
     for (const Sheet& s : d->model().sheets) {
         sheets.push_back(drawing::displayOf(d->model(), s, d->title()));
     }
-    const auto layoutFor = [](const drawing::Display& sheet) {
-        const bool landscape = sheet.width > sheet.height;
-        const QSizeF upright(std::min(sheet.width, sheet.height), std::max(sheet.width, sheet.height));
-        QPageLayout layout(QPageSize(upright, QPageSize::Millimeter, QString(), QPageSize::FuzzyMatch),
-                           landscape ? QPageLayout::Landscape : QPageLayout::Portrait, QMarginsF());
-        layout.setMode(QPageLayout::FullPageMode);
-        return layout;
-    };
     QPrinter printer(QPrinter::HighResolution);
     printer.setDocName(d->title());
     printer.setPageLayout(layoutFor(sheets[static_cast<size_t>(d->sheetIndex())]));
@@ -877,12 +869,8 @@ void MainWindow::printDrawing() {
     // The paper picked in the dialog counts. A sheet larger than it is printed smaller only if the
     // user says so: a drawing at another scale than it claims is a trap.
     const QSizeF paper = printer.pageLayout().fullRect(QPageLayout::Millimeter).size();
-    const QSizeF chosen(std::min(paper.width(), paper.height()), std::max(paper.width(), paper.height()));
-    const auto fits = [&chosen](const drawing::Display& s) {
-        return std::min(s.width, s.height) <= chosen.width() + 2.0 && std::max(s.width, s.height) <= chosen.height() + 2.0;
-    };
     bool shrink = false;
-    if (std::any_of(pages.begin(), pages.end(), [&](size_t i) { return !fits(sheets[i]); })) {
+    if (std::any_of(pages.begin(), pages.end(), [&](size_t i) { return !fitsOn(sheets[i], paper); })) {
         QMessageBox ask(QMessageBox::Question, tr("Print"), tr("The sheet is larger than the paper."), QMessageBox::Cancel, this);
         const QPushButton* fit = ask.addButton(tr("Fit to Paper"), QMessageBox::AcceptRole);
         const QPushButton* full = ask.addButton(tr("True Size"), QMessageBox::DestructiveRole);
@@ -893,18 +881,10 @@ void MainWindow::printDrawing() {
         }
         shrink = ask.clickedButton() == fit;
     }
-    QPainter painter;
-    for (size_t k = 0; k < pages.size(); ++k) {
-        const drawing::Display& sheet = sheets[pages[k]];
-        // Each sheet the way round it needs.
-        printer.setPageOrientation(sheet.width > sheet.height ? QPageLayout::Landscape : QPageLayout::Portrait);
-        if (k == 0 ? !painter.begin(&printer) : !printer.newPage()) {
-            QMessageBox::warning(this, tr("Print"), tr("The printer could not be started."));
-            return;
-        }
-        drawing::paintPage(painter, sheet, printer.resolution(), printer.pageLayout().fullRect(QPageLayout::Millimeter).size(), shrink);
+    if (!printSheets(printer, static_cast<int>(pages.size()), [&](int k) { return sheets[pages[static_cast<size_t>(k)]]; }, shrink)) {
+        QMessageBox::warning(this, tr("Print"), tr("The printer could not be started."));
+        return;
     }
-    painter.end();
     showStatus(tr("Sent %n sheet(s) to %1.", nullptr, static_cast<int>(pages.size())).arg(printer.printerName()), 8000);
 }
 

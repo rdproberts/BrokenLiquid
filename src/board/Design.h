@@ -23,6 +23,7 @@ namespace bl::board {
 
 struct FootprintChoice;
 struct LibraryPart; // Component.h
+struct PageMark;    // PageMarks.h
 struct Filling;     // Filling.h
 using Fillings = QHash<QUuid, std::shared_ptr<const Filling>>; // by the copper area
 
@@ -75,8 +76,9 @@ QList<NamedNet> netsByName(const Circuit& circuit); // as people sort them: D2 b
 
 // What is drawn on a page, in millimetres. The texts of symbols are things of their own: see electrical::textId.
 std::vector<drawing::Item> itemsOf(const Design& design, const Page& page, electrical::SymbolStyle style);
-// The same on its paper, with border and title block. `page` counts from 0.
+// The same on its paper, with border and title block, and with marks where its signals go on (PageMarks.h). `page` counts from 0.
 drawing::Display displayOf(const Design& design, int page, const QString& fileName);
+drawing::Display displayOf(const Design& design, int page, const QString& fileName, const std::vector<PageMark>& marks); // that are known
 // The first page that has something on it, as large as that, its longer side `pixels` long. Null if none has.
 QImage pictureOf(const Design& design, int pixels);
 QByteArray thumbnailOf(const Design& design); // the same as a small PNG; empty if there is nothing

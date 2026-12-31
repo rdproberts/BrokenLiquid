@@ -37,6 +37,10 @@ void MainWindow::runSchematicDemo(const QString& demo) {
         runNetDemo(demo);
         return;
     }
+    if (demo.startsWith(QLatin1String("schematic-output"))) {
+        runOutputDemo(demo);
+        return;
+    }
     Settings::global().set("ui.previewBoards", true);
     offerPreviews();
     board::BoardDocument* d = newBoard();
