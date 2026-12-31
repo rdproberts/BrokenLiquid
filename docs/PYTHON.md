@@ -1228,6 +1228,28 @@ Components moved apart step by step to show how they go together. Only where the
 - `explode()`: Shows it.
 - `remove_step(index)`: Takes a step out.
 
+### Footprint
+
+A working copy, in mm. Pad indices count from zero in drawing order. Pass .drawing to board.add_footprint or LibraryPart.add_footprint.
+
+- `detached`: A change has broken the link to the package dimensions.
+- `drawing` (can be set): A dictionary like a footprint file. Assign the changed copy to edit any item, including prints, courtyard, pinOne and body (offset and turn are triples).
+- `package`: The original package dimensions for the body, or None.
+- `problems`: What the live check found, including pins without pads.
+- `symbol` (can be set): The standard symbol to check against the pads.
+- `copy(indices: list[int], by, *, mirror_x=False, mirror_y=False)`: Copy by (dx, dy) after reversing X or Y about the origin. Numbered pads get free numbers.
+- `distance(first, second, distance=None) -> float`: Read a centre distance, or set it by moving the second pad along the line of centres.
+- `draw(item: dict)`: Add a print on a layer: line (two ends), arc (centre with radius, from and sweep), area (vertices), or text (with at and height). Give width for strokes.
+- `generate(package: dict)`: Start again from package dimensions as in LibraryPart.add_footprint.
+- `open(path)`: Read a footprint file as one undoable change.
+- `opening_area(index, layer='mask') -> float`: Area of a pad's mask or paste opening in square mm.
+- `pad(pad: dict, *, sketch=None)`: Add one pad. Give number, at, shape and size or a polygon outline relative to at. Optional hole is a diameter or slot (width, height), plated is a bool. mask and paste take expansion per side or False. A closed sketch supplies the polygon.
+- `pattern(pad: dict, columns, *, rows=1, pitch=(0, 0), centre=None, sweep=360.0, prefix="", start=1, step=1, snake=False)`: Place a row or grid from the first pad with pitch (dx, dy). snake reverses alternate rows. With centre, turn the pad round it instead. A partial sweep in degrees includes both ends.
+- `redo() -> bool`: Repeat one undone edit.
+- `renumber(indices: list[int], *, prefix="", start=1, step=1)`: Number the pads in the order given.
+- `save(path)`: Write a footprint file with the original package if present.
+- `undo() -> bool`: Undo one edit, returning False if there was none.
+
 ### GerberView
 
 Read-only Gerber and drill artwork.

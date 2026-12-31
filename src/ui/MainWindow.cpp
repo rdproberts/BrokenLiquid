@@ -13,6 +13,7 @@
 #include "ui/board/BoardPage.h"
 #include "ui/electrical/SheetCanvas.h"
 #include "ui/board/BoardTreePanel.h"
+#include "ui/board/FootprintDialog.h"
 #include "board/BoardDocument.h"
 #include "board/GerberView.h"
 #include "board/read/Parts.h"
@@ -1494,7 +1495,7 @@ void MainWindow::buildCommandBar() {
 
     m_boardTab = m_commandBar->addTab(tr("Circuit (Preview)"));
     m_commandBar->addGroup(m_boardTab, {"board.layout", "board.update", "board.compare"});
-    m_commandBar->addGroup(m_boardTab, {"board.place", "board.wire", "board.splitWire", "board.joinWires", "electrical.symbol", "board.importParts"});
+    m_commandBar->addGroup(m_boardTab, {"board.place", "board.wire", "board.splitWire", "board.joinWires", "electrical.symbol", "board.footprint", "board.importParts"});
     m_commandBar->addGroup(m_boardTab, {"board.label", "board.supply", "board.ground", "board.noConnect", "board.renameNet", "board.supplies"});
     m_commandBar->addGroup(m_boardTab, {"board.bus", "board.joinBus"});
     m_commandBar->addGroup(m_boardTab, {"board.turn", "board.mirror", "board.edit"});
@@ -1505,7 +1506,7 @@ void MainWindow::buildCommandBar() {
     m_commandBar->setTabVisible(m_boardTab, false);
     m_layoutTab = m_commandBar->addTab(tr("Layout (Preview)"));
     m_commandBar->addGroup(m_layoutTab, {"board.layout", "board.solid"});
-    m_commandBar->addGroup(m_layoutTab, {"board.update", "board.compare"});
+    m_commandBar->addGroup(m_layoutTab, {"board.update", "board.compare", "board.footprint"});
     m_commandBar->addGroup(m_layoutTab, {"board.outline.edit", "board.outline.new", "board.keepOut", "board.heightLimit", "board.equations"});
     m_commandBar->addGroup(m_layoutTab, {"board.layer.next", "board.layer.previous"});
     m_commandBar->addGroup(m_layoutTab, {"board.layers.all", "board.layers.top", "board.layers.bottom", "board.layers.copper", "board.below"});
@@ -4325,6 +4326,10 @@ void MainWindow::runDemo(const QString& demo) {
     }
     if (demo.startsWith(QLatin1String("board-3d"))) {
         runSolidDemo(demo);
+        return;
+    }
+    if (demo == QLatin1String("footprint-editor")) {
+        showFootprintEditor(this, newBoard(), true);
         return;
     }
     if (demo == QLatin1String("import-components")) {

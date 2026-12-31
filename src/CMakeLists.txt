@@ -254,6 +254,7 @@ add_library(bl_python STATIC
     python/ApiLayout.cpp     python/ApiLayout.h
     python/ApiLayoutUpdate.cpp
     python/ApiLibrary.cpp
+    python/ApiFootprint.cpp
     python/ApiPart.cpp
     python/WriteCheck.cpp    python/WriteCheck.h
     python/ApiConfigurations.cpp

@@ -10,6 +10,7 @@
 
 namespace bl::python {
 void defineRules(py::module_& m, py::class_<PyBoard, PyDocument>& board);
+void defineFootprint(py::module_& m);
 const board::WholePart* libraryPart(const py::handle& given, std::string* value);
 namespace {
 
@@ -533,6 +534,7 @@ void defineBoard(py::module_& m) {
     defineBoardForm(m, cls);
     defineRules(m, cls);
     defineLibrary(m);
+    defineFootprint(m);
 
     m.def("standard_symbols", [] {
         py::dict all;

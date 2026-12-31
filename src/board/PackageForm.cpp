@@ -261,16 +261,31 @@ gp_Trsf poseOf(const FootprintBody& body) {
     return move * place;
 }
 
+Footing footingOf(const kernel::PackageBody& body, const FootprintBody& at) {
+    const gp_Trsf place = poseOf(at);
+    Footing out{kernel::feetOf(body, place), {}};
+    Bnd_Box box;
+    BRepBndLib::AddOptimal(body.shape.shape.Moved(TopLoc_Location(place)), box, false, false);
+    if (!box.IsVoid()) {
+        out.extent.add({planar::fromMm(box.CornerMin().X()), planar::fromMm(box.CornerMin().Y())});
+        out.extent.add({planar::fromMm(box.CornerMax().X()), planar::fromMm(box.CornerMax().Y())});
+    }
+    return out;
+}
+
 QStringList faultsOf(const Footprint& footprint, const kernel::PackageBody& body, double fillet) {
+    return faultsOf(footprint, footingOf(body, footprint.body), fillet);
+}
+
+QStringList faultsOf(const Footprint& footprint, const Footing& footing, double fillet) {
     constexpr double kRounding = 0.01; // mm: pads are in whole hundredths
     // Of a lead's width. On fine pitches the pads are a little narrower than the widest lead, so that solder does not bridge
     // them (footprintOf). Our own limit.
     constexpr double kBeside = 0.1;
-    const gp_Trsf place = poseOf(footprint.body);
 
     QStringList out;
     QSet<QString> met;
-    for (const kernel::PackageFoot& foot : kernel::feetOf(body, place)) {
+    for (const kernel::PackageFoot& foot : footing.feet) {
         const QString name = QString::fromStdString(foot.name), number = name.section('(', 1).section(')', 0, 0);
         if (number.isEmpty() || met.contains(number)) {
             continue;
@@ -314,16 +329,15 @@ QStringList faultsOf(const Footprint& footprint, const kernel::PackageBody& body
         }
     }
 
-    Bnd_Box box;
-    BRepBndLib::AddOptimal(body.shape.shape.Moved(TopLoc_Location(place)), box, false, false);
     planar::Bounds room;
     for (const Point& corner : footprint.courtyard) {
         room.add(corner);
     }
     const Length much = planar::fromMm(kRounding);
-    if (!box.IsVoid() && !room.empty() &&
-        (planar::fromMm(box.CornerMin().X()) < room.low.x - much || planar::fromMm(box.CornerMin().Y()) < room.low.y - much ||
-         planar::fromMm(box.CornerMax().X()) > room.high.x + much || planar::fromMm(box.CornerMax().Y()) > room.high.y + much)) {
+    const planar::Bounds& body = footing.extent;
+    if (!body.empty() && !room.empty() &&
+        (body.low.x < room.low.x - much || body.low.y < room.low.y - much || body.high.x > room.high.x + much ||
+         body.high.y > room.high.y + much)) {
         out << QObject::tr("The 3D body reaches out of the courtyard");
     }
     return out;
