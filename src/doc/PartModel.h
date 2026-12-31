@@ -2,6 +2,7 @@
 
 #include "core/Units.h"
 #include "doc/BoardPrint.h"
+#include "doc/ElectricalData.h"
 #include "doc/Rendering.h"
 #include "doc/Section.h"
 #include "doc/PointCloud.h"
@@ -1096,6 +1097,7 @@ struct PartModel {
     std::optional<QColor> color; // the part's appearance: the colour of bodies without one of their own
     Scene scene;
     std::vector<CustomProperty> properties; // in the user's order
+    ElectricalData electrical;
     QMap<QString, SectionSpec> sections;
     std::vector<Configuration> configurations{{QStringLiteral("Default"), {}}};
     QString activeConfiguration = QStringLiteral("Default");

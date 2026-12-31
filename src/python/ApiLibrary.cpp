@@ -223,6 +223,29 @@ void defineLibrary(py::module_& m) {
     defineText(part, "description", &LibraryPart::description, "One line for people.");
     defineText(part, "value", &LibraryPart::value, "What a placed one gets as its value.");
     defineText(part, "data_sheet", &LibraryPart::dataSheet, "A web address.");
+    defineText(part, "part_file", &LibraryPart::partFile, "Path of the mechanical part. A relative path starts in the library folder.");
+    part.def_property("electrical", [](const PyLibraryPart& p) {
+        const auto& part = p.whole.part;
+        doc::ElectricalData data{part.electrical};
+        if (!part.numbers.empty()) {
+            data.maker = part.numbers.front().maker;
+            data.number = part.numbers.front().number;
+        }
+        data.description = part.description;
+        return py::module_::import("json").attr("loads")(doc::electricalJson(data).dump());
+    }, [](PyLibraryPart& p, const py::dict& input) {
+        said([&] {
+            const auto data = doc::electricalFrom(jsonOf(input));
+            auto& item = p.whole.part;
+            item.electrical = data.spec;
+            if (input.contains("description")) item.description = data.description;
+            if (input.contains("number") || input.contains("maker")) {
+                if (item.numbers.empty()) item.numbers.append(board::MakerNumber{});
+                if (input.contains("number")) item.numbers.front().number = data.number;
+                if (input.contains("maker")) item.numbers.front().maker = data.maker;
+            }
+        });
+    }, "Catalogue data as in part.electrical. The preferred maker and number and the description are shared with the circuit entry. Pins stay on the mechanical part.");
     defineText(part, "built", &LibraryPart::built, "Who has built a board with it, and when. \"\": nobody that we know of.");
     part.def_property("family", [](const PyLibraryPart& p) { return std::string(electrical::keyOf(p.whole.part.family)); },
                       [](PyLibraryPart& p, const std::string& key) { setFamily(p.whole.part, key); })

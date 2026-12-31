@@ -391,8 +391,11 @@ void defineRoutes(py::class_<PyPart, PyDocument>& cls, py::class_<PyFeature>& fe
             "preview=True checks the proposal without changing the part.");
     cls.def_property_readonly("harness_items", [](const PyPart& p) {
         py::list rows;
-        for (const auto& item : electrical::harnessItems(p.part().model()))
-            rows.append(py::dict("kind"_a=u8(item.kind), "name"_a=u8(item.name), "count"_a=item.count, "length_mm"_a=item.length));
+        for (const auto& item : electrical::harnessItems(p.part().model())) {
+            auto row = py::dict("kind"_a=u8(item.kind), "name"_a=u8(item.name), "count"_a=item.count, "length_mm"_a=item.length);
+            if (!item.maker.isEmpty()) row["maker"] = u8(item.maker);
+            rows.append(row);
+        }
         return rows;
     }, "Parts inside this harness, from its saved table snapshot. Cable length uses the longest core.");
     features.def_property_readonly("route_segments", [](const PyFeature& f) {

@@ -11,6 +11,7 @@
 #include "assembly/Interference.h"
 #include "assembly/Mass.h"
 #include "assembly/MateGeometry.h"
+#include "assembly/Plug.h"
 #include "assembly/Motion.h"
 #include "assembly/StandardParts.h"
 #include "doc/Fitting.h"
@@ -1702,6 +1703,13 @@ void defineAssembly(py::module_& m) {
         });
 
     py::class_<PyMate>(m, "Mate")
+        .def_property_readonly("contacts", [](const PyMate& m) {
+            std::vector<std::pair<std::string, std::string>> pairs;
+            const auto& mate = m.get();
+            if (mate.state == assembly::MateState::Ok || mate.state == assembly::MateState::Redundant)
+                for (const auto& [socket, plug] : mate.contacts) pairs.emplace_back(u8(plug), u8(socket));
+            return pairs;
+        }, "Touching (plug pin, socket pin) numbers, empty when the mate does not hold.")
         .def_property_readonly("name", [](const PyMate& m) { return u8(m.get().name); })
         .def_property_readonly("type", [](const PyMate& m) { return scriptTypeName(m.get().type); })
         .def_property_readonly("state", [](const PyMate& m) { return u8(QString::fromLatin1(assembly::mateStateName(m.get().state)).toLower()); })
@@ -2233,6 +2241,25 @@ void defineAssembly(py::module_& m) {
              "from the outside of them all, whichever hole is given. thread=True models the thread instead of a plain shank. "
              "When that file is there and was changed since it was made, it is used with a warning; if_changed=\"new\" makes "
              "another beside it, and \"replace\" makes it again, for every assembly that uses it.")
+        .def("plug", [](const PyAssembly& a, const PyComponent& plug, const PyComponent& socket) {
+            if (!(a == plug.assembly && a == socket.assembly)) throw Error("Choose two components of this assembly.");
+            QUuid id;
+            change(a, QStringLiteral("Plug"), [&](assembly::AssemblyModel& m) {
+                try { id = assembly::plug(m, plug.id, socket.id); }
+                catch (const std::exception& e) { throw Error(e.what()); }
+            }, [&](const assembly::AssemblyModel& m) {
+                const auto& mate = *m.mate(id);
+                if (mate.state != assembly::MateState::Ok && mate.state != assembly::MateState::Redundant) fail(mate.message);
+            });
+            return PyMate{a, id};
+        }, "plug"_a, "socket"_a, "Move a plug onto a matching socket. Return the single lock mate with its pin contacts.")
+        .def("unplug", [](const PyAssembly& a, const PyComponent& half) {
+            if (!(a == half.assembly)) throw Error("Choose a component of this assembly.");
+            change(a, QStringLiteral("Unplug"), [&](assembly::AssemblyModel& m) {
+                try { assembly::unplug(m, half.id); }
+                catch (const std::exception& e) { throw Error(e.what()); }
+            });
+        }, "component"_a, "Release the connector lock and all of its pin contacts. The plug is free to move.")
         .def("mate", &addMate, "type"_a, "first"_a, "second"_a, "value"_a = py::none(), py::kw_only(), "flip"_a = py::none(),
              "aligned"_a = py::none(), "name"_a = "", "limits"_a = py::none(),
              "Joins two faces, edges or planes: \"coincident\", \"parallel\", \"perpendicular\", \"tangent\", \"concentric\", "
@@ -2346,6 +2373,7 @@ void defineAssembly(py::module_& m) {
                     row["number"] = item.number;
                     row["part_number"] = u8(item.partNumber);
                     row["description"] = u8(item.description);
+                    if (!item.maker.isEmpty()) row["maker"] = u8(item.maker);
                     row["material"] = u8(item.material);
                     row["mass"] = item.mass > 0.0 ? py::object(py::float_(item.mass)) : py::object(py::none());
                     row["unit"] = item.byLength() ? "mm" : "pieces";

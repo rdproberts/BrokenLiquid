@@ -149,6 +149,8 @@ struct Mate {
     // was made; its angle is counted from there.
     Placement lock;
     bool suppressed = false;
+    // In a connector lock each pair names the touching pins of the first and second reference.
+    std::vector<std::pair<QString, QString>> contacts;
 
     // Filled by the rebuild.
     MateState state = MateState::Ok;

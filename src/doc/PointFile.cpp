@@ -167,6 +167,10 @@ void loadPoints(PartModel& m, const QString& source, const QString& personal) {
             if (!connectionOf(f.connection, {})) throw std::runtime_error("Invalid connection point.");
             extra.push_back(std::move(f));
         }
+        if (j.contains("electrical")) {
+            m.electrical = electricalFrom(j.at("electrical"));
+            m.electrical.beside = source;
+        }
         for (auto& f : extra) {
             ++(f.connection.kind == ConnectionKind::Clip ? m.clipCount : m.connectionCount);
             m.features.push_back(std::move(f));
@@ -180,7 +184,9 @@ bool syncPoints(const PartModel& before, const PartModel& after, const QString& 
                 const QString& personal) {
     if (source.isEmpty() || !pointSource(source) || before.fileId != after.fileId) return true;
     auto old = points(before, source), now = points(after, source);
-    if (std::ranges::equal(old, now, [](auto a, auto b) { return a->sameInput(*b); })) return true;
+    const bool had = keptBeside(before.electrical, source), has = keptBeside(after.electrical, source);
+    if (had == has && (!has || before.electrical == after.electrical) &&
+        std::ranges::equal(old, now, [](auto a, auto b) { return a->sameInput(*b); })) return true;
     try {
         if (!QFileInfo(source).isFile()) throw std::runtime_error("Open the source part again before saving points.");
         const Files files(after, source, personal);
@@ -196,7 +202,8 @@ bool syncPoints(const PartModel& before, const PartModel& after, const QString& 
             point["suppressed"] = f->suppressed;
             j["points"].push_back(std::move(point));
         }
-        if (now.empty()) { // none is left: neither is the file, unless another one would be found in its place
+        if (has) j["electrical"] = electricalJson(after.electrical);
+        if (now.empty() && !has) { // leave an empty record if deleting it would uncover an older one
             const bool own = QFileInfo(files.own).isFile();
             const auto& path = own ? files.own : files.local;
             if (!(own && QFileInfo(files.local).isFile()) && ours(path) && QFile::remove(path) && files.find().isEmpty()) return true;
@@ -217,7 +224,7 @@ bool syncPoints(const PartModel& before, const PartModel& after, const QString& 
 }
 
 bool savePoints(const PartModel& m, const QString& source, QString* error) {
-    if (points(m, source).empty()) return true;
+    if (points(m, source).empty() && !keptBeside(m.electrical, source)) return true;
     PartModel none;
     none.fileId = m.fileId;
     QString why;

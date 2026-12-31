@@ -977,6 +977,10 @@ std::vector<QStringList> tableRows(const DrawingModel& model, const Sheet& sheet
     }
     if (view && view->assembly) {
         const auto items = assembly::billOfMaterials(*view->assembly, table.bomKind, false);
+        const bool makers = std::ranges::any_of(items, [](const auto& item) { return !item.maker.isEmpty(); });
+        if (makers) {
+            rows.front() << QObject::tr("MANUFACTURER");
+        }
         const bool lengths = std::ranges::any_of(items, &assembly::BomItem::byLength), onBoards = std::ranges::any_of(items, &assembly::BomItem::onBoard);
         if (lengths) {
             rows.front() << QObject::tr("CUT LENGTHS");
@@ -988,6 +992,9 @@ std::vector<QStringList> tableRows(const DrawingModel& model, const Sheet& sheet
             rows.push_back({QString::number(item.number),
                             item.partNumber.isEmpty() ? QFileInfo(item.file).completeBaseName() : item.partNumber,
                             item.description, item.material, item.quantityText(model.units)});
+            if (makers) {
+                rows.back() << item.maker;
+            }
             if (lengths) {
                 rows.back() << item.cutText(model.units);
             }

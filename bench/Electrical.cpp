@@ -607,6 +607,12 @@ add("electrical.header", "Make a two-row header with twenty pins per row", [](Ru
                 model->connections[0].pins.size() == 40, "The header lost pins or its body");
 });
 
+add("electrical.plug", "Fit and solve a twenty-pin connector pair", [](Run& r) {
+    auto model = bench::connectorPair();
+    r.time([&] { bench::joinPair(model); });
+    r.check(bench::joinedPair(model), "The socket must hold the plug and connect twenty pins");
+});
+
 add("electrical.find-pins", "Find pins among 5,000 faces", [](Run& r) {
     doc::BuildState state;
     state.bodies.emplace_back().shape.shape = bench::largeHeader();

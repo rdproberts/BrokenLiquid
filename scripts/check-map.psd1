@@ -130,7 +130,7 @@
         @{ Files = '^src/doc/PatternLayout\.'; Areas = 'model', 'patterns', 'assembly' }
         @{ Files = '^src/doc/(HoleTables|ThreadTables)\.'; Areas = 'model', 'holes', 'standard' }
         @{ Files = '^src/doc/(Configurations|Equations)\.'; Areas = 'model', 'equations', 'files' }
-        @{ Files = '^src/doc/(Connection|FindPins|PointFile)\.'; Areas = 'model', 'electrical' }
+        @{ Files = '^src/doc/(Connection|FindPins|PointFile|ElectricalData)\.'; Areas = 'model', 'electrical' }
         @{ Files = '^src/doc/Route(File|Branches|Plan)?\.'; Areas = 'model', 'route', 'files', 'assembly' }
         @{ Files = '^src/doc/Fitting(Table)?\.'; Areas = 'model', 'standard', 'files', 'electrical' }
         @{ Files = '^src/doc/Board(Shape(File)?|Fit|Print)\.'; Areas = 'model', 'board', 'files', 'assembly' }

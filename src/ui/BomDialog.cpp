@@ -49,7 +49,7 @@ BomDialog::BomDialog(assembly::AssemblyDocument& document, const QString& folder
     }
 
     const QStringList headers{tr("Item"),     tr("Part Number"), tr("Description"), tr("Material"),
-                              tr("Quantity"), tr("Mass"), tr("Total"), tr("Cut lengths"), tr("Note")};
+                              tr("Quantity"), tr("Mass"), tr("Total"), tr("Cut lengths"), tr("Note"), tr("Manufacturer")};
     m_table->setColumnCount(static_cast<int>(headers.size()));
     m_table->setHorizontalHeaderLabels(headers);
     m_table->setEditTriggers(QAbstractItemView::NoEditTriggers);
@@ -113,6 +113,7 @@ void BomDialog::fill() {
     m_items = assembly::billOfMaterials(model, m_kind);
     m_table->setRowCount(static_cast<int>(m_items.size()));
     const bool lengths = std::ranges::any_of(m_items, &assembly::BomItem::byLength);
+    m_table->setColumnHidden(9, std::ranges::none_of(m_items, [](const auto& i) { return !i.maker.isEmpty(); }));
     m_table->setColumnHidden(7, !lengths);
     m_table->setColumnHidden(8, std::ranges::none_of(m_items, [](const auto& i) { return !i.note.isEmpty(); }));
     qint64 pieces = 0;
@@ -125,10 +126,10 @@ void BomDialog::fill() {
         };
         const QStringList cells{QString::number(item.number), item.partNumber, item.description,
                                 item.material, item.quantityText(m_units), massText(item.mass),
-                                massText(item.mass * static_cast<double>(item.quantity)), item.cutText(m_units), item.note};
+                                massText(item.mass * static_cast<double>(item.quantity)), item.cutText(m_units), item.note, item.maker};
         for (int column = 0; column < cells.size(); ++column) {
             auto* cell = new QTableWidgetItem(cells[column]);
-            const bool number = column == 0 || column >= 4;
+            const bool number = column == 0 || (column >= 4 && column <= 7);
             cell->setTextAlignment((number ? Qt::AlignRight : Qt::AlignLeft) | Qt::AlignVCenter);
             cell->setToolTip(column >= 7 ? cells[column] : QDir::toNativeSeparators(item.file));
             m_table->setItem(row, column, cell);

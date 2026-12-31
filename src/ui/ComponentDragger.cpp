@@ -5,9 +5,11 @@
 #include "assembly/Context.h"
 #include "assembly/MateGeometry.h"
 #include "ui/DocumentView.h"
+#include "ui/electrical/ConnectorTools.h"
 
 #include <QApplication>
 #include <QMouseEvent>
+#include <QToolTip>
 
 #include <numbers>
 
@@ -88,11 +90,20 @@ bool ComponentDragger::mouseRelease(QMouseEvent* event) {
     if (m_component.isNull() || event->button() != Qt::LeftButton) {
         return false;
     }
+    const auto moving = m_component;
     m_component = {};
     if (m_moving) {
         m_moving = false;
         if (assembly::AssemblyDocument* a = m_view.assembly()) {
-            a->endDrag(m_mode == Mode::Move ? QObject::tr("Move Component") : QObject::tr("Rotate Component"));
+            QString why;
+            if (m_mode != Mode::Move || event->modifiers() || !dropPlug(m_view, moving, event->position(), why)) {
+                a->endDrag(m_mode == Mode::Move ? QObject::tr("Move Component") : QObject::tr("Rotate Component"));
+            }
+            if (!why.isEmpty() && m_refused) {
+                m_refused(why);
+            } else if (!why.isEmpty()) {
+                QToolTip::showText(event->globalPosition().toPoint(), why, m_view.viewer());
+            }
         }
     } else {
         m_view.viewer()->click(event->position(), event->modifiers());

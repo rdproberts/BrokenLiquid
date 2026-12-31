@@ -93,8 +93,10 @@ json routeJson(const RouteGraph& graph) {
         const auto end = [](const HarnessEnd& e) {
             json path = json::array();
             for (const auto& id : e.component) path.push_back(key(id));
-            return json{{"device",key(e.device)}, {"pin",key(e.pin)}, {"tag",e.tag.toStdString()},
-                        {"part",e.partNumber.toStdString()}, {"number",e.number.toStdString()}, {"component",path}};
+            json out{{"device",key(e.device)}, {"pin",key(e.pin)}, {"tag",e.tag.toStdString()},
+                     {"part",e.partNumber.toStdString()}, {"number",e.number.toStdString()}, {"component",path}};
+            if (!e.maker.isEmpty()) out["maker"] = e.maker.toStdString();
+            return out;
         };
         auto& copy = data["snapshot"];
         copy = {{"project",key(snap->project)}, {"harness",key(snap->harness)}, {"name",snap->name.toStdString()},
@@ -173,6 +175,7 @@ std::shared_ptr<const RouteGraph> readRoute(const json& data) {
         snap->fallbackDiameter = copy.at("diameter");
         const auto end = [](const json& e) {
             HarnessEnd out{uuid(e.at("device")), uuid(e.at("pin")), text(e.at("tag")), text(e.at("part")), text(e.at("number"))};
+            if (e.contains("maker")) out.maker = text(e.at("maker"));
             for (const auto& id : e.at("component")) out.component.append(uuid(id));
             return out;
         };

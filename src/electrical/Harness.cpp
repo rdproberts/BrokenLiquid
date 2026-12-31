@@ -43,6 +43,7 @@ const Harness* named(const Project& p, QUuid id) {
 }
 
 QString stock(const Component& c) {
+    if (!c.part->electrical.number.isEmpty()) return c.part->electrical.number;
     for (const auto& prop : c.part->properties)
         if (prop.name.toLower().remove(' ') == "partnumber")
             return prop.value;
@@ -71,14 +72,16 @@ Terminals terminals(const Project& p, const AssemblyModel& m) {
         const auto& path = device.component;
         if (path.isEmpty())
             continue;
-        QString part = device.partNumber;
-        if (part.isEmpty())
-            for (const auto& c : choices)
-                if (c.path == path)
-                    part = c.partNumber;
+        QString part = device.partNumber, maker;
+        for (const auto& c : choices) {
+            if (c.path != path) continue;
+            if (part.isEmpty()) part = c.partNumber;
+            if (part == c.partNumber) maker = c.maker;
+            break;
+        }
         const auto options = byComponent.value(path);
         for (const auto& pin : device.pins) {
-            result.ends[pin.id] = {device.id, pin.id, device.tag, part, pin.number, path};
+            result.ends[pin.id] = {device.id, pin.id, device.tag, part, pin.number, path, maker};
             for (const auto& name : {pin.number, pin.name}) {
                 if (name.isEmpty())
                     continue;
@@ -364,7 +367,7 @@ QList<ConnectorChoice> connectors(const AssemblyModel& m) {
                 self(self, *c.assembly, name + "/", next);
             else if (std::ranges::any_of(c.part->connections,
                                          [](const auto& conn) { return !conn.pins.empty(); }))
-                choices.append({next, name, stock(c)});
+                choices.append({next, name, stock(c), c.part->electrical.maker});
         }
     };
     visit(visit, m, {}, {});
@@ -508,9 +511,10 @@ QList<HarnessItem> harnessItems(const doc::PartModel& part) {
     QSet<QUuid> devices, pins; // a pin has one terminal, however many wires are in it
     QMap<QString, double> cable;
     QMap<QString, QString> types;
-    QMap<std::pair<QString, QString>, HarnessItem> list;
-    const auto add = [&](QString kind, QString name, double length = 0) {
-        auto& item = list[{kind, name}];
+    QMap<std::tuple<QString, QString, QString>, HarnessItem> list;
+    const auto add = [&](QString kind, QString name, double length = 0, QString maker = {}) {
+        auto& item = list[{kind, name, maker}];
+        item.maker = maker;
         item.kind = kind;
         item.name = name;
         ++item.count;
@@ -522,7 +526,7 @@ QList<HarnessItem> harnessItems(const doc::PartModel& part) {
             const auto name = e.partNumber.isEmpty() ? e.tag : e.partNumber;
             if (!devices.contains(e.device)) {
                 devices.insert(e.device);
-                add(QObject::tr("Connector"), name);
+                add(QObject::tr("Connector"), name, 0, e.maker);
             }
             if (!pins.contains(e.pin)) {
                 pins.insert(e.pin);

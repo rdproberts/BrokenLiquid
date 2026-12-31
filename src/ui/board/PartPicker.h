@@ -37,6 +37,7 @@ public:
 
     void setStyle(electrical::SymbolStyle style); // of the pictures: the design's
     void setText(const QString& text);            // searches for it
+    void electricalOnly(); // choose a connector, cable or terminal, including those with no circuit symbol
     std::optional<PickedPart> picked() const;     // nothing while a value is missing or cannot be read
     QString missing() const;                      // why there is nothing, in words
     bool isDrawing() const;                       // the picture of the 3D body, still
@@ -82,7 +83,7 @@ private:
     QLabel* m_facts;
     QLabel* m_faults;
     QFutureWatcher<QImage> m_drawing;
-    bool m_drawAgain = false;
+    bool m_drawAgain = false, m_electrical = false;
 };
 
 // Asks for a component in a dialog. Nothing when it was closed without one.

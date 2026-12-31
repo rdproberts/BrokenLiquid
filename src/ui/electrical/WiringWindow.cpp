@@ -10,6 +10,7 @@
 #include "ui/DocumentView.h"
 #include "doc/Document.h"
 #include "drawing/DrawingDocument.h"
+#include "ui/electrical/ConnectorTools.h"
 
 #include <QTimer>
 #include <QTableView>
@@ -210,6 +211,17 @@ void MainWindow::registerElectrical() {
                 parts << view->base()->filePath();
         startCommand(harnessViewCommand(*this, parts));
     });
+    m_registry->add({"electrical.data", tr("Electrical Data"), tr("Set connector details and pin labels"), "connection-point"},
+                    [this] { if (auto* part = activeDocument()) editElectrical(this, *part); });
+    m_registry->add({"electrical.insert", tr("Insert Connector"), tr("Find connectors, terminals and cables"), "new-part"},
+                    [this] {
+        if (const auto* a = activeAssembly()) {
+            const auto file = chooseConnector(this, *a);
+            if (!file.isEmpty()) insertComponent(file);
+        }
+    });
+    m_registry->add({"electrical.plug", tr("Plug / Unplug"), tr("Join or release a connector pair"), "connection-point"},
+                    [this] { if (auto* a = activeAssembly()) choosePair(this, *a); });
     m_registry->add({"electrical.harness", tr("Harness"), tr("Match devices and show wires in the assembly (Preview)"), "route-cable"},
                     [this] { showHarnessPanel(); });
     registerDocumentView(kElectricalType, {wiringPage, {}, {}, {}});
@@ -251,6 +263,15 @@ void MainWindow::registerElectrical() {
     });
 }
 
+bool MainWindow::offersConnectors() {
+    if (wiring(activeView()) || Settings::global().get<bool>("ui.previewElectrical", false)) return true;
+    if (const auto* part = activeDocument()) return part->model().electrical != doc::ElectricalData{};
+    const auto* assembly = activeAssembly();
+    return assembly && std::ranges::any_of(assembly->model().components, [](const auto& c) {
+        return c.part && !c.suppressed && !c.part->electrical.spec.kind.isEmpty();
+    });
+}
+
 void MainWindow::showElectrical() {
     auto* d = wiring(activeView());
     auto* part = activeDocument();
@@ -277,6 +298,12 @@ void MainWindow::showElectrical() {
     });
     flat->setVisible(sheet && (offer || hasHarness || routeOpen));
     flat->setEnabled(sheet && !m_command);
+    const bool connectors = offersConnectors();
+    for (const auto& id : {"electrical.data", "electrical.insert", "electrical.plug"}) {
+        auto* action = m_registry->action(QLatin1String(id));
+        action->setVisible(connectors);
+        action->setEnabled(QLatin1String(id) == "electrical.data" ? part != nullptr : assembly != nullptr);
+    }
     auto* panel = m_registry->action("electrical.harness");
     panel->setVisible(offer || saved);
     panel->setEnabled(d || saved || assembly);
@@ -294,12 +321,13 @@ void MainWindow::showElectrical() {
     }
     offerSymbolEditor();
     if (changed) refreshCommandSearch();
-    if (offer && m_electricalTab < 0) {
+    if (connectors && m_electricalTab < 0) {
         m_electricalTab = m_commandBar->addTab(tr("Electrical"));
         m_commandBar->addGroup(m_electricalTab, {"file.new.electrical", "electrical.device", "electrical.link"});
         m_commandBar->addGroup(m_electricalTab, {"electrical.harness", "electrical.route", "electrical.symbol"});
+        m_commandBar->addGroup(m_electricalTab, {"electrical.data", "electrical.insert", "electrical.plug"});
     }
-    m_commandBar->setTabVisible(m_electricalTab, offer);
+    m_commandBar->setTabVisible(m_electricalTab, connectors);
     if (d && !m_wiringTree) {
         m_wiringTree = new WiringTree;
         m_treeStack->addWidget(m_wiringTree);

@@ -34,6 +34,7 @@
 #include "bench/CircuitFixture.h"
 #include "bench/NetFixture.h"
 #include "bench/ConnectorFixture.h"
+#include "bench/PlugFixture.h"
 #include "doc/FindPins.h"
 #include "bench/RouteFixture.h"
 #include "bench/AlongFixture.h"
