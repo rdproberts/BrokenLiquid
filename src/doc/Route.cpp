@@ -15,6 +15,7 @@
 #include <BRepPrimAPI_MakeCylinder.hxx>
 #include <Geom_BezierCurve.hxx>
 #include <TopExp_Explorer.hxx>
+#include <QSet>
 #include <TopoDS.hxx>
 #include <gp_Circ.hxx>
 
@@ -234,7 +235,12 @@ void buildRoute(Feature& f, BuildState& state, const RouteDefaults* defaults) {
     auto built = std::make_shared<BuiltRoute>();
     for (auto node : graph.nodes) {
         if (!node.connection.isNull() && node.link.isNull()) {
-            if (auto why = locateRouteNode(node, state.connections); !why.isEmpty()) return error(why);
+            if (auto why = locateRouteNode(node, state.connections); !why.isEmpty()) {
+                if (!graph.prepared || node.kind != RouteNode::Kind::Clip || !node.direction)
+                    return error(why);
+                f.state = FeatureState::Warning;
+                f.message = QObject::tr("A clip is missing. Showing its last routed position. Use Route Along Paths again.");
+            }
         }
         built->nodes.insert(node.id, node);
     }
@@ -330,12 +336,32 @@ void buildRoute(Feature& f, BuildState& state, const RouteDefaults* defaults) {
         it->cutLength = it->settings.length(it->length);
     }
     if (branched) {
-        std::string why;
-        auto solid = harness(namingKey(f.id) + "/Route/", graph, *built, axes, sleeves, why);
-        if (solid.isNull()) return error(QObject::tr("Move the branch or its guides. %1").arg(QString::fromStdString(why)));
-        const auto body = graph.segments.front().id;
-        built->finishes[body].colour = graph.wires.front().colour;
-        state.bodies.push_back({body, f.id, std::move(solid)});
+        // A prepared network can carry several independent trunks. Join each connected set on its own.
+        auto remaining = graph.segments;
+        while (!remaining.empty()) {
+            RouteGraph group;
+            QSet<QUuid> reached{remaining.front().nodes.front()};
+            const auto count = [&] { return remaining.size(); };
+            for (size_t before = count() + 1; count() < before;) {
+                before = count();
+                std::erase_if(remaining, [&](const RouteSegment& s) {
+                    if (!reached.contains(s.nodes.front()) && !reached.contains(s.nodes.back())) return false;
+                    group.segments.push_back(s);
+                    reached.insert(s.nodes.front());
+                    reached.insert(s.nodes.back());
+                    return true;
+                });
+            }
+            QMap<QUuid, double> own;
+            for (auto id : reached) if (sleeves.contains(id)) own.insert(id, sleeves.value(id));
+            std::string why;
+            auto solid = harness(namingKey(f.id) + "/Route/", group, *built, axes, own, why);
+            if (solid.isNull()) return error(QObject::tr("Move the branch or its guides. %1").arg(QString::fromStdString(why)));
+            const auto body = group.segments.front().id;
+            auto wire = std::ranges::find(graph.wires, group.segments.front().wires.front(), &RouteWire::id);
+            built->finishes[body].colour = wire->colour;
+            state.bodies.push_back({body, f.id, std::move(solid)});
+        }
     }
     f.routed = std::move(built);
 }

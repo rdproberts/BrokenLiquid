@@ -1290,7 +1290,7 @@ void MainWindow::buildMenus() {
                  "features.clip-point"});
     addAll(insert->addMenu(tr("Curves")), {"features.helix", "features.spiral", "features.projected-curve",
                                           "features.intersection-curve"});
-    addAll(insert, {nullptr, "insert.body", "electrical.route", "route.branches", "electrical.harness", nullptr, "board.fromFile", "board.insert", "board.reload",
+    addAll(insert, {nullptr, "insert.body", "electrical.route", "route.branches", "route.along", "electrical.harness", nullptr, "board.fromFile", "board.insert", "board.reload",
                     "board.openings", "board.bosses", "board.areas", "board.outline", "board.idf", nullptr, "assembly.insert", "assembly.standard", "assembly.mate", "assembly.pattern", "assembly.mirror", "assembly.explode", nullptr, "sketch.sketch",
                     "features.equations", "features.references", nullptr});
     QMenu* sheetViews = insert->addMenu(tr("Drawing View"));
@@ -4259,6 +4259,10 @@ void MainWindow::runDemo(const QString& demo) {
     }
     if (demo == QLatin1String("board-keep-outs")) {
         runBoardAreasDemo();
+        return;
+    }
+    if (demo == QLatin1String("auto-route")) {
+        runScriptDemo(QStringLiteral("python-file:") + QFileInfo("tests/electrical/auto_route.py").absoluteFilePath());
         return;
     }
     if (demo == QLatin1String("harness-branches")) {

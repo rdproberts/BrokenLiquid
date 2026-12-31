@@ -70,12 +70,14 @@ struct HarnessSnapshot {
     bool operator==(const HarnessSnapshot&) const = default;
 };
 
+struct PreparedPaths;
 struct RouteGraph {
     std::vector<RouteNode> nodes;
     std::vector<RouteSegment> segments;
     std::vector<RouteWire> wires;
     bool individual = false;
     std::shared_ptr<const HarnessSnapshot> snapshot;
+    std::shared_ptr<const PreparedPaths> prepared;
 };
 
 struct WireCut {

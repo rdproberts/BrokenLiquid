@@ -373,6 +373,12 @@ add("board.package-bodies", "3D bodies of 30 kinds of packages, on 500 places", 
     r.check(placed.size() == 500 && placed[0].IsPartner(placed[30]), "The bodies are not shared");
 });
 
+add("route.along", "Route 200 wires on 300 prepared stretches", [](Run& r) {
+    auto model = bench::loomPaths();
+    route::Allocation result;
+    r.time([&] { result = route::along(model.paths, model.wires); });
+    r.check(bench::allAlong(result), "A wire missed the straight run or exceeded capacity");
+});
 add("route.shape", "Refit 200 smooth wires through ten clips after a clip moves", [](Run& r) {
     auto paths = trial::harness(false);
     const double before = paths.front().length;

@@ -1,6 +1,7 @@
 #include "doc/RouteBranches.h"
 
 #include "doc/Document.h"
+#include "doc/RoutePlan.h"
 #include "route/Path.h"
 
 #include <QSet>
@@ -440,6 +441,12 @@ void joinRuns(RouteGraph& graph, QUuid keep, QUuid remove) {
     prune(graph);
 }
 
+void dropRouteWires(RouteGraph& graph, const std::vector<QUuid>& wires) {
+    for (auto& s : graph.segments)
+        std::erase_if(s.wires, [&](auto id) { return has(wires, id); });
+    prune(graph);
+}
+
 void editRoute(Document& document, QUuid feature, RouteGraph graph,
                const std::function<void(PartModel&)>& addLinks) {
     const auto next = std::make_shared<RouteGraph>(std::move(graph));
@@ -449,6 +456,27 @@ void editRoute(Document& document, QUuid feature, RouteGraph graph,
             auto* f = m.feature(feature);
             if (!f || !f->route)
                 refuse(QObject::tr("Select a Route feature."));
+            if (next->prepared && next->prepared == f->route->prepared) {
+                // A branch moved by hand no longer follows the saved directions.
+                auto plan = std::make_shared<PreparedPaths>(*next->prepared);
+                for (const auto& w : next->wires) {
+                    const auto runs = [&](const RouteGraph& graph) {
+                        std::vector<QUuid> result;
+                        for (const auto& s : graph.segments) if (has(s.wires, w.id)) {
+                            for (auto id : s.nodes) {
+                                result.push_back(id);
+                                const auto& at = find(graph.nodes, id).at;
+                                if (!f->routed) continue; // it could not be built, so nothing moved from where it was
+                                if (auto old = f->routed->nodes.constFind(id); old == f->routed->nodes.cend() ||
+                                    !at.IsEqual(old->at, 1e-6)) result.push_back({});
+                            }
+                        }
+                        return result;
+                    };
+                    if (runs(*next) != runs(*f->route)) plan->courses.remove(w.id);
+                }
+                next->prepared = plan;
+            }
             f->route = next;
             f->body = next->segments.front().id;
             if (addLinks)

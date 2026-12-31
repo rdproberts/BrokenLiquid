@@ -1,4 +1,5 @@
 #include "doc/RouteFile.h"
+#include "doc/RoutePlan.h"
 
 #include <nlohmann/json.hpp>
 
@@ -71,8 +72,9 @@ json routeJson(const RouteGraph& graph) {
         if (!n.link.isNull()) item["link"] = key(n.link);
         if (!n.pin.isEmpty()) item["pin"] = n.pin.toStdString();
         if (!n.link.isNull() && !n.pinName.isEmpty()) item["pinName"] = n.pinName.toStdString();
-        // A local connection owns its position. Only links and independent points need coordinates.
-        if (n.connection.isNull() || !n.link.isNull()) {
+        // A prepared clip keeps a snapshot for the warning and preview if it is taken out.
+        if (n.connection.isNull() || !n.link.isNull() ||
+            (graph.prepared && n.kind == Kind::Clip && n.direction)) {
             item["at"] = {n.at.X(), n.at.Y(), n.at.Z()};
             if (const auto& d = n.direction) item["direction"] = {d->X(), d->Y(), d->Z()};
             item["straight"] = n.straight;
@@ -86,6 +88,7 @@ json routeJson(const RouteGraph& graph) {
         for (auto wire : s.wires) item["wires"].push_back(key(wire));
         data["segments"].push_back(item);
     }
+    if (graph.prepared) data["paths"] = pathJson(*graph.prepared);
     if (const auto& snap = graph.snapshot) {
         const auto end = [](const HarnessEnd& e) {
             json path = json::array();
@@ -143,7 +146,8 @@ std::shared_ptr<const RouteGraph> readRoute(const json& data) {
         if (item.contains("link")) n.link = uuid(item.at("link"));
         if (item.contains("pin")) n.pin = text(item.at("pin"));
         if (item.contains("pinName")) n.pinName = text(item.at("pinName"));
-        if (n.connection.isNull() || !n.link.isNull()) {
+        if (n.connection.isNull() || !n.link.isNull() ||
+            (n.kind == Kind::Clip && data.contains("paths") && item.contains("at"))) {
             const auto xyz = [](const json& v) { return gp_XYZ(v.at(0), v.at(1), v.at(2)); };
             n.at = gp_Pnt(xyz(item.at("at")));
             if (item.contains("direction")) n.direction = gp_Dir(xyz(item.at("direction")));
@@ -159,6 +163,7 @@ std::shared_ptr<const RouteGraph> readRoute(const json& data) {
         for (const auto& node : item.at("nodes")) s.nodes.push_back(uuid(node));
         for (const auto& wire : item.at("wires")) s.wires.push_back(uuid(wire));
     }
+    if (data.contains("paths")) graph->prepared = readPaths(data.at("paths"));
     if (data.contains("snapshot")) {
         const auto& copy = data.at("snapshot");
         auto snap = std::make_shared<HarnessSnapshot>();

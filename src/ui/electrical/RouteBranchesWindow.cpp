@@ -27,6 +27,9 @@ void MainWindow::registerRouteBranches() {
     m_registry->add(
         {"route.branches", tr("Branches and Splices…"), tr("Change the paths of wires in a harness"), "pipe"},
         [this] { editRouteBranches(); });
+    m_registry->add(
+        {"route.along", tr("Route Along Paths…"), tr("Route wires through clips and sketch lines"), "pipe"},
+        [this] { routeAlongPaths(); });
 }
 
 void MainWindow::updateRouteBranches() {
@@ -35,17 +38,18 @@ void MainWindow::updateRouteBranches() {
         part && std::ranges::any_of(part->model().features, [](const auto& f) { return bool(f.routed); });
     auto* action = m_registry->action("route.branches");
     const bool changed = action->isVisible() != offer;
-    action->setVisible(offer);
-    action->setEnabled(offer && !m_command);
+    for (auto* item : {action, m_registry->action("route.along")}) {
+        item->setVisible(offer);
+        item->setEnabled(offer && !m_command);
+    }
     if (changed && m_search)
         refreshCommandSearch();
 }
 
-void MainWindow::editRouteBranches(QUuid edit) {
+QUuid MainWindow::chooseRoute(const QString& title, QUuid edit) {
     auto* part = activeDocument();
     if (!part)
-        return;
-    const auto title = tr("Branches and Splices (Preview)");
+        return {};
     const auto selected = edit.isNull() ? m_tree->selectedFeature() : edit;
     QStringList names;
     QList<QUuid> ids;
@@ -56,16 +60,25 @@ void MainWindow::editRouteBranches(QUuid edit) {
         ids << f.id;
     }
     if (ids.isEmpty())
-        return;
+        return {};
     auto id = ids.front();
     if (ids.contains(selected))
         id = selected;
     else if (ids.size() > 1) {
         const auto name = QInputDialog::getItem(this, title, tr("Route"), names, 0, false);
         if (name.isEmpty())
-            return;
+            return {};
         id = ids[names.indexOf(name)];
     }
+    return id;
+}
+
+void MainWindow::editRouteBranches(QUuid edit) {
+    const auto title = tr("Branches and Splices (Preview)");
+    auto id = chooseRoute(title, edit);
+    if (id.isNull())
+        return;
+    auto* part = activeDocument();
     const auto* feature = part->model().feature(id);
     const auto source = feature->route;
     const auto built = feature->routed;

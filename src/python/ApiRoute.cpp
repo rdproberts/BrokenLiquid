@@ -3,6 +3,7 @@
 
 #include "assembly/Context.h"
 #include "doc/RouteBranches.h"
+#include "doc/RoutePlan.h"
 #include "electrical/RouteDraft.h"
 #include "electrical/Harness.h"
 #include "route/Path.h"
@@ -254,9 +255,140 @@ RouteNode newGuide(Run& run, py::handle value, bool end) {
     return node;
 }
 
+route::Use pathRule(const py::handle& value) {
+    const auto word = py::cast<std::string>(value);
+    if (word == "normal") return route::Use::Normal;
+    if (word == "preferred") return route::Use::Preferred;
+    if (word == "forbidden") return route::Use::Forbidden;
+    if (word == "locked") return route::Use::Locked;
+    throw Error("Use normal, preferred, forbidden or locked.");
+}
+
+py::dict routeAlong(const PyPart& part, py::object paths, double slack, py::object wires, py::dict rules,
+                    py::object penalty, py::object reach, bool manual, bool preview, py::object feature) {
+    auto& doc = part.part();
+    const auto& model = doc.model();
+    const auto* f = electrical::harnessFeature(model);
+    if (!feature.is_none()) {
+        auto selected = feature.cast<PyFeature>();
+        if (!(selected.part == part)) throw Error("Choose a route on this part.");
+        f = &routeOf(selected);
+    } else if (!f) {
+        for (auto& candidate : model.features) if (candidate.routed) {
+            if (f) throw Error("Choose one route with feature=.");
+            f = &candidate;
+        }
+    }
+    if (!f || !f->routed) throw Error("Choose a built harness or route.");
+    const auto& graph = *f->route;
+    doc::PreparedPaths plan;
+    if (graph.prepared) plan = *graph.prepared;
+    if (!penalty.is_none()) plan.penalty = penalty.cast<double>();
+    if (!reach.is_none()) plan.reach = lengthOf(reach, doc.units());
+    const auto wireId = [&](py::handle key) -> QUuid {
+        if (py::isinstance<py::int_>(key)) {
+            auto index = py::cast<size_t>(key);
+            if (index < graph.wires.size()) return graph.wires[index].id;
+        } else {
+            auto name = q(py::cast<std::string>(key));
+            QUuid id;
+            for (auto& w : graph.wires) if (doc::wireNumber(graph, w) == name || w.id == QUuid(name)) {
+                if (!id.isNull()) throw Error("Use a wire index for a repeated name.");
+                id = w.id;
+            }
+            if (!id.isNull()) return id;
+        }
+        throw Error("Choose a wire by number, id or zero-based index.");
+    };
+    std::optional<QSet<QUuid>> selected;
+    if (!wires.is_none()) {
+        selected.emplace();
+        for (auto key : wires) selected->insert(wireId(key));
+    }
+    for (auto [key, rule] : rules) plan.rules[wireId(key)] = pathRule(rule);
+    if (!paths.is_none()) {
+        QMap<QString, route::Use> saved;
+        for (auto& p : plan.paths) saved[p.name] = p.use;
+        plan.paths.clear();
+        Run run{model, nullptr};
+        const auto end = [&](py::handle value) {
+            auto n = newGuide(run, value, false);
+            if (!n.link.isNull()) throw Error("Use a clip in the harness part or give its position there.");
+            return doc::PathEnd{n.at, n.connection};
+        };
+        for (auto entry : paths) {
+            doc::PreparedStretch path;
+            path.name = QString::number(plan.paths.size() + 1);
+            if (py::isinstance<py::dict>(entry)) {
+                auto d = py::reinterpret_borrow<py::dict>(entry);
+                if (d.contains("name")) path.name = q(d["name"].cast<std::string>());
+                if (d.contains("use")) path.use = pathRule(d["use"]);
+                else path.use = saved.value(path.name);
+                if (!d.contains("diameter")) throw Error("Give a diameter limit for each stretch.");
+                path.diameter = lengthOf(d["diameter"], doc.units());
+                if (d.contains("line")) {
+                    auto line = d["line"].cast<PyEntity>();
+                    if (!(line.sketch.part == part)) throw Error("Use a line in the harness part.");
+                    path.sketch = line.sketch.id;
+                    path.line = line.id;
+                } else if (d.contains("sketch")) {
+                    auto sketch = d["sketch"].cast<PySketch>();
+                    if (!(sketch.part == part)) throw Error("Use a sketch in the harness part.");
+                    for (auto& curve : sketch.get().sketch.curves()) if (curve.type == bl::sketch::CurveType::Line) {
+                        auto copy = path;
+                        copy.sketch = sketch.id;
+                        copy.line = curve.id;
+                        copy.name += "/" + QString::number(curve.id);
+                        if (!d.contains("use")) copy.use = saved.value(copy.name);
+                        plan.paths.push_back(copy);
+                    }
+                    continue;
+                } else {
+                    if (!d.contains("from") || !d.contains("to")) throw Error("Give both ends of a stretch.");
+                    path.from = end(d["from"]);
+                    path.to = end(d["to"]);
+                }
+            } else {
+                auto row = py::cast<py::sequence>(entry);
+                if (row.size() != 3) throw Error("Give (start, end, diameter limit) for each stretch.");
+                path.from = end(row[0]);
+                path.to = end(row[1]);
+                path.diameter = lengthOf(row[2], doc.units());
+                path.use = saved.value(path.name);
+            }
+            plan.paths.push_back(path);
+        }
+    }
+    try {
+        auto result = doc::planRoutes(model, f->id, plan, slack, selected, manual);
+        py::list list, notes;
+        py::dict fill;
+        for (auto& w : graph.wires) {
+            const auto cut = result.lengths.value(w.id);
+            py::list course;
+            for (auto& s : result.graph.prepared->courses.value(w.id)) course.append(u8(s.name));
+            list.append(py::dict("wire"_a=u8(doc::wireNumber(graph, w)), "length"_a=cut.length,
+                                 "cut_length"_a=cut.cutLength, "paths"_a=course));
+        }
+        for (auto [name, size] : result.fill.asKeyValueRange()) fill[py::str(u8(name))] = size;
+        for (auto& s : result.notes) notes.append(u8(s));
+        if (!preview) doc::applyRoutes(doc, f->id, std::move(result));
+        return py::dict("wires"_a=list, "diameters"_a=fill, "notes"_a=notes);
+    } catch (const std::exception& e) { throw Error(e.what()); }
+}
+
 } // namespace
 
 void defineRoutes(py::class_<PyPart, PyDocument>& cls, py::class_<PyFeature>& features) {
+    cls.def("route_along", &routeAlong, "paths"_a=py::none(), "slack"_a=3., py::kw_only(), "wires"_a=py::none(),
+            "rules"_a=py::dict(), "penalty"_a=py::none(), "reach"_a=py::none(), "replace_manual"_a=false,
+            "preview"_a=false, "feature"_a=py::none(),
+            "Route harness wires through stretches (start, end, diameter limit) or dictionaries with name, diameter, "
+            "use and either from/to, line or sketch. Ends are points or local clips. None reuses saved paths. "
+            "Use normal, preferred, locked or forbidden on stretches or in rules keyed by wire number or zero-based "
+            "index. wires selects a subset. penalty is the relative cost outside, reach the longest approach in mm, "
+            "slack a percentage. Hand routes need replace_manual=True. Returns lengths and diameters in mm. "
+            "preview=True checks the proposal without changing the part.");
     cls.def_property_readonly("harness_items", [](const PyPart& p) {
         py::list rows;
         for (const auto& item : electrical::harnessItems(p.part().model()))
