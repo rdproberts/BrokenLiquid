@@ -283,11 +283,12 @@ void SourceFinder::find(ViewLine& line) {
 
 std::vector<ViewLine> SourceFinder::findAll(ViewLine line) {
     find(line);
-    if (line.body >= 0 || line.curve.type != Curve2::Type::Polyline) {
+    const bool straight = line.curve.type == Curve2::Type::Line;
+    if (line.body >= 0 || (!straight && line.curve.type != Curve2::Type::Polyline)) {
         return {std::move(line)};
     }
     std::vector<ViewLine> out;
-    const std::vector<P2> points = line.curve.points;
+    const std::vector<P2> points = straight ? edgeEndsOn(line.curve) : line.curve.points;
     for (size_t i = 1; i < points.size(); ++i) {
         ViewLine piece{line.kind, Curve2::line(points[i - 1], points[i]), -1, {}, {}};
         find(piece);
@@ -298,11 +299,53 @@ std::vector<ViewLine> SourceFinder::findAll(ViewLine line) {
             out.push_back(std::move(piece));
             continue;
         }
+        if (straight) {
+            last->curve = Curve2::line(last->curve.a, points[i]);
+            continue;
+        }
         std::vector<P2> longer = last->curve.type == Curve2::Type::Polyline ? last->curve.points
                                                                            : std::vector<P2>{last->curve.a, last->curve.b};
         longer.push_back(points[i]);
         last->curve = Curve2::polyline(std::move(longer));
     }
+    return out;
+}
+
+std::vector<P2> SourceFinder::edgeEndsOn(const Curve2& line) {
+    const P2 along = line.b - line.a;
+    const double length = sketch::length(along);
+    if (length <= m_tol) {
+        return {line.a, line.b};
+    }
+    std::vector<double> at;
+    const Box2 box = line.box().grown(m_tol);
+    m_grid.near(box, [&](int id) {
+        const SeenEdge& e = m_edges[id];
+        double from = std::numeric_limits<double>::max(), to = -from;
+        for (const P2& p : e.points) {
+            const P2 off = p - line.a;
+            if (std::abs(along.x * off.y - along.y * off.x) > m_tol * length) {
+                return; // it only crosses the line, or runs beside it
+            }
+            const double t = (along.x * off.x + along.y * off.y) / length;
+            from = std::min(from, t), to = std::max(to, t);
+        }
+        for (const double t : {from, to}) {
+            if (t > m_tol && t < length - m_tol) {
+                at.push_back(t);
+            }
+        }
+    });
+    std::sort(at.begin(), at.end());
+    std::vector<P2> out{line.a};
+    double last = 0.0;
+    for (const double t : at) {
+        if (t - last > m_tol) {
+            out.push_back(line.a + along * (t / length));
+            last = t;
+        }
+    }
+    out.push_back(line.b);
     return out;
 }
 

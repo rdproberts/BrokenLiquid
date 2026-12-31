@@ -106,6 +106,8 @@ private:
     // Calls f(edge, depth where it passes the line's middle) for every edge the line lies on.
     template <typename F>
     void edgesAlong(const ViewLine& line, F f);
+    // Where edges that lie on a straight line end, between its own ends.
+    std::vector<P2> edgeEndsOn(const Curve2& line);
     void findEdge(ViewLine& line);
     void findFace(ViewLine& line) const;
 

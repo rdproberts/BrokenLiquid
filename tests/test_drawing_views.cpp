@@ -10,6 +10,7 @@
 #include <BRepAdaptor_Curve.hxx>
 #include <BRepAdaptor_Surface.hxx>
 #include <BRepAlgoAPI_Cut.hxx>
+#include <BRepFilletAPI_MakeFillet.hxx>
 #include <BRepPrimAPI_MakeBox.hxx>
 #include <BRepPrimAPI_MakeCylinder.hxx>
 #include <BRepPrimAPI_MakeSphere.hxx>
@@ -305,6 +306,31 @@ TEST(DrawingViews, MeshEngineAgrees) {
             << orientationName(o);
         EXPECT_LT(b.lines.size(), 2 * a.lines.size() + 4) << orientationName(o);
     }
+}
+
+// From the side, a straight edge and the round corners at its ends are one line, which no edge covers alone.
+TEST(DrawingViews, MeshLinesAlongSeveralEdgesHaveTheirSources) {
+    const TopoDS_Shape box = BRepPrimAPI_MakeBox(80.0, 1.6, 92.0).Shape();
+    BRepFilletAPI_MakeFillet corners(box);
+    for (TopExp_Explorer ex(box, TopAbs_EDGE); ex.More(); ex.Next()) {
+        const BRepAdaptor_Curve edge(TopoDS::Edge(ex.Current()));
+        if (std::abs(edge.Line().Direction().Y()) > 0.5) {
+            corners.Add(3.0, TopoDS::Edge(ex.Current()));
+        }
+    }
+    ProjectionOptions mesh;
+    mesh.engine = ProjectionOptions::Engine::Mesh;
+    const Projection p = project({kernel::namedImport(corners.Shape(), "p")}, axesOf(Orientation::Front), mesh);
+    ASSERT_FALSE(p.exact);
+    for (const double y : {0.0, 1.6}) { // 74 of the 80 are straight
+        const auto line = std::ranges::find_if(p.lines, [y](const ViewLine& l) {
+            return l.curve.type == Curve2::Type::Line && std::abs(l.curve.a.y - y) < 1e-3 && std::abs(l.curve.length() - 74.0) < 1e-2;
+        });
+        ASSERT_NE(line, p.lines.end()) << y;
+        EXPECT_EQ(line->body, 0);
+        EXPECT_FALSE(line->edge.IsNull());
+    }
+    EXPECT_NEAR(lengthOf(p, LineKind::Visible) + lengthOf(p, LineKind::Silhouette), 2 * (80.0 + 1.6), 0.5);
 }
 
 // The ten benchmark parts in four views at once: no errors, every visible line with its source.
