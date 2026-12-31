@@ -928,7 +928,7 @@ A circuit board document. A preview: its file format may still change.
 - `outside`: What is not wholly on the board any more, in words: parts by their pads, tracks and vias.
 - `pages`: The pages in their order, those of blocks among them.
 - `parts_columns` (can be set): What tables on pages and exported files show, in this order: the words of parts_list(), "page", or the name of a field such as "Tolerance".
-- `placements`: The components that are on the board, in the order they are drawn.
+- `placements`: The components that are on the board, in the order they are drawn, and then those that are gone from the circuit.
 - `problems`: What is drawn but cannot mean anything, in the circuit and in the outline, and what is not on the board, in words.
 - `rules`: The rules and net classes of this design.
 - `sheet_standard` (can be set): Of the borders and title blocks of all pages: "ISO" or "ANSI".
@@ -942,6 +942,7 @@ A circuit board document. A preview: its file format may still change.
 - `add_keep_out(outline=None, *, name="", tracks=True, vias=True, areas=True, parts=True, side='both', layers: list[str] | None=None, height=0.0) -> BoardKeepOut`: Adds a keep-out with its lines from anything set_outline() takes, and what it keeps out there. With height, parts up to that many mm may stand there: for a height limit alone give tracks=False, vias=False, areas=False. layers: for only some of copper_layers.
 - `add_page(name="") -> BoardPage`: Adds an empty page at the end, with the paper of the one before it.
 - `area(net | None, outline=None, *, layer='top-copper', from_edge=None, cuts: list[object]=[], distance=0.0, narrowest=0.2, pads='spokes', holes='spokes', vias='solid', spokes=4, spoke_width=0.3, spoke_gap=0.3, spoke_angle=0.0, fewest_spokes=2, islands='remove', order=0) -> BoardArea`: Adds an area of copper to a layer. Either outline: its corners (x, y) in mm, where a corner given as ((x, y), (x, y)) begins an arc that goes through the second place; or from_edge: it goes along with the edge of the board, that far inside it. cuts: outlines of pieces to leave free. The rest are the properties of BoardArea with these names. Call fill_copper() when the board is as you want it: until then the area joins nothing.
+- `compare_with_schematic() -> list[LayoutDifference]`: What the circuit and the layout say differently, as a list; empty when they have the same components on the same nets. Changes nothing.
 - `component(reference) -> BoardComponent`
 - `export_pages(path, pages=None, *, colour=False) -> list[str]`: Saves pages of the circuit and returns the files: one .pdf with links, bookmarks and texts that can be searched, or an .svg, .dxf or .png for each page. pages: "1-3, 5", a number, a page, or a list of them. All without it.
 - `export_parts_list(path, columns: list[str] | None=None)`: Saves the parts list as a CSV file for spreadsheets, with the columns of parts_columns or these.
@@ -961,6 +962,7 @@ A circuit board document. A preview: its file format may still change.
 - `set_parts(components, **filters)`: Changes several components at once, as one undo step: set_parts(row["components"], part_number="CT-100N", maker="Contoso"). Takes value, part_number, maker, alternatives, footprint, do_not_fit, locked, and fields={"Tolerance": "1%"}.
 - `set_rectangle(width, height, *, radius=0.0, hole=0.0, inset=None) -> Sketch`: Gives the board a rectangle as its outline, its lower left corner at (0, 0), and returns the sketch, all dimensioned. radius: of the corners; hole: the diameter of a hole in each corner, inset mm from both edges.
 - `track(net, points: list[object], *, layer='top-copper', width=None, over=None) -> list[BoardTrack]`: Draws a track through the places given, straight from each to the next, and returns its pieces. With two places and over, a third place on the way, it is an arc. Without a width it has the usual one of its net's class on the layer. It is drawn as it is asked for: nothing checks distances yet.
+- `update_from_schematic(only: list[LayoutDifference] | None=None, *, tracks='keep') -> list[LayoutDifference]`: Brings the layout up to date with the circuit in one step, and returns the list of what was different, each with applied. What it left unclear is at the end. only: a list of differences to take, otherwise all that can be done. New components are put beside the board. Those that are gone leave it, unless they are locked. A changed footprint keeps its place and the tracks to pads that are still there. Copper gets the net of the pads it touches; where these are on several nets it stays as it is. tracks: "keep" those that led to what is gone, or "take" them away, back to the next pad or branch.
 - `via(net, at, *, size=None, hole=None) -> BoardVia`: Place a through via. Omitted diameter and hole follow the top copper rules for its net.
 
 ### BoardArea
@@ -1235,6 +1237,21 @@ A component inside a sub-assembly (Component.components).
 - `coordinate_system(name, element='frame') -> Reference`: A frame, connection or element on this occurrence, as for Component.coordinate_system.
 - `drag(to, grab=None)`: Pulls it, in a flexible sub-assembly, towards the point `to`, by its point `grab` or by its origin. It goes as near as the mates in the sub-assembly and those of this assembly let it; another copy of the sub-assembly stays.
 - `reference_point(name) -> Reference`: A point on this occurrence for a mate or linked sketch.
+
+### LayoutDifference
+
+Something the circuit and the layout of a board say differently, as it was when asked for.
+
+- `applied`: Whether the update that returned it has done it.
+- `before`: What the layout has: a footprint, a value, a name or a net.
+- `kind`: "new" or "gone" (a component), "footprint", "value" or "reference" (of one), "pins" (on another net), "net name", or "copper" (whose net is gone, or that joins several).
+- `locked`: A component that is gone from the circuit and locked on the board. It only leaves when it is given in only.
+- `note`: What an update does about it, or why it cannot.
+- `now`: What the circuit has.
+- `pins`: The pins it is about, each as (reference, pin).
+- `ready`: Whether an update can do it: "yes", "no", or "with tracks", which is with tracks="take".
+- `reference`: The component, as the circuit calls it; "" when it is about a net.
+- `text`: In a sentence.
 
 ### Library
 

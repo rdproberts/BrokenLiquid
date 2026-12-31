@@ -1493,7 +1493,7 @@ void MainWindow::buildCommandBar() {
     }
 
     m_boardTab = m_commandBar->addTab(tr("Circuit (Preview)"));
-    m_commandBar->addGroup(m_boardTab, {"board.layout"});
+    m_commandBar->addGroup(m_boardTab, {"board.layout", "board.update", "board.compare"});
     m_commandBar->addGroup(m_boardTab, {"board.place", "board.wire", "board.splitWire", "board.joinWires", "electrical.symbol", "board.importParts"});
     m_commandBar->addGroup(m_boardTab, {"board.label", "board.supply", "board.ground", "board.noConnect", "board.renameNet", "board.supplies"});
     m_commandBar->addGroup(m_boardTab, {"board.bus", "board.joinBus"});
@@ -1504,7 +1504,7 @@ void MainWindow::buildCommandBar() {
     m_commandBar->addGroup(m_boardTab, {"file.export", "file.print"});
     m_commandBar->setTabVisible(m_boardTab, false);
     m_layoutTab = m_commandBar->addTab(tr("Layout (Preview)"));
-    m_commandBar->addGroup(m_layoutTab, {"board.layout"});
+    m_commandBar->addGroup(m_layoutTab, {"board.layout", "board.update", "board.compare"});
     m_commandBar->addGroup(m_layoutTab, {"board.outline.edit", "board.outline.new", "board.keepOut", "board.heightLimit", "board.equations"});
     m_commandBar->addGroup(m_layoutTab, {"board.layer.next", "board.layer.previous"});
     m_commandBar->addGroup(m_layoutTab, {"board.layers.all", "board.layers.top", "board.layers.bottom", "board.layers.copper", "board.below"});
@@ -4300,6 +4300,10 @@ void MainWindow::runDemo(const QString& demo) {
     }
     if (demo.startsWith(QLatin1String("layout-view"))) {
         runLayoutDemo(demo);
+        return;
+    }
+    if (demo.startsWith(QLatin1String("layout-update"))) {
+        runUpdateDemo(demo);
         return;
     }
     if (demo.startsWith(QLatin1String("board-outline"))) {

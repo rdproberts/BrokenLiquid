@@ -2,6 +2,7 @@
 
 #include "board/FormEdit.h"
 #include "board/LayoutLook.h"
+#include "board/Taken.h"
 
 #include <QObject>
 
@@ -40,9 +41,7 @@ Length lengthIn(const QVariant& v, Length low, Length high) {
 class Table {
 public:
     explicit Table(const Design& design) : m_design(design), m_origin(design.layout.origin) {
-        for (const Net& net : design.circuit.nets) {
-            m_nets.insert(net.id, net.name);
-        }
+        m_nets = netNames(design);
         for (const Layer l : copperLayers(design.layout.stack)) {
             m_copper.emplaceBack(QString::fromStdString(keyOf(l)), titleOf(sceneLayer(l)));
         }
@@ -79,19 +78,12 @@ public:
     }
     std::vector<Row<Placement>> rows(const Placement*) const {
         std::vector<Row<Placement>> out;
-        const auto of = [this](const Placement& p) { return component(m_design.circuit, p.component); };
-        const auto told = [&](const char* key, const QString& label, std::function<QString(const Component&)> get) {
-            out.push_back({key, label, Kind::Text, [of, get](const Placement& p) {
-                               const Component* c = of(p);
-                               return c ? QVariant(get(*c)) : QVariant(QString());
-                           }, {}, {}});
+        const auto told = [&](const char* key, const QString& label, QString TakenPart::* text) {
+            out.push_back({key, label, Kind::Text, [this, text](const Placement& p) { return QVariant(takenOf(m_design, p).*text); }, {}, {}});
         };
-        out.push_back({"reference", QObject::tr("Reference"), Kind::Text, [this, of](const Placement& p) {
-                           const Component* c = of(p);
-                           return QVariant(c ? referenceOf(m_design.circuit, *c, p.path) : QString());
-                       }, {}, {}});
-        told("value", QObject::tr("Value"), [](const Component& c) { return c.value; });
-        told("footprint", QObject::tr("Footprint"), [](const Component& c) { return c.footprint; });
+        told("reference", QObject::tr("Reference"), &TakenPart::reference);
+        told("value", QObject::tr("Value"), &TakenPart::value);
+        told("footprint", QObject::tr("Footprint"), &TakenPart::footprint);
         place(out, QObject::tr("Place"), "at", [](auto& p) -> auto& { return p.place.at; });
         out.push_back({"angle", QObject::tr("Angle"), Kind::Angle, [](const Placement& p) { return QVariant(p.place.angle); },
                        [](Placement& p, const QVariant& to) { p.place.angle = angle(to); }, {}});
@@ -214,7 +206,7 @@ private:
     Row<CopperArea> areaNet() const { // the one thing whose net somebody chooses
         Row<CopperArea> row{"net", QObject::tr("Net"), Kind::Choice, [](const CopperArea& a) { return QVariant(a.net.isNull() ? QString() : a.net.toString()); },
                             [](CopperArea& a, const QVariant& to) { a.net = QUuid(to.toString()); }, {{QString(), QObject::tr("None")}}};
-        for (const NamedNet& net : netsByName(m_design.circuit)) {
+        for (const NamedNet& net : netsOnBoard(m_design)) {
             row.choices.emplaceBack(net.id.toString(), net.name);
         }
         return row;
@@ -275,8 +267,7 @@ QString titleOf(const Design& design, const QSet<QUuid>& ids) {
     count(l.tracks, QObject::tr("Track"), QT_TRANSLATE_NOOP("QObject", "%1 tracks"), none);
     count(l.vias, QObject::tr("Via"), QT_TRANSLATE_NOOP("QObject", "%1 vias"), none);
     count(l.placements, QObject::tr("Part"), QT_TRANSLATE_NOOP("QObject", "%1 parts"), [&](const Placement& p) {
-        const Component* c = component(design.circuit, p.component);
-        return c ? referenceOf(design.circuit, *c, p.path) : QString();
+        return referenceOf(design, p);
     });
     count(l.areas, QObject::tr("Copper area"), QT_TRANSLATE_NOOP("QObject", "%1 copper areas"), none);
     count(l.drawings, QObject::tr("Text or line"), QT_TRANSLATE_NOOP("QObject", "%1 texts and lines"), none);

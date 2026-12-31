@@ -4,6 +4,8 @@
 
 #include "python/Api.h"
 
+#include "board/Taken.h"
+
 #include <algorithm>
 
 namespace bl::python {
@@ -59,19 +61,19 @@ inline planar::Length sizeOf(double mm, const char* what, double least = 0.001) 
     return planar::fromMm(mm);
 }
 
-inline const board::Net& netCalled(const PyBoard& b, const std::string& name) {
+inline board::Net netCalled(const PyBoard& b, const std::string& name) { // by the circuit, or else by the board
     const auto& nets = b.board().circuit().nets;
-    const auto it = std::ranges::find(nets, q(name), &board::Net::name);
-    if (it == nets.end()) {
-        fail(QStringLiteral("There is no net called %1.").arg(q(name)));
+    if (const auto it = std::ranges::find(nets, q(name), &board::Net::name); it != nets.end()) {
+        return *it;
     }
-    return *it;
+    for (const board::TakenNet& net : b.board().design().layout.nets) {
+        if (net.name == q(name)) {
+            return {.id = net.id, .name = net.name};
+        }
+    }
+    fail(QStringLiteral("There is no net called %1.").arg(q(name)));
 }
-inline std::string netName(const PyBoard& b, const QUuid& id) { // "" for none
-    const auto& nets = b.board().circuit().nets;
-    const auto it = std::ranges::find(nets, id, &board::Net::id);
-    return it == nets.end() ? std::string() : u8(it->name);
-}
+inline std::string netName(const PyBoard& b, const QUuid& id) { return u8(board::netName(b.board().design(), id)); } // "" for none
 
 inline board::Layer copperCalled(const PyBoard& b, const std::string& name) {
     const board::Stack& stack = b.board().design().layout.stack;
@@ -95,5 +97,7 @@ template <class C> void defineItem(C& c, const char* gone) {
         .def("__eq__", [](const Item& a, const Item& b) { return a == b; }, py::is_operator())
         .def("__hash__", [](const Item& i) { return qHash(i.id); });
 }
+
+void defineLayoutUpdate(py::module_& m, py::class_<PyBoard, PyDocument>& board); // ApiLayoutUpdate.cpp
 
 } // namespace bl::python

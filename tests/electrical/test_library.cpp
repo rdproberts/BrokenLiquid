@@ -1,6 +1,7 @@
 #include "bench/LibraryFixture.h"
 #include "board/BoardDocument.h"
 #include "board/DesignFile.h"
+#include "board/Taken.h"
 #include "core/Settings.h"
 
 #include <gtest/gtest.h>
@@ -228,6 +229,8 @@ TEST(BoardLibrary, SavedFoundPlacedAndCopied) {
         auto& page = next.circuit.pages[0];
         const auto pin = std::ranges::find(next.symbols->pins("regulator", 1), QString("2"), &Pin::number);
         page.labels.append({.id = QUuid::createUuid(), .at = page.symbols[2].pose.apply(pin->at), .text = "GND"});
+        settle(next);
+        takeAll(next); // and the board follows at once
         return true;
     });
     const Parts parts(document.design());

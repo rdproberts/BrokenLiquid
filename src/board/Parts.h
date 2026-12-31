@@ -1,7 +1,8 @@
 #pragma once
 
 // What the circuit's components are on the board: where their pads are and on which net, what is printed round them, and
-// which are not placed yet. Everyone who draws, checks or writes pads asks here.
+// which are not placed yet. Everyone who draws, checks or writes pads asks here. A part is as the board last took it over from the
+// circuit (Taken.h).
 
 #include "board/Design.h"
 
@@ -23,13 +24,15 @@ public:
     void follow(Design now); // the same as a new one, and quicker when the circuit is as it was
 
     const Design& design() const { return m_design; }
-    const Component* component(const QUuid& id) const { return m_components.value(id); }
+    const Component* component(const QUuid& id) const { return m_components.value(id); } // null: the circuit has it no more
+    TakenPart now(const Path& path, const Component& component) const; // what the circuit says of it today
     const Footprint* footprint(const Placement& placement) const; // null: none is chosen, or the design has no copy of it
     QUuid net(const PinRef& pin) const { return m_nets.value(pin); }
 
     std::vector<PlacedPad> pads(const Placement& placement) const;
     std::vector<Print> prints(const Placement& placement) const; // with what stands for {reference} and {value}
     QList<Point> courtyard(const Placement& placement) const;
+    planar::Bounds room(const Placement& placement) const; // a box round all of that
 
     std::vector<PartUse> waiting() const; // real parts that are not on the board yet, in the order they are drawn
 
@@ -39,7 +42,8 @@ private:
     QHash<PinRef, QUuid> m_nets;
 };
 
-// What is new, gone or different on the board. A placement also when its footprint, its texts or the nets of its pads are.
+// What is new, gone or different on the board. Of a design that has not been settled a placement also when the circuit says
+// something else of its footprint, its texts or the nets of its pads.
 struct LayoutChange {
     bool stack = false;
     bool form = false; // the edge, the cut-outs or the holes

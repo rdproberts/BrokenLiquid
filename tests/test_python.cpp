@@ -422,7 +422,10 @@ b.close()
 b = bl.open(FOLDER + "laid.blpcb")
 assert len(b.areas) == 1 and len(b.tracks) == 3 and b.open_connections == [] and b.placement("R2").angle == 90
 b.component("R2").remove()
-assert [p.reference for p in b.placements] == ["R1"]       # off the board as well
+assert [p.reference for p in b.placements] == ["R1", "R2"] # it stays on the board until that is asked for
+assert ("gone", "R2") in [(d.kind, d.reference) for d in b.compare_with_schematic()]
+b.update_from_schematic()
+assert [p.reference for p in b.placements] == ["R1"]
 )"));
 }
 

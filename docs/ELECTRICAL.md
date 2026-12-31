@@ -661,6 +661,21 @@ of the same kind. Dragging a connector in 3D changes its placement in the layout
 context have to be ordered by feature and not by file. This is a change to a central part of the program, and it is
 useful for any two parts that fit each other.
 
+**The layout follows when it is asked to.** An edit of the circuit changes nothing on the board. The status bar says how many
+differences there are, and Update from Schematic lists them, each with a box:
+
+| Difference | What an update does |
+|---|---|
+| A new component | puts it beside the board, next to those it is drawn with |
+| One that is gone | takes it off, with its tracks kept or taken; a locked one stays unless its own line is ticked |
+| Another footprint | keeps place, side and angle; a track goes on to the pad with the same number, if there is room |
+| Another value or reference | writes it on the board; numbering again moves nothing |
+| Pins on another net | gives them that net, and to the copper that touches them |
+| A net with another name | gives it that name, and the class that goes with it |
+| Copper that joins pins of several nets, or whose net is gone | leaves it as it is and keeps it on the list until somebody decides |
+
+Compare with Schematic shows the same list and changes nothing. The full check and the export ask it too.
+
 **Names join, and nothing joins in silence.** A net gets its name from what stands on its wires and pins:
 
 | On the page | Looks like | Joins |

@@ -233,6 +233,7 @@ def _bl_inspect(asked):
             section("On the board", lambda: (
                 f"{p.reference}: at ({n(p.at[0])}, {n(p.at[1])}), {n(p.angle)} degrees, {p.side}" for p in d.placements))
             section("Not on the board yet", lambda: d.waiting)
+            section("The layout differs from the circuit, see update_from_schematic()", lambda: (x.text for x in d.compare_with_schematic()))
             section("Copper", lambda: [", ".join(d.copper_layers) + f"; {n(d.thickness)} mm thick; "
                                        f"{len(d.tracks)} tracks, {len(d.vias)} vias, {len(d.areas)} areas"])
             section("Copper areas to be filled with fill_copper()", lambda: (

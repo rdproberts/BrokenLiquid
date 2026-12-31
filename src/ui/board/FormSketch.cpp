@@ -2,6 +2,7 @@
 
 #include "board/LayoutLook.h"
 #include "board/LayoutScene.h"
+#include "board/Taken.h"
 #include "doc/Rebuild.h"
 #include "render/OcctViewer.h"
 #include "render/SketchPresentation.h"
@@ -172,8 +173,7 @@ void FormSketch::start() {
         if (named) {
             render::Drawing2d names;
             for (const board::Placement& p : design.layout.placements) {
-                const board::Component* c = board::component(design.circuit, p.component);
-                const QString name = c ? board::referenceOf(design.circuit, *c, p.path) : QString();
+                const QString name = board::referenceOf(design, p);
                 planar::Bounds box;
                 box.add(p.place.at);
                 for (const planar::Point corner : layout.parts().courtyard(p)) {

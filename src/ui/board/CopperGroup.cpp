@@ -1,5 +1,6 @@
 #include "ui/board/CopperGroup.h"
 
+#include "board/Taken.h"
 #include "ui/PropertyPanel.h"
 #include "ui/board/LayoutView.h"
 
@@ -77,10 +78,9 @@ void CopperGroup::show() {
             const board::Placement* part = document->design().layout.placements.find(w.pad.id);
             QString name = tr("Via");
             if (part) {
-                const board::Component* component = board::component(document->circuit(), part->component);
                 const auto pads = parts.pads(*part);
                 const auto pad = std::ranges::find(pads, w.pad.index, &board::PlacedPad::index);
-                name = tr("%1 pad %2").arg(component ? board::referenceOf(document->circuit(), *component, part->path) : QString(),
+                name = tr("%1 pad %2").arg(board::referenceOf(document->design(), *part),
                                            pad == pads.end() ? QString() : pad->pad.number);
             }
             weak.emplace_back(w.spokes == 0   ? tr("%1: not joined").arg(name)

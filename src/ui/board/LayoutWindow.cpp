@@ -75,6 +75,7 @@ void MainWindow::registerLayout() {
             });
     registerOutline();
     registerCopper();
+    registerUpdate();
 }
 
 void MainWindow::startLayoutTool(bool measure) {
@@ -96,6 +97,7 @@ void MainWindow::updateLayoutCommands() {
     action("board.layout")->setChecked(view != nullptr);
     action("board.below")->setChecked(view && view->layout().look().fromBelow);
     updateCopperCommands();
+    updateLayoutState();
 }
 
 void MainWindow::connectLayout(DocumentView* view) {

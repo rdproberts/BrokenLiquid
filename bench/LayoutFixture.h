@@ -4,6 +4,7 @@
 
 #include "bench/CircuitFixture.h"
 #include "board/Parts.h"
+#include "board/Taken.h"
 
 namespace bl::bench {
 
@@ -145,6 +146,7 @@ inline void dress(Design& d) {
     d.layout.keepOuts.put({.id = idOf(random), .name = QStringLiteral("Aerial"),
                            .outline = {high - Point{18 * mm, 9 * mm}, high - Point{4 * mm, 9 * mm}, high - Point{4 * mm, 2 * mm}, high - Point{18 * mm, 2 * mm}}});
     d.layout.origin = low;
+    takeAll(d); // as if it had been laid out with these footprints
 }
 
 } // namespace bl::bench

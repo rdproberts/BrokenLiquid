@@ -150,6 +150,29 @@ void LayoutView::centreOn(planar::Point at) {
     navigate({.x = -off.x() / height(), .y = off.y() / height()}, true);
 }
 
+void LayoutView::setRings(std::vector<planar::Point> at) {
+    if (at != m_owner.rings) {
+        m_owner.rings = std::move(at);
+        redraw();
+    }
+}
+
+void LayoutView::showAll(const planar::Bounds& box) {
+    if (box.empty()) {
+        return;
+    }
+    const auto pixel = [this](planar::Point p) { return toPixel({planar::toMm(p.x), planar::toMm(p.y)}); };
+    const QRectF there = QRectF(pixel(box.low), pixel(box.high)).normalized().adjusted(-1, -1, 1, 1), seen = QRectF(rect()).adjusted(12, 12, -12, -12);
+    if (seen.contains(there)) {
+        return;
+    }
+    if (there.width() > seen.width() || there.height() > seen.height()) {
+        fit();
+    } else {
+        centreOn({(box.low.x + box.high.x) / 2, (box.low.y + box.high.y) / 2});
+    }
+}
+
 void LayoutView::selectAll() {
     const std::vector<QUuid> all = m_owner.layout().scene().inside(m_owner.layout().scene().bounds(), m_owner.look().frontToBack());
     setSelection(m_owner.chosen({all.begin(), all.end()}));

@@ -6,6 +6,7 @@
 #include "board/Design.h"
 #include "board/Lengths.h"
 #include "board/Parts.h"
+#include "board/Taken.h"
 #include "core/NameOrder.h"
 #include "doc/BoardShape.h"
 #include "doc/Equations.h"
@@ -786,8 +787,7 @@ QList<Finding> outsideFindings(const Design& design, const QSet<QUuid>& outside)
     QUuid track, via, other;
     for (const QUuid& id : outside) {
         if (const Placement* p = design.layout.placements.find(id)) {
-            const Component* c = component(design.circuit, p->component);
-            const QString name = c ? referenceOf(design.circuit, *c, p->path) : QString();
+            const QString name = referenceOf(design, *p);
             names << name;
             ids.insert(name, id);
         } else if (design.layout.tracks.contains(id)) {

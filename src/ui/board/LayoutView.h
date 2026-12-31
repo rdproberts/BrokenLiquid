@@ -26,7 +26,9 @@ public:
     // Whether copper areas are filled again after each change, on all boards.
     void setFillsByItself(bool on);
     bool isSlowFill() const { return m_owner.copper.filling; } // it takes so long that it is told
+    void setRings(std::vector<planar::Point> at); // round pads that a dialog speaks of
     void centreOn(planar::Point at);
+    void showAll(const planar::Bounds& box); // moves the board, or shows all of it, if some of this cannot be seen
 
     void selectAll(); // that is visible and that a click would take
     void light(const QUuid& net);
