@@ -316,6 +316,19 @@ add("board.layout-look", "What a view of 50,000 tracks asks for in five steps: w
     r.check(names > 20 && under > 0, "Nothing is written on the copper");
 });
 
+add("board.layout-compare", "What the circuit and the layout of a board with 2,000 parts and 50,000 tracks say differently", [](Run& r) {
+    const bench::UpdateBoard board;
+    std::size_t found = 0;
+    r.time([&] { found = board::compareWithCircuit(board.design).list.size(); });
+    r.check(found > 20, "Nothing is different");
+});
+add("board.layout-update", "That layout brought up to date with its circuit", [](Run& r) {
+    const bench::UpdateBoard board;
+    board::Design updated;
+    r.time([&] { updated = board::LayoutUpdate(board.design).apply({}).design; });
+    r.check(bench::UpdateBoard::wrong(updated).isEmpty(), "The layout does not have what the circuit has");
+});
+
 add("board.layout-file", "Write and read a board with 50,000 tracks", [](Run& r) {
     board::Design design = bench::boardOf(2000);
     bench::route(design, 50'000);

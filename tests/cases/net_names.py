@@ -162,7 +162,10 @@ def case_rename_net():
     assert b.net("SDA").id == kept
     assert b.rename_net("SDA", "DATA") == plan
     assert b.net("DATA").id == kept and nets(b) == before and b.rules.class_of("DATA") == "bus"
-    assert tracks == ["SDA"] and [t.net for t in b.tracks] == ["DATA"]
+    assert tracks == ["SDA"] == [t.net for t in b.tracks]     # the board calls it so until it is brought up to date
+    assert [d.text for d in b.update_from_schematic() if d.applied] == ["The net SDA is called DATA now"]
+    assert [t.net for t in b.tracks] == ["DATA"]
+    b.undo()
     b.undo()
     assert b.net("SDA").id == kept and nets(b) == before
 

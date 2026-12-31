@@ -3,6 +3,7 @@
 #include "bl/Version.h"
 #include "board/Component.h"
 #include "board/Filling.h"
+#include "board/Taken.h"
 #include "doc/Archive.h"
 #include "electrical/Json.h"
 
@@ -92,7 +93,7 @@ json manifestOf() { return {{"format", "BrokenLiquid"}, {"type", "board"}, {"sch
 
 std::array<json, kEntries.size()> entriesOf(Design design) {
     followForm(design); // what is only in points so far would be lost
-    return {toJson(design.circuit), toJson(design.layout), partsJson(design), settingsJson(design), toJson(design.rules), toJson(design.form)};
+    return {toJson(design.circuit), toJson(withoutWhatAgrees(design)), partsJson(design), settingsJson(design), toJson(design.rules), toJson(design.form)};
 }
 
 // Nothing about when it was saved: the same design is the same file, and a change shows as the lines it changed.
@@ -240,6 +241,7 @@ LoadedDesign loadDesign(const QString& path) {
         }
         read(all, out.design);
         followForm(out.design);
+        takeNew(out.design); // nothing is said of parts that are as the circuit has them
         if (copper.is_object()) {
             out.design.fillings = fillingsFrom(copper, out.design.layout);
         }

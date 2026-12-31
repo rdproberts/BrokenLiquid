@@ -11,6 +11,7 @@
 #include <QMap>
 
 #include <algorithm>
+#include <memory>
 
 namespace bl::board {
 
@@ -62,14 +63,31 @@ struct Place {
 };
 double turnOf(double degrees); // from 0 up to 360
 
+// What the circuit said of a part when the board last took it over: see Taken.h and LayoutUpdate.h.
+struct TakenPad {
+    QString pin; // empty: it is joined to nothing
+    QUuid net;
+
+    bool operator==(const TakenPad&) const = default;
+};
+struct TakenPart {
+    QString reference, value;
+    QString footprint;                      // its name
+    std::shared_ptr<const Footprint> shape; // null: it has none
+    QList<TakenPad> pads;                   // of its shape, in the same order
+
+    bool operator==(const TakenPart& o) const;
+};
+
 struct Placement {
     QUuid id;
-    Path path; // with `component`: one real part, see usesOf()
+    Path path; // with `component`: one real part, see usesOf(). It may be gone from the circuit
     QUuid component;
     Place place;
     bool locked = false;
+    std::shared_ptr<const TakenPart> taken; // null: what the circuit says now, until settle()
 
-    bool operator==(const Placement&) const = default;
+    bool operator==(const Placement& o) const;
 };
 
 // --- copper --------------------------------------------------------------------------------------------
@@ -163,10 +181,22 @@ struct KeepOut { // drawn in a sketch of its own, with the same id: see Form.h
     bool operator==(const KeepOut&) const = default;
 };
 
+// A net of the board that the circuit calls something else now, or has no more.
+struct TakenNet {
+    QUuid id;
+    QString name;
+    QString byHand;     // the class somebody gave it
+    QList<QUuid> heirs; // of one that is gone: the nets its pins are on now
+
+    bool operator==(const TakenNet&) const = default;
+};
+
 struct Layout {
     Stack stack = stackOf(2);
     Point origin; // places are told from here, and the grid goes through it
     SharedMap<Placement> placements;
+    SharedMap<TakenNet> nets; // only those that are different: all others are as the circuit has them
+    QList<QUuid> unclear;     // copper that an update left as it was, because it leads to several nets or to none; in order
     SharedMap<Track> tracks;
     SharedMap<Via> vias;
     SharedMap<CopperArea> areas;

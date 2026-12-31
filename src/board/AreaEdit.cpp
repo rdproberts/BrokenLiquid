@@ -2,6 +2,7 @@
 
 #include "board/Design.h"
 #include "board/LayoutLook.h"
+#include "board/Taken.h"
 #include "planar/Neighbours.h"
 
 #include <QObject>
@@ -164,9 +165,8 @@ QList<QUuid> copyArea(Design& design, const QUuid& area, const QList<Layer>& to)
 }
 
 QString nameOf(const Design& design, const CopperArea& area) {
-    const QList<Net>& nets = design.circuit.nets;
-    const auto net = std::ranges::find(nets, area.net, &Net::id);
-    return QObject::tr("%1 on %2").arg(net == nets.end() ? QObject::tr("No net") : net->name, titleOf(sceneLayer(area.layer)));
+    const QString net = netName(design, area.net);
+    return QObject::tr("%1 on %2").arg(net.isEmpty() ? QObject::tr("No net") : net, titleOf(sceneLayer(area.layer)));
 }
 
 } // namespace bl::board

@@ -420,6 +420,10 @@ private:
     void addCopperTo(QMenu& menu);
     bool eraseOnLayout(); // false: no layout is shown
     void runCopperDemo(const QString& demo);
+    void registerUpdate(); // these are in board/UpdateWindow.cpp
+    void updateFromSchematic(bool onlyLook = false);
+    void updateLayoutState();
+    void runUpdateDemo(const QString& demo);
     void runLayoutDemo(const QString& demo);
     void registerOutline(); // these are in board/OutlineWindow.cpp
     void updateOutlineCommands();
@@ -591,6 +595,7 @@ private:
     QLineEdit* m_search = nullptr;
     QLabel* m_statusSelection = nullptr;
     QLabel* m_statusState = nullptr;
+    QToolButton* m_statusLayout = nullptr; // "Layout: 3 differences": opens the update
     QToolButton* m_statusIssues = nullptr; // "2 errors": opens Rebuild Issues
     QToolButton* m_statusUnits = nullptr;
     std::vector<QShortcut*> m_commandKeys; // Enter / Esc / D while a command runs

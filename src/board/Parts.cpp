@@ -29,7 +29,24 @@ void Parts::follow(Design now) {
     }
 }
 
+TakenPart Parts::now(const Path& path, const Component& c) const {
+    TakenPart part{referenceOf(m_design.circuit, c, path), c.value, c.footprint, m_design.footprints.value(c.footprint), {}};
+    if (part.shape) {
+        const FootprintChoice* table = m_design.choiceOf(c);
+        PinRef pin{path, c.id, {}};
+        part.pads.reserve(part.shape->pads.size());
+        for (const Pad& pad : part.shape->pads) {
+            pin.number = table ? table->pinOf(pad.number) : pad.number;
+            part.pads.append({pin.number, pin.number.isEmpty() ? QUuid() : net(pin)});
+        }
+    }
+    return part;
+}
+
 const Footprint* Parts::footprint(const Placement& placement) const {
+    if (placement.taken) {
+        return placement.taken->shape.get();
+    }
     const Component* c = component(placement.component);
     if (!c) {
         return nullptr;
@@ -41,13 +58,10 @@ const Footprint* Parts::footprint(const Placement& placement) const {
 std::vector<PlacedPad> Parts::pads(const Placement& placement) const {
     std::vector<PlacedPad> all;
     if (const Footprint* f = footprint(placement)) {
+        const QList<TakenPad> joined = placement.taken ? placement.taken->pads : now(placement.path, *component(placement.component)).pads;
         all.reserve(static_cast<std::size_t>(f->pads.size()));
-        PinRef pin{placement.path, placement.component, {}};
-        const FootprintChoice* table = m_design.choiceOf(*component(placement.component));
         for (int i = 0; i < f->pads.size(); ++i) {
-            const Pad& pad = f->pads[i];
-            pin.number = table ? table->pinOf(pad.number) : pad.number;
-            all.push_back({placement.place.apply(pad), pin.number.isEmpty() ? QUuid() : net(pin), i});
+            all.push_back({placement.place.apply(f->pads[i]), joined[i].net, i});
         }
     }
     return all;
@@ -56,12 +70,13 @@ std::vector<PlacedPad> Parts::pads(const Placement& placement) const {
 std::vector<Print> Parts::prints(const Placement& placement) const {
     std::vector<Print> all;
     if (const Footprint* f = footprint(placement)) {
-        const Component& c = *component(placement.component);
+        const TakenPart* taken = placement.taken.get();
+        const Component* c = taken ? nullptr : component(placement.component);
         for (const Print& print : f->prints) {
             Print on = placement.place.apply(print, static_cast<int>(m_design.layout.stack.copper.size()));
             if (auto* words = std::get_if<PrintText>(&on.shape); words && words->text.contains(QLatin1Char('{'))) {
-                words->text.replace(QLatin1String("{reference}"), referenceOf(m_design.circuit, c, placement.path));
-                words->text.replace(QLatin1String("{value}"), c.value);
+                words->text.replace(QLatin1String("{reference}"), taken ? taken->reference : referenceOf(m_design.circuit, *c, placement.path));
+                words->text.replace(QLatin1String("{value}"), taken ? taken->value : c->value);
                 // Turned about its middle where it would stand on its head, for those who look at its side of the board.
                 const double seen = turnOf(placement.place.bottom ? -words->angle : words->angle);
                 if (seen > 90.0 + 1e-6 && seen < 270.0 + 1e-6) {
@@ -82,6 +97,27 @@ QList<Point> Parts::courtyard(const Placement& placement) const {
         }
     }
     return outline;
+}
+
+planar::Bounds Parts::room(const Placement& placement) const {
+    planar::Bounds box;
+    const auto put = [&](const planar::Bounds& more) {
+        if (!more.empty()) {
+            box.add(more.low);
+            box.add(more.high);
+        }
+    };
+    for (const PlacedPad& pad : pads(placement)) {
+        put(copperOf(pad.pad).bounds());
+        put(holeOf(pad.pad).bounds());
+    }
+    for (const Print& print : prints(placement)) {
+        put(areaOf(print).bounds());
+    }
+    for (const Point& p : courtyard(placement)) {
+        box.add(p);
+    }
+    return box;
 }
 
 std::vector<PartUse> Parts::waiting() const {
@@ -109,7 +145,10 @@ LayoutChange changesBetween(const Design& before, const Design& now) {
     look(was.drawings, is.drawings, change.drawings);
     look(was.keepOuts, is.keepOuts, change.keepOuts);
 
-    // What the circuit and the footprints change for parts that stay where they are.
+    // What the circuit and the footprints change for parts that stay where they are, as long as these have nothing of their own.
+    if (std::ranges::all_of(is.placements, [](const Placement& p) { return p.taken != nullptr; })) {
+        return change;
+    }
     QSet<QUuid> components;
     QSet<PinRef> uses; // without a number
     const Circuit &old = before.circuit, &made = now.circuit;
@@ -179,7 +218,7 @@ LayoutChange changesBetween(const Design& before, const Design& now) {
             const Component *a = component(old, p.component), *b = component(made, p.component);
             return a && b && referenceOf(old, *a, p.path) != referenceOf(made, *b, p.path);
         };
-        if (!listed.contains(p.id) && (components.contains(p.component) || uses.contains({p.path, p.component, {}}) ||
+        if (!p.taken && !listed.contains(p.id) && (components.contains(p.component) || uses.contains({p.path, p.component, {}}) ||
                                        (boxes && !p.path.isEmpty() && renamed()))) {
             change.placements.push_back(p.id);
         }

@@ -1,6 +1,8 @@
 #include "board/BoardDocument.h"
 
 #include "board/CopperFill.h"
+#include "board/LayoutUpdate.h"
+#include "board/Taken.h"
 
 #include <spdlog/spdlog.h>
 
@@ -12,9 +14,18 @@ BoardDocument::BoardDocument(QString title, Design initial, QObject* parent)
 }
 BoardDocument::~BoardDocument() = default;
 
+const LayoutComparison& BoardDocument::comparison() const {
+    if (!m_comparison) {
+        const bool looks = !m_design.layout.nets.isEmpty() || !m_design.layout.unclear.isEmpty(); // at copper
+        m_comparison = std::make_shared<const LayoutComparison>(compareWithCircuit(m_design, looks ? &check() : nullptr));
+    }
+    return *m_comparison;
+}
+
 void BoardDocument::show(Design design) {
     const LayoutChange change = changesBetween(m_design, design);
     m_design = std::move(design);
+    m_comparison.reset();
     if (m_form) {
         m_form->follow();
     }
@@ -54,6 +65,8 @@ Drawn BoardDocument::settled(Design& next) const {
     if (!sameCircuit(next, m_design)) {
         return settle(next);
     }
+    takeNew(next);
+    tidyNets(next);
     Drawn drawn = m_drawn;
     drawn.replaced.clear();
     return drawn;

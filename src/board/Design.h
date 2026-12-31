@@ -57,8 +57,8 @@ struct Drawn {
     QList<Finding> findings;
     QMultiHash<QUuid, QUuid> wireNets;
 };
-// Works out the nets of a changed design (see connect()) and takes them into its circuit. The layout goes along: a part that is
-// gone leaves the board, and the copper of a net that was replaced gets the one that replaces it. The form is worked out too.
+// Works out the nets of a changed design (see connect()) and takes them into its circuit. What is on the board stays as it is: it
+// holds on to what it had from the circuit (Taken.h), and an update brings it up to date (LayoutUpdate.h). The form is worked out too.
 Drawn settle(Design& design);
 
 // Takes a page out, with the components that are drawn nowhere else. False when it is not there, or the last one.

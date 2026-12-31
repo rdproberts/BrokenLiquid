@@ -4,6 +4,7 @@
 #include "board/BoardDocument.h"
 #include "board/Continuity.h"
 #include "board/DesignFile.h"
+#include "board/LayoutUpdate.h"
 #include "core/ProcessInfo.h"
 
 #include <QSet>
@@ -550,7 +551,12 @@ TEST(BoardLayout, ListenersHearExactlyWhatChanged) {
         return std::ranges::find(all, component, &Placement::component)->id;
     };
     const Component part = d.circuit().components[3];
+    const auto update = [&] {
+        d.transact("Update", [&](Design& x) { x.layout = LayoutUpdate(x).apply({}).design.layout; return true; });
+    };
     d.transact("Value", [&](Design& x) { x.circuit.components[3].value = "1k"; return true; });
+    EXPECT_TRUE(heard.empty()); // the layout waits until it is asked to follow
+    update();
     EXPECT_EQ(last().placements, std::vector<QUuid>{of(part.id)});
     d.transact("Field", [&](Design& x) { x.circuit.components[3].partNumber = "123"; return true; });
     EXPECT_TRUE(heard.empty()); // nothing on the board says so
@@ -560,6 +566,8 @@ TEST(BoardLayout, ListenersHearExactlyWhatChanged) {
     Footprint wider = bench::twoPads();
     wider.pads[0].size.x += 100'000;
     d.transact("Footprint", [&](Design& x) { x.keep(wider); return true; });
+    EXPECT_TRUE(heard.empty());
+    update();
     EXPECT_EQ(last().placements.size(), static_cast<std::size_t>(std::ranges::count(d.circuit().components, QString("0603"), &Component::footprint)));
     d.transact("Same", [&](Design& x) { x.keep(wider); x.units.decimals = 5; return true; });
     EXPECT_TRUE(heard.empty());
@@ -568,9 +576,11 @@ TEST(BoardLayout, ListenersHearExactlyWhatChanged) {
     QSet<QUuid> expected;
     const Design before = d.design();
     d.transact("Wire", [&](Design& x) { x.circuit.pages[0].lines.removeFirst(); return true; });
+    EXPECT_TRUE(heard.empty());
+    update();
     const Parts was(before), is(d.design());
     for (const Placement& p : d.design().layout.placements) {
-        const auto a = was.pads(p), b = is.pads(p);
+        const auto a = was.pads(*before.layout.placements.find(p.id)), b = is.pads(p);
         if (!std::ranges::equal(a, b, {}, &PlacedPad::net, &PlacedPad::net)) {
             expected.insert(p.id);
         }
@@ -580,7 +590,7 @@ TEST(BoardLayout, ListenersHearExactlyWhatChanged) {
     EXPECT_EQ(QSet<QUuid>(c.placements.begin(), c.placements.end()), expected);
 }
 
-TEST(BoardLayout, TheCircuitTakesTheLayoutAlong) {
+TEST(BoardLayout, TheCircuitTakesTheLayoutAlongWhenAsked) {
     Design start = bench::boardOf(14);
     bench::route(start, 200);
     BoardDocument d("Board", start);
@@ -593,9 +603,15 @@ TEST(BoardLayout, TheCircuitTakesTheLayoutAlong) {
         x.circuit.pages[0].symbols.removeIf([&](const auto& s) { return s.part == gone; });
         return true;
     });
+    EXPECT_EQ(placed(gone), 1); // it stays where it is
+    const auto update = [&] {
+        d.transact("Update", [&](Design& x) { x.layout = LayoutUpdate(x).apply({}).design.layout; return true; });
+    };
+    update();
     EXPECT_EQ(placed(gone), 0);
     d.undo();
     EXPECT_EQ(placed(gone), 1);
+    d.undo();
     const QUuid fresh = QUuid::createUuid();
     d.transact("Add", [&](Design& x) {
         x.circuit.components.append({.id = fresh, .reference = "R99", .symbol = "two", .footprint = "0603"});
@@ -623,7 +639,9 @@ TEST(BoardLayout, TheCircuitTakesTheLayoutAlong) {
     };
     const Point from = at(1), to = at(3);
     d.transact("Wire", [&](Design& x) { x.circuit.pages[0].lines.append({QUuid::createUuid(), from, to}); return true; });
+    EXPECT_TRUE(d.design().layout.tracks == before.layout.tracks); // and so does the copper
     const QUuid now = netOf(one);
+    update();
     EXPECT_EQ(now, netOf(other));
     EXPECT_TRUE(now == a || now == b);
     qsizetype sum = 0, joined = 0;

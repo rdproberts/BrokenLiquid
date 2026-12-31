@@ -16,6 +16,7 @@ namespace bl::board {
 inline const doc::DocumentType kBoardType{QStringLiteral("board")};
 
 class CopperFill;
+struct LayoutComparison; // LayoutUpdate.h
 
 class BoardDocument : public doc::DocumentBase {
     Q_OBJECT
@@ -31,6 +32,7 @@ public:
     const Continuity& continuity() const;
     const Check& check() const; // what may lie where, likewise
     const QSet<QUuid>& outside() const; // what is not wholly on the board, likewise: see Outside
+    const LayoutComparison& comparison() const; // of the circuit and the layout, likewise
     QList<Finding> problems() const; // what is drawn but cannot be, in the circuit and in the outline, and what is outside
     CopperFill& copper() { return *m_copper; } // keeps the areas filled
     const CopperFill& copper() const { return *m_copper; }
@@ -87,6 +89,7 @@ private:
     mutable Continuity m_continuity;
     mutable Check m_check;
     mutable Outside m_outside;
+    mutable std::shared_ptr<const LayoutComparison> m_comparison; // null: not since the last change
     FormDocument* m_form = nullptr; // a child, once somebody asks for it
     std::unique_ptr<CopperFill> m_copper; // the last one, as it works with the rest
 };

@@ -2,6 +2,7 @@
 
 #include "board/AreaEdit.h"
 #include "board/CopperFill.h"
+#include "board/Taken.h"
 
 #include <array>
 
@@ -243,8 +244,7 @@ void defineCopper(py::module_& m, py::class_<PyBoard, PyDocument>& board) {
             for (const board::WeakPad& w : needFilling(a).weak) {
                 PyWeakPad pad{.at = mm(w.at), .spokes = w.spokes};
                 if (const board::Placement* placed = design.layout.placements.find(w.pad.id)) {
-                    const board::Component* component = board::component(design.circuit, placed->component);
-                    pad.reference = component ? u8(board::referenceOf(design.circuit, *component, placed->path)) : std::string();
+                    pad.reference = u8(board::referenceOf(design, *placed));
                     const auto pads = parts.pads(*placed);
                     const auto it = std::ranges::find(pads, w.pad.index, &board::PlacedPad::index);
                     pad.number = it == pads.end() ? std::string() : u8(it->pad.number);

@@ -397,7 +397,9 @@ template <class T, class F> void read(const json& j, const char* key, SharedMap<
     each(j, key, [&](const json& o) {
         T item = itemFrom(o);
         item.id = id(o, "id");
-        item.locked = value(o, "locked", false);
+        if constexpr (requires { item.locked; }) {
+            item.locked = value(o, "locked", false);
+        }
         if (items.contains(item.id)) {
             refuse(std::string("two of \"") + key + "\" have the same id");
         }
@@ -405,14 +407,61 @@ template <class T, class F> void read(const json& j, const char* key, SharedMap<
     });
 }
 
+// Footprints of parts that wait for an update are kept with the layout: the circuit's may be another by now.
+using Shapes = std::vector<std::shared_ptr<const Footprint>>;
+json takenJson(const TakenPart& part, Shapes& shapes) {
+    json o{{"reference", text(part.reference)}, {"value", text(part.value)}, {"footprint", text(part.footprint)}};
+    if (part.shape) {
+        auto it = std::ranges::find_if(shapes, [&](const auto& shape) { return shape == part.shape || *shape == *part.shape; });
+        if (it == shapes.end()) {
+            shapes.push_back(part.shape);
+            it = shapes.end() - 1;
+        }
+        o["shape"] = it - shapes.begin();
+        o["pads"] = json::array();
+        for (const TakenPad& pad : part.pads) {
+            json& p = o["pads"].emplace_back(json{{"pin", text(pad.pin)}});
+            if (!pad.net.isNull()) {
+                p["net"] = text(pad.net);
+            }
+        }
+    }
+    return o;
+}
+TakenPart takenFrom(const json& o, const Shapes& shapes) {
+    TakenPart part{string(o, "reference"), string(o, "value"), string(o, "footprint"), {}, {}};
+    if (o.contains("shape")) {
+        const int shape = value(o, "shape", -1);
+        if (shape < 0 || shape >= std::ssize(shapes)) {
+            refuse("a part on the board has a footprint that is not there");
+        }
+        part.shape = shapes[static_cast<std::size_t>(shape)];
+        each(o, "pads", [&](const json& p) { part.pads.append({string(p, "pin"), netFrom(p)}); });
+        if (part.pads.size() != part.shape->pads.size()) {
+            refuse("a part on the board has other pads than its footprint");
+        }
+    }
+    return part;
+}
+
 } // namespace
+
+bool TakenPart::operator==(const TakenPart& o) const {
+    return reference == o.reference && value == o.value && footprint == o.footprint && pads == o.pads &&
+           (shape == o.shape || (shape && o.shape && *shape == *o.shape));
+}
+bool Placement::operator==(const Placement& o) const {
+    return id == o.id && path == o.path && component == o.component && place == o.place && locked == o.locked &&
+           (taken == o.taken || (taken && o.taken && *taken == *o.taken));
+}
 
 json toJson(const Layout& layout) {
     json j{{"schema", kLayoutSchema}, {"stack", stackJson(layout.stack)}};
     if (layout.origin != Point{}) {
         j["origin"] = mm(layout.origin);
     }
-    write(j, "placements", layout.placements, [](const Placement& p) {
+    Shapes shapes;
+    write(j, "placements", layout.placements, [&](const Placement& p) {
         json o = owned(p.id, {}, p.locked);
         for (const QUuid& id : p.path) {
             o["path"].push_back(text(id));
@@ -425,8 +474,27 @@ json toJson(const Layout& layout) {
         if (p.place.bottom) {
             o["bottom"] = true;
         }
+        if (p.taken) {
+            o["taken"] = takenJson(*p.taken, shapes);
+        }
         return o;
     });
+    for (const auto& shape : shapes) {
+        j["footprints"].push_back(toJson(*shape));
+    }
+    write(j, "nets", layout.nets, [](const TakenNet& net) {
+        json o{{"id", text(net.id)}, {"name", text(net.name)}};
+        if (!net.byHand.isEmpty()) {
+            o["class"] = text(net.byHand);
+        }
+        for (const QUuid& heir : net.heirs) {
+            o["heirs"].push_back(text(heir));
+        }
+        return o;
+    });
+    for (const QUuid& id : layout.unclear) {
+        j["unclear"].push_back(text(id));
+    }
     write(j, "tracks", layout.tracks, [](const Track& t) {
         json o = owned(t.id, t.net, t.locked);
         o["layer"] = keyOf(t.layer);
@@ -502,6 +570,15 @@ Layout layoutFrom(const json& j) {
     if (j.contains("origin")) {
         layout.origin = placeFrom(j, "origin");
     }
+    Shapes shapes;
+    each(j, "footprints", [&](const json& o) { shapes.push_back(std::make_shared<const Footprint>(footprintFrom(o))); });
+    read(j, "nets", layout.nets, [](const json& o) {
+        TakenNet net{.name = string(o, "name"), .byHand = string(o, "class")};
+        each(o, "heirs", [&](const json& id) { net.heirs << idFrom(id); });
+        return net;
+    });
+    each(j, "unclear", [&](const json& id) { layout.unclear << idFrom(id); });
+    std::ranges::sort(layout.unclear);
     QSet<PinRef> placed; // without a number
     read(j, "placements", layout.placements, [&](const json& o) {
         Placement p;
@@ -512,6 +589,9 @@ Layout layoutFrom(const json& j) {
             refuse("a part stands in two places");
         }
         placed.insert({p.path, p.component, {}});
+        if (o.contains("taken")) {
+            p.taken = std::make_shared<const TakenPart>(takenFrom(o.at("taken"), shapes));
+        }
         return p;
     });
     read(j, "tracks", layout.tracks, [](const json& o) {

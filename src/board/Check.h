@@ -64,6 +64,11 @@ public:
     };
     Stop reach(const Track& track, const Ids& without = {}) const;
 
+    // The pads, tracks and vias whose copper touches that of a track, a via or the pads of a part, or a disc on a layer; whatever
+    // their nets are.
+    std::vector<Piece> touching(const QUuid& id) const;
+    std::vector<Piece> touching(Point at, Length size, Layer layer) const;
+
     // What the copper of an area is filled round: all that is on its layer or goes through it, and is no further from `box`
     // than anything has to be.
     struct Near {

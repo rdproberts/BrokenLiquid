@@ -3,6 +3,7 @@
 #include "board/PageLook.h"
 #include "board/PageMarks.h"
 #include "board/PartsTable.h"
+#include "board/Taken.h"
 
 #include "core/NameOrder.h"
 #include "doc/Thumbnail.h"
@@ -57,27 +58,6 @@ bool sameInput(const Design& a, const Design& b) {
            sameCircuit(a, b) && same(a.footprints, b.footprints) && same(a.parts, b.parts) && a.models == b.models;
 }
 
-namespace {
-
-void takeAlong(Layout& layout, const Circuit& circuit, const QHash<QUuid, QUuid>& replaced) {
-    if (!layout.placements.isEmpty()) {
-        QSet<PinRef> there; // without a number
-        for (const PartUse& use : usesOf(circuit)) {
-            there.insert({use.path, use.component->id, {}});
-        }
-        layout.placements.removeIf([&](const Placement& p) { return !there.contains({p.path, p.component, {}}); });
-    }
-    if (!replaced.isEmpty()) {
-        const auto of = [&](const auto& copper) { return !copper.net.isNull() && replaced.contains(copper.net); };
-        const auto follow = [&](auto& copper) { copper.net = replaced.value(copper.net); };
-        layout.tracks.editIf(of, follow);
-        layout.vias.editIf(of, follow);
-        layout.areas.editIf(of, follow);
-    }
-}
-
-} // namespace
-
 Drawn settle(Design& design) {
     Connections made = connect(design.circuit, *design.symbols);
     // Nets that are as they were stay the same object, or every step of the undo history would have all pins again.
@@ -90,11 +70,14 @@ Drawn settle(Design& design) {
             net = *was;
         }
     }
+    const QList<Net> old = design.circuit.nets;
+    const NetClasses classes = design.circuit.classes;
     if (made.nets != design.circuit.nets) {
         design.circuit.nets = std::move(made.nets);
     }
     design.circuit.classes.follow(made.replaced);
-    takeAlong(design.layout, design.circuit, made.replaced);
+    holdOn(design, old, classes);
+    takeNew(design);
     followForm(design);
     return {std::move(made.open), std::move(made.replaced), std::move(made.findings), std::move(made.wireNets)};
 }

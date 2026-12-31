@@ -56,6 +56,7 @@ public:
     };
     std::optional<Measure> measure; // drawn with its length
     std::optional<board::AreaDraft> draft; // likewise
+    std::vector<planar::Point> rings;      // round pads that a dialog speaks of
     board::CopperMarks copper;             // which areas are out of date
     QColor alarm{255, 92, 72};             // round what is wrong or not on the board
 
@@ -142,6 +143,13 @@ public:
         copper.paint(p, whole, *m_document, m_look);
         if (draft) {
             board::paint(p, whole, *draft);
+        }
+        for (const planar::Point& ring : rings) {
+            p.setBrush(Qt::NoBrush);
+            p.setPen(QPen(QColor(10, 14, 20), 4.0));
+            p.drawEllipse(pixel(ring), 9.0, 9.0);
+            p.setPen(QPen(QColor(255, 206, 84), 2.2));
+            p.drawEllipse(pixel(ring), 9.0, 9.0);
         }
         if (measure) {
             const QPointF a = pixel(measure->from), b = pixel(measure->to);

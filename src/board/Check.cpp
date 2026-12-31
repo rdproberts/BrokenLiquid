@@ -1,5 +1,7 @@
 #include "board/Check.h"
 
+#include "board/Taken.h"
+
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -243,16 +245,18 @@ struct Check::State {
         }
         fallback = numberOf(NetClasses::fallback());
         std::ranges::fill(classOf, fallback);
-        for (const Net& net : d.circuit.nets) {
-            const int number = numberOf(d.circuit.classes.of(net));
-            const auto it = nets.constFind(net.id);
+        const auto give = [&](const QUuid& net, const QString& name) {
+            const int number = numberOf(name);
+            const auto it = nets.constFind(net);
             if (it == nets.cend()) {
-                nets.insert(net.id, static_cast<int>(classOf.size()));
+                nets.insert(net, static_cast<int>(classOf.size()));
                 classOf.push_back(number);
             } else {
                 classOf[static_cast<std::size_t>(it.value())] = number;
             }
-        }
+        };
+        for (const Net& net : d.circuit.nets) give(net.id, d.circuit.classes.of(net));
+        for (const TakenNet& net : d.layout.nets) give(net.id, classFor(d.circuit.classes, net)); // as the board has them
         reaches.assign(classes.size(), 0);
         for (std::size_t r = 0; r < tables.size(); ++r) {
             const Rule rule = static_cast<Rule>(r);
@@ -621,6 +625,36 @@ struct Check::State {
         return true;
     }
 
+    void touching(const Item& mine, std::vector<Piece>& found) const {
+        const auto look = [&](const planar::Bounds& box) {
+            for (const int at : index.about(box, 0)) {
+                const Item& other = items[static_cast<std::size_t>(at)];
+                const auto kind = other.piece.kind;
+                if (other.role == Role::Copper && (other.layers & mine.layers) != 0 && other.piece.id != mine.piece.id &&
+                    (kind == Piece::Kind::Pad || kind == Piece::Kind::Track || kind == Piece::Kind::Via) &&
+                    std::ranges::find(found, other.piece) == found.end() && planar::distance(mine.shape, index.at(at)).nm <= 0.0) {
+                    found.push_back(other.piece);
+                }
+            }
+        };
+        const auto* line = std::get_if<planar::Line>(&mine.shape);
+        const Point way = line ? line->end - line->start : Point{};
+        const Length steps = 1 + std::min(std::abs(way.x), std::abs(way.y)) / (3 * planar::kPerMm);
+        if (steps == 1) {
+            look(mine.box);
+            return;
+        }
+        for (Length i = 0; i < steps; ++i) { // the box of a long slanting track has half the board in it
+            planar::Bounds box;
+            for (const Length k : {i, i + 1}) {
+                const Point at = line->start + Point{way.x * k / steps, way.y * k / steps};
+                box.add(at - Point{line->halfWidth + 1, line->halfWidth + 1});
+                box.add(at + Point{line->halfWidth + 1, line->halfWidth + 1});
+            }
+            look(box);
+        }
+    }
+
     // --- sizes -----------------------------------------------------------------------------------------
 
     void size(Found& found, const Piece& what, Rule rule, unsigned layers, int net, double size, Point at) const {
@@ -842,7 +876,8 @@ void Check::follow(const Design& now) {
     const bool form = before.form.shape != now.form.shape;
     const bool all = !m->made || !(before.layout.stack == now.layout.stack);
     const bool rules = all || before.circuit.nets.constData() != now.circuit.nets.constData() ||
-                       !(before.circuit.classes == now.circuit.classes) || !(before.rules == now.rules);
+                       !(before.circuit.classes == now.circuit.classes) || !(before.rules == now.rules) ||
+                       !(before.layout.nets == now.layout.nets);
     LayoutChange change;
     if (all) {
         m->items.clear();
@@ -910,6 +945,27 @@ std::vector<Breach> Check::of(const Drawing& drawing, const Ids& without) const 
 std::vector<Breach> Check::of(const BoardHole& hole, const Ids& without) const { return inOrder(m->breaches(hole, without, false)); }
 std::vector<Breach> Check::of(const CopperArea& area, const Area& copper, const Ids& without) const {
     return inOrder(m->breaches(area, copper, without));
+}
+
+std::vector<Piece> Check::touching(const QUuid& id) const {
+    std::vector<Piece> found;
+    for (const int at : m->byId.value(id)) {
+        if (const Item& mine = m->items[static_cast<std::size_t>(at)]; mine.role == Role::Copper) {
+            m->touching(mine, found);
+        }
+    }
+    std::ranges::sort(found);
+    return found;
+}
+std::vector<Piece> Check::touching(Point at, Length size, Layer layer) const {
+    std::vector<Item> disc;
+    State::add(disc, {.shape = planar::Circle{at, size / 2}, .layers = m->bitOf(layer)});
+    std::vector<Piece> found;
+    for (const Item& mine : disc) {
+        m->touching(mine, found);
+    }
+    std::ranges::sort(found);
+    return found;
 }
 
 std::vector<Breach> Check::at(const QUuid& id) const {

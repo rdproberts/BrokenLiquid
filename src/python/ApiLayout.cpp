@@ -35,10 +35,7 @@ bool bottomFrom(const std::string& side) {
 }
 
 std::string referenceOf(const PyPlacement& p) {
-    const board::Placement& placed = p.get();
-    const board::Circuit& circuit = p.board.board().circuit();
-    const board::Component* c = board::component(circuit, placed.component);
-    return c ? u8(board::referenceOf(circuit, *c, placed.path)) : std::string();
+    return u8(board::referenceOf(p.board.board().design(), p.get()));
 }
 
 board::PartUse partCalled(const PyBoard& b, const std::string& reference) {
@@ -84,7 +81,7 @@ std::vector<PyTrack> track(const PyBoard& b, const std::string& net, const std::
     if (points.size() < 2) {
         throw Error("A track needs two places or more.");
     }
-    const auto& wire = netCalled(b, net);
+    const board::Net wire = netCalled(b, net);
     board::Track piece{.net = wire.id, .layer = copperCalled(b, layer)};
     const auto& design = b.board().design();
     const board::Scope scope{design.circuit.classes.of(wire), {}, piece.layer};
@@ -122,7 +119,7 @@ std::vector<PyTrack> track(const PyBoard& b, const std::string& net, const std::
 
 PyVia via(const PyBoard& b, const std::string& net, const py::object& at, std::optional<double> size,
           std::optional<double> hole) {
-    const auto& wire = netCalled(b, net);
+    const board::Net wire = netCalled(b, net);
     board::Via v{.id = QUuid::createUuid(), .net = wire.id, .at = onBoard(at)};
     const auto& design = b.board().design();
     const board::Scope scope{design.circuit.classes.of(wire), {}, board::Layer{}};
@@ -213,6 +210,7 @@ void defineLayout(py::module_& m, py::class_<PyBoard, PyDocument>& board) {
     defineItem(viaClass, "Takes it out.");
 
     defineCopper(m, board);
+    defineLayoutUpdate(m, board);
 
     board.def_property_readonly("footprints", [](const PyBoard& b) {
              std::vector<std::string> names;
@@ -264,9 +262,23 @@ void defineLayout(py::module_& m, py::class_<PyBoard, PyDocument>& board) {
                     all.push_back(*placed);
                 }
             }
+            for (const PyPlacement& placed : PyPlacement::all(b)) { // gone from the circuit
+                if (std::ranges::find(all, placed) == all.end()) {
+                    all.push_back(placed);
+                }
+            }
             return all;
-        }, "The components that are on the board, in the order they are drawn.")
+        }, "The components that are on the board, in the order they are drawn, and then those that are gone from the circuit.")
         .def("placement", [](const PyBoard& b, const std::string& reference) {
+            const board::Circuit& circuit = b.board().circuit();
+            const auto isCalled = [&](const board::PartUse& use) { return board::referenceOf(circuit, *use.component, use.path) == q(reference); };
+            if (std::ranges::none_of(board::usesOf(circuit), isCalled)) { // the board may call one so still
+                for (const PyPlacement& placed : PyPlacement::all(b)) {
+                    if (referenceOf(placed) == reference) {
+                        return placed;
+                    }
+                }
+            }
             const auto placed = placementOf(b, partCalled(b, reference));
             if (!placed) {
                 fail(QStringLiteral("%1 is not on the board yet.").arg(q(reference)));

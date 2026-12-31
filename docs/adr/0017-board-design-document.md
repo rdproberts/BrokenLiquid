@@ -38,10 +38,15 @@ replaces the other. When a net is split, the part with its name keeps the id. A 
 leaves the ids where they were, because the copper on those pads has not moved either. Names nobody gave are numbers
 (`N12`), kept like ids.
 
-**From the circuit to the layout.** Both are changed in one step of the undo history. After an edit of the circuit the
-layout looks at what is different: a new component waits beside the board, one that is gone takes its footprint along,
-copper of a net that was replaced goes to its successor. Copper stays where it was drawn; where it now joins two nets,
-the rule check says so.
+**From the circuit to the layout.** Both are in one file and one undo history, but the layout does not change by itself
+when the circuit does. For each part on the board it keeps what the circuit said when that was last taken over: reference,
+value, footprint, and the net of each pad. Of the nets on the board it keeps the names. Everything on the side of the board
+reads that, so the two can differ, and the difference can be shown, saved, opened again and applied line by line. Update from
+Schematic does that; parts are matched by id. Copper gets the net of the pads it touches, and where these are on several nets
+it stays as it is and is listed.
+
+Only what differs is written into the file. A board that is in step is stored as if nothing were kept, and a file from before
+this was kept is in step. A net that comes back with the same pins under another id is the same net to the board.
 
 **Blocks used several times.** A block is drawn once, on pages of its own, and placed as a box any number of times. A
 part in it is there once for each use: it is named by the boxes one goes through and its own id. It has one symbol and

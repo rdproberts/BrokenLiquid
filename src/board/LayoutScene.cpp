@@ -1,6 +1,7 @@
 #include "board/LayoutScene.h"
 
 #include "board/Filling.h"
+#include "board/Taken.h"
 #include "drawing/Curves.h"
 
 #include <QFont>
@@ -493,10 +494,7 @@ QUuid LayoutScene::netAt(const QUuid& id, Point at, Length reach, const Look& lo
 std::vector<CopperName> LayoutScene::names(const Bounds& seen, const Look& look, double pixelsPerMm, double smallest) const {
     const Length least = planar::fromMm(smallest / pixelsPerMm);
     const std::vector<int> order = look.frontToBack();
-    QHash<QUuid, QString> known;
-    for (const Net& net : design().circuit.nets) {
-        known.insert(net.id, net.name);
-    }
+    const QHash<QUuid, QString> known = netNames(design());
     std::vector<CopperName> out;
     // A line of text takes about 0.75 of its height for each letter, and stands off from the edge.
     const auto fits = [](const QString& text, Length height, double room) { return 0.75 * static_cast<double>(height) * static_cast<double>(text.size() + 1) <= room; };

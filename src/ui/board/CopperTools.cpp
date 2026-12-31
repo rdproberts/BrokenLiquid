@@ -1,6 +1,7 @@
 #include "ui/board/CopperTools.h"
 
 #include "board/LayoutLook.h"
+#include "board/Taken.h"
 #include "ui/DocumentView.h"
 #include "ui/PropertyPanel.h"
 #include "ui/board/BoardPage.h"
@@ -100,7 +101,7 @@ CopperArea DrawAreaCommand::firstArea() const {
         return first;
     }
     const board::Design& design = document()->design();
-    const QList<board::NamedNet> nets = board::netsByName(design.circuit);
+    const QList<board::NamedNet> nets = board::netsOnBoard(design);
     const QSet<QUuid> selected = board::netsOf(design.layout, m_view->selected());
     if (selected.size() == 1) {
         first.net = *selected.begin();
