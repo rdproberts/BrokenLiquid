@@ -707,3 +707,9 @@ add("board.library-read", "Read a library with 10,000 components", [](Run& r) {
     r.time([&] { library = board::Library::read(dir.path()); });
     r.check(library->parts().size() == 10'001 && library->faults().isEmpty(), "Components are missing");
 });
+
+add("board.footprint-grid", "Place, dimension and undo on a 400-pad grid", [](Run& r) {
+    board::FootprintEdit edit("Grid");
+    r.time([&] { edit = bench::footprintGrid(); });
+    r.check(bench::gridFits(edit), "The grid lost a pad or a number");
+});

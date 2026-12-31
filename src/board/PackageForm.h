@@ -25,4 +25,12 @@ gp_Trsf poseOf(const FootprintBody& body); // from the body's own place to where
 // Footprint::body's.
 QStringList faultsOf(const Footprint& footprint, const kernel::PackageBody& body, double fillet = 0.0);
 
+// All that decides it of the body: to be kept while only the pads change, as it takes a while with hundreds of leads.
+struct Footing {
+    std::vector<kernel::PackageFoot> feet;
+    planar::Bounds extent; // of the whole body, seen from above
+};
+Footing footingOf(const kernel::PackageBody& body, const FootprintBody& at);
+QStringList faultsOf(const Footprint& footprint, const Footing& footing, double fillet = 0.0);
+
 } // namespace bl::board
