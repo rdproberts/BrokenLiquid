@@ -425,6 +425,7 @@ A part document.
 - `color` (can be set)
 - `configurations`: A copy of the table, keyed by configuration name, with cell values as text.
 - `connections`: The connection points and clips, with their pins worked out.
+- `electrical` (can be set): Electrical data as a dictionary. Assign a copy with maker, number, description, kind (plug, socket, terminal or cable), series, mating_number, wire_sizes, terminals and accessories (lists of strings). point selects a connection feature. pins uses the same labels as set_pins. separate=True writes beside a saved part or STEP file.
 - `equations` (can be set): Variables and equations: {"Width": "40mm", "Sketch1.D1": "Width / 2"}. Set a whole new one to change them.
 - `errors`: What did not build, and the equations and the configuration that do not work out, as texts.
 - `external_references`: Links to components with id, feature, component, path of occurrence ids, geometry, state and frozen.
@@ -791,10 +792,12 @@ An assembly document.
 - `motion_study(name, seconds=5.0, fps=30) -> MotionStudy`: Add a named motion study to this assembly.
 - `new_part(path, on) -> PartEdit`: Save and insert a new part with a sketch on a component face or plane. Return a PartEdit.
 - `plane(name) -> Reference`: The assembly's "Front", "Top" or "Right" plane, to mate.
+- `plug(plug: Component, socket: Component) -> Mate`: Move a plug onto a matching socket. Return the single lock mate with its pin contacts.
 - `remove_bom_item(id)`: Remove an item without a file by its id in bom_items.
 - `send_to_slicer(handler="")`: Open the visible components as a temporary 3MF in a registered handler or the system default.
 - `set_bom_item(name, quantity=1, *, unit='pieces', part_number="", note="", id="") -> str`: Add an item without a file and return its id. Give an id from bom_items to replace it. Use unit='mm' for a single cut or 'pieces' for a whole number.
 - `share(path) -> dict`: Save visible bodies and appearances with component placements in a local .blview file for the browser. An exploded view shown is shared as it is. Returns what is in it: {"path", "bodies", "shapes": different ones among them, each stored once, "components", "hidden" and "suppressed": left out}.
+- `unplug(component: Component)`: Release the connector lock and all of its pin contacts. The plug is free to move.
 
 ### Component
 
@@ -841,6 +844,7 @@ A part or sub-assembly in an assembly.
 ### Mate
 
 - `aligned` (can be set): Whether its two sides look the same way; False: at each other (or opposite ways).
+- `contacts`: Touching (plug pin, socket pin) numbers, empty when the mate does not hold.
 - `flip` (can be set): Whether it is on the other side: of a distance or tangent mate, the angle's supplement, gears that turn the same way, a left-handed screw.
 - `limits` (can be set): Distance, angle and hinge mates: None, or (smallest, largest) it keeps within, mm or degrees (a hinge's from where it was made, or its limits set).
 - `message`
@@ -1186,6 +1190,7 @@ A wiring project. Lists are snapshots with stable string ids.
 - `devices`: Devices as dictionaries of id, tag and part_number.
 - `harnesses`: Harnesses with name and the ids of their wires.
 - `pins`: Pins as dictionaries of id, device id, number, name and kind.
+- `report_names`: The preset and saved report names.
 - `signals`: Connected groups with name and lists of pin, wire and splice ids, worked out from the wiring.
 - `splices`: Splices as dictionaries of id and tag.
 - `unrouted`: Wire numbers without a route in the linked assembly, including unmatched ends.
@@ -1201,6 +1206,7 @@ A wiring project. Lists are snapshots with stable string ids.
 - `bind_devices() -> list[str]`: Match every device without a component whose name or part number fits just one. Returns the tags still without.
 - `connect(start, end, *, wire="", colour="", type="", size="", signal="", cable="", core="", harness="", note="") -> str`: Connect 'J1.3' to 'M1.U', creating devices and pins as needed. wire is the new wire number. Use @S1 for a splice or an empty string for an open end. Return the wire id.
 - `cuts_current(harness: Part) -> bool`: Whether the harness has this project's latest cut settings.
+- `delete_report(name)`: Remove a saved report. Presets cannot be removed.
 - `delete_wires(numbers: list[str])`: Delete wires by number, out of their cable and harness too. Their numbers are not given again.
 - `export_connections(path)`: Write the connection table as UTF-8 CSV, including explicit signal names and cable core marks.
 - `export_wiring(path, format="")`: Write harness, yaml, export, signals or blocks. By default the extension chooses the format (.harness, .yaml, .net, .signals, .blocks). Netlists keep connectivity only.
@@ -1210,6 +1216,8 @@ A wiring project. Lists are snapshots with stable string ids.
 - `import_wiring(path, *, devices=None, nets=None, preview=False) -> dict`: Read a netlist, line harness or harness YAML by content. Returns the format, available devices and nets, changes and notes. For netlists, select devices and nets by name (default all). Three or more selected pins on one net meet at a splice. preview=True leaves the project alone.
 - `link_assembly(assembly)`: Link a saved assembly or its path. Pass None to unlink.
 - `name_signal(anchor, name)`: Name a signal at a pin or splice id. An empty name clears the label.
+- `report(name, *, csv=None, pdf=None) -> list[list[str]]`: Return the current rows, headings first. Optionally write CSV or paged PDF. Use 'wire lengths' for totals by type. Missing or out-of-date harness cuts and unknown masses leave blanks.
+- `save_report(name, source, *, columns=None, order=None, group_by=None, sums=None, filter="", page_rows=30)`: Save a named report based on a preset. Lists use column headings. Prefix an order key with - for descending. Filter by text or Column=value. Rows of one group become one, with sums and their Count. Sums without grouping give one total. Choose 1 to 30 rows per sheet.
 - `set_cut_defaults(**filters)`: Set project defaults for start and end insertion lengths, slack percent, step and moving. None clears a field.
 - `update_harness(part: Part)`: Refresh the open harness from the table as one undoable part edit. Save the part to keep the change.
 
@@ -1311,6 +1319,7 @@ A component as a library has it: a symbol, footprints with their 3D bodies, and 
 - `built` (can be set): Who has built a board with it, and when. "": nobody that we know of.
 - `data_sheet` (can be set): A web address.
 - `description` (can be set): One line for people.
+- `electrical` (can be set): Catalogue data as in part.electrical. The preferred maker and number and the description are shared with the circuit entry. Pins stay on the mechanical part.
 - `family` (can be set)
 - `fields` (can be set): What else is known of it, by name. A copy: set it again to change it.
 - `footprints`: The names of its footprints. The first is the usual one.
@@ -1318,6 +1327,7 @@ A component as a library has it: a symbol, footprints with their 3D bodies, and 
 - `name` (can be set): Unique in its library.
 - `numbers` (can be set): A list of (maker, part number), the preferred one first.
 - `omitted`: What could not be brought in when reading files.
+- `part_file` (can be set): Path of the mechanical part. A relative path starts in the library folder.
 - `problems`: What is missing, or does not fit together, in words. Empty: it can be used as it is.
 - `symbol` (can be set): The name of its symbol. Takes a dictionary like a symbol file as well.
 - `value` (can be set): What a placed one gets as its value.

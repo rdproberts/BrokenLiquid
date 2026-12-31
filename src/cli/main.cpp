@@ -18,6 +18,8 @@
 #include "drawing/AutoDrawing.h"
 #include "drawing/DrawingDocument.h"
 #include "drawing/Output.h"
+#include "electrical/Reports.h"
+#include "electrical/WiringDocument.h"
 #include "kernel/Export.h"
 #include "kernel/ShapeInfo.h"
 #include "kernel/StepAssembly.h"
@@ -55,6 +57,8 @@ const char* const kHelp = R"(BrokenLiquid from the command line
   blcli drawing <model> <out>   Makes a drawing of a part or assembly: .pdf, .dxf, .svg, .png or .bldraw
       --standard <s>            ISO (default) or ANSI
       --sheet <paper>           A4 to A0, "ANSI A" to "ANSI E"; without it, the one that fits
+  blcli report <project.blelec> <name> --csv <out.csv>
+                                Write a preset or saved wiring report.
   blcli gerber <files> [--picture out.png]
                                 List Gerber and drill layers. Save a true-size PNG or SVG.
   blcli massprops <file>        Volume, area, mass and centre of mass
@@ -539,6 +543,27 @@ int main(int argc, char* argv[]) {
         return 0;
     }
     const QString verb = arguments.takeFirst();
+    if (verb == QLatin1String("report")) {
+        QCommandLineParser parser;
+        parser.addOption({QStringLiteral("csv"), QStringLiteral("Write a wiring report."), QStringLiteral("path")});
+        if (!parser.parse(QStringList{"blcli"} + arguments)) return wrongUse(parser.errorText());
+        const auto args = parser.positionalArguments();
+        const auto out = parser.value("csv");
+        if (args.size() != 2 || out.isEmpty()) return wrongUse("Use report project.blelec wires --csv out.csv");
+        if (QFileInfo(args[0]) == QFileInfo(out)) return wrongUse("Choose a separate CSV file.");
+        bl::python::HeadlessHost host;
+        QString error;
+        auto* d = qobject_cast<bl::electrical::WiringDocument*>(host.open(QFileInfo(args[0]).absoluteFilePath(), &error));
+        if (!d) return failed(error.isEmpty() ? QStringLiteral("Choose a wiring project.") : error);
+        try {
+            const auto& p = d->project();
+            const auto spec = reportSpec(p, args[1]);
+            bl::electrical::writeReport(reportRows(p, spec, cutLengths(p, host.cache(), {})), out);
+            return 0;
+        } catch (const std::exception& e) {
+            return failed(QString::fromUtf8(e.what()));
+        }
+    }
     if (verb == QLatin1String("gerber")) {
         QCommandLineParser parser;
         parser.addOption({QStringLiteral("picture"), QStringLiteral("Save the visible layers."), QStringLiteral("path")});

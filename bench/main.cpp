@@ -27,6 +27,7 @@
 #include "spikes/flatten/Fixtures.h"
 #include "drawing/HarnessView.h"
 #include "bench/ProjectFixture.h"
+#include "electrical/Reports.h"
 #include "electrical/WiringDocument.h"
 #include "electrical/ConnectionTable.h"
 #include "electrical/HarnessText.h"

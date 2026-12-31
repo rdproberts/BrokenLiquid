@@ -11,6 +11,7 @@
 #include "doc/Document.h"
 #include "drawing/DrawingDocument.h"
 #include "ui/electrical/ConnectorTools.h"
+#include "ui/electrical/ReportPanel.h"
 
 #include <QTimer>
 #include <QTableView>
@@ -42,7 +43,12 @@ WiringDocument* wiring(DocumentView* view) {
 }
 
 QWidget* wiringPage(doc::DocumentBase* base, QWidget* parent) {
-    return connectionGrid(*static_cast<WiringDocument*>(base), parent);
+    auto& project = *static_cast<WiringDocument*>(base);
+    auto* tabs = new QTabWidget(parent);
+    tabs->setObjectName("wiringPages");
+    tabs->addTab(connectionGrid(project, tabs), QObject::tr("Connections"));
+    tabs->addTab(reportPanel(project, tabs), QObject::tr("Reports"));
+    return tabs;
 }
 
 class WiringTree : public QSplitter {
@@ -187,7 +193,7 @@ void MainWindow::runConnectionTableDemo(bool previewImport) {
         return;
     }
     d->transact(tr("Import connections"), [&](Project& p) { p = result.project; return true; });
-    auto* view = activeView()->findChild<QTableView*>();
+    auto* view = activeView()->findChild<QTableView*>("connectionGrid");
     if (view && view->model()) {
         auto* grid = view->model();
         grid->setData(grid->index(0, table::Colour), QStringLiteral("bad colour"));
@@ -225,6 +231,10 @@ void MainWindow::registerElectrical() {
     m_registry->add({"electrical.harness", tr("Harness"), tr("Match devices and show wires in the assembly (Preview)"), "route-cable"},
                     [this] { showHarnessPanel(); });
     registerDocumentView(kElectricalType, {wiringPage, {}, {}, {}});
+    m_registry->add({"electrical.reports", tr("Reports"), tr("View parts and wiring tables or export a report"), "new-electrical"}, [this] {
+        if (wiring(activeView()))
+            if (auto* tabs = activeView()->findChild<QTabWidget*>("wiringPages")) tabs->setCurrentIndex(1);
+    });
     m_registry->add({"file.new.electrical", tr("New Wiring Project"), tr("Start a wiring project (preview)"), "new-electrical"},
                     [this] {
         addDocument(python::newDocument(kElectricalType, nextTitle(kElectricalType), newDocumentUnits(), *m_partCache));
@@ -314,7 +324,7 @@ void MainWindow::showElectrical() {
     auto* create = m_registry->action(QStringLiteral("file.new.electrical"));
     const bool changed = create->isVisible() != offer;
     create->setVisible(offer);
-    for (const auto& id : {"electrical.device", "electrical.link"}) {
+    for (const auto& id : {"electrical.device", "electrical.link", "electrical.reports"}) {
         auto* a = m_registry->action(QLatin1String(id));
         a->setVisible(offer);
         a->setEnabled(d != nullptr);
@@ -323,7 +333,7 @@ void MainWindow::showElectrical() {
     if (changed) refreshCommandSearch();
     if (connectors && m_electricalTab < 0) {
         m_electricalTab = m_commandBar->addTab(tr("Electrical"));
-        m_commandBar->addGroup(m_electricalTab, {"file.new.electrical", "electrical.device", "electrical.link"});
+        m_commandBar->addGroup(m_electricalTab, {"file.new.electrical", "electrical.device", "electrical.link", "electrical.reports"});
         m_commandBar->addGroup(m_electricalTab, {"electrical.harness", "electrical.route", "electrical.symbol"});
         m_commandBar->addGroup(m_electricalTab, {"electrical.data", "electrical.insert", "electrical.plug"});
     }

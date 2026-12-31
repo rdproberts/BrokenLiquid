@@ -1,4 +1,5 @@
 #include "electrical/Project.h"
+#include "electrical/Reports.h"
 #include "doc/RouteFile.h"
 
 #include "electrical/Json.h"
@@ -172,6 +173,14 @@ nlohmann::json toJson(const Project& p) {
     j["units"] = {{"system", units::systemName(p.units.system)}, {"decimals", p.units.decimals},
                   {"angleDecimals", p.units.angleDecimals}};
     if (p.cuts != route::CutOptions{}) j["cuts"] = doc::cutJson(p.cuts);
+    for (const auto& [name, spec] : p.reports.asKeyValueRange()) {
+        const auto words = [](const auto& values) {
+            return list(values, [](const QString& s) { return text(s); });
+        };
+        j["reports"].push_back({{"name", text(name)}, {"source", text(spec.source)}, {"columns", words(spec.columns)},
+                                {"order", words(spec.order)}, {"groups", words(spec.groups)}, {"sums", words(spec.sums)},
+                                {"filter", text(spec.filter)}, {"pageRows", spec.pageRows}});
+    }
     j["symbols"] = list(p.symbols, [](const Symbol& s) { return toJson(s); });
     j["wireTypes"] = list(p.types.wires, wireType);
     j["cableTypes"] = list(p.types.cables, cableType);
@@ -212,6 +221,11 @@ Project projectFrom(const nlohmann::json& j) {
     if (integer(need(j, "schema")) != schema) refuse("This wiring project uses an unknown schema.");
     Project p;
     if (j.contains("cuts")) p.cuts = doc::readCut(j.at("cuts"));
+    each(j, "reports", [&](const json& r) {
+        saveReport(p, string(r, "name"), {string(r, "source"), strings(r, "columns"), strings(r, "order"),
+                                         strings(r, "groups"), strings(r, "sums"), string(r, "filter"),
+                                         value(r, "pageRows", 30)});
+    });
     if (j.contains("units")) {
         const auto& u = j.at("units");
         p.units.system = units::systemFromName(value<std::string>(u, "system", "mm")).value_or(UnitSystem::Millimetre);

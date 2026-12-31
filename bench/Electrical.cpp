@@ -461,6 +461,16 @@ add("electrical.read-harness", "Read the text of 5,000 connections", [](Run& r) 
             "The harness has lost connections");
 });
 
+add("electrical.reports", "Build all reports for 5,000 wires", [](Run& r) {
+    const auto project = bench::wiringProject();
+    size_t lines = 0;
+    r.time([&] {
+        for (const auto& name : electrical::presets())
+            lines += electrical::reportRows(project, reportSpec(project, name), {}).size();
+    });
+    r.check(lines == 15409, "Expected every device, wire and terminal, the stock rows and seven headings");
+});
+
 add("electrical.import-connections", "Import a table of 5,000 wires", [](Run& r) {
     const auto csv = electrical::table::csvOf(bench::wiringProject());
     electrical::table::Preview result;

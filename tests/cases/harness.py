@@ -27,6 +27,11 @@ def case_harness():
     refused(lambda: e.harness("Missing", ["bad"]))
     first = e.harness("Left")
     assert len(e.unrouted) == 5
+    e.save_report("Cut list", "wires", columns=["Wire", "Length"], filter="Harness=Left")
+    assert e.report("Cut list")[1:] == [[f"W{i}", "105.00 mm"] for i in range(1, 6)]
+    first.close()
+    assert e.report("Cut list")[1] == ["W1", "105.00 mm"]
+    first = bl.open(FOLDER + "Left.blpart")
     second = e.harness("Right")
     assert e.unrouted == ["W10"]
     assert sorted(r["part_number"] for r in a.bom()) == ["J1", "J2", "Left", "Right"]
@@ -71,6 +76,7 @@ def case_harness():
         f.write("Wire,Harness,Colour\nW4,Right,RD\n")
     e.import_connections(path)
     assert not e.harness_current(first) and not e.harness_current(second)
+    assert all(not row[1] for row in e.report("Cut list")[1:])
     assert e.unrouted == ["W4", "W10"]
     e.update_harness(first)
     assert e.harness_current(first)
