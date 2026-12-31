@@ -84,6 +84,23 @@ HoleList holesIn(const DrawingModel& model, const View& view, const PartStudy& s
         }
         place->radius = std::max(place->radius, line.curve.radius);
     }
+    // A part stands on the holes for its leads, and hides them. They are drilled all the same.
+    if (std::ranges::any_of(view.part->bodies, [&](const doc::Body& b) { return b.visible && view.part->isFitted(b); })) {
+        const auto axis = static_cast<size_t>(k);
+        for (size_t i = 0; i < study.rounds.size(); ++i) {
+            const Round& r = study.rounds[i];
+            const bool open = s.sign[2] > 0.0 ? r.to > study.high[axis] - tolerance : r.from < study.low[axis] + tolerance;
+            if (r.k == k && open && r.hole && r.full() && !r.blend && !r.swept && seen.insert(static_cast<int>(i)).second) {
+                const P2 at = inView(s, r.at);
+                Place* place = placeAt(at);
+                if (!place) {
+                    place = &places.emplace_back();
+                    place->at = at;
+                }
+                place->radius = std::max(place->radius, r.radius);
+            }
+        }
+    }
     for (size_t i = 0; i < study.rounds.size(); ++i) {
         const Round& r = study.rounds[i];
         if (r.k == k && r.hole && r.full() && !r.blend && !r.swept) {
@@ -92,7 +109,7 @@ HoleList holesIn(const DrawingModel& model, const View& view, const PartStudy& s
             }
         }
     }
-    const std::vector<kernel::NamedShape> bodies = visibleBodies(*view.part);
+    const std::vector<kernel::NamedShape> bodies = visibleBodies(*view.part, false); // a pin in a hole does not close it
     std::map<std::array<double, 3>, QString> known; // what a plain hole of this radius from here to there is called
     for (Place& place : places) {
         // As the feature that drilled or threaded it says, else as it is found.

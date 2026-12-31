@@ -6,9 +6,9 @@
 
 namespace bl::ui {
 
-AreaBlocks boardAreaBlocks(const doc::PartModel& model) {
+AreaBlocks boardAreaBlocks(const doc::PartModel& model, bool ofDesigns) {
     AreaBlocks blocks;
-    if (!model.boardCount) return blocks;
+    if (!model.boardCount || (!ofDesigns && !model.prints.empty())) return blocks;
     for (const auto& f : model.features) {
         if (!f.board || !f.board->showAreas || f.board->areas.empty() || f.suppressed) continue;
         const auto* plate = model.body(f.body);

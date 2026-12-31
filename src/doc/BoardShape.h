@@ -1,12 +1,15 @@
 #pragma once
 
+#include "kernel/Naming.h"
 #include "planar/Point.h"
 
 #include <TopoDS_Shape.hxx>
+#include <QColor>
 #include <QUuid>
 
 #include <cstdint>
 #include <map>
+#include <memory>
 #include <optional>
 #include <string>
 #include <vector>
@@ -50,10 +53,12 @@ struct BoardShape {
         bool plated = false;
         std::string sourceId, reference; // name stays fixed if the reference changes
         std::string owner; // the part it belongs to, by its id in the file or its reference; "via"; empty: a fixing hole
+        bool operator==(const Hole&) const = default;
     };
     struct Pin {
         std::string number, signal;
         Point at; // local to the placement
+        bool operator==(const Pin&) const = default;
     };
     struct Placement {
         std::string reference, value;
@@ -69,6 +74,7 @@ struct BoardShape {
         Loop profile; // IDF package outline, in local coordinates
         int64_t offset = 0; // from the plate to the base of the package
         const std::string& identity() const { return key.empty() ? reference : key; }
+        bool operator==(const Placement&) const = default;
     };
     struct Area {
         Loop boundary;
@@ -93,12 +99,36 @@ struct BoardShape {
     // Its face roles are in traversal order. Hole indices take their names after matching.
     std::vector<std::string> plateFaces;
     bool showAreas = true;
+
+    // What the live board of a design has besides (board/SolidBoard.h). It is worked out from the design each time and never
+    // written to a part file.
+    struct Body { // a solid that placements with its name share, in local millimetres
+        kernel::NamedShape shape; // the names follow the part's: "/Body/Top", or "" for the part itself
+        std::optional<QColor> color;
+        std::vector<std::pair<std::string, QColor>> faces; // those that differ, by these names
+    };
+    std::map<std::string, std::shared_ptr<const Body>> bodies;
+    struct Finish { // colours of the plate
+        QColor top, bottom, edge, plated;
+        bool operator==(const Finish&) const = default;
+    };
+    std::optional<Finish> finish;
+    struct Item { // of the parts list: what is bought for the board, alike parts together
+        std::string number, description, value, kind, maker;
+        std::vector<std::string> references;
+        bool operator==(const Item&) const = default;
+    };
+    std::vector<Item> items;
+    std::vector<std::string> notes; // worth knowing, and nothing wrong
+    std::string remark;             // what somebody should look at: the feature gets a warning
+    bool withoutPlate = false;      // there is none yet, and the parts are shown alone
 };
 
 struct Feature;
 struct BuildState;
 QUuid boardPartId(const QUuid& feature, const std::string& reference);
-void buildBoard(Feature& feature, BuildState& state);
+// `before`: the same feature as it was built last. The plate and the parts that did not change are taken over from it.
+void buildBoard(Feature& feature, BuildState& state, const Feature* before = nullptr);
 TopoDS_Shape boardPrism(const BoardShape::Loop& boundary, int64_t height);
 
 } // namespace bl::doc

@@ -229,7 +229,7 @@ void MainWindow::runBoardAreasDemo() {
     board::editAreas(*part, id, edits, true);
     m_registry->trigger("view.fit");
     spdlog::info("demo board-keep-outs: {} parts, {} areas, {} blocks", snapshot->placements.size(),
-                 edits.size(), boardAreaBlocks(part->model()).size());
+                 edits.size(), boardAreaBlocks(part->model(), false).size());
 }
 
 } // namespace bl::ui

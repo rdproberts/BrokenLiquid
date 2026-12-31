@@ -120,6 +120,9 @@ doc::PartModel asPart(const AssemblyModel& model, bool shown) {
                 thread.axis.Transform(at.Transformation());
                 out.threads.push_back(std::move(thread));
             }
+            for (const auto& [print, own] : part.prints) {
+                out.prints.push_back({print, at.Transformation() * own});
+            }
         }
     }
     return out;

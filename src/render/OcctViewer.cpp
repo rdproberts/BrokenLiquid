@@ -682,6 +682,11 @@ void OcctViewer::display(const Handle(AIS_InteractiveObject)& object, bool fit) 
     redraw();
 }
 
+void OcctViewer::displayPlain(const Handle(AIS_InteractiveObject)& object) {
+    const bool shaded = m_style == DisplayStyle::ShadedWithEdges || m_style == DisplayStyle::Shaded;
+    m_context->Display(object, shaded ? AIS_Shaded : AIS_WireFrame, -1, false);
+}
+
 void OcctViewer::remove(const Handle(AIS_InteractiveObject)& object) {
     m_context->Remove(object, false);
     std::erase(m_overlays, object);

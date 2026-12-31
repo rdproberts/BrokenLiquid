@@ -232,6 +232,42 @@ kernel::NamedShape placed(const kernel::NamedShape& local, const BoardShape::Pla
     return result;
 }
 
+// What placed() was given: a shape that had no place of its own.
+kernel::NamedShape unplaced(const kernel::NamedShape& shape, std::size_t prefix) {
+    const TopLoc_Location back = shape.shape.Location().Inverted();
+    kernel::NamedShape local;
+    local.shape = shape.shape.Moved(back);
+    for (const auto& [face, name] : shape.faces) {
+        local.add(TopoDS::Face(face.Moved(back)), name.substr(prefix));
+    }
+    return local;
+}
+bool isBox(const BoardShape& board, const BoardShape::Placement& p) {
+    return p.profile.empty() && !board.bodies.contains(p.body) && !board.models.contains(p.body);
+}
+
+// Whether the plate of one is that of the other. Names are part of it: the faces have them.
+bool samePlate(const BoardShape& a, const BoardShape& b) {
+    const auto model = [](const BoardShape& s) { return s.plateFaces.empty() ? TopoDS_Shape() : s.models.at("plate"); };
+    return a.thickness == b.thickness && a.outline == b.outline && a.cutouts == b.cutouts && a.holes == b.holes &&
+           a.plateFaces == b.plateFaces && model(a).IsEqual(model(b)) && a.withoutPlate == b.withoutPlate;
+}
+
+// Whether a part stands as it stood, with the same body.
+bool samePart(const BoardShape& a, const BoardShape::Placement& p, const BoardShape& b, const BoardShape::Placement& q) {
+    const auto body = [](const BoardShape& s, const std::string& name) {
+        const auto it = s.bodies.find(name);
+        return it == s.bodies.end() ? nullptr : it->second.get();
+    };
+    const auto model = [](const BoardShape& s, const std::string& name) {
+        const auto it = s.models.find(name);
+        return it == s.models.end() ? TopoDS_Shape() : it->second;
+    };
+    return p.at == q.at && p.angle == q.angle && p.bottom == q.bottom && p.offset == q.offset && p.height == q.height && p.low == q.low &&
+           p.high == q.high && p.body == q.body && p.profile == q.profile && p.key == q.key && p.identity() == q.identity() &&
+           (p.bottom || a.thickness == b.thickness) && body(a, p.body) == body(b, q.body) && model(a, p.body).IsEqual(model(b, q.body));
+}
+
 } // namespace
 
 QUuid boardPartId(const QUuid& feature, const std::string& reference) {
@@ -245,7 +281,7 @@ TopoDS_Shape boardPrism(const BoardShape::Loop& boundary, int64_t height) {
     return Profile{}.plate(blank, "").shape;
 }
 
-void buildBoard(Feature& f, BuildState& state) {
+void buildBoard(Feature& f, BuildState& state, const Feature* before) {
     require(bool(f.board), QObject::tr("Supply an outline and thickness for the board."));
     const BoardShape& board = *f.board;
     if (f.body.isNull()) f.body = QUuid::createUuid();
@@ -255,8 +291,24 @@ void buildBoard(Feature& f, BuildState& state) {
                     TopExp_Explorer(solid, TopAbs_SOLID).More(),
                 QObject::tr("Give each board model a name without ^ and a solid body."));
     }
+    const bool known = before && before->board && before->after && before->id == f.id && before->body == f.body &&
+                       (before->state == FeatureState::Ok || before->state == FeatureState::Warning);
+    std::map<QUuid, const BuiltBody*> made;
+    std::map<std::string_view, const BoardShape::Placement*> stood;
+    if (known) {
+        for (const auto& body : before->after->bodies) {
+            if (body.creator == f.id) made.emplace(body.id, &body);
+        }
+        for (const auto& p : before->board->placements) stood.emplace(p.identity(), &p);
+    }
     Profile profile;
-    if (board.plateFaces.empty()) {
+    const auto old = made.find(f.body);
+    if (board.withoutPlate) {
+        // only the parts
+    } else if (old != made.end() && samePlate(board, *before->board)) {
+        state.bodies.push_back(*old->second);
+        for (const auto& hole : board.holes) profile.reserve(hole.name);
+    } else if (board.plateFaces.empty()) {
         state.bodies.push_back({f.body, f.id, profile.plate(board, key)});
     } else {
         kernel::NamedShape plate;
@@ -270,14 +322,40 @@ void buildBoard(Feature& f, BuildState& state) {
         require(index == board.plateFaces.size(), QObject::tr("Check the stored faces of the board plate."));
         state.bodies.push_back({f.body, f.id, std::move(plate)});
     }
-    state.bodies.back().color = QColor(0x2f, 0x7d, 0x55);
+    if (!board.withoutPlate) {
+        auto& plate = state.bodies.back();
+        plate.color = board.finish ? board.finish->edge : QColor(0x2f, 0x7d, 0x55);
+        plate.faceColors.clear();
+        if (board.finish) {
+            const auto paint = [&](const std::string& role, const QColor& color) {
+                if (color != board.finish->edge) plate.faceColors.emplace_back(kernel::FaceRef{key + role, {}}, color);
+            };
+            paint("top", board.finish->top);
+            paint("bottom", board.finish->bottom);
+            for (const auto& hole : board.holes) {
+                if (hole.plated) paint(hole.name, board.finish->plated);
+            }
+        }
+    }
     std::map<std::tuple<planar::Point, planar::Point, int64_t>, kernel::NamedShape> boxes;
     std::map<std::string, kernel::NamedShape> models;
     for (const auto& p : board.placements) {
         profile.reserve(p.identity());
+        const QUuid id = boardPartId(f.id, p.identity());
+        if (const auto was = stood.find(p.identity()); was != stood.end() && samePart(board, p, *before->board, *was->second)) {
+            if (const auto body = made.find(id); body != made.end()) {
+                state.bodies.push_back(*body->second);
+                state.bodies.back().pieceName = QString::fromStdString(p.reference);
+                continue;
+            }
+        }
         const kernel::NamedShape* local;
         std::optional<QColor> color;
-        if (!p.profile.empty()) {
+        const auto shared = board.bodies.find(p.body);
+        if (shared != board.bodies.end()) {
+            local = &shared->second->shape;
+            color = shared->second->color;
+        } else if (!p.profile.empty()) {
             auto& shape = models[p.body];
             if (shape.isNull()) shape = kernel::namedImport(boardPrism(p.profile, p.height - p.offset), "/package");
             local = &shape;
@@ -289,13 +367,28 @@ void buildBoard(Feature& f, BuildState& state) {
             local = &shape;
         } else {
             auto& shape = boxes[{p.low, p.high, p.height}];
+            for (auto was = stood.begin(); shape.isNull() && was != stood.end(); ++was) { // or the parts that stay would not share it
+                const auto& q = *was->second;
+                const auto body = made.find(boardPartId(f.id, q.identity()));
+                if (body != made.end() && isBox(*before->board, q) && q.low == p.low && q.high == p.high && q.height == p.height) {
+                    shape = unplaced(body->second->shape, (key + q.identity()).size());
+                }
+            }
             if (shape.isNull()) shape = box(p);
             local = &shape;
             color = QColor(0x3c, 0x41, 0x49);
         }
-        state.bodies.push_back({boardPartId(f.id, p.identity()), f.id, placed(*local, p, toMm(board.thickness), key),
-                                QString::fromStdString(p.reference)});
+        state.bodies.push_back({id, f.id, placed(*local, p, toMm(board.thickness), key), QString::fromStdString(p.reference)});
         state.bodies.back().color = color;
+        if (shared != board.bodies.end()) {
+            for (const auto& [name, own] : shared->second->faces) {
+                state.bodies.back().faceColors.emplace_back(kernel::FaceRef{key + p.identity() + name, {}}, own);
+            }
+        }
+    }
+    if (!board.remark.empty()) {
+        f.state = FeatureState::Warning;
+        f.message = QString::fromStdString(board.remark);
     }
 }
 

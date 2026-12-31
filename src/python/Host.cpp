@@ -8,6 +8,7 @@
 #include "board/CopperFill.h"
 #include "board/PageEdit.h"
 #include "board/DesignFile.h"
+#include "board/SolidBoard.h"
 #include "doc/Document.h"
 #include "doc/PartExchange.h"
 #include "doc/PartFile.h"
@@ -192,6 +193,14 @@ doc::DocumentTypes& documentTypes() {
                 return d.revision() * 2 + static_cast<const board::BoardDocument&>(d).previewing();
             },
             true, true});
+        // In assemblies and drawings a board is a part.
+        assembly::addPartReader({QLatin1String(board::kDesignExtension), tr("Circuit Board"), QStringLiteral("tree-board"),
+                                 [](const QString& path, QString& error) {
+                                     board::LoadedSolid loaded = board::loadSolid(path);
+                                     error = loaded.error;
+                                     return loaded.part;
+                                 },
+                                 board::designFileId});
         result.add(electrical::wiringKind());
         return result;
     }();

@@ -706,11 +706,14 @@ bool autoDrawing(DrawingModel& model, Sheet& sheet, const QString& file, assembl
     }
     const bool assembly = entry.assembly != nullptr;
     const PartStudy study = assembly ? PartStudy{} : PartStudy::of(*entry.part);
+    const auto& features = entry.part->features;
+    const bool board = !assembly && !features.empty() && std::ranges::all_of(features, [](const doc::Feature& f) { return f.board != nullptr; });
+    const bool crowded = assembly || board; // too much behind one another to read hidden lines
 
     Front front;
     if (options.front) {
         front.orientation = *options.front;
-    } else if (!assembly) {
+    } else if (!assembly && !board) { // of a board always its top, as in the layout
         front = chooseFront(*entry.part, study);
     }
     Layout layout;
@@ -721,13 +724,13 @@ bool autoDrawing(DrawingModel& model, Sheet& sheet, const QString& file, assembl
     View base = modelView(file, front.orientation);
     base.turns = front.turns;
     base.tangentLines = false;
-    if (assembly) {
-        base.hiddenLines = false; // too many behind one another to read
+    if (crowded) {
+        base.hiddenLines = false;
     }
     layout.front = addView(model, sheet, std::move(base));
     View across = projected(layout.front, model.firstAngle ? Side::Below : Side::Above);
     View beside = projected(layout.front, Side::Right);
-    across.hiddenLines = beside.hiddenLines = !assembly;
+    across.hiddenLines = beside.hiddenLines = !crowded;
     layout.across = addView(model, sheet, std::move(across));
     layout.beside = addView(model, sheet, std::move(beside));
     if (options.isometric) {
@@ -742,7 +745,7 @@ bool autoDrawing(DrawingModel& model, Sheet& sheet, const QString& file, assembl
         removeItems(model, {id});
         id = {};
     };
-    if (options.section && !assembly) {
+    if (options.section && !crowded) {
         if (const std::optional<Cut> cut = chooseCut(sheet, *sheet.view(layout.front), study, model.firstAngle)) {
             View section;
             section.kind = ViewKind::Section;
@@ -791,8 +794,9 @@ bool autoDrawing(DrawingModel& model, Sheet& sheet, const QString& file, assembl
     }
     std::vector<QUuid> added;
     QUuid holes;
-    if (options.dimensions && !assembly) {
-        // Many different holes: a table of them, instead of leaders and chains across each other.
+    // Many different holes: a table of them, instead of leaders and chains across each other. In a circuit board that would list
+    // those for the leads of its parts too, hundreds of them.
+    if (options.dimensions && !assembly && std::ranges::none_of(study.rounds, &Round::lead)) {
         for (const QUuid& id : {layout.front, layout.across, layout.beside}) {
             const View* v = sheet.view(id);
             if (holes.isNull() && v && wantsHoleTable(*v, holesIn(model, *v, study))) {

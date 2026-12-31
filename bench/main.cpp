@@ -52,6 +52,7 @@
 #include "board/PackageForm.h"
 #include "board/PartsTable.h"
 #include "bench/PackageFixture.h"
+#include "bench/SolidFixture.h"
 #include "bench/LibraryFixture.h"
 #include "bench/OutputFixture.h"
 #include "bench/PartsFixture.h"

@@ -1457,6 +1457,9 @@ void defineAssembly(py::module_& m) {
         .def_property_readonly("board_parts", [](const PyComponent& c) {
             return c.get().part ? boardParts(c.part()) : py::list();
         }, "Board placements, including pin numbers and nets.")
+        .def("board_faces", [](const PyComponent& c, const std::string& name, const py::kwargs& kwargs) {
+            return boardFaces(c.assembly, c.id, c.part(), c.get().placement.trsf(), name, filterOf(kwargs, c.assembly.get().units()));
+        }, "name"_a, kBoardFacesHelp)
         .def_property_readonly("board_part", [](const PyComponent& c) {
             return boardDocument(c.assembly, c.id);
         }, "Open the linked board part to undo, redo or save its edits.")
@@ -2336,10 +2339,9 @@ void defineAssembly(py::module_& m) {
         }, "id"_a, "Remove an item without a file by its id in bom_items.")
         .def(
             "bom",
-            [](const PyAssembly& a, bool partsOnly, bool weigh) {
+            [](const PyAssembly& a, bool partsOnly, bool weigh, bool boardParts) {
                 py::list rows;
-                for (const assembly::BomItem& item : assembly::billOfMaterials(
-                         a.assembly().model(), partsOnly ? assembly::BomKind::PartsOnly : assembly::BomKind::TopLevel, weigh)) {
+                for (const assembly::BomItem& item : assembly::billOfMaterials(a.assembly().model(), bomKind(partsOnly, boardParts), weigh)) {
                     py::dict row;
                     row["number"] = item.number;
                     row["part_number"] = u8(item.partNumber);
@@ -2356,9 +2358,11 @@ void defineAssembly(py::module_& m) {
                 }
                 return rows;
             },
-            "parts_only"_a = false, "weigh"_a = true, "The bill of materials: a list of dictionaries (the mass of one in g, None without a material or with weigh=False). Each "
+            "parts_only"_a = false, "weigh"_a = true, "board_parts"_a = false,
+             "The bill of materials: a list of dictionaries (the mass of one in g, None without a material or with weigh=False). Each "
              "configuration of a part has its own row. Quantity is in pieces or mm as given by unit. "
-             "Cuts are individual lengths in mm.")
+             "Cuts are individual lengths in mm. A circuit board is one row; board_parts=True lists parts only, and what is fitted "
+             "on each board after it, with the references in the note.")
         .def(
             "interference",
             [](const PyAssembly& a, const py::object& clearance, const py::object& components,

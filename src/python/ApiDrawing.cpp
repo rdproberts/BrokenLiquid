@@ -1,4 +1,5 @@
 #include "python/Api.h"
+#include "python/ApiBoardShape.h"
 
 #include "drawing/Annotations.h"
 #include "drawing/Arrange.h"
@@ -939,19 +940,20 @@ void defineDrawing(py::module_& m) {
             "text"_a, "at"_a, "height"_a = 0.0, "Writes a text on the sheet; height 0: the standard's.")
         .def(
             "bom",
-            [](const PyDrawing& d, const PyView& view, bool partsOnly) {
+            [](const PyDrawing& d, const PyView& view, bool partsOnly, bool boardParts) {
                 view.get();
                 bool done = false;
                 change(d, QStringLiteral("Bill of Materials"), [&](drawing::DrawingModel& m) {
                     done = !drawing::addBom(m, *m.sheetOf(view.id), view.id,
-                                            partsOnly ? assembly::BomKind::PartsOnly : assembly::BomKind::TopLevel)
+                                            bomKind(partsOnly, boardParts))
                                 .isNull();
                 });
                 if (!done) {
                     throw Error("Choose a view of an assembly or a frame.");
                 }
             },
-            "view"_a, "parts_only"_a = false, "Add an assembly bill of materials or a structural cut list for a part view.")
+            "view"_a, "parts_only"_a = false, "board_parts"_a = false,
+            "Add an assembly bill of materials or a structural cut list for a part view. board_parts=True: as for Assembly.bom().")
         .def(
             "hole_table",
             [](const PyDrawing& d, const PyView& view) {

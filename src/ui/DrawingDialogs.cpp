@@ -1,4 +1,5 @@
 #include "ui/DrawingDialogs.h"
+#include "ui/board/ComponentFiles.h"
 
 #include "core/Paths.h"
 #include "drawing/DrawingFile.h"
@@ -107,7 +108,7 @@ NewDrawingDialog::NewDrawingDialog(const std::vector<Model>& models, DraftingSta
     connect(browse, &QPushButton::clicked, this, [this] {
         const QString at = m_model->currentData().toString();
         const QString path = QFileDialog::getOpenFileName(this, tr("Part or Assembly"), at.isEmpty() ? QString() : QFileInfo(at).absolutePath(),
-                                                          tr("Parts and assemblies (*.blpart *.blasm)"));
+                                                          modelFilter());
         if (!path.isEmpty()) {
             m_model->insertItem(0, QFileInfo(path).fileName(), QFileInfo(path).absoluteFilePath());
             m_model->setItemData(0, QDir::toNativeSeparators(path), Qt::ToolTipRole);

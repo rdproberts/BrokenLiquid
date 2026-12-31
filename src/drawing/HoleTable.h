@@ -20,7 +20,7 @@ struct HoleList {
     std::vector<int> rounds;       // the holes, as in the PartStudy
 };
 
-// The holes a view shows; none if it is not square to the part, or shows an assembly or a flat pattern.
+// The holes a view shows, and those of a circuit board that a part stands on; none if it is not square to the part, or shows an assembly or a flat pattern.
 HoleList holesIn(const DrawingModel& model, const View& view, const PartStudy& study);
 
 // Fills in the rows and tags of a hole table again if its model changed.

@@ -35,6 +35,42 @@ reported. The input carries plating, pin signals and space reservations for late
 tools. These have no material volume. The snapshot is a copy, never another
 editable layout. A later file link owns change detection and reload.
 
+## The live board of a design
+
+A design in our own format is no snapshot. `board::SolidBoard` works out a part with one Board feature from the design each
+time and never stores it. The part takes over from the one before what has not changed: a body is made again only when its
+placement or its shape differs, and the plate only when the outline or a hole does. After one of 500 parts has moved,
+everything else is the same object in memory, so the 3D view changes one thing.
+
+The Board feature and the plate have the same id in every design. A part is called by the id of its component, so another
+reference, value or place takes no mate off it. The assembly is then told of a missing part in words, as nobody knows a part
+by its id. A footprint that is only a hole gives a hole that is called by its component. Holes of the outline keep the names
+they have there.
+
+The bodies of packages and models are made once for each kind and shared through `BoardShape::bodies`. A design turns parts on
+the bottom over left to right, while the Board feature turns them over about X. Half a turn lies between the two.
+
+Copper, openings in the solder mask and print are flat shapes a hundredth of a millimetre above the faces
+(`doc/BoardPrint.h`, `board/SolidPrint.h`). They belong to the part but are no bodies: nothing picks, measures, weighs, cuts,
+draws or exports them, and they are worked out only when a view shows them. Pictures laid on the faces were measured against
+them, on a board of 272 x 284 mm with 500 parts and 20,000 tracks:
+
+| | The first time | After one track has changed | Memory | Finest detail |
+|---|---|---|---|---|
+| Flat shapes, 1.0 million triangles | 1.0 s | 0.12 s | 51 MB on the graphics card | the shape itself |
+| Pictures of 4096 pixels, both sides | 1.3 s | 0.6 s for its side | 129 MB | 0.07 mm |
+| Pictures of 8192 pixels, both sides | 2.9 s | 1.4 s for its side | 514 MB | 0.035 mm |
+
+So the shapes are used. They stay sharp however close one looks, a section plane cuts them, and holes need no care of their
+own. The benchmark `board.solid-print` watches over their time.
+
+**An assembly takes a design as it takes a part.** `assembly::PartReader` says how a file of another kind becomes a part, and
+`PartCache` asks it. Everything that works with components goes through that cache: mates, patterns, interference, sections,
+parts lists, drawings, sub-assemblies, packing. None of it knows about boards. The reader is registered with the document
+types, because the library for assemblies does not know the one for boards. A board shows its file as last saved, as a part does.
+
+The board itself is what somebody edits. Its 3D page and `board.solid` in Python show the part and refuse to change it.
+
 ## Board reload trial
 
 The test `BoardShape.Reload` uses the two revisions in

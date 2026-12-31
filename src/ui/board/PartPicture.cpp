@@ -1,16 +1,13 @@
 #include "ui/board/PartPicture.h"
 
+#include "board/BodyModel.h"
 #include "board/PackageForm.h"
 #include "doc/Rendering.h"
 #include "drawing/Output.h"
-#include "kernel/Import.h"
 #include "kernel/Thumbnail.h"
 
-#include <QFile>
 #include <QPainter>
 #include <QPainterPath>
-#include <QTemporaryDir>
-
 
 #include <algorithm>
 #include <cmath>
@@ -143,18 +140,11 @@ QImage bodyPicture(const WholePart& whole, const QString& footprint, int size) {
                 item.color = {c[0], c[1], c[2]};
             }
         } else if (const auto model = whole.models.constFind(choice->model); model != whole.models.cend()) {
-            QTemporaryDir folder; // what reads models reads files
-            const QString path = folder.filePath(choice->model);
-            QFile file(path);
-            if (!file.open(QIODevice::WriteOnly) || file.write(*model) != model->size()) {
-                return {};
-            }
-            file.close();
-            if (!kernel::importFormatFor(path.toStdWString())) {
-                return {};
-            }
-            for (const kernel::ImportedRoot& root : kernel::importFile(path.toStdWString()).roots) {
-                items.push_back({.shape = root.shape});
+            for (const ModelPiece& piece : modelPieces(choice->model, *model)) {
+                kernel::ThumbnailItem& item = items.emplace_back();
+                item.shape = piece.shape;
+                item.color = piece.colors.all.value_or(item.color);
+                item.faces = piece.colors.faces;
             }
         }
         const std::vector<std::uint8_t> pixels = kernel::drawThumbnail(items, size, {.eye = {-0.6, -1.0, 0.8}, .up = {0, 0, 1}});

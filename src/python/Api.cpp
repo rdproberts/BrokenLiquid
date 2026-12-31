@@ -3,6 +3,7 @@
 
 #include "assembly/AssemblyDocument.h"
 #include "bl/Version.h"
+#include "board/SolidDocument.h"
 #include "doc/EdgeProjection.h"
 #include "drawing/Output.h"
 #include "drawing/Package.h"
@@ -282,6 +283,9 @@ void saveDocument(const PyDocument& document, const py::object& path, const py::
     const auto* kind = documentTypes().find(d.type());
     if (!kind) {
         throw Error("This document type is not registered.");
+    }
+    if (qobject_cast<const board::SolidDocument*>(&d)) {
+        throw Error("This is a circuit board in 3D, not a file of its own. Save the board.");
     }
     const bool asText = !text.is_none() && text.cast<bool>();
     if (asText && !kind->text) {

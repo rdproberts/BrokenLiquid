@@ -1,6 +1,7 @@
 #pragma once
 
 #include "core/Units.h"
+#include "doc/BoardPrint.h"
 #include "doc/Rendering.h"
 #include "doc/Section.h"
 #include "doc/PointCloud.h"
@@ -21,6 +22,7 @@
 
 #include <TopoDS_Shape.hxx>
 #include <gp_Ax3.hxx>
+#include <gp_Trsf.hxx>
 
 #include <QColor>
 #include <QMap>
@@ -812,6 +814,7 @@ struct BuiltBody {
     std::shared_ptr<const kernel::Stock> stock = {};
     int piece = 0; // its number, for a body made by a split
     std::optional<QColor> color = {}; // when it is new
+    std::vector<std::pair<kernel::FaceRef, QColor>> faceColors = {}; // likewise, of single faces
     bool isSurface() const { return kernel::isSurface(shape.shape); }
 };
 // A reference plane as built: its axes (X and Y in the plane, Z its normal).
@@ -1125,6 +1128,11 @@ struct PartModel {
     int moveCount = 0;            // "Move1", "Copy2", ...
     int csysCount = 0;            // "Coordinate System1", ...
     int boardCount = 0;
+    struct PlacedPrint {
+        std::shared_ptr<const BoardPrint> print;
+        gp_Trsf at;
+    };
+    std::vector<PlacedPrint> prints; // on the faces of the circuit boards in it, for views
     int openingsCount = 0;
     int routeCount = 0;
     std::shared_ptr<const RouteDefaults> routeDefaults;
@@ -1176,6 +1184,11 @@ struct PartModel {
         return nullptr;
     }
     const Feature* feature(const QUuid& id) const { return const_cast<PartModel*>(this)->feature(id); }
+    // A part on a circuit board: it is bought, so a drawing of the board shows it but says nothing about its sizes.
+    bool isFitted(const Body& body) const {
+        const Feature* f = feature(body.feature);
+        return f && f->board && f->body != body.id;
+    }
     int featureIndex(const QUuid& id) const {
         for (size_t i = 0; i < features.size(); ++i) {
             if (features[i].id == id) {

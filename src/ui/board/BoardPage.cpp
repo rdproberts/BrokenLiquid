@@ -5,6 +5,7 @@
 #include "ui/ViewHud.h"
 #include "ui/board/LayoutPanel.h"
 #include "ui/board/SchematicView.h"
+#include "ui/board/SolidPage.h"
 
 #include <QSplitter>
 #include <QStackedWidget>
@@ -30,13 +31,48 @@ BoardPage::BoardPage(board::BoardDocument* document, QWidget* parent)
     m_stack->addWidget(beside);
     connect(m_schematic, &SchematicView::layoutRequested, this, [this] { showLayout(true); });
     connect(m_layout, &LayoutView::pageRequested, this, &BoardPage::showPage);
+    connect(m_schematic, &SchematicView::solidRequested, this, &BoardPage::solidRequested);
+    connect(m_layout, &LayoutView::solidRequested, this, &BoardPage::solidRequested);
 }
 
 bool BoardPage::showsLayout() const { return m_stack->currentIndex() == 1; }
 
 bool BoardPage::sketching() const { return m_sketches && m_stack->currentWidget() == m_sketches; }
 
-QWidget* BoardPage::shown() const { return sketching() ? static_cast<QWidget*>(m_sketches) : canvas(); }
+bool BoardPage::showsSolid() const { return m_solid && m_stack->currentWidget() == m_solid; }
+
+DocumentView* BoardPage::inner() const { return sketching() ? m_sketches : showsSolid() ? m_solid->view() : nullptr; }
+
+QWidget* BoardPage::shown() const { return inner() ? static_cast<QWidget*>(inner()) : canvas(); }
+
+SolidPage* BoardPage::makeSolidPage(CommandRegistry& registry) {
+    if (!m_solid) {
+        m_solid = new SolidPage(m_layout->document(), registry, m_stack);
+        m_stack->addWidget(m_solid);
+        const auto update = [this] { m_solid->updateTabs(m_layout->pageNames()); };
+        connect(m_layout->document(), &doc::DocumentBase::modelChanged, m_solid, update);
+        connect(m_solid, &SolidPage::pageRequested, this, [this](int index) {
+            const auto& pages = m_layout->document()->circuit().pages;
+            if (index < pages.size()) {
+                showPage(pages.at(index).id);
+            } else {
+                showLayout(true);
+            }
+        });
+        update();
+    }
+    return m_solid;
+}
+
+void BoardPage::showSolid() {
+    if (!m_solid || showsSolid()) {
+        return;
+    }
+    m_stack->setCurrentWidget(m_solid);
+    setFocusProxy(m_solid->view()->viewer());
+    focusProxy()->setFocus();
+    emit switched();
+}
 
 DocumentView* BoardPage::makeSketchView(CommandRegistry& registry) {
     if (!m_sketches) {
@@ -61,7 +97,7 @@ void BoardPage::showSketches(bool on) {
 SheetCanvas* BoardPage::canvas() const { return showsLayout() ? static_cast<SheetCanvas*>(m_layout) : m_schematic; }
 
 void BoardPage::showLayout(bool layout) {
-    if (layout == showsLayout() && !sketching()) {
+    if (layout == showsLayout() && !inner()) {
         return;
     }
     m_stack->setCurrentIndex(layout ? 1 : 0);
@@ -76,6 +112,9 @@ void BoardPage::showPage(const QUuid& page) {
 }
 
 void BoardPage::reveal(const QUuid& component) {
+    if (showsSolid() && m_solid->pick(component)) {
+        return;
+    }
     if (!showsLayout() || !m_layout->reveal(component)) {
         showLayout(false);
         m_schematic->reveal(component);

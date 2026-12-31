@@ -4132,8 +4132,10 @@ void publishBodies(PartModel& m, const BuildState& state, const PartModel* previ
         } else if (!b.pieceName.isEmpty()) {
             body.name = b.pieceName;
             body.color = b.color;
+            body.faceColors = b.faceColors;
         } else if (creator) {
             body.color = b.color;
+            body.faceColors = b.faceColors;
             body.name = creator->type == FeatureType::Import && !creator->import.bodyName.isEmpty()
                             ? creator->import.bodyName
                             : creator->name;
@@ -4869,9 +4871,9 @@ QString doubtfulResult(const PartModel& m, const Feature& f, const BuildState& b
 }
 
 // Builds feature `f`, the one at `index`, on `next`.
-void buildOne(PartModel& m, Feature& f, int index, BuildState& next) {
+void buildOne(PartModel& m, Feature& f, int index, BuildState& next, const PartModel* previous) {
     switch (f.type) {
-    case FeatureType::Board: buildBoard(f, next); break;
+    case FeatureType::Board: buildBoard(f, next, previous ? previous->feature(f.id) : nullptr); break;
     case FeatureType::Openings: buildOpenings(f, next); break;
     case FeatureType::Route: buildRoute(f, next, m.routeDefaults.get()); break;
     case FeatureType::Fitting: buildFitting(f, next); break;
@@ -5111,7 +5113,7 @@ void rebuild(PartModel& m, const PartModel* previous) {
         try {
             std::string fault;
             const kernel::RefLog references;
-            if (!kernel::catchingFaults([&] { buildOne(m, f, static_cast<int>(i), next); }, &fault)) {
+            if (!kernel::catchingFaults([&] { buildOne(m, f, static_cast<int>(i), next, previous); }, &fault)) {
                 spdlog::error("rebuild: {} faulted ({})", m.featureName(f).toStdString(), fault);
                 setError(f, tr("The geometry library failed on this shape. Try other sizes or fewer items at once."));
             }
@@ -5140,7 +5142,9 @@ void rebuild(PartModel& m, const PartModel* previous) {
         } catch (...) {
             setError(f, tr("It could not be built."));
         }
-        if (f.state != FeatureState::Error && f.type != FeatureType::Import && reachesTooFar(*state, next)) {
+        // What a board took over from the last build was looked at then.
+        const Feature* last = f.type == FeatureType::Board && previous ? previous->feature(f.id) : nullptr;
+        if (f.state != FeatureState::Error && f.type != FeatureType::Import && reachesTooFar(last && last->after ? *last->after : *state, next)) {
             setError(f, tr("The result reaches more than 1 km from the origin, beyond the largest model."));
         }
         if (f.state != FeatureState::Error && f.type != FeatureType::Import && leavesNothing(*state, next)) {

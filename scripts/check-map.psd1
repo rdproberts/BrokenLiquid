@@ -133,7 +133,7 @@
         @{ Files = '^src/doc/(Connection|FindPins|PointFile)\.'; Areas = 'model', 'electrical' }
         @{ Files = '^src/doc/Route(File|Branches|Plan)?\.'; Areas = 'model', 'route', 'files', 'assembly' }
         @{ Files = '^src/doc/Fitting(Table)?\.'; Areas = 'model', 'standard', 'files', 'electrical' }
-        @{ Files = '^src/doc/Board(Shape(File)?|Fit)\.'; Areas = 'model', 'board', 'files', 'assembly' }
+        @{ Files = '^src/doc/Board(Shape(File)?|Fit|Print)\.'; Areas = 'model', 'board', 'files', 'assembly' }
         @{ Files = '^src/doc/Csv\.'; Areas = 'equations', 'electrical' }
         @{ Files = '^src/doc/(Archive|Autosave|PartFile|JsonRefs|StoredBuild|Thumbnail|PartSnapshot)\.'; Areas = 'model', 'files', 'equations', 'assembly' }
         @{ Files = '^src/doc/PartExchange\.'; Areas = 'model', 'exchange', 'meshes' }
@@ -151,6 +151,7 @@
         @{ Files = '^src/planar/'; Areas = 'planar', 'board' }
         @{ Files = '^src/electrical/'; Areas = 'electrical', 'board' }
         @{ Files = '^src/route/'; Areas = 'route', 'electrical' }
+        @{ Files = '^src/board/(Solid(Board|Document)|BodyModel)\.'; Areas = 'board', 'assembly', 'drawing' } # a board as a component
         @{ Files = '^src/board/'; Areas = 'board' }
         @{ Files = '^src/fabrication/'; Areas = 'fabrication', 'board', 'making' }
         @{ Files = '^src/exchange/'; Areas = 'exchange', 'web' }

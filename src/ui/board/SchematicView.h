@@ -26,6 +26,7 @@ public:
 signals:
     void pageShown(const QUuid& page);
     void layoutRequested(); // its tab stands behind those of the pages
+    void solidRequested();  // and this one behind that
 
 private:
     void mousePressEvent(QMouseEvent* event) override;

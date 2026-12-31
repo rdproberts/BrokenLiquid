@@ -1,5 +1,6 @@
 #include "drawing/PartStudy.h"
 
+#include "doc/BoardShape.h"
 #include "doc/Rebuild.h"
 #include "drawing/LineWork.h"
 
@@ -25,6 +26,7 @@
 #include <cmath>
 #include <map>
 #include <numbers>
+#include <set>
 #include <unordered_map>
 
 namespace bl::drawing {
@@ -145,6 +147,14 @@ public:
                 continue;
             }
             const std::string key = doc::namingKey(f.id) + "/";
+            if (f.board) {
+                m_slots.push_back(key + "Board/slot.");
+                for (const doc::BoardShape::Hole& hole : f.board->holes) {
+                    if (!hole.owner.empty()) {
+                        m_leads.insert(key + "Board/" + hole.name);
+                    }
+                }
+            }
             switch (f.type) {
             case doc::FeatureType::Hole: m_holes.emplace_back(static_cast<int>(i), key); break;
             case doc::FeatureType::Fillet: m_fillets.emplace_back(static_cast<int>(i), key); break;
@@ -171,7 +181,7 @@ public:
         }
         Bnd_Box box;
         for (const doc::Body& b : m_part.bodies) {
-            if (b.visible && !b.shape.IsNull()) {
+            if (b.visible && !b.shape.IsNull() && !m_part.isFitted(b)) {
                 BRepBndLib::AddOptimal(b.shape, box, false, false);
             }
         }
@@ -184,7 +194,7 @@ public:
         }
         m_out.tolerance = 1e-5 * std::max(1.0, 0.01 * m_out.size);
         for (const doc::Body& b : m_part.bodies) {
-            if (b.visible && !b.shape.IsNull()) {
+            if (b.visible && !b.shape.IsNull() && !m_part.isFitted(b)) {
                 body(b);
             }
         }
@@ -221,6 +231,11 @@ private:
         for (int i = 1; i <= faces.Extent(); ++i) {
             const TopoDS_Face face = TopoDS::Face(faces(i));
             const std::vector<std::string>& called = names.at(face);
+            if (std::ranges::any_of(called, [&](const std::string& name) {
+                    return std::ranges::any_of(m_slots, [&](const std::string& slot) { return name.starts_with(slot); });
+                })) {
+                continue; // for the leads of a part
+            }
             const BRepAdaptor_Surface s(face);
             switch (s.GetType()) {
             case GeomAbs_Plane: flat(face, called, owners); break;
@@ -423,6 +438,7 @@ private:
             }
         }
         r.swept = isSwept(names);
+        r.lead = std::ranges::any_of(names, [&](const std::string& name) { return m_leads.contains(name); });
         r.faces = {face};
         r.original = names.empty() ? std::string() : names.front();
         for (bool again = true; again;) { // a pattern of a pattern has more than one
@@ -580,7 +596,7 @@ private:
                 m_out.freeForm = m_out.freeForm || !r.swept;
                 continue;
             }
-            if (r.swept) {
+            if (r.swept || r.lead) {
                 continue;
             }
             for (int k = 0; k < 3; ++k) {
@@ -655,7 +671,8 @@ private:
     const doc::PartModel& m_part;
     PartStudy& m_out;
     std::vector<std::pair<int, std::string>> m_holes, m_fillets, m_shells;
-    std::vector<std::string> m_swept, m_patterns;
+    std::vector<std::string> m_swept, m_patterns, m_slots; // the last: of circuit boards, for leads
+    std::set<std::string> m_leads;                         // likewise, round holes by the names of their faces
     std::vector<int> m_drafts;
     std::vector<const doc::BuiltThread*> m_threads; // the ones in the shape
     std::map<int, int> m_filletFaces;
@@ -707,7 +724,7 @@ std::vector<RoundGroup> groupsOf(const PartStudy& study) {
     };
     for (size_t i = 0; i < study.rounds.size(); ++i) {
         const Round& r = study.rounds[i];
-        if (r.k < 0 || r.swept) {
+        if (r.k < 0 || r.swept || r.lead) {
             continue;
         }
         RoundGroup* group = nullptr;

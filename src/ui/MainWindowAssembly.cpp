@@ -33,6 +33,7 @@
 #include "ui/MeasureCommand.h"
 #include "ui/MoveComponentCommand.h"
 #include "ui/StandardPartCommand.h"
+#include "ui/board/ComponentFiles.h"
 
 #include <BRepAdaptor_Surface.hxx>
 #include <Bnd_Box.hxx>
@@ -94,7 +95,7 @@ void MainWindow::assemblyOpened(DocumentView* view, const QString& path) {
         for (const auto& [file, name] : missing) {
             const QString chosen = QFileDialog::getOpenFileName(
                 this, tr("Locate %1").arg(QFileInfo(file).fileName()), QFileInfo(path).absolutePath(),
-                assembly::isAssemblyFile(file) ? tr("BrokenLiquid assemblies (*.blasm)") : tr("BrokenLiquid parts (*.blpart)"));
+                filterFor(file));
             if (!chosen.isEmpty()) {
                 found.emplace(file, QFileInfo(chosen).absoluteFilePath());
             }
@@ -146,9 +147,7 @@ void MainWindow::insertComponent(const QString& chosen) {
     finishCommand(false);
     QString path = chosen;
     if (path.isEmpty()) {
-        path = QFileDialog::getOpenFileName(this, tr("Insert Component"), startFolder(a),
-                                            tr("Parts and assemblies (*.blpart *.blasm);;BrokenLiquid parts (*.blpart);;"
-                                               "BrokenLiquid assemblies (*.blasm)"));
+        path = QFileDialog::getOpenFileName(this, tr("Insert Component"), startFolder(a), modelFilter());
         if (path.isEmpty()) {
             return;
         }

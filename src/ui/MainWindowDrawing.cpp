@@ -30,6 +30,7 @@
 #include "ui/PropertyPanel.h"
 #include "ui/ResourcePane.h"
 #include "ui/SheetView.h"
+#include "ui/board/ComponentFiles.h"
 
 #include <spdlog/spdlog.h>
 
@@ -159,7 +160,7 @@ void MainWindow::registerDrawingCommands() {
                 QString file = modelOf(*d);
                 if (file.isEmpty()) {
                     file = QFileDialog::getOpenFileName(this, tr("Auto Drawing"), QString(),
-                                                        tr("Parts and assemblies (*.blpart *.blasm)"));
+                                                        modelFilter());
                     if (file.isEmpty()) {
                         return;
                     }
@@ -214,7 +215,7 @@ void MainWindow::registerDrawingCommands() {
         }
         QString file = modelOf(*d);
         if (file.isEmpty()) {
-            file = QFileDialog::getOpenFileName(this, tr("Three Views"), QString(), tr("Parts and assemblies (*.blpart *.blasm)"));
+            file = QFileDialog::getOpenFileName(this, tr("Three Views"), QString(), modelFilter());
         }
         if (file.isEmpty()) {
             return;
@@ -499,8 +500,7 @@ void MainWindow::placeModelView(drawing::Orientation orientation, bool dragged) 
     }
     for (const DocumentView* v : views()) {
         const QString file = v->base()->filePath();
-        if (!v->drawing() && (file.endsWith(QLatin1String(".blpart")) || file.endsWith(QLatin1String(".blasm"))) &&
-            !files.contains(file)) {
+        if (!v->drawing() && isModelFile(file) && !files.contains(file)) {
             files << file;
         }
     }
@@ -567,11 +567,11 @@ void MainWindow::newDrawing(const QString& file) {
         const doc::DocumentBase* d = view->base();
         const bool part = view->document() && !view->document()->model().bodies.empty();
         const bool assembly = view->assembly() && !view->assembly()->model().components.empty();
-        if (!part && !assembly) {
+        const bool board = view->board() != nullptr;
+        if (!part && !assembly && !board) {
             return;
         }
-        const bool saved = d->filePath().endsWith(QLatin1String(".blpart"), Qt::CaseInsensitive) ||
-                           d->filePath().endsWith(QLatin1String(".blasm"), Qt::CaseInsensitive);
+        const bool saved = isModelFile(d->filePath());
         models.push_back({saved ? QFileInfo(d->filePath()).fileName() : tr("%1 (not saved yet)").arg(d->title()),
                           saved ? d->filePath() : QString(), saved && !d->isModified() ? QUuid() : d->id()});
     };
@@ -705,7 +705,7 @@ void MainWindow::drawingOpened(DocumentView* view, const QString& path) {
         for (const QString& file : missing) {
             const QString chosen = QFileDialog::getOpenFileName(this, tr("Locate %1").arg(QFileInfo(file).fileName()),
                                                                 QFileInfo(path).absolutePath(),
-                                                                tr("Parts and assemblies (*.blpart *.blasm)"));
+                                                                modelFilter());
             if (!chosen.isEmpty()) {
                 found.emplace(file, QFileInfo(chosen).absoluteFilePath());
             }
@@ -936,13 +936,22 @@ void MainWindow::editSheetItem(const QUuid& id) {
                 showStatus(tr("The cut list follows the structural members in the part."));
                 return;
             }
-            const QStringList kinds{tr("Sub-assemblies as one item"), tr("Parts only")};
+            const View* listed = sheet.view(n->view);
+            auto kinds = assembly::bomKinds(listed ? *listed->assembly : assembly::AssemblyModel());
+            if (std::ranges::none_of(kinds, [&](const auto& k) { return k.first == assembly::BomKind::PartsOnly; })) {
+                kinds.insert(kinds.begin() + std::min<std::ptrdiff_t>(1, std::ssize(kinds)), {assembly::BomKind::PartsOnly, tr("Parts only")}); // as ever
+            }
+            QStringList texts;
+            int now = 0;
+            for (const auto& [kind, text] : kinds) {
+                now = kind == n->bomKind ? static_cast<int>(texts.size()) : now;
+                texts << text;
+            }
             bool ok = false;
-            const QString kind = QInputDialog::getItem(this, tr("Bill of Materials"), tr("List:"), kinds,
-                                                       n->bomKind == assembly::BomKind::PartsOnly ? 1 : 0, false, &ok);
+            const QString chosen = QInputDialog::getItem(this, tr("Bill of Materials"), tr("List:"), texts, now, false, &ok);
             if (ok) {
                 editSheet(tr("Edit Table"), [&](DrawingModel&, Sheet& s) {
-                    s.annotation(id)->bomKind = kind == kinds[1] ? assembly::BomKind::PartsOnly : assembly::BomKind::TopLevel;
+                    s.annotation(id)->bomKind = kinds[static_cast<std::size_t>(texts.indexOf(chosen))].first;
                     return true;
                 });
             }

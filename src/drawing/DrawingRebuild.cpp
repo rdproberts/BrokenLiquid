@@ -387,10 +387,10 @@ bool usesFile(const DrawingModel& model, const QString& path) {
     return false;
 }
 
-std::vector<kernel::NamedShape> visibleBodies(const doc::PartModel& part) {
+std::vector<kernel::NamedShape> visibleBodies(const doc::PartModel& part, bool withFitted) {
     std::vector<kernel::NamedShape> out;
     for (const doc::Body& b : part.bodies) {
-        if (b.visible && !b.shape.IsNull()) {
+        if (b.visible && !b.shape.IsNull() && (withFitted || !part.isFitted(b))) {
             out.push_back(b.named.isNull() ? kernel::NamedShape{b.shape, {}} : b.named);
         }
     }

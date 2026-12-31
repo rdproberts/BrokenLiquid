@@ -7,6 +7,7 @@
 #include "board/BoardImport.h"
 #include "ui/Icons.h"
 #include "ui/electrical/DatumPicks.h"
+#include "ui/board/ComponentFiles.h"
 
 #include <QAction>
 #include <QFileDialog>
@@ -70,8 +71,8 @@ QString componentTip(const assembly::Component& c) {
     QStringList lines{c.file};
     if (c.part && c.part->boardCount) {
         for (const auto& f : c.part->features) {
-            if (!f.board || !f.board->link) continue;
-            lines << QString::fromStdString(f.board->link->path);
+            if (!f.board) continue;
+            if (f.board->link) lines << QString::fromStdString(f.board->link->path);
             const auto status = board::sourceStatus(*f.board);
             if (!status.isEmpty()) lines << status;
             lines << board::messages(*f.board);
@@ -114,7 +115,7 @@ QString partnerNames(const assembly::AssemblyModel& model, const assembly::Mate&
 namespace {
 
 QString componentIcon(const assembly::Component& c) {
-    return assembly::isAssemblyFile(c.file) ? QStringLiteral("tree-assembly") : QStringLiteral("tree-part");
+    return modelIcon(c.file);
 }
 
 } // namespace
@@ -483,7 +484,7 @@ void AssemblyTreePanel::addComponentActions(QMenu& menu, const QList<QUuid>& ids
         connect(action, &QAction::triggered, this, std::move(chosen));
         return action;
     };
-    add(icon(QStringLiteral("open")), assembly::isAssemblyFile(c->file) ? tr("Open Assembly") : tr("Open Part"),
+    add(icon(QStringLiteral("open")), openModelText(c->file),
         [this, main] { emit openPartRequested(main); })
         ->setEnabled(c->state == assembly::ComponentState::Ok);
     menu.addSeparator();
@@ -503,6 +504,7 @@ void AssemblyTreePanel::addComponentActions(QMenu& menu, const QList<QUuid>& ids
         addVisibility();
         return;
     }
+    const bool isBoard = assembly::partReaderFor(c->file) != nullptr;
     if (c->part && !c->assembly) {
         if (!c->part->connections.empty() && ids.size() == 1) {
             add({}, tr("Replace Connector…"), [this, main, folder = QFileInfo(c->file).absolutePath()] {
@@ -521,11 +523,13 @@ void AssemblyTreePanel::addComponentActions(QMenu& menu, const QList<QUuid>& ids
                 }
             });
         }
-        add({}, tr("Edit Part in Assembly"), [this, main] { emit editComponentRequested(main, false); });
+        if (!isBoard) { // which follows from its circuit and its layout
+            add({}, tr("Edit Part in Assembly"), [this, main] { emit editComponentRequested(main, false); });
+        }
         add({}, tr("New Part on Face or Plane…"), [this, main] { emit editComponentRequested(main, true); });
         menu.addSeparator();
     }
-    if (!assembly::isAssemblyFile(c->file)) {
+    if (!assembly::isAssemblyFile(c->file) && !isBoard) {
         QMenu* choices = menu.addMenu(tr("Configuration"));
         const auto option = [this, main, choices, c](const QString& title, const QString& name) {
             auto* action = choices->addAction(title);

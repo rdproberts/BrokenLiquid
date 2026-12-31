@@ -58,6 +58,9 @@ Edit editPart(const PyAssembly& a, const QUuid& id) {
     if (!c || !c->part || c->assembly || c->isCopy()) {
         throw Error("Choose a part component to edit.");
     }
+    if (assembly::partReaderFor(c->file)) {
+        throw Error("This component is a circuit board. Open its file with bl.open() and change it there.");
+    }
     const auto path = c->file;
     QString error;
     auto* part = qobject_cast<doc::Document*>(host().open(path, &error));

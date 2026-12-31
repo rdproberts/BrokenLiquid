@@ -76,6 +76,7 @@ void MainWindow::registerLayout() {
     registerOutline();
     registerCopper();
     registerUpdate();
+    registerSolid();
 }
 
 void MainWindow::startLayoutTool(bool measure) {
@@ -98,20 +99,23 @@ void MainWindow::updateLayoutCommands() {
     action("board.below")->setChecked(view && view->layout().look().fromBelow);
     updateCopperCommands();
     updateLayoutState();
+    updateSolidCommands();
 }
 
 void MainWindow::connectLayout(DocumentView* view) {
     BoardPage* page = view->board();
     LayoutView* layout = page->layout();
-    connect(page, &BoardPage::switched, this, [this, view] {
+    connect(page, &BoardPage::solidRequested, this, [this, view] { showSolid(view); });
+    connect(page, &BoardPage::switched, this, [this, view, page] {
         if (view == m_activeView) {
             if (m_command && !m_finishingCommand) { // a sketch that is finished goes back to the layout itself
                 finishCommand(m_command->keepOnInterrupt(), true);
             }
             const bool sketching = view->board()->sketching();
             m_commandBar->setTabVisible(m_sketchTab, sketching);
-            m_commandBar->setCurrentTab(sketching ? m_sketchTab : activeLayout() ? m_layoutTab : m_boardTab);
-            updateBoardCommands();
+            m_commandBar->setTabVisible(m_solidTab, page->showsSolid());
+            m_commandBar->setCurrentTab(sketching ? m_sketchTab : page->showsSolid() ? m_solidTab : activeLayout() ? m_layoutTab : m_boardTab);
+            updateDocumentState();
             updateSelectionStatus();
         }
     });

@@ -67,6 +67,7 @@ public:
 
     // Displays an object with the current display style and face/edge/vertex selection.
     void display(const Handle(AIS_InteractiveObject)& object, bool fit = true);
+    void displayPlain(const Handle(AIS_InteractiveObject)& object); // to look at only: in the display style, never picked
     void remove(const Handle(AIS_InteractiveObject)& object);
     void removeAll();
 

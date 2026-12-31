@@ -1504,7 +1504,8 @@ void MainWindow::buildCommandBar() {
     m_commandBar->addGroup(m_boardTab, {"file.export", "file.print"});
     m_commandBar->setTabVisible(m_boardTab, false);
     m_layoutTab = m_commandBar->addTab(tr("Layout (Preview)"));
-    m_commandBar->addGroup(m_layoutTab, {"board.layout", "board.update", "board.compare"});
+    m_commandBar->addGroup(m_layoutTab, {"board.layout", "board.solid"});
+    m_commandBar->addGroup(m_layoutTab, {"board.update", "board.compare"});
     m_commandBar->addGroup(m_layoutTab, {"board.outline.edit", "board.outline.new", "board.keepOut", "board.heightLimit", "board.equations"});
     m_commandBar->addGroup(m_layoutTab, {"board.layer.next", "board.layer.previous"});
     m_commandBar->addGroup(m_layoutTab, {"board.layers.all", "board.layers.top", "board.layers.bottom", "board.layers.copper", "board.below"});
@@ -1512,6 +1513,12 @@ void MainWindow::buildCommandBar() {
     m_commandBar->addGroup(m_layoutTab, {"board.measure", "board.origin", "board.units"});
     m_commandBar->addGroup(m_layoutTab, {"board.edit", "board.delete"});
     m_commandBar->setTabVisible(m_layoutTab, false);
+    m_solidTab = m_commandBar->addTab(tr("Board in 3D (Preview)"));
+    m_commandBar->addGroup(m_solidTab, {"board.layout", "board.solid.reveal"});
+    m_commandBar->addGroup(m_solidTab, {"board.solid.copper", "board.solid.print", "board.solid.areas", "board.colors"});
+    m_commandBar->addGroup(m_solidTab, {"view.section", "evaluate.measure"});
+    m_commandBar->addGroup(m_solidTab, {"file.makeDrawing"});
+    m_commandBar->setTabVisible(m_solidTab, false);
 
     const int evaluate = m_commandBar->addTab(tr("Evaluate"));
     m_evaluateTab = evaluate;
@@ -1940,6 +1947,8 @@ void MainWindow::setActiveView(DocumentView* view) {
     m_commandBar->setTabVisible(m_assemblyTab, assemblyActive);
     m_commandBar->setTabVisible(m_boardTab, boardActive);
     m_commandBar->setTabVisible(m_layoutTab, boardActive);
+    const bool solidActive = boardActive && view->board()->showsSolid();
+    m_commandBar->setTabVisible(m_solidTab, solidActive);
     for (int tab : m_drawingTabs) {
         m_commandBar->setTabVisible(tab, drawingActive);
     }
@@ -1951,7 +1960,7 @@ void MainWindow::setActiveView(DocumentView* view) {
     } else if (drawingActive) {
         m_commandBar->setCurrentTab(m_drawingTabs.front());
     } else if (boardActive) {
-        m_commandBar->setCurrentTab(activeLayout() ? m_layoutTab : m_boardTab);
+        m_commandBar->setCurrentTab(solidActive ? m_solidTab : activeLayout() ? m_layoutTab : m_boardTab);
     }
     showElectrical();
     m_managerTabs->setCurrentWidget(m_treeStack);
@@ -2006,7 +2015,7 @@ void MainWindow::updateDocumentState() {
         a->setEnabled(activeAssembly() || activeDrawing());
     }
     if (QAction* a = m_registry->action(QStringLiteral("file.makeDrawing"))) {
-        a->setEnabled(part || activeAssembly());
+        a->setEnabled(part || activeAssembly() || activeBoard());
     }
     for (const char* id : kAssemblyCommands) {
         if (QAction* a = m_registry->action(QString::fromLatin1(id))) {
@@ -2033,7 +2042,7 @@ void MainWindow::updateDocumentState() {
     m_registry->action(QStringLiteral("edit.repeat"))->setEnabled(d && !m_command); // Enter is the command's while one runs
 
     if (m_activeView) {
-        m_registry->action(QStringLiteral("view.section"))->setChecked(m_activeView->section().has_value());
+        m_registry->action(QStringLiteral("view.section"))->setChecked(activeView()->section().has_value());
         static const std::pair<render::DisplayStyle, const char*> styles[] = {
             {render::DisplayStyle::ShadedWithEdges, "view.style.shadedEdges"},
             {render::DisplayStyle::Shaded, "view.style.shaded"},
@@ -3513,9 +3522,9 @@ void MainWindow::toggleSection() {
     }
     if (m_command && m_command->id() == QLatin1String("view.section")) {
         finishCommand(false);
-    } else if (m_activeView->section()) {
+    } else if (activeView()->section()) {
         finishCommand(m_command && m_command->keepOnInterrupt());
-        m_activeView->setSection(std::nullopt);
+        activeView()->setSection(std::nullopt);
         showStatus(tr("Section view off."));
     } else {
         startCommand(std::make_unique<SectionCommand>(*this));
@@ -4312,6 +4321,10 @@ void MainWindow::runDemo(const QString& demo) {
     }
     if (demo.startsWith(QLatin1String("copper-areas"))) {
         runCopperDemo(demo);
+        return;
+    }
+    if (demo.startsWith(QLatin1String("board-3d"))) {
+        runSolidDemo(demo);
         return;
     }
     if (demo == QLatin1String("import-components")) {
@@ -6542,7 +6555,7 @@ void MainWindow::runSmokeTest(const QString& pngPath, const QString& requested) 
             }
             const int settle = fresh ? 700 : 0;
             // A script can process events during a long rebuild. Start its capture timer when it returns.
-            if (demo.startsWith(QLatin1String("python-accept-")) || demo == QLatin1String("harness-from-table")) {
+            if (demo.startsWith(QLatin1String("python-accept-")) || demo == QLatin1String("harness-from-table") || demo.startsWith(QLatin1String("board-3d"))) {
                 runDemo(demo);
             } else {
                 QTimer::singleShot(settle, this, [this, demo] { runDemo(demo); });
@@ -6551,7 +6564,7 @@ void MainWindow::runSmokeTest(const QString& pngPath, const QString& requested) 
             const int work = demo == QLatin1String("part-primitives") ? 5000
                            : demo.startsWith(QLatin1String("drawing")) || demo.startsWith(QLatin1String("assistant")) ||
                                      demo.startsWith(QLatin1String("board-canvas-beside")) || demo == QLatin1String("schematic-place-many") ||
-                                     demo.startsWith(QLatin1String("layout-view")) || demo.startsWith(QLatin1String("board-outline")) || demo.startsWith(QLatin1String("copper-areas")) ||
+                                     demo.startsWith(QLatin1String("layout-view")) || demo.startsWith(QLatin1String("board-outline")) || demo.startsWith(QLatin1String("copper-areas")) || demo.startsWith(QLatin1String("board-3d")) ||
                                      demo.startsWith(QLatin1String("parts-list")) || demo.startsWith(QLatin1String("number-parts")) ||
                                      demo == QLatin1String("home-ai-send") ? 3000
                                                                                                             : 900;

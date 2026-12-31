@@ -372,7 +372,10 @@ json annotationJson(const Annotation& a) {
         if (a.holes) {
             j["holes"] = true;
         }
-        j["partsOnly"] = a.bomKind == assembly::BomKind::PartsOnly;
+        j["partsOnly"] = a.bomKind != assembly::BomKind::TopLevel;
+        if (a.bomKind == assembly::BomKind::WithBoards) {
+            j["boardParts"] = true;
+        }
         json rows = json::array();
         for (const QStringList& row : a.cells) {
             json cells = json::array();
@@ -423,7 +426,9 @@ Annotation annotationFrom(const json& j) {
     a.component = uuid(j, "component");
     a.bom = j.value("bom", true);
         a.holes = j.value("holes", false);
-    a.bomKind = j.value("partsOnly", false) ? assembly::BomKind::PartsOnly : assembly::BomKind::TopLevel;
+    a.bomKind = j.value("boardParts", false) ? assembly::BomKind::WithBoards
+                : j.value("partsOnly", false) ? assembly::BomKind::PartsOnly
+                                              : assembly::BomKind::TopLevel;
     if (j.contains("cells")) {
         for (const json& row : j.at("cells")) {
             QStringList cells;

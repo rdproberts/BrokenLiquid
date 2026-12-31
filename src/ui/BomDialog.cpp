@@ -32,12 +32,11 @@ BomDialog::BomDialog(assembly::AssemblyDocument& document, const QString& folder
     resize(760, 420);
     auto* layout = new QVBoxLayout(this);
 
-    const bool nested = std::any_of(model.components.begin(), model.components.end(),
-                                    [](const assembly::Component& c) { return c.assembly && !c.suppressed; });
-    if (nested) {
+    if (const auto kinds = assembly::bomKinds(model); kinds.size() > 1) {
         auto* kind = new QComboBox(this);
-        kind->addItem(tr("Sub-assemblies as one item"), static_cast<int>(assembly::BomKind::TopLevel));
-        kind->addItem(tr("Parts only"), static_cast<int>(assembly::BomKind::PartsOnly));
+        for (const auto& [value, text] : kinds) {
+            kind->addItem(text, static_cast<int>(value));
+        }
         connect(kind, &QComboBox::currentIndexChanged, this, [this, kind] {
             m_kind = static_cast<assembly::BomKind>(kind->currentData().toInt());
             fill();
