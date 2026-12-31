@@ -46,6 +46,7 @@ struct Round {
     int feature = -1;            // index of the Hole feature that made it
     bool threaded = false;       // has a thread cut into it: many small pieces, taken together
     bool swept = false;          // from a sweep or loft: its sketches say what it is
+    bool lead = false;           // in a circuit board, for the leads of a part: where that stands says where it is
     std::string original, copy;  // its face's name, and which copy of it this is when it was patterned
     std::vector<TopoDS_Face> faces;
 

@@ -128,6 +128,11 @@ public:
         if (!m_part) {
             return;
         }
+        for (const doc::Body& b : m_part->bodies) { // as views have them
+            if (b.visible && !b.shape.IsNull()) {
+                m_fitted.push_back(m_part->isFitted(b));
+            }
+        }
         m_study = PartStudy::of(*m_part);
         m_groups = groupsOf(m_study);
         m_circles = boltCirclesOf(m_study, m_groups);
@@ -516,6 +521,9 @@ private:
             if (l.edge.IsNull() || l.kind == LineKind::Tangent || (l.hidden() && !view.hiddenLines)) {
                 continue;
             }
+            if (l.body >= 0 && l.body < std::ssize(m_fitted) && m_fitted[static_cast<std::size_t>(l.body)]) {
+                continue; // it only happens to be there
+            }
             const double cost = l.hidden() ? 4.0 : 0.0;
             if (l.curve.type == Curve2::Type::Line) {
                 const P2 a = l.curve.a, b = l.curve.b;
@@ -531,7 +539,7 @@ private:
                 }
             } else if (l.curve.type == Curve2::Type::Arc) {
                 const int round = m_study.roundAt(s.axis[2], modelPoint(s, l.curve.center), l.curve.radius);
-                if (round >= 0 && !m_study.rounds[round].blend) {
+                if (round >= 0 && !m_study.rounds[round].blend && !m_study.rounds[round].lead) {
                     const P2 c = l.curve.center;
                     handle(0, c.x, c.y, c.y, cost, i, Anchor::At::Whole);
                     handle(1, c.y, c.x, c.x, cost, i, Anchor::At::Whole);
@@ -559,7 +567,7 @@ private:
                 int round = -1;
                 for (size_t i = 0; i < m_study.rounds.size() && round < 0; ++i) {
                     const Round& r = m_study.rounds[i];
-                    if ((r.k == s.axis[0] || r.k == s.axis[1]) && !r.blend && std::abs(r.radius - c.Radius()) <= tolerance() &&
+                    if ((r.k == s.axis[0] || r.k == s.axis[1]) && !r.blend && !r.lead && std::abs(r.radius - c.Radius()) <= tolerance() &&
                         sameLine(r.axis, c.Axis(), 1e-9, tolerance())) {
                         const double at = part3({c.Location().X(), c.Location().Y(), c.Location().Z()}, r.k) +
                                           part3({c.Axis().Direction().X(), c.Axis().Direction().Y(), c.Axis().Direction().Z()}, r.k) *
@@ -1259,7 +1267,7 @@ private:
     Families families(int k) const {
         Families out;
         for (const Round& r : m_study.rounds) {
-            if (r.k >= 0 && r.k != k && !r.blend && !r.swept && !r.original.empty()) {
+            if (r.k >= 0 && r.k != k && !r.blend && !r.swept && !r.lead && !r.original.empty()) {
                 out[r.original].push_back(&r);
             }
         }
@@ -1444,7 +1452,7 @@ private:
                 continue;
             }
             const int round = m_study.roundAt(s.axis[2], modelPoint(s, l.curve.center), l.curve.radius);
-            if (round < 0 || m_study.rounds[round].blend || m_study.rounds[round].sweep < kPi - 1e-3) {
+            if (round < 0 || m_study.rounds[round].blend || m_study.rounds[round].lead || m_study.rounds[round].sweep < kPi - 1e-3) {
                 continue;
             }
             const auto same = [&](P2 q) { return sketch::length(q - l.curve.center) <= tol; };
@@ -1539,6 +1547,7 @@ private:
         int count;
         bool done;
     };
+    std::vector<bool> m_fitted; // per visible body: a part on a circuit board
     std::vector<ThreadNeed> m_threads; // the ones cut into the shape, which nothing else says
     std::vector<bool> m_groupDone, m_slopeDone;
     std::vector<QUuid> m_sweptSketches;

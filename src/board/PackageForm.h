@@ -18,6 +18,8 @@ enum class BodySize {
 // Throws std::runtime_error with the reason in plain words.
 kernel::PackageForm formOf(const Package& package, BodySize size = BodySize::Largest);
 
+gp_Trsf poseOf(const FootprintBody& body); // from the body's own place to where it stands on its footprint
+
 // How the body stands on the footprint, in plain words: leads beside their pads or closer than `fillet` (mm) to the edge,
 // leads that miss their hole, pads with no lead, a body that reaches out of the courtyard. The place is
 // Footprint::body's.

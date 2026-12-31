@@ -8,6 +8,8 @@
 
 #include <cmath>
 #include <limits>
+#include <ranges>
+#include <set>
 
 namespace bl::python {
 namespace {
@@ -112,6 +114,35 @@ py::list boardParts(const doc::PartModel& model, const QUuid& id) {
         }
     }
     return result;
+}
+
+std::vector<PyFace> boardFaces(const PyDocument& document, const QUuid& component, const doc::PartModel& part,
+                               const TopLoc_Location& placed, const std::string& name, const ShapeFilter& filter) {
+    std::set<std::string> roles, parts;
+    bool isBoard = false;
+    for (const auto& f : part.features) {
+        if (!f.board) continue;
+        isBoard = true;
+        if (name == "top" || name == "bottom") roles.insert(name);
+        for (const auto& hole : f.board->holes)
+            if (hole.name == name || hole.reference == name) roles.insert(hole.name);
+        for (const auto& p : f.board->placements)
+            if (p.reference == name) parts.insert(p.identity() + "/");
+    }
+    if (!isBoard) throw Error("Choose a circuit board.");
+    const auto isWanted = [&](const std::string& face) {
+        const auto role = kernel::boardRole(face);
+        return roles.contains(role) || std::ranges::any_of(parts, [&](const auto& p) { return role.starts_with(p); });
+    };
+    std::vector<PyFace> found;
+    for (const auto& body : part.bodies) {
+        if (std::ranges::none_of(body.named.faces, [&](const auto& f) { return isWanted(f.second); })) continue;
+        auto faces = facesOf(document, component.isNull() ? body.id : component, body.named, placed, filter);
+        std::erase_if(faces, [&](const PyFace& f) { return !isWanted(f.ref.name); });
+        found.insert(found.end(), std::make_move_iterator(faces.begin()), std::make_move_iterator(faces.end()));
+    }
+    if (found.empty() && roles.empty() && parts.empty()) fail(QStringLiteral("The board has nothing called %1.").arg(q(name)));
+    return found;
 }
 
 std::vector<std::string> boardChanges(const doc::PartModel& model, const QUuid& id,

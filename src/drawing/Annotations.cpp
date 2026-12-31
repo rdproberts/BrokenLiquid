@@ -977,9 +977,12 @@ std::vector<QStringList> tableRows(const DrawingModel& model, const Sheet& sheet
     }
     if (view && view->assembly) {
         const auto items = assembly::billOfMaterials(*view->assembly, table.bomKind, false);
-        const bool lengths = std::ranges::any_of(items, &assembly::BomItem::byLength);
+        const bool lengths = std::ranges::any_of(items, &assembly::BomItem::byLength), onBoards = std::ranges::any_of(items, &assembly::BomItem::onBoard);
         if (lengths) {
             rows.front() << QObject::tr("CUT LENGTHS");
+        }
+        if (onBoards) {
+            rows.front() << QObject::tr("REFERENCES");
         }
         for (const auto& item : items) {
             rows.push_back({QString::number(item.number),
@@ -987,6 +990,9 @@ std::vector<QStringList> tableRows(const DrawingModel& model, const Sheet& sheet
                             item.description, item.material, item.quantityText(model.units)});
             if (lengths) {
                 rows.back() << item.cutText(model.units);
+            }
+            if (onBoards) {
+                rows.back() << (item.onBoard ? QString(item.note).replace(QLatin1Char('\n'), QStringLiteral("; ")) : QString());
             }
         }
     }

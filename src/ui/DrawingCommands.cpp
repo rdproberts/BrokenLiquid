@@ -5,6 +5,7 @@
 #include "ui/DocumentView.h"
 #include "ui/DrawingDialogs.h"
 #include "ui/PropertyPanel.h"
+#include "ui/board/ComponentFiles.h"
 
 #include <QApplication>
 #include <QCheckBox>
@@ -192,7 +193,7 @@ void ModelViewCommand::begin() {
 void ModelViewCommand::browse() {
     const QString path =
         QFileDialog::getOpenFileName(&m_host.panel(), tr("Model View"), m_files.isEmpty() ? QString() : QFileInfo(m_files.front()).absolutePath(),
-                                     tr("Parts and assemblies (*.blpart *.blasm)"));
+                                     modelFilter());
     if (path.isEmpty()) {
         return;
     }
@@ -787,7 +788,7 @@ void ViewPropertiesCommand::begin() {
 void ViewPropertiesCommand::replaceModel() {
     const View* v = committed().view(m_id);
     const QString path = QFileDialog::getOpenFileName(&m_host.panel(), tr("Other Model"), v ? QFileInfo(v->file).absolutePath() : QString(),
-                                                      tr("Parts and assemblies (*.blpart *.blasm)"));
+                                                      modelFilter());
     if (path.isEmpty()) {
         return;
     }

@@ -331,6 +331,7 @@ QStringList messages(const BoardShape& board) {
     if (board.link) {
         for (const auto& message : board.link->messages) lines << QString::fromStdString(message);
     }
+    for (const auto& note : board.notes) lines << QString::fromStdString(note);
     return lines;
 }
 } // namespace bl::board

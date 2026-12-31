@@ -8,6 +8,7 @@
 #include <QString>
 #include <QUuid>
 
+#include <utility>
 #include <vector>
 
 namespace bl::assembly {
@@ -38,6 +39,7 @@ struct BomItem {
     double length() const;
     QString quantityText(const Units& units) const;
     QString cutText(const Units& units) const; // "2 × 420.00 mm, 80.00 mm"
+    bool onBoard = false; // what a circuit board is fitted with: the note has its references, and it has no file and no path
     QString file;
     QString configuration; // of a part with several
     bool assembly = false; // a sub-assembly
@@ -49,7 +51,11 @@ struct BomItem {
 enum class BomKind {
     TopLevel,  // a sub-assembly is one item
     PartsOnly, // the parts in it are listed instead
+    WithBoards, // the same, and after a circuit board what is fitted on it, each kind with its references as the note
 };
+
+// The kinds that make a difference for this assembly, with what to call them in a list to choose from. One: there is no choice.
+std::vector<std::pair<BomKind, QString>> bomKinds(const AssemblyModel& model);
 
 // One item per file and configuration, in the order the assembly first uses them. Suppressed components are not
 // counted; hidden ones are. Without `weigh` every mass is 0: weighing integrates each part's volume,

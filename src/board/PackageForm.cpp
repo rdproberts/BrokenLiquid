@@ -249,20 +249,24 @@ private:
 
 kernel::PackageForm formOf(const Package& package, BodySize size) { return Shaper(package, size).run(); }
 
+gp_Trsf poseOf(const FootprintBody& body) {
+    gp_Trsf place;
+    for (const auto& [i, axis] : {std::pair(0, gp::OX()), std::pair(1, gp::OY()), std::pair(2, gp::OZ())}) {
+        gp_Trsf turn;
+        turn.SetRotation(axis, body.turn[i] * std::numbers::pi / 180.0);
+        place = turn * place;
+    }
+    gp_Trsf move;
+    move.SetTranslation({body.offset[0], body.offset[1], body.offset[2]});
+    return move * place;
+}
+
 QStringList faultsOf(const Footprint& footprint, const kernel::PackageBody& body, double fillet) {
     constexpr double kRounding = 0.01; // mm: pads are in whole hundredths
     // Of a lead's width. On fine pitches the pads are a little narrower than the widest lead, so that solder does not bridge
     // them (footprintOf). Our own limit.
     constexpr double kBeside = 0.1;
-    gp_Trsf place;
-    for (const auto& [i, axis] : {std::pair(0, gp::OX()), std::pair(1, gp::OY()), std::pair(2, gp::OZ())}) {
-        gp_Trsf turn;
-        turn.SetRotation(axis, footprint.body.turn[i] * std::numbers::pi / 180.0);
-        place = turn * place;
-    }
-    gp_Trsf move;
-    move.SetTranslation({footprint.body.offset[0], footprint.body.offset[1], footprint.body.offset[2]});
-    place = move * place;
+    const gp_Trsf place = poseOf(footprint.body);
 
     QStringList out;
     QSet<QString> met;

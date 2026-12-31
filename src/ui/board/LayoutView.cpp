@@ -15,7 +15,7 @@ QStringList LayoutView::Owner::pageNames() const {
     for (const board::Page& page : document()->circuit().pages) {
         names << page.name;
     }
-    return names + LayoutPage::pageNames();
+    return names + LayoutPage::pageNames() << LayoutPage::tr("3D");
 }
 
 int LayoutView::Owner::pageIndex() const { return static_cast<int>(document()->circuit().pages.size()); }
@@ -23,6 +23,8 @@ int LayoutView::Owner::pageIndex() const { return static_cast<int>(document()->c
 bool LayoutView::Owner::goElsewhere(int index) {
     if (index < pageIndex()) {
         emit view.pageRequested(document()->circuit().pages.at(index).id);
+    } else if (index > pageIndex()) {
+        emit view.solidRequested();
     }
     return true;
 }

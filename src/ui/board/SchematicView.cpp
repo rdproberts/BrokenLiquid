@@ -15,13 +15,16 @@ SchematicView::Owner::Owner(SchematicView& v, board::BoardDocument* document)
           v.update(); // the new wire path can lie outside the old strokes
       }), view(v) {}
 
-QStringList SchematicView::Owner::pageNames() const { return SchematicPage::pageNames() << LayoutPage::tr("Layout"); }
+QStringList SchematicView::Owner::pageNames() const { return SchematicPage::pageNames() << LayoutPage::tr("Layout") << LayoutPage::tr("3D"); }
 
 bool SchematicView::Owner::goElsewhere(int index) {
-    if (index < SchematicPage::pageNames().size()) {
+    if (const qsizetype own = SchematicPage::pageNames().size(); index < own) {
         return false;
+    } else if (index == own) {
+        emit view.layoutRequested();
+    } else {
+        emit view.solidRequested();
     }
-    emit view.layoutRequested();
     return true;
 }
 

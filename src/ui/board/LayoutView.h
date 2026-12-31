@@ -17,6 +17,7 @@ public:
 
     board::BoardDocument* document() const { return m_owner.document(); }
     const LayoutPage& layout() const { return m_owner; }
+    QStringList pageNames() const { return m_owner.pageNames(); }
 
     void changeLook(const std::function<void(board::Look&)>& change);
     void setFilter(const board::LayoutFilter& filter);
@@ -41,6 +42,7 @@ signals:
     void contentsChanged(); // the design has been followed
     void pointedAt(const QString& where); // empty: the pointer has left
     void pageRequested(const QUuid& page);
+    void solidRequested(); // the board in 3D
     void said(const QString& text); // for the status bar
 
 protected:
@@ -51,7 +53,7 @@ protected:
 private:
     struct Owner : LayoutPage {
         Owner(LayoutView& view, board::BoardDocument* document) : LayoutPage(document), view(view) {}
-        QStringList pageNames() const override;
+        QStringList pageNames() const override; // with those of the circuit, and the one in 3D
         int pageIndex() const override;
         bool goElsewhere(int index) override;
         void clicked(const SheetHit& hit, double reach) override;

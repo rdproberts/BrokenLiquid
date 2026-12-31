@@ -28,19 +28,23 @@ using planar::Point;
 struct Stroke { // round at both ends; both the same: a disc
     Point from, to;
     Length width = 0;
+    bool operator==(const Stroke&) const = default;
 };
 struct Bend { // an arc, round at both ends
     Point centre, start;
     double sweep = 0.0; // radians, counter-clockwise; a whole turn is a circle
     Length width = 0;
+    bool operator==(const Bend&) const = default;
 };
 struct Rounded { // a box round `centre`, turned counter-clockwise by radians
     Point centre, size;
     Length corner = 0;
     double angle = 0.0;
+    bool operator==(const Rounded&) const = default;
 };
 struct Filled { // rings, filled where a line from outside crosses an odd number of them: holes stay open
     std::vector<std::vector<Point>> rings;
+    bool operator==(const Filled&) const = default;
 };
 using Figure = std::variant<Stroke, Bend, Rounded, Filled>;
 

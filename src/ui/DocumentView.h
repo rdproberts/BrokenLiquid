@@ -5,6 +5,7 @@
 #include "kernel/Naming.h"
 #include "render/OcctViewer.h"
 #include "render/SketchPresentation.h"
+#include "ui/board/BoardPrints.h"
 
 #include <AIS_InteractiveObject.hxx>
 #include <AIS_Shape.hxx>
@@ -76,7 +77,10 @@ public:
     doc::Document* document() const { return m_document; }              // null unless it is a part
     assembly::AssemblyDocument* assembly() const { return m_assembly; } // null unless it is an assembly
     drawing::DrawingDocument* drawing() const { return m_drawing; }     // null unless it is a drawing
-    render::OcctViewer* viewer() const; // null for drawings, and for a circuit board unless its outline is being sketched
+    render::OcctViewer* viewer() const; // null for drawings, and for a circuit board unless it is shown in 3D or its outline is sketched
+    const DocumentView* inner() const { return const_cast<DocumentView*>(this)->inner(); }
+    DocumentView* inner(); // the one with that viewer: of a circuit board, the view inside this one
+    DocumentView* shown(); // for tools that look and measure: the board in 3D, or this one
     SheetView* sheets() const { return m_sheets; }                      // null unless it is a drawing
     BoardPage* board() const { return m_board; }                        // null unless it is a circuit board
     SheetCanvas* canvas() const; // the one shown of a drawing or a circuit board; null while its outline is being sketched, and for others
@@ -111,6 +115,7 @@ public:
     void setEditingSketch(const QUuid& id);
     // Redraws finished sketches (after a theme change).
     void refreshSketches() { sync(); }
+    void refreshPrints(); // of circuit boards, after another choice of what to see of them
     // Shows these bodies instead of the model's (a command editing a feature shows the model as it
     // was before that feature); nullopt goes back to the model.
     void setBodiesOverride(std::optional<std::vector<doc::Body>> bodies);
@@ -134,7 +139,7 @@ private:
         std::shared_ptr<const doc::PartModel> part;
         gp_Trsf placement;
         bool transparent = false;
-        std::vector<Handle(AIS_InteractiveObject)> areas;
+        std::vector<Handle(AIS_InteractiveObject)> areas, prints; // of circuit boards
     };
 
     doc::DocumentBase* m_base;
@@ -148,7 +153,10 @@ private:
     ViewHud* m_hud;
     ConfirmCorner* m_corner;
     std::map<QUuid, Entry> m_objects;
-    std::vector<Handle(AIS_InteractiveObject)> m_areas;
+    void putBoardExtras(Entry& entry);
+    std::vector<Handle(AIS_InteractiveObject)> m_areas, m_prints;
+    std::vector<doc::PartModel::PlacedPrint> m_printsOf; // what m_prints shows
+    PrintShown m_print = printShown();
     std::vector<doc::Finish> m_finishes;
     std::map<QUuid, Handle(render::SketchPresentation)> m_sketches;
     std::vector<Handle(AIS_InteractiveObject)> m_planes; // reference planes, axes and points

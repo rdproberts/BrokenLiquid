@@ -2,6 +2,7 @@
 
 #include "board/CopperFill.h"
 #include "board/LayoutUpdate.h"
+#include "board/SolidDocument.h"
 #include "board/Taken.h"
 
 #include <spdlog/spdlog.h>
@@ -41,6 +42,13 @@ FormDocument& BoardDocument::form() {
         m_form = new FormDocument(*this);
     }
     return *m_form;
+}
+
+SolidDocument& BoardDocument::solid() {
+    if (!m_solid) {
+        m_solid = new SolidDocument(*this);
+    }
+    return *m_solid;
 }
 
 const QSet<QUuid>& BoardDocument::outside() const { return m_outside.follow(m_design); }

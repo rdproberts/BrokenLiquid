@@ -18,9 +18,10 @@ class DocumentView;
 class LayoutView;
 class SchematicView;
 class SheetCanvas;
+class SolidPage;
 
-// The middle of a circuit board's tab: the pages of its circuit, its layout with a panel beside it, or its outline and
-// keep-outs while one of them is open in the sketch editor.
+// The middle of a circuit board's tab: the pages of its circuit, its layout with a panel beside it, the board in three
+// dimensions, or its outline and keep-outs while one of them is open in the sketch editor.
 class BoardPage : public QWidget {
     Q_OBJECT
 public:
@@ -28,7 +29,7 @@ public:
 
     SchematicView* schematic() const { return m_schematic; }
     LayoutView* layout() const { return m_layout; }
-    SheetCanvas* canvas() const; // the one shown
+    SheetCanvas* canvas() const; // the one shown, or the pages of the circuit
     bool showsLayout() const;
 
     QWidget* shown() const; // without what stands beside it
@@ -38,6 +39,12 @@ public:
     bool sketching() const;
     void showSketches(bool on); // off: the layout again
 
+    SolidPage* solidPage() const { return m_solid; } // null until it is made
+    SolidPage* makeSolidPage(CommandRegistry& registry);
+    bool showsSolid() const;
+    void showSolid();
+    DocumentView* inner() const; // the view with a 3D viewer that is shown; null: it is a canvas
+
     void showLayout(bool layout);
     void showPage(const QUuid& page); // of the circuit
     // Selects this component where it can be seen: in the layout, if that is shown and has it, or else on its page.
@@ -45,12 +52,14 @@ public:
 
 signals:
     void switched(); // the other one is shown now
+    void solidRequested(); // by its tab
 
 private:
     SchematicView* m_schematic;
     LayoutView* m_layout;
     QStackedWidget* m_stack;
     DocumentView* m_sketches = nullptr;
+    SolidPage* m_solid = nullptr;
 };
 
 QWidget* boardPage(doc::DocumentBase* document, QWidget* parent);

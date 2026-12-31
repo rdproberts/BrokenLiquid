@@ -1,6 +1,7 @@
 #include "python/Api.h"
 
 #include "board/FormEdit.h"
+#include "board/SolidDocument.h"
 #include "doc/EdgeProjection.h"
 #include "sketch/Sketch.h"
 
@@ -266,6 +267,11 @@ void defineBoardForm(py::module_& m, py::class_<PyBoard, PyDocument>& board) {
         .def_property_readonly("form", &formOf,
                                "The sketches of the board as a part, for its equations, dimensions and links: "
                                "board.form.set_value(\"Outline.D1\", 60), board.form.equations = {...}. It takes no solids.")
+        .def_property_readonly("solid", [](const PyBoard& b) {
+            b.board().solid().follow();
+            return PyPart{{&b.board().solid()}};
+        }, "The board in 3D as a part, to measure, picture, or look at: its bodies, faces and what stands where. The circuit, the outline "
+           "and the layout make it, so it cannot be changed itself. In an assembly insert the saved board like a part.")
         .def_property_readonly("outline_points", [](const PyBoard& b) {
             std::vector<std::vector<py::tuple>> rings;
             if (const auto shape = b.board().design().form.shape; shape && !shape->board.empty()) {

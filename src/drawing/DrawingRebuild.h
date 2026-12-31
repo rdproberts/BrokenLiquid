@@ -23,8 +23,8 @@ void refresh(DrawingModel& model);
 
 // Whether a view shows the part or assembly file at `path`, itself or as part of an assembly.
 bool usesFile(const DrawingModel& model, const QString& path);
-// The part's visible bodies with their names, as views project them.
-std::vector<kernel::NamedShape> visibleBodies(const doc::PartModel& part);
+// The part's visible bodies with their names, as views project them; or without what is fitted on circuit boards.
+std::vector<kernel::NamedShape> visibleBodies(const doc::PartModel& part, bool withFitted = true);
 
 // Which way a view made from `parent` looks, for drawings with the given projection angle.
 ViewAxes projectedAxes(const ViewAxes& parent, Side side, bool firstAngle);

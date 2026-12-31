@@ -11,6 +11,7 @@
 #include <QString>
 #include <QStringList>
 
+#include <functional>
 #include <map>
 #include <memory>
 #include <optional>
@@ -65,6 +66,18 @@ private:
     std::vector<QString> m_opening;     // the assembly files being opened, each used by the one before
     Entry m_circular;                   // the answer for a file that is being opened
 };
+
+// How a file of another kind becomes a part: a board design, of which this library knows nothing. Assemblies and drawings then
+// use it through PartCache as they use a part, and find it by its id when it has moved. Registered while the program starts.
+struct PartReader {
+    QString extension; // without the dot
+    QString title;     // "Circuit board"
+    QString icon;
+    std::function<std::shared_ptr<const doc::PartModel>(const QString& path, QString& error)> read; // built; null: `error`
+    std::function<QUuid(const QString& path)> fileId;
+};
+void addPartReader(PartReader reader);                // in place of the one with its extension
+const PartReader* partReaderFor(const QString& path); // null: a file of ours, or none that is known
 
 // The id of the part or assembly file at `path` (read from the file without building it); null if it is neither.
 QUuid partFileId(const QString& path);

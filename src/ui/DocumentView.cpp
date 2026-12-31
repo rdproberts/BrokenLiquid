@@ -31,6 +31,8 @@
 #include <BRepBuilderAPI_MakePolygon.hxx>
 #include <BRepBuilderAPI_MakeVertex.hxx>
 #include <BRep_Builder.hxx>
+#include <NCollection_Map.hxx>
+#include <TopTools_ShapeMapHasher.hxx>
 #include <TopoDS_Compound.hxx>
 #include <gp_Circ.hxx>
 #include <Prs3d_PointAspect.hxx>
@@ -42,7 +44,9 @@
 #include <QVBoxLayout>
 
 #include <algorithm>
+#include <map>
 #include <numbers>
+#include <ranges>
 
 namespace bl::ui {
 namespace {
@@ -107,6 +111,27 @@ void finishBody(const Handle(AIS_ColoredShape)& shape, const doc::Scene& scene, 
     }
 }
 
+// Gives faces their colours. Those of one colour go together: each group is drawn in one go, and a board has thousands of faces.
+void paintFaces(const Handle(AIS_ColoredShape)& shape, const std::vector<std::pair<TopoDS_Face, QColor>>& faces, const Handle(AIS_InteractiveContext)& context) {
+    std::map<QRgb, TopoDS_Compound> groups;
+    NCollection_Map<TopoDS_Shape, TopTools_ShapeMapHasher> known;
+    const BRep_Builder builder;
+    for (const auto& [face, color] : std::views::reverse(faces)) {
+        if (!known.Add(face)) {
+            continue; // the last colour given to a face is the one it has
+        }
+        const auto [it, isNew] = groups.try_emplace(color.rgb());
+        if (isNew) {
+            builder.MakeCompound(it->second);
+        }
+        builder.Add(it->second, face);
+    }
+    for (const auto& [color, group] : groups) {
+        shape->SetCustomColor(group, toOcct(QColor(color)));
+        keepEdgeColor(shape->CustomAspects(group), context);
+    }
+}
+
 // How a part looks as a component: its visible bodies in their colours (and faces in theirs).
 Handle(AIS_ColoredShape) partPresentation(const doc::PartModel& part, const Handle(AIS_InteractiveContext)& context) {
     TopoDS_Compound compound;
@@ -118,25 +143,26 @@ Handle(AIS_ColoredShape) partPresentation(const doc::PartModel& part, const Hand
         }
     }
     Handle(AIS_ColoredShape) prs = new AIS_ColoredShape(compound);
-    const auto paint = [&prs, &context](const TopoDS_Shape& sub, const QColor& color) {
-        prs->SetCustomColor(sub, toOcct(color));
-        keepEdgeColor(prs->CustomAspects(sub), context);
-    };
     if (part.color) {
         prs->SetColor(toOcct(*part.color));
         keepEdgeColor(prs->Attributes(), context);
     }
+    std::vector<std::pair<TopoDS_Face, QColor>> faces;
     for (const doc::Body& body : part.bodies) {
-        if (!body.visible || body.shape.IsNull()) {
-            continue;
+        if (body.visible && !body.shape.IsNull()) {
+            if (body.color) {
+                prs->SetCustomColor(body.shape, toOcct(*body.color));
+                keepEdgeColor(prs->CustomAspects(body.shape), context);
+            }
+            const auto own = doc::coloredFaces(body);
+            faces.insert(faces.end(), own.begin(), own.end());
         }
-        if (body.color) {
-            paint(body.shape, *body.color);
+    }
+    paintFaces(prs, faces, context);
+    for (const doc::Body& body : part.bodies) {
+        if (body.visible && !body.shape.IsNull()) {
+            finishBody(prs, part.scene, body, context);
         }
-        for (const auto& [face, faceColor] : doc::coloredFaces(body)) {
-            paint(face, faceColor);
-        }
-        finishBody(prs, part.scene, body, context);
     }
     return prs;
 }
@@ -241,9 +267,13 @@ Handle(AIS_InteractiveObject) csysMarker(const gp_Ax3& axes, const Bnd_Box& arou
 }
 
 
-render::OcctViewer* DocumentView::viewer() const { return m_board && m_board->sketching() ? m_board->sketchView()->viewer() : m_viewer; }
+render::OcctViewer* DocumentView::viewer() const { return inner() == this ? m_viewer : inner()->viewer(); }
 
-SheetCanvas* DocumentView::canvas() const { return !m_board ? m_sheets : m_board->sketching() ? nullptr : m_board->canvas(); }
+DocumentView* DocumentView::inner() { return m_board && m_board->inner() ? m_board->inner() : this; }
+
+DocumentView* DocumentView::shown() { return m_board && m_board->showsSolid() ? m_board->inner() : this; }
+
+SheetCanvas* DocumentView::canvas() const { return !m_board ? m_sheets : m_board->inner() ? nullptr : m_board->canvas(); }
 
 QList<SheetCanvas*> DocumentView::canvases() const {
     return m_board ? QList<SheetCanvas*>{m_board->schematic(), m_board->layout()} : m_sheets ? QList<SheetCanvas*>{m_sheets} : QList<SheetCanvas*>{};
@@ -272,7 +302,10 @@ DocumentView::DocumentView(doc::DocumentBase* document, CommandRegistry& registr
         }
         m_corner = new ConfirmCorner(this);
         if (m_board) {
-            connect(m_board, &BoardPage::switched, this, [this] { m_corner->within(m_board->shown()); });
+            connect(m_board, &BoardPage::switched, this, [this] {
+                m_corner->within(m_board->shown());
+                m_hud->setVisible(!m_board->showsSolid()); // which has its own
+            });
         }
         return;
     }
@@ -355,6 +388,7 @@ void DocumentView::showAssembly(const assembly::AssemblyModel& model) {
     for (auto it = m_objects.begin(); it != m_objects.end();) {
         if (!shown(it->first) || it->second.part != model.component(it->first)->shownPart()) {
             for (const auto& block : it->second.areas) ctx->Remove(block, false);
+            for (const auto& print : it->second.prints) m_viewer->remove(print);
             m_viewer->remove(it->second.object);
             it = m_objects.erase(it);
         } else {
@@ -371,16 +405,10 @@ void DocumentView::showAssembly(const assembly::AssemblyModel& model) {
         if (it == m_objects.end()) {
             Entry entry;
             entry.part = c.shownPart();
-            entry.areas = boardAreaBlocks(*entry.part);
-            const auto marks = bendMarkers(*entry.part);
-            entry.areas.insert(entry.areas.end(), marks.begin(), marks.end());
-            for (const auto& block : entry.areas) {
-                block->SetLocalTransformation(placement);
-                if (visible) ctx->Display(block, AIS_Shaded, -1, false);
-            }
             entry.placement = placement;
             entry.visible = visible;
             entry.transparent = c.transparent;
+            putBoardExtras(entry);
             Handle(AIS_ColoredShape) prs = partPresentation(*c.shownPart(), ctx);
             entry.shape = prs->Shape();
             prs->SetLocalTransformation(placement);
@@ -399,6 +427,13 @@ void DocumentView::showAssembly(const assembly::AssemblyModel& model) {
             entry.placement = placement;
             ctx->SetLocation(entry.object, TopLoc_Location(placement));
             for (const auto& block : entry.areas) ctx->SetLocation(block, TopLoc_Location(placement));
+            for (const auto& print : entry.prints) ctx->SetLocation(print, TopLoc_Location(placement));
+        }
+        if ((entry.visible && !entry.transparent) != (visible && !c.transparent)) { // the board would not be seen through its copper
+            for (const auto& print : entry.prints) {
+                if (visible && !c.transparent) m_viewer->displayPlain(print);
+                else ctx->Erase(print, false);
+            }
         }
         if (entry.visible != visible) {
             for (const auto& block : entry.areas) {
@@ -581,9 +616,7 @@ void DocumentView::sync() {
                 if (color) {
                     shape->SetColor(toOcct(*color));
                 }
-                for (const auto& [face, faceColor] : doc::coloredFaces(body)) {
-                    shape->SetCustomColor(face, toOcct(faceColor));
-                }
+                paintFaces(shape, doc::coloredFaces(body), ctx);
                 finishBody(shape, model.scene, body, ctx);
                 keepEdgeColor(shape->Attributes(), ctx);
                 entry.object = shape;
@@ -612,8 +645,24 @@ void DocumentView::sync() {
     }
 
     for (const auto& block : m_areas) ctx->Remove(block, false);
-    m_areas = boardAreaBlocks(model);
+    m_areas = boardAreaBlocks(model, m_print.areas);
     for (const auto& block : m_areas) ctx->Display(block, AIS_Shaded, -1, false);
+
+    std::vector<doc::PartModel::PlacedPrint> prints;
+    if (!m_override && std::ranges::any_of(model.features, [&](const doc::Feature& f) { // each on its own board
+            const doc::Body* plate = f.board ? model.body(f.body) : nullptr;
+            return plate && plate->visible;
+        })) {
+        prints = model.prints;
+    }
+    if (!std::ranges::equal(prints, m_printsOf, {}, &doc::PartModel::PlacedPrint::print, &doc::PartModel::PlacedPrint::print)) {
+        doc::PartModel only;
+        only.prints = prints;
+        for (const auto& print : m_prints) m_viewer->remove(print);
+        m_prints = boardPrints(only, m_print);
+        for (const auto& print : m_prints) m_viewer->displayPlain(print);
+        m_printsOf = std::move(prints);
+    }
 
     // Finished sketches: rebuilt each time (cheap), the one being edited is left to the editor.
     for (auto& [id, prs] : m_sketches) {
@@ -703,6 +752,40 @@ void DocumentView::sync() {
     m_viewer->applyScene(model.scene);
     m_viewer->updateGround();
     m_viewer->redraw();
+}
+
+// What is seen of a component beside its bodies.
+void DocumentView::putBoardExtras(Entry& entry) {
+    entry.areas = boardAreaBlocks(*entry.part, m_print.areas);
+    const auto marks = bendMarkers(*entry.part);
+    entry.areas.insert(entry.areas.end(), marks.begin(), marks.end());
+    for (const auto& block : entry.areas) {
+        block->SetLocalTransformation(entry.placement);
+        if (entry.visible) m_viewer->context()->Display(block, AIS_Shaded, -1, false);
+    }
+    entry.prints = boardPrints(*entry.part, m_print);
+    for (const auto& print : entry.prints) {
+        print->SetLocalTransformation(entry.placement);
+        if (entry.visible && !entry.transparent) m_viewer->displayPlain(print); // the board would not be seen through its copper
+    }
+}
+
+void DocumentView::refreshPrints() {
+    if (!m_viewer || m_print == printShown()) {
+        return;
+    }
+    m_print = printShown();
+    m_printsOf.clear();
+    for (const auto& print : m_prints) m_viewer->remove(print);
+    m_prints.clear();
+    for (auto& [id, entry] : m_objects) {
+        if (entry.part && !entry.part->prints.empty()) {
+            for (const auto& print : entry.prints) m_viewer->remove(print);
+            for (const auto& block : entry.areas) m_viewer->remove(block);
+            putBoardExtras(entry);
+        }
+    }
+    sync();
 }
 
 void DocumentView::setEditingSketch(const QUuid& id) {

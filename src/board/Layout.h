@@ -8,6 +8,7 @@
 #include "board/Footprint.h"
 #include "core/SharedMap.h"
 
+#include <QColor>
 #include <QMap>
 
 #include <algorithm>
@@ -33,6 +34,7 @@ struct Stack {
     QList<Sheet> between; // under each layer of copper but the last; with one layer, the board itself
     Length topMask = 0, bottomMask = 0; // thickness; 0: left bare
     bool onlyBottom = false;            // a single layer of copper is the bottom one
+    QColor maskColor{0x1f, 0x6e, 0x45}, printColor{0xf2, 0xf3, 0xee}; // of the solder mask, and of the print on it
 
     Length thickness() const;
     bool operator==(const Stack&) const = default;

@@ -256,6 +256,19 @@ print(len(board.open_connections))
 
 Places on the board are millimetres from an origin of your choice, X to the right and Y up, seen from above on both sides.
 
+`board.solid` is the board in 3D as a part, to measure and to picture. A saved board goes into an assembly as a part does, and
+`board_faces()` finds what to mate to by name: `"top"`, `"bottom"`, a hole, or a part by its reference. When the board is saved
+again, what is mated to it follows.
+
+```python
+board.set_rectangle(40, 30, hole=3.2, inset=4)
+board.save("card.blpcb")
+box = bl.new_assembly()
+card = box.insert(board)
+print(len(board.solid.bodies), card.board_faces("H1")[0].center)
+print([row["note"] for row in box.bom(board_parts=True)])      # the board, and what is fitted on it
+```
+
 ## Without the window
 
 `blcli.exe` is next to `BrokenLiquid.exe`. It never shows a window, so it also runs on a schedule or a
@@ -430,6 +443,7 @@ A part document.
 - `base_flange(sketch: Sketch, thickness=1.0, radius=None, *, k_factor=None, material="", depth=20.0, side='outside', relief="", relief_width=None, relief_depth=None, name="") -> Feature`: Create the sheet from a closed outline or extrude an open profile by depth. Side is outside, inside or centre. A material and thickness select a preset from sheet_rules(); a radius, K-factor or relief given with them goes before it. Without a preset the radius is 1 mm, the K-factor 0.42 and the relief a rectangle.
 - `bend_table() -> list`: Rows of the flat pattern's bend table in degrees and mm, with model-space bend lines.
 - `board(outline: list, thickness, *, holes: list=(), placements: list=(), cutouts: list=(), areas: list=(), models: dict={}, replace: Feature | None=None, name="") -> Feature`: Make a Board feature in millimetres, or update one with replace=feature. Give the outline and each cut-out as a closed walk of (edge_id, x, y) starts. Append a point (x, y) on an arc to its start. Keep edge ids unique across walks. Holes are (name, x, y, diameter[, plated]). Each placement is a dict with reference, at=(x,y), box=((xmin,ymin),(xmax,ymax)) and height. Optional keys are value, angle in degrees, bottom, pins=[(number, signal, (x,y))] and body, a key in models mapping names to local solid bodies in place of boxes. An area has a boundary walk, optional bottom and optional height for a height limit. Omit height for a keep-out.
+- `board_faces(name, **filters) -> list[Face]`: The faces of a circuit board by name: "top", "bottom", a hole such as "H1" or "J1.2", or a part by its reference, "J1". Filters as for faces().
 - `board_from_file(path, *, parts=True, minimum_height=0.0, bottom_up=False, heights: dict={}, models=None, height=2.0, vias=False, plate=0, library=None) -> Feature`: Read an open board file, a STEP board or a pair of IDF files into a linked feature. For STEP, plate=0 detects the plate or reports the candidate solid numbers. Pass one to choose it. Check board_parts for guessed references. For IDF give the .emn or .bdf, and library=the .emp or .ldf if it lies elsewhere. Set parts=False for the plate alone. For an open board file give a STEP models folder and estimated box heights in mm by footprint kind. height is the fallback estimate. vias=True drills them too.
 - `bosses_on(board, holes: list[str]=(), *, base: Face | None=None, diameter=8.0, size='M3', keep_missing=False, replace: Feature | None=None) -> Feature`: Add mounting bosses up to the board underside at named holes (default all fixing holes). Omit base for the nearest parallel support below the first hole. Check the trial diameter and screw size.
 - `boundary_surface(curves: list, *, tangent=None, ends='nearest', name="") -> Feature`: Span two rails or a loop of two to four curves from sketches or edges. Pass adjacent faces for tangency. Two open rails are joined at the ends that are nearest, which a change of size can swap: ends="same" joins start to start and "opposite" start to end, by the way they were drawn, whatever the sizes.
@@ -755,7 +769,7 @@ An assembly document.
 - `origin`
 - `patterns`: Its component patterns and mirrors. Their copies are in `components` too, after the others.
 - `properties` (can be set)
-- `bom(parts_only=False, weigh=True) -> list`: The bill of materials: a list of dictionaries (the mass of one in g, None without a material or with weigh=False). Each configuration of a part has its own row. Quantity is in pieces or mm as given by unit. Cuts are individual lengths in mm.
+- `bom(parts_only=False, weigh=True, board_parts=False) -> list`: The bill of materials: a list of dictionaries (the mass of one in g, None without a material or with weigh=False). Each configuration of a part has its own row. Quantity is in pieces or mm as given by unit. Cuts are individual lengths in mm. A circuit board is one row; board_parts=True lists parts only, and what is fitted on each board after it, with the references in the note.
 - `circular_pattern(components, axis, count, angle=None, *, reverse=False, skip=(), name="") -> ComponentPattern`: Copies round an axis (a cylindrical face, a circular edge or a straight edge), `angle` degrees apart; evenly all the way round without one. `skip` as in linear_pattern().
 - `collapse()`: Shows every component where its mates put it.
 - `component(name) -> Component`
@@ -807,6 +821,7 @@ A part or sub-assembly in an assembly.
 - `position` (can be set): Where its part's origin is. Mates put a floating component back where it fits, as near as they allow.
 - `shown_configuration`: The configuration it has: the one set here, or the active one of its file. Empty for a sub-assembly.
 - `suppressed` (can be set)
+- `board_faces(name, **filters) -> list[Face]`: The faces of a circuit board by name: "top", "bottom", a hole such as "H1" or "J1.2", or a part by its reference, "J1". Filters as for faces().
 - `changes() -> list[str]`: List board changes and affected references without applying them.
 - `coordinate_system(name, element='frame') -> Reference`: A coordinate system by feature name. Mate whole frames with coincident, or choose origin, x, y, z, xy, yz or zx. A linked sketch uses the selected axis as its normal.
 - `delete()`: Deletes it with its mates and the copies patterns make of it. A copy is left out of its pattern (ComponentPattern.skip brings it back).
@@ -857,7 +872,7 @@ A drawing document. Places are mm from the sheet's lower left corner.
 - `add_sheet(name="", paper=None)`: Adds an empty sheet and shows it.
 - `auto(source, *, sheet=None, front=None, section=True, isometric=True, dimensions=True, notes=True) -> Drawing`: Fills the empty sheet with a finished drawing of a saved part or assembly. Without `sheet` it takes the smallest paper that shows it well, or keeps the sheet's own when that has a border or something is written on it already; the views leave room for that.
 - `balloons(view: View) -> int`: Adds a balloon for each item the view shows that has none. Returns how many.
-- `bom(view: View, parts_only=False)`: Add an assembly bill of materials or a structural cut list for a part view.
+- `bom(view: View, parts_only=False, board_parts=False)`: Add an assembly bill of materials or a structural cut list for a part view. board_parts=True: as for Assembly.bom().
 - `dimension() -> int`: Adds the dimensions, centre marks and notes that are missing. Returns how many.
 - `export(path) -> list[str]`: Writes every sheet: one .pdf, or a .dxf, .svg or .png for each. Returns the files written.
 - `harness_view(part, style='compact', *, at=None, scale=None, trunk=0, direction=0, single=False, reverse=False, route="") -> View`: Lay out one route of a saved harness part on this sheet. Use compact for a dimensioned diagram or true for actual lengths at scale. Choose a zero-based trunk segment and direction in degrees (steps of 90). reverse swaps ends. single draws centrelines. Give route by name if there are several.
@@ -932,6 +947,7 @@ A circuit board document. A preview: its file format may still change.
 - `problems`: What is drawn but cannot mean anything, in the circuit and in the outline, and what is not on the board, in words.
 - `rules`: The rules and net classes of this design.
 - `sheet_standard` (can be set): Of the borders and title blocks of all pages: "ISO" or "ANSI".
+- `solid`: The board in 3D as a part, to measure, picture, or look at: its bodies, faces and what stands where. The circuit, the outline and the layout make it, so it cannot be changed itself. In an assembly insert the saved board like a part.
 - `symbol_style` (can be set): How all symbols are drawn: "IEC" or "ANSI".
 - `thickness`: Of the finished board in mm, with copper and solder mask.
 - `title_block` (can be set): What the title blocks of all pages say: {"Title": ..., "DrawnBy": ...}. Set a whole new one to change them.

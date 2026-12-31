@@ -126,6 +126,8 @@ const PartCache::Entry& PartCache::get(const QString& file) {
             entry.part = std::make_shared<doc::PartModel>(asPart(loaded.model));
             entry.assembly = std::make_shared<AssemblyModel>(std::move(loaded.model));
         }
+    } else if (const PartReader* reader = partReaderFor(file)) {
+        entry.part = reader->read(file, entry.error);
     } else {
         doc::LoadedPart loaded = doc::loadPart(file);
         if (!loaded.ok) {
@@ -191,7 +193,33 @@ void PartCache::put(const QString& file, std::shared_ptr<const doc::PartModel> p
 
 void PartCache::forget(const QString& file) { m_entries.erase(keyOf(file)); }
 
+namespace {
+std::vector<std::unique_ptr<const PartReader>>& partReaders() {
+    static std::vector<std::unique_ptr<const PartReader>> readers;
+    return readers;
+}
+} // namespace
+
+void addPartReader(PartReader reader) {
+    auto& all = partReaders();
+    std::erase_if(all, [&](const auto& known) { return known->extension.compare(reader.extension, Qt::CaseInsensitive) == 0; });
+    all.push_back(std::make_unique<const PartReader>(std::move(reader)));
+}
+
+const PartReader* partReaderFor(const QString& path) {
+    const QString extension = QFileInfo(path).suffix();
+    for (const auto& reader : partReaders()) {
+        if (reader->extension.compare(extension, Qt::CaseInsensitive) == 0) {
+            return reader.get();
+        }
+    }
+    return nullptr;
+}
+
 QUuid partFileId(const QString& path) {
+    if (const PartReader* reader = partReaderFor(path)) {
+        return reader->fileId(path);
+    }
     const std::optional<std::map<QString, QByteArray>> archive = doc::readPartEntries(path);
     if (!archive) {
         return {};
@@ -242,10 +270,11 @@ std::map<QUuid, QStringList> partFilesIn(const QString& folder) {
     std::map<QUuid, QStringList> out;
     constexpr int kMostFiles = 5000; // a whole drive is not searched
     int seen = 0;
-    QDirIterator it(folder,
-                    QStringList{QStringLiteral("*.%1").arg(QLatin1String(doc::kPartExtension)),
-                                QStringLiteral("*.%1").arg(QLatin1String(kAssemblyExtension))},
-                    QDir::Files, QDirIterator::Subdirectories);
+    QStringList kinds{QStringLiteral("*.%1").arg(QLatin1String(doc::kPartExtension)), QStringLiteral("*.%1").arg(QLatin1String(kAssemblyExtension))};
+    for (const auto& reader : partReaders()) {
+        kinds << QStringLiteral("*.%1").arg(reader->extension);
+    }
+    QDirIterator it(folder, kinds, QDir::Files, QDirIterator::Subdirectories);
     while (it.hasNext() && seen++ < kMostFiles) {
         const QString path = it.next();
         if (const QUuid id = partFileId(path); !id.isNull()) {

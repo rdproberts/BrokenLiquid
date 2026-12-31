@@ -2419,6 +2419,9 @@ void definePart(py::module_& m) {
         .def(
             "edges", [](const PyPart& p, const py::kwargs& kwargs) { return partEdges(p, filterOf(kwargs, p.get().units())); },
             "Edges of every body. Filters: type=\"line\", parallel_to=\"Z\", radius=, diameter=.")
+        .def("board_faces", [](const PyPart& p, const std::string& name, const py::kwargs& kwargs) {
+            return boardFaces(p, {}, p.part().model(), {}, name, filterOf(kwargs, p.get().units()));
+        }, "name"_a, kBoardFacesHelp)
         .def("face_at", [](const PyPart& p, const py::object& at) { return nearest(partFaces(p, {}), pointOf(at)); }, "point"_a,
              "The face nearest to a point.")
         .def("edge_at", [](const PyPart& p, const py::object& at) { return nearest(partEdges(p, {}), pointOf(at)); }, "point"_a,

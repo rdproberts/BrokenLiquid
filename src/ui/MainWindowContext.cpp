@@ -258,6 +258,12 @@ QStringList MainWindow::contextCommands() {
         ids << QStringLiteral("evaluate.measure") << QStringLiteral("edit.hide");
         return ids;
     }
+    if (activeBoard()) {
+        if (flat) {
+            ids << QStringLiteral("view.normalTo");
+        }
+        return ids << QStringLiteral("evaluate.measure") << QStringLiteral("board.solid.reveal");
+    }
     if (!activeDocument()) {
         return ids;
     }

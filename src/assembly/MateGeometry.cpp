@@ -238,7 +238,10 @@ MateGeometry mateGeometry(const MateRef& ref, const doc::PartModel* part) {
         if (r.status == kernel::RefStatus::Missing || r.face.IsNull()) {
             out.status = kernel::RefStatus::Missing;
             const auto role = kernel::boardRole(ref.face.name);
+            // The board of a design calls its parts by their ids, which tell nobody anything.
+            const bool isId = !QUuid::fromString(QString::fromStdString(role.substr(0, 36))).isNull();
             out.why = role.empty() ? QObject::tr("The face it is mated to is gone from the part.")
+                      : isId       ? QObject::tr("The part it is mated to is no longer on the board, or has another body. Pick a new face.")
                                    : QObject::tr("The board no longer has the face %1. Pick a new face.")
                                          .arg(QString::fromStdString(role));
             return out;
@@ -258,7 +261,9 @@ MateGeometry mateGeometry(const MateRef& ref, const doc::PartModel* part) {
     if (r.status == kernel::RefStatus::Missing || r.edge.IsNull()) {
         out.status = kernel::RefStatus::Missing;
         const auto a = kernel::boardRole(ref.edge.face1), b = kernel::boardRole(ref.edge.face2);
+        const bool isId = !QUuid::fromString(QString::fromStdString(a.substr(0, 36))).isNull();
         out.why = a.empty() && b.empty() ? QObject::tr("The edge it is mated to is gone from the part.")
+                  : isId                 ? QObject::tr("The part it is mated to is no longer on the board, or has another body. Pick a new edge.")
                                          : QObject::tr("The board edge between %1 and %2 is gone. Pick a new edge.")
                                                .arg(QString::fromStdString(a), QString::fromStdString(b));
         return out;

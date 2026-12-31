@@ -168,7 +168,7 @@ public:
 
     // CommandHost
     PropertyPanel& panel() override { return *m_panel; }
-    DocumentView* activeView() override { return m_activeView; }
+    DocumentView* activeView() override { return m_activeView ? m_activeView->shown() : nullptr; }
     doc::Document* activeDocument() override;
     Units units() const override;
     void showStatus(const QString& text, int ms = 4000) override;
@@ -412,6 +412,11 @@ private:
     void registerLayout();
     void connectLayout(DocumentView* view);
     void updateLayoutCommands();
+    void registerSolid(); // these are in board/SolidWindow.cpp
+    void showSolid(DocumentView* view); // the board of this one in 3D
+    void updateSolidCommands();
+    void solidSelectionChanged();
+    QUuid pickedOnSolid() const; // a component
     void layoutSelectionChanged();
     void startLayoutTool(bool measure); // or place the origin
     void showLayoutMenu(const QPoint& global);
@@ -424,6 +429,7 @@ private:
     void updateFromSchematic(bool onlyLook = false);
     void updateLayoutState();
     void runUpdateDemo(const QString& demo);
+    void runSolidDemo(const QString& demo);
     void runLayoutDemo(const QString& demo);
     void registerOutline(); // these are in board/OutlineWindow.cpp
     void updateOutlineCommands();
@@ -610,7 +616,7 @@ private:
     int m_sketchTab = -1;
     int m_assemblyTab = -1;
     int m_evaluateTab = -1;
-    int m_boardTab = -1, m_layoutTab = -1; // of the circuit of a board, and of its layout
+    int m_boardTab = -1, m_layoutTab = -1, m_solidTab = -1; // of the circuit of a board, of its layout, and of it in 3D
     QStringList m_boardCommands; // that only somebody with a circuit board finds
     std::vector<int> m_drawingTabs;
     std::map<QString, int> m_documentCounts;

@@ -385,6 +385,34 @@ add("board.package-bodies", "3D bodies of 30 kinds of packages, on 500 places", 
     });
     r.check(placed.size() == 500 && placed[0].IsPartner(placed[30]), "The bodies are not shared");
 });
+add("board.solid-open", "The 3D board of a file with 500 parts and 20,000 tracks, with its copper and print", [](Run& r) {
+    QTemporaryDir dir;
+    const auto path = dir.filePath("board.blpcb");
+    const auto design = bench::solidBoard(500, 20'000);
+    const bool saved = board::saveDesign(design, path);
+    board::LoadedSolid loaded;
+    std::size_t triangles = 0;
+    r.time([&] {
+        loaded = board::loadSolid(path);
+        triangles = loaded.part ? bench::trianglesOf(*loaded.part) : 0;
+    });
+    r.check(saved && loaded.part && loaded.part->bodies.size() == design.layout.placements.size() + 1 && triangles > 100'000, "Parts or copper are missing");
+});
+add("board.solid-move", "One of 500 parts moved, and the 3D board follows", [](Run& r) {
+    bench::SolidMove board(500, 0);
+    r.time([&] { board.moveOne(); });
+    r.check(board.onlyOneMoved(), "More than the moved part was made again, or that was not");
+});
+add("board.solid-print", "One more of 20,000 tracks, and the copper and print of the 3D board follow", [](Run& r) {
+    bench::SolidMove board(500, 20'000);
+    const auto before = bench::trianglesOf(*board.solid.part());
+    std::size_t after = 0;
+    r.time([&] {
+        board.addTrack();
+        after = bench::trianglesOf(*board.solid.part());
+    });
+    r.check(after > before && board.solid.part()->bodies.size() == board.before->bodies.size(), "The track is not there");
+});
 
 add("route.along", "Route 200 wires on 300 prepared stretches", [](Run& r) {
     auto model = bench::loomPaths();
