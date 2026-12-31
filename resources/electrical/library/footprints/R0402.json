@@ -1,0 +1,20 @@
+{
+  "schema": 1,
+  "name": "R0402",
+  "description": "Body 1.00 × 0.50 mm",
+  "pads": [
+    {"at":[-0.49,0],"corner":0.1375,"number":"1","shape":"rounded","size":[0.55,0.62]},
+    {"at":[0.49,0],"corner":0.1375,"number":"2","shape":"rounded","size":[0.55,0.62]}
+  ],
+  "prints": [
+    {"layer":"top-notes","line":[[0.5,0.25],[0.5,-0.25]],"width":0.1},
+    {"layer":"top-notes","line":[[0.5,-0.25],[-0.5,-0.25]],"width":0.1},
+    {"layer":"top-notes","line":[[-0.5,-0.25],[-0.5,0.25]],"width":0.1},
+    {"layer":"top-notes","line":[[-0.5,0.25],[0.5,0.25]],"width":0.1},
+    {"at":[0,1.27],"height":1,"layer":"top-silkscreen","text":"{reference}","width":0.15},
+    {"at":[0,0],"height":0.2,"layer":"top-notes","text":"{reference}","width":0.03},
+    {"at":[0,-1.27],"height":1,"layer":"top-notes","text":"{value}","width":0.15}
+  ],
+  "body": {"height":0.4,"name":"R0402","offset":[0.0,0.0,0.0],"turn":[0.0,0.0,0.0]},
+  "courtyard": [[-0.95,-0.5],[0.95,-0.5],[0.95,0.5],[-0.95,0.5]]
+}

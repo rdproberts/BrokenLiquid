@@ -1,0 +1,11 @@
+{
+  "schema": 1,
+  "name": "Screw terminal 2 way",
+  "description": "Terminal block, 5 mm pitch",
+  "symbol": "connector-02",
+  "footprints": [
+    {"model":"Terminal-2.brep","name":"Terminal-2"}
+  ],
+  "dataSheet": "https://www.we-online.com/components/products/datasheet/691101710002.pdf",
+  "words": ["connector","through","hole","wire"]
+}

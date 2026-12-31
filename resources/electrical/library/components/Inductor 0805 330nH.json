@@ -1,0 +1,12 @@
+{
+  "schema": 1,
+  "name": "Inductor 0805 330nH",
+  "description": "Wire wound ceramic coil",
+  "value": "330n",
+  "symbol": "inductor",
+  "footprints": [
+    {"name":"L0805","package":{"foot":0.37,"height":[1.05,1.45],"kind":"chip","leadWidth":[1.0,1.4],"name":"L0805","pins":2,"span":[1.8,2.2]}}
+  ],
+  "dataSheet": "https://www.we-online.com/components/products/datasheet/744760233A.pdf",
+  "words": ["smd","choke"]
+}

@@ -133,6 +133,33 @@ print(len(failed) or "all", "failed" if failed else "passed")
 INSTANTIATE_TEST_SUITE_P(Subjects, PythonCases, testing::ValuesIn(PythonCases::files()),
                          [](const auto& info) { return info.param; });
 
+TEST_F(Python, BasicComponents) {
+    run(QStringLiteral(R"(
+import os, runpy
+os.environ["APPDATA"] = os.environ["XDG_CONFIG_HOME"] = FOLDER
+runpy.run_path(r"%1/../../tools/starter_library.py")["build"](check=True)
+library = bl.libraries()[0]
+count = 0
+for name in library.parts:
+    part = library.part(name)
+    if part.footprints:
+        assert not part.problems and not part.built, name
+        board = bl.new_board()
+        page = board.page(1)
+        placed = page.place(part, at=(50, 50))
+        if name == "Push button 6 mm":
+            page.label("GND", at=placed.pins["1"])
+        pads = board.place(placed.reference, at=(20, 20)).pads
+        assert pads, name
+        if name == "Push button 6 mm":
+            assert {p.number for p in pads if p.net == "GND"} == {"1", "2"}
+        count += 1
+assert count >= 50
+for query, wanted in [("10k", "Resistor 0603"), ("led red", "LED red 0603"), ("header 2x5", "Header 2x5")]:
+    assert wanted in [p.name for p in bl.find_parts(query)], query
+)").arg(QStringLiteral(BL_CASES_DIR)));
+}
+
 // The example of PLAN.md 6.11 and docs/PYTHON.md.
 const char* const kPlate = R"(
 part = bl.new_part(units="mm")

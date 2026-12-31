@@ -1,0 +1,22 @@
+{
+  "schema": 1,
+  "name": "C1206",
+  "description": "Body 3.20 × 1.60 mm",
+  "pads": [
+    {"at":[-1.5,0],"corner":0.25,"number":"1","shape":"rounded","size":[1.22,1.82]},
+    {"at":[1.5,0],"corner":0.25,"number":"2","shape":"rounded","size":[1.22,1.82]}
+  ],
+  "prints": [
+    {"layer":"top-silkscreen","line":[[-0.63,0.96],[0.63,0.96]],"width":0.12},
+    {"layer":"top-silkscreen","line":[[-0.63,-0.96],[0.63,-0.96]],"width":0.12},
+    {"layer":"top-notes","line":[[1.6,0.8],[1.6,-0.8]],"width":0.1},
+    {"layer":"top-notes","line":[[1.6,-0.8],[-1.6,-0.8]],"width":0.1},
+    {"layer":"top-notes","line":[[-1.6,-0.8],[-1.6,0.8]],"width":0.1},
+    {"layer":"top-notes","line":[[-1.6,0.8],[1.6,0.8]],"width":0.1},
+    {"at":[0,1.98],"height":1,"layer":"top-silkscreen","text":"{reference}","width":0.15},
+    {"at":[0,0],"height":0.4,"layer":"top-notes","text":"{reference}","width":0.06},
+    {"at":[0,-1.98],"height":1,"layer":"top-notes","text":"{value}","width":0.15}
+  ],
+  "body": {"height":1.6,"name":"C1206","offset":[0.0,0.0,0.0],"turn":[0.0,0.0,0.0]},
+  "courtyard": [[-2.4,-1.2],[2.4,-1.2],[2.4,1.2],[-2.4,1.2]]
+}

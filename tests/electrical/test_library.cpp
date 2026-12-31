@@ -185,10 +185,11 @@ TEST(BoardLibrary, SavedFoundPlacedAndCopied) {
     EXPECT_TRUE(QFileInfo::exists(folder / "own/footprints/0603.json"));
 
     const auto found = libraries.search("10k 0603");
-    ASSERT_FALSE(found.empty());
-    EXPECT_EQ(found[0].part->name, "Resistor 0603 1%");
-    EXPECT_EQ(found[0].value, "10k");
-    const WholePart whole = found[0].library->whole(*found[0].part);
+    const auto match = std::ranges::find_if(found, [&](const FoundPart& f) { return f.library->id() == own; });
+    ASSERT_NE(match, found.end());
+    EXPECT_EQ(match->part->name, "Resistor 0603 1%");
+    EXPECT_EQ(match->value, "10k");
+    const WholePart whole = match->library->whole(*match->part);
     EXPECT_EQ(joined(faultsOf(whole)), "");
     EXPECT_EQ(whole.part.library, own);
 
@@ -412,7 +413,9 @@ TEST(BoardLibrary, SeveralLibrariesAndFoldersThatMove) {
         EXPECT_EQ(libraries.find(PartKey{team, "Resistor 0603 1%"})->part->description, "The team's");
         Design d;
         d.circuit.pages.append(Page{.id = QUuid::createUuid()});
-        for (const FoundPart& f : found) take(d, f.library->whole(*f.part));
+        for (const FoundPart& f : found) {
+            if (f.part->name == "Resistor 0603 1%") take(d, f.library->whole(*f.part));
+        }
         EXPECT_EQ(d.parts.keys(), (QStringList{"Resistor 0603 1%", "Resistor 0603 1% (2)"}));
         EXPECT_EQ(d.footprints.size(), 1); // which are the same
         libraries.used({team, "Resistor 0603 1%"});

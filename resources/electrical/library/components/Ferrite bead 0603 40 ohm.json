@@ -1,0 +1,12 @@
+{
+  "schema": 1,
+  "name": "Ferrite bead 0603 40 ohm",
+  "description": "Impedance at 100 MHz",
+  "value": "40R",
+  "symbol": "ferrite-bead",
+  "footprints": [
+    {"name":"FB0603","package":{"foot":[0.1,0.5],"height":[0.6,1.0],"kind":"chip","leadWidth":[0.6,1.0],"name":"FB0603","pins":2,"span":[1.4,1.8]}}
+  ],
+  "dataSheet": "https://www.we-online.com/components/products/datasheet/74279260.pdf",
+  "words": ["emi","suppression","filter","smd"]
+}

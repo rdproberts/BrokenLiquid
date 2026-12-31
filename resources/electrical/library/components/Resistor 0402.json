@@ -1,0 +1,12 @@
+{
+  "schema": 1,
+  "name": "Resistor 0402",
+  "description": "Chip resistor",
+  "family": "resistance",
+  "symbol": "resistor",
+  "footprints": [
+    {"name":"R0402","package":{"foot":[0.1,0.3],"height":[0.3,0.4],"kind":"chip","leadWidth":[0.45,0.55],"name":"R0402","pins":2,"span":[0.95,1.05]}}
+  ],
+  "dataSheet": "https://www.vishay.com/docs/20035/dcrcwe3.pdf",
+  "words": ["smd","thick","film","ohm"]
+}

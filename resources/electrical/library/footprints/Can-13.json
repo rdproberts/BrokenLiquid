@@ -1,0 +1,20 @@
+{
+  "schema": 1,
+  "name": "Can-13",
+  "description": "Body 13.00 × 13.00 mm",
+  "pads": [
+    {"at":[-2.5,0],"hole":0.85,"number":"1","paste":false,"shape":"rectangle","size":[1.45,1.45]},
+    {"at":[2.5,0],"hole":0.85,"number":"2","paste":false,"shape":"circle","size":1.45}
+  ],
+  "prints": [
+    {"arc":[0,0],"layer":"top-silkscreen","radius":6.81,"width":0.12},
+    {"layer":"top-silkscreen","line":[[-7.22,0],[-7.22,0]],"width":0.3},
+    {"arc":[0,0],"layer":"top-notes","radius":6.5,"width":0.1},
+    {"at":[0,7.78],"height":1,"layer":"top-silkscreen","text":"{reference}","width":0.15},
+    {"at":[0,0],"height":1,"layer":"top-notes","text":"{reference}","width":0.15},
+    {"at":[0,-7.78],"height":1,"layer":"top-notes","text":"{value}","width":0.15}
+  ],
+  "body": {"height":21.5,"name":"Can-13","offset":[0.0,0.0,0.0],"turn":[0.0,0.0,0.0]},
+  "courtyard": [[-7,-7],[7,-7],[7,7],[-7,7]],
+  "pinOne": [-7.22,0]
+}

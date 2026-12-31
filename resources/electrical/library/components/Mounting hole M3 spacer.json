@@ -1,0 +1,11 @@
+{
+  "schema": 1,
+  "name": "Mounting hole M3 spacer",
+  "description": "4 mm spacer, plain locating hole",
+  "symbol": "mounting-hole",
+  "footprints": [
+    {"model":"Spacer-M3.brep","name":"Spacer-M3"}
+  ],
+  "dataSheet": "https://www.we-online.com/components/products/datasheet/9774040960R.pdf",
+  "words": ["standoff","screw","fixing"]
+}

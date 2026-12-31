@@ -1,0 +1,22 @@
+{
+  "schema": 1,
+  "name": "F1206",
+  "description": "Body 3.10 × 1.55 mm",
+  "pads": [
+    {"at":[-1.42,0],"corner":0.25,"number":"1","shape":"rounded","size":[1.2,1.69]},
+    {"at":[1.42,0],"corner":0.25,"number":"2","shape":"rounded","size":[1.2,1.69]}
+  ],
+  "prints": [
+    {"layer":"top-silkscreen","line":[[-0.56,0.89],[0.56,0.89]],"width":0.12},
+    {"layer":"top-silkscreen","line":[[-0.56,-0.89],[0.56,-0.89]],"width":0.12},
+    {"layer":"top-notes","line":[[1.55,0.77],[1.55,-0.77]],"width":0.1},
+    {"layer":"top-notes","line":[[1.55,-0.77],[-1.55,-0.77]],"width":0.1},
+    {"layer":"top-notes","line":[[-1.55,-0.77],[-1.55,0.77]],"width":0.1},
+    {"layer":"top-notes","line":[[-1.55,0.77],[1.55,0.77]],"width":0.1},
+    {"at":[0,1.88],"height":1,"layer":"top-silkscreen","text":"{reference}","width":0.15},
+    {"at":[0,0],"height":0.39,"layer":"top-notes","text":"{reference}","width":0.058125},
+    {"at":[0,-1.88],"height":1,"layer":"top-notes","text":"{value}","width":0.15}
+  ],
+  "body": {"height":0.7,"name":"F1206","offset":[0.0,0.0,0.0],"turn":[0.0,0.0,0.0]},
+  "courtyard": [[-2.3,-1.1],[2.3,-1.1],[2.3,1.1],[-2.3,1.1]]
+}

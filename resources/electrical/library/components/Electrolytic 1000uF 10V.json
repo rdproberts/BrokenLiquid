@@ -1,0 +1,12 @@
+{
+  "schema": 1,
+  "name": "Electrolytic 1000uF 10V",
+  "description": "Radial capacitor, positive lead 1",
+  "value": "1000u",
+  "symbol": "capacitor-polarised",
+  "footprints": [
+    {"name":"Can-10","package":{"bodyAcross":[9.5,10.5],"height":[11.0,14.0],"kind":"upright","leadWidth":[0.58,0.62],"name":"Can-10","pins":2,"polarised":true,"span":5.0}}
+  ],
+  "dataSheet": "https://www.we-online.com/components/products/datasheet/860020275015.pdf",
+  "words": ["aluminium","polarised","through","hole"]
+}

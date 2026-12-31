@@ -1,0 +1,12 @@
+{
+  "schema": 1,
+  "name": "Electrolytic 470uF 63V",
+  "description": "Radial capacitor, positive lead 1",
+  "value": "470u",
+  "symbol": "capacitor-polarised",
+  "footprints": [
+    {"name":"Can-13","package":{"bodyAcross":[12.5,13.5],"height":[18.5,21.5],"kind":"upright","leadWidth":[0.58,0.62],"name":"Can-13","pins":2,"polarised":true,"span":5.0}}
+  ],
+  "dataSheet": "https://www.we-online.com/components/products/datasheet/860020778021.pdf",
+  "words": ["aluminium","polarised","through","hole"]
+}

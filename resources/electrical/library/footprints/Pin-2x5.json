@@ -1,0 +1,36 @@
+{
+  "schema": 1,
+  "name": "Pin-2x5",
+  "description": "10 pins, pitch 2.54 mm, body 5.08 × 12.70 mm",
+  "pads": [
+    {"at":[-1.27,5.08],"hole":1.15,"number":"1","paste":false,"shape":"rectangle","size":[1.75,1.75]},
+    {"at":[1.27,5.08],"hole":1.15,"number":"2","paste":false,"shape":"circle","size":1.75},
+    {"at":[-1.27,2.54],"hole":1.15,"number":"3","paste":false,"shape":"circle","size":1.75},
+    {"at":[1.27,2.54],"hole":1.15,"number":"4","paste":false,"shape":"circle","size":1.75},
+    {"at":[-1.27,0],"hole":1.15,"number":"5","paste":false,"shape":"circle","size":1.75},
+    {"at":[1.27,0],"hole":1.15,"number":"6","paste":false,"shape":"circle","size":1.75},
+    {"at":[-1.27,-2.54],"hole":1.15,"number":"7","paste":false,"shape":"circle","size":1.75},
+    {"at":[1.27,-2.54],"hole":1.15,"number":"8","paste":false,"shape":"circle","size":1.75},
+    {"at":[-1.27,-5.08],"hole":1.15,"number":"9","paste":false,"shape":"circle","size":1.75},
+    {"at":[1.27,-5.08],"hole":1.15,"number":"10","paste":false,"shape":"circle","size":1.75}
+  ],
+  "prints": [
+    {"layer":"top-silkscreen","line":[[-1.27,6.72],[-1.27,6.72]],"width":0.3},
+    {"layer":"top-silkscreen","line":[[-2.6,6.41],[-1.68,6.41]],"width":0.12},
+    {"layer":"top-silkscreen","line":[[-0.86,6.41],[2.6,6.41]],"width":0.12},
+    {"layer":"top-silkscreen","line":[[2.6,-6.41],[2.6,6.41]],"width":0.12},
+    {"layer":"top-silkscreen","line":[[-2.6,-6.41],[2.6,-6.41]],"width":0.12},
+    {"layer":"top-silkscreen","line":[[-2.6,-6.41],[-2.6,6.41]],"width":0.12},
+    {"layer":"top-notes","line":[[2.54,6.35],[2.54,-6.35]],"width":0.1},
+    {"layer":"top-notes","line":[[2.54,-6.35],[-2.54,-6.35]],"width":0.1},
+    {"layer":"top-notes","line":[[-2.54,-6.35],[-2.54,5.35]],"width":0.1},
+    {"layer":"top-notes","line":[[-2.54,5.35],[-1.54,6.35]],"width":0.1},
+    {"layer":"top-notes","line":[[-1.54,6.35],[2.54,6.35]],"width":0.1},
+    {"at":[0,7.65],"height":1,"layer":"top-silkscreen","text":"{reference}","width":0.15},
+    {"at":[0,0],"height":1,"layer":"top-notes","text":"{reference}","width":0.15},
+    {"at":[0,-7.38],"height":1,"layer":"top-notes","text":"{value}","width":0.15}
+  ],
+  "body": {"height":8.5,"name":"Pin-2x5","offset":[0.0,0.0,0.0],"turn":[0.0,0.0,0.0]},
+  "courtyard": [[-2.8,-6.6],[2.8,-6.6],[2.8,6.6],[-2.8,6.6]],
+  "pinOne": [-1.27,6.72]
+}

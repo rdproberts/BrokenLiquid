@@ -1,0 +1,30 @@
+{
+  "schema": 1,
+  "name": "Pin-1x4",
+  "description": "4 pins, pitch 2.54 mm, body 2.54 × 10.16 mm",
+  "pads": [
+    {"at":[0,3.81],"hole":1.15,"number":"1","paste":false,"shape":"rectangle","size":[1.75,1.75]},
+    {"at":[0,1.27],"hole":1.15,"number":"2","paste":false,"shape":"circle","size":1.75},
+    {"at":[0,-1.27],"hole":1.15,"number":"3","paste":false,"shape":"circle","size":1.75},
+    {"at":[0,-3.81],"hole":1.15,"number":"4","paste":false,"shape":"circle","size":1.75}
+  ],
+  "prints": [
+    {"layer":"top-silkscreen","line":[[0,5.45],[0,5.45]],"width":0.3},
+    {"layer":"top-silkscreen","line":[[-1.33,5.14],[-0.41,5.14]],"width":0.12},
+    {"layer":"top-silkscreen","line":[[0.41,5.14],[1.33,5.14]],"width":0.12},
+    {"layer":"top-silkscreen","line":[[1.33,-5.14],[1.33,5.14]],"width":0.12},
+    {"layer":"top-silkscreen","line":[[-1.33,-5.14],[1.33,-5.14]],"width":0.12},
+    {"layer":"top-silkscreen","line":[[-1.33,-5.14],[-1.33,5.14]],"width":0.12},
+    {"layer":"top-notes","line":[[1.27,5.08],[1.27,-5.08]],"width":0.1},
+    {"layer":"top-notes","line":[[1.27,-5.08],[-1.27,-5.08]],"width":0.1},
+    {"layer":"top-notes","line":[[-1.27,-5.08],[-1.27,4.44]],"width":0.1},
+    {"layer":"top-notes","line":[[-1.27,4.44],[-0.63,5.08]],"width":0.1},
+    {"layer":"top-notes","line":[[-0.63,5.08],[1.27,5.08]],"width":0.1},
+    {"at":[0,6.38],"height":1,"layer":"top-silkscreen","text":"{reference}","width":0.15},
+    {"at":[0,0],"height":0.64,"layer":"top-notes","text":"{reference}","width":0.09525},
+    {"at":[0,-6.13],"height":1,"layer":"top-notes","text":"{value}","width":0.15}
+  ],
+  "body": {"height":8.5,"name":"Pin-1x4","offset":[0.0,0.0,0.0],"turn":[0.0,0.0,0.0]},
+  "courtyard": [[-1.55,-5.35],[1.55,-5.35],[1.55,5.35],[-1.55,5.35]],
+  "pinOne": [0,5.45]
+}

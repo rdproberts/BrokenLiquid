@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "name": "Spacer-M3",
+  "pads": [
+    {"at":[0,0],"hole":4.4,"paste":false,"plated":false,"shape":"circle","size":7.4}
+  ],
+  "courtyard": [[-4,-4],[4,-4],[4,4],[-4,4]]
+}

@@ -1,0 +1,12 @@
+{
+  "schema": 1,
+  "name": "Capacitor 1210",
+  "description": "Ceramic capacitor, check height for the chosen rating",
+  "family": "capacitance",
+  "symbol": "capacitor",
+  "footprints": [
+    {"name":"C1210","package":{"foot":[0.25,0.75],"height":2.5,"kind":"chip","leadWidth":[2.3,2.7],"name":"C1210","pins":2,"span":[3.0,3.4]}}
+  ],
+  "dataSheet": "https://content.kemet.com/datasheets/KEM_C1023_X7R_AUTO_SMD.pdf",
+  "words": ["smd","mlcc","x7r"]
+}

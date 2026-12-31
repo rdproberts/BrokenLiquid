@@ -229,6 +229,8 @@ qt_add_resources(bl_electrical "symbols" PREFIX "/" BASE "${CMAKE_SOURCE_DIR}/re
 qt_add_resources(bl_electrical "wires" PREFIX "/" BASE "${CMAKE_SOURCE_DIR}/resources"
     FILES "${CMAKE_SOURCE_DIR}/resources/electrical/wires.csv" "${CMAKE_SOURCE_DIR}/resources/electrical/cables.csv")
 bl_add_folder(board bl::electrical bl::planar bl::fabrication)        # board designs: circuit, parts, layout, rules
+file(GLOB_RECURSE starter_library CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/resources/electrical/library/*")
+qt_add_resources(bl_board "starter_library" PREFIX "/" BASE "${CMAKE_SOURCE_DIR}/resources" FILES ${starter_library})
 file(GLOB board_rules CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/resources/electrical/rules/*.json)
 qt_add_resources(bl_board "board_rules" PREFIX "/" BASE "${CMAKE_SOURCE_DIR}/resources" FILES ${board_rules})
 if(NOT MSVC) # arcs become the same points on every computer: each product and sum is rounded by itself (docs/adr/0017)

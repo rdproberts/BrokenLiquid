@@ -1,0 +1,20 @@
+{
+  "schema": 1,
+  "name": "R0603",
+  "description": "Body 1.57 × 0.85 mm",
+  "pads": [
+    {"at":[-0.79,0],"corner":0.23,"number":"1","shape":"rounded","size":[0.92,0.99]},
+    {"at":[0.79,0],"corner":0.23,"number":"2","shape":"rounded","size":[0.92,0.99]}
+  ],
+  "prints": [
+    {"layer":"top-notes","line":[[0.79,0.43],[0.79,-0.43]],"width":0.1},
+    {"layer":"top-notes","line":[[0.79,-0.43],[-0.79,-0.43]],"width":0.1},
+    {"layer":"top-notes","line":[[-0.79,-0.43],[-0.79,0.43]],"width":0.1},
+    {"layer":"top-notes","line":[[-0.79,0.43],[0.79,0.43]],"width":0.1},
+    {"at":[0,1.53],"height":1,"layer":"top-silkscreen","text":"{reference}","width":0.15},
+    {"at":[0,0],"height":0.21,"layer":"top-notes","text":"{reference}","width":0.031875},
+    {"at":[0,-1.53],"height":1,"layer":"top-notes","text":"{value}","width":0.15}
+  ],
+  "body": {"height":0.5,"name":"R0603","offset":[0.0,0.0,0.0],"turn":[0.0,0.0,0.0]},
+  "courtyard": [[-1.5,-0.75],[1.5,-0.75],[1.5,0.75],[-1.5,0.75]]
+}

@@ -1,0 +1,11 @@
+{
+  "schema": 1,
+  "name": "Push button 6 mm",
+  "description": "Momentary, normally open",
+  "symbol": "push-button",
+  "footprints": [
+    {"model":"Tact-6.brep","name":"Tact-6","pins":[{"pads":["1","2"],"pin":"1"},{"pads":["3","4"],"pin":"2"}]}
+  ],
+  "dataSheet": "https://www.we-online.com/components/products/datasheet/430156050726.pdf",
+  "words": ["tactile","switch","through","hole"]
+}

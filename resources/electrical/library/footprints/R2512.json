@@ -1,0 +1,22 @@
+{
+  "schema": 1,
+  "name": "R2512",
+  "description": "Body 6.30 × 3.15 mm",
+  "pads": [
+    {"at":[-3.02,0],"corner":0.25,"number":"1","shape":"rounded","size":[1.29,3.33]},
+    {"at":[3.02,0],"corner":0.25,"number":"2","shape":"rounded","size":[1.29,3.33]}
+  ],
+  "prints": [
+    {"layer":"top-silkscreen","line":[[-2.115,1.71],[2.115,1.71]],"width":0.12},
+    {"layer":"top-silkscreen","line":[[-2.115,-1.71],[2.115,-1.71]],"width":0.12},
+    {"layer":"top-notes","line":[[3.15,1.58],[3.15,-1.58]],"width":0.1},
+    {"layer":"top-notes","line":[[3.15,-1.58],[-3.15,-1.58]],"width":0.1},
+    {"layer":"top-notes","line":[[-3.15,-1.58],[-3.15,1.58]],"width":0.1},
+    {"layer":"top-notes","line":[[-3.15,1.58],[3.15,1.58]],"width":0.1},
+    {"at":[0,2.72],"height":1,"layer":"top-silkscreen","text":"{reference}","width":0.15},
+    {"at":[0,0],"height":0.79,"layer":"top-notes","text":"{reference}","width":0.118125},
+    {"at":[0,-2.72],"height":1,"layer":"top-notes","text":"{value}","width":0.15}
+  ],
+  "body": {"height":0.7,"name":"R2512","offset":[0.0,0.0,0.0],"turn":[0.0,0.0,0.0]},
+  "courtyard": [[-3.95,-1.95],[3.95,-1.95],[3.95,1.95],[-3.95,1.95]]
+}

@@ -1,0 +1,12 @@
+{
+  "schema": 1,
+  "name": "Fuse 1206",
+  "description": "Fast acting chip fuse",
+  "family": "current",
+  "symbol": "fuse",
+  "footprints": [
+    {"name":"F1206","package":{"foot":[0.2,0.8],"height":[0.5,0.7],"kind":"chip","leadWidth":[1.45,1.65],"name":"F1206","pins":2,"span":[3.0,3.2]}}
+  ],
+  "dataSheet": "https://www.bourns.com/docs/product-datasheets/sf-1206f.pdf",
+  "words": ["smd","protection"]
+}

@@ -1,0 +1,12 @@
+{
+  "schema": 1,
+  "name": "Inductor 1008 1uH",
+  "description": "Wire wound ceramic coil",
+  "value": "1u",
+  "symbol": "inductor",
+  "footprints": [
+    {"name":"L1008","package":{"foot":[0.4,0.6],"height":[1.8,2.2],"kind":"chip","leadWidth":[1.4,1.8],"name":"L1008","pins":2,"span":[2.3,2.7]}}
+  ],
+  "dataSheet": "https://www.we-online.com/components/products/datasheet/744762310A.pdf",
+  "words": ["smd","choke"]
+}

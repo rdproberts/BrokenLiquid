@@ -1,0 +1,388 @@
+{
+  "R0402": {
+    "title": "Vishay D/CRCW e3 20035, reflow",
+    "revision": "14-Apr-2026",
+    "page": 11,
+    "url": "https://www.vishay.com/docs/20035/dcrcwe3.pdf",
+    "outer": 1.65,
+    "gap": 0.45,
+    "width": 0.6,
+    "difference": {
+      "outer": -0.12
+    },
+    "reason": "The short-chip rule allows 0.20 mm per toe. The suggested pads project farther out."
+  },
+  "R0603": {
+    "title": "Vishay D/CRCW e3 20035, reflow",
+    "revision": "14-Apr-2026",
+    "page": 11,
+    "url": "https://www.vishay.com/docs/20035/dcrcwe3.pdf",
+    "outer": 2.25,
+    "gap": 0.75,
+    "width": 1,
+    "difference": {
+      "outer": 0.25
+    },
+    "reason": "The normal 0.40 mm toe allowance extends farther past this short body than the reflow lands."
+  },
+  "R0805": {
+    "title": "Vishay D/CRCW e3 20035, reflow",
+    "revision": "14-Apr-2026",
+    "page": 11,
+    "url": "https://www.vishay.com/docs/20035/dcrcwe3.pdf",
+    "outer": 2.9,
+    "gap": 1,
+    "width": 1.45,
+    "difference": {
+      "outer": 0.14,
+      "gap": 0.12
+    },
+    "reason": "Both pad edges move out. Normal toe room and the short bottom contact put the pad centres farther apart."
+  },
+  "R1206": {
+    "title": "Vishay D/CRCW e3 20035, reflow",
+    "revision": "14-Apr-2026",
+    "page": 11,
+    "url": "https://www.vishay.com/docs/20035/dcrcwe3.pdf",
+    "outer": 3.6,
+    "gap": 1.5,
+    "width": 1.8,
+    "difference": {
+      "outer": 0.54,
+      "gap": 0.52
+    },
+    "reason": "The 0.40 mm bottom contact puts the heel farther out. Toe room shifts both lands outward with little change of length."
+  },
+  "R1210": {
+    "title": "Vishay D/CRCW e3 20035, reflow",
+    "revision": "14-Apr-2026",
+    "page": 11,
+    "url": "https://www.vishay.com/docs/20035/dcrcwe3.pdf",
+    "outer": 3.9,
+    "gap": 1.7,
+    "width": 2.8,
+    "difference": {
+      "outer": 0.33,
+      "gap": 0.35
+    },
+    "reason": "The short bottom contact needs less inward reach. Normal toe room shifts the lands outward."
+  },
+  "R2010": {
+    "title": "Vishay D/CRCW e3 20035, reflow",
+    "revision": "14-Apr-2026",
+    "page": 11,
+    "url": "https://www.vishay.com/docs/20035/dcrcwe3.pdf",
+    "outer": 6.4,
+    "gap": 3.5,
+    "width": 2.8,
+    "difference": {
+      "outer": -0.42,
+      "width": -0.12
+    },
+    "reason": "The maker leaves extra space for solder past the ends and at the sides. Normal chip rules add no side fillet."
+  },
+  "R2512": {
+    "title": "Vishay D/CRCW e3 20035, reflow",
+    "revision": "14-Apr-2026",
+    "page": 11,
+    "url": "https://www.vishay.com/docs/20035/dcrcwe3.pdf",
+    "outer": 7.65,
+    "gap": 4.75,
+    "width": 3.5,
+    "difference": {
+      "outer": -0.32,
+      "width": -0.17
+    },
+    "reason": "The maker leaves extra space for solder past the ends and at the sides. Normal chip rules add no side fillet."
+  },
+  "C0402": {
+    "title": "KEMET C1023 X7R Auto MLCC, density B",
+    "revision": "2026-08-19",
+    "page": 15,
+    "url": "https://content.kemet.com/datasheets/KEM_C1023_X7R_AUTO_SMD.pdf",
+    "gap": 0.45,
+    "length": 0.62,
+    "width": 0.62,
+    "difference": {
+      "gap": -0.22
+    },
+    "reason": "Both lands reach farther in to allow for the 0.40 mm maximum end band and placement tolerance."
+  },
+  "C0603": {
+    "title": "KEMET C1023 X7R Auto MLCC, density B",
+    "revision": "2026-08-19",
+    "page": 15,
+    "url": "https://content.kemet.com/datasheets/KEM_C1023_X7R_AUTO_SMD.pdf",
+    "gap": 0.8,
+    "length": 0.95,
+    "width": 1,
+    "difference": {
+      "gap": -0.18
+    },
+    "reason": "The 0.50 mm maximum band and placement allowance bring both inside edges closer to the centre."
+  },
+  "C0805": {
+    "title": "KEMET C1023 X7R Auto MLCC, density B",
+    "revision": "2026-08-19",
+    "page": 15,
+    "url": "https://content.kemet.com/datasheets/KEM_C1023_X7R_AUTO_SMD.pdf",
+    "gap": 0.9,
+    "length": 1.15,
+    "width": 1.45,
+    "difference": {
+      "gap": -0.32
+    },
+    "reason": "The wide spread in end bands (0.25 to 0.75 mm) brings the inside edges closer together."
+  },
+  "C1206": {
+    "title": "KEMET C1023 X7R Auto MLCC, density B",
+    "revision": "2026-08-19",
+    "page": 15,
+    "url": "https://content.kemet.com/datasheets/KEM_C1023_X7R_AUTO_SMD.pdf",
+    "gap": 1.5,
+    "length": 1.15,
+    "width": 1.8,
+    "difference": {
+      "gap": 0.28
+    },
+    "reason": "Normal chip lands stop at the tolerance-adjusted end bands. Density B extends farther under this long body."
+  },
+  "C1210": {
+    "title": "KEMET C1023 X7R Auto MLCC, density B",
+    "revision": "2026-08-19",
+    "page": 15,
+    "url": "https://content.kemet.com/datasheets/KEM_C1023_X7R_AUTO_SMD.pdf",
+    "gap": 1.5,
+    "length": 1.15,
+    "width": 2.7,
+    "difference": {
+      "gap": 0.28
+    },
+    "reason": "Normal chip lands stop at the tolerance-adjusted end bands. Density B extends farther under this long body."
+  },
+  "Can-10": {
+    "title": "Würth WCAP-ATG5 860020275015",
+    "revision": "1.0",
+    "page": 1,
+    "url": "https://www.we-online.com/components/products/datasheet/860020275015.pdf",
+    "across": 5,
+    "drill": 0.9
+  },
+  "Can-13": {
+    "title": "Würth WCAP-ATG5 860020778021",
+    "revision": "1.0",
+    "page": 1,
+    "url": "https://www.we-online.com/components/products/datasheet/860020778021.pdf",
+    "across": 5,
+    "drill": 0.9
+  },
+  "L0805": {
+    "title": "Würth WE-KI 744760233A",
+    "revision": "003.000",
+    "page": 1,
+    "url": "https://www.we-online.com/components/products/datasheet/744760233A.pdf",
+    "length": 0.75,
+    "gap": 0.92,
+    "width": 1.2,
+    "difference": {
+      "gap": 0.13,
+      "length": 0.24,
+      "width": 0.22
+    },
+    "reason": "The short end contacts leave more space between pads. Normal toe room lengthens the pads and the wide body limit sets their width."
+  },
+  "L1008": {
+    "title": "Würth WE-KI 744762310A",
+    "revision": "003.000",
+    "page": 1,
+    "url": "https://www.we-online.com/components/products/datasheet/744762310A.pdf",
+    "length": 1.2,
+    "gap": 0.9,
+    "width": 2.2,
+    "difference": {
+      "gap": 0.34,
+      "width": -0.38
+    },
+    "reason": "Normal chip rules follow the bands without a heel or side fillet. The drawing adds copper at both edges."
+  },
+  "Bead-40": {
+    "title": "Würth WE-CBF high speed 74279260",
+    "revision": "005.010",
+    "page": 1,
+    "url": "https://www.we-online.com/components/products/datasheet/74279260.pdf",
+    "outer": 2.2,
+    "length": 0.7,
+    "width": 0.7,
+    "difference": {
+      "outer": 0.43,
+      "length": 0.29,
+      "width": 0.32
+    },
+    "reason": "The high-speed pattern is narrower than the largest bead. Our lands cover the width range and add normal toe room."
+  },
+  "Bead-60": {
+    "title": "Würth WE-CBF high speed 74279267",
+    "revision": "005.010",
+    "page": 1,
+    "url": "https://www.we-online.com/components/products/datasheet/74279267.pdf",
+    "outer": 2.2,
+    "length": 0.7,
+    "width": 0.7,
+    "difference": {
+      "outer": 0.43,
+      "length": 0.29,
+      "width": 0.32
+    },
+    "reason": "The high-speed pattern is narrower than the largest bead. Our lands cover the width range and add normal toe room."
+  },
+  "SMA": {
+    "title": "Vishay SS12 series 88746",
+    "revision": "23-Apr-2020",
+    "page": 4,
+    "url": "https://www.vishay.com/docs/88746/ss12.pdf",
+    "maxGap": 1.88,
+    "minWidth": 1.68,
+    "minLength": 1.52
+  },
+  "red": {
+    "title": "Würth WL-SMCW 150060RS75000",
+    "revision": "002.009",
+    "page": 1,
+    "url": "https://www.we-online.com/components/products/datasheet/150060RS75000.pdf",
+    "outer": 2.4,
+    "length": 0.8,
+    "width": 0.8,
+    "difference": {
+      "outer": 0.15,
+      "width": 0.14
+    },
+    "reason": "Normal toe room and the width tolerance cover the largest indicator. The drawing uses the nominal width."
+  },
+  "green": {
+    "title": "Würth WL-SMCW 150060VS75000",
+    "revision": "002.009",
+    "page": 1,
+    "url": "https://www.we-online.com/components/products/datasheet/150060VS75000.pdf",
+    "outer": 2.4,
+    "length": 0.8,
+    "width": 0.8,
+    "difference": {
+      "outer": 0.15,
+      "width": 0.14
+    },
+    "reason": "Normal toe room and the width tolerance cover the largest indicator. The drawing uses the nominal width."
+  },
+  "blue": {
+    "title": "Würth WL-SMCW 150060BS75000",
+    "revision": "002.009",
+    "page": 1,
+    "url": "https://www.we-online.com/components/products/datasheet/150060BS75000.pdf",
+    "outer": 2.4,
+    "length": 0.8,
+    "width": 0.8,
+    "difference": {
+      "outer": 0.15,
+      "width": 0.14
+    },
+    "reason": "Normal toe room and the width tolerance cover the largest indicator. The drawing uses the nominal width."
+  },
+  "SOT": {
+    "title": "Alpha & Omega SOT23 PO-00001",
+    "revision": "N",
+    "page": 1,
+    "url": "https://www.aosmd.com/sites/default/files/res/package/SOT23.pdf",
+    "across": 2.4,
+    "step": 0.95,
+    "length": 0.8,
+    "width": 0.8,
+    "difference": {
+      "length": 0.77,
+      "width": -0.16
+    },
+    "reason": "The gull-wing rule adds 0.50 mm at the toe and 0.35 mm at the heel. Width follows the 0.50 mm maximum lead and side allowance."
+  },
+  "Crystal": {
+    "title": "Epson FA-238 40 MHz",
+    "revision": "Q22FA23800137, 2025 edition",
+    "page": 1,
+    "url": "https://download.epsondevice.com/td/pdf/td_xtal_mhz/FA-238_Q22FA23800137_en.pdf",
+    "across": 2.2,
+    "step": 1.6,
+    "length": 1.2,
+    "width": 1.4,
+    "difference": {
+      "width": -0.26
+    },
+    "reason": "The under-body rule adds 0.10 mm on each side of the 0.80 mm contact plus tolerance, less than the cover drawing."
+  },
+  "F1206": {
+    "title": "Bourns SF-1206F",
+    "revision": "J 04/21",
+    "page": 2,
+    "url": "https://www.bourns.com/docs/product-datasheets/sf-1206f.pdf",
+    "outer": 4.7,
+    "gap": 1.65,
+    "width": 2.2,
+    "difference": {
+      "outer": -0.66,
+      "width": -0.51
+    },
+    "reason": "The fuse maker extends the lands beyond the chip ends and sides. Normal lands allow 0.40 mm for each toe and no side fillet."
+  },
+  "Tact": {
+    "title": "Würth WS-TATV 430156050726",
+    "revision": "004.001",
+    "page": 1,
+    "url": "https://www.we-online.com/components/products/datasheet/430156050726.pdf",
+    "contactPairs": "Opposite legs, https://hobbyrobotics.am/en/products/taktayin-anjatich-6-6mm-dip/",
+    "across": 6.5,
+    "step": 4.5,
+    "drill": 1
+  },
+  "Slide": {
+    "title": "JS Series JS102011CQN",
+    "revision": "VL 01/14/26",
+    "page": 5,
+    "url": "https://www.ckswitches.com/media/1422/js.pdf",
+    "step": 2.5,
+    "drill": 0.8
+  },
+  "Post": {
+    "title": "Samtec (X)TSW board layout",
+    "revision": "A",
+    "page": 1,
+    "url": "https://suddendocs.samtec.com/prints/tsw-xxx-xx-x-x-xx-xxx-footprint.pdf",
+    "outline": "Samtec TSW outline DS, pp. 1, 6, https://suddendocs.samtec.com/prints/tsw-xxx-xx-xxx-x-xx-xxx-mkt.pdf",
+    "across": 2.54,
+    "step": 2.54,
+    "drill": 1.02,
+    "difference": {
+      "drill": 0.13
+    },
+    "reason": "The square pin diagonal plus 0.20 mm clearance rounds up to 1.15 mm on the drill grid."
+  },
+  "Spacer": {
+    "title": "Würth WA-SMST 9774040960R",
+    "revision": "002.002",
+    "page": 1,
+    "url": "https://www.we-online.com/components/products/datasheet/9774040960R.pdf",
+    "drill": 4.4,
+    "diameter": 7.4
+  },
+  "Block-2": {
+    "title": "Würth WR-TBL 101 691101710002",
+    "revision": "001.002",
+    "page": 1,
+    "url": "https://www.we-online.com/components/products/datasheet/691101710002.pdf",
+    "step": 5,
+    "drill": 1.3
+  },
+  "Block-3": {
+    "title": "Würth WR-TBL 102 691102710003",
+    "revision": "001.002",
+    "page": 1,
+    "url": "https://www.we-online.com/components/products/datasheet/691102710003.pdf",
+    "step": 5,
+    "drill": 1.3
+  }
+}
