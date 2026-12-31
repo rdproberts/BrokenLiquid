@@ -1,6 +1,7 @@
 #include "ui/board/PlaceCommand.h"
 
-#include "board/PageEdit.h"
+#include "board/CircuitCopy.h"
+#include "board/NetEdit.h"
 #include "board/Pieces.h"
 #include "ui/DocumentView.h"
 #include "ui/PropertyPanel.h"
@@ -113,6 +114,20 @@ void PlaceCommand::start() {
             m_view->setFocus();
         });
     }
+    const bool named = !m_stamp.circuit.pages.front().labels.isEmpty();
+    if (!m_symbol && named) {
+        m_names = group->addChoice(tr("Signals"), {tr("Same names"), tr("New names")});
+        m_names->setToolTip(tr("Same names join the signals that are called so here. With new ones the copy stands for itself: SDA is SDA_2 then. "
+                               "Supplies are the same either way."));
+        connect(m_names, &QComboBox::activated, this, [this](int at) {
+            takeNewNames(at == 1);
+            m_view->setFocus();
+        });
+    }
+    if (!m_symbol) {
+        m_notes = group->addText();
+        m_notes->setTextFormat(Qt::PlainText);
+    }
     auto* row = new QWidget;
     auto* buttons = new QHBoxLayout(row);
     buttons->setContentsMargins(0, 0, 0, 0);
@@ -133,10 +148,50 @@ void PlaceCommand::start() {
     m_host.panel().setMessage(m_symbol ? tr("Click where it goes. Esc ends.") : tr("Click where it goes. Esc leaves it away."));
     m_view->setTool(this);
     m_view->setFocus();
+    unitsChanged();
+}
+
+void PlaceCommand::unitsChanged() {
+    if (!m_symbol && m_made.isEmpty()) { // not again for the change that put it down
+        tryPaste();
+    }
     show();
 }
 
-void PlaceCommand::unitsChanged() { show(); }
+void PlaceCommand::takeNewNames(bool on) {
+    m_newNames = on;
+    if (m_names) {
+        m_names->setCurrentIndex(on ? 1 : 0);
+    }
+    unitsChanged();
+}
+
+void PlaceCommand::tryPaste() {
+    m_shown.reset();
+    if (!m_view || !m_view->document()) {
+        return;
+    }
+    const board::Design& design = m_view->document()->design();
+    const Point beside{-planar::fromMm(5080.0), 0}; // touching nothing
+    board::Pasted pasted;
+    const board::Trial trial = board::tried(design, [&](board::Design& d) {
+        pasted = board::pasteCircuit(d, m_view->page(), m_stamp, {{beside}, m_newNames});
+        return !pasted.items.isEmpty();
+    });
+    QStringList said = pasted.notes;
+    if (trial.done) {
+        const electrical::Page& page = trial.design.circuit.pages.at(board::pageAt(trial.design.circuit, m_view->page()));
+        const QSet<QUuid> made(pasted.items.begin(), pasted.items.end());
+        m_shown = board::excerpt(trial.design, page.id, made);
+        electrical::transform(m_shown->circuit.pages.front(), made, {Point{} - beside});
+        said = board::joinedBy(design, trial.design, m_stamp, pasted) + said;
+    } else {
+        said << tr("Nothing of it can go on this page.");
+    }
+    if (m_notes) {
+        m_notes->setText(said.isEmpty() ? tr("It stands for itself: no net here is joined by a name.") : said.join(QStringLiteral("\n")));
+    }
+}
 
 void PlaceCommand::cancel() {
     if (m_view && !m_symbol && !m_made.isEmpty()) {
@@ -174,9 +229,10 @@ void PlaceCommand::show() {
         }
         showPieces();
     }
-    electrical::Page page = m_stamp.circuit.pages.front();
+    const board::Design& drawn = m_shown ? *m_shown : m_stamp;
+    electrical::Page page = drawn.circuit.pages.front();
     electrical::transform(page, electrical::idsOn(page), m_pose);
-    m_items = board::itemsOf(m_stamp, page, design.drafting.symbols);
+    m_items = board::itemsOf(drawn, page, design.drafting.symbols);
     m_view->update();
 }
 
@@ -250,6 +306,8 @@ bool PlaceCommand::put(drawing::P2 at) {
         return false;
     }
     QUuid part;
+    const board::Design before = document.design();
+    board::Pasted pasted;
     const QString label = m_symbol ? tr("Place %1").arg(board::nameOf(m_stamp, m_stamp.circuit.components.front(), m_unit)) : tr("Paste");
     const bool done = document.transact(label, [&](board::Design& design) {
         const int number = board::pageAt(design.circuit, page);
@@ -262,7 +320,8 @@ bool PlaceCommand::put(drawing::P2 at) {
             design.circuit.pages[number].symbols.append(std::move(symbol));
             return true;
         }
-        m_made = board::paste(design, page, m_stamp, pose);
+        pasted = board::pasteCircuit(design, page, m_stamp, {pose, m_newNames});
+        m_made = pasted.items;
         if (m_part && !m_made.isEmpty()) {
             part = design.circuit.components.constLast().id;
         }
@@ -273,6 +332,10 @@ bool PlaceCommand::put(drawing::P2 at) {
         return false;
     }
     if (!m_symbol) {
+        const QStringList said = board::joinedBy(before, document.design(), m_stamp, pasted) + pasted.notes;
+        if (!said.isEmpty()) {
+            m_host.showStatus(said.join(QLatin1Char(' ')), 12000);
+        }
         emit finishRequested();
         return true;
     }

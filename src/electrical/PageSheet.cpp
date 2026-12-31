@@ -14,6 +14,12 @@ drawing::Paper usualPaper(DraftingStandard standard) {
     return standard == DraftingStandard::Ansi ? drawing::Paper::AnsiB : drawing::Paper::A3;
 }
 
+drawing::SheetFormat formatOf(const Page& page, DraftingStandard standard) {
+    const drawing::PaperSize& size = drawing::sizeOf(page.paper);
+    return page.format.it ? *page.format.it
+                          : drawing::standardFormat(standard, page.portrait ? size.height : size.width, page.portrait ? size.width : size.height, true);
+}
+
 drawing::DrawingModel sheetsOf(const QList<Page>& pages, const Drafting& drafting, const Units& units) {
     drawing::DrawingModel model;
     model.standard = drafting.standard;

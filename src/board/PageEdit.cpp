@@ -1,7 +1,5 @@
 #include "board/PageEdit.h"
 
-#include "board/Component.h"
-
 #include <QObject>
 
 #include <algorithm>
@@ -23,34 +21,6 @@ QSet<QUuid> partsOn(const Page& page) {
         parts.insert(s.part);
     }
     return parts;
-}
-
-// Everything a component is made of, copied from one design to another.
-void bring(Design& design, const Design& from, Component& c) {
-    if (const auto part = from.parts.value(c.part)) {
-        const auto old = std::ranges::find(part->footprints, c.footprint, &FootprintChoice::footprint);
-        const qsizetype at = old == part->footprints.end() ? -1 : old - part->footprints.begin();
-        const bool sameSymbol = c.symbol == part->symbol;
-        c.part = keep(design, wholePart(from, *part));
-        const LibraryPart& now = *design.parts[c.part];
-        c.symbol = sameSymbol ? now.symbol : c.symbol;
-        c.footprint = at >= 0 ? now.footprints[at].footprint : c.footprint;
-        if (sameSymbol && at >= 0) {
-            return;
-        }
-    }
-    if (const electrical::Symbol* symbol = from.symbols->find(c.symbol)) {
-        c.symbol = keepOwn(design, *symbol);
-    }
-    if (const auto footprint = from.footprints.value(c.footprint)) {
-        c.footprint = keepOwn(design, *footprint);
-    }
-}
-
-bool isFree(const Circuit& circuit, const QString& reference) {
-    return std::ranges::none_of(circuit.components, [&](const Component& c) {
-        return c.reference == reference || std::ranges::any_of(c.references, [&](const Reference& r) { return r.text == reference; });
-    });
 }
 
 } // namespace
@@ -214,108 +184,6 @@ bool erase(Design& design, const QUuid& page, const QSet<QUuid>& ids) {
         design.circuit.components.removeIf([&](const Component& c) { return gone.contains(c.id); });
     }
     return true;
-}
-
-Design excerpt(const Design& design, const QUuid& page, const QSet<QUuid>& ids) {
-    Design out;
-    out.units = design.units;
-    out.drafting.symbols = design.drafting.symbols;
-    const int number = pageAt(design.circuit, page);
-    if (number < 0) {
-        return out;
-    }
-    Page part = electrical::only(design.circuit.pages.at(number), ids);
-    part.block = {};
-    for (const QUuid& id : partsOn(part)) {
-        if (const Component* c = component(design.circuit, id)) {
-            Component own = *c;
-            own.references.clear();
-            bring(out, design, own);
-            out.circuit.components.append(std::move(own));
-        }
-    }
-    // In the order of the design, so that a copy numbers them the same way round.
-    std::ranges::sort(out.circuit.components, {}, [&](const Component& c) { return component(design.circuit, c.id); });
-    for (electrical::Supply& s : part.supplies) {
-        if (const electrical::Symbol* symbol = design.symbols->find(s.symbol)) {
-            s.symbol = keepOwn(out, *symbol);
-        }
-    }
-    for (const electrical::BlockUse& use : part.uses) { // only which block: its pages stay where they are
-        const auto block = std::ranges::find(design.circuit.blocks, use.block, &Block::id);
-        if (block != design.circuit.blocks.end() && std::ranges::find(std::as_const(out).circuit.blocks, use.block, &Block::id) == out.circuit.blocks.cend()) {
-            out.circuit.blocks.append(*block);
-        }
-    }
-    out.circuit.pages.append(std::move(part));
-    return out;
-}
-
-QList<QUuid> paste(Design& design, const QUuid& page, const Design& from, const electrical::Pose& by) {
-    const int number = pageAt(design.circuit, page);
-    if (number < 0 || from.circuit.pages.isEmpty()) {
-        return {};
-    }
-    Page part = from.circuit.pages.front();
-    electrical::transform(part, electrical::idsOn(part), by);
-    electrical::renew(part);
-    QHash<QUuid, QUuid> parts;
-    for (const Component& c : from.circuit.components) {
-        Component own = c;
-        own.id = QUuid::createUuid();
-        parts.insert(c.id, own.id);
-        bring(design, from, own);
-        if (own.reference.isEmpty() || !isFree(design.circuit, own.reference)) {
-            QString prefix = own.reference;
-            while (!prefix.isEmpty() && prefix.back().isDigit()) {
-                prefix.chop(1);
-            }
-            const electrical::Symbol* symbol = design.symbols->find(own.symbol);
-            own.reference = nextReference(design.circuit, !prefix.isEmpty() ? prefix : symbol && !symbol->prefix.isEmpty() ? symbol->prefix : QStringLiteral("U"), page);
-            own.fresh = true, own.locked = false; // it is not the one somebody named
-        }
-        design.circuit.components.append(std::move(own));
-    }
-    Page& on = design.circuit.pages[number];
-    QList<QUuid> made;
-    for (electrical::PlacedSymbol& s : part.symbols) {
-        s.part = parts.value(s.part);
-        if (!s.part.isNull()) {
-            made << s.id;
-            on.symbols.append(std::move(s));
-        }
-    }
-    for (electrical::Supply& s : part.supplies) {
-        if (const electrical::Symbol* symbol = from.symbols->find(s.symbol)) {
-            s.symbol = keepOwn(design, *symbol);
-        }
-    }
-    for (electrical::BlockUse& u : part.uses) {
-        const auto& blocks = design.circuit.blocks;
-        if (std::ranges::find(blocks, u.block, &Block::id) == blocks.end() ||
-            (!on.block.isNull() && holds(design.circuit, u.block, on.block))) {
-            continue;
-        }
-        const QString wanted = u.name;
-        for (int i = 2; std::ranges::find(on.uses, u.name, &electrical::BlockUse::name) != on.uses.end(); ++i) {
-            u.name = QStringLiteral("%1 %2").arg(wanted).arg(i);
-        }
-        made << u.id;
-        on.uses.append(std::move(u));
-    }
-    const auto add = [&](auto& list, auto& things) {
-        for (auto& thing : things) {
-            made << thing.id;
-            list.append(std::move(thing));
-        }
-    };
-    add(on.lines, part.lines);
-    add(on.junctions, part.junctions);
-    add(on.labels, part.labels);
-    add(on.supplies, part.supplies);
-    add(on.openMarks, part.openMarks);
-    add(on.tables, part.tables);
-    return made;
 }
 
 Design newDesign(const Units& units, drawing::DraftingStandard standard) {

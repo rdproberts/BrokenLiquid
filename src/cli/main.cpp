@@ -5,7 +5,9 @@
 #include "assembly/Mass.h"
 #include "assembly/Urdf.h"
 #include "bl/Version.h"
+#include "board/BoardDocument.h"
 #include "board/GerberView.h"
+#include "board/PageOutput.h"
 #include "board/read/WiringFiles.h"
 #include "electrical/WiringDocument.h"
 #include "doc/Document.h"
@@ -47,6 +49,9 @@ const char* const kHelp = R"(BrokenLiquid from the command line
                                 .harness, .yaml, .net, .signals or .blocks (all parts and nets)
       --quality <q>             of meshes: coarse, normal (default), fine
       --tolerance <mm>          of meshes: how far they may be from the shape
+                                circuits (.blpcb) to .pdf with links and bookmarks, .dxf, .svg or .png
+      --pages <list>            of circuits: "1-3,5". All without it
+      --colour                  of circuits: symbols, wires and names in colour, not in black
   blcli drawing <model> <out>   Makes a drawing of a part or assembly: .pdf, .dxf, .svg, .png or .bldraw
       --standard <s>            ISO (default) or ANSI
       --sheet <paper>           A4 to A0, "ANSI A" to "ANSI E"; without it, the one that fits
@@ -228,6 +233,28 @@ bool optionsFit(const QCommandLineParser& cli, const QString& out) {
     return true;
 }
 
+// --pages and --colour of convert, for the pages of a circuit.
+struct {
+    QString pages;
+    bool colour = false;
+} g_circuit;
+
+bool isSheet(const QString& file) {
+    return QStringList{QStringLiteral("pdf"), QStringLiteral("dxf"), QStringLiteral("svg"), QStringLiteral("png")}.contains(QFileInfo(file).suffix().toLower());
+}
+
+int writePages(const bl::board::BoardDocument& d, const QString& out) {
+    QString error;
+    const QList<int> pages = bl::board::pagesFrom(g_circuit.pages, static_cast<int>(d.circuit().pages.size()), &error);
+    if (!error.isEmpty()) {
+        return wrongUse(error);
+    }
+    for (const QString& f : bl::board::exportPages(d.design(), d.title(), out, {pages, g_circuit.colour}, &error)) {
+        print(QDir::toNativeSeparators(f) + QLatin1Char('\n'));
+    }
+    return error.isEmpty() ? 0 : failed(error);
+}
+
 int convert(const QString& in, const QString& out, const bl::kernel::ExportOptions& options, bool text) {
     bl::python::HeadlessHost host;
     QString error;
@@ -256,6 +283,9 @@ int convert(const QString& in, const QString& out, const bl::kernel::ExportOptio
     }
     if (const auto* drawing = qobject_cast<bl::drawing::DrawingDocument*>(d)) {
         return writeSheets(drawing->model(), drawing->title(), out);
+    }
+    if (const auto* board = qobject_cast<bl::board::BoardDocument*>(d); board && isSheet(out)) {
+        return writePages(*board, out);
     }
     auto* part = qobject_cast<bl::doc::Document*>(d);
     const auto* target = bl::python::documentTypes().forFile(out);
@@ -561,9 +591,10 @@ int main(int argc, char* argv[]) {
     const QCommandLineOption material(QStringLiteral("material"), {}, QStringLiteral("name"));
     const QCommandLineOption param(QStringLiteral("param"), {}, QStringLiteral("name=value"));
     const QCommandLineOption text(QStringLiteral("text"));
+    const QCommandLineOption pages(QStringLiteral("pages"), {}, QStringLiteral("list")), colour(QStringLiteral("colour"));
     const QCommandLineOption selfContained(QStringLiteral("self-contained"));
     if (verb == QLatin1String("convert")) {
-        cli.addOptions({quality, tolerance, param, text});
+        cli.addOptions({quality, tolerance, param, text, pages, colour});
     } else if (verb == QLatin1String("drawing")) {
         cli.addOptions({standard, sheet});
     } else if (verb == QLatin1String("massprops")) {
@@ -592,6 +623,10 @@ int main(int argc, char* argv[]) {
         g_params = cli.values(param);
     }
     if (verb == QLatin1String("convert")) {
+        g_circuit = {cli.value(pages), cli.isSet(colour)};
+        if ((cli.isSet(pages) || cli.isSet(colour)) && !(files[0].endsWith(QLatin1String(".blpcb"), Qt::CaseInsensitive) && isSheet(files[1]))) {
+            return wrongUse(QStringLiteral("--pages and --colour are for circuits: a .blpcb file to .pdf, .dxf, .svg or .png."));
+        }
         const std::optional<bl::kernel::ExportOptions> options = meshOptions(cli);
         return options && optionsFit(cli, files[1]) ? convert(files[0], files[1], *options, cli.isSet(text)) : 2;
     }

@@ -16,6 +16,8 @@
 
 #include "electrical/Page.h"
 
+#include <functional>
+
 namespace bl::electrical {
 
 // Why a name may not mean what it looks like. Empty when there is nothing to say.
@@ -24,5 +26,8 @@ QString faultOf(const QString& name);
 QString busNameFor(const QStringList& signalNames);
 // "D[0..7]" with the stem "Q" is "Q[0..7]", and "I2C{SDA SCL}" with "X" is "X{SDA SCL}". Empty: that bus has no single stem.
 QString withStem(const QString& bus, const QString& stem);
+// The same for each part of it that has a stem: what `stem` makes of the "D" of D[0..7] and of the "I2C" of I2C{SDA SCL}, which is a
+// list. The rest stays, such as the CS of D[0..7],CS and all names in a list with a stem.
+QString withStems(const QString& bus, const std::function<QString(const QString& stem, bool list)>& stem);
 
 } // namespace bl::electrical

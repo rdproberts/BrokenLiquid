@@ -1,6 +1,7 @@
 #include "board/PageLook.h"
 
 #include "electrical/LineIndex.h"
+#include "electrical/Symbol.h"
 
 #include <numbers>
 
@@ -13,8 +14,11 @@ using electrical::Point;
 namespace {
 
 constexpr double kText = 1.8, kHalf = 1.25; // mm: of the letters, and half as high as a flag
+constexpr P2 kAlong[] = {{1, 0}, {0, 1}, {-1, 0}, {0, -1}}; // the way a name is written, by its turns
 
 P2 mm(Point p) { return {planar::toMm(p.x), planar::toMm(p.y)}; }
+
+double gapOf(const Label& label) { return electrical::isBus(label.text) ? 0.7 : 0.4; } // between the line and what stands on it
 
 // Whether a line leads away from this place to the right (0), up, left or down.
 bool leads(const electrical::LineIndex& lines, const QList<electrical::Line>& all, Point at, int turns) {
@@ -36,11 +40,10 @@ bool leads(const electrical::LineIndex& lines, const QList<electrical::Line>& al
 double lengthOf(const Label& label) { return drawing::textWidth(label.text, kText) + 0.8; }
 
 std::vector<drawing::Item> itemsOf(const Label& label, bool goesOn) {
-    static constexpr P2 kAlong[] = {{1, 0}, {0, 1}, {-1, 0}, {0, -1}};
     const int turns = label.turns & 3;
     const bool upright = turns & 1, back = turns >= 2;
     const P2 at = mm(label.at), u = kAlong[turns], v = upright ? P2{-1, 0} : P2{0, 1}; // along and above the letters
-    const double width = drawing::textWidth(label.text, kText), gap = electrical::isBus(label.text) ? 0.7 : 0.4;
+    const double width = drawing::textWidth(label.text, kText), gap = gapOf(label);
     const auto place = [&](double along, double above) { return at + u * along + v * above; };
     std::vector<drawing::Item> out;
     const auto put = [&](auto shape) { out.push_back({drawing::Layer::Symbol, label.id, -1, std::move(shape)}); };
@@ -80,17 +83,34 @@ std::vector<drawing::Item> itemsOf(const Label& label, bool goesOn) {
     return out;
 }
 
-std::vector<drawing::Item> labelsOf(const electrical::Page& page) {
-    std::vector<drawing::Item> out;
+std::vector<bool> goingOn(const electrical::Page& page) {
+    std::vector<bool> out;
     if (page.labels.isEmpty()) {
         return out;
     }
     const electrical::LineIndex wires(page.lines, false), buses(page.lines, true);
     for (const Label& label : page.labels) {
-        const auto items = itemsOf(label, leads(electrical::isBus(label.text) ? buses : wires, page.lines, label.at, label.turns & 3));
+        out.push_back(leads(electrical::isBus(label.text) ? buses : wires, page.lines, label.at, label.turns & 3));
+    }
+    return out;
+}
+
+std::vector<drawing::Item> labelsOf(const electrical::Page& page) {
+    std::vector<drawing::Item> out;
+    const std::vector<bool> goOn = goingOn(page);
+    for (std::size_t i = 0; i < goOn.size(); ++i) {
+        const auto items = itemsOf(page.labels.at(static_cast<qsizetype>(i)), goOn[i]);
         out.insert(out.end(), items.begin(), items.end());
     }
     return out;
+}
+
+FlagEnd flagEnd(const Label& label, bool goesOn) {
+    const int turns = label.turns & 3;
+    const bool upright = turns & 1;
+    const P2 at = mm(label.at), u = kAlong[turns], v = upright ? P2{-1, 0} : P2{0, 1};
+    const double width = drawing::textWidth(label.text, kText), point = label.port ? kHalf : 0.0;
+    return {goesOn ? at + u * (width + 1.4 + point) + v * (gapOf(label) + 0.5 + kHalf) : at + u * (kHalf + width + 0.7 + point), turns};
 }
 
 int turnsFor(const electrical::Page& page, const Label& label, std::optional<electrical::Side> pin) {
@@ -110,6 +130,12 @@ int turnsFor(const electrical::Page& page, const Label& label, std::optional<ele
         return flag ? (only + 2) & 3 : only;
     }
     return !way[0] && !way[2] && (way[1] || way[3]) ? 1 : 0;
+}
+
+drawing::Label nameOf(const electrical::BlockUse& box, const electrical::BlockPin& pin) {
+    const bool right = pin.at.x > 0 && pin.at.x >= box.size.x;
+    return {.at = mm(box.at + pin.at) + P2{right ? -0.4 : 0.4, 0.4}, .text = pin.name, .height = electrical::kPinText,
+            .align = right ? drawing::TextAlign::Right : drawing::TextAlign::Left};
 }
 
 } // namespace bl::board

@@ -699,6 +699,22 @@ A bus is a thick line with a name that stands for several signals. We write it o
   signals left over are listed; with more pins, it takes as many as there are signals, from the chosen one on. A pin that is in use
   or marked as not connected keeps what it has.
 
+**Page marks say where a signal goes on.** `/3.B4` beside a name is page 3, field B4 of its border; on a sheet without
+fields it is `/3`. They are worked out from the pages each time and are not in the file, so they follow whatever is
+done to the pages. The number is the place of the page among all pages, as the title block says it.
+
+- A name for all pages shows the page before it that has the signal and the page after it. That is two marks at most, and
+  following one of them always leads to a name whose mark leads back. `+3` says that three more pages have it.
+- The port of a block shows the box it comes out of first, and the box shows the first page of its block.
+- Where a bus and its single signals are named on one page, the bus alone has marks.
+- Supplies and names for one page have none.
+
+**Copying a circuit** takes along everything it is made of: components with their own fields, symbols, footprints, 3D
+bodies, and the pages of the blocks whose boxes are among it. Where it is put down, what is there already is used and
+not brought again. Something else of the same name stays as it is, the copy brings its own under another name, and that is
+said. Its signals keep their names, and so join those that are called the same, or get new ones: `SDA` becomes `SDA_2`,
+`D[0..7]` becomes `D_2_[0..7]`. Supplies stay as they are either way.
+
 ### 5.9 From the ground up
 
 Decided on 22 December 2026: we build it ourselves, as far as that is sensible. In practice:

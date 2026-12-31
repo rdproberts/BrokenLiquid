@@ -1,6 +1,7 @@
 // What the main window does for the pages of a circuit.
 
 #include "board/BoardDocument.h"
+#include "board/CircuitCopy.h"
 #include "board/DesignFile.h"
 #include "board/Numbering.h"
 #include "board/PageEdit.h"
@@ -128,6 +129,11 @@ void MainWindow::updateBoardCommands() {
     for (const char* id : {"board.page.add", "board.selectAll"}) {
         enable(id, d != nullptr);
     }
+    QAction* print = m_registry->action(QStringLiteral("file.print"));
+    print->setEnabled(d || activeDrawing());
+    const QString ofDrawing = tr("Print the drawing at its true scale"), ofCircuit = tr("Print pages of the circuit, with a preview");
+    print->setToolTip(print->toolTip().replace(d ? ofDrawing : ofCircuit, d ? ofCircuit : ofDrawing)); // the key stays behind it
+    print->setStatusTip(d ? ofCircuit : ofDrawing);
     for (const char* id : {"board.place", "board.paste", "board.page.properties", "board.titleBlock", "board.ansi"}) {
         enable(id, view != nullptr);
     }
@@ -453,6 +459,10 @@ void MainWindow::showBoardMenu(const QPoint& global) {
         add({"view.fit", "view.zoomArea"});
         add({"board.titleBlock", "board.page.properties", "board.page.add"});
     } else {
+        if (SchematicView* view = m_activeView->board()->schematic(); view->selection().size() == 1) {
+            view->addPlaces(menu, view->selection().front());
+            menu.addSeparator();
+        }
         add({"board.edit", "board.renameNet", "board.joinBus"});
         if (m_registry->action(QStringLiteral("board.unit.swap"))->isEnabled()) {
             add({"board.unit.next", "board.unit.swap"});

@@ -2,6 +2,7 @@
 
 #include "bench/LibraryFixture.h"
 #include "bench/SchematicFixture.h"
+#include "board/CircuitCopy.h"
 #include "board/Component.h"
 #include "board/DesignFile.h"
 #include "drawing/Output.h"
@@ -194,13 +195,17 @@ TEST(BoardPages, CopiesAreTheSameCircuitWithOtherReferences) {
     EXPECT_EQ(added.symbols[2].part, added.symbols[3].part);
     EXPECT_EQ(added.symbols[0].pose.at, at(20, 70));
 
-    // Into an empty design: the same references and nets, and everything it is made of. The block is not there, so its box stays away.
+    // Into an empty design: the same references and nets, and everything it is made of, the block with its page too.
     Design other = newDesign({}, drawing::DraftingStandard::Ansi);
     const QUuid page = other.circuit.pages.front().id;
-    EXPECT_EQ(paste(other, page, *designFrom(plainTextOf(copied)), {}).size(), all.size() - 1);
+    EXPECT_EQ(paste(other, page, *designFrom(plainTextOf(copied)), {}).size(), all.size());
     EXPECT_EQ(netsOf(other), nets);
     EXPECT_EQ(other.circuit.components.size(), 3);
     EXPECT_EQ(other.symbols->names(), s.design.symbols->names());
+    ASSERT_EQ(other.circuit.blocks.size(), 1);
+    EXPECT_EQ(other.circuit.blocks.front().name, "Filter");
+    ASSERT_EQ(other.circuit.pages.size(), 2);
+    EXPECT_EQ(other.circuit.pages.back().block, other.circuit.blocks.front().id);
 
     // A box through a file, as the clipboard has it.
     EXPECT_EQ(paste(s.design, s.page, *designFrom(plainTextOf(copied)), {at(0, 80)}).size(), all.size());

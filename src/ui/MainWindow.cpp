@@ -611,7 +611,7 @@ void MainWindow::registerCommands() {
     command("file.board", tr("Import Board…"), "sketch", QKeySequence(),
             tr("Read a Gerber outline and drill holes into a sketch"), [this] { importBoard(activeView()); });
     command("file.print", tr("Print…"), "print", QKeySequence::Print, tr("Print the drawing at its true scale"),
-            [this] { printDrawing(); });
+            [this] { activeBoard() ? printPages() : printDrawing(); });
     command("file.exit", tr("Exit"), "exit", QKeySequence(), tr("Close BrokenLiquid"), [this] { close(); });
     command("assembly.insert", tr("Insert Component"), "insert-component", QKeySequence(),
             tr("Add a part to the assembly"), [this] { insertComponent(); });
@@ -1500,6 +1500,7 @@ void MainWindow::buildCommandBar() {
     m_commandBar->addGroup(m_boardTab, {"board.parts", "board.numbers", "board.unit.next", "board.unit.swap", "board.parts.place"});
     m_commandBar->addGroup(m_boardTab, {"board.copy", "board.cut", "board.paste", "board.delete"});
     m_commandBar->addGroup(m_boardTab, {"board.page.add", "board.page.properties", "board.titleBlock", "board.ansi"});
+    m_commandBar->addGroup(m_boardTab, {"file.export", "file.print"});
     m_commandBar->setTabVisible(m_boardTab, false);
     m_layoutTab = m_commandBar->addTab(tr("Layout (Preview)"));
     m_commandBar->addGroup(m_layoutTab, {"board.layout"});
@@ -3127,6 +3128,10 @@ void MainWindow::partOpened(DocumentView* view, const QString& path) {
 void MainWindow::exportDocument() {
     if (activeDrawing()) {
         exportDrawing();
+        return;
+    }
+    if (activeBoard()) {
+        exportPages();
         return;
     }
     doc::Document* d = activeDocument();

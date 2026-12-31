@@ -1,6 +1,7 @@
 #include "board/Component.h"
 #include "board/PageEdit.h"
 #include "board/PageLook.h"
+#include "board/PageMarks.h"
 #include "board/PartsTable.h"
 
 #include "core/NameOrder.h"
@@ -130,11 +131,11 @@ std::vector<drawing::Item> itemsOf(const Design& design, const Page& page, elect
     const auto mm = [](Point p) { return P2{planar::toMm(p.x), planar::toMm(p.y)}; };
     std::vector<drawing::Item> out;
     const auto put = [&](Layer layer, const QUuid& owner, auto shape) { out.push_back({layer, owner, -1, std::move(shape)}); };
-    const auto text = [&](const QUuid& owner, P2 at, const QString& words, double height = 1.8) {
+    const auto text = [&](const QUuid& owner, P2 at, const QString& words) {
         drawing::Label label;
         label.at = at;
         label.text = words;
-        label.height = height;
+        label.height = 1.8;
         put(Layer::Symbol, owner, std::move(label));
     };
     QHash<QUuid, const Component*> parts;
@@ -188,7 +189,7 @@ std::vector<drawing::Item> itemsOf(const Design& design, const Page& page, elect
         put(Layer::Symbol, u.id, Curve2::polyline({low, low + P2{size.x, 0}, low + size, low + P2{0, size.y}, low}));
         text(u.id, low + P2{0.8, size.y - 2.6}, u.name);
         for (const electrical::BlockPin& pin : u.pins) {
-            text(u.id, low + mm(pin.at) + P2{0.4, 0.4}, pin.name, electrical::kPinText);
+            put(Layer::Symbol, u.id, nameOf(u, pin));
         }
     }
     if (!page.tables.isEmpty()) {
@@ -202,8 +203,14 @@ std::vector<drawing::Item> itemsOf(const Design& design, const Page& page, elect
 }
 
 drawing::Display displayOf(const Design& design, int page, const QString& fileName) {
+    return displayOf(design, page, fileName, SignalPlaces(design).marksOn(page));
+}
+
+drawing::Display displayOf(const Design& design, int page, const QString& fileName, const std::vector<PageMark>& marks) {
     drawing::Display display = electrical::paperOf(design.circuit.pages, page, design.drafting, design.units, fileName);
     std::vector<drawing::Item> items = itemsOf(design, design.circuit.pages.at(page), design.drafting.symbols);
+    display.items.insert(display.items.end(), std::make_move_iterator(items.begin()), std::make_move_iterator(items.end()));
+    items = itemsOf(marks);
     display.items.insert(display.items.end(), std::make_move_iterator(items.begin()), std::make_move_iterator(items.end()));
     return display;
 }

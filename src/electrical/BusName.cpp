@@ -161,11 +161,20 @@ QStringList shortened(const QStringList& names) {
 
 } // namespace
 
-QStringList signalsOf(const QString& name) { return allSignals(name).mid(0, kMostSignals); }
-
-bool isBus(const QString& name) {
-    return std::ranges::any_of(name, [](QChar c) { return QStringLiteral("[{,").contains(c); }) && signalsOf(name) != QStringList{name.trimmed()};
+// Most names are of one signal: nothing in them asks for more.
+static bool isPlain(const QString& name) {
+    return std::ranges::none_of(name, [](QChar c) { return c == QLatin1Char('[') || c == QLatin1Char('{') || c == QLatin1Char(','); });
 }
+
+QStringList signalsOf(const QString& name) {
+    if (isPlain(name)) {
+        const QString one = name.trimmed();
+        return one.isEmpty() ? QStringList() : QStringList{one};
+    }
+    return allSignals(name).mid(0, kMostSignals);
+}
+
+bool isBus(const QString& name) { return !isPlain(name) && signalsOf(name) != QStringList{name.trimmed()}; }
 
 QString faultOf(const QString& name) {
     const QStringList all = allSignals(name);
@@ -237,6 +246,29 @@ QString withStem(const QString& bus, const QString& stem) {
         return stem + parts.front().mid(parts.front().indexOf(QLatin1Char('[')));
     }
     return {};
+}
+
+QString withStems(const QString& bus, const std::function<QString(const QString& stem, bool list)>& stem) {
+    const auto ranged = [&](const QString& name) {
+        const auto range = rangeIn(name);
+        return range ? stem(range->before, false) + name.mid(range->before.size()) : name;
+    };
+    QStringList parts = partsOf(bus);
+    for (QString& part : parts) {
+        const auto list = listIn(part);
+        if (!list) {
+            part = ranged(part);
+        } else if (!list->stem.isEmpty()) {
+            part = stem(list->stem, true) + part.mid(part.indexOf(QLatin1Char('{')));
+        } else {
+            QStringList items;
+            for (const QString& item : list->items) {
+                items << ranged(item);
+            }
+            part = QLatin1Char('{') + items.join(QLatin1Char(' ')) + QLatin1Char('}');
+        }
+    }
+    return parts.join(QLatin1Char(','));
 }
 
 } // namespace bl::electrical

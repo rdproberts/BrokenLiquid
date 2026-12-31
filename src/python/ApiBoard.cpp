@@ -1,13 +1,10 @@
 #include "python/ApiBoardPage.h"
 
+#include "board/CircuitCopy.h"
 #include "board/Component.h"
 #include "board/Numbering.h"
 #include "board/PageEdit.h"
 #include "board/Pieces.h"
-#include "drawing/Output.h"
-
-#include <QFileInfo>
-#include <QSaveFile>
 
 #include <algorithm>
 
@@ -429,18 +426,6 @@ void defineBoard(py::module_& m) {
             }
             p.board.board().transact(QStringLiteral("Delete Page"), [&](board::Design& design) { return board::deletePage(design.circuit, p.id); });
         }, "Takes the page out of the circuit, and the components that are drawn on it alone.")
-        .def("export", [](const PyBoardPage& p, const py::object& path) {
-            const QString to = outputPath(path);
-            if (QFileInfo(to).suffix().compare(QLatin1String("svg"), Qt::CaseInsensitive) != 0) {
-                throw Error("A page of a circuit is exported as an .svg file.");
-            }
-            const board::BoardDocument& d = p.board.board();
-            const QByteArray data = drawing::svgOf(board::displayOf(d.design(), board::pageAt(d.circuit(), p.get().id), d.title()), p.get().name);
-            QSaveFile file(to);
-            if (!file.open(QIODevice::WriteOnly) || file.write(data) != data.size() || !file.commit()) {
-                fail(QStringLiteral("Cannot write %1: %2").arg(to, file.errorString()));
-            }
-        }, "path"_a, "Saves the page with its border and title block as an .svg file.")
         .def("junction", [](const PyBoardPage& p, const py::object& at) {
             const Point point = onGrid(at);
             draw(p, QStringLiteral("Junction"), [&](auto&, electrical::Page& on) { on.junctions.append({QUuid::createUuid(), point}); });
@@ -543,6 +528,7 @@ void defineBoard(py::module_& m) {
 
     defineParts(cls, page, component);
     defineNets(m, cls, page);
+    defineOutput(m, cls, page);
     defineLayout(m, cls);
     defineBoardForm(m, cls);
     defineRules(m, cls);

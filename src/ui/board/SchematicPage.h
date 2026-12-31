@@ -7,6 +7,7 @@
 #include "board/Numbering.h"
 #include "board/PageEdit.h"
 #include "board/PartsTable.h"
+#include "ui/board/PageJumps.h"
 #include "ui/electrical/CanvasPage.h"
 
 #include <QCoreApplication>
@@ -25,6 +26,8 @@ public:
         : m_document(document), m_canvas(canvas), m_update(std::move(update)) {
         find();
     }
+
+    mutable PageJumps jumps; // from the page as it was drawn last
 
     board::BoardDocument* document() const { return m_document; }
     QUuid shown() const { return m_page; }
@@ -62,7 +65,8 @@ public:
         const board::Design& design = m_document->design();
         const board::Page& page = here();
         SheetPage out;
-        out.display = board::displayOf(design, pageIndex(), m_document->title());
+        jumps.setMarks(board::SignalPlaces(design).marksOn(pageIndex()));
+        out.display = board::displayOf(design, pageIndex(), m_document->title(), jumps.marks());
         const QSet<QUuid> ids = electrical::idsOn(page);
         out.ids = {ids.begin(), ids.end()};
         // A symbol can be picked anywhere inside it, not only on its lines.

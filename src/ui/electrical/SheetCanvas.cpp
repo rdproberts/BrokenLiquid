@@ -267,6 +267,13 @@ void SheetCanvas::fit() {
     setPlacement(scale, originFor(room.center(), all.middle(), scale));
 }
 
+void SheetCanvas::lookAt(P2 at, double zoom) {
+    fit();
+    if (m_scale > 0.0 && zoom > 1.01 * m_scale) {
+        setPlacement(zoom, originFor(area().center(), at, inRange(zoom)));
+    }
+}
+
 void SheetCanvas::zoomBy(double factor) {
     rememberPlacement();
     const QPointF middle = area().center();

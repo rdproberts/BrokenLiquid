@@ -37,6 +37,7 @@ public:
 
     void turn(int quarters = 1);
     void mirror();
+    void takeNewNames(bool on); // for the signals of what was copied
     bool put(drawing::P2 at); // as a click there does
 
     void sheetMoved(const SheetHit& hit) override;
@@ -47,6 +48,7 @@ public:
 private:
     void stamp(); // makes what is put down from the part and the panel's values
     void show();
+    void tryPaste(); // somewhere beside the page: what the copy is called there, and what is to be said about it
     void choosePiece(); // that is there and goes on, or a new component
     void showPieces();
     board::Design& putDown(board::Design& design, const electrical::Pose& pose);
@@ -55,6 +57,8 @@ private:
     std::optional<PickedPart> m_part;
     std::function<void()> m_another;
     board::Design m_stamp;             // a design of one page, whose origin follows the pointer
+    std::optional<board::Design> m_shown; // what was copied, with the references and names it gets here
+    bool m_newNames = false;
     electrical::Pose m_pose;           // turned and mirrored so
     std::optional<planar::Point> m_at; // the pointer
     std::vector<drawing::Item> m_items; // the stamp as it is drawn, at the origin
@@ -65,6 +69,8 @@ private:
     QComboBox* m_pieces = nullptr;
     QList<QUuid> m_made;
     QLabel* m_next = nullptr;
+    QComboBox* m_names = nullptr;
+    QLabel* m_notes = nullptr;
 };
 
 } // namespace bl::ui

@@ -59,7 +59,7 @@ def case_schematic_pages():
     page.export(FOLDER + "ansi.svg")
     iec, ansi = (open(FOLDER + n + ".svg", encoding="utf-8").read() for n in ("iec", "ansi"))
     assert iec != ansi and all("Bench supply" in s and "10k" in s and "2 / 2" in s for s in (iec, ansi))
-    said(lambda: page.export(FOLDER + "page.pdf"), "svg")
+    said(lambda: page.export(FOLDER + "page.txt"), ".svg")
     said(lambda: setattr(b, "symbol_style", "DIN"), "IEC")
 
     b.save(FOLDER + "pages.blpcb")

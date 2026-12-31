@@ -60,4 +60,5 @@
 <path fill="black" d="M46.22 266.52L46.153 266.27L45.97 266.087L45.72 266.02L45.47 266.087L45.287 266.27L45.22 266.52L45.287 266.77L45.47 266.953L45.72 267.02L45.97 266.953L46.153 266.77Z"/>
 <path class="Symbol" fill="none" stroke="black" stroke-width="0.25" stroke-linejoin="round" stroke-linecap="round" d="M35.56 266.52L35.56 263.12L42.267 263.12L42.267 265.62L36.26 265.62L35.56 266.52"/>
 <text font-family="Arial, Helvetica, sans-serif" xml:space="preserve" font-size="2.514" textLength="5.307" lengthAdjust="spacingAndGlyphs" x="36.26" y="265.27">OUT</text>
+<text font-family="Arial, Helvetica, sans-serif" xml:space="preserve" font-size="2.095" textLength="4.774" lengthAdjust="spacingAndGlyphs" x="42.867" y="265.12">/2.F1</text>
 </svg>

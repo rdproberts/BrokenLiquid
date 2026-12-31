@@ -5,6 +5,8 @@
 #include "ui/board/SchematicPage.h"
 #include "ui/electrical/SheetCanvas.h"
 
+class QMenu;
+
 namespace bl::ui {
 
 class SchematicView : public SheetCanvas {
@@ -18,6 +20,8 @@ public:
     void reveal(const QUuid& component); // the first page it is drawn on, with its symbols selected
     void revealItem(const QUuid& item);  // anything on a page
     void say(const QString& text, bool warns = false); // at the top of the page, while a tool is at work
+    void go(const PageJumps::Jump& jump); // to where a signal goes on
+    void addPlaces(QMenu& menu, const QUuid& name); // everywhere it goes on, to go there
 
 signals:
     void pageShown(const QUuid& page);
@@ -26,6 +30,8 @@ signals:
 private:
     void mousePressEvent(QMouseEvent* event) override;
     void mouseMoveEvent(QMouseEvent* event) override;
+    void mouseDoubleClickEvent(QMouseEvent* event) override;
+    bool event(QEvent* event) override;
     struct Owner : SchematicPage {
         Owner(SchematicView& view, board::BoardDocument* document);
         QStringList pageNames() const override;
