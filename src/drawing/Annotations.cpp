@@ -1,4 +1,5 @@
 #include "drawing/Annotations.h"
+#include "drawing/HarnessView.h"
 #include "drawing/HoleTable.h"
 
 #include "doc/HoleTables.h"
@@ -227,6 +228,21 @@ AnchorGeometry geometryOf(const View& view, const Anchor& anchor) {
     try {
         switch (anchor.kind) {
         case Anchor::Kind::None: break;
+        case Anchor::Kind::Harness:
+            if (view.picture) {
+                const auto& names = view.picture->lines;
+                auto it = std::ranges::find(names, anchor.harnessLine, &HarnessPicture::Line::name);
+                if (it == names.end()) break;
+                const auto& c = view.projection->lines[it - names.begin()].curve;
+                g.status = kernel::RefStatus::Exact;
+                g.curve = c;
+                g.seen.push_back(c);
+                g.length = it->length > 0 ? it->length : sketch::length(c.b - c.a);
+                if (anchor.at == Anchor::At::Start) g.point = c.a;
+                if (anchor.at == Anchor::At::End) g.point = c.b;
+                if (anchor.at == Anchor::At::Middle) g.point = (c.a + c.b) * .5;
+            }
+            break;
         case Anchor::Kind::Edge: {
             const kernel::ResolvedEdge r = kernel::resolveEdge(bodiesOf(view), anchor.edge);
             g.status = r.status;
@@ -267,6 +283,14 @@ std::optional<Anchor> anchorFor(const View& view, int line, std::optional<P2> ne
         return std::nullopt;
     }
     const ViewLine& l = view.projection->lines[line];
+    if (view.picture) {
+        Anchor a;
+        a.kind = Anchor::Kind::Harness;
+        a.harnessLine = view.picture->lines.at(line).name;
+        if (near && sketch::length(l.curve.a - *near) <= reach) a.at = Anchor::At::Start;
+        else if (near && sketch::length(l.curve.b - *near) <= reach) a.at = Anchor::At::End;
+        return a;
+    }
     if (!l.face.IsNull()) {
         Anchor a;
         a.kind = Anchor::Kind::Face;

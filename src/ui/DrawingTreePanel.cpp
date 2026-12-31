@@ -44,6 +44,7 @@ QColor warningColor() { return QColor(0xb0, 0x74, 0x08); }
 
 QString viewIcon(const drawing::View& v) {
     switch (v.kind) {
+    case drawing::ViewKind::Harness: return QStringLiteral("pipe");
     case drawing::ViewKind::Model: return QStringLiteral("tree-view");
     case drawing::ViewKind::Projected: return QStringLiteral("projected-view");
     case drawing::ViewKind::Section: return QStringLiteral("drawing-section");

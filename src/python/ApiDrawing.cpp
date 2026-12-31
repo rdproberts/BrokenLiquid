@@ -5,6 +5,8 @@
 #include "drawing/AutoDimension.h"
 #include "drawing/AutoDrawing.h"
 #include "drawing/DrawingRebuild.h"
+#include "drawing/HarnessView.h"
+#include "doc/Route.h"
 #include "drawing/Output.h"
 
 #include <BRepAdaptor_Curve.hxx>
@@ -285,8 +287,42 @@ PyView addView(const PyDrawing& d, const py::object& source, const std::string& 
     return PyView{d, id};
 }
 
+PyView harnessView(const PyDrawing& d, const py::object& source, const std::string& style, const py::object& at,
+                   const py::object& scale, int trunk, int direction, bool single, bool reverse, const std::string& route) {
+    drawing::View v;
+    v.kind = drawing::ViewKind::Harness;
+    v.file = modelFile(source);
+    const auto& entry = d.drawing().cache().get(v.file);
+    if (!entry.part || entry.assembly) throw Error("Choose a saved part with a route.");
+    const doc::Feature* feature = nullptr;
+    for (const auto& f : entry.part->features) {
+        if (!f.routed || (!route.empty() && f.name != q(route))) continue;
+        if (feature) throw Error("Choose one route by name with route=.");
+        feature = &f;
+    }
+    if (!feature || trunk < 0 || size_t(trunk) >= feature->route->segments.size())
+        throw Error("Choose a built route and a zero-based trunk segment on it.");
+    if (style != "compact" && style != "true")
+        throw Error("Choose compact or true for the harness style.");
+    if (direction % 90) throw Error("Choose a direction in steps of 90 degrees.");
+    v.harness = {feature->id, feature->route->segments[trunk].id, style == "compact", single, reverse};
+    v.turns = (direction / 90 % 4 + 4) % 4;
+    v.scale = scaleOf(scale);
+    v.at = at.is_none() ? drawing::formatOf(d.drawing().model(), d.drawing().sheet()).area.middle()
+                        : onSheet(at.cast<std::pair<double, double>>());
+    const auto id = v.id;
+    change(d, QStringLiteral("Harness View"), [&](drawing::DrawingModel& m) {
+        drawing::addView(m, current(d, m), v);
+    }, [&](const drawing::DrawingModel& m) {
+        const auto& made = *m.sheetOf(id)->view(id);
+        if (!made.projection) fail(made.message);
+    });
+    return {d, id};
+}
+
 // A view made from another one, put beside its parent or at `at`.
 PyView addFrom(const PyView& parent, const QString& what, drawing::View v, const py::object& at, std::optional<drawing::Side> side) {
+    if (parent.get().kind == drawing::ViewKind::Harness) throw Error("Choose a model view as the parent.");
     v.parent = parent.id;
     std::optional<drawing::P2> place;
     if (!at.is_none()) {
@@ -394,6 +430,14 @@ PyView projectedView(const PyView& parent, const std::string& side, const py::ob
 drawing::Anchor anchorOn(const drawing::View& view, const py::handle& what) {
     if (!view.projection) {
         throw Error("The view shows nothing to measure.");
+    }
+    if (view.picture) {
+        const auto& lines = view.picture->lines;
+        if (py::isinstance<py::str>(what)) {
+            auto it = std::ranges::find(lines, py::cast<std::string>(what), &drawing::HarnessPicture::Line::name);
+            if (it != lines.end()) return *drawing::anchorFor(view, int(it - lines.begin()));
+        }
+        throw Error("Choose a name from harness_lines.");
     }
     const std::vector<kernel::NamedShape>& bodies = view.projection->bodies;
     const auto eachEdge = [&](const auto& accept) -> std::optional<drawing::Anchor> {
@@ -623,7 +667,7 @@ void defineDrawing(py::module_& m) {
             "configuration", [](const PyView& v) { return u8(v.get().configuration); },
             [](const PyView& v, const std::string& name) {
                 const auto& item = v.get();
-                if (item.kind != drawing::ViewKind::Model) {
+                if (!item.hasSource()) {
                     throw Error("Choose the configuration on the parent view.");
                 }
                 const auto& entry = v.drawing.drawing().cache().get(item.file, q(name));
@@ -636,6 +680,12 @@ void defineDrawing(py::module_& m) {
             },
             "Part configuration name. An empty string follows the part's active configuration.")
         .def_property_readonly("name", [](const PyView& v) { return u8(v.get().name); })
+        .def_property_readonly("harness_lines", [](const PyView& v) {
+            std::vector<std::string> names;
+            if (auto picture = v.get().picture)
+                for (const auto& line : picture->lines) names.push_back(line.name);
+            return names;
+        }, "Persistent segment and node line names for dimension() in a harness view.")
         .def_property_readonly("scale", [](const PyView& v) { return v.get().drawnScale; }, "0.5 is 1:2.")
         .def_property(
             "position", [](const PyView& v) { return py::make_tuple(v.get().at.x, v.get().at.y); },
@@ -829,6 +879,12 @@ void defineDrawing(py::module_& m) {
                 }
             },
             "source"_a, "Front, top and side view at a scale that fits.")
+        .def("harness_view", &harnessView, "part"_a, "style"_a = "compact", py::kw_only(), "at"_a = py::none(),
+             "scale"_a = py::none(), "trunk"_a = 0, "direction"_a = 0, "single"_a = false, "reverse"_a = false,
+             "route"_a = "",
+             "Lay out one route of a saved harness part on this sheet. Use compact for a dimensioned diagram "
+             "or true for actual lengths at scale. Choose a zero-based trunk segment and direction in degrees "
+             "(steps of 90). reverse swaps ends. single draws centrelines. Give route by name if there are several.")
         .def("view", &addView, "source"_a, "orientation"_a = "Front", "at"_a = py::none(), py::kw_only(), "scale"_a = py::none(),
              "turns"_a = 0, "hidden_lines"_a = true, "exploded"_a = py::none(),
              "flat_pattern"_a = false, "bend_table"_a = false,

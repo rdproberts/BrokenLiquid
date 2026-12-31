@@ -5,6 +5,45 @@ def sheet():
     return d, d.view(part, "Front", at=(100, 100))
 
 
+def case_harness_view():
+    part = bl.new_part()
+    wire = "UL 1007 24 AWG"
+    run = part.route((0, 0, 0), (650, 0, 0), wire, smooth=False)
+    d = bl.new_drawing()
+    refused(d.harness_view, part)
+    path = saved(part, "view-harness.blpart")
+    refused(d.harness_view, part, direction=60)
+    refused(d.harness_view, part, trunk=8)
+    assert not d.views
+    v = d.harness_view(part, style="compact", single=True, at=(210, 170))
+    edge = run.route_segments[0]["id"].strip("{}")
+    assert edge in v.harness_lines
+    size = v.dimension(edge, type="aligned", at=(210, 120))
+    same(size.value, 650)
+    part.route((0, 0, 0), (760, 0, 0), wire, smooth=False, replace=run)
+    part.save(path)
+    d.rebuild()
+    assert size.state == "ok", size.message
+    same(size.value, 760)
+    other = d.harness_view(part, style="true", direction=90, scale=.2, reverse=True)
+    assert edge in other.harness_lines
+    d.undo()
+    assert len(d.views) == 1
+    d.redo()
+    assert len(d.views) == 2
+    import os
+    for ext in ("svg", "dxf", "pdf"):
+        file = FOLDER + "harness." + ext
+        d.export(file)
+        assert os.path.getsize(file) > 200
+    file = saved(d, "harness.bldraw")
+    d.close()
+    again = bl.open(file)
+    assert again.dimensions[0].state == "ok"
+    same(again.dimensions[0].value, 760)
+    assert edge in again.views[0].harness_lines
+
+
 def case_what_is_placed_is_on_the_sheet():
     d, view = sheet()
     refused(d.note, "n", (NAN, 50))

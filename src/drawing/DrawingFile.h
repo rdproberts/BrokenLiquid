@@ -16,7 +16,7 @@
 
 namespace bl::drawing {
 
-inline constexpr int kDrawingSchema = 1; // bump with a migration in DrawingFile.cpp when model.json changes
+inline constexpr int kDrawingSchema = 2; // bump with a migration in DrawingFile.cpp when model.json changes
 inline constexpr const char* kDrawingExtension = "bldraw";
 inline constexpr const char* kDrawingTemplateExtension = "bldraw-t";
 

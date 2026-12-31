@@ -325,6 +325,11 @@ void ProjectedViewCommand::setParent(const QUuid& parent) {
     m_shown = {};
     m_placing = {};
     const View* v = committed().view(parent);
+    if (v && v->kind == ViewKind::Harness) {
+        m_parent = {};
+        m_host.panel().setMessage(tr("Choose a model view to project."));
+        return;
+    }
     m_info->setText(v ? tr("From %1").arg(v->name) : tr("From: not picked yet"));
     m_host.panel().setMessage(v ? tr("Click beside the view, where the new one goes. Esc picks another view.")
                                 : tr("Click the view to look at from the side."));
@@ -474,6 +479,10 @@ void SectionViewCommand::sheetClicked(const SheetHit& hit) {
         if (parent.isNull()) {
             return;
         }
+        if (committed().view(parent)->kind == ViewKind::Harness) {
+            m_host.panel().setMessage(tr("Choose a model view for a section."));
+            return;
+        }
         m_from = m_to = pointFor(hit);
         m_parent = parent;
         m_points = 1;
@@ -609,6 +618,10 @@ void DetailViewCommand::sheetMoved(const SheetHit& hit) {
 void DetailViewCommand::sheetClicked(const SheetHit& hit) {
     if (m_step == 0) {
         const View* v = committed().view(hit.view);
+        if (v && v->kind == ViewKind::Harness) {
+            m_host.panel().setMessage(tr("Choose a model view for a detail."));
+            return;
+        }
         if (!v || v->kind == ViewKind::Detail) {
             m_host.showStatus(v ? tr("A detail view cannot show a detail view: pick the view it came from.") : tr("Click on a view."));
             return;

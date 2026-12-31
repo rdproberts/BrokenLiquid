@@ -6,6 +6,10 @@
 #include "electrical/ConnectionTable.h"
 #include "electrical/Harness.h"
 #include "ui/electrical/ConnectionGrid.h"
+#include "ui/electrical/HarnessViewCommand.h"
+#include "ui/DocumentView.h"
+#include "doc/Document.h"
+#include "drawing/DrawingDocument.h"
 
 #include <QTimer>
 #include <QTableView>
@@ -198,6 +202,14 @@ void MainWindow::runConnectionTableDemo(bool previewImport) {
 void MainWindow::registerElectrical() {
     registerRouteCuts();
     registerRouteCable();
+    m_registry->add({"drawing.harness", tr("Harness View"), tr("Lay out a saved route on the sheet"), "pipe"}, [this] {
+        if (!activeDrawing() || m_command) return;
+        QStringList parts;
+        for (auto* view : views())
+            if (view->document() && view->document()->model().routeCount && !view->base()->filePath().isEmpty())
+                parts << view->base()->filePath();
+        startCommand(harnessViewCommand(*this, parts));
+    });
     m_registry->add({"electrical.harness", tr("Harness"), tr("Match devices and show wires in the assembly (Preview)"), "route-cable"},
                     [this] { showHarnessPanel(); });
     registerDocumentView(kElectricalType, {wiringPage, {}, {}, {}});
@@ -255,6 +267,16 @@ void MainWindow::showElectrical() {
                 stale = harnessStale(project->project(), part->model());
     }
     const bool offer = d || Settings::global().get<bool>("ui.previewElectrical", false);
+    auto* sheet = activeDrawing();
+    auto* flat = m_registry->action("drawing.harness");
+    const bool hasHarness = sheet && std::ranges::any_of(sheet->model().sheets, [](const auto& page) {
+        return std::ranges::any_of(page.views, [](const auto& v) { return v.kind == drawing::ViewKind::Harness; });
+    });
+    const bool routeOpen = sheet && std::ranges::any_of(views(), [](const auto* view) {
+        return view->document() && view->document()->model().routeCount;
+    });
+    flat->setVisible(sheet && (offer || hasHarness || routeOpen));
+    flat->setEnabled(sheet && !m_command);
     auto* panel = m_registry->action("electrical.harness");
     panel->setVisible(offer || saved);
     panel->setEnabled(d || saved || assembly);

@@ -41,6 +41,7 @@ enum class ViewKind {
     Projected, // its parent seen from the side it is placed on
     Section,   // its parent cut along a line
     Detail,    // part of its parent, larger
+    Harness,   // a route laid out on the sheet
 };
 
 // Where a projected view is seen from, as placed beside its parent.
@@ -53,11 +54,21 @@ enum class ViewState {
     Failed,  // the model could not be opened or projected
 };
 
+struct HarnessPicture;
+struct HarnessOptions {
+    QUuid feature, trunk;
+    bool compact = false, single = false, reverse = false;
+    bool operator==(const HarnessOptions&) const = default;
+};
+
 struct View {
     QUuid id = QUuid::createUuid();
     QString name; // "Drawing View1"
     ViewKind kind = ViewKind::Model;
-    QUuid parent; // all but Model
+    QUuid parent; // views made from another view
+    bool hasSource() const { return kind == ViewKind::Model || kind == ViewKind::Harness; }
+    HarnessOptions harness;
+    std::shared_ptr<const HarnessPicture> picture; // named lines, labels and the layout to keep on refresh
     // Model views: which model, and from where. The others show their parent's.
     QString file; // absolute path of the part or assembly file
     QUuid fileId; // that file's id (finds the file after it moved)
@@ -129,6 +140,7 @@ struct Anchor {
         Face,        // a round face: its outline or axis
         SketchPoint, // a point of a sketch of the part (model dimensions)
         SketchCurve, // a circle or arc of a sketch
+        Harness,     // a labelled line of a harness view
     };
     enum class At { Whole, Start, End, Middle, Centre };
 
@@ -139,6 +151,7 @@ struct Anchor {
     kernel::FaceRef face;
     QUuid sketch;
     sketch::Id entity = 0;
+    std::string harnessLine;
 
     bool operator==(const Anchor&) const = default;
 };

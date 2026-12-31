@@ -25,12 +25,12 @@ bool same(const Curve2& a, const Curve2& b) {
 }
 
 bool same(const View& a, const View& b) {
-    const bool file = a.kind != ViewKind::Model ||
+    const bool file = !a.hasSource() ||
                       (a.file == b.file && a.fileId == b.fileId && a.exploded == b.exploded &&
                        a.configuration == b.configuration);
     return a.id == b.id && a.name == b.name && a.kind == b.kind && a.parent == b.parent && file &&
            a.orientation == b.orientation && a.turns == b.turns && a.side == b.side && same(a.at, b.at) &&
-           a.scale == b.scale && a.aligned == b.aligned && a.hiddenLines == b.hiddenLines &&
+           a.harness == b.harness && a.scale == b.scale && a.aligned == b.aligned && a.hiddenLines == b.hiddenLines &&
            a.flatPattern == b.flatPattern && a.bendTable == b.bendTable && a.cutAll == b.cutAll &&
            a.tangentLines == b.tangentLines && same(a.from, b.from) && same(a.to, b.to) && same(a.center, b.center) &&
            a.radius == b.radius && a.label == b.label;
@@ -354,7 +354,7 @@ QString withFields(const QString& text, const DrawingModel& model, const Sheet& 
     static const QRegularExpression field(QStringLiteral(R"(\{([^{}]+)\})"));
     const View* shown = nullptr; // what the sheet is about: its first model
     for (const View& v : sheet.views) {
-        if (v.kind == ViewKind::Model && !v.file.isEmpty()) {
+        if (v.hasSource() && !v.file.isEmpty()) {
             shown = &v;
             break;
         }

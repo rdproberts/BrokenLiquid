@@ -1,5 +1,6 @@
 #include "drawing/HoleTable.h"
 #include "drawing/Display.h"
+#include "drawing/HarnessView.h"
 
 #include "drawing/Annotations.h"
 
@@ -475,7 +476,7 @@ std::vector<Item> itemsOf(const DrawingModel& model, const Sheet& sheet, const V
                     addToView(out, view, wanted, view.projection->lines[i].curve, static_cast<int>(i));
                 }
             }
-            if (wanted == Layer::Tangent && !view.flatPattern) {
+            if (wanted == Layer::Tangent && !view.flatPattern && !view.picture) {
                 drawThreads(out, view);
             }
         }
@@ -495,6 +496,9 @@ std::vector<Item> itemsOf(const DrawingModel& model, const Sheet& sheet, const V
     if (view.kind == ViewKind::Section || view.kind == ViewKind::Detail) {
         drawOrigin(out, model, sheet, view, style);
     }
+    if (view.picture && view.projection)
+        for (const auto& label : view.picture->labels)
+            out.text(Layer::Dimension, view.toSheet(label.at), label.text, 2.5, TextAlign::Centre);
     const QStringList caption = captionOf(sheet, view);
     if (const Box2 box = view.box(); !caption.isEmpty() && !box.isEmpty()) {
         double y = box.y0 - kCaptionGap;
@@ -509,6 +513,8 @@ std::vector<Item> itemsOf(const DrawingModel& model, const Sheet& sheet, const V
 }
 
 QStringList captionOf(const Sheet& sheet, const View& view) {
+    if (view.kind == ViewKind::Harness && view.harness.compact)
+        return {QObject::tr("NOT TO SCALE")};
     QStringList out;
     if (view.kind == ViewKind::Section) {
         out << QObject::tr("SECTION %1-%1").arg(view.label);

@@ -1,4 +1,5 @@
 #include "drawing/DrawingFile.h"
+#include "drawing/HarnessView.h"
 
 #include "bl/Version.h"
 #include "doc/Archive.h"
@@ -42,7 +43,8 @@ using Names = std::pair<E, const char*>;
 constexpr Names<ViewKind> kViewKinds[] = {{ViewKind::Model, "model"},
                                           {ViewKind::Projected, "projected"},
                                           {ViewKind::Section, "section"},
-                                          {ViewKind::Detail, "detail"}};
+                                          {ViewKind::Detail, "detail"},
+                                          {ViewKind::Harness, "harness"}};
 constexpr Names<Side> kSides[] = {{Side::Left, "left"}, {Side::Right, "right"}, {Side::Above, "above"}, {Side::Below, "below"}};
 constexpr Names<Orientation> kOrientationNames[] = {
     {Orientation::Front, "front"}, {Orientation::Back, "back"}, {Orientation::Left, "left"},
@@ -75,7 +77,8 @@ constexpr Names<Anchor::Kind> kAnchorKinds[] = {{Anchor::Kind::None, "none"},
                                                 {Anchor::Kind::Edge, "edge"},
                                                 {Anchor::Kind::Face, "face"},
                                                 {Anchor::Kind::SketchPoint, "sketchPoint"},
-                                                {Anchor::Kind::SketchCurve, "sketchCurve"}};
+                                                {Anchor::Kind::SketchCurve, "sketchCurve"},
+                                                {Anchor::Kind::Harness, "harness"}};
 constexpr Names<Anchor::At> kPlaces[] = {{Anchor::At::Whole, "whole"},
                                          {Anchor::At::Start, "start"},
                                          {Anchor::At::End, "end"},
@@ -168,6 +171,10 @@ json anchorJson(const Anchor& a) {
             j["hint"] = a.hint;
         }
         break;
+    case Anchor::Kind::Harness:
+        j["line"] = a.harnessLine;
+        j["at"] = nameIn(kPlaces, a.at);
+        break;
     case Anchor::Kind::Face: j["face"] = doc::faceRefJson(a.face); break;
     case Anchor::Kind::SketchPoint:
     case Anchor::Kind::SketchCurve:
@@ -189,6 +196,7 @@ Anchor anchorFrom(const json& j) {
             a.hint = j.at("hint").get<std::array<double, 3>>();
         }
         break;
+    case Anchor::Kind::Harness: a.harnessLine = j.at("line").get<std::string>(); break;
     case Anchor::Kind::Face: a.face = doc::faceRefFrom(j.at("face")); break;
     case Anchor::Kind::SketchPoint:
     case Anchor::Kind::SketchCurve:
@@ -202,6 +210,13 @@ Anchor anchorFrom(const json& j) {
 json viewJson(const View& v, const QDir& folder) {
     json j{{"id", idOf(v.id)}, {"name", str(v.name)}, {"kind", nameIn(kViewKinds, v.kind)}, {"at", pointJson(v.at)}};
     switch (v.kind) {
+    case ViewKind::Harness:
+        j["route"] = idOf(v.harness.feature);
+        j["trunk"] = idOf(v.harness.trunk);
+        j["compact"] = v.harness.compact;
+        j["single"] = v.harness.single;
+        j["reverse"] = v.harness.reverse;
+        [[fallthrough]];
     case ViewKind::Model: {
         const QString absolute = QDir::cleanPath(QFileInfo(v.file).absoluteFilePath());
         j["file"] = str(folder.relativeFilePath(absolute));
@@ -270,7 +285,10 @@ View viewFrom(const json& j, const QDir& folder) {
     v.kind = valueOf(j, "kind", kViewKinds, ViewKind::Model);
     v.at = pointFrom(j.at("at"));
     v.parent = uuid(j, "parent");
-    if (v.kind == ViewKind::Model) {
+    if (v.kind == ViewKind::Harness)
+        v.harness = {uuid(j, "route"), uuid(j, "trunk"), j.value("compact", false), j.value("single", false),
+                     j.value("reverse", false)};
+    if (v.hasSource()) {
         // The path next to the drawing first (the folder moved together), then where it was.
         const QString relative = QDir::cleanPath(folder.absoluteFilePath(qstr(j, "file")));
         const QString absolute = qstr(j, "absolute");
@@ -487,6 +505,7 @@ json linesJson(const View& v) {
         cuts.push_back({{"body", c.body}, {"loops", std::move(loops)}});
     }
     json out{{"lines", std::move(lines)}, {"cuts", std::move(cuts)}, {"box", boxJson(p.box)}};
+    if (v.picture) out["harness"] = pictureJson(*v.picture);
     if (v.mass > 0.0) {
         out["mass"] = v.mass;
     }
@@ -525,6 +544,8 @@ void readLines(View& v, const json& j) {
         }
         p->cuts.push_back(std::move(cut));
     }
+    if (v.kind == ViewKind::Harness && j.contains("harness"))
+        v.picture = readPicture(j.at("harness"), p->lines.size());
     p->box = boxFrom(j.at("box"));
     v.projection = std::move(p);
     v.mass = j.value("mass", 0.0);
@@ -577,7 +598,7 @@ void readGeometry(Annotation& a, const json& j) {
     }
 }
 
-// Brings model.json up to the current schema (one step per version). Nothing to do yet.
+// Schema 2 adds the harness kind. Existing view and annotation records stay unchanged.
 void migrate(json& /*model*/, int /*schema*/) {}
 
 } // namespace
@@ -642,9 +663,12 @@ bool saveDrawing(const DrawingModel& m, const QString& path, QString* error, con
     if (!doc::allFinite(model, error)) {
         return false;
     }
+    const bool harness = std::ranges::any_of(m.sheets, [](const Sheet& s) {
+        return std::ranges::any_of(s.views, [](const View& v) { return v.kind == ViewKind::Harness; });
+    });
     const json manifest{{"format", "BrokenLiquid"},
                         {"type", "drawing"},
-                        {"schema", kDrawingSchema},
+                        {"schema", harness ? kDrawingSchema : 1},
                         {"app", kVersion},
                         {"build", kBuildId},
                         {"saved", str(QDateTime::currentDateTimeUtc().toString(Qt::ISODate))}};
