@@ -33,6 +33,84 @@ def case_route_branches():
     assert len(run.route_segments) == 4
 
 
+    check_auto_route()
+
+
+def check_auto_route():
+    p = bl.new_part()
+    a, b = (0, 0, 0), (200, 0, 0)
+    clip = p.clip_point((100, 0, 0), "X")
+    run = p.route(a, b, [w, w], smooth=False, bend_radius=8)
+    paths = [(a, (100, 50, 0), 8), ((100, 50, 0), b, 8)]
+    keep = p.route_along(paths, preview=True)
+    assert len(keep["notes"]) == 2 and not keep["wires"][0]["paths"]
+    test = p.route_along(paths, slack=3, preview=True, replace_manual=True)
+    same(run.route_length, 200)
+    assert test["wires"][0]["length"] > 210
+    assert test["wires"][1]["cut_length"] > test["wires"][1]["length"] * 1.02
+    assert test == p.route_along(paths, replace_manual=True)
+    assert len(run.route_segments) == 1 and test["diameters"]["2"] > 2
+    p.undo()
+    same(run.route_length, 200)
+    p.redo()
+    assert p.route_along(preview=True) == test
+    locked = p.route_along(rules={1: "locked"})
+    failed = refused(p.route_along, [(a, b, 10)])
+    assert "lock" in failed.lower(), failed
+    assert p.route_along(preview=True) == locked
+    path = saved(p, "prepared.blpart")
+    p.close()
+    p = bl.open(path)
+    assert p.route_along(preview=True) == locked
+    clip, run = p.features
+    clip_paths = [(a, clip, 8), (clip, b, 8)]
+    straight = p.route_along(clip_paths, rules={1: "normal"})
+    assert straight["wires"][0]["paths"] == ["1", "2"]
+    assert run.route_nodes[-1]["kind"] == "clip"
+    same(run.route_length, 200)
+    assert "No path" in refused(p.route_along, [(a, b, .01)])
+    assert p.route_along(preview=True) == straight
+    p.route_along(clip_paths + paths)
+    clip.suppressed = True
+    assert "clip" in run.message.lower(), run.message
+    moved = p.route_along()
+    assert "clip" in moved["notes"][0] and moved["wires"][0]["paths"] == ["3", "4"]
+    assert run.route_length > 210
+    clip.suppressed = False
+    sketch = p.sketch()
+    line = sketch.line((0, 0), (200, 0))
+    by_line = p.route_along([dict(line=line, diameter=5)])
+    assert by_line["wires"][0]["paths"] == ["1"]
+    by_sketch = p.route_along([dict(sketch=sketch, diameter=5, name="Guide")])
+    assert by_sketch["wires"][0]["paths"][0].startswith("Guide/")
+    assert p.route_along(wires=[0], preview=True)["notes"]
+    all_ok(p)
+
+
+def case_a_wire_without_room():
+    # The thick one stays where it is. The other two need not wait for it.
+    p = bl.new_part()
+    run = p.route((0, 0, 0), (200, 0, 0), [w, "YSLY-OZ 2 x 0.5 mm²", w], smooth=False, bend_radius=9)
+    round_about = [((0, 0, 0), (100, 50, 0), 4), ((100, 50, 0), (200, 0, 0), 4)]
+    said = p.route_along(round_about, replace_manual=True)
+    assert "No path fits" in said["notes"][0] and "existing path" in said["notes"][0], said
+    assert [bool(w["paths"]) for w in said["wires"]] == [True, False, True]
+    same(said["wires"][1]["length"], 200, within=5)
+    same(said["diameters"]["1"], 2.8)
+    assert p.route_along()["wires"] == said["wires"]
+    shared = next(i for i, s in enumerate(run.route_segments) if s["wires"] == [0, 2])
+    run.route_branch(shared, .3, 0, (120, 120, 0))
+    # A run with a branch pulled out by hand stays so until somebody says otherwise.
+    by_hand = p.route_along(preview=True)["wires"]
+    higher = [((0, 0, 0), (100, 70, 0), 4), ((100, 70, 0), (200, 0, 0), 4)]
+    assert p.route_along(higher)["wires"] == by_hand
+    assert not any(w["paths"] for w in by_hand)
+    moved = p.route_along(higher, replace_manual=True)["wires"]
+    assert [bool(w["paths"]) for w in moved] == [True, False, True]
+    assert moved[2]["length"] > by_hand[2]["length"] + 10
+    all_ok(p)
+
+
 def case_wire_cuts():
     project = bl.new_electrical()
     project.set_cut_defaults(slack=10, step="0.25 in")

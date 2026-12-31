@@ -122,6 +122,7 @@ add_library(bl_doc STATIC
     doc/PointFile.cpp        doc/PointFile.h
     doc/Route.cpp            doc/Route.h
     doc/RouteBranches.cpp    doc/RouteBranches.h
+    doc/RoutePlan.cpp        doc/RoutePlan.h
     doc/RouteFile.cpp        doc/RouteFile.h
     doc/Fitting.cpp          doc/Fitting.h
     doc/FittingTable.cpp

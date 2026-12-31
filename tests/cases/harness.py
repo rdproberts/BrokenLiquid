@@ -37,6 +37,31 @@ def case_harness():
     # 102 mm between pins, 2% default slack, rounded up to the next mm.
     assert [r["length_mm"] for r in parts if r["kind"] == "Cable"] == [105]
     assert sum(r["count"] for r in parts if r["kind"] == "Wire") == 3
+    # Select a table wire by number, leaving the other pin pairs alone.
+    guide = [((30, -18, 5), (80, -18, 5), 5)]
+    preview = first.route_along(guide, wires=["W1"], preview=True)
+    assert len(preview["notes"]) == 4
+    assert [w["wire"] for w in preview["wires"] if w["paths"]] == ["W1"]
+    assert first.route_along(guide, wires=["W1"]) == preview
+    assert e.harness_current(first)
+    first.undo()
+    # Wires that follow paths stay on them when others leave the harness or come to it.
+    first.route_along([((30, -18, 5), (80, -18, 5), 8)], rules={"W2": "locked"})
+    before = first.route_along(preview=True)
+    change = FOLDER + "members.csv"
+    for harness, left in (("Right", 4), ("Left", 5)):  # away, and back
+        with open(change, "w", encoding="utf8") as f:
+            f.write(f"Wire,Harness\nW5,{harness}\n")
+        e.import_connections(change)
+        assert not e.harness_current(first)
+        e.update_harness(first)
+        assert e.harness_current(first)
+        now = first.route_along(preview=True)
+        assert len(now["wires"]) == left
+        assert {w["wire"]: w["paths"] for w in now["wires"]} == {
+            w["wire"]: w["paths"] for w in before["wires"] if left == 5 or w["wire"] != "W5"}, now
+    e.undo(), e.undo()
+    first.undo(), first.undo(), first.undo()
     e.undo()
     assert len(a.components) == 3 and len(e.unrouted) == 5
     a.redo()

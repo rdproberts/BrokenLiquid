@@ -439,7 +439,9 @@ private:
     void registerBoardImport();
     void registerRouteBranches();
     void updateRouteBranches();
+    QUuid chooseRoute(const QString& title, QUuid edit = {});
     void editRouteBranches(QUuid edit = {});
+    void routeAlongPaths();
     void housingFeature(bool bosses, QUuid edit = {});
     void updateBoardImport();
     void boardFromFile(bool insert);

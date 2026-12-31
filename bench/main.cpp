@@ -35,6 +35,7 @@
 #include "bench/ConnectorFixture.h"
 #include "doc/FindPins.h"
 #include "bench/RouteFixture.h"
+#include "bench/AlongFixture.h"
 #include "bench/HarnessFixture.h"
 #include "doc/Fitting.h"
 #include "electrical/SymbolEdit.h"

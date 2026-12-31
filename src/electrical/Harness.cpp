@@ -3,6 +3,8 @@
 #include "assembly/AssemblyDocument.h"
 #include "doc/PartFile.h"
 #include "doc/Rebuild.h"
+#include "doc/RouteBranches.h"
+#include "doc/RoutePlan.h"
 
 #include <QFileInfo>
 #include <TopExp_Explorer.hxx>
@@ -223,9 +225,24 @@ void populate(const Project& p, const Harness& h, const AssemblyModel& m, const 
             return row.from == terminalsHere.ends.value(w.from) && row.to == terminalsHere.ends.value(w.to) &&
                    std::ranges::any_of(old->wires, [&](const auto& wire) { return wire.id == id; });
         });
-    if (sameRuns) {
+    // Runs along prepared paths stay too when wires come, go or change their pins. Those start again from pin to pin.
+    QSet<QUuid> kept;
+    if (sameRuns || (old && old->prepared)) {
         graph->nodes = old->nodes;
         graph->segments = old->segments;
+        graph->prepared = old->prepared;
+        std::vector<QUuid> gone;
+        for (const auto& wire : old->wires) {
+            const auto it = all.constFind(wire.id);
+            const auto row = old->snapshot->rows.value(wire.id);
+            const bool stays = sameRuns || (it != all.cend() && h.wires.contains(wire.id) &&
+                                            row.from == terminalsHere.ends.value((*it)->from) &&
+                                            row.to == terminalsHere.ends.value((*it)->to));
+            if (stays) kept.insert(wire.id);
+            else gone.push_back(wire.id);
+        }
+        doc::dropRouteWires(*graph, gone);
+        doc::forgetWires(*graph, QSet<QUuid>(gone.begin(), gone.end()));
     }
     for (auto id : h.wires) {
         const auto& w = *all.value(id);
@@ -246,7 +263,7 @@ void populate(const Project& p, const Harness& h, const AssemblyModel& m, const 
                 if (ow.id == id)
                     wire.cut = ow.cut;
         graph->wires.push_back(wire);
-        if (sameRuns)
+        if (kept.contains(id))
             continue;
         const std::pair<QUuid, QUuid> key = std::minmax(w.from, w.to);
         if (run.contains(key)) {
@@ -256,7 +273,7 @@ void populate(const Project& p, const Harness& h, const AssemblyModel& m, const 
         run.insert(key, int(graph->segments.size()));
         auto& segment = graph->segments.emplace_back();
         const RouteSegment* saved = nullptr;
-        if (old)
+        if (old && !old->prepared)
             for (const auto& s : old->segments) {
                 if (std::ranges::find(s.wires, id) == s.wires.end() || active.contains(s.id))
                     continue;

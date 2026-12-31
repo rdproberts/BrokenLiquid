@@ -25,6 +25,7 @@ void pullBranch(RouteGraph& graph, const BuiltRoute& built, QUuid segment, doubl
                 QUuid wire);
 void separateRun(RouteGraph& graph, QUuid segment, QUuid wire, RouteNode guide);
 void joinRuns(RouteGraph& graph, QUuid keep, QUuid remove);
+void dropRouteWires(RouteGraph& graph, const std::vector<QUuid>& wires); // from its runs, with what they alone used
 void editRoute(Document& document, QUuid feature, RouteGraph graph,
                const std::function<void(PartModel&)>& link = {});
 
