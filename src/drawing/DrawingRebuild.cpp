@@ -1,4 +1,5 @@
 #include "drawing/DrawingRebuild.h"
+#include "drawing/HarnessView.h"
 #include "drawing/WholeParts.h"
 
 #include "assembly/AssemblyRebuild.h"
@@ -71,8 +72,8 @@ bool cutsBeside(const View& v, const View* parent) {
 // The direction, alignment, scale and model of every view, parents first.
 void placeViews(DrawingModel& model, Sheet& sheet) {
     for (View& v : sheet.views) {
-        const View* parent = v.kind == ViewKind::Model ? nullptr : sheet.view(v.parent);
-        if (v.kind == ViewKind::Model) {
+        const View* parent = v.hasSource() ? nullptr : sheet.view(v.parent);
+        if (v.hasSource()) {
             v.axes = axesOf(v.orientation);
             if (v.flatPattern && v.part && v.part->flat) {
                 const auto& frame = v.part->flat->axes;
@@ -185,6 +186,10 @@ void refresh(DrawingModel& model) {
             if (v.kind == ViewKind::Detail || !v.part) {
                 continue;
             }
+            if (v.kind == ViewKind::Harness) {
+                rebuildHarness(v, model, sheet);
+                continue;
+            }
             if (v.flatPattern && !v.part->flat) {
                 v.projection.reset();
                 v.state = ViewState::Failed;
@@ -258,7 +263,7 @@ void refresh(DrawingModel& model) {
                 } else if (v.kind == ViewKind::Section && v.projection->cuts.empty() && cutsBeside(v, sheet.view(v.parent))) {
                     v.state = ViewState::Warning;
                     v.message = QObject::tr("The cutting line runs beside the model: nothing is cut.");
-                } else if (v.kind != ViewKind::Model && v.state != ViewState::Failed) {
+                } else if (!v.hasSource() && v.state != ViewState::Failed) {
                     v.state = ViewState::Ok;
                     v.message.clear();
                 }
@@ -303,7 +308,7 @@ void rebuild(DrawingModel& model, assembly::PartCache& cache, const QString& fol
         for (View& v : sheet.views) {
             v.state = ViewState::Ok;
             v.message.clear();
-            if (v.kind != ViewKind::Model) {
+            if (!v.hasSource()) {
                 continue;
             }
             if (!QFileInfo::exists(v.file) && !v.fileId.isNull() && !folder.isEmpty()) {

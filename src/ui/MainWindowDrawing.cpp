@@ -3,6 +3,7 @@
 // DrawingCommands.cpp and AnnotationCommands.cpp.
 
 #include "ui/MainWindow.h"
+#include "ui/electrical/HarnessViewCommand.h"
 
 #include "assembly/AssemblyDocument.h"
 #include "core/Settings.h"
@@ -86,7 +87,7 @@ drawing::DraftingStandard standardSetting() {
 
 QString modelOf(const Sheet& sheet) {
     for (const View& v : sheet.views) {
-        if (v.kind == ViewKind::Model && !v.file.isEmpty()) {
+        if (v.hasSource() && !v.file.isEmpty()) {
             return v.file;
         }
     }
@@ -491,7 +492,7 @@ void MainWindow::placeModelView(drawing::Orientation orientation, bool dragged) 
     QStringList files;
     for (const Sheet& s : activeDrawing()->model().sheets) {
         for (const View& v : s.views) {
-            if (v.kind == ViewKind::Model && !files.contains(v.file)) {
+            if (v.hasSource() && !files.contains(v.file)) {
                 files << v.file;
             }
         }
@@ -690,7 +691,7 @@ void MainWindow::drawingOpened(DocumentView* view, const QString& path) {
     QStringList missing;
     for (const Sheet& s : d->model().sheets) {
         for (const View& v : s.views) {
-            if (v.kind == ViewKind::Model && v.state == drawing::ViewState::Missing && !missing.contains(v.file)) {
+            if (v.hasSource() && v.state == drawing::ViewState::Missing && !missing.contains(v.file)) {
                 missing << v.file;
             }
         }
@@ -713,7 +714,7 @@ void MainWindow::drawingOpened(DocumentView* view, const QString& path) {
             d->transact(tr("Locate Models"), [&found](DrawingModel& m) {
                 for (Sheet& s : m.sheets) {
                     for (View& v : s.views) {
-                        if (const auto it = found.find(v.file); it != found.end() && v.kind == ViewKind::Model) {
+                        if (const auto it = found.find(v.file); it != found.end() && v.hasSource()) {
                             v.file = it->second;
                             v.fileId = {}; // taken from the file found
                             v.instead.clear();
@@ -911,7 +912,10 @@ void MainWindow::editSheetItem(const QUuid& id) {
     }
     const Sheet& sheet = d->sheet();
     if (sheet.view(id)) {
-        startCommand(std::make_unique<ViewPropertiesCommand>(*this, id));
+        if (sheet.view(id)->kind == ViewKind::Harness)
+            startCommand(harnessViewCommand(*this, {}, id));
+        else
+            startCommand(std::make_unique<ViewPropertiesCommand>(*this, id));
         return;
     }
     const Annotation* n = sheet.annotation(id);

@@ -118,7 +118,7 @@ std::vector<UsedFile> usedFiles(const doc::DocumentBase& document) {
     } else if (const auto* d = qobject_cast<const DrawingDocument*>(&document)) {
         for (const Sheet& sheet : d->model().sheets) {
             for (const View& view : sheet.views) {
-                if (view.kind == ViewKind::Model) {
+                if (view.hasSource()) {
                     all.add(view.file, document.title(), view.instead, nullptr);
                 }
             }

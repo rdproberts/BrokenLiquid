@@ -385,6 +385,19 @@ add("route.shape", "Refit 200 smooth wires through ten clips after a clip moves"
     r.time([&] { paths = trial::harness(true); });
     r.check(trial::movedCleanly(paths, before), "A wire missed the moved clip or bent too tightly");
 });
+add("route.harnessView", "Make a full-size harness view of forty connectors", [](Run& r) {
+    drawing::HarnessDiagram graph{trial::loom(4)};
+    drawing::View view;
+    view.kind = drawing::ViewKind::Harness;
+    view.harness.single = true;
+    drawing::Sheet sheet;
+    r.time([&] {
+        view.picture.reset();
+        drawing::layHarness(view, {}, sheet, graph);
+    });
+    r.check(view.picture->angles.size() == graph.graph.segments.size() && !view.projection->box.isEmpty(),
+            "The drawing lost part of the harness");
+});
 add("route.flatten", "Lay out a harness with 200 connectors and their tables", [](Run& r) {
     const auto harness = trial::row(99);
     route::flat::Layout layout;

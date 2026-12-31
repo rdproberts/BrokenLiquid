@@ -588,6 +588,13 @@ void LeaderCommand::sheetClicked(const SheetHit& hit) {
             }
             const QSignalBlocker quiet(m_count);
             m_count->setValue(alike(*v, hit.line));
+        } else if (m_type == AnnotationType::Balloon && v->kind == drawing::ViewKind::Harness) {
+            if (m_text->toPlainText().isEmpty()) {
+                const auto count = std::ranges::count_if(committed().annotations, [&](const Annotation& n) {
+                    return n.view == v->id && n.type == AnnotationType::Balloon;
+                });
+                m_text->setPlainText(QString::number(count + 1));
+            }
         } else if (m_type == AnnotationType::Balloon) {
             m_component = drawing::componentOf(*v, v->projection->lines[static_cast<size_t>(hit.line)].body);
             if (m_component.isNull()) {

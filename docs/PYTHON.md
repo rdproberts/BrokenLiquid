@@ -860,6 +860,7 @@ A drawing document. Places are mm from the sheet's lower left corner.
 - `bom(view: View, parts_only=False)`: Add an assembly bill of materials or a structural cut list for a part view.
 - `dimension() -> int`: Adds the dimensions, centre marks and notes that are missing. Returns how many.
 - `export(path) -> list[str]`: Writes every sheet: one .pdf, or a .dxf, .svg or .png for each. Returns the files written.
+- `harness_view(part, style='compact', *, at=None, scale=None, trunk=0, direction=0, single=False, reverse=False, route="") -> View`: Lay out one route of a saved harness part on this sheet. Use compact for a dimensioned diagram or true for actual lengths at scale. Choose a zero-based trunk segment and direction in degrees (steps of 90). reverse swaps ends. single draws centrelines. Give route by name if there are several.
 - `hole_table(view: View)`: Lists the holes the view shows with their tags, places from the lower left corner and sizes.
 - `note(text, at: tuple[float, float], height=0.0)`: Writes a text on the sheet; height 0: the standard's.
 - `three_views(source)`: Front, top and side view at a scale that fits.
@@ -875,6 +876,7 @@ A view on a sheet.
 - `dimensions`: The dimensions that belong to this view.
 - `explode_lines`: How many explode lines it draws.
 - `exploded`: The name of the exploded view of the assembly it shows, or None.
+- `harness_lines`: Persistent segment and node line names for dimension() in a harness view.
 - `kind`: "model", "projected", "section" or "detail".
 - `label`: The letter of a section or detail.
 - `message`: What is wrong, if something is.

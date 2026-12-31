@@ -1293,6 +1293,7 @@ void MainWindow::buildMenus() {
     addAll(insert, {nullptr, "insert.body", "electrical.route", "route.branches", "route.along", "electrical.harness", nullptr, "board.fromFile", "board.insert", "board.reload",
                     "board.openings", "board.bosses", "board.areas", "board.outline", "board.idf", nullptr, "assembly.insert", "assembly.standard", "assembly.mate", "assembly.pattern", "assembly.mirror", "assembly.explode", nullptr, "sketch.sketch",
                     "features.equations", "features.references", nullptr});
+    addAll(insert, {"drawing.harness"});
     QMenu* sheetViews = insert->addMenu(tr("Drawing View"));
     addAll(sheetViews, {"drawing.auto", "drawing.threeViews", nullptr, "drawing.modelView", "drawing.projected",
                         "drawing.section", "drawing.detail"});
@@ -4263,6 +4264,10 @@ void MainWindow::runDemo(const QString& demo) {
     }
     if (demo == QLatin1String("auto-route")) {
         runScriptDemo(QStringLiteral("python-file:") + QFileInfo("tests/electrical/auto_route.py").absoluteFilePath());
+        return;
+    }
+    if (demo == QLatin1String("harness-view")) {
+        runScriptDemo(QStringLiteral("python-file:") + QFileInfo("tests/electrical/harness_view.py").absoluteFilePath());
         return;
     }
     if (demo == QLatin1String("harness-branches")) {
