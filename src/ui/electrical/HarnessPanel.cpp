@@ -301,7 +301,7 @@ void MainWindow::showHarnessPanel() {
     }
     QSet<QUuid> selected;
     if (activeView()->base() == d)
-        if (auto* table = activeView()->findChild<QTableView*>())
+        if (auto* table = activeView()->findChild<QTableView*>("connectionGrid"))
             for (const auto& index : table->selectionModel()->selectedIndexes()) {
                 const auto id = index.data(Qt::UserRole).toUuid();
                 if (!id.isNull())

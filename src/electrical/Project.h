@@ -75,6 +75,15 @@ struct SignalName {
     QString name;
 };
 
+// A saved view. Values and totals are derived from the current project.
+struct ReportSpec {
+    QString source;
+    QStringList columns, order, groups, sums;
+    QString filter;
+    int pageRows = 30;
+    bool operator==(const ReportSpec&) const = default;
+};
+
 struct Project {
     QUuid id = QUuid::createUuid();
     FileLink assembly;
@@ -90,6 +99,7 @@ struct Project {
     QMap<QString, int> tagCounters, numberCounters;
     Units units;
     route::CutOptions cuts;
+    QMap<QString, ReportSpec> reports;
 };
 
 struct Signal {

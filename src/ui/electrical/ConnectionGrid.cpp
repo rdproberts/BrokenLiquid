@@ -280,6 +280,7 @@ QWidget* connectionGrid(WiringDocument& d, QWidget* parent) {
     status->setWordWrap(true);
     auto* rows = new Rows(d, status, page);
     auto* grid = new TableGrid(rows, page);
+    grid->setObjectName("connectionGrid");
     grid->setItemDelegate(new Completion(*rows, grid));
     grid->setColumnWidth(tab::Note, 240);
     addTableTools(grid, bar, QObject::tr("Filter rows"));

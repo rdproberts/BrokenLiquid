@@ -6,6 +6,8 @@
 #include "electrical/WiringDocument.h"
 #include "electrical/Harness.h"
 #include "electrical/ConnectionTable.h"
+#include "electrical/Reports.h"
+#include "drawing/Output.h"
 
 #include <QFile>
 #include <QSaveFile>
@@ -88,6 +90,68 @@ void defineElectrical(py::module_& m) {
         if (!link.id.isNull()) linkProject(result, link);
         return result;
     }, "assembly"_a = py::none(), "A new wiring project, optionally linked to a saved assembly or its file path.");
+
+    cls.def_property_readonly("report_names", [](const PyElectrical& d) {
+        std::vector<std::string> names;
+        for (const auto& name : presets() + d.project().reports.keys()) names.push_back(u8(name));
+        return names;
+    }, "The preset and saved report names.")
+        .def("save_report", [](const PyElectrical& d, const std::string& name, const std::string& source,
+                              py::object columns, py::object order, py::object groupBy, py::object sums,
+                              const std::string& filter, int pageRows) {
+            d.edit(QStringLiteral("Save wiring report"), [&](Project& p) {
+                auto spec = reportSpec(p, q(source));
+                const auto set = [](QStringList& keys, const py::object& values) {
+                    if (values.is_none()) return;
+                    keys.clear();
+                    for (const auto& value : values.cast<std::vector<std::string>>()) keys << q(value);
+                };
+                set(spec.columns, columns);
+                set(spec.order, order);
+                set(spec.groups, groupBy);
+                set(spec.sums, sums);
+                spec.filter = q(filter);
+                spec.pageRows = pageRows;
+                saveReport(p, q(name), spec);
+            });
+        }, "name"_a, "source"_a, py::kw_only(), "columns"_a=py::none(), "order"_a=py::none(),
+           "group_by"_a=py::none(), "sums"_a=py::none(), "filter"_a="", "page_rows"_a=30,
+           "Save a named report based on a preset. Lists use column headings. Prefix an order key with - for descending. "
+           "Filter by text or Column=value. Rows of one group become one, with sums and their Count. Sums without grouping give one total. "
+           "Choose 1 to 30 rows per sheet.")
+        .def("delete_report", [](const PyElectrical& d, const std::string& name) {
+            d.edit(QStringLiteral("Delete wiring report"), [&](Project& p) {
+                if (!p.reports.remove(q(name))) throw Error("Choose a saved report.");
+            });
+        }, "name"_a, "Remove a saved report. Presets cannot be removed.")
+        .def("report", [](const PyElectrical& d, const std::string& name, py::object csv, py::object pdf) {
+            const auto& p = d.project();
+            try {
+                const auto spec = reportSpec(p, q(name));
+                const auto rows = reportRows(p, spec, cutLengths(p, host().cache(), host().documents()));
+                const auto path = [&](const py::object& arg) {
+                    const auto out = pathOf(arg);
+                    if (QFileInfo(out) == QFileInfo(d.get().filePath())) throw Error("Choose a separate report file.");
+                    return out;
+                };
+                if (!pdf.is_none()) {
+                    QString error;
+                    const auto sheets = reportSheets(rows, q(name), p.units, spec.pageRows);
+                    const auto out = path(pdf);
+                    if (!out.endsWith(".pdf", Qt::CaseInsensitive)) throw Error("Choose a PDF file.");
+                    if (drawing::exportSheets(sheets, q(name), out, &error).empty()) fail(error);
+                }
+                if (!csv.is_none()) writeReport(rows, path(csv));
+                std::vector<std::vector<std::string>> result;
+                for (const auto& row : rows) {
+                    auto& line = result.emplace_back();
+                    for (const auto& cell : row) line.push_back(u8(cell));
+                }
+                return result;
+            } catch (const std::exception& e) { throw Error(e.what()); }
+        }, "name"_a, py::kw_only(), "csv"_a=py::none(), "pdf"_a=py::none(),
+           "Return the current rows, headings first. Optionally write CSV or paged PDF. Use 'wire lengths' for totals by type. "
+           "Missing or out-of-date harness cuts and unknown masses leave blanks.");
 
     cls.def_property_readonly("assembly_path", [](const PyElectrical& d) { return u8(d.project().assembly.path); },
                               "The linked assembly path, empty for a standalone project.")

@@ -4248,6 +4248,13 @@ void MainWindow::runDemo(const QString& demo) {
         runScriptDemo(QStringLiteral("python-file:") + QFileInfo("tests/electrical/harness_from_table.py").absoluteFilePath());
         return;
     }
+    if (demo.startsWith(QLatin1String("wiring-reports"))) {
+        runScriptDemo(QStringLiteral("python-file:") + QFileInfo("tests/electrical/wiring_reports.py").absoluteFilePath());
+        if (auto* sheets = findChild<QAbstractButton*>("reportSheets"); sheets && demo.endsWith(QLatin1String("-sheets"))) {
+            sheets->click();
+        }
+        return;
+    }
     if (demo == QLatin1String("connection-table") || demo == QLatin1String("wiring-import")) {
         runConnectionTableDemo(demo == QLatin1String("wiring-import"));
         return;

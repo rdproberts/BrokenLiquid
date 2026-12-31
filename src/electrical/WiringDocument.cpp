@@ -91,7 +91,7 @@ void WiringDocument::markRecovered() {
 bool WiringDocument::isPristine() const {
     return !canUndo() && !canRedo() && filePath().isEmpty() && !isModified() && m_project.assembly.id.isNull()
            && m_project.devices.empty() && m_project.wires.empty() && m_project.cables.empty()
-           && m_project.splices.empty() && m_project.harnesses.empty();
+           && m_project.splices.empty() && m_project.harnesses.empty() && m_project.reports.empty();
 }
 
 namespace {

@@ -88,6 +88,7 @@ target_compile_definitions(bl_tests PRIVATE BL_BENCH_PARTS="${CMAKE_SOURCE_DIR}/
                                             BL_GOLDEN="${CMAKE_SOURCE_DIR}/tests/golden"
                                             BL_DOCS="${CMAKE_SOURCE_DIR}/docs")
 set_target_properties(bl_tests PROPERTIES AUTOMOC OFF)
+add_dependencies(bl_tests blcli) # The wiring report test runs the command line program.
 if(WIN32) # test_shell_thumbnails.cpp loads it as Explorer does
     add_dependencies(bl_tests BrokenLiquidThumbnails)
     target_link_libraries(bl_tests PRIVATE shlwapi ole32)
