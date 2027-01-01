@@ -210,6 +210,26 @@ add("board.rules", "Look up clearances for 100,000 pairs on two layers", [](Run&
     r.check(sum == 30'000'000'000LL, "Wrong clearance for a pair of classes");
 });
 
+add("board.hand-routing", "One track across 500 parts with 500 pointer moves", [](Run& r) {
+    bench::CheckBoard model;
+    board::Check rules;
+    rules.follow(model.design);
+    std::pair<int, int> result;
+    r.time([&] { result = bench::handStroke(model, rules); });
+    r.check(result.first == 500 && result.second > 0, "The pointer must move and some paths must stop");
+}, 500 * 1000.0 / 60);
+
+add("board.hand-drag", "Drag a piece among 500 parts and 21,000 tracks, 100 places of the pointer", [](Run& r) {
+    bench::CheckBoard model;
+    const board::BoardDocument board(QStringLiteral("Board"), model.design);
+    const QUuid piece = board.design().layout.tracks.begin()->id;
+    board.check();
+    board.continuity();
+    int looked = 0;
+    r.time([&] { looked = bench::handDrag(board, piece); });
+    r.check(looked == 100, "Each place has to be looked at");
+}, 100 * 1000.0 / 60);
+
 add("board.check", "Draw a track across 500 parts and 20,000 tracks with the rules checked, 200 frames", [](Run& r) {
     const bench::CheckBoard board;
     board::Check check;

@@ -135,7 +135,7 @@ def case_out_of_date_and_files():
     assert again.areas[0].filled                                # as it was, without filling it again
     same(again.areas[0].copper_size, size)
     again.close()
-    b.track("A", [(10.8, 10), (15, 15), (30.8, 10)])
+    b.track("A", [(10.8, 10), (15, 15), (30.8, 15), (30.8, 10)])
     assert not a.filled
     again = reopened(2)                                         # copper that is out of date does not go into a file
     assert not again.areas[0].filled

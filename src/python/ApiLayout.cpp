@@ -2,6 +2,8 @@
 
 #include "board/CopperFill.h"
 
+#include "board/HandRoute.h"
+
 #include <nlohmann/json.hpp>
 
 // The layout of a circuit board: where its parts stand, and the copper between them.
@@ -76,8 +78,19 @@ PyPlacement place(const PyBoard& b, const std::string& reference, const py::obje
     return {b, placed.id};
 }
 
+void commitCopper(const PyBoard& b, board::RouteEdit& edit, bool check, const char* label) {
+    board::checkEdit(b.board(), edit, check);
+    if (!edit.problem.isEmpty()) fail(edit.problem);
+    if (edit.empty()) return;
+    b.board().transact(QString::fromLatin1(label), [&](board::Design& next) {
+        edit.apply(next);
+        return true;
+    });
+}
+
 std::vector<PyTrack> track(const PyBoard& b, const std::string& net, const std::vector<py::object>& points, const std::string& layer,
-                           std::optional<double> width, const py::object& over) {
+                           std::optional<double> width, const py::object& over, const std::string& style, bool diagonalFirst,
+                           bool check, bool stop, bool replace) {
     if (points.size() < 2) {
         throw Error("A track needs two places or more.");
     }
@@ -92,33 +105,34 @@ std::vector<PyTrack> track(const PyBoard& b, const std::string& net, const std::
         }
         piece.over = onBoard(over);
     }
-    std::vector<board::Track> pieces;
+    using board::PathStyle;
+    if (style != "direct" && style != "45" && style != "rounded")
+        throw Error("Choose direct, 45 or rounded for the track style.");
+    if (piece.over && style != "direct") throw Error("Use over with the direct style.");
+    const auto mode = style == "45" ? PathStyle::Octilinear : style == "rounded" ? PathStyle::Rounded : PathStyle::Direct;
+    const auto& rules = b.board().check();
+    board::RouteEdit edit;
     for (std::size_t i = 1; i < points.size(); ++i) {
-        piece.id = QUuid::createUuid();
         piece.from = onBoard(points[i - 1]);
         piece.to = onBoard(points[i]);
-        if (!board::isOnBoard(piece)) {
-            throw Error("The arc goes too far out.");
-        }
-        if (piece.from != piece.to) {
-            pieces.push_back(piece);
+        const auto result = board::stroke(rules, piece, mode, diagonalFirst, check);
+        edit.tracks.insert(edit.tracks.end(), result.tracks.begin(), result.tracks.end());
+        if (result.end != piece.to) {
+            if (!stop) fail(result.by ? board::reasonOf(*result.by) : QStringLiteral("The arc goes too far out."));
+            break;
         }
     }
-    b.board().transact(QStringLiteral("Track"), [&](board::Design& design) {
-        for (const board::Track& t : pieces) {
-            design.layout.tracks.put(t);
-        }
-        return true;
-    });
     std::vector<PyTrack> all;
-    for (const board::Track& t : pieces) {
+    for (const board::Track& t : edit.tracks) {
         all.push_back({b, t.id});
     }
+    if (replace) board::replaceRun(design, edit);
+    commitCopper(b, edit, check, "Track");
     return all;
 }
 
 PyVia via(const PyBoard& b, const std::string& net, const py::object& at, std::optional<double> size,
-          std::optional<double> hole) {
+          std::optional<double> hole, bool check) {
     const board::Net wire = netCalled(b, net);
     board::Via v{.id = QUuid::createUuid(), .net = wire.id, .at = onBoard(at)};
     const auto& design = b.board().design();
@@ -128,10 +142,9 @@ PyVia via(const PyBoard& b, const std::string& net, const py::object& at, std::o
     if (v.hole >= v.size) {
         throw Error("The hole leaves no copper: it has to be smaller than the size.");
     }
-    b.board().transact(QStringLiteral("Via"), [&](board::Design& design) {
-        design.layout.vias.put(v);
-        return true;
-    });
+    board::RouteEdit edit;
+    edit.vias.push_back(v);
+    commitCopper(b, edit, check, "Via");
     return {b, v.id};
 }
 
@@ -200,6 +213,32 @@ void defineLayout(py::module_& m, py::class_<PyBoard, PyDocument>& board) {
             return t.get().over ? py::object(mm(*t.get().over)) : py::object(py::none());
         }, "A place on the way when it is an arc, otherwise None.")
         .def("__repr__", [](const PyTrack& t) { return "<BoardTrack " + netName(t.board, t.get().net) + ">"; });
+    trackClass.def_property_readonly("rule_override", [](const PyTrack& t) { return t.get().overrideRule; }, "Whether it was drawn with check=False where it breaks a rule.")
+        .def("drag", [](const PyTrack& t, py::object start, py::object to, double grip, bool check) {
+            auto edit = board::dragCopper(t.board.board(), t.id, onBoard(start), onBoard(to),
+                                          sizeOf(grip, "The grip distance", 0.0), check);
+            commitCopper(t.board, edit, check, "Drag");
+        }, "start"_a, "to"_a, py::kw_only(), "grip"_a=0.1, "check"_a=true,
+           "Takes the track at start, a place on it, to another place. An end no further than grip mm from start moves alone. "
+           "Otherwise the piece is slid, and what it is joined to follows and keeps its direction.")
+        .def("change", [](const PyTrack& t, std::optional<double> width, std::optional<std::string> layer, bool check) {
+            auto piece = t.get();
+            if (width) piece.width = sizeOf(*width, "The width");
+            if (layer) piece.layer = copperCalled(t.board, *layer);
+            board::RouteEdit edit;
+            edit.tracks.push_back(piece);
+            commitCopper(t.board, edit, check, "Change Track");
+        }, py::kw_only(), "width"_a=py::none(), "layer"_a=py::none(), "check"_a=true,
+           "Changes the width in mm or the layer. Raises an error when that would break a rule or a connection; check=False: only the rules are let go.")
+        .def("delete_run", [](const PyTrack& t, bool whole) {
+            t.get();
+            const auto edit = board::deleteRun(t.board.board().design(), t.id, whole);
+            if (!edit.problem.isEmpty()) fail(edit.problem);
+            t.board.board().transact(QStringLiteral("Delete run"), [&](board::Design& next) {
+                edit.apply(next);
+                return true;
+            });
+        }, "whole"_a=false, "Takes it out as far as the next branch or pad on both sides; whole=True: all from pad to pad, with its vias and branches. What is locked stays.");
     defineItem(trackClass, "Takes it out.");
 
     viaClass.def_property_readonly("net", [](const PyVia& v) { return netName(v.board, v.get().net); })
@@ -207,6 +246,11 @@ void defineLayout(py::module_& m, py::class_<PyBoard, PyDocument>& board) {
         .def_property_readonly("size", [](const PyVia& v) { return planar::toMm(v.get().size); })
         .def_property_readonly("hole", [](const PyVia& v) { return planar::toMm(v.get().hole); })
         .def("__repr__", [](const PyVia& v) { return "<BoardVia " + netName(v.board, v.get().net) + ">"; });
+    viaClass.def_property_readonly("rule_override", [](const PyVia& v) { return v.get().overrideRule; }, "Whether it was placed with check=False where it breaks a rule.")
+        .def("move_to", [](const PyVia& v, py::object at, bool check) {
+            auto edit = board::dragCopper(v.board.board(), v.id, v.get().at, onBoard(at), 0, check);
+            commitCopper(v.board, edit, check, "Drag");
+        }, "at"_a, py::kw_only(), "check"_a=true, "Moves it with the tracks that end there.");
     defineItem(viaClass, "Takes it out.");
 
     defineCopper(m, board);
@@ -293,11 +337,15 @@ void defineLayout(py::module_& m, py::class_<PyBoard, PyDocument>& board) {
             return names;
         }, "The components that are not on the board yet, by reference.")
         .def("track", &track, "net"_a, "points"_a, py::kw_only(), "layer"_a = "top-copper", "width"_a = py::none(), "over"_a = py::none(),
-             "Draws a track through the places given, straight from each to the next, and returns its pieces. With two places and "
-             "over, a third place on the way, it is an arc. Without a width it has the usual one of its net's class on the layer. "
-             "It is drawn as it is asked for: nothing checks distances yet.")
-        .def("via", &via, "net"_a, "at"_a, py::kw_only(), "size"_a = py::none(), "hole"_a = py::none(),
-             "Place a through via. Omitted diameter and hole follow the top copper rules for its net.")
+             "style"_a="direct", "diagonal_first"_a=false, "check"_a=true, "stop"_a=false, "replace"_a=false,
+             "Draws a track through the places given and returns its pieces. style: \"direct\", straight from each to the next; \"45\", "
+             "in two pieces at 45 degrees, diagonal_first or last; \"rounded\", the same with round corners. With two places and over, a "
+             "third place on the way, it is an arc. Without a width it has the usual one of its net's class on the layer. Raises an error "
+             "where it would break a rule; stop=True: ends there instead; check=False: is drawn all the same, and marked. replace=True: "
+             "takes the old way between the two ends out, if that has no branches.")
+        .def("via", &via, "net"_a, "at"_a, py::kw_only(), "size"_a = py::none(), "hole"_a = py::none(), "check"_a=true,
+             "Places a via through all layers. Without sizes it has the usual ones of its net's class. Raises an error where it would break a "
+             "rule; check=False: is placed all the same, and marked.")
         .def_property_readonly("tracks", &PyTrack::all)
         .def_property_readonly("vias", &PyVia::all)
         .def_property_readonly("open_connections", [](const PyBoard& b) {

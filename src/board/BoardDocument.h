@@ -32,6 +32,10 @@ public:
     // Which copper of the layout touches, and what is still open. Brought up to date when it is asked for.
     const Continuity& continuity() const;
     const Check& check() const; // what may lie where, likewise
+    // The same for a copy of the design that is only tried: they look at what differs from it, and take no longer than an edit
+    // of that size. What the two above have given speaks of the copy from then on, until they are asked again.
+    const Continuity& continuity(const Design& tried) const;
+    const Check& check(const Design& tried) const;
     const QSet<QUuid>& outside() const; // what is not wholly on the board, likewise: see Outside
     const LayoutComparison& comparison() const; // of the circuit and the layout, likewise
     QList<Finding> problems() const; // what is drawn but cannot be, in the circuit and in the outline, and what is outside

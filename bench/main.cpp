@@ -66,6 +66,7 @@
 #include "bench/ClearanceFixture.h"
 #include "spikes/copper/Fixture.h"
 #include "bench/CheckBoard.h"
+#include "bench/HandRouting.h"
 #include "bench/FillBoard.h"
 #include "spikes/shove/Verify.h"
 #include "bench/Acceptance.h"

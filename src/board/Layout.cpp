@@ -512,6 +512,7 @@ json toJson(const Layout& layout) {
     }
     write(j, "tracks", layout.tracks, [](const Track& t) {
         json o = owned(t.id, t.net, t.locked);
+        if (t.overrideRule) o["overrideRule"] = true;
         o["layer"] = keyOf(t.layer);
         o["width"] = mm(t.width);
         o["from"] = mm(t.from);
@@ -523,6 +524,7 @@ json toJson(const Layout& layout) {
     });
     write(j, "vias", layout.vias, [](const Via& v) {
         json o = owned(v.id, v.net, v.locked);
+        if (v.overrideRule) o["overrideRule"] = true;
         o["at"] = mm(v.at);
         o["size"] = mm(v.size);
         o["hole"] = mm(v.hole);
@@ -612,6 +614,7 @@ Layout layoutFrom(const json& j) {
     read(j, "tracks", layout.tracks, [](const json& o) {
         Track t;
         t.net = netFrom(o);
+        t.overrideRule = value(o, "overrideRule", false);
         t.layer = copperFrom(need(o, "layer"));
         t.width = sizeFrom(o, "width", 2);
         t.from = placeFrom(o, "from");
@@ -627,6 +630,7 @@ Layout layoutFrom(const json& j) {
     read(j, "vias", layout.vias, [](const json& o) {
         Via v;
         v.net = netFrom(o);
+        v.overrideRule = value(o, "overrideRule", false);
         v.at = placeFrom(o, "at");
         v.size = sizeFrom(o, "size", 2);
         v.hole = sizeFrom(o, "hole", 2);

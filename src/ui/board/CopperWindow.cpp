@@ -24,6 +24,19 @@ QSet<QUuid> areasOf(const LayoutView* view, bool locked) {
     return ids;
 }
 
+QSet<QUuid> tracksOf(const LayoutView* view) { // and vias, that are not locked
+    QSet<QUuid> ids;
+    if (view && view->document()) {
+        const board::Layout& layout = view->document()->design().layout;
+        for (const QUuid& id : view->selected()) {
+            const board::Track* track = layout.tracks.find(id);
+            const board::Via* via = layout.vias.find(id);
+            if ((track && !track->locked) || (via && !via->locked)) ids.insert(id);
+        }
+    }
+    return ids;
+}
+
 } // namespace
 
 void MainWindow::registerCopper() {
@@ -90,7 +103,7 @@ void MainWindow::updateCopperCommands() {
     action("board.copper.auto")->setEnabled(document != nullptr);
     action("board.copper.auto")->setChecked(document && document->copper().mode() == board::CopperFill::Mode::Fill);
     if (view) {
-        action("board.delete")->setEnabled(idle && (free > 0 || !selectedForm().isEmpty()));
+        action("board.delete")->setEnabled(idle && (free > 0 || !selectedForm().isEmpty() || !tracksOf(view).isEmpty()));
     }
 }
 
@@ -104,7 +117,7 @@ void MainWindow::addCopperTo(QMenu& menu) {
     menu.addSeparator();
 }
 
-// Copper areas, keep-outs, and what the outline has. Deleting tracks and the rest comes with the tools that draw them.
+// Copper, keep-outs, and what the outline has.
 bool MainWindow::eraseOnLayout() {
     LayoutView* view = activeLayout();
     if (!view) {
@@ -114,12 +127,15 @@ bool MainWindow::eraseOnLayout() {
         return true; // which takes that key itself
     }
     board::BoardDocument* document = view->document();
-    const QSet<QUuid> ids = areasOf(view, false), form = selectedForm();
+    const QSet<QUuid> areas = areasOf(view, false), tracks = tracksOf(view), ids = areas + tracks, form = selectedForm();
     const qsizetype others = view->selection().size() - ids.size() - form.size();
     const size_t mark = document->undoMark();
     if (!ids.isEmpty()) {
-        document->transact(ids.size() == 1 ? tr("Delete Copper Area") : tr("Delete Copper Areas"), [&](board::Design& design) {
-            for (const QUuid& id : ids) design.layout.areas.remove(id);
+        document->transact(tracks.isEmpty() ? areas.size() == 1 ? tr("Delete Copper Area") : tr("Delete Copper Areas") : tr("Delete Copper"),
+                           [&](board::Design& design) {
+            for (const QUuid& id : ids) {
+                if (!design.layout.areas.remove(id) && !design.layout.tracks.remove(id)) design.layout.vias.remove(id);
+            }
             return true;
         });
     }
@@ -130,7 +146,7 @@ bool MainWindow::eraseOnLayout() {
         document->joinUndo(mark, tr("Delete"));
     }
     if (others > 0) {
-        showStatus(tr("Parts and tracks cannot be deleted here yet, nor what is locked."), 6000);
+        showStatus(tr("Parts cannot be deleted here yet, nor what is locked."), 6000);
     }
     return true;
 }

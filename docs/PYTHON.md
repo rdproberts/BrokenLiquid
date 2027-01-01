@@ -981,9 +981,9 @@ A circuit board document. A preview: its file format may still change.
 - `set_outline(source=None) -> Sketch`: Gives the board another outline and returns its sketch. source: a sketch or a flat face of a part, a list of corners (x, y) in mm, the path of a DXF file or of a board file, whose keep-outs come along; None: an empty sketch to draw in. Holes at the same place keep their names.
 - `set_parts(components, **filters)`: Changes several components at once, as one undo step: set_parts(row["components"], part_number="CT-100N", maker="Contoso"). Takes value, part_number, maker, alternatives, footprint, do_not_fit, locked, and fields={"Tolerance": "1%"}.
 - `set_rectangle(width, height, *, radius=0.0, hole=0.0, inset=None) -> Sketch`: Gives the board a rectangle as its outline, its lower left corner at (0, 0), and returns the sketch, all dimensioned. radius: of the corners; hole: the diameter of a hole in each corner, inset mm from both edges.
-- `track(net, points: list[object], *, layer='top-copper', width=None, over=None) -> list[BoardTrack]`: Draws a track through the places given, straight from each to the next, and returns its pieces. With two places and over, a third place on the way, it is an arc. Without a width it has the usual one of its net's class on the layer. It is drawn as it is asked for: nothing checks distances yet.
+- `track(net, points: list[object], *, layer='top-copper', width=None, over=None, style='direct', diagonal_first=False, check=True, stop=False, replace=False) -> list[BoardTrack]`: Draws a track through the places given and returns its pieces. style: "direct", straight from each to the next; "45", in two pieces at 45 degrees, diagonal_first or last; "rounded", the same with round corners. With two places and over, a third place on the way, it is an arc. Without a width it has the usual one of its net's class on the layer. Raises an error where it would break a rule; stop=True: ends there instead; check=False: is drawn all the same, and marked. replace=True: takes the old way between the two ends out, if that has no branches.
 - `update_from_schematic(only: list[LayoutDifference] | None=None, *, tracks='keep') -> list[LayoutDifference]`: Brings the layout up to date with the circuit in one step, and returns the list of what was different, each with applied. What it left unclear is at the end. only: a list of differences to take, otherwise all that can be done. New components are put beside the board. Those that are gone leave it, unless they are locked. A changed footprint keeps its place and the tracks to pads that are still there. Copper gets the net of the pads it touches; where these are on several nets it stays as it is. tracks: "keep" those that led to what is gone, or "take" them away, back to the next pad or branch.
-- `via(net, at, *, size=None, hole=None) -> BoardVia`: Place a through via. Omitted diameter and hole follow the top copper rules for its net.
+- `via(net, at, *, size=None, hole=None, check=True) -> BoardVia`: Places a via through all layers. Without sizes it has the usual ones of its net's class. Raises an error where it would break a rule; check=False: is placed all the same, and marked.
 
 ### BoardArea
 
@@ -1130,8 +1130,12 @@ A piece of a track, round at both ends.
 - `locked` (can be set): Whether it stays where it is when others make room.
 - `net`
 - `over`: A place on the way when it is an arc, otherwise None.
+- `rule_override`: Whether it was drawn with check=False where it breaks a rule.
 - `start`
 - `width`
+- `change(*, width=None, layer=None, check=True)`: Changes the width in mm or the layer. Raises an error when that would break a rule or a connection; check=False: only the rules are let go.
+- `delete_run(whole=False)`: Takes it out as far as the next branch or pad on both sides; whole=True: all from pad to pad, with its vias and branches. What is locked stays.
+- `drag(start, to, *, grip=0.1, check=True)`: Takes the track at start, a place on it, to another place. An end no further than grip mm from start moves alone. Otherwise the piece is slid, and what it is joined to follows and keeps its direction.
 - `remove()`: Takes it out.
 
 ### BoardVia
@@ -1142,7 +1146,9 @@ A hole with copper in it that joins all layers.
 - `hole`
 - `locked` (can be set): Whether it stays where it is when others make room.
 - `net`
+- `rule_override`: Whether it was placed with check=False where it breaks a rule.
 - `size`
+- `move_to(at, *, check=True)`: Moves it with the tracks that end there.
 - `remove()`: Takes it out.
 
 ### CircuitCopy

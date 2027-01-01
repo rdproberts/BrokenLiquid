@@ -55,14 +55,17 @@ const QSet<QUuid>& BoardDocument::outside() const { return m_outside.follow(m_de
 
 QList<Finding> BoardDocument::problems() const { return m_drawn.findings + formFindings(m_design) + outsideFindings(m_design, outside()); }
 
-const Continuity& BoardDocument::continuity() const {
-    m_continuity.follow(m_design);
+const Continuity& BoardDocument::continuity() const { return continuity(m_design); }
+const Check& BoardDocument::check() const { return check(m_design); }
+
+const Continuity& BoardDocument::continuity(const Design& tried) const {
+    m_continuity.follow(tried);
     m_copper->feed(m_continuity);
     return m_continuity;
 }
 
-const Check& BoardDocument::check() const {
-    m_check.follow(m_design);
+const Check& BoardDocument::check(const Design& tried) const {
+    m_check.follow(tried);
     m_copper->feed(m_check);
     return m_check;
 }

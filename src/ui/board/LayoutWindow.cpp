@@ -77,6 +77,7 @@ void MainWindow::registerLayout() {
                 setDocumentUnits(u);
             });
     registerOutline();
+    registerRouting();
     registerCopper();
     registerUpdate();
     registerSolid();
@@ -101,6 +102,7 @@ void MainWindow::updateLayoutCommands() {
     updateOutlineCommands();
     action("board.layout")->setChecked(view != nullptr);
     action("board.below")->setChecked(view && view->layout().look().fromBelow);
+    updateRouteCommands();
     updateCopperCommands();
     updateLayoutState();
     updateSolidCommands();
@@ -130,6 +132,7 @@ void MainWindow::connectLayout(DocumentView* view) {
         }
     }
     connect(layout, &LayoutView::lookChanged, this, &MainWindow::updateLayoutCommands);
+    connect(layout, &LayoutView::contentsChanged, this, &MainWindow::updateRouteCommands);
     connect(layout, &LayoutView::contentsChanged, this, &MainWindow::updateCopperCommands);
     connect(layout, &SheetCanvas::deleteRequested, this, &MainWindow::eraseOnBoard);
     connect(layout, &LayoutView::said, this, [this](const QString& text) { showStatus(text); });
@@ -175,6 +178,7 @@ void MainWindow::showLayoutMenu(const QPoint& global) {
         add({"board.edit"});
     }
     addOutlineMenu(menu);
+    addRoutingTo(menu);
     addCopperTo(menu);
     if (m_registry->action(QStringLiteral("board.delete"))->isEnabled()) {
         add({"board.delete"});

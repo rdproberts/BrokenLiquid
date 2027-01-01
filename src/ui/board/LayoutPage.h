@@ -9,6 +9,7 @@
 #include "board/LayoutEdit.h"
 #include "board/LayoutScene.h"
 #include "board/Lengths.h"
+#include "board/RouteDraft.h"
 #include "ui/board/LayoutMarks.h"
 #include "ui/electrical/CanvasPage.h"
 
@@ -56,6 +57,7 @@ public:
     };
     std::optional<Measure> measure; // drawn with its length
     std::optional<board::AreaDraft> draft; // likewise
+    std::optional<board::RouteDraft> route; // what is drawn or dragged
     std::vector<planar::Point> rings;      // round pads that a dialog speaks of
     board::CopperMarks copper;             // which areas are out of date
     QColor alarm{255, 92, 72};             // round what is wrong or not on the board
@@ -85,7 +87,7 @@ public:
     SheetPage page() const override { return {}; }
     BoardUnder board() override { return {&m_layout.scene(), &m_look}; }
 
-    // Moving parts and copper is not made yet.
+    // Moving parts is not made yet. Copper is moved by the tools for it.
     bool movable() const override { return false; }
     void previewMove(const QList<QUuid>&, const SheetHit&, drawing::P2) override {}
     void finishMove(const QList<QUuid>&, const SheetHit&, bool) override {}
@@ -143,6 +145,9 @@ public:
         copper.paint(p, whole, *m_document, m_look);
         if (draft) {
             board::paint(p, whole, *draft);
+        }
+        if (route) {
+            board::paint(p, whole, *route, alarm);
         }
         for (const planar::Point& ring : rings) {
             p.setBrush(Qt::NoBrush);

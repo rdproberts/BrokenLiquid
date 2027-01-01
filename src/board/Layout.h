@@ -102,6 +102,7 @@ struct Track { // round at both ends
     Point from, to;
     std::optional<Point> over; // a point on the way, for an arc
     bool locked = false;
+    bool overrideRule = false; // drawn with the rules switched off, where it breaks one
 
     bool operator==(const Track&) const = default;
 };
@@ -110,6 +111,7 @@ struct Via { // through the whole board
     Point at;
     Length size = 600'000, hole = 300'000;
     bool locked = false;
+    bool overrideRule = false; // as of a track
 
     bool operator==(const Via&) const = default;
 };
