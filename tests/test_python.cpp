@@ -79,6 +79,8 @@ TEST_P(PythonAcceptance, Phase8) {
     ASSERT_TRUE(script.open(QIODevice::ReadOnly));
     EXPECT_FALSE(run(QString::fromUtf8(script.readAll())).trimmed().isEmpty());
 }
+INSTANTIATE_TEST_SUITE_P(Boards, PythonAcceptance, testing::Values("controller"),
+                         [](const auto& info) { return std::string(info.param); });
 INSTANTIATE_TEST_SUITE_P(Models, PythonAcceptance, testing::ValuesIn(bench::acceptanceNames),
                          [](const auto& info) { return std::string(info.param); });
 

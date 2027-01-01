@@ -208,6 +208,8 @@ TEST_P(McpAcceptance, Phase8) {
     ASSERT_FALSE(reply.value("isError").toBool()) << textOf(reply).toStdString();
     EXPECT_FALSE(textOf(reply).trimmed().isEmpty());
 }
+INSTANTIATE_TEST_SUITE_P(Boards, McpAcceptance, testing::Values("controller"),
+                         [](const auto& info) { return std::string(info.param); });
 INSTANTIATE_TEST_SUITE_P(Models, McpAcceptance, testing::ValuesIn(bl::bench::acceptanceNames),
                          [](const auto& info) { return std::string(info.param); });
 

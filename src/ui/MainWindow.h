@@ -463,6 +463,7 @@ private:
     void boardFromFile(bool insert);
     void reloadBoard();
     void runInsertBoardDemo();
+    void controllerExample(const QString& format = {});
     void boardExchange(const QString& action);
     void runBoardAreasDemo();
     QFileSystemWatcher* m_boardFiles = nullptr;

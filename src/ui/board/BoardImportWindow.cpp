@@ -176,6 +176,12 @@ bool review(QWidget* parent, const doc::BoardShape& board) {
 } // namespace
 
 void MainWindow::registerBoardImport() {
+    m_registry->add({"learn.controller", tr("Tutorial: A circuit board in its housing"), tr("Fit a controller and check a new revision"), "learn"},
+                    [this] { controllerExample(); });
+    m_registry->add({"help.controller", tr("A circuit board in its housing"), tr("Read the guide and start the tutorial"), "tree-board"},
+                    [this] { showHelp("controller"); });
+    for (const auto* id : {"learn.controller", "help.controller"})
+        m_registry->action(id)->setVisible(Settings::global().get<bool>("ui.previewBoards", false));
     m_registry->add({"board.openings", tr("Connector Openings…"), tr("Cut the selected outside wall for connectors"), "extrude-cut"},
                     [this] { housingFeature(false); });
     m_registry->add({"board.bosses", tr("Bosses on Board Holes…"), tr("Support the board at its fixing holes"), "mounting-boss"},
@@ -233,6 +239,8 @@ void MainWindow::updateBoardImport() {
         action->setVisible(offer);
         action->setEnabled(enabled);
     };
+    show("learn.controller", true);
+    show("help.controller", true);
     show("board.openings", housing);
     show("board.bosses", housing);
     show("board.fromFile", part != nullptr);

@@ -1,0 +1,48 @@
+# A circuit board in its housing
+
+[Start the tutorial](command:learn.controller) to work on a copy of a controller and a case.
+The tutorial creates a fresh folder for each attempt. It opens the housing with the assembly in another tab.
+Look through the open front to check the supports, then down on the roof to check both connectors.
+
+**Preview.** These are trial dimensions. Check the actual part heights, the fit of the plugs and the
+printed case before relying on the clearances.
+
+## Choose a source
+
+In an assembly use [Insert Board](command:board.insert) and give the new part its own file.
+The first component is fixed. If you already have a housing, place the board with mates to its
+plate and fixing holes. In an existing part use [Board from File](command:board.fromFile).
+
+| Source | What comes through | What to check |
+| --- | --- | --- |
+| Open board file format | Outline, holes, slots, references, pin numbers and nets. Local STEP models if available, otherwise boxes around the pads. | Set each estimated height. A plug can extend beyond its pads. Vias are optional. |
+| STEP | Exact plate and component solids when separate. Round holes found in the plate. | Choose the plate if asked. Review guessed references. Joined parts stay joined. Part colours are lost. There are no reliable nets. |
+| IDF 3.0 | A board file and its component library. Package outlines and heights, holes, placements and restricted areas. | Keep both files together. Check the package shape and height. Use solid models for fine detail. |
+
+Check which side of the board is up before you go on.
+
+## Cut and support
+
+1. Keep the assembly open and open the housing part. Select the flat outside face of the wall.
+2. Choose [Connector Openings](command:board.openings), select both references and enter the clearance
+   around each plug. In the tutorial, use **J1**, **J2** and **0.5 mm**. Check that both reach outside.
+3. Clear the selection and choose [Bosses on Board Holes](command:board.bosses). Start with **H1** and
+   **H2**. Check the automatically chosen base and the screw size. Save the housing.
+4. Back in the assembly, run [Interference Detection](command:assembly.interference) with a positive
+   clearance. The top of each post should touch the underside of the board. Investigate any overlap.
+5. In the board part, use [Board Keep-outs](command:board.areas) with a closed sketch parallel to the
+   plate. Try a height limit under a low lid. [Export Board as IDF](command:board.idf) writes a new pair.
+
+## Review a change
+
+For the tutorial only, copy **RevisionB.board_pcb** over **Controller.board_pcb** in the folder
+shown in the first step. Use [Reload Board](command:board.reload). Review the list before applying.
+The width increases from 60 to 62 mm. J1 moves 4 mm, H3 appears and R1 disappears. Check the moved
+opening and the old supports. A new hole does not automatically need a new post.
+
+Only open assemblies can report affected mates. Undo a reload in the board part. Save that part
+and the housing to keep the result. To share just the geometry, [export the outline](command:board.outline)
+from the board, a sketch or a flat face. Choose the origin and layer names. Read the DXF into a new
+sketch in millimetres. The revised example should measure **62 × 40 mm** with three **3 mm** holes.
+
+The [Python guide](help:python) includes an example you can run with a small IDF pair.

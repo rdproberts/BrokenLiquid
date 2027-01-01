@@ -123,4 +123,24 @@ TEST(ElectricalCanvas, ABoardUnderThePage) {
     EXPECT_EQ(page.hit({152.2, 74}, 0.1).annotation, track);
 }
 
+TEST(ElectricalCanvas, DimensionsReadFromBelow) {
+    using namespace drawing;
+    const auto image = [](bool below, double angle, TextAlign align, double x) {
+        QImage result(400, 200, QImage::Format_ARGB32_Premultiplied);
+        result.fill(Qt::white);
+        QPainter painter(&result);
+        painter.translate(200, 110);
+        painter.scale(below ? -8 : 8, -8);
+        const Label label{.at = {x, 0}, .text = "12.5", .angle = angle, .align = align};
+        const std::vector<Item> items{{.layer = Layer::Dimension, .shape = label}};
+        paint(painter, items);
+        painter.end();
+        return result;
+    };
+    const auto upright = image(false, 0, TextAlign::Centre, -5);
+    EXPECT_NE(upright, image(false, 0, TextAlign::Centre, 5));
+    EXPECT_EQ(upright, image(true, 0, TextAlign::Centre, 5));
+    EXPECT_EQ(image(false, -0.3, TextAlign::Right, -5), image(true, 0.3, TextAlign::Left, 5));
+}
+
 } // namespace bl::ui

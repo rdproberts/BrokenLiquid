@@ -269,6 +269,44 @@ print(len(board.solid.bodies), card.board_faces("H1")[0].center)
 print([row["note"] for row in box.bom(board_parts=True)])      # the board, and what is fitted on it
 ```
 
+## A circuit board in its housing
+
+Use **Insert Board** for an external file. The assembly holds one component with a linked part.
+Here the example makes a small IDF pair so it runs without a download. The connector reaches through
+the upper wall. Both the clearance and the screw size are trial choices to check on real parts.
+
+```python
+import brokenliquid as bl
+
+source = bl.new_part()
+plate = source.board([(1, 0, 0), (2, 60, 0), (3, 60, 40), (4, 0, 40)], 1.6,
+                     holes=[("H1", 6, 6, 3), ("H2", 54, 34, 3)],
+                     placements=[dict(reference="J1", at=(16, 20), height=11,
+                                      box=((-4, -2), (4, 2)))])
+plate.export_idf("trial.emn")
+shell = bl.new_part()
+shell.box(72, 50, 20, at=(30, 20))
+shell.shell(shell.faces(normal="+Y"), 2)
+shell.save("housing.blpart")
+case = bl.new_assembly()
+support = case.insert(shell, fixed=True)
+card = case.insert_board("trial.emn", at=(0, 0, 9), fixed=True)
+edit = case.edit_part(support)
+wall = max(shell.faces(normal="+Z"), key=lambda f: f.center[2])
+cut = shell.openings(card, ["J1"], wall=wall, clearance=0.5)
+posts = shell.bosses_on(card)
+edit.finish()
+case.rebuild()
+assert len(posts.board_places) == 2 and cut.state == "ok"
+print(case.interference(clearance=0.2, components=support))
+print(card.changes())
+card.board_part.export_board_outline(card.board_part.features[0], "plate.dxf")
+```
+
+When the source changes, inspect `card.changes()` before calling `card.reload()`. Rebuild the
+assembly and check the fit. Undo in `card.board_part`, or save that part and the housing to keep
+the revision. The **Learn** tutorial uses two revisions and checks the DXF in a new sketch.
+
 ## Without the window
 
 `blcli.exe` is next to `BrokenLiquid.exe`. It never shows a window, so it also runs on a schedule or a

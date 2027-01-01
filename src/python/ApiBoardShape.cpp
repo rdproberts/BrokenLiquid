@@ -127,7 +127,10 @@ std::vector<PyFace> boardFaces(const PyDocument& document, const QUuid& componen
         for (const auto& hole : f.board->holes)
             if (hole.name == name || hole.reference == name) roles.insert(hole.name);
         for (const auto& p : f.board->placements)
-            if (p.reference == name) parts.insert(p.identity() + "/");
+            if (p.reference == name) {
+                roles.insert(p.identity()); // the top of an estimated box has no suffix
+                parts.insert(p.identity() + "/");
+            }
     }
     if (!isBoard) throw Error("Choose a circuit board.");
     const auto isWanted = [&](const std::string& face) {

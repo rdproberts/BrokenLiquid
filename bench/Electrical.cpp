@@ -600,6 +600,13 @@ add("route.bundles", "Size 100 different bundles of up to 12 wires", [](Run& r) 
     r.check(sum > 100 * 2.0 && sum < 100 * 30.0, "The bundles are not what they were");
 });
 
+add("acceptance.controller", "Fit a controller, reload the board and read the revised DXF", [](Run& r) {
+    QTemporaryDir dir;
+    bool correct = false;
+    r.time([&] { correct = dir.isValid() && bench::fitController(dir.filePath("Controller.board_pcb")); });
+    r.check(correct, "The connector, support posts or exported outline did not follow the board");
+});
+
 add("board.housing", "Move a board with a linked opening and two mounting bosses", [](Run& r) {
     bench::BoardHousing model(bench::housingBoard());
     model.build();

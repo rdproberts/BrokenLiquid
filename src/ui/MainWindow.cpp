@@ -1317,7 +1317,7 @@ void MainWindow::buildMenus() {
     QMenu* help = menuBar()->addMenu(tr("&Help"));
     QMenu* tutorials = new QMenu(tr("Tutorials"), help);
     tutorials->setIcon(icon(QStringLiteral("learn")));
-    addAll(tutorials, {"learn.part", "learn.assembly", "learn.drawing"});
+    addAll(tutorials, {"learn.part", "learn.assembly", "learn.drawing", "learn.controller"});
     addAll(help, {"help.basics"});
     help->addMenu(tutorials);
     addAll(help, {"help.keys", "help.python", "help.assistant", nullptr, "help.graphics", "help.logs", "help.report", nullptr, "help.updates",
@@ -4283,6 +4283,14 @@ void MainWindow::runDemo(const QString& demo) {
         runRouteCableDemo(demo == QLatin1String("route-bare"));
         return;
     }
+    if (demo == "controller-lesson") {
+        controllerExample();
+        return;
+    }
+    if (demo == "controller-board_pcb" || demo == "controller-emn" || demo == "controller-step") {
+        controllerExample(demo.section('-', 1));
+        return;
+    }
     if (demo == QLatin1String("board-openings")) {
         runScriptDemo(QStringLiteral("python-file:") + QFileInfo("tests/electrical/board_openings.py").absoluteFilePath());
         return;
@@ -6583,7 +6591,8 @@ void MainWindow::runSmokeTest(const QString& pngPath, const QString& requested) 
             }
             const int settle = fresh ? 700 : 0;
             // A script can process events during a long rebuild. Start its capture timer when it returns.
-            if (demo.startsWith(QLatin1String("python-accept-")) || demo == QLatin1String("harness-from-table") || demo.startsWith(QLatin1String("board-3d")) ||
+            if (demo.startsWith(QLatin1String("python-accept-")) || demo.startsWith(QLatin1String("controller-")) ||
+                demo == QLatin1String("harness-from-table") || demo.startsWith(QLatin1String("board-3d")) ||
                 demo.startsWith(QLatin1String("hand-routing"))) {
                 runDemo(demo);
             } else {
