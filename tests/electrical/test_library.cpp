@@ -286,7 +286,7 @@ TEST(BoardLibrary, ModelsGoAlong) {
     take(d, found->library->whole(*found->part));
     EXPECT_EQ(d.models["body.step"], whole.models["body.step"]);
     whole.models["body.step"] = "another";
-    EXPECT_EQ(d.parts[take(d, whole).part]->footprints[0].model, "body.step (2)");
+    EXPECT_EQ(d.parts[take(d, whole).part]->footprints[0].model, "body (2).step");
     for (const bool text : {false, true}) {
         ASSERT_TRUE(saveDesign(d, folder / "a.blpcb", nullptr, {}, text));
         EXPECT_EQ(loadDesign(folder / "a.blpcb").design.models, d.models);

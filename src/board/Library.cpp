@@ -578,6 +578,16 @@ void saveSymbol(const QString& folder, const electrical::Symbol& symbol) {
     write(fileIn(folder, "components", part.name), fileOf(part));
 }
 
+void saveFootprint(const QString& folder, const Footprint& footprint) {
+    footprintFrom(toJson(footprint)); // refuses what could not be read again
+    toWrite(folder);
+    const QString path = fileIn(folder, "footprints", footprint.name);
+    if (!QFileInfo::exists(path)) {
+        say(QObject::tr("The library has no footprint called %1.").arg(footprint.name));
+    }
+    write(path, fileOfFootprint(footprint));
+}
+
 void removePart(const QString& folder, const QString& name) {
     const auto library = Library::read(folder);
     if (!library->find(name)) {

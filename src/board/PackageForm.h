@@ -29,6 +29,8 @@ QStringList faultsOf(const Footprint& footprint, const kernel::PackageBody& body
 struct Footing {
     std::vector<kernel::PackageFoot> feet;
     planar::Bounds extent; // of the whole body, seen from above
+    bool marked = false;
+    bool sunk = false; // housing only, through leads may stand below the surface
 };
 Footing footingOf(const kernel::PackageBody& body, const FootprintBody& at);
 QStringList faultsOf(const Footprint& footprint, const Footing& footing, double fillet = 0.0);

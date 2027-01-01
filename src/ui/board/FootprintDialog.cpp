@@ -1,6 +1,7 @@
 #include "ui/board/FootprintDialog.h"
 
 #include "board/BoardDocument.h"
+#include "board/Library.h"
 #include "board/PackageForm.h"
 #include "doc/PartFile.h"
 #include "ui/board/FootprintPage.h"
@@ -103,6 +104,8 @@ public:
         setWindowTitle(tr("Footprint Editor (Preview)"));
         resize(1180, 790);
         auto* layout = new QVBoxLayout(this);
+        m_back = button(tr("Save in Library"), [this] { saveBack(); });
+        m_back->hide();
         auto* undo = button(tr("Undo"), [this] {
             if (m_edit.undo())
                 refresh();
@@ -125,7 +128,7 @@ public:
                             refresh(true);
                         }
                     }),
-             button(tr("Save As…"), [this] { save(); }), undo, redo,
+             m_back, button(tr("Save As…"), [this] { save(); }), undo, redo,
              button(tr("From Package…"), [this] { generate(); }),
              button(tr("From Board…"), [this] { loadBoard(); }),
              button(tr("Apply to Board"), [this] { apply(); }), button(tr("Close"), [this] { reject(); })}));
@@ -231,6 +234,22 @@ public:
                          m_edit.problems().size());
     }
 
+    void inspect(const FootprintWork& work, const std::shared_ptr<const electrical::Symbol>& symbol,
+                 const QString& library) {
+        if (symbol) {
+            auto symbols = std::make_shared<electrical::SymbolSet>();
+            symbols->add(*symbol);
+            m_edit.use(symbols);
+            if (m_symbol->findText(symbol->name) < 0)
+                m_symbol->addItem(symbol->name);
+        }
+        m_library = library;
+        m_back->setVisible(!library.isEmpty());
+        m_edit.set(work);
+        m_saved = work;
+        refresh(true);
+    }
+
     ~Editor() override { delete m_canvas; } // the scene outlives the canvas
 
     void showEvent(QShowEvent* event) override {
@@ -305,6 +324,16 @@ private:
         m_status->setText(m_board->design().layout.placements.isEmpty()
                               ? tr("Applied to the board.")
                               : tr("Applied to the board. Parts that are placed already follow with Update from Schematic."));
+    }
+    void saveBack() {
+        const auto& drawing = m_edit.drawing();
+        if (QMessageBox::question(this, tr("Save in Library"),
+                                  tr("Replace %1 for every component of the library that uses it?").arg(drawing.name)) !=
+            QMessageBox::Yes)
+            return;
+        board::saveFootprint(m_library, drawing);
+        m_saved = m_edit.work();
+        m_status->setText(tr("Saved in the library."));
     }
     void save() {
         const auto path = QFileDialog::getSaveFileName(
@@ -753,9 +782,20 @@ private:
               *m_snake = new QCheckBox(tr("Reverse alternate rows")), *m_mx = new QCheckBox(tr("Reverse X")),
               *m_my = new QCheckBox(tr("Reverse Y"));
     QPlainTextEdit *m_outline = new QPlainTextEdit, *m_points = new QPlainTextEdit;
+    QPushButton* m_back = nullptr;
+    QString m_library; // the folder of the one it came from
 };
 
 } // namespace
+
+QDialog* editFootprint(QWidget* parent, board::BoardDocument* target, const board::FootprintWork& work,
+                       const std::shared_ptr<const electrical::Symbol>& symbol, const QString& library) {
+    auto* dialog = new Editor(parent, target, false);
+    dialog->setAttribute(Qt::WA_DeleteOnClose);
+    dialog->inspect(work, symbol, library);
+    dialog->open();
+    return dialog;
+}
 
 void showFootprintEditor(QWidget* parent, board::BoardDocument* target, bool demo) {
     auto* dialog = new Editor(parent, target, demo);

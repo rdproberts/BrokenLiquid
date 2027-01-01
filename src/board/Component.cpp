@@ -266,9 +266,14 @@ QStringList faultsOf(const WholePart& whole) {
 namespace {
 // The name itself where nothing has it, or what has it is the same; otherwise "Name (2)" and so on.
 template <class Same> // 0: nothing has this name, 1: the same, -1: something else
-QString nameFor(const QString& wanted, const Same& same) {
+QString nameFor(const QString& wanted, const Same& same, bool file = false) {
     for (int i = 1;; ++i) {
-        const QString name = i == 1 ? wanted : QStringLiteral("%1 (%2)").arg(wanted).arg(i);
+        QString name = wanted;
+        if (i > 1) {
+            // A body's file extension tells the reader which format to open.
+            const auto dot = file ? wanted.lastIndexOf(u'.') : -1;
+            name.insert(dot > 0 ? dot : name.size(), QStringLiteral(" (%1)").arg(i));
+        }
         if (same(name) >= 0) {
             return name;
         }
@@ -313,7 +318,7 @@ QString keep(Design& design, const WholePart& whole) {
             c.model = nameFor(c.model, [&](const QString& name) {
                 const auto there = design.models.constFind(name);
                 return there == design.models.cend() ? 0 : *there == *model ? 1 : -1;
-            });
+            }, true);
             design.models.insert(c.model, *model);
         }
     }

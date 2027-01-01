@@ -86,6 +86,8 @@ void removePart(const QString& folder, const QString& name); // its symbol, foot
 // that can only be drawn is made of it, so that it is found and can be placed. Throws std::runtime_error with the reason.
 void saveSymbol(const QString& folder, const electrical::Symbol& symbol);
 QString symbolFile(const QString& folder, const QString& name);
+// The same for a footprint that is there already.
+void saveFootprint(const QString& folder, const Footprint& footprint);
 QString fileNameOf(const QString& name); // "LM358/N" cannot be a file's name: "LM358%2FN"
 
 // Where a component is.

@@ -794,6 +794,17 @@ add("board.library-read", "Read a library with 10,000 components", [](Run& r) {
     r.check(library->parts().size() == 10'001 && library->faults().isEmpty(), "Components are missing");
 });
 
+add("board.library-review", "Check a library and preview a pad correction under 100 tracks", [](Run& r) {
+    bench::ReviewFixture fixture;
+    std::optional<board::LibraryReview> review;
+    board::LibraryIssues issues;
+    r.time([&] {
+        issues = board::checkLibrary(*fixture.libraries.entry(fixture.library)->library);
+        review.emplace(fixture.design, fixture.libraries);
+    });
+    r.check(issues.empty() && fixture.matches(*review), "The pad correction lost a track end");
+});
+
 add("board.footprint-grid", "Place, dimension and undo on a 400-pad grid", [](Run& r) {
     board::FootprintEdit edit("Grid");
     r.time([&] { edit = bench::footprintGrid(); });

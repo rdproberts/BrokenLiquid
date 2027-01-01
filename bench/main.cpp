@@ -61,6 +61,7 @@
 #include "bench/PackageFixture.h"
 #include "bench/SolidFixture.h"
 #include "bench/LibraryFixture.h"
+#include "bench/LibraryReviewFixture.h"
 #include "bench/Starter.h"
 #include "bench/OutputFixture.h"
 #include "bench/PartsFixture.h"

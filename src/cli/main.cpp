@@ -7,6 +7,7 @@
 #include "bl/Version.h"
 #include "board/BoardDocument.h"
 #include "board/GerberView.h"
+#include "board/LibraryReview.h"
 #include "board/PageOutput.h"
 #include "board/read/WiringFiles.h"
 #include "electrical/WiringDocument.h"
@@ -61,6 +62,9 @@ const char* const kHelp = R"(BrokenLiquid from the command line
                                 Write a preset or saved wiring report.
   blcli gerber <files> [--picture out.png]
                                 List Gerber and drill layers. Save a true-size PNG or SVG.
+  blcli check-library <folder|design.blpcb> [component]
+                                Check components with their symbols, footprints and bodies.
+                                Exit code 1: something was found. 2: it could not be read
   blcli massprops <file>        Volume, area, mass and centre of mass
       --material <name>         for a part that has none
   blcli info <file>             What is in a file, and whether everything in it builds
@@ -543,6 +547,55 @@ int main(int argc, char* argv[]) {
         return 0;
     }
     const QString verb = arguments.takeFirst();
+    if (verb == QLatin1String("check-library")) {
+        if (arguments.isEmpty() || arguments.size() > 2) {
+            return wrongUse(QStringLiteral("give a library folder or a board, and a component's name if you like"));
+        }
+        // Scripts must see whether something was found, or nothing could be looked at.
+        const auto unread = [](const QString& why) {
+            failed(why);
+            return 2;
+        };
+        try {
+            const QFileInfo file(arguments.first());
+            const QString path = file.absoluteFilePath(), name = arguments.value(1);
+            bl::board::LibraryIssues issues;
+            if (file.isDir()) {
+                if (!QFileInfo::exists(path + QStringLiteral("/library.json")) && !QDir(path + QStringLiteral("/components")).exists()) {
+                    return unread(QStringLiteral("%1 is no library").arg(path));
+                }
+                const auto library = bl::board::Library::read(path);
+                if (name.isEmpty()) {
+                    issues = bl::board::checkLibrary(*library);
+                } else if (const auto part = library->find(name)) {
+                    issues = bl::board::checkPart(library->whole(*part));
+                } else {
+                    return unread(QStringLiteral("the library has no component called %1").arg(name));
+                }
+            } else {
+                bl::python::HeadlessHost host;
+                QString error;
+                const auto* doc = qobject_cast<bl::board::BoardDocument*>(host.open(path, &error));
+                if (!doc) {
+                    return unread(error.isEmpty() ? QStringLiteral("%1 is no board").arg(path) : error);
+                }
+                const auto& design = doc->design();
+                if (name.isEmpty()) {
+                    issues = bl::board::checkCopies(design);
+                } else if (const auto part = design.parts.value(name)) {
+                    issues = bl::board::checkPart(bl::board::wholePart(design, *part));
+                } else {
+                    return unread(QStringLiteral("the board has no component called %1").arg(name));
+                }
+            }
+            for (const auto& issue : std::as_const(issues)) {
+                print(QStringLiteral("%1 | %2 | %3 | %4\n").arg(issue.part, issue.area, issue.item, issue.reason));
+            }
+            return issues.isEmpty() ? 0 : 1;
+        } catch (const std::exception& e) {
+            return unread(QString::fromUtf8(e.what()));
+        }
+    }
     if (verb == QLatin1String("report")) {
         QCommandLineParser parser;
         parser.addOption({QStringLiteral("csv"), QStringLiteral("Write a wiring report."), QStringLiteral("path")});

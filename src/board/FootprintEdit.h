@@ -46,6 +46,7 @@ public:
     void use(std::shared_ptr<const electrical::SymbolSet> symbols) { m_symbols = std::move(symbols); }
     const electrical::Symbol* symbol() const; // null: none, or it is not there
     QStringList problems() const;
+    const Footing* footing() const;
     void set(FootprintWork work);
     void generate(const Package& package);
     void change(const std::function<void(Footprint&)>& edit);

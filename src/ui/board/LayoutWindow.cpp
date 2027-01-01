@@ -9,6 +9,7 @@
 #include "ui/board/BoardTreePanel.h"
 #include "ui/board/FootprintDialog.h"
 #include "ui/board/LayoutTools.h"
+#include "ui/board/LibraryDialog.h"
 #include "ui/board/MarkTools.h"
 #include "ui/board/SchematicView.h"
 
@@ -44,6 +45,9 @@ void MainWindow::registerLayout() {
     };
     using board::Look;
     using board::LayoutPreset;
+    command("board.libraryReview", tr("Library Review"), "library-review", {},
+            tr("Check components and review changes from their libraries"),
+            [this] { showLibraryReview(this, activeBoard()); });
     command("board.footprint", tr("Footprint Editor"), "footprint", {}, tr("Draw and check pads and package outlines"),
             [this] { showFootprintEditor(this, activeBoard()); });
     command("board.layout", tr("Layout"), "board-layout", QKeySequence(Qt::Key_B), tr("Go from the circuit to the layout of the board, and back"),
@@ -108,6 +112,7 @@ void MainWindow::updateLayoutCommands() {
     const bool sketching = activeBoard() && m_activeView->board()->sketching();
     action("board.layout")->setEnabled(activeBoard() && !sketching);
     action("board.footprint")->setEnabled(activeBoard() && !sketching);
+    action("board.libraryReview")->setEnabled(!sketching);
     updateOutlineCommands();
     action("board.layout")->setChecked(view != nullptr);
     action("board.below")->setChecked(view && view->layout().look().fromBelow);

@@ -1016,6 +1016,8 @@ A circuit board document. A preview: its file format may still change.
 - `export_parts_list(path, columns: list[str] | None=None)`: Saves the parts list as a CSV file for spreadsheets, with the columns of parts_columns or these.
 - `fill_copper()`: Fills all copper areas that are not filled or out of date, and waits for it.
 - `hole(name) -> BoardHole`
+- `library_changes() -> list`: Lists what is different in the libraries now: name, references, problem and differences, each with area, item, before and after. The areas wire, pad and track say what an update would do: pins that leave their wire, and pads that move and track ends that miss them once the layout follows. With a problem it cannot be updated.
+- `library_check() -> list`: Checks the copies in this design. Each finding gives part, area, item and reason.
 - `mark_table(kind, at, *, height=1.0, thickness=0.15) -> BoardMark`: Puts a table of the "layers" or the "drills" on the notes layer. It follows the board.
 - `net(name) -> Net`
 - `number_components(new_only=False, *, order=None, first=None, page_starts=None, preview=False) -> list[tuple[BoardComponent, str, str]]`: Gives the components their references again by where they stand, and returns what changed: a list of (component, before, after). Connections and the layout stay. Locked ones and names such as "MAINS" are kept. new_only: only those placed since the last time, without a number, or doubled. order: "rows" or "columns". page_starts: {page: first number}, or True for 101, 201 and so on. The board remembers these. preview: changes nothing.
@@ -1027,12 +1029,14 @@ A circuit board document. A preview: its file format may still change.
 - `placement(reference) -> PlacedPart`
 - `rename_bus(name, to, *, join=False, preview=False) -> list`: The same for all signals of a bus: to is a name with as many signals, or another stem ("Q" for D[0..7]).
 - `rename_net(name, to, *, join=False, preview=False) -> list`: Gives a net another name wherever it is written, and returns these places: (page, kind, before, now). It stays the same net, with its tracks and its class. A net without a name of its own gets a label. Raises an error when another net has that name, unless join=True. preview: only says what would change.
+- `save_to_library(name, library=None, *, replace=False) -> bool`: Copies a saved component to a library (None for your own). Returns False if unchanged. Replacing different content requires replace=True.
 - `set_copper_layers(count)`: Gives the board that many layers, with usual thicknesses that add up to 1.6 mm.
 - `set_outline(source=None) -> Sketch`: Gives the board another outline and returns its sketch. source: a sketch or a flat face of a part, a list of corners (x, y) in mm, the path of a DXF file or of a board file, whose keep-outs come along; None: an empty sketch to draw in. Holes at the same place keep their names.
 - `set_parts(components, **filters)`: Changes several components at once, as one undo step: set_parts(row["components"], part_number="CT-100N", maker="Contoso"). Takes value, part_number, maker, alternatives, footprint, do_not_fit, locked, and fields={"Tolerance": "1%"}.
 - `set_rectangle(width, height, *, radius=0.0, hole=0.0, inset=None) -> Sketch`: Gives the board a rectangle as its outline, its lower left corner at (0, 0), and returns the sketch, all dimensioned. radius: of the corners; hole: the diameter of a hole in each corner, inset mm from both edges.
 - `tooling_hole(at, diameter)`: Adds a hole without copper to the sketch of the outline.
 - `track(net, points: list[object], *, layer='top-copper', width=None, over=None, style='direct', diagonal_first=False, check=True, stop=False, replace=False) -> list[BoardTrack]`: Draws a track through the places given and returns its pieces. style: "direct", straight from each to the next; "45", in two pieces at 45 degrees, diagonal_first or last; "rounded", the same with round corners. With two places and over, a third place on the way, it is an arc. Without a width it has the usual one of its net's class on the layer. Raises an error where it would break a rule; stop=True: ends there instead; check=False: is drawn all the same, and marked. replace=True: takes the old way between the two ends out, if that has no branches.
+- `update_from_library(only=None) -> int`: Updates saved components by name in one undo step. None takes all available changes. Returns the count. Placed footprints stay as they are until update_from_schematic().
 - `update_from_schematic(only: list[LayoutDifference] | None=None, *, tracks='keep') -> list[LayoutDifference]`: Brings the layout up to date with the circuit in one step, and returns the list of what was different, each with applied. What it left unclear is at the end. only: a list of differences to take, otherwise all that can be done. New components are put beside the board. Those that are gone leave it, unless they are locked. A changed footprint keeps its place and the tracks to pads that are still there. Copper gets the net of the pads it touches; where these are on several nets it stays as it is. tracks: "keep" those that led to what is gone, or "take" them away, back to the next pad or branch.
 - `via(net, at, *, size=None, hole=None, check=True) -> BoardVia`: Places a via through all layers. Without sizes it has the usual ones of its net's class. Raises an error where it would break a rule; check=False: is placed all the same, and marked.
 
@@ -1376,6 +1380,7 @@ A folder of components: small JSON files that can be shared, or kept in version 
 - `parts`: The names of its components.
 - `problems`: Why it cannot be read, or which files in it cannot be used.
 - `read_only`: The one that comes with the program cannot be changed.
+- `check() -> list`: Checks the library on disk. Each finding gives part, area, item and reason.
 - `delete(name)`: Deletes a component's file. Its symbol and footprints stay, for others that use them.
 - `part(name) -> LibraryPart`: A copy of a component.
 - `remove()`: Takes the library off the list. The folder stays as it is.
@@ -1401,6 +1406,7 @@ A component as a library has it: a symbol, footprints with their 3D bodies, and 
 - `value` (can be set): What a placed one gets as its value.
 - `words` (can be set): To find it by, besides its name and what else it says.
 - `add_footprint(footprint=None, *, package=None, density='normal', pins: dict={}, alone=[], model="") -> str`: Adds a footprint, in place of one with its name, and returns the name. package: a name from starter_packages(), such as 'SOIC-8', or the dimensions from the data sheet, in mm, such as {"name": "0603", "kind": "chip", "span": [1.5, 1.7], "foot": [0.1, 0.5], "leadWidth": [0.7, 0.9], "height": [0.35, 0.55]}; the footprint and the 3D body are worked out from them. kind: chip, moulded, small-outline, quad, no-lead-two, no-lead-four, ball-grid, dual-in-line, header, upright or lying. density: how much room for solder: "compact", "normal" or "generous". Or footprint: a dictionary like a footprint file. pins: which pads a pin has where its number is not that of the pad, such as {"3": ["3", "5"]}; alone: pads that belong to no pin; model: a file with the 3D body.
+- `check() -> list`: Checks the component and its drawings. Each finding gives part, area, item and reason.
 - `save(library=None) -> Library`: Saves it in a library, in place of one with its name, and returns the library. None: your own.
 
 ### MotionStudy

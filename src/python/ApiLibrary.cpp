@@ -1,6 +1,7 @@
 #include "python/Api.h"
 
 #include "board/Library.h"
+#include "board/LibraryReview.h"
 #include "board/read/Parts.h"
 
 #include <nlohmann/json.hpp>
@@ -222,6 +223,58 @@ const WholePart* libraryPart(const py::handle& given, std::string* value) {
     return &part.whole;
 }
 
+static py::list issues(const board::LibraryIssues& list) {
+    py::list result;
+    for (const auto& issue : list)
+        result.append(py::dict("part"_a = u8(issue.part), "area"_a = u8(issue.area),
+                               "item"_a = u8(issue.item), "reason"_a = u8(issue.reason)));
+    return result;
+}
+
+void defineLibraryReview(py::class_<PyBoard, PyDocument>& cls) {
+    cls.def("library_check", [](const PyBoard& b) {
+        return said([&] { return issues(board::checkCopies(b.board().design())); });
+    }, "Checks the copies in this design. Each finding gives part, area, item and reason.");
+    cls.def("library_changes", [](const PyBoard& b) {
+        return said([&] {
+            py::list result;
+            const board::LibraryReview review(b.board().design(), libraries());
+            for (const auto& change : review.changes()) {
+                py::list refs, details;
+                for (const auto& ref : change.references) refs.append(u8(ref));
+                for (const auto& d : change.differences)
+                    details.append(py::dict("area"_a = u8(d.area), "item"_a = u8(d.item),
+                                            "before"_a = u8(d.before), "after"_a = u8(d.after)));
+                result.append(py::dict("name"_a = u8(change.name), "references"_a = refs,
+                                       "differences"_a = details, "problem"_a = u8(change.problem)));
+            }
+            return result;
+        });
+    }, "Lists what is different in the libraries now: name, references, problem and differences, each with area, item, "
+       "before and after. The areas wire, pad and track say what an update would do: pins that leave their wire, and "
+       "pads that move and track ends that miss them once the layout follows. With a problem it cannot be updated.");
+    cls.def("update_from_library", [](const PyBoard& b, const py::object& only) {
+        return said([&] {
+            std::optional<QSet<QString>> names;
+            if (!only.is_none()) {
+                const auto list = textsOf(only, "only");
+                names.emplace(list.begin(), list.end());
+            }
+            auto& doc = b.board();
+            return board::LibraryReview(doc.design(), libraries()).apply(doc, names);
+        });
+    }, "only"_a = py::none(), "Updates saved components by name in one undo step. None takes all available "
+       "changes. Returns the count. Placed footprints stay as they are until update_from_schematic().");
+    cls.def("save_to_library", [](const PyBoard& b, const std::string& name, const py::object& library, bool replace) {
+        return said([&] {
+            const QUuid id = library.is_none() ? QUuid() : library.cast<PyLibrary>().id;
+            return board::publishCopy(b.board().design(), q(name), libraries(), id, replace);
+        });
+    }, "name"_a, "library"_a = py::none(), py::kw_only(), "replace"_a = false,
+       "Copies a saved component to a library (None for your own). Returns False if unchanged. "
+       "Replacing different content requires replace=True.");
+}
+
 void defineLibrary(py::module_& m) {
     m.def("starter_packages", [] {
         std::vector<std::string> names;
@@ -232,6 +285,15 @@ void defineLibrary(py::module_& m) {
                                    "A component as a library has it: a symbol, footprints with their 3D bodies, and which pin is which pad. "
                                    "It is a copy: changing it changes no library until it is saved.");
     py::class_<PyLibrary> library(m, "Library", "A folder of components: small JSON files that can be shared, or kept in version control.");
+    part.def("check", [](const PyLibraryPart& p) {
+        return said([&] { return issues(board::checkPart(p.whole)); });
+    }, "Checks the component and its drawings. Each finding gives part, area, item and reason.");
+    library.def("check", [](const PyLibrary& l) {
+        return said([&] {
+            libraries();
+            return issues(board::checkLibrary(l.get()));
+        });
+    }, "Checks the library on disk. Each finding gives part, area, item and reason.");
     part.def(py::init(&make), "name"_a, py::kw_only(), "symbol"_a = py::none(), "description"_a = "", "value"_a = "", "family"_a = "",
              "words"_a = py::list(), "fields"_a = py::dict(), "numbers"_a = std::vector<std::pair<std::string, std::string>>(), "data_sheet"_a = "",
              "symbol: a name from standard_symbols(), or a dictionary like a symbol file. family: \"resistance\", \"capacitance\" and so on "
