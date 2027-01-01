@@ -7,6 +7,7 @@
 #include "assembly/AssemblyExchange.h"
 #include "assembly/AssemblyFile.h"
 #include "assembly/Bom.h"
+#include "assembly/CableMotion.h"
 #include "assembly/Context.h"
 #include "assembly/Interference.h"
 #include "assembly/Mass.h"
@@ -1256,6 +1257,33 @@ void bindMotion(py::module_& m) {
             return outOfDate(s.owner.assembly().committed(), s.result());
         }, "Whether the assembly has changed since the recording: a part or mate changed, or a component moved. The recording "
            "still gives the old motion then; run the study again.")
+        .def("check_cables", [](const PyStudy& s, bool clashes) {
+            py::list cables;
+            try {
+                for (const auto& cable : checkCables(s.owner.assembly().committed(), s.result(), clashes)) {
+                    py::list samples;
+                    for (const auto& f : cable.samples) {
+                        py::list hits;
+                        for (const auto& name : f.clashes) hits.append(u8(name));
+                        samples.append(py::dict("time"_a=f.time, "slack"_a=f.slack, "at"_a=tupleOf(f.at.XYZ()),
+                            "radius"_a=std::isfinite(f.radius) ? py::cast(f.radius) : py::none(),
+                            "bend_at"_a=tupleOf(f.bend.XYZ()), "short"_a=cable.isShort(f),
+                            "tight"_a=cable.isTight(f), "clashes"_a=hits));
+                    }
+                    cables.append(py::dict("name"_a=u8(cable.name), "wire"_a=u8(cable.wire.toString(QUuid::WithoutBraces)),
+                        "available"_a=cable.available, "flexes"_a=cable.flexes, "limit"_a=cable.limit, "samples"_a=samples,
+                        "least_slack"_a=cable.shortest, "tightest"_a=cable.tightest));
+                }
+            } catch (const std::exception& e) {
+                throw Error(e.what());
+            }
+            return cables;
+        }, "clashes"_a=false, "Whether the cables of this assembly (not those inside a sub-assembly) are long enough and bent wide "
+           "enough at every recorded moment: an estimate, in which what a cable does not need hangs between its guides. A list of "
+           "dicts: name, wire, available (its cut length less what the ends take), flexes (False: its guides carry it along as it "
+           "is), limit (its smallest bend radius, 0 when its data has none), samples, and least_slack and tightest, the numbers of "
+           "two samples. Each sample has time, slack (negative: too short), at (the guide that has moved farthest), radius (None: "
+           "straight), bend_at, short, tight, and clashes, the names of the parts it touches when `clashes` asks for them (slower).")
         .def("assembly_at", [](const PyStudy& s, int frame) {
             AssemblyModel posed = s.owner.assembly().committed();
             const auto& r = s.result();

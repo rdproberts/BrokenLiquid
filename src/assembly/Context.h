@@ -25,6 +25,7 @@ QString checkHistory(const AssemblyModel& assembly, const doc::PartModel& candid
 bool refreshReferences(AssemblyModel& model);
 void refreshMovingRoutes(AssemblyModel& model);
 void previewRoutes(AssemblyModel& display);
+QString moveGuides(const AssemblyModel& model, const Component& owner, doc::RouteGraph& graph);
 QString replaceConnector(AssemblyDocument& document, const QUuid& component, const QString& file,
                          QStringList& matches);
 // Why `component` cannot be moved: its first sketch lies on another component, so all of it stays

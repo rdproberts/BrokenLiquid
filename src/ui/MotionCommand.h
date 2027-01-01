@@ -21,6 +21,8 @@ class ViewerInput;
 namespace bl::ui {
 
 class MotionGraph;
+class MotionTime;
+class CablePanel;
 
 class MotionCommand final : public InteractiveCommand {
     Q_OBJECT
@@ -56,7 +58,8 @@ private:
     QLineEdit *m_from = nullptr, *m_to = nullptr;
     MotionGraph* m_graph = nullptr;
     QWidget* m_bar = nullptr;
-    QSlider* m_scrub = nullptr;
+    MotionTime* m_scrub = nullptr;
+    CablePanel* m_cables = nullptr;
     QCheckBox* m_loop = nullptr;
     QComboBox* m_speed = nullptr;
     QLabel* m_time = nullptr;

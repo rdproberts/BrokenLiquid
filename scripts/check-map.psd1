@@ -142,6 +142,7 @@
         @{ Files = '^src/doc/'; Areas = 'modelling', 'files' } # Rebuild, PartModel, Document and what is new
 
         @{ Files = '^src/assembly/(Motion|Mechanisms)\.'; Areas = 'assembly', 'motion' }
+        @{ Files = '^src/assembly/CableMotion\.'; Areas = 'assembly', 'motion', 'route' }
         @{ Files = '^src/assembly/StandardParts\.'; Areas = 'standard' }
         @{ Files = '^src/assembly/AssemblyExchange\.'; Areas = 'assembly', 'exchange', 'web' }
         @{ Files = '^src/assembly/(Bom|AssemblyModel|AssemblyRebuild|AssemblyDocument)\.'; Areas = 'assembly', 'motion', 'standard', 'drawing' }
@@ -183,6 +184,7 @@
         @{ Files = '^src/ui/electrical/HarnessViewCommand\.'; Areas = 'drawing', 'route' }
         @{ Files = '^src/ui/electrical/Route(Branches|Along)Window\.'; Areas = 'route' }
         @{ Files = '^src/ui/electrical/RouteCutWindow\.'; Areas = 'route', 'electrical' }
+        @{ Files = '^src/ui/(MotionCommand|electrical/CablePanel)\.'; Areas = 'assembly', 'motion', 'route' }
         @{ Files = '^src/ui/electrical/(Route(Command|Strokes)|HarnessPanel)\.'; Areas = 'route', 'electrical', 'assembly' }
         @{ Files = '^src/ui/electrical/(CanvasPage|ReportPanel|WiringWindow|Connection(Grid|Import|Tools)|ElectricalData|TableGrid|SymbolEditor|SymbolCanvas|PinTableDialog)\.'; Areas = 'electrical' }
         @{ Files = '^src/ui/(electrical/FittingPanel|StandardPartCommand)\.'; Areas = 'standard', 'electrical' }

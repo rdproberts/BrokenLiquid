@@ -467,39 +467,36 @@ void DocumentView::showAssembly(const assembly::AssemblyModel& model) {
 }
 
 void DocumentView::syncExplodeLines(const assembly::AssemblyModel& model) {
-    std::vector<std::pair<gp_Pnt, gp_Pnt>> lines;
-    for (const assembly::ExplodeLine& l : model.explodeLines) {
-        lines.emplace_back(l.from, l.to);
-    }
-    const bool same = lines.size() == m_explodeShown.size() &&
-                      std::ranges::equal(lines, m_explodeShown, [](const auto& a, const auto& b) {
-                          return a.first.IsEqual(b.first, 1e-9) && a.second.IsEqual(b.second, 1e-9);
-                      });
-    if (same) {
+    if (model.explodeLines == m_explodeShown) {
         return;
     }
-    if (!m_explodeLines.IsNull()) {
-        m_viewer->remove(m_explodeLines);
-        m_explodeLines.Nullify();
+    for (const auto& lines : m_explodeLines) {
+        m_viewer->remove(lines);
     }
-    m_explodeShown = std::move(lines);
-    if (m_explodeShown.empty()) {
-        return;
-    }
+    m_explodeLines.clear();
+    m_explodeShown = model.explodeLines;
     BRep_Builder builder;
-    TopoDS_Compound all;
-    builder.MakeCompound(all);
-    for (const auto& [from, to] : m_explodeShown) {
-        if (from.Distance(to) > 1e-6) {
-            builder.Add(all, BRepBuilderAPI_MakeEdge(from, to).Edge());
+    std::map<std::pair<bool, QRgb>, TopoDS_Compound> looks; // all of one look together
+    for (const assembly::ExplodeLine& l : m_explodeShown) {
+        if (l.from.Distance(l.to) <= 1e-6) {
+            continue;
         }
+        TopoDS_Compound& all = looks[{l.isCable, l.colour.value_or(QColor(217, 115, 26)).rgb()}];
+        if (all.IsNull()) {
+            builder.MakeCompound(all);
+        }
+        builder.Add(all, BRepBuilderAPI_MakeEdge(l.from, l.to).Edge());
     }
-    const Quantity_Color color(0.85, 0.45, 0.10, Quantity_TOC_sRGB);
-    Handle(AIS_Shape) prs = new AIS_Shape(all);
-    prs->SetColor(color);
-    prs->Attributes()->SetWireAspect(new Prs3d_LineAspect(color, Aspect_TOL_DOTDASH, 1.5));
-    m_viewer->showOverlay(prs, false);
-    m_explodeLines = prs;
+    for (const auto& [look, all] : looks) {
+        const auto& [isCable, rgb] = look;
+        const Quantity_Color color(qRed(rgb) / 255.0, qGreen(rgb) / 255.0, qBlue(rgb) / 255.0, Quantity_TOC_sRGB);
+        Handle(AIS_Shape) prs = new AIS_Shape(all);
+        prs->SetColor(color);
+        prs->Attributes()->SetWireAspect(
+            new Prs3d_LineAspect(color, isCable ? Aspect_TOL_SOLID : Aspect_TOL_DOTDASH, isCable ? 3.0 : 1.5));
+        m_viewer->showOverlay(prs, false);
+        m_explodeLines.push_back(prs);
+    }
 }
 
 void DocumentView::toggleFlatPattern(const QUuid& id) {

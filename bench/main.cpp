@@ -38,6 +38,7 @@
 #include "bench/PlugFixture.h"
 #include "doc/FindPins.h"
 #include "bench/RouteFixture.h"
+#include "bench/MotionCableFixture.h"
 #include "bench/AlongFixture.h"
 #include "bench/HarnessFixture.h"
 #include "doc/Fitting.h"

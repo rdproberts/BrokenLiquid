@@ -145,6 +145,7 @@
 #include <QMouseEvent>
 #include <QPlainTextEdit>
 #include <QPushButton>
+#include <QScrollArea>
 #include <QScopedValueRollback>
 #include <QShortcut>
 #include <QStackedWidget>
@@ -4300,6 +4301,19 @@ void MainWindow::runDemo(const QString& demo) {
         runBoardAreasDemo();
         return;
     }
+    if (demo.startsWith(QLatin1String("moving-cable"))) { // -bend: at its tightest bend, otherwise where it is too short
+        runScriptDemo(QStringLiteral("python-file:") + QFileInfo("tests/electrical/moving_cable.py").absoluteFilePath());
+        for (const char* name : {"CheckCables", demo.endsWith(QLatin1String("-bend")) ? "TightestBend" : "LeastSlack"}) {
+            auto* button = findChild<QPushButton*>(QLatin1String(name));
+            if (!button) continue;
+            button->click();
+            QApplication::processEvents(); // its panel has become longer
+            for (QWidget* w = button; w; w = w->parentWidget()) {
+                if (auto* area = qobject_cast<QScrollArea*>(w)) area->ensureWidgetVisible(button, 0, 80);
+            }
+        }
+        return;
+    }
     if (demo == QLatin1String("auto-route")) {
         runScriptDemo(QStringLiteral("python-file:") + QFileInfo("tests/electrical/auto_route.py").absoluteFilePath());
         return;
@@ -6598,7 +6612,8 @@ void MainWindow::runSmokeTest(const QString& pngPath, const QString& requested) 
             // A script can process events during a long rebuild. Start its capture timer when it returns.
             if (demo.startsWith(QLatin1String("python-accept-")) || demo.startsWith(QLatin1String("controller-")) ||
                 demo == QLatin1String("harness-from-table") || demo.startsWith(QLatin1String("board-3d")) ||
-                demo.startsWith(QLatin1String("hand-routing")) || demo.startsWith(QLatin1String("board-marks"))) {
+                demo.startsWith(QLatin1String("hand-routing")) || demo.startsWith(QLatin1String("board-marks")) ||
+                demo.startsWith(QLatin1String("moving-cable"))) {
                 runDemo(demo);
             } else {
                 QTimer::singleShot(settle, this, [this, demo] { runDemo(demo); });

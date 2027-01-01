@@ -1414,6 +1414,7 @@ A saved motor programme and its recorded assembly placements.
 - `stopped`: First unreachable frame and reason, or an empty string.
 - `times`: Times of the recorded frames in seconds.
 - `assembly_at(frame) -> bl::python::PyAssembly`: A new assembly document with everything where it was at a zero-based frame (-1: the last), fixed and without mates: for a picture, an export or an interference check of that moment.
+- `check_cables(clashes=False) -> list`: Whether the cables of this assembly (not those inside a sub-assembly) are long enough and bent wide enough at every recorded moment: an estimate, in which what a cable does not need hangs between its guides. A list of dicts: name, wire, available (its cut length less what the ends take), flexes (False: its guides carry it along as it is), limit (its smallest bend radius, 0 when its data has none), samples, and least_slack and tightest, the numbers of two samples. Each sample has time, slack (negative: too short), at (the guide that has moved farthest), radius (None: straight), bend_at, short, tight, and clashes, the names of the parts it touches when `clashes` asks for them (slower).
 - `contact(components: list[Component])`: Check for contact between these solid components, two or more. Pass [] to disable.
 - `delete()`: Delete the study and its recording.
 - `export_csv(path)`: Write time, contact and all recorded placements as CSV. The columns are named after the components: "arm<1>.x_mm".

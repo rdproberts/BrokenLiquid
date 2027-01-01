@@ -33,6 +33,7 @@ struct PartModel;
 namespace bl::assembly {
 class AssemblyDocument;
 struct AssemblyModel;
+struct ExplodeLine;
 }
 namespace bl::drawing {
 class DrawingDocument;
@@ -161,8 +162,8 @@ private:
     std::map<QUuid, Handle(render::SketchPresentation)> m_sketches;
     std::vector<Handle(AIS_InteractiveObject)> m_planes; // reference planes, axes and points
     std::vector<Handle(AIS_InteractiveObject)> m_defaultPlanes; // the three, then their names
-    Handle(AIS_InteractiveObject) m_explodeLines;        // of the exploded view an assembly shows
-    std::vector<std::pair<gp_Pnt, gp_Pnt>> m_explodeShown; // what m_explodeLines draws
+    std::vector<Handle(AIS_InteractiveObject)> m_explodeLines; // of the exploded view an assembly shows, and moving cables
+    std::vector<assembly::ExplodeLine> m_explodeShown;         // what m_explodeLines draws
     QUuid m_editingSketch;
     std::optional<SectionSpec> m_section;
     std::shared_ptr<const std::vector<doc::Body>> m_override;

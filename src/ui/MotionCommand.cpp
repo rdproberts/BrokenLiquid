@@ -1,6 +1,8 @@
 #include "ui/MotionCommand.h"
 
 #include "assembly/AssemblyDocument.h"
+#include "assembly/Interference.h"
+#include "ui/electrical/CablePanel.h"
 #include "render/OcctViewer.h"
 #include "ui/DocumentView.h"
 #include "ui/PropertyPanel.h"
@@ -99,6 +101,8 @@ void MotionCommand::load(const QUuid& id) {
         }
     }
     auto& panel = m_host.panel();
+    m_cables = nullptr;
+    m_scrub->marks.clear();
     panel.clearContent();
     auto* group = panel.addGroup(tr("Study"));
     auto* choose = new QComboBox;
@@ -166,6 +170,11 @@ void MotionCommand::load(const QUuid& id) {
     }
     button(motors, tr("Record and save"), [this] { record(); });
 
+    if (m_study.result && !m_study.result->frames.empty() && hasHarness(model)) {
+        m_cables = new CablePanel(m_scrub, [this](int i) { play(false); showFrame(i); },
+            [doc] { return doc->committed(); }, m_study.result, m_host.units());
+        panel.addGroup(tr("Cables · estimate"))->addRow({}, m_cables);
+    }
     auto* chart = panel.addGroup(tr("Recorded results"));
     m_source = new QComboBox;
     m_other = new QComboBox;
@@ -422,7 +431,7 @@ void MotionCommand::timeline() {
     button(tr("Play"), [this] { play(true); });
     button(tr("Pause"), [this] { play(false); });
     button(tr("Next"), [this] { play(false); showFrame(m_scrub->value() + 1); });
-    m_scrub = new QSlider(Qt::Horizontal);
+    m_scrub = new MotionTime;
     m_scrub->setAccessibleName(tr("Time"));
     row->addWidget(m_scrub, 1);
     m_time = new QLabel;
@@ -467,17 +476,25 @@ void MotionCommand::showFrame(int index) {
     }
     auto* view = m_host.activeView();
     auto model = view->assembly()->model();
-    if (!restoreFrame(model, *recording, index)) {
+    try {
+        if (!(m_cables ? showMovingCables(model, *recording, index) : restoreFrame(model, *recording, index))) {
+            play(false);
+            m_host.panel().setMessage(tr("The components have changed. Record this study again."));
+            return;
+        }
+    } catch (const std::exception& e) {
         play(false);
-        m_host.panel().setMessage(tr("The components have changed. Record this study again."));
+        m_host.panel().setMessage(QString::fromUtf8(e.what()));
         return;
     }
+    if (m_cables) m_cables->frame(index);
     view->showAssembly(model);
     QSignalBlocker guard(m_scrub);
     m_scrub->setValue(index);
     const auto& frame = recording->frames[index];
     m_time->setText(tr("%1  ·  %2 s%3").arg(index).arg(frame.time, 0, 'f', 3)
-                        .arg(frame.contact ? tr("  Contact") : QString()));
+                        .arg(frame.contact ? tr("  Contact") : QString()) +
+                    (m_cables ? tr("  ·  Cable estimate") : QString()));
     m_graph->frame = index;
     m_graph->update();
 }

@@ -115,7 +115,9 @@ struct BuiltRoute {
 // The same lookup for a local rebuild and for a link in context.
 QString locateRouteNode(RouteNode& node, const std::vector<BuiltConnection>& connections,
                         const gp_Trsf& placement = {});
-void buildRoute(Feature& feature, BuildState& state, const RouteDefaults* defaults = nullptr);
+void buildRoute(Feature& feature, BuildState& state, const RouteDefaults* defaults = nullptr,
+                bool pathsOnly = false);
+TopoDS_Shape cableShape(const RouteSegment& segment, const route::Path& path, const RouteWire& wire);
 
 // The settings that hold for a wire, whose two ends add `start` and `end` where nothing else is said.
 route::Cut cutOf(const RouteWire& wire, const RouteDefaults* defaults, double start = 0, double end = 0);

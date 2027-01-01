@@ -101,7 +101,8 @@ QString advance(AssemblyModel& next, const MotionStudy& study, const std::vector
         }
     }
     const auto solved = solve(next);
-    if (solved.solved) refreshMovingRoutes(next);
+    // Only contact needs the solids between recorded positions.
+    if (solved.solved && study.solids.size() > 1) refreshMovingRoutes(next);
     for (const auto& mate : next.mates) {
         if (!holds(mate) && mate.state != MateState::Suppressed) {
             return QObject::tr("%1 could not follow the motor. %2").arg(mate.name, mate.message);
@@ -622,6 +623,12 @@ std::shared_ptr<const Recording> recordMotion(const AssemblyModel& model, const 
 }
 
 bool restoreFrame(AssemblyModel& model, const Recording& recording, int frame) {
+    if (!placeFrame(model, recording, frame)) return false;
+    refreshMovingRoutes(model);
+    return true;
+}
+
+bool placeFrame(AssemblyModel& model, const Recording& recording, int frame) {
     if (frame < 0 || frame >= int(recording.frames.size()) ||
         model.components.size() != recording.components.size()) {
         return false;
@@ -646,7 +653,6 @@ bool restoreFrame(AssemblyModel& model, const Recording& recording, int frame) {
             flex(c);
         }
     }
-    refreshMovingRoutes(model);
     model.exploded = {};
     explode(model);
     return true;
