@@ -19,6 +19,8 @@ def case_library():
     assert r.problems == [] and r.footprints == ["0603"] and r.symbol == "resistor"
     assert r.save(team) == team and team.parts == ["Resistor 0603 1%"]
     assert os.path.exists(FOLDER + "team/footprints/0603.json")
+    assert r.check() == [] and team.check() == []
+    assert bl.LibraryPart("Empty").check()[0]["area"] == "component"
 
     ldo = bl.LibraryPart("LDO 3.3 V", symbol="regulator", value="LDO33", data_sheet="https://example.com/ldo.pdf")
     ldo.add_footprint(package={"name": "SOT-223", "kind": "small-outline", "pins": 4, "pitch": 2.3, "span": [6.7, 7.3], "foot": [0.75, 1.15],
@@ -52,6 +54,15 @@ def case_library():
     again.words = ["precision"]
     again.save(team)
     assert bl.library_part("Resistor 0603 1%").description == "Thin film" and bl.find_parts("precision 0603")[0].name == again.name
+    assert all(issue["part"] != r.name for issue in b.library_check())
+    change, = b.library_changes()
+    assert change["name"] == r.name and change["references"] == ["R1", "R9"]
+    assert any(d["before"] == "Thick film" and d["after"] == "Thin film" for d in change["differences"])
+    said(lambda: b.save_to_library(r.name, team), "different component")
+    said(lambda: b.update_from_library(["missing"]), "Cannot update")
+    assert b.update_from_library([r.name]) == 1 and b.library_changes() == []
+    assert not b.save_to_library(r.name, team)
+    b.undo()
     assert page.place(again, at=(50, 120), value="1k").part == "Resistor 0603 1% (2)"
     team.delete("LDO 3.3 V")
     assert team.parts == ["Resistor 0603 1%"]

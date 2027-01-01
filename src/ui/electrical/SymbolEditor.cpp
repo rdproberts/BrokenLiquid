@@ -422,6 +422,16 @@ void SymbolEditor::importDrawing() {
     }
 }
 
+void SymbolEditor::start(Symbol symbol, const QUuid& from) {
+    savedName = from.isNull() ? QString() : symbol.name;
+    library = from;
+    model = SymbolEdit();
+    model.value = std::move(symbol);
+    saved = fileOf(model.value);
+    choose(first);
+    refresh(true);
+}
+
 void SymbolEditor::load(bool copy) {
     try {
         Symbol next;
@@ -431,8 +441,6 @@ void SymbolEditor::load(bool copy) {
             next = *standardSymbols().find(which);
             next.name += QStringLiteral("-copy");
             if (!mayDiscard()) return;
-            savedName.clear();
-            library = {};
         } else {
             const auto& all = board::Libraries::global();
             QString file = QFileDialog::getOpenFileName(this, tr("Open a symbol"), all.ownFolder() + "/symbols", tr("Symbols (*.json)"));
@@ -442,15 +450,11 @@ void SymbolEditor::load(bool copy) {
             // One of a library goes back there. Any other file is only read, and a copy is saved.
             const auto same = [&](const auto& e) { return !e.id.isNull() && QFileInfo(board::symbolFile(e.folder, next.name)) == QFileInfo(file); };
             const auto entry = std::ranges::find_if(all.entries(), same);
-            const bool found = entry != all.entries().end();
-            savedName = found ? next.name : QString();
-            library = found ? entry->id : QUuid();
+            start(std::move(next), entry != all.entries().end() ? entry->id : QUuid());
+            return;
         }
-        model = SymbolEdit();
-        model.value = std::move(next);
-        saved = copy ? QByteArray{} : fileOf(model.value);
-        choose(first);
-        refresh(true);
+        start(std::move(next), {});
+        saved.clear();
     } catch (const std::exception& e) {
         QMessageBox::warning(this, tr("Open a symbol"), QString::fromUtf8(e.what()));
     }

@@ -83,6 +83,7 @@ Symbol loadSymbol(const QString& path);     // throws std::runtime_error with th
 class SymbolSet : public PinSource {
 public:
     void add(Symbol symbol); // in place of one with its name
+    void remove(const QString& name) { m_symbols.erase(name); }
     const Symbol* find(const QString& name) const;
     QStringList names() const; // in the alphabet's order
     std::span<const Pin> pins(const QString& symbol, int unit) const override;

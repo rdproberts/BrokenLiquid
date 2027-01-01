@@ -264,6 +264,16 @@ gp_Trsf poseOf(const FootprintBody& body) {
 Footing footingOf(const kernel::PackageBody& body, const FootprintBody& at) {
     const gp_Trsf place = poseOf(at);
     Footing out{kernel::feetOf(body, place), {}};
+    for (const auto& piece : body.pieces) {
+        using enum kernel::PackageMaterial;
+        if (piece.material == Mark) out.marked = true;
+        if (piece.material == Mould || piece.material == Ceramic) {
+            Bnd_Box housing;
+            BRepBndLib::AddOptimal(piece.solid.Moved(TopLoc_Location(place)), housing, false, false);
+            // Ignore a hundredth of a millimetre, as for lead fit below.
+            if (!housing.IsVoid() && housing.CornerMin().Z() < -0.01) out.sunk = true;
+        }
+    }
     Bnd_Box box;
     BRepBndLib::AddOptimal(body.shape.shape.Moved(TopLoc_Location(place)), box, false, false);
     if (!box.IsVoid()) {

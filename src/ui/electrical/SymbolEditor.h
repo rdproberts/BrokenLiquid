@@ -21,6 +21,7 @@ public:
     explicit SymbolEditor(QWidget* parent);
     void run(const QString& demo);
     bool mayDiscard(); // asks when there are unsaved edits
+    void start(electrical::Symbol symbol, const QUuid& from); // of this library, where it goes back to; null: of none
     electrical::SymbolEdit model;
     enum Tool { Select, Line, Rectangle, Circle, Arc, Fill, Text, Pin, Field };
     int tool() const;

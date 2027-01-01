@@ -312,6 +312,8 @@ std::vector<PyNet> netsOf(const PyBoard& b) {
 
 } // namespace
 
+void defineLibraryReview(py::class_<PyBoard, PyDocument>& cls);
+
 void defineBoard(py::module_& m) {
     py::class_<PyBoard, PyDocument> cls(m, "Board", "A circuit board document. A preview: its file format may still change.");
     py::class_<PyBoardPage> page(m, "BoardPage", "A page of a board's circuit. Places are (x, y) in mm from the lower left corner, "
@@ -534,6 +536,7 @@ void defineBoard(py::module_& m) {
     defineBoardForm(m, cls);
     defineRules(m, cls);
     defineLibrary(m);
+    defineLibraryReview(cls);
     defineFootprint(m);
 
     m.def("standard_symbols", [] {

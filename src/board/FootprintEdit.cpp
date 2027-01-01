@@ -77,16 +77,21 @@ const electrical::Symbol* FootprintEdit::symbol() const {
     return own ? own : electrical::standardSymbols().find(m_now.symbol);
 }
 
+const Footing* FootprintEdit::footing() const {
+    if (!m_now.package) return nullptr;
+    if (!m_footing || m_footingOf != m_now.package || m_footingAt != drawing().body) {
+        m_footing = std::make_shared<const Footing>(footingOf(kernel::packageBody(formOf(*m_now.package)), drawing().body));
+        m_footingOf = m_now.package;
+        m_footingAt = drawing().body;
+    }
+    return m_footing.get();
+}
+
 QStringList FootprintEdit::problems() const {
     QStringList messages = faultsOf(drawing());
     if (m_now.package) {
         try {
-            if (!m_footing || m_footingOf != m_now.package || m_footingAt != drawing().body) {
-                m_footing = std::make_shared<const Footing>(footingOf(kernel::packageBody(formOf(*m_now.package)), drawing().body));
-                m_footingOf = m_now.package;
-                m_footingAt = drawing().body;
-            }
-            messages.append(faultsOf(drawing(), *m_footing));
+            messages.append(faultsOf(drawing(), *footing()));
         } catch (const std::exception& e) {
             messages << QString::fromUtf8(e.what());
         }

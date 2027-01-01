@@ -34,6 +34,21 @@ Number,Name,Kind
 shared pads or whether another package with eight leads fits. For other geometry use Footprint
 Editor and check its dimensions. A component marked as unbuilt still needs a physical check.
 
+## Check a library, and follow its corrections
+
+A board keeps its own copies of its components, so a correction in the library changes no board by itself.
+Open [Library Review](command:board.libraryReview).
+
+- **Check Library** looks for pins without pads, pads that are too close, bodies beside their footprint,
+  missing files and more, in a library, a folder or the board. **Go to** opens the editor for what it found.
+- **Update from Library** shows each component that is different now, old and new beside each other, with the
+  pins that would leave their wire, the pads that would move and the tracks that would miss them.
+  Tick what you want and apply it. Parts on the layout follow with
+  [Update from Schematic](command:board.update).
+- **Save to Library** puts a copy from the board into a library. It asks before it replaces a different one.
+
+For a shared folder, `blcli check-library <folder>` gives exit code 1 when it finds something.
+
 ## In a script
 
 This uses the same pin list and starter dimensions. Use a new name when experimenting.
