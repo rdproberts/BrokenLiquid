@@ -225,7 +225,12 @@ route::Cut cutOf(const RouteWire& wire, const RouteDefaults* defaults, double st
 
 double requiredBend(const RouteWire& wire, const route::Cut& cut) { return cut.moving ? wire.movingBend : wire.fixedBend; }
 
-void buildRoute(Feature& f, BuildState& state, const RouteDefaults* defaults) {
+TopoDS_Shape cableShape(const RouteSegment& segment, const route::Path& path, const RouteWire& wire) {
+    BuiltRoute::Finish finish;
+    return tube("Cable", segment, path, {}, wire.diameter, wire, finish).shape;
+}
+
+void buildRoute(Feature& f, BuildState& state, const RouteDefaults* defaults, bool pathsOnly) {
     const auto error = [&](const QString& why) {
         f.state = FeatureState::Error;
         f.message = why;
@@ -311,6 +316,7 @@ void buildRoute(Feature& f, BuildState& state, const RouteDefaults* defaults) {
             f.message = QObject::tr("A bend reaches %1 mm where %2 mm was requested. Move a guide farther away.")
                             .arg(path->tightest.radius).arg(radius);
         }
+        if (pathsOnly) continue;
         if (branched) {
             if (graph.individual) return error(QObject::tr("Show the trunk as a bundle before adding branches."));
             continue; // built below, all together
@@ -335,7 +341,7 @@ void buildRoute(Feature& f, BuildState& state, const RouteDefaults* defaults) {
         it->length = built->ways.value(it.key()).length;
         it->cutLength = it->settings.length(it->length);
     }
-    if (branched) {
+    if (branched && !pathsOnly) {
         // A prepared network can carry several independent trunks. Join each connected set on its own.
         auto remaining = graph.segments;
         while (!remaining.empty()) {

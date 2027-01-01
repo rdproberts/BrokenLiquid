@@ -178,6 +178,7 @@ set_target_properties(bl_web PROPERTIES AUTOMOC OFF)
 add_library(bl_assembly STATIC
     assembly/AssemblyDocument.cpp assembly/AssemblyDocument.h
     assembly/Motion.cpp          assembly/Motion.h
+    assembly/CableMotion.cpp     assembly/CableMotion.h
     assembly/AssemblyExchange.cpp assembly/AssemblyExchange.h
     exchange/Slicer.cpp      exchange/Slicer.h
     exchange/Share.cpp       exchange/Share.h

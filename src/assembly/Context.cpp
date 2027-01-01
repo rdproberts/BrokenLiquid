@@ -608,6 +608,18 @@ static bool followsRoute(const AssemblyModel& a, const Component& c) {
     });
 }
 
+QString moveGuides(const AssemblyModel& model, const Component& owner, doc::RouteGraph& graph) {
+    for (auto& node : graph.nodes) {
+        if (node.link.isNull()) continue;
+        auto it = std::ranges::find(owner.part->external, node.link, &Link::id);
+        if (it == owner.part->external.end()) return QObject::tr("Restore the missing cable guide.");
+        if (it->frozen || it->owner != owner.id || it->assembly != model.fileId) continue;
+        auto link = *it;
+        if (auto why = routeGuide(model, owner, link, node); !why.isEmpty()) return why;
+    }
+    return {};
+}
+
 void refreshMovingRoutes(AssemblyModel& model) {
     if (std::ranges::any_of(model.components, [&](const auto& c) { return followsRoute(model, c); }))
         refreshReferences(model);

@@ -569,6 +569,14 @@ add("route.branches-build", "Refit a 40-wire harness on releasing a clip", [](Ru
     r.time([&] { ok = bench::rebuildHarness(a); });
     r.check(ok, "The harness did not follow the clip");
 });
+add("route.moving-cables", "Ten moving cables over 500 steps", [](Run& r) {
+    const auto assembly = bench::wiredLid(10);
+    const auto motion = bench::slideCables(assembly, 500);
+    std::vector<bl::assembly::MovingCable> cables;
+    r.time([&] { cables = bl::assembly::checkCables(assembly, motion); });
+    r.check(bench::checkedCables(cables), "The wires did not follow the full travel");
+});
+
 add("route.lid", "Refit 200 wires after a terminal strip moves", [](Run& r) {
     auto a = bench::wiredLid();
     r.time([&] { bench::openLid(a); });

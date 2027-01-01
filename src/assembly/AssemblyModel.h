@@ -15,12 +15,14 @@
 #include <gp_XYZ.hxx>
 
 #include <QByteArray>
+#include <QColor>
 #include <QString>
 #include <QUuid>
 
 #include <array>
 #include <map>
 #include <memory>
+#include <optional>
 #include <string>
 #include <utility>
 #include <variant>
@@ -250,6 +252,11 @@ struct ExplodeLine {
     gp_Pnt from;
     gp_Pnt to;
     QUuid component;
+    bool isCable = false; // part of a cable while a motion study plays (CableMotion.h)
+    std::optional<QColor> colour; // of that cable
+    bool operator==(const ExplodeLine& o) const {
+        return from.IsEqual(o.from, 1e-9) && to.IsEqual(o.to, 1e-9) && isCable == o.isCable && colour == o.colour;
+    }
 };
 
 struct Motor {

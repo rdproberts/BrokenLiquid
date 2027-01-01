@@ -19,6 +19,7 @@ std::shared_ptr<const Recording> recordMotion(const AssemblyModel& model, const 
 // Whether the assembly is not what the recording was made from any more: a part or mate added, changed or
 // deleted, or a component moved. False when the recording does not say what that was.
 bool outOfDate(const AssemblyModel& model, const Recording& recording);
+bool placeFrame(AssemblyModel& model, const Recording& recording, int frame); // placements only
 bool restoreFrame(AssemblyModel& model, const Recording& recording, int frame);
 
 enum class MotionQuantity { X, Y, Z, Angle, Speed, Distance };
