@@ -24,6 +24,7 @@ public:
     void setSnapping(const board::SnapTo& to);
     void setMeasure(std::optional<LayoutPage::Measure> measure);
     void setDraft(std::optional<board::AreaDraft> draft); // the boundary a tool is at
+    void setRoute(std::optional<board::RouteDraft> route); // the tracks and vias a tool is at
     // Whether copper areas are filled again after each change, on all boards.
     void setFillsByItself(bool on);
     bool isSlowFill() const { return m_owner.copper.filling; } // it takes so long that it is told

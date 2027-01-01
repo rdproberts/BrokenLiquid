@@ -426,6 +426,11 @@ private:
     void addCopperTo(QMenu& menu);
     bool eraseOnLayout(); // false: no layout is shown
     void runCopperDemo(const QString& demo);
+    void registerRouting(); // these are in board/RouteWindow.cpp
+    void updateRouteCommands();
+    void addRoutingTo(QMenu& menu);
+    void deleteTracks(bool whole);
+    void runRouteDemo(const QString& demo);
     void registerUpdate(); // these are in board/UpdateWindow.cpp
     void updateFromSchematic(bool onlyLook = false);
     void updateLayoutState();

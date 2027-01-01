@@ -1,6 +1,7 @@
 #pragma once
 
-// What is wrong with the outline and the keep-outs of a board, and what is not wholly on it, marked over its layout.
+// What is wrong with the outline and the keep-outs of a board, what is not wholly on it, and where copper that was drawn with
+// the rules switched off breaks one, marked over its layout.
 // Usable without a window, like the layout page.
 
 #include "board/BoardDocument.h"
@@ -17,7 +18,7 @@ class LayoutMarks {
 public:
     void follow(const board::BoardDocument& document, const board::Parts& parts);
     void paint(QPainter& painter, const SheetWindow& window, const QColor& alarm) const;
-    bool isEmpty() const { return m_faults.empty() && m_outside.empty(); }
+    bool isEmpty() const { return m_faults.empty() && m_outside.empty() && m_broken.empty(); }
 
 private:
     struct Around { // a line round something, or along it
@@ -30,6 +31,7 @@ private:
 
     std::vector<board::Fault> m_faults;
     std::vector<Around> m_outside;
+    std::vector<planar::Point> m_broken;
 };
 
 inline void LayoutMarks::follow(const board::BoardDocument& document, const board::Parts& parts) {
@@ -70,6 +72,22 @@ inline void LayoutMarks::follow(const board::BoardDocument& document, const boar
         }
         m_outside.push_back(std::move(mark));
     }
+    m_broken.clear();
+    const auto look = [&](const QUuid& id, planar::Point middle) {
+        if (const auto breaches = document.check().at(id); !breaches.empty()) { // it may have been put right since
+            m_broken.push_back(breaches.front().other ? breaches.front().found.first : middle);
+        }
+    };
+    for (const board::Track& t : design.layout.tracks) {
+        if (t.overrideRule) {
+            look(t.id, t.over.value_or(planar::Point{(t.from.x + t.to.x) / 2, (t.from.y + t.to.y) / 2}));
+        }
+    }
+    for (const board::Via& v : design.layout.vias) {
+        if (v.overrideRule) {
+            look(v.id, v.at);
+        }
+    }
 }
 
 inline void LayoutMarks::paint(QPainter& painter, const SheetWindow& window, const QColor& alarm) const {
@@ -102,6 +120,12 @@ inline void LayoutMarks::paint(QPainter& painter, const SheetWindow& window, con
             painter.setPen(QPen(alarm, std::clamp(0.4 * planar::toMm(mark.width) * window.scale, 1.5, 6.0), Qt::DashLine, Qt::FlatCap));
             painter.drawPolyline(line);
         }
+    }
+    painter.setPen(QPen(alarm, 2.4));
+    for (const planar::Point p : m_broken) {
+        const QPointF at = pixel(p);
+        painter.drawLine(at - QPointF(6, 6), at + QPointF(6, 6));
+        painter.drawLine(at - QPointF(6, -6), at + QPointF(6, -6));
     }
     QFont font = painter.font();
     font.setPixelSize(13);

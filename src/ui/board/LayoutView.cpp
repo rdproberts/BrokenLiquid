@@ -1,6 +1,7 @@
 #include "ui/board/LayoutView.h"
 
 #include "board/FormEdit.h"
+#include "board/HandRoute.h"
 #include "core/Settings.h"
 #include "ui/Theme.h"
 
@@ -137,6 +138,11 @@ void LayoutView::setDraft(std::optional<board::AreaDraft> draft) {
     redraw();
 }
 
+void LayoutView::setRoute(std::optional<board::RouteDraft> route) {
+    m_owner.route = std::move(route);
+    redraw();
+}
+
 void LayoutView::setFillsByItself(bool on) {
     Settings::global().set("board.fill.auto", on);
     for (QWidget* widget : QApplication::allWidgets()) {
@@ -204,7 +210,9 @@ void LayoutView::setProperty(const board::Property& property, const QVariant& va
     if (board::isFormProperty(property.key)) {
         board::setFormProperty(*document(), selected(), property.key, value, &why);
     } else {
-        document()->transact(tr("Change %1").arg(property.label), [&](board::Design& design) { return board::setProperty(design, selected(), property.key, value, &why); });
+        document()->transact(tr("Change %1").arg(property.label), [&](board::Design& design) {
+            return board::setProperty(design, selected(), property.key, value, &why) && board::checkCopper(*document(), design, &why);
+        });
     }
     if (!why.isEmpty()) {
         emit said(why);
