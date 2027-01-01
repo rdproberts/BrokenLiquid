@@ -37,6 +37,17 @@ QSet<QUuid> tracksOf(const LayoutView* view) { // and vias, that are not locked
     return ids;
 }
 
+QSet<QUuid> drawingsOf(const LayoutView* view) { // that are not locked
+    QSet<QUuid> ids;
+    if (view && view->document()) {
+        for (const QUuid& id : view->selected()) {
+            const board::Drawing* drawing = view->document()->design().layout.drawings.find(id);
+            if (drawing && !drawing->locked) ids.insert(id);
+        }
+    }
+    return ids;
+}
+
 } // namespace
 
 void MainWindow::registerCopper() {
@@ -103,7 +114,7 @@ void MainWindow::updateCopperCommands() {
     action("board.copper.auto")->setEnabled(document != nullptr);
     action("board.copper.auto")->setChecked(document && document->copper().mode() == board::CopperFill::Mode::Fill);
     if (view) {
-        action("board.delete")->setEnabled(idle && (free > 0 || !selectedForm().isEmpty() || !tracksOf(view).isEmpty()));
+        action("board.delete")->setEnabled(idle && (free > 0 || !selectedForm().isEmpty() || !tracksOf(view).isEmpty() || !drawingsOf(view).isEmpty()));
     }
 }
 
@@ -117,7 +128,7 @@ void MainWindow::addCopperTo(QMenu& menu) {
     menu.addSeparator();
 }
 
-// Copper, keep-outs, and what the outline has.
+// Copper, texts and marks, keep-outs, and what the outline has.
 bool MainWindow::eraseOnLayout() {
     LayoutView* view = activeLayout();
     if (!view) {
@@ -127,14 +138,18 @@ bool MainWindow::eraseOnLayout() {
         return true; // which takes that key itself
     }
     board::BoardDocument* document = view->document();
-    const QSet<QUuid> areas = areasOf(view, false), tracks = tracksOf(view), ids = areas + tracks, form = selectedForm();
+    const QSet<QUuid> areas = areasOf(view, false), tracks = tracksOf(view), drawings = drawingsOf(view), ids = areas + tracks + drawings, form = selectedForm();
     const qsizetype others = view->selection().size() - ids.size() - form.size();
     const size_t mark = document->undoMark();
     if (!ids.isEmpty()) {
-        document->transact(tracks.isEmpty() ? areas.size() == 1 ? tr("Delete Copper Area") : tr("Delete Copper Areas") : tr("Delete Copper"),
+        const QString label = !drawings.isEmpty()  ? drawings.size() < ids.size() ? tr("Delete") : tr("Delete Texts and Marks")
+                              : !tracks.isEmpty()  ? tr("Delete Copper")
+                              : areas.size() == 1 ? tr("Delete Copper Area")
+                                                   : tr("Delete Copper Areas");
+        document->transact(label,
                            [&](board::Design& design) {
             for (const QUuid& id : ids) {
-                if (!design.layout.areas.remove(id) && !design.layout.tracks.remove(id)) design.layout.vias.remove(id);
+                if (!design.layout.areas.remove(id) && !design.layout.tracks.remove(id) && !design.layout.vias.remove(id)) design.layout.drawings.remove(id);
             }
             return true;
         });

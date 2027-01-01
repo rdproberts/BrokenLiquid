@@ -88,6 +88,7 @@ struct Placement {
     Place place;
     bool locked = false;
     std::shared_ptr<const TakenPart> taken; // null: what the circuit says now, until settle()
+    std::optional<PrintText> referenceText, valueText; // in place of those of the footprint, and placed in it as they are
 
     bool operator==(const Placement& o) const;
 };
@@ -169,6 +170,8 @@ struct Drawing { // a text, a line, an arc or an area on any layer; on copper it
     QUuid id;
     Print print;
     bool locked = false;
+    bool negative = false; // it is no copper: it is cut out of the copper areas of its layer
+    Length freeRing = 0;   // round an alignment mark: free of copper and mask
 
     bool operator==(const Drawing&) const = default;
 };

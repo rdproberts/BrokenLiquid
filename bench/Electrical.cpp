@@ -297,6 +297,13 @@ add("board.layout-open", "What is joined on a board with 2,000 parts and 50,000 
     r.check(open == 0, "Something is open that was joined");
 });
 
+add("board.arrange-labels", "The names and values of 2,000 parts on a board with 50,000 tracks, put in order", [](Run& r) {
+    board::Design design = bench::boardOf(2000);
+    board::ArrangedLabels done;
+    r.time([&] { done = board::arrangeLabels(design, {.height = 800'000, .width = 120'000}); });
+    r.check(done.placed + 2 * done.without.size() >= 2 * design.layout.placements.size(), "A part lost its reference or its value");
+});
+
 add("board.layout-view", "The layout of a board with 50,000 tracks, shown for the first time", [](Run& r) {
     bench::needFonts();
     board::Design design = bench::boardOf(2000);

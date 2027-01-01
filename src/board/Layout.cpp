@@ -467,6 +467,7 @@ bool TakenPart::operator==(const TakenPart& o) const {
 }
 bool Placement::operator==(const Placement& o) const {
     return id == o.id && path == o.path && component == o.component && place == o.place && locked == o.locked &&
+           referenceText == o.referenceText && valueText == o.valueText &&
            (taken == o.taken || (taken && o.taken && *taken == *o.taken));
 }
 
@@ -489,6 +490,8 @@ json toJson(const Layout& layout) {
         if (p.place.bottom) {
             o["bottom"] = true;
         }
+        if (p.referenceText) o["referenceText"] = toJson(Print{{LayerKind::Silkscreen}, *p.referenceText});
+        if (p.valueText) o["valueText"] = toJson(Print{{LayerKind::Silkscreen}, *p.valueText});
         if (p.taken) {
             o["taken"] = takenJson(*p.taken, shapes);
         }
@@ -557,6 +560,8 @@ json toJson(const Layout& layout) {
     });
     write(j, "drawings", layout.drawings, [](const Drawing& d) {
         json o = toJson(d.print);
+        if (d.negative) o["negative"] = true;
+        if (d.freeRing) o["freeRing"] = mm(d.freeRing);
         o.update(owned(d.id, {}, d.locked));
         return o;
     });
@@ -606,6 +611,8 @@ Layout layoutFrom(const json& j) {
             refuse("a part stands in two places");
         }
         placed.insert({p.path, p.component, {}});
+        if (o.contains("referenceText")) p.referenceText = std::get<PrintText>(printFrom(o.at("referenceText"), kBoardLimit).shape);
+        if (o.contains("valueText")) p.valueText = std::get<PrintText>(printFrom(o.at("valueText"), kBoardLimit).shape);
         if (o.contains("taken")) {
             p.taken = std::make_shared<const TakenPart>(takenFrom(o.at("taken"), shapes));
         }
@@ -672,6 +679,11 @@ Layout layoutFrom(const json& j) {
     read(j, "drawings", layout.drawings, [](const json& o) {
         Drawing d;
         d.print = printFrom(o, kBoardLimit);
+        d.negative = value(o, "negative", false);
+        if (o.contains("freeRing")) {
+            d.freeRing = sizeFrom(o, "freeRing");
+            if (!std::holds_alternative<PrintLine>(d.print.shape)) refuse("an alignment mark needs a dot");
+        }
         return d;
     });
     read(j, "keepOuts", layout.keepOuts, [](const json& o) {

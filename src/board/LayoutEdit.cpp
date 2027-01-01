@@ -2,7 +2,9 @@
 
 #include "board/FormEdit.h"
 #include "board/LayoutLook.h"
+#include "board/Marks.h"
 #include "board/Taken.h"
+#include "kernel/Fonts.h"
 
 #include <QObject>
 
@@ -36,6 +38,34 @@ Length lengthIn(const QVariant& v, Length low, Length high) {
         throw Refused{QObject::tr("It has to be between %1 and %2 mm.").arg(planar::toMm(low)).arg(planar::toMm(high))};
     }
     return length;
+}
+
+// The middle of something drawn; nothing when it is empty.
+std::optional<Point> middleOf(const Print& print) {
+    if (const auto* text = std::get_if<PrintText>(&print.shape)) return text->at;
+    if (const auto* arc = std::get_if<PrintArc>(&print.shape)) return arc->centre;
+    planar::Bounds box;
+    if (const auto* line = std::get_if<PrintLine>(&print.shape)) box.add(line->from), box.add(line->to);
+    if (const auto* area = std::get_if<PrintArea>(&print.shape)) for (const Point p : area->outline) box.add(p);
+    return box.empty() ? std::nullopt : std::optional(Point{(box.low.x + box.high.x) / 2, (box.low.y + box.high.y) / 2});
+}
+template <class F> void eachPoint(Print& print, F&& f) {
+    if (auto* text = std::get_if<PrintText>(&print.shape)) f(text->at);
+    if (auto* arc = std::get_if<PrintArc>(&print.shape)) f(arc->centre);
+    if (auto* line = std::get_if<PrintLine>(&print.shape)) f(line->from), f(line->to);
+    if (auto* area = std::get_if<PrintArea>(&print.shape)) for (Point& p : area->outline) f(p);
+}
+bool hasFont(const PrintText& text) { return !text.font.isEmpty() && text.font != kPen; }
+
+// Only for what is shown: looking for the fonts of the computer takes a moment the first time.
+QList<std::pair<QString, QString>> fontChoices(bool none) {
+    QList<std::pair<QString, QString>> all{{kPen, QObject::tr("Pen letters")}};
+    if (none) all.emplaceFront(QString(), QObject::tr("Not chosen"));
+    for (const std::string& family : kernel::fontFamilies()) {
+        const QString name = QString::fromStdString(family);
+        all.emplaceBack(name, name);
+    }
+    return all;
 }
 
 class Table {
@@ -150,11 +180,20 @@ public:
                            text(d)->text = to.toString();
                        }, {}});
         out.push_back({"layer", QObject::tr("Layer"), Kind::Choice, [](const Drawing& d) { return QVariant(QString::fromStdString(keyOf(d.print.layer))); },
-                       [](Drawing& d, const QVariant& to) { d.print.layer = layer(to.toString().toStdString()).value_or(d.print.layer); }, m_all});
+                       [](Drawing& d, const QVariant& to) {
+                           const bool was = d.print.layer.bottom;
+                           d.print.layer = layer(to.toString().toStdString()).value_or(d.print.layer);
+                           if (const auto middle = middleOf(d.print); was != d.print.layer.bottom && std::holds_alternative<PrintArea>(d.print.shape) && middle) {
+                               eachPoint(d.print, [&](Point& p) { p.x = 2 * middle->x - p.x; }); // a logo can be read on either side
+                           }
+                       }, m_all});
+        out.push_back({"font", QObject::tr("Letters"), Kind::Choice, [text](const Drawing& d) { const auto* t = text(d); return t ? QVariant(t->font) : QVariant(); },
+                       [text](Drawing& d, const QVariant& to) { text(d)->font = to.toString(); }, {}});
         out.push_back({"height", QObject::tr("Height"), Kind::Length, [text](const Drawing& d) { const auto* t = text(d); return t ? QVariant::fromValue<qint64>(t->height) : QVariant(); },
                        [text](Drawing& d, const QVariant& to) { text(d)->height = lengthIn(to, 100'000, kWidest); }, {}});
-        const auto widthOf = [](auto& d) {
-            return std::visit([](auto& s) { if constexpr (requires { s.width; }) { return &s.width; } else { return static_cast<decltype(&std::declval<PrintLine&>().width)>(nullptr); } },
+        const auto widthOf = [text](auto& d) {
+            if (const auto* t = text(d); t && hasFont(*t)) return static_cast<Length*>(nullptr);
+            return std::visit([](auto& s) { if constexpr (requires { s.width; }) { return &s.width; } else { return static_cast<Length*>(nullptr); } },
                               const_cast<Drawing&>(d).print.shape);
         };
         out.push_back({"width", QObject::tr("Line width"), Kind::Length, [widthOf](const Drawing& d) { const Length* w = widthOf(d); return w ? QVariant::fromValue<qint64>(*w) : QVariant(); },
@@ -164,9 +203,18 @@ public:
         for (const bool x : {true, false}) {
             const Length origin = x ? m_origin.x : m_origin.y;
             out.push_back({x ? "at.x" : "at.y", x ? QObject::tr("Place X") : QObject::tr("Place Y"), Kind::Length,
-                           [=](const Drawing& d) { const auto* t = text(d); return t ? QVariant::fromValue<qint64>((x ? t->at.x : t->at.y) - origin) : QVariant(); },
-                           [=](Drawing& d, const QVariant& to) { (x ? text(d)->at.x : text(d)->at.y) = coordinate(to, origin); }, {}});
+                           [=](const Drawing& d) { const auto at = middleOf(d.print); return at ? QVariant::fromValue<qint64>((x ? at->x : at->y) - origin) : QVariant(); },
+                           [=](Drawing& d, const QVariant& to) {
+                               const Point at = *middleOf(d.print);
+                               const Length by = coordinate(to, origin) - (x ? at.x : at.y);
+                               eachPoint(d.print, [&](Point& p) { (x ? p.x : p.y) += by; });
+                           }, {}});
         }
+        out.push_back({"freeRing", QObject::tr("Free ring"), Kind::Length, [](const Drawing& d) { return d.freeRing > 0 ? QVariant::fromValue<qint64>(d.freeRing) : QVariant(); },
+                       [](Drawing& d, const QVariant& to) { d.freeRing = lengthIn(to, kThinnest, kWidest); }, {}});
+        out.push_back({"negative", QObject::tr("Cut out of copper areas"), Kind::Flag,
+                       [](const Drawing& d) { return d.print.layer.kind == LayerKind::Copper && d.freeRing == 0 ? QVariant(d.negative) : QVariant(); },
+                       [](Drawing& d, const QVariant& to) { d.negative = to.toBool(); }, {}});
         out.push_back(locked<Drawing>());
         return out;
     }
@@ -305,6 +353,7 @@ QList<Property> propertiesOf(const Design& design, const QSet<QUuid>& ids) {
         QList<Property>& list = kinds.emplace_back();
         for (const Row<T>& row : table.rows(static_cast<const T*>(nullptr))) {
             Property p{row.key, row.label, row.kind, row.get(*things.front()), row.choices, !row.set || (stuck && row.key != QLatin1String("locked"))};
+            if (p.key == QLatin1String("font") && p.value.isValid()) p.choices = fontChoices(p.value.toString().isEmpty());
             bool everywhere = p.value.isValid(), same = true;
             for (const T* thing : things) {
                 const QVariant value = row.get(*thing);
@@ -363,6 +412,25 @@ bool setProperty(Design& design, const QSet<QUuid>& ids, const QString& key, con
                     continue;
                 }
                 map.edit(id, [&](T& t) { row->set(t, value); });
+                if constexpr (std::is_same_v<T, Drawing>) {
+                    const Drawing& item = *map.find(id);
+                    if ((item.freeRing || item.negative) && item.print.layer.kind != LayerKind::Copper) {
+                        throw Refused{QObject::tr("Alignment marks, and what is cut out of copper, stay on a copper layer.")};
+                    }
+                    if (const auto* t = std::get_if<PrintText>(&item.print.shape); t && !t->font.isEmpty()) {
+                        if (t->height < t->width && !hasFont(*t)) {
+                            throw Refused{QObject::tr("The lines cannot be thicker than the letters are high.")};
+                        }
+                        if (t->text.size() > 4096) {
+                            throw Refused{QObject::tr("That text is too long.")};
+                        }
+                        try {
+                            textInk(std::get<PrintText>(filledIn(design, item.print).shape), item.print.layer.bottom);
+                        } catch (const std::invalid_argument& e) {
+                            throw Refused{QString::fromUtf8(e.what())};
+                        }
+                    }
+                }
                 if constexpr (std::is_same_v<T, Track>) {
                     if (!isOnBoard(*map.find(id))) {
                         throw Refused{QObject::tr("The track would leave the board's space.")};

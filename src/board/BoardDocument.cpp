@@ -2,6 +2,7 @@
 
 #include "board/CopperFill.h"
 #include "board/LayoutUpdate.h"
+#include "board/Marks.h"
 #include "board/SolidDocument.h"
 #include "board/Taken.h"
 
@@ -78,6 +79,7 @@ Drawn BoardDocument::settled(Design& next) const {
     }
     takeNew(next);
     tidyNets(next);
+    resolveMarks(next);
     Drawn drawn = m_drawn;
     drawn.replaced.clear();
     return drawn;

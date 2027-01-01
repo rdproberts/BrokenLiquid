@@ -664,15 +664,14 @@ QList<Point> oneOutline(const std::vector<FormLoop>& loops) {
     }
     QList<Point> out(loops[0].ring.begin(), loops[0].ring.end());
     if (loops.size() > 1) {
-        const Point home = out.front();
-        out.append(home);
-        for (std::size_t i = 1; i < loops.size(); ++i) {
+        out.append(out.front());
+        for (std::size_t i = 1; i < loops.size(); ++i) { // from each to the next, and at the end all the way back
             const planar::Ring& ring = loops[i].ring;
             out.append(QList<Point>(ring.begin(), ring.end()));
             out.append(ring.front());
-            if (i + 1 < loops.size()) {
-                out.append(home);
-            }
+        }
+        for (std::size_t i = loops.size() - 1; i-- > 1;) {
+            out.append(loops[i].ring.front());
         }
     }
     return out;

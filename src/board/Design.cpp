@@ -1,4 +1,5 @@
 #include "board/Component.h"
+#include "board/Marks.h"
 #include "board/PageEdit.h"
 #include "board/PageLook.h"
 #include "board/PageMarks.h"
@@ -79,6 +80,7 @@ Drawn settle(Design& design) {
     holdOn(design, old, classes);
     takeNew(design);
     followForm(design);
+    resolveMarks(design);
     return {std::move(made.open), std::move(made.replaced), std::move(made.findings), std::move(made.wireNets)};
 }
 

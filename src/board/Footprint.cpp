@@ -1,4 +1,5 @@
 #include "board/Footprint.h"
+#include "board/Marks.h"
 
 #include "electrical/Json.h"
 
@@ -88,6 +89,23 @@ Area areaOf(const Print& print) {
         return areaOf(p->outline);
     }
     const auto& t = std::get<PrintText>(print.shape);
+    if (!t.font.isEmpty()) {
+        try {
+            return textInk(t, print.layer.bottom);
+        } catch (const std::invalid_argument&) {
+            // The name of the board or the value of a part may be another by now, with letters the pen does not know.
+            for (const QString& font : {QStringLiteral("default"), kPen}) {
+                PrintText other = t;
+                other.font = font;
+                if (font == kPen) other.displayed = QStringLiteral("?");
+                try {
+                    return textInk(other, print.layer.bottom);
+                } catch (const std::invalid_argument&) {
+                }
+            }
+            return {};
+        }
+    }
     const qsizetype letters = t.text.contains('{') ? 4 : t.text.size(); // R100
     return placed(boxOf(letters * t.height * 9 / 10, t.height + t.width, 0), t.at, t.angle);
 }
@@ -363,6 +381,7 @@ json toJson(const Print& print) {
     } else {
         const auto& t = std::get<PrintText>(print.shape);
         o["text"] = text(t.text);
+        if (!t.font.isEmpty()) o["font"] = text(t.font);
         o["at"] = mm(t.at);
         o["height"] = mm(t.height);
         o["width"] = mm(t.width);
@@ -398,6 +417,7 @@ Print printFrom(const json& o, Length limit) {
     } else if (o.contains("text")) {
         print.shape = PrintText{point(need(o, "at"), limit), string(o, "text"), sizeFrom(o, "height"), sizeFrom(o, "width"),
                                 number(o, "angle", 0.0, 360.0)};
+        if (o.contains("font")) std::get<PrintText>(print.shape).font = string(o, "font");
     } else {
         refuse("something is drawn that is no line, arc, area or text");
     }

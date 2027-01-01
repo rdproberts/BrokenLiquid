@@ -546,6 +546,16 @@ Area Area::combine(std::span<const Ring> first, std::span<const Ring> second, Op
 
 Area::Area(Ring ring) : Area(clean(std::span(&ring, 1))) {}
 Area Area::clean(std::span<const Ring> rings) { return combine(rings, {}, Op::EvenOdd); }
+Area Area::moved(Point by) const { // the order of the rings and of their corners stays what it was
+    Area out = *this;
+    for (Ring& ring : out.m_rings) {
+        for (Point& p : ring) {
+            p = p + by;
+            check(p);
+        }
+    }
+    return out;
+}
 Area Area::joined(const Area& other) const { return combine(m_rings, other.m_rings, Op::Union); }
 Area Area::subtract(const Area& other) const { return combine(m_rings, other.m_rings, Op::Subtract); }
 Area Area::subtract(std::span<const Area> others) const {

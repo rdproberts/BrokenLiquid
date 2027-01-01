@@ -95,10 +95,10 @@ std::optional<Figure> figureOf(const Print& print) {
         return Bend{arc->centre, arc->centre + planar::turned({arc->radius, 0}, arc->from), arc->sweep * kDegree, arc->width};
     }
     if (const auto* area = std::get_if<PrintArea>(&print.shape)) {
-        return area->outline.size() < 3 ? std::nullopt : std::optional<Figure>(Filled{{ringOf(area->outline)}});
+        return area->outline.size() < 3 ? std::nullopt : std::optional<Figure>(Filled{areaOf(print).rings()});
     }
     const auto& text = std::get<PrintText>(print.shape);
-    Filled figure = textFigure(text, print.layer.bottom);
+    Filled figure = text.font.isEmpty() ? textFigure(text, print.layer.bottom) : Filled{areaOf(print).rings()};
     return figure.rings.empty() ? std::nullopt : std::optional<Figure>(std::move(figure));
 }
 
@@ -267,7 +267,20 @@ std::vector<LayoutScene::Tagged> LayoutScene::shapesOf(LayoutKind kind, const QU
         break;
     case LayoutKind::Drawing:
         if (const Drawing* d = layout.drawings.find(id)) {
+            if (d->negative) {
+                // Show where the fill is kept out, so even an unfilled mark can be moved.
+                const auto area = areaOf(d->print);
+                for (const auto& ring : area.rings()) {
+                    addRing(ring, [&](Figure f) { add(sceneLayer(Extra::KeepOuts), std::move(f)); });
+                }
+                break;
+            }
             addPrint(d->print);
+            if (d->freeRing) {
+                auto dot = std::get<PrintLine>(d->print.shape);
+                dot.width += 2 * d->freeRing;
+                addPrint({{LayerKind::Mask, d->print.layer.bottom}, dot});
+            }
         }
         break;
     case LayoutKind::KeepOut:

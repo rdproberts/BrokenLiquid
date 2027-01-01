@@ -44,6 +44,7 @@
 #include "electrical/SymbolEdit.h"
 #include "bench/CopperBoard.h"
 #include "bench/LayoutFixture.h"
+#include "board/Marks.h"
 #include "bench/UpdateFixture.h"
 #include "bench/OutlineFixture.h"
 #include "bench/RuleFixture.h"

@@ -99,5 +99,6 @@ template <class C> void defineItem(C& c, const char* gone) {
 }
 
 void defineLayoutUpdate(py::module_& m, py::class_<PyBoard, PyDocument>& board); // ApiLayoutUpdate.cpp
+void defineMarks(py::module_& m, py::class_<PyBoard, PyDocument>& board);
 
 } // namespace bl::python
