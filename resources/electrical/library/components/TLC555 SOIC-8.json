@@ -1,0 +1,15 @@
+{
+  "schema": 1,
+  "name": "TLC555 SOIC-8",
+  "description": "CMOS timer, SOIC-8",
+  "value": "TLC555",
+  "symbol": "TLC555",
+  "footprints": [
+    {"name":"SOIC-8","package":{"bodyAcross":[3.81,3.98],"bodyAlong":[4.81,5.0],"foot":[0.41,1.27],"height":1.75,"kind":"small-outline","leadThickness":[0.13,0.25],"leadWidth":[0.31,0.51],"name":"SOIC-8","pins":8,"pitch":1.27,"span":[5.8,6.19]}}
+  ],
+  "dataSheet": "https://www.ti.com/lit/ds/symlink/tlc555.pdf",
+  "fields": [
+    {"name":"Pin reference","value":"TLC555 CMOS Timer, Rev. K, p. 3"}
+  ],
+  "words": ["ic","smd","chip"]
+}

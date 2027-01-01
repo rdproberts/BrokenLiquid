@@ -347,6 +347,182 @@
     "step": 2.5,
     "drill": 0.8
   },
+  "SOIC-8": {
+    "title": "TI D0008A layout",
+    "revision": "4214825/C",
+    "page": 55,
+    "url": "https://www.ti.com/lit/ds/symlink/lm358.pdf",
+    "step": 1.27,
+    "across": 5.4,
+    "length": 1.55,
+    "width": 0.6,
+    "difference": {
+      "across": -0.3,
+      "length": 0.57
+    },
+    "reason": "Normal heel allowance and the range of foot lengths extend the lands mainly inwards."
+  },
+  "SOIC-14": {
+    "title": "TI D0014A layout",
+    "revision": "4220718/A",
+    "page": 36,
+    "url": "https://www.ti.com/lit/ds/symlink/sn74hc00.pdf",
+    "step": 1.27,
+    "across": 5.4,
+    "length": 1.55,
+    "width": 0.6,
+    "difference": {
+      "across": -0.3,
+      "length": 0.57
+    },
+    "reason": "Normal heel allowance and the range of foot lengths extend the lands mainly inwards."
+  },
+  "SOT23-6": {
+    "title": "ST USBLC6-2, SOT23-6L",
+    "revision": "DS4260 Rev 7",
+    "page": 13,
+    "url": "https://www.st.com/resource/en/datasheet/usblc6-2.pdf",
+    "step": 0.95,
+    "across": 2.3,
+    "length": 1.2,
+    "width": 0.6,
+    "difference": {
+      "across": 0.16,
+      "length": 0.37
+    },
+    "reason": "Normal toe allowance extends the land beyond the example."
+  },
+  "SOIC-8-SN": {
+    "title": "Microchip 24LC256 SN",
+    "revision": "C04-2057-SN F",
+    "page": 27,
+    "url": "https://ww1.microchip.com/downloads/aemDocuments/documents/MPD/ProductDocuments/DataSheets/24AA256-24LC256-24FC256-256-Kbit-I2C-Serial-EEPROM-20001203X.pdf",
+    "step": 1.27,
+    "across": 5.4,
+    "length": 1.55,
+    "width": 0.6,
+    "tolerance": 0.001
+  },
+  "SOIC-14-SL": {
+    "title": "Microchip Packaging Specification SL",
+    "revision": "C04-2065A",
+    "page": 83,
+    "url": "https://ww1.microchip.com/downloads/en/PackagingSpec/00049AW.pdf",
+    "step": 1.27,
+    "across": 5.4,
+    "length": 1.5,
+    "width": 0.6,
+    "tolerance": 0.001
+  },
+  "SOT23-6-DBV": {
+    "title": "TI DBV0006A",
+    "revision": "4214840/G",
+    "page": 32,
+    "url": "https://www.ti.com/lit/ds/symlink/sn74lvc1t45.pdf",
+    "step": 0.95,
+    "across": 2.6,
+    "length": 1.1,
+    "width": 0.6,
+    "difference": {
+      "across": -0.14,
+      "length": 0.47
+    },
+    "reason": "Normal solder allowances extend the heel and toe."
+  },
+  "PH": {
+    "title": "JST PH connector, top entry",
+    "revision": "ePH, undated 5-page issue",
+    "page": 1,
+    "url": "https://www.jst-mfg.com/product/pdf/eng/ePH.pdf",
+    "outline": "p. 3",
+    "step": 2,
+    "drill": 0.7
+  },
+  "XH": {
+    "title": "JST XH connector, top entry",
+    "revision": "eXH, undated 9-page issue",
+    "page": 2,
+    "url": "https://www.jst-mfg.com/product/pdf/eng/eXH.pdf",
+    "outline": "p. 5",
+    "step": 2.5,
+    "drill": 0.9,
+    "tolerance": 0.1
+  },
+  "VH": {
+    "title": "JST VH connector, top entry",
+    "revision": "eVH, undated 6-page issue",
+    "page": 4,
+    "url": "https://www.jst-mfg.com/product/pdf/eng/eVH.pdf",
+    "outline": "p. 3",
+    "step": 3.96,
+    "drill": 1.65
+  },
+  "MEC2": {
+    "title": "Samtec MEC2 through-hole layout, Tables 1 and 2, Fig. 4",
+    "revision": "F",
+    "page": 1,
+    "url": "https://suddendocs.samtec.com/prints/mec2-xx-xx-x-xxx-xx-xx-footprint.pdf",
+    "outline": "MEC2 Q, pp. 1–3, https://suddendocs.samtec.com/prints/mec2-xx-xx-x-xxx-xx-x-xx-mkt.pdf",
+    "step": 2,
+    "across": 3.02,
+    "drill": 0.81,
+    "locators": 1.45,
+    "spacing": {
+      "5": 11.5,
+      "8": 17.5
+    }
+  },
+  "USB-A": {
+    "title": "Same Sky UJ2-AV-TH",
+    "revision": "09/12/2024",
+    "page": 2,
+    "url": "https://www.sameskydevices.com/product/resource/uj2-av-th.pdf",
+    "positions": [
+      [-3.5,2.2,0.9],
+      [-1,2.2,0.9],
+      [1,2.2,0.9],
+      [3.5,2.2,0.9],
+      [-6.57,0,2.3],
+      [6.57,0,2.3]
+    ]
+  },
+  "USB-B": {
+    "title": "Same Sky UJ2-B-HR-G-TH",
+    "revision": "09/12/2024",
+    "page": 2,
+    "url": "https://www.sameskydevices.com/product/resource/uj2-b-hr-g-th.pdf",
+    "positions": [
+      [1.25,4.71,0.95],
+      [-1.25,4.71,0.95],
+      [-1.25,2.71,0.95],
+      [1.25,2.71,0.95],
+      [-6.02,0,2.3],
+      [6.02,0,2.3]
+    ]
+  },
+  "PJ-007": {
+    "title": "Same Sky PJ-007",
+    "revision": "09/12/2024",
+    "page": 2,
+    "url": "https://www.sameskydevices.com/product/resource/pj-007.pdf",
+    "positions": [
+      [
+        10.9,
+        0,
+        [1,1.5]
+      ],
+      [
+        6,
+        0,
+        [1,1.5]
+      ],
+      [
+        8.3,
+        -2,
+        [1.5,1]
+      ]
+    ]
+  },
   "Post": {
     "title": "Samtec (X)TSW board layout",
     "revision": "A",

@@ -1,0 +1,27 @@
+{
+  "schema": 1,
+  "name": "USB-2",
+  "title": "USB-2",
+  "prefix": "J",
+  "units": [
+    {
+      "pins": [
+        {"at":[-25.4,0],"kind":"passive","length":7.62,"name":"VBUS","number":"1","side":"left"},
+        {"at":[-25.4,-2.54],"kind":"passive","length":7.62,"name":"D-","number":"2","side":"left"},
+        {"at":[-25.4,-5.08],"kind":"passive","length":7.62,"name":"D+","number":"3","side":"left"},
+        {"at":[-5.08,-30.48],"kind":"passive","length":7.62,"name":"GND","number":"4","side":"bottom"},
+        {"at":[-25.4,-7.62],"kind":"passive","length":7.62,"name":"SHIELD","number":"5","side":"left"}
+      ],
+      "iec": [
+        {"line":[[-17.78,12.7],[17.78,12.7],[17.78,-22.86],[-17.78,-22.86],[-17.78,12.7]]}
+      ],
+      "ansi": [
+        {"line":[[-17.78,12.7],[17.78,12.7],[17.78,-22.86],[-17.78,-22.86],[-17.78,12.7]]}
+      ],
+      "fields": [
+        {"align":"centre","at":[0.0,22.86],"height":1.8,"name":"reference"},
+        {"align":"centre","at":[0.0,-35.56],"height":1.8,"name":"value"}
+      ]
+    }
+  ]
+}

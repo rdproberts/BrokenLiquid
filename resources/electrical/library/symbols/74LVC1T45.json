@@ -1,0 +1,28 @@
+{
+  "schema": 1,
+  "name": "74LVC1T45",
+  "title": "74LVC1T45",
+  "prefix": "U",
+  "units": [
+    {
+      "pins": [
+        {"at":[-5.08,20.32],"kind":"power-input","length":7.62,"name":"VCCA","number":"1","side":"top"},
+        {"at":[-5.08,-27.94],"kind":"ground","length":7.62,"name":"GND","number":"2","side":"bottom"},
+        {"at":[-25.4,0],"kind":"bidirectional","length":7.62,"name":"A","number":"3","side":"left"},
+        {"at":[-25.4,-2.54],"kind":"bidirectional","length":7.62,"name":"B","number":"4","side":"left"},
+        {"at":[-25.4,-5.08],"kind":"input","length":7.62,"name":"DIR","number":"5","side":"left"},
+        {"at":[-2.54,20.32],"kind":"power-input","length":7.62,"name":"VCCB","number":"6","side":"top"}
+      ],
+      "iec": [
+        {"line":[[-17.78,12.7],[17.78,12.7],[17.78,-20.32],[-17.78,-20.32],[-17.78,12.7]]}
+      ],
+      "ansi": [
+        {"line":[[-17.78,12.7],[17.78,12.7],[17.78,-20.32],[-17.78,-20.32],[-17.78,12.7]]}
+      ],
+      "fields": [
+        {"align":"centre","at":[0.0,22.86],"height":1.8,"name":"reference"},
+        {"align":"centre","at":[0.0,-33.02],"height":1.8,"name":"value"}
+      ]
+    }
+  ]
+}

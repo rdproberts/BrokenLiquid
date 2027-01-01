@@ -1,0 +1,15 @@
+{
+  "schema": 1,
+  "name": "PIC16F1455 SOIC-14",
+  "description": "USB microcontroller, internal USB regulator, SOIC-14-SL",
+  "value": "PIC16F1455",
+  "symbol": "PIC16F1455",
+  "footprints": [
+    {"name":"SOIC-14-SL","package":{"bodyAcross":3.9,"bodyAlong":8.65,"foot":[0.4,1.27],"height":1.75,"kind":"small-outline","leadThickness":[0.17,0.25],"leadWidth":[0.31,0.51],"name":"SOIC-14-SL","pins":14,"pitch":1.27,"span":6.0}}
+  ],
+  "dataSheet": "https://ww1.microchip.com/downloads/en/DeviceDoc/40001639B.pdf",
+  "fields": [
+    {"name":"Pin reference","value":"PIC16(L)F1454/5/9 Data Sheet, DS40001639B, p. 5"}
+  ],
+  "words": ["ic","smd","chip"]
+}

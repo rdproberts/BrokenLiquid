@@ -1,0 +1,15 @@
+{
+  "schema": 1,
+  "name": "VH 3 way 3.96 mm",
+  "description": "Top entry, 3.96 mm pitch, check tail clearance",
+  "symbol": "connector-03",
+  "footprints": [
+    {"model":"VH-3.brep","name":"VH-3"}
+  ],
+  "dataSheet": "https://www.jst-mfg.com/product/pdf/eng/eVH.pdf",
+  "electrical": {"kind":"plug","mating_number":"VHR-3N","series":"VH","terminals":["SVH-21T-P1.1"],"wire_sizes":["AWG 22–18"]},
+  "numbers": [
+    {"maker":"JST","number":"B3P-VH-B"}
+  ],
+  "words": ["header","wire","to","board","through","hole"]
+}

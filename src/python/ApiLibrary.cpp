@@ -139,7 +139,16 @@ std::string addFootprint(PyLibraryPart& to, const py::object& footprint, const p
         board::FootprintChoice choice;
         board::Footprint made;
         if (!package.is_none()) {
-            choice.package = board::packageFrom(jsonOf(package));
+            if (py::isinstance<py::str>(package)) {
+                const auto packages = board::starterPackages();
+                const auto found = packages.constFind(q(package.cast<std::string>()));
+                if (found == packages.cend()) {
+                    fail(QStringLiteral("Unknown package. Choose a name from starter_packages() or give its dimensions."));
+                }
+                choice.package = *found;
+            } else {
+                choice.package = board::packageFrom(jsonOf(package));
+            }
         }
         if (!footprint.is_none()) {
             nlohmann::json j = jsonOf(footprint);
@@ -153,7 +162,11 @@ std::string addFootprint(PyLibraryPart& to, const py::object& footprint, const p
             if (at == names.end()) {
                 fail(QStringLiteral("density is \"compact\", \"normal\" or \"generous\"."));
             }
-            made = board::footprintOf(*choice.package, static_cast<board::Density>(at - names.begin()));
+            if (py::isinstance<py::str>(package) && density == "normal") {
+                made = *board::starterFootprint(*choice.package);
+            } else {
+                made = board::footprintOf(*choice.package, static_cast<board::Density>(at - names.begin()));
+            }
         } else {
             fail(QStringLiteral("Give the dimensions of its package, or a footprint."));
         }
@@ -210,6 +223,11 @@ const WholePart* libraryPart(const py::handle& given, std::string* value) {
 }
 
 void defineLibrary(py::module_& m) {
+    m.def("starter_packages", [] {
+        std::vector<std::string> names;
+        for (const auto& key : board::starterPackages().keys()) names.push_back(u8(key));
+        return names;
+    }, "Names of built-in packages for LibraryPart.add_footprint(package=...). Check dimensions and pin order against your device.");
     py::class_<PyLibraryPart> part(m, "LibraryPart",
                                    "A component as a library has it: a symbol, footprints with their 3D bodies, and which pin is which pad. "
                                    "It is a copy: changing it changes no library until it is saved.");
@@ -282,7 +300,8 @@ void defineLibrary(py::module_& m) {
         }, "The names of its footprints. The first is the usual one.")
         .def("add_footprint", &addFootprint, "footprint"_a = py::none(), py::kw_only(), "package"_a = py::none(), "density"_a = "normal",
              "pins"_a = py::dict(), "alone"_a = py::list(), "model"_a = "",
-             "Adds a footprint, in place of one with its name, and returns the name. package: the dimensions from the data sheet, in mm, such "
+             "Adds a footprint, in place of one with its name, and returns the name. package: a name from starter_packages(), such as 'SOIC-8', "
+             "or the dimensions from the data sheet, in mm, such "
              "as {\"name\": \"0603\", \"kind\": \"chip\", \"span\": [1.5, 1.7], \"foot\": [0.1, 0.5], \"leadWidth\": [0.7, 0.9], \"height\": [0.35, 0.55]}; "
              "the footprint and the 3D body are worked out from them. kind: chip, moulded, small-outline, quad, no-lead-two, no-lead-four, "
              "ball-grid, dual-in-line, header, upright or lying. density: how much room for solder: \"compact\", \"normal\" or \"generous\". "

@@ -1,0 +1,36 @@
+{
+  "schema": 1,
+  "name": "PIC16F1455",
+  "title": "PIC16F1455",
+  "prefix": "U",
+  "units": [
+    {
+      "pins": [
+        {"at":[-2.54,20.32],"kind":"power-input","length":7.62,"name":"VDD","number":"1","side":"top"},
+        {"at":[-25.4,-2.54],"kind":"bidirectional","length":7.62,"name":"RA5","number":"2","side":"left"},
+        {"at":[-25.4,-5.08],"kind":"bidirectional","length":7.62,"name":"RA4","number":"3","side":"left"},
+        {"at":[-25.4,-7.62],"kind":"input","length":7.62,"name":"RA3/MCLR","number":"4","side":"left"},
+        {"at":[-25.4,-10.16],"kind":"bidirectional","length":7.62,"name":"RC5","number":"5","side":"left"},
+        {"at":[-25.4,-12.7],"kind":"bidirectional","length":7.62,"name":"RC4","number":"6","side":"left"},
+        {"at":[-25.4,-15.24],"kind":"bidirectional","length":7.62,"name":"RC3","number":"7","side":"left"},
+        {"at":[-25.4,-17.78],"kind":"bidirectional","length":7.62,"name":"RC2","number":"8","side":"left"},
+        {"at":[-25.4,-20.32],"kind":"bidirectional","length":7.62,"name":"RC1/PGC","number":"9","side":"left"},
+        {"at":[-25.4,-22.86],"kind":"bidirectional","length":7.62,"name":"RC0/PGD","number":"10","side":"left"},
+        {"at":[0,20.32],"kind":"power-output","length":7.62,"name":"VUSB3V3","number":"11","side":"top"},
+        {"at":[-25.4,-25.4],"kind":"bidirectional","length":7.62,"name":"RA1/D-","number":"12","side":"left"},
+        {"at":[-25.4,-27.94],"kind":"bidirectional","length":7.62,"name":"RA0/D+","number":"13","side":"left"},
+        {"at":[-2.54,-53.34],"kind":"ground","length":7.62,"name":"VSS","number":"14","side":"bottom"}
+      ],
+      "iec": [
+        {"line":[[-17.78,12.7],[17.78,12.7],[17.78,-45.72],[-17.78,-45.72],[-17.78,12.7]]}
+      ],
+      "ansi": [
+        {"line":[[-17.78,12.7],[17.78,12.7],[17.78,-45.72],[-17.78,-45.72],[-17.78,12.7]]}
+      ],
+      "fields": [
+        {"align":"centre","at":[0.0,22.86],"height":1.8,"name":"reference"},
+        {"align":"centre","at":[0.0,-58.42],"height":1.8,"name":"value"}
+      ]
+    }
+  ]
+}

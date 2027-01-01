@@ -1,0 +1,17 @@
+{
+  "schema": 1,
+  "name": "VH-2",
+  "pads": [
+    {"at":[-1.98,0],"hole":1.65,"number":"1","paste":false,"shape":"rectangle","size":[2.25,2.25]},
+    {"at":[1.98,0],"hole":1.65,"number":"2","paste":false,"shape":"circle","size":2.25}
+  ],
+  "prints": [
+    {"layer":"top-silkscreen","line":[[-4.33,4.1],[4.33,4.1]],"width":0.12},
+    {"layer":"top-silkscreen","line":[[4.33,4.1],[4.33,-5.2]],"width":0.12},
+    {"layer":"top-silkscreen","line":[[4.33,-5.2],[-4.33,-5.2]],"width":0.12},
+    {"layer":"top-silkscreen","line":[[-4.33,-5.2],[-4.33,4.1]],"width":0.12},
+    {"layer":"top-silkscreen","line":[[-1.98,4.1],[-1.98,4.1]],"width":0.4}
+  ],
+  "courtyard": [[-4.33,4.1],[4.33,4.1],[4.33,-5.2],[-4.33,-5.2]],
+  "pinOne": [-1.98,4.1]
+}

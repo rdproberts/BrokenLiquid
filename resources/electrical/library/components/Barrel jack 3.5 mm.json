@@ -1,0 +1,15 @@
+{
+  "schema": 1,
+  "name": "Barrel jack 3.5 mm",
+  "description": "DC power, 1.3 mm centre pin, check switch and polarity",
+  "symbol": "connector-03",
+  "footprints": [
+    {"model":"PJ-007.brep","name":"PJ-007"}
+  ],
+  "dataSheet": "https://www.sameskydevices.com/product/resource/pj-007.pdf",
+  "electrical": {"kind":"socket","series":"PJ"},
+  "numbers": [
+    {"maker":"Same Sky","number":"PJ-007"}
+  ],
+  "words": ["socket","supply","through","hole"]
+}

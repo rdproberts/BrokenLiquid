@@ -1,0 +1,15 @@
+{
+  "schema": 1,
+  "name": "74HC04 SOIC-14",
+  "description": "Hex inverter, SOIC-14",
+  "value": "74HC04",
+  "symbol": "74HC04",
+  "footprints": [
+    {"name":"SOIC-14","package":{"bodyAcross":[3.8,4.0],"bodyAlong":[8.55,8.75],"foot":[0.4,1.27],"height":1.75,"kind":"small-outline","leadThickness":[0.13,0.25],"leadWidth":[0.31,0.51],"name":"SOIC-14","pins":14,"pitch":1.27,"span":[5.8,6.2]}}
+  ],
+  "dataSheet": "https://www.ti.com/lit/ds/symlink/sn74hc04.pdf",
+  "fields": [
+    {"name":"Pin reference","value":"SNx4HC04 Hex Inverters, Rev. H, p. 3"}
+  ],
+  "words": ["ic","smd","chip"]
+}

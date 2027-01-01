@@ -776,6 +776,16 @@ add("board.library-search", "Search 10,000 components, a letter at a time (10 le
     });
     r.check(!found.empty() && found.front().value == u"10k" && found.front().part->name.contains(u"0603"), "The resistor is not found");
 }, 300.0);
+add("board.starter-load", "Open all starter components, symbols, footprints and bodies", [](Run& r) {
+    int complete = 0;
+    r.time([&] { complete = bench::readStarter(); });
+    r.check(complete >= 100, "Missing starter components");
+});
+add("board.make-component", "Make a dual amplifier from eight pins and a starter package", [](Run& r) {
+    board::WholePart made;
+    r.time([&] { made = bench::dualAmplifier(); });
+    r.check(board::faultsOf(made).empty() && made.footprints.contains("SOIC-8"), "Incomplete amplifier");
+});
 add("board.library-read", "Read a library with 10,000 components", [](Run& r) {
     QTemporaryDir dir;
     bench::writeParts(dir.path(), bench::manyParts(10'000));

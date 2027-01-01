@@ -1,0 +1,19 @@
+{
+  "schema": 1,
+  "name": "XH-4",
+  "pads": [
+    {"at":[-3.75,0],"hole":1,"number":"1","paste":false,"shape":"rectangle","size":[1.6,1.6]},
+    {"at":[-1.25,0],"hole":1,"number":"2","paste":false,"shape":"circle","size":1.6},
+    {"at":[1.25,0],"hole":1,"number":"3","paste":false,"shape":"circle","size":1.6},
+    {"at":[3.75,0],"hole":1,"number":"4","paste":false,"shape":"circle","size":1.6}
+  ],
+  "prints": [
+    {"layer":"top-silkscreen","line":[[-6.6,3.8],[6.6,3.8]],"width":0.12},
+    {"layer":"top-silkscreen","line":[[6.6,3.8],[6.6,-2.75]],"width":0.12},
+    {"layer":"top-silkscreen","line":[[6.6,-2.75],[-6.6,-2.75]],"width":0.12},
+    {"layer":"top-silkscreen","line":[[-6.6,-2.75],[-6.6,3.8]],"width":0.12},
+    {"layer":"top-silkscreen","line":[[-3.75,-2.75],[-3.75,-2.75]],"width":0.4}
+  ],
+  "courtyard": [[-6.6,3.8],[6.6,3.8],[6.6,-2.75],[-6.6,-2.75]],
+  "pinOne": [-3.75,-2.75]
+}

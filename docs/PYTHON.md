@@ -427,6 +427,7 @@ with any Python: `pip install --target "%APPDATA%\BrokenLiquid\python" <package>
 - `slicers() -> list[str]`: Names of the programs this computer opens 3MF files with, for send_to_slicer(). Those that call themselves slicers come first; others can be viewers or anything else that was chosen for such a file once. An empty name selects the system default.
 - `standard_parts() -> list`: The standard parts Assembly.insert_standard() makes: a list of {"standard", "name", "sizes", "has_length"}.
 - `standard_symbols() -> dict`: The symbols for circuits that come with the program: their names and titles.
+- `starter_packages() -> list[str]`: Names of built-in packages for LibraryPart.add_footprint(package=...). Check dimensions and pin order against your device.
 - `status(text)`: Shows a text in the status bar.
 - `supplies() -> list[tuple[str, str]]`: Your list of supplies to place: (name, symbol).
 - `supply_symbols() -> dict`: The symbols a supply can have, those of your libraries among them: their names and titles.
@@ -1399,7 +1400,7 @@ A component as a library has it: a symbol, footprints with their 3D bodies, and 
 - `symbol` (can be set): The name of its symbol. Takes a dictionary like a symbol file as well.
 - `value` (can be set): What a placed one gets as its value.
 - `words` (can be set): To find it by, besides its name and what else it says.
-- `add_footprint(footprint=None, *, package=None, density='normal', pins: dict={}, alone=[], model="") -> str`: Adds a footprint, in place of one with its name, and returns the name. package: the dimensions from the data sheet, in mm, such as {"name": "0603", "kind": "chip", "span": [1.5, 1.7], "foot": [0.1, 0.5], "leadWidth": [0.7, 0.9], "height": [0.35, 0.55]}; the footprint and the 3D body are worked out from them. kind: chip, moulded, small-outline, quad, no-lead-two, no-lead-four, ball-grid, dual-in-line, header, upright or lying. density: how much room for solder: "compact", "normal" or "generous". Or footprint: a dictionary like a footprint file. pins: which pads a pin has where its number is not that of the pad, such as {"3": ["3", "5"]}; alone: pads that belong to no pin; model: a file with the 3D body.
+- `add_footprint(footprint=None, *, package=None, density='normal', pins: dict={}, alone=[], model="") -> str`: Adds a footprint, in place of one with its name, and returns the name. package: a name from starter_packages(), such as 'SOIC-8', or the dimensions from the data sheet, in mm, such as {"name": "0603", "kind": "chip", "span": [1.5, 1.7], "foot": [0.1, 0.5], "leadWidth": [0.7, 0.9], "height": [0.35, 0.55]}; the footprint and the 3D body are worked out from them. kind: chip, moulded, small-outline, quad, no-lead-two, no-lead-four, ball-grid, dual-in-line, header, upright or lying. density: how much room for solder: "compact", "normal" or "generous". Or footprint: a dictionary like a footprint file. pins: which pads a pin has where its number is not that of the pad, such as {"3": ["3", "5"]}; alone: pads that belong to no pin; model: a file with the 3D body.
 - `save(library=None) -> Library`: Saves it in a library, in place of one with its name, and returns the library. None: your own.
 
 ### MotionStudy

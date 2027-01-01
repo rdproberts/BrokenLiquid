@@ -1,0 +1,30 @@
+{
+  "schema": 1,
+  "name": "78L05",
+  "title": "78L05",
+  "prefix": "U",
+  "units": [
+    {
+      "pins": [
+        {"at":[-5.08,20.32],"kind":"power-output","length":7.62,"name":"VOUT","number":"1","side":"top"},
+        {"at":[-5.08,-25.4],"kind":"ground","length":7.62,"name":"GND","number":"2","side":"bottom"},
+        {"at":[-2.54,-25.4],"kind":"ground","length":7.62,"name":"GND","number":"3","side":"bottom"},
+        {"at":[-25.4,0],"kind":"not-connected","length":7.62,"name":"NC","number":"4","side":"left"},
+        {"at":[-25.4,-2.54],"kind":"not-connected","length":7.62,"name":"NC","number":"5","side":"left"},
+        {"at":[0,-25.4],"kind":"ground","length":7.62,"name":"GND","number":"6","side":"bottom"},
+        {"at":[2.54,-25.4],"kind":"ground","length":7.62,"name":"GND","number":"7","side":"bottom"},
+        {"at":[-2.54,20.32],"kind":"power-input","length":7.62,"name":"VIN","number":"8","side":"top"}
+      ],
+      "iec": [
+        {"line":[[-17.78,12.7],[17.78,12.7],[17.78,-17.78],[-17.78,-17.78],[-17.78,12.7]]}
+      ],
+      "ansi": [
+        {"line":[[-17.78,12.7],[17.78,12.7],[17.78,-17.78],[-17.78,-17.78],[-17.78,12.7]]}
+      ],
+      "fields": [
+        {"align":"centre","at":[0.0,22.86],"height":1.8,"name":"reference"},
+        {"align":"centre","at":[0.0,-30.48],"height":1.8,"name":"value"}
+      ]
+    }
+  ]
+}

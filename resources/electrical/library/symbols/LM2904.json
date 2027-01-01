@@ -1,0 +1,30 @@
+{
+  "schema": 1,
+  "name": "LM2904",
+  "title": "LM2904",
+  "prefix": "U",
+  "units": [
+    {
+      "pins": [
+        {"at":[25.4,0],"kind":"output","length":7.62,"name":"1OUT","number":"1","side":"right"},
+        {"at":[-25.4,0],"kind":"input","length":7.62,"name":"1IN-","number":"2","side":"left"},
+        {"at":[-25.4,-2.54],"kind":"input","length":7.62,"name":"1IN+","number":"3","side":"left"},
+        {"at":[-5.08,-30.48],"kind":"power-input","length":7.62,"name":"V-","number":"4","side":"bottom"},
+        {"at":[-25.4,-5.08],"kind":"input","length":7.62,"name":"2IN+","number":"5","side":"left"},
+        {"at":[-25.4,-7.62],"kind":"input","length":7.62,"name":"2IN-","number":"6","side":"left"},
+        {"at":[25.4,-2.54],"kind":"output","length":7.62,"name":"2OUT","number":"7","side":"right"},
+        {"at":[-5.08,20.32],"kind":"power-input","length":7.62,"name":"V+","number":"8","side":"top"}
+      ],
+      "iec": [
+        {"line":[[-17.78,12.7],[17.78,12.7],[17.78,-22.86],[-17.78,-22.86],[-17.78,12.7]]}
+      ],
+      "ansi": [
+        {"line":[[-17.78,12.7],[17.78,12.7],[17.78,-22.86],[-17.78,-22.86],[-17.78,12.7]]}
+      ],
+      "fields": [
+        {"align":"centre","at":[0.0,22.86],"height":1.8,"name":"reference"},
+        {"align":"centre","at":[0.0,-35.56],"height":1.8,"name":"value"}
+      ]
+    }
+  ]
+}

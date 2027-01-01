@@ -1,0 +1,15 @@
+{
+  "schema": 1,
+  "name": "LM339 SOIC-14",
+  "description": "Quad comparator, channel order from Table 5-1, SOIC-14",
+  "value": "LM339",
+  "symbol": "LM339",
+  "footprints": [
+    {"name":"SOIC-14","package":{"bodyAcross":[3.8,4.0],"bodyAlong":[8.55,8.75],"foot":[0.4,1.27],"height":1.75,"kind":"small-outline","leadThickness":[0.13,0.25],"leadWidth":[0.31,0.51],"name":"SOIC-14","pins":14,"pitch":1.27,"span":[5.8,6.2]}}
+  ],
+  "dataSheet": "https://www.ti.com/lit/ds/symlink/lm339.pdf",
+  "fields": [
+    {"name":"Pin reference","value":"LM339B, LM2901B, LM339, LM239, LM139, LM2901 Quad Differential Comparators, Rev. Z, p. 4"}
+  ],
+  "words": ["ic","smd","chip"]
+}

@@ -1,11 +1,14 @@
 {
   "schema": 1,
   "name": "Voltage regulator SOT-23",
-  "description": "Check the pin order (1 to 3) GND OUT IN",
+  "description": "AP7313 SOT23R order (1 to 3) GND OUT IN. The SA variant swaps 1 and 3.",
   "symbol": "regulator",
   "footprints": [
     {"name":"SOT-23","package":{"bodyAcross":[1.4,1.8],"bodyAlong":[2.8,3.1],"foot":[0.3,0.6],"height":[0.85,1.25],"kind":"small-outline","leadThickness":[0.08,0.2],"leadWidth":[0.3,0.5],"name":"SOT-23","pins":6,"pitch":0.95,"span":[2.6,3.0],"without":["2","4","6"]},"pins":[{"pads":["3"],"pin":"1"},{"pads":["1"],"pin":"2"},{"pads":["2"],"pin":"3"}]}
   ],
-  "dataSheet": "https://www.aosmd.com/sites/default/files/res/package/SOT23.pdf",
+  "dataSheet": "https://www.diodes.com/datasheet/download/AP7313.pdf",
+  "fields": [
+    {"name":"Pin reference","value":"Diodes AP7313, Rev. 2, p. 3"}
+  ],
   "words": ["smd","SOT23"]
 }

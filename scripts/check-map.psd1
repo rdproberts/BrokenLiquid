@@ -180,6 +180,7 @@
         @{ Files = '^src/(render|app)/'; Areas = 'view' }
         @{ Files = '^src/ui/(DocumentView|MainWindowBench)\.'; Areas = 'app' }
         @{ Files = '^src/ui/board/'; Areas = 'board' }
+        @{ Files = '^src/ui/electrical/MakeComponent\.'; Areas = 'electrical', 'board' }
         @{ Files = '^src/ui/electrical/WiringExchange\.'; Areas = 'electrical', 'board' }
         @{ Files = '^src/ui/electrical/HarnessViewCommand\.'; Areas = 'drawing', 'route' }
         @{ Files = '^src/ui/electrical/Route(Branches|Along)Window\.'; Areas = 'route' }

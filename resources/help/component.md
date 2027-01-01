@@ -1,0 +1,60 @@
+# Make a component
+
+Open a board, then open the [Symbol Editor](command:electrical.symbol). A component links the
+drawing you place in the circuit, the pads you solder to and a body for the 3D view.
+
+## Try a dual amplifier
+
+Use the D package in [TL07xx Low-Noise, FET-Input Operational Amplifiers](https://www.ti.com/lit/ds/symlink/tl072.pdf),
+revision W. Table 4-3 on page 5 covers the TL072. Check the package suffix before you start.
+
+1. Set Name and Title to **TL072D** and leave Prefix as **U**. Use a fresh name if you already have one.
+2. Choose **From pin table**, paste the lines below and check the column headings. Accept the table.
+
+```text
+Number,Name,Kind
+1,1OUT,output
+2,1IN-,input
+3,1IN+,input
+4,VCC-,power-input
+5,2IN+,input
+6,2IN-,input
+7,2OUT,output
+8,VCC+,power-input
+```
+
+3. Check both styles. Output 1 is on pin 1 and output 2 on pin 7. The supply pins are 4 and 8.
+4. Choose **Make component** under Symbol check, then **SOIC-8**. Confirm 1.27 mm pitch, a
+   3.81 to 3.98 mm body width and the pin 1 end against outline D0008A. Compare the lands too.
+   The normal solder allowance gives longer pads than the example on the next sheet.
+5. Enter the data sheet link and **Save**. In **Place Component** search for TL072D. Check
+   the footprint from above and the 3D body before placing it. Saving alone does not change a board.
+
+**Preview.** The shortcut matches pad numbers directly. It cannot infer a different pin order,
+shared pads or whether another package with eight leads fits. For other geometry use Footprint
+Editor and check its dimensions. A component marked as unbuilt still needs a physical check.
+
+## In a script
+
+This uses the same pin list and starter dimensions. Use a new name when experimenting.
+Saving again under an existing component name replaces that entry.
+
+```python
+import brokenliquid as bl
+
+pins = [("1", "1OUT", "output"), ("2", "1IN-", "input"), ("3", "1IN+", "input"),
+        ("4", "VCC-", "power-input"), ("5", "2IN+", "input"), ("6", "2IN-", "input"),
+        ("7", "2OUT", "output"), ("8", "VCC+", "power-input")]
+symbol = bl.symbol_from_pins("TL072D", pins)
+item = bl.LibraryPart("TL072D", symbol=symbol, value="TL072D",
+                      data_sheet="https://www.ti.com/lit/ds/symlink/tl072.pdf")
+item.add_footprint(package="SOIC-8")
+if not item.problems:
+    item.save()
+else:
+    print(item.problems)
+```
+
+For a connector, keep the order on the mating face separate from the top view of the
+board. Use `bl.Footprint` for individual contacts, and set `item.electrical` with the series,
+part number and matching housing before saving. Check every tail against its hole.

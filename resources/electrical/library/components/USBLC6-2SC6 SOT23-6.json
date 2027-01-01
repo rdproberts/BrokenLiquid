@@ -1,0 +1,15 @@
+{
+  "schema": 1,
+  "name": "USBLC6-2SC6 SOT23-6",
+  "description": "USB ESD protection, pair pads 1 and 6, 3 and 4, SOT23-6",
+  "value": "USBLC6-2SC6",
+  "symbol": "USBLC6-2SC6",
+  "footprints": [
+    {"name":"SOT23-6","package":{"bodyAcross":[1.5,1.75],"bodyAlong":[2.8,3.05],"foot":[0.3,0.6],"height":[0.9,1.45],"kind":"small-outline","leadThickness":[0.09,0.2],"leadWidth":[0.3,0.5],"name":"SOT23-6","pins":6,"pitch":0.95,"span":[2.6,3.0]}}
+  ],
+  "dataSheet": "https://www.st.com/resource/en/datasheet/usblc6-2.pdf",
+  "fields": [
+    {"name":"Pin reference","value":"USBLC6-2 Very low capacitance ESD protection, DS4260 Rev 7, p. 1"}
+  ],
+  "words": ["ic","smd","chip"]
+}

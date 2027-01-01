@@ -1,0 +1,19 @@
+{
+  "schema": 1,
+  "name": "VH-4",
+  "pads": [
+    {"at":[-5.94,0],"hole":1.65,"number":"1","paste":false,"shape":"rectangle","size":[2.25,2.25]},
+    {"at":[-1.98,0],"hole":1.65,"number":"2","paste":false,"shape":"circle","size":2.25},
+    {"at":[1.98,0],"hole":1.65,"number":"3","paste":false,"shape":"circle","size":2.25},
+    {"at":[5.94,0],"hole":1.65,"number":"4","paste":false,"shape":"circle","size":2.25}
+  ],
+  "prints": [
+    {"layer":"top-silkscreen","line":[[-8.29,4.1],[8.29,4.1]],"width":0.12},
+    {"layer":"top-silkscreen","line":[[8.29,4.1],[8.29,-5.2]],"width":0.12},
+    {"layer":"top-silkscreen","line":[[8.29,-5.2],[-8.29,-5.2]],"width":0.12},
+    {"layer":"top-silkscreen","line":[[-8.29,-5.2],[-8.29,4.1]],"width":0.12},
+    {"layer":"top-silkscreen","line":[[-5.94,4.1],[-5.94,4.1]],"width":0.4}
+  ],
+  "courtyard": [[-8.29,4.1],[8.29,4.1],[8.29,-5.2],[-8.29,-5.2]],
+  "pinOne": [-5.94,4.1]
+}

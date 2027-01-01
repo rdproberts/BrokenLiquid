@@ -1,0 +1,15 @@
+{
+  "schema": 1,
+  "name": "USB-A receptacle",
+  "description": "Vertical USB 2.0, check shell and tail fit",
+  "symbol": "USB-2",
+  "footprints": [
+    {"model":"USB-A.brep","name":"USB-A","pins":[{"pads":["5","6"],"pin":"5"}]}
+  ],
+  "dataSheet": "https://www.sameskydevices.com/product/resource/uj2-av-th.pdf",
+  "electrical": {"kind":"socket","series":"USB-A"},
+  "numbers": [
+    {"maker":"Same Sky","number":"UJ2-AV-1-TH"}
+  ],
+  "words": ["socket","through","hole"]
+}

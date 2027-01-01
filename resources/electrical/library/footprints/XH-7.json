@@ -1,0 +1,22 @@
+{
+  "schema": 1,
+  "name": "XH-7",
+  "pads": [
+    {"at":[-7.5,0],"hole":1,"number":"1","paste":false,"shape":"rectangle","size":[1.6,1.6]},
+    {"at":[-5,0],"hole":1,"number":"2","paste":false,"shape":"circle","size":1.6},
+    {"at":[-2.5,0],"hole":1,"number":"3","paste":false,"shape":"circle","size":1.6},
+    {"at":[0,0],"hole":1,"number":"4","paste":false,"shape":"circle","size":1.6},
+    {"at":[2.5,0],"hole":1,"number":"5","paste":false,"shape":"circle","size":1.6},
+    {"at":[5,0],"hole":1,"number":"6","paste":false,"shape":"circle","size":1.6},
+    {"at":[7.5,0],"hole":1,"number":"7","paste":false,"shape":"circle","size":1.6}
+  ],
+  "prints": [
+    {"layer":"top-silkscreen","line":[[-10.35,3.8],[10.35,3.8]],"width":0.12},
+    {"layer":"top-silkscreen","line":[[10.35,3.8],[10.35,-2.75]],"width":0.12},
+    {"layer":"top-silkscreen","line":[[10.35,-2.75],[-10.35,-2.75]],"width":0.12},
+    {"layer":"top-silkscreen","line":[[-10.35,-2.75],[-10.35,3.8]],"width":0.12},
+    {"layer":"top-silkscreen","line":[[-7.5,-2.75],[-7.5,-2.75]],"width":0.4}
+  ],
+  "courtyard": [[-10.35,3.8],[10.35,3.8],[10.35,-2.75],[-10.35,-2.75]],
+  "pinOne": [-7.5,-2.75]
+}

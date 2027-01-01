@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "name": "SOIC-14-SL",
+  "description": "14 pins, pitch 1.27 mm, body 3.90 × 8.65 mm",
+  "pads": [
+    {"at":[-2.7,3.81],"corner":0.15,"number":"1","shape":"rounded","size":[1.5,0.6]},
+    {"at":[-2.7,2.54],"corner":0.15,"number":"2","shape":"rounded","size":[1.5,0.6]},
+    {"at":[-2.7,1.27],"corner":0.15,"number":"3","shape":"rounded","size":[1.5,0.6]},
+    {"at":[-2.7,0],"corner":0.15,"number":"4","shape":"rounded","size":[1.5,0.6]},
+    {"at":[-2.7,-1.27],"corner":0.15,"number":"5","shape":"rounded","size":[1.5,0.6]},
+    {"at":[-2.7,-2.54],"corner":0.15,"number":"6","shape":"rounded","size":[1.5,0.6]},
+    {"at":[-2.7,-3.81],"corner":0.15,"number":"7","shape":"rounded","size":[1.5,0.6]},
+    {"at":[2.7,-3.81],"corner":0.15,"number":"8","shape":"rounded","size":[1.5,0.6]},
+    {"at":[2.7,-2.54],"corner":0.15,"number":"9","shape":"rounded","size":[1.5,0.6]},
+    {"at":[2.7,-1.27],"corner":0.15,"number":"10","shape":"rounded","size":[1.5,0.6]},
+    {"at":[2.7,0],"corner":0.15,"number":"11","shape":"rounded","size":[1.5,0.6]},
+    {"at":[2.7,1.27],"corner":0.15,"number":"12","shape":"rounded","size":[1.5,0.6]},
+    {"at":[2.7,2.54],"corner":0.15,"number":"13","shape":"rounded","size":[1.5,0.6]},
+    {"at":[2.7,3.81],"corner":0.15,"number":"14","shape":"rounded","size":[1.5,0.6]}
+  ],
+  "prints": [
+    {"layer":"top-silkscreen","line":[[-2.54,4.49],[-2.54,4.49]],"width":0.3},
+    {"layer":"top-silkscreen","line":[[-1.245,4.39],[1.245,4.39]],"width":0.12},
+    {"layer":"top-silkscreen","line":[[-1.245,-4.39],[1.245,-4.39]],"width":0.12},
+    {"layer":"top-notes","line":[[1.95,4.33],[1.95,-4.33]],"width":0.1},
+    {"layer":"top-notes","line":[[1.95,-4.33],[-1.95,-4.33]],"width":0.1},
+    {"layer":"top-notes","line":[[-1.95,-4.33],[-1.95,3.35]],"width":0.1},
+    {"layer":"top-notes","line":[[-1.95,3.35],[-0.97,4.33]],"width":0.1},
+    {"layer":"top-notes","line":[[-0.97,4.33],[1.95,4.33]],"width":0.1},
+    {"at":[0,5.42],"height":1,"layer":"top-silkscreen","text":"{reference}","width":0.15},
+    {"at":[0,0],"height":0.98,"layer":"top-notes","text":"{reference}","width":0.14625},
+    {"at":[0,-5.38],"height":1,"layer":"top-notes","text":"{value}","width":0.15}
+  ],
+  "body": {"height":1.75,"name":"SOIC-14-SL","offset":[0.0,0.0,0.0],"turn":[0.0,0.0,0.0]},
+  "courtyard": [[-3.85,-4.6],[3.85,-4.6],[3.85,4.6],[-3.85,4.6]],
+  "pinOne": [-2.54,4.49]
+}
