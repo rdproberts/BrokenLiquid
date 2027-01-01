@@ -65,6 +65,24 @@ struct Obstacles {
             }
         }
     }
+
+    Obstacles within(const Box2& area) const {
+        Obstacles out;
+        for (const Segment& s : lines) {
+            Box2 box;
+            box.add(s.a);
+            box.add(s.b);
+            if (box.overlaps(area)) {
+                out.lines.push_back(s);
+            }
+        }
+        for (const auto& label : labels) {
+            if (label.first.overlaps(area)) {
+                out.labels.push_back(label);
+            }
+        }
+        return out;
+    }
 };
 
 // --- Lanes ----------------------------------------------------------------------------------------------------
@@ -408,6 +426,108 @@ private:
     std::map<QUuid, P2> m_inside;
 };
 
+// --- Beside a harness --------------------------------------------------------------------------------------------
+
+// The runs of a harness go everywhere, so its dimensions have no lanes around the view: each lies beside its run, as near as it
+// can without crossing what is there. The shortest choose first.
+class Beside {
+public:
+    Beside(const DrawingModel& model, Sheet& sheet, const View& view, const std::vector<QUuid>& ids)
+        : m_model(model), m_sheet(sheet), m_view(view), m_style(styleFor(model.standard)), m_area(formatOf(model, sheet).area) {
+        const std::set<QUuid> wanted(ids.begin(), ids.end());
+        for (const View& v : sheet.views) {
+            m_obstacles.add(itemsOf(model, sheet, v));
+        }
+        for (Annotation& n : sheet.annotations) {
+            const auto line = wanted.contains(n.id) && n.view == view.id && n.state != AnnotationState::Dangling
+                                  ? lineOf(model, sheet, n, originOf(sheet, n) + n.place)
+                                  : std::nullopt;
+            if (line && sketch::length(line->b - line->a) > 1e-6) {
+                m_todo.emplace_back(&n, *line);
+            } else if (!wanted.contains(n.id)) {
+                m_obstacles.add(itemsOf(model, sheet, n));
+            }
+        }
+    }
+
+    void run() {
+        std::ranges::stable_sort(m_todo, {}, [](const auto& t) { return sketch::length(t.second.b - t.second.a); });
+        for (auto& [n, line] : m_todo) {
+            put(*n, line);
+            m_obstacles.add(itemsOf(m_model, m_sheet, *n));
+        }
+    }
+
+private:
+    void put(Annotation& n, const DimensionLine& line) const {
+        const double length = sketch::length(line.b - line.a);
+        const P2 along = (line.b - line.a) * (1.0 / length), across = sketch::perpendicular(along);
+        const P2 from = (line.a + line.b) * 0.5 - originOf(m_sheet, n);
+        const double outside = 0.5 * (length + line.width) + m_style.arrow + 1.0; // of the text when it does not fit
+        const bool fits = length > line.width + 2.0 * m_style.arrow;
+        const double inwards = sketch::dot(m_view.box().middle() - (line.a + line.b) * 0.5, across);
+        constexpr int steps = 16;
+        const double reach = m_style.first + 0.5 * m_style.lane * steps + line.width;
+        Box2 around;
+        around.add(line.a);
+        around.add(line.b);
+        const Obstacles nearby = m_obstacles.within(around.grown(reach));
+        double best = 1e300;
+        P2 place = n.place;
+        for (int step = 0; step < steps && 0.25 * step < best; ++step) {
+            for (const double side : {1.0, -1.0}) {
+                for (const double shift : {0.0, 1.0, -1.0}) {
+                    n.place = from + across * (side * (m_style.first + 0.5 * m_style.lane * step)) + along * (shift * (fits ? 0.2 * length : outside));
+                    double cost = 0.25 * step + (side * inwards > 1e-6 ? 0.1 : 0.0) + (shift != 0.0 ? 0.2 : 0.0);
+                    if (cost < best) {
+                        cost += meets(itemsOf(m_model, m_sheet, n), nearby, best - cost);
+                    }
+                    if (cost < best - 1e-9) {
+                        best = cost;
+                        place = n.place;
+                    }
+                }
+            }
+        }
+        n.place = place;
+    }
+
+    // A text on a line or on another text is worse than two lines that cross. No further than `limit`.
+    double meets(const std::vector<Item>& items, const Obstacles& nearby, double limit) const {
+        Obstacles own;
+        own.add(items);
+        double cost = 0.0;
+        for (const auto& [box, owner] : own.labels) {
+            const Box2 clear = box.grown(0.5);
+            cost += m_area.isEmpty() || (m_area.contains(P2{box.x0, box.y0}) && m_area.contains(P2{box.x1, box.y1})) ? 0.0 : 6.0;
+            for (size_t i = 0; i < nearby.lines.size() && cost < limit; ++i) {
+                cost += crosses(clear, nearby.lines[i].a, nearby.lines[i].b) ? 3.0 : 0.0;
+            }
+            for (const auto& [other, by] : nearby.labels) {
+                cost += clear.overlaps(other) ? 4.0 : 0.0;
+            }
+        }
+        for (size_t i = 0; i < own.lines.size() && cost < limit; ++i) {
+            const Segment& s = own.lines[i];
+            for (const Segment& o : nearby.lines) {
+                cost += crosses(s.a, s.b, o.a, o.b) ? 1.0 : 0.0;
+            }
+            for (const auto& [other, by] : nearby.labels) {
+                cost += crosses(other, s.a, s.b) ? 3.0 : 0.0;
+            }
+        }
+        return cost;
+    }
+
+    const DrawingModel& m_model;
+    Sheet& m_sheet;
+    const View& m_view;
+    Style m_style;
+    Box2 m_area;
+    Obstacles m_obstacles;
+    std::vector<std::pair<Annotation*, DimensionLine>> m_todo;
+};
+
 // --- Leaders -----------------------------------------------------------------------------------------------------
 
 class Leaders {
@@ -648,7 +768,13 @@ private:
 } // namespace
 
 void arrangeLinear(const DrawingModel& model, Sheet& sheet, const QUuid& view, const std::vector<QUuid>& ids) {
-    if (View* v = sheet.view(view); v && v->projection && !v->box().isEmpty()) {
+    View* v = sheet.view(view);
+    if (!v || !v->projection || v->box().isEmpty()) {
+        return;
+    }
+    if (v->kind == ViewKind::Harness) {
+        Beside(model, sheet, *v, ids).run();
+    } else {
         Lanes(model, sheet, *v).run(ids);
     }
 }

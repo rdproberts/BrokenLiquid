@@ -55,9 +55,11 @@ enum class ViewState {
 };
 
 struct HarnessPicture;
+struct HarnessEdits;
 struct HarnessOptions {
     QUuid feature, trunk;
     bool compact = false, single = false, reverse = false;
+    std::shared_ptr<const HarnessEdits> edits;
     bool operator==(const HarnessOptions&) const = default;
 };
 

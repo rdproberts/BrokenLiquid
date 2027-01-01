@@ -1,4 +1,5 @@
 #include "drawing/HarnessView.h"
+#include "drawing/HarnessArrange.h"
 
 #include "doc/Route.h"
 #include "drawing/Annotations.h"
@@ -96,6 +97,34 @@ HarnessDiagram harnessDiagram(const doc::Feature& feature, const doc::PartModel&
             return name;
         auto& flatNode = g.nodes[name];
         auto n = built.nodes.value(id);
+        if (!n.connection.isNull()) {
+            auto signature = key(n.connection) + "/" + n.pin.toStdString();
+            const auto link = std::ranges::find(part.external, n.link, &doc::ExternalReference::id);
+            if (link != part.external.end()) {
+                signature += "/" + key(link->source);
+                for (const auto& step : link->inside) signature += "/" + key(step.component);
+            }
+            out.identities[name] = signature;
+        } else {
+            // Junctions made again by a path search can change id. Identify
+            // one by the groups of wires meeting there when that is unique.
+            std::vector<std::string> groups;
+            for (const auto& segment : graph.segments) {
+                if (segment.nodes.empty() || (segment.nodes.front() != id && segment.nodes.back() != id)) continue;
+                std::vector<std::string> wires;
+                for (auto w : segment.wires) wires.push_back(key(w));
+                std::ranges::sort(wires);
+                std::string side;
+                for (auto& w : wires) side += w;
+                if (n.kind == doc::RouteNode::Kind::Free)
+                    side += segment.nodes.front() == id ? "/first" : "/last";
+                groups.push_back(side);
+            }
+            std::ranges::sort(groups);
+            auto& signature = out.identities[name];
+            signature = std::to_string(int(n.kind));
+            for (auto& side : groups) signature += "/" + side;
+        }
         using K = doc::RouteNode::Kind;
         QString caption;
         switch (n.kind) {
@@ -182,12 +211,31 @@ void layHarness(View& view, const DrawingModel& model, const Sheet& sheet, const
             v = {-v.y, v.x};
         return v;
     };
+    picture->trunk = diagram.graph.trunk;
     auto parts = groups(diagram.graph);
     if (parts.empty())
         refuse(QObject::tr("The harness has no runs to draw."));
     flat::Options options;
-    if (view.picture)
+    if (view.picture) {
         options.saved = view.picture->angles;
+        if (view.harness.compact && view.picture->basis.options.compact)
+            for (auto& [id, a] : options.saved) {
+                auto old = view.picture->runs.find(id);
+                auto next = diagram.graph.segments.find(id);
+                if (old != view.picture->runs.end() && next != diagram.graph.segments.end() &&
+                    old->second.length == next->second.length && old->second.drawn > 0)
+                    a.drawn = old->second.drawn;
+                else
+                    a.drawn.reset();
+            }
+    }
+    const auto edits = view.harness.edits;
+    if (edits)
+        for (auto& [id, branch] : edits->branches) options.saved[id] = branch;
+    const auto facing = [&](const std::string& id) {
+        if (!edits || !edits->rotations.contains(id)) return 0.;
+        return edits->rotations.at(id);
+    };
     options.gap = unit;
     if (view.harness.compact) {
         // Inside the border, above the title block and below the zone letters.
@@ -228,7 +276,23 @@ void layHarness(View& view, const DrawingModel& model, const Sheet& sheet, const
                 n.size = flat::Point(w, n.kind == flat::Node::Connector ? 5 : 3) * unit;
             }
         }
-        auto layout = flat::flatten(g, options);
+        auto clear = g;
+        for (auto& [id, n] : clear.nodes) {
+            const auto angle = facing(id);
+            const double co = std::abs(std::cos(angle)), si = std::abs(std::sin(angle));
+            n.size = flat::Point{n.size.x() * co + n.size.y() * si, n.size.y() * co + n.size.x() * si};
+        }
+        flat::Layout layout;
+        try {
+            layout = flat::flatten(clear, options);
+        } catch (const std::runtime_error&) {
+            // After a length change a neighbour may need room. Release
+            // automatic choices first, keeping the user's edits fixed.
+            auto retry = options;
+            retry.saved.clear();
+            if (edits) retry.saved = edits->branches;
+            layout = flat::flatten(clear, retry);
+        }
         picture->angles.insert(layout.arrangement.begin(), layout.arrangement.end());
         if (&g != &parts.front())
             y -= layout.high.y();
@@ -236,26 +300,56 @@ void layHarness(View& view, const DrawingModel& model, const Sheet& sheet, const
         std::map<std::string, QString> marks;
         for (auto& [id, n] : g.nodes) {
             auto c = at(layout.positions.at(id));
-            double x = n.size.x() / 2, h = n.size.y() / 2;
+            const auto& box = clear.nodes.at(id).size;
+            double x = box.x() / 2, h = box.y() / 2;
+            auto& node = picture->nodes[id];
+            node.at = c;
+            node.kind = n.kind;
+            if (diagram.identities.contains(id)) node.identity = diagram.identities.at(id);
             if (view.turns % 2)
                 std::swap(x, h);
             reserved.push_back({c.x - x, c.y - h, c.x + x, c.y + h});
         }
         for (auto& s : layout.lines) {
             auto& edge = g.segments.at(s.segment);
-            auto a = at(s.points.front()), b = at(s.points.back());
             std::string id = s.segment;
             bool split = s.to.empty();
+            const bool reverse = s.from != edge.from;
             if (split)
                 id += "/cut/" + s.from;
-            else if (s.from != edge.from)
-                std::swap(a, b);
-            auto normal = sketch::perpendicular(sketch::normalized(b - a));
-            double half = view.harness.single ? 0 : edge.diameter / 2;
-            auto shift = normal * half;
-            line(id, a + shift, b + shift, s.length);
-            if (half > 0)
-                line(id + "/side", a - shift, b - shift, s.length);
+            else if (reverse)
+                std::ranges::reverse(s.points);
+            auto& run = picture->runs[s.segment];
+            run.from = edge.from;
+            run.to = edge.to;
+            run.length = edge.length;
+            run.reverse = reverse;
+            const double half = view.harness.single ? 0 : edge.diameter / 2;
+            P2 normal, b, caption, join;
+            if (s.points.size() == 3 && half > 0) {
+                const auto u = sketch::perpendicular(sketch::normalized(at(s.points[1]) - at(s.points[0])));
+                const auto v = sketch::perpendicular(sketch::normalized(at(s.points[2]) - at(s.points[1])));
+                join = (u + v) * (half / std::max(1e-6, 1 + sketch::dot(u, v)));
+            }
+            double longest = 0;
+            for (size_t k = 1; k < s.points.size(); ++k) {
+                const auto a = at(s.points[k-1]);
+                b = at(s.points[k]);
+                const auto leg = sketch::length(b - a);
+                run.drawn += leg;
+                const auto perpendicular = sketch::perpendicular(sketch::normalized(b - a));
+                if (leg > longest) {
+                    longest = leg;
+                    caption = (a + b) * .5;
+                    normal = perpendicular;
+                }
+                auto shift = perpendicular * half;
+                const auto name = k == 1 ? id : id + "/leg";
+                const auto left = k == 1 ? shift : join;
+                const auto right = k+1 == s.points.size() ? shift : join;
+                line(name, a + left, b + right, s.length);
+                if (half > 0) line(name + "/side", a - left, b - right, s.length);
+            }
             if (split) {
                 auto& mark = marks[s.segment];
                 if (mark.isEmpty())
@@ -264,12 +358,16 @@ void layHarness(View& view, const DrawingModel& model, const Sheet& sheet, const
                 label(b, mark, normal, half);
             }
             if (view.harness.compact)
-                label((a + b) * .5, written(s.length, model), normal, half);
+                label(caption, written(s.length, model), normal, half);
         }
         for (auto& [id, n] : g.nodes) {
             auto c = at(layout.positions.at(id));
             auto side = [&](int i, P2 a, P2 b) {
-                line("node/" + id + "/" + std::to_string(i), c + rotate(a), c + rotate(b));
+                const auto turned = [&](P2 v) {
+                    auto angle = facing(id);
+                    return rotate({v.x * std::cos(angle) - v.y * std::sin(angle), v.y * std::cos(angle) + v.x * std::sin(angle)});
+                };
+                line("node/" + id + "/" + std::to_string(i), c + turned(a), c + turned(b));
             };
             double x = n.size.x() / 2, h = n.size.y() / 2;
             if (n.kind == flat::Node::Junction || n.kind == flat::Node::Free) {
@@ -301,6 +399,7 @@ void layHarness(View& view, const DrawingModel& model, const Sheet& sheet, const
     auto offset = picture->origin * -1;
     for (auto& l : output->lines)
         l.curve = l.curve.placed(1, offset);
+    for (auto& [id, node] : picture->nodes) node.at = node.at + offset;
     for (auto& text : picture->labels)
         text.at = text.at + offset;
     output->box = output->box.moved(offset);
@@ -327,6 +426,7 @@ void rebuildHarness(View& view, const DrawingModel& model, const Sheet& sheet) {
         if (!f)
             refuse(QObject::tr("The route is gone. Choose a route in the harness part."));
         auto diagram = harnessDiagram(*f, *view.part, view.harness);
+        if (view.picture) keepHarnessNames(diagram, *view.picture);
         auto old = view.picture ? view.picture->modified : 0;
         layHarness(view, model, sheet, diagram);
         auto picture = std::make_shared<HarnessPicture>(*view.picture);
@@ -348,15 +448,18 @@ void rebuildHarness(View& view, const DrawingModel& model, const Sheet& sheet) {
 }
 
 json pictureJson(const HarnessPicture& p) {
-    json j{{"origin", {p.origin.x, p.origin.y}}, {"modified", p.modified}};
+    json j{{"origin", {p.origin.x, p.origin.y}}, {"modified", p.modified}, {"trunk", p.trunk}};
     for (auto& l : p.lines)
         j["lines"].push_back({l.name, l.length});
     for (auto& t : p.labels)
         j["labels"].push_back({t.at.x, t.at.y, t.text.toStdString()});
+    for (auto& [id, n] : p.nodes) j["nodes"][id] = {n.at.x, n.at.y, int(n.kind), n.identity};
+    for (auto& [id, r] : p.runs) j["runs"][id] = {r.from, r.to, r.length, r.drawn, r.reverse};
     for (auto& [name, a] : p.angles) {
         json angle{a.angle};
         if (a.other)
             angle.push_back(*a.other);
+        if (a.bend) j["bends"][name] = {a.bend->fraction, a.bend->turn};
         j["angles"][name] = angle;
     }
     return j;
@@ -365,6 +468,7 @@ std::shared_ptr<const HarnessPicture> readPicture(const json& j, size_t lines) {
     auto p = std::make_shared<HarnessPicture>();
     p->origin = {j.at("origin").at(0), j.at("origin").at(1)};
     p->modified = j.at("modified");
+    if (j.contains("trunk")) j.at("trunk").get_to(p->trunk);
     for (auto& l : j.at("lines"))
         p->lines.push_back({l.at(0).get<std::string>(), l.at(1)});
     if (lines != p->lines.size())
@@ -372,12 +476,28 @@ std::shared_ptr<const HarnessPicture> readPicture(const json& j, size_t lines) {
     if (j.contains("labels"))
         for (auto& t : j.at("labels"))
             p->labels.push_back({{t.at(0), t.at(1)}, QString::fromStdString(t.at(2).get<std::string>())});
+    if (j.contains("nodes"))
+        for (auto& [id, n] : j.at("nodes").items()) {
+            const auto kind = n.at(2).get<int>();
+            if (kind < 0 || kind > flat::Node::Free) throw std::runtime_error("Check the saved node kind.");
+            p->nodes[id] = {{n.at(0), n.at(1)}, flat::Node::Kind(kind), n.at(3).get<std::string>()};
+        }
+    if (j.contains("runs"))
+        for (auto& [id, r] : j.at("runs").items())
+            p->runs[id] = {r.at(0).get<std::string>(), r.at(1).get<std::string>(), r.at(2), r.at(3), r.at(4)};
     for (auto& [name, entry] : j.at("angles").items()) {
         auto& a = p->angles[name];
         a.angle = entry.at(0);
+        if (j.contains("bends") && j.at("bends").contains(name)) {
+            auto& bend = j.at("bends").at(name);
+            a.bend = flat::Bend{bend.at(0), bend.at(1)};
+        }
         if (entry.size() > 1)
             a.other = entry.at(1).get<double>();
     }
+    for (const auto& [id, r] : p->runs)
+        if (!p->nodes.contains(r.from) || !p->nodes.contains(r.to) || !p->angles.contains(id) || r.length <= 0 || r.drawn <= 0)
+            throw std::runtime_error("Check the ends and lengths of the saved harness runs.");
     return p;
 }
 } // namespace bl::drawing

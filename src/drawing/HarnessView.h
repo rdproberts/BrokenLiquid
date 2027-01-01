@@ -6,7 +6,25 @@
 #include <nlohmann/json_fwd.hpp>
 
 namespace bl::drawing {
+struct HarnessEdits {
+    std::map<std::string, route::flat::Arrangement> branches;
+    std::map<std::string, double> rotations;
+};
+
 struct HarnessPicture {
+    struct Run {
+        std::string from, to;
+        double length = 0, drawn = 0;
+        bool reverse = false; // laid out from to towards from
+    };
+    struct Node {
+        P2 at;
+        route::flat::Node::Kind kind;
+        std::string identity;
+    };
+    std::map<std::string, Run> runs;
+    std::vector<std::string> trunk;
+    std::map<std::string, Node> nodes;
     struct Line {
         std::string name;
         double length; // original length, also for a shortened run
@@ -35,6 +53,7 @@ struct HarnessPicture {
 struct HarnessDiagram {
     route::flat::Harness graph;
     std::map<std::string, QString> names;
+    std::map<std::string, std::string> identities;
     QString warning;
 };
 

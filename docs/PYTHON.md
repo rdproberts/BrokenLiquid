@@ -934,6 +934,8 @@ A view on a sheet.
 - `explode_lines`: How many explode lines it draws.
 - `exploded`: The name of the exploded view of the assembly it shows, or None.
 - `harness_lines`: Persistent segment and node line names for dimension() in a harness view.
+- `harness_nodes`: Harness node ids, kinds, centres in sheet mm and connector turns in degrees.
+- `harness_runs`: Runs by id with node ids, model length and drawn length on paper in mm.
 - `kind`: "model", "projected", "section" or "detail".
 - `label`: The letter of a section or detail.
 - `message`: What is wrong, if something is.
@@ -941,9 +943,11 @@ A view on a sheet.
 - `parent`: The view it was made from, or None.
 - `position` (can be set): Where the model's origin is: mm from the sheet's lower left corner.
 - `scale`: 0.5 is 1:2.
+- `arrange_harness(action, id="", *, angle=0.0, fraction=0.5, at: tuple[float, float] | None=None, snap=True)`: Turn a run to an angle, bend it by an angle at a fraction, flip siblings or arrange again (again without id resets all). Use move on a node with at=(x,y) in sheet mm or rotate on a connector. Angles in degrees snap to 15 degree steps or other runs unless snap=False.
 - `delete()`
 - `detail(center: tuple[float, float], radius, at=None, *, label="", scale=None) -> View`: Shows the circle round a place of this view larger, twice its scale if none is given.
 - `dimension(first, second=None, type="", at=None, *, text="", prefix="", suffix="", tolerance=None, decimals=None) -> Annotation`: Adds a dimension of an edge or a round face, or between two of them or points (x, y, z) of the model: a corner, the middle of an edge or the centre of a round one. The type follows from them, or is "horizontal", "vertical", "aligned", "angle", "radius", "diameter", "ordinate_x", "ordinate_y" or "chamfer". `at`: where its text goes on the sheet. `text` stands instead of the measured one, with <DIM> for it. tolerance: 0.1, (0.2, -0.1), (0.2, -0.1, "limits") or "reference".
+- `dimension_harness(first="", second="", *, tolerance=0.0, overall=True) -> list[Annotation]`: Dimension the route between two node ids, or all runs and optionally the longest span in each group. Return the new aligned dimensions, with a symmetric tolerance in mm. What has one already gets no second one, but without node ids all of them are placed again, clear of the runs and of one another.
 - `place_of(point: typing.Annotated[list[float], "FixedSize(3)"]) -> tuple[float, float]`: Where the view shows a point of the model, in the view's own millimetres, as section and detail take them.
 - `projected(side, at=None, *, hidden_lines=None) -> View`: The model seen from the side: "left", "right", "above" or "below" says where the new view goes.
 - `section(start: tuple[float, float], end: tuple[float, float], at=None, *, label="", scale=None, cut_all=False) -> View`: Cuts the model along a line across this view and shows the cut. The line is given in the view's own millimetres from the model's origin (see place_of); what lies to its left, going from start to end, is taken away. Screws, nuts, washers, pins and shafts of an assembly stay whole where the cut runs along them, unless cut_all. `at`: the middle of the new view on the sheet, beside this one if left out.

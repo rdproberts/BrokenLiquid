@@ -40,6 +40,7 @@ struct Arrangement {
     double angle = 0;
     std::optional<Bend> bend;
     std::optional<double> other;
+    std::optional<double> drawn; // chosen length on a compact diagram, in view coordinates
 };
 
 struct Options {
