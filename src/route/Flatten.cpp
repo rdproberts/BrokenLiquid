@@ -309,7 +309,9 @@ Layout flatten(const Harness& graph, const Options& options) {
             const auto& step = steps[i];
             const double length = step.edge->length;
             const double drawn = factor > 0 ? std::log1p(factor * length) / factor : length;
-            search.lengths[i] = drawn / (step.cut ? 2 : 1);
+            const auto held = options.page && step.held ? step.held->drawn : std::nullopt;
+            require(!held || (std::isfinite(*held) && *held > 0), "Choose a positive diagram length.");
+            search.lengths[i] = held.value_or(drawn) / (step.cut ? 2 : 1);
         }
         search.attempts = 0;
         if (search.place(1, first.bounds) < 0) return search.result(root);

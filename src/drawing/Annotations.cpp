@@ -1,5 +1,6 @@
 #include "drawing/Annotations.h"
 #include "drawing/HarnessView.h"
+#include "drawing/HarnessArrange.h"
 #include "drawing/HoleTable.h"
 
 #include "doc/HoleTables.h"
@@ -230,6 +231,13 @@ AnchorGeometry geometryOf(const View& view, const Anchor& anchor) {
         case Anchor::Kind::None: break;
         case Anchor::Kind::Harness:
             if (view.picture) {
+                if (anchor.harnessLine.starts_with("centre/")) {
+                    auto it = view.picture->nodes.find(anchor.harnessLine.substr(7));
+                    if (it == view.picture->nodes.end()) break;
+                    g.status = kernel::RefStatus::Exact;
+                    g.point = it->second.at;
+                    break;
+                }
                 const auto& names = view.picture->lines;
                 auto it = std::ranges::find(names, anchor.harnessLine, &HarnessPicture::Line::name);
                 if (it == names.end()) break;
@@ -394,7 +402,12 @@ std::optional<Span> spanOf(const View& view, const Annotation& n, const AnchorGe
     s.value = std::abs(sketch::dot(s.b - s.a, s.along));
     if (n.dimension == DimensionType::Aligned) {
         // Seen at an angle (an isometric view), the true length.
-        if (!b && a.length > 0.0) {
+        if (view.picture && b && n.anchors[0].harnessLine.starts_with("centre/") &&
+            n.anchors[1].harnessLine.starts_with("centre/")) {
+            auto length = harnessDistance(*view.picture, n.anchors[0].harnessLine.substr(7), n.anchors[1].harnessLine.substr(7));
+            if (!length) return std::nullopt;
+            s.value = *length;
+        } else if (!b && a.length > 0.0) {
             s.value = a.length;
         } else if (b && a.point3 && b->point3 && !isLine(a) && !isLine(*b)) {
             s.value = a.point3->Distance(*b->point3);

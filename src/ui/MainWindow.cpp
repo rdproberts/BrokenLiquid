@@ -4318,6 +4318,10 @@ void MainWindow::runDemo(const QString& demo) {
         runScriptDemo(QStringLiteral("python-file:") + QFileInfo("tests/electrical/auto_route.py").absoluteFilePath());
         return;
     }
+    if (demo.startsWith(QLatin1String("harness-arrange"))) {
+        runHarnessDemo(demo);
+        return;
+    }
     if (demo == QLatin1String("harness-view")) {
         runScriptDemo(QStringLiteral("python-file:") + QFileInfo("tests/electrical/harness_view.py").absoluteFilePath());
         return;
@@ -6613,7 +6617,7 @@ void MainWindow::runSmokeTest(const QString& pngPath, const QString& requested) 
             if (demo.startsWith(QLatin1String("python-accept-")) || demo.startsWith(QLatin1String("controller-")) ||
                 demo == QLatin1String("harness-from-table") || demo.startsWith(QLatin1String("board-3d")) ||
                 demo.startsWith(QLatin1String("hand-routing")) || demo.startsWith(QLatin1String("board-marks")) ||
-                demo.startsWith(QLatin1String("moving-cable"))) {
+                demo.startsWith(QLatin1String("moving-cable")) || demo.startsWith(QLatin1String("harness-arrange"))) {
                 runDemo(demo);
             } else {
                 QTimer::singleShot(settle, this, [this, demo] { runDemo(demo); });

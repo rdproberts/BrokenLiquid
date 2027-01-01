@@ -453,6 +453,24 @@ add("route.shape", "Refit 200 smooth wires through ten clips after a clip moves"
     r.time([&] { paths = trial::harness(true); });
     r.check(trial::movedCleanly(paths, before), "A wire missed the moved clip or bent too tightly");
 });
+add("route.harness-arrange", "Lay out forty connectors and place the dimensions of all runs", [](Run& r) {
+    drawing::HarnessDiagram graph{trial::loom(4)};
+    drawing::DrawingModel model;
+    drawing::Sheet& sheet = model.sheets.emplace_back();
+    drawing::View& view = sheet.views.emplace_back();
+    view.kind = drawing::ViewKind::Harness;
+    view.harness.single = true;
+    view.part = std::make_shared<doc::PartModel>();
+    drawing::layHarness(view, model, sheet, graph);
+    r.time([&] {
+        drawing::arrangeHarness(view, {drawing::HarnessAction::Again, {}});
+        drawing::layHarness(view, model, sheet, graph);
+        sheet.annotations = drawing::harnessDimensions(view, {}, {}, 2, true);
+        drawing::resolveAnnotations(model, sheet);
+        drawing::arrange(model, sheet, drawing::lengthsOf(sheet, view.id));
+    });
+    r.check(sheet.annotations.size() == graph.graph.segments.size() + 1, "A run or the overall length is missing");
+});
 add("route.harnessView", "Make a full-size harness view of forty connectors", [](Run& r) {
     drawing::HarnessDiagram graph{trial::loom(4)};
     drawing::View view;

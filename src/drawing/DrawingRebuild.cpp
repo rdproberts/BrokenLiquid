@@ -1,4 +1,5 @@
 #include "drawing/DrawingRebuild.h"
+#include "drawing/HarnessArrange.h"
 #include "drawing/HarnessView.h"
 #include "drawing/WholeParts.h"
 
@@ -187,7 +188,11 @@ void refresh(DrawingModel& model) {
                 continue;
             }
             if (v.kind == ViewKind::Harness) {
+                const auto before = v.picture;
                 rebuildHarness(v, model, sheet);
+                if (before && v.picture && v.picture != before) {
+                    turnDimensions(sheet, v.id, *before, *v.picture);
+                }
                 continue;
             }
             if (v.flatPattern && !v.part->flat) {

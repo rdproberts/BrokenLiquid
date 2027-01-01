@@ -1,5 +1,6 @@
 #include "drawing/DrawingFile.h"
 #include "drawing/HarnessView.h"
+#include "drawing/HarnessArrange.h"
 
 #include "bl/Version.h"
 #include "doc/Archive.h"
@@ -216,6 +217,7 @@ json viewJson(const View& v, const QDir& folder) {
         j["compact"] = v.harness.compact;
         j["single"] = v.harness.single;
         j["reverse"] = v.harness.reverse;
+        if (v.harness.edits) j["arranged"] = editsJson(*v.harness.edits);
         [[fallthrough]];
     case ViewKind::Model: {
         const QString absolute = QDir::cleanPath(QFileInfo(v.file).absoluteFilePath());
@@ -288,6 +290,7 @@ View viewFrom(const json& j, const QDir& folder) {
     if (v.kind == ViewKind::Harness)
         v.harness = {uuid(j, "route"), uuid(j, "trunk"), j.value("compact", false), j.value("single", false),
                      j.value("reverse", false)};
+    if (v.kind == ViewKind::Harness && j.contains("arranged")) v.harness.edits = readEdits(j.at("arranged"));
     if (v.hasSource()) {
         // The path next to the drawing first (the folder moved together), then where it was.
         const QString relative = QDir::cleanPath(folder.absoluteFilePath(qstr(j, "file")));

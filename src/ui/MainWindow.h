@@ -432,6 +432,7 @@ private:
     void deleteTracks(bool whole);
     void runRouteDemo(const QString& demo);
     void runMarkDemo(const QString& demo);
+    void runHarnessDemo(const QString& demo);
     void registerUpdate(); // these are in board/UpdateWindow.cpp
     void updateFromSchematic(bool onlyLook = false);
     void updateLayoutState();

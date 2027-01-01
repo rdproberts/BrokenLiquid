@@ -7,6 +7,7 @@
 #include "drawing/AutoDrawing.h"
 #include "drawing/DrawingRebuild.h"
 #include "drawing/HarnessView.h"
+#include "drawing/HarnessArrange.h"
 #include "doc/Route.h"
 #include "drawing/Output.h"
 
@@ -168,6 +169,62 @@ void change(const PyDrawing& d, const QString& what, const std::function<void(dr
             }
             return true;
         });
+}
+
+const drawing::HarnessPicture& harnessPicture(const PyView& v) {
+    if (!v.get().picture || !v.get().projection)
+        throw Error("Choose a harness view with a layout.");
+    return *v.get().picture;
+}
+
+void rearrange(const PyView& v, const std::string& action, const std::string& id, double angle,
+               double fraction, const std::optional<std::pair<double, double>>& target, bool snap) {
+    using Action = drawing::HarnessAction;
+    static const std::map<std::string, Action> actions{{"turn", Action::Turn}, {"move", Action::Move},
+        {"rotate", Action::Rotate}, {"bend", Action::Bend}, {"flip", Action::Flip}, {"again", Action::Again}};
+    if (!actions.contains(action)) throw Error("Choose turn, move, bend, rotate, flip or again.");
+    harnessPicture(v);
+    drawing::HarnessEdit edit{actions.at(action), id, finite(angle, "Angle"), finite(fraction, "Fraction")};
+    if (target) edit.target = drawing::P2{finite(target->first, "X"), finite(target->second, "Y")};
+    edit.snap = snap;
+    change(v.drawing, QStringLiteral("Arrange Harness"), [&](drawing::DrawingModel& m) {
+        try {
+            drawing::arrangeHarness(*m.sheetOf(v.id)->view(v.id), edit);
+        } catch (const std::exception& e) {
+            throw Error(e.what());
+        }
+    }, [&](const drawing::DrawingModel& m) {
+        const auto& view = *m.sheetOf(v.id)->view(v.id);
+        if (!view.projection) fail(view.message);
+    });
+}
+
+std::vector<PyAnnotation> dimensionHarness(const PyView& v, const std::string& first, const std::string& second,
+                                            double tolerance, bool overall) {
+    harnessPicture(v);
+    std::vector<PyAnnotation> out;
+    change(v.drawing, QStringLiteral("Dimension Harness"), [&](drawing::DrawingModel& m) {
+        auto& s = *m.sheetOf(v.id);
+        std::vector<QUuid> ids;
+        try {
+            for (auto& n : drawing::harnessDimensions(*s.view(v.id), first, second, tolerance, overall, s.annotations)) {
+                out.push_back({v.drawing, n.id});
+                ids.push_back(n.id);
+                s.annotations.push_back(n);
+            }
+        } catch (const std::exception& e) {
+            throw Error(e.what());
+        }
+        drawing::resolveAnnotations(m, s);
+        if (first.empty() && second.empty()) ids = drawing::lengthsOf(s, v.id);
+        drawing::arrange(m, s, ids);
+    }, [&](const drawing::DrawingModel& m) {
+        for (auto& item : out) {
+            auto& a = *m.sheetOf(item.id)->annotation(item.id);
+            if (a.state == drawing::AnnotationState::Dangling) fail(a.message);
+        }
+    });
+    return out;
 }
 
 // A place on the sheet from a script.
@@ -681,6 +738,35 @@ void defineDrawing(py::module_& m) {
             },
             "Part configuration name. An empty string follows the part's active configuration.")
         .def_property_readonly("name", [](const PyView& v) { return u8(v.get().name); })
+        .def_property_readonly("harness_nodes", [](const PyView& v) {
+            py::list out;
+            static const char* kinds[] = {"connector", "clip", "junction", "splice", "free"};
+            for (auto& [id, n] : harnessPicture(v).nodes) {
+                const auto p = v.get().toSheet(n.at);
+                const auto& edits = v.get().harness.edits;
+                const auto rotation = edits && edits->rotations.contains(id) ? edits->rotations.at(id) : 0.;
+                out.append(py::dict("id"_a = id, "kind"_a = kinds[n.kind], "at"_a = py::make_tuple(p.x, p.y),
+                                    "angle"_a = rotation * 180 / std::numbers::pi));
+            }
+            return out;
+        }, "Harness node ids, kinds, centres in sheet mm and connector turns in degrees.")
+        .def_property_readonly("harness_runs", [](const PyView& v) {
+            py::list out;
+            for (auto& [id, r] : harnessPicture(v).runs)
+                out.append(py::dict("id"_a = id, "parent"_a = r.reverse ? r.to : r.from, "child"_a = r.reverse ? r.from : r.to,
+                                    "length"_a = r.length, "drawn"_a = r.drawn * v.get().drawnScale));
+            return out;
+        }, "Runs by id with node ids, model length and drawn length on paper in mm.")
+        .def("arrange_harness", &rearrange, "action"_a, "id"_a = "", py::kw_only(), "angle"_a = 0.,
+             "fraction"_a=.5, "at"_a = py::none(), "snap"_a = true,
+             "Turn a run to an angle, bend it by an angle at a fraction, flip siblings or arrange again "
+             "(again without id resets all). Use move on a node with at=(x,y) in sheet mm or rotate on a "
+             "connector. Angles in degrees snap to 15 degree steps or other runs unless snap=False.")
+        .def("dimension_harness", &dimensionHarness, "first"_a = "", "second"_a = "", py::kw_only(),
+             "tolerance"_a = 0., "overall"_a = true,
+             "Dimension the route between two node ids, or all runs and optionally the longest span in "
+             "each group. Return the new aligned dimensions, with a symmetric tolerance in mm. What has one already gets no "
+             "second one, but without node ids all of them are placed again, clear of the runs and of one another.")
         .def_property_readonly("harness_lines", [](const PyView& v) {
             std::vector<std::string> names;
             if (auto picture = v.get().picture)

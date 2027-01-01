@@ -215,6 +215,7 @@ add_library(bl_drawing STATIC
     drawing/DrawingModel.cpp    drawing/DrawingModel.h
     drawing/SheetFormat.h
     drawing/HarnessView.cpp     drawing/HarnessView.h
+    drawing/HarnessArrange.cpp  drawing/HarnessArrange.h
     drawing/DrawingRebuild.cpp  drawing/DrawingRebuild.h
     drawing/LineWork.cpp        drawing/LineWork.h
     drawing/Output.cpp          drawing/Output.h
