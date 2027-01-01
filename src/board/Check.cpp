@@ -352,7 +352,15 @@ struct Check::State {
     }
     std::vector<Item> itemsOf(const Drawing& d) const {
         std::vector<Item> all;
-        addPrint(all, d.print, {Piece::Kind::Drawing, d.id});
+        if (d.negative) return all;
+        if (d.freeRing) {
+            auto dot = std::get<PrintLine>(d.print.shape);
+            dot.width += 2 * d.freeRing;
+            addPrint(all, {d.print.layer, dot}, {Piece::Kind::Drawing, d.id});
+            addPrint(all, {{LayerKind::Mask, d.print.layer.bottom}, dot}, {Piece::Kind::Drawing, d.id});
+        } else {
+            addPrint(all, d.print, {Piece::Kind::Drawing, d.id});
+        }
         return all;
     }
     std::vector<Item> itemsOf(const Placement& p) const {

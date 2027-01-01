@@ -40,6 +40,7 @@ public:
     bool contains(Point point) const; // includes the boundary
     double distance(const Area& other) const; // nm, infinity for the empty set
 
+    Area moved(Point by) const; // much quicker than making it again
     Area joined(const Area& other) const;
     Area subtract(const Area& other) const;
     Area subtract(std::span<const Area> others) const; // which may overlap: quicker than joining them first

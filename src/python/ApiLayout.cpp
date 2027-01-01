@@ -255,6 +255,7 @@ void defineLayout(py::module_& m, py::class_<PyBoard, PyDocument>& board) {
 
     defineCopper(m, board);
     defineLayoutUpdate(m, board);
+    defineMarks(m, board);
 
     board.def_property_readonly("footprints", [](const PyBoard& b) {
              std::vector<std::string> names;

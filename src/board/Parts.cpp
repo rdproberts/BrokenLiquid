@@ -72,7 +72,7 @@ std::vector<Print> Parts::prints(const Placement& placement) const {
     if (const Footprint* f = footprint(placement)) {
         const TakenPart* taken = placement.taken.get();
         const Component* c = taken ? nullptr : component(placement.component);
-        for (const Print& print : f->prints) {
+        const auto append = [&](const Print& print) {
             Print on = placement.place.apply(print, static_cast<int>(m_design.layout.stack.copper.size()));
             if (auto* words = std::get_if<PrintText>(&on.shape); words && words->text.contains(QLatin1Char('{'))) {
                 words->text.replace(QLatin1String("{reference}"), taken ? taken->reference : referenceOf(m_design.circuit, *c, placement.path));
@@ -84,7 +84,16 @@ std::vector<Print> Parts::prints(const Placement& placement) const {
                 }
             }
             all.push_back(std::move(on));
+        };
+        for (const Print& print : f->prints) {
+            if (const auto* label = std::get_if<PrintText>(&print.shape)) {
+                if (placement.referenceText && label->text == "{reference}") continue;
+                if (placement.valueText && label->text == "{value}") continue;
+            }
+            append(print);
         }
+        for (const auto* label : {&placement.referenceText, &placement.valueText})
+            if (*label) append({{LayerKind::Silkscreen}, **label});
     }
     return all;
 }

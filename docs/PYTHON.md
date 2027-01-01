@@ -976,6 +976,7 @@ A circuit board document. A preview: its file format may still change.
 - `holes`: The holes in the outline, in the order they were drawn.
 - `keep_outs`
 - `list_not_fitted` (can be set): Whether the parts list has the parts that are not fitted, in rows of their own at the end.
+- `marks`: The texts, logos and other drawings on the board.
 - `nets`: What is connected with what, by name.
 - `open_connections`: What still has to be joined: the shortest lines that would close every net, between placed components. Copper areas that are not filled, or out of date, join nothing: see fill_copper().
 - `open_pins`: Pins with nothing on them that are not marked with no_connect(): a list of (reference, pin number).
@@ -998,16 +999,22 @@ A circuit board document. A preview: its file format may still change.
 - `waiting`: The components that are not on the board yet, by reference.
 - `add_footprint(footprint: dict) -> str`: Takes a footprint into the board, in place of one with its name, and returns the name. footprint: a dictionary like a footprint file, with "name" and "pads"; each pad has a "number", a "shape" (circle, rectangle, rounded, obround or polygon), "at" and "size" in mm (of a circle one number, its diameter), and may have "angle", "hole" and "corner".
 - `add_keep_out(outline=None, *, name="", tracks=True, vias=True, areas=True, parts=True, side='both', layers: list[str] | None=None, height=0.0) -> BoardKeepOut`: Adds a keep-out with its lines from anything set_outline() takes, and what it keeps out there. With height, parts up to that many mm may stand there: for a height limit alone give tracks=False, vias=False, areas=False. layers: for only some of copper_layers.
+- `add_logo(file, at, width, *, layer='top-silkscreen', angle=0.0, negative=False, minimum=None) -> tuple[BoardMark, float, str]`: Puts a logo on the board: closed shapes from an SVG or DXF file, or what is dark in a picture, made `width` mm wide. Returns the mark, about how thin its thinnest line is, and a warning, empty when that is not less than `minimum`, or than the rules of the board ask for.
 - `add_page(name="") -> BoardPage`: Adds an empty page at the end, with the paper of the one before it.
+- `add_text(text, at, *, layer='top-silkscreen', height=1.0, thickness=0.15, angle=0.0, font='stroke', negative=False) -> BoardMark`: Puts a text on a layer of the board, with its middle at (x, y). It is mirrored by itself on the bottom. `font`: "stroke" for letters drawn with a pen `thickness` wide, or the name of a font of this computer. {name}, {revision}, {date} and {layer} in it fill themselves in. `negative`: on copper, it is cut out of the copper areas.
+- `alignment_marks(points: list, diameter, ring, *, bottom=False)`: Puts three alignment marks on one side: round copper with a ring round it that is free of copper and mask.
 - `area(net | None, outline=None, *, layer='top-copper', from_edge=None, cuts: list[object]=[], distance=0.0, narrowest=0.2, pads='spokes', holes='spokes', vias='solid', spokes=4, spoke_width=0.3, spoke_gap=0.3, spoke_angle=0.0, fewest_spokes=2, islands='remove', order=0) -> BoardArea`: Adds an area of copper to a layer. Either outline: its corners (x, y) in mm, where a corner given as ((x, y), (x, y)) begins an arc that goes through the second place; or from_edge: it goes along with the edge of the board, that far inside it. cuts: outlines of pieces to leave free. The rest are the properties of BoardArea with these names. Call fill_copper() when the board is as you want it: until then the area joins nothing.
+- `arrange_labels(*, height=1.0, thickness=0.15, angle=0.0, values=True) -> tuple[int, list[str]]`: Puts the references of all parts that are not locked, and their values, beside them: turned the same way, off pads, holes, parts and each other. Returns how many labels that are, and the references of the parts for which there is no room and that stay as they were.
 - `compare_with_schematic() -> list[LayoutDifference]`: What the circuit and the layout say differently, as a list; empty when they have the same components on the same nets. Changes nothing.
 - `component(reference) -> BoardComponent`
 - `export_pages(path, pages=None, *, colour=False) -> list[str]`: Saves pages of the circuit and returns the files: one .pdf with links, bookmarks and texts that can be searched, or an .svg, .dxf or .png for each page. pages: "1-3, 5", a number, a page, or a list of them. All without it.
 - `export_parts_list(path, columns: list[str] | None=None)`: Saves the parts list as a CSV file for spreadsheets, with the columns of parts_columns or these.
 - `fill_copper()`: Fills all copper areas that are not filled or out of date, and waits for it.
 - `hole(name) -> BoardHole`
+- `mark_table(kind, at, *, height=1.0, thickness=0.15) -> BoardMark`: Puts a table of the "layers" or the "drills" on the notes layer. It follows the board.
 - `net(name) -> Net`
 - `number_components(new_only=False, *, order=None, first=None, page_starts=None, preview=False) -> list[tuple[BoardComponent, str, str]]`: Gives the components their references again by where they stand, and returns what changed: a list of (component, before, after). Connections and the layout stay. Locked ones and names such as "MAINS" are kept. new_only: only those placed since the last time, without a number, or doubled. order: "rows" or "columns". page_starts: {page: first number}, or True for 101, 201 and so on. The board remembers these. preview: changes nothing.
+- `outline_dimensions(at, *, height=1.0, thickness=0.15)`: Writes the width of the board at this y, and its depth at this x, on the notes layer. They follow the outline.
 - `page(which) -> BoardPage`: A page by its number, from 1, or by its name.
 - `parts_list(*, grouped=True) -> list`: The rows of the parts list as dictionaries: "references", "quantity", "value", "part_number", "maker", "alternatives", "footprint", "description", "component", "do_not_fit", and "components", which can be given to set_parts(). Parts that are the same stand in one row: "100n" and "0.1 µF" are. They are sorted by kind and size. grouped=False: a row for each component.
 - `parts_list_problems() -> list[str]`: What to look at before parts are bought, in words: one part number for different things, or rows that look the same.
@@ -1019,6 +1026,7 @@ A circuit board document. A preview: its file format may still change.
 - `set_outline(source=None) -> Sketch`: Gives the board another outline and returns its sketch. source: a sketch or a flat face of a part, a list of corners (x, y) in mm, the path of a DXF file or of a board file, whose keep-outs come along; None: an empty sketch to draw in. Holes at the same place keep their names.
 - `set_parts(components, **filters)`: Changes several components at once, as one undo step: set_parts(row["components"], part_number="CT-100N", maker="Contoso"). Takes value, part_number, maker, alternatives, footprint, do_not_fit, locked, and fields={"Tolerance": "1%"}.
 - `set_rectangle(width, height, *, radius=0.0, hole=0.0, inset=None) -> Sketch`: Gives the board a rectangle as its outline, its lower left corner at (0, 0), and returns the sketch, all dimensioned. radius: of the corners; hole: the diameter of a hole in each corner, inset mm from both edges.
+- `tooling_hole(at, diameter)`: Adds a hole without copper to the sketch of the outline.
 - `track(net, points: list[object], *, layer='top-copper', width=None, over=None, style='direct', diagonal_first=False, check=True, stop=False, replace=False) -> list[BoardTrack]`: Draws a track through the places given and returns its pieces. style: "direct", straight from each to the next; "45", in two pieces at 45 degrees, diagonal_first or last; "rounded", the same with round corners. With two places and over, a third place on the way, it is an arc. Without a width it has the usual one of its net's class on the layer. Raises an error where it would break a rule; stop=True: ends there instead; check=False: is drawn all the same, and marked. replace=True: takes the old way between the two ends out, if that has no branches.
 - `update_from_schematic(only: list[LayoutDifference] | None=None, *, tracks='keep') -> list[LayoutDifference]`: Brings the layout up to date with the circuit in one step, and returns the list of what was different, each with applied. What it left unclear is at the end. only: a list of differences to take, otherwise all that can be done. New components are put beside the board. Those that are gone leave it, unless they are locked. A changed footprint keeps its place and the tracks to pads that are still there. Copper gets the net of the pads it touches; where these are on several nets it stays as it is. tracks: "keep" those that led to what is gone, or "take" them away, back to the next pad or branch.
 - `via(net, at, *, size=None, hole=None, check=True) -> BoardVia`: Places a via through all layers. Without sizes it has the usual ones of its net's class. Raises an error where it would break a rule; check=False: is placed all the same, and marked.
@@ -1107,6 +1115,17 @@ A part of the board where some things may not be, or parts only up to a height.
 - `tracks` (can be set): Whether tracks are kept out.
 - `vias` (can be set): Whether vias are kept out.
 - `remove()`: Takes it and its sketch off the board.
+
+### BoardMark
+
+A text, a logo or another drawing on a board.
+
+- `area`: What is printed of it, in square mm.
+- `layer`
+- `locked` (can be set): Whether it stays where it is when others make room.
+- `negative`: Whether it is cut out of the copper areas of its layer.
+- `text`: Its words, with the fields filled in. Empty: it is no text.
+- `remove()`: Takes it off the board.
 
 ### BoardPad
 

@@ -9,6 +9,7 @@
 #include "ui/board/BoardTreePanel.h"
 #include "ui/board/FootprintDialog.h"
 #include "ui/board/LayoutTools.h"
+#include "ui/board/MarkTools.h"
 #include "ui/board/SchematicView.h"
 
 #include <QMenu>
@@ -66,6 +67,14 @@ void MainWindow::registerLayout() {
             look([](Look& l) { board::show(LayoutPreset::Copper, l); }));
     command("board.below", tr("See from Below"), "view-bottom", QKeySequence(Qt::Key_V), tr("See the same layers from the other side of the board"),
             look([](Look& l) { l.fromBelow = !l.fromBelow; }), true);
+    for (const auto& [id, label, icon, tip, kind] : {
+             std::tuple("board.text", tr("Text on Board"), "board-text", tr("Put a text on silkscreen, copper or mask, or cut it out of a copper area"), MarkCommand::Kind::Text),
+             {"board.logo", tr("Logo"), "board-logo", tr("Put a logo from a drawing or a picture on the board"), MarkCommand::Kind::Logo},
+             {"board.marks", tr("Marks for Making"), "board-marks", tr("Put alignment marks, tooling holes, dimensions and tables on the board"), MarkCommand::Kind::Making}}) {
+        command(id, label, icon, {}, tip, [this, kind = kind] { if (activeLayout()) startCommand(std::make_unique<MarkCommand>(*this, kind)); });
+    }
+    command("board.labels", tr("Arrange Labels"), "board-labels", {}, tr("Put the names and values of all or the selected parts in order, off pads and each other"),
+            [this] { if (activeLayout()) startCommand(std::make_unique<LabelsCommand>(*this)); });
     command("board.measure", tr("Measure on Board"), "measure", QKeySequence(Qt::Key_M), tr("Measure between two places on the board"),
             [this] { startLayoutTool(true); });
     command("board.origin", tr("Place Origin"), "board-origin", QKeySequence(), tr("Choose where the coordinates and the grid of the board begin"),
@@ -93,7 +102,7 @@ void MainWindow::updateLayoutCommands() {
     const LayoutView* view = activeLayout();
     const auto action = [this](const char* id) { return m_registry->action(QString::fromLatin1(id)); };
     for (const char* id : {"board.layer.next", "board.layer.previous", "board.layers.all", "board.layers.top", "board.layers.bottom", "board.layers.copper",
-                           "board.below", "board.measure", "board.origin", "board.units"}) {
+                           "board.below", "board.text", "board.logo", "board.marks", "board.labels", "board.measure", "board.origin", "board.units"}) {
         action(id)->setEnabled(view != nullptr);
     }
     const bool sketching = activeBoard() && m_activeView->board()->sketching();
@@ -185,6 +194,7 @@ void MainWindow::showLayoutMenu(const QPoint& global) {
     }
     add({"view.fit", "view.zoomArea"});
     add({"board.layers.all", "board.layers.top", "board.layers.bottom", "board.layers.copper", "board.below"});
+    add({"board.text", "board.logo", "board.marks", "board.labels"});
     add({"board.measure", "board.origin", "board.units"});
     menu.exec(global);
 }

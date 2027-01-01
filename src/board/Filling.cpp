@@ -389,6 +389,13 @@ Filler& Filler::operator=(Filler&&) noexcept = default;
 
 bool Filler::follow(const Design& now, Stop stop) {
     m->check.follow(now);
+    std::vector<Layer> cut; // where something is cut out of the copper that was not, or was
+    const SharedMap<Drawing> was = m->design.layout.drawings;
+    SharedMap<Drawing>::differences(was, now.layout.drawings, [&](const QUuid& id) {
+        for (const Drawing* d : {was.find(id), now.layout.drawings.find(id)}) {
+            if (d && d->negative) cut.push_back(d->print.layer);
+        }
+    });
     m->design = now;
     const Layout& layout = m->design.layout;
     Area board = boardOf(m->design);
@@ -402,9 +409,12 @@ bool Filler::follow(const Design& now, Stop stop) {
         const auto [it, isNew] = m->pours.try_emplace(area.id);
         State::Pour& pour = it->second;
         const CopperArea& was = pour.area;
-        if (isNew || moved || !(was.outline == area.outline) || was.fromEdge != area.fromEdge || was.cuts != area.cuts) {
+        if (isNew || moved || std::ranges::find(cut, area.layer) != cut.end() || was.layer != area.layer || !(was.outline == area.outline) || was.fromEdge != area.fromEdge || was.cuts != area.cuts) {
             try {
                 pour.region = boundaryOf(area, m->board);
+                for (const Drawing& d : layout.drawings) {
+                    if (d.negative && d.print.layer == area.layer) pour.region = pour.region.subtract(areaOf(d.print));
+                }
             } catch (const std::exception& e) { // further out than there can be copper
                 spdlog::warn("a copper area has no boundary: {}", e.what());
                 pour.region = {};

@@ -10,14 +10,13 @@
 #include "ui/MainWindow.h"
 #include "ui/PropertyPanel.h"
 #include "ui/board/BoardPage.h"
+#include "ui/board/DemoHand.h"
 #include "ui/board/LayoutView.h"
 
 #include <QApplication>
 #include <QCheckBox>
 #include <QComboBox>
 #include <QFileInfo>
-#include <QKeyEvent>
-#include <QMouseEvent>
 
 #include <spdlog/spdlog.h>
 
@@ -27,31 +26,10 @@
 namespace bl::ui {
 namespace {
 
+using namespace hand;
 using planar::Point;
 
 constexpr planar::Length mm = planar::kPerMm;
-
-void mouse(LayoutView* view, Point at, QEvent::Type type) {
-    const QPointF pixel = view->toPixel({planar::toMm(at.x), planar::toMm(at.y)});
-    QMouseEvent e(type, pixel, view->mapToGlobal(pixel), type == QEvent::MouseMove ? Qt::NoButton : Qt::LeftButton,
-                  type == QEvent::MouseButtonPress || type == QEvent::MouseButtonDblClick ? Qt::LeftButton : Qt::NoButton, Qt::NoModifier);
-    QApplication::sendEvent(view, &e);
-}
-void click(LayoutView* view, Point at) {
-    for (const auto type : {QEvent::MouseMove, QEvent::MouseButtonPress, QEvent::MouseButtonRelease}) mouse(view, at, type);
-}
-void drag(LayoutView* view, Point from, Point to) {
-    mouse(view, from, QEvent::MouseMove);
-    mouse(view, from, QEvent::MouseButtonPress);
-    mouse(view, {(from.x + to.x) / 2, (from.y + to.y) / 2}, QEvent::MouseMove);
-    mouse(view, to, QEvent::MouseMove);
-    mouse(view, to, QEvent::MouseButtonRelease);
-}
-void press(LayoutView* view, int key) {
-    QKeyEvent down(QEvent::KeyPress, key, Qt::NoModifier), up(QEvent::KeyRelease, key, Qt::NoModifier);
-    QApplication::sendEvent(view, &down);
-    QApplication::sendEvent(view, &up);
-}
 
 } // namespace
 

@@ -68,11 +68,17 @@ struct PrintArea {
 
     bool operator==(const PrintArea&) const = default;
 };
+inline const QString kPen = QStringLiteral("stroke"); // the name of our own alphabet, which a pen draws
 struct PrintText {
     Point at;     // its middle
     QString text; // {reference} and {value} stand for what the part has
     Length height = 0, width = 0; // of a capital letter, and of the lines it is drawn with
     double angle = 0.0;           // degrees
+    QString font;                 // kPen or one of the computer's; empty: nobody has chosen one, as in most footprints
+
+    // What follows from the board, and is never saved.
+    QString displayed; // with its fields filled in; null: it has none
+    Length span = 0;   // what a dimension of the outline measures
 
     bool operator==(const PrintText&) const = default;
 };

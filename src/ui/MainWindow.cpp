@@ -1513,6 +1513,7 @@ void MainWindow::buildCommandBar() {
     m_commandBar->addGroup(m_layoutTab, {"board.layers.all", "board.layers.top", "board.layers.bottom", "board.layers.copper", "board.below"});
     m_commandBar->addGroup(m_layoutTab, {"board.copper", "board.copper.edit", "board.copper.cut", "board.copper.copy", "board.copper.fill", "board.copper.auto"});
     m_commandBar->addGroup(m_layoutTab, {"board.track", "board.track.drag", "board.track.trim", "board.track.remove"});
+    m_commandBar->addGroup(m_layoutTab, {"board.text", "board.logo", "board.marks", "board.labels"});
     m_commandBar->addGroup(m_layoutTab, {"board.measure", "board.origin", "board.units"});
     m_commandBar->addGroup(m_layoutTab, {"board.edit", "board.delete"});
     m_commandBar->setTabVisible(m_layoutTab, false);
@@ -4339,6 +4340,10 @@ void MainWindow::runDemo(const QString& demo) {
         runRouteDemo(demo);
         return;
     }
+    if (demo.startsWith(QLatin1String("board-marks"))) {
+        runMarkDemo(demo);
+        return;
+    }
     if (demo.startsWith(QLatin1String("layout-view"))) {
         runLayoutDemo(demo);
         return;
@@ -6593,7 +6598,7 @@ void MainWindow::runSmokeTest(const QString& pngPath, const QString& requested) 
             // A script can process events during a long rebuild. Start its capture timer when it returns.
             if (demo.startsWith(QLatin1String("python-accept-")) || demo.startsWith(QLatin1String("controller-")) ||
                 demo == QLatin1String("harness-from-table") || demo.startsWith(QLatin1String("board-3d")) ||
-                demo.startsWith(QLatin1String("hand-routing"))) {
+                demo.startsWith(QLatin1String("hand-routing")) || demo.startsWith(QLatin1String("board-marks"))) {
                 runDemo(demo);
             } else {
                 QTimer::singleShot(settle, this, [this, demo] { runDemo(demo); });
