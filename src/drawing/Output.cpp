@@ -141,7 +141,21 @@ void paint(QPainter& painter, const std::vector<Item>& items, const PaintOptions
         }
         flush();
         if (const Label* l = std::get_if<Label>(&item.shape)) {
-            paintLabel(painter, *l, color, font);
+            // A sheet normally has Y up. Viewed from below, X is reversed too.
+            // Reflect the dimension's baseline and anchor, keeping the text readable.
+            if (item.layer == Layer::Dimension && painter.worldTransform().determinant() > 0) {
+                Label below = *l;
+                below.at.x = -below.at.x;
+                below.angle = -below.angle;
+                if (below.align != TextAlign::Centre)
+                    below.align = below.align == TextAlign::Left ? TextAlign::Right : TextAlign::Left;
+                painter.save();
+                painter.scale(-1, 1);
+                paintLabel(painter, below, color, font);
+                painter.restore();
+            } else {
+                paintLabel(painter, *l, color, font);
+            }
         } else {
             QPolygonF polygon;
             for (const P2 p : std::get<std::vector<P2>>(item.shape)) {

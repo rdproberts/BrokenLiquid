@@ -456,6 +456,7 @@ qt_add_resources(BrokenLiquid "bl_resources"
         ${CMAKE_SOURCE_DIR}/resources/themes/dark.qss
         ${CMAKE_SOURCE_DIR}/resources/themes/check.svg
         ${CMAKE_SOURCE_DIR}/resources/help/basics.md
+        ${CMAKE_SOURCE_DIR}/resources/help/controller.md
         ${BL_ICON_FILES})
 # The guides of docs/ are the help pages of the app as well.
 qt_add_resources(BrokenLiquid "bl_guides"
