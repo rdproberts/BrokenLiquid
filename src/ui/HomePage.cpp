@@ -511,7 +511,7 @@ void HomePage::refresh() {
         delete item;
     }
     const auto learnt = Settings::global().get<std::vector<std::string>>("learn.done", {});
-    for (const char* id : {"learn.part", "learn.assembly", "learn.drawing", "help.controller", "help.basics", "help.keys"}) {
+    for (const char* id : {"learn.part", "learn.assembly", "learn.drawing", "help.controller", "help.component", "help.basics", "help.keys"}) {
         QAction* action = m_registry.action(QString::fromLatin1(id));
         if (!action || !action->isVisible()) {
             continue;

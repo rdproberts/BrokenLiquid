@@ -1,0 +1,29 @@
+{
+  "schema": 1,
+  "name": "SOT23-6-DBV",
+  "description": "6 pins, pitch 0.95 mm, body 1.60 × 2.90 mm",
+  "pads": [
+    {"at":[-1.23,0.95],"corner":0.16,"number":"1","shape":"rounded","size":[1.57,0.64]},
+    {"at":[-1.23,0],"corner":0.16,"number":"2","shape":"rounded","size":[1.57,0.64]},
+    {"at":[-1.23,-0.95],"corner":0.16,"number":"3","shape":"rounded","size":[1.57,0.64]},
+    {"at":[1.23,-0.95],"corner":0.16,"number":"4","shape":"rounded","size":[1.57,0.64]},
+    {"at":[1.23,0],"corner":0.16,"number":"5","shape":"rounded","size":[1.57,0.64]},
+    {"at":[1.23,0.95],"corner":0.16,"number":"6","shape":"rounded","size":[1.57,0.64]}
+  ],
+  "prints": [
+    {"layer":"top-silkscreen","line":[[-1.23,1.9],[-1.23,1.9]],"width":0.3},
+    {"layer":"top-silkscreen","line":[[-0.82,1.59],[0.94,1.59]],"width":0.12},
+    {"layer":"top-silkscreen","line":[[-0.94,-1.59],[0.94,-1.59]],"width":0.12},
+    {"layer":"top-notes","line":[[0.8,1.45],[0.8,-1.45]],"width":0.1},
+    {"layer":"top-notes","line":[[0.8,-1.45],[-0.8,-1.45]],"width":0.1},
+    {"layer":"top-notes","line":[[-0.8,-1.45],[-0.8,1.05]],"width":0.1},
+    {"layer":"top-notes","line":[[-0.8,1.05],[-0.4,1.45]],"width":0.1},
+    {"layer":"top-notes","line":[[-0.4,1.45],[0.8,1.45]],"width":0.1},
+    {"at":[0,2.83],"height":1,"layer":"top-silkscreen","text":"{reference}","width":0.15},
+    {"at":[0,0],"height":0.4,"layer":"top-notes","text":"{reference}","width":0.06},
+    {"at":[0,-2.58],"height":1,"layer":"top-notes","text":"{value}","width":0.15}
+  ],
+  "body": {"height":1.45,"name":"SOT23-6-DBV","offset":[0.0,0.0,0.0],"turn":[0.0,0.0,0.0]},
+  "courtyard": [[-2.3,-1.8],[2.3,-1.8],[2.3,1.8],[-2.3,1.8]],
+  "pinOne": [-1.23,1.9]
+}

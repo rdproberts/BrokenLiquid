@@ -8,6 +8,7 @@ import json
 import math
 import os
 from pathlib import Path
+import runpy
 import sys
 import tempfile
 
@@ -15,6 +16,7 @@ import brokenliquid as bl
 
 HERE = Path(__file__).resolve().parent
 LIBRARY = HERE.parent / "resources/electrical/library"
+CONNECTORS = runpy.run_path(str(HERE / "starter_connectors.py"))
 LANDS = json.loads((HERE / "starter_lands.json").read_text(encoding="utf-8"))
 
 # Length, width, bottom termination, height. The MLCC height depends on the
@@ -96,7 +98,13 @@ def populate(add):
         ("N-channel MOSFET", "mosfet-n", "G S D", None), ("P-channel MOSFET", "mosfet-p", "G S D", None),
         ("Voltage regulator", "regulator", "GND OUT IN", {"1": ["3"], "2": ["1"], "3": ["2"]}),
     ]:
-        add(name + " SOT-23", symbol, "SOT", sot, "Check the pin order (1 to 3) " + order, "smd SOT23", pins=pins)
+        note = "Check the pin order (1 to 3) " + order
+        sheet = None
+        if symbol == "regulator":
+            note = "AP7313 SOT23R order (1 to 3) " + order + ". The SA variant swaps 1 and 3."
+            sheet = dict(title="Diodes AP7313", revision="Rev. 2", page=3,
+                         url="https://www.diodes.com/datasheet/download/AP7313.pdf")
+        add(name + " SOT-23", symbol, "SOT", sot, note, "smd SOT23", pins=pins, sheet=sheet)
     xtal = dict(name="Crystal-3225", kind="no-lead-two", pins=4, pitch=1.6, span=[3.1, 3.3],
                 bodyAlong=[2.4, 2.6], foot=.9, leadWidth=.8, height=.7)
     add("Crystal 3225 40MHz", "crystal-4", "Crystal", xtal, "Grounded case on pads 2 and 4",
@@ -113,13 +121,14 @@ def populate(add):
                  bodyAcross=3.5, bodyAlong=8.5, height=5.5)
     add("Slide switch SPDT", "switch-changeover", "Slide", slide, "Changeover, common on pad 2",
         "through hole", model="slide")
-    add("Test point pin", "test-point", "Post", post(1, 1), "Single square post", "probe through hole")
+    add("Test point pin", "test-point", "Post", post(1, 1), "Single square post, height estimated",
+        "probe through hole")
     add("Mounting hole M3 spacer", "mounting-hole", "Spacer", None, "4 mm spacer, plain locating hole",
         "standoff screw fixing", model="spacer")
     for rows, sizes in [(1, (2, 3, 4, 5, 6, 8, 10)), (2, (2, 3, 4, 5, 6, 8, 10))]:
         for n in sizes:
             add(f"Header {rows}x{n}", f"connector-{n * rows:02}", "Post", post(rows, n),
-                "Straight pin header, 2.54 mm pitch", "connector through hole male")
+                "Straight pin header, 2.54 mm pitch, height estimated", "connector through hole male")
     for n, width, height in [(2, 9, 12.6), (3, 7.5, 9.9)]:
         terminal = dict(name=f"Terminal-{n}", kind="header", pins=n, pitch=5, leadWidth=[.9, 1.1],
                         bodyAcross=width, bodyAlong=5 * n, height=height)
@@ -127,11 +136,96 @@ def populate(add):
             "Terminal block, 5 mm pitch", "connector through hole wire", model="terminal")
 
 
+# The outline sheets precede the land drawings in starter_lands.json. Heights
+# with only an upper limit use that limit as a clearance envelope.
+OUTLINES = {
+    "SOIC-8-SN": dict(pins=8, pitch=1.27, span=6, foot=[.4, 1.27],
+                      leadWidth=[.31, .51], leadThickness=[.17, .25], bodyAcross=3.9,
+                      bodyAlong=4.9, height=1.75),
+    "SOIC-14-SL": dict(pins=14, pitch=1.27, span=6, foot=[.4, 1.27],
+                       leadWidth=[.31, .51], leadThickness=[.17, .25], bodyAcross=3.9,
+                       bodyAlong=8.65, height=1.75),
+    "SOT23-6-DBV": dict(pins=6, pitch=.95, span=[2.6, 3], foot=[.3, .6], leadWidth=[.25, .5],
+                        leadThickness=[.08, .22], bodyAcross=[1.45, 1.75], bodyAlong=[2.75, 3.05],
+                        height=[.9, 1.45]),
+    "SOIC-8": dict(pins=8, pitch=1.27, span=[5.8, 6.19], foot=[.41, 1.27],
+                   leadWidth=[.31, .51], leadThickness=[.13, .25], bodyAcross=[3.81, 3.98],
+                   bodyAlong=[4.81, 5], height=1.75),
+    "SOIC-14": dict(pins=14, pitch=1.27, span=[5.8, 6.2], foot=[.40, 1.27],
+                    leadWidth=[.31, .51], leadThickness=[.13, .25], bodyAcross=[3.8, 4],
+                    bodyAlong=[8.55, 8.75], height=1.75),
+    "SOT23-6": dict(pins=6, pitch=.95, span=[2.6, 3], foot=[.3, .6], leadWidth=[.3, .5],
+                    leadThickness=[.09, .2], bodyAcross=[1.5, 1.75], bodyAlong=[2.8, 3.05],
+                    height=[.9, 1.45]),
+}
+
+# The entries run in physical pin order, starting at one. Open drain and
+# open collector both pull low. Passive is used for the protected data lines.
+KINDS = dict(i="input", o="output", b="bidirectional", t="tri-state", c="open-collector",
+             g="ground", p="power-input", v="power-output", n="not-connected", x="passive")
+
+
+def pin_table(sheet):
+    rows = []
+    for number, cell in enumerate(sheet["pins"].split(), 1):
+        kind, name = cell.split(":")
+        rows.append((str(number), name, KINDS[kind]))
+    return rows
+
+
+def chips(add):
+    for sheet in read(HERE / "starter_pins.json"):
+        key = sheet.get("outline", sheet["package"])
+        package = dict(name=key, kind="small-outline", **OUTLINES[key])
+        for code in sheet["parts"].split():
+            name = code + " " + sheet["package"]
+            symbol = bl.symbol_from_pins(code, pin_table(sheet))
+            add(name, symbol, key, package, sheet["description"] + ", " + key, "ic smd chip",
+                value=code, sheet=sheet)
+
+
+def verify_pins(root):
+    # Read the stored symbol back. A change to table import, pin inference
+    # or library serialisation must not move a signal to another lead.
+    for sheet in read(HERE / "starter_pins.json"):
+        for code in sheet["parts"].split():
+            symbol = read(root / "symbols" / (code + ".json"))
+            actual = [(pin["number"], pin["name"], pin["kind"])
+                      for unit in symbol["units"] for pin in unit["pins"]]
+            if sorted(actual) != sorted(pin_table(sheet)):
+                raise ValueError(f"{code}: check the pin names, numbers and kinds against {sheet['title']}")
+
+
+def limited_lands(package):
+    """Use the package's pitch and pin order but limit the solder extension.
+
+    The normal rule leaves more room at the heel than the SN and SL drawings
+    allow. Limit the length to the exposed span plus the allowance below,
+    with the rows centred 0.30 mm in from each tip. See C04-2065A and C04-2057-SN F.
+    """
+    editor = bl.Footprint(package["name"])
+    editor.generate(package)
+    drawing = editor.drawing
+    allowance = .50 if package["name"] == "SOIC-8-SN" else .45
+    length = (package["span"] - package["bodyAcross"]) / 2 + allowance
+    centre = package["span"] / 2 - .30
+    for pad in drawing["pads"]:
+        pad["at"][0] = math.copysign(centre, pad["at"][0])
+        pad["size"] = [length, .60]
+        pad["corner"] = .15
+    editor.drawing = drawing
+    if editor.problems:
+        raise ValueError(editor.problems)
+    return editor.drawing
+
+
 def verify(name, key, pads):
     """Check every centre and size against the maker's drawing, in mm."""
     ref = LANDS[key]
     if not all(ref.get(k) for k in ("title", "revision", "page", "url")):
         raise ValueError(f"{key} has no drawing reference")
+    if "positions" in ref or key in ("PH", "XH", "VH", "MEC2"):
+        return CONNECTORS["verify"](key, ref, pads)
     xs = sorted({pad["at"][0] for pad in pads})
     ys = sorted({pad["at"][1] for pad in pads})
     errors = {}
@@ -143,7 +237,7 @@ def verify(name, key, pads):
                 delta = min(0, delta)
             if field.startswith("max"):
                 delta = max(0, delta)
-            if abs(delta) > .1:
+            if abs(delta) > ref.get("tolerance", .1):
                 errors[field] = delta
 
     for axis, field in ((xs, "across"), (ys, "step")):
@@ -218,16 +312,25 @@ def housing(part, kind, spec):
 def make(folder, parts, drafts):
     entries = {}
 
-    def add(name, symbol, key, package, description, words, *, value="", family="", pins=None, model=None):
-        source = LANDS[key]
+    def add(name, symbol, key, package, description, words, *, value="", family="", pins=None,
+            model=None, sheet=None, electrical=None):
+        source = sheet or LANDS[key]
         item = bl.LibraryPart(name, symbol=symbol, value=value, family=family, description=description,
                               words=words.split(), data_sheet=source["url"])
+        if sheet:
+            item.fields = {"Pin reference": f"{sheet['title']}, {sheet['revision']}, p. {sheet['page']}"}
+        if electrical:
+            item.electrical = electrical
         mapping = pins or {}
-        if not model:
+        if key in ("SOIC-8-SN", "SOIC-14-SL"):
+            footprint = item.add_footprint(limited_lands(package), package=package)
+        elif not model:
             footprint = item.add_footprint(package=package, pins=mapping)
         else:
             part = bl.new_part(units="mm")
-            if model == "spacer":
+            if isinstance(model, CONNECTORS["Socket"]):
+                pads = model.make(part)
+            elif model == "spacer":
                 pads = spacer(part)
             else:
                 housing(part, model, package)
@@ -249,6 +352,8 @@ def make(folder, parts, drafts):
         entries[name] = (footprint, key)
 
     populate(add)
+    chips(add)
+    CONNECTORS["connectors"](add, post)
     return entries
 
 
@@ -272,9 +377,10 @@ def build(check=False):
         for name, (footprint, key) in entries.items():
             pads = read(root / "footprints" / (footprint + ".json"))["pads"]
             verify(name, key, pads)
-        # Standard symbols already ship with the program. Keep the program's
-        # library identity, never the random one of the temporary folder.
-        for section in ("components", "footprints", "bodies"):
+        # The library supplies the standard symbols. Include the new symbols
+        # but leave the temporary folder's identity behind.
+        verify_pins(root)
+        for section in ("components", "footprints", "bodies", "symbols"):
             for file in (root / section).iterdir():
                 target = LIBRARY / section / file.name
                 data = file.read_bytes()
@@ -287,7 +393,7 @@ def build(check=False):
                 else:
                     target.parent.mkdir(parents=True, exist_ok=True)
                     target.write_bytes(data)
-        if len(entries) != 50 or set(LANDS) != {key for _, key in entries.values()}:
+        if len(entries) != 100 or set(LANDS) != {key for _, key in entries.values()}:
             raise ValueError("Missing components or unused land references")
         print(f"{len(entries)} basic components {'checked' if check else 'written'}")
 

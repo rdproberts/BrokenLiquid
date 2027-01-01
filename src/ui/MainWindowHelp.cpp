@@ -155,7 +155,8 @@ void MainWindow::followCommandLink(const QString& id) {
 
 void MainWindow::showHelp(const QString& page) {
     const bool boards = m_registry->action("help.controller")->isVisible();
-    if (m_help && m_help->property("boards").toBool() != boards) {
+    const bool components = m_registry->action("help.component")->isVisible();
+    if (m_help && (m_help->property("boards").toBool() != boards || m_help->property("components").toBool() != components)) {
         m_help->hide();
         m_help->deleteLater();
         m_help = nullptr;
@@ -167,8 +168,11 @@ void MainWindow::showHelp(const QString& page) {
         pages.push_back({QStringLiteral("python"), tr("Python"), [] { return helpText(QStringLiteral("PYTHON.md")); }});
         if (boards)
             pages.push_back({"controller", tr("A circuit board in its housing"), [] { return helpText("controller.md"); }});
+        if (components)
+            pages.push_back({"component", tr("Make a component"), [] { return helpText("component.md"); }});
         m_help = new HelpWindow(std::move(pages), this);
         m_help->setProperty("boards", boards);
+        m_help->setProperty("components", components);
         connect(m_help, &HelpWindow::commandRequested, this, [this](const QString& id) {
             activateWindow();
             followCommandLink(id);
@@ -557,7 +561,7 @@ void MainWindow::reportException(const QString& what) {
 QStringList MainWindow::brokenHelpLinks() const {
     QStringList broken;
     static const QRegularExpression link(QStringLiteral("\\]\\((command|help):([^)]+)\\)"));
-    for (const char* page : {"basics.md", "PYTHON.md", "controller.md"}) {
+    for (const char* page : {"basics.md", "PYTHON.md", "controller.md", "component.md"}) {
         const QString text = helpText(QString::fromLatin1(page));
         if (text.isEmpty()) {
             broken << QString::fromLatin1(page);

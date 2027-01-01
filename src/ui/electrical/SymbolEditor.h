@@ -52,6 +52,7 @@ private:
     void setSupply(bool on);
     void load(bool copy);
     void save();
+    void makeComponent(const QString& demo = {});
     void importDrawing();
     void table();
     void check();

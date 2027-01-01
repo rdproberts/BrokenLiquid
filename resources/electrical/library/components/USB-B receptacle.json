@@ -1,0 +1,15 @@
+{
+  "schema": 1,
+  "name": "USB-B receptacle",
+  "description": "Right angle USB 2.0, check shell and tail fit",
+  "symbol": "USB-2",
+  "footprints": [
+    {"model":"USB-B.brep","name":"USB-B","pins":[{"pads":["5","6"],"pin":"5"}]}
+  ],
+  "dataSheet": "https://www.sameskydevices.com/product/resource/uj2-b-hr-g-th.pdf",
+  "electrical": {"kind":"socket","series":"USB-B"},
+  "numbers": [
+    {"maker":"Same Sky","number":"UJ2-B-HR-G-TH"}
+  ],
+  "words": ["socket","through","hole"]
+}

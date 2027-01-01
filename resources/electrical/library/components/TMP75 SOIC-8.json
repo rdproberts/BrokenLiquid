@@ -1,0 +1,15 @@
+{
+  "schema": 1,
+  "name": "TMP75 SOIC-8",
+  "description": "I2C temperature sensor, SOIC-8",
+  "value": "TMP75",
+  "symbol": "TMP75",
+  "footprints": [
+    {"name":"SOIC-8","package":{"bodyAcross":[3.81,3.98],"bodyAlong":[4.81,5.0],"foot":[0.41,1.27],"height":1.75,"kind":"small-outline","leadThickness":[0.13,0.25],"leadWidth":[0.31,0.51],"name":"SOIC-8","pins":8,"pitch":1.27,"span":[5.8,6.19]}}
+  ],
+  "dataSheet": "https://www.ti.com/lit/ds/symlink/tmp75.pdf",
+  "fields": [
+    {"name":"Pin reference","value":"TMPx75 Temperature Sensor With I2C and SMBus Interface in Industry Standard LM75 Form Factor and Pinout, Rev. M, p. 3"}
+  ],
+  "words": ["ic","smd","chip"]
+}

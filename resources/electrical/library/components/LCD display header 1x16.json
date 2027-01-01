@@ -1,0 +1,15 @@
+{
+  "schema": 1,
+  "name": "LCD display header 1x16",
+  "description": "2.54 mm, pin 3 unused on this module, post height estimated",
+  "symbol": "LCD-16",
+  "footprints": [
+    {"name":"Pin-1x16","package":{"height":8.5,"kind":"header","leadWidth":0.64,"name":"Pin-1x16","pins":16,"pinsAcross":1,"pitch":2.54}}
+  ],
+  "dataSheet": "https://www.cloverjapan.com/zettler/images/ACM1602K-FL-YBW-M01%28ZETTLER%20DISPLAYS%29%20ver%201.1.pdf",
+  "electrical": {"kind":"plug","series":"TSW"},
+  "fields": [
+    {"name":"Pin reference","value":"ACM1602K-FL-YBW-M01 Character Module, 1.1, p. 6"}
+  ],
+  "words": ["connector","display","through","hole"]
+}

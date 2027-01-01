@@ -1,0 +1,36 @@
+{
+  "schema": 1,
+  "name": "74HC04",
+  "title": "74HC04",
+  "prefix": "U",
+  "units": [
+    {
+      "pins": [
+        {"at":[-25.4,0],"kind":"input","length":7.62,"name":"1A","number":"1","side":"left"},
+        {"at":[25.4,0],"kind":"output","length":7.62,"name":"1Y","number":"2","side":"right"},
+        {"at":[-25.4,-2.54],"kind":"input","length":7.62,"name":"2A","number":"3","side":"left"},
+        {"at":[25.4,-2.54],"kind":"output","length":7.62,"name":"2Y","number":"4","side":"right"},
+        {"at":[-25.4,-5.08],"kind":"input","length":7.62,"name":"3A","number":"5","side":"left"},
+        {"at":[25.4,-5.08],"kind":"output","length":7.62,"name":"3Y","number":"6","side":"right"},
+        {"at":[-5.08,-35.56],"kind":"ground","length":7.62,"name":"GND","number":"7","side":"bottom"},
+        {"at":[25.4,-7.62],"kind":"output","length":7.62,"name":"4Y","number":"8","side":"right"},
+        {"at":[-25.4,-7.62],"kind":"input","length":7.62,"name":"4A","number":"9","side":"left"},
+        {"at":[25.4,-10.16],"kind":"output","length":7.62,"name":"5Y","number":"10","side":"right"},
+        {"at":[-25.4,-10.16],"kind":"input","length":7.62,"name":"5A","number":"11","side":"left"},
+        {"at":[25.4,-12.7],"kind":"output","length":7.62,"name":"6Y","number":"12","side":"right"},
+        {"at":[-25.4,-12.7],"kind":"input","length":7.62,"name":"6A","number":"13","side":"left"},
+        {"at":[-5.08,20.32],"kind":"power-input","length":7.62,"name":"VCC","number":"14","side":"top"}
+      ],
+      "iec": [
+        {"line":[[-17.78,12.7],[17.78,12.7],[17.78,-27.94],[-17.78,-27.94],[-17.78,12.7]]}
+      ],
+      "ansi": [
+        {"line":[[-17.78,12.7],[17.78,12.7],[17.78,-27.94],[-17.78,-27.94],[-17.78,12.7]]}
+      ],
+      "fields": [
+        {"align":"centre","at":[0.0,22.86],"height":1.8,"name":"reference"},
+        {"align":"centre","at":[0.0,-40.64],"height":1.8,"name":"value"}
+      ]
+    }
+  ]
+}

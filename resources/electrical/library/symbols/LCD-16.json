@@ -1,0 +1,38 @@
+{
+  "schema": 1,
+  "name": "LCD-16",
+  "title": "LCD-16",
+  "prefix": "J",
+  "units": [
+    {
+      "pins": [
+        {"at":[-5.08,-55.88],"kind":"passive","length":7.62,"name":"VSS","number":"1","side":"bottom"},
+        {"at":[-5.08,20.32],"kind":"passive","length":7.62,"name":"VDD","number":"2","side":"top"},
+        {"at":[-25.4,0],"kind":"not-connected","length":7.62,"name":"NC","number":"3","side":"left"},
+        {"at":[-25.4,-2.54],"kind":"passive","length":7.62,"name":"RS","number":"4","side":"left"},
+        {"at":[-25.4,-5.08],"kind":"passive","length":7.62,"name":"R/W","number":"5","side":"left"},
+        {"at":[-25.4,-7.62],"kind":"passive","length":7.62,"name":"E","number":"6","side":"left"},
+        {"at":[-25.4,-10.16],"kind":"passive","length":7.62,"name":"DB0","number":"7","side":"left"},
+        {"at":[-25.4,-12.7],"kind":"passive","length":7.62,"name":"DB1","number":"8","side":"left"},
+        {"at":[-25.4,-15.24],"kind":"passive","length":7.62,"name":"DB2","number":"9","side":"left"},
+        {"at":[-25.4,-17.78],"kind":"passive","length":7.62,"name":"DB3","number":"10","side":"left"},
+        {"at":[-25.4,-20.32],"kind":"passive","length":7.62,"name":"DB4","number":"11","side":"left"},
+        {"at":[-25.4,-22.86],"kind":"passive","length":7.62,"name":"DB5","number":"12","side":"left"},
+        {"at":[-25.4,-25.4],"kind":"passive","length":7.62,"name":"DB6","number":"13","side":"left"},
+        {"at":[-25.4,-27.94],"kind":"passive","length":7.62,"name":"DB7","number":"14","side":"left"},
+        {"at":[-25.4,-30.48],"kind":"passive","length":7.62,"name":"LED+","number":"15","side":"left"},
+        {"at":[-25.4,-33.02],"kind":"passive","length":7.62,"name":"LED-","number":"16","side":"left"}
+      ],
+      "iec": [
+        {"line":[[-17.78,12.7],[17.78,12.7],[17.78,-48.26],[-17.78,-48.26],[-17.78,12.7]]}
+      ],
+      "ansi": [
+        {"line":[[-17.78,12.7],[17.78,12.7],[17.78,-48.26],[-17.78,-48.26],[-17.78,12.7]]}
+      ],
+      "fields": [
+        {"align":"centre","at":[0.0,22.86],"height":1.8,"name":"reference"},
+        {"align":"centre","at":[0.0,-60.96],"height":1.8,"name":"value"}
+      ]
+    }
+  ]
+}

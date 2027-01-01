@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "name": "Header 1x5",
-  "description": "Straight pin header, 2.54 mm pitch",
+  "description": "Straight pin header, 2.54 mm pitch, height estimated",
   "symbol": "connector-05",
   "footprints": [
     {"name":"Pin-1x5","package":{"height":8.5,"kind":"header","leadWidth":0.64,"name":"Pin-1x5","pins":5,"pinsAcross":1,"pitch":2.54}}

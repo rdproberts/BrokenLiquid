@@ -1,0 +1,15 @@
+{
+  "schema": 1,
+  "name": "78L05 SOIC-8",
+  "description": "5 V linear regulator, D package with OUT on 1 and IN on 8, SOIC-8",
+  "value": "78L05",
+  "symbol": "78L05",
+  "footprints": [
+    {"name":"SOIC-8","package":{"bodyAcross":[3.81,3.98],"bodyAlong":[4.81,5.0],"foot":[0.41,1.27],"height":1.75,"kind":"small-outline","leadThickness":[0.13,0.25],"leadWidth":[0.31,0.51],"name":"SOIC-8","pins":8,"pitch":1.27,"span":[5.8,6.19]}}
+  ],
+  "dataSheet": "https://www.ti.com/lit/ds/symlink/lm78l.pdf",
+  "fields": [
+    {"name":"Pin reference","value":"LM78L 100mA Fixed Output Linear Regulator, Rev. O, p. 3"}
+  ],
+  "words": ["ic","smd","chip"]
+}

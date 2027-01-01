@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "name": "Header 2x6",
-  "description": "Straight pin header, 2.54 mm pitch",
+  "description": "Straight pin header, 2.54 mm pitch, height estimated",
   "symbol": "connector-12",
   "footprints": [
     {"name":"Pin-2x6","package":{"height":8.5,"kind":"header","leadWidth":0.64,"name":"Pin-2x6","pins":12,"pinsAcross":2,"pitch":2.54}}

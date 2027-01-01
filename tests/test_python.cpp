@@ -156,10 +156,57 @@ for name in library.parts:
         if name == "Push button 6 mm":
             assert {p.number for p in pads if p.net == "GND"} == {"1", "2"}
         count += 1
-assert count >= 50
+assert count >= 100
+# The parts of the USB controller, before values and routing.
+parts_list = ["PIC16F1455 SOIC-14", "USB-B receptacle", "USBLC6-2SC6 SOT23-6", "Fuse 1206",
+             "Ferrite bead 0603 40 ohm", "TMP75 SOIC-8", "24LC256 SOIC-8", "Header 1x5", "Header 1x8",
+             "LED red 0603", "LED green 0603", "LED blue 0603"]
+parts_list += 2 * ["Push button 6 mm", "PH 4 way 2 mm", "Test point pin"]
+parts_list += 4 * ["Mounting hole M3 spacer"] + 10 * ["Resistor 0603"] + 8 * ["Capacitor 0603"]
+assert len(parts_list) == 40
+board = bl.new_board()
+page = board.page(1)
+for i, name in enumerate(parts_list):
+    placed = page.place(library.part(name), at=(50 + 80 * (i % 4), 50 + 80 * (i // 4)))
+    if name == "USB-B receptacle":
+        page.label("SHELL", at=placed.pins["5"])
+    pads = board.place(placed.reference, at=(20 + 24 * (i % 8), 20 + 32 * (i // 8))).pads
+    if name == "USB-B receptacle":
+        assert {p.number for p in pads if p.net == "SHELL"} == {"5", "6"}
+assert library.part("PH 4 way 2 mm").electrical["mating_number"] == "PHR-4"
 for query, wanted in [("10k", "Resistor 0603"), ("led red", "LED red 0603"), ("header 2x5", "Header 2x5")]:
     assert wanted in [p.name for p in bl.find_parts(query)], query
 )").arg(QStringLiteral(BL_CASES_DIR)));
+}
+
+TEST_F(Python, MakeAComponent) {
+    run(QStringLiteral(R"guide(
+from pathlib import Path
+guide = Path(r"%1/../../resources/help/component.md").read_text(encoding="utf-8")
+sample = guide.split("```python")[1].split("```")[0]
+assert "SOIC-8" in bl.starter_packages()
+trial = bl.add_library(FOLDER + "trial", name="Trial")
+try:
+    assert sample.count("item.save()") == 1
+    exec(sample.replace("item.save()", "item.save(trial)"))
+    saved = trial.part("TL072D")
+    assert saved.footprints == ["SOIC-8"] and not saved.problems
+    placed = bl.new_board().page(1).place(saved, at=(50, 50))
+    assert sorted(placed.pins) == list("12345678")
+    saved.add_footprint(package="SOIC-8-SN")
+    saved.save(trial)
+    import json
+    fp = Path(trial.folder) / "footprints/SOIC-8-SN.json"
+    pads = json.loads(fp.read_text(encoding="utf-8"))["pads"]
+    assert len(pads) == 8 and all(p["size"] == [1.55, .60] for p in pads)
+    try:
+        saved.add_footprint(package="SOIC-unknown")
+        assert False
+    except bl.Error:
+        assert saved.footprints == ["SOIC-8", "SOIC-8-SN"]
+finally:
+    trial.remove()
+)guide").arg(QStringLiteral(BL_CASES_DIR)));
 }
 
 // The example of PLAN.md 6.11 and docs/PYTHON.md.

@@ -332,6 +332,41 @@ std::shared_ptr<const Library> Library::program() {
     return it;
 }
 
+// The stored lands can be smaller than the general rule allows, for example
+// where the drawing sets a maximum pad length.
+std::shared_ptr<const Footprint> starterFootprint(const Package& package) {
+    auto result = footprintIn(Library::program()->folder(), package.name);
+    if (!result) {
+        say(QObject::tr("The starter footprint %1 is missing.").arg(package.name));
+    }
+    return result;
+}
+
+// Only the package is shared. In particular a regulator's pin map or another
+// component's ordering code must never come along with its body.
+WholePart withPackage(const electrical::Symbol& symbol, const Package& package) {
+    WholePart whole;
+    whole.symbol = std::make_shared<const electrical::Symbol>(symbol);
+    auto& part = whole.part;
+    part.name = part.symbol = part.value = symbol.name;
+    part.description = symbol.title;
+    part.footprints.append(FootprintChoice{.footprint = package.name, .package = package});
+    whole.footprints.insert(package.name, starterFootprint(package));
+    return whole;
+}
+
+QMap<QString, Package> starterPackages() {
+    QMap<QString, Package> packages;
+    for (const auto& part : Library::program()->parts()) {
+        for (const auto& choice : part->footprints) {
+            if (choice.package) {
+                packages.insert(choice.package->name, *choice.package);
+            }
+        }
+    }
+    return packages;
+}
+
 std::shared_ptr<const LibraryPart> Library::find(const QString& name) const {
     const auto at = std::ranges::lower_bound(m_parts, name, [](const QString& a, const QString& b) { return compareNames(a, b) < 0; }, &LibraryPart::name);
     return at != m_parts.end() && (*at)->name == name ? *at : nullptr;

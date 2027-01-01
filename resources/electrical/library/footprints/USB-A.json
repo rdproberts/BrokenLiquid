@@ -1,0 +1,21 @@
+{
+  "schema": 1,
+  "name": "USB-A",
+  "pads": [
+    {"at":[-3.5,2.2],"hole":0.9,"number":"1","paste":false,"shape":"rectangle","size":[1.5,1.5]},
+    {"at":[-1,2.2],"hole":0.9,"number":"2","paste":false,"shape":"circle","size":1.5},
+    {"at":[1,2.2],"hole":0.9,"number":"3","paste":false,"shape":"circle","size":1.5},
+    {"at":[3.5,2.2],"hole":0.9,"number":"4","paste":false,"shape":"circle","size":1.5},
+    {"at":[-6.57,0],"hole":2.3,"number":"5","paste":false,"shape":"circle","size":2.9},
+    {"at":[6.57,0],"hole":2.3,"number":"6","paste":false,"shape":"circle","size":2.9}
+  ],
+  "prints": [
+    {"layer":"top-silkscreen","line":[[-8.42,4],[8.42,4]],"width":0.12},
+    {"layer":"top-silkscreen","line":[[8.42,4],[8.42,-4]],"width":0.12},
+    {"layer":"top-silkscreen","line":[[8.42,-4],[-8.42,-4]],"width":0.12},
+    {"layer":"top-silkscreen","line":[[-8.42,-4],[-8.42,4]],"width":0.12},
+    {"layer":"top-silkscreen","line":[[-3.5,4],[-3.5,4]],"width":0.4}
+  ],
+  "courtyard": [[-8.42,4],[8.42,4],[8.42,-4],[-8.42,-4]],
+  "pinOne": [-3.5,4]
+}

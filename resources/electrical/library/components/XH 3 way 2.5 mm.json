@@ -1,0 +1,15 @@
+{
+  "schema": 1,
+  "name": "XH 3 way 2.5 mm",
+  "description": "Top entry, 2.5 mm pitch, check tail clearance",
+  "symbol": "connector-03",
+  "footprints": [
+    {"model":"XH-3.brep","name":"XH-3"}
+  ],
+  "dataSheet": "https://www.jst-mfg.com/product/pdf/eng/eXH.pdf",
+  "electrical": {"kind":"plug","mating_number":"XHP-3","series":"XH","terminals":["SXH-001T-P0.6"],"wire_sizes":["AWG 28–22"]},
+  "numbers": [
+    {"maker":"JST","number":"B3B-XH-A"}
+  ],
+  "words": ["header","wire","to","board","through","hole"]
+}

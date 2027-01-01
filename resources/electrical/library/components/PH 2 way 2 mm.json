@@ -1,0 +1,15 @@
+{
+  "schema": 1,
+  "name": "PH 2 way 2 mm",
+  "description": "Top entry, 2 mm pitch, check tail clearance",
+  "symbol": "connector-02",
+  "footprints": [
+    {"model":"PH-2.brep","name":"PH-2"}
+  ],
+  "dataSheet": "https://www.jst-mfg.com/product/pdf/eng/ePH.pdf",
+  "electrical": {"kind":"plug","mating_number":"PHR-2","series":"PH","terminals":["SPH-002T-P0.5S"],"wire_sizes":["AWG 30–24"]},
+  "numbers": [
+    {"maker":"JST","number":"B2B-PH-K-S"}
+  ],
+  "words": ["header","wire","to","board","through","hole"]
+}

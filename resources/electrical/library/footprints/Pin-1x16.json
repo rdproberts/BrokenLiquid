@@ -1,0 +1,42 @@
+{
+  "schema": 1,
+  "name": "Pin-1x16",
+  "description": "16 pins, pitch 2.54 mm, body 2.54 × 40.64 mm",
+  "pads": [
+    {"at":[0,19.05],"hole":1.15,"number":"1","paste":false,"shape":"rectangle","size":[1.75,1.75]},
+    {"at":[0,16.51],"hole":1.15,"number":"2","paste":false,"shape":"circle","size":1.75},
+    {"at":[0,13.97],"hole":1.15,"number":"3","paste":false,"shape":"circle","size":1.75},
+    {"at":[0,11.43],"hole":1.15,"number":"4","paste":false,"shape":"circle","size":1.75},
+    {"at":[0,8.89],"hole":1.15,"number":"5","paste":false,"shape":"circle","size":1.75},
+    {"at":[0,6.35],"hole":1.15,"number":"6","paste":false,"shape":"circle","size":1.75},
+    {"at":[0,3.81],"hole":1.15,"number":"7","paste":false,"shape":"circle","size":1.75},
+    {"at":[0,1.27],"hole":1.15,"number":"8","paste":false,"shape":"circle","size":1.75},
+    {"at":[0,-1.27],"hole":1.15,"number":"9","paste":false,"shape":"circle","size":1.75},
+    {"at":[0,-3.81],"hole":1.15,"number":"10","paste":false,"shape":"circle","size":1.75},
+    {"at":[0,-6.35],"hole":1.15,"number":"11","paste":false,"shape":"circle","size":1.75},
+    {"at":[0,-8.89],"hole":1.15,"number":"12","paste":false,"shape":"circle","size":1.75},
+    {"at":[0,-11.43],"hole":1.15,"number":"13","paste":false,"shape":"circle","size":1.75},
+    {"at":[0,-13.97],"hole":1.15,"number":"14","paste":false,"shape":"circle","size":1.75},
+    {"at":[0,-16.51],"hole":1.15,"number":"15","paste":false,"shape":"circle","size":1.75},
+    {"at":[0,-19.05],"hole":1.15,"number":"16","paste":false,"shape":"circle","size":1.75}
+  ],
+  "prints": [
+    {"layer":"top-silkscreen","line":[[0,20.69],[0,20.69]],"width":0.3},
+    {"layer":"top-silkscreen","line":[[-1.33,20.38],[-0.41,20.38]],"width":0.12},
+    {"layer":"top-silkscreen","line":[[0.41,20.38],[1.33,20.38]],"width":0.12},
+    {"layer":"top-silkscreen","line":[[1.33,-20.38],[1.33,20.38]],"width":0.12},
+    {"layer":"top-silkscreen","line":[[-1.33,-20.38],[1.33,-20.38]],"width":0.12},
+    {"layer":"top-silkscreen","line":[[-1.33,-20.38],[-1.33,20.38]],"width":0.12},
+    {"layer":"top-notes","line":[[1.27,20.32],[1.27,-20.32]],"width":0.1},
+    {"layer":"top-notes","line":[[1.27,-20.32],[-1.27,-20.32]],"width":0.1},
+    {"layer":"top-notes","line":[[-1.27,-20.32],[-1.27,19.68]],"width":0.1},
+    {"layer":"top-notes","line":[[-1.27,19.68],[-0.63,20.32]],"width":0.1},
+    {"layer":"top-notes","line":[[-0.63,20.32],[1.27,20.32]],"width":0.1},
+    {"at":[0,21.62],"height":1,"layer":"top-silkscreen","text":"{reference}","width":0.15},
+    {"at":[0,0],"height":0.64,"layer":"top-notes","text":"{reference}","width":0.09525},
+    {"at":[0,-21.38],"height":1,"layer":"top-notes","text":"{value}","width":0.15}
+  ],
+  "body": {"height":8.5,"name":"Pin-1x16","offset":[0.0,0.0,0.0],"turn":[0.0,0.0,0.0]},
+  "courtyard": [[-1.55,-20.6],[1.55,-20.6],[1.55,20.6],[-1.55,20.6]],
+  "pinOne": [0,20.69]
+}

@@ -51,7 +51,7 @@ def case_library():
     again.description = "Thin film"
     again.words = ["precision"]
     again.save(team)
-    assert bl.library_part("Resistor 0603 1%").description == "Thin film" and bl.find_parts("precision")[0].name == again.name
+    assert bl.library_part("Resistor 0603 1%").description == "Thin film" and bl.find_parts("precision 0603")[0].name == again.name
     assert page.place(again, at=(50, 120), value="1k").part == "Resistor 0603 1% (2)"
     team.delete("LDO 3.3 V")
     assert team.parts == ["Resistor 0603 1%"]

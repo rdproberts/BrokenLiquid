@@ -76,6 +76,11 @@ QUuid makeLibrary(const QString& folder, const QString& name);
 // footprint that other components of the library use as well stays as it is for them: the new one gets another name.
 // Throws std::runtime_error with the reason.
 void savePart(const QString& folder, const WholePart& whole);
+
+// The dimensioned packages in the built-in library, without any particular chip's pin map.
+QMap<QString, Package> starterPackages();
+std::shared_ptr<const Footprint> starterFootprint(const Package& package);
+WholePart withPackage(const electrical::Symbol& symbol, const Package& package);
 void removePart(const QString& folder, const QString& name); // its symbol, footprints and models stay
 // Writes a symbol alone into a library folder, in place of one with its name, for all components that use it. When none does, one
 // that can only be drawn is made of it, so that it is found and can be placed. Throws std::runtime_error with the reason.

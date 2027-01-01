@@ -1,0 +1,18 @@
+{
+  "schema": 1,
+  "name": "PJ-007",
+  "pads": [
+    {"at":[10.9,0],"hole":[1,1.5],"number":"1","paste":false,"shape":"obround","size":[1.6,2.1]},
+    {"at":[6,0],"hole":[1,1.5],"number":"2","paste":false,"shape":"obround","size":[1.6,2.1]},
+    {"at":[8.3,-2],"hole":[1.5,1],"number":"3","paste":false,"shape":"obround","size":[2.1,1.6]}
+  ],
+  "prints": [
+    {"layer":"top-silkscreen","line":[[-0.4,2.9],[12.1,2.9]],"width":0.12},
+    {"layer":"top-silkscreen","line":[[12.1,2.9],[12.1,-3.2]],"width":0.12},
+    {"layer":"top-silkscreen","line":[[12.1,-3.2],[-0.4,-3.2]],"width":0.12},
+    {"layer":"top-silkscreen","line":[[-0.4,-3.2],[-0.4,2.9]],"width":0.12},
+    {"layer":"top-silkscreen","line":[[10.9,2.9],[10.9,2.9]],"width":0.4}
+  ],
+  "courtyard": [[-0.4,2.9],[12.1,2.9],[12.1,-3.2],[-0.4,-3.2]],
+  "pinOne": [10.9,2.9]
+}

@@ -1,0 +1,15 @@
+{
+  "schema": 1,
+  "name": "LM2902 SOIC-14",
+  "description": "Quad operational amplifier, SOIC-14",
+  "value": "LM2902",
+  "symbol": "LM2902",
+  "footprints": [
+    {"name":"SOIC-14","package":{"bodyAcross":[3.8,4.0],"bodyAlong":[8.55,8.75],"foot":[0.4,1.27],"height":1.75,"kind":"small-outline","leadThickness":[0.13,0.25],"leadWidth":[0.31,0.51],"name":"SOIC-14","pins":14,"pitch":1.27,"span":[5.8,6.2]}}
+  ],
+  "dataSheet": "https://www.ti.com/lit/ds/symlink/lm324.pdf",
+  "fields": [
+    {"name":"Pin reference","value":"LMx24, LMx24x, LMx24xx, LM2902, LM2902x, LM2902xx, LM2902xxx Quadruple Operational Amplifiers, Rev. AE, p. 3"}
+  ],
+  "words": ["ic","smd","chip"]
+}

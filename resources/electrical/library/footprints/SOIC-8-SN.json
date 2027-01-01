@@ -1,0 +1,31 @@
+{
+  "schema": 1,
+  "name": "SOIC-8-SN",
+  "description": "8 pins, pitch 1.27 mm, body 3.90 × 4.90 mm",
+  "pads": [
+    {"at":[-2.7,1.905],"corner":0.15,"number":"1","shape":"rounded","size":[1.55,0.6]},
+    {"at":[-2.7,0.635],"corner":0.15,"number":"2","shape":"rounded","size":[1.55,0.6]},
+    {"at":[-2.7,-0.635],"corner":0.15,"number":"3","shape":"rounded","size":[1.55,0.6]},
+    {"at":[-2.7,-1.905],"corner":0.15,"number":"4","shape":"rounded","size":[1.55,0.6]},
+    {"at":[2.7,-1.905],"corner":0.15,"number":"5","shape":"rounded","size":[1.55,0.6]},
+    {"at":[2.7,-0.635],"corner":0.15,"number":"6","shape":"rounded","size":[1.55,0.6]},
+    {"at":[2.7,0.635],"corner":0.15,"number":"7","shape":"rounded","size":[1.55,0.6]},
+    {"at":[2.7,1.905],"corner":0.15,"number":"8","shape":"rounded","size":[1.55,0.6]}
+  ],
+  "prints": [
+    {"layer":"top-silkscreen","line":[[-2.54,2.58],[-2.54,2.58]],"width":0.3},
+    {"layer":"top-silkscreen","line":[[-2.01,2.51],[2.01,2.51]],"width":0.12},
+    {"layer":"top-silkscreen","line":[[-2.01,-2.51],[2.01,-2.51]],"width":0.12},
+    {"layer":"top-notes","line":[[1.95,2.45],[1.95,-2.45]],"width":0.1},
+    {"layer":"top-notes","line":[[1.95,-2.45],[-1.95,-2.45]],"width":0.1},
+    {"layer":"top-notes","line":[[-1.95,-2.45],[-1.95,1.47]],"width":0.1},
+    {"layer":"top-notes","line":[[-1.95,1.47],[-0.97,2.45]],"width":0.1},
+    {"layer":"top-notes","line":[[-0.97,2.45],[1.95,2.45]],"width":0.1},
+    {"at":[0,3.51],"height":1,"layer":"top-silkscreen","text":"{reference}","width":0.15},
+    {"at":[0,0],"height":0.98,"layer":"top-notes","text":"{reference}","width":0.14625},
+    {"at":[0,-3.48],"height":1,"layer":"top-notes","text":"{value}","width":0.15}
+  ],
+  "body": {"height":1.75,"name":"SOIC-8-SN","offset":[0.0,0.0,0.0],"turn":[0.0,0.0,0.0]},
+  "courtyard": [[-3.85,-2.7],[3.85,-2.7],[3.85,2.7],[-3.85,2.7]],
+  "pinOne": [-2.54,2.58]
+}

@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "name": "Test point pin",
-  "description": "Single square post",
+  "description": "Single square post, height estimated",
   "symbol": "test-point",
   "footprints": [
     {"name":"Pin-1x1","package":{"height":8.5,"kind":"header","leadWidth":0.64,"name":"Pin-1x1","pins":1,"pinsAcross":1,"pitch":2.54}}

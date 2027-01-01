@@ -1,0 +1,225 @@
+[
+  {
+    "parts": "LM358 LM2904",
+    "description": "Dual operational amplifier",
+    "package": "SOIC-8",
+    "title": "Industry-Standard Dual Operational Amplifiers",
+    "revision": "Rev. AB",
+    "page": 3,
+    "url": "https://www.ti.com/lit/ds/symlink/lm358.pdf",
+    "pins": "o:1OUT i:1IN- i:1IN+ p:V- i:2IN+ i:2IN- o:2OUT p:V+"
+  },
+  {
+    "parts": "LM324 LM2902",
+    "description": "Quad operational amplifier",
+    "package": "SOIC-14",
+    "title": "LMx24, LMx24x, LMx24xx, LM2902, LM2902x, LM2902xx, LM2902xxx Quadruple Operational Amplifiers",
+    "revision": "Rev. AE",
+    "page": 3,
+    "url": "https://www.ti.com/lit/ds/symlink/lm324.pdf",
+    "pins": "o:1OUT i:1IN- i:1IN+ p:V+ i:2IN+ i:2IN- o:2OUT o:3OUT i:3IN- i:3IN+ p:V- i:4IN+ i:4IN- o:4OUT"
+  },
+  {
+    "parts": "LM393 LM2903",
+    "description": "Dual comparator",
+    "package": "SOIC-8",
+    "title": "LM393B, LM2903B, LM193, LM293, LM393 and LM2903 Dual Comparators",
+    "revision": "Rev. AH",
+    "page": 3,
+    "url": "https://www.ti.com/lit/ds/symlink/lm393.pdf",
+    "pins": "c:1OUT i:1IN- i:1IN+ g:GND i:2IN+ i:2IN- c:2OUT p:VCC"
+  },
+  {
+    "parts": "LM339 LM2901",
+    "description": "Quad comparator, channel order from Table 5-1",
+    "package": "SOIC-14",
+    "title": "LM339B, LM2901B, LM339, LM239, LM139, LM2901 Quad Differential Comparators",
+    "revision": "Rev. Z",
+    "page": 4,
+    "url": "https://www.ti.com/lit/ds/symlink/lm339.pdf",
+    "pins": "c:1OUT c:2OUT p:VCC i:2IN- i:2IN+ i:1IN- i:1IN+ i:3IN- i:3IN+ i:4IN- i:4IN+ g:GND c:4OUT c:3OUT"
+  },
+  {
+    "parts": "NE555",
+    "description": "Precision timer",
+    "package": "SOIC-8",
+    "title": "xx555 Precision Timers",
+    "revision": "Rev. K",
+    "page": 3,
+    "url": "https://www.ti.com/lit/ds/symlink/ne555.pdf",
+    "pins": "g:GND i:TRIG o:OUT i:/RESET b:CONT i:THRES c:DISCH p:VCC"
+  },
+  {
+    "parts": "TLC555",
+    "description": "CMOS timer",
+    "package": "SOIC-8",
+    "title": "TLC555 CMOS Timer",
+    "revision": "Rev. K",
+    "page": 3,
+    "url": "https://www.ti.com/lit/ds/symlink/tlc555.pdf",
+    "pins": "g:GND i:TRIG o:OUT i:/RESET i:CONT i:THRES c:DISCH p:VDD"
+  },
+  {
+    "parts": "74HC00",
+    "description": "Quad NAND gate",
+    "package": "SOIC-14",
+    "title": "SNx4HC00 Quadruple 2-Input NAND Gates",
+    "revision": "Rev. H",
+    "page": 3,
+    "url": "https://www.ti.com/lit/ds/symlink/sn74hc00.pdf",
+    "pins": "i:1A i:1B o:1Y i:2A i:2B o:2Y g:GND o:3Y i:3A i:3B o:4Y i:4A i:4B p:VCC"
+  },
+  {
+    "parts": "74HC02",
+    "description": "Quad NOR gate",
+    "package": "SOIC-14",
+    "title": "SNx4HC02 Quadruple 2-Input NOR Gates",
+    "revision": "Rev. G",
+    "page": 3,
+    "url": "https://www.ti.com/lit/ds/symlink/sn74hc02.pdf",
+    "pins": "o:1Y i:1A i:1B o:2Y i:2A i:2B g:GND i:3A i:3B o:3Y i:4A i:4B o:4Y p:VCC"
+  },
+  {
+    "parts": "74HC08",
+    "description": "Quad AND gate",
+    "package": "SOIC-14",
+    "title": "SNx4HC08 Quadruple 2-Input AND Gates",
+    "revision": "Rev. J",
+    "page": 3,
+    "url": "https://www.ti.com/lit/ds/symlink/sn74hc08.pdf",
+    "pins": "i:1A i:1B o:1Y i:2A i:2B o:2Y g:GND o:3Y i:3A i:3B o:4Y i:4A i:4B p:VCC"
+  },
+  {
+    "parts": "74HC32",
+    "description": "Quad OR gate",
+    "package": "SOIC-14",
+    "title": "SNx4HC32 Quadruple 2-Input OR Gates",
+    "revision": "Rev. F",
+    "page": 3,
+    "url": "https://www.ti.com/lit/ds/symlink/sn74hc32.pdf",
+    "pins": "i:1A i:1B o:1Y i:2A i:2B o:2Y g:GND o:3Y i:3A i:3B o:4Y i:4A i:4B p:VCC"
+  },
+  {
+    "parts": "74HC86",
+    "description": "Quad XOR gate",
+    "package": "SOIC-14",
+    "title": "SNx4HC86 Quadruple 2-Input XOR Gates",
+    "revision": "Rev. F",
+    "page": 3,
+    "url": "https://www.ti.com/lit/ds/symlink/sn74hc86.pdf",
+    "pins": "i:1A i:1B o:1Y i:2A i:2B o:2Y g:GND o:3Y i:3A i:3B o:4Y i:4A i:4B p:VCC"
+  },
+  {
+    "parts": "74HC04",
+    "description": "Hex inverter",
+    "package": "SOIC-14",
+    "title": "SNx4HC04 Hex Inverters",
+    "revision": "Rev. H",
+    "page": 3,
+    "url": "https://www.ti.com/lit/ds/symlink/sn74hc04.pdf",
+    "pins": "i:1A o:1Y i:2A o:2Y i:3A o:3Y g:GND o:4Y i:4A o:5Y i:5A o:6Y i:6A p:VCC"
+  },
+  {
+    "parts": "74HC14",
+    "description": "Hex Schmitt trigger inverter",
+    "package": "SOIC-14",
+    "title": "SNx4HC14 Hex Inverters with Schmitt-Trigger Inputs",
+    "revision": "Rev. L",
+    "page": 3,
+    "url": "https://www.ti.com/lit/ds/symlink/sn74hc14.pdf",
+    "pins": "i:1A o:1Y i:2A o:2Y i:3A o:3Y g:GND o:4Y i:4A o:5Y i:5A o:6Y i:6A p:VCC"
+  },
+  {
+    "parts": "74HC125",
+    "description": "Quad three-state buffer",
+    "package": "SOIC-14",
+    "title": "SNx4HC125 Quadruple Buffers with 3-State Outputs",
+    "revision": "Rev. F",
+    "page": 3,
+    "url": "https://www.ti.com/lit/ds/symlink/sn74hc125.pdf",
+    "pins": "i:/1OE i:1A t:1Y i:/2OE i:2A t:2Y g:GND t:3Y i:3A i:/3OE t:4Y i:4A i:/4OE p:VCC"
+  },
+  {
+    "parts": "74HCT125",
+    "description": "Quad buffer, TTL inputs for level shifting to 5 V",
+    "package": "SOIC-14",
+    "title": "SNx4HCT125 Quadruple Bus Buffer Gates With 3-State Outputs",
+    "revision": "Rev. G",
+    "page": 3,
+    "url": "https://www.ti.com/lit/ds/symlink/sn74hct125.pdf",
+    "pins": "i:/1OE i:1A t:1Y i:/2OE i:2A t:2Y g:GND t:3Y i:3A i:/3OE t:4Y i:4A i:/4OE p:VCC"
+  },
+  {
+    "parts": "74HC74",
+    "description": "Dual D flip-flop",
+    "package": "SOIC-14",
+    "title": "SNx4HC74 Dual D-Type Positive-Edge-Triggered Flip-Flops With Clear and Preset",
+    "revision": "Rev. F",
+    "page": 3,
+    "url": "https://www.ti.com/lit/ds/symlink/sn74hc74.pdf",
+    "pins": "i:/1CLR i:1D i:1CLK i:/1PRE o:1Q o:/1Q g:GND o:/2Q o:2Q i:/2PRE i:2CLK i:2D i:/2CLR p:VCC"
+  },
+  {
+    "parts": "TMP75 TMP175",
+    "description": "I2C temperature sensor",
+    "package": "SOIC-8",
+    "title": "TMPx75 Temperature Sensor With I2C and SMBus Interface in Industry Standard LM75 Form Factor and Pinout",
+    "revision": "Rev. M",
+    "page": 3,
+    "url": "https://www.ti.com/lit/ds/symlink/tmp75.pdf",
+    "pins": "b:SDA i:SCL c:ALERT g:GND i:A2 i:A1 i:A0 p:V+"
+  },
+  {
+    "parts": "78L05",
+    "description": "5 V linear regulator, D package with OUT on 1 and IN on 8",
+    "package": "SOIC-8",
+    "title": "LM78L 100mA Fixed Output Linear Regulator",
+    "revision": "Rev. O",
+    "page": 3,
+    "url": "https://www.ti.com/lit/ds/symlink/lm78l.pdf",
+    "pins": "v:VOUT g:GND g:GND n:NC n:NC g:GND g:GND p:VIN"
+  },
+  {
+    "parts": "24LC256",
+    "outline": "SOIC-8-SN",
+    "description": "256 Kbit I2C EEPROM memory",
+    "package": "SOIC-8",
+    "title": "24AA256/24LC256/24FC256 256-Kbit I2C CMOS Serial EEPROM",
+    "revision": "DS20001203X",
+    "page": 1,
+    "url": "https://ww1.microchip.com/downloads/aemDocuments/documents/MPD/ProductDocuments/DataSheets/24AA256-24LC256-24FC256-256-Kbit-I2C-Serial-EEPROM-20001203X.pdf",
+    "pins": "i:A0 i:A1 i:A2 g:VSS b:SDA i:SCL i:WP p:VCC"
+  },
+  {
+    "parts": "PIC16F1455",
+    "outline": "SOIC-14-SL",
+    "description": "USB microcontroller, internal USB regulator",
+    "package": "SOIC-14",
+    "title": "PIC16(L)F1454/5/9 Data Sheet",
+    "revision": "DS40001639B",
+    "page": 5,
+    "url": "https://ww1.microchip.com/downloads/en/DeviceDoc/40001639B.pdf",
+    "pins": "p:VDD b:RA5 b:RA4 i:RA3/MCLR b:RC5 b:RC4 b:RC3 b:RC2 b:RC1/PGC b:RC0/PGD v:VUSB3V3 b:RA1/D- b:RA0/D+ g:VSS"
+  },
+  {
+    "parts": "USBLC6-2SC6",
+    "description": "USB ESD protection, pair pads 1 and 6, 3 and 4",
+    "package": "SOT23-6",
+    "title": "USBLC6-2 Very low capacitance ESD protection",
+    "revision": "DS4260 Rev 7",
+    "page": 1,
+    "url": "https://www.st.com/resource/en/datasheet/usblc6-2.pdf",
+    "pins": "x:IO1 g:GND x:IO2 x:IO2 p:VBUS x:IO1"
+  },
+  {
+    "parts": "74LVC1T45",
+    "outline": "SOT23-6-DBV",
+    "description": "Single-bit dual-supply level shifter",
+    "package": "SOT23-6",
+    "title": "SN74LVC1T45 Single-Bit Dual-Supply Bus Transceiver With Configurable Voltage Translation and 3-State Outputs",
+    "revision": "Rev. N",
+    "page": 2,
+    "url": "https://www.ti.com/lit/ds/symlink/sn74lvc1t45.pdf",
+    "pins": "p:VCCA g:GND b:A b:B i:DIR p:VCCB"
+  }
+]

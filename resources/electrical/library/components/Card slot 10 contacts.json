@@ -1,0 +1,15 @@
+{
+  "schema": 1,
+  "name": "Card slot 10 contacts",
+  "description": "Vertical edge socket for a 1.6 mm card, no key",
+  "symbol": "connector-10",
+  "footprints": [
+    {"model":"MEC2-5.brep","name":"MEC2-5"}
+  ],
+  "dataSheet": "https://suddendocs.samtec.com/prints/mec2-xx-xx-x-xxx-xx-xx-footprint.pdf",
+  "electrical": {"kind":"socket","series":"MEC2"},
+  "numbers": [
+    {"maker":"Samtec","number":"MEC2-05-01-L-TH1-NP"}
+  ],
+  "words": ["edge","card","slot","connector","through","hole"]
+}

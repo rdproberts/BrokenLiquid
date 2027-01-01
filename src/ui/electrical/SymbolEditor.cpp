@@ -10,6 +10,7 @@
 #include <QComboBox>
 #include <QDialogButtonBox>
 #include <QDoubleSpinBox>
+#include <QElapsedTimer>
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QFormLayout>
@@ -35,6 +36,9 @@ using namespace electrical;
 void MainWindow::registerSymbolEditor() {
     m_registry->add({QStringLiteral("electrical.symbol"), tr("Symbol Editor"), tr("Draw a symbol, or make one from a pin table"),
                      QStringLiteral("symbol-editor")}, [this] { openSymbolEditor(); });
+    m_registry->add({"help.component", tr("Make a component"), tr("Use a pin table and a starter package"), "symbol-editor"},
+                    [this] { showHelp("component"); });
+    offerSymbolEditor();
 }
 
 void MainWindow::openSymbolEditor(const QString& demo) {
@@ -47,7 +51,9 @@ void MainWindow::openSymbolEditor(const QString& demo) {
 // Offered with circuit boards and with wiring, as chosen in Options.
 void MainWindow::offerSymbolEditor() {
     const auto on = [](const char* key) { return Settings::global().get<bool>(key, false); };
-    m_registry->action(QStringLiteral("electrical.symbol"))->setVisible(on("ui.previewBoards") || on("ui.previewElectrical") || activeBoard());
+    const bool offer = on("ui.previewBoards") || on("ui.previewElectrical") || activeBoard();
+    m_registry->action("electrical.symbol")->setVisible(offer);
+    m_registry->action("help.component")->setVisible(offer);
 }
 
 bool MainWindow::mayCloseSymbolEditors() {
@@ -164,6 +170,7 @@ SymbolEditor::SymbolEditor(QWidget* parent) : QDialog(parent) {
     faults->setWordWrap(true);
     faults->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     review->addWidget(faults, 1);
+    button(review, tr("Make component…"), [this] { makeComponent(); });
     const auto mode = [this] {
         first->setMode();
         second->setMode();
@@ -187,8 +194,30 @@ SymbolEditor::SymbolEditor(QWidget* parent) : QDialog(parent) {
 }
 
 // symbol-editor: drawn with the mouse, as a person would. symbol-table: the window for a pin table.
+// symbol-component: from a pin table to a saved component. symbol-component-choose: stops before it is saved.
 void SymbolEditor::run(const QString& demo) {
     const auto text = QStringLiteral("Number,Name,Kind\n1,VCC,power\n2,GND,power\n3-6,D,in\n7,+EN,in\n8-11,Q,out");
+    if (demo.startsWith(QLatin1String("symbol-component"))) {
+        // TL07xx, revision W, table 4-3, D package.
+        QElapsedTimer elapsed;
+        elapsed.start();
+        name->setText("TL072D");
+        title->setText(name->text());
+        metadata();
+        QTimer::singleShot(0, this, [this] {
+            auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+            if (!dialog || dialog->parentWidget() != this) return;
+            dialog->findChild<QPlainTextEdit*>()->setPlainText(
+                "Number,Name,Kind\n1,1OUT,output\n2,1IN-,input\n3,1IN+,input\n4,VCC-,power-input\n"
+                "5,2IN+,input\n6,2IN-,input\n7,2OUT,output\n8,VCC+,power-input");
+            dialog->findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Ok)->click();
+            if (dialog->isVisible()) dialog->reject();
+        });
+        table();
+        makeComponent(demo);
+        spdlog::info("demo symbol-component: {} ms from table to library", elapsed.elapsed());
+        return;
+    }
     if (demo == QLatin1String("symbol-table")) {
         QTimer::singleShot(0, this, [this] { table(); });
         QTimer::singleShot(300, this, [text] {

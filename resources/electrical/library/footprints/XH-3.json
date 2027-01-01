@@ -1,0 +1,18 @@
+{
+  "schema": 1,
+  "name": "XH-3",
+  "pads": [
+    {"at":[-2.5,0],"hole":1,"number":"1","paste":false,"shape":"rectangle","size":[1.6,1.6]},
+    {"at":[0,0],"hole":1,"number":"2","paste":false,"shape":"circle","size":1.6},
+    {"at":[2.5,0],"hole":1,"number":"3","paste":false,"shape":"circle","size":1.6}
+  ],
+  "prints": [
+    {"layer":"top-silkscreen","line":[[-5.35,3.8],[5.35,3.8]],"width":0.12},
+    {"layer":"top-silkscreen","line":[[5.35,3.8],[5.35,-2.75]],"width":0.12},
+    {"layer":"top-silkscreen","line":[[5.35,-2.75],[-5.35,-2.75]],"width":0.12},
+    {"layer":"top-silkscreen","line":[[-5.35,-2.75],[-5.35,3.8]],"width":0.12},
+    {"layer":"top-silkscreen","line":[[-2.5,-2.75],[-2.5,-2.75]],"width":0.4}
+  ],
+  "courtyard": [[-5.35,3.8],[5.35,3.8],[5.35,-2.75],[-5.35,-2.75]],
+  "pinOne": [-2.5,-2.75]
+}

@@ -1,0 +1,30 @@
+{
+  "schema": 1,
+  "name": "TLC555",
+  "title": "TLC555",
+  "prefix": "U",
+  "units": [
+    {
+      "pins": [
+        {"at":[-5.08,-30.48],"kind":"ground","length":7.62,"name":"GND","number":"1","side":"bottom"},
+        {"at":[-25.4,0],"kind":"input","length":7.62,"name":"TRIG","number":"2","side":"left"},
+        {"at":[25.4,0],"kind":"output","length":7.62,"name":"OUT","number":"3","side":"right"},
+        {"at":[-25.4,-2.54],"kind":"input","length":7.62,"name":"/RESET","number":"4","side":"left"},
+        {"at":[-25.4,-5.08],"kind":"input","length":7.62,"name":"CONT","number":"5","side":"left"},
+        {"at":[-25.4,-7.62],"kind":"input","length":7.62,"name":"THRES","number":"6","side":"left"},
+        {"at":[25.4,-2.54],"kind":"open-collector","length":7.62,"name":"DISCH","number":"7","side":"right"},
+        {"at":[-5.08,20.32],"kind":"power-input","length":7.62,"name":"VDD","number":"8","side":"top"}
+      ],
+      "iec": [
+        {"line":[[-17.78,12.7],[17.78,12.7],[17.78,-22.86],[-17.78,-22.86],[-17.78,12.7]]}
+      ],
+      "ansi": [
+        {"line":[[-17.78,12.7],[17.78,12.7],[17.78,-22.86],[-17.78,-22.86],[-17.78,12.7]]}
+      ],
+      "fields": [
+        {"align":"centre","at":[0.0,22.86],"height":1.8,"name":"reference"},
+        {"align":"centre","at":[0.0,-35.56],"height":1.8,"name":"value"}
+      ]
+    }
+  ]
+}
