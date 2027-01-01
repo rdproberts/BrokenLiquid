@@ -147,6 +147,15 @@ QImage bodyPicture(const WholePart& whole, const QString& footprint, int size) {
                 item.faces = piece.colors.faces;
             }
         }
+        if (const auto drawn = whole.footprints.value(footprint)) { // as it stands on the board
+            const TopLoc_Location place(board::poseOf(drawn->body));
+            for (auto& item : items) {
+                item.shape.Move(place);
+                for (auto& face : item.faces) {
+                    face.first.Move(place);
+                }
+            }
+        }
         const std::vector<std::uint8_t> pixels = kernel::drawThumbnail(items, size, {.eye = {-0.6, -1.0, 0.8}, .up = {0, 0, 1}});
         return pixels.empty() ? QImage() : QImage(pixels.data(), size, size, 4 * size, QImage::Format_RGBA8888).copy();
     } catch (const std::exception&) {

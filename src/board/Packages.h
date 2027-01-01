@@ -118,6 +118,10 @@ struct LandRules {
     std::array<double, 3> ring{0.25, 0.3, 0.35};     // copper round the hole
     double printWidth = 0.12, printGap = 0.2;        // from the pads
 };
+// Of what is printed round every part, in mm.
+namespace printed {
+inline constexpr double kDot = 0.3, kTextHeight = 1.0, kTextWidth = 0.15, kNoteWidth = 0.1;
+}
 nlohmann::json toJson(const LandRules& rules);
 LandRules landRulesFrom(const nlohmann::json& j); // what is missing stays as above; throws std::runtime_error
 

@@ -444,6 +444,7 @@ json toJson(const Footprint& footprint) {
     if (footprint.pinOne) {
         j["pinOne"] = mm(*footprint.pinOne);
     }
+    if (footprint.seat) j["seat"] = toJson(*footprint.seat);
     if (const FootprintBody& b = footprint.body; b != FootprintBody{}) {
         j["body"] = {{"name", text(b.name)}, {"offset", b.offset}, {"turn", b.turn}, {"height", b.height}};
     }
@@ -471,6 +472,7 @@ Footprint footprintFrom(const json& j) {
     if (j.contains("pinOne")) {
         footprint.pinOne = point(j.at("pinOne"), kSideLimit);
     }
+    if (j.contains("seat")) footprint.seat = seatFrom(j.at("seat"));
     if (j.contains("body")) {
         const json& b = j.at("body");
         footprint.body.name = string(b, "name");

@@ -3,6 +3,8 @@
 #include "board/BoardDocument.h"
 #include "board/Library.h"
 #include "board/PackageForm.h"
+#include "board/ModelFootprint.h"
+#include "ui/board/PinPicker.h"
 #include "doc/PartFile.h"
 #include "ui/board/FootprintPage.h"
 #include "ui/board/PartPicture.h"
@@ -13,6 +15,7 @@
 #include <QDialog>
 #include <QDoubleSpinBox>
 #include <QFileDialog>
+#include <QFileSystemWatcher>
 #include <QFormLayout>
 #include <QInputDialog>
 #include <QLabel>
@@ -100,7 +103,8 @@ void require(bool good, const QString& problem) {
 
 class Editor final : public QDialog {
 public:
-    Editor(QWidget* parent, BoardDocument* target, bool demo) : QDialog(parent), m_board(target) {
+    Editor(QWidget* parent, BoardDocument* target, bool demo, bool fromPart = false)
+        : QDialog(parent), m_board(target) {
         setWindowTitle(tr("Footprint Editor (Preview)"));
         resize(1180, 790);
         auto* layout = new QVBoxLayout(this);
@@ -221,6 +225,14 @@ public:
         auto* esc = new QShortcut(QKeySequence(Qt::Key_Escape), this);
         connect(esc, &QShortcut::activated, this, [this] { stopPicking(); });
         m_outline->setMaximumHeight(90);
+        connect(&m_source, &QFileSystemWatcher::fileChanged, this, [this] {
+            m_status->setText(tr("The model file changed. Use Body → Review changes."));
+        });
+        if (fromPart) {
+            exampleModel(m_edit);
+            m_saved = m_edit.work();
+            m_tabs->setCurrentIndex(m_tabs->count() - 1);
+        }
         if (demo) {
             auto work = m_edit.work();
             work.symbol = "connector-08";
@@ -295,10 +307,16 @@ private:
         if (name.isEmpty())
             return;
         FootprintWork work{*m_board->design().footprints.value(name)};
+        if (work.drawing.seat)
+            work.model = m_board->design().models.value(work.drawing.seat->file);
         for (const auto& part : m_board->design().parts) {
             if (const auto* choice = part->choice(name)) {
                 work.symbol = part->symbol;
                 work.package = choice->package;
+                if (work.drawing.seat && !choice->model.isEmpty()) {
+                    work.drawing.seat->file = choice->model;
+                    work.model = m_board->design().models.value(choice->model);
+                }
                 work.pins = choice->pins;
                 break;
             }
@@ -317,7 +335,7 @@ private:
                 QMessageBox::Yes)
             return;
         m_board->transact(tr("Edit footprint"), [&](Design& d) {
-            d.keep(drawing);
+            applyModel(d, m_edit.work());
             return true;
         });
         m_saved = m_edit.work();
@@ -331,7 +349,7 @@ private:
                                   tr("Replace %1 for every component of the library that uses it?").arg(drawing.name)) !=
             QMessageBox::Yes)
             return;
-        board::saveFootprint(m_library, drawing);
+        board::saveModel(m_library, m_edit.work());
         m_saved = m_edit.work();
         m_status->setText(tr("Saved in the library."));
     }
@@ -607,6 +625,22 @@ private:
     }
     void makeBody() {
         auto* form = tab(tr("Body"));
+        form->addRow(buttons({button(tr("From model…"), [this] {
+                                  pickModel(this, m_edit, true);
+                                  refresh(true);
+                              }),
+                              button(tr("Fit model to pads…"), [this] {
+                                  require(m_edit.drawing().pads.size() > 1, tr("Draw the pads first, or use From model."));
+                                  pickModel(this, m_edit, false);
+                                  refresh(true);
+                              })}));
+        m_review = button(tr("Review changes…"), [this] {
+            refreshMountedModel(this, m_edit);
+            refresh(true);
+        });
+        form->addRow(buttons({m_review, button(tr("Save component…"), [this] {
+                                  saveMountedPart(this, m_edit);
+                              })}));
         form->addRow(tr("Name"), m_part);
         form->addRow(tr("Offset X, Y"), m_offset.row());
         form->addRow(tr("Offset Z"), m_z);
@@ -623,7 +657,7 @@ private:
             refresh();
         }));
         auto* hint = new QLabel(tr("The cyan axes show the body origin and direction on the footprint. The "
-                                   "picture shows the original package."));
+                                   "picture shows how it stands on the board."));
         hint->setWordWrap(true);
         form->addRow(hint);
     }
@@ -714,13 +748,21 @@ private:
             m_prints->addItem(QString("%1  %2  %3")
                                   .arg(m_prints->count() + 1)
                                   .arg(types[p.shape.index()], QString::fromStdString(keyOf(p.layer))));
-        m_status->setText(work.detached  ? tr("Edited · no longer tied to package dimensions")
+        const auto source = d.seat ? d.seat->source : QString();
+        m_review->setEnabled(!source.isEmpty());
+        if (!m_source.files().contains(source)) {
+            if (!m_source.files().empty()) m_source.removePaths(m_source.files());
+            if (!source.isEmpty()) m_source.addPath(source);
+        }
+        m_status->setText(d.seat ? (work.detached ? tr("Model with hand-edited pads") : tr("From model"))
+                          : work.detached ? tr("Edited · no longer tied to package dimensions")
                           : work.package ? tr("From package dimensions")
                                          : tr("Manual footprint"));
         m_issues->clear();
         m_issues->addItems(m_edit.problems());
         if (!m_issues->count())
             m_issues->addItem(tr("No footprint problems found"));
+        if (d.seat) m_issues->addItems(checkSeat(d).spaces);
         m_schematic->clear();
         if (const auto* symbol = m_edit.symbol()) {
             QPixmap pix(150, 110);
@@ -732,12 +774,18 @@ private:
             m_schematic->setPixmap(pix);
         } else
             m_schematic->setText(tr("Choose a symbol"));
-        if (m_seen != work.package) {
+        if (m_seen != work.package || m_bytes != work.model || m_stands != d.body) {
+            m_bytes = work.model;
+            m_stands = d.body;
             m_seen = work.package;
             m_body->clear();
-            if (work.package) {
+            if (work.package || (d.seat && !work.model.isEmpty())) {
                 WholePart whole;
-                whole.part.footprints.append(FootprintChoice{d.name, work.package});
+                if (d.seat) addModel(whole, work);
+                else {
+                    whole.part.footprints.append(FootprintChoice{d.name, work.package});
+                    whole.footprints.insert(d.name, std::make_shared<const Footprint>(d));
+                }
                 const auto img = bodyPicture(whole, d.name, 110);
                 if (!img.isNull())
                     m_body->setPixmap(QPixmap::fromImage(img));
@@ -754,6 +802,10 @@ private:
     SheetCanvas* m_canvas = new SheetCanvas(m_page, this);
     Mode m_mode = Mode::Select;
     std::optional<Package> m_seen;
+    QByteArray m_bytes;
+    board::FootprintBody m_stands; // as in the picture
+    QFileSystemWatcher m_source;
+    QPushButton* m_review = nullptr;
     QTabWidget* m_tabs = new QTabWidget;
     QLabel *m_position = new QLabel(tr("mm")), *m_status = new QLabel, *m_details = new QLabel,
            *m_schematic = new QLabel, *m_body = new QLabel(tr("No package"));
@@ -797,8 +849,8 @@ QDialog* editFootprint(QWidget* parent, board::BoardDocument* target, const boar
     return dialog;
 }
 
-void showFootprintEditor(QWidget* parent, board::BoardDocument* target, bool demo) {
-    auto* dialog = new Editor(parent, target, demo);
+void showFootprintEditor(QWidget* parent, board::BoardDocument* target, bool demo, bool fromPart) {
+    auto* dialog = new Editor(parent, target, demo, fromPart);
     dialog->setAttribute(Qt::WA_DeleteOnClose);
     dialog->open();
 }

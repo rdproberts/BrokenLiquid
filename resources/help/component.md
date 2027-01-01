@@ -34,6 +34,22 @@ Number,Name,Kind
 shared pads or whether another package with eight leads fits. For other geometry use Footprint
 Editor and check its dimensions. A component marked as unbuilt still needs a physical check.
 
+## Use a model of your own
+
+A connector drawn as a part, or a STEP file from its maker, can be the body of a component and give it its pads.
+
+1. Open [Footprint Editor](command:board.footprint) and choose **From model** under Body.
+2. Take one of the rows it found, or click the pin ends that go to the board. Mark a locating peg as **Peg**.
+   Pins that go through the board get plated holes with some room round their thickest part, flat ends get
+   surface pads and pegs holes without copper.
+3. Compare the hole and pad sizes with the data sheet. Below the drawing stands how much room each pin has.
+
+With pads that are there already, **Fit model to pads** puts the model on two of them and checks the rest.
+**Review changes** says what moved when the part has been changed since. Pads you edited yourself stay where they are.
+**Save component** keeps the symbol, the pads and a copy of the model in your own library.
+
+**Preview.** Only pins with a flat round or rectangular end are found.
+
 ## Check a library, and follow its corrections
 
 A board keeps its own copies of its components, so a correction in the library changes no board by itself.

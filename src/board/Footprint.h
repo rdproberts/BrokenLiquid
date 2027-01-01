@@ -3,6 +3,7 @@
 // What a part needs on the board: its pads, what is printed round them, and the room it takes. Drawn for the top side,
 // in whole nanometres round the point the part is placed by.
 
+#include "board/BodySeat.h"
 #include "board/Layer.h"
 #include "planar/Area.h"
 
@@ -108,6 +109,7 @@ struct Footprint {
     QList<Point> courtyard;      // the room it takes, with what is needed to place it
     std::optional<Point> pinOne; // where its mark is
     FootprintBody body;
+    std::optional<BodySeat> seat; // pins picked on a solid model
 
     bool operator==(const Footprint&) const = default;
 };

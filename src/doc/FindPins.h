@@ -4,6 +4,20 @@
 
 namespace bl::doc {
 
+// Individual planar ends, including the rectangular soles that need
+// surface pads. Along is the direction of the longer edge.
+struct PinEnd {
+    gp_Pnt at;
+    gp_Dir out;
+    double size, length;
+    bool round, hole;
+    gp_Dir along = gp::DX();
+
+    bool flat() const;
+    bool sameAs(const PinEnd& other) const;
+};
+std::vector<PinEnd> pinEnds(const BuildState& state);
+
 // A suggestion, in row order, with the centres on the actual faces.
 struct PinGroup {
     struct End {

@@ -22,6 +22,7 @@ struct FootprintWork {
     bool detached = false;
     QString symbol;      // what its pads are compared with
     QList<PinPads> pins; // of the component it came from: pins on pads with other numbers
+    QByteArray model; // copy for the library or board, shared across edits
 
     bool operator==(const FootprintWork&) const = default;
 };

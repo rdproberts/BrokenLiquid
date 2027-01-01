@@ -99,7 +99,8 @@ BoardShape::Body packageSolid(const Package& package, const FootprintBody& place
 
 BoardShape::Body modelSolid(const QString& name, const QByteArray& content, const FootprintBody& place) {
     BodyMaker maker;
-    for (const ModelPiece& piece : modelPieces(name, content)) {
+    auto points = std::make_shared<std::vector<doc::BuiltConnection>>();
+    for (const ModelPiece& piece : modelPieces(name, content, points.get())) {
         maker.addPiece(piece.shape);
         for (TopExp_Explorer it(piece.shape, TopAbs_FACE); it.More(); it.Next()) {
             const TopoDS_Face face = TopoDS::Face(it.Current());
@@ -109,7 +110,16 @@ BoardShape::Body modelSolid(const QString& name, const QByteArray& content, cons
                                                                               : std::nullopt);
         }
     }
-    return std::move(maker).finish(&place);
+    auto solid = std::move(maker).finish(&place);
+    if (!points->empty()) {
+        const auto pose = poseOf(place);
+        for (auto& point : *points) {
+            point.axes.Transform(pose);
+            for (auto& pin : point.pins) pin.at.Transform(pose);
+        }
+        solid.connections = std::move(points);
+    }
+    return solid;
 }
 
 // Something that lies on the board but is no part: a test point, a mark for the machine, a hole for a screw.
@@ -329,6 +339,11 @@ const SolidKinds::Kind& SolidKinds::of(const Design& design, const Component* co
                 break;
             }
         }
+    }
+    FootprintChoice standalone;
+    if (!choice && footprint && footprint->seat) {
+        standalone.model = footprint->seat->file;
+        choice = &standalone;
     }
     if (!choice || !footprint || (!choice->package && choice->model.isEmpty())) {
         return nothing;

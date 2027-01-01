@@ -16,6 +16,8 @@
 
 namespace bl::doc {
 
+struct BuiltConnection;
+
 // Settings needed to repeat an import. The fallback height is an estimate in nm.
 struct BoardOptions {
     bool withParts = true, bottomUp = false;
@@ -106,6 +108,7 @@ struct BoardShape {
         kernel::NamedShape shape; // the names follow the part's: "/Body/Top", or "" for the part itself
         std::optional<QColor> color;
         std::vector<std::pair<std::string, QColor>> faces; // those that differ, by these names
+        std::shared_ptr<const std::vector<BuiltConnection>> connections; // in the same frame as the solid
     };
     std::map<std::string, std::shared_ptr<const Body>> bodies;
     struct Finish { // colours of the plate

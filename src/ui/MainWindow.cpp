@@ -14,6 +14,7 @@
 #include "ui/electrical/SheetCanvas.h"
 #include "ui/board/BoardTreePanel.h"
 #include "ui/board/FootprintDialog.h"
+#include "ui/board/PinPicker.h"
 #include "ui/board/LibraryDialog.h"
 #include "board/BoardDocument.h"
 #include "board/GerberView.h"
@@ -4385,6 +4386,14 @@ void MainWindow::runDemo(const QString& demo) {
     }
     if (demo.startsWith(QLatin1String("board-3d"))) {
         runSolidDemo(demo);
+        return;
+    }
+    if (demo == QLatin1String("footprint-from-part-pick")) {
+        pickExample(this);
+        return;
+    }
+    if (demo == QLatin1String("footprint-from-part")) {
+        showFootprintEditor(this, newBoard(), false, true);
         return;
     }
     if (demo == QLatin1String("footprint-editor")) {

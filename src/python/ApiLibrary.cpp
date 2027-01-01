@@ -2,6 +2,7 @@
 
 #include "board/Library.h"
 #include "board/LibraryReview.h"
+#include "board/ModelFootprint.h"
 #include "board/read/Parts.h"
 
 #include <nlohmann/json.hpp>
@@ -139,6 +140,23 @@ std::string addFootprint(PyLibraryPart& to, const py::object& footprint, const p
     return said([&] {
         board::FootprintChoice choice;
         board::Footprint made;
+        if (py::isinstance<board::FootprintEdit>(footprint)) {
+            if (!package.is_none() || !model.empty())
+                throw Error("Give either the mounted footprint or separate body data.");
+            const auto& work = footprint.cast<const board::FootprintEdit&>().work();
+            auto copy = to.whole;
+            board::addModel(copy, work);
+            auto& options = copy.part.footprints;
+            auto it = std::ranges::find(options, work.drawing.name, &board::FootprintChoice::footprint);
+            if (!pins.empty()) {
+                it->pins.clear();
+                for (const auto& [pin, pads] : pins)
+                    it->pins.append({q(py::str(pin).cast<std::string>()), textsOf(pads, "The pads of a pin")});
+            }
+            it->alone = textsOf(alone, "alone");
+            to.whole = std::move(copy);
+            return u8(work.drawing.name);
+        }
         if (!package.is_none()) {
             if (py::isinstance<py::str>(package)) {
                 const auto packages = board::starterPackages();
@@ -368,7 +386,8 @@ void defineLibrary(py::module_& m) {
              "the footprint and the 3D body are worked out from them. kind: chip, moulded, small-outline, quad, no-lead-two, no-lead-four, "
              "ball-grid, dual-in-line, header, upright or lying. density: how much room for solder: \"compact\", \"normal\" or \"generous\". "
              "Or footprint: a dictionary like a footprint file. pins: which pads a pin has where its number is not that of the pad, such as "
-             "{\"3\": [\"3\", \"5\"]}; alone: pads that belong to no pin; model: a file with the 3D body.")
+             "{\"3\": [\"3\", \"5\"]}; alone: pads that belong to no pin; model: a file with the 3D body. "
+             "Pass a mounted Footprint directly to include its saved model copy.")
         .def_readonly("omitted", &PyLibraryPart::omitted, "What could not be brought in when reading files.")
         .def_property_readonly("library_checks", [](const PyLibraryPart& p) {
             return said([&] {
