@@ -16,7 +16,7 @@ using Goals = LandRules::Goals;
 
 constexpr double kMostSize = 200.0; // mm
 constexpr int kMostPins = 5000;
-constexpr double kDot = 0.3, kTextHeight = 1.0, kTextWidth = 0.15, kNoteWidth = 0.1; // mm: of what is printed
+using namespace printed;
 
 [[noreturn]] void say(const QString& what) { refuse(text(what)); }
 

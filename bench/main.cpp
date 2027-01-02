@@ -66,6 +66,7 @@
 #include "bench/OutputFixture.h"
 #include "bench/PartsFixture.h"
 #include "bench/FootprintGrid.h"
+#include "bench/ModelFootprintFixture.h"
 #include "bench/SchematicFixture.h"
 #include "kernel/Mesher.h"
 #include "assembly/Urdf.h"

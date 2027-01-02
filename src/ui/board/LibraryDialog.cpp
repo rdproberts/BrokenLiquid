@@ -337,6 +337,8 @@ private:
             if (const auto* choice = shown.part.choice(fp->name)) {
                 work.package = choice->package;
                 work.pins = choice->pins;
+                if (fp->seat)
+                    work.model = shown.models.value(choice->model);
             }
             auto* editor = editFootprint(this, lib ? nullptr : doc, work, shown.symbol,
                                          lib && !lib->readOnly() ? lib->folder() : QString());

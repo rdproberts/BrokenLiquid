@@ -9,6 +9,10 @@
 
 #include <vector>
 
+namespace bl::doc {
+struct BuiltConnection;
+}
+
 namespace bl::board {
 
 struct ModelPiece {
@@ -16,6 +20,7 @@ struct ModelPiece {
     kernel::ShapeColors colors;
 };
 // `name`: the file's, whose ending says what it is. Throws std::runtime_error with the reason in plain words.
-std::vector<ModelPiece> modelPieces(const QString& name, const QByteArray& content);
+std::vector<ModelPiece> modelPieces(const QString& name, const QByteArray& content,
+                                    std::vector<doc::BuiltConnection>* connections = nullptr);
 
 } // namespace bl::board

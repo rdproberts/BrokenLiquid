@@ -18,12 +18,13 @@ namespace {
 
 kernel::Rgb rgb(const QColor& c) { return {c.redF(), c.greenF(), c.blueF()}; }
 
-std::vector<ModelPiece> bodiesOf(const QString& path) {
+std::vector<ModelPiece> bodiesOf(const QString& path, std::vector<doc::BuiltConnection>* connections) {
     doc::LoadedPart loaded = doc::loadPart(path);
     if (!loaded.ok) {
         refuse(loaded.error);
     }
     doc::rebuild(loaded.model);
+    if (connections) *connections = loaded.model.connections;
     std::vector<ModelPiece> pieces;
     for (const doc::Body& body : loaded.model.bodies) {
         if (body.shape.IsNull() || !body.visible) {
@@ -43,7 +44,8 @@ std::vector<ModelPiece> bodiesOf(const QString& path) {
 
 } // namespace
 
-std::vector<ModelPiece> modelPieces(const QString& name, const QByteArray& content) {
+std::vector<ModelPiece> modelPieces(const QString& name, const QByteArray& content,
+                                    std::vector<doc::BuiltConnection>* connections) {
     const QString suffix = QFileInfo(name).suffix().toLower();
     QTemporaryDir folder; // what reads models reads files
     const QString path = folder.filePath(QStringLiteral("model.") + suffix); // the name itself may be anything
@@ -54,7 +56,7 @@ std::vector<ModelPiece> modelPieces(const QString& name, const QByteArray& conte
     file.close();
     std::vector<ModelPiece> pieces;
     if (suffix == QLatin1String(doc::kPartExtension)) {
-        pieces = bodiesOf(path);
+        pieces = bodiesOf(path, connections);
     } else if (kernel::importFormatFor(path.toStdWString())) {
         const kernel::ImportResult result = kernel::importFile(path.toStdWString());
         if (!result.ok) {

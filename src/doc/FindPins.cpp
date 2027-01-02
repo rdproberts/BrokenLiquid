@@ -1,5 +1,7 @@
 #include "doc/FindPins.h"
 
+#include "kernel/Naming.h"
+
 #include <BRepAdaptor_Curve.hxx>
 #include <BRepAdaptor_Surface.hxx>
 #include <BRepTools.hxx>
@@ -24,17 +26,7 @@ namespace {
 
 // Recognition tolerances only. Never round the positions used to attach wires.
 constexpr double tolerance = 1e-4;
-struct End {
-    gp_Pnt at;
-    gp_Dir out;
-    double size, length; // a flat pin is longer than wide
-    bool round, hole;
-
-    bool flat() const { return length > size + tolerance; }
-    bool sameAs(const End& e) const {
-        return round == e.round && hole == e.hole && std::abs(size - e.size) <= tolerance && std::abs(length - e.length) <= tolerance;
-    }
-};
+using End = PinEnd;
 
 std::optional<End> endOf(const TopoDS_Wire& wire, gp_Dir out, bool hole) {
     std::vector<gp_Pnt> corners;
@@ -60,7 +52,8 @@ std::optional<End> endOf(const TopoDS_Wire& wire, gp_Dir out, bool hole) {
     const double a = side(0, 1), b = side(1, 2);
     if (std::min(a, b) < tolerance || std::abs(side(2, 3) - a) > tolerance || std::abs(side(3, 0) - b) > tolerance ||
         std::abs(side(0, 2) - side(1, 3)) > tolerance) return {};
-    return End{gp_Pnt((corners[0].XYZ() + corners[2].XYZ()) * 0.5), out, std::min(a, b), std::max(a, b), false, hole};
+    return End{gp_Pnt((corners[0].XYZ() + corners[2].XYZ()) * 0.5), out, std::min(a, b), std::max(a, b),
+               false, hole, gp_Dir(gp_Vec(corners[1], corners[a > b ? 0 : 2]))};
 }
 
 std::vector<End> endsOf(const BuildState& state) {
@@ -71,8 +64,7 @@ std::vector<End> endsOf(const BuildState& state) {
             try {
                 BRepAdaptor_Surface s(face);
                 if (s.GetType() != GeomAbs_Plane) continue;
-                auto out = s.Plane().Axis().Direction();
-                if (face.Orientation() == TopAbs_REVERSED) out.Reverse();
+                const auto out = kernel::planeOfFace(face)->Axis().Direction(); // out of the material
                 auto outside = BRepTools::OuterWire(face);
                 for (TopExp_Explorer w(face, TopAbs_WIRE); w.More(); w.Next()) {
                     auto end = endOf(TopoDS::Wire(w.Current()), out, !outside.IsSame(w.Current()));
@@ -230,6 +222,15 @@ void groupsOf(const std::vector<End>& bank, std::vector<PinGroup>& groups) {
 PointParams place(gp_Pnt p) { return {PointKind::Coordinates, {}, p.X(), p.Y(), p.Z()}; }
 
 } // namespace
+
+bool PinEnd::flat() const { return length > size + tolerance; }
+
+bool PinEnd::sameAs(const PinEnd& e) const {
+    return round == e.round && hole == e.hole && std::abs(size - e.size) <= tolerance &&
+           std::abs(length - e.length) <= tolerance;
+}
+
+std::vector<PinEnd> pinEnds(const BuildState& state) { return endsOf(state); }
 
 std::vector<PinGroup> findPins(const BuildState& state) {
     std::map<std::array<long long, 6>, std::vector<End>> banks;

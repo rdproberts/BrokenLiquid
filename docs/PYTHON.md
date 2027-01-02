@@ -414,6 +414,7 @@ with any Python: `pip install --target "%APPDATA%\BrokenLiquid\python" <package>
 - `libraries() -> list[Library]`: The libraries of components: the program's own, yours, and those that were added.
 - `library_part(name) -> LibraryPart`: A copy of the component with this name, from the first library that has it: yours, those that were added, the program's.
 - `materials() -> dict`: The material library: {name: density in g/cm³}.
+- `model_pins(file) -> dict`: Measures planar pin ends in a saved part or STEP file. Groups give zero-based end indices and pin numbers.
 - `new_assembly(units=None)`: A new assembly.
 - `new_board(units=None)`: A new circuit board (a preview: its file format may still change).
 - `new_drawing(standard='ISO', sheet=None) -> Drawing`: A new drawing with an empty sheet. `standard`: "ISO" or "ANSI"; `sheet`: "A3", "ANSI B" ...
@@ -1310,22 +1311,27 @@ Components moved apart step by step to show how they go together. Only where the
 
 ### Footprint
 
-A working copy, in mm. Pad indices count from zero in drawing order. Pass .drawing to board.add_footprint or LibraryPart.add_footprint.
+A working copy, in mm. Pad indices count from zero in drawing order. Pass .drawing for pads alone, or use apply_to(board) to include a mounted model.
 
 - `detached`: A change has broken the link to the package dimensions.
 - `drawing` (can be set): A dictionary like a footprint file. Assign the changed copy to edit any item, including prints, courtyard, pinOne and body (offset and turn are triples).
 - `package`: The original package dimensions for the body, or None.
+- `pin_clearances`: Free space in mm at each matched pad or hole. Negative means interference.
 - `problems`: What the live check found, including pins without pads.
 - `symbol` (can be set): The standard symbol to check against the pads.
+- `apply_to(board: Board)`: Copy this footprint and its model into the board in one undo step.
 - `copy(indices: list[int], by, *, mirror_x=False, mirror_y=False)`: Copy by (dx, dy) after reversing X or Y about the origin. Numbered pads get free numbers.
 - `distance(first, second, distance=None) -> float`: Read a centre distance, or set it by moving the second pad along the line of centres.
 - `draw(item: dict)`: Add a print on a layer: line (two ends), arc (centre with radius, from and sweep), area (vertices), or text (with at and height). Give width for strokes.
+- `from_model(file, ends=None, *, group=0, density='normal')`: Make pads from model_pins(file). Give a group or a list of (end index, pad number as text), optionally adding 'flat' or 'hole' to a row. An empty number is a peg. The line from the first pin to the second is X. Pins in holes are placed by the first, flat ones by their middle.
 - `generate(package: dict)`: Start again from package dimensions as in LibraryPart.add_footprint.
+- `mount_model(file, ends=None, *, group=0)`: Align a part or STEP body to existing pads. Give pairs as for from_model. The first two set the placement.
 - `open(path)`: Read a footprint file as one undoable change.
 - `opening_area(index, layer='mask') -> float`: Area of a pad's mask or paste opening in square mm.
 - `pad(pad: dict, *, sketch=None)`: Add one pad. Give number, at, shape and size or a polygon outline relative to at. Optional hole is a diameter or slot (width, height), plated is a bool. mask and paste take expansion per side or False. A closed sketch supplies the polygon.
 - `pattern(pad: dict, columns, *, rows=1, pitch=(0, 0), centre=None, sweep=360.0, prefix="", start=1, step=1, snake=False)`: Place a row or grid from the first pad with pitch (dx, dy). snake reverses alternate rows. With centre, turn the pad round it instead. A partial sweep in degrees includes both ends.
 - `redo() -> bool`: Repeat one undone edit.
+- `refresh_model(apply=False) -> list`: List changes to the source. With apply=True update the model and generated pads as one edit.
 - `renumber(indices: list[int], *, prefix="", start=1, step=1)`: Number the pads in the order given.
 - `save(path)`: Write a footprint file with the original package if present.
 - `undo() -> bool`: Undo one edit, returning False if there was none.
@@ -1405,7 +1411,7 @@ A component as a library has it: a symbol, footprints with their 3D bodies, and 
 - `symbol` (can be set): The name of its symbol. Takes a dictionary like a symbol file as well.
 - `value` (can be set): What a placed one gets as its value.
 - `words` (can be set): To find it by, besides its name and what else it says.
-- `add_footprint(footprint=None, *, package=None, density='normal', pins: dict={}, alone=[], model="") -> str`: Adds a footprint, in place of one with its name, and returns the name. package: a name from starter_packages(), such as 'SOIC-8', or the dimensions from the data sheet, in mm, such as {"name": "0603", "kind": "chip", "span": [1.5, 1.7], "foot": [0.1, 0.5], "leadWidth": [0.7, 0.9], "height": [0.35, 0.55]}; the footprint and the 3D body are worked out from them. kind: chip, moulded, small-outline, quad, no-lead-two, no-lead-four, ball-grid, dual-in-line, header, upright or lying. density: how much room for solder: "compact", "normal" or "generous". Or footprint: a dictionary like a footprint file. pins: which pads a pin has where its number is not that of the pad, such as {"3": ["3", "5"]}; alone: pads that belong to no pin; model: a file with the 3D body.
+- `add_footprint(footprint=None, *, package=None, density='normal', pins: dict={}, alone=[], model="") -> str`: Adds a footprint, in place of one with its name, and returns the name. package: a name from starter_packages(), such as 'SOIC-8', or the dimensions from the data sheet, in mm, such as {"name": "0603", "kind": "chip", "span": [1.5, 1.7], "foot": [0.1, 0.5], "leadWidth": [0.7, 0.9], "height": [0.35, 0.55]}; the footprint and the 3D body are worked out from them. kind: chip, moulded, small-outline, quad, no-lead-two, no-lead-four, ball-grid, dual-in-line, header, upright or lying. density: how much room for solder: "compact", "normal" or "generous". Or footprint: a dictionary like a footprint file. pins: which pads a pin has where its number is not that of the pad, such as {"3": ["3", "5"]}; alone: pads that belong to no pin; model: a file with the 3D body. Pass a mounted Footprint directly to include its saved model copy.
 - `check() -> list`: Checks the component and its drawings. Each finding gives part, area, item and reason.
 - `save(library=None) -> Library`: Saves it in a library, in place of one with its name, and returns the library. None: your own.
 

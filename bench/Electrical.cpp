@@ -805,6 +805,13 @@ add("board.library-review", "Check a library and preview a pad correction under 
     r.check(issues.empty() && fixture.matches(*review), "The pad correction lost a track end");
 });
 
+add("board.model-footprint", "Measure and seat a header with 40 square pins", [](Run& r) {
+    const auto shape = bench::Header{20, 2}.shape();
+    board::FootprintWork work;
+    r.time([&] { work = bench::headerLands(shape); });
+    r.check(bench::headerFits(work), "The pins do not fit the holes");
+});
+
 add("board.footprint-grid", "Place, dimension and undo on a 400-pad grid", [](Run& r) {
     board::FootprintEdit edit("Grid");
     r.time([&] { edit = bench::footprintGrid(); });

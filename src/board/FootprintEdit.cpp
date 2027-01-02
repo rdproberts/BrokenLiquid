@@ -1,6 +1,7 @@
 #include "board/FootprintEdit.h"
 
 #include "board/PackageForm.h"
+#include "board/ModelFootprint.h"
 #include "electrical/Json.h"
 #include "electrical/Symbol.h"
 #include "sketch/Operations.h"
@@ -89,6 +90,7 @@ const Footing* FootprintEdit::footing() const {
 
 QStringList FootprintEdit::problems() const {
     QStringList messages = faultsOf(drawing());
+    if (drawing().seat) messages.append(checkSeat(drawing()).problems);
     if (m_now.package) {
         try {
             messages.append(faultsOf(drawing(), *footing()));
@@ -147,6 +149,9 @@ void FootprintEdit::change(const std::function<void(Footprint&)>& edit) {
     edit(next.drawing);
     if (next.drawing == drawing())
         return;
+    if (next.drawing.seat && (next.drawing.pads != drawing().pads || next.drawing.prints != drawing().prints ||
+                              next.drawing.courtyard != drawing().courtyard))
+        next.detached = true;
     if (next.package && !next.detached) {
         // Another name is no other footprint: the dimensions and the body take it too.
         next.package->name = next.drawing.name;
@@ -291,6 +296,10 @@ bool FootprintEdit::redo() {
 
 void FootprintEdit::save(const QString& path) const {
     json data = toJson(drawing());
+    if (drawing().seat) {
+        data["modelCopy"] = m_now.model.toBase64().toStdString();
+        data["detached"] = m_now.detached;
+    }
     if (m_now.package) {
         data["fromPackage"] = toJson(*m_now.package);
         data["detached"] = m_now.detached;
@@ -316,6 +325,10 @@ void FootprintEdit::open(const QString& path) {
     if (data.is_discarded())
         refuse("It cannot be read: it is no footprint file.");
     FootprintWork next{footprintFrom(data)};
+    if (next.drawing.seat) {
+        next.model = QByteArray::fromBase64(string(data, "modelCopy").toLatin1());
+        next.detached = value(data, "detached", false);
+    }
     if (data.contains("fromPackage")) {
         next.package = packageFrom(data.at("fromPackage"));
         footprintOf(*next.package);
