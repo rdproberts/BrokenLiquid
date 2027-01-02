@@ -18,27 +18,89 @@ WiringDocument::WiringDocument(QString title, Project project, const QString& fi
       m_connections(signalsOf(m_project)) {
     setFilePath(file);
     resolveAssembly();
+    resolveBoards();
+}
+
+bool WiringDocument::find(FileLink& link, const QString& extensions) const {
+    const auto matches = [&](const QString& file) {
+        return extensions.split(QLatin1Char(' ')).contains(QFileInfo(file).suffix(), Qt::CaseInsensitive) && assembly::partFileId(file) == link.id;
+    };
+    if (matches(link.path)) return true;
+    if (filePath().isEmpty()) return false;
+    QString note;
+    const auto files = assembly::partFilesIn(QFileInfo(filePath()).absolutePath());
+    const auto moved = assembly::movedFile(files, link.id, link.path, note);
+    if (!matches(moved)) return false;
+    link.path = moved;
+    return true;
 }
 
 void WiringDocument::resolveAssembly() {
     m_problem.clear();
     auto& link = m_project.assembly;
-    if (link.id.isNull()) return;
-    const auto matches = [&](const QString& file) {
-        return file.endsWith(QLatin1String(".blasm"), Qt::CaseInsensitive) && assembly::partFileId(file) == link.id;
-    };
-    if (matches(link.path)) return;
+    if (!link.id.isNull() && !find(link, QStringLiteral("blasm")))
+        m_problem = tr("Cannot find the linked assembly %1. Locate it with Link Assembly.").arg(link.path);
+}
 
-    if (!filePath().isEmpty()) {
-        QString note;
-        const auto files = assembly::partFilesIn(QFileInfo(filePath()).absolutePath());
-        const auto moved = assembly::movedFile(files, link.id, link.path, note);
-        if (matches(moved)) {
-            link.path = moved;
-            return;
-        }
+void WiringDocument::resolveBoards() {
+    for (Device& device : m_project.devices) {
+        if (device.board.id.isNull()) continue;
+        const QString before = device.board.path;
+        if (!find(device.board, QStringLiteral("blpcb blpart")))
+            m_boards[device.board.path] = {{}, {}, tr("Cannot find the board %1. The pins it had last are shown.").arg(before)};
+        else if (const auto known = m_boards.constFind(device.board.path); known != m_boards.cend() && !known->modified.isValid())
+            m_boards.remove(device.board.path);
     }
-    m_problem = tr("Cannot find the linked assembly %1. Locate it with Link Assembly.").arg(link.path);
+    lookAtBoards();
+}
+
+void WiringDocument::lookAtBoards() {
+    for (const Device& device : std::as_const(m_project.devices)) {
+        if (device.board.id.isNull()) continue;
+        const QString& file = device.board.path;
+        const QDateTime modified = QFileInfo(file).lastModified();
+        const auto known = m_boards.constFind(file);
+        if (known != m_boards.cend() && known->modified == modified) continue;
+        ReadBoard now{modified, {}, {}};
+        try {
+            if (assembly::partFileId(file) != device.board.id)
+                throw std::runtime_error(tr("Cannot find the board %1. The pins it had last are shown.").arg(file).toStdString());
+            now.pins = readBoardPins(file);
+        } catch (const std::exception& e) {
+            now.problem = QString::fromUtf8(e.what());
+        }
+        m_boards.insert(file, std::move(now));
+    }
+    compareBoards();
+}
+
+void WiringDocument::compareBoards() {
+    QList<BoardChange> changes;
+    QHash<QUuid, QString> problems;
+    for (const Device& device : std::as_const(m_project.devices)) {
+        const auto board = device.board.id.isNull() ? m_boards.cend() : m_boards.constFind(device.board.path);
+        if (board == m_boards.cend()) continue;
+        if (!board->problem.isEmpty()) problems.insert(device.id, board->problem);
+        else changes << electrical::boardChanges(m_project, device.id, board->pins);
+    }
+    if (changes == m_boardChanges && problems == m_boardProblems) return;
+    m_boardChanges = std::move(changes);
+    m_boardProblems = std::move(problems);
+    emit boardsChanged();
+}
+
+bool WiringDocument::updateBoards(const QSet<QUuid>& devices) {
+    lookAtBoards();
+    return transact(tr("Update from Board"), [&](Project& p) {
+        const Project before = p;
+        QSet<QUuid> different;
+        for (const BoardChange& c : std::as_const(m_boardChanges))
+            if ((devices.isEmpty() || devices.contains(c.device)) && (c.kind != BoardChange::Kind::Gone || c.wires.isEmpty())) // those stay
+                different.insert(c.device);
+        for (const Device& device : before.devices)
+            if (different.contains(device.id)) p = updateBoard(std::move(p), device.id, m_boards.value(device.board.path).pins);
+        return !different.isEmpty();
+    });
 }
 
 void WiringDocument::show(Project next) {
@@ -47,6 +109,7 @@ void WiringDocument::show(Project next) {
     m_project = std::move(next);
     m_connections = signalsOf(m_project);
     if (changed) resolveAssembly();
+    lookAtBoards();
     modelReplaced();
     emit historyChanged();
 }
@@ -92,6 +155,7 @@ void WiringDocument::joinUndo(size_t mark, const QString& label) {
 
 void WiringDocument::regenerate() {
     resolveAssembly();
+    resolveBoards();
     modelReplaced();
 }
 
@@ -141,8 +205,11 @@ QByteArray thumbnail(const Project& project) {
 bool writeProject(const doc::DocumentBase& d, const QString& path, QString* error, bool recovery) {
     Project project = static_cast<const WiringDocument&>(d).project();
     const auto base = recovery ? d.filePath() : path;
-    if (!base.isEmpty() && !project.assembly.id.isNull()) {
-        project.assembly.path = QFileInfo(base).absoluteDir().relativeFilePath(project.assembly.path);
+    if (!base.isEmpty()) {
+        const QDir folder = QFileInfo(base).absoluteDir();
+        if (!project.assembly.id.isNull()) project.assembly.path = folder.relativeFilePath(project.assembly.path);
+        for (Device& device : project.devices)
+            if (!device.board.id.isNull()) device.board.path = folder.relativeFilePath(device.board.path);
     }
     json manifest{{"format", "BrokenLiquid"}, {"type", "electrical"}, {"schema", 1}, {"app", kVersion}};
     if (d.plainText()) {
@@ -187,9 +254,13 @@ doc::DocumentKind::Owned readProject(const doc::DocumentSource& src, assembly::P
             return {};
         }
         auto project = projectFrom(model);
-        if (!project.assembly.id.isNull() && !src.originalPath.isEmpty()) {
-            project.assembly.path = QDir::cleanPath(QFileInfo(src.originalPath).absoluteDir()
-                                                        .absoluteFilePath(project.assembly.path));
+        if (!src.originalPath.isEmpty()) {
+            const QDir folder = QFileInfo(src.originalPath).absoluteDir();
+            const auto absolute = [&](FileLink& link) {
+                if (!link.id.isNull()) link.path = QDir::cleanPath(folder.absoluteFilePath(link.path));
+            };
+            absolute(project.assembly);
+            for (Device& device : project.devices) absolute(device.board);
         }
         auto d = std::make_unique<WiringDocument>(src.title, std::move(project), src.originalPath);
         d->setPlainText(plain);

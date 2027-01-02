@@ -9,6 +9,7 @@
 #include "board/CopperFill.h"
 #include "board/PageEdit.h"
 #include "board/DesignFile.h"
+#include "board/Connectors.h"
 #include "board/SolidBoard.h"
 #include "doc/Document.h"
 #include "doc/PartExchange.h"
@@ -201,7 +202,8 @@ doc::DocumentTypes& documentTypes() {
                                      error = loaded.error;
                                      return loaded.part;
                                  },
-                                 board::designFileId});
+                                 board::designFileId,
+                                 [](const QString& path, QString& error) { return board::connectorPins(path, error); }});
         result.add(electrical::wiringKind());
         return result;
     }();

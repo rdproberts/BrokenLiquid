@@ -12,6 +12,7 @@
 #include "core/SharedBlocks.h"
 #include "core/Units.h"
 #include "core/UndoHistory.h"
+#include "doc/BoardWay.h"
 #include "electrical/PageSheet.h"
 
 #include <QByteArray>
@@ -39,6 +40,7 @@ struct Design {
     CircuitRules circuitRules; // of the electrical check
     PartsSetup list; // what the parts list shows
     QMap<std::pair<QUuid, QUuid>, QString> fits; // placement pairs ignored by the 3D check and why
+    QMap<QString, doc::BoardWay> connectors; // what somebody has put right about a part being one, by solidKey() (SolidBoard.h)
     std::shared_ptr<const electrical::SymbolSet> symbols = std::make_shared<const electrical::SymbolSet>();
     QMap<QString, std::shared_ptr<const Footprint>> footprints; // by name
     QMap<QString, std::shared_ptr<const LibraryPart>> parts;

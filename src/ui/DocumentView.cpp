@@ -717,6 +717,7 @@ void DocumentView::sync() {
             m_planes.push_back(prs);
         }
         for (const doc::BuiltConnection& c : model.connections) {
+            if (!c.owner.isNull()) continue; // a board has many: they are shown when somebody asks for them
             Handle(AIS_InteractiveObject) prs = new ConnectionMarker(c, box, ConnectionMarker::standardColor(), pinNumbersShown());
             m_viewer->showOverlay(prs, true, false);
             m_planes.push_back(prs);

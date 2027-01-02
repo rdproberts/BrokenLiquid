@@ -23,5 +23,6 @@ std::vector<std::string> boardChanges(const doc::PartModel& model, const QUuid& 
                                       const std::function<doc::Document&()>& edit = {});
 PyPart boardDocument(const PyAssembly& a, const QUuid& component);
 void defineBoardReload(py::class_<PyFeature>& feature);
+void defineBoardConnectors(py::class_<PyFeature>& feature); // ApiBoardConnectors.cpp
 
 } // namespace bl::python

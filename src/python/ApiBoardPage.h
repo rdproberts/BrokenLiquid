@@ -31,6 +31,8 @@ electrical::Pose poseOf(const py::handle& at, int turns, bool mirrored);
 void defineNets(py::module_& m, py::class_<PyBoard, PyDocument>& board, py::class_<PyBoardPage>& page);
 // The electrical check (ApiCircuitCheck.cpp).
 void defineCircuitCheck(py::module_& m, py::class_<PyBoard, PyDocument>& board);
+// Which parts are connectors (ApiBoardConnectors.cpp).
+void defineBoardConnectors(py::class_<PyBoard, PyDocument>& board);
 // Page marks, copying circuits and pages as files (ApiBoardOutput.cpp).
 void defineOutput(py::module_& m, py::class_<PyBoard, PyDocument>& board, py::class_<PyBoardPage>& page);
 // Numbers, pieces and the parts list (ApiParts.cpp).

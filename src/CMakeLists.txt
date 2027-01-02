@@ -140,6 +140,7 @@ add_library(bl_doc STATIC
     doc/CloudAlignment.cpp
     doc/Board.cpp            doc/Board.h
     doc/BoardShape.cpp       doc/BoardShape.h
+    doc/BoardConnectors.cpp  doc/BoardConnectors.h
     doc/BoardFit.cpp         doc/BoardFit.h
     doc/PartFile.cpp         doc/PartFile.h
     doc/Thumbnail.cpp        doc/Thumbnail.h
@@ -246,7 +247,7 @@ add_library(bl_python STATIC
     python/Api.cpp           python/Api.h
     python/ApiAssembly.cpp
     python/ApiBoard.cpp      python/ApiBoardPage.h
-    python/ApiBoardForm.cpp  python/ApiBoardNets.cpp  python/ApiCircuitCheck.cpp
+    python/ApiBoardForm.cpp  python/ApiBoardNets.cpp  python/ApiCircuitCheck.cpp  python/ApiBoardConnectors.cpp
     python/ApiParts.cpp
     python/ApiBoardOutput.cpp
     python/ApiElectrical.cpp

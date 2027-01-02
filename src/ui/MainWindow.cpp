@@ -1297,7 +1297,7 @@ void MainWindow::buildMenus() {
                  "features.clip-point"});
     addAll(insert->addMenu(tr("Curves")), {"features.helix", "features.spiral", "features.projected-curve",
                                           "features.intersection-curve"});
-    addAll(insert, {nullptr, "insert.body", "electrical.route", "route.branches", "route.along", "electrical.harness", nullptr, "board.fromFile", "board.insert", "board.reload",
+    addAll(insert, {nullptr, "insert.body", "electrical.route", "route.branches", "route.along", "electrical.harness", nullptr, "board.fromFile", "board.insert", "board.reload", "board.connectors",
                     "board.openings", "board.bosses", "board.areas", "board.outline", "board.idf", nullptr, "assembly.insert", "assembly.standard", "assembly.mate", "assembly.pattern", "assembly.mirror", "assembly.explode", nullptr, "sketch.sketch",
                     "features.equations", "features.references", nullptr});
     addAll(insert, {"drawing.harness"});
@@ -1525,7 +1525,7 @@ void MainWindow::buildCommandBar() {
     m_commandBar->setTabVisible(m_layoutTab, false);
     m_solidTab = m_commandBar->addTab(tr("Board in 3D (Preview)"));
     m_commandBar->addGroup(m_solidTab, {"board.layout", "board.solid.reveal"});
-    m_commandBar->addGroup(m_solidTab, {"board.fit", "board.export"});
+    m_commandBar->addGroup(m_solidTab, {"board.fit", "board.connectors", "board.export"});
     m_commandBar->addGroup(m_solidTab, {"board.solid.copper", "board.solid.print", "board.solid.areas", "board.colors"});
     m_commandBar->addGroup(m_solidTab, {"view.section", "evaluate.measure"});
     m_commandBar->addGroup(m_solidTab, {"file.makeDrawing"});
@@ -4401,6 +4401,10 @@ void MainWindow::runDemo(const QString& demo) {
         runCopperDemo(demo);
         return;
     }
+    if (demo.startsWith(QLatin1String("board-connectors"))) {
+        runConnectorsDemo(demo);
+        return;
+    }
     if (demo.startsWith(QLatin1String("board-3d"))) {
         runSolidDemo(demo);
         return;
@@ -6649,7 +6653,7 @@ void MainWindow::runSmokeTest(const QString& pngPath, const QString& requested) 
                 demo == QLatin1String("harness-from-table") || demo.startsWith(QLatin1String("board-3d")) ||
                 demo.startsWith(QLatin1String("hand-routing")) || demo.startsWith(QLatin1String("board-marks")) ||
                 demo.startsWith(QLatin1String("moving-cable")) || demo.startsWith(QLatin1String("harness-arrange")) ||
-                demo.startsWith(QLatin1String("outline-and-housing"))) {
+                demo.startsWith(QLatin1String("outline-and-housing")) || demo.startsWith(QLatin1String("board-connectors"))) {
                 runDemo(demo);
             } else {
                 QTimer::singleShot(settle, this, [this, demo] { runDemo(demo); });

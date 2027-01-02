@@ -282,6 +282,7 @@ void defineBoardReload(py::class_<PyFeature>& feature) {
         }
         return out;
     }, "Connector centres or boss tops in housing coordinates (mm), including missing references.");
+    defineBoardConnectors(feature);
 }
 
 static PyFeature housingFit(const PyPart& part, py::object board, const std::vector<std::string>& places,

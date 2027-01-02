@@ -8,6 +8,7 @@ namespace bl::electrical {
 struct ConnectorChoice {
     QList<QUuid> path;
     QString name, partNumber, maker;
+    QUuid file; // the id of its file
 };
 
 QList<ConnectorChoice> connectors(const assembly::AssemblyModel& assembly);

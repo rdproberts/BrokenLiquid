@@ -265,10 +265,10 @@ std::vector<RoutePick> routeTargets(const doc::PartModel* part, const assembly::
     const auto collect = [&](const doc::PartModel& source, const gp_Trsf& placement, const QString& prefix,
                              QUuid root, const std::vector<Link::Step>& inside) {
         for (const auto& c : source.connections) {
-            const auto* f = source.feature(c.id);
             const auto make = [&](const QString& pin) {
                 RoutePick p;
-                p.label = prefix + (f ? f->name : QString());
+                p.label = prefix + source.datumName(c.id);
+                p.group = c.name;
                 p.node.connection = c.id;
                 p.node.kind = c.kind == doc::ConnectionKind::Clip ? Kind::Clip : Kind::Pin;
                 p.node.pin = pin;

@@ -366,12 +366,13 @@ void defineConnections(py::module_& m, py::class_<PyPart, PyDocument>& cls,
         const doc::PartModel& model = part.part().model();
         std::vector<PyConnection> all;
         for (const doc::BuiltConnection& c : model.connections) {
-            if (const doc::Feature* f = model.feature(c.id)) {
-                all.push_back({u8(f->name), c});
+            if (model.makerOf(c.id)) {
+                all.push_back({u8(model.datumName(c.id)), c});
             }
         }
         return all;
-    }, "The connection points and clips, with their pins worked out.");
+    }, "The connection points and clips, with their pins worked out. Those of a circuit board are its connectors, by their "
+       "references, with the signals of the board.");
 }
 
 } // namespace bl::python

@@ -1,3 +1,4 @@
+#include "doc/BoardConnectors.h"
 #include "doc/BoardShape.h"
 
 #include "doc/Rebuild.h"
@@ -211,23 +212,9 @@ kernel::NamedShape box(const BoardShape::Placement& part) {
     return result;
 }
 
-gp_Trsf placementPose(const BoardShape::Placement& p, double thickness) {
-    require(std::isfinite(p.angle), QObject::tr("Set a finite angle for each board part."));
-    gp_Trsf pose;
-    pose.SetRotation(gp::OZ(), std::remainder(p.angle, 360.0) * std::numbers::pi / 180.0);
-    if (p.bottom) {
-        gp_Trsf flip;
-        flip.SetRotation(gp::OX(), std::numbers::pi);
-        pose.Multiply(flip);
-    }
-    pose.SetTranslationPart(gp_Vec(toMm(p.at.x), toMm(p.at.y),
-                                   p.bottom ? -toMm(p.offset) : thickness + toMm(p.offset)));
-    return pose;
-}
-
 kernel::NamedShape placed(const kernel::NamedShape& local, const BoardShape::Placement& p,
                           double thickness, const std::string& key) {
-    const TopLoc_Location location(placementPose(p, thickness));
+    const TopLoc_Location location(boardPose(p, thickness));
     kernel::NamedShape result;
     result.shape = local.shape.Moved(location);
     for (const auto& [face, name] : local.faces) {
@@ -273,6 +260,20 @@ bool samePart(const BoardShape& a, const BoardShape::Placement& p, const BoardSh
 }
 
 } // namespace
+
+gp_Trsf boardPose(const BoardShape::Placement& p, double thickness) {
+    require(std::isfinite(p.angle), QObject::tr("Set a finite angle for each board part."));
+    gp_Trsf pose;
+    pose.SetRotation(gp::OZ(), std::remainder(p.angle, 360.0) * std::numbers::pi / 180.0);
+    if (p.bottom) {
+        gp_Trsf flip;
+        flip.SetRotation(gp::OX(), std::numbers::pi);
+        pose.Multiply(flip);
+    }
+    pose.SetTranslationPart(gp_Vec(toMm(p.at.x), toMm(p.at.y),
+                                   p.bottom ? -toMm(p.offset) : thickness + toMm(p.offset)));
+    return pose;
+}
 
 QUuid boardPartId(const QUuid& feature, const std::string& reference) {
     return QUuid::createUuidV5(feature, QByteArray::fromStdString(reference));
@@ -341,21 +342,13 @@ void buildBoard(Feature& f, BuildState& state, const Feature* before) {
             }
         }
     }
+    std::ranges::move(boardConnections(board, f.id), std::back_inserter(state.connections));
     std::map<std::tuple<planar::Point, planar::Point, int64_t>, kernel::NamedShape> boxes;
     std::map<std::string, kernel::NamedShape> models;
     for (const auto& p : board.placements) {
         profile.reserve(p.identity());
         const QUuid id = boardPartId(f.id, p.identity());
         const auto shared = board.bodies.find(p.body);
-        if (shared != board.bodies.end() && shared->second->connections) {
-            const auto pose = placementPose(p, toMm(board.thickness));
-            for (auto point : *shared->second->connections) {
-                point.id = QUuid::createUuidV5(id, point.id.toRfc4122());
-                point.axes.Transform(pose);
-                for (auto& pin : point.pins) pin.at.Transform(pose);
-                state.connections.push_back(std::move(point));
-            }
-        }
         if (const auto was = stood.find(p.identity()); was != stood.end() && samePart(board, p, *before->board, *was->second)) {
             if (const auto body = made.find(id); body != made.end()) {
                 state.bodies.push_back(*body->second);

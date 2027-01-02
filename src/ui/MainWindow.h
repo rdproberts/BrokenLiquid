@@ -420,6 +420,7 @@ private:
     void registerSolid(); // these are in board/SolidWindow.cpp
     void showSolid(DocumentView* view); // the board of this one in 3D
     void updateSolidCommands();
+    void chooseBoardConnectors();
     void solidSelectionChanged();
     QUuid pickedOnSolid() const; // a component
     void layoutSelectionChanged();
@@ -442,6 +443,7 @@ private:
     void updateLayoutState();
     void runUpdateDemo(const QString& demo);
     void runSolidDemo(const QString& demo);
+    void runConnectorsDemo(const QString& demo);
     void runLayoutDemo(const QString& demo);
     void registerOutline(); // these are in board/OutlineWindow.cpp
     void updateOutlineCommands();

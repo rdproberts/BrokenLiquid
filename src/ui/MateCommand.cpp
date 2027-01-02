@@ -112,8 +112,8 @@ QString MateCommand::nameOf(const MateRef& ref) const {
             owner = owner && owner->assembly ? owner->assembly->component(step.component) : nullptr;
             if (owner) path += owner->name + QLatin1Char('/');
         }
-        const auto* feature = owner && owner->part ? owner->part->feature(ref.datum.feature) : nullptr;
-        what = path + (feature ? owner->part->featureName(*feature) : tr("Missing reference"));
+        const auto name = owner && owner->part ? owner->part->datumName(ref.datum.feature) : QString();
+        what = path + (name.isEmpty() ? tr("Missing reference") : name);
         const auto choices = frameChoices();
         for (qsizetype i = 1; i < choices.size(); ++i) {
             if (ref.datum.element == frameElements[i]) {

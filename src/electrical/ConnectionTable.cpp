@@ -216,6 +216,10 @@ Preview preview(const Project& before, const QList<Row>& input) {
             }
         }
     }
+    const auto onBoard = [&](const QString& tag) { // its pins come from there, so none is made up
+        const int i = devices.value(key(tag), -1);
+        return i >= 0 && !p.devices[i].board.id.isNull();
+    };
     for (const auto& s : before.splices) splices.insert(key(s.tag), s.id);
     for (int i = 0; i < before.cables.size(); ++i) cables.insert(key(before.cables[i].tag), i);
     for (int i = 0; i < before.harnesses.size(); ++i) harnesses.insert(key(before.harnesses[i].name), i);
@@ -270,9 +274,20 @@ Preview preview(const Project& before, const QList<Row>& input) {
             }
             auto k = pinKey(tag, pin);
             if (terminals.contains(k)) return terminals.value(k);
+            // A1.J1.3 is pin 3 of the connector J1 of the board A1.
+            if (const auto dot = tag.indexOf('.'); dot > 0 && !devices.contains(key(tag)) && onBoard(tag.left(dot))) {
+                pin = tag.mid(dot + 1) + '.' + pin;
+                tag.truncate(dot);
+                k = pinKey(tag, pin);
+                if (terminals.contains(k)) return terminals.value(k);
+            }
             if (aliases.contains(k)) {
                 if (aliases.value(k).isNull()) issue(col + 1, tr("Several pins have this name. Use the pin number."));
                 return aliases.value(k);
+            }
+            if (onBoard(tag)) {
+                issue(col + 1, tr("The board %1 has no connector pin %2.").arg(tag, pin));
+                return {};
             }
             if (!devices.contains(key(tag))) {
                 devices.insert(key(tag), int(p.devices.size()));

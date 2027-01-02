@@ -55,7 +55,7 @@ bool sameInput(const Design& a, const Design& b) {
         });
     };
     return a.units == b.units && a.drafting == b.drafting && a.layout == b.layout && a.form == b.form && a.rules == b.rules && a.circuit.classes == b.circuit.classes &&
-           a.circuit.numbering == b.circuit.numbering && a.list == b.list && a.fits == b.fits && a.circuitRules == b.circuitRules &&
+           a.circuit.numbering == b.circuit.numbering && a.list == b.list && a.fits == b.fits && a.circuitRules == b.circuitRules && a.connectors == b.connectors &&
            sameCircuit(a, b) && same(a.footprints, b.footprints) && same(a.parts, b.parts) && a.models == b.models;
 }
 

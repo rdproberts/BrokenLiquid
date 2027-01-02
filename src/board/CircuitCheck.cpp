@@ -2,6 +2,7 @@
 
 #include "board/Numbering.h"
 #include "board/Pieces.h"
+#include "doc/BoardConnectors.h"
 #include "electrical/PageEdit.h"
 #include "electrical/PartValue.h"
 #include "electrical/Quantity.h"
@@ -56,7 +57,7 @@ bool among(const QString& prefix, std::initializer_list<const char*> all) {
 PartFacts factsOf(const Component& c) {
     PartFacts f{c.reference, c.symbol, c.references, !c.doNotFit};
     const QString prefix = prefixOf(c.reference);
-    f.brings = among(prefix, {"J", "P", "X", "CN", "CON"});
+    f.brings = doc::isConnector((prefix + QLatin1Char('1')).toStdString(), c.footprint.toStdString()); // it may have no number yet
     f.passes = among(prefix, {"F", "FB", "L", "D", "Q", "S", "SW", "JP", "K", "T"});
     f.drives = !among(prefix, {"C", "TP", "H", "MH"});
     if (prefix == QLatin1String("R")) {

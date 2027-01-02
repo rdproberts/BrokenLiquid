@@ -82,13 +82,16 @@ Terminals terminals(const Project& p, const AssemblyModel& m) {
         const auto options = byComponent.value(path);
         for (const auto& pin : device.pins) {
             result.ends[pin.id] = {device.id, pin.id, device.tag, part, pin.number, path, maker};
-            for (const auto& name : {pin.number, pin.name}) {
+            // A pin of a board is "J1.3": pin 3 of its connector J1. Its signal is no name to find it by.
+            const bool onBoard = !pin.source.isEmpty();
+            for (const auto& name : {pin.number, onBoard ? QString() : pin.name}) {
                 if (name.isEmpty())
                     continue;
                 const RoutePick* match = nullptr;
                 int found = 0;
                 for (const auto* op : options) {
-                    if ((name == pin.number ? op->node.pin : op->node.pinName) == name) {
+                    if (onBoard ? op->group + QLatin1Char('.') + op->node.pin == name
+                                : (name == pin.number ? op->node.pin : op->node.pinName) == name) {
                         match = op;
                         ++found;
                     }
@@ -367,7 +370,7 @@ QList<ConnectorChoice> connectors(const AssemblyModel& m) {
                 self(self, *c.assembly, name + "/", next);
             else if (std::ranges::any_of(c.part->connections,
                                          [](const auto& conn) { return !conn.pins.empty(); }))
-                choices.append({next, name, stock(c), c.part->electrical.maker});
+                choices.append({next, name, stock(c), c.part->electrical.maker, c.fileId});
         }
     };
     visit(visit, m, {}, {});
@@ -379,7 +382,10 @@ QList<QUuid> suggestion(const Device& device, const QList<ConnectorChoice>& choi
     QList<QUuid> result;
     for (const auto& c : choices) {
         const auto name = c.name.section('/', -1).section('<', 0, 0);
-        int score = (name.compare(device.tag, Qt::CaseInsensitive) == 0 ? 2 : 0) +
+        // A board knows its file. Two of the same are told apart by their names.
+        if (!device.board.id.isNull() && c.file != device.board.id)
+            continue;
+        int score = (device.board.id.isNull() ? 0 : 4) + (name.compare(device.tag, Qt::CaseInsensitive) == 0 ? 2 : 0) +
                     (!device.partNumber.isEmpty() &&
                      c.partNumber.compare(device.partNumber, Qt::CaseInsensitive) == 0);
         if (score > best) {
@@ -398,7 +404,7 @@ void bind(Project& p, Device& device, const QList<QUuid>& path, const AssemblyMo
     // name for that case, without changing any name given in the table.
     const auto matches = terminals(p, m);
     for (auto& pin : device.pins)
-        if (pin.name.isEmpty())
+        if (pin.name.isEmpty() && pin.source.isEmpty())
             pin.name = matches.picks.value(pin.id).node.pinName;
 }
 } // namespace
