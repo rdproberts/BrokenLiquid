@@ -10,6 +10,8 @@
 #include <QString>
 #include <QStringList>
 
+#include <functional>
+
 namespace bl::assembly {
 
 struct ImportedAssembly {
@@ -35,7 +37,10 @@ struct AssemblyExport {
     std::vector<kernel::StepInstance> instances;
     std::vector<kernel::StepGroup> groups; // its sub-assemblies, each after those in it; the last is the whole
 };
-AssemblyExport exportOf(const AssemblyModel& model, bool detached, bool exploded = false);
+// A design held as a single part can export as a group of named parts.
+using PreparePart = std::function<std::optional<kernel::StepGroup>(const doc::PartModel&, std::vector<kernel::ExportPart>&)>;
+AssemblyExport exportOf(const AssemblyModel& model, bool detached, bool exploded = false,
+                        const PreparePart& prepare = {});
 
 // The parts of an assembly, those in its sub-assemblies one by one.
 struct PartCount {

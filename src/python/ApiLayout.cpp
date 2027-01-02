@@ -1,6 +1,7 @@
 #include "python/ApiLayout.h"
 
 #include "board/CopperFill.h"
+#include "board/FitCheck.h"
 
 #include "board/HandRoute.h"
 
@@ -300,6 +301,40 @@ void defineLayout(py::module_& m, py::class_<PyBoard, PyDocument>& board) {
         .def("place", &place, "reference"_a, "at"_a, py::kw_only(), "angle"_a = 0.0, "side"_a = "top",
              "Puts a component on the board, or moves it there. angle: degrees, counter-clockwise as seen from above. On the bottom "
              "it is mirrored left to right before it is turned.")
+        .def("check_3d", [](const PyBoard& b, double clearance, const py::object& housing) {
+            const auto file = housing.is_none() ? QString() : pathOf(housing);
+            py::list out;
+            try {
+                for (const auto& hit : board::checkFit(b.board(), clearance, file)) {
+                    out.append(py::dict("first"_a = hit.first.isNull() ? py::none() : py::cast(PyPlacement{b, hit.first}),
+                                        "second"_a = hit.second.isNull() ? py::none() : py::cast(PyPlacement{b, hit.second}),
+                                        "text"_a = u8(hit.text), "gap"_a = hit.gap, "volume"_a = hit.volume,
+                                        "reason"_a = u8(hit.reason)));
+                }
+            } catch (const std::exception& e) {
+                throw Error(e.what());
+            }
+            return out;
+        }, "clearance"_a = 0.0, "housing"_a = py::none(),
+           "Checks parts against each other and an optional housing file (part or STEP, in board coordinates), which the plate "
+           "must not run into either. Returns dicts with first and second (placed parts; None for the plate and the housing), gap in mm, shared volume in cubic mm, "
+           "text and reason. Only pairs without a reason enter problems. Editing clears these findings.")
+        .def("ignore_fit", [](const PyBoard& b, PyPlacement first, PyPlacement second, const std::string& reason) {
+            if (!(b == first.board && b == second.board)) throw Error("Choose parts on this board.");
+            try {
+                board::allowFit(b.board(), first.id, second.id, q(reason));
+            } catch (const std::exception& e) {
+                throw Error(e.what());
+            }
+        }, "first"_a, "second"_a, "reason"_a, "Ignores a pair of placed parts in future 3D checks, including overlaps.")
+        .def("restore_fit", [](const PyBoard& b, PyPlacement first, PyPlacement second) {
+            if (!(b == first.board && b == second.board)) throw Error("Choose parts on this board.");
+            try {
+                board::restoreFit(b.board(), first.id, second.id);
+            } catch (const std::exception& e) {
+                throw Error(e.what());
+            }
+        }, "first"_a, "second"_a, "Removes an exception for two placed parts.")
         .def_property_readonly("placements", [](const PyBoard& b) {
             std::vector<PyPlacement> all;
             for (const board::PartUse& use : board::usesOf(b.board().circuit())) {

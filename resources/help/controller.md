@@ -46,3 +46,18 @@ from the board, a sketch or a flat face. Choose the origin and layer names. Read
 sketch in millimetres. The revised example should measure **62 × 40 mm** with three **3 mm** holes.
 
 The [Python guide](help:python) includes an example you can run with a small IDF pair.
+
+## Check and hand out a board designed here
+
+With a circuit open, [3D Check](command:board.fit) compares its parts with each other. Enter the
+clearance they need. Add a housing (a part or a STEP file) to compare the board with it as well.
+The housing must stand where it belongs in the board's own coordinates: the underside of the board
+lies at height 0. The plate may rest on posts, so for the plate only an overlap counts.
+What you found acceptable between two parts can be ignored with a reason. It is saved with the board.
+
+[Export Board](command:board.export) writes the board with its parts as STEP, GLB, STL and other 3D formats.
+
+- Leave the parts out for the bare plate, or only those below a height to keep the file small.
+- **Include copper** adds the tracks, pads and areas as solids, named after their layer and net.
+  This takes time and makes a large file. Leave it out unless someone needs the copper itself.
+- STL has no colours. For a picture on a web page choose GLB.

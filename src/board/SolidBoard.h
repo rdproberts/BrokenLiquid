@@ -87,6 +87,10 @@ private:
 
 // The part made at once, for who needs it once.
 std::shared_ptr<const doc::PartModel> solidOf(const Design& design);
+const Design* designOf(const doc::PartModel& part); // its source at the time it was built, if a design
+// The plate alone with its vias open. `thickness`: another one than the board's.
+std::shared_ptr<const doc::PartModel> drilledPlate(const Design& design, const doc::BoardShape& source, bool plated,
+                                                   std::optional<Length> thickness = {});
 
 struct LoadedSolid {
     std::shared_ptr<const doc::PartModel> part; // null: it could not be read

@@ -42,6 +42,16 @@ inline Design solidBoard(int parts, int tracks = 0) {
     return d;
 }
 
+// circuitOf completes the last row of seven. Leave the extra parts off the board for the STEP count.
+inline Design stepBoard500() {
+    auto design = solidBoard(500);
+    const auto rows = design.layout.placements.sorted();
+    std::vector<QUuid> extra;
+    for (std::size_t i = 500; i < rows.size(); ++i) extra.push_back(rows[i]->id);
+    for (const auto& id : extra) design.layout.placements.remove(id);
+    return design;
+}
+
 // Such a board in three dimensions, and one part of it moved.
 struct SolidMove {
     Design design;

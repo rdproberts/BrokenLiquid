@@ -60,6 +60,7 @@
 #include "board/PartsTable.h"
 #include "bench/PackageFixture.h"
 #include "bench/SolidFixture.h"
+#include "board/FinishedBoard.h"
 #include "bench/LibraryFixture.h"
 #include "bench/LibraryReviewFixture.h"
 #include "bench/Starter.h"

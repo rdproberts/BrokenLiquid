@@ -28,6 +28,7 @@
 #include "ui/board/BoardPage.h"
 #include "ui/board/BoardPrints.h"
 #include "ui/board/ComponentFiles.h"
+#include "ui/board/FinishDialogs.h"
 #include "ui/board/LayoutView.h"
 #include "ui/board/SolidPage.h"
 
@@ -37,7 +38,10 @@
 #include <BRepPrimAPI_MakeCylinder.hxx>
 
 #include <QApplication>
+#include <QCheckBox>
+#include <QDialog>
 #include <QElapsedTimer>
+#include <QListWidget>
 #include <QMouseEvent>
 #include <QTemporaryDir>
 #include <QTimer>
@@ -128,12 +132,61 @@ void MainWindow::runSolidDemo(const QString& demo) {
     const auto is = [&](const char* ending) { return demo.endsWith(QLatin1String(ending)); };
     const bool many = is("-many");
     BoardDocument* d = newBoard();
-    const Design example = many ? bench::solidBoard(500, 20'000) : exampleCard();
+    Design example = many ? bench::solidBoard(500, 20'000) : exampleCard();
+    if (is("-check") || is("-fit")) {
+        const auto placed = example.layout.placements.sorted();
+        const auto place = placed.front()->place;
+        example.layout.placements.edit(placed.back()->id, [&](Placement& p) { p.place = place; });
+    }
     d->transact(tr("Example"), [&](Design& now) {
         now = example;
         return true;
     });
     QApplication::processEvents();
+    if (is("-fit") || is("-export")) { // the windows themselves
+        QTimer::singleShot(0, this, [this, d, fit = is("-fit")] {
+            if (fit) {
+                m_registry->trigger("board.fit");
+                return;
+            }
+            QTimer::singleShot(200, this, [] {
+                if (const QWidget* dialog = QApplication::activeModalWidget()) {
+                    for (QCheckBox* box : dialog->findChildren<QCheckBox*>()) {
+                        box->setChecked(true);
+                    }
+                }
+            });
+            assembly::AssemblyExport whole;
+            prepareFinishedExport(this, d, nullptr, kernel::ExportFormat::Step, false, whole);
+        });
+        return;
+    }
+    if (is("-check")) {
+        const auto before = d->problems().size();
+        int rows = 0;
+        QTimer dismiss;
+        dismiss.setSingleShot(true);
+        connect(&dismiss, &QTimer::timeout, this, [&rows] {
+            if (auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget())) {
+                if (auto* list = dialog->findChild<QListWidget*>()) rows = list->count();
+                dialog->accept();
+            }
+        });
+        dismiss.start(100);
+        m_registry->trigger("board.fit");
+        assembly::AssemblyExport whole;
+        dismiss.start(100);
+        if (!prepareFinishedExport(this, d, nullptr, kernel::ExportFormat::Glb, false, whole)) {
+            spdlog::error("demo board-3d-check: no board export");
+            return;
+        }
+        QTemporaryDir dir;
+        const auto out = kernel::exportAssembly("Board", whole.parts, whole.instances,
+                                                dir.filePath("example.glb").toStdWString(), kernel::ExportFormat::Glb);
+        spdlog::info("demo board-3d-check: {} rows, {} new problems, {} bodies in GLB, {}", rows,
+                     d->problems().size() - before, out.bodies, out.ok ? "written" : out.error);
+        return;
+    }
     QElapsedTimer clock;
     clock.start();
     m_registry->trigger("board.solid");

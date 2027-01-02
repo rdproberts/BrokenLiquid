@@ -29,6 +29,7 @@ public:
     const Circuit& circuit() const { return m_design.circuit; }
     // What came out with the nets: pins with nothing on them, and what is drawn but cannot mean anything.
     const Drawn& drawn() const { return m_drawn; }
+    void setFitFindings(QList<Finding> findings);
     // Which copper of the layout touches, and what is still open. Brought up to date when it is asked for.
     const Continuity& continuity() const;
     const Check& check() const; // what may lie where, likewise
@@ -90,6 +91,7 @@ private:
 
     Design m_design;
     Drawn m_drawn;
+    QList<Finding> m_fit;
     UndoHistory<Design> m_history;
     std::optional<Design> m_before;
     mutable Continuity m_continuity;

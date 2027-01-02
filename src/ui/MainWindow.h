@@ -512,7 +512,7 @@ private:
     void keepAlive();
     void writeConsole(const QString& text, bool error); // what scripts print
     // Export (File > Export): visible bodies to STEP, STL, OBJ or glTF, on a worker thread.
-    void exportDocument();
+    void exportDocument(bool finished = false);
     // Autosave
     void autosaveNow();
     void applyAutosaveInterval();

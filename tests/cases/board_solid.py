@@ -46,6 +46,40 @@ def case_solid():
     assert len(b.solid.bodies) == 3
 
 
+def case_finished():
+    b = card()
+    assert b.check_3d() == []
+    assert b.export(FOLDER + "plate.step", parts=False, plated=False)["bodies"] == 1
+    assert b.export(FOLDER + "tall.step", min_height=1)["bodies"] == 2
+    assert b.export(FOLDER + "full.glb", copper=True)["bodies"] > 4
+    assert b.export(FOLDER + "fit.stl")["triangles"] > 0
+    assert b.export(FOLDER + "card.3mf")["bodies"] == 4
+    assert "height" in refused(lambda: b.export(FOLDER + "bad.step", min_height=-1))
+    assert "clearance" in refused(lambda: b.check_3d(-1))
+    b.place("R2", at=(10.1, 20))
+    hit, = b.check_3d()
+    assert hit["volume"] > 0 and hit["gap"] is None and hit["text"] in b.problems
+    p, q = hit["first"], hit["second"]
+    assert {p.reference, q.reference} == {"R1", "R2"}
+    assert "why" in refused(lambda: b.ignore_fit(p, q, " "))
+    b.ignore_fit(q, p, "Combined package")
+    assert b.check_3d()[0]["reason"] == "Combined package"
+    assert hit["text"] not in b.problems
+    b.restore_fit(p, q)
+    assert not b.check_3d()[0]["reason"]
+    b.place("R2", at=(12.1, 20))
+    assert hit["text"] not in b.problems
+    assert b.check_3d(0.5) == []
+    same(b.check_3d(0.500001)[0]["gap"], 0.5)
+    b.place("R2", at=(18, 20))
+    path = FOLDER + "fitted.blpcb"
+    b.save(path)
+    a = bl.new_assembly()
+    a.insert(path)
+    assert a.export(FOLDER + "bare.step", board_parts=False)["bodies"] == 1
+    assert a.export(FOLDER + "fitted.step", copper=True)["bodies"] > 4
+
+
 def case_component():
     b = card()
     a = bl.new_assembly()

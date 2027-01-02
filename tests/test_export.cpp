@@ -4,10 +4,15 @@
 #include "kernel/Export.h"
 #include "kernel/Import.h"
 #include "kernel/ShapeInfo.h"
+#include "kernel/StepAssembly.h"
 
 #include <BRepAlgoAPI_Cut.hxx>
+#include <BRepBuilderAPI_MakeFace.hxx>
+#include <BRepBuilderAPI_MakePolygon.hxx>
+#include <BRepBuilderAPI_MakeVertex.hxx>
 #include <BRepPrimAPI_MakeBox.hxx>
 #include <BRepPrimAPI_MakeCylinder.hxx>
+#include <BRepPrimAPI_MakePrism.hxx>
 #include <BRep_Builder.hxx>
 #include <BinTools.hxx>
 #include <Quantity_Color.hxx>
@@ -17,7 +22,9 @@
 #include <XCAFDoc_ColorTool.hxx>
 #include <gp.hxx>
 #include <gp_Ax2.hxx>
+#include <gp_Pln.hxx>
 
+#include <QTemporaryDir>
 #include <QXmlStreamReader>
 #include <QtCore/private/qzipreader_p.h>
 #include <QtCore/private/qzipwriter_p.h>
@@ -524,6 +531,35 @@ void writeThreeMf(const fs::path& file, const QByteArray& model) {
 QByteArray unzippedModel(const fs::path& file) {
     QZipReader zip(QString::fromStdU16String(file.u16string()));
     return zip.fileData(QStringLiteral("3D/3dmodel.model"));
+}
+
+// Two openings of one face with a corner in common. The writer has to part them, or the solid does not
+// come back whole.
+TEST(Export, OpeningsThatShareACorner) {
+    const auto corner = [](double x, double y) { return BRepBuilderAPI_MakeVertex(gp_Pnt(x, y, 0)).Vertex(); };
+    const TopoDS_Vertex shared = corner(10, 10);
+    const auto wire = [](const std::vector<TopoDS_Vertex>& corners) {
+        BRepBuilderAPI_MakePolygon polygon;
+        for (const TopoDS_Vertex& v : corners) {
+            polygon.Add(v);
+        }
+        polygon.Close();
+        return polygon.Wire();
+    };
+    BRepBuilderAPI_MakeFace face(gp_Pln(gp::XOY()), wire({corner(0, 0), corner(20, 0), corner(20, 20), corner(0, 20)}));
+    face.Add(wire({shared, corner(5, 5), corner(5, 15)}));
+    face.Add(wire({shared, corner(15, 15), corner(15, 5)}));
+    const TopoDS_Shape solid = BRepPrimAPI_MakePrism(face.Face(), gp_Vec(0, 0, 2)).Shape();
+    ASSERT_NEAR(bl::kernel::shapeVolume(solid), 2 * (400 - 2 * 25), 1e-6);
+
+    QTemporaryDir dir;
+    const auto path = dir.filePath("corner.step").toStdWString();
+    ASSERT_TRUE(bl::kernel::exportBodies({{.name = "Plate", .shape = solid}}, path, bl::kernel::ExportFormat::Step).ok);
+    const auto back = bl::kernel::importFile(path);
+    ASSERT_TRUE(back.ok) << back.error;
+    const auto parts = bl::kernel::assemblyOf(back).parts;
+    ASSERT_EQ(parts.size(), 1u);
+    EXPECT_NEAR(bl::kernel::shapeVolume(parts.front().shape), 2 * (400 - 2 * 25), 1e-6);
 }
 
 } // namespace

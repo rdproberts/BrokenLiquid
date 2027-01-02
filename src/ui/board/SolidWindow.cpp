@@ -9,6 +9,7 @@
 #include "ui/board/BoardColorsDialog.h"
 #include "ui/board/BoardPage.h"
 #include "ui/board/BoardTreePanel.h"
+#include "ui/board/FinishDialogs.h"
 #include "ui/board/LayoutView.h"
 #include "ui/board/SolidPage.h"
 
@@ -50,6 +51,10 @@ void MainWindow::registerSolid() {
                 }
             },
             true);
+    command("board.export", tr("Export Board…"), "export", {}, tr("Write a 3D file of the plate and its parts"),
+            [this] { exportDocument(true); });
+    command("board.fit", tr("3D Check…"), "interference", {}, tr("Check the fit between parts and against a housing"),
+            [this] { if (auto* d = activeBoard()) showFitCheck(this, *d); });
     const auto change = [this](bool PrintShown::*what) {
         return [this, what] {
             PrintShown shown = printShown();
@@ -139,6 +144,8 @@ void MainWindow::updateSolidCommands() {
     action("board.solid")->setChecked(shown);
     action("board.solid.reveal")->setEnabled(shown && !pickedOnSolid().isNull());
     action("board.colors")->setEnabled(page && !page->sketching());
+    action("board.export")->setEnabled(page && !page->sketching());
+    action("board.fit")->setEnabled(page && !page->sketching());
     action("board.solid.copper")->setChecked(printShown().copper);
     action("board.solid.print")->setChecked(printShown().print);
     action("board.solid.areas")->setChecked(printShown().areas);
