@@ -191,6 +191,7 @@ void MainWindow::showLayoutMenu(const QPoint& global) {
     if (view->selection().size() == 1 && view->layout().layout().kindOf(view->selection().front()) == board::LayoutKind::Part) {
         add({"board.edit"});
     }
+    addGoTo(menu);
     addOutlineMenu(menu);
     addRoutingTo(menu);
     addCopperTo(menu);

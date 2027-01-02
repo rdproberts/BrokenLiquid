@@ -10,6 +10,8 @@ class QTimer;
 
 namespace bl::ui {
 
+class ChoiceLink;
+
 class LayoutView : public SheetCanvas {
     Q_OBJECT
 public:
@@ -17,6 +19,7 @@ public:
 
     board::BoardDocument* document() const { return m_owner.document(); }
     const LayoutPage& layout() const { return m_owner; }
+    const board::LayoutScene& upToDate(); // what is on the board now, also while nobody looks at this view
     QStringList pageNames() const { return m_owner.pageNames(); }
 
     void changeLook(const std::function<void(board::Look&)>& change);
@@ -36,6 +39,7 @@ public:
     void selectAll(); // that is visible and that a click would take
     void light(const QUuid& net);
     bool reveal(const QUuid& component); // its parts selected; false: none is on the board
+    bool bringUp(const board::Chosen& chosen); // selected or lit up, and where it can be seen. False: nothing of it is on the board
     // Sets a property of what is selected.
     void setProperty(const board::Property& property, const QVariant& value);
 
@@ -63,10 +67,13 @@ private:
     };
     void follow();
     void keep(); // in the settings
+    void light(const board::Chosen& chosen, bool bring); // what was picked elsewhere
+    void choose(const board::Chosen& pad = {});          // what is picked here
 
     void copperChanged();
 
     Owner m_owner;
+    ChoiceLink* m_link;
     bool m_behind = true;
     QTimer* m_slowFill;
 };

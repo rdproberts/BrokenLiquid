@@ -29,6 +29,7 @@ public:
 
     TableGrid* table() const { return m_grid; }
     void group(bool on); // the same parts in one row
+    void choose(const QSet<QUuid>& components); // their rows, and goes to the first of them
     void done(int result) override;
 
 protected:

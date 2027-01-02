@@ -16,6 +16,7 @@ inline constexpr QColor kOpenBore(0x26, 0x22, 0x1e);                            
 QColor coveredCopper(const QColor& mask); // how copper looks under it
 QColor coveredBore(const QColor& mask);   // and a small hole
 planar::Area printArea(const Figure& figure);
+void addFigure(const Figure& figure, planar::Triangles& out); // as it is, with nothing cut out of it
 
 class SolidPrint {
 public:

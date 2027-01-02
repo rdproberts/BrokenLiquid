@@ -422,6 +422,7 @@ void OcctViewer::handleViewRedraw(const Handle(AIS_InteractiveContext)& ctx, con
 }
 
 void OcctViewer::OnSelectionChanged(const Handle(AIS_InteractiveContext)& ctx, const Handle(V3d_View)&) {
+    m_pickedAt = ctx->NbSelected() > 0 && ctx->MainSelector()->NbPicked() > 0 ? std::optional(ctx->MainSelector()->PickedPoint(1)) : std::nullopt;
     emit selectionChanged(ctx->NbSelected());
 }
 

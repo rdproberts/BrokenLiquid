@@ -19,14 +19,14 @@ constexpr const char* kAreas = "view.boardAreas";
 class PrintObject : public AIS_InteractiveObject {
     DEFINE_STANDARD_RTTI_INLINE(PrintObject, AIS_InteractiveObject)
 public:
-    PrintObject(doc::PartModel::PlacedPrint print, const PrintShown& shown) : m_print(std::move(print)), m_shown(shown) {}
+    PrintObject(doc::PartModel::PlacedPrint print, const PrintShown& shown, bool always = false) : m_print(std::move(print)), m_shown(shown), m_always(always) {}
 
     bool AcceptDisplayMode(const int mode) const override { return mode == 0 || mode == 1; }
 
 private:
     // In lines alone there is nothing of it to be seen.
     void Compute(const Handle(PrsMgr_PresentationManager)&, const Handle(Prs3d_Presentation)& prs, const int mode) override {
-        if (mode != 1) {
+        if (mode != 1 && !m_always) {
             return;
         }
         for (const doc::PrintLayer& layer : m_print.print->layers()) {
@@ -56,6 +56,7 @@ private:
 
     doc::PartModel::PlacedPrint m_print;
     PrintShown m_shown;
+    bool m_always;
 };
 
 } // namespace
@@ -79,6 +80,12 @@ std::vector<Handle(AIS_InteractiveObject)> boardPrints(const doc::PartModel& mod
         }
     }
     return out;
+}
+
+Handle(AIS_InteractiveObject) litPrint(std::vector<doc::PrintLayer> layers) {
+    doc::PartModel::PlacedPrint print;
+    print.print = std::make_shared<doc::BoardPrint>([layers = std::move(layers)] { return layers; });
+    return new PrintObject(std::move(print), {}, true);
 }
 
 } // namespace bl::ui

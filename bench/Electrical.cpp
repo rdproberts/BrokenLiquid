@@ -294,6 +294,32 @@ add("board.circuit-check", "The electrical check of a circuit with 2,000 parts a
     r.check(design.circuit.components.size() > 2000 && right && found > 0 && found < 4 && check.looked() < 4, "It found something else, or looked at all nets again");
 });
 
+add("board.chosen-net", "A net of 500 pins picked on its page, and what the page, the layout and the board in 3D show of it", [](Run& r) {
+    board::BoardDocument document("Board", bench::sharedNet());
+    bench::SchematicFixture canvas(document);
+    board::LayoutScene scene;
+    scene.follow(document.design());
+    const QUuid line = document.circuit().pages.front().lines.back().id;
+    board::Chosen chosen;
+    board::LayoutShows layout;
+    board::SolidShows solid;
+    r.time([&] {
+        chosen = board::chosenOnPage(document.design(), document.drawn(), document.circuit().pages.front().id, {line});
+        canvas.owner.follow(chosen);
+        layout = board::shownOn(scene, chosen);
+        scene.scene().mark(board::Lit, layout.lit);
+        solid = board::shownOnSolid(scene, chosen);
+    });
+    r.check(chosen.nets.size() == 1 && canvas.owner.shows().ends.size() == 500 && layout.lit.size() == 1 && !solid.copper.empty(), "Something of the net is missing");
+}, 50);
+
+add("board.find", "What is called R10 among 2,000 parts", [](Run& r) {
+    const board::Design design = bench::boardOf(2000);
+    std::size_t found = 0;
+    r.time([&] { found = board::find(design, QStringLiteral("R10")).size(); });
+    r.check(found > 10, "Not all are found");
+}, 50);
+
 add("board.rename-net", "Another name for a signal of a circuit with 2,000 parts, its places and what it joins", [](Run& r) {
     const bench::RenameTrial trial(2000);
     board::Design next = trial.before;

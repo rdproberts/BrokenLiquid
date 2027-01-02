@@ -1503,6 +1503,7 @@ void MainWindow::buildCommandBar() {
     m_commandBar->addGroup(m_boardTab, {"board.layout", "board.update", "board.compare", "board.libraryReview"});
     m_commandBar->addGroup(m_boardTab, {"board.place", "board.wire", "board.splitWire", "board.joinWires", "electrical.symbol", "board.footprint", "board.importParts"});
     m_commandBar->addGroup(m_boardTab, {"board.label", "board.supply", "board.ground", "board.noConnect", "board.renameNet", "board.supplies", "board.check"});
+    m_commandBar->addGroup(m_boardTab, {"board.find", "board.follow", "board.follow.bring"});
     m_commandBar->addGroup(m_boardTab, {"board.bus", "board.joinBus"});
     m_commandBar->addGroup(m_boardTab, {"board.turn", "board.mirror", "board.edit"});
     m_commandBar->addGroup(m_boardTab, {"board.parts", "board.numbers", "board.unit.next", "board.unit.swap", "board.parts.place"});
@@ -1515,6 +1516,7 @@ void MainWindow::buildCommandBar() {
     m_commandBar->addGroup(m_layoutTab, {"board.fit", "board.files.check", "board.export"});
     m_commandBar->addGroup(m_layoutTab, {"board.update", "board.compare", "board.footprint", "board.libraryReview"});
     m_commandBar->addGroup(m_layoutTab, {"board.outline.edit", "board.outline.new", "board.outline.links", "board.keepOut", "board.heightLimit", "board.equations"});
+    m_commandBar->addGroup(m_layoutTab, {"board.find", "board.follow", "board.follow.bring"});
     m_commandBar->addGroup(m_layoutTab, {"board.layer.next", "board.layer.previous"});
     m_commandBar->addGroup(m_layoutTab, {"board.layers.all", "board.layers.top", "board.layers.bottom", "board.layers.copper", "board.below"});
     m_commandBar->addGroup(m_layoutTab, {"board.copper", "board.copper.edit", "board.copper.cut", "board.copper.copy", "board.copper.fill", "board.copper.auto"});
@@ -1525,6 +1527,7 @@ void MainWindow::buildCommandBar() {
     m_commandBar->setTabVisible(m_layoutTab, false);
     m_solidTab = m_commandBar->addTab(tr("Board in 3D (Preview)"));
     m_commandBar->addGroup(m_solidTab, {"board.layout", "board.solid.reveal"});
+    m_commandBar->addGroup(m_solidTab, {"board.find", "board.follow", "board.follow.bring"});
     m_commandBar->addGroup(m_solidTab, {"board.fit", "board.connectors", "board.export"});
     m_commandBar->addGroup(m_solidTab, {"board.solid.copper", "board.solid.print", "board.solid.areas", "board.colors"});
     m_commandBar->addGroup(m_solidTab, {"view.section", "evaluate.measure"});
@@ -3751,12 +3754,14 @@ void MainWindow::onViewerSelection() {
         m_command->selectionChanged();
     } else if (m_activeView && m_activeView->assembly()) {
         m_assemblyTree->setSelectedComponents(m_activeView->selectedBodies());
+        followMounted();
     } else if (m_activeView && m_activeView->sheets()) {
         m_drawingTree->setSelectedItems(m_activeView->sheets()->selection());
     } else if (m_activeView && m_activeView->board()) {
         boardSelectionChanged();
     } else if (m_activeView) {
         m_tree->setSelectedBodies(m_activeView->selectedBodies());
+        followMounted();
     }
     if (!m_command) {
         m_contextTimer->start();
@@ -4411,6 +4416,10 @@ void MainWindow::runDemo(const QString& demo) {
     }
     if (demo.startsWith(QLatin1String("board-3d"))) {
         runSolidDemo(demo);
+        return;
+    }
+    if (demo.startsWith(QLatin1String("cross-selection"))) {
+        runChosenDemo(demo);
         return;
     }
     if (demo == QLatin1String("footprint-from-part-pick")) {
@@ -6657,7 +6666,7 @@ void MainWindow::runSmokeTest(const QString& pngPath, const QString& requested) 
                 demo == QLatin1String("harness-from-table") || demo.startsWith(QLatin1String("board-3d")) ||
                 demo.startsWith(QLatin1String("hand-routing")) || demo.startsWith(QLatin1String("board-marks")) ||
                 demo.startsWith(QLatin1String("moving-cable")) || demo.startsWith(QLatin1String("harness-arrange")) ||
-                demo.startsWith(QLatin1String("outline-and-housing")) || demo.startsWith(QLatin1String("board-connectors")) ||
+                demo.startsWith(QLatin1String("outline-and-housing")) || demo.startsWith(QLatin1String("cross-selection")) || demo.startsWith(QLatin1String("board-connectors")) ||
                 demo.startsWith(QLatin1String("layout-files"))) {
                 runDemo(demo);
             } else {
@@ -6668,7 +6677,7 @@ void MainWindow::runSmokeTest(const QString& pngPath, const QString& requested) 
                            : demo.startsWith(QLatin1String("drawing")) || demo.startsWith(QLatin1String("assistant")) ||
                                      demo.startsWith(QLatin1String("board-canvas-beside")) || demo == QLatin1String("schematic-place-many") ||
                                      demo.startsWith(QLatin1String("layout-view")) || demo.startsWith(QLatin1String("board-outline")) || demo.startsWith(QLatin1String("copper-areas")) || demo.startsWith(QLatin1String("board-3d")) ||
-                                     demo.startsWith(QLatin1String("parts-list")) || demo.startsWith(QLatin1String("number-parts")) ||
+                                     demo.startsWith(QLatin1String("parts-list")) || demo.startsWith(QLatin1String("number-parts")) || demo.startsWith(QLatin1String("cross-selection")) ||
                                      demo == QLatin1String("home-ai-send") ? 3000
                                                                                                             : 900;
             QTimer::singleShot(settle + work, this, [this, pngPath] {

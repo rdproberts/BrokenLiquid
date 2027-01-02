@@ -66,6 +66,7 @@ struct Mate;
 namespace bl::board {
 class BoardDocument;
 struct KeepOut;
+struct MountedPart;
 }
 namespace bl::drawing {
 class DrawingDocument;
@@ -401,7 +402,7 @@ private:
     void runSchematicDemo(const QString& demo);
     void registerParts(); // these are in board/PartsWindow.cpp
     void updatePartsCommands();
-    void showPartsList();
+    void showPartsList(const QSet<QUuid>& components = {}); // with these selected
     void numberParts();
     void placeNextPiece(QUuid component = {}, int unit = 0); // null: of what is selected, or else a list to choose from
     void swapPieces();
@@ -416,6 +417,15 @@ private:
     void connectCircuitCheck(DocumentView* view);
     void updateCircuitCheck();
     void runCheckDemo(const QString& demo);
+    enum class BoardPlace { Circuit, Layout, Solid, List };
+    void registerChosen(); // these are in board/ChosenWindow.cpp
+    void updateChosenCommands();
+    void addGoTo(QMenu& menu);
+    void goToChosen(BoardPlace place);
+    std::optional<board::MountedPart> mountedPick() const; // the one part of a board that is picked in a part or an assembly
+    void followMounted();     // its board, if that is open, shows it too
+    void showChosenInTree();
+    void runChosenDemo(const QString& demo);
     void registerFileCheck(); // these are in board/FilesWindow.cpp
     void connectFileCheck(DocumentView* view);
     void checkBoardFiles(const QStringList& paths);

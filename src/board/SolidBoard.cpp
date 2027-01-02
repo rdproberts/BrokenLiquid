@@ -327,6 +327,22 @@ std::string solidKey(const Path& path, const QUuid& component) {
     return key + component.toString(QUuid::WithoutBraces).toStdString();
 }
 
+std::optional<PinRef> partOfFace(const std::string& role) {
+    const QString name = QString::fromStdString(role);
+    PinRef part;
+    for (const QString& step : name.section(QLatin1Char('/'), 0, 0).remove(QLatin1Char('+')).split(QLatin1Char('.'))) {
+        part.path << QUuid::fromString(step);
+    }
+    part.component = part.path.takeLast();
+    if (part.component.isNull()) {
+        return std::nullopt;
+    }
+    if (const QString lead = name.section(QLatin1Char('/'), 1, 1); lead.startsWith(QLatin1String("Pin(")) && lead.endsWith(QLatin1Char(')'))) {
+        part.number = lead.sliced(4).chopped(1);
+    }
+    return part;
+}
+
 // --- bodies --------------------------------------------------------------------------------------------
 
 const SolidKinds::Kind& SolidKinds::of(const Design& design, const Component* component, const TakenPart& as) {

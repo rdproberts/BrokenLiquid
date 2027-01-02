@@ -1,5 +1,7 @@
 #pragma once
 
+#include "board/Chosen.h"
+
 #include <QWidget>
 
 class QStackedWidget;
@@ -17,6 +19,7 @@ class CircuitPanel;
 class CommandRegistry;
 class FilesPanel;
 class DocumentView;
+class FindBar;
 class LayoutView;
 class SchematicView;
 class SheetCanvas;
@@ -53,6 +56,11 @@ public:
     void showPage(const QUuid& page); // of the circuit
     // Selects this component where it can be seen: in the layout, if that is shown and has it, or else on its page.
     void reveal(const QUuid& component);
+    // Shows it in the view that is open. False: nothing of it is there.
+    bool bringUp(const board::Chosen& chosen);
+
+    FindBar* findBar() const { return m_find; }
+    void startFinding();
 
 signals:
     void switched(); // the other one is shown now
@@ -63,6 +71,7 @@ private:
     LayoutView* m_layout;
     CircuitPanel* m_check;
     FilesPanel* m_files;
+    FindBar* m_find;
     QStackedWidget* m_stack;
     DocumentView* m_sketches = nullptr;
     SolidPage* m_solid = nullptr;

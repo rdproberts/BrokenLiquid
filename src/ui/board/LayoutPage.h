@@ -4,6 +4,7 @@
 // window.
 
 #include "board/BoardDocument.h"
+#include "board/Chosen.h"
 #include "board/CopperFill.h"
 #include "board/CopperMarks.h"
 #include "board/LayoutEdit.h"
@@ -60,6 +61,7 @@ public:
     std::optional<board::RouteDraft> route; // what is drawn or dragged
     std::vector<planar::Point> rings;      // round pads that a dialog speaks of
     std::vector<planar::Point> found;      // by a check of the files for a factory
+    std::vector<planar::Point> pins;       // that are chosen
     board::CopperMarks copper;             // which areas are out of date
     QColor alarm{255, 92, 72};             // round what is wrong or not on the board
 
@@ -67,6 +69,10 @@ public:
     void light(const QList<QUuid>& selected, const QUuid& net = {}) {
         QSet<QUuid> nets = net.isNull() ? board::netsOf(m_document->design().layout, {selected.begin(), selected.end()}) : QSet<QUuid>{net};
         m_layout.scene().mark(board::Lit, nets);
+    }
+    void lightUp(const board::LayoutShows& shows) {
+        m_layout.scene().mark(board::Lit, shows.lit);
+        pins = shows.pads;
     }
 
     board::BoardUnit unit() const { return m_document->units().system == UnitSystem::Inch ? board::BoardUnit::Mil : board::BoardUnit::Millimetre; }
@@ -154,6 +160,10 @@ public:
         p.setPen(QPen(alarm, 2.0));
         for (const planar::Point& place : found) {
             p.drawEllipse(pixel(place), 6.0, 6.0);
+        }
+        p.setPen(QPen(board::kChosenPin, 2.5));
+        for (const planar::Point& pin : pins) {
+            p.drawEllipse(pixel(pin), 10.0, 10.0);
         }
         for (const planar::Point& ring : rings) {
             p.setBrush(Qt::NoBrush);

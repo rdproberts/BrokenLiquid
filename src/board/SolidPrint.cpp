@@ -119,6 +119,16 @@ QColor mixed(const QColor& a, const QColor& b, double share) {
 
 planar::Area printArea(const Figure& figure) { return hasNoWidth(figure) ? planar::Area{} : areaOf(figure); }
 
+void addFigure(const Figure& figure, planar::Triangles& out) {
+    if (const planar::Ring ring = convexOf(figure); !ring.empty()) {
+        planar::addConvex(ring, out);
+    } else if (const auto* bend = std::get_if<Bend>(&figure)) {
+        addBend(*bend, out);
+    } else {
+        planar::addTriangles(areaOf(figure), out);
+    }
+}
+
 QColor coveredCopper(const QColor& mask) {
     return mixed(mask, mask.lightnessF() > 0.7 ? QColor(Qt::black) : QColor(0xff, 0xf0, 0xc0), 0.14);
 }
@@ -139,13 +149,7 @@ void SolidPrint::take(Made wanted, int key, planar::Triangles& out) {
     }
     ++m_made;
     if (wanted.cut.empty() && wanted.within.empty() && !wanted.inBoard) {
-        if (const planar::Ring ring = convexOf(wanted.figure); !ring.empty()) {
-            planar::addConvex(ring, wanted.shape);
-        } else if (const auto* bend = std::get_if<Bend>(&wanted.figure)) {
-            addBend(*bend, wanted.shape);
-        } else {
-            planar::addTriangles(areaOf(wanted.figure), wanted.shape);
-        }
+        addFigure(wanted.figure, wanted.shape);
     } else {
         const auto all = [](const std::vector<Figure>& figures) {
             std::vector<planar::Area> out;

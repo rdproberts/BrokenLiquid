@@ -96,6 +96,7 @@ private:
 
     QTabBar* m_tabs;
     BoardSurface* m_surface = nullptr; // null: all is painted into m_pixmap
+    bool m_placing = false;            // it is being made
     bool m_useCard = true, m_saidSlow = false;
     QTimer* m_sharpen; // draws the sheet again at the new scale once zooming pauses
     QPixmap m_pixmap;                   // the sheet, as the widget shows it at m_drawn

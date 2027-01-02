@@ -1,6 +1,7 @@
 // What the main window does for the pages of a circuit.
 
 #include "board/BoardDocument.h"
+#include "board/Chosen.h"
 #include "board/CircuitCopy.h"
 #include "board/DesignFile.h"
 #include "board/Numbering.h"
@@ -117,6 +118,7 @@ void MainWindow::registerSchematic() {
     registerParts();
     registerNets();
     registerCircuitCheck();
+    registerChosen();
     registerFileCheck();
     registerLayout();
 }
@@ -154,6 +156,7 @@ void MainWindow::updateBoardCommands() {
     updateLayoutCommands();
     updateNetCommands();
     updateCircuitCheck();
+    updateChosenCommands();
     // Only somebody who has turned the preview on, or has a board, finds them.
     const bool offered = d || m_registry->action(QStringLiteral("file.new.board"))->isVisible();
     for (const QString& id : std::as_const(m_boardCommands)) {
@@ -192,8 +195,8 @@ void MainWindow::makeBoardTree() {
         }
     });
     connect(m_boardTree, &BoardTreePanel::netPicked, this, [this](const QUuid& net) {
-        if (LayoutView* layout = activeLayout(); layout && !m_command) {
-            layout->light(net);
+        if (board::BoardDocument* d = activeBoard(); d && !m_command) {
+            d->choice().set({.nets = {net}});
         }
     });
     connect(m_boardTree, &BoardTreePanel::componentEditRequested, this, &MainWindow::editOnBoard);
@@ -235,6 +238,7 @@ void MainWindow::boardSelectionChanged() {
     const board::Design& design = view->document()->design();
     const int number = board::pageAt(design.circuit, view->page());
     if (view->selection().size() != 1 || number < 0) {
+        showChosenInTree();
         return;
     }
     const board::Page& page = design.circuit.pages.at(number);
@@ -242,6 +246,8 @@ void MainWindow::boardSelectionChanged() {
     const auto symbol = std::ranges::find(page.symbols, text ? text->symbol : view->selection().front(), &electrical::PlacedSymbol::id);
     if (symbol != page.symbols.end()) {
         m_boardTree->select(symbol->part);
+    } else {
+        showChosenInTree();
     }
 }
 
@@ -472,6 +478,7 @@ void MainWindow::showBoardMenu(const QPoint& global) {
             view->addPlaces(menu, view->selection().front());
             menu.addSeparator();
         }
+        addGoTo(menu);
         add({"board.edit", "board.renameNet", "board.joinBus"});
         if (m_registry->action(QStringLiteral("board.unit.swap"))->isEnabled()) {
             add({"board.unit.next", "board.unit.swap"});

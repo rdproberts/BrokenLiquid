@@ -488,6 +488,15 @@ QUuid LayoutScene::netAt(const QUuid& id, Point at, Length reach, const Look& lo
     return {};
 }
 
+int LayoutScene::padAt(const QUuid& part, Point at, Length reach, const Look& look) const {
+    for (const int n : m_scene.at(at, reach, look.frontToBack())) {
+        if (const Tag& tag = m_tags[static_cast<std::size_t>(n)]; tag.pad >= 0 && m_scene.shape(n).id == part) {
+            return tag.pad;
+        }
+    }
+    return -1;
+}
+
 // --- names ---------------------------------------------------------------------------------------------
 
 std::vector<CopperName> LayoutScene::names(const Bounds& seen, const Look& look, double pixelsPerMm, double smallest) const {
