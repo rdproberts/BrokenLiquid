@@ -467,6 +467,28 @@ TEST(BoardFactoryFiles, OneOfEverything) {
     expectBoard(d, factoryFiles(d, {.origin = Point{}}));
 }
 
+// A hole in an area is cut out of all that the file has drawn before it. Where areas of one net overlap, that is copper.
+TEST(BoardFactoryFiles, AHoleInOneAreaLeavesTheOthers) {
+    for (const unsigned seed : {10'002u, 10'094u}) { // two areas; print
+        SCOPED_TRACE(seed);
+        const Chance board(seed);
+        expectBoard(board.d, factoryFiles(board.d, {.origin = Point{}}));
+    }
+    Design d = everything();
+    const auto square = [](double x, double y, double size) { return Contour{at(x, y), at(x + size, y), at(x + size, y + size), at(x, y + size)}; };
+    const QUuid net = d.circuit.nets[0].id;
+    for (const CopperArea* a : d.layout.areas.sorted()) d.layout.areas.remove(a->id);
+    CopperArea large{.id = QUuid::createUuid(), .net = net, .layer = {LayerKind::Copper, true}, .smallestIsland = 1 * um};
+    large.outline = square(24, 17, 9);
+    CopperArea small = large, inner = large;
+    small.id = QUuid::createUuid(), inner.id = QUuid::createUuid();
+    small.outline = square(25, 18, 7), small.cuts = {square(26, 19, 5)};
+    inner.outline = square(26.5, 19.5, 4), inner.cuts = {square(27.5, 20.5, 2)};
+    for (const CopperArea& a : {large, small, inner}) d.layout.areas.put(a);
+    fillAll(d);
+    expectBoard(d, factoryFiles(d, {.origin = Point{}}));
+}
+
 TEST(BoardFactoryFiles, AllCountFromOneOrigin) {
     const Design d = everything();
     const FactoryData here = factoryData(d), there = factoryData(d, {.origin = Point{}});

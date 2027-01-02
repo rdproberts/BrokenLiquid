@@ -92,6 +92,11 @@ QString copperFault(const Design& design) {
 
 // --- one layer -----------------------------------------------------------------------------------------
 
+bool isHole(const planar::Ring& ring) { // it begins at its least point: see ADR 0016
+    const Point a = ring.front() - ring.back(), b = ring[1] - ring.front();
+    return static_cast<double>(a.x) * static_cast<double>(b.y) < static_cast<double>(a.y) * static_cast<double>(b.x);
+}
+
 // The outer lines of an area, each with the holes in it.
 std::vector<Area> piecesOf(const Area& area) {
     struct Piece {
@@ -103,8 +108,7 @@ std::vector<Area> piecesOf(const Area& area) {
     std::vector<Piece> pieces;
     std::vector<const planar::Ring*> holes;
     for (const planar::Ring& ring : area.rings()) {
-        const Point a = ring.front() - ring.back(), b = ring[1] - ring.front(); // it begins at its least point: see ADR 0016
-        if (static_cast<double>(a.x) * static_cast<double>(b.y) < static_cast<double>(a.y) * static_cast<double>(b.x)) {
+        if (isHole(ring)) {
             holes.push_back(&ring);
         } else {
             Piece& piece = pieces.emplace_back();
@@ -152,9 +156,13 @@ public:
     }
 
     void region(const Area& area, const gerber::Attributes& what = {}) {
-        for (Area& piece : piecesOf(area)) {
-            const double size = piece.area();
-            m_regions.push_back({size, {piece.moved(Point{} - m_origin), what}});
+        ++m_sources;
+        for (const Area& piece : piecesOf(area)) {
+            Region& region = m_regions.emplace_back(Region{.source = m_sources, .region = {piece.moved(Point{} - m_origin), what}});
+            region.box = region.region.area.bounds();
+            for (const planar::Ring& ring : region.region.area.rings()) {
+                region.size += isHole(ring) ? 0.0 : Area(ring).area();
+            }
         }
     }
     void line(Point from, Point to, Length width, const gerber::Attributes& what = {}) {
@@ -264,10 +272,10 @@ public:
 
     bool empty() const { return m_regions.empty() && m_strokes.empty() && m_flashes.empty(); }
     gerber::Layer take() {
-        // One that stands in the hole of another is smaller than that.
+        // One that stands in the hole of another has a smaller outline than that, and comes after it.
         std::ranges::stable_sort(m_regions, std::greater(), &Region::size);
-        for (Region& region : m_regions) {
-            m_out.objects.emplace_back(std::move(region.region));
+        for (std::size_t i = 0; i < m_regions.size(); ++i) {
+            write(m_regions[i].region, m_regions[i].source, i);
         }
         std::ranges::move(m_strokes, std::back_inserter(m_out.objects));
         std::ranges::move(m_flashes, std::back_inserter(m_out.objects));
@@ -276,14 +284,52 @@ public:
 
 private:
     struct Region {
-        double size = 0.0;
+        double size = 0.0; // of its outline, with its holes
+        int source = 0;    // those of one area do not lie over each other
         gerber::Region region;
+        Bounds box;
     };
+    static bool meet(const Bounds& a, const Bounds& b) { return a.low.x <= b.high.x && b.low.x <= a.high.x && a.low.y <= b.high.y && b.low.y <= a.high.y; }
+    // A file cuts the holes of a region out of all that it has drawn so far. What others have there, as areas of one net that
+    // overlap do, is drawn once more.
+    void write(const gerber::Region& region, int source, std::size_t before) {
+        m_out.objects.emplace_back(region);
+        std::vector<std::pair<Bounds, const planar::Ring*>> holes;
+        for (const planar::Ring& ring : region.area.rings()) {
+            if (isHole(ring)) {
+                Bounds box;
+                std::ranges::for_each(ring, [&](Point p) { box.add(p); });
+                holes.emplace_back(box, &ring);
+            }
+        }
+        if (holes.empty()) {
+            return;
+        }
+        constexpr Length kNothing = 100; // nm, by which lines that meet may overlap
+        for (std::size_t i = 0; i < before; ++i) {
+            const Region& other = m_regions[i];
+            std::vector<planar::Ring> here;
+            for (const auto& [box, hole] : holes) {
+                if (other.source != source && meet(other.box, box)) {
+                    here.push_back(*hole);
+                }
+            }
+            if (here.empty()) {
+                continue;
+            }
+            for (Area& lost : piecesOf(other.region.area.intersect(Area::clean(here)))) {
+                if (!lost.offset(-kNothing).empty()) {
+                    write({std::move(lost), other.region.attributes}, other.source, before); // it lies in the hole, and so do its own
+                }
+            }
+        }
+    }
     static Length lineOf(Length width) { return width > 0 ? width : kHairline; }
 
     Point m_origin;
     gerber::Layer m_out;
     std::vector<Region> m_regions;
+    int m_sources = 0;
     std::vector<gerber::Stroke> m_strokes;
     std::vector<gerber::Flash> m_flashes;
 };
