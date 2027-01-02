@@ -991,6 +991,7 @@ A circuit board document. A preview: its file format may still change.
 - `nets`: What is connected with what, by name.
 - `open_connections`: What still has to be joined: the shortest lines that would close every net, between placed components. Copper areas that are not filled, or out of date, join nothing: see fill_copper().
 - `open_pins`: Pins with nothing on them that are not marked with no_connect(): a list of (reference, pin number).
+- `open_vias` (can be set): Whether the vias are left free of solder mask, on both sides. Otherwise it covers them.
 - `origin` (can be set): Where the coordinates and the grid shown in the window begin, (x, y) in mm. Places in scripts are not counted from it.
 - `outline`: The sketch with the edge of the board, its cut-outs and its holes, or None. Draw and dimension it with the functions of a sketch: the outer closed line is the edge, circles and slots in it are holes, other closed lines cut-outs.
 - `outline_points`: The edge of the board and then its cut-outs, as lists of corners (x, y) in mm to the nanometre: arcs as short straight pieces within half a micrometre, the same on every computer. Empty while the edge does not close.
@@ -1021,6 +1022,7 @@ A circuit board document. A preview: its file format may still change.
 - `compare_with_schematic() -> list[LayoutDifference]`: What the circuit and the layout say differently, as a list; empty when they have the same components on the same nets. Changes nothing.
 - `component(reference) -> BoardComponent`
 - `export(path, quality="", tolerance=None, *, parts=True, copper=False, plated=True, min_height=0.0) -> dict`: Writes the finished board to STEP, GLB, STL or 3MF. Returns a dict with path, bodies, shapes and triangles. parts=False leaves off the components. min_height omits those shorter than this many mm. copper adds thin solids by net and layer. plated keeps the STEP finish of plated bores.
+- `export_layers(folder, *, names='words', origin=None) -> list[str]`: Writes what a factory makes the board from into a folder that is there: a Gerber file for each layer, and the holes, plated and not. Returns their paths. names: "words" (board-copper-top.gbr) or "endings" (board.gtl). origin: the place (x, y) in mm that all files count from, otherwise the board's own. Raises an error, and writes nothing, when the outline is open, a copper area is out of date (see fill_copper), or a hole is as large as its pad. Not checked by making a board yet: look at the files, for instance with bl.gerber(folder), before you order.
 - `export_pages(path, pages=None, *, colour=False) -> list[str]`: Saves pages of the circuit and returns the files: one .pdf with links, bookmarks and texts that can be searched, or an .svg, .dxf or .png for each page. pages: "1-3, 5", a number, a page, or a list of them. All without it.
 - `export_parts_list(path, columns: list[str] | None=None)`: Saves the parts list as a CSV file for spreadsheets, with the columns of parts_columns or these.
 - `fill_copper()`: Fills all copper areas that are not filled or out of date, and waits for it.

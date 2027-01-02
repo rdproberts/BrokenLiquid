@@ -1,6 +1,7 @@
 #include "python/ApiLayout.h"
 
 #include "board/CopperFill.h"
+#include "board/FactoryFiles.h"
 #include "board/FitCheck.h"
 
 #include "board/HandRoute.h"
@@ -282,10 +283,40 @@ void defineLayout(py::module_& m, py::class_<PyBoard, PyDocument>& board) {
                 fail(QStringLiteral("A board has 1 to %1 layers of copper.").arg(board::kMostCopper));
             }
             b.board().transact(QStringLiteral("Layers"), [&](board::Design& design) {
-                design.layout.stack = board::stackOf(count);
+                board::Stack next = board::stackOf(count);
+                const board::Stack& was = design.layout.stack;
+                next.openVias = was.openVias, next.maskColor = was.maskColor, next.printColor = was.printColor;
+                design.layout.stack = next;
                 return true;
             });
         }, "count"_a, "Gives the board that many layers, with usual thicknesses that add up to 1.6 mm.")
+        .def_property("open_vias", [](const PyBoard& b) { return b.board().design().layout.stack.openVias; },
+                      [](const PyBoard& b, bool open) {
+                          b.board().transact(open ? QStringLiteral("Open Vias") : QStringLiteral("Cover Vias"), [&](board::Design& design) {
+                              return std::exchange(design.layout.stack.openVias, open) != open;
+                          });
+                      },
+                      "Whether the vias are left free of solder mask, on both sides. Otherwise it covers them.")
+        .def("export_layers", [](const PyBoard& b, const py::object& folder, const std::string& names, const py::object& origin) {
+            board::FactoryOptions options{.names = q(names)};
+            if (!origin.is_none()) {
+                options.origin = onBoard(origin);
+            }
+            std::vector<std::string> out;
+            try {
+                for (const QString& path : board::writeFactoryFiles(b.board(), pathOf(folder), options)) {
+                    out.push_back(u8(path));
+                }
+            } catch (const std::exception& e) {
+                throw Error(e.what());
+            }
+            return out;
+        }, "folder"_a, py::kw_only(), "names"_a = "words", "origin"_a = py::none(),
+             "Writes what a factory makes the board from into a folder that is there: a Gerber file for each layer, and the holes, "
+             "plated and not. Returns their paths. names: \"words\" (board-copper-top.gbr) or \"endings\" (board.gtl). origin: "
+             "the place (x, y) in mm that all files count from, otherwise the board's own. Raises an error, and writes nothing, when "
+             "the outline is open, a copper area is out of date (see fill_copper), or a hole is as large as its pad. Not checked "
+             "by making a board yet: look at the files, for instance with bl.gerber(folder), before you order.")
         .def_property_readonly("thickness", [](const PyBoard& b) { return planar::toMm(b.board().design().layout.stack.thickness()); },
                                "Of the finished board in mm, with copper and solder mask.")
         .def_property("origin", [](const PyBoard& b) { return mm(b.board().design().layout.origin); },

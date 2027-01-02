@@ -2,6 +2,7 @@
 
 #include "board/PackageForm.h"
 #include "board/ModelFootprint.h"
+#include "board/PadFace.h"
 #include "electrical/Json.h"
 #include "electrical/Symbol.h"
 #include "sketch/Operations.h"
@@ -352,14 +353,8 @@ QList<Point> padOutline(const sketch::Sketch& sketch) {
 planar::Area padOpening(const Pad& pad, LayerKind layer) {
     if (layer != LayerKind::Mask && layer != LayerKind::Paste)
         refuse("Choose mask or paste.");
-    const bool mask = layer == LayerKind::Mask;
-    if (mask ? !pad.hasMask : !pad.hasPaste || pad.hole)
-        return {};
-    Pad whole = pad;
-    whole.hole.reset();
-    const auto growth = mask ? pad.mask.value_or(kMaskGrowth) : pad.paste.value_or(0);
-    const auto area = copperOf(whole);
-    return growth ? area.offset(growth) : area;
+    const auto face = faceOf(pad, {layer, pad.bottom});
+    return face ? face->area() : planar::Area();
 }
 
 } // namespace bl::board

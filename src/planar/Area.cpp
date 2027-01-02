@@ -791,7 +791,7 @@ Area Area::arcTrack(Point centre, Point start, Point end, bool clockwise, Length
     radiusCheck(halfWidth);
     if (clockwise) std::swap(start, end);
     const auto radius = magnitude(start - centre);
-    if (!radius || std::abs(radius - magnitude(end - centre)) > 1) {
+    if (!radius || std::abs(radius - magnitude(end - centre)) > 2) { // what rounding two points of one circle can do
         throw std::invalid_argument("Choose both ends on the same circle.");
     }
     const auto outer = radius + halfWidth, inner = radius - halfWidth;

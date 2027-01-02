@@ -120,6 +120,15 @@ add("board.gerber-view", "Prepare 2,000 attributed flashes on the board canvas",
     r.time([&] { view.build(); });
     r.check(bench::viewerReady(view), "A flash or its net was lost");
 });
+add("board.factory-files", "Make the files of a board with 500 parts and four layers", [](Run& r) {
+    const auto design = bench::factoryBoard();
+    std::vector<board::FactoryFile> files;
+    r.time([&] { files = board::factoryFiles(design); });
+    std::string names;
+    for (const auto& file : files) names += " " + file.name.toStdString();
+    r.check(files.size() == 12, "There are" + names); // all 13 but that of the unplated holes: it has none
+    r.check(r.seconds < 10, "It takes more than 10 s");
+});
 add("fabrication.gerber", "Write a layer of 50,000 strokes", [](Run& r) {
     const auto layer = bench::strokeLayer();
     std::string text;

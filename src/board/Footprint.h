@@ -89,7 +89,9 @@ struct Print {
 
     bool operator==(const Print&) const = default;
 };
-planar::Area areaOf(const Print& print); // for a text, about the box round it
+planar::Area areaOf(const Print& print); // for a text without a font, about the box round it
+planar::Area inkOf(Print print);         // what is really printed: such a text is written with the pen, a line without a width is thin
+inline constexpr Length kHairline = 50'000; // that
 
 // The 3D body on the board.
 struct FootprintBody {

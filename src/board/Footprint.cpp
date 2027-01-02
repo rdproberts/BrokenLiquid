@@ -1,5 +1,6 @@
 #include "board/Footprint.h"
 #include "board/Marks.h"
+#include "board/PadFace.h"
 
 #include "electrical/Json.h"
 
@@ -82,8 +83,8 @@ Area areaOf(const Print& print) {
         return Area::track(l->from, l->to, l->width / 2);
     }
     if (const auto* a = std::get_if<PrintArc>(&print.shape)) {
-        const Point start = turned({a->radius, 0}, a->from), end = a->sweep >= 360.0 ? start : turned({a->radius, 0}, a->from + a->sweep);
-        return Area::arcTrack(a->centre, a->centre + start, a->centre + end, false, a->width / 2);
+        const Point start = turned({a->radius, 0}, a->from), end = std::abs(a->sweep) >= 360.0 ? start : turned({a->radius, 0}, a->from + a->sweep);
+        return Area::arcTrack(a->centre, a->centre + start, a->centre + end, a->sweep < 0.0, a->width / 2);
     }
     if (const auto* p = std::get_if<PrintArea>(&print.shape)) {
         return areaOf(p->outline);
@@ -108,6 +109,17 @@ Area areaOf(const Print& print) {
     }
     const qsizetype letters = t.text.contains('{') ? 4 : t.text.size(); // R100
     return placed(boxOf(letters * t.height * 9 / 10, t.height + t.width, 0), t.at, t.angle);
+}
+
+Area inkOf(Print print) {
+    if (auto* text = std::get_if<PrintText>(&print.shape)) {
+        text->font = text->font.isEmpty() ? kPen : text->font;
+    } else if (auto* line = std::get_if<PrintLine>(&print.shape)) {
+        line->width = line->width > 0 ? line->width : kHairline;
+    } else if (auto* arc = std::get_if<PrintArc>(&print.shape)) {
+        arc->width = arc->width > 0 ? arc->width : kHairline;
+    }
+    return areaOf(print);
 }
 
 QStringList faultsOf(const Footprint& footprint, Length gap) {
@@ -204,7 +216,7 @@ QStringList faultsOf(const Footprint& footprint, Length gap) {
         const Area ink = areaOf(print);
         const Bounds box = ink.bounds();
         for (const Copper& c : coppers) {
-            const Length opening = c.pad->hasMask ? std::max<Length>(c.pad->mask.value_or(kMaskGrowth), 0) : 0;
+            const Length opening = c.pad->hasMask ? std::max<Length>(maskGrowth(*c.pad), 0) : 0;
             if ((c.pad->hole || c.pad->bottom == print.layer.bottom) && areNear(box, c.box, opening) &&
                 ink.distance(c.area) <= static_cast<double>(opening)) {
                 say(QObject::tr("There is print on pad %1").arg(nameOf(*c.pad)));

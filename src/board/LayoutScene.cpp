@@ -1,6 +1,7 @@
 #include "board/LayoutScene.h"
 
 #include "board/Filling.h"
+#include "board/PadFace.h"
 #include "board/Taken.h"
 #include "drawing/Curves.h"
 
@@ -57,34 +58,20 @@ Filled textFigure(const PrintText& text, bool mirrored) {
     return out;
 }
 
-// Copper, or with `growth` an opening round it. The hole is drawn over it.
-std::optional<Figure> figureOf(const Pad& pad, Length growth = 0) {
-    const Point size = pad.size + Point{2 * growth, 2 * growth};
-    if (pad.shape != PadShape::Polygon && (size.x <= 0 || size.y <= 0)) {
-        return std::nullopt;
-    }
-    switch (pad.shape) {
-    case PadShape::Circle: return Stroke{pad.at, pad.at, size.x};
+// The hole is drawn over it.
+Figure figureOf(const PadFace& face) {
+    switch (face.shape) {
+    case PadShape::Circle: return Stroke{face.at, face.at, face.size.x};
     case PadShape::Obround: {
-        const Length width = std::min(size.x, size.y), half = (std::max(size.x, size.y) - width) / 2;
-        const Point end = planar::turned(size.x > size.y ? Point{half, 0} : Point{0, half}, pad.angle);
-        return Stroke{pad.at - end, pad.at + end, width};
+        const Length width = std::min(face.size.x, face.size.y), half = (std::max(face.size.x, face.size.y) - width) / 2;
+        const Point end = planar::turned(face.size.x > face.size.y ? Point{half, 0} : Point{0, half}, face.angle);
+        return Stroke{face.at - end, face.at + end, width};
     }
-    case PadShape::Rectangle: return Rounded{pad.at, size, std::max<Length>(0, growth), pad.angle * kDegree};
-    case PadShape::Rounded: return Rounded{pad.at, size, std::max<Length>(0, pad.corner + growth), pad.angle * kDegree};
+    case PadShape::Rectangle:
+    case PadShape::Rounded: return Rounded{face.at, face.size, face.corner, face.angle * kDegree};
     case PadShape::Polygon: break;
     }
-    Pad whole = pad;
-    whole.hole.reset();
-    const planar::Area area = growth == 0 ? copperOf(whole) : copperOf(whole).offset(growth);
-    return area.empty() ? std::nullopt : std::optional<Figure>(Filled{area.rings()});
-}
-
-Stroke holeFigure(const Pad& pad) {
-    const Hole& hole = *pad.hole;
-    const Length width = std::min(hole.width, hole.height), half = (std::max(hole.width, hole.height) - width) / 2;
-    const Point end = planar::turned(hole.width > hole.height ? Point{half, 0} : Point{0, half}, pad.angle);
-    return {pad.at - end, pad.at + end, width};
+    return Filled{face.polygon.rings()};
 }
 
 std::optional<Figure> figureOf(const Print& print) {
@@ -201,34 +188,33 @@ std::vector<LayoutScene::Tagged> LayoutScene::shapesOf(LayoutKind kind, const QU
                 add(sceneLayer(layer), Stroke{v->at, v->at, v->size}, v->net);
             }
             add(sceneLayer(Extra::Holes), Stroke{v->at, v->at, v->hole}, v->net);
+            if (layout.stack.openVias) {
+                for (const bool bottom : {false, true}) {
+                    add(sceneLayer(Layer{LayerKind::Mask, bottom}), Stroke{v->at, v->at, openingOf(*v)});
+                }
+            }
         }
         break;
     case LayoutKind::Part:
         if (const Placement* p = layout.placements.find(id)) {
             for (const PlacedPad& placed : m_parts.pads(*p)) {
                 const Pad& pad = placed.pad;
-                if (const auto figure = figureOf(pad)) {
-                    if (pad.hole) {
-                        for (const Layer layer : copper) {
-                            add(sceneLayer(layer), *figure, placed.net, placed.index);
-                        }
-                    } else {
-                        add(sceneLayer(Layer{LayerKind::Copper, pad.bottom}), *figure, placed.net, placed.index);
+                // Without a hole it is shown even where the board has no copper on its side.
+                for (const Layer layer : pad.hole ? copper : QList<Layer>{{LayerKind::Copper, pad.bottom}}) {
+                    if (const auto face = faceOf(pad, layer)) {
+                        add(sceneLayer(layer), figureOf(*face), placed.net, placed.index);
                     }
                 }
                 for (const bool bottom : {false, true}) {
-                    if (pad.hasMask && (pad.hole || pad.bottom == bottom)) {
-                        if (auto figure = figureOf(pad, pad.mask.value_or(kMaskGrowth))) {
-                            add(sceneLayer(Layer{LayerKind::Mask, bottom}), std::move(*figure), {}, placed.index);
+                    for (const Layer layer : {Layer{LayerKind::Mask, bottom}, Layer{LayerKind::Paste, bottom}}) {
+                        if (const auto face = faceOf(pad, layer)) {
+                            add(sceneLayer(layer), figureOf(*face), {}, placed.index);
                         }
                     }
                 }
                 if (pad.hole) {
-                    add(sceneLayer(Extra::Holes), holeFigure(pad), placed.net, placed.index);
-                } else if (pad.hasPaste) {
-                    if (auto figure = figureOf(pad, pad.paste.value_or(0))) {
-                        add(sceneLayer(Layer{LayerKind::Paste, pad.bottom}), std::move(*figure), {}, placed.index);
-                    }
+                    const Bore bore = boreOf(pad);
+                    add(sceneLayer(Extra::Holes), Stroke{bore.from, bore.to, bore.size}, placed.net, placed.index);
                 }
             }
             for (const Print& print : m_parts.prints(*p)) {

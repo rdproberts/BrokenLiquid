@@ -122,6 +122,19 @@ TEST(PlanarArea, ChordsAndTracks) {
     EXPECT_NEAR(Area::arcTrack({}, a, a, false, kPerMm).area() / 1e12, 40 * std::numbers::pi, 0.02);
 }
 
+TEST(PlanarArea, EndsRoundedFromOneCircleAreOnIt) {
+    std::mt19937 random(181);
+    for (int i = 0; i < 3000; ++i) {
+        const double radius = 1e5 + random() % 50'000'000;
+        const auto end = [&] {
+            const double angle = random() % 100'000 * std::numbers::pi / 50'000;
+            return Point{std::llround(radius * std::cos(angle)), std::llround(radius * std::sin(angle))};
+        };
+        const Point a = end(), b = end();
+        ASSERT_NO_THROW(Area::arcTrack({}, a, b, i % 2 == 0, kPerMm / 10)) << i;
+    }
+}
+
 // Whether edges of the outline cross. Compares all of them, with exact products. (A corner may touch a straight side:
 // corners without a bend are dropped.)
 bool crossesItself(const Area& area) {

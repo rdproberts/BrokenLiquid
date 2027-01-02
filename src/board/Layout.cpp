@@ -359,6 +359,9 @@ json stackJson(const Stack& stack) {
     if (stack.onlyBottom) {
         o["onlyBottom"] = true;
     }
+    if (stack.openVias) {
+        o["openVias"] = true;
+    }
     const Stack usual;
     for (const auto& [key, color] : {std::pair("maskColor", &Stack::maskColor), {"printColor", &Stack::printColor}}) {
         if (stack.*color != usual.*color) {
@@ -385,6 +388,7 @@ Stack stackFrom(const json& j) {
     stack.topMask = thickness(need(j, "topMask"), 0);
     stack.bottomMask = thickness(need(j, "bottomMask"), 0);
     stack.onlyBottom = value(j, "onlyBottom", false);
+    stack.openVias = value(j, "openVias", false);
     for (const auto& [key, color] : {std::pair("maskColor", &Stack::maskColor), {"printColor", &Stack::printColor}}) {
         if (j.contains(key)) {
             const QColor given = QColor::fromString(string(j, key));
