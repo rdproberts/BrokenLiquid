@@ -1,5 +1,6 @@
 #include "board/BoardDocument.h"
 
+#include "board/Chosen.h"
 #include "board/CopperFill.h"
 #include "board/LayoutUpdate.h"
 #include "board/Marks.h"
@@ -11,7 +12,7 @@
 namespace bl::board {
 
 BoardDocument::BoardDocument(QString title, Design initial, QObject* parent)
-    : DocumentBase(kBoardType, std::move(title), parent), m_design(std::move(initial)), m_copper(std::make_unique<CopperFill>(*this)) {
+    : DocumentBase(kBoardType, std::move(title), parent), m_design(std::move(initial)), m_choice(new Choice(this)), m_copper(std::make_unique<CopperFill>(*this)) {
     m_drawn = settle(m_design);
 }
 BoardDocument::~BoardDocument() = default;
@@ -29,6 +30,7 @@ void BoardDocument::show(Design design) {
     m_design = std::move(design);
     m_fit.clear();
     m_comparison.reset();
+    m_choice->follow(m_design, m_drawn.replaced);
     if (m_form) {
         m_form->follow(true);
     }

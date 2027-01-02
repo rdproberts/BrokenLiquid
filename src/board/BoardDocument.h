@@ -16,6 +16,7 @@ namespace bl::board {
 
 inline const doc::DocumentType kBoardType{QStringLiteral("board")};
 
+class Choice; // Chosen.h
 class CopperFill;
 class SolidDocument;
 struct LayoutComparison; // LayoutUpdate.h
@@ -49,6 +50,8 @@ public:
     // The outline and the keep-outs as a document of sketches. It is there as long as this one.
     FormDocument& form();
     SolidDocument& solid(); // the board in three dimensions, likewise: ask it to follow(), or to stay live
+
+    Choice& choice() { return *m_choice; } // what is chosen, in whichever view: no part of the design
 
     // Runs `change` on a copy. If it returns true and changed what the design is made of, the nets are worked out and the
     // copy becomes current, with an undo entry named `label`. Returns whether it applied.
@@ -106,6 +109,7 @@ private:
     mutable std::shared_ptr<const LayoutComparison> m_comparison; // null: not since the last change
     FormDocument* m_form = nullptr; // a child, once somebody asks for it
     SolidDocument* m_solid = nullptr;
+    Choice* m_choice; // a child
     std::unique_ptr<CopperFill> m_copper; // the last one, as it works with the rest
 };
 

@@ -186,14 +186,17 @@ void MainWindow::updatePartsCommands() {
     enable("board.unit.swap", view && !m_command && swappable());
 }
 
-void MainWindow::showPartsList() {
+void MainWindow::showPartsList(const QSet<QUuid>& components) {
     board::BoardDocument* d = activeBoard();
     if (!d) {
         return;
     }
     finishCommand(false);
     BoardPage* page = m_activeView->board();
-    PartsDialog dialog(*d, [page](const QList<QUuid>& components) { showOn(*page, components); }, this);
+    PartsDialog dialog(*d, [page](const QList<QUuid>& some) { showOn(*page, some); }, this);
+    if (!components.isEmpty()) {
+        dialog.choose(components);
+    }
     dialog.exec();
 }
 

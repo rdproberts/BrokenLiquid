@@ -409,6 +409,7 @@ void MainWindow::showViewMenu(const QPoint& global, const QPointF& pos) {
     m_contextTimer->stop(); // this menu instead of the toolbar
     QStringList ids = contextCommands();
     const QList<QUuid> bodies = m_activeView->selectedBodies();
+    addGoTo(menu);
     if (activeAssembly() && !bodies.isEmpty()) {
         ids.removeAll(QStringLiteral("edit.hide")); // the component's own menu has it
         addAll(menu, ids);

@@ -26,6 +26,9 @@ const QUuid& solidFeature();
 const QUuid& solidPlate();
 // How a part is called in face names and Placement::key.
 std::string solidKey(const Path& path, const QUuid& component);
+// The part that a face belongs to, by what kernel::boardRole() says of its name; on a lead with the number of the pad below it.
+// Nothing: it is the plate's.
+std::optional<PinRef> partOfFace(const std::string& role);
 
 // The bodies of packages and models, each made once.
 class SolidKinds {

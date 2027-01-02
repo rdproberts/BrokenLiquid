@@ -58,6 +58,7 @@ public:
 
     // The net of the copper of this thing that lies there: of a part, the pad's.
     QUuid netAt(const QUuid& id, Point at, Length reach, const Look& look) const;
+    int padAt(const QUuid& part, Point at, Length reach, const Look& look) const; // its place in the footprint; -1: none of its pads
 
     // Names of nets on tracks and pads, and numbers of pads, that are at least `smallest` pixels high in a view with this scale.
     std::vector<CopperName> names(const Bounds& seen, const Look& look, double pixelsPerMm, double smallest = 8.0) const;

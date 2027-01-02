@@ -1,11 +1,14 @@
 #include "ui/board/SchematicView.h"
 
+#include "ui/board/ChoiceLink.h"
 #include "ui/board/LayoutPage.h"
 
 #include <QHelpEvent>
 #include <QMenu>
 #include <QMouseEvent>
 #include <QToolTip>
+
+#include <algorithm>
 
 namespace bl::ui {
 
@@ -36,12 +39,26 @@ void SchematicView::Owner::activatePage(int index) { // by its tab
 SchematicView::SchematicView(board::BoardDocument* document, QWidget* parent) : SheetCanvas(m_owner, parent), m_owner(*this, document) {
     setObjectName(QStringLiteral("SchematicView"));
     setGrid(planar::toMm(electrical::kGrid));
+    m_link = new ChoiceLink(document->choice(), this, [this](const board::Chosen& chosen, bool bring) { light(chosen, bring); });
     connect(document, &doc::DocumentBase::modelChanged, this, [this] {
-        if (m_owner.find()) {
-            rebuild();
-        } else { // deleted, or not made any more
-            pageChanged();
-            emit pageShown(page());
+        const auto again = [this] {
+            if (m_owner.find()) {
+                rebuild();
+            } else { // deleted, or not made any more
+                pageChanged();
+                emit pageShown(page());
+            }
+        };
+        if (m_link->isForeign()) {
+            m_link->quietly(again);
+            m_link->refresh();
+        } else {
+            again(); // what was selected may be gone
+        }
+    });
+    connect(this, &SheetCanvas::selectionChanged, this, [this] {
+        if (!switchingPage() && !m_link->isShowing()) { // going to another page lets go of the symbols, and not of what is chosen
+            choose();
         }
     });
     connect(document, &doc::DocumentBase::titleChanged, this, &SheetCanvas::rebuild);
@@ -113,7 +130,7 @@ void SchematicView::addPlaces(QMenu& menu, const QUuid& name) {
 void SchematicView::showPage(const QUuid& page) {
     if (page != m_owner.shown() && board::pageAt(document()->circuit(), page) >= 0) {
         m_owner.show(page);
-        pageChanged();
+        m_link->quietly([this] { pageChanged(); });
         emit pageShown(page);
     }
 }
@@ -152,6 +169,81 @@ void SchematicView::bring(const board::Page& page, const QUuid& item) {
             lookAt(place, zoom());
         }
     }
+}
+
+void SchematicView::bring(const planar::Bounds& box, double scale) {
+    const QRectF seen = QRectF(rect()).adjusted(40, 40, -40, -60);
+    if (box.empty() || seen.width() <= 0.0 || seen.height() <= 0.0) {
+        return;
+    }
+    const drawing::P2 low{planar::toMm(box.low.x), planar::toMm(box.low.y)}, high{planar::toMm(box.high.x), planar::toMm(box.high.y)};
+    if (zoom() > 0.0 && seen.contains(QRectF(toPixel(low), toPixel(high)).normalized().adjusted(-1, -1, 1, 1))) {
+        return;
+    }
+    const double most = std::min(seen.width() / std::max(high.x - low.x, 1.0), seen.height() / std::max(high.y - low.y, 1.0));
+    lookAt({0.5 * (low.x + high.x), 0.5 * (low.y + high.y)}, std::min(scale, most));
+}
+
+void SchematicView::light(const board::Chosen& chosen, bool isBrought) {
+    const double scale = zoom();
+    if (isBrought) {
+        showPage(board::pageFor(document()->design(), document()->drawn(), chosen, page()));
+    }
+    clearSelection();
+    const planar::Bounds box = m_owner.follow(chosen);
+    if (isBrought) {
+        bring(box, scale);
+    }
+    update();
+}
+
+void SchematicView::choose(const SheetHit* clicked, double reach) {
+    if (!document()) {
+        return;
+    }
+    const board::Design& design = document()->design();
+    board::Chosen chosen = board::chosenOnPage(design, document()->drawn(), page(), selected());
+    if (clicked) {
+        const planar::Point at{planar::fromMm(clicked->at.x), planar::fromMm(clicked->at.y)};
+        const board::Chosen pin = board::chosenPin(design, page(), at, planar::fromMm(reach));
+        if (std::ranges::any_of(pin.pins, [&](const board::PinRef& one) { return chosen.parts.contains({one.path, one.component, {}}); })) {
+            chosen.add(pin); // of the symbol that the click took, and not of one behind it
+        }
+    }
+    if (clicked || m_owner.isFollowing()) {
+        board::Chosen own = clicked ? chosen : board::Chosen();
+        own.parts.clear(); // they are selected
+        m_owner.follow(own);
+        update();
+    }
+    m_link->set(std::move(chosen));
+}
+
+bool SchematicView::bringUp(const board::Chosen& chosen) {
+    const QUuid to = board::pageFor(document()->design(), document()->drawn(), chosen, page());
+    if (to.isNull()) {
+        return false;
+    }
+    m_link->quietly([&] {
+        const double scale = zoom();
+        showPage(to);
+        const board::Page& on = document()->circuit().pages.at(m_owner.pageIndex());
+        const board::PageShows shows = board::shownOn(document()->design(), document()->drawn(), on, chosen);
+        const QSet<QUuid>& symbols = shows.symbols.isEmpty() ? shows.boxes : shows.symbols;
+        setSelection({symbols.begin(), symbols.end()});
+        board::Chosen others = chosen;
+        others.parts.clear();
+        m_owner.follow(others);
+        bring(shows.box, scale);
+    });
+    m_link->set(chosen);
+    update();
+    return true;
+}
+
+void SchematicView::showEvent(QShowEvent* event) {
+    SheetCanvas::showEvent(event);
+    m_link->refresh();
 }
 
 void SchematicView::say(const QString& text, bool warns) {

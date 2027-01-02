@@ -219,7 +219,10 @@ void MainWindow::solidSelectionChanged() {
     const board::Design& design = activeBoard()->design();
     if (board::component(design.circuit, id)) {
         m_boardTree->select(id);
+    } else {
+        showChosenInTree();
     }
+    updateChosenCommands();
     for (const board::Placement& p : design.layout.placements) {
         if (p.component == id) {
             const board::TakenPart part = board::takenOf(design, p);

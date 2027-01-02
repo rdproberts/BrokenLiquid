@@ -5,6 +5,7 @@
 #include "ui/ViewHud.h"
 #include "ui/board/CircuitPanel.h"
 #include "ui/board/FilesPanel.h"
+#include "ui/board/FindBar.h"
 #include "ui/board/LayoutPanel.h"
 #include "ui/board/SchematicView.h"
 #include "ui/board/SolidPage.h"
@@ -17,12 +18,21 @@ namespace bl::ui {
 
 BoardPage::BoardPage(board::BoardDocument* document, QWidget* parent)
     : QWidget(parent), m_schematic(new SchematicView(document, this)), m_layout(new LayoutView(document, this)),
-      m_check(new CircuitPanel(document, this)), m_files(new FilesPanel(m_layout, this)), m_stack(new QStackedWidget(this)) {
+      m_check(new CircuitPanel(document, this)), m_files(new FilesPanel(m_layout, this)),
+      m_find(new FindBar(document, this)), m_stack(new QStackedWidget(this)) {
     setObjectName(QStringLiteral("BoardPage"));
     setFocusProxy(m_schematic);
     auto* layout = new QVBoxLayout(this);
     layout->setContentsMargins(0, 0, 0, 0);
-    layout->addWidget(m_stack);
+    layout->setSpacing(0);
+    layout->addWidget(m_find);
+    layout->addWidget(m_stack, 1);
+    m_find->hide();
+    connect(m_find, &FindBar::found, this, &BoardPage::bringUp);
+    connect(m_find, &FindBar::closed, this, [this] {
+        m_find->hide();
+        focusProxy()->setFocus();
+    });
     auto* beside = new QSplitter(m_stack);
     beside->setChildrenCollapsible(false);
     beside->addWidget(m_layout);
@@ -61,7 +71,7 @@ QWidget* BoardPage::shown() const { return inner() ? static_cast<QWidget*>(inner
 
 SolidPage* BoardPage::makeSolidPage(CommandRegistry& registry) {
     if (!m_solid) {
-        m_solid = new SolidPage(m_layout->document(), registry, m_stack);
+        m_solid = new SolidPage(m_layout, registry, m_stack);
         m_stack->addWidget(m_solid);
         const auto update = [this] { m_solid->updateTabs(m_layout->pageNames()); };
         connect(m_layout->document(), &doc::DocumentBase::modelChanged, m_solid, update);
@@ -132,6 +142,16 @@ void BoardPage::reveal(const QUuid& component) {
     if (!showsLayout() || !m_layout->reveal(component)) {
         showLayout(false);
         m_schematic->reveal(component);
+    }
+}
+
+bool BoardPage::bringUp(const board::Chosen& chosen) {
+    return showsSolid() ? m_solid->bringUp(chosen) : showsLayout() ? m_layout->bringUp(chosen) : !sketching() && m_schematic->bringUp(chosen);
+}
+
+void BoardPage::startFinding() {
+    if (!sketching()) {
+        m_find->start();
     }
 }
 

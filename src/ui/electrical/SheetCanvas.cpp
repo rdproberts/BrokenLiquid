@@ -97,6 +97,10 @@ void SheetCanvas::rebuild() {
 // Makes or removes the surface for the graphics card, and turns the view round when the board is now seen from the other
 // side.
 void SheetCanvas::placeSurface() {
+    if (m_placing) { // the first surface in a window shows the whole window again, which leads here once more
+        return;
+    }
+    const QScopedValueRollback placing(m_placing, true);
     const bool wanted = board().scene && m_useCard && BoardSurface::possible();
     if (wanted && !m_surface) {
         m_surface = new BoardSurface([this] {

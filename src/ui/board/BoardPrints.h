@@ -16,5 +16,6 @@ PrintShown printShown();
 void showPrint(const PrintShown& shown);
 
 std::vector<Handle(AIS_InteractiveObject)> boardPrints(const doc::PartModel& model, const PrintShown& shown);
+Handle(AIS_InteractiveObject) litPrint(std::vector<doc::PrintLayer> layers); // in any display style, as something to lay over the board
 
 } // namespace bl::ui

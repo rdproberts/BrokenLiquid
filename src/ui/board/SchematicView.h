@@ -9,6 +9,8 @@ class QMenu;
 
 namespace bl::ui {
 
+class ChoiceLink;
+
 class SchematicView : public SheetCanvas {
     Q_OBJECT
 public:
@@ -19,6 +21,8 @@ public:
     void showPage(const QUuid& page);
     void reveal(const QUuid& component); // the first page it is drawn on, with its symbols selected
     void revealItem(const QUuid& item);  // anything on a page
+    bool bringUp(const board::Chosen& chosen); // on the page that shows it best, selected or lit up. False: it is on none
+    const SchematicPage& shownPage() const { return m_owner; }
     void say(const QString& text, bool warns = false); // at the top of the page, while a tool is at work
     void go(const PageJumps::Jump& jump); // to where a signal goes on
     void addPlaces(QMenu& menu, const QUuid& name); // everywhere it goes on, to go there
@@ -30,6 +34,10 @@ signals:
 
 private:
     void bring(const board::Page& page, const QUuid& item);
+    void bring(const planar::Bounds& box, double scale);
+    void light(const board::Chosen& chosen, bool bring); // what was picked elsewhere
+    void choose(const SheetHit* clicked = nullptr, double reach = 0.0); // what is picked here
+    void showEvent(QShowEvent* event) override;
     void mousePressEvent(QMouseEvent* event) override;
     void mouseMoveEvent(QMouseEvent* event) override;
     void mouseDoubleClickEvent(QMouseEvent* event) override;
@@ -39,9 +47,11 @@ private:
         QStringList pageNames() const override;
         void activatePage(int index) override;
         bool goElsewhere(int index) override;
+        void clicked(const SheetHit& hit, double reach) override { view.choose(&hit, reach); }
         SchematicView& view;
     };
     Owner m_owner;
+    ChoiceLink* m_link;
 };
 
 } // namespace bl::ui

@@ -459,6 +459,17 @@ void PartsDialog::keepSelection(const QSet<QUuid>& components, const QUuid& curr
     m_quiet = false;
 }
 
+void PartsDialog::choose(const QSet<QUuid>& components) {
+    QUuid first;
+    for (int r = 0; r < m_grid->filter->rowCount() && first.isNull(); ++r) {
+        for (const QUuid& id : m_rows->rows[static_cast<std::size_t>(m_grid->filter->mapToSource(m_grid->filter->index(r, 0)).row())].components()) {
+            first = components.contains(id) ? id : first;
+        }
+    }
+    keepSelection(components, first, 0);
+    m_grid->scrollTo(m_grid->currentIndex(), QAbstractItemView::PositionAtCenter);
+}
+
 void PartsDialog::refresh() {
     int parts = 0, left = 0;
     for (const board::PartsRow& row : m_rows->rows) {

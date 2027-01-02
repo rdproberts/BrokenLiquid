@@ -112,6 +112,7 @@ public:
         gp_Pnt point;       // detectAt only: where the pointer hit it
     };
     std::vector<Pick> selection() const;
+    std::optional<gp_Pnt> pickedPoint() const { return m_pickedAt; } // where the last click hit what it selected
     // The pickable model sub-shape (per the selection filter) under a widget position, without
     // selecting it (for commands that take model picks while they own the mouse).
     std::optional<Pick> detectAt(const QPointF& pos);
@@ -239,6 +240,7 @@ private:
     std::optional<QPointF> m_menuPress; // where the right button went down
     QPointF m_navigationPress;          // and the one that navigates
     std::optional<gp_Pnt> m_turnAbout;  // picked by a click of the button that turns
+    std::optional<gp_Pnt> m_pickedAt;
     QElapsedTimer m_wheelTimer;
     QString m_glInfo;
     doc::Scene m_scene;

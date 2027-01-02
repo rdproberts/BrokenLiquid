@@ -4,6 +4,7 @@
 #include "board/HandRoute.h"
 #include "core/Settings.h"
 #include "ui/Theme.h"
+#include "ui/board/ChoiceLink.h"
 
 #include <QApplication>
 #include <QMouseEvent>
@@ -32,7 +33,7 @@ bool LayoutView::Owner::goElsewhere(int index) {
 
 void LayoutView::Owner::clicked(const SheetHit& hit, double reach) {
     LayoutPage::clicked(hit, reach);
-    view.boardChanged();
+    view.choose(board::chosenPad(layout(), hit.annotation, pointOf(hit.at), planar::fromMm(reach / 3), look())); // a small part is no larger than what is in reach
 }
 
 LayoutView::LayoutView(board::BoardDocument* document, QWidget* parent) : SheetCanvas(m_owner, parent), m_owner(*this, document) {
@@ -63,10 +64,65 @@ LayoutView::LayoutView(board::BoardDocument* document, QWidget* parent) : SheetC
     });
     document->copper().setMode(settings.get<bool>("board.fill.auto", true) ? board::CopperFill::Mode::Fill : board::CopperFill::Mode::Look);
     connect(&document->copper(), &board::CopperFill::changed, this, &LayoutView::copperChanged);
+    m_link = new ChoiceLink(document->choice(), this, [this](const board::Chosen& chosen, bool bring) { light(chosen, bring); });
     connect(this, &SheetCanvas::selectionChanged, this, [this] {
-        m_owner.light(selection());
-        boardChanged();
+        if (!m_link->isShowing()) {
+            choose();
+        }
     });
+}
+
+const board::LayoutScene& LayoutView::upToDate() {
+    if (m_behind) {
+        m_owner.follow(); // the canvas itself when it is shown
+    }
+    return m_owner.layout();
+}
+
+void LayoutView::light(const board::Chosen& chosen, bool bring) {
+    clearSelection();
+    const board::LayoutShows shows = board::shownOn(upToDate(), chosen);
+    m_owner.lightUp(shows);
+    boardChanged();
+    if (bring) {
+        showAll(shows.box);
+    }
+}
+
+void LayoutView::choose(const board::Chosen& pad) {
+    if (!document()) {
+        return;
+    }
+    board::Chosen chosen = board::chosenOnBoard(document()->design(), selected());
+    if (std::ranges::any_of(pad.pins, [&](const board::PinRef& pin) { return chosen.parts.contains({pin.path, pin.component, {}}); })) {
+        chosen.add(pad);
+    }
+    board::Chosen own = chosen;
+    own.parts.clear(); // they are selected
+    m_owner.lightUp(board::shownOn(m_owner.layout(), own));
+    boardChanged();
+    m_link->set(std::move(chosen));
+}
+
+bool LayoutView::bringUp(const board::Chosen& chosen) {
+    const board::LayoutShows shows = board::shownOn(upToDate(), chosen);
+    if (shows.lit.isEmpty() && shows.pads.empty()) {
+        return false;
+    }
+    QList<QUuid> parts;
+    for (const QUuid& id : shows.lit) {
+        if (document()->design().layout.placements.contains(id)) {
+            parts << id;
+        }
+    }
+    m_link->quietly([&] { setSelection(parts); });
+    board::Chosen others = chosen;
+    others.parts.clear();
+    m_owner.lightUp(board::shownOn(m_owner.layout(), others));
+    m_link->set(chosen);
+    boardChanged();
+    showAll(shows.box);
+    return true;
 }
 
 void LayoutView::follow() {
@@ -78,6 +134,10 @@ void LayoutView::follow() {
     if (!m_owner.copper.filling && document()->copper().isBusy()) {
         m_slowFill->start();
     }
+    if (!m_owner.pins.empty()) { // they may have moved
+        m_owner.pins = board::shownOn(m_owner.layout(), document()->choice().chosen()).pads;
+    }
+    m_link->refresh();
     emit contentsChanged();
 }
 
@@ -194,9 +254,14 @@ void LayoutView::selectAll() {
 }
 
 void LayoutView::light(const QUuid& net) {
-    clearSelection();
-    m_owner.light({}, net);
+    m_link->quietly([this] { clearSelection(); });
+    board::Chosen chosen;
+    if (!net.isNull()) {
+        chosen.nets.insert(net);
+    }
+    m_owner.lightUp(board::LayoutShows{.lit = chosen.nets});
     boardChanged();
+    m_link->set(std::move(chosen));
 }
 
 bool LayoutView::reveal(const QUuid& component) {
@@ -231,6 +296,8 @@ void LayoutView::showEvent(QShowEvent* event) {
     SheetCanvas::showEvent(event);
     if (m_behind) {
         follow();
+    } else {
+        m_link->refresh();
     }
 }
 

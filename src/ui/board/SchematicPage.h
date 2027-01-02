@@ -3,6 +3,7 @@
 // One page of a circuit at a time, for the canvas. Usable without a window.
 
 #include "board/BoardDocument.h"
+#include "board/Chosen.h"
 #include "board/NetEdit.h"
 #include "board/Numbering.h"
 #include "board/PageEdit.h"
@@ -31,7 +32,10 @@ public:
 
     board::BoardDocument* document() const { return m_document; }
     QUuid shown() const { return m_page; }
-    void show(const QUuid& page) { m_page = page; }
+    void show(const QUuid& page) {
+        m_page = page;
+        look();
+    }
     // After a change of the design. False: the page is gone, and another one is shown.
     bool find() {
         m_moving.clear();
@@ -40,6 +44,13 @@ public:
         m_lit.clear();
         m_pinned.clear();
         m_how = {};
+        if (!m_followed.isEmpty()) { // some of it may be gone, or a net may be another one now
+            board::Chosen now = m_document->choice().chosen();
+            if (m_followed.parts.isEmpty()) {
+                now.parts.clear(); // they are selected
+            }
+            follow(now);
+        }
         const auto& pages = m_document->circuit().pages;
         if (board::pageAt(m_document->circuit(), m_page) >= 0) {
             return true;
@@ -59,7 +70,7 @@ public:
     }
 
     int pageIndex() const override { return std::max(0, board::pageAt(m_document->circuit(), m_page)); }
-    void activatePage(int index) override { m_page = m_document->circuit().pages.at(index).id; }
+    void activatePage(int index) override { show(m_document->circuit().pages.at(index).id); }
 
     SheetPage page() const override {
         const board::Design& design = m_document->design();
@@ -71,15 +82,9 @@ public:
         out.ids = {ids.begin(), ids.end()};
         // A symbol can be picked anywhere inside it, not only on its lines.
         const auto inside = [&](const electrical::Symbol* symbol, int unit, const electrical::Pose& pose, const QUuid& id) {
-            if (!symbol || unit > symbol->units.size()) {
-                return;
+            if (symbol && unit <= symbol->units.size()) {
+                out.interiors.emplace_back(id, roomOf(*symbol, unit, pose));
             }
-            const drawing::Box2 own = electrical::boxOf(symbol->units[unit - 1], design.drafting.symbols);
-            drawing::Box2 box;
-            for (const drawing::P2 corner : {drawing::P2{own.x0, own.y0}, drawing::P2{own.x1, own.y1}}) {
-                box.add(mm(pose.apply(planar::Point{planar::fromMm(corner.x), planar::fromMm(corner.y)})));
-            }
-            out.interiors.emplace_back(id, box);
         };
         QHash<QUuid, const board::Component*> parts;
         for (const board::Component& c : design.circuit.components) {
@@ -143,8 +148,19 @@ public:
         return true;
     }
 
+    // Lights up what was picked elsewhere, or a pin or a net that was picked here. Nothing: all goes out. A box round what is on this page.
+    planar::Bounds follow(const board::Chosen& chosen) {
+        m_followed = chosen;
+        m_lit = m_pinned = QList<QUuid>(chosen.nets.begin(), chosen.nets.end());
+        look();
+        return m_shows.box;
+    }
+    bool isFollowing() const { return !m_followed.isEmpty(); }
+    const board::PageShows& shows() const { return m_shows; }
+    const QString& told() const { return m_told; }
+
     void paintOver(QPainter& p, const SheetWindow& window) const override {
-        if (!m_preview && m_how.problem.isEmpty() && m_lit.isEmpty() && m_said.isEmpty()) return;
+        if (!m_preview && m_how.problem.isEmpty() && m_lit.isEmpty() && m_said.isEmpty() && m_followed.isEmpty()) return;
         p.save();
         p.setRenderHint(QPainter::Antialiasing);
         const auto pixel = [&](planar::Point at) { return window.pixel(mm(at)); };
@@ -175,6 +191,22 @@ public:
                     p.drawLine(pixel(l.from), pixel(l.to));
             for (const auto& net : m_document->circuit().nets)
                 if (m_lit.contains(net.id)) names << net.name;
+        }
+        if (!m_preview && !m_followed.isEmpty()) {
+            p.setPen(QPen(QColor(0, 143, 190), 2.5));
+            p.setBrush(QColor(0, 143, 190, 40));
+            for (const drawing::Box2& box : m_frames) {
+                p.drawRoundedRect(QRectF(window.pixel({box.x0, box.y1}), window.pixel({box.x1, box.y0})).normalized().adjusted(-5, -5, 5, 5), 4, 4);
+            }
+            if (m_lit == m_pinned) { // and no other net is under the pointer
+                p.setBrush(QColor(0, 143, 190));
+                p.setPen(Qt::NoPen);
+                for (const planar::Point& end : m_shows.ends) p.drawEllipse(pixel(end), 3.0, 3.0);
+                names = QStringList{m_told};
+            }
+            p.setBrush(Qt::NoBrush);
+            p.setPen(QPen(board::kChosenPin, 2.5));
+            for (const planar::Point& pin : m_shows.pins) p.drawEllipse(pixel(pin), 7.0, 7.0);
         }
         const bool refused = !m_how.problem.isEmpty() || (!m_said.isEmpty() && m_warns);
         const auto text = !m_how.problem.isEmpty() ? m_how.problem : !m_said.isEmpty() ? m_said
@@ -268,6 +300,51 @@ private:
     static drawing::P2 mm(planar::Point p) { return {planar::toMm(p.x), planar::toMm(p.y)}; }
     const board::Page& here() const { return m_document->circuit().pages.at(pageIndex()); }
 
+    drawing::Box2 roomOf(const electrical::Symbol& symbol, int unit, const electrical::Pose& pose) const { // round its body
+        const drawing::Box2 own = electrical::boxOf(symbol.units[unit - 1], m_document->design().drafting.symbols);
+        drawing::Box2 box;
+        for (const drawing::P2 corner : {drawing::P2{own.x0, own.y0}, drawing::P2{own.x1, own.y1}}) {
+            box.add(mm(pose.apply(planar::Point{planar::fromMm(corner.x), planar::fromMm(corner.y)})));
+        }
+        return box;
+    }
+
+    // What of the followed choice is on the page that is shown.
+    void look() {
+        m_shows = {};
+        m_frames.clear();
+        m_told.clear();
+        if (m_followed.isEmpty() || !available()) {
+            return;
+        }
+        const board::Design& design = m_document->design();
+        m_shows = board::shownOn(design, m_document->drawn(), here(), m_followed);
+        m_told = board::nameOf(design, m_followed);
+        if (m_shows.isEmpty()) {
+            if (const int page = board::pageAt(design.circuit, board::pageFor(design, m_document->drawn(), m_followed)); page >= 0) {
+                m_told = tr("%1 is on %2").arg(m_told, design.circuit.pages.at(page).name);
+            }
+            return;
+        }
+        QHash<QUuid, const electrical::Symbol*> symbols; // by component
+        for (const board::Component& c : design.circuit.components) {
+            symbols.insert(c.id, m_shows.symbols.isEmpty() ? nullptr : design.symbols->find(c.symbol));
+        }
+        for (const electrical::PlacedSymbol& s : here().symbols) {
+            if (const auto* symbol = symbols.value(s.part); symbol && m_shows.symbols.contains(s.id) && s.unit <= symbol->units.size()) {
+                m_frames.push_back(roomOf(*symbol, s.unit, s.pose));
+            }
+        }
+        for (const electrical::BlockUse& u : here().uses) {
+            if (m_shows.boxes.contains(u.id)) {
+                drawing::Box2 box;
+                box.add(mm(u.at));
+                box.add(mm(u.at + u.size));
+                m_frames.push_back(box);
+            }
+        }
+    }
+
     bool move(const QList<QUuid>& ids, planar::Point by, std::optional<planar::Point> grip = {}) {
         const QUuid page = m_page; // a change of the design may end with another one shown
         return m_document->transact(tr("Move"), [&](board::Design& design) {
@@ -307,6 +384,10 @@ private:
     std::vector<drawing::Item> m_group;
     std::map<planar::Point, QUuid> m_dots;
     QList<QUuid> m_lit, m_pinned;
+    board::Chosen m_followed;
+    board::PageShows m_shows; // of that, on this page
+    std::vector<drawing::Box2> m_frames;
+    QString m_told;
     electrical::Stretched m_how; // the last move
     QString m_said, m_known;
     bool m_warns = false;

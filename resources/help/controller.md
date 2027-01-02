@@ -79,6 +79,20 @@ What you found acceptable between two parts can be ignored with a reason. It is 
 [Solder Mask and Print](command:board.colors) chooses their colours, and whether the mask covers the vias or leaves
 them free for probing and soldering. That is part of the files for the factory as well.
 
+### The same part in the circuit, the layout and in 3D
+
+Pick a part, a pin or a net in one of the three, and it is lit up in the other two when you go there. A net picked on
+copper in 3D lights up on all pages it is on. What is drawn once in a block that is used twice is lit up twice on the board.
+
+- **Go to** in the right-click menu opens the page, the layout, the 3D view or the parts list at what you picked. It is also
+  there in an assembly or a part that the board is built into: click the part on the board, and go to its page.
+- [Find on Board](command:board.find) (Ctrl+F) looks for a reference, a value, a net or a pin: `R12`, `10k`, `SDA`, `U1.5`.
+  Enter goes to the next one.
+- [Light Up Elsewhere](command:board.follow) switches this off and on. With [Bring into View](command:board.follow.bring) the
+  other views also turn to the right page and place.
+
+A part that is not on the board yet is only in the circuit. **Go to** says so.
+
 ## Connectors, cables and wiring
 
 Parts called J, P, X, CN or CON, and parts whose footprint is a connector, offer their pins to cables. In an
