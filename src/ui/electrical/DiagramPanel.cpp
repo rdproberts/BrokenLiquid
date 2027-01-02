@@ -82,7 +82,30 @@ public:
         });
     }
 
+    void reveal(const QList<QUuid>& ids) {
+        for (const auto& id : ids) {
+            const auto part = std::ranges::find_if(diagram.parts, [&](const DiagramPart& item) {
+                return item.id == id || (item.kind == DiagramKind::Device && item.device == id);
+            });
+            if (id.isNull() || part == diagram.parts.end())
+                continue;
+            pages->setCurrentIndex(part->place.page);
+            take(*part);
+            ensureVisible(QRectF(area.x0, 420 - area.y1, area.width(), area.height()));
+            viewport()->update();
+            return;
+        }
+    }
+
 private:
+    void take(const DiagramPart& part) {
+        selected = part.id;
+        area = part.area;
+        kind = part.kind;
+        origin = part.place;
+        remove->setEnabled(kind == DiagramKind::Wire);
+        message->setText(part.name + "    " + hint());
+    }
     QString hint() const {
         return tr("Drag a heading to move a box, a pin to change side or a wire number to change row. "
                   "Right-click to move it to another page. Scroll to zoom.");
@@ -183,13 +206,8 @@ private:
                     connectEnd(*it);
                 return;
             }
-            selected = it->id;
-            area = it->area;
-            kind = it->kind;
-            origin = it->place;
+            take(*it);
             dragging = true;
-            remove->setEnabled(kind == DiagramKind::Wire);
-            message->setText(it->name + "    " + hint());
             return;
         }
         QGraphicsView::mousePressEvent(event);
@@ -336,5 +354,10 @@ QWidget* diagramPanel(electrical::WiringDocument& project, QWidget* parent) {
     layout->addWidget(new DiagramView(project, panel, bar, message), 1);
     layout->addWidget(message);
     return panel;
+}
+
+void revealInDiagram(const QWidget* in, const QList<QUuid>& ids) {
+    if (auto* view = in->findChild<QGraphicsView*>("wiringDiagram"))
+        static_cast<DiagramView*>(view)->reveal(ids);
 }
 } // namespace bl::ui

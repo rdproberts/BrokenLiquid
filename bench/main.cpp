@@ -30,6 +30,7 @@
 #include "drawing/Annotations.h"
 #include "drawing/Arrange.h"
 #include "bench/ProjectFixture.h"
+#include "bench/WiringCheckFixture.h"
 #include "electrical/BoardDevice.h"
 #include "electrical/Reports.h"
 #include "electrical/WiringDocument.h"

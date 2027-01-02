@@ -797,24 +797,10 @@ QString summaryOf(const QList<CircuitFinding>& findings) {
             ++(f.weight == FindingWeight::Error ? errors : warnings);
         }
     }
-    QStringList parts;
-    if (errors) {
-        parts << (errors == 1 ? QObject::tr("1 error") : QObject::tr("%1 errors").arg(errors));
-    }
-    if (warnings) {
-        parts << (warnings == 1 ? QObject::tr("1 warning") : QObject::tr("%1 warnings").arg(warnings));
-    }
-    return parts.isEmpty() ? QObject::tr("Nothing found") : parts.join(QStringLiteral(", "));
+    return electrical::countedFindings(errors, warnings);
 }
 
-bool ignoreFinding(Design& design, const QString& key, const QString& reason) {
-    auto& ignored = design.circuitRules.ignored;
-    if (reason.trimmed().isEmpty()) {
-        return ignored.remove(key) > 0;
-    }
-    ignored.insert(key, reason.trimmed());
-    return true;
-}
+bool ignoreFinding(Design& design, const QString& key, const QString& reason) { return electrical::ignoreFinding(design.circuitRules.ignored, key, reason); }
 
 bool markOpen(Design& design, const CircuitFinding& finding) {
     bool any = false;

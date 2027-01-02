@@ -14,6 +14,7 @@
 #include <QLineEdit>
 #include <QMessageBox>
 #include <QPushButton>
+#include <QSpinBox>
 #include <QTableWidget>
 
 namespace bl::ui {
@@ -114,6 +115,11 @@ void editElectrical(QWidget* parent, doc::Document& part) {
     form->addRow(QObject::tr("Series"), &series);
     form->addRow(QObject::tr("Mating part number"), &other);
     form->addRow(QObject::tr("Wire sizes"), &sizes);
+    QSpinBox perPin;
+    perPin.setRange(0, 99);
+    perPin.setSpecialValueText(QObject::tr("Not known"));
+    perPin.setToolTip(QObject::tr("How many wires one terminal takes. The wiring check goes by it"));
+    form->addRow(QObject::tr("Wires per pin"), &perPin);
     form->addRow(QObject::tr("Terminals"), &terminals);
     form->addRow(QObject::tr("Accessories"), &accessories);
     for (auto* line : {&sizes, &terminals, &accessories})
@@ -127,6 +133,7 @@ void editElectrical(QWidget* parent, doc::Document& part) {
         series.setText(d.spec.series);
         other.setText(d.spec.matingNumber);
         sizes.setText(d.spec.wireSizes.join(", "));
+        perPin.setValue(d.spec.wiresPerPin);
         terminals.setText(d.spec.terminals.join(", "));
         accessories.setText(d.spec.accessories.join(", "));
     };
@@ -190,7 +197,7 @@ void editElectrical(QWidget* parent, doc::Document& part) {
     QObject::connect(&buttons, &QDialogButtonBox::accepted, &dialog, [&] {
         doc::ElectricalData data{{kind.currentData().toString(), series.text().trimmed(),
                                   other.text().trimmed(), entries(sizes), entries(terminals),
-                                  entries(accessories)},
+                                  entries(accessories), perPin.value()},
                                  maker.text().trimmed(),
                                  number.text().trimmed(),
                                  description.text().trimmed(),

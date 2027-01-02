@@ -3,6 +3,7 @@
 #include "core/Units.h"
 #include "electrical/Symbol.h"
 #include "electrical/WireTypes.h"
+#include "electrical/WiringRules.h"
 #include "route/Cut.h"
 
 #include <QHash>
@@ -111,6 +112,7 @@ struct Project {
     route::CutOptions cuts;
     QMap<QString, ReportSpec> reports;
     std::optional<DiagramLayout> diagram;
+    WiringRules rules; // of its check
 };
 
 struct Signal {

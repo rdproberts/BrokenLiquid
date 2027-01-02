@@ -4270,6 +4270,10 @@ void MainWindow::runDemo(const QString& demo) {
         }
         return;
     }
+    if (demo.startsWith(QLatin1String("wiring-checks"))) {
+        runWiringCheckDemo(demo);
+        return;
+    }
     if (demo == QLatin1String("connection-table") || demo == QLatin1String("wiring-import")) {
         runConnectionTableDemo(demo == QLatin1String("wiring-import"));
         return;

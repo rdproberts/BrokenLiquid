@@ -250,7 +250,7 @@ add_library(bl_python STATIC
     python/ApiBoardForm.cpp  python/ApiBoardNets.cpp  python/ApiCircuitCheck.cpp  python/ApiBoardConnectors.cpp  python/ApiBoardFiles.cpp
     python/ApiParts.cpp
     python/ApiBoardOutput.cpp
-    python/ApiElectrical.cpp
+    python/ApiElectrical.cpp  python/ApiWiring.h  python/ApiWiringCheck.cpp  python/ApiChecks.h
     python/ApiBoardShape.cpp
     python/ApiRules.cpp
     python/ApiContext.cpp

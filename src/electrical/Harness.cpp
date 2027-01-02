@@ -138,33 +138,38 @@ QHash<QUuid, const Cable*> cablesOf(const Project& p) {
     return of;
 }
 
-bool changed(const Project& p, const RouteGraph& graph) {
+struct Known { // a project by its ids
+    explicit Known(const Project& p) : cables(cablesOf(p)) {
+        for (const auto& wire : p.wires)
+            wires.insert(wire.id, &wire);
+        for (const auto& d : p.devices)
+            for (const auto& pin : d.pins)
+                pins.insert(pin.id, {&d, &pin});
+    }
+    QHash<QUuid, const Wire*> wires;
+    QHash<QUuid, std::pair<const Device*, const DevicePin*>> pins;
+    QHash<QUuid, const Cable*> cables;
+};
+
+bool changed(const Project& p, const Known& known, const RouteGraph& graph) {
     const auto& copy = *graph.snapshot;
     const auto* h = named(p, copy.harness);
     if (!h || copy.project != p.id || h->name != copy.name || h->wires.size() != copy.rows.size() ||
         graph.wires.size() != size_t(h->wires.size()))
         return true;
-    QHash<QUuid, const Wire*> wires;
-    for (const auto& wire : p.wires)
-        wires.insert(wire.id, &wire);
-    QHash<QUuid, std::pair<const Device*, const DevicePin*>> pins;
-    for (const auto& d : p.devices)
-        for (const auto& pin : d.pins)
-            pins.insert(pin.id, {&d, &pin});
-    const auto cables = cablesOf(p);
     const QSet<QUuid> members(h->wires.begin(), h->wires.end());
     const auto differs = [&](const HarnessEnd& end) {
-        const auto [d, pin] = pins.value(end.pin);
+        const auto [d, pin] = known.pins.value(end.pin);
         return !d || d->id != end.device || d->tag != end.tag || d->component != end.component || pin->number != end.number ||
                (!d->partNumber.isEmpty() && d->partNumber != end.partNumber);
     };
     for (const auto& w : graph.wires) {
-        const auto* wire = wires.value(w.id);
+        const auto* wire = known.wires.value(w.id);
         const auto row = copy.rows.value(w.id);
         if (!wire || !members.contains(w.id) || row.number != wire->number || row.from.pin != wire->from ||
             row.to.pin != wire->to || differs(row.from) || differs(row.to))
             return true;
-        const auto* c = cables.value(w.id);
+        const auto* c = known.cables.value(w.id);
         if (row.cable != (c ? c->tag : QString{}) || row.cableType != (c ? c->type : QString{}))
             return true;
         try {
@@ -466,11 +471,17 @@ const doc::Feature* harnessFeature(const doc::PartModel& part) {
     return nullptr;
 }
 
-bool harnessStale(const Project& p, const doc::PartModel& part) {
-    const auto* f = harnessFeature(part);
-    return !f || !f->routed || changed(p, *f->route) || !part.routeDefaults ||
-           part.routeDefaults->snapshot != p.cuts;
+std::vector<bool> harnessesStale(const Project& p, const std::vector<const doc::PartModel*>& parts) {
+    const Known known(p);
+    std::vector<bool> stale;
+    for (const auto* part : parts) {
+        const auto* f = harnessFeature(*part);
+        stale.push_back(!f || !f->routed || changed(p, known, *f->route) || !part->routeDefaults || part->routeDefaults->snapshot != p.cuts);
+    }
+    return stale;
 }
+
+bool harnessStale(const Project& p, const doc::PartModel& part) { return harnessesStale(p, {&part}).front(); }
 
 QSet<QUuid> wiresAt(const doc::PartModel& part, const TopoDS_Shape& picked) {
     const auto* f = harnessFeature(part);

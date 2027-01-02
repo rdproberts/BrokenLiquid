@@ -3,18 +3,13 @@
 // What the electrical check of a circuit looks for, how much each thing weighs, and which kinds of pin may meet. A design keeps
 // its own, with what somebody has looked at and wants to hear no more of. The check itself is in CircuitCheck.h.
 
-#include "electrical/PinKind.h"
-
-#include <QMap>
-#include <QString>
-#include <nlohmann/json_fwd.hpp>
-
-#include <array>
-#include <optional>
-#include <string_view>
+#include "electrical/PinRules.h"
 
 namespace bl::board {
 
+using electrical::FindingWeight;
+using electrical::findingWeight;
+using electrical::keyOf;
 using electrical::PinKind;
 
 enum class CircuitFault { // in the order they are listed
@@ -36,25 +31,21 @@ enum class CircuitFault { // in the order they are listed
 };
 inline constexpr int kCircuitFaults = 15;
 
-enum class FindingWeight { Off, Warning, Error };
-
-// The words that files, Python and the command line use: "pins-clash", "warning".
+// The word that files, Python and the command line use: "pins-clash".
 std::string_view keyOf(CircuitFault fault);
-std::string_view keyOf(FindingWeight weight);
 std::optional<CircuitFault> circuitFault(std::string_view key);
-std::optional<FindingWeight> findingWeight(std::string_view key);
 QString titleOf(CircuitFault fault); // "Pins that may not meet"
 
 struct CircuitRules {
     std::array<FindingWeight, kCircuitFaults> weights; // at most: a pair of pins can weigh less
-    std::array<std::array<FindingWeight, electrical::kPinKinds>, electrical::kPinKinds> pairs; // the same both ways
+    electrical::PinPairs pairs;
     QMap<QString, QString> ignored; // why something found may stay, by its key
 
     CircuitRules(); // those a new design starts with
     FindingWeight weight(CircuitFault fault) const { return weights[static_cast<std::size_t>(fault)]; }
     void setWeight(CircuitFault fault, FindingWeight weight) { weights[static_cast<std::size_t>(fault)] = weight; }
-    FindingWeight pair(PinKind a, PinKind b) const { return pairs[static_cast<std::size_t>(a)][static_cast<std::size_t>(b)]; }
-    void setPair(PinKind a, PinKind b, FindingWeight weight);
+    FindingWeight pair(PinKind a, PinKind b) const { return pairs.of(a, b); }
+    void setPair(PinKind a, PinKind b, FindingWeight weight) { pairs.set(a, b, weight); }
 
     bool operator==(const CircuitRules&) const = default;
 };

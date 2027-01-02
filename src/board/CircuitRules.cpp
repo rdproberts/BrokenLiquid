@@ -5,17 +5,14 @@
 #include <QObject>
 
 #include <algorithm>
-#include <stdexcept>
 
 namespace bl::board {
 namespace {
 
-using enum PinKind;
 using enum FindingWeight;
 constexpr std::array<std::string_view, kCircuitFaults> kFaultKeys{
     "pins-clash", "supplies-meet", "supply-open", "input-open", "mark-in-use", "piece-missing", "reference", "one-pin",
     "pin-open",   "names-alike",   "bus-gap",     "no-symbol",  "no-footprint", "no-value",     "drawing"};
-constexpr std::array<std::string_view, 3> kWeightKeys{"off", "warning", "error"};
 
 template <class T, std::size_t N>
 std::optional<T> fromKey(const std::array<std::string_view, N>& keys, std::string_view key) {
@@ -26,9 +23,7 @@ std::optional<T> fromKey(const std::array<std::string_view, N>& keys, std::strin
 } // namespace
 
 std::string_view keyOf(CircuitFault fault) { return kFaultKeys[static_cast<std::size_t>(fault)]; }
-std::string_view keyOf(FindingWeight weight) { return kWeightKeys[static_cast<std::size_t>(weight)]; }
 std::optional<CircuitFault> circuitFault(std::string_view key) { return fromKey<CircuitFault>(kFaultKeys, key); }
-std::optional<FindingWeight> findingWeight(std::string_view key) { return fromKey<FindingWeight>(kWeightKeys, key); }
 
 QString titleOf(CircuitFault fault) {
     switch (fault) {
@@ -57,37 +52,6 @@ CircuitRules::CircuitRules() {
                                      CircuitFault::MarkInUse, CircuitFault::PieceMissing, CircuitFault::Reference, CircuitFault::NoSymbol}) {
         setWeight(fault, Error);
     }
-    for (auto& row : pairs) {
-        row.fill(Off);
-    }
-    // Two that push and pull at the same time, or a supply that is shorted.
-    setPair(Output, Output, Error);
-    setPair(Output, OpenCollector, Error);
-    setPair(Output, OpenEmitter, Error);
-    setPair(Output, PowerOutput, Error);
-    setPair(Output, Ground, Error);
-    setPair(OpenCollector, PowerOutput, Error);
-    setPair(OpenEmitter, Ground, Error);
-    setPair(PowerOutput, PowerOutput, Error);
-    setPair(PowerOutput, Ground, Error);
-    setPair(PowerInput, Ground, Error);
-    // Right only while one of them is switched off, which the drawing does not say.
-    setPair(Output, TriState, Warning);
-    setPair(OpenCollector, OpenEmitter, Warning);
-    setPair(TriState, OpenCollector, Warning);
-    setPair(TriState, OpenEmitter, Warning);
-    setPair(Bidirectional, PowerOutput, Warning);
-    setPair(Bidirectional, Ground, Warning);
-    setPair(TriState, PowerOutput, Warning);
-    setPair(TriState, Ground, Warning);
-    for (int kind = 0; kind < electrical::kPinKinds; ++kind) { // the maker says: leave it open
-        setPair(NotConnected, static_cast<PinKind>(kind), Error);
-    }
-}
-
-void CircuitRules::setPair(PinKind a, PinKind b, FindingWeight weight) {
-    pairs[static_cast<std::size_t>(a)][static_cast<std::size_t>(b)] = weight;
-    pairs[static_cast<std::size_t>(b)][static_cast<std::size_t>(a)] = weight;
 }
 
 // --- files ---------------------------------------------------------------------------------------------
@@ -103,13 +67,8 @@ json toJson(const CircuitRules& rules) {
             j["weights"][std::string(keyOf(fault))] = keyOf(rules.weight(fault));
         }
     }
-    for (int a = 0; a < electrical::kPinKinds; ++a) {
-        for (int b = a; b < electrical::kPinKinds; ++b) {
-            const auto one = static_cast<PinKind>(a), other = static_cast<PinKind>(b);
-            if (rules.pair(one, other) != start.pair(one, other)) {
-                j["pins"].push_back({{"a", electrical::keyOf(one)}, {"b", electrical::keyOf(other)}, {"weight", keyOf(rules.pair(one, other))}});
-            }
-        }
+    if (json pairs = toJson(rules.pairs); !pairs.is_null()) {
+        j["pins"] = std::move(pairs);
     }
     for (const auto& [key, reason] : rules.ignored.asKeyValueRange()) {
         j["ignored"].push_back({{"what", key.toStdString()}, {"reason", reason.toStdString()}});
@@ -119,27 +78,15 @@ json toJson(const CircuitRules& rules) {
 
 CircuitRules circuitRulesFrom(const json& j) {
     CircuitRules rules;
-    const auto weightOf = [](const json& word) {
-        const auto weight = word.is_string() ? findingWeight(word.get<std::string>()) : std::nullopt;
-        if (!weight) {
-            throw std::runtime_error("The weight of a finding is not \"off\", \"warning\" or \"error\".");
-        }
-        return *weight;
-    };
     if (j.contains("weights")) {
         for (const auto& [key, word] : j.at("weights").items()) {
             if (const auto fault = circuitFault(key)) { // a later version may look for more
-                rules.setWeight(*fault, weightOf(word));
+                rules.setWeight(*fault, electrical::weightFrom(word));
             }
         }
     }
     if (j.contains("pins")) {
-        for (const json& pair : j.at("pins")) {
-            const auto a = electrical::pinKind(value<std::string>(pair, "a", {})), b = electrical::pinKind(value<std::string>(pair, "b", {}));
-            if (a && b) {
-                rules.setPair(*a, *b, weightOf(need(pair, "weight")));
-            }
-        }
+        rules.pairs = electrical::pinPairsFrom(j.at("pins"));
     }
     if (j.contains("ignored")) {
         for (const json& one : j.at("ignored")) {

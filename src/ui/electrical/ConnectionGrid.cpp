@@ -271,6 +271,23 @@ private:
 
 } // namespace
 
+void selectWires(QTableView& table, const QSet<QUuid>& wires) {
+    const auto& model = *table.model();
+    QItemSelection rows;
+    QModelIndex first;
+    for (int i = 0; i < model.rowCount(); ++i) {
+        const auto at = model.index(i, 0);
+        if (!wires.contains(at.data(Qt::UserRole).toUuid())) continue;
+        if (!first.isValid()) first = at;
+        rows.select(at, model.index(i, model.columnCount() - 1));
+    }
+    if (first.isValid()) {
+        table.selectionModel()->setCurrentIndex(first, QItemSelectionModel::NoUpdate);
+        table.scrollTo(first, QAbstractItemView::PositionAtCenter);
+    }
+    table.selectionModel()->select(rows, QItemSelectionModel::ClearAndSelect);
+}
+
 QWidget* connectionGrid(WiringDocument& d, QWidget* parent) {
     auto* page = new QWidget(parent);
     auto* layout = new QVBoxLayout(page);

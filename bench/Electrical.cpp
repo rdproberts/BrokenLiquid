@@ -581,6 +581,19 @@ add("electrical.diagram", "Lay out and draw 200 wires with their connector boxes
     r.time([&] { diagram = electrical::wiringDiagram(project); });
     r.check(bench::rackComplete(diagram), "Lost a pin or wire in the wiring diagram");
 });
+add("electrical.wiring-check", "Check a wiring project with 5,000 wires", [](Run& r) {
+    electrical::WiringDocument document("Plant", bench::rightProject(360));
+    const auto edit = [&](const QString& number) {
+        document.transact("Number", [&](electrical::Project& p) {
+            p.wires[7].number = number;
+            return true;
+        });
+    };
+    edit("X7");
+    QList<electrical::WiringFinding> found;
+    r.time([&] { found = electrical::wiringFindings(document); });
+    r.check(document.project().wires.size() == 5'040 && found.isEmpty(), "It finds something in a right project");
+}, 100);
 add("electrical.reports", "Build all reports for 5,000 wires", [](Run& r) {
     const auto project = bench::wiringProject();
     size_t lines = 0;

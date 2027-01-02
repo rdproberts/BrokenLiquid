@@ -228,7 +228,7 @@ void defineConnections(py::module_& m, py::class_<PyPart, PyDocument>& cls,
     using doc::BuiltPin;
     cls.def_property("electrical", &electricalOf, &setElectrical,
         "Electrical data as a dictionary. Assign a copy with maker, number, description, kind (plug, socket, terminal or cable), "
-        "series, mating_number, wire_sizes, terminals and accessories (lists of strings). point selects a connection feature. "
+        "series, mating_number, wire_sizes, terminals and accessories (lists of strings), and wires_per_pin. point selects a connection feature. "
         "pins uses the same labels as set_pins. separate=True writes beside a saved part or STEP file.");
     py::class_<BuiltPin>(m, "Pin", "One pin of a connection point.")
         .def_property_readonly("number", [](const BuiltPin& p) { return u8(p.number); })

@@ -465,7 +465,7 @@ A part document.
 - `color` (can be set)
 - `configurations`: A copy of the table, keyed by configuration name, with cell values as text.
 - `connections`: The connection points and clips, with their pins worked out. Those of a circuit board are its connectors, by their references, with the signals of the board.
-- `electrical` (can be set): Electrical data as a dictionary. Assign a copy with maker, number, description, kind (plug, socket, terminal or cable), series, mating_number, wire_sizes, terminals and accessories (lists of strings). point selects a connection feature. pins uses the same labels as set_pins. separate=True writes beside a saved part or STEP file.
+- `electrical` (can be set): Electrical data as a dictionary. Assign a copy with maker, number, description, kind (plug, socket, terminal or cable), series, mating_number, wire_sizes, terminals and accessories (lists of strings), and wires_per_pin. point selects a connection feature. pins uses the same labels as set_pins. separate=True writes beside a saved part or STEP file.
 - `equations` (can be set): Variables and equations: {"Width": "40mm", "Sketch1.D1": "Width / 2"}. Set a whole new one to change them.
 - `errors`: What did not build, and the equations and the configuration that do not work out, as texts.
 - `external_references`: Links with id, feature, component, path of occurrence ids, assembly id, geometry, curve ids (curves), offset in mm, state and frozen.
@@ -1295,10 +1295,12 @@ A wiring project. Lists are snapshots with stable string ids.
 - `board_changes`: What is different on the boards of this project from the pins it knows: dictionaries of kind (gone, signal, number, name or new), device and pin ids, number, before, now, the numbers of the wires on the pin, and text.
 - `board_problems`: Why a board cannot be read, by device id. Its last known pins are kept.
 - `cables`: Cables with tag, type and the ids of their wires in core order.
+- `check_weights`: How much each kind of finding weighs in this project: "off", "warning" or "error".
 - `devices`: Devices as dictionaries of id, tag, part_number and board, the file of a circuit board or empty.
 - `harnesses`: Harnesses with name and the ids of their wires.
 - `pins`: Pins as dictionaries of id, device id, number, name, kind and signal, which only those of a circuit board have.
 - `report_names`: The preset and saved report names.
+- `signal_words`: What the words in names of signals mean: "ground", "supply", "sends", "receives", or "nothing" for one that takes the meaning from the whole name, such as SENSE. # stands for a number: #V.
 - `signals`: Connected groups with name and lists of pin, wire and splice ids, worked out from the wiring.
 - `splices`: Splices as dictionaries of id and tag.
 - `unrouted`: Wire numbers without a route in the linked assembly, including unmatched ends.
@@ -1313,6 +1315,7 @@ A wiring project. Lists are snapshots with stable string ids.
 - `apply_cut_defaults(harness: Part)`: Apply or refresh this project's cut settings in a harness part. Local overrides are kept.
 - `bind_device(device, component="")`: Match a device tag to an assembly component name or slash-separated path. Omit the component to use a unique name or part number match.
 - `bind_devices() -> list[str]`: Match every device without a component whose name or part number fits just one. Returns the tags still without.
+- `check_wiring(*, ignored=False) -> list[WiringFinding]`: What the wires join or leave open and should not, and what does not fit: a list of WiringFinding, empty when nothing was found. That does not say that the wiring is safe. Pins are judged by their kind, or by the name of their signal. The linked assembly and the parts of harnesses are read for terminals, clips and bends. ignored: with those somebody has given a reason for.
 - `connect(start, end, *, wire="", colour="", type="", size="", signal="", cable="", core="", harness="", note="") -> str`: Connect 'J1.3' to 'M1.U', creating devices and pins as needed. wire is the new wire number. Use @S1 for a splice or an empty string for an open end. Return the wire id.
 - `cuts_current(harness: Part) -> bool`: Whether the harness has this project's latest cut settings.
 - `delete_report(name)`: Remove a saved report. Presets cannot be removed.
@@ -1326,9 +1329,13 @@ A wiring project. Lists are snapshots with stable string ids.
 - `link_assembly(assembly)`: Link a saved assembly or its path. Pass None to unlink.
 - `move_in_diagram(id, *, side="", row=0, page=0)`: Move a box or wire by diagram item id or choose a pin side (left or right). Page and row start at 1. Zero leaves that position alone.
 - `name_signal(anchor, name)`: Name a signal at a pin or splice id. An empty name clears the label.
+- `pin_rule(one, other) -> str`: Whether two kinds of pin may be joined: "off" (they may), "warning" or "error". Kinds are those of add_pin.
 - `report(name, *, csv=None, pdf=None) -> list[list[str]]`: Return the current rows, headings first. Optionally write CSV or paged PDF. Use 'wire lengths' for totals by type. Missing or out-of-date harness cuts and unknown masses leave blanks.
 - `save_report(name, source, *, columns=None, order=None, group_by=None, sums=None, filter="", page_rows=30)`: Save a named report based on a preset. Lists use column headings. Prefix an order key with - for descending. Filter by text or Column=value. Rows of one group become one, with sums and their Count. Sums without grouping give one total. Choose 1 to 30 rows per sheet.
+- `set_check_weight(kind, weight)`
 - `set_cut_defaults(**filters)`: Set project defaults for start and end insertion lengths, slack percent, step and moving. None clears a field.
+- `set_pin_rule(one, other, weight)`
+- `set_signal_word(word, meaning | None)`: Adds or changes a word of signal_words in this project. None takes it out.
 - `update_boards(devices: list[str]=[]) -> bool`: Take over how the boards are now, of these devices or of all. Pins that are gone stay while they have wires. Returns whether anything was different.
 - `update_harness(part: Part)`: Refresh the open harness from the table as one undoable part edit. Save the part to keep the change.
 - `wiring_diagram(path=None, *, review=False, reset=False) -> dict`: Lay out the project, keeping previous positions by id. Returns pages (count), items and files. Pages and rows start at 1. Pin rows are relative to their box. Give a PDF, SVG or DXF path to export. review clears new marks and reset starts a fresh layout.
@@ -1623,3 +1630,17 @@ A pad with fewer spokes left than its copper area asks for, as it was when asked
 - `number`
 - `reference`: Of its component; "" for a via.
 - `spokes`: Those that are left.
+
+### WiringFinding
+
+Something the check of a wiring project has found, as it was then.
+
+- `help`: What to do about it.
+- `ignored`: Why it may stay. Empty: it counts.
+- `kind`: supply-to-ground, supplies-meet, pins-clash, plug-turned, names-crossed, same-direction, pin-open, pin-in-use, wire-open, pin-full, alike, wire-size, bundle-size, bend-tight, no-component, no-harness, harness-old, board-old or file-missing.
+- `pins`: The pins it is about, such as "A1.J1.3".
+- `text`
+- `weight`: "error" or "warning".
+- `wires`: The numbers of the wires it is about.
+- `count_again()`: Undoes ignore().
+- `ignore(reason)`: Takes it out of the count, in this project and its file.

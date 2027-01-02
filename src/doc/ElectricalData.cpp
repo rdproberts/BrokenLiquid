@@ -28,6 +28,8 @@ json electricalJson(const ElectricalData& data) {
     list("wire_sizes", data.spec.wireSizes);
     list("terminals", data.spec.terminals);
     list("accessories", data.spec.accessories);
+    if (data.spec.wiresPerPin > 0)
+        j["wires_per_pin"] = data.spec.wiresPerPin;
     return j;
 }
 
@@ -58,6 +60,9 @@ ElectricalData electricalFrom(const json& j) {
     s.wireSizes = list("wire_sizes");
     s.terminals = list("terminals");
     s.accessories = list("accessories");
+    s.wiresPerPin = j.value("wires_per_pin", 0);
+    if (s.wiresPerPin < 0 || s.wiresPerPin > 99)
+        throw std::runtime_error("Give how many wires one terminal takes, from 1 to 99.");
     if (!get("point").isEmpty()) {
         data.point = QUuid::fromString(get("point"));
         if (data.point.isNull())

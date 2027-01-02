@@ -13,6 +13,7 @@ struct ElectricalSpec {
     QString kind; // plug, socket, terminal, cable
     QString series, matingNumber;
     QStringList wireSizes, terminals, accessories;
+    int wiresPerPin = 0; // that a terminal takes; 0: not known
     bool operator==(const ElectricalSpec&) const = default;
 };
 

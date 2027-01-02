@@ -16,6 +16,7 @@
 #include "ui/electrical/DiagramPanel.h"
 #include "ui/electrical/HarnessViewCommand.h"
 #include "ui/electrical/ReportPanel.h"
+#include "ui/electrical/WiringPanel.h"
 
 #include <QDialogButtonBox>
 #include <QFileDialog>
@@ -51,12 +52,18 @@ WiringDocument* wiring(DocumentView* view) {
 
 QWidget* wiringPage(doc::DocumentBase* base, QWidget* parent) {
     auto& project = *static_cast<WiringDocument*>(base);
-    auto* tabs = new QTabWidget(parent);
+    auto* page = new QSplitter(parent);
+    auto* tabs = new QTabWidget(page);
     tabs->setObjectName("wiringPages");
     tabs->addTab(connectionGrid(project, tabs), QObject::tr("Connections"));
     tabs->addTab(reportPanel(project, tabs), QObject::tr("Reports"));
     tabs->addTab(diagramPanel(project, tabs), QObject::tr("Wiring Diagram"));
-    return tabs;
+    auto* check = new WiringPanel(project, page);
+    check->hide();
+    page->setStretchFactor(0, 1);
+    page->setSizes({900, 340});
+    page->setFocusProxy(tabs);
+    return page;
 }
 
 class WiringTree : public QSplitter {
@@ -267,6 +274,7 @@ void MainWindow::runConnectionTableDemo(bool previewImport) {
 void MainWindow::registerElectrical() {
     registerRouteCuts();
     registerRouteCable();
+    registerWiringCheck();
     m_registry->add({"drawing.harness", tr("Harness View"), tr("Lay out a saved route on the sheet"), "pipe"}, [this] {
         if (!activeDrawing() || m_command) return;
         QStringList parts;
@@ -408,16 +416,17 @@ void MainWindow::showElectrical() {
     auto* create = m_registry->action(QStringLiteral("file.new.electrical"));
     const bool changed = create->isVisible() != offer;
     create->setVisible(offer);
-    for (const auto& id : {"electrical.device", "electrical.board", "electrical.boards", "electrical.link", "electrical.reports", "electrical.diagram"}) {
+    for (const auto& id : {"electrical.device", "electrical.board", "electrical.boards", "electrical.link", "electrical.reports", "electrical.diagram", "electrical.check"}) {
         auto* a = m_registry->action(QLatin1String(id));
         a->setVisible(offer);
         a->setEnabled(d != nullptr);
     }
+    updateWiringCheck();
     offerSymbolEditor();
     if (changed) refreshCommandSearch();
     if (connectors && m_electricalTab < 0) {
         m_electricalTab = m_commandBar->addTab(tr("Electrical"));
-        m_commandBar->addGroup(m_electricalTab, {"file.new.electrical", "electrical.device", "electrical.board", "electrical.boards", "electrical.link", "electrical.diagram", "electrical.reports"});
+        m_commandBar->addGroup(m_electricalTab, {"file.new.electrical", "electrical.device", "electrical.board", "electrical.boards", "electrical.link", "electrical.diagram", "electrical.reports", "electrical.check"});
         m_commandBar->addGroup(m_electricalTab, {"electrical.harness", "electrical.route", "electrical.symbol"});
         m_commandBar->addGroup(m_electricalTab, {"electrical.data", "electrical.insert", "electrical.plug"});
     }
