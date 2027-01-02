@@ -45,7 +45,8 @@ public:
     // Rebuilds every feature from scratch (Edit > Rebuild); no undo step.
     void regenerate() override;
     // Refresh linked geometry without adding a second undo step to the user's edit.
-    void refreshFromAssembly(const PartModel& part);
+    virtual void refreshFromAssembly(const PartModel& part);
+    virtual std::shared_ptr<const PartModel> forAssembly() const { return std::make_shared<PartModel>(model()); }
     void markSaved() override;
     void markRecovered() override;
 

@@ -53,6 +53,8 @@ void MainWindow::registerOutline() {
         }
     });
     command("board.outline.new", tr("New Outline…"), "board-outline-new", tr("Begin with a rectangle, a DXF file, a board file or the face of a part"), [this] { newOutline(); });
+    command("board.outline.links", tr("Outline Links…"), "board-outline", tr("See which edges follow a housing, freeze a link or break it"),
+            [this] { externalReferences(); });
     command("board.keepOut", tr("New Keep-out"), "board-keep-out", tr("Draw where tracks, vias, copper areas or parts may not be"), [this] { newKeepOut(false); });
     command("board.heightLimit", tr("New Height Limit"), "board-height-limit", tr("Draw where parts may only stand up to a height"), [this] { newKeepOut(true); });
     command("board.equations", tr("Outline Equations…"), "equations", tr("Variables and equations that drive the dimensions of the outline and the keep-outs"), [this] {
@@ -80,7 +82,7 @@ void MainWindow::registerOutline() {
 void MainWindow::updateOutlineCommands() {
     const board::BoardDocument* d = activeBoard();
     const bool on = d && !m_activeView->board()->sketching();
-    for (const char* id : {"board.outline.edit", "board.outline.new", "board.keepOut", "board.heightLimit"}) {
+    for (const char* id : {"board.outline.edit", "board.outline.new", "board.outline.links", "board.keepOut", "board.heightLimit"}) {
         m_registry->action(QString::fromLatin1(id))->setEnabled(on);
     }
     m_registry->action(QStringLiteral("board.equations"))->setEnabled(d && d->design().form.sketches);

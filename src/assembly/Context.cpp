@@ -997,6 +997,12 @@ bool refreshReferences(AssemblyModel& a) {
             const int rollback = work.original->rollback;
             next.rollback = run->end < static_cast<int>(next.features.size()) && (rollback < 0 || rollback > run->end)
                                 ? run->end : rollback;
+            if (next.afterLinks) {
+                auto updated = next.afterLinks(next);
+                use(c, updated);
+                work.next.reset();
+                continue;
+            }
             doc::rebuild(next, c.part.get());
             for (const auto& ref : next.external) {
                 if (ref.kind != Link::Kind::Route || ref.frozen) continue;
@@ -1024,6 +1030,14 @@ bool refreshReferences(AssemblyModel& a) {
             a.contextBuilds[id] = std::make_shared<ContextBuild>(ContextBuild{work.original, c.part, sources(c)});
         }
         changed |= work.original != c.part;
+        if (c.part->afterLinks && c.message.isEmpty()) { // what it says about following: something left outside, for one
+            for (const auto& f : c.part->features) {
+                if (f.state == doc::FeatureState::Warning) {
+                    c.message = f.message;
+                    break;
+                }
+            }
+        }
         for (const auto& ref : c.part->external) {
             if (ref.assembly == a.fileId && ref.owner == c.id && !ref.frozen && ref.failed) {
                 c.message = ref.status;

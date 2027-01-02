@@ -118,6 +118,25 @@ std::vector<Id> addProjection(Sketch& s, const gp_Ax3& plane, const std::vector<
     return shifted;
 }
 
+// A Fix relation holds the curve where it is now.
+bool hold(Sketch& s, const Curve& curve) {
+    for (auto& c : s.constraints()) {
+        if (c.type == ConstraintType::Fix && c.refs.size() == 1 && c.refs.front() == curve.id) {
+            c.anchor.clear();
+            for (const Id id : pointsOf(curve)) {
+                const P2 p = pointOf(s, id);
+                c.anchor.push_back(p.x);
+                c.anchor.push_back(p.y);
+            }
+            if (curve.type == CurveType::Circle) {
+                c.anchor.push_back(curve.radius);
+            }
+            return true;
+        }
+    }
+    return false;
+}
+
 bool update(Sketch& s, Id id, const Sketch& other, Id from) {
     Curve* curve = s.curve(id);
     const Curve* next = other.curve(from);
@@ -128,7 +147,6 @@ bool update(Sketch& s, Id id, const Sketch& other, Id from) {
     if (before.size() != after.size()) {
         return false;
     }
-    std::vector<double> anchor;
     for (size_t i = 0; i < before.size(); ++i) {
         Point* p = s.point(before[i]);
         const Point* q = other.point(after[i]);
@@ -137,20 +155,11 @@ bool update(Sketch& s, Id id, const Sketch& other, Id from) {
         }
         p->x = q->x;
         p->y = q->y;
-        anchor.push_back(p->x);
-        anchor.push_back(p->y);
     }
     if (curve->type == CurveType::Circle) {
         curve->radius = next->radius;
-        anchor.push_back(curve->radius);
     }
-    for (auto& c : s.constraints()) {
-        if (c.type == ConstraintType::Fix && c.refs.size() == 1 && c.refs.front() == id) {
-            c.anchor = std::move(anchor);
-            return true;
-        }
-    }
-    return false;
+    return hold(s, *curve);
 }
 
 } // namespace
@@ -224,9 +233,13 @@ QString projectEdges(SketchFeature& target, ExternalReference& ref, const std::v
         }
         bool same = ids.size() == ref.curves.size();
         for (size_t i = 0; same && i < ids.size(); ++i) {
-            same = update(result, ref.curves[i], scratch, ids[i]);
+            // A linked outline can keep just one edge of the offset chain live.
+            same = !ref.curves[i] || update(result, ref.curves[i], scratch, ids[i]);
         }
         curves = ref.curves;
+        if (!same && std::ranges::find(ref.curves, 0) != ref.curves.end()) {
+            return QObject::tr("The offset chain has changed. Pick its edges again.");
+        }
         if (!same) { // other curves than before: all of them anew
             result = target.sketch;
             for (const int id : ref.curves) {
@@ -244,6 +257,110 @@ QString projectEdges(SketchFeature& target, ExternalReference& ref, const std::v
     ref.curves = std::move(curves);
     ref.edges = now;
     return lost ? QObject::tr("A projected edge is missing: its curve stays where it was. Pick the edges again.") : QString();
+}
+
+void closeCorners(Sketch& now, const Sketch& before) {
+    constexpr double kTogether = 1e-6;
+    struct End {
+        P2 at;
+        const Curve* curve;
+        bool second; // p2, not p1
+    };
+    std::vector<End> ends;
+    for (const Curve& c : before.curves()) {
+        if (!c.construction && (c.type == CurveType::Line || c.type == CurveType::Arc)) {
+            ends.push_back({pointOf(before, c.p1), &c, false});
+            ends.push_back({pointOf(before, c.p2), &c, true});
+        }
+    }
+    std::ranges::sort(ends, {}, [](const End& e) { return e.at.x; });
+    const auto joined = [&](const Curve& curve, bool second) -> const End* {
+        const P2 p = pointOf(before, second ? curve.p2 : curve.p1);
+        for (auto it = std::ranges::lower_bound(ends, p.x - kTogether, {}, [](const End& e) { return e.at.x; });
+             it != ends.end() && it->at.x <= p.x + kTogether; ++it) {
+            if (it->curve->id != curve.id && length(it->at - p) < kTogether) {
+                return &*it;
+            }
+        }
+        return nullptr;
+    };
+    const auto idOf = [](const Curve& c, bool second) { return second ? c.p2 : c.p1; };
+    const auto put = [&now](Id id, P2 at) {
+        Point* p = now.point(id);
+        p->x = at.x;
+        p->y = at.y;
+    };
+    for (const Curve& one : before.curves()) {
+        if (one.construction || one.type != CurveType::Line) {
+            continue;
+        }
+        for (const bool end : {false, true}) {
+            const End* next = joined(one, end);
+            const End* round = nullptr;
+            if (next && next->curve->type == CurveType::Arc) {
+                round = next;
+                next = joined(*round->curve, !round->second);
+            }
+            if (!next || next->curve->type != CurveType::Line || next->curve->id <= one.id) {
+                continue; // each corner once
+            }
+            const Curve* a = now.curve(one.id);
+            const Curve* b = now.curve(next->curve->id);
+            const Curve* arc = round ? now.curve(round->curve->id) : nullptr;
+            if (!a || !b || a->type != CurveType::Line || b->type != CurveType::Line ||
+                (round && (!arc || arc->type != CurveType::Arc))) {
+                continue;
+            }
+            const auto apart = [&](const Curve& x, bool xEnd, const Curve& y, bool yEnd) {
+                return length(pointOf(now, idOf(x, xEnd)) - pointOf(now, idOf(y, yEnd))) > kTogether;
+            };
+            if (arc ? !apart(*a, end, *arc, round->second) && !apart(*arc, !round->second, *b, next->second)
+                    : !apart(*a, end, *b, next->second)) {
+                continue;
+            }
+            const P2 p = pointOf(now, a->p1), q = pointOf(now, b->p1);
+            const P2 u = normalized(pointOf(now, a->p2) - p), v = normalized(pointOf(now, b->p2) - q);
+            if (std::abs(cross(u, v)) < 1e-6) {
+                continue;
+            }
+            // How far the middle of the rounding is to the left of each line. Without one it is the corner itself.
+            double fromA = 0.0, fromB = 0.0;
+            if (arc) {
+                const auto off = [&](const Curve& line) {
+                    const P2 start = pointOf(before, line.p1);
+                    return cross(normalized(pointOf(before, line.p2) - start), pointOf(before, round->curve->center) - start);
+                };
+                const double was = length(pointOf(before, round->curve->p1) - pointOf(before, round->curve->center));
+                const double radius = length(pointOf(now, arc->p1) - pointOf(now, arc->center));
+                fromA = off(one), fromB = off(*next->curve);
+                if (std::abs(std::abs(fromA) - was) > 1e-4 || std::abs(std::abs(fromB) - was) > 1e-4) {
+                    continue; // an arc that does not run into both lines smoothly
+                }
+                fromA = std::copysign(radius, fromA), fromB = std::copysign(radius, fromB);
+            }
+            const P2 shifted = p + perpendicular(u) * fromA;
+            const double along = (fromB - cross(v, shifted - q)) / cross(v, u);
+            const P2 middle = shifted + u * along;
+            const P2 onA = p + u * along, onB = middle - perpendicular(v) * fromB;
+            const auto runs = [&](const Curve& line, bool moved, P2 to, P2 way) {
+                const P2 other = pointOf(now, idOf(line, !moved));
+                return dot(moved ? to - other : other - to, way) > kTogether;
+            };
+            if (!runs(*a, end, onA, u) || !runs(*b, next->second, onB, v)) {
+                continue; // one of them would be gone: the outline says that it is open
+            }
+            put(idOf(*a, end), onA);
+            put(idOf(*b, next->second), onB);
+            hold(now, *a);
+            hold(now, *b);
+            if (arc) {
+                put(arc->center, middle);
+                put(idOf(*arc, round->second), onA);
+                put(idOf(*arc, !round->second), onB);
+                hold(now, *arc);
+            }
+        }
+    }
 }
 
 sketch::Sketch outlineOf(const TopoDS_Face& face) {

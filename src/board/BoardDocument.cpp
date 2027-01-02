@@ -30,7 +30,7 @@ void BoardDocument::show(Design design) {
     m_fit.clear();
     m_comparison.reset();
     if (m_form) {
-        m_form->follow();
+        m_form->follow(true);
     }
     modelReplaced();
     if (!change.isEmpty()) {

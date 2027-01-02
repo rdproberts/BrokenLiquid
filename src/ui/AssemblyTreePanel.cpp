@@ -4,6 +4,7 @@
 #include "assembly/AssemblyRebuild.h"
 #include "assembly/Context.h"
 #include "assembly/SubAssembly.h"
+#include "board/AssemblyForm.h"
 #include "board/BoardImport.h"
 #include "ui/Icons.h"
 #include "ui/electrical/DatumPicks.h"
@@ -67,7 +68,7 @@ QString componentText(const assembly::Component& c) {
     return text;
 }
 
-QString componentTip(const assembly::Component& c) {
+QString componentTip(const assembly::Component& c, const QUuid& assembly) {
     QStringList lines{c.file};
     if (c.part && c.part->boardCount) {
         for (const auto& f : c.part->features) {
@@ -80,6 +81,11 @@ QString componentTip(const assembly::Component& c) {
     }
     if (!c.message.isEmpty()) {
         lines << c.message;
+    }
+    if (c.part) {
+        if (const auto other = board::linkedElsewhere(*c.part, assembly); !other.isEmpty()) {
+            lines << other;
+        }
     }
     if (c.state != assembly::ComponentState::Ok) {
         return lines.join(QLatin1Char('\n'));
@@ -341,7 +347,7 @@ void AssemblyTreePanel::rebuild() {
         }
         QTreeWidgetItem* item =
             addNode(parent, ComponentItem, c.id.toString(QUuid::WithoutBraces), componentText(c), componentIcon(c));
-        item->setToolTip(0, componentTip(c));
+        item->setToolTip(0, componentTip(c, model.fileId));
         if (c.state != assembly::ComponentState::Ok) {
             item->setForeground(0, errorColor());
         } else if (!c.message.isEmpty()) {
@@ -523,9 +529,8 @@ void AssemblyTreePanel::addComponentActions(QMenu& menu, const QList<QUuid>& ids
                 }
             });
         }
-        if (!isBoard) { // which follows from its circuit and its layout
-            add({}, tr("Edit Part in Assembly"), [this, main] { emit editComponentRequested(main, false); });
-        }
+        add({}, isBoard ? tr("Edit Board in Assembly") : tr("Edit Part in Assembly"),
+            [this, main] { emit editComponentRequested(main, false); });
         add({}, tr("New Part on Face or Plane…"), [this, main] { emit editComponentRequested(main, true); });
         menu.addSeparator();
     }

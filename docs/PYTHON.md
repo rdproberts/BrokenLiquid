@@ -468,7 +468,7 @@ A part document.
 - `electrical` (can be set): Electrical data as a dictionary. Assign a copy with maker, number, description, kind (plug, socket, terminal or cable), series, mating_number, wire_sizes, terminals and accessories (lists of strings). point selects a connection feature. pins uses the same labels as set_pins. separate=True writes beside a saved part or STEP file.
 - `equations` (can be set): Variables and equations: {"Width": "40mm", "Sketch1.D1": "Width / 2"}. Set a whole new one to change them.
 - `errors`: What did not build, and the equations and the configuration that do not work out, as texts.
-- `external_references`: Links to components with id, feature, component, path of occurrence ids, geometry, state and frozen.
+- `external_references`: Links with id, feature, component, path of occurrence ids, assembly id, geometry, curve ids (curves), offset in mm, state and frozen.
 - `features`: The history, in order.
 - `harness_items`: Parts inside this harness, from its saved table snapshot. Cable length uses the longest core.
 - `material` (can be set): A name from materials(), or (name, density in g/cm³).
@@ -814,6 +814,7 @@ An assembly document.
 - `circular_pattern(components, axis, count, angle=None, *, reverse=False, skip=(), name="") -> ComponentPattern`: Copies round an axis (a cylindrical face, a circular edge or a straight edge), `angle` degrees apart; evenly all the way round without one. `skip` as in linear_pattern().
 - `collapse()`: Shows every component where its mates put it.
 - `component(name) -> Component`
+- `edit_board(component) -> PartEdit`: Edit a board outline in this assembly. The PartEdit holds its form. Save the board to keep changes.
 - `edit_part(component) -> PartEdit`: Edit a component in place. The returned PartEdit holds the part and its assembly.
 - `exploded_view(steps=(), *, name="") -> ExplodedView`: A new exploded view, shown: `steps` are (components, along, distance), each moving a component or a list of them along a straight edge, an axis, a flat face's normal or "X", "Y", "Z" ("-X": the other way), as in steps=[(lid, "Y", 40), ([screw, washer], "Y", 80)]. More can be added with add_step().
 - `export(path, quality="", tolerance=None, *, exploded=False, at_origin=False, board_parts=True, copper=False, plated=True, min_height=0.0) -> dict`: For boards, board_parts, copper, plated and min_height work as in Board.export for 3D files. Writes what is visible as .step, .iges, .brep, .stl, .obj, .glb or .3mf; or as .urdf for robot simulators, with a link for each component, joints from the mates and the meshes in a folder beside it (warnings say what it could not keep). Components are where their mates put them; with exploded=True where the exploded view shown has them. at_origin=True moves the whole to the origin, for a mesh of a model far from it. Returns what was written: {"path", "bodies", "shapes": different ones among them, "triangles" of a mesh, "positions": "assembled" or "exploded", "moved": (x, y, z) with at_origin, "components", "hidden" and "suppressed": left out}.
@@ -1496,6 +1497,7 @@ A part being edited in assembly coordinates.
 - `extrude(sketch: Sketch, up_to: Face, cut=False, reverse=False) -> Feature`: Extrude to a face on another component. Follow the face when it moves.
 - `finish() -> Assembly`: Finish editing and refresh the assembly, which is the active document again. The part stays open; save it to keep its changes.
 - `project(sketch: Sketch, edges, offset=0) -> list[Entity]`: Project component edges into a sketch, optionally offset in mm. Given a face instead of edges, all its edges, as they are from then on: a hole made in it later comes along, one that goes leaves the sketch.
+- `project_outline(edges, offset=0, *, replace=False) -> Sketch`: Link outline curves to a housing face or list of edges. Offset in mm. replace=True starts a new outline. Returns the sketch. Use part.external_references to freeze or break individual links.
 - `sketch(on) -> Sketch`: Follow a component face, plane, reference point or coordinate system with a sketch.
 
 ### PastedCircuit

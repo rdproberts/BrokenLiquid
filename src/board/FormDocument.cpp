@@ -1,5 +1,6 @@
 #include "board/FormDocument.h"
 
+#include "board/AssemblyForm.h"
 #include "board/BoardDocument.h"
 #include "doc/Rebuild.h"
 
@@ -33,7 +34,8 @@ QString refusal(const doc::PartModel& next) {
 } // namespace
 
 FormDocument::FormDocument(BoardDocument& board)
-    : Document(doc::DocumentType::Part, board.title(), sketchesOf(board.design()), &board), m_board(board), m_shown(board.design().form.sketches) {
+    : Document(doc::DocumentType::Part, board.title(), sketchesOf(board.design()), &board), m_board(board),
+      m_use(std::make_shared<BoardInUse>()), m_shown(board.design().form.sketches) {
     connect(this, &DocumentBase::modelChanged, this, &FormDocument::handOver);
     connect(this, &Document::checkingEdit, this, [](const doc::PartModel& next, QString& reason) {
         if (reason.isEmpty()) {
@@ -41,6 +43,12 @@ FormDocument::FormDocument(BoardDocument& board)
         }
     });
     connect(&board, &DocumentBase::titleChanged, this, &DocumentBase::setTitle);
+    connect(&board, &DocumentBase::historyChanged, this, [this] { // it was saved, perhaps under another name
+        if (!filePath().isEmpty() && filePath() != m_board.filePath()) {
+            setFilePath(m_board.filePath());
+        }
+        emit historyChanged();
+    });
 }
 
 void FormDocument::handOver() {
@@ -93,9 +101,22 @@ bool FormDocument::edit(const QString& label, const std::function<bool(doc::Part
     });
 }
 
-void FormDocument::follow() {
+void FormDocument::follow(bool boardChanged) {
     const Design& design = m_board.design();
-    if (m_quiet || (m_shown == design.form.sketches && units() == design.units && fileId() == design.fileId)) {
+    if (m_quiet) {
+        return;
+    }
+    if (m_shown == design.form.sketches && units() == design.units && fileId() == design.fileId) {
+        // A connector can move without a change of outline. An assembly watching this document needs both.
+        if (boardChanged && !filePath().isEmpty() && !m_board.previewing()) {
+            const auto before = m_seen;
+            m_seen = forAssembly();
+            if (m_seen != before) {
+                m_quiet = true;
+                modelReplaced();
+                m_quiet = false;
+            }
+        }
         return;
     }
     m_shown = design.form.sketches;

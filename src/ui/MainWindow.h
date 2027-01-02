@@ -466,6 +466,7 @@ private:
     void reloadBoard();
     void runInsertBoardDemo();
     void controllerExample(const QString& format = {});
+    void outlineInPlaceExample(const QString& what);
     void boardExchange(const QString& action);
     void runBoardAreasDemo();
     QFileSystemWatcher* m_boardFiles = nullptr;

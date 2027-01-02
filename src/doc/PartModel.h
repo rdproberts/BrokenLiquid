@@ -31,6 +31,7 @@
 #include <QUuid>
 
 #include <array>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <vector>
@@ -1091,6 +1092,9 @@ struct PartModel {
     std::shared_ptr<const kernel::FlatPattern> flat;
     int rollback = -1;                   // features from this index on are rolled back (-1: none)
     bool stored = false;                 // what the features made came with the file: rebuild() takes it as it is
+    // A component made from another kind of document can remake its solids after its linked sketches change.
+    // Only on the assembly's working copy, never part of a saved part or its history.
+    std::function<std::shared_ptr<PartModel>(const PartModel&)> afterLinks;
     Units units;
     Material material;
     Scan scan; // measured points, shared by undo steps and excluded from the solid
