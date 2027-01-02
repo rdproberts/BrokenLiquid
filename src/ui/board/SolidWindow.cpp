@@ -151,6 +151,7 @@ void MainWindow::updateSolidCommands() {
     action("board.colors")->setEnabled(page && !page->sketching());
     action("board.export")->setEnabled(page && !page->sketching());
     action("board.fit")->setEnabled(page && !page->sketching());
+    action("board.files.check")->setEnabled(page && !page->sketching());
     const auto* part = activeDocument();
     const bool linked = part && !page && std::ranges::any_of(part->model().features, [](const auto& f) { return bool(f.board); });
     action("board.connectors")->setVisible(page || linked);

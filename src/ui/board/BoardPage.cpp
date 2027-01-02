@@ -4,6 +4,7 @@
 #include "ui/DocumentView.h"
 #include "ui/ViewHud.h"
 #include "ui/board/CircuitPanel.h"
+#include "ui/board/FilesPanel.h"
 #include "ui/board/LayoutPanel.h"
 #include "ui/board/SchematicView.h"
 #include "ui/board/SolidPage.h"
@@ -16,7 +17,7 @@ namespace bl::ui {
 
 BoardPage::BoardPage(board::BoardDocument* document, QWidget* parent)
     : QWidget(parent), m_schematic(new SchematicView(document, this)), m_layout(new LayoutView(document, this)),
-      m_check(new CircuitPanel(document, this)), m_stack(new QStackedWidget(this)) {
+      m_check(new CircuitPanel(document, this)), m_files(new FilesPanel(m_layout, this)), m_stack(new QStackedWidget(this)) {
     setObjectName(QStringLiteral("BoardPage"));
     setFocusProxy(m_schematic);
     auto* layout = new QVBoxLayout(this);
@@ -25,10 +26,13 @@ BoardPage::BoardPage(board::BoardDocument* document, QWidget* parent)
     auto* beside = new QSplitter(m_stack);
     beside->setChildrenCollapsible(false);
     beside->addWidget(m_layout);
+    beside->addWidget(m_files);
     beside->addWidget(new LayoutPanel(m_layout, beside));
     beside->setStretchFactor(0, 1);
     beside->setStretchFactor(1, 0);
-    beside->setSizes({900, 290});
+    beside->setStretchFactor(2, 0);
+    beside->setSizes({900, 340, 290});
+    m_files->hide();
     auto* circuit = new QSplitter(m_stack);
     circuit->setChildrenCollapsible(false);
     circuit->addWidget(m_schematic);

@@ -2,6 +2,7 @@
 
 #include "board/BoardDocument.h"
 #include "board/CopperFill.h"
+#include "board/FileCheck.h"
 #include "board/Filling.h"
 #include "board/Form.h"
 #include "board/Marks.h"
@@ -13,10 +14,12 @@
 #include <QDir>
 #include <QFile>
 #include <QObject>
-#include <QSaveFile>
+#include <QTemporaryDir>
 
 #include <algorithm>
 #include <cmath>
+#include <filesystem>
+#include <future>
 #include <map>
 #include <numbers>
 #include <ranges>
@@ -92,6 +95,11 @@ QString copperFault(const Design& design) {
 
 // --- one layer -----------------------------------------------------------------------------------------
 
+bool isHole(const planar::Ring& ring) { // it begins at its least point: see ADR 0016
+    const Point a = ring.front() - ring.back(), b = ring[1] - ring.front();
+    return static_cast<double>(a.x) * static_cast<double>(b.y) < static_cast<double>(a.y) * static_cast<double>(b.x);
+}
+
 // The outer lines of an area, each with the holes in it.
 std::vector<Area> piecesOf(const Area& area) {
     struct Piece {
@@ -103,8 +111,7 @@ std::vector<Area> piecesOf(const Area& area) {
     std::vector<Piece> pieces;
     std::vector<const planar::Ring*> holes;
     for (const planar::Ring& ring : area.rings()) {
-        const Point a = ring.front() - ring.back(), b = ring[1] - ring.front(); // it begins at its least point: see ADR 0016
-        if (static_cast<double>(a.x) * static_cast<double>(b.y) < static_cast<double>(a.y) * static_cast<double>(b.x)) {
+        if (isHole(ring)) {
             holes.push_back(&ring);
         } else {
             Piece& piece = pieces.emplace_back();
@@ -152,9 +159,13 @@ public:
     }
 
     void region(const Area& area, const gerber::Attributes& what = {}) {
-        for (Area& piece : piecesOf(area)) {
-            const double size = piece.area();
-            m_regions.push_back({size, {piece.moved(Point{} - m_origin), what}});
+        ++m_sources;
+        for (const Area& piece : piecesOf(area)) {
+            Region& region = m_regions.emplace_back(Region{.source = m_sources, .region = {piece.moved(Point{} - m_origin), what}});
+            region.box = region.region.area.bounds();
+            for (const planar::Ring& ring : region.region.area.rings()) {
+                region.size += isHole(ring) ? 0.0 : Area(ring).area();
+            }
         }
     }
     void line(Point from, Point to, Length width, const gerber::Attributes& what = {}) {
@@ -264,10 +275,10 @@ public:
 
     bool empty() const { return m_regions.empty() && m_strokes.empty() && m_flashes.empty(); }
     gerber::Layer take() {
-        // One that stands in the hole of another is smaller than that.
+        // One that stands in the hole of another has a smaller outline than that, and comes after it.
         std::ranges::stable_sort(m_regions, std::greater(), &Region::size);
-        for (Region& region : m_regions) {
-            m_out.objects.emplace_back(std::move(region.region));
+        for (std::size_t i = 0; i < m_regions.size(); ++i) {
+            write(m_regions[i].region, m_regions[i].source, i);
         }
         std::ranges::move(m_strokes, std::back_inserter(m_out.objects));
         std::ranges::move(m_flashes, std::back_inserter(m_out.objects));
@@ -276,14 +287,52 @@ public:
 
 private:
     struct Region {
-        double size = 0.0;
+        double size = 0.0; // of its outline, with its holes
+        int source = 0;    // those of one area do not lie over each other
         gerber::Region region;
+        Bounds box;
     };
+    static bool meet(const Bounds& a, const Bounds& b) { return a.low.x <= b.high.x && b.low.x <= a.high.x && a.low.y <= b.high.y && b.low.y <= a.high.y; }
+    // A file cuts the holes of a region out of all that it has drawn so far. What others have there, as areas of one net that
+    // overlap do, is drawn once more.
+    void write(const gerber::Region& region, int source, std::size_t before) {
+        m_out.objects.emplace_back(region);
+        std::vector<std::pair<Bounds, const planar::Ring*>> holes;
+        for (const planar::Ring& ring : region.area.rings()) {
+            if (isHole(ring)) {
+                Bounds box;
+                std::ranges::for_each(ring, [&](Point p) { box.add(p); });
+                holes.emplace_back(box, &ring);
+            }
+        }
+        if (holes.empty()) {
+            return;
+        }
+        constexpr Length kNothing = 100; // nm, by which lines that meet may overlap
+        for (std::size_t i = 0; i < before; ++i) {
+            const Region& other = m_regions[i];
+            std::vector<planar::Ring> here;
+            for (const auto& [box, hole] : holes) {
+                if (other.source != source && meet(other.box, box)) {
+                    here.push_back(*hole);
+                }
+            }
+            if (here.empty()) {
+                continue;
+            }
+            for (Area& lost : piecesOf(other.region.area.intersect(Area::clean(here)))) {
+                if (!lost.offset(-kNothing).empty()) {
+                    write({std::move(lost), other.region.attributes}, other.source, before); // it lies in the hole, and so do its own
+                }
+            }
+        }
+    }
     static Length lineOf(Length width) { return width > 0 ? width : kHairline; }
 
     Point m_origin;
     gerber::Layer m_out;
     std::vector<Region> m_regions;
+    int m_sources = 0;
     std::vector<gerber::Stroke> m_strokes;
     std::vector<gerber::Flash> m_flashes;
 };
@@ -300,15 +349,7 @@ public:
         if (options.made.isValid()) {
             m_made = options.made.toUTC().toString(Qt::ISODate).toStdString();
         }
-        // The same day on all layers, also when it is midnight.
-        const QString day = (options.made.isValid() ? options.made : QDateTime::currentDateTime()).date().toString(Qt::ISODate);
-        auto& title = m_design.drafting.title;
-        const auto known = std::ranges::find_if(title, [](const auto& field) { return field.name.compare(QLatin1String("Date"), Qt::CaseInsensitive) == 0; });
-        if (known == title.end()) {
-            title.push_back({.name = QStringLiteral("Date"), .value = day});
-        } else if (known->value.isEmpty()) {
-            known->value = day;
-        }
+        setDay(m_design, options.made); // the same on all layers, also when it is midnight
         resolveMarks(m_design);
         m_parts.follow(m_design);
         m_nets = netNames(m_design);
@@ -753,7 +794,33 @@ std::vector<FactoryFile> factoryFiles(const Design& design, const FactoryOptions
     return files;
 }
 
-QStringList writeFactoryFiles(BoardDocument& document, const QString& folder, FactoryOptions options) {
+namespace {
+
+// Reads what is on the disk, and not what was meant to go there.
+void readBack(const FileCheck& check, const QDir& folder, const std::vector<FactoryFile>& files, const std::function<bool(int, int)>& progress) {
+    std::vector<BoardFile> written;
+    for (const FactoryFile& file : files) {
+        QFile in(folder.filePath(file.name));
+        if (!in.open(QIODevice::ReadOnly)) {
+            refuse(QObject::tr("%1 cannot be read again after it was written: %2").arg(file.name, in.errorString()));
+        }
+        written.push_back({file.name, in.readAll(), {}});
+    }
+    const FileReport report = check.of(written, progress);
+    if (report.findings.isEmpty()) {
+        return;
+    }
+    QStringList first;
+    for (const FileFinding& f : report.findings.first(std::min<qsizetype>(3, report.findings.size()))) {
+        first << f.text;
+    }
+    refuse(QObject::tr("The files were read back and do not show what the layout shows, so none were written. %1 This is a mistake of this program: please report it, with the board.")
+               .arg(first.join(QLatin1Char(' '))));
+}
+
+} // namespace
+
+QStringList writeFactoryFiles(BoardDocument& document, const QString& folder, FactoryOptions options, const std::function<bool(int, int)>& progress) {
     if (const QString why = document.copper().whyNotReady(); !why.isEmpty()) {
         refuse(why);
     }
@@ -766,23 +833,33 @@ QStringList writeFactoryFiles(BoardDocument& document, const QString& folder, Fa
     if (!options.made.isValid()) {
         options.made = QDateTime::currentDateTimeUtc();
     }
-    std::vector<std::unique_ptr<QSaveFile>> open; // nothing is in its place before all are written
-    QStringList paths;
-    for (const FactoryFile& file : factoryFiles(document.design(), options)) {
-        paths << QDir(folder).filePath(file.name);
-        auto& out = open.emplace_back(std::make_unique<QSaveFile>(paths.back()));
-        if (!out->open(QIODevice::WriteOnly) || out->write(file.bytes) != file.bytes.size() || !out->flush()) {
-            refuse(QObject::tr("Cannot write %1: %2").arg(paths.back(), out->errorString()));
+    // What the files will be compared with does not come from them, so it is made meanwhile.
+    auto check = std::async(std::launch::async, [design = document.design(), own = FileCheckOptions{.origin = options.origin, .made = options.made, .own = true}] { return FileCheck(design, own); });
+    const std::vector<FactoryFile> files = factoryFiles(document.design(), options);
+    // Nothing is in its place before all are written and have been found to be right.
+    const QTemporaryDir half(QDir(folder).filePath(QStringLiteral(".unfinished-XXXXXX")));
+    if (!half.isValid()) {
+        refuse(QObject::tr("Cannot write into %1: %2").arg(folder, half.errorString()));
+    }
+    for (const FactoryFile& file : files) {
+        QFile out(half.filePath(file.name));
+        if (!out.open(QIODevice::WriteOnly) || out.write(file.bytes) != file.bytes.size() || !out.flush()) {
+            refuse(QObject::tr("Cannot write %1: %2").arg(file.name, out.errorString()));
         }
     }
-    for (std::size_t i = 0; i < open.size(); ++i) {
-        if (!open[i]->commit()) {
-            const QString why = open[i]->errorString();
-            for (std::size_t k = 0; k < i; ++k) {
-                QFile::remove(paths[static_cast<qsizetype>(k)]);
+    readBack(check.get(), QDir(half.path()), files, progress);
+    QStringList paths;
+    for (const FactoryFile& file : files) {
+        const QString path = QDir(folder).filePath(file.name);
+        std::error_code error; // this takes the place of a file that is there already
+        std::filesystem::rename(QFileInfo(half.filePath(file.name)).filesystemFilePath(), QFileInfo(path).filesystemFilePath(), error);
+        if (error) {
+            for (const QString& done : std::as_const(paths)) {
+                QFile::remove(done);
             }
-            refuse(QObject::tr("Cannot write %1: %2").arg(paths[static_cast<qsizetype>(i)], why));
+            refuse(QObject::tr("Cannot write %1: %2").arg(path, QString::fromLocal8Bit(error.message())));
         }
+        paths << path;
     }
     return paths;
 }

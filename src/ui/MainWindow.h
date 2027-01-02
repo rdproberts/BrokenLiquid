@@ -413,6 +413,10 @@ private:
     void connectCircuitCheck(DocumentView* view);
     void updateCircuitCheck();
     void runCheckDemo(const QString& demo);
+    void registerFileCheck(); // these are in board/FilesWindow.cpp
+    void connectFileCheck(DocumentView* view);
+    void checkBoardFiles(const QStringList& paths);
+    void runFilesDemo(const QString& demo);
     LayoutView* activeLayout(); // these are in board/LayoutWindow.cpp. Null: no layout is shown
     void registerLayout();
     void connectLayout(DocumentView* view);

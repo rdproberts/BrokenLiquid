@@ -247,7 +247,7 @@ add_library(bl_python STATIC
     python/Api.cpp           python/Api.h
     python/ApiAssembly.cpp
     python/ApiBoard.cpp      python/ApiBoardPage.h
-    python/ApiBoardForm.cpp  python/ApiBoardNets.cpp  python/ApiCircuitCheck.cpp  python/ApiBoardConnectors.cpp
+    python/ApiBoardForm.cpp  python/ApiBoardNets.cpp  python/ApiCircuitCheck.cpp  python/ApiBoardConnectors.cpp  python/ApiBoardFiles.cpp
     python/ApiParts.cpp
     python/ApiBoardOutput.cpp
     python/ApiElectrical.cpp

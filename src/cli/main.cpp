@@ -6,6 +6,8 @@
 #include "assembly/Urdf.h"
 #include "bl/Version.h"
 #include "board/BoardDocument.h"
+#include "board/CopperFill.h"
+#include "board/FileCheck.h"
 #include "board/FinishedBoard.h"
 #include "board/FitCheck.h"
 #include "board/GerberView.h"
@@ -76,6 +78,10 @@ const char* const kHelp = R"(BrokenLiquid from the command line
   blcli check-circuit <design.blpcb> [--errors]
                                 What is joined or open in a circuit that should not be.
                                 --errors: without warnings. Exit code 3: something was found
+  blcli check-files <design.blpcb> <files>
+                                Whether files for a factory show this board: a folder, a ZIP file or
+                                one file, of Gerber, drill, placement and parts lists. Exit code 3:
+                                something is different
   blcli check-library <folder|design.blpcb> [component]
                                 Check components with their symbols, footprints and bodies.
                                 Exit code 3: something was found
@@ -689,6 +695,7 @@ int main(int argc, char* argv[]) {
     const QCommandLineOption errors(QStringLiteral("errors"));
     if (verb == QLatin1String("convert")) {
         cli.addOptions({quality, tolerance, param, text, pages, colour, plate, copper, bare, height});
+    } else if (verb == QLatin1String("check-files")) {
     } else if (verb == QLatin1String("check-circuit")) {
         cli.addOption(errors);
     } else if (verb == QLatin1String("check-board")) {
@@ -706,9 +713,11 @@ int main(int argc, char* argv[]) {
         return wrongUse(cli.errorText());
     }
     QStringList files = cli.positionalArguments();
-    const bool two = verb == QLatin1String("convert") || verb == QLatin1String("drawing");
+    const bool compares = verb == QLatin1String("check-files");
+    const bool two = compares || verb == QLatin1String("convert") || verb == QLatin1String("drawing");
     if (files.size() != (two ? 2 : 1)) {
-        return wrongUse(two ? QStringLiteral("%1 needs two files: what to read and what to write.").arg(verb)
+        return wrongUse(compares ? QStringLiteral("%1 needs a board and its files: a folder, a ZIP file or a file.").arg(verb)
+                        : two ? QStringLiteral("%1 needs two files: what to read and what to write.").arg(verb)
                             : QStringLiteral("%1 needs one file.").arg(verb));
     }
     for (QString& f : files) {
@@ -716,6 +725,25 @@ int main(int argc, char* argv[]) {
     }
     if (!QFileInfo::exists(files.front())) {
         return failed(QStringLiteral("%1 does not exist.").arg(QDir::toNativeSeparators(files.front())));
+    }
+    if (compares) {
+        bl::python::HeadlessHost host;
+        QString error;
+        auto* board = qobject_cast<bl::board::BoardDocument*>(host.open(files.front(), &error));
+        if (!board) return failed(error.isEmpty() ? QStringLiteral("Choose a board design.") : error);
+        try {
+            if (const QString why = board->copper().whyNotReady(); !why.isEmpty()) return failed(why);
+            const auto read = bl::board::boardFilesIn({files[1]});
+            const auto report = bl::board::FileCheck(board->design(), {.made = bl::board::madeOf(read)}).of(read);
+            for (const auto& f : report.findings) {
+                print(QStringLiteral("%1 | %2 | %3\n").arg(QString::fromLatin1(bl::board::keyOf(f.weight)), QString::fromLatin1(bl::board::keyOf(f.fault)), f.text));
+            }
+            for (const QString& name : report.others) print(QStringLiteral("not compared: %1\n").arg(name));
+            print(bl::board::summaryOf(report) + QLatin1Char('\n'));
+            return report.findings.isEmpty() ? 0 : 3;
+        } catch (const std::exception& e) {
+            return failed(QString::fromUtf8(e.what()));
+        }
     }
     if (verb == QLatin1String("check-circuit")) {
         bl::python::HeadlessHost host;

@@ -89,11 +89,11 @@ void jobs(const Files& files, Jobs& functions, QStringList& issues) {
     }
 }
 
-void collect(const QString& path, Files& files, QStringList& issues, qint64& remaining, bool explicitFile) {
+void collect(const QString& path, Files& files, QStringList& issues, qint64& remaining, bool explicitFile, bool tables = false) {
     const QFileInfo info(path);
     if (info.isDir()) {
         for (const auto& entry : QDir(path).entryInfoList(QDir::Files | QDir::NoSymLinks, QDir::Name)) {
-            if (entry.suffix().toLower() != "zip") collect(entry.absoluteFilePath(), files, issues, remaining, false);
+            if (entry.suffix().toLower() != "zip") collect(entry.absoluteFilePath(), files, issues, remaining, false, tables);
         }
         return;
     }
@@ -114,7 +114,7 @@ void collect(const QString& path, Files& files, QStringList& issues, qint64& rem
         issues << QObject::tr("%1 could not be opened. %2").arg(path, f.errorString());
         return;
     }
-    if (!explicitFile && !gerberPath(key)) {
+    if (!explicitFile && !gerberPath(key) && !(tables && isTable(key))) {
         if (!plotText(f.peek(2048))) return;
     }
     if (info.size() > remaining || files.size() >= 4096)
@@ -133,7 +133,54 @@ bool drillFile(const QString& name, const QByteArray& data) {
     return role == "Drill" || role.endsWith("Plated") || name.endsWith(".txt", Qt::CaseInsensitive);
 }
 
+// Whether it is worth opening, and not a text about the board or something else that lies there.
+bool isArtwork(const QString& name, const QByteArray& data, bool named) {
+    const auto head = data.left(2048);
+    if (!named && !gerberPath(name) && !head.contains("%FS") && !head.contains("M48")) return false;
+    if (head.contains('\0') || name.endsWith(".zip", Qt::CaseInsensitive)) return false;
+    return !name.endsWith(".txt", Qt::CaseInsensitive) || plotText(head);
+}
+
 } // namespace
+
+bool isTable(const QString& name) { return name.endsWith(".csv", Qt::CaseInsensitive) || name.endsWith(".tsv", Qt::CaseInsensitive); }
+bool looksDrilled(const QString& name) {
+    const auto role = guess(name);
+    return role == "Drill" || role.endsWith("Plated");
+}
+
+std::vector<BoardFile> boardFilesIn(const QStringList& paths) {
+    Files files;
+    QStringList issues;
+    qint64 remaining = limit;
+    for (const auto& path : paths) {
+        if (!QFileInfo::exists(path)) refuse(QObject::tr("There is no file or folder %1.").arg(path));
+        collect(path, files, issues, remaining, true, true);
+    }
+    Jobs functions;
+    jobs(files, functions, issues);
+    std::vector<BoardFile> out;
+    for (auto it = files.begin(); it != files.end(); ++it) {
+        const auto name = QFileInfo(it.key()).fileName();
+        if (name.endsWith(".gbrjob", Qt::CaseInsensitive)) continue;
+        if (isTable(name) || isArtwork(name, *it, functions.contains(it.key()))) out.push_back({name, *it, functions.value(it.key())});
+    }
+    if (out.empty()) refuse(issues.isEmpty() ? QObject::tr("There are no files for a factory in %1.").arg(paths.join(", ")) : issues.front());
+    return out;
+}
+
+Artwork readArtwork(const BoardFile& from) {
+    Artwork file;
+    file.name = from.name;
+    file.drill = drillFile(from.name, from.bytes);
+    const std::string_view data(from.bytes.constData(), size_t(from.bytes.size()));
+    file.plot = file.drill ? fabrication::read::drill(data) : fabrication::read::gerber(data);
+    file.role = gerberRole(from.name, file.plot, from.job);
+    file.identifiedBy = !attribute(file.plot).isEmpty() ? QObject::tr("File attribute") :
+                        !from.job.isEmpty() ? QObject::tr("Job file") : QObject::tr("File name");
+    file.image = file.plot.polygons();
+    return file;
+}
 
 QString gerberPatterns() {
     QStringList patterns{"*.gbr", "*.ger", "*.grb", "*.gbrjob", "*.pho", "*.art", "*.g[0-9]*", "*.gp[0-9]*", "*.zip", "*.txt"};
@@ -182,26 +229,14 @@ std::shared_ptr<GerberView> openGerber(const QStringList& paths) {
         const auto key = it.key();
         const auto name = QFileInfo(key).fileName();
         if (name.endsWith(".gbrjob", Qt::CaseInsensitive)) continue;
-        const auto head = it->left(2048);
-        if (!functions.contains(key) && !gerberPath(name) && !head.contains("%FS") && !head.contains("M48")) continue;
-        if (head.contains('\0') || name.endsWith(".zip", Qt::CaseInsensitive)) continue;
-        if (name.endsWith(".txt", Qt::CaseInsensitive) && !plotText(head)) continue;
+        if (!isArtwork(name, *it, functions.contains(key))) continue;
         try {
-            Artwork file;
-            file.name = name;
-            file.drill = drillFile(name, *it);
-            const std::string_view data(it->constData(), size_t(it->size()));
-            file.plot = file.drill ? fabrication::read::drill(data) : fabrication::read::gerber(data);
-            const auto job = functions.value(key);
-            file.role = gerberRole(name, file.plot, job);
-            file.identifiedBy = !attribute(file.plot).isEmpty() ? QObject::tr("File attribute") :
-                                !job.isEmpty() ? QObject::tr("Job file") : QObject::tr("File name");
+            Artwork file = readArtwork({name, *it, functions.value(key)});
             if (file.role == "Other") issues << QObject::tr("%1 has no known layer. Choose its function.").arg(name);
             for (const auto& word : file.plot.unknown)
                 issues << QObject::tr("%1 has an unknown command %2").arg(name, QString::fromStdString(word).left(140));
             for (const auto& word : file.plot.legacy)
                 issues << QObject::tr("%1 uses the older command %2").arg(name, QString::fromStdString(word).left(140));
-            file.image = file.plot.polygons();
             if (file.image.empty()) issues << QObject::tr("%1 has no filled area.").arg(name);
             if (!file.plot.shapes.empty()) view->files.push_back(std::move(file));
         } catch (const std::exception& e) {

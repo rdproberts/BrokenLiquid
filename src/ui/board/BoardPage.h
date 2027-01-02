@@ -15,6 +15,7 @@ namespace bl::ui {
 
 class CircuitPanel;
 class CommandRegistry;
+class FilesPanel;
 class DocumentView;
 class LayoutView;
 class SchematicView;
@@ -33,6 +34,7 @@ public:
     SheetCanvas* canvas() const; // the one shown, or the pages of the circuit
     bool showsLayout() const;
     CircuitPanel* circuitPanel() const { return m_check; } // hidden until somebody asks for it
+    FilesPanel* filesPanel() const { return m_files; }     // likewise, beside the layout
 
     QWidget* shown() const; // without what stands beside it
 
@@ -60,6 +62,7 @@ private:
     SchematicView* m_schematic;
     LayoutView* m_layout;
     CircuitPanel* m_check;
+    FilesPanel* m_files;
     QStackedWidget* m_stack;
     DocumentView* m_sketches = nullptr;
     SolidPage* m_solid = nullptr;

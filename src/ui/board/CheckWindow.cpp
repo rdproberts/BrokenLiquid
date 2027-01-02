@@ -12,7 +12,6 @@
 #include "ui/board/SchematicView.h"
 
 #include <QAction>
-#include <QCheckBox>
 #include <QTimer>
 
 #include <spdlog/spdlog.h>
@@ -41,7 +40,7 @@ void MainWindow::registerCircuitCheck() {
 
 void MainWindow::connectCircuitCheck(DocumentView* view) {
     BoardPage* page = view->board();
-    connect(page->circuitPanel(), &CircuitPanel::picked, page, [this, page](const QUuid& at, const QUuid& item) {
+    connect(page->circuitPanel(), &CircuitPanel::wanted, page, [this, page](const QUuid& at, const QUuid& item) {
         if (!m_command) {
             page->showPage(at);
             page->schematic()->revealItem(item);
@@ -94,9 +93,7 @@ void MainWindow::runCheckDemo(const QString& demo) {
             }
             return true;
         });
-        for (QCheckBox* box : panel->findChildren<QCheckBox*>()) {
-            box->setChecked(true);
-        }
+        panel->showIgnored(true);
     } else if (demo.endsWith(QLatin1String("-rules")) || demo.endsWith(QLatin1String("-pins"))) {
         QTimer::singleShot(0, this, [this, pins = demo.endsWith(QLatin1String("-pins"))] {
             board::CircuitRules rules;

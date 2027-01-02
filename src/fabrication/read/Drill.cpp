@@ -285,6 +285,7 @@ Plot drill(std::string_view input) {
         state.line(compact(line.substr(0, comment)));
     }
     expect(state.ended && !state.down, "Incomplete drill file.");
+    state.plot.step = state.f.unit == inch ? 2540 : 1000; // ten-thousandths of an inch, micrometres
     return std::move(state.plot);
 }
 

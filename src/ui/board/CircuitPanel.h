@@ -1,18 +1,14 @@
 #pragma once
 
-// What the electrical check finds, beside the page of a circuit: in groups, with what to do about the selected one. It follows every
-// edit while it is shown. A click asks the page to go there.
+// What the electrical check finds, beside the page of a circuit. It follows every edit while it is shown. A click asks the page to go
+// there.
 
 #include "board/CircuitCheck.h"
+#include "ui/electrical/FindingsPanel.h"
 
 #include <QPointer>
-#include <QWidget>
 
-class QCheckBox;
-class QLabel;
-class QPushButton;
 class QTimer;
-class QTreeWidget;
 
 namespace bl::board {
 class BoardDocument;
@@ -20,7 +16,7 @@ class BoardDocument;
 
 namespace bl::ui {
 
-class CircuitPanel : public QWidget {
+class CircuitPanel : public FindingsPanel {
     Q_OBJECT
 public:
     CircuitPanel(board::BoardDocument* document, QWidget* parent);
@@ -29,23 +25,16 @@ public:
     void select(board::CircuitFault fault); // the first of that sort, as a click on it does
 
 signals:
-    void picked(const QUuid& page, const QUuid& item);
-    void closed();
+    void wanted(const QUuid& page, const QUuid& item); // somebody wants to see it
 
 private:
     void showEvent(QShowEvent* event) override;
-    void showSelected();
-    QList<board::CircuitFinding> selected() const;
-    void ignore();
     void mark();
     void editRules();
 
     QPointer<board::BoardDocument> m_document;
-    QList<board::CircuitFinding> m_shown;
-    QLabel *m_summary, *m_help;
-    QTreeWidget* m_list;
-    QCheckBox* m_all;
-    QPushButton *m_ignore, *m_mark;
+    QList<board::CircuitFinding> m_found; // in the order of the rows
+    QPushButton* m_mark;
     QTimer* m_wait;
 };
 

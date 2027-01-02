@@ -315,8 +315,9 @@ void defineLayout(py::module_& m, py::class_<PyBoard, PyDocument>& board) {
              "Writes what a factory makes the board from into a folder that is there: a Gerber file for each layer, and the holes, "
              "plated and not. Returns their paths. names: \"words\" (board-copper-top.gbr) or \"endings\" (board.gtl). origin: "
              "the place (x, y) in mm that all files count from, otherwise the board's own. Raises an error, and writes nothing, when "
-             "the outline is open, a copper area is out of date (see fill_copper), or a hole is as large as its pad. Not checked "
-             "by making a board yet: look at the files, for instance with bl.gerber(folder), before you order.")
+             "the outline is open, a copper area is out of date (see fill_copper), or a hole is as large as its pad. Before they are "
+             "put there, they are read back and compared with the layout, as check_files does. Not checked by making a board "
+             "yet: look at the files, for instance with bl.gerber(folder), before you order.")
         .def_property_readonly("thickness", [](const PyBoard& b) { return planar::toMm(b.board().design().layout.stack.thickness()); },
                                "Of the finished board in mm, with copper and solder mask.")
         .def_property("origin", [](const PyBoard& b) { return mm(b.board().design().layout.origin); },

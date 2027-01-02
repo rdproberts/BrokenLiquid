@@ -302,8 +302,10 @@ DocumentView::DocumentView(doc::DocumentBase* document, CommandRegistry& registr
         }
         m_corner = new ConfirmCorner(this);
         if (m_board) {
+            m_hud->within(m_board->canvas()); // and not over the lists beside it
             connect(m_board, &BoardPage::switched, this, [this] {
                 m_corner->within(m_board->shown());
+                m_hud->within(m_board->canvas());
                 m_hud->setVisible(!m_board->showsSolid()); // which has its own
             });
         }

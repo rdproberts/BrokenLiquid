@@ -90,6 +90,7 @@ Area moved(const Area& area, Point offset, double degrees = 0, double scale = 1,
 Point transform(Point p, double degrees, double scale, int mirror);
 Area box(Point centre, Length width, Length height);
 Area polygon(int sides, Point centre, Length diameter, double rotation);
+void append(planar::Ring& ring, const Edge& e); // without its start; arcs as short straight lines
 Area macro(View body, std::vector<double> arguments, Length unit, Plot& report);
 
 } // namespace bl::fabrication::read::detail

@@ -117,6 +117,7 @@ void MainWindow::registerSchematic() {
     registerParts();
     registerNets();
     registerCircuitCheck();
+    registerFileCheck();
     registerLayout();
 }
 
@@ -172,6 +173,7 @@ void MainWindow::connectBoard(DocumentView* view) {
     connect(schematic, &SheetCanvas::sheetMenuRequested, this, &MainWindow::showBoardTabMenu);
     connect(schematic, &SchematicView::pageShown, m_boardTree, &BoardTreePanel::select);
     connectCircuitCheck(view);
+    connectFileCheck(view);
     connectLayout(view);
 }
 

@@ -5,6 +5,8 @@
 
 #include "board/Design.h"
 
+#include <QDateTime>
+
 namespace bl::board {
 
 class BoardDocument;
@@ -19,6 +21,7 @@ planar::Area textInk(const PrintText& text, bool bottom);
 // With the fields in its text filled in: {name}, {revision}, {date}, {layer}, and alone {layers}, {drills}, {width} and {depth}.
 Print filledIn(const Design& design, Print print);
 void resolveMarks(Design& design); // the same for all drawings on the board
+void setDay(Design& design, const QDateTime& made); // what {date} says, where the design gives no day itself; not valid: today
 Length lineMinimum(const Design& design, Layer layer); // what the rules ask of a line there; 0: nothing
 
 // --- logos -------------------------------------------------------------------------------------------------------
