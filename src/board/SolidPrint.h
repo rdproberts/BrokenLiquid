@@ -11,8 +11,10 @@
 namespace bl::board {
 
 inline constexpr QColor kLaminate(0xb9, 0xa8, 0x6c), kFinishedCopper(0xd6, 0xae, 0x5c); // the bare board, and copper with its finish
+inline constexpr QColor kOpenBore(0x26, 0x22, 0x1e);                                     // a hole too small to see through
 
 QColor coveredCopper(const QColor& mask); // how copper looks under it
+QColor coveredBore(const QColor& mask);   // and a small hole
 planar::Area printArea(const Figure& figure);
 
 class SolidPrint {

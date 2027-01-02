@@ -327,7 +327,8 @@ void MainWindow::runSolidDemo(const QString& demo) {
         viewer->fitAll();
         viewer->zoomBy(1.8);
     } else if (is("-colors")) {
-        d->transact(tr("Board Colours"), [](Design& now) {
+        d->transact(tr("Solder Mask and Print"), [](Design& now) {
+            now.layout.stack.openVias = true;
             now.layout.stack.maskColor = QColor(0xf2, 0xf2, 0xee);
             now.layout.stack.printColor = QColor(0x18, 0x18, 0x1a);
             return true;

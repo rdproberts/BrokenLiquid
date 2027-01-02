@@ -1,5 +1,6 @@
 #include "board/Check.h"
 
+#include "board/PadFace.h"
 #include "board/Taken.h"
 
 #include <algorithm>
@@ -324,9 +325,15 @@ struct Check::State {
     }
     std::vector<Item> itemsOf(const Via& v) const {
         std::vector<Item> all;
-        const Item copper{.piece = {Piece::Kind::Via, v.id}, .shape = planar::Circle{v.at, v.size / 2}, .layers = allLayers(), .net = netOf(v.net)};
+        Item copper{.piece = {Piece::Kind::Via, v.id}, .shape = planar::Circle{v.at, v.size / 2}, .layers = allLayers(), .net = netOf(v.net)};
+        if (layout().stack.openVias) {
+            copper.sides = Top | Bottom;
+            copper.opening = (openingOf(v) - v.size) / 2;
+        }
         add(all, copper);
-        Item hole = copper;
+        Item hole = std::move(copper);
+        hole.sides = 0;
+        hole.opening = 0;
         hole.role = Role::Hole;
         hole.shape = planar::Circle{v.at, v.hole / 2};
         add(all, std::move(hole));
@@ -375,8 +382,8 @@ struct Check::State {
                 item.layers = pad.hole ? allLayers() : bitOf({LayerKind::Copper, pad.bottom});
                 if (!drilled && item.layers != 0) {
                     item.shape = shapeOf(pad);
-                    item.sides = !pad.hasMask ? 0u : pad.hole ? Top | Bottom : pad.bottom ? Bottom : Top;
-                    item.opening = pad.mask.value_or(kMaskGrowth);
+                    item.sides = (isOn(pad, {LayerKind::Mask}) ? Top : 0u) | (isOn(pad, {LayerKind::Mask, true}) ? Bottom : 0u);
+                    item.opening = maskGrowth(pad);
                     add(all, item);
                 }
                 if (pad.hole) {

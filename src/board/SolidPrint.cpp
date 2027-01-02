@@ -123,6 +123,8 @@ QColor coveredCopper(const QColor& mask) {
     return mixed(mask, mask.lightnessF() > 0.7 ? QColor(Qt::black) : QColor(0xff, 0xf0, 0xc0), 0.14);
 }
 
+QColor coveredBore(const QColor& mask) { return mixed(mask, Qt::black, 0.35); }
+
 void SolidPrint::take(Made wanted, int key, planar::Triangles& out) {
     if (const auto twice = m_now.find(key); twice != m_now.end()) {
         out.add(twice->second.shape); // the same on both sides
@@ -169,7 +171,6 @@ void SolidPrint::take(Made wanted, int key, planar::Triangles& out) {
 }
 
 std::vector<doc::PrintLayer> SolidPrint::layersOf(const Design& now) {
-    constexpr Length kHairline = 50'000; // a line that is given no width
     m_made = 0;
     m_scene.follow(now);
     for (const CopperArea& area : now.layout.areas) {
@@ -186,7 +187,7 @@ std::vector<doc::PrintLayer> SolidPrint::layersOf(const Design& now) {
     }
 
     const Scene& scene = m_scene.scene();
-    enum class What { Other, Copper, Opening, Print, Hole, Covered };
+    enum class What { Other, Copper, Opening, Print, Hole, Covered, Bare };
     struct Item {
         int number = 0;
         What what = What::Other;
@@ -200,7 +201,7 @@ std::vector<doc::PrintLayer> SolidPrint::layersOf(const Design& now) {
         const Shape& shape = scene.shape(n);
         Item item{n};
         if (shape.layer == sceneLayer(Extra::Holes)) {
-            item.what = m_scene.kindOf(shape.id) == LayoutKind::Via ? What::Covered : What::Hole;
+            item.what = m_scene.kindOf(shape.id) != LayoutKind::Via ? What::Hole : now.layout.stack.openVias ? What::Bare : What::Covered;
             if (item.what == What::Hole) {
                 holes.put(n, boundsOf(shape.figure));
             }
@@ -255,7 +256,7 @@ std::vector<doc::PrintLayer> SolidPrint::layersOf(const Design& now) {
     };
 
     const Stack& stack = now.layout.stack;
-    const QColor covered = coveredCopper(stack.maskColor), dent = mixed(stack.maskColor, Qt::black, 0.35);
+    const QColor covered = coveredCopper(stack.maskColor), dent = coveredBore(stack.maskColor);
     std::vector<doc::PrintLayer> out;
     const double top = planar::toMm(stack.thickness());
     for (const bool bottom : {false, true}) {
@@ -265,7 +266,8 @@ std::vector<doc::PrintLayer> SolidPrint::layersOf(const Design& now) {
         };
         using Kind = doc::PrintLayer::Kind;
         doc::PrintLayer under = layer(Kind::Copper, covered, 0.010), dents = layer(Kind::Openings, dent, 0.013), open = layer(Kind::Openings, kLaminate, 0.016);
-        doc::PrintLayer bare = layer(Kind::Copper, kFinishedCopper, 0.020), print = layer(Kind::Print, stack.printColor, 0.025);
+        doc::PrintLayer bare = layer(Kind::Copper, kFinishedCopper, 0.020), bores = layer(Kind::Openings, kOpenBore, 0.022),
+                        print = layer(Kind::Print, stack.printColor, 0.025);
         if (masked) {
             for (const Item& item : items) {
                 if (item.what != What::Opening || item.bottom != bottom) {
@@ -300,12 +302,12 @@ std::vector<doc::PrintLayer> SolidPrint::layersOf(const Design& now) {
             }
         }
         for (const Item& item : items) {
-            if (item.what == What::Opening || item.what == What::Hole || (item.what != What::Covered && item.bottom != bottom)) {
+            if (item.what == What::Opening || item.what == What::Hole || (item.what != What::Covered && item.what != What::Bare && item.bottom != bottom)) {
                 continue;
             }
-            if (item.what == What::Covered) {
+            if (item.what == What::Covered || item.what == What::Bare) { // the plate itself has no holes of vias
                 if (std::optional<Made> made = madeOf(item)) {
-                    take(std::move(*made), item.number, dents.shape);
+                    take(std::move(*made), item.number, item.what == What::Bare ? bores.shape : dents.shape);
                 }
                 continue;
             }
@@ -313,7 +315,7 @@ std::vector<doc::PrintLayer> SolidPrint::layersOf(const Design& now) {
                 take(std::move(*made), item.number, item.what == What::Print ? print.shape : item.exposed || !masked ? bare.shape : under.shape);
             }
         }
-        for (doc::PrintLayer* l : {&under, &dents, &open, &bare, &print}) {
+        for (doc::PrintLayer* l : {&under, &dents, &open, &bare, &bores, &print}) {
             if (!l->shape.triangles.empty()) {
                 out.push_back(std::move(*l));
             }

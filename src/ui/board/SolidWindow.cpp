@@ -88,16 +88,17 @@ void MainWindow::registerSolid() {
             }
         }
     });
-    command("board.colors", tr("Board Colours…"), "board-colors", {}, tr("The colours of the solder mask and of the print"), [this] {
+    command("board.colors", tr("Solder Mask and Print…"), "board-colors", {}, tr("Their colours, and whether the mask covers the vias"), [this] {
         board::BoardDocument* d = activeBoard();
         if (!d) {
             return;
         }
         BoardColorsDialog dialog(d->design().layout.stack, this);
         if (dialog.exec() == QDialog::Accepted) {
-            d->transact(tr("Board Colours"), [&](board::Design& design) {
+            d->transact(tr("Solder Mask and Print"), [&](board::Design& design) {
                 design.layout.stack.maskColor = dialog.mask();
                 design.layout.stack.printColor = dialog.print();
+                design.layout.stack.openVias = dialog.openVias();
                 return true;
             });
         }

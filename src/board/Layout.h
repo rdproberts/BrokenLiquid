@@ -34,6 +34,7 @@ struct Stack {
     QList<Sheet> between; // under each layer of copper but the last; with one layer, the board itself
     Length topMask = 0, bottomMask = 0; // thickness; 0: left bare
     bool onlyBottom = false;            // a single layer of copper is the bottom one
+    bool openVias = false;              // free of solder mask, on both sides; otherwise it covers them
     QColor maskColor{0x1f, 0x6e, 0x45}, printColor{0xf2, 0xf3, 0xee}; // of the solder mask, and of the print on it
 
     Length thickness() const;
@@ -163,6 +164,7 @@ std::optional<TrackArc> bendOf(const Track& track); // none: it is straight
 bool isOnBoard(const Track& track); // all the way within kBoardLimit
 planar::Area copperOf(const Track& track);
 planar::Area copperOf(const Via& via);
+inline Length openingOf(const Via& via) { return via.size + 2 * kMaskGrowth; } // its diameter in the solder mask, where vias are open
 
 // --- the rest ------------------------------------------------------------------------------------------
 

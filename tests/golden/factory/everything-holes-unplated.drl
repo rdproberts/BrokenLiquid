@@ -1,0 +1,14 @@
+M48
+; #@! TF.FileFunction,NonPlated,1,4,NPTH
+; #@! TF.SameCoordinates
+; #@! TF.GenerationSoftware,BrokenLiquid,BrokenLiquid,VERSION
+METRIC
+T01C2.000
+T02C3.200
+%
+G05
+T01
+X10.312592Y5.423505
+T02
+X-1.000Y21.000
+M30

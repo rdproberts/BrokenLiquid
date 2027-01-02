@@ -77,7 +77,7 @@ struct Spine {
 Spine axis(const Arc& arc) {
     const Point a = arc.clockwise ? arc.end : arc.start, b = arc.clockwise ? arc.start : arc.end;
     const auto radius = length(a - arc.centre).whole;
-    if (!radius || std::abs(radius - length(b - arc.centre).whole) > 1) {
+    if (!radius || std::abs(radius - length(b - arc.centre).whole) > 2) { // as in Area::arcTrack
         throw std::invalid_argument("Choose both arc ends on the same circle.");
     }
     return {a, b, arc.halfWidth, arc.centre, radius};

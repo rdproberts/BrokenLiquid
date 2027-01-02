@@ -76,6 +76,9 @@ The housing must stand where it belongs in the board's own coordinates: the unde
 lies at height 0. The plate may rest on posts, so for the plate only an overlap counts.
 What you found acceptable between two parts can be ignored with a reason. It is saved with the board.
 
+[Solder Mask and Print](command:board.colors) chooses their colours, and whether the mask covers the vias or leaves
+them free for probing and soldering. That is part of the files for the factory as well.
+
 ## Connectors, cables and wiring
 
 Parts called J, P, X, CN or CON, and parts whose footprint is a connector, offer their pins to cables. In an
@@ -99,3 +102,18 @@ stay where they are. A pin that is gone stays in the project until no wire is le
 - **Include copper** adds the tracks, pads and areas as solids, named after their layer and net.
   This takes time and makes a large file. Leave it out unless someone needs the copper itself.
 - STL has no colours. For a picture on a web page choose GLB.
+
+### Files for the factory
+
+A script writes what a factory makes the board from into a folder: a Gerber file for each layer, and the plated and
+unplated holes. All of them count from one origin.
+
+    board.fill_copper()
+    board.export_layers("C:/boards/sensor")
+
+- `names="endings"` calls them board.gtl, board.gbl and so on, which some factories ask for.
+- Nothing is written when the outline is open, a copper area is out of date, or a hole is as large as its pad. The message
+  says what to do.
+- Print that would lie on solder openings or holes, or beside the board, is cut back.
+
+Preview: no board has been made from these files yet. Look at them before you order, for instance by opening the folder here.
