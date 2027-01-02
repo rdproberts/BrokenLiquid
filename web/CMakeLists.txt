@@ -5,7 +5,8 @@ set(CMAKE_CXX_FLAGS_RELEASE "-Oz -DNDEBUG")
 add_compile_options(-fwasm-exceptions -DOCCT_NO_PLUGINS)
 add_link_options(-fwasm-exceptions -sALLOW_MEMORY_GROWTH=1 -sSTACK_SIZE=4MB)
 add_library(geometry STATIC Model.cpp ../src/kernel/Measure.cpp ../src/kernel/ShapeInfo.cpp
-                            ../src/kernel/Naming.cpp ../src/core/Units.cpp)
+                            ../src/kernel/Naming.cpp ../src/kernel/FaceIntegrals.cpp
+                            ../src/core/Units.cpp)
 target_include_directories(geometry PUBLIC ../src)
 target_include_directories(geometry SYSTEM PUBLIC "${OCCT}/include/opencascade")
 target_link_directories(geometry PUBLIC "${OCCT}/lib")
